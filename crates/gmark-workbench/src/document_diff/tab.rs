@@ -10,9 +10,10 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gmark_document_core::DocumentRevision;
-use gmark_document_runtime::{DocumentId, FileIdentity};
+use gmark_document_runtime::{DocumentId, FileIdentity, ThreeWayMergeOutcome, merge_three_way};
 use gmark_plugin_sdk::PaneItemId;
 use uuid::Uuid;
 
@@ -717,6 +718,52 @@ pub enum ConflictDiffSaveState {
     Saved { revision: DocumentRevision },
 }
 
+/// 冻结捕获开始时的共同基线和草稿，供后台安全合并并在安装时重新核对。
+#[derive(Clone, Debug)]
+pub(crate) struct RebaseInput {
+    base: Arc<str>,
+    draft: String,
+}
+
+/// 后台合并结果保留全部输入，避免迟到结果被应用于已变化的草稿或捕获。
+#[derive(Clone, Debug)]
+pub(crate) struct PreparedRebase {
+    input: RebaseInput,
+    original: Arc<str>,
+    merged: Option<String>,
+}
+
+impl RebaseInput {
+    /// 本地文字可能较大，保守合并在捕获工作线程执行，不阻塞窗口事件循环。
+    pub(crate) fn prepare(self, original: Arc<str>) -> PreparedRebase {
+        let merged = rebase_draft(&self.base, &self.draft, &original);
+        PreparedRebase {
+            input: self,
+            original,
+            merged,
+        }
+    }
+}
+
+/// 只在三方输入可原样处理时调用既有合并；其规范化步骤不能静默删除草稿字符。
+fn rebase_draft(base: &str, draft: &str, original: &str) -> Option<String> {
+    if draft == base || draft == original {
+        Some(original.to_owned())
+    } else if base == original {
+        Some(draft.to_owned())
+    } else if [base, draft, original]
+        .iter()
+        .any(|text| text.contains('\r') || text.starts_with('\u{feff}'))
+    {
+        None
+    } else {
+        match merge_three_way(base, draft, original) {
+            ThreeWayMergeOutcome::Merged(text) => Some(text),
+            ThreeWayMergeOutcome::Conflict(_) => None,
+        }
+    }
+}
+
 /// 独立 Diff 标签的完整纯状态：冻结请求、比较、草稿、陈旧/捕获/保存状态与活动块。
 #[derive(Clone, Debug)]
 pub struct ConflictDiffModel {
@@ -729,6 +776,8 @@ pub struct ConflictDiffModel {
     stale_notice: Option<String>,
     capture_error: Option<String>,
     capture_pending: bool,
+    capture_invalidated: bool,
+    rebase_conflict: bool,
     active_block: Option<usize>,
 }
 
@@ -746,6 +795,8 @@ impl ConflictDiffModel {
             stale_notice: None,
             capture_error: None,
             capture_pending: false,
+            capture_invalidated: false,
+            rebase_conflict: false,
             active_block: None,
         }
     }
@@ -795,12 +846,21 @@ impl ConflictDiffModel {
         self.stale_notice.as_deref()
     }
 
-    /// 后台捕获或重比较开始：保留已有比较/草稿可见，只清掉上一次捕获错误并阻止重复发起。
+    /// 标记原稿与草稿无法安全自动合并，让视图提供保留或明确放弃的恢复路径。
+    #[must_use]
+    pub fn has_rebase_conflict(&self) -> bool {
+        self.rebase_conflict
+    }
+
+    /// 捕获期间冻结旧绑定；失败时不能假定原稿或磁盘仍与旧比较一致。
     pub fn begin_capture(&mut self) {
         self.capture_pending = true;
+        self.capture_invalidated = false;
         self.capture_error = None;
         if self.comparison.is_none() {
             self.load = ConflictDiffLoadState::Loading;
+        } else {
+            self.stale = true;
         }
     }
 
@@ -814,12 +874,18 @@ impl ConflictDiffModel {
         }
     }
 
-    /// 安装首次捕获的比较与草稿；校验文档身份与快照绑定，并清空保存/陈旧状态。
+    /// 首次捕获必须为空视图且未收到途中失效通知，不能借此覆盖已有草稿。
     pub fn install_initial_comparison(
         &mut self,
         capture: DiffCapture,
         outcome: DiffOutcome,
     ) -> Result<(), String> {
+        if self.comparison.is_some() {
+            return Err("已有比较不能作为首次捕获覆盖草稿".to_owned());
+        }
+        if self.capture_invalidated {
+            return Err("捕获期间文件发生变化，请重新比较".to_owned());
+        }
         let comparison = ConflictDiffComparison::new(capture, outcome)?;
         self.ensure_document_matches(&comparison)?;
         let draft = ConflictDraft::fresh(&comparison)?;
@@ -837,15 +903,58 @@ impl ConflictDiffModel {
         Ok(())
     }
 
-    /// 安装重新比较结果：刷新来源与绑定但保留草稿；草稿等于新本地快照时重建干净比较，
-    /// 否则保留文本并停用块动作；新的只读降级拒绝替换已有可编辑比较以免丢草稿。
+    /// 仅复制需要合并的文本；草稿编辑在捕获期间冻结，安装时仍复核内容。
+    pub(crate) fn rebase_input(&self) -> Option<RebaseInput> {
+        Some(RebaseInput {
+            base: Arc::clone(&self.comparison.as_ref()?.capture.old.text),
+            draft: self.draft.as_ref()?.text().to_owned(),
+        })
+    }
+
+    /// 按旧原稿基线合并草稿与新原稿；无法证明安全时保留旧绑定和历史，禁止保存。
     pub fn install_recompare(
         &mut self,
         capture: DiffCapture,
         outcome: DiffOutcome,
     ) -> Result<(), String> {
+        self.install_recompare_inner(capture, outcome, false, None)
+    }
+
+    /// 将后台合并结果与当前草稿、旧基线和新快照核对，避免迟到计算越过绑定。
+    pub(crate) fn install_prepared_recompare(
+        &mut self,
+        capture: DiffCapture,
+        outcome: DiffOutcome,
+        prepared: Option<PreparedRebase>,
+    ) -> Result<(), String> {
+        self.install_recompare_inner(capture, outcome, false, prepared)
+    }
+
+    /// 只有用户确认放弃草稿后才能调用；捕获失败或降级时仍保留原草稿。
+    pub(crate) fn install_discarded_recompare(
+        &mut self,
+        capture: DiffCapture,
+        outcome: DiffOutcome,
+    ) -> Result<(), String> {
+        if !self.rebase_conflict || !self.capture_pending {
+            return Err("放弃草稿需要先确认重新比较".to_owned());
+        }
+        self.install_recompare_inner(capture, outcome, true, None)
+    }
+
+    /// 统一处理两种重比，确保确认放弃也必须通过身份、捕获代次和完整结果校验。
+    fn install_recompare_inner(
+        &mut self,
+        capture: DiffCapture,
+        outcome: DiffOutcome,
+        discard_draft: bool,
+        prepared: Option<PreparedRebase>,
+    ) -> Result<(), String> {
         if self.comparison.is_none() {
             return self.install_initial_comparison(capture, outcome);
+        }
+        if self.capture_invalidated {
+            return Err("捕获期间文件发生变化，请重新比较".to_owned());
         }
         let comparison = ConflictDiffComparison::new(capture, outcome)?;
         self.ensure_document_matches(&comparison)?;
@@ -855,11 +964,34 @@ impl ConflictDiffModel {
         }
         let draft = if comparison.is_readonly() {
             None
+        } else if discard_draft {
+            ConflictDraft::fresh(&comparison)?
         } else if let Some(previous_text) = previous_text {
-            if previous_text == comparison.local_text() {
+            let old_local = self
+                .comparison
+                .as_ref()
+                .map(ConflictDiffComparison::local_text)
+                .ok_or_else(|| "旧比较缺少原稿基线".to_owned())?;
+            let new_local = comparison.local_text();
+            let rebased = if let Some(prepared) = prepared {
+                if prepared.input.base.as_ref() != old_local
+                    || prepared.input.draft != previous_text
+                    || prepared.original.as_ref() != new_local
+                {
+                    return Err("草稿或原稿在捕获期间变化，请重新比较".to_owned());
+                }
+                prepared.merged
+            } else {
+                rebase_draft(old_local, &previous_text, new_local)
+            };
+            let Some(rebased) = rebased else {
+                self.rebase_conflict = true;
+                return Err("修改重叠、内容歧义或超出安全合并限制".to_owned());
+            };
+            if rebased == new_local {
                 ConflictDraft::fresh(&comparison)?
             } else {
-                Some(ConflictDraft::preserved(&comparison, previous_text)?)
+                Some(ConflictDraft::preserved(&comparison, rebased)?)
             }
         } else {
             ConflictDraft::fresh(&comparison)?
@@ -877,6 +1009,7 @@ impl ConflictDiffModel {
         self.stale_notice = None;
         self.capture_error = None;
         self.capture_pending = false;
+        self.rebase_conflict = false;
         Ok(())
     }
 
@@ -888,8 +1021,11 @@ impl ConflictDiffModel {
         Ok(())
     }
 
-    /// 标记比较过期：保留全部草稿与显示，禁用逐块动作与保存，等待用户重新比较。
+    /// 捕获途中也记录新的过期事件，避免异步结果安装时清掉更新通知。
     pub fn mark_stale(&mut self, notice: Option<String>) {
+        if self.capture_pending {
+            self.capture_invalidated = true;
+        }
         if self.comparison.is_none() {
             return;
         }
@@ -1229,7 +1365,233 @@ mod tests {
         (model, target)
     }
 
-    /// 初始状态必须保持本地原文为草稿且不标脏，默认“保留当前”。
+    /// 构造同一文档的新捕获，使回归覆盖真实的修订更新而非只替换草稿文本。
+    fn recompare_capture(
+        target: &MergeTarget,
+        local: &str,
+        disk: &str,
+    ) -> (DiffCapture, DiffOutcome) {
+        let revision = DocumentRevision(target.base_revision.0 + 1);
+        let local_identity = identity("C:\\docs\\note.md", 101, 30, "local-new");
+        let disk_identity = identity("C:\\docs\\note.md", 111, 40, "disk-new");
+        let capture = DiffCapture {
+            scenario: DiffScenario::ExternalConflict,
+            document_id: Some(target.document_id),
+            target_path: Some(target.target_path.clone()),
+            old: DiffSnapshot::shared(target.document_id, revision, local_identity, local),
+            new: DiffSnapshot::plain(disk).with_identity(disk_identity.clone()),
+            target: Some(MergeTarget {
+                document_id: target.document_id,
+                target_path: target.target_path.clone(),
+                base_revision: revision,
+                disk_identity,
+            }),
+            oversize: None,
+        };
+        let outcome = compute_diff(
+            &capture.old,
+            &capture.new,
+            &DEFAULT_DIFF_BUDGET,
+            &DiffCancellation::new(),
+        )
+        .expect("compute recompare");
+        (capture, outcome)
+    }
+
+    /// 手改与原稿在不同位置更新时，保存的新修订必须包含双方修改。
+    #[test]
+    fn recompare_merges_independent_manual_and_original_edits() {
+        let (mut model, target) = sample_model();
+        model
+            .apply_user_text("draft-one\nkeep\nlocal-two\n")
+            .expect("edit draft");
+        model.mark_stale(None);
+        let (capture, outcome) = recompare_capture(
+            &target,
+            "local-one\nkeep\nnew-original-two\n",
+            "disk-one\nkeep\ndisk-two\n",
+        );
+        model.begin_capture();
+        model
+            .install_recompare(capture, outcome)
+            .expect("recompare");
+        let request = model.begin_save().expect("safe merged save");
+        assert_eq!(request.target.base_revision, DocumentRevision(8));
+        assert_eq!(request.resolved_text, "draft-one\nkeep\nnew-original-two\n");
+    }
+
+    /// 通过选择磁盘块产生的草稿同样与原稿基线绑定，不能覆盖后续原稿输入。
+    #[test]
+    fn recompare_merges_independent_selected_block_and_original_edits() {
+        let (mut model, target) = sample_model();
+        model
+            .apply_block_choice(0, BlockChoice::KeepIncoming)
+            .expect("select disk block");
+        model.mark_stale(None);
+        let (capture, outcome) = recompare_capture(
+            &target,
+            "local-one\nkeep\nnew-original-two\n",
+            "disk-one\nkeep\ndisk-two\n",
+        );
+        model.begin_capture();
+        model
+            .install_recompare(capture, outcome)
+            .expect("recompare");
+        let request = model.begin_save().expect("safe merged save");
+        assert_eq!(request.resolved_text, "disk-one\nkeep\nnew-original-two\n");
+    }
+
+    /// 同一位置修改无法自动判定取舍，必须保留旧草稿且禁止绑定新修订保存。
+    #[test]
+    fn recompare_rejects_overlapping_draft_and_original_edits() {
+        let (mut model, target) = sample_model();
+        model
+            .apply_user_text("draft-one\nkeep\nlocal-two\n")
+            .expect("edit draft");
+        let previous_draft = model.draft_text().to_owned();
+        model.mark_stale(None);
+        let (capture, outcome) = recompare_capture(
+            &target,
+            "original-one\nkeep\nlocal-two\n",
+            "disk-one\nkeep\ndisk-two\n",
+        );
+        model.begin_capture();
+        assert!(model.install_recompare(capture, outcome).is_err());
+        assert_eq!(model.draft_text(), previous_draft);
+        assert!(!model.can_save());
+        assert!(model.begin_save().is_none());
+        assert_eq!(
+            model.comparison().unwrap().target().base_revision,
+            target.base_revision
+        );
+    }
+
+    /// 复刻 QA4 的首行手改加原稿追加，不能把缺少追加内容的草稿写到新修订。
+    #[test]
+    fn recompare_preserves_the_qa4_original_append() {
+        let (_, target) = sample_model();
+        let (first, first_diff) = recompare_capture(&target, "original local\n", "external disk\n");
+        let first_target = first.target.clone().expect("first target");
+        let mut model = ConflictDiffModel::new(ConflictDiffRequest::new(
+            target.document_id,
+            target.target_path.clone(),
+        ));
+        model.begin_capture();
+        model
+            .install_initial_comparison(first, first_diff)
+            .expect("initial capture");
+        model
+            .apply_user_edit(0..0, "manual draft: ")
+            .expect("edit draft");
+        model.mark_stale(None);
+        let (fresh, fresh_diff) = recompare_capture(
+            &first_target,
+            "original local\nNEW ORIGINAL EDIT\n",
+            "external disk\n",
+        );
+        model.begin_capture();
+        match model.install_recompare(fresh, fresh_diff) {
+            Ok(()) => {
+                let request = model.begin_save().expect("merged save");
+                assert!(request.resolved_text.contains("manual draft:"));
+                assert!(request.resolved_text.contains("NEW ORIGINAL EDIT"));
+            }
+            Err(error) => {
+                model.fail_capture(error);
+                assert_eq!(model.draft_text(), "manual draft: original local\n");
+                assert!(model.has_rebase_conflict());
+                assert!(model.begin_save().is_none());
+            }
+        }
+    }
+
+    /// 重叠失败后重复重比、撤销/重做和捕获中再次变化均不得绕过旧基线。
+    #[test]
+    fn conflicting_recompare_preserves_history_until_a_safe_retry() {
+        let (mut model, target) = sample_model();
+        model
+            .apply_user_text("draft-one\nkeep\nlocal-two\n")
+            .unwrap();
+        let changed = "original-one\nkeep\nlocal-two\n";
+        for _ in 0..2 {
+            let (capture, outcome) =
+                recompare_capture(&target, changed, "disk-one\nkeep\ndisk-two\n");
+            model.begin_capture();
+            let error = model
+                .install_recompare(capture, outcome)
+                .expect_err("overlap");
+            model.fail_capture(error);
+            assert!(model.has_rebase_conflict());
+            assert!(model.has_unsaved_draft());
+            assert!(model.begin_save().is_none());
+            assert_eq!(model.draft_text(), "draft-one\nkeep\nlocal-two\n");
+        }
+        model.undo().expect("undo remains available");
+        model.redo().expect("redo remains available");
+        assert!(model.begin_save().is_none());
+        model.undo().expect("undo to old original");
+        let (capture, outcome) = recompare_capture(&target, changed, "disk-one\nkeep\ndisk-two\n");
+        model.begin_capture();
+        model.mark_stale(None);
+        let error = model
+            .install_recompare(capture, outcome)
+            .expect_err("late change");
+        model.fail_capture(error);
+        assert!(model.begin_save().is_none());
+        assert_eq!(model.draft_text(), "local-one\nkeep\nlocal-two\n");
+        let (capture, outcome) = recompare_capture(&target, changed, "disk-one\nkeep\ndisk-two\n");
+        model.begin_capture();
+        model
+            .install_recompare(capture, outcome)
+            .expect("safe retry");
+        let request = model.begin_save().expect("current original can be saved");
+        assert_eq!(request.resolved_text, changed);
+    }
+
+    /// 确认重置也只在新捕获有效后生效；错误、降级和途中失效都保留旧草稿。
+    #[test]
+    fn confirmed_discard_requires_a_fresh_successful_capture() {
+        let (mut model, target) = sample_model();
+        model
+            .apply_user_text("draft-one\nkeep\nlocal-two\n")
+            .unwrap();
+        let changed = "original-one\nkeep\nlocal-two\n";
+        let (capture, outcome) = recompare_capture(&target, changed, "disk-one\nkeep\ndisk-two\n");
+        model.begin_capture();
+        let error = model
+            .install_recompare(capture, outcome)
+            .expect_err("overlap");
+        model.fail_capture(error);
+        let preserved = model.draft_text().to_owned();
+        model.begin_capture();
+        model.fail_capture("read failed".to_owned());
+        assert_eq!(model.draft_text(), preserved);
+        assert!(model.begin_save().is_none());
+        let (capture, outcome) = recompare_capture(&target, changed, "disk-one\nkeep\ndisk-two\n");
+        model.begin_capture();
+        model.mark_stale(None);
+        let error = model
+            .install_discarded_recompare(capture, outcome)
+            .expect_err("late change");
+        model.fail_capture(error);
+        assert_eq!(model.draft_text(), preserved);
+        assert!(model.begin_save().is_none());
+        let (capture, outcome) = recompare_capture(&target, changed, "disk-one\nkeep\ndisk-two\n");
+        model.begin_capture();
+        model
+            .install_discarded_recompare(capture, outcome)
+            .expect("confirmed fresh reset");
+        assert!(!model.has_unsaved_draft());
+        assert_eq!(
+            model
+                .begin_save()
+                .expect("save fresh original")
+                .resolved_text,
+            changed
+        );
+    }
+
+    /// 初始状态保持本地原文为草稿，避免打开比较时意外改变原稿语义。
     #[test]
     fn fresh_model_starts_from_local_edit_and_keeps_blocks_aligned() {
         let (model, _) = sample_model();
@@ -1442,7 +1804,7 @@ mod tests {
         );
 
         // 重新比较返回新绑定与新的本地快照：草稿仍保留，块动作脱离旧坐标。
-        let new_local = "new-local\nkeep\nlocal-two\n";
+        let new_local = "local-one\nkeep\nlocal-two\n";
         let new_disk = "new-disk\nkeep\nlocal-two\n";
         let local_identity = identity("C:\\docs\\note.md", 101, 30, "local-new");
         let disk_identity = identity("C:\\docs\\note.md", 111, 40, "disk-new");
@@ -1648,7 +2010,7 @@ mod tests {
         editable.fail_capture(error);
         assert_eq!(editable.draft_text(), draft_before);
         assert!(!editable.is_readonly());
-        assert!(editable.can_save());
+        assert!(!editable.can_save());
     }
 
     /// 绑定校验必须拒绝其他文档、错误磁盘身份或缺失本地身份的捕获，避免迟到任务串文档。
@@ -1744,7 +2106,7 @@ mod tests {
         assert!(!model.capture_pending());
         assert_eq!(model.capture_error(), Some("读取失败"));
         assert_eq!(model.draft_text(), draft);
-        assert!(model.can_save());
+        assert!(!model.can_save());
     }
 
     /// 块范围内容被外部绕过修改后，自动动作拒绝覆盖并降级标手改，保护用户文本。

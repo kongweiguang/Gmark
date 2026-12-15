@@ -50,7 +50,7 @@ use crate::workbench::Workbench;
 
 use super::tab::{
     ConflictDiffBlockState, ConflictDiffLoadState, ConflictDiffModel, ConflictDiffRequest,
-    ConflictDiffSaveState, conflict_diff_item_id, conflict_diff_uses_inline_layout,
+    ConflictDiffSaveState, PreparedRebase, conflict_diff_item_id, conflict_diff_uses_inline_layout,
 };
 use super::tab_save::{
     ConflictDiffPort, ConflictSaveError, ConflictSaveOutcome, compute_conflict_outcome,
@@ -273,6 +273,9 @@ struct TabFocusHandles {
     keep_current: FocusHandle,
     keep_both: FocusHandle,
     recompare: FocusHandle,
+    discard_draft: FocusHandle,
+    cancel_discard: FocusHandle,
+    confirm_discard: FocusHandle,
     save: FocusHandle,
     retry_capture: FocusHandle,
 }
@@ -287,6 +290,9 @@ impl TabFocusHandles {
             keep_current: cx.focus_handle(),
             keep_both: cx.focus_handle(),
             recompare: cx.focus_handle(),
+            discard_draft: cx.focus_handle(),
+            cancel_discard: cx.focus_handle(),
+            confirm_discard: cx.focus_handle(),
             save: cx.focus_handle(),
             retry_capture: cx.focus_handle(),
         }
@@ -323,6 +329,7 @@ pub struct ConflictDiffTabView {
     _editor_subscription: Option<Subscription>,
     suppress_editor_events: bool,
     capture_generation: u64,
+    confirm_discard: bool,
     save_generation: u64,
     last_reported_dirty: bool,
     last_small_size: f32,
@@ -359,6 +366,7 @@ impl ConflictDiffTabView {
             _editor_subscription: None,
             suppress_editor_events: false,
             capture_generation: 0,
+            confirm_discard: false,
             save_generation: 0,
             last_reported_dirty: false,
             last_small_size: 12.0,
@@ -372,9 +380,20 @@ impl ConflictDiffTabView {
         }
     }
 
-    /// 启动一次后台捕获（首次加载或重新比较）；代次递增，迟到结果不会覆盖新比较或其它标签。
+    /// 普通重比较总是保留草稿；放弃路径必须经独立的二次确认入口。
     fn start_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.model.capture_pending()
+        self.start_capture_with_mode(false, window, cx);
+    }
+
+    /// 后台捕获带上确认模式，但直到新比较完整且未过期时才允许替换草稿。
+    fn start_capture_with_mode(
+        &mut self,
+        discard_draft: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if (discard_draft && !self.model.has_rebase_conflict())
+            || self.model.capture_pending()
             || matches!(
                 self.model.save_state(),
                 ConflictDiffSaveState::Saving | ConflictDiffSaveState::Saved { .. }
@@ -382,21 +401,27 @@ impl ConflictDiffTabView {
         {
             return;
         }
+        self.confirm_discard = false;
         self.model.begin_capture();
         self.capture_generation = self.capture_generation.wrapping_add(1);
         let generation = self.capture_generation;
         let request = self.model.request().clone();
+        let rebase_input = (!discard_draft)
+            .then(|| self.model.rebase_input())
+            .flatten();
         let port = Arc::clone(&self.port);
         let task: Task<()> = cx.spawn_in(window, async move |weak, cx| {
             let result = cx
                 .background_spawn(async move {
                     let capture = port.capture(&request)?;
                     let outcome = compute_conflict_outcome(&capture)?;
-                    Ok::<_, String>((capture, outcome))
+                    let prepared =
+                        rebase_input.map(|input| input.prepare(Arc::clone(&capture.old.text)));
+                    Ok::<_, String>((capture, outcome, prepared))
                 })
                 .await;
             let _ = weak.update_in(cx, |view, window, cx| {
-                view.finish_capture(generation, result, window, cx);
+                view.finish_capture(generation, discard_draft, result, window, cx);
             });
         });
         task.detach();
@@ -404,12 +429,19 @@ impl ConflictDiffTabView {
         cx.notify();
     }
 
-    /// 安装后台捕获结果：首次安装走初始校验，重新比较保留草稿；失败只记录错误，
-    /// 已有比较与草稿继续保留，绝不自动重排或切到其它文档。
+    /// 安装后台结果时复核确认模式；任何捕获错误都保留旧草稿和撤销历史。
     fn finish_capture(
         &mut self,
         generation: u64,
-        result: Result<(super::DiffCapture, super::DiffOutcome), String>,
+        discard_draft: bool,
+        result: Result<
+            (
+                super::DiffCapture,
+                super::DiffOutcome,
+                Option<PreparedRebase>,
+            ),
+            String,
+        >,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -418,9 +450,14 @@ impl ConflictDiffTabView {
         }
         let was_initial = self.model.comparison().is_none();
         match result {
-            Ok((capture, outcome)) => {
+            Ok((capture, outcome, prepared)) => {
                 let installed = if was_initial {
                     self.model.install_initial_comparison(capture, outcome)
+                } else if discard_draft {
+                    self.model.install_discarded_recompare(capture, outcome)
+                } else if prepared.is_some() {
+                    self.model
+                        .install_prepared_recompare(capture, outcome, prepared)
                 } else {
                     self.model.install_recompare(capture, outcome)
                 };
@@ -948,6 +985,14 @@ impl ConflictDiffTabView {
         {
             handles.push(self.action_focus.retry_capture.clone());
         }
+        if self.model.has_rebase_conflict() && !self.model.capture_pending() {
+            if self.confirm_discard {
+                handles.push(self.action_focus.cancel_discard.clone());
+                handles.push(self.action_focus.confirm_discard.clone());
+            } else {
+                handles.push(self.action_focus.discard_draft.clone());
+            }
+        }
         if self.model.can_save() {
             handles.push(self.action_focus.save.clone());
         }
@@ -1286,7 +1331,7 @@ impl Render for ConflictDiffTabView {
 
         let inline = self.use_inline_layout();
         let toolbar = self.render_toolbar(&theme, visual_preferences, zh, inline, small_size, cx);
-        let status_line = self.render_status_line(wb, zh, small_size);
+        let status_line = self.render_status_line(&theme, visual_preferences, zh, small_size, cx);
         let body = self.render_body(&theme, &strings, zh, body_size, small_size, cx);
 
         div()
@@ -1294,8 +1339,27 @@ impl Render for ConflictDiffTabView {
             .debug_selector(|| "conflict-diff-tab-root".to_owned())
             .key_context("ConflictDiffTab")
             .track_focus(&self.focus_handle)
+            .when(self.confirm_discard, |root| {
+                root.on_action(cx.listener(
+                    |this, _: &gmark_ui::actions::DismissTransientUi, window, cx| {
+                        this.confirm_discard = false;
+                        if let Some(editor) = &this.editor {
+                            window.focus(&editor.read(cx).focus_handle(cx), cx);
+                        }
+                        cx.notify();
+                    },
+                ))
+            })
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "tab" {
+                if event.keystroke.key == "escape" && this.confirm_discard {
+                    this.confirm_discard = false;
+                    if let Some(editor) = &this.editor {
+                        window.focus(&editor.read(cx).focus_handle(cx), cx);
+                    }
+                    cx.notify();
+                    window.prevent_default();
+                    cx.stop_propagation();
+                } else if event.keystroke.key == "tab" {
                     this.cycle_tab_focus(event.keystroke.modifiers.shift, window, cx);
                     window.prevent_default();
                     cx.stop_propagation();
@@ -1600,14 +1664,41 @@ impl ConflictDiffTabView {
         row.into_any_element()
     }
 
-    /// 轻量状态说明行：过期/捕获失败/保存失败只显示一行语义色文字，不堆卡片或红色按钮。
+    /// 将无法安全合并的恢复操作放在状态行；默认焦点是取消，失败不丢草稿。
     fn render_status_line(
         &self,
-        wb: &gmark_ui::theme::workbench::WorkbenchThemeTokens,
+        theme: &Theme,
+        visual_preferences: ResolvedVisualPreferences,
         zh: bool,
         small_size: f32,
+        cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (color, message) = if let Some(error) = self.model.capture_error() {
+        let wb = &theme.colors.workbench;
+        let (color, message) = if self.model.has_rebase_conflict() && self.confirm_discard {
+            (
+                wb.warning,
+                pick(
+                    zh,
+                    "放弃比较草稿并从最新原稿重新比较？此操作不可撤销。",
+                    "Discard the comparison draft and recompare from the latest original? This cannot be undone.",
+                ),
+            )
+        } else if let Some(error) = self
+            .model
+            .capture_error()
+            .filter(|_| self.model.has_rebase_conflict())
+        {
+            let message = if zh {
+                SharedString::from(format!(
+                    "原稿与草稿无法安全合并；草稿已保留。重比详情：{error}"
+                ))
+            } else {
+                SharedString::from(format!(
+                    "The original and draft cannot be safely merged; draft kept. Recompare details: {error}"
+                ))
+            };
+            (wb.warning, message)
+        } else if let Some(error) = self.model.capture_error() {
             (wb.warning, SharedString::from(error.to_owned()))
         } else if self.model.capture_pending() && self.model.comparison().is_some() {
             (wb.text_secondary, pick(zh, "正在重新比较…", "Recomparing…"))
@@ -1661,16 +1752,89 @@ impl ConflictDiffTabView {
         } else {
             return None;
         };
-        Some(
-            div()
-                .debug_selector(|| "conflict-diff-status-line".to_owned())
-                .px(px(14.0))
-                .pb(px(4.0))
-                .text_size(px(small_size))
-                .text_color(color)
-                .child(message)
-                .into_any_element(),
-        )
+        let mut row = div()
+            .debug_selector(|| "conflict-diff-status-line".to_owned())
+            .px(px(14.0))
+            .pb(px(4.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .text_size(px(small_size))
+            .text_color(color)
+            .child(message);
+        if self.model.has_rebase_conflict() && !self.model.capture_pending() {
+            if self.confirm_discard {
+                let cancel_entity = cx.entity();
+                let cancel: TabAction = Rc::new(move |window, cx| {
+                    cancel_entity.update(cx, |this, cx| {
+                        this.confirm_discard = false;
+                        if let Some(editor) = &this.editor {
+                            window.focus(&editor.read(cx).focus_handle(cx), cx);
+                        }
+                        cx.notify();
+                    });
+                });
+                let confirm_entity = cx.entity();
+                let confirm: TabAction = Rc::new(move |window, cx| {
+                    confirm_entity.update(cx, |this, cx| {
+                        if this.confirm_discard {
+                            this.start_capture_with_mode(true, window, cx);
+                        }
+                    });
+                });
+                row = row
+                    .child(tab_button(
+                        theme,
+                        visual_preferences,
+                        "conflict-diff-cancel-discard",
+                        Some(pick(zh, "取消", "Cancel")),
+                        None,
+                        ButtonVariant::Ghost,
+                        false,
+                        &self.action_focus.cancel_discard,
+                        None,
+                        false,
+                        cancel,
+                    ))
+                    .child(tab_button(
+                        theme,
+                        visual_preferences,
+                        "conflict-diff-confirm-discard",
+                        Some(pick(zh, "确认放弃并重比", "Discard and recompare")),
+                        None,
+                        ButtonVariant::Secondary,
+                        false,
+                        &self.action_focus.confirm_discard,
+                        None,
+                        false,
+                        confirm,
+                    ));
+            } else {
+                let entity = cx.entity();
+                let ask: TabAction = Rc::new(move |window, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.confirm_discard = true;
+                        window.focus(&this.action_focus.cancel_discard, cx);
+                        cx.notify();
+                    });
+                });
+                row = row.child(tab_button(
+                    theme,
+                    visual_preferences,
+                    "conflict-diff-discard-draft",
+                    Some(pick(zh, "放弃草稿并重比…", "Discard draft and recompare…")),
+                    None,
+                    ButtonVariant::Ghost,
+                    false,
+                    &self.action_focus.discard_draft,
+                    None,
+                    false,
+                    ask,
+                ));
+            }
+        }
+        Some(row.into_any_element())
     }
 
     /// 主体渲染分支：加载/失败/只读降级/宽窄对照；主体始终填满剩余高度并保持内容优先。

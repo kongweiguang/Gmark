@@ -32,6 +32,7 @@ struct FakeConflictPort {
     capture_calls: AtomicUsize,
     save_calls: AtomicUsize,
     last_save_request: Mutex<Option<ConflictSaveRequest>>,
+    capture_results: Mutex<VecDeque<Result<DiffCapture, String>>>,
     save_results: Mutex<VecDeque<Result<ConflictSaveOutcome, ConflictSaveError>>>,
 }
 
@@ -44,8 +45,17 @@ impl FakeConflictPort {
             capture_calls: AtomicUsize::new(0),
             save_calls: AtomicUsize::new(0),
             last_save_request: Mutex::new(None),
+            capture_results: Mutex::new(VecDeque::new()),
             save_results: Mutex::new(VecDeque::new()),
         }
+    }
+
+    /// 预置重比捕获或失败，模拟原稿继续编辑及确认重置后的读取失败。
+    fn push_capture_result(&self, result: Result<DiffCapture, String>) {
+        self.capture_results
+            .lock()
+            .expect("capture results lock")
+            .push_back(result);
     }
 
     /// 预置下一次（或多次）保存结果，按 FIFO 消费以便验证重试与过期路径。
@@ -108,9 +118,18 @@ impl FakeConflictPort {
 }
 
 impl ConflictDiffPort for FakeConflictPort {
+    /// 按队列模拟原稿变化和读取失败，无预置时沿用默认捕获。
     fn capture(&self, request: &ConflictDiffRequest) -> Result<DiffCapture, String> {
         self.capture_calls.fetch_add(1, Ordering::AcqRel);
-        self.build_capture(request)
+        match self
+            .capture_results
+            .lock()
+            .expect("capture results lock")
+            .pop_front()
+        {
+            Some(result) => result,
+            None => self.build_capture(request),
+        }
     }
 
     fn save_resolved(
@@ -538,6 +557,171 @@ fn manual_draft_survives_block_attempt_and_stale_recompare(cx: &mut TestAppConte
         let wb = workbench.read(cx);
         assert!(wb.pane_tree().tab(diff_pane, diff_tab).is_none());
     });
+}
+
+/// 手改与原稿重叠时，Ctrl+S、取消和捕获失败都不得丢草稿；确认后只用新原稿重建。
+#[gpui::test]
+fn recompare_conflict_requires_confirmed_discard_and_preserves_on_failure(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("rebase.md");
+    let doc = MockDocData::new("rebase.md", "alpha\nbeta\n", Some(path.clone()), true);
+    let document_id = doc.lock().expect("doc").document_id;
+    let port = Arc::new(FakeConflictPort::new(document_id, path.clone()));
+    install_port(cx, &port);
+    let (workbench, visual) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    visual.simulate_resize(size(px(1200.0), px(800.0)));
+    let (_origin, _, _) = open_origin(&workbench, visual, &doc);
+    let request = ConflictDiffRequest::new(document_id, path);
+    let (diff_pane, diff_tab) = open_diff_and_pump(&workbench, visual, request.clone());
+    click_selector(visual, "conflict-diff-editor-host");
+    visual.simulate_input("X");
+    visual.run_until_parked();
+
+    let mut changed = port.build_capture(&request).expect("new capture");
+    let new_revision = DocumentRevision(2);
+    let identity = changed.old.identity.clone().expect("local identity");
+    changed.old = DiffSnapshot::shared(document_id, new_revision, identity, "THE NEW ORIGINAL\n");
+    changed.target.as_mut().expect("target").base_revision = new_revision;
+    port.push_capture_result(Ok(changed.clone()));
+    visual.update(|_window, cx| {
+        workbench.update(cx, |wb, cx| mark_conflict_diff_stale(wb, document_id, cx))
+    });
+    click_selector(visual, "conflict-diff-recompare");
+    click_selector(visual, "conflict-diff-editor-host");
+    visual.simulate_keystrokes("ctrl-s");
+    visual.run_until_parked();
+    assert_eq!(
+        port.save_calls.load(Ordering::Acquire),
+        0,
+        "shortcut must not save old draft"
+    );
+    visual.update(|_window, cx| {
+        let item = &workbench
+            .read(cx)
+            .pane_tree()
+            .tab(diff_pane, diff_tab)
+            .expect("draft tab")
+            .item;
+        assert!(has_unsaved_draft(item, cx));
+    });
+
+    // 首次选择放弃仅展示确认，默认焦点为取消；Enter 和 Esc 都保留草稿。
+    click_selector(visual, "conflict-diff-discard-draft");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    click_selector(visual, "conflict-diff-discard-draft");
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert_eq!(port.capture_calls.load(Ordering::Acquire), 2);
+    assert_eq!(port.save_calls.load(Ordering::Acquire), 0);
+    // 关闭仍按未保存草稿确认，选择继续编辑后保留比较稿。
+    visual.update(|window, cx| {
+        workbench.update(cx, |wb, cx| {
+            let _ = wb.request_close_tab(diff_pane, diff_tab, window, cx);
+        });
+    });
+    click_selector(visual, "wb-conflict-draft-keep");
+    visual.update(|_window, cx| {
+        let item = &workbench
+            .read(cx)
+            .pane_tree()
+            .tab(diff_pane, diff_tab)
+            .expect("draft after close cancel")
+            .item;
+        assert!(has_unsaved_draft(item, cx));
+    });
+
+    // 确认后捕获失败，草稿和关闭时的脏状态仍存在，仍可取消或再次尝试。
+    port.push_capture_result(Err("capture failed".to_owned()));
+    click_selector(visual, "conflict-diff-discard-draft");
+    click_selector(visual, "conflict-diff-confirm-discard");
+    visual.update(|_window, cx| {
+        let item = &workbench
+            .read(cx)
+            .pane_tree()
+            .tab(diff_pane, diff_tab)
+            .expect("draft tab")
+            .item;
+        assert!(has_unsaved_draft(item, cx));
+    });
+    click_selector(visual, "conflict-diff-editor-host");
+    visual.simulate_keystrokes("ctrl-s");
+    visual.run_until_parked();
+    assert_eq!(port.save_calls.load(Ordering::Acquire), 0);
+
+    port.push_capture_result(Ok(changed));
+    click_selector(visual, "conflict-diff-discard-draft");
+    click_selector(visual, "conflict-diff-confirm-discard");
+    visual.update(|_window, cx| {
+        let item = &workbench
+            .read(cx)
+            .pane_tree()
+            .tab(diff_pane, diff_tab)
+            .expect("fresh tab")
+            .item;
+        assert!(!has_unsaved_draft(item, cx));
+    });
+    click_selector(visual, "conflict-diff-save");
+    let saved = port.last_save_request().expect("fresh save");
+    assert_eq!(saved.target.base_revision, new_revision);
+    assert_eq!(saved.resolved_text, "THE NEW ORIGINAL\n");
+}
+
+/// 通过实际按钮选块后，重比和再次重比都必须把原稿独立新输入带入保存请求。
+#[gpui::test]
+fn selected_block_recompare_preserves_new_original_through_ctrl_s(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("selected-rebase.md");
+    let doc = MockDocData::new(
+        "selected-rebase.md",
+        "local-one\nkeep\nlocal-two\n",
+        Some(path.clone()),
+        true,
+    );
+    let document_id = doc.lock().expect("doc").document_id;
+    let port = Arc::new(FakeConflictPort::new(document_id, path.clone()));
+    let request = ConflictDiffRequest::new(document_id, path);
+    let mut first = port.build_capture(&request).expect("first capture");
+    let local_identity = first.old.identity.clone().expect("local identity");
+    let disk_identity = first.new.identity.clone().expect("disk identity");
+    first.old = DiffSnapshot::shared(
+        document_id,
+        DocumentRevision(1),
+        local_identity.clone(),
+        "local-one\nkeep\nlocal-two\n",
+    );
+    first.new = DiffSnapshot::plain("disk-one\nkeep\nlocal-two\n").with_identity(disk_identity);
+    port.push_capture_result(Ok(first.clone()));
+    install_port(cx, &port);
+    let (workbench, visual) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    visual.simulate_resize(size(px(1200.0), px(800.0)));
+    let (_origin, _, _) = open_origin(&workbench, visual, &doc);
+    open_diff_and_pump(&workbench, visual, request);
+    click_selector(visual, "conflict-diff-use-disk");
+
+    let mut changed = first;
+    changed.old = DiffSnapshot::shared(
+        document_id,
+        DocumentRevision(2),
+        local_identity,
+        "local-one\nkeep\nNEW ORIGINAL\n",
+    );
+    changed.target.as_mut().expect("target").base_revision = DocumentRevision(2);
+    port.push_capture_result(Ok(changed.clone()));
+    visual.update(|_window, cx| {
+        workbench.update(cx, |wb, cx| mark_conflict_diff_stale(wb, document_id, cx))
+    });
+    click_selector(visual, "conflict-diff-recompare");
+    port.push_capture_result(Ok(changed));
+    click_selector(visual, "conflict-diff-recompare");
+    click_selector(visual, "conflict-diff-editor-host");
+    visual.simulate_keystrokes("ctrl-s");
+    visual.run_until_parked();
+    let saved = port.last_save_request().expect("merged save");
+    assert_eq!(saved.target.base_revision, DocumentRevision(2));
+    assert_eq!(saved.resolved_text, "disk-one\nkeep\nNEW ORIGINAL\n");
 }
 
 /// 保存返回 Stale 保留标签与草稿，显示过期状态并禁止旧绑定再次保存；重新比较后可继续。
