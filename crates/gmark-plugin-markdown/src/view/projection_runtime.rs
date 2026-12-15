@@ -203,6 +203,7 @@ pub(super) struct PendingProjectionInstall {
     removed_entities: Vec<EntityId>,
     footnote_dirty: bool,
     presentation_full: bool,
+    heading_presentation_dirty: bool,
 }
 
 #[derive(Clone)]
@@ -858,6 +859,9 @@ impl MarkdownView {
                 .first()
                 .map(|visible| visible.entity.entity_id());
         }
+        // 先按旧键迁移折叠状态，再运行完整展示同步；避免新物化/替换的标题块
+        // 在完整同步中按新键查到默认未折叠而丢失原有折叠选择。
+        let _ = self.refresh_visible_heading_presentation(cx);
         self.apply_presentation_state_to_blocks(cx);
         // 仅实体窗口水合不改变逻辑结构/折叠；恢复帧前脏位避免滚动触发全量行缓存重建。
         if self.tree.is_virtual() {
@@ -1970,6 +1974,7 @@ impl MarkdownView {
             removed_entities,
             footnote_dirty,
             presentation_full,
+            heading_presentation_dirty: false,
         });
         let _ = self.advance_staged_projection_install(cx);
         if self.projection_runtime.pending_install.is_some() {
@@ -2070,15 +2075,21 @@ impl MarkdownView {
                         .insert(old_entity.entity_id(), shadow.entity_id());
                     pending.changed_roots.push(shadow.clone());
                     pending.removed_entities.push(old_entity.entity_id());
+                    let old_kind = old_entity.read(cx).kind();
                     pending.footnote_dirty |=
                         node_touches_footnote(&node) || block_touches_footnote(old_entity.read(cx));
-                    pending.presentation_full |= matches!(
-                        &node.record.kind,
-                        BlockKind::Heading { .. } | BlockKind::Callout(_) | BlockKind::Table
-                    ) || matches!(
-                        old_entity.read(cx).kind(),
-                        BlockKind::Heading { .. } | BlockKind::Callout(_) | BlockKind::Table
-                    );
+                    let old_heading_level = heading_level(&old_kind);
+                    let new_heading_level = heading_level(&node.record.kind);
+                    let heading_same_level =
+                        old_heading_level.is_some() && old_heading_level == new_heading_level;
+                    pending.presentation_full |=
+                        matches!(&node.record.kind, BlockKind::Callout(_) | BlockKind::Table)
+                            || matches!(&old_kind, BlockKind::Callout(_) | BlockKind::Table)
+                            || (old_heading_level.is_some() || new_heading_level.is_some())
+                                && !heading_same_level;
+                    if heading_same_level {
+                        pending.heading_presentation_dirty = true;
+                    }
                     shadow
                 }
             } else {
@@ -2132,6 +2143,7 @@ impl MarkdownView {
             &pending.removed_entities,
             pending.footnote_dirty,
             pending.presentation_full,
+            pending.heading_presentation_dirty,
             cx,
         ) {
             return false;
@@ -2194,6 +2206,7 @@ impl MarkdownView {
         let mut changed_roots = Vec::new();
         let mut footnote_dirty = false;
         let mut presentation_full = false;
+        let mut heading_presentation_dirty = false;
         for new_index in order {
             let node = refs[new_index].node().clone();
             let entity = if let Some(old_index) = mapping[new_index] {
@@ -2204,16 +2217,21 @@ impl MarkdownView {
                 } else {
                     let old_touches_footnote = block_touches_footnote(old_entity.read(cx));
                     let old_kind = old_entity.read(cx).kind();
+                    let old_heading_level = heading_level(&old_kind);
+                    let new_heading_level = heading_level(&node.record.kind);
+                    let heading_same_level =
+                        old_heading_level.is_some() && old_heading_level == new_heading_level;
                     self.reconcile_existing_block(&old_entity, &node, cx);
                     changed_roots.push(old_entity.clone());
                     footnote_dirty |= node_touches_footnote(&node) || old_touches_footnote;
-                    presentation_full |= matches!(
-                        &node.record.kind,
-                        BlockKind::Heading { .. } | BlockKind::Callout(_) | BlockKind::Table
-                    ) || matches!(
-                        old_kind,
-                        BlockKind::Heading { .. } | BlockKind::Callout(_) | BlockKind::Table
-                    );
+                    presentation_full |=
+                        matches!(&node.record.kind, BlockKind::Callout(_) | BlockKind::Table)
+                            || matches!(&old_kind, BlockKind::Callout(_) | BlockKind::Table)
+                            || (old_heading_level.is_some() || new_heading_level.is_some())
+                                && !heading_same_level;
+                    if heading_same_level {
+                        heading_presentation_dirty = true;
+                    }
                     old_entity
                 }
             } else {
@@ -2254,6 +2272,7 @@ impl MarkdownView {
             &removed_entities,
             footnote_dirty,
             presentation_full,
+            heading_presentation_dirty,
             cx,
         ) {
             return false;
@@ -2274,6 +2293,7 @@ impl MarkdownView {
         removed_entities: &[EntityId],
         footnote_dirty: bool,
         presentation_full: bool,
+        heading_presentation_dirty: bool,
         cx: &mut Context<Self>,
     ) -> bool {
         let revision = Revision::from_u64(self.document.revision());
@@ -2412,6 +2432,12 @@ impl MarkdownView {
         }
         if presentation_full {
             self.apply_presentation_state_to_blocks(cx);
+        } else if heading_presentation_dirty {
+            let visibility_changed = self.refresh_visible_heading_presentation(cx);
+            if visibility_changed {
+                self.rendered_plan_dirty = true;
+                self.visible_render_cache_dirty = true;
+            }
         }
         self.resubscribe_blocks_incremental(&removed_subscriptions, changed_roots, cx);
         self.sync_live_cursor_and_selection(cx);
@@ -2586,7 +2612,7 @@ impl MarkdownView {
         node: &PreparedBlockNode,
         cx: &mut Context<Self>,
     ) -> Entity<Block> {
-        let (record_id, selection, reversed, old_table, old_kind) = {
+        let (record_id, selection, reversed, old_table, old_kind, presentation_state) = {
             let block = old_entity.read(cx);
             (
                 block.record.id,
@@ -2594,8 +2620,18 @@ impl MarkdownView {
                 block.selection_reversed,
                 block.record.table.clone(),
                 block.kind(),
+                (
+                    block.presentation_fold_key.clone(),
+                    block.presentation_fold_heading,
+                    block.presentation_collapsed,
+                ),
             )
         };
+        let preserve_heading_presentation = matches!(
+            (&old_kind, &node.record.kind),
+            (BlockKind::Heading { level: old_level }, BlockKind::Heading { level: new_level })
+                if old_level == new_level
+        );
         let children = node
             .children
             .iter()
@@ -2608,6 +2644,11 @@ impl MarkdownView {
         let entity = cx.new(|cx| {
             let mut block = Block::with_record(cx, record);
             block.children = children;
+            if preserve_heading_presentation {
+                block.presentation_fold_key = presentation_state.0;
+                block.presentation_fold_heading = presentation_state.1;
+                block.presentation_collapsed = presentation_state.2;
+            }
             block.set_read_only(read_only);
             block.set_document_revision(revision);
             let display = block.display_text().to_owned();
@@ -3142,6 +3183,15 @@ impl MarkdownView {
     }
 }
 
+/// 返回标题层级；投影安装据此区分标题纯文字变化与层级/类型结构变化，
+/// 前者只需迁移折叠键，后者才需要全量展示状态刷新。
+fn heading_level(kind: &BlockKind) -> Option<u8> {
+    match kind {
+        BlockKind::Heading { level } => Some(*level),
+        _ => None,
+    }
+}
+
 /// 不物化根实体地计算区域到逻辑根序号的累计前缀索引，供源码行定位与虚拟安装共享。
 fn projection_entry_root_starts(projection: &PreparedProjection) -> Vec<usize> {
     let region_count = projection.region_count();
@@ -3603,6 +3653,15 @@ fn record_update_compatible(old: &BlockRecord, new: &BlockRecord) -> bool {
         return old.title == new.title
             && old.table == new.table
             && old.raw_fallback == new.raw_fallback;
+    }
+    // 同层级标题文本替换继续复用稳定块实体，供折叠键/折叠态迁移；调用方仍受稳定 ID
+    // 或可映射源码范围约束，因此不会把无关结构位置误配成同一标题。
+    if matches!(
+        (&old.kind, &new.kind),
+        (BlockKind::Heading { level: old_level }, BlockKind::Heading { level: new_level })
+            if old_level == new_level
+    ) {
+        return true;
     }
     if old.title == new.title
         && old.table == new.table

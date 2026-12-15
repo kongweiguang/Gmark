@@ -664,7 +664,9 @@ impl MarkdownView {
     /// 从全量逻辑记录构建折叠过滤后的虚拟行计划元数据；只为标题/Callout 读取折叠键文本。
     fn build_virtual_logical_metas(&mut self, cx: &gpui::App) -> Vec<RowBlockMeta> {
         use crate::blocks::CalloutVariant;
-        use crate::view_state::{callout_view_key, heading_view_key};
+        use crate::view_state::{
+            callout_view_key, heading_key_from_normalized, normalized_heading_title,
+        };
 
         let raw = self.tree.virtual_visible_block_metas(None);
         let folding = crate::settings::MarkdownEditorSettings::code_folding(cx);
@@ -690,11 +692,13 @@ impl MarkdownView {
             match &meta.kind {
                 BlockKind::Heading { level } => {
                     let text = meta.fold_text.clone().unwrap_or_default();
-                    let count = heading_counts.entry((*level, text.clone())).or_insert(0);
+                    let normalized_title = normalized_heading_title(&text);
+                    let count = heading_counts
+                        .entry((*level, normalized_title.clone()))
+                        .or_insert(0);
                     let occurrence = *count;
                     *count += 1;
-                    let level_tag = format!("h{level}");
-                    let key = heading_view_key(&[level_tag.as_str()], &text, occurrence);
+                    let key = heading_key_from_normalized(*level, &normalized_title, occurrence);
                     collapsed = self
                         .view_state
                         .collapsed_headings

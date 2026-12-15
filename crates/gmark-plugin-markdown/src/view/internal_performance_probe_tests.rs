@@ -909,6 +909,384 @@ fn run_stale_rejection_probe(cx: &mut TestAppContext) {
     );
 }
 
+/// 内部探针日志使用的块类型标签，避免为同一目标重复传入文本参数。
+fn probe_kind_label(kind: &BlockKind) -> &'static str {
+    match kind {
+        BlockKind::Heading { .. } => "heading",
+        BlockKind::Paragraph => "paragraph",
+        _ => "other",
+    }
+}
+
+/// 在混排文首第 3 行 H2 标题与第 5 行普通段落上执行真实输入处理器单字符输入，
+/// 分别覆盖大纲未初始化/已初始化两种状态；耗时与计数只打印，不变量失败延后统一报告。
+fn run_m13_probe_edit(
+    view: &Entity<MarkdownView>,
+    vcx: &mut VisualTestContext,
+    mode: &'static str,
+    target: &'static str,
+    target_line_zero_based: usize,
+    expected_kind: BlockKind,
+    failures: &mut Vec<String>,
+) {
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.jump_to_source_line(target_line_zero_based, None, cx);
+        });
+    });
+    render_frames(vcx, view, 4);
+    let (block, record_id, kind, before_text) = vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        let entity_id = view_ref
+            .block_entity_for_source_line(target_line_zero_based, cx)
+            .expect("M13 target block entity");
+        let block = view_ref
+            .tree()
+            .block_entity_by_id(entity_id)
+            .expect("M13 target materialized block");
+        let block_ref = block.read(cx);
+        (
+            block.clone(),
+            block_ref.record.id.as_u128(),
+            block_ref.kind(),
+            block_ref.display_text().to_owned(),
+        )
+    });
+    let kind_label = probe_kind_label(&kind);
+    if kind != expected_kind {
+        failures.push(format!(
+            "{mode}/{target}: expected target kind {kind_label}, got {kind:?}"
+        ));
+    }
+    let source_prefix = match &kind {
+        BlockKind::Heading { level } => format!("{} ", "#".repeat(*level as usize)),
+        _ => String::new(),
+    };
+    let expected_source_before = format!("{source_prefix}{before_text}");
+    let source_before = vcx.read(|cx| document_line_text(view.read(cx), target_line_zero_based));
+    if source_before != expected_source_before {
+        failures.push(format!(
+            "{mode}/{target}: source line {source_before:?} != expected {expected_source_before:?}"
+        ));
+    }
+    let before = vcx.read(|cx| collect_snapshot(view.read(cx), cx));
+    let handler_started = Instant::now();
+    vcx.update(|window, cx| {
+        block.update(cx, |block, cx| {
+            let caret = block.display_text().len();
+            block.selected_range = caret..caret;
+            block.replace_text_in_range(None, "x", window, cx);
+        });
+    });
+    let handler_wall_us = u64::try_from(handler_started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let immediate = vcx.read(|cx| collect_snapshot(view.read(cx), cx));
+    let post_started = Instant::now();
+    let settled = settle_projection(vcx, view);
+    render_frames(vcx, view, 2);
+    vcx.run_until_parked();
+    let post_render_wall_us = u64::try_from(post_started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let after = vcx.read(|cx| collect_snapshot(view.read(cx), cx));
+    let expected_text = format!("{before_text}x");
+    let after_text = vcx.read(|cx| {
+        view.read(cx)
+            .tree()
+            .block_entity_by_record_id(uuid::Uuid::from_u128(record_id))
+            .map(|block| block.read(cx).display_text().to_owned())
+    });
+    if after_text.as_deref() != Some(expected_text.as_str()) {
+        failures.push(format!(
+            "{mode}/{target}: edited text mismatch: {after_text:?} != {expected_text:?}"
+        ));
+    }
+    let expected_source_after = format!("{source_prefix}{expected_text}");
+    let source_after = vcx.read(|cx| document_line_text(view.read(cx), target_line_zero_based));
+    if source_after != expected_source_after {
+        failures.push(format!(
+            "{mode}/{target}: authoritative line mismatch: {source_after:?} != {expected_source_after:?}"
+        ));
+    }
+    if !settled {
+        failures.push(format!("{mode}/{target}: projection did not settle"));
+    }
+    let outline_rebuilds_delta = after.derived.outline_rebuilds - before.derived.outline_rebuilds;
+    if outline_rebuilds_delta != 0 {
+        failures.push(format!(
+            "{mode}/{target}: title/paragraph typing must not rebuild outline (delta={outline_rebuilds_delta})"
+        ));
+    }
+    if after.cache_rebuilds != before.cache_rebuilds {
+        failures.push(format!(
+            "{mode}/{target}: visible cache must stay valid (delta={})",
+            after.cache_rebuilds - before.cache_rebuilds
+        ));
+    }
+    if after.revision != before.revision + 1
+        || after.doc_len != before.doc_len + 1
+        || after.doc_lines != before.doc_lines
+        || after.prepared_revision != Some(after.revision)
+        || after.pending_recovery
+        || after.active_jobs != 0
+        || after.pending_jobs != 0
+        || after.staged_pending
+        || after.results_rejected != before.results_rejected
+        || after.installs <= before.installs
+        || after.derived.full_char_recomputes != before.derived.full_char_recomputes
+        || after.derived.background_char_recomputes != before.derived.background_char_recomputes
+        || after.derived.mutation_fallbacks != before.derived.mutation_fallbacks
+        || after.derived.mutation_batches <= before.derived.mutation_batches
+        || after.derived.incremental_char_updates <= before.derived.incremental_char_updates
+        || after.rows != before.rows
+        || after.creations != before.creations
+    {
+        failures.push(format!(
+            "{mode}/{target}: stable edit invariants failed: before={before:?} after={after:?}"
+        ));
+    }
+    println!(
+        "M13PROBE_EDIT mode={mode} target={target} line={} kind={kind_label} \
+         handler_wall_us={handler_wall_us} post_render_wall_us={post_render_wall_us} \
+         outline_rebuilds_delta={outline_rebuilds_delta} \
+         outline_shift_delta={} incremental_char_delta={} full_char_delta={} \
+         background_char_delta={} mutation_fallbacks_delta={} \
+         visible_cache_rebuilds_delta={} rows_before={} rows_after={} \
+         logical_roots={} materialized_before={} materialized_after={} \
+         creations_delta={} releases_delta={} remeasure_requests_delta={} \
+         layout_computations_delta={} sync_updates_delta={} fallbacks_delta={} \
+         installs_delta={} tasks_started_delta={} immediate_sync_delta={} \
+         last_sync_us={} last_sync_span_bytes={} last_parse_us={} \
+         stats_scanned_bytes={:?} stats_rescanned_regions={:?} assets_resident={}",
+        target_line_zero_based + 1,
+        after.derived.outline_shift_updates - before.derived.outline_shift_updates,
+        after.derived.incremental_char_updates - before.derived.incremental_char_updates,
+        after.derived.full_char_recomputes - before.derived.full_char_recomputes,
+        after.derived.background_char_recomputes - before.derived.background_char_recomputes,
+        after.derived.mutation_fallbacks - before.derived.mutation_fallbacks,
+        after.cache_rebuilds - before.cache_rebuilds,
+        before.rows,
+        after.rows,
+        after.logical_roots,
+        before.materialized.len(),
+        after.materialized.len(),
+        after.creations - before.creations,
+        after.releases - before.releases,
+        after.remeasure_requests - before.remeasure_requests,
+        after.layout.layout_computations - before.layout.layout_computations,
+        after.sync_updates - before.sync_updates,
+        after.fallbacks - before.fallbacks,
+        after.installs - before.installs,
+        after.tasks_started - before.tasks_started,
+        immediate.sync_updates - before.sync_updates,
+        after.last_sync_duration_us,
+        after.last_sync_span_bytes,
+        after.last_parse_duration_us,
+        after.last_stats.map(|stats| stats.scanned_bytes),
+        after.last_stats.map(|stats| stats.rescanned_regions),
+        after.assets_resident,
+    );
+}
+
+/// 新增 M13 混排文首对比探针：真实 mixed 文档第 3 行 H2 标题与第 5 行普通段落，
+/// 在大纲未初始化与已初始化状态下各按一键，核对按需大纲、折叠键、重复编号和展示缓存不变量。
+#[gpui::test]
+fn internal_performance_probe_mixed_heading_vs_paragraph_typing(cx: &mut TestAppContext) {
+    cx.update(init_probe_globals);
+    let target_lines = 220_000;
+    let (content, _paragraph_lines, expected_outline_entries) =
+        build_mixed_rich_fixture(target_lines);
+    let bytes = content.len();
+    let (_dir, view, vcx) = open_probe_view("mixed_220k_heading_paragraph.md", &content, cx);
+    render_frames(vcx, &view, 3);
+    let initial = vcx.read(|cx| collect_snapshot(view.read(cx), cx));
+    assert_eq!(initial.doc_lines as usize, target_lines);
+    assert_eq!(initial.doc_len as usize, bytes);
+    assert_eq!(initial.prepared_revision, Some(initial.revision));
+    println!(
+        "M13PROBE_FIXTURE fixture=mixed_220k_lines lines={} bytes={bytes} virtual={} \
+         logical_roots={} materialized={} rows={} expected_outline_entries={expected_outline_entries} \
+         outline_rebuilds={} visible_cache_rebuilds={}",
+        initial.doc_lines,
+        initial.virtual_enabled,
+        initial.logical_roots,
+        initial.materialized.len(),
+        initial.rows,
+        initial.derived.outline_rebuilds,
+        initial.cache_rebuilds,
+    );
+    let mut failures = Vec::new();
+    for (mode, target, line, kind) in [
+        (
+            "uninitialized",
+            "paragraph_line5",
+            4usize,
+            BlockKind::Paragraph,
+        ),
+        (
+            "uninitialized",
+            "heading_line3",
+            2usize,
+            BlockKind::Heading { level: 2 },
+        ),
+    ] {
+        run_m13_probe_edit(&view, vcx, mode, target, line, kind, &mut failures);
+    }
+    let before_demand = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    let demand_started = Instant::now();
+    let outline = vcx.read(|cx| view.read(cx).outline_contribution(cx));
+    let demand_wall_us = u64::try_from(demand_started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let after_demand = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    let line3_title = outline
+        .entries
+        .iter()
+        .find(|entry| entry.source_line == 3)
+        .map(|entry| entry.title.to_string());
+    if outline.entries.len() != expected_outline_entries {
+        failures.push(format!(
+            "demand: outline entries {} != {expected_outline_entries}",
+            outline.entries.len()
+        ));
+    }
+    if line3_title.as_deref() != Some("小节 1x") {
+        failures.push(format!(
+            "demand: heading title changed before outline demand: {line3_title:?}"
+        ));
+    }
+    if after_demand.outline_rebuilds != before_demand.outline_rebuilds + 1 {
+        failures.push(format!(
+            "demand: outline must build once, delta={}",
+            after_demand.outline_rebuilds - before_demand.outline_rebuilds
+        ));
+    }
+    println!(
+        "M13PROBE_DEMAND entries={} wall_us={demand_wall_us} \
+         outline_rebuilds_delta={} line3_title={:?}",
+        outline.entries.len(),
+        after_demand.outline_rebuilds - before_demand.outline_rebuilds,
+        line3_title,
+    );
+    for (mode, target, line, kind) in [
+        (
+            "initialized",
+            "paragraph_line5",
+            4usize,
+            BlockKind::Paragraph,
+        ),
+        (
+            "initialized",
+            "heading_line3",
+            2usize,
+            BlockKind::Heading { level: 2 },
+        ),
+    ] {
+        run_m13_probe_edit(&view, vcx, mode, target, line, kind, &mut failures);
+    }
+    let before_final = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    let final_outline = vcx.read(|cx| view.read(cx).outline_contribution(cx));
+    let final_line3_title = final_outline
+        .entries
+        .iter()
+        .find(|entry| entry.source_line == 3)
+        .map(|entry| entry.title.to_string());
+    let final_metrics = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    if final_line3_title.as_deref() != Some("小节 1xx") {
+        failures.push(format!(
+            "final: outline did not track heading title: {final_line3_title:?}"
+        ));
+    }
+    if final_outline.entries.len() != expected_outline_entries {
+        failures.push(format!(
+            "final: outline entries {} != {expected_outline_entries}",
+            final_outline.entries.len()
+        ));
+    }
+    if final_metrics.outline_rebuilds != before_final.outline_rebuilds {
+        failures.push(format!(
+            "final: repeated outline read/rebuilds changed: {} -> {}",
+            before_final.outline_rebuilds, final_metrics.outline_rebuilds
+        ));
+    }
+    println!(
+        "M13PROBE_FINAL entries={} final_line3_title={:?} outline_rebuilds={} \
+         outline_shift_updates={} outline_rebuilds_unchanged={}",
+        final_outline.entries.len(),
+        final_line3_title,
+        final_metrics.outline_rebuilds,
+        final_metrics.outline_shift_updates,
+        final_metrics.outline_rebuilds == before_final.outline_rebuilds,
+    );
+    if !failures.is_empty() {
+        panic!("M13 probe invariant failures: {failures:#?}");
+    }
+}
+
+/// 非虚拟文档（根数≤256、大小≤512KB）在大纲未初始化时于标题末尾连续键入，
+/// 观测标题键刷新是否退化为每键复制所有非标题块文本；耗时只打印，不设阈值。
+#[gpui::test]
+fn internal_performance_probe_nonvirtual_uninitialized_heading_typing(cx: &mut TestAppContext) {
+    cx.update(init_probe_globals);
+    let mut source = String::from("## 标题\n\n");
+    for index in 0..220usize {
+        if index > 0 {
+            source.push_str("\n\n");
+        }
+        source.push_str(&format!("Paragraph {index} {}", "x".repeat(1800)));
+    }
+    source.push('\n');
+    let (_dir, view, vcx) = open_probe_view("nonvirtual-heading.md", &source, cx);
+    render_frames(vcx, &view, 3);
+    let initial = vcx.read(|cx| collect_snapshot(view.read(cx), cx));
+    assert!(!initial.virtual_enabled);
+    assert_eq!(initial.derived.outline_rebuilds, 0);
+    let heading = vcx.read(|cx| {
+        view.read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .find(|visible| matches!(visible.entity.read(cx).kind(), BlockKind::Heading { .. }))
+            .expect("nonvirtual probe heading")
+            .entity
+            .clone()
+    });
+    let mut handler_walls = Vec::new();
+    for ch in ["a", "b", "c"] {
+        let ch = ch.to_owned();
+        let started = Instant::now();
+        vcx.update(|window, cx| {
+            heading.update(cx, |block, cx| {
+                let caret = block.display_text().len();
+                block.selected_range = caret..caret;
+                block.replace_text_in_range(None, &ch, window, cx);
+            });
+        });
+        handler_walls.push(u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX));
+    }
+    render_frames(vcx, &view, 2);
+    vcx.run_until_parked();
+    let after = vcx.read(|cx| collect_snapshot(view.read(cx), cx));
+    assert_eq!(after.revision, initial.revision + 3);
+    assert_eq!(after.derived.outline_rebuilds, 0);
+    let demand_started = Instant::now();
+    let outline = vcx.read(|cx| view.read(cx).outline_contribution(cx));
+    let demand_wall_us = u64::try_from(demand_started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let after_demand = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    assert_eq!(outline.entries.len(), 1);
+    assert_eq!(outline.entries[0].title.as_ref(), "标题abc");
+    assert_eq!(after_demand.outline_rebuilds, 1);
+    println!(
+        "M13BPROBE_NONVIRTUAL lines={} bytes={} roots={} virtual={} title_handler_wall_us={:?} \
+         outline_rebuilds_delta={} visible_cache_rebuilds_delta={} \
+         demand_wall_us={demand_wall_us} demand_entries={} final_title={}",
+        initial.doc_lines,
+        initial.doc_len,
+        initial.logical_roots,
+        initial.virtual_enabled,
+        handler_walls,
+        after.derived.outline_rebuilds - initial.derived.outline_rebuilds,
+        after.cache_rebuilds - initial.cache_rebuilds,
+        outline.entries.len(),
+        outline.entries[0].title,
+    );
+}
+
 /// 内部性能探针入口：覆盖 1k 行与 100k 行长短混排普通段落的文首/文中/文末单字符输入，
 /// 并附加旧结果拒绝场景；所有断言只针对稳定不变量，耗时字段仅打印供人工与证据文档引用。
 #[gpui::test]

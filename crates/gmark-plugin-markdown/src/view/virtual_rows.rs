@@ -339,6 +339,20 @@ impl VirtualRowPlan {
             .and_then(|ids| ids.first().copied())
     }
 
+    /// 返回当前行计划中该块的标题身份；分组/切片行不单独承载标题时返回 None，
+    /// 让调用方把无法确认的标题事件保守视为需要重建行计划。
+    pub(crate) fn block_is_heading(&self, id: RowBlockId) -> Option<bool> {
+        self.row_indices_for_block(id)
+            .iter()
+            .find_map(|&row_index| match &self.rows.get(row_index)?.body {
+                RowBody::Block {
+                    id: row_id,
+                    is_heading,
+                } if *row_id == id => Some(*is_heading),
+                _ => None,
+            })
+    }
+
     /// 定位代码块指定硬行（0-based）所在的虚拟行；展开的完整代码行与嵌套分组切片均支持。
     pub(crate) fn row_for_code_line(&self, id: RowBlockId, line_index: usize) -> Option<usize> {
         self.row_indices_for_block(id)

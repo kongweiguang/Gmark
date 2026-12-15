@@ -420,3 +420,43 @@ fn normalize_key_part(value: &str) -> String {
         .join(" ")
         .to_lowercase()
 }
+
+/// 标题重复序号分组使用的归一化标题；大小写与空白差异必须共享同一分组，
+/// 否则 `heading_view_key` 虽归一化标题，仍会为实际同键的重复标题分配相同序号。
+pub(crate) fn normalized_heading_title(title: &str) -> String {
+    normalize_key_part(title)
+}
+
+/// 由同一归一化标题结果生成单层标题折叠键；调用方已计算分组时复用，
+/// 避免重复归一化并确保大纲、块键、虚拟行计划与无障碍语义完全一致。
+pub(crate) fn heading_key_from_normalized(
+    level: u8,
+    normalized_title: &str,
+    ordinal: usize,
+) -> String {
+    format!("heading/h{level}/{normalized_title}#{ordinal}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 固定归一化分组与单层键生成工具同公共 `heading_view_key` 的格式完全一致，
+    /// 防止调用点各自计数时再次出现大小写/空白标题键碰撞。
+    #[test]
+    fn normalized_heading_helpers_match_public_key_format() {
+        assert_eq!(
+            normalized_heading_title("  Same   Title "),
+            normalized_heading_title("same title")
+        );
+        let normalized = normalized_heading_title("Same Title");
+        assert_eq!(
+            heading_key_from_normalized(2, &normalized, 1),
+            heading_view_key(&["h2"], "same   title", 1)
+        );
+        assert_eq!(
+            heading_key_from_normalized(2, &normalized, 0),
+            "heading/h2/same title#0"
+        );
+    }
+}

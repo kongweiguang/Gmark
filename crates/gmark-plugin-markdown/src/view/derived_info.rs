@@ -57,10 +57,28 @@ pub(crate) struct EditDelta {
     pub(crate) line_delta: i64,
 }
 
+/// 记录经行语义校验的标题纯文字变更；只有单行、同层级且能在缓存中唯一定位时才走原地更新。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HeadingTitleEdit {
+    pub(crate) old_range: Range<usize>,
+    pub(crate) level: u8,
+    pub(crate) title: String,
+}
+
+/// 大纲中重复标题编号或标题文字变化引起折叠键迁移的最小描述；
+/// 调用方据此同步已物化块与折叠状态，避免重建全部标题。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct HeadingKeyUpdate {
+    pub(super) record_id: u128,
+    pub(super) old_key: String,
+    pub(super) new_key: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct MutationAnalysis {
     pub(crate) edits: Vec<EditDelta>,
     pub(crate) headings: bool,
+    pub(crate) heading_title: Option<HeadingTitleEdit>,
     pub(crate) footnotes: bool,
     pub(crate) references: bool,
 }
@@ -363,8 +381,8 @@ fn is_code_fence_line(line: &str) -> bool {
 #[derive(PartialEq, Eq)]
 enum HeadingFact {
     Atx(u8, String),
-    SetextUnderline(String),
-    SetextTitle(String),
+    SetextUnderline(u8, String),
+    SetextTitle(u8, String),
 }
 
 #[derive(PartialEq, Eq)]
@@ -379,13 +397,16 @@ fn line_dependency_facts(line: &str, next_line: Option<&str>) -> LineDependencyF
     if let Some((level, title)) = BlockKind::parse_atx_heading_line(line) {
         headings.push(HeadingFact::Atx(level, title));
     }
-    if BlockKind::parse_setext_underline(line).is_some() {
+    if let Some(level) = BlockKind::parse_setext_underline(line) {
         // 下划线/分隔线是否与上一行组成 Setext 标题无法仅凭本行确定，保守视为标题依赖触达。
-        headings.push(HeadingFact::SetextUnderline(line.trim_end().to_owned()));
-    } else if next_line.is_some_and(|next| BlockKind::parse_setext_underline(next).is_some())
+        headings.push(HeadingFact::SetextUnderline(
+            level,
+            line.trim_end().to_owned(),
+        ));
+    } else if let Some(level) = next_line.and_then(BlockKind::parse_setext_underline)
         && !line.trim().is_empty()
     {
-        headings.push(HeadingFact::SetextTitle(line.trim_end().to_owned()));
+        headings.push(HeadingFact::SetextTitle(level, line.trim_end().to_owned()));
     }
     let footnote_definition =
         parse_footnote_definition_head(line).map(|_| line.trim_end().to_owned());
@@ -415,13 +436,35 @@ struct ChainDerivedUpdate {
     analysis: MutationAnalysis,
 }
 
+/// 判断标题事实是否只是同一标题、同一层级的可见文字变化；层级、形态或 Setext 下划线变化
+/// 都保留为结构变化，避免把需要重新编号/重排的改动误当成局部文字更新。
+fn heading_title_change(old: &[HeadingFact], new: &[HeadingFact]) -> Option<(u8, String)> {
+    let (level, new_title) = match (old, new) {
+        ([HeadingFact::Atx(old_level, old_title)], [HeadingFact::Atx(new_level, new_title)])
+            if old_level == new_level && old_title != new_title =>
+        {
+            (*new_level, new_title.as_str())
+        }
+        (
+            [HeadingFact::SetextTitle(old_level, old_title)],
+            [HeadingFact::SetextTitle(new_level, new_title)],
+        ) if old_level == new_level && old_title != new_title => (*new_level, new_title.as_str()),
+        _ => return None,
+    };
+    let title = InlineTextTree::from_markdown(new_title)
+        .visible_text()
+        .trim()
+        .to_owned();
+    Some((level, title))
+}
+
 /// 为一条旧/新快照范围生成门控结果；跨行改动与围栏代码边界保守刷新依赖。
 fn analyze_edit_pair(
     old_snapshot: &DocumentSnapshot,
     new_snapshot: &DocumentSnapshot,
     old_range: Range<usize>,
     new_range: Range<usize>,
-) -> Result<(EditDelta, bool, bool, bool), DerivedFallback> {
+) -> Result<(EditDelta, bool, Option<HeadingTitleEdit>, bool, bool), DerivedFallback> {
     let old_text = read_snapshot_range(old_snapshot, old_range.clone())?;
     let new_text = read_snapshot_range(new_snapshot, new_range.clone())?;
     let old_newlines = old_text.bytes().filter(|byte| *byte == b'\n').count();
@@ -446,11 +489,13 @@ fn analyze_edit_pair(
         .split('\n')
         .zip(new_context.text.split('\n'))
         .any(|(old, new)| leading_indent_bytes(old) != leading_indent_bytes(new));
-    let (headings, footnotes) =
+    let (headings, heading_title, footnotes) =
         if truncated || line_shape_changed || fence_changed || indentation_changed {
-            (true, true)
+            (true, None, true)
         } else {
             let mut headings = false;
+            let mut heading_structural = false;
+            let mut heading_title: Option<HeadingTitleEdit> = None;
             let mut footnotes = false;
             let mut old_lines = old_context.text.split('\n').peekable();
             let mut new_lines = new_context.text.split('\n').peekable();
@@ -465,11 +510,36 @@ fn analyze_edit_pair(
                     .or(new_context.next_line.as_deref());
                 let old_facts = line_dependency_facts(old_line, old_next);
                 let new_facts = line_dependency_facts(new_line, new_next);
-                headings |= old_facts.headings != new_facts.headings;
+                if old_facts.headings != new_facts.headings {
+                    headings = true;
+                    if heading_structural || heading_title.is_some() {
+                        heading_structural = true;
+                        heading_title = None;
+                    } else if let Some((level, title)) =
+                        heading_title_change(&old_facts.headings, &new_facts.headings)
+                    {
+                        heading_title = Some(HeadingTitleEdit {
+                            old_range: old_range.clone(),
+                            level,
+                            title,
+                        });
+                    } else {
+                        heading_structural = true;
+                        heading_title = None;
+                    }
+                }
                 footnotes |= old_facts.footnote_definition != new_facts.footnote_definition
                     || old_facts.footnote_references != new_facts.footnote_references;
             }
-            (headings, footnotes)
+            (
+                headings,
+                if heading_structural {
+                    None
+                } else {
+                    heading_title
+                },
+                footnotes,
+            )
         };
     Ok((
         EditDelta {
@@ -478,6 +548,7 @@ fn analyze_edit_pair(
             line_delta,
         },
         headings,
+        heading_title,
         footnotes,
         references,
     ))
@@ -490,11 +561,12 @@ fn analyze_span(
     old_range: Range<usize>,
     new_range: Range<usize>,
 ) -> Result<MutationAnalysis, DerivedFallback> {
-    let (edit, headings, footnotes, references) =
+    let (edit, headings, heading_title, footnotes, references) =
         analyze_edit_pair(old_snapshot, new_snapshot, old_range, new_range)?;
     Ok(MutationAnalysis {
         edits: vec![edit],
         headings,
+        heading_title,
         footnotes,
         references,
     })
@@ -655,6 +727,8 @@ pub(crate) fn analyze_mutation(
     let new_len = new_snapshot.len();
     let normalized = normalize_mutation(old_len, new_len, mutation)?;
     let mut analysis = MutationAnalysis::default();
+    let mut heading_title: Option<HeadingTitleEdit> = None;
+    let mut heading_structural = false;
     for edit in &normalized {
         if edit.old_range.len() > MAX_COUNT_SEGMENT_BYTES
             || edit.replacement_len > MAX_COUNT_SEGMENT_BYTES
@@ -662,25 +736,45 @@ pub(crate) fn analyze_mutation(
             return Err(DerivedFallback::ContextTooLarge);
         }
         let new_range = edit.new_start..edit.new_start + edit.replacement_len;
-        let (delta, headings, footnotes, references) = analyze_edit_pair(
+        let (delta, headings, pair_heading_title, footnotes, references) = analyze_edit_pair(
             old_snapshot,
             new_snapshot,
             edit.old_range.clone(),
             new_range,
         )?;
         analysis.edits.push(delta);
-        analysis.headings |= headings;
+        if headings {
+            analysis.headings = true;
+            if heading_structural || heading_title.is_some() || pair_heading_title.is_none() {
+                heading_structural = true;
+                heading_title = None;
+            } else {
+                heading_title = pair_heading_title;
+            }
+        }
         analysis.footnotes |= footnotes;
         analysis.references |= references;
     }
+    // 多编辑批次需同时调整多个标题编号与范围时交回完整重建，避免引入二阶索引同步。
+    if analysis.edits.len() != 1 {
+        heading_title = None;
+    }
+    analysis.heading_title = if analysis.headings && !heading_structural {
+        heading_title
+    } else {
+        None
+    };
     Ok(analysis)
 }
 
 #[derive(Clone)]
 struct CachedOutlineEntry {
     entity_id: EntityId,
+    record_id: u128,
     id: String,
     title: String,
+    /// 与标题键相同的归一化分组文本；标题编辑时仅比较此字段，避免每键重新归一化。
+    normalized_title: String,
     level: u8,
     source_byte_start: usize,
     source_byte_end: usize,
@@ -766,6 +860,40 @@ impl DerivedViewState {
         cache.initialized = true;
     }
 
+    /// 结构变化重建大纲时按稳定块身份对照旧键，产出需要迁移折叠状态的标题键更新；
+    /// 已移除标题的旧状态不主动迁移，避免新复用同键的标题继承到旧折叠选择。
+    fn replace_outline_with_key_migration(
+        &self,
+        entries: Vec<CachedOutlineEntry>,
+        revision: u64,
+    ) -> Vec<HeadingKeyUpdate> {
+        let old_keys: HashMap<u128, String> = {
+            let cache = self.outline.borrow();
+            if cache.initialized {
+                cache
+                    .entries
+                    .iter()
+                    .map(|entry| (entry.record_id, entry.id.clone()))
+                    .collect()
+            } else {
+                HashMap::new()
+            }
+        };
+        let updates = entries
+            .iter()
+            .filter_map(|entry| {
+                let old_key = old_keys.get(&entry.record_id)?;
+                (old_key != &entry.id).then(|| HeadingKeyUpdate {
+                    record_id: entry.record_id,
+                    old_key: old_key.clone(),
+                    new_key: entry.id.clone(),
+                })
+            })
+            .collect();
+        self.store_outline(entries, revision);
+        updates
+    }
+
     pub(super) fn initial_character_count(&self) -> (u64, usize) {
         (self.revision, self.char_count)
     }
@@ -843,13 +971,147 @@ impl DerivedViewState {
         self.metrics.outline_shift_updates += u64::from(shifted > 0);
         true
     }
+
+    /// 标题纯文字变化时在原缓存项上更新标题/键并重算受影响重复标题编号；
+    /// 只有单编辑、唯一命中且层级未变才原地成功，否则由调用方完整重建保证正确。
+    fn apply_outline_title_edit(
+        &self,
+        analysis: &MutationAnalysis,
+        revision: u64,
+        new_document_len: usize,
+    ) -> Option<(Vec<HeadingKeyUpdate>, bool)> {
+        use crate::view_state::{heading_key_from_normalized, normalized_heading_title};
+        let edit = analysis.heading_title.as_ref()?;
+        let delta = analysis.edits.first()?;
+        if analysis.edits.len() != 1 || delta.line_delta != 0 {
+            return None;
+        }
+        // 缓存条目范围属于旧快照；文末无换行插入点的 EOF 判定必须使用旧文档长度。
+        let old_document_len =
+            usize::try_from(new_document_len as i128 - delta.byte_delta as i128).ok()?;
+        let mut cache = self.outline.borrow_mut();
+        if !cache.initialized {
+            return None;
+        }
+        let range = &delta.old_range;
+        let mut matched = None;
+        for (index, entry) in cache.entries.iter().enumerate() {
+            if edit_range_overlaps_outline_entry(
+                range,
+                entry.source_byte_start,
+                entry.source_byte_end,
+                old_document_len,
+            ) {
+                if matched.is_some() {
+                    return None;
+                }
+                matched = Some(index);
+            }
+        }
+        let index = matched?;
+        let old_level = cache.entries[index].level;
+        let new_level = edit.level;
+        if old_level != new_level {
+            return None;
+        }
+        let old_normalized = cache.entries[index].normalized_title.clone();
+        let new_title = edit.title.trim().to_owned();
+        let new_normalized = normalized_heading_title(&new_title);
+        let shift = |value: usize, delta: i64| -> Option<usize> {
+            usize::try_from(value as i128 + delta as i128).ok()
+        };
+        for (entry_index, entry) in cache.entries.iter_mut().enumerate() {
+            if entry_index == index {
+                entry.source_byte_end = shift(entry.source_byte_end, delta.byte_delta)?;
+            } else if entry_index > index {
+                entry.source_byte_start = shift(entry.source_byte_start, delta.byte_delta)?;
+                entry.source_byte_end = shift(entry.source_byte_end, delta.byte_delta)?;
+                entry.source_line =
+                    usize::try_from(entry.source_line as i128 + delta.line_delta as i128).ok()?;
+            }
+        }
+        let shifted = delta.byte_delta != 0;
+        let mut changed = Vec::new();
+        if old_normalized != new_normalized {
+            let mut old_count = 0usize;
+            let mut new_count = 0usize;
+            for entry in &cache.entries[..index] {
+                if entry.level == old_level && entry.normalized_title == old_normalized {
+                    old_count += 1;
+                }
+                if entry.level == new_level && entry.normalized_title == new_normalized {
+                    new_count += 1;
+                }
+            }
+            let new_id = heading_key_from_normalized(new_level, &new_normalized, new_count);
+            let edited = &mut cache.entries[index];
+            edited.title = new_title;
+            edited.normalized_title = new_normalized.clone();
+            let old_id = std::mem::replace(&mut edited.id, new_id.clone());
+            if old_id != new_id {
+                changed.push(HeadingKeyUpdate {
+                    record_id: edited.record_id,
+                    old_key: old_id,
+                    new_key: new_id,
+                });
+            }
+            new_count += 1;
+            for entry in &mut cache.entries[index + 1..] {
+                if entry.level == old_level && entry.normalized_title == old_normalized {
+                    let id = heading_key_from_normalized(old_level, &old_normalized, old_count);
+                    old_count += 1;
+                    if entry.id != id {
+                        let old_id = std::mem::replace(&mut entry.id, id.clone());
+                        changed.push(HeadingKeyUpdate {
+                            record_id: entry.record_id,
+                            old_key: old_id,
+                            new_key: id,
+                        });
+                    }
+                } else if entry.level == new_level && entry.normalized_title == new_normalized {
+                    let id = heading_key_from_normalized(new_level, &new_normalized, new_count);
+                    new_count += 1;
+                    if entry.id != id {
+                        let old_id = std::mem::replace(&mut entry.id, id.clone());
+                        changed.push(HeadingKeyUpdate {
+                            record_id: entry.record_id,
+                            old_key: old_id,
+                            new_key: id,
+                        });
+                    }
+                }
+            }
+        } else {
+            // 仅大小写或空白变化时归一化键不变，只更新展示标题原文即可。
+            cache.entries[index].title = new_title;
+        }
+        cache.revision = revision;
+        Some((changed, shifted))
+    }
+}
+
+/// 判断一次编辑范围是否命中缓存的标题源码行；空范围插入在行尾也命中该标题，
+/// 覆盖文末无换行标题（插入点等于旧文档长度）而不误配上一行。
+fn edit_range_overlaps_outline_entry(
+    edit_range: &Range<usize>,
+    entry_start: usize,
+    entry_end: usize,
+    document_len: usize,
+) -> bool {
+    if edit_range.is_empty() {
+        edit_range.start >= entry_start
+            && (edit_range.start < entry_end
+                || (edit_range.start == entry_end && edit_range.start == document_len))
+    } else {
+        edit_range.start < entry_end && edit_range.end > entry_start
+    }
 }
 
 /// 用 C4 根块源码行接口收集标题，不物化全文行数组；虚拟文档只访问持久区域树中
 /// 可能产出标题的子树与节点，纯段落/空白文档可在根汇总处直接判定为空，不遍历十万根。
 fn collect_outline_entries(view: &MarkdownView, cx: &App) -> Vec<CachedOutlineEntry> {
+    use crate::view_state::{heading_key_from_normalized, normalized_heading_title};
     if view.tree.is_virtual() {
-        use crate::view_state::heading_view_key;
         let Some(projection) = view.tree.virtual_projection_arc() else {
             return Vec::new();
         };
@@ -883,11 +1145,14 @@ fn collect_outline_entries(view: &MarkdownView, cx: &App) -> Vec<CachedOutlineEn
                             }
                         });
                         let title = node.record.title.visible_text();
-                        let count = heading_counts.entry((level, title.clone())).or_insert(0);
+                        let normalized_title = normalized_heading_title(&title);
+                        let count = heading_counts
+                            .entry((level, normalized_title.clone()))
+                            .or_insert(0);
                         let occurrence = *count;
                         *count += 1;
-                        let level_tag = format!("h{level}");
-                        let entry_id = heading_view_key(&[level_tag.as_str()], &title, occurrence);
+                        let entry_id =
+                            heading_key_from_normalized(level, &normalized_title, occurrence);
                         let zero_based_line = view
                             .document
                             .line_for_offset(root_byte_start as u64)
@@ -905,8 +1170,10 @@ fn collect_outline_entries(view: &MarkdownView, cx: &App) -> Vec<CachedOutlineEn
                             .unwrap_or_else(|| EntityId::from(0));
                         entries.push(CachedOutlineEntry {
                             entity_id,
+                            record_id: node_id.as_u128(),
                             id: entry_id,
                             title: title.trim().to_owned(),
+                            normalized_title,
                             level,
                             source_byte_start,
                             source_byte_end,
@@ -923,17 +1190,21 @@ fn collect_outline_entries(view: &MarkdownView, cx: &App) -> Vec<CachedOutlineEn
         return entries;
     }
     let mut entries = Vec::new();
-    for (index, visible) in view.tree.visible_blocks().iter().enumerate() {
+    let mut heading_counts: HashMap<(u8, String), usize> = HashMap::new();
+    for visible in view.tree.visible_blocks() {
         let block = visible.entity.read(cx);
         let BlockKind::Heading { level } = block.kind() else {
             continue;
         };
-        let title = block.display_text().trim().to_owned();
-        let entry_id = block
-            .presentation_fold_key
-            .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_else(|| format!("heading:{level}:{index}"));
+        let text = block.display_text().to_owned();
+        let normalized_title = normalized_heading_title(&text);
+        let count = heading_counts
+            .entry((level, normalized_title.clone()))
+            .or_insert(0);
+        let occurrence = *count;
+        *count += 1;
+        let entry_id = heading_key_from_normalized(level, &normalized_title, occurrence);
+        let title = text.trim().to_owned();
         let zero_based_line = view.block_start_line_zero_based(visible.entity.entity_id(), cx);
         let (source_byte_start, source_byte_end) = view
             .document
@@ -942,8 +1213,10 @@ fn collect_outline_entries(view: &MarkdownView, cx: &App) -> Vec<CachedOutlineEn
             .unwrap_or((0, 0));
         entries.push(CachedOutlineEntry {
             entity_id: visible.entity.entity_id(),
+            record_id: block.record.id.as_u128(),
             id: entry_id,
             title,
+            normalized_title,
             level,
             source_byte_start,
             source_byte_end,
@@ -1127,16 +1400,61 @@ impl MarkdownView {
             .store(current_revision, Ordering::Release);
         self.derived.metrics.incremental_char_updates += 1;
         let outline_initialized = self.derived.outline_is_initialized();
-        let rebuild_outline = analysis.headings
-            || (outline_initialized
-                && !analysis.edits.is_empty()
-                && !self.derived.apply_outline_shift(&analysis));
-        if rebuild_outline {
-            let outline = collect_outline_entries(self, cx);
-            self.derived.store_outline(outline, current_revision);
-            self.derived.metrics.outline_rebuilds += 1;
-        } else if outline_initialized && self.derived.outline_revision() != Some(current_revision) {
-            self.derived.set_outline_revision(current_revision);
+        if analysis.headings {
+            let title_edit_handled = if outline_initialized
+                && analysis.heading_title.is_some()
+                && let Some((changed_keys, shifted)) = self.derived.apply_outline_title_edit(
+                    &analysis,
+                    current_revision,
+                    current_snapshot.len(),
+                ) {
+                if shifted {
+                    self.derived.metrics.outline_shift_updates += 1;
+                }
+                let visibility_changed = self.apply_heading_key_updates(&changed_keys, cx);
+                if visibility_changed {
+                    self.rendered_plan_dirty = true;
+                    self.visible_render_cache_dirty = true;
+                }
+                true
+            } else {
+                false
+            };
+            if !title_edit_handled {
+                let mut key_updates = Vec::new();
+                if outline_initialized {
+                    let entries = collect_outline_entries(self, cx);
+                    key_updates = self
+                        .derived
+                        .replace_outline_with_key_migration(entries, current_revision);
+                    self.derived.metrics.outline_rebuilds += 1;
+                }
+                if analysis.heading_title.is_some() {
+                    let visibility_changed = self.refresh_visible_heading_presentation(cx);
+                    if visibility_changed {
+                        self.rendered_plan_dirty = true;
+                        self.visible_render_cache_dirty = true;
+                    }
+                } else {
+                    if !key_updates.is_empty() {
+                        let _ = self.apply_heading_key_updates(&key_updates, cx);
+                    } else if !outline_initialized {
+                        // 未初始化大纲时也按旧折叠键迁移层级/标题结构变化前的折叠选择。
+                        let _ = self.refresh_visible_heading_presentation(cx);
+                    }
+                    self.apply_presentation_state_to_blocks(cx);
+                }
+            }
+        } else if outline_initialized {
+            let shift_failed =
+                !analysis.edits.is_empty() && !self.derived.apply_outline_shift(&analysis);
+            if shift_failed {
+                let outline = collect_outline_entries(self, cx);
+                self.derived.store_outline(outline, current_revision);
+                self.derived.metrics.outline_rebuilds += 1;
+            } else if self.derived.outline_revision() != Some(current_revision) {
+                self.derived.set_outline_revision(current_revision);
+            }
         }
         if analysis.footnotes {
             self.rebuild_footnote_registry_now(cx);
@@ -1577,8 +1895,10 @@ mod tests {
     fn outline_shift_moves_only_suffix_and_rejects_overlapping_heading() {
         let entry = |id: u64, start: usize, line: usize| CachedOutlineEntry {
             entity_id: EntityId::from(id),
+            record_id: id as u128,
             id: format!("h{id}"),
             title: format!("title{id}"),
+            normalized_title: format!("title{id}"),
             level: 1,
             source_byte_start: start,
             source_byte_end: start + 8,

@@ -11,9 +11,40 @@ use crate::blocks::{Block, BlockKind};
 use crate::markdown::table::TableColumnLayout;
 use crate::projection::PreparedProjection;
 use crate::tree::VisibleBlock;
-use crate::view_state::{callout_view_key, heading_view_key, table_view_key};
+use crate::view_state::{
+    SharedMarkdownViewState, callout_view_key, heading_key_from_normalized,
+    normalized_heading_title, table_view_key,
+};
 
 use super::MarkdownView;
+use super::derived_info::HeadingKeyUpdate;
+
+/// 原子迁移一组标题键在折叠表里的状态：先快照所有旧键值，再统一移除旧/新键并写回，
+/// 避免重复标题序号前移或互换时后标题读到已被前标题删除/覆盖的折叠选择。
+fn migrate_heading_collapse_map(
+    collapsed: &mut HashMap<String, bool>,
+    migrations: &[(String, String)],
+) {
+    let values: Vec<(String, String, Option<bool>)> = migrations
+        .iter()
+        .map(|(old_key, new_key)| {
+            (
+                old_key.clone(),
+                new_key.clone(),
+                collapsed.get(old_key).copied(),
+            )
+        })
+        .collect();
+    for (old_key, new_key, _) in &values {
+        collapsed.remove(old_key);
+        collapsed.remove(new_key);
+    }
+    for (_, new_key, value) in &values {
+        if let Some(value) = value {
+            collapsed.insert(new_key.clone(), *value);
+        }
+    }
+}
 
 impl MarkdownView {
     /// 从当前共享文档强制同步重建投影与块树（初始打开、重载及显式恢复路径）。
@@ -54,17 +85,17 @@ impl MarkdownView {
         let mut table_counts: HashMap<String, usize> = HashMap::new();
 
         for visible in self.tree.visible_blocks() {
-            let (kind, text) = {
-                let block = visible.entity.read(cx);
-                (block.kind(), block.display_text().to_owned())
-            };
+            let kind = visible.entity.read(cx).kind();
             match kind {
                 BlockKind::Heading { level } => {
-                    let count = heading_counts.entry((level, text.clone())).or_insert(0);
+                    let text = visible.entity.read(cx).display_text().to_owned();
+                    let normalized_title = normalized_heading_title(&text);
+                    let count = heading_counts
+                        .entry((level, normalized_title.clone()))
+                        .or_insert(0);
                     let occurrence = *count;
                     *count += 1;
-                    let level_tag = format!("h{level}");
-                    let key = heading_view_key(&[level_tag.as_str()], &text, occurrence);
+                    let key = heading_key_from_normalized(level, &normalized_title, occurrence);
                     let collapsed = self
                         .view_state
                         .collapsed_headings
@@ -79,6 +110,7 @@ impl MarkdownView {
                     });
                 }
                 BlockKind::Callout(variant) => {
+                    let text = visible.entity.read(cx).display_text().to_owned();
                     let variant_key = variant.marker().to_owned();
                     let count = callout_counts
                         .entry((variant_key.clone(), text.clone()))
@@ -140,6 +172,162 @@ impl MarkdownView {
                 }
             }
         }
+    }
+
+    /// 批量迁移标题折叠键并更新已物化块；先整体迁移折叠状态再写块，
+    /// 避免重复标题编号前移/互换时后处理标题继承前一个标题的折叠选择。
+    pub(super) fn apply_heading_key_updates(
+        &mut self,
+        updates: &[HeadingKeyUpdate],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if updates.is_empty() {
+            return false;
+        }
+        self.migrate_collapsed_heading_keys(updates, cx);
+        let mut pending = Vec::new();
+        let mut repaired_collapsed_keys = Vec::new();
+        for update in updates {
+            let Some(block) = self
+                .tree
+                .block_entity_by_record_id(uuid::Uuid::from_u128(update.record_id))
+            else {
+                continue;
+            };
+            let (old_key, old_heading, old_collapsed) = {
+                let block_ref = block.read(cx);
+                (
+                    block_ref.presentation_fold_key.clone(),
+                    block_ref.presentation_fold_heading,
+                    block_ref.presentation_collapsed,
+                )
+            };
+            // 同一标题身份变更折叠键时沿用自身折叠态；首次获得折叠键的块才读取视图状态。
+            let collapsed = if old_heading {
+                old_collapsed
+            } else {
+                self.view_state
+                    .collapsed_headings
+                    .get(&update.new_key)
+                    .copied()
+                    .unwrap_or(false)
+            };
+            if old_heading
+                && old_collapsed
+                && !self
+                    .view_state
+                    .collapsed_headings
+                    .get(&update.new_key)
+                    .copied()
+                    .unwrap_or(false)
+            {
+                self.view_state
+                    .collapsed_headings
+                    .insert(update.new_key.clone(), true);
+                repaired_collapsed_keys.push(update.new_key.clone());
+            }
+            let key_same = old_key.as_deref() == Some(update.new_key.as_str());
+            if key_same && old_heading && old_collapsed == collapsed {
+                continue;
+            }
+            pending.push((block, old_collapsed, update.new_key.clone(), collapsed));
+        }
+        if !repaired_collapsed_keys.is_empty()
+            && let Some(shared) = cx.try_global::<SharedMarkdownViewState>()
+        {
+            for key in repaired_collapsed_keys {
+                shared.set_heading_collapsed(self.tab_state_id, key, true);
+            }
+        }
+        let mut visibility_changed = false;
+        for (block, old_collapsed, new_key, collapsed) in pending {
+            visibility_changed |= old_collapsed != collapsed;
+            block.update(cx, |block, cx| {
+                block.presentation_fold_key = Some(SharedString::from(new_key));
+                block.presentation_fold_heading = true;
+                block.presentation_collapsed = collapsed;
+                cx.notify();
+            });
+        }
+        visibility_changed
+    }
+
+    /// 将旧标题键的折叠选择迁移到新键；先读取快照再统一移除旧/新键最后写回，
+    /// 使重复标题编号前移或互换时每个标题仍保留自身折叠状态。
+    fn migrate_collapsed_heading_keys(
+        &mut self,
+        updates: &[HeadingKeyUpdate],
+        cx: &mut Context<Self>,
+    ) {
+        let migrations: Vec<(String, String)> = updates
+            .iter()
+            .filter(|update| {
+                if update.old_key.is_empty() || update.old_key == update.new_key {
+                    return false;
+                }
+                // 投影安装阶段可能已刷新块键并迁移过折叠状态，避免二次迁移误删新键。
+                if let Some(block) = self
+                    .tree
+                    .block_entity_by_record_id(uuid::Uuid::from_u128(update.record_id))
+                {
+                    let block = block.read(cx);
+                    if block.presentation_fold_heading
+                        && block.presentation_fold_key.as_deref() == Some(update.new_key.as_str())
+                    {
+                        return false;
+                    }
+                }
+                true
+            })
+            .map(|update| (update.old_key.clone(), update.new_key.clone()))
+            .collect();
+        if migrations.is_empty() {
+            return;
+        }
+        migrate_heading_collapse_map(&mut self.view_state.collapsed_headings, &migrations);
+        if let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
+            shared.update_tab(self.tab_state_id, |state| {
+                migrate_heading_collapse_map(&mut state.collapsed_headings, &migrations);
+            });
+        }
+    }
+
+    /// 未初始化大纲或无法唯一定位缓存项时，仅重算当前已物化标题的折叠键与折叠态；
+    /// 重复标题出现序号仍按当前可见块顺序确定，折叠状态按标题身份迁移而非全量重建。
+    pub(super) fn refresh_visible_heading_presentation(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut heading_counts: HashMap<(u8, String), usize> = HashMap::new();
+        let mut updates = Vec::new();
+        for visible in self.tree.visible_blocks() {
+            let kind = visible.entity.read(cx).kind();
+            let BlockKind::Heading { level } = kind else {
+                continue;
+            };
+            let (text, old_key, old_heading, record_id) = {
+                let block = visible.entity.read(cx);
+                (
+                    block.display_text().to_owned(),
+                    block.presentation_fold_key.clone(),
+                    block.presentation_fold_heading,
+                    block.record.id.as_u128(),
+                )
+            };
+            let normalized_title = normalized_heading_title(&text);
+            let count = heading_counts
+                .entry((level, normalized_title.clone()))
+                .or_insert(0);
+            let occurrence = *count;
+            *count += 1;
+            let new_key = heading_key_from_normalized(level, &normalized_title, occurrence);
+            if old_key.as_deref() == Some(new_key.as_str()) && old_heading {
+                continue;
+            }
+            updates.push(HeadingKeyUpdate {
+                record_id,
+                old_key: old_key.unwrap_or_default().to_string(),
+                new_key,
+            });
+        }
+        self.apply_heading_key_updates(&updates, cx)
     }
 
     /// 返回考虑标题折叠与 Callout 折叠后的当前可见块列表；若用户关闭了 `code_folding` 偏好，则始终展开全部块。

@@ -237,7 +237,9 @@ fn collect_virtual_rendered_lines_and_folds(
     use std::collections::HashMap;
 
     use crate::blocks::BlockKind;
-    use crate::view_state::{callout_view_key, heading_view_key};
+    use crate::view_state::{
+        callout_view_key, heading_key_from_normalized, normalized_heading_title,
+    };
 
     let blocks = tree.virtual_accessible_blocks(MAX_EXPOSED_LINES);
     let mut lines = Vec::with_capacity(blocks.len());
@@ -248,11 +250,13 @@ fn collect_virtual_rendered_lines_and_folds(
         let line_id = index as u64;
         match kind {
             BlockKind::Heading { level } => {
-                let count = heading_counts.entry((level, text.clone())).or_insert(0);
+                let normalized_title = normalized_heading_title(&text);
+                let count = heading_counts
+                    .entry((level, normalized_title.clone()))
+                    .or_insert(0);
                 let occurrence = *count;
                 *count += 1;
-                let level_tag = format!("h{level}");
-                let key = heading_view_key(&[level_tag.as_str()], &text, occurrence);
+                let key = heading_key_from_normalized(level, &normalized_title, occurrence);
                 let collapsed = collapsed_headings.get(&key).copied().unwrap_or(false);
                 folds.push(AccessibilityFold {
                     start_line: line_id,

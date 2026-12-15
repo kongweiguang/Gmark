@@ -12,7 +12,7 @@ use gmark_document_runtime::{DocumentCommand as RuntimeCommand, DocumentViewInst
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
-use gmark_workbench::DocumentOpenRequest;
+use gmark_workbench::{DocumentOpenRequest, PaneItemHandle as _};
 use gpui::{
     App, CompositionEnd, Entity, EntityInputHandler as _, TestAppContext, VisualTestContext,
 };
@@ -84,6 +84,27 @@ fn emit_block_text_change(
             block.record.set_title(InlineTextTree::plain(updated));
             block.sync_render_cache();
             cx.emit(BlockEvent::Changed);
+        });
+    });
+}
+
+/// 连续块标题修改默认可能合并进同一撤销组；逐次撤销回归前显式切开非合并组。
+fn prepare_non_coalescible_undo(block: &Entity<crate::Block>, vcx: &mut VisualTestContext) {
+    vcx.update(|_window, cx| {
+        block.update(cx, |block, cx| {
+            block.prepare_undo_capture(crate::blocks::UndoCaptureKind::NonCoalescible, cx);
+        });
+    });
+}
+
+/// 真实输入处理器在标题块末尾追加字符，固定空范围插入在文末无换行边界时的坐标路径。
+fn type_at_block_end(block: &Entity<crate::Block>, text: &str, vcx: &mut VisualTestContext) {
+    let text = text.to_owned();
+    vcx.update(|window, cx| {
+        block.update(cx, |block, cx| {
+            let caret = block.display_text().len();
+            block.selected_range = caret..caret;
+            block.replace_text_in_range(None, &text, window, cx);
         });
     });
 }
@@ -1396,7 +1417,7 @@ fn byte_threshold_virtualizes_few_root_large_document(cx: &mut TestAppContext) {
 }
 
 /// 混排文档中普通输入不应因附近标题/脚注重建；同行已有脚注引用被普通文字改写也不应刷新注册表，
-/// 真正新增脚注引用与修改 Setext 标题时才按依赖更新公开状态。
+/// 真正新增脚注引用时按依赖刷新，标题纯文字修改保留大纲/折叠状态而不触发全量重建。
 #[gpui::test]
 fn mixed_local_typing_skips_unrelated_derived_rebuilds_and_tracks_real_changes(
     cx: &mut TestAppContext,
@@ -1482,9 +1503,10 @@ fn mixed_local_typing_skips_unrelated_derived_rebuilds_and_tracks_real_changes(
     );
     vcx.read(|cx| {
         let view_ref = view.read(cx);
-        assert!(
-            view_ref.derived_info_metrics().outline_rebuilds > after_note.outline_rebuilds,
-            "a real Setext title change must rebuild the outline"
+        let after_title = view_ref.derived_info_metrics();
+        assert_eq!(
+            after_title.outline_rebuilds, after_note.outline_rebuilds,
+            "title text-only Setext edit must update lazily without rebuilding when outline is unrequested"
         );
         let titles = view_ref
             .outline_contribution(cx)
@@ -1493,6 +1515,11 @@ fn mixed_local_typing_skips_unrelated_derived_rebuilds_and_tracks_real_changes(
             .map(|entry| entry.title.to_string())
             .collect::<Vec<_>>();
         assert!(titles.contains(&"Title Renamed".to_owned()));
+        assert_eq!(
+            view_ref.derived_info_metrics().outline_rebuilds,
+            after_note.outline_rebuilds + 1,
+            "first explicit outline request builds the cache once"
+        );
     });
 }
 
@@ -1913,9 +1940,13 @@ fn mixed_document_derived_caches_stay_consistent_with_lazy_outline(cx: &mut Test
                 .contains("## Heading Two Renamed")
         );
         let metrics = view_ref.derived_info_metrics();
+        assert_eq!(
+            metrics.outline_rebuilds, before_heading.outline_rebuilds,
+            "initialized outline must update heading title in place"
+        );
         assert!(
-            metrics.outline_rebuilds > before_heading.outline_rebuilds,
-            "real heading change must update outline"
+            metrics.outline_shift_updates > before_heading.outline_shift_updates,
+            "title length change must shift cached outline source ranges"
         );
         let titles: Vec<String> = view_ref
             .outline_contribution(cx)
@@ -1926,6 +1957,1072 @@ fn mixed_document_derived_caches_stay_consistent_with_lazy_outline(cx: &mut Test
         assert!(
             titles.contains(&"Heading Two Renamed".to_owned()),
             "updated outline must expose renamed heading"
+        );
+        let heading_key = heading
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .map(ToString::to_string)
+            .expect("renamed heading fold key");
+        assert!(
+            heading_key.contains("heading two renamed"),
+            "heading fold key must follow renamed title: {heading_key}"
+        );
+    });
+}
+
+/// 标题纯文字变化在已初始化大纲、重复标题与折叠状态下只更新该标题及必要重复编号，
+/// 保留折叠键/折叠态与导航枚举；Undo/Redo 与层级变化仍走正确的增量/结构路径。
+#[gpui::test]
+fn heading_title_edits_preserve_outline_fold_keys_duplicates_and_history(cx: &mut TestAppContext) {
+    let source = "# Top\n\n## Same\n\nChild A\n\n## Same\n\nChild B\n\n## Same\n\nChild C\n";
+    let (_dir, view, vcx) = open_view(source, cx);
+    let outline0 = vcx.read(|cx| view.read(cx).outline_contribution(cx));
+    let ids0: Vec<String> = outline0
+        .entries
+        .iter()
+        .map(|entry| entry.id.to_string())
+        .collect();
+    let lines0: Vec<usize> = outline0
+        .entries
+        .iter()
+        .map(|entry| entry.source_line)
+        .collect();
+    let titles0: Vec<String> = outline0
+        .entries
+        .iter()
+        .map(|entry| entry.title.to_string())
+        .collect();
+    assert_eq!(
+        titles0,
+        vec!["Top", "Same", "Same", "Same"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(lines0, vec![1, 3, 7, 11]);
+    assert_eq!(
+        ids0.iter().collect::<std::collections::HashSet<_>>().len(),
+        4,
+        "duplicate heading keys must include distinct ordinals"
+    );
+
+    let (first, second, third, first_key, second_key, third_key) = vcx.read(|cx| {
+        let headings: Vec<Entity<crate::Block>> = view
+            .read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .filter(|visible| {
+                matches!(
+                    visible.entity.read(cx).kind(),
+                    BlockKind::Heading { level: 2 }
+                )
+            })
+            .map(|visible| visible.entity.clone())
+            .collect();
+        assert_eq!(headings.len(), 3);
+        let keys: Vec<String> = headings
+            .iter()
+            .map(|heading| {
+                heading
+                    .read(cx)
+                    .presentation_fold_key
+                    .as_ref()
+                    .expect("heading fold key")
+                    .to_string()
+            })
+            .collect();
+        (
+            headings[0].clone(),
+            headings[1].clone(),
+            headings[2].clone(),
+            keys[0].clone(),
+            keys[1].clone(),
+            keys[2].clone(),
+        )
+    });
+    assert_eq!(first_key, ids0[1]);
+    assert_eq!(second_key, ids0[2]);
+    assert_eq!(third_key, ids0[3]);
+
+    assert!(vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.toggle_rendered_collapse(&second_key, true, cx)
+        })
+    }));
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(second.read(cx).presentation_collapsed);
+        assert!(!first.read(cx).presentation_collapsed);
+        let visible: Vec<String> = view_ref
+            .visible_blocks_after_folds(cx)
+            .into_iter()
+            .map(|visible| visible.entity.read(cx).display_text().to_owned())
+            .collect();
+        assert!(!visible.contains(&"Child B".to_owned()));
+        assert!(visible.contains(&"Child C".to_owned()));
+    });
+
+    let before_rename = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    emit_block_text_change(&second, "Same Renamed", vcx);
+    let (renamed_key, renamed_ids, third_key_after_rename) = vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.document().text().contains("## Same Renamed"));
+        let metrics = view_ref.derived_info_metrics();
+        assert_eq!(
+            metrics.outline_rebuilds, before_rename.outline_rebuilds,
+            "initialized outline must update a title-only heading edit in place"
+        );
+        let outline = view_ref.outline_contribution(cx);
+        let titles: Vec<String> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.title.to_string())
+            .collect();
+        assert_eq!(
+            titles,
+            vec!["Top", "Same", "Same Renamed", "Same"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        );
+        let lines: Vec<usize> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.source_line)
+            .collect();
+        assert_eq!(lines, lines0);
+        let ids: Vec<String> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.id.to_string())
+            .collect();
+        assert_eq!(ids[0], ids0[0]);
+        assert_eq!(ids[1], ids0[1]);
+        assert_ne!(ids[2], ids0[2]);
+        assert_ne!(ids[3], ids0[3]);
+        assert_eq!(
+            ids.iter().collect::<std::collections::HashSet<_>>().len(),
+            4
+        );
+        let renamed_key = second
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .expect("renamed heading key")
+            .to_string();
+        let third_key_now = third
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .expect("third heading key")
+            .to_string();
+        assert!(renamed_key.contains("same renamed#0"));
+        assert!(third_key_now.contains("same#1"));
+        assert_eq!(ids[2], renamed_key, "outline id must match block fold key");
+        assert_eq!(ids[3], third_key_now, "duplicate ordinal must update");
+        assert!(second.read(cx).presentation_collapsed);
+        assert!(!third.read(cx).presentation_collapsed);
+        assert_eq!(
+            view_ref
+                .view_state
+                .collapsed_headings
+                .get(&renamed_key)
+                .copied(),
+            Some(true)
+        );
+        assert!(
+            !view_ref
+                .view_state
+                .collapsed_headings
+                .get(&third_key_now)
+                .copied()
+                .unwrap_or(false)
+        );
+        let visible: Vec<String> = view_ref
+            .visible_blocks_after_folds(cx)
+            .into_iter()
+            .map(|visible| visible.entity.read(cx).display_text().to_owned())
+            .collect();
+        assert!(!visible.contains(&"Child B".to_owned()));
+        assert!(visible.contains(&"Child C".to_owned()));
+        (renamed_key, ids, third_key_now)
+    });
+
+    let before_undo = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    vcx.update(|_window, cx| {
+        assert!(view.read(cx).document().undo().expect("undo title edit"));
+        assert!(view.update(cx, |view, cx| view.sync_from_shared_document(cx)));
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(view_ref.document().text(), source);
+        let metrics = view_ref.derived_info_metrics();
+        assert_eq!(
+            metrics.outline_rebuilds, before_undo.outline_rebuilds,
+            "undo title-only edit must keep initialized outline incremental"
+        );
+        let outline = view_ref.outline_contribution(cx);
+        let ids: Vec<String> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.id.to_string())
+            .collect();
+        assert_eq!(ids, ids0, "undo must restore duplicate outline ids");
+        let key = second
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .expect("restored heading key")
+            .to_string();
+        assert_eq!(key, second_key);
+        assert!(second.read(cx).presentation_collapsed);
+        let third_key_now = third
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .expect("third restored key")
+            .to_string();
+        assert_eq!(third_key_now, third_key);
+        assert_eq!(
+            view_ref
+                .view_state
+                .collapsed_headings
+                .get(&second_key)
+                .copied(),
+            Some(true)
+        );
+        assert!(
+            !view_ref
+                .view_state
+                .collapsed_headings
+                .get(&renamed_key)
+                .copied()
+                .unwrap_or(false)
+        );
+        let visible: Vec<String> = view_ref
+            .visible_blocks_after_folds(cx)
+            .into_iter()
+            .map(|visible| visible.entity.read(cx).display_text().to_owned())
+            .collect();
+        assert!(!visible.contains(&"Child B".to_owned()));
+    });
+
+    let before_redo = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    vcx.update(|_window, cx| {
+        assert!(view.read(cx).document().redo().expect("redo title edit"));
+        assert!(view.update(cx, |view, cx| view.sync_from_shared_document(cx)));
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(
+            view_ref.derived_info_metrics().outline_rebuilds,
+            before_redo.outline_rebuilds,
+            "redo title-only edit must keep initialized outline incremental"
+        );
+        let outline = view_ref.outline_contribution(cx);
+        let ids: Vec<String> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.id.to_string())
+            .collect();
+        assert_eq!(ids, renamed_ids);
+        let key = second
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .expect("redo heading key")
+            .to_string();
+        assert_eq!(key, renamed_key);
+        assert!(second.read(cx).presentation_collapsed);
+        let third_key_now = third
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .expect("third redo key")
+            .to_string();
+        assert_eq!(third_key_now, third_key_after_rename);
+        assert_eq!(
+            view_ref
+                .view_state
+                .collapsed_headings
+                .get(&renamed_key)
+                .copied(),
+            Some(true)
+        );
+    });
+
+    let before_level = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.execute_editing_command(
+                second.entity_id(),
+                &second,
+                crate::blocks::EditingCommandId::Heading3,
+                cx,
+            );
+        });
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(second.read(cx).kind(), BlockKind::Heading { level: 3 });
+        assert!(view_ref.document().text().contains("### Same Renamed"));
+        let metrics = view_ref.derived_info_metrics();
+        assert!(
+            metrics.outline_rebuilds > before_level.outline_rebuilds,
+            "heading level change remains a structural outline rebuild"
+        );
+        let outline = view_ref.outline_contribution(cx);
+        let levels: Vec<u8> = outline.entries.iter().map(|entry| entry.level).collect();
+        assert_eq!(levels, vec![1, 2, 3, 2]);
+        let key = second
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .expect("level-changed heading key")
+            .to_string();
+        assert!(key.contains("heading/h3/same renamed#0"), "{key}");
+        assert!(
+            second.read(cx).presentation_collapsed,
+            "heading level change must preserve folded state"
+        );
+        assert_eq!(
+            view_ref.view_state.collapsed_headings.get(&key).copied(),
+            Some(true)
+        );
+        let third_key_now = third
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .expect("third key after level change")
+            .to_string();
+        assert_eq!(third_key_now, third_key_after_rename);
+    });
+}
+
+/// 未初始化大纲时标题纯文字变化也必须保持按需构建：只迁移折叠键/重复编号与折叠态，
+/// 之后真正请求大纲时再一次性构建并暴露更新后的标题。
+#[gpui::test]
+fn uninitialized_outline_heading_title_edit_preserves_fold_state_until_demand(
+    cx: &mut TestAppContext,
+) {
+    let source = "# Top\n\n## Same\n\nChild A\n\n## same\n\nChild B\n";
+    let (_dir, view, vcx) = open_view(source, cx);
+    let (first, second, first_key, second_key) = vcx.read(|cx| {
+        let headings: Vec<Entity<crate::Block>> = view
+            .read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .filter(|visible| {
+                matches!(
+                    visible.entity.read(cx).kind(),
+                    BlockKind::Heading { level: 2 }
+                )
+            })
+            .map(|visible| visible.entity.clone())
+            .collect();
+        assert_eq!(headings.len(), 2);
+        let keys: Vec<String> = headings
+            .iter()
+            .map(|heading| {
+                heading
+                    .read(cx)
+                    .presentation_fold_key
+                    .as_ref()
+                    .expect("heading fold key")
+                    .to_string()
+            })
+            .collect();
+        (
+            headings[0].clone(),
+            headings[1].clone(),
+            keys[0].clone(),
+            keys[1].clone(),
+        )
+    });
+    assert_eq!(
+        vcx.read(|cx| view.read(cx).derived_info_metrics().outline_rebuilds),
+        0,
+        "opening with headings must still defer outline construction"
+    );
+    assert!(vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.toggle_rendered_collapse(&first_key, true, cx)
+        })
+    }));
+    let before = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    emit_block_text_change(&first, "First Renamed", vcx);
+    let (renamed_key, second_key_now) = vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(view_ref.document().text().contains("## First Renamed"));
+        let metrics = view_ref.derived_info_metrics();
+        assert_eq!(
+            metrics.outline_rebuilds, before.outline_rebuilds,
+            "title-only edit must not initialize an unrequested outline"
+        );
+        assert_eq!(metrics.outline_shift_updates, before.outline_shift_updates);
+        let renamed_key = first
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .expect("renamed heading key")
+            .to_string();
+        let second_key_now = second
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .expect("second heading key")
+            .to_string();
+        assert!(renamed_key.contains("first renamed#0"));
+        assert!(second_key_now.contains("same#0"));
+        assert_ne!(second_key_now, second_key);
+        assert!(first.read(cx).presentation_collapsed);
+        assert!(!second.read(cx).presentation_collapsed);
+        assert_eq!(
+            view_ref
+                .view_state
+                .collapsed_headings
+                .get(&renamed_key)
+                .copied(),
+            Some(true)
+        );
+        assert!(
+            !view_ref
+                .view_state
+                .collapsed_headings
+                .get(&second_key_now)
+                .copied()
+                .unwrap_or(false)
+        );
+        let visible: Vec<String> = view_ref
+            .visible_blocks_after_folds(cx)
+            .into_iter()
+            .map(|visible| visible.entity.read(cx).display_text().to_owned())
+            .collect();
+        assert!(!visible.contains(&"Child A".to_owned()));
+        assert!(visible.contains(&"Child B".to_owned()));
+        (renamed_key, second_key_now)
+    });
+    let after_edit = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        let outline = view_ref.outline_contribution(cx);
+        let titles: Vec<String> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.title.to_string())
+            .collect();
+        assert_eq!(
+            titles,
+            vec!["Top", "First Renamed", "same"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        );
+        let ids: Vec<String> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.id.to_string())
+            .collect();
+        assert_eq!(ids[1], renamed_key);
+        assert_eq!(ids[2], second_key_now);
+        assert_eq!(
+            view_ref.derived_info_metrics().outline_rebuilds,
+            after_edit.outline_rebuilds + 1,
+            "first explicit outline demand builds once"
+        );
+    });
+}
+
+/// 文末标题行没有尾随换行时，末尾字符插入仍是文末零长度范围；大纲已初始化时
+/// 必须命中原缓存项并连续增量更新标题/键，不能因空范围边界判定回退整棵大纲重建。
+#[gpui::test]
+fn last_line_heading_without_newline_typing_keeps_incremental_outline(cx: &mut TestAppContext) {
+    let source = "# Top\n\n## Last Heading";
+    let (_dir, view, vcx) = open_view(source, cx);
+    let outline0 = vcx.read(|cx| view.read(cx).outline_contribution(cx));
+    let titles0: Vec<String> = outline0
+        .entries
+        .iter()
+        .map(|entry| entry.title.to_string())
+        .collect();
+    assert_eq!(
+        titles0,
+        vec!["Top", "Last Heading"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    );
+    let lines0: Vec<usize> = outline0
+        .entries
+        .iter()
+        .map(|entry| entry.source_line)
+        .collect();
+    assert_eq!(lines0, vec![1, 3]);
+    let heading = block_entity_by_text(&view, "Last Heading", vcx);
+    for (ch, expected_title) in [("x", "Last Headingx"), ("y", "Last Headingxy")] {
+        let before = vcx.read(|cx| view.read(cx).derived_info_metrics());
+        type_at_block_end(&heading, ch, vcx);
+        vcx.read(|cx| {
+            let view_ref = view.read(cx);
+            assert_eq!(
+                view_ref.document().text(),
+                format!("# Top\n\n## {expected_title}")
+            );
+            let metrics = view_ref.derived_info_metrics();
+            assert_eq!(
+                metrics.outline_rebuilds, before.outline_rebuilds,
+                "EOF heading insertion must reuse the initialized outline cache"
+            );
+            let outline = view_ref.outline_contribution(cx);
+            let titles: Vec<String> = outline
+                .entries
+                .iter()
+                .map(|entry| entry.title.to_string())
+                .collect();
+            assert_eq!(titles, vec!["Top".to_owned(), expected_title.to_owned()]);
+            let lines: Vec<usize> = outline
+                .entries
+                .iter()
+                .map(|entry| entry.source_line)
+                .collect();
+            assert_eq!(lines, vec![1, 3]);
+            let key = heading
+                .read(cx)
+                .presentation_fold_key
+                .as_ref()
+                .expect("EOF heading fold key")
+                .to_string();
+            assert_eq!(outline.entries[1].id.as_ref(), key);
+        });
+    }
+}
+
+/// 同级重复标题经大小写/空白归一后仍必须有不同序号键；连续改标题、折叠迁移、
+/// 大纲跳转与 Undo/Redo 都必须保持块键与大纲 id 一致，且不触发整棵大纲重建。
+#[gpui::test]
+fn duplicate_headings_case_and_whitespace_keep_distinct_keys_folds_and_jump(
+    cx: &mut TestAppContext,
+) {
+    let source =
+        "# Top\n\n## Same Title\n\nChild A\n\n## same   title\n\nChild B\n\n## End\n\nTail\n";
+    let (_dir, view, vcx) = open_view(source, cx);
+    let (first, second, _third, first_key, second_key, third_key) = vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(view_ref.derived_info_metrics().outline_rebuilds, 0);
+        let headings: Vec<Entity<crate::Block>> = view_ref
+            .tree()
+            .visible_blocks()
+            .iter()
+            .filter(|visible| {
+                matches!(
+                    visible.entity.read(cx).kind(),
+                    BlockKind::Heading { level: 2 }
+                )
+            })
+            .map(|visible| visible.entity.clone())
+            .collect();
+        assert_eq!(headings.len(), 3);
+        let keys: Vec<String> = headings
+            .iter()
+            .map(|heading| {
+                heading
+                    .read(cx)
+                    .presentation_fold_key
+                    .as_ref()
+                    .expect("heading fold key")
+                    .to_string()
+            })
+            .collect();
+        (
+            headings[0].clone(),
+            headings[1].clone(),
+            headings[2].clone(),
+            keys[0].clone(),
+            keys[1].clone(),
+            keys[2].clone(),
+        )
+    });
+    assert_eq!(first_key, "heading/h2/same title#0");
+    assert_eq!(second_key, "heading/h2/same title#1");
+    assert_eq!(third_key, "heading/h2/end#0");
+
+    let outline = vcx.read(|cx| view.read(cx).outline_contribution(cx));
+    let ids: Vec<String> = outline
+        .entries
+        .iter()
+        .map(|entry| entry.id.to_string())
+        .collect();
+    let lines: Vec<usize> = outline
+        .entries
+        .iter()
+        .map(|entry| entry.source_line)
+        .collect();
+    let titles: Vec<String> = outline
+        .entries
+        .iter()
+        .map(|entry| entry.title.to_string())
+        .collect();
+    assert_eq!(titles, vec!["Top", "Same Title", "same   title", "End"]);
+    assert_eq!(lines, vec![1, 3, 7, 11]);
+    assert_eq!(ids[1], first_key);
+    assert_eq!(ids[2], second_key);
+    assert_eq!(ids[3], third_key);
+
+    assert!(vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.toggle_rendered_collapse(&second_key, true, cx)
+        })
+    }));
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert!(!first.read(cx).presentation_collapsed);
+        assert!(second.read(cx).presentation_collapsed);
+        let visible: Vec<String> = view_ref
+            .visible_blocks_after_folds(cx)
+            .into_iter()
+            .map(|visible| visible.entity.read(cx).display_text().to_owned())
+            .collect();
+        assert!(visible.contains(&"Child A".to_owned()));
+        assert!(!visible.contains(&"Child B".to_owned()));
+        assert!(visible.contains(&"End".to_owned()));
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.jump_to_heading_block(second.entity_id(), cx));
+        });
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(view_ref.pending_rendered_scroll_source_line, Some(6));
+        assert_eq!(view_ref.active_block_id, Some(second.entity_id()));
+    });
+
+    let before_rename = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    prepare_non_coalescible_undo(&first, vcx);
+    emit_block_text_change(&first, "Other", vcx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        let metrics = view_ref.derived_info_metrics();
+        assert_eq!(
+            metrics.outline_rebuilds, before_rename.outline_rebuilds,
+            "duplicate rename must update initialized outline in place"
+        );
+        let outline = view_ref.outline_contribution(cx);
+        let titles: Vec<String> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.title.to_string())
+            .collect();
+        assert_eq!(titles, vec!["Top", "Other", "same   title", "End"]);
+        let ids: Vec<String> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.id.to_string())
+            .collect();
+        let lines: Vec<usize> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.source_line)
+            .collect();
+        assert_eq!(lines, vec![1, 3, 7, 11]);
+        assert_eq!(ids[1], "heading/h2/other#0");
+        assert_eq!(ids[2], "heading/h2/same title#0");
+        assert_eq!(ids[3], "heading/h2/end#0");
+        let first_key_now = first
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .expect("first key")
+            .to_string();
+        let second_key_now = second
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .expect("second key")
+            .to_string();
+        assert_eq!(first_key_now, ids[1]);
+        assert_eq!(second_key_now, ids[2]);
+        assert!(!first.read(cx).presentation_collapsed);
+        assert!(second.read(cx).presentation_collapsed);
+        assert_eq!(
+            view_ref
+                .view_state
+                .collapsed_headings
+                .get(&second_key_now)
+                .copied(),
+            Some(true)
+        );
+        assert!(
+            !view_ref
+                .view_state
+                .collapsed_headings
+                .get(&second_key)
+                .copied()
+                .unwrap_or(false)
+        );
+        let visible: Vec<String> = view_ref
+            .visible_blocks_after_folds(cx)
+            .into_iter()
+            .map(|visible| visible.entity.read(cx).display_text().to_owned())
+            .collect();
+        assert!(!visible.contains(&"Child B".to_owned()));
+        assert!(visible.contains(&"End".to_owned()));
+    });
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.jump_to_heading_block(second.entity_id(), cx));
+        });
+    });
+    vcx.read(|cx| {
+        assert_eq!(
+            view.read(cx).pending_rendered_scroll_source_line,
+            Some(6),
+            "jump to renamed duplicate must resolve the second outline id"
+        );
+    });
+
+    // 仅改大小写/空白归一后的文字不改变标题键与折叠选择。
+    let before_case = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    prepare_non_coalescible_undo(&first, vcx);
+    emit_block_text_change(&first, "other", vcx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(
+            view_ref.derived_info_metrics().outline_rebuilds,
+            before_case.outline_rebuilds
+        );
+        assert_eq!(
+            first
+                .read(cx)
+                .presentation_fold_key
+                .as_ref()
+                .map(ToString::to_string),
+            Some("heading/h2/other#0".to_owned())
+        );
+        assert_eq!(
+            second
+                .read(cx)
+                .presentation_fold_key
+                .as_ref()
+                .map(ToString::to_string),
+            Some("heading/h2/same title#0".to_owned())
+        );
+        assert!(second.read(cx).presentation_collapsed);
+    });
+
+    // 连续改回与重复标题归一同组时，两条标题键与折叠态仍需一一对应。
+    let before_merge = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    prepare_non_coalescible_undo(&first, vcx);
+    emit_block_text_change(&first, "same title", vcx);
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(
+            view_ref.derived_info_metrics().outline_rebuilds,
+            before_merge.outline_rebuilds
+        );
+        let outline = view_ref.outline_contribution(cx);
+        let ids: Vec<String> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.id.to_string())
+            .collect();
+        assert_eq!(ids[1], "heading/h2/same title#0");
+        assert_eq!(ids[2], "heading/h2/same title#1");
+        let first_key_now = first
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .expect("first key")
+            .to_string();
+        let second_key_now = second
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .expect("second key")
+            .to_string();
+        assert_eq!(first_key_now, ids[1]);
+        assert_eq!(second_key_now, ids[2]);
+        assert!(!first.read(cx).presentation_collapsed);
+        assert!(second.read(cx).presentation_collapsed);
+        assert_eq!(
+            view_ref
+                .view_state
+                .collapsed_headings
+                .get(&second_key_now)
+                .copied(),
+            Some(true)
+        );
+    });
+
+    let before_undo = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    vcx.update(|_window, cx| {
+        assert!(view.read(cx).document().undo().expect("undo last title"));
+        assert!(view.update(cx, |view, cx| view.sync_from_shared_document(cx)));
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(
+            view_ref.derived_info_metrics().outline_rebuilds,
+            before_undo.outline_rebuilds
+        );
+        assert_eq!(
+            first
+                .read(cx)
+                .presentation_fold_key
+                .as_ref()
+                .map(ToString::to_string),
+            Some("heading/h2/other#0".to_owned())
+        );
+        assert_eq!(
+            second
+                .read(cx)
+                .presentation_fold_key
+                .as_ref()
+                .map(ToString::to_string),
+            Some("heading/h2/same title#0".to_owned())
+        );
+        assert!(!first.read(cx).presentation_collapsed);
+        assert!(second.read(cx).presentation_collapsed);
+    });
+    let before_redo = vcx.read(|cx| view.read(cx).derived_info_metrics());
+    vcx.update(|_window, cx| {
+        assert!(view.read(cx).document().redo().expect("redo last title"));
+        assert!(view.update(cx, |view, cx| view.sync_from_shared_document(cx)));
+    });
+    vcx.read(|cx| {
+        let view_ref = view.read(cx);
+        assert_eq!(
+            view_ref.derived_info_metrics().outline_rebuilds,
+            before_redo.outline_rebuilds
+        );
+        let outline = view_ref.outline_contribution(cx);
+        let ids: Vec<String> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.id.to_string())
+            .collect();
+        assert_eq!(ids[1], "heading/h2/same title#0");
+        assert_eq!(ids[2], "heading/h2/same title#1");
+        assert!(!first.read(cx).presentation_collapsed);
+        assert!(second.read(cx).presentation_collapsed);
+    });
+}
+
+/// 跨窗格共享文档中，一窗格打开大纲、另一窗格未请求大纲时连续编辑重复标题，
+/// 两侧折叠键/折叠态/大纲 id 必须收敛一致；并按跨窗格撤销核对历史同步。
+#[gpui::test]
+fn duplicate_heading_title_edits_sync_across_forked_views_with_outline_open_or_closed(
+    cx: &mut TestAppContext,
+) {
+    cx.update(init_test_globals);
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("shared-headings.md");
+    let source = "# Top\n\n## Same\n\nChild A\n\n## same\n\nChild B\n\n## End\n\nTail\n";
+    std::fs::write(&path, source).expect("write shared markdown");
+    let factory = MarkdownPluginFactory::new(MarkdownOpenOptions::default());
+    let (_, vcx) = cx.add_window_view(|_, _| gpui::EmptyView);
+    let pane_a = vcx.update(|_window, cx| {
+        factory
+            .create_markdown_handle(
+                DocumentOpenRequest::for_path(
+                    FormatId::MARKDOWN,
+                    path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                cx,
+            )
+            .expect("open pane_a")
+    });
+    let view_a = pane_a.markdown_view().clone();
+    let second_key = vcx.read(|cx| {
+        let _ = view_a.read(cx).outline_contribution(cx);
+        let view_ref = view_a.read(cx);
+        let headings: Vec<Entity<crate::Block>> = view_ref
+            .tree()
+            .visible_blocks()
+            .iter()
+            .filter(|visible| {
+                matches!(
+                    visible.entity.read(cx).kind(),
+                    BlockKind::Heading { level: 2 }
+                )
+            })
+            .map(|visible| visible.entity.clone())
+            .collect();
+        assert_eq!(headings.len(), 3);
+        headings[1]
+            .read(cx)
+            .presentation_fold_key
+            .as_ref()
+            .expect("second heading key")
+            .to_string()
+    });
+    assert_eq!(second_key, "heading/h2/same#1");
+    assert!(vcx.update(|_window, cx| {
+        view_a.update(cx, |view, cx| {
+            view.toggle_rendered_collapse(&second_key, true, cx)
+        })
+    }));
+    let pane_b = vcx.update(|window, cx| pane_a.fork_view(window, cx).expect("fork pane_b"));
+    let view_b = pane_b
+        .view()
+        .downcast::<MarkdownView>()
+        .expect("markdown b");
+    vcx.read(|cx| {
+        assert!(!view_b.read(cx).tree().is_virtual());
+        assert_eq!(view_b.read(cx).derived_info_metrics().outline_rebuilds, 0);
+        let second_b = view_b
+            .read(cx)
+            .tree()
+            .visible_blocks()
+            .iter()
+            .find(|visible| visible.entity.read(cx).display_text() == "same")
+            .expect("pane B second heading")
+            .entity
+            .clone();
+        assert_eq!(
+            second_b.read(cx).presentation_fold_key.as_deref(),
+            Some("heading/h2/same#1")
+        );
+        assert!(second_b.read(cx).presentation_collapsed);
+    });
+
+    // 当前为小型非虚拟文档：A 已打开大纲，B 尚未请求大纲，但两侧标题键与折叠态一致。
+    let before_a = vcx.read(|cx| view_a.read(cx).derived_info_metrics());
+    let first_a = block_entity_by_text(&view_a, "Same", vcx);
+    emit_block_text_change(&first_a, "Other", vcx);
+    vcx.read(|cx| {
+        let view_ref = view_a.read(cx);
+        assert_eq!(
+            view_ref.derived_info_metrics().outline_rebuilds,
+            before_a.outline_rebuilds
+        );
+        let outline = view_ref.outline_contribution(cx);
+        assert_eq!(outline.entries[1].id.as_ref(), "heading/h2/other#0");
+        assert_eq!(outline.entries[2].id.as_ref(), "heading/h2/same#0");
+    });
+    assert!(vcx.update(|_window, cx| {
+        view_b.update(cx, |view, cx| view.sync_from_shared_document(cx))
+    }));
+    vcx.read(|cx| {
+        let view_b_ref = view_b.read(cx);
+        assert_eq!(
+            view_b_ref.derived_info_metrics().outline_rebuilds,
+            0,
+            "syncing title edit into closed-outline pane must stay lazy"
+        );
+        let outline = view_b_ref.outline_contribution(cx);
+        let ids: Vec<String> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.id.to_string())
+            .collect();
+        let titles: Vec<String> = outline
+            .entries
+            .iter()
+            .map(|entry| entry.title.to_string())
+            .collect();
+        assert_eq!(titles, vec!["Top", "Other", "same", "End"]);
+        assert_eq!(ids[1], "heading/h2/other#0");
+        assert_eq!(ids[2], "heading/h2/same#0");
+        let second_b = view_b_ref
+            .tree()
+            .visible_blocks()
+            .iter()
+            .find(|visible| visible.entity.read(cx).display_text() == "same")
+            .expect("synced second heading")
+            .entity
+            .clone();
+        assert_eq!(
+            second_b.read(cx).presentation_fold_key.as_deref(),
+            Some("heading/h2/same#0")
+        );
+        assert!(second_b.read(cx).presentation_collapsed);
+        let visible: Vec<String> = view_b_ref
+            .visible_blocks_after_folds(cx)
+            .into_iter()
+            .map(|visible| visible.entity.read(cx).display_text().to_owned())
+            .collect();
+        assert!(!visible.contains(&"Child B".to_owned()));
+        assert!(visible.contains(&"End".to_owned()));
+    });
+
+    // 反向：B 做仅大小写变化并同步 A，两侧标题键与折叠态保持；随后跨窗格撤销。
+    let second_b = block_entity_by_text(&view_b, "same", vcx);
+    let before_b = vcx.read(|cx| view_b.read(cx).derived_info_metrics());
+    emit_block_text_change(&second_b, "SAME", vcx);
+    assert!(vcx.update(|_window, cx| {
+        view_a.update(cx, |view, cx| view.sync_from_shared_document(cx))
+    }));
+    vcx.read(|cx| {
+        let view_a_ref = view_a.read(cx);
+        let view_b_ref = view_b.read(cx);
+        assert_eq!(
+            view_b_ref.derived_info_metrics().outline_rebuilds,
+            before_b.outline_rebuilds
+        );
+        let outline_a = view_a_ref.outline_contribution(cx);
+        let outline_b = view_b_ref.outline_contribution(cx);
+        assert_eq!(outline_a.entries[2].title.as_ref(), "SAME");
+        assert_eq!(outline_b.entries[2].title.as_ref(), "SAME");
+        assert_eq!(outline_a.entries[2].id, outline_b.entries[2].id);
+        assert_eq!(outline_a.entries[2].id.as_ref(), "heading/h2/same#0");
+        assert!(
+            view_a_ref
+                .tree()
+                .visible_blocks()
+                .iter()
+                .find(|visible| visible.entity.read(cx).display_text() == "SAME")
+                .expect("pane A second heading")
+                .entity
+                .read(cx)
+                .presentation_collapsed
+        );
+        assert!(second_b.read(cx).presentation_collapsed);
+    });
+    let before_undo_a = vcx.read(|cx| view_a.read(cx).derived_info_metrics());
+    vcx.update(|_window, cx| {
+        assert!(view_a.read(cx).document().undo().expect("undo cross-pane"));
+        assert!(view_a.update(cx, |view, cx| view.sync_from_shared_document(cx)));
+        assert!(view_b.update(cx, |view, cx| view.sync_from_shared_document(cx)));
+    });
+    vcx.read(|cx| {
+        let view_a_ref = view_a.read(cx);
+        let view_b_ref = view_b.read(cx);
+        assert_eq!(
+            view_a_ref.derived_info_metrics().outline_rebuilds,
+            before_undo_a.outline_rebuilds
+        );
+        let outline_a = view_a_ref.outline_contribution(cx);
+        let outline_b = view_b_ref.outline_contribution(cx);
+        assert_eq!(outline_a.entries[2].title.as_ref(), "same");
+        assert_eq!(outline_b.entries[2].title.as_ref(), "same");
+        assert_eq!(outline_a.entries[2].id.as_ref(), "heading/h2/same#0");
+        assert_eq!(outline_b.entries[2].id.as_ref(), "heading/h2/same#0");
+        assert!(
+            view_a_ref
+                .tree()
+                .visible_blocks()
+                .iter()
+                .find(|visible| visible.entity.read(cx).display_text() == "same")
+                .expect("pane A restored heading")
+                .entity
+                .read(cx)
+                .presentation_collapsed
+        );
+        assert!(
+            view_b_ref
+                .tree()
+                .visible_blocks()
+                .iter()
+                .find(|visible| visible.entity.read(cx).display_text() == "same")
+                .expect("pane B restored heading")
+                .entity
+                .read(cx)
+                .presentation_collapsed
         );
     });
 }

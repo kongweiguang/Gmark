@@ -147,16 +147,24 @@ impl MarkdownView {
                 self.active_block_id = Some(entity_id);
                 let block_kind = block.read(cx).kind();
                 let block_is_empty = block.read(cx).display_text().is_empty();
-                let plan_has_block = self
-                    .tree
-                    .stable_block_record_id(entity_id)
-                    .and_then(|record_id| {
-                        self.rendered_virtual
-                            .plan()
-                            .block_id_for_record_id(record_id.as_u128())
-                    })
+                let plan_block_id =
+                    self.tree
+                        .stable_block_record_id(entity_id)
+                        .and_then(|record_id| {
+                            self.rendered_virtual
+                                .plan()
+                                .block_id_for_record_id(record_id.as_u128())
+                        });
+                let plan_has_block = plan_block_id
                     .and_then(|plan_id| self.rendered_virtual.plan().row_index_for_block(plan_id))
                     .is_some();
+                let is_heading = matches!(block_kind, BlockKind::Heading { .. });
+                let heading_kind_changed = match plan_block_id
+                    .and_then(|plan_id| self.rendered_virtual.plan().block_is_heading(plan_id))
+                {
+                    Some(was_heading) => was_heading != is_heading,
+                    None => is_heading,
+                };
                 let is_table_cell = self.table_cells.contains_key(&entity_id);
                 let code_line_count_changed =
                     if !is_table_cell && matches!(block_kind, BlockKind::CodeBlock { .. }) {
@@ -171,10 +179,9 @@ impl MarkdownView {
                         false
                     };
                 if !is_table_cell
-                    && (matches!(
-                        block_kind,
-                        BlockKind::Table | BlockKind::Heading { .. } | BlockKind::Callout(_)
-                    ) || code_line_count_changed
+                    && (matches!(block_kind, BlockKind::Table | BlockKind::Callout(_))
+                        || heading_kind_changed
+                        || code_line_count_changed
                         || block_is_empty
                         || !plan_has_block)
                 {
