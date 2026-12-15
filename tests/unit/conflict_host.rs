@@ -187,6 +187,7 @@ fn utf16le(text: &str) -> Vec<u8> {
     bytes
 }
 
+/// 冲突状态和捕获使用同一文档的规范身份，打开路径可以是文件系统别名。
 #[test]
 fn conflict_state_observe_and_capture_bind_revision_identity_and_digest() -> TestResult {
     let root = tempfile::tempdir()?;
@@ -206,7 +207,10 @@ fn conflict_state_observe_and_capture_bind_revision_identity_and_digest() -> Tes
     assert_eq!(state.kind, ConflictKind::Modified);
 
     let expected = modified_expected(&host, document_id, &path)?;
-    assert!(lexical_paths_match(&expected.path, &path));
+    assert!(lexical_paths_match(
+        &expected.path,
+        &opened_identity(&handle)?.canonical_path
+    ));
     assert_eq!(expected.document_revision, state.document_revision);
     let disk_identity = expected.disk_identity.clone().expect("disk identity");
     assert!(disk_identity.platform_id.is_some());

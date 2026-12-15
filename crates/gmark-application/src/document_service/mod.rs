@@ -7,6 +7,7 @@
 
 mod runtime;
 mod service;
+mod service_alias;
 mod service_probe;
 mod service_watcher;
 mod source;

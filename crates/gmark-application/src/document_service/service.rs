@@ -24,6 +24,7 @@ use super::runtime::{
     file_key, map_registry_error, normalize_open_error_message, normalize_path, registry_key_path,
     simplify_verbatim_path,
 };
+use super::service_alias::OpenPathAlias;
 use super::source::ResidentMarkdownSource;
 use super::types::{
     DocumentSaveAsReservation, DocumentServiceError, SaveAsTargetReservation,
@@ -41,6 +42,7 @@ pub const OPEN_WAIT_DEADLINE: Duration = Duration::from_secs(30);
 #[derive(Clone)]
 pub struct DocumentService {
     pub(super) registry: Arc<DocumentRegistry>,
+    pub(super) open_path_aliases: Arc<Mutex<BTreeMap<DocumentRegistryKey, OpenPathAlias>>>,
     pub(super) watchers: Arc<Mutex<BTreeMap<DocumentRegistryKey, WatcherEntry>>>,
     pub(super) probes: Arc<Mutex<BTreeMap<ProbeKey, Arc<ProbeSlot>>>>,
     pub(super) watcher_port: Arc<dyn FileWatcherPort>,
@@ -69,6 +71,7 @@ impl DocumentService {
     ) -> Self {
         Self {
             registry: Arc::new(DocumentRegistry::default()),
+            open_path_aliases: Arc::new(Mutex::new(BTreeMap::new())),
             watchers: Arc::new(Mutex::new(BTreeMap::new())),
             probes: Arc::new(Mutex::new(BTreeMap::new())),
             watcher_port: watcher,
@@ -250,6 +253,7 @@ impl DocumentService {
     }
 
     /// 通过单一规范键打开常驻 Markdown 文件；所有文件 IO 与解码仅在 `Opening` 所有者的锁外执行。
+    /// 打开成功后记录路径别名，供后续无磁盘访问的冲突状态查询使用。
     pub fn open_resident_file<F, E>(
         &self,
         path: impl AsRef<Path>,
@@ -270,10 +274,18 @@ impl DocumentService {
             // 注册表键折叠 Windows 路径别名，但文件身份必须保留探测器返回的真实 canonical path。
             build_controller(DocumentId::new(), source, false)
         });
-        self.finish_open(key, result)
+        let opened = self.finish_open(key, result)?;
+        self.remember_open_path_alias(
+            path.as_ref(),
+            &opened.file_path,
+            opened.document_id,
+            &opened.handle(),
+        );
+        Ok(opened)
     }
 
     /// 通过统一注册表打开结构化、SVG 或分页宿主文档；准备回调仅在 `Opening` 所有者内锁外运行。
+    /// 记录分页与结构化文件的打开路径，确保别名和共享身份一致。
     pub fn open_document_host<F, E>(
         &self,
         path: impl AsRef<Path>,
@@ -294,12 +306,20 @@ impl DocumentService {
                 .map_err(|error| normalize_open_error_message(&error))?;
             build_host_controller(DocumentId::new(), owner_probe, policy, prepared)
         });
-        self.finish_host_open(key, probe, result)
+        let opened = self.finish_host_open(key, probe, result)?;
+        self.remember_open_path_alias(
+            path.as_ref(),
+            &opened.file_path,
+            opened.document_id,
+            &opened.handle(),
+        );
+        Ok(opened)
     }
 
     /// 通过 `DocumentReaderPort` 风格回调以常驻文本打开结构化、SVG 或纯文本宿主文档。
     ///
     /// 与 `open_document_host` 共享同一注册表键与监视器，避免 `OpenRouter` 重复读盘。
+    /// 记录用户输入路径与规范路径的绑定，以支持内存中的别名查询。
     pub fn open_resident_text_host<F, E>(
         &self,
         path: impl AsRef<Path>,
@@ -326,7 +346,14 @@ impl DocumentService {
                 .map_err(|error| normalize_open_error_message(&error))?;
             build_resident_text_host_controller(DocumentId::new(), owner_probe, opened)
         });
-        self.finish_host_open(key, probe, result)
+        let opened = self.finish_host_open(key, probe, result)?;
+        self.remember_open_path_alias(
+            path.as_ref(),
+            &opened.file_path,
+            opened.document_id,
+            &opened.handle(),
+        );
+        Ok(opened)
     }
 
     /// 大文件分页宿主专用入口；强制校验 `probe.strategy == OpenStrategy::Paged` 防止误建常驻会话。

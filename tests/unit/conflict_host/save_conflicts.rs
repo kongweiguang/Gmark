@@ -2,6 +2,87 @@
 
 use super::*;
 
+/// 打开时绑定目录联接别名；联接随后改指时，旧文档不得操作新目标。
+#[cfg(windows)]
+#[test]
+fn opened_junction_alias_binds_conflict_without_redirecting_writes() -> TestResult {
+    use std::os::windows::process::CommandExt as _;
+
+    let root = tempfile::tempdir()?;
+    let original = root.path().join("original");
+    let other = root.path().join("other");
+    let alias = root.path().join("alias");
+    fs::create_dir_all(&original)?;
+    fs::create_dir_all(&other)?;
+    fs::write(original.join("note.md"), b"base\n")?;
+    fs::write(other.join("note.md"), b"other\n")?;
+    let create_junction = |target: &Path| -> TestResult {
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&alias)
+            .arg(target)
+            .creation_flags(0x08000000)
+            .status()?;
+        if !status.success() {
+            return Err("cannot create junction for path binding test".into());
+        }
+        Ok(())
+    };
+    create_junction(&original)?;
+    let alias_path = alias.join("note.md");
+    let service = test_service();
+    let opened = open_markdown_file(&service, &alias_path, LoadingPolicy::default())?;
+    let handle = opened.handle();
+    replace_local_text(&handle, "local\n")?;
+    mark_disk_conflict(&handle, &alias_path, b"disk\n")?;
+    let (host, port) = test_host(&service);
+    assert!(
+        host.conflict_state(opened.document_id, &alias_path)
+            .is_some()
+    );
+    assert!(
+        host.conflict_state(opened.document_id, &other.join("note.md"))
+            .is_none()
+    );
+    assert!(host.observe(opened.document_id, &alias_path)?.is_some());
+    let capture = port.capture(&ConflictDiffRequest::new(
+        opened.document_id,
+        alias_path.clone(),
+    ))?;
+    assert_eq!(capture.old.text.as_ref(), "local\n");
+    assert_eq!(capture.new.text.as_ref(), "disk\n");
+
+    fs::remove_file(&alias_path)?;
+    handle.report_external_conflict(ExternalConflictReason::DiskDeleted)?;
+    assert_eq!(
+        host.observe(opened.document_id, &alias_path)?
+            .map(|observation| observation.kind),
+        Some(ConflictKind::Deleted)
+    );
+    fs::write(original.join("note.md"), b"disk\n")?;
+    fs::remove_dir(&alias)?;
+    create_junction(&other)?;
+    assert!(host.observe(opened.document_id, &alias_path).is_err());
+    assert!(
+        port.capture(&ConflictDiffRequest::new(
+            opened.document_id,
+            alias_path.clone()
+        ))
+        .is_err()
+    );
+    assert_eq!(fs::read(other.join("note.md"))?, b"other\n");
+    let document_id = opened.document_id;
+    drop(handle);
+    drop(opened);
+    assert!(
+        service
+            .inner()
+            .resolve_open_path_alias(&alias_path, document_id)
+            .is_none()
+    );
+    Ok(())
+}
+
 #[test]
 fn reload_disk_installs_disk_version_and_rejects_stale_binding() -> TestResult {
     let root = tempfile::tempdir()?;

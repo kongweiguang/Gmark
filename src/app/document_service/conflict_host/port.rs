@@ -3,12 +3,16 @@
 use super::*;
 
 impl ConflictHost for RootConflictHost {
-    /// 纯内存读取控制器冲突原因与最近缓存磁盘身份；不触发磁盘探测或 canonicalize。
+    /// 别名只使用打开时确认的内存绑定，状态读取不触发磁盘探测。
     fn conflict_state(&self, document_id: DocumentId, path: &Path) -> Option<ConflictObservation> {
         if path.as_os_str().is_empty() {
             return None;
         }
-        let bound = self.lookup_handle_memory(document_id, path)?;
+        let resolved_path = self
+            .service
+            .resolve_open_path_alias(path, document_id)
+            .unwrap_or_else(|| path.to_path_buf());
+        let bound = self.lookup_handle_memory(document_id, &resolved_path)?;
         let controller = bound.handle.lock().ok()?;
         if controller.document_id() != document_id {
             return None;
@@ -20,7 +24,7 @@ impl ConflictHost for RootConflictHost {
             return None;
         }
         let simplified = simplify_verbatim_path(local_path);
-        if !lexical_paths_match(&simplified, path) {
+        if !lexical_paths_match(&simplified, &resolved_path) {
             return None;
         }
         let kind = if reason == ExternalConflictReason::DiskDeleted {
@@ -565,12 +569,23 @@ pub(super) fn committed_create_identity(
     (FileIdentity::from(&identity), identity)
 }
 
-/// 操作路径只做词法绝对化与 verbatim 归一；不动态 canonicalize，避免链接改指后旧路径绑定到另一文件。
+/// 后台操作解析当前路径再校验文档身份；链接改指时无法通过原文档绑定校验。
 pub(super) fn normalize_operation_path(path: &Path) -> Result<PathBuf, String> {
     if path.as_os_str().is_empty() {
         return Err("文档路径为空".to_owned());
     }
-    Ok(lexical_normalize_path(path))
+    let resolved = std::fs::canonicalize(path).or_else(|_| {
+        let parent = path
+            .parent()
+            .ok_or_else(|| std::io::Error::other("missing parent"))?;
+        let name = path
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("missing file name"))?;
+        Ok::<_, std::io::Error>(std::fs::canonicalize(parent)?.join(name))
+    });
+    Ok(lexical_normalize_path(
+        &resolved.unwrap_or_else(|_| path.to_path_buf()),
+    ))
 }
 
 /// 纯内存路径规范化：不访问磁盘，仅在缺失/未规范化输入上做绝对化与 verbatim 归一。
