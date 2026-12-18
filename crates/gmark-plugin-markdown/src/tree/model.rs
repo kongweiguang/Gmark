@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::*;
+use crate::blocks::runtime::ListIndentMarker;
 
 impl DocumentTree {
     pub fn raw_source_text(&self, cx: &App) -> String {
@@ -58,6 +59,7 @@ impl DocumentTree {
         Self::sync_block_list(
             &self.roots.clone(),
             SyncBlockListContext::root(),
+            &mut Vec::new(),
             cx,
             &mut self.snapshot,
         );
@@ -119,6 +121,7 @@ impl DocumentTree {
         Self::sync_block_list(
             &self.roots.clone(),
             SyncBlockListContext::root(),
+            &mut Vec::new(),
             cx,
             &mut self.snapshot,
         );
@@ -168,6 +171,7 @@ impl DocumentTree {
         Self::sync_block_list(
             &self.roots.clone(),
             SyncBlockListContext::root(),
+            &mut Vec::new(),
             cx,
             &mut self.snapshot,
         );
@@ -410,6 +414,7 @@ impl DocumentTree {
     fn sync_block_list(
         blocks: &[Entity<Block>],
         context: SyncBlockListContext,
+        list_indent_chain: &mut Vec<ListIndentMarker>,
         cx: &mut App,
         snapshot: &mut VisibleTreeSnapshot,
     ) {
@@ -521,13 +526,17 @@ impl DocumentTree {
                 inherited_footnote_anchor
             };
             let list_heading_anchor = inherited_list_heading_anchor;
-            let child_list_heading_anchor = if kind.is_heading_list_item() {
+            // Every list item (not only HeadingListItem) establishes the
+            // enclosing list-item scope for its descendants, so body-line
+            // headings inside ordinary items can be folded/scoped correctly.
+            let child_list_heading_anchor = if kind.is_list_item() {
                 Some(block_id)
             } else {
                 inherited_list_heading_anchor
             };
             let child_list_depth = list_depth + usize::from(kind.is_list_item());
             let list_group_separator_candidate = is_empty_paragraph && previous_was_list_item;
+            let list_indent_snapshot = list_indent_chain.clone();
 
             block.update(cx, move |block, _cx| {
                 let structure_changed = block.record.parent != parent_id
@@ -541,6 +550,7 @@ impl DocumentTree {
                 block.record.parent = parent_id;
                 block.record.content = content.clone();
                 block.render_depth = list_depth;
+                block.list_indent_chain = list_indent_snapshot;
                 block.structural_sibling_index = index;
                 block.structural_sibling_count = blocks.len();
                 block.quote_depth = quote_depth;
@@ -558,6 +568,10 @@ impl DocumentTree {
             });
 
             if !children.is_empty() {
+                let pushed_marker = ListIndentMarker::from_kind(&kind, list_ordinal);
+                if let Some(marker) = pushed_marker {
+                    list_indent_chain.push(marker);
+                }
                 Self::sync_block_list(
                     &children,
                     SyncBlockListContext {
@@ -573,9 +587,13 @@ impl DocumentTree {
                         inherited_footnote_anchor: footnote_anchor,
                         inherited_list_heading_anchor: child_list_heading_anchor,
                     },
+                    list_indent_chain,
                     cx,
                     snapshot,
                 );
+                if pushed_marker.is_some() {
+                    list_indent_chain.pop();
+                }
             }
 
             previous_was_list_item = kind.is_list_item();

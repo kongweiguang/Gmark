@@ -9,7 +9,7 @@ use gpui::{AppContext as _, Context, Entity, EntityId, SharedString};
 
 use crate::blocks::{
     Block, BlockClipboardAction, BlockDropPlacement, BlockKind, BlockRecord, CalloutVariant,
-    CodeFenceOpening, EditingCommandId, InlineFormat,
+    CodeFenceOpening, EditingCommandId, HeadingListMarker, InlineFormat,
 };
 use crate::markdown::inline::InlineTextTree;
 use crate::markdown::table::TableData;
@@ -69,10 +69,18 @@ impl MarkdownView {
                 self.transform_block_kind(block, BlockKind::Heading { level: 6 }, cx)
             }
             EditingCommandId::BulletedList => {
-                self.transform_block_kind(block, BlockKind::BulletedListItem, cx)
+                let next = block
+                    .read(cx)
+                    .kind()
+                    .with_list_marker(HeadingListMarker::Bulleted);
+                self.transform_block_kind(block, next, cx)
             }
             EditingCommandId::NumberedList => {
-                self.transform_block_kind(block, BlockKind::NumberedListItem, cx)
+                let next = block
+                    .read(cx)
+                    .kind()
+                    .with_list_marker(HeadingListMarker::Numbered);
+                self.transform_block_kind(block, next, cx)
             }
             EditingCommandId::TaskList => {
                 self.transform_block_kind(block, BlockKind::TaskListItem { checked: false }, cx)

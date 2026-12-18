@@ -488,7 +488,9 @@ fn list_item_headings_keep_pure_commonmark_ast_toc_and_canonicalization() {
     let tight_item = &tight.blocks[0].children[0];
     assert!(matches!(tight_item.kind, BlockKind::ListItem { .. }));
     assert!(matches!(tight_item.children[0].kind, BlockKind::Heading(_)));
-    assert_eq!(tight_item.plain_text(), "body");
+    assert!(matches!(tight_item.children[1].kind, BlockKind::Paragraph));
+    assert_eq!(tight_item.children[1].plain_text(), "body");
+    assert_eq!(tight_item.plain_text(), "");
     assert_eq!(
         gmark_markdown::serialize_canonical_markdown(&tight),
         "1. ## Title\n   body"
@@ -640,4 +642,34 @@ fn source_range_rejects_invalid_external_boundaries() {
     assert!(SourceRange::new(8, 2).is_err());
     let range = SourceRange::new(1, 2).expect("ordered range");
     assert!(range.slice("😀").is_err());
+}
+
+#[test]
+fn list_item_mixed_children_keep_source_order_in_serializer_and_visible_text() {
+    for (source, expected_visible) in [
+        ("1. ## A\n   body\n   - child", "A\nbody\nchild"),
+        ("- intro\n  ## Title", "intro\nTitle"),
+    ] {
+        let document = parse_markdown(source);
+        let canonical = document.to_canonical_markdown();
+        assert_eq!(canonical, source);
+        let projection = document.visible_text_projection();
+        assert_eq!(projection.text, expected_visible);
+        let reparsed = parse_markdown(&canonical);
+        assert_eq!(reparsed.to_canonical_markdown(), source);
+        assert_eq!(reparsed.visible_text_projection().text, expected_visible);
+    }
+}
+
+#[test]
+fn toc_slug_allocator_avoids_collisions_with_numeric_suffixes() {
+    let document = parse_markdown("## A\n\n1. ## A\n\n## A-1\n");
+    let ids = document
+        .toc()
+        .entries
+        .into_iter()
+        .map(|entry| entry.id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec!["a", "a-1", "a-2"]);
+    assert!(document.source_map.validate(&document.source).is_ok());
 }

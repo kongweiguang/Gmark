@@ -360,7 +360,7 @@ impl MarkdownView {
                     | BlockKind::HeadingListItem { .. }
                     | BlockKind::Callout(_)
                     | BlockKind::Table
-            );
+            ) || block_touches_presentation_descendants(block, cx);
         }
         let slot_count = refs.len();
         let target_revision = outcome.projection.revision().get();
@@ -494,7 +494,9 @@ impl MarkdownView {
                         matches!(&node.record.kind, BlockKind::Callout(_) | BlockKind::Table)
                             || matches!(&old_kind, BlockKind::Callout(_) | BlockKind::Table)
                             || (old_heading_level.is_some() || new_heading_level.is_some())
-                                && !heading_same_level;
+                                && !heading_same_level
+                            || node_touches_presentation_descendants(&node)
+                            || block_touches_presentation_descendants(old_entity.read(cx), cx);
                     if heading_same_level {
                         pending.heading_presentation_dirty = true;
                     }
@@ -510,7 +512,7 @@ impl MarkdownView {
                         | BlockKind::HeadingListItem { .. }
                         | BlockKind::Callout(_)
                         | BlockKind::Table
-                );
+                ) || node_touches_presentation_descendants(&node);
                 created
             };
             pending.slots[new_index] = Some(entity);
@@ -639,7 +641,9 @@ impl MarkdownView {
                         matches!(&node.record.kind, BlockKind::Callout(_) | BlockKind::Table)
                             || matches!(&old_kind, BlockKind::Callout(_) | BlockKind::Table)
                             || (old_heading_level.is_some() || new_heading_level.is_some())
-                                && !heading_same_level;
+                                && !heading_same_level
+                            || node_touches_presentation_descendants(&node)
+                            || block_touches_presentation_descendants(old_entity.read(cx), cx);
                     if heading_same_level {
                         heading_presentation_dirty = true;
                     }
@@ -655,7 +659,7 @@ impl MarkdownView {
                         | BlockKind::HeadingListItem { .. }
                         | BlockKind::Callout(_)
                         | BlockKind::Table
-                );
+                ) || node_touches_presentation_descendants(&node);
                 created
             };
             slots[new_index] = Some(entity);
@@ -675,7 +679,7 @@ impl MarkdownView {
                     | BlockKind::HeadingListItem { .. }
                     | BlockKind::Callout(_)
                     | BlockKind::Table
-            );
+            ) || block_touches_presentation_descendants(block, cx);
         }
         let Some(roots) = slots.into_iter().collect::<Option<Vec<_>>>() else {
             return false;

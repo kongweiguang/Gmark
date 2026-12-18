@@ -74,7 +74,7 @@ impl DocumentTree {
         LiveRootUpdate {
             block_id: block.record.id.as_u128(),
             serialized: lines.join("\n"),
-            content_epoch: block.content_epoch,
+            content_epoch: block_subtree_epoch(block, cx),
             is_empty_paragraph: Self::is_empty_root_paragraph(block),
             is_list_item: block.kind().is_list_item(),
             meta_tag: block_meta_tag(block, cx),
@@ -290,10 +290,12 @@ impl DocumentTree {
         let block = root.read(cx);
         let cache = Self::build_root_markdown_cache(block, cx);
         let meta_tag = block_meta_tag(block, cx);
-        // 仅聚焦或未编辑根块：代次与元数据指纹未变时无需序列化，返回与基线一致的轻量更新。
+        let subtree_epoch = block_subtree_epoch(block, cx);
+        // 仅聚焦或未编辑根块：包含全部后代的内容指纹与元数据指纹均未变时
+        // 才无需序列化，返回与基线一致的轻量更新。
         let unchanged = self.live_root_bindings.get(index).is_some_and(|binding| {
             binding.block_id == block.record.id.as_u128()
-                && binding.baseline_epoch == block.content_epoch
+                && binding.baseline_epoch == subtree_epoch
                 && binding.meta_tag == meta_tag
                 && binding.is_list_item == cache.is_list_item
                 && binding.is_empty_paragraph == cache.is_empty_paragraph
@@ -315,7 +317,7 @@ impl DocumentTree {
         let update = LiveRootUpdate {
             block_id: block.record.id.as_u128(),
             serialized,
-            content_epoch: block.content_epoch,
+            content_epoch: subtree_epoch,
             is_empty_paragraph: cache.is_empty_paragraph,
             is_list_item: cache.is_list_item,
             meta_tag,
@@ -440,6 +442,18 @@ pub(super) fn block_meta_tag(block: &Block, cx: &App) -> u64 {
     let mut hash = record_meta_tag(&block.record, block.children.len());
     for child in &block.children {
         mix_meta(&mut hash, block_meta_tag(child.read(cx), cx));
+    }
+    hash
+}
+
+/// Recursive subtree content epoch: mixes this block's own epoch with every
+/// descendant so editing nested list/heading/quote/callout children invalidates
+/// root dirty detection even though the root entity itself is untouched.
+pub(super) fn block_subtree_epoch(block: &Block, cx: &App) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    mix_meta(&mut hash, block.content_epoch);
+    for child in &block.children {
+        mix_meta(&mut hash, block_subtree_epoch(child.read(cx), cx));
     }
     hash
 }

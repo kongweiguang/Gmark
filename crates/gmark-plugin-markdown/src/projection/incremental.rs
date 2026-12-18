@@ -20,7 +20,7 @@ use crate::markdown::image::{ImageReferenceDefinitions, parse_image_reference_de
 use crate::markdown::link::{LinkReferenceDefinitions, parse_link_reference_definitions};
 
 use super::block_rules::{parse_html_block_start, parse_html_close_tag_name};
-use super::nodes::{prepare_projection_nodes, prepare_projection_region_at};
+use super::nodes::{prepare_projection_nodes, prepare_projection_region};
 use super::region_rules::{
     HtmlBlockStart, parse_list_item_marker, parse_opening_fence, pending_inline_code_run_len,
 };
@@ -599,9 +599,24 @@ impl PreparedProjection {
         }
         let markdown = self.region_markdown(root.entry_index).ok()?;
         Some(
-            PreparedBlockNode::leaf(BlockRecord::raw_markdown(markdown))
-                .with_source_lines(root.region.lines.clone()),
+            PreparedBlockNode::leaf(BlockRecord::raw_markdown(markdown)).with_source_lines(
+                0..root
+                    .region
+                    .lines
+                    .end
+                    .saturating_sub(root.region.lines.start),
+            ),
         )
+    }
+
+    /// Resolves a node's region-relative source lines against its owning region.
+    pub(crate) fn node_absolute_source_lines(
+        &self,
+        ordinal: usize,
+        node: &PreparedBlockNode,
+    ) -> Option<Range<usize>> {
+        let root = self.root_ref(ordinal)?;
+        super::resolve_node_source_lines(root.region.lines.start, node)
     }
 
     /// 返回完整解析得到的链接引用定义索引，增量路径未改动定义时直接复用。

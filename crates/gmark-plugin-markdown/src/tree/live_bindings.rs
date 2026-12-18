@@ -275,7 +275,7 @@ impl DocumentTree {
                 range: span.range.clone(),
                 source_len: span.range.end.saturating_sub(span.range.start),
                 source_hash: span.source_hash,
-                baseline_epoch: block.content_epoch,
+                baseline_epoch: block_subtree_epoch(block, cx),
                 is_list_item: cache.is_list_item,
                 is_empty_paragraph: cache.is_empty_paragraph,
                 meta_tag: block_meta_tag(block, cx),
@@ -462,7 +462,7 @@ impl DocumentTree {
             return false;
         }
         let cache = Self::build_root_markdown_cache(block, cx);
-        binding.baseline_epoch = block.content_epoch;
+        binding.baseline_epoch = block_subtree_epoch(block, cx);
         binding.is_list_item = cache.is_list_item;
         binding.is_empty_paragraph = cache.is_empty_paragraph;
         binding.meta_tag = block_meta_tag(block, cx);

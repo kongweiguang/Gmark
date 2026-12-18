@@ -22,6 +22,22 @@ impl Block {
         self.edit_mode == EditMode::SourceRaw
     }
 
+    /// 判定标题是否真正拥有可折叠内容：列表项标题要求存在实际子块，
+    /// 列表作用域正文标题要求同父级后续兄弟，顶层普通标题保持原有折叠入口。
+    pub fn is_foldable_heading(&self) -> bool {
+        match self.record.kind {
+            BlockKind::Heading { .. } => {
+                if self.list_heading_anchor.is_some() {
+                    self.structural_sibling_index + 1 < self.structural_sibling_count
+                } else {
+                    true
+                }
+            }
+            BlockKind::HeadingListItem { .. } => !self.children.is_empty(),
+            _ => false,
+        }
+    }
+
     pub fn is_read_only(&self) -> bool {
         self.read_only
     }

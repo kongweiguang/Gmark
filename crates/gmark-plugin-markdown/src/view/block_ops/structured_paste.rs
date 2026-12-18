@@ -16,9 +16,6 @@ impl MarkdownView {
             return false;
         }
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-        if !normalized.contains('\n') {
-            return false;
-        }
         let lines: Vec<String> = normalized.split('\n').map(ToOwned::to_owned).collect();
         if !force_structured && !looks_like_structured_pasted_markdown(&lines) {
             return false;
@@ -44,15 +41,14 @@ impl MarkdownView {
                 return false;
             }
         }
-        let regions = scan_projection_regions(&lines);
-        let nodes = prepare_projection_nodes(&lines, &regions);
+        let Some(nodes) = prepare_complete_nodes(&lines, true) else {
+            return false;
+        };
         let revision = Revision::from_u64(self.document.revision());
         let read_only = self.is_rendered_read_only();
         let mut roots = Vec::new();
-        for slot in nodes.into_iter().flatten() {
-            for node in slot.iter() {
-                roots.push(self.materialize_pasted_node(node, read_only, revision, cx));
-            }
+        for node in &nodes {
+            roots.push(self.materialize_pasted_node(node, read_only, revision, cx));
         }
         if roots.is_empty() {
             return false;

@@ -52,6 +52,7 @@ impl Block {
         &self,
         mut next_title: InlineTextTree,
         cursor: usize,
+        prefix_edit_at_start: bool,
     ) -> (BlockKind, InlineTextTree, usize, usize) {
         if self.is_table_cell() {
             return (self.kind(), next_title, cursor, 0);
@@ -92,6 +93,32 @@ impl Block {
                     cursor.saturating_sub(prefix_len),
                     prefix_len,
                 );
+            }
+        }
+
+        // 反向快捷：仅在标题首部实际插入文本的编辑中识别 `1. ` / `- ` 前缀，
+        // 将普通标题提升为保留原级别的列表项标题；无关位置编辑不重解释既有字面量。
+        if !self.uses_raw_text_editing()
+            && prefix_edit_at_start
+            && let BlockKind::Heading { level } = self.kind()
+        {
+            let visible_text = next_title.visible_text();
+            if let Some((detected, prefix_len)) = BlockKind::detect_markdown_shortcut(&visible_text)
+            {
+                let marker = match detected {
+                    BlockKind::BulletedListItem => Some(HeadingListMarker::Bulleted),
+                    BlockKind::NumberedListItem => Some(HeadingListMarker::Numbered),
+                    _ => None,
+                };
+                if let Some(marker) = marker {
+                    next_title.remove_visible_prefix(prefix_len);
+                    return (
+                        BlockKind::HeadingListItem { level, marker },
+                        next_title,
+                        cursor.saturating_sub(prefix_len),
+                        prefix_len,
+                    );
+                }
             }
         }
 
@@ -316,6 +343,7 @@ impl Block {
                     .and_then(|range| (!range.is_empty()).then_some(false)),
                 caret_may_have_closed_span: false,
                 caret_before_existing_closer: false,
+                prefix_edit_at_start: false,
             },
             cx,
         );

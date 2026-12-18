@@ -40,10 +40,25 @@ pub(crate) fn collect_list_item_region<T: AsRef<str>>(
         let line = lines[index].as_ref();
         if let Some(fence) = open_fence.as_ref() {
             pending_blank_lines = 0;
-            if is_closing_fence(line.trim_start(), fence) {
+            paragraph_open = false;
+            if line.trim().is_empty() {
+                // A blank line inside a fenced block remains part of the fence body.
+                index += 1;
+                continue;
+            }
+            let (indent_columns, _) = leading_indent_columns_and_bytes(line);
+            if indent_columns < marker_content_indent_columns {
+                // Resolve list container continuation before applying fence state:
+                // an unterminated fence inside an item must end with the item when
+                // the following line drops below its content indentation, otherwise
+                // it swallows top-level blocks such as `# Outside`.
+                return index;
+            }
+            let content = strip_leading_columns(line, marker_content_indent_columns)
+                .unwrap_or_else(|| line.trim_start());
+            if is_closing_fence(content, fence) {
                 open_fence = None;
             }
-            paragraph_open = false;
             index += 1;
             continue;
         }
@@ -60,12 +75,7 @@ pub(crate) fn collect_list_item_region<T: AsRef<str>>(
             if next_marker.indent_columns <= marker_indent_columns {
                 return index.saturating_sub(pending_blank_lines);
             }
-            let relative_to_content = next_marker
-                .indent_columns
-                .saturating_sub(marker_content_indent_columns);
-            let nested_list_marker = next_marker.indent_columns < marker_content_indent_columns
-                || relative_to_content <= 3;
-            if nested_list_marker {
+            if list_item_nested_marker_allowed(indent_columns, marker) {
                 pending_blank_lines = 0;
                 paragraph_open = false;
                 index += 1;

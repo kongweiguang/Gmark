@@ -19,6 +19,7 @@ use super::{
     Block, BlockDragPayload, BlockDropPlacement, BlockEvent, BlockKind, ImageResolvedSource,
     ImageRuntime, MermaidViewMode,
 };
+use crate::blocks::runtime::ListIndentMarker;
 #[cfg(feature = "native-html-render")]
 use crate::markdown::html::{
     HtmlDocument, HtmlNode, attr_value, parse_html_image_block, style_for_node,
@@ -73,23 +74,88 @@ pub(super) fn callout_icon(variant: super::CalloutVariant) -> &'static str {
 }
 
 pub(super) fn bulleted_list_marker(depth: usize, color: Hsla) -> Div {
+    bulleted_list_marker_scaled(depth, color, 1.0)
+}
+
+/// 按标题字号温和缩放的列表圆点，保留实心 / 空心 / 方形层级区分。
+pub(super) fn bulleted_list_marker_scaled(depth: usize, color: Hsla, scale: f32) -> Div {
+    let scale = scale.clamp(0.8, 1.5);
     let selector = bulleted_list_marker_selector(depth);
     let marker = div()
         .debug_selector(move || selector.to_owned())
         .flex_shrink_0();
     match depth % 3 {
-        0 => marker.size(px(5.0)).rounded(px(2.5)).bg(color),
-        1 => marker
-            .size(px(6.0))
-            .rounded(px(3.0))
-            .border(px(1.0))
-            .border_color(color),
-        _ => marker
-            .size(px(6.0))
-            .rounded(px(1.0))
-            .border(px(1.0))
-            .border_color(color),
+        0 => {
+            let size = 5.0 * scale;
+            marker.size(px(size)).rounded(px(size / 2.0)).bg(color)
+        }
+        1 => {
+            let size = 6.0 * scale;
+            marker
+                .size(px(size))
+                .rounded(px(size / 2.0))
+                .border(px(1.0))
+                .border_color(color)
+        }
+        _ => {
+            let size = 6.0 * scale;
+            marker
+                .size(px(size))
+                .rounded(px(size / 6.0))
+                .border(px(1.0))
+                .border_color(color)
+        }
     }
+}
+
+/// 标题内有序标记字号（随 H1–H6 字号谱系缩放，不回退到正文小字号）。
+pub(super) fn heading_marker_font_size(theme: &Theme, level: u8) -> f32 {
+    let typo = &theme.markdown_style.typography;
+    let heading_size = match level.clamp(1, 6) {
+        1 => typo.h1.size,
+        2 => typo.h2.size,
+        3 => typo.h3.size,
+        4 => typo.h4.size,
+        5 => typo.h5.size,
+        _ => typo.h6.size,
+    };
+    (heading_size * 0.78).max(typo.text_size * 0.72)
+}
+
+/// 有序列表标记列宽：单字符保持主题基础列宽，多位数随数字位数扩张，
+/// 同一函数同时用于渲染列宽与嵌套子内容缩进，保证标题与子段落严格对齐。
+pub(super) fn ordered_marker_column_width(base_width: f32, ordinal: usize, font_size: f32) -> f32 {
+    let digits = ordinal.max(1).to_string().len() as f32;
+    base_width.max((digits * 0.68 + 0.34) * font_size)
+}
+
+/// 列表标记列的共享像素宽度（正常列表项与标题列表项共用）。
+pub(super) fn list_marker_column_width(marker: ListIndentMarker, theme: &Theme) -> f32 {
+    let d = &theme.dimensions;
+    let typo = &theme.markdown_style.typography;
+    match marker {
+        ListIndentMarker::Bulleted => d.list_marker_width,
+        ListIndentMarker::Task => d.list_marker_width.max(d.task_checkbox_size),
+        ListIndentMarker::Numbered { ordinal } => {
+            ordered_marker_column_width(d.ordered_list_marker_width, ordinal, typo.text_size)
+        }
+        ListIndentMarker::HeadingBulleted { .. } => d.list_marker_width,
+        ListIndentMarker::HeadingNumbered { level, ordinal } => ordered_marker_column_width(
+            d.ordered_list_marker_width,
+            ordinal,
+            heading_marker_font_size(theme, level),
+        ),
+    }
+}
+
+/// 嵌套内容的共享视觉缩进：逐层累加祖先标记列宽与标记间距。
+pub(super) fn visual_list_content_indent(block: &Block, theme: &Theme) -> f32 {
+    let gap = theme.dimensions.list_marker_gap;
+    block
+        .list_indent_chain
+        .iter()
+        .map(|marker| list_marker_column_width(*marker, theme) + gap)
+        .sum()
 }
 
 pub(super) fn bulleted_list_marker_selector(depth: usize) -> &'static str {
@@ -351,7 +417,7 @@ impl Focusable for Block {
 mod callout;
 mod code;
 mod footnote;
-mod heading;
+pub(crate) mod heading;
 mod helpers;
 mod html_media;
 #[cfg(feature = "native-html-render")]

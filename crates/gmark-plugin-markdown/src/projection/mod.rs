@@ -35,8 +35,21 @@ pub use scanner::{scan_projection_regions, scan_projection_regions_from_offset};
 pub struct PreparedBlockNode {
     pub record: BlockRecord,
     pub children: Vec<PreparedBlockNode>,
-    /// 投影源码中的绝对行范围（0-based，右开）；嵌套复制与精确范围读取依赖它。
+    /// 所属顶层投影区域内的相对行范围（0-based，右开）；复用区域平移后
+    /// 消费方统一加区域起点还原当前文档绝对行号。
     pub source_lines: Option<Range<usize>>,
+}
+
+/// Resolves a node's region-relative source lines to absolute document lines.
+///
+/// Storing lines relative to the owning top-level region keeps reused suffix
+/// nodes correct after prefix line insertions without rewriting shared `Arc` nodes.
+pub(crate) fn resolve_node_source_lines(
+    region_start: usize,
+    node: &PreparedBlockNode,
+) -> Option<Range<usize>> {
+    let lines = node.source_lines.as_ref()?;
+    Some(region_start.saturating_add(lines.start)..region_start.saturating_add(lines.end))
 }
 
 impl PreparedBlockNode {
@@ -48,7 +61,7 @@ impl PreparedBlockNode {
         }
     }
 
-    /// 为解析节点附上原文档绝对行范围；后续虚拟复制直接按范围读取快照原文。
+    /// 为解析节点附上所属区域内的相对行范围；后续虚拟复制按范围读取快照原文。
     pub fn with_source_lines(mut self, lines: Range<usize>) -> Self {
         self.source_lines = Some(lines);
         self

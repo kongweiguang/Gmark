@@ -8,7 +8,9 @@ use gmark_ui::theme::Theme;
 use gpui::*;
 use uuid::Uuid;
 
-use crate::blocks::{Block, BlockEvent, BlockKind, CalloutVariant, EditingCommandId};
+use crate::blocks::{
+    Block, BlockEvent, BlockKind, CalloutVariant, EditingCommandId, HeadingListMarker,
+};
 
 pub(super) const INSERT_SUBMENU_WIDTH: f32 = 188.0;
 
@@ -186,14 +188,24 @@ pub(super) fn block_capsule_badge(kind: &BlockKind) -> BlockCapsuleBadge {
     }
 }
 
-pub(super) fn kind_matches_grid_command(kind: &BlockKind, command: EditingCommandId) -> bool {
+/// 判定块菜单网格按钮当前是否处于激活态；标题列表项同时命中标题级与列表标记两类状态。
+pub fn kind_matches_grid_command(kind: &BlockKind, command: EditingCommandId) -> bool {
     match command {
         EditingCommandId::Paragraph => *kind == BlockKind::Paragraph,
         EditingCommandId::Heading1 => kind.heading_level() == Some(1),
         EditingCommandId::Heading2 => kind.heading_level() == Some(2),
         EditingCommandId::Heading3 => kind.heading_level() == Some(3),
-        EditingCommandId::BulletedList => *kind == BlockKind::BulletedListItem,
-        EditingCommandId::NumberedList => *kind == BlockKind::NumberedListItem,
+        EditingCommandId::BulletedList => {
+            *kind == BlockKind::BulletedListItem
+                || matches!(
+                    kind,
+                    BlockKind::HeadingListItem {
+                        marker: HeadingListMarker::Bulleted,
+                        ..
+                    }
+                )
+        }
+        EditingCommandId::NumberedList => kind.is_numbered_list_item(),
         EditingCommandId::TaskList => matches!(kind, BlockKind::TaskListItem { .. }),
         EditingCommandId::CodeBlock => matches!(kind, BlockKind::CodeBlock { .. }),
         EditingCommandId::Quote => *kind == BlockKind::Quote,

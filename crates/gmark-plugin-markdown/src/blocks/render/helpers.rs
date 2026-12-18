@@ -203,16 +203,12 @@ pub fn rendered_content_inset(d: &ThemeDimensions) -> f32 {
 
 pub(super) fn block_content_insets(
     rendered_inset: f32,
-    nested_indent: f32,
-    render_depth: usize,
+    nested_indent_total: f32,
     grouped_surface: bool,
 ) -> (f32, f32) {
     // Callout/脚注外壳已经提供水平留白，内部块只保留语义层级缩进，避免双重 padding。
     let surface_inset = if grouped_surface { 0.0 } else { rendered_inset };
-    (
-        surface_inset + nested_indent * render_depth as f32,
-        surface_inset,
-    )
+    (surface_inset + nested_indent_total, surface_inset)
 }
 
 pub(super) fn effective_table_width(
@@ -262,6 +258,10 @@ pub(super) fn effective_list_item_image_width(
         BlockKind::BulletedListItem => d.list_marker_width,
         BlockKind::TaskListItem { .. } => d.list_marker_width.max(d.task_checkbox_size),
         BlockKind::NumberedListItem => d.ordered_list_marker_width,
+        BlockKind::HeadingListItem {
+            marker: crate::blocks::HeadingListMarker::Numbered,
+            ..
+        } => d.ordered_list_marker_width,
         _ => 0.0,
     };
     (container_image_width_budget(block, viewport_width, d) - marker_width - d.list_marker_gap)

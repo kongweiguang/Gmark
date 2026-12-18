@@ -203,50 +203,71 @@ fn serialize_list_item(block: &Block, prefix: &str, indent: &str) -> String {
     output
 }
 
-/// Serializes a list item whose first child is a heading while preserving the
-/// pure `List > ListItem > Heading` AST. Direct item inlines follow the
-/// heading as the tight continuation paragraph, and loose block children keep
-/// blank-line separation instead of merging into one paragraph.
-fn serialize_list_item_heading_body(block: &Block) -> Option<String> {
-    let (first, rest) = block.children.split_first()?;
-    if !matches!(first.kind, BlockKind::Heading(_)) {
-        return None;
-    }
-    enum Part {
-        Heading(String),
-        Inline(String),
-        Block(BlockKind, String),
-    }
-    let mut parts = vec![Part::Heading(serialize_block(first, ""))];
+/// Serializes list-item children in source order, using the original source
+/// gap to distinguish tight continuation lines from loose blank-line blocks.
+fn serialize_list_item_body(block: &Block) -> String {
     if !block.inlines.is_empty() {
-        parts.push(Part::Inline(serialize_inlines(&block.inlines)));
+        return serialize_inlines(&block.inlines);
     }
-    for child in rest {
-        let value = serialize_block(child, "");
-        if !value.is_empty() {
-            parts.push(Part::Block(child.kind.clone(), value));
-        }
-    }
+    let parts = block
+        .children
+        .iter()
+        .filter_map(|child| {
+            let value = serialize_block(child, "");
+            (!value.is_empty()).then_some((child, value))
+        })
+        .collect::<Vec<_>>();
     let mut output = String::new();
-    for (index, part) in parts.iter().enumerate() {
+    for (index, (child, value)) in parts.iter().enumerate() {
         if index > 0 {
-            let separator = match (parts.get(index - 1), part) {
-                (Some(Part::Heading(_)), Part::Inline(_)) => "\n",
-                (Some(Part::Block(BlockKind::List(_), _)), _)
-                | (_, Part::Block(BlockKind::List(_), _)) => "\n",
-                _ => "\n\n",
-            };
-            output.push_str(separator);
+            output.push_str(list_item_child_separator(block, parts[index - 1].0, child));
         }
-        output.push_str(match part {
-            Part::Heading(value) | Part::Inline(value) | Part::Block(_, value) => value,
-        });
+        output.push_str(value);
     }
-    Some(output)
+    output
 }
 
-fn serialize_list_item_body(block: &Block) -> String {
-    serialize_list_item_heading_body(block).unwrap_or_else(|| serialize_block_body(block))
+/// Chooses tight (`\n`) versus loose (`\n\n`) separation between list-item
+/// children from their exact source gap; synthetic blocks fall back to the
+/// structural tightness convention.
+fn list_item_child_separator(parent: &Block, previous: &Block, next: &Block) -> &'static str {
+    let parent_start = parent.source.start;
+    let parent_end = parent.source.end;
+    let prev_end = previous.source.end;
+    let next_start = next.source.start;
+    if parent_end > parent_start
+        && prev_end >= parent_start
+        && next_start <= parent_end
+        && prev_end <= next_start
+    {
+        let raw_start = prev_end - parent_start;
+        let raw_end = next_start - parent_start;
+        if let (Some(prefix), Some(gap)) = (
+            parent.raw_source.get(..raw_start),
+            parent.raw_source.get(raw_start..raw_end),
+        ) {
+            let trailing_newlines = prefix
+                .bytes()
+                .rev()
+                .take_while(|byte| matches!(byte, b'\n' | b'\r'))
+                .filter(|byte| *byte == b'\n')
+                .count();
+            let gap_newlines = gap.bytes().filter(|byte| *byte == b'\n').count();
+            return if trailing_newlines + gap_newlines >= 2 {
+                "\n\n"
+            } else {
+                "\n"
+            };
+        }
+    }
+    if matches!(previous.kind, BlockKind::Heading(_))
+        || matches!(previous.kind, BlockKind::List(_))
+        || matches!(next.kind, BlockKind::List(_))
+    {
+        "\n"
+    } else {
+        "\n\n"
+    }
 }
 
 fn serialize_block_body(block: &Block) -> String {

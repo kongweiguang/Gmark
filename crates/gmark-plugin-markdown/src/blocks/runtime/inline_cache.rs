@@ -330,6 +330,7 @@ impl Block {
                     .and_then(|range| (!range.is_empty()).then_some(false)),
                 caret_may_have_closed_span,
                 caret_before_existing_closer: false,
+                prefix_edit_at_start: visible_range.start == 0 && !new_text.is_empty(),
             },
             cx,
         );

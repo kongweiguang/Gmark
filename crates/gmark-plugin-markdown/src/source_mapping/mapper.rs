@@ -7,14 +7,15 @@ use gpui::{App, Entity};
 use super::SourceTargetMapping;
 use super::diff::{
     build_code_block_content_mapping, build_prefixed_content_mapping,
-    build_prefixed_content_mapping_with_continuation_prefixes,
+    build_prefixed_content_mapping_with_source_affixes,
 };
 use crate::blocks::{Block, BlockKind, ListLayout};
 use crate::markdown::table::serialize_table_cell_markdown;
-/// 行内块续行映射前缀：规范输出前缀与逐行源码前缀分开保存以保持偏移一致。
+/// 行内块续行映射前缀：规范输出前缀、首行原文后缀与逐行源码前缀分开保存以保持偏移一致。
 pub(crate) struct InlineSourceContinuation<'a> {
     pub canonical_prefix: String,
     pub source_prefixes: &'a [String],
+    pub first_line_suffix: &'a str,
 }
 
 pub fn push_inline_block_mapping(
@@ -33,6 +34,7 @@ pub fn push_inline_block_mapping(
         InlineSourceContinuation {
             canonical_prefix: continuation_prefix,
             source_prefixes: &[],
+            first_line_suffix: "",
         },
         quote_depth,
         absolute_start,
@@ -50,9 +52,10 @@ pub(crate) fn push_inline_block_mapping_with_continuation_prefixes(
     mappings: &mut Vec<SourceTargetMapping>,
 ) -> usize {
     let (full_text, content_to_source, source_to_content) =
-        build_prefixed_content_mapping_with_continuation_prefixes(
+        build_prefixed_content_mapping_with_source_affixes(
             &content_markdown,
             &first_prefix,
+            continuation.first_line_suffix,
             &continuation.canonical_prefix,
             continuation.source_prefixes,
         );

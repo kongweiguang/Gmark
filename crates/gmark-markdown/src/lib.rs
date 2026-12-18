@@ -54,7 +54,9 @@ pub use standard_media::{
     parse_standard_media_link,
 };
 pub use table::{Table, TableAlignment, TableCell};
-pub use toc::{TableOfContents, TocEntry, percent_decode_link_component, slugify};
+pub use toc::{
+    TableOfContents, TocEntry, allocate_unique_slug, percent_decode_link_component, slugify,
+};
 pub use visible_text::{
     Replaceability, VisibleFoldRegion, VisibleTextKind, VisibleTextProjection, VisibleTextSegment,
 };

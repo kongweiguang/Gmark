@@ -55,22 +55,21 @@ impl Block {
             .cloned()
             .unwrap_or_else(|| ui.gutter_block_actions.to_owned())
             .into();
-        let (first_line_text_size, first_line_height_ratio) = match self.kind().heading_level() {
-            Some(1) => (ms_typo.h1.size, ms_typo.heading_line_height),
-            Some(2) => (ms_typo.h2.size, ms_typo.heading_line_height),
-            Some(3) => (ms_typo.h3.size, ms_typo.heading_line_height),
-            Some(4) => (ms_typo.h4.size, ms_typo.heading_line_height),
-            Some(5) => (ms_typo.h5.size, ms_typo.heading_line_height),
-            Some(6) => (ms_typo.h6.size, ms_typo.heading_line_height),
-            _ => (ms_typo.text_size, ms_typo.text_line_height),
-        };
         let block_padding_y = if self.callout_anchor.is_some() || self.footnote_anchor.is_some() {
             1.0
         } else {
             d.block_padding_y
         };
+        // 与标题共享同一首行度量（含顶部外边距、块内边距与行高），
+        // 保证 `H2 :::` 胶囊、折叠按钮与标题首行处于同一垂直中心。
+        let (first_line_margin_top, first_line_height_px) =
+            match crate::blocks::render::heading::heading_first_line_metrics(self, theme) {
+                Some(metrics) => (metrics.margin_top, metrics.line_height_px),
+                None => (0.0, ms_typo.text_size * ms_typo.text_line_height),
+            };
         let gutter_top = block_padding_y
-            + (first_line_text_size * first_line_height_ratio - BLOCK_GUTTER_CAPSULE_HEIGHT) / 2.0;
+            + first_line_margin_top
+            + (first_line_height_px - BLOCK_GUTTER_CAPSULE_HEIGHT) / 2.0;
         // 统一块胶囊紧贴标题折叠三角（content_left - 20px）左侧 2px 处，严格位于左侧 gutter，不侵占正文宽度。
         let capsule_left =
             -container_inset + rendered_inset - BLOCK_GUTTER_CAPSULE_OUTSET_FROM_CONTENT;

@@ -29,7 +29,8 @@ pub(super) fn collect_outline_entries(view: &MarkdownView, cx: &App) -> Vec<Cach
                 let mut stack: Vec<(&PreparedBlockNode, uuid::Uuid)> = vec![(root_node, root_id)];
                 while let Some((node, node_id)) = stack.pop() {
                     if let Some(level) = node.record.kind.heading_level() {
-                        let zero_based_line = if let Some(lines) = node.source_lines.as_ref() {
+                        let absolute_lines = projection.node_absolute_source_lines(ordinal, node);
+                        let zero_based_line = if let Some(lines) = absolute_lines.as_ref() {
                             lines.start
                         } else {
                             let root_byte_start = *root_byte_start.get_or_insert_with(|| {
@@ -47,19 +48,18 @@ pub(super) fn collect_outline_entries(view: &MarkdownView, cx: &App) -> Vec<Cach
                                 .map(|line| line as usize)
                                 .unwrap_or(root_line)
                         };
-                        let fallback_byte = node
-                            .source_lines
-                            .as_ref()
-                            .and_then(|_| {
-                                if nodes.len() <= 1 {
-                                    Some(candidate.region.bytes.start)
-                                } else {
-                                    projection
-                                        .root_range(ordinal)
-                                        .map(|range| range.start as usize)
-                                }
-                            })
-                            .unwrap_or(candidate.region.bytes.start);
+                        let fallback_byte = if absolute_lines.is_some() {
+                            if nodes.len() <= 1 {
+                                candidate.region.bytes.start
+                            } else {
+                                projection
+                                    .root_range(ordinal)
+                                    .map(|range| range.start as usize)
+                                    .unwrap_or(candidate.region.bytes.start)
+                            }
+                        } else {
+                            candidate.region.bytes.start
+                        };
                         let title = node.record.title.visible_text();
                         let normalized_title = normalized_heading_title(&title);
                         let count = heading_counts

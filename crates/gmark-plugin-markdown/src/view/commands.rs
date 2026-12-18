@@ -5,9 +5,10 @@
 use gmark_document::LineEnding;
 use gmark_document_core::SourceSelection;
 use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent};
-use gpui::{Context, Focusable as _, PathPromptOptions, SharedString, Window};
+use gpui::{App, Context, Focusable as _, PathPromptOptions, SharedString, Window};
 
 use crate::i18n::markdown_strings;
+use crate::view_state::SharedMarkdownViewState;
 
 use super::{MarkdownView, MarkdownViewMode};
 
@@ -358,44 +359,89 @@ impl MarkdownView {
         }
     }
 
+    /// 统一折叠状态写入口：同时更新本地 `MarkdownViewState`、共享 `SharedMarkdownViewState`
+    /// 并刷新块展示态；鼠标折叠、键盘折叠与菜单折叠共用该路径，避免双状态漂移。
+    pub(crate) fn apply_fold_updates(
+        &mut self,
+        updates: impl IntoIterator<Item = (String, bool, bool)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mut changed = false;
+        for (key, heading, collapsed) in updates {
+            let map = if heading {
+                &mut self.view_state.collapsed_headings
+            } else {
+                &mut self.view_state.collapsed_callouts
+            };
+            let previous = map.get(&key).copied();
+            if previous != Some(collapsed) {
+                map.insert(key.clone(), collapsed);
+                changed = true;
+            }
+            if let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
+                if heading {
+                    shared.set_heading_collapsed(self.tab_state_id, key.clone(), collapsed);
+                } else {
+                    shared.set_callout_collapsed(self.tab_state_id, key, collapsed);
+                }
+            }
+        }
+        if changed {
+            self.apply_presentation_state_to_blocks(cx);
+            self.bump_accessibility_revision();
+            cx.notify();
+        }
+        changed
+    }
+
+    /// 从当前激活块沿实际父链与列表标题锚点向上查找最近的可用折叠对象。
+    /// 只接受实际存在的可折叠标题或 Callout；找不到时返回 `None`，绝不回退到文档首块。
+    fn active_fold_target(&self, cx: &App) -> Option<(String, bool)> {
+        let active = self.active_block_id?;
+        let mut pending = vec![active];
+        let mut visited = std::collections::HashSet::new();
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            let Some(entity) = self.tree.block_entity_by_id(id) else {
+                continue;
+            };
+            let block = entity.read(cx);
+            let eligible = if block.kind().is_callout() {
+                true
+            } else {
+                block.is_foldable_heading()
+            };
+            if eligible && let Some(key) = block.presentation_fold_key.as_ref() {
+                return Some((key.to_string(), block.presentation_fold_heading));
+            }
+            if let Some(anchor) = block.list_heading_anchor
+                && let Some(anchor_entity) = self.tree.block_entity_by_record_id(anchor)
+            {
+                pending.push(anchor_entity.entity_id());
+            }
+            if let Some(parent) = self
+                .tree
+                .find_block_location(id)
+                .and_then(|location| location.parent)
+            {
+                pending.push(parent.entity_id());
+            }
+        }
+        None
+    }
+
     fn set_active_fold_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) -> bool {
-        let candidate = self
-            .active_block_id
-            .and_then(|id| self.tree.block_entity_by_id(id))
-            .and_then(|block| {
-                let blk = block.read(cx);
-                blk.presentation_fold_key
-                    .clone()
-                    .map(|key| (key, blk.presentation_fold_heading))
-            })
-            .or_else(|| {
-                self.tree.visible_blocks().iter().find_map(|visible| {
-                    let blk = visible.entity.read(cx);
-                    blk.presentation_fold_key
-                        .clone()
-                        .map(|key| (key, blk.presentation_fold_heading))
-                })
-            });
-        let Some((key, heading)) = candidate else {
+        let Some((key, heading)) = self.active_fold_target(cx) else {
             return false;
         };
-        if heading {
-            self.view_state
-                .collapsed_headings
-                .insert(key.to_string(), collapsed);
-        } else {
-            self.view_state
-                .collapsed_callouts
-                .insert(key.to_string(), collapsed);
-        }
-        self.apply_presentation_state_to_blocks(cx);
-        self.bump_accessibility_revision();
-        cx.notify();
+        self.apply_fold_updates([(key, heading, collapsed)], cx);
         true
     }
 
     fn set_all_folds_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
-        let keys: Vec<(String, bool)> = self
+        let updates: Vec<(String, bool, bool)> = self
             .tree
             .visible_blocks()
             .iter()
@@ -403,19 +449,10 @@ impl MarkdownView {
                 let blk = visible.entity.read(cx);
                 blk.presentation_fold_key
                     .as_ref()
-                    .map(|key| (key.to_string(), blk.presentation_fold_heading))
+                    .map(|key| (key.to_string(), blk.presentation_fold_heading, collapsed))
             })
             .collect();
-        for (key, heading) in keys {
-            if heading {
-                self.view_state.collapsed_headings.insert(key, collapsed);
-            } else {
-                self.view_state.collapsed_callouts.insert(key, collapsed);
-            }
-        }
-        self.apply_presentation_state_to_blocks(cx);
-        self.bump_accessibility_revision();
-        cx.notify();
+        self.apply_fold_updates(updates, cx);
     }
 
     /// 调起系统文件选择器选取待插入的本地资源文件，选中后再携带真实路径打开资源标题编辑弹窗。

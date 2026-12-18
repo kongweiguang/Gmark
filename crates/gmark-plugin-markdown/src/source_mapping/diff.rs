@@ -67,6 +67,25 @@ pub(crate) fn build_prefixed_content_mapping_with_continuation_prefixes(
     continuation_prefix: &str,
     continuation_prefixes: &[String],
 ) -> (String, Vec<usize>, Vec<usize>) {
+    build_prefixed_content_mapping_with_source_affixes(
+        content,
+        first_prefix,
+        "",
+        continuation_prefix,
+        continuation_prefixes,
+    )
+}
+
+/// Builds the mapping with an optional raw suffix on the first source line
+/// (for example stripped ATX closing hashes) so projected snapshots map back to
+/// exact source bytes instead of the shorter canonical spelling.
+pub(crate) fn build_prefixed_content_mapping_with_source_affixes(
+    content: &str,
+    first_prefix: &str,
+    first_line_suffix: &str,
+    continuation_prefix: &str,
+    continuation_prefixes: &[String],
+) -> (String, Vec<usize>, Vec<usize>) {
     let mut full = String::new();
     let mut content_to_source = vec![0; content.len() + 1];
     let mut source_to_content = vec![0];
@@ -76,11 +95,21 @@ pub(crate) fn build_prefixed_content_mapping_with_continuation_prefixes(
 
     let mut content_offset = 0usize;
     let mut continuation_index = 0usize;
+    let mut suffix_inserted = first_line_suffix.is_empty();
     while content_offset < content.len() {
-        content_to_source[content_offset] = full.len();
         let Some(ch) = content[content_offset..].chars().next() else {
             break;
         };
+        if !suffix_inserted && ch == '\n' {
+            push_source_affix(
+                &mut full,
+                &mut source_to_content,
+                first_line_suffix,
+                content_offset,
+            );
+            suffix_inserted = true;
+        }
+        content_to_source[content_offset] = full.len();
         let start = full.len();
         full.push(ch);
         source_to_content.resize(full.len() + 1, content_offset);
@@ -98,10 +127,35 @@ pub(crate) fn build_prefixed_content_mapping_with_continuation_prefixes(
             source_to_content[prefix_start..=full.len()].fill(content_offset);
         }
     }
+    if !suffix_inserted {
+        push_source_affix(
+            &mut full,
+            &mut source_to_content,
+            first_line_suffix,
+            content.len(),
+        );
+    }
     content_to_source[content.len()] = full.len();
     source_to_content[full.len()] = content.len();
 
     (full, content_to_source, source_to_content)
+}
+
+/// Appends raw source bytes that belong to the current content boundary; all
+/// bytes inside the affix map to that boundary in `source_to_content`.
+fn push_source_affix(
+    full: &mut String,
+    source_to_content: &mut Vec<usize>,
+    affix: &str,
+    content_offset: usize,
+) {
+    if affix.is_empty() {
+        return;
+    }
+    let start = full.len();
+    full.push_str(affix);
+    source_to_content.resize(full.len() + 1, content_offset);
+    source_to_content[start..=full.len()].fill(content_offset);
 }
 
 pub fn build_code_block_content_mapping(

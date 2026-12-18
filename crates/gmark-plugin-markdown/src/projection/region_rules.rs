@@ -48,6 +48,84 @@ pub(crate) struct ListMarker {
     pub(crate) indent_columns: usize,
     pub(crate) content_indent_columns: usize,
     pub(crate) text: String,
+    /// Exact first-line source prefix before `text` (marker, consumed spaces,
+    /// optional task/ATX opener); preserves non-canonical spelling for mapping.
+    pub(crate) source_first_line_prefix: Option<String>,
+    /// Raw trailing ATX closing hashes/spaces stripped from a heading item title.
+    pub(crate) source_first_line_suffix: Option<String>,
+}
+
+/// How a line indents relative to an enclosing list item's marker/content indent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListItemIndentClass {
+    /// Nested list marker at content indent or legacy shallow indent.
+    NestedListMarker,
+    /// Indented code: four or more columns past the item content indent.
+    IndentedCode,
+    /// Ordinary child block content at the item content indent (within 3 cols).
+    Content,
+    /// Shallow continuation between marker and content indent, or lazy text.
+    ShallowContinuation,
+    /// At or before the marker indent; cannot continue by indentation alone.
+    Outside,
+}
+
+/// Relative columns past the item content indent; indents below content clamp to zero.
+pub(crate) fn list_item_relative_indent_columns(
+    line_indent_columns: usize,
+    content_indent_columns: usize,
+) -> usize {
+    line_indent_columns.saturating_sub(content_indent_columns)
+}
+
+/// Whether a line is indented code relative to the item's content indent.
+pub(crate) fn is_list_item_indented_code(
+    line_indent_columns: usize,
+    content_indent_columns: usize,
+) -> bool {
+    line_indent_columns >= content_indent_columns
+        && list_item_relative_indent_columns(line_indent_columns, content_indent_columns) >= 4
+}
+
+/// Whether a nested list marker is allowed inside the item. Relative indent >= 4
+/// stays indented code; indents below content indent preserve legacy two-space nesting.
+pub(crate) fn list_item_nested_marker_allowed(
+    line_indent_columns: usize,
+    marker: &ListMarker,
+) -> bool {
+    if line_indent_columns <= marker.indent_columns {
+        return false;
+    }
+    if line_indent_columns < marker.content_indent_columns {
+        return true;
+    }
+    !is_list_item_indented_code(line_indent_columns, marker.content_indent_columns)
+}
+
+/// Centralized classification used by the scanner, simple fast path and fallback
+/// list builder so nested markers, indented code and lazy/shallow lines cannot
+/// be interpreted differently across paths.
+pub(crate) fn classify_list_item_indent(
+    line_indent_columns: usize,
+    marker: &ListMarker,
+    is_nested_marker: bool,
+) -> ListItemIndentClass {
+    if line_indent_columns <= marker.indent_columns {
+        return ListItemIndentClass::Outside;
+    }
+    if line_indent_columns < marker.content_indent_columns {
+        if is_nested_marker && list_item_nested_marker_allowed(line_indent_columns, marker) {
+            ListItemIndentClass::NestedListMarker
+        } else {
+            ListItemIndentClass::ShallowContinuation
+        }
+    } else if is_nested_marker && list_item_nested_marker_allowed(line_indent_columns, marker) {
+        ListItemIndentClass::NestedListMarker
+    } else if is_list_item_indented_code(line_indent_columns, marker.content_indent_columns) {
+        ListItemIndentClass::IndentedCode
+    } else {
+        ListItemIndentClass::Content
+    }
 }
 
 pub(crate) fn strip_fence_indent(line: &str) -> Option<&str> {
@@ -272,23 +350,27 @@ pub(crate) fn parse_list_marker(line: &str) -> Option<ListMarker> {
     {
         let marker_bytes = marker.len_utf8();
         let after_marker = &rest[marker_bytes..];
-        let (content_indent_columns, text) =
+        let (content_indent_columns, content_text) =
             list_marker_content_start(line, indent_bytes, marker_bytes, after_marker)?;
-        let (kind, text) =
-            if let Some((checked, prefix_len)) = BlockKind::parse_task_list_item_prefix(text) {
-                (
-                    BlockKind::TaskListItem { checked },
-                    text[prefix_len..].to_string(),
-                )
-            } else {
-                (BlockKind::BulletedListItem, text.to_string())
-            };
+        let (kind, text) = if let Some((checked, prefix_len)) =
+            BlockKind::parse_task_list_item_prefix(content_text)
+        {
+            (
+                BlockKind::TaskListItem { checked },
+                &content_text[prefix_len..],
+            )
+        } else {
+            (BlockKind::BulletedListItem, content_text)
+        };
+        let prefix_len = line.len().saturating_sub(text.len());
         return Some(ListMarker {
             kind,
             ordered_start: None,
             indent_columns,
             content_indent_columns,
-            text,
+            text: text.to_string(),
+            source_first_line_prefix: Some(line[..prefix_len].to_string()),
+            source_first_line_suffix: None,
         });
     }
 
@@ -304,12 +386,15 @@ pub(crate) fn parse_list_marker(line: &str) -> Option<ListMarker> {
     let after_marker = &rest[marker_bytes..];
     let (content_indent_columns, text) =
         list_marker_content_start(line, indent_bytes, marker_bytes, after_marker)?;
+    let prefix_len = line.len().saturating_sub(text.len());
     Some(ListMarker {
         kind: BlockKind::NumberedListItem,
         ordered_start: Some(rest[..digit_len].parse().ok()?),
         indent_columns,
         content_indent_columns,
         text: text.to_string(),
+        source_first_line_prefix: Some(line[..prefix_len].to_string()),
+        source_first_line_suffix: None,
     })
 }
 
@@ -372,14 +457,25 @@ pub(crate) fn split_list_item_heading(marker: &mut ListMarker) -> Option<(u8, He
         BlockKind::NumberedListItem => HeadingListMarker::Numbered,
         _ => return None,
     };
-    let first_line = marker.text.split('\n').next().unwrap_or_default();
-    let (level, title) = BlockKind::parse_atx_heading_line(first_line)?;
+    let first_line = marker.text.clone();
+    let first_line = first_line.split('\n').next().unwrap_or_default();
+    let parsed = BlockKind::parse_atx_heading_line_parts(first_line)?;
+    let prefix_extra = &first_line[..parsed.content_range.start];
+    let suffix = &first_line[parsed.content_range.end..];
+    if let Some(prefix) = marker.source_first_line_prefix.as_mut() {
+        prefix.push_str(prefix_extra);
+    } else {
+        marker.source_first_line_prefix = Some(prefix_extra.to_string());
+    }
+    if !suffix.is_empty() {
+        marker.source_first_line_suffix = Some(suffix.to_string());
+    }
     marker.kind = BlockKind::HeadingListItem {
-        level,
+        level: parsed.level,
         marker: marker_kind,
     };
-    marker.text = title;
-    Some((level, marker_kind))
+    marker.text = parsed.content;
+    Some((parsed.level, marker_kind))
 }
 
 pub(crate) fn strip_one_quote_level(line: &str) -> Option<String> {

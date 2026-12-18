@@ -161,7 +161,7 @@ fn heading_index_computes_navigation_anchors_and_skips_code_fences() {
             "api_reference",
             "section",
             "闭合标题",
-            "属性标题",
+            "custom",
         ]
     );
     let levels: Vec<_> = headings.iter().map(|h| h.level).collect();

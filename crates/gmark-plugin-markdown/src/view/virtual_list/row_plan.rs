@@ -60,25 +60,45 @@ impl MarkdownView {
         cache
     }
 
-    /// 从全量逻辑记录构建折叠过滤后的虚拟行计划元数据；只为标题/Callout 读取折叠键文本。
+    /// 从全量逻辑记录构建折叠过滤后的虚拟行计划元数据；折叠判定复用与物化路径相同的状态机。
     pub(super) fn build_virtual_logical_metas(&mut self, cx: &gpui::App) -> Vec<RowBlockMeta> {
         use crate::blocks::CalloutVariant;
-        use crate::view_state::{
-            callout_view_key, heading_key_from_normalized, normalized_heading_title,
-        };
 
         let raw = self.tree.virtual_visible_block_metas(None);
         let folding = crate::settings::MarkdownEditorSettings::code_folding(cx);
-        let mut heading_counts: HashMap<(u8, String), usize> = HashMap::new();
-        let mut callout_counts: HashMap<(String, String), usize> = HashMap::new();
-        let mut hidden_heading_level: Option<u8> = None;
-        let mut hidden_callout_anchors: HashSet<uuid::Uuid> = HashSet::new();
-        let mut hidden_list_heading_anchors: HashSet<uuid::Uuid> = HashSet::new();
+        let fold_states =
+            super::super::fold_visibility::virtual_fold_states(&raw, &self.view_state);
+        let outcomes = if folding {
+            let entries: Vec<super::super::fold_visibility::FoldVisibilityEntry<'_>> = raw
+                .iter()
+                .zip(fold_states.iter())
+                .map(|(meta, (fold_key, collapsed))| {
+                    super::super::fold_visibility::FoldVisibilityEntry {
+                        record_id: meta.record_id,
+                        kind: &meta.kind,
+                        collapsed: *collapsed,
+                        fold_key: fold_key.as_deref(),
+                        list_heading_anchor: meta.list_heading_anchor,
+                        callout_anchor: meta.callout_anchor,
+                    }
+                })
+                .collect();
+            super::super::fold_visibility::evaluate_fold_visibility(&entries)
+        } else {
+            Vec::new()
+        };
         let mut metas = Vec::with_capacity(raw.len());
         self.virtual_record_root_index.clear();
-        for meta in raw {
+        for (index, meta) in raw.into_iter().enumerate() {
             self.virtual_record_root_index
                 .insert(meta.record_id.as_u128(), meta.root_index);
+            if folding
+                && outcomes
+                    .get(index)
+                    .is_some_and(|outcome| !outcome.is_visible())
+            {
+                continue;
+            }
             let kind_tag = match &meta.kind {
                 BlockKind::Paragraph => RowBlockKind::Paragraph,
                 BlockKind::Heading { .. } | BlockKind::HeadingListItem { .. } => {
@@ -90,74 +110,6 @@ impl MarkdownView {
                 BlockKind::CodeBlock { .. } => RowBlockKind::Code,
                 _ => RowBlockKind::Other,
             };
-            let mut collapsed = false;
-            let mut heading_level_for_fold = None;
-            if let Some(level) = meta.kind.heading_level() {
-                heading_level_for_fold = Some(level);
-                let text = meta.fold_text.clone().unwrap_or_default();
-                let normalized_title = normalized_heading_title(&text);
-                let count = heading_counts
-                    .entry((level, normalized_title.clone()))
-                    .or_insert(0);
-                let occurrence = *count;
-                *count += 1;
-                let key = heading_key_from_normalized(level, &normalized_title, occurrence);
-                collapsed = self
-                    .view_state
-                    .collapsed_headings
-                    .get(&key)
-                    .copied()
-                    .unwrap_or(false);
-            } else if let BlockKind::Callout(variant) = &meta.kind {
-                let text = meta.fold_text.clone().unwrap_or_default();
-                let variant_key = variant.marker().to_owned();
-                let count = callout_counts
-                    .entry((variant_key.clone(), text.clone()))
-                    .or_insert(0);
-                let occurrence = *count;
-                *count += 1;
-                let key = callout_view_key(&[], &variant_key, &text, occurrence);
-                collapsed = self
-                    .view_state
-                    .collapsed_callouts
-                    .get(&key)
-                    .copied()
-                    .unwrap_or(false);
-            }
-            if folding {
-                if let BlockKind::Heading { level } = &meta.kind {
-                    if let Some(collapsed_level) = hidden_heading_level
-                        && *level <= collapsed_level
-                    {
-                        hidden_heading_level = None;
-                    }
-                    if hidden_heading_level.is_some() {
-                        continue;
-                    }
-                } else if hidden_heading_level.is_some() {
-                    continue;
-                }
-                if let Some(anchor) = meta.callout_anchor
-                    && hidden_callout_anchors.contains(&anchor)
-                    && !meta.kind.is_callout()
-                {
-                    continue;
-                }
-                if meta.kind.is_callout() && collapsed {
-                    hidden_callout_anchors.insert(meta.record_id);
-                }
-                if let Some(anchor) = meta.list_heading_anchor
-                    && hidden_list_heading_anchors.contains(&anchor)
-                {
-                    if meta.kind.is_heading_list_item() {
-                        hidden_list_heading_anchors.insert(meta.record_id);
-                    }
-                    continue;
-                }
-                if meta.kind.is_heading_list_item() && collapsed {
-                    hidden_list_heading_anchors.insert(meta.record_id);
-                }
-            }
             let source_line = self
                 .document
                 .line_for_offset(meta.source_byte_start)
@@ -188,13 +140,6 @@ impl MarkdownView {
                 code_line_count: meta.code_line_count,
                 source_line,
             });
-            if folding
-                && matches!(&meta.kind, BlockKind::Heading { .. })
-                && let Some(level) = heading_level_for_fold
-                && collapsed
-            {
-                hidden_heading_level = Some(level);
-            }
         }
         metas
     }

@@ -95,43 +95,14 @@ pub(crate) fn plan_structural_edits(
         let right_root = right.map(|(old_index, _)| &baseline[old_index]);
         if old_between.is_empty() {
             // 纯插入：插在左锚点末尾（保留原锚点间距给新块尾部）或右锚点起点之前。
-            let mut replacement = String::new();
-            let mut pieces = Vec::new();
-            if let Some(left_root) = left_root {
-                replacement.push_str(&separator(
-                    left_root.is_list_item,
-                    left_root.is_empty_paragraph,
-                    new_between[0].1.is_list_item,
-                    new_between[0].1.is_empty_paragraph,
-                ));
-            }
-            for (offset, (new_index, update)) in new_between.iter().enumerate() {
-                if offset > 0 {
-                    let previous = new_between[offset - 1].1;
-                    replacement.push_str(&separator(
-                        previous.is_list_item,
-                        previous.is_empty_paragraph,
-                        update.is_list_item,
-                        update.is_empty_paragraph,
-                    ));
-                }
-                let piece_offset = replacement.len();
-                replacement.push_str(&update.serialized);
-                pieces.push(NewRootPiece {
-                    update_index: *new_index,
-                    offset_in_replacement: piece_offset,
-                });
+            let mut sequence = RootSequenceBuilder::new(left_root);
+            for (new_index, update) in new_between.iter() {
+                sequence.push_update(*new_index, update);
             }
             if left_root.is_none()
                 && let Some(right_root) = right_root
             {
-                let last = new_between.last().map(|(_, update)| *update)?;
-                replacement.push_str(&separator(
-                    last.is_list_item,
-                    last.is_empty_paragraph,
-                    right_root.is_list_item,
-                    right_root.is_empty_paragraph,
-                ));
+                sequence.push_right_anchor(right_root);
             }
             let insert_at = if let Some(left_root) = left_root {
                 left_root.range.end
@@ -142,14 +113,16 @@ pub(crate) fn plan_structural_edits(
             };
             raw_edits.push(RawEdit {
                 range: insert_at..insert_at,
-                replacement,
+                replacement: sequence.output,
                 root_block_id: new_between
                     .first()
                     .map(|(_, update)| update.block_id)
                     .unwrap_or(0),
                 root_range: insert_at..insert_at,
                 root_expected_source: String::new(),
-                kind: RawEditKind::Segment { pieces },
+                kind: RawEditKind::Segment {
+                    pieces: sequence.pieces,
+                },
                 no_op: false,
             });
         } else if new_between.is_empty() {
@@ -191,64 +164,24 @@ pub(crate) fn plan_structural_edits(
             });
         } else {
             // 删除与插入相邻或移动造成的中段替换。
-            let (range, mut replacement) = match (left_root, right_root) {
-                (Some(left_root), Some(right_root)) => (
-                    left_root.range.end..right_root.range.start,
-                    separator(
-                        left_root.is_list_item,
-                        left_root.is_empty_paragraph,
-                        new_between[0].1.is_list_item,
-                        new_between[0].1.is_empty_paragraph,
-                    ),
-                ),
-                (Some(left_root), None) => (
-                    left_root.range.end..old_between.last()?.range.end,
-                    separator(
-                        left_root.is_list_item,
-                        left_root.is_empty_paragraph,
-                        new_between[0].1.is_list_item,
-                        new_between[0].1.is_empty_paragraph,
-                    ),
-                ),
-                (None, Some(_)) => (
-                    old_between.first()?.range.start..right_root?.range.start,
-                    String::new(),
-                ),
-                (None, None) => (
-                    old_between.first()?.range.start..old_between.last()?.range.end,
-                    String::new(),
-                ),
-            };
-            let mut pieces = Vec::new();
-            for (offset, (new_index, update)) in new_between.iter().enumerate() {
-                if offset > 0 {
-                    let previous = new_between[offset - 1].1;
-                    replacement.push_str(&separator(
-                        previous.is_list_item,
-                        previous.is_empty_paragraph,
-                        update.is_list_item,
-                        update.is_empty_paragraph,
-                    ));
+            let range = match (left_root, right_root) {
+                (Some(left_root), Some(right_root)) => left_root.range.end..right_root.range.start,
+                (Some(left_root), None) => left_root.range.end..old_between.last()?.range.end,
+                (None, Some(right_root)) => {
+                    old_between.first()?.range.start..right_root.range.start
                 }
-                let piece_offset = replacement.len();
-                replacement.push_str(&update.serialized);
-                pieces.push(NewRootPiece {
-                    update_index: *new_index,
-                    offset_in_replacement: piece_offset,
-                });
+                (None, None) => old_between.first()?.range.start..old_between.last()?.range.end,
+            };
+            let mut sequence = RootSequenceBuilder::new(left_root);
+            for (new_index, update) in new_between.iter() {
+                sequence.push_update(*new_index, update);
             }
             if let Some(right_root) = right_root {
-                let last = new_between.last().map(|(_, update)| *update)?;
-                replacement.push_str(&separator(
-                    last.is_list_item,
-                    last.is_empty_paragraph,
-                    right_root.is_list_item,
-                    right_root.is_empty_paragraph,
-                ));
+                sequence.push_right_anchor(right_root);
             }
             raw_edits.push(RawEdit {
                 range,
-                replacement,
+                replacement: sequence.output,
                 root_block_id: new_between
                     .first()
                     .map(|(_, update)| update.block_id)
@@ -258,7 +191,9 @@ pub(crate) fn plan_structural_edits(
                     .map(|root| root.range.clone())
                     .unwrap_or_default(),
                 root_expected_source: String::new(),
-                kind: RawEditKind::Segment { pieces },
+                kind: RawEditKind::Segment {
+                    pieces: sequence.pieces,
+                },
                 no_op: false,
             });
         }
@@ -537,6 +472,79 @@ pub(super) fn align_roots(
         pairs.push((old_len - suffix + offset, new_len - suffix + offset));
     }
     Some(pairs)
+}
+
+/// 按根块实际布局拼接替换片段，保留显式空根在列表项之间只贡献一条空行的规则。
+///
+/// 逐对调用 `separator` 时，空根之后缺少“前一个非空根是否为列表项”的上下文，
+/// 会把 `列表项 -> 空根 -> 列表项` 拼成两个空行。这里跨空根延续该上下文。
+struct RootSequenceBuilder {
+    output: String,
+    pieces: Vec<NewRootPiece>,
+    started: bool,
+    last_was_empty: bool,
+    last_non_empty_is_list: Option<bool>,
+}
+
+impl RootSequenceBuilder {
+    fn new(left_root: Option<&LiveRootBaseline>) -> Self {
+        let (started, last_was_empty, last_non_empty_is_list) = match left_root {
+            Some(root) => (
+                true,
+                root.is_empty_paragraph,
+                (!root.is_empty_paragraph).then_some(root.is_list_item),
+            ),
+            None => (false, false, None),
+        };
+        Self {
+            output: String::new(),
+            pieces: Vec::new(),
+            started,
+            last_was_empty,
+            last_non_empty_is_list,
+        }
+    }
+
+    fn push_boundary(&mut self, next_is_empty: bool, next_is_list: bool) {
+        if !self.started {
+            return;
+        }
+        let newlines = if next_is_empty {
+            1
+        } else if self.last_was_empty {
+            match self.last_non_empty_is_list {
+                Some(true) if next_is_list => 1,
+                Some(_) => 2,
+                None => 1,
+            }
+        } else if self.last_non_empty_is_list == Some(true) && next_is_list {
+            1
+        } else {
+            2
+        };
+        for _ in 0..newlines {
+            self.output.push('\n');
+        }
+    }
+
+    fn push_update(&mut self, update_index: usize, update: &LiveRootUpdate) {
+        self.push_boundary(update.is_empty_paragraph, update.is_list_item);
+        let offset_in_replacement = self.output.len();
+        self.pieces.push(NewRootPiece {
+            update_index,
+            offset_in_replacement,
+        });
+        self.output.push_str(&update.serialized);
+        self.started = true;
+        self.last_was_empty = update.is_empty_paragraph;
+        if !update.is_empty_paragraph {
+            self.last_non_empty_is_list = Some(update.is_list_item);
+        }
+    }
+
+    fn push_right_anchor(&mut self, right_root: &LiveRootBaseline) {
+        self.push_boundary(right_root.is_empty_paragraph, right_root.is_list_item);
+    }
 }
 
 pub(super) fn separator(

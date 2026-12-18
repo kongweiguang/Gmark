@@ -2,14 +2,14 @@
 
 //! `MarkdownView` 链接打开、多行/图片粘贴与 Mermaid SVG 导出/大图载荷辅助。
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use gmark_document::Revision;
 use gmark_infrastructure::resource_io::open_local_resource;
-use gmark_markdown::{percent_decode_link_component, slugify};
+use gmark_markdown::{allocate_unique_slug, percent_decode_link_component, slugify};
 use gmark_plugin_sdk::{NoticeLevel, PaneItemEvent};
 use gpui::{AppContext as _, Context, Entity, EntityId};
 
@@ -497,7 +497,7 @@ impl MarkdownView {
         raw_resolved
     }
 
-    /// 按 `gmark_markdown::slugify` + `percent_decode_link_component` + 同名标题计数消歧（`base` / `base-1` / `base-2`）
+    /// 按 `gmark_markdown::slugify` + `percent_decode_link_component` + 共享唯一 slug 分配规则
     /// 精准定位目标标题块并委托 `jump_to_heading_block` 执行统一跳转。
     pub(super) fn jump_to_heading_anchor(&mut self, anchor: &str, cx: &mut Context<Self>) -> bool {
         let raw_anchor = anchor.trim().trim_start_matches('#');
@@ -510,7 +510,7 @@ impl MarkdownView {
             return false;
         }
         let target_slug = slugify(trimmed);
-        let mut used_slugs: HashMap<String, usize> = HashMap::new();
+        let mut used_slugs = HashSet::<String>::new();
         if self.tree.is_virtual() {
             let target_line = {
                 let mut found_line = None;
@@ -520,13 +520,7 @@ impl MarkdownView {
                     }
                     let text = meta.fold_text.unwrap_or_default();
                     let base = slugify(text.trim());
-                    let count = used_slugs.entry(base.clone()).or_insert(0);
-                    let candidate = if *count == 0 {
-                        base
-                    } else {
-                        format!("{base}-{count}")
-                    };
-                    *count += 1;
+                    let candidate = allocate_unique_slug(&base, &mut used_slugs);
                     if candidate == target_slug {
                         found_line = self
                             .document
@@ -550,13 +544,7 @@ impl MarkdownView {
                 .is_some()
                 .then(|| {
                     let base = slugify(&blk.record.title.visible_text());
-                    let count = used_slugs.entry(base.clone()).or_insert(0);
-                    let candidate = if *count == 0 {
-                        base
-                    } else {
-                        format!("{base}-{count}")
-                    };
-                    *count += 1;
+                    let candidate = allocate_unique_slug(&base, &mut used_slugs);
                     (candidate == target_slug).then_some(visible.entity.entity_id())
                 })
                 .flatten()
@@ -568,8 +556,8 @@ impl MarkdownView {
     }
 
     /// 统一标题块跳转入口（供 `#anchor`、`[TOC]` 与跨文档锚点命令共用）：
-    /// 自动展开目标标题上方的已折叠祖先标题链并同步 `SharedMarkdownViewState`，再复用
-    /// `jump_to_source_line` / `pending_rendered_scroll_target` 链路完成历史记录、四视图滚动与 Live 聚焦。
+    /// 祖先展开集中在共享的 `jump_to_source_line` 路径内完成，确保历史记录、四视图
+    /// 滚动与 Live 聚焦在展开后的真实行号上计算。
     pub(super) fn jump_to_heading_block(
         &mut self,
         target_id: EntityId,
@@ -578,7 +566,6 @@ impl MarkdownView {
         let Some(target_entity) = self.tree.block_entity_by_id(target_id) else {
             return false;
         };
-        self.expand_collapsed_heading_ancestors(target_id, cx);
         let heading_key = target_entity
             .read(cx)
             .presentation_fold_key
@@ -609,7 +596,11 @@ impl MarkdownView {
     }
 
     /// 展开会隐藏目标块的已折叠祖先标题并同步至 `SharedMarkdownViewState`。
-    fn expand_collapsed_heading_ancestors(&mut self, target_id: EntityId, cx: &mut Context<Self>) {
+    pub(super) fn expand_collapsed_heading_ancestors(
+        &mut self,
+        target_id: EntityId,
+        cx: &mut Context<Self>,
+    ) {
         heading_ancestors::expand_collapsed_heading_ancestors(self, target_id, cx);
     }
 }

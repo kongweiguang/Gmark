@@ -18,8 +18,7 @@ use crate::math::{rewrite_display_math_blocks, rewrite_inline_math, rewrite_merm
 use crate::resources::rewrite_standalone_media_blocks;
 use crate::theme::{chromium_pdf_theme_css, theme_css};
 use crate::toc::{
-    attach_heading_ids, collect_toc_entries, rewrite_table_of_contents_markers,
-    strip_yaml_frontmatter,
+    apply_table_of_contents_and_heading_ids, collect_heading_titles, strip_yaml_frontmatter,
 };
 use crate::{
     ExportCancellation, ExportLocale, ExportMediaMode, ExportOptions, ExportRequest, ExportTheme,
@@ -287,16 +286,15 @@ fn render_browser_html_body_cancellable(
     if cancelled.is_cancelled() {
         return Err(anyhow!("export cancelled"));
     }
-    // Collect headings before inline math is replaced by SVG markup so heading titles/slugs keep
-    // the original math source text (`$E=mc^2$`). Inline math and Mermaid rewrites never add or
-    // remove heading events, so entries stay ordered one-to-one with final HTML heading IDs.
-    let toc_entries = collect_toc_entries(&rewritten, markdown_options());
-    let rewritten = rewrite_inline_math(&rewritten, theme, cancelled)?;
     let rewritten = rewrite_mermaid_blocks(&rewritten, theme, cancelled)?;
     if cancelled.is_cancelled() {
         return Err(anyhow!("export cancelled"));
     }
-    let rewritten = rewrite_table_of_contents_markers(&rewritten, &toc_entries, markdown_options());
+    // Collect plain heading titles before inline math is replaced by SVG markup so heading
+    // titles/slugs keep the original math source text (`$E=mc^2$`). Inline math is line-local and
+    // never changes heading events, so titles stay aligned with final parsed heading events.
+    let heading_titles = collect_heading_titles(&rewritten, markdown_options());
+    let rewritten = rewrite_inline_math(&rewritten, theme, cancelled)?;
     if cancelled.is_cancelled() {
         return Err(anyhow!("export cancelled"));
     }
@@ -307,7 +305,7 @@ fn render_browser_html_body_cancellable(
         allowed_root,
         cancelled,
     )?;
-    let events = attach_heading_ids(events, &toc_entries);
+    let events = apply_table_of_contents_and_heading_ids(events, &heading_titles);
     let mut body = String::new();
     html::push_html(&mut body, events.into_iter());
     let body = restore_visible_comment_payloads(&body);

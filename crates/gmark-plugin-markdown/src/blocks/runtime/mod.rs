@@ -33,7 +33,7 @@ use super::CodeHighlightResult;
 use super::element;
 use super::{
     BlockEvent, BlockHostAction, BlockKind, BlockRecord, CalloutVariant, CodeFenceOpening,
-    EditingCommandId, FootnoteRegistry, SlashMenuState, UndoCaptureKind,
+    EditingCommandId, FootnoteRegistry, HeadingListMarker, SlashMenuState, UndoCaptureKind,
 };
 use super::{
     ImageReferenceDefinitions, ImageResolvedSource, ImageSyntax, LinkReferenceDefinitions,
@@ -173,6 +173,40 @@ impl CodeHighlightFingerprint {
     }
 }
 
+/// 祖先列表项的渲染标记类型；仅用于计算嵌套内容与标题列对齐的视觉缩进。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListIndentMarker {
+    Bulleted,
+    Task,
+    Numbered { ordinal: usize },
+    HeadingBulleted { level: u8 },
+    HeadingNumbered { level: u8, ordinal: usize },
+}
+
+impl ListIndentMarker {
+    pub(crate) fn from_kind(kind: &BlockKind, list_ordinal: Option<usize>) -> Option<Self> {
+        match kind {
+            BlockKind::BulletedListItem => Some(Self::Bulleted),
+            BlockKind::TaskListItem { .. } => Some(Self::Task),
+            BlockKind::NumberedListItem => Some(Self::Numbered {
+                ordinal: list_ordinal.unwrap_or(1),
+            }),
+            BlockKind::HeadingListItem {
+                level,
+                marker: HeadingListMarker::Bulleted,
+            } => Some(Self::HeadingBulleted { level: *level }),
+            BlockKind::HeadingListItem {
+                level,
+                marker: HeadingListMarker::Numbered,
+            } => Some(Self::HeadingNumbered {
+                level: *level,
+                ordinal: list_ordinal.unwrap_or(1),
+            }),
+            _ => None,
+        }
+    }
+}
+
 /// A single editable block in the document tree.
 ///
 /// Each block holds a [`BlockRecord`] containing the persistent data (kind,
@@ -279,6 +313,8 @@ pub struct Block {
     pub table_cells_toolbar_viewport_dirty: bool,
     pub last_line_height: Pixels,
     pub render_depth: usize,
+    /// 祖先列表项标记链；由树同步写入，渲染时据此计算与标题列一致的内容缩进。
+    pub(crate) list_indent_chain: Vec<ListIndentMarker>,
     /// Position inside the direct sibling list. This is projection metadata,
     /// refreshed by `DocumentTree` after every structural mutation.
     pub structural_sibling_index: usize,

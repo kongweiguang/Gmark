@@ -277,33 +277,11 @@ impl<'a> ProjectionBuilder<'a> {
                 Replaceability::Derived,
             ),
             _ => {
-                let heading_child_first = is_list_item
-                    && matches!(
-                        block.children.first().map(|child| &child.kind),
-                        Some(BlockKind::Heading(_))
-                    );
-                if heading_child_first {
-                    // Tight list items with a first-line heading receive the
-                    // following paragraph text on the item itself. Emit the
-                    // heading children first so visible order matches source.
-                    for child in &block.children {
-                        self.block(child, Some(block_kind), inside_list_item);
-                    }
-                    if !block.inlines.is_empty() {
-                        if self.last_block_had_text && !self.text.ends_with('\n') {
-                            self.append_separator();
-                        }
-                        for inline in &block.inlines {
-                            self.inline(inline, block_kind);
-                        }
-                    }
-                } else {
-                    for inline in &block.inlines {
-                        self.inline(inline, block_kind);
-                    }
-                    for child in &block.children {
-                        self.block(child, Some(block_kind), inside_list_item);
-                    }
+                for inline in &block.inlines {
+                    self.inline(inline, block_kind);
+                }
+                for child in &block.children {
+                    self.block(child, Some(block_kind), inside_list_item);
                 }
             }
         }

@@ -25,6 +25,7 @@ use crate::blocks::interactions::deletion_clipboard::smart_paste::{
 use crate::blocks::{Block, PastedImageSource, UndoCaptureKind};
 use crate::markdown::inline::InlineTextTree;
 use crate::markdown::paste::should_split_plain_multiline_paste;
+use crate::projection::scanner::looks_like_root_block_start;
 use crate::settings::MarkdownEditorSettings;
 use crate::view::MarkdownView;
 use crate::view::block_ops::CrossBlockReplaceOutcome;
@@ -580,6 +581,36 @@ impl MarkdownView {
                         block.paste_inline_markdown(&resolved, cx);
                     });
                     return CommandDispatchResult::Handled;
+                }
+                // Single-line complete Markdown blocks pasted into an empty
+                // Live paragraph must use the shared structural parser; the
+                // inline shortcut path only strips one marker and leaves
+                // compound forms such as `1. ## Title` half-normalized.
+                if surface == PasteSurface::Live
+                    && !resolved.is_empty()
+                    && !resolved.trim().is_empty()
+                    && !resolved.contains(['\n', '\r'])
+                {
+                    let empty_live_paragraph = {
+                        let block_ref = block.read(cx);
+                        block_ref.kind() == crate::blocks::BlockKind::Paragraph
+                            && block_ref.quote_depth == 0
+                            && block_ref.children.is_empty()
+                            && block_ref.record.title.visible_text().is_empty()
+                            && block_ref.selected_range.is_empty()
+                    };
+                    let line = resolved.clone();
+                    if empty_live_paragraph
+                        && looks_like_root_block_start(std::slice::from_ref(&line), 0)
+                        && self.paste_structured_markdown_with_prefix_suffix(
+                            Some(entity_id),
+                            &resolved,
+                            true,
+                            cx,
+                        )
+                    {
+                        return CommandDispatchResult::Handled;
+                    }
                 }
                 if resolved.contains('\n') || resolved.contains('\r') {
                     if surface != PasteSurface::Live || block.read(cx).quote_depth > 0 {

@@ -2,7 +2,7 @@
 
 //! `SharedMarkdownDocument` 与 `DocumentTree` / `SourceSurfaceView` 之间的双向同步、折叠可见性与查找高亮投影。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use gmark_document_core::SourceSelection;
 use gpui::{App, Context, Entity, SharedString};
@@ -332,60 +332,32 @@ impl MarkdownView {
 
     /// 返回考虑标题折叠与 Callout 折叠后的当前可见块列表；若用户关闭了 `code_folding` 偏好，则始终展开全部块。
     #[must_use]
-    pub(super) fn visible_blocks_after_folds(&self, cx: &App) -> Vec<VisibleBlock> {
+    pub fn visible_blocks_after_folds(&self, cx: &App) -> Vec<VisibleBlock> {
         if !crate::settings::MarkdownEditorSettings::code_folding(cx) {
             return self.tree.visible_blocks().to_vec();
         }
-        let mut out = Vec::new();
-        let mut hidden_heading_level: Option<u8> = None;
-        let mut hidden_callout_anchors: HashSet<uuid::Uuid> = HashSet::new();
-        let mut hidden_list_heading_anchors: HashSet<uuid::Uuid> = HashSet::new();
-
-        for visible in self.tree.visible_blocks() {
-            let block = visible.entity.read(cx);
-            let kind = block.kind();
-            if let BlockKind::Heading { level } = kind {
-                if let Some(collapsed_level) = hidden_heading_level
-                    && level <= collapsed_level
-                {
-                    hidden_heading_level = None;
+        let visible = self.tree.visible_blocks();
+        let entries: Vec<super::fold_visibility::FoldVisibilityEntry<'_>> = visible
+            .iter()
+            .map(|visible| {
+                let block = visible.entity.read(cx);
+                super::fold_visibility::FoldVisibilityEntry {
+                    record_id: block.record.id,
+                    kind: &block.record.kind,
+                    collapsed: block.presentation_collapsed,
+                    fold_key: block.presentation_fold_key.as_deref(),
+                    list_heading_anchor: block.list_heading_anchor,
+                    callout_anchor: block.callout_anchor,
                 }
-                if hidden_heading_level.is_none() {
-                    out.push(visible.clone());
-                    if block.presentation_collapsed {
-                        hidden_heading_level = Some(level);
-                    }
-                }
-                continue;
-            }
-            if hidden_heading_level.is_some() {
-                continue;
-            }
-            if let Some(anchor) = block.callout_anchor
-                && hidden_callout_anchors.contains(&anchor)
-                && !kind.is_callout()
-            {
-                continue;
-            }
-            if kind.is_callout() && block.presentation_collapsed {
-                hidden_callout_anchors.insert(block.record.id);
-            }
-            if let Some(anchor) = block.list_heading_anchor
-                && hidden_list_heading_anchors.contains(&anchor)
-            {
-                // Preserve nested-collapse propagation: a hidden nested
-                // heading list item still hides its own descendants.
-                if kind.is_heading_list_item() {
-                    hidden_list_heading_anchors.insert(block.record.id);
-                }
-                continue;
-            }
-            out.push(visible.clone());
-            if kind.is_heading_list_item() && block.presentation_collapsed {
-                hidden_list_heading_anchors.insert(block.record.id);
-            }
-        }
-        out
+            })
+            .collect();
+        let outcomes = super::fold_visibility::evaluate_fold_visibility(&entries);
+        visible
+            .iter()
+            .zip(outcomes)
+            .filter(|(_, outcome)| outcome.is_visible())
+            .map(|(visible, _)| visible.clone())
+            .collect()
     }
 
     /// 将块树中发生的编辑提交回 `SharedMarkdownDocument`；普通输入走范围事务，失败保留待恢复输入。

@@ -125,12 +125,15 @@ impl Block {
         let ms_layout = &ms.layout;
         let ms_blocks = &ms.blocks;
         let grouped_surface = self.callout_anchor.is_some() || self.footnote_anchor.is_some();
-        let (depth_padding, content_inset) = block_content_insets(
-            rendered_content_inset(d),
-            ms_layout.nested_block_indent,
-            self.render_depth,
-            grouped_surface,
-        );
+        let rendered_inset = rendered_content_inset(d);
+        let nested_indent_total = if self.list_indent_chain.len() == self.render_depth {
+            visual_list_content_indent(self, &theme)
+        } else {
+            // 手工构造的块缺少树同步链时保留旧层级缩进，避免未同步实体骤然丢缩进。
+            ms_layout.nested_block_indent * self.render_depth as f32
+        };
+        let (depth_padding, content_inset) =
+            block_content_insets(rendered_inset, nested_indent_total, grouped_surface);
 
         if self.is_table_cell() {
             let cell_position = self.table_cell_position();
@@ -492,6 +495,8 @@ impl Block {
             div()
                 .group(block_group)
                 .relative()
+                .flex()
+                .flex_col()
                 .w_full()
                 .drag_over::<BlockDragPayload>(move |style, _payload, _window, _cx| {
                     match drop_placement {

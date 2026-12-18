@@ -18,6 +18,9 @@ pub struct TitleEditOptions {
     pub selected_range_reversed: Option<bool>,
     pub caret_may_have_closed_span: bool,
     pub caret_before_existing_closer: bool,
+    /// 本次编辑是否在正文前缀（偏移 0）实际插入了文本；仅用于标题列表化快捷转换，
+    /// 避免无关位置编辑或既有字面量被重新解释。
+    pub prefix_edit_at_start: bool,
 }
 
 impl Block {
@@ -208,6 +211,7 @@ impl Block {
             selected_range_reversed,
             caret_may_have_closed_span,
             caret_before_existing_closer,
+            prefix_edit_at_start,
         } = options;
         if self.is_read_only() {
             return;
@@ -220,7 +224,7 @@ impl Block {
             self.projection.is_some() && self.edit_mode.supports_inline_projection();
 
         let (next_kind, normalized_title, adjusted_cursor, shortcut_removed_len) =
-            self.normalize_after_title_edit(next_title, cursor_clean);
+            self.normalize_after_title_edit(next_title, cursor_clean, prefix_edit_at_start);
         let should_restart_numbered_list = old_kind == BlockKind::Paragraph
             && old_title_was_empty
             && self.list_group_separator_candidate
@@ -400,6 +404,7 @@ impl Block {
                         selected_range_reversed: Some(false),
                         caret_may_have_closed_span: false,
                         caret_before_existing_closer: false,
+                        prefix_edit_at_start: false,
                     },
                     cx,
                 );
@@ -487,6 +492,7 @@ impl Block {
                 }),
                 caret_may_have_closed_span,
                 caret_before_existing_closer,
+                prefix_edit_at_start: clean_range.start == 0 && !new_text.is_empty(),
             },
             cx,
         );

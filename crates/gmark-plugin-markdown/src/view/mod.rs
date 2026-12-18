@@ -22,6 +22,7 @@ mod custom_commands;
 mod derived_info;
 mod find_ops;
 mod focus_modes;
+mod fold_visibility;
 mod footnote_sync;
 #[cfg(test)]
 #[path = "../../tests/unit/view/internal_performance_probe_tests.rs"]

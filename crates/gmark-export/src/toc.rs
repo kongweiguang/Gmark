@@ -2,8 +2,7 @@
 
 //! Table-of-contents marker expansion and heading-ID injection for HTML export.
 
-use std::collections::HashMap;
-use std::ops::Range;
+use std::collections::HashSet;
 
 use gmark_markdown::escape_html;
 use gmark_markdown::inline_events::{
@@ -20,132 +19,12 @@ pub(crate) struct TocEntry {
     pub(crate) slug: String,
 }
 
-/// Rewrites standalone `[TOC]` paragraphs with the same heading entries used for final ID
-/// attachment, preventing navigation links and Markdown headings from ever diverging.
-///
-/// Paragraphs are located through `pulldown-cmark` events so indented/fenced code blocks keep
-/// literal `[TOC]` text and blockquotes/footnotes are never rewritten into raw `<nav>` markup.
-pub(crate) fn rewrite_table_of_contents_markers(
-    markdown: &str,
-    entries: &[TocEntry],
-    options: Options,
-) -> String {
-    let ranges = toc_marker_paragraph_ranges(markdown, options);
-    if ranges.is_empty() {
-        return markdown.to_owned();
-    }
-    let toc = render_table_of_contents_html(entries);
-    let mut output = String::with_capacity(markdown.len() + toc.len() * ranges.len());
-    let mut cursor = 0usize;
-    for range in ranges {
-        let Some(raw) = markdown.get(range.clone()) else {
-            continue;
-        };
-        if range.start < cursor {
-            continue;
-        }
-        if let Some(prefix) = markdown.get(cursor..range.start) {
-            output.push_str(prefix);
-        }
-        output.push_str(&toc);
-        let line_ending_start = raw.trim_end_matches(['\r', '\n']).len();
-        output.push_str(&raw[line_ending_start..]);
-        cursor = range.end;
-    }
-    if let Some(tail) = markdown.get(cursor..) {
-        output.push_str(tail);
-    }
-    output
-}
-
-/// Attaches generated slugs to Markdown `Heading` events only; raw HTML `<hN>` tags remain
-/// untouched because they are separate `Event::Html` values in the same event stream.
-pub(crate) fn attach_heading_ids<'a>(
-    events: Vec<Event<'a>>,
-    entries: &[TocEntry],
-) -> Vec<Event<'a>> {
-    let mut entries = entries.iter();
-    events
-        .into_iter()
-        .map(|event| match event {
-            Event::Start(Tag::Heading {
-                level,
-                id,
-                classes,
-                attrs,
-            }) => {
-                let slug = entries.next().map(|entry| CowStr::from(entry.slug.clone()));
-                Event::Start(Tag::Heading {
-                    level,
-                    id: id.or(slug),
-                    classes,
-                    attrs,
-                })
-            }
-            other => other,
-        })
-        .collect()
-}
-
-fn toc_marker_paragraph_ranges(markdown: &str, options: Options) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
-    let mut blocked_depth = 0usize;
-    let mut paragraph = None::<(Range<usize>, String, bool)>;
-    for (event, range) in Parser::new_ext(markdown, options).into_offset_iter() {
-        match &event {
-            Event::Start(
-                Tag::MetadataBlock(_) | Tag::BlockQuote(_) | Tag::FootnoteDefinition(_),
-            ) => {
-                blocked_depth += 1;
-                continue;
-            }
-            Event::End(
-                TagEnd::MetadataBlock(_) | TagEnd::BlockQuote(_) | TagEnd::FootnoteDefinition,
-            ) => {
-                blocked_depth = blocked_depth.saturating_sub(1);
-                continue;
-            }
-            _ if blocked_depth > 0 => continue,
-            _ => {}
-        }
-        match event {
-            Event::Start(Tag::Paragraph) => {
-                paragraph = Some((range, String::new(), true));
-            }
-            Event::End(TagEnd::Paragraph) => {
-                if let Some((range, text, text_only)) = paragraph.take()
-                    && text_only
-                    && text.trim().eq_ignore_ascii_case("[toc]")
-                {
-                    ranges.push(range);
-                }
-            }
-            Event::Text(text) => {
-                if let Some((_, buffer, _)) = paragraph.as_mut() {
-                    buffer.push_str(&text);
-                }
-            }
-            _ => {
-                if let Some((_, _, text_only)) = paragraph.as_mut() {
-                    *text_only = false;
-                }
-            }
-        }
-    }
-    ranges
-}
-
-/// Derives TOC entries directly from the export `pulldown-cmark` event stream.
-///
-/// Using the exact same parser options as HTML rendering keeps every TOC entry (and injected
-/// heading ID) aligned one-to-one with emitted `<hN>` tags, including headings nested inside
-/// list items, Setext headings, and fenced-code exclusion. Task-list items such as
-/// `- [ ] ## Title` enter paragraph mode and therefore never produce phantom headings.
-pub(crate) fn collect_toc_entries(markdown: &str, options: Options) -> Vec<TocEntry> {
-    let mut entries = Vec::new();
-    let mut slugs = HashMap::<String, usize>::new();
+/// Collects plain heading titles before inline math is replaced by SVG markup, preserving
+/// math source text such as `$E=mc^2$` for TOC labels and slug generation.
+pub(crate) fn collect_heading_titles(markdown: &str, options: Options) -> Vec<String> {
+    let mut titles = Vec::new();
     let mut metadata_depth = 0usize;
-    let mut active_heading = None::<(u8, Vec<AnnotatedEvent<'_>>)>;
+    let mut active_heading = None::<Vec<AnnotatedEvent<'_>>>;
     for (event, range) in Parser::new_ext(markdown, options).into_offset_iter() {
         match &event {
             Event::Start(Tag::MetadataBlock(_)) => {
@@ -160,23 +39,152 @@ pub(crate) fn collect_toc_entries(markdown: &str, options: Options) -> Vec<TocEn
             _ => {}
         }
         match event {
-            Event::Start(Tag::Heading { level, .. }) => {
-                active_heading = Some((heading_level_number(level), Vec::new()));
+            Event::Start(Tag::Heading { .. }) => {
+                active_heading = Some(Vec::new());
             }
             Event::End(TagEnd::Heading(_)) => {
-                if let Some((level, events)) = active_heading.take() {
-                    let title = plain_heading_events(events);
-                    push_toc_entry(&mut entries, &mut slugs, level, title);
+                if let Some(events) = active_heading.take() {
+                    titles.push(plain_heading_events(events));
                 }
             }
             other => {
-                if let Some((_, events)) = active_heading.as_mut() {
+                if let Some(events) = active_heading.as_mut() {
                     push_annotated_event(other, markdown, &range, events);
                 }
             }
         }
     }
+    titles
+}
+
+/// Applies heading IDs and replaces standalone `[TOC]` paragraphs on the final export event
+/// stream, so navigation links and heading anchors always derive from the same parsed events.
+pub(crate) fn apply_table_of_contents_and_heading_ids<'a>(
+    events: Vec<Event<'a>>,
+    plain_titles: &[String],
+) -> Vec<Event<'a>> {
+    let entries = collect_final_entries(&events, plain_titles);
+    let toc_html = format!("{}\n", render_table_of_contents_html(&entries));
+    let mut output = Vec::with_capacity(events.len());
+    let mut heading_index = 0usize;
+    let mut blocked_depth = 0usize;
+    let mut index = 0usize;
+    while index < events.len() {
+        match &events[index] {
+            Event::Start(Tag::BlockQuote(_) | Tag::FootnoteDefinition(_)) => {
+                blocked_depth += 1;
+                output.push(events[index].clone());
+                index += 1;
+            }
+            Event::End(TagEnd::BlockQuote(_) | TagEnd::FootnoteDefinition) => {
+                blocked_depth = blocked_depth.saturating_sub(1);
+                output.push(events[index].clone());
+                index += 1;
+            }
+            Event::Start(Tag::Paragraph) if blocked_depth == 0 => {
+                if let Some(end) = toc_marker_paragraph_end(&events, index) {
+                    output.push(Event::Html(CowStr::from(toc_html.clone())));
+                    index = end + 1;
+                } else {
+                    output.push(events[index].clone());
+                    index += 1;
+                }
+            }
+            Event::Start(Tag::Heading {
+                level,
+                id,
+                classes,
+                attrs,
+            }) => {
+                let slug = entries
+                    .get(heading_index)
+                    .map(|entry| CowStr::from(entry.slug.clone()));
+                heading_index += 1;
+                output.push(Event::Start(Tag::Heading {
+                    level: *level,
+                    id: id.clone().or(slug),
+                    classes: classes.clone(),
+                    attrs: attrs.clone(),
+                }));
+                index += 1;
+            }
+            _ => {
+                output.push(events[index].clone());
+                index += 1;
+            }
+        }
+    }
+    output
+}
+
+/// Collects final TOC entries from heading events; plain titles collected before inline-math
+/// rendering win so math source stays visible in TOC labels and slugs.
+fn collect_final_entries(events: &[Event<'_>], plain_titles: &[String]) -> Vec<TocEntry> {
+    let mut entries = Vec::new();
+    let mut reserved = HashSet::new();
+    let mut title_index = 0usize;
+    let mut index = 0usize;
+    while index < events.len() {
+        if let Event::Start(Tag::Heading { level, .. }) = &events[index] {
+            let end = heading_end_index(events, index);
+            let fallback = plain_title_from_events(&events[index + 1..end]);
+            let title = plain_titles.get(title_index).cloned().unwrap_or(fallback);
+            title_index += 1;
+            let slug = allocate_unique_slug(&mut reserved, slugify(&title));
+            entries.push(TocEntry {
+                level: heading_level_number(*level),
+                title,
+                slug,
+            });
+            index = end.saturating_add(1);
+        } else {
+            index += 1;
+        }
+    }
     entries
+}
+
+/// Finds the matching heading end event so each heading consumes only its own title events.
+fn heading_end_index(events: &[Event<'_>], start: usize) -> usize {
+    let mut index = start + 1;
+    while index < events.len() {
+        if matches!(events[index], Event::End(TagEnd::Heading(_))) {
+            return index;
+        }
+        index += 1;
+    }
+    events.len().saturating_sub(1)
+}
+
+/// Extracts visible heading text from final events as a fallback when no pre-rewrite title exists.
+fn plain_title_from_events(events: &[Event<'_>]) -> String {
+    let mut visible = String::new();
+    for event in events {
+        match event {
+            Event::Text(text) | Event::Code(text) => visible.push_str(text),
+            Event::SoftBreak | Event::HardBreak => visible.push(' '),
+            _ => {}
+        }
+    }
+    visible.trim().to_owned()
+}
+
+/// Returns the paragraph end index when a paragraph contains only `[TOC]` text, matching the
+/// marker contract while leaving code blocks and blockquote/footnote paragraphs literal.
+fn toc_marker_paragraph_end(events: &[Event<'_>], start: usize) -> Option<usize> {
+    let mut text = String::new();
+    let mut index = start + 1;
+    while let Some(event) = events.get(index) {
+        match event {
+            Event::End(TagEnd::Paragraph) => {
+                return text.trim().eq_ignore_ascii_case("[toc]").then_some(index);
+            }
+            Event::Text(value) => text.push_str(value),
+            _ => return None,
+        }
+        index += 1;
+    }
+    None
 }
 
 fn render_table_of_contents_html(entries: &[TocEntry]) -> String {
@@ -193,23 +201,37 @@ fn render_table_of_contents_html(entries: &[TocEntry]) -> String {
     output
 }
 
-/// Registers every emitted heading (even blank titles) so slug de-duplication and final ID
-/// injection stay ordered one-to-one with the rendered `<hN>` sequence.
-fn push_toc_entry(
-    entries: &mut Vec<TocEntry>,
-    slugs: &mut HashMap<String, usize>,
-    level: u8,
-    title: String,
-) {
-    let base = slugify(&title);
-    let count = slugs.entry(base.clone()).or_insert(0);
-    *count += 1;
-    let slug = if *count == 1 {
-        base
-    } else {
-        format!("{base}-{}", *count - 1)
+/// Reserves a unique heading ID. A colliding natural suffix such as `a-1` continues to
+/// `a-2` instead of producing a duplicate `a-1` or an awkward `a-1-1`.
+fn allocate_unique_slug(reserved: &mut HashSet<String>, base: String) -> String {
+    if reserved.insert(base.clone()) {
+        return base;
+    }
+    let (stem, start) = split_numeric_suffix(&base);
+    let mut suffix = start;
+    loop {
+        let candidate = format!("{stem}-{suffix}");
+        if reserved.insert(candidate.clone()) {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
+/// Splits a trailing `-N` suffix so duplicate allocation continues from `N + 1`.
+fn split_numeric_suffix(base: &str) -> (&str, usize) {
+    let Some((stem, suffix)) = base.rsplit_once('-') else {
+        return (base, 1);
     };
-    entries.push(TocEntry { level, title, slug });
+    if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+        return (base, 1);
+    }
+    let next = suffix
+        .parse::<usize>()
+        .ok()
+        .and_then(|value| value.checked_add(1))
+        .unwrap_or(1);
+    (stem, next)
 }
 
 /// Reuses the export inline-event normalization passes so heading titles strip Markdown

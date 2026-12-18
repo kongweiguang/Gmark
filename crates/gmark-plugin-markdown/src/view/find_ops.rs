@@ -289,6 +289,9 @@ impl MarkdownView {
         let target_entity =
             heading_entity.or_else(|| self.block_entity_for_source_line(clamped_line, cx));
         if let Some(entity_id) = target_entity {
+            // 任何导航入口（大纲点击、标题锚点、虚拟跳转与 Go-To-Line）在解析/物化目标后、
+            // 计算渲染滚动偏移前统一展开折叠祖先，避免目标仍隐藏或被包含在内。
+            self.expand_collapsed_heading_ancestors(entity_id, cx);
             self.active_block_id = Some(entity_id);
             if heading_entity.is_some() {
                 self.sync_live_cursor_and_selection(cx);

@@ -104,7 +104,7 @@ fn finish_fold_ranges(
     ranges.extend(delimiter_ranges(language, source, starts, coordinates));
     match language {
         SourceLanguage::Markdown => {
-            ranges.extend(crate::folding_structural::markdown_ranges(
+            ranges.extend(crate::folding_markdown::markdown_ranges(
                 source,
                 starts,
                 coordinates,

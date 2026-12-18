@@ -115,3 +115,33 @@ fn issue20_snippet_renders_clean_html_with_list_heading_emphasis_and_toc() {
     assert_eq!(html.matches("class=\"gmark-toc-level-").count(), 1);
     assert_eq!(html.matches("<h2 id=").count(), 1);
 }
+
+#[test]
+fn duplicate_heading_slugs_avoid_natural_suffix_collisions() {
+    let markdown = "## A\n\n1. ## A\n\n## A-1\n";
+    let html = render_html(markdown, &ExportTheme::default(), "SlugCollision");
+
+    assert!(html.contains("<h2 id=\"a\">A</h2>"));
+    assert!(html.contains("<h2 id=\"a-1\">A</h2>"));
+    assert!(html.contains("<h2 id=\"a-2\">A-1</h2>"));
+    assert_eq!(html.matches("id=\"a\"").count(), 1);
+    assert_eq!(html.matches("id=\"a-1\"").count(), 1);
+    assert_eq!(html.matches("id=\"a-2\"").count(), 1);
+}
+
+#[test]
+fn toc_marker_without_blank_line_does_not_swallow_following_heading() {
+    let markdown = "[TOC]\n## A\n";
+    let html = render_html(markdown, &ExportTheme::default(), "TocBoundary");
+
+    assert_eq!(html.matches("class=\"gmark-toc\"").count(), 1);
+    assert!(html.contains("href=\"#a\""));
+    assert!(html.contains("<h2 id=\"a\">A</h2>"));
+    let nav = html
+        .find("<nav class=\"gmark-toc\"")
+        .expect("toc nav should render");
+    let heading = html
+        .find("<h2 id=\"a\">A</h2>")
+        .expect("heading after toc marker should render");
+    assert!(nav < heading);
+}

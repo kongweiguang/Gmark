@@ -3,6 +3,7 @@
 //! 按 [BlockKind] 分派渲染各类 Markdown 语义块主体内容。
 
 use super::*;
+use crate::blocks::runtime::ListIndentMarker;
 
 /// 按块类型分派渲染主体内容所需的布局与状态参数。
 #[derive(Clone, Copy)]
@@ -97,6 +98,7 @@ impl Block {
             ),
             BlockKind::BulletedListItem => {
                 let render_depth = self.render_depth;
+                let marker_width = list_marker_column_width(ListIndentMarker::Bulleted, theme);
                 focused_base
                     .text_size(px(t.text_size))
                     .text_color(c.text_default)
@@ -111,7 +113,7 @@ impl Block {
                             .debug_selector(move || {
                                 bulleted_list_marker_slot_selector(render_depth).to_owned()
                             })
-                            .w(px(d.list_marker_width))
+                            .w(px(marker_width))
                             .h(px(t.text_size * t.text_line_height))
                             .flex_shrink_0()
                             .flex()
@@ -190,56 +192,80 @@ impl Block {
                 window,
                 cx,
             ),
-            BlockKind::NumberedListItem => focused_base
-                .text_size(px(t.text_size))
-                .text_color(c.text_default)
-                .line_height(rems(t.text_line_height))
-                .w_full()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap(px(d.list_marker_gap))
-                .children([
-                    div()
-                        .debug_selector(|| "numbered-list-marker-slot".to_owned())
-                        .min_w(px(d.ordered_list_marker_width))
-                        .text_color(c.list_marker)
-                        .child(SharedString::from(numbered_list_marker(
-                            self.render_depth,
-                            self.list_ordinal.unwrap_or(1),
-                        ))),
-                    if self.record.resource.is_some() && (!focused || self.resource_selected) {
+            BlockKind::NumberedListItem => {
+                let ordinal = self.list_ordinal.unwrap_or(1);
+                let render_depth = self.render_depth;
+                let marker_width =
+                    list_marker_column_width(ListIndentMarker::Numbered { ordinal }, theme);
+                focused_base
+                    .text_size(px(t.text_size))
+                    .text_color(c.text_default)
+                    .line_height(rems(t.text_line_height))
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap(px(d.list_marker_gap))
+                    .children([
                         div()
-                            .min_w(px(0.0))
-                            .flex_grow_1()
-                            .child(self.render_resource_content(theme, cx))
-                    } else if showing_rendered_image {
-                        let viewport_width = f32::from(window.viewport_size().width.max(px(1.0)));
-                        let resize_basis_width =
-                            effective_list_item_image_width(self, viewport_width, d);
-                        if let Some(mut runtime) = self.image_runtime().cloned() {
-                            let width_percent = self.current_image_width_percent();
-                            let explicit_width = self.has_explicit_image_width();
-                            runtime.width_percent = width_percent;
-                            let max_width =
-                                Length::Definite(relative(f32::from(width_percent) / 100.0));
+                            .debug_selector(|| "numbered-list-marker-slot".to_owned())
+                            .w(px(marker_width))
+                            .h(px(t.text_size * t.text_line_height))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_start()
+                            .justify_end()
+                            .text_color(c.list_marker)
+                            .whitespace_nowrap()
+                            .child(SharedString::from(numbered_list_marker(
+                                render_depth,
+                                ordinal,
+                            ))),
+                        if self.record.resource.is_some() && (!focused || self.resource_selected) {
                             div()
                                 .min_w(px(0.0))
                                 .flex_grow_1()
-                                .child(self.render_image_content(
-                                    runtime,
-                                    ImageBoxLayout {
-                                        max_width,
-                                        explicit_width,
-                                        max_height: px(d.image_root_max_height),
-                                        placeholder_height: px(d.image_root_placeholder_height),
-                                        resize_basis_width,
-                                        allow_resize: true,
-                                    },
-                                    env,
-                                    ImageRetryTarget::Standalone,
-                                    cx,
-                                ))
+                                .child(self.render_resource_content(theme, cx))
+                        } else if showing_rendered_image {
+                            let viewport_width =
+                                f32::from(window.viewport_size().width.max(px(1.0)));
+                            let resize_basis_width =
+                                effective_list_item_image_width(self, viewport_width, d);
+                            if let Some(mut runtime) = self.image_runtime().cloned() {
+                                let width_percent = self.current_image_width_percent();
+                                let explicit_width = self.has_explicit_image_width();
+                                runtime.width_percent = width_percent;
+                                let max_width =
+                                    Length::Definite(relative(f32::from(width_percent) / 100.0));
+                                div()
+                                    .min_w(px(0.0))
+                                    .flex_grow_1()
+                                    .child(self.render_image_content(
+                                        runtime,
+                                        ImageBoxLayout {
+                                            max_width,
+                                            explicit_width,
+                                            max_height: px(d.image_root_max_height),
+                                            placeholder_height: px(d.image_root_placeholder_height),
+                                            resize_basis_width,
+                                            allow_resize: true,
+                                        },
+                                        env,
+                                        ImageRetryTarget::Standalone,
+                                        cx,
+                                    ))
+                            } else {
+                                div().min_w(px(0.0)).flex_grow_1().child(
+                                    self.render_text_or_mixed_inline_visuals(
+                                        theme,
+                                        focused,
+                                        is_placeholder,
+                                        None,
+                                        default_inline_style,
+                                        cx,
+                                    ),
+                                )
+                            }
                         } else {
                             div().min_w(px(0.0)).flex_grow_1().child(
                                 self.render_text_or_mixed_inline_visuals(
@@ -251,21 +277,10 @@ impl Block {
                                     cx,
                                 ),
                             )
-                        }
-                    } else {
-                        div().min_w(px(0.0)).flex_grow_1().child(
-                            self.render_text_or_mixed_inline_visuals(
-                                theme,
-                                focused,
-                                is_placeholder,
-                                None,
-                                default_inline_style,
-                                cx,
-                            ),
-                        )
-                    },
-                ])
-                .into_any_element(),
+                        },
+                    ])
+                    .into_any_element()
+            }
             BlockKind::Quote => {
                 let content =
                     if self.record.resource.is_some() && (!focused || self.resource_selected) {

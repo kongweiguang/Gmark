@@ -238,18 +238,53 @@ impl<'a> BlockBuilder<'a> {
             BlockKind::Html(_) => BlockKind::Html(HtmlDocument::parse(&raw_source)),
             kind => kind,
         };
+        let mut inlines = frame.inlines;
+        let mut children = frame.children;
+        // Tight list items emit their continuation paragraph text directly on
+        // the item frame while block children arrive as ordered children. Move
+        // that text into an ordered Paragraph child so serializer and
+        // visible-text projection share one source-ordered content model.
+        if matches!(kind, BlockKind::ListItem { .. })
+            && !children.is_empty()
+            && inlines
+                .iter()
+                .any(|inline| !matches!(inline.kind, InlineKind::TaskListMarker(_)))
+        {
+            let para_start = inlines
+                .iter()
+                .map(|inline| inline.source.start)
+                .min()
+                .unwrap_or(range.start);
+            let para_end = inlines
+                .iter()
+                .map(|inline| inline.source.end)
+                .max()
+                .unwrap_or(para_start)
+                .max(para_start);
+            let para_range = self.span(para_start, para_end);
+            let para_raw = self.raw_source(para_range);
+            let resource = ResourceRecord::parse(para_raw.trim(), None);
+            let paragraph = Block::parsed(
+                BlockKind::Paragraph,
+                para_range,
+                std::mem::take(&mut inlines),
+                Vec::new(),
+                para_raw,
+                resource,
+            );
+            let insert_at = children
+                .iter()
+                .position(|child| child.source.start >= para_range.start)
+                .unwrap_or(children.len());
+            children.insert(insert_at, paragraph);
+        }
         let resource = if matches!(&kind, BlockKind::Paragraph) {
             ResourceRecord::parse(raw_source.trim(), None)
         } else {
             None
         };
         self.attach_block(Block::parsed(
-            kind,
-            range,
-            frame.inlines,
-            frame.children,
-            raw_source,
-            resource,
+            kind, range, inlines, children, raw_source, resource,
         ));
     }
 

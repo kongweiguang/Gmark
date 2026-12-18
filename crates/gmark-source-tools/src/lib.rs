@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod folding;
+mod folding_markdown;
 mod folding_structural;
 mod formatting;
 mod highlight;

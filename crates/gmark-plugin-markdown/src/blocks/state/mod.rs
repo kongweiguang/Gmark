@@ -6,6 +6,8 @@
 //! from Markdown. Block-level parsing stays intentionally narrow: only syntax
 //! that the runtime tree can reconstruct is parsed into structured blocks.
 
+use std::ops::Range;
+
 use gpui::SharedString;
 use uuid::Uuid;
 
@@ -22,6 +24,17 @@ pub enum HeadingListMarker {
     Bulleted,
     /// Ordered (`1.` or `1)`) list item.
     Numbered,
+}
+
+/// Parsed ATX heading with the exact byte span of its trimmed content.
+///
+/// Callers derive raw first-line prefixes/suffixes from the original line so
+/// non-canonical spelling (`## Title ##`, `##\tTitle`) maps back byte-exactly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParsedAtxHeadingLine {
+    pub(crate) level: u8,
+    pub(crate) content: String,
+    pub(crate) content_range: Range<usize>,
 }
 
 /// Supported callout variants parsed from `[!TYPE]` quote headers.
@@ -222,6 +235,29 @@ impl BlockKind {
         }
     }
 
+    /// Applies a bulleted/ordered marker while preserving an existing heading
+    /// level. Plain list items stay plain list items, so callers can switch
+    /// markers without accidentally changing block semantics.
+    pub fn with_list_marker(&self, marker: HeadingListMarker) -> Self {
+        match self {
+            Self::Heading { level } | Self::HeadingListItem { level, .. } => {
+                Self::HeadingListItem {
+                    level: *level,
+                    marker,
+                }
+            }
+            Self::BulletedListItem | Self::TaskListItem { .. } => match marker {
+                HeadingListMarker::Bulleted => self.clone(),
+                HeadingListMarker::Numbered => Self::NumberedListItem,
+            },
+            Self::NumberedListItem => match marker {
+                HeadingListMarker::Bulleted => Self::BulletedListItem,
+                HeadingListMarker::Numbered => Self::NumberedListItem,
+            },
+            other => other.clone(),
+        }
+    }
+
     /// Removes heading semantics while preserving the list marker.
     pub fn without_heading(&self) -> Self {
         match self {
@@ -395,31 +431,60 @@ impl BlockKind {
             })
     }
 
-    pub fn parse_atx_heading_line(line: &str) -> Option<(u8, String)> {
-        let trimmed_end = line.trim_end();
-        let leading_spaces = trimmed_end.bytes().take_while(|b| *b == b' ').count();
+    /// CommonMark ATX heading parser shared by projection, list-item heading
+    /// splitting and derived-info invalidation. Opening hashes must be followed
+    /// by EOL, a space or a tab; optional closing hashes are stripped only when
+    /// preceded by space/tab (or when they are the entire content, as in
+    /// `## ##`). The byte range lets source mapping preserve raw prefixes and
+    /// closing-hash suffixes without drifting from the original snapshot.
+    pub(crate) fn parse_atx_heading_line_parts(line: &str) -> Option<ParsedAtxHeadingLine> {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let leading_spaces = line.bytes().take_while(|b| *b == b' ').count();
         if leading_spaces > 3 {
             return None;
         }
-
-        let rest = &trimmed_end[leading_spaces..];
+        let rest = &line[leading_spaces..];
         let level = rest.bytes().take_while(|b| *b == b'#').count();
         if !(1..=6).contains(&level) {
             return None;
         }
-
-        let content = rest[level..].strip_prefix(' ')?;
-        let mut content = content.trim_end().to_string();
-        if let Some(closing_hash_start) = content.rfind(' ')
-            && content[closing_hash_start + 1..]
-                .chars()
-                .all(|ch| ch == '#')
-        {
-            content.truncate(closing_hash_start);
-            content = content.trim_end().to_string();
+        let after = &rest[level..];
+        let separator_len = if after.is_empty() {
+            0
+        } else if after.starts_with([' ', '\t']) {
+            after
+                .bytes()
+                .take_while(|byte| matches!(byte, b' ' | b'\t'))
+                .count()
+        } else {
+            return None;
+        };
+        let content_start = leading_spaces + level + separator_len;
+        let tail = &line[content_start..];
+        let trimmed_end = tail.trim_end_matches([' ', '\t']);
+        let mut content_end = content_start + trimmed_end.len();
+        let trailing_hashes = trimmed_end
+            .bytes()
+            .rev()
+            .take_while(|byte| *byte == b'#')
+            .count();
+        if trailing_hashes > 0 {
+            let hash_start = trimmed_end.len() - trailing_hashes;
+            let before = &trimmed_end[..hash_start];
+            if before.is_empty() || before.ends_with([' ', '\t']) {
+                let before = before.trim_end_matches([' ', '\t']);
+                content_end = content_start + before.len();
+            }
         }
+        Some(ParsedAtxHeadingLine {
+            level: level as u8,
+            content: line[content_start..content_end].to_owned(),
+            content_range: content_start..content_end,
+        })
+    }
 
-        Some((level as u8, content))
+    pub fn parse_atx_heading_line(line: &str) -> Option<(u8, String)> {
+        Self::parse_atx_heading_line_parts(line).map(|parsed| (parsed.level, parsed.content))
     }
 
     pub fn parse_setext_underline(line: &str) -> Option<u8> {

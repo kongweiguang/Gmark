@@ -28,6 +28,12 @@ pub struct BlockRecord {
     source_blank: bool,
     /// 源码懒续行等非规范缩进的首行后续行前缀；为空时按规范列表缩进映射。
     source_continuation_prefixes: Vec<String>,
+    /// 非规范首行源码前缀（例如列表项内额外缩进、非规范标记空格）；
+    /// 仅在投影构建后保留，任何规范编辑/序列化经 `set_title` 清除。
+    source_first_line_prefix: Option<String>,
+    /// 原始首行标题后缀（例如被剥离的 ATX 闭合 `##` 及尾随空白），
+    /// 用于让源码映射覆盖真实字节而不是规范化后的较短行。
+    source_first_line_suffix: Option<String>,
 }
 
 impl BlockRecord {
@@ -46,6 +52,8 @@ impl BlockRecord {
             resource: None,
             source_blank: false,
             source_continuation_prefixes: Vec::new(),
+            source_first_line_prefix: None,
+            source_first_line_suffix: None,
         };
         record.sync_raw_fallback();
         if resource_capable_kind(&record.kind) {
@@ -88,6 +96,24 @@ impl BlockRecord {
 
     pub(crate) fn set_source_continuation_prefixes(&mut self, prefixes: Vec<String>) {
         self.source_continuation_prefixes = prefixes;
+    }
+
+    /// Exact first-line source prefix recorded by projection parsing, if any.
+    pub(crate) fn source_first_line_prefix(&self) -> Option<&str> {
+        self.source_first_line_prefix.as_deref()
+    }
+
+    pub(crate) fn set_source_first_line_prefix(&mut self, prefix: String) {
+        self.source_first_line_prefix = Some(prefix);
+    }
+
+    /// Raw trailing source bytes stripped from the first line (e.g. ATX `##`).
+    pub(crate) fn source_first_line_suffix(&self) -> Option<&str> {
+        self.source_first_line_suffix.as_deref()
+    }
+
+    pub(crate) fn set_source_first_line_suffix(&mut self, suffix: String) {
+        self.source_first_line_suffix = Some(suffix);
     }
 
     /// Canonical content indent contributed by this block's own list marker.
@@ -251,6 +277,8 @@ impl BlockRecord {
             self.source_blank = false;
         }
         self.source_continuation_prefixes.clear();
+        self.source_first_line_prefix = None;
+        self.source_first_line_suffix = None;
         self.title = title;
         self.sync_raw_fallback();
     }

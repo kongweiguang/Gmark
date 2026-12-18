@@ -3,7 +3,7 @@
 //! Stable table-of-contents extraction from pure heading values.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::HashSet;
 
 use crate::block::{Block, BlockKind};
 use crate::source::SourceRange;
@@ -32,7 +32,7 @@ impl TableOfContents {
     /// Collects all headings from blocks and nested structural children.
     pub fn from_blocks(blocks: &[Block]) -> Self {
         let mut entries = Vec::new();
-        let mut used_ids = BTreeMap::<String, usize>::new();
+        let mut used_ids = HashSet::<String>::new();
         collect_entries(blocks, &mut entries, &mut used_ids);
         Self { entries }
     }
@@ -45,6 +45,36 @@ impl TableOfContents {
     /// Returns whether no heading exists.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+}
+
+/// Allocates a unique anchor from `base`, reserving every emitted ID in
+/// `used`. When `base` is taken, increments its trailing numeric suffix (or
+/// starts at `-1`) until unused so `a`, `a`, `a-1` yields `a`, `a-1`, `a-2`
+/// instead of duplicating `a-1`.
+pub fn allocate_unique_slug(base: &str, used: &mut HashSet<String>) -> String {
+    if used.insert(base.to_owned()) {
+        return base.to_owned();
+    }
+    let (stem, mut suffix) = split_trailing_numeric_suffix(base);
+    loop {
+        let candidate = format!("{stem}-{suffix}");
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+        suffix = suffix.saturating_add(1);
+    }
+}
+
+fn split_trailing_numeric_suffix(base: &str) -> (&str, usize) {
+    if let Some((stem, digits)) = base.rsplit_once('-')
+        && !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && let Ok(value) = digits.parse::<usize>()
+    {
+        (stem, value.saturating_add(1))
+    } else {
+        (base, 1)
     }
 }
 
@@ -160,22 +190,12 @@ fn decode_hex_nibble(byte: u8) -> Option<u8> {
     }
 }
 
-fn collect_entries(
-    blocks: &[Block],
-    entries: &mut Vec<TocEntry>,
-    used_ids: &mut BTreeMap<String, usize>,
-) {
+fn collect_entries(blocks: &[Block], entries: &mut Vec<TocEntry>, used_ids: &mut HashSet<String>) {
     for block in blocks {
         if let BlockKind::Heading(heading) = &block.kind {
             let title = block.plain_text();
             let base_id = heading.id.clone().unwrap_or_else(|| slugify(&title));
-            let occurrence = used_ids.entry(base_id.clone()).or_insert(0);
-            let id = if *occurrence == 0 {
-                base_id
-            } else {
-                format!("{base_id}-{occurrence}")
-            };
-            *occurrence += 1;
+            let id = allocate_unique_slug(&base_id, used_ids);
             entries.push(TocEntry {
                 level: heading.level,
                 title,

@@ -529,11 +529,11 @@ pub(super) fn apply_incremental(
                 lines: 0..slice.len(),
                 bytes: 0..0,
             };
-            let prepared =
-                prepare_projection_region_at(slice, &local_region, true, region.lines.start)
-                    .ok_or(ProjectionUpdateError::InconsistentProjection {
-                        detail: "node preparation returned no node for non-blank region",
-                    })?;
+            let prepared = prepare_projection_region(slice, &local_region, true).ok_or(
+                ProjectionUpdateError::InconsistentProjection {
+                    detail: "node preparation returned no node for non-blank region",
+                },
+            )?;
             Some(prepared)
         };
         let flag = region_has_forward_dependency(region.kind, slice, region.lines.start == 0);

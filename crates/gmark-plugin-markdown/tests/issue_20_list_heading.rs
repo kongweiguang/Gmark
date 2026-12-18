@@ -8,11 +8,11 @@ use gmark_document::{SourceDocument, Transaction};
 use gmark_document_core::FormatId;
 use gmark_plugin_markdown::blocks::HeadingListMarker;
 use gmark_plugin_markdown::{
-    Block, BlockEvent, BlockKind, BlockRecord, DocumentTree, EditingCommandId, InlineTextTree,
+    Block, BlockEvent, BlockKind, DocumentTree, EditingCommandId, InlineTextTree,
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
     PreparedBlockNode, PreparedSplitProjection, SharedMarkdownViewState, SharedRenderAssetManager,
-    build_source_target_mappings, minimal_projection_edit, prepare_projection_nodes,
-    scan_projection_regions,
+    build_source_target_mappings, compute_heading_anchors, minimal_projection_edit,
+    prepare_projection_nodes, scan_projection_regions,
 };
 use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand};
 use gmark_ui::actions::{DeleteBack, Newline};
@@ -527,3 +527,9 @@ async fn source_mappings_cover_heading_list_item_and_children(cx: &mut TestAppCo
 
 #[path = "issue_20_list_heading/view_editing.rs"]
 mod view_editing;
+
+#[path = "issue_20_list_heading/ui_polish.rs"]
+mod ui_polish;
+
+#[path = "issue_20_list_heading/root_cause_regressions.rs"]
+mod root_cause_regressions;

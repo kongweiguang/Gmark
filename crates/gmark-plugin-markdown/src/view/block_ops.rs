@@ -10,7 +10,7 @@ use gpui::{App, AppContext as _, Context, Entity, EntityId, px};
 
 use crate::blocks::{Block, BlockDropPlacement, BlockKind, BlockRecord, UndoCaptureKind};
 use crate::markdown::inline::InlineTextTree;
-use crate::projection::{prepare_projection_nodes, scan_projection_regions};
+use crate::projection::nodes::prepare_complete_nodes;
 
 use super::MarkdownView;
 use super::block_actions::looks_like_structured_pasted_markdown;

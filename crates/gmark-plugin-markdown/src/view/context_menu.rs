@@ -10,7 +10,7 @@
 #[path = "clipboard_paste.rs"]
 pub(super) mod clipboard_paste;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
 use gmark_document_core::{SourceAffinity, SourceSelection};
@@ -713,9 +713,25 @@ impl MarkdownView {
                     .position(|v| v.entity.entity_id() == cross.head_block),
             ) {
                 let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                let selected_records: HashSet<uuid::Uuid> = visible[lo..=hi]
+                    .iter()
+                    .map(|item| item.entity.read(cx).record.id)
+                    .collect();
                 let joined = visible[lo..=hi]
                     .iter()
-                    .map(|item| serialize_single_block_markdown(&item.entity, cx))
+                    .filter(|item| {
+                        let block = item.entity.read(cx);
+                        block
+                            .record
+                            .parent
+                            .is_none_or(|parent| !selected_records.contains(&parent))
+                    })
+                    .map(|item| {
+                        crate::tree::DocumentTree::markdown_text_for_roots(
+                            std::slice::from_ref(&item.entity),
+                            cx,
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join("\n\n");
                 if !joined.is_empty() {
@@ -747,43 +763,12 @@ impl MarkdownView {
                     }
                 }
             }
-            return serialize_single_block_markdown(&block, cx);
+            return crate::tree::DocumentTree::markdown_text_for_roots(
+                std::slice::from_ref(&block),
+                cx,
+            );
         }
         self.selected_text_snapshot(cx)
             .unwrap_or_else(|| self.document.text())
-    }
-}
-
-fn serialize_single_block_markdown(block: &gpui::Entity<Block>, cx: &App) -> String {
-    let blk = block.read(cx);
-    if blk.is_source_raw_mode() {
-        return blk.display_text().to_owned();
-    }
-    let md = blk.record.title.serialize_markdown();
-    match blk.kind() {
-        crate::blocks::BlockKind::Heading { level } => {
-            format!("{} {md}", "#".repeat(usize::from(level.clamp(1, 6))))
-        }
-        crate::blocks::BlockKind::HeadingListItem { level, marker } => {
-            let marker = match marker {
-                crate::blocks::HeadingListMarker::Bulleted => "-",
-                crate::blocks::HeadingListMarker::Numbered => "1.",
-            };
-            format!(
-                "{marker} {} {md}",
-                "#".repeat(usize::from(level.clamp(1, 6)))
-            )
-        }
-        crate::blocks::BlockKind::BulletedListItem => format!("- {md}"),
-        crate::blocks::BlockKind::NumberedListItem => format!("1. {md}"),
-        crate::blocks::BlockKind::TaskListItem { checked } => {
-            if checked {
-                format!("- [x] {md}")
-            } else {
-                format!("- [ ] {md}")
-            }
-        }
-        crate::blocks::BlockKind::Quote => format!("> {md}"),
-        _ => md,
     }
 }

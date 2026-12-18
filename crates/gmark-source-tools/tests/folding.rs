@@ -253,3 +253,63 @@ fn incremental_parser_keeps_the_full_document_fallback_contract() {
     assert!(!parser.parse(8, SourceLanguage::Rust, edited).is_empty());
     assert!(!parser.last_parse_was_incremental());
 }
+
+#[test]
+fn markdown_blockquote_list_heading_folds_inside_container() {
+    let source = "> 1. ## Title\n>    body\n\noutside\n";
+    let ranges = fold_ranges(SourceLanguage::Markdown, source);
+    let heading = ranges
+        .iter()
+        .find(|range| range.kind == FoldKind::MarkdownHeading && range.start_line == 0)
+        .expect("heading nested in a blockquote list should fold");
+    assert_eq!(heading.end_line, 1);
+    assert!(
+        !ranges
+            .iter()
+            .any(|range| range.kind == FoldKind::MarkdownHeading && range.start_line > 0),
+        "outside text after the blockquote must not become a heading"
+    );
+}
+
+#[test]
+fn markdown_unterminated_list_fence_closes_at_list_boundary() {
+    let source = "1. ## A\n   ```\n   code\n# Outside\ntext\n";
+    let ranges = fold_ranges(SourceLanguage::Markdown, source);
+    let list_heading = ranges
+        .iter()
+        .find(|range| range.kind == FoldKind::MarkdownHeading && range.start_line == 0)
+        .expect("list heading before the fence should fold");
+    assert_eq!(list_heading.end_line, 2);
+    let outside = ranges
+        .iter()
+        .find(|range| range.kind == FoldKind::MarkdownHeading && range.start_line == 3)
+        .expect("heading after the list boundary should fold");
+    assert_eq!(outside.end_line, 4);
+    assert!(ranges.iter().any(|range| {
+        range.kind == FoldKind::MarkdownFence && range.start_line == 1 && range.end_line == 2
+    }));
+}
+
+#[test]
+fn markdown_setext_headings_fold_sections() {
+    for source in ["Title\n---\nbody\n", "Title\n===\nbody\n"] {
+        let ranges = fold_ranges(SourceLanguage::Markdown, source);
+        let heading = ranges
+            .iter()
+            .find(|range| range.kind == FoldKind::MarkdownHeading && range.start_line == 0)
+            .unwrap_or_else(|| panic!("setext heading should fold for {source:?}"));
+        assert_eq!(heading.end_line, 2);
+    }
+}
+
+#[test]
+fn markdown_empty_and_tab_atx_headings_inside_lists_fold() {
+    for source in ["1. ##\n   body\n", "1. ##\tTitle\n   body\n"] {
+        let ranges = fold_ranges(SourceLanguage::Markdown, source);
+        let heading = ranges
+            .iter()
+            .find(|range| range.kind == FoldKind::MarkdownHeading && range.start_line == 0)
+            .unwrap_or_else(|| panic!("list ATX heading should fold for {source:?}"));
+        assert_eq!(heading.end_line, 1);
+    }
+}

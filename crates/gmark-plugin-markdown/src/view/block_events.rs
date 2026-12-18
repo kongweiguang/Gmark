@@ -544,33 +544,21 @@ impl MarkdownView {
         heading: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        let next = if heading {
-            let entry = self
-                .view_state
+        let current = if heading {
+            self.view_state
                 .collapsed_headings
-                .entry(key.to_owned())
-                .or_insert(false);
-            *entry = !*entry;
-            *entry
+                .get(key)
+                .copied()
+                .unwrap_or(false)
         } else {
-            let entry = self
-                .view_state
+            self.view_state
                 .collapsed_callouts
-                .entry(key.to_owned())
-                .or_insert(false);
-            *entry = !*entry;
-            *entry
+                .get(key)
+                .copied()
+                .unwrap_or(false)
         };
-        if let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
-            if heading {
-                shared.set_heading_collapsed(self.tab_state_id, key.to_owned(), next);
-            } else {
-                shared.set_callout_collapsed(self.tab_state_id, key.to_owned(), next);
-            }
-        }
-        self.apply_presentation_state_to_blocks(cx);
-        self.bump_accessibility_revision();
-        cx.notify();
+        let next = !current;
+        self.apply_fold_updates([(key.to_owned(), heading, next)], cx);
         next
     }
 

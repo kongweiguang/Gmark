@@ -361,13 +361,19 @@ impl DocumentTree {
                 .unwrap_or(0);
             let fallback_source_line = root_ref
                 .as_ref()
-                .map(|root| root.region.lines.start as u64)
+                .map(|root| root.region.lines.start)
+                .unwrap_or(0);
+            let region_line_start = fallback_source_line;
+            let root_relative_line = node
+                .source_lines
+                .as_ref()
+                .map(|lines| lines.start)
                 .unwrap_or(0);
             let source_line = node
                 .source_lines
                 .as_ref()
-                .map(|lines| lines.start as u64)
-                .unwrap_or(fallback_source_line);
+                .map(|lines| (region_line_start + lines.start) as u64)
+                .unwrap_or(fallback_source_line as u64);
             let mut root_line_offsets: Option<Vec<usize>> = None;
             let root_entity_id = state
                 .materialized
@@ -390,7 +396,7 @@ impl DocumentTree {
                 let (node_source_line, node_source_byte_start) = if is_root {
                     (source_line, source_byte_start)
                 } else if let Some(lines) = node.source_lines.as_ref() {
-                    let line = lines.start as u64;
+                    let line = (region_line_start + lines.start) as u64;
                     if root_line_offsets.is_none()
                         && let Some(range) = root_byte_range.as_ref()
                         && let (Ok(start), Ok(end)) =
@@ -412,8 +418,7 @@ impl DocumentTree {
                     let byte_offset = root_line_offsets
                         .as_ref()
                         .and_then(|offsets| {
-                            let base_line = usize::try_from(source_line).ok()?;
-                            let relative = lines.start.saturating_sub(base_line);
+                            let relative = lines.start.saturating_sub(root_relative_line);
                             offsets
                                 .get(relative)
                                 .map(|offset| source_byte_start + *offset as u64)
@@ -456,7 +461,7 @@ impl DocumentTree {
                     parent_ctx.footnote_anchor
                 };
                 let list_heading_anchor = parent_ctx.list_heading_anchor;
-                let child_list_heading_anchor = if kind.is_heading_list_item() {
+                let child_list_heading_anchor = if kind.is_list_item() {
                     Some(node_id)
                 } else {
                     parent_ctx.list_heading_anchor
@@ -584,10 +589,8 @@ impl DocumentTree {
         let node = self.virtual_node_for_record(ordinal, record_id)?;
         // 解析节点携带原文档绝对行范围：复杂嵌套子块优先按范围读快照原文，
         // 避免手工格式化丢失子节点、标记或原始缩进。
-        if let Some(lines) = node.source_lines.as_ref()
-            && let Some(source) = state
-                .projection
-                .source_text_for_lines(ordinal, lines.clone())
+        if let Some(lines) = state.projection.node_absolute_source_lines(ordinal, &node)
+            && let Some(source) = state.projection.source_text_for_lines(ordinal, lines)
         {
             return Some(source);
         }

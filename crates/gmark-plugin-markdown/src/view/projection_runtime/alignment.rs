@@ -310,6 +310,8 @@ pub(super) fn block_record_equiv(left: &BlockRecord, right: &BlockRecord) -> boo
         && left.resource == right.resource
         && left.is_source_blank() == right.is_source_blank()
         && left.source_continuation_prefixes() == right.source_continuation_prefixes()
+        && left.source_first_line_prefix() == right.source_first_line_prefix()
+        && left.source_first_line_suffix() == right.source_first_line_suffix()
 }
 
 pub(super) fn map_old_root_range(
@@ -493,6 +495,35 @@ pub(super) fn node_touches_footnote(node: &PreparedBlockNode) -> bool {
             .as_ref()
             .is_some_and(|raw| raw.contains("[^"))
         || node.children.iter().any(node_touches_footnote)
+}
+
+/// 判断块类型是否需要折叠键 / 表格列宽等展示态初始化。
+pub(super) fn kind_has_presentation_state(kind: &BlockKind) -> bool {
+    matches!(
+        kind,
+        BlockKind::Heading { .. }
+            | BlockKind::HeadingListItem { .. }
+            | BlockKind::Callout(_)
+            | BlockKind::Table
+    )
+}
+
+/// 判断投影节点子树内是否存在需要展示态初始化的后代；避免根块为普通列表项时
+/// 嵌套标题 / Callout / 表格首次安装漏掉折叠键与列宽状态。
+pub(super) fn node_touches_presentation_descendants(node: &PreparedBlockNode) -> bool {
+    node.children.iter().any(|child| {
+        kind_has_presentation_state(&child.record.kind)
+            || node_touches_presentation_descendants(child)
+    })
+}
+
+/// 判断已物化块子树内是否存在需要展示态初始化的后代。
+pub(super) fn block_touches_presentation_descendants(block: &Block, cx: &App) -> bool {
+    block.children.iter().any(|child| {
+        let child = child.read(cx);
+        kind_has_presentation_state(&child.record.kind)
+            || block_touches_presentation_descendants(child, cx)
+    })
 }
 
 pub(super) fn clamp_utf8_offset(text: &str, offset: usize) -> usize {

@@ -332,8 +332,8 @@ fn workspace_session_v10_roundtrip_preserves_view_mode_ratio_folds_tables_and_hi
                 .first()
                 .and_then(|blk| blk.entity.read(cx).presentation_fold_key.clone())
                 .expect("heading key");
-            assert!(view.toggle_rendered_collapse(heading_key.as_ref(), true, cx));
             view.jump_to_source_line(8, None, cx);
+            assert!(view.toggle_rendered_collapse(heading_key.as_ref(), true, cx));
         });
         handle.serialize_view_state(cx)
     });

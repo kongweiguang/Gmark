@@ -73,6 +73,7 @@ impl Block {
             table_cells_toolbar_viewport_dirty: true,
             last_line_height: px(20.0),
             render_depth: 0,
+            list_indent_chain: Vec::new(),
             structural_sibling_index: 0,
             structural_sibling_count: 1,
             structural_context_revision: 0,

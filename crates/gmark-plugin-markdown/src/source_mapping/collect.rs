@@ -31,7 +31,15 @@ pub fn collect_single_block_source_mappings(
     block_ranges: &mut HashMap<EntityId, Range<usize>>,
     cx: &App,
 ) -> usize {
-    let (kind, list_ordinal, title, children, source_continuation_prefixes) = {
+    let (
+        kind,
+        list_ordinal,
+        title,
+        children,
+        source_continuation_prefixes,
+        source_first_line_prefix,
+        source_first_line_suffix,
+    ) = {
         let block_ref = block.read(cx);
         let kind = block_ref.kind();
         let title = (!matches!(
@@ -52,8 +60,19 @@ pub fn collect_single_block_source_mappings(
             title,
             block_ref.children.clone(),
             block_ref.record.source_continuation_prefixes().to_vec(),
+            block_ref
+                .record
+                .source_first_line_prefix()
+                .map(ToOwned::to_owned),
+            block_ref
+                .record
+                .source_first_line_suffix()
+                .map(ToOwned::to_owned),
         )
     };
+    let source_suffix = source_first_line_suffix.as_deref().unwrap_or("");
+    let source_first_prefix =
+        |canonical: String| source_first_line_prefix.clone().unwrap_or(canonical);
 
     let indentation = layout.indentation();
     let own_len = match kind {
@@ -86,12 +105,17 @@ pub fn collect_single_block_source_mappings(
             }
         }
         BlockKind::Heading { level } => {
-            let hashes = format!("{indentation}{} ", "#".repeat(level as usize));
-            push_inline_block_mapping(
+            let hashes =
+                source_first_prefix(format!("{indentation}{} ", "#".repeat(level as usize)));
+            push_inline_block_mapping_with_continuation_prefixes(
                 block,
                 title.map(|t| t.markdown().to_string()).unwrap_or_default(),
-                hashes.clone(),
-                String::new(),
+                hashes,
+                InlineSourceContinuation {
+                    canonical_prefix: String::new(),
+                    source_prefixes: &[],
+                    first_line_suffix: source_suffix,
+                },
                 quote_depth,
                 absolute_start,
                 mappings,
@@ -103,10 +127,10 @@ pub fn collect_single_block_source_mappings(
                 HeadingListMarker::Bulleted => "- ".to_owned(),
                 HeadingListMarker::Numbered => format!("{}. ", list_ordinal.unwrap_or(1)),
             };
-            let heading_prefix = format!(
+            let heading_prefix = source_first_prefix(format!(
                 "{indentation}{marker_prefix}{} ",
                 "#".repeat(usize::from(level.clamp(1, 6)))
-            );
+            ));
             let continuation = format!("{indentation}{}", " ".repeat(marker_width));
             push_inline_block_mapping_with_continuation_prefixes(
                 block,
@@ -115,6 +139,7 @@ pub fn collect_single_block_source_mappings(
                 InlineSourceContinuation {
                     canonical_prefix: continuation,
                     source_prefixes: &source_continuation_prefixes,
+                    first_line_suffix: source_suffix,
                 },
                 quote_depth,
                 absolute_start,
@@ -124,10 +149,11 @@ pub fn collect_single_block_source_mappings(
         BlockKind::Paragraph => push_inline_block_mapping_with_continuation_prefixes(
             block,
             title.map(|t| t.markdown().to_string()).unwrap_or_default(),
-            indentation.clone(),
+            source_first_prefix(indentation.clone()),
             InlineSourceContinuation {
                 canonical_prefix: indentation,
                 source_prefixes: &source_continuation_prefixes,
+                first_line_suffix: source_suffix,
             },
             quote_depth,
             absolute_start,
@@ -136,10 +162,11 @@ pub fn collect_single_block_source_mappings(
         BlockKind::BulletedListItem => push_inline_block_mapping_with_continuation_prefixes(
             block,
             title.map(|t| t.markdown().to_string()).unwrap_or_default(),
-            format!("{indentation}- "),
+            source_first_prefix(format!("{indentation}- ")),
             InlineSourceContinuation {
                 canonical_prefix: format!("{indentation}  "),
                 source_prefixes: &source_continuation_prefixes,
+                first_line_suffix: source_suffix,
             },
             quote_depth,
             absolute_start,
@@ -149,10 +176,14 @@ pub fn collect_single_block_source_mappings(
             push_inline_block_mapping_with_continuation_prefixes(
                 block,
                 title.map(|t| t.markdown().to_string()).unwrap_or_default(),
-                format!("{indentation}- [{}] ", if checked { "x" } else { " " }),
+                source_first_prefix(format!(
+                    "{indentation}- [{}] ",
+                    if checked { "x" } else { " " }
+                )),
                 InlineSourceContinuation {
                     canonical_prefix: format!("{indentation}  "),
                     source_prefixes: &source_continuation_prefixes,
+                    first_line_suffix: source_suffix,
                 },
                 quote_depth,
                 absolute_start,
@@ -165,10 +196,11 @@ pub fn collect_single_block_source_mappings(
             push_inline_block_mapping_with_continuation_prefixes(
                 block,
                 title.map(|t| t.markdown().to_string()).unwrap_or_default(),
-                format!("{indentation}{ordinal}. "),
+                source_first_prefix(format!("{indentation}{ordinal}. ")),
                 InlineSourceContinuation {
                     canonical_prefix: format!("{indentation}{}", " ".repeat(marker_width)),
                     source_prefixes: &source_continuation_prefixes,
+                    first_line_suffix: source_suffix,
                 },
                 quote_depth,
                 absolute_start,
