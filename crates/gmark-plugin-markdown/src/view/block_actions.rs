@@ -21,10 +21,11 @@ use crate::markdown::link::LinkReferenceDefinitions;
 use crate::projection::PreparedBlockNode;
 use crate::render::mermaid::MermaidSvgRender;
 use crate::tree::DocumentTree;
-use crate::view_state::SharedMarkdownViewState;
 
 use super::MarkdownView;
 use super::overlays::build_mermaid_svg_overlay_request;
+
+mod heading_ancestors;
 use super::table_runtime::TableCellRuntimeContext;
 
 impl MarkdownView {
@@ -514,9 +515,9 @@ impl MarkdownView {
             let target_line = {
                 let mut found_line = None;
                 for meta in self.tree.virtual_visible_block_metas(None) {
-                    let BlockKind::Heading { .. } = meta.kind else {
+                    if meta.kind.heading_level().is_none() {
                         continue;
-                    };
+                    }
                     let text = meta.fold_text.unwrap_or_default();
                     let base = slugify(text.trim());
                     let count = used_slugs.entry(base.clone()).or_insert(0);
@@ -544,7 +545,9 @@ impl MarkdownView {
         }
         let target = self.tree.visible_blocks().iter().find_map(|visible| {
             let blk = visible.entity.read(cx);
-            matches!(blk.kind(), BlockKind::Heading { .. })
+            blk.kind()
+                .heading_level()
+                .is_some()
                 .then(|| {
                     let base = slugify(&blk.record.title.visible_text());
                     let count = used_slugs.entry(base.clone()).or_insert(0);
@@ -605,50 +608,9 @@ impl MarkdownView {
         true
     }
 
-    /// 逆向扫描目标块之前的标题层级链，仅展开会隐藏目标块的已折叠祖先标题并同步至 `SharedMarkdownViewState`。
+    /// 展开会隐藏目标块的已折叠祖先标题并同步至 `SharedMarkdownViewState`。
     fn expand_collapsed_heading_ancestors(&mut self, target_id: EntityId, cx: &mut Context<Self>) {
-        let Some(target_pos) = self.tree.visible_index_for_entity_id(target_id) else {
-            return;
-        };
-        let all_blocks = self.tree.visible_blocks();
-        let target_level = all_blocks
-            .get(target_pos)
-            .map(|visible| match visible.entity.read(cx).kind() {
-                BlockKind::Heading { level } => level,
-                _ => u8::MAX,
-            })
-            .unwrap_or(u8::MAX);
-        let mut min_level = target_level;
-        let mut keys_to_expand = Vec::new();
-        for visible in all_blocks[..target_pos].iter().rev() {
-            let block = visible.entity.read(cx);
-            let BlockKind::Heading { level } = block.kind() else {
-                continue;
-            };
-            if level < min_level {
-                min_level = level;
-                if block.presentation_collapsed
-                    && let Some(key) = block.presentation_fold_key.as_ref()
-                {
-                    keys_to_expand.push(key.to_string());
-                }
-                if min_level <= 1 {
-                    break;
-                }
-            }
-        }
-        if keys_to_expand.is_empty() {
-            return;
-        }
-        for key in keys_to_expand {
-            self.view_state
-                .collapsed_headings
-                .insert(key.clone(), false);
-            if let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
-                shared.set_heading_collapsed(self.tab_state_id, key, false);
-            }
-        }
-        self.apply_presentation_state_to_blocks(cx);
+        heading_ancestors::expand_collapsed_heading_ancestors(self, target_id, cx);
     }
 }
 

@@ -1,9 +1,47 @@
 // @author kongweiguang
 
-//! [DocumentTree] 块树到规范化 Markdown 行序列的序列化。
+//! [DocumentTree] 块树到规范化 Markdown 行序列；行缩进由共享 [ListLayout] 决定。
 
 use super::*;
+use crate::blocks::ListLayout;
 use crate::markdown::table::serialize_table_markdown_lines;
+
+/// Root-level blank-line separator before the next non-empty block.
+///
+/// Consecutive list items keep only pending explicit blank roots; other root
+/// boundaries reserve one blank line unless an explicit blank root already
+/// accounts for it. Shared with source mapping so byte offsets stay exact.
+pub(crate) fn root_blank_separator_count(
+    previous_was_list_item: bool,
+    current_is_list_item: bool,
+    pending_empty_roots: usize,
+) -> usize {
+    if previous_was_list_item && current_is_list_item {
+        pending_empty_roots
+    } else {
+        pending_empty_roots + 1
+    }
+}
+
+/// Whether a list-item child needs a synthetic leading blank line so it does
+/// not merge into the item's own title paragraph. Heading list items already
+/// end their title as a heading block, so a following body paragraph parses
+/// separately without an added blank line. Explicit `source_blank` children
+/// already supply blank lines, so never double-emit them.
+pub(crate) fn list_child_requires_leading_blank(
+    child: &Block,
+    previous_was_source_blank: bool,
+    parent_kind: &BlockKind,
+) -> bool {
+    if previous_was_source_blank || parent_kind.is_heading_list_item() {
+        return false;
+    }
+    if child.kind() != BlockKind::Paragraph || !child.children.is_empty() {
+        return false;
+    }
+    let markdown = child.record.title_markdown();
+    !markdown.is_empty() && parse_standalone_image(&markdown).is_none()
+}
 
 impl DocumentTree {
     pub(super) fn is_empty_root_paragraph(block: &Block) -> bool {
@@ -30,17 +68,17 @@ impl DocumentTree {
 
             let current_is_list_item = block_ref.kind().is_list_item();
             if wrote_non_empty_root {
-                let separator_count = if previous_was_list_item && current_is_list_item {
-                    pending_empty_roots
-                } else {
-                    pending_empty_roots + 1
-                };
+                let separator_count = root_blank_separator_count(
+                    previous_was_list_item,
+                    current_is_list_item,
+                    pending_empty_roots,
+                );
                 lines.extend(std::iter::repeat_n(String::new(), separator_count));
             } else if pending_empty_roots > 0 {
                 lines.extend(std::iter::repeat_n(String::new(), pending_empty_roots));
             }
 
-            Self::collect_single_block_markdown_lines(block_ref, 0, cx, lines);
+            Self::collect_single_block_markdown_lines(block_ref, ListLayout::root(), cx, lines);
             wrote_non_empty_root = true;
             pending_empty_roots = 0;
             previous_was_list_item = current_is_list_item;
@@ -57,10 +95,14 @@ impl DocumentTree {
 
     pub(super) fn collect_single_block_markdown_lines(
         block_ref: &Block,
-        list_depth: usize,
+        layout: ListLayout,
         cx: &App,
         lines: &mut Vec<String>,
     ) {
+        if block_ref.record.is_source_blank() {
+            lines.push(String::new());
+            return;
+        }
         match block_ref.kind() {
             BlockKind::Table => {
                 if let Some(table) = block_ref.record.table.as_ref() {
@@ -68,7 +110,7 @@ impl DocumentTree {
                 }
             }
             BlockKind::CodeBlock { language } => {
-                let indentation = "  ".repeat(list_depth);
+                let indentation = layout.indentation();
                 let lang_str = language.as_ref().map(|s| s.as_ref()).unwrap_or("");
                 let fence = crate::markdown::fence::safe_code_fence_with_info(
                     &block_ref.record.title.visible_text(),
@@ -84,7 +126,7 @@ impl DocumentTree {
             BlockKind::Quote => {
                 let title_markdown =
                     CalloutVariant::escape_plain_quote_header(&block_ref.record.title_markdown());
-                let indentation = "  ".repeat(list_depth);
+                let indentation = layout.indentation();
                 if !title_markdown.is_empty() || block_ref.children.is_empty() {
                     for line in title_markdown.split('\n') {
                         lines.push(format!("{indentation}> {line}"));
@@ -95,7 +137,7 @@ impl DocumentTree {
                     let mut child_lines = Vec::new();
                     Self::collect_markdown_lines(
                         &block_ref.children,
-                        list_depth,
+                        layout,
                         cx,
                         &mut child_lines,
                         false,
@@ -108,7 +150,7 @@ impl DocumentTree {
                 }
             }
             BlockKind::Callout(variant) => {
-                let indentation = "  ".repeat(list_depth);
+                let indentation = layout.indentation();
                 lines.push(format!(
                     "{indentation}> {}",
                     variant.header_markdown(&block_ref.record.title_markdown())
@@ -117,7 +159,7 @@ impl DocumentTree {
                     let mut child_lines = Vec::new();
                     Self::collect_markdown_lines(
                         &block_ref.children,
-                        list_depth,
+                        layout,
                         cx,
                         &mut child_lines,
                         false,
@@ -130,13 +172,15 @@ impl DocumentTree {
                 }
             }
             BlockKind::FootnoteDefinition => {
-                let indentation = "  ".repeat(list_depth);
+                let indentation = layout.indentation();
                 let id = block_ref.record.title.visible_text();
                 let Some(first_child) = block_ref.children.first().cloned() else {
                     lines.push(format!("{indentation}[^{}]:", id));
                     return;
                 };
                 let first_is_paragraph = first_child.read(cx).kind() == BlockKind::Paragraph;
+                let footnote_child_layout =
+                    ListLayout::with_columns(layout.indent_columns().saturating_add(4));
                 if first_is_paragraph {
                     let first_title = first_child.read(cx).record.title_markdown();
                     let mut first_lines = first_title.split('\n');
@@ -152,11 +196,23 @@ impl DocumentTree {
 
                     if block_ref.children.len() > 1 {
                         lines.push(String::new());
-                        Self::collect_markdown_lines(&block_ref.children[1..], 2, cx, lines, true);
+                        Self::collect_markdown_lines(
+                            &block_ref.children[1..],
+                            footnote_child_layout,
+                            cx,
+                            lines,
+                            true,
+                        );
                     }
                 } else {
                     lines.push(format!("{indentation}[^{}]:", id));
-                    Self::collect_markdown_lines(&block_ref.children, 2, cx, lines, true);
+                    Self::collect_markdown_lines(
+                        &block_ref.children,
+                        footnote_child_layout,
+                        cx,
+                        lines,
+                        true,
+                    );
                 }
             }
             BlockKind::RawMarkdown
@@ -164,7 +220,7 @@ impl DocumentTree {
             | BlockKind::HtmlBlock
             | BlockKind::MathBlock
             | BlockKind::MermaidBlock => {
-                let indentation = "  ".repeat(list_depth);
+                let indentation = layout.indentation();
                 let raw_markdown = block_ref
                     .record
                     .raw_fallback
@@ -180,56 +236,48 @@ impl DocumentTree {
             }
             BlockKind::BulletedListItem
             | BlockKind::TaskListItem { .. }
-            | BlockKind::NumberedListItem => {
+            | BlockKind::NumberedListItem
+            | BlockKind::HeadingListItem { .. } => {
                 lines.push(
                     block_ref
                         .record
-                        .markdown_line(list_depth, block_ref.list_ordinal),
+                        .markdown_line(layout, block_ref.list_ordinal),
                 );
-                let child_list_depth = list_depth + 1;
+                let marker_width = block_ref.record.list_marker_width(block_ref.list_ordinal);
+                let child_layout = layout.nested(marker_width);
+                let mut previous_was_source_blank = false;
                 for child in &block_ref.children {
                     let child_ref = child.read(cx);
-                    if Self::list_child_requires_leading_blank_line(child_ref) {
+                    if child_ref.record.is_source_blank() {
+                        lines.push(String::new());
+                        previous_was_source_blank = true;
+                        continue;
+                    }
+                    if list_child_requires_leading_blank(
+                        child_ref,
+                        previous_was_source_blank,
+                        &block_ref.kind(),
+                    ) {
                         lines.push(String::new());
                     }
-                    Self::collect_single_block_markdown_lines(
-                        child_ref,
-                        child_list_depth,
-                        cx,
-                        lines,
-                    );
+                    Self::collect_single_block_markdown_lines(child_ref, child_layout, cx, lines);
+                    previous_was_source_blank = false;
                 }
             }
             _ => {
                 lines.push(
                     block_ref
                         .record
-                        .markdown_line(list_depth, block_ref.list_ordinal),
+                        .markdown_line(layout, block_ref.list_ordinal),
                 );
-                let child_list_depth = list_depth + usize::from(block_ref.kind().is_list_item());
-                Self::collect_markdown_lines(
-                    &block_ref.children,
-                    child_list_depth,
-                    cx,
-                    lines,
-                    false,
-                );
+                Self::collect_markdown_lines(&block_ref.children, layout, cx, lines, false);
             }
         }
     }
 
-    fn list_child_requires_leading_blank_line(block_ref: &Block) -> bool {
-        if block_ref.kind() != BlockKind::Paragraph || !block_ref.children.is_empty() {
-            return false;
-        }
-
-        let markdown = block_ref.record.title_markdown();
-        !markdown.is_empty() && parse_standalone_image(&markdown).is_none()
-    }
-
     fn collect_markdown_lines(
         blocks: &[Entity<Block>],
-        depth: usize,
+        layout: ListLayout,
         cx: &App,
         lines: &mut Vec<String>,
         blank_line_between_siblings: bool,
@@ -247,7 +295,7 @@ impl DocumentTree {
             first = false;
 
             let block_ref = block.read(cx);
-            Self::collect_single_block_markdown_lines(block_ref, depth, cx, lines);
+            Self::collect_single_block_markdown_lines(block_ref, layout, cx, lines);
             previous_was_list_item = current_is_list_item;
         }
     }

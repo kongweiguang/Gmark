@@ -220,6 +220,7 @@ pub fn workspace_link_block_kind(kind: &BlockKind) -> bool {
         kind,
         BlockKind::Paragraph
             | BlockKind::Heading { .. }
+            | BlockKind::HeadingListItem { .. }
             | BlockKind::BulletedListItem
             | BlockKind::NumberedListItem
             | BlockKind::TaskListItem { .. }

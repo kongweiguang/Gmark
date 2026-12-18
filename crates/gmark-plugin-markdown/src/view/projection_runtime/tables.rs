@@ -411,10 +411,7 @@ impl MarkdownView {
 /// 返回标题层级；投影安装据此区分标题纯文字变化与层级/类型结构变化，
 /// 前者只需迁移折叠键，后者才需要全量展示状态刷新。
 pub(super) fn heading_level(kind: &BlockKind) -> Option<u8> {
-    match kind {
-        BlockKind::Heading { level } => Some(*level),
-        _ => None,
-    }
+    kind.heading_level()
 }
 
 /// 不物化根实体地计算区域到逻辑根序号的累计前缀索引，供源码行定位与虚拟安装共享。

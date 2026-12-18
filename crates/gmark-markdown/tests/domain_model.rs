@@ -448,6 +448,194 @@ fn export_sanitization_is_idempotent() {
 }
 
 #[test]
+fn list_item_headings_keep_pure_commonmark_ast_toc_and_canonicalization() {
+    let source = "1. ## Title {#custom .cls data-x=1}";
+    let document = parse_markdown(source);
+    let list = &document.blocks[0];
+    assert!(matches!(list.kind, BlockKind::List(_)));
+    let item = &list.children[0];
+    assert!(matches!(item.kind, BlockKind::ListItem { task: None }));
+    let heading = &item.children[0];
+    match &heading.kind {
+        BlockKind::Heading(heading) => {
+            assert_eq!(heading.level, 2);
+            assert_eq!(heading.id.as_deref(), Some("custom"));
+            assert_eq!(heading.classes, vec!["cls"]);
+            assert_eq!(heading.attributes.len(), 1);
+            assert_eq!(heading.attributes[0].name, "data-x");
+            assert_eq!(heading.attributes[0].value.as_deref(), Some("1"));
+        }
+        other => panic!("expected pure Heading child, got {other:?}"),
+    }
+    assert_eq!(heading.plain_text(), "Title");
+    let toc = document.toc();
+    let heading_start = source.find("##").expect("heading marker");
+    assert_eq!(toc.entries.len(), 1);
+    assert_eq!(toc.entries[0].level, 2);
+    assert_eq!(toc.entries[0].title, "Title");
+    assert_eq!(toc.entries[0].id, "custom");
+    assert_eq!(
+        toc.entries[0].source,
+        SourceRange::new(heading_start, source.len()).expect("heading source range")
+    );
+    let canonical = document.to_canonical_markdown();
+    assert!(canonical.starts_with("1. ## Title"), "{canonical}");
+    assert!(canonical.contains("#custom"), "{canonical}");
+    assert!(canonical.contains(".cls"), "{canonical}");
+    assert!(canonical.contains("data-x=1"), "{canonical}");
+
+    let tight = parse_markdown("1. ## Title\n   body");
+    let tight_item = &tight.blocks[0].children[0];
+    assert!(matches!(tight_item.kind, BlockKind::ListItem { .. }));
+    assert!(matches!(tight_item.children[0].kind, BlockKind::Heading(_)));
+    assert_eq!(tight_item.plain_text(), "body");
+    assert_eq!(
+        gmark_markdown::serialize_canonical_markdown(&tight),
+        "1. ## Title\n   body"
+    );
+
+    let loose = parse_markdown("1. ## Title\n\n   p1\n\n   p2");
+    let loose_item = &loose.blocks[0].children[0];
+    assert!(matches!(loose_item.children[0].kind, BlockKind::Heading(_)));
+    assert_eq!(loose_item.children[1].plain_text(), "p1");
+    assert_eq!(loose_item.children[2].plain_text(), "p2");
+    assert_eq!(
+        gmark_markdown::serialize_canonical_markdown(&loose),
+        "1. ## Title\n\n   p1\n\n   p2"
+    );
+
+    let task = parse_markdown("- [ ] ## Title");
+    let task_item = &task.blocks[0].children[0];
+    assert_eq!(task_item.task_state(), Some(false));
+    let task_text = if task_item.children.is_empty() {
+        task_item.plain_text()
+    } else {
+        task_item.children[0].plain_text()
+    };
+    assert_eq!(task_text, "## Title");
+    assert!(!contains_heading(task.blocks.as_slice()));
+}
+
+fn contains_heading(blocks: &[gmark_markdown::Block]) -> bool {
+    blocks.iter().any(|block| {
+        matches!(block.kind, BlockKind::Heading(_)) || contains_heading(&block.children)
+    })
+}
+
+#[test]
+fn list_item_headings_fold_only_within_enclosing_list_item() {
+    let first_line = parse_markdown("1. ## Title\n\n   p1\n\n   p2\n\noutside");
+    let projection = first_line.visible_text_projection();
+    assert_eq!(projection.text, "Title\np1\np2\noutside");
+    let heading = first_line
+        .blocks
+        .iter()
+        .flat_map(|block| &block.children)
+        .flat_map(|item| &item.children)
+        .find(|block| matches!(block.kind, BlockKind::Heading(_)))
+        .expect("list item heading");
+    let fold = projection
+        .folds
+        .iter()
+        .find(|fold| fold.source == heading.source && fold.heading_level == Some(2))
+        .expect("list-scoped heading fold");
+    assert_eq!(&projection.text[fold.body.clone()], "\np1\np2");
+    assert!(!projection.text[fold.body.clone()].contains("outside"));
+
+    let body_line = parse_markdown("1. para\n\n   ## Subheading\n\noutside");
+    let projection = body_line.visible_text_projection();
+    assert_eq!(projection.text, "para\nSubheading\noutside");
+    let heading = body_line
+        .blocks
+        .iter()
+        .flat_map(|block| &block.children)
+        .flat_map(|item| &item.children)
+        .find(|block| matches!(block.kind, BlockKind::Heading(_)))
+        .expect("body-line list heading");
+    let fold = projection
+        .folds
+        .iter()
+        .find(|fold| fold.source == heading.source && fold.heading_level == Some(2))
+        .expect("body-line list heading fold");
+    assert_eq!(&projection.text[fold.body.clone()], "");
+    assert!(!projection.text[fold.body.clone()].contains("outside"));
+
+    let with_following_child = parse_markdown("1. para\n\n   ## Subheading\n\n   after\n\noutside");
+    let projection = with_following_child.visible_text_projection();
+    assert_eq!(projection.text, "para\nSubheading\nafter\noutside");
+    let heading = with_following_child
+        .blocks
+        .iter()
+        .flat_map(|block| &block.children)
+        .flat_map(|item| &item.children)
+        .find(|block| matches!(block.kind, BlockKind::Heading(_)))
+        .expect("body-line list heading");
+    let fold = projection
+        .folds
+        .iter()
+        .find(|fold| fold.source == heading.source && fold.heading_level == Some(2))
+        .expect("body-line list heading fold");
+    assert_eq!(&projection.text[fold.body.clone()], "\nafter");
+    assert!(!projection.text[fold.body.clone()].contains("outside"));
+}
+#[test]
+fn list_marker_requires_whitespace_and_heading_interrupts_ordered_list() {
+    for source in ["1.创建", "4.##"] {
+        let document = parse_markdown(source);
+        assert_eq!(document.blocks.len(), 1, "source: {source}");
+        assert_eq!(document.blocks[0].kind, BlockKind::Paragraph);
+        assert_eq!(document.blocks[0].plain_text(), source);
+    }
+
+    let document = parse_markdown("1. foo\n## Bar");
+    assert!(matches!(document.blocks[0].kind, BlockKind::List(_)));
+    assert!(matches!(
+        document.blocks[0].children[0].kind,
+        BlockKind::ListItem { .. }
+    ));
+    assert!(
+        document.blocks.iter().any(
+            |block| matches!(block.kind, BlockKind::Heading(ref heading) if heading.level == 2)
+        ),
+        "`## Bar` must interrupt the ordered list and become a top-level heading"
+    );
+}
+
+#[test]
+fn issue_20_cjk_ordered_paragraph_strings_keep_bold_spans() {
+    let source = concat!(
+        "1.创建一个类,**继承Thread类**,并且重写run方法\n",
+        "2.创建一个类,实**现Runnable接口**,并且重写run方法\n",
+        "3.**通过线程池**"
+    );
+    let document = parse_markdown(source);
+    assert_eq!(document.blocks.len(), 1);
+    let paragraph = &document.blocks[0];
+    assert_eq!(paragraph.kind, BlockKind::Paragraph);
+    let text = paragraph.plain_text();
+    assert!(text.contains("1.创建一个类,继承Thread类,并且重写run方法"));
+    assert!(text.contains("2.创建一个类,实现Runnable接口,并且重写run方法"));
+    assert!(text.contains("3.通过线程池"));
+    let strong_texts = collect_strong_texts(&paragraph.inlines);
+    assert_eq!(
+        strong_texts,
+        vec!["继承Thread类", "现Runnable接口", "通过线程池"]
+    );
+    assert_eq!(document.to_markdown(), source);
+}
+
+fn collect_strong_texts(inlines: &[gmark_markdown::Inline]) -> Vec<String> {
+    let mut texts = Vec::new();
+    for inline in inlines {
+        if matches!(inline.kind, InlineKind::Strong) {
+            texts.push(inline.plain_text());
+        }
+        texts.extend(collect_strong_texts(&inline.children));
+    }
+    texts
+}
+
+#[test]
 fn source_range_rejects_invalid_external_boundaries() {
     assert!(SourceRange::new(8, 2).is_err());
     let range = SourceRange::new(1, 2).expect("ordered range");

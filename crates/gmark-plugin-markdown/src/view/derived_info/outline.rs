@@ -28,17 +28,38 @@ pub(super) fn collect_outline_entries(view: &MarkdownView, cx: &App) -> Vec<Cach
                 let mut root_byte_start: Option<usize> = None;
                 let mut stack: Vec<(&PreparedBlockNode, uuid::Uuid)> = vec![(root_node, root_id)];
                 while let Some((node, node_id)) = stack.pop() {
-                    if let BlockKind::Heading { level } = node.record.kind {
-                        let root_byte_start = *root_byte_start.get_or_insert_with(|| {
-                            if nodes.len() <= 1 {
-                                candidate.region.bytes.start
-                            } else {
-                                projection
-                                    .root_range(ordinal)
-                                    .map(|range| range.start as usize)
-                                    .unwrap_or(candidate.region.bytes.start)
-                            }
-                        });
+                    if let Some(level) = node.record.kind.heading_level() {
+                        let zero_based_line = if let Some(lines) = node.source_lines.as_ref() {
+                            lines.start
+                        } else {
+                            let root_byte_start = *root_byte_start.get_or_insert_with(|| {
+                                if nodes.len() <= 1 {
+                                    candidate.region.bytes.start
+                                } else {
+                                    projection
+                                        .root_range(ordinal)
+                                        .map(|range| range.start as usize)
+                                        .unwrap_or(candidate.region.bytes.start)
+                                }
+                            });
+                            view.document
+                                .line_for_offset(root_byte_start as u64)
+                                .map(|line| line as usize)
+                                .unwrap_or(root_line)
+                        };
+                        let fallback_byte = node
+                            .source_lines
+                            .as_ref()
+                            .and_then(|_| {
+                                if nodes.len() <= 1 {
+                                    Some(candidate.region.bytes.start)
+                                } else {
+                                    projection
+                                        .root_range(ordinal)
+                                        .map(|range| range.start as usize)
+                                }
+                            })
+                            .unwrap_or(candidate.region.bytes.start);
                         let title = node.record.title.visible_text();
                         let normalized_title = normalized_heading_title(&title);
                         let count = heading_counts
@@ -48,16 +69,11 @@ pub(super) fn collect_outline_entries(view: &MarkdownView, cx: &App) -> Vec<Cach
                         *count += 1;
                         let entry_id =
                             heading_key_from_normalized(level, &normalized_title, occurrence);
-                        let zero_based_line = view
-                            .document
-                            .line_for_offset(root_byte_start as u64)
-                            .map(|line| line as usize)
-                            .unwrap_or(root_line);
                         let (source_byte_start, source_byte_end) = view
                             .document
                             .line_range(zero_based_line as u64)
                             .map(|range| (range.start as usize, range.end as usize))
-                            .unwrap_or((root_byte_start, root_byte_start));
+                            .unwrap_or((fallback_byte, fallback_byte));
                         let entity_id = view
                             .tree
                             .block_entity_by_record_id(node_id)
@@ -88,7 +104,7 @@ pub(super) fn collect_outline_entries(view: &MarkdownView, cx: &App) -> Vec<Cach
     let mut heading_counts: HashMap<(u8, String), usize> = HashMap::new();
     for visible in view.tree.visible_blocks() {
         let block = visible.entity.read(cx);
-        let BlockKind::Heading { level } = block.kind() else {
+        let Some(level) = block.kind().heading_level() else {
             continue;
         };
         let text = block.display_text().to_owned();

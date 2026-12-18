@@ -28,43 +28,130 @@ pub(super) fn collect_list_nodes_at(
     let mut index = start;
 
     while index < lines.len() {
-        let Some(marker) = parse_list_marker(&lines[index]) else {
+        let Some(marker) = parse_list_item_marker(&lines[index]) else {
             break;
         };
 
-        let item_end = collect_list_item_region(lines, index, marker.indent_columns);
+        let item_end = collect_list_item_region(lines, index, &marker);
+        let marker_is_heading = marker.kind.is_heading_list_item();
         let mut record = native_record(marker.kind.clone(), marker.text);
         record.ordered_list_start = marker.ordered_start;
         let mut node = PreparedBlockNode::leaf_at(record, base_line + index..base_line + item_end);
         let mut body_index = index + 1;
         let mut pending_blank_lines = 0usize;
+        let mut pending_blank_start = 0usize;
         let mut fallback_raw = false;
         let mut saw_child = false;
+        let mut title_continuation_prefixes: Vec<String> = Vec::new();
 
         while body_index < item_end {
             let line = &lines[body_index];
             if line.trim().is_empty() {
+                if pending_blank_lines == 0 {
+                    pending_blank_start = body_index;
+                }
                 pending_blank_lines += 1;
                 body_index += 1;
                 continue;
             }
 
             let (line_indent_columns, _) = leading_indent_columns_and_bytes(line);
-            if line_indent_columns > marker.indent_columns {
+
+            // Nested list markers are valid at the content indent and, for
+            // legacy compatibility, at any deeper indent below the content
+            // indent. Relative indent >= 4 stays indented code.
+            if line_indent_columns > marker.indent_columns
+                && let Some(nested_marker) = parse_list_item_marker(line)
+            {
+                let relative = line_indent_columns.saturating_sub(marker.content_indent_columns);
+                let nested_allowed =
+                    line_indent_columns < marker.content_indent_columns || relative <= 3;
+                if nested_allowed {
+                    let anchor_dedented =
+                        dedent_lines(&lines[body_index..item_end], line_indent_columns);
+                    flush_pending_source_blanks(
+                        &mut node.children,
+                        &mut pending_blank_lines,
+                        pending_blank_start,
+                        base_line,
+                    );
+                    let (children, consumed) =
+                        collect_list_nodes_at(&anchor_dedented, 0, base_line + body_index);
+                    debug_assert!(nested_marker.indent_columns > marker.indent_columns);
+                    node.children.extend(children);
+                    body_index += consumed;
+                    saw_child = true;
+                    continue;
+                }
+            }
+
+            if line_indent_columns >= marker.content_indent_columns {
+                let content_dedented =
+                    dedent_lines(&lines[body_index..item_end], marker.content_indent_columns);
+                let (relative_columns, _) = leading_indent_columns_and_bytes(&content_dedented[0]);
+                if relative_columns >= 4
+                    && let Some((code_record, consumed)) =
+                        collect_indented_code_record(&content_dedented, 0)
+                {
+                    flush_pending_source_blanks(
+                        &mut node.children,
+                        &mut pending_blank_lines,
+                        pending_blank_start,
+                        base_line,
+                    );
+                    let span = base_line + body_index..base_line + body_index + consumed;
+                    node.children
+                        .push(PreparedBlockNode::leaf_at(code_record, span));
+                    body_index += consumed;
+                    saw_child = true;
+                    continue;
+                }
+
                 let anchor_dedented =
                     dedent_lines(&lines[body_index..item_end], line_indent_columns);
 
-                if parse_list_marker(&anchor_dedented[0]).is_some() {
+                if parse_list_item_marker(&anchor_dedented[0]).is_some() {
+                    flush_pending_source_blanks(
+                        &mut node.children,
+                        &mut pending_blank_lines,
+                        pending_blank_start,
+                        base_line,
+                    );
                     let (children, consumed) =
                         collect_list_nodes_at(&anchor_dedented, 0, base_line + body_index);
                     node.children.extend(children);
                     body_index += consumed;
-                    pending_blank_lines = 0;
+                    saw_child = true;
+                    continue;
+                }
+
+                if let Some((level, content)) =
+                    BlockKind::parse_atx_heading_line(&anchor_dedented[0])
+                {
+                    // A body-line ATX heading inside a list item is a child
+                    // heading block, not a continuation of the item's title.
+                    flush_pending_source_blanks(
+                        &mut node.children,
+                        &mut pending_blank_lines,
+                        pending_blank_start,
+                        base_line,
+                    );
+                    node.children.push(PreparedBlockNode::leaf_at(
+                        native_record(BlockKind::Heading { level }, content),
+                        base_line + body_index..base_line + body_index + 1,
+                    ));
+                    body_index += 1;
                     saw_child = true;
                     continue;
                 }
 
                 if is_quote_start(&anchor_dedented[0]) {
+                    flush_pending_source_blanks(
+                        &mut node.children,
+                        &mut pending_blank_lines,
+                        pending_blank_start,
+                        base_line,
+                    );
                     let (quote, consumed) =
                         collect_quote_node_at(&anchor_dedented, 0, base_line + body_index);
                     if quote.record.kind == BlockKind::RawMarkdown {
@@ -73,7 +160,6 @@ pub(super) fn collect_list_nodes_at(
                     }
                     node.children.push(quote);
                     body_index += consumed;
-                    pending_blank_lines = 0;
                     saw_child = true;
                     continue;
                 }
@@ -82,16 +168,27 @@ pub(super) fn collect_list_nodes_at(
                     && let Some((code_record, consumed)) =
                         collect_fenced_code_record(&anchor_dedented, 0)
                 {
+                    flush_pending_source_blanks(
+                        &mut node.children,
+                        &mut pending_blank_lines,
+                        pending_blank_start,
+                        base_line,
+                    );
                     let span = base_line + body_index..base_line + body_index + consumed;
                     node.children
                         .push(PreparedBlockNode::leaf_at(code_record, span));
                     body_index += consumed;
-                    pending_blank_lines = 0;
                     saw_child = true;
                     continue;
                 }
 
                 if is_root_table_candidate_line(&anchor_dedented[0]) {
+                    flush_pending_source_blanks(
+                        &mut node.children,
+                        &mut pending_blank_lines,
+                        pending_blank_start,
+                        base_line,
+                    );
                     let table_end = collect_root_table_candidate_region(&anchor_dedented, 0);
                     let table_region = &anchor_dedented[..table_end];
                     let child_record = parse_root_table_region(table_region)
@@ -101,40 +198,33 @@ pub(super) fn collect_list_nodes_at(
                     node.children
                         .push(PreparedBlockNode::leaf_at(child_record, span));
                     body_index += table_end;
-                    pending_blank_lines = 0;
                     saw_child = true;
                     continue;
                 }
 
                 if starts_with_standalone_image_child_paragraph(&anchor_dedented) {
+                    flush_pending_source_blanks(
+                        &mut node.children,
+                        &mut pending_blank_lines,
+                        pending_blank_start,
+                        base_line,
+                    );
                     node.children.push(PreparedBlockNode::leaf_at(
                         BlockRecord::paragraph(anchor_dedented[0].trim().to_string()),
                         base_line + body_index..base_line + body_index + 1,
                     ));
                     body_index += 1;
-                    pending_blank_lines = 0;
                     saw_child = true;
                     continue;
                 }
 
-                if line_indent_columns >= marker.content_indent_columns {
-                    let content_dedented =
-                        dedent_lines(&lines[body_index..item_end], marker.content_indent_columns);
-                    if strip_indented_code_prefix(&content_dedented[0]).is_some()
-                        && let Some((code_record, consumed)) =
-                            collect_indented_code_record(&content_dedented, 0)
-                    {
-                        let span = base_line + body_index..base_line + body_index + consumed;
-                        node.children
-                            .push(PreparedBlockNode::leaf_at(code_record, span));
-                        body_index += consumed;
-                        pending_blank_lines = 0;
-                        saw_child = true;
-                        continue;
-                    }
-                }
-
                 if is_reference_definition_start(&anchor_dedented[0]) {
+                    flush_pending_source_blanks(
+                        &mut node.children,
+                        &mut pending_blank_lines,
+                        pending_blank_start,
+                        base_line,
+                    );
                     let consumed = collect_reference_definition_region(&anchor_dedented, 0);
                     let span = base_line + body_index..base_line + body_index + consumed;
                     node.children.push(PreparedBlockNode::leaf_at(
@@ -142,24 +232,34 @@ pub(super) fn collect_list_nodes_at(
                         span,
                     ));
                     body_index += consumed;
-                    pending_blank_lines = 0;
                     saw_child = true;
                     continue;
                 }
 
                 if let Some(consumed) = collect_closed_html_comment_region(&anchor_dedented, 0) {
+                    flush_pending_source_blanks(
+                        &mut node.children,
+                        &mut pending_blank_lines,
+                        pending_blank_start,
+                        base_line,
+                    );
                     let span = base_line + body_index..base_line + body_index + consumed;
                     node.children.push(PreparedBlockNode::leaf_at(
                         BlockRecord::comment(anchor_dedented[..consumed].join("\n")),
                         span,
                     ));
                     body_index += consumed;
-                    pending_blank_lines = 0;
                     saw_child = true;
                     continue;
                 }
 
                 if is_block_html_start(&anchor_dedented[0]) {
+                    flush_pending_source_blanks(
+                        &mut node.children,
+                        &mut pending_blank_lines,
+                        pending_blank_start,
+                        base_line,
+                    );
                     let consumed = collect_block_html_region(&anchor_dedented, 0);
                     let span = base_line + body_index..base_line + body_index + consumed;
                     node.children.push(PreparedBlockNode::leaf_at(
@@ -167,12 +267,17 @@ pub(super) fn collect_list_nodes_at(
                         span,
                     ));
                     body_index += consumed;
-                    pending_blank_lines = 0;
                     saw_child = true;
                     continue;
                 }
 
                 if is_footnote_definition_start(&anchor_dedented[0]) {
+                    flush_pending_source_blanks(
+                        &mut node.children,
+                        &mut pending_blank_lines,
+                        pending_blank_start,
+                        base_line,
+                    );
                     let consumed = collect_footnote_definition_region(&anchor_dedented, 0);
                     let span = base_line + body_index..base_line + body_index + consumed;
                     node.children.push(PreparedBlockNode::leaf_at(
@@ -180,12 +285,17 @@ pub(super) fn collect_list_nodes_at(
                         span,
                     ));
                     body_index += consumed;
-                    pending_blank_lines = 0;
                     saw_child = true;
                     continue;
                 }
 
                 if is_display_math_start(&anchor_dedented[0]) {
+                    flush_pending_source_blanks(
+                        &mut node.children,
+                        &mut pending_blank_lines,
+                        pending_blank_start,
+                        base_line,
+                    );
                     let consumed = collect_display_math_region(&anchor_dedented, 0);
                     let span = base_line + body_index..base_line + body_index + consumed;
                     node.children.push(PreparedBlockNode::leaf_at(
@@ -193,47 +303,85 @@ pub(super) fn collect_list_nodes_at(
                         span,
                     ));
                     body_index += consumed;
-                    pending_blank_lines = 0;
                     saw_child = true;
                     continue;
                 }
 
                 let should_promote_plain_child = pending_blank_lines > 0
                     || saw_child
+                    || marker_is_heading
                     || node.record.title.visible_text().is_empty()
                     || parse_standalone_image(&node.record.title_markdown()).is_some();
                 if should_promote_plain_child {
+                    flush_pending_source_blanks(
+                        &mut node.children,
+                        &mut pending_blank_lines,
+                        pending_blank_start,
+                        base_line,
+                    );
                     let consumed = collect_paragraph_region_end(&anchor_dedented, 0);
-                    let span = base_line + body_index..base_line + body_index + consumed;
-                    node.children.push(PreparedBlockNode::leaf_at(
-                        native_record(BlockKind::Paragraph, anchor_dedented[..consumed].join("\n")),
-                        span,
-                    ));
-                    body_index += consumed;
-                    pending_blank_lines = 0;
-                    saw_child = true;
-                    continue;
-                }
-            }
-
-            if line_indent_columns >= marker.content_indent_columns {
-                let content_dedented =
-                    dedent_lines(&lines[body_index..item_end], marker.content_indent_columns);
-                if strip_indented_code_prefix(&content_dedented[0]).is_some()
-                    && let Some((code_record, consumed)) =
-                        collect_indented_code_record(&content_dedented, 0)
-                {
+                    let source_lines = &lines[body_index..body_index + consumed];
+                    let content_lines = &anchor_dedented[..consumed];
+                    let mut child_record =
+                        native_record(BlockKind::Paragraph, content_lines.join("\n"));
+                    let prefixes = continuation_prefixes(source_lines, content_lines);
+                    if !prefixes.is_empty() {
+                        child_record.set_source_continuation_prefixes(prefixes);
+                    }
                     let span = base_line + body_index..base_line + body_index + consumed;
                     node.children
-                        .push(PreparedBlockNode::leaf_at(code_record, span));
+                        .push(PreparedBlockNode::leaf_at(child_record, span));
                     body_index += consumed;
-                    pending_blank_lines = 0;
                     saw_child = true;
                     continue;
                 }
             }
 
+            // Hard guarantee: a HeadingListItem's heading title must never
+            // absorb a non-heading continuation line.
+            if marker_is_heading {
+                let trimmed = line.trim_start_matches([' ', '\t']);
+                let prefix = leading_prefix(line, trimmed).to_string();
+                if line_indent_columns <= marker.indent_columns
+                    && let Some(last) = node.children.last_mut()
+                    && last.record.kind == BlockKind::Paragraph
+                {
+                    let mut prefixes = last.record.source_continuation_prefixes().to_vec();
+                    prefixes.push(prefix);
+                    let mut title = last.record.title.clone();
+                    title.append_tree(InlineTextTree::plain("\n".to_string()));
+                    title.append_tree(InlineTextTree::from_markdown(trimmed));
+                    last.record.set_title(title);
+                    last.record.set_source_continuation_prefixes(prefixes);
+                    if let Some(span) = last.source_lines.as_mut() {
+                        span.end = base_line + body_index + 1;
+                    }
+                    pending_blank_lines = 0;
+                    body_index += 1;
+                    continue;
+                }
+                flush_pending_source_blanks(
+                    &mut node.children,
+                    &mut pending_blank_lines,
+                    pending_blank_start,
+                    base_line,
+                );
+                let span = base_line + body_index..base_line + body_index + 1;
+                node.children.push(PreparedBlockNode::leaf_at(
+                    native_record(BlockKind::Paragraph, trimmed.to_string()),
+                    span,
+                ));
+                pending_blank_lines = 0;
+                saw_child = true;
+                body_index += 1;
+                continue;
+            }
+
+            if pending_blank_lines > 0 {
+                title_continuation_prefixes.push(String::new());
+            }
             let trimmed = line.trim_start_matches([' ', '\t']);
+            title_continuation_prefixes.push(leading_prefix(line, trimmed).to_string());
             let sep = if pending_blank_lines > 0 {
                 "\n\n"
             } else {
@@ -247,6 +395,10 @@ pub(super) fn collect_list_nodes_at(
             body_index += 1;
         }
 
+        if !title_continuation_prefixes.is_empty() {
+            node.record
+                .set_source_continuation_prefixes(title_continuation_prefixes);
+        }
         if fallback_raw {
             roots.push(PreparedBlockNode::leaf_at(
                 BlockRecord::raw_markdown(lines[index..item_end].join("\n")),
@@ -259,4 +411,51 @@ pub(super) fn collect_list_nodes_at(
     }
 
     (roots, index)
+}
+
+fn leading_prefix<'a>(line: &'a str, trimmed: &str) -> &'a str {
+    &line[..line.len().saturating_sub(trimmed.len())]
+}
+
+/// Derives actual continuation-line source prefixes for a child block built
+/// from `content_lines` (usually dedented by the first line's indent). This
+/// keeps lazy continuation lines at column zero mapped to their exact bytes
+/// instead of canonical list indentation.
+fn continuation_prefixes(source_lines: &[String], content_lines: &[String]) -> Vec<String> {
+    (1..content_lines.len())
+        .map(|index| {
+            let source = source_lines
+                .get(index)
+                .map(String::as_str)
+                .unwrap_or_default();
+            let content = content_lines
+                .get(index)
+                .map(String::as_str)
+                .unwrap_or_default();
+            if let Some(prefix) = source.strip_suffix(content) {
+                prefix.to_string()
+            } else {
+                let trimmed = source.trim_start_matches([' ', '\t']);
+                leading_prefix(source, trimmed).to_string()
+            }
+        })
+        .collect()
+}
+
+/// Materializes blank lines between list children as explicit `source_blank`
+/// records so loose list spacing round-trips without resetting ordinals.
+fn flush_pending_source_blanks(
+    children: &mut Vec<PreparedBlockNode>,
+    pending_blank_lines: &mut usize,
+    pending_blank_start: usize,
+    base_line: usize,
+) {
+    let count = std::mem::take(pending_blank_lines);
+    for offset in 0..count {
+        let line = base_line + pending_blank_start + offset;
+        children.push(PreparedBlockNode::leaf_at(
+            BlockRecord::source_blank(),
+            line..line + 1,
+        ));
+    }
 }

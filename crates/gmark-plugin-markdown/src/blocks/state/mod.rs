@@ -15,6 +15,15 @@ use crate::markdown::inline::InlineTextTree;
 use crate::markdown::resource::ResourceRecord;
 use crate::markdown::table::TableData;
 
+/// List marker form preserved by a heading that is also a list item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeadingListMarker {
+    /// Bullet (`-`, `*`, or `+`) list item.
+    Bulleted,
+    /// Ordered (`1.` or `1)`) list item.
+    Numbered,
+}
+
 /// Supported callout variants parsed from `[!TYPE]` quote headers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CalloutVariant {
@@ -102,6 +111,14 @@ pub enum BlockKind {
     Separator,
     /// ATX or Setext heading with a CommonMark heading level.
     Heading { level: u8 },
+    /// First-line heading owned by a bulleted or ordered list item.
+    ///
+    /// Task-list items keep their task kind and paragraph text, so they never
+    /// enter this variant.
+    HeadingListItem {
+        level: u8,
+        marker: HeadingListMarker,
+    },
     /// Unordered list item.
     BulletedListItem,
     /// Task-list item with checked state.
@@ -151,16 +168,79 @@ impl BlockKind {
     pub fn is_list_item(&self) -> bool {
         matches!(
             self,
-            Self::BulletedListItem | Self::TaskListItem { .. } | Self::NumberedListItem
+            Self::BulletedListItem
+                | Self::TaskListItem { .. }
+                | Self::NumberedListItem
+                | Self::HeadingListItem { .. }
         )
     }
 
+    pub fn is_heading_list_item(&self) -> bool {
+        matches!(self, Self::HeadingListItem { .. })
+    }
+
+    /// Returns the heading level for plain headings and list-item headings.
+    pub fn heading_level(&self) -> Option<u8> {
+        match self {
+            Self::Heading { level } | Self::HeadingListItem { level, .. } => Some(*level),
+            _ => None,
+        }
+    }
+
     pub fn is_numbered_list_item(&self) -> bool {
-        matches!(self, Self::NumberedListItem)
+        matches!(
+            self,
+            Self::NumberedListItem
+                | Self::HeadingListItem {
+                    marker: HeadingListMarker::Numbered,
+                    ..
+                }
+        )
     }
 
     pub fn is_task_list_item(&self) -> bool {
         matches!(self, Self::TaskListItem { .. })
+    }
+
+    /// Applies a heading level while retaining a bulleted/ordered list marker.
+    pub fn with_heading_level(&self, level: u8) -> Self {
+        let level = level.clamp(1, 6);
+        match self {
+            Self::BulletedListItem => Self::HeadingListItem {
+                level,
+                marker: HeadingListMarker::Bulleted,
+            },
+            Self::NumberedListItem => Self::HeadingListItem {
+                level,
+                marker: HeadingListMarker::Numbered,
+            },
+            Self::HeadingListItem { marker, .. } => Self::HeadingListItem {
+                level,
+                marker: *marker,
+            },
+            _ => Self::Heading { level },
+        }
+    }
+
+    /// Removes heading semantics while preserving the list marker.
+    pub fn without_heading(&self) -> Self {
+        match self {
+            Self::HeadingListItem { marker, .. } => match marker {
+                HeadingListMarker::Bulleted => Self::BulletedListItem,
+                HeadingListMarker::Numbered => Self::NumberedListItem,
+            },
+            Self::Heading { .. } => Self::Paragraph,
+            other => other.clone(),
+        }
+    }
+
+    /// Removes list-item semantics while preserving the heading level.
+    pub fn without_list_marker(&self) -> Self {
+        match self {
+            Self::HeadingListItem { level, .. } => Self::Heading { level: *level },
+            Self::Heading { level } => Self::Heading { level: *level },
+            other => other.clone(),
+        }
     }
 
     pub fn is_code_block(&self) -> bool {
@@ -232,6 +312,7 @@ impl BlockKind {
             || matches!(
                 self,
                 Self::Paragraph
+                    | Self::Heading { .. }
                     | Self::Quote
                     | Self::Callout(_)
                     | Self::FootnoteDefinition
@@ -246,12 +327,20 @@ impl BlockKind {
     }
 
     pub fn newline_sibling_kind(&self) -> Self {
-        if matches!(self, Self::TaskListItem { .. }) {
-            Self::TaskListItem { checked: false }
-        } else if self.is_list_item() || self.is_quote_container() {
-            self.clone()
-        } else {
-            Self::Paragraph
+        match self {
+            Self::TaskListItem { .. } => Self::TaskListItem { checked: false },
+            Self::HeadingListItem {
+                marker: HeadingListMarker::Bulleted,
+                ..
+            } => Self::BulletedListItem,
+            Self::HeadingListItem {
+                marker: HeadingListMarker::Numbered,
+                ..
+            } => Self::NumberedListItem,
+            Self::BulletedListItem | Self::NumberedListItem | Self::Quote | Self::Callout(_) => {
+                self.clone()
+            }
+            _ => Self::Paragraph,
         }
     }
 

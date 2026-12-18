@@ -9,7 +9,7 @@
 ## 示例导航
 
 - [完整渲染总览](./markdown/00-rendering-showcase.md)：一页覆盖常见块、行内格式、资源和混排。
-- [基础 Markdown 与组合排版](./markdown/01-markdown-basics.md)：标题、段落、列表、任务、表格、Callout、脚注和安全 HTML。
+- [基础 Markdown 与组合排版](./markdown/01-markdown-basics.md)：标题（含列表项内标题）、段落、列表、任务、表格、Callout、脚注和安全 HTML。
 - [代码示例](./markdown/02-code.md)：常见语言、配置文件、HTTP、Diff 和行内代码。
 - [数学公式](./markdown/03-math.md)：行内公式、块公式、推导、分段函数、矩阵和表格混排。
 - [Mermaid 图表](./markdown/04-mermaid.md)：流程图、时序图、状态图、类图、ER 图和其它图表。

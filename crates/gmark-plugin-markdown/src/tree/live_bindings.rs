@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use gpui::App;
 
-use crate::projection::region_rules::parse_list_marker;
+use crate::projection::region_rules::parse_list_item_marker;
 use crate::projection::scanner::collect_list_item_region;
 use crate::projection::{PreparedBlockNode, PreparedProjection, ProjectionRegionKind};
 
@@ -97,8 +97,8 @@ pub(crate) fn derive_projection_root_spans(
             let mut rel = 0usize;
             let mut local_spans = Vec::with_capacity(produced);
             while rel < lines.len() {
-                let marker = parse_list_marker(lines.get(rel)?)?;
-                let end = collect_list_item_region(&lines, rel, marker.indent_columns);
+                let marker = parse_list_item_marker(lines.get(rel)?)?;
+                let end = collect_list_item_region(&lines, rel, &marker);
                 if end <= rel || end > lines.len() {
                     return None;
                 }
@@ -157,8 +157,8 @@ pub(crate) fn derive_projection_root_range_at(
         let mut rel = 0usize;
         let mut item_local = None;
         for item_index in 0..produced {
-            let marker = parse_list_marker(lines.get(rel)?)?;
-            let end = collect_list_item_region(&lines, rel, marker.indent_columns);
+            let marker = parse_list_item_marker(lines.get(rel)?)?;
+            let end = collect_list_item_region(&lines, rel, &marker);
             if end <= rel || end > lines.len() {
                 return None;
             }
@@ -220,8 +220,8 @@ pub(crate) fn derive_projection_root_span_at(
         let mut rel = 0usize;
         let mut item_local = None;
         for item_index in 0..produced {
-            let marker = parse_list_marker(lines.get(rel)?)?;
-            let end = collect_list_item_region(&lines, rel, marker.indent_columns);
+            let marker = parse_list_item_marker(lines.get(rel)?)?;
+            let end = collect_list_item_region(&lines, rel, &marker);
             if end <= rel || end > lines.len() {
                 return None;
             }
@@ -376,11 +376,11 @@ impl DocumentTree {
                 ProjectionRegionKind::List => {
                     let mut rel = 0usize;
                     while rel < lines.len() {
-                        let Some(marker) = parse_list_marker(lines[rel]) else {
+                        let Some(marker) = parse_list_item_marker(lines[rel]) else {
                             valid = false;
                             break;
                         };
-                        let end = collect_list_item_region(&lines, rel, marker.indent_columns);
+                        let end = collect_list_item_region(&lines, rel, &marker);
                         if end <= rel || end > lines.len() {
                             valid = false;
                             break;

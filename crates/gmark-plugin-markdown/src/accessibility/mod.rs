@@ -249,7 +249,7 @@ fn collect_virtual_rendered_lines_and_folds(
     for (index, (kind, text)) in blocks.into_iter().enumerate() {
         let line_id = index as u64;
         match kind {
-            BlockKind::Heading { level } => {
+            BlockKind::Heading { level } | BlockKind::HeadingListItem { level, .. } => {
                 let normalized_title = normalized_heading_title(&text);
                 let count = heading_counts
                     .entry((level, normalized_title.clone()))

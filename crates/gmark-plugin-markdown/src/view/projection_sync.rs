@@ -87,7 +87,7 @@ impl MarkdownView {
         for visible in self.tree.visible_blocks() {
             let kind = visible.entity.read(cx).kind();
             match kind {
-                BlockKind::Heading { level } => {
+                BlockKind::Heading { level } | BlockKind::HeadingListItem { level, .. } => {
                     let text = visible.entity.read(cx).display_text().to_owned();
                     let normalized_title = normalized_heading_title(&text);
                     let count = heading_counts
@@ -299,7 +299,7 @@ impl MarkdownView {
         let mut updates = Vec::new();
         for visible in self.tree.visible_blocks() {
             let kind = visible.entity.read(cx).kind();
-            let BlockKind::Heading { level } = kind else {
+            let Some(level) = kind.heading_level() else {
                 continue;
             };
             let (text, old_key, old_heading, record_id) = {
@@ -339,6 +339,7 @@ impl MarkdownView {
         let mut out = Vec::new();
         let mut hidden_heading_level: Option<u8> = None;
         let mut hidden_callout_anchors: HashSet<uuid::Uuid> = HashSet::new();
+        let mut hidden_list_heading_anchors: HashSet<uuid::Uuid> = HashSet::new();
 
         for visible in self.tree.visible_blocks() {
             let block = visible.entity.read(cx);
@@ -369,7 +370,20 @@ impl MarkdownView {
             if kind.is_callout() && block.presentation_collapsed {
                 hidden_callout_anchors.insert(block.record.id);
             }
+            if let Some(anchor) = block.list_heading_anchor
+                && hidden_list_heading_anchors.contains(&anchor)
+            {
+                // Preserve nested-collapse propagation: a hidden nested
+                // heading list item still hides its own descendants.
+                if kind.is_heading_list_item() {
+                    hidden_list_heading_anchors.insert(block.record.id);
+                }
+                continue;
+            }
             out.push(visible.clone());
+            if kind.is_heading_list_item() && block.presentation_collapsed {
+                hidden_list_heading_anchors.insert(block.record.id);
+            }
         }
         out
     }

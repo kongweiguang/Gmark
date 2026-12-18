@@ -440,7 +440,14 @@ impl MarkdownView {
         cx: &mut Context<Self>,
     ) {
         block.update(cx, |blk, cx| {
-            blk.record.kind = kind;
+            // Applying a heading level to a bulleted/ordered item preserves
+            // its list marker as a HeadingListItem; other target kinds strip
+            // heading semantics naturally.
+            let next_kind = match kind {
+                BlockKind::Heading { level } => blk.kind().with_heading_level(level),
+                other => other,
+            };
+            blk.record.kind = next_kind;
             blk.record.raw_fallback = None;
             blk.sync_edit_mode_from_kind();
             blk.sync_render_cache();

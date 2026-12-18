@@ -240,8 +240,8 @@ pub(crate) fn prepare_simple_list_nodes_at(
     let mut nodes = Vec::new();
     let mut index = 0usize;
     while index < lines.len() {
-        let marker = parse_list_marker(&lines[index])?;
-        let item_end = collect_list_item_region(lines, index, marker.indent_columns);
+        let marker = parse_list_item_marker(&lines[index])?;
+        let item_end = collect_list_item_region(lines, index, &marker);
         let mut node = PreparedBlockNode::leaf_at(
             native_record(marker.kind, marker.text),
             base_line + index..base_line + item_end,
@@ -257,7 +257,7 @@ pub(crate) fn prepare_simple_list_nodes_at(
                 return None;
             }
             let nested = dedent_lines(body, indent);
-            parse_list_marker(nested.first()?)?;
+            parse_list_item_marker(nested.first()?)?;
             node.children = prepare_simple_list_nodes_at(&nested, base_line + index + 1)?;
         }
         nodes.push(node);

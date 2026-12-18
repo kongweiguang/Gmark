@@ -764,6 +764,16 @@ fn serialize_single_block_markdown(block: &gpui::Entity<Block>, cx: &App) -> Str
         crate::blocks::BlockKind::Heading { level } => {
             format!("{} {md}", "#".repeat(usize::from(level.clamp(1, 6))))
         }
+        crate::blocks::BlockKind::HeadingListItem { level, marker } => {
+            let marker = match marker {
+                crate::blocks::HeadingListMarker::Bulleted => "-",
+                crate::blocks::HeadingListMarker::Numbered => "1.",
+            };
+            format!(
+                "{marker} {} {md}",
+                "#".repeat(usize::from(level.clamp(1, 6)))
+            )
+        }
         crate::blocks::BlockKind::BulletedListItem => format!("- {md}"),
         crate::blocks::BlockKind::NumberedListItem => format!("1. {md}"),
         crate::blocks::BlockKind::TaskListItem { checked } => {

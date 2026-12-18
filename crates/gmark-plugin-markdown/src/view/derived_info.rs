@@ -394,7 +394,8 @@ struct LineDependencyFacts {
 
 fn line_dependency_facts(line: &str, next_line: Option<&str>) -> LineDependencyFacts {
     let mut headings = Vec::new();
-    if let Some((level, title)) = BlockKind::parse_atx_heading_line(line) {
+    if let Some((level, title)) = crate::projection::region_rules::parse_markdown_heading_line(line)
+    {
         headings.push(HeadingFact::Atx(level, title));
     }
     if let Some(level) = BlockKind::parse_setext_underline(line) {

@@ -22,7 +22,7 @@ use crate::markdown::link::{LinkReferenceDefinitions, parse_link_reference_defin
 use super::block_rules::{parse_html_block_start, parse_html_close_tag_name};
 use super::nodes::{prepare_projection_nodes, prepare_projection_region_at};
 use super::region_rules::{
-    HtmlBlockStart, parse_list_marker, parse_opening_fence, pending_inline_code_run_len,
+    HtmlBlockStart, parse_list_item_marker, parse_opening_fence, pending_inline_code_run_len,
 };
 use super::region_tree::{self, ProjectionKeyIter, RegionEntry, TreeWork};
 use super::scanner::{
@@ -454,8 +454,8 @@ impl PreparedProjection {
                 let mut rel = 0usize;
                 let mut target = None;
                 for index in 0..root.produced {
-                    let marker = parse_list_marker(lines.get(rel)?)?;
-                    let end = collect_list_item_region(&lines, rel, marker.indent_columns);
+                    let marker = parse_list_item_marker(lines.get(rel)?)?;
+                    let end = collect_list_item_region(&lines, rel, &marker);
                     if end <= rel || end > lines.len() {
                         return None;
                     }
@@ -560,8 +560,8 @@ impl PreparedProjection {
                 ProjectionRegionKind::List => {
                     let mut rel = 0usize;
                     for _ in 0..produced {
-                        let marker = parse_list_marker(lines.get(rel)?)?;
-                        let end = collect_list_item_region(&lines, rel, marker.indent_columns);
+                        let marker = parse_list_item_marker(lines.get(rel)?)?;
+                        let end = collect_list_item_region(&lines, rel, &marker);
                         if end <= rel || end > lines.len() {
                             return None;
                         }

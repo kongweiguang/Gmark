@@ -5,9 +5,18 @@
 use gpui::{App, Entity};
 
 use super::SourceTargetMapping;
-use super::diff::{build_code_block_content_mapping, build_prefixed_content_mapping};
-use crate::blocks::{Block, BlockKind};
+use super::diff::{
+    build_code_block_content_mapping, build_prefixed_content_mapping,
+    build_prefixed_content_mapping_with_continuation_prefixes,
+};
+use crate::blocks::{Block, BlockKind, ListLayout};
 use crate::markdown::table::serialize_table_cell_markdown;
+/// 行内块续行映射前缀：规范输出前缀与逐行源码前缀分开保存以保持偏移一致。
+pub(crate) struct InlineSourceContinuation<'a> {
+    pub canonical_prefix: String,
+    pub source_prefixes: &'a [String],
+}
+
 pub fn push_inline_block_mapping(
     block: &Entity<Block>,
     content_markdown: String,
@@ -17,8 +26,36 @@ pub fn push_inline_block_mapping(
     absolute_start: usize,
     mappings: &mut Vec<SourceTargetMapping>,
 ) -> usize {
+    push_inline_block_mapping_with_continuation_prefixes(
+        block,
+        content_markdown,
+        first_prefix,
+        InlineSourceContinuation {
+            canonical_prefix: continuation_prefix,
+            source_prefixes: &[],
+        },
+        quote_depth,
+        absolute_start,
+        mappings,
+    )
+}
+
+pub(crate) fn push_inline_block_mapping_with_continuation_prefixes(
+    block: &Entity<Block>,
+    content_markdown: String,
+    first_prefix: String,
+    continuation: InlineSourceContinuation<'_>,
+    quote_depth: usize,
+    absolute_start: usize,
+    mappings: &mut Vec<SourceTargetMapping>,
+) -> usize {
     let (full_text, content_to_source, source_to_content) =
-        build_prefixed_content_mapping(&content_markdown, &first_prefix, &continuation_prefix);
+        build_prefixed_content_mapping_with_continuation_prefixes(
+            &content_markdown,
+            &first_prefix,
+            &continuation.canonical_prefix,
+            continuation.source_prefixes,
+        );
     let (full_text, content_to_source, source_to_content) = wrap_source_mapping_with_quotes(
         full_text,
         content_to_source,
@@ -80,6 +117,7 @@ pub fn push_footnote_definition_head_mapping(
 
 pub fn push_raw_block_mapping(
     block: &Entity<Block>,
+    layout: ListLayout,
     quote_depth: usize,
     absolute_start: usize,
     mappings: &mut Vec<SourceTargetMapping>,
@@ -87,14 +125,7 @@ pub fn push_raw_block_mapping(
 ) -> usize {
     let (content, indentation) = {
         let block_ref = block.read(cx);
-        (
-            block_ref.display_text().to_string(),
-            if block_ref.render_depth == 0 {
-                String::new()
-            } else {
-                "  ".repeat(block_ref.render_depth)
-            },
-        )
+        (block_ref.display_text().to_string(), layout.indentation())
     };
     let (full_text, content_to_source, source_to_content) =
         build_prefixed_content_mapping(&content, &indentation, &indentation);
@@ -115,6 +146,7 @@ pub fn push_raw_block_mapping(
 
 pub fn push_code_block_mapping(
     block: &Entity<Block>,
+    layout: ListLayout,
     quote_depth: usize,
     absolute_start: usize,
     mappings: &mut Vec<SourceTargetMapping>,
@@ -127,7 +159,7 @@ pub fn push_code_block_mapping(
                 BlockKind::CodeBlock { language } => language.clone(),
                 _ => None,
             },
-            "  ".repeat(block_ref.render_depth),
+            layout.indentation(),
             block_ref.display_text().to_string(),
         )
     };
@@ -180,7 +212,7 @@ pub fn wrap_source_mapping_with_quotes(
 
 pub fn push_table_mappings(
     block: &Entity<Block>,
-    list_depth: usize,
+    layout: ListLayout,
     quote_depth: usize,
     absolute_start: usize,
     mappings: &mut Vec<SourceTargetMapping>,
@@ -194,7 +226,7 @@ pub fn push_table_mappings(
     };
 
     let lines = crate::markdown::table::serialize_table_markdown_lines(&table);
-    let indentation = "  ".repeat(list_depth);
+    let indentation = layout.indentation();
     let quote_prefix = "> ".repeat(quote_depth);
     let line_prefix_len = indentation.len() + quote_prefix.len();
     let mut line_start = absolute_start;

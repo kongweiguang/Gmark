@@ -143,14 +143,18 @@ pub(super) enum BlockCapsuleBadge {
 }
 
 pub(super) fn block_capsule_badge(kind: &BlockKind) -> BlockCapsuleBadge {
+    if let Some(level) = kind.heading_level() {
+        return match level {
+            1 => BlockCapsuleBadge::Text("H1"),
+            2 => BlockCapsuleBadge::Text("H2"),
+            3 => BlockCapsuleBadge::Text("H3"),
+            4 => BlockCapsuleBadge::Text("H4"),
+            5 => BlockCapsuleBadge::Text("H5"),
+            6 => BlockCapsuleBadge::Text("H6"),
+            _ => BlockCapsuleBadge::Text("H"),
+        };
+    }
     match kind {
-        BlockKind::Heading { level: 1 } => BlockCapsuleBadge::Text("H1"),
-        BlockKind::Heading { level: 2 } => BlockCapsuleBadge::Text("H2"),
-        BlockKind::Heading { level: 3 } => BlockCapsuleBadge::Text("H3"),
-        BlockKind::Heading { level: 4 } => BlockCapsuleBadge::Text("H4"),
-        BlockKind::Heading { level: 5 } => BlockCapsuleBadge::Text("H5"),
-        BlockKind::Heading { level: 6 } => BlockCapsuleBadge::Text("H6"),
-        BlockKind::Heading { .. } => BlockCapsuleBadge::Text("H"),
         BlockKind::Paragraph => BlockCapsuleBadge::Icon("icon/ui/type.svg"),
         BlockKind::BulletedListItem => BlockCapsuleBadge::Icon("icon/ui/list.svg"),
         BlockKind::NumberedListItem => BlockCapsuleBadge::Icon("icon/ui/list-ordered.svg"),
@@ -172,6 +176,9 @@ pub(super) fn block_capsule_badge(kind: &BlockKind) -> BlockCapsuleBadge {
         BlockKind::MathBlock => BlockCapsuleBadge::Icon("icon/ui/sigma.svg"),
         BlockKind::MermaidBlock => BlockCapsuleBadge::Icon("icon/ui/split.svg"),
         BlockKind::Separator => BlockCapsuleBadge::Icon("icon/ui/minus.svg"),
+        BlockKind::Heading { .. } | BlockKind::HeadingListItem { .. } => {
+            BlockCapsuleBadge::Text("H")
+        }
         BlockKind::FootnoteDefinition
         | BlockKind::Comment
         | BlockKind::HtmlBlock
@@ -182,9 +189,9 @@ pub(super) fn block_capsule_badge(kind: &BlockKind) -> BlockCapsuleBadge {
 pub(super) fn kind_matches_grid_command(kind: &BlockKind, command: EditingCommandId) -> bool {
     match command {
         EditingCommandId::Paragraph => *kind == BlockKind::Paragraph,
-        EditingCommandId::Heading1 => *kind == BlockKind::Heading { level: 1 },
-        EditingCommandId::Heading2 => *kind == BlockKind::Heading { level: 2 },
-        EditingCommandId::Heading3 => *kind == BlockKind::Heading { level: 3 },
+        EditingCommandId::Heading1 => kind.heading_level() == Some(1),
+        EditingCommandId::Heading2 => kind.heading_level() == Some(2),
+        EditingCommandId::Heading3 => kind.heading_level() == Some(3),
         EditingCommandId::BulletedList => *kind == BlockKind::BulletedListItem,
         EditingCommandId::NumberedList => *kind == BlockKind::NumberedListItem,
         EditingCommandId::TaskList => matches!(kind, BlockKind::TaskListItem { .. }),

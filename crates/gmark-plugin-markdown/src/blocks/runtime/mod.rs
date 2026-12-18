@@ -292,6 +292,8 @@ pub struct Block {
     pub callout_anchor: Option<uuid::Uuid>,
     pub callout_variant: Option<CalloutVariant>,
     pub footnote_anchor: Option<uuid::Uuid>,
+    /// Nearest ancestor `HeadingListItem` whose subtree may fold independently.
+    pub list_heading_anchor: Option<uuid::Uuid>,
     pub parent_is_list_item: bool,
     pub list_ordinal: Option<usize>,
     pub is_selecting: bool,

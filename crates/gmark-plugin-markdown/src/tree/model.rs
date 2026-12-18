@@ -237,7 +237,12 @@ impl DocumentTree {
                 return Some(bytes + usize::from(line_count > 0));
             }
             let mut lines = Vec::new();
-            Self::collect_single_block_markdown_lines(block, 0, cx, &mut lines);
+            Self::collect_single_block_markdown_lines(
+                block,
+                crate::blocks::ListLayout::root(),
+                cx,
+                &mut lines,
+            );
             for line in &lines {
                 append_line(&mut bytes, &mut line_count, line);
             }
@@ -391,6 +396,7 @@ struct SyncBlockListContext {
     inherited_callout_anchor: Option<uuid::Uuid>,
     inherited_callout_variant: Option<CalloutVariant>,
     inherited_footnote_anchor: Option<uuid::Uuid>,
+    inherited_list_heading_anchor: Option<uuid::Uuid>,
 }
 
 impl SyncBlockListContext {
@@ -418,6 +424,7 @@ impl DocumentTree {
             inherited_callout_anchor,
             inherited_callout_variant,
             inherited_footnote_anchor,
+            inherited_list_heading_anchor,
         } = context;
         let mut numbered_list_ordinal: Option<usize> = None;
         let mut previous_was_list_item = false;
@@ -438,7 +445,7 @@ impl DocumentTree {
                 },
             );
 
-            let (block_id, kind, children, is_empty_paragraph) = {
+            let (block_id, kind, children, is_empty_paragraph, is_source_blank) = {
                 let block_ref = block.read(cx);
                 (
                     block_ref.record.id,
@@ -447,6 +454,7 @@ impl DocumentTree {
                     block_ref.kind() == BlockKind::Paragraph
                         && block_ref.record.title.visible_text().is_empty()
                         && block_ref.children.is_empty(),
+                    block_ref.record.is_source_blank(),
                 )
             };
             snapshot
@@ -464,7 +472,11 @@ impl DocumentTree {
                 .iter()
                 .map(|child| child.read(cx).record.id)
                 .collect::<Vec<_>>();
-            let list_ordinal = if kind.is_numbered_list_item() {
+            // Explicit blank source records are transparent to ordered-list
+            // numbering so loose lists keep incrementing instead of restarting.
+            let list_ordinal = if is_source_blank {
+                None
+            } else if kind.is_numbered_list_item() {
                 let ordinal = numbered_list_ordinal.map_or_else(
                     || block.read(cx).record.ordered_list_start.unwrap_or(1),
                     |previous| previous.saturating_add(1),
@@ -508,6 +520,12 @@ impl DocumentTree {
             } else {
                 inherited_footnote_anchor
             };
+            let list_heading_anchor = inherited_list_heading_anchor;
+            let child_list_heading_anchor = if kind.is_heading_list_item() {
+                Some(block_id)
+            } else {
+                inherited_list_heading_anchor
+            };
             let child_list_depth = list_depth + usize::from(kind.is_list_item());
             let list_group_separator_candidate = is_empty_paragraph && previous_was_list_item;
 
@@ -533,6 +551,7 @@ impl DocumentTree {
                 block.callout_anchor = callout_anchor;
                 block.callout_variant = callout_variant;
                 block.footnote_anchor = footnote_anchor;
+                block.list_heading_anchor = list_heading_anchor;
                 block.parent_is_list_item = parent_is_list_item;
                 block.list_ordinal = list_ordinal;
                 block.list_group_separator_candidate = list_group_separator_candidate;
@@ -552,6 +571,7 @@ impl DocumentTree {
                         inherited_callout_anchor: callout_anchor,
                         inherited_callout_variant: callout_variant,
                         inherited_footnote_anchor: footnote_anchor,
+                        inherited_list_heading_anchor: child_list_heading_anchor,
                     },
                     cx,
                     snapshot,

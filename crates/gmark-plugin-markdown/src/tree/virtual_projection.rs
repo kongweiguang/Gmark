@@ -76,6 +76,7 @@ pub struct VirtualBlockMeta {
     pub callout_anchor: Option<Uuid>,
     pub callout_variant: Option<CalloutVariant>,
     pub footnote_anchor: Option<Uuid>,
+    pub list_heading_anchor: Option<Uuid>,
     pub quote_group_anchor: Option<Uuid>,
     pub visible_quote_group_anchor: Option<Uuid>,
     pub table_body_rows: usize,
@@ -93,6 +94,7 @@ struct LogicalContext {
     callout_anchor: Option<Uuid>,
     callout_variant: Option<CalloutVariant>,
     footnote_anchor: Option<Uuid>,
+    list_heading_anchor: Option<Uuid>,
     quote_group_anchor: Option<Uuid>,
     visible_quote_group_anchor: Option<Uuid>,
     callout_depth: usize,
@@ -344,24 +346,83 @@ impl DocumentTree {
             else {
                 continue;
             };
-            let source_byte_start = root_ranges
+            let root_byte_range = root_ranges
                 .as_ref()
-                .and_then(|ranges| ranges.get(ordinal))
+                .and_then(|ranges| ranges.get(ordinal).cloned())
+                .or_else(|| {
+                    root_ref
+                        .as_ref()
+                        .map(|root| root.region.bytes.start as u64..root.region.bytes.end as u64)
+                });
+            let source_byte_start = root_byte_range
+                .as_ref()
                 .map(|range| range.start)
                 .or_else(|| root_ref.as_ref().map(|root| root.region.bytes.start as u64))
                 .unwrap_or(0);
-            let source_line = root_ref
+            let fallback_source_line = root_ref
                 .as_ref()
                 .map(|root| root.region.lines.start as u64)
                 .unwrap_or(0);
+            let source_line = node
+                .source_lines
+                .as_ref()
+                .map(|lines| lines.start as u64)
+                .unwrap_or(fallback_source_line);
+            let mut root_line_offsets: Option<Vec<usize>> = None;
             let root_entity_id = state
                 .materialized
                 .get(&ordinal)
                 .map(|entity| entity.entity_id());
-            let mut stack: Vec<(&PreparedBlockNode, bool, LogicalContext, Uuid)> = Vec::new();
+            let mut stack: Vec<(&PreparedBlockNode, bool, LogicalContext, Uuid, u64, u64)> =
+                Vec::new();
             let initial_id = root_stable_id.unwrap_or(node.record.id);
-            stack.push((node, true, LogicalContext::default(), initial_id));
-            while let Some((node, is_root, parent_ctx, node_id)) = stack.pop() {
+            stack.push((
+                node,
+                true,
+                LogicalContext::default(),
+                initial_id,
+                source_line,
+                source_byte_start,
+            ));
+            while let Some((node, is_root, parent_ctx, node_id, inherited_line, inherited_byte)) =
+                stack.pop()
+            {
+                let (node_source_line, node_source_byte_start) = if is_root {
+                    (source_line, source_byte_start)
+                } else if let Some(lines) = node.source_lines.as_ref() {
+                    let line = lines.start as u64;
+                    if root_line_offsets.is_none()
+                        && let Some(range) = root_byte_range.as_ref()
+                        && let (Ok(start), Ok(end)) =
+                            (usize::try_from(range.start), usize::try_from(range.end))
+                        && let Ok(text) = state.projection.snapshot().text_for_range(start..end)
+                    {
+                        let parts = text.split('\n').collect::<Vec<_>>();
+                        let mut offsets = Vec::with_capacity(parts.len());
+                        let mut cursor = 0usize;
+                        for (part_index, part) in parts.iter().enumerate() {
+                            offsets.push(cursor);
+                            cursor = cursor.saturating_add(part.len());
+                            if part_index + 1 < parts.len() {
+                                cursor = cursor.saturating_add(1);
+                            }
+                        }
+                        root_line_offsets = Some(offsets);
+                    }
+                    let byte_offset = root_line_offsets
+                        .as_ref()
+                        .and_then(|offsets| {
+                            let base_line = usize::try_from(source_line).ok()?;
+                            let relative = lines.start.saturating_sub(base_line);
+                            offsets
+                                .get(relative)
+                                .map(|offset| source_byte_start + *offset as u64)
+                        })
+                        .unwrap_or(inherited_byte);
+                    (line, byte_offset)
+                } else {
+                    (inherited_line, inherited_byte)
+                };
                 if limit.is_some_and(|limit| out.len() >= limit) {
                     break;
                 }
@@ -394,6 +455,12 @@ impl DocumentTree {
                 } else {
                     parent_ctx.footnote_anchor
                 };
+                let list_heading_anchor = parent_ctx.list_heading_anchor;
+                let child_list_heading_anchor = if kind.is_heading_list_item() {
+                    Some(node_id)
+                } else {
+                    parent_ctx.list_heading_anchor
+                };
                 // 仅遍历行内片段统计空文本与代码行数，避免为每个逻辑块分配可见文本副本。
                 let is_empty_paragraph = kind == BlockKind::Paragraph
                     && node.children.is_empty()
@@ -404,11 +471,10 @@ impl DocumentTree {
                 } else {
                     0
                 };
-                let fold_text = match kind {
-                    BlockKind::Heading { .. } | BlockKind::Callout(_) => {
-                        Some(record.title.visible_text())
-                    }
-                    _ => None,
+                let fold_text = if kind.heading_level().is_some() || kind.is_callout() {
+                    Some(record.title.visible_text())
+                } else {
+                    None
                 };
                 out.push(VirtualBlockMeta {
                     record_id: node_id,
@@ -420,13 +486,14 @@ impl DocumentTree {
                     callout_anchor,
                     callout_variant,
                     footnote_anchor,
+                    list_heading_anchor,
                     quote_group_anchor,
                     visible_quote_group_anchor,
                     table_body_rows,
                     code_line_count,
                     fold_text,
-                    source_line,
-                    source_byte_start,
+                    source_line: node_source_line,
+                    source_byte_start: node_source_byte_start,
                     root_entity_id,
                 });
                 let child_visible_quote_group_anchor = if own_callout.is_some() {
@@ -438,6 +505,7 @@ impl DocumentTree {
                     callout_anchor,
                     callout_variant,
                     footnote_anchor,
+                    list_heading_anchor: child_list_heading_anchor,
                     quote_group_anchor,
                     visible_quote_group_anchor: child_visible_quote_group_anchor,
                     callout_depth,
@@ -450,6 +518,8 @@ impl DocumentTree {
                         false,
                         child_ctx(),
                         derived_child_block_id(node_id, child_index),
+                        node_source_line,
+                        node_source_byte_start,
                     ));
                 }
             }
@@ -526,6 +596,16 @@ impl DocumentTree {
             BlockKind::Heading { level } => {
                 format!("{} {title}", "#".repeat(usize::from(level.clamp(1, 6))))
             }
+            BlockKind::HeadingListItem { level, marker } => {
+                let marker = match marker {
+                    crate::blocks::HeadingListMarker::Bulleted => "-",
+                    crate::blocks::HeadingListMarker::Numbered => "1.",
+                };
+                format!(
+                    "{marker} {} {title}",
+                    "#".repeat(usize::from(level.clamp(1, 6)))
+                )
+            }
             BlockKind::BulletedListItem => format!("- {title}"),
             BlockKind::NumberedListItem => format!("1. {title}"),
             BlockKind::TaskListItem { checked } => {
@@ -592,7 +672,12 @@ impl DocumentTree {
                 let block = entity.read(cx);
                 if !Self::is_empty_root_paragraph(block) || !block.children.is_empty() {
                     let mut lines = Vec::new();
-                    Self::collect_single_block_markdown_lines(block, 0, cx, &mut lines);
+                    Self::collect_single_block_markdown_lines(
+                        block,
+                        crate::blocks::ListLayout::root(),
+                        cx,
+                        &mut lines,
+                    );
                     return lines.join("\n");
                 }
             }
@@ -623,7 +708,12 @@ impl DocumentTree {
                 let mut serialized = String::new();
                 if !Self::is_empty_root_paragraph(block) {
                     let mut lines = Vec::new();
-                    Self::collect_single_block_markdown_lines(block, 0, cx, &mut lines);
+                    Self::collect_single_block_markdown_lines(
+                        block,
+                        crate::blocks::ListLayout::root(),
+                        cx,
+                        &mut lines,
+                    );
                     serialized = lines.join("\n");
                 }
                 // 多根列表的末尾项范围可能吞入尾部空行；未编辑物化根仍要保留这些原始字节。

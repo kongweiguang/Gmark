@@ -134,6 +134,7 @@ impl Block {
             match self.kind() {
                 BlockKind::Paragraph
                 | BlockKind::Heading { .. }
+                | BlockKind::HeadingListItem { .. }
                 | BlockKind::BulletedListItem
                 | BlockKind::NumberedListItem
                 | BlockKind::TaskListItem { .. }
@@ -173,6 +174,7 @@ impl Block {
                 self.kind(),
                 BlockKind::Paragraph
                     | BlockKind::Heading { .. }
+                    | BlockKind::HeadingListItem { .. }
                     | BlockKind::BulletedListItem
                     | BlockKind::NumberedListItem
                     | BlockKind::TaskListItem { .. }

@@ -73,6 +73,7 @@ impl MarkdownView {
         let mut callout_counts: HashMap<(String, String), usize> = HashMap::new();
         let mut hidden_heading_level: Option<u8> = None;
         let mut hidden_callout_anchors: HashSet<uuid::Uuid> = HashSet::new();
+        let mut hidden_list_heading_anchors: HashSet<uuid::Uuid> = HashSet::new();
         let mut metas = Vec::with_capacity(raw.len());
         self.virtual_record_root_index.clear();
         for meta in raw {
@@ -80,7 +81,9 @@ impl MarkdownView {
                 .insert(meta.record_id.as_u128(), meta.root_index);
             let kind_tag = match &meta.kind {
                 BlockKind::Paragraph => RowBlockKind::Paragraph,
-                BlockKind::Heading { .. } => RowBlockKind::Heading,
+                BlockKind::Heading { .. } | BlockKind::HeadingListItem { .. } => {
+                    RowBlockKind::Heading
+                }
                 BlockKind::Callout(_) => RowBlockKind::Callout,
                 BlockKind::FootnoteDefinition => RowBlockKind::Footnote,
                 BlockKind::Table => RowBlockKind::Table,
@@ -88,40 +91,38 @@ impl MarkdownView {
                 _ => RowBlockKind::Other,
             };
             let mut collapsed = false;
-            match &meta.kind {
-                BlockKind::Heading { level } => {
-                    let text = meta.fold_text.clone().unwrap_or_default();
-                    let normalized_title = normalized_heading_title(&text);
-                    let count = heading_counts
-                        .entry((*level, normalized_title.clone()))
-                        .or_insert(0);
-                    let occurrence = *count;
-                    *count += 1;
-                    let key = heading_key_from_normalized(*level, &normalized_title, occurrence);
-                    collapsed = self
-                        .view_state
-                        .collapsed_headings
-                        .get(&key)
-                        .copied()
-                        .unwrap_or(false);
-                }
-                BlockKind::Callout(variant) => {
-                    let text = meta.fold_text.clone().unwrap_or_default();
-                    let variant_key = variant.marker().to_owned();
-                    let count = callout_counts
-                        .entry((variant_key.clone(), text.clone()))
-                        .or_insert(0);
-                    let occurrence = *count;
-                    *count += 1;
-                    let key = callout_view_key(&[], &variant_key, &text, occurrence);
-                    collapsed = self
-                        .view_state
-                        .collapsed_callouts
-                        .get(&key)
-                        .copied()
-                        .unwrap_or(false);
-                }
-                _ => {}
+            let mut heading_level_for_fold = None;
+            if let Some(level) = meta.kind.heading_level() {
+                heading_level_for_fold = Some(level);
+                let text = meta.fold_text.clone().unwrap_or_default();
+                let normalized_title = normalized_heading_title(&text);
+                let count = heading_counts
+                    .entry((level, normalized_title.clone()))
+                    .or_insert(0);
+                let occurrence = *count;
+                *count += 1;
+                let key = heading_key_from_normalized(level, &normalized_title, occurrence);
+                collapsed = self
+                    .view_state
+                    .collapsed_headings
+                    .get(&key)
+                    .copied()
+                    .unwrap_or(false);
+            } else if let BlockKind::Callout(variant) = &meta.kind {
+                let text = meta.fold_text.clone().unwrap_or_default();
+                let variant_key = variant.marker().to_owned();
+                let count = callout_counts
+                    .entry((variant_key.clone(), text.clone()))
+                    .or_insert(0);
+                let occurrence = *count;
+                *count += 1;
+                let key = callout_view_key(&[], &variant_key, &text, occurrence);
+                collapsed = self
+                    .view_state
+                    .collapsed_callouts
+                    .get(&key)
+                    .copied()
+                    .unwrap_or(false);
             }
             if folding {
                 if let BlockKind::Heading { level } = &meta.kind {
@@ -144,6 +145,17 @@ impl MarkdownView {
                 }
                 if meta.kind.is_callout() && collapsed {
                     hidden_callout_anchors.insert(meta.record_id);
+                }
+                if let Some(anchor) = meta.list_heading_anchor
+                    && hidden_list_heading_anchors.contains(&anchor)
+                {
+                    if meta.kind.is_heading_list_item() {
+                        hidden_list_heading_anchors.insert(meta.record_id);
+                    }
+                    continue;
+                }
+                if meta.kind.is_heading_list_item() && collapsed {
+                    hidden_list_heading_anchors.insert(meta.record_id);
                 }
             }
             let source_line = self
@@ -177,10 +189,11 @@ impl MarkdownView {
                 source_line,
             });
             if folding
-                && let BlockKind::Heading { level } = &meta.kind
+                && matches!(&meta.kind, BlockKind::Heading { .. })
+                && let Some(level) = heading_level_for_fold
                 && collapsed
             {
-                hidden_heading_level = Some(*level);
+                hidden_heading_level = Some(level);
             }
         }
         metas
@@ -298,7 +311,8 @@ impl MarkdownView {
             });
             let kind = match kind {
                 crate::blocks::BlockKind::Paragraph => RowBlockKind::Paragraph,
-                crate::blocks::BlockKind::Heading { .. } => RowBlockKind::Heading,
+                crate::blocks::BlockKind::Heading { .. }
+                | crate::blocks::BlockKind::HeadingListItem { .. } => RowBlockKind::Heading,
                 crate::blocks::BlockKind::Callout(_) => RowBlockKind::Callout,
                 crate::blocks::BlockKind::FootnoteDefinition => RowBlockKind::Footnote,
                 crate::blocks::BlockKind::Table => RowBlockKind::Table,

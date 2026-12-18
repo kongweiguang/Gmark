@@ -354,11 +354,8 @@ impl MarkdownView {
                 ),
             )
         };
-        let preserve_heading_presentation = matches!(
-            (&old_kind, &node.record.kind),
-            (BlockKind::Heading { level: old_level }, BlockKind::Heading { level: new_level })
-                if old_level == new_level
-        );
+        let preserve_heading_presentation = old_kind.heading_level().is_some()
+            && old_kind.heading_level() == node.record.kind.heading_level();
         let children = node
             .children
             .iter()

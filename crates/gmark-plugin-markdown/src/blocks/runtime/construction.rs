@@ -84,6 +84,7 @@ impl Block {
             callout_anchor: None,
             callout_variant: None,
             footnote_anchor: None,
+            list_heading_anchor: None,
             parent_is_list_item: false,
             list_ordinal: None,
             is_selecting: false,

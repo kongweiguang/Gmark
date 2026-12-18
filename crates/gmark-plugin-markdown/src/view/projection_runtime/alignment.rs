@@ -309,6 +309,7 @@ pub(super) fn block_record_equiv(left: &BlockRecord, right: &BlockRecord) -> boo
         && left.ordered_list_start == right.ordered_list_start
         && left.resource == right.resource
         && left.is_source_blank() == right.is_source_blank()
+        && left.source_continuation_prefixes() == right.source_continuation_prefixes()
 }
 
 pub(super) fn map_old_root_range(
@@ -428,11 +429,7 @@ pub(super) fn record_update_compatible(old: &BlockRecord, new: &BlockRecord) -> 
     }
     // 同层级标题文本替换继续复用稳定块实体，供折叠键/折叠态迁移；调用方仍受稳定 ID
     // 或可映射源码范围约束，因此不会把无关结构位置误配成同一标题。
-    if matches!(
-        (&old.kind, &new.kind),
-        (BlockKind::Heading { level: old_level }, BlockKind::Heading { level: new_level })
-            if old_level == new_level
-    ) {
+    if old.kind.heading_level().is_some() && old.kind.heading_level() == new.kind.heading_level() {
         return true;
     }
     if old.title == new.title

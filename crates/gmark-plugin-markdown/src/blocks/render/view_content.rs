@@ -81,6 +81,20 @@ impl Block {
             } => {
                 self.render_heading_content(focused_base, focused, is_placeholder, level, theme, cx)
             }
+            BlockKind::HeadingListItem {
+                level: level @ 1..=6,
+                marker,
+            } => self.render_heading_list_item_content(
+                focused_base,
+                super::heading::HeadingListRenderSpec {
+                    focused,
+                    is_placeholder,
+                    level,
+                    marker,
+                },
+                theme,
+                cx,
+            ),
             BlockKind::BulletedListItem => {
                 let render_depth = self.render_depth;
                 focused_base
@@ -450,7 +464,10 @@ impl Block {
                 .line_height(rems(t.text_line_height))
                 .child(BlockTextElement::new(cx.entity(), is_placeholder))
                 .into_any_element(),
-            BlockKind::Paragraph | BlockKind::RawMarkdown | BlockKind::Heading { .. } => {
+            BlockKind::Paragraph
+            | BlockKind::RawMarkdown
+            | BlockKind::Heading { .. }
+            | BlockKind::HeadingListItem { .. } => {
                 // 引用块内嵌套的普通段落继续继承 `text_quote` 柔和色，保持同一引用块视觉连贯。
                 let paragraph_color =
                     if self.kind() == BlockKind::Paragraph && self.visible_quote_depth > 0 {

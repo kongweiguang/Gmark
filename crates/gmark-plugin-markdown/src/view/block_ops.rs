@@ -149,6 +149,7 @@ impl MarkdownView {
                     prev_kind,
                     BlockKind::Paragraph
                         | BlockKind::Heading { .. }
+                        | BlockKind::HeadingListItem { .. }
                         | BlockKind::BulletedListItem
                         | BlockKind::NumberedListItem
                         | BlockKind::TaskListItem { .. }
@@ -300,7 +301,12 @@ impl MarkdownView {
                 && block.read(cx).kind().is_list_item()
             {
                 block.update(cx, |blk, cx| {
-                    blk.record.kind = BlockKind::Paragraph;
+                    let next_kind = match blk.kind() {
+                        BlockKind::HeadingListItem { level, .. } => BlockKind::Heading { level },
+                        BlockKind::Heading { level } => BlockKind::Heading { level },
+                        _ => BlockKind::Paragraph,
+                    };
+                    blk.record.kind = next_kind;
                     blk.record.raw_fallback = None;
                     blk.sync_edit_mode_from_kind();
                     blk.sync_render_cache();
@@ -374,7 +380,11 @@ impl MarkdownView {
             return;
         };
         block.update(cx, |blk, cx| {
-            blk.record.kind = BlockKind::Paragraph;
+            let next_kind = match blk.kind() {
+                BlockKind::HeadingListItem { level, .. } => BlockKind::Heading { level },
+                _ => BlockKind::Paragraph,
+            };
+            blk.record.kind = next_kind;
             blk.record.raw_fallback = None;
             blk.sync_edit_mode_from_kind();
             blk.sync_render_cache();

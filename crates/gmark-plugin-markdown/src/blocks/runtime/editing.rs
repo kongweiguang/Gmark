@@ -29,6 +29,20 @@ impl Block {
         self.quote_reparse_requested = false;
         self.mark_changed(cx);
     }
+
+    /// Removes the heading level from a heading list item while keeping its
+    /// bulleted/ordered list marker; used by Backspace at start and outdent.
+    pub fn strip_heading_level(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.is_read_only() || !self.kind().is_heading_list_item() {
+            return false;
+        }
+        self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
+        self.record.kind = self.kind().without_heading();
+        self.record.raw_fallback = None;
+        self.quote_reparse_requested = false;
+        self.mark_changed(cx);
+        true
+    }
     pub fn convert_to_separator(&mut self, cx: &mut Context<Self>) {
         if self.is_read_only() {
             return;

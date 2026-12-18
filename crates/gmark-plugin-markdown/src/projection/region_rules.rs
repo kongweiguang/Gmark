@@ -7,7 +7,7 @@
 //! as raw Markdown blocks so it can round-trip without loss.
 
 use super::scanner::looks_like_root_block_start;
-use crate::blocks::{BlockKind, CodeFenceOpening};
+use crate::blocks::{BlockKind, CodeFenceOpening, HeadingListMarker};
 use crate::markdown::fence::is_closing_fence as is_commonmark_closing_fence;
 use crate::markdown::image::parse_standalone_image;
 
@@ -270,17 +270,10 @@ pub(crate) fn parse_list_marker(line: &str) -> Option<ListMarker> {
     if let Some(marker) = rest.chars().next()
         && matches!(marker, '-' | '*' | '+')
     {
-        let after_marker = &rest[marker.len_utf8()..];
-        let separator_len = after_marker
-            .chars()
-            .next()
-            .filter(|ch| matches!(ch, ' ' | '\t'))
-            .map(char::len_utf8)?;
-        let content_indent_columns =
-            display_columns(&line[..indent_bytes + marker.len_utf8() + separator_len]);
-        let text = after_marker
-            .strip_prefix(' ')
-            .or_else(|| after_marker.strip_prefix('\t'))?;
+        let marker_bytes = marker.len_utf8();
+        let after_marker = &rest[marker_bytes..];
+        let (content_indent_columns, text) =
+            list_marker_content_start(line, indent_bytes, marker_bytes, after_marker)?;
         let (kind, text) =
             if let Some((checked, prefix_len)) = BlockKind::parse_task_list_item_prefix(text) {
                 (
@@ -299,8 +292,18 @@ pub(crate) fn parse_list_marker(line: &str) -> Option<ListMarker> {
         });
     }
 
-    let (digit_len, marker_len, text) = parse_ordered_list_marker(rest)?;
-    let content_indent_columns = display_columns(&line[..indent_bytes + digit_len + marker_len]);
+    let digit_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if !(1..=9).contains(&digit_len) {
+        return None;
+    }
+    let marker = *rest.as_bytes().get(digit_len)?;
+    if !matches!(marker, b'.' | b')') {
+        return None;
+    }
+    let marker_bytes = digit_len + 1;
+    let after_marker = &rest[marker_bytes..];
+    let (content_indent_columns, text) =
+        list_marker_content_start(line, indent_bytes, marker_bytes, after_marker)?;
     Some(ListMarker {
         kind: BlockKind::NumberedListItem,
         ordered_start: Some(rest[..digit_len].parse().ok()?),
@@ -310,23 +313,73 @@ pub(crate) fn parse_list_marker(line: &str) -> Option<ListMarker> {
     })
 }
 
-pub(crate) fn parse_ordered_list_marker(rest: &str) -> Option<(usize, usize, &str)> {
-    let digit_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
-    if !(1..=9).contains(&digit_len) {
-        return None;
+/// Consumes 1-4 spaces (or a tab) after a list marker and returns the content
+/// indent and first content text. Five or more spaces consume only one so the
+/// remaining indentation stays literal CommonMark indented code.
+fn list_marker_content_start<'a>(
+    line: &str,
+    indent_bytes: usize,
+    marker_bytes: usize,
+    after_marker: &'a str,
+) -> Option<(usize, &'a str)> {
+    let spaces = after_marker
+        .bytes()
+        .take_while(|byte| *byte == b' ')
+        .count();
+    if spaces > 0 {
+        let consumed = if spaces <= 4 { spaces } else { 1 };
+        let prefix_end = indent_bytes + marker_bytes + consumed;
+        let content_indent_columns = display_columns(&line[..prefix_end]);
+        return Some((content_indent_columns, &after_marker[consumed..]));
     }
-
-    let marker = *rest.as_bytes().get(digit_len)?;
-    if !matches!(marker, b'.' | b')') {
-        return None;
+    if let Some(stripped) = after_marker.strip_prefix('\t') {
+        let prefix_end = indent_bytes + marker_bytes + 1;
+        let content_indent_columns = display_columns(&line[..prefix_end]);
+        return Some((content_indent_columns, stripped));
     }
+    None
+}
 
-    let separator = *rest.as_bytes().get(digit_len + 1)?;
-    if !matches!(separator, b' ' | b'\t') {
-        return None;
+/// Parses a list marker and normalizes a first-line ATX heading into the
+/// shared `HeadingListItem` shape. Task-list markers intentionally stay task
+/// paragraphs to match CommonMark/GFM strict semantics.
+pub(crate) fn parse_list_item_marker(line: &str) -> Option<ListMarker> {
+    let mut marker = parse_list_marker(line)?;
+    split_list_item_heading(&mut marker);
+    Some(marker)
+}
+
+/// Parses heading semantics from either a plain ATX line or a list-item ATX
+/// heading line; used by incremental derived-info invalidation.
+pub(crate) fn parse_markdown_heading_line(line: &str) -> Option<(u8, String)> {
+    if let Some((level, title)) = BlockKind::parse_atx_heading_line(line) {
+        return Some((level, title));
     }
+    let marker = parse_list_item_marker(line)?;
+    match marker.kind {
+        BlockKind::HeadingListItem { level, .. } => Some((level, marker.text)),
+        _ => None,
+    }
+}
 
-    Some((digit_len, 2, &rest[digit_len + 2..]))
+/// Splits `1. ## Title` / `- ## Title` into heading level + list marker.
+///
+/// The title stays the single-line ATX content; task markers and non-ATX
+/// content remain plain list items.
+pub(crate) fn split_list_item_heading(marker: &mut ListMarker) -> Option<(u8, HeadingListMarker)> {
+    let marker_kind = match marker.kind {
+        BlockKind::BulletedListItem => HeadingListMarker::Bulleted,
+        BlockKind::NumberedListItem => HeadingListMarker::Numbered,
+        _ => return None,
+    };
+    let first_line = marker.text.split('\n').next().unwrap_or_default();
+    let (level, title) = BlockKind::parse_atx_heading_line(first_line)?;
+    marker.kind = BlockKind::HeadingListItem {
+        level,
+        marker: marker_kind,
+    };
+    marker.text = title;
+    Some((level, marker_kind))
 }
 
 pub(crate) fn strip_one_quote_level(line: &str) -> Option<String> {

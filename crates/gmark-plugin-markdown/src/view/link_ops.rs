@@ -10,7 +10,7 @@ mod cache;
 use gmark_plugin_sdk::OverlayRequest;
 use gpui::{Bounds, Context, Entity, Pixels, Window};
 
-use crate::blocks::{Block, BlockKind};
+use crate::blocks::Block;
 use crate::link_completion::{
     MarkdownHeading, MarkdownLinkTrigger, StandardLinkCandidate, StandardLinkCompletionContext,
     StandardLinkCompletionEdit, StandardLinkCompletionKind, StandardLinkCompletionSession,
@@ -202,11 +202,10 @@ impl MarkdownView {
             self.tree
                 .virtual_visible_block_metas(None)
                 .into_iter()
-                .filter_map(|meta| match meta.kind {
-                    BlockKind::Heading { level } => {
-                        Some((level, meta.fold_text.unwrap_or_default()))
-                    }
-                    _ => None,
+                .filter_map(|meta| {
+                    meta.kind
+                        .heading_level()
+                        .map(|level| (level, meta.fold_text.unwrap_or_default()))
                 })
                 .collect::<Vec<_>>()
         } else {
@@ -215,12 +214,10 @@ impl MarkdownView {
                 .iter()
                 .filter_map(|visible| {
                     let block = visible.entity.read(cx);
-                    match block.kind() {
-                        BlockKind::Heading { level } => {
-                            Some((level, block.record.title.visible_text()))
-                        }
-                        _ => None,
-                    }
+                    block
+                        .kind()
+                        .heading_level()
+                        .map(|level| (level, block.record.title.visible_text()))
                 })
                 .collect::<Vec<_>>()
         };

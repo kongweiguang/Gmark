@@ -192,6 +192,7 @@ pub(crate) mod live_bindings;
 pub(crate) mod live_range;
 mod model;
 mod serialize;
+pub(crate) use serialize::{list_child_requires_leading_blank, root_blank_separator_count};
 mod virtual_projection;
 pub use virtual_projection::VirtualBlockMeta;
 use virtual_projection::VirtualTreeState;

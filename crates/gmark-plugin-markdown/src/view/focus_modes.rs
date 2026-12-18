@@ -9,8 +9,6 @@
 
 use gpui::{App, EntityId, Window, px};
 
-use crate::blocks::BlockKind;
-
 use super::{MarkdownView, MarkdownViewMode};
 
 /// 打字机模式目标垂直位置占视口高度的比例（与原版 `main` `focus_modes.rs` 一致）。
@@ -75,7 +73,7 @@ impl MarkdownView {
         let is_heading = self
             .tree
             .block_entity_by_id(entity_id)
-            .is_some_and(|block| matches!(block.read(cx).kind(), BlockKind::Heading { .. }));
+            .is_some_and(|block| block.read(cx).kind().heading_level().is_some());
         focus_row_opacity(self.focus_mode, is_active, is_heading)
     }
 

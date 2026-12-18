@@ -158,7 +158,7 @@ impl MarkdownView {
                 let plan_has_block = plan_block_id
                     .and_then(|plan_id| self.rendered_virtual.plan().row_index_for_block(plan_id))
                     .is_some();
-                let is_heading = matches!(block_kind, BlockKind::Heading { .. });
+                let is_heading = block_kind.heading_level().is_some();
                 let heading_kind_changed = match plan_block_id
                     .and_then(|plan_id| self.rendered_virtual.plan().block_is_heading(plan_id))
                 {

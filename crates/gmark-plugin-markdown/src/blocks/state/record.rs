@@ -26,6 +26,8 @@ pub struct BlockRecord {
     /// 由源码空白区域物化出的编辑代理。它保留字节级往返和光标落点，但不属于
     /// Markdown 语义内容；预览和未激活的实时编辑不得把它当作普通空段落排版。
     source_blank: bool,
+    /// 源码懒续行等非规范缩进的首行后续行前缀；为空时按规范列表缩进映射。
+    source_continuation_prefixes: Vec<String>,
 }
 
 impl BlockRecord {
@@ -43,6 +45,7 @@ impl BlockRecord {
             ordered_list_start: None,
             resource: None,
             source_blank: false,
+            source_continuation_prefixes: Vec::new(),
         };
         record.sync_raw_fallback();
         if resource_capable_kind(&record.kind) {
@@ -74,6 +77,26 @@ impl BlockRecord {
             && self.html.is_none()
             && self.raw_fallback.is_none()
             && self.resource.is_none()
+    }
+
+    /// Actual source indentation prefixes for continuation lines of this block.
+    /// Index `i` applies to content line `i + 1` when it differs from canonical
+    /// list layout indentation (for example CommonMark lazy continuations).
+    pub(crate) fn source_continuation_prefixes(&self) -> &[String] {
+        &self.source_continuation_prefixes
+    }
+
+    pub(crate) fn set_source_continuation_prefixes(&mut self, prefixes: Vec<String>) {
+        self.source_continuation_prefixes = prefixes;
+    }
+
+    /// Canonical content indent contributed by this block's own list marker.
+    ///
+    /// The width intentionally excludes any `## ` ATX prefix and task checkbox
+    /// text: child indentation follows the list marker only so ordered lists
+    /// keep CommonMark's marker-dependent alignment.
+    pub fn list_marker_width(&self, list_ordinal: Option<usize>) -> usize {
+        list_marker_width_for(&self.kind, list_ordinal)
     }
 
     pub fn resource(resource: ResourceRecord) -> Self {
@@ -227,6 +250,7 @@ impl BlockRecord {
         if self.source_blank && !title.visible_text().is_empty() {
             self.source_blank = false;
         }
+        self.source_continuation_prefixes.clear();
         self.title = title;
         self.sync_raw_fallback();
     }
@@ -252,9 +276,10 @@ impl BlockRecord {
 
     /// Serialize this block back to a single Markdown line, including
     /// indentation for nested blocks and list ordinal for numbered items.
-    /// Raw-preserved blocks produce their fallback text when at depth 0.
-    pub fn markdown_line(&self, depth: usize, list_ordinal: Option<usize>) -> String {
-        let indentation = "  ".repeat(depth);
+    /// Raw-preserved blocks produce their fallback text when at list depth 0.
+    pub fn markdown_line(&self, layout: ListLayout, list_ordinal: Option<usize>) -> String {
+        let indentation = layout.indentation();
+        let depth = layout.indent_columns();
         if let Some(resource) = &self.resource {
             let markdown = resource.source_or_canonical_markdown();
             return match self.kind {
@@ -267,12 +292,15 @@ impl BlockRecord {
                 BlockKind::TaskListItem { checked } => prefixed_multiline(
                     &markdown,
                     &format!("{indentation}- [{}] ", if checked { "x" } else { " " }),
-                    &format!("{indentation}      "),
+                    &format!("{indentation}  "),
                 ),
                 BlockKind::NumberedListItem => prefixed_multiline(
                     &markdown,
                     &format!("{indentation}{}. ", list_ordinal.unwrap_or(1)),
-                    &format!("{indentation}   "),
+                    &format!(
+                        "{indentation}{}",
+                        " ".repeat(list_marker_width_for(&self.kind, list_ordinal))
+                    ),
                 ),
                 BlockKind::Quote => prefixed_multiline(
                     &markdown,
@@ -303,15 +331,31 @@ impl BlockRecord {
             BlockKind::TaskListItem { checked } => prefixed_multiline(
                 &title_markdown,
                 &format!("{indentation}- [{}] ", if checked { "x" } else { " " }),
-                &format!("{indentation}      "),
+                &format!("{indentation}  "),
             ),
             BlockKind::NumberedListItem => {
                 let ordinal = list_ordinal.unwrap_or(1);
+                let marker_width = list_marker_width_for(&self.kind, list_ordinal);
                 prefixed_multiline(
                     &title_markdown,
                     &format!("{indentation}{ordinal}. "),
-                    &format!("{indentation}   "),
+                    &format!("{indentation}{}", " ".repeat(marker_width)),
                 )
+            }
+            BlockKind::HeadingListItem { level, marker } => {
+                let marker_width = list_marker_width_for(&self.kind, list_ordinal);
+                let marker_prefix = match marker {
+                    HeadingListMarker::Bulleted => "- ".to_owned(),
+                    HeadingListMarker::Numbered => {
+                        format!("{}. ", list_ordinal.unwrap_or(1))
+                    }
+                };
+                let heading_prefix = format!(
+                    "{indentation}{marker_prefix}{} ",
+                    "#".repeat(usize::from(level.clamp(1, 6)))
+                );
+                let continuation = format!("{indentation}{}", " ".repeat(marker_width));
+                prefixed_multiline(&title_markdown, &heading_prefix, &continuation)
             }
             BlockKind::Quote => prefixed_multiline(
                 &CalloutVariant::escape_plain_quote_header(&title_markdown),
@@ -391,6 +435,63 @@ fn resource_capable_kind(kind: &BlockKind) -> bool {
             | BlockKind::Quote
             | BlockKind::Callout(_)
     )
+}
+
+/// Canonical content indent in columns for one list marker.
+///
+/// Bullets and task items use the two-column `- ` marker width; ordered
+/// markers use the actual emitted ordinal width so `9.` -> `10.` shifts
+/// nested content from 3 to 4 columns.
+pub fn list_marker_width_for(kind: &BlockKind, list_ordinal: Option<usize>) -> usize {
+    match kind {
+        BlockKind::BulletedListItem
+        | BlockKind::TaskListItem { .. }
+        | BlockKind::HeadingListItem {
+            marker: HeadingListMarker::Bulleted,
+            ..
+        } => 2,
+        BlockKind::NumberedListItem
+        | BlockKind::HeadingListItem {
+            marker: HeadingListMarker::Numbered,
+            ..
+        } => format!("{}. ", list_ordinal.unwrap_or(1)).len(),
+        _ => 0,
+    }
+}
+
+/// Shared indentation context for nested list serialization and source mapping.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ListLayout {
+    indent_columns: usize,
+}
+
+impl ListLayout {
+    /// Root-level layout with no list indentation.
+    pub const fn root() -> Self {
+        Self { indent_columns: 0 }
+    }
+
+    /// Layout starting at an explicit column offset (used by footnote bodies).
+    pub const fn with_columns(indent_columns: usize) -> Self {
+        Self { indent_columns }
+    }
+
+    /// Number of indentation columns emitted before lines at this depth.
+    pub const fn indent_columns(self) -> usize {
+        self.indent_columns
+    }
+
+    /// Returns the literal spaces emitted for this layout.
+    pub fn indentation(self) -> String {
+        " ".repeat(self.indent_columns)
+    }
+
+    /// Returns the child layout after a list marker of `marker_width` columns.
+    pub fn nested(self, marker_width: usize) -> Self {
+        Self {
+            indent_columns: self.indent_columns.saturating_add(marker_width),
+        }
+    }
 }
 
 fn callout_variant_from_markdown(value: &gmark_markdown::CalloutKind) -> CalloutVariant {

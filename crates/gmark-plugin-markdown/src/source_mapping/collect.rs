@@ -10,22 +10,28 @@ use gpui::{App, Entity, EntityId};
 use super::SourceTargetMapping;
 use super::diff::is_empty_root_paragraph;
 use super::mapper::{
-    push_code_block_mapping, push_footnote_definition_head_mapping, push_inline_block_mapping,
+    InlineSourceContinuation, push_code_block_mapping, push_footnote_definition_head_mapping,
+    push_inline_block_mapping, push_inline_block_mapping_with_continuation_prefixes,
     push_raw_block_mapping, push_table_mappings, wrap_source_mapping_with_quotes,
 };
-use crate::blocks::{Block, BlockKind};
+use crate::blocks::{Block, BlockKind, HeadingListMarker, ListLayout, list_marker_width_for};
 use crate::table::TableCellBinding;
-use crate::tree::DocumentTree;
+use crate::tree::{DocumentTree, list_child_requires_leading_blank, root_blank_separator_count};
+
+/// Collects source mappings for one block and recursively for its children.
+///
+/// `layout` carries the canonical marker-dependent indentation of the enclosing
+/// list chain so mapping prefixes and offsets stay identical to serialization.
 pub fn collect_single_block_source_mappings(
     block: &Entity<Block>,
-    list_depth: usize,
+    layout: ListLayout,
     quote_depth: usize,
     absolute_start: usize,
     mappings: &mut Vec<SourceTargetMapping>,
     block_ranges: &mut HashMap<EntityId, Range<usize>>,
     cx: &App,
 ) -> usize {
-    let (kind, list_ordinal, title, children) = {
+    let (kind, list_ordinal, title, children, source_continuation_prefixes) = {
         let block_ref = block.read(cx);
         let kind = block_ref.kind();
         let title = (!matches!(
@@ -45,28 +51,27 @@ pub fn collect_single_block_source_mappings(
             block_ref.list_ordinal,
             title,
             block_ref.children.clone(),
+            block_ref.record.source_continuation_prefixes().to_vec(),
         )
     };
 
+    let indentation = layout.indentation();
     let own_len = match kind {
         BlockKind::Table => {
-            push_table_mappings(block, list_depth, quote_depth, absolute_start, mappings, cx)
+            push_table_mappings(block, layout, quote_depth, absolute_start, mappings, cx)
         }
         BlockKind::CodeBlock { .. } => {
-            push_code_block_mapping(block, quote_depth, absolute_start, mappings, cx)
+            push_code_block_mapping(block, layout, quote_depth, absolute_start, mappings, cx)
         }
         BlockKind::RawMarkdown
         | BlockKind::Comment
         | BlockKind::HtmlBlock
         | BlockKind::MathBlock
         | BlockKind::MermaidBlock => {
-            push_raw_block_mapping(block, quote_depth, absolute_start, mappings, cx)
+            push_raw_block_mapping(block, layout, quote_depth, absolute_start, mappings, cx)
         }
         BlockKind::Separator => {
-            let line = block
-                .read(cx)
-                .record
-                .markdown_line(list_depth, list_ordinal);
+            let line = block.read(cx).record.markdown_line(layout, list_ordinal);
             if quote_depth == 0 {
                 line.len()
             } else {
@@ -80,59 +85,91 @@ pub fn collect_single_block_source_mappings(
                 .len()
             }
         }
-        BlockKind::Heading { level } => push_inline_block_mapping(
+        BlockKind::Heading { level } => {
+            let hashes = format!("{indentation}{} ", "#".repeat(level as usize));
+            push_inline_block_mapping(
+                block,
+                title.map(|t| t.markdown().to_string()).unwrap_or_default(),
+                hashes.clone(),
+                String::new(),
+                quote_depth,
+                absolute_start,
+                mappings,
+            )
+        }
+        BlockKind::HeadingListItem { level, marker } => {
+            let marker_width = list_marker_width_for(&kind, list_ordinal);
+            let marker_prefix = match marker {
+                HeadingListMarker::Bulleted => "- ".to_owned(),
+                HeadingListMarker::Numbered => format!("{}. ", list_ordinal.unwrap_or(1)),
+            };
+            let heading_prefix = format!(
+                "{indentation}{marker_prefix}{} ",
+                "#".repeat(usize::from(level.clamp(1, 6)))
+            );
+            let continuation = format!("{indentation}{}", " ".repeat(marker_width));
+            push_inline_block_mapping_with_continuation_prefixes(
+                block,
+                title.map(|t| t.markdown().to_string()).unwrap_or_default(),
+                heading_prefix,
+                InlineSourceContinuation {
+                    canonical_prefix: continuation,
+                    source_prefixes: &source_continuation_prefixes,
+                },
+                quote_depth,
+                absolute_start,
+                mappings,
+            )
+        }
+        BlockKind::Paragraph => push_inline_block_mapping_with_continuation_prefixes(
             block,
             title.map(|t| t.markdown().to_string()).unwrap_or_default(),
-            format!("{}{} ", "  ".repeat(list_depth), "#".repeat(level as usize)),
-            String::new(),
+            indentation.clone(),
+            InlineSourceContinuation {
+                canonical_prefix: indentation,
+                source_prefixes: &source_continuation_prefixes,
+            },
             quote_depth,
             absolute_start,
             mappings,
         ),
-        BlockKind::Paragraph => {
-            let indentation = "  ".repeat(list_depth);
-            push_inline_block_mapping(
-                block,
-                title.map(|t| t.markdown().to_string()).unwrap_or_default(),
-                indentation.clone(),
-                indentation,
-                quote_depth,
-                absolute_start,
-                mappings,
-            )
-        }
-        BlockKind::BulletedListItem => {
-            let indentation = "  ".repeat(list_depth);
-            push_inline_block_mapping(
-                block,
-                title.map(|t| t.markdown().to_string()).unwrap_or_default(),
-                format!("{indentation}- "),
-                format!("{indentation}  "),
-                quote_depth,
-                absolute_start,
-                mappings,
-            )
-        }
+        BlockKind::BulletedListItem => push_inline_block_mapping_with_continuation_prefixes(
+            block,
+            title.map(|t| t.markdown().to_string()).unwrap_or_default(),
+            format!("{indentation}- "),
+            InlineSourceContinuation {
+                canonical_prefix: format!("{indentation}  "),
+                source_prefixes: &source_continuation_prefixes,
+            },
+            quote_depth,
+            absolute_start,
+            mappings,
+        ),
         BlockKind::TaskListItem { checked } => {
-            let indentation = "  ".repeat(list_depth);
-            push_inline_block_mapping(
+            push_inline_block_mapping_with_continuation_prefixes(
                 block,
                 title.map(|t| t.markdown().to_string()).unwrap_or_default(),
                 format!("{indentation}- [{}] ", if checked { "x" } else { " " }),
-                format!("{indentation}      "),
+                InlineSourceContinuation {
+                    canonical_prefix: format!("{indentation}  "),
+                    source_prefixes: &source_continuation_prefixes,
+                },
                 quote_depth,
                 absolute_start,
                 mappings,
             )
         }
         BlockKind::NumberedListItem => {
-            let indentation = "  ".repeat(list_depth);
             let ordinal = list_ordinal.unwrap_or(1);
-            push_inline_block_mapping(
+            let marker_width = list_marker_width_for(&kind, list_ordinal);
+            push_inline_block_mapping_with_continuation_prefixes(
                 block,
                 title.map(|t| t.markdown().to_string()).unwrap_or_default(),
                 format!("{indentation}{ordinal}. "),
-                format!("{indentation}   "),
+                InlineSourceContinuation {
+                    canonical_prefix: format!("{indentation}{}", " ".repeat(marker_width)),
+                    source_prefixes: &source_continuation_prefixes,
+                },
                 quote_depth,
                 absolute_start,
                 mappings,
@@ -203,6 +240,8 @@ pub fn collect_single_block_source_mappings(
     if kind == BlockKind::FootnoteDefinition {
         let mut total_len = own_len;
         let mut child_index = 0usize;
+        let footnote_child_layout =
+            ListLayout::with_columns(layout.indent_columns().saturating_add(4));
         if let Some(first_child) = children.first()
             && first_child.read(cx).kind() == BlockKind::Paragraph
         {
@@ -247,7 +286,7 @@ pub fn collect_single_block_source_mappings(
             }
             total_len += collect_single_block_source_mappings(
                 child,
-                2,
+                footnote_child_layout,
                 quote_depth,
                 absolute_start + total_len,
                 mappings,
@@ -263,22 +302,54 @@ pub fn collect_single_block_source_mappings(
         return total_len;
     }
 
-    let child_list_depth = list_depth + usize::from(kind.is_list_item());
     let child_quote_depth = quote_depth + usize::from(kind.is_quote_container());
     let mut total_len = own_len;
-    for child in children {
-        if total_len > 0 {
-            total_len += 1;
+    if kind.is_list_item() {
+        let marker_width = list_marker_width_for(&kind, list_ordinal);
+        let child_layout = layout.nested(marker_width);
+        let mut previous_was_source_blank = false;
+        for child in children {
+            if total_len > 0 {
+                total_len += 1;
+            }
+            let child_ref = child.read(cx);
+            if child_ref.record.is_source_blank() {
+                block_ranges.insert(
+                    child.entity_id(),
+                    absolute_start + total_len..absolute_start + total_len,
+                );
+                previous_was_source_blank = true;
+                continue;
+            }
+            if list_child_requires_leading_blank(child_ref, previous_was_source_blank, &kind) {
+                total_len += 1;
+            }
+            total_len += collect_single_block_source_mappings(
+                &child,
+                child_layout,
+                child_quote_depth,
+                absolute_start + total_len,
+                mappings,
+                block_ranges,
+                cx,
+            );
+            previous_was_source_blank = false;
         }
-        total_len += collect_single_block_source_mappings(
-            &child,
-            child_list_depth,
-            child_quote_depth,
-            absolute_start + total_len,
-            mappings,
-            block_ranges,
-            cx,
-        );
+    } else {
+        for child in children {
+            if total_len > 0 {
+                total_len += 1;
+            }
+            total_len += collect_single_block_source_mappings(
+                &child,
+                layout,
+                child_quote_depth,
+                absolute_start + total_len,
+                mappings,
+                block_ranges,
+                cx,
+            );
+        }
     }
 
     block_ranges.insert(
@@ -320,7 +391,7 @@ pub fn build_source_target_mapping_and_range_for_entity(
     let mut block_ranges = HashMap::new();
     collect_single_block_source_mappings(
         root,
-        0,
+        ListLayout::root(),
         0,
         absolute_start,
         &mut mappings,
@@ -354,109 +425,73 @@ pub fn build_source_target_mappings_with_block_ranges_for_roots(
     absolute_start: usize,
     cx: &App,
 ) -> (Vec<SourceTargetMapping>, HashMap<EntityId, Range<usize>>) {
-    let mut mappings = Vec::new();
-    let mut block_ranges = HashMap::new();
-    let mut absolute = absolute_start;
-    let mut pending_empty_roots = 0usize;
-    let mut wrote_non_empty_root = false;
-    let mut previous_was_list_item = false;
-    for block in roots {
-        let (is_empty, is_list_item) = block.read_with(cx, |block, _cx| {
-            (is_empty_root_paragraph(block), block.kind().is_list_item())
-        });
-        if is_empty {
-            block_ranges.insert(block.entity_id(), absolute..absolute);
-            pending_empty_roots += 1;
-            continue;
-        }
-        if wrote_non_empty_root {
-            absolute += if previous_was_list_item && is_list_item {
-                pending_empty_roots
-            } else {
-                pending_empty_roots + 1
-            };
-        } else {
-            absolute += pending_empty_roots;
-        }
-        absolute += collect_single_block_source_mappings(
-            block,
-            0,
-            0,
-            absolute,
-            &mut mappings,
-            &mut block_ranges,
-            cx,
-        );
-        wrote_non_empty_root = true;
-        pending_empty_roots = 0;
-        previous_was_list_item = is_list_item;
-    }
-    (mappings, block_ranges)
+    collect_roots_source_mappings(roots, absolute_start, cx)
 }
 
 /// Like [`build_source_target_mappings`], but also returns the source
-/// span of every block keyed by entity id. Atomic blocks (e.g. tables) have
-/// no per-block text mapping, so this is the only way to recover their full
+/// span of every block keyed by entity id. Atomic blocks (e.g. tables)
+/// have no per-block text mapping, so this is the only way to recover their full
 /// source extent for selection/deletion.
 pub fn build_source_target_mappings_with_block_ranges(
     tree: &DocumentTree,
     cx: &App,
 ) -> (Vec<SourceTargetMapping>, HashMap<EntityId, Range<usize>>) {
+    collect_roots_source_mappings(tree.root_blocks(), 0, cx)
+}
+
+/// Shared root-line layout walker: both root serialization and source mapping
+/// use [`root_blank_separator_count`] so blank roots and list runs stay exact.
+fn collect_roots_source_mappings(
+    roots: &[Entity<Block>],
+    absolute_start: usize,
+    cx: &App,
+) -> (Vec<SourceTargetMapping>, HashMap<EntityId, Range<usize>>) {
     let mut mappings = Vec::new();
     let mut block_ranges = HashMap::new();
-    let mut absolute = 0usize;
+    let layout = ListLayout::root();
+    let mut absolute = absolute_start;
     let mut pending_empty_roots = 0usize;
     let mut wrote_non_empty_root = false;
     let mut previous_was_list_item = false;
 
-    for block in tree.root_blocks() {
-        let (is_empty_root, current_is_list_item) = {
-            let block_ref = block.read(cx);
-            (
-                is_empty_root_paragraph(block_ref),
-                block_ref.kind().is_list_item(),
-            )
-        };
-        if is_empty_root {
-            // Empty roots carry no text mapping, but they still need a source
-            // span so a cross-block selection whose boundary lands on one can
-            // be resolved (otherwise deletion of the selection aborts). A
-            // zero-width anchor at the current cursor is the right position:
-            // 0 for a leading empty root, source end for a trailing one.
-            block_ranges.insert(block.entity_id(), absolute..absolute);
+    for block in roots {
+        let (is_empty, current_is_list_item) = block.read_with(cx, |block, _cx| {
+            (is_empty_root_paragraph(block), block.kind().is_list_item())
+        });
+        if is_empty {
+            let position = if wrote_non_empty_root {
+                absolute
+                    .saturating_add(1)
+                    .saturating_add(pending_empty_roots)
+            } else {
+                absolute.saturating_add(pending_empty_roots)
+            };
+            block_ranges.insert(block.entity_id(), position..position);
             pending_empty_roots += 1;
             continue;
         }
-
         if wrote_non_empty_root {
-            let separator_count = if previous_was_list_item && current_is_list_item {
-                if pending_empty_roots == 0 {
-                    0
-                } else {
-                    pending_empty_roots + 1
-                }
-            } else {
-                pending_empty_roots + 1
-            };
-            absolute += separator_count;
-        } else if pending_empty_roots > 0 {
+            absolute += 1;
+            absolute += root_blank_separator_count(
+                previous_was_list_item,
+                current_is_list_item,
+                pending_empty_roots,
+            );
+        } else {
             absolute += pending_empty_roots;
         }
-
         absolute += collect_single_block_source_mappings(
             block,
-            0,
+            layout,
             0,
             absolute,
             &mut mappings,
             &mut block_ranges,
             cx,
         );
-
         wrote_non_empty_root = true;
         pending_empty_roots = 0;
         previous_was_list_item = current_is_list_item;
-        absolute += 1;
     }
 
     (mappings, block_ranges)

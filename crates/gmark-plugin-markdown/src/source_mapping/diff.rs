@@ -50,6 +50,23 @@ pub fn build_prefixed_content_mapping(
     first_prefix: &str,
     continuation_prefix: &str,
 ) -> (String, Vec<usize>, Vec<usize>) {
+    build_prefixed_content_mapping_with_continuation_prefixes(
+        content,
+        first_prefix,
+        continuation_prefix,
+        &[],
+    )
+}
+
+/// Builds the canonical mapping while allowing specific continuation lines to
+/// use their actual source prefix (for example lazy list continuations that
+/// start at column zero instead of canonical list content indentation).
+pub(crate) fn build_prefixed_content_mapping_with_continuation_prefixes(
+    content: &str,
+    first_prefix: &str,
+    continuation_prefix: &str,
+    continuation_prefixes: &[String],
+) -> (String, Vec<usize>, Vec<usize>) {
     let mut full = String::new();
     let mut content_to_source = vec![0; content.len() + 1];
     let mut source_to_content = vec![0];
@@ -58,6 +75,7 @@ pub fn build_prefixed_content_mapping(
     source_to_content.resize(full.len() + 1, 0);
 
     let mut content_offset = 0usize;
+    let mut continuation_index = 0usize;
     while content_offset < content.len() {
         content_to_source[content_offset] = full.len();
         let Some(ch) = content[content_offset..].chars().next() else {
@@ -69,8 +87,13 @@ pub fn build_prefixed_content_mapping(
         source_to_content[start..=full.len()].fill(content_offset);
         content_offset += ch.len_utf8();
         if ch == '\n' {
+            let prefix = continuation_prefixes
+                .get(continuation_index)
+                .map(String::as_str)
+                .unwrap_or(continuation_prefix);
+            continuation_index += 1;
             let prefix_start = full.len();
-            full.push_str(continuation_prefix);
+            full.push_str(prefix);
             source_to_content.resize(full.len() + 1, content_offset);
             source_to_content[prefix_start..=full.len()].fill(content_offset);
         }

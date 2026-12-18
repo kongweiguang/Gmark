@@ -356,7 +356,10 @@ impl MarkdownView {
             footnote_dirty |= block_touches_footnote(block);
             presentation_full |= matches!(
                 block.kind(),
-                BlockKind::Heading { .. } | BlockKind::Callout(_) | BlockKind::Table
+                BlockKind::Heading { .. }
+                    | BlockKind::HeadingListItem { .. }
+                    | BlockKind::Callout(_)
+                    | BlockKind::Table
             );
         }
         let slot_count = refs.len();
@@ -503,7 +506,10 @@ impl MarkdownView {
                 pending.footnote_dirty |= node_touches_footnote(&node);
                 pending.presentation_full |= matches!(
                     &node.record.kind,
-                    BlockKind::Heading { .. } | BlockKind::Callout(_) | BlockKind::Table
+                    BlockKind::Heading { .. }
+                        | BlockKind::HeadingListItem { .. }
+                        | BlockKind::Callout(_)
+                        | BlockKind::Table
                 );
                 created
             };
@@ -645,7 +651,10 @@ impl MarkdownView {
                 footnote_dirty |= node_touches_footnote(&node);
                 presentation_full |= matches!(
                     &node.record.kind,
-                    BlockKind::Heading { .. } | BlockKind::Callout(_) | BlockKind::Table
+                    BlockKind::Heading { .. }
+                        | BlockKind::HeadingListItem { .. }
+                        | BlockKind::Callout(_)
+                        | BlockKind::Table
                 );
                 created
             };
@@ -662,7 +671,10 @@ impl MarkdownView {
             footnote_dirty |= block_touches_footnote(block);
             presentation_full |= matches!(
                 block.kind(),
-                BlockKind::Heading { .. } | BlockKind::Callout(_) | BlockKind::Table
+                BlockKind::Heading { .. }
+                    | BlockKind::HeadingListItem { .. }
+                    | BlockKind::Callout(_)
+                    | BlockKind::Table
             );
         }
         let Some(roots) = slots.into_iter().collect::<Option<Vec<_>>>() else {

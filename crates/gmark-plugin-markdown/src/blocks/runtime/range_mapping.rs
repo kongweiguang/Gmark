@@ -1,6 +1,7 @@
 // @author kongweiguang
 
 use super::*;
+use crate::blocks::HeadingListMarker;
 
 impl Block {
     pub fn markdown_range_to_current_range(&self, range: Range<usize>) -> Range<usize> {
@@ -62,6 +63,31 @@ impl Block {
                 next_title.remove_visible_prefix(prefix_len);
                 return (
                     kind,
+                    next_title,
+                    cursor.saturating_sub(prefix_len),
+                    prefix_len,
+                );
+            }
+        }
+
+        if !self.uses_raw_text_editing()
+            && matches!(
+                self.kind(),
+                BlockKind::BulletedListItem | BlockKind::NumberedListItem
+            )
+        {
+            let visible_text = next_title.visible_text();
+            if let Some((BlockKind::Heading { level }, prefix_len)) =
+                BlockKind::detect_markdown_shortcut(&visible_text)
+            {
+                let marker = if self.kind().is_numbered_list_item() {
+                    HeadingListMarker::Numbered
+                } else {
+                    HeadingListMarker::Bulleted
+                };
+                next_title.remove_visible_prefix(prefix_len);
+                return (
+                    BlockKind::HeadingListItem { level, marker },
                     next_title,
                     cursor.saturating_sub(prefix_len),
                     prefix_len,

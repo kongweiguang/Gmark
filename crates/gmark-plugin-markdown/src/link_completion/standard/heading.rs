@@ -154,7 +154,7 @@ fn extract_heading_titles(markdown: &str) -> Vec<(u8, String)> {
             }
             continue;
         }
-        if let Some((level, title)) = parse_atx_heading(line) {
+        if let Some((level, title)) = parse_list_heading(line).or_else(|| parse_atx_heading(line)) {
             headings.push((level, title));
             continue;
         }
@@ -167,6 +167,43 @@ fn extract_heading_titles(markdown: &str) -> Vec<(u8, String)> {
         }
     }
     headings
+}
+
+/// Parses a top-level list-item heading (`- ## Title` / `1. ## Title`) so
+/// target-document heading anchors match outline and jump behavior.
+fn parse_list_heading(line: &str) -> Option<(u8, String)> {
+    let leading = line.bytes().take_while(|byte| *byte == b' ').count();
+    if leading > 3 {
+        return None;
+    }
+    let rest = &line[leading..];
+    let marker_len = if rest.starts_with("- ") || rest.starts_with("* ") || rest.starts_with("+ ") {
+        1
+    } else {
+        let digits = rest
+            .bytes()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        if !(1..=9).contains(&digits) {
+            return None;
+        }
+        let delimiter = rest.as_bytes().get(digits).copied()?;
+        if delimiter != b'.' && delimiter != b')' {
+            return None;
+        }
+        let after = rest.as_bytes().get(digits + 1).copied()?;
+        if after != b' ' && after != b'\t' {
+            return None;
+        }
+        digits + 1
+    };
+    let after_marker = rest.get(marker_len..)?;
+    let content = after_marker.trim_start_matches([' ', '\t']);
+    let consumed = after_marker.len() - content.len();
+    if consumed == 0 || consumed > 4 {
+        return None;
+    }
+    parse_atx_heading(content)
 }
 
 /// 解析 ATX 标题并剥离可选闭合 `#` 与行内标记；超过 3 个缩进或 `#` 后无空白均不算标题。

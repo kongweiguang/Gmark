@@ -64,7 +64,12 @@ impl DocumentTree {
         let block = entity.read(cx);
         let mut lines = Vec::new();
         if !Self::is_empty_root_paragraph(block) {
-            Self::collect_single_block_markdown_lines(block, 0, cx, &mut lines);
+            Self::collect_single_block_markdown_lines(
+                block,
+                crate::blocks::ListLayout::root(),
+                cx,
+                &mut lines,
+            );
         }
         LiveRootUpdate {
             block_id: block.record.id.as_u128(),
@@ -298,7 +303,12 @@ impl DocumentTree {
         } else {
             let mut lines = Vec::new();
             if !cache.is_empty_paragraph {
-                Self::collect_single_block_markdown_lines(block, 0, cx, &mut lines);
+                Self::collect_single_block_markdown_lines(
+                    block,
+                    crate::blocks::ListLayout::root(),
+                    cx,
+                    &mut lines,
+                );
             }
             lines.join("\n")
         };
@@ -446,6 +456,13 @@ pub(super) fn record_meta_tag(record: &BlockRecord, child_count: usize) -> u64 {
         BlockKind::Paragraph => 1,
         BlockKind::Separator => 2,
         BlockKind::Heading { level } => 0x10 + u64::from(*level),
+        BlockKind::HeadingListItem { level, marker } => {
+            let marker_tag = match marker {
+                crate::blocks::HeadingListMarker::Bulleted => 0,
+                crate::blocks::HeadingListMarker::Numbered => 1,
+            };
+            0x40 + u64::from(*level) * 2 + marker_tag
+        }
         BlockKind::BulletedListItem => 3,
         BlockKind::TaskListItem { checked } => 4 + u64::from(*checked),
         BlockKind::NumberedListItem => 6,

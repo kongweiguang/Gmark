@@ -108,7 +108,11 @@ impl Block {
             return;
         }
 
-        if self.kind().is_list_item() && self.selected_range.is_empty() && self.is_empty() {
+        if self.kind().is_list_item()
+            && !self.kind().is_heading_list_item()
+            && self.selected_range.is_empty()
+            && self.is_empty()
+        {
             cx.emit(BlockEvent::RequestOutdent);
             return;
         }
@@ -269,6 +273,10 @@ impl Block {
         }
 
         if self.selected_range.is_empty() && self.cursor_offset() == 0 {
+            if self.kind().is_heading_list_item() {
+                self.strip_heading_level(cx);
+                return;
+            }
             if self.kind() == BlockKind::Paragraph && self.is_direct_list_child() && self.is_empty()
             {
                 cx.emit(BlockEvent::RequestOutdent);

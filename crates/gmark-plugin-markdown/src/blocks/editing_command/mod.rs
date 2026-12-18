@@ -348,12 +348,17 @@ impl EditingCommandId {
     pub fn for_block_kind(kind: &BlockKind) -> Option<Self> {
         match kind {
             BlockKind::Paragraph => Some(Self::Paragraph),
-            BlockKind::Heading { level: 1 } => Some(Self::Heading1),
-            BlockKind::Heading { level: 2 } => Some(Self::Heading2),
-            BlockKind::Heading { level: 3 } => Some(Self::Heading3),
-            BlockKind::Heading { level: 4 } => Some(Self::Heading4),
-            BlockKind::Heading { level: 5 } => Some(Self::Heading5),
-            BlockKind::Heading { level: 6 } => Some(Self::Heading6),
+            BlockKind::Heading { .. } | BlockKind::HeadingListItem { .. } => {
+                match kind.heading_level()? {
+                    1 => Some(Self::Heading1),
+                    2 => Some(Self::Heading2),
+                    3 => Some(Self::Heading3),
+                    4 => Some(Self::Heading4),
+                    5 => Some(Self::Heading5),
+                    6 => Some(Self::Heading6),
+                    _ => None,
+                }
+            }
             BlockKind::BulletedListItem => Some(Self::BulletedList),
             BlockKind::NumberedListItem => Some(Self::NumberedList),
             BlockKind::TaskListItem { .. } => Some(Self::TaskList),

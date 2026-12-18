@@ -187,18 +187,66 @@ fn serialize_list_item(block: &Block, prefix: &str, indent: &str) -> String {
         Some(false) => "[ ] ",
         None => "",
     };
-    let body = serialize_block_body(block);
+    let body = serialize_list_item_body(block);
     let mut lines = body.lines();
     let first = lines.next().unwrap_or_default();
     let continuation = " ".repeat(prefix.chars().count() + task_prefix.chars().count());
     let mut output = format!("{indent}{prefix}{task_prefix}{first}");
     for line in lines {
         output.push('\n');
-        output.push_str(indent);
-        output.push_str(&continuation);
-        output.push_str(line);
+        if !line.is_empty() {
+            output.push_str(indent);
+            output.push_str(&continuation);
+            output.push_str(line);
+        }
     }
     output
+}
+
+/// Serializes a list item whose first child is a heading while preserving the
+/// pure `List > ListItem > Heading` AST. Direct item inlines follow the
+/// heading as the tight continuation paragraph, and loose block children keep
+/// blank-line separation instead of merging into one paragraph.
+fn serialize_list_item_heading_body(block: &Block) -> Option<String> {
+    let (first, rest) = block.children.split_first()?;
+    if !matches!(first.kind, BlockKind::Heading(_)) {
+        return None;
+    }
+    enum Part {
+        Heading(String),
+        Inline(String),
+        Block(BlockKind, String),
+    }
+    let mut parts = vec![Part::Heading(serialize_block(first, ""))];
+    if !block.inlines.is_empty() {
+        parts.push(Part::Inline(serialize_inlines(&block.inlines)));
+    }
+    for child in rest {
+        let value = serialize_block(child, "");
+        if !value.is_empty() {
+            parts.push(Part::Block(child.kind.clone(), value));
+        }
+    }
+    let mut output = String::new();
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            let separator = match (parts.get(index - 1), part) {
+                (Some(Part::Heading(_)), Part::Inline(_)) => "\n",
+                (Some(Part::Block(BlockKind::List(_), _)), _)
+                | (_, Part::Block(BlockKind::List(_), _)) => "\n",
+                _ => "\n\n",
+            };
+            output.push_str(separator);
+        }
+        output.push_str(match part {
+            Part::Heading(value) | Part::Inline(value) | Part::Block(_, value) => value,
+        });
+    }
+    Some(output)
+}
+
+fn serialize_list_item_body(block: &Block) -> String {
+    serialize_list_item_heading_body(block).unwrap_or_else(|| serialize_block_body(block))
 }
 
 fn serialize_block_body(block: &Block) -> String {

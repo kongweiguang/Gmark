@@ -95,7 +95,7 @@ impl VisibleTextProjection {
     pub fn from_document(document: &MarkdownDocument) -> Self {
         let mut builder = ProjectionBuilder::new(document);
         for block in &document.blocks {
-            builder.block(block, None);
+            builder.block(block, None, false);
         }
         builder.finish()
     }
@@ -187,6 +187,7 @@ struct ProjectionBuilder<'a> {
     segments: Vec<VisibleTextSegment>,
     folds: Vec<VisibleFoldRegion>,
     open_headings: Vec<(usize, u8)>,
+    list_fold_scopes: Vec<Vec<usize>>,
     last_block_had_text: bool,
 }
 
@@ -198,6 +199,7 @@ impl<'a> ProjectionBuilder<'a> {
             segments: Vec::new(),
             folds: Vec::new(),
             open_headings: Vec::new(),
+            list_fold_scopes: Vec::new(),
             last_block_had_text: false,
         }
     }
@@ -216,9 +218,19 @@ impl<'a> ProjectionBuilder<'a> {
         projection
     }
 
-    fn block(&mut self, block: &Block, parent_kind: Option<VisibleTextKind>) {
-        if let BlockKind::Heading(heading) = &block.kind {
-            self.close_headings_for(heading.level);
+    fn block(&mut self, block: &Block, parent_kind: Option<VisibleTextKind>, in_list_item: bool) {
+        let is_list_item = matches!(block.kind, BlockKind::ListItem { .. });
+        let inside_list_item = in_list_item || is_list_item;
+        let heading_level = match &block.kind {
+            BlockKind::Heading(heading) => Some(heading.level),
+            _ => None,
+        };
+        // Headings inside a list item are list-scoped: they must never open or
+        // close document-level sections, and their fold is bounded to the
+        // enclosing list item's remaining content.
+        let is_section_heading = heading_level.is_some() && !inside_list_item;
+        if is_section_heading && let Some(level) = heading_level {
+            self.close_headings_for(level);
         }
         if self.last_block_had_text && !self.text.ends_with('\n') {
             self.append_separator();
@@ -246,6 +258,9 @@ impl<'a> ProjectionBuilder<'a> {
             _ => VisibleTextKind::Text,
         };
 
+        if is_list_item {
+            self.list_fold_scopes.push(Vec::new());
+        }
         match &block.kind {
             BlockKind::ThematicBreak | BlockKind::Metadata(_) => {}
             BlockKind::DisplayMath => {
@@ -262,27 +277,62 @@ impl<'a> ProjectionBuilder<'a> {
                 Replaceability::Derived,
             ),
             _ => {
-                for inline in &block.inlines {
-                    self.inline(inline, block_kind);
-                }
-                for child in &block.children {
-                    self.block(child, Some(block_kind));
+                let heading_child_first = is_list_item
+                    && matches!(
+                        block.children.first().map(|child| &child.kind),
+                        Some(BlockKind::Heading(_))
+                    );
+                if heading_child_first {
+                    // Tight list items with a first-line heading receive the
+                    // following paragraph text on the item itself. Emit the
+                    // heading children first so visible order matches source.
+                    for child in &block.children {
+                        self.block(child, Some(block_kind), inside_list_item);
+                    }
+                    if !block.inlines.is_empty() {
+                        if self.last_block_had_text && !self.text.ends_with('\n') {
+                            self.append_separator();
+                        }
+                        for inline in &block.inlines {
+                            self.inline(inline, block_kind);
+                        }
+                    }
+                } else {
+                    for inline in &block.inlines {
+                        self.inline(inline, block_kind);
+                    }
+                    for child in &block.children {
+                        self.block(child, Some(block_kind), inside_list_item);
+                    }
                 }
             }
         }
 
         let block_end = self.text.len();
         let has_text = block_end > block_start;
-        if let BlockKind::Heading(heading) = &block.kind {
-            if has_text {
+        if let Some(level) = heading_level
+            && has_text
+        {
+            if is_section_heading {
                 let fold_index = self.folds.len();
                 self.folds.push(VisibleFoldRegion {
                     source: block.source,
                     body: block_end..block_end,
-                    heading_level: Some(heading.level),
+                    heading_level: Some(level),
                     callout: None,
                 });
-                self.open_headings.push((fold_index, heading.level));
+                self.open_headings.push((fold_index, level));
+            } else {
+                let fold_index = self.folds.len();
+                self.folds.push(VisibleFoldRegion {
+                    source: block.source,
+                    body: block_end..block_end,
+                    heading_level: Some(level),
+                    callout: None,
+                });
+                if let Some(scope) = self.list_fold_scopes.last_mut() {
+                    scope.push(fold_index);
+                }
             }
         } else if let BlockKind::BlockQuote {
             callout: Some(callout),
@@ -298,6 +348,14 @@ impl<'a> ProjectionBuilder<'a> {
                 heading_level: None,
                 callout: Some(callout),
             });
+        }
+        if is_list_item && let Some(scope) = self.list_fold_scopes.pop() {
+            let list_end = self.text.len();
+            for fold_index in scope {
+                if let Some(fold) = self.folds.get_mut(fold_index) {
+                    fold.body.end = list_end;
+                }
+            }
         }
         self.last_block_had_text = self.last_block_had_text || has_text;
     }

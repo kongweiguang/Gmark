@@ -3,7 +3,7 @@
 use super::block_rules::*;
 use super::region_rules::*;
 use super::{ProjectionRegion, ProjectionRegionKind};
-use crate::blocks::BlockKind;
+use crate::blocks::{BlockKind, CodeFenceOpening};
 use crate::markdown::image::parse_standalone_image;
 use crate::markdown::resource::ResourceRecord;
 use crate::markdown::table::{
@@ -11,44 +11,132 @@ use crate::markdown::table::{
     is_root_table_candidate_line, parse_root_table_region,
 };
 
-pub fn collect_list_item_region<T: AsRef<str>>(
+/// Returns the exclusive end line of one list item, honoring CommonMark lazy
+/// continuation only while the preceding eligible leaf is a paragraph.
+///
+/// A heading list item cannot lazily absorb an unindented line, while an
+/// indented line becomes its child block instead of extending the heading
+/// title. A paragraph-interrupting block at column zero terminates the item
+/// so the top-level scanner can reclassify it.
+pub(crate) fn collect_list_item_region<T: AsRef<str>>(
     lines: &[T],
     start: usize,
-    marker_indent_columns: usize,
+    marker: &ListMarker,
 ) -> usize {
+    let marker_indent_columns = marker.indent_columns;
+    let marker_content_indent_columns = marker.content_indent_columns;
     let mut index = start + 1;
     let mut pending_blank_lines = 0usize;
+    let mut open_fence: Option<CodeFenceOpening> = None;
+    let mut paragraph_open = match marker.kind {
+        BlockKind::HeadingListItem { .. } => false,
+        BlockKind::TaskListItem { .. } => !marker.text.trim().is_empty(),
+        _ => {
+            let content = marker.text.trim_start();
+            !content.is_empty() && !line_starts_non_paragraph_block(content)
+        }
+    };
     while index < lines.len() {
         let line = lines[index].as_ref();
-        if line.trim().is_empty() {
-            pending_blank_lines += 1;
+        if let Some(fence) = open_fence.as_ref() {
+            pending_blank_lines = 0;
+            if is_closing_fence(line.trim_start(), fence) {
+                open_fence = None;
+            }
+            paragraph_open = false;
             index += 1;
             continue;
         }
-
-        if parse_list_marker(line)
-            .is_some_and(|marker| marker.indent_columns <= marker_indent_columns)
-        {
-            return index.saturating_sub(pending_blank_lines);
-        }
-
-        if parse_list_marker(line).is_some() {
-            pending_blank_lines = 0;
+        if line.trim().is_empty() {
+            pending_blank_lines += 1;
+            paragraph_open = false;
             index += 1;
             continue;
         }
 
         let (indent_columns, _) = leading_indent_columns_and_bytes(line);
-        if indent_columns > marker_indent_columns || pending_blank_lines == 0 {
+
+        if let Some(next_marker) = parse_list_item_marker(line) {
+            if next_marker.indent_columns <= marker_indent_columns {
+                return index.saturating_sub(pending_blank_lines);
+            }
+            let relative_to_content = next_marker
+                .indent_columns
+                .saturating_sub(marker_content_indent_columns);
+            let nested_list_marker = next_marker.indent_columns < marker_content_indent_columns
+                || relative_to_content <= 3;
+            if nested_list_marker {
+                pending_blank_lines = 0;
+                paragraph_open = false;
+                index += 1;
+                continue;
+            }
+            // Relative indent >= 4 is indented code, not a nested list marker.
+        }
+
+        if indent_columns >= marker_content_indent_columns {
             pending_blank_lines = 0;
+            let content = strip_leading_columns(line, marker_content_indent_columns)
+                .unwrap_or_else(|| line.trim_start());
+            let (relative_columns, _) = leading_indent_columns_and_bytes(content);
+            if relative_columns >= 4 {
+                paragraph_open = false;
+            } else if let Some(fence) = parse_opening_fence(content) {
+                open_fence = Some(fence);
+                paragraph_open = false;
+            } else {
+                paragraph_open = !line_starts_non_paragraph_block(content.trim_start());
+            }
             index += 1;
             continue;
         }
 
-        return index.saturating_sub(pending_blank_lines);
+        if indent_columns > marker_indent_columns {
+            if pending_blank_lines == 0 && paragraph_open && !paragraph_interrupts_paragraph(line) {
+                index += 1;
+                continue;
+            }
+            return index.saturating_sub(pending_blank_lines);
+        }
+
+        if pending_blank_lines > 0 {
+            return index.saturating_sub(pending_blank_lines);
+        }
+        if !paragraph_open || paragraph_interrupts_paragraph(line) {
+            return index;
+        }
+        // Lazy paragraph continuation: the unindented line stays in this item.
+        index += 1;
     }
     // 尾部空行属于根间分隔而非列表项内容，排除后根范围与空白分隔严格可逆。
     index.saturating_sub(pending_blank_lines)
+}
+
+/// CommonMark paragraph-interruption predicate used for lazy list continuation.
+/// Block-level HTML, display math, footnote/reference definitions, tables and
+/// other root block starts terminate lazy continuation so they are classified
+/// as top-level blocks instead of being appended to list text.
+fn paragraph_interrupts_paragraph(line: &str) -> bool {
+    parse_opening_fence(line).is_some()
+        || is_quote_start(line)
+        || BlockKind::parse_atx_heading_line(line).is_some()
+        || BlockKind::parse_separator_line(line)
+        || parse_list_marker(line).is_some()
+        || is_block_html_start(line)
+        || is_display_math_start(line)
+        || is_footnote_definition_start(line)
+        || is_reference_definition_start(line)
+        || is_root_table_candidate_line(line)
+}
+
+/// Classifies whether an item-content line starts a non-paragraph block.
+fn line_starts_non_paragraph_block(content: &str) -> bool {
+    paragraph_interrupts_paragraph(content)
+        || is_block_html_start(content)
+        || is_footnote_definition_start(content)
+        || is_reference_definition_start(content)
+        || is_display_math_start(content)
+        || strip_indented_code_prefix(content).is_some()
 }
 
 pub fn looks_like_root_block_start(lines: &[String], index: usize) -> bool {
@@ -197,10 +285,10 @@ pub(crate) fn scan_projection_region_at(
         kind = ProjectionRegionKind::IndentedCode;
     } else if parse_list_marker(line).is_some() {
         while index < lines.len() {
-            let Some(marker) = parse_list_marker(&lines[index]) else {
+            let Some(marker) = parse_list_item_marker(&lines[index]) else {
                 break;
             };
-            index = collect_list_item_region(lines, index, marker.indent_columns);
+            index = collect_list_item_region(lines, index, &marker);
         }
         kind = ProjectionRegionKind::List;
     } else if is_quote_start(line) {

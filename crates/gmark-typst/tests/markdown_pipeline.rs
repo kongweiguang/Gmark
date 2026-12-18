@@ -252,6 +252,67 @@ Expanded details body for static print output.
 }
 
 #[test]
+fn issue20_list_nested_headings_and_cjk_emphasis_compile_in_typst() {
+    let markdown = concat!(
+        "[TOC]\n\n",
+        "1. ## 实现线程的方式有哪些?\n\n",
+        "   ,**继承Thread类**,\n",
+        "   实**现Runnable接口**\n",
+        "   3.**通过线程池**\n",
+        "   4.## 使用Executors 创建线程池\n\n",
+        "- ## Title\n\n",
+        "  - nested item\n\n",
+        "## After Lists\n\n",
+        "Tail paragraph.\n",
+    );
+    let output = markdown_to_typst(
+        markdown,
+        &TypstMarkdownTheme::paper_light(),
+        TypstPageMode::PagedA4,
+        &NoopAssetProvider,
+    )
+    .expect("list-nested headings should convert without panicking");
+
+    assert!(
+        output
+            .typst_source
+            .contains("#heading(level: 2)[实现线程的方式有哪些?]")
+    );
+    assert!(output.typst_source.contains("#heading(level: 2)[Title]"));
+    assert!(output.typst_source.contains("#strong[继承Thread类]"));
+    assert!(output.typst_source.contains("#strong[现Runnable接口]"));
+    assert!(output.typst_source.contains("#strong[通过线程池]"));
+
+    let compiled = compile_document(&output.typst_source, TypstWorldMode::offline_empty());
+    let errors = compiled
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == TypstDiagnosticSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(
+        errors.is_empty(),
+        "Issue #20 Markdown generated broken Typst: {errors:?}\n---SOURCE---\n{}",
+        output.typst_source
+    );
+    assert!(compiled.document.is_some());
+    assert!(
+        compiled
+            .outline
+            .iter()
+            .any(|item| item.level == 2 && item.title == "实现线程的方式有哪些?")
+    );
+    assert!(compiled.outline.iter().any(|item| item.title == "Title"));
+    assert!(
+        !compiled
+            .outline
+            .iter()
+            .any(|item| item.title.contains("Executors")),
+        "`4.##` lacks list-marker whitespace and must not become a heading: {:?}",
+        compiled.outline
+    );
+}
+
+#[test]
 fn noop_asset_provider_produces_compilable_fallbacks() {
     let md = "# Fallback\n\nInline $x^2$ and:\n\n$$\na + b = c\n$$\n\n```mermaid\ngraph TD\nA-->B\n```\n\n![Missing](missing.png)\n";
     let out = markdown_to_typst(

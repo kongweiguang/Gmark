@@ -18,7 +18,7 @@ use crate::math::{rewrite_display_math_blocks, rewrite_inline_math, rewrite_merm
 use crate::resources::rewrite_standalone_media_blocks;
 use crate::theme::{chromium_pdf_theme_css, theme_css};
 use crate::toc::{
-    collect_toc_entries, inject_heading_ids, rewrite_table_of_contents_markers,
+    attach_heading_ids, collect_toc_entries, rewrite_table_of_contents_markers,
     strip_yaml_frontmatter,
 };
 use crate::{
@@ -284,12 +284,19 @@ fn render_browser_html_body_cancellable(
         options.locale,
     );
     let rewritten = rewrite_display_math_blocks(&rewritten, theme, cancelled)?;
+    if cancelled.is_cancelled() {
+        return Err(anyhow!("export cancelled"));
+    }
+    // Collect headings before inline math is replaced by SVG markup so heading titles/slugs keep
+    // the original math source text (`$E=mc^2$`). Inline math and Mermaid rewrites never add or
+    // remove heading events, so entries stay ordered one-to-one with final HTML heading IDs.
+    let toc_entries = collect_toc_entries(&rewritten, markdown_options());
     let rewritten = rewrite_inline_math(&rewritten, theme, cancelled)?;
     let rewritten = rewrite_mermaid_blocks(&rewritten, theme, cancelled)?;
     if cancelled.is_cancelled() {
         return Err(anyhow!("export cancelled"));
     }
-    let rewritten = rewrite_table_of_contents_markers(&rewritten, markdown_options());
+    let rewritten = rewrite_table_of_contents_markers(&rewritten, &toc_entries, markdown_options());
     if cancelled.is_cancelled() {
         return Err(anyhow!("export cancelled"));
     }
@@ -300,16 +307,14 @@ fn render_browser_html_body_cancellable(
         allowed_root,
         cancelled,
     )?;
+    let events = attach_heading_ids(events, &toc_entries);
     let mut body = String::new();
     html::push_html(&mut body, events.into_iter());
     let body = restore_visible_comment_payloads(&body);
     if cancelled.is_cancelled() {
         return Err(anyhow!("export cancelled"));
     }
-    Ok(inject_heading_ids(
-        &body,
-        &collect_toc_entries(markdown, markdown_options()),
-    ))
+    Ok(body)
 }
 
 /// 导出解析器启用的 Markdown 扩展集，与 Live 编辑器上下标、删除线、表格、脚注及 YAML 元数据块对齐。

@@ -55,13 +55,13 @@ impl Block {
             .cloned()
             .unwrap_or_else(|| ui.gutter_block_actions.to_owned())
             .into();
-        let (first_line_text_size, first_line_height_ratio) = match self.kind() {
-            BlockKind::Heading { level: 1 } => (ms_typo.h1.size, ms_typo.heading_line_height),
-            BlockKind::Heading { level: 2 } => (ms_typo.h2.size, ms_typo.heading_line_height),
-            BlockKind::Heading { level: 3 } => (ms_typo.h3.size, ms_typo.heading_line_height),
-            BlockKind::Heading { level: 4 } => (ms_typo.h4.size, ms_typo.heading_line_height),
-            BlockKind::Heading { level: 5 } => (ms_typo.h5.size, ms_typo.heading_line_height),
-            BlockKind::Heading { level: 6 } => (ms_typo.h6.size, ms_typo.heading_line_height),
+        let (first_line_text_size, first_line_height_ratio) = match self.kind().heading_level() {
+            Some(1) => (ms_typo.h1.size, ms_typo.heading_line_height),
+            Some(2) => (ms_typo.h2.size, ms_typo.heading_line_height),
+            Some(3) => (ms_typo.h3.size, ms_typo.heading_line_height),
+            Some(4) => (ms_typo.h4.size, ms_typo.heading_line_height),
+            Some(5) => (ms_typo.h5.size, ms_typo.heading_line_height),
+            Some(6) => (ms_typo.h6.size, ms_typo.heading_line_height),
             _ => (ms_typo.text_size, ms_typo.text_line_height),
         };
         let block_padding_y = if self.callout_anchor.is_some() || self.footnote_anchor.is_some() {
