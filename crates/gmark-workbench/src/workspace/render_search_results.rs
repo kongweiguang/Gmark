@@ -8,7 +8,7 @@ use gpui::{prelude::FluentBuilder, *};
 use crate::i18n::{current_i18n, is_chinese_strings};
 
 use super::paths::stable_node_hash;
-use super::render::workspace_file_icon_for_path;
+use super::render::{workspace_file_icon_color_for_path, workspace_file_icon_for_path};
 use super::search::{WorkspaceSearchFileGroup, WorkspaceSearchMatch};
 use super::view::WorkspaceSidebarView;
 
@@ -97,6 +97,7 @@ fn render_file_group(
         CHEVRON_DOWN_ICON
     };
     let file_icon = workspace_file_icon_for_path(&group.path);
+    let file_icon_color = workspace_file_icon_color_for_path(&group.path, theme);
     let rel_key = group.relative_path.clone();
     let group_hash = stable_node_hash(&group.relative_path);
     let replace_path = group.path.clone();
@@ -128,7 +129,7 @@ fn render_file_group(
                 .path(file_icon)
                 .size(px(13.0))
                 .flex_shrink_0()
-                .text_color(wb.text_secondary),
+                .text_color(file_icon_color),
         )
         .child(
             div()

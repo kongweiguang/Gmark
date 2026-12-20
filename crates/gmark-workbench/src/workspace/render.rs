@@ -8,7 +8,14 @@
 //! - 全部表面背景与边框通过 `WorkbenchThemeTokens::material(...)` 解析，零裸色，所有 `svg()` 显式 `.text_color(...)`；
 //! - 树节点右键调用 `cx.stop_propagation()`，滚动区空白处右键单独进入 `open_blank_area_context_menu`。
 
-use std::path::Path;
+mod file_icons;
+mod tree_status;
+
+pub use file_icons::{
+    FileIconCategory, workspace_file_icon_category_for_path, workspace_file_icon_color_for_path,
+    workspace_file_icon_for_path,
+};
+use tree_status::render_scan_truncation_notice;
 
 use gmark_ui::{
     actions::DismissTransientUi,
@@ -30,10 +37,6 @@ use super::tree::{VisibleTreeRow, WorkspaceScanState, WorkspaceTreeKind};
 use super::view::{WorkspaceOperationKind, WorkspaceSidebarTab, WorkspaceSidebarView};
 
 const FOLDER_ICON: &str = "icon/workspace/folder.svg";
-const MARKDOWN_ICON: &str = "icon/workspace/markdown.svg";
-const TYPST_ICON: &str = "icon/ui/type.svg";
-const IMAGE_ICON: &str = "icon/ui/image.svg";
-const FILE_ICON: &str = "icon/ui/file.svg";
 const FILES_TAB_ICON: &str = "icon/ui/files.svg";
 const CHEVRON_RIGHT_ICON: &str = "icon/ui/chevron-right.svg";
 const CHEVRON_DOWN_ICON: &str = "icon/ui/chevron-down.svg";
@@ -272,6 +275,18 @@ impl WorkspaceSidebarView {
             }
         };
 
+        let tree_content = if self.scan_truncated {
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(render_scan_truncation_notice(self, theme, cx))
+                .child(tree_content)
+                .into_any_element()
+        } else {
+            tree_content
+        };
+
         div()
             .flex_1()
             .min_h(px(0.0))
@@ -345,13 +360,10 @@ impl WorkspaceSidebarView {
         let (icon_path, icon_color) = if is_dir {
             (FOLDER_ICON, wb.text_secondary)
         } else {
-            let icon = workspace_file_icon_for_path(&row_path);
-            let color = if icon == MARKDOWN_ICON || icon == TYPST_ICON {
-                wb.accent
-            } else {
-                wb.text_secondary
-            };
-            (icon, color)
+            (
+                workspace_file_icon_for_path(&row_path),
+                workspace_file_icon_color_for_path(&row_path, theme),
+            )
         };
 
         let chevron = if is_dir && row.has_children {
@@ -443,41 +455,4 @@ impl WorkspaceSidebarView {
             )
             .into_any_element()
     }
-}
-
-/// 按文件扩展名返回工作区文件树图标路径，保证 `.md`/`.typ`/`.svg`/位图与标签栏语义一致。
-#[must_use]
-pub fn workspace_file_icon_for_path(path: &Path) -> &'static str {
-    if is_markdown_extension(path) {
-        MARKDOWN_ICON
-    } else if is_typst_extension(path) {
-        TYPST_ICON
-    } else if is_image_or_svg_extension(path) {
-        IMAGE_ICON
-    } else {
-        FILE_ICON
-    }
-}
-
-fn is_typst_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("typ"))
-}
-
-fn is_markdown_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown"))
-}
-
-fn is_image_or_svg_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            matches!(
-                ext.to_ascii_lowercase().as_str(),
-                "svg" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"
-            )
-        })
 }

@@ -12,6 +12,7 @@ pub mod chrome;
 pub mod contracts;
 pub mod document_diff;
 pub(crate) mod i18n;
+pub mod navigation;
 pub mod overlay;
 pub mod pane_tree;
 pub mod settings;
@@ -30,6 +31,9 @@ pub use gmark_plugin_sdk::{
     PluginFactoryRegistry, PluginFactoryRegistryError, PluginHostContext, PreparedSave, SaveMode,
     SettingsSectionContribution, SidebarPanelContribution, SplitViewHost, SplitViewState,
     StatusBarContribution, StatusBarSegment,
+};
+pub use navigation::{
+    MAX_NAVIGATION_SPOTS, NAVIGATION_FAR_LINES, NavigationHistory, NavigationSpot,
 };
 pub use overlay::{
     CommandPaletteOverlay, ContextMenuOverlay, CustomModal, DiagramOverlayModal, DiagramZoomAction,
