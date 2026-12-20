@@ -30,13 +30,13 @@ mod selection;
 mod selection_actions;
 mod session;
 mod settings;
+mod soft_wrap;
 mod state;
 mod status;
 mod sticky;
 pub(crate) mod symbols;
 mod tools;
 mod typing_and_vertical;
-mod wrap_projection;
 
 pub(super) use config::first_line_snapshot;
 pub use config::{SourceSurfaceConfig, SourceSurfaceEvent};
@@ -52,9 +52,6 @@ pub use selection::{
 };
 pub use settings::SourceEditorSettings;
 pub use sticky::{StickyScope, compute_sticky_scopes};
-pub use wrap_projection::{
-    VisualRange, VisualRow, VisualRowProjection, visual_columns_for_width, wrap_logical_line,
-};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;

@@ -12,7 +12,10 @@ use gpui::{
 use crate::window::rendered_line_ending;
 
 use super::SourceSurfaceView;
-use super::scroll_metrics::{SOURCE_GUTTER_LEFT_PAD, SOURCE_GUTTER_NUMBER_GAP};
+use super::scroll_metrics::{
+    MIN_EXPLICIT_SOFT_WRAP_WIDTH, SOURCE_GUTTER_LEFT_PAD, SOURCE_GUTTER_NUMBER_GAP,
+    SOURCE_ROW_RIGHT_PADDING,
+};
 
 const CHEVRON_DOWN_ICON: &str = "icon/ui/chevron-down.svg";
 const CHEVRON_RIGHT_ICON: &str = "icon/ui/chevron-right.svg";
@@ -25,6 +28,8 @@ pub(super) struct SourceListMetrics {
     pub(super) number_width: f32,
     pub(super) fold_lane_width: f32,
     pub(super) number_text_size: f32,
+    /// Viewport-derived width supplied to wrapped `SourceLineElement` layout, or zero if unknown.
+    pub(super) wrap_text_w: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -138,7 +143,7 @@ impl SourceSurfaceView {
         let mut body = div()
             .flex_1()
             .min_w(px(0.0))
-            .pr(px(16.0))
+            .pr(px(SOURCE_ROW_RIGHT_PADDING))
             .flex()
             .overflow_hidden()
             .when(!soft_wrap, |body| {
@@ -173,6 +178,14 @@ impl SourceSurfaceView {
                             .h_full()
                             .child(entity),
                     )
+            } else if soft_wrap && metrics.wrap_text_w > MIN_EXPLICIT_SOFT_WRAP_WIDTH {
+                // A definite slot width prevents GPUI's MaxContent fallback from using the full
+                // window width; avoiding flex-grow keeps that exact width through row measurement.
+                div()
+                    .w(px(metrics.wrap_text_w))
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .child(entity)
             } else {
                 div()
                     .flex_1()

@@ -15,6 +15,7 @@ use crate::window::{
 };
 
 use super::SourceSurfaceView;
+use super::scroll_metrics::SOURCE_SCROLLBAR_RIGHT_CLEARANCE;
 
 pub(super) const HORIZONTAL_SCROLLBAR_HEIGHT: f32 = 12.0;
 
@@ -260,7 +261,7 @@ impl SourceSurfaceView {
                 .debug_selector(|| "source-horizontal-scrollbar".to_owned())
                 .absolute()
                 .left(px(gutter_width))
-                .right(px(14.0))
+                .right(px(SOURCE_SCROLLBAR_RIGHT_CLEARANCE))
                 .bottom(px(0.0))
                 .h(px(HORIZONTAL_SCROLLBAR_HEIGHT))
                 .bg(wb.solid_surface.opacity(0.75))
@@ -320,7 +321,9 @@ impl SourceSurfaceView {
         let scroll = self.scroll_handle.0.borrow().base_handle.clone();
         let bounds = scroll.bounds();
         let track_left = bounds.left() + px(gutter_width);
-        let track_w = (f32::from(bounds.size.width) - gutter_width - 14.0).max(0.0);
+        let track_w =
+            (f32::from(bounds.size.width) - gutter_width - SOURCE_SCROLLBAR_RIGHT_CLEARANCE)
+                .max(0.0);
         if track_w <= 0.0 {
             return None;
         }
@@ -335,7 +338,7 @@ impl SourceSurfaceView {
                 .debug_selector(|| "source-horizontal-scrollbar".to_owned())
                 .absolute()
                 .left(px(gutter_width))
-                .right(px(14.0))
+                .right(px(SOURCE_SCROLLBAR_RIGHT_CLEARANCE))
                 .bottom(px(2.0))
                 .h(px(HORIZONTAL_SCROLLBAR_HEIGHT))
                 .cursor_pointer()

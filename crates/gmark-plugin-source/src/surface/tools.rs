@@ -5,7 +5,9 @@
 use std::sync::Arc;
 
 use gmark_paged_document::{PagedDocumentError, SearchCancellation};
-use gmark_source_tools::{extract_scope_headers, fold_ranges_in_window, format_source};
+use gmark_source_tools::{
+    extract_scope_headers_for_language, fold_ranges_in_window, format_source,
+};
 use gpui::{AppContext as _, Context, Task};
 
 use crate::folding::fold_regions_from_ranges;
@@ -193,7 +195,8 @@ impl SourceSurfaceView {
                             range.start_line = range.start_line.saturating_sub(line_base);
                             range.end_line = range.end_line.saturating_sub(line_base);
                         }
-                        let mut headers = extract_scope_headers(&source, &header_ranges);
+                        let mut headers =
+                            extract_scope_headers_for_language(language, &source, &header_ranges);
                         for header in &mut headers {
                             header.start_line = header.start_line.saturating_add(line_base);
                             header.end_line = header.end_line.saturating_add(line_base);
@@ -204,7 +207,8 @@ impl SourceSurfaceView {
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
                             .parse(epoch, language, &source);
-                        let headers = extract_scope_headers(&source, &ranges);
+                        let headers =
+                            extract_scope_headers_for_language(language, &source, &ranges);
                         (fold_regions_from_ranges(ranges), headers)
                     };
                     Ok::<_, PagedDocumentError>((regions, headers, parsed_window))

@@ -144,8 +144,25 @@ pub struct ScopeHeader {
     pub text: String,
 }
 
-/// Projects fold starts into sticky headers, dropping comments, fences, blank and brace-only lines.
+/// Projects fold starts into sticky headers using legacy generic matching plus safe import filtering.
+///
+/// Plain-text callers retain the historical acceptance of declaration and control-flow headers;
+/// new UI code should use [`extract_scope_headers_for_language`] so directives match the active language.
 pub fn extract_scope_headers(source: &str, fold_regions: &[FoldRange]) -> Vec<ScopeHeader> {
+    extract_scope_headers_for_language(SourceLanguage::PlainText, source, fold_regions)
+}
+
+/// Projects only meaningful source scopes into sticky headers for `language`.
+///
+/// Import/include/use blocks are directives rather than enclosing semantic scopes. Filtering them
+/// here keeps every caller consistent, while comment, attribute, macro-invocation, and punctuation-
+/// only lines remain excluded. Unknown plain text keeps legacy behavior with cross-language import
+/// filtering rather than guessing a grammar.
+pub fn extract_scope_headers_for_language(
+    language: SourceLanguage,
+    source: &str,
+    fold_regions: &[FoldRange],
+) -> Vec<ScopeHeader> {
     let lines: Vec<&str> = source.lines().collect();
     let mut headers = Vec::new();
     for fold in fold_regions {
@@ -156,7 +173,7 @@ pub fn extract_scope_headers(source: &str, fold_regions: &[FoldRange]) -> Vec<Sc
             continue;
         };
         let text = line.trim();
-        if !meaningful_scope_header(text) {
+        if !meaningful_scope_header(language, text) {
             continue;
         }
         headers.push(ScopeHeader {
@@ -177,7 +194,8 @@ pub fn extract_scope_headers(source: &str, fold_regions: &[FoldRange]) -> Vec<Sc
     headers
 }
 
-fn meaningful_scope_header(text: &str) -> bool {
+/// Rejects non-scope lines before applying language-specific directive rules.
+fn meaningful_scope_header(language: SourceLanguage, text: &str) -> bool {
     if text.is_empty()
         || text
             .chars()
@@ -188,14 +206,143 @@ fn meaningful_scope_header(text: &str) -> bool {
     if text.starts_with("#") && !text[1..].starts_with(char::is_whitespace) {
         return false;
     }
-    !(text.starts_with("//")
+    if text.starts_with("//")
         || text.starts_with("/*")
         || text.starts_with('*')
         || text.starts_with("<!--")
         || text.starts_with("--")
         || text.starts_with(';')
         || text.starts_with("REM ")
-        || text.starts_with("rem "))
+        || text.starts_with("rem ")
+        || is_import_directive(language, text)
+    {
+        return false;
+    }
+    !is_attribute_or_macro_invocation(language, text)
+}
+
+/// Matches complete directive keywords so identifiers such as `using_scope` remain eligible.
+fn starts_keyword(text: &str, keyword: &str) -> bool {
+    text.strip_prefix(keyword)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
+
+/// Matches Rust `use` after plain or restricted `pub` visibility.
+fn is_rust_use(text: &str) -> bool {
+    if starts_keyword(text, "use") {
+        return true;
+    }
+    let Some(rest) = text.strip_prefix("pub") else {
+        return false;
+    };
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) && !rest.starts_with('(') {
+        return false;
+    }
+    let rest = rest.trim_start();
+    let rest = if rest.starts_with('(') {
+        rest.split_once(')').map_or(rest, |(_, tail)| tail)
+    } else {
+        rest
+    };
+    starts_keyword(rest.trim_start(), "use")
+}
+
+/// Matches Python's `from module import ...` without rejecting ordinary `from` identifiers.
+fn is_python_import(text: &str) -> bool {
+    starts_keyword(text, "import")
+        || (starts_keyword(text, "from") && text.split_whitespace().any(|part| part == "import"))
+}
+
+/// Matches JavaScript/TypeScript re-export blocks, which are module directives like imports.
+fn is_export_block(text: &str) -> bool {
+    text.strip_prefix("export").is_some_and(|rest| {
+        (rest.starts_with(char::is_whitespace) || rest.starts_with('{') || rest.starts_with('*'))
+            && (rest.trim_start().starts_with('{') || rest.trim_start().starts_with('*'))
+    })
+}
+
+/// Matches C-family preprocessor includes while allowing whitespace after `#`.
+fn is_c_include(text: &str) -> bool {
+    text.strip_prefix('#').is_some_and(|rest| {
+        let directive = rest.trim_start();
+        starts_keyword(directive, "include") || starts_keyword(directive, "import")
+    })
+}
+
+/// Matches C# namespace imports, including the `global using` form.
+fn is_csharp_using(text: &str) -> bool {
+    starts_keyword(text, "using")
+        || text.strip_prefix("global").is_some_and(|rest| {
+            rest.starts_with(char::is_whitespace) && starts_keyword(rest.trim_start(), "using")
+        })
+}
+
+/// Returns whether a fold header is an import/include/use directive for its language.
+fn is_import_directive(language: SourceLanguage, text: &str) -> bool {
+    match language {
+        SourceLanguage::Rust => is_rust_use(text),
+        SourceLanguage::C | SourceLanguage::Cpp => is_c_include(text),
+        SourceLanguage::CSharp => is_csharp_using(text),
+        SourceLanguage::Php => starts_keyword(text, "use"),
+        SourceLanguage::Python => is_python_import(text),
+        SourceLanguage::JavaScript
+        | SourceLanguage::JavaScriptJsx
+        | SourceLanguage::TypeScript
+        | SourceLanguage::TypeScriptTsx => starts_keyword(text, "import") || is_export_block(text),
+        SourceLanguage::Java
+        | SourceLanguage::Kotlin
+        | SourceLanguage::Go
+        | SourceLanguage::Scala
+        | SourceLanguage::Swift => starts_keyword(text, "import"),
+        SourceLanguage::Css | SourceLanguage::Scss => {
+            text.strip_prefix("@import").is_some_and(|rest| {
+                rest.is_empty()
+                    || rest.starts_with(char::is_whitespace)
+                    || rest.starts_with('(')
+                    || rest.starts_with('"')
+                    || rest.starts_with('\'')
+            })
+        }
+        SourceLanguage::Ruby => {
+            starts_keyword(text, "require") || starts_keyword(text, "require_relative")
+        }
+        SourceLanguage::PlainText => {
+            const AUTO_SAFE_LANGUAGES: &[SourceLanguage] = &[
+                SourceLanguage::Rust,
+                SourceLanguage::C,
+                SourceLanguage::Cpp,
+                SourceLanguage::CSharp,
+                SourceLanguage::Php,
+                SourceLanguage::Python,
+                SourceLanguage::JavaScript,
+                SourceLanguage::TypeScript,
+                SourceLanguage::Java,
+                SourceLanguage::Kotlin,
+                SourceLanguage::Go,
+                SourceLanguage::Scala,
+                SourceLanguage::Swift,
+                SourceLanguage::Css,
+                SourceLanguage::Ruby,
+            ];
+            AUTO_SAFE_LANGUAGES
+                .iter()
+                .any(|language| is_import_directive(*language, text))
+        }
+        _ => false,
+    }
+}
+
+/// Rejects Rust attributes and macro invocations but retains real `macro_rules!` definitions.
+fn is_attribute_or_macro_invocation(language: SourceLanguage, text: &str) -> bool {
+    if text.starts_with("#[") || text.starts_with("#![") {
+        return true;
+    }
+    if language != SourceLanguage::Rust || text.starts_with("macro_rules!") {
+        return false;
+    }
+    text.split_whitespace().next().is_some_and(|first| {
+        first.ends_with('!') || first.contains("!(") || first.contains("!{") || first.contains("![")
+    })
 }
 
 fn bracket_window(source: &str, caret: usize) -> (usize, usize) {

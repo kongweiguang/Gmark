@@ -19,6 +19,26 @@ use super::SourceSurfaceView;
 
 pub(super) const SOURCE_GUTTER_LEFT_PAD: f32 = 8.0;
 pub(super) const SOURCE_GUTTER_NUMBER_GAP: f32 = 8.0;
+pub(super) const SOURCE_ROW_RIGHT_PADDING: f32 = 16.0;
+/// Reserves the 12px vertical-scrollbar overlay plus a 2px gap on every wrapped row.
+pub(super) const SOURCE_SCROLLBAR_RIGHT_CLEARANCE: f32 = 14.0;
+pub(super) const MIN_EXPLICIT_SOFT_WRAP_WIDTH: f32 = 24.0;
+
+/// Computes the exact text-slot width without clamping an unmeasured viewport to a fake 1px width.
+///
+/// Row padding and scrollbar clearance are both subtracted up front. Reserving the overlay even
+/// when no thumb is visible keeps wrapping stable and prevents text from sliding beneath it.
+#[must_use]
+pub(super) fn compute_soft_wrap_text_width(viewport_width: f32, gutter_width: f32) -> f32 {
+    if !viewport_width.is_finite() || !gutter_width.is_finite() {
+        return 0.0;
+    }
+    (viewport_width
+        - gutter_width.max(0.0)
+        - SOURCE_ROW_RIGHT_PADDING
+        - SOURCE_SCROLLBAR_RIGHT_CLEARANCE)
+        .max(0.0)
+}
 
 /// Consolidated scrollbar drag state and measured monospace metrics for `SourceSurfaceView`.
 #[derive(Clone, Copy, Debug)]
@@ -400,7 +420,9 @@ impl SourceSurfaceView {
         }
         let scroll = self.scroll_handle.0.borrow().base_handle.clone();
         let bounds = scroll.bounds();
-        let viewport_text_w = (f32::from(bounds.size.width) - gutter_width - 14.0).max(0.0);
+        let viewport_text_w =
+            (f32::from(bounds.size.width) - gutter_width - SOURCE_SCROLLBAR_RIGHT_CLEARANCE)
+                .max(0.0);
         if viewport_text_w <= 1.0 {
             return (0.0, 0.0);
         }

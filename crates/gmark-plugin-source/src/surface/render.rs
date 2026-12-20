@@ -21,9 +21,8 @@ use gmark_ui::actions::{
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
-    AnyElement, Context, IntoElement, ListOffset, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Render, ScrollEvent, ScrollStrategy, Styled, Window, div, prelude::*, px,
-    uniform_list,
+    AnyElement, Context, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Render, ScrollEvent, ScrollStrategy, Styled, Window, div, prelude::*, px, uniform_list,
 };
 
 use crate::window::{SOURCE_LIST_WINDOW_ROWS, source_list_origin_for_target, source_row_height_px};
@@ -32,6 +31,7 @@ use super::SourceSurfaceView;
 use super::render_rows::{
     SourceListMetrics, SourceRowStyle, source_gutter_extra_gap, source_row_style,
 };
+use super::scroll_metrics::compute_soft_wrap_text_width;
 use super::scrollbars::HORIZONTAL_SCROLLBAR_HEIGHT;
 
 const SOURCE_FOLD_LANE_WIDTH: f32 = 18.0;
@@ -126,6 +126,7 @@ impl Render for SourceSurfaceView {
             number_width,
             fold_lane_width,
             number_text_size,
+            wrap_text_w: 0.0,
         };
 
         let banner = self.render_top_banner(cx);
@@ -301,6 +302,18 @@ impl Render for SourceSurfaceView {
 }
 
 impl SourceSurfaceView {
+    /// Returns the latest usable wrapped-text width, or zero before layout/when wrap is disabled.
+    ///
+    /// Values at or below 24px remain flexible rather than forcing a misleading tiny text slot.
+    #[must_use]
+    pub fn soft_wrap_text_width(&self) -> f32 {
+        if !self.soft_wrap_enabled() {
+            return 0.0;
+        }
+        self.wrapped_list_key
+            .map_or(0.0, |key| f32::from_bits(key.width_bits))
+    }
+
     /// Selects the variable-height list only for effective Resident soft wrap.
     fn render_source_list(
         &mut self,
@@ -377,7 +390,12 @@ impl SourceSurfaceView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bounds = self.wrapped_list_state.viewport_bounds();
-        let viewport_text_w = (f32::from(bounds.size.width) - metrics.gutter_width - 14.0).max(0.0);
+        let viewport_text_w =
+            compute_soft_wrap_text_width(f32::from(bounds.size.width), metrics.gutter_width);
+        let metrics = SourceListMetrics {
+            wrap_text_w: viewport_text_w,
+            ..metrics
+        };
         let key = WrappedListKey {
             revision: self.document.revision(),
             list_len: metrics.list_len,
@@ -385,22 +403,23 @@ impl SourceSurfaceView {
             row_height_bits: metrics.row_height.to_bits(),
             fold_generation: self.fold_projection.generation(),
         };
+        let width_changed = self
+            .wrapped_list_key
+            .is_some_and(|previous| previous.width_bits != key.width_bits);
+        // Pixel offsets refer to old continuation heights after a resize. Capture the real line
+        // before reset so narrow panes and outline toggles retain the same logical reading anchor.
+        let resize_anchor = width_changed.then(|| self.capture_soft_wrap_anchor());
         if self.wrapped_list_key != Some(key) {
             let offset = self.wrapped_list_state.scroll_px_offset_for_scrollbar();
             self.wrapped_list_state
                 .reset_with_uniform_height(metrics.list_len, px(metrics.row_height));
-            self.wrapped_list_state.set_offset_from_scrollbar(offset);
+            if !width_changed {
+                self.wrapped_list_state.set_offset_from_scrollbar(offset);
+            }
             self.wrapped_list_key = Some(key);
         }
-        if let Some(anchor) = self.pending_soft_wrap_anchor.take() {
-            let target = self
-                .fold_projection
-                .visible_line_for_real(anchor)
-                .min(metrics.list_len.saturating_sub(1));
-            self.wrapped_list_state.scroll_to(ListOffset {
-                item_ix: target,
-                offset_in_item: px(0.0),
-            });
+        if let Some(anchor) = self.pending_soft_wrap_anchor.take().or(resize_anchor) {
+            self.scroll_wrapped_to_real_anchor(anchor, metrics.list_len);
         }
 
         // Aggregate one variable-list mount batch, then prune/highlight/sync once after the frame.

@@ -39,8 +39,8 @@ pub mod syntax_checkpoint;
 pub mod syntax_window;
 
 pub use brackets::{
-    ScopeHeader, extract_scope_headers, find_identifier_occurrences, find_matching_bracket,
-    indent_guide_columns,
+    ScopeHeader, extract_scope_headers, extract_scope_headers_for_language,
+    find_identifier_occurrences, find_matching_bracket, indent_guide_columns,
 };
 pub use definition::{
     DefinitionHit, filter_usage_line_matches, find_local_definitions, identifier_at_offset,

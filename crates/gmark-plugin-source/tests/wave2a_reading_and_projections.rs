@@ -11,63 +11,12 @@ use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent, PaneItemEventSink,
 };
 use gmark_plugin_source::{
-    FoldProjectionIndex, SourceSurfaceConfig, SourceSurfaceView, VisualRowProjection,
-    compute_sticky_scopes, project_reading_ranges, source_gutter_extra_gap,
-    visual_columns_for_width, wrap_logical_line,
+    FoldProjectionIndex, SourceSurfaceConfig, SourceSurfaceView, compute_sticky_scopes,
+    project_reading_ranges, source_gutter_extra_gap,
 };
 use gmark_source_tools::ScopeHeader;
 use gpui::{CompositionEnd, EntityInputHandler as _, Focusable as _, TestAppContext};
 use tempfile::TempDir;
-
-#[test]
-fn visual_row_projection_identity_wrap_mapping_and_gutter_rules() {
-    let identity = VisualRowProjection::identity();
-    assert!(identity.rows().is_empty());
-    assert_eq!(identity.len(20), 20);
-    assert_eq!(
-        identity
-            .row(2, 20, |line| line + 10)
-            .map(|row| row.byte_range),
-        Some(0..12)
-    );
-
-    let ascii = wrap_logical_line(4, "hello world", 5);
-    let slices = ascii
-        .iter()
-        .map(|row| &"hello world"[row.byte_range.clone()])
-        .collect::<Vec<_>>();
-    assert_eq!(slices, ["hello ", "world"]);
-    assert_eq!(ascii[0].subrow, 0);
-    assert_eq!(ascii[1].subrow, 1);
-    assert_eq!(ascii[0].byte_range.end, ascii[1].byte_range.start);
-
-    let cjk_text = "你你你你你";
-    let cjk = wrap_logical_line(8, cjk_text, 4);
-    let cjk_slices = cjk
-        .iter()
-        .map(|row| &cjk_text[row.byte_range.clone()])
-        .collect::<Vec<_>>();
-    assert_eq!(cjk_slices, ["你你", "你你", "你"]);
-    for row in &cjk {
-        assert!(cjk_text.is_char_boundary(row.byte_range.start));
-        assert!(cjk_text.is_char_boundary(row.byte_range.end));
-    }
-
-    let projection = VisualRowProjection::for_line(4, "hello world", 5);
-    let projected = projection.project_range(4, 1..9, || 11);
-    assert_eq!(projected.len(), 2);
-    assert_eq!(projected[0].logical_range, 1..6);
-    assert_eq!(projected[0].local_range, 1..6);
-    assert_eq!(projected[1].logical_range, 6..9);
-    assert_eq!(projected[1].local_range, 0..3);
-    let caret = projection.project_range(4, 6..6, || 11);
-    assert_eq!(caret.len(), 1);
-    assert_eq!(caret[0].row.subrow, 1);
-    assert_eq!(caret[0].local_range, 0..0);
-    assert_eq!(VisualRowProjection::logical_offset(&ascii[1], 2), 8);
-    assert_eq!(visual_columns_for_width(80.0, 8.0), 10);
-    assert_eq!(visual_columns_for_width(f32::NAN, 8.0), 1);
-}
 
 #[test]
 fn sticky_scope_chain_enforces_five_row_and_forty_percent_caps_with_push_out() {
