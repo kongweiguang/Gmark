@@ -11,7 +11,6 @@ use gmark_ui::{
     controls::{
         Button, ButtonVariant, Dialog, DialogFooter, DialogHeader, PopupMenu, PopupMenuItem,
     },
-    i18n::I18nStrings,
     text::{TextInputSlot, text_input_host},
     theme::{Theme, ThemeManager},
 };
@@ -19,6 +18,7 @@ use gpui::{prelude::FluentBuilder, *};
 
 use crate::i18n::current_i18n;
 
+use super::context_menu::workspace_context_menu_label;
 use super::view::{WorkspaceContextMenuItem, WorkspaceOperationKind, WorkspaceSidebarView};
 
 const WARNING_ICON: &str = "icon/ui/triangle-alert.svg";
@@ -43,7 +43,7 @@ pub(super) fn render_context_menu_layer(
     let mut popup =
         PopupMenu::new("wb-workspace-context-menu").debug_selector("wb-workspace-context-menu");
     for (idx, item) in menu.items.iter().copied().enumerate() {
-        let label = context_menu_label(item, &strings);
+        let label = workspace_context_menu_label(item, view.respect_gitignore(), &strings);
         let danger = item == WorkspaceContextMenuItem::Delete;
         let weak = cx.entity().downgrade();
         let row = PopupMenuItem::new(("wb-ws-ctx-item", idx), label)
@@ -370,20 +370,4 @@ pub(super) fn render_status_message(
                 .child(message.to_owned()),
         )
         .into_any_element()
-}
-
-fn context_menu_label(item: WorkspaceContextMenuItem, strings: &I18nStrings) -> SharedString {
-    match item {
-        WorkspaceContextMenuItem::Open => strings.workspace_open.clone().into(),
-        WorkspaceContextMenuItem::NewFile => strings.workspace_new_file.clone().into(),
-        WorkspaceContextMenuItem::NewFolder => strings.workspace_new_folder.clone().into(),
-        WorkspaceContextMenuItem::Rename => strings.workspace_rename.clone().into(),
-        WorkspaceContextMenuItem::Move => strings.workspace_move.clone().into(),
-        WorkspaceContextMenuItem::CopyPath => strings.workspace_copy_path.clone().into(),
-        WorkspaceContextMenuItem::CopyRelativePath => {
-            strings.workspace_copy_relative_path.clone().into()
-        }
-        WorkspaceContextMenuItem::Refresh => strings.workspace_refresh.clone().into(),
-        WorkspaceContextMenuItem::Delete => strings.workspace_delete.clone().into(),
-    }
 }

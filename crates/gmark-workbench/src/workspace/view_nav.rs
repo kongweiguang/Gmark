@@ -248,4 +248,20 @@ impl WorkbenchWorkspaceSlot for WorkspaceSidebarSlot {
     fn sidebar_open(&self) -> Option<bool> {
         self.mirror.lock().ok().map(|mirror| mirror.sidebar_open)
     }
+
+    /// Excludes search and operation-input focus while allowing file-tree code navigation.
+    fn code_reading_focus_handle(&self, cx: &App) -> Option<gpui::FocusHandle> {
+        let view = self.view.read(cx);
+        (view.active_tab == super::view::WorkspaceSidebarTab::Files
+            && view.operation_dialog.is_none())
+        .then(|| view.focus_handle.clone())
+    }
+
+    /// Delegates the toggle to the real view so its normal rescan and notification path is reused.
+    fn toggle_respect_gitignore(&mut self, cx: &mut App) -> bool {
+        self.view.update(cx, |view, cx| {
+            view.toggle_respect_gitignore(cx);
+        });
+        true
+    }
 }

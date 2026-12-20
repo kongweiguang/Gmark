@@ -13,6 +13,7 @@ pub mod command_palette_catalog;
 mod command_palette_code_reading;
 mod command_palette_defaults;
 mod command_palette_render;
+mod command_palette_workspace;
 pub mod menu_bar;
 mod menu_bar_defaults;
 mod menu_bar_format;

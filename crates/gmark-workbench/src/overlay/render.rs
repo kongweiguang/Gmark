@@ -92,6 +92,7 @@ pub struct OverlayRenderCallbacks {
     pub active_status_mode: Option<SharedString>,
     pub active_status_line_ending: Option<SharedString>,
     pub status_picker_selected: Option<usize>,
+    pub status_picker_scroll_handle: ScrollHandle,
     pub(crate) document_diff: Option<Arc<crate::document_diff::DiffDialogState>>,
     pub(crate) on_document_diff_action: Option<DocumentDiffActionHandler>,
     pub(crate) on_conflict_chooser_action: Option<ConflictChooserActionHandler>,
@@ -269,6 +270,8 @@ fn render_transient(
                     theme,
                     visual_prefs,
                     strings,
+                    scroll_handle: &callbacks.status_picker_scroll_handle,
+                    viewport_width: callbacks.window_viewport_size.map(|(width, _)| width),
                 },
             )
         }
@@ -446,7 +449,8 @@ fn render_view_mode_picker_popover(
         .bg(material.background)
         .border(px(d.dialog_border_width))
         .border_color(material.border)
-        .rounded(px(10.0))
+        .overflow_hidden()
+        .rounded(px(d.menu_panel_radius))
         .when(show_shadow, |this| this.shadow_lg())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .children(rows);

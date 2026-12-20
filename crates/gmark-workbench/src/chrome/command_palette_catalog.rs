@@ -19,6 +19,9 @@ use crate::i18n::is_chinese_strings;
 
 const MAX_PALETTE_RESULTS: usize = 100;
 
+/// Workbench-local custom command for toggling file-tree `.gitignore` filtering.
+pub const TOGGLE_WORKSPACE_GITIGNORE_COMMAND: &str = "workspace:toggle_respect_gitignore";
+
 /// 命令面板与菜单项的能力前置条件，严格映射到 `DocumentCapabilities`。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CommandCapabilityRequirement {

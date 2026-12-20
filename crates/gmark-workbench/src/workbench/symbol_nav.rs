@@ -179,6 +179,9 @@ impl Workbench {
     }
 
     /// Executes a validated picker command, rejecting stale generations and bad indices.
+    ///
+    /// The candidate is cloned before teardown so mouse, keyboard, and direct dispatch all close
+    /// the picker and invalidate every remaining candidate before focus moves to the exact target.
     pub(super) fn dispatch_symbol_candidate_command(
         &mut self,
         raw: &str,
@@ -189,10 +192,20 @@ impl Workbench {
         if generation != self.symbol_navigation.generation {
             return Some(CommandDispatchResult::Ignored);
         }
-        let candidate = self.symbol_navigation.candidates.get(index)?.clone();
+        let Some(candidate) = self.symbol_navigation.candidates.get(index).cloned() else {
+            return Some(CommandDispatchResult::Ignored);
+        };
         let origin = self.symbol_navigation.origin.clone();
         let target = candidate_navigation_spot(&candidate);
+
+        self.set_status_picker_selected(None);
+        let _ = self.overlays.close_transient(window, cx);
+        self.symbol_navigation.candidates.clear();
+        self.symbol_navigation.origin = None;
+        self.symbol_navigation.generation = generation.wrapping_add(1);
+
         let jumped = self.open_and_jump_from(origin, target, true, window, cx);
+        cx.notify();
         Some(if jumped {
             CommandDispatchResult::Handled
         } else {

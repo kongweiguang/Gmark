@@ -7,7 +7,10 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{ClipboardItem, Context, Pixels, Point, Window};
+use gmark_ui::i18n::I18nStrings;
+use gpui::{ClipboardItem, Context, Pixels, Point, SharedString, Window};
+
+use crate::i18n::is_chinese_strings;
 
 use super::paths::{paths_match, relative_display};
 use super::routing::WorkspaceAction;
@@ -16,6 +19,38 @@ use super::view::{
     WorkspaceContextMenuItem, WorkspaceContextMenuState, WorkspaceContextTarget,
     WorkspaceOperationKind, WorkspaceSidebarView,
 };
+
+/// Returns a localized context-menu label, including the current `.gitignore` toggle state.
+///
+/// The checked mark makes the action discoverable without adding a persistent file-tree toolbar.
+#[must_use]
+pub fn workspace_context_menu_label(
+    item: WorkspaceContextMenuItem,
+    respect_gitignore: bool,
+    strings: &I18nStrings,
+) -> SharedString {
+    match item {
+        WorkspaceContextMenuItem::Open => strings.workspace_open.clone().into(),
+        WorkspaceContextMenuItem::NewFile => strings.workspace_new_file.clone().into(),
+        WorkspaceContextMenuItem::NewFolder => strings.workspace_new_folder.clone().into(),
+        WorkspaceContextMenuItem::Rename => strings.workspace_rename.clone().into(),
+        WorkspaceContextMenuItem::Move => strings.workspace_move.clone().into(),
+        WorkspaceContextMenuItem::CopyPath => strings.workspace_copy_path.clone().into(),
+        WorkspaceContextMenuItem::CopyRelativePath => {
+            strings.workspace_copy_relative_path.clone().into()
+        }
+        WorkspaceContextMenuItem::Refresh => strings.workspace_refresh.clone().into(),
+        WorkspaceContextMenuItem::ToggleRespectGitignore => {
+            let checked = if respect_gitignore { "☑" } else { "☐" };
+            if is_chinese_strings(strings) {
+                format!("{checked} 遵循 .gitignore").into()
+            } else {
+                format!("{checked} Respect .gitignore").into()
+            }
+        }
+        WorkspaceContextMenuItem::Delete => strings.workspace_delete.clone().into(),
+    }
+}
 
 impl WorkspaceSidebarView {
     /// 在具体文件或目录节点上打开上下文菜单；若窗口级存在模态弹窗则拒绝打开以保持互斥。
@@ -41,6 +76,7 @@ impl WorkspaceSidebarView {
                 WorkspaceContextMenuItem::CopyPath,
                 WorkspaceContextMenuItem::CopyRelativePath,
                 WorkspaceContextMenuItem::Refresh,
+                WorkspaceContextMenuItem::ToggleRespectGitignore,
             ];
             if !is_root {
                 items.push(WorkspaceContextMenuItem::Rename);
@@ -94,6 +130,7 @@ impl WorkspaceSidebarView {
                 WorkspaceContextMenuItem::NewFile,
                 WorkspaceContextMenuItem::NewFolder,
                 WorkspaceContextMenuItem::Refresh,
+                WorkspaceContextMenuItem::ToggleRespectGitignore,
             ],
         });
         cx.notify();
@@ -214,6 +251,9 @@ impl WorkspaceSidebarView {
                 if let Some(root) = self.root.clone() {
                     self.start_scan(root, cx);
                 }
+            }
+            WorkspaceContextMenuItem::ToggleRespectGitignore => {
+                self.toggle_respect_gitignore(cx);
             }
             WorkspaceContextMenuItem::Delete => {
                 if !target.is_blank_area() {

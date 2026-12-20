@@ -35,7 +35,9 @@ use std::sync::Arc;
 use anyhow::Result;
 use gmark_config::{WorkspaceSession, WorkspaceSessionTab};
 use gmark_document_core::FormatId;
-use gpui::{App, Context, EventEmitter, FocusHandle, Focusable, SharedString, Window};
+use gpui::{
+    App, Context, EventEmitter, FocusHandle, Focusable, ScrollHandle, SharedString, Window,
+};
 use uuid::Uuid;
 
 use crate::chrome::{NoopChromeSlot, WorkbenchChromeSlot};
@@ -111,6 +113,7 @@ pub struct Workbench {
     symbol_navigation: symbol_nav::SymbolNavigationState,
     host_hooks: hooks::WorkbenchHostHooks,
     modal_aux: hooks::WorkbenchModalAuxState,
+    pub(super) status_picker_scroll_handle: ScrollHandle,
 }
 
 impl Workbench {
@@ -141,6 +144,7 @@ impl Workbench {
             symbol_navigation: symbol_nav::SymbolNavigationState::default(),
             host_hooks: hooks::WorkbenchHostHooks::default(),
             modal_aux: hooks::WorkbenchModalAuxState::default(),
+            status_picker_scroll_handle: ScrollHandle::new(),
         }
     }
 
@@ -173,6 +177,7 @@ impl Workbench {
             symbol_navigation: symbol_nav::SymbolNavigationState::default(),
             host_hooks: hooks::WorkbenchHostHooks::default(),
             modal_aux: hooks::WorkbenchModalAuxState::default(),
+            status_picker_scroll_handle: ScrollHandle::new(),
         })
     }
 
@@ -194,6 +199,15 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Toggles `.gitignore` filtering through the installed workspace slot, if it supports one.
+    pub fn toggle_workspace_gitignore(&mut self, cx: &mut Context<Self>) -> bool {
+        let toggled = self.workspace_slot.toggle_respect_gitignore(cx);
+        if toggled {
+            cx.notify();
+        }
+        toggled
+    }
+
     #[must_use]
     pub const fn window_id(&self) -> Uuid {
         self.window_id
@@ -205,6 +219,16 @@ impl Workbench {
     #[must_use]
     pub fn overlays(&self) -> &OverlayStack {
         &self.overlays
+    }
+    /// Returns the current picker highlight for interaction diagnostics and regression tests.
+    #[must_use]
+    pub fn status_picker_selected_index(&self) -> Option<usize> {
+        self.modal_aux.status_picker_selected
+    }
+    /// Returns the shared scroll handle whose direct children are the picker option rows.
+    #[must_use]
+    pub fn status_picker_scroll_handle(&self) -> ScrollHandle {
+        self.status_picker_scroll_handle.clone()
     }
     #[must_use]
     pub fn factories(&self) -> &Arc<PluginFactoryRegistry> {
