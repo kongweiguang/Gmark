@@ -1,0 +1,101 @@
+// @author kongweiguang
+
+//! Shared language-category icons and semantic colors for workspace tree and search rows.
+
+use std::path::Path;
+
+use gmark_ui::theme::Theme;
+use gpui::Hsla;
+
+const MARKDOWN_ICON: &str = "icon/workspace/markdown.svg";
+const TYPST_ICON: &str = "icon/ui/type.svg";
+const IMAGE_ICON: &str = "icon/ui/image.svg";
+const CODE_ICON: &str = "icon/ui/code.svg";
+const SHELL_ICON: &str = "icon/ui/source.svg";
+const CONFIG_ICON: &str = "icon/ui/settings.svg";
+const DATA_ICON: &str = "icon/ui/table.svg";
+const FILE_ICON: &str = "icon/ui/file.svg";
+
+/// 文件图标的语义分类；分类与颜色集中在此，避免树与搜索结果出现两套规则。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileIconCategory {
+    Markdown,
+    Typst,
+    Image,
+    Code,
+    ShellScript,
+    ConfigMarkup,
+    DataTable,
+    Plain,
+}
+
+/// 按扩展名及少量无扩展名特殊文件名返回稳定的文件分类。
+#[must_use]
+pub fn workspace_file_icon_category_for_path(path: &Path) -> FileIconCategory {
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(
+        file_name.as_str(),
+        "makefile" | "justfile" | "dockerfile" | "containerfile"
+    ) {
+        return FileIconCategory::ShellScript;
+    }
+    if matches!(
+        file_name.as_str(),
+        ".gitignore" | ".editorconfig" | ".env" | "cargo.lock"
+    ) {
+        return FileIconCategory::ConfigMarkup;
+    }
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "md" | "markdown" => FileIconCategory::Markdown,
+        "typ" | "typst" => FileIconCategory::Typst,
+        "svg" | "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "ico" => FileIconCategory::Image,
+        "rs" | "go" | "py" | "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "c" | "h" | "cpp"
+        | "hpp" | "cc" | "cs" | "java" | "kt" | "kts" | "zig" | "scala" | "rb" | "php" | "lua"
+        | "swift" | "sql" | "vue" | "svelte" | "nix" | "proto" | "graphql" | "gql" | "html"
+        | "css" | "scss" | "sass" | "less" | "diff" | "patch" => FileIconCategory::Code,
+        "sh" | "bash" | "zsh" | "ps1" | "psm1" | "bat" | "cmd" => FileIconCategory::ShellScript,
+        "toml" | "yaml" | "yml" | "json" | "jsonc" | "xml" | "ini" | "conf" | "cfg" | "env" => {
+            FileIconCategory::ConfigMarkup
+        }
+        "csv" | "tsv" | "jsonl" | "ndjson" => FileIconCategory::DataTable,
+        _ => FileIconCategory::Plain,
+    }
+}
+
+/// 返回分类对应的现有 SVG 资源，不引入重复的语言图标资产。
+#[must_use]
+pub fn workspace_file_icon_for_path(path: &Path) -> &'static str {
+    match workspace_file_icon_category_for_path(path) {
+        FileIconCategory::Markdown => MARKDOWN_ICON,
+        FileIconCategory::Typst => TYPST_ICON,
+        FileIconCategory::Image => IMAGE_ICON,
+        FileIconCategory::Code => CODE_ICON,
+        FileIconCategory::ShellScript => SHELL_ICON,
+        FileIconCategory::ConfigMarkup => CONFIG_ICON,
+        FileIconCategory::DataTable => DATA_ICON,
+        FileIconCategory::Plain => FILE_ICON,
+    }
+}
+
+/// 从语义主题令牌选择克制的分类颜色，浅色与深色主题均不使用裸色值。
+#[must_use]
+pub fn workspace_file_icon_color_for_path(path: &Path, theme: &Theme) -> Hsla {
+    let wb = &theme.colors.workbench;
+    match workspace_file_icon_category_for_path(path) {
+        FileIconCategory::Markdown | FileIconCategory::Typst => wb.accent,
+        FileIconCategory::Image | FileIconCategory::DataTable => wb.info,
+        FileIconCategory::Code => wb.text_secondary,
+        FileIconCategory::ShellScript => wb.success,
+        FileIconCategory::ConfigMarkup => wb.warning,
+        FileIconCategory::Plain => wb.text_tertiary,
+    }
+}

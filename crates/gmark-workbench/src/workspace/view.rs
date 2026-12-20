@@ -23,9 +23,12 @@ use crate::workbench::Workbench;
 use super::file_ops::{
     UnconfiguredTrashPort, WorkspaceDeletePlan, WorkspaceMovePlan, WorkspaceTrashPort,
 };
-use super::paths::normalize_workspace_path;
+use super::paths::{normalize_workspace_path, paths_match};
 use super::routing::{WorkspaceAction, WorkspaceActionSink};
-use super::tree::{WorkspaceScanOptions, WorkspaceScanState, WorkspaceTreeNode, scan_workspace};
+use super::tree::{
+    WorkspaceScanOptions, WorkspaceScanResult, WorkspaceScanState, WorkspaceTreeNode,
+    scan_workspace,
+};
 use super::view_search::WorkspaceSearchPanelState;
 
 pub(super) const SIDEBAR_DEFAULT_WIDTH: f32 = 256.0;
@@ -142,6 +145,9 @@ pub struct WorkspaceSidebarView {
     pub(super) slot_mirror: Arc<Mutex<WorkspaceSlotMirror>>,
     pub(super) active_tab: WorkspaceSidebarTab,
     pub(super) show_hidden_files: bool,
+    pub(super) respect_gitignore: bool,
+    pub(super) scan_truncated: bool,
+    pub(super) ignored_skipped: usize,
     pub(super) root: Option<PathBuf>,
     pub(super) file_tree: Option<WorkspaceTreeNode>,
     pub(super) all_files: Vec<PathBuf>,
@@ -188,6 +194,9 @@ impl WorkspaceSidebarView {
             slot_mirror: Arc::new(Mutex::new(WorkspaceSlotMirror::default())),
             active_tab: WorkspaceSidebarTab::Files,
             show_hidden_files: false,
+            respect_gitignore: true,
+            scan_truncated: false,
+            ignored_skipped: 0,
             root: None,
             file_tree: None,
             all_files: Vec::new(),
@@ -248,6 +257,10 @@ impl WorkspaceSidebarView {
         self.root = Some(normalized.clone());
         self.sync_slot_mirror();
         self.selected_path = None;
+        self.focused_file_path = None;
+        self.expanded.clear();
+        self.scan_truncated = false;
+        self.ignored_skipped = 0;
         self.context_menu = None;
         self.operation_dialog = None;
         self.operation_error = None;
@@ -258,23 +271,12 @@ impl WorkspaceSidebarView {
     /// 同步执行一次文件树扫描并刷新快照（适用于无头测试或显式刷新）。
     pub fn scan_root_sync(&mut self, root: PathBuf, cx: &mut Context<Self>) -> anyhow::Result<()> {
         let normalized = normalize_workspace_path(&root);
-        let options = WorkspaceScanOptions {
-            show_hidden_files: self.show_hidden_files,
-            pinned_empty_directories: self.pinned_empty_directories.iter().cloned().collect(),
-            ..WorkspaceScanOptions::default()
-        };
+        let options = self.scan_options();
         let cancelled = AtomicBool::new(false);
         let result = scan_workspace(&normalized, &options, &cancelled)?;
         self.scan_generation = self.scan_generation.wrapping_add(1);
-        let root_id = result.tree.id.clone();
-        self.root = Some(result.root);
-        self.file_tree = Some(result.tree);
-        self.all_files = result.all_files;
-        self.expanded.insert(root_id);
-        self.scan_state = WorkspaceScanState::Ready {
-            generation: self.scan_generation,
-        };
-        self.sync_slot_mirror();
+        let generation = self.scan_generation;
+        self.apply_scan_result(result, generation);
         cx.notify();
         Ok(())
     }
@@ -289,11 +291,7 @@ impl WorkspaceSidebarView {
         let cancel = Arc::new(AtomicBool::new(false));
         self.scan_cancel = Some(Arc::clone(&cancel));
         self.scan_state = WorkspaceScanState::Scanning { generation };
-        let options = WorkspaceScanOptions {
-            show_hidden_files: self.show_hidden_files,
-            pinned_empty_directories: self.pinned_empty_directories.iter().cloned().collect(),
-            ..WorkspaceScanOptions::default()
-        };
+        let options = self.scan_options();
         self.scan_task = Some(cx.spawn(async move |this, cx| {
             let scanned = cx
                 .background_spawn(async move { scan_workspace(&root, &options, &cancel) })
@@ -305,13 +303,7 @@ impl WorkspaceSidebarView {
                 view.scan_task = None;
                 match scanned {
                     Ok(result) => {
-                        let root_id = result.tree.id.clone();
-                        view.root = Some(result.root);
-                        view.file_tree = Some(result.tree);
-                        view.all_files = result.all_files;
-                        view.expanded.insert(root_id);
-                        view.scan_state = WorkspaceScanState::Ready { generation };
-                        view.sync_slot_mirror();
+                        view.apply_scan_result(result, generation);
                     }
                     Err(error) => {
                         view.scan_state = WorkspaceScanState::Failed {
@@ -335,6 +327,38 @@ impl WorkspaceSidebarView {
         }
     }
 
+    /// 构造同步与后台扫描共用的选项，避免两个入口的 `.gitignore` 行为漂移。
+    fn scan_options(&self) -> WorkspaceScanOptions {
+        WorkspaceScanOptions {
+            show_hidden_files: self.show_hidden_files,
+            respect_gitignore: self.respect_gitignore,
+            pinned_empty_directories: self.pinned_empty_directories.iter().cloned().collect(),
+            ..WorkspaceScanOptions::default()
+        }
+    }
+
+    /// 应用一次成功快照；同根重扫保留基于稳定路径 ID 的展开态与选中路径。
+    fn apply_scan_result(&mut self, result: WorkspaceScanResult, generation: u64) {
+        let same_root = self
+            .root
+            .as_deref()
+            .is_some_and(|root| paths_match(root, &result.root));
+        if !same_root {
+            self.expanded.clear();
+            self.selected_path = None;
+            self.focused_file_path = None;
+        }
+        let root_id = result.tree.id.clone();
+        self.root = Some(result.root);
+        self.file_tree = Some(result.tree);
+        self.all_files = result.all_files;
+        self.scan_truncated = result.truncated;
+        self.ignored_skipped = result.ignored_skipped;
+        self.expanded.insert(root_id);
+        self.scan_state = WorkspaceScanState::Ready { generation };
+        self.sync_slot_mirror();
+    }
+
     /// 切换是否显示隐藏文件并重新扫描当前工作区。
     pub fn set_show_hidden_files(&mut self, show: bool, cx: &mut Context<Self>) {
         if self.show_hidden_files == show {
@@ -344,6 +368,43 @@ impl WorkspaceSidebarView {
         if let Some(root) = self.root.clone() {
             self.start_scan(root, cx);
         }
+    }
+
+    /// 切换是否遵循 `.gitignore` 并重扫；关闭时仅放行忽略项，`.git` 与符号链接仍跳过。
+    pub fn set_respect_gitignore(&mut self, respect: bool, cx: &mut Context<Self>) {
+        if self.respect_gitignore == respect {
+            return;
+        }
+        self.respect_gitignore = respect;
+        if let Some(root) = self.root.clone() {
+            self.start_scan(root, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// 切换 `.gitignore` 过滤，供树内紧凑按钮与键盘/测试调用方共用。
+    pub fn toggle_respect_gitignore(&mut self, cx: &mut Context<Self>) {
+        let next = !self.respect_gitignore;
+        self.set_respect_gitignore(next, cx);
+    }
+
+    /// 返回当前树是否遵循 `.gitignore`。
+    #[must_use]
+    pub fn respect_gitignore(&self) -> bool {
+        self.respect_gitignore
+    }
+
+    /// 返回当前快照是否因上限或局部读取失败而不完整。
+    #[must_use]
+    pub fn scan_truncated(&self) -> bool {
+        self.scan_truncated
+    }
+
+    /// 返回本次扫描因 `.gitignore` 跳过的直接条目数。
+    #[must_use]
+    pub fn ignored_skipped(&self) -> usize {
+        self.ignored_skipped
     }
 
     /// 切换侧栏展开/收起状态。

@@ -5,19 +5,17 @@
 //! 扫描在后台线程执行，始终跳过 `.git`、隐藏项（按选项）与符号链接，UI 线程仅消费快照或
 //! 执行增量树更新。
 
+mod scan;
+
 use std::collections::HashSet;
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context as _, Result, anyhow, bail};
-
-use super::paths::strip_windows_verbatim_prefix;
 pub use super::paths::{
     canonicalize_parent_preserving_leaf, file_node_id, normalize_workspace_path, path_is_within,
     paths_match, relative_display, stable_node_hash, workspace_path_has_dot_hidden_component,
     workspace_path_is_git_metadata_dir, workspace_path_is_hidden,
 };
+pub use scan::{WorkspaceScanOptions, WorkspaceScanResult, scan_workspace};
 
 /// 默认单次扫描最大条目数上限，防止用户误选巨型目录拖垮 UI。
 pub const WORKSPACE_SCAN_MAX_ENTRIES: usize = 20_000;
@@ -68,26 +66,6 @@ pub struct VisibleTreeRow {
     pub parent_id: Option<String>,
 }
 
-/// 文件树扫描配置。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WorkspaceScanOptions {
-    pub show_hidden_files: bool,
-    pub max_entries: usize,
-    pub max_depth: usize,
-    pub pinned_empty_directories: Vec<PathBuf>,
-}
-
-impl Default for WorkspaceScanOptions {
-    fn default() -> Self {
-        Self {
-            show_hidden_files: false,
-            max_entries: WORKSPACE_SCAN_MAX_ENTRIES,
-            max_depth: WORKSPACE_SCAN_MAX_DEPTH,
-            pinned_empty_directories: Vec::new(),
-        }
-    }
-}
-
 /// 文件树后台扫描的可观察状态机。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum WorkspaceScanState {
@@ -103,88 +81,6 @@ pub enum WorkspaceScanState {
         generation: u64,
         error: String,
     },
-}
-
-/// 一次完整后台扫描的结果快照。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WorkspaceScanResult {
-    pub root: PathBuf,
-    pub tree: WorkspaceTreeNode,
-    pub all_files: Vec<PathBuf>,
-}
-
-/// 在后台安全扫描工作区目录树；跳过 `.git`、符号链接及超额条目，并合并置顶空目录。
-pub fn scan_workspace(
-    path: &Path,
-    options: &WorkspaceScanOptions,
-    cancelled: &AtomicBool,
-) -> Result<WorkspaceScanResult> {
-    if cancelled.load(Ordering::Acquire) {
-        bail!("workspace scan cancelled");
-    }
-    let canonical_root = fs::canonicalize(path)
-        .with_context(|| format!("failed to resolve workspace root '{}'", path.display()))?;
-    let root_path = strip_windows_verbatim_prefix(&canonical_root);
-    if !root_path.is_dir() {
-        bail!(
-            "workspace root is not a directory: '{}'",
-            root_path.display()
-        );
-    }
-
-    let mut root_node = make_dir_node(&root_path);
-    let mut walk_ctx = ScanWalkContext {
-        root: &root_path,
-        options,
-        cancelled,
-        entry_count: 0,
-        all_files: Vec::new(),
-    };
-    walk_dir_recursive(&root_path, 0, &mut walk_ctx, &mut root_node)?;
-    let mut entry_count = walk_ctx.entry_count;
-    let mut all_files = walk_ctx.all_files;
-
-    for pinned in &options.pinned_empty_directories {
-        if cancelled.load(Ordering::Acquire) {
-            bail!("workspace scan cancelled");
-        }
-        let Ok(resolved) = fs::canonicalize(pinned) else {
-            continue;
-        };
-        let resolved = strip_windows_verbatim_prefix(&resolved);
-        if !resolved.is_dir()
-            || !path_is_within(&resolved, &root_path)
-            || workspace_path_is_git_metadata_dir(&root_path, &resolved)
-            || (!options.show_hidden_files && workspace_path_is_hidden(&root_path, &resolved))
-        {
-            continue;
-        }
-        let added = insert_workspace_directory(&mut root_node, &root_path, &resolved);
-        entry_count = entry_count
-            .checked_add(added)
-            .ok_or_else(|| anyhow!("workspace scan entry count overflow"))?;
-        if entry_count > options.max_entries {
-            bail!(
-                "workspace scan exceeds the {}-entry limit",
-                options.max_entries
-            );
-        }
-    }
-
-    sort_workspace_tree(&mut root_node);
-    all_files.sort_by(|left, right| {
-        let l = relative_display(&root_path, left);
-        let r = relative_display(&root_path, right);
-        l.to_lowercase()
-            .cmp(&r.to_lowercase())
-            .then_with(|| l.cmp(&r))
-    });
-
-    Ok(WorkspaceScanResult {
-        root: root_path,
-        tree: root_node,
-        all_files,
-    })
 }
 
 /// 对文件树执行不区分大小写的路径/名称过滤，仅保留命中节点及其祖先目录链。
@@ -240,8 +136,18 @@ pub fn insert_workspace_directory(
     base: &Path,
     directory: &Path,
 ) -> usize {
+    insert_workspace_directory_bounded(root, base, directory, usize::MAX).0
+}
+
+/// 在剩余条目预算内插入目录链；预算耗尽时保留已经插入的前缀并报告截断。
+fn insert_workspace_directory_bounded(
+    root: &mut WorkspaceTreeNode,
+    base: &Path,
+    directory: &Path,
+    limit: usize,
+) -> (usize, bool) {
     let Ok(relative) = directory.strip_prefix(base) else {
-        return 0;
+        return (0, false);
     };
     let mut current = root;
     let mut dir_path = base.to_path_buf();
@@ -254,6 +160,9 @@ pub fn insert_workspace_directory(
         let idx = match existing {
             Some(i) => i,
             None => {
+                if added >= limit {
+                    return (added, true);
+                }
                 added += 1;
                 current.children.push(make_dir_node(&dir_path));
                 current.children.len() - 1
@@ -261,7 +170,7 @@ pub fn insert_workspace_directory(
         };
         current = &mut current.children[idx];
     }
-    added
+    (added, false)
 }
 
 /// 从树快照中移除目标路径节点（目录或文件）。
@@ -303,70 +212,6 @@ pub fn sort_workspace_tree(node: &mut WorkspaceTreeNode) {
     for child in &mut node.children {
         sort_workspace_tree(child);
     }
-}
-
-struct ScanWalkContext<'a> {
-    root: &'a Path,
-    options: &'a WorkspaceScanOptions,
-    cancelled: &'a AtomicBool,
-    entry_count: usize,
-    all_files: Vec<PathBuf>,
-}
-
-fn walk_dir_recursive(
-    dir: &Path,
-    depth: usize,
-    ctx: &mut ScanWalkContext<'_>,
-    tree_node: &mut WorkspaceTreeNode,
-) -> Result<()> {
-    if depth >= ctx.options.max_depth {
-        bail!(
-            "workspace scan exceeds the {}-level depth limit",
-            ctx.options.max_depth
-        );
-    }
-    let read_dir =
-        fs::read_dir(dir).with_context(|| format!("failed to read '{}'", dir.display()))?;
-    for entry_result in read_dir {
-        if ctx.cancelled.load(Ordering::Acquire) {
-            bail!("workspace scan cancelled");
-        }
-        let entry = entry_result
-            .with_context(|| format!("failed to inspect entry under '{}'", dir.display()))?;
-        let file_type = entry.file_type().with_context(|| {
-            format!("failed to read file type for '{}'", entry.path().display())
-        })?;
-        if file_type.is_symlink() {
-            continue;
-        }
-        let entry_path = strip_windows_verbatim_prefix(&entry.path());
-        if workspace_path_is_git_metadata_dir(ctx.root, &entry_path) {
-            continue;
-        }
-        if !ctx.options.show_hidden_files && workspace_path_is_hidden(ctx.root, &entry_path) {
-            continue;
-        }
-        ctx.entry_count = ctx
-            .entry_count
-            .checked_add(1)
-            .ok_or_else(|| anyhow!("workspace scan entry count overflow"))?;
-        if ctx.entry_count > ctx.options.max_entries {
-            bail!(
-                "workspace scan exceeds the {}-entry limit",
-                ctx.options.max_entries
-            );
-        }
-
-        if file_type.is_dir() {
-            let mut child = make_dir_node(&entry_path);
-            walk_dir_recursive(&entry_path, depth + 1, ctx, &mut child)?;
-            tree_node.children.push(child);
-        } else if file_type.is_file() {
-            ctx.all_files.push(entry_path.clone());
-            tree_node.children.push(make_file_node(&entry_path));
-        }
-    }
-    Ok(())
 }
 
 fn filter_node(node: &WorkspaceTreeNode, needle: &str, is_root: bool) -> Option<WorkspaceTreeNode> {
