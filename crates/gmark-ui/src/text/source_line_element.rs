@@ -23,7 +23,7 @@ use super::source_layout::{
 };
 use super::source_line::SourceLine;
 use super::source_line_quads::{
-    LineQuadContext, PreparedLineQuads, build_base_runs, build_line_quads,
+    LineQuadContext, PreparedLineQuads, build_base_runs, build_line_quads, paint_code_reading_quads,
 };
 use crate::theme::ThemeManager;
 
@@ -261,7 +261,7 @@ impl Element for SourceLineElement {
         )
     }
 
-    /// Computes horizontal pan, selection quads (suppressed on active find overlap), find quads, and caret.
+    /// Computes horizontal pan and paint-only overlays below selection, find matches, and caret.
     fn prepaint(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -349,6 +349,7 @@ impl Element for SourceLineElement {
         }
     }
 
+    /// Paints guides, occurrences, and brackets before selection/find/text so glyphs stay legible.
     /// 使用与排版相同的字号定位行号，避免滚动、光标和正文各自偏移。
     fn paint(
         &mut self,
@@ -377,6 +378,7 @@ impl Element for SourceLineElement {
             window.paint_quad(separator);
         }
 
+        let painted_code_reading_quads = paint_code_reading_quads(&mut prepaint.quads, window);
         let painted_selection_quads = prepaint.quads.selection_quads.len();
         let painted_find_quads = prepaint.quads.find_match_quads.len();
 
@@ -483,6 +485,7 @@ impl Element for SourceLineElement {
             input.last_line_height = line_height;
             input.last_painted_selection_quads = painted_selection_quads;
             input.last_painted_find_quads = painted_find_quads;
+            input.last_painted_code_reading_quads = painted_code_reading_quads;
         });
     }
 }

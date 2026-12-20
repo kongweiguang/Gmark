@@ -478,6 +478,7 @@ const LEGACY_SELECT_ALL_IDS: &[&str] = &[
 ];
 
 mod active_overrides;
+mod code_reading;
 mod definitions;
 mod shortcuts;
 
@@ -489,6 +490,7 @@ pub fn init(cx: &mut App) {
 pub use active_overrides::{
     ActiveShortcutOverrides, active_shortcut_overrides, resolved_active_shortcut_keys,
 };
+pub use code_reading::*;
 pub use shortcuts::{
     format_shortcut_for_display, format_shortcut_for_platform, host_operating_system,
     init_with_keybindings, install_keybindings, normalize_shortcut_config, normalize_shortcut_keys,

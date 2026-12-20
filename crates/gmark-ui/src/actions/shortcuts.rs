@@ -451,6 +451,7 @@ fn key_binding_for(
     .ok()
 }
 
+/// Resolves legacy and code-reading bindings, installing the dedicated context last.
 pub fn resolved_keybindings(config: &BTreeMap<String, Vec<String>>, cx: &App) -> Vec<KeyBinding> {
     let normalized = normalize_shortcut_config(config);
     let mut bindings = Vec::new();
@@ -464,6 +465,9 @@ pub fn resolved_keybindings(config: &BTreeMap<String, Vec<String>>, cx: &App) ->
                 key_binding_for(definition.command, key, definition.context, cx)
             }));
     }
+    bindings.extend(super::code_reading::resolved_code_reading_keybindings(
+        config, cx,
+    ));
     bindings
 }
 

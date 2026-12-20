@@ -19,6 +19,7 @@ mod source_line_edit_actions;
 mod source_line_element;
 mod source_line_ime;
 mod source_line_nav;
+mod source_line_overlays;
 mod source_line_quads;
 
 pub use ime::{
