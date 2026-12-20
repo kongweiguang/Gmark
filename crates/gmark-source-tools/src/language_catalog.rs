@@ -1,0 +1,51 @@
+// @author kongweiguang
+
+//! Stable language-picker catalog data.
+
+use crate::language::SourceLanguage;
+
+/// Every language known to the domain layer, in stable picker order.
+pub const ALL_SOURCE_LANGUAGES: &[SourceLanguage] = &[
+    SourceLanguage::PlainText,
+    SourceLanguage::Rust,
+    SourceLanguage::JavaScript,
+    SourceLanguage::JavaScriptJsx,
+    SourceLanguage::TypeScript,
+    SourceLanguage::TypeScriptTsx,
+    SourceLanguage::Json,
+    SourceLanguage::JsonLines,
+    SourceLanguage::Markdown,
+    SourceLanguage::Bash,
+    SourceLanguage::C,
+    SourceLanguage::Cpp,
+    SourceLanguage::CSharp,
+    SourceLanguage::Css,
+    SourceLanguage::Scss,
+    SourceLanguage::Go,
+    SourceLanguage::Html,
+    SourceLanguage::Xml,
+    SourceLanguage::Vue,
+    SourceLanguage::Svelte,
+    SourceLanguage::Java,
+    SourceLanguage::Kotlin,
+    SourceLanguage::Scala,
+    SourceLanguage::Php,
+    SourceLanguage::Python,
+    SourceLanguage::Ruby,
+    SourceLanguage::Yaml,
+    SourceLanguage::Toml,
+    SourceLanguage::Ini,
+    SourceLanguage::Sql,
+    SourceLanguage::GraphQL,
+    SourceLanguage::Protobuf,
+    SourceLanguage::Lua,
+    SourceLanguage::Swift,
+    SourceLanguage::PowerShell,
+    SourceLanguage::Batch,
+    SourceLanguage::Nix,
+    SourceLanguage::Zig,
+    SourceLanguage::Diff,
+    SourceLanguage::Containerfile,
+    SourceLanguage::Mermaid,
+    SourceLanguage::Typst,
+];

@@ -236,10 +236,10 @@ fn source_rows_keep_multiline_sql_context() {
     not(feature = "code-highlight-official")
 ))]
 #[test]
-fn core_without_official_grammars_remains_a_safe_fallback() {
+fn core_without_official_grammars_uses_the_lexical_fallback() {
     let highlighted = highlight_source(SourceLanguage::Rust, "fn answer() {}");
-    assert_eq!(highlighted.engine, HighlightEngine::PlainTextFallback);
-    assert!(highlighted.spans.is_empty());
+    assert_eq!(highlighted.engine, HighlightEngine::LexicalFallback);
+    assert!(!highlighted.spans.is_empty());
 }
 
 #[test]

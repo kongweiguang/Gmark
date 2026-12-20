@@ -44,6 +44,8 @@ pub enum HighlightEngine {
     TreeSitter,
     /// Typst 使用官方 `typst-syntax` 语法分析器高亮。
     TypstSyntax,
+    /// 无 grammar 时使用纯 Rust 词法表高亮，保留注释、字符串和关键字。
+    LexicalFallback,
     /// 未启用 grammar、解析失败或语言未知时的安全空 token 回退。
     PlainTextFallback,
 }
@@ -125,6 +127,15 @@ fn highlight_source_inner(
 
     if cancellation.is_some_and(|flag| flag.load(Ordering::Relaxed) != 0) {
         return None;
+    }
+    if crate::lexical_fallback::supports_lexical_fallback(language) {
+        let spans =
+            crate::lexical_fallback::highlight_lexical_cancellable(language, source, cancellation)?;
+        return Some(HighlightResult {
+            language,
+            spans,
+            engine: HighlightEngine::LexicalFallback,
+        });
     }
     Some(HighlightResult {
         language,
