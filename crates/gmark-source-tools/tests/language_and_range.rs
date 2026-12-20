@@ -98,11 +98,15 @@ fn detects_common_build_shell_and_config_filenames() {
         );
     }
 
-    for path in [".editorconfig", "app.ini", "nginx.conf", "setup.cfg"] {
+    assert_eq!(
+        detect_language(Path::new(".editorconfig")),
+        SourceLanguage::Toml
+    );
+    for path in ["app.ini", "nginx.conf", "setup.cfg"] {
         assert_eq!(
             detect_language(Path::new(path)),
-            SourceLanguage::Toml,
-            "expected Toml-like highlighting for {path}"
+            SourceLanguage::Ini,
+            "expected INI highlighting for {path}"
         );
     }
 }
