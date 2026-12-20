@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicUsize;
 
 use tree_sitter::Node;
 
+use crate::symbol_text_utils::{format_rust_impl_name, normalize_name};
 use crate::symbols::{SymbolCollector, SymbolKind, is_cancelled, new_symbol};
 use crate::{SourceLanguage, SourceSymbol};
 
@@ -38,8 +39,7 @@ pub(crate) fn extract_tree_symbols(
         }
         visited += 1;
         if let Some(kind) = declaration_kind(language, node, container_kind)
-            && let Some(name_node) = declaration_name(node, kind)
-            && let Some(name) = node_text(name_node, source).map(normalize_name)
+            && let Some((name_node, name)) = declaration_name_text(language, node, kind, source)
             && !name.is_empty()
         {
             let line = node.start_position().row;
@@ -190,6 +190,27 @@ fn declaration_kind(
     Some(kind)
 }
 
+/// Resolves display text and its source node, composing Rust impl names from trait and type fields.
+fn declaration_name_text<'tree>(
+    language: SourceLanguage,
+    node: Node<'tree>,
+    kind: SymbolKind,
+    source: &str,
+) -> Option<(Node<'tree>, String)> {
+    if language == SourceLanguage::Rust && kind == SymbolKind::Impl {
+        let type_node = node.child_by_field_name("type")?;
+        let trait_name = node
+            .child_by_field_name("trait")
+            .and_then(|node| node_text(node, source));
+        let type_name = node_text(type_node, source)?;
+        let name = format_rust_impl_name(trait_name, type_name)?;
+        return Some((type_node, name));
+    }
+    let name_node = declaration_name(node, kind)?;
+    let name = node_text(name_node, source).map(normalize_name)?;
+    Some((name_node, name))
+}
+
 fn declaration_name<'tree>(node: Node<'tree>, kind: SymbolKind) -> Option<Node<'tree>> {
     if let Some(name) = node.child_by_field_name("name") {
         return Some(name);
@@ -282,19 +303,6 @@ fn find_descendant<'tree>(node: Node<'tree>, kinds: &[&str]) -> Option<Node<'tre
 
 fn node_text<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
     node.utf8_text(source.as_bytes()).ok()
-}
-
-fn normalize_name(text: &str) -> String {
-    let text = text.trim();
-    let text = if text.starts_with("r#") || text.starts_with("r\"") {
-        text.strip_prefix('r').unwrap_or(text)
-    } else {
-        text
-    };
-    let text = text.split('<').next().unwrap_or(text).trim();
-    text.trim_matches(|character| matches!(character, '"' | '\'' | '`' | '*' | '&' | '(' | ')'))
-        .trim()
-        .to_owned()
 }
 
 fn is_container(kind: SymbolKind) -> bool {

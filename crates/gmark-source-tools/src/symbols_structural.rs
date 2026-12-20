@@ -2,13 +2,14 @@
 
 //! Line-oriented fallback outlines with explicit nesting and bounded collection.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::atomic::AtomicUsize;
 
 use crate::lexical_state::{LexicalLineState, masked_line};
 use crate::symbol_text_utils::{
-    find_word, indentation, is_single_identifier, name_after, previous_identifier, source_lines,
-    trim_range,
+    find_word, format_rust_impl_header, indentation, is_single_identifier, name_after,
+    previous_identifier, source_lines, trim_range,
 };
 
 use crate::symbol_patterns::{DECLARATION_PATTERNS, pattern_allowed};
@@ -126,16 +127,24 @@ fn generic_symbols(
             .or_else(|| parse_field(language, &masked, parent));
         if let Some(declaration) = declaration {
             let level = parent.map_or(1, |info| info.level.saturating_add(1).max(1));
-            let name = line
+            let raw_name = line
                 .get(declaration.name_range.clone())
                 .unwrap_or_default()
                 .trim();
-            if name.is_empty() {
+            if raw_name.is_empty() {
                 continue;
             }
+            let name = if language == SourceLanguage::Rust && declaration.kind == SymbolKind::Impl {
+                let Some(name) = format_rust_impl_header(raw_name) else {
+                    continue;
+                };
+                Cow::Owned(name)
+            } else {
+                Cow::Borrowed(raw_name)
+            };
             let index = collector.symbols.len();
             collector.push(new_symbol(
-                name,
+                name.as_ref(),
                 declaration.kind,
                 level,
                 line_number,
@@ -150,7 +159,7 @@ fn generic_symbols(
                     body_depth: brace_depth + 1,
                     symbol_index: index,
                     kind: declaration.kind,
-                    name: name.to_owned(),
+                    name: name.into_owned(),
                     level,
                 });
             }
@@ -189,6 +198,20 @@ fn parse_declaration(
         };
         let mut name_start = keyword_start + keyword.len();
         let mut kind = *base_kind;
+        if language == SourceLanguage::Rust && *keyword == "impl" {
+            let after = line.get(name_start..)?;
+            let header_end = after.find('{').unwrap_or(after.len());
+            let header = after.get(..header_end)?;
+            let range = trim_range(header);
+            if range.is_empty() {
+                continue;
+            }
+            return Some(Declaration {
+                name_range: (name_start + range.start)..(name_start + range.end),
+                kind,
+                has_body: line.contains('{'),
+            });
+        }
         if language == SourceLanguage::Go && *keyword == "func" {
             let after = line.get(name_start..)?;
             let leading = after.len() - after.trim_start().len();

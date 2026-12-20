@@ -21,11 +21,12 @@ use gmark_ui::actions::{
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
-    AnyElement, Context, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Render, ScrollEvent, Styled, Window, div, prelude::*, px, uniform_list,
+    AnyElement, Context, IntoElement, ListOffset, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Render, ScrollEvent, ScrollStrategy, Styled, Window, div, prelude::*, px,
+    uniform_list,
 };
 
-use crate::window::{SOURCE_LIST_WINDOW_ROWS, source_row_height_px};
+use crate::window::{SOURCE_LIST_WINDOW_ROWS, source_list_origin_for_target, source_row_height_px};
 
 use super::SourceSurfaceView;
 use super::render_rows::{
@@ -76,6 +77,16 @@ impl Render for SourceSurfaceView {
             self.source_list_origin = self
                 .source_list_origin
                 .min(visible_total.saturating_sub(SOURCE_LIST_WINDOW_ROWS));
+            if let Some(anchor) = self.pending_soft_wrap_anchor.take() {
+                let target = self
+                    .fold_projection
+                    .visible_line_for_real(anchor)
+                    .min(visible_total.saturating_sub(1));
+                self.source_list_origin = source_list_origin_for_target(visible_total, target);
+                let local_index = target.saturating_sub(self.source_list_origin);
+                self.scroll_handle
+                    .scroll_to_item_strict(local_index, ScrollStrategy::Top);
+            }
         }
         let list_len = if soft_wrap {
             visible_total
@@ -380,6 +391,16 @@ impl SourceSurfaceView {
                 .reset_with_uniform_height(metrics.list_len, px(metrics.row_height));
             self.wrapped_list_state.set_offset_from_scrollbar(offset);
             self.wrapped_list_key = Some(key);
+        }
+        if let Some(anchor) = self.pending_soft_wrap_anchor.take() {
+            let target = self
+                .fold_projection
+                .visible_line_for_real(anchor)
+                .min(metrics.list_len.saturating_sub(1));
+            self.wrapped_list_state.scroll_to(ListOffset {
+                item_ix: target,
+                offset_in_item: px(0.0),
+            });
         }
 
         // Aggregate one variable-list mount batch, then prune/highlight/sync once after the frame.

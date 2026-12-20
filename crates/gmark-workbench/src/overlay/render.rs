@@ -12,13 +12,14 @@ use gmark_ui::{
     controls::{Popover, PopoverSurfaceKind, PopupMenu, PopupMenuItem, ui_tooltip},
     i18n::I18nStrings,
     text::TextInput,
-    theme::{SurfaceKind, Theme, ThemeManager},
+    theme::{Theme, ThemeManager},
     visual_preferences::VisualPreferencesManager,
 };
 use gpui::{prelude::FluentBuilder, *};
 
 use super::render_modals::render_modal;
 use super::status_picker_match::{is_status_picker_entry_active, mode_picker_icon_for_item_id};
+use super::status_picker_render::status_picker_surface_style;
 use super::{
     ConflictChooserAction, DocumentDiffAction, ModalFocusState, OverlayStack, TransientOverlayState,
 };
@@ -358,7 +359,7 @@ fn render_view_mode_picker_popover(
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
     let d = &theme.dimensions;
-    let material = wb.material(SurfaceKind::Elevated, visual_prefs);
+    let material = status_picker_surface_style(theme, visual_prefs);
     let transparent = material.background.opacity(0.0);
     let show_shadow = !visual_prefs.high_contrast && material.shadow.a > 0.0;
 

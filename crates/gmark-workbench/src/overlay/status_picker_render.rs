@@ -6,9 +6,9 @@ use std::rc::Rc;
 
 use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::{
-    controls::{PopupMenu, PopupMenuItem},
+    controls::PopupMenuItem,
     i18n::I18nStrings,
-    theme::{SurfaceKind, Theme},
+    theme::{MaterialStyle, SurfaceKind, Theme},
 };
 use gpui::{prelude::FluentBuilder, *};
 
@@ -23,6 +23,24 @@ pub(super) struct StatusPickerRenderContext<'a> {
     pub(super) theme: &'a Theme,
     pub(super) visual_prefs: ResolvedVisualPreferences,
     pub(super) strings: &'a I18nStrings,
+}
+
+/// Resolves an opaque elevated status-picker surface with semantic border and shadow tokens.
+///
+/// Dense menus must not blend with document or outline text behind them; accessibility preferences
+/// still control the border and shadow through the shared material resolver.
+#[must_use]
+pub fn status_picker_surface_style(
+    theme: &Theme,
+    visual_prefs: ResolvedVisualPreferences,
+) -> MaterialStyle {
+    let mut material = theme
+        .colors
+        .workbench
+        .material(SurfaceKind::Elevated, visual_prefs);
+    material.background.a = 1.0;
+    material.is_translucent = false;
+    material
 }
 
 /// Renders non-view-mode pickers without duplicating popover policy in the overlay dispatcher.
@@ -40,8 +58,23 @@ pub(super) fn render_generic_status_picker(
         strings,
     } = context;
     let wb = &theme.colors.workbench;
-    let mut popup =
-        PopupMenu::new("wb-transient-status-picker").debug_selector("wb-transient-status-picker");
+    let d = &theme.dimensions;
+    let material = status_picker_surface_style(theme, visual_prefs);
+    let show_shadow = !visual_prefs.high_contrast && material.shadow.a > 0.0;
+    let mut popup = div()
+        .id("wb-transient-status-picker")
+        .debug_selector(|| "wb-transient-status-picker".to_owned())
+        .occlude()
+        .w(px(d.menu_panel_width))
+        .p(px(d.menu_panel_padding))
+        .flex()
+        .flex_col()
+        .gap(px(d.menu_panel_gap))
+        .rounded(px(d.menu_panel_radius))
+        .border(px(d.dialog_border_width))
+        .border_color(material.border)
+        .bg(material.background)
+        .when(show_shadow, |this| this.shadow_lg());
     for (index, item) in picker.options.iter().enumerate() {
         let is_active = picker.active_option_id.as_ref() == Some(&item.id)
             || is_status_picker_entry_active(
@@ -73,7 +106,6 @@ pub(super) fn render_generic_status_picker(
         picker.category.as_ref(),
         "source_language" | "symbol_definitions" | "symbol_usages"
     );
-    let material = wb.material(SurfaceKind::Elevated, visual_prefs);
     div()
         .size_full()
         .pb(px(theme.dimensions.status_bar_height + 4.0))

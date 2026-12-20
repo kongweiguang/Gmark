@@ -42,7 +42,7 @@ pub struct DocumentSidebarHeader {
 
 /// 依据 `ChromeSnapshot` 的 `format_id` 与分页状态解析右侧文档导航栏专属图标与标题。
 ///
-/// PDF 与 Typst 文档存在非 `"info:"` 前缀的真实书签/标题条目时展示可跳转大纲，否则回退为文档信息模式。
+/// PDF、Typst 与源码文档存在非 `"info:"` 前缀的真实条目时展示可跳转大纲，否则回退为文档信息模式。
 #[must_use]
 pub fn document_sidebar_header(
     snapshot: &ChromeSnapshot,
@@ -96,11 +96,26 @@ pub fn document_sidebar_header(
             icon: COLUMNS_ICON,
             is_info_mode: false,
         },
-        _ => DocumentSidebarHeader {
-            title: strings.document_sidebar_info.clone().into(),
-            icon: INFO_ICON,
-            is_info_mode: true,
-        },
+        _ => {
+            let has_outline_entries = snapshot
+                .outline
+                .entries
+                .iter()
+                .any(|entry| !entry.id.starts_with("info:"));
+            if has_outline_entries {
+                DocumentSidebarHeader {
+                    title: strings.workspace_tab_outline.clone().into(),
+                    icon: OUTLINE_ICON,
+                    is_info_mode: false,
+                }
+            } else {
+                DocumentSidebarHeader {
+                    title: strings.document_sidebar_info.clone().into(),
+                    icon: INFO_ICON,
+                    is_info_mode: true,
+                }
+            }
+        }
     }
 }
 

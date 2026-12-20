@@ -35,6 +35,7 @@ pub(crate) use modal_focus::{ModalFocusControl, ModalFocusState};
 pub(crate) use render::resolve_diagram_viewport_size;
 pub use render::{DiagramZoomAction, OverlayRenderCallbacks, render_overlay_stack};
 pub use status_picker_match::{is_status_picker_entry_active, mode_picker_icon_for_item_id};
+pub use status_picker_render::status_picker_surface_style;
 
 /// 未保存修改确认模态载荷。
 #[derive(Clone, Debug, PartialEq, Eq)]

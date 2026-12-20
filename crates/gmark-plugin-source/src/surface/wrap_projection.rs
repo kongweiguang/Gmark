@@ -274,13 +274,18 @@ fn char_visual_columns(character: char) -> usize {
 impl SourceSurfaceView {
     /// Updates effective soft-wrap state and all mounted lines without changing document bytes.
     ///
-    /// Paged mode always remains unwrapped. Resident mode resets horizontal state and invalidates
-    /// paint overlays because their viewport key changed, while logical byte ranges stay stable.
+    /// Paged mode always remains unwrapped. The latest visible real line is carried across the
+    /// list-mode switch and applied after the destination list resets, preserving the reading
+    /// position while horizontal state and paint overlays are invalidated.
     pub fn set_soft_wrap(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let effective = enabled && !self.is_paged();
         if self.soft_wrap == effective {
             return;
         }
+        let anchor = self
+            .pending_soft_wrap_anchor
+            .unwrap_or_else(|| self.visible_top_line());
+        self.pending_soft_wrap_anchor = Some(anchor);
         self.soft_wrap = effective;
         self.horizontal_scroll_px = 0.0;
         self.h_width_cache_key = None;

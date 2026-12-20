@@ -266,6 +266,82 @@ fn reading_aids_propagate_to_mounted_lines_without_reshaping(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn soft_wrap_toggles_preserve_visible_logical_line_anchor(cx: &mut TestAppContext) {
+    common::init_test_app(cx);
+    let text = (0..180)
+        .map(|line| format!("line {line} with wrapped content that keeps a readable anchor\n"))
+        .collect::<String>();
+    let (view, visual) = cx.add_window_view(move |_window, cx| {
+        SourceSurfaceView::new_untitled(
+            FormatId::PLAIN_TEXT,
+            &text,
+            SourceSurfaceConfig::default(),
+            cx,
+        )
+        .expect("create long source view")
+    });
+    visual.run_until_parked();
+    view.update_in(visual, |view, _window, cx| {
+        view.navigate_to_line_and_column(90, 0, cx);
+    });
+    visual.update(|window, cx| {
+        let _ = window.draw(cx);
+        let _ = window.draw(cx);
+    });
+    visual.run_until_parked();
+
+    let unwrapped_anchor = view.read_with(visual, |view, _cx| view.visible_top_line());
+    assert!(unwrapped_anchor > 0, "test must start away from line zero");
+    view.update_in(visual, |view, window, cx| {
+        assert_eq!(
+            view.dispatch_document_command(DocumentCommand::ToggleSoftWrap, window, cx),
+            CommandDispatchResult::Handled
+        );
+    });
+    visual.update(|window, cx| {
+        let _ = window.draw(cx);
+        let _ = window.draw(cx);
+        let _ = window.draw(cx);
+    });
+    visual.run_until_parked();
+
+    let wrapped_anchor = view.read_with(visual, |view, _cx| {
+        assert!(view.soft_wrap_enabled());
+        view.visible_top_line()
+    });
+    assert_eq!(wrapped_anchor, unwrapped_anchor);
+
+    view.update_in(visual, |view, _window, cx| {
+        view.navigate_to_line_and_column(140, 0, cx);
+    });
+    visual.update(|window, cx| {
+        let _ = window.draw(cx);
+        let _ = window.draw(cx);
+    });
+    visual.run_until_parked();
+    let wrapped_before_off = view.read_with(visual, |view, _cx| view.visible_top_line());
+    assert!(wrapped_before_off > wrapped_anchor);
+
+    view.update_in(visual, |view, window, cx| {
+        assert_eq!(
+            view.dispatch_document_command(DocumentCommand::ToggleSoftWrap, window, cx),
+            CommandDispatchResult::Handled
+        );
+    });
+    visual.update(|window, cx| {
+        let _ = window.draw(cx);
+        let _ = window.draw(cx);
+        let _ = window.draw(cx);
+    });
+    visual.run_until_parked();
+    let unwrapped_after_off = view.read_with(visual, |view, _cx| {
+        assert!(!view.soft_wrap_enabled());
+        view.visible_top_line()
+    });
+    assert_eq!(unwrapped_after_off, wrapped_before_off);
+}
+
+#[gpui::test]
 fn read_only_soft_wrap_status_and_paged_fallback_are_honest(cx: &mut TestAppContext) {
     common::init_test_app(cx);
     let text = "hello world 你你你\n".repeat(20);

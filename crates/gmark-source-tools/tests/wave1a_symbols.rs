@@ -217,7 +217,7 @@ fn rust_and_typescript_symbols_have_nested_containers() {
         method.is_some_and(|symbol| {
             symbol.kind == SymbolKind::Method
                 && symbol.level == 2
-                && symbol.container.as_deref() == Some("Foo")
+                && symbol.container.as_deref() == Some("impl Foo")
         }),
         "{symbols:?}"
     );
@@ -243,6 +243,51 @@ fn rust_and_typescript_symbols_have_nested_containers() {
         symbols
             .iter()
             .any(|symbol| symbol.name == "helper" && symbol.kind == SymbolKind::Function)
+    );
+}
+
+#[test]
+fn rust_impl_symbols_distinguish_trait_and_inherent_impls() {
+    let rust = concat!(
+        "struct Foo;\n",
+        "trait Render {\n",
+        "    fn render(&self);\n",
+        "}\n",
+        "impl Render for Foo {\n",
+        "    fn render(&self) {}\n",
+        "}\n",
+        "impl Foo {\n",
+        "    fn inherent(&self) {}\n",
+        "}\n",
+    );
+    let symbols = extract_symbols(SourceLanguage::Rust, rust, 100);
+    let trait_impl = symbols
+        .iter()
+        .find(|symbol| symbol.kind == SymbolKind::Impl && symbol.name == "impl Render for Foo");
+    let inherent_impl = symbols
+        .iter()
+        .find(|symbol| symbol.kind == SymbolKind::Impl && symbol.name == "impl Foo");
+    assert!(trait_impl.is_some(), "{symbols:?}");
+    assert!(inherent_impl.is_some(), "{symbols:?}");
+    assert_ne!(
+        trait_impl.map(|symbol| &symbol.name),
+        inherent_impl.map(|symbol| &symbol.name)
+    );
+    assert!(
+        symbols.iter().any(|symbol| {
+            symbol.name == "render"
+                && symbol.kind == SymbolKind::Method
+                && symbol.container.as_deref() == Some("impl Render for Foo")
+        }),
+        "{symbols:?}"
+    );
+    assert!(
+        symbols.iter().any(|symbol| {
+            symbol.name == "inherent"
+                && symbol.kind == SymbolKind::Method
+                && symbol.container.as_deref() == Some("impl Foo")
+        }),
+        "{symbols:?}"
     );
 }
 

@@ -10,8 +10,9 @@ use gpui::{
 };
 
 use crate::window::{
-    MAX_RENDERED_LINE_BYTES, estimate_line_visual_columns, horizontal_pixel_offset_from_pointer,
-    source_line_from_scrollbar_pointer, source_window_start_for_anchor,
+    FALLBACK_SOURCE_ROW_HEIGHT, MAX_RENDERED_LINE_BYTES, estimate_line_visual_columns,
+    horizontal_pixel_offset_from_pointer, source_line_from_scrollbar_pointer,
+    source_window_start_for_anchor,
 };
 
 use super::SourceSurfaceView;
@@ -69,6 +70,29 @@ impl SourceSurfaceView {
     #[must_use]
     pub const fn source_list_origin(&self) -> usize {
         self.source_list_origin
+    }
+
+    /// Returns the real zero-based logical line at the latest laid-out viewport top.
+    ///
+    /// Both list modes project their own scroll state through the same fold index, giving soft-wrap
+    /// toggles and accessibility callers one stable anchor without confusing local and global rows.
+    #[must_use]
+    pub fn visible_top_line(&self) -> usize {
+        let visible_top = if self.soft_wrap_enabled() {
+            self.wrapped_list_state.logical_scroll_top().item_ix
+        } else {
+            let scroll = self.scroll_handle.0.borrow();
+            let row_height = if self.source_row_height.is_finite() && self.source_row_height > 0.0 {
+                self.source_row_height
+            } else {
+                FALLBACK_SOURCE_ROW_HEIGHT
+            };
+            let local_top = (-f32::from(scroll.base_handle.offset().y) / row_height)
+                .max(0.0)
+                .floor() as usize;
+            self.source_list_origin.saturating_add(local_top)
+        };
+        self.fold_projection.real_line_for_visible(visible_top)
     }
 
     /// Returns whether the horizontal scrollbar thumb is currently being dragged.

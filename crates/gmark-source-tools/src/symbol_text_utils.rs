@@ -113,3 +113,53 @@ pub(crate) fn is_single_identifier(text: &str) -> bool {
 pub(crate) fn source_lines(source: &str) -> Vec<&str> {
     source.lines().collect()
 }
+
+/// Normalizes one declaration name without retaining generic or delimiter clutter.
+pub(crate) fn normalize_name(text: &str) -> String {
+    let text = text.trim();
+    let text = if text.starts_with("r#") || text.starts_with("r\"") {
+        text.strip_prefix('r').unwrap_or(text)
+    } else {
+        text
+    };
+    let text = text.split('<').next().unwrap_or(text).trim();
+    text.trim_matches(|character| matches!(character, '"' | '\'' | '`' | '*' | '&' | '(' | ')'))
+        .trim()
+        .to_owned()
+}
+
+/// Collapses whitespace in one Rust impl component while retaining readable qualified names.
+fn normalize_impl_part(text: &str) -> String {
+    normalize_name(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Formats trait and inherent Rust impls distinctly for outlines and their child containers.
+pub(crate) fn format_rust_impl_name(trait_name: Option<&str>, type_name: &str) -> Option<String> {
+    let type_name = normalize_impl_part(type_name);
+    if type_name.is_empty() {
+        return None;
+    }
+    let trait_name = trait_name
+        .map(normalize_impl_part)
+        .filter(|name| !name.is_empty());
+    Some(match trait_name {
+        Some(trait_name) => format!("impl {trait_name} for {type_name}"),
+        None => format!("impl {type_name}"),
+    })
+}
+
+/// Parses a line-oriented Rust impl header when no tree-sitter grammar is available.
+pub(crate) fn format_rust_impl_header(header: &str) -> Option<String> {
+    let header = header.split(" where ").next().unwrap_or(header).trim();
+    let (start, _) = name_after(header, 0)?;
+    let header = header.get(start..)?;
+    let normalized = header.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (trait_name, type_name) = match normalized.split_once(" for ") {
+        Some((trait_name, type_name)) => (Some(trait_name), type_name),
+        None => (None, normalized.as_str()),
+    };
+    format_rust_impl_name(trait_name, type_name)
+}
