@@ -114,6 +114,8 @@ pub enum ShellChromeAction {
     ToggleWorkspaceSidebar,
     ToggleDocumentSidebar,
     OpenQuickOpen,
+    OpenSymbolPicker,
+    OpenLanguagePicker,
     OpenPreferences,
     CheckUpdates,
     Custom(SharedString),

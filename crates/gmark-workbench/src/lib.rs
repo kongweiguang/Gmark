@@ -30,7 +30,7 @@ pub use gmark_plugin_sdk::{
     PaneItemEvent, PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy,
     PluginFactoryRegistry, PluginFactoryRegistryError, PluginHostContext, PreparedSave, SaveMode,
     SettingsSectionContribution, SidebarPanelContribution, SplitViewHost, SplitViewState,
-    StatusBarContribution, StatusBarSegment,
+    StatusBarContribution, StatusBarSegment, SymbolNavigationRequest,
 };
 pub use navigation::{
     MAX_NAVIGATION_SPOTS, NAVIGATION_FAR_LINES, NavigationHistory, NavigationSpot,
@@ -63,7 +63,8 @@ pub use workbench::{
     EmptyWorkbenchRecentItem, EmptyWorkbenchView, ExportCommandHandler, ExternalDropHandler,
     ExternalFolderDropHandler, MAX_CLOSED_TABS_HISTORY, OpenLocalLinkHandler,
     ResponsiveWorkbenchLayout, SaveAsPromptHandler, SaveAsPromptRequest, SidebarPresentation,
-    ViewModeFallbackHandler, WORKBENCH_COMPACT_BREAKPOINT_PX, Workbench, WorkbenchEvent,
-    resolve_workbench_layout,
+    SymbolNavigationCandidate, SymbolNavigationKind, SymbolNavigationPlan, ViewModeFallbackHandler,
+    WORKBENCH_COMPACT_BREAKPOINT_PX, Workbench, WorkbenchEvent, filter_symbol_candidates,
+    plan_symbol_navigation, resolve_workbench_layout,
 };
 pub use workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};

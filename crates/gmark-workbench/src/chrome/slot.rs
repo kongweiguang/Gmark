@@ -22,10 +22,12 @@ use crate::chrome::{
         StatusBarCallbacks, StatusBarConfig, open_line_ending_picker, open_view_mode_picker,
         render_status_bar,
     },
+    status_bar_controls::open_language_picker,
     status_bar_overflow::{dispatch_status_bar_action_id, open_status_overflow_picker},
     titlebar::{TitleBarCallbacks, TitleBarConfig, render_titlebar},
     update_panel::{UpdatePanelState, UpdatePanelView},
 };
+use crate::contracts::DocumentCommand;
 use crate::overlay::TransientOverlayState;
 use crate::workbench::Workbench;
 use crate::workspace::{
@@ -74,6 +76,9 @@ impl StandardChromeSlot {
     pub fn for_workbench(workbench: WeakEntity<Workbench>) -> Self {
         let mode_wb = workbench.clone();
         let eol_wb = workbench.clone();
+        let language_wb = workbench.clone();
+        let read_only_wb = workbench.clone();
+        let soft_wrap_wb = workbench.clone();
         let custom_wb = workbench.clone();
         let overflow_wb = workbench.clone();
         let conflict_wb = workbench.clone();
@@ -104,6 +109,32 @@ impl StandardChromeSlot {
                     } else {
                         let _ = open_line_ending_picker(wb, cx);
                     }
+                });
+            })),
+            on_open_language_picker: Some(Rc::new(move |window, cx| {
+                let _ = language_wb.update(cx, |wb, cx| {
+                    let already_open = matches!(
+                        wb.overlays().transient(),
+                        Some(TransientOverlayState::StatusPicker(picker))
+                            if picker.category.as_ref() == "source_language"
+                    );
+                    if already_open {
+                        let _ = wb.dismiss_escape(window, cx);
+                    } else {
+                        let _ = open_language_picker(wb, cx);
+                    }
+                });
+            })),
+            on_toggle_read_only: Some(Rc::new(move |window, cx| {
+                let _ = read_only_wb.update(cx, |wb, cx| {
+                    let _ =
+                        wb.dispatch_document_command(DocumentCommand::ToggleReadOnly, window, cx);
+                });
+            })),
+            on_toggle_soft_wrap: Some(Rc::new(move |window, cx| {
+                let _ = soft_wrap_wb.update(cx, |wb, cx| {
+                    let _ =
+                        wb.dispatch_document_command(DocumentCommand::ToggleSoftWrap, window, cx);
                 });
             })),
             on_custom_button: Some(Rc::new(move |action_id, window, cx| {

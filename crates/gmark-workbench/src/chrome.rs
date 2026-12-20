@@ -10,6 +10,7 @@
 
 pub mod command_palette;
 pub mod command_palette_catalog;
+mod command_palette_code_reading;
 mod command_palette_defaults;
 mod command_palette_render;
 pub mod menu_bar;
@@ -18,9 +19,14 @@ mod menu_bar_format;
 mod menu_bar_model;
 mod menu_bar_render;
 pub mod quick_open;
+mod quick_open_file;
+pub mod quick_open_query;
 mod quick_open_render;
+mod quick_open_symbol;
 pub mod slot;
 pub mod status_bar;
+mod status_bar_buttons;
+pub mod status_bar_controls;
 pub mod status_bar_overflow;
 mod status_bar_render;
 pub mod titlebar;
@@ -56,6 +62,10 @@ pub use quick_open::{
     QuickOpenCallback, QuickOpenCandidate, QuickOpenSurfaceStyle, QuickOpenView,
     filter_quick_open_candidates, quick_open_surface_style, route_quick_open_file,
 };
+pub use quick_open_query::{
+    LineColTarget, ParsedQuickOpenQuery, QuickOpenMode, QuickOpenRow, filter_symbol_entries,
+    parse_quick_open_query,
+};
 pub use slot::StandardChromeSlot;
 pub use status_bar::{
     StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, StatusBarCustomActionCallback,
@@ -64,6 +74,12 @@ pub use status_bar::{
     build_view_mode_picker_overlay_localized, open_line_ending_picker, open_view_mode_picker,
     render_status_bar, resolve_status_bar_sidebar_active, status_bar_surface_style,
     summarize_status_bar_localized,
+};
+pub use status_bar_controls::{
+    OPEN_LANGUAGE_PICKER_COMMAND, build_language_picker_overlay, interactive_overflow_entries,
+    language_picker_payload, open_language_picker, read_only_control_label,
+    read_only_control_tooltip, read_only_snapshot_label, soft_wrap_control_label,
+    soft_wrap_control_tooltip,
 };
 pub use status_bar_overflow::{
     STATUS_BAR_CUSTOM_ACTION_PREFIX, STATUS_BAR_OVERFLOW_COMPACT_BREAKPOINT,

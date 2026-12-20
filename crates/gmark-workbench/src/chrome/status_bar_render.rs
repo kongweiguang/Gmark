@@ -9,13 +9,20 @@ use gpui::{prelude::FluentBuilder, *};
 
 use crate::chrome::ChromeSnapshot;
 use crate::chrome::status_bar::{
-    StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, StatusBarCustomActionCallback,
-    StatusBarSurfaceStyle, has_focused_document, resolve_status_bar_sidebar_active,
-    status_bar_surface_style, summarize_status_bar_localized,
+    StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, has_focused_document,
+    resolve_status_bar_sidebar_active, status_bar_surface_style, summarize_status_bar_localized,
+};
+use crate::chrome::status_bar_buttons::{
+    ControlButtonStyle, icon_for_mode_label, render_control_button, render_custom_button,
+    render_icon_button, render_mode_icon_button, render_picker_button, render_static_label,
+};
+use crate::chrome::status_bar_controls::{
+    read_only_control_tooltip, read_only_snapshot_label, soft_wrap_control_label,
+    soft_wrap_control_tooltip,
 };
 use crate::chrome::status_bar_overflow::partition_status_bar_overflow;
 use crate::contracts::NoticeLevel;
-use crate::i18n::{current_i18n, is_chinese_strings, localize_read_only_label};
+use crate::i18n::{current_i18n, is_chinese_strings};
 
 const SIDEBAR_ICON: &str = "icon/ui/panel-left.svg";
 const SEARCH_ICON: &str = "icon/ui/search.svg";
@@ -23,10 +30,6 @@ const DOCUMENT_SIDEBAR_ICON: &str = "icon/ui/panel-right.svg";
 const SHARED_DOCUMENT_ICON: &str = "icon/ui/link.svg";
 const NOTICE_ICON: &str = "icon/ui/triangle-alert.svg";
 const OVERFLOW_ICON: &str = "icon/ui/more-horizontal.svg";
-const MODE_LIVE_ICON: &str = "icon/ui/live.svg";
-const MODE_SOURCE_ICON: &str = "icon/ui/source.svg";
-const MODE_SPLIT_ICON: &str = "icon/ui/split.svg";
-const MODE_PREVIEW_ICON: &str = "icon/ui/preview.svg";
 
 /// 渲染窗口底部状态栏；若配置关闭则返回 `None`。
 pub fn render_status_bar(
@@ -230,15 +233,6 @@ pub fn render_status_bar(
                     .into_any_element(),
             );
         }
-        if summary.read_only {
-            right_items.push(render_static_label(
-                "wb-status-readonly",
-                localize_read_only_label(&strings),
-                d.status_bar_height,
-                d.status_bar_text_size,
-                style.warning,
-            ));
-        }
         if let Some(encoding) = summary.encoding_label {
             right_items.push(render_static_label(
                 "wb-status-encoding",
@@ -248,13 +242,75 @@ pub fn render_status_bar(
                 style.text_secondary,
             ));
         }
-        if let Some(language) = snapshot.status_bar.language_label.clone() {
-            right_items.push(render_static_label(
+    }
+
+    if has_document && !overflow.fold_secondary {
+        if let Some(label) = read_only_snapshot_label(snapshot, &strings) {
+            right_items.push(render_control_button(
+                "wb-status-readonly",
+                label,
+                read_only_control_tooltip(&snapshot.status_bar, &strings),
+                snapshot.status_bar.can_toggle_read_only,
+                summary.read_only,
+                callbacks.on_toggle_read_only.clone(),
+                ControlButtonStyle {
+                    active_color: style.warning,
+                    height: d.status_bar_height,
+                    text_size: d.status_bar_text_size,
+                    style,
+                },
+            ));
+        }
+        if snapshot.status_bar.can_pick_language || snapshot.status_bar.language_label.is_some() {
+            let label = snapshot
+                .status_bar
+                .language_label
+                .clone()
+                .unwrap_or_else(|| {
+                    if is_chinese_strings(&strings) {
+                        "语言".into()
+                    } else {
+                        "Language".into()
+                    }
+                });
+            let tooltip = if snapshot.status_bar.can_pick_language {
+                if is_chinese_strings(&strings) {
+                    "点击选择源码语言".into()
+                } else {
+                    "Click to choose source language".into()
+                }
+            } else {
+                label.clone()
+            };
+            right_items.push(render_control_button(
                 "wb-status-language",
-                language,
-                d.status_bar_height,
-                d.status_bar_text_size,
-                style.text_secondary,
+                label,
+                tooltip,
+                snapshot.status_bar.can_pick_language,
+                false,
+                callbacks.on_open_language_picker.clone(),
+                ControlButtonStyle {
+                    active_color: style.accent,
+                    height: d.status_bar_height,
+                    text_size: d.status_bar_text_size,
+                    style,
+                },
+            ));
+        }
+        if let Some(label) = soft_wrap_control_label(&snapshot.status_bar, &strings) {
+            right_items.push(render_control_button(
+                "wb-status-soft-wrap",
+                label,
+                soft_wrap_control_tooltip(&strings),
+                snapshot.status_bar.can_toggle_soft_wrap,
+                snapshot.status_bar.soft_wrap == Some(true),
+                callbacks.on_toggle_soft_wrap.clone(),
+                ControlButtonStyle {
+                    active_color: style.accent,
+                    height: d.status_bar_height,
+                    text_size: d.status_bar_text_size,
+                    style,
+                },
             ));
         }
     }
@@ -396,6 +452,8 @@ pub fn render_status_bar(
             .child(
                 div()
                     .flex()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
                     .items_center()
                     .gap(px(d.status_bar_item_gap))
                     .children(left_items),
@@ -403,184 +461,11 @@ pub fn render_status_bar(
             .child(
                 div()
                     .flex()
+                    .flex_shrink_0()
                     .items_center()
                     .gap(px(d.status_bar_item_gap))
                     .children(right_items),
             )
             .into_any_element(),
     )
-}
-
-/// 映射当前视图模式文案（含中英文与结构化别名）到对应的 15px 极简图标路径。
-pub(crate) fn icon_for_mode_label(label: &str) -> &'static str {
-    let trimmed = label.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.contains("split") || trimmed.contains("分屏") || trimmed.contains("源码与预览")
-    {
-        MODE_SPLIT_ICON
-    } else if lower.contains("source") || trimmed.contains("源码") {
-        MODE_SOURCE_ICON
-    } else if lower.contains("preview")
-        || lower.contains("image")
-        || trimmed.contains("预览")
-        || trimmed.contains("图片")
-    {
-        MODE_PREVIEW_ICON
-    } else {
-        MODE_LIVE_ICON
-    }
-}
-
-/// 渲染右下角极简 15px 图标正方形模式切换按钮；弹层打开时 `tooltip_label` 为 `None`。
-fn render_mode_icon_button(
-    icon_path: &'static str,
-    tooltip_label: Option<SharedString>,
-    on_click: Option<StatusBarActionCallback>,
-    height: f32,
-    style: StatusBarSurfaceStyle,
-) -> AnyElement {
-    div()
-        .id("wb-status-mode-switch")
-        .debug_selector(|| "wb-status-mode-switch".to_owned())
-        .size(px(height))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(4.0))
-        .cursor_pointer()
-        .hover(move |this| this.bg(style.hover_bg))
-        .when_some(tooltip_label, |this, label| {
-            this.tooltip(move |_window, cx| ui_tooltip(label.clone(), cx))
-        })
-        .when_some(on_click, |this, handler| {
-            this.on_click(move |_, window, cx| handler(window, cx))
-        })
-        .child(svg().path(icon_path).size(px(15.0)).text_color(style.icon))
-        .into_any_element()
-}
-
-fn render_static_label(
-    id: &'static str,
-    label: SharedString,
-    height: f32,
-    text_size: f32,
-    color: Hsla,
-) -> AnyElement {
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .h(px(height))
-        .px(px(6.0))
-        .flex()
-        .items_center()
-        .whitespace_nowrap()
-        .text_size(px(text_size))
-        .text_color(color)
-        .child(label)
-        .into_any_element()
-}
-
-fn render_icon_button(
-    id: &'static str,
-    icon_path: &'static str,
-    tooltip_label: SharedString,
-    active: bool,
-    on_click: Option<StatusBarActionCallback>,
-    height: f32,
-    style: StatusBarSurfaceStyle,
-) -> AnyElement {
-    let transparent = style.material.background.opacity(0.0);
-    let icon_color = if active { style.accent } else { style.icon };
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .h(px(height))
-        .min_w(px(26.0))
-        .px(px(6.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(4.0))
-        .bg(if active { style.active_bg } else { transparent })
-        .cursor_pointer()
-        .hover(move |this| this.bg(style.hover_bg))
-        .tooltip(move |_window, cx| ui_tooltip(tooltip_label.clone(), cx))
-        .child(svg().path(icon_path).size(px(14.0)).text_color(icon_color))
-        .when_some(on_click, |this, handler| {
-            this.on_click(move |_, window, cx| handler(window, cx))
-        })
-        .into_any_element()
-}
-
-fn render_picker_button(
-    id: &'static str,
-    label: SharedString,
-    enabled: bool,
-    on_click: Option<StatusBarActionCallback>,
-    height: f32,
-    text_size: f32,
-    style: StatusBarSurfaceStyle,
-) -> AnyElement {
-    let fg = if enabled {
-        style.text_primary
-    } else {
-        style.text_muted
-    };
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .h(px(height))
-        .px(px(6.0))
-        .flex()
-        .items_center()
-        .gap(px(4.0))
-        .rounded(px(4.0))
-        .whitespace_nowrap()
-        .text_size(px(text_size))
-        .text_color(fg)
-        .child(label)
-        .when(enabled, |this| {
-            this.cursor_pointer()
-                .hover(move |s| s.bg(style.hover_bg))
-                .when_some(on_click, |this, handler| {
-                    this.on_click(move |_, window, cx| handler(window, cx))
-                })
-        })
-        .into_any_element()
-}
-
-fn render_custom_button(
-    index: usize,
-    button: &gmark_config::StatusBarButton,
-    on_click: Option<StatusBarCustomActionCallback>,
-    height: f32,
-    text_size: f32,
-    style: StatusBarSurfaceStyle,
-) -> AnyElement {
-    let selector = format!("wb-status-custom-button-{}", button.id);
-    let label: SharedString = if button.label.trim().is_empty() {
-        button.action_id.clone().into()
-    } else {
-        button.label.clone().into()
-    };
-    let action_id = button.action_id.clone();
-    div()
-        .id(("wb-status-custom-btn", index))
-        .debug_selector(move || selector.clone())
-        .h(px(height))
-        .px(px(6.0))
-        .flex()
-        .items_center()
-        .rounded(px(4.0))
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .hover(move |s| s.bg(style.hover_bg))
-        .text_size(px(text_size))
-        .text_color(style.text_secondary)
-        .child(label)
-        .when_some(on_click, |this, handler| {
-            this.on_click(move |_, window, cx| handler(&action_id, window, cx))
-        })
-        .into_any_element()
 }

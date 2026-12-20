@@ -6,8 +6,9 @@ use gpui::{Action, App, Context, SharedString, WeakEntity, Window};
 
 use crate::chrome::ChromeSnapshot;
 use crate::chrome::status_bar::{StatusBarConfig, StatusBarDisplaySummary};
+use crate::chrome::status_bar_controls::interactive_overflow_entries;
 use crate::contracts::{DocumentCommand, OverlayMenuEntry};
-use crate::i18n::{current_i18n, localize_read_only_label};
+use crate::i18n::current_i18n;
 use crate::overlay::{StatusPickerOverlay, TransientOverlayState};
 use crate::workbench::Workbench;
 
@@ -54,18 +55,10 @@ pub fn partition_status_bar_overflow(
                 segment.label.clone(),
             ));
         }
-        if summary.read_only {
-            entries.push(info_entry(
-                "overflow-readonly".to_owned(),
-                localize_read_only_label(&strings),
-            ));
-        }
         if let Some(encoding) = &summary.encoding_label {
             entries.push(info_entry("overflow-encoding".to_owned(), encoding.clone()));
         }
-        if let Some(language) = &snapshot.status_bar.language_label {
-            entries.push(info_entry("overflow-language".to_owned(), language.clone()));
-        }
+        entries.extend(interactive_overflow_entries(snapshot, &strings));
     }
 
     if fold_metrics {
@@ -129,6 +122,8 @@ pub fn open_status_overflow_picker(
     let initial_selected = options.iter().position(|entry| !entry.disabled).or(Some(0));
     let picker = StatusPickerOverlay {
         category: "status_overflow".into(),
+        title: None,
+        active_option_id: None,
         options,
         option_tooltips: Vec::new(),
     };

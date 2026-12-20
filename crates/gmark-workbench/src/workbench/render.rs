@@ -322,6 +322,8 @@ impl Render for Workbench {
                 this.handle_external_drop(paths.paths().to_vec(), window, cx);
             }));
 
+        let root = super::code_reading_actions::with_code_reading_actions!(root, cx);
+
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         let root = root.child(super::client_window_decoration::resize_capture());
 

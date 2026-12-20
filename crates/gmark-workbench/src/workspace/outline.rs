@@ -175,7 +175,19 @@ pub fn dispatch_outline_jump(
     window: &mut Window,
     cx: &mut Context<Workbench>,
 ) -> CommandDispatchResult {
-    workbench.dispatch_document_command(build_outline_jump_command(entry), window, cx)
+    let origin = workbench.capture_current_navigation_spot(cx);
+    let target = crate::navigation::NavigationSpot {
+        path: workbench.focused_item().and_then(|item| item.file_path(cx)),
+        line: entry.source_line,
+        column: 0,
+    };
+    workbench.dispatch_recorded_navigation_command(
+        build_outline_jump_command(entry),
+        origin,
+        target,
+        window,
+        cx,
+    )
 }
 
 /// 根据平铺 `OutlineContribution::entries` 的 `level` 构建层级大纲树。

@@ -17,11 +17,11 @@ use gmark_ui::{
 use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, DocumentEditBlock, OutlineContribution, PaneItemHandle, PaneItemId,
-    PreparedSave, SaveMode, StatusBarContribution,
+    PreparedSave, SaveMode, StatusBarContribution, Workbench,
 };
 use gpui::{
     AnyView, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, SharedString,
-    TestAppContext, Window, div, prelude::*,
+    TestAppContext, WeakEntity, Window, div, prelude::*,
 };
 
 /// 初始化 `ThemeManager`、`VisualPreferencesManager` 与动作快捷键，供所有 GPUI 测试复用。
@@ -88,6 +88,13 @@ pub struct MockViewState {
     pub render_count: usize,
     pub swallow_key_downs: bool,
     pub received_key_downs: Vec<String>,
+    /// Optional status metadata used by Wave 2B interaction tests.
+    pub status_bar: StatusBarContribution,
+    /// Optional outline metadata used by Quick Open symbol tests.
+    pub outline: OutlineContribution,
+    /// Emits deferred cursor events for navigation feedback-loop regression tests.
+    pub emit_cursor_jumps: bool,
+    pub event_workbench: Option<WeakEntity<Workbench>>,
 }
 
 impl Default for MockViewState {
@@ -107,6 +114,10 @@ impl Default for MockViewState {
             render_count: 0,
             swallow_key_downs: false,
             received_key_downs: Vec::new(),
+            status_bar: StatusBarContribution::default(),
+            outline: OutlineContribution::default(),
+            emit_cursor_jumps: false,
+            event_workbench: None,
         }
     }
 }
@@ -335,9 +346,11 @@ impl PaneItemHandle for MockPaneItem {
     fn dispatch_command(
         &self,
         cmd: DocumentCommand,
-        _window: &mut Window,
-        _cx: &mut App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> CommandDispatchResult {
+        let jump = gmark_plugin_sdk::parse_jump_line_col_command(&cmd);
+        let mut event_workbench = None;
         if let Ok(mut state) = self.state.lock() {
             if state.unsupported_commands.contains(&cmd) {
                 state.received_commands.push(cmd);
@@ -358,6 +371,24 @@ impl PaneItemHandle for MockPaneItem {
                 _ => {}
             }
             state.received_commands.push(cmd);
+            if state.emit_cursor_jumps {
+                event_workbench = state.event_workbench.clone();
+            }
+        }
+        if let (Some(workbench), Some((line, column))) = (event_workbench, jump) {
+            let file_path = self.doc.lock().ok().and_then(|doc| doc.file_path.clone());
+            Workbench::enqueue_item_event(
+                workbench,
+                gmark_workbench::PaneItemEvent::CursorJumped {
+                    item_id: self.item_id,
+                    file_path,
+                    line: line.saturating_sub(1),
+                    column: column.saturating_sub(1),
+                    forced: true,
+                },
+                window,
+                cx,
+            );
         }
         CommandDispatchResult::Handled
     }
@@ -521,19 +552,22 @@ impl PaneItemHandle for MockPaneItem {
     }
 
     fn status_bar_contribution(&self, _cx: &App) -> StatusBarContribution {
-        let mode = self
+        let (mode, mut contribution) = self
             .state
             .lock()
-            .map(|s| SharedString::from(s.view_mode.clone()))
-            .unwrap_or_else(|_| SharedString::from("live"));
-        StatusBarContribution {
-            mode_label: Some(mode),
-            ..StatusBarContribution::default()
+            .map(|state| (state.view_mode.clone(), state.status_bar.clone()))
+            .unwrap_or_else(|_| ("live".to_owned(), StatusBarContribution::default()));
+        if contribution.mode_label.is_none() {
+            contribution.mode_label = Some(SharedString::from(mode));
         }
+        contribution
     }
 
     fn outline_contribution(&self, _cx: &App) -> OutlineContribution {
-        OutlineContribution::default()
+        self.state
+            .lock()
+            .map(|state| state.outline.clone())
+            .unwrap_or_default()
     }
 
     fn accessibility_snapshot(&self, cx: &App) -> PaneAccessibilitySnapshot {

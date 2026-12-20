@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! QuickOpen 材质解析与 GPUI 渲染实现。
+//! QuickOpen material resolution and GPUI rendering for file, line, and symbol rows.
 
 use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::{
@@ -12,13 +12,14 @@ use gmark_ui::{
 use gpui::{prelude::FluentBuilder, *};
 
 use crate::chrome::quick_open::QuickOpenView;
-use crate::i18n::current_i18n;
+use crate::chrome::quick_open_query::{QuickOpenMode, QuickOpenRow};
+use crate::i18n::{current_i18n, is_chinese_strings};
 
 const CLOSE_ICON: &str = "icon/ui/close.svg";
 const SEARCH_ICON: &str = "icon/ui/search.svg";
 const FILE_ICON: &str = "icon/ui/files.svg";
 
-/// QuickOpen 解析后的表面材质与高对比度回退令牌。
+/// QuickOpen resolved surface material and high-contrast fallback tokens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct QuickOpenSurfaceStyle {
     pub overlay_material: MaterialStyle,
@@ -32,7 +33,7 @@ pub struct QuickOpenSurfaceStyle {
     pub show_shadow: bool,
 }
 
-/// 经 `WorkbenchThemeTokens::material` 解析 QuickOpen 浮层表面与高对比度样式。
+/// Resolves QuickOpen surfaces exclusively through WorkbenchThemeTokens::material.
 #[must_use]
 pub fn quick_open_surface_style(
     theme: &Theme,
@@ -63,15 +64,42 @@ impl Render for QuickOpenView {
         let theme = cx.global::<ThemeManager>().current_arc();
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
         let strings = current_i18n(cx);
+        let chinese = is_chinese_strings(&strings);
         let style = quick_open_surface_style(&theme, visual_prefs);
         let d = &theme.dimensions;
         let t = &theme.typography;
         let transparent = style.overlay_material.background.opacity(0.0);
         let close_tooltip: SharedString = strings.ui_close.clone().into();
-        let empty_text = if self.input.read(cx).text().trim().is_empty() {
-            strings.workspace_empty_files.clone()
-        } else {
-            strings.quick_open_no_results.clone()
+        let rows = self.rows();
+        let title = match &self.mode {
+            QuickOpenMode::Symbols => {
+                if chinese {
+                    "转到符号"
+                } else {
+                    "Go to Symbol"
+                }
+            }
+            QuickOpenMode::Line(_) => {
+                if chinese {
+                    "转到行"
+                } else {
+                    "Go to Line"
+                }
+            }
+            QuickOpenMode::Files => strings.quick_open_title.as_ref(),
+        };
+        let empty_text = match &self.mode {
+            QuickOpenMode::Symbols if self.symbol_query.is_empty() => {
+                if chinese {
+                    "当前文档没有大纲符号"
+                } else {
+                    "No outline symbols"
+                }
+            }
+            QuickOpenMode::Files if self.input.read(cx).text().trim().is_empty() => {
+                strings.workspace_empty_files.as_ref()
+            }
+            _ => strings.quick_open_no_results.as_ref(),
         };
 
         div()
@@ -123,7 +151,7 @@ impl Render for QuickOpenView {
                                     .text_size(px(t.dialog_title_size))
                                     .font_weight(t.dialog_title_weight.to_font_weight())
                                     .text_color(style.text_primary)
-                                    .child(strings.quick_open_title.clone()),
+                                    .child(title.to_owned()),
                             )
                             .child(
                                 div()
@@ -182,49 +210,54 @@ impl Render for QuickOpenView {
                             .overflow_y_scroll()
                             .px(px(8.0))
                             .pb(px(8.0))
-                            .when(self.filtered.is_empty(), |this| {
+                            .when(rows.is_empty(), |this| {
                                 this.child(
                                     div()
                                         .px(px(10.0))
                                         .py(px(12.0))
                                         .text_size(px(t.dialog_body_size))
                                         .text_color(style.text_secondary)
-                                        .child(empty_text),
+                                        .child(empty_text.to_owned()),
                                 )
                             })
-                            .children(self.filtered.iter().enumerate().filter_map(
-                                |(row, candidate_index)| {
-                                    let item = self.candidates.get(*candidate_index)?;
-                                    let highlighted = row == self.selected;
-                                    let target_index = *candidate_index;
-                                    Some(
-                                        div()
-                                            .id(("wb-quick-open-item", row))
-                                            .debug_selector(move || {
-                                                format!("wb-quick-open-item-{row}")
-                                            })
-                                            .w_full()
-                                            .h(px(34.0))
-                                            .px(px(10.0))
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(8.0))
-                                            .rounded(px(5.0))
-                                            .bg(if highlighted {
-                                                style.selection_bg
+                            .children(rows.iter().enumerate().filter_map(|(row_index, row)| {
+                                let row = *row;
+                                let highlighted = row_index == self.selected;
+                                let base = div()
+                                    .id(("wb-quick-open-item", row_index))
+                                    .debug_selector(move || {
+                                        format!("wb-quick-open-item-{row_index}")
+                                    })
+                                    .w_full()
+                                    .min_h(px(34.0))
+                                    .px(px(10.0))
+                                    .py(px(6.0))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .rounded(px(5.0))
+                                    .bg(if highlighted {
+                                        style.selection_bg
+                                    } else {
+                                        transparent
+                                    })
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(style.hover_bg))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let _ = this.confirm_row(row, window, cx);
+                                    }));
+                                match row {
+                                    QuickOpenRow::File(candidate_index) => {
+                                        let item = self.candidates.get(candidate_index)?;
+                                        let target_label = self.file_target.map(|target| {
+                                            if target.column > 1 {
+                                                format!(":{}:{}", target.line, target.column)
                                             } else {
-                                                transparent
-                                            })
-                                            .cursor_pointer()
-                                            .hover(move |s| s.bg(style.hover_bg))
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                let _ = this.confirm_candidate_index(
-                                                    target_index,
-                                                    window,
-                                                    cx,
-                                                );
-                                            }))
-                                            .child(
+                                                format!(":{}", target.line)
+                                            }
+                                        });
+                                        Some(
+                                            base.child(
                                                 svg()
                                                     .path(FILE_ICON)
                                                     .size(px(15.0))
@@ -240,10 +273,83 @@ impl Render for QuickOpenView {
                                                     .text_size(px(t.dialog_body_size))
                                                     .text_color(style.text_primary)
                                                     .child(item.relative_path.clone()),
-                                            ),
-                                    )
-                                },
-                            )),
+                                            )
+                                            .when_some(target_label, |this, label| {
+                                                this.child(
+                                                    div()
+                                                        .text_size(px(11.0))
+                                                        .text_color(style.text_secondary)
+                                                        .child(label),
+                                                )
+                                            })
+                                            .into_any_element(),
+                                        )
+                                    }
+                                    QuickOpenRow::Symbol(entry_index) => {
+                                        let entry = self.symbol_entries.get(entry_index)?;
+                                        let indent = 10.0 + f32::from(entry.level) * 14.0;
+                                        Some(
+                                            base.pl(px(indent))
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w(px(0.0))
+                                                        .overflow_hidden()
+                                                        .text_ellipsis()
+                                                        .line_clamp(1)
+                                                        .text_size(px(t.dialog_body_size))
+                                                        .text_color(style.text_primary)
+                                                        .child(entry.title.clone()),
+                                                )
+                                                .when(!self.symbol_query.is_empty(), |this| {
+                                                    this.child(
+                                                        div()
+                                                            .flex_shrink_0()
+                                                            .text_size(px(11.0))
+                                                            .text_color(style.text_secondary)
+                                                            .child(format!(
+                                                                "L{}",
+                                                                entry.source_line.saturating_add(1)
+                                                            )),
+                                                    )
+                                                })
+                                                .into_any_element(),
+                                        )
+                                    }
+                                    QuickOpenRow::Line(target) => {
+                                        let label = if chinese && target.column > 1 {
+                                            format!(
+                                                "跳转到第 {} 行，第 {} 列",
+                                                target.line, target.column
+                                            )
+                                        } else if chinese {
+                                            format!("跳转到第 {} 行", target.line)
+                                        } else if target.column > 1 {
+                                            format!(
+                                                "Go to line {}, column {}",
+                                                target.line, target.column
+                                            )
+                                        } else {
+                                            format!("Go to line {}", target.line)
+                                        };
+                                        Some(
+                                            base.child(
+                                                svg()
+                                                    .path(SEARCH_ICON)
+                                                    .size(px(15.0))
+                                                    .text_color(style.icon),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(t.dialog_body_size))
+                                                    .text_color(style.text_primary)
+                                                    .child(label),
+                                            )
+                                            .into_any_element(),
+                                        )
+                                    }
+                                }
+                            })),
                     ),
             )
             .into_any_element()

@@ -13,6 +13,7 @@ use crate::chrome::command_palette_catalog::{
     CommandCapabilityRequirement, PaletteAction, PaletteCommandDescriptor, ShellChromeAction,
     typst_export_i18n,
 };
+use crate::chrome::command_palette_code_reading::code_reading_command_descriptors;
 use crate::contracts::DocumentCommand;
 use crate::i18n::is_chinese_strings;
 
@@ -51,7 +52,7 @@ pub fn default_command_palette_catalog_with_shortcuts(
         |zh_text: &str, en_text: &str| -> String { if zh { zh_text } else { en_text }.to_owned() };
     let key = |cmd: ShortcutCommand| shortcut_label(overrides, cmd);
 
-    vec![
+    let mut commands = vec![
         build_cmd(
             CommandMeta {
                 id: "doc.find",
@@ -489,7 +490,9 @@ pub fn default_command_palette_catalog_with_shortcuts(
             CommandCapabilityRequirement::Always,
             PaletteAction::Shell(ShellChromeAction::CheckUpdates),
         ),
-    ]
+    ];
+    commands.extend(code_reading_command_descriptors(strings, overrides));
+    commands
 }
 
 struct CommandMeta {

@@ -9,6 +9,7 @@ use crate::chrome::WorkbenchChromeSlot;
 use crate::contracts::{
     AnyPaneItem, DocumentCommand, NoticeLevel, OverlayRequest, PaneItemEvent, PaneItemId,
 };
+use crate::navigation::NavigationSpot;
 use crate::overlay::{
     ContextMenuOverlay, EncodingConversionModal, ExportProgressModal, InfoModal, ModalDialogState,
     ModalFocusControl, ModalFocusState, OverlayDismissOutcome, TransientOverlayState,
@@ -393,8 +394,28 @@ impl Workbench {
                     });
                 }
             }
-            // Navigation behavior is wired in Wave 2B; keep this contract-only wave a no-op.
-            PaneItemEvent::CursorJumped { .. } | PaneItemEvent::RequestSymbolNavigation { .. } => {}
+            PaneItemEvent::CursorJumped {
+                item_id,
+                file_path,
+                line,
+                column,
+                forced,
+            } => {
+                self.observe_cursor_jump(
+                    item_id,
+                    NavigationSpot {
+                        path: file_path,
+                        line,
+                        column,
+                    },
+                    forced,
+                    cx,
+                );
+                cx.notify();
+            }
+            PaneItemEvent::RequestSymbolNavigation { item_id, request } => {
+                self.start_symbol_navigation(item_id, request, window, cx);
+            }
             PaneItemEvent::Notice {
                 item_id,
                 level,
