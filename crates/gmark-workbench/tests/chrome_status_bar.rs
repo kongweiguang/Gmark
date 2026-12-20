@@ -309,6 +309,7 @@ fn bug07_status_bar_tracks_focused_pane_independently_without_secondary_bar(
                     label: "Recovered".into(),
                     tooltip: Some("Restored from local recovery snapshot".into()),
                 }],
+                ..StatusBarContribution::default()
             },
         };
         let right_item = StatusOverridePaneItem {
@@ -331,6 +332,7 @@ fn bug07_status_bar_tracks_focused_pane_independently_without_secondary_bar(
                 language_label: Some("Markdown".into()),
                 read_only: false,
                 custom_segments: Vec::new(),
+                ..StatusBarContribution::default()
             },
         };
 

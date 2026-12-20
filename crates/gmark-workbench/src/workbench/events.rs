@@ -393,6 +393,8 @@ impl Workbench {
                     });
                 }
             }
+            // Navigation behavior is wired in Wave 2B; keep this contract-only wave a no-op.
+            PaneItemEvent::CursorJumped { .. } | PaneItemEvent::RequestSymbolNavigation { .. } => {}
             PaneItemEvent::Notice {
                 item_id,
                 level,

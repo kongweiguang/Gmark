@@ -456,6 +456,7 @@ impl SourceSurfaceView {
             language_label: Some(SharedString::from(language_label)),
             read_only: self.is_read_only(),
             custom_segments: Vec::new(),
+            ..StatusBarContribution::default()
         }
     }
 

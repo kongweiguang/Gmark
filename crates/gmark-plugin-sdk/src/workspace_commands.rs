@@ -71,21 +71,39 @@ pub fn parse_path_deleted_command(command: &DocumentCommand) -> Option<PathBuf> 
         .map(PathBuf::from)
 }
 
-/// 构造跳转到指定 1-based 源码行的文档命令。
+/// 构造旧版仅含 1-based 行号的跳转命令，保留既有线路格式以兼容旧插件。
 #[must_use]
 pub fn build_jump_line_command(line: usize) -> DocumentCommand {
     DocumentCommand::Custom(format!("{WORKSPACE_JUMP_LINE_COMMAND_PREFIX}{line}"))
 }
 
-/// 解析跳转到源码行命令，返回 1-based 行号。
+/// 解析跳转命令并忽略可选列号，保证旧调用方可消费新的 `line:col` 形式。
 #[must_use]
 pub fn parse_jump_line_command(command: &DocumentCommand) -> Option<usize> {
+    parse_jump_line_col_command(command).map(|(line, _column)| line)
+}
+
+/// 构造显式的 1-based 行列跳转命令；即使列为 0 也保留字段，避免协议歧义。
+#[must_use]
+pub fn build_jump_line_col_command(line: usize, col: usize) -> DocumentCommand {
+    DocumentCommand::Custom(format!("{WORKSPACE_JUMP_LINE_COMMAND_PREFIX}{line}:{col}"))
+}
+
+/// 解析旧版行命令或新版行列命令；仅接受一或两个数字字段，拒绝静默忽略额外内容。
+#[must_use]
+pub fn parse_jump_line_col_command(command: &DocumentCommand) -> Option<(usize, usize)> {
     let DocumentCommand::Custom(raw) = command else {
         return None;
     };
-    raw.strip_prefix(WORKSPACE_JUMP_LINE_COMMAND_PREFIX)?
-        .parse::<usize>()
-        .ok()
+    let rest = raw.strip_prefix(WORKSPACE_JUMP_LINE_COMMAND_PREFIX)?;
+    let mut parts = rest.split(':');
+    let line = parts.next()?.parse::<usize>().ok()?;
+    let col = match (parts.next(), parts.next()) {
+        (None, None) => 0,
+        (Some(raw_col), None) => raw_col.parse::<usize>().ok()?,
+        _ => return None,
+    };
+    Some((line, col))
 }
 
 /// 构造跳转到指定标题锚点的文档命令（统一使用 `workspace:jump_heading_anchor:<anchor>` 协议）。

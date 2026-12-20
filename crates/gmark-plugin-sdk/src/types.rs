@@ -251,6 +251,10 @@ pub enum DocumentCommand {
     FindNext,
     FindPrevious,
     GoToLine,
+    GoToDefinition,
+    FindUsages,
+    NavigateBack,
+    NavigateForward,
     Save,
     SaveAs,
     Undo,
@@ -262,8 +266,11 @@ pub enum DocumentCommand {
     ExpandFold,
     CollapseAllFolds,
     ExpandAllFolds,
+    ToggleReadOnly,
+    ToggleSoftWrap,
     ToggleViewMode,
     SetViewMode(String),
+    SetSourceLanguage(String),
     ExportHtml,
     ExportImage,
     ExportPdf,
@@ -313,6 +320,14 @@ pub struct StatusBarContribution {
     pub word_count: Option<usize>,
     pub language_label: Option<SharedString>,
     pub read_only: bool,
+    /// Current soft-wrap state; `None` means the pane does not expose it.
+    pub soft_wrap: Option<bool>,
+    /// Whether the status bar may offer a read-only toggle.
+    pub can_toggle_read_only: bool,
+    /// Whether the status bar may offer a source-language picker.
+    pub can_pick_language: bool,
+    /// Whether the status bar may offer a soft-wrap toggle.
+    pub can_toggle_soft_wrap: bool,
     pub custom_segments: Vec<StatusBarSegment>,
 }
 
@@ -403,6 +418,25 @@ pub struct OverlayMenuEntry {
     pub command: Option<DocumentCommand>,
 }
 
+/// Cross-file zero-LSP symbol navigation request forwarded from a source pane to the workbench.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SymbolNavigationRequest {
+    GoToDefinition {
+        symbol: String,
+        language: String,
+        origin_path: Option<PathBuf>,
+        origin_line: usize,
+        origin_col: usize,
+    },
+    FindUsages {
+        symbol: String,
+        language: String,
+        origin_path: Option<PathBuf>,
+        origin_line: usize,
+        origin_col: usize,
+    },
+}
+
 /// 子视图经 `window.defer` 异步回传给 `Workbench` 的唯一事件通道。
 ///
 /// 严禁插件在渲染或回调期间持锁同步回写 `Workbench`；全部壳层联动必须通过本枚举解耦。
@@ -439,6 +473,19 @@ pub enum PaneItemEvent {
         item_id: PaneItemId,
         path: PathBuf,
         anchor: Option<String>,
+    },
+    /// Records a cursor jump so the workbench can maintain cross-pane jump history.
+    CursorJumped {
+        item_id: PaneItemId,
+        file_path: Option<PathBuf>,
+        line: usize,
+        column: usize,
+        forced: bool,
+    },
+    /// Forwards zero-LSP symbol navigation without coupling the pane to the workbench.
+    RequestSymbolNavigation {
+        item_id: PaneItemId,
+        request: SymbolNavigationRequest,
     },
     AccessibilityChanged {
         item_id: PaneItemId,

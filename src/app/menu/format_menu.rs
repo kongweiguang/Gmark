@@ -303,6 +303,8 @@ fn document_command_to_native_action(command: DocumentCommand) -> Box<dyn Action
             kind: KIND_CUSTOM.to_owned(),
             arg: cmd,
         }),
+        // New semantic commands stay inert until their native menu bindings are defined.
+        _ => Box::new(NoAction),
     }
 }
 

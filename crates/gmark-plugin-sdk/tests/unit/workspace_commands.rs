@@ -2,7 +2,8 @@
 
 use super::{
     WORKSPACE_JUMP_HEADING_ANCHOR_COMMAND_PREFIX, build_jump_heading_anchor_command,
-    parse_jump_heading_anchor_command,
+    build_jump_line_col_command, build_jump_line_command, parse_jump_heading_anchor_command,
+    parse_jump_line_col_command, parse_jump_line_command,
 };
 use crate::types::DocumentCommand;
 
@@ -47,4 +48,50 @@ fn jump_heading_anchor_command_rejects_empty_and_unrelated_commands() {
         parse_jump_heading_anchor_command(&DocumentCommand::Find),
         None
     );
+}
+
+#[test]
+fn jump_line_command_preserves_legacy_wire_format() {
+    let command = build_jump_line_command(42);
+    assert_eq!(
+        command,
+        DocumentCommand::Custom("workspace:jump_line:42".to_owned())
+    );
+    assert_eq!(parse_jump_line_command(&command), Some(42));
+    assert_eq!(parse_jump_line_col_command(&command), Some((42, 0)));
+}
+
+#[test]
+fn jump_line_col_command_roundtrips_and_legacy_parser_ignores_column() {
+    for (line, col) in [(7, 3), (9, 0), (usize::MAX, usize::MAX)] {
+        let command = build_jump_line_col_command(line, col);
+        assert_eq!(
+            command,
+            DocumentCommand::Custom(format!("workspace:jump_line:{line}:{col}"))
+        );
+        assert_eq!(parse_jump_line_col_command(&command), Some((line, col)));
+        assert_eq!(parse_jump_line_command(&command), Some(line));
+    }
+}
+
+#[test]
+fn jump_line_codecs_reject_malformed_and_unrelated_commands() {
+    let invalid = [
+        "workspace:jump_line:",
+        "workspace:jump_line:abc",
+        "workspace:jump_line:1:",
+        "workspace:jump_line:1:abc",
+        "workspace:jump_line:1::2",
+        "workspace:jump_line:1:2:3",
+        "workspace:jump_line:-1",
+        "workspace:jump_line:999999999999999999999999999999999",
+    ];
+    for raw in invalid {
+        let command = DocumentCommand::Custom(raw.to_owned());
+        assert_eq!(parse_jump_line_col_command(&command), None, "{raw}");
+        assert_eq!(parse_jump_line_command(&command), None, "{raw}");
+    }
+
+    assert_eq!(parse_jump_line_col_command(&DocumentCommand::Find), None);
+    assert_eq!(parse_jump_line_command(&DocumentCommand::Find), None);
 }

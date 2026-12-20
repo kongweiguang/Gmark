@@ -43,12 +43,12 @@ pub use types::{
     DocumentEditBlock, DocumentMenuContribution, DocumentMenuEntry, DocumentOpenRequest,
     ExportPayload, NoticeLevel, OutlineContribution, OutlineEntryContribution, OverlayMenuEntry,
     OverlayRequest, PaneItemEvent, PanePersistencePolicy, PreparedSave, SaveMode,
-    StatusBarContribution, StatusBarSegment,
+    StatusBarContribution, StatusBarSegment, SymbolNavigationRequest,
 };
 pub use workspace_commands::{
     OUTLINE_JUMP_COMMAND_PREFIX, OutlineJumpTarget, PATH_DELETED_COMMAND_PREFIX,
-    PATH_RENAMED_COMMAND_PREFIX, WORKSPACE_JUMP_LINE_COMMAND_PREFIX, build_jump_line_command,
-    build_outline_jump_command, build_path_deleted_command, build_path_renamed_command,
-    parse_jump_line_command, parse_outline_jump_command, parse_path_deleted_command,
-    parse_path_renamed_command,
+    PATH_RENAMED_COMMAND_PREFIX, WORKSPACE_JUMP_LINE_COMMAND_PREFIX, build_jump_line_col_command,
+    build_jump_line_command, build_outline_jump_command, build_path_deleted_command,
+    build_path_renamed_command, parse_jump_line_col_command, parse_jump_line_command,
+    parse_outline_jump_command, parse_path_deleted_command, parse_path_renamed_command,
 };

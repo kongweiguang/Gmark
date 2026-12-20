@@ -418,6 +418,7 @@ impl MarkdownView {
             language_label: Some(SharedString::from("Markdown")),
             read_only: self.is_rendered_read_only(),
             custom_segments,
+            ..StatusBarContribution::default()
         }
     }
 
