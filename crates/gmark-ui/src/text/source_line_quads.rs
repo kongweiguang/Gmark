@@ -18,6 +18,9 @@ use crate::theme::Theme;
 pub(super) struct PreparedLineQuads {
     pub(super) line_numbers: Vec<(Pixels, ShapedLine)>,
     pub(super) gutter_separator: Option<PaintQuad>,
+    pub(super) indent_guide_quads: Vec<PaintQuad>,
+    pub(super) occurrence_quads: Vec<PaintQuad>,
+    pub(super) bracket_quads: Vec<PaintQuad>,
     pub(super) selection_quads: Vec<PaintQuad>,
     pub(super) find_match_quads: Vec<PaintQuad>,
     pub(super) cursor_quad: Option<PaintQuad>,
@@ -34,8 +37,10 @@ pub(super) struct LineQuadContext<'a> {
     pub(super) line_height: Pixels,
 }
 
-/// Builds line-number labels, selection quads (suppressed when matching the active find hit),
-/// find-match quads (`find_match_bg` / `find_match_active_bg`), and the caret quad.
+/// Builds paint-only code-reading overlays below selection, find matches, text, and the caret.
+///
+/// Indent guides reuse the already-panned text origin, while range overlays map source UTF-8
+/// ranges through IME preedit. None of these inputs participates in text shaping or layout keys.
 /// 行号槽独立于水平滚动，保证分隔线与编辑命中坐标稳定。
 pub(super) fn build_line_quads(
     input: &SourceLine,
@@ -101,6 +106,66 @@ pub(super) fn build_line_quads(
                 wb.border_subtle.opacity(0.7),
             )
         });
+
+    let indent_guide_quads = if input.indent_guide_columns.is_empty() {
+        Vec::new()
+    } else {
+        // Shape one monospace zero per frame, not one glyph per guide column.
+        let shaped_zero = window.text_system().shape_line(
+            SharedString::from("0"),
+            font_size,
+            &[TextRun {
+                len: 1,
+                font: style.font(),
+                color: wb.text_primary,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            }],
+            None,
+        );
+        let char_width = shaped_zero.x_for_index(1);
+        if char_width <= px(0.0) {
+            Vec::new()
+        } else {
+            input
+                .indent_guide_columns
+                .iter()
+                .filter_map(|column| {
+                    // `text_bounds` already includes `horizontal_offset`; do not apply it twice.
+                    let x = text_bounds.left() + char_width * *column as f32;
+                    if x < text_bounds.left() || x > bounds.right() {
+                        return None;
+                    }
+                    Some(fill(
+                        Bounds::new(point(x, bounds.top()), size(px(1.0), bounds.size.height)),
+                        wb.border_subtle.opacity(0.45),
+                    ))
+                })
+                .collect()
+        }
+    };
+
+    let highlight_geometry = RangeHighlightGeometry {
+        lines,
+        display_text,
+        text_bounds,
+        line_height,
+    };
+    let occurrence_quads = range_highlight_quads(
+        input,
+        &input.occurrence_highlights,
+        &highlight_geometry,
+        wb.control_hover.opacity(0.75),
+        None,
+    );
+    let bracket_quads = range_highlight_quads(
+        input,
+        &input.bracket_highlights,
+        &highlight_geometry,
+        wb.accent_soft.opacity(0.75),
+        Some(wb.accent.opacity(0.55)),
+    );
 
     let has_projected = input
         .projected_selection
@@ -186,10 +251,87 @@ pub(super) fn build_line_quads(
     PreparedLineQuads {
         line_numbers,
         gutter_separator,
+        indent_guide_quads,
+        occurrence_quads,
+        bracket_quads,
         selection_quads,
         find_match_quads,
         cursor_quad,
     }
+}
+
+/// Paints indent guides, occurrences, then brackets and returns their counts in that order.
+///
+/// Keeping this sequence beside the quad builder prevents future overlay work from accidentally
+/// covering selection, find matches, text, or the caret.
+pub(super) fn paint_code_reading_quads(
+    quads: &mut PreparedLineQuads,
+    window: &mut Window,
+) -> (usize, usize, usize) {
+    let counts = (
+        quads.indent_guide_quads.len(),
+        quads.occurrence_quads.len(),
+        quads.bracket_quads.len(),
+    );
+    for quad in quads.indent_guide_quads.drain(..) {
+        window.paint_quad(quad);
+    }
+    for quad in quads.occurrence_quads.drain(..) {
+        window.paint_quad(quad);
+    }
+    for quad in quads.bracket_quads.drain(..) {
+        window.paint_quad(quad);
+    }
+    counts
+}
+
+/// Shaped-line geometry shared by occurrence and bracket overlay builders.
+struct RangeHighlightGeometry<'a> {
+    lines: &'a [WrappedLine],
+    display_text: &'a str,
+    text_bounds: Bounds<Pixels>,
+    line_height: Pixels,
+}
+
+/// Maps source ranges through IME and builds rounded segments without reshaping text.
+///
+/// A shared builder keeps occurrence and bracket geometry identical; only their semantic paint
+/// tokens differ, and empty or out-of-document ranges naturally produce no segments.
+fn range_highlight_quads(
+    input: &SourceLine,
+    ranges: &[Range<usize>],
+    geometry: &RangeHighlightGeometry<'_>,
+    background: Hsla,
+    border: Option<Hsla>,
+) -> Vec<PaintQuad> {
+    let mut quads = Vec::new();
+    for range in ranges {
+        if range.is_empty() {
+            continue;
+        }
+        let visible_range = input.ime_visible_range(range.clone());
+        if visible_range.is_empty() {
+            continue;
+        }
+        for segment in range_segment_bounds(
+            geometry.lines,
+            geometry.text_bounds,
+            geometry.line_height,
+            geometry.display_text,
+            visible_range,
+            TextAlign::Left,
+        ) {
+            let mut quad = fill(segment, background);
+            quad.corner_radii = Corners::all(px(2.0));
+            if let Some(border_color) = border {
+                quad.border_widths = Edges::all(px(1.0));
+                quad.border_color = border_color;
+                quad.border_style = BorderStyle::Solid;
+            }
+            quads.push(quad);
+        }
+    }
+    quads
 }
 
 /// Splits base plain-text shaping runs only around an active IME marked preedit range.

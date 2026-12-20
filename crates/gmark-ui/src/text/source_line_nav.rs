@@ -19,6 +19,7 @@ use super::source_geometry::{
 use super::source_layout::source_monospace_font_family;
 use super::source_line::SourceLine;
 use super::source_line_element::SourceLineElement;
+use crate::actions::CODE_READING_SOURCE_LINE_KEY_CONTEXT;
 use crate::text_editing::{MultiClickDragState, SelectionGranularity};
 use crate::theme::ThemeManager;
 
@@ -386,7 +387,8 @@ impl Render for SourceLine {
         let theme = cx.global::<ThemeManager>().current_arc();
         let mut root = div()
             .id(("gmark-source-line", cx.entity().entity_id()))
-            .key_context("BlockEditor")
+            // Keep legacy editing bindings while allowing the dedicated code-reading map to win here.
+            .key_context(CODE_READING_SOURCE_LINE_KEY_CONTEXT)
             .flex()
             .min_w(px(0.0))
             .w_full()
