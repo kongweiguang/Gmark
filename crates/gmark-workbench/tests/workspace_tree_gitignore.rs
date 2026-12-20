@@ -10,8 +10,8 @@ use gmark_config::VisualAccessibilityPreferences;
 use gmark_ui::{theme::ThemeManager, visual_preferences::VisualPreferencesManager};
 use gmark_workbench::workspace::{
     WorkspaceCreateKind, WorkspaceScanOptions, WorkspaceSidebarView, WorkspaceTreeNode,
-    insert_workspace_file, plan_workspace_create, plan_workspace_rename, scan_workspace,
-    snapshot_path_is_directory,
+    insert_workspace_file, normalize_workspace_path, plan_workspace_create, plan_workspace_rename,
+    scan_workspace, snapshot_path_is_directory,
 };
 use gpui::TestAppContext;
 use tempfile::TempDir;
@@ -24,11 +24,15 @@ fn scan(
 }
 
 fn relative_files(root: &Path, files: &[PathBuf]) -> Vec<String> {
+    // Normalize both root and scanned paths so Windows 8.3 TempDir aliases strip cleanly.
+    let canonical_root = normalize_workspace_path(root);
     let mut result: Vec<String> = files
         .iter()
         .map(|path| {
-            path.strip_prefix(root)
-                .unwrap_or(path)
+            let normalized = normalize_workspace_path(path);
+            normalized
+                .strip_prefix(&canonical_root)
+                .unwrap_or(&normalized)
                 .to_string_lossy()
                 .replace('\\', "/")
         })
