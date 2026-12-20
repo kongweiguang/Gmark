@@ -53,6 +53,11 @@ impl SourceSurfaceView {
 
     /// Schedules extraction when either document revision or manual language identity changes.
     pub(super) fn maybe_schedule_symbol_refresh(&mut self, cx: &mut Context<Self>) {
+        // Embedded split hosts (e.g. Markdown/Structured) own their own outlines and never read
+        // source symbols; skip scheduling so they pay zero background work.
+        if self.embedded_in_split {
+            return;
+        }
         let revision = self.document.revision();
         if self.symbols_revision == Some(revision)
             && self.symbols_language == Some(self.source_language)
@@ -79,11 +84,15 @@ impl SourceSurfaceView {
         let worker_flag = Arc::clone(&cancel_flag);
         self.symbols_cancellation = Some(cancellation);
         self.symbols_cancel_flag = Some(Arc::clone(&cancel_flag));
-        let document = self.document.clone();
         let language = self.source_language;
-        let trim_partial_line = paged && read_range.end < document.len();
+        let trim_partial_line = paged && read_range.end < self.document.len();
 
+        // Acquire the document clone inside the task via WeakEntity so an unpolled cancelled
+        // runnable cannot pin a closed DocumentHandle or recovery worker.
         self.symbols_task = cx.spawn(async move |this, cx| {
+            let Ok(document) = this.read_with(cx, |view, _| view.document.clone()) else {
+                return;
+            };
             let extracted = cx
                 .background_spawn(async move {
                     let bytes = document

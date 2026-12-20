@@ -98,9 +98,13 @@ impl SourceSurfaceView {
         let prefix_range = prefix_byte_start..prefix_end;
         let checkpoints = self.highlight.checkpoints.clone();
         let language = self.source_language;
-        let document = self.document.clone();
         let (generation, cancel_flag) = self.highlight.begin_batch_for(revision, visible.clone());
+        // Acquire the document clone inside the task via WeakEntity so an unpolled cancelled
+        // runnable cannot pin a closed DocumentHandle or recovery worker.
         self.highlight.task = cx.spawn(async move |this, cx| {
+            let Ok(document) = this.read_with(cx, |view, _| view.document.clone()) else {
+                return;
+            };
             let output = cx
                 .background_spawn(async move {
                     let prefix_lines = if prefix_range.is_empty() {

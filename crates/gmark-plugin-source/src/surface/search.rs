@@ -146,8 +146,12 @@ impl SourceSurfaceView {
         let worker_cancel = cancel.clone();
         self.search_cancellation = Some(cancel);
         self.search_running = true;
-        let doc = self.document.clone();
+        // Acquire the document clone inside the task via WeakEntity so an unpolled cancelled
+        // runnable cannot pin a closed DocumentHandle or recovery worker.
         self.search_task = cx.spawn(async move |this, cx| {
+            let Ok(doc) = this.read_with(cx, |view, _| view.document.clone()) else {
+                return;
+            };
             let result = cx
                 .background_spawn(async move { doc.search(&query, options, &worker_cancel) })
                 .await;

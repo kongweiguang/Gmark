@@ -52,11 +52,15 @@ impl SourceSurfaceView {
         self.format_running = true;
         self.status_message = Some(i18n::formatting_status(cx));
         let revision = self.document.revision();
-        let doc = self.document.clone();
         let language = self.source_language;
         let read_range = range.clone();
 
+        // Acquire the document clone inside the task via WeakEntity so an unpolled cancelled
+        // runnable cannot pin a closed DocumentHandle or recovery worker.
         self.format_task = cx.spawn(async move |this, cx| {
+            let Ok(doc) = this.read_with(cx, |view, _| view.document.clone()) else {
+                return;
+            };
             let formatted = cx
                 .background_spawn(async move {
                     let bytes = doc
@@ -162,7 +166,6 @@ impl SourceSurfaceView {
         let worker_cancel = cancel.clone();
         self.fold_cancellation = Some(cancel);
 
-        let doc = self.document.clone();
         let language = self.source_language;
         let epoch = self.document_epoch;
         let parser = Arc::clone(&self.fold_parser);
@@ -171,7 +174,12 @@ impl SourceSurfaceView {
         let reaches_eof = byte_range.end >= self.document.len();
         let requested_window = line_window.clone();
 
+        // Acquire the document clone inside the task via WeakEntity so an unpolled cancelled
+        // runnable cannot pin a closed DocumentHandle or recovery worker.
         self.fold_task = cx.spawn(async move |this, cx| {
+            let Ok(doc) = this.read_with(cx, |view, _| view.document.clone()) else {
+                return;
+            };
             let parsed = cx
                 .background_spawn(async move {
                     let mut bytes = doc.read_range_cancellable(byte_range, &worker_cancel)?;

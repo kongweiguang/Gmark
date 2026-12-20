@@ -21,7 +21,7 @@ use gmark_plugin_source::{
     SourceOpenOptions, SourcePaneItemHandle, SourceSurfaceConfig, SourceSurfaceView,
 };
 use gmark_source_tools::{ALL_SOURCE_LANGUAGES, SourceLanguage, SyntaxCheckpointCache, TokenClass};
-use gpui::TestAppContext;
+use gpui::{AppContext as _, TestAppContext};
 use tempfile::TempDir;
 
 fn compute_prefix_batch(
@@ -396,4 +396,35 @@ fn isolated_cr_prefix_keeps_mid_comment_highlight_continuity(cx: &mut TestAppCon
             highlighted.spans
         );
     });
+}
+
+#[gpui::test]
+fn closing_source_view_releases_document_handle_without_draining_symbol_task(
+    cx: &mut TestAppContext,
+) {
+    common::init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("eager-drop.rs");
+    std::fs::write(&path, "fn main() {}\n").expect("write Rust source");
+    let (_, visual) = cx.add_window_view(|_, _| gpui::EmptyView);
+    let view = visual.update(|_window, cx| {
+        cx.new(|cx| {
+            SourceSurfaceView::open_file(
+                path,
+                FormatId::PLAIN_TEXT,
+                Default::default(),
+                None,
+                SourceSurfaceConfig::default(),
+                cx,
+            )
+            .expect("open Rust source")
+        })
+    });
+    let weak_handle = visual.update(|_window, cx| view.read(cx).document().handle().downgrade());
+    drop(view);
+    visual.update(|_window, _cx| {});
+    assert!(
+        weak_handle.upgrade().is_none(),
+        "closed SourceSurfaceView must not pin DocumentHandle via queued async symbol task"
+    );
 }
