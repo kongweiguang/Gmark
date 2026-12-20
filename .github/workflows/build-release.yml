@@ -74,7 +74,8 @@ jobs:
     needs: validate
     if: ${{ !inputs.test_release }}
     runs-on: windows-2025
-    timeout-minutes: 90
+    # Serial `-j 1` workspace tests across 100+ GPUI binaries exceed 80 minutes on Windows runners.
+    timeout-minutes: 120
     env:
       # Avoid MSVC PDB stream/size limits (LNK1318) across 100+ test binaries on Windows runners.
       CARGO_PROFILE_TEST_DEBUG: "0"

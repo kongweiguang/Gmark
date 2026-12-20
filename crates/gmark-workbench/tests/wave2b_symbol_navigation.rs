@@ -12,8 +12,10 @@ use gmark_source_tools::SourceLanguage;
 use gmark_workbench::{
     CommandDispatchResult, DocumentCommand, PaneItemEvent, StatusBarContribution,
     SymbolNavigationKind, SymbolNavigationPlan, SymbolNavigationRequest, TransientOverlayState,
-    Workbench, WorkbenchWorkspaceSlot, overlay::SYMBOL_STATUS_PICKER_WIDTH, plan_symbol_navigation,
-    workspace::WorkspaceSearchMatch,
+    Workbench, WorkbenchWorkspaceSlot,
+    overlay::SYMBOL_STATUS_PICKER_WIDTH,
+    plan_symbol_navigation,
+    workspace::{WorkspaceSearchMatch, normalize_workspace_path},
 };
 use gpui::{App, Focusable as _, Modifiers, TestAppContext, px};
 
@@ -145,7 +147,8 @@ fn definition_request(path: &Path) -> SymbolNavigationRequest {
 fn background_definition_jump_multi_picker_usages_and_no_workspace_notice(cx: &mut TestAppContext) {
     init_test_app(cx);
     let temp = tempfile::tempdir().expect("tempdir");
-    let root = temp.path();
+    // Normalize TempDir so Windows 8.3 aliases (e.g. RUNNER~1) match canonicalized scan paths.
+    let root = normalize_workspace_path(temp.path());
     let origin_path = root.join("origin.rs");
     let target_path = root.join("target.rs");
     let second_path = root.join("target2.rs");
@@ -159,7 +162,7 @@ fn background_definition_jump_multi_picker_usages_and_no_workspace_notice(cx: &m
         let origin = item(&origin_path, cx);
         let target = item(&target_path, cx);
         wb.update(cx, |wb, cx| {
-            wb.set_workspace_slot(Box::new(RootSlot(root.to_path_buf())), cx);
+            wb.set_workspace_slot(Box::new(RootSlot(root.clone())), cx);
             let pane = wb.focused_pane_id();
             wb.open_item_in_pane(pane, target.clone().into_any(), true, cx)
                 .expect("open target");
@@ -317,7 +320,8 @@ fn mouse_symbol_candidate_closes_clears_and_jumps_to_exact_focused_location(
 ) {
     init_test_app(cx);
     let temp = tempfile::tempdir().expect("tempdir");
-    let root = temp.path();
+    // Normalize TempDir so Windows 8.3 aliases (e.g. RUNNER~1) match canonicalized scan paths.
+    let root = normalize_workspace_path(temp.path());
     let origin_path = root.join("origin.rs");
     let first_path = root.join("a.rs");
     let second_path = root.join("b.rs");
@@ -331,7 +335,7 @@ fn mouse_symbol_candidate_closes_clears_and_jumps_to_exact_focused_location(
         let first = item(&first_path, cx);
         let second = item(&second_path, cx);
         wb.update(cx, |wb, cx| {
-            wb.set_workspace_slot(Box::new(RootSlot(root.to_path_buf())), cx);
+            wb.set_workspace_slot(Box::new(RootSlot(root.clone())), cx);
             let pane = wb.focused_pane_id();
             wb.open_item_in_pane(pane, first.clone().into_any(), true, cx)
                 .expect("open first definition");
