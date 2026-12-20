@@ -5,12 +5,14 @@
 use std::path::PathBuf;
 
 use gmark_plugin_sdk::workspace_commands::{
-    parse_jump_line_command, parse_path_deleted_command, parse_path_renamed_command,
+    parse_jump_line_col_command, parse_outline_jump_command, parse_path_deleted_command,
+    parse_path_renamed_command,
 };
 use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent};
+use gmark_source_tools::SourceLanguage;
 use gpui::{Context, SharedString, Window};
 
-use crate::highlight::resolve_source_language;
+use crate::highlight::resolve_source_language_with_content;
 use crate::i18n;
 
 use super::io::SourceSaveMode;
@@ -111,6 +113,8 @@ impl SourceSurfaceView {
                 self.open_go_to_line(window, cx);
                 CommandDispatchResult::Handled
             }
+            DocumentCommand::GoToDefinition => self.handle_go_to_definition(window, cx),
+            DocumentCommand::FindUsages => self.handle_find_usages(window, cx),
             DocumentCommand::Undo => {
                 if self.has_active_ime_composition(cx) {
                     let _ = window.finish_ime_composition();
@@ -175,6 +179,40 @@ impl SourceSurfaceView {
             DocumentCommand::NormalizeLineEndings(ending) => {
                 self.normalize_line_endings_by_name(&ending, cx);
                 CommandDispatchResult::Handled
+            }
+            DocumentCommand::ToggleReadOnly => {
+                if self.encoding_read_only_locked {
+                    CommandDispatchResult::Ignored
+                } else {
+                    let next = !self.explicit_read_only;
+                    self.set_read_only(next, cx);
+                    CommandDispatchResult::Handled
+                }
+            }
+            DocumentCommand::ToggleSoftWrap => {
+                if self.is_paged() {
+                    self.set_soft_wrap(false, cx);
+                    let message = i18n::soft_wrap_unavailable_paged(cx);
+                    self.status_message = Some(message.clone());
+                    self.emit_notice_deferred(NoticeLevel::Info, message, window, cx);
+                } else {
+                    let next = !self.soft_wrap_enabled();
+                    self.set_soft_wrap(next, cx);
+                }
+                cx.notify();
+                CommandDispatchResult::Handled
+            }
+            DocumentCommand::SetSourceLanguage(raw) => {
+                let language = SourceLanguage::from_canonical_name(&raw)
+                    .or_else(|| SourceLanguage::from_alias(&raw));
+                if let Some(language) = language {
+                    self.set_source_language(language, cx);
+                    CommandDispatchResult::Handled
+                } else {
+                    CommandDispatchResult::Unsupported(format!(
+                        "source plugin does not recognize language '{raw}'"
+                    ))
+                }
             }
             DocumentCommand::ToggleViewMode => CommandDispatchResult::Handled,
             DocumentCommand::SetViewMode(mode) => {
@@ -244,9 +282,15 @@ impl SourceSurfaceView {
             self.handle_workspace_path_deleted(deleted_path, window, cx);
             return CommandDispatchResult::Handled;
         }
-        if let Some(one_based_line) = parse_jump_line_command(cmd) {
-            let zero_based = one_based_line.saturating_sub(1);
-            self.navigate_to_line_and_column(zero_based, 0, cx);
+        if let Some(target) = parse_outline_jump_command(cmd) {
+            let (line, column) = self.outline_target(target.entry_id.as_ref(), target.source_line);
+            self.navigate_to_line_and_column(line, column, cx);
+            return CommandDispatchResult::Handled;
+        }
+        if let Some((one_based_line, one_based_column)) = parse_jump_line_col_command(cmd) {
+            let line = one_based_line.saturating_sub(1);
+            let column = one_based_column.saturating_sub(1);
+            self.navigate_to_line_and_column(line, column, cx);
             return CommandDispatchResult::Handled;
         }
         CommandDispatchResult::Unsupported(format!(
@@ -399,11 +443,13 @@ impl SourceSurfaceView {
         cx: &mut Context<Self>,
     ) {
         self.file_path = Some(new_path.clone());
-        let next_language = resolve_source_language(Some(&new_path), self.format_id.as_str());
-        if next_language != self.source_language {
-            self.source_language = next_language;
-            self.fold_snapshot_revision = None;
-        }
+        let first_line = super::first_line_snapshot(&self.document);
+        let next_language = resolve_source_language_with_content(
+            Some(&new_path),
+            self.format_id.as_str(),
+            first_line.as_deref(),
+        );
+        self.apply_source_language(next_language, false, cx);
         self.highlight.invalidate();
         self.emit_pane_event(
             PaneItemEvent::TitleChanged {

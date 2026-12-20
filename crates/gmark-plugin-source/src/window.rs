@@ -104,6 +104,70 @@ pub trait BoundedSourceReader {
     fn read_range(&self, range: Range<u64>) -> Result<Vec<u8>, PagedDocumentError>;
 }
 
+/// Splits logical lines with identical CRLF/LF/CR semantics to the document line index.
+///
+/// A trailing terminator does not create an extra prefix row; an unterminated final row is kept.
+pub(crate) fn split_source_lines(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut lines = Vec::new();
+    let mut start = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\n' => {
+                lines.push(&text[start..index]);
+                index = index.saturating_add(1);
+                start = index;
+            }
+            b'\r' => {
+                lines.push(&text[start..index]);
+                index = index.saturating_add(1);
+                if bytes.get(index) == Some(&b'\n') {
+                    index = index.saturating_add(1);
+                }
+                start = index;
+            }
+            _ => index = index.saturating_add(1),
+        }
+    }
+    if start < text.len() {
+        lines.push(&text[start..]);
+    }
+    lines
+}
+
+/// Returns the content end, terminator length, and terminator text for one logical line.
+///
+/// Sharing this probe keeps rendering and navigation on the same CRLF/LF/CR content boundary.
+pub(crate) fn source_line_content_boundary(
+    reader: &impl BoundedSourceReader,
+    line_range: Range<u64>,
+) -> Result<(u64, u64, &'static str), PagedDocumentError> {
+    let (ending_len, ending_str) = if line_range.end > line_range.start {
+        let last_start = line_range.end - 1;
+        match reader.read_range(last_start..line_range.end)?.as_slice() {
+            b"\n" => {
+                if last_start > line_range.start
+                    && reader.read_range((last_start - 1)..last_start)? == b"\r"
+                {
+                    (2_u64, "\r\n")
+                } else {
+                    (1, "\n")
+                }
+            }
+            b"\r" => (1, "\r"),
+            _ => (0, ""),
+        }
+    } else {
+        (0, "")
+    };
+    Ok((
+        line_range.end.saturating_sub(ending_len),
+        ending_len,
+        ending_str,
+    ))
+}
+
 /// Decodes a UTF-8 boundary-safe sliding window of logical `line` starting near `requested_start`.
 pub fn read_bounded_line_window(
     reader: &impl BoundedSourceReader,
@@ -113,29 +177,8 @@ pub fn read_bounded_line_window(
     let Some(line_range) = reader.line_range(line) else {
         return Ok(None);
     };
-    // Probe ASCII line terminators (`\n`, `\r\n`, `\r`) without slicing through a preceding
-    // multi-byte UTF-8 character, which would fail char-boundary checks on Resident documents.
-    let (ending_len, ending_str) = if line_range.end > line_range.start {
-        let last_start = line_range.end - 1;
-        match reader.read_range(last_start..line_range.end) {
-            Ok(last) if last == b"\n" => {
-                if last_start > line_range.start
-                    && reader
-                        .read_range((last_start - 1)..last_start)
-                        .is_ok_and(|prev| prev == b"\r")
-                {
-                    (2_u64, "\r\n")
-                } else {
-                    (1, "\n")
-                }
-            }
-            Ok(last) if last == b"\r" => (1, "\r"),
-            _ => (0, ""),
-        }
-    } else {
-        (0, "")
-    };
-    let content_end = line_range.end.saturating_sub(ending_len);
+    let (content_end, ending_len, ending_str) =
+        source_line_content_boundary(reader, line_range.clone())?;
     let content_len = content_end.saturating_sub(line_range.start);
     let relative_start = requested_start.min(content_len.saturating_sub(MAX_RENDERED_LINE_BYTES));
     let mut start = line_range.start.saturating_add(relative_start);

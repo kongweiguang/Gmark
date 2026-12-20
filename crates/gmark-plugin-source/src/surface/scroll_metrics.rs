@@ -26,6 +26,7 @@ pub(super) struct ScrollbarState {
     pub(super) h_track: Option<(f32, f32, f32, f32)>,
     pub(super) dragging_v: bool,
     pub(super) v_track: Option<(f32, f32, f32, usize)>,
+    pub(super) wrapped_v_track: Option<(f32, f32, f32, f32)>,
     pub(super) char_advance_px: f32,
     pub(super) last_gutter_width_px: f32,
 }
@@ -37,6 +38,7 @@ impl Default for ScrollbarState {
             h_track: None,
             dragging_v: false,
             v_track: None,
+            wrapped_v_track: None,
             char_advance_px: 8.4,
             last_gutter_width_px: 48.0,
         }
@@ -136,7 +138,7 @@ impl SourceSurfaceView {
             row_cache_len: self.row_cache.len(),
             first_cached_row: self.row_cache.keys().next().copied(),
             last_cached_row: self.row_cache.keys().next_back().copied(),
-            soft_wrap: self.soft_wrap,
+            soft_wrap: self.soft_wrap_enabled(),
         };
         if self.h_width_cache_key == Some(key) {
             return;
@@ -144,7 +146,7 @@ impl SourceSurfaceView {
         self.h_width_cache_key = Some(key);
         self.h_width_recompute_count = self.h_width_recompute_count.saturating_add(1);
 
-        if self.soft_wrap {
+        if self.soft_wrap_enabled() {
             self.max_content_width_px = 0.0;
             self.horizontal_scroll_px = 0.0;
             return;
@@ -214,7 +216,7 @@ impl SourceSurfaceView {
                 }
             }
         }
-        if self.soft_wrap {
+        if self.soft_wrap_enabled() {
             return;
         }
         let Some(row_win) = self.ensure_row_window(line) else {
@@ -260,7 +262,7 @@ impl SourceSurfaceView {
         if self.rebalance_source_list_window(visible_total, row_height) {
             cx.notify();
         }
-        if self.soft_wrap {
+        if self.soft_wrap_enabled() {
             return;
         }
         let delta = event.delta.pixel_delta(px(row_height));
@@ -327,8 +329,27 @@ impl SourceSurfaceView {
             return;
         }
         if event.pressed_button != Some(MouseButton::Left) {
+            if self.scrollbars.dragging_v && self.soft_wrap_enabled() {
+                self.wrapped_list_state.scrollbar_drag_ended();
+            }
             self.scrollbars.dragging_v = false;
             cx.notify();
+            return;
+        }
+        if self.soft_wrap_enabled()
+            && let Some((track_top, track_h, thumb_h, max_scroll)) = self.scrollbars.wrapped_v_track
+        {
+            let offset_y = super::scrollbars::wrapped_scroll_offset_y(
+                event.position.y,
+                track_top,
+                track_h,
+                thumb_h,
+                max_scroll,
+            );
+            self.wrapped_list_state
+                .set_offset_from_scrollbar(gpui::point(gpui::px(0.0), gpui::px(offset_y)));
+            cx.notify();
+            window.refresh();
             return;
         }
         if let Some((track_top, track_h, thumb_h, max_top)) = self.scrollbars.v_track {
@@ -350,7 +371,7 @@ impl SourceSurfaceView {
     /// current viewport bounds and measured content width.
     #[must_use]
     pub(super) fn horizontal_scroll_metrics(&self, gutter_width: f32) -> (f32, f32) {
-        if self.soft_wrap {
+        if self.soft_wrap_enabled() {
             return (0.0, 0.0);
         }
         let scroll = self.scroll_handle.0.borrow().base_handle.clone();

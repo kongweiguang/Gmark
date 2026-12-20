@@ -77,6 +77,7 @@ impl SourceSurfaceView {
 
         if font_changed {
             self.h_width_cache_key = None;
+            self.wrapped_list_key = None;
         }
         if folding_was_enabled && !self.folding_enabled {
             if let Some(cancel) = self.fold_cancellation.take() {
@@ -85,9 +86,12 @@ impl SourceSurfaceView {
             self.fold_task = Task::ready(());
             self.fold_projection.expand_all();
             self.pending_collapsed_folds.clear();
+            self.scope_headers.clear();
+            self.wrapped_list_key = None;
             self.prune_row_lines_except_ime(cx);
         } else if !folding_was_enabled && self.folding_enabled {
             self.fold_snapshot_revision = None;
+            self.wrapped_list_key = None;
         }
         cx.notify();
     }

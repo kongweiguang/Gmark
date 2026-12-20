@@ -1,73 +1,55 @@
 // @author kongweiguang
 
-//! GPUI `Render` implementation for `SourceSurfaceView` and its virtualized `SourceLine` list.
+//! GPUI rendering for `SourceSurfaceView`, with uniform unwrapped and variable-height wrapped lists.
 //!
-//! Uses only `ThemeColors` semantic tokens (zero raw colors) and sets explicit `.text_color(...)`
-//! on every `svg()` icon.
+//! Uses only semantic theme tokens. Every `svg()` lives in `render_rows.rs` and sets text color.
 
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+use gmark_plugin_sdk::DocumentCommand;
 use gmark_ui::actions::{
-    CancelFormatting, CollapseAllFolds, CollapseFold, Copy, Cut, DismissTransientUi,
-    ExpandAllFolds, ExpandFold, FindInDocument, FindNext, FindPrevious, FormatDocument,
-    FormatSelection, GoToLine, Paste, Redo, ReplaceInDocument, SaveDocument, SelectAll, Undo,
+    CODE_READING_SOURCE_LINE_KEY_CONTEXT, CancelFormatting, ChangeLanguage, CollapseAllFolds,
+    CollapseFold, Copy, Cut, DismissTransientUi, ExpandAllFolds, ExpandFold, FindInDocument,
+    FindNext, FindPrevious, FindUsages as FindUsagesAction, FormatDocument, FormatSelection,
+    GoToDefinition as GoToDefinitionAction, GoToLine, GoToSymbol,
+    NavigateBack as NavigateBackAction, NavigateForward as NavigateForwardAction, Paste, Redo,
+    ReplaceInDocument, SaveDocument, SelectAll, ToggleReadOnly as ToggleReadOnlyAction,
+    ToggleSoftWrap as ToggleSoftWrapAction, Undo,
 };
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
-    AnyElement, Context, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Render, ScrollEvent, Styled, Window, div, prelude::*, px, svg, uniform_list,
+    AnyElement, Context, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Render, ScrollEvent, Styled, Window, div, prelude::*, px, uniform_list,
 };
 
-use crate::window::{SOURCE_LIST_WINDOW_ROWS, rendered_line_ending, source_row_height_px};
+use crate::window::{SOURCE_LIST_WINDOW_ROWS, source_row_height_px};
 
 use super::SourceSurfaceView;
-use super::scroll_metrics::{SOURCE_GUTTER_LEFT_PAD, SOURCE_GUTTER_NUMBER_GAP};
+use super::render_rows::{
+    SourceListMetrics, SourceRowStyle, source_gutter_extra_gap, source_row_style,
+};
 use super::scrollbars::HORIZONTAL_SCROLLBAR_HEIGHT;
 
 const SOURCE_FOLD_LANE_WIDTH: f32 = 18.0;
-const CHEVRON_DOWN_ICON: &str = "icon/ui/chevron-down.svg";
-const CHEVRON_RIGHT_ICON: &str = "icon/ui/chevron-right.svg";
 
-#[derive(Clone, Copy)]
-struct SourceListMetrics {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct WrappedListKey {
+    revision: u64,
     list_len: usize,
-    row_height: f32,
-    gutter_width: f32,
-    number_width: f32,
-    fold_lane_width: f32,
-    number_text_size: f32,
-}
-
-#[derive(Clone, Copy)]
-struct GutterStyle {
-    gutter_width: f32,
-    number_width: f32,
-    fold_lane_width: f32,
-    separator_gap: f32,
-    number_text_size: f32,
-    text_color: Hsla,
-    separator_color: Hsla,
-    hover_color: Hsla,
-}
-
-/// 仅在原有数字或折叠槽的留白不足时增加宽度，保持行号列和滚动锚点一致。
-fn source_gutter_extra_gap(separator_gap: f32, fold_lane_width: f32, number_width: f32) -> f32 {
-    if number_width + fold_lane_width <= 0.0 {
-        return 0.0;
-    }
-    // 16px 热区内的 11px 箭头左对齐，剩余空间不占用数字列。
-    let available_gap = if fold_lane_width > 0.0 {
-        (fold_lane_width - 16.0) / 2.0 + (16.0 - 11.0)
-    } else {
-        SOURCE_GUTTER_NUMBER_GAP
-    };
-    (separator_gap + 2.0 - available_gap).max(0.0)
+    width_bits: u32,
+    row_height_bits: u32,
+    fold_generation: u64,
 }
 
 impl Render for SourceSurfaceView {
-    /// 行号槽和滚动计算共享同一字号与宽度，避免字号变化后正文坐标错位。
+    /// Coordinates banners, overlays, code reading actions, and the appropriate virtual list.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.flush_pending_pane_events(window, cx);
         self.maybe_schedule_fold_refresh(cx);
+        self.maybe_schedule_symbol_refresh(cx);
         let theme = cx.global::<ThemeManager>().current_arc();
         let colors = &theme.colors;
         let wb = &colors.workbench;
@@ -85,13 +67,23 @@ impl Render for SourceSurfaceView {
             theme.typography.text_line_height,
         );
         self.source_row_height = row_height;
-        self.rebalance_source_list_window(visible_total, row_height);
-        self.source_list_origin = self
-            .source_list_origin
-            .min(visible_total.saturating_sub(SOURCE_LIST_WINDOW_ROWS));
-        let list_len = visible_total
-            .saturating_sub(self.source_list_origin)
-            .clamp(1, SOURCE_LIST_WINDOW_ROWS);
+        let soft_wrap = self.soft_wrap_enabled();
+        if soft_wrap {
+            // GPUI's variable-height List owns a SumTree, so wrapped mode needs no 50k sliding origin.
+            self.source_list_origin = 0;
+        } else {
+            self.rebalance_source_list_window(visible_total, row_height);
+            self.source_list_origin = self
+                .source_list_origin
+                .min(visible_total.saturating_sub(SOURCE_LIST_WINDOW_ROWS));
+        }
+        let list_len = if soft_wrap {
+            visible_total
+        } else {
+            visible_total
+                .saturating_sub(self.source_list_origin)
+                .clamp(1, SOURCE_LIST_WINDOW_ROWS)
+        };
         self.refresh_horizontal_content_width(
             window,
             theme.typography.text_size,
@@ -132,12 +124,13 @@ impl Render for SourceSurfaceView {
         let has_h_scrollbar = h_scrollbar.is_some();
         let v_scrollbar =
             self.render_vertical_scrollbar(row_height, visible_total, has_h_scrollbar, cx);
+        let sticky = self.render_sticky_scroll(metrics, cx);
         let list = self.render_source_list(metrics, has_h_scrollbar, cx);
         let gutter_w_for_wheel = metrics.gutter_width;
 
         let root = div()
             .id(("gmark-source-surface", cx.entity().entity_id()))
-            .key_context("BlockEditor")
+            .key_context(CODE_READING_SOURCE_LINE_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .relative()
             .size_full()
@@ -163,8 +156,33 @@ impl Render for SourceSurfaceView {
             .on_action(
                 cx.listener(|this, _: &GoToLine, window, cx| this.open_go_to_line(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &ToggleReadOnlyAction, window, cx| {
+                let _ = this.dispatch_document_command(DocumentCommand::ToggleReadOnly, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSoftWrapAction, window, cx| {
+                let _ = this.dispatch_document_command(DocumentCommand::ToggleSoftWrap, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoToDefinitionAction, window, cx| {
+                let _ = this.handle_go_to_definition(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FindUsagesAction, window, cx| {
+                let _ = this.handle_find_usages(window, cx);
+            }))
+            .on_action(cx.listener(|_this, _: &NavigateBackAction, _window, cx| {
+                cx.propagate();
+            }))
+            .on_action(
+                cx.listener(|_this, _: &NavigateForwardAction, _window, cx| {
+                    cx.propagate();
+                }),
+            )
+            .on_action(cx.listener(|_this, _: &GoToSymbol, _window, cx| {
+                cx.propagate();
+            }))
+            .on_action(cx.listener(|_this, _: &ChangeLanguage, _window, cx| {
+                cx.propagate();
+            }))
             .on_action(cx.listener(|this, _: &SaveDocument, window, cx| {
-                // 嵌入源码列没有独立的保存身份与冲突状态机，交还宿主 Markdown/结构化视图处理。
                 if this.embedded_in_split {
                     cx.propagate();
                 } else {
@@ -262,6 +280,7 @@ impl Render for SourceSurfaceView {
                         }),
                     )
                     .child(list)
+                    .children(sticky)
                     .children(v_scrollbar)
                     .children(h_scrollbar)
                     .children(find_panel)
@@ -271,288 +290,142 @@ impl Render for SourceSurfaceView {
 }
 
 impl SourceSurfaceView {
+    /// Selects the variable-height list only for effective Resident soft wrap.
     fn render_source_list(
         &mut self,
         metrics: SourceListMetrics,
         has_h_scrollbar: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = cx.global::<ThemeManager>().current_arc();
-        let colors = &theme.colors;
-        let visual_prefs = cx
-            .try_global::<VisualPreferencesManager>()
-            .map(VisualPreferencesManager::current)
-            .unwrap_or_default();
-        let editor_material = colors.workbench.material(SurfaceKind::Editor, visual_prefs);
-        let source_bg = editor_material.background;
-        let active_line_bg = colors.active_line_bg;
-        let text_color = colors.text_default;
-        let line_number_color = colors.text_placeholder;
-        let separator_color = editor_material.border.opacity(0.65);
-        let fold_accent = colors.code_syntax_property;
-        let fold_bg = fold_accent.opacity(0.14);
-        let text_size = theme.typography.text_size;
-        let gutter_style = GutterStyle {
-            gutter_width: metrics.gutter_width,
-            number_width: metrics.number_width,
-            fold_lane_width: metrics.fold_lane_width,
-            separator_gap: f32::from(gmark_ui::text::source_line_separator_text_gap(px(
-                text_size,
-            ))),
-            number_text_size: metrics.number_text_size,
-            text_color: line_number_color,
-            separator_color,
-            hover_color: active_line_bg,
-        };
+        let soft_wrap = self.soft_wrap_enabled();
+        let style = source_row_style(metrics, soft_wrap, cx);
+        if soft_wrap {
+            self.render_wrapped_source_list(metrics, has_h_scrollbar, style, cx)
+        } else {
+            self.render_unwrapped_source_list(metrics, has_h_scrollbar, style, cx)
+        }
+    }
 
+    /// Preserves the original fixed-height virtualization and measurement-probe guard.
+    fn render_unwrapped_source_list(
+        &mut self,
+        metrics: SourceListMetrics,
+        has_h_scrollbar: bool,
+        style: SourceRowStyle,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let font_family = self.resolved_font_family();
         uniform_list(
             ("gmark-source-lines", cx.entity().entity_id()),
             metrics.list_len,
             cx.processor(
                 move |this, local_range: std::ops::Range<usize>, _window, cx| {
                     let origin = this.source_list_origin;
-                    // Skip GPUI `uniform_list` `0..1` measurement probe on multi-line lists.
                     let is_measure_probe = local_range == (0..1) && metrics.list_len > 1;
                     let real_lines: Vec<usize> = local_range
-                        .map(|idx| this.fold_projection.real_line_for_visible(origin + idx))
+                        .map(|index| this.fold_projection.real_line_for_visible(origin + index))
                         .collect();
                     if !is_measure_probe
                         && let (Some(&first), Some(&last)) = (real_lines.first(), real_lines.last())
                     {
                         let visible = first..last.saturating_add(1);
+                        if visible != this.last_visible_lines {
+                            this.prune_distant_row_lines(visible.clone(), cx);
+                        }
                         this.last_visible_lines = visible.clone();
                         this.schedule_highlight_for_visible(visible, cx);
                     }
 
-                    let mut rows = Vec::with_capacity(real_lines.len());
-                    for line in real_lines {
-                        let row_win = this.ensure_row_window(line);
-                        let line_entity = this.ensure_row_line(line, cx);
-                        let is_active = this.active_line == line;
-                        let fold_region = this.fold_projection.region_starting(line).cloned();
-                        let fold_collapsed = fold_region
-                            .as_ref()
-                            .is_some_and(|r| this.fold_projection.is_collapsed(r.id));
-                        let fold_badge = fold_region
-                            .as_ref()
-                            .filter(|_| fold_collapsed)
-                            .map(|r| r.collapsed_placeholder());
-
-                        let gutter = render_gutter(
-                            line,
-                            fold_region.is_some(),
-                            fold_collapsed,
-                            gutter_style,
-                            cx,
-                        );
-
-                        let mut body = div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .h_full()
-                            .pr(px(16.0))
-                            .flex()
-                            .items_center()
-                            .overflow_hidden()
-                            .whitespace_nowrap();
-                        if let (Some(entity), Some(win_data)) = (line_entity, row_win) {
-                            let ending_marker = (!win_data.trailing_truncated
-                                && this.show_line_endings)
-                                .then(|| rendered_line_ending(win_data.ending.as_ref()))
-                                .filter(|m| !m.is_empty());
-                            let h_scroll = if this.soft_wrap {
-                                0.0
-                            } else {
-                                this.horizontal_scroll_px
-                            };
-                            let (viewport_text_w, _) =
-                                this.horizontal_scroll_metrics(metrics.gutter_width);
-                            let line_slot = if !this.soft_wrap && this.max_content_width_px > 0.0 {
-                                let virtual_w =
-                                    this.max_content_width_px.max(viewport_text_w).max(1.0);
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .h_full()
-                                    .overflow_hidden()
-                                    .child(
-                                        div()
-                                            .relative()
-                                            .left(px(-h_scroll))
-                                            .w(px(virtual_w))
-                                            .flex_shrink_0()
-                                            .h_full()
-                                            .child(entity),
-                                    )
-                            } else {
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .h_full()
-                                    .overflow_hidden()
-                                    .child(entity)
-                            };
-                            body = body
-                                .children(win_data.leading_truncated.then_some("… "))
-                                .child(line_slot)
-                                .children(win_data.trailing_truncated.then_some(" …"))
-                                .children(ending_marker.map(|marker| {
-                                    div()
-                                        .flex_shrink_0()
-                                        .ml(px(4.0))
-                                        .text_color(line_number_color)
-                                        .child(marker)
-                                }))
-                                .children(fold_badge.map(|label| {
-                                    div()
-                                        .flex_shrink_0()
-                                        .ml(px(6.0))
-                                        .px(px(5.0))
-                                        .rounded(px(4.0))
-                                        .bg(fold_bg)
-                                        .text_color(fold_accent)
-                                        .text_size(px(11.0))
-                                        .child(label)
-                                }));
-                        }
-
-                        rows.push(
-                            div()
-                                .id(("gmark-source-row", line))
-                                .h(px(metrics.row_height))
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                .text_size(px(text_size))
-                                .line_height(px(metrics.row_height))
-                                .text_color(text_color)
-                                .bg(if is_active { active_line_bg } else { source_bg })
-                                .child(gutter)
-                                .child(body)
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                        this.handle_row_trailing_mouse_down(
-                                            line, event, window, cx,
-                                        );
-                                    }),
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                        cx.stop_propagation();
-                                        this.open_context_menu_at(
-                                            Some(line),
-                                            event.position,
-                                            window,
-                                            cx,
-                                        );
-                                    }),
-                                )
-                                .into_any_element(),
-                        );
-                    }
+                    let rows = real_lines
+                        .into_iter()
+                        .map(|line| this.render_source_row(line, metrics, style, cx))
+                        .collect::<Vec<_>>();
                     this.apply_search_highlights_to_mounted_lines(cx);
                     this.sync_projected_selections(cx);
+                    this.refresh_reading_aids(cx);
                     rows
                 },
             ),
         )
         .track_scroll(&self.scroll_handle)
-        .font_family(self.resolved_font_family())
+        .font_family(font_family)
         .size_full()
-        .when(has_h_scrollbar, |el| el.pb(px(HORIZONTAL_SCROLLBAR_HEIGHT)))
-        .bg(source_bg)
+        .when(has_h_scrollbar, |element| {
+            element.pb(px(HORIZONTAL_SCROLLBAR_HEIGHT))
+        })
+        .bg(style.source_bg)
+        .into_any_element()
+    }
+
+    /// Uses measured variable heights and coalesces each mount batch into one deferred sync.
+    fn render_wrapped_source_list(
+        &mut self,
+        metrics: SourceListMetrics,
+        has_h_scrollbar: bool,
+        style: SourceRowStyle,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let bounds = self.wrapped_list_state.viewport_bounds();
+        let viewport_text_w = (f32::from(bounds.size.width) - metrics.gutter_width - 14.0).max(0.0);
+        let key = WrappedListKey {
+            revision: self.document.revision(),
+            list_len: metrics.list_len,
+            width_bits: viewport_text_w.to_bits(),
+            row_height_bits: metrics.row_height.to_bits(),
+            fold_generation: self.fold_projection.generation(),
+        };
+        if self.wrapped_list_key != Some(key) {
+            let offset = self.wrapped_list_state.scroll_px_offset_for_scrollbar();
+            self.wrapped_list_state
+                .reset_with_uniform_height(metrics.list_len, px(metrics.row_height));
+            self.wrapped_list_state.set_offset_from_scrollbar(offset);
+            self.wrapped_list_key = Some(key);
+        }
+
+        // Aggregate one variable-list mount batch, then prune/highlight/sync once after the frame.
+        let rendered = Rc::new(RefCell::new(BTreeSet::new()));
+        let deferred = Rc::new(Cell::new(false));
+        let weak_self = cx.weak_entity();
+        let font_family = self.resolved_font_family();
+        gpui::list(
+            self.wrapped_list_state.clone(),
+            cx.processor(move |this, index: usize, window, cx| {
+                if index >= metrics.list_len {
+                    return div().into_any_element();
+                }
+                let line = this
+                    .fold_projection
+                    .real_line_for_visible(this.source_list_origin.saturating_add(index));
+                rendered.borrow_mut().insert(line);
+                if !deferred.replace(true) {
+                    let rendered = Rc::clone(&rendered);
+                    let weak_self = weak_self.clone();
+                    window.defer(cx, move |_window, cx| {
+                        let _ = weak_self.update(cx, |view, cx| {
+                            let lines = std::mem::take(&mut *rendered.borrow_mut());
+                            if let (Some(&first), Some(&last)) = (lines.first(), lines.last()) {
+                                let visible = first..last.saturating_add(1);
+                                if visible != view.last_visible_lines {
+                                    view.prune_distant_row_lines(visible.clone(), cx);
+                                }
+                                view.last_visible_lines = visible.clone();
+                                view.schedule_highlight_for_visible(visible, cx);
+                            }
+                            view.apply_search_highlights_to_mounted_lines(cx);
+                            view.sync_projected_selections(cx);
+                            view.refresh_reading_aids(cx);
+                        });
+                    });
+                }
+                this.render_source_row(line, metrics, style, cx)
+            }),
+        )
+        .font_family(font_family)
+        .size_full()
+        .when(has_h_scrollbar, |element| {
+            element.pb(px(HORIZONTAL_SCROLLBAR_HEIGHT))
+        })
+        .bg(style.source_bg)
         .into_any_element()
     }
 }
-
-/// 同一字号下行号和折叠槽总宽稳定，分隔线与正文使用统一的槽位坐标。
-fn render_gutter(
-    line: usize,
-    has_fold: bool,
-    collapsed: bool,
-    style: GutterStyle,
-    cx: &mut Context<SourceSurfaceView>,
-) -> AnyElement {
-    let toggle = has_fold.then(|| {
-        div()
-            .id(("gmark-source-fold", line))
-            .size(px(16.0))
-            .flex()
-            .items_center()
-            .justify_start()
-            .rounded(px(3.0))
-            .cursor_pointer()
-            .hover(move |s| s.bg(style.hover_color))
-            .child(
-                svg()
-                    .path(if collapsed {
-                        CHEVRON_RIGHT_ICON
-                    } else {
-                        CHEVRON_DOWN_ICON
-                    })
-                    .size(px(11.0))
-                    .text_color(style.text_color),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.toggle_fold_at_line(line, cx);
-            }))
-    });
-
-    div()
-        .id(("gmark-source-gutter", line))
-        .relative()
-        .w(px(style.gutter_width))
-        .flex_shrink_0()
-        .h_full()
-        .flex()
-        .items_center()
-        .text_color(style.text_color)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                this.handle_gutter_mouse_down(line, event, window, cx);
-            }),
-        )
-        .when(style.number_width > 0.0, |row| {
-            row.child(
-                div()
-                    .w(px(style.number_width))
-                    .pl(px(SOURCE_GUTTER_LEFT_PAD))
-                    .pr(px(SOURCE_GUTTER_NUMBER_GAP))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_size(px(style.number_text_size))
-                    .text_align(gpui::TextAlign::Right)
-                    .child((line + 1).to_string()),
-            )
-        })
-        .when(style.fold_lane_width > 0.0, |row| {
-            row.child(
-                div()
-                    .w(px(style.fold_lane_width))
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .children(toggle),
-            )
-        })
-        .children((style.gutter_width >= style.separator_gap + 2.0).then(|| {
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .right(px(style.separator_gap))
-                .w(px(1.0))
-                .bg(style.separator_color)
-        }))
-        .into_any_element()
-}
-
-#[cfg(test)]
-#[path = "../../tests/unit/surface_render.rs"]
-mod gutter_tests;

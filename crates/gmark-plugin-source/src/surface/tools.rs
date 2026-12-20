@@ -5,10 +5,10 @@
 use std::sync::Arc;
 
 use gmark_paged_document::{PagedDocumentError, SearchCancellation};
-use gmark_source_tools::format_source;
+use gmark_source_tools::{extract_scope_headers, fold_ranges_in_window, format_source};
 use gpui::{AppContext as _, Context, Task};
 
-use crate::folding::{discover_fold_regions, fold_regions_from_ranges};
+use crate::folding::fold_regions_from_ranges;
 use crate::i18n;
 
 use super::SourceSurfaceView;
@@ -186,16 +186,28 @@ impl SourceSurfaceView {
                     let complete_lines = source.bytes().filter(|b| *b == b'\n').count()
                         + usize::from(reaches_eof && !source.is_empty() && !source.ends_with('\n'));
                     let parsed_window = line_base..line_base.saturating_add(complete_lines);
-                    let regions = if paged {
-                        discover_fold_regions(language, &source, byte_base, line_base)
+                    let (regions, headers) = if paged {
+                        let ranges = fold_ranges_in_window(language, &source, byte_base, line_base);
+                        let mut header_ranges = ranges.clone();
+                        for range in &mut header_ranges {
+                            range.start_line = range.start_line.saturating_sub(line_base);
+                            range.end_line = range.end_line.saturating_sub(line_base);
+                        }
+                        let mut headers = extract_scope_headers(&source, &header_ranges);
+                        for header in &mut headers {
+                            header.start_line = header.start_line.saturating_add(line_base);
+                            header.end_line = header.end_line.saturating_add(line_base);
+                        }
+                        (fold_regions_from_ranges(ranges), headers)
                     } else {
                         let ranges = parser
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
                             .parse(epoch, language, &source);
-                        fold_regions_from_ranges(ranges)
+                        let headers = extract_scope_headers(&source, &ranges);
+                        (fold_regions_from_ranges(ranges), headers)
                     };
-                    Ok::<_, PagedDocumentError>((regions, parsed_window))
+                    Ok::<_, PagedDocumentError>((regions, headers, parsed_window))
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
@@ -203,14 +215,35 @@ impl SourceSurfaceView {
                     return;
                 }
                 view.fold_cancellation = None;
-                if let Ok((regions, parsed_window)) = parsed {
+                if let Ok((regions, headers, parsed_window)) = parsed {
                     let total = view.line_count();
                     if paged {
-                        view.fold_projection
-                            .replace_window_regions(total, parsed_window, regions);
+                        view.fold_projection.replace_window_regions(
+                            total,
+                            parsed_window.clone(),
+                            regions,
+                        );
+                        view.scope_headers.retain(|header| {
+                            header.end_line < parsed_window.start
+                                || header.start_line >= parsed_window.end
+                        });
+                        view.scope_headers.extend(headers);
+                        view.scope_headers.sort_by(|left, right| {
+                            (left.start_line, left.level, &left.text).cmp(&(
+                                right.start_line,
+                                right.level,
+                                &right.text,
+                            ))
+                        });
+                        view.scope_headers.dedup_by(|right, left| {
+                            right.start_line == left.start_line
+                                && right.end_line == left.end_line
+                                && right.text == left.text
+                        });
                         view.fold_window = Some(requested_window);
                     } else {
                         view.fold_projection.set_regions(total, regions);
+                        view.scope_headers = headers;
                         view.fold_window = None;
                     }
                     for id in &view.pending_collapsed_folds {

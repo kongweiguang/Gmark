@@ -24,7 +24,10 @@ pub mod surface;
 pub mod window;
 
 pub use folding::{FoldProjectionIndex, FoldRegion, discover_fold_regions};
-pub use highlight::{HighlightBatchOutput, SourceHighlightState, resolve_source_language};
+pub use highlight::{
+    HighlightBatchOutput, SourceHighlightState, resolve_source_language,
+    resolve_source_language_with_content,
+};
 pub use plugin::{
     SourceOpenOptions, SourcePaneItemHandle, SourcePluginFactory, builtin_source_descriptor,
 };
@@ -37,7 +40,9 @@ pub use shared_doc::{SharedSourceDocument, build_session_for_path};
 pub use surface::{
     PointerDragSession, SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND,
     SOURCE_SELECT_ALL_COMMAND, SourceEditorSettings, SourceSurfaceConfig, SourceSurfaceEvent,
-    SourceSurfaceView, SourceTextPoint, SourceTextRange,
+    SourceSurfaceView, SourceTextPoint, SourceTextRange, StickyScope, VisualRange, VisualRow,
+    VisualRowProjection, compute_sticky_scopes, project_reading_ranges, source_gutter_extra_gap,
+    visual_columns_for_width, wrap_logical_line,
 };
 pub use window::{
     BoundedLineWindow, BoundedSourceReader, MAX_RENDERED_LINE_BYTES, SOURCE_LIST_WINDOW_ROWS,

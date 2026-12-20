@@ -226,6 +226,9 @@ impl SourceSurfaceView {
     /// Ends scrollbar drags and text pointer drag on `mouse_up` / `mouse_up_out`.
     pub(super) fn end_all_pointer_drags(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.scrollbars.dragging_h || self.scrollbars.dragging_v {
+            if self.scrollbars.dragging_v && self.soft_wrap_enabled() {
+                self.wrapped_list_state.scrollbar_drag_ended();
+            }
             self.scrollbars.dragging_h = false;
             self.scrollbars.dragging_v = false;
             cx.notify();
@@ -289,7 +292,7 @@ impl SourceSurfaceView {
         }
     }
 
-    fn row_text_string(&mut self, line: usize) -> String {
+    pub(super) fn row_text_string(&mut self, line: usize) -> String {
         self.ensure_row_window(line)
             .map(|w| w.text.to_string())
             .unwrap_or_default()
@@ -398,7 +401,7 @@ impl SourceSurfaceView {
             .map_or(self.active_line, |(line, _)| line)
     }
 
-    fn hit_test_column_in_line(
+    pub(super) fn hit_test_column_in_line(
         &self,
         line: usize,
         row_text: &str,

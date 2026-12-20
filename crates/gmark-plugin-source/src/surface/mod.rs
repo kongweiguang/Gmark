@@ -7,99 +7,82 @@
 
 mod actions;
 mod commands;
+mod config;
 mod context_menu;
 mod editing;
+mod highlighting;
 mod io;
+mod jumps;
+mod language;
+mod lifecycle;
+mod navigation;
 mod panels;
 mod pointer_drag;
+mod reading_aids;
 mod recovery_ops;
 mod render;
+mod render_rows;
+mod row_cache;
 mod scroll_metrics;
 mod scrollbars;
 mod search;
 mod selection;
 mod selection_actions;
+mod session;
 mod settings;
 mod state;
+mod status;
+mod sticky;
+pub(crate) mod symbols;
 mod tools;
 mod typing_and_vertical;
+mod wrap_projection;
 
+pub(super) use config::first_line_snapshot;
+pub use config::{SourceSurfaceConfig, SourceSurfaceEvent};
 pub use context_menu::{
     SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND, SOURCE_SELECT_ALL_COMMAND,
 };
 pub use pointer_drag::PointerDragSession;
+pub use reading_aids::project_reading_ranges;
+pub use render_rows::source_gutter_extra_gap;
 pub use selection::{
     SourceTextPoint, SourceTextRange, compute_cross_line_drag_range, compute_edge_autoscroll_delta,
     extract_cross_line_edit_replacement,
 };
 pub use settings::SourceEditorSettings;
+pub use sticky::{StickyScope, compute_sticky_scopes};
+pub use wrap_projection::{
+    VisualRange, VisualRow, VisualRowProjection, visual_columns_for_width, wrap_logical_line,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use anyhow::Result;
 use gmark_application::workflows::EncodingConversionGate;
 use gmark_application::{DocumentService, EditorSettingsState};
-use gmark_document_core::{FormatId, LoadingPolicy, SourceSelection, TextEncoding, TypingGroupId};
+use gmark_document_core::{DocumentBackendKind, FormatId, LoadingPolicy, TypingGroupId};
 use gmark_document_runtime::{DocumentEventSubscription, ExternalConflictReason};
 use gmark_paged_document::{OpenProbe, SearchCancellation, SearchMatch, SearchOptions};
 use gmark_plugin_sdk::{PaneItemEvent, PaneItemEventSink, PaneItemId};
-use gmark_source_tools::{IncrementalFoldParser, SourceLanguage};
+use gmark_source_tools::{IncrementalFoldParser, ScopeHeader, SourceLanguage, SourceSymbol};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::text::{SourceLine, TextInput, TextInputEvent, TextInputOptions};
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
-    SharedString, Subscription, Task, UniformListScrollHandle,
+    AppContext as _, Context, Entity, EventEmitter, FocusHandle, ListAlignment, ListState, Pixels,
+    SharedString, Subscription, Task, UniformListScrollHandle, px,
 };
 
 use crate::folding::FoldProjectionIndex;
-use crate::highlight::{SourceHighlightState, resolve_source_language};
+use crate::highlight::{SourceHighlightState, resolve_source_language_with_content};
 use crate::i18n;
 use crate::shared_doc::SharedSourceDocument;
 use crate::window::{BoundedLineWindow, FALLBACK_SOURCE_ROW_HEIGHT};
-
-/// Configuration injected when instantiating a [`SourceSurfaceView`].
-#[derive(Clone)]
-pub struct SourceSurfaceConfig {
-    pub item_id: PaneItemId,
-    pub recovery_dir: Option<PathBuf>,
-    pub show_line_numbers: bool,
-    pub folding_enabled: bool,
-    pub soft_wrap: bool,
-    pub show_line_endings: bool,
-    pub embedded_in_split: bool,
-    pub editor_settings: Option<EditorSettingsState>,
-    pub event_sink: Option<PaneItemEventSink>,
-}
-
-impl Default for SourceSurfaceConfig {
-    fn default() -> Self {
-        Self {
-            item_id: PaneItemId::new(),
-            recovery_dir: None,
-            show_line_numbers: true,
-            folding_enabled: true,
-            soft_wrap: false,
-            show_line_endings: false,
-            embedded_in_split: false,
-            editor_settings: None,
-            event_sink: None,
-        }
-    }
-}
-
-/// High-level events emitted by [`SourceSurfaceView`] to parent plugins (such as structured Split).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SourceSurfaceEvent {
-    ContentChanged { revision: u64, dirty: bool },
-    SelectionChanged(SourceSelection),
-    Saved(PathBuf),
-    Reloaded,
-    EncodingChanged(TextEncoding),
-}
 
 /// Reusable GPUI plain-text / paged-source editor surface.
 pub struct SourceSurfaceView {
@@ -111,6 +94,8 @@ pub struct SourceSurfaceView {
     pub(super) source_language: SourceLanguage,
     pub(super) focus_handle: FocusHandle,
     pub(super) scroll_handle: UniformListScrollHandle,
+    wrapped_list_state: ListState,
+    wrapped_list_key: Option<render::WrappedListKey>,
     pub(super) source_list_origin: usize,
     pub(super) source_window_start: u64,
     pub(super) horizontal_scroll_px: f32,
@@ -142,7 +127,17 @@ pub struct SourceSurfaceView {
     pub(super) show_line_endings: bool,
     pub(super) soft_wrap: bool,
     pub(super) embedded_in_split: bool,
+    pub(super) source_language_manual: bool,
     pub(super) highlight: SourceHighlightState,
+    pub(super) symbols: Vec<SourceSymbol>,
+    pub(super) symbols_revision: Option<u64>,
+    pub(super) symbols_language: Option<SourceLanguage>,
+    pub(super) symbols_generation: u64,
+    pub(super) symbols_cancellation: Option<SearchCancellation>,
+    pub(super) symbols_cancel_flag: Option<Arc<AtomicUsize>>,
+    pub(super) symbols_task: Task<()>,
+    pub(super) scope_headers: Vec<ScopeHeader>,
+    reading_aids_key: Option<reading_aids::ReadingAidsKey>,
     pub(super) fold_projection: FoldProjectionIndex,
     pub(super) fold_parser: Arc<Mutex<IncrementalFoldParser>>,
     pub(super) editor_settings: EditorSettingsState,
@@ -197,12 +192,6 @@ pub struct SourceSurfaceView {
 
 impl EventEmitter<SourceSurfaceEvent> for SourceSurfaceView {}
 
-impl Focusable for SourceSurfaceView {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
 impl SourceSurfaceView {
     /// Constructs a [`SourceSurfaceView`] from an already-opened [`SharedSourceDocument`].
     ///
@@ -217,7 +206,13 @@ impl SourceSurfaceView {
         cx: &mut Context<Self>,
     ) -> Self {
         let encoding_locked = EncodingConversionGate::requires_confirmation(&document.encoding());
-        let source_language = resolve_source_language(file_path.as_deref(), format_id.as_str());
+        let first_line = first_line_snapshot(&document);
+        let source_language = resolve_source_language_with_content(
+            file_path.as_deref(),
+            format_id.as_str(),
+            first_line.as_deref(),
+        );
+        let soft_wrap = config.soft_wrap && document.backend_kind() != DocumentBackendKind::Paged;
         let find_placeholder = i18n::find_placeholder(cx);
         let replace_placeholder = i18n::replace_placeholder(cx);
         let go_to_placeholder = i18n::go_to_placeholder(cx);
@@ -335,6 +330,8 @@ impl SourceSurfaceView {
             source_language,
             focus_handle: cx.focus_handle(),
             scroll_handle: UniformListScrollHandle::new(),
+            wrapped_list_state: ListState::new(0, ListAlignment::Top, px(256.0)),
+            wrapped_list_key: None,
             source_list_origin: 0,
             source_window_start: 0,
             horizontal_scroll_px: 0.0,
@@ -363,9 +360,19 @@ impl SourceSurfaceView {
             explicit_read_only: false,
             show_line_numbers: config.show_line_numbers,
             show_line_endings: config.show_line_endings,
-            soft_wrap: config.soft_wrap,
+            soft_wrap,
             embedded_in_split: config.embedded_in_split,
+            source_language_manual: false,
             highlight: SourceHighlightState::new(),
+            symbols: Vec::new(),
+            symbols_revision: None,
+            symbols_language: None,
+            symbols_generation: 0,
+            symbols_cancellation: None,
+            symbols_cancel_flag: None,
+            symbols_task: Task::ready(()),
+            scope_headers: Vec::new(),
+            reading_aids_key: None,
             fold_projection,
             fold_parser: Arc::new(Mutex::new(IncrementalFoldParser::default())),
             editor_settings,
@@ -420,6 +427,7 @@ impl SourceSurfaceView {
         }
         view.start_controller_event_subscription(cx);
         let _ = view.ensure_row_line(0, cx);
+        view.maybe_schedule_symbol_refresh(cx);
         view
     }
 
@@ -477,46 +485,5 @@ impl SourceSurfaceView {
         forked.has_external_conflict = self.has_external_conflict;
         forked.external_conflict_reason = self.external_conflict_reason;
         Ok(forked)
-    }
-}
-
-impl Drop for SourceSurfaceView {
-    /// 最后一个租约关闭时只异步投递 Flush/Checkpoint 屏障，不在 Drop 中等待或 join 阻塞 UI。
-    fn drop(&mut self) {
-        self.stop_drag_autoscroll();
-        if let Some(cancel) = self.fold_cancellation.take() {
-            cancel.cancel();
-        }
-        if let Some(cancel) = self.format_cancellation.take() {
-            cancel.cancel();
-        }
-        if let Some(cancel) = self.search_cancellation.take() {
-            cancel.cancel();
-        }
-        let recovery = self.document.recovery_state();
-        if self.document.lease_count() > 1
-            || recovery.is_discarded()
-            || !recovery.begin_close_barrier()
-        {
-            return;
-        }
-        if self.document.is_dirty() {
-            if recovery.has_active_journal()
-                && let Err(error) = self.enqueue_close_snapshot_and_flush()
-            {
-                eprintln!("gmark-plugin-source: drop recovery snapshot/flush failed: {error}");
-            }
-        } else if recovery.journal_path().is_some() {
-            if let Ok(snapshot) = self.document.save_snapshot()
-                && let Err(error) =
-                    recovery.checkpoint_and_flush_async(snapshot.revision, snapshot, false)
-            {
-                eprintln!("gmark-plugin-source: drop recovery checkpoint enqueue failed: {error}");
-            }
-        } else if recovery.has_active_journal()
-            && let Err(error) = recovery.request_flush_async()
-        {
-            eprintln!("gmark-plugin-source: drop recovery flush enqueue failed: {error}");
-        }
     }
 }

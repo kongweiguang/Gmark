@@ -55,6 +55,7 @@ pub struct FoldProjectionIndex {
     collapsed: BTreeSet<u64>,
     effective: Vec<EffectiveFold>,
     hidden_total: usize,
+    generation: u64,
 }
 
 impl FoldProjectionIndex {
@@ -111,6 +112,12 @@ impl FoldProjectionIndex {
             .collect::<Vec<_>>();
         merged.extend(regions);
         self.set_regions(real_line_count, merged);
+    }
+
+    /// Returns a monotonic generation changed by every projection/collapse rebuild.
+    #[must_use]
+    pub const fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Returns all known fold regions in start-line order.
@@ -293,6 +300,7 @@ impl FoldProjectionIndex {
     }
 
     fn rebuild(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
         self.effective.clear();
         let mut outer_end = None;
         let mut hidden_before = 0_usize;

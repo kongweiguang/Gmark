@@ -62,7 +62,7 @@ pub fn format_language_label(format_id: FormatId, source_language: SourceLanguag
     match source_language {
         SourceLanguage::Json => "JSON",
         SourceLanguage::JsonLines => "JSONL",
-        _ => source_language.canonical_name(),
+        _ => source_language.display_name(),
     }
 }
 
@@ -506,5 +506,15 @@ pub fn go_to_invalid_column_error(cx: &App) -> SharedString {
         SharedString::from("列号无效")
     } else {
         SharedString::from("Invalid column number")
+    }
+}
+
+/// Localized explanation when a Paged large file keeps unwrapped rendering.
+#[must_use]
+pub fn soft_wrap_unavailable_paged(cx: &App) -> SharedString {
+    if is_chinese(cx) {
+        SharedString::from("大文件分页模式暂不支持自动换行")
+    } else {
+        SharedString::from("Soft wrap is unavailable in paged large-file mode")
     }
 }

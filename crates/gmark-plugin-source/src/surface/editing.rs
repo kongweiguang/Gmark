@@ -1,151 +1,30 @@
 // @author kongweiguang
 
-//! Virtual row cache, `SourceLine` mounting, peer synchronization, and background syntax highlighting.
+//! Peer synchronization, external conflicts, scrolling, and mounted-row pruning.
 
 use std::ops::Range;
-use std::sync::Arc;
 use std::time::Duration;
 
-use gmark_document_core::DocumentRevision;
-use gmark_document_runtime::{
-    ControllerError, DocumentId, ExternalConflictReason, ExternalSyncResolution,
-};
-use gmark_paged_document::ExternalChange;
-use gmark_plugin_sdk::{NoticeLevel, OverlayRequest, PaneItemEvent};
-use gmark_ui::text::{SourceLayoutIdentity, SourceLine, SourceLineEvent};
-use gpui::{App, AppContext as _, Context, Entity, ScrollStrategy, Task};
-
-use crate::highlight::{compute_highlight_batch, highlight_language_key};
 use crate::i18n;
 use crate::shared_doc::{
     events_include_body_change, events_latest_external_conflict_sequence,
     events_latest_external_sync_conflict, events_latest_external_sync_resolution,
     events_saved_identity,
 };
-use crate::window::{
-    BoundedLineWindow, MAX_SOURCE_CACHED_ROWS, SOURCE_LIST_WINDOW_ROWS, read_bounded_line_window,
-    source_list_origin_for_target,
+use crate::window::{BoundedLineWindow, SOURCE_LIST_WINDOW_ROWS, source_list_origin_for_target};
+use gmark_document_core::DocumentRevision;
+use gmark_document_runtime::{
+    ControllerError, DocumentId, ExternalConflictReason, ExternalSyncResolution,
 };
+use gmark_paged_document::ExternalChange;
+use gmark_plugin_sdk::{NoticeLevel, OverlayRequest, PaneItemEvent};
+use gpui::{App, Context, ScrollStrategy, Task};
 
-const HIGHLIGHT_CONTEXT_PADDING_LINES: usize = 48;
 const SOURCE_WINDOW_REBALANCE_MARGIN: usize = 5_000;
 
 use super::SourceSurfaceView;
 
 impl SourceSurfaceView {
-    /// Decodes (or fetches cached) bounded window for logical `line`.
-    pub fn ensure_row_window(&mut self, line: usize) -> Option<Arc<BoundedLineWindow>> {
-        if let Some(existing) = self.row_cache.get(&line) {
-            return Some(Arc::clone(existing));
-        }
-        let window =
-            read_bounded_line_window(&self.document, line as u64, self.source_window_start)
-                .ok()
-                .flatten()?;
-        let arc = Arc::new(window);
-        if self.row_cache.len() >= MAX_SOURCE_CACHED_ROWS
-            && let Some(first_key) = self.row_cache.keys().next().copied()
-        {
-            self.row_cache.remove(&first_key);
-        }
-        self.row_cache.insert(line, Arc::clone(&arc));
-        Some(arc)
-    }
-
-    /// Mounts or refreshes the `Entity<SourceLine>` backing logical `line`.
-    pub(super) fn ensure_row_line(
-        &mut self,
-        line: usize,
-        cx: &mut Context<Self>,
-    ) -> Option<Entity<SourceLine>> {
-        let window_row = self.ensure_row_window(line)?;
-        let identity = SourceLayoutIdentity {
-            document_epoch: self.document_epoch,
-            document_revision: self.document.revision(),
-            source_range: window_row.content_range.clone(),
-            column_window_start: self.source_window_start,
-            show_line_endings: self.show_line_endings,
-        };
-        let lang_key = highlight_language_key(self.source_language);
-        let (syntax_ctx, syntax_spans) = self.highlight.line_highlight(line);
-        let read_only = self.is_read_only();
-        let soft_wrap = self.soft_wrap;
-
-        if let Some(existing) = self.row_lines.get(&line).cloned() {
-            // 同行文档内容变化与活跃 IME 组合态冲突时必须先拒绝组合，避免旧组合文本
-            // 在提交时按新行窗口反向 diff 覆盖兄弟视图刚写入的内容；拒绝后仍同步行文本。
-            let had_ime_conflict = {
-                let source_line = existing.read(cx);
-                source_line.text() != window_row.text.as_ref() && source_line.has_ime_composition()
-            };
-            let window_text = window_row.text.clone();
-            self.suppress_line_edit_sync = true;
-            existing.update(cx, |source_line, cx| {
-                if had_ime_conflict {
-                    source_line.reject_ime_conflict(cx);
-                }
-                source_line.set_layout_identity(identity);
-                source_line.set_read_only(read_only);
-                source_line.set_soft_wrap(soft_wrap, cx);
-                source_line.set_syntax_highlight(lang_key, syntax_ctx, syntax_spans, cx);
-                let needs_text_sync = source_line.text() != window_text.as_ref()
-                    && (had_ime_conflict || !source_line.has_ime_composition());
-                if needs_text_sync {
-                    let old_len = source_line.text().len();
-                    let cur = source_line.selected_range();
-                    source_line.replace_text_in_visible_range(
-                        0..old_len,
-                        window_text.as_ref(),
-                        Some(cur),
-                        false,
-                        cx,
-                    );
-                }
-            });
-            self.suppress_line_edit_sync = false;
-            return Some(existing);
-        }
-
-        let initial_text = window_row.text.to_string();
-        let entity = cx.new(|cx| {
-            let mut source_line = SourceLine::new(initial_text, cx);
-            source_line.set_layout_identity(identity);
-            source_line.set_read_only(read_only);
-            source_line.set_soft_wrap(soft_wrap, cx);
-            source_line.set_syntax_highlight(lang_key, syntax_ctx, syntax_spans, cx);
-            source_line
-        });
-
-        let weak_self = cx.weak_entity();
-        let weak_self_drag = cx.weak_entity();
-        entity.update(cx, |source_line, _| {
-            source_line.set_host_action_handler(move |action, window, cx| {
-                let _ = weak_self.update(cx, |view, cx| {
-                    view.handle_line_host_action(line, action, window, cx);
-                });
-            });
-            source_line.set_pointer_drag_handler(move |event, window, cx| {
-                let _ = weak_self_drag.update(cx, |view, cx| {
-                    view.handle_line_pointer_drag(line, event, window, cx);
-                });
-            });
-        });
-
-        let sub = cx.subscribe(&entity, move |this, _, event: &SourceLineEvent, cx| {
-            this.handle_line_event(line, event, cx);
-        });
-        self.row_lines.insert(line, entity.clone());
-        self.row_subscriptions.insert(line, sub);
-        Some(entity)
-    }
-
-    /// Clears decoded line windows while keeping any `SourceLine` with an active IME session alive.
-    pub(super) fn invalidate_row_cache(&mut self) {
-        self.row_cache.clear();
-        self.h_width_cache_key = None;
-        self.highlight.invalidate();
-    }
-
     /// Drops non-composing `SourceLine` entities (used after fold projection or full reload).
     pub(super) fn prune_row_lines_except_ime(&mut self, cx: &App) {
         let keep: Vec<usize> = self
@@ -155,6 +34,31 @@ impl SourceSurfaceView {
             .collect();
         self.row_lines.retain(|line, _| keep.contains(line));
         self.row_subscriptions.retain(|line, _| keep.contains(line));
+    }
+
+    /// Bounds mounted row entities while preserving every active editing interaction.
+    ///
+    /// Distance pruning runs only above 256 rows and retains a 96-line guard band around the
+    /// viewport. The active caret, IME compositions, and an active drag anchor are independent
+    /// of that band because dropping them would corrupt selection or commit stale IME text.
+    pub fn prune_distant_row_lines(&mut self, visible: Range<usize>, cx: &App) {
+        if self.row_lines.len() <= 256 {
+            return;
+        }
+        let retain = visible.start.saturating_sub(96)..visible.end.saturating_add(96);
+        let drag_anchor = self
+            .pointer_drag
+            .as_ref()
+            .filter(|drag| drag.active)
+            .map(|drag| drag.anchor_line);
+        self.row_lines.retain(|line, entity| {
+            retain.contains(line)
+                || *line == self.active_line
+                || Some(*line) == drag_anchor
+                || entity.read(cx).has_ime_composition()
+        });
+        self.row_subscriptions
+            .retain(|line, _| self.row_lines.contains_key(line));
     }
 
     /// 校验行窗口仍对应当前文档的同一行与原文；修订漂移但原文未变时需由调用方
@@ -444,6 +348,11 @@ impl SourceSurfaceView {
     pub(super) fn scroll_to_real_line(&mut self, real_line: usize, strategy: ScrollStrategy) {
         let visible_total = self.fold_projection.visible_line_count().max(1);
         let visible_target = self.fold_projection.visible_line_for_real(real_line);
+        if self.soft_wrap_enabled() {
+            self.wrapped_list_state
+                .scroll_to_reveal_item(visible_target);
+            return;
+        }
         self.source_list_origin = source_list_origin_for_target(visible_total, visible_target);
         let local_idx = visible_target.saturating_sub(self.source_list_origin);
         self.scroll_handle.scroll_to_item(local_idx, strategy);
@@ -456,7 +365,10 @@ impl SourceSurfaceView {
         visible_total: usize,
         row_height: f32,
     ) -> bool {
-        if visible_total <= SOURCE_LIST_WINDOW_ROWS || !row_height.is_finite() || row_height <= 0.0
+        if self.soft_wrap_enabled()
+            || visible_total <= SOURCE_LIST_WINDOW_ROWS
+            || !row_height.is_finite()
+            || row_height <= 0.0
         {
             return false;
         }
@@ -570,69 +482,6 @@ impl SourceSurfaceView {
                     break;
                 }
             }
-        });
-    }
-
-    /// Schedules cancellable background syntax highlighting for the currently visible lines.
-    ///
-    /// Cancels any stale in-flight batch when `visible` already hits `covers()` and skips
-    /// restarting when an identical or superset batch is already pending, preventing ping-pong
-    /// redraw loops between GPUI measurement probes and scrolled viewports.
-    pub(super) fn schedule_highlight_for_visible(
-        &mut self,
-        visible: Range<usize>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(language) = highlight_language_key(self.source_language) else {
-            return;
-        };
-        let revision = self.document.revision();
-        if self.highlight.covers(revision, &visible) {
-            self.highlight.cancel_in_flight();
-            return;
-        }
-        if self.highlight.is_pending_for(revision, &visible) {
-            return;
-        }
-        let total_lines = self.line_count();
-        let context_start = visible
-            .start
-            .saturating_sub(HIGHLIGHT_CONTEXT_PADDING_LINES);
-        let context_end = visible
-            .end
-            .saturating_add(HIGHLIGHT_CONTEXT_PADDING_LINES)
-            .min(total_lines);
-        let mut rows = Vec::with_capacity(context_end.saturating_sub(context_start));
-        for line in context_start..context_end {
-            if let Some(row_win) = self.ensure_row_window(line) {
-                rows.push((line, row_win.text.to_string()));
-            }
-        }
-        let (generation, cancel_flag) = self.highlight.begin_batch_for(revision, visible.clone());
-        self.highlight.task = cx.spawn(async move |this, cx| {
-            let output = cx
-                .background_spawn(async move {
-                    compute_highlight_batch(Some(language), revision, &rows, &cancel_flag)
-                })
-                .await;
-            let Some(output) = output else {
-                return;
-            };
-            let _ = this.update(cx, |view, cx| {
-                if view.document.revision() != output.revision {
-                    return;
-                }
-                if view.highlight.install_batch(generation, visible, output) {
-                    let lang_key = highlight_language_key(view.source_language);
-                    for (&line, entity) in &view.row_lines {
-                        let (ctx, spans) = view.highlight.line_highlight(line);
-                        entity.update(cx, |source_line, cx| {
-                            source_line.set_syntax_highlight(lang_key, ctx, spans, cx);
-                        });
-                    }
-                    cx.notify();
-                }
-            });
         });
     }
 }

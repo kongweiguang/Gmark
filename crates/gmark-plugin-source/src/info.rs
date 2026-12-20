@@ -12,6 +12,7 @@ use gmark_plugin_sdk::{OutlineContribution, OutlineEntryContribution};
 use gpui::{App, AppContext as _, Entity};
 
 use crate::shared_doc::SharedSourceDocument;
+use crate::surface::symbols::{source_symbol_outline_id, source_symbol_outline_title};
 use crate::surface::{SourceSurfaceConfig, SourceSurfaceView};
 
 impl SourceSurfaceView {
@@ -82,6 +83,30 @@ pub(crate) fn build_source_document_info(
         .try_global::<gmark_ui::i18n::I18nManager>()
         .map(gmark_ui::i18n::I18nManager::strings_arc)
         .unwrap_or_else(|| std::sync::Arc::new(gmark_ui::i18n::I18nStrings::en_us()));
+    if !view.symbols().is_empty() {
+        let entries = view
+            .symbols()
+            .iter()
+            .enumerate()
+            .map(|(index, symbol)| OutlineEntryContribution {
+                id: source_symbol_outline_id(symbol, index).into(),
+                title: source_symbol_outline_title(symbol).into(),
+                level: symbol.level.max(1),
+                source_line: symbol.line,
+            })
+            .collect::<Vec<_>>();
+        let active_entry_id = view
+            .symbols()
+            .iter()
+            .enumerate()
+            .rfind(|(_, symbol)| symbol.line <= view.active_line())
+            .map(|(index, symbol)| source_symbol_outline_id(symbol, index).into());
+        return OutlineContribution {
+            entries,
+            active_entry_id,
+        };
+    }
+
     let status = view.status_bar_contribution();
     let entry = |id: &'static str, title: String| OutlineEntryContribution {
         id: id.into(),

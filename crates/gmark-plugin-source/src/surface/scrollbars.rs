@@ -4,7 +4,8 @@
 
 use gmark_ui::theme::ThemeManager;
 use gpui::{
-    AnyElement, Context, MouseButton, MouseDownEvent, ScrollStrategy, Styled, div, prelude::*, px,
+    AnyElement, Context, MouseButton, MouseDownEvent, Pixels, ScrollStrategy, Styled, div, point,
+    prelude::*, px,
 };
 
 use crate::window::{
@@ -17,6 +18,24 @@ use super::SourceSurfaceView;
 
 pub(super) const HORIZONTAL_SCROLLBAR_HEIGHT: f32 = 12.0;
 
+/// Maps a pointer position to a negative `ListState` scroll offset in logical pixels.
+#[must_use]
+pub(super) fn wrapped_scroll_offset_y(
+    pointer_y: Pixels,
+    track_top: f32,
+    track_h: f32,
+    thumb_h: f32,
+    max_scroll: f32,
+) -> f32 {
+    let travel = (track_h - thumb_h).max(0.0);
+    if travel <= 0.0 || max_scroll <= 0.0 {
+        return 0.0;
+    }
+    let pointer = f32::from(pointer_y);
+    let thumb_top = (pointer - track_top - thumb_h * 0.5).clamp(0.0, travel);
+    -(max_scroll * thumb_top / travel)
+}
+
 impl SourceSurfaceView {
     /// Renders the vertical thumb overlay mapped onto the full folded line range.
     pub(super) fn render_vertical_scrollbar(
@@ -26,6 +45,10 @@ impl SourceSurfaceView {
         has_h_scrollbar: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if self.soft_wrap_enabled() {
+            return self.render_wrapped_vertical_scrollbar(has_h_scrollbar, cx);
+        }
+        self.scrollbars.wrapped_v_track = None;
         let theme = cx.global::<ThemeManager>().current_arc();
         let wb = &theme.colors.workbench;
         let scroll = self.scroll_handle.0.borrow().base_handle.clone();
@@ -100,6 +123,87 @@ impl SourceSurfaceView {
                             wb.icon.opacity(0.55)
                         })
                         .hover(|s| s.bg(wb.text_secondary)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Renders pixel-accurate vertical scrollbar geometry for variable-height wrapped rows.
+    fn render_wrapped_vertical_scrollbar(
+        &mut self,
+        has_h_scrollbar: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.scrollbars.v_track = None;
+        let bounds = self.wrapped_list_state.viewport_bounds();
+        let viewport_h = f32::from(bounds.size.height.max(px(1.0)));
+        let max_scroll = f32::from(self.wrapped_list_state.max_offset_for_scrollbar().y);
+        if max_scroll <= 0.5 {
+            self.scrollbars.wrapped_v_track = None;
+            return None;
+        }
+        let bottom_inset = if has_h_scrollbar {
+            HORIZONTAL_SCROLLBAR_HEIGHT
+        } else {
+            0.0
+        };
+        let track_h = (viewport_h - bottom_inset).max(1.0);
+        let offset = self.wrapped_list_state.scroll_px_offset_for_scrollbar();
+        let current = (-f32::from(offset.y)).clamp(0.0, max_scroll);
+        let content_h = (viewport_h + max_scroll).max(1.0);
+        let thumb_h =
+            (track_h * viewport_h / content_h.max(1.0)).clamp(28.0_f32.min(track_h), track_h);
+        let thumb_top = (track_h - thumb_h) * (current / max_scroll);
+        let track_top = f32::from(bounds.top());
+        self.scrollbars.wrapped_v_track = Some((track_top, track_h, thumb_h, max_scroll));
+        let theme = cx.global::<ThemeManager>().current_arc();
+        let wb = &theme.colors.workbench;
+        let dragging = self.scrollbars.dragging_v;
+
+        Some(
+            div()
+                .id("source-vertical-scrollbar")
+                .debug_selector(|| "source-vertical-scrollbar".to_owned())
+                .absolute()
+                .top_0()
+                .bottom(px(bottom_inset))
+                .right(px(2.0))
+                .w(px(10.0))
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.scrollbars.dragging_v = true;
+                        this.wrapped_list_state.scrollbar_drag_started();
+                        let offset_y = wrapped_scroll_offset_y(
+                            event.position.y,
+                            track_top,
+                            track_h,
+                            thumb_h,
+                            max_scroll,
+                        );
+                        this.wrapped_list_state
+                            .set_offset_from_scrollbar(point(px(0.0), px(offset_y)));
+                        cx.notify();
+                        window.refresh();
+                    }),
+                )
+                .child(
+                    div()
+                        .id("source-vertical-scrollbar-thumb")
+                        .absolute()
+                        .top(px(thumb_top))
+                        .right(px(1.0))
+                        .w(px(6.0))
+                        .h(px(thumb_h))
+                        .rounded(px(999.0))
+                        .bg(if dragging {
+                            wb.accent
+                        } else {
+                            wb.icon.opacity(0.55)
+                        })
+                        .hover(|style| style.bg(wb.text_secondary)),
                 )
                 .into_any_element(),
         )

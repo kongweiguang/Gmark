@@ -10,7 +10,10 @@ use std::collections::BTreeMap;
 
 use gmark_plugin_sdk::{DocumentCommand, OverlayMenuEntry, OverlayRequest, PaneItemEvent};
 use gmark_source_tools::SourceLanguage;
-use gmark_ui::actions::{ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys};
+use gmark_ui::actions::{
+    CodeReadingShortcutCommand, ShortcutCommand, format_shortcut_for_display,
+    resolved_active_code_reading_shortcut_keys, resolved_shortcut_keys,
+};
 use gpui::{App, Context, Pixels, Point, SharedString, Window};
 
 use crate::i18n;
@@ -20,6 +23,13 @@ use super::SourceSurfaceView;
 /// 从 `gmark-ui` 唯一快捷键真值派生源码右键菜单展示文案，根治平台差异与错标。
 fn shortcut_label(command: ShortcutCommand) -> Option<SharedString> {
     resolved_shortcut_keys(&BTreeMap::new(), command)
+        .first()
+        .map(|raw| SharedString::from(format_shortcut_for_display(raw)))
+}
+
+/// Resolves code-reading shortcuts through the same active override registry as GPUI actions.
+fn code_shortcut_label(cx: &App, command: CodeReadingShortcutCommand) -> Option<SharedString> {
+    resolved_active_code_reading_shortcut_keys(cx, command)
         .first()
         .map(|raw| SharedString::from(format_shortcut_for_display(raw)))
 }
@@ -48,7 +58,7 @@ impl SourceSurfaceView {
         let can_format = !read_only && !self.is_paged() && supports_builtin_format;
 
         let fold_entry = self.build_fold_context_entry(zh);
-        let mut entries = Vec::with_capacity(9);
+        let mut entries = Vec::with_capacity(13);
         if !read_only {
             entries.push(OverlayMenuEntry {
                 id: "source-ctx-undo".into(),
@@ -118,6 +128,54 @@ impl SourceSurfaceView {
             });
         }
         entries.push(OverlayMenuEntry {
+            id: "source-ctx-go-to-definition".into(),
+            label: SharedString::from(if zh {
+                "跳转到定义"
+            } else {
+                "Go to Definition"
+            }),
+            shortcut: code_shortcut_label(cx, CodeReadingShortcutCommand::GoToDefinition),
+            disabled: self.source_language == SourceLanguage::PlainText,
+            danger: false,
+            command: Some(DocumentCommand::GoToDefinition),
+        });
+        entries.push(OverlayMenuEntry {
+            id: "source-ctx-find-usages".into(),
+            label: SharedString::from(if zh {
+                "查找所有引用"
+            } else {
+                "Find Usages"
+            }),
+            shortcut: code_shortcut_label(cx, CodeReadingShortcutCommand::FindUsages),
+            disabled: self.source_language == SourceLanguage::PlainText,
+            danger: false,
+            command: Some(DocumentCommand::FindUsages),
+        });
+        entries.push(OverlayMenuEntry {
+            id: "source-ctx-toggle-read-only".into(),
+            label: SharedString::from(if zh {
+                "切换只读"
+            } else {
+                "Toggle Read-Only"
+            }),
+            shortcut: code_shortcut_label(cx, CodeReadingShortcutCommand::ToggleReadOnly),
+            disabled: self.encoding_read_only_locked,
+            danger: false,
+            command: Some(DocumentCommand::ToggleReadOnly),
+        });
+        entries.push(OverlayMenuEntry {
+            id: "source-ctx-toggle-soft-wrap".into(),
+            label: SharedString::from(if zh {
+                "切换自动换行"
+            } else {
+                "Toggle Soft Wrap"
+            }),
+            shortcut: code_shortcut_label(cx, CodeReadingShortcutCommand::ToggleSoftWrap),
+            disabled: self.is_paged(),
+            danger: false,
+            command: Some(DocumentCommand::ToggleSoftWrap),
+        });
+        entries.push(OverlayMenuEntry {
             id: "source-ctx-go-to-line".into(),
             label: SharedString::from(if zh { "跳至行…" } else { "Go to Line…" }),
             shortcut: shortcut_label(ShortcutCommand::GoToLine),
@@ -131,8 +189,8 @@ impl SourceSurfaceView {
 
     /// Emits `OverlayRequest::OpenContextMenu` anchored at window coordinates `position`.
     ///
-    /// Preserves an existing non-empty selection when right-clicking within it; otherwise updates
-    /// `active_line` to `clicked_line` so fold/context actions target the clicked row.
+    /// Preserves an existing non-empty selection when right-clicking within it; otherwise moves
+    /// the authoritative caret so fold and symbol actions target the clicked row and column.
     pub fn open_context_menu_at(
         &mut self,
         clicked_line: Option<usize>,
@@ -147,7 +205,7 @@ impl SourceSurfaceView {
                     .as_ref()
                     .is_some_and(|range| range.contains(&line));
             if !preserve_selection {
-                self.active_line = line.min(self.line_count().saturating_sub(1));
+                let _ = self.move_caret_to_window_position(line, position, window, cx);
             }
         }
         let items = self.build_context_menu_entries(cx);

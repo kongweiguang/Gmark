@@ -1,26 +1,23 @@
 // @author kongweiguang
 
-//! Read-only state queries, detach guards, session serialization, accessibility, and command routing.
+//! Read-only state queries, detach guards, accessibility, and command routing.
 
-use std::path::PathBuf;
-
-use gmark_config::{WorkspaceSessionPaneViewState, WorkspaceSessionSelection};
 use gmark_document_core::{DocumentBackendKind, DocumentCapabilities, FormatId, TextEncoding};
 use gmark_document_runtime::DocumentId;
 use gmark_paged_document::SearchMatch;
-use gmark_plugin_sdk::{DetachGuard, DocumentCommand, DocumentEditBlock, StatusBarContribution};
+use gmark_plugin_sdk::{DetachGuard, DocumentCommand, DocumentEditBlock};
 use gmark_source_tools::SourceLanguage;
 use gmark_ui::accessibility::{
     AccessibilityFold, AccessibilityFoldTarget, AccessibilityMode, PaneAccessibilityAction,
     PaneAccessibilitySnapshot,
 };
 use gmark_ui::text::SourceLine;
-use gpui::{App, Context, Entity, SharedString, Window, point, px};
+use gpui::{App, Context, Entity, SharedString, Window};
+use std::path::PathBuf;
 
 use crate::folding::FoldProjectionIndex;
 use crate::i18n;
 use crate::shared_doc::SharedSourceDocument;
-use crate::window::text_encoding_label;
 
 use super::SourceSurfaceView;
 
@@ -50,6 +47,36 @@ impl SourceSurfaceView {
     #[must_use]
     pub fn format_id(&self) -> FormatId {
         self.format_id.clone()
+    }
+
+    /// Returns the active detected or manually selected source language.
+    #[must_use]
+    pub const fn source_language(&self) -> SourceLanguage {
+        self.source_language
+    }
+
+    /// Returns whether the user explicitly overrode path/format language detection.
+    #[must_use]
+    pub const fn source_language_manually_set(&self) -> bool {
+        self.source_language_manual
+    }
+
+    /// Returns whether logical lines are currently rendered with soft wrap.
+    #[must_use]
+    pub fn soft_wrap_enabled(&self) -> bool {
+        self.soft_wrap && !self.is_paged()
+    }
+
+    /// Returns the number of currently mounted logical row entities.
+    #[must_use]
+    pub fn mounted_row_count(&self) -> usize {
+        self.row_lines.len()
+    }
+
+    /// Returns cached sticky-scope headers from the latest fold refresh.
+    #[must_use]
+    pub fn scope_headers(&self) -> &[gmark_source_tools::ScopeHeader] {
+        &self.scope_headers
     }
 
     /// Returns the display title derived from the file name or `"Untitled.<ext>"` matching Markdown parity.
@@ -362,102 +389,11 @@ impl SourceSurfaceView {
         self.max_content_width_px
     }
 
-    /// Builds strongly typed `WorkspaceSessionPaneViewState` for v10 session persistence.
-    #[must_use]
-    pub fn serialize_view_state(&self, _cx: &App) -> WorkspaceSessionPaneViewState {
-        let selection = WorkspaceSessionSelection::from_source_selection(self.document.selection());
-        let scroll_y = {
-            let handle = self.scroll_handle.0.borrow().base_handle.clone();
-            f32::from(handle.offset().y)
-        };
-        let scroll_x = if self.source_window_start > 0 {
-            self.source_window_start as f32
-        } else {
-            self.horizontal_scroll_px
-        };
-        WorkspaceSessionPaneViewState {
-            selection: Some(selection),
-            scroll_x: Some(scroll_x),
-            scroll_y: Some(scroll_y),
-            view_mode: Some("source".to_owned()),
-            ..WorkspaceSessionPaneViewState::default()
-        }
-    }
-
-    /// Restores selection, scroll offset, and horizontal window from a persisted session snapshot.
-    pub fn restore_view_state(
-        &mut self,
-        state: &WorkspaceSessionPaneViewState,
-        cx: &mut Context<Self>,
-    ) {
-        let doc_len = self.document.len();
-        if let Some(sel) = &state.selection {
-            let start = (sel.start as u64).min(doc_len) as usize;
-            let end = (sel.end as u64).min(doc_len) as usize;
-            let restored = sel.source_selection_for_range(start.min(end)..start.max(end));
-            let _ = self.document.set_selection(restored);
-            let anchor_pt = self.point_for_doc_offset(restored.anchor.byte_offset);
-            let focus_pt = self.point_for_doc_offset(restored.head.byte_offset);
-            self.active_line = focus_pt.line;
-            self.selection_anchor_line = Some(anchor_pt.line);
-            let text_range = super::selection::SourceTextRange::new(anchor_pt, focus_pt);
-            self.selected_lines = Some(text_range.line_span());
-            self.cross_line_selection = (!text_range.is_empty()).then_some(text_range);
-        }
-        if let Some(scroll_x) = state.scroll_x {
-            let clamped = scroll_x.max(0.0);
-            if self.is_paged() {
-                self.source_window_start = clamped as u64;
-            } else {
-                self.horizontal_scroll_px = clamped;
-            }
-        }
-        if let Some(scroll_y) = state.scroll_y {
-            self.scroll_handle
-                .0
-                .borrow()
-                .base_handle
-                .set_offset(point(px(0.0), px(scroll_y)));
-        }
-        self.invalidate_row_cache();
-        cx.notify();
-    }
-
     /// Returns the currently selected text snapshot for `ExportSelection`, or `None` when empty.
     #[must_use]
     pub fn selected_text_snapshot(&self, _cx: &App) -> Option<String> {
         let range = self.document.selection().range();
         self.read_bounded_selection_text(range, MAX_SELECTED_SNAPSHOT_BYTES)
-    }
-
-    /// Builds bottom status-bar metadata for the focused pane.
-    #[must_use]
-    pub fn status_bar_contribution(&self) -> StatusBarContribution {
-        let (line, col) = self.cursor_line_and_column();
-        let selection_chars = self.selection_grapheme_count();
-        let mode_label = if self.is_paged() {
-            "Paged Source"
-        } else {
-            "Source"
-        };
-        let language_label = i18n::format_language_label_for_path(
-            self.format_id.clone(),
-            self.file_path.as_deref(),
-            self.source_language,
-        );
-        StatusBarContribution {
-            mode_label: Some(SharedString::from(mode_label)),
-            cursor_line: Some(line),
-            cursor_column: Some(col),
-            selection_chars,
-            encoding_label: Some(SharedString::from(text_encoding_label(&self.encoding()))),
-            line_ending_label: Some(SharedString::from(self.document.line_ending_label())),
-            word_count: None,
-            language_label: Some(SharedString::from(language_label)),
-            read_only: self.is_read_only(),
-            custom_segments: Vec::new(),
-            ..StatusBarContribution::default()
-        }
     }
 
     /// Generates a bounded platform-independent accessibility snapshot.
