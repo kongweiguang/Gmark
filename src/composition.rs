@@ -502,6 +502,7 @@ impl DesktopComposition {
         workbench.update(cx, |wb, cx| {
             wb.set_workspace_slot(Box::new(workspace_slot), cx);
             wb.set_chrome_slot(Box::new(chrome_slot), cx);
+            wb.set_navigation_open_router(self.open_router(), Arc::new(Self::live_loading_policy));
             wb.set_on_shell_action(shell_action);
             wb.set_on_save_as_request(build_save_as_prompt_handler(weak_wb.clone()));
             wb.set_on_export_request(build_export_command_handler(weak_wb.clone()));

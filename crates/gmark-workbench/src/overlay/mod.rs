@@ -15,6 +15,7 @@ mod render_modals;
 mod render_modals_content;
 mod render_modals_diff;
 mod status_picker_match;
+mod status_picker_render;
 
 use std::path::PathBuf;
 
@@ -263,6 +264,10 @@ pub struct QuickOpenOverlay {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusPickerOverlay {
     pub category: SharedString,
+    /// Optional localized title rendered above the options (for example, usage count).
+    pub title: Option<SharedString>,
+    /// Explicit checked item, independent of view-mode/EOL label matching.
+    pub active_option_id: Option<SharedString>,
     pub options: Vec<OverlayMenuEntry>,
     /// 与 `options` 等长或为空的可选禁用原因提示（hover tooltip）。
     pub option_tooltips: Vec<Option<SharedString>>,

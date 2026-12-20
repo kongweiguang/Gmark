@@ -1,115 +1,50 @@
 // @author kongweiguang
 
-//! QuickOpen 快速打开浮层：基于 `gmark-ui::text::TextInput` 并经统一回调走 `OpenRouter`。
+//! QuickOpen file, line/column, and symbol picker built on `gmark-ui::text::TextInput`.
 //!
-//! 关键约束：
-//! - 过滤输入框彻底采用 `gmark_ui::text::TextInput`（经 `text_input_host` 防塌陷，零 `Block` 依赖）；
-//! - 选中文件经统一打开回调携带 `OpenEntryPoint::WorkspaceTree` 走 `OpenRouter`，杜绝打开入口分叉；
-//! - 经 `Workbench::open_transient` 纳入窗口级唯一 `OverlayStack` 互斥与焦点恢复闭环；
-//! - 表面材质经 `WorkbenchThemeTokens::material` 解析，高对比度下自动切换实色与 `border_strong`。
+//! File opens retain the unified callback/OpenRouter path. All jumps use Workbench's
+//! navigation runtime so coordinate conversion, history recording, and feedback suppression
+//! remain identical across Quick Open, outline/search, F12, and Alt+Left/Right.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::PathBuf;
 
-use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter};
-use gmark_document_core::{FormatId, LoadingPolicy};
+use gmark_application::OpenEntryPoint;
+use gmark_plugin_sdk::OutlineEntryContribution;
 use gmark_ui::text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, WeakEntity, Window,
     prelude::*,
 };
 
-use crate::chrome::command_palette_catalog::fuzzy_match_score;
+use crate::chrome::quick_open_query::{
+    LineColTarget, ParsedQuickOpenQuery, QuickOpenMode, QuickOpenRow, parse_quick_open_query,
+};
 use crate::i18n::current_i18n;
+use crate::navigation::NavigationSpot;
 use crate::overlay::{QuickOpenOverlay, TransientOverlayState};
 use crate::workbench::Workbench;
 
+pub use crate::chrome::quick_open_file::{
+    QuickOpenCallback, QuickOpenCandidate, filter_quick_open_candidates, route_quick_open_file,
+};
 pub use crate::chrome::quick_open_render::{QuickOpenSurfaceStyle, quick_open_surface_style};
 
-const MAX_QUICK_OPEN_RESULTS: usize = 80;
-
-/// 统一打开回调：宿主应将 `(path, entry_point)` 转发给唯一 `OpenRouter`。
-pub type QuickOpenCallback =
-    Arc<dyn Fn(PathBuf, OpenEntryPoint, &mut Window, &mut App) + Send + Sync>;
-
-/// QuickOpen 候选文件描述。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct QuickOpenCandidate {
-    pub path: PathBuf,
-    pub relative_path: SharedString,
-    pub display_name: SharedString,
-    pub format_id: Option<FormatId>,
-}
-
-impl QuickOpenCandidate {
-    /// 从文件路径与可选工作区根目录构造候选条目。
-    #[must_use]
-    pub fn from_path(path: PathBuf, workspace_root: Option<&Path>) -> Self {
-        let display_name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| path.to_string_lossy().into_owned());
-        let relative = workspace_root
-            .and_then(|root| path.strip_prefix(root).ok())
-            .unwrap_or(path.as_path());
-        let relative_path = relative.to_string_lossy().replace('\\', "/");
-        Self {
-            path,
-            relative_path: relative_path.into(),
-            display_name: display_name.into(),
-            format_id: None,
-        }
-    }
-}
-
-/// 通过唯一 `OpenRouter` 路由 QuickOpen 选中的文件，走统一工作区打开入口。
-#[must_use]
-pub fn route_quick_open_file(
-    router: &OpenRouter,
-    path: &Path,
-    policy: LoadingPolicy,
-) -> OpenRouteOutcome {
-    router.prepare_open_for(OpenEntryPoint::WorkspaceTree, path, policy)
-}
-
-/// 对候选文件执行不区分大小写模糊过滤：文件名匹配权重高于路径子串匹配。
-#[must_use]
-pub fn filter_quick_open_candidates(candidates: &[QuickOpenCandidate], query: &str) -> Vec<usize> {
-    let trimmed = query.trim();
-    let mut scored = candidates
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| {
-            if trimmed.is_empty() {
-                return Some((index, 0_i64));
-            }
-            let name_score =
-                fuzzy_match_score(item.display_name.as_ref(), trimmed).map(|s| s + 2_000);
-            let path_score = fuzzy_match_score(item.relative_path.as_ref(), trimmed);
-            let best = match (name_score, path_score) {
-                (Some(a), Some(b)) => Some(a.max(b)),
-                (Some(a), None) => Some(a),
-                (None, Some(b)) => Some(b),
-                (None, None) => None,
-            }?;
-            Some((index, best))
-        })
-        .collect::<Vec<_>>();
-    scored.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
-    scored.truncate(MAX_QUICK_OPEN_RESULTS);
-    scored.into_iter().map(|(index, _)| index).collect()
-}
-
-/// 基于 `gmark-ui::text::TextInput` 的窗口级 QuickOpen 视图。
+/// Window-level Quick Open view with file, line, and outline-symbol row models.
 pub struct QuickOpenView {
-    workbench: WeakEntity<Workbench>,
+    pub(super) workbench: WeakEntity<Workbench>,
     pub(super) input: Entity<TextInput>,
     pub(super) focus_handle: FocusHandle,
     pub(super) candidates: Vec<QuickOpenCandidate>,
     pub(super) filtered: Vec<usize>,
     pub(super) selected: usize,
     pub(super) open: bool,
+    pub(super) mode: QuickOpenMode,
+    pub(super) file_target: Option<LineColTarget>,
+    pub(super) symbol_entries: Vec<OutlineEntryContribution>,
+    pub(super) symbol_filtered: Vec<usize>,
+    pub(super) symbol_query: String,
+    pub(super) preview_origin: Option<NavigationSpot>,
+    pub(super) preview_dirty: bool,
     restore_focus: Option<FocusHandle>,
     on_open_file: Option<QuickOpenCallback>,
     _subscriptions: Vec<Subscription>,
@@ -122,7 +57,7 @@ impl Focusable for QuickOpenView {
 }
 
 impl QuickOpenView {
-    /// 创建 QuickOpen 视图并订阅 `TextInput` 键盘/输入事件。
+    /// Creates the view and subscribes to text input and Workbench overlay lifetime events.
     pub fn new(
         workbench: WeakEntity<Workbench>,
         window: &mut Window,
@@ -151,30 +86,44 @@ impl QuickOpenView {
             filtered: Vec::new(),
             selected: 0,
             open: false,
+            mode: QuickOpenMode::Files,
+            file_target: None,
+            symbol_entries: Vec::new(),
+            symbol_filtered: Vec::new(),
+            symbol_query: String::new(),
+            preview_origin: None,
+            preview_dirty: false,
             restore_focus: None,
             on_open_file: None,
             _subscriptions: subscriptions,
         }
     }
 
-    /// 注册选中文件的统一打开回调（宿主应转发至 `OpenRouter`）。
+    /// Registers the unified file-open callback used by the desktop composition root.
     pub fn set_on_open_file(&mut self, callback: QuickOpenCallback) {
         self.on_open_file = Some(callback);
     }
 
-    /// 返回底层 `TextInput` 过滤框实体句柄。
     #[must_use]
     pub fn input(&self) -> &Entity<TextInput> {
         &self.input
     }
 
-    /// 返回当前是否处于打开状态。
     #[must_use]
     pub const fn is_open(&self) -> bool {
         self.open
     }
 
-    /// 返回当前过滤后的候选条目列表。
+    #[must_use]
+    pub const fn mode(&self) -> &QuickOpenMode {
+        &self.mode
+    }
+
+    #[must_use]
+    pub const fn file_target(&self) -> Option<LineColTarget> {
+        self.file_target
+    }
+
     #[must_use]
     pub fn filtered_candidates(&self) -> Vec<&QuickOpenCandidate> {
         self.filtered
@@ -183,13 +132,42 @@ impl QuickOpenView {
             .collect()
     }
 
-    /// 返回当前高亮选中行索引。
+    /// Returns filtered outline entries in display order (document order for an empty query).
+    #[must_use]
+    pub fn filtered_symbol_entries(&self) -> Vec<&OutlineEntryContribution> {
+        self.symbol_filtered
+            .iter()
+            .filter_map(|index| self.symbol_entries.get(*index))
+            .collect()
+    }
+
     #[must_use]
     pub const fn selected_row(&self) -> usize {
         self.selected
     }
 
-    /// 装载候选文件集合并打开 QuickOpen 浮层；受 `OverlayStack` 模态互斥门禁约束。
+    /// Returns the active file/symbol/line rows used by rendering and keyboard navigation.
+    #[must_use]
+    pub fn rows(&self) -> Vec<QuickOpenRow> {
+        match &self.mode {
+            QuickOpenMode::Files => self
+                .filtered
+                .iter()
+                .copied()
+                .map(QuickOpenRow::File)
+                .collect(),
+            QuickOpenMode::Line(Some(target)) => vec![QuickOpenRow::Line(*target)],
+            QuickOpenMode::Line(None) => Vec::new(),
+            QuickOpenMode::Symbols => self
+                .symbol_filtered
+                .iter()
+                .copied()
+                .map(QuickOpenRow::Symbol)
+                .collect(),
+        }
+    }
+
+    /// Opens the file picker with a fresh query and no symbol-preview state.
     pub fn open_with_candidates(
         &mut self,
         candidates: Vec<QuickOpenCandidate>,
@@ -204,6 +182,9 @@ impl QuickOpenView {
                 .or_else(|| Some(wb_ref.focus_handle(cx)))
         });
 
+        self.reset_symbol_state();
+        self.mode = QuickOpenMode::Files;
+        self.file_target = None;
         self.candidates = candidates;
         let prompt: SharedString = current_i18n(cx).quick_open_prompt.clone().into();
         self.input.update(cx, |input, cx| {
@@ -232,36 +213,48 @@ impl QuickOpenView {
         true
     }
 
-    /// 更新过滤查询词并实时刷新候选结果。
+    /// Updates filtering without a window; real keyboard input uses `set_query_in_window`.
     pub fn set_query(&mut self, query: &str, cx: &mut Context<Self>) {
         self.input
             .update(cx, |input, cx| input.set_text_silent(query, cx));
-        self.apply_filter(query, cx);
+        self.apply_filter(query, None, cx);
     }
 
-    /// 向上移动选中行。
+    /// Updates filtering and restores/previews symbol scroll state when a window is available.
+    pub fn set_query_in_window(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.input
+            .update(cx, |input, cx| input.set_text_silent(query, cx));
+        self.apply_filter(query, Some(window), cx);
+    }
+
     pub fn select_prev(&mut self, cx: &mut Context<Self>) {
-        self.selected = self.selected.saturating_sub(1);
-        self.sync_overlay_snapshot(cx);
-        cx.notify();
+        self.select_prev_inner(None, cx);
     }
 
-    /// 向下移动选中行。
+    pub fn select_prev_in_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_prev_inner(Some(window), cx);
+    }
+
     pub fn select_next(&mut self, cx: &mut Context<Self>) {
-        self.selected = (self.selected + 1).min(self.filtered.len().saturating_sub(1));
-        self.sync_overlay_snapshot(cx);
-        cx.notify();
+        self.select_next_inner(None, cx);
     }
 
-    /// 关闭 QuickOpen 并恢复进入前的焦点句柄。
-    ///
-    /// 仅当 `OverlayStack` 当前无模态弹窗且顶层瞬态仍属于 QuickOpen 自身时才向 `Workbench`
-    /// 发起关闭并恢复焦点，绝不误关其他同行浮层或活跃模态弹窗。
+    pub fn select_next_in_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_next_inner(Some(window), cx);
+    }
+
+    /// Closes Quick Open, restores any live symbol preview, then restores the original focus.
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let owns_overlay = self.owns_active_overlay(cx);
         if !self.open && !owns_overlay {
             return false;
         }
+        self.restore_symbol_preview(window, cx);
         self.open = false;
         let fallback_focus = self.restore_focus.take();
         if owns_overlay {
@@ -302,18 +295,33 @@ impl QuickOpenView {
         if !still_owner {
             self.open = false;
             self.restore_focus = None;
+            self.reset_symbol_state();
             cx.notify();
         }
     }
 
-    /// 提交当前选中候选文件：关闭浮层并通过统一打开回调触发 `OpenRouter` 路径。
+    /// Commits the selected row and returns its file path when the row has one.
     pub fn confirm_selected(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<PathBuf> {
-        let candidate_index = *self.filtered.get(self.selected)?;
-        self.confirm_candidate_index(candidate_index, window, cx)
+        let row = *self.rows().get(self.selected)?;
+        self.confirm_row(row, window, cx)
+    }
+
+    /// Commits an explicit row, shared by mouse rendering and keyboard Enter.
+    pub(super) fn confirm_row(
+        &mut self,
+        row: QuickOpenRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<PathBuf> {
+        match row {
+            QuickOpenRow::File(index) => self.confirm_candidate_index(index, window, cx),
+            QuickOpenRow::Symbol(index) => self.confirm_symbol_index(index, window, cx),
+            QuickOpenRow::Line(target) => self.confirm_line_target(target, window, cx),
+        }
     }
 
     pub(super) fn confirm_candidate_index(
@@ -323,16 +331,117 @@ impl QuickOpenView {
         cx: &mut Context<Self>,
     ) -> Option<PathBuf> {
         let path = self.candidates.get(candidate_index)?.path.clone();
+        let target = self.file_target;
+        let origin = self
+            .workbench
+            .upgrade()
+            .and_then(|wb| wb.read(cx).capture_current_navigation_spot(cx));
+        let can_open = target.is_some_and(|_| {
+            self.workbench
+                .upgrade()
+                .is_some_and(|wb| wb.read(cx).can_open_navigation_path(&path, cx))
+        });
         let _ = self.close(window, cx);
+
+        if let Some(target) = target {
+            let spot = NavigationSpot {
+                path: Some(path.clone()),
+                line: target.line.saturating_sub(1),
+                column: target.column.saturating_sub(1),
+            };
+            if can_open {
+                let _ = self.workbench.update(cx, |wb, cx| {
+                    wb.open_and_jump_from(origin, spot, true, window, cx)
+                });
+                return Some(path);
+            }
+        }
+
         if let Some(callback) = self.on_open_file.as_ref() {
             callback(path.clone(), OpenEntryPoint::WorkspaceTree, window, cx);
+        }
+        if let Some(target) = target {
+            // Legacy callback fallback: the desktop path uses the router branch above. Queue the
+            // jump after the callback so callback-deferred opens run first.
+            let spot = NavigationSpot {
+                path: Some(path.clone()),
+                line: target.line.saturating_sub(1),
+                column: target.column.saturating_sub(1),
+            };
+            let weak = self.workbench.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = weak.update(cx, |wb, cx| {
+                    wb.open_and_jump_from(origin, spot, true, window, cx);
+                });
+            });
         }
         Some(path)
     }
 
-    fn apply_filter(&mut self, query: &str, cx: &mut Context<Self>) {
-        self.filtered = filter_quick_open_candidates(&self.candidates, query);
+    fn confirm_line_target(
+        &mut self,
+        target: LineColTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<PathBuf> {
+        let wb = self.workbench.upgrade()?;
+        let path = wb.read(cx).focused_item()?.file_path(cx);
+        let _ = self.close(window, cx);
+        let _ = self.workbench.update(cx, |wb, cx| {
+            wb.jump_to_line_column(target.line, target.column, true, window, cx)
+        });
+        path
+    }
+
+    fn apply_filter(&mut self, query: &str, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let parsed = parse_quick_open_query(query);
+        if let ParsedQuickOpenQuery::Symbol(symbol_query) = parsed {
+            self.filtered.clear();
+            self.file_target = None;
+            self.mode = QuickOpenMode::Symbols;
+            self.apply_symbol_filter(&symbol_query, window, cx);
+            self.selected = 0;
+            self.sync_overlay_snapshot(cx);
+            cx.notify();
+            return;
+        }
+
+        self.leave_symbol_mode(window, cx);
+        match parsed {
+            ParsedQuickOpenQuery::Files {
+                query: file_query,
+                target,
+            } => {
+                self.mode = QuickOpenMode::Files;
+                self.file_target = target;
+                self.filtered = filter_quick_open_candidates(&self.candidates, &file_query);
+            }
+            ParsedQuickOpenQuery::Line(target) => {
+                self.mode = QuickOpenMode::Line(target);
+                self.file_target = None;
+                self.filtered.clear();
+            }
+            ParsedQuickOpenQuery::Symbol(_) => {}
+        }
         self.selected = 0;
+        self.sync_overlay_snapshot(cx);
+        cx.notify();
+    }
+
+    fn select_prev_inner(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        self.selected = self.selected.saturating_sub(1);
+        self.after_selection_changed(window, cx);
+    }
+
+    fn select_next_inner(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        self.selected = (self.selected + 1).min(self.rows().len().saturating_sub(1));
+        self.after_selection_changed(window, cx);
+    }
+
+    fn after_selection_changed(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if let Some(window) = window {
+            self.preview_selected_symbol(window, cx);
+        }
         self.sync_overlay_snapshot(cx);
         cx.notify();
     }
@@ -341,11 +450,14 @@ impl QuickOpenView {
         QuickOpenOverlay {
             query: self.input.read(cx).text().to_owned().into(),
             selected_index: self.selected,
-            candidates: self
-                .filtered
-                .iter()
-                .filter_map(|idx| self.candidates.get(*idx).map(|item| item.path.clone()))
-                .collect(),
+            candidates: if self.mode == QuickOpenMode::Files {
+                self.filtered
+                    .iter()
+                    .filter_map(|idx| self.candidates.get(*idx).map(|item| item.path.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            },
         }
     }
 
@@ -370,15 +482,19 @@ impl QuickOpenView {
             return;
         }
         match event {
-            TextInputEvent::Changed(text) => self.apply_filter(text.as_ref(), cx),
+            TextInputEvent::Changed(text) => self.apply_filter(text.as_ref(), Some(window), cx),
             TextInputEvent::Submitted(_) => {
                 let _ = self.confirm_selected(window, cx);
             }
             TextInputEvent::Cancelled => {
                 let _ = self.close(window, cx);
             }
-            TextInputEvent::HostAction(TextInputHostAction::FocusPrev) => self.select_prev(cx),
-            TextInputEvent::HostAction(TextInputHostAction::FocusNext) => self.select_next(cx),
+            TextInputEvent::HostAction(TextInputHostAction::FocusPrev) => {
+                self.select_prev_in_window(window, cx);
+            }
+            TextInputEvent::HostAction(TextInputHostAction::FocusNext) => {
+                self.select_next_in_window(window, cx);
+            }
             TextInputEvent::HostAction(TextInputHostAction::Tab | TextInputHostAction::BackTab)
             | TextInputEvent::FocusLost
             | TextInputEvent::ImeCompositionEnded { .. }

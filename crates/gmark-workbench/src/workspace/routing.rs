@@ -274,6 +274,7 @@ impl Workbench {
                 line,
                 target_pane,
             } => {
+                let origin = self.capture_current_navigation_spot(cx);
                 let open = WorkspacePathOpen::new(
                     path,
                     target_pane,
@@ -286,8 +287,15 @@ impl Workbench {
                     WorkspaceOpenResult::ReusedExisting { .. }
                         | WorkspaceOpenResult::OpenedNew { .. }
                 ) {
-                    let _ = self.dispatch_document_command(
+                    let target = crate::navigation::NavigationSpot {
+                        path: self.focused_item().and_then(|item| item.file_path(cx)),
+                        line: line.max(1).saturating_sub(1),
+                        column: 0,
+                    };
+                    let _ = self.dispatch_recorded_navigation_command(
                         build_jump_line_command(line.max(1)),
+                        origin,
+                        target,
                         window,
                         cx,
                     );

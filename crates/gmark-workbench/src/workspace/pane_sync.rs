@@ -110,6 +110,8 @@ pub fn sync_pane_tree_path_renamed(
     window: &mut Window,
     cx: &mut Context<Workbench>,
 ) -> WorkspacePathSyncReport {
+    // History paths must follow both exact file renames and directory moves before notifications.
+    workbench.navigation_history.relocate(from, to);
     let affected = collect_affected_pane_tabs(workbench.pane_tree(), from, cx);
     let mut report = WorkspacePathSyncReport {
         affected_tabs: affected.clone(),

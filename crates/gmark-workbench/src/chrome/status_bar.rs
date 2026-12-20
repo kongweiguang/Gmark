@@ -119,6 +119,9 @@ pub struct StatusBarCallbacks {
     pub on_toggle_document_sidebar: Option<StatusBarActionCallback>,
     pub on_open_mode_picker: Option<StatusBarActionCallback>,
     pub on_open_line_ending_picker: Option<StatusBarActionCallback>,
+    pub on_open_language_picker: Option<StatusBarActionCallback>,
+    pub on_toggle_read_only: Option<StatusBarActionCallback>,
+    pub on_toggle_soft_wrap: Option<StatusBarActionCallback>,
     pub on_custom_button: Option<StatusBarCustomActionCallback>,
     pub on_open_overflow_picker: Option<StatusBarOverflowCallback>,
     pub on_open_conflict: Option<StatusBarConflictCallback>,
@@ -372,6 +375,8 @@ pub fn build_view_mode_picker_overlay_localized(
 
     StatusPickerOverlay {
         category: "view_mode".into(),
+        title: None,
+        active_option_id: None,
         options,
         option_tooltips,
     }
@@ -457,6 +462,8 @@ pub fn build_line_ending_picker_overlay_localized(
 
     StatusPickerOverlay {
         category: "line_ending".into(),
+        title: None,
+        active_option_id: None,
         options,
         option_tooltips: Vec::new(),
     }

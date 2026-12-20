@@ -28,7 +28,7 @@ use crate::i18n::current_i18n;
 const CHECK_ICON: &str = "icon/ui/check.svg";
 
 type ActionHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
-type CommandHandler = Box<dyn Fn(DocumentCommand, &mut Window, &mut App) + 'static>;
+pub(super) type CommandHandler = Box<dyn Fn(DocumentCommand, &mut Window, &mut App) + 'static>;
 type TableAdjustHandler = Box<dyn Fn(isize, isize, &mut Window, &mut App) + 'static>;
 type DiagramZoomHandler = Box<dyn Fn(DiagramZoomAction, &mut Window, &mut App) + 'static>;
 type DiagramZoomFactorHandler = Box<dyn Fn(f32, &mut Window, &mut App) + 'static>;
@@ -258,51 +258,18 @@ fn render_transient(
             )
         }
         TransientOverlayState::StatusPicker(picker) => {
-            let active_mode = callbacks.active_status_mode.as_deref();
-            let active_eol = callbacks.active_status_line_ending.as_deref();
-            let selected_idx = callbacks.status_picker_selected;
-            let mut popup = PopupMenu::new("wb-transient-status-picker")
-                .debug_selector("wb-transient-status-picker");
-            for (index, item) in picker.options.iter().enumerate() {
-                let is_active = is_status_picker_entry_active(
-                    picker.category.as_ref(),
-                    item.id.as_ref(),
-                    active_mode,
-                    active_eol,
+            super::status_picker_render::render_generic_status_picker(
+                picker,
+                callbacks.active_status_mode.as_deref(),
+                callbacks.active_status_line_ending.as_deref(),
+                callbacks.status_picker_selected,
+                on_command.clone(),
+                super::status_picker_render::StatusPickerRenderContext {
+                    theme,
+                    visual_prefs,
                     strings,
-                );
-                let mut row =
-                    PopupMenuItem::new(("wb-status-picker-item", index), item.label.clone())
-                        .highlighted(selected_idx.map_or(is_active, |sel| sel == index))
-                        .disabled(item.disabled)
-                        .danger(item.danger);
-                if is_active {
-                    row = row.icon(CHECK_ICON);
-                }
-                if let Some(shortcut) = &item.shortcut {
-                    row = row.shortcut(shortcut.clone());
-                }
-                if !item.disabled
-                    && let (Some(command), Some(handler)) =
-                        (item.command.clone(), on_command.clone())
-                {
-                    row = row.on_click(move |_, window, cx| handler(command.clone(), window, cx));
-                }
-                popup = popup.child(row);
-            }
-            div()
-                .size_full()
-                .pb(px(theme.dimensions.status_bar_height + 4.0))
-                .pr(px(12.0))
-                .flex()
-                .items_end()
-                .justify_end()
-                .child(
-                    div()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(popup),
-                )
-                .into_any_element()
+                },
+            )
         }
         TransientOverlayState::QuickOpen(quick_open) => div()
             .w_full()

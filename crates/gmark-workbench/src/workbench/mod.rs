@@ -13,6 +13,7 @@
 mod client_window_decoration;
 mod close;
 mod close_exec;
+mod code_reading_actions;
 pub(crate) mod conflict_entry;
 mod document_diff_actions;
 mod empty_state;
@@ -21,9 +22,12 @@ mod hooks;
 pub mod layout;
 mod modal_actions;
 mod modal_diagram_drop;
+mod navigation_runtime;
 mod render;
 mod resize_drag;
 mod shared_chrome_slot;
+mod symbol_nav;
+mod symbol_nav_model;
 mod tab_actions;
 
 use std::sync::Arc;
@@ -39,12 +43,15 @@ use crate::contracts::{
     AnyPaneItem, CommandDispatchResult, DocumentCommand, DocumentOpenRequest, NoticeLevel,
     PaneItemId, PanePersistencePolicy, PluginFactoryRegistry,
 };
+use crate::navigation::NavigationHistory;
 use crate::overlay::OverlayStack;
 use crate::pane_tree::{
     DEFAULT_SPLIT_RATIO, FocusDirection, PaneError, PaneId, PaneSplitDirection, PaneTabEntry,
     PaneTree, TabId, restore_pane_tree_session,
 };
-use crate::workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot};
+use crate::workspace::{
+    NoopWorkspaceSlot, WorkbenchWorkspaceSlot, WorkspaceLoadingPolicyProvider, WorkspaceOpenRouter,
+};
 use shared_chrome_slot::SharedChromeSlot;
 
 pub use close::{CloseRequestOutcome, CloseStepOutcome};
@@ -62,6 +69,10 @@ pub use hooks::{
 pub use layout::{
     ResponsiveWorkbenchLayout, SidebarPresentation, WORKBENCH_COMPACT_BREAKPOINT_PX,
     resolve_workbench_layout,
+};
+pub use symbol_nav_model::{
+    SymbolNavigationCandidate, SymbolNavigationKind, SymbolNavigationPlan,
+    filter_symbol_candidates, plan_symbol_navigation,
 };
 
 /// `Workbench::closed_tabs` 保留的最大历史条数（超限 FIFO 裁剪）。
@@ -92,6 +103,12 @@ pub struct Workbench {
     closed_tabs: Vec<ClosedTabRecord>,
     pub(super) window_close_completed: bool,
     last_notice: Option<(NoticeLevel, SharedString)>,
+    pub(super) navigation_history: NavigationHistory,
+    pub(super) suppress_navigation_record: bool,
+    navigation_suppression_depth: usize,
+    pub(super) navigation_open_router: Option<Arc<dyn WorkspaceOpenRouter>>,
+    pub(super) navigation_policy_provider: Option<WorkspaceLoadingPolicyProvider>,
+    symbol_navigation: symbol_nav::SymbolNavigationState,
     host_hooks: hooks::WorkbenchHostHooks,
     modal_aux: hooks::WorkbenchModalAuxState,
 }
@@ -116,6 +133,12 @@ impl Workbench {
             closed_tabs: Vec::new(),
             window_close_completed: false,
             last_notice: None,
+            navigation_history: NavigationHistory::new(),
+            suppress_navigation_record: false,
+            navigation_suppression_depth: 0,
+            navigation_open_router: None,
+            navigation_policy_provider: None,
+            symbol_navigation: symbol_nav::SymbolNavigationState::default(),
             host_hooks: hooks::WorkbenchHostHooks::default(),
             modal_aux: hooks::WorkbenchModalAuxState::default(),
         }
@@ -142,6 +165,12 @@ impl Workbench {
             closed_tabs: Vec::new(),
             window_close_completed: false,
             last_notice: None,
+            navigation_history: NavigationHistory::new(),
+            suppress_navigation_record: false,
+            navigation_suppression_depth: 0,
+            navigation_open_router: None,
+            navigation_policy_provider: None,
+            symbol_navigation: symbol_nav::SymbolNavigationState::default(),
             host_hooks: hooks::WorkbenchHostHooks::default(),
             modal_aux: hooks::WorkbenchModalAuxState::default(),
         })
@@ -221,9 +250,15 @@ impl Workbench {
     ) -> Result<TabId, PaneError> {
         let recovery_document_id = item.shared_document_id(cx);
         let recovery_path = item.file_path(cx);
+        let navigation_checkpoint = if activate {
+            self.capture_navigation_checkpoint(cx)
+        } else {
+            None
+        };
         let entry = PaneTabEntry::from_item(item);
         let tab_id = self.pane_tree.insert_tab(pane_id, entry, activate)?;
         if activate {
+            self.record_navigation_focus_change(navigation_checkpoint, cx);
             self.scroll_active_tab_into_view(pane_id);
             cx.emit(WorkbenchEvent::FocusedPaneChanged(pane_id));
         }
@@ -334,7 +369,9 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), PaneError> {
+        let navigation_checkpoint = self.capture_navigation_checkpoint(cx);
         self.pane_tree.set_active_tab(pane_id, tab_id)?;
+        self.record_navigation_focus_change(navigation_checkpoint, cx);
         self.scroll_active_tab_into_view(pane_id);
         if let Some(item) = self.pane_tree.focused_item() {
             let handle = item.focus_handle(cx);
@@ -352,7 +389,9 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), PaneError> {
+        let navigation_checkpoint = self.capture_navigation_checkpoint(cx);
         self.pane_tree.focus_pane(pane_id)?;
+        self.record_navigation_focus_change(navigation_checkpoint, cx);
         if let Some(item) = self.pane_tree.focused_item() {
             let handle = item.focus_handle(cx);
             window.focus(&handle, cx);
@@ -371,7 +410,9 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<PaneId, PaneError> {
+        let navigation_checkpoint = self.capture_navigation_checkpoint(cx);
         let target = self.pane_tree.focus_adjacent(direction)?;
+        self.record_navigation_focus_change(navigation_checkpoint, cx);
         if let Some(item) = self.pane_tree.focused_item() {
             let handle = item.focus_handle(cx);
             window.focus(&handle, cx);
@@ -394,6 +435,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(PaneId, Option<TabId>)> {
+        let navigation_checkpoint = self.capture_navigation_checkpoint(cx);
         let source_pane = self.pane_tree.focused_pane();
         let next_item = if fork_current {
             if let Some(current) = self.pane_tree.focused_item() {
@@ -423,6 +465,9 @@ impl Workbench {
         } else {
             None
         };
+        if new_tab.is_some() {
+            self.record_navigation_focus_change(navigation_checkpoint, cx);
+        }
         cx.emit(WorkbenchEvent::FocusedPaneChanged(new_pane));
         cx.notify();
         Ok((new_pane, new_tab))
@@ -436,7 +481,9 @@ impl Workbench {
         tab_id: TabId,
         cx: &mut Context<Self>,
     ) -> Result<(), PaneError> {
+        let navigation_checkpoint = self.capture_navigation_checkpoint(cx);
         self.pane_tree.move_tab(source, target, tab_id, cx)?;
+        self.record_navigation_focus_change(navigation_checkpoint, cx);
         cx.emit(WorkbenchEvent::FocusedPaneChanged(target));
         cx.notify();
         Ok(())
@@ -471,6 +518,37 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CommandDispatchResult {
+        if let DocumentCommand::Custom(raw) = &command
+            && let Some(result) = self.dispatch_symbol_candidate_command(raw, window, cx)
+        {
+            return result;
+        }
+        if let DocumentCommand::Custom(raw) = &command
+            && raw == crate::chrome::OPEN_LANGUAGE_PICKER_COMMAND
+        {
+            return if crate::chrome::open_language_picker(self, cx) {
+                CommandDispatchResult::Handled
+            } else {
+                CommandDispatchResult::Ignored
+            };
+        }
+        match &command {
+            DocumentCommand::NavigateBack => {
+                return if self.navigate_back(window, cx) {
+                    CommandDispatchResult::Handled
+                } else {
+                    CommandDispatchResult::Ignored
+                };
+            }
+            DocumentCommand::NavigateForward => {
+                return if self.navigate_forward(window, cx) {
+                    CommandDispatchResult::Handled
+                } else {
+                    CommandDispatchResult::Ignored
+                };
+            }
+            _ => {}
+        }
         if let DocumentCommand::Custom(raw) = &command
             && let Some(outcome) = self.dispatch_custom_shell_command(raw, window, cx)
         {

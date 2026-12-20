@@ -433,6 +433,8 @@ impl CommandPaletteView {
             ShellChromeAction::ToggleWorkspaceSidebar
             | ShellChromeAction::ToggleDocumentSidebar
             | ShellChromeAction::OpenQuickOpen
+            | ShellChromeAction::OpenSymbolPicker
+            | ShellChromeAction::OpenLanguagePicker
             | ShellChromeAction::OpenPreferences
             | ShellChromeAction::CheckUpdates
             | ShellChromeAction::Custom(_) => {}

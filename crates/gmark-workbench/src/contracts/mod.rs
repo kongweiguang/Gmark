@@ -13,6 +13,7 @@ pub use gmark_plugin_sdk::{
     PaneItemEvent, PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy,
     PluginFactoryRegistry, PluginFactoryRegistryError, PluginHostContext, PreparedSave, SaveMode,
     SettingsSectionContribution, SidebarPanelContribution, StatusBarContribution, StatusBarSegment,
+    SymbolNavigationRequest,
 };
 
 use std::sync::Arc;

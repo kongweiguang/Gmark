@@ -313,6 +313,16 @@ pub(super) fn build_shell_action_callback(
                 let _ = view.open_with_candidates(candidates, window, cx);
             });
         }
+        ShellChromeAction::OpenSymbolPicker => {
+            let _ = quick_open.update(cx, |view, cx| {
+                let _ = view.open_symbol_picker(window, cx);
+            });
+        }
+        ShellChromeAction::OpenLanguagePicker => {
+            let _ = weak_wb.update(cx, |wb, cx| {
+                let _ = gmark_workbench::chrome::open_language_picker(wb, cx);
+            });
+        }
         ShellChromeAction::OpenPreferences => {
             let wb = weak_wb.clone();
             window.defer(cx, move |window, cx| {
