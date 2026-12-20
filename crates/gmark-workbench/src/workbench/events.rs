@@ -248,6 +248,9 @@ impl Workbench {
             Some(ModalDialogState::ExportProgress(_))
         );
         let outcome = self.overlays.dismiss_escape(window, cx);
+        if outcome == OverlayDismissOutcome::DismissedTransient {
+            self.modal_aux.status_picker_selected = None;
+        }
         if outcome == OverlayDismissOutcome::DismissedModal {
             if was_export_progress {
                 self.modal_aux.cancel_export();
@@ -559,8 +562,8 @@ impl Workbench {
                 }
             }
             OverlayRequest::DismissTransient => {
-                if self.overlays.close_transient(window, cx) {
-                    cx.notify();
+                if self.overlays.transient().is_some() {
+                    let _ = self.complete_transient_overlay_command(None, window, cx);
                 }
             }
         }

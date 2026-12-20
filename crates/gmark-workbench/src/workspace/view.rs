@@ -82,6 +82,7 @@ pub enum WorkspaceContextMenuItem {
     CopyPath,
     CopyRelativePath,
     Refresh,
+    ToggleRespectGitignore,
     Delete,
 }
 

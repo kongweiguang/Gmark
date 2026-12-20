@@ -12,11 +12,11 @@ use std::rc::Rc;
 
 use gmark_ui::{
     actions::{
-        BalancePanes, CancelFormatting, CloseTab, CloseWindow, CollapseAllFolds, CollapseFold,
-        DismissTransientUi, ExpandAllFolds, ExpandFold, FindInDocument, FindNext, FindPrevious,
-        FocusPaneDown, FocusPaneLeft, FocusPaneRight, FocusPaneUp, FormatDocument, FormatSelection,
-        GoToLine, NewTab, Redo, ReplaceInDocument, SaveDocument, SaveDocumentAs, SplitDown,
-        SplitRight, ToggleViewMode, Undo,
+        BalancePanes, CODE_READING_KEY_CONTEXT, CancelFormatting, CloseTab, CloseWindow,
+        CollapseAllFolds, CollapseFold, DismissTransientUi, ExpandAllFolds, ExpandFold,
+        FindInDocument, FindNext, FindPrevious, FocusPaneDown, FocusPaneLeft, FocusPaneRight,
+        FocusPaneUp, FormatDocument, FormatSelection, GoToLine, NewTab, Redo, ReplaceInDocument,
+        SaveDocument, SaveDocumentAs, SplitDown, SplitRight, ToggleViewMode, Undo,
     },
     theme::{SurfaceKind, Theme, ThemeManager},
     visual_preferences::VisualPreferencesManager,
@@ -322,6 +322,16 @@ impl Render for Workbench {
                 this.handle_external_drop(paths.paths().to_vec(), window, cx);
             }));
 
+        // Ancestor context is useful only when no deeper text-input context or overlay owns keys.
+        // This preserves empty-workspace OpenFolder/tab bindings and modal/input editing behavior.
+        let attach_code_reader = super::code_reading_actions::should_attach_code_reading_context(
+            self.pane_tree.focused_item().is_some(),
+            self.overlays.has_modal() || self.overlays.transient().is_some(),
+            self.has_approved_code_reading_focus(window, cx),
+        );
+        let root = root.when(attach_code_reader, |root| {
+            root.key_context(CODE_READING_KEY_CONTEXT)
+        });
         let root = super::code_reading_actions::with_code_reading_actions!(root, cx);
 
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]

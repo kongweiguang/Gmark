@@ -20,7 +20,9 @@ use crate::chrome::{
     ChromeSnapshot, RecentFilesProvider, ShellActionCallback, ShellChromeAction,
     WorkbenchChromeSlot,
 };
-use crate::contracts::{AnyPaneItem, DocumentCommand, NoticeLevel, PaneItemId};
+use crate::contracts::{
+    AnyPaneItem, CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemId,
+};
 use crate::pane_tree::{
     PaneId, PaneTabEntry, SessionChromeMetadata, TabId, serialize_pane_tree_session,
 };
@@ -323,6 +325,14 @@ impl super::Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<crate::contracts::CommandDispatchResult> {
+        if raw == crate::chrome::command_palette_catalog::TOGGLE_WORKSPACE_GITIGNORE_COMMAND {
+            let handled = self.toggle_workspace_gitignore(cx);
+            return Some(if handled {
+                crate::contracts::CommandDispatchResult::Handled
+            } else {
+                crate::contracts::CommandDispatchResult::Ignored
+            });
+        }
         if raw == "shell:compare_files" {
             self.prompt_file_comparison(window, cx);
             cx.notify();
@@ -517,9 +527,12 @@ impl super::Workbench {
         });
     }
 
-    /// 设置当前状态栏弹出选择器的键盘高亮项下标。
+    /// 设置选择器高亮，并让同一直接子行进入滚动视口（含打开时的活动项）。
     pub(crate) fn set_status_picker_selected(&mut self, index: Option<usize>) {
         self.modal_aux.status_picker_selected = index;
+        if let Some(index) = index {
+            self.status_picker_scroll_handle.scroll_to_item(index);
+        }
     }
 
     /// 为指定窗格确保存在持久 `ScrollHandle`，并将当前活动标签滚入可见区域。
@@ -554,6 +567,23 @@ impl super::Workbench {
         }
     }
 
+    /// Closes a transient before command dispatch and clears picker selection for mouse and keys.
+    ///
+    /// Focus is restored by `OverlayStack` before the command runs, allowing navigation commands to
+    /// move focus to their target without leaving a stale picker highlight behind.
+    pub(super) fn complete_transient_overlay_command(
+        &mut self,
+        command: Option<DocumentCommand>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<CommandDispatchResult> {
+        self.modal_aux.status_picker_selected = None;
+        let _ = self.overlays.close_transient(window, cx);
+        let result = command.map(|command| self.dispatch_document_command(command, window, cx));
+        cx.notify();
+        result
+    }
+
     /// 响应状态栏模式/换行符选择器激活期间的 `↑`/`↓`/`Enter`/`Space`/`Esc` 键盘导航。
     pub(super) fn handle_status_picker_key_down(
         &mut self,
@@ -562,47 +592,33 @@ impl super::Workbench {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(crate::overlay::TransientOverlayState::StatusPicker(picker)) =
-            self.overlays.transient()
+            self.overlays.transient().cloned()
         else {
             return false;
         };
-        let count = picker.options.len();
-        if count == 0 {
+        if picker.options.is_empty() {
             return false;
         }
         match event.keystroke.key.as_str() {
-            "up" => {
-                self.modal_aux.status_picker_selected =
-                    picker.step_enabled_index(self.modal_aux.status_picker_selected, -1);
-                cx.notify();
-                true
-            }
-            "down" => {
-                self.modal_aux.status_picker_selected =
-                    picker.step_enabled_index(self.modal_aux.status_picker_selected, 1);
+            "up" | "down" => {
+                let delta = if event.keystroke.key == "up" { -1 } else { 1 };
+                let next = picker.step_enabled_index(self.modal_aux.status_picker_selected, delta);
+                self.set_status_picker_selected(next);
                 cx.notify();
                 true
             }
             "enter" | "space" => {
-                let chosen = self
+                let command = self
                     .modal_aux
                     .status_picker_selected
                     .and_then(|idx| picker.options.get(idx))
                     .filter(|entry| !entry.disabled)
-                    .cloned();
-                self.modal_aux.status_picker_selected = None;
-                let _ = self.overlays.close_transient(window, cx);
-                if let Some(entry) = chosen
-                    && let Some(cmd) = entry.command
-                {
-                    let _ = self.dispatch_document_command(cmd, window, cx);
-                }
-                cx.notify();
+                    .and_then(|entry| entry.command.clone());
+                let _ = self.complete_transient_overlay_command(command, window, cx);
                 true
             }
             "escape" => {
-                self.modal_aux.status_picker_selected = None;
-                let _ = self.dismiss_escape(window, cx);
+                let _ = self.complete_transient_overlay_command(None, window, cx);
                 true
             }
             _ => false,

@@ -10,11 +10,12 @@ use std::path::{Path, PathBuf};
 use gmark_document_core::{DocumentCapabilities, FormatId};
 use gmark_source_tools::SourceLanguage;
 use gmark_workbench::{
-    DocumentCommand, PaneItemEvent, StatusBarContribution, SymbolNavigationKind,
-    SymbolNavigationPlan, SymbolNavigationRequest, TransientOverlayState, Workbench,
-    WorkbenchWorkspaceSlot, plan_symbol_navigation, workspace::WorkspaceSearchMatch,
+    CommandDispatchResult, DocumentCommand, PaneItemEvent, StatusBarContribution,
+    SymbolNavigationKind, SymbolNavigationPlan, SymbolNavigationRequest, TransientOverlayState,
+    Workbench, WorkbenchWorkspaceSlot, overlay::SYMBOL_STATUS_PICKER_WIDTH, plan_symbol_navigation,
+    workspace::WorkspaceSearchMatch,
 };
-use gpui::{App, TestAppContext};
+use gpui::{App, Focusable as _, Modifiers, TestAppContext, px};
 
 use common::{MockDocData, MockPaneItem, init_test_app};
 
@@ -307,4 +308,111 @@ fn background_definition_jump_multi_picker_usages_and_no_workspace_notice(cx: &m
             );
         });
     });
+}
+
+/// Verifies mouse completion tears down picker state before exact target navigation.
+#[gpui::test]
+fn mouse_symbol_candidate_closes_clears_and_jumps_to_exact_focused_location(
+    cx: &mut TestAppContext,
+) {
+    init_test_app(cx);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    let origin_path = root.join("origin.rs");
+    let first_path = root.join("a.rs");
+    let second_path = root.join("b.rs");
+    fs::write(&origin_path, "target();\n").expect("origin source");
+    fs::write(&first_path, "fn target() {}\n").expect("first definition");
+    fs::write(&second_path, "\n\npub fn target() {}\n").expect("second definition");
+
+    let (wb, vcx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    let (origin, _first, second) = vcx.update(|window, cx| {
+        let origin = item(&origin_path, cx);
+        let first = item(&first_path, cx);
+        let second = item(&second_path, cx);
+        wb.update(cx, |wb, cx| {
+            wb.set_workspace_slot(Box::new(RootSlot(root.to_path_buf())), cx);
+            let pane = wb.focused_pane_id();
+            wb.open_item_in_pane(pane, first.clone().into_any(), true, cx)
+                .expect("open first definition");
+            wb.open_item_in_pane(pane, second.clone().into_any(), true, cx)
+                .expect("open second definition");
+            wb.open_item_in_pane(pane, origin.clone().into_any(), true, cx)
+                .expect("open origin");
+            wb.handle_item_event(
+                PaneItemEvent::RequestSymbolNavigation {
+                    item_id: origin.item_id,
+                    request: definition_request(&origin_path),
+                },
+                window,
+                cx,
+            );
+        });
+        (origin, first, second)
+    });
+    vcx.run_until_parked();
+
+    let candidate_command = wb.read_with(vcx, |wb, _| {
+        assert_eq!(wb.status_picker_selected_index(), Some(0));
+        let candidates = wb.symbol_navigation_candidates();
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[1].path, second_path);
+        assert_eq!(candidates[1].line, 3);
+        assert_eq!(candidates[1].column, 8);
+        match wb.overlays().transient() {
+            Some(TransientOverlayState::StatusPicker(picker)) => {
+                assert_eq!(picker.category.as_ref(), "symbol_definitions");
+                picker.options[1]
+                    .command
+                    .clone()
+                    .expect("candidate command")
+            }
+            other => panic!("expected symbol picker, got {other:?}"),
+        }
+    });
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    let card = vcx
+        .debug_bounds("wb-transient-status-picker")
+        .expect("wide symbol picker");
+    assert!((card.size.width - px(SYMBOL_STATUS_PICKER_WIDTH)).abs() <= px(1.0));
+
+    let second_row = vcx
+        .debug_bounds("wb-status-picker-item-1")
+        .expect("second symbol candidate");
+    vcx.simulate_click(second_row.center(), Modifiers::none());
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    assert!(wb.read_with(vcx, |wb, _| wb.overlays().transient().is_none()));
+    assert_eq!(
+        wb.read_with(vcx, |wb, _| wb.status_picker_selected_index()),
+        None
+    );
+    assert!(wb.read_with(vcx, |wb, _| wb.symbol_navigation_candidates().is_empty()));
+    assert_eq!(
+        wb.read_with(vcx, |wb, cx| wb
+            .focused_item()
+            .and_then(|item| item.file_path(cx))),
+        Some(second_path.clone())
+    );
+    assert_eq!(
+        last_command(&second),
+        DocumentCommand::Custom("workspace:jump_line:3:8".to_owned())
+    );
+    vcx.update(|window, cx| {
+        let focus = second.view_entity.read(cx).focus_handle(cx);
+        assert!(focus.is_focused(window), "target editor must own focus");
+    });
+
+    // The completed generation cannot be replayed into the newly focused document.
+    let stale = vcx.update(|window, cx| {
+        wb.update(cx, |wb, cx| {
+            wb.dispatch_document_command(candidate_command, window, cx)
+        })
+    });
+    assert_eq!(stale, CommandDispatchResult::Ignored);
+    assert_eq!(
+        last_command(&second),
+        DocumentCommand::Custom("workspace:jump_line:3:8".to_owned())
+    );
+    let _ = origin;
 }

@@ -422,14 +422,12 @@ impl Workbench {
             on_dismiss_modal: make(Workbench::cancel_close_workflow),
             on_dismiss_transient: Some(Box::new(move |window, cx| {
                 let _ = weak_dismiss_transient.update(cx, |this, cx| {
-                    let _ = this.overlays.close_transient(window, cx);
-                    cx.notify();
+                    let _ = this.complete_transient_overlay_command(None, window, cx);
                 });
             })),
             on_execute_command: Some(Box::new(move |command, window, cx| {
                 let _ = weak_command.update(cx, |this, cx| {
-                    let _ = this.overlays.close_transient(window, cx);
-                    let _ = this.dispatch_document_command(command, window, cx);
+                    let _ = this.complete_transient_overlay_command(Some(command), window, cx);
                 });
             })),
             on_external_conflict_reload: make(Workbench::handle_external_conflict_reload),
@@ -481,6 +479,7 @@ impl Workbench {
                 .or_else(|| snapshot.status_bar.mode_label.clone()),
             active_status_line_ending: snapshot.status_bar.line_ending_label.clone(),
             status_picker_selected: self.modal_aux.status_picker_selected,
+            status_picker_scroll_handle: self.status_picker_scroll_handle.clone(),
             // 模态焦点状态由 OverlayStack 持有，渲染入口在组装回调时统一注入。
             modal_focus: None,
         }

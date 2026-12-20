@@ -14,6 +14,7 @@ use crate::chrome::command_palette_catalog::{
     typst_export_i18n,
 };
 use crate::chrome::command_palette_code_reading::code_reading_command_descriptors;
+use crate::chrome::command_palette_workspace::workspace_gitignore_command_descriptor;
 use crate::contracts::DocumentCommand;
 use crate::i18n::is_chinese_strings;
 
@@ -491,6 +492,7 @@ pub fn default_command_palette_catalog_with_shortcuts(
             PaletteAction::Shell(ShellChromeAction::CheckUpdates),
         ),
     ];
+    commands.push(workspace_gitignore_command_descriptor(strings));
     commands.extend(code_reading_command_descriptors(strings, overrides));
     commands
 }
