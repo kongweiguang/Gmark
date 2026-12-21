@@ -3,7 +3,6 @@
 //! Picker card & not-found bubble GPUI rendering.
 
 use std::path::Path;
-use std::rc::Rc;
 
 use gmark_config::ResolvedVisualPreferences;
 use gmark_source_tools::SourceLanguage;
@@ -14,8 +13,8 @@ use gmark_ui::{
 };
 use gpui::{prelude::FluentBuilder, *};
 
-use super::super::render::{ActionHandler, CommandHandler};
-use super::super::{DefinitionNotFoundOverlay, DefinitionPickerItem, DefinitionPickerOverlay};
+use super::super::render::DefinitionPickerHandlers;
+use super::super::{DefinitionNotFoundOverlay, DefinitionPickerOverlay};
 use super::layout::{
     DEFINITION_PICKER_MAX_LIST_HEIGHT, NOT_FOUND_HEIGHT, OverlayArrowDirection,
     PICKER_BORDER_WIDTH, PICKER_CLOSE_SIZE, PICKER_FILE_COLUMN_GAP, PICKER_FOOTER_HEIGHT,
@@ -32,13 +31,11 @@ const CLOSE_ICON: &str = "icon/ui/close.svg";
 
 /// Renders the dedicated anchored picker rather than the generic bottom-right status picker.
 ///
-/// `on_command` handles row clicks (closing jump); `on_select_command` handles hover
-/// selection updates without closing the overlay or bumping the generation.
+/// `handlers.on_command` handles row clicks (closing jump); `handlers.on_select_command`
+/// handles hover selection without closing the overlay or bumping the generation.
 pub(crate) fn render_definition_picker(
     picker: &DefinitionPickerOverlay,
-    on_command: Option<Rc<CommandHandler>>,
-    on_select_command: Option<Rc<CommandHandler>>,
-    on_dismiss: Option<Rc<ActionHandler>>,
+    handlers: &DefinitionPickerHandlers,
     theme: &Theme,
     visual_prefs: ResolvedVisualPreferences,
     strings: &I18nStrings,
@@ -74,14 +71,11 @@ pub(crate) fn render_definition_picker(
         .flex()
         .flex_col()
         .gap(px(0.0));
-    for (index, item) in picker.candidates.iter().enumerate() {
+    for index in 0..picker.candidates.len() {
         rows = rows.child(render_picker_row(
-            item,
+            picker,
             index,
-            index == picker.selected_index,
-            picker.generation,
-            on_command.clone(),
-            on_select_command.clone(),
+            handlers,
             theme,
             transparent,
             file_column_width,
@@ -91,7 +85,7 @@ pub(crate) fn render_definition_picker(
     let selected_footer = picker
         .selected_item()
         .map_or_else(String::new, picker_footer_label);
-    let close = on_dismiss.clone();
+    let close = handlers.on_dismiss.clone();
     let origin = picker
         .origin_display_path
         .clone()
@@ -264,19 +258,19 @@ pub(crate) fn render_definition_not_found(
         .into_any_element()
 }
 
-/// Builds one dense row. Hover routes through the non-closing `on_select_command`
-/// callback so selection updates in-place without tearing down the overlay.
+/// Builds one dense row. Hover routes through the non-closing select callback
+/// so selection updates in-place without tearing down the overlay.
 fn render_picker_row(
-    item: &DefinitionPickerItem,
+    picker: &DefinitionPickerOverlay,
     index: usize,
-    selected: bool,
-    generation: u64,
-    on_command: Option<Rc<CommandHandler>>,
-    on_select_command: Option<Rc<CommandHandler>>,
+    handlers: &DefinitionPickerHandlers,
     theme: &Theme,
     transparent: Hsla,
     file_column_width: f32,
 ) -> AnyElement {
+    let item = &picker.candidates[index];
+    let selected = index == picker.selected_index;
+    let generation = picker.generation;
     let wb = &theme.colors.workbench;
     let language = SourceLanguage::for_path(Path::new(item.relative_path.as_str()));
     let language_color = language_tag_color(theme, language);
@@ -288,10 +282,10 @@ fn render_picker_row(
         wb.control_hover
     };
     let jump_command = item.command.clone();
-    let jump_handler = on_command.clone();
+    let jump_handler = handlers.on_command.clone();
     let hover_command =
         DocumentCommand::Custom(format!("wb:definition_picker_hover:{generation}:{index}"));
-    let hover_handler = on_select_command.clone();
+    let hover_handler = handlers.on_select_command.clone();
     let mut row = div()
         .id(("wb-definition-picker-item", index))
         .debug_selector(move || format!("wb-definition-picker-item-{index}"))

@@ -4,8 +4,6 @@
 //! workspace root row, clicks never toggle root collapse, and the Locate button
 //! reflects `has_revealable_active_file()`.
 
-mod common;
-
 use std::fs;
 
 use gmark_config::VisualAccessibilityPreferences;
@@ -24,9 +22,7 @@ fn init_sidebar_test(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn root_row_toolbar_renders_five_buttons_and_locate_reflects_focused_file(
-    cx: &mut TestAppContext,
-) {
+fn root_row_toolbar_renders_five_buttons_and_locate_reflects_focused_file(cx: &mut TestAppContext) {
     init_sidebar_test(cx);
     let temp = TempDir::new().expect("temp dir");
     let root = temp.path().to_path_buf();

@@ -21,9 +21,7 @@ use gmark_plugin_sdk::PaneItemEvent;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
-use gmark_workbench::{
-    DocumentOpenRequest, PaneItemEventSink, PluginFactoryRegistry, Workbench,
-};
+use gmark_workbench::{DocumentOpenRequest, PaneItemEventSink, PluginFactoryRegistry, Workbench};
 use gpui::{
     App, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point,
     px, size,
@@ -61,7 +59,10 @@ fn open_markdown_with_capture(
     let handle = cx.open_window(size(px(1040.0), px(680.0)), |_window, cx| {
         let weak_wb = cx.entity().downgrade();
         let event_sink: PaneItemEventSink = Arc::new(move |event, window, cx| {
-            captured_sink.lock().expect("captured events").push(event.clone());
+            captured_sink
+                .lock()
+                .expect("captured events")
+                .push(event.clone());
             Workbench::enqueue_item_event(weak_wb.clone(), event, window, cx);
         });
         let mut registry = PluginFactoryRegistry::new();
@@ -118,7 +119,10 @@ fn open_untitled_with_capture(
     let handle = cx.open_window(size(px(1040.0), px(680.0)), |_window, cx| {
         let weak_wb = cx.entity().downgrade();
         let event_sink: PaneItemEventSink = Arc::new(move |event, window, cx| {
-            captured_sink.lock().expect("captured events").push(event.clone());
+            captured_sink
+                .lock()
+                .expect("captured events")
+                .push(event.clone());
             Workbench::enqueue_item_event(weak_wb.clone(), event, window, cx);
         });
         let mut registry = PluginFactoryRegistry::new();

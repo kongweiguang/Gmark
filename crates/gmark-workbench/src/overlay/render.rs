@@ -31,6 +31,14 @@ const CHECK_ICON: &str = "icon/ui/check.svg";
 
 pub(super) type ActionHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 pub(super) type CommandHandler = Box<dyn Fn(DocumentCommand, &mut Window, &mut App) + 'static>;
+
+/// Prepared picker callbacks grouped after generation-checked dismissal has been installed.
+pub(crate) struct DefinitionPickerHandlers {
+    pub(super) on_command: Option<Rc<CommandHandler>>,
+    pub(super) on_select_command: Option<Rc<CommandHandler>>,
+    pub(super) on_dismiss: Option<Rc<ActionHandler>>,
+}
+
 type TableAdjustHandler = Box<dyn Fn(isize, isize, &mut Window, &mut App) + 'static>;
 type DiagramZoomHandler = Box<dyn Fn(DiagramZoomAction, &mut Window, &mut App) + 'static>;
 type DiagramZoomFactorHandler = Box<dyn Fn(f32, &mut Window, &mut App) + 'static>;
@@ -276,9 +284,11 @@ fn render_transient(
         TransientOverlayState::DefinitionPicker(picker) => {
             super::definition_picker::render_definition_picker(
                 picker,
-                on_command.clone(),
-                on_select_command.clone(),
-                dismiss.clone(),
+                &DefinitionPickerHandlers {
+                    on_command: on_command.clone(),
+                    on_select_command: on_select_command.clone(),
+                    on_dismiss: dismiss.clone(),
+                },
                 theme,
                 visual_prefs,
                 strings,

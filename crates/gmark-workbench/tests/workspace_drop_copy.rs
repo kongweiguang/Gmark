@@ -62,8 +62,8 @@ fn copy_single_file_into_target() {
     let source_file = source_dir.path().join("hello.md");
     fs::write(&source_file, "# Hello").expect("source file");
 
-    let report =
-        copy_external_paths_to_dir(&[source_file.clone()], &target).expect("copy succeeds");
+    let report = copy_external_paths_to_dir(std::slice::from_ref(&source_file), &target)
+        .expect("copy succeeds");
     assert_eq!(report.copied.len(), 1);
     assert!(report.renamed.is_empty());
     assert!(report.skipped.is_empty());
@@ -206,7 +206,7 @@ fn same_directory_copy_is_rejected() {
     fs::write(dir.join("file.txt"), "content").expect("file");
 
     // Copying a directory into itself must be skipped.
-    let report = copy_external_paths_to_dir(&[dir.clone()], &dir).expect("report");
+    let report = copy_external_paths_to_dir(std::slice::from_ref(&dir), &dir).expect("report");
     assert!(report.copied.is_empty());
     assert_eq!(report.skipped.len(), 1);
     assert!(matches!(
@@ -225,7 +225,8 @@ fn ancestor_into_descendant_copy_is_rejected() {
     fs::write(ancestor.join("file.txt"), "content").expect("file");
 
     // Copying ancestor into its own descendant must be skipped (infinite-loop guard).
-    let report = copy_external_paths_to_dir(&[ancestor.clone()], &descendant).expect("report");
+    let report =
+        copy_external_paths_to_dir(std::slice::from_ref(&ancestor), &descendant).expect("report");
     assert!(report.copied.is_empty());
     assert_eq!(report.skipped.len(), 1);
     assert!(matches!(
@@ -242,7 +243,8 @@ fn missing_source_is_skipped_with_reason() {
     fs::create_dir_all(&target).expect("target");
     let missing = temp.path().join("does-not-exist.txt");
 
-    let report = copy_external_paths_to_dir(&[missing.clone()], &target).expect("report");
+    let report =
+        copy_external_paths_to_dir(std::slice::from_ref(&missing), &target).expect("report");
     assert!(report.copied.is_empty());
     assert_eq!(report.skipped.len(), 1);
     assert!(matches!(
@@ -348,7 +350,7 @@ fn symlink_sources_are_skipped() {
     let link = source_dir.path().join("link.txt");
     std::os::unix::fs::symlink(&real_file, &link).expect("symlink");
 
-    let report = copy_external_paths_to_dir(&[link.clone()], &target).expect("report");
+    let report = copy_external_paths_to_dir(std::slice::from_ref(&link), &target).expect("report");
     assert!(report.copied.is_empty());
     assert_eq!(report.skipped.len(), 1);
     assert!(matches!(
@@ -374,7 +376,7 @@ fn symlink_sources_are_skipped_windows() {
         return;
     }
 
-    let report = copy_external_paths_to_dir(&[link.clone()], &target).expect("report");
+    let report = copy_external_paths_to_dir(std::slice::from_ref(&link), &target).expect("report");
     assert!(report.copied.is_empty());
     assert_eq!(report.skipped.len(), 1);
     assert!(matches!(
@@ -397,7 +399,8 @@ fn symlinks_inside_copied_directory_are_skipped() {
     fs::write(source.join("real.txt"), "real").expect("real");
     std::os::unix::fs::symlink(source.join("real.txt"), source.join("link.txt")).expect("symlink");
 
-    let report = copy_external_paths_to_dir(&[source.clone()], &target).expect("report");
+    let report =
+        copy_external_paths_to_dir(std::slice::from_ref(&source), &target).expect("report");
     assert!(target.join("project/real.txt").is_file());
     assert!(!target.join("project/link.txt").exists());
     let skip = report
@@ -427,7 +430,8 @@ fn symlinks_inside_copied_directory_are_skipped_windows() {
         return; // Symlink creation requires privileges; skip gracefully.
     }
 
-    let report = copy_external_paths_to_dir(&[source.clone()], &target).expect("report");
+    let report =
+        copy_external_paths_to_dir(std::slice::from_ref(&source), &target).expect("report");
     assert!(target.join("project/real.txt").is_file());
     assert!(!target.join("project/link.txt").exists());
     let skip = report
@@ -543,7 +547,8 @@ fn windows_case_insensitive_same_dir_and_descendant_are_rejected() {
     fs::create_dir_all(source.join("Child")).expect("source child");
 
     let same_target = temp.path().join("foo");
-    let report = copy_external_paths_to_dir(&[source.clone()], &same_target).expect("same dir");
+    let report =
+        copy_external_paths_to_dir(std::slice::from_ref(&source), &same_target).expect("same dir");
     assert!(report.copied.is_empty());
     assert!(matches!(
         report.skipped.first(),
@@ -552,8 +557,8 @@ fn windows_case_insensitive_same_dir_and_descendant_are_rejected() {
     assert_eq!(skip_source(&report.skipped[0]), source.as_path());
 
     let descendant_target = temp.path().join("fOO").join("cHILD");
-    let report =
-        copy_external_paths_to_dir(&[source.clone()], &descendant_target).expect("descendant");
+    let report = copy_external_paths_to_dir(std::slice::from_ref(&source), &descendant_target)
+        .expect("descendant");
     assert!(report.copied.is_empty());
     assert!(matches!(
         report.skipped.first(),
@@ -653,7 +658,8 @@ fn windows_junction_is_skipped_with_source_path() {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    let report = copy_external_paths_to_dir(&[junction.clone()], &target).expect("junction copy");
+    let report = copy_external_paths_to_dir(std::slice::from_ref(&junction), &target)
+        .expect("junction copy");
     assert!(report.copied.is_empty());
     assert!(report.failed.is_empty());
     assert_eq!(report.skipped.len(), 1);

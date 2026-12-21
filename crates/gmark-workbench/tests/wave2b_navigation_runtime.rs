@@ -399,23 +399,20 @@ fn mouse_navigation_button_is_consumed_while_modal_is_open(cx: &mut TestAppConte
             .current()
             .map(|spot| (spot.line, spot.column))
     });
-    let commands_before = item.state.lock().expect("mock state").received_commands.len();
+    let commands_before = item
+        .state
+        .lock()
+        .expect("mock state")
+        .received_commands
+        .len();
 
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {
             // Mouse Back while modal is open: consumed, no navigation.
-            assert!(!wb.handle_mouse_navigation_button(
-                NavigationDirection::Back,
-                window,
-                cx,
-            ));
+            assert!(!wb.handle_mouse_navigation_button(NavigationDirection::Back, window, cx,));
             assert!(wb.overlays().has_modal(), "modal must stay open");
             // Mouse Forward while modal is open: also consumed.
-            assert!(!wb.handle_mouse_navigation_button(
-                NavigationDirection::Forward,
-                window,
-                cx,
-            ));
+            assert!(!wb.handle_mouse_navigation_button(NavigationDirection::Forward, window, cx,));
             assert!(wb.overlays().has_modal(), "modal must stay open");
         });
     });
@@ -435,7 +432,11 @@ fn mouse_navigation_button_is_consumed_while_modal_is_open(cx: &mut TestAppConte
         "modal gate must not move the history cursor"
     );
     assert_eq!(
-        item.state.lock().expect("mock state").received_commands.len(),
+        item.state
+            .lock()
+            .expect("mock state")
+            .received_commands
+            .len(),
         commands_before,
         "modal gate must not dispatch jump commands to the document underneath"
     );
@@ -498,16 +499,17 @@ fn mouse_navigation_button_dismisses_interactive_transient_without_navigating(
             .current()
             .map(|spot| (spot.line, spot.column))
     });
-    let commands_before = item.state.lock().expect("mock state").received_commands.len();
+    let commands_before = item
+        .state
+        .lock()
+        .expect("mock state")
+        .received_commands
+        .len();
 
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {
             // Mouse Back while context menu is open: dismiss menu, do NOT navigate.
-            assert!(!wb.handle_mouse_navigation_button(
-                NavigationDirection::Back,
-                window,
-                cx,
-            ));
+            assert!(!wb.handle_mouse_navigation_button(NavigationDirection::Back, window, cx,));
             assert!(
                 wb.overlays().transient().is_none(),
                 "interactive transient must be dismissed"
@@ -530,7 +532,11 @@ fn mouse_navigation_button_dismisses_interactive_transient_without_navigating(
         "transient gate must not move the history cursor"
     );
     assert_eq!(
-        item.state.lock().expect("mock state").received_commands.len(),
+        item.state
+            .lock()
+            .expect("mock state")
+            .received_commands
+            .len(),
         commands_before,
         "transient gate must not dispatch jump commands underneath the menu"
     );
@@ -538,16 +544,17 @@ fn mouse_navigation_button_dismisses_interactive_transient_without_navigating(
     // After the menu is dismissed, the next Mouse Back navigates normally.
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {
-            assert!(wb.handle_mouse_navigation_button(
-                NavigationDirection::Back,
-                window,
-                cx,
-            ));
+            assert!(wb.handle_mouse_navigation_button(NavigationDirection::Back, window, cx,));
         });
     });
     vcx.run_until_parked();
     assert!(
-        item.state.lock().expect("mock state").received_commands.len() > commands_before,
+        item.state
+            .lock()
+            .expect("mock state")
+            .received_commands
+            .len()
+            > commands_before,
         "after dismissing the transient, navigation must work normally"
     );
 }
@@ -556,9 +563,7 @@ fn mouse_navigation_button_dismisses_interactive_transient_without_navigating(
 /// bubble AND still navigates — the bubble is non-interactive so back/forward is the
 /// natural next action.
 #[gpui::test]
-fn mouse_navigation_button_dismisses_definition_not_found_and_navigates(
-    cx: &mut TestAppContext,
-) {
+fn mouse_navigation_button_dismisses_definition_not_found_and_navigates(cx: &mut TestAppContext) {
     init_test_app(cx);
     let temp = tempfile::tempdir().expect("tempdir");
     let root = normalize_workspace_path(temp.path());
@@ -612,16 +617,17 @@ fn mouse_navigation_button_dismisses_definition_not_found_and_navigates(
     )));
 
     let history_len = wb.read_with(vcx, |wb, _| wb.navigation_history().len());
-    let commands_before = origin.state.lock().expect("mock state").received_commands.len();
+    let commands_before = origin
+        .state
+        .lock()
+        .expect("mock state")
+        .received_commands
+        .len();
 
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {
             // Mouse Back while not-found bubble is open: dismiss bubble AND navigate.
-            assert!(wb.handle_mouse_navigation_button(
-                NavigationDirection::Back,
-                window,
-                cx,
-            ));
+            assert!(wb.handle_mouse_navigation_button(NavigationDirection::Back, window, cx,));
             assert!(
                 wb.overlays().transient().is_none(),
                 "not-found bubble must be dismissed"
@@ -631,7 +637,13 @@ fn mouse_navigation_button_dismisses_definition_not_found_and_navigates(
     vcx.run_until_parked();
 
     assert!(
-        origin.state.lock().expect("mock state").received_commands.len() > commands_before,
+        origin
+            .state
+            .lock()
+            .expect("mock state")
+            .received_commands
+            .len()
+            > commands_before,
         "not-found dismissal must still execute the back navigation"
     );
     assert_eq!(

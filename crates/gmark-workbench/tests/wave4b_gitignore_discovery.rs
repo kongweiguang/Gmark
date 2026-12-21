@@ -17,7 +17,9 @@ use gmark_ui::{
 };
 use gmark_workbench::{
     chrome::default_command_palette_catalog_localized,
-    workspace::{WorkspaceSearchOptions, WorkspaceSidebarView, normalize_workspace_path, search_workspace},
+    workspace::{
+        WorkspaceSearchOptions, WorkspaceSidebarView, normalize_workspace_path, search_workspace,
+    },
 };
 use gpui::{TestAppContext, point, px};
 
@@ -86,10 +88,7 @@ fn gitignore_toggle_is_absent_from_context_menus_and_ignored_rows_are_dimmed(
             // opens cleanly for both directory and file targets.
             for (path, is_directory) in [(root.clone(), true), (root.join("visible.txt"), false)] {
                 view.open_node_context_menu(path, is_directory, point(px(12.0), px(12.0)), cx);
-                assert!(
-                    view.context_menu().is_some(),
-                    "node context menu must open"
-                );
+                assert!(view.context_menu().is_some(), "node context menu must open");
             }
 
             view.open_blank_area_context_menu(point(px(20.0), px(20.0)), cx);

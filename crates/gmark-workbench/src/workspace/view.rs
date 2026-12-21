@@ -629,12 +629,8 @@ impl WorkspaceSidebarView {
     /// 若目标行已在可见行中物化，则选中它并滚动虚拟列表到该行索引。
     fn try_finalize_reveal(&mut self, target: &Path, cx: &mut Context<Self>) {
         let rows = self.visible_rows(cx);
-        if let Some(idx) = rows.iter().position(|row| {
-            match &row.kind {
-                WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => {
-                    paths_match(p, target)
-                }
-            }
+        if let Some(idx) = rows.iter().position(|row| match &row.kind {
+            WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => paths_match(p, target),
         }) {
             self.selected_path = Some(target.to_path_buf());
             self.last_revealed_row_index = Some(idx);
@@ -752,8 +748,6 @@ impl WorkspaceSidebarView {
             self.start_scan(root, cx);
         }
     }
-
-
 }
 
 /// 按路径在树中查找节点（不可变）。

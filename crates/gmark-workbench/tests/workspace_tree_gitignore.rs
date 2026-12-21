@@ -94,9 +94,15 @@ fn gitignored_entries_appear_dimmed_in_tree_but_stay_out_of_all_files() {
     assert!(target.ignored, "target dir should be marked ignored");
     assert!(target.is_directory());
     // Collapsed ignored dir is lazily deferred.
-    assert!(!target.children_loaded, "ignored dir should be lazily deferred");
+    assert!(
+        !target.children_loaded,
+        "ignored dir should be lazily deferred"
+    );
     assert!(target.children.is_empty(), "ignored dir children not eager");
-    assert!(target.has_children, "ignored dir should report has_children");
+    assert!(
+        target.has_children,
+        "ignored dir should report has_children"
+    );
 
     let debug_log = find_node(&result.tree, "debug.log").expect("debug.log in tree");
     assert!(debug_log.ignored, "debug.log should be marked ignored");
@@ -130,7 +136,10 @@ fn collapsed_ignored_directory_with_thousands_of_files_does_not_truncate() {
     fs::write(root.join("main.rs"), "fn main() {}").expect("main");
 
     let result = scan(root, &WorkspaceScanOptions::default());
-    assert!(!result.truncated, "ignored target/ must not cause truncation");
+    assert!(
+        !result.truncated,
+        "ignored target/ must not cause truncation"
+    );
     assert_eq!(result.all_files.len(), 1, "only main.rs in all_files");
 
     let target_node = find_node(&result.tree, "target").expect("target in tree");
@@ -156,7 +165,10 @@ fn expanded_ignored_directory_is_eagerly_scanned_with_ignored_children() {
     let result = scan(root, &options);
     let target_node = find_node(&result.tree, "target").expect("target in tree");
     assert!(target_node.ignored);
-    assert!(target_node.children_loaded, "expanded ignored dir is loaded");
+    assert!(
+        target_node.children_loaded,
+        "expanded ignored dir is loaded"
+    );
     assert!(!target_node.children.is_empty());
 
     // Children inherit ignored=true.
@@ -536,9 +548,7 @@ fn sidebar_toolbar_helpers_collapse_and_reveal(cx: &mut TestAppContext) {
 /// R2 regression: multi-level nested ignored ancestor reveal materializes sequentially
 /// (target -> generated -> deep), selects file.md, and records the scrolled row index.
 #[gpui::test]
-fn sequential_reveal_materializes_nested_ignored_ancestors_and_scrolls(
-    cx: &mut TestAppContext,
-) {
+fn sequential_reveal_materializes_nested_ignored_ancestors_and_scrolls(cx: &mut TestAppContext) {
     cx.update(|cx| {
         ThemeManager::init(cx);
         VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
@@ -564,7 +574,10 @@ fn sequential_reveal_materializes_nested_ignored_ancestors_and_scrolls(
             // Initially, target is lazily deferred; file.md is not in visible rows.
             let rows = view.visible_rows(cx);
             assert!(!rows.iter().any(|r| r.label == "file.md"));
-            let target_row = rows.iter().find(|r| r.label == "target").expect("target row");
+            let target_row = rows
+                .iter()
+                .find(|r| r.label == "target")
+                .expect("target row");
             assert!(!target_row.children_loaded, "target starts lazily deferred");
 
             view.set_focused_file_path(Some(deep_path.clone()));
@@ -586,16 +599,23 @@ fn sequential_reveal_materializes_nested_ignored_ancestors_and_scrolls(
             assert!(rows.iter().any(|r| r.label == "target"));
             assert!(rows.iter().any(|r| r.label == "generated"));
             assert!(rows.iter().any(|r| r.label == "deep"));
-            assert!(rows.iter().any(|r| r.label == "file.md"), "file.md materialized");
+            assert!(
+                rows.iter().any(|r| r.label == "file.md"),
+                "file.md materialized"
+            );
             // Target file is selected.
             assert!(
-                view.selected_path()
-                    .is_some_and(|p| p.ends_with("file.md")),
+                view.selected_path().is_some_and(|p| p.ends_with("file.md")),
                 "file.md should be selected"
             );
             // The scrolled row index was recorded and points at file.md.
-            let idx = view.last_revealed_row_index().expect("revealed row index recorded");
-            assert_eq!(rows[idx].label, "file.md", "scrolled row index targets file.md");
+            let idx = view
+                .last_revealed_row_index()
+                .expect("revealed row index recorded");
+            assert_eq!(
+                rows[idx].label, "file.md",
+                "scrolled row index targets file.md"
+            );
             // Pending reveal target cleared after successful materialization.
             assert!(!view.has_pending_reveal_target());
         });
@@ -625,14 +645,18 @@ fn start_scan_invalidates_in_flight_lazy_loads(cx: &mut TestAppContext) {
     visual_cx.update(|_window, cx| {
         sidebar.update(cx, |view, cx| {
             let rows = view.visible_rows(cx);
-            let target_row = rows.iter().find(|r| r.label == "target").expect("target row");
+            let target_row = rows
+                .iter()
+                .find(|r| r.label == "target")
+                .expect("target row");
             // Expand target to spawn a lazy load under the current revision.
             view.toggle_directory(&target_row.id, cx);
             let rev_before = view.tree_revision().clone();
             // Now trigger a full rescan, which bumps the revision and cancels lazy loads.
             view.start_scan(root.clone(), cx);
             assert_ne!(
-                view.tree_revision().scan_generation, rev_before.scan_generation,
+                view.tree_revision().scan_generation,
+                rev_before.scan_generation,
                 "start_scan must bump scan_generation"
             );
         });
@@ -677,7 +701,10 @@ fn lazy_load_truncation_propagates_to_scan_truncated() {
         &AtomicBool::new(false),
     )
     .expect("lazy scan");
-    assert!(truncated, "tiny max_entries must truncate the lazy directory scan");
+    assert!(
+        truncated,
+        "tiny max_entries must truncate the lazy directory scan"
+    );
 }
 
 /// R2 regression: dropping a folder when root is None routes to open-folder
@@ -753,12 +780,11 @@ fn copy_completion_surfaces_localized_notice(cx: &mut TestAppContext) {
 
     visual_cx.update(|_window, cx| {
         sidebar.read_with(cx, |view, _cx| {
-            let notice = view.drop_copy_notice().expect("copy notice must be surfaced");
+            let notice = view
+                .drop_copy_notice()
+                .expect("copy notice must be surfaced");
             let (_is_warning, message) = notice;
-            assert!(
-                !message.is_empty(),
-                "copy notice message must not be empty"
-            );
+            assert!(!message.is_empty(), "copy notice message must not be empty");
             // The file should have been copied into the workspace root.
             assert!(root.join("new-file.txt").is_file(), "file must be copied");
         });

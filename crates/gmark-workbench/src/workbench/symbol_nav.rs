@@ -25,10 +25,10 @@ use crate::overlay::{
 use crate::workspace::{WorkspaceSearchOptions, relative_display, search_workspace_grouped};
 
 use super::Workbench;
+use super::WorkbenchEvent;
 use super::symbol_nav_model::{
     SymbolNavigationCandidate, SymbolNavigationKind, SymbolNavigationPlan, plan_symbol_navigation,
 };
-use super::WorkbenchEvent;
 
 /// Internal picker command; only a generation and bounded vector index are serialized.
 pub(super) const SYMBOL_CANDIDATE_COMMAND_PREFIX: &str = "wb:symbol_candidate:";
@@ -507,12 +507,11 @@ impl Workbench {
         let weak = cx.entity().downgrade();
         let subscription = cx.intercept_keystrokes(move |event, window, app| {
             let key = event.keystroke.key.as_str();
-            let handled = match weak.update(app, |wb, cx| {
-                wb.handle_symbol_overlay_keystroke(key, generation, window, cx)
-            }) {
-                Ok(handled) => handled,
-                Err(_) => false,
-            };
+            let handled = weak
+                .update(app, |wb, cx| {
+                    wb.handle_symbol_overlay_keystroke(key, generation, window, cx)
+                })
+                .unwrap_or_default();
             if handled {
                 app.stop_propagation();
             }

@@ -53,6 +53,10 @@ const TREE_INDENT_PX: f32 = 16.0;
 const ROOT_TOOLBAR_BUTTON_SIZE: f32 = 20.0;
 const ROOT_TOOLBAR_ICON_SIZE: f32 = 13.0;
 
+/// Names the root-toolbar callback so the local button factory keeps a readable signature.
+type RootToolbarClickHandler =
+    Box<dyn Fn(&mut WorkspaceSidebarView, &mut Window, &mut Context<WorkspaceSidebarView>)>;
+
 impl Render for WorkspaceSidebarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<ThemeManager>().current_arc();
@@ -337,27 +341,34 @@ impl WorkspaceSidebarView {
                         )),
                 )
             })
-            .when_some(self.drop_copy_notice.as_ref(), |this, (is_warning, message)| {
-                let color = if *is_warning { wb.warning } else { wb.text_secondary };
-                this.child(
-                    div()
-                        .id("wb-workspace-drop-copy-notice")
-                        .debug_selector(|| "wb-workspace-drop-copy-notice".to_owned())
-                        .mx(px(8.0))
-                        .mt(px(6.0))
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .rounded(px(6.0))
-                        .bg(wb.control_surface)
-                        .child(render_status_message(
-                            "wb-workspace-drop-copy-notice-text",
-                            WARNING_ICON,
-                            message,
-                            color,
-                            (shell_text_size - 1.0).clamp(12.0, 13.0),
-                        )),
-                )
-            })
+            .when_some(
+                self.drop_copy_notice.as_ref(),
+                |this, (is_warning, message)| {
+                    let color = if *is_warning {
+                        wb.warning
+                    } else {
+                        wb.text_secondary
+                    };
+                    this.child(
+                        div()
+                            .id("wb-workspace-drop-copy-notice")
+                            .debug_selector(|| "wb-workspace-drop-copy-notice".to_owned())
+                            .mx(px(8.0))
+                            .mt(px(6.0))
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .rounded(px(6.0))
+                            .bg(wb.control_surface)
+                            .child(render_status_message(
+                                "wb-workspace-drop-copy-notice-text",
+                                WARNING_ICON,
+                                message,
+                                color,
+                                (shell_text_size - 1.0).clamp(12.0, 13.0),
+                            )),
+                    )
+                },
+            )
             .child(
                 div()
                     .id("wb-workspace-tree-scroll")
@@ -574,62 +585,61 @@ impl WorkspaceSidebarView {
         let zh = crate::i18n::is_chinese_strings(&strings);
         let can_reveal = self.has_revealable_active_file();
 
-        let button =
-            |id: &'static str,
-             icon: &'static str,
-             tooltip: SharedString,
-             enabled: bool,
-             on_click: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>| {
-                let icon_color = if enabled {
-                    wb.text_secondary
-                } else {
-                    wb.text_tertiary.opacity(0.5)
-                };
-                let mut el = div()
-                    .id(id)
-                    .debug_selector(move || id.to_owned())
-                    .w(px(ROOT_TOOLBAR_BUTTON_SIZE))
-                    .h(px(ROOT_TOOLBAR_BUTTON_SIZE))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.0))
-                    .cursor_pointer()
-                    .when(enabled, |s| s.hover(|h| h.bg(wb.control_hover)))
-                    .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
-                    .child(
-                        svg()
-                            .path(icon)
-                            .size(px(ROOT_TOOLBAR_ICON_SIZE))
-                            .text_color(icon_color),
-                    );
-                if enabled {
-                    el = el
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|_, _, _, cx| {
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            on_click(this, window, cx);
-                            cx.stop_propagation();
-                        }));
-                } else {
-                    el = el
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|_, _, _, cx| {
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.stop_propagation();
-                        }));
-                }
-                el.into_any_element()
+        let button = |id: &'static str,
+                      icon: &'static str,
+                      tooltip: SharedString,
+                      enabled: bool,
+                      on_click: RootToolbarClickHandler| {
+            let icon_color = if enabled {
+                wb.text_secondary
+            } else {
+                wb.text_tertiary.opacity(0.5)
             };
+            let mut el = div()
+                .id(id)
+                .debug_selector(move || id.to_owned())
+                .w(px(ROOT_TOOLBAR_BUTTON_SIZE))
+                .h(px(ROOT_TOOLBAR_BUTTON_SIZE))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .when(enabled, |s| s.hover(|h| h.bg(wb.control_hover)))
+                .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
+                .child(
+                    svg()
+                        .path(icon)
+                        .size(px(ROOT_TOOLBAR_ICON_SIZE))
+                        .text_color(icon_color),
+                );
+            if enabled {
+                el = el
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, _, cx| {
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        on_click(this, window, cx);
+                        cx.stop_propagation();
+                    }));
+            } else {
+                el = el
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, _, cx| {
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.stop_propagation();
+                    }));
+            }
+            el.into_any_element()
+        };
 
         div()
             .id("wb-workspace-root-toolbar")
