@@ -48,11 +48,20 @@ fn non_windows_identity_key_preserves_case_and_component_boundaries() {
 }
 
 /// I/O 规范路径保留 Windows verbatim 表示，身份键则与普通路径表示一致。
+///
+/// GitHub Actions Windows 运行器的 `TempDir` 可能返回 8.3 短路径（如 `RUNNER~1`），
+/// 而 `canonicalize` 会解析为长名（如 `runneradmin`）。`path_identity_eq` 仅做词法比较，
+/// 因此这里与 `normalize_workspace_path` 归一后的展示路径比较；
+/// 同时用 `paths_match`（两侧均 canonicalize）验证原始短路径也能匹配。
 #[cfg(windows)]
 #[test]
 fn io_canonicalization_preserves_verbatim_path_representation() {
     let temp = tempfile::TempDir::new().expect("temp dir");
     let io_path = canonicalize_path_for_io(temp.path()).expect("canonicalize temp dir");
     assert!(io_path.to_string_lossy().starts_with(r"\\?\"));
-    assert!(path_identity_eq(&io_path, temp.path()));
+    assert!(path_identity_eq(
+        &io_path,
+        &normalize_workspace_path(temp.path())
+    ));
+    assert!(paths_match(&io_path, temp.path()));
 }
