@@ -447,6 +447,7 @@ impl WorkspaceSidebarView {
         if let Some(tree) = self.file_tree.as_mut() {
             let _ = remove_workspace_path(tree, deleted_path);
         }
+        self.rebuild_visible_rows();
         self.all_files
             .retain(|candidate| !path_is_within(candidate, deleted_path));
         self.pinned_empty_directories

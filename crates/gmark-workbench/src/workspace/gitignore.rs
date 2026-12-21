@@ -10,6 +10,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use regex::{Regex, RegexBuilder};
 
@@ -58,7 +59,8 @@ struct GitIgnoreFrame {
 #[derive(Clone, Debug)]
 pub struct GitIgnoreStack {
     root: PathBuf,
-    frames: Vec<GitIgnoreFrame>,
+    /// 使用 `Arc` 共享规则帧，使 BFS 跨分支克隆规则栈时保持 O(depth) 指针拷贝而不复制 Regex。
+    frames: Vec<Arc<GitIgnoreFrame>>,
 }
 
 impl GitIgnoreStack {
@@ -96,10 +98,10 @@ impl GitIgnoreStack {
         if rules.is_empty() {
             return false;
         }
-        self.frames.push(GitIgnoreFrame {
+        self.frames.push(Arc::new(GitIgnoreFrame {
             base_dir: normalize_workspace_path(dir),
             rules,
-        });
+        }));
         true
     }
 
@@ -109,10 +111,10 @@ impl GitIgnoreStack {
         if rules.is_empty() {
             return false;
         }
-        self.frames.push(GitIgnoreFrame {
+        self.frames.push(Arc::new(GitIgnoreFrame {
             base_dir: normalize_workspace_path(base_dir),
             rules,
-        });
+        }));
         true
     }
 
@@ -166,10 +168,9 @@ impl GitIgnoreStack {
         }
         let mut ignored = false;
         for frame in &self.frames {
-            let Ok(rel) = path.strip_prefix(&frame.base_dir) else {
+            let Some(rel_slash) = relative_slash_within(&frame.base_dir, path) else {
                 continue;
             };
-            let rel_slash = rel.to_string_lossy().replace('\\', "/");
             if rel_slash.is_empty() {
                 continue;
             }
@@ -181,6 +182,29 @@ impl GitIgnoreStack {
         }
         ignored
     }
+}
+
+/// 计算 `path` 相对 `base_dir` 的正斜杠路径；Windows 下若盘符/大小写不一致则回退不区分大小写匹配。
+fn relative_slash_within(base_dir: &Path, path: &Path) -> Option<String> {
+    if let Ok(rel) = path.strip_prefix(base_dir) {
+        return Some(rel.to_string_lossy().replace('\\', "/"));
+    }
+    #[cfg(windows)]
+    {
+        let base_str = base_dir.to_string_lossy().replace('\\', "/");
+        let path_str = path.to_string_lossy().replace('\\', "/");
+        let base_trimmed = base_str.trim_end_matches('/');
+        if path_str.len() > base_trimmed.len()
+            && path_str
+                .as_bytes()
+                .get(..base_trimmed.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(base_trimmed.as_bytes()))
+            && path_str.as_bytes().get(base_trimmed.len()) == Some(&b'/')
+        {
+            return Some(path_str[base_trimmed.len() + 1..].to_owned());
+        }
+    }
+    None
 }
 
 /// 工作区搜索使用的逗号分隔 Include / Exclude Glob 过滤集合。

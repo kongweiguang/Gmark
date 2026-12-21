@@ -253,7 +253,7 @@ impl WorkspaceSidebarView {
         let wb = &theme.colors.workbench;
         let t = &theme.typography;
         let strings = current_i18n(cx);
-        let rows = self.visible_rows(cx);
+        let rows = self.cached_visible_rows();
         let row_count = rows.len();
 
         let shell_text_size = t.dialog_body_size.clamp(12.0, 14.0);
@@ -283,37 +283,24 @@ impl WorkspaceSidebarView {
                 shell_text_size,
             ),
             _ => {
-                // Virtualized uniform list: only visible rows are rendered each frame.
+                // Virtualized uniform list: only visible rows are rendered each frame,
+                // slicing the O(1) cached flat row list instead of re-flattening the tree.
                 uniform_list(
                     "wb-workspace-tree-list",
                     row_count,
                     cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
                         let theme = cx.global::<ThemeManager>().current_arc();
-                        let rows = this.visible_rows(cx);
+                        let rows = this.cached_visible_rows();
                         range
-                            .filter_map(|idx| rows.get(idx).cloned())
-                            .map(|row| this.render_tree_row(&row, &theme, cx))
+                            .filter_map(|idx| rows.get(idx))
+                            .map(|row| this.render_tree_row(row, &theme, cx))
                             .collect::<Vec<_>>()
                     }),
                 )
                 .track_scroll(&self.tree_scroll_handle)
-                .flex_1()
-                .min_h(px(0.0))
-                .w_full()
+                .size_full()
                 .into_any_element()
             }
-        };
-
-        let tree_content = if self.scan_truncated() {
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .child(render_scan_truncation_notice(self, theme, cx))
-                .child(tree_content)
-                .into_any_element()
-        } else {
-            tree_content
         };
 
         div()
@@ -326,6 +313,7 @@ impl WorkspaceSidebarView {
             .when_some(self.operation_error.as_ref(), |this, error| {
                 this.child(
                     div()
+                        .flex_shrink_0()
                         .mx(px(8.0))
                         .mt(px(6.0))
                         .px(px(8.0))
@@ -353,6 +341,7 @@ impl WorkspaceSidebarView {
                         div()
                             .id("wb-workspace-drop-copy-notice")
                             .debug_selector(|| "wb-workspace-drop-copy-notice".to_owned())
+                            .flex_shrink_0()
                             .mx(px(8.0))
                             .mt(px(6.0))
                             .px(px(8.0))
@@ -387,7 +376,19 @@ impl WorkspaceSidebarView {
                             cx.stop_propagation();
                         }),
                     )
-                    .child(tree_content),
+                    // 截断警告横幅作为兄弟节点直接挂在滚动容器内，绝不包裹虚拟化 `uniform_list`，
+                    // 防止无高度约束的中间容器把 `uniform_list` 压缩为 0px 导致整棵文件树空白。
+                    .when(self.scan_truncated(), |this| {
+                        this.child(render_scan_truncation_notice(self, theme, cx))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .w_full()
+                            .overflow_hidden()
+                            .child(tree_content),
+                    ),
             )
             .into_any_element()
     }

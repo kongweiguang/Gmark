@@ -30,6 +30,7 @@ pub mod search;
 mod search_matcher;
 pub mod tree;
 pub mod view;
+mod view_lazy;
 mod view_nav;
 mod view_ops;
 mod view_replace;

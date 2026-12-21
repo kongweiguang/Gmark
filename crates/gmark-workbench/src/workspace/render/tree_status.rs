@@ -33,6 +33,7 @@ pub(super) fn render_scan_truncation_notice(
         .id("wb-workspace-scan-truncated")
         .debug_selector(|| "wb-workspace-scan-truncated".to_owned())
         .w_full()
+        .flex_shrink_0()
         .mb(px(6.0))
         .px(px(6.0))
         .py(px(5.0))

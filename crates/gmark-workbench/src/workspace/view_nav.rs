@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use gpui::{AnyElement, App, Context, Entity, Window, prelude::*};
+use gpui::{AnyElement, App, Context, Entity, ScrollStrategy, Window, prelude::*};
 
 use crate::i18n::{current_i18n, is_chinese_strings};
 
@@ -62,39 +62,50 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 返回当前展开态下的可见文件树行。
-    #[must_use]
-    pub fn visible_rows(&self, _cx: &App) -> Vec<VisibleTreeRow> {
-        let Some(root) = self.file_tree.as_ref() else {
-            return Vec::new();
-        };
-        flatten_visible_rows(std::slice::from_ref(root), &self.expanded, false)
+    /// 重建扁平可见行缓存；每次修改 `file_tree` 或 `expanded` 后调用，确保渲染与滚动为 O(1)。
+    pub(super) fn rebuild_visible_rows(&mut self) {
+        let rows = self
+            .file_tree
+            .as_ref()
+            .map(|root| flatten_visible_rows(std::slice::from_ref(root), &self.expanded, false))
+            .unwrap_or_default();
+        self.cached_visible_rows = Arc::new(rows);
     }
 
-    /// 切换目录节点展开/折叠状态；展开惰性忽略目录时触发后台加载。
+    /// 返回当前展开态下的可见文件树行（从缓存克隆，避免重复遍历整棵树）。
+    #[must_use]
+    pub fn visible_rows(&self, _cx: &App) -> Vec<VisibleTreeRow> {
+        self.cached_visible_rows.as_ref().clone()
+    }
+
+    /// 以零拷贝 `Arc` 返回缓存的可见行切片，供 `uniform_list` 与热路径导航使用。
+    #[must_use]
+    pub(super) fn cached_visible_rows(&self) -> Arc<Vec<VisibleTreeRow>> {
+        Arc::clone(&self.cached_visible_rows)
+    }
+
+    /// 切换目录节点展开/折叠状态；展开惰性目录时触发后台加载。
     pub fn toggle_directory(&mut self, node_id: &str, cx: &mut Context<Self>) {
         let was_expanded = self.expanded.contains(node_id);
         if !self.expanded.remove(node_id) {
             self.expanded.insert(node_id.to_owned());
         }
-        // 如果是从折叠变为展开，且该目录是尚未加载的惰性忽略目录，触发后台加载。
+        self.rebuild_visible_rows();
+        // 如果是从折叠变为展开，且该目录尚未加载子节点，触发后台惰性加载。
         if !was_expanded {
             self.maybe_lazy_load_directory(node_id, cx);
         }
         cx.notify();
     }
 
-    /// 若节点是尚未加载的惰性忽略目录，启动后台加载其直接子节点。
+    /// 若节点是尚未加载的惰性目录，启动后台加载其直接子节点（不克隆整棵文件树）。
     fn maybe_lazy_load_directory(&mut self, node_id: &str, cx: &mut Context<Self>) {
-        let Some(tree) = self.file_tree.clone() else {
-            return;
-        };
-        let Some(node) = find_node_by_id(&tree, node_id) else {
-            return;
-        };
-        if node.is_directory() && !node.children_loaded {
-            let path = node.path().to_path_buf();
-            let ignored = node.ignored;
+        let target = self.file_tree.as_ref().and_then(|tree| {
+            let node = find_node_by_id(tree, node_id)?;
+            (node.is_directory() && !node.children_loaded)
+                .then(|| (node.path().to_path_buf(), node.ignored))
+        });
+        if let Some((path, ignored)) = target {
             self.spawn_lazy_load_for_dir(&path, ignored, cx);
         }
     }
@@ -129,9 +140,9 @@ impl WorkspaceSidebarView {
 
     /// 响应键盘回车：若当前选中项为文件则统一发出 `WorkspaceAction::OpenPath`，目录则切换展开。
     pub fn activate_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rows = self.visible_rows(cx);
         let target = self.selected_path.as_ref().and_then(|sel| {
-            rows.iter()
+            self.cached_visible_rows
+                .iter()
                 .find(|row| match &row.kind {
                     WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => {
                         paths_match(p, sel)
@@ -144,9 +155,9 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 键盘上下移动文件树选中项。
+    /// 键盘上下移动文件树选中项，并同步将虚拟列表滚动到可见区域。
     pub fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let rows = self.visible_rows(cx);
+        let rows = &self.cached_visible_rows;
         if rows.is_empty() {
             return;
         }
@@ -166,6 +177,8 @@ impl WorkspaceSidebarView {
             WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => p.clone(),
         };
         self.selected_path = Some(path);
+        self.tree_scroll_handle
+            .scroll_to_item(next, ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -246,6 +259,8 @@ impl WorkspaceSidebarView {
                         if let Some(first) = report.copied.first() {
                             view.selected_path = Some(first.clone());
                             view.expand_ancestors(first);
+                        } else {
+                            view.rebuild_visible_rows();
                         }
                         // 刷新文件树以反映新复制的文件。
                         if let Some(root) = view.root.clone() {
@@ -329,6 +344,7 @@ impl WorkspaceSidebarView {
             }
             current = dir.parent();
         }
+        self.rebuild_visible_rows();
     }
 }
 

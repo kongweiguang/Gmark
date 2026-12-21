@@ -1,26 +1,40 @@
 // @author kongweiguang
 
-//! Bounded workspace directory scanning with nested `.gitignore` support.
+//! Bounded breadth-first workspace directory scanning with nested `.gitignore` support
+//! and single-level lazy loading.
 //!
-//! `.gitignore`-matched entries are shown dimmed in the tree (`ignored: true`) instead of hidden.
-//! Ignored directories are lazily deferred: their children are only scanned when expanded,
-//! preventing massive folders like `target/` or `node_modules/` from triggering tree truncation.
+//! Design invariants:
+//! - `.gitignore`-matched entries stay visible in the tree (`ignored: true`) instead of hidden;
+//!   ignored directories are lazily deferred unless explicitly in `expanded_paths`.
+//! - `scan_workspace` traverses breadth-first (level-order) so shallow levels and top-level
+//!   siblings are NEVER starved by a single massive subdirectory.
+//! - Any directory that cannot be eagerly expanded within `max_entries` or `max_depth` is left
+//!   as a lazily expandable node (`children_loaded = false`, `has_children = true`) instead of
+//!   an unexpandable dead end.
+//! - `scan_single_directory_children` loads strictly one level of direct children so expanding
+//!   any lazy directory (ignored or budget/depth-deferred) stays O(direct children).
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 
 use super::super::gitignore::GitIgnoreStack;
-use super::super::paths::strip_windows_verbatim_prefix;
+use super::super::paths::{strip_windows_verbatim_prefix, workspace_entry_is_hidden};
 use super::{
     WORKSPACE_SCAN_MAX_DEPTH, WORKSPACE_SCAN_MAX_ENTRIES, WorkspaceTreeNode,
     insert_workspace_directory_bounded, make_dir_node, make_file_node, path_is_within, path_label,
     relative_display, sort_workspace_tree, workspace_path_is_git_metadata_dir,
     workspace_path_is_hidden,
 };
+
+/// Upper bound on entries inspected when peeking whether a deferred directory has any visible
+/// child. Large enough to skip dozens of leading dotfiles on alphabetical filesystems (NTFS)
+/// while keeping peek latency strictly bounded.
+const DIR_VISIBLE_CHILD_PEEK_LIMIT: usize = 512;
 
 /// 文件树扫描配置。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,11 +75,12 @@ pub struct WorkspaceScanResult {
     pub truncated: bool,
 }
 
-/// 在后台安全扫描工作区目录树；忽略规则与条目/深度上限均返回可继续使用的部分快照。
+/// 在后台安全扫描工作区目录树；采用广度优先（按层）遍历并在预算/深度边界无缝退化为惰性目录。
 ///
 /// `.gitignore` 匹配项以 `ignored: true` 显示在树中；被忽略目录默认惰性延迟递归，
 /// 仅当其路径已在 `expanded_paths` 中时才立即扫描子节点。
-/// 取消和根目录读取失败仍然返回错误；普通子目录失败只标记截断，避免一个损坏目录让整个工作区不可用。
+/// 取消和根目录读取失败仍然返回错误；单次遍历期间并发删除引发的 `NotFound` 静默跳过，
+/// 真实权限/IO 失败或规模上限标记截断但绝不让树退化为空或不可展开死路。
 pub fn scan_workspace(
     path: &Path,
     options: &WorkspaceScanOptions,
@@ -88,20 +103,164 @@ pub fn scan_workspace(
         .with_context(|| format!("failed to read workspace root '{}'", root_path.display()))?;
 
     let mut root_node = make_dir_node(&root_path);
-    let mut walk_ctx = ScanWalkContext {
-        root: &root_path,
-        options,
-        cancelled,
+    let mut entry_count = 0usize;
+    let mut all_files = Vec::new();
+    let mut truncated = false;
+
+    let mut queue = VecDeque::new();
+    queue.push_back(BfsDirTask {
+        node_path: Vec::new(),
+        dir_path: root_path.clone(),
+        depth: 0,
+        parent_ignored: false,
         gitignore: GitIgnoreStack::new(&root_path),
-        entry_count: 0,
-        all_files: Vec::new(),
-        truncated: false,
-        stop: false,
-    };
-    walk_dir_recursive(&root_path, 0, false, &mut walk_ctx, &mut root_node)?;
-    let entry_count = walk_ctx.entry_count;
-    let mut all_files = std::mem::take(&mut walk_ctx.all_files);
-    let mut truncated = walk_ctx.truncated;
+    });
+
+    while let Some(task) = queue.pop_front() {
+        if cancelled.load(Ordering::Acquire) {
+            bail!("workspace scan cancelled");
+        }
+
+        // Depth boundary: defer non-empty directories so the user can still expand them lazily.
+        if task.depth >= options.max_depth {
+            let has_visible =
+                dir_has_visible_child(&root_path, &task.dir_path, options.show_hidden_files);
+            if let Some(node) = node_at_path_mut(&mut root_node, &task.node_path) {
+                node.children_loaded = !has_visible;
+                node.has_children = has_visible;
+            }
+            if has_visible {
+                truncated = true;
+            }
+            continue;
+        }
+
+        let remaining = options.max_entries.saturating_sub(entry_count);
+        // Budget already exhausted before reading this directory: defer non-empty subdirs cleanly.
+        if remaining == 0 {
+            let has_visible =
+                dir_has_visible_child(&root_path, &task.dir_path, options.show_hidden_files);
+            if let Some(node) = node_at_path_mut(&mut root_node, &task.node_path) {
+                if task.depth == 0 {
+                    node.children_loaded = true;
+                    node.has_children = false;
+                } else {
+                    node.children_loaded = !has_visible;
+                    node.has_children = has_visible;
+                }
+            }
+            if has_visible {
+                truncated = true;
+            }
+            continue;
+        }
+
+        let mut gitignore = task.gitignore;
+        gitignore.push_dir(&task.dir_path);
+
+        let batch = match read_direct_entries(
+            &root_path,
+            &task.dir_path,
+            task.depth == 0,
+            task.parent_ignored,
+            options.show_hidden_files,
+            remaining,
+            &gitignore,
+            cancelled,
+        )? {
+            DirectReadOutcome::Loaded(batch) => batch,
+            DirectReadOutcome::SkippedNotFound => {
+                if let Some(node) = node_at_path_mut(&mut root_node, &task.node_path) {
+                    node.children_loaded = true;
+                    node.has_children = false;
+                }
+                continue;
+            }
+            DirectReadOutcome::Unreadable => {
+                truncated = true;
+                if let Some(node) = node_at_path_mut(&mut root_node, &task.node_path) {
+                    node.children_loaded = true;
+                    node.has_children = false;
+                }
+                continue;
+            }
+        };
+
+        if batch.had_io_error {
+            truncated = true;
+        }
+
+        // For non-root directories, if direct entries overflow the remaining global budget,
+        // defer this whole directory as lazy rather than committing a partial half-list and
+        // starving smaller sibling directories at the same BFS level.
+        if batch.limit_exceeded && task.depth > 0 {
+            truncated = true;
+            if let Some(node) = node_at_path_mut(&mut root_node, &task.node_path) {
+                node.children_loaded = false;
+                node.has_children = true;
+            }
+            continue;
+        }
+        if batch.limit_exceeded {
+            truncated = true;
+        }
+
+        let mut entries = batch.entries;
+        sort_scan_entries(&mut entries);
+        entry_count = entry_count
+            .checked_add(entries.len())
+            .ok_or_else(|| anyhow!("workspace scan entry count overflow"))?;
+
+        let mut next_tasks = Vec::new();
+        let Some(node) = node_at_path_mut(&mut root_node, &task.node_path) else {
+            continue;
+        };
+        node.children.reserve(entries.len());
+
+        for entry in entries {
+            if entry.is_dir {
+                let mut child = make_dir_node(&entry.path);
+                child.ignored = entry.ignored;
+                let should_eager_scan = !entry.ignored
+                    || options
+                        .expanded_paths
+                        .iter()
+                        .any(|p| paths_eq(&entry.path, p));
+                if should_eager_scan {
+                    let child_index = node.children.len();
+                    node.children.push(child);
+                    let mut child_node_path = Vec::with_capacity(task.node_path.len() + 1);
+                    child_node_path.extend_from_slice(&task.node_path);
+                    child_node_path.push(child_index);
+                    next_tasks.push(BfsDirTask {
+                        node_path: child_node_path,
+                        dir_path: entry.path,
+                        depth: task.depth.saturating_add(1),
+                        parent_ignored: entry.ignored,
+                        gitignore: gitignore.clone(),
+                    });
+                } else {
+                    child.children_loaded = false;
+                    child.has_children =
+                        dir_has_visible_child(&root_path, &entry.path, options.show_hidden_files);
+                    node.children.push(child);
+                }
+            } else if entry.is_file {
+                let mut child = make_file_node(&entry.path);
+                child.ignored = entry.ignored;
+                if !entry.ignored || !options.exclude_gitignored_from_file_index {
+                    all_files.push(entry.path);
+                }
+                node.children.push(child);
+            }
+        }
+        node.children_loaded = true;
+        node.has_children = !node.children.is_empty();
+
+        for next_task in next_tasks {
+            queue.push_back(next_task);
+        }
+    }
 
     for pinned in &options.pinned_empty_directories {
         if cancelled.load(Ordering::Acquire) {
@@ -121,11 +280,11 @@ pub fn scan_workspace(
         let remaining = options.max_entries.saturating_sub(entry_count);
         let (added, limit_hit) =
             insert_workspace_directory_bounded(&mut root_node, &root_path, &resolved, remaining);
-        if limit_hit || walk_ctx.stop {
+        entry_count = entry_count.saturating_add(added);
+        if limit_hit {
             truncated = true;
             break;
         }
-        let _ = added;
     }
 
     if cancelled.load(Ordering::Acquire) {
@@ -148,10 +307,10 @@ pub fn scan_workspace(
     })
 }
 
-/// 扫描单个目录的直接子节点（用于惰性加载被忽略目录的展开）。
+/// 扫描单个目录的直接子节点（用于惰性加载被忽略目录或预算/深度延迟目录的展开）。
 ///
-/// 子节点继承 `parent_ignored`；其自身的子目录同样惰性延迟，除非已在 `expanded_paths` 中。
-/// 返回子节点列表与是否因上限/读取失败而截断。
+/// 严格只加载一层直接子项：返回的子目录均保持 `children_loaded = false`，避免在展开
+/// 未忽略的大目录时再次触发深层递归爆炸。
 pub fn scan_single_directory_children(
     root: &Path,
     dir: &Path,
@@ -172,42 +331,65 @@ pub fn scan_single_directory_children(
         bail!("not a directory: '{}'", dir_path.display());
     }
 
-    let mut ctx = ScanWalkContext {
-        root: &root_path,
-        options,
-        cancelled,
-        gitignore: GitIgnoreStack::new(&root_path),
-        entry_count: 0,
-        all_files: Vec::new(),
-        truncated: false,
-        stop: false,
-    };
-    // 重建从根到目标目录父级的规则栈（目标目录自身的 .gitignore 由 walk_dir_recursive 压入）。
+    let mut gitignore = GitIgnoreStack::new(&root_path);
     let mut ancestors: Vec<PathBuf> = dir_path
         .ancestors()
-        .filter(|a| a.starts_with(&root_path) && *a != dir_path)
+        .filter(|a| a.starts_with(&root_path))
         .map(Path::to_path_buf)
         .collect();
     ancestors.reverse();
     for ancestor in &ancestors {
-        ctx.gitignore.push_dir(ancestor);
+        gitignore.push_dir(ancestor);
     }
 
-    let mut holder = make_dir_node(&dir_path);
-    walk_dir_recursive(&dir_path, 0, parent_ignored, &mut ctx, &mut holder)?;
-    let children = std::mem::take(&mut holder.children);
-    Ok((children, ctx.truncated))
+    let batch = match read_direct_entries(
+        &root_path,
+        &dir_path,
+        true,
+        parent_ignored,
+        options.show_hidden_files,
+        options.max_entries,
+        &gitignore,
+        cancelled,
+    )? {
+        DirectReadOutcome::Loaded(batch) => batch,
+        DirectReadOutcome::SkippedNotFound => {
+            bail!("directory no longer exists: '{}'", dir_path.display());
+        }
+        DirectReadOutcome::Unreadable => {
+            bail!("failed to read directory '{}'", dir_path.display());
+        }
+    };
+
+    let mut entries = batch.entries;
+    sort_scan_entries(&mut entries);
+    let truncated = batch.limit_exceeded || batch.had_io_error;
+
+    let mut children = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if entry.is_dir {
+            let mut child = make_dir_node(&entry.path);
+            child.ignored = entry.ignored;
+            child.children_loaded = false;
+            child.has_children =
+                dir_has_visible_child(&root_path, &entry.path, options.show_hidden_files);
+            children.push(child);
+        } else if entry.is_file {
+            let mut child = make_file_node(&entry.path);
+            child.ignored = entry.ignored;
+            children.push(child);
+        }
+    }
+
+    Ok((children, truncated))
 }
 
-struct ScanWalkContext<'a> {
-    root: &'a Path,
-    options: &'a WorkspaceScanOptions,
-    cancelled: &'a AtomicBool,
+struct BfsDirTask {
+    node_path: Vec<usize>,
+    dir_path: PathBuf,
+    depth: usize,
+    parent_ignored: bool,
     gitignore: GitIgnoreStack,
-    entry_count: usize,
-    all_files: Vec<PathBuf>,
-    truncated: bool,
-    stop: bool,
 }
 
 struct ScanEntry {
@@ -217,64 +399,67 @@ struct ScanEntry {
     ignored: bool,
 }
 
-/// 进入目录时压入该目录的 `.gitignore`，并用包装层保证所有返回路径都弹栈。
-fn walk_dir_recursive(
-    dir: &Path,
-    depth: usize,
-    parent_ignored: bool,
-    ctx: &mut ScanWalkContext<'_>,
-    tree_node: &mut WorkspaceTreeNode,
-) -> Result<()> {
-    let pushed_ignore = ctx.gitignore.push_dir(dir);
-    let result = walk_dir_recursive_inner(dir, depth, parent_ignored, ctx, tree_node);
-    if pushed_ignore {
-        ctx.gitignore.pop();
-    }
-    result
+struct DirectEntryBatch {
+    entries: Vec<ScanEntry>,
+    limit_exceeded: bool,
+    had_io_error: bool,
 }
 
-/// 实际遍历实现；超限只停止后续下降，已读取的节点仍组成有序、可操作的部分树。
-fn walk_dir_recursive_inner(
+enum DirectReadOutcome {
+    Loaded(DirectEntryBatch),
+    SkippedNotFound,
+    Unreadable,
+}
+
+/// 读取单个目录的直接子项并在 `max_entries` 预算处立即停止，避免超大扁平目录无界占内存。
+///
+/// 并发删除产生的 `NotFound` 静默跳过，不会误报“文件树过大”。
+#[allow(clippy::too_many_arguments)]
+fn read_direct_entries(
+    root: &Path,
     dir: &Path,
-    depth: usize,
+    fail_on_read_error: bool,
     parent_ignored: bool,
-    ctx: &mut ScanWalkContext<'_>,
-    tree_node: &mut WorkspaceTreeNode,
-) -> Result<()> {
-    if ctx.cancelled.load(Ordering::Acquire) {
-        bail!("workspace scan cancelled");
-    }
-    let depth_limited = depth >= ctx.options.max_depth;
+    show_hidden_files: bool,
+    max_entries: usize,
+    gitignore: &GitIgnoreStack,
+    cancelled: &AtomicBool,
+) -> Result<DirectReadOutcome> {
     let read_dir = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(error) if depth == 0 => {
+        Err(error) if fail_on_read_error => {
             return Err(error)
                 .with_context(|| format!("failed to read workspace root '{}'", dir.display()));
         }
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Ok(DirectReadOutcome::SkippedNotFound);
+        }
         Err(_) => {
-            ctx.truncated = true;
-            return Ok(());
+            return Ok(DirectReadOutcome::Unreadable);
         }
     };
 
-    // 每目录仅缓存剩余预算内的条目，避免超大扁平目录本身成为无界内存占用。
     let mut entries = Vec::new();
-    let mut batch_truncated = false;
+    let mut limit_exceeded = false;
+    let mut had_io_error = false;
+
     for entry_result in read_dir {
-        if ctx.cancelled.load(Ordering::Acquire) {
+        if cancelled.load(Ordering::Acquire) {
             bail!("workspace scan cancelled");
         }
         let entry = match entry_result {
             Ok(entry) => entry,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
             Err(_) => {
-                ctx.truncated = true;
+                had_io_error = true;
                 continue;
             }
         };
         let file_type = match entry.file_type() {
             Ok(file_type) => file_type,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
             Err(_) => {
-                ctx.truncated = true;
+                had_io_error = true;
                 continue;
             }
         };
@@ -282,29 +467,25 @@ fn walk_dir_recursive_inner(
             continue;
         }
         let entry_path = strip_windows_verbatim_prefix(&entry.path());
-        if workspace_path_is_git_metadata_dir(ctx.root, &entry_path) {
+        if workspace_path_is_git_metadata_dir(root, &entry_path) {
             continue;
         }
-        if !ctx.options.show_hidden_files && workspace_path_is_hidden(ctx.root, &entry_path) {
-            continue;
+        if !show_hidden_files {
+            let metadata = entry.metadata().ok();
+            if workspace_entry_is_hidden(&entry_path, metadata.as_ref()) {
+                continue;
+            }
         }
         let is_dir = file_type.is_dir();
         let is_file = file_type.is_file();
         if !is_dir && !is_file {
             continue;
         }
-        // Always evaluate `.gitignore` for the dimmed display flag; the explicit index
-        // flag only controls whether ignored files enter `all_files`, never tree visibility.
-        let ignored = parent_ignored || ctx.gitignore.is_entry_ignored(&entry_path, is_dir);
-        if depth_limited {
-            // Read far enough to distinguish an empty/ignored directory from omitted children.
-            batch_truncated = true;
+        if entries.len() >= max_entries {
+            limit_exceeded = true;
             break;
         }
-        if ctx.entry_count.saturating_add(entries.len()) >= ctx.options.max_entries {
-            batch_truncated = true;
-            break;
-        }
+        let ignored = parent_ignored || gitignore.is_entry_ignored(&entry_path, is_dir);
         entries.push(ScanEntry {
             path: entry_path,
             is_dir,
@@ -312,12 +493,15 @@ fn walk_dir_recursive_inner(
             ignored,
         });
     }
-    if depth_limited {
-        if batch_truncated {
-            ctx.truncated = true;
-        }
-        return Ok(());
-    }
+
+    Ok(DirectReadOutcome::Loaded(DirectEntryBatch {
+        entries,
+        limit_exceeded,
+        had_io_error,
+    }))
+}
+
+fn sort_scan_entries(entries: &mut [ScanEntry]) {
     entries.sort_by(|left, right| {
         right
             .is_dir
@@ -329,81 +513,32 @@ fn walk_dir_recursive_inner(
             })
             .then_with(|| left.path.cmp(&right.path))
     });
-
-    for entry in entries {
-        if ctx.stop {
-            break;
-        }
-        if ctx.cancelled.load(Ordering::Acquire) {
-            bail!("workspace scan cancelled");
-        }
-        if ctx.entry_count >= ctx.options.max_entries {
-            ctx.truncated = true;
-            ctx.stop = true;
-            break;
-        }
-        ctx.entry_count = ctx
-            .entry_count
-            .checked_add(1)
-            .ok_or_else(|| anyhow!("workspace scan entry count overflow"))?;
-        if entry.is_dir {
-            let mut child = make_dir_node(&entry.path);
-            child.ignored = entry.ignored;
-            if entry.ignored {
-                // Lazily defer ignored directories unless already expanded.
-                let is_expanded = ctx
-                    .options
-                    .expanded_paths
-                    .iter()
-                    .any(|p| paths_eq(&entry.path, p));
-                if is_expanded {
-                    walk_dir_recursive(
-                        &entry.path,
-                        depth.saturating_add(1),
-                        true,
-                        ctx,
-                        &mut child,
-                    )?;
-                    child.children_loaded = true;
-                    child.has_children = !child.children.is_empty();
-                } else {
-                    child.children_loaded = false;
-                    child.has_children =
-                        dir_has_visible_child(ctx.root, &entry.path, ctx.options.show_hidden_files);
-                }
-            } else {
-                walk_dir_recursive(&entry.path, depth.saturating_add(1), false, ctx, &mut child)?;
-                child.children_loaded = true;
-                child.has_children = !child.children.is_empty();
-            }
-            tree_node.children.push(child);
-        } else if entry.is_file {
-            let mut child = make_file_node(&entry.path);
-            child.ignored = entry.ignored;
-            // `all_files` exclusion follows the explicit index flag; tree visibility never depends on it.
-            if !entry.ignored || !ctx.options.exclude_gitignored_from_file_index {
-                ctx.all_files.push(entry.path.clone());
-            }
-            tree_node.children.push(child);
-        }
-    }
-    if batch_truncated {
-        ctx.truncated = true;
-        ctx.stop = true;
-    }
-    // Update has_children for the current node based on what was actually loaded.
-    if tree_node.is_directory() {
-        tree_node.has_children = !tree_node.children.is_empty();
-    }
-    Ok(())
 }
 
-/// 廉价检查目录是否至少有一个可见子项（最多读取少量条目）。
+fn node_at_path_mut<'a>(
+    root: &'a mut WorkspaceTreeNode,
+    path: &[usize],
+) -> Option<&'a mut WorkspaceTreeNode> {
+    let mut current = root;
+    for &idx in path {
+        current = current.children.get_mut(idx)?;
+    }
+    Some(current)
+}
+
+/// 廉价检查目录是否至少有一个可见子项（在上限内跳过前导点文件与符号链接）。
+///
+/// 在按字母序返回目录项的文件系统（如 Windows NTFS）上，大量前导点文件会排在正常文件之前；
+/// 仅检查前 8 项会导致非空目录误判为空并丢失展开箭头。这里在 `DIR_VISIBLE_CHILD_PEEK_LIMIT`
+/// 内持续探测，若触达上限仍未穷尽目录则保守返回 `true` 保持可展开。
 fn dir_has_visible_child(root: &Path, dir: &Path, show_hidden: bool) -> bool {
     let Ok(read_dir) = fs::read_dir(dir) else {
         return false;
     };
-    for entry_result in read_dir.take(8) {
+    for (inspected, entry_result) in read_dir.enumerate() {
+        if inspected >= DIR_VISIBLE_CHILD_PEEK_LIMIT {
+            return true;
+        }
         let Ok(entry) = entry_result else {
             continue;
         };
@@ -417,8 +552,11 @@ fn dir_has_visible_child(root: &Path, dir: &Path, show_hidden: bool) -> bool {
         if workspace_path_is_git_metadata_dir(root, &entry_path) {
             continue;
         }
-        if !show_hidden && workspace_path_is_hidden(root, &entry_path) {
-            continue;
+        if !show_hidden {
+            let metadata = entry.metadata().ok();
+            if workspace_entry_is_hidden(&entry_path, metadata.as_ref()) {
+                continue;
+            }
         }
         if file_type.is_dir() || file_type.is_file() {
             return true;

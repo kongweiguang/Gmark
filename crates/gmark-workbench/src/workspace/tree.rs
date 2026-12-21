@@ -136,9 +136,10 @@ pub fn insert_workspace_file(root: &mut WorkspaceTreeNode, base: &Path, file: &P
     if !current
         .children
         .iter()
-        .any(|node| matches!(&node.kind, WorkspaceTreeKind::File(p) if p == file))
+        .any(|node| matches!(&node.kind, WorkspaceTreeKind::File(p) if paths_match(p, file)))
     {
         current.children.push(make_file_node(file));
+        current.has_children = true;
     }
 }
 
@@ -167,7 +168,7 @@ fn insert_workspace_directory_bounded(
     for component in relative.components() {
         dir_path.push(component.as_os_str());
         let existing = current.children.iter().position(
-            |node| matches!(&node.kind, WorkspaceTreeKind::Directory(p) if p == &dir_path),
+            |node| matches!(&node.kind, WorkspaceTreeKind::Directory(p) if paths_match(p, &dir_path)),
         );
         let idx = match existing {
             Some(i) => i,
@@ -177,6 +178,7 @@ fn insert_workspace_directory_bounded(
                 }
                 added += 1;
                 current.children.push(make_dir_node(&dir_path));
+                current.has_children = true;
                 current.children.len() - 1
             }
         };
@@ -185,7 +187,7 @@ fn insert_workspace_directory_bounded(
     (added, false)
 }
 
-/// 从树快照中移除目标路径节点（目录或文件）。
+/// 从树快照中移除目标路径节点（目录或文件），并在已加载目录变空时同步清空 `has_children`。
 pub fn remove_workspace_path(node: &mut WorkspaceTreeNode, target: &Path) -> bool {
     let mut removed = false;
     node.children.retain_mut(|child| {
@@ -198,6 +200,9 @@ pub fn remove_workspace_path(node: &mut WorkspaceTreeNode, target: &Path) -> boo
         }
         true
     });
+    if removed && node.is_directory() && node.children_loaded && node.children.is_empty() {
+        node.has_children = false;
+    }
     removed
 }
 
@@ -290,14 +295,13 @@ fn collect_visible_rows(
 }
 
 fn ensure_dir_child(parent: &mut WorkspaceTreeNode, dir_path: &Path) -> usize {
-    if let Some(index) = parent
-        .children
-        .iter()
-        .position(|node| matches!(&node.kind, WorkspaceTreeKind::Directory(p) if p == dir_path))
-    {
+    if let Some(index) = parent.children.iter().position(
+        |node| matches!(&node.kind, WorkspaceTreeKind::Directory(p) if paths_match(p, dir_path)),
+    ) {
         return index;
     }
     parent.children.push(make_dir_node(dir_path));
+    parent.has_children = true;
     parent.children.len() - 1
 }
 

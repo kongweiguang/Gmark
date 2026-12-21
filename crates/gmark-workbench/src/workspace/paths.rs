@@ -123,6 +123,37 @@ pub fn workspace_path_has_dot_hidden_component(root: &Path, path: &Path) -> bool
     })
 }
 
+/// 仅判断单个目录项自身是否隐藏（点号开头或 Windows `FILE_ATTRIBUTE_HIDDEN`）。
+///
+/// 自顶向下遍历目录时祖先目录已在上层过滤，直接复用意图缓存的 `Metadata` 可避免
+/// Windows 上每个文件重复触发 $O(\text{depth})$ 次 `symlink_metadata` 系统调用。
+#[must_use]
+pub fn workspace_entry_is_hidden(path: &Path, metadata: Option<&fs::Metadata>) -> bool {
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with('.') && name != "." && name != "..")
+    {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        if let Some(meta) = metadata {
+            return meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0;
+        }
+        if fs::symlink_metadata(path)
+            .is_ok_and(|meta| meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
+        {
+            return true;
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = metadata;
+    false
+}
+
 /// 综合点号与平台隐藏属性判断路径是否隐藏。
 #[must_use]
 pub fn workspace_path_is_hidden(root: &Path, path: &Path) -> bool {

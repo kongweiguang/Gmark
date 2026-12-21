@@ -1,0 +1,443 @@
+// @author kongweiguang
+
+//! Workspace file-tree robustness regressions covering virtualized layout under truncation,
+//! breadth-first scan fairness with lazy fallback, dotfile peek resilience, single-level lazy
+//! directory loading, truncation recovery on collapse, and incremental tree invariants.
+
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
+use gmark_config::VisualAccessibilityPreferences;
+use gmark_ui::{theme::ThemeManager, visual_preferences::VisualPreferencesManager};
+use gmark_workbench::workspace::{
+    WORKSPACE_SCAN_MAX_ENTRIES, WorkspaceScanOptions, WorkspaceSidebarView, WorkspaceTreeNode,
+    normalize_workspace_path, remove_workspace_path, scan_single_directory_children,
+    scan_workspace, stable_node_hash,
+};
+use gpui::{TestAppContext, px, size};
+use tempfile::TempDir;
+
+/// Initializes minimal global services required by GPUI sidebar rendering tests.
+fn init_sidebar_test(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ThemeManager::init(cx);
+        VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
+        gmark_ui::actions::init(cx);
+    });
+}
+
+fn find_node<'a>(node: &'a WorkspaceTreeNode, label: &str) -> Option<&'a WorkspaceTreeNode> {
+    if node.label == label {
+        return Some(node);
+    }
+    node.children
+        .iter()
+        .find_map(|child| find_node(child, label))
+}
+
+fn scan(
+    root: &Path,
+    options: &WorkspaceScanOptions,
+) -> gmark_workbench::workspace::WorkspaceScanResult {
+    scan_workspace(root, options, &AtomicBool::new(false)).expect("workspace scan")
+}
+
+/// Regression for the blank truncated file tree: when `scan_truncated()` is true,
+/// the warning banner and the virtualized `uniform_list` rows must BOTH render with
+/// positive height rather than collapsing the list to 0px.
+#[gpui::test]
+fn truncated_sidebar_still_renders_visible_tree_rows_with_positive_bounds(cx: &mut TestAppContext) {
+    init_sidebar_test(cx);
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path().to_path_buf();
+    // Create a directory deeper than WORKSPACE_SCAN_MAX_DEPTH? Even simpler:
+    // create an ignored dir with 1 file, or force truncation via a depth > 64 chain
+    // so scan_root_sync sets scan_truncated = true cleanly via real public API.
+    let mut deep = root.join("deep");
+    for idx in 0..70 {
+        deep = deep.join(format!("d{idx}"));
+    }
+    fs::create_dir_all(&deep).expect("deep directory chain");
+    fs::write(deep.join("leaf.txt"), "leaf").expect("deep leaf");
+    fs::write(root.join("README.md"), "# hello\n").expect("readme");
+
+    let (sidebar, visual_cx) = cx.add_window_view(|_window, cx| {
+        let mut view = WorkspaceSidebarView::new(cx);
+        view.scan_root_sync(root.clone(), cx)
+            .expect("truncated initial scan");
+        view
+    });
+    visual_cx.simulate_resize(size(px(1280.0), px(800.0)));
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let (truncated, root_row_selector, readme_row_selector) = visual_cx.update(|_window, cx| {
+        sidebar.read_with(cx, |view, cx| {
+            let rows = view.visible_rows(cx);
+            let root_row = rows.iter().find(|r| r.depth == 0).expect("root row");
+            let readme_row = rows
+                .iter()
+                .find(|r| r.label == "README.md")
+                .expect("README.md row");
+            (
+                view.scan_truncated(),
+                format!("wb-tree-row-{}", stable_node_hash(&root_row.id)),
+                format!("wb-tree-row-{}", stable_node_hash(&readme_row.id)),
+            )
+        })
+    });
+
+    assert!(truncated, "deep workspace should trigger scan_truncated");
+    let banner_bounds = visual_cx
+        .debug_bounds("wb-workspace-scan-truncated")
+        .expect("truncation notice must render");
+    assert!(
+        f32::from(banner_bounds.size.height) > 0.0,
+        "truncation banner must have positive height"
+    );
+
+    let root_row_selector: &'static str = Box::leak(root_row_selector.into_boxed_str());
+    let readme_row_selector: &'static str = Box::leak(readme_row_selector.into_boxed_str());
+    let root_bounds = visual_cx
+        .debug_bounds(root_row_selector)
+        .expect("root tree row must render even when truncated");
+    assert!(
+        f32::from(root_bounds.size.height) > 0.0,
+        "root tree row must have positive height when truncated"
+    );
+    let readme_bounds = visual_cx
+        .debug_bounds(readme_row_selector)
+        .expect("child tree row must render even when truncated");
+    assert!(
+        f32::from(readme_bounds.size.height) > 0.0,
+        "child tree row must have positive height when truncated"
+    );
+    assert!(
+        visual_cx
+            .debug_bounds("wb-workspace-root-toolbar")
+            .is_some(),
+        "root toolbar must remain rendered when truncated"
+    );
+}
+
+/// Breadth-first fairness: one huge early non-ignored directory must NOT starve sibling
+/// top-level directories or files, and deferred directories must stay lazily expandable.
+#[test]
+fn bfs_scan_does_not_starve_root_siblings_and_defers_unfinished_dirs() {
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path();
+
+    let huge = root.join("aaa_huge");
+    fs::create_dir_all(&huge).expect("aaa_huge");
+    for i in 0..30 {
+        fs::write(huge.join(format!("item_{i:02}.txt")), "x").expect("huge item");
+    }
+    fs::create_dir_all(root.join("zzz_sibling")).expect("zzz_sibling");
+    fs::write(root.join("zzz_sibling/keep.rs"), "pub fn ok() {}").expect("sibling file");
+    fs::write(root.join("README.md"), "# root").expect("readme");
+
+    let result = scan(
+        root,
+        &WorkspaceScanOptions {
+            max_entries: 10,
+            ..WorkspaceScanOptions::default()
+        },
+    );
+
+    assert!(result.truncated, "budget exceeded should mark truncated");
+    // All top-level siblings must be materialized before descending into aaa_huge.
+    let huge_node = find_node(&result.tree, "aaa_huge").expect("aaa_huge at root");
+    let sibling_node = find_node(&result.tree, "zzz_sibling").expect("zzz_sibling at root");
+    assert!(
+        find_node(&result.tree, "README.md").is_some(),
+        "README.md must not be starved by aaa_huge"
+    );
+
+    // At least one of the deferred dirs must remain lazily expandable instead of a dead end.
+    assert!(
+        !huge_node.children_loaded && huge_node.has_children,
+        "unfinished huge dir must be marked lazily expandable (children_loaded=false, has_children=true)"
+    );
+    // Sibling dir should either be loaded with keep.rs or marked lazily expandable.
+    assert!(
+        (sibling_node.children_loaded && find_node(sibling_node, "keep.rs").is_some())
+            || (!sibling_node.children_loaded && sibling_node.has_children),
+        "sibling dir must not be a dead end"
+    );
+}
+
+/// Depth-limited non-ignored directories must remain lazily expandable instead of dead ends.
+#[test]
+fn depth_limited_non_ignored_directory_stays_lazily_expandable() {
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path();
+    fs::create_dir_all(root.join("one/two")).expect("deep dirs");
+    fs::write(root.join("one/two/file.txt"), "deep").expect("deep file");
+
+    let result = scan(
+        root,
+        &WorkspaceScanOptions {
+            max_depth: 1,
+            ..WorkspaceScanOptions::default()
+        },
+    );
+
+    assert!(result.truncated);
+    let one = find_node(&result.tree, "one").expect("one dir");
+    assert!(
+        !one.children_loaded,
+        "depth-limited directory must be deferred for lazy load"
+    );
+    assert!(
+        one.has_children,
+        "depth-limited non-empty directory must still display expand chevron"
+    );
+}
+
+/// Single-level lazy load for a non-ignored directory must load direct children only and
+/// leave nested subdirectories deferred rather than re-triggering a deep recursive crawl.
+#[test]
+fn scan_single_directory_children_loads_one_level_for_non_ignored_dirs() {
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path();
+    fs::create_dir_all(root.join("parent/sub/nested")).expect("nested dirs");
+    fs::write(root.join("parent/direct.txt"), "direct").expect("direct");
+    fs::write(root.join("parent/sub/nested/deep.txt"), "deep").expect("deep");
+
+    let parent_path = normalize_workspace_path(&root.join("parent"));
+    let (children, truncated) = scan_single_directory_children(
+        root,
+        &parent_path,
+        &WorkspaceScanOptions::default(),
+        false,
+        &AtomicBool::new(false),
+    )
+    .expect("single dir scan");
+
+    assert!(!truncated);
+    assert!(children.iter().any(|n| n.label == "direct.txt"));
+    let sub = children
+        .iter()
+        .find(|n| n.label == "sub")
+        .expect("direct child dir sub");
+    assert!(
+        !sub.children_loaded,
+        "single-directory lazy scan must keep child subdirs lazily deferred"
+    );
+    assert!(sub.has_children, "sub must still show expand chevron");
+    assert!(
+        sub.children.is_empty(),
+        "sub must not have eagerly loaded grandchildren"
+    );
+}
+
+/// On NTFS/alphabetical filesystems, dotfiles sort before normal entries; an ignored
+/// directory with >8 dotfiles followed by a visible file must still report `has_children=true`.
+#[test]
+fn ignored_directory_with_many_dotfiles_still_detects_visible_child() {
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path();
+    let ignored_dir = root.join("ignored_repo");
+    fs::create_dir_all(&ignored_dir).expect("ignored_repo");
+    fs::write(root.join(".gitignore"), "ignored_repo/\n").expect("gitignore");
+    for i in 0..15 {
+        fs::write(ignored_dir.join(format!(".dot_{i:02}")), "hidden").expect("dotfile");
+    }
+    fs::write(ignored_dir.join("visible.txt"), "visible").expect("visible file");
+
+    let result = scan(
+        root,
+        &WorkspaceScanOptions {
+            show_hidden_files: false,
+            ..WorkspaceScanOptions::default()
+        },
+    );
+
+    let dir_node = find_node(&result.tree, "ignored_repo").expect("ignored_repo node");
+    assert!(dir_node.ignored);
+    assert!(!dir_node.children_loaded);
+    assert!(
+        dir_node.has_children,
+        "directory with >8 leading dotfiles and a visible file must still be expandable"
+    );
+}
+
+/// Deleting the last child from a loaded directory must clear `has_children` so no stale
+/// expand chevron remains.
+#[test]
+fn remove_workspace_path_clears_has_children_when_last_child_removed() {
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path();
+    fs::create_dir_all(root.join("folder")).expect("folder");
+    let only_file = root.join("folder/only.txt");
+    fs::write(&only_file, "only").expect("only file");
+
+    let mut result = scan(root, &WorkspaceScanOptions::default());
+    let folder_before = find_node(&result.tree, "folder").expect("folder before");
+    assert!(folder_before.has_children);
+
+    let canonical_only = normalize_workspace_path(&only_file);
+    assert!(remove_workspace_path(&mut result.tree, &canonical_only));
+
+    let folder_after = find_node(&result.tree, "folder").expect("folder after");
+    assert!(folder_after.children.is_empty());
+    assert!(
+        !folder_after.has_children,
+        "empty loaded directory must clear has_children after deleting its last child"
+    );
+}
+
+/// Expanding a truncated ignored directory surfaces `scan_truncated()` while keeping rows
+/// rendered with positive height, and collapsing it clears the truncation notice instead of
+/// sticking forever.
+#[gpui::test]
+fn collapsing_truncated_lazy_directory_clears_truncation_notice(cx: &mut TestAppContext) {
+    init_sidebar_test(cx);
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path().to_path_buf();
+    let target = root.join("target");
+    fs::create_dir_all(&target).expect("target");
+    fs::write(root.join(".gitignore"), "target/\n").expect("gitignore");
+    fs::write(root.join("main.rs"), "fn main() {}").expect("main");
+    for i in 0..12 {
+        fs::write(target.join(format!("artifact_{i:02}.o")), "x").expect("artifact");
+    }
+
+    let (sidebar, visual_cx) = cx.add_window_view(|_window, cx| {
+        let mut view = WorkspaceSidebarView::new(cx);
+        view.set_scan_max_entries(5);
+        view.scan_root_sync(root.clone(), cx).expect("initial scan");
+        view
+    });
+    visual_cx.simulate_resize(size(px(1280.0), px(800.0)));
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    // Before expanding target/, initial scan only saw 2 root items (target + main.rs) -> not truncated.
+    let target_row = visual_cx.update(|window, cx| {
+        sidebar.update(cx, |view, cx| {
+            assert!(!view.scan_truncated());
+            let rows = view.visible_rows(cx);
+            let target_row = rows
+                .iter()
+                .find(|r| r.label == "target")
+                .cloned()
+                .expect("target row");
+            view.activate_row(&target_row, window, cx);
+            target_row
+        })
+    });
+    visual_cx.run_until_parked();
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    // After lazy load hits max_entries=5: scan_truncated() is true AND both banner and rows render!
+    let main_selector = visual_cx.update(|_window, cx| {
+        sidebar.read_with(cx, |view, cx| {
+            assert!(
+                view.scan_truncated(),
+                "truncated lazy load must surface scan_truncated"
+            );
+            let rows = view.visible_rows(cx);
+            assert!(
+                rows.iter().any(|r| r.label.starts_with("artifact_")),
+                "partial lazy children must still appear"
+            );
+            let main_row = rows.iter().find(|r| r.label == "main.rs").expect("main.rs");
+            format!("wb-tree-row-{}", stable_node_hash(&main_row.id))
+        })
+    });
+    let main_selector: &'static str = Box::leak(main_selector.into_boxed_str());
+    assert!(
+        visual_cx
+            .debug_bounds("wb-workspace-scan-truncated")
+            .is_some(),
+        "truncation banner must appear when truncated lazy dir is expanded"
+    );
+    let main_bounds = visual_cx
+        .debug_bounds(main_selector)
+        .expect("tree rows must remain visible under lazy truncation");
+    assert!(f32::from(main_bounds.size.height) > 0.0);
+
+    // Collapsing the truncated lazy directory clears the truncation notice.
+    visual_cx.update(|_window, cx| {
+        sidebar.update(cx, |view, cx| {
+            view.toggle_directory(&target_row.id, cx);
+            assert!(
+                !view.scan_truncated(),
+                "collapsing the truncated lazy dir must clear scan_truncated"
+            );
+        });
+    });
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        visual_cx
+            .debug_bounds("wb-workspace-scan-truncated")
+            .is_none(),
+        "truncation banner must disappear after collapsing the truncated lazy dir"
+    );
+}
+
+/// A non-ignored directory deferred by BFS budget limit can still be lazily expanded and
+/// sequentially revealed via `reveal_active_file`.
+#[gpui::test]
+fn budget_deferred_non_ignored_dir_reveals_lazily(cx: &mut TestAppContext) {
+    init_sidebar_test(cx);
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path().to_path_buf();
+    let huge = root.join("aaa_huge");
+    fs::create_dir_all(huge.join("nested")).expect("aaa_huge/nested");
+    for i in 0..10 {
+        fs::write(huge.join(format!("item_{i:02}.txt")), "x").expect("item");
+    }
+    let deep_target = huge.join("nested/target.md");
+    fs::write(&deep_target, "# deep target\n").expect("target.md");
+    fs::write(root.join("README.md"), "# root\n").expect("readme");
+
+    let (sidebar, visual_cx) = cx.add_window_view(|_window, cx| {
+        let mut view = WorkspaceSidebarView::new(cx);
+        view.set_scan_max_entries(5);
+        view.scan_root_sync(root.clone(), cx)
+            .expect("budgeted initial scan");
+        view
+    });
+
+    // Increase limit before lazy reveal so nested lazy loads can see all direct children.
+    let canonical_target = normalize_workspace_path(&deep_target);
+    visual_cx.update(|_window, cx| {
+        sidebar.update(cx, |view, cx| {
+            assert!(view.scan_truncated());
+            let rows = view.visible_rows(cx);
+            let huge_row = rows
+                .iter()
+                .find(|r| r.label == "aaa_huge")
+                .expect("aaa_huge present at root");
+            assert!(!huge_row.children_loaded, "aaa_huge deferred by BFS budget");
+            assert!(huge_row.has_children, "aaa_huge shows chevron");
+            assert!(
+                rows.iter().any(|r| r.label == "README.md"),
+                "root sibling README.md preserved"
+            );
+
+            view.set_scan_max_entries(WORKSPACE_SCAN_MAX_ENTRIES);
+            view.set_focused_file_path(Some(canonical_target.clone()));
+            assert!(view.reveal_active_file(cx));
+        });
+    });
+
+    visual_cx.run_until_parked();
+
+    visual_cx.update(|_window, cx| {
+        sidebar.read_with(cx, |view, cx| {
+            let rows = view.visible_rows(cx);
+            assert!(
+                rows.iter().any(|r| r.label == "target.md"),
+                "target.md materialized through deferred non-ignored ancestors"
+            );
+            assert!(
+                view.selected_path()
+                    .is_some_and(|p| p.ends_with("target.md"))
+            );
+            assert!(view.last_revealed_row_index().is_some());
+            assert!(!view.has_pending_reveal_target());
+        });
+    });
+}
