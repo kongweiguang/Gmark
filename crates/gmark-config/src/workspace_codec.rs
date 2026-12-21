@@ -567,10 +567,11 @@ fn validate_opaque(value: &serde_json::Value, depth: usize, field: &str) -> Resu
     Ok(())
 }
 
+/// 侧栏宽度仅做存储边界校验：非有限或非正数丢弃，其余保留用户意图并封顶到 32768。
 fn normalize_width(width: Option<f32>) -> Option<f32> {
     width
-        .filter(|width| width.is_finite())
-        .map(|width| width.clamp(200.0, 360.0))
+        .filter(|width| width.is_finite() && *width > 0.0)
+        .map(|width| width.min(32_768.0))
 }
 
 fn normalize_window(mut window: WorkspaceSessionWindow) -> Option<WorkspaceSessionWindow> {

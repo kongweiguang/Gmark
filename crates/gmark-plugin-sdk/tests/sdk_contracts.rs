@@ -16,7 +16,10 @@ use gmark_plugin_sdk::{
     clamp_split_ratio,
 };
 use gmark_ui::{theme::ThemeManager, visual_preferences::VisualPreferencesManager};
-use gpui::{AppContext as _, Bounds, EmptyView, TestAppContext, point, px, size};
+use gpui::{
+    AppContext as _, Bounds, EmptyView, Modifiers, MouseButton, MouseDownEvent, TestAppContext,
+    point, px, size,
+};
 
 #[test]
 fn open_ids_support_zero_alloc_borrowed_and_dynamic_owned_values() {
@@ -254,6 +257,8 @@ fn declarative_contribution_registry_validates_filters_and_orders() {
 
 #[test]
 fn split_view_state_clamps_ratio_divider_width_and_drag_bounds() {
+    assert_eq!(SPLIT_VIEW_MIN_RATIO, 0.1);
+    assert_eq!(SPLIT_VIEW_MAX_RATIO, 0.9);
     assert_eq!(clamp_split_ratio(f32::NAN), SPLIT_VIEW_DEFAULT_RATIO);
     assert_eq!(clamp_split_ratio(0.05), SPLIT_VIEW_MIN_RATIO);
     assert_eq!(clamp_split_ratio(0.95), SPLIT_VIEW_MAX_RATIO);
@@ -269,24 +274,52 @@ fn split_view_state_clamps_ratio_divider_width_and_drag_bounds() {
 
     *state.bounds_slot().lock().expect("lock bounds") = Some(Bounds {
         origin: point(px(100.0), px(0.0)),
-        size: size(px(1000.0), px(600.0)),
+        size: size(px(1920.0), px(600.0)),
     });
     state.begin_drag();
     assert!(state.is_dragging());
-    assert!(state.update_ratio_from_mouse_x(px(720.0)));
-    assert!((state.ratio() - 0.62).abs() < 0.001);
 
-    // Clamped at max ratio (0.75) even when dragged past the right edge.
-    assert!(state.update_ratio_from_mouse_x(px(1080.0)));
+    // Wide 1920px host with 10px divider: available=1910, effective range is 0.1..=0.9.
+    assert!(state.update_ratio_from_mouse_x(px(0.0)));
+    assert!((state.ratio() - SPLIT_VIEW_MIN_RATIO).abs() < 0.001);
+    assert!(state.update_ratio_from_mouse_x(px(3000.0)));
     assert!((state.ratio() - SPLIT_VIEW_MAX_RATIO).abs() < 0.001);
 
-    // Narrow container enforces min_pane_width protection (160 / 400 = 0.40..=0.60).
+    // Mouse mapping subtracts divider center and normalizes over available width.
+    assert!(state.update_ratio_from_mouse_x(px(720.0)));
+    let expected = (720.0 - 100.0 - 5.0) / 1910.0;
+    assert!((state.ratio() - expected).abs() < 0.001);
+    let divider_center = 100.0 + 0.5 * 1910.0 + 5.0;
+    assert!(state.update_ratio_from_mouse_x(px(divider_center)));
+    assert!((state.ratio() - 0.5).abs() < 0.001);
+
+    // 400px host with 10px divider: available=390 -> bounds 160/390 ..= 230/390.
     *state.bounds_slot().lock().expect("lock bounds") = Some(Bounds {
         origin: point(px(0.0), px(0.0)),
         size: size(px(400.0), px(400.0)),
     });
-    assert!(state.update_ratio_from_mouse_x(px(40.0)));
-    assert!((state.ratio() - 0.40).abs() < 0.001);
+    let lower = 160.0 / 390.0;
+    let upper = 1.0 - lower;
+    assert!(state.update_ratio_from_mouse_x(px(0.0)));
+    assert!((state.ratio() - lower).abs() < 0.001);
+    assert!(state.update_ratio_from_mouse_x(px(400.0)));
+    assert!((state.ratio() - upper).abs() < 0.001);
+    assert!(state.update_ratio_from_mouse_x(px(5.0 + 0.5 * 390.0)));
+    assert!((state.ratio() - 0.5).abs() < 0.001);
+
+    // Narrow 280px host cannot fit 2*160px + 7px divider -> balanced 0.5 fallback.
+    let mut narrow = SplitViewState::new(0.7).with_divider_width(7.0);
+    *narrow.bounds_slot().lock().expect("lock narrow bounds") = Some(Bounds {
+        origin: point(px(0.0), px(0.0)),
+        size: size(px(280.0), px(300.0)),
+    });
+    narrow.begin_drag();
+    assert!(narrow.update_ratio_from_mouse_x(px(20.0)));
+    assert!((narrow.ratio() - 0.5).abs() < 0.001);
+    assert!(!narrow.update_ratio_from_mouse_x(px(250.0)));
+    assert!((narrow.ratio() - 0.5).abs() < 0.001);
+    assert!(!narrow.set_ratio(0.1));
+    assert!((narrow.ratio() - 0.5).abs() < 0.001);
 
     assert!(state.end_drag());
     assert!(!state.end_drag());
@@ -325,4 +358,111 @@ fn split_view_host_supports_divider_width_and_ratio_persistence_callback(cx: &mu
     assert_eq!(recorded.len(), 2);
     assert!((recorded[0] - 0.68).abs() < 0.001);
     assert!((recorded[1] - SPLIT_VIEW_MAX_RATIO).abs() < 0.001);
+}
+
+#[gpui::test]
+fn split_view_host_double_click_divider_resets_ratio_and_persists(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ThemeManager::init(cx);
+        VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
+    });
+
+    let persisted: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::new()));
+    let persisted_clone = Arc::clone(&persisted);
+
+    let (host, visual_cx) = cx.add_window_view(|_window, cx| {
+        let left = cx.new(|_| EmptyView).into();
+        let right = cx.new(|_| EmptyView).into();
+        SplitViewHost::new("reset-split", left, right, 0.5)
+            .with_divider_width(7.0)
+            .with_on_ratio_changed(Arc::new(move |ratio, _cx| {
+                persisted_clone.lock().expect("lock persisted").push(ratio);
+            }))
+    });
+    visual_cx.simulate_resize(size(px(1200.0), px(600.0)));
+    visual_cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    visual_cx.run_until_parked();
+    visual_cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+
+    visual_cx.update(|_window, cx| {
+        host.update(cx, |h, cx| h.set_ratio(0.72, cx));
+    });
+    visual_cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    visual_cx.run_until_parked();
+    assert!((host.read_with(visual_cx, |h, _| h.ratio()) - 0.72).abs() < 0.001);
+    persisted.lock().expect("lock persisted").clear();
+
+    let divider = visual_cx
+        .debug_bounds("reset-split-divider")
+        .expect("divider bounds");
+    visual_cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: divider.center(),
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual_cx.update(|_window, cx| {
+        assert!((host.read(cx).ratio() - SPLIT_VIEW_DEFAULT_RATIO).abs() < 0.001);
+        assert!(!host.read(cx).is_dragging());
+    });
+    let recorded = persisted.lock().expect("lock persisted").clone();
+    assert_eq!(recorded.len(), 1);
+    assert!((recorded[0] - SPLIT_VIEW_DEFAULT_RATIO).abs() < 0.001);
+}
+
+#[gpui::test]
+fn split_view_host_narrow_container_stays_balanced_without_overflow(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ThemeManager::init(cx);
+        VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
+    });
+
+    let (host, visual_cx) = cx.add_window_view(|_window, cx| {
+        let left = cx.new(|_| EmptyView).into();
+        let right = cx.new(|_| EmptyView).into();
+        SplitViewHost::new("narrow-split", left, right, 0.5).with_divider_width(7.0)
+    });
+    visual_cx.simulate_resize(size(px(280.0), px(300.0)));
+    for _ in 0..3 {
+        visual_cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        visual_cx.run_until_parked();
+    }
+
+    let container = visual_cx
+        .debug_bounds("narrow-split-container")
+        .expect("container bounds");
+    let left = visual_cx
+        .debug_bounds("narrow-split-left")
+        .expect("left pane bounds");
+    let right = visual_cx
+        .debug_bounds("narrow-split-right")
+        .expect("right pane bounds");
+    let left_w = f32::from(left.size.width);
+    let right_w = f32::from(right.size.width);
+    assert!(left_w > 0.0 && right_w > 0.0);
+    assert!(
+        (left_w - right_w).abs() < 1.0,
+        "narrow host should balance panes at 0.5, got left={left_w}, right={right_w}"
+    );
+    assert!(f32::from(left.origin.x) >= f32::from(container.origin.x));
+    assert!(
+        f32::from(right.origin.x) + right_w
+            <= f32::from(container.origin.x) + f32::from(container.size.width) + 0.5,
+        "narrow panes must stay inside container without horizontal overflow"
+    );
+
+    // Once narrow bounds are recorded, programmatic ratio updates also remain balanced.
+    visual_cx.update(|_window, cx| {
+        host.update(cx, |h, cx| h.set_ratio(0.9, cx));
+        assert!((host.read(cx).ratio() - SPLIT_VIEW_DEFAULT_RATIO).abs() < 0.001);
+    });
 }

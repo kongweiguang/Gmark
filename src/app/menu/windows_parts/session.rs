@@ -168,6 +168,7 @@ fn install_prepared_workspace_session(
     let workspace_open = session.workspace_docked_open.unwrap_or(false);
     let workspace_width = session.workspace_panel_width;
     let document_sidebar_open = session.document_sidebar_docked_open.unwrap_or(false);
+    let document_sidebar_width = session.document_sidebar_width;
 
     let handle = composition
         .open_workbench_window_with_builder(cx, options, loading, move |factories, window, cx| {
@@ -209,7 +210,13 @@ fn install_prepared_workspace_session(
             sidebar.set_open(workspace_open, cx);
         });
     }
-    let _ = handle.update(cx, |_wb, window, _cx| window.activate_window());
+    // 文档侧栏宽度必须等生产 `DesktopChromeSlot` 安装后再写入，避免落到 `NoopChromeSlot` 上丢失。
+    let _ = handle.update(cx, |wb, window, cx| {
+        if let Some(width) = document_sidebar_width {
+            wb.set_document_sidebar_width(width, cx);
+        }
+        window.activate_window();
+    });
     true
 }
 

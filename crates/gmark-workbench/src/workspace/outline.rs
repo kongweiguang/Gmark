@@ -17,6 +17,9 @@ use crate::chrome::ChromeSnapshot;
 use crate::contracts::{CommandDispatchResult, OutlineContribution, OutlineEntryContribution};
 use crate::i18n::localize_mode_label;
 use crate::workbench::Workbench;
+use crate::workbench::sidebar_layout::{
+    DOCUMENT_SIDEBAR_DEFAULT_WIDTH, DOCUMENT_SIDEBAR_MIN_WIDTH, normalize_preferred_width,
+};
 
 pub use super::outline_render::{render_document_sidebar_panel, render_outline_sidebar_panel};
 pub use gmark_plugin_sdk::{
@@ -28,9 +31,6 @@ const OUTLINE_ICON: &str = "icon/ui/outline.svg";
 const STRUCTURE_ICON: &str = "icon/ui/code.svg";
 const COLUMNS_ICON: &str = "icon/ui/table.svg";
 const INFO_ICON: &str = "icon/ui/info.svg";
-const OUTLINE_DEFAULT_WIDTH: f32 = 248.0;
-const OUTLINE_MIN_WIDTH: f32 = 200.0;
-const OUTLINE_MAX_WIDTH: f32 = 360.0;
 
 /// 按当前焦点文档格式解析出的右侧文档导航栏标题与图标元数据。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -259,7 +259,7 @@ impl Default for OutlineSidebarState {
     fn default() -> Self {
         Self {
             is_open: true,
-            width: OUTLINE_DEFAULT_WIDTH,
+            width: DOCUMENT_SIDEBAR_DEFAULT_WIDTH,
             collapsed: HashSet::new(),
             selected_entry_id: None,
         }
@@ -274,11 +274,13 @@ impl OutlineSidebarState {
         }
     }
 
-    /// 调整侧栏宽度并钳制在合理区间内。
+    /// 调整侧栏偏好宽度：使用共享最小宽度与防御性存储上限，不再施加 360px 视觉上限。
     pub fn set_width(&mut self, width: f32) {
-        if width.is_finite() {
-            self.width = width.clamp(OUTLINE_MIN_WIDTH, OUTLINE_MAX_WIDTH);
-        }
+        self.width = normalize_preferred_width(
+            width,
+            DOCUMENT_SIDEBAR_MIN_WIDTH,
+            DOCUMENT_SIDEBAR_DEFAULT_WIDTH,
+        );
     }
 
     /// 按最新 `OutlineContribution` 裁剪已失效的折叠/选中 ID，防止跨文档切换残留旧状态。

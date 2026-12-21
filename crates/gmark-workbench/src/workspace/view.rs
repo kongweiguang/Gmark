@@ -5,6 +5,7 @@
 //! 树导航/搜索调度与插槽适配在 `view_nav.rs`，上下文菜单在 `context_menu.rs`，
 //! 异步文件操作弹窗在 `view_ops.rs`。
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -19,6 +20,9 @@ use gpui::{
 };
 
 use crate::workbench::Workbench;
+use crate::workbench::sidebar_layout::{
+    WORKSPACE_SIDEBAR_DEFAULT_WIDTH, WORKSPACE_SIDEBAR_MIN_WIDTH, normalize_preferred_width,
+};
 
 use super::file_ops::{UnconfiguredTrashPort, WorkspaceDeletePlan, WorkspaceTrashPort};
 use super::paths::{file_node_id, normalize_workspace_path, path_identity_eq, path_identity_key};
@@ -29,10 +33,6 @@ use super::tree::{
 };
 use super::view_lazy::find_node_by_path;
 use super::view_search::WorkspaceSearchPanelState;
-
-pub(super) const SIDEBAR_DEFAULT_WIDTH: f32 = 256.0;
-pub(super) const SIDEBAR_MIN_WIDTH: f32 = 200.0;
-pub(super) const SIDEBAR_MAX_WIDTH: f32 = 380.0;
 
 /// 侧栏主标签页：文件树或工作区全文搜索。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -127,7 +127,7 @@ impl Default for WorkspaceSlotMirror {
     fn default() -> Self {
         Self {
             workspace_root: None,
-            sidebar_width: SIDEBAR_DEFAULT_WIDTH,
+            sidebar_width: WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
             sidebar_open: true,
         }
     }
@@ -162,8 +162,10 @@ pub struct WorkspaceSidebarView {
     /// Scroll handle for the virtualized `uniform_list` file tree.
     pub(super) tree_scroll_handle: UniformListScrollHandle,
     pub(super) is_open: bool,
+    /// 用户偏好的持久化宽度；有效渲染宽度不会回写此字段。
     pub(super) width: f32,
-    pub(super) resize_drag: Option<(f32, f32)>,
+    /// 宿主 `Workbench` 本帧注入的有效渲染宽度；仅影响绘制，不写入持久化镜像。
+    pub(super) render_width_override: Cell<Option<f32>>,
     pub(super) slot_mirror: Arc<Mutex<WorkspaceSlotMirror>>,
     pub(super) active_tab: WorkspaceSidebarTab,
     pub(super) show_hidden_files: bool,
@@ -234,8 +236,8 @@ impl WorkspaceSidebarView {
             focus_handle: cx.focus_handle(),
             tree_scroll_handle: UniformListScrollHandle::new(),
             is_open: true,
-            width: SIDEBAR_DEFAULT_WIDTH,
-            resize_drag: None,
+            width: WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
+            render_width_override: Cell::new(None),
             slot_mirror: Arc::new(Mutex::new(WorkspaceSlotMirror::default())),
             active_tab: WorkspaceSidebarTab::Files,
             show_hidden_files: false,
@@ -550,13 +552,38 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 调整侧栏宽度并钳制在合理范围内。
+    /// 调整侧栏偏好宽度：统一按共享最小值与防御性存储上限规范化，绝不施加 380px 视觉上限。
     pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
-        if width.is_finite() {
-            self.width = width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
-            self.sync_slot_mirror();
-            cx.notify();
-        }
+        self.width = normalize_preferred_width(
+            width,
+            WORKSPACE_SIDEBAR_MIN_WIDTH,
+            WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
+        );
+        self.sync_slot_mirror();
+        cx.notify();
+    }
+
+    /// 记录宿主本帧分配的有效渲染宽度；非有限或负值回退到偏好宽度。
+    pub(super) fn set_render_width_override(&self, width: Option<f32>) {
+        self.render_width_override.set(
+            width
+                .filter(|width| width.is_finite() && *width >= 0.0)
+                .map(|width| {
+                    width.min(crate::workbench::sidebar_layout::SIDEBAR_WIDTH_STORAGE_MAX)
+                }),
+        );
+    }
+
+    /// 返回本帧实际绘制宽度：宿主注入有效宽度优先，独立测试渲染回退到偏好宽度。
+    #[must_use]
+    pub(super) fn effective_render_width(&self) -> f32 {
+        self.render_width_override
+            .get()
+            .unwrap_or(self.width)
+            .clamp(
+                0.0,
+                crate::workbench::sidebar_layout::SIDEBAR_WIDTH_STORAGE_MAX,
+            )
     }
 
     #[must_use]

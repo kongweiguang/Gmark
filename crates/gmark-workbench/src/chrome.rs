@@ -173,6 +173,17 @@ pub trait WorkbenchChromeSlot {
         None
     }
 
+    /// 按 `Workbench` 本帧分配的有效宽度渲染文档侧栏；默认委托原方法保持既有插槽兼容。
+    fn render_document_sidebar_with_width(
+        &self,
+        snapshot: &ChromeSnapshot,
+        _effective_width: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.render_document_sidebar(snapshot, window, cx)
+    }
+
     /// 当插槽已挂载专用瞬态浮层视图（如 `CommandPaletteView` / `QuickOpenView`）时，
     /// 由插槽接管该瞬态浮层的唯一渲染；返回 `Some` 时 `Workbench` 绝不再绘制回退 `OverlayStack` 面板。
     fn render_transient_overlay(

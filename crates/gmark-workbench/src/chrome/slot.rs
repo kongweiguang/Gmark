@@ -30,6 +30,9 @@ use crate::chrome::{
 use crate::contracts::DocumentCommand;
 use crate::overlay::TransientOverlayState;
 use crate::workbench::Workbench;
+use crate::workbench::sidebar_layout::{
+    DOCUMENT_SIDEBAR_DEFAULT_WIDTH, DOCUMENT_SIDEBAR_MIN_WIDTH, normalize_preferred_width,
+};
 use crate::workspace::{
     OutlineJumpHandler, OutlineSidebarState, dispatch_outline_jump, render_document_sidebar_panel,
 };
@@ -64,7 +67,7 @@ impl Default for StandardChromeSlot {
             status_bar_config: StatusBarConfig::default(),
             status_bar_callbacks: StatusBarCallbacks::default(),
             document_sidebar_open: false,
-            document_sidebar_width: 240.0,
+            document_sidebar_width: DOCUMENT_SIDEBAR_DEFAULT_WIDTH,
             recent_files_provider: None,
             recent_files_forwarded: Cell::new(false),
         }
@@ -285,12 +288,48 @@ impl StandardChromeSlot {
         )
     }
 
-    /// 配置右侧文档大纲侧栏初始停靠状态与宽度。
+    /// 配置右侧文档大纲侧栏初始停靠状态与宽度，并按共享规范化去除旧 360px 视觉上限。
     pub fn with_document_sidebar(mut self, open: bool, width: f32) -> Self {
         self.document_sidebar_open = open;
-        self.document_sidebar_width = width.max(160.0);
+        self.document_sidebar_width = normalize_preferred_width(
+            width,
+            DOCUMENT_SIDEBAR_MIN_WIDTH,
+            DOCUMENT_SIDEBAR_DEFAULT_WIDTH,
+        );
         self.status_bar_callbacks.document_sidebar_open = open;
         self
+    }
+
+    /// 以本帧有效宽度构建临时大纲状态并渲染；绝不修改 `document_sidebar_width` 持久化偏好。
+    fn render_document_sidebar_at_width(
+        &self,
+        snapshot: &ChromeSnapshot,
+        width: f32,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        if !self.document_sidebar_open {
+            return None;
+        }
+        let state = OutlineSidebarState {
+            is_open: true,
+            width: if width.is_finite() && width >= 0.0 {
+                width
+            } else {
+                self.document_sidebar_width
+            },
+            ..OutlineSidebarState::default()
+        };
+        let jump_wb = self.workbench.clone();
+        let on_jump: OutlineJumpHandler = Rc::new(move |entry, window, cx| {
+            if let Some(wb) = jump_wb.as_ref() {
+                let _ = wb.update(cx, |wb, cx| {
+                    let _ = dispatch_outline_jump(wb, &entry, window, cx);
+                });
+            }
+        });
+        Some(render_document_sidebar_panel(
+            snapshot, &state, on_jump, None, cx,
+        ))
     }
 }
 
@@ -338,25 +377,17 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
         _window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        if !self.document_sidebar_open {
-            return None;
-        }
-        let state = OutlineSidebarState {
-            is_open: true,
-            width: self.document_sidebar_width,
-            ..OutlineSidebarState::default()
-        };
-        let jump_wb = self.workbench.clone();
-        let on_jump: OutlineJumpHandler = Rc::new(move |entry, window, cx| {
-            if let Some(wb) = jump_wb.as_ref() {
-                let _ = wb.update(cx, |wb, cx| {
-                    let _ = dispatch_outline_jump(wb, &entry, window, cx);
-                });
-            }
-        });
-        Some(render_document_sidebar_panel(
-            snapshot, &state, on_jump, None, cx,
-        ))
+        self.render_document_sidebar_at_width(snapshot, self.document_sidebar_width, cx)
+    }
+
+    fn render_document_sidebar_with_width(
+        &self,
+        snapshot: &ChromeSnapshot,
+        effective_width: f32,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.render_document_sidebar_at_width(snapshot, effective_width, cx)
     }
 
     fn render_transient_overlay(
@@ -386,9 +417,11 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
     }
 
     fn set_document_sidebar_width(&mut self, width: f32) {
-        if width.is_finite() {
-            self.document_sidebar_width = width.clamp(200.0, 360.0);
-        }
+        self.document_sidebar_width = normalize_preferred_width(
+            width,
+            DOCUMENT_SIDEBAR_MIN_WIDTH,
+            DOCUMENT_SIDEBAR_DEFAULT_WIDTH,
+        );
     }
 
     fn document_sidebar_open(&self) -> Option<bool> {

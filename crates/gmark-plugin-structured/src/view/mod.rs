@@ -45,9 +45,9 @@ use crate::tabular::TabularState;
 
 /// Default left-pane ratio in Split mode (`0.45` source / `0.55` structure).
 pub const DEFAULT_SPLIT_RATIO: f32 = 0.45;
-/// Minimum allowed left-pane ratio in Split mode (`0.25`, aligned with `SplitViewHost`).
+/// Minimum allowed left-pane ratio in Split mode (`0.1`, aligned with `SplitViewHost`).
 pub const MIN_SPLIT_RATIO: f32 = SPLIT_VIEW_MIN_RATIO;
-/// Maximum allowed left-pane ratio in Split mode (`0.75`, aligned with `SplitViewHost`).
+/// Maximum allowed left-pane ratio in Split mode (`0.9`, aligned with `SplitViewHost`).
 pub const MAX_SPLIT_RATIO: f32 = SPLIT_VIEW_MAX_RATIO;
 /// Width in pixels of the interactive draggable Split divider (`7px`).
 pub const SPLIT_DIVIDER_WIDTH: f32 = SPLIT_VIEW_DIVIDER_WIDTH;
@@ -377,7 +377,7 @@ impl StructuredSurfaceView {
         self.inspector_open
     }
 
-    /// Returns the current Split left-pane ratio in `[0.25, 0.75]`.
+    /// Returns the current Split left-pane ratio in `[0.1, 0.9]` (narrow hosts may tighten further).
     #[must_use]
     pub const fn split_ratio(&self) -> f32 {
         self.split_state.ratio()

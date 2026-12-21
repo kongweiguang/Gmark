@@ -451,6 +451,12 @@ impl super::Workbench {
         self.push_notice(level, message.into(), cx);
     }
 
+    /// 恢复或设置右侧文档侧栏的偏好宽度（仅供会话恢复/宿主写入，渲染有效宽度绝不回写）。
+    pub fn set_document_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        self.chrome_slot.set_document_sidebar_width(width);
+        cx.notify();
+    }
+
     /// 序列化当前整棵 `PaneTree` 与 Chrome 停靠状态为 v10 `WorkspaceSession`。
     #[must_use]
     pub fn serialize_session(&self, cx: &App) -> WorkspaceSession {

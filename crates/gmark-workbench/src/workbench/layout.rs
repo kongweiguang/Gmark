@@ -10,7 +10,13 @@
 
 use crate::chrome::WorkbenchChromeSlot;
 
+use super::sidebar_layout::{
+    DOCUMENT_SIDEBAR_DEFAULT_WIDTH, SidebarGeometry, SidebarWidths,
+    WORKSPACE_SIDEBAR_DEFAULT_WIDTH, resolve_sidebar_geometry,
+};
+
 /// 工作台进入紧凑抽屉降级模式的视口宽度断点（px）。
+pub(super) const COMPACT_DRAWER_BORDER_PX: f32 = 1.0;
 pub const WORKBENCH_COMPACT_BREAKPOINT_PX: f32 = 900.0;
 
 /// 客户端窗口的阴影宽度同时用于布局预算和组件配置，避免自由边尺寸漂移。
@@ -157,6 +163,29 @@ pub fn resolve_workbench_layout(
 }
 
 impl super::Workbench {
+    /// 从当前窗口内容宽度、布局与双侧偏好宽度解析本帧唯一侧栏几何预算。
+    ///
+    /// 偏好宽度只读自插槽，有效宽度绝不回写，确保被动缩放不污染用户持久化的宽度意图。
+    #[must_use]
+    pub(super) fn sidebar_geometry_for_layout(
+        &self,
+        window: &gpui::Window,
+        layout: ResponsiveWorkbenchLayout,
+    ) -> SidebarGeometry {
+        let (content_width, _) = workbench_content_size(window);
+        let preferred = SidebarWidths {
+            workspace: self
+                .workspace_slot
+                .sidebar_width()
+                .unwrap_or(WORKSPACE_SIDEBAR_DEFAULT_WIDTH),
+            document: self
+                .chrome_slot
+                .document_sidebar_width()
+                .unwrap_or(DOCUMENT_SIDEBAR_DEFAULT_WIDTH),
+        };
+        resolve_sidebar_geometry(content_width, layout, preferred, self.pane_tree.root())
+    }
+
     /// 以可见工作台宽度计算布局，客户端窗口阴影不得占用侧栏预算。
     #[must_use]
     pub fn responsive_layout(&self, window: &gpui::Window) -> ResponsiveWorkbenchLayout {
@@ -207,13 +236,23 @@ impl super::Workbench {
                 self.modal_aux.compact_drawer_dismissed_document = false;
             }
         }
-        resolve_workbench_layout(
+        let layout = resolve_workbench_layout(
             width,
             ws_open,
             doc_open,
             self.modal_aux.compact_drawer_dismissed_workspace,
             self.modal_aux.compact_drawer_dismissed_document,
-        )
+        );
+        // 紧凑抽屉模式不得保留侧栏缩放拖拽：一旦进入紧凑态立即清空，避免残留预览状态。
+        if layout.is_compact
+            && matches!(
+                self.modal_aux.resize_drag,
+                Some(super::resize_drag::WorkbenchResizeDrag::Sidebar { .. })
+            )
+        {
+            self.modal_aux.resize_drag = None;
+        }
+        layout
     }
 
     /// 返回左侧工作区侧栏当前是否处于打开状态（供菜单栏实时勾选态消费）。
@@ -282,10 +321,12 @@ impl super::Workbench {
     }
 
     /// 渲染 `<900px` 紧凑视口下的半透明遮罩与左右悬浮覆盖抽屉层。
+    /// 抽屉宽度以 `SidebarWidths` 成对传入，避免参数列表膨胀触发 clippy::too_many_arguments。
     pub(super) fn render_compact_drawer_layers(
         &self,
         drawer_workspace: Option<gpui::AnyElement>,
         drawer_document: Option<gpui::AnyElement>,
+        drawer_widths: SidebarWidths,
         theme: &gmark_ui::theme::Theme,
         visual_prefs: gmark_ui::theme::workbench::ResolvedVisualPreferences,
         cx: &gpui::Context<Self>,
@@ -327,6 +368,8 @@ impl super::Workbench {
                     .bottom_0()
                     .left_0()
                     .h_full()
+                    .w(gpui::px(drawer_widths.workspace.max(0.0)))
+                    .overflow_hidden()
                     .bg(elevated.background)
                     .border_r_1()
                     .border_color(elevated.border)
@@ -348,6 +391,8 @@ impl super::Workbench {
                     .bottom_0()
                     .right_0()
                     .h_full()
+                    .w(gpui::px(drawer_widths.document.max(0.0)))
+                    .overflow_hidden()
                     .bg(elevated.background)
                     .border_l_1()
                     .border_color(elevated.border)

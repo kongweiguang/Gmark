@@ -60,15 +60,21 @@ pub use tabs::{
 };
 pub use tabs_drag::TabDragPayload;
 pub use workbench::{
-    CloseRequestOutcome, CloseStepOutcome, ClosedTabRecord, EMPTY_ACTION_FONT_SIZE,
+    COMPACT_DRAWER_SCRIM_MARGIN, CloseRequestOutcome, CloseStepOutcome, ClosedTabRecord,
+    DOCUMENT_SIDEBAR_DEFAULT_WIDTH, DOCUMENT_SIDEBAR_MIN_WIDTH, EMPTY_ACTION_FONT_SIZE,
     EMPTY_MAX_RECENT_FILES, EMPTY_RECENT_NAME_FONT_SIZE, EMPTY_RECENT_PATH_FONT_SIZE,
     EMPTY_SECTION_FONT_SIZE, EMPTY_SHORTCUT_FONT_SIZE, EMPTY_SUBTITLE_FONT_SIZE,
     EMPTY_TITLE_FONT_SIZE, EmptyWorkbenchActionItem, EmptyWorkbenchActionKind, EmptyWorkbenchModel,
     EmptyWorkbenchRecentItem, EmptyWorkbenchView, ExportCommandHandler, ExternalDropHandler,
-    ExternalFolderDropHandler, MAX_CLOSED_TABS_HISTORY, OpenLocalLinkHandler,
-    ResponsiveWorkbenchLayout, SaveAsPromptHandler, SaveAsPromptRequest, SidebarPresentation,
-    SymbolNavigationCandidate, SymbolNavigationKind, SymbolNavigationPlan, ViewModeFallbackHandler,
-    WORKBENCH_COMPACT_BREAKPOINT_PX, Workbench, WorkbenchEvent, filter_symbol_candidates,
-    plan_symbol_navigation, resolve_workbench_layout, symbol_language_badge,
+    ExternalFolderDropHandler, MAX_CLOSED_TABS_HISTORY, OpenLocalLinkHandler, PANE_LEAF_MIN_HEIGHT,
+    PANE_LEAF_MIN_WIDTH, ResponsiveWorkbenchLayout, SIDEBAR_WIDTH_STORAGE_MAX,
+    SINGLE_EDITOR_MIN_WIDTH, SaveAsPromptHandler, SaveAsPromptRequest, SidebarGeometry,
+    SidebarPresentation, SidebarSide, SidebarWidths, SymbolNavigationCandidate,
+    SymbolNavigationKind, SymbolNavigationPlan, ViewModeFallbackHandler,
+    WORKBENCH_COMPACT_BREAKPOINT_PX, WORKSPACE_SIDEBAR_DEFAULT_WIDTH, WORKSPACE_SIDEBAR_MIN_WIDTH,
+    Workbench, WorkbenchEvent, allocate_two_widths, filter_symbol_candidates,
+    normalize_preferred_width, pane_tree_min_height, pane_tree_min_width, plan_symbol_navigation,
+    resolve_sidebar_drag_width, resolve_sidebar_geometry, resolve_workbench_layout,
+    symbol_language_badge,
 };
 pub use workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};

@@ -99,6 +99,55 @@ pub(super) struct DesktopChromeSlot {
     pub(super) update_panel: Entity<UpdatePanelView>,
 }
 
+impl DesktopChromeSlot {
+    /// 以可选本帧有效宽度渲染交互式大纲；仅覆盖临时快照宽度，绝不回写偏好宽度。
+    fn render_outline_at_width(
+        &self,
+        snapshot: &ChromeSnapshot,
+        effective_width: Option<f32>,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        if !self.document_sidebar_open.load(Ordering::Acquire) {
+            return None;
+        }
+        let state_snapshot = {
+            let mut state = self.outline_state.borrow_mut();
+            state.is_open = true;
+            state.prune_against(&snapshot.outline);
+            let mut rendered = state.clone();
+            if let Some(width) = effective_width.filter(|width| width.is_finite() && *width >= 0.0)
+            {
+                rendered.width = width;
+            }
+            rendered
+        };
+        let jump_wb = self.workbench.clone();
+        let jump_state = Rc::clone(&self.outline_state);
+        let on_jump: OutlineJumpHandler = Rc::new(move |entry, window, cx| {
+            jump_state.borrow_mut().selected_entry_id = Some(entry.id.clone());
+            let _ = jump_wb.update(cx, |wb, cx| {
+                let _ = dispatch_outline_jump(wb, &entry, window, cx);
+                cx.notify();
+            });
+        });
+
+        let toggle_wb = self.workbench.clone();
+        let toggle_state = Rc::clone(&self.outline_state);
+        let on_toggle: OutlineToggleHandler = Rc::new(move |entry_id, _window, cx| {
+            toggle_state.borrow_mut().toggle_collapsed(&entry_id);
+            let _ = toggle_wb.update(cx, |_, cx| cx.notify());
+        });
+
+        Some(render_document_sidebar_panel(
+            snapshot,
+            &state_snapshot,
+            on_jump,
+            Some(on_toggle),
+            cx,
+        ))
+    }
+}
+
 impl WorkbenchChromeSlot for DesktopChromeSlot {
     fn render_titlebar(
         &self,
@@ -174,39 +223,17 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
         _window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        if !self.document_sidebar_open.load(Ordering::Acquire) {
-            return None;
-        }
-        let state_snapshot = {
-            let mut state = self.outline_state.borrow_mut();
-            state.is_open = true;
-            state.prune_against(&snapshot.outline);
-            state.clone()
-        };
-        let jump_wb = self.workbench.clone();
-        let jump_state = Rc::clone(&self.outline_state);
-        let on_jump: OutlineJumpHandler = Rc::new(move |entry, window, cx| {
-            jump_state.borrow_mut().selected_entry_id = Some(entry.id.clone());
-            let _ = jump_wb.update(cx, |wb, cx| {
-                let _ = dispatch_outline_jump(wb, &entry, window, cx);
-                cx.notify();
-            });
-        });
+        self.render_outline_at_width(snapshot, None, cx)
+    }
 
-        let toggle_wb = self.workbench.clone();
-        let toggle_state = Rc::clone(&self.outline_state);
-        let on_toggle: OutlineToggleHandler = Rc::new(move |entry_id, _window, cx| {
-            toggle_state.borrow_mut().toggle_collapsed(&entry_id);
-            let _ = toggle_wb.update(cx, |_, cx| cx.notify());
-        });
-
-        Some(render_document_sidebar_panel(
-            snapshot,
-            &state_snapshot,
-            on_jump,
-            Some(on_toggle),
-            cx,
-        ))
+    fn render_document_sidebar_with_width(
+        &self,
+        snapshot: &ChromeSnapshot,
+        effective_width: f32,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.render_outline_at_width(snapshot, Some(effective_width), cx)
     }
 
     fn render_transient_overlay(

@@ -26,6 +26,7 @@ mod navigation_runtime;
 mod render;
 mod resize_drag;
 mod shared_chrome_slot;
+pub mod sidebar_layout;
 mod symbol_nav;
 mod symbol_nav_model;
 mod tab_actions;
@@ -71,6 +72,14 @@ pub use hooks::{
 pub use layout::{
     ResponsiveWorkbenchLayout, SidebarPresentation, WORKBENCH_COMPACT_BREAKPOINT_PX,
     resolve_workbench_layout,
+};
+pub use sidebar_layout::{
+    COMPACT_DRAWER_SCRIM_MARGIN, DOCUMENT_SIDEBAR_DEFAULT_WIDTH, DOCUMENT_SIDEBAR_MIN_WIDTH,
+    PANE_LEAF_MIN_HEIGHT, PANE_LEAF_MIN_WIDTH, SIDEBAR_WIDTH_STORAGE_MAX, SINGLE_EDITOR_MIN_WIDTH,
+    SidebarGeometry, SidebarSide, SidebarWidths, WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
+    WORKSPACE_SIDEBAR_MIN_WIDTH, allocate_two_widths, normalize_preferred_width,
+    pane_tree_min_height, pane_tree_min_width, resolve_effective_split_ratio,
+    resolve_sidebar_drag_width, resolve_sidebar_geometry,
 };
 pub use symbol_nav_model::{
     SymbolNavigationCandidate, SymbolNavigationKind, SymbolNavigationPlan,

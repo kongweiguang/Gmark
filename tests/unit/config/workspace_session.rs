@@ -268,20 +268,35 @@ fn workspace_panel_width_is_finite_and_bounded_before_persistence() {
     upsert_workspace_session_with_dirs(&bounded, &dirs).unwrap();
     assert_eq!(
         read_workspace_sessions_with_dirs(&dirs).unwrap()[0].workspace_panel_width,
-        Some(360.0)
+        Some(900.0)
     );
 
-    let mut invalid = session(uuid::Uuid::new_v4(), "invalid.md", false);
-    invalid.workspace_panel_width = Some(f32::NAN);
-    upsert_workspace_session_with_dirs(&invalid, &dirs).unwrap();
+    for invalid_width in [f32::NAN, f32::INFINITY, -10.0, 0.0] {
+        let mut invalid = session(uuid::Uuid::new_v4(), "invalid.md", false);
+        invalid.workspace_panel_width = Some(invalid_width);
+        upsert_workspace_session_with_dirs(&invalid, &dirs).unwrap();
+        let restored = read_workspace_sessions_with_dirs(&dirs).unwrap();
+        assert_eq!(
+            restored
+                .iter()
+                .find(|session| session.id == invalid.id)
+                .unwrap()
+                .workspace_panel_width,
+            None
+        );
+    }
+
+    let mut capped = session(uuid::Uuid::new_v4(), "capped.md", false);
+    capped.workspace_panel_width = Some(999_999.0);
+    upsert_workspace_session_with_dirs(&capped, &dirs).unwrap();
     let restored = read_workspace_sessions_with_dirs(&dirs).unwrap();
     assert_eq!(
         restored
             .iter()
-            .find(|session| session.id == invalid.id)
+            .find(|session| session.id == capped.id)
             .unwrap()
             .workspace_panel_width,
-        None
+        Some(32_768.0)
     );
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -473,13 +488,41 @@ fn document_sidebar_session_fields_round_trip_with_bounds() {
     let root = temp_root("document-sidebar");
     let dirs = AppDirs::from_root(&root);
     let mut value = session(uuid::Uuid::new_v4(), "notes.md", false);
-    value.document_sidebar_width = Some(480.0);
+    value.document_sidebar_width = Some(650.0);
     value.document_sidebar_docked_open = Some(true);
     upsert_workspace_session_with_dirs(&value, &dirs).unwrap();
 
     let restored = read_workspace_sessions_with_dirs(&dirs).unwrap();
-    assert_eq!(restored[0].document_sidebar_width, Some(360.0));
+    assert_eq!(restored[0].document_sidebar_width, Some(650.0));
     assert_eq!(restored[0].document_sidebar_docked_open, Some(true));
+
+    for invalid_width in [f32::NAN, f32::INFINITY, -10.0, 0.0] {
+        let mut invalid = session(uuid::Uuid::new_v4(), "invalid-doc.md", false);
+        invalid.document_sidebar_width = Some(invalid_width);
+        upsert_workspace_session_with_dirs(&invalid, &dirs).unwrap();
+        let restored = read_workspace_sessions_with_dirs(&dirs).unwrap();
+        assert_eq!(
+            restored
+                .iter()
+                .find(|item| item.id == invalid.id)
+                .unwrap()
+                .document_sidebar_width,
+            None
+        );
+    }
+
+    let mut capped = session(uuid::Uuid::new_v4(), "capped-doc.md", false);
+    capped.document_sidebar_width = Some(999_999.0);
+    upsert_workspace_session_with_dirs(&capped, &dirs).unwrap();
+    let restored = read_workspace_sessions_with_dirs(&dirs).unwrap();
+    assert_eq!(
+        restored
+            .iter()
+            .find(|item| item.id == capped.id)
+            .unwrap()
+            .document_sidebar_width,
+        Some(32_768.0)
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 

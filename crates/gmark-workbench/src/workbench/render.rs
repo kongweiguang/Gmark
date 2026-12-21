@@ -30,6 +30,7 @@ use crate::pane_tree::{FocusDirection, PaneId, PaneNode, PaneSplitDirection, Spl
 use crate::tabs::{PaneTabStripCallbacks, render_pane_tab_strip};
 
 use super::Workbench;
+use super::layout::COMPACT_DRAWER_BORDER_PX;
 
 impl Render for Workbench {
     /// Linux 客户端装饰复用框架边框以保持贴靠、缩放命中区及平台 inset 一致。
@@ -49,6 +50,32 @@ impl Render for Workbench {
         let vp = window.viewport_size();
         self.modal_aux.last_window_viewport = Some((f32::from(vp.width), f32::from(vp.height)));
         let layout = self.sync_and_resolve_layout(window);
+        let mut sidebar_geometry = self.sidebar_geometry_for_layout(window, layout);
+        // 侧栏拖拽预览期间：拖拽侧用 preview_width、对侧冻结在 opposite_effective_width，
+        // 绝不把预览值写回插槽偏好，保证 Escape 可干净取消且对侧不跳动。
+        if let Some(super::resize_drag::WorkbenchResizeDrag::Sidebar {
+            side,
+            preview_width,
+            opposite_effective_width,
+            ..
+        }) = &self.modal_aux.resize_drag
+        {
+            let (content_width, _) = super::layout::workbench_content_size(window);
+            match side {
+                super::sidebar_layout::SidebarSide::Workspace => {
+                    sidebar_geometry.effective.workspace = *preview_width;
+                    sidebar_geometry.effective.document = *opposite_effective_width;
+                }
+                super::sidebar_layout::SidebarSide::Document => {
+                    sidebar_geometry.effective.workspace = *opposite_effective_width;
+                    sidebar_geometry.effective.document = *preview_width;
+                }
+            }
+            sidebar_geometry.editor_width = (content_width
+                - sidebar_geometry.effective.workspace
+                - sidebar_geometry.effective.document)
+                .max(0.0);
+        }
         let mut chrome_snapshot = self.chrome_snapshot(cx);
         chrome_snapshot.effective_workspace_sidebar_open =
             Some(layout.workspace_sidebar != super::SidebarPresentation::Hidden);
@@ -58,22 +85,34 @@ impl Render for Workbench {
         let titlebar = self
             .chrome_slot
             .render_titlebar(&chrome_snapshot, window, cx);
+        // 抽屉外层容器自带 1px 边框：内部组件按 effective - border 绘制，保证总占宽严格等于有效预算。
+        let workspace_render_width = if layout.workspace_sidebar.is_drawer() {
+            (sidebar_geometry.effective.workspace - COMPACT_DRAWER_BORDER_PX).max(0.0)
+        } else {
+            sidebar_geometry.effective.workspace
+        };
+        let document_render_width = if layout.document_sidebar.is_drawer() {
+            (sidebar_geometry.effective.document - COMPACT_DRAWER_BORDER_PX).max(0.0)
+        } else {
+            sidebar_geometry.effective.document
+        };
         let workspace_sidebar = if layout.workspace_sidebar != super::SidebarPresentation::Hidden {
-            self.workspace_slot
-                .render_sidebar(&workspace_snapshot, window, cx)
+            self.workspace_slot.render_sidebar_with_width(
+                &workspace_snapshot,
+                workspace_render_width,
+                window,
+                cx,
+            )
         } else {
             None
         };
         let document_sidebar = if layout.document_sidebar != super::SidebarPresentation::Hidden {
-            self.chrome_slot
-                .render_document_sidebar(&chrome_snapshot, window, cx)
-                .map(|el| {
-                    if layout.document_sidebar.is_docked() {
-                        self.wrap_document_sidebar_with_resize(el, cx)
-                    } else {
-                        el
-                    }
-                })
+            self.chrome_slot.render_document_sidebar_with_width(
+                &chrome_snapshot,
+                document_render_width,
+                window,
+                cx,
+            )
         } else {
             None
         };
@@ -87,9 +126,21 @@ impl Render for Workbench {
         } else {
             (document_sidebar, None)
         };
+        // 停靠手柄必须作为主行最后挂载的绝对覆盖层：若包裹在侧栏 flex 子项内，
+        // 其跨越边界的右/左 4px 命中区与强调条会被后续的 pane 容器遮挡。
+        let workspace_resize_handle = (layout.workspace_sidebar.is_docked()
+            && docked_workspace.is_some())
+        .then(|| {
+            self.render_workspace_sidebar_resize_handle(sidebar_geometry.effective.workspace, cx)
+        });
+        let document_resize_handle =
+            (layout.document_sidebar.is_docked() && docked_document.is_some()).then(|| {
+                self.render_document_sidebar_resize_handle(sidebar_geometry.effective.document, cx)
+            });
         let drawer_layers = self.render_compact_drawer_layers(
             drawer_workspace,
             drawer_document,
+            sidebar_geometry.effective,
             &theme,
             visual_prefs,
             cx,
@@ -99,8 +150,16 @@ impl Render for Workbench {
             .render_status_bar(&chrome_snapshot, window, cx);
         let resize_backdrop = self.render_resize_drag_backdrop(window, cx);
 
-        let pane_tree_element =
-            self.render_pane_node(self.pane_tree.root(), Vec::new(), &theme, divider_color, cx);
+        let (pane_width, pane_height) =
+            self.pane_tree_container_size(window, theme.dimensions.status_bar_height);
+        let pane_tree_element = self.render_pane_node(
+            self.pane_tree.root(),
+            Vec::new(),
+            (pane_width, pane_height),
+            &theme,
+            divider_color,
+            cx,
+        );
 
         // 窗口级浮层单一真值：模态弹窗由 OverlayStack 统一呈现；瞬态浮层优先交由已挂载的
         // 专用视图（CommandPaletteView / QuickOpenView）单点呈现，未接管时再回退至 OverlayStack，
@@ -323,6 +382,11 @@ impl Render for Workbench {
                 if this.overlays.has_modal() {
                     return;
                 }
+                // 活动缩放拖拽优先由 Escape 取消，先于状态选择器等后续按键处理。
+                if event.keystroke.key == "escape" && this.cancel_resize_drag(cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.handle_status_picker_key_down(event, window, cx) {
                     cx.stop_propagation();
                 }
@@ -377,6 +441,8 @@ impl Render for Workbench {
                             .child(pane_tree_element),
                     )
                     .when_some(docked_document, |this, element| this.child(element))
+                    .when_some(workspace_resize_handle, |this, element| this.child(element))
+                    .when_some(document_resize_handle, |this, element| this.child(element))
                     .children(drawer_layers),
             )
             .when_some(status_bar, |this, element| this.child(element))
@@ -400,14 +466,21 @@ impl Render for Workbench {
 }
 
 impl Workbench {
+    /// 递归渲染 `PaneTree`：每一层按像素最小约束解析有效比例，使用 `flex_grow` 均分除 1px 分隔线外的空间。
+    ///
+    /// 传入当前节点 `node_size: (width, height)` 使渲染几何与拖拽几何共享同一份可用跨度数学，
+    /// 避免 `.w(relative(ratio))` + 1px 产生的比例漂移；活动拖拽节点优先使用 `preview_ratio`。
+    /// 尺寸以元组成对传入，与 `pane_tree_container_size` 的返回值类型一致，避免参数列表膨胀。
     fn render_pane_node(
         &self,
         node: &PaneNode,
         path: Vec<bool>,
+        node_size: (f32, f32),
         theme: &Theme,
         divider_color: Hsla,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let (node_width, node_height) = node_size;
         match node {
             PaneNode::Leaf(pane_id) => self.render_pane_leaf(*pane_id, theme, cx),
             PaneNode::Split {
@@ -416,31 +489,76 @@ impl Workbench {
                 first,
                 second,
             } => {
+                let active_ratio = match &self.modal_aux.resize_drag {
+                    Some(super::resize_drag::WorkbenchResizeDrag::PaneSplit {
+                        path: drag_path,
+                        preview_ratio,
+                        ..
+                    }) if *drag_path == path => *preview_ratio,
+                    _ => *ratio,
+                };
+                let span = match axis {
+                    SplitAxis::Horizontal => node_width,
+                    SplitAxis::Vertical => node_height,
+                };
+                let effective_ratio = super::sidebar_layout::resolve_effective_split_ratio(
+                    *axis,
+                    active_ratio,
+                    first,
+                    second,
+                    span,
+                );
+                let available = (span - 1.0).max(1.0);
+                let first_span = available * effective_ratio;
+                let second_span = available * (1.0 - effective_ratio);
+                let (first_w, first_h, second_w, second_h) = match axis {
+                    SplitAxis::Horizontal => (first_span, node_height, second_span, node_height),
+                    SplitAxis::Vertical => (node_width, first_span, node_width, second_span),
+                };
                 let mut first_path = path.clone();
                 first_path.push(false);
                 let mut second_path = path.clone();
                 second_path.push(true);
-                let first_el = self.render_pane_node(first, first_path, theme, divider_color, cx);
-                let second_el =
-                    self.render_pane_node(second, second_path, theme, divider_color, cx);
-                let divider = self.render_split_divider(
+                let first_el = self.render_pane_node(
+                    first,
+                    first_path,
+                    (first_w, first_h),
+                    theme,
+                    divider_color,
+                    cx,
+                );
+                let second_el = self.render_pane_node(
+                    second,
+                    second_path,
+                    (second_w, second_h),
+                    theme,
+                    divider_color,
+                    cx,
+                );
+                let divider = self.render_split_divider(*axis, divider_color);
+                // 交互手柄必须挂在分割容器最后：作为绝对覆盖子项压在两块窗格之上，
+                // 否则跨越 1px 分隔线的另一半命中区与强调条会被 second 窗格遮挡。
+                let split_handle = self.render_split_handle(
                     *axis,
                     path,
-                    divider_color,
+                    first_span,
                     theme.dimensions.status_bar_height,
                     cx,
                 );
                 match axis {
                     SplitAxis::Horizontal => div()
+                        .relative()
                         .size_full()
                         .flex()
                         .flex_row()
                         .overflow_hidden()
                         .child(
                             div()
-                                .w(relative(*ratio))
+                                .flex_grow(effective_ratio)
+                                .flex_basis(px(0.0))
                                 .h_full()
                                 .min_w(px(0.0))
+                                .min_h(px(0.0))
                                 .flex()
                                 .flex_col()
                                 .overflow_hidden()
@@ -449,24 +567,30 @@ impl Workbench {
                         .child(divider)
                         .child(
                             div()
-                                .flex_1()
+                                .flex_grow((1.0 - effective_ratio).max(0.0))
+                                .flex_basis(px(0.0))
                                 .h_full()
                                 .min_w(px(0.0))
+                                .min_h(px(0.0))
                                 .flex()
                                 .flex_col()
                                 .overflow_hidden()
                                 .child(second_el),
                         )
+                        .child(split_handle)
                         .into_any_element(),
                     SplitAxis::Vertical => div()
+                        .relative()
                         .size_full()
                         .flex()
                         .flex_col()
                         .overflow_hidden()
                         .child(
                             div()
-                                .h(relative(*ratio))
+                                .flex_grow(effective_ratio)
+                                .flex_basis(px(0.0))
                                 .w_full()
+                                .min_w(px(0.0))
                                 .min_h(px(0.0))
                                 .flex()
                                 .flex_col()
@@ -476,14 +600,17 @@ impl Workbench {
                         .child(divider)
                         .child(
                             div()
-                                .flex_1()
+                                .flex_grow((1.0 - effective_ratio).max(0.0))
+                                .flex_basis(px(0.0))
                                 .w_full()
+                                .min_w(px(0.0))
                                 .min_h(px(0.0))
                                 .flex()
                                 .flex_col()
                                 .overflow_hidden()
                                 .child(second_el),
                         )
+                        .child(split_handle)
                         .into_any_element(),
                 }
             }

@@ -118,10 +118,24 @@ pub trait WorkbenchWorkspaceSlot {
         None
     }
 
+    /// 按 `Workbench` 本帧分配的有效宽度渲染侧栏；默认委托原渲染方法保持既有插槽兼容。
+    fn render_sidebar_with_width(
+        &self,
+        snapshot: &WorkspaceSlotSnapshot,
+        _effective_width: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.render_sidebar(snapshot, window, cx)
+    }
+
     /// 返回工作区停靠面板宽度（供 `WorkspaceSession` 持久化）。
     fn sidebar_width(&self) -> Option<f32> {
         None
     }
+
+    /// 更新左侧工作区停靠面板偏好宽度（供 `Workbench` 统一拖拽和双击重置调用）。
+    fn set_sidebar_width(&mut self, _width: f32, _cx: &mut App) {}
 
     /// 返回工作区停靠面板是否处于打开状态。
     fn sidebar_open(&self) -> Option<bool> {

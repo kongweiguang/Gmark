@@ -5,7 +5,7 @@
 //! 关键不变量：
 //! - 单一实体通过内部的 `SourceSurfaceView` 持有唯一一份 `DocumentLease`，右侧实时
 //!   `SvgPreviewView` 通过 `from_borrowed_handle` 共享只读句柄，零额外租约，避免关闭流程租约计数失配；
-//! - `Split` 模式直接复用 `gmark_plugin_sdk::SplitViewHost`（7px 可拖拽分隔线、`[0.25, 0.75]` 钳制与最小宽保护）；
+//! - `Split` 模式直接复用 `gmark_plugin_sdk::SplitViewHost`（可拖拽分隔线、`[0.1, 0.9]` 全局钳制与分隔线感知最小宽保护）；
 //! - `Source` / `Split` / `Preview` 三态全部在实体内部原地无损切换，无需组合根 `replace_tab_item` 胶水。
 
 mod commands;
@@ -316,7 +316,7 @@ impl SvgDocumentView {
         self.split_host.read(cx).ratio()
     }
 
-    /// 调整分屏左栏占比（自动钳制在 `[0.25, 0.75]`）。
+    /// 调整分屏左栏占比（全局钳制在 `[0.1, 0.9]`，窄容器按分隔线感知最小宽收紧）。
     pub fn set_split_ratio(&mut self, ratio: f32, cx: &mut Context<Self>) {
         self.split_host
             .update(cx, |host, cx| host.set_ratio(ratio, cx));

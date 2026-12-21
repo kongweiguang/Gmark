@@ -52,6 +52,18 @@ impl WorkbenchChromeSlot for SharedChromeSlot {
             .borrow()
             .render_document_sidebar(snapshot, window, cx)
     }
+    /// 将本帧有效宽度透传给底层插槽，由底层决定只覆盖绘制宽度而不改偏好。
+    fn render_document_sidebar_with_width(
+        &self,
+        snapshot: &ChromeSnapshot,
+        effective_width: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.0
+            .borrow()
+            .render_document_sidebar_with_width(snapshot, effective_width, window, cx)
+    }
     /// 瞬态浮层的接管决定仍由原插槽同步返回。
     fn render_transient_overlay(
         &self,

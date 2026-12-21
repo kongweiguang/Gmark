@@ -518,19 +518,12 @@ impl WorkspaceSidebarSlot {
     pub fn view(&self) -> &Entity<WorkspaceSidebarView> {
         &self.view
     }
-}
 
-impl WorkbenchWorkspaceSlot for WorkspaceSidebarSlot {
-    fn workspace_root(&self) -> Option<PathBuf> {
-        self.mirror
-            .lock()
-            .ok()
-            .and_then(|mirror| mirror.workspace_root.clone())
-    }
-
-    fn render_sidebar(
+    /// 在单帧渲染前注入有效宽度并复用既有焦点同步逻辑；绝不修改持久化偏好宽度。
+    fn render_sidebar_at_width(
         &self,
         snapshot: &WorkspaceSlotSnapshot,
+        effective_width: Option<f32>,
         _window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
@@ -540,6 +533,7 @@ impl WorkbenchWorkspaceSlot for WorkspaceSidebarSlot {
         }
         let focused_changed = {
             let view = self.view.read(cx);
+            view.set_render_width_override(effective_width);
             match (
                 view.focused_file_path.as_deref(),
                 snapshot.focused_file_path.as_deref(),
@@ -557,9 +551,42 @@ impl WorkbenchWorkspaceSlot for WorkspaceSidebarSlot {
         }
         Some(self.view.clone().into_any_element())
     }
+}
+
+impl WorkbenchWorkspaceSlot for WorkspaceSidebarSlot {
+    fn workspace_root(&self) -> Option<PathBuf> {
+        self.mirror
+            .lock()
+            .ok()
+            .and_then(|mirror| mirror.workspace_root.clone())
+    }
+
+    fn render_sidebar(
+        &self,
+        snapshot: &WorkspaceSlotSnapshot,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.render_sidebar_at_width(snapshot, None, window, cx)
+    }
+
+    fn render_sidebar_with_width(
+        &self,
+        snapshot: &WorkspaceSlotSnapshot,
+        effective_width: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.render_sidebar_at_width(snapshot, Some(effective_width), window, cx)
+    }
 
     fn sidebar_width(&self) -> Option<f32> {
         self.mirror.lock().ok().map(|mirror| mirror.sidebar_width)
+    }
+
+    /// 将 `Workbench` 统一拖拽/双击重置的偏好宽度写入底层视图并同步持久化镜像。
+    fn set_sidebar_width(&mut self, width: f32, cx: &mut App) {
+        self.view.update(cx, |view, cx| view.set_width(width, cx));
     }
 
     fn sidebar_open(&self) -> Option<bool> {

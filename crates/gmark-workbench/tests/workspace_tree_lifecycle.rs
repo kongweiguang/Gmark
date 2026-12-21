@@ -755,6 +755,45 @@ fn keyboard_tree_navigation_and_context_menu_isolate_keys(cx: &mut TestAppContex
     });
 }
 
+/// 请求 180px 时必须被最小宽度钳制到 200px，且根行五按钮完整落在侧栏内。
+#[gpui::test]
+fn root_toolbar_min_width_clamps_to_200px_and_fits(cx: &mut TestAppContext) {
+    init_sidebar_test(cx);
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path().to_path_buf();
+    fs::write(root.join("readme.md"), "# readme").expect("readme");
+    let (sidebar, visual_cx) = sidebar_for_root(cx, &root);
+    visual_cx.update(|_window, cx| {
+        sidebar.update(cx, |view, cx| view.set_width(180.0, cx));
+    });
+    visual_cx.simulate_resize(size(px(1280.0), px(800.0)));
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
+    let sidebar_bounds = visual_cx
+        .debug_bounds("wb-workspace-sidebar")
+        .expect("sidebar bounds");
+    assert!((f32::from(sidebar_bounds.size.width) - 200.0).abs() <= 1.0);
+    let toolbar_bounds = visual_cx
+        .debug_bounds("wb-workspace-root-toolbar")
+        .expect("toolbar bounds");
+    assert!(
+        toolbar_bounds.right() <= sidebar_bounds.right(),
+        "toolbar must fit inside minimum sidebar width: toolbar={toolbar_bounds:?} sidebar={sidebar_bounds:?}"
+    );
+    for id in [
+        "wb-root-toolbar-new-file",
+        "wb-root-toolbar-new-folder",
+        "wb-root-toolbar-refresh",
+        "wb-root-toolbar-collapse-all",
+        "wb-root-toolbar-locate",
+    ] {
+        let bounds = visual_cx.debug_bounds(id).expect("toolbar button bounds");
+        assert!(
+            bounds.left() >= sidebar_bounds.left() && bounds.right() <= sidebar_bounds.right(),
+            "toolbar button {id} must render inside minimum sidebar: button={bounds:?} sidebar={sidebar_bounds:?}"
+        );
+    }
+}
+
 /// 200px 窄侧栏下根行五个工具栏按钮必须完整落在侧栏右边界以内。
 #[gpui::test]
 fn root_toolbar_fits_inside_200px_sidebar(cx: &mut TestAppContext) {

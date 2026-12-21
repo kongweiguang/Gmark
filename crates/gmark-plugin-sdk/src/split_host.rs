@@ -3,8 +3,9 @@
 //! 跨插件复用的左右可拖拽分屏组合器（`SplitViewHost` 与共享状态/渲染原语）。
 //!
 //! 关键不变量：
-//! - 分隔线宽度固定 7px，拖拽比例钳制在 `[0.25, 0.75]`，左右面板均设最小宽保护；
+//! - 分隔线宽度默认 7px，全局占比钳制在 `[0.1, 0.9]`，并按容器可用宽度与左右最小面板宽度动态收紧；
 //! - 同时绑定 `on_mouse_up` 与 `on_mouse_up_out` 防止鼠标拖出容器松开导致卡死；
+//! - 双击分隔线恢复默认 `0.5` 占比；
 //! - 所有视觉表面、边框与手柄颜色统一经 `WorkbenchThemeTokens::material` 解析，零裸色。
 
 use std::sync::{Arc, Mutex};
@@ -14,16 +15,16 @@ use gmark_ui::theme::{SurfaceKind, Theme, ThemeColors, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Context, InteractiveElement as _, IntoElement, MouseButton,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Render, SharedString, Styled, Window,
-    canvas, div, px, relative,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Render, SharedString,
+    Styled, Window, canvas, div, px,
 };
 
 /// 通用分屏默认左栏占比。
 pub const SPLIT_VIEW_DEFAULT_RATIO: f32 = 0.5;
-/// 通用分屏左栏最小占比（`clamp(0.25..=0.75)` 下界）。
-pub const SPLIT_VIEW_MIN_RATIO: f32 = 0.25;
-/// 通用分屏左栏最大占比（`clamp(0.25..=0.75)` 上界）。
-pub const SPLIT_VIEW_MAX_RATIO: f32 = 0.75;
+/// 通用分屏左栏最小占比（全局下界，实际区间受分隔线与最小面板宽度约束）。
+pub const SPLIT_VIEW_MIN_RATIO: f32 = 0.1;
+/// 通用分屏左栏最大占比（全局上界，实际区间受分隔线与最小面板宽度约束）。
+pub const SPLIT_VIEW_MAX_RATIO: f32 = 0.9;
 /// 交互式可拖拽分隔线像素宽度。
 pub const SPLIT_VIEW_DIVIDER_WIDTH: f32 = 7.0;
 /// 可拖拽分隔线允许配置的最小宽度（像素）。
@@ -71,7 +72,7 @@ impl Default for SplitViewState {
 }
 
 impl SplitViewState {
-    /// 以指定初始占比创建分屏状态（自动钳制在 `[0.25, 0.75]`）。
+    /// 以指定初始占比创建分屏状态（自动钳制在全局 `[0.1, 0.9]`）。
     #[must_use]
     pub fn new(initial_ratio: f32) -> Self {
         Self {
@@ -116,9 +117,44 @@ impl SplitViewState {
         self.divider_width = clamp_divider_width(width);
     }
 
+    /// 按指定容器宽度计算分隔线感知的有效占比区间。
+    ///
+    /// 可用宽度为容器宽度扣除分隔线；若容器过窄无法同时容纳两侧最小面板
+    /// （`lower > upper`）或可用宽度非正，则返回 `None`，由调用方回退到均衡占比。
+    fn effective_ratio_bounds(&self, container_width: f32) -> Option<(f32, f32)> {
+        if !container_width.is_finite() {
+            return None;
+        }
+        let available = (container_width - self.divider_width).max(0.0);
+        if available <= 0.0 {
+            return None;
+        }
+        let min_ratio_from_px = self.min_pane_width / available;
+        let lower = SPLIT_VIEW_MIN_RATIO.max(min_ratio_from_px);
+        let upper = SPLIT_VIEW_MAX_RATIO.min(1.0 - min_ratio_from_px);
+        (lower <= upper).then_some((lower, upper))
+    }
+
+    /// 将比例钳制到指定容器宽度下的有效区间；容器无法容纳双最小面板时回退 `0.5`。
+    fn clamp_ratio_for_width(&self, ratio: f32, container_width: f32) -> f32 {
+        if !ratio.is_finite() {
+            return SPLIT_VIEW_DEFAULT_RATIO;
+        }
+        match self.effective_ratio_bounds(container_width) {
+            Some((lower, upper)) => ratio.clamp(lower, upper),
+            None => SPLIT_VIEW_DEFAULT_RATIO,
+        }
+    }
+
     /// 更新占比并在发生变化时返回 `true`。
+    ///
+    /// 已记录容器几何时使用分隔线感知的有效区间，避免窄容器中最小宽约束失效；
+    /// 尚无布局边界时退化为全局 `[0.1, 0.9]` 钳制。
     pub fn set_ratio(&mut self, ratio: f32) -> bool {
-        let clamped = clamp_split_ratio(ratio);
+        let clamped = match self.bounds().map(|bounds| f32::from(bounds.size.width)) {
+            Some(container_width) => self.clamp_ratio_for_width(ratio, container_width),
+            None => clamp_split_ratio(ratio),
+        };
         if (self.ratio - clamped).abs() > f32::EPSILON {
             self.ratio = clamped;
             true
@@ -166,7 +202,10 @@ impl SplitViewState {
         self.min_pane_width
     }
 
-    /// 根据鼠标窗口 X 坐标与容器边界更新分屏占比（含最小宽保护与 `[0.25, 0.75]` 钳制）。
+    /// 根据鼠标窗口 X 坐标与容器边界更新分屏占比（含分隔线感知最小宽保护）。
+    ///
+    /// 以分隔线中心为鼠标抓取点，将指针位置映射到去除分隔线后的可用宽度，
+    /// 再由 [`Self::set_ratio`] 按相同有效区间钳制，保证与渲染几何一致。
     pub fn update_ratio_from_mouse_x(&mut self, mouse_x: Pixels) -> bool {
         if !self.dragging {
             return false;
@@ -174,13 +213,12 @@ impl SplitViewState {
         let Some(bounds) = self.bounds() else {
             return false;
         };
-        let total_w = f32::from(bounds.size.width).max(1.0);
+        let available = (f32::from(bounds.size.width) - self.divider_width).max(0.0);
+        if !available.is_finite() || available <= 0.0 {
+            return self.set_ratio(SPLIT_VIEW_DEFAULT_RATIO);
+        }
         let rel_x = f32::from(mouse_x - bounds.origin.x);
-        let min_by_width = (self.min_pane_width / total_w).min(0.5);
-        let max_by_width = (1.0 - min_by_width).max(0.5);
-        let effective_min = SPLIT_VIEW_MIN_RATIO.max(min_by_width).min(0.5);
-        let effective_max = SPLIT_VIEW_MAX_RATIO.min(max_by_width).max(0.5);
-        let next = (rel_x / total_w).clamp(effective_min, effective_max);
+        let next = (rel_x - self.divider_width * 0.5) / available;
         self.set_ratio(next)
     }
 }
@@ -209,9 +247,22 @@ pub fn render_split_container<V: 'static>(
     let divider_mat = wb.material(SurfaceKind::Solid, theme.prefs);
     let left_ratio = state.ratio();
     let dragging = state.is_dragging();
-    let min_w = px(state.min_pane_width());
-    let divider_w = px(state.divider_width());
+    let divider_width = state.divider_width();
+    let divider_w = px(divider_width);
     let bounds_slot = state.bounds_slot();
+    let measured_width = state.bounds().map(|bounds| f32::from(bounds.size.width));
+    // 渲染几何与状态口径保持一致：窄宿主无法容纳双最小面板时回退 0.5；
+    // 仅在可用宽度足够时施加 min_w，避免固定最小宽撑破窄容器。
+    let layout_ratio = match measured_width {
+        Some(width) => state.clamp_ratio_for_width(left_ratio, width),
+        None => left_ratio,
+    };
+    let min_w = match measured_width {
+        Some(width) if width - divider_width >= state.min_pane_width() * 2.0 => {
+            px(state.min_pane_width())
+        }
+        _ => px(0.0),
+    };
 
     let bounds_probe = canvas(
         move |bounds, _, _| {
@@ -229,7 +280,9 @@ pub fn render_split_container<V: 'static>(
     let divider_id: SharedString = format!("{id_prefix}-divider").into();
     let right_id: SharedString = format!("{id_prefix}-right").into();
     let container_selector = container_id.to_string();
+    let left_selector = left_id.to_string();
     let divider_selector = divider_id.to_string();
+    let right_selector = right_id.to_string();
 
     div()
         .id(container_id)
@@ -270,7 +323,9 @@ pub fn render_split_container<V: 'static>(
         .child(
             div()
                 .id(left_id)
-                .w(relative(left_ratio))
+                .debug_selector(move || left_selector.clone())
+                .flex_grow(layout_ratio)
+                .flex_basis(px(0.0))
                 .h_full()
                 .min_w(min_w)
                 .overflow_hidden()
@@ -298,8 +353,18 @@ pub fn render_split_container<V: 'static>(
                 .border_color(divider_mat.border)
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        get_state(this).begin_drag();
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        let state = get_state(this);
+                        if event.click_count == 2 {
+                            state.end_drag();
+                            if state.set_ratio(SPLIT_VIEW_DEFAULT_RATIO) {
+                                let ratio = state.ratio();
+                                on_ratio_changed(this, ratio, cx);
+                            }
+                            cx.notify();
+                            return;
+                        }
+                        state.begin_drag();
                         cx.notify();
                     }),
                 )
@@ -326,7 +391,9 @@ pub fn render_split_container<V: 'static>(
         .child(
             div()
                 .id(right_id)
-                .flex_1()
+                .debug_selector(move || right_selector.clone())
+                .flex_grow((1.0 - layout_ratio).max(0.0))
+                .flex_basis(px(0.0))
                 .min_w(min_w)
                 .h_full()
                 .overflow_hidden()
@@ -371,7 +438,7 @@ impl SplitViewHost {
         self
     }
 
-    /// 返回当前左栏占比（钳制在 `[0.25, 0.75]`）。
+    /// 返回当前左栏占比（钳制在全局 `[0.1, 0.9]`，窄容器按最小宽动态收紧）。
     #[must_use]
     pub const fn ratio(&self) -> f32 {
         self.state.ratio()

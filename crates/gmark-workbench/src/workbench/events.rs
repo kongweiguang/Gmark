@@ -243,6 +243,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> OverlayDismissOutcome {
+        // 活动缩放预览优先由 Escape 取消：丢弃预览值绝不提交，且不落入后续浮层处理。
+        if self.cancel_resize_drag(cx) {
+            return OverlayDismissOutcome::DismissedTransient;
+        }
         let was_export_progress = matches!(
             self.overlays.modal(),
             Some(ModalDialogState::ExportProgress(_))

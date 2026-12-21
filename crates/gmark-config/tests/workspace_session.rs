@@ -269,7 +269,7 @@ fn normalizes_session_state_and_uses_neutral_selection_types() -> Result<()> {
     assert_eq!(restored_pane.tabs[1].state.scroll_x, Some(10_000_000.0));
     assert_eq!(restored_pane.tabs[1].state.scroll_y, Some(-10_000_000.0));
     assert!(restored.workspace_root.is_none());
-    assert_eq!(restored.workspace_panel_width, Some(360.0));
+    assert_eq!(restored.workspace_panel_width, Some(900.0));
     assert!(restored.document_sidebar_width.is_none());
     assert_eq!(restored.split_pane_ratio, Some(0.7));
     let window = restored
@@ -279,6 +279,52 @@ fn normalizes_session_state_and_uses_neutral_selection_types() -> Result<()> {
     assert_eq!((window.x, window.y), (1_000_000.0, -1_000_000.0));
     assert_eq!((window.width, window.height), (720.0, 32_768.0));
     assert_eq!(window.state, WorkspaceSessionWindowState::Maximized);
+    Ok(())
+}
+
+#[test]
+fn sidebar_widths_round_trip_wide_values_and_normalize_invalid_values() -> Result<()> {
+    let (_temporary, store) = temporary_store()?;
+    let wide_id = Uuid::new_v4();
+    let mut wide = session(wide_id, "wide.md", false);
+    wide.workspace_panel_width = Some(900.0);
+    wide.document_sidebar_width = Some(650.0);
+    store.upsert(&wide)?;
+    let restored = store.read()?;
+    let restored_wide = restored
+        .iter()
+        .find(|item| item.id == wide_id)
+        .ok_or_else(|| anyhow::anyhow!("missing wide session"))?;
+    assert_eq!(restored_wide.workspace_panel_width, Some(900.0));
+    assert_eq!(restored_wide.document_sidebar_width, Some(650.0));
+
+    for invalid in [f32::NAN, f32::INFINITY, -10.0, 0.0] {
+        let id = Uuid::new_v4();
+        let mut value = session(id, "invalid-width.md", false);
+        value.workspace_panel_width = Some(invalid);
+        value.document_sidebar_width = Some(invalid);
+        store.upsert(&value)?;
+        let restored = store.read()?;
+        let restored_invalid = restored
+            .iter()
+            .find(|item| item.id == id)
+            .ok_or_else(|| anyhow::anyhow!("missing invalid session"))?;
+        assert_eq!(restored_invalid.workspace_panel_width, None);
+        assert_eq!(restored_invalid.document_sidebar_width, None);
+    }
+
+    let capped_id = Uuid::new_v4();
+    let mut capped = session(capped_id, "capped.md", false);
+    capped.workspace_panel_width = Some(999_999.0);
+    capped.document_sidebar_width = Some(999_999.0);
+    store.upsert(&capped)?;
+    let restored = store.read()?;
+    let restored_capped = restored
+        .iter()
+        .find(|item| item.id == capped_id)
+        .ok_or_else(|| anyhow::anyhow!("missing capped session"))?;
+    assert_eq!(restored_capped.workspace_panel_width, Some(32_768.0));
+    assert_eq!(restored_capped.document_sidebar_width, Some(32_768.0));
     Ok(())
 }
 
