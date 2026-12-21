@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use gpui::{AnyElement, App, Context, Entity, Window, prelude::*};
 
+use super::drop_copy::{copy_external_paths_to_dir, resolve_drop_target_dir};
 use super::file_ops::has_dirty_affected_pane_tabs;
 use super::paths::{file_node_id, paths_match};
 use super::routing::WorkspaceAction;
@@ -35,6 +36,28 @@ impl WorkspaceSidebarView {
         &self.all_files
     }
 
+    /// 设置当前焦点文件路径，保留给没有视图上下文的既有调用方。
+    ///
+    /// 宿主接线应使用 `set_focused_file_path_with_context`，以便状态变化立即刷新 Locate 按钮。
+    pub fn set_focused_file_path(&mut self, path: Option<PathBuf>) {
+        self.focused_file_path = path;
+    }
+
+    /// 设置当前焦点文件路径，且仅在路径真正变化时通知视图刷新。
+    ///
+    /// 该上下文感知入口避免活动标签切换后 Locate 按钮依赖下一帧才更新，同时重复同步不会产生重绘。
+    pub fn set_focused_file_path_with_context(
+        &mut self,
+        path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.focused_file_path.as_deref() == path.as_deref() {
+            return;
+        }
+        self.set_focused_file_path(path);
+        cx.notify();
+    }
+
     /// 返回当前展开态下的可见文件树行。
     #[must_use]
     pub fn visible_rows(&self, _cx: &App) -> Vec<VisibleTreeRow> {
@@ -44,12 +67,32 @@ impl WorkspaceSidebarView {
         flatten_visible_rows(std::slice::from_ref(root), &self.expanded, false)
     }
 
-    /// 切换目录节点展开/折叠状态。
+    /// 切换目录节点展开/折叠状态；展开惰性忽略目录时触发后台加载。
     pub fn toggle_directory(&mut self, node_id: &str, cx: &mut Context<Self>) {
+        let was_expanded = self.expanded.contains(node_id);
         if !self.expanded.remove(node_id) {
             self.expanded.insert(node_id.to_owned());
         }
+        // 如果是从折叠变为展开，且该目录是尚未加载的惰性忽略目录，触发后台加载。
+        if !was_expanded {
+            self.maybe_lazy_load_directory(node_id, cx);
+        }
         cx.notify();
+    }
+
+    /// 若节点是尚未加载的惰性忽略目录，启动后台加载其直接子节点。
+    fn maybe_lazy_load_directory(&mut self, node_id: &str, cx: &mut Context<Self>) {
+        let Some(tree) = self.file_tree.clone() else {
+            return;
+        };
+        let Some(node) = find_node_by_id(&tree, node_id) else {
+            return;
+        };
+        if node.is_directory() && !node.children_loaded {
+            let path = node.path().to_path_buf();
+            let ignored = node.ignored;
+            self.spawn_lazy_load_for_dir(&path, ignored, cx);
+        }
     }
 
     /// 选中并激活指定文件树行：目录切换展开，文件统一发出 `WorkspaceAction::OpenPath`。
@@ -122,7 +165,8 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 响应外部拖放文件：统一发出 `WorkspaceAction::OpenDroppedPaths`。
+    /// 响应外部拖放：文件仍按既有路由打开为文档；目录则安全复制到工作区根，
+    /// 避免把目录当作文档文件打开的旧缺陷。
     pub fn handle_external_drop(
         &mut self,
         paths: Vec<PathBuf>,
@@ -132,14 +176,93 @@ impl WorkspaceSidebarView {
         if paths.is_empty() {
             return;
         }
-        self.emit_action(
-            WorkspaceAction::OpenDroppedPaths {
-                paths,
-                target_pane: None,
-            },
-            window,
-            cx,
-        );
+        let mut files = Vec::new();
+        let mut directories = Vec::new();
+        for path in paths {
+            if path.is_dir() {
+                directories.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+        // 文件走既有打开路由，保持与 Workbench 单飞打开行为一致。
+        if !files.is_empty() {
+            self.emit_action(
+                WorkspaceAction::OpenDroppedPaths {
+                    paths: files,
+                    target_pane: None,
+                },
+                window,
+                cx,
+            );
+        }
+        // 目录安全复制到工作区根，绝不尝试作为文档打开。
+        if !directories.is_empty()
+            && let Some(root) = self.root.clone()
+        {
+            self.handle_external_drop_into_target(directories, root, cx);
+        }
+    }
+
+    /// 将外部拖放的路径异步复制到指定目标目录，完成后刷新树并选中首个复制项。
+    pub fn handle_external_drop_into_target(
+        &mut self,
+        paths: Vec<PathBuf>,
+        target_dir: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        let generation = self.drop_copy_generation.wrapping_add(1);
+        self.drop_copy_generation = generation;
+        let target_dir_clone = target_dir.clone();
+        self.drop_copy_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { copy_external_paths_to_dir(&paths, &target_dir) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.drop_copy_generation != generation {
+                    return;
+                }
+                view.drop_copy_task = None;
+                match result {
+                    Ok(report) => {
+                        // 展开目标目录并选中首个复制项。
+                        let target_id = file_node_id(&target_dir_clone);
+                        view.expanded.insert(target_id);
+                        if let Some(first) = report.copied.first() {
+                            view.selected_path = Some(first.clone());
+                            view.expand_ancestors(first);
+                        }
+                        // 刷新文件树以反映新复制的文件。
+                        if let Some(root) = view.root.clone() {
+                            view.start_scan(root, cx);
+                        }
+                        cx.notify();
+                    }
+                    Err(_error) => {
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    /// 根据悬停行解析目标目录并执行外部拖放复制。
+    pub fn handle_external_drop_on_row(
+        &mut self,
+        paths: Vec<PathBuf>,
+        row_path: Option<&Path>,
+        row_is_dir: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let target_dir = resolve_drop_target_dir(&root, row_path, row_is_dir);
+        self.handle_external_drop_into_target(paths, target_dir, cx);
     }
 
     pub(super) fn sync_slot_mirror(&self) {
@@ -189,6 +312,19 @@ impl WorkspaceSidebarView {
             current = dir.parent();
         }
     }
+}
+
+/// 按节点 ID 在树中查找节点。
+fn find_node_by_id<'a>(
+    node: &'a super::tree::WorkspaceTreeNode,
+    id: &str,
+) -> Option<&'a super::tree::WorkspaceTreeNode> {
+    if node.id == id {
+        return Some(node);
+    }
+    node.children
+        .iter()
+        .find_map(|child| find_node_by_id(child, id))
 }
 
 /// 将 `Entity<WorkspaceSidebarView>` 桥接到 `Workbench::set_workspace_slot` 的标准插槽实现。

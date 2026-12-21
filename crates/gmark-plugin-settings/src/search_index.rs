@@ -92,7 +92,7 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         item_id: "workbench.chrome",
         label_key: "group_workspace_chrome",
         desc_key: "desc_show_hidden_files",
-        keywords: "hidden files workspace tab bar actions 隐藏文件 工作区 标签栏",
+        keywords: "hidden files dotfiles dot-prefixed workspace tab bar actions 隐藏文件 点文件 工作区 标签栏 .git .env",
     },
     // 4. Editor
     SearchIndexSpec {
@@ -343,7 +343,7 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         item_id: "workbench.hidden",
         label_key: "label_show_hidden_files",
         desc_key: "desc_show_hidden_files",
-        keywords: "hidden files 隐藏文件",
+        keywords: "hidden files dotfiles dot-prefixed 隐藏文件 点文件 .git .agents .env gitignore",
     },
     SearchIndexSpec {
         section: SettingsSection::Workbench,

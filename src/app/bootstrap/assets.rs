@@ -110,6 +110,15 @@ impl AssetSource for GmarkAssets {
             "icon/ui/plus.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
                 "../../../assets/icon/ui/plus.svg"
             )))),
+            "icon/ui/folder-plus.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
+                "../../../assets/icon/ui/folder-plus.svg"
+            )))),
+            "icon/ui/collapse-all.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
+                "../../../assets/icon/ui/collapse-all.svg"
+            )))),
+            "icon/ui/locate.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
+                "../../../assets/icon/ui/locate.svg"
+            )))),
             "icon/ui/minus.svg" => Ok(Some(Cow::Borrowed(include_bytes!(
                 "../../../assets/icon/ui/minus.svg"
             )))),

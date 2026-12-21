@@ -19,6 +19,7 @@ use tree_status::render_scan_truncation_notice;
 
 use gmark_ui::{
     actions::DismissTransientUi,
+    controls::ui_tooltip,
     theme::{SurfaceKind, Theme, ThemeManager},
     visual_preferences::VisualPreferencesManager,
 };
@@ -42,9 +43,15 @@ const CHEVRON_RIGHT_ICON: &str = "icon/ui/chevron-right.svg";
 const CHEVRON_DOWN_ICON: &str = "icon/ui/chevron-down.svg";
 const REFRESH_ICON: &str = "icon/ui/refresh.svg";
 const WARNING_ICON: &str = "icon/ui/triangle-alert.svg";
+const NEW_FILE_ICON: &str = "icon/ui/plus.svg";
+const NEW_FOLDER_ICON: &str = "icon/ui/folder-plus.svg";
+const COLLAPSE_ALL_ICON: &str = "icon/ui/collapse-all.svg";
+const LOCATE_ICON: &str = "icon/ui/locate.svg";
 
 const TREE_ROW_HEIGHT: f32 = 28.0;
 const TREE_INDENT_PX: f32 = 16.0;
+const ROOT_TOOLBAR_BUTTON_SIZE: f32 = 22.0;
+const ROOT_TOOLBAR_ICON_SIZE: f32 = 14.0;
 
 impl Render for WorkspaceSidebarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -151,6 +158,10 @@ impl Render for WorkspaceSidebarView {
             .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.handle_external_drop(paths.paths().to_vec(), window, cx);
             }))
+            .drag_over::<ExternalPaths>(|s, _, _, cx| {
+                let theme = cx.global::<ThemeManager>().current_arc();
+                s.bg(theme.colors.workbench.accent_soft)
+            })
             // 对齐原版与 Zed：左侧工作区内容直接从顶部边缘展开，绝不叠加常驻切换/刷新头栏。
             .child(body)
             .child(resize_handle)
@@ -335,6 +346,9 @@ impl WorkspaceSidebarView {
             .into_any_element()
     }
 
+    /// 渲染单行文件树节点；根行（depth == 0）额外挂载紧凑五按钮工具栏，
+    /// 被 `.gitignore` 命中的行以 text_tertiary 降低文本与图标对比度，
+    /// 外部拖放悬停时整行高亮并落入 `handle_external_drop_on_row`。
     fn render_tree_row(
         &self,
         row: &VisibleTreeRow,
@@ -348,6 +362,7 @@ impl WorkspaceSidebarView {
             WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => p.clone(),
         };
         let is_dir = matches!(row.kind, WorkspaceTreeKind::Directory(_));
+        let is_root_row = row.depth == 0;
         let is_selected = self
             .selected_path
             .as_deref()
@@ -357,12 +372,26 @@ impl WorkspaceSidebarView {
             .as_deref()
             .is_some_and(|focused| paths_match(focused, &row_path));
 
+        // `.gitignore` 命中行整体降调：文本与图标均回落到 text_tertiary，
+        // 选中/焦点态仍保留主色以维持可读性与状态反馈。
         let (icon_path, icon_color) = if is_dir {
-            (FOLDER_ICON, wb.text_secondary)
+            (
+                FOLDER_ICON,
+                if row.ignored && !is_selected && !is_focused_doc {
+                    wb.text_tertiary
+                } else {
+                    wb.text_secondary
+                },
+            )
         } else {
+            let base = workspace_file_icon_color_for_path(&row_path, theme);
             (
                 workspace_file_icon_for_path(&row_path),
-                workspace_file_icon_color_for_path(&row_path, theme),
+                if row.ignored && !is_selected && !is_focused_doc {
+                    wb.text_tertiary
+                } else {
+                    base
+                },
             )
         };
 
@@ -381,7 +410,13 @@ impl WorkspaceSidebarView {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .child(svg().path(path).size(px(12.0)).text_color(wb.icon))
+                .child(svg().path(path).size(px(12.0)).text_color(
+                    if row.ignored && !is_selected && !is_focused_doc {
+                        wb.text_tertiary
+                    } else {
+                        wb.icon
+                    },
+                ))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
@@ -400,10 +435,28 @@ impl WorkspaceSidebarView {
 
         let click_row = row.clone();
         let ctx_path = row_path.clone();
+        let drop_path = row_path.clone();
         let row_hash = stable_node_hash(&row.id);
+        let text_color = if is_selected || is_focused_doc {
+            wb.text_primary
+        } else if row.ignored {
+            wb.text_tertiary
+        } else {
+            wb.text_secondary
+        };
 
-        div()
+        let label_element = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .truncate()
+            .text_size(px(t.dialog_body_size.clamp(12.0, 13.5)))
+            .text_color(text_color)
+            .child(row.label.clone());
+
+        let mut row_element = div()
             .id(("wb-tree-row", row_hash))
+            .debug_selector(|| format!("wb-tree-row-{row_hash}"))
             .w_full()
             .h(px(TREE_ROW_HEIGHT))
             .pl(px(6.0 + row.depth as f32 * TREE_INDENT_PX))
@@ -429,20 +482,14 @@ impl WorkspaceSidebarView {
                     .flex_shrink_0()
                     .text_color(icon_color),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .truncate()
-                    .text_size(px(t.dialog_body_size.clamp(12.0, 13.5)))
-                    .text_color(if is_selected || is_focused_doc {
-                        wb.text_primary
-                    } else {
-                        wb.text_secondary
-                    })
-                    .child(row.label.clone()),
-            )
+            .child(label_element);
+
+        // 根行右侧紧凑五按钮工具栏：新建文件/文件夹、刷新、全部折叠、定位当前文件。
+        if is_root_row {
+            row_element = row_element.child(self.render_root_toolbar(theme, cx));
+        }
+
+        row_element
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.activate_row(&click_row, window, cx);
             }))
@@ -453,6 +500,155 @@ impl WorkspaceSidebarView {
                     cx.stop_propagation();
                 }),
             )
+            .drag_over::<ExternalPaths>(move |s, _, _, cx| {
+                let theme = cx.global::<ThemeManager>().current_arc();
+                s.bg(theme.colors.workbench.accent_soft)
+            })
+            .on_drop::<ExternalPaths>(cx.listener(
+                move |this, paths: &ExternalPaths, _window, cx| {
+                    this.handle_external_drop_on_row(
+                        paths.paths().to_vec(),
+                        Some(&drop_path),
+                        is_dir,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                },
+            ))
+            .into_any_element()
+    }
+
+    /// 渲染工作区根行右侧的紧凑五按钮工具栏（新建文件、新建文件夹、刷新、全部折叠、定位）。
+    ///
+    /// 按钮统一 22×22px、14px 图标、悬停底色与中英双语 tooltip；所有鼠标按下/点击均
+    /// `stop_propagation`，避免误触发根目录折叠。定位按钮在无可定位活动文件时置灰禁用。
+    fn render_root_toolbar(&self, theme: &Theme, cx: &Context<Self>) -> AnyElement {
+        let wb = &theme.colors.workbench;
+        let strings = current_i18n(cx);
+        let zh = crate::i18n::is_chinese_strings(&strings);
+        let can_reveal = self.has_revealable_active_file();
+
+        let button =
+            |id: &'static str,
+             icon: &'static str,
+             tooltip: SharedString,
+             enabled: bool,
+             on_click: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>| {
+                let icon_color = if enabled {
+                    wb.text_secondary
+                } else {
+                    wb.text_tertiary.opacity(0.5)
+                };
+                let mut el = div()
+                    .id(id)
+                    .debug_selector(move || id.to_owned())
+                    .w(px(ROOT_TOOLBAR_BUTTON_SIZE))
+                    .h(px(ROOT_TOOLBAR_BUTTON_SIZE))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .when(enabled, |s| s.hover(|h| h.bg(wb.control_hover)))
+                    .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
+                    .child(
+                        svg()
+                            .path(icon)
+                            .size(px(ROOT_TOOLBAR_ICON_SIZE))
+                            .text_color(icon_color),
+                    );
+                if enabled {
+                    el = el
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| {
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            on_click(this, window, cx);
+                            cx.stop_propagation();
+                        }));
+                } else {
+                    el = el
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|_, _, _, cx| {
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.stop_propagation();
+                        }));
+                }
+                el.into_any_element()
+            };
+
+        div()
+            .id("wb-workspace-root-toolbar")
+            .debug_selector(|| "wb-workspace-root-toolbar".to_owned())
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(1.0))
+            .child(button(
+                "wb-root-toolbar-new-file",
+                NEW_FILE_ICON,
+                if zh {
+                    "新建文件".into()
+                } else {
+                    "New File".into()
+                },
+                true,
+                Box::new(|this, window, cx| this.trigger_new_file_in_root(window, cx)),
+            ))
+            .child(button(
+                "wb-root-toolbar-new-folder",
+                NEW_FOLDER_ICON,
+                if zh {
+                    "新建文件夹".into()
+                } else {
+                    "New Folder".into()
+                },
+                true,
+                Box::new(|this, window, cx| this.trigger_new_folder_in_root(window, cx)),
+            ))
+            .child(button(
+                "wb-root-toolbar-refresh",
+                REFRESH_ICON,
+                if zh {
+                    "刷新文件树".into()
+                } else {
+                    "Refresh Explorer".into()
+                },
+                true,
+                Box::new(|this, _window, cx| this.trigger_refresh_tree(cx)),
+            ))
+            .child(button(
+                "wb-root-toolbar-collapse-all",
+                COLLAPSE_ALL_ICON,
+                if zh {
+                    "全部折叠".into()
+                } else {
+                    "Collapse All Folders".into()
+                },
+                true,
+                Box::new(|this, _window, cx| this.collapse_all_folders(cx)),
+            ))
+            .child(button(
+                "wb-root-toolbar-locate",
+                LOCATE_ICON,
+                if zh {
+                    "定位当前文件".into()
+                } else {
+                    "Reveal Active File".into()
+                },
+                can_reveal,
+                Box::new(|this, _window, cx| {
+                    this.reveal_active_file(cx);
+                }),
+            ))
             .into_any_element()
     }
 }

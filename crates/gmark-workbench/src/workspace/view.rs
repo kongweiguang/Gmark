@@ -23,11 +23,11 @@ use crate::workbench::Workbench;
 use super::file_ops::{
     UnconfiguredTrashPort, WorkspaceDeletePlan, WorkspaceMovePlan, WorkspaceTrashPort,
 };
-use super::paths::{normalize_workspace_path, paths_match};
+use super::paths::{normalize_workspace_path, path_is_within, paths_match};
 use super::routing::{WorkspaceAction, WorkspaceActionSink};
 use super::tree::{
     WorkspaceScanOptions, WorkspaceScanResult, WorkspaceScanState, WorkspaceTreeNode,
-    scan_workspace,
+    scan_single_directory_children, scan_workspace, sort_workspace_tree,
 };
 use super::view_search::WorkspaceSearchPanelState;
 
@@ -160,6 +160,11 @@ pub struct WorkspaceSidebarView {
     pub(super) pinned_empty_directories: HashSet<PathBuf>,
     pub(super) selected_path: Option<PathBuf>,
     pub(super) focused_file_path: Option<PathBuf>,
+    /// Generation counter for lazy ignored-directory loads; stale results are discarded.
+    pub(super) lazy_load_generation: u64,
+    /// Generation counter for external drop-copy tasks; stale results are discarded.
+    pub(super) drop_copy_generation: u64,
+    pub(super) drop_copy_task: Option<Task<()>>,
     pub(super) search_panel: WorkspaceSearchPanelState,
     pub(super) context_menu: Option<WorkspaceContextMenuState>,
     pub(super) operation_dialog: Option<WorkspaceOperationDialogState>,
@@ -209,6 +214,9 @@ impl WorkspaceSidebarView {
             pinned_empty_directories: HashSet::new(),
             selected_path: None,
             focused_file_path: None,
+            lazy_load_generation: 0,
+            drop_copy_generation: 0,
+            drop_copy_task: None,
             search_panel,
             context_menu: None,
             operation_dialog: None,
@@ -330,10 +338,18 @@ impl WorkspaceSidebarView {
 
     /// 构造同步与后台扫描共用的选项，避免两个入口的 `.gitignore` 行为漂移。
     fn scan_options(&self) -> WorkspaceScanOptions {
+        // 将展开的节点 ID（`file:{path}`）还原为目录路径，供惰性忽略目录判断。
+        let expanded_paths: HashSet<PathBuf> = self
+            .expanded
+            .iter()
+            .filter_map(|id| id.strip_prefix("file:"))
+            .map(PathBuf::from)
+            .collect();
         WorkspaceScanOptions {
             show_hidden_files: self.show_hidden_files,
             respect_gitignore: self.respect_gitignore,
             pinned_empty_directories: self.pinned_empty_directories.iter().cloned().collect(),
+            expanded_paths,
             ..WorkspaceScanOptions::default()
         }
     }
@@ -475,4 +491,188 @@ impl WorkspaceSidebarView {
     pub fn operation_error(&self) -> Option<&str> {
         self.operation_error.as_deref()
     }
+
+    /// 折叠除根节点外的所有文件夹，保持选中项可见，刷新可见行并通知。
+    pub fn collapse_all_folders(&mut self, cx: &mut Context<Self>) {
+        let root_id = self.file_tree.as_ref().map(|tree| tree.id.clone());
+        self.expanded.retain(|id| Some(id) == root_id.as_ref());
+        if let Some(root_id) = root_id {
+            self.expanded.insert(root_id);
+        }
+        cx.notify();
+    }
+
+    /// 返回当前是否存在可定位的活动文件（焦点文件位于工作区根内）。
+    #[must_use]
+    pub fn has_revealable_active_file(&self) -> bool {
+        let (Some(root), Some(focused)) = (self.root.as_deref(), self.focused_file_path.as_deref())
+        else {
+            return false;
+        };
+        path_is_within(focused, root) && !paths_match(focused, root)
+    }
+
+    /// 展开活动文件的所有祖先目录（含惰性加载被忽略的祖先），选中目标文件行并通知。
+    /// 返回是否成功定位到文件。
+    pub fn reveal_active_file(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.has_revealable_active_file() {
+            return false;
+        }
+        let Some(focused) = self.focused_file_path.clone() else {
+            return false;
+        };
+        self.expand_ancestors(&focused);
+        self.selected_path = Some(focused);
+        // 若祖先中有尚未加载的惰性忽略目录，触发后台加载。
+        self.ensure_ancestors_loaded(cx);
+        cx.notify();
+        true
+    }
+
+    /// 在工作区根目录触发新建文件弹窗。
+    pub fn trigger_new_file_in_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        self.open_text_operation_dialog(
+            WorkspaceOperationKind::NewFile,
+            root.clone(),
+            root,
+            String::new(),
+            window,
+            cx,
+        );
+    }
+
+    /// 在工作区根目录触发新建文件夹弹窗。
+    pub fn trigger_new_folder_in_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        self.open_text_operation_dialog(
+            WorkspaceOperationKind::NewFolder,
+            root.clone(),
+            root,
+            String::new(),
+            window,
+            cx,
+        );
+    }
+
+    /// 触发文件树刷新（复用现有后台扫描流程）。
+    pub fn trigger_refresh_tree(&mut self, cx: &mut Context<Self>) {
+        if let Some(root) = self.root.clone() {
+            self.start_scan(root, cx);
+        }
+    }
+
+    /// 确保从根到选中路径的祖先目录都已加载；对尚未加载的惰性忽略目录触发后台加载。
+    fn ensure_ancestors_loaded(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let Some(tree) = self.file_tree.clone() else {
+            return;
+        };
+        let Some(target) = self.selected_path.clone() else {
+            return;
+        };
+        // 收集路径上的所有祖先目录。
+        let mut ancestors: Vec<PathBuf> = Vec::new();
+        let mut current = target.parent();
+        while let Some(dir) = current {
+            if paths_match(dir, &root) {
+                break;
+            }
+            ancestors.push(dir.to_path_buf());
+            current = dir.parent();
+        }
+        for dir in ancestors {
+            if let Some(node) = find_node_by_path(&tree, &dir)
+                && node.is_directory()
+                && !node.children_loaded
+            {
+                self.spawn_lazy_load_for_dir(&dir, node.ignored, cx);
+            }
+        }
+    }
+
+    /// 为指定目录启动后台惰性加载，完成后合并子节点并通知。
+    pub(super) fn spawn_lazy_load_for_dir(
+        &mut self,
+        dir: &Path,
+        parent_ignored: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let generation = self.lazy_load_generation.wrapping_add(1);
+        self.lazy_load_generation = generation;
+        let options = self.scan_options();
+        let dir_path = dir.to_path_buf();
+        let dir_path_clone = dir_path.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.scan_task = Some(cx.spawn(async move |this, cx| {
+            let scanned = cx
+                .background_spawn(async move {
+                    scan_single_directory_children(
+                        &root,
+                        &dir_path,
+                        &options,
+                        parent_ignored,
+                        &cancel,
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.lazy_load_generation != generation {
+                    return;
+                }
+                if let Ok((children, _truncated)) = scanned {
+                    view.merge_lazy_children(&dir_path_clone, children);
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// 将惰性加载的子节点合并到树中对应目录节点。
+    fn merge_lazy_children(&mut self, dir: &Path, children: Vec<WorkspaceTreeNode>) {
+        let Some(tree) = self.file_tree.as_mut() else {
+            return;
+        };
+        if let Some(node) = find_node_by_path_mut(tree, dir) {
+            node.children = children;
+            node.children_loaded = true;
+            node.has_children = !node.children.is_empty();
+            sort_workspace_tree(node);
+        }
+    }
+}
+
+/// 按路径在树中查找节点（不可变）。
+fn find_node_by_path<'a>(
+    node: &'a WorkspaceTreeNode,
+    target: &Path,
+) -> Option<&'a WorkspaceTreeNode> {
+    if paths_match(node.path(), target) {
+        return Some(node);
+    }
+    node.children
+        .iter()
+        .find_map(|child| find_node_by_path(child, target))
+}
+
+/// 按路径在树中查找节点（可变）。
+fn find_node_by_path_mut<'a>(
+    node: &'a mut WorkspaceTreeNode,
+    target: &Path,
+) -> Option<&'a mut WorkspaceTreeNode> {
+    if paths_match(node.path(), target) {
+        return Some(node);
+    }
+    node.children
+        .iter_mut()
+        .find_map(|child| find_node_by_path_mut(child, target))
 }

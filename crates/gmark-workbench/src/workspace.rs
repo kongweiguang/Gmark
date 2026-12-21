@@ -11,6 +11,7 @@
 //! - 文档大纲侧栏纯消费当前焦点 `PaneItemHandle::outline_contribution(cx)` 并精准派发跳转命令。
 
 mod context_menu;
+pub mod drop_copy;
 pub mod file_ops;
 pub mod gitignore;
 pub mod outline;
@@ -39,6 +40,10 @@ use std::path::PathBuf;
 use gpui::{AnyElement, App, FocusHandle, Window};
 
 pub use context_menu::workspace_context_menu_label;
+pub use drop_copy::{
+    ExternalDropCopyError, ExternalDropCopyReport, ExternalDropSkip, copy_external_paths_to_dir,
+    resolve_drop_target_dir,
+};
 pub use file_ops::{
     AffectedPaneTab, DirectoryTrashPort, PATH_DELETED_COMMAND_PREFIX, PATH_RENAMED_COMMAND_PREFIX,
     UnconfiguredTrashPort, WorkspaceCreateKind, WorkspaceCreatePlan, WorkspaceDeletePlan,
@@ -78,8 +83,8 @@ pub use tree::{
     WorkspaceScanResult, WorkspaceScanState, WorkspaceTreeKind, WorkspaceTreeNode,
     canonicalize_parent_preserving_leaf, file_node_id, filter_workspace_tree, flatten_visible_rows,
     insert_workspace_directory, insert_workspace_file, normalize_workspace_path, path_is_within,
-    paths_match, relative_display, remove_workspace_path, scan_workspace,
-    snapshot_path_is_directory, sort_workspace_tree, stable_node_hash,
+    paths_match, relative_display, remove_workspace_path, scan_single_directory_children,
+    scan_workspace, snapshot_path_is_directory, sort_workspace_tree, stable_node_hash,
 };
 pub use view::{
     WorkspaceContextMenuItem, WorkspaceContextMenuState, WorkspaceContextTarget,

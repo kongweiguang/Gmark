@@ -31,7 +31,7 @@ pub(crate) fn render(
         &[
             &label_hidden,
             &desc_hidden,
-            "hidden files workspace 隐藏文件 工作区",
+            "hidden files dotfiles dot-prefixed workspace 隐藏文件 点文件 工作区 .git .env",
         ],
     ) {
         chrome_rows.push(settings_switch_row(

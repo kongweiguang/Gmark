@@ -240,6 +240,23 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
     }
 }
 
+/// 将当前活动窗格项的文件路径同步到侧栏，供「定位当前文件」在首帧前就获得正确状态。
+///
+/// 先读取并拥有路径所有权，再更新侧栏，避免更新侧栏时持有 `Workbench` 的实体租约。
+pub(super) fn sync_active_file_path_to_sidebar(
+    workbench: &Entity<Workbench>,
+    workspace_sidebar: &WeakEntity<WorkspaceSidebarView>,
+    cx: &mut App,
+) {
+    let active_path = workbench
+        .read(cx)
+        .focused_item()
+        .and_then(|item| item.file_path(cx));
+    let _ = workspace_sidebar.update(cx, |sidebar, cx| {
+        sidebar.set_focused_file_path_with_context(active_path, cx);
+    });
+}
+
 /// 从当前工作区文件树采集 QuickOpen 候选文件，并补充格式标识以便展示。
 pub(super) fn collect_quick_open_candidates(
     sidebar: &WeakEntity<WorkspaceSidebarView>,

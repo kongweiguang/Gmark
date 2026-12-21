@@ -1,7 +1,12 @@
 // @author kongweiguang
 
 //! Bounded workspace directory scanning with nested `.gitignore` support.
+//!
+//! `.gitignore`-matched entries are shown dimmed in the tree (`ignored: true`) instead of hidden.
+//! Ignored directories are lazily deferred: their children are only scanned when expanded,
+//! preventing massive folders like `target/` or `node_modules/` from triggering tree truncation.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,15 +26,18 @@ use super::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceScanOptions {
     pub show_hidden_files: bool,
-    /// Whether nested `.gitignore` rules prune ignored files and directories.
+    /// Legacy toggle kept for API compatibility; `.gitignore` no longer hides nodes from the tree.
+    /// Ignored entries are always shown dimmed; this flag only controls `all_files` exclusion.
     pub respect_gitignore: bool,
     pub max_entries: usize,
     pub max_depth: usize,
     pub pinned_empty_directories: Vec<PathBuf>,
+    /// Currently expanded directory paths; ignored dirs in this set are eagerly scanned.
+    pub expanded_paths: HashSet<PathBuf>,
 }
 
 impl Default for WorkspaceScanOptions {
-    /// Creates bounded defaults with hidden files excluded and `.gitignore` enabled.
+    /// Creates bounded defaults with hidden files excluded and `.gitignore` evaluation enabled.
     fn default() -> Self {
         Self {
             show_hidden_files: false,
@@ -37,6 +45,7 @@ impl Default for WorkspaceScanOptions {
             max_entries: WORKSPACE_SCAN_MAX_ENTRIES,
             max_depth: WORKSPACE_SCAN_MAX_DEPTH,
             pinned_empty_directories: Vec::new(),
+            expanded_paths: HashSet::new(),
         }
     }
 }
@@ -49,12 +58,14 @@ pub struct WorkspaceScanResult {
     pub all_files: Vec<PathBuf>,
     /// True when a limit or read failure prevented a complete snapshot.
     pub truncated: bool,
-    /// Number of direct entries skipped by `.gitignore` rules (pruned subtrees count once).
+    /// Always 0: ignored entries are now shown dimmed rather than skipped.
     pub ignored_skipped: usize,
 }
 
 /// 在后台安全扫描工作区目录树；忽略规则与条目/深度上限均返回可继续使用的部分快照。
 ///
+/// `.gitignore` 匹配项以 `ignored: true` 显示在树中；被忽略目录默认惰性延迟递归，
+/// 仅当其路径已在 `expanded_paths` 中时才立即扫描子节点。
 /// 取消和根目录读取失败仍然返回错误；普通子目录失败只标记截断，避免一个损坏目录让整个工作区不可用。
 pub fn scan_workspace(
     path: &Path,
@@ -82,21 +93,15 @@ pub fn scan_workspace(
         root: &root_path,
         options,
         cancelled,
-        gitignore: options
-            .respect_gitignore
-            .then(|| GitIgnoreStack::new(&root_path)),
+        gitignore: GitIgnoreStack::new(&root_path),
         entry_count: 0,
         all_files: Vec::new(),
-        ignored_skipped: 0,
-        ignored_directories: Vec::new(),
         truncated: false,
         stop: false,
     };
-    walk_dir_recursive(&root_path, 0, &mut walk_ctx, &mut root_node)?;
-    let mut entry_count = walk_ctx.entry_count;
+    walk_dir_recursive(&root_path, 0, false, &mut walk_ctx, &mut root_node)?;
+    let entry_count = walk_ctx.entry_count;
     let mut all_files = std::mem::take(&mut walk_ctx.all_files);
-    let ignored_directories = std::mem::take(&mut walk_ctx.ignored_directories);
-    let mut ignored_skipped = walk_ctx.ignored_skipped;
     let mut truncated = walk_ctx.truncated;
 
     for pinned in &options.pinned_empty_directories {
@@ -114,26 +119,14 @@ pub fn scan_workspace(
         {
             continue;
         }
-        if options.respect_gitignore && path_ignored_by_nested_rules(&root_path, &resolved, true) {
-            // A pruned parent already accounts for this pinned descendant; do not count it twice.
-            if !ignored_directories
-                .iter()
-                .any(|ignored| path_is_within(&resolved, ignored))
-            {
-                ignored_skipped = ignored_skipped.saturating_add(1);
-            }
-            continue;
-        }
         let remaining = options.max_entries.saturating_sub(entry_count);
         let (added, limit_hit) =
             insert_workspace_directory_bounded(&mut root_node, &root_path, &resolved, remaining);
-        entry_count = entry_count
-            .checked_add(added)
-            .ok_or_else(|| anyhow!("workspace scan entry count overflow"))?;
         if limit_hit || walk_ctx.stop {
             truncated = true;
             break;
         }
+        let _ = added;
     }
 
     if cancelled.load(Ordering::Acquire) {
@@ -153,19 +146,68 @@ pub fn scan_workspace(
         tree: root_node,
         all_files,
         truncated,
-        ignored_skipped,
+        ignored_skipped: 0,
     })
+}
+
+/// 扫描单个目录的直接子节点（用于惰性加载被忽略目录的展开）。
+///
+/// 子节点继承 `parent_ignored`；其自身的子目录同样惰性延迟，除非已在 `expanded_paths` 中。
+/// 返回子节点列表与是否因上限/读取失败而截断。
+pub fn scan_single_directory_children(
+    root: &Path,
+    dir: &Path,
+    options: &WorkspaceScanOptions,
+    parent_ignored: bool,
+    cancelled: &AtomicBool,
+) -> Result<(Vec<WorkspaceTreeNode>, bool)> {
+    if cancelled.load(Ordering::Acquire) {
+        bail!("workspace scan cancelled");
+    }
+    let canonical_root = fs::canonicalize(root)
+        .with_context(|| format!("failed to resolve workspace root '{}'", root.display()))?;
+    let root_path = strip_windows_verbatim_prefix(&canonical_root);
+    let canonical_dir = fs::canonicalize(dir)
+        .with_context(|| format!("failed to resolve directory '{}'", dir.display()))?;
+    let dir_path = strip_windows_verbatim_prefix(&canonical_dir);
+    if !dir_path.is_dir() {
+        bail!("not a directory: '{}'", dir_path.display());
+    }
+
+    let mut ctx = ScanWalkContext {
+        root: &root_path,
+        options,
+        cancelled,
+        gitignore: GitIgnoreStack::new(&root_path),
+        entry_count: 0,
+        all_files: Vec::new(),
+        truncated: false,
+        stop: false,
+    };
+    // 重建从根到目标目录父级的规则栈（目标目录自身的 .gitignore 由 walk_dir_recursive 压入）。
+    let mut ancestors: Vec<PathBuf> = dir_path
+        .ancestors()
+        .filter(|a| a.starts_with(&root_path) && *a != dir_path)
+        .map(Path::to_path_buf)
+        .collect();
+    ancestors.reverse();
+    for ancestor in &ancestors {
+        ctx.gitignore.push_dir(ancestor);
+    }
+
+    let mut holder = make_dir_node(&dir_path);
+    walk_dir_recursive(&dir_path, 0, parent_ignored, &mut ctx, &mut holder)?;
+    let children = std::mem::take(&mut holder.children);
+    Ok((children, ctx.truncated))
 }
 
 struct ScanWalkContext<'a> {
     root: &'a Path,
     options: &'a WorkspaceScanOptions,
     cancelled: &'a AtomicBool,
-    gitignore: Option<GitIgnoreStack>,
+    gitignore: GitIgnoreStack,
     entry_count: usize,
     all_files: Vec<PathBuf>,
-    ignored_skipped: usize,
-    ignored_directories: Vec<PathBuf>,
     truncated: bool,
     stop: bool,
 }
@@ -174,22 +216,21 @@ struct ScanEntry {
     path: PathBuf,
     is_dir: bool,
     is_file: bool,
+    ignored: bool,
 }
 
 /// 进入目录时压入该目录的 `.gitignore`，并用包装层保证所有返回路径都弹栈。
 fn walk_dir_recursive(
     dir: &Path,
     depth: usize,
+    parent_ignored: bool,
     ctx: &mut ScanWalkContext<'_>,
     tree_node: &mut WorkspaceTreeNode,
 ) -> Result<()> {
-    let pushed_ignore = ctx
-        .gitignore
-        .as_mut()
-        .is_some_and(|stack| stack.push_dir(dir));
-    let result = walk_dir_recursive_inner(dir, depth, ctx, tree_node);
-    if pushed_ignore && let Some(stack) = ctx.gitignore.as_mut() {
-        stack.pop();
+    let pushed_ignore = ctx.gitignore.push_dir(dir);
+    let result = walk_dir_recursive_inner(dir, depth, parent_ignored, ctx, tree_node);
+    if pushed_ignore {
+        ctx.gitignore.pop();
     }
     result
 }
@@ -198,6 +239,7 @@ fn walk_dir_recursive(
 fn walk_dir_recursive_inner(
     dir: &Path,
     depth: usize,
+    parent_ignored: bool,
     ctx: &mut ScanWalkContext<'_>,
     tree_node: &mut WorkspaceTreeNode,
 ) -> Result<()> {
@@ -253,17 +295,9 @@ fn walk_dir_recursive_inner(
         if !is_dir && !is_file {
             continue;
         }
-        if ctx
-            .gitignore
-            .as_ref()
-            .is_some_and(|stack| stack.is_entry_ignored(&entry_path, is_dir))
-        {
-            if is_dir && !ctx.options.pinned_empty_directories.is_empty() {
-                ctx.ignored_directories.push(entry_path.clone());
-            }
-            ctx.ignored_skipped = ctx.ignored_skipped.saturating_add(1);
-            continue;
-        }
+        // Always evaluate `.gitignore` for the dimmed display flag; the legacy toggle
+        // only controls whether ignored files enter `all_files`, never tree visibility.
+        let ignored = parent_ignored || ctx.gitignore.is_entry_ignored(&entry_path, is_dir);
         if depth_limited {
             // Read far enough to distinguish an empty/ignored directory from omitted children.
             batch_truncated = true;
@@ -277,6 +311,7 @@ fn walk_dir_recursive_inner(
             path: entry_path,
             is_dir,
             is_file,
+            ignored,
         });
     }
     if depth_limited {
@@ -315,31 +350,91 @@ fn walk_dir_recursive_inner(
             .ok_or_else(|| anyhow!("workspace scan entry count overflow"))?;
         if entry.is_dir {
             let mut child = make_dir_node(&entry.path);
-            walk_dir_recursive(&entry.path, depth.saturating_add(1), ctx, &mut child)?;
+            child.ignored = entry.ignored;
+            if entry.ignored {
+                // Lazily defer ignored directories unless already expanded.
+                let is_expanded = ctx
+                    .options
+                    .expanded_paths
+                    .iter()
+                    .any(|p| paths_eq(&entry.path, p));
+                if is_expanded {
+                    walk_dir_recursive(
+                        &entry.path,
+                        depth.saturating_add(1),
+                        true,
+                        ctx,
+                        &mut child,
+                    )?;
+                    child.children_loaded = true;
+                    child.has_children = !child.children.is_empty();
+                } else {
+                    child.children_loaded = false;
+                    child.has_children =
+                        dir_has_visible_child(ctx.root, &entry.path, ctx.options.show_hidden_files);
+                }
+            } else {
+                walk_dir_recursive(&entry.path, depth.saturating_add(1), false, ctx, &mut child)?;
+                child.children_loaded = true;
+                child.has_children = !child.children.is_empty();
+            }
             tree_node.children.push(child);
         } else if entry.is_file {
-            ctx.all_files.push(entry.path.clone());
-            tree_node.children.push(make_file_node(&entry.path));
+            let mut child = make_file_node(&entry.path);
+            child.ignored = entry.ignored;
+            // `all_files` exclusion follows the legacy toggle for backward compatibility;
+            // tree visibility never depends on it.
+            if !entry.ignored || !ctx.options.respect_gitignore {
+                ctx.all_files.push(entry.path.clone());
+            }
+            tree_node.children.push(child);
         }
     }
     if batch_truncated {
         ctx.truncated = true;
         ctx.stop = true;
     }
+    // Update has_children for the current node based on what was actually loaded.
+    if tree_node.is_directory() {
+        tree_node.has_children = !tree_node.children.is_empty();
+    }
     Ok(())
 }
 
-/// 为置顶目录重建祖先规则栈；常规遍历不使用此慢路径，避免重复读取规则。
-fn path_ignored_by_nested_rules(root: &Path, path: &Path, is_dir: bool) -> bool {
-    let mut stack = GitIgnoreStack::new(root);
-    let mut directories: Vec<PathBuf> = path
-        .ancestors()
-        .filter(|ancestor| ancestor.starts_with(root))
-        .map(Path::to_path_buf)
-        .collect();
-    directories.reverse();
-    for directory in directories {
-        stack.push_dir(&directory);
+/// 廉价检查目录是否至少有一个可见子项（最多读取少量条目）。
+fn dir_has_visible_child(root: &Path, dir: &Path, show_hidden: bool) -> bool {
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry_result in read_dir.take(8) {
+        let Ok(entry) = entry_result else {
+            continue;
+        };
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let entry_path = strip_windows_verbatim_prefix(&entry.path());
+        if workspace_path_is_git_metadata_dir(root, &entry_path) {
+            continue;
+        }
+        if !show_hidden && workspace_path_is_hidden(root, &entry_path) {
+            continue;
+        }
+        if file_type.is_dir() || file_type.is_file() {
+            return true;
+        }
     }
-    stack.is_ignored(path, is_dir)
+    false
+}
+
+/// 跨平台路径相等判断（内部轻量版本，避免完整规范化开销）。
+fn paths_eq(left: &Path, right: &Path) -> bool {
+    if cfg!(windows) {
+        left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
+    } else {
+        left == right
+    }
 }

@@ -76,7 +76,6 @@ impl WorkspaceSidebarView {
                 WorkspaceContextMenuItem::CopyPath,
                 WorkspaceContextMenuItem::CopyRelativePath,
                 WorkspaceContextMenuItem::Refresh,
-                WorkspaceContextMenuItem::ToggleRespectGitignore,
             ];
             if !is_root {
                 items.push(WorkspaceContextMenuItem::Rename);
@@ -130,7 +129,6 @@ impl WorkspaceSidebarView {
                 WorkspaceContextMenuItem::NewFile,
                 WorkspaceContextMenuItem::NewFolder,
                 WorkspaceContextMenuItem::Refresh,
-                WorkspaceContextMenuItem::ToggleRespectGitignore,
             ],
         });
         cx.notify();

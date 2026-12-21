@@ -325,14 +325,6 @@ impl super::Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<crate::contracts::CommandDispatchResult> {
-        if raw == crate::chrome::command_palette_catalog::TOGGLE_WORKSPACE_GITIGNORE_COMMAND {
-            let handled = self.toggle_workspace_gitignore(cx);
-            return Some(if handled {
-                crate::contracts::CommandDispatchResult::Handled
-            } else {
-                crate::contracts::CommandDispatchResult::Ignored
-            });
-        }
         if raw == "shell:compare_files" {
             self.prompt_file_comparison(window, cx);
             cx.notify();

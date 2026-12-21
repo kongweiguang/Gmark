@@ -66,7 +66,7 @@ use ports::build_menu_bar;
 use ports::{
     ChromeSlotInputs, CompositionProbePort, CompositionReaderPort, SystemTrashPort,
     build_chrome_slot, build_quick_open_view, build_shell_action_callback,
-    collect_quick_open_candidates,
+    collect_quick_open_candidates, sync_active_file_path_to_sidebar,
 };
 use update_wiring::{
     build_external_folder_drop_handler, build_open_failure_retry_hook,
@@ -516,6 +516,16 @@ impl DesktopComposition {
             ));
             wb.set_on_open_local_link(self.build_open_local_link_handler(weak_wb));
         });
+
+        // Keep Locate Active File in sync even when the sidebar is closed or has not rendered yet.
+        // The context-aware setter notifies only for an actual path change, avoiding render loops.
+        sync_active_file_path_to_sidebar(workbench, &workspace_sidebar.downgrade(), cx);
+        let active_file_sidebar = workspace_sidebar.downgrade();
+        window
+            .observe(workbench, cx, move |wb, _window, cx| {
+                sync_active_file_path_to_sidebar(&wb, &active_file_sidebar, cx);
+            })
+            .detach();
 
         cx.global_mut::<WindowSlotsRegistry>().windows.insert(
             window_id,

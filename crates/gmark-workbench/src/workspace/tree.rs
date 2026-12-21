@@ -15,7 +15,9 @@ pub use super::paths::{
     paths_match, relative_display, stable_node_hash, workspace_path_has_dot_hidden_component,
     workspace_path_is_git_metadata_dir, workspace_path_is_hidden,
 };
-pub use scan::{WorkspaceScanOptions, WorkspaceScanResult, scan_workspace};
+pub use scan::{
+    WorkspaceScanOptions, WorkspaceScanResult, scan_single_directory_children, scan_workspace,
+};
 
 /// 默认单次扫描最大条目数上限，防止用户误选巨型目录拖垮 UI。
 pub const WORKSPACE_SCAN_MAX_ENTRIES: usize = 20_000;
@@ -36,6 +38,12 @@ pub struct WorkspaceTreeNode {
     pub label: String,
     pub kind: WorkspaceTreeKind,
     pub children: Vec<WorkspaceTreeNode>,
+    /// True when matched by `.gitignore` rules or a descendant of an ignored directory.
+    pub ignored: bool,
+    /// True for files and eagerly scanned dirs; false for lazily deferred ignored directories.
+    pub children_loaded: bool,
+    /// For directories: whether it appears non-empty / expandable (chevron shown even before lazy load).
+    pub has_children: bool,
 }
 
 impl WorkspaceTreeNode {
@@ -64,6 +72,10 @@ pub struct VisibleTreeRow {
     pub has_children: bool,
     pub expanded: bool,
     pub parent_id: Option<String>,
+    /// True when matched by `.gitignore` rules or a descendant of an ignored directory.
+    pub ignored: bool,
+    /// True for files and eagerly scanned dirs; false for lazily deferred ignored directories.
+    pub children_loaded: bool,
 }
 
 /// 文件树后台扫描的可观察状态机。
@@ -235,6 +247,9 @@ fn filter_node(node: &WorkspaceTreeNode, needle: &str, is_root: bool) -> Option<
         label: node.label.clone(),
         kind: node.kind.clone(),
         children: filtered_children,
+        ignored: node.ignored,
+        children_loaded: node.children_loaded,
+        has_children: node.has_children,
     })
 }
 
@@ -247,7 +262,8 @@ fn collect_visible_rows(
     out: &mut Vec<VisibleTreeRow>,
 ) {
     for node in nodes {
-        let has_children = !node.children.is_empty();
+        // Directories with deferred lazy children still show a chevron via `has_children`.
+        let has_children = node.has_children || !node.children.is_empty();
         let is_expanded = has_children && (force_expand_all || expanded.contains(&node.id));
         out.push(VisibleTreeRow {
             id: node.id.clone(),
@@ -257,6 +273,8 @@ fn collect_visible_rows(
             has_children,
             expanded: is_expanded,
             parent_id: parent_id.map(str::to_owned),
+            ignored: node.ignored,
+            children_loaded: node.children_loaded,
         });
         if is_expanded {
             collect_visible_rows(
@@ -289,6 +307,9 @@ fn make_dir_node(path: &Path) -> WorkspaceTreeNode {
         label: path_label(path),
         kind: WorkspaceTreeKind::Directory(path.to_path_buf()),
         children: Vec::new(),
+        ignored: false,
+        children_loaded: true,
+        has_children: false,
     }
 }
 
@@ -298,6 +319,9 @@ fn make_file_node(path: &Path) -> WorkspaceTreeNode {
         label: path_label(path),
         kind: WorkspaceTreeKind::File(path.to_path_buf()),
         children: Vec::new(),
+        ignored: false,
+        children_loaded: true,
+        has_children: false,
     }
 }
 
