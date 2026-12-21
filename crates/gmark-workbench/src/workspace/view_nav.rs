@@ -10,13 +10,14 @@ use gpui::{AnyElement, App, Context, Entity, ScrollStrategy, Window, prelude::*}
 use crate::i18n::{current_i18n, is_chinese_strings};
 
 use super::drop_copy::{
-    copy_external_paths_to_dir, format_drop_copy_notice, resolve_drop_target_dir,
+    copy_external_paths_to_workspace_dir, format_drop_copy_notice, resolve_drop_target_dir,
 };
 use super::file_ops::has_dirty_affected_pane_tabs;
-use super::paths::{file_node_id, paths_match};
+use super::paths::{file_node_id, normalize_workspace_path, path_identity_eq, path_identity_key};
 use super::routing::WorkspaceAction;
 use super::tree::{VisibleTreeRow, WorkspaceTreeKind, flatten_visible_rows};
 use super::view::{WorkspaceOpenFolderHandler, WorkspaceSidebarView, WorkspaceSlotMirror};
+use super::view_lazy::find_node_by_path;
 use super::{WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};
 
 impl WorkspaceSidebarView {
@@ -40,14 +41,28 @@ impl WorkspaceSidebarView {
         &self.all_files
     }
 
-    /// 设置当前焦点文件路径，保留给没有视图上下文的既有调用方。
+    /// 写入已规范化的焦点路径；路径身份变化时清空旧的待揭示目标。
+    fn assign_focused_file_path(&mut self, normalized: Option<PathBuf>) {
+        let changed = match (self.focused_file_path.as_deref(), normalized.as_deref()) {
+            (Some(current), Some(next)) => !path_identity_eq(current, next),
+            (None, None) => false,
+            _ => true,
+        };
+        self.focused_file_path = normalized;
+        if changed {
+            self.pending_reveal_target = None;
+        }
+    }
+
+    /// 设置当前焦点文件路径，作为外部输入边界仅在此规范化一次。
     ///
     /// 宿主接线应使用 `set_focused_file_path_with_context`，以便状态变化立即刷新 Locate 按钮。
     pub fn set_focused_file_path(&mut self, path: Option<PathBuf>) {
-        self.focused_file_path = path;
+        let normalized = path.map(|value| normalize_workspace_path(&value));
+        self.assign_focused_file_path(normalized);
     }
 
-    /// 设置当前焦点文件路径，且仅在路径真正变化时通知视图刷新。
+    /// 设置当前焦点文件路径，仅在路径身份变化时通知视图刷新并清空待揭示目标。
     ///
     /// 该上下文感知入口避免活动标签切换后 Locate 按钮依赖下一帧才更新，同时重复同步不会产生重绘。
     pub fn set_focused_file_path_with_context(
@@ -55,20 +70,29 @@ impl WorkspaceSidebarView {
         path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        if self.focused_file_path.as_deref() == path.as_deref() {
+        let normalized = path.map(|value| normalize_workspace_path(&value));
+        let changed = match (self.focused_file_path.as_deref(), normalized.as_deref()) {
+            (Some(current), Some(next)) => !path_identity_eq(current, next),
+            (None, None) => false,
+            _ => true,
+        };
+        if !changed {
             return;
         }
-        self.set_focused_file_path(path);
+        self.assign_focused_file_path(normalized);
         cx.notify();
     }
 
-    /// 重建扁平可见行缓存；每次修改 `file_tree` 或 `expanded` 后调用，确保渲染与滚动为 O(1)。
+    /// 重建扁平可见行缓存并一次性计算可见截断态；每次修改树/展开/截断集合后调用。
     pub(super) fn rebuild_visible_rows(&mut self) {
         let rows = self
             .file_tree
             .as_ref()
             .map(|root| flatten_visible_rows(std::slice::from_ref(root), &self.expanded, false))
             .unwrap_or_default();
+        self.has_visible_truncated_dir = rows
+            .iter()
+            .any(|row| row.expanded && self.lazy_truncated_dirs.contains(&row.id));
         self.cached_visible_rows = Arc::new(rows);
     }
 
@@ -84,15 +108,26 @@ impl WorkspaceSidebarView {
         Arc::clone(&self.cached_visible_rows)
     }
 
-    /// 切换目录节点展开/折叠状态；展开惰性目录时触发后台加载。
+    /// 切换目录节点展开/折叠状态；折叠时若隐藏了选中项则移到该目录，展开时触发惰性加载。
     pub fn toggle_directory(&mut self, node_id: &str, cx: &mut Context<Self>) {
         let was_expanded = self.expanded.contains(node_id);
         if !self.expanded.remove(node_id) {
             self.expanded.insert(node_id.to_owned());
         }
         self.rebuild_visible_rows();
-        // 如果是从折叠变为展开，且该目录尚未加载子节点，触发后台惰性加载。
-        if !was_expanded {
+        if was_expanded {
+            if self.selected_path.is_some()
+                && self.selected_row_index().is_none()
+                && let Some(path) = self
+                    .file_tree
+                    .as_ref()
+                    .and_then(|tree| find_node_by_id(tree, node_id))
+                    .map(|node| node.path().to_path_buf())
+            {
+                self.selected_path = Some(path);
+            }
+        } else {
+            // 从折叠变为展开且尚未加载子节点时，触发后台惰性加载。
             self.maybe_lazy_load_directory(node_id, cx);
         }
         cx.notify();
@@ -145,7 +180,7 @@ impl WorkspaceSidebarView {
                 .iter()
                 .find(|row| match &row.kind {
                     WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => {
-                        paths_match(p, sel)
+                        path_identity_eq(p, sel)
                     }
                 })
                 .cloned()
@@ -163,7 +198,9 @@ impl WorkspaceSidebarView {
         }
         let current = self.selected_path.as_ref().and_then(|sel| {
             rows.iter().position(|row| match &row.kind {
-                WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => paths_match(p, sel),
+                WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => {
+                    path_identity_eq(p, sel)
+                }
             })
         });
         let next = match current {
@@ -226,6 +263,8 @@ impl WorkspaceSidebarView {
     }
 
     /// 将外部拖放的路径异步复制到指定目标目录，完成后刷新树、选中首个复制项并显示本地化反馈。
+    ///
+    /// 复制通过工作区边界校验入口；任务绑定发起时根身份，切换根目录后迟到结果绝不污染新工作区。
     pub fn handle_external_drop_into_target(
         &mut self,
         paths: Vec<PathBuf>,
@@ -235,18 +274,29 @@ impl WorkspaceSidebarView {
         if paths.is_empty() {
             return;
         }
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let origin_root_key = path_identity_key(&root);
         let generation = self.drop_copy_generation.wrapping_add(1);
         self.drop_copy_generation = generation;
         let target_dir_clone = target_dir.clone();
         self.drop_copy_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { copy_external_paths_to_dir(&paths, &target_dir) })
+                .background_spawn(async move {
+                    copy_external_paths_to_workspace_dir(&root, &paths, &target_dir)
+                })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 if view.drop_copy_generation != generation {
                     return;
                 }
                 view.drop_copy_task = None;
+                if view.root.as_deref().map(path_identity_key).as_deref()
+                    != Some(origin_root_key.as_str())
+                {
+                    return;
+                }
                 let strings = current_i18n(cx);
                 let chinese = is_chinese_strings(&strings);
                 match result {
@@ -257,8 +307,9 @@ impl WorkspaceSidebarView {
                         let target_id = file_node_id(&target_dir_clone);
                         view.expanded.insert(target_id);
                         if let Some(first) = report.copied.first() {
-                            view.selected_path = Some(first.clone());
-                            view.expand_ancestors(first);
+                            let normalized = normalize_workspace_path(first);
+                            view.selected_path = Some(normalized.clone());
+                            view.expand_ancestors(&normalized);
                         } else {
                             view.rebuild_visible_rows();
                         }
@@ -332,19 +383,105 @@ impl WorkspaceSidebarView {
             .is_some_and(|wb| wb.read(cx).overlays().has_modal())
     }
 
+    /// 规范化祖先路径并优先复用树中已有节点 ID，避免 Windows 大小写差异导致展开 ID 失配。
     pub(super) fn expand_ancestors(&mut self, path: &Path) {
-        let Some(root) = self.root.as_ref() else {
+        let Some(root) = self.root.clone() else {
             return;
         };
-        let mut current = path.parent();
+        let normalized = normalize_workspace_path(path);
+        let mut current = normalized.parent();
         while let Some(dir) = current {
-            self.expanded.insert(file_node_id(dir));
-            if paths_match(dir, root) {
+            let node_id = self
+                .file_tree
+                .as_ref()
+                .and_then(|tree| find_node_by_path(tree, dir))
+                .map(|node| node.id.clone())
+                .unwrap_or_else(|| file_node_id(dir));
+            self.expanded.insert(node_id);
+            if path_identity_eq(dir, &root) {
                 break;
             }
             current = dir.parent();
         }
         self.rebuild_visible_rows();
+    }
+
+    /// 键盘 Left：展开中的目录先折叠，否则把选中项移到父目录行并滚动到最近可见位置。
+    pub(super) fn collapse_or_select_parent(&mut self, cx: &mut Context<Self>) {
+        let Some(idx) = self.selected_row_index() else {
+            return;
+        };
+        let row = self.cached_visible_rows[idx].clone();
+        if matches!(row.kind, WorkspaceTreeKind::Directory(_)) && row.expanded {
+            self.toggle_directory(&row.id, cx);
+            return;
+        }
+        let Some(parent_id) = row.parent_id else {
+            return;
+        };
+        let Some(parent_idx) = self
+            .cached_visible_rows
+            .iter()
+            .position(|candidate| candidate.id == parent_id)
+        else {
+            return;
+        };
+        let parent_path = match &self.cached_visible_rows[parent_idx].kind {
+            WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => p.clone(),
+        };
+        self.selected_path = Some(parent_path);
+        self.tree_scroll_handle
+            .scroll_to_item(parent_idx, ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
+    /// 键盘 Right：折叠目录先展开，已展开目录若下一可见行是其首个子项则选中并滚动到可见位置。
+    pub(super) fn expand_or_select_first_child(&mut self, cx: &mut Context<Self>) {
+        let Some(idx) = self.selected_row_index() else {
+            return;
+        };
+        let row = self.cached_visible_rows[idx].clone();
+        if !matches!(row.kind, WorkspaceTreeKind::Directory(_)) {
+            return;
+        }
+        if row.has_children && !row.expanded {
+            self.toggle_directory(&row.id, cx);
+            return;
+        }
+        if !row.expanded {
+            return;
+        }
+        let Some(child_idx) = self.cached_visible_rows.get(idx + 1).and_then(|next| {
+            (next.parent_id.as_deref() == Some(row.id.as_str())).then_some(idx + 1)
+        }) else {
+            return;
+        };
+        let child_path = match &self.cached_visible_rows[child_idx].kind {
+            WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => p.clone(),
+        };
+        self.selected_path = Some(child_path);
+        self.tree_scroll_handle
+            .scroll_to_item(child_idx, ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
+    /// 键盘 Home/End：选中可见行首或行尾并把虚拟列表滚动到最近可见位置。
+    pub(super) fn select_edge(&mut self, first: bool, cx: &mut Context<Self>) {
+        if self.cached_visible_rows.is_empty() {
+            return;
+        }
+        let idx = if first {
+            0
+        } else {
+            self.cached_visible_rows.len() - 1
+        };
+        let path = match &self.cached_visible_rows[idx].kind {
+            WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => p.clone(),
+        };
+        self.selected_path = Some(path);
+        self.tree_scroll_handle
+            .scroll_to_item(idx, ScrollStrategy::Nearest);
+        cx.notify();
     }
 }
 
@@ -401,11 +538,21 @@ impl WorkbenchWorkspaceSlot for WorkspaceSidebarSlot {
         if !is_open {
             return None;
         }
-        let focused_changed = self.view.read(cx).focused_file_path != snapshot.focused_file_path;
+        let focused_changed = {
+            let view = self.view.read(cx);
+            match (
+                view.focused_file_path.as_deref(),
+                snapshot.focused_file_path.as_deref(),
+            ) {
+                (Some(current), Some(next)) => !path_identity_eq(current, next),
+                (None, None) => false,
+                _ => true,
+            }
+        };
         if focused_changed {
             let next_focused = snapshot.focused_file_path.clone();
             self.view.update(cx, |view, _cx| {
-                view.focused_file_path = next_focused;
+                view.set_focused_file_path(next_focused);
             });
         }
         Some(self.view.clone().into_any_element())

@@ -43,7 +43,7 @@ use gpui::{AnyElement, App, FocusHandle, Window};
 pub use context_menu::workspace_context_menu_label;
 pub use drop_copy::{
     ExternalDropCopyError, ExternalDropCopyReport, ExternalDropSkip, copy_external_paths_to_dir,
-    format_drop_copy_notice, resolve_drop_target_dir,
+    copy_external_paths_to_workspace_dir, format_drop_copy_notice, resolve_drop_target_dir,
 };
 pub use file_ops::{
     AffectedPaneTab, DirectoryTrashPort, PATH_DELETED_COMMAND_PREFIX, PATH_RENAMED_COMMAND_PREFIX,

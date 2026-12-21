@@ -2,7 +2,7 @@
 
 //! Conditional workspace-tree status rows kept outside the primary renderer.
 
-use gmark_ui::theme::Theme;
+use gmark_ui::{controls::ui_tooltip, theme::Theme};
 use gpui::*;
 
 use crate::i18n::{current_i18n, is_chinese_strings};
@@ -28,10 +28,16 @@ pub(super) fn render_scan_truncation_notice(
     } else {
         "File tree too large, showing partial results".into()
     };
+    let tooltip: SharedString = if zh {
+        "部分目录已延后加载，展开时会按需读取".into()
+    } else {
+        "Some folders are deferred and load on demand when expanded".into()
+    };
 
     div()
         .id("wb-workspace-scan-truncated")
         .debug_selector(|| "wb-workspace-scan-truncated".to_owned())
+        .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
         .w_full()
         .flex_shrink_0()
         .mb(px(6.0))
@@ -55,7 +61,7 @@ pub(super) fn render_scan_truncation_notice(
                 .min_w(px(0.0))
                 .truncate()
                 .text_size(px(11.0))
-                .text_color(wb.text_tertiary)
+                .text_color(wb.text_secondary)
                 .child(message),
         )
         .into_any_element()

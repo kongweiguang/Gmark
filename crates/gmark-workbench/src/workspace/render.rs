@@ -27,7 +27,7 @@ use gpui::{prelude::FluentBuilder, *};
 
 use crate::i18n::current_i18n;
 
-use super::paths::{paths_match, stable_node_hash};
+use super::paths::{path_identity_eq, relative_display, stable_node_hash};
 use super::render_dialogs::{
     render_context_menu_layer, render_empty_workspace_state, render_operation_dialog_layer,
     render_status_message,
@@ -233,9 +233,11 @@ impl WorkspaceSidebarView {
             }
             return;
         }
-        if self.context_menu.is_some() && event.keystroke.key == "escape" {
-            self.dismiss_context_menu(cx);
-            cx.stop_propagation();
+        if self.context_menu.is_some() {
+            if event.keystroke.key == "escape" {
+                self.dismiss_context_menu(cx);
+                cx.stop_propagation();
+            }
             return;
         }
         if self.active_tab != WorkspaceSidebarTab::Files {
@@ -244,6 +246,10 @@ impl WorkspaceSidebarView {
         match event.keystroke.key.as_str() {
             "down" => self.move_selection(1, cx),
             "up" => self.move_selection(-1, cx),
+            "left" => self.collapse_or_select_parent(cx),
+            "right" => self.expand_or_select_first_child(cx),
+            "home" => self.select_edge(true, cx),
+            "end" => self.select_edge(false, cx),
             "enter" => self.activate_selected(window, cx),
             _ => {}
         }
@@ -414,11 +420,11 @@ impl WorkspaceSidebarView {
         let is_selected = self
             .selected_path
             .as_deref()
-            .is_some_and(|sel| paths_match(sel, &row_path));
+            .is_some_and(|sel| path_identity_eq(sel, &row_path));
         let is_focused_doc = self
             .focused_file_path
             .as_deref()
-            .is_some_and(|focused| paths_match(focused, &row_path));
+            .is_some_and(|focused| path_identity_eq(focused, &row_path));
 
         // `.gitignore` 命中行整体降调：文本与图标均回落到 text_tertiary，
         // 选中/焦点态仍保留主色以维持可读性与状态反馈。
@@ -443,7 +449,23 @@ impl WorkspaceSidebarView {
             )
         };
 
-        let chevron = if is_dir && row.has_children {
+        let chevron = if is_dir && self.is_dir_loading(&row_path) {
+            // 惰性加载中在箭头槽位展示旋转/刷新图标，向用户反馈后台读取进度。
+            div()
+                .w(px(14.0))
+                .h(px(18.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    svg()
+                        .path(REFRESH_ICON)
+                        .size(px(12.0))
+                        .text_color(wb.accent),
+                )
+                .into_any_element()
+        } else if is_dir && row.has_children {
             let path = if row.expanded {
                 CHEVRON_DOWN_ICON
             } else {
@@ -493,26 +515,45 @@ impl WorkspaceSidebarView {
             wb.text_secondary
         };
 
+        let tooltip_text: SharedString = self
+            .root
+            .as_deref()
+            .map(|root| relative_display(root, &row_path))
+            .unwrap_or_else(|| row_path.to_string_lossy().replace('\\', "/"))
+            .into();
         let label_element = div()
+            .id(("wb-tree-label", row_hash))
             .flex_1()
-            .min_w(px(36.0))
+            .min_w(px(if is_root_row { 24.0 } else { 36.0 }))
             .overflow_hidden()
             .truncate()
             .text_size(px(t.dialog_body_size.clamp(12.0, 13.5)))
             .text_color(text_color)
             .child(row.label.clone());
+        let label_element = if is_root_row {
+            label_element
+        } else {
+            label_element.tooltip(move |_window, cx| ui_tooltip(tooltip_text.clone(), cx))
+        };
 
+        let max_indent = (self.width - 116.0).max(0.0);
+        let indent_px = (row.depth as f32 * TREE_INDENT_PX).min(max_indent);
+        let (pad_left, pad_right, gap_px) = if is_root_row {
+            (4.0, 4.0, 4.0)
+        } else {
+            (6.0 + indent_px, 8.0, 6.0)
+        };
         let mut row_element = div()
             .id(("wb-tree-row", row_hash))
             .debug_selector(|| format!("wb-tree-row-{row_hash}"))
             .w_full()
             .h(px(TREE_ROW_HEIGHT))
-            .pl(px(6.0 + row.depth as f32 * TREE_INDENT_PX))
-            .pr(px(8.0))
+            .pl(px(pad_left))
+            .pr(px(pad_right))
             .rounded(px(6.0))
             .flex()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(gap_px))
             .cursor_pointer()
             .bg(if is_selected {
                 wb.selection
@@ -521,7 +562,7 @@ impl WorkspaceSidebarView {
             } else {
                 transparent
             })
-            .hover(|s| s.bg(wb.control_hover))
+            .when(!is_selected, |s| s.hover(|h| h.bg(wb.control_hover)))
             .child(chevron)
             .child(
                 svg()

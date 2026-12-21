@@ -5,7 +5,7 @@
 //! 树导航/搜索调度与插槽适配在 `view_nav.rs`，上下文菜单在 `context_menu.rs`，
 //! 异步文件操作弹窗在 `view_ops.rs`。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex,
@@ -20,10 +20,8 @@ use gpui::{
 
 use crate::workbench::Workbench;
 
-use super::file_ops::{
-    UnconfiguredTrashPort, WorkspaceDeletePlan, WorkspaceMovePlan, WorkspaceTrashPort,
-};
-use super::paths::{normalize_workspace_path, path_identity_key, paths_match};
+use super::file_ops::{UnconfiguredTrashPort, WorkspaceDeletePlan, WorkspaceTrashPort};
+use super::paths::{normalize_workspace_path, path_identity_eq, path_identity_key};
 use super::routing::{WorkspaceAction, WorkspaceActionSink};
 use super::tree::{
     VisibleTreeRow, WORKSPACE_SCAN_MAX_ENTRIES, WorkspaceScanOptions, WorkspaceScanResult,
@@ -109,10 +107,11 @@ pub struct WorkspaceOperationDialogState {
     pub source_path: PathBuf,
     pub parent_dir: PathBuf,
     pub input: Entity<TextInput>,
-    pub pending_move: Option<WorkspaceMovePlan>,
     pub pending_delete: Option<WorkspaceDeletePlan>,
     pub error: Option<String>,
     pub running: bool,
+    /// 仅在后台落盘变更（新建、重命名/移动、已确认回收站删除）执行期间为真，阻止取消丢失对账任务。
+    pub executing: bool,
 }
 
 /// 与 `WorkspaceSidebarSlot` 共享的轻量元数据镜像，使无 `cx` 的会话持久化插槽方法可实时读取。
@@ -169,8 +168,12 @@ pub struct WorkspaceSidebarView {
     pub(super) show_hidden_files: bool,
     pub(super) scan_max_entries: usize,
     pub(super) scan_truncated: bool,
+    /// 可见展开行中是否存在惰性截断目录；在 `rebuild_visible_rows` 一次计算保持 `scan_truncated` O(1)。
+    pub(super) has_visible_truncated_dir: bool,
     /// Node IDs whose lazy directory loads reported truncation; cleared when collapsed or rescanned.
     pub(super) lazy_truncated_dirs: HashSet<String>,
+    /// 父目录身份键到变更代次的映射；并发创建/删除后使旧惰性加载结果失效并重载。
+    pub(super) dir_mutation_versions: HashMap<String, u64>,
     /// Normalized path keys of directories currently running an in-flight lazy load.
     pub(super) loading_dirs: HashSet<String>,
     pub(super) root: Option<PathBuf>,
@@ -182,6 +185,8 @@ pub struct WorkspaceSidebarView {
     pub(super) scan_generation: u64,
     /// Unified revision carried by every full scan and lazy load.
     pub(super) tree_revision: TreeRevision,
+    /// 最近一次真正应用到树状态的修订；仅在 `apply_scan_result` 更新，用于确保惰性结果不跨代合并。
+    pub(super) applied_revision: TreeRevision,
     pub(super) scan_cancel: Option<Arc<AtomicBool>>,
     /// Cancel flag shared by all in-flight lazy loads; replaced on every full scan.
     pub(super) lazy_cancel: Option<Arc<AtomicBool>>,
@@ -236,7 +241,9 @@ impl WorkspaceSidebarView {
             show_hidden_files: false,
             scan_max_entries: WORKSPACE_SCAN_MAX_ENTRIES,
             scan_truncated: false,
+            has_visible_truncated_dir: false,
             lazy_truncated_dirs: HashSet::new(),
+            dir_mutation_versions: HashMap::new(),
             loading_dirs: HashSet::new(),
             root: None,
             file_tree: None,
@@ -245,6 +252,7 @@ impl WorkspaceSidebarView {
             scan_state: WorkspaceScanState::Idle,
             scan_generation: 0,
             tree_revision: TreeRevision::new(Path::new(""), 0),
+            applied_revision: TreeRevision::new(Path::new(""), 0),
             scan_cancel: None,
             lazy_cancel: None,
             scan_task: None,
@@ -300,9 +308,26 @@ impl WorkspaceSidebarView {
         self.workbench = Some(workbench);
     }
 
-    /// 设置工作区根目录并异步扫描文件树。
+    /// 设置工作区根目录并异步扫描文件树；切换根目录时同步原子清空旧工作区状态。
     pub fn set_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let normalized = normalize_workspace_path(&root);
+        let same_root = self
+            .root
+            .as_deref()
+            .is_some_and(|current| path_identity_eq(current, &normalized));
+        if !same_root {
+            // 新扫描完成前后都不得继续显示或路由旧工作区行。
+            self.file_tree = None;
+            self.all_files.clear();
+            self.pinned_empty_directories.clear();
+            self.cached_visible_rows = Arc::new(Vec::new());
+            self.has_visible_truncated_dir = false;
+            self.tree_scroll_handle = UniformListScrollHandle::new();
+            self.operation_generation = self.operation_generation.wrapping_add(1);
+            self.drop_copy_generation = self.drop_copy_generation.wrapping_add(1);
+            self.operation_task = None;
+            self.drop_copy_task = None;
+        }
         self.root = Some(normalized.clone());
         self.sync_slot_mirror();
         self.selected_path = None;
@@ -311,6 +336,7 @@ impl WorkspaceSidebarView {
         self.scan_truncated = false;
         self.lazy_truncated_dirs.clear();
         self.loading_dirs.clear();
+        self.dir_mutation_versions.clear();
         self.pending_reveal_target = None;
         self.rebuild_visible_rows();
         self.last_revealed_row_index = None;
@@ -333,7 +359,7 @@ impl WorkspaceSidebarView {
         self.scan_generation = self.scan_generation.wrapping_add(1);
         let generation = self.scan_generation;
         self.tree_revision = TreeRevision::new(&normalized, generation);
-        self.apply_scan_result(result, generation);
+        self.apply_scan_result(result, generation, cx);
         cx.notify();
         Ok(())
     }
@@ -343,6 +369,7 @@ impl WorkspaceSidebarView {
     /// 同时使所有进行中的惰性加载失效：新扫描 bump `scan_generation` 并替换
     /// `lazy_cancel`，任何携带旧 `TreeRevision` 的惰性结果完成时都会被立即丢弃。
     pub fn start_scan(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        let root = normalize_workspace_path(&root);
         if let Some(prev) = self.scan_cancel.take() {
             prev.store(true, Ordering::Release);
         }
@@ -370,7 +397,7 @@ impl WorkspaceSidebarView {
                 view.scan_task = None;
                 match scanned {
                     Ok(result) => {
-                        view.apply_scan_result(result, generation);
+                        view.apply_scan_result(result, generation, cx);
                     }
                     Err(error) => {
                         view.scan_state = WorkspaceScanState::Failed {
@@ -422,27 +449,43 @@ impl WorkspaceSidebarView {
     }
 
     /// 应用一次成功快照；同根重扫保留基于稳定路径 ID 的展开态与选中路径。
-    fn apply_scan_result(&mut self, result: WorkspaceScanResult, generation: u64) {
+    fn apply_scan_result(
+        &mut self,
+        result: WorkspaceScanResult,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
         let same_root = self
             .root
             .as_deref()
-            .is_some_and(|root| paths_match(root, &result.root));
+            .is_some_and(|root| path_identity_eq(root, &result.root));
         if !same_root {
             self.expanded.clear();
             self.selected_path = None;
             self.focused_file_path = None;
+            self.pinned_empty_directories.clear();
+            self.pending_reveal_target = None;
+            self.last_revealed_row_index = None;
+            self.operation_generation = self.operation_generation.wrapping_add(1);
+            self.drop_copy_generation = self.drop_copy_generation.wrapping_add(1);
+            self.operation_task = None;
+            self.drop_copy_task = None;
         }
         let root_id = result.tree.id.clone();
+        let applied_revision = TreeRevision::new(&result.root, generation);
         self.root = Some(result.root);
         self.file_tree = Some(result.tree);
         self.all_files = result.all_files;
         self.scan_truncated = result.truncated;
         self.lazy_truncated_dirs.clear();
         self.loading_dirs.clear();
+        self.dir_mutation_versions.clear();
         self.expanded.insert(root_id);
+        self.applied_revision = applied_revision;
         self.scan_state = WorkspaceScanState::Ready { generation };
         self.rebuild_visible_rows();
         self.sync_slot_mirror();
+        self.reconcile_expanded_unloaded_dirs(cx);
     }
 
     /// 调整单次扫描最大条目数上限（至少 1），供大仓库调优与边界回归测试使用。
@@ -464,11 +507,7 @@ impl WorkspaceSidebarView {
     /// 返回当前快照是否因上限或局部读取失败而不完整（含当前处于展开可见态的惰性截断目录）。
     #[must_use]
     pub fn scan_truncated(&self) -> bool {
-        self.scan_truncated
-            || self
-                .cached_visible_rows
-                .iter()
-                .any(|row| row.expanded && self.lazy_truncated_dirs.contains(&row.id))
+        self.scan_truncated || self.has_visible_truncated_dir
     }
 
     /// 返回最近一次 `reveal_active_file` 滚动定位的行索引（供 GPUI 测试确定性断言）。

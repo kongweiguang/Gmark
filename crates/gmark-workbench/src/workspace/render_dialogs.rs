@@ -228,6 +228,7 @@ pub(super) fn render_operation_dialog_layer(
                 .debug_selector("wb-workspace-op-cancel")
                 .label(strings.preferences_cancel.clone())
                 .variant(ButtonVariant::Secondary)
+                .disabled(dialog.executing)
                 .on_click(move |_, window, cx| {
                     let _ = weak_cancel.update(cx, |this, cx| {
                         this.cancel_operation_dialog(window, cx);

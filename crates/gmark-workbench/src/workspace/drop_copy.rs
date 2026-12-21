@@ -726,8 +726,9 @@ fn unique_destination(desired: &Path, is_dir: bool, reserved: &[PathBuf]) -> Pat
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or(0);
-    let mut attempt = 0usize;
-    loop {
+    // 固定上限避免目标目录永久不可读时无限自旋；耗尽时返回最后一个候选，交由调用方独占创建失败。
+    let mut last_candidate = desired.to_path_buf();
+    for attempt in 0..10_000usize {
         let candidate_name = if attempt == 0 {
             format!("{stem} (copy {timestamp}){extension}")
         } else {
@@ -737,8 +738,9 @@ fn unique_destination(desired: &Path, is_dir: bool, reserved: &[PathBuf]) -> Pat
         if candidate_is_available(&candidate, reserved) {
             return candidate;
         }
-        attempt = attempt.saturating_add(1);
+        last_candidate = candidate;
     }
+    last_candidate
 }
 
 /// 将元数据查询失败也视为目标可能存在，避免权限或瞬时 I/O 错误导致覆盖已有文件。

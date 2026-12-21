@@ -8,6 +8,7 @@
 //! - 删除确认经 `cx.background_spawn` 异步调用注入的 `WorkspaceTrashPort`，保持窗口响应，
 //!   完成后发出 `WorkspaceAction::PathDeleted` 同步整棵 `PaneTree`。
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,15 +16,17 @@ use gmark_ui::text::{TextInput, TextInputOptions};
 use gpui::{Context, Focusable, Window, prelude::*};
 
 use super::file_ops::{
-    WorkspaceCreateKind, WorkspaceCreatePlan, WorkspaceMovePlan, plan_workspace_create,
-    plan_workspace_delete, plan_workspace_move, plan_workspace_rename,
+    WorkspaceCreateKind, WorkspaceCreatePlan, WorkspaceMovePlan, map_moved_path,
+    plan_workspace_create, plan_workspace_delete, plan_workspace_move, plan_workspace_rename,
 };
-use super::paths::{file_node_id, path_is_within, paths_match};
+use super::gitignore::GitIgnoreStack;
+use super::paths::{file_node_id, path_identity_eq, path_identity_is_within, path_identity_key};
 use super::routing::WorkspaceAction;
 use super::tree::{
     insert_workspace_directory, insert_workspace_file, remove_workspace_path, sort_workspace_tree,
 };
 use super::view::{WorkspaceOperationDialogState, WorkspaceOperationKind, WorkspaceSidebarView};
+use super::view_lazy::{find_node_by_path, find_node_by_path_mut};
 
 impl WorkspaceSidebarView {
     /// 打开基于 `gmark-ui::text::TextInput` 的新建/重命名/移动弹窗并聚焦输入框。
@@ -81,10 +84,10 @@ impl WorkspaceSidebarView {
             source_path,
             parent_dir,
             input,
-            pending_move: None,
             pending_delete: None,
             error: None,
             running: false,
+            executing: false,
         });
         self.operation_error = None;
         cx.notify();
@@ -117,10 +120,10 @@ impl WorkspaceSidebarView {
             source_path: target_path.clone(),
             parent_dir,
             input,
-            pending_move: None,
             pending_delete: None,
             error: None,
             running: true,
+            executing: false,
         });
         self.operation_error = None;
         window.focus(&self.focus_handle, cx);
@@ -163,8 +166,15 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 取消当前文件操作弹窗并恢复侧栏焦点。
+    /// 取消当前文件操作弹窗并恢复侧栏焦点；已提交落盘执行期间拒绝取消以保留完成对账。
     pub fn cancel_operation_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .operation_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.executing)
+        {
+            return;
+        }
         self.operation_generation = self.operation_generation.wrapping_add(1);
         self.operation_task = None;
         self.operation_dialog = None;
@@ -198,7 +208,7 @@ impl WorkspaceSidebarView {
         let Some(dialog) = self.operation_dialog.as_mut() else {
             return;
         };
-        if dialog.running {
+        if dialog.running || dialog.executing {
             return;
         }
         let value = raw_value.trim().to_owned();
@@ -246,8 +256,14 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 确认删除：通过 `cx.background_spawn` 异步把目标送入注入的 `WorkspaceTrashPort`，绝不阻塞窗口。
+    /// 确认删除：消费待删计划后异步执行回收站删除，重复 Enter 或并发确认绝不重复触发。
     pub fn confirm_delete_operation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.operation_dialog.as_ref() else {
+            return;
+        };
+        if dialog.running || dialog.executing {
+            return;
+        }
         let Some(plan) = self
             .operation_dialog
             .as_ref()
@@ -263,10 +279,20 @@ impl WorkspaceSidebarView {
             cx.notify();
             return;
         }
+        if self
+            .operation_dialog
+            .as_mut()
+            .and_then(|dialog| dialog.pending_delete.take())
+            .is_none()
+        {
+            return;
+        }
+        let origin_root_key = path_identity_key(&plan.root);
         let generation = self.operation_generation.wrapping_add(1);
         self.operation_generation = generation;
         if let Some(dialog) = self.operation_dialog.as_mut() {
             dialog.running = true;
+            dialog.executing = true;
             dialog.error = None;
         }
         let trash = Arc::clone(&self.trash_port);
@@ -280,6 +306,20 @@ impl WorkspaceSidebarView {
                     return;
                 }
                 view.operation_task = None;
+                let same_root = view.root.as_deref().map(path_identity_key).as_deref()
+                    == Some(origin_root_key.as_str());
+                if !same_root {
+                    if outcome.is_ok() {
+                        view.emit_action(
+                            WorkspaceAction::PathDeleted {
+                                path: plan.workspace_path.clone(),
+                            },
+                            window,
+                            cx,
+                        );
+                    }
+                    return;
+                }
                 match outcome {
                     Ok(()) => {
                         view.apply_deleted_path(&plan.workspace_path, window, cx);
@@ -288,6 +328,7 @@ impl WorkspaceSidebarView {
                     Err(error) => {
                         if let Some(dialog) = view.operation_dialog.as_mut() {
                             dialog.running = false;
+                            dialog.executing = false;
                             dialog.error = Some(error.to_string());
                         } else {
                             view.operation_error = Some(error.to_string());
@@ -306,10 +347,12 @@ impl WorkspaceSidebarView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let origin_root_key = path_identity_key(&plan.root);
         let generation = self.operation_generation.wrapping_add(1);
         self.operation_generation = generation;
         if let Some(dialog) = self.operation_dialog.as_mut() {
             dialog.running = true;
+            dialog.executing = true;
             dialog.error = None;
         }
         let worker_plan = plan.clone();
@@ -322,6 +365,11 @@ impl WorkspaceSidebarView {
                     return;
                 }
                 view.operation_task = None;
+                let same_root = view.root.as_deref().map(path_identity_key).as_deref()
+                    == Some(origin_root_key.as_str());
+                if !same_root {
+                    return;
+                }
                 match outcome {
                     Ok(()) => {
                         view.apply_created_plan(&plan, window, cx);
@@ -330,6 +378,7 @@ impl WorkspaceSidebarView {
                     Err(error) => {
                         if let Some(dialog) = view.operation_dialog.as_mut() {
                             dialog.running = false;
+                            dialog.executing = false;
                             dialog.error = Some(error.to_string());
                         }
                     }
@@ -346,12 +395,13 @@ impl WorkspaceSidebarView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let origin_root_key = path_identity_key(&plan.root);
         let generation = self.operation_generation.wrapping_add(1);
         self.operation_generation = generation;
         if let Some(dialog) = self.operation_dialog.as_mut() {
             dialog.running = true;
+            dialog.executing = true;
             dialog.error = None;
-            dialog.pending_move = Some(plan.clone());
         }
         let worker_plan = plan.clone();
         self.operation_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -363,6 +413,21 @@ impl WorkspaceSidebarView {
                     return;
                 }
                 view.operation_task = None;
+                let same_root = view.root.as_deref().map(path_identity_key).as_deref()
+                    == Some(origin_root_key.as_str());
+                if !same_root {
+                    if outcome.is_ok() {
+                        view.emit_action(
+                            WorkspaceAction::PathRenamed {
+                                from: plan.source.clone(),
+                                to: plan.destination.clone(),
+                            },
+                            window,
+                            cx,
+                        );
+                    }
+                    return;
+                }
                 match outcome {
                     Ok(()) => {
                         view.apply_moved_plan(&plan, window, cx);
@@ -371,6 +436,7 @@ impl WorkspaceSidebarView {
                     Err(error) => {
                         if let Some(dialog) = view.operation_dialog.as_mut() {
                             dialog.running = false;
+                            dialog.executing = false;
                             dialog.error = Some(error.to_string());
                         }
                     }
@@ -387,13 +453,36 @@ impl WorkspaceSidebarView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let parent_dir = plan
+            .path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| plan.root.clone());
+        let (parent_ignored, parent_unloaded) = self
+            .file_tree
+            .as_ref()
+            .and_then(|tree| find_node_by_path(tree, &parent_dir))
+            .map(|node| (node.ignored, !node.children_loaded))
+            .unwrap_or((false, false));
+        let is_dir = plan.kind == WorkspaceCreateKind::Directory;
+        let entry_ignored = if parent_ignored {
+            true
+        } else {
+            let mut stack = GitIgnoreStack::new(&plan.root);
+            let mut ancestors: Vec<&Path> = parent_dir
+                .ancestors()
+                .filter(|ancestor| path_identity_is_within(ancestor, &plan.root))
+                .collect();
+            ancestors.reverse();
+            for ancestor in ancestors {
+                let _ = stack.push_dir(ancestor);
+            }
+            stack.is_entry_ignored(&plan.path, is_dir)
+        };
         if let Some(tree) = self.file_tree.as_mut() {
             match plan.kind {
                 WorkspaceCreateKind::File => {
                     insert_workspace_file(tree, &plan.root, &plan.path);
-                    if !self.all_files.iter().any(|p| paths_match(p, &plan.path)) {
-                        self.all_files.push(plan.path.clone());
-                    }
                 }
                 WorkspaceCreateKind::Directory => {
                     insert_workspace_directory(tree, &plan.root, &plan.path);
@@ -401,10 +490,26 @@ impl WorkspaceSidebarView {
                     self.expanded.insert(file_node_id(&plan.path));
                 }
             }
+            if let Some(node) = find_node_by_path_mut(tree, &plan.path) {
+                node.ignored = entry_ignored;
+            }
             sort_workspace_tree(tree);
         }
+        if plan.kind == WorkspaceCreateKind::File
+            && !entry_ignored
+            && !self
+                .all_files
+                .iter()
+                .any(|p| path_identity_eq(p, &plan.path))
+        {
+            self.all_files.push(plan.path.clone());
+        }
+        self.bump_dir_mutation_version(&parent_dir);
         self.expand_ancestors(&plan.path);
         self.selected_path = Some(plan.path.clone());
+        if parent_unloaded {
+            self.spawn_lazy_load_for_dir(&parent_dir, parent_ignored, cx);
+        }
         if plan.kind == WorkspaceCreateKind::File {
             self.emit_action(
                 WorkspaceAction::OpenCreatedFile {
@@ -424,6 +529,28 @@ impl WorkspaceSidebarView {
         cx: &mut Context<Self>,
     ) {
         self.selected_path = Some(plan.destination.clone());
+        let mut remapped_expanded = HashSet::with_capacity(self.expanded.len());
+        for id in self.expanded.drain() {
+            if let Some(raw) = id.strip_prefix("file:") {
+                let path = Path::new(raw);
+                if path_identity_is_within(path, &plan.source) {
+                    let mapped = map_moved_path(path, &plan.source, &plan.destination);
+                    remapped_expanded.insert(file_node_id(&mapped));
+                    continue;
+                }
+            }
+            remapped_expanded.insert(id);
+        }
+        self.expanded = remapped_expanded;
+        let mut remapped_pinned = HashSet::with_capacity(self.pinned_empty_directories.len());
+        for path in self.pinned_empty_directories.drain() {
+            if path_identity_is_within(&path, &plan.source) {
+                remapped_pinned.insert(map_moved_path(&path, &plan.source, &plan.destination));
+            } else {
+                remapped_pinned.insert(path);
+            }
+        }
+        self.pinned_empty_directories = remapped_pinned;
         self.expand_ancestors(&plan.destination);
         self.emit_action(
             WorkspaceAction::PathRenamed {
@@ -444,21 +571,57 @@ impl WorkspaceSidebarView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let parent_path = deleted_path.parent().map(Path::to_path_buf);
+        let parent_truncated = parent_path.as_deref().is_some_and(|parent| {
+            let parent_id = self
+                .file_tree
+                .as_ref()
+                .and_then(|tree| find_node_by_path(tree, parent))
+                .map(|node| node.id.clone())
+                .unwrap_or_else(|| file_node_id(parent));
+            self.lazy_truncated_dirs.contains(&parent_id)
+        });
         if let Some(tree) = self.file_tree.as_mut() {
             let _ = remove_workspace_path(tree, deleted_path);
+            if parent_truncated
+                && let Some(parent) = parent_path.as_deref()
+                && let Some(node) = find_node_by_path_mut(tree, parent)
+            {
+                node.has_children = true;
+            }
         }
-        self.rebuild_visible_rows();
-        self.all_files
-            .retain(|candidate| !path_is_within(candidate, deleted_path));
+        let is_descendant_node_id = |id: &str| {
+            id.strip_prefix("file:")
+                .is_some_and(|raw| path_identity_is_within(Path::new(raw), deleted_path))
+        };
+        self.expanded.retain(|id| !is_descendant_node_id(id));
+        self.lazy_truncated_dirs
+            .retain(|id| !is_descendant_node_id(id));
+        self.loading_dirs
+            .retain(|key| !path_identity_is_within(Path::new(key), deleted_path));
         self.pinned_empty_directories
-            .retain(|candidate| !path_is_within(candidate, deleted_path));
+            .retain(|candidate| !path_identity_is_within(candidate, deleted_path));
+        if let Some(parent) = parent_path.as_deref() {
+            self.bump_dir_mutation_version(parent);
+        }
+        self.all_files
+            .retain(|candidate| !path_identity_is_within(candidate, deleted_path));
         if self
             .selected_path
             .as_deref()
-            .is_some_and(|selected| path_is_within(selected, deleted_path))
+            .is_some_and(|selected| path_identity_is_within(selected, deleted_path))
         {
             self.selected_path = None;
         }
+        if self
+            .pending_reveal_target
+            .as_deref()
+            .is_some_and(|target| path_identity_is_within(target, deleted_path))
+        {
+            self.pending_reveal_target = None;
+        }
+        self.last_revealed_row_index = None;
+        self.rebuild_visible_rows();
         self.emit_action(
             WorkspaceAction::PathDeleted {
                 path: deleted_path.to_path_buf(),

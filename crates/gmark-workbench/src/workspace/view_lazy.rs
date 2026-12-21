@@ -4,23 +4,26 @@
 //!
 //! 关键不变量：
 //! - 每次全量扫描刷新 `TreeRevision` 并替换共享取消标志，迟到的旧代惰性结果直接丢弃；
-//! - 同一目录在途惰性加载通过 `loading_dirs` 去重，防止快速双击触发并发重复扫描；
-//! - 惰性截断按目录节点 ID 记账在 `lazy_truncated_dirs`，仅当对应目录处于可见展开态时展示截断提示；
-//! - 失败时回滚未加载目录的展开态并清空 `pending_reveal_target`，避免界面卡死在空展开态或无限重试。
+//! - 惰性加载以 `applied_revision` 为代次，扫描在途期间不启动，扫描应用后统一对账补载；
+//! - 同一目录在途惰性加载通过 `loading_dirs` 去重，父目录创建/删除代次变化会丢弃旧结果并重载；
+//! - 失败时回滚当前未加载目录的展开态，仅在揭示目标位于该子树内时终止揭示。
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, atomic::AtomicBool};
 
 use gpui::{Context, ScrollStrategy, prelude::*};
 
-use super::paths::{file_node_id, path_identity_key, path_is_within, paths_match};
+use super::paths::{file_node_id, path_identity_eq, path_identity_is_within, path_identity_key};
 use super::tree::{
     WorkspaceTreeKind, WorkspaceTreeNode, scan_single_directory_children, sort_workspace_tree,
 };
 use super::view::WorkspaceSidebarView;
 
+/// 同时进行的惰性目录加载上限，避免一次展开多个大目录时占满后台任务。
+pub(super) const MAX_CONCURRENT_LAZY_LOADS: usize = 4;
+
 impl WorkspaceSidebarView {
-    /// 折叠除根节点外的所有文件夹，保持选中项可见，刷新可见行并通知。
+    /// 折叠除根节点外的所有文件夹；若选中项被隐藏则把选中移到根路径，刷新可见行并通知。
     pub fn collapse_all_folders(&mut self, cx: &mut Context<Self>) {
         let root_id = self.file_tree.as_ref().map(|tree| tree.id.clone());
         self.expanded.retain(|id| Some(id) == root_id.as_ref());
@@ -28,17 +31,20 @@ impl WorkspaceSidebarView {
             self.expanded.insert(root_id);
         }
         self.rebuild_visible_rows();
+        if self.selected_path.is_some() && self.selected_row_index().is_none() {
+            self.selected_path = self.root.clone();
+        }
         cx.notify();
     }
 
-    /// 返回当前是否存在可定位的活动文件（焦点文件位于工作区根内）。
+    /// 返回当前是否存在可定位的活动文件（焦点文件位于工作区根内且不是根）。
     #[must_use]
     pub fn has_revealable_active_file(&self) -> bool {
         let (Some(root), Some(focused)) = (self.root.as_deref(), self.focused_file_path.as_deref())
         else {
             return false;
         };
-        path_is_within(focused, root) && !paths_match(focused, root)
+        path_identity_is_within(focused, root) && !path_identity_eq(focused, root)
     }
 
     /// 展开活动文件的所有祖先目录（含惰性加载被忽略或延迟目录的祖先），选中目标文件行并滚动定位。
@@ -61,7 +67,7 @@ impl WorkspaceSidebarView {
     }
 
     /// 推进顺序祖先物化队列：找到最浅的未加载祖先并启动单个惰性加载；
-    /// 若目标行已物化则选中并滚动到该行。
+    /// 若所有祖先都已加载则进入终止判定，目标缺失或隐藏时也清理待揭示状态。
     pub(super) fn advance_pending_reveal(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.pending_reveal_target.clone() else {
             return;
@@ -75,11 +81,11 @@ impl WorkspaceSidebarView {
             return;
         }
 
-        // Collect ancestors from shallowest to deepest (excluding the root itself).
+        // 收集从最浅到最深的祖先（不含工作区根自身）。
         let mut ancestors: Vec<PathBuf> = Vec::new();
         let mut current = target.parent();
         while let Some(dir) = current {
-            if paths_match(dir, &root) {
+            if path_identity_eq(dir, &root) {
                 break;
             }
             ancestors.push(dir.to_path_buf());
@@ -87,7 +93,7 @@ impl WorkspaceSidebarView {
         }
         ancestors.reverse();
 
-        // Find the shallowest ancestor whose node is not yet loaded without cloning the tree.
+        // 找到最浅的尚未加载目录节点，避免克隆整棵树。
         let next_unloaded = self.file_tree.as_ref().and_then(|tree| {
             ancestors.iter().find_map(|dir| {
                 let node = find_node_by_path(tree, dir)?;
@@ -95,44 +101,57 @@ impl WorkspaceSidebarView {
             })
         });
         if let Some((dir, ignored)) = next_unloaded {
-            self.expanded.insert(file_node_id(&dir));
+            let node_id = self
+                .file_tree
+                .as_ref()
+                .and_then(|tree| find_node_by_path(tree, &dir))
+                .map(|node| node.id.clone())
+                .unwrap_or_else(|| file_node_id(&dir));
+            self.expanded.insert(node_id);
             self.rebuild_visible_rows();
             self.spawn_lazy_load_for_dir(&dir, ignored, cx);
             cx.notify();
             return;
         }
 
-        // All ancestors are loaded — check if the target row is now materialized.
+        // 所有可用祖先均已加载，无论目标是否存在都进入确定终止状态。
         self.try_finalize_reveal(&target, cx);
     }
 
-    /// 若目标行已在可见行中物化，则选中它并滚动虚拟列表到该行索引。
+    /// 若目标行已在可见行中物化则选中它并滚动到该行索引；无论命中与否都清空待揭示目标。
     fn try_finalize_reveal(&mut self, target: &Path, cx: &mut Context<Self>) {
+        self.pending_reveal_target = None;
         if let Some(idx) = self
             .cached_visible_rows
             .iter()
             .position(|row| match &row.kind {
                 WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => {
-                    paths_match(p, target)
+                    path_identity_eq(p, target)
                 }
             })
         {
-            self.selected_path = Some(target.to_path_buf());
+            let row_path = match &self.cached_visible_rows[idx].kind {
+                WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => p.clone(),
+            };
+            self.selected_path = Some(row_path);
             self.last_revealed_row_index = Some(idx);
             self.tree_scroll_handle
                 .scroll_to_item(idx, ScrollStrategy::Center);
-            self.pending_reveal_target = None;
-            cx.notify();
         }
+        cx.notify();
     }
 
-    /// 为指定目录启动后台惰性加载，携带当前 `TreeRevision` 并按路径去重；完成后合并子节点并推进揭示队列。
+    /// 为指定目录启动后台惰性加载，携带已应用修订与目录变更代次；完成后校验并推进揭示队列。
     pub(super) fn spawn_lazy_load_for_dir(
         &mut self,
         dir: &Path,
         parent_ignored: bool,
         cx: &mut Context<Self>,
     ) {
+        // 全量扫描在途时不启动惰性加载，扫描应用后由 reconcile 按新 applied_revision 统一补载。
+        if self.applied_revision != self.tree_revision {
+            return;
+        }
         let Some(root) = self.root.clone() else {
             return;
         };
@@ -140,7 +159,12 @@ impl WorkspaceSidebarView {
         if !self.loading_dirs.insert(dir_key.clone()) {
             return;
         }
-        let revision = self.tree_revision.clone();
+        let revision = self.applied_revision.clone();
+        let expected_version = self
+            .dir_mutation_versions
+            .get(&dir_key)
+            .copied()
+            .unwrap_or(0);
         let cancel = Arc::clone(
             self.lazy_cancel
                 .get_or_insert_with(|| Arc::new(AtomicBool::new(false))),
@@ -160,32 +184,111 @@ impl WorkspaceSidebarView {
                     )
                 })
                 .await;
-            let _ = this.update(cx, |view, cx| {
-                if view.tree_revision != revision {
-                    return;
-                }
-                view.loading_dirs.remove(&dir_key);
-                let dir_id = file_node_id(&dir_path_clone);
-                match scanned {
-                    Ok((children, truncated)) => {
-                        if truncated {
-                            view.lazy_truncated_dirs.insert(dir_id);
-                        } else {
-                            view.lazy_truncated_dirs.remove(&dir_id);
-                        }
-                        view.merge_lazy_children(&dir_path_clone, children);
-                        view.advance_pending_reveal(cx);
+            let _ =
+                this.update(cx, |view, cx| {
+                    if view.applied_revision != revision || view.tree_revision != revision {
+                        return;
                     }
-                    Err(_) => {
-                        view.expanded.remove(&dir_id);
+                    view.loading_dirs.remove(&dir_key);
+                    let dir_id = file_node_id(&dir_path_clone);
+                    let current_version = view
+                        .dir_mutation_versions
+                        .get(&dir_key)
+                        .copied()
+                        .unwrap_or(0);
+                    if current_version != expected_version {
+                        // 加载期间父目录发生创建/删除，丢弃旧子项并按最新状态重新加载，避免复活已删条目。
                         view.rebuild_visible_rows();
-                        view.pending_reveal_target = None;
+                        // 用户已折叠该目录时不再重载，避免浪费后台 I/O。
+                        if view.expanded.contains(&dir_id) {
+                            view.spawn_lazy_load_for_dir(&dir_path_clone, parent_ignored, cx);
+                        }
+                        view.reconcile_expanded_unloaded_dirs(cx);
+                        cx.notify();
+                        return;
                     }
-                }
-                cx.notify();
-            });
+                    match scanned {
+                        Ok((children, truncated)) => {
+                            if truncated {
+                                view.lazy_truncated_dirs.insert(dir_id);
+                            } else {
+                                view.lazy_truncated_dirs.remove(&dir_id);
+                            }
+                            view.merge_lazy_children(&dir_path_clone, children);
+                            view.reconcile_expanded_unloaded_dirs(cx);
+                            view.advance_pending_reveal(cx);
+                        }
+                        Err(_) => {
+                            view.expanded.remove(&dir_id);
+                            view.rebuild_visible_rows();
+                            if view.pending_reveal_target.as_deref().is_some_and(|target| {
+                                path_identity_is_within(target, &dir_path_clone)
+                            }) {
+                                view.pending_reveal_target = None;
+                            }
+                            view.reconcile_expanded_unloaded_dirs(cx);
+                        }
+                    }
+                    cx.notify();
+                });
         })
         .detach();
+    }
+
+    /// 对当前可见展开且尚未加载的目录补发惰性加载（受并发上限约束），用于扫描应用与加载完成后的对账。
+    pub(super) fn reconcile_expanded_unloaded_dirs(&mut self, cx: &mut Context<Self>) {
+        if self.applied_revision != self.tree_revision {
+            return;
+        }
+        let mut budget = MAX_CONCURRENT_LAZY_LOADS.saturating_sub(self.loading_dirs.len());
+        if budget == 0 {
+            return;
+        }
+        let mut candidates = Vec::new();
+        for row in self.cached_visible_rows.iter() {
+            if budget == 0 {
+                break;
+            }
+            if !(row.expanded && !row.children_loaded) {
+                continue;
+            }
+            let WorkspaceTreeKind::Directory(path) = &row.kind else {
+                continue;
+            };
+            let key = path_identity_key(path);
+            if self.loading_dirs.contains(&key) {
+                continue;
+            }
+            candidates.push((path.clone(), row.ignored));
+            budget -= 1;
+        }
+        for (path, ignored) in candidates {
+            self.spawn_lazy_load_for_dir(&path, ignored, cx);
+        }
+    }
+
+    /// 返回选中路径当前在可见行中的索引（零 I/O 路径身份比较）。
+    pub(super) fn selected_row_index(&self) -> Option<usize> {
+        let selected = self.selected_path.as_deref()?;
+        self.cached_visible_rows
+            .iter()
+            .position(|row| match &row.kind {
+                WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => {
+                    path_identity_eq(p, selected)
+                }
+            })
+    }
+
+    /// 返回指定目录是否正处于后台惰性加载中。
+    pub(super) fn is_dir_loading(&self, path: &Path) -> bool {
+        self.loading_dirs.contains(&path_identity_key(path))
+    }
+
+    /// 递增父目录的创建/删除变更代次，使旧惰性加载结果失效并触发重载。
+    pub(super) fn bump_dir_mutation_version(&mut self, dir: &Path) {
+        let key = path_identity_key(dir);
+        let entry = self.dir_mutation_versions.entry(key).or_insert(0);
+        *entry = entry.wrapping_add(1);
     }
 
     /// 将惰性加载的子节点合并到树中对应目录节点并同步刷新扁平可见行缓存。
@@ -203,12 +306,12 @@ impl WorkspaceSidebarView {
     }
 }
 
-/// 按路径在树中查找节点（不可变）。
-fn find_node_by_path<'a>(
+/// 按路径身份在树中查找节点（不可变，零文件系统 I/O）。
+pub(super) fn find_node_by_path<'a>(
     node: &'a WorkspaceTreeNode,
     target: &Path,
 ) -> Option<&'a WorkspaceTreeNode> {
-    if paths_match(node.path(), target) {
+    if path_identity_eq(node.path(), target) {
         return Some(node);
     }
     node.children
@@ -216,12 +319,12 @@ fn find_node_by_path<'a>(
         .find_map(|child| find_node_by_path(child, target))
 }
 
-/// 按路径在树中查找节点（可变）。
-fn find_node_by_path_mut<'a>(
+/// 按路径身份在树中查找节点（可变，零文件系统 I/O）。
+pub(super) fn find_node_by_path_mut<'a>(
     node: &'a mut WorkspaceTreeNode,
     target: &Path,
 ) -> Option<&'a mut WorkspaceTreeNode> {
-    if paths_match(node.path(), target) {
+    if path_identity_eq(node.path(), target) {
         return Some(node);
     }
     node.children
