@@ -219,7 +219,12 @@ impl MarkdownView {
                     self.clear_cross_block_selection(cx);
                 }
                 self.refresh_workspace_link_completion(&block, cx);
+                let prev_cursor = self.live_cursor_position;
                 self.sync_live_cursor_and_selection(cx);
+                // Pointer-origin clicks record forced checkpoints so Mouse Back returns
+                // to the previously clicked block even when the two spots are <10 lines
+                // apart; keyboard motion stays unforced for 10-line coalescing.
+                self.emit_live_cursor_jump_if_moved(prev_cursor, &block, cx);
                 // 选区只改变绘制与聚焦行保活；不重测行高度、不重扫拼写目标。
                 // 文档变化后的派生状态由提交收尾与共享同步入口推进，选区本身不触发扫描。
                 self.request_typewriter_scroll();
@@ -233,7 +238,9 @@ impl MarkdownView {
                     self.arm_table_cell_reveal(&binding.table_block, entity_id, binding.position);
                 }
                 self.refresh_workspace_link_completion(&block, cx);
+                let prev_cursor = self.live_cursor_position;
                 self.sync_live_cursor_and_selection(cx);
+                self.emit_live_cursor_jump_if_moved(prev_cursor, &block, cx);
                 self.sync_spellcheck_state(cx);
                 self.request_typewriter_scroll();
                 self.bump_accessibility_revision();

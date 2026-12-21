@@ -9,7 +9,7 @@
 //! - Escape、失焦收起与原焦点恢复收口在本状态机统一管理。
 
 mod conflict_chooser;
-mod definition_picker_render;
+mod definition_picker;
 mod modal_focus;
 mod render;
 mod render_modals;
@@ -44,7 +44,7 @@ pub use conflict_chooser::{
     ConflictChooserAction, ConflictChooserActivity, ConflictChooserKind, ConflictChooserModal,
     ConflictChooserTarget, ConflictConfirmKind, ConflictDraftCloseModal,
 };
-pub use definition_picker_render::{
+pub use definition_picker::{
     AnchoredOverlayLayout, DEFINITION_PICKER_MAX_LIST_HEIGHT, DEFINITION_PICKER_WIDTH,
     OverlayArrowDirection, definition_not_found_layout, definition_picker_layout,
 };

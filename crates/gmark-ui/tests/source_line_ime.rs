@@ -458,16 +458,41 @@ async fn source_line_blink_lifecycle_is_focus_window_and_ime_aware(cx: &mut Test
         focus.focus(window, cx);
     });
     cx.run_until_parked();
+    // IME composition keeps the caret solid (opacity 1.0) and — after the next
+    // render reconciles eligibility via should_run_cursor_blink — owns no blink
+    // timer, because a solid caret gains nothing from 500ms wakeups.
     view.update_in(cx, |view, window, cx| {
         view.lines[0].update(cx, |line, cx| {
             line.composition_started(window, cx);
             line.replace_and_mark_text_in_range(None, "nihao", None, window, cx);
             assert!(line.has_ime_composition());
             assert_eq!(line.cursor_opacity(), 1.0);
-            assert!(line.has_cursor_blink_task());
+        });
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        let line = view.lines[0].read(cx);
+        assert!(line.has_ime_composition());
+        assert_eq!(line.cursor_opacity(), 1.0);
+        assert!(
+            !line.has_cursor_blink_task(),
+            "IME composition must not own a blink timer; the caret stays solid"
+        );
+    });
+
+    // Ending the composition restores the collapsed caret; the next render
+    // restarts the blink timer through the same shared predicate.
+    view.update_in(cx, |view, window, cx| {
+        view.lines[0].update(cx, |line, cx| {
             line.composition_ended(CompositionEnd::Cancelled, window, cx);
             assert_eq!(line.cursor_opacity(), 1.0);
         });
     });
     cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert!(
+            view.lines[0].read(cx).has_cursor_blink_task(),
+            "collapsed caret after IME end must restart the blink timer"
+        );
+    });
 }

@@ -201,6 +201,97 @@ fn local_definition_jump_and_symbol_navigation_fallback_emit_correct_events(
     }));
 }
 
+/// R1 regression: a single unambiguous local definition jump (F12 / Ctrl+Click) must
+/// record BOTH the origin spot and the target spot as forced `CursorJumped` events,
+/// in that order, so Mouse Back returns to the clicked symbol and Mouse Forward
+/// returns to the definition — instead of skipping back to an older unrelated spot.
+#[gpui::test]
+fn local_definition_jump_records_origin_then_target_cursor_jumps(cx: &mut TestAppContext) {
+    common::init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("main.rs");
+    std::fs::write(
+        &path,
+        "fn target() {}\nfn caller() {\n    target();\n    missing();\n}\n",
+    )
+    .expect("write source");
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink_events = Arc::clone(&events);
+    let sink: PaneItemEventSink = Arc::new(move |event, _window, _cx| {
+        if let Ok(mut guard) = sink_events.lock() {
+            guard.push(event);
+        }
+    });
+    let config = SourceSurfaceConfig {
+        event_sink: Some(sink),
+        ..SourceSurfaceConfig::default()
+    };
+    let (view, visual) = cx.add_window_view(move |_window, cx| {
+        SourceSurfaceView::open_file(
+            path,
+            FormatId::PLAIN_TEXT,
+            Default::default(),
+            None,
+            config,
+            cx,
+        )
+        .expect("open source")
+    });
+    visual.run_until_parked();
+
+    // Place the caret on the `target()` call at line 2, byte column 4, then F12.
+    view.update_in(visual, |view, window, cx| {
+        view.navigate_to_line_and_column(2, 4, cx);
+        events.lock().expect("events").clear();
+        assert_eq!(
+            view.dispatch_document_command(DocumentCommand::GoToDefinition, window, cx),
+            CommandDispatchResult::Handled
+        );
+        view.flush_pending_pane_events(window, cx);
+    });
+    visual.run_until_parked();
+
+    let recorded = events.lock().expect("events");
+    let cursor_jumps: Vec<(usize, usize)> = recorded
+        .iter()
+        .filter_map(|event| match event {
+            PaneItemEvent::CursorJumped {
+                line,
+                column,
+                forced: true,
+                ..
+            } => Some((*line, *column)),
+            _ => None,
+        })
+        .collect();
+
+    // Both origin (2, 4) and target (0, 3) must be present, origin BEFORE target.
+    assert!(
+        cursor_jumps.len() >= 2,
+        "expected at least origin+target cursor jumps, got {cursor_jumps:?}"
+    );
+    let origin_pos = cursor_jumps
+        .iter()
+        .position(|&spot| spot == (2, 4))
+        .expect("origin (2, 4) must be recorded");
+    let target_pos = cursor_jumps
+        .iter()
+        .position(|&spot| spot == (0, 3))
+        .expect("target (0, 3) must be recorded");
+    assert!(
+        origin_pos < target_pos,
+        "origin must be recorded BEFORE target so Back returns to origin; got {cursor_jumps:?}"
+    );
+
+    // No cross-file fallback should fire for an unambiguous local definition.
+    assert!(
+        !recorded
+            .iter()
+            .any(|event| matches!(event, PaneItemEvent::RequestSymbolNavigation { .. })),
+        "local jump must not delegate to cross-file symbol navigation"
+    );
+}
+
 #[gpui::test]
 fn go_to_input_and_search_selection_emit_forced_cursor_jumps(cx: &mut TestAppContext) {
     common::init_test_app(cx);

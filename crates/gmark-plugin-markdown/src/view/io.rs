@@ -39,6 +39,34 @@ pub enum MarkdownSaveMode {
 }
 
 impl MarkdownView {
+    /// Emits `PaneItemEvent::PathChanged` through the pane event sink, deferring past the
+    /// current effect cycle so the window is available (save completion can be reached
+    /// from contexts that only hold `&mut Context<Self>`).
+    ///
+    /// The workbench handles `PathChanged` with `cx.notify()`, which triggers the
+    /// composition-root `window.observe(workbench, ...)` subscription that re-syncs
+    /// `focused_file_path` to the sidebar and enables Locate Active File.
+    pub(super) fn emit_path_changed_deferred(&mut self, cx: &mut Context<Self>) {
+        let Some(sink) = self.event_sink.clone() else {
+            return;
+        };
+        let item_id = self.item_id;
+        let file_path = self.file_path.clone();
+        let entity_id = cx.entity_id();
+        cx.defer(move |cx: &mut gpui::App| {
+            let _ = cx.with_window(entity_id, |window, cx| {
+                sink(
+                    PaneItemEvent::PathChanged {
+                        item_id,
+                        file_path,
+                    },
+                    window,
+                    cx,
+                );
+            });
+        });
+    }
+
     /// 内容变脏后启动防抖后台写入；撤销/删空回干净态时立即清理残留 `.journal`。
     pub(super) fn schedule_recovery_persist(&mut self, cx: &mut Context<Self>) {
         if self.has_pending_recovery_input() {
@@ -416,11 +444,17 @@ impl MarkdownView {
         self.error = None;
         self.clear_merge_backup_journal();
         self.file_path = Some(target_path.to_path_buf());
-        if path_changed && let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
-            let _ = shared.rekey_tab(
-                self.tab_state_id,
-                MarkdownTabIdentity::saved(target_path, self.tab_state_id),
-            );
+        if path_changed {
+            if let Some(shared) = cx.try_global::<SharedMarkdownViewState>() {
+                let _ = shared.rekey_tab(
+                    self.tab_state_id,
+                    MarkdownTabIdentity::saved(target_path, self.tab_state_id),
+                );
+            }
+            // Save As / first-save of an Untitled document changed the path identity.
+            // Notify the workbench so sidebar `focused_file_path` / Locate Active File
+            // refresh immediately instead of waiting for the next polar poll.
+            self.emit_path_changed_deferred(cx);
         }
         self.source_surface.update(cx, |source, cx| {
             source.apply_save_completion_silent(target_path, saved_revision, cx);

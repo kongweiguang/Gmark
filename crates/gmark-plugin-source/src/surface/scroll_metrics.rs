@@ -290,6 +290,7 @@ impl SourceSurfaceView {
         }
         if (self.horizontal_scroll_px - next).abs() > 0.25 {
             self.horizontal_scroll_px = next;
+            self.emit_viewport_invalidated_if_changed();
             cx.notify();
         }
     }
@@ -326,6 +327,7 @@ impl SourceSurfaceView {
         let next = (self.horizontal_scroll_px + shift_px).clamp(0.0, max_scroll);
         if (self.horizontal_scroll_px - next).abs() > 0.25 {
             self.horizontal_scroll_px = next;
+            self.emit_viewport_invalidated_if_changed();
             cx.stop_propagation();
             cx.notify();
         }
@@ -356,6 +358,7 @@ impl SourceSurfaceView {
             );
             if (self.horizontal_scroll_px - next).abs() > 0.25 {
                 self.horizontal_scroll_px = next;
+                self.emit_viewport_invalidated_if_changed();
                 cx.notify();
             }
         }
@@ -392,6 +395,7 @@ impl SourceSurfaceView {
             );
             self.wrapped_list_state
                 .set_offset_from_scrollbar(gpui::point(gpui::px(0.0), gpui::px(offset_y)));
+            self.emit_viewport_invalidated_if_changed();
             cx.notify();
             window.refresh();
             return;
@@ -406,6 +410,7 @@ impl SourceSurfaceView {
             );
             let real = self.fold_projection.real_line_for_visible(target_vis);
             self.scroll_to_real_line(real, ScrollStrategy::Top);
+            self.emit_viewport_invalidated_if_changed();
             cx.notify();
             window.refresh();
         }

@@ -571,3 +571,60 @@ fn rc6_cross_block_drag_and_select_all_projection_copy_and_clear(cx: &mut TestAp
         });
     }
 }
+
+/// R5 regression: a Markdown block must stop its 500ms caret-blink timer when a
+/// non-empty text selection hides the caret, and restart it when the selection
+/// collapses back to a caret. Both transitions reconcile through the shared
+/// `should_run_cursor_blink` predicate during `render_inner`.
+#[gpui::test]
+fn r5_block_blink_task_stops_for_non_empty_selection_and_restarts_on_collapse(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, _wb, view, mut vcx) = open_markdown("# 标题\n\nBlinkTarget 段落内容。\n", cx);
+    let block = vcx.read(|cx| view.read(cx).tree().visible_blocks()[1].entity.clone());
+
+    // Focus the block with a collapsed caret in an active window: the blink timer starts.
+    vcx.update(|window, cx| {
+        window.activate_window();
+        block.read(cx).focus_handle.clone().focus(window, cx);
+        block.update(cx, |blk, cx| blk.move_to(0, cx));
+    });
+    render_frames(&mut vcx, &view, 2);
+    vcx.read(|cx| {
+        let blk = block.read(cx);
+        assert!(blk.selected_range.is_empty());
+        assert!(
+            blk.has_cursor_blink_task(),
+            "collapsed caret on a focused editable block must own a blink timer"
+        );
+    });
+
+    // Extend to a non-empty selection: the caret is hidden, so the next render
+    // must stop the timer instead of wasting 500ms wakeups on an invisible caret.
+    vcx.update(|_window, cx| {
+        block.update(cx, |blk, cx| blk.select_to(5, cx));
+    });
+    render_frames(&mut vcx, &view, 2);
+    vcx.read(|cx| {
+        let blk = block.read(cx);
+        assert!(!blk.selected_range.is_empty());
+        assert!(
+            !blk.has_cursor_blink_task(),
+            "non-empty selection hides the caret; the blink timer must stop"
+        );
+    });
+
+    // Collapse the selection back to a caret: the next render restarts the timer.
+    vcx.update(|_window, cx| {
+        block.update(cx, |blk, cx| blk.move_to(3, cx));
+    });
+    render_frames(&mut vcx, &view, 2);
+    vcx.read(|cx| {
+        let blk = block.read(cx);
+        assert!(blk.selected_range.is_empty());
+        assert!(
+            blk.has_cursor_blink_task(),
+            "collapsing the selection must restart the blink timer"
+        );
+    });
+}

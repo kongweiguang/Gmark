@@ -1,5 +1,6 @@
 // @author kongweiguang
 use super::*;
+use gmark_ui::text::should_run_cursor_blink;
 /// The render method builds the full element tree for a block:
 /// - Common wrapper: key_context, track_focus, action handlers, mouse events.
 /// - Kind-specific styling: headings get size/weight/border, list items get
@@ -54,6 +55,28 @@ impl Block {
             self.code_language_menu_open = false;
         }
         let input_active = window_active && (focused || code_language_focused);
+        // Unified caret-blink eligibility: tick only when an editable, focused,
+        // window-active surface shows a collapsed caret (or the code-language
+        // inline input owns focus). Non-empty selections hide the caret and IME
+        // compositions keep it solid, so neither needs 500ms wakeups.
+        let blink_focused = focused || code_language_focused;
+        let caret_collapsed =
+            code_language_focused || self.active_visual_selection_range().is_none();
+        let should_blink = should_run_cursor_blink(
+            !self.is_read_only(),
+            blink_focused,
+            window_active,
+            caret_collapsed,
+            self.has_ime_composition(),
+        );
+        if should_blink && self.cursor_blink_task.is_none() {
+            self.start_cursor_blink(cx);
+        } else if !should_blink && self.cursor_blink_task.is_some() {
+            self.cursor_blink_task = None;
+        }
+        if !input_active {
+            self.reset_code_language_input_layout();
+        }
         if contextual_editing_focused {
             self.refresh_slash_menu(cx);
             self.refresh_selection_toolbar();
@@ -82,15 +105,6 @@ impl Block {
                 && !showing_rendered_image
                 && self.math_edit_inline_range.is_none(),
         );
-
-        if input_active && self.cursor_blink_task.is_none() {
-            self.start_cursor_blink(cx);
-        } else if !input_active && self.cursor_blink_task.is_some() {
-            self.cursor_blink_task = None;
-        }
-        if !input_active {
-            self.reset_code_language_input_layout();
-        }
 
         if self.virtual_slice.is_none() {
             self.virtual_slice_active = false;
@@ -282,11 +296,8 @@ impl Block {
                     BlockKind::HtmlBlock | BlockKind::MathBlock | BlockKind::MermaidBlock
                 ))
         {
-            if window_active && focused && self.cursor_blink_task.is_none() {
-                self.start_cursor_blink(cx);
-            } else if (!window_active || !focused) && self.cursor_blink_task.is_some() {
-                self.cursor_blink_task = None;
-            }
+            // Blink timer lifecycle is reconciled once at the top of
+            // render_inner via should_run_cursor_blink; no per-branch management.
             let source_font = crate::settings::MarkdownEditorSettings::editor_font_family(cx)
                 .unwrap_or_else(|| {
                     ms_typo

@@ -28,6 +28,7 @@ use super::Workbench;
 use super::symbol_nav_model::{
     SymbolNavigationCandidate, SymbolNavigationKind, SymbolNavigationPlan, plan_symbol_navigation,
 };
+use super::WorkbenchEvent;
 
 /// Internal picker command; only a generation and bounded vector index are serialized.
 pub(super) const SYMBOL_CANDIDATE_COMMAND_PREFIX: &str = "wb:symbol_candidate:";
@@ -49,6 +50,9 @@ pub(super) struct SymbolNavigationState {
     selected_index: usize,
     key_subscription: Option<Subscription>,
     focus_subscription: Option<Subscription>,
+    /// Dismisses anchored symbol overlays whenever the focused pane/tab changes,
+    /// so a picker never floats orphaned over a different document.
+    pane_change_subscription: Option<Subscription>,
     not_found_task: Option<Task<()>>,
 }
 
@@ -144,6 +148,7 @@ impl Workbench {
         };
 
         self.prepare_for_symbol_navigation(window, cx);
+        self.ensure_pane_change_subscription(cx);
         if let Some(previous) = self.symbol_navigation.cancel.take() {
             previous.store(true, Ordering::Release);
         }
@@ -207,6 +212,13 @@ impl Workbench {
         &self.symbol_navigation.candidates
     }
 
+    /// Returns the current symbol-navigation generation for regression tests that
+    /// verify overlay invalidation advances the generation counter.
+    #[must_use]
+    pub fn symbol_navigation_generation(&self) -> u64 {
+        self.symbol_navigation.generation
+    }
+
     /// Dismisses only the current not-found bubble, invalidating its timer and key subscription.
     /// Workstream D can call this on caret movement without needing a window reference.
     pub fn dismiss_definition_not_found(&mut self, cx: &mut Context<Self>) {
@@ -226,6 +238,53 @@ impl Workbench {
         self.set_status_picker_selected(None);
         self.overlays.dismiss_transient_without_focus();
         cx.notify();
+    }
+
+    /// Dismisses BOTH anchored symbol overlays (DefinitionPicker + DefinitionNotFound),
+    /// cancelling all subscriptions/timers and invalidating the generation so late
+    /// mouse/keyboard commands are harmless. Idempotent: no-op when no anchored
+    /// overlay is currently open.
+    ///
+    /// Called on viewport invalidation (scroll/edit/row-eviction), pane/tab focus
+    /// switches, and any other transition that would orphan a viewport-anchored
+    /// overlay over the wrong document line.
+    pub(super) fn dismiss_anchored_symbol_overlays(&mut self, cx: &mut Context<Self>) {
+        let has_anchored = matches!(
+            self.overlays.transient(),
+            Some(
+                TransientOverlayState::DefinitionPicker(_)
+                    | TransientOverlayState::DefinitionNotFound(_)
+            )
+        );
+        if !has_anchored {
+            return;
+        }
+        self.symbol_navigation.key_subscription = None;
+        self.symbol_navigation.focus_subscription = None;
+        self.symbol_navigation.not_found_task = None;
+        self.symbol_navigation.candidates.clear();
+        self.symbol_navigation.origin = None;
+        self.symbol_navigation.selected_index = 0;
+        self.symbol_navigation.generation = self.symbol_navigation.generation.wrapping_add(1);
+        self.set_status_picker_selected(None);
+        self.overlays.dismiss_transient_without_focus();
+        cx.notify();
+    }
+
+    /// Installs a one-time subscription that dismisses anchored symbol overlays
+    /// whenever the focused pane or active tab changes. This covers every switch
+    /// path (tab strip clicks, keyboard navigation, split commands, programmatic
+    /// `set_active_tab`/`focus_pane`) without coupling to individual call sites.
+    fn ensure_pane_change_subscription(&mut self, cx: &mut Context<Self>) {
+        if self.symbol_navigation.pane_change_subscription.is_some() {
+            return;
+        }
+        self.symbol_navigation.pane_change_subscription =
+            Some(cx.subscribe_self(|wb, event, cx| {
+                if matches!(event, WorkbenchEvent::FocusedPaneChanged(_)) {
+                    wb.dismiss_anchored_symbol_overlays(cx);
+                }
+            }));
     }
 
     /// Executes a validated picker command, rejecting stale generations and bad indices.
@@ -314,7 +373,11 @@ impl Workbench {
         CommandDispatchResult::Handled
     }
 
-    /// Reopens or updates a picker after the shared overlay callback routes a hover command.
+    /// Updates the picker selection in-place after a hover command.
+    ///
+    /// The non-closing `on_select_command` callback routes here directly, so the
+    /// overlay stays open and only `selected_index` changes — no close/rebuild
+    /// cycle, no generation bump, no focus teardown.
     fn dispatch_symbol_hover_command(
         &mut self,
         generation: u64,
@@ -327,45 +390,11 @@ impl Workbench {
         {
             return CommandDispatchResult::Ignored;
         }
-        let is_open = matches!(
-            self.overlays.transient(),
-            Some(TransientOverlayState::DefinitionPicker(picker)) if picker.generation == generation
-        );
-        if is_open {
-            return if self.select_definition_picker(index, cx) {
-                CommandDispatchResult::Handled
-            } else {
-                CommandDispatchResult::Ignored
-            };
+        if self.select_definition_picker(index, cx) {
+            CommandDispatchResult::Handled
+        } else {
+            CommandDispatchResult::Ignored
         }
-
-        // `complete_transient_overlay_command` closes before dispatch. Rebuild synchronously from
-        // retained state so hover never jumps and no intermediate frame is painted.
-        let candidates = self.symbol_navigation.candidates.clone();
-        let Some(kind) = self.symbol_navigation.kind else {
-            return CommandDispatchResult::Ignored;
-        };
-        let symbol = self.symbol_navigation.symbol.clone();
-        let anchor = self.symbol_navigation.anchor;
-        let origin_display_path = self.symbol_navigation.origin_display_path.clone();
-        let picker = build_definition_picker(
-            kind,
-            &symbol,
-            &candidates,
-            index,
-            anchor,
-            origin_display_path,
-            generation,
-        );
-        self.symbol_navigation.selected_index = index;
-        if !self.open_transient(TransientOverlayState::DefinitionPicker(picker), cx) {
-            return CommandDispatchResult::Ignored;
-        }
-        self.set_status_picker_selected(Some(index));
-        if self.symbol_navigation.key_subscription.is_none() {
-            self.install_symbol_key_interceptor(generation, cx);
-        }
-        CommandDispatchResult::Handled
     }
 
     /// Updates the dedicated overlay and its diagnostic selection atomically.

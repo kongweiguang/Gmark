@@ -70,6 +70,18 @@ impl SourceSurfaceView {
         if let [hit] = hits.as_slice()
             && hit.line != active.line
         {
+            // Record the origin spot as a forced jump BEFORE navigating to the target.
+            // Without this, only the destination `CursorJumped` is emitted and Mouse Back
+            // returns to an older unrelated spot instead of the clicked/caret symbol.
+            // `NavigationHistory::observe` deduplicates when origin == current spot, so
+            // re-triggering from the same position never creates duplicate entries.
+            self.queue_pane_event(PaneItemEvent::CursorJumped {
+                item_id: self.item_id,
+                file_path: self.file_path.clone(),
+                line: active.line,
+                column: active.column,
+                forced: true,
+            });
             self.navigate_to_line_and_column(hit.line, hit.column, cx);
             return CommandDispatchResult::Handled;
         }

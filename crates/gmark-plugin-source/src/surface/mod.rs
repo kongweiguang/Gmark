@@ -196,6 +196,10 @@ pub struct SourceSurfaceView {
     pub(super) suppress_line_edit_sync: bool,
     /// 粘贴请求等待活动 IME 终态后再提交，避免在组合中直接改写共享正文。
     pub(super) pending_paste_after_ime: bool,
+    /// Last viewport signature for which `ViewportInvalidated` was queued.
+    /// `(visible_top_line, horizontal_scroll_bits, document_revision)`; used to
+    /// suppress duplicate events on identical no-op frames.
+    pub(super) last_viewport_signature: Option<(usize, u32, u64)>,
 }
 
 impl EventEmitter<SourceSurfaceEvent> for SourceSurfaceView {}
@@ -440,6 +444,7 @@ impl SourceSurfaceView {
             last_visible_lines: 0..1,
             suppress_line_edit_sync: false,
             pending_paste_after_ime: false,
+            last_viewport_signature: None,
         };
         if !view.is_paged() {
             view.ensure_recovery_started();

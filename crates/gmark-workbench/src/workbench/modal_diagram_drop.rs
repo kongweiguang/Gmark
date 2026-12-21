@@ -389,6 +389,7 @@ impl Workbench {
 
         let weak_dismiss_transient = weak.clone();
         let weak_command = weak.clone();
+        let weak_select_command = weak.clone();
         let weak_table_adj = weak.clone();
         let weak_drop_replace = weak.clone();
         let weak_drop_new = weak.clone();
@@ -428,6 +429,11 @@ impl Workbench {
             on_execute_command: Some(Box::new(move |command, window, cx| {
                 let _ = weak_command.update(cx, |this, cx| {
                     let _ = this.complete_transient_overlay_command(Some(command), window, cx);
+                });
+            })),
+            on_select_command: Some(Box::new(move |command, window, cx| {
+                let _ = weak_select_command.update(cx, |this, cx| {
+                    let _ = this.dispatch_transient_command_without_close(command, window, cx);
                 });
             })),
             on_external_conflict_reload: make(Workbench::handle_external_conflict_reload),

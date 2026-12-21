@@ -315,7 +315,16 @@ impl SourceSurfaceView {
         self.external_conflict_reason = None;
         self.error = None;
         self.clear_merge_backup_journal();
+        let previous_path = self.file_path.clone();
         self.file_path = Some(target_path.to_path_buf());
+        // Emit PathChanged only when the path identity actually changed (Save As),
+        // so workbench observers like sidebar active-file sync refresh immediately.
+        if previous_path.as_deref() != Some(target_path) {
+            self.queue_pane_event(PaneItemEvent::PathChanged {
+                item_id: self.item_id,
+                file_path: Some(target_path.to_path_buf()),
+            });
+        }
         let next_language = resolve_source_language(Some(target_path), self.format_id.as_str());
         if next_language != self.source_language {
             self.source_language = next_language;

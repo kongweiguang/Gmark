@@ -12,7 +12,8 @@
 use std::sync::atomic::Ordering;
 
 use gmark_document_core::{SourceAffinity, SourceSelection};
-use gpui::{App, Entity, EntityId};
+use gmark_plugin_sdk::PaneItemEvent;
+use gpui::{App, Context, Entity, EntityId};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::blocks::Block;
@@ -137,6 +138,83 @@ impl MarkdownView {
                 blk.selection_reversed,
             );
         }
+    }
+
+    /// Emits a `PaneItemEvent::CursorJumped` checkpoint for the authoritative live-mode
+    /// cursor position, so the workbench navigation history can restore this spot on
+    /// Mouse Back/Forward.
+    ///
+    /// `forced` is `true` for pointer-origin clicks (every click records a distinct
+    /// navigation spot, matching Source mode) and `false` for keyboard typing/arrow
+    /// motion (the workbench's 10-line coalescing keeps typing out of history).
+    ///
+    /// Block-event subscribe callbacks only receive `&mut Context<Self>` (no `Window`),
+    /// so this defers through `App::defer` + `App::with_window` — the same mechanism
+    /// GPUI's own `defer_in`/`subscribe_in` use — to reach the window safely after the
+    /// current update cycle returns the window to the app.
+    pub(super) fn emit_live_cursor_jumped(&mut self, forced: bool, cx: &mut Context<Self>) {
+        if self.view_mode == MarkdownViewMode::Source {
+            return;
+        }
+        let Some((line, column)) = self.live_cursor_position else {
+            return;
+        };
+        let Some(sink) = self.event_sink.clone() else {
+            return;
+        };
+        let item_id = self.item_id;
+        let file_path = self.file_path.clone();
+        let entity_id = cx.entity_id();
+        // `live_cursor_position` is 1-based (status-bar convention); `NavigationSpot`
+        // and the `CursorJumped` wire protocol are zero-based — convert here so the
+        // workbench history stores the same convention as Source-mode panes.
+        let line = line.saturating_sub(1);
+        let column = column.saturating_sub(1);
+        // Defer past the current effect cycle: subscribe callbacks fire while the
+        // window is on the update stack, so `with_window` must run after it returns.
+        cx.defer(move |cx: &mut App| {
+            let _ = cx.with_window(entity_id, |window, cx| {
+                sink(
+                    PaneItemEvent::CursorJumped {
+                        item_id,
+                        file_path,
+                        line,
+                        column,
+                        forced,
+                    },
+                    window,
+                    cx,
+                );
+            });
+        });
+    }
+
+    /// Emits a live-mode cursor checkpoint only when the authoritative `(line, column)`
+    /// actually moved since `previous`. Pointer-origin selection (block `is_selecting`
+    /// or an active `pointer_selection` session) is classified `forced: true`; keyboard
+    /// motion stays `forced: false` so the workbench's 10-line coalescing applies.
+    ///
+    /// A `None` previous position means the cursor was reset by a programmatic jump
+    /// (`jump_to_source_line` clears `live_cursor_position`); the resulting selection
+    /// sync is replay feedback, not a user action, so it must not emit — otherwise the
+    /// echo truncates the forward stack before Mouse Forward can restore it. The
+    /// workbench's `suppress_navigation_record` gate alone cannot catch this because
+    /// the deferred emission lands after the suppression release defer.
+    pub(super) fn emit_live_cursor_jump_if_moved(
+        &mut self,
+        previous: Option<(usize, usize)>,
+        block: &Entity<Block>,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.live_cursor_position;
+        if current.is_none() || previous.is_none() || current == previous {
+            return;
+        }
+        let pointer_origin = {
+            let blk = block.read(cx);
+            blk.is_selecting || blk.pointer_selection.is_some()
+        };
+        self.emit_live_cursor_jumped(pointer_origin, cx);
     }
 
     /// 计算共享文档选区文本的 Unicode 字素簇数量（按局部范围读取，绝不使用 UTF-8 字节差）。

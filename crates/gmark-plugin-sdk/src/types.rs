@@ -497,6 +497,24 @@ pub enum PaneItemEvent {
         item_id: PaneItemId,
         request: SymbolNavigationRequest,
     },
+    /// Emitted when a pane's viewport scrolls, revises content, or evicts rows.
+    ///
+    /// Viewport-anchored overlays (DefinitionPicker / DefinitionNotFound) listen for this
+    /// to dismiss cleanly instead of floating orphaned over the wrong line after the
+    /// anchor's document geometry has shifted. Emitted only when the scroll offset or
+    /// document revision actually changes, never on identical no-op frames.
+    ViewportInvalidated {
+        item_id: PaneItemId,
+    },
+    /// Emitted when Save As / path identity changes on an open document.
+    ///
+    /// Allows the workbench to notify subscribers (e.g. sidebar active-file sync in
+    /// Wave R2) so observers immediately refresh derived state like `focused_file_path`
+    /// without polling the pane tree.
+    PathChanged {
+        item_id: PaneItemId,
+        file_path: Option<PathBuf>,
+    },
     AccessibilityChanged {
         item_id: PaneItemId,
     },

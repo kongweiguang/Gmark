@@ -576,6 +576,23 @@ impl super::Workbench {
         result
     }
 
+    /// Dispatches a command WITHOUT closing the transient overlay.
+    ///
+    /// Used for hover-driven selection updates on anchored pickers: the overlay
+    /// stays open, focus is untouched, and only the selected index changes in place.
+    /// Contrast with [`Self::complete_transient_overlay_command`] which tears down
+    /// the overlay before dispatch.
+    pub(super) fn dispatch_transient_command_without_close(
+        &mut self,
+        command: DocumentCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<CommandDispatchResult> {
+        let result = self.dispatch_document_command(command, window, cx);
+        cx.notify();
+        Some(result)
+    }
+
     /// 响应状态栏模式/换行符选择器激活期间的 `↑`/`↓`/`Enter`/`Space`/`Esc` 键盘导航。
     pub(super) fn handle_status_picker_key_down(
         &mut self,

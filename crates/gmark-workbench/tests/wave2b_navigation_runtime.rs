@@ -7,10 +7,12 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use gmark_application::workflows::CloseTargetScope;
 use gmark_document_core::{DocumentCapabilities, FormatId};
 use gmark_workbench::{
-    DocumentCommand, PaneItemEvent, StatusBarContribution, SymbolNavigationRequest,
-    TransientOverlayState, Workbench, WorkbenchWorkspaceSlot,
+    ContextMenuOverlay, DocumentCommand, ModalDialogState, OverlayMenuEntry, PaneItemEvent,
+    StatusBarContribution, SymbolNavigationRequest, TransientOverlayState, UnsavedChangesModal,
+    Workbench, WorkbenchWorkspaceSlot,
     workspace::{normalize_workspace_path, sync_pane_tree_path_renamed},
 };
 use gpui::{App, Focusable as _, Modifiers, MouseButton, NavigationDirection, TestAppContext};
@@ -347,4 +349,294 @@ fn cursor_jump_dismisses_definition_not_found_bubble(cx: &mut TestAppContext) {
         });
     });
     assert!(wb.read_with(vcx, |wb, _| wb.overlays().transient().is_none()));
+}
+
+/// R4 overlay policy gate: Mouse Back/Forward must NOT navigate while a modal dialog
+/// is open — the modal retains control and the document underneath never changes.
+#[gpui::test]
+fn mouse_navigation_button_is_consumed_while_modal_is_open(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let (wb, vcx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    let path = PathBuf::from("/tmp/wave2b-modal-gate.rs");
+    let item = vcx.update(|window, cx| {
+        let item = item(&path, 1, 1, cx);
+        wb.update(cx, |wb, cx| {
+            let pane = wb.focused_pane_id();
+            wb.open_item_in_pane(pane, item.clone().into_any(), true, cx)
+                .expect("open modal gate fixture");
+            for (line, column) in [(2, 4), (5, 2)] {
+                wb.handle_item_event(
+                    PaneItemEvent::CursorJumped {
+                        item_id: item.item_id,
+                        file_path: Some(path.clone()),
+                        line,
+                        column,
+                        forced: true,
+                    },
+                    window,
+                    cx,
+                );
+            }
+            // Open a modal dialog on top of the document.
+            wb.open_modal(
+                ModalDialogState::UnsavedChanges(UnsavedChangesModal {
+                    scope: CloseTargetScope::Window,
+                    target_pane_tab: None,
+                    dirty_count: 1,
+                    summary: "Save?".into(),
+                }),
+                cx,
+            );
+            assert!(wb.overlays().has_modal());
+        });
+        item
+    });
+    vcx.run_until_parked();
+
+    let history_len = wb.read_with(vcx, |wb, _| wb.navigation_history().len());
+    let history_cursor = wb.read_with(vcx, |wb, _| {
+        wb.navigation_history()
+            .current()
+            .map(|spot| (spot.line, spot.column))
+    });
+    let commands_before = item.state.lock().expect("mock state").received_commands.len();
+
+    vcx.update(|window, cx| {
+        wb.update(cx, |wb, cx| {
+            // Mouse Back while modal is open: consumed, no navigation.
+            assert!(!wb.handle_mouse_navigation_button(
+                NavigationDirection::Back,
+                window,
+                cx,
+            ));
+            assert!(wb.overlays().has_modal(), "modal must stay open");
+            // Mouse Forward while modal is open: also consumed.
+            assert!(!wb.handle_mouse_navigation_button(
+                NavigationDirection::Forward,
+                window,
+                cx,
+            ));
+            assert!(wb.overlays().has_modal(), "modal must stay open");
+        });
+    });
+    vcx.run_until_parked();
+
+    assert_eq!(
+        wb.read_with(vcx, |wb, _| wb.navigation_history().len()),
+        history_len,
+        "modal gate must not mutate navigation history"
+    );
+    assert_eq!(
+        wb.read_with(vcx, |wb, _| wb
+            .navigation_history()
+            .current()
+            .map(|spot| (spot.line, spot.column))),
+        history_cursor,
+        "modal gate must not move the history cursor"
+    );
+    assert_eq!(
+        item.state.lock().expect("mock state").received_commands.len(),
+        commands_before,
+        "modal gate must not dispatch jump commands to the document underneath"
+    );
+}
+
+/// R4 overlay policy gate: Mouse Back/Forward dismisses an interactive transient
+/// overlay (ContextMenu) cleanly WITHOUT navigating underneath it.
+#[gpui::test]
+fn mouse_navigation_button_dismisses_interactive_transient_without_navigating(
+    cx: &mut TestAppContext,
+) {
+    init_test_app(cx);
+    let (wb, vcx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    let path = PathBuf::from("/tmp/wave2b-transient-gate.rs");
+    let item = vcx.update(|window, cx| {
+        let item = item(&path, 1, 1, cx);
+        wb.update(cx, |wb, cx| {
+            let pane = wb.focused_pane_id();
+            wb.open_item_in_pane(pane, item.clone().into_any(), true, cx)
+                .expect("open transient gate fixture");
+            for (line, column) in [(2, 4), (5, 2)] {
+                wb.handle_item_event(
+                    PaneItemEvent::CursorJumped {
+                        item_id: item.item_id,
+                        file_path: Some(path.clone()),
+                        line,
+                        column,
+                        forced: true,
+                    },
+                    window,
+                    cx,
+                );
+            }
+            // Open an interactive transient overlay (context menu).
+            assert!(wb.open_transient(
+                TransientOverlayState::ContextMenu(ContextMenuOverlay {
+                    title: Some("Test Menu".into()),
+                    anchor_x: 100.0,
+                    anchor_y: 100.0,
+                    items: vec![OverlayMenuEntry {
+                        id: "test-action".into(),
+                        label: "Test Action".into(),
+                        shortcut: None,
+                        disabled: false,
+                        danger: false,
+                        command: None,
+                    }],
+                }),
+                cx,
+            ));
+            assert!(wb.overlays().has_transient());
+        });
+        item
+    });
+    vcx.run_until_parked();
+
+    let history_len = wb.read_with(vcx, |wb, _| wb.navigation_history().len());
+    let history_cursor = wb.read_with(vcx, |wb, _| {
+        wb.navigation_history()
+            .current()
+            .map(|spot| (spot.line, spot.column))
+    });
+    let commands_before = item.state.lock().expect("mock state").received_commands.len();
+
+    vcx.update(|window, cx| {
+        wb.update(cx, |wb, cx| {
+            // Mouse Back while context menu is open: dismiss menu, do NOT navigate.
+            assert!(!wb.handle_mouse_navigation_button(
+                NavigationDirection::Back,
+                window,
+                cx,
+            ));
+            assert!(
+                wb.overlays().transient().is_none(),
+                "interactive transient must be dismissed"
+            );
+        });
+    });
+    vcx.run_until_parked();
+
+    assert_eq!(
+        wb.read_with(vcx, |wb, _| wb.navigation_history().len()),
+        history_len,
+        "transient gate must not mutate navigation history"
+    );
+    assert_eq!(
+        wb.read_with(vcx, |wb, _| wb
+            .navigation_history()
+            .current()
+            .map(|spot| (spot.line, spot.column))),
+        history_cursor,
+        "transient gate must not move the history cursor"
+    );
+    assert_eq!(
+        item.state.lock().expect("mock state").received_commands.len(),
+        commands_before,
+        "transient gate must not dispatch jump commands underneath the menu"
+    );
+
+    // After the menu is dismissed, the next Mouse Back navigates normally.
+    vcx.update(|window, cx| {
+        wb.update(cx, |wb, cx| {
+            assert!(wb.handle_mouse_navigation_button(
+                NavigationDirection::Back,
+                window,
+                cx,
+            ));
+        });
+    });
+    vcx.run_until_parked();
+    assert!(
+        item.state.lock().expect("mock state").received_commands.len() > commands_before,
+        "after dismissing the transient, navigation must work normally"
+    );
+}
+
+/// R4 overlay policy gate: Mouse Back/Forward dismisses a passive `DefinitionNotFound`
+/// bubble AND still navigates — the bubble is non-interactive so back/forward is the
+/// natural next action.
+#[gpui::test]
+fn mouse_navigation_button_dismisses_definition_not_found_and_navigates(
+    cx: &mut TestAppContext,
+) {
+    init_test_app(cx);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = normalize_workspace_path(temp.path());
+    let origin_path = root.join("origin.rs");
+    fs::write(&origin_path, "fn caller() {}\n").expect("write origin");
+    let (wb, vcx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    let origin = vcx.update(|window, cx| {
+        let origin = item(&origin_path, 1, 1, cx);
+        wb.update(cx, |wb, cx| {
+            wb.set_workspace_slot(Box::new(EmptyRoot(root.clone())), cx);
+            let pane = wb.focused_pane_id();
+            wb.open_item_in_pane(pane, origin.clone().into_any(), true, cx)
+                .expect("open not-found gate fixture");
+            // Build some navigation history first.
+            for (line, column) in [(2, 4), (5, 2)] {
+                wb.handle_item_event(
+                    PaneItemEvent::CursorJumped {
+                        item_id: origin.item_id,
+                        file_path: Some(origin_path.clone()),
+                        line,
+                        column,
+                        forced: true,
+                    },
+                    window,
+                    cx,
+                );
+            }
+            // Trigger a not-found bubble via symbol navigation.
+            wb.handle_item_event(
+                PaneItemEvent::RequestSymbolNavigation {
+                    item_id: origin.item_id,
+                    request: SymbolNavigationRequest::GoToDefinition {
+                        symbol: "missing".to_owned(),
+                        language: "rust".to_owned(),
+                        origin_path: Some(origin_path.clone()),
+                        origin_line: 0,
+                        origin_col: 0,
+                        anchor: None,
+                    },
+                },
+                window,
+                cx,
+            );
+        });
+        origin
+    });
+    vcx.run_until_parked();
+    assert!(wb.read_with(vcx, |wb, _| matches!(
+        wb.overlays().transient(),
+        Some(TransientOverlayState::DefinitionNotFound(_))
+    )));
+
+    let history_len = wb.read_with(vcx, |wb, _| wb.navigation_history().len());
+    let commands_before = origin.state.lock().expect("mock state").received_commands.len();
+
+    vcx.update(|window, cx| {
+        wb.update(cx, |wb, cx| {
+            // Mouse Back while not-found bubble is open: dismiss bubble AND navigate.
+            assert!(wb.handle_mouse_navigation_button(
+                NavigationDirection::Back,
+                window,
+                cx,
+            ));
+            assert!(
+                wb.overlays().transient().is_none(),
+                "not-found bubble must be dismissed"
+            );
+        });
+    });
+    vcx.run_until_parked();
+
+    assert!(
+        origin.state.lock().expect("mock state").received_commands.len() > commands_before,
+        "not-found dismissal must still execute the back navigation"
+    );
+    assert_eq!(
+        wb.read_with(vcx, |wb, _| wb.navigation_history().len()),
+        history_len,
+        "back navigation must not insert a feedback entry"
+    );
 }

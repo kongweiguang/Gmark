@@ -420,6 +420,16 @@ impl Workbench {
             PaneItemEvent::RequestSymbolNavigation { item_id, request } => {
                 self.start_symbol_navigation(item_id, request, window, cx);
             }
+            PaneItemEvent::ViewportInvalidated { .. } => {
+                // Viewport scrolled/edited/evicted: anchored overlays must dismiss
+                // cleanly instead of floating orphaned over the wrong line.
+                self.dismiss_anchored_symbol_overlays(cx);
+            }
+            PaneItemEvent::PathChanged { .. } => {
+                // Save As / path identity changed: notify observers (e.g. sidebar
+                // active-file sync) so derived state like focused_file_path refreshes.
+                cx.notify();
+            }
             PaneItemEvent::Notice {
                 item_id,
                 level,

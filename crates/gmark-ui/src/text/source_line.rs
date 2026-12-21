@@ -11,7 +11,9 @@ use gpui::{
     Subscription, Task, WeakEntity, Window, WrappedLine, px,
 };
 
-use super::cursor_blink::{CURSOR_BLINK_INTERVAL, cursor_opacity_for_elapsed};
+use super::cursor_blink::{
+    CURSOR_BLINK_INTERVAL, cursor_opacity_for_elapsed, should_run_cursor_blink,
+};
 use super::ime::{ImeCompositionState, clamp_ime_range};
 use super::source_layout::{
     SourceLayoutCacheKey, SourceLayoutIdentity, SourceLayoutMeasurement, SourceLineDecorationCache,
@@ -249,7 +251,15 @@ impl SourceLine {
             self.cursor_blink_epoch = Instant::now();
         }
 
-        if focused && window_active && self.caret_paintable(focused) {
+        let (selection, _) = self.active_visible_selection();
+        let should_run = should_run_cursor_blink(
+            !self.read_only,
+            focused,
+            window_active,
+            selection.is_empty(),
+            self.ime.has_active_ime_composition(),
+        );
+        if should_run {
             if self.cursor_blink_task.is_none() {
                 self.start_cursor_blink(cx);
             }

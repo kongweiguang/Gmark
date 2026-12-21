@@ -452,6 +452,14 @@ impl SourceSurfaceView {
         self.apply_source_language(next_language, false, cx);
         self.highlight.invalidate();
         self.emit_pane_event(
+            PaneItemEvent::PathChanged {
+                item_id: self.item_id,
+                file_path: Some(new_path.clone()),
+            },
+            window,
+            cx,
+        );
+        self.emit_pane_event(
             PaneItemEvent::TitleChanged {
                 item_id: self.item_id,
                 title: self.title(),

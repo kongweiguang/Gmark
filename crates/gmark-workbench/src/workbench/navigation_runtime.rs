@@ -11,10 +11,11 @@ use std::sync::Arc;
 
 use gmark_application::OpenEntryPoint;
 use gmark_plugin_sdk::build_jump_line_col_command;
-use gpui::{App, Context, Window};
+use gpui::{App, Context, NavigationDirection, Window};
 
 use crate::contracts::{AnyPaneItem, CommandDispatchResult, NoticeLevel, PaneItemId};
 use crate::navigation::{NavigationHistory, NavigationSpot};
+use crate::overlay::TransientOverlayState;
 use crate::settings::GlobalLoadingPolicy;
 use crate::workspace::{
     WorkspaceLoadingPolicyProvider, WorkspaceOpenResult, WorkspaceOpenRouter, WorkspacePathOpen,
@@ -65,6 +66,53 @@ impl Workbench {
     /// Executes Alt+Right or Mouse Forward without recording a feedback jump.
     pub fn navigate_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.navigate_history(true, window, cx)
+    }
+
+    /// Centralized overlay policy gate for mouse side-button navigation.
+    ///
+    /// Root cause: the workbench root `capture_any_mouse_down` used to call
+    /// `navigate_back`/`navigate_forward` unconditionally, letting the document
+    /// underneath a modal dialog or interactive transient overlay switch out from
+    /// under the user. This single gate enforces the policy:
+    ///
+    /// 1. **Modal open** → consume the side-button; the modal retains control and
+    ///    navigation history is never mutated.
+    /// 2. **Transient overlay open**:
+    ///    - `DefinitionNotFound` (passive bubble) → dismiss it AND navigate; the
+    ///      bubble is non-interactive so back/forward is the natural next action.
+    ///    - Any interactive transient (`DefinitionPicker`, `CommandPalette`,
+    ///      `ContextMenu`, `QuickOpen`, `StatusPicker`, ...) → dismiss the overlay
+    ///      cleanly and stop; the user's first side-button press closes the menu
+    ///      rather than navigating underneath it.
+    /// 3. **No blocking overlay** → execute the requested back/forward navigation.
+    pub fn handle_mouse_navigation_button(
+        &mut self,
+        direction: NavigationDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // Modal dialog retains full control; never mutate history underneath it.
+        if self.overlays.has_modal() {
+            return false;
+        }
+        if let Some(transient) = self.overlays.transient() {
+            if matches!(transient, TransientOverlayState::DefinitionNotFound(_)) {
+                // Passive not-found bubble: dismiss it and still honour the
+                // back/forward request — there is no interactive state to protect.
+                self.dismiss_definition_not_found(cx);
+            } else {
+                // Interactive transient overlay (picker/menu/palette): dismiss it
+                // cleanly and consume the event without navigating underneath.
+                self.dismiss_anchored_symbol_overlays(cx);
+                let _ = self.overlays.close_transient(window, cx);
+                cx.notify();
+                return false;
+            }
+        }
+        match direction {
+            NavigationDirection::Back => self.navigate_back(window, cx),
+            NavigationDirection::Forward => self.navigate_forward(window, cx),
+        }
     }
 
     /// Jumps to a 1-based line/column in the focused pane and optionally records the jump.
@@ -393,16 +441,27 @@ impl Workbench {
     }
 
     /// Defers one depth-level release until pane events queued by that jump have been consumed.
+    ///
+    /// Plugins emit `CursorJumped` asynchronously: the embedded source surface queues the
+    /// event during command dispatch, then flushes it from the render loop via
+    /// `emit_pane_event` → `window.defer` → event sink → `enqueue_item_event` →
+    /// `window.defer` → `handle_item_event`. A single `window.defer` releases suppression
+    /// before that chain completes, so the replay echo truncates the forward stack.
+    /// Waiting for the next frame plus one more defer lets the full plugin event chain
+    /// drain while `suppress_navigation_record` is still active.
     fn restore_navigation_suppression_deferred(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let weak = cx.entity().downgrade();
-        window.defer(cx, move |_window, cx| {
-            let _ = weak.update(cx, move |wb, _cx| {
-                wb.navigation_suppression_depth = wb.navigation_suppression_depth.saturating_sub(1);
-                wb.suppress_navigation_record = wb.navigation_suppression_depth > 0;
+        window.on_next_frame(move |window, cx| {
+            window.defer(cx, move |_window, cx| {
+                let _ = weak.update(cx, move |wb, _cx| {
+                    wb.navigation_suppression_depth =
+                        wb.navigation_suppression_depth.saturating_sub(1);
+                    wb.suppress_navigation_record = wb.navigation_suppression_depth > 0;
+                });
             });
         });
     }

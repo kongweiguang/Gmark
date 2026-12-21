@@ -308,18 +308,16 @@ impl Render for Workbench {
                 this.balance_panes(cx);
             }))
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                let forward = match event.button {
-                    MouseButton::Navigate(NavigationDirection::Back) => false,
-                    MouseButton::Navigate(NavigationDirection::Forward) => true,
+                let direction = match event.button {
+                    MouseButton::Navigate(NavigationDirection::Back) => NavigationDirection::Back,
+                    MouseButton::Navigate(NavigationDirection::Forward) => {
+                        NavigationDirection::Forward
+                    }
                     _ => return,
                 };
                 // Root capture keeps editor children from swallowing native side buttons.
                 cx.stop_propagation();
-                if forward {
-                    let _ = this.navigate_forward(window, cx);
-                } else {
-                    let _ = this.navigate_back(window, cx);
-                }
+                let _ = this.handle_mouse_navigation_button(direction, window, cx);
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.overlays.has_modal() {

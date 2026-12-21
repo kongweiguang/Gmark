@@ -7,7 +7,9 @@ use std::ops::Range;
 use gmark_document_core::{DocumentBackendKind, DocumentCapabilities, FormatId, TextEncoding};
 use gmark_document_runtime::DocumentId;
 use gmark_paged_document::SearchMatch;
-use gmark_plugin_sdk::{DetachGuard, DocumentCommand, DocumentEditBlock, SymbolNavigationAnchor};
+use gmark_plugin_sdk::{
+    DetachGuard, DocumentCommand, DocumentEditBlock, PaneItemEvent, SymbolNavigationAnchor,
+};
 use gmark_source_tools::SourceLanguage;
 use gmark_ui::accessibility::{
     AccessibilityFold, AccessibilityFoldTarget, AccessibilityMode, PaneAccessibilityAction,
@@ -419,6 +421,28 @@ impl SourceSurfaceView {
     pub(super) fn handle_viewport_scroll(&mut self, cx: &mut Context<Self>) {
         self.clear_symbol_hover(cx);
         self.last_pointer_position = None;
+        self.emit_viewport_invalidated_if_changed();
+    }
+
+    /// Queues `PaneItemEvent::ViewportInvalidated` only when the viewport signature
+    /// (visible top line, horizontal scroll offset, document revision) actually changed.
+    ///
+    /// This suppresses duplicate events on identical no-op frames while still catching
+    /// every real scroll, edit, or row eviction that would orphan a viewport-anchored
+    /// overlay (DefinitionPicker / DefinitionNotFound) over the wrong line.
+    pub(super) fn emit_viewport_invalidated_if_changed(&mut self) {
+        let signature = (
+            self.visible_top_line(),
+            self.horizontal_scroll_px.to_bits(),
+            self.document.revision(),
+        );
+        if self.last_viewport_signature == Some(signature) {
+            return;
+        }
+        self.last_viewport_signature = Some(signature);
+        self.queue_pane_event(PaneItemEvent::ViewportInvalidated {
+            item_id: self.item_id,
+        });
     }
 
     /// Clears all pointer-dependent state when the editor row or window loses focus.
@@ -444,6 +468,9 @@ impl SourceSurfaceView {
                 ) {
                     this.clear_symbol_hover(cx);
                     this.last_pointer_position = None;
+                    // Content revision changed: anchored overlays must dismiss because
+                    // their anchor line geometry may have shifted underneath them.
+                    this.emit_viewport_invalidated_if_changed();
                 }
             }));
         }

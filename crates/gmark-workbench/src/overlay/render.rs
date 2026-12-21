@@ -70,6 +70,12 @@ pub struct OverlayRenderCallbacks {
     pub on_dismiss_modal: Option<ActionHandler>,
     pub on_dismiss_transient: Option<ActionHandler>,
     pub on_execute_command: Option<CommandHandler>,
+    /// Non-closing command callback for hover-driven selection updates.
+    ///
+    /// Unlike `on_execute_command` (which closes the transient overlay before
+    /// dispatch), this routes the command directly so anchored pickers can update
+    /// `selected_index` in-place without tearing down focus/state or rebuilding.
+    pub on_select_command: Option<CommandHandler>,
     pub on_external_conflict_reload: Option<ActionHandler>,
     pub on_external_conflict_overwrite: Option<ActionHandler>,
     pub on_external_conflict_save_as: Option<ActionHandler>,
@@ -183,6 +189,7 @@ fn render_transient(
     let wb = &theme.colors.workbench;
     let dismiss = callbacks.on_dismiss_transient.take().map(Rc::new);
     let on_command = callbacks.on_execute_command.take().map(Rc::new);
+    let on_select_command = callbacks.on_select_command.take().map(Rc::new);
     let symbol_generation = match transient {
         TransientOverlayState::DefinitionPicker(picker) => Some(picker.generation),
         TransientOverlayState::DefinitionNotFound(overlay) => Some(overlay.generation),
@@ -267,9 +274,10 @@ fn render_transient(
                 .into_any_element()
         }
         TransientOverlayState::DefinitionPicker(picker) => {
-            super::definition_picker_render::render_definition_picker(
+            super::definition_picker::render_definition_picker(
                 picker,
                 on_command.clone(),
+                on_select_command.clone(),
                 dismiss.clone(),
                 theme,
                 visual_prefs,
@@ -279,7 +287,7 @@ fn render_transient(
             )
         }
         TransientOverlayState::DefinitionNotFound(overlay) => {
-            super::definition_picker_render::render_definition_not_found(
+            super::definition_picker::render_definition_not_found(
                 overlay,
                 theme,
                 visual_prefs,
