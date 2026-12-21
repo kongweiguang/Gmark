@@ -15,7 +15,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
-use super::paths::{normalize_workspace_path, paths_match, relative_display};
+use super::paths::{
+    canonicalize_parent_preserving_leaf, normalize_workspace_path, path_identity_is_within,
+    paths_match, relative_display,
+};
 use super::search::{SEARCH_MAX_FILE_BYTES, WorkspaceSearchOptions};
 use super::search_matcher::{CompiledSearchMatcher, is_likely_binary};
 
@@ -120,17 +123,31 @@ pub fn plan_workspace_replace(
     let mut total_matches = 0usize;
 
     for raw_path in files {
+        // 先检查原始候选的末级链接身份，避免规范化后丢失符号链接信息。
+        if let Ok(raw_metadata) = fs::symlink_metadata(raw_path)
+            && is_reparse_or_symlink(&raw_metadata)
+        {
+            continue;
+        }
         let path = normalize_workspace_path(raw_path);
+        // 规划阶段也强制工作区根包含，防止外部候选路径进入替换计划。
+        if !path_identity_is_within(&path, &normalized_root) {
+            continue;
+        }
         if seen.iter().any(|prev| paths_match(prev, &path)) {
             continue;
         }
         seen.push(path.clone());
 
         let tab_state = classify_open_tab_state(&path, open_tab_states);
-        let Ok(metadata) = fs::metadata(&path) else {
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
             continue;
         };
-        if !metadata.is_file() || metadata.len() == 0 || metadata.len() > SEARCH_MAX_FILE_BYTES {
+        if is_reparse_or_symlink(&metadata)
+            || !metadata.is_file()
+            || metadata.len() == 0
+            || metadata.len() > SEARCH_MAX_FILE_BYTES
+        {
             continue;
         }
         let fingerprint = FileDiskFingerprint::from_metadata(&metadata);
@@ -202,8 +219,15 @@ pub fn execute_workspace_replace(plan: &WorkspaceReplacePlan) -> WorkspaceReplac
             report.skipped_dirty.push(target.path.clone());
             continue;
         }
+        if let Err(message) = validate_replace_target(&plan.root, &target.path) {
+            report.errors.push(WorkspaceReplaceFileError::Io {
+                path: target.path.clone(),
+                message,
+            });
+            continue;
+        }
 
-        let meta = match fs::metadata(&target.path) {
+        let meta = match fs::symlink_metadata(&target.path) {
             Ok(meta) => meta,
             Err(err) => {
                 report.errors.push(WorkspaceReplaceFileError::Io {
@@ -270,6 +294,14 @@ pub fn execute_workspace_replace(plan: &WorkspaceReplacePlan) -> WorkspaceReplac
         }
         output.extend_from_slice(replaced.as_bytes());
 
+        // 写入前再次校验边界与目标类型，防止规划后目标被替换为越界路径或符号链接。
+        if let Err(message) = validate_replace_target(&plan.root, &target.path) {
+            report.errors.push(WorkspaceReplaceFileError::Io {
+                path: target.path.clone(),
+                message,
+            });
+            continue;
+        }
         if let Err(message) = write_file_atomically(&target.path, &output) {
             report.errors.push(WorkspaceReplaceFileError::Io {
                 path: target.path.clone(),
@@ -283,6 +315,69 @@ pub fn execute_workspace_replace(plan: &WorkspaceReplacePlan) -> WorkspaceReplac
     }
 
     report
+}
+
+/// 同时识别所有平台的符号链接与 Windows 重解析点（junction/挂载点）。
+fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// 校验替换目标仍位于工作区根内，且父目录与目标的规范化结果均不逃逸、末级为常规非链接文件。
+fn validate_replace_target(root: &Path, path: &Path) -> Result<(), String> {
+    let normalized_root = normalize_workspace_path(root);
+    if !path_identity_is_within(path, &normalized_root) {
+        return Err(format!(
+            "target path '{}' is outside the workspace root",
+            path.display()
+        ));
+    }
+    let canonical_root = fs::canonicalize(root).map_err(|error| {
+        format!(
+            "failed to canonicalize workspace root '{}': {error}",
+            root.display()
+        )
+    })?;
+    let canonical_leaf = canonicalize_parent_preserving_leaf(path)
+        .map_err(|error| format!("failed to resolve target parent: {error:#}"))?;
+    if !path_identity_is_within(&canonical_leaf, &canonical_root) {
+        return Err(format!(
+            "target path '{}' escapes the workspace root",
+            path.display()
+        ));
+    }
+    let canonical_target = fs::canonicalize(path).map_err(|error| {
+        format!(
+            "failed to canonicalize target '{}': {error}",
+            path.display()
+        )
+    })?;
+    if !path_identity_is_within(&canonical_target, &canonical_root) {
+        return Err(format!(
+            "target path '{}' escapes the workspace root",
+            path.display()
+        ));
+    }
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| format!("failed to inspect target '{}': {error}", path.display()))?;
+    if is_reparse_or_symlink(&metadata) || !metadata.is_file() {
+        return Err(format!(
+            "target path '{}' is not a regular non-symlink file",
+            path.display()
+        ));
+    }
+    Ok(())
 }
 
 fn classify_open_tab_state(

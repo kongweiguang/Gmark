@@ -15,7 +15,8 @@ use std::sync::Arc;
 use regex::{Regex, RegexBuilder};
 
 use super::paths::{
-    normalize_workspace_path, relative_display, workspace_path_is_git_metadata_dir,
+    normalize_workspace_path, relative_display, strip_workspace_prefix,
+    workspace_path_is_git_metadata_dir,
 };
 
 /// 单个 `.gitignore` 文件允许读取的最大体积（256 KiB），避免异常大文件拖慢遍历。
@@ -132,7 +133,7 @@ impl GitIgnoreStack {
         if workspace_path_is_git_metadata_dir(&self.root, &normalized) {
             return true;
         }
-        let Ok(relative) = normalized.strip_prefix(&self.root) else {
+        let Some(relative) = strip_workspace_prefix(&self.root, &normalized) else {
             return false;
         };
         let components: Vec<_> = relative.components().collect();
@@ -163,7 +164,11 @@ impl GitIgnoreStack {
         let Some(basename) = path.file_name().and_then(|name| name.to_str()) else {
             return false;
         };
-        if basename == ".git" {
+        if if cfg!(windows) {
+            basename.eq_ignore_ascii_case(".git")
+        } else {
+            basename == ".git"
+        } {
             return true;
         }
         let mut ignored = false;
@@ -184,27 +189,10 @@ impl GitIgnoreStack {
     }
 }
 
-/// 计算 `path` 相对 `base_dir` 的正斜杠路径；Windows 下若盘符/大小写不一致则回退不区分大小写匹配。
+/// 计算 `path` 相对 `base_dir` 的正斜杠路径，统一复用组件级工作区前缀剥离逻辑。
 fn relative_slash_within(base_dir: &Path, path: &Path) -> Option<String> {
-    if let Ok(rel) = path.strip_prefix(base_dir) {
-        return Some(rel.to_string_lossy().replace('\\', "/"));
-    }
-    #[cfg(windows)]
-    {
-        let base_str = base_dir.to_string_lossy().replace('\\', "/");
-        let path_str = path.to_string_lossy().replace('\\', "/");
-        let base_trimmed = base_str.trim_end_matches('/');
-        if path_str.len() > base_trimmed.len()
-            && path_str
-                .as_bytes()
-                .get(..base_trimmed.len())
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(base_trimmed.as_bytes()))
-            && path_str.as_bytes().get(base_trimmed.len()) == Some(&b'/')
-        {
-            return Some(path_str[base_trimmed.len() + 1..].to_owned());
-        }
-    }
-    None
+    strip_workspace_prefix(base_dir, path)
+        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
 }
 
 /// 工作区搜索使用的逗号分隔 Include / Exclude Glob 过滤集合。

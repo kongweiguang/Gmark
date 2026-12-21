@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 
 use super::paths::{canonicalize_path_for_io, path_identity_eq, path_identity_is_within};
 
+/// 顶层独占创建的冲突重试上限，避免极端并发下无限循环。
+const TOP_LEVEL_CONFLICT_RETRIES: usize = 32;
+
 /// 外部拖放复制中主动跳过的条目；每个变体都保留触发跳过的源路径。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExternalDropSkip {
@@ -193,7 +196,7 @@ fn english_item_count(count: usize) -> String {
 
 /// 根据悬停行解析拖放目标目录。
 ///
-/// - 悬停在目录行上：目标为该目录；
+/// - 悬停在目录行上：仅当目录位于工作区根内时使用，否则回退到工作区根；
 /// - 悬停在文件行上：目标为其父目录（钳制在工作区根内）；
 /// - 未悬停任何行：目标为工作区根。
 #[must_use]
@@ -206,12 +209,73 @@ pub fn resolve_drop_target_dir(
         return workspace_root.to_path_buf();
     };
     if hovered_is_dir {
-        return path.to_path_buf();
+        // 目录行同样必须受工作区根约束，防止悬停外部路径时把复制目标带出工作区。
+        if path_identity_is_within(path, workspace_root) {
+            return path.to_path_buf();
+        }
+        return workspace_root.to_path_buf();
     }
     path.parent()
         .filter(|parent| path_identity_is_within(parent, workspace_root))
         .map(Path::to_path_buf)
         .unwrap_or_else(|| workspace_root.to_path_buf())
+}
+
+/// 将外部路径安全复制到工作区内的目标目录。
+///
+/// 同时规范化工作区根与目标目录，拒绝目标自身为符号链接/重解析点或规范化后逃逸工作区根，
+/// 通过后复用底层复制实现以保持全部冲突命名与部分失败语义。
+pub fn copy_external_paths_to_workspace_dir(
+    workspace_root: &Path,
+    sources: &[PathBuf],
+    target_dir: &Path,
+) -> Result<ExternalDropCopyReport, ExternalDropCopyError> {
+    let canonical_root = canonicalize_path_for_io(workspace_root).map_err(|error| {
+        ExternalDropCopyError::IoError(format!(
+            "failed to canonicalize workspace root '{}': {error}",
+            workspace_root.display()
+        ))
+    })?;
+    let canonical_target = validate_target_directory(target_dir)?;
+    if !path_identity_is_within(&canonical_target, &canonical_root) {
+        return Err(ExternalDropCopyError::IoError(format!(
+            "target directory '{}' escapes the workspace root '{}'",
+            target_dir.display(),
+            workspace_root.display()
+        )));
+    }
+    copy_external_paths_to_dir(sources, &canonical_target)
+}
+
+/// 校验复制目标存在、自身非符号链接/重解析点且为目录，返回 canonical 路径。
+fn validate_target_directory(target_dir: &Path) -> Result<PathBuf, ExternalDropCopyError> {
+    let metadata = fs::symlink_metadata(target_dir).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            ExternalDropCopyError::TargetMissing(target_dir.to_path_buf())
+        } else {
+            ExternalDropCopyError::IoError(format!(
+                "failed to access target directory '{}': {error}",
+                target_dir.display()
+            ))
+        }
+    })?;
+    if is_reparse_or_symlink(&metadata) {
+        return Err(ExternalDropCopyError::IoError(format!(
+            "target directory is a symbolic link or reparse point: '{}'",
+            target_dir.display()
+        )));
+    }
+    if !metadata.is_dir() {
+        return Err(ExternalDropCopyError::TargetNotDirectory(
+            target_dir.to_path_buf(),
+        ));
+    }
+    canonicalize_path_for_io(target_dir).map_err(|error| {
+        ExternalDropCopyError::IoError(format!(
+            "failed to canonicalize target directory '{}': {error}",
+            target_dir.display()
+        ))
+    })
 }
 
 /// 将外部路径安全复制到目标目录，返回结构化报告。
@@ -222,28 +286,8 @@ pub fn copy_external_paths_to_dir(
     sources: &[PathBuf],
     target_dir: &Path,
 ) -> Result<ExternalDropCopyReport, ExternalDropCopyError> {
-    // 目标必须先存在且为目录；非 NotFound 错误保留原因，不能伪装成“缺失”。
-    let target_meta = fs::metadata(target_dir).map_err(|error| {
-        if error.kind() == io::ErrorKind::NotFound {
-            ExternalDropCopyError::TargetMissing(target_dir.to_path_buf())
-        } else {
-            ExternalDropCopyError::IoError(format!(
-                "failed to access target directory '{}': {error}",
-                target_dir.display()
-            ))
-        }
-    })?;
-    if !target_meta.is_dir() {
-        return Err(ExternalDropCopyError::TargetNotDirectory(
-            target_dir.to_path_buf(),
-        ));
-    }
-    let canonical_target = canonicalize_path_for_io(target_dir).map_err(|error| {
-        ExternalDropCopyError::IoError(format!(
-            "failed to canonicalize target directory '{}': {error}",
-            target_dir.display()
-        ))
-    })?;
+    // 目标必须先存在且为真实目录；非 NotFound 错误保留原因，不能伪装成“缺失”。
+    let canonical_target = validate_target_directory(target_dir)?;
 
     let mut report = ExternalDropCopyReport::default();
     // 同一批次内所有已选目标都预留，防止大小写变体或失败重试互相冲突。
@@ -307,26 +351,18 @@ pub fn copy_external_paths_to_dir(
             continue;
         };
         let desired = canonical_target.join(file_name);
-        let final_path = unique_destination(&desired, source_meta.is_dir(), &reserved);
-        reserved.push(final_path.clone());
+        let mut final_path =
+            reserve_unique_destination(&desired, source_meta.is_dir(), &mut reserved);
 
-        let copy_succeeded = if source_meta.is_dir() {
-            match copy_directory_recursive(
+        let copy_succeeded = if source_meta.is_dir() || source_meta.is_file() {
+            copy_top_level_entry(
                 &canonical_source,
-                &canonical_source,
-                &final_path,
+                &desired,
+                source_meta.is_dir(),
+                &mut final_path,
+                &mut reserved,
                 &mut report,
-            ) {
-                Ok(()) => true,
-                Err(error) => {
-                    report
-                        .failed
-                        .push((canonical_source.clone(), error.to_string()));
-                    false
-                }
-            }
-        } else if source_meta.is_file() {
-            copy_file_and_record(&canonical_source, &final_path, &mut report)
+            )
         } else {
             report.skipped.push(ExternalDropSkip::UnsupportedFileType {
                 source: source.clone(),
@@ -342,24 +378,90 @@ pub fn copy_external_paths_to_dir(
     Ok(report)
 }
 
+/// 顶层条目独占复制入口：目录用 `create_dir`、文件用 `create_new`，并发冲突时换名重试 32 次。
+fn copy_top_level_entry(
+    source: &Path,
+    desired: &Path,
+    is_dir: bool,
+    final_path: &mut PathBuf,
+    reserved: &mut Vec<PathBuf>,
+    report: &mut ExternalDropCopyReport,
+) -> bool {
+    if is_dir {
+        for _ in 0..TOP_LEVEL_CONFLICT_RETRIES {
+            match fs::create_dir(&*final_path) {
+                Ok(()) => {
+                    return match copy_directory_recursive(source, source, final_path, report) {
+                        Ok(()) => true,
+                        Err(error) => {
+                            report
+                                .failed
+                                .push((source.to_path_buf(), error.to_string()));
+                            false
+                        }
+                    };
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    release_reserved_destination(reserved, final_path);
+                    *final_path = reserve_unique_destination(desired, true, reserved);
+                }
+                Err(error) => {
+                    report.failed.push((
+                        source.to_path_buf(),
+                        format!(
+                            "failed to create target directory '{}': {error}",
+                            final_path.display()
+                        ),
+                    ));
+                    return false;
+                }
+            }
+        }
+        report.failed.push((
+            source.to_path_buf(),
+            format!(
+                "failed to allocate a unique target directory for '{}'",
+                desired.display()
+            ),
+        ));
+        return false;
+    }
+    for _ in 0..TOP_LEVEL_CONFLICT_RETRIES {
+        match copy_file_safe(source, final_path) {
+            Ok(()) => {
+                report.copied.push(final_path.clone());
+                return true;
+            }
+            Err(error) if error.is_already_exists() => {
+                release_reserved_destination(reserved, final_path);
+                *final_path = reserve_unique_destination(desired, false, reserved);
+            }
+            Err(error) => {
+                record_copy_file_error(source, final_path, error, report);
+                return false;
+            }
+        }
+    }
+    report.failed.push((
+        source.to_path_buf(),
+        format!(
+            "failed to allocate a unique destination for '{}'",
+            desired.display()
+        ),
+    ));
+    false
+}
+
 /// 递归复制目录；`canonical_source_root` 在整棵递归树中保持不变，用于限制每个子目录。
 ///
-/// 单个子项失败只记录到报告并继续兄弟项；当前目录自身无法创建或读取时才向调用方返回错误。
+/// 调用方负责先行独占创建 `target_dir`；单个子项失败只记录到报告并继续兄弟项，
+/// 当前目录自身无法读取时才向调用方返回错误。
 fn copy_directory_recursive(
     source_dir: &Path,
     canonical_source_root: &Path,
     target_dir: &Path,
     report: &mut ExternalDropCopyReport,
 ) -> Result<(), io::Error> {
-    fs::create_dir_all(target_dir).map_err(|error| {
-        io::Error::new(
-            error.kind(),
-            format!(
-                "failed to create target directory '{}': {error}",
-                target_dir.display()
-            ),
-        )
-    })?;
     report.copied.push(target_dir.to_path_buf());
 
     let entries = fs::read_dir(source_dir).map_err(|error| {
@@ -426,6 +528,17 @@ fn copy_directory_recursive(
                     .push(ExternalDropSkip::OutsideSourceRoot { source: entry_path });
                 continue;
             }
+            // 子目录同样使用 create_dir 独占创建，失败仅记录当前条目，不影响兄弟项。
+            if let Err(error) = fs::create_dir(&destination) {
+                report.failed.push((
+                    canonical_child,
+                    format!(
+                        "failed to create target directory '{}': {error}",
+                        destination.display()
+                    ),
+                ));
+                continue;
+            }
             if let Err(error) = copy_directory_recursive(
                 &canonical_child,
                 canonical_source_root,
@@ -456,25 +569,41 @@ fn copy_file_and_record(
             report.copied.push(destination.to_path_buf());
             true
         }
-        Err(CopyFileError::ReparseOrSymlink) => {
-            report
-                .skipped
-                .push(ExternalDropSkip::SymlinkOrReparseSkipped {
-                    source: source.to_path_buf(),
-                });
-            false
-        }
-        Err(CopyFileError::Io(error)) => {
-            report.failed.push((
-                source.to_path_buf(),
-                format!("failed to copy to '{}': {error}", destination.display()),
-            ));
+        Err(error) => {
+            record_copy_file_error(source, destination, error, report);
             false
         }
     }
 }
 
-/// 在复制前再次检查源元数据，缩小检查与 I/O 之间的重解析点替换窗口。
+/// 将单文件复制错误写入结构化报告，区分安全跳过与 I/O 失败。
+fn record_copy_file_error(
+    source: &Path,
+    destination: &Path,
+    error: CopyFileError,
+    report: &mut ExternalDropCopyReport,
+) {
+    match error {
+        CopyFileError::ReparseOrSymlink => {
+            report
+                .skipped
+                .push(ExternalDropSkip::SymlinkOrReparseSkipped {
+                    source: source.to_path_buf(),
+                });
+        }
+        CopyFileError::Io(error) => {
+            report.failed.push((
+                source.to_path_buf(),
+                format!("failed to copy to '{}': {error}", destination.display()),
+            ));
+        }
+    }
+}
+
+/// 独占复制单文件：检查源非链接后以 `create_new` 创建目标并流式写入。
+///
+/// 目标已存在时保留 `AlreadyExists` 错误供顶层换名重试；创建后写入失败会清理不完整的目标，
+/// 避免留下半成品或误删并发创建的他方文件。
 fn copy_file_safe(source: &Path, destination: &Path) -> Result<(), CopyFileError> {
     let meta = fs::symlink_metadata(source)?;
     if is_reparse_or_symlink(&meta) {
@@ -485,10 +614,21 @@ fn copy_file_safe(source: &Path, destination: &Path) -> Result<(), CopyFileError
             io::Error::new(io::ErrorKind::InvalidInput, "source is not a regular file").into(),
         );
     }
+    let mut source_file = fs::File::open(source)?;
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::copy(source, destination)?;
+    let mut destination_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination)?;
+    let copy_result = io::copy(&mut source_file, &mut destination_file)
+        .and_then(|_| io::Write::flush(&mut destination_file));
+    if let Err(error) = copy_result {
+        drop(destination_file);
+        let _ = fs::remove_file(destination);
+        return Err(CopyFileError::Io(error));
+    }
     Ok(())
 }
 
@@ -497,6 +637,13 @@ fn copy_file_safe(source: &Path, destination: &Path) -> Result<(), CopyFileError
 enum CopyFileError {
     ReparseOrSymlink,
     Io(io::Error),
+}
+
+impl CopyFileError {
+    /// 判断是否为目标已存在导致的独占创建冲突，供顶层换名重试。
+    fn is_already_exists(&self) -> bool {
+        matches!(self, Self::Io(error) if error.kind() == io::ErrorKind::AlreadyExists)
+    }
 }
 
 impl From<io::Error> for CopyFileError {
@@ -522,11 +669,38 @@ fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
     }
 }
 
+/// 预留一个顶层唯一目标并写入同批次预留表，防止同批复制互相占用同一名称。
+fn reserve_unique_destination(
+    desired: &Path,
+    is_dir: bool,
+    reserved: &mut Vec<PathBuf>,
+) -> PathBuf {
+    let candidate = unique_destination(desired, is_dir, reserved);
+    reserved.push(candidate.clone());
+    candidate
+}
+
+/// 释放冲突重试前的旧预留，确保预留表只保留当前有效候选。
+fn release_reserved_destination(reserved: &mut Vec<PathBuf>, path: &Path) {
+    if let Some(index) = reserved
+        .iter()
+        .position(|candidate| path_identity_eq(candidate, path))
+    {
+        reserved.remove(index);
+    }
+}
+
+/// 判断候选路径是否既不存在也未被同批次预留。
+fn candidate_is_available(candidate: &Path, reserved: &[PathBuf]) -> bool {
+    !path_entry_may_exist(candidate)
+        && !reserved
+            .iter()
+            .any(|path| path_identity_eq(path, candidate))
+}
+
 /// 为目标路径生成唯一名称；已存在或已被同批次预留时追加 ` (copy)` / ` (copy N)`。
 fn unique_destination(desired: &Path, is_dir: bool, reserved: &[PathBuf]) -> PathBuf {
-    if !path_entry_may_exist(desired)
-        && !reserved.iter().any(|path| path_identity_eq(path, desired))
-    {
+    if candidate_is_available(desired, reserved) {
         return desired.to_path_buf();
     }
     let parent = desired.parent().unwrap_or_else(|| Path::new("."));
@@ -543,23 +717,28 @@ fn unique_destination(desired: &Path, is_dir: bool, reserved: &[PathBuf]) -> Pat
             format!("{stem} (copy {index}){extension}")
         };
         let candidate = parent.join(&candidate_name);
-        if !path_entry_may_exist(&candidate)
-            && !reserved
-                .iter()
-                .any(|path| path_identity_eq(path, &candidate))
-        {
+        if candidate_is_available(&candidate, reserved) {
             return candidate;
         }
     }
-    // 极端情况下回退到带时间戳的名称，避免无限循环。
-    let fallback = format!(
-        "{stem} (copy {}){extension}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_millis())
-            .unwrap_or(0)
-    );
-    parent.join(fallback)
+    // 极端情况下回退到带时间戳的名称，并继续检查占用与同批预留，绝不返回未经检查的候选。
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    let mut attempt = 0usize;
+    loop {
+        let candidate_name = if attempt == 0 {
+            format!("{stem} (copy {timestamp}){extension}")
+        } else {
+            format!("{stem} (copy {timestamp}-{attempt}){extension}")
+        };
+        let candidate = parent.join(candidate_name);
+        if candidate_is_available(&candidate, reserved) {
+            return candidate;
+        }
+        attempt = attempt.saturating_add(1);
+    }
 }
 
 /// 将元数据查询失败也视为目标可能存在，避免权限或瞬时 I/O 错误导致覆盖已有文件。

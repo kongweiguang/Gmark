@@ -90,30 +90,84 @@ pub fn stable_node_hash(id: &str) -> u64 {
     hasher.finish()
 }
 
+/// 按路径组件剥离工作区根前缀，全程不访问文件系统。
+///
+/// Windows 下先剥离 verbatim 前缀并做词法清理，再逐段按 Unicode 小写折叠忽略大小写比较，
+/// 既处理斜杠/反斜杠混用，也避免对 UTF-8 路径做字节切片时截断多字节字符；
+/// 非 Windows 下在词法清理后沿用标准 `strip_prefix` 的大小写敏感语义。
+#[must_use]
+pub fn strip_workspace_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
+    let cleaned_root = clean_lexical_path(&strip_windows_verbatim_prefix(root));
+    let cleaned_path = clean_lexical_path(&strip_windows_verbatim_prefix(path));
+    #[cfg(windows)]
+    {
+        let root_components: Vec<_> = cleaned_root.components().collect();
+        let path_components: Vec<_> = cleaned_path.components().collect();
+        if root_components.len() > path_components.len() {
+            return None;
+        }
+        let matches = root_components.iter().zip(path_components.iter()).all(
+            |(root_component, path_component)| {
+                root_component.as_os_str().to_string_lossy().to_lowercase()
+                    == path_component.as_os_str().to_string_lossy().to_lowercase()
+            },
+        );
+        if !matches {
+            return None;
+        }
+        let mut relative = PathBuf::new();
+        for component in &path_components[root_components.len()..] {
+            relative.push(component.as_os_str());
+        }
+        Some(relative)
+    }
+    #[cfg(not(windows))]
+    {
+        cleaned_path
+            .strip_prefix(&cleaned_root)
+            .ok()
+            .map(Path::to_path_buf)
+    }
+}
+
+/// Windows 上元数据目录名按 ASCII 大小写不敏感匹配，其它平台保持精确匹配。
+fn metadata_name_matches(name: &str, target: &str) -> bool {
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case(target)
+    } else {
+        name == target
+    }
+}
+
 /// 判断相对路径是否落入搜索永久排除的元数据目录（`.git` / `.worktrees`）。
 #[must_use]
 pub fn workspace_path_is_excluded_metadata_dir(root: &Path, path: &Path) -> bool {
-    path.strip_prefix(root).is_ok_and(|relative| {
-        relative
-            .components()
-            .any(|component| matches!(component.as_os_str().to_str(), Some(".git" | ".worktrees")))
+    strip_workspace_prefix(root, path).is_some_and(|relative| {
+        relative.components().any(|component| {
+            component.as_os_str().to_str().is_some_and(|name| {
+                metadata_name_matches(name, ".git") || metadata_name_matches(name, ".worktrees")
+            })
+        })
     })
 }
 
 /// 判断相对路径是否落入 `.git` 元数据目录（现有树扫描语义保持不变）。
 #[must_use]
 pub fn workspace_path_is_git_metadata_dir(root: &Path, path: &Path) -> bool {
-    path.strip_prefix(root).is_ok_and(|relative| {
-        relative
-            .components()
-            .any(|component| component.as_os_str() == ".git")
+    strip_workspace_prefix(root, path).is_some_and(|relative| {
+        relative.components().any(|component| {
+            component
+                .as_os_str()
+                .to_str()
+                .is_some_and(|name| metadata_name_matches(name, ".git"))
+        })
     })
 }
 
 /// 判断相对路径是否包含以 `.` 开头的隐藏段。
 #[must_use]
 pub fn workspace_path_has_dot_hidden_component(root: &Path, path: &Path) -> bool {
-    path.strip_prefix(root).is_ok_and(|relative| {
+    strip_workspace_prefix(root, path).is_some_and(|relative| {
         relative.components().any(|component| {
             component
                 .as_os_str()
@@ -164,7 +218,7 @@ pub fn workspace_path_is_hidden(root: &Path, path: &Path) -> bool {
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-        if let Ok(relative) = path.strip_prefix(root) {
+        if let Some(relative) = strip_workspace_prefix(root, path) {
             let mut current = root.to_path_buf();
             for component in relative.components() {
                 current.push(component.as_os_str());

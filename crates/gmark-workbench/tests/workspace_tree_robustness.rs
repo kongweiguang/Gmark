@@ -14,6 +14,7 @@ use gmark_workbench::workspace::{
     WORKSPACE_SCAN_MAX_ENTRIES, WorkspaceScanOptions, WorkspaceSidebarView, WorkspaceTreeNode,
     normalize_workspace_path, remove_workspace_path, scan_single_directory_children,
     scan_workspace, stable_node_hash,
+    tree::{strip_workspace_prefix, workspace_path_is_git_metadata_dir},
 };
 use gpui::{TestAppContext, px, size};
 use tempfile::TempDir;
@@ -440,4 +441,201 @@ fn budget_deferred_non_ignored_dir_reveals_lazily(cx: &mut TestAppContext) {
             assert!(!view.has_pending_reveal_target());
         });
     });
+}
+
+/// Lazy single-directory scanning must reject a canonical directory outside the workspace root.
+#[test]
+fn scan_single_directory_children_rejects_directory_outside_root() {
+    let root = TempDir::new().expect("root temp dir");
+    let sibling = TempDir::new().expect("sibling temp dir");
+    fs::write(sibling.path().join("outside.txt"), "outside").expect("outside file");
+
+    let error = scan_single_directory_children(
+        root.path(),
+        sibling.path(),
+        &WorkspaceScanOptions::default(),
+        false,
+        &AtomicBool::new(false),
+    )
+    .expect_err("directory outside root must be rejected");
+    let message = error.to_string();
+    assert!(
+        message.contains("outside workspace root"),
+        "unexpected error: {message}"
+    );
+}
+
+/// Many oversized sibling directories must stay bounded, leave the small sibling loaded, and
+/// keep every unfinished root sibling lazily expandable instead of starving or hanging.
+#[test]
+fn many_oversized_sibling_directories_stay_bounded_and_preserve_root_siblings() {
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path();
+    for dir_idx in 0..16 {
+        let dir = root.join(format!("sib_{dir_idx:02}"));
+        fs::create_dir_all(&dir).expect("sibling dir");
+        for file_idx in 0..80 {
+            fs::write(dir.join(format!("file_{file_idx:03}.txt")), "x").expect("oversized file");
+        }
+    }
+    fs::create_dir_all(root.join("zzz_small")).expect("small sibling");
+    fs::write(root.join("zzz_small/keep.rs"), "pub fn ok() {}").expect("small sibling file");
+    fs::write(root.join("README.md"), "# root").expect("root readme");
+
+    let result = scan(
+        root,
+        &WorkspaceScanOptions {
+            max_entries: 20,
+            ..WorkspaceScanOptions::default()
+        },
+    );
+
+    assert!(
+        result.truncated,
+        "oversized siblings must trigger truncation"
+    );
+    for dir_idx in 0..16 {
+        let name = format!("sib_{dir_idx:02}");
+        let node = find_node(&result.tree, &name).expect("root sibling present");
+        assert!(
+            !node.children_loaded && node.has_children,
+            "oversized sibling must remain lazily expandable"
+        );
+    }
+    let small = find_node(&result.tree, "zzz_small").expect("small sibling at root");
+    assert!(small.children_loaded, "small sibling must be fully loaded");
+    assert!(
+        find_node(small, "keep.rs").is_some(),
+        "small root sibling must not be starved"
+    );
+    assert!(
+        find_node(&result.tree, "README.md").is_some(),
+        "root file must not be starved"
+    );
+    assert_eq!(
+        result.all_files.len(),
+        2,
+        "deferred oversized siblings must not be fully traversed"
+    );
+}
+
+/// Zero entry/depth budgets must handle empty and non-empty roots cleanly without panicking.
+#[test]
+fn zero_entry_and_depth_budgets_handle_empty_and_non_empty_roots() {
+    let empty = TempDir::new().expect("empty temp dir");
+    let empty_zero_entries = scan(
+        empty.path(),
+        &WorkspaceScanOptions {
+            max_entries: 0,
+            ..WorkspaceScanOptions::default()
+        },
+    );
+    assert!(
+        !empty_zero_entries.truncated,
+        "empty root with max_entries=0 is complete"
+    );
+    assert!(empty_zero_entries.tree.children.is_empty());
+
+    let empty_zero_depth = scan(
+        empty.path(),
+        &WorkspaceScanOptions {
+            max_depth: 0,
+            ..WorkspaceScanOptions::default()
+        },
+    );
+    assert!(
+        !empty_zero_depth.truncated,
+        "empty root with max_depth=0 is complete"
+    );
+    assert!(empty_zero_depth.tree.children_loaded);
+    assert!(!empty_zero_depth.tree.has_children);
+
+    let non_empty = TempDir::new().expect("non-empty temp dir");
+    fs::write(non_empty.path().join("file.txt"), "content").expect("root file");
+
+    let non_empty_zero_entries = scan(
+        non_empty.path(),
+        &WorkspaceScanOptions {
+            max_entries: 0,
+            ..WorkspaceScanOptions::default()
+        },
+    );
+    assert!(
+        non_empty_zero_entries.truncated,
+        "non-empty root with max_entries=0 must truncate"
+    );
+    assert!(non_empty_zero_entries.tree.children.is_empty());
+
+    let non_empty_zero_depth = scan(
+        non_empty.path(),
+        &WorkspaceScanOptions {
+            max_depth: 0,
+            ..WorkspaceScanOptions::default()
+        },
+    );
+    assert!(
+        non_empty_zero_depth.truncated,
+        "non-empty root with max_depth=0 must truncate"
+    );
+    assert!(!non_empty_zero_depth.tree.children_loaded);
+    assert!(non_empty_zero_depth.tree.has_children);
+    assert!(non_empty_zero_depth.tree.children.is_empty());
+}
+
+/// Windows casing and verbatim prefixes must normalize consistently for metadata detection and
+/// prefix stripping without touching the filesystem.
+#[test]
+fn workspace_path_metadata_and_prefix_stripping_handle_windows_casing() {
+    #[cfg(windows)]
+    {
+        let root = Path::new(r"C:\WorkSpace\Root");
+        let nested = Path::new(r"c:\workspace\root\src\.GIT\config");
+        let stripped = strip_workspace_prefix(root, nested).expect("prefix strip with casing");
+        assert_eq!(stripped, Path::new(r"src\.GIT\config"));
+        assert!(workspace_path_is_git_metadata_dir(root, nested));
+        assert!(workspace_path_is_git_metadata_dir(
+            root,
+            Path::new(r"\\?\c:\WORKSPACE\root\sub\.gIt\HEAD")
+        ));
+        assert!(!workspace_path_is_git_metadata_dir(
+            root,
+            Path::new(r"c:\workspace\root\src\.gitignore")
+        ));
+        assert!(!workspace_path_is_git_metadata_dir(
+            root,
+            Path::new(r"c:\workspace\other\.git\HEAD")
+        ));
+        assert_eq!(
+            strip_workspace_prefix(
+                Path::new(r"\\?\C:\WorkSpace\Root"),
+                Path::new(r"\\?\c:\workspace\root\Docs\A.md")
+            )
+            .as_deref(),
+            Some(Path::new(r"Docs\A.md"))
+        );
+        assert_eq!(
+            strip_workspace_prefix(
+                Path::new(r"C:\WorkSpace\Über"),
+                Path::new(r"c:\workspace\über\file.txt")
+            )
+            .as_deref(),
+            Some(Path::new("file.txt"))
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        let root = Path::new("/workspace/Root");
+        assert_eq!(
+            strip_workspace_prefix(root, Path::new("/workspace/Root/src/file.rs")).as_deref(),
+            Some(Path::new("src/file.rs"))
+        );
+        assert!(workspace_path_is_git_metadata_dir(
+            root,
+            Path::new("/workspace/Root/.git/HEAD")
+        ));
+        assert!(!workspace_path_is_git_metadata_dir(
+            root,
+            Path::new("/workspace/Root/.GIT/HEAD")
+        ));
+    }
 }

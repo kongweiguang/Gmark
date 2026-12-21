@@ -11,8 +11,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub use super::paths::{
-    canonicalize_parent_preserving_leaf, file_node_id, normalize_workspace_path, path_is_within,
-    paths_match, relative_display, stable_node_hash, workspace_path_has_dot_hidden_component,
+    canonicalize_parent_preserving_leaf, file_node_id, normalize_workspace_path, path_identity_eq,
+    path_identity_is_within, path_is_within, paths_match, relative_display, stable_node_hash,
+    strip_workspace_prefix, workspace_path_has_dot_hidden_component,
     workspace_path_is_git_metadata_dir, workspace_path_is_hidden,
 };
 pub use scan::{
@@ -123,7 +124,7 @@ pub fn insert_workspace_file(root: &mut WorkspaceTreeNode, base: &Path, file: &P
     let Some(parent) = file.parent() else {
         return;
     };
-    let Ok(relative_parent) = parent.strip_prefix(base) else {
+    let Some(relative_parent) = strip_workspace_prefix(base, parent) else {
         return;
     };
     let mut current = root;
@@ -136,11 +137,11 @@ pub fn insert_workspace_file(root: &mut WorkspaceTreeNode, base: &Path, file: &P
     if !current
         .children
         .iter()
-        .any(|node| matches!(&node.kind, WorkspaceTreeKind::File(p) if paths_match(p, file)))
+        .any(|node| matches!(&node.kind, WorkspaceTreeKind::File(p) if path_identity_eq(p, file)))
     {
         current.children.push(make_file_node(file));
-        current.has_children = true;
     }
+    current.has_children = true;
 }
 
 /// 向树中增量插入目录节点，并返回新增目录数量。
@@ -159,7 +160,7 @@ fn insert_workspace_directory_bounded(
     directory: &Path,
     limit: usize,
 ) -> (usize, bool) {
-    let Ok(relative) = directory.strip_prefix(base) else {
+    let Some(relative) = strip_workspace_prefix(base, directory) else {
         return (0, false);
     };
     let mut current = root;
@@ -168,7 +169,7 @@ fn insert_workspace_directory_bounded(
     for component in relative.components() {
         dir_path.push(component.as_os_str());
         let existing = current.children.iter().position(
-            |node| matches!(&node.kind, WorkspaceTreeKind::Directory(p) if paths_match(p, &dir_path)),
+            |node| matches!(&node.kind, WorkspaceTreeKind::Directory(p) if path_identity_eq(p, &dir_path)),
         );
         let idx = match existing {
             Some(i) => i,
@@ -191,7 +192,7 @@ fn insert_workspace_directory_bounded(
 pub fn remove_workspace_path(node: &mut WorkspaceTreeNode, target: &Path) -> bool {
     let mut removed = false;
     node.children.retain_mut(|child| {
-        if paths_match(child.path(), target) {
+        if path_identity_eq(child.path(), target) {
             removed = true;
             return false;
         }
@@ -200,8 +201,8 @@ pub fn remove_workspace_path(node: &mut WorkspaceTreeNode, target: &Path) -> boo
         }
         true
     });
-    if removed && node.is_directory() && node.children_loaded && node.children.is_empty() {
-        node.has_children = false;
+    if removed && node.is_directory() && node.children_loaded {
+        node.has_children = !node.children.is_empty();
     }
     removed
 }
@@ -209,7 +210,7 @@ pub fn remove_workspace_path(node: &mut WorkspaceTreeNode, target: &Path) -> boo
 /// 在树快照中定位目标路径是目录（`Some(true)`）还是文件（`Some(false)`），零磁盘 IO。
 #[must_use]
 pub fn snapshot_path_is_directory(node: &WorkspaceTreeNode, target: &Path) -> Option<bool> {
-    if paths_match(node.path(), target) {
+    if path_identity_eq(node.path(), target) {
         return Some(node.is_directory());
     }
     node.children
@@ -296,8 +297,9 @@ fn collect_visible_rows(
 
 fn ensure_dir_child(parent: &mut WorkspaceTreeNode, dir_path: &Path) -> usize {
     if let Some(index) = parent.children.iter().position(
-        |node| matches!(&node.kind, WorkspaceTreeKind::Directory(p) if paths_match(p, dir_path)),
+        |node| matches!(&node.kind, WorkspaceTreeKind::Directory(p) if path_identity_eq(p, dir_path)),
     ) {
+        parent.has_children = true;
         return index;
     }
     parent.children.push(make_dir_node(dir_path));

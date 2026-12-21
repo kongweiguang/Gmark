@@ -23,7 +23,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::{Context as _, Result, anyhow, bail};
 
 use super::super::gitignore::GitIgnoreStack;
-use super::super::paths::{strip_windows_verbatim_prefix, workspace_entry_is_hidden};
+use super::super::paths::{
+    path_identity_eq, path_identity_is_within, strip_windows_verbatim_prefix,
+    workspace_entry_is_hidden,
+};
 use super::{
     WORKSPACE_SCAN_MAX_DEPTH, WORKSPACE_SCAN_MAX_ENTRIES, WorkspaceTreeNode,
     insert_workspace_directory_bounded, make_dir_node, make_file_node, path_is_within, path_label,
@@ -106,6 +109,8 @@ pub fn scan_workspace(
     let mut entry_count = 0usize;
     let mut all_files = Vec::new();
     let mut truncated = false;
+    let max_inspected = options.max_entries.saturating_mul(8).max(16_384);
+    let mut inspected_entries = 0usize;
 
     let mut queue = VecDeque::new();
     queue.push_back(BfsDirTask {
@@ -120,11 +125,31 @@ pub fn scan_workspace(
         if cancelled.load(Ordering::Acquire) {
             bail!("workspace scan cancelled");
         }
+        if inspected_entries >= max_inspected {
+            truncated = true;
+            if let Some(node) = node_at_path_mut(&mut root_node, &task.node_path) {
+                node.children_loaded = false;
+                node.has_children = true;
+            }
+            for pending in queue.drain(..) {
+                if let Some(node) = node_at_path_mut(&mut root_node, &pending.node_path) {
+                    node.children_loaded = false;
+                    node.has_children = true;
+                }
+            }
+            break;
+        }
 
         // Depth boundary: defer non-empty directories so the user can still expand them lazily.
         if task.depth >= options.max_depth {
-            let has_visible =
-                dir_has_visible_child(&root_path, &task.dir_path, options.show_hidden_files);
+            let has_visible = dir_has_visible_child(
+                &root_path,
+                &task.dir_path,
+                options.show_hidden_files,
+                cancelled,
+                &mut inspected_entries,
+                max_inspected,
+            )?;
             if let Some(node) = node_at_path_mut(&mut root_node, &task.node_path) {
                 node.children_loaded = !has_visible;
                 node.has_children = has_visible;
@@ -138,8 +163,14 @@ pub fn scan_workspace(
         let remaining = options.max_entries.saturating_sub(entry_count);
         // Budget already exhausted before reading this directory: defer non-empty subdirs cleanly.
         if remaining == 0 {
-            let has_visible =
-                dir_has_visible_child(&root_path, &task.dir_path, options.show_hidden_files);
+            let has_visible = dir_has_visible_child(
+                &root_path,
+                &task.dir_path,
+                options.show_hidden_files,
+                cancelled,
+                &mut inspected_entries,
+                max_inspected,
+            )?;
             if let Some(node) = node_at_path_mut(&mut root_node, &task.node_path) {
                 if task.depth == 0 {
                     node.children_loaded = true;
@@ -167,6 +198,8 @@ pub fn scan_workspace(
             remaining,
             &gitignore,
             cancelled,
+            &mut inspected_entries,
+            max_inspected,
         )? {
             DirectReadOutcome::Loaded(batch) => batch,
             DirectReadOutcome::SkippedNotFound => {
@@ -225,7 +258,7 @@ pub fn scan_workspace(
                     || options
                         .expanded_paths
                         .iter()
-                        .any(|p| paths_eq(&entry.path, p));
+                        .any(|p| path_identity_eq(&entry.path, p));
                 if should_eager_scan {
                     let child_index = node.children.len();
                     node.children.push(child);
@@ -241,8 +274,14 @@ pub fn scan_workspace(
                     });
                 } else {
                     child.children_loaded = false;
-                    child.has_children =
-                        dir_has_visible_child(&root_path, &entry.path, options.show_hidden_files);
+                    child.has_children = dir_has_visible_child(
+                        &root_path,
+                        &entry.path,
+                        options.show_hidden_files,
+                        cancelled,
+                        &mut inspected_entries,
+                        max_inspected,
+                    )?;
                     node.children.push(child);
                 }
             } else if entry.is_file {
@@ -262,6 +301,7 @@ pub fn scan_workspace(
         }
     }
 
+    let mut pinned_inserted = 0usize;
     for pinned in &options.pinned_empty_directories {
         if cancelled.load(Ordering::Acquire) {
             bail!("workspace scan cancelled");
@@ -281,6 +321,7 @@ pub fn scan_workspace(
         let (added, limit_hit) =
             insert_workspace_directory_bounded(&mut root_node, &root_path, &resolved, remaining);
         entry_count = entry_count.saturating_add(added);
+        pinned_inserted = pinned_inserted.saturating_add(added);
         if limit_hit {
             truncated = true;
             break;
@@ -290,7 +331,9 @@ pub fn scan_workspace(
     if cancelled.load(Ordering::Acquire) {
         bail!("workspace scan cancelled");
     }
-    sort_workspace_tree(&mut root_node);
+    if pinned_inserted > 0 {
+        sort_workspace_tree(&mut root_node);
+    }
     all_files.sort_by(|left, right| {
         let l = relative_display(&root_path, left);
         let r = relative_display(&root_path, right);
@@ -327,6 +370,13 @@ pub fn scan_single_directory_children(
     let canonical_dir = fs::canonicalize(dir)
         .with_context(|| format!("failed to resolve directory '{}'", dir.display()))?;
     let dir_path = strip_windows_verbatim_prefix(&canonical_dir);
+    if !path_identity_is_within(&dir_path, &root_path) {
+        bail!(
+            "directory '{}' is outside workspace root '{}'",
+            dir_path.display(),
+            root_path.display()
+        );
+    }
     if !dir_path.is_dir() {
         bail!("not a directory: '{}'", dir_path.display());
     }
@@ -334,7 +384,7 @@ pub fn scan_single_directory_children(
     let mut gitignore = GitIgnoreStack::new(&root_path);
     let mut ancestors: Vec<PathBuf> = dir_path
         .ancestors()
-        .filter(|a| a.starts_with(&root_path))
+        .filter(|a| path_identity_is_within(a, &root_path))
         .map(Path::to_path_buf)
         .collect();
     ancestors.reverse();
@@ -342,6 +392,8 @@ pub fn scan_single_directory_children(
         gitignore.push_dir(ancestor);
     }
 
+    let max_inspected = options.max_entries.saturating_mul(8).max(16_384);
+    let mut inspected_entries = 0usize;
     let batch = match read_direct_entries(
         &root_path,
         &dir_path,
@@ -351,6 +403,8 @@ pub fn scan_single_directory_children(
         options.max_entries,
         &gitignore,
         cancelled,
+        &mut inspected_entries,
+        max_inspected,
     )? {
         DirectReadOutcome::Loaded(batch) => batch,
         DirectReadOutcome::SkippedNotFound => {
@@ -367,12 +421,21 @@ pub fn scan_single_directory_children(
 
     let mut children = Vec::with_capacity(entries.len());
     for entry in entries {
+        if cancelled.load(Ordering::Acquire) {
+            bail!("workspace scan cancelled");
+        }
         if entry.is_dir {
             let mut child = make_dir_node(&entry.path);
             child.ignored = entry.ignored;
             child.children_loaded = false;
-            child.has_children =
-                dir_has_visible_child(&root_path, &entry.path, options.show_hidden_files);
+            child.has_children = dir_has_visible_child(
+                &root_path,
+                &entry.path,
+                options.show_hidden_files,
+                cancelled,
+                &mut inspected_entries,
+                max_inspected,
+            )?;
             children.push(child);
         } else if entry.is_file {
             let mut child = make_file_node(&entry.path);
@@ -411,7 +474,7 @@ enum DirectReadOutcome {
     Unreadable,
 }
 
-/// 读取单个目录的直接子项并在 `max_entries` 预算处立即停止，避免超大扁平目录无界占内存。
+/// 读取单个目录的直接子项并在 `max_entries` 与全局检查预算处立即停止，避免超大扁平目录无界占内存。
 ///
 /// 并发删除产生的 `NotFound` 静默跳过，不会误报“文件树过大”。
 #[allow(clippy::too_many_arguments)]
@@ -424,6 +487,8 @@ fn read_direct_entries(
     max_entries: usize,
     gitignore: &GitIgnoreStack,
     cancelled: &AtomicBool,
+    inspected_entries: &mut usize,
+    max_inspected: usize,
 ) -> Result<DirectReadOutcome> {
     let read_dir = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -447,6 +512,11 @@ fn read_direct_entries(
         if cancelled.load(Ordering::Acquire) {
             bail!("workspace scan cancelled");
         }
+        if *inspected_entries >= max_inspected {
+            limit_exceeded = true;
+            break;
+        }
+        *inspected_entries = (*inspected_entries).saturating_add(1);
         let entry = match entry_result {
             Ok(entry) => entry,
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
@@ -501,6 +571,7 @@ fn read_direct_entries(
     }))
 }
 
+/// 对单层扫描结果按“目录优先、名称忽略大小写、路径兜底”排序，确保插入树后各层直接子项有序。
 fn sort_scan_entries(entries: &mut [ScanEntry]) {
     entries.sort_by(|left, right| {
         right
@@ -515,6 +586,7 @@ fn sort_scan_entries(entries: &mut [ScanEntry]) {
     });
 }
 
+/// 按子节点索引路径定位可变节点，用于 BFS 任务回填对应目录状态。
 fn node_at_path_mut<'a>(
     root: &'a mut WorkspaceTreeNode,
     path: &[usize],
@@ -530,15 +602,37 @@ fn node_at_path_mut<'a>(
 ///
 /// 在按字母序返回目录项的文件系统（如 Windows NTFS）上，大量前导点文件会排在正常文件之前；
 /// 仅检查前 8 项会导致非空目录误判为空并丢失展开箭头。这里在 `DIR_VISIBLE_CHILD_PEEK_LIMIT`
-/// 内持续探测，若触达上限仍未穷尽目录则保守返回 `true` 保持可展开。
-fn dir_has_visible_child(root: &Path, dir: &Path, show_hidden: bool) -> bool {
+/// 与全局 `max_inspected` 预算内持续探测，若触达任一上限仍未穷尽目录则保守返回 `true` 保持可展开。
+/// 每个原始目录项都会计入 `inspected_entries`，取消标志在每次读取前检查。
+#[allow(clippy::too_many_arguments)]
+fn dir_has_visible_child(
+    root: &Path,
+    dir: &Path,
+    show_hidden: bool,
+    cancelled: &AtomicBool,
+    inspected_entries: &mut usize,
+    max_inspected: usize,
+) -> Result<bool> {
+    if cancelled.load(Ordering::Acquire) {
+        bail!("workspace scan cancelled");
+    }
+    if *inspected_entries >= max_inspected {
+        return Ok(true);
+    }
     let Ok(read_dir) = fs::read_dir(dir) else {
-        return false;
+        return Ok(false);
     };
-    for (inspected, entry_result) in read_dir.enumerate() {
-        if inspected >= DIR_VISIBLE_CHILD_PEEK_LIMIT {
-            return true;
+    for (inspected_here, entry_result) in read_dir.enumerate() {
+        if cancelled.load(Ordering::Acquire) {
+            bail!("workspace scan cancelled");
         }
+        if inspected_here >= DIR_VISIBLE_CHILD_PEEK_LIMIT {
+            return Ok(true);
+        }
+        if *inspected_entries >= max_inspected {
+            return Ok(true);
+        }
+        *inspected_entries = (*inspected_entries).saturating_add(1);
         let Ok(entry) = entry_result else {
             continue;
         };
@@ -559,17 +653,8 @@ fn dir_has_visible_child(root: &Path, dir: &Path, show_hidden: bool) -> bool {
             }
         }
         if file_type.is_dir() || file_type.is_file() {
-            return true;
+            return Ok(true);
         }
     }
-    false
-}
-
-/// 跨平台路径相等判断（内部轻量版本，避免完整规范化开销）。
-fn paths_eq(left: &Path, right: &Path) -> bool {
-    if cfg!(windows) {
-        left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
-    } else {
-        left == right
-    }
+    Ok(false)
 }
