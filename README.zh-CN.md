@@ -3,8 +3,8 @@
 <div align="center">
   <img src="assets/icon/gmark-icon-256.png" width="80" alt="Gmark 图标" />
   <h1>Gmark</h1>
-  <p><strong>把 Markdown 写作、原生 Typst 排版、源码控制与结构化数据浏览放进同一个本地工作台。</strong></p>
-  <p>Live 负责直接编辑，Source 保留精确控制，Typst 提供离线增量预览与矢量导出；JSON Graph、CSV/TSV 表格和 PDF 阅读覆盖常见本地文件。</p>
+  <p><strong>把 Markdown 写作、原生 Typst 排版、代码阅读导航与结构化数据浏览放进同一个本地工作台。</strong></p>
+  <p>Live 负责直接编辑，Source 提供零 LSP 代码阅读与符号跳转，Typst 提供离线增量预览与矢量导出；JSON Graph、CSV/TSV 表格和 PDF 阅读覆盖常见本地文件。</p>
   <p>
     <a href="README.md">English</a>
     ·
@@ -105,6 +105,27 @@ $ integral_(-infinity)^infinity e^(-x^2) dif x = sqrt(pi) $
 - **双向同步与跨标签实时影子编译**：点击预览页面或文档大纲可精准反向跳回源码行列；从源码光标执行「定位到预览位置」可正向滚动到目标页并展示柔和强调带（自动区分正文标题与 `#outline()` 目录副本）。在工作区沙箱下修改被 `#include` / `#import` 引用的未保存子 `.typ` 标签页无需先落盘即可实时生效，并自动加载 `<workspace>/fonts` 项目本地字体。
 - **专属顶栏菜单、诊断抽屉与双向格式转换**：顶栏 **Typst** 菜单内置 10 项常用语法片段插入与缩放/翻页工具，底部状态栏与可折叠诊断抽屉支持点击直达错误行列；支持离线导出带 `/Outlines` 书签的 **PDF**、自动降采样防 OOM 的连续长图 **PNG**、多页序列 **SVG**，以及基于语法树无正则转回可编辑 **Markdown（`.md`）**。
 - **Markdown 默认离线 Typst PDF 引擎**：Markdown 导出 PDF/PNG 默认直接使用内置 Typst 引擎（默认出版级白底纸张配色，可选跟随编辑器主题，并支持直接导出 `.typ` 源码），同时保留 Chromium / Edge 浏览器后端以兼容复杂原生 HTML 文档。
+
+## 代码阅读与零 LSP 导航
+
+无需运行重量级 LSP 服务器，Source 视图即可在本地完成代码阅读、符号跳转与高频导航辅助。
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/gmark-code-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/gmark-code-light.png" />
+    <img
+      src="assets/screenshots/gmark-code-light.png"
+      width="1040"
+      alt="Gmark Source 视图：带语法高亮、折叠、同名标识符高亮与闪烁光标的 Rust 代码，符号旁锚定显示带 RS/TS 标识的语法高亮定义列表，左侧为含 5 枚快捷按钮且置灰 .gitignore 目录的虚拟化文件树"
+    />
+  </picture>
+</div>
+
+- **零 LSP 符号跳转与定义列表**：按住 `Ctrl`/`Cmd` 悬停标识符显示下划线与手型指针，`Ctrl`/`Cmd`+点击或 `F12` 跳转到定义；多处定义时在符号旁弹出内容自适应的语法高亮定义列表，未找到定义时弹出锚定提示气泡，落地后自动居中并短暂高亮目标行。
+- **跨文件与跨模式历史导航**：支持鼠标侧键（后退 / 前进）与 `Alt+Left` / `Alt+Right` 沿点击与跳转轨迹精确回退/前进，覆盖源码与 Markdown 视图，并自动受弹窗与浮层保护。
+- **高密度代码阅读辅助**：内置 20+ 语言语法高亮、代码折叠、括号配对与同名标识符高亮、缩进参考线、粘性作用域顶栏、软换行与 500ms 闪烁光标。
+- **现代工作区文件树**：虚拟化文件树默认将 `.gitignore` 匹配项置灰显示并对折叠中的忽略目录按需懒加载，支持外部文件/文件夹直接拖入复制、项目根行 5 枚快捷工具按钮（新建文件、新建文件夹、刷新、全部折叠、定位当前文件）及清晰的「显示以 `.` 开头的隐藏文件与文件夹」设置。
 
 ## 结构化数据，直接看清
 

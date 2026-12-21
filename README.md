@@ -3,8 +3,8 @@
 <div align="center">
   <img src="assets/icon/gmark-icon-256.png" width="80" alt="Gmark icon" />
   <h1>Gmark</h1>
-  <p><strong>Markdown writing, native Typst typesetting, raw source editing, and structured data viewing in one local-first desktop workbench.</strong></p>
-  <p>Edit directly in Live view, keep exact control in Source view, typeset offline Typst documents with live preview, and inspect JSON Graph, CSV/TSV tables, and PDF documents locally.</p>
+  <p><strong>Markdown writing, native Typst typesetting, fast code viewing, and structured data viewing in one local-first desktop workbench.</strong></p>
+  <p>Edit directly in Live view, read and navigate code with zero-LSP symbol jump in Source view, typeset offline Typst documents with live preview, and inspect JSON Graph, CSV/TSV tables, and PDF documents locally.</p>
   <p>
     <strong>English</strong>
     ·
@@ -105,6 +105,27 @@ $ integral_(-infinity)^infinity e^(-x^2) dif x = sqrt(pi) $
 - **Bidirectional Sync & Live Multi-File Shadowing**: Click the preview or outline to jump to source; trigger **Jump to Typst Preview** from the editor cursor (accurately disambiguating body headings from `#outline()` entries). Unsaved sibling `.typ` tabs referenced via `#include` / `#import` update both live preview and exports immediately inside the workspace sandbox, with automatic `<workspace>/fonts` local font discovery.
 - **Dedicated Typst Menu, Diagnostics & Bidirectional Conversion**: Top-bar **Typst** menu with 10 insert snippets, collapsible diagnostics bar with clickable jump-to-error, and offline export to **PDF** (with `/Outlines` bookmarks), **PNG** (long-image stitching with automatic downsampling protection), **SVG** (multi-page sequence), and clean editable **Markdown (`.md`)**.
 - **Built-in Offline PDF Engine for Markdown**: Markdown export now uses the built-in Typst engine by default for fast offline PDF/PNG output (with Paper-Light default print styling and `.typ` source export), while keeping Chromium / Edge as an optional browser engine for complex raw HTML documents.
+
+## Fast Code Viewing & Zero-LSP Navigation
+
+No heavy language server required: Source view delivers fast local code reading, symbol navigation, and everyday editing aids out of the box.
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/gmark-code-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/gmark-code-light.png" />
+    <img
+      src="assets/screenshots/gmark-code-light.png"
+      width="1040"
+      alt="Gmark Source view showing Rust code with syntax highlighting, folding, occurrence highlights, and a blinking caret, alongside an anchored syntax-highlighted Definition Picker with RS and TS language badges and a virtualized sidebar with a 5-button root toolbar and dimmed .gitignore folders"
+    />
+  </picture>
+</div>
+
+- **Zero-LSP Symbol Jump & Definition Picker**: Hold `Ctrl`/`Cmd` and hover an identifier to underline it with a pointer cursor, then `Ctrl`/`Cmd`+Click or press `F12` to jump to its definition. When multiple definitions exist, a content-sized, syntax-highlighted Definition Picker opens beside the symbol; when none is found, an anchored hint bubble appears. Jump targets scroll into view automatically and briefly highlight the destination line.
+- **Cross-File & Cross-Mode History Navigation**: Use mouse Back/Forward buttons or `Alt+Left` / `Alt+Right` to move precisely backward and forward along click and jump trails, covering both source and Markdown views while automatically staying protected from popovers and overlays.
+- **High-Density Code Reading Aids**: Built-in syntax highlighting for 20+ languages, code folding, bracket matching and same-identifier occurrence highlighting, indent guides, a sticky scope header, soft wrap, and a 500ms blinking caret.
+- **Modern Workspace File Tree**: The virtualized file tree dims `.gitignore` matches by default and lazily loads collapsed ignored directories on demand. Drop external files or folders directly onto it to copy them in; the project root row carries five quick-action buttons (New File, New Folder, Refresh, Collapse All, Reveal Active File), alongside a clear "Show hidden files and folders starting with `.`" setting.
 
 ## Structured Data, Made Readable
 
