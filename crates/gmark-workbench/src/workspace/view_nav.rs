@@ -7,7 +7,11 @@ use std::sync::{Arc, Mutex};
 
 use gpui::{AnyElement, App, Context, Entity, Window, prelude::*};
 
-use super::drop_copy::{copy_external_paths_to_dir, resolve_drop_target_dir};
+use crate::i18n::{current_i18n, is_chinese_strings};
+
+use super::drop_copy::{
+    copy_external_paths_to_dir, format_drop_copy_notice, resolve_drop_target_dir,
+};
 use super::file_ops::has_dirty_affected_pane_tabs;
 use super::paths::{file_node_id, paths_match};
 use super::routing::WorkspaceAction;
@@ -165,8 +169,8 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 响应外部拖放：文件仍按既有路由打开为文档；目录则安全复制到工作区根，
-    /// 避免把目录当作文档文件打开的旧缺陷。
+    /// 响应外部拖放：文件仍按既有路由打开为文档；目录在根存在时安全复制到工作区根，
+    /// 根不存在时通过「打开文件夹」宿主回调路由，绝不静默丢弃。
     pub fn handle_external_drop(
         &mut self,
         paths: Vec<PathBuf>,
@@ -196,15 +200,19 @@ impl WorkspaceSidebarView {
                 cx,
             );
         }
-        // 目录安全复制到工作区根，绝不尝试作为文档打开。
-        if !directories.is_empty()
-            && let Some(root) = self.root.clone()
-        {
-            self.handle_external_drop_into_target(directories, root, cx);
+        // 目录：有根时安全复制到工作区根；无根时路由到「打开文件夹」宿主流程。
+        if !directories.is_empty() {
+            if let Some(root) = self.root.clone() {
+                self.handle_external_drop_into_target(directories, root, cx);
+            } else {
+                // No workspace root: route dropped folders through the open-folder action
+                // instead of silently discarding them.
+                self.trigger_open_folder(window, cx);
+            }
         }
     }
 
-    /// 将外部拖放的路径异步复制到指定目标目录，完成后刷新树并选中首个复制项。
+    /// 将外部拖放的路径异步复制到指定目标目录，完成后刷新树、选中首个复制项并显示本地化反馈。
     pub fn handle_external_drop_into_target(
         &mut self,
         paths: Vec<PathBuf>,
@@ -226,8 +234,12 @@ impl WorkspaceSidebarView {
                     return;
                 }
                 view.drop_copy_task = None;
+                let strings = current_i18n(cx);
+                let chinese = is_chinese_strings(&strings);
                 match result {
                     Ok(report) => {
+                        // Surface localized copy/rename/skip/failure feedback.
+                        view.drop_copy_notice = format_drop_copy_notice(&report, chinese);
                         // 展开目标目录并选中首个复制项。
                         let target_id = file_node_id(&target_dir_clone);
                         view.expanded.insert(target_id);
@@ -241,7 +253,13 @@ impl WorkspaceSidebarView {
                         }
                         cx.notify();
                     }
-                    Err(_error) => {
+                    Err(error) => {
+                        let message = if chinese {
+                            format!("复制失败：{error}")
+                        } else {
+                            format!("Copy failed: {error}")
+                        };
+                        view.drop_copy_notice = Some((true, message));
                         cx.notify();
                     }
                 }
@@ -391,13 +409,5 @@ impl WorkbenchWorkspaceSlot for WorkspaceSidebarSlot {
         (view.active_tab == super::view::WorkspaceSidebarTab::Files
             && view.operation_dialog.is_none())
         .then(|| view.focus_handle.clone())
-    }
-
-    /// Delegates the toggle to the real view so its normal rescan and notification path is reused.
-    fn toggle_respect_gitignore(&mut self, cx: &mut App) -> bool {
-        self.view.update(cx, |view, cx| {
-            view.toggle_respect_gitignore(cx);
-        });
-        true
     }
 }

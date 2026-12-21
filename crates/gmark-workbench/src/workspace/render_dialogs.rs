@@ -43,7 +43,7 @@ pub(super) fn render_context_menu_layer(
     let mut popup =
         PopupMenu::new("wb-workspace-context-menu").debug_selector("wb-workspace-context-menu");
     for (idx, item) in menu.items.iter().copied().enumerate() {
-        let label = workspace_context_menu_label(item, view.respect_gitignore(), &strings);
+        let label = workspace_context_menu_label(item, &strings);
         let danger = item == WorkspaceContextMenuItem::Delete;
         let weak = cx.entity().downgrade();
         let row = PopupMenuItem::new(("wb-ws-ctx-item", idx), label)

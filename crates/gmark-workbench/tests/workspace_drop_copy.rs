@@ -4,12 +4,25 @@
 //! same-dir/ancestor protection, missing sources, and symlink skipping.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use gmark_workbench::workspace::drop_copy::format_drop_copy_notice;
 use gmark_workbench::workspace::{
-    ExternalDropCopyError, ExternalDropSkip, copy_external_paths_to_dir, resolve_drop_target_dir,
+    ExternalDropCopyError, ExternalDropCopyReport, ExternalDropSkip, copy_external_paths_to_dir,
+    resolve_drop_target_dir,
 };
 use tempfile::TempDir;
+
+/// 提取跳过项的源路径，确保每个安全拒绝都能定位到原始条目。
+fn skip_source(skip: &ExternalDropSkip) -> &Path {
+    match skip {
+        ExternalDropSkip::SameOrDescendantTarget { source }
+        | ExternalDropSkip::SymlinkOrReparseSkipped { source }
+        | ExternalDropSkip::MissingSource { source }
+        | ExternalDropSkip::OutsideSourceRoot { source }
+        | ExternalDropSkip::UnsupportedFileType { source } => source,
+    }
+}
 
 #[test]
 fn resolve_target_dir_for_dir_row_file_row_and_root() {
@@ -196,7 +209,11 @@ fn same_directory_copy_is_rejected() {
     let report = copy_external_paths_to_dir(&[dir.clone()], &dir).expect("report");
     assert!(report.copied.is_empty());
     assert_eq!(report.skipped.len(), 1);
-    assert_eq!(report.skipped[0], ExternalDropSkip::SameOrDescendantTarget);
+    assert!(matches!(
+        report.skipped.first(),
+        Some(ExternalDropSkip::SameOrDescendantTarget { .. })
+    ));
+    assert_eq!(skip_source(&report.skipped[0]), dir);
 }
 
 #[test]
@@ -208,10 +225,14 @@ fn ancestor_into_descendant_copy_is_rejected() {
     fs::write(ancestor.join("file.txt"), "content").expect("file");
 
     // Copying ancestor into its own descendant must be skipped (infinite-loop guard).
-    let report = copy_external_paths_to_dir(&[ancestor], &descendant).expect("report");
+    let report = copy_external_paths_to_dir(&[ancestor.clone()], &descendant).expect("report");
     assert!(report.copied.is_empty());
     assert_eq!(report.skipped.len(), 1);
-    assert_eq!(report.skipped[0], ExternalDropSkip::SameOrDescendantTarget);
+    assert!(matches!(
+        report.skipped.first(),
+        Some(ExternalDropSkip::SameOrDescendantTarget { .. })
+    ));
+    assert_eq!(skip_source(&report.skipped[0]), ancestor);
 }
 
 #[test]
@@ -221,10 +242,14 @@ fn missing_source_is_skipped_with_reason() {
     fs::create_dir_all(&target).expect("target");
     let missing = temp.path().join("does-not-exist.txt");
 
-    let report = copy_external_paths_to_dir(&[missing], &target).expect("report");
+    let report = copy_external_paths_to_dir(&[missing.clone()], &target).expect("report");
     assert!(report.copied.is_empty());
     assert_eq!(report.skipped.len(), 1);
-    assert_eq!(report.skipped[0], ExternalDropSkip::MissingSource);
+    assert!(matches!(
+        report.skipped.first(),
+        Some(ExternalDropSkip::MissingSource { .. })
+    ));
+    assert_eq!(skip_source(&report.skipped[0]), missing);
 }
 
 #[test]
@@ -269,10 +294,14 @@ fn batch_with_mixed_missing_and_valid_sources() {
     fs::write(&valid, "valid").expect("valid");
     let missing = source_dir.path().join("missing.txt");
 
-    let report = copy_external_paths_to_dir(&[valid, missing], &target).expect("report");
+    let report = copy_external_paths_to_dir(&[valid, missing.clone()], &target).expect("report");
     assert_eq!(report.copied.len(), 1);
     assert_eq!(report.skipped.len(), 1);
-    assert_eq!(report.skipped[0], ExternalDropSkip::MissingSource);
+    assert!(matches!(
+        report.skipped.first(),
+        Some(ExternalDropSkip::MissingSource { .. })
+    ));
+    assert_eq!(skip_source(&report.skipped[0]), missing);
     assert!(target.join("valid.txt").is_file());
 }
 
@@ -319,10 +348,14 @@ fn symlink_sources_are_skipped() {
     let link = source_dir.path().join("link.txt");
     std::os::unix::fs::symlink(&real_file, &link).expect("symlink");
 
-    let report = copy_external_paths_to_dir(&[link], &target).expect("report");
+    let report = copy_external_paths_to_dir(&[link.clone()], &target).expect("report");
     assert!(report.copied.is_empty());
     assert_eq!(report.skipped.len(), 1);
-    assert_eq!(report.skipped[0], ExternalDropSkip::SymlinkSkipped);
+    assert!(matches!(
+        report.skipped.first(),
+        Some(ExternalDropSkip::SymlinkOrReparseSkipped { .. })
+    ));
+    assert_eq!(skip_source(&report.skipped[0]), link);
 }
 
 #[cfg(windows)]
@@ -341,10 +374,14 @@ fn symlink_sources_are_skipped_windows() {
         return;
     }
 
-    let report = copy_external_paths_to_dir(&[link], &target).expect("report");
+    let report = copy_external_paths_to_dir(&[link.clone()], &target).expect("report");
     assert!(report.copied.is_empty());
     assert_eq!(report.skipped.len(), 1);
-    assert_eq!(report.skipped[0], ExternalDropSkip::SymlinkSkipped);
+    assert!(matches!(
+        report.skipped.first(),
+        Some(ExternalDropSkip::SymlinkOrReparseSkipped { .. })
+    ));
+    assert_eq!(skip_source(&report.skipped[0]), link);
 }
 
 #[cfg(unix)]
@@ -358,18 +395,20 @@ fn symlinks_inside_copied_directory_are_skipped() {
     let source = source_dir.path().join("project");
     fs::create_dir_all(&source).expect("source dir");
     fs::write(source.join("real.txt"), "real").expect("real");
-    std::os::unix::fs::symlink(source.join("real.txt"), source.join("link.txt"))
-        .expect("symlink");
+    std::os::unix::fs::symlink(source.join("real.txt"), source.join("link.txt")).expect("symlink");
 
-    let report = copy_external_paths_to_dir(&[source], &target).expect("report");
+    let report = copy_external_paths_to_dir(&[source.clone()], &target).expect("report");
     assert!(target.join("project/real.txt").is_file());
     assert!(!target.join("project/link.txt").exists());
-    assert!(
-        report
-            .skipped
-            .iter()
-            .any(|s| *s == ExternalDropSkip::SymlinkSkipped)
-    );
+    let skip = report
+        .skipped
+        .iter()
+        .find(|skip| matches!(skip, ExternalDropSkip::SymlinkOrReparseSkipped { .. }))
+        .expect("symlink skip");
+    let expected = fs::canonicalize(&source)
+        .expect("canonical source")
+        .join("link.txt");
+    assert_eq!(skip_source(skip), expected.as_path());
 }
 
 #[cfg(windows)]
@@ -383,21 +422,23 @@ fn symlinks_inside_copied_directory_are_skipped_windows() {
     let source = source_dir.path().join("project");
     fs::create_dir_all(&source).expect("source dir");
     fs::write(source.join("real.txt"), "real").expect("real");
-    if std::os::windows::fs::symlink_file(source.join("real.txt"), source.join("link.txt"))
-        .is_err()
+    if std::os::windows::fs::symlink_file(source.join("real.txt"), source.join("link.txt")).is_err()
     {
         return; // Symlink creation requires privileges; skip gracefully.
     }
 
-    let report = copy_external_paths_to_dir(&[source], &target).expect("report");
+    let report = copy_external_paths_to_dir(&[source.clone()], &target).expect("report");
     assert!(target.join("project/real.txt").is_file());
     assert!(!target.join("project/link.txt").exists());
-    assert!(
-        report
-            .skipped
-            .iter()
-            .any(|s| *s == ExternalDropSkip::SymlinkSkipped)
-    );
+    let skip = report
+        .skipped
+        .iter()
+        .find(|skip| matches!(skip, ExternalDropSkip::SymlinkOrReparseSkipped { .. }))
+        .expect("symlink skip");
+    let expected = fs::canonicalize(&source)
+        .expect("canonical source")
+        .join("link.txt");
+    assert_eq!(skip_source(skip), expected.as_path());
 }
 
 #[test]
@@ -410,4 +451,252 @@ fn empty_source_list_returns_empty_report() {
     assert!(report.copied.is_empty());
     assert!(report.renamed.is_empty());
     assert!(report.skipped.is_empty());
+    assert!(report.failed.is_empty());
+    assert_eq!(format_drop_copy_notice(&report, true), None);
+    assert_eq!(format_drop_copy_notice(&report, false), None);
+}
+
+/// 成功、重命名、跳过和失败摘要均应保持简洁，并提供中英文可操作的原因。
+#[test]
+fn format_drop_copy_notice_localizes_success_and_issue_summaries() {
+    let success = ExternalDropCopyReport {
+        copied: vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")],
+        ..ExternalDropCopyReport::default()
+    };
+    assert_eq!(
+        format_drop_copy_notice(&success, true),
+        Some((false, "已复制 2 项到 workspace".to_owned()))
+    );
+    assert_eq!(
+        format_drop_copy_notice(&success, false),
+        Some((false, "Copied 2 items to workspace".to_owned()))
+    );
+
+    let renamed = ExternalDropCopyReport {
+        copied: vec![PathBuf::from("a (copy).txt")],
+        renamed: vec![(PathBuf::from("a.txt"), PathBuf::from("a (copy).txt"))],
+        ..ExternalDropCopyReport::default()
+    };
+    let (warning, message) = format_drop_copy_notice(&renamed, true).expect("renamed notice");
+    assert!(!warning);
+    assert!(message.contains("重命名 1 项"));
+
+    let issues = ExternalDropCopyReport {
+        copied: vec![PathBuf::from("good.txt")],
+        renamed: vec![(PathBuf::from("old.txt"), PathBuf::from("new.txt"))],
+        skipped: vec![ExternalDropSkip::SymlinkOrReparseSkipped {
+            source: PathBuf::from("link.txt"),
+        }],
+        failed: vec![(PathBuf::from("locked.txt"), "access denied".to_owned())],
+    };
+    let (warning, chinese) = format_drop_copy_notice(&issues, true).expect("Chinese notice");
+    assert!(warning);
+    for expected in [
+        "成功 1 项",
+        "跳过 1 项",
+        "失败 1 项",
+        "重命名 1 项",
+        "locked.txt",
+        "access denied",
+    ] {
+        assert!(
+            chinese.contains(expected),
+            "missing {expected:?} in {chinese}"
+        );
+    }
+
+    let (warning, english) = format_drop_copy_notice(&issues, false).expect("English notice");
+    assert!(warning);
+    for expected in [
+        "1 item copied",
+        "1 item skipped",
+        "1 failure",
+        "1 renamed",
+        "First issue",
+        "locked.txt",
+        "access denied",
+    ] {
+        assert!(
+            english.contains(expected),
+            "missing {expected:?} in {english}"
+        );
+    }
+
+    let skipped = ExternalDropCopyReport {
+        skipped: vec![ExternalDropSkip::MissingSource {
+            source: PathBuf::from("missing.txt"),
+        }],
+        ..ExternalDropCopyReport::default()
+    };
+    let (_, chinese) = format_drop_copy_notice(&skipped, true).expect("Chinese skip notice");
+    assert!(chinese.contains("源路径不存在"));
+    let (_, english) = format_drop_copy_notice(&skipped, false).expect("English skip notice");
+    assert!(english.contains("source does not exist"));
+}
+
+/// Windows 的同目录和后代目录拒绝都必须使用不区分大小写的路径身份。
+#[cfg(windows)]
+#[test]
+fn windows_case_insensitive_same_dir_and_descendant_are_rejected() {
+    let temp = TempDir::new().expect("temp");
+    let source = temp.path().join("Foo");
+    fs::create_dir_all(source.join("Child")).expect("source child");
+
+    let same_target = temp.path().join("foo");
+    let report = copy_external_paths_to_dir(&[source.clone()], &same_target).expect("same dir");
+    assert!(report.copied.is_empty());
+    assert!(matches!(
+        report.skipped.first(),
+        Some(ExternalDropSkip::SameOrDescendantTarget { .. })
+    ));
+    assert_eq!(skip_source(&report.skipped[0]), source.as_path());
+
+    let descendant_target = temp.path().join("fOO").join("cHILD");
+    let report =
+        copy_external_paths_to_dir(&[source.clone()], &descendant_target).expect("descendant");
+    assert!(report.copied.is_empty());
+    assert!(matches!(
+        report.skipped.first(),
+        Some(ExternalDropSkip::SameOrDescendantTarget { .. })
+    ));
+    assert_eq!(skip_source(&report.skipped[0]), source.as_path());
+}
+
+/// 不同目录中的 `Foo.txt` 与 `foo.txt` 在 Windows 同批次复制时不能互相覆盖。
+#[cfg(windows)]
+#[test]
+fn windows_case_insensitive_same_batch_collision_is_renamed() {
+    let temp = TempDir::new().expect("temp");
+    let source_a = TempDir::new().expect("source a");
+    let source_b = TempDir::new().expect("source b");
+    let target = temp.path().join("target");
+    fs::create_dir_all(&target).expect("target");
+    let file_a = source_a.path().join("Foo.txt");
+    let file_b = source_b.path().join("foo.txt");
+    fs::write(&file_a, "from a").expect("file a");
+    fs::write(&file_b, "from b").expect("file b");
+
+    let report = copy_external_paths_to_dir(&[file_a, file_b], &target).expect("copy");
+    assert_eq!(report.copied.len(), 2);
+    assert_eq!(report.renamed.len(), 1);
+    assert!(report.skipped.is_empty());
+    assert!(report.failed.is_empty());
+    assert_eq!(
+        fs::read_to_string(target.join("Foo.txt")).expect("first content"),
+        "from a"
+    );
+    assert_eq!(
+        fs::read_to_string(target.join("foo (copy).txt")).expect("second content"),
+        "from b"
+    );
+}
+
+/// 超过 legacy MAX_PATH 的 canonical/verbatim 路径必须原样进入 I/O 和成功报告。
+#[cfg(windows)]
+#[test]
+fn verbatim_long_paths_are_preserved_for_io() {
+    let temp = TempDir::new().expect("temp");
+    let source_root = temp.path().join("source");
+    let target_root = temp.path().join("target");
+    fs::create_dir_all(&source_root).expect("source root");
+    fs::create_dir_all(&target_root).expect("target root");
+    let mut source_dir = fs::canonicalize(&source_root).expect("verbatim source root");
+    let mut target_dir = fs::canonicalize(&target_root).expect("verbatim target root");
+    assert!(source_dir.to_string_lossy().starts_with(r"\\?\"));
+
+    for index in 0..10 {
+        let segment = format!("segment-{index:02}-abcdefghijklmnopqrstuvwxyz");
+        source_dir.push(&segment);
+        target_dir.push(&segment);
+    }
+    fs::create_dir_all(&source_dir).expect("long source dir");
+    fs::create_dir_all(&target_dir).expect("long target dir");
+    assert!(source_dir.to_string_lossy().len() > 260);
+    let source_file = source_dir.join("long.txt");
+    fs::write(&source_file, "long path content").expect("long source file");
+
+    let report = copy_external_paths_to_dir(&[source_file], &target_dir).expect("long path copy");
+    assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(report.copied.len(), 1);
+    let copied = &report.copied[0];
+    assert!(copied.to_string_lossy().starts_with(r"\\?\"));
+    assert_eq!(
+        fs::read_to_string(copied).expect("read long path copy"),
+        "long path content"
+    );
+}
+
+/// junction 不依赖 symlink privileges，也必须按 reparse point 拒绝并记录源路径。
+#[cfg(windows)]
+#[test]
+fn windows_junction_is_skipped_with_source_path() {
+    let temp = TempDir::new().expect("temp");
+    let real_dir = temp.path().join("real");
+    let target = temp.path().join("target");
+    fs::create_dir_all(&real_dir).expect("real dir");
+    fs::create_dir_all(&target).expect("target");
+    fs::write(real_dir.join("secret.txt"), "secret").expect("secret");
+    let junction = temp.path().join("junction");
+    let output = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg("mklink")
+        .arg("/J")
+        .arg(&junction)
+        .arg(&real_dir)
+        .output()
+        .expect("run mklink");
+    assert!(
+        output.status.success(),
+        "mklink failed: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let report = copy_external_paths_to_dir(&[junction.clone()], &target).expect("junction copy");
+    assert!(report.copied.is_empty());
+    assert!(report.failed.is_empty());
+    assert_eq!(report.skipped.len(), 1);
+    assert!(matches!(
+        report.skipped.first(),
+        Some(ExternalDropSkip::SymlinkOrReparseSkipped { .. })
+    ));
+    assert_eq!(skip_source(&report.skipped[0]), junction.as_path());
+    assert!(!target.join("junction/secret.txt").exists());
+}
+
+/// 共享锁提供确定性的读取失败；目录内其他文件仍应复制，失败应携带源路径和原因。
+#[cfg(windows)]
+#[test]
+fn windows_locked_source_is_reported_without_aborting_siblings() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let temp = TempDir::new().expect("temp");
+    let source_dir = TempDir::new().expect("source");
+    let target = temp.path().join("target");
+    fs::create_dir_all(&target).expect("target");
+    let source = source_dir.path().join("project");
+    fs::create_dir_all(&source).expect("source dir");
+    fs::write(source.join("good-a.txt"), "a").expect("good a");
+    fs::write(source.join("good-b.txt"), "b").expect("good b");
+    let locked = source.join("locked.txt");
+    fs::write(&locked, "locked").expect("locked");
+    let _lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&locked)
+        .expect("exclusive lock");
+
+    let report = copy_external_paths_to_dir(&[source], &target).expect("partial copy report");
+    assert!(target.join("project/good-a.txt").is_file());
+    assert!(target.join("project/good-b.txt").is_file());
+    assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+    assert_eq!(report.failed.len(), 1, "{:?}", report.failed);
+    let (failed_source, reason) = &report.failed[0];
+    assert!(failed_source.ends_with("locked.txt"));
+    assert!(!reason.is_empty());
+    let (warning, notice) = format_drop_copy_notice(&report, false).expect("partial notice");
+    assert!(warning);
+    assert!(notice.contains("locked.txt"));
+    assert!(notice.contains("1 failure"));
 }

@@ -26,9 +26,10 @@ use super::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceScanOptions {
     pub show_hidden_files: bool,
-    /// Legacy toggle kept for API compatibility; `.gitignore` no longer hides nodes from the tree.
-    /// Ignored entries are always shown dimmed; this flag only controls `all_files` exclusion.
-    pub respect_gitignore: bool,
+    /// Whether `.gitignore`-matched files are excluded from the `all_files` search index.
+    /// Tree presentation always shows ignored entries dimmed; this flag only controls
+    /// search/index semantics and is explicit so the tree never advertises a dead toggle.
+    pub exclude_gitignored_from_file_index: bool,
     pub max_entries: usize,
     pub max_depth: usize,
     pub pinned_empty_directories: Vec<PathBuf>,
@@ -41,7 +42,7 @@ impl Default for WorkspaceScanOptions {
     fn default() -> Self {
         Self {
             show_hidden_files: false,
-            respect_gitignore: true,
+            exclude_gitignored_from_file_index: true,
             max_entries: WORKSPACE_SCAN_MAX_ENTRIES,
             max_depth: WORKSPACE_SCAN_MAX_DEPTH,
             pinned_empty_directories: Vec::new(),
@@ -58,8 +59,6 @@ pub struct WorkspaceScanResult {
     pub all_files: Vec<PathBuf>,
     /// True when a limit or read failure prevented a complete snapshot.
     pub truncated: bool,
-    /// Always 0: ignored entries are now shown dimmed rather than skipped.
-    pub ignored_skipped: usize,
 }
 
 /// 在后台安全扫描工作区目录树；忽略规则与条目/深度上限均返回可继续使用的部分快照。
@@ -146,7 +145,6 @@ pub fn scan_workspace(
         tree: root_node,
         all_files,
         truncated,
-        ignored_skipped: 0,
     })
 }
 
@@ -295,8 +293,8 @@ fn walk_dir_recursive_inner(
         if !is_dir && !is_file {
             continue;
         }
-        // Always evaluate `.gitignore` for the dimmed display flag; the legacy toggle
-        // only controls whether ignored files enter `all_files`, never tree visibility.
+        // Always evaluate `.gitignore` for the dimmed display flag; the explicit index
+        // flag only controls whether ignored files enter `all_files`, never tree visibility.
         let ignored = parent_ignored || ctx.gitignore.is_entry_ignored(&entry_path, is_dir);
         if depth_limited {
             // Read far enough to distinguish an empty/ignored directory from omitted children.
@@ -382,9 +380,8 @@ fn walk_dir_recursive_inner(
         } else if entry.is_file {
             let mut child = make_file_node(&entry.path);
             child.ignored = entry.ignored;
-            // `all_files` exclusion follows the legacy toggle for backward compatibility;
-            // tree visibility never depends on it.
-            if !entry.ignored || !ctx.options.respect_gitignore {
+            // `all_files` exclusion follows the explicit index flag; tree visibility never depends on it.
+            if !entry.ignored || !ctx.options.exclude_gitignored_from_file_index {
                 ctx.all_files.push(entry.path.clone());
             }
             tree_node.children.push(child);

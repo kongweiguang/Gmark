@@ -14,8 +14,6 @@ use gmark_workbench::workspace::{WorkspaceSidebarView, normalize_workspace_path}
 use gpui::{TestAppContext, px, size};
 use tempfile::TempDir;
 
-use common::init_test_app;
-
 /// 初始化侧栏测试所需的全局服务。
 fn init_sidebar_test(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -122,17 +120,18 @@ fn gitignore_toggle_removed_from_tree_status_context_menu_and_palette(cx: &mut T
         "tree status must not show ignored count text"
     );
 
-    // 2. context_menu.rs must not add ToggleRespectGitignore to any menu.
+    // 2. context_menu.rs must not contain ToggleRespectGitignore anywhere.
     let context_menu_src = include_str!("../src/workspace/context_menu.rs");
-    let items_vec_count = context_menu_src
-        .matches("WorkspaceContextMenuItem::ToggleRespectGitignore")
-        .count();
-    // The enum variant may still appear in the label match arm and trigger arm
-    // (required for exhaustiveness since view.rs owns the enum), but it must
-    // NOT appear in any `items: vec![...]` construction.
     assert!(
-        items_vec_count <= 2,
-        "ToggleRespectGitignore should only appear in match arms, not menu item lists; found {items_vec_count} references"
+        !context_menu_src.contains("ToggleRespectGitignore"),
+        "ToggleRespectGitignore variant must be fully removed from context_menu.rs"
+    );
+
+    // 2b. view.rs must not contain ToggleRespectGitignore anywhere.
+    let view_src = include_str!("../src/workspace/view.rs");
+    assert!(
+        !view_src.contains("ToggleRespectGitignore"),
+        "ToggleRespectGitignore variant must be fully removed from view.rs"
     );
 
     // 3. command_palette_workspace.rs must no longer define the descriptor.
@@ -154,7 +153,7 @@ fn gitignore_toggle_removed_from_tree_status_context_menu_and_palette(cx: &mut T
     let root = temp.path().to_path_buf();
     fs::write(root.join("file.txt"), "content").expect("file");
 
-    let (sidebar, visual_cx) = cx.add_window_view(|_window, cx| {
+    let (_sidebar, visual_cx) = cx.add_window_view(|_window, cx| {
         let mut view = WorkspaceSidebarView::new(cx);
         view.scan_root_sync(root.clone(), cx).expect("initial scan");
         view

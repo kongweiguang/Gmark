@@ -50,8 +50,8 @@ const LOCATE_ICON: &str = "icon/ui/locate.svg";
 
 const TREE_ROW_HEIGHT: f32 = 28.0;
 const TREE_INDENT_PX: f32 = 16.0;
-const ROOT_TOOLBAR_BUTTON_SIZE: f32 = 22.0;
-const ROOT_TOOLBAR_ICON_SIZE: f32 = 14.0;
+const ROOT_TOOLBAR_BUTTON_SIZE: f32 = 20.0;
+const ROOT_TOOLBAR_ICON_SIZE: f32 = 13.0;
 
 impl Render for WorkspaceSidebarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -250,6 +250,7 @@ impl WorkspaceSidebarView {
         let t = &theme.typography;
         let strings = current_i18n(cx);
         let rows = self.visible_rows(cx);
+        let row_count = rows.len();
 
         let shell_text_size = t.dialog_body_size.clamp(12.0, 14.0);
         let tree_content: AnyElement = match &self.scan_state {
@@ -278,15 +279,28 @@ impl WorkspaceSidebarView {
                 shell_text_size,
             ),
             _ => {
-                let mut list = div().w_full().flex().flex_col().gap(px(1.0));
-                for row in rows {
-                    list = list.child(self.render_tree_row(&row, theme, cx));
-                }
-                list.into_any_element()
+                // Virtualized uniform list: only visible rows are rendered each frame.
+                uniform_list(
+                    "wb-workspace-tree-list",
+                    row_count,
+                    cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
+                        let theme = cx.global::<ThemeManager>().current_arc();
+                        let rows = this.visible_rows(cx);
+                        range
+                            .filter_map(|idx| rows.get(idx).cloned())
+                            .map(|row| this.render_tree_row(&row, &theme, cx))
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .track_scroll(&self.tree_scroll_handle)
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .into_any_element()
             }
         };
 
-        let tree_content = if self.scan_truncated {
+        let tree_content = if self.scan_truncated() {
             div()
                 .w_full()
                 .flex()
@@ -323,15 +337,36 @@ impl WorkspaceSidebarView {
                         )),
                 )
             })
+            .when_some(self.drop_copy_notice.as_ref(), |this, (is_warning, message)| {
+                let color = if *is_warning { wb.warning } else { wb.text_secondary };
+                this.child(
+                    div()
+                        .id("wb-workspace-drop-copy-notice")
+                        .debug_selector(|| "wb-workspace-drop-copy-notice".to_owned())
+                        .mx(px(8.0))
+                        .mt(px(6.0))
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .rounded(px(6.0))
+                        .bg(wb.control_surface)
+                        .child(render_status_message(
+                            "wb-workspace-drop-copy-notice-text",
+                            WARNING_ICON,
+                            message,
+                            color,
+                            (shell_text_size - 1.0).clamp(12.0, 13.0),
+                        )),
+                )
+            })
             .child(
                 div()
                     .id("wb-workspace-tree-scroll")
                     .debug_selector(|| "wb-workspace-tree-scroll".to_owned())
-                    .track_scroll(&self.scroll_handle)
                     .flex_1()
                     .min_h(px(0.0))
                     .w_full()
-                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
                     .px(px(8.0))
                     .py(px(10.0))
                     .on_mouse_down(
@@ -348,7 +383,8 @@ impl WorkspaceSidebarView {
 
     /// 渲染单行文件树节点；根行（depth == 0）额外挂载紧凑五按钮工具栏，
     /// 被 `.gitignore` 命中的行以 text_tertiary 降低文本与图标对比度，
-    /// 外部拖放悬停时整行高亮并落入 `handle_external_drop_on_row`。
+    /// 外部拖放悬停时：目录行高亮自身（目标即该目录），文件行以更柔和的样式
+    /// 提示目标为其父目录，避免误导用户以为会覆盖文件本身。
     fn render_tree_row(
         &self,
         row: &VisibleTreeRow,
@@ -447,7 +483,7 @@ impl WorkspaceSidebarView {
 
         let label_element = div()
             .flex_1()
-            .min_w(px(0.0))
+            .min_w(px(36.0))
             .overflow_hidden()
             .truncate()
             .text_size(px(t.dialog_body_size.clamp(12.0, 13.5)))
@@ -502,7 +538,15 @@ impl WorkspaceSidebarView {
             )
             .drag_over::<ExternalPaths>(move |s, _, _, cx| {
                 let theme = cx.global::<ThemeManager>().current_arc();
-                s.bg(theme.colors.workbench.accent_soft)
+                let wb = &theme.colors.workbench;
+                // Destination-accurate hover: directory rows highlight strongly (the drop
+                // target IS this directory); file rows highlight subtly since the resolved
+                // target is their parent directory, not the file itself.
+                if is_dir {
+                    s.bg(wb.accent_soft)
+                } else {
+                    s.bg(wb.control_hover)
+                }
             })
             .on_drop::<ExternalPaths>(cx.listener(
                 move |this, paths: &ExternalPaths, _window, cx| {
@@ -520,8 +564,10 @@ impl WorkspaceSidebarView {
 
     /// 渲染工作区根行右侧的紧凑五按钮工具栏（新建文件、新建文件夹、刷新、全部折叠、定位）。
     ///
-    /// 按钮统一 22×22px、14px 图标、悬停底色与中英双语 tooltip；所有鼠标按下/点击均
+    /// 按钮统一 20×20px、13px 图标、gap 1px，在 200px 窄侧栏下仍为项目根文件夹名称
+    /// 保留足够腿部空间；悬停底色与中英双语 tooltip；所有鼠标按下/点击均
     /// `stop_propagation`，避免误触发根目录折叠。定位按钮在无可定位活动文件时置灰禁用。
+    /// 所有 `svg()` 显式设置 `.text_color(...)`。
     fn render_root_toolbar(&self, theme: &Theme, cx: &Context<Self>) -> AnyElement {
         let wb = &theme.colors.workbench;
         let strings = current_i18n(cx);

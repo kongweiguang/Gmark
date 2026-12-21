@@ -42,7 +42,7 @@ use gpui::{AnyElement, App, FocusHandle, Window};
 pub use context_menu::workspace_context_menu_label;
 pub use drop_copy::{
     ExternalDropCopyError, ExternalDropCopyReport, ExternalDropSkip, copy_external_paths_to_dir,
-    resolve_drop_target_dir,
+    format_drop_copy_notice, resolve_drop_target_dir,
 };
 pub use file_ops::{
     AffectedPaneTab, DirectoryTrashPort, PATH_DELETED_COMMAND_PREFIX, PATH_RENAMED_COMMAND_PREFIX,
@@ -87,7 +87,7 @@ pub use tree::{
     scan_workspace, snapshot_path_is_directory, sort_workspace_tree, stable_node_hash,
 };
 pub use view::{
-    WorkspaceContextMenuItem, WorkspaceContextMenuState, WorkspaceContextTarget,
+    TreeRevision, WorkspaceContextMenuItem, WorkspaceContextMenuState, WorkspaceContextTarget,
     WorkspaceOperationDialogState, WorkspaceOperationKind, WorkspaceSidebarTab,
     WorkspaceSidebarView,
 };
@@ -130,11 +130,6 @@ pub trait WorkbenchWorkspaceSlot {
     /// 返回可安全继承代码阅读快捷键的文件树焦点；输入框/搜索/对话框焦点返回 `None`。
     fn code_reading_focus_handle(&self, _cx: &App) -> Option<FocusHandle> {
         None
-    }
-
-    /// Toggles file-tree `.gitignore` filtering when the slot owns a real workspace view.
-    fn toggle_respect_gitignore(&mut self, _cx: &mut App) -> bool {
-        false
     }
 }
 

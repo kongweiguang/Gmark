@@ -17,15 +17,11 @@ use gmark_ui::{
 };
 use gmark_workbench::{
     chrome::default_command_palette_catalog_localized,
-    workspace::{
-        WorkspaceContextMenuItem, WorkspaceSearchOptions, WorkspaceSidebarView,
-        normalize_workspace_path, search_workspace,
-    },
+    workspace::{WorkspaceSearchOptions, WorkspaceSidebarView, normalize_workspace_path, search_workspace},
 };
 use gpui::{TestAppContext, point, px};
 
 const REMOVED_PALETTE_ID: &str = "workspace.toggle_gitignore";
-const REMOVED_ROUTING_ID: &str = "workspace:toggle_respect_gitignore";
 
 /// Initializes only the global services needed by these workspace and palette tests.
 fn init_test_app(cx: &mut TestAppContext) {
@@ -51,7 +47,7 @@ fn gitignore_toggle_is_absent_from_localized_palette_catalogs() {
         assert!(
             catalog.iter().all(|command| {
                 let id: &str = command.id.as_ref();
-                id != REMOVED_PALETTE_ID && id != REMOVED_ROUTING_ID
+                id != REMOVED_PALETTE_ID
             }),
             "the removed .gitignore toggle must not be exposed by the command palette"
         );
@@ -85,28 +81,21 @@ fn gitignore_toggle_is_absent_from_context_menus_and_ignored_rows_are_dimmed(
                 ignored.ignored,
                 "ignored file must be marked for dimmed rendering"
             );
-            assert!(view.respect_gitignore());
 
+            // Context menus no longer expose any .gitignore toggle; verify the menu
+            // opens cleanly for both directory and file targets.
             for (path, is_directory) in [(root.clone(), true), (root.join("visible.txt"), false)] {
                 view.open_node_context_menu(path, is_directory, point(px(12.0), px(12.0)), cx);
                 assert!(
-                    view.context_menu().is_some_and(|menu| {
-                        !menu
-                            .items
-                            .contains(&WorkspaceContextMenuItem::ToggleRespectGitignore)
-                    }),
-                    "node context menu must not expose the removed toggle"
+                    view.context_menu().is_some(),
+                    "node context menu must open"
                 );
             }
 
             view.open_blank_area_context_menu(point(px(20.0), px(20.0)), cx);
             assert!(
-                view.context_menu().is_some_and(|menu| {
-                    !menu
-                        .items
-                        .contains(&WorkspaceContextMenuItem::ToggleRespectGitignore)
-                }),
-                "blank-area context menu must not expose the removed toggle"
+                view.context_menu().is_some(),
+                "blank-area context menu must open"
             );
         });
     });

@@ -14,8 +14,8 @@ use std::sync::{
 
 use gmark_ui::text::TextInput;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Point, ScrollHandle,
-    Subscription, Task, WeakEntity, Window, prelude::*,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Point, ScrollStrategy,
+    Subscription, Task, UniformListScrollHandle, WeakEntity, Window, prelude::*,
 };
 
 use crate::workbench::Workbench;
@@ -23,11 +23,13 @@ use crate::workbench::Workbench;
 use super::file_ops::{
     UnconfiguredTrashPort, WorkspaceDeletePlan, WorkspaceMovePlan, WorkspaceTrashPort,
 };
-use super::paths::{normalize_workspace_path, path_is_within, paths_match};
+use super::paths::{
+    file_node_id, normalize_workspace_path, path_identity_key, path_is_within, paths_match,
+};
 use super::routing::{WorkspaceAction, WorkspaceActionSink};
 use super::tree::{
-    WorkspaceScanOptions, WorkspaceScanResult, WorkspaceScanState, WorkspaceTreeNode,
-    scan_single_directory_children, scan_workspace, sort_workspace_tree,
+    WorkspaceScanOptions, WorkspaceScanResult, WorkspaceScanState, WorkspaceTreeKind,
+    WorkspaceTreeNode, scan_single_directory_children, scan_workspace, sort_workspace_tree,
 };
 use super::view_search::WorkspaceSearchPanelState;
 
@@ -82,7 +84,6 @@ pub enum WorkspaceContextMenuItem {
     CopyPath,
     CopyRelativePath,
     Refresh,
-    ToggleRespectGitignore,
     Delete,
 }
 
@@ -134,34 +135,64 @@ impl Default for WorkspaceSlotMirror {
     }
 }
 
+/// Unified revision identity for every tree scan and lazy directory load.
+///
+/// A full scan bumps `scan_generation`; any in-flight lazy load carrying an older
+/// revision is discarded on completion, preventing stale merges into a refreshed tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeRevision {
+    pub root_key: String,
+    pub scan_generation: u64,
+}
+
+impl TreeRevision {
+    /// Builds a revision for the given workspace root and scan generation.
+    #[must_use]
+    pub fn new(root: &Path, scan_generation: u64) -> Self {
+        Self {
+            root_key: path_identity_key(root),
+            scan_generation,
+        }
+    }
+}
+
 /// 窗口级工作区侧栏视图实体。
 pub type WorkspaceOpenFolderHandler = Arc<dyn Fn(&mut Window, &mut App) + Send + Sync>;
 
 pub struct WorkspaceSidebarView {
     pub(super) focus_handle: FocusHandle,
-    pub(super) scroll_handle: ScrollHandle,
+    /// Scroll handle for the virtualized `uniform_list` file tree.
+    pub(super) tree_scroll_handle: UniformListScrollHandle,
     pub(super) is_open: bool,
     pub(super) width: f32,
     pub(super) resize_drag: Option<(f32, f32)>,
     pub(super) slot_mirror: Arc<Mutex<WorkspaceSlotMirror>>,
     pub(super) active_tab: WorkspaceSidebarTab,
     pub(super) show_hidden_files: bool,
-    pub(super) respect_gitignore: bool,
     pub(super) scan_truncated: bool,
-    pub(super) ignored_skipped: usize,
+    /// True when any lazy directory load reported truncation.
+    pub(super) lazy_truncated: bool,
     pub(super) root: Option<PathBuf>,
     pub(super) file_tree: Option<WorkspaceTreeNode>,
     pub(super) all_files: Vec<PathBuf>,
     pub(super) scan_state: WorkspaceScanState,
     pub(super) scan_generation: u64,
+    /// Unified revision carried by every full scan and lazy load.
+    pub(super) tree_revision: TreeRevision,
     pub(super) scan_cancel: Option<Arc<AtomicBool>>,
+    /// Cancel flag shared by all in-flight lazy loads; replaced on every full scan.
+    pub(super) lazy_cancel: Option<Arc<AtomicBool>>,
     pub(super) scan_task: Option<Task<()>>,
     pub(super) expanded: HashSet<String>,
     pub(super) pinned_empty_directories: HashSet<PathBuf>,
     pub(super) selected_path: Option<PathBuf>,
     pub(super) focused_file_path: Option<PathBuf>,
-    /// Generation counter for lazy ignored-directory loads; stale results are discarded.
-    pub(super) lazy_load_generation: u64,
+    /// Target file path awaiting sequential ancestor materialization during reveal.
+    pub(super) pending_reveal_target: Option<PathBuf>,
+    /// Diagnostic: the row index last scrolled to by `reveal_active_file`.
+    pub(super) last_revealed_row_index: Option<usize>,
+    /// Localized drop-copy feedback notice: `(is_warning, message)`.
+    pub(super) drop_copy_notice: Option<(bool, String)>,
     /// Generation counter for external drop-copy tasks; stale results are discarded.
     pub(super) drop_copy_generation: u64,
     pub(super) drop_copy_task: Option<Task<()>>,
@@ -193,28 +224,31 @@ impl WorkspaceSidebarView {
 
         Self {
             focus_handle: cx.focus_handle(),
-            scroll_handle: ScrollHandle::new(),
+            tree_scroll_handle: UniformListScrollHandle::new(),
             is_open: true,
             width: SIDEBAR_DEFAULT_WIDTH,
             resize_drag: None,
             slot_mirror: Arc::new(Mutex::new(WorkspaceSlotMirror::default())),
             active_tab: WorkspaceSidebarTab::Files,
             show_hidden_files: false,
-            respect_gitignore: true,
             scan_truncated: false,
-            ignored_skipped: 0,
+            lazy_truncated: false,
             root: None,
             file_tree: None,
             all_files: Vec::new(),
             scan_state: WorkspaceScanState::Idle,
             scan_generation: 0,
+            tree_revision: TreeRevision::new(Path::new(""), 0),
             scan_cancel: None,
+            lazy_cancel: None,
             scan_task: None,
             expanded: HashSet::new(),
             pinned_empty_directories: HashSet::new(),
             selected_path: None,
             focused_file_path: None,
-            lazy_load_generation: 0,
+            pending_reveal_target: None,
+            last_revealed_row_index: None,
+            drop_copy_notice: None,
             drop_copy_generation: 0,
             drop_copy_task: None,
             search_panel,
@@ -269,7 +303,10 @@ impl WorkspaceSidebarView {
         self.focused_file_path = None;
         self.expanded.clear();
         self.scan_truncated = false;
-        self.ignored_skipped = 0;
+        self.lazy_truncated = false;
+        self.pending_reveal_target = None;
+        self.last_revealed_row_index = None;
+        self.drop_copy_notice = None;
         self.context_menu = None;
         self.operation_dialog = None;
         self.operation_error = None;
@@ -280,23 +317,36 @@ impl WorkspaceSidebarView {
     /// 同步执行一次文件树扫描并刷新快照（适用于无头测试或显式刷新）。
     pub fn scan_root_sync(&mut self, root: PathBuf, cx: &mut Context<Self>) -> anyhow::Result<()> {
         let normalized = normalize_workspace_path(&root);
+        // Invalidate all in-flight lazy loads before applying the synchronous snapshot.
+        self.cancel_all_lazy_loads();
         let options = self.scan_options();
         let cancelled = AtomicBool::new(false);
         let result = scan_workspace(&normalized, &options, &cancelled)?;
         self.scan_generation = self.scan_generation.wrapping_add(1);
         let generation = self.scan_generation;
+        self.tree_revision = TreeRevision::new(&normalized, generation);
         self.apply_scan_result(result, generation);
         cx.notify();
         Ok(())
     }
 
     /// 启动后台文件树扫描；自动取消前一次未完成扫描并按代次丢弃迟到结果。
+    ///
+    /// 同时使所有进行中的惰性加载失效：新扫描 bump `scan_generation` 并替换
+    /// `lazy_cancel`，任何携带旧 `TreeRevision` 的惰性结果完成时都会被立即丢弃。
     pub fn start_scan(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         if let Some(prev) = self.scan_cancel.take() {
             prev.store(true, Ordering::Release);
         }
+        // Cancel and invalidate ALL in-flight lazy loads on every full scan.
+        self.cancel_all_lazy_loads();
         let generation = self.scan_generation.wrapping_add(1);
         self.scan_generation = generation;
+        self.tree_revision = TreeRevision::new(&root, generation);
+        // Fresh cancel flag for the next generation of lazy loads.
+        self.lazy_cancel = Some(Arc::new(AtomicBool::new(false)));
+        self.pending_reveal_target = None;
+        self.last_revealed_row_index = None;
         let cancel = Arc::new(AtomicBool::new(false));
         self.scan_cancel = Some(Arc::clone(&cancel));
         self.scan_state = WorkspaceScanState::Scanning { generation };
@@ -327,6 +377,13 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
+    /// Cancels all in-flight lazy directory loads by signalling the shared cancel flag.
+    fn cancel_all_lazy_loads(&mut self) {
+        if let Some(cancel) = self.lazy_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+
     /// 切换工作区侧栏标签（文件树 / 全文搜索）。
     pub fn set_active_tab(&mut self, tab: WorkspaceSidebarTab, cx: &mut Context<Self>) {
         if self.active_tab != tab {
@@ -347,7 +404,7 @@ impl WorkspaceSidebarView {
             .collect();
         WorkspaceScanOptions {
             show_hidden_files: self.show_hidden_files,
-            respect_gitignore: self.respect_gitignore,
+            exclude_gitignored_from_file_index: true,
             pinned_empty_directories: self.pinned_empty_directories.iter().cloned().collect(),
             expanded_paths,
             ..WorkspaceScanOptions::default()
@@ -370,7 +427,7 @@ impl WorkspaceSidebarView {
         self.file_tree = Some(result.tree);
         self.all_files = result.all_files;
         self.scan_truncated = result.truncated;
-        self.ignored_skipped = result.ignored_skipped;
+        self.lazy_truncated = false;
         self.expanded.insert(root_id);
         self.scan_state = WorkspaceScanState::Ready { generation };
         self.sync_slot_mirror();
@@ -387,41 +444,34 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 切换是否遵循 `.gitignore` 并重扫；关闭时仅放行忽略项，`.git` 与符号链接仍跳过。
-    pub fn set_respect_gitignore(&mut self, respect: bool, cx: &mut Context<Self>) {
-        if self.respect_gitignore == respect {
-            return;
-        }
-        self.respect_gitignore = respect;
-        if let Some(root) = self.root.clone() {
-            self.start_scan(root, cx);
-        } else {
-            cx.notify();
-        }
-    }
-
-    /// 切换 `.gitignore` 过滤，供树内紧凑按钮与键盘/测试调用方共用。
-    pub fn toggle_respect_gitignore(&mut self, cx: &mut Context<Self>) {
-        let next = !self.respect_gitignore;
-        self.set_respect_gitignore(next, cx);
-    }
-
-    /// 返回当前树是否遵循 `.gitignore`。
-    #[must_use]
-    pub fn respect_gitignore(&self) -> bool {
-        self.respect_gitignore
-    }
-
-    /// 返回当前快照是否因上限或局部读取失败而不完整。
+    /// 返回当前快照是否因上限或局部读取失败而不完整（含惰性加载截断）。
     #[must_use]
     pub fn scan_truncated(&self) -> bool {
-        self.scan_truncated
+        self.scan_truncated || self.lazy_truncated
     }
 
-    /// 返回本次扫描因 `.gitignore` 跳过的直接条目数。
+    /// 返回最近一次 `reveal_active_file` 滚动定位的行索引（供 GPUI 测试确定性断言）。
     #[must_use]
-    pub fn ignored_skipped(&self) -> usize {
-        self.ignored_skipped
+    pub fn last_revealed_row_index(&self) -> Option<usize> {
+        self.last_revealed_row_index
+    }
+
+    /// 返回当前是否有待顺序物化的揭示目标（供 GPUI 测试断言顺序加载状态）。
+    #[must_use]
+    pub fn has_pending_reveal_target(&self) -> bool {
+        self.pending_reveal_target.is_some()
+    }
+
+    /// 返回当前树修订（供 GPUI 测试断言代次失效行为）。
+    #[must_use]
+    pub fn tree_revision(&self) -> &TreeRevision {
+        &self.tree_revision
+    }
+
+    /// 返回当前外部拖放复制的本地化反馈通知（`(is_warning, message)`）。
+    #[must_use]
+    pub fn drop_copy_notice(&self) -> Option<&(bool, String)> {
+        self.drop_copy_notice.as_ref()
     }
 
     /// 切换侧栏展开/收起状态。
@@ -512,8 +562,11 @@ impl WorkspaceSidebarView {
         path_is_within(focused, root) && !paths_match(focused, root)
     }
 
-    /// 展开活动文件的所有祖先目录（含惰性加载被忽略的祖先），选中目标文件行并通知。
-    /// 返回是否成功定位到文件。
+    /// 展开活动文件的所有祖先目录（含惰性加载被忽略的祖先），选中目标文件行并滚动定位。
+    ///
+    /// 采用顺序祖先物化队列：每次只加载最浅的一个未加载祖先，完成合并后自动推进到
+    /// 下一个，直到目标文件行物化；随后选中目标并滚动虚拟列表到对应行。
+    /// 返回是否成功触发定位流程。
     pub fn reveal_active_file(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.has_revealable_active_file() {
             return false;
@@ -522,11 +575,145 @@ impl WorkspaceSidebarView {
             return false;
         };
         self.expand_ancestors(&focused);
-        self.selected_path = Some(focused);
-        // 若祖先中有尚未加载的惰性忽略目录，触发后台加载。
-        self.ensure_ancestors_loaded(cx);
+        self.pending_reveal_target = Some(focused);
+        self.advance_pending_reveal(cx);
         cx.notify();
         true
+    }
+
+    /// 推进顺序祖先物化队列：找到最浅的未加载祖先并启动单个惰性加载；
+    /// 若目标行已物化则选中并滚动到该行。
+    fn advance_pending_reveal(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.pending_reveal_target.clone() else {
+            return;
+        };
+        let Some(root) = self.root.clone() else {
+            self.pending_reveal_target = None;
+            return;
+        };
+        let Some(tree) = self.file_tree.clone() else {
+            self.pending_reveal_target = None;
+            return;
+        };
+
+        // Collect ancestors from shallowest to deepest (excluding the root itself).
+        let mut ancestors: Vec<PathBuf> = Vec::new();
+        let mut current = target.parent();
+        while let Some(dir) = current {
+            if paths_match(dir, &root) {
+                break;
+            }
+            ancestors.push(dir.to_path_buf());
+            current = dir.parent();
+        }
+        ancestors.reverse();
+
+        // Find the shallowest ancestor whose node is not yet loaded.
+        for dir in &ancestors {
+            if let Some(node) = find_node_by_path(&tree, dir)
+                && node.is_directory()
+                && !node.children_loaded
+            {
+                // Expand it and spawn ONE lazy load under the current TreeRevision.
+                self.expanded.insert(file_node_id(dir));
+                self.spawn_lazy_load_for_dir(dir, node.ignored, cx);
+                cx.notify();
+                return;
+            }
+        }
+
+        // All ancestors are loaded — check if the target row is now materialized.
+        self.try_finalize_reveal(&target, cx);
+    }
+
+    /// 若目标行已在可见行中物化，则选中它并滚动虚拟列表到该行索引。
+    fn try_finalize_reveal(&mut self, target: &Path, cx: &mut Context<Self>) {
+        let rows = self.visible_rows(cx);
+        if let Some(idx) = rows.iter().position(|row| {
+            match &row.kind {
+                WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => {
+                    paths_match(p, target)
+                }
+            }
+        }) {
+            self.selected_path = Some(target.to_path_buf());
+            self.last_revealed_row_index = Some(idx);
+            self.tree_scroll_handle
+                .scroll_to_item(idx, ScrollStrategy::Center);
+            self.pending_reveal_target = None;
+            cx.notify();
+        }
+        // If the target row is not yet materialized, the pending target stays set;
+        // the next lazy-load completion will call `advance_pending_reveal` again.
+    }
+
+    /// 为指定目录启动后台惰性加载，携带当前 `TreeRevision`；完成后合并子节点并推进揭示队列。
+    pub(super) fn spawn_lazy_load_for_dir(
+        &mut self,
+        dir: &Path,
+        parent_ignored: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let revision = self.tree_revision.clone();
+        // Ensure a fresh cancel flag exists for this generation of lazy loads.
+        let cancel = Arc::clone(
+            self.lazy_cancel
+                .get_or_insert_with(|| Arc::new(AtomicBool::new(false))),
+        );
+        let options = self.scan_options();
+        let dir_path = dir.to_path_buf();
+        let dir_path_clone = dir_path.clone();
+        cx.spawn(async move |this, cx| {
+            let scanned = cx
+                .background_spawn(async move {
+                    scan_single_directory_children(
+                        &root,
+                        &dir_path,
+                        &options,
+                        parent_ignored,
+                        &cancel,
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                // Drop immediately if the revision no longer matches (stale result).
+                if view.tree_revision != revision {
+                    return;
+                }
+                match scanned {
+                    Ok((children, truncated)) => {
+                        if truncated {
+                            view.lazy_truncated = true;
+                        }
+                        view.merge_lazy_children(&dir_path_clone, children);
+                        // Advance the sequential reveal queue after merging.
+                        view.advance_pending_reveal(cx);
+                    }
+                    Err(_) => {
+                        // On failure, clear the pending reveal to avoid infinite retry loops.
+                        view.pending_reveal_target = None;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 将惰性加载的子节点合并到树中对应目录节点。
+    fn merge_lazy_children(&mut self, dir: &Path, children: Vec<WorkspaceTreeNode>) {
+        let Some(tree) = self.file_tree.as_mut() else {
+            return;
+        };
+        if let Some(node) = find_node_by_path_mut(tree, dir) {
+            node.children = children;
+            node.children_loaded = true;
+            node.has_children = !node.children.is_empty();
+            sort_workspace_tree(node);
+        }
     }
 
     /// 在工作区根目录触发新建文件弹窗。
@@ -566,89 +753,7 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 确保从根到选中路径的祖先目录都已加载；对尚未加载的惰性忽略目录触发后台加载。
-    fn ensure_ancestors_loaded(&mut self, cx: &mut Context<Self>) {
-        let Some(root) = self.root.clone() else {
-            return;
-        };
-        let Some(tree) = self.file_tree.clone() else {
-            return;
-        };
-        let Some(target) = self.selected_path.clone() else {
-            return;
-        };
-        // 收集路径上的所有祖先目录。
-        let mut ancestors: Vec<PathBuf> = Vec::new();
-        let mut current = target.parent();
-        while let Some(dir) = current {
-            if paths_match(dir, &root) {
-                break;
-            }
-            ancestors.push(dir.to_path_buf());
-            current = dir.parent();
-        }
-        for dir in ancestors {
-            if let Some(node) = find_node_by_path(&tree, &dir)
-                && node.is_directory()
-                && !node.children_loaded
-            {
-                self.spawn_lazy_load_for_dir(&dir, node.ignored, cx);
-            }
-        }
-    }
 
-    /// 为指定目录启动后台惰性加载，完成后合并子节点并通知。
-    pub(super) fn spawn_lazy_load_for_dir(
-        &mut self,
-        dir: &Path,
-        parent_ignored: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(root) = self.root.clone() else {
-            return;
-        };
-        let generation = self.lazy_load_generation.wrapping_add(1);
-        self.lazy_load_generation = generation;
-        let options = self.scan_options();
-        let dir_path = dir.to_path_buf();
-        let dir_path_clone = dir_path.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.scan_task = Some(cx.spawn(async move |this, cx| {
-            let scanned = cx
-                .background_spawn(async move {
-                    scan_single_directory_children(
-                        &root,
-                        &dir_path,
-                        &options,
-                        parent_ignored,
-                        &cancel,
-                    )
-                })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                if view.lazy_load_generation != generation {
-                    return;
-                }
-                if let Ok((children, _truncated)) = scanned {
-                    view.merge_lazy_children(&dir_path_clone, children);
-                }
-                cx.notify();
-            });
-        }));
-    }
-
-    /// 将惰性加载的子节点合并到树中对应目录节点。
-    fn merge_lazy_children(&mut self, dir: &Path, children: Vec<WorkspaceTreeNode>) {
-        let Some(tree) = self.file_tree.as_mut() else {
-            return;
-        };
-        if let Some(node) = find_node_by_path_mut(tree, dir) {
-            node.children = children;
-            node.children_loaded = true;
-            node.has_children = !node.children.is_empty();
-            sort_workspace_tree(node);
-        }
-    }
 }
 
 /// 按路径在树中查找节点（不可变）。

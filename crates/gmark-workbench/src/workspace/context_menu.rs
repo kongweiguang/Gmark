@@ -10,8 +10,6 @@ use std::path::{Path, PathBuf};
 use gmark_ui::i18n::I18nStrings;
 use gpui::{ClipboardItem, Context, Pixels, Point, SharedString, Window};
 
-use crate::i18n::is_chinese_strings;
-
 use super::paths::{paths_match, relative_display};
 use super::routing::WorkspaceAction;
 use super::tree::snapshot_path_is_directory;
@@ -20,13 +18,10 @@ use super::view::{
     WorkspaceOperationKind, WorkspaceSidebarView,
 };
 
-/// Returns a localized context-menu label, including the current `.gitignore` toggle state.
-///
-/// The checked mark makes the action discoverable without adding a persistent file-tree toolbar.
+/// Returns a localized context-menu label for the given item.
 #[must_use]
 pub fn workspace_context_menu_label(
     item: WorkspaceContextMenuItem,
-    respect_gitignore: bool,
     strings: &I18nStrings,
 ) -> SharedString {
     match item {
@@ -40,14 +35,6 @@ pub fn workspace_context_menu_label(
             strings.workspace_copy_relative_path.clone().into()
         }
         WorkspaceContextMenuItem::Refresh => strings.workspace_refresh.clone().into(),
-        WorkspaceContextMenuItem::ToggleRespectGitignore => {
-            let checked = if respect_gitignore { "☑" } else { "☐" };
-            if is_chinese_strings(strings) {
-                format!("{checked} 遵循 .gitignore").into()
-            } else {
-                format!("{checked} Respect .gitignore").into()
-            }
-        }
         WorkspaceContextMenuItem::Delete => strings.workspace_delete.clone().into(),
     }
 }
@@ -249,9 +236,6 @@ impl WorkspaceSidebarView {
                 if let Some(root) = self.root.clone() {
                     self.start_scan(root, cx);
                 }
-            }
-            WorkspaceContextMenuItem::ToggleRespectGitignore => {
-                self.toggle_respect_gitignore(cx);
             }
             WorkspaceContextMenuItem::Delete => {
                 if !target.is_blank_area() {

@@ -8,8 +8,18 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 
+/// 返回用于文件系统 I/O 的规范路径，完整保留 Windows 返回的 `\\?\` / `\\?\UNC\` 前缀。
+///
+/// 调用方必须把返回值与 `path_identity_key` 区分：前者可直接交给 `fs::*`，后者只用于比较。
+pub fn canonicalize_path_for_io(path: &Path) -> std::io::Result<PathBuf> {
+    fs::canonicalize(path)
+}
+
 /// 剥离 Windows 扩展长路径前缀并尽力规范化；缺失路径仍解析最深的现存祖先，
 /// 保证创建或删除前后的目录别名能够与工作区真实路径对齐。
+///
+/// 返回值面向展示与身份比较；需要突破 legacy MAX_PATH 的 I/O 不应剥离前缀，
+/// 而应使用 [`canonicalize_path_for_io`]。
 #[must_use]
 pub fn normalize_workspace_path(path: &Path) -> PathBuf {
     let resolved = fs::canonicalize(path)
@@ -52,7 +62,7 @@ pub fn canonicalize_parent_preserving_leaf(path: &Path) -> Result<PathBuf> {
 pub fn paths_match(left: &Path, right: &Path) -> bool {
     let a = normalize_workspace_path(left);
     let b = normalize_workspace_path(right);
-    path_key(&a) == path_key(&b)
+    path_identity_eq(&a, &b)
 }
 
 /// 判断 `path` 是否位于 `prefix` 目录下（含相等），用于重命名/移动/删除子树影响检测。
@@ -60,19 +70,7 @@ pub fn paths_match(left: &Path, right: &Path) -> bool {
 pub fn path_is_within(path: &Path, prefix: &Path) -> bool {
     let a = normalize_workspace_path(path);
     let b = normalize_workspace_path(prefix);
-    if cfg!(windows) {
-        let a_parts: Vec<String> = a
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
-            .collect();
-        let b_parts: Vec<String> = b
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
-            .collect();
-        b_parts.len() <= a_parts.len() && a_parts[..b_parts.len()] == b_parts[..]
-    } else {
-        a.starts_with(&b)
-    }
+    path_identity_is_within(&a, &b)
 }
 
 /// 生成工作区节点的稳定字符串 ID。
@@ -190,13 +188,100 @@ fn clean_lexical_path(path: &Path) -> PathBuf {
     out
 }
 
-fn path_key(path: &Path) -> String {
-    let normalized = strip_windows_verbatim_prefix(path)
-        .to_string_lossy()
-        .replace('\\', "/");
-    if cfg!(windows) {
-        normalized.to_lowercase()
-    } else {
-        normalized
+/// 生成仅用于展示、相等判断和目录包含判断的路径身份键。
+///
+/// Windows 下剥离 verbatim 前缀、统一斜杠并忽略大小写；这些转换绝不能回写到 I/O 路径。
+/// 非 Windows 平台保留反斜杠及大小写，因为它们都是合法文件名字符。
+#[must_use]
+pub fn path_identity_key(path: &Path) -> String {
+    let normalized = clean_lexical_path(&strip_windows_verbatim_prefix(path));
+    let normalized = normalized.to_string_lossy();
+    #[cfg(windows)]
+    let normalized = normalized.replace('\\', "/").to_lowercase();
+    #[cfg(not(windows))]
+    let normalized = normalized.into_owned();
+    normalized
+}
+
+/// 仅按路径身份键判断相等，不执行文件系统 I/O，也不修改调用方用于 I/O 的路径。
+#[must_use]
+pub fn path_identity_eq(left: &Path, right: &Path) -> bool {
+    path_identity_key(left) == path_identity_key(right)
+}
+
+/// 按完整路径段判断 `path` 是否与 `prefix` 相同或位于其下，避免 `Foo` 误匹配 `Foobar`。
+#[must_use]
+pub fn path_identity_is_within(path: &Path, prefix: &Path) -> bool {
+    let path_key = path_identity_key(path);
+    let prefix_key = path_identity_key(prefix);
+    if prefix_key.is_empty() {
+        return path_key.is_empty();
+    }
+    if path_key == prefix_key {
+        return true;
+    }
+    if !path_key.starts_with(&prefix_key) {
+        return false;
+    }
+    prefix_key.ends_with('/') || path_key[prefix_key.len()..].starts_with('/')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Windows 身份键折叠大小写和 verbatim 前缀，但包含判断仍按完整路径段边界进行。
+    #[cfg(windows)]
+    #[test]
+    fn windows_identity_key_unifies_case_slashes_and_verbatim_prefixes() {
+        assert_eq!(
+            path_identity_key(Path::new(r"\\?\C:\Foo\Bar")),
+            "c:/foo/bar"
+        );
+        assert_eq!(
+            path_identity_key(Path::new(r"\\?\UNC\Server\Share\Foo")),
+            path_identity_key(Path::new(r"\\server\share\foo"))
+        );
+        assert!(path_identity_eq(Path::new(r"C:\Foo"), Path::new(r"c:\foo")));
+        assert!(path_identity_is_within(
+            Path::new(r"C:\Foo\Child"),
+            Path::new(r"c:\foo")
+        ));
+        assert!(!path_identity_is_within(
+            Path::new(r"C:\Foobar"),
+            Path::new(r"C:\Foo")
+        ));
+    }
+
+    /// 非 Windows 身份比较保留大小写，同时仍排除同名前缀目录的误匹配。
+    #[cfg(not(windows))]
+    #[test]
+    fn non_windows_identity_key_preserves_case_and_component_boundaries() {
+        assert_ne!(
+            path_identity_key(Path::new("Foo")),
+            path_identity_key(Path::new("foo"))
+        );
+        assert!(path_identity_is_within(
+            Path::new("/tmp/Foo/Child"),
+            Path::new("/tmp/Foo")
+        ));
+        assert!(!path_identity_is_within(
+            Path::new("/tmp/Foo/Child"),
+            Path::new("/tmp/foo")
+        ));
+        assert!(!path_identity_is_within(
+            Path::new("/tmp/Foobar"),
+            Path::new("/tmp/Foo")
+        ));
+    }
+
+    /// I/O 规范路径保留 Windows verbatim 表示，身份键则与普通路径表示一致。
+    #[cfg(windows)]
+    #[test]
+    fn io_canonicalization_preserves_verbatim_path_representation() {
+        let temp = tempfile::TempDir::new().expect("temp dir");
+        let io_path = canonicalize_path_for_io(temp.path()).expect("canonicalize temp dir");
+        assert!(io_path.to_string_lossy().starts_with(r"\\?\"));
+        assert!(path_identity_eq(&io_path, temp.path()));
     }
 }

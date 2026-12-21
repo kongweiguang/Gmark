@@ -199,15 +199,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Toggles `.gitignore` filtering through the installed workspace slot, if it supports one.
-    pub fn toggle_workspace_gitignore(&mut self, cx: &mut Context<Self>) -> bool {
-        let toggled = self.workspace_slot.toggle_respect_gitignore(cx);
-        if toggled {
-            cx.notify();
-        }
-        toggled
-    }
-
     #[must_use]
     pub const fn window_id(&self) -> Uuid {
         self.window_id
