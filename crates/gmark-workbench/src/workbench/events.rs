@@ -404,6 +404,7 @@ impl Workbench {
                 column,
                 forced,
             } => {
+                self.dismiss_definition_not_found(cx);
                 self.observe_cursor_jump(
                     item_id,
                     NavigationSpot {

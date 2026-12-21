@@ -6,6 +6,7 @@
 //! 及 `WorkbenchThemeTokens::material(...)` 解析，严格遵守零裸色与显式 SVG `.text_color(...)`。
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gmark_ui::{
@@ -28,7 +29,7 @@ use crate::i18n::current_i18n;
 
 const CHECK_ICON: &str = "icon/ui/check.svg";
 
-type ActionHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
+pub(super) type ActionHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 pub(super) type CommandHandler = Box<dyn Fn(DocumentCommand, &mut Window, &mut App) + 'static>;
 type TableAdjustHandler = Box<dyn Fn(isize, isize, &mut Window, &mut App) + 'static>;
 type DiagramZoomHandler = Box<dyn Fn(DiagramZoomAction, &mut Window, &mut App) + 'static>;
@@ -180,8 +181,25 @@ fn render_transient(
     strings: &I18nStrings,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
-    let dismiss = callbacks.on_dismiss_transient.take();
-    let on_command = callbacks.on_execute_command.take().map(std::rc::Rc::new);
+    let dismiss = callbacks.on_dismiss_transient.take().map(Rc::new);
+    let on_command = callbacks.on_execute_command.take().map(Rc::new);
+    let symbol_generation = match transient {
+        TransientOverlayState::DefinitionPicker(picker) => Some(picker.generation),
+        TransientOverlayState::DefinitionNotFound(overlay) => Some(overlay.generation),
+        _ => None,
+    };
+    // Symbol overlays invalidate their retained generation on outside/close dismissal. Other
+    // transient menus keep the original callback and behavior unchanged.
+    let dismiss: Option<Rc<ActionHandler>> = if let Some(generation) = symbol_generation {
+        on_command.clone().map(|handler| {
+            let command = super::symbol_overlay_dismiss_command(generation);
+            Rc::new(Box::new(move |window: &mut Window, cx: &mut App| {
+                handler(command.clone(), window, cx);
+            }) as ActionHandler)
+        })
+    } else {
+        dismiss
+    };
 
     let panel: AnyElement = match transient {
         TransientOverlayState::ContextMenu(menu) => {
@@ -247,6 +265,27 @@ fn render_transient(
                         .child(container),
                 )
                 .into_any_element()
+        }
+        TransientOverlayState::DefinitionPicker(picker) => {
+            super::definition_picker_render::render_definition_picker(
+                picker,
+                on_command.clone(),
+                dismiss.clone(),
+                theme,
+                visual_prefs,
+                strings,
+                callbacks.window_viewport_size,
+                &callbacks.status_picker_scroll_handle,
+            )
+        }
+        TransientOverlayState::DefinitionNotFound(overlay) => {
+            super::definition_picker_render::render_definition_not_found(
+                overlay,
+                theme,
+                visual_prefs,
+                strings,
+                callbacks.window_viewport_size,
+            )
         }
         TransientOverlayState::StatusPicker(picker) if picker.category.as_ref() == "view_mode" => {
             render_view_mode_picker_popover(

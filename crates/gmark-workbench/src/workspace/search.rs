@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::gitignore::{GitIgnoreStack, PathFilterSet};
+use super::paths::workspace_path_is_excluded_metadata_dir;
 use super::search_matcher::{CompiledSearchMatcher, build_preview, is_likely_binary};
 use super::tree::{
     WORKSPACE_SCAN_MAX_DEPTH, WORKSPACE_SCAN_MAX_ENTRIES, normalize_workspace_path,
-    relative_display, workspace_path_is_git_metadata_dir, workspace_path_is_hidden,
+    relative_display, workspace_path_is_hidden,
 };
 
 /// 单次全文搜索返回的最大命中条数。
@@ -185,7 +186,8 @@ fn search_dir_recursive(dir: &Path, depth: usize, ctx: &mut SearchWalkContext<'_
             continue;
         }
         let path = entry.path();
-        if workspace_path_is_git_metadata_dir(ctx.root, &path) {
+        // 即使显示隐藏文件或关闭 gitignore，也绝不把元数据/关联工作树混入结果。
+        if workspace_path_is_excluded_metadata_dir(ctx.root, &path) {
             continue;
         }
         if !ctx.show_hidden_files && workspace_path_is_hidden(ctx.root, &path) {

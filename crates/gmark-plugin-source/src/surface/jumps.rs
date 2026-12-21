@@ -2,6 +2,8 @@
 
 //! UTF-8-safe source jumps and forced cursor-history event emission.
 
+use std::time::Duration;
+
 use gmark_document_core::{SourceAffinity, SourceSelection};
 use gmark_paged_document::SearchMatch;
 use gmark_plugin_sdk::PaneItemEvent;
@@ -14,6 +16,8 @@ use crate::window::{
 };
 
 use super::{SourceSurfaceEvent, SourceSurfaceView};
+
+const JUMP_FLASH_DURATION: Duration = Duration::from_millis(750);
 
 impl SourceSurfaceView {
     /// Navigates directly to zero-based `line` and byte `column`, unfolding ancestors if hidden.
@@ -68,6 +72,7 @@ impl SourceSurfaceView {
             let rel = clamped.saturating_sub(line_range.start);
             self.source_window_start = source_window_start_for_anchor(line_len, rel);
         }
+        self.handle_viewport_scroll(cx);
         self.row_cache.clear();
         self.active_line = target_line;
         self.selection_anchor_line = Some(target_line);
@@ -95,6 +100,27 @@ impl SourceSurfaceView {
             forced: true,
         });
         cx.emit(SourceSurfaceEvent::SelectionChanged(selection));
+        self.trigger_jump_flash(target_line, cx);
+        cx.notify();
+    }
+
+    /// Starts a subtle destination-row highlight whose stale timers cannot clear newer jumps.
+    pub(super) fn trigger_jump_flash(&mut self, line: usize, cx: &mut Context<Self>) {
+        self.jump_flash_generation = self.jump_flash_generation.wrapping_add(1);
+        let generation = self.jump_flash_generation;
+        self.jump_flash_line = Some(line);
+        self.jump_flash_task = None;
+        self.jump_flash_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(JUMP_FLASH_DURATION).await;
+            let _ = this.update(cx, |view, cx| {
+                if view.jump_flash_generation != generation {
+                    return;
+                }
+                view.jump_flash_line = None;
+                view.jump_flash_task = None;
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
 
@@ -111,6 +137,7 @@ impl SourceSurfaceView {
         self.active_line = target_line;
         self.selection_anchor_line = Some(target_line);
         self.selected_lines = Some(target_line..target_line.saturating_add(1));
+        self.handle_viewport_scroll(cx);
         self.scroll_to_real_line(target_line, ScrollStrategy::Center);
         let target_column = if let Some(line_range) = self.document.line_range(target_line as u64) {
             let rel_col = hit.range.start.saturating_sub(line_range.start);
@@ -130,6 +157,7 @@ impl SourceSurfaceView {
             forced: true,
         });
         cx.emit(SourceSurfaceEvent::SelectionChanged(selection));
+        self.trigger_jump_flash(target_line, cx);
         cx.notify();
     }
 }

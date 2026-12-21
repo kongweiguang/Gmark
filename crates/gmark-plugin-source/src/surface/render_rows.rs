@@ -2,6 +2,7 @@
 
 //! Shared logical-row rendering for uniform unwrapped and variable-height wrapped source lists.
 
+use gmark_plugin_sdk::CommandDispatchResult;
 use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
@@ -51,6 +52,7 @@ pub(super) struct SourceRowStyle {
     gutter: GutterStyle,
     pub(super) source_bg: Hsla,
     active_line_bg: Hsla,
+    jump_flash_bg: Hsla,
     text_color: Hsla,
     line_number_color: Hsla,
     fold_accent: Hsla,
@@ -103,6 +105,7 @@ pub(super) fn source_row_style(
         },
         source_bg: editor_material.background,
         active_line_bg: colors.active_line_bg,
+        jump_flash_bg: colors.text_link.opacity(0.14),
         text_color: colors.text_default,
         line_number_color: colors.text_placeholder,
         fold_accent,
@@ -123,6 +126,7 @@ impl SourceSurfaceView {
         let row_win = self.ensure_row_window(line);
         let line_entity = self.ensure_row_line(line, cx);
         let is_active = self.active_line == line;
+        let is_jump_flash = self.jump_flash_line == Some(line);
         let fold_region = self.fold_projection.region_starting(line).cloned();
         let fold_collapsed = fold_region
             .as_ref()
@@ -225,7 +229,9 @@ impl SourceSurfaceView {
             .text_size(px(style.text_size))
             .line_height(px(metrics.row_height))
             .text_color(style.text_color)
-            .bg(if is_active {
+            .bg(if is_jump_flash {
+                style.jump_flash_bg
+            } else if is_active {
                 style.active_line_bg
             } else {
                 style.source_bg
@@ -240,11 +246,16 @@ impl SourceSurfaceView {
             .child(body)
             .capture_any_mouse_down(
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    if event.button == MouseButton::Left
-                        && (event.modifiers.control || event.modifiers.platform)
-                    {
-                        cx.stop_propagation();
-                        let _ = this.handle_definition_click(line, event.position, window, cx);
+                    if event.button != MouseButton::Left {
+                        return;
+                    }
+                    this.last_pointer_pressed = true;
+                    if event.modifiers.control || event.modifiers.platform {
+                        let result = this.handle_definition_click(line, event.position, window, cx);
+                        if result == CommandDispatchResult::Handled {
+                            // Capture-phase consumption prevents SourceLine from starting a drag.
+                            cx.stop_propagation();
+                        }
                     }
                 }),
             )

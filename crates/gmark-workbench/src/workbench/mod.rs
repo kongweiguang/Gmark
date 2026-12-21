@@ -74,7 +74,7 @@ pub use layout::{
 };
 pub use symbol_nav_model::{
     SymbolNavigationCandidate, SymbolNavigationKind, SymbolNavigationPlan,
-    filter_symbol_candidates, plan_symbol_navigation,
+    filter_symbol_candidates, plan_symbol_navigation, symbol_language_badge,
 };
 
 /// `Workbench::closed_tabs` 保留的最大历史条数（超限 FIFO 裁剪）。

@@ -34,6 +34,20 @@ impl Render for SingleSourceLineHost {
     }
 }
 
+struct BlinkSourceHost {
+    lines: Vec<Entity<SourceLine>>,
+}
+
+impl Render for BlinkSourceHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .w(px(320.0))
+            .children(self.lines.iter().cloned())
+    }
+}
+
 /// Verifies `SourceLine` IME `Committed` / `Cancelled` terminal safety, `ime_visible_range` shifting,
 /// `finish_ime_composition` preservation, and `reject_ime_conflict` rollback.
 #[gpui::test]
@@ -323,4 +337,137 @@ async fn implicit_marked_text_ime_commits_and_cancels_without_composition_ended(
             assert_eq!(input.text(), "A 你好B");
         });
     });
+}
+
+/// Verifies only the focused editable row blinks, and activation/blur/IME reconcile its timer.
+#[gpui::test]
+async fn source_line_blink_lifecycle_is_focus_window_and_ime_aware(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        actions::init(cx);
+        ThemeManager::init_with_preference(cx, ThemeAppearance::Dark, ThemePalette::Paper);
+        VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
+    });
+
+    let (view, cx) = cx.add_window_view(|_window, cx| BlinkSourceHost {
+        lines: vec![
+            cx.new(|cx| SourceLine::new("let first = 1;".to_owned(), cx)),
+            cx.new(|cx| SourceLine::new("let second = 2;".to_owned(), cx)),
+        ],
+    });
+    view.update_in(cx, |_view, window, cx| window.blur(cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert!(
+            view.lines
+                .iter()
+                .all(|line| !line.read(cx).has_cursor_blink_task())
+        );
+    });
+
+    view.update_in(cx, |view, window, cx| {
+        window.activate_window();
+        let focus = view.lines[0].read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert!(view.lines[0].read(cx).has_cursor_blink_task());
+        assert!(!view.lines[1].read(cx).has_cursor_blink_task());
+    });
+
+    view.update_in(cx, |view, _window, cx| {
+        view.lines[0].update(cx, |line, cx| {
+            line.set_selection(0..1, false, cx);
+            assert!(!line.has_cursor_blink_task());
+        });
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert!(!view.lines[0].read(cx).has_cursor_blink_task());
+    });
+
+    view.update_in(cx, |view, _window, cx| {
+        view.lines[0].update(cx, |line, cx| {
+            line.move_to_with_preferred_x(1, None, cx);
+            assert_eq!(line.cursor_opacity(), 1.0);
+            line.replace_text_in_visible_range(1..1, "x", None, true, cx);
+            assert_eq!(line.cursor_opacity(), 1.0);
+        });
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert!(view.lines[0].read(cx).has_cursor_blink_task());
+        assert!(!view.lines[1].read(cx).has_cursor_blink_task());
+    });
+
+    view.update_in(cx, |view, _window, cx| {
+        view.lines[0].update(cx, |line, _cx| {
+            line.set_read_only(true);
+            assert!(!line.has_cursor_blink_task());
+        });
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert!(!view.lines[0].read(cx).has_cursor_blink_task());
+    });
+
+    view.update_in(cx, |view, _window, cx| {
+        view.lines[0].update(cx, |line, cx| {
+            line.set_read_only(false);
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert!(view.lines[0].read(cx).has_cursor_blink_task());
+    });
+
+    cx.deactivate_window();
+    view.read_with(cx, |view, cx| {
+        assert!(
+            view.lines
+                .iter()
+                .all(|line| !line.read(cx).has_cursor_blink_task())
+        );
+    });
+
+    view.update_in(cx, |view, window, cx| {
+        window.activate_window();
+        let focus = view.lines[0].read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert!(view.lines[0].read(cx).has_cursor_blink_task());
+        assert!(!view.lines[1].read(cx).has_cursor_blink_task());
+    });
+
+    view.update_in(cx, |_view, window, cx| window.blur(cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert!(
+            view.lines
+                .iter()
+                .all(|line| !line.read(cx).has_cursor_blink_task())
+        );
+    });
+
+    view.update_in(cx, |view, window, cx| {
+        window.activate_window();
+        let focus = view.lines[0].read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+    });
+    cx.run_until_parked();
+    view.update_in(cx, |view, window, cx| {
+        view.lines[0].update(cx, |line, cx| {
+            line.composition_started(window, cx);
+            line.replace_and_mark_text_in_range(None, "nihao", None, window, cx);
+            assert!(line.has_ime_composition());
+            assert_eq!(line.cursor_opacity(), 1.0);
+            assert!(line.has_cursor_blink_task());
+            line.composition_ended(CompositionEnd::Cancelled, window, cx);
+            assert_eq!(line.cursor_opacity(), 1.0);
+        });
+    });
+    cx.run_until_parked();
 }

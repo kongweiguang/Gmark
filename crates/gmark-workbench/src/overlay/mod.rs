@@ -9,6 +9,7 @@
 //! - Escape、失焦收起与原焦点恢复收口在本状态机统一管理。
 
 mod conflict_chooser;
+mod definition_picker_render;
 mod modal_focus;
 mod render;
 mod render_modals;
@@ -17,19 +18,35 @@ mod render_modals_diff;
 mod status_picker_match;
 mod status_picker_render;
 
+use std::ops::Range;
 use std::path::PathBuf;
 
 use gmark_application::workflows::CloseTargetScope;
 use gmark_document_core::TextEncoding;
 use gmark_document_runtime::DocumentId;
+use gmark_plugin_sdk::SymbolNavigationAnchor;
 use gpui::{App, FocusHandle, SharedString, Window};
 
 use crate::contracts::{DocumentCommand, OverlayMenuEntry};
 use crate::pane_tree::{PaneId, TabId};
 
+/// Command prefix used to invalidate anchored symbol UI after outside/close dismissal.
+pub(crate) const SYMBOL_OVERLAY_DISMISS_COMMAND_PREFIX: &str = "wb:symbol_overlay_dismiss:";
+
+/// Builds a dismissal command tied to one picker generation.
+pub(crate) fn symbol_overlay_dismiss_command(generation: u64) -> DocumentCommand {
+    DocumentCommand::Custom(format!(
+        "{SYMBOL_OVERLAY_DISMISS_COMMAND_PREFIX}{generation}"
+    ))
+}
+
 pub use conflict_chooser::{
     ConflictChooserAction, ConflictChooserActivity, ConflictChooserKind, ConflictChooserModal,
     ConflictChooserTarget, ConflictConfirmKind, ConflictDraftCloseModal,
+};
+pub use definition_picker_render::{
+    AnchoredOverlayLayout, DEFINITION_PICKER_MAX_LIST_HEIGHT, DEFINITION_PICKER_WIDTH,
+    OverlayArrowDirection, definition_not_found_layout, definition_picker_layout,
 };
 pub(crate) use modal_focus::{ModalFocusControl, ModalFocusState};
 pub(crate) use render::resolve_diagram_viewport_size;
@@ -316,6 +333,126 @@ impl StatusPickerOverlay {
     }
 }
 
+/// The kind of symbol result shown in an anchored definition picker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefinitionPickerKind {
+    Definition,
+    Usages,
+}
+
+/// One display row and its generation-checked jump command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DefinitionPickerItem {
+    pub language_badge: SharedString,
+    pub file_name: SharedString,
+    pub relative_path: SharedString,
+    pub line: usize,
+    pub column: usize,
+    pub preview: SharedString,
+    pub match_range: Option<Range<usize>>,
+    pub command: DocumentCommand,
+}
+
+/// Anchored, transient definition/usage picker state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DefinitionPickerOverlay {
+    pub symbol: SharedString,
+    pub kind: DefinitionPickerKind,
+    pub origin_display_path: Option<SharedString>,
+    pub candidates: Vec<DefinitionPickerItem>,
+    pub selected_index: usize,
+    pub anchor: Option<SymbolNavigationAnchor>,
+    pub generation: u64,
+}
+
+impl DefinitionPickerOverlay {
+    /// Returns the currently selected row, if the picker has candidates.
+    #[must_use]
+    pub fn selected_item(&self) -> Option<&DefinitionPickerItem> {
+        self.candidates.get(self.selected_index)
+    }
+
+    /// Moves the selection with wrapping, keeping the footer and keyboard in sync.
+    pub fn step_selection(&mut self, delta: isize) {
+        let len = self.candidates.len();
+        if len == 0 {
+            self.selected_index = 0;
+            return;
+        }
+        let current = self.selected_index.min(len - 1);
+        self.selected_index = if delta >= 0 {
+            current.saturating_add(delta as usize) % len
+        } else {
+            (current + len - (delta.unsigned_abs() % len)) % len
+        };
+    }
+
+    /// Localized header title for the current result kind.
+    #[must_use]
+    pub fn title(&self, chinese: bool) -> SharedString {
+        match (self.kind, chinese) {
+            (DefinitionPickerKind::Definition, true) => {
+                SharedString::from(format!("{} 的定义", self.symbol))
+            }
+            (DefinitionPickerKind::Definition, false) => {
+                SharedString::from(format!("Definitions of {}", self.symbol))
+            }
+            (DefinitionPickerKind::Usages, true) => {
+                SharedString::from(format!("{} 的引用", self.symbol))
+            }
+            (DefinitionPickerKind::Usages, false) => {
+                SharedString::from(format!("Usages of {}", self.symbol))
+            }
+        }
+    }
+
+    /// Localized result count displayed beside the origin path.
+    #[must_use]
+    pub fn count_label(&self, chinese: bool) -> SharedString {
+        let count = self.candidates.len();
+        match (self.kind, chinese) {
+            (DefinitionPickerKind::Definition, true) => {
+                SharedString::from(format!("{count} 处定义"))
+            }
+            (DefinitionPickerKind::Definition, false) => {
+                SharedString::from(format!("{count} definitions"))
+            }
+            (DefinitionPickerKind::Usages, true) => SharedString::from(format!("{count} 处引用")),
+            (DefinitionPickerKind::Usages, false) => SharedString::from(format!("{count} usages")),
+        }
+    }
+}
+
+/// Anchored not-found bubble; it deliberately has no global notice payload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DefinitionNotFoundOverlay {
+    pub symbol: SharedString,
+    pub kind: DefinitionPickerKind,
+    pub anchor: Option<SymbolNavigationAnchor>,
+    pub generation: u64,
+}
+
+impl DefinitionNotFoundOverlay {
+    /// Returns the exact localized bubble text.
+    #[must_use]
+    pub fn message(&self, chinese: bool) -> SharedString {
+        match (self.kind, chinese) {
+            (DefinitionPickerKind::Definition, true) => {
+                SharedString::from(format!("未找到「{}」的定义", self.symbol))
+            }
+            (DefinitionPickerKind::Definition, false) => {
+                SharedString::from(format!("No definition found for \"{}\"", self.symbol))
+            }
+            (DefinitionPickerKind::Usages, true) => {
+                SharedString::from(format!("未找到「{}」的引用", self.symbol))
+            }
+            (DefinitionPickerKind::Usages, false) => {
+                SharedString::from(format!("No usages found for \"{}\"", self.symbol))
+            }
+        }
+    }
+}
+
 /// 新建标签类型菜单浮层状态。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewTabMenuOverlay {
@@ -347,6 +484,8 @@ pub enum TransientOverlayState {
     CommandPalette(CommandPaletteOverlay),
     QuickOpen(QuickOpenOverlay),
     StatusPicker(StatusPickerOverlay),
+    DefinitionPicker(DefinitionPickerOverlay),
+    DefinitionNotFound(DefinitionNotFoundOverlay),
     NewTabMenu(NewTabMenuOverlay),
     SplitMenu(SplitMenuOverlay),
     WorkspaceLinkCompletion(WorkspaceLinkCompletionOverlay),
@@ -361,6 +500,8 @@ impl TransientOverlayState {
             Self::CommandPalette(_) => "command_palette",
             Self::QuickOpen(_) => "quick_open",
             Self::StatusPicker(_) => "status_picker",
+            Self::DefinitionPicker(_) => "definition_picker",
+            Self::DefinitionNotFound(_) => "definition_not_found",
             Self::NewTabMenu(_) => "new_tab_menu",
             Self::SplitMenu(_) => "split_menu",
             Self::WorkspaceLinkCompletion(_) => "workspace_link_completion",
@@ -376,7 +517,10 @@ impl TransientOverlayState {
             Self::StatusPicker(picker) => Some(&picker.options),
             Self::NewTabMenu(menu) => Some(&menu.options),
             Self::SplitMenu(menu) => Some(&menu.options),
-            Self::QuickOpen(_) | Self::WorkspaceLinkCompletion(_) => None,
+            Self::QuickOpen(_)
+            | Self::WorkspaceLinkCompletion(_)
+            | Self::DefinitionPicker(_)
+            | Self::DefinitionNotFound(_) => None,
         }
     }
 
@@ -431,6 +575,11 @@ impl OverlayStack {
     #[must_use]
     pub fn transient(&self) -> Option<&TransientOverlayState> {
         self.transient.as_ref()
+    }
+
+    /// Mutable access for generation-checked picker selection updates.
+    pub(crate) fn transient_mut(&mut self) -> Option<&mut TransientOverlayState> {
+        self.transient.as_mut()
     }
 
     #[must_use]
@@ -537,6 +686,17 @@ impl OverlayStack {
             return false;
         }
         self.restore_focus_if_empty(window, cx);
+        true
+    }
+
+    /// Removes a transient without moving focus, for timer/caret-driven not-found dismissal.
+    pub(crate) fn dismiss_transient_without_focus(&mut self) -> bool {
+        if self.transient.take().is_none() {
+            return false;
+        }
+        if self.modal.is_none() {
+            self.saved_focus = None;
+        }
         true
     }
 

@@ -48,6 +48,7 @@ impl SourceLine {
         if refresh_preferred_x {
             self.update_preferred_visual_x_from_layout();
         }
+        self.reset_cursor_blink();
         cx.emit(SourceLineEvent::SelectionChanged {
             range: self.selected_range.clone(),
             reversed: self.selection_reversed,
@@ -72,6 +73,8 @@ impl SourceLine {
     ) {
         cx.stop_propagation();
         self.effective_focus_handle().focus(window, cx);
+        // Clicking is caret activity even when the offset or IME state does not change.
+        self.reset_cursor_blink();
         if self.ime.has_active_ime_composition() {
             return;
         }
@@ -128,6 +131,8 @@ impl SourceLine {
             self.multi_click_drag = None;
             (offset..offset, SelectionGranularity::Character, false)
         };
+        // Double/triple-click assign selection directly, so reconcile after the branch as well.
+        self.reset_cursor_blink();
         self.dispatch_pointer_drag(
             SourceLinePointerDrag::Start {
                 position: event.position,
@@ -181,6 +186,7 @@ impl SourceLine {
             return;
         };
         self.update_preferred_visual_x_from_layout();
+        self.reset_cursor_blink();
         cx.emit(SourceLineEvent::SelectionChanged {
             range: self.selected_range.clone(),
             reversed: self.selection_reversed,
@@ -482,6 +488,7 @@ impl SourceLine {
         if !self.dispatch_host_action(SourceLineHostAction::SelectAll, window, cx) {
             self.selected_range = 0..self.text.len();
             self.selection_reversed = false;
+            self.reset_cursor_blink();
             cx.emit(SourceLineEvent::SelectionChanged {
                 range: self.selected_range.clone(),
                 reversed: false,

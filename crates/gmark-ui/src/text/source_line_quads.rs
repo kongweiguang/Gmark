@@ -9,6 +9,7 @@ use gpui::{
     TextAlign, TextRun, UnderlineStyle, Window, WrappedLine, fill, point, px, size,
 };
 
+use super::ime::clamp_ime_range;
 use super::source_geometry::{cursor_bounds_for_offset, range_segment_bounds, wrapped_line_height};
 use super::source_layout::source_line_separator_x;
 use super::source_line::SourceLine;
@@ -21,6 +22,7 @@ pub(super) struct PreparedLineQuads {
     pub(super) indent_guide_quads: Vec<PaintQuad>,
     pub(super) occurrence_quads: Vec<PaintQuad>,
     pub(super) bracket_quads: Vec<PaintQuad>,
+    pub(super) symbol_hover_quads: Vec<PaintQuad>,
     pub(super) selection_quads: Vec<PaintQuad>,
     pub(super) find_match_quads: Vec<PaintQuad>,
     pub(super) cursor_quad: Option<PaintQuad>,
@@ -166,6 +168,8 @@ pub(super) fn build_line_quads(
         wb.accent_soft.opacity(0.75),
         Some(wb.accent.opacity(0.55)),
     );
+    let symbol_hover_quads =
+        build_symbol_hover_quads(input, &highlight_geometry, theme.colors.text_link);
 
     let has_projected = input
         .projected_selection
@@ -233,7 +237,9 @@ pub(super) fn build_line_quads(
         }
     }
 
-    let cursor_quad = if focused && selected_range.is_empty() && !lines.is_empty() {
+    let cursor_opacity = input.cursor_opacity();
+    let cursor_quad = if input.caret_paintable(focused) && cursor_opacity > 0.0 && !lines.is_empty()
+    {
         cursor_bounds_for_offset(
             lines,
             text_bounds,
@@ -243,8 +249,13 @@ pub(super) fn build_line_quads(
             TextAlign::Left,
             px(theme.dimensions.cursor_width),
         )
-        .map(|caret_bounds| fill(caret_bounds, wb.caret))
+        .map(|caret_bounds| {
+            let mut color = wb.caret;
+            color.a *= cursor_opacity;
+            fill(caret_bounds, color)
+        })
     } else {
+        // Skipping the quad in the hidden phase avoids paint work and keeps first-frame tests solid.
         None
     };
 
@@ -254,6 +265,7 @@ pub(super) fn build_line_quads(
         indent_guide_quads,
         occurrence_quads,
         bracket_quads,
+        symbol_hover_quads,
         selection_quads,
         find_match_quads,
         cursor_quad,
@@ -285,7 +297,19 @@ pub(super) fn paint_code_reading_quads(
     counts
 }
 
-/// Shaped-line geometry shared by occurrence and bracket overlay builders.
+/// Paints symbol hover underlines after glyphs so the accent remains crisp over selection fills.
+pub(super) fn paint_symbol_hover_quads(
+    quads: &mut PreparedLineQuads,
+    window: &mut Window,
+) -> usize {
+    let count = quads.symbol_hover_quads.len();
+    for quad in quads.symbol_hover_quads.drain(..) {
+        window.paint_quad(quad);
+    }
+    count
+}
+
+/// Shaped-line geometry shared by occurrence, bracket, and symbol hover overlay builders.
 struct RangeHighlightGeometry<'a> {
     lines: &'a [WrappedLine],
     display_text: &'a str,
@@ -332,6 +356,52 @@ fn range_highlight_quads(
         }
     }
     quads
+}
+
+/// Builds one thin underline per wrapped segment using the same range geometry as code overlays.
+///
+/// The source range is mapped through IME and clamped at the paint boundary only; shaped runs and
+/// layout cache keys are never mutated. Empty or invalid ranges naturally produce no quads.
+fn build_symbol_hover_quads(
+    input: &SourceLine,
+    geometry: &RangeHighlightGeometry<'_>,
+    color: Hsla,
+) -> Vec<PaintQuad> {
+    let Some(range) = input.symbol_hover_range.as_ref() else {
+        return Vec::new();
+    };
+    if range.is_empty() {
+        return Vec::new();
+    }
+    let visible_range = clamp_ime_range(
+        geometry.display_text,
+        input.ime_visible_range(range.clone()),
+    );
+    if visible_range.is_empty() {
+        return Vec::new();
+    }
+
+    range_segment_bounds(
+        geometry.lines,
+        geometry.text_bounds,
+        geometry.line_height,
+        geometry.display_text,
+        visible_range,
+        TextAlign::Left,
+    )
+    .into_iter()
+    .map(|segment| {
+        // Keep the hairline inside the visual row, directly below the glyph bottoms.
+        let top = (segment.bottom() - px(1.0)).max(segment.top());
+        fill(
+            Bounds::from_corners(
+                point(segment.left(), top),
+                point(segment.right(), segment.bottom()),
+            ),
+            color,
+        )
+    })
+    .collect()
 }
 
 /// Splits base plain-text shaping runs only around an active IME marked preedit range.

@@ -4,12 +4,14 @@
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::{
-    App, Bounds, Context, EventEmitter, FocusHandle, Focusable, Pixels, SharedString, Subscription,
-    Window, WrappedLine, px,
+    App, AsyncApp, Bounds, Context, EventEmitter, FocusHandle, Focusable, Pixels, SharedString,
+    Subscription, Task, WeakEntity, Window, WrappedLine, px,
 };
 
+use super::cursor_blink::{CURSOR_BLINK_INTERVAL, cursor_opacity_for_elapsed};
 use super::ime::{ImeCompositionState, clamp_ime_range};
 use super::source_layout::{
     SourceLayoutCacheKey, SourceLayoutIdentity, SourceLayoutMeasurement, SourceLineDecorationCache,
@@ -43,6 +45,7 @@ pub struct SourceLine {
     pub(super) active_search_highlight: Option<usize>,
     pub(super) bracket_highlights: Vec<Range<usize>>,
     pub(super) occurrence_highlights: Vec<Range<usize>>,
+    pub(super) symbol_hover_range: Option<Range<usize>>,
     pub(super) indent_guide_columns: Vec<usize>,
     pub(super) ime: ImeCompositionState,
     pub(super) host_action_handler: Option<HostActionHandler>,
@@ -61,10 +64,17 @@ pub struct SourceLine {
     pub(super) last_painted_find_quads: usize,
     /// Painted `(indent guide, occurrence, bracket)` quad counts for diagnostics.
     pub(super) last_painted_code_reading_quads: (usize, usize, usize),
+    pub(super) last_painted_symbol_hover_quads: usize,
     pub(super) is_selecting: bool,
     pub(super) drag_anchor: Option<usize>,
     pub(super) multi_click_drag: Option<MultiClickDragState>,
     pub(super) blur_subscription: Option<(FocusHandle, Subscription)>,
+    pub(super) focus_subscription: Option<(FocusHandle, Subscription)>,
+    pub(super) window_activation_subscription: Option<Subscription>,
+    pub(super) cursor_blink_epoch: Instant,
+    pub(super) cursor_blink_task: Option<Task<()>>,
+    pub(super) cursor_blink_window_active: bool,
+    pub(super) cursor_blink_focused: bool,
     pub(super) last_edit_from_ime: bool,
 }
 
@@ -102,6 +112,7 @@ impl SourceLine {
             active_search_highlight: None,
             bracket_highlights: Vec::new(),
             occurrence_highlights: Vec::new(),
+            symbol_hover_range: None,
             indent_guide_columns: Vec::new(),
             ime: ImeCompositionState::new(),
             host_action_handler: None,
@@ -119,10 +130,17 @@ impl SourceLine {
             last_painted_selection_quads: 0,
             last_painted_find_quads: 0,
             last_painted_code_reading_quads: (0, 0, 0),
+            last_painted_symbol_hover_quads: 0,
             is_selecting: false,
             drag_anchor: None,
             multi_click_drag: None,
             blur_subscription: None,
+            focus_subscription: None,
+            window_activation_subscription: None,
+            cursor_blink_epoch: Instant::now(),
+            cursor_blink_task: None,
+            cursor_blink_window_active: false,
+            cursor_blink_focused: false,
             last_edit_from_ime: false,
         }
     }
@@ -163,11 +181,120 @@ impl SourceLine {
     }
 
     /// Enables or disables read-only mode on this source line.
+    ///
+    /// Read-only transitions cancel the timer immediately; a later render can start it again if
+    /// editing is re-enabled while this line still owns effective focus in an active window.
     pub fn set_read_only(&mut self, read_only: bool) {
+        let changed = self.read_only != read_only;
         self.read_only = read_only;
-        if read_only && self.ime.has_active_ime_composition() {
-            let _ = self.ime.reject_stale();
+        if changed {
+            self.reset_cursor_blink();
         }
+        if read_only {
+            self.cursor_blink_task = None;
+            if self.ime.has_active_ime_composition() {
+                let _ = self.ime.reject_stale();
+            }
+        }
+    }
+
+    /// Returns the current caret alpha, keeping it solid during IME or whenever blinking is inactive.
+    #[must_use]
+    pub fn cursor_opacity(&self) -> f32 {
+        if self.ime.has_active_ime_composition() || self.cursor_blink_task.is_none() {
+            1.0
+        } else {
+            cursor_opacity_for_elapsed(self.cursor_blink_epoch.elapsed())
+        }
+    }
+
+    /// Returns whether this line currently owns a caret blink timer.
+    #[must_use]
+    pub fn has_cursor_blink_task(&self) -> bool {
+        self.cursor_blink_task.is_some()
+    }
+
+    /// Restarts the visible phase after caret, selection, focus, or edit activity.
+    ///
+    /// This deliberately does not spawn a timer without a window context. The next focus/render
+    /// reconciliation starts one only if the caret is actually eligible; a hidden caret stops now.
+    pub fn reset_cursor_blink(&mut self) {
+        self.cursor_blink_epoch = Instant::now();
+        if self.read_only || !self.caret_selection_allows_cursor() {
+            self.cursor_blink_task = None;
+        }
+    }
+
+    /// Tracks OS window activation and starts or stops blinking without waiting for another input.
+    pub fn set_cursor_blink_window_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        // Activation is an explicit visible-phase boundary even when the boolean is unchanged.
+        self.cursor_blink_epoch = Instant::now();
+        let focused = self.cursor_blink_focused;
+        self.sync_cursor_blink(focused, active, cx);
+        cx.notify();
+    }
+
+    /// Reconciles the single optional timer with the line's effective focus and caret eligibility.
+    pub(super) fn sync_cursor_blink(
+        &mut self,
+        focused: bool,
+        window_active: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let lifecycle_changed = focused != self.cursor_blink_focused
+            || window_active != self.cursor_blink_window_active;
+        self.cursor_blink_focused = focused;
+        self.cursor_blink_window_active = window_active;
+        if lifecycle_changed {
+            self.cursor_blink_epoch = Instant::now();
+        }
+
+        if focused && window_active && self.caret_paintable(focused) {
+            if self.cursor_blink_task.is_none() {
+                self.start_cursor_blink(cx);
+            }
+        } else {
+            // Dropping the handle cancels the future; mounted but inactive rows retain no timer.
+            self.cursor_blink_task = None;
+        }
+    }
+
+    /// Starts the shared 500ms two-phase timer after eligibility has been established by the caller.
+    fn start_cursor_blink(&mut self, cx: &mut Context<Self>) {
+        if self.cursor_blink_task.is_some() {
+            return;
+        }
+        self.cursor_blink_epoch = Instant::now();
+        self.cursor_blink_task = Some(cx.spawn(
+            async |this: WeakEntity<SourceLine>, cx: &mut AsyncApp| loop {
+                cx.background_executor().timer(CURSOR_BLINK_INTERVAL).await;
+                if this
+                    .update(
+                        cx,
+                        |_this: &mut SourceLine, cx: &mut Context<SourceLine>| {
+                            cx.notify();
+                        },
+                    )
+                    .is_err()
+                {
+                    break;
+                }
+            },
+        ));
+    }
+
+    /// Returns whether the active local/projected/IME selection leaves a caret to paint.
+    fn caret_selection_allows_cursor(&self) -> bool {
+        let (selection, _) = self.active_visible_selection();
+        selection.is_empty() || self.ime.has_active_ime_composition()
+    }
+
+    /// Returns whether this line can paint a caret for the supplied effective-focus state.
+    ///
+    /// Window activation is intentionally a timer constraint rather than a paint constraint: an
+    /// inactive window keeps a solid caret, while only an active editable line owns a blink task.
+    pub(super) fn caret_paintable(&self, focused: bool) -> bool {
+        focused && !self.read_only && self.caret_selection_allows_cursor()
     }
 
     /// Enables or disables soft wrapping (unwrapped lines pan horizontally around the caret).
@@ -295,6 +422,7 @@ impl SourceLine {
         }
         self.projected_selection = normalized;
         self.projected_selection_reversed = normalized_reversed;
+        self.reset_cursor_blink();
         cx.notify();
     }
 
@@ -311,6 +439,12 @@ impl SourceLine {
         cx: &mut Context<Self>,
     ) {
         self.host_input_focus_handle = handle;
+        // Focus subscriptions belong to the old effective handle and must not leak across bridges.
+        self.blur_subscription = None;
+        self.focus_subscription = None;
+        self.cursor_blink_focused = false;
+        self.cursor_blink_task = None;
+        self.reset_cursor_blink();
         cx.notify();
     }
 
@@ -397,6 +531,7 @@ impl SourceLine {
             self.selected_range = clamp_ime_range(self.text.as_ref(), original.range);
             self.selection_reversed = original.reversed && !self.selected_range.is_empty();
         }
+        self.reset_cursor_blink();
         cx.notify();
     }
 
@@ -480,5 +615,57 @@ impl SourceLine {
             return (projected.clone(), self.projected_selection_reversed);
         }
         (self.selected_range.clone(), self.selection_reversed)
+    }
+}
+
+#[cfg(test)]
+mod blink_regression_tests {
+    use super::SourceLine;
+    use crate::{
+        actions,
+        theme::{ThemeAppearance, ThemeManager, ThemePalette},
+        visual_preferences::VisualPreferencesManager,
+    };
+    use gmark_config::VisualAccessibilityPreferences;
+    use gpui::{CompositionEnd, EntityInputHandler, Focusable, TestAppContext};
+    use std::time::{Duration, Instant};
+
+    /// Backdating the epoch makes reset behavior deterministic without sleeping in the test runner.
+    #[gpui::test]
+    async fn caret_activity_resets_epoch_and_ime_stays_solid(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            actions::init(cx);
+            ThemeManager::init_with_preference(cx, ThemeAppearance::Dark, ThemePalette::Paper);
+            VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
+        });
+        let (view, cx) = cx.add_window_view(|_window, cx| SourceLine::new("abc".to_owned(), cx));
+        view.update_in(cx, |line, window, cx| {
+            window.activate_window();
+            let focus = line.focus_handle(cx);
+            focus.focus(window, cx);
+        });
+        cx.run_until_parked();
+
+        view.update_in(cx, |line, window, cx| {
+            assert!(line.has_cursor_blink_task());
+            line.cursor_blink_epoch = Instant::now() - Duration::from_millis(750);
+            assert_eq!(line.cursor_opacity(), 0.0);
+
+            line.move_to_with_preferred_x(1, None, cx);
+            assert_eq!(line.cursor_opacity(), 1.0);
+            line.cursor_blink_epoch = Instant::now() - Duration::from_millis(750);
+            line.replace_text_in_visible_range(1..1, "x", None, true, cx);
+            assert_eq!(line.cursor_opacity(), 1.0);
+
+            line.cursor_blink_epoch = Instant::now() - Duration::from_millis(750);
+            line.composition_started(window, cx);
+            line.replace_and_mark_text_in_range(None, "nihao", None, window, cx);
+            assert!(line.has_ime_composition());
+            line.cursor_blink_epoch = Instant::now() - Duration::from_millis(750);
+            assert_eq!(line.cursor_opacity(), 1.0);
+            line.composition_ended(CompositionEnd::Cancelled, window, cx);
+            assert_eq!(line.cursor_opacity(), 1.0);
+            assert!(line.cursor_blink_epoch.elapsed() < Duration::from_millis(500));
+        });
     }
 }

@@ -116,3 +116,77 @@ async fn overlays_are_paint_only_and_equality_guarded(cx: &mut TestAppContext) {
     });
     assert_eq!(notifications.get(), 0);
 }
+
+/// Verifies symbol hover underlines are paint-only, segmented, equality-guarded, and clearable.
+#[gpui::test]
+async fn symbol_hover_underlines_preserve_layout_and_clear_cleanly(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        actions::init(cx);
+        ThemeManager::init_with_preference(cx, ThemeAppearance::Dark, ThemePalette::Paper);
+        VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
+    });
+
+    // Keep the sample heap-backed: SourceLayoutCacheKey intentionally compares SharedString
+    // pointer identity, while short SmolStr values are inline and cloned by value.
+    let sample = "alpha alpha alpha\nbeta beta beta";
+    let hover_range = 0..sample.len();
+    let (view, cx) = cx.add_window_view(|_window, cx| SourceLine::new(sample.to_owned(), cx));
+    cx.run_until_parked();
+    view.update_in(cx, |_line, window, cx| window.blur(cx));
+    cx.run_until_parked();
+
+    let (initial_key, initial_misses, initial_hits) = view.read_with(cx, |line, _| {
+        (
+            line.layout_cache_key().cloned(),
+            line.layout_cache_misses(),
+            line.layout_cache_hits(),
+        )
+    });
+    assert!(initial_key.is_some());
+
+    let notifications = Rc::new(Cell::new(0usize));
+    let notifications_ref = Rc::clone(&notifications);
+    let _subscription = cx.update(|_window, app| {
+        app.observe(&view, move |_, _| {
+            notifications_ref.set(notifications_ref.get() + 1);
+        })
+    });
+
+    view.update_in(cx, |line, _window, cx| {
+        line.set_symbol_hover_range(Some(hover_range.clone()), cx);
+        assert_eq!(line.symbol_hover_range(), Some(&hover_range));
+    });
+    cx.run_until_parked();
+
+    let (painted, key, misses, hits) = view.read_with(cx, |line, _| {
+        (
+            line.last_painted_symbol_hover_quads(),
+            line.layout_cache_key().cloned(),
+            line.layout_cache_misses(),
+            line.layout_cache_hits(),
+        )
+    });
+    assert_eq!(painted, 2, "one underline per hard-line segment");
+    assert_eq!(key, initial_key, "hover must not reshape or change the key");
+    assert_eq!(misses, initial_misses);
+    assert!(hits > initial_hits, "the hover frame reuses shaped text");
+    assert!(notifications.get() > 0);
+
+    notifications.set(0);
+    view.update_in(cx, |line, _window, cx| {
+        line.set_symbol_hover_range(Some(hover_range.clone()), cx);
+    });
+    assert_eq!(notifications.get(), 0, "identical hover ranges are a no-op");
+    cx.run_until_parked();
+
+    view.update_in(cx, |line, _window, cx| {
+        line.set_symbol_hover_range(None, cx);
+        assert_eq!(line.symbol_hover_range(), None);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |line, _| {
+        assert_eq!(line.last_painted_symbol_hover_quads(), 0);
+        assert_eq!(line.layout_cache_key().cloned(), initial_key);
+        assert_eq!(line.layout_cache_misses(), initial_misses);
+    });
+}

@@ -48,6 +48,7 @@ pub(super) struct WrappedListKey {
 impl Render for SourceSurfaceView {
     /// Coordinates banners, overlays, code reading actions, and the appropriate virtual list.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.reconcile_symbol_hover(window, cx);
         self.flush_pending_pane_events(window, cx);
         self.maybe_schedule_fold_refresh(cx);
         self.maybe_schedule_symbol_refresh(cx);
@@ -144,6 +145,11 @@ impl Render for SourceSurfaceView {
             .id(("gmark-source-surface", cx.entity().entity_id()))
             .key_context(CODE_READING_SOURCE_LINE_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
+            .on_modifiers_changed(cx.listener(
+                |this, event: &gpui::ModifiersChangedEvent, window, cx| {
+                    this.handle_modifiers_changed(event, window, cx);
+                },
+            ))
             .relative()
             .size_full()
             .flex()
@@ -259,6 +265,7 @@ impl Render for SourceSurfaceView {
                     .w_full()
                     .overflow_hidden()
                     .on_scroll(cx.listener(move |this, event: &ScrollEvent, _window, cx| {
+                        this.handle_viewport_scroll(cx);
                         this.handle_scroll_wheel(
                             event,
                             row_height,
@@ -267,20 +274,28 @@ impl Render for SourceSurfaceView {
                             cx,
                         );
                     }))
+                    .on_mouse_exit(cx.listener(
+                        |this, event: &gpui::MouseExitEvent, _window, cx| {
+                            this.handle_symbol_hover_mouse_exit(event, cx);
+                        },
+                    ))
                     .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                         this.handle_vertical_scrollbar_drag(event, window, cx);
                         this.handle_horizontal_scrollbar_drag(event, cx);
                         this.handle_container_mouse_move(event, window, cx);
+                        this.handle_symbol_hover_mouse_move(event, window, cx);
                     }))
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                            this.handle_symbol_hover_mouse_up();
                             this.end_all_pointer_drags(window, cx);
                         }),
                     )
                     .on_mouse_up_out(
                         MouseButton::Left,
                         cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                            this.handle_symbol_hover_mouse_up();
                             this.end_all_pointer_drags(window, cx);
                         }),
                     )
@@ -355,6 +370,7 @@ impl SourceSurfaceView {
                         let visible = first..last.saturating_add(1);
                         if visible != this.last_visible_lines {
                             this.prune_distant_row_lines(visible.clone(), cx);
+                            this.clear_stale_symbol_hover(cx);
                         }
                         this.last_visible_lines = visible.clone();
                         this.schedule_highlight_for_visible(visible, cx);
@@ -447,6 +463,7 @@ impl SourceSurfaceView {
                                 let visible = first..last.saturating_add(1);
                                 if visible != view.last_visible_lines {
                                     view.prune_distant_row_lines(visible.clone(), cx);
+                                    view.clear_stale_symbol_hover(cx);
                                 }
                                 view.last_visible_lines = visible.clone();
                                 view.schedule_highlight_for_visible(visible, cx);

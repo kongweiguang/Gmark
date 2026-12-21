@@ -398,3 +398,50 @@ fn replace_literal_mode_does_not_expand_dollar_and_detects_concurrent_disk_chang
         "external edit foo changed len\n"
     );
 }
+
+#[test]
+fn search_and_symbol_navigation_always_exclude_git_and_worktrees_metadata() {
+    use gmark_source_tools::SourceLanguage;
+    use gmark_workbench::{SymbolNavigationKind, SymbolNavigationPlan, plan_symbol_navigation};
+
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path();
+    for directory in [".git", ".worktrees/alpha", "nested/.worktrees/beta", "src"] {
+        fs::create_dir_all(root.join(directory)).expect("metadata fixture directory");
+    }
+    for file in [
+        ".git/target.rs",
+        ".worktrees/alpha/target.rs",
+        "nested/.worktrees/beta/target.rs",
+        "src/visible.rs",
+    ] {
+        fs::write(root.join(file), "fn target() {}\n").expect("metadata fixture source");
+    }
+
+    let outcome = search_workspace_grouped(
+        root,
+        "target",
+        &WorkspaceSearchOptions {
+            respect_gitignore: false,
+            ..WorkspaceSearchOptions::default()
+        },
+        true,
+        &AtomicBool::new(false),
+    )
+    .expect("metadata exclusion search");
+    assert_eq!(outcome.matches.len(), 1);
+    assert_eq!(outcome.matches[0].relative_path, "src/visible.rs");
+
+    let plan = plan_symbol_navigation(
+        SymbolNavigationKind::GoToDefinition,
+        SourceLanguage::Rust,
+        "target",
+        &outcome.matches,
+    );
+    match plan {
+        SymbolNavigationPlan::Direct(candidate) => {
+            assert_eq!(candidate.relative_path, "src/visible.rs");
+        }
+        other => panic!("expected only the visible definition, got {other:?}"),
+    }
+}

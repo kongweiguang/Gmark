@@ -92,7 +92,17 @@ pub fn stable_node_hash(id: &str) -> u64 {
     hasher.finish()
 }
 
-/// 判断相对路径是否落入 `.git` 元数据目录。
+/// 判断相对路径是否落入搜索永久排除的元数据目录（`.git` / `.worktrees`）。
+#[must_use]
+pub fn workspace_path_is_excluded_metadata_dir(root: &Path, path: &Path) -> bool {
+    path.strip_prefix(root).is_ok_and(|relative| {
+        relative
+            .components()
+            .any(|component| matches!(component.as_os_str().to_str(), Some(".git" | ".worktrees")))
+    })
+}
+
+/// 判断相对路径是否落入 `.git` 元数据目录（现有树扫描语义保持不变）。
 #[must_use]
 pub fn workspace_path_is_git_metadata_dir(root: &Path, path: &Path) -> bool {
     path.strip_prefix(root).is_ok_and(|relative| {

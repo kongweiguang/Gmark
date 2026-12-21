@@ -418,6 +418,14 @@ pub struct OverlayMenuEntry {
     pub command: Option<DocumentCommand>,
 }
 
+/// Window-space anchor point (logical pixels, rounded) for positioning symbol navigation popovers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SymbolNavigationAnchor {
+    pub x: i32,
+    pub y: i32,
+    pub line_height: i32,
+}
+
 /// Cross-file zero-LSP symbol navigation request forwarded from a source pane to the workbench.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SymbolNavigationRequest {
@@ -427,6 +435,7 @@ pub enum SymbolNavigationRequest {
         origin_path: Option<PathBuf>,
         origin_line: usize,
         origin_col: usize,
+        anchor: Option<SymbolNavigationAnchor>,
     },
     FindUsages {
         symbol: String,
@@ -434,6 +443,7 @@ pub enum SymbolNavigationRequest {
         origin_path: Option<PathBuf>,
         origin_line: usize,
         origin_col: usize,
+        anchor: Option<SymbolNavigationAnchor>,
     },
 }
 

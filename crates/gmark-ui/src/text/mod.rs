@@ -3,6 +3,7 @@
 //! Shared GPUI plain-text editing primitives: [`TextInput`], [`SourceLine`], IME terminal state,
 //! line operations, and zero-reshape syntax-decoration layout caching.
 
+mod cursor_blink;
 pub mod ime;
 mod ime_codec;
 pub mod input;
@@ -22,6 +23,7 @@ mod source_line_nav;
 mod source_line_overlays;
 mod source_line_quads;
 
+pub use cursor_blink::{CURSOR_BLINK_INTERVAL, cursor_opacity_for_elapsed};
 pub use ime::{
     ImeCommitOutcome, ImeComposition, ImeCompositionOwner, ImeCompositionState, ImeEndOutcome,
     ImeFinishRequest, ImeOriginalSelection, ImePreeditRequest, ImeStageOutcome, clamp_ime_range,

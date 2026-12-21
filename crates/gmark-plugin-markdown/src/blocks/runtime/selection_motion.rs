@@ -7,8 +7,8 @@ use std::time::Instant;
 
 use gpui::{Bounds, Context, Pixels, Point, px};
 
-use super::editing::{CURSOR_BLINK_INTERVAL, cursor_opacity_for_elapsed};
 use super::*;
+use gmark_ui::text::{CURSOR_BLINK_INTERVAL, cursor_opacity_for_elapsed};
 
 impl Block {
     pub fn entry_offset_for_vertical_focus(

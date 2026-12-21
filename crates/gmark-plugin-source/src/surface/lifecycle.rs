@@ -8,6 +8,12 @@ impl Drop for SourceSurfaceView {
     /// 最后一个租约关闭时只异步投递 Flush/Checkpoint 屏障，不在 Drop 中等待或 join 阻塞 UI。
     fn drop(&mut self) {
         self.stop_drag_autoscroll();
+        self.jump_flash_generation = self.jump_flash_generation.wrapping_add(1);
+        self.jump_flash_task = None;
+        self.symbol_hover = None;
+        self.symbol_hover_subscriptions.clear();
+        self.symbol_hover_window_subscription = None;
+        self.symbol_hover_event_subscription = None;
         self.invalidate_symbols();
         if let Some(cancel) = self.fold_cancellation.take() {
             cancel.cancel();

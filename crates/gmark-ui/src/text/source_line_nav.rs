@@ -218,6 +218,7 @@ impl SourceLine {
         } else {
             self.update_preferred_visual_x_from_layout();
         }
+        self.reset_cursor_blink();
         cx.emit(SourceLineEvent::SelectionChanged {
             range: self.selected_range.clone(),
             reversed: false,
@@ -235,6 +236,7 @@ impl SourceLine {
         self.selected_range = clamped;
         self.selection_reversed = reversed && !self.selected_range.is_empty();
         self.update_preferred_visual_x_from_layout();
+        self.reset_cursor_blink();
         cx.emit(SourceLineEvent::SelectionChanged {
             range: self.selected_range.clone(),
             reversed: self.selection_reversed,
@@ -263,6 +265,7 @@ impl SourceLine {
         self.selected_range = clamp_ime_range(&updated, edit.selection.clone());
         self.selection_reversed = edit.reversed && !self.selected_range.is_empty();
         self.decoration_cache.clear();
+        self.reset_cursor_blink();
         cx.emit(SourceLineEvent::Edited {
             text: updated,
             selection: self.selected_range.clone(),
@@ -361,29 +364,64 @@ impl SourceLine {
         let base = ranges.get(line_idx).map_or(0, |r| r.start);
         clamp_ime_range(self.text.as_ref(), (base + local)..(base + local)).start
     }
-    fn ensure_blur_subscription(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Keeps focus and OS activation subscriptions aligned with the current effective focus handle.
+    fn ensure_lifecycle_subscriptions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let handle = self.effective_focus_handle().clone();
-        if self
+        let focus_subscriptions_current = self
             .blur_subscription
             .as_ref()
             .is_some_and(|(registered, _)| registered == &handle)
-        {
+            && self
+                .focus_subscription
+                .as_ref()
+                .is_some_and(|(registered, _)| registered == &handle);
+        if focus_subscriptions_current && self.window_activation_subscription.is_some() {
             return;
         }
-        let subscription = cx.on_blur(&handle, window, |this, window, cx| {
+
+        // Rebuild both focus subscriptions together when a host bridge changes its handle.
+        self.blur_subscription = None;
+        self.focus_subscription = None;
+        let on_focus = cx.on_focus(&handle, window, |this, window, cx| {
+            this.reset_cursor_blink();
+            let focused = this.is_input_focused(window);
+            let window_active = window.is_window_active();
+            this.sync_cursor_blink(focused, window_active, cx);
+            cx.notify();
+        });
+        let on_blur = cx.on_blur(&handle, window, |this, window, cx| {
+            // Stop synchronously; finishing IME or clearing a drag must not leave a timer behind.
+            this.cursor_blink_focused = false;
+            this.cursor_blink_task = None;
+            this.reset_cursor_blink();
             if this.ime.has_active_ime_composition() {
                 let _ = this.finish_ime_composition(window, cx);
             }
             this.clear_pointer_drag_state();
+            cx.notify();
         });
-        self.blur_subscription = Some((handle, subscription));
+        self.focus_subscription = Some((handle.clone(), on_focus));
+        self.blur_subscription = Some((handle, on_blur));
+
+        if self.window_activation_subscription.is_none() {
+            self.window_activation_subscription =
+                Some(cx.observe_window_activation(window, |this, window, cx| {
+                    // Refresh the tracked focus as activation can arrive before the next render.
+                    this.cursor_blink_focused = this.is_input_focused(window);
+                    let active = window.is_window_active();
+                    this.set_cursor_blink_window_active(active, cx);
+                }));
+        }
     }
 }
 
 impl Render for SourceLine {
     /// Renders the monospace source-line surface with keyboard actions, pointer selection, and host focus bridging.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.ensure_blur_subscription(window, cx);
+        self.ensure_lifecycle_subscriptions(window, cx);
+        let focused = self.is_input_focused(window);
+        let window_active = window.is_window_active();
+        self.sync_cursor_blink(focused, window_active, cx);
         let theme = cx.global::<ThemeManager>().current_arc();
         let mut root = div()
             .id(("gmark-source-line", cx.entity().entity_id()))

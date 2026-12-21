@@ -307,6 +307,20 @@ impl Render for Workbench {
                 }
                 this.balance_panes(cx);
             }))
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                let forward = match event.button {
+                    MouseButton::Navigate(NavigationDirection::Back) => false,
+                    MouseButton::Navigate(NavigationDirection::Forward) => true,
+                    _ => return,
+                };
+                // Root capture keeps editor children from swallowing native side buttons.
+                cx.stop_propagation();
+                if forward {
+                    let _ = this.navigate_forward(window, cx);
+                } else {
+                    let _ = this.navigate_back(window, cx);
+                }
+            }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.overlays.has_modal() {
                     return;

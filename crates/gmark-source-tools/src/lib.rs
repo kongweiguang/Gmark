@@ -43,8 +43,8 @@ pub use brackets::{
     find_identifier_occurrences, find_matching_bracket, indent_guide_columns,
 };
 pub use definition::{
-    DefinitionHit, filter_usage_line_matches, find_local_definitions, identifier_at_offset,
-    is_likely_definition_line,
+    DefinitionHit, NavigableIdentifier, filter_usage_line_matches, find_local_definitions,
+    identifier_at_offset, is_likely_definition_line, navigable_identifier_at_offset,
 };
 pub use lexical_fallback::{
     highlight_lexical, highlight_lexical_cancellable, highlight_lexical_source,

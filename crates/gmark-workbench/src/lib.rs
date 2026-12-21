@@ -30,18 +30,22 @@ pub use gmark_plugin_sdk::{
     PaneItemEvent, PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy,
     PluginFactoryRegistry, PluginFactoryRegistryError, PluginHostContext, PreparedSave, SaveMode,
     SettingsSectionContribution, SidebarPanelContribution, SplitViewHost, SplitViewState,
-    StatusBarContribution, StatusBarSegment, SymbolNavigationRequest,
+    StatusBarContribution, StatusBarSegment, SymbolNavigationAnchor, SymbolNavigationRequest,
 };
 pub use navigation::{
     MAX_NAVIGATION_SPOTS, NAVIGATION_FAR_LINES, NavigationHistory, NavigationSpot,
 };
 pub use overlay::{
-    CommandPaletteOverlay, ContextMenuOverlay, CustomModal, DiagramOverlayModal, DiagramZoomAction,
-    DocumentDiffModal, DropReplaceModal, EncodingConversionModal, ExportProgressModal,
-    ExternalConflictModal, InfoModal, ModalDialogState, NewTabMenuOverlay, OverlayDismissOutcome,
-    OverlayRenderCallbacks, OverlayStack, QuickOpenOverlay, ResourceTitleModal, SplitMenuOverlay,
-    StatusPickerOverlay, TableFragmentMergeModal, TableInsertModal, TransientOverlayState,
-    UnsavedChangesModal, WorkspaceLinkCompletionOverlay, WorkspaceOpModal, render_overlay_stack,
+    AnchoredOverlayLayout, CommandPaletteOverlay, ContextMenuOverlay, CustomModal,
+    DEFINITION_PICKER_MAX_LIST_HEIGHT, DEFINITION_PICKER_WIDTH, DefinitionNotFoundOverlay,
+    DefinitionPickerItem, DefinitionPickerKind, DefinitionPickerOverlay, DiagramOverlayModal,
+    DiagramZoomAction, DocumentDiffModal, DropReplaceModal, EncodingConversionModal,
+    ExportProgressModal, ExternalConflictModal, InfoModal, ModalDialogState, NewTabMenuOverlay,
+    OverlayArrowDirection, OverlayDismissOutcome, OverlayRenderCallbacks, OverlayStack,
+    QuickOpenOverlay, ResourceTitleModal, SplitMenuOverlay, StatusPickerOverlay,
+    TableFragmentMergeModal, TableInsertModal, TransientOverlayState, UnsavedChangesModal,
+    WorkspaceLinkCompletionOverlay, WorkspaceOpModal, definition_not_found_layout,
+    definition_picker_layout, render_overlay_stack,
 };
 pub use pane_tree::{
     DEFAULT_SPLIT_RATIO, FocusDirection, MAX_PANES, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, PaneError,
@@ -65,6 +69,6 @@ pub use workbench::{
     ResponsiveWorkbenchLayout, SaveAsPromptHandler, SaveAsPromptRequest, SidebarPresentation,
     SymbolNavigationCandidate, SymbolNavigationKind, SymbolNavigationPlan, ViewModeFallbackHandler,
     WORKBENCH_COMPACT_BREAKPOINT_PX, Workbench, WorkbenchEvent, filter_symbol_candidates,
-    plan_symbol_navigation, resolve_workbench_layout,
+    plan_symbol_navigation, resolve_workbench_layout, symbol_language_badge,
 };
 pub use workspace::{NoopWorkspaceSlot, WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};

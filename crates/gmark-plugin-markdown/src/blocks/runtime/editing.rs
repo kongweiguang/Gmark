@@ -2,13 +2,6 @@
 
 use super::*;
 
-pub(crate) const CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
-
-pub(crate) fn cursor_opacity_for_elapsed(elapsed: Duration) -> f32 {
-    let phase = elapsed.as_millis() / CURSOR_BLINK_INTERVAL.as_millis();
-    if phase.is_multiple_of(2) { 1.0 } else { 0.0 }
-}
-
 impl Block {
     pub fn mark_changed(&mut self, cx: &mut Context<Self>) {
         self.sync_edit_mode_from_kind();

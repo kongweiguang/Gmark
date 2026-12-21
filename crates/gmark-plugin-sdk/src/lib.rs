@@ -43,7 +43,7 @@ pub use types::{
     DocumentEditBlock, DocumentMenuContribution, DocumentMenuEntry, DocumentOpenRequest,
     ExportPayload, NoticeLevel, OutlineContribution, OutlineEntryContribution, OverlayMenuEntry,
     OverlayRequest, PaneItemEvent, PanePersistencePolicy, PreparedSave, SaveMode,
-    StatusBarContribution, StatusBarSegment, SymbolNavigationRequest,
+    StatusBarContribution, StatusBarSegment, SymbolNavigationAnchor, SymbolNavigationRequest,
 };
 pub use workspace_commands::{
     OUTLINE_JUMP_COMMAND_PREFIX, OutlineJumpTarget, PATH_DELETED_COMMAND_PREFIX,

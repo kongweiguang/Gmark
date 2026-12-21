@@ -163,3 +163,34 @@ fn relocate_updates_files_and_directory_descendants_and_clear_resets_everything(
     history.observe(spot("fresh.rs", 0), 1, false);
     assert_eq!(history.len(), 1, "clear also resets revision tracking");
 }
+
+/// Forced pointer checkpoints remain distinct below the keyboard-motion threshold, and a
+/// repeated click at the current spot cannot erase the available forward branch.
+#[test]
+fn forced_click_pairs_are_distinct_and_duplicate_clicks_preserve_forward_history() {
+    let a = NavigationSpot {
+        path: Some(PathBuf::from("a.rs")),
+        line: 2,
+        column: 4,
+    };
+    let b = NavigationSpot {
+        path: Some(PathBuf::from("a.rs")),
+        line: 5,
+        column: 2,
+    };
+    let mut history = NavigationHistory::new();
+    history.record_jump(a.clone());
+    history.record_jump(b.clone());
+    assert_eq!(history.len(), 2, "nearby forced clicks are distinct");
+    assert_eq!(history.go_back(), Some(a.clone()));
+    assert_eq!(history.go_forward(), Some(b.clone()));
+
+    assert_eq!(history.go_back(), Some(a.clone()));
+    history.record_jump(a.clone());
+    assert_eq!(history.len(), 2, "the same click target is not duplicated");
+    assert!(
+        history.can_go_forward(),
+        "a duplicate click must not truncate the forward branch"
+    );
+    assert_eq!(history.go_forward(), Some(b));
+}

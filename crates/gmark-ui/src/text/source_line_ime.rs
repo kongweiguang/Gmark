@@ -58,6 +58,8 @@ impl EntityInputHandler for SourceLine {
             self.text.as_ref(),
             selection,
         ) {
+            // Composition owns a solid caret from its first frame, independent of blink phase.
+            self.reset_cursor_blink();
             cx.notify();
         }
     }
@@ -108,6 +110,7 @@ impl EntityInputHandler for SourceLine {
             self.selection_reversed = original.reversed && !self.selected_range.is_empty();
             cx.emit(SourceLineEvent::ImeCompositionEnded { committed: false });
         }
+        self.reset_cursor_blink();
         cx.notify();
     }
 
@@ -124,6 +127,7 @@ impl EntityInputHandler for SourceLine {
         }
         match self.ime.commit_result(self.text.as_ref(), new_text, false) {
             ImeCommitOutcome::Buffered | ImeCommitOutcome::Rejected => {
+                self.reset_cursor_blink();
                 cx.notify();
                 return;
             }
@@ -141,6 +145,7 @@ impl EntityInputHandler for SourceLine {
                         cx,
                     );
                 }
+                self.reset_cursor_blink();
                 cx.emit(SourceLineEvent::ImeCompositionEnded { committed: true });
                 cx.notify();
                 return;
@@ -188,10 +193,15 @@ impl EntityInputHandler for SourceLine {
                     self.selected_range = clamp_ime_range(self.text.as_ref(), original.range);
                     self.selection_reversed = original.reversed && !self.selected_range.is_empty();
                 }
+                self.reset_cursor_blink();
                 cx.emit(SourceLineEvent::ImeCompositionEnded { committed: false });
                 cx.notify();
             }
-            ImeStageOutcome::Staged | ImeStageOutcome::RejectedStale => cx.notify(),
+            ImeStageOutcome::Staged | ImeStageOutcome::RejectedStale => {
+                // Preedit updates hold the caret solid; rejection still restores a visible phase.
+                self.reset_cursor_blink();
+                cx.notify();
+            }
             ImeStageOutcome::Ignored => {}
         }
     }
@@ -230,6 +240,8 @@ impl EntityInputHandler for SourceLine {
             }
             ImeEndOutcome::Rejected => false,
         };
+        // Both commit and cancellation begin a fresh visible phase after the composition ends.
+        self.reset_cursor_blink();
         cx.emit(SourceLineEvent::ImeCompositionEnded { committed });
         cx.notify();
     }
@@ -322,6 +334,7 @@ impl SourceLine {
         self.decoration_cache.clear();
         self.update_preferred_visual_x_from_layout();
         self.last_edit_from_ime = from_ime;
+        self.reset_cursor_blink();
         if emit_change {
             cx.emit(SourceLineEvent::Edited {
                 text: updated,

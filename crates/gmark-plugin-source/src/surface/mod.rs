@@ -72,7 +72,7 @@ use gmark_ui::i18n::I18nManager;
 use gmark_ui::text::{SourceLine, TextInput, TextInputEvent, TextInputOptions};
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, FocusHandle, ListAlignment, ListState, Pixels,
-    SharedString, Subscription, Task, UniformListScrollHandle, px,
+    Point, SharedString, Subscription, Task, UniformListScrollHandle, px,
 };
 
 use crate::folding::FoldProjectionIndex;
@@ -116,6 +116,16 @@ pub struct SourceSurfaceView {
     pub(super) selected_lines: Option<Range<usize>>,
     pub(super) cross_line_selection: Option<SourceTextRange>,
     pub(super) pointer_drag: Option<PointerDragSession>,
+    symbol_hover: Option<state::ActiveSymbolHover>,
+    pub(super) last_pointer_position: Option<Point<Pixels>>,
+    pub(super) last_pointer_pressed: bool,
+    pub(super) link_modifier_active: bool,
+    pub(super) symbol_hover_subscriptions: Vec<Subscription>,
+    pub(super) symbol_hover_window_subscription: Option<Subscription>,
+    pub(super) symbol_hover_event_subscription: Option<Subscription>,
+    pub(super) jump_flash_line: Option<usize>,
+    pub(super) jump_flash_generation: u64,
+    pub(super) jump_flash_task: Option<Task<()>>,
     pub(super) pending_shift_anchor: Option<SourceTextPoint>,
     pub(super) drag_autoscroll_active: bool,
     pub(super) drag_autoscroll_generation: u64,
@@ -352,6 +362,16 @@ impl SourceSurfaceView {
             selected_lines: Some(0..1),
             cross_line_selection: None,
             pointer_drag: None,
+            symbol_hover: None,
+            last_pointer_position: None,
+            last_pointer_pressed: false,
+            link_modifier_active: false,
+            symbol_hover_subscriptions: Vec::new(),
+            symbol_hover_window_subscription: None,
+            symbol_hover_event_subscription: None,
+            jump_flash_line: None,
+            jump_flash_generation: 0,
+            jump_flash_task: None,
             pending_shift_anchor: None,
             drag_autoscroll_active: false,
             drag_autoscroll_generation: 0,

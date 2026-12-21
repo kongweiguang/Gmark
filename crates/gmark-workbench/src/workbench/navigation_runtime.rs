@@ -57,12 +57,12 @@ impl Workbench {
         self.find_navigation_tab(path, cx).is_some() || self.navigation_open_router.is_some()
     }
 
-    /// Executes Alt+Left, restoring the previous spot without recording a feedback jump.
+    /// Executes Alt+Left or Mouse Back without recording a feedback jump.
     pub fn navigate_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.navigate_history(false, window, cx)
     }
 
-    /// Executes Alt+Right, restoring the next spot without recording a feedback jump.
+    /// Executes Alt+Right or Mouse Forward without recording a feedback jump.
     pub fn navigate_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.navigate_history(true, window, cx)
     }
@@ -233,12 +233,14 @@ impl Workbench {
         self.navigation_history.observe(spot, revision, forced);
     }
 
+    /// Restores one history entry through the shared keyboard/mouse pipeline.
     fn navigate_history(
         &mut self,
         forward: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.dismiss_definition_not_found(cx);
         let target = if forward {
             self.navigation_history.go_forward()
         } else {

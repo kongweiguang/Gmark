@@ -57,7 +57,8 @@ impl NavigationHistory {
     /// A revision change in the same file updates the current entry in place unless `forced`.
     /// File changes, line jumps of at least [`NAVIGATION_FAR_LINES`], and forced jumps truncate
     /// forward entries before adding a distinct spot. Other small motions update in place so a
-    /// subsequent back navigation returns to the location where the user actually was.
+    /// subsequent back navigation returns to the location where the user actually was. Re-observing
+    /// the exact current spot is a no-op and never truncates the forward branch.
     pub fn observe(&mut self, spot: NavigationSpot, revision: u64, forced: bool) {
         if self.spots.is_empty() {
             self.spots.push(spot.clone());
@@ -76,6 +77,10 @@ impl NavigationHistory {
             return;
         };
         let current_spot = self.spots[current_index].clone();
+        if current_spot == spot {
+            self.remember_revision(&spot, revision);
+            return;
+        }
         let same_file = current_spot.path == spot.path;
         let revision_changed =
             self.last_seen_revision
@@ -93,11 +98,7 @@ impl NavigationHistory {
         let far_motion = same_file && current_spot.line.abs_diff(spot.line) >= NAVIGATION_FAR_LINES;
         if !same_file || far_motion || forced {
             self.truncate_forward();
-            if self.spots.get(current_index) != Some(&spot) {
-                self.push_distinct(spot.clone());
-            } else {
-                self.current = Some(current_index);
-            }
+            self.push_distinct(spot.clone());
         } else {
             self.spots[current_index] = spot.clone();
         }
@@ -218,7 +219,7 @@ impl NavigationHistory {
         }
     }
 
-    /// Appends a spot and enforces the bound by dropping the oldest entry when necessary.
+    /// Appends a distinct spot, dropping the oldest entry first when at capacity.
     fn push_distinct(&mut self, spot: NavigationSpot) {
         if self.spots.len() >= MAX_NAVIGATION_SPOTS {
             self.spots.remove(0);

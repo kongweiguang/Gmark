@@ -5,6 +5,7 @@
 
 use std::ops::Range;
 
+use gmark_plugin_sdk::PaneItemEvent;
 use gmark_ui::text::{SourceLinePointerDrag, utf16_to_utf8};
 use gmark_ui::text_editing::{
     SelectionGranularity, clamp_grapheme_boundary, line_range_at, word_range_at,
@@ -45,6 +46,17 @@ impl SourceSurfaceView {
         self.pointer_drag.as_ref()
     }
 
+    /// Queues one forced checkpoint for a pointer-down landing spot; drag moves never call this.
+    fn record_pointer_navigation_spot(&mut self, line: usize, column: usize) {
+        self.queue_pane_event(PaneItemEvent::CursorJumped {
+            item_id: self.item_id,
+            file_path: self.file_path.clone(),
+            line,
+            column,
+            forced: true,
+        });
+    }
+
     /// Handles deferred pointer-drag lifecycle notifications emitted by a mounted [`SourceLine`].
     pub fn handle_line_pointer_drag(
         &mut self,
@@ -63,6 +75,7 @@ impl SourceSurfaceView {
             } => {
                 let row_text = self.row_text_string(line);
                 let clamped_offset = clamp_grapheme_boundary(&row_text, offset, false);
+                self.record_pointer_navigation_spot(line, clamped_offset);
                 if shift {
                     let anchor = self
                         .pending_shift_anchor
@@ -104,6 +117,9 @@ impl SourceSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if event.modifiers.control || event.modifiers.platform {
+            return;
+        }
         let clamped_line = line.min(self.line_count().saturating_sub(1));
         let row_len = self.row_text_string(clamped_line).len();
         if event.modifiers.shift {
@@ -113,6 +129,7 @@ impl SourceSurfaceView {
             } else {
                 0
             };
+            self.record_pointer_navigation_spot(clamped_line, focus_col);
             self.start_shift_pointer_drag(
                 anchor,
                 SourceTextPoint::new(clamped_line, focus_col),
@@ -124,6 +141,7 @@ impl SourceSurfaceView {
             return;
         }
         if event.click_count >= 2 {
+            self.record_pointer_navigation_spot(clamped_line, 0);
             self.start_unit_pointer_drag(
                 clamped_line,
                 0..row_len,
@@ -134,6 +152,7 @@ impl SourceSurfaceView {
             self.focus_mounted_line_handle(clamped_line, window, cx);
             return;
         }
+        self.record_pointer_navigation_spot(clamped_line, 0);
         self.focus_line_at(clamped_line, 0, window, cx);
         self.pointer_drag = Some(PointerDragSession {
             active: true,
@@ -155,9 +174,13 @@ impl SourceSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if event.modifiers.control || event.modifiers.platform {
+            return;
+        }
         let clamped_line = line.min(self.line_count().saturating_sub(1));
         let row_text = self.row_text_string(clamped_line);
         let line_len = row_text.len();
+        self.record_pointer_navigation_spot(clamped_line, line_len);
 
         if event.modifiers.shift {
             let anchor = self.current_selection_anchor_point();
@@ -438,5 +461,52 @@ impl SourceSurfaceView {
         let scroll = self.scroll_handle.0.borrow().base_handle.clone();
         let rel_x = f32::from(position.x - scroll.bounds().left()) + self.horizontal_scroll_px;
         if rel_x <= 0.0 { 0 } else { row_text.len() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gmark_config::VisualAccessibilityPreferences;
+    use gmark_document_core::FormatId;
+    use gmark_ui::theme::ThemeManager;
+    use gmark_ui::visual_preferences::VisualPreferencesManager;
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, TestAppContext, point, px};
+
+    use super::SourceSurfaceView;
+
+    /// Ctrl/Cmd-modified gutter and trailing-whitespace presses bail before drag initialization.
+    #[gpui::test]
+    fn modified_pointer_down_never_starts_a_selection_drag(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            ThemeManager::init(cx);
+            VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
+            gmark_ui::actions::init(cx);
+        });
+        let (view, visual) = cx.add_window_view(|_window, cx| {
+            SourceSurfaceView::new_untitled(
+                FormatId::PLAIN_TEXT,
+                "alpha beta\ngamma delta",
+                Default::default(),
+                cx,
+            )
+            .expect("create pointer fixture")
+        });
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                for modifiers in [Modifiers::control(), Modifiers::command()] {
+                    let event = MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: point(px(4.0), px(4.0)),
+                        modifiers,
+                        click_count: 1,
+                        first_mouse: false,
+                    };
+                    view.handle_gutter_mouse_down(0, &event, window, cx);
+                    assert!(!view.is_pointer_drag_active());
+                    view.handle_row_trailing_mouse_down(0, &event, window, cx);
+                    assert!(!view.is_pointer_drag_active());
+                }
+            });
+        });
     }
 }

@@ -10,13 +10,58 @@ use gmark_application::OpenEntryPoint;
 use gmark_document_core::FormatId;
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, PaneItemEvent, PaneItemEventSink,
-    PaneItemHandle as _, SymbolNavigationRequest,
+    PaneItemHandle as _, PaneItemId, SymbolNavigationRequest,
 };
 use gmark_plugin_source::{
-    SourceOpenOptions, SourcePluginFactory, SourceSurfaceConfig, SourceSurfaceView,
+    SourceOpenOptions, SourcePaneItemHandle, SourcePluginFactory, SourceSurfaceConfig,
+    SourceSurfaceView,
 };
-use gpui::{TestAppContext, point, px};
+use gmark_workbench::Workbench;
+use gpui::{
+    AppContext as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    NavigationDirection, Pixels, Point, TestAppContext, VisualTestContext, point, px,
+};
 use tempfile::TempDir;
+
+/// Sends a complete mouse click, then paints and drains deferred source/workbench events.
+fn send_click(
+    visual: &mut VisualTestContext,
+    position: Point<Pixels>,
+    button: MouseButton,
+    click_count: usize,
+    modifiers: Modifiers,
+) {
+    visual.simulate_event(MouseDownEvent {
+        button,
+        position,
+        modifiers,
+        click_count,
+        first_mouse: false,
+    });
+    visual.simulate_event(MouseUpEvent {
+        button,
+        position,
+        modifiers,
+        click_count,
+    });
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    visual.run_until_parked();
+}
+
+/// Returns the painted bounds of a mounted logical source line.
+fn line_bounds(
+    view: &gpui::Entity<SourceSurfaceView>,
+    visual: &mut VisualTestContext,
+    line: usize,
+) -> gpui::Bounds<Pixels> {
+    view.read_with(visual, |view, cx| {
+        view.mounted_line(line)
+            .expect("line mounted")
+            .read(cx)
+            .last_bounds()
+            .expect("line painted")
+    })
+}
 
 #[gpui::test]
 fn local_definition_jump_and_symbol_navigation_fallback_emit_correct_events(
@@ -315,4 +360,242 @@ fn context_menu_moves_authoritative_caret_to_the_clicked_row(cx: &mut TestAppCon
         assert_eq!(view.read(cx).active_line(), 1);
         assert_eq!(view.read(cx).cursor_line_and_column().0, 2);
     });
+}
+
+/// Real gutter clicks form forced checkpoints even only two lines apart; native side buttons
+/// restore those exact spots while repeated multi-clicks and replay events add no history noise.
+#[gpui::test]
+fn pointer_clicks_drive_root_mouse_back_forward_with_exact_spots(cx: &mut TestAppContext) {
+    common::init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("pointer_history.rs");
+    std::fs::write(&path, "zero\none\ntwo\nthree\nfour\n").expect("write source");
+    let (wb, visual) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    let surface = visual.update(|_window, cx| {
+        let item_id = PaneItemId::new();
+        let weak_wb = wb.downgrade();
+        let sink: PaneItemEventSink = Arc::new(move |event, window, cx| {
+            Workbench::enqueue_item_event(weak_wb.clone(), event, window, cx);
+        });
+        let options = SourceOpenOptions {
+            event_sink: Some(sink.clone()),
+            ..SourceOpenOptions::default()
+        };
+        let config = SourceSurfaceConfig {
+            item_id,
+            event_sink: Some(sink),
+            ..SourceSurfaceConfig::default()
+        };
+        let surface = cx.new(|cx| {
+            SourceSurfaceView::open_file(
+                path.clone(),
+                FormatId::PLAIN_TEXT,
+                Default::default(),
+                None,
+                config,
+                cx,
+            )
+            .expect("open pointer history source")
+        });
+        let item =
+            SourcePaneItemHandle::new(item_id, FormatId::PLAIN_TEXT, surface.clone(), options);
+        wb.update(cx, |wb, cx| {
+            let pane = wb.focused_pane_id();
+            wb.open_item_in_pane(pane, item.into_any(), true, cx)
+                .expect("open source in workbench");
+        });
+        surface
+    });
+    visual.update(|window, cx| {
+        let _ = window.draw(cx);
+        let _ = window.draw(cx);
+    });
+    visual.run_until_parked();
+
+    let bounds_a = line_bounds(&surface, visual, 1);
+    send_click(
+        visual,
+        point(px(10.0), bounds_a.center().y),
+        MouseButton::Left,
+        1,
+        Modifiers::none(),
+    );
+    let (len_after_a, current_after_a) = wb.read_with(visual, |wb, _| {
+        (
+            wb.navigation_history().len(),
+            wb.navigation_history()
+                .current()
+                .map(|spot| (spot.line, spot.column)),
+        )
+    });
+    assert_eq!(current_after_a, Some((1, 0)));
+
+    let bounds_b = line_bounds(&surface, visual, 3);
+    let point_b = point(px(10.0), bounds_b.center().y);
+    send_click(visual, point_b, MouseButton::Left, 1, Modifiers::none());
+    let len_after_b = wb.read_with(visual, |wb, _| {
+        assert_eq!(
+            wb.navigation_history()
+                .current()
+                .map(|spot| (spot.line, spot.column)),
+            Some((3, 0)),
+            "the second click is only two lines away but must be forced"
+        );
+        wb.navigation_history().len()
+    });
+    assert_eq!(len_after_b, len_after_a + 1);
+
+    for click_count in [2, 3] {
+        send_click(
+            visual,
+            point_b,
+            MouseButton::Left,
+            click_count,
+            Modifiers::none(),
+        );
+        assert_eq!(
+            wb.read_with(visual, |wb, _| wb.navigation_history().len()),
+            len_after_b,
+            "multi-click at one target must not add history entries"
+        );
+    }
+
+    let root = visual
+        .debug_bounds("gmark-workbench-root")
+        .expect("workbench root bounds");
+    send_click(
+        visual,
+        root.center(),
+        MouseButton::Navigate(NavigationDirection::Back),
+        1,
+        Modifiers::none(),
+    );
+    assert_eq!(
+        surface.read_with(visual, |view, _| view.cursor_line_and_column()),
+        (2, 1),
+        "Mouse Back restores click A exactly"
+    );
+    assert_eq!(
+        wb.read_with(visual, |wb, _| wb
+            .navigation_history()
+            .current()
+            .map(|spot| (spot.line, spot.column))),
+        Some((1, 0))
+    );
+    assert_eq!(
+        wb.read_with(visual, |wb, _| wb.navigation_history().len()),
+        len_after_b,
+        "back replay must not duplicate history"
+    );
+    assert!(wb.read_with(visual, |wb, _| wb.navigation_history().can_go_forward()));
+
+    send_click(
+        visual,
+        root.center(),
+        MouseButton::Navigate(NavigationDirection::Forward),
+        1,
+        Modifiers::none(),
+    );
+    assert_eq!(
+        surface.read_with(visual, |view, _| view.cursor_line_and_column()),
+        (4, 1),
+        "Mouse Forward restores click B exactly"
+    );
+    assert_eq!(
+        wb.read_with(visual, |wb, _| wb
+            .navigation_history()
+            .current()
+            .map(|spot| (spot.line, spot.column))),
+        Some((3, 0))
+    );
+    assert_eq!(
+        wb.read_with(visual, |wb, _| wb.navigation_history().len()),
+        len_after_b,
+        "forward replay must not duplicate history"
+    );
+    assert!(!wb.read_with(visual, |wb, _| wb.navigation_history().can_go_forward()));
+}
+
+/// A selection drag emits only its initial mouse-down checkpoint, never one per mouse move.
+#[gpui::test]
+fn pointer_drag_records_only_the_initial_mouse_down_anchor(cx: &mut TestAppContext) {
+    common::init_test_app(cx);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink_events = Arc::clone(&events);
+    let sink: PaneItemEventSink = Arc::new(move |event, _window, _cx| {
+        if let Ok(mut guard) = sink_events.lock() {
+            guard.push(event);
+        }
+    });
+    let config = SourceSurfaceConfig {
+        event_sink: Some(sink),
+        ..SourceSurfaceConfig::default()
+    };
+    let (view, visual) = cx.add_window_view(move |_window, cx| {
+        SourceSurfaceView::new_untitled(
+            FormatId::PLAIN_TEXT,
+            "alpha beta\ngamma delta\nepsilon zeta\nomega final",
+            config,
+            cx,
+        )
+        .expect("create drag source")
+    });
+    visual.update(|window, cx| {
+        let _ = window.draw(cx);
+        let _ = window.draw(cx);
+    });
+    visual.run_until_parked();
+    events.lock().expect("events").clear();
+
+    let bounds_a = line_bounds(&view, visual, 0);
+    let bounds_b = line_bounds(&view, visual, 2);
+    let start = point(bounds_a.left() + px(35.0), bounds_a.center().y);
+    let end = point(bounds_b.left() + px(45.0), bounds_b.center().y);
+    visual.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: start,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    visual.run_until_parked();
+    let initial = view.read_with(visual, |view, _| view.cursor_line_and_column());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    visual.run_until_parked();
+
+    for position in [point(start.x, end.y), end] {
+        visual.simulate_event(MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::none(),
+        });
+    }
+    visual.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position: end,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+    });
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    visual.run_until_parked();
+
+    let recorded = events.lock().expect("events");
+    let jumps = recorded
+        .iter()
+        .filter(|event| matches!(event, PaneItemEvent::CursorJumped { .. }))
+        .collect::<Vec<_>>();
+    assert_eq!(jumps.len(), 1, "drag moves must not emit cursor jumps");
+    match jumps[0] {
+        PaneItemEvent::CursorJumped {
+            line,
+            column,
+            forced,
+            ..
+        } => {
+            assert_eq!(*line, initial.0.saturating_sub(1));
+            assert_eq!(*column, initial.1.saturating_sub(1));
+            assert!(*forced, "pointer anchors are explicit checkpoints");
+        }
+        other => panic!("expected cursor jump, got {other:?}"),
+    }
 }

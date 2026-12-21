@@ -23,7 +23,8 @@ use super::source_layout::{
 };
 use super::source_line::SourceLine;
 use super::source_line_quads::{
-    LineQuadContext, PreparedLineQuads, build_base_runs, build_line_quads, paint_code_reading_quads,
+    LineQuadContext, PreparedLineQuads, build_base_runs, build_line_quads,
+    paint_code_reading_quads, paint_symbol_hover_quads,
 };
 use crate::theme::ThemeManager;
 
@@ -61,6 +62,7 @@ pub(super) struct SourceLinePrepaintState {
     quads: PreparedLineQuads,
     line_height: Pixels,
     hitbox: Hitbox,
+    symbol_hover_active: bool,
 }
 
 impl Element for SourceLineElement {
@@ -279,6 +281,7 @@ impl Element for SourceLineElement {
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = window.line_height().max(px(18.0));
         let focused = input.is_input_focused(window);
+        let symbol_hover_active = input.symbol_hover_range.is_some();
         let (selected_range, reversed) = input.active_visible_selection();
         let cursor = if reversed {
             selected_range.start
@@ -346,6 +349,7 @@ impl Element for SourceLineElement {
             quads,
             line_height,
             hitbox,
+            symbol_hover_active,
         }
     }
 
@@ -362,7 +366,13 @@ impl Element for SourceLineElement {
         cx: &mut App,
     ) {
         if prepaint.hitbox.is_hovered(window) {
-            window.set_cursor_style(CursorStyle::IBeam, &prepaint.hitbox);
+            // Symbol hover is paint-only hit feedback; ordinary source editing keeps the I-beam.
+            let cursor_style = if prepaint.symbol_hover_active {
+                CursorStyle::PointingHand
+            } else {
+                CursorStyle::IBeam
+            };
+            window.set_cursor_style(cursor_style, &prepaint.hitbox);
         }
 
         let focus_handle = self.input.read(cx).effective_focus_handle().clone();
@@ -462,6 +472,8 @@ impl Element for SourceLineElement {
             y += wrapped_line_height(line, line_height);
         }
 
+        let painted_symbol_hover_quads = paint_symbol_hover_quads(&mut prepaint.quads, window);
+
         if focus_handle.is_focused(window)
             && let Some(cursor) = prepaint.quads.cursor_quad.take()
         {
@@ -486,6 +498,7 @@ impl Element for SourceLineElement {
             input.last_painted_selection_quads = painted_selection_quads;
             input.last_painted_find_quads = painted_find_quads;
             input.last_painted_code_reading_quads = painted_code_reading_quads;
+            input.last_painted_symbol_hover_quads = painted_symbol_hover_quads;
         });
     }
 }
