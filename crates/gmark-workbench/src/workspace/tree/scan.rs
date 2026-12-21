@@ -76,6 +76,10 @@ pub struct WorkspaceScanResult {
     pub all_files: Vec<PathBuf>,
     /// True when a limit or read failure prevented a complete snapshot.
     pub truncated: bool,
+    /// 仅记录自身直接子项确实被截断或读取失败的目录路径；
+    /// 不同于 `truncated`（后者也包含快照/索引受深度、条目或检查预算影响），
+    /// 仅为惰性展开而延迟的目录不在此列。
+    pub truncated_dirs: Vec<PathBuf>,
 }
 
 /// 在后台安全扫描工作区目录树；采用广度优先（按层）遍历并在预算/深度边界无缝退化为惰性目录。
@@ -109,6 +113,7 @@ pub fn scan_workspace(
     let mut entry_count = 0usize;
     let mut all_files = Vec::new();
     let mut truncated = false;
+    let mut truncated_dirs: Vec<PathBuf> = Vec::new();
     let max_inspected = options.max_entries.saturating_mul(8).max(16_384);
     let mut inspected_entries = 0usize;
 
@@ -182,6 +187,9 @@ pub fn scan_workspace(
             }
             if has_visible {
                 truncated = true;
+                if task.depth == 0 {
+                    push_unique_dir(&mut truncated_dirs, &root_path);
+                }
             }
             continue;
         }
@@ -211,6 +219,7 @@ pub fn scan_workspace(
             }
             DirectReadOutcome::Unreadable => {
                 truncated = true;
+                push_unique_dir(&mut truncated_dirs, &task.dir_path);
                 if let Some(node) = node_at_path_mut(&mut root_node, &task.node_path) {
                     node.children_loaded = true;
                     node.has_children = false;
@@ -221,6 +230,7 @@ pub fn scan_workspace(
 
         if batch.had_io_error {
             truncated = true;
+            push_unique_dir(&mut truncated_dirs, &task.dir_path);
         }
 
         // For non-root directories, if direct entries overflow the remaining global budget,
@@ -236,6 +246,9 @@ pub fn scan_workspace(
         }
         if batch.limit_exceeded {
             truncated = true;
+            if task.depth == 0 {
+                push_unique_dir(&mut truncated_dirs, &root_path);
+            }
         }
 
         let mut entries = batch.entries;
@@ -347,7 +360,15 @@ pub fn scan_workspace(
         tree: root_node,
         all_files,
         truncated,
+        truncated_dirs,
     })
+}
+
+/// 将目录路径按路径身份去重后记入截断目录列表。
+fn push_unique_dir(dirs: &mut Vec<PathBuf>, path: &Path) {
+    if !dirs.iter().any(|existing| path_identity_eq(existing, path)) {
+        dirs.push(path.to_path_buf());
+    }
 }
 
 /// 扫描单个目录的直接子节点（用于惰性加载被忽略目录或预算/深度延迟目录的展开）。

@@ -579,7 +579,7 @@ impl WorkspaceSidebarView {
                 .and_then(|tree| find_node_by_path(tree, parent))
                 .map(|node| node.id.clone())
                 .unwrap_or_else(|| file_node_id(parent));
-            self.lazy_truncated_dirs.contains(&parent_id)
+            self.truncated_dir_ids.contains(&parent_id)
         });
         if let Some(tree) = self.file_tree.as_mut() {
             let _ = remove_workspace_path(tree, deleted_path);
@@ -595,7 +595,7 @@ impl WorkspaceSidebarView {
                 .is_some_and(|raw| path_identity_is_within(Path::new(raw), deleted_path))
         };
         self.expanded.retain(|id| !is_descendant_node_id(id));
-        self.lazy_truncated_dirs
+        self.truncated_dir_ids
             .retain(|id| !is_descendant_node_id(id));
         self.loading_dirs
             .retain(|key| !path_identity_is_within(Path::new(key), deleted_path));

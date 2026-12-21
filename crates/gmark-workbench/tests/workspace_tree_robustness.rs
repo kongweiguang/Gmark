@@ -52,19 +52,14 @@ fn truncated_sidebar_still_renders_visible_tree_rows_with_positive_bounds(cx: &m
     init_sidebar_test(cx);
     let temp = TempDir::new().expect("temp dir");
     let root = temp.path().to_path_buf();
-    // Create a directory deeper than WORKSPACE_SCAN_MAX_DEPTH? Even simpler:
-    // create an ignored dir with 1 file, or force truncation via a depth > 64 chain
-    // so scan_root_sync sets scan_truncated = true cleanly via real public API.
-    let mut deep = root.join("deep");
-    for idx in 0..70 {
-        deep = deep.join(format!("d{idx}"));
+    // Five direct files with max_entries=2 genuinely truncate the root's own listing.
+    for idx in 0..5 {
+        fs::write(root.join(format!("file_{idx}.txt")), "content").expect("root file");
     }
-    fs::create_dir_all(&deep).expect("deep directory chain");
-    fs::write(deep.join("leaf.txt"), "leaf").expect("deep leaf");
-    fs::write(root.join("README.md"), "# hello\n").expect("readme");
 
     let (sidebar, visual_cx) = cx.add_window_view(|_window, cx| {
         let mut view = WorkspaceSidebarView::new(cx);
+        view.set_scan_max_entries(2);
         view.scan_root_sync(root.clone(), cx)
             .expect("truncated initial scan");
         view
@@ -72,23 +67,23 @@ fn truncated_sidebar_still_renders_visible_tree_rows_with_positive_bounds(cx: &m
     visual_cx.simulate_resize(size(px(1280.0), px(800.0)));
     visual_cx.update(|window, cx| window.draw(cx).clear(cx));
 
-    let (truncated, root_row_selector, readme_row_selector) = visual_cx.update(|_window, cx| {
+    let (truncated, root_row_selector, child_row_selector) = visual_cx.update(|_window, cx| {
         sidebar.read_with(cx, |view, cx| {
             let rows = view.visible_rows(cx);
             let root_row = rows.iter().find(|r| r.depth == 0).expect("root row");
-            let readme_row = rows
-                .iter()
-                .find(|r| r.label == "README.md")
-                .expect("README.md row");
+            let child_row = rows.iter().find(|r| r.depth == 1).expect("child row");
             (
                 view.scan_truncated(),
                 format!("wb-tree-row-{}", stable_node_hash(&root_row.id)),
-                format!("wb-tree-row-{}", stable_node_hash(&readme_row.id)),
+                format!("wb-tree-row-{}", stable_node_hash(&child_row.id)),
             )
         })
     });
 
-    assert!(truncated, "deep workspace should trigger scan_truncated");
+    assert!(
+        truncated,
+        "directly truncated root should trigger scan_truncated"
+    );
     let banner_bounds = visual_cx
         .debug_bounds("wb-workspace-scan-truncated")
         .expect("truncation notice must render");
@@ -98,7 +93,7 @@ fn truncated_sidebar_still_renders_visible_tree_rows_with_positive_bounds(cx: &m
     );
 
     let root_row_selector: &'static str = Box::leak(root_row_selector.into_boxed_str());
-    let readme_row_selector: &'static str = Box::leak(readme_row_selector.into_boxed_str());
+    let child_row_selector: &'static str = Box::leak(child_row_selector.into_boxed_str());
     let root_bounds = visual_cx
         .debug_bounds(root_row_selector)
         .expect("root tree row must render even when truncated");
@@ -106,11 +101,11 @@ fn truncated_sidebar_still_renders_visible_tree_rows_with_positive_bounds(cx: &m
         f32::from(root_bounds.size.height) > 0.0,
         "root tree row must have positive height when truncated"
     );
-    let readme_bounds = visual_cx
-        .debug_bounds(readme_row_selector)
+    let child_bounds = visual_cx
+        .debug_bounds(child_row_selector)
         .expect("child tree row must render even when truncated");
     assert!(
-        f32::from(readme_bounds.size.height) > 0.0,
+        f32::from(child_bounds.size.height) > 0.0,
         "child tree row must have positive height when truncated"
     );
     assert!(
@@ -405,7 +400,10 @@ fn budget_deferred_non_ignored_dir_reveals_lazily(cx: &mut TestAppContext) {
     let canonical_target = normalize_workspace_path(&deep_target);
     visual_cx.update(|_window, cx| {
         sidebar.update(cx, |view, cx| {
-            assert!(view.scan_truncated());
+            assert!(
+                !view.scan_truncated(),
+                "deferred huge dir must not surface a false truncation banner"
+            );
             let rows = view.visible_rows(cx);
             let huge_row = rows
                 .iter()
@@ -441,6 +439,48 @@ fn budget_deferred_non_ignored_dir_reveals_lazily(cx: &mut TestAppContext) {
             assert!(!view.has_pending_reveal_target());
         });
     });
+}
+
+/// Deep depth-deferred workspaces must not surface a false truncation banner because no
+/// directory's own direct listing was actually cut off.
+#[gpui::test]
+fn deep_or_deferred_workspace_does_not_show_false_truncation_banner(cx: &mut TestAppContext) {
+    init_sidebar_test(cx);
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path().to_path_buf();
+    let mut deep = root.join("aaa_deep_chain");
+    for idx in 0..68 {
+        deep = deep.join(format!("d{idx}"));
+    }
+    fs::create_dir_all(&deep).expect("deep directory chain");
+    fs::write(deep.join("leaf.md"), "# leaf\n").expect("deep leaf");
+    fs::write(root.join("README.md"), "# root\n").expect("readme");
+    fs::create_dir_all(root.join("src")).expect("src dir");
+    fs::write(root.join("src/main.rs"), "fn main() {}").expect("main");
+
+    let (sidebar, visual_cx) = cx.add_window_view(|_window, cx| {
+        let mut view = WorkspaceSidebarView::new(cx);
+        view.scan_root_sync(root.clone(), cx)
+            .expect("deep initial scan");
+        view
+    });
+    visual_cx.simulate_resize(size(px(1280.0), px(800.0)));
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    visual_cx.update(|_window, cx| {
+        sidebar.read_with(cx, |view, _| {
+            assert!(
+                !view.scan_truncated(),
+                "depth-deferred directories must not report scan_truncated"
+            );
+        });
+    });
+    assert!(
+        visual_cx
+            .debug_bounds("wb-workspace-scan-truncated")
+            .is_none(),
+        "depth-deferred workspace must not render the truncation banner"
+    );
 }
 
 /// Lazy single-directory scanning must reject a canonical directory outside the workspace root.

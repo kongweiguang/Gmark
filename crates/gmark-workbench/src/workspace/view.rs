@@ -21,12 +21,13 @@ use gpui::{
 use crate::workbench::Workbench;
 
 use super::file_ops::{UnconfiguredTrashPort, WorkspaceDeletePlan, WorkspaceTrashPort};
-use super::paths::{normalize_workspace_path, path_identity_eq, path_identity_key};
+use super::paths::{file_node_id, normalize_workspace_path, path_identity_eq, path_identity_key};
 use super::routing::{WorkspaceAction, WorkspaceActionSink};
 use super::tree::{
     VisibleTreeRow, WORKSPACE_SCAN_MAX_ENTRIES, WorkspaceScanOptions, WorkspaceScanResult,
     WorkspaceScanState, WorkspaceTreeNode, scan_workspace,
 };
+use super::view_lazy::find_node_by_path;
 use super::view_search::WorkspaceSearchPanelState;
 
 pub(super) const SIDEBAR_DEFAULT_WIDTH: f32 = 256.0;
@@ -167,11 +168,10 @@ pub struct WorkspaceSidebarView {
     pub(super) active_tab: WorkspaceSidebarTab,
     pub(super) show_hidden_files: bool,
     pub(super) scan_max_entries: usize,
-    pub(super) scan_truncated: bool,
-    /// 可见展开行中是否存在惰性截断目录；在 `rebuild_visible_rows` 一次计算保持 `scan_truncated` O(1)。
+    /// 可见展开行中是否存在自身直接子项被截断的目录；在 `rebuild_visible_rows` 一次计算保持 `scan_truncated` O(1)。
     pub(super) has_visible_truncated_dir: bool,
-    /// Node IDs whose lazy directory loads reported truncation; cleared when collapsed or rescanned.
-    pub(super) lazy_truncated_dirs: HashSet<String>,
+    /// 自身直接子项确实被截断或不可读的目录节点 ID 集合（全量扫描与惰性加载统一来源）。
+    pub(super) truncated_dir_ids: HashSet<String>,
     /// 父目录身份键到变更代次的映射；并发创建/删除后使旧惰性加载结果失效并重载。
     pub(super) dir_mutation_versions: HashMap<String, u64>,
     /// Normalized path keys of directories currently running an in-flight lazy load.
@@ -240,9 +240,8 @@ impl WorkspaceSidebarView {
             active_tab: WorkspaceSidebarTab::Files,
             show_hidden_files: false,
             scan_max_entries: WORKSPACE_SCAN_MAX_ENTRIES,
-            scan_truncated: false,
             has_visible_truncated_dir: false,
-            lazy_truncated_dirs: HashSet::new(),
+            truncated_dir_ids: HashSet::new(),
             dir_mutation_versions: HashMap::new(),
             loading_dirs: HashSet::new(),
             root: None,
@@ -333,8 +332,7 @@ impl WorkspaceSidebarView {
         self.selected_path = None;
         self.focused_file_path = None;
         self.expanded.clear();
-        self.scan_truncated = false;
-        self.lazy_truncated_dirs.clear();
+        self.truncated_dir_ids.clear();
         self.loading_dirs.clear();
         self.dir_mutation_versions.clear();
         self.pending_reveal_target = None;
@@ -473,11 +471,20 @@ impl WorkspaceSidebarView {
         }
         let root_id = result.tree.id.clone();
         let applied_revision = TreeRevision::new(&result.root, generation);
+        let truncated_dirs = result.truncated_dirs;
         self.root = Some(result.root);
         self.file_tree = Some(result.tree);
         self.all_files = result.all_files;
-        self.scan_truncated = result.truncated;
-        self.lazy_truncated_dirs.clear();
+        self.truncated_dir_ids.clear();
+        for dir in &truncated_dirs {
+            let node_id = self
+                .file_tree
+                .as_ref()
+                .and_then(|tree| find_node_by_path(tree, dir))
+                .map(|node| node.id.clone())
+                .unwrap_or_else(|| file_node_id(dir));
+            self.truncated_dir_ids.insert(node_id);
+        }
         self.loading_dirs.clear();
         self.dir_mutation_versions.clear();
         self.expanded.insert(root_id);
@@ -504,10 +511,10 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 返回当前快照是否因上限或局部读取失败而不完整（含当前处于展开可见态的惰性截断目录）。
+    /// 返回当前是否存在可见展开目录，其自身直接子项确实因上限或读取失败而被截断。
     #[must_use]
     pub fn scan_truncated(&self) -> bool {
-        self.scan_truncated || self.has_visible_truncated_dir
+        self.has_visible_truncated_dir
     }
 
     /// 返回最近一次 `reveal_active_file` 滚动定位的行索引（供 GPUI 测试确定性断言）。

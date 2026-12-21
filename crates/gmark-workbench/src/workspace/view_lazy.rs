@@ -210,9 +210,9 @@ impl WorkspaceSidebarView {
                     match scanned {
                         Ok((children, truncated)) => {
                             if truncated {
-                                view.lazy_truncated_dirs.insert(dir_id);
+                                view.truncated_dir_ids.insert(dir_id);
                             } else {
-                                view.lazy_truncated_dirs.remove(&dir_id);
+                                view.truncated_dir_ids.remove(&dir_id);
                             }
                             view.merge_lazy_children(&dir_path_clone, children);
                             view.reconcile_expanded_unloaded_dirs(cx);

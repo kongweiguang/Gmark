@@ -92,7 +92,7 @@ impl WorkspaceSidebarView {
             .unwrap_or_default();
         self.has_visible_truncated_dir = rows
             .iter()
-            .any(|row| row.expanded && self.lazy_truncated_dirs.contains(&row.id));
+            .any(|row| row.expanded && self.truncated_dir_ids.contains(&row.id));
         self.cached_visible_rows = Arc::new(rows);
     }
 
