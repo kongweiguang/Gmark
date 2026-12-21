@@ -343,6 +343,104 @@ pub fn collect_pane_rects(node: &PaneNode, rect: PaneRect, out: &mut Vec<(PaneId
     }
 }
 
+/// 将整棵树投影为指定像素容器 `(width, height)` 下的确定性几何矩形列表。
+///
+/// 与 `collect_pane_rects` 的区别：每层拆分比例经过 `ratio_resolver` 解析为
+/// **有效比例**（尊重像素最小约束），与 `render_pane_node` 使用完全相同的几何数学，
+/// 保证方向键焦点导航与实际渲染布局一致，绝不因原始偏好比例与有效比例漂移而选错相邻窗格。
+///
+/// `ratio_resolver` 签名为 `(axis, preferred_ratio, first, second, container_span) -> effective_ratio`，
+/// 调用方应传入 `resolve_effective_split_ratio`。
+pub fn collect_pane_rects_in_bounds(
+    node: &PaneNode,
+    width: f32,
+    height: f32,
+    ratio_resolver: &impl Fn(SplitAxis, f32, &PaneNode, &PaneNode, f32) -> f32,
+    out: &mut Vec<(PaneId, PaneRect)>,
+) {
+    collect_pane_rects_in_bounds_at(
+        node,
+        0.0,
+        0.0,
+        f64::from(width),
+        f64::from(height),
+        ratio_resolver,
+        out,
+    );
+}
+
+/// `collect_pane_rects_in_bounds` 的递归内部实现，携带当前节点的像素原点与尺寸。
+fn collect_pane_rects_in_bounds_at(
+    node: &PaneNode,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    ratio_resolver: &impl Fn(SplitAxis, f32, &PaneNode, &PaneNode, f32) -> f32,
+    out: &mut Vec<(PaneId, PaneRect)>,
+) {
+    match node {
+        PaneNode::Leaf(id) => out.push((*id, PaneRect { x, y, w, h })),
+        PaneNode::Split {
+            axis,
+            ratio,
+            first,
+            second,
+        } => {
+            let span = match axis {
+                SplitAxis::Horizontal => w as f32,
+                SplitAxis::Vertical => h as f32,
+            };
+            let effective = ratio_resolver(*axis, *ratio, first, second, span);
+            let available = (span - 1.0).max(1.0);
+            match axis {
+                SplitAxis::Horizontal => {
+                    let first_width = f64::from(available * effective);
+                    collect_pane_rects_in_bounds_at(
+                        first,
+                        x,
+                        y,
+                        first_width,
+                        h,
+                        ratio_resolver,
+                        out,
+                    );
+                    collect_pane_rects_in_bounds_at(
+                        second,
+                        x + first_width + 1.0,
+                        y,
+                        (w - first_width - 1.0).max(0.0),
+                        h,
+                        ratio_resolver,
+                        out,
+                    );
+                }
+                SplitAxis::Vertical => {
+                    let first_height = f64::from(available * effective);
+                    collect_pane_rects_in_bounds_at(
+                        first,
+                        x,
+                        y,
+                        w,
+                        first_height,
+                        ratio_resolver,
+                        out,
+                    );
+                    collect_pane_rects_in_bounds_at(
+                        second,
+                        x,
+                        y + first_height + 1.0,
+                        w,
+                        (h - first_height - 1.0).max(0.0),
+                        ratio_resolver,
+                        out,
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// 在给定方向上寻找最近且共边重叠的相邻叶子；若无共边重叠则退化为方向前方的最近中心叶子。
 pub(crate) fn choose_adjacent_pane(
     from: PaneId,

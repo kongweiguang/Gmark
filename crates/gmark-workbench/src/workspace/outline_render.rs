@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use gmark_ui::{
+    controls::ui_tooltip,
     theme::{SurfaceKind, ThemeManager},
     visual_preferences::VisualPreferencesManager,
 };
@@ -146,6 +147,14 @@ fn render_sidebar_with_header(
             let toggle_cb = on_toggle.clone();
             let toggle_id = row.entry.id.clone();
 
+            // 缩进上限基于侧栏实际宽度动态计算：为边框(1px)+滚动内边距(16px)+
+            // 行内边距(16px)+chevron(16px)+间隙(4px)共 53px 固定开销预留空间，
+            // 并保证标签至少剩余 72px 可读宽度，深层级在 160px 最小宽度下绝不塌陷。
+            let max_indent = (state.width - 125.0).max(0.0);
+            let indent_px = (row.depth as f32 * OUTLINE_INDENT_PX).min(max_indent);
+            let label_tip: SharedString = row.entry.title.clone();
+            let label_selector = format!("wb-outline-label-{}", row.entry.id);
+
             let chevron = if row.has_children {
                 let icon_path = if row.collapsed {
                     CHEVRON_RIGHT_ICON
@@ -181,8 +190,10 @@ fn render_sidebar_with_header(
                 .id(("wb-outline-entry", row_hash))
                 .debug_selector(move || row_selector.clone())
                 .w_full()
+                .min_w(px(0.0))
+                .overflow_hidden()
                 .h(px(OUTLINE_ROW_HEIGHT))
-                .pl(px(8.0 + row.depth as f32 * OUTLINE_INDENT_PX))
+                .pl(px(8.0 + indent_px))
                 .pr(px(8.0))
                 .rounded(px(6.0))
                 .flex()
@@ -191,9 +202,11 @@ fn render_sidebar_with_header(
                 .cursor_pointer()
                 .bg(if is_active { wb.selection } else { transparent })
                 .hover(|this| this.bg(wb.control_hover))
+                .tooltip(move |_window, cx| ui_tooltip(label_tip.clone(), cx))
                 .child(chevron)
                 .child(
                     div()
+                        .debug_selector(move || label_selector.clone())
                         .flex_1()
                         .min_w(px(0.0))
                         .overflow_hidden()

@@ -3,21 +3,25 @@
 //! 工作台统一边界拖拽：左右停靠侧栏与多窗格拆分线共享同一预览/提交状态机。
 //!
 //! 关键不变量：
-//! - 拖拽期间只更新 `preview_*` 预览值，绝不写入插槽偏好；松手且 `moved == true` 才提交，
-//!   保证 Escape 可干净取消、无操作点击不会覆盖被压缩的偏好宽度；
-//! - 拖拽侧按 `preview_width` 渲染、对侧冻结在 `opposite_effective_width`， dragging 一侧绝不推挤另一侧；
+//! - 拖拽期间只更新 `preview_*` 预览值，绝不写入插槽偏好；松手时按**净变化阈值**提交，
+//!   保证 Escape 可干净取消、无操作点击与拖走再拖回绝不覆盖被压缩的偏好宽度；
+//! - 拖拽侧按 `preview_width` 渲染、对侧冻结在 `opposite_effective_width`，dragging 一侧绝不推挤另一侧；
+//! - 若拖拽起点对侧偏好被压缩（`opposite_was_compressed`），提交时同步写回对侧有效宽度，
+//!   保证鼠标松开前后几何完全一致（零 release jump）；
 //! - 8px 命中区跨越 1px 边框居中，内部 2px 强调条仅改变颜色绝不改变布局边界；
-//! - 所有交互绝不调用 `window.focus(...)`，不得抢占搜索框等现有键盘焦点。
+//! - 所有交互绝不调用 `window.focus(...)`，不得抢占搜索框等现有键盘焦点；
+//! - 窗口尺寸/树拓扑/模态变化时自动取消活动拖拽，绝不残留陈旧的 `span`/`path`/`opposite_effective_width`。
 
 use gpui::{prelude::FluentBuilder, *};
 
-use crate::chrome::{WORKBENCH_TITLEBAR_HEIGHT, WorkbenchChromeSlot};
+use crate::chrome::WorkbenchChromeSlot;
 use crate::pane_tree::{MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, PaneNode, SplitAxis};
 
 use super::Workbench;
 use super::sidebar_layout::{
-    DOCUMENT_SIDEBAR_DEFAULT_WIDTH, SidebarSide, WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
-    resolve_effective_split_ratio, resolve_sidebar_drag_width,
+    DOCUMENT_SIDEBAR_DEFAULT_WIDTH, SIDEBAR_DRAG_COMMIT_EPSILON, SPLIT_DRAG_COMMIT_EPSILON,
+    SidebarSide, WORKSPACE_SIDEBAR_DEFAULT_WIDTH, resolve_effective_split_ratio,
+    resolve_sidebar_drag_width,
 };
 
 /// 缩放手柄命中区宽度（px）：居中跨越 1px 边框，两侧各延伸约 4px。
@@ -26,6 +30,10 @@ const RESIZE_HANDLE_HIT_PX: f32 = 8.0;
 const RESIZE_ACCENT_BAR_PX: f32 = 2.0;
 /// 预览值变化小于该阈值时跳过通知，避免高频鼠标移动刷爆重绘。
 const PREVIEW_EPSILON: f32 = 0.1;
+/// 窗口内容尺寸变化超过该阈值（px）时取消活动拖拽，避免陈旧几何误提交。
+const DRAG_LIFECYCLE_SIZE_EPSILON: f32 = 0.5;
+/// 判断对侧偏好是否被压缩的阈值（px）：偏好超出有效宽度该值以上视为被压缩。
+const OPPOSITE_COMPRESSED_EPSILON: f32 = 0.5;
 
 /// 当前正在进行的工作台级边界拖拽会话。
 #[derive(Clone, Debug)]
@@ -35,8 +43,20 @@ pub(super) enum WorkbenchResizeDrag {
         start_x: f32,
         start_effective_width: f32,
         opposite_effective_width: f32,
+        /// 拖拽起点时对侧侧栏是否处于停靠态（只有停靠态才可能被压缩）。
+        opposite_docked: bool,
+        /// 拖拽起点时对侧偏好宽度是否被窗口压缩（仅当对侧停靠且偏好 > 有效宽度 + 0.5px）。
+        opposite_was_compressed: bool,
+        /// 拖拽起点时的内容区尺寸，用于窗口缩放时取消陈旧拖拽。
+        start_content_size: (f32, f32),
+        /// 拖拽起点时实测/解析的编辑区宽度，用于预览期间按绝对几何计算 pane 容器宽度，
+        /// 绝不累加 delta 到已反映上一预览帧的 `last_pane_tree_bounds`。
+        start_editor_width: f32,
+        /// 拖拽起点时的树拓扑修订号，用于检测拖拽期间树结构变化。
+        topology_revision: u64,
+        /// 发起拖拽的窗口 ID，用于将 Escape 拦截器限定到该窗口。
+        drag_window_id: WindowId,
         preview_width: f32,
-        moved: bool,
     },
     PaneSplit {
         path: Vec<bool>,
@@ -45,7 +65,17 @@ pub(super) enum WorkbenchResizeDrag {
         start_ratio: f32,
         preview_ratio: f32,
         span: f32,
-        moved: bool,
+        /// 拖拽起点时的内容区尺寸，用于窗口缩放时取消陈旧拖拽。
+        start_content_size: (f32, f32),
+        /// 拖拽起点时的 pane 容器尺寸，用于窗口缩放时取消陈旧拖拽。
+        start_pane_size: (f32, f32),
+        /// 拖拽起点时是否处于紧凑布局；仅当紧凑状态发生变化时才取消，
+        /// 保证用户在 <900px 紧凑窗口内仍可正常拖拽拆分线。
+        start_is_compact: bool,
+        /// 拖拽起点时的树拓扑修订号，用于检测拖拽期间树结构变化。
+        topology_revision: u64,
+        /// 发起拖拽的窗口 ID，用于将 Escape 拦截器限定到该窗口。
+        drag_window_id: WindowId,
     },
 }
 
@@ -133,22 +163,29 @@ pub(super) fn split_node_span(
 }
 
 impl Workbench {
-    /// 使用不含客户端边框的内容尺寸，避免分隔线拖动时按阴影区域稀释比例。
+    /// 返回 `PaneTree` 容器的可用宽高：优先使用实测边界（`last_pane_tree_bounds`），
+    /// 首帧尚未绘制时回退到内容尺寸估算（仅在 Chrome 元素实际存在时扣除标题栏/状态栏高度）。
     ///
-    /// 侧栏拖拽预览期间编辑区宽度必须跟随 `preview_width`（对侧冻结），
-    /// 保证同一时刻发起的分屏拖拽按预览几何 1:1 跟随指针。
+    /// 侧栏拖拽预览期间编辑区宽度按拖拽起点的绝对几何计算：
+    /// `width = start_editor_width + start_effective_width - preview_width`，
+    /// 对左右侧栏统一适用，绝不累加 delta 到已反映上一预览帧的 `last_pane_tree_bounds`，
+    /// 保证同一时刻发起的分屏拖拽按预览几何 1:1 跟随指针且无符号错误/累积漂移。
     pub(super) fn pane_tree_container_size(
         &self,
         window: &Window,
         status_bar_height: f32,
     ) -> (f32, f32) {
-        let (content_width, content_height) = super::layout::workbench_content_size(window);
+        let (_content_width, content_height) = super::layout::workbench_content_size(window);
         let layout = self.responsive_layout(window);
         let mut geometry = self.sidebar_geometry_for_layout(window, layout);
+
+        // 侧栏拖拽预览期间：编辑区宽度按起点绝对几何推导，绝不基于实测 bounds 累加 delta。
         if let Some(WorkbenchResizeDrag::Sidebar {
             side,
             preview_width,
             opposite_effective_width,
+            start_effective_width,
+            start_editor_width,
             ..
         }) = &self.modal_aux.resize_drag
         {
@@ -162,16 +199,162 @@ impl Workbench {
                     geometry.effective.document = *preview_width;
                 }
             }
+            // 统一公式：编辑区宽度 = 起点编辑区宽度 + 起点拖拽侧宽度 - 预览宽度。
+            // 左侧栏变宽 → 编辑区变窄；右侧栏变宽 → 编辑区同样变窄（符号由公式自然处理）。
             geometry.editor_width =
-                (content_width - geometry.effective.workspace - geometry.effective.document)
-                    .max(0.0);
+                (start_editor_width + start_effective_width - preview_width).max(1.0);
         }
+
+        // 拖拽期间直接使用推导出的编辑区宽度，绝不读取可能已包含上一预览帧的实测 bounds。
+        if matches!(
+            self.modal_aux.resize_drag,
+            Some(WorkbenchResizeDrag::Sidebar { .. })
+        ) {
+            let width = geometry.editor_width.max(1.0);
+            let mut height = content_height;
+            if self.modal_aux.last_has_titlebar {
+                height -= crate::chrome::WORKBENCH_TITLEBAR_HEIGHT;
+            }
+            if self.modal_aux.last_has_status_bar && status_bar_height > 0.0 {
+                height -= status_bar_height;
+            }
+            return (width, height.max(1.0));
+        }
+
+        // 优先使用实测边界：垂直拆分手柄与物理分隔线严格对齐，不受标题栏/状态栏高度假设影响。
+        if let Some(bounds) = self.modal_aux.last_pane_tree_bounds.get() {
+            let measured_w = f32::from(bounds.size.width);
+            let measured_h = f32::from(bounds.size.height);
+            return (measured_w.max(1.0), measured_h.max(1.0));
+        }
+
+        // 首帧回退：仅在实际存在对应 Chrome 元素时才扣除其高度。
         let width = geometry.editor_width.max(1.0);
-        let height = (content_height - WORKBENCH_TITLEBAR_HEIGHT - status_bar_height).max(1.0);
-        (width, height)
+        let mut height = content_height;
+        if self.modal_aux.last_has_titlebar {
+            height -= crate::chrome::WORKBENCH_TITLEBAR_HEIGHT;
+        }
+        if self.modal_aux.last_has_status_bar && status_bar_height > 0.0 {
+            height -= status_bar_height;
+        }
+        (width, height.max(1.0))
+    }
+
+    /// 检查活动拖拽的生命周期有效性：窗口尺寸变化、树拓扑变化、模态打开或侧栏停靠态变化时取消拖拽。
+    ///
+    /// 返回 `true` 表示拖拽仍然有效，`false` 表示已取消或原本不存在。
+    /// 在 `render` 起点、`apply_resize_drag_move` 入口与 `finish_resize_drag` 提交前调用，
+    /// 保证陈旧的 `opposite_effective_width`/`span`/`path` 绝不被提交到错误目标。
+    pub(super) fn validate_resize_drag_lifecycle(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(drag) = self.modal_aux.resize_drag.clone() else {
+            return false;
+        };
+        let mut should_cancel = self.overlays.has_modal();
+        if !should_cancel {
+            let (content_width, content_height) = super::layout::workbench_content_size(window);
+            let layout = self.responsive_layout(window);
+            match &drag {
+                WorkbenchResizeDrag::Sidebar {
+                    side,
+                    opposite_docked,
+                    start_content_size,
+                    topology_revision,
+                    ..
+                } => {
+                    // 内容区尺寸变化 > 0.5px、树拓扑 revisions 变化或进入紧凑布局 → 取消。
+                    if (content_width - start_content_size.0).abs() > DRAG_LIFECYCLE_SIZE_EPSILON
+                        || (content_height - start_content_size.1).abs()
+                            > DRAG_LIFECYCLE_SIZE_EPSILON
+                        || self.pane_tree.topology_revision() != *topology_revision
+                        || layout.is_compact
+                    {
+                        should_cancel = true;
+                    } else {
+                        // 拖拽的侧栏必须仍处于停靠态，否则取消。
+                        let still_docked = match side {
+                            SidebarSide::Workspace => layout.workspace_sidebar.is_docked(),
+                            SidebarSide::Document => layout.document_sidebar.is_docked(),
+                        };
+                        if !still_docked {
+                            should_cancel = true;
+                        } else {
+                            // 对侧停靠态发生变化（如被压缩的对侧在拖拽中被关闭）→ 取消，
+                            // 防止 finish_resize_drag 把陈旧的 opposite_effective_width
+                            // 提交到已隐藏的对侧侧栏。
+                            let current_opposite_docked = match side {
+                                SidebarSide::Workspace => layout.document_sidebar.is_docked(),
+                                SidebarSide::Document => layout.workspace_sidebar.is_docked(),
+                            };
+                            if current_opposite_docked != *opposite_docked {
+                                should_cancel = true;
+                            }
+                        }
+                    }
+                }
+                WorkbenchResizeDrag::PaneSplit {
+                    path,
+                    axis,
+                    start_content_size,
+                    start_pane_size,
+                    start_is_compact,
+                    topology_revision,
+                    ..
+                } => {
+                    // 内容区尺寸变化 > 0.5px、树拓扑 revisions 变化、
+                    // 或紧凑状态相对拖拽起点发生翻转 → 取消。
+                    // 注意：紧凑窗口内发起的拆分拖拽必须允许继续（start_is_compact == true
+                    // 且当前仍是紧凑态时不取消），仅在跨越 900px 断点时才取消。
+                    if (content_width - start_content_size.0).abs() > DRAG_LIFECYCLE_SIZE_EPSILON
+                        || (content_height - start_content_size.1).abs()
+                            > DRAG_LIFECYCLE_SIZE_EPSILON
+                        || self.pane_tree.topology_revision() != *topology_revision
+                        || layout.is_compact != *start_is_compact
+                    {
+                        should_cancel = true;
+                    } else {
+                        // pane 容器尺寸不得漂移（窗口缩放已由 content_size 检查覆盖，
+                        // 此处防御性检查实测 bounds 是否与起点一致）。
+                        let (pane_w, pane_h) = self.pane_tree_container_size(window, 0.0);
+                        if (pane_w - start_pane_size.0).abs() > DRAG_LIFECYCLE_SIZE_EPSILON
+                            || (pane_h - start_pane_size.1).abs() > DRAG_LIFECYCLE_SIZE_EPSILON
+                        {
+                            should_cancel = true;
+                        } else {
+                            // 目标路径必须仍指向同轴向的拆分节点。
+                            match find_split_node_at_path(self.pane_tree.root(), path) {
+                                Some((current_axis, _, _)) if current_axis == *axis => {}
+                                _ => should_cancel = true,
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if should_cancel {
+            self.clear_resize_drag_state(cx);
+            return false;
+        }
+        // 防御性检查：拖拽必须属于当前窗口，跨窗口的陈旧状态绝不继续有效。
+        let drag_window_matches = match &drag {
+            WorkbenchResizeDrag::Sidebar { drag_window_id, .. }
+            | WorkbenchResizeDrag::PaneSplit { drag_window_id, .. } => {
+                window.window_handle().window_id() == *drag_window_id
+            }
+        };
+        if !drag_window_matches {
+            self.clear_resize_drag_state(cx);
+            return false;
+        }
+        true
     }
 
     /// 渲染居中于命中区内的 2px 强调条：默认透明、悬停 `accent_hover`、拖拽中 `accent`，纯颜色变化零布局偏移。
+    ///
+    /// 活动拖拽时禁用 `group_hover`，保证强调色绝不被悬停色覆盖。
     fn render_resize_accent_bar(
         is_row_resize: bool,
         group: SharedString,
@@ -179,10 +362,13 @@ impl Workbench {
         accent: Hsla,
         accent_hover: Hsla,
     ) -> AnyElement {
-        let bar = div()
-            .bg(gpui::transparent_black())
-            .group_hover(group, move |s| s.bg(accent_hover))
-            .when(is_active_drag, move |s| s.bg(accent));
+        let bar = if is_active_drag {
+            div().bg(accent)
+        } else {
+            div()
+                .bg(gpui::transparent_black())
+                .group_hover(group, move |s| s.bg(accent_hover))
+        };
         if is_row_resize {
             bar.h(px(RESIZE_ACCENT_BAR_PX)).w_full().into_any_element()
         } else {
@@ -194,6 +380,9 @@ impl Workbench {
     ///
     /// 手柄以 `effective_width - 4px` 居中跨越侧栏边界：左右各 4px 命中区与 2px 强调条
     /// 均位于侧栏和 pane 树容器之上，既不裁剪也不遮挡，且不占任何布局空间。
+    /// `.occlude()` 保证手柄覆盖的半区点击绝不穿透到底层窗格抢占焦点。
+    /// `on_mouse_up`/`on_mouse_up_out` 与拆分手柄一致，保证快速 down+up 即使在下一帧
+    /// 背景重绘之前到达也绝不会残留陈旧的武装拖拽。
     fn render_sidebar_resize_handle(
         &self,
         side: SidebarSide,
@@ -227,6 +416,7 @@ impl Workbench {
             .absolute()
             .top_0()
             .bottom_0()
+            .occlude()
             .when(side == SidebarSide::Workspace, |el| {
                 el.left(px(width - 4.0))
             })
@@ -240,6 +430,16 @@ impl Workbench {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    // 活动模态弹窗期间忽略一切缩放交互。
+                    if this.overlays.has_modal() {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    // 三击及以上：忽略，绝不再武装拖拽或重复重置。
+                    if event.click_count >= 3 {
+                        cx.stop_propagation();
+                        return;
+                    }
                     // 双击重置为默认偏好宽度，且绝不残留拖拽状态。
                     if event.click_count == 2 {
                         match listen_side {
@@ -252,7 +452,7 @@ impl Workbench {
                                     .set_document_sidebar_width(DOCUMENT_SIDEBAR_DEFAULT_WIDTH);
                             }
                         }
-                        this.modal_aux.resize_drag = None;
+                        this.clear_resize_drag_state(cx);
                         cx.stop_propagation();
                         cx.notify();
                         return;
@@ -274,16 +474,66 @@ impl Workbench {
                             (geometry.effective.document, geometry.effective.workspace)
                         }
                     };
+                    // 对侧是否停靠：只有停靠态的对侧才可能被窗口压缩，
+                    // 已关闭（Hidden）的对侧偏好宽度绝不能被拖拽提交覆盖。
+                    let opposite_docked = match listen_side {
+                        SidebarSide::Workspace => layout.document_sidebar.is_docked(),
+                        SidebarSide::Document => layout.workspace_sidebar.is_docked(),
+                    };
+                    // 判断对侧偏好是否被压缩：仅当对侧停靠且偏好宽度超出有效宽度 0.5px 以上。
+                    let opposite_preferred = match listen_side {
+                        SidebarSide::Workspace => this
+                            .chrome_slot
+                            .document_sidebar_width()
+                            .unwrap_or(DOCUMENT_SIDEBAR_DEFAULT_WIDTH),
+                        SidebarSide::Document => this
+                            .workspace_slot
+                            .sidebar_width()
+                            .unwrap_or(WORKSPACE_SIDEBAR_DEFAULT_WIDTH),
+                    };
+                    let opposite_was_compressed = opposite_docked
+                        && opposite_preferred
+                            > opposite_effective_width + OPPOSITE_COMPRESSED_EPSILON;
+                    let (content_width, content_height) =
+                        super::layout::workbench_content_size(window);
+                    let drag_window_id = window.window_handle().window_id();
+                    let topology_revision = this.pane_tree.topology_revision();
+                    // 捕获拖拽起点时的编辑区宽度（实测优先、回退解析值），
+                    // 供预览期间按绝对几何计算 pane 容器宽度，绝不累加 delta。
+                    let start_editor_width = this
+                        .modal_aux
+                        .last_pane_tree_bounds
+                        .get()
+                        .map(|bounds| f32::from(bounds.size.width))
+                        .unwrap_or(geometry.editor_width);
                     this.modal_aux.resize_drag = Some(WorkbenchResizeDrag::Sidebar {
                         side: listen_side,
                         start_x: f32::from(event.position.x),
                         start_effective_width,
                         opposite_effective_width,
+                        opposite_docked,
+                        opposite_was_compressed,
+                        start_content_size: (content_width, content_height),
+                        start_editor_width,
+                        topology_revision,
+                        drag_window_id,
                         preview_width: start_effective_width,
-                        moved: false,
                     });
+                    this.arm_resize_drag_escape_interceptor(window, cx);
                     cx.notify();
                     cx.stop_propagation();
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.finish_resize_drag(window, cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.finish_resize_drag(window, cx);
                 }),
             )
             .child(Self::render_resize_accent_bar(
@@ -336,6 +586,7 @@ impl Workbench {
     ///
     /// `first_span` 以 `first_span - 3.5px` 居中跨过 1px 分隔线；作为 `second` 之后的绝对子元素，
     /// 两侧 4px 命中区与 2px 强调条始终高于两个窗格，绝不出现半幅被遮挡。
+    /// `.occlude()` 保证手柄覆盖的半区点击绝不穿透到底层窗格抢占焦点。
     pub(super) fn render_split_handle(
         &self,
         axis: SplitAxis,
@@ -367,10 +618,20 @@ impl Workbench {
                       event: &MouseDownEvent,
                       window: &mut Window,
                       cx: &mut Context<Workbench>| {
+                    // 活动模态弹窗期间忽略一切缩放交互。
+                    if this.overlays.has_modal() {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    // 三击及以上：忽略，绝不再武装拖拽或重复重置。
+                    if event.click_count >= 3 {
+                        cx.stop_propagation();
+                        return;
+                    }
                     // 双击仅重置当前拆分节点为 0.5，绝不调用 `balance()` 波及兄弟节点。
                     if event.click_count == 2 {
                         let _ = this.pane_tree.set_split_ratio_at_path(&drag_path, 0.5);
-                        this.modal_aux.resize_drag = None;
+                        this.clear_resize_drag_state(cx);
                         cx.stop_propagation();
                         cx.notify();
                         return;
@@ -382,6 +643,11 @@ impl Workbench {
                         SplitAxis::Horizontal => f32::from(event.position.x),
                         SplitAxis::Vertical => f32::from(event.position.y),
                     };
+                    let (content_width, content_height) =
+                        super::layout::workbench_content_size(window);
+                    let drag_window_id = window.window_handle().window_id();
+                    let topology_revision = this.pane_tree.topology_revision();
+                    let start_is_compact = this.responsive_layout(window).is_compact;
                     this.modal_aux.resize_drag = Some(WorkbenchResizeDrag::PaneSplit {
                         path: drag_path.clone(),
                         axis: ax,
@@ -389,13 +655,29 @@ impl Workbench {
                         start_ratio,
                         preview_ratio: start_ratio,
                         span,
-                        moved: false,
+                        start_content_size: (content_width, content_height),
+                        start_pane_size: (w, h),
+                        start_is_compact,
+                        topology_revision,
+                        drag_window_id,
                     });
+                    this.arm_resize_drag_escape_interceptor(window, cx);
                     cx.notify();
                     cx.stop_propagation();
                 },
             )
         };
+
+        let on_mouse_up = cx.listener(
+            |this: &mut Workbench, _event: &MouseUpEvent, window: &mut Window, cx| {
+                this.finish_resize_drag(window, cx);
+            },
+        );
+        let on_mouse_up_out = cx.listener(
+            |this: &mut Workbench, _event: &MouseUpEvent, window: &mut Window, cx| {
+                this.finish_resize_drag(window, cx);
+            },
+        );
 
         match axis {
             SplitAxis::Horizontal => div()
@@ -405,12 +687,15 @@ impl Workbench {
                 .absolute()
                 .top_0()
                 .bottom_0()
+                .occlude()
                 .left(px(first_span - 3.5))
                 .w(px(RESIZE_HANDLE_HIT_PX))
                 .flex()
                 .justify_center()
                 .cursor_col_resize()
                 .on_mouse_down(MouseButton::Left, on_mouse_down(path))
+                .on_mouse_up(MouseButton::Left, on_mouse_up)
+                .on_mouse_up_out(MouseButton::Left, on_mouse_up_out)
                 .child(Self::render_resize_accent_bar(
                     false,
                     group,
@@ -426,6 +711,7 @@ impl Workbench {
                 .absolute()
                 .left_0()
                 .right_0()
+                .occlude()
                 .top(px(first_span - 3.5))
                 .h(px(RESIZE_HANDLE_HIT_PX))
                 .flex()
@@ -433,6 +719,8 @@ impl Workbench {
                 .justify_center()
                 .cursor_row_resize()
                 .on_mouse_down(MouseButton::Left, on_mouse_down(path))
+                .on_mouse_up(MouseButton::Left, on_mouse_up)
+                .on_mouse_up_out(MouseButton::Left, on_mouse_up_out)
                 .child(Self::render_resize_accent_bar(
                     true,
                     group,
@@ -445,6 +733,9 @@ impl Workbench {
     }
 
     /// 拖拽期间挂载透明全屏鼠标捕获层，确保跨窗格拖动顺滑且 `on_mouse_up_out` 永不卡死。
+    ///
+    /// `.occlude()` 阻止底层手柄/tooltip 在拖拽期间 hover 高亮；
+    /// `.on_scroll` 阻止滚轮事件穿透到底层可滚动区域。
     pub(super) fn render_resize_drag_backdrop(
         &self,
         window: &Window,
@@ -464,24 +755,26 @@ impl Workbench {
             .debug_selector(|| "wb-resize-drag-backdrop".to_owned())
             .w(viewport.width)
             .h(viewport.height)
+            .occlude()
             .cursor(if is_row_resize {
                 CursorStyle::ResizeRow
             } else {
                 CursorStyle::ResizeColumn
             })
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 this.apply_resize_drag_move(event, window, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _event: &MouseUpEvent, _window, cx| {
-                    this.finish_resize_drag(cx);
+                cx.listener(|this, _event: &MouseUpEvent, window, cx| {
+                    this.finish_resize_drag(window, cx);
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _event: &MouseUpEvent, _window, cx| {
-                    this.finish_resize_drag(cx);
+                cx.listener(|this, _event: &MouseUpEvent, window, cx| {
+                    this.finish_resize_drag(window, cx);
                 }),
             );
         Some(
@@ -491,20 +784,66 @@ impl Workbench {
         )
     }
 
+    /// 清除活动拖拽状态及其 Escape 拦截器：丢弃预览值绝不提交。
+    ///
+    /// 所有将 `resize_drag` 置 `None` 的路径（完成、取消、双击重置、生命周期失效）
+    /// 都必须经由本方法，保证拖拽作用域的键盘拦截器同步释放、绝不泄漏到全局。
+    fn clear_resize_drag_state(&mut self, cx: &mut Context<Self>) -> bool {
+        let had_drag = self.modal_aux.resize_drag.take().is_some();
+        // Drop 的 Subscription 会自动注销拦截器；置 None 即释放。
+        self.modal_aux.resize_drag_escape_interceptor = None;
+        if had_drag {
+            cx.notify();
+        }
+        had_drag
+    }
+
+    /// 为活动拖拽注册拖拽作用域的 Escape 拦截器，并限定到发起拖拽的窗口。
+    ///
+    /// `.occlude()` 阻止底层窗格抢占焦点后，`Workbench` 的 `capture_key_down` 可能收不到
+    /// Escape；此处通过 `cx.intercept_keystrokes` 注册仅在拖拽存活期间生效的全局拦截器，
+    /// 保证无论焦点在何处 Escape 都能干净取消拖拽且不泄漏到拖拽之外。
+    /// 拦截器捕获发起窗口的 `WindowId`，其他窗口的 Escape 事件绝不会被消费或取消本窗口拖拽。
+    fn arm_resize_drag_escape_interceptor(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // 先释放旧拦截器，避免重复武装时泄漏。
+        self.modal_aux.resize_drag_escape_interceptor = None;
+        let drag_window_id = window.window_handle().window_id();
+        let weak = cx.entity().downgrade();
+        let subscription = cx.intercept_keystrokes(move |event, window, app| {
+            if event.keystroke.key != "escape" {
+                return;
+            }
+            // 仅拦截属于发起拖拽窗口的 Escape，其他窗口的 Escape 绝不消费。
+            if window.window_handle().window_id() != drag_window_id {
+                return;
+            }
+            let cancelled = weak
+                .update(app, |this, cx| {
+                    if this.modal_aux.resize_drag.is_some() {
+                        this.clear_resize_drag_state(cx);
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or_default();
+            if cancelled {
+                app.stop_propagation();
+            }
+        });
+        self.modal_aux.resize_drag_escape_interceptor = Some(subscription);
+    }
+
     /// 取消当前缩放拖拽：丢弃预览值绝不提交，返回是否确实存在活动拖拽。
     ///
     /// 供 `Escape` 在常规浮层处理之前调用，保证拖拽预览可干净回滚且不抢占后续焦点逻辑。
     pub fn cancel_resize_drag(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.modal_aux.resize_drag.take().is_some() {
-            cx.notify();
-            true
-        } else {
-            false
-        }
+        self.clear_resize_drag_state(cx)
     }
 
-    /// 处理拖拽移动：仅更新预览值与 `moved` 标志，绝不写入插槽偏好或 `PaneTree` 持久化比例。
+    /// 处理拖拽移动：仅更新预览值，绝不写入插槽偏好或 `PaneTree` 持久化比例。
     ///
+    /// 入口先验证拖拽生命周期（窗口尺寸/树拓扑/模态变化时自动取消）；
     /// 侧栏拖拽冻结对侧宽度并受编辑区保留宽度保护；分屏拖拽通过 `resolve_effective_split_ratio`
     /// 尊重像素最小约束，预览变化低于 `PREVIEW_EPSILON` 时跳过通知避免冗余重绘。
     fn apply_resize_drag_move(
@@ -513,8 +852,12 @@ impl Workbench {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        // 入口先验证拖拽生命周期：窗口尺寸/树拓扑/模态变化时自动取消并释放拦截器。
+        if !self.validate_resize_drag_lifecycle(window, cx) {
+            return;
+        }
         if !event.dragging() {
-            self.finish_resize_drag(cx);
+            self.finish_resize_drag(window, cx);
             return;
         }
         let Some(drag) = self.modal_aux.resize_drag.clone() else {
@@ -547,12 +890,10 @@ impl Workbench {
                 if (next - preview_width).abs() > PREVIEW_EPSILON {
                     if let Some(WorkbenchResizeDrag::Sidebar {
                         preview_width: current,
-                        moved,
                         ..
                     }) = &mut self.modal_aux.resize_drag
                     {
                         *current = next;
-                        *moved = true;
                     }
                     cx.notify();
                 }
@@ -586,12 +927,10 @@ impl Workbench {
                 if (next_ratio - preview_ratio).abs() > 0.0001 {
                     if let Some(WorkbenchResizeDrag::PaneSplit {
                         preview_ratio: current,
-                        moved,
                         ..
                     }) = &mut self.modal_aux.resize_drag
                     {
                         *current = next_ratio;
-                        *moved = true;
                     }
                     cx.notify();
                 }
@@ -599,38 +938,67 @@ impl Workbench {
         }
     }
 
-    /// 结束拖拽：仅当 `moved == true` 时才把预览值提交到插槽偏好或 `PaneTree`。
+    /// 结束拖拽：按**净变化阈值**提交预览值到插槽偏好或 `PaneTree`。
     ///
-    /// 无位移的按下-松开绝不覆盖被窗口压缩的偏好宽度；提交后清空拖拽状态并通知重绘。
-    fn finish_resize_drag(&mut self, cx: &mut Context<Self>) {
+    /// 提交前先验证拖拽生命周期；若已失效（模态打开/窗口缩放/树拓扑变化/停靠态变化），
+    /// 直接取消而不提交任何预览值。
+    ///
+    /// - 侧栏：仅当 `|preview_width - start_effective_width| > SIDEBAR_DRAG_COMMIT_EPSILON` 时提交；
+    ///   若拖拽起点对侧偏好被压缩（`opposite_was_compressed`，仅对侧停靠时可能为真），
+    ///   同步提交对侧有效宽度，保证鼠标松开前后几何完全一致（零 release jump）。
+    /// - 拆分：仅当 `|preview_ratio - start_ratio| > SPLIT_DRAG_COMMIT_EPSILON` 时提交。
+    ///
+    /// 无位移的按下-松开、拖走再拖回原位绝不覆盖被窗口压缩的偏好宽度。
+    fn finish_resize_drag(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // 提交前验证生命周期：若已失效则直接取消，绝不提交陈旧预览值。
+        if !self.validate_resize_drag_lifecycle(window, cx) {
+            return;
+        }
         let Some(drag) = self.modal_aux.resize_drag.take() else {
+            // 即使没有活动拖拽也要确保拦截器已释放（防御性清理）。
+            self.modal_aux.resize_drag_escape_interceptor = None;
             return;
         };
+        // 拖拽结束，释放 Escape 拦截器。
+        self.modal_aux.resize_drag_escape_interceptor = None;
         match drag {
             WorkbenchResizeDrag::Sidebar {
                 side,
+                start_effective_width,
+                opposite_effective_width,
+                opposite_docked,
+                opposite_was_compressed,
                 preview_width,
-                moved,
                 ..
             } => {
-                if moved {
+                if (preview_width - start_effective_width).abs() > SIDEBAR_DRAG_COMMIT_EPSILON {
                     match side {
                         SidebarSide::Workspace => {
                             self.workspace_slot.set_sidebar_width(preview_width, cx);
+                            // 仅当拖拽起点对侧处于停靠态且偏好被压缩时才回写对侧有效宽度，
+                            // 已关闭（Hidden）的对侧偏好宽度绝不能被覆盖。
+                            if opposite_was_compressed && opposite_docked {
+                                self.chrome_slot
+                                    .set_document_sidebar_width(opposite_effective_width);
+                            }
                         }
                         SidebarSide::Document => {
                             self.chrome_slot.set_document_sidebar_width(preview_width);
+                            if opposite_was_compressed && opposite_docked {
+                                self.workspace_slot
+                                    .set_sidebar_width(opposite_effective_width, cx);
+                            }
                         }
                     }
                 }
             }
             WorkbenchResizeDrag::PaneSplit {
                 path,
+                start_ratio,
                 preview_ratio,
-                moved,
                 ..
             } => {
-                if moved {
+                if (preview_ratio - start_ratio).abs() > SPLIT_DRAG_COMMIT_EPSILON {
                     let _ = self.pane_tree.set_split_ratio_at_path(&path, preview_ratio);
                 }
             }

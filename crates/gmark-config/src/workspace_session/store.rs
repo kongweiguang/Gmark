@@ -1,11 +1,23 @@
 // @author kongweiguang
 
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
 use super::*;
 
 /// 文件系统边界上的工作区会话 store。
 #[derive(Clone, Debug)]
 pub struct WorkspaceSessionStore {
     dirs: AppDirs,
+}
+
+static REGISTRY_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+/// 序列化进程内所有 registry 写事务；中毒后保留锁内数据并继续提供可恢复的互斥。
+fn registry_io_lock() -> MutexGuard<'static, ()> {
+    REGISTRY_IO_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
 }
 
 impl WorkspaceSessionStore {
@@ -64,8 +76,30 @@ impl WorkspaceSessionStore {
             .map(|registry| registry.windows)
     }
 
-    /// 追加或替换一个窗口会话。
+    /// 追加或替换一个窗口会话，并串行化完整的读改写事务。
     pub fn upsert(&self, session: &WorkspaceSession) -> Result<()> {
+        self.upsert_if_current(session, || true)?;
+        Ok(())
+    }
+
+    /// 持锁复核调用方修订；过期快照在读取磁盘前退出，返回 `Ok(false)`。
+    ///
+    /// `is_current` 在写锁内执行，且不得重新进入当前 store 的写方法。
+    pub fn upsert_if_current(
+        &self,
+        session: &WorkspaceSession,
+        is_current: impl FnOnce() -> bool,
+    ) -> Result<bool> {
+        let _guard = registry_io_lock();
+        if !is_current() {
+            return Ok(false);
+        }
+        self.upsert_locked(session)?;
+        Ok(true)
+    }
+
+    /// 执行 upsert 事务；调用方必须已持有 [`REGISTRY_IO_LOCK`]。
+    fn upsert_locked(&self, session: &WorkspaceSession) -> Result<()> {
         let mut registry = self.load_registry_for_update()?;
         registry.windows.retain(|window| window.id != session.id);
         let session = workspace_codec::normalize_session(session.clone())?;
@@ -79,14 +113,41 @@ impl WorkspaceSessionStore {
         self.write_registry(&registry)
     }
 
-    /// 移除一个窗口会话。
+    /// 移除一个窗口会话，保留既有调用入口。
     pub fn remove(&self, id: uuid::Uuid) -> Result<()> {
+        self.remove_window(id)
+    }
+
+    /// 移除一个窗口会话，并串行化完整的读改写事务。
+    pub fn remove_window(&self, id: uuid::Uuid) -> Result<()> {
+        self.remove_window_if_current(id, || true)?;
+        Ok(())
+    }
+
+    /// 持锁复核调用方修订；过期删除在读取磁盘前退出，返回 `Ok(false)`。
+    ///
+    /// `is_current` 在写锁内执行，且不得重新进入当前 store 的写方法。
+    pub fn remove_window_if_current(
+        &self,
+        id: uuid::Uuid,
+        is_current: impl FnOnce() -> bool,
+    ) -> Result<bool> {
+        let _guard = registry_io_lock();
+        if !is_current() {
+            return Ok(false);
+        }
+        self.remove_window_locked(id)?;
+        Ok(true)
+    }
+
+    /// 执行窗口删除事务；调用方必须已持有 [`REGISTRY_IO_LOCK`]。
+    fn remove_window_locked(&self, id: uuid::Uuid) -> Result<()> {
         let mut registry = self.load_registry_for_update()?;
         registry.windows.retain(|window| window.id != id);
         self.write_registry(&registry)
     }
 
-    /// 从所有窗口会话移除一组文件路径并修复活动标签。
+    /// 从所有窗口会话移除一组文件路径，并在同一写锁内修复活动标签。
     pub fn remove_paths(&self, paths: &[PathBuf]) -> Result<()> {
         if paths.is_empty() {
             return Ok(());
@@ -95,6 +156,7 @@ impl WorkspaceSessionStore {
             .iter()
             .map(|path| workspace_codec::path_identity(path))
             .collect::<HashSet<_>>();
+        let _guard = registry_io_lock();
         let mut registry = self.load_registry_for_update()?;
         for session in &mut registry.windows {
             for pane in session.panes.values_mut() {

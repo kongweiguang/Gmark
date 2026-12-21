@@ -2,9 +2,11 @@
 
 //! `Workbench` 与桌面宿主组合根之间的可插拔回调钩子与交互模态辅助状态。
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -14,7 +16,10 @@ use gmark_config::WorkspaceSession;
 use gmark_document_core::{DocumentCapabilities, DocumentRevision, FormatId, TextEncoding};
 use gmark_document_runtime::DocumentId;
 use gmark_ui::text::TextInput;
-use gpui::{App, Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Window};
+use gpui::{
+    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Pixels, ScrollHandle, SharedString,
+    Subscription, Window,
+};
 
 use crate::chrome::{
     ChromeSnapshot, RecentFilesProvider, ShellActionCallback, ShellChromeAction,
@@ -123,6 +128,16 @@ pub(super) struct WorkbenchModalAuxState {
     pub(super) status_picker_selected: Option<usize>,
     pub(super) tab_scroll_handles: HashMap<PaneId, ScrollHandle>,
     pub(super) resize_drag: Option<super::resize_drag::WorkbenchResizeDrag>,
+    /// 拖拽作用域的 Escape 键拦截器：仅在 `resize_drag.is_some()` 期间注册，
+    /// 保证无论焦点在何处 Escape 都能干净取消活动拖拽；拖拽结束时必须置 `None` 释放。
+    pub(super) resize_drag_escape_interceptor: Option<Subscription>,
+    /// 最近一帧 `wb-pane-tree-container` 的实测边界，供 `pane_tree_container_size` 与
+    /// 方向键焦点导航共享同一份几何真值；首帧尚未绘制时为 `None`。
+    pub(super) last_pane_tree_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// 最近一帧是否实际渲染了标题栏（供首帧回退估算时按需扣除高度）。
+    pub(super) last_has_titlebar: bool,
+    /// 最近一帧是否实际渲染了状态栏（供首帧回退估算时按需扣除高度）。
+    pub(super) last_has_status_bar: bool,
     pub(super) compact_drawer_dismissed_workspace: bool,
     pub(super) compact_drawer_dismissed_document: bool,
     pub(super) document_diff: Option<Arc<ActiveDocumentDiff>>,
@@ -150,6 +165,10 @@ impl Default for WorkbenchModalAuxState {
             status_picker_selected: None,
             tab_scroll_handles: HashMap::new(),
             resize_drag: None,
+            resize_drag_escape_interceptor: None,
+            last_pane_tree_bounds: Rc::new(Cell::new(None)),
+            last_has_titlebar: true,
+            last_has_status_bar: true,
             compact_drawer_dismissed_workspace: false,
             compact_drawer_dismissed_document: false,
             document_diff: None,

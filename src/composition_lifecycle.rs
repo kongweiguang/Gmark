@@ -3,9 +3,13 @@
 //! 桌面窗口生命周期接线：外部拖放打开、延迟自动保存调度、工作区会话持久化与 `[[` 链接补全数据源。
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
 use std::time::Duration;
 
 use gmark_application::{
@@ -13,8 +17,7 @@ use gmark_application::{
     OpenEntryPoint, OpenRouter,
 };
 use gmark_config::{
-    WorkspaceSession, WorkspaceSessionWindow, WorkspaceSessionWindowState,
-    remove_workspace_session, upsert_workspace_session,
+    WorkspaceSession, WorkspaceSessionStore, WorkspaceSessionWindow, WorkspaceSessionWindowState,
 };
 use gmark_plugin_markdown::WorkspaceMarkdownProvider;
 use gmark_workbench::chrome::UpdatePanelView;
@@ -34,6 +37,33 @@ use super::accessibility_wiring;
 use super::update_wiring::sync_update_panel;
 
 const SESSION_PERSIST_DEBOUNCE: Duration = Duration::from_millis(350);
+
+/// 窗口级会话持久化修订与关闭栅栏。
+#[derive(Clone, Default)]
+pub(super) struct SessionPersistenceState {
+    persist_revision: Arc<AtomicU64>,
+    closed: Arc<AtomicBool>,
+}
+
+thread_local! {
+    static SESSION_PERSISTENCE_STATES: RefCell<HashMap<gpui::WindowId, SessionPersistenceState>> =
+        RefCell::new(HashMap::new());
+}
+
+/// 返回真实窗口的调度器与关闭路径共享修订栅栏，避免后台快照越过最终落盘。
+fn session_persistence_state(window: &Window) -> SessionPersistenceState {
+    let window_id = window.window_handle().window_id();
+    SESSION_PERSISTENCE_STATES
+        .with(|states| states.borrow_mut().entry(window_id).or_default().clone())
+}
+
+/// 窗口关闭后移除索引；已有任务仍通过各自的 `Arc` 完成安全的过期检查。
+fn remove_session_persistence_state(window: &Window) {
+    let window_id = window.window_handle().window_id();
+    SESSION_PERSISTENCE_STATES.with(|states| {
+        states.borrow_mut().remove(&window_id);
+    });
+}
 
 /// 窗口级工作区文件快照，供 Wiki 与标准链接补全零阻塞读取；索引与 Markdown 过滤由视图按需派生。
 pub(super) type WorkspaceMarkdownSnapshot = Arc<Mutex<Option<(PathBuf, Vec<PathBuf>)>>>;
@@ -314,47 +344,67 @@ pub(super) fn capture_workbench_session(
 }
 
 /// 安装防抖工作区会话持久化观察者，在标签/窗格/侧栏变化时后台写入 `WorkspaceSession`。
+///
+/// 每次调度递增修订；后台写入必须在 registry 写锁内再次复核快照修订与关闭状态。
 pub(super) fn install_session_persistence(
     workbench: &Entity<Workbench>,
     workspace_sidebar: &Entity<WorkspaceSidebarView>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let generation = Rc::new(RefCell::new(0_u64));
+    let persistence_state = session_persistence_state(window);
     let schedule = {
-        let gen_ref = Rc::clone(&generation);
         let weak_wb = workbench.downgrade();
+        let schedule_state = persistence_state.clone();
         Rc::new(move |window: &mut Window, cx: &mut App| {
-            let next_gen = {
-                let mut g = gen_ref.borrow_mut();
-                *g = g.wrapping_add(1);
-                *g
-            };
+            if schedule_state.closed.load(Ordering::Acquire) {
+                return;
+            }
+            let next_rev = schedule_state
+                .persist_revision
+                .fetch_add(1, Ordering::AcqRel)
+                .wrapping_add(1);
             let task_wb = weak_wb.clone();
-            let task_gen = Rc::clone(&gen_ref);
+            let task_state = schedule_state.clone();
             window
                 .spawn(cx, async move |cx| {
                     cx.background_executor()
                         .timer(SESSION_PERSIST_DEBOUNCE)
                         .await;
+                    let capture_state = task_state.clone();
                     let session = cx
                         .update(|window, cx| {
-                            if *task_gen.borrow() != next_gen {
+                            if capture_state.closed.load(Ordering::Acquire)
+                                || capture_state.persist_revision.load(Ordering::Acquire)
+                                    != next_rev
+                            {
                                 return None;
                             }
                             let wb = task_wb.upgrade()?;
-                            Some(capture_workbench_session(&wb, window, cx))
+                            let session = capture_workbench_session(&wb, window, cx);
+                            let captured_rev =
+                                capture_state.persist_revision.load(Ordering::Acquire);
+                            (captured_rev == next_rev).then_some((session, captured_rev))
                         })
                         .ok()
                         .flatten();
-                    if let Some(session) = session {
+                    if let Some((session, captured_rev)) = session {
                         let res = cx
                             .background_spawn(async move {
-                                if session.has_tabs() {
-                                    upsert_workspace_session(&session)
-                                } else {
-                                    remove_workspace_session(session.id)
-                                }
+                                let is_current = move || {
+                                    !task_state.closed.load(Ordering::Acquire)
+                                        && task_state.persist_revision.load(Ordering::Acquire)
+                                            == captured_rev
+                                };
+                                WorkspaceSessionStore::from_system().and_then(|store| {
+                                    if session.has_tabs() {
+                                        store.upsert_if_current(&session, is_current).map(|_| ())
+                                    } else {
+                                        store
+                                            .remove_window_if_current(session.id, is_current)
+                                            .map(|_| ())
+                                    }
+                                })
                             })
                             .await;
                         if let Err(error) = res {
@@ -381,18 +431,25 @@ pub(super) fn install_session_persistence(
         .detach();
 }
 
-/// 在窗口关闭完成前同步落盘最终会话快照；空窗口则主动清除旧会话记录。
+/// 先关闭修订栅栏再同步落盘最终快照，确保任何较旧后台写入都不能覆盖它。
 pub(super) fn persist_session_on_window_close(
     workbench: &Entity<Workbench>,
     window: &Window,
     cx: &App,
+    persistence_state: &SessionPersistenceState,
 ) {
+    persistence_state.closed.store(true, Ordering::Release);
+    let _ = persistence_state
+        .persist_revision
+        .fetch_add(1, Ordering::AcqRel);
     let session = capture_workbench_session(workbench, window, cx);
-    let result = if session.has_tabs() {
-        upsert_workspace_session(&session)
-    } else {
-        remove_workspace_session(session.id)
-    };
+    let result = WorkspaceSessionStore::from_system().and_then(|store| {
+        if session.has_tabs() {
+            store.upsert(&session)
+        } else {
+            store.remove_window(session.id)
+        }
+    });
     if let Err(error) = result {
         eprintln!("failed to persist workspace session on close: {error:#}");
     }
@@ -411,6 +468,7 @@ pub(super) fn install_window_observers(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let persistence_state = session_persistence_state(window);
     if cx.try_global::<UpdateCoordinator>().is_some() {
         let update_entity = UpdateCoordinator::entity(cx);
         let wb = workbench.downgrade();
@@ -465,7 +523,8 @@ pub(super) fn install_window_observers(
                 if close_handled.replace(true) {
                     return;
                 }
-                persist_session_on_window_close(&wb, window, cx);
+                persist_session_on_window_close(&wb, window, cx, &persistence_state);
+                remove_session_persistence_state(window);
                 on_window_closed(cx);
                 window.remove_window();
                 crate::app_menu::schedule_native_menu_sync(cx);

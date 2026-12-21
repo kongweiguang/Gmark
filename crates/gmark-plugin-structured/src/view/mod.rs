@@ -323,6 +323,11 @@ impl StructuredSurfaceView {
             return;
         }
         let previous = self.mode;
+        // 离开 Split 模式时必须取消进行中的分隔线拖拽并注销 Escape 拦截器，
+        // 避免拖拽会话或全局键盘订阅跨模式残留。
+        if previous == StructuredViewMode::Split && mode != StructuredViewMode::Split {
+            self.split_state.cancel_drag();
+        }
         if mode.is_read_only_projection() {
             self.cancel_any_active_edit();
         } else {

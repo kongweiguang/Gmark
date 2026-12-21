@@ -75,11 +75,12 @@ pub use layout::{
 };
 pub use sidebar_layout::{
     COMPACT_DRAWER_SCRIM_MARGIN, DOCUMENT_SIDEBAR_DEFAULT_WIDTH, DOCUMENT_SIDEBAR_MIN_WIDTH,
-    PANE_LEAF_MIN_HEIGHT, PANE_LEAF_MIN_WIDTH, SIDEBAR_WIDTH_STORAGE_MAX, SINGLE_EDITOR_MIN_WIDTH,
-    SidebarGeometry, SidebarSide, SidebarWidths, WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
-    WORKSPACE_SIDEBAR_MIN_WIDTH, allocate_two_widths, normalize_preferred_width,
-    pane_tree_min_height, pane_tree_min_width, resolve_effective_split_ratio,
-    resolve_sidebar_drag_width, resolve_sidebar_geometry,
+    PANE_LEAF_MIN_HEIGHT, PANE_LEAF_MIN_WIDTH, SIDEBAR_DRAG_COMMIT_EPSILON,
+    SIDEBAR_WIDTH_STORAGE_MAX, SINGLE_EDITOR_MIN_WIDTH, SPLIT_DRAG_COMMIT_EPSILON, SidebarGeometry,
+    SidebarSide, SidebarWidths, WORKSPACE_SIDEBAR_DEFAULT_WIDTH, WORKSPACE_SIDEBAR_MIN_WIDTH,
+    allocate_two_widths, normalize_preferred_width, pane_tree_min_height, pane_tree_min_width,
+    resolve_effective_split_ratio, resolve_sidebar_drag_width, resolve_sidebar_geometry,
+    sanitize_runtime_width_update,
 };
 pub use symbol_nav_model::{
     SymbolNavigationCandidate, SymbolNavigationKind, SymbolNavigationPlan,
@@ -428,6 +429,12 @@ impl Workbench {
     }
 
     /// 按几何方向切换焦点到相邻窗格。
+    ///
+    /// 优先使用实测 pane 容器尺寸与 `resolve_effective_split_ratio` 解析有效比例，
+    /// 保证方向键导航与 `render_pane_node` 的渲染几何完全一致；
+    /// 若当前存在活动的 `PaneSplit` 拖拽，则使用该拖拽的 `preview_ratio` 作为对应路径的
+    /// 比例覆盖，使方向键焦点与当前渲染的预览几何完全一致；
+    /// 首帧尚未实测时回退到归一化比例投影。
     pub fn focus_adjacent(
         &mut self,
         direction: FocusDirection,
@@ -435,7 +442,29 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Result<PaneId, PaneError> {
         let navigation_checkpoint = self.capture_navigation_checkpoint(cx);
-        let target = self.pane_tree.focus_adjacent(direction)?;
+        let target = if let Some(bounds) = self.modal_aux.last_pane_tree_bounds.get() {
+            let w = f32::from(bounds.size.width);
+            let h = f32::from(bounds.size.height);
+            // 若存在活动的 PaneSplit 拖拽，将拖拽路径的比例覆盖为 preview_ratio，
+            // 使方向键焦点与渲染预览使用完全相同的几何数学。
+            let ratio_override = match &self.modal_aux.resize_drag {
+                Some(resize_drag::WorkbenchResizeDrag::PaneSplit {
+                    path,
+                    preview_ratio,
+                    ..
+                }) => Some((path.as_slice(), *preview_ratio)),
+                _ => None,
+            };
+            self.pane_tree.focus_adjacent_in_bounds_with_override(
+                direction,
+                w,
+                h,
+                ratio_override,
+                &crate::workbench::sidebar_layout::resolve_effective_split_ratio,
+            )?
+        } else {
+            self.pane_tree.focus_adjacent(direction)?
+        };
         self.record_navigation_focus_change(navigation_checkpoint, cx);
         if let Some(item) = self.pane_tree.focused_item() {
             let handle = item.focus_handle(cx);

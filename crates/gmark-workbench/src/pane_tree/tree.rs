@@ -20,8 +20,8 @@ use super::ids::{
 use super::leaf::{PaneLeafState, PaneTabEntry};
 use super::node::{
     PaneNode, balance_node, choose_adjacent_pane, collapse_branch, collect_ids,
-    collect_ids_in_order, collect_pane_rects, find_path, normalize_ratio, ratio_at_path,
-    set_ratio_at_path, split_leaf,
+    collect_ids_in_order, collect_pane_rects, collect_pane_rects_in_bounds, find_path,
+    normalize_ratio, ratio_at_path, set_ratio_at_path, split_leaf,
 };
 
 /// 窗口级唯一单轨 `PaneTree`。
@@ -30,6 +30,9 @@ pub struct PaneTree {
     root: PaneNode,
     panes: BTreeMap<PaneId, PaneLeafState>,
     focused_pane: PaneId,
+    /// 单调递增的拓扑修订计数器：任何改变 `self.root` 拓扑结构的操作都会递增，
+    /// 供进行中的拖拽生命周期校验检测树结构是否已变化（拆分/关闭/恢复等）。
+    topology_revision: u64,
 }
 
 impl Default for PaneTree {
@@ -54,6 +57,7 @@ impl PaneTree {
             root: PaneNode::Leaf(root_id),
             panes,
             focused_pane: root_id,
+            topology_revision: 0,
         }
     }
 
@@ -76,12 +80,24 @@ impl PaneTree {
             root,
             panes,
             focused_pane,
+            topology_revision: 0,
         })
     }
 
     #[must_use]
     pub fn root(&self) -> &PaneNode {
         &self.root
+    }
+
+    /// 返回当前拓扑修订号；任何结构性 mutations（split/close/replace_root/restore）都会递增。
+    #[must_use]
+    pub const fn topology_revision(&self) -> u64 {
+        self.topology_revision
+    }
+
+    /// 结构性变更后递增拓扑修订号，使进行中的拖拽能够检测到树拓扑已失效。
+    fn bump_topology_revision(&mut self) {
+        self.topology_revision = self.topology_revision.wrapping_add(1);
     }
 
     #[must_use]
@@ -210,6 +226,68 @@ impl PaneTree {
         Ok(target)
     }
 
+    /// 按方向切换到相邻几何窗格，使用实测容器尺寸与有效比例解析几何。
+    ///
+    /// 与 `focus_adjacent` 的区别：矩形投影经过 `ratio_resolver`（应为
+    /// `resolve_effective_split_ratio`）解析为有效比例，与 `render_pane_node`
+    /// 使用完全相同的几何数学，保证方向键导航与实际渲染布局一致。
+    /// `width`/`height` 为 pane 容器的实测像素尺寸。
+    pub fn focus_adjacent_in_bounds(
+        &mut self,
+        direction: FocusDirection,
+        width: f32,
+        height: f32,
+        ratio_resolver: &impl Fn(SplitAxis, f32, &PaneNode, &PaneNode, f32) -> f32,
+    ) -> Result<PaneId, PaneError> {
+        let from = self.focused_pane;
+        let mut rects = Vec::with_capacity(self.panes.len());
+        collect_pane_rects_in_bounds(&self.root, width, height, ratio_resolver, &mut rects);
+        let current = rects
+            .iter()
+            .find(|(id, _)| *id == from)
+            .map(|(_, rect)| *rect)
+            .ok_or(PaneError::PaneNotFound(from))?;
+        let target = choose_adjacent_pane(from, current, direction, &rects)
+            .ok_or(PaneError::NoAdjacentPane { from, direction })?;
+        self.focused_pane = target;
+        Ok(target)
+    }
+
+    /// 按方向切换到相邻几何窗格，允许对指定路径的拆分比例使用临时覆盖值。
+    ///
+    /// 供进行中的 `PaneSplit` 拖拽使用：方向键焦点导航必须与当前渲染的预览几何
+    /// （`preview_ratio`）完全一致，因此在计算矩形投影前先将 `ratio_override`
+    /// 指定的路径比例替换为预览值，其余路径保持持久化比例。
+    pub fn focus_adjacent_in_bounds_with_override(
+        &mut self,
+        direction: FocusDirection,
+        width: f32,
+        height: f32,
+        ratio_override: Option<(&[bool], f32)>,
+        ratio_resolver: &impl Fn(SplitAxis, f32, &PaneNode, &PaneNode, f32) -> f32,
+    ) -> Result<PaneId, PaneError> {
+        let from = self.focused_pane;
+        let effective_root = match ratio_override {
+            Some((path, ratio)) => {
+                let mut root = self.root.clone();
+                let _ = set_ratio_at_path(&mut root, path, ratio);
+                root
+            }
+            None => self.root.clone(),
+        };
+        let mut rects = Vec::with_capacity(self.panes.len());
+        collect_pane_rects_in_bounds(&effective_root, width, height, ratio_resolver, &mut rects);
+        let current = rects
+            .iter()
+            .find(|(id, _)| *id == from)
+            .map(|(_, rect)| *rect)
+            .ok_or(PaneError::PaneNotFound(from))?;
+        let target = choose_adjacent_pane(from, current, direction, &rects)
+            .ok_or(PaneError::NoAdjacentPane { from, direction })?;
+        self.focused_pane = target;
+        Ok(target)
+    }
+
     /// 在指定窗格插入并可选激活标签，同时校验 `TabId` 全局唯一。
     pub fn insert_tab(
         &mut self,
@@ -287,6 +365,7 @@ impl PaneTree {
         }
         self.panes.insert(new_id, PaneLeafState::new());
         self.focused_pane = new_id;
+        self.bump_topology_revision();
         Ok(new_id)
     }
 
@@ -454,6 +533,7 @@ impl PaneTree {
             }
         }
         self.focused_pane = target;
+        self.bump_topology_revision();
         Ok(target)
     }
 
@@ -479,6 +559,7 @@ impl PaneTree {
             source_is_first,
         );
         self.root = root;
+        self.bump_topology_revision();
         Some(target)
     }
 }

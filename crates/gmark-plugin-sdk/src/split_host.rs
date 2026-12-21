@@ -8,15 +8,18 @@
 //! - 双击分隔线恢复默认 `0.5` 占比；
 //! - 所有视觉表面、边框与手柄颜色统一经 `WorkbenchThemeTokens::material` 解析，零裸色。
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::theme::{SurfaceKind, Theme, ThemeColors, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AnyView, App, Bounds, Context, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Render, SharedString,
-    Styled, Window, canvas, div, px,
+    AnyElement, AnyView, App, Bounds, Context, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Render,
+    SharedString, Size, Styled, Subscription, Window, anchored, canvas, deferred, div, point, px,
 };
 
 /// 通用分屏默认左栏占比。
@@ -55,12 +58,23 @@ pub fn clamp_divider_width(width: f32) -> f32 {
     width.clamp(SPLIT_VIEW_MIN_DIVIDER_WIDTH, SPLIT_VIEW_MAX_DIVIDER_WIDTH)
 }
 
+/// 一次分隔线拖拽的瞬态会话；预览值绝不直接写入耐久偏好。
+#[derive(Clone, Copy, Debug)]
+struct SplitDragSession {
+    start_mouse_x: f32,
+    start_effective_ratio: f32,
+    preview_ratio: f32,
+}
+
 /// 可嵌入任意父视图的轻量分屏拖拽状态（供 `SplitViewHost` 与自定义子视图共用）。
 #[derive(Clone, Debug)]
 pub struct SplitViewState {
+    /// 耐久偏好只受全局比例限制，绝不因窄容器或拖拽预览被永久改写。
     ratio: f32,
-    dragging: bool,
+    drag_session: Option<SplitDragSession>,
+    drag_key_subscription: Rc<RefCell<Option<Subscription>>>,
     bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
+    viewport: Arc<Mutex<Option<Size<Pixels>>>>,
     min_pane_width: f32,
     divider_width: f32,
 }
@@ -77,8 +91,10 @@ impl SplitViewState {
     pub fn new(initial_ratio: f32) -> Self {
         Self {
             ratio: clamp_split_ratio(initial_ratio),
-            dragging: false,
+            drag_session: None,
+            drag_key_subscription: Rc::new(RefCell::new(None)),
             bounds: Arc::new(Mutex::new(None)),
+            viewport: Arc::new(Mutex::new(None)),
             min_pane_width: SPLIT_VIEW_MIN_PANE_WIDTH,
             divider_width: SPLIT_VIEW_DIVIDER_WIDTH,
         }
@@ -100,10 +116,24 @@ impl SplitViewState {
         self
     }
 
-    /// 返回当前左栏占比。
+    /// 返回耐久的左栏偏好占比；窄容器不会改写该值。
     #[must_use]
     pub const fn ratio(&self) -> f32 {
         self.ratio
+    }
+
+    /// 返回当前布局与交互使用的有效占比，拖拽时优先读取瞬态预览值。
+    ///
+    /// 窄容器仅在视觉上回退到均衡比例，绝不修改耐久偏好或拖拽会话。
+    #[must_use]
+    pub fn effective_ratio(&self) -> f32 {
+        let active_ratio = self
+            .drag_session
+            .map_or(self.ratio, |session| session.preview_ratio);
+        match self.bounds().map(|bounds| f32::from(bounds.size.width)) {
+            Some(container_width) => self.clamp_ratio_for_width(active_ratio, container_width),
+            None => active_ratio,
+        }
     }
 
     /// 返回当前可拖拽分隔线像素宽度。
@@ -135,8 +165,9 @@ impl SplitViewState {
         (lower <= upper).then_some((lower, upper))
     }
 
-    /// 将比例钳制到指定容器宽度下的有效区间；容器无法容纳双最小面板时回退 `0.5`。
-    fn clamp_ratio_for_width(&self, ratio: f32, container_width: f32) -> f32 {
+    /// 将比例钳制到指定容器宽度下的有效区间；窄容器回退 `0.5` 而不写入状态。
+    #[must_use]
+    pub fn clamp_ratio_for_width(&self, ratio: f32, container_width: f32) -> f32 {
         if !ratio.is_finite() {
             return SPLIT_VIEW_DEFAULT_RATIO;
         }
@@ -146,15 +177,12 @@ impl SplitViewState {
         }
     }
 
-    /// 更新占比并在发生变化时返回 `true`。
-    ///
-    /// 已记录容器几何时使用分隔线感知的有效区间，避免窄容器中最小宽约束失效；
-    /// 尚无布局边界时退化为全局 `[0.1, 0.9]` 钳制。
+    /// 更新耐久偏好；非有限输入保留原值，所有输入只按全局 `[0.1, 0.9]` 钳制。
     pub fn set_ratio(&mut self, ratio: f32) -> bool {
-        let clamped = match self.bounds().map(|bounds| f32::from(bounds.size.width)) {
-            Some(container_width) => self.clamp_ratio_for_width(ratio, container_width),
-            None => clamp_split_ratio(ratio),
-        };
+        if !ratio.is_finite() {
+            return false;
+        }
+        let clamped = clamp_split_ratio(ratio);
         if (self.ratio - clamped).abs() > f32::EPSILON {
             self.ratio = clamped;
             true
@@ -166,22 +194,105 @@ impl SplitViewState {
     /// 返回当前是否处于拖拽分隔线中。
     #[must_use]
     pub const fn is_dragging(&self) -> bool {
-        self.dragging
+        self.drag_session.is_some()
     }
 
-    /// 开始拖拽分隔线。
+    /// 以当前分隔线中心开始兼容式拖拽会话。
+    ///
+    /// 新渲染路径使用 [`Self::begin_drag_at`] 保留真实抓取偏移；此无参入口保留给外部调用方。
     pub fn begin_drag(&mut self) {
-        self.dragging = true;
+        let start_mouse_x = self.bounds().map_or(0.0, |bounds| {
+            let available = (f32::from(bounds.size.width) - self.divider_width).max(0.0);
+            f32::from(bounds.origin.x)
+                + available * self.effective_ratio()
+                + self.divider_width * 0.5
+        });
+        self.begin_drag_at(px(start_mouse_x));
     }
 
-    /// 结束拖拽分隔线；若原本在拖拽中则返回 `true`。
-    pub fn end_drag(&mut self) -> bool {
-        if self.dragging {
-            self.dragging = false;
-            true
-        } else {
-            false
+    /// 从真实按下位置开始会话，后续位移增量因此不会让分隔线跳到鼠标中心。
+    fn begin_drag_at(&mut self, mouse_x: Pixels) {
+        let start_effective_ratio = self.effective_ratio();
+        self.clear_drag_key_subscription();
+        self.drag_session = Some(SplitDragSession {
+            start_mouse_x: f32::from(mouse_x),
+            start_effective_ratio,
+            preview_ratio: start_effective_ratio,
+        });
+    }
+
+    /// 保存当前拖拽独占的键盘拦截器，结束会话时统一注销。
+    fn set_drag_key_subscription(&self, subscription: Subscription) {
+        if let Ok(mut guard) = self.drag_key_subscription.try_borrow_mut() {
+            *guard = Some(subscription);
         }
+    }
+
+    /// 注销拖拽键盘拦截器；借用失败时也不会 panic 或残留新的订阅句柄。
+    fn clear_drag_key_subscription(&self) {
+        let subscription = self
+            .drag_key_subscription
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        drop(subscription);
+    }
+
+    /// 取消拖拽并丢弃预览；若原本在拖拽中则返回 `true`。
+    ///
+    /// 同时注销 Escape 键盘拦截器，确保离开 Split 模式或宿主失活时不会残留全局订阅。
+    pub fn end_drag(&mut self) -> bool {
+        let was_dragging = self.drag_session.take().is_some();
+        self.clear_drag_key_subscription();
+        was_dragging
+    }
+
+    /// 显式取消拖拽会话并注销 Escape 拦截器；供宿主在模式切换或失活时调用。
+    ///
+    /// 与 [`Self::end_drag`] 语义相同，但命名更明确地表达「放弃预览而不提交」的意图。
+    pub fn cancel_drag(&mut self) -> bool {
+        self.end_drag()
+    }
+
+    /// 仅更新拖拽预览；无有效几何或窄容器锁定期间保持耐久偏好不变。
+    fn update_drag_preview(&mut self, mouse_x: Pixels) -> bool {
+        let Some(session) = self.drag_session else {
+            return false;
+        };
+        let Some(bounds) = self.bounds() else {
+            return false;
+        };
+        let container_width = f32::from(bounds.size.width);
+        let Some((lower, upper)) = self.effective_ratio_bounds(container_width) else {
+            return false;
+        };
+        let available = container_width - self.divider_width;
+        let delta = f32::from(mouse_x) - session.start_mouse_x;
+        if !available.is_finite() || available <= 0.0 || !delta.is_finite() {
+            return false;
+        }
+        let next = (session.start_effective_ratio + delta / available).clamp(lower, upper);
+        if (next - session.preview_ratio).abs() <= f32::EPSILON {
+            return false;
+        }
+        if let Some(current) = self.drag_session.as_mut() {
+            current.preview_ratio = next;
+        }
+        true
+    }
+
+    /// 结束交互式拖拽，仅在有效几何且预览确实移动时提交一次耐久偏好。
+    fn finish_drag(&mut self) -> Option<f32> {
+        let session = self.drag_session.take();
+        self.clear_drag_key_subscription();
+        let session = session?;
+        let container_width = self.bounds().map(|bounds| f32::from(bounds.size.width))?;
+        if self.effective_ratio_bounds(container_width).is_none()
+            || (session.preview_ratio - session.start_effective_ratio).abs() <= 0.001
+        {
+            return None;
+        }
+        self.set_ratio(session.preview_ratio).then_some(self.ratio)
     }
 
     /// 返回最近一帧记录的容器几何边界。
@@ -196,30 +307,42 @@ impl SplitViewState {
         Arc::clone(&self.bounds)
     }
 
+    /// 返回探针最近记录的窗口尺寸，供脱离容器裁剪的全屏拖拽捕获层使用。
+    fn viewport_size(&self) -> Option<Size<Pixels>> {
+        self.viewport.lock().ok().and_then(|guard| *guard)
+    }
+
     /// 返回左右面板最小宽保护像素值。
     #[must_use]
     pub const fn min_pane_width(&self) -> f32 {
         self.min_pane_width
     }
 
-    /// 根据鼠标窗口 X 坐标与容器边界更新分屏占比（含分隔线感知最小宽保护）。
+    /// 保留旧的绝对指针映射入口；交互渲染器改用增量预览与松手提交。
     ///
-    /// 以分隔线中心为鼠标抓取点，将指针位置映射到去除分隔线后的可用宽度，
-    /// 再由 [`Self::set_ratio`] 按相同有效区间钳制，保证与渲染几何一致。
+    /// 外部调用方仍可立即读取更新后的耐久比例，但窄容器锁定期间始终为 no-op。
     pub fn update_ratio_from_mouse_x(&mut self, mouse_x: Pixels) -> bool {
-        if !self.dragging {
+        if !self.is_dragging() {
             return false;
         }
         let Some(bounds) = self.bounds() else {
             return false;
         };
-        let available = (f32::from(bounds.size.width) - self.divider_width).max(0.0);
+        let container_width = f32::from(bounds.size.width);
+        let Some((lower, upper)) = self.effective_ratio_bounds(container_width) else {
+            return false;
+        };
+        let available = container_width - self.divider_width;
         if !available.is_finite() || available <= 0.0 {
-            return self.set_ratio(SPLIT_VIEW_DEFAULT_RATIO);
+            return false;
         }
         let rel_x = f32::from(mouse_x - bounds.origin.x);
-        let next = (rel_x - self.divider_width * 0.5) / available;
-        self.set_ratio(next)
+        let next = ((rel_x - self.divider_width * 0.5) / available).clamp(lower, upper);
+        let changed = self.set_ratio(next);
+        if let Some(session) = self.drag_session.as_mut() {
+            session.preview_ratio = self.ratio;
+        }
+        changed
     }
 }
 
@@ -230,9 +353,86 @@ pub struct SplitContainerTheme<'a> {
     pub prefs: ResolvedVisualPreferences,
 }
 
+/// 开始拖拽并安装仅在会话存活期间生效的 Escape 拦截器，避免依赖或抢占键盘焦点。
+///
+/// 拦截器按发起拖拽的 `WindowId` 作用域限定：其他窗口的 Escape 不会影响本次拖拽。
+fn begin_split_drag<V: 'static>(
+    this: &mut V,
+    mouse_x: Pixels,
+    window: &Window,
+    cx: &mut Context<V>,
+    get_state: impl Fn(&mut V) -> &mut SplitViewState + Copy + 'static,
+) {
+    get_state(this).begin_drag_at(mouse_x);
+    let drag_window_id = window.window_handle().window_id();
+    let weak = cx.entity().downgrade();
+    let subscription = cx.intercept_keystrokes(move |event, event_window, app| {
+        if event.keystroke.key != "escape" {
+            return;
+        }
+        // 仅响应该拖拽会话所属窗口的 Escape，避免跨窗口误取消。
+        if event_window.window_handle().window_id() != drag_window_id {
+            return;
+        }
+        let cancelled = weak
+            .update(app, |this, cx| {
+                if get_state(this).end_drag() {
+                    cx.notify();
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or_default();
+        if cancelled {
+            app.stop_propagation();
+        }
+    });
+    get_state(this).set_drag_key_subscription(subscription);
+    cx.stop_propagation();
+    cx.notify();
+}
+
+/// 结束交互式拖拽并提交预览；重复的鼠标释放事件因会话已清空而不会重复持久化。
+fn finish_split_drag<V: 'static>(
+    this: &mut V,
+    cx: &mut Context<V>,
+    get_state: impl Fn(&mut V) -> &mut SplitViewState + Copy + 'static,
+    on_ratio_changed: impl Fn(&mut V, f32, &mut Context<V>) + Copy + 'static,
+) {
+    let (was_dragging, committed_ratio) = {
+        let state = get_state(this);
+        let was_dragging = state.is_dragging();
+        let committed_ratio = state.finish_drag();
+        (was_dragging, committed_ratio)
+    };
+    if was_dragging {
+        cx.notify();
+        cx.stop_propagation();
+    }
+    if let Some(ratio) = committed_ratio {
+        on_ratio_changed(this, ratio, cx);
+    }
+}
+
+/// 在捕获阶段处理 Escape，丢弃预览而不触发持久化回调。
+fn cancel_split_drag_on_escape<V: 'static>(
+    this: &mut V,
+    event: &KeyDownEvent,
+    cx: &mut Context<V>,
+    get_state: impl Fn(&mut V) -> &mut SplitViewState + Copy + 'static,
+) {
+    if event.keystroke.key == "escape" && get_state(this).end_drag() {
+        cx.notify();
+        cx.stop_propagation();
+    }
+}
+
 /// 将任意左右元素渲染为带可拖拽分隔线的标准水平分屏容器。
 ///
-/// 同时绑定 `on_mouse_up` 与 `on_mouse_up_out` 防止鼠标拖出容器后卡在拖拽态。
+/// 边界探针仅在首次测量或宽度变化超过 0.5px 时刷新；拖拽时使用优先级 95 的全屏捕获层，
+/// 预览与耐久偏好分离，并在容器、分隔线及捕获层同时处理松手与 Escape。
+#[allow(deprecated)] // GPUI 0.3.14 将 on_scroll_wheel 标记为 on_scroll 的兼容别名。
 pub fn render_split_container<V: 'static>(
     id_prefix: &'static str,
     state: &SplitViewState,
@@ -245,18 +445,14 @@ pub fn render_split_container<V: 'static>(
     let (left, right) = panes;
     let wb = &theme.colors.workbench;
     let divider_mat = wb.material(SurfaceKind::Solid, theme.prefs);
-    let left_ratio = state.ratio();
     let dragging = state.is_dragging();
     let divider_width = state.divider_width();
     let divider_w = px(divider_width);
     let bounds_slot = state.bounds_slot();
+    let viewport_slot = Arc::clone(&state.viewport);
     let measured_width = state.bounds().map(|bounds| f32::from(bounds.size.width));
-    // 渲染几何与状态口径保持一致：窄宿主无法容纳双最小面板时回退 0.5；
-    // 仅在可用宽度足够时施加 min_w，避免固定最小宽撑破窄容器。
-    let layout_ratio = match measured_width {
-        Some(width) => state.clamp_ratio_for_width(left_ratio, width),
-        None => left_ratio,
-    };
+    // 渲染几何与交互共用 effective_ratio；窄宿主仅视觉回退，不施加撑破容器的 min_w。
+    let layout_ratio = state.effective_ratio();
     let min_w = match measured_width {
         Some(width) if width - divider_width >= state.min_pane_width() * 2.0 => {
             px(state.min_pane_width())
@@ -265,9 +461,29 @@ pub fn render_split_container<V: 'static>(
     };
 
     let bounds_probe = canvas(
-        move |bounds, _, _| {
-            if let Ok(mut guard) = bounds_slot.lock() {
-                *guard = Some(bounds);
+        move |bounds, window, _| {
+            if let Ok(mut guard) = viewport_slot.lock() {
+                *guard = Some(window.viewport_size());
+            }
+            let should_refresh = match bounds_slot.lock() {
+                Ok(mut guard) => {
+                    let width_changed = match *guard {
+                        None => true,
+                        Some(previous) => {
+                            (f32::from(bounds.size.width) - f32::from(previous.size.width)).abs()
+                                > 0.5
+                        }
+                    };
+                    if width_changed {
+                        *guard = Some(bounds);
+                    }
+                    width_changed
+                }
+                Err(_) => false,
+            };
+            if should_refresh {
+                // `Window::refresh()` 在绘制阶段是 no-op；必须请求下一帧才能真正触发 corrective redraw。
+                window.request_animation_frame();
             }
         },
         |_, _, _, _| {},
@@ -284,6 +500,55 @@ pub fn render_split_container<V: 'static>(
     let divider_selector = divider_id.to_string();
     let right_selector = right_id.to_string();
 
+    // 视口尺寸由同一探针在上一帧记录，避免把全屏捕获层限制在容器或溢出裁剪内。
+    let drag_backdrop = if dragging {
+        state.viewport_size().map(|viewport| {
+            let backdrop_id: SharedString = format!("{id_prefix}-drag-backdrop").into();
+            let backdrop_selector = backdrop_id.to_string();
+            let backdrop = div()
+                .id(backdrop_id)
+                .debug_selector(move || backdrop_selector.clone())
+                .w(viewport.width)
+                .h(viewport.height)
+                .occlude()
+                .cursor_col_resize()
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                    let state = get_state(this);
+                    if !state.is_dragging() {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    if !event.dragging() {
+                        return;
+                    }
+                    if state.update_drag_preview(event.position.x) {
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseUpEvent, _, cx| {
+                        finish_split_drag(this, cx, get_state, on_ratio_changed);
+                    }),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseUpEvent, _, cx| {
+                        finish_split_drag(this, cx, get_state, on_ratio_changed);
+                    }),
+                )
+                .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                    cancel_split_drag_on_escape(this, event, cx, get_state);
+                }));
+            deferred(anchored().position(point(px(0.0), px(0.0))).child(backdrop))
+                .with_priority(95)
+                .into_any_element()
+        })
+    } else {
+        None
+    };
+
     div()
         .id(container_id)
         .debug_selector(move || container_selector.clone())
@@ -295,28 +560,19 @@ pub fn render_split_container<V: 'static>(
         .flex()
         .flex_row()
         .overflow_hidden()
-        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-            let state = get_state(this);
-            if state.update_ratio_from_mouse_x(event.position.x) {
-                let ratio = state.ratio();
-                on_ratio_changed(this, ratio, cx);
-                cx.notify();
-            }
+        .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+            cancel_split_drag_on_escape(this, event, cx, get_state);
         }))
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(move |this, _: &MouseUpEvent, _, cx| {
-                if get_state(this).end_drag() {
-                    cx.notify();
-                }
+                finish_split_drag(this, cx, get_state, on_ratio_changed);
             }),
         )
         .on_mouse_up_out(
             MouseButton::Left,
             cx.listener(move |this, _: &MouseUpEvent, _, cx| {
-                if get_state(this).end_drag() {
-                    cx.notify();
-                }
+                finish_split_drag(this, cx, get_state, on_ratio_changed);
             }),
         )
         .child(bounds_probe)
@@ -342,38 +598,50 @@ pub fn render_split_container<V: 'static>(
                 .items_center()
                 .justify_center()
                 .cursor_col_resize()
+                .occlude()
                 .bg(if dragging {
                     wb.accent_soft
                 } else {
                     divider_mat.background
                 })
-                .hover(|s| s.bg(wb.control_hover))
+                .when(!dragging, |element| {
+                    element.hover(|style| style.bg(wb.control_hover))
+                })
                 .border_l_1()
                 .border_r_1()
                 .border_color(divider_mat.border)
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        let state = get_state(this);
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         if event.click_count == 2 {
+                            let state = get_state(this);
                             state.end_drag();
                             if state.set_ratio(SPLIT_VIEW_DEFAULT_RATIO) {
                                 let ratio = state.ratio();
                                 on_ratio_changed(this, ratio, cx);
                             }
+                            cx.stop_propagation();
                             cx.notify();
                             return;
                         }
-                        state.begin_drag();
-                        cx.notify();
+                        // 三击及更高点击数不得重新武装拖拽；仅单击进入预览会话。
+                        if event.click_count != 1 {
+                            cx.stop_propagation();
+                            return;
+                        }
+                        begin_split_drag(this, event.position.x, window, cx, get_state);
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseUpEvent, _, cx| {
+                        finish_split_drag(this, cx, get_state, on_ratio_changed);
                     }),
                 )
                 .on_mouse_up_out(
                     MouseButton::Left,
                     cx.listener(move |this, _: &MouseUpEvent, _, cx| {
-                        if get_state(this).end_drag() {
-                            cx.notify();
-                        }
+                        finish_split_drag(this, cx, get_state, on_ratio_changed);
                     }),
                 )
                 .child(
@@ -399,6 +667,7 @@ pub fn render_split_container<V: 'static>(
                 .overflow_hidden()
                 .child(right),
         )
+        .children(drag_backdrop)
         .into_any_element()
 }
 
@@ -438,7 +707,7 @@ impl SplitViewHost {
         self
     }
 
-    /// 返回当前左栏占比（钳制在全局 `[0.1, 0.9]`，窄容器按最小宽动态收紧）。
+    /// 返回耐久左栏偏好（仅钳制在全局 `[0.1, 0.9]`，窄容器不改写）。
     #[must_use]
     pub const fn ratio(&self) -> f32 {
         self.state.ratio()
@@ -471,6 +740,17 @@ impl SplitViewHost {
     #[must_use]
     pub const fn is_dragging(&self) -> bool {
         self.state.is_dragging()
+    }
+
+    /// 取消进行中的拖拽会话并注销 Escape 拦截器；若原本在拖拽中则通知重绘并返回 `true`。
+    ///
+    /// 宿主在切换模式、失活或卸载前应调用此方法，确保不残留拖拽状态或全局键盘订阅。
+    pub fn cancel_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        let was_dragging = self.state.cancel_drag();
+        if was_dragging {
+            cx.notify();
+        }
+        was_dragging
     }
 
     /// 返回内部状态引用（供宿主/测试读取几何边界）。

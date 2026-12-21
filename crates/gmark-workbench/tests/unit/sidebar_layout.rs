@@ -180,13 +180,11 @@ fn hidden_sidebar_consumes_zero_width() {
         resolve_sidebar_geometry(1920.0, layout_at(1920.0, false, true), preferred, &leaf());
     assert_eq!(doc_only.effective.workspace, 0.0);
     assert_eq!(doc_only.effective.document, 650.0);
-    assert_eq!(doc_only.drag_max.workspace, 0.0);
 
     let ws_only =
         resolve_sidebar_geometry(1920.0, layout_at(1920.0, true, false), preferred, &leaf());
     assert_eq!(ws_only.effective.workspace, 700.0);
     assert_eq!(ws_only.effective.document, 0.0);
-    assert_eq!(ws_only.drag_max.document, 0.0);
 
     let none =
         resolve_sidebar_geometry(1920.0, layout_at(1920.0, false, false), preferred, &leaf());
@@ -230,7 +228,6 @@ fn compact_breakpoint_switches_drawers_and_docked_layouts() {
     );
     assert_eq!(compact.editor_width, 899.0);
     assert_eq!(compact.editor_reserve, 899.0);
-    assert_eq!(compact.drag_max, SidebarWidths::default());
 
     let docked_layout = layout_at(900.0, true, true);
     assert!(!docked_layout.is_compact);
@@ -334,8 +331,6 @@ fn nonfinite_zero_and_tiny_widths_never_panic() {
         assert!(geometry.effective.document.is_finite());
         assert!(geometry.editor_width.is_finite());
         assert!(geometry.editor_reserve.is_finite());
-        assert!(geometry.drag_max.workspace.is_finite());
-        assert!(geometry.drag_max.document.is_finite());
         assert!(geometry.effective.workspace >= 0.0);
         assert!(geometry.effective.document >= 0.0);
     }
@@ -654,4 +649,195 @@ fn resolve_effective_split_ratio_handles_nonfinite_and_degenerate_inputs() {
             "non-finite ratio should fall back to 0.5, got {resolved}"
         );
     }
+}
+
+/// P0-1+P1-3 回归：受限拖拽松手零跳变。
+///
+/// W=1000、双侧停靠、偏好 (700, 600) 被压缩为有效 (300, 300)。
+/// 向左拖拽工作区侧栏到 260：松手前渲染 (260, 300, 440)，
+/// 松手后因 `opposite_was_compressed` 同步提交对侧有效宽度，渲染仍为 (260, 300, 440)。
+#[test]
+fn constrained_drag_release_has_zero_jump_when_opposite_was_compressed() {
+    let content_width = 1000.0;
+    let layout = layout_at(content_width, true, true);
+    let preferred = SidebarWidths {
+        workspace: 700.0,
+        document: 600.0,
+    };
+    let root = leaf();
+    let geo = resolve_sidebar_geometry(content_width, layout, preferred, &root);
+    assert_eq!(geo.effective.workspace, 300.0);
+    assert_eq!(geo.effective.document, 300.0);
+    assert_eq!(geo.editor_width, 400.0);
+
+    let start_effective = geo.effective.workspace; // 300
+    let opposite_effective = geo.effective.document; // 300
+    // 向左拖 40px：工作区侧栏变窄到 260。
+    let preview = resolve_sidebar_drag_width(
+        SidebarSide::Workspace,
+        start_effective,
+        -40.0,
+        opposite_effective,
+        content_width,
+        geo.editor_reserve,
+    );
+    assert_eq!(preview, 260.0);
+
+    // 松手前（拖拽预览）：拖拽侧用 preview、对侧冻结、编辑区取剩余。
+    let before = (
+        preview,
+        opposite_effective,
+        content_width - preview - opposite_effective,
+    );
+    assert_eq!(before, (260.0, 300.0, 440.0));
+
+    // 松手后：净变化 |260-300|=40 > SIDEBAR_DRAG_COMMIT_EPSILON(1.5) 触发提交；
+    // 对侧偏好 600 > 有效 300+0.5 判定为被压缩，同步提交对侧有效宽度 300。
+    let committed = SidebarWidths {
+        workspace: preview,
+        document: opposite_effective,
+    };
+    let after = resolve_sidebar_geometry(content_width, layout, committed, &root);
+    let after_tuple = (
+        after.effective.workspace,
+        after.effective.document,
+        after.editor_width,
+    );
+    assert_eq!(after_tuple, (260.0, 300.0, 440.0));
+    // 零跳变：松手前后几何完全一致。
+    assert_eq!(before, after_tuple);
+}
+
+/// P0-1+P1-3 回归：拖走再拖回原位绝不覆盖被压缩的偏好宽度。
+///
+/// W=1000、右侧栏关闭、偏好 700 被压缩为有效 600。
+/// 向左拖到 520 再拖回 600 后松手：净变化 0 ≤ 1.5 不提交，偏好仍为 700；
+/// 窗口拉回 1920 后有效宽度恢复为 700。
+#[test]
+fn drag_away_and_return_preserves_compressed_preferred_width() {
+    let content_width = 1000.0;
+    let layout = layout_at(content_width, true, false);
+    let preferred = SidebarWidths {
+        workspace: 700.0,
+        document: 248.0,
+    };
+    let root = leaf();
+    let geo = resolve_sidebar_geometry(content_width, layout, preferred, &root);
+    assert_eq!(geo.effective.workspace, 600.0);
+    assert_eq!(geo.effective.document, 0.0);
+
+    let start_effective = geo.effective.workspace; // 600
+    // 向左拖到 520。
+    let preview_left = resolve_sidebar_drag_width(
+        SidebarSide::Workspace,
+        start_effective,
+        -80.0,
+        0.0,
+        content_width,
+        geo.editor_reserve,
+    );
+    assert_eq!(preview_left, 520.0);
+    // 拖回起点 600（净位移 0）。
+    let preview_back = resolve_sidebar_drag_width(
+        SidebarSide::Workspace,
+        start_effective,
+        0.0,
+        0.0,
+        content_width,
+        geo.editor_reserve,
+    );
+    assert_eq!(preview_back, 600.0);
+    // 净变化 0 ≤ SIDEBAR_DRAG_COMMIT_EPSILON，不提交，偏好仍为 700。
+    assert!((preview_back - start_effective).abs() <= SIDEBAR_DRAG_COMMIT_EPSILON);
+
+    // 窗口拉回 1920：有效宽度按偏好 700 恢复。
+    let wide = resolve_sidebar_geometry(1920.0, layout_at(1920.0, true, false), preferred, &root);
+    assert_eq!(wide.effective.workspace, 700.0);
+}
+
+/// P0-2+P1-1 回归：方向键焦点导航与受限渲染几何一致。
+///
+/// 601px 宽编辑区内两行各自水平拆分：上行偏好 0.90 被钳到 ~0.667，
+/// 下行偏好 0.20 被钳到 ~0.333。焦点在左上窗格时按 Down 应落到左下窗格
+/// （而非右下），因为约束后的渲染几何中左下与左上共用左边缘、重叠最长。
+#[test]
+fn directional_focus_matches_constrained_rendered_geometry() {
+    use crate::pane_tree::{FocusDirection, PaneLeafState, PaneTree};
+    use std::collections::BTreeMap;
+
+    let tl = PaneId::new();
+    let tr = PaneId::new();
+    let bl = PaneId::new();
+    let br = PaneId::new();
+
+    let top_row = PaneNode::Split {
+        axis: SplitAxis::Horizontal,
+        ratio: 0.90,
+        first: Box::new(PaneNode::Leaf(tl)),
+        second: Box::new(PaneNode::Leaf(tr)),
+    };
+    let bottom_row = PaneNode::Split {
+        axis: SplitAxis::Horizontal,
+        ratio: 0.20,
+        first: Box::new(PaneNode::Leaf(bl)),
+        second: Box::new(PaneNode::Leaf(br)),
+    };
+    let root = PaneNode::Split {
+        axis: SplitAxis::Vertical,
+        ratio: 0.5,
+        first: Box::new(top_row),
+        second: Box::new(bottom_row),
+    };
+
+    let mut panes = BTreeMap::new();
+    for id in [tl, tr, bl, br] {
+        panes.insert(id, PaneLeafState::new());
+    }
+    let mut tree = PaneTree::from_parts(root, panes, tl).expect("valid tree");
+
+    let width = 601.0_f32;
+    let height = 800.0_f32;
+    let available = width - 1.0; // 600
+
+    // 验证约束钳制：上行 0.90 -> upper，下行 0.20 -> lower。
+    let first_leaf = PaneNode::Leaf(tl);
+    let second_leaf = PaneNode::Leaf(tr);
+    let top_effective = resolve_effective_split_ratio(
+        SplitAxis::Horizontal,
+        0.90,
+        &first_leaf,
+        &second_leaf,
+        width,
+    );
+    let bottom_effective = resolve_effective_split_ratio(
+        SplitAxis::Horizontal,
+        0.20,
+        &first_leaf,
+        &second_leaf,
+        width,
+    );
+    let expected_upper = 1.0 - PANE_LEAF_MIN_WIDTH / available;
+    let expected_lower = PANE_LEAF_MIN_WIDTH / available;
+    assert!(
+        (top_effective - expected_upper).abs() < 0.001,
+        "top 0.90 should clamp to {expected_upper}, got {top_effective}"
+    );
+    assert!(
+        (bottom_effective - expected_lower).abs() < 0.001,
+        "bottom 0.20 should clamp to {expected_lower}, got {bottom_effective}"
+    );
+
+    // 焦点在左上，按 Down：应落到左下（与左上共用左边缘、中心距离更近）。
+    let target = tree
+        .focus_adjacent_in_bounds(
+            FocusDirection::Down,
+            width,
+            height,
+            &resolve_effective_split_ratio,
+        )
+        .expect("focus down from upper-left");
+    assert_eq!(
+        target, bl,
+        "Down from upper-left must focus lower-left (not lower-right) under constrained geometry"
+    );
 }

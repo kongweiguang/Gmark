@@ -18,7 +18,7 @@ use crate::contracts::{CommandDispatchResult, OutlineContribution, OutlineEntryC
 use crate::i18n::localize_mode_label;
 use crate::workbench::Workbench;
 use crate::workbench::sidebar_layout::{
-    DOCUMENT_SIDEBAR_DEFAULT_WIDTH, DOCUMENT_SIDEBAR_MIN_WIDTH, normalize_preferred_width,
+    DOCUMENT_SIDEBAR_DEFAULT_WIDTH, DOCUMENT_SIDEBAR_MIN_WIDTH, sanitize_runtime_width_update,
 };
 
 pub use super::outline_render::{render_document_sidebar_panel, render_outline_sidebar_panel};
@@ -274,13 +274,11 @@ impl OutlineSidebarState {
         }
     }
 
-    /// 调整侧栏偏好宽度：使用共享最小宽度与防御性存储上限，不再施加 360px 视觉上限。
+    /// 调整侧栏偏好宽度：非法输入（NaN/Inf）保留既有宽度，合法值按共享最小值与存储上限钳制。
     pub fn set_width(&mut self, width: f32) {
-        self.width = normalize_preferred_width(
-            width,
-            DOCUMENT_SIDEBAR_MIN_WIDTH,
-            DOCUMENT_SIDEBAR_DEFAULT_WIDTH,
-        );
+        if let Some(clamped) = sanitize_runtime_width_update(width, DOCUMENT_SIDEBAR_MIN_WIDTH) {
+            self.width = clamped;
+        }
     }
 
     /// 按最新 `OutlineContribution` 裁剪已失效的折叠/选中 ID，防止跨文档切换残留旧状态。

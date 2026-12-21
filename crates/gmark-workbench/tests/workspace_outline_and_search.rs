@@ -31,10 +31,32 @@ use gmark_workbench::{
         scan_workspace,
     },
 };
-use gpui::{App, AppContext as _, SharedString, TestAppContext, Window};
+use gpui::{
+    App, AppContext as _, Context, IntoElement, Render, SharedString, TestAppContext, Window, px,
+    size,
+};
 use tempfile::TempDir;
 
 use common::{MockDocData, MockPaneItem, init_test_app};
+
+/// 极简大纲面板宿主视图：仅为布局回归测试把 `render_outline_sidebar_panel` 挂进真实窗口。
+struct OutlineLayoutTestView {
+    contribution: OutlineContribution,
+    state: OutlineSidebarState,
+}
+
+impl Render for OutlineLayoutTestView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        render_outline_sidebar_panel(
+            &self.contribution,
+            &self.state,
+            "Outline",
+            Rc::new(|_, _, _| {}),
+            None,
+            cx,
+        )
+    }
+}
 
 #[derive(Clone)]
 struct OutlinePaneItem {
@@ -486,5 +508,166 @@ fn tree_filter_search_and_sidebar_slot_session_metadata_work_end_to_end(cx: &mut
             .iter()
             .find_map(parse_jump_line_command),
         Some(2)
+    );
+}
+
+/// P1-5 回归：搜索结果文件组头部在 200px 窄侧栏内所有控件完整可见，
+/// 在 700px 宽侧栏下文件名突破 140px 僵硬上限自由扩展。
+#[gpui::test]
+fn search_group_header_narrow_and_wide_layout_regression(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path();
+
+    // 深目录 + 超长文件名，确保窄宽度下文件名/目录副标题必须压缩而非挤压控件。
+    let deep_dir = root.join("very_long_directory_name_for_layout_testing");
+    fs::create_dir_all(&deep_dir).expect("mkdir");
+    fs::write(
+        deep_dir.join("a_very_long_file_name_that_needs_truncation_at_narrow_width.md"),
+        "# Title\nneedle token here\nmore needle content\n",
+    )
+    .expect("write");
+
+    let (sidebar, visual_cx) = cx.add_window_view(|_window, cx| {
+        let mut view = WorkspaceSidebarView::new(cx);
+        view.scan_root_sync(root.to_path_buf(), cx).expect("scan");
+        view
+    });
+
+    visual_cx.update(|_window, cx| {
+        sidebar.update(cx, |view, cx| {
+            view.set_active_tab(WorkspaceSidebarTab::Search, cx);
+            view.search_input()
+                .update(cx, |input, cx| input.set_text("needle", cx));
+        });
+    });
+    visual_cx.run_until_parked();
+
+    visual_cx.update(|_window, cx| {
+        assert!(
+            !sidebar.read(cx).search_groups().is_empty(),
+            "search must produce at least one file group"
+        );
+    });
+
+    // === 窄侧栏 200px：所有控件必须严格落在侧栏右边界内 ===
+    visual_cx.update(|_window, cx| {
+        sidebar.update(cx, |view, cx| view.set_width(200.0, cx));
+    });
+    visual_cx.simulate_resize(size(px(1280.0), px(800.0)));
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let sidebar_bounds = visual_cx
+        .debug_bounds("wb-workspace-sidebar")
+        .expect("sidebar bounds");
+    assert!((f32::from(sidebar_bounds.size.width) - 200.0).abs() <= 1.0);
+
+    for selector in [
+        "wb-search-group-header-0",
+        "wb-search-group-filename-0",
+        "wb-search-group-count-0",
+    ] {
+        let bounds = visual_cx
+            .debug_bounds(selector)
+            .expect("group header element must render");
+        assert!(
+            bounds.left() >= sidebar_bounds.left() && bounds.right() <= sidebar_bounds.right(),
+            "element {selector} must stay inside 200px sidebar: elem={bounds:?} sidebar={sidebar_bounds:?}"
+        );
+    }
+
+    // 匹配行也不得横向溢出。
+    let hit_bounds = visual_cx
+        .debug_bounds("wb-search-hit-row-0")
+        .expect("match row bounds");
+    assert!(
+        hit_bounds.right() <= sidebar_bounds.right(),
+        "match row must stay inside 200px sidebar: hit={hit_bounds:?} sidebar={sidebar_bounds:?}"
+    );
+
+    // === 宽侧栏 700px：文件名必须突破 140px 僵硬上限 ===
+    visual_cx.update(|_window, cx| {
+        sidebar.update(cx, |view, cx| view.set_width(700.0, cx));
+    });
+    visual_cx.simulate_resize(size(px(1280.0), px(800.0)));
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let wide_sidebar_bounds = visual_cx
+        .debug_bounds("wb-workspace-sidebar")
+        .expect("wide sidebar bounds");
+    assert!((f32::from(wide_sidebar_bounds.size.width) - 700.0).abs() <= 1.0);
+
+    let filename_bounds = visual_cx
+        .debug_bounds("wb-search-group-filename-0")
+        .expect("filename bounds at 700px");
+    let filename_width = f32::from(filename_bounds.size.width);
+    assert!(
+        filename_width > 140.0,
+        "filename must expand beyond the old 140px cap at 700px width, got {filename_width}px"
+    );
+    assert!(
+        filename_bounds.right() <= wide_sidebar_bounds.right(),
+        "filename must stay inside 700px sidebar: elem={filename_bounds:?} sidebar={wide_sidebar_bounds:?}"
+    );
+}
+
+/// P1-6 回归：160px 最小宽度下 depth=6 的深层大纲行缩进受限，
+/// 行本身不溢出侧栏右边界且标题标签保留 >= 50px 可读宽度。
+#[gpui::test]
+fn outline_deep_indent_preserves_label_width_at_min_width_regression(cx: &mut TestAppContext) {
+    init_test_app(cx);
+
+    // 构造 7 级嵌套标题，最深一层 level=7 对应 flattened depth=6。
+    let entries: Vec<OutlineEntryContribution> = (1..=7)
+        .map(|level| OutlineEntryContribution {
+            id: format!("deep-h{level}").into(),
+            title: format!("Level {level} Heading With A Long Descriptive Title").into(),
+            level,
+            source_line: level as usize,
+        })
+        .collect();
+    let contribution = OutlineContribution {
+        entries,
+        active_entry_id: None,
+    };
+    let state = OutlineSidebarState {
+        width: 160.0,
+        ..OutlineSidebarState::default()
+    };
+
+    let (_view, visual_cx) = cx.add_window_view(|_window, _cx| OutlineLayoutTestView {
+        contribution,
+        state,
+    });
+    visual_cx.simulate_resize(size(px(1280.0), px(800.0)));
+    visual_cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let outline_bounds = visual_cx
+        .debug_bounds("wb-outline-sidebar")
+        .expect("outline sidebar bounds");
+    assert!((f32::from(outline_bounds.size.width) - 160.0).abs() <= 1.0);
+
+    // depth=6 的行（level=7）必须完整落在侧栏内。
+    let deep_row_bounds = visual_cx
+        .debug_bounds("wb-outline-row-deep-h7")
+        .expect("deep outline row bounds");
+    assert!(
+        deep_row_bounds.left() >= outline_bounds.left()
+            && deep_row_bounds.right() <= outline_bounds.right(),
+        "deep outline row must stay inside 160px sidebar: row={deep_row_bounds:?} sidebar={outline_bounds:?}"
+    );
+
+    // 标题标签必须保留可读宽度（>= 50px），不得塌陷为 0。
+    let label_bounds = visual_cx
+        .debug_bounds("wb-outline-label-deep-h7")
+        .expect("deep outline label bounds");
+    let label_width = f32::from(label_bounds.size.width);
+    assert!(
+        label_width >= 50.0,
+        "deep outline label must preserve >= 50px readable width at 160px, got {label_width}px"
+    );
+    assert!(
+        label_bounds.right() <= outline_bounds.right(),
+        "deep outline label must stay inside sidebar: label={label_bounds:?} sidebar={outline_bounds:?}"
     );
 }

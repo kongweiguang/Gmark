@@ -21,7 +21,7 @@ use gpui::{
 
 use crate::workbench::Workbench;
 use crate::workbench::sidebar_layout::{
-    WORKSPACE_SIDEBAR_DEFAULT_WIDTH, WORKSPACE_SIDEBAR_MIN_WIDTH, normalize_preferred_width,
+    WORKSPACE_SIDEBAR_DEFAULT_WIDTH, WORKSPACE_SIDEBAR_MIN_WIDTH, sanitize_runtime_width_update,
 };
 
 use super::file_ops::{UnconfiguredTrashPort, WorkspaceDeletePlan, WorkspaceTrashPort};
@@ -552,15 +552,13 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 调整侧栏偏好宽度：统一按共享最小值与防御性存储上限规范化，绝不施加 380px 视觉上限。
+    /// 调整侧栏偏好宽度：非法输入（NaN/Inf）保留既有宽度，合法值按共享最小值与存储上限钳制。
     pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
-        self.width = normalize_preferred_width(
-            width,
-            WORKSPACE_SIDEBAR_MIN_WIDTH,
-            WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
-        );
-        self.sync_slot_mirror();
-        cx.notify();
+        if let Some(clamped) = sanitize_runtime_width_update(width, WORKSPACE_SIDEBAR_MIN_WIDTH) {
+            self.width = clamped;
+            self.sync_slot_mirror();
+            cx.notify();
+        }
     }
 
     /// 记录宿主本帧分配的有效渲染宽度；非有限或负值回退到偏好宽度。

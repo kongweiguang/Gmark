@@ -35,6 +35,8 @@ use super::layout::COMPACT_DRAWER_BORDER_PX;
 impl Render for Workbench {
     /// Linux 客户端装饰复用框架边框以保持贴靠、缩放命中区及平台 inset 一致。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 渲染起点验证拖拽生命周期：窗口尺寸/树拓扑/模态变化时自动取消陈旧拖拽。
+        self.validate_resize_drag_lifecycle(window, cx);
         self.sync_tab_scroll_handles();
         // 比较标签的陈旧检测只读内存状态：原文档修订/冲突观测变化时通知 C 保留草稿，
         // 不在渲染路径做任何磁盘查询或全文摘要。
@@ -52,15 +54,17 @@ impl Render for Workbench {
         let layout = self.sync_and_resolve_layout(window);
         let mut sidebar_geometry = self.sidebar_geometry_for_layout(window, layout);
         // 侧栏拖拽预览期间：拖拽侧用 preview_width、对侧冻结在 opposite_effective_width，
-        // 绝不把预览值写回插槽偏好，保证 Escape 可干净取消且对侧不跳动。
+        // 编辑区宽度按起点绝对几何推导（start_editor_width + start_effective_width - preview_width），
+        // 绝不写回插槽偏好，保证 Escape 可干净取消且对侧不跳动、无累积漂移。
         if let Some(super::resize_drag::WorkbenchResizeDrag::Sidebar {
             side,
             preview_width,
             opposite_effective_width,
+            start_effective_width,
+            start_editor_width,
             ..
         }) = &self.modal_aux.resize_drag
         {
-            let (content_width, _) = super::layout::workbench_content_size(window);
             match side {
                 super::sidebar_layout::SidebarSide::Workspace => {
                     sidebar_geometry.effective.workspace = *preview_width;
@@ -71,10 +75,8 @@ impl Render for Workbench {
                     sidebar_geometry.effective.document = *preview_width;
                 }
             }
-            sidebar_geometry.editor_width = (content_width
-                - sidebar_geometry.effective.workspace
-                - sidebar_geometry.effective.document)
-                .max(0.0);
+            sidebar_geometry.editor_width =
+                (start_editor_width + start_effective_width - preview_width).max(1.0);
         }
         let mut chrome_snapshot = self.chrome_snapshot(cx);
         chrome_snapshot.effective_workspace_sidebar_open =
@@ -85,6 +87,7 @@ impl Render for Workbench {
         let titlebar = self
             .chrome_slot
             .render_titlebar(&chrome_snapshot, window, cx);
+        self.modal_aux.last_has_titlebar = titlebar.is_some();
         // 抽屉外层容器自带 1px 边框：内部组件按 effective - border 绘制，保证总占宽严格等于有效预算。
         let workspace_render_width = if layout.workspace_sidebar.is_drawer() {
             (sidebar_geometry.effective.workspace - COMPACT_DRAWER_BORDER_PX).max(0.0)
@@ -148,6 +151,7 @@ impl Render for Workbench {
         let status_bar = self
             .chrome_slot
             .render_status_bar(&chrome_snapshot, window, cx);
+        self.modal_aux.last_has_status_bar = status_bar.is_some();
         let resize_backdrop = self.render_resize_drag_backdrop(window, cx);
 
         let (pane_width, pane_height) =
@@ -160,6 +164,32 @@ impl Render for Workbench {
             divider_color,
             cx,
         );
+
+        // 在 `wb-pane-tree-container` 内挂载 canvas 边界探针：
+        // 将实测 bounds 写入 `last_pane_tree_bounds`，供 `pane_tree_container_size`
+        // 与方向键焦点导航共享同一份几何真值；仅在尺寸实际变化 > 0.5px 时请求重绘，
+        // 绝不形成无限重绘循环。
+        let bounds_slot = Rc::clone(&self.modal_aux.last_pane_tree_bounds);
+        let bounds_probe = canvas(
+            move |bounds, window, _| {
+                let size_changed = match bounds_slot.get() {
+                    None => true,
+                    Some(previous) => {
+                        (f32::from(bounds.size.width) - f32::from(previous.size.width)).abs() > 0.5
+                            || (f32::from(bounds.size.height) - f32::from(previous.size.height))
+                                .abs()
+                                > 0.5
+                    }
+                };
+                if size_changed {
+                    bounds_slot.set(Some(bounds));
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
 
         // 窗口级浮层单一真值：模态弹窗由 OverlayStack 统一呈现；瞬态浮层优先交由已挂载的
         // 专用视图（CommandPaletteView / QuickOpenView）单点呈现，未接管时再回退至 OverlayStack，
@@ -383,6 +413,8 @@ impl Render for Workbench {
                     return;
                 }
                 // 活动缩放拖拽优先由 Escape 取消，先于状态选择器等后续按键处理。
+                // 拖拽作用域拦截器（intercept_keystrokes）已兜底；此处保留为焦点在
+                // Workbench 内时的快速路径。
                 if event.keystroke.key == "escape" && this.cancel_resize_drag(cx) {
                     cx.stop_propagation();
                     return;
@@ -438,7 +470,8 @@ impl Render for Workbench {
                             .flex()
                             .flex_col()
                             .overflow_hidden()
-                            .child(pane_tree_element),
+                            .child(pane_tree_element)
+                            .child(bounds_probe),
                     )
                     .when_some(docked_document, |this, element| this.child(element))
                     .when_some(workspace_resize_handle, |this, element| this.child(element))

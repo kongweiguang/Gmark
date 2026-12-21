@@ -33,6 +33,11 @@ pub const PANE_LEAF_MIN_HEIGHT: f32 = 120.0;
 pub const COMPACT_DRAWER_SCRIM_MARGIN: f32 = 48.0;
 /// 侧栏偏好宽度的防御性存储上限（仅防止异常存储值，不是视觉最大宽度）。
 pub const SIDEBAR_WIDTH_STORAGE_MAX: f32 = 32_768.0;
+/// 侧栏拖拽净变化提交阈值（px）：预览宽度与起始有效宽度之差超过该值才提交，
+/// 保证拖走再拖回原位时绝不覆盖被压缩的偏好宽度。
+pub const SIDEBAR_DRAG_COMMIT_EPSILON: f32 = 1.5;
+/// 拆分比例拖拽净变化提交阈值（ratio）：预览比例与起始比例之差超过该值才提交。
+pub const SPLIT_DRAG_COMMIT_EPSILON: f32 = 0.001;
 
 /// 侧栏方位标识，供拖拽宽度解析选择对应最小宽度。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,13 +64,12 @@ pub struct SidebarWidths {
     pub document: f32,
 }
 
-/// 单帧侧栏有效布局与拖拽上限的纯计算结果。
+/// 单帧侧栏有效布局的纯计算结果。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SidebarGeometry {
     pub effective: SidebarWidths,
     pub editor_width: f32,
     pub editor_reserve: f32,
-    pub drag_max: SidebarWidths,
 }
 
 /// 将偏好宽度规范到配置范围：非有限或非正数回退默认值，其余按最小值与存储上限钳制。
@@ -76,6 +80,20 @@ pub fn normalize_preferred_width(width: f32, min: f32, default: f32) -> f32 {
     }
     let upper = SIDEBAR_WIDTH_STORAGE_MAX.max(min);
     width.clamp(min, upper)
+}
+
+/// 清洗运行时宽度更新：非有限值返回 `None`（调用方应保留既有宽度），
+/// 其余按 `[min, SIDEBAR_WIDTH_STORAGE_MAX]` 钳制后返回 `Some`。
+///
+/// 与 `normalize_preferred_width` 的区别：后者用于初始化/恢复默认值，
+/// 本函数用于运行时 setter，NaN/Inf 等非法输入绝不重置用户已设置的宽度。
+#[must_use]
+pub fn sanitize_runtime_width_update(width: f32, min: f32) -> Option<f32> {
+    if !width.is_finite() {
+        return None;
+    }
+    let upper = SIDEBAR_WIDTH_STORAGE_MAX.max(min);
+    Some(width.clamp(min, upper))
 }
 
 /// 计算 `PaneTree` 在最小叶子尺寸约束下的最小宽度。
@@ -281,7 +299,6 @@ pub fn resolve_sidebar_geometry(
             },
             editor_width: content_width,
             editor_reserve: content_width,
-            drag_max: SidebarWidths::default(),
         };
     }
 
@@ -310,18 +327,6 @@ pub fn resolve_sidebar_geometry(
         budget,
     );
     let editor_width = (content_width - eff_ws - eff_doc).max(0.0);
-    let drag_max = SidebarWidths {
-        workspace: if ws_docked {
-            (content_width - editor_reserve - eff_doc).max(eff_ws)
-        } else {
-            0.0
-        },
-        document: if doc_docked {
-            (content_width - editor_reserve - eff_ws).max(eff_doc)
-        } else {
-            0.0
-        },
-    };
     SidebarGeometry {
         effective: SidebarWidths {
             workspace: eff_ws,
@@ -329,7 +334,6 @@ pub fn resolve_sidebar_geometry(
         },
         editor_width,
         editor_reserve,
-        drag_max,
     }
 }
 

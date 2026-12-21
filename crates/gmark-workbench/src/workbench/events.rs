@@ -102,6 +102,9 @@ impl Workbench {
         preferred_encoding_item: Option<PaneItemId>,
         cx: &mut Context<Self>,
     ) {
+        // 模态打开时同步取消任何进行中的缩放拖拽：丢弃预览值绝不提交，
+        // 保证模态覆盖期间绝不会残留陈旧的拖拽状态或在释放时误提交。
+        self.cancel_resize_drag(cx);
         let encoding_snapshot = match &modal {
             ModalDialogState::EncodingConversion(data) => {
                 Some((data.clone(), preferred_encoding_item))

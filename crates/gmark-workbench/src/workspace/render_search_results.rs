@@ -103,9 +103,15 @@ fn render_file_group(
     let replace_path = group.path.clone();
     let show_file_replace = panel.replace_expanded && !panel.replace_running;
 
+    // 文件名是唯一可伸缩元素：窄侧栏下优先压缩文件名与目录副标题，
+    // 绝不挤压 chevron/图标/匹配数/替换按钮；宽侧栏下文件名自由扩展填满剩余空间。
+    let full_path_tip: SharedString = group.relative_path.clone().into();
     let header = div()
         .id(("wb-search-group", group_hash))
+        .debug_selector(move || format!("wb-search-group-header-{group_idx}"))
         .w_full()
+        .min_w(px(0.0))
+        .overflow_hidden()
         .h(px(26.0))
         .px(px(4.0))
         .rounded(px(5.0))
@@ -133,12 +139,16 @@ fn render_file_group(
         )
         .child(
             div()
-                .flex_shrink_0()
-                .max_w(px(140.0))
+                .id(("wb-search-group-filename", group_hash))
+                .debug_selector(move || format!("wb-search-group-filename-{group_idx}"))
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
                 .truncate()
                 .text_size(px(shell_text_size.clamp(12.0, 13.0)))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(wb.text_primary)
+                .tooltip(move |_window, cx| ui_tooltip(full_path_tip.clone(), cx))
                 .child(group.file_name.clone()),
         )
         .when(!group.directory.is_empty(), |row| {
@@ -146,6 +156,8 @@ fn render_file_group(
                 div()
                     .flex_1()
                     .min_w(px(0.0))
+                    .max_w(px(200.0))
+                    .overflow_hidden()
                     .truncate()
                     .text_size(px(small_text_size))
                     .text_color(wb.text_tertiary)
@@ -166,6 +178,7 @@ fn render_file_group(
             row.child(
                 div()
                     .id(("wb-search-group-replace", group_hash))
+                    .debug_selector(move || format!("wb-search-group-replace-{group_idx}"))
                     .w(px(20.0))
                     .h(px(20.0))
                     .flex_shrink_0()
@@ -191,6 +204,7 @@ fn render_file_group(
         })
         .child(
             div()
+                .debug_selector(move || format!("wb-search-group-count-{group_idx}"))
                 .px(px(5.0))
                 .h(px(16.0))
                 .flex_shrink_0()
@@ -239,7 +253,10 @@ fn render_match_row(
 
     div()
         .id(("wb-search-hit", row_id))
+        .debug_selector(move || format!("wb-search-hit-row-{row_id}"))
         .w_full()
+        .min_w(px(0.0))
+        .overflow_hidden()
         .pl(px(20.0))
         .pr(px(6.0))
         .py(px(4.0))

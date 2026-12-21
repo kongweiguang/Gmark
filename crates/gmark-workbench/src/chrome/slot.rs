@@ -32,6 +32,7 @@ use crate::overlay::TransientOverlayState;
 use crate::workbench::Workbench;
 use crate::workbench::sidebar_layout::{
     DOCUMENT_SIDEBAR_DEFAULT_WIDTH, DOCUMENT_SIDEBAR_MIN_WIDTH, normalize_preferred_width,
+    sanitize_runtime_width_update,
 };
 use crate::workspace::{
     OutlineJumpHandler, OutlineSidebarState, dispatch_outline_jump, render_document_sidebar_panel,
@@ -417,11 +418,9 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
     }
 
     fn set_document_sidebar_width(&mut self, width: f32) {
-        self.document_sidebar_width = normalize_preferred_width(
-            width,
-            DOCUMENT_SIDEBAR_MIN_WIDTH,
-            DOCUMENT_SIDEBAR_DEFAULT_WIDTH,
-        );
+        if let Some(clamped) = sanitize_runtime_width_update(width, DOCUMENT_SIDEBAR_MIN_WIDTH) {
+            self.document_sidebar_width = clamped;
+        }
     }
 
     fn document_sidebar_open(&self) -> Option<bool> {
