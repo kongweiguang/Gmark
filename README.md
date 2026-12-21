@@ -160,7 +160,7 @@ In **Files & Opening Modes**, you can choose default views independently for Mar
   <img
     src="assets/screenshots/gmark-settings.png"
     width="1040"
-    alt="Gmark v0.2.24 Settings page with ten sections in three groups on the left and default opening modes per format on the right"
+    alt="Gmark v0.2.25 Settings page with ten sections in three groups on the left and default opening modes per format on the right"
   />
 </p>
 
@@ -170,10 +170,10 @@ In **Files & Opening Modes**, you can choose default views independently for Mar
 | --- | --- |
 | **Markdown Editing** | Live / Source / Split / Preview, extended Markdown, bare URL autolinks, first-class inline images & linked badges, local link/anchor routing, tables, callouts, tasks, footnotes, safe HTML, and local asset cards. |
 | **Typst Typesetting** | Built-in offline Typst 0.15.1, Source / Split / Preview, dark-theme paper tone, bidirectional sync, cross-tab `#include` shadow preview, local `<workspace>/fonts`, diagnostics bar, insert snippets, and `.typ` ↔ `.md` conversion. |
-| **Code & Source** | Line numbers, language-aware syntax highlighting, structural folding, find and replace, line ending conversion, and built-in formatting for strict JSON / JSONL. |
+| **Code & Source** | Line numbers, language-aware syntax highlighting, structural folding, blinking caret, find and replace, line ending conversion, and built-in formatting for strict JSON / JSONL. `Ctrl`/`Cmd`+Hover underlines symbols; `Ctrl`/`Cmd`+Click or `F12` provides zero-LSP Go to Definition with an anchored syntax-highlighted picker, not-found bubble, and jump destination highlight. Mouse Back/Forward or `Alt+Left`/`Alt+Right` walks cross-mode navigation history. |
 | **Math & Diagrams** | LaTeX source input, 2D formula editing, symbol and structure palette, theme-unified Mermaid Source / Preview / Split, and zoomable full-diagram overlay with atomic SVG export. |
 | **Structured Data** | JSON Graph (with pinch-to-zoom), JSON/JSONL structure navigation, and virtualized CSV/TSV tables (column resizing, frozen first column, continuous horizontal scrolling, filtering, sorting, atomic row/column edits, and source jump). |
-| **Workspace** | File tree, document outline, cross-file regex search and replace (respecting `.gitignore` and path filters with per-file atomic writes), quick open, command palette, tabs, split panes, multiple windows, and session restore. |
+| **Workspace** | Virtualized file tree with dimmed `.gitignore` entries and lazy ignored-directory expansion, drag-and-drop external file/folder copy, project root toolbar (New File, New Folder, Refresh, Collapse All, Reveal Active File), dot-prefixed hidden files toggle in Settings, document outline, cross-file regex search and replace (respecting `.gitignore` and path filters with per-file atomic writes), quick open, command palette, tabs, split panes, multiple windows, and session restore. |
 | **Large Files** | Pageable text files (including Markdown and Typst) larger than 16 MiB (default threshold) open in Paged Source, reading only visible regions while supporting search, editing, and saving. |
 | **Media & Previews** | Bitmap zoom preview, SVG source and live preview, native PDF reading, trackpad pinch-to-zoom & `Ctrl`/`Cmd`+wheel zoom across views, drag-and-drop, and asset insertion. |
 | **Export** | Markdown exports to HTML, offline Typst PDF/PNG (default, Paper-Light theme with optional editor-theme follow and optional Chromium/Edge engine), or `.typ` source; Typst exports offline to PDF, PNG, SVG, or Markdown (`.md`). |
@@ -257,6 +257,8 @@ Common keyboard shortcuts:
 | Paragraph / Heading 1–6 | `Ctrl+0` / `Ctrl+1..6` | `Cmd+0` / `Cmd+1..6` |
 | Cycle Markdown View (Live → Source → Split → Preview) | `Ctrl+/` | `Cmd+/` |
 | Previous / Next Tab | `Alt+Left` / `Alt+Right` | `Cmd+Shift+[` / `Cmd+Shift+]` |
+| Go to Definition | `F12` / `Ctrl+Click` | `F12` / `Cmd+Click` |
+| Navigate Back / Forward (in Source view) | `Alt+Left` / `Alt+Right` or Mouse Back / Forward | `Alt+Left` / `Alt+Right` or Mouse Back / Forward |
 | Focus Mode / Typewriter Mode | `F8` / `F9` | `F8` / `F9` |
 
 Text selection supports click to place the caret, drag to select, double-click to select a word, triple-click to select a paragraph or logical source line, and Shift+click to extend the selection. Links can be opened from the context menu or with `Ctrl+Click` (`Cmd+Click` on macOS), while a plain click stays focused on caret placement and text selection.
