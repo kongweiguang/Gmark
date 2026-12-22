@@ -237,6 +237,23 @@ impl SharedSourceDocument {
         )
     }
 
+    /// 返回当前实例是否仍持有独立的 `DocumentLease` 所有权。
+    #[must_use]
+    pub fn owns_lease(&self) -> bool {
+        self.lease.is_some()
+    }
+
+    /// 在视图已被新视图原地替换后同步归还租约，防止 GPUI 延后 `Drop` 造成虚假跨窗口租约计数。
+    ///
+    /// 安全约束：仅当 `lease_count > 1` 时才释放，确保不会意外丢弃文档的最后一份租约。
+    pub fn release_replaced_lease(&mut self) -> bool {
+        if self.lease.is_some() && self.handle.lease_count() > 1 {
+            self.lease.take();
+            return true;
+        }
+        false
+    }
+
     /// Linearly transfers the owned `DocumentLease` out of this view without releasing it.
     pub fn take_detached_parts(
         &mut self,

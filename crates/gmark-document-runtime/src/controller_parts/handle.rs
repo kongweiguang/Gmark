@@ -199,6 +199,36 @@ impl DocumentHandle {
         Ok(self.lock()?.save_blocked_reason().map(str::to_owned))
     }
 
+    /// 判断共享会话当前是否运行在 Resident 后端；锁中毒时保守返回 `false`。
+    pub fn is_resident(&self) -> bool {
+        self.lock()
+            .ok()
+            .is_some_and(|controller| controller.session().is_resident())
+    }
+
+    /// 在同一把 Controller 锁内校验保存队列与恢复门禁，再原位重绑 Resident 文档格式，避免并发保存竞态。
+    pub fn rebind_resident_format(
+        &self,
+        format_id: gmark_document_core::FormatId,
+    ) -> Result<(), ControllerError> {
+        let mut controller = self.lock()?;
+        if let Some(reason) = controller.save_blocked_reason() {
+            return Err(ControllerError::SaveBlocked(reason.to_owned()));
+        }
+        if controller.save_in_flight_revision().is_some() {
+            return Err(ControllerError::Mutation(
+                "cannot rebind document format while a save is in flight".to_owned(),
+            ));
+        }
+        if controller.save_pending_revision().is_some() {
+            return Err(ControllerError::Mutation(
+                "cannot rebind document format while a save is pending".to_owned(),
+            ));
+        }
+        controller.rebind_resident_format(format_id)?;
+        Ok(())
+    }
+
     pub fn complete_save(
         &self,
         revision: DocumentRevision,

@@ -80,10 +80,12 @@ pub use status_bar::{
     summarize_status_bar_localized,
 };
 pub use status_bar_controls::{
-    OPEN_LANGUAGE_PICKER_COMMAND, build_language_picker_overlay, interactive_overflow_entries,
-    language_picker_payload, open_language_picker, read_only_control_label,
-    read_only_control_tooltip, read_only_snapshot_label, soft_wrap_control_label,
-    soft_wrap_control_tooltip,
+    DOCUMENT_FORMAT_PICKER_CATEGORY, OPEN_LANGUAGE_PICKER_COMMAND, SOURCE_LANGUAGE_PICKER_CATEGORY,
+    build_language_picker_overlay, build_untitled_format_picker_overlay,
+    filter_language_picker_overlay, interactive_overflow_entries, language_picker_payload,
+    open_language_picker, read_only_control_label, read_only_control_tooltip,
+    read_only_snapshot_label, soft_wrap_control_label, soft_wrap_control_tooltip,
+    untitled_document_formats,
 };
 pub use status_bar_overflow::{
     STATUS_BAR_CUSTOM_ACTION_PREFIX, STATUS_BAR_OVERFLOW_COMPACT_BREAKPOINT,
@@ -114,6 +116,33 @@ pub struct ConflictIndicator {
     pub kind: crate::overlay::ConflictChooserKind,
 }
 
+/// 底部状态栏类型/语言按钮的交互语义（由宿主依据文档落盘状态与共享句柄能力统一解析）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LanguageControl {
+    /// 静态只读标签（已保存复合文档、强制只读、非文本媒体、工具页）。
+    #[default]
+    Static,
+    /// 源码语法高亮语言选择器（仅已保存 `PLAIN_TEXT` 或无共享句柄的旧源码插件）。
+    SourceLanguage,
+    /// 未命名可编辑文本的统一文档类型 + 源码语言切换器。
+    UntitledDocument,
+}
+
+/// 解析底部状态栏类型/语言按钮的生效交互语义。
+///
+/// 宿主显式写入 `language_control` 时优先采用；旧快照或单测仅设置
+/// `status_bar.can_pick_language = true` 时平滑回退为 `SourceLanguage`。
+#[must_use]
+pub fn effective_language_control(snapshot: &ChromeSnapshot) -> LanguageControl {
+    if snapshot.language_control != LanguageControl::Static {
+        snapshot.language_control
+    } else if snapshot.status_bar.can_pick_language {
+        LanguageControl::SourceLanguage
+    } else {
+        LanguageControl::Static
+    }
+}
+
 /// 每一帧从当前焦点窗格汇聚出的只读 Chrome 视图模型。
 #[derive(Clone, Debug, Default)]
 pub struct ChromeSnapshot {
@@ -136,6 +165,10 @@ pub struct ChromeSnapshot {
     /// 右下角视图模式选择器（`StatusPicker("view_mode")`）当前是否处于展开态；
     /// 打开时状态栏模式按钮禁止挂载 hover tooltip，避免与浮层底边重叠。
     pub mode_picker_open: bool,
+    /// 文档类型/源码语言选择器当前是否处于展开态；打开时抑制语言按钮 tooltip 避免遮挡底部行。
+    pub language_picker_open: bool,
+    /// 底部状态栏类型/语言按钮的交互语义；默认 `Static`，兼容仅设置 `can_pick_language` 的旧快照。
+    pub language_control: LanguageControl,
     /// 当前帧左侧工作区侧栏的实际有效可见态（`<900px` 临时收起抽屉时为 `Some(false)`，不篡改停靠偏好）。
     pub effective_workspace_sidebar_open: Option<bool>,
     /// 当前帧右侧文档大纲侧栏的实际有效可见态（`<900px` 临时收起抽屉时为 `Some(false)`，不篡改停靠偏好）。

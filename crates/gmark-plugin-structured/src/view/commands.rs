@@ -148,6 +148,9 @@ impl StructuredSurfaceView {
                 cx.notify();
                 res
             }
+            DocumentCommand::SetSourceLanguage(_) => CommandDispatchResult::Unsupported(
+                "source language override is not supported for structured documents".to_owned(),
+            ),
             DocumentCommand::Custom(ref _raw) => self.dispatch_custom_command(cmd, window, cx),
             other => {
                 let res = self.source_surface.update(cx, |source, cx| {

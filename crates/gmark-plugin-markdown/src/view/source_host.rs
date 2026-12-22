@@ -65,13 +65,17 @@ pub(super) fn build_embedded_source_surface(
     let lease = document
         .take_lease()
         .unwrap_or_else(|| document.handle().lease());
+    let expected_doc_id = document.document_id();
     let shared_source = SharedSourceDocument::from_handle(
         document.handle(),
         lease,
         DocumentViewInstanceId::new(),
         FormatId::MARKDOWN,
     )
-    .unwrap_or_else(|_| {
+    .unwrap_or_else(|error| {
+        eprintln!(
+            "gmark-plugin-markdown: embedded SourceSurfaceView failed to bind shared handle (expected {expected_doc_id:?}): {error}"
+        );
         SharedSourceDocument::new_untitled(FormatId::MARKDOWN, "")
             .map(|(doc, _)| doc)
             .unwrap_or_else(|err| {

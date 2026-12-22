@@ -13,9 +13,10 @@ use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, Docume
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentViewId, FormatId,
-    FormatRegistry, LoadingPolicy, TextEncoding,
+    FormatRegistry, LoadingPolicy, SourceSelection, TextEncoding,
 };
-use gmark_document_runtime::DocumentId;
+use gmark_document_runtime::{DocumentHandle, DocumentId, DocumentLease};
+use gmark_paged_document::OpenProbe;
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandContribution, CommandDispatchResult, CommandId, DetachGuard,
     DetachedPaneState, DiscardOutcome, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory,
@@ -108,6 +109,70 @@ impl PaneItemHandle for StructuredPaneItemHandle {
             .source_surface()
             .read(cx)
             .shared_document_id()
+    }
+
+    /// 返回底层共享文本控制器句柄，供跨插件格式切换时核对并保留同一 `DocumentId` 与撤销栈。
+    fn shared_text_handle(&self, cx: &App) -> Option<DocumentHandle> {
+        Some(
+            self.surface
+                .read(cx)
+                .source_surface()
+                .read(cx)
+                .document()
+                .handle(),
+        )
+    }
+
+    /// 委派给嵌入的 `SourceSurfaceView` 读取当前源码字节选区。
+    fn current_source_selection(&self, cx: &App) -> Option<SourceSelection> {
+        self.surface
+            .read(cx)
+            .source_surface()
+            .read(cx)
+            .current_source_selection()
+    }
+
+    /// 委派给嵌入的 `SourceSurfaceView` 恢复源码字节选区并按文档长度安全钳制。
+    fn restore_source_selection(&self, selection: SourceSelection, cx: &mut App) {
+        let source_surface = self.surface.read(cx).source_surface().clone();
+        source_surface.update(cx, |source, cx| {
+            source.restore_source_selection(selection, cx);
+        });
+    }
+
+    /// 委派给嵌入的 `SourceSurfaceView` 原子重绑定崩溃恢复元数据中的格式与视图模式。
+    fn commit_recovery_format_rebind(
+        &self,
+        format_id: &FormatId,
+        source_language: Option<&str>,
+        view_mode: &str,
+        cx: &mut App,
+    ) -> Result<()> {
+        self.surface
+            .read(cx)
+            .source_surface()
+            .read(cx)
+            .rebind_source_recovery_format(format_id, source_language, view_mode)
+    }
+
+    /// 以只读方式探测结构化子域是否存在未提交的行内编辑输入。
+    fn has_pending_inline_edit(&self, cx: &App) -> bool {
+        self.surface.read(cx).domain().has_pending_inline_edit()
+    }
+
+    /// 委派给嵌入的 `SourceSurfaceView` 判断未命名恢复文档是否必须走「另存为」流程。
+    fn is_recovery_forced_save_as(&self, cx: &App) -> bool {
+        self.surface
+            .read(cx)
+            .source_surface()
+            .read(cx)
+            .is_recovery_forced_save_as()
+    }
+
+    /// 跨插件原地替换后同步归还内嵌 `SourceSurfaceView` 持有的共享租约。
+    fn release_replaced_lease(&self, cx: &mut App) {
+        let source_surface = self.surface.read(cx).source_surface().clone();
+        source_surface.update(cx, |source, _| source.release_replaced_lease());
     }
 
     fn title(&self, cx: &App) -> SharedString {
@@ -383,6 +448,31 @@ impl StructuredPluginFactory {
         open: DocumentOpenRequest,
         cx: &mut App,
     ) -> Result<StructuredPaneItemHandle> {
+        let format_id = open.format_id.clone();
+        let (doc, probe) = match open.path.as_deref() {
+            Some(path) => SharedSourceDocument::open_path(
+                path,
+                format_id.clone(),
+                self.options.loading_policy,
+                self.options.service.as_ref(),
+            )?,
+            None => SharedSourceDocument::new_untitled(
+                format_id.clone(),
+                default_untitled_body(&format_id),
+            )?,
+        };
+        Ok(self.build_handle_from_shared(open, doc, probe, cx))
+    }
+
+    /// 复用既有 `SharedSourceDocument` 与 `OpenProbe` 组装结构化句柄，确保正常打开与
+    /// 共享租约接管两条路径对 `initial_view`、`split_ratio` 和 `view_state` 的恢复行为一致。
+    fn build_handle_from_shared(
+        &self,
+        open: DocumentOpenRequest,
+        doc: SharedSourceDocument,
+        probe: OpenProbe,
+        cx: &mut App,
+    ) -> StructuredPaneItemHandle {
         let item_id = open.item_id.unwrap_or_default();
         let format_id = open.format_id;
         let initial_mode = open
@@ -409,20 +499,8 @@ impl StructuredPluginFactory {
             recovery_dir: self.options.recovery_dir.clone(),
             event_sink: self.options.event_sink.clone(),
         };
-        let (doc, probe) = match open.path.as_deref() {
-            Some(path) => SharedSourceDocument::open_path(
-                path,
-                format_id.clone(),
-                self.options.loading_policy,
-                self.options.service.as_ref(),
-            )?,
-            None => SharedSourceDocument::new_untitled(
-                format_id.clone(),
-                default_untitled_body(&format_id),
-            )?,
-        };
-        let file_path = open.path.clone();
-        let view_state = open.view_state.clone();
+        let file_path = open.path;
+        let view_state = open.view_state;
         let view_format_id = format_id.clone();
         let surface = cx.new(|cx| {
             let mut view = StructuredSurfaceView::new_from_shared(
@@ -438,12 +516,7 @@ impl StructuredPluginFactory {
             }
             view
         });
-        Ok(StructuredPaneItemHandle::new(
-            item_id,
-            format_id,
-            surface,
-            self.options.clone(),
-        ))
+        StructuredPaneItemHandle::new(item_id, format_id, surface, self.options.clone())
     }
 }
 
@@ -464,6 +537,41 @@ impl DocumentPluginFactory for StructuredPluginFactory {
     ) -> Result<AnyPaneItem> {
         self.create_structured_handle(open, cx)
             .map(StructuredPaneItemHandle::into_any)
+    }
+
+    /// 仅对本插件承接的结构化格式声明支持零拷贝共享租约接管。
+    fn supports_shared_lease(&self, format: &FormatId) -> bool {
+        *format == FormatId::JSON
+            || *format == FormatId::JSON_LINES
+            || *format == FormatId::CSV
+            || *format == FormatId::TSV
+    }
+
+    /// 基于既有共享租约接管文档并构造结构化视图。
+    ///
+    /// 严格保留租约中的原始字节内容，绝不调用 `default_untitled_body` 注入 `"{}\n"`，
+    /// 防止跨插件格式切换时破坏空文档、Undo 栈或字节级内容一致性。
+    fn create_item_from_shared_lease(
+        &self,
+        open: DocumentOpenRequest,
+        lease: DocumentLease,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> Result<AnyPaneItem> {
+        if !self.supports_shared_lease(&open.format_id) {
+            return Err(anyhow::anyhow!(
+                "structured plugin does not support shared-lease creation for format '{}'",
+                open.format_id
+            ));
+        }
+        let (doc, probe) = SharedSourceDocument::from_existing_lease(
+            lease,
+            open.format_id.clone(),
+            open.path.as_deref(),
+        )?;
+        Ok(self
+            .build_handle_from_shared(open, doc, probe, cx)
+            .into_any())
     }
 
     /// Declares built-in Structured Data commands scoped to `gmark.structured` formats.

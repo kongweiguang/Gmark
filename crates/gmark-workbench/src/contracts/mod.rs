@@ -12,8 +12,8 @@ pub use gmark_plugin_sdk::{
     NoticeLevel, OutlineContribution, OutlineEntryContribution, OverlayMenuEntry, OverlayRequest,
     PaneItemEvent, PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy,
     PluginFactoryRegistry, PluginFactoryRegistryError, PluginHostContext, PreparedSave, SaveMode,
-    SettingsSectionContribution, SidebarPanelContribution, StatusBarContribution, StatusBarSegment,
-    SymbolNavigationRequest,
+    SettingsSectionContribution, SidebarPanelContribution, SourceLanguage, StatusBarContribution,
+    StatusBarSegment, SymbolNavigationRequest, UntitledTarget,
 };
 
 use std::sync::Arc;

@@ -338,6 +338,39 @@ impl PaneTree {
             .ok_or(PaneError::TabNotFound(tab_id))
     }
 
+    /// 批量原子替换多个 `(pane_id, tab_id)` 对应的视图项并返回旧项列表。
+    ///
+    /// 先全量校验每个目标窗格与标签均存在（且无重复目标），再执行原地交换，
+    /// 保证任一目标失效时树状态零变化；保留 `TabId`、顺序、固定标记、活动指针与 `recovery_id`。
+    pub fn replace_tab_items(
+        &mut self,
+        replacements: Vec<(PaneId, TabId, AnyPaneItem)>,
+    ) -> Result<Vec<(PaneId, TabId, AnyPaneItem)>, PaneError> {
+        let mut seen = std::collections::HashSet::with_capacity(replacements.len());
+        for (pane_id, tab_id, _) in &replacements {
+            let leaf = self
+                .panes
+                .get(pane_id)
+                .ok_or(PaneError::PaneNotFound(*pane_id))?;
+            if leaf.tab(*tab_id).is_none() {
+                return Err(PaneError::TabNotFound(*tab_id));
+            }
+            if !seen.insert((*pane_id, *tab_id)) {
+                return Err(PaneError::DuplicateTabId(*tab_id));
+            }
+        }
+        let mut previous = Vec::with_capacity(replacements.len());
+        for (pane_id, tab_id, item) in replacements {
+            let old = self
+                .panes
+                .get_mut(&pane_id)
+                .and_then(|leaf| leaf.replace_tab_item(tab_id, item))
+                .ok_or(PaneError::TabNotFound(tab_id))?;
+            previous.push((pane_id, tab_id, old));
+        }
+        Ok(previous)
+    }
+
     /// 拆分指定窗格并聚焦新生成的空叶子。
     pub fn split_pane(
         &mut self,

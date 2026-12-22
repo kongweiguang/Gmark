@@ -4,7 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
-use gmark_document_core::{DocumentCapabilities, TextEncoding};
+use anyhow::{Result, bail};
+use gmark_document_core::{
+    DocumentCapabilities, FormatId, SourceAnchor, SourceSelection, TextEncoding,
+};
 use gmark_document_runtime::{DocumentId, ExternalConflictReason};
 use gmark_plugin_sdk::{
     DetachGuard, DocumentEditBlock, OutlineContribution, StatusBarContribution,
@@ -79,6 +82,16 @@ impl MarkdownView {
     #[must_use]
     pub const fn view_mode(&self) -> MarkdownViewMode {
         self.view_mode
+    }
+
+    /// 在跨插件原地替换后同步撤销防抖任务、标记视图已替换并归还内嵌源码租约。
+    ///
+    /// 避免 GPUI 延后 `Drop` 期间 `lease_count` 虚高，同时防止随后真正回收时误触发关闭恢复屏障。
+    pub fn release_replaced_lease(&mut self, cx: &mut Context<Self>) {
+        self.recovery_debounce_task = None;
+        self.document.mark_replaced();
+        let source = self.source_surface.clone();
+        source.update(cx, |view, _| view.release_replaced_lease());
     }
 
     /// 切换模式前结束渲染列和表格手势，避免卸载后错过鼠标释放并沿用冻结的滚动范围。
@@ -320,6 +333,91 @@ impl MarkdownView {
     #[must_use]
     pub fn recovery_dir(&self) -> Option<&Path> {
         self.recovery_dir.as_deref()
+    }
+
+    /// 设置候选视图在通过身份校验后接管的恢复目录；避免候选构造期间提前启动/配置恢复线程。
+    pub(crate) fn set_recovery_dir(&mut self, recovery_dir: Option<PathBuf>) {
+        self.recovery_dir = recovery_dir;
+    }
+
+    /// 返回当前视图的权威源码字节选区，用于跨插件格式切换时无损保留光标与选区。
+    ///
+    /// `Source`/`Split` 优先读取内嵌 `SourceSurfaceView`，其余模式读取由 Live 映射同步的共享选区。
+    #[must_use]
+    pub fn current_source_selection(&self, cx: &App) -> Option<SourceSelection> {
+        if self.view_mode.shows_source() {
+            return self
+                .source_surface
+                .read(cx)
+                .current_source_selection()
+                .or_else(|| Some(self.document.selection()));
+        }
+        Some(self.document.selection())
+    }
+
+    /// 在跨插件切换或租约接管后恢复源码字节选区，并同步至共享控制器与内嵌源码表面。
+    pub fn restore_source_selection(&mut self, selection: SourceSelection, cx: &mut Context<Self>) {
+        let doc_len = self.document.len();
+        let anchor_offset = selection.anchor.byte_offset.min(doc_len);
+        let head_offset = selection.head.byte_offset.min(doc_len);
+        let clamped = SourceSelection {
+            anchor: SourceAnchor::new(anchor_offset, selection.anchor.affinity),
+            head: SourceAnchor::new(head_offset, selection.head.affinity),
+        };
+        let _ = self.document.set_selection(clamped);
+        self.active_source_line = self
+            .document
+            .line_for_offset(clamped.head.byte_offset)
+            .unwrap_or(0) as usize;
+        self.source_surface.update(cx, |source, cx| {
+            source.restore_source_selection(clamped, cx);
+        });
+        cx.notify();
+    }
+
+    /// 取消待执行的防抖快照并把最新不可变文档快照与目标格式元数据提交至共享恢复线程。
+    ///
+    /// 必须在跨插件切换提交时同步取消 `recovery_debounce_task`，防止 250ms 后迟到定时器
+    /// 用旧 Markdown 视图模式或旧快照覆写已重绑的目标格式日志。
+    pub fn commit_recovery_format_rebind(
+        &mut self,
+        format_id: &FormatId,
+        source_language: Option<&str>,
+        view_mode: &str,
+        cx: &App,
+    ) -> Result<()> {
+        self.recovery_debounce_task = None;
+        let recovery = self.document.recovery_state();
+        if recovery.is_discarded() {
+            bail!("markdown recovery session is discarded");
+        }
+        if self.recovery_dir.is_none() && !recovery.has_active_worker() {
+            return Ok(());
+        }
+        let snapshot = recovery.capture_controller_snapshot(self.file_path.as_deref())?;
+        if snapshot.source_format.is_none() {
+            bail!("format rebind requires a resident document backend");
+        }
+        let selection = self.current_source_selection(cx).unwrap_or_default();
+        let dirty = self.document.is_dirty();
+        recovery.rebind_format(
+            self.recovery_dir.as_deref(),
+            self.file_path.as_deref(),
+            format_id.as_str(),
+            source_language,
+            snapshot,
+            selection,
+            Some(selection.anchor.affinity),
+            Some(selection.head.affinity),
+            view_mode,
+            dirty,
+        )
+    }
+
+    /// 返回崩溃恢复且尚未绑定磁盘路径的文档是否必须走「另存为」路径。
+    #[must_use]
+    pub fn is_recovery_forced_save_as(&self) -> bool {
+        self.is_recovered_from_crash() && self.file_path.is_none()
     }
 
     /// 检查全部可见 `Block`、内嵌 `SourceSurfaceView` 及查找/替换/跳转 `TextInput` 是否存在活跃 IME 组合。

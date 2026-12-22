@@ -130,3 +130,97 @@ fn control_jobs_bypass_data_limit_but_are_bounded() {
         AdmissionDecision::RejectControl
     );
 }
+
+/// RebindFormat 必须作为合并屏障：既不越过前面的 Record 合并，也不允许后面的 Record
+/// 越过它回写前面的 Record 或覆盖掉 RebindFormat 本身。
+#[test]
+fn rebind_format_acts_as_coalescing_barrier_in_mailbox() {
+    use gmark_document_core::{DocumentViewId, RecoveryRecord, Transaction};
+    use gmark_document_runtime::{
+        DocumentController, DocumentId, DocumentSession, DocumentStore, FileIdentity,
+        ResidentDocument,
+    };
+
+    let make_snapshot = |text: &str| {
+        let encoding = gmark_document_core::TextEncoding::Utf8 { bom: false };
+        let identity = gmark_paged_document::FileIdentity {
+            path: PathBuf::new(),
+            len: text.len() as u64,
+            modified_nanos: None,
+            os_file_id: None,
+        };
+        let profile = gmark_document_core::DocumentProfile {
+            len: text.len() as u64,
+            format: gmark_document_core::DocumentFormat::PlainText,
+            encoding: encoding.clone(),
+            estimated_lines: 1,
+            estimated_structural_units: 0,
+        };
+        let plan = gmark_document_core::OpenPolicyResolver
+            .resolve(gmark_document_core::LoadingPolicy::default(), &profile);
+        let session = DocumentSession::new(
+            profile,
+            DocumentStore::Resident(Box::new(ResidentDocument::new(
+                text,
+                encoding,
+                identity.clone(),
+            ))),
+            plan,
+            FileIdentity::from(&identity),
+        )
+        .expect("session");
+        DocumentController::new(DocumentId::new(), session).save_snapshot()
+    };
+
+    let make_record = |rev: u64, text: &str| RecoveryJob::Record {
+        revision: DocumentRevision(rev),
+        snapshot: make_snapshot(text),
+        record: RecoveryRecord {
+            action: RecoveryAction::Transaction(Transaction::new(
+                DocumentRevision(rev),
+                Vec::new(),
+            )),
+            selection: Some(SourceSelection::default()),
+            view_id: DocumentViewId::source(),
+        },
+    };
+
+    let mailbox = RecoveryMailbox::new();
+    mailbox.push(make_record(1, "one")).expect("record 1");
+    mailbox
+        .push(RecoveryJob::RebindFormat {
+            format_id: "json".to_owned(),
+            source_language: None,
+            snapshot: make_snapshot("one"),
+            selection: SourceSelection::default(),
+            anchor_affinity: Some(SourceAffinity::Before),
+            head_affinity: Some(SourceAffinity::After),
+            view_mode: "source".to_owned(),
+            dirty: true,
+        })
+        .expect("rebind format");
+    mailbox.push(make_record(2, "two")).expect("record 2");
+    mailbox.push(make_record(3, "three")).expect("record 3");
+
+    let first = mailbox.pop().expect("first job");
+    assert!(matches!(
+        first,
+        RecoveryJob::Record {
+            revision: DocumentRevision(1),
+            ..
+        }
+    ));
+    let second = mailbox.pop().expect("second job");
+    assert!(
+        matches!(second, RecoveryJob::RebindFormat { ref format_id, .. } if format_id == "json")
+    );
+    let third = mailbox.pop().expect("third job");
+    assert!(matches!(
+        third,
+        RecoveryJob::Record {
+            revision: DocumentRevision(3),
+            ..
+        }
+    ));
+    assert_eq!(mailbox.stats().0, 0);
+}

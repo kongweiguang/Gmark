@@ -114,6 +114,78 @@ impl MarkdownRecoveryCheckpointState {
         self.recovery.has_active_journal()
     }
 
+    /// 返回共享恢复后台 worker 是否正在运行。
+    #[must_use]
+    pub fn has_active_worker(&self) -> bool {
+        self.recovery.has_active_worker()
+    }
+
+    /// 等待共享恢复 worker 完成当前有序队列确认。
+    pub fn flush_and_confirm(&self, timeout: Duration) -> Result<()> {
+        self.recovery
+            .flush_and_confirm(timeout)
+            .map_err(|error| anyhow::anyhow!(error))
+    }
+
+    /// 将当前恢复会话原子重绑定到目标格式、可选源码语言与视图模式。
+    ///
+    /// 复用唯一后台 worker 与日志而不触发旧 `Configure` 覆盖；仅在已存在活跃 worker
+    /// 且尚未同步目录时补齐 `recovery_dir`/`file_path`（`format_id` 传 `None`）。
+    // 原因: 与 SharedRecoveryState::rebind_format 字段一一对应；删除条件: 恢复层统一收敛为 RebindFormatPayload 参数对象。
+    #[allow(clippy::too_many_arguments)]
+    pub fn rebind_format(
+        &self,
+        recovery_dir: Option<&Path>,
+        file_path: Option<&Path>,
+        format_id: &str,
+        source_language: Option<&str>,
+        snapshot: DocumentSaveSnapshot,
+        selection: SourceSelection,
+        anchor_affinity: Option<gmark_document_core::SourceAffinity>,
+        head_affinity: Option<gmark_document_core::SourceAffinity>,
+        view_mode: &str,
+        dirty: bool,
+    ) -> Result<()> {
+        if self.is_discarded() {
+            bail!("markdown recovery session is discarded");
+        }
+        if recovery_dir.is_none() && !self.recovery.has_active_worker() {
+            return Ok(());
+        }
+        let was_active = self.recovery.has_active_worker();
+        if let Some(dir) = recovery_dir
+            && was_active
+            && !self.context_configured.load(Ordering::Acquire)
+        {
+            self.recovery
+                .configure_recovery_context(
+                    Some(dir.to_path_buf()),
+                    file_path.map(Path::to_path_buf),
+                    None,
+                )
+                .map_err(|error| anyhow::anyhow!(error))?;
+            self.context_configured.store(true, Ordering::Release);
+        }
+        self.recovery
+            .rebind_format(
+                recovery_dir,
+                file_path,
+                format_id,
+                source_language,
+                snapshot,
+                selection,
+                anchor_affinity,
+                head_affinity,
+                view_mode,
+                dirty,
+            )
+            .map_err(|error| anyhow::anyhow!(error))?;
+        if !was_active && recovery_dir.is_some() && self.recovery.has_active_worker() {
+            self.context_configured.store(true, Ordering::Release);
+        }
+        Ok(())
+    }
+
     /// 记录一次恢复状态检查点（保存或丢弃未保存修改后触发）。
     pub fn record_checkpoint(&self, revision: u64, _path: Option<&Path>) {
         self.checkpoint_count.fetch_add(1, Ordering::AcqRel);
@@ -457,6 +529,7 @@ impl MarkdownRecoveryCheckpointState {
         if self.is_discarded() {
             return Ok(());
         }
+        let was_active = self.recovery.has_active_worker();
         let format_id = markdown_format_id();
         self.recovery
             .ensure_started_with_format(
@@ -468,7 +541,14 @@ impl MarkdownRecoveryCheckpointState {
             .map_err(|error| {
                 anyhow::anyhow!("failed to start markdown recovery worker: {error}")
             })?;
+        if !was_active {
+            // 新启动的 worker 已携带初始目录、路径与格式；避免额外入队冗余 Configure。
+            self.context_configured.store(true, Ordering::Release);
+            return Ok(());
+        }
         if !self.context_configured.load(Ordering::Acquire) {
+            // 已有活跃 worker（如恢复重绑的旧日志）：仅在 worker 尚未记录 format_id 时补齐，
+            // 绝不覆盖已发生或正在进行的格式重绑。
             self.recovery
                 .configure_recovery_context(
                     Some(recovery_dir.to_path_buf()),
@@ -496,7 +576,7 @@ impl MarkdownRecoveryCheckpointState {
     }
 
     /// 主线程只读捕获当前控制器快照与视图路径元数据；格式和正文均保持不可变句柄。
-    fn capture_controller_snapshot(
+    pub(super) fn capture_controller_snapshot(
         &self,
         file_path: Option<&Path>,
     ) -> Result<DocumentSaveSnapshot> {

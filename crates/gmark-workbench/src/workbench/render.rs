@@ -168,6 +168,7 @@ impl Render for Workbench {
         .absolute()
         .size_full();
 
+        self.sync_status_picker_runtime(window, cx);
         // 窗口级浮层单一真值：模态弹窗由 OverlayStack 统一呈现；瞬态浮层优先交由已挂载的
         // 专用视图（CommandPaletteView / QuickOpenView）单点呈现，未接管时再回退至 OverlayStack，
         // 彻底杜绝同一瞬态被绘制两套重影面板。

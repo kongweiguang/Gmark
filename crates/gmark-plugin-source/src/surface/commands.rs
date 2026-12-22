@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use gmark_document_core::FormatId;
 use gmark_plugin_sdk::workspace_commands::{
     parse_jump_line_col_command, parse_outline_jump_command, parse_path_deleted_command,
     parse_path_renamed_command,
@@ -203,10 +204,43 @@ impl SourceSurfaceView {
                 CommandDispatchResult::Handled
             }
             DocumentCommand::SetSourceLanguage(raw) => {
+                // 非纯文本宿主（Structured/Typst/SVG）由目标格式固定语义，拒绝局部语法覆盖以免状态栏与内容格式错位。
+                if self.format_id != FormatId::PLAIN_TEXT {
+                    return CommandDispatchResult::Unsupported(
+                        "source language override is only supported for plain text documents"
+                            .to_owned(),
+                    );
+                }
                 let language = SourceLanguage::from_canonical_name(&raw)
                     .or_else(|| SourceLanguage::from_alias(&raw));
                 if let Some(language) = language {
+                    // 切换语言前先取消进行中的格式化任务，避免旧语言的格式化结果回写覆盖正文。
+                    self.cancel_formatting(cx);
                     self.set_source_language(language, cx);
+                    if self.file_path.is_none()
+                        && self.document.handle().is_resident()
+                        && (self.recovery_dir.is_some()
+                            || self.document.recovery_state().has_active_worker())
+                    {
+                        let language_payload = if language == SourceLanguage::JsonLines {
+                            "jsonlines"
+                        } else {
+                            language.canonical_name()
+                        };
+                        if let Err(error) = self.rebind_source_recovery_format(
+                            &self.format_id,
+                            Some(language_payload),
+                            "source",
+                        ) {
+                            eprintln!(
+                                "gmark-plugin-source: failed to rebind recovery source language: {error}"
+                            );
+                            self.report_recovery_warning(i18n::recovery_record_failed_message(
+                                cx,
+                                &error.to_string(),
+                            ));
+                        }
+                    }
                     CommandDispatchResult::Handled
                 } else {
                     CommandDispatchResult::Unsupported(format!(

@@ -140,6 +140,24 @@ impl SourceRecoveryJournal {
         snapshot: &DocumentSaveSnapshot,
         format_id: Option<&str>,
     ) -> Result<Self, PagedDocumentError> {
+        Self::create_from_snapshot_with_metadata(
+            recovery_dir,
+            source_path,
+            snapshot,
+            format_id,
+            None,
+        )
+    }
+
+    /// 基于不可变快照创建恢复日志，同时写入可选的规范 `format_id` 与 `source_language` 元数据，
+    /// 确保未命名多格式或手动指定语法语言的纯文本文档在崩溃恢复后保持原类型与高亮语言。
+    pub fn create_from_snapshot_with_metadata(
+        recovery_dir: &Path,
+        source_path: Option<&Path>,
+        snapshot: &DocumentSaveSnapshot,
+        format_id: Option<&str>,
+        source_language: Option<&str>,
+    ) -> Result<Self, PagedDocumentError> {
         fs::create_dir_all(recovery_dir).map_err(|source| PagedDocumentError::Io {
             path: recovery_dir.to_path_buf(),
             source,
@@ -160,6 +178,7 @@ impl SourceRecoveryJournal {
                         Some(id) => journal.with_format_id(id),
                         None => journal,
                     };
+                    let journal = journal.with_source_language(source_language.map(str::to_owned));
                     Self::Resident(Box::new(journal))
                 })
                 .map_err(|error| PagedDocumentError::Recovery(error.to_string()));
@@ -177,6 +196,15 @@ impl SourceRecoveryJournal {
     pub fn format_id(&self) -> Option<&str> {
         match self {
             Self::Resident(journal) => journal.format_id(),
+            Self::Paged(_) => None,
+        }
+    }
+
+    /// 返回常驻恢复日志记录的源码语法语言标识（分页日志或旧日志返回 `None`）。
+    #[must_use]
+    pub fn source_language(&self) -> Option<&str> {
+        match self {
+            Self::Resident(journal) => journal.source_language(),
             Self::Paged(_) => None,
         }
     }

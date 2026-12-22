@@ -18,6 +18,7 @@ use gmark_document_core::{
     DocumentCapabilities, DocumentViewId, FormatDescriptor, FormatId, FormatRegistry, StorageClass,
     ViewDescriptor,
 };
+use gmark_document_runtime::DocumentLease;
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandContribution, CommandId, DocumentCommand, DocumentOpenRequest,
     DocumentPluginFactory, PaneItemId, PluginId,
@@ -448,12 +449,17 @@ impl DocumentPluginFactory for MediaPluginFactory {
                 Ok(MediaPaneItemHandle::image(item_id, view).into_any_item())
             }
             "svg" => {
-                let Some(path) = open.path else {
-                    bail!("SVG preview requires a file path");
-                };
                 let state =
                     merge_svg_initial_view(open.view_state.as_ref(), open.initial_view.as_ref());
                 let hooks = self.hooks.clone();
+                let Some(path) = open.path else {
+                    let doc =
+                        SvgDocumentView::create_untitled(item_id, "", state.as_ref(), hooks, cx)?;
+                    let preview = doc.read(cx).preview_view().clone();
+                    return Ok(
+                        MediaPaneItemHandle::svg_document(item_id, doc, preview).into_any_item()
+                    );
+                };
                 if let Ok(doc) = SvgDocumentView::create_from_path(
                     item_id,
                     path.clone(),
@@ -493,6 +499,39 @@ impl DocumentPluginFactory for MediaPluginFactory {
             cmd("media.zoom_reset", "Actual Size (100%)"),
             cmd("media.fit_width", "Fit Width"),
         ]
+    }
+
+    /// 仅 SVG 支持直接接管既有共享 `DocumentLease`；位图图片与打开失败页拒绝零拷贝重绑定。
+    fn supports_shared_lease(&self, format: &FormatId) -> bool {
+        *format == FormatId::SVG
+    }
+
+    /// 接管既有共享 `DocumentLease` 创建三模式 SVG 文档视图，保留 `DocumentId`、脏状态与撤销栈。
+    fn create_item_from_shared_lease(
+        &self,
+        open: DocumentOpenRequest,
+        lease: DocumentLease,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> Result<AnyPaneItem> {
+        if open.format_id != FormatId::SVG {
+            bail!(
+                "gmark.media shared-lease creation does not handle format '{}'",
+                open.format_id
+            );
+        }
+        let item_id = open.item_id.unwrap_or_default();
+        let state = merge_svg_initial_view(open.view_state.as_ref(), open.initial_view.as_ref());
+        let doc = SvgDocumentView::create_from_shared_lease(
+            item_id,
+            open.path,
+            lease,
+            state.as_ref(),
+            self.hooks.clone(),
+            cx,
+        )?;
+        let preview = doc.read(cx).preview_view().clone();
+        Ok(MediaPaneItemHandle::svg_document(item_id, doc, preview).into_any_item())
     }
 }
 

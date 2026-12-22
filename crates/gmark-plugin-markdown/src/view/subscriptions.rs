@@ -224,13 +224,14 @@ impl Drop for MarkdownView {
             .shutdown(&self.render_assets, scope_id);
         self.find_state.cancel_background_search();
         self.cancel_projection_tasks();
-        if self.document.lease_count() <= 1 {
+        if !self.document.is_replaced() && self.document.lease_count() <= 1 {
             self.document.projection_coordinator.clear_all();
         }
         let had_pending = self.pending_live_recovery.is_some();
         self.clear_pending_live_recovery_after_abandon();
         self.recovery_debounce_task = None;
         if had_pending
+            || self.document.is_replaced()
             || self.document.recovery_state().is_discarded()
             || self.document.lease_count() > 1
         {

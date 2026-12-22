@@ -22,7 +22,7 @@ use crate::chrome::{
         StatusBarCallbacks, StatusBarConfig, open_line_ending_picker, open_view_mode_picker,
         render_status_bar,
     },
-    status_bar_controls::open_language_picker,
+    status_bar_controls::{DOCUMENT_FORMAT_PICKER_CATEGORY, SOURCE_LANGUAGE_PICKER_CATEGORY},
     status_bar_overflow::{dispatch_status_bar_action_id, open_status_overflow_picker},
     titlebar::{TitleBarCallbacks, TitleBarConfig, render_titlebar},
     update_panel::{UpdatePanelState, UpdatePanelView},
@@ -120,12 +120,15 @@ impl StandardChromeSlot {
                     let already_open = matches!(
                         wb.overlays().transient(),
                         Some(TransientOverlayState::StatusPicker(picker))
-                            if picker.category.as_ref() == "source_language"
+                            if matches!(
+                                picker.category.as_ref(),
+                                SOURCE_LANGUAGE_PICKER_CATEGORY | DOCUMENT_FORMAT_PICKER_CATEGORY
+                            )
                     );
                     if already_open {
                         let _ = wb.dismiss_escape(window, cx);
                     } else {
-                        let _ = open_language_picker(wb, cx);
+                        let _ = wb.open_active_language_picker(window, cx);
                     }
                 });
             })),

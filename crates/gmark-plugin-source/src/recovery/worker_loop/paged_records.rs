@@ -155,6 +155,134 @@ impl WorkerContext {
         Ok(())
     }
 
+    /// 在 Resident 恢复日志上原子重写压缩 Base 帧并提交格式与语言元数据；
+    /// 干净未建档时仅更新内存字段避免产生空文件，写入失败时不修改已有格式/语言以便重试。
+    // 原因: 与 RecoveryJob::RebindFormat 及 ResidentRecoveryJournal::rebind_format_snapshot 字段一一对应；删除条件: 恢复层统一收敛为 RebindFormatPayload 参数对象。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn execute_rebind_format(
+        &mut self,
+        format_id: &str,
+        source_language: Option<&str>,
+        snapshot: &DocumentSaveSnapshot,
+        selection: SourceSelection,
+        anchor_affinity: Option<SourceAffinity>,
+        head_affinity: Option<SourceAffinity>,
+        view_mode: &str,
+        dirty: bool,
+        shared: &Weak<SharedRecoveryState>,
+    ) -> Result<(), String> {
+        let format_id_owned = Some(format_id.to_owned());
+        let source_language_owned = source_language.map(str::to_owned);
+        if self.journal.is_none() && !dirty {
+            self.format_id = format_id_owned;
+            self.source_language = source_language_owned;
+            return Ok(());
+        }
+        let Some(source_format) = snapshot.source_format.clone() else {
+            let message = "format rebind requires a resident recovery snapshot".to_owned();
+            Self::report_error(shared, message.clone());
+            return Err(message);
+        };
+        let bytes = snapshot.read_all().map_err(|error| {
+            let message = format!("failed to read rebind recovery snapshot: {error}");
+            Self::report_error(shared, message.clone());
+            message
+        })?;
+        let source = String::from_utf8(bytes).map_err(|error| {
+            let message = format!("rebind recovery snapshot is not valid utf-8: {error}");
+            Self::report_error(shared, message.clone());
+            message
+        })?;
+
+        if self.journal.is_none() {
+            let Some(dir) = self.recovery_dir.clone() else {
+                self.format_id = format_id_owned;
+                self.source_language = source_language_owned;
+                return Ok(());
+            };
+            let source_path = self.effective_source_path(snapshot);
+            let mut created = SourceRecoveryJournal::create_from_snapshot_with_metadata(
+                &dir,
+                source_path,
+                snapshot,
+                Some(format_id),
+                source_language,
+            )
+            .map_err(|error| {
+                let message = format!("failed to initialize recovery journal for rebind: {error}");
+                Self::report_error(shared, message.clone());
+                message
+            })?;
+            let SourceRecoveryJournal::Resident(journal) = &mut created else {
+                let message =
+                    "format rebind is not supported for paged recovery journals".to_owned();
+                Self::report_error(shared, message.clone());
+                return Err(message);
+            };
+            journal
+                .rebind_format_snapshot(
+                    format_id_owned.clone(),
+                    source_language_owned.clone(),
+                    &source,
+                    source_format,
+                    selection,
+                    anchor_affinity,
+                    head_affinity,
+                    view_mode,
+                    true,
+                )
+                .map_err(|error| {
+                    let message = format!("failed to write rebound recovery base: {error}");
+                    Self::report_error(shared, message.clone());
+                    message
+                })?;
+            self.initial_snapshot = None;
+            self.format_id = format_id_owned;
+            self.source_language = source_language_owned;
+            self.last_record_revision = Some(
+                self.last_record_revision
+                    .map_or(snapshot.revision, |previous| {
+                        previous.max(snapshot.revision)
+                    }),
+            );
+            if let Some(state) = shared.upgrade() {
+                state.set_journal_path(Some(created.path().to_path_buf()));
+            }
+            self.journal = Some(created);
+            self.journal_redo_depth = 0;
+            return Ok(());
+        }
+
+        let Some(active) = self.journal.as_mut() else {
+            return Ok(());
+        };
+        let SourceRecoveryJournal::Resident(journal) = active else {
+            let message = "format rebind is not supported for paged recovery journals".to_owned();
+            Self::report_error(shared, message.clone());
+            return Err(message);
+        };
+        journal
+            .rebind_format_snapshot(
+                format_id_owned.clone(),
+                source_language_owned.clone(),
+                &source,
+                source_format,
+                selection,
+                anchor_affinity,
+                head_affinity,
+                view_mode,
+                dirty,
+            )
+            .map_err(|error| {
+                let message = format!("failed to write rebound recovery base: {error}");
+                Self::report_error(shared, message.clone());
+                message
+            })?;
+        self.format_id = format_id_owned;
+        self.source_language = source_language_owned;
+        Ok(())
+    }
+
     /// Retains one failed writer job and keeps the shared failure accounting accurate.
     pub(super) fn fail_pending_job(
         &mut self,
@@ -179,12 +307,24 @@ impl WorkerContext {
             self.failed_jobs.push_back(job);
             return;
         };
-        let position = self.failed_jobs.iter().rposition(|queued| {
-            matches!(
-                &queued.kind,
-                PendingKind::Record { snapshot, .. } if snapshot.source_format.is_some()
-            )
-        });
+        let position = self
+            .failed_jobs
+            .iter()
+            .enumerate()
+            .rev()
+            .take_while(|(_, queued)| {
+                !matches!(
+                    &queued.kind,
+                    PendingKind::RebindFormat { .. } | PendingKind::Checkpoint { .. }
+                )
+            })
+            .find_map(|(idx, queued)| {
+                matches!(
+                    &queued.kind,
+                    PendingKind::Record { snapshot, .. } if snapshot.source_format.is_some()
+                )
+                .then_some(idx)
+            });
         if let Some(position) = position {
             let replace = matches!(
                 self.failed_jobs.get(position).map(|queued| &queued.kind),
@@ -214,6 +354,9 @@ impl WorkerContext {
             let barrier = self.barrier_revision;
             let stale = match &job.kind {
                 PendingKind::Record { revision, .. } => {
+                    discarded || barrier.is_some_and(|barrier| *revision <= barrier)
+                }
+                PendingKind::RebindFormat { revision, .. } => {
                     discarded || barrier.is_some_and(|barrier| *revision <= barrier)
                 }
                 PendingKind::Checkpoint { revision, .. } => {
@@ -431,8 +574,46 @@ pub(in super::super) fn run_recovery_thread(
                 if source_path.is_some() {
                     ctx.source_path = source_path;
                 }
-                if format_id.is_some() {
+                // 仅在尚未确定 format_id 时补齐（如兼容旧版无格式头日志），绝不用迟到上下文覆盖已重绑格式。
+                if ctx.format_id.is_none() && format_id.is_some() {
                     ctx.format_id = format_id;
+                }
+            }
+            RecoveryJob::RebindFormat {
+                format_id,
+                source_language,
+                snapshot,
+                selection,
+                anchor_affinity,
+                head_affinity,
+                view_mode,
+                dirty,
+            } => {
+                if WorkerContext::is_discarded(&shared) {
+                    continue;
+                }
+                let revision = snapshot.revision;
+                ctx.highest_record_revision = Some(
+                    ctx.highest_record_revision
+                        .map_or(revision, |previous| previous.max(revision)),
+                );
+                let mut pending = PendingJob::rebind_format(
+                    format_id,
+                    source_language,
+                    snapshot,
+                    selection,
+                    anchor_affinity,
+                    head_affinity,
+                    view_mode,
+                    dirty,
+                );
+                if !ctx.failed_jobs.is_empty() {
+                    ctx.retain_failed_job(pending);
+                    ctx.sync_failed_count(&shared);
+                    continue;
+                }
+                if let Err(error) = ctx.execute_pending_job(&mut pending, &shared) {
+                    ctx.fail_pending_job(pending, error, &shared);
                 }
             }
             RecoveryJob::Record {

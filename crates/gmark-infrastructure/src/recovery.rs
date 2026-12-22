@@ -111,6 +111,8 @@ pub struct RecoveredDocument {
     pub file_path: Option<PathBuf>,
     /// 写入恢复日志时的规范文档格式标识；旧日志缺失时为 `None`。
     pub format_id: Option<String>,
+    /// 写入恢复日志时的源码语法语言标识；旧日志缺失时为 `None`。
+    pub source_language: Option<String>,
     pub source: String,
     pub source_format: SourceFormatSnapshot,
     pub selection: RecoverySelection,
@@ -273,6 +275,7 @@ impl RecoveredDocument {
             journal_path: document.journal_path,
             file_path: document.file_path,
             format_id: document.format_id,
+            source_language: document.source_language,
             source: document.source,
             source_format: document.source_format,
             selection,
@@ -292,6 +295,7 @@ impl RecoveredDocument {
             journal_path: self.journal_path.clone(),
             file_path: self.file_path.clone(),
             format_id: self.format_id.clone(),
+            source_language: self.source_language.clone(),
             source: self.source.clone(),
             source_format: self.source_format.clone(),
             selection: self.selection.source_selection(),

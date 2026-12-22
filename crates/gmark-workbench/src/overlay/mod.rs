@@ -280,8 +280,8 @@ pub struct QuickOpenOverlay {
     pub candidates: Vec<PathBuf>,
 }
 
-/// 状态栏选择器（编码/换行/语言/模式）浮层状态。
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// 状态栏选择器（编码/换行/语言/模式/文档类型）浮层状态。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StatusPickerOverlay {
     pub category: SharedString,
     /// Optional localized title rendered above the options (for example, usage count).
@@ -291,6 +291,17 @@ pub struct StatusPickerOverlay {
     pub options: Vec<OverlayMenuEntry>,
     /// 与 `options` 等长或为空的可选禁用原因提示（hover tooltip）。
     pub option_tooltips: Vec<Option<SharedString>>,
+    /// 与 `options` 等长或为空的可选分段标题；非 `None` 时渲染在选项外层滚动包裹内，
+    /// 确保 `ScrollHandle::scroll_to_item(index)` 与选项下标严格 1:1 对应。
+    pub section_headers: Vec<Option<SharedString>>,
+    /// 与 `options` 等长或为空的右侧等宽扩展名徽标（例如 `md`、`json`、`rs`）。
+    pub option_badges: Vec<Option<SharedString>>,
+    /// 是否在滚动容器上方固定显示搜索框（需宿主同时注入 `status_picker_search_input`）。
+    pub searchable: bool,
+    /// 搜索输入框占位文案。
+    pub search_placeholder: Option<SharedString>,
+    /// 过滤结果为空时显示的居中弱化文案。
+    pub empty_state_label: Option<SharedString>,
 }
 
 impl StatusPickerOverlay {
@@ -298,6 +309,18 @@ impl StatusPickerOverlay {
     #[must_use]
     pub fn tooltip_for(&self, index: usize) -> Option<&SharedString> {
         self.option_tooltips.get(index).and_then(Option::as_ref)
+    }
+
+    /// 返回下标 `index` 选项前附带的分段标题（若存在）。
+    #[must_use]
+    pub fn header_for(&self, index: usize) -> Option<&SharedString> {
+        self.section_headers.get(index).and_then(Option::as_ref)
+    }
+
+    /// 返回下标 `index` 选项右侧显示的扩展名徽标（若存在）。
+    #[must_use]
+    pub fn badge_for(&self, index: usize) -> Option<&SharedString> {
+        self.option_badges.get(index).and_then(Option::as_ref)
     }
 
     /// 沿指定方向（`+1` 向下、`-1` 向上）循环查找下一个非禁用选项下标；全禁用时返回 `None`。

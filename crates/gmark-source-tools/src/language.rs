@@ -289,6 +289,59 @@ impl SourceLanguage {
             .map_or(&[], |descriptor| descriptor.aliases)
     }
 
+    /// Returns the preferred lowercase file extension (without a leading dot) for save dialogs.
+    ///
+    /// Uses an explicit exhaustive mapping rather than the first entry of `LANGUAGE_DESCRIPTORS`
+    /// because fence aliases prioritize human-readable names (e.g. `"python"`, `"markdown"`,
+    /// `"jsonlines"`) that do not match conventional file extensions or round-trip through
+    /// [`Self::from_extension`].
+    pub const fn preferred_extension(self) -> &'static str {
+        match self {
+            Self::Rust => "rs",
+            Self::JavaScript => "js",
+            Self::JavaScriptJsx => "jsx",
+            Self::TypeScript => "ts",
+            Self::TypeScriptTsx => "tsx",
+            Self::Json => "json",
+            Self::JsonLines => "jsonl",
+            Self::Markdown => "md",
+            Self::Bash => "sh",
+            Self::C => "c",
+            Self::Cpp => "cpp",
+            Self::CSharp => "cs",
+            Self::Css => "css",
+            Self::Scss => "scss",
+            Self::Go => "go",
+            Self::Html => "html",
+            Self::Xml => "xml",
+            Self::Vue => "vue",
+            Self::Svelte => "svelte",
+            Self::Java => "java",
+            Self::Kotlin => "kt",
+            Self::Scala => "scala",
+            Self::Php => "php",
+            Self::Python => "py",
+            Self::Ruby => "rb",
+            Self::Yaml => "yaml",
+            Self::Toml => "toml",
+            Self::Ini => "ini",
+            Self::Sql => "sql",
+            Self::GraphQL => "graphql",
+            Self::Protobuf => "proto",
+            Self::Lua => "lua",
+            Self::Swift => "swift",
+            Self::PowerShell => "ps1",
+            Self::Batch => "bat",
+            Self::Nix => "nix",
+            Self::Zig => "zig",
+            Self::Diff => "diff",
+            Self::Containerfile => "dockerfile",
+            Self::Mermaid => "mmd",
+            Self::Typst => "typ",
+            Self::PlainText => "txt",
+        }
+    }
+
     /// Plain text and JSON Lines have no cross-line structural folding contract.
     pub const fn supports_folding(self) -> bool {
         !matches!(self, Self::PlainText | Self::JsonLines)

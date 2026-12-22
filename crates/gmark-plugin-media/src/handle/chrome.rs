@@ -112,9 +112,13 @@ pub(super) fn build_status_bar_contribution(
                 SvgViewMode::Source | SvgViewMode::Split => {
                     let mut contrib = doc.source_view().read(cx).status_bar_contribution();
                     contrib.language_label = Some("SVG".into());
+                    contrib.can_pick_language = false;
                     if mode == SvgViewMode::Split {
                         contrib.mode_label = Some(strings.split_mode_label());
                         contrib.custom_segments.extend(custom_segments);
+                    } else {
+                        contrib.mode_label =
+                            Some(strings.base().status_bar_mode_source.clone().into());
                     }
                     contrib
                 }

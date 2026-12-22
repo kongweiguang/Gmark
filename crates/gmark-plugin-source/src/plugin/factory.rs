@@ -9,6 +9,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService};
 use gmark_document_core::{DocumentCapabilities, FormatId, LoadingPolicy};
+use gmark_document_runtime::DocumentLease;
 use gmark_plugin_sdk::{
     AnyPaneItem, DocumentOpenRequest, DocumentPluginFactory, PaneItemEventSink,
 };
@@ -135,6 +136,40 @@ impl DocumentPluginFactory for SourcePluginFactory {
 
     fn descriptor(&self) -> &DocumentPluginDescriptor {
         &self.descriptor
+    }
+
+    fn supports_shared_lease(&self, format: &FormatId) -> bool {
+        *format == FormatId::PLAIN_TEXT
+    }
+
+    /// 跨插件切换至纯文本表面时直接复用既有共享租约，保留撤销栈、脏状态与恢复线程。
+    fn create_item_from_shared_lease(
+        &self,
+        open: DocumentOpenRequest,
+        lease: DocumentLease,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> Result<AnyPaneItem> {
+        let item_id = open.item_id.unwrap_or_default();
+        let format_id = open.format_id;
+        let config = SourceSurfaceConfig {
+            item_id,
+            recovery_dir: self.options.recovery_dir.clone(),
+            event_sink: self.options.event_sink.clone(),
+            ..SourceSurfaceConfig::default()
+        };
+        let view_state = open.view_state.clone();
+        let surface = SourceSurfaceView::create_from_existing_lease(
+            lease,
+            format_id.clone(),
+            open.path,
+            config,
+            cx,
+        )?;
+        if let Some(state) = &view_state {
+            surface.update(cx, |view, cx| view.restore_view_state(state, cx));
+        }
+        Ok(SourcePaneItemHandle::new(item_id, format_id, surface, self.options.clone()).into_any())
     }
 
     fn create_item(

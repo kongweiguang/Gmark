@@ -379,6 +379,7 @@ pub fn build_view_mode_picker_overlay_localized(
         active_option_id: None,
         options,
         option_tooltips,
+        ..StatusPickerOverlay::default()
     }
 }
 
@@ -466,6 +467,7 @@ pub fn build_line_ending_picker_overlay_localized(
         active_option_id: None,
         options,
         option_tooltips: Vec::new(),
+        ..StatusPickerOverlay::default()
     }
 }
 

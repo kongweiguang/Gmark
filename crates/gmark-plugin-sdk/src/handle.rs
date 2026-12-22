@@ -13,9 +13,9 @@ use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentRevision, FormatId,
-    TextEncoding,
+    SourceSelection, TextEncoding,
 };
-use gmark_document_runtime::DocumentId;
+use gmark_document_runtime::{DocumentHandle, DocumentId};
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
 use gpui::{AnyView, App, FocusHandle, SharedString, Window};
 
@@ -45,6 +45,66 @@ pub trait PaneItemHandle: Send + Sync {
 
     /// 返回底层共享文档标识（只读无共享文档模型时返回 `None`）。
     fn shared_document_id(&self, cx: &App) -> Option<DocumentId>;
+
+    /// 返回底层共享文本文档句柄，供跨插件格式切换时在不重载磁盘的情况下接管同一会话。
+    ///
+    /// 默认返回 `None` 以兼容只读视图和工具页签。
+    fn shared_text_handle(&self, _cx: &App) -> Option<DocumentHandle> {
+        None
+    }
+
+    /// 返回当前视图的源码字节选区，用于跨插件重建视图后无损恢复光标与选区。
+    ///
+    /// 默认返回 `None`；无源码坐标语义的视图无需实现。
+    fn current_source_selection(&self, _cx: &App) -> Option<SourceSelection> {
+        None
+    }
+
+    /// 在跨插件视图重建或租约接管后恢复先前的源码字节选区。
+    ///
+    /// 默认无操作；具体插件应在应用前按自身文档长度做安全钳制。
+    fn restore_source_selection(&self, _selection: SourceSelection, _cx: &mut App) {}
+
+    /// 将跨插件切换后的目标格式、可选源码语言与视图模式提交到恢复元数据，
+    /// 确保崩溃重启后能以新类型而非旧类型重建未命名文档。
+    ///
+    /// 默认返回 `Ok(())` 以兼容不支持恢复或无需重绑定的视图。
+    fn commit_recovery_format_rebind(
+        &self,
+        _format_id: &FormatId,
+        _source_language: Option<&str>,
+        _view_mode: &str,
+        _cx: &mut App,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// 返回当前视图是否仍存在尚未提交到共享文档控制器的行内编辑状态。
+    ///
+    /// 壳层在执行跨插件格式切换前应先核验该状态，避免未落库的临时输入丢失。
+    fn has_pending_inline_edit(&self, _cx: &App) -> bool {
+        false
+    }
+
+    /// 返回未命名文档另存为对话框的建议默认扩展名（不含前导点）。
+    ///
+    /// 默认返回 `None`，由壳层按格式描述或兜底规则决定。
+    fn suggested_save_extension(&self, _cx: &App) -> Option<String> {
+        None
+    }
+
+    /// 返回当前恢复文档是否必须走「另存为」路径而禁止直接覆盖原路径。
+    ///
+    /// 默认返回 `false`；无法确认磁盘归属或处于隔离恢复态的视图应覆写为 `true`。
+    fn is_recovery_forced_save_as(&self, _cx: &App) -> bool {
+        false
+    }
+
+    /// 在 `replace_tab_items` 替换完成后同步释放旧视图持有的共享 `DocumentLease`。
+    ///
+    /// GPUI 对丢弃的 `Entity<T>` 采用延后回收（`dropped_entity_ids`），若不在此同步归还租约，
+    /// 同帧或紧接着的第二次切换会误判存在跨窗口租约并错误拦截。
+    fn release_replaced_lease(&self, _cx: &mut App) {}
 
     /// 返回用于 Tab 与窗口标题显示的当前标题。
     fn title(&self, cx: &App) -> SharedString;
@@ -283,6 +343,58 @@ impl AnyPaneItem {
     #[must_use]
     pub fn shared_document_id(&self, cx: &App) -> Option<DocumentId> {
         self.0.shared_document_id(cx)
+    }
+
+    /// 转发底层共享文本句柄查询，供跨插件格式切换复用同一文档会话。
+    #[must_use]
+    pub fn shared_text_handle(&self, cx: &App) -> Option<DocumentHandle> {
+        self.0.shared_text_handle(cx)
+    }
+
+    /// 转发当前源码字节选区快照查询。
+    #[must_use]
+    pub fn current_source_selection(&self, cx: &App) -> Option<SourceSelection> {
+        self.0.current_source_selection(cx)
+    }
+
+    /// 转发源码字节选区恢复请求。
+    pub fn restore_source_selection(&self, selection: SourceSelection, cx: &mut App) {
+        self.0.restore_source_selection(selection, cx);
+    }
+
+    /// 转发恢复元数据格式重绑定提交请求。
+    pub fn commit_recovery_format_rebind(
+        &self,
+        format_id: &FormatId,
+        source_language: Option<&str>,
+        view_mode: &str,
+        cx: &mut App,
+    ) -> Result<()> {
+        self.0
+            .commit_recovery_format_rebind(format_id, source_language, view_mode, cx)
+    }
+
+    /// 转发未提交行内编辑状态检查。
+    #[must_use]
+    pub fn has_pending_inline_edit(&self, cx: &App) -> bool {
+        self.0.has_pending_inline_edit(cx)
+    }
+
+    /// 转发未命名文档建议保存扩展名查询（不含前导点）。
+    #[must_use]
+    pub fn suggested_save_extension(&self, cx: &App) -> Option<String> {
+        self.0.suggested_save_extension(cx)
+    }
+
+    /// 转发恢复文档是否强制另存为的判定。
+    #[must_use]
+    pub fn is_recovery_forced_save_as(&self, cx: &App) -> bool {
+        self.0.is_recovery_forced_save_as(cx)
+    }
+
+    /// 转发替换后旧视图共享租约的同步释放请求。
+    pub fn release_replaced_lease(&self, cx: &mut App) {
+        self.0.release_replaced_lease(cx);
     }
 
     #[must_use]

@@ -30,8 +30,9 @@ pub use gmark_plugin_sdk::{
     PaneItemEvent, PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy,
     PluginContributionError, PluginContributionRegistry, PluginFactoryRegistry,
     PluginFactoryRegistryError, PluginHostContext, PreparedSave, SaveMode,
-    SettingsSectionContribution, SidebarPanelContribution, SplitViewHost, SplitViewState,
-    StatusBarContribution, StatusBarSegment, SymbolNavigationAnchor, SymbolNavigationRequest,
+    SettingsSectionContribution, SidebarPanelContribution, SourceLanguage, SplitViewHost,
+    SplitViewState, StatusBarContribution, StatusBarSegment, SymbolNavigationAnchor,
+    SymbolNavigationRequest, UntitledTarget,
 };
 pub use navigation::{
     MAX_NAVIGATION_SPOTS, NAVIGATION_FAR_LINES, NavigationHistory, NavigationSpot,

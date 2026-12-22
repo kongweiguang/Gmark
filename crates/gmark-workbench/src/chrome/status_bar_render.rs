@@ -7,7 +7,6 @@ use gmark_ui::{
 };
 use gpui::{prelude::FluentBuilder, *};
 
-use crate::chrome::ChromeSnapshot;
 use crate::chrome::status_bar::{
     StatusBarActionCallback, StatusBarCallbacks, StatusBarConfig, has_focused_document,
     resolve_status_bar_sidebar_active, status_bar_surface_style, summarize_status_bar_localized,
@@ -21,6 +20,7 @@ use crate::chrome::status_bar_controls::{
     soft_wrap_control_tooltip,
 };
 use crate::chrome::status_bar_overflow::partition_status_bar_overflow;
+use crate::chrome::{ChromeSnapshot, LanguageControl, effective_language_control};
 use crate::contracts::NoticeLevel;
 use crate::i18n::{current_i18n, is_chinese_strings};
 
@@ -249,7 +249,7 @@ pub fn render_status_bar(
             right_items.push(render_control_button(
                 "wb-status-readonly",
                 label,
-                read_only_control_tooltip(&snapshot.status_bar, &strings),
+                Some(read_only_control_tooltip(&snapshot.status_bar, &strings)),
                 snapshot.status_bar.can_toggle_read_only,
                 summary.read_only,
                 callbacks.on_toggle_read_only.clone(),
@@ -261,7 +261,9 @@ pub fn render_status_bar(
                 },
             ));
         }
-        if snapshot.status_bar.can_pick_language || snapshot.status_bar.language_label.is_some() {
+        let language_control = effective_language_control(snapshot);
+        let can_pick_language = language_control != LanguageControl::Static;
+        if can_pick_language || snapshot.status_bar.language_label.is_some() {
             let label = snapshot
                 .status_bar
                 .language_label
@@ -273,20 +275,28 @@ pub fn render_status_bar(
                         "Language".into()
                     }
                 });
-            let tooltip = if snapshot.status_bar.can_pick_language {
-                if is_chinese_strings(&strings) {
-                    "点击选择源码语言".into()
-                } else {
-                    "Click to choose source language".into()
+            let tooltip = match language_control {
+                LanguageControl::UntitledDocument => {
+                    if is_chinese_strings(&strings) {
+                        "点击切换文档类型或源码语言".into()
+                    } else {
+                        "Click to switch document type or language".into()
+                    }
                 }
-            } else {
-                label.clone()
+                LanguageControl::SourceLanguage => {
+                    if is_chinese_strings(&strings) {
+                        "点击选择源码语言".into()
+                    } else {
+                        "Click to choose source language".into()
+                    }
+                }
+                LanguageControl::Static => label.clone(),
             };
             right_items.push(render_control_button(
                 "wb-status-language",
                 label,
-                tooltip,
-                snapshot.status_bar.can_pick_language,
+                (!snapshot.language_picker_open).then_some(tooltip),
+                can_pick_language,
                 false,
                 callbacks.on_open_language_picker.clone(),
                 ControlButtonStyle {
@@ -301,7 +311,7 @@ pub fn render_status_bar(
             right_items.push(render_control_button(
                 "wb-status-soft-wrap",
                 label,
-                soft_wrap_control_tooltip(&strings),
+                Some(soft_wrap_control_tooltip(&strings)),
                 snapshot.status_bar.can_toggle_soft_wrap,
                 snapshot.status_bar.soft_wrap == Some(true),
                 callbacks.on_toggle_soft_wrap.clone(),

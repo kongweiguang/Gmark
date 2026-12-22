@@ -28,6 +28,7 @@ pub struct ResidentRecoveryJournal {
     journal_path: PathBuf,
     file_path: Option<PathBuf>,
     format_id: Option<String>,
+    source_language: Option<String>,
     base_fingerprint: Option<super::ResidentFileFingerprint>,
     base_source: Arc<str>,
     last_source: Arc<str>,
@@ -77,6 +78,7 @@ impl ResidentRecoveryJournal {
             document_id,
             file_path,
             format_id: None,
+            source_language: None,
             base_fingerprint,
             base_source: Arc::clone(&source),
             last_source: source,
@@ -95,6 +97,7 @@ impl ResidentRecoveryJournal {
             journal_path: document.journal_path.clone(),
             file_path: document.file_path.clone(),
             format_id: document.format_id.clone(),
+            source_language: document.source_language.clone(),
             base_fingerprint: document.base_fingerprint.clone(),
             base_source: Arc::clone(&source),
             last_source: source,
@@ -119,6 +122,67 @@ impl ResidentRecoveryJournal {
     #[must_use]
     pub fn format_id(&self) -> Option<&str> {
         self.format_id.as_deref()
+    }
+
+    /// 绑定源码语法语言标识，将空白字符串归一为 `None` 避免写出无意义字段。
+    #[must_use]
+    pub fn with_source_language(mut self, source_language: Option<String>) -> Self {
+        self.source_language = normalize_optional_metadata(source_language);
+        self
+    }
+
+    /// 返回当前恢复日志记录的源码语法语言标识（未设置或旧日志为 `None`）。
+    #[must_use]
+    pub fn source_language(&self) -> Option<&str> {
+        self.source_language.as_deref()
+    }
+
+    /// 在格式/语言重绑时同步恢复元数据：干净且未建档时仅更新内存避免产生空文件；
+    /// 已建档或存在未保存修改时先原子写出新的压缩 Base 帧，再提交内存字段以保证失败可重试。
+    // 原因: 与 record_formatted_with_affinities 保持一致，避免新增一次性参数结构体；删除条件: 恢复快照接口统一重构时收敛为参数对象。
+    #[allow(clippy::too_many_arguments)]
+    pub fn rebind_format_snapshot(
+        &mut self,
+        format_id: Option<String>,
+        source_language: Option<String>,
+        source: &str,
+        source_format: SourceFormatSnapshot,
+        selection: ResidentRecoverySelection,
+        anchor_affinity: Option<SourceAffinity>,
+        head_affinity: Option<SourceAffinity>,
+        view_mode: impl AsRef<str>,
+        dirty: bool,
+    ) -> Result<bool, ResidentRecoveryError> {
+        let format_id = normalize_optional_metadata(format_id);
+        let source_language = normalize_optional_metadata(source_language);
+        validate_source_format(source, &source_format)?;
+        if self.initialized || dirty {
+            self.write_base_snapshot(
+                format_id.clone(),
+                source_language.clone(),
+                source,
+                &source_format,
+                Some(StoredSelection::from_source_selection_with_affinities(
+                    selection,
+                    anchor_affinity,
+                    head_affinity,
+                )),
+                Some(view_mode.as_ref().to_owned()),
+            )?;
+            let source: Arc<str> = Arc::from(source);
+            self.format_id = format_id;
+            self.source_language = source_language;
+            self.base_source = Arc::clone(&source);
+            self.last_source = source;
+            self.base_format = source_format.clone();
+            self.last_format = source_format;
+            self.initialized = true;
+            self.edit_count = 0;
+            return Ok(true);
+        }
+        self.format_id = format_id;
+        self.source_language = source_language;
+        Ok(false)
     }
 
     /// 立即写出当前 base 帧并标记已初始化，用于在自动合并前保留独立可重放的恢复副本；
@@ -266,26 +330,15 @@ impl ResidentRecoveryJournal {
     }
 
     fn write_base(&self) -> Result<(), ResidentRecoveryError> {
-        let base = StoredBaseRecord {
-            document_id: self.document_id.clone(),
-            file_path: self
-                .file_path
-                .as_ref()
-                .map(|path| path.to_string_lossy().into_owned()),
-            format_id: self.format_id.clone(),
-            fingerprint: self.base_fingerprint.clone(),
-            source: self.base_source.to_string(),
-            source_format: Some(stored_format(&self.base_format)),
-            selection: None,
-            view_mode: None,
-        };
-        let bytes = encode_record(RecordKind::Base, &base)?;
-        gmark_document::atomic_write(&self.journal_path, &bytes).map_err(|source| {
-            ResidentRecoveryError::AtomicWrite {
-                path: self.journal_path.clone(),
-                source,
-            }
-        })
+        let base_source = self.base_source.to_string();
+        self.write_base_snapshot(
+            self.format_id.clone(),
+            self.source_language.clone(),
+            &base_source,
+            &self.base_format,
+            None,
+            None,
+        )
     }
 
     fn should_compact(&self, source_len: usize) -> bool {
@@ -310,22 +363,43 @@ impl ResidentRecoveryJournal {
         head_affinity: Option<SourceAffinity>,
         view_mode: &str,
     ) -> Result<(), ResidentRecoveryError> {
+        self.write_base_snapshot(
+            self.format_id.clone(),
+            self.source_language.clone(),
+            source,
+            source_format,
+            Some(StoredSelection::from_source_selection_with_affinities(
+                selection,
+                anchor_affinity,
+                head_affinity,
+            )),
+            Some(view_mode.to_owned()),
+        )
+    }
+
+    /// 统一编码并原子写出 Base 帧，确保常规建档、压缩与格式重绑失败时不会破坏内存基线。
+    fn write_base_snapshot(
+        &self,
+        format_id: Option<String>,
+        source_language: Option<String>,
+        source: &str,
+        source_format: &SourceFormatSnapshot,
+        selection: Option<StoredSelection>,
+        view_mode: Option<String>,
+    ) -> Result<(), ResidentRecoveryError> {
         let base = StoredBaseRecord {
             document_id: self.document_id.clone(),
             file_path: self
                 .file_path
                 .as_ref()
                 .map(|path| path.to_string_lossy().into_owned()),
-            format_id: self.format_id.clone(),
+            format_id,
+            source_language,
             fingerprint: self.base_fingerprint.clone(),
             source: source.to_owned(),
             source_format: Some(stored_format(source_format)),
-            selection: Some(StoredSelection::from_source_selection_with_affinities(
-                selection,
-                anchor_affinity,
-                head_affinity,
-            )),
-            view_mode: Some(view_mode.to_owned()),
+            selection,
+            view_mode,
         };
         let bytes = encode_record(RecordKind::Base, &base)?;
         gmark_document::atomic_write(&self.journal_path, &bytes).map_err(|source| {
@@ -390,6 +464,14 @@ impl RecoveryBackend for ResidentRecoveryJournal {
         .map(|_| ())
         .map_err(|error| PersistenceError::Recovery(error.to_string()))
     }
+}
+
+/// 去除可选恢复元数据首尾空白，并将空白串折叠为 `None` 以维持与旧日志兼容的紧凑 schema。
+fn normalize_optional_metadata(value: Option<String>) -> Option<String> {
+    value.and_then(|raw| {
+        let trimmed = raw.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    })
 }
 
 fn encode_record<T: Serialize>(

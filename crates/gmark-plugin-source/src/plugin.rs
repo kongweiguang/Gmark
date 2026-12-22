@@ -17,9 +17,9 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{
-    DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, TextEncoding,
+    DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, SourceSelection, TextEncoding,
 };
-use gmark_document_runtime::DocumentId;
+use gmark_document_runtime::{DocumentHandle, DocumentId};
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, DocumentEditBlock, ExportPayload, OutlineContribution, PaneItemHandle,
@@ -107,8 +107,59 @@ impl PaneItemHandle for SourcePaneItemHandle {
         self.surface.read(cx).shared_document_id()
     }
 
+    fn shared_text_handle(&self, cx: &App) -> Option<DocumentHandle> {
+        Some(self.surface.read(cx).document().handle())
+    }
+
+    fn current_source_selection(&self, cx: &App) -> Option<SourceSelection> {
+        self.surface.read(cx).current_source_selection()
+    }
+
+    fn restore_source_selection(&self, selection: SourceSelection, cx: &mut App) {
+        self.surface
+            .update(cx, |view, cx| view.restore_source_selection(selection, cx));
+    }
+
+    fn commit_recovery_format_rebind(
+        &self,
+        format_id: &FormatId,
+        source_language: Option<&str>,
+        view_mode: &str,
+        cx: &mut App,
+    ) -> Result<()> {
+        self.surface
+            .read(cx)
+            .rebind_source_recovery_format(format_id, source_language, view_mode)
+    }
+
+    fn suggested_save_extension(&self, cx: &App) -> Option<String> {
+        self.surface.read(cx).suggested_save_extension()
+    }
+
+    fn is_recovery_forced_save_as(&self, cx: &App) -> bool {
+        self.surface.read(cx).is_recovery_forced_save_as()
+    }
+
+    fn release_replaced_lease(&self, cx: &mut App) {
+        self.surface
+            .update(cx, |view, _| view.release_replaced_lease());
+    }
+
     fn title(&self, cx: &App) -> SharedString {
-        self.surface.read(cx).localized_title(cx)
+        let surface = self.surface.read(cx);
+        if surface.file_path().is_none()
+            && let Some(ext) = surface.suggested_save_extension()
+        {
+            let chinese = cx
+                .try_global::<gmark_ui::i18n::I18nManager>()
+                .is_some_and(|m| m.current_language_id().starts_with("zh"));
+            return SharedString::from(if chinese {
+                format!("未命名.{ext}")
+            } else {
+                format!("Untitled.{ext}")
+            });
+        }
+        surface.localized_title(cx)
     }
 
     fn is_dirty(&self, cx: &App) -> bool {
@@ -214,7 +265,16 @@ impl PaneItemHandle for SourcePaneItemHandle {
             event_sink: self.options.event_sink.clone(),
             ..SourceSurfaceConfig::default()
         };
-        let (forked_doc, probe, file_path, format_id, encoding_locked, has_conflict) = {
+        let (
+            forked_doc,
+            probe,
+            file_path,
+            format_id,
+            encoding_locked,
+            has_conflict,
+            source_language,
+            source_language_manual,
+        ) = {
             let source_view = self.surface.read(cx);
             (
                 source_view.document().fork_view_instance()?,
@@ -223,6 +283,8 @@ impl PaneItemHandle for SourcePaneItemHandle {
                 source_view.format_id(),
                 source_view.encoding_read_only_locked,
                 source_view.has_external_conflict(),
+                source_view.source_language(),
+                source_view.source_language_manually_set(),
             )
         };
         let view_format_id = format_id.clone();
@@ -237,6 +299,7 @@ impl PaneItemHandle for SourcePaneItemHandle {
             );
             view.encoding_read_only_locked = encoding_locked;
             view.has_external_conflict = has_conflict;
+            view.copy_source_language_state(source_language, source_language_manual, cx);
             view
         });
         Ok(

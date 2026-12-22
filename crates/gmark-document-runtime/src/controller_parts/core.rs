@@ -137,6 +137,16 @@ impl DocumentController {
         self.save_blocked_reason.as_deref()
     }
 
+    /// 原位重绑 Resident 文档格式并结束当前输入组，确保切换前后的撤销步骤不会误合并且保留正文与保存基线。
+    pub fn rebind_resident_format(
+        &mut self,
+        format_id: gmark_document_core::FormatId,
+    ) -> Result<(), SessionEditError> {
+        self.session.rebind_resident_format(format_id)?;
+        self.break_typing_group();
+        Ok(())
+    }
+
     /// 提交保存结果并更新 dirty/identity 事件；返回已排队的下一份快照供调用方继续写入。
     pub fn complete_save(
         &mut self,

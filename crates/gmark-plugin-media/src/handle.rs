@@ -16,9 +16,9 @@ use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentRevision, FormatId,
-    TextEncoding,
+    SourceSelection, TextEncoding,
 };
-use gmark_document_runtime::DocumentId;
+use gmark_document_runtime::{DocumentHandle, DocumentId};
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, ExportPayload, OutlineContribution, PaneItemHandle, PaneItemId,
@@ -186,11 +186,89 @@ impl PaneItemHandle for MediaPaneItemHandle {
         }
     }
 
+    /// 仅三模式 SVG 文档暴露底层共享文本句柄，供跨插件格式切换无损复用同一会话。
+    fn shared_text_handle(&self, cx: &App) -> Option<DocumentHandle> {
+        match &self.kind {
+            MediaPaneItemKind::SvgDocument { document, .. } => {
+                Some(document.read(cx).source_view().read(cx).document().handle())
+            }
+            MediaPaneItemKind::Image(_)
+            | MediaPaneItemKind::Svg(_)
+            | MediaPaneItemKind::OpenFailure(_) => None,
+        }
+    }
+
+    /// 返回 SVG 源码视图当前的字节选区，用于跨插件重建后恢复光标。
+    fn current_source_selection(&self, cx: &App) -> Option<SourceSelection> {
+        match &self.kind {
+            MediaPaneItemKind::SvgDocument { document, .. } => document
+                .read(cx)
+                .source_view()
+                .read(cx)
+                .current_source_selection(),
+            MediaPaneItemKind::Image(_)
+            | MediaPaneItemKind::Svg(_)
+            | MediaPaneItemKind::OpenFailure(_) => None,
+        }
+    }
+
+    /// 在跨插件接管共享租约后将字节选区同步回 SVG 源码视图（先克隆实体避免借用重入）。
+    fn restore_source_selection(&self, selection: SourceSelection, cx: &mut App) {
+        if let MediaPaneItemKind::SvgDocument { document, .. } = &self.kind {
+            let source = document.read(cx).source_view().clone();
+            source.update(cx, |s, cx| s.restore_source_selection(selection, cx));
+        }
+    }
+
+    /// 将格式切换后的恢复元数据提交给 SVG 源码视图底层恢复器。
+    fn commit_recovery_format_rebind(
+        &self,
+        format_id: &FormatId,
+        source_language: Option<&str>,
+        view_mode: &str,
+        cx: &mut App,
+    ) -> Result<()> {
+        match &self.kind {
+            MediaPaneItemKind::SvgDocument { document, .. } => document
+                .read(cx)
+                .source_view()
+                .read(cx)
+                .rebind_source_recovery_format(format_id, source_language, view_mode),
+            MediaPaneItemKind::Image(_)
+            | MediaPaneItemKind::Svg(_)
+            | MediaPaneItemKind::OpenFailure(_) => Ok(()),
+        }
+    }
+
+    /// 在跨插件原地替换后同步归还 `SvgDocument` 内嵌源码视图持有的共享租约。
+    fn release_replaced_lease(&self, cx: &mut App) {
+        if let MediaPaneItemKind::SvgDocument { document, .. } = &self.kind {
+            let source = document.read(cx).source_view().clone();
+            source.update(cx, |view, _| view.release_replaced_lease());
+        }
+    }
+
+    /// 转发崩溃恢复未命名 SVG 文档是否必须走另存为的判定。
+    fn is_recovery_forced_save_as(&self, cx: &App) -> bool {
+        match &self.kind {
+            MediaPaneItemKind::SvgDocument { document, .. } => document
+                .read(cx)
+                .source_view()
+                .read(cx)
+                .is_recovery_forced_save_as(),
+            MediaPaneItemKind::Image(_)
+            | MediaPaneItemKind::Svg(_)
+            | MediaPaneItemKind::OpenFailure(_) => false,
+        }
+    }
+
+    /// 委托 `SvgDocument` 源码视图提供本地化标题（未命名时带 `.svg` 扩展名），避免回退硬编码 `"SVG"`。
     fn title(&self, cx: &App) -> SharedString {
         match &self.kind {
             MediaPaneItemKind::Image(view) => view.read(cx).title(),
-            MediaPaneItemKind::Svg(view) | MediaPaneItemKind::SvgDocument { preview: view, .. } => {
-                view.read(cx).title()
+            MediaPaneItemKind::Svg(view) => view.read(cx).title(),
+            MediaPaneItemKind::SvgDocument { document, .. } => {
+                document.read(cx).source_view().read(cx).localized_title(cx)
             }
             MediaPaneItemKind::OpenFailure(view) => view.read(cx).title(),
         }

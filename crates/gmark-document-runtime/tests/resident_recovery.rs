@@ -12,7 +12,7 @@ use gmark_document_core::{
 use gmark_document_runtime::{
     ResidentRecoveryJournal, ResidentRecoveryReadStatus, cleanup_resident_recovery_artifacts,
     load_resident_recovery_documents, load_resident_recovery_journals,
-    replay_resident_recovery_journal,
+    replay_resident_recovery_journal, replay_resident_recovery_journal_with_metadata,
 };
 use gmark_recovery_codec::{RecordKind, decode_record, encode_record_payload};
 use serde_json::json;
@@ -509,4 +509,143 @@ fn recovery_journal_persists_format_id_across_compaction_and_resume() {
     let recovered_again = replay_resident_recovery_journal(resumed.path()).unwrap();
     assert_eq!(recovered_again.format_id.as_deref(), Some("json_lines"));
     assert_eq!(recovered_again.source, source);
+}
+
+#[test]
+fn rebind_format_snapshot_handles_clean_dirty_initialized_and_legacy_journals() {
+    let temporary = tempfile::tempdir().unwrap();
+    let mut journal = ResidentRecoveryJournal::create(temporary.path(), None, "hello")
+        .unwrap()
+        .with_format_id("plain_text")
+        .with_source_language(Some("  rust  ".to_owned()));
+    assert_eq!(journal.format_id(), Some("plain_text"));
+    assert_eq!(journal.source_language(), Some("rust"));
+
+    // 1. 干净未初始化 journal：仅更新内存元数据，不在磁盘创建文件。
+    let doc_format = SourceDocument::new("hello").source_format();
+    let wrote = journal
+        .rebind_format_snapshot(
+            Some("  typst ".to_owned()),
+            Some("   ".to_owned()),
+            "hello",
+            doc_format.clone(),
+            selection(5),
+            Some(SourceAffinity::Before),
+            Some(SourceAffinity::After),
+            "split",
+            false,
+        )
+        .unwrap();
+    assert!(!wrote);
+    assert!(!journal.path().exists());
+    assert_eq!(journal.format_id(), Some("typst"));
+    assert_eq!(journal.source_language(), None);
+
+    // 2. 脏且未初始化 journal：立刻写出包含新 format_id / source_language 与全量文本的 Base 帧。
+    let wrote_dirty = journal
+        .rebind_format_snapshot(
+            Some("plain_text".to_owned()),
+            Some("python".to_owned()),
+            "hello",
+            doc_format.clone(),
+            selection(3),
+            Some(SourceAffinity::Before),
+            Some(SourceAffinity::After),
+            "source",
+            true,
+        )
+        .unwrap();
+    assert!(wrote_dirty);
+    assert!(journal.path().exists());
+    let replayed = replay_resident_recovery_journal_with_metadata(journal.path()).unwrap();
+    assert_eq!(replayed.document.format_id.as_deref(), Some("plain_text"));
+    assert_eq!(replayed.document.source_language.as_deref(), Some("python"));
+    assert_eq!(replayed.document.source, "hello");
+    assert_eq!(replayed.document.view_mode, "source");
+    assert_eq!(replayed.anchor_affinity, Some(SourceAffinity::Before));
+    assert_eq!(replayed.head_affinity, Some(SourceAffinity::After));
+    assert_eq!(frame_counts(journal.path()), (1, 0));
+
+    // 3. 已初始化 journal 且文本未变：原子重写单个 Base 帧，保留选区、affinity 与 view_mode。
+    let replayed_selection = SourceSelection {
+        anchor: SourceAnchor::new(4, SourceAffinity::After),
+        head: SourceAnchor::new(1, SourceAffinity::Before),
+    };
+    let wrote_initialized = journal
+        .rebind_format_snapshot(
+            Some("svg".to_owned()),
+            Some("xml".to_owned()),
+            "hello",
+            doc_format.clone(),
+            replayed_selection,
+            None,
+            Some(SourceAffinity::Before),
+            "svg-preview",
+            false,
+        )
+        .unwrap();
+    assert!(wrote_initialized);
+    assert_eq!(frame_counts(journal.path()), (1, 0));
+    let replayed_after = replay_resident_recovery_journal_with_metadata(journal.path()).unwrap();
+    assert_eq!(replayed_after.document.format_id.as_deref(), Some("svg"));
+    assert_eq!(
+        replayed_after.document.source_language.as_deref(),
+        Some("xml")
+    );
+    assert_eq!(replayed_after.document.view_mode, "svg-preview");
+    assert_eq!(replayed_after.anchor_affinity, None);
+    assert_eq!(replayed_after.head_affinity, Some(SourceAffinity::Before));
+    assert_eq!(replayed_after.document.selection.range(), 1..4);
+    assert!(replayed_after.document.selection.reversed());
+
+    // 4. 写入失败必须保持内存元数据不变且可重试。
+    let path = journal.path().to_path_buf();
+    let valid_bytes = fs::read(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(
+        journal
+            .rebind_format_snapshot(
+                Some("json".to_owned()),
+                Some("jsonc".to_owned()),
+                "hello",
+                doc_format.clone(),
+                selection(2),
+                Some(SourceAffinity::After),
+                Some(SourceAffinity::After),
+                "source",
+                true,
+            )
+            .is_err()
+    );
+    assert_eq!(journal.format_id(), Some("svg"));
+    assert_eq!(journal.source_language(), Some("xml"));
+
+    fs::remove_dir(&path).unwrap();
+    fs::write(&path, valid_bytes).unwrap();
+    assert!(
+        journal
+            .rebind_format_snapshot(
+                Some("json".to_owned()),
+                Some("jsonc".to_owned()),
+                "hello",
+                doc_format,
+                selection(2),
+                Some(SourceAffinity::After),
+                Some(SourceAffinity::After),
+                "source",
+                true,
+            )
+            .unwrap()
+    );
+    let retried = replay_resident_recovery_journal(&path).unwrap();
+    assert_eq!(retried.format_id.as_deref(), Some("json"));
+    assert_eq!(retried.source_language.as_deref(), Some("jsonc"));
+
+    // 5. 不含 source_language 的历史 Base 帧反序列化为 None。
+    let legacy_path = temporary.path().join("legacy_no_lang.journal");
+    fs::write(&legacy_path, legacy_base_frame()).unwrap();
+    let legacy = replay_resident_recovery_journal(&legacy_path).unwrap();
+    assert_eq!(legacy.source_language, None);
+    assert_eq!(legacy.format_id, None);
 }

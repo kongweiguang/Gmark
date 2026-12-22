@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{
-    DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, TextEncoding,
+    DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, SourceSelection, TextEncoding,
 };
-use gmark_document_runtime::DocumentId;
+use gmark_document_runtime::{DocumentHandle, DocumentId};
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, DocumentMenuContribution, ExportPayload, OutlineContribution,
@@ -82,6 +82,63 @@ impl PaneItemHandle for TypstPaneItemHandle {
             .source_view()
             .read(cx)
             .shared_document_id()
+    }
+
+    /// 暴露底层共享文档句柄，供跨插件格式切换时在不重载磁盘的情况下接管同一租约。
+    fn shared_text_handle(&self, cx: &App) -> Option<DocumentHandle> {
+        Some(
+            self.document
+                .read(cx)
+                .source_view()
+                .read(cx)
+                .document()
+                .handle(),
+        )
+    }
+
+    /// 委托源码表面读取字节级选区，用于跨插件重建视图后无损恢复光标。
+    fn current_source_selection(&self, cx: &App) -> Option<SourceSelection> {
+        self.document
+            .read(cx)
+            .source_view()
+            .read(cx)
+            .current_source_selection()
+    }
+
+    /// 委托源码表面恢复字节级选区，并由其按当前文档长度安全钳制。
+    fn restore_source_selection(&self, selection: SourceSelection, cx: &mut App) {
+        let source = self.document.read(cx).source_view().clone();
+        source.update(cx, |s, cx| s.restore_source_selection(selection, cx));
+    }
+
+    /// 委托源码表面将新格式与视图模式写入恢复元数据，确保崩溃重启后按 Typst 还原。
+    fn commit_recovery_format_rebind(
+        &self,
+        format_id: &FormatId,
+        source_language: Option<&str>,
+        view_mode: &str,
+        cx: &mut App,
+    ) -> Result<()> {
+        self.document
+            .read(cx)
+            .source_view()
+            .read(cx)
+            .rebind_source_recovery_format(format_id, source_language, view_mode)
+    }
+
+    /// 委托源码表面判断当前无路径恢复文档是否必须走「另存为」路径。
+    fn is_recovery_forced_save_as(&self, cx: &App) -> bool {
+        self.document
+            .read(cx)
+            .source_view()
+            .read(cx)
+            .is_recovery_forced_save_as()
+    }
+
+    /// 跨插件原地替换后同步归还内嵌 `SourceSurfaceView` 持有的共享租约。
+    fn release_replaced_lease(&self, cx: &mut App) {
+        let source = self.document.read(cx).source_view().clone();
+        source.update(cx, |view, _| view.release_replaced_lease());
     }
 
     fn title(&self, cx: &App) -> SharedString {
@@ -280,6 +337,8 @@ impl PaneItemHandle for TypstPaneItemHandle {
                 let mut contrib = src_contrib;
                 contrib.mode_label = Some(mode_label);
                 contrib.language_label = Some("Typst".into());
+                // Typst 格式固定使用 Typst 语义与编译管线，显式禁用状态栏语言选择器。
+                contrib.can_pick_language = false;
                 contrib.custom_segments.extend(custom_segments);
                 contrib
             }

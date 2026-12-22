@@ -109,19 +109,23 @@ fn language_picker_opens_and_scrolls_active_rows_inside_one_opaque_card(cx: &mut
     assert!(scroll.top_item() <= active_index);
     assert!(scroll.bottom_item() >= active_index);
 
-    // Title and rows share the outer card edges with no separate popup surface or seam gap.
+    // Title, search box, and rows share the outer card edges with no separate popup surface or seam gap.
     let card = vcx
         .debug_bounds("wb-transient-status-picker")
         .expect("single picker card");
     let title = vcx
         .debug_bounds("wb-status-picker-title")
         .expect("picker title");
+    let search = vcx
+        .debug_bounds("wb-status-picker-search")
+        .expect("picker search box");
     let rows = vcx
         .debug_bounds("wb-status-picker-scroll")
         .expect("picker rows");
     assert!((card.size.width - px(compact_width)).abs() <= px(1.0));
     assert!((title.top() - card.top()).abs() <= px(2.0));
-    assert!((title.bottom() - rows.top()).abs() <= px(1.0));
+    assert!((title.bottom() - search.top()).abs() <= px(1.0));
+    assert!((search.bottom() - rows.top()).abs() <= px(1.0));
     assert!((card.bottom() - rows.bottom()).abs() <= px(2.0));
     let material = vcx.update(|_window, cx| {
         let theme = cx.global::<ThemeManager>().current_arc();

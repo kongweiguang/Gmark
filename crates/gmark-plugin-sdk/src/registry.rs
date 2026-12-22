@@ -12,6 +12,7 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry};
 use gmark_document_core::FormatId;
+use gmark_document_runtime::DocumentLease;
 use gpui::{App, Window};
 use thiserror::Error;
 
@@ -40,6 +41,29 @@ pub trait DocumentPluginFactory: Send + Sync {
     /// 通过默认空实现保持既有工厂向后兼容，新增插件可按需覆盖声明命令。
     fn command_contributions(&self) -> Vec<CommandContribution> {
         Vec::new()
+    }
+
+    /// 声明本工厂是否支持直接接管既有共享 `DocumentLease` 为指定格式创建视图。
+    ///
+    /// 默认返回 `false`，避免未适配格式切换的旧插件误称支持零拷贝会话重绑定。
+    fn supports_shared_lease(&self, _format: &FormatId) -> bool {
+        false
+    }
+
+    /// 基于既有共享 `DocumentLease` 创建目标格式视图，用于跨插件切换未命名文档时保留撤销栈与脏状态。
+    ///
+    /// 默认显式返回 `Err`，防止不支持的格式静默丢弃共享会话或退化为空白文档。
+    fn create_item_from_shared_lease(
+        &self,
+        open: DocumentOpenRequest,
+        _lease: DocumentLease,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Result<AnyPaneItem> {
+        Err(anyhow::anyhow!(
+            "shared-lease item creation unsupported for format '{}'",
+            open.format_id
+        ))
     }
 }
 
@@ -254,5 +278,27 @@ impl PluginFactoryRegistry {
             .factory_for(&format_id)
             .with_context(|| format!("no plugin factory registered for format '{format_id}'"))?;
         factory.create_item(open, window, cx)
+    }
+
+    /// 查询指定格式是否已注册工厂且支持直接接管既有共享 `DocumentLease`。
+    #[must_use]
+    pub fn supports_shared_lease(&self, format_id: &FormatId) -> bool {
+        self.factory_for(format_id)
+            .is_some_and(|factory| factory.supports_shared_lease(format_id))
+    }
+
+    /// 查找目标格式工厂并通过共享 `DocumentLease` 创建新视图，避免跨插件切换时丢失共享会话状态。
+    pub fn create_item_from_shared_lease(
+        &self,
+        open: DocumentOpenRequest,
+        lease: DocumentLease,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<AnyPaneItem> {
+        let format_id = open.format_id.clone();
+        let factory = self
+            .factory_for(&format_id)
+            .with_context(|| format!("no plugin factory registered for format '{format_id}'"))?;
+        factory.create_item_from_shared_lease(open, lease, window, cx)
     }
 }

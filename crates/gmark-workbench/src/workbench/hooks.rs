@@ -16,10 +16,7 @@ use gmark_config::WorkspaceSession;
 use gmark_document_core::{DocumentCapabilities, DocumentRevision, FormatId, TextEncoding};
 use gmark_document_runtime::DocumentId;
 use gmark_ui::text::TextInput;
-use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Pixels, ScrollHandle, SharedString,
-    Window,
-};
+use gpui::{App, Bounds, Context, Entity, FocusHandle, Pixels, ScrollHandle, SharedString, Window};
 
 use crate::chrome::{
     ChromeSnapshot, RecentFilesProvider, ShellActionCallback, ShellChromeAction,
@@ -83,6 +80,15 @@ pub type ViewModeFallbackHandler =
 pub type OpenLocalLinkHandler =
     Arc<dyn Fn(PaneId, PathBuf, Option<String>, &mut Window, &mut App) + Send + Sync>;
 
+/// 挂起的宿主另存为请求目标快照，用于在格式切换前精确拦截同文档在途对话框。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PendingSaveAsTarget {
+    pub(super) target_pane: PaneId,
+    pub(super) target_tab: TabId,
+    pub(super) target_item: PaneItemId,
+    pub(super) document_id: Option<DocumentId>,
+}
+
 /// `Workbench` 上挂载的可选宿主回调集合（无头单测下默认全部为空，零破坏兼容）。
 #[derive(Clone, Default)]
 pub(super) struct WorkbenchHostHooks {
@@ -96,7 +102,7 @@ pub(super) struct WorkbenchHostHooks {
     pub(super) recent_files_provider: Option<RecentFilesProvider>,
     pub(super) recent_files_snapshot: Vec<PathBuf>,
     pub(super) recent_files_generation: u64,
-    pub(super) pending_save_as: HashSet<uuid::Uuid>,
+    pub(super) pending_save_as: HashMap<uuid::Uuid, PendingSaveAsTarget>,
 }
 
 /// 编码确认弹窗绑定的原始目标快照，防止焦点、标签或正文变化后错写其他文档。
@@ -127,6 +133,7 @@ pub(super) struct WorkbenchModalAuxState {
     pub(super) last_window_id: Option<gpui::WindowId>,
     pub(super) active_export_cancel: Option<Arc<AtomicBool>>,
     pub(super) status_picker_selected: Option<usize>,
+    pub(super) status_picker_runtime: super::status_picker::StatusPickerRuntimeState,
     pub(super) tab_scroll_handles: HashMap<PaneId, ScrollHandle>,
     pub(super) resize_drag: Option<super::resize_drag::WorkbenchResizeDrag>,
     /// 最近一帧 `wb-pane-tree-container` 的实测边界，供 `pane_tree_container_size` 与
@@ -162,6 +169,7 @@ impl Default for WorkbenchModalAuxState {
             last_window_id: None,
             active_export_cancel: None,
             status_picker_selected: None,
+            status_picker_runtime: super::status_picker::StatusPickerRuntimeState::default(),
             tab_scroll_handles: HashMap::new(),
             resize_drag: None,
             last_pane_tree_bounds: Rc::new(Cell::new(None)),
@@ -222,6 +230,33 @@ impl Drop for WorkbenchModalAuxState {
     }
 }
 
+/// 依据建议扩展名或 `FormatRegistry` 规范扩展名推导未命名文档另存为默认文件名。
+///
+/// 未命名 `PLAIN_TEXT` 指定源码语言后，`suggested_ext` 会将 `Untitled.txt` 或无扩展名标题
+/// 改写为对应扩展名（如 `Untitled.rs`）；缺省时回退 [`default_filename_for_format`]。
+pub(super) fn default_filename_for_format_and_ext(
+    format: Option<FormatId>,
+    suggested_ext: Option<&str>,
+    title: &str,
+) -> String {
+    let ext = suggested_ext
+        .map(|raw| raw.trim().trim_start_matches('.'))
+        .filter(|trimmed| !trimmed.is_empty());
+    let Some(ext) = ext else {
+        return default_filename_for_format(format, title);
+    };
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return format!("Untitled.{ext}");
+    }
+    let path = PathBuf::from(trimmed);
+    if path.extension().is_some() {
+        path.with_extension(ext).to_string_lossy().into_owned()
+    } else {
+        format!("{trimmed}.{ext}")
+    }
+}
+
 /// 依据 `FormatRegistry` 中的规范扩展名推导另存为默认文件名（兼容历史 `jsonl` 别名）。
 pub(super) fn default_filename_for_format(format: Option<FormatId>, title: &str) -> String {
     let trimmed = title.trim();
@@ -244,12 +279,30 @@ pub(super) fn default_filename_for_format(format: Option<FormatId>, title: &str)
 }
 
 impl super::Workbench {
+    /// 判断指定共享文档或视图项是否仍有挂起的宿主另存为请求。
+    #[must_use]
+    pub(super) fn has_pending_save_as_for_document(
+        &self,
+        document_id: Option<DocumentId>,
+        item_id: PaneItemId,
+    ) -> bool {
+        self.host_hooks.pending_save_as.values().any(|target| {
+            target.target_item == item_id
+                || (document_id.is_some() && target.document_id == document_id)
+        })
+    }
+
     /// 原目标和关闭流程都必须仍然匹配，异步文件对话框才可影响文档。
     #[must_use]
     pub fn save_as_request_is_current(&self, request: &SaveAsPromptRequest) -> bool {
         self.host_hooks
             .pending_save_as
-            .contains(&request.request_id)
+            .get(&request.request_id)
+            .is_some_and(|pending| {
+                pending.target_pane == request.target_pane
+                    && pending.target_tab == request.target_tab
+                    && pending.target_item == request.target_item
+            })
             && self
                 .pane_tree
                 .tab(request.target_pane, request.target_tab)
@@ -400,6 +453,15 @@ impl super::Workbench {
             Some(crate::overlay::TransientOverlayState::StatusPicker(picker))
                 if picker.category.as_ref() == "view_mode"
         );
+        let language_picker_open = matches!(
+            self.overlays.transient(),
+            Some(crate::overlay::TransientOverlayState::StatusPicker(picker))
+                if matches!(
+                    picker.category.as_ref(),
+                    crate::chrome::DOCUMENT_FORMAT_PICKER_CATEGORY
+                        | crate::chrome::SOURCE_LANGUAGE_PICKER_CATEGORY
+                )
+        );
         let Some(item) = self.pane_tree.focused_item() else {
             return ChromeSnapshot {
                 focused_pane,
@@ -407,6 +469,7 @@ impl super::Workbench {
                 pane_count: self.pane_tree.pane_count(),
                 notice: self.last_notice.clone(),
                 mode_picker_open,
+                language_picker_open,
                 ..ChromeSnapshot::default()
             };
         };
@@ -426,6 +489,10 @@ impl super::Workbench {
             .shared_document_id(cx)
             .map(|doc_id| self.pane_tree.items_for_document(doc_id, cx).len())
             .unwrap_or(1);
+        let mut status_bar = item.status_bar_contribution(cx);
+        let language_control =
+            super::untitled_format::resolve_language_control(&item, &status_bar, cx);
+        status_bar.can_pick_language = language_control != crate::chrome::LanguageControl::Static;
         ChromeSnapshot {
             focused_pane,
             focused_tab,
@@ -435,12 +502,14 @@ impl super::Workbench {
             capabilities: item.capabilities(cx),
             available_modes: item.available_modes(cx),
             active_mode: item.active_mode(cx),
-            status_bar: item.status_bar_contribution(cx),
+            status_bar,
             outline: item.outline_contribution(cx),
             shared_views_for_focused_document: shared_views,
             pane_count: self.pane_tree.pane_count(),
             notice: self.last_notice.clone(),
             mode_picker_open,
+            language_picker_open,
+            language_control,
             effective_workspace_sidebar_open: None,
             effective_document_sidebar_open: None,
             focused_conflict,
@@ -590,7 +659,13 @@ impl super::Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<CommandDispatchResult> {
-        self.modal_aux.status_picker_selected = None;
+        if command.is_some() && !self.validate_status_picker_target(cx) {
+            self.clear_status_picker_runtime();
+            let _ = self.overlays.close_transient(window, cx);
+            cx.notify();
+            return Some(CommandDispatchResult::Ignored);
+        }
+        self.clear_status_picker_runtime();
         let _ = self.overlays.close_transient(window, cx);
         let result = command.map(|command| self.dispatch_document_command(command, window, cx));
         cx.notify();
@@ -612,47 +687,6 @@ impl super::Workbench {
         let result = self.dispatch_document_command(command, window, cx);
         cx.notify();
         Some(result)
-    }
-
-    /// 响应状态栏模式/换行符选择器激活期间的 `↑`/`↓`/`Enter`/`Space`/`Esc` 键盘导航。
-    pub(super) fn handle_status_picker_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(crate::overlay::TransientOverlayState::StatusPicker(picker)) =
-            self.overlays.transient().cloned()
-        else {
-            return false;
-        };
-        if picker.options.is_empty() {
-            return false;
-        }
-        match event.keystroke.key.as_str() {
-            "up" | "down" => {
-                let delta = if event.keystroke.key == "up" { -1 } else { 1 };
-                let next = picker.step_enabled_index(self.modal_aux.status_picker_selected, delta);
-                self.set_status_picker_selected(next);
-                cx.notify();
-                true
-            }
-            "enter" | "space" => {
-                let command = self
-                    .modal_aux
-                    .status_picker_selected
-                    .and_then(|idx| picker.options.get(idx))
-                    .filter(|entry| !entry.disabled)
-                    .and_then(|entry| entry.command.clone());
-                let _ = self.complete_transient_overlay_command(command, window, cx);
-                true
-            }
-            "escape" => {
-                let _ = self.complete_transient_overlay_command(None, window, cx);
-                true
-            }
-            _ => false,
-        }
     }
 
     /// 插件未实现信息弹窗时复用其状态快照；仅展示文档事实，避免把视图操作状态误当元数据。

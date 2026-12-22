@@ -28,9 +28,11 @@ mod resize_drag;
 mod resize_handles;
 mod shared_chrome_slot;
 pub mod sidebar_layout;
+mod status_picker;
 mod symbol_nav;
 mod symbol_nav_model;
 mod tab_actions;
+mod untitled_format;
 
 use std::sync::Arc;
 
@@ -593,11 +595,14 @@ impl Workbench {
         if let DocumentCommand::Custom(raw) = &command
             && raw == crate::chrome::OPEN_LANGUAGE_PICKER_COMMAND
         {
-            return if crate::chrome::open_language_picker(self, cx) {
+            return if self.open_untitled_or_language_picker(cx) {
                 CommandDispatchResult::Handled
             } else {
                 CommandDispatchResult::Ignored
             };
+        }
+        if let DocumentCommand::SetUntitledTarget(target) = command {
+            return self.execute_untitled_format_switch(target, window, cx);
         }
         match &command {
             DocumentCommand::NavigateBack => {

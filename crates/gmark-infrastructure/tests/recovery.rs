@@ -406,3 +406,61 @@ fn resident_recovery_backend_accepts_the_shared_source_transaction_contract() {
     );
     assert_eq!(recovered.view_mode, "source");
 }
+
+#[test]
+fn recovered_document_round_trips_format_id_and_source_language() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut journal =
+        gmark_document_runtime::ResidentRecoveryJournal::create(temp.path(), None, "fn main() {}")
+            .unwrap()
+            .with_format_id("plain_text")
+            .with_source_language(Some("rust".to_owned()));
+    journal
+        .record(
+            "fn main() { println!(\"hi\"); }",
+            gmark_document_core::SourceSelection::collapsed(
+                28,
+                gmark_document_core::SourceAffinity::After,
+            ),
+            "source",
+        )
+        .unwrap();
+
+    let replayed = replay_journal(journal.path()).unwrap();
+    assert_eq!(replayed.format_id.as_deref(), Some("plain_text"));
+    assert_eq!(replayed.source_language.as_deref(), Some("rust"));
+
+    let scanned = load_recovery_documents(temp.path()).unwrap();
+    assert_eq!(scanned.len(), 1);
+    assert_eq!(scanned[0].format_id.as_deref(), Some("plain_text"));
+    assert_eq!(scanned[0].source_language.as_deref(), Some("rust"));
+
+    // resume -> record -> replay 保持 format_id 与 source_language。
+    let mut resumed = RecoveryJournal::resume(&replayed);
+    resumed
+        .record("fn main() { let x = 1; }", selection(24), "source")
+        .unwrap();
+    let replayed_after = replay_journal(resumed.path()).unwrap();
+    assert_eq!(replayed_after.format_id.as_deref(), Some("plain_text"));
+    assert_eq!(replayed_after.source_language.as_deref(), Some("rust"));
+
+    // 老格式 BaseRecord（无 source_language）应反序列化为 None。
+    let legacy_path = temp.path().join("legacy_no_lang.journal");
+    let legacy_base = BaseRecord {
+        document_id: "legacy".to_owned(),
+        file_path: None,
+        fingerprint: None,
+        source: "legacy".to_owned(),
+        source_format: None,
+        selection: None,
+        view_mode: None,
+    };
+    fs::write(
+        &legacy_path,
+        encode_record(RecordKind::Base, &legacy_base).unwrap(),
+    )
+    .unwrap();
+    let legacy = replay_journal(&legacy_path).unwrap();
+    assert_eq!(legacy.source_language, None);
+    assert_eq!(legacy.format_id, None);
+}

@@ -22,6 +22,7 @@ pub mod workspace_commands;
 pub use gmark_document_core::{
     DocumentMode, DocumentModeCapabilities, DocumentModeOption, DocumentModeSet, FormatId,
 };
+pub use gmark_source_tools::SourceLanguage;
 
 pub use contributions::{
     CommandContribution, MenuContribution, PluginContributionError, PluginContributionRegistry,
@@ -44,6 +45,7 @@ pub use types::{
     ExportPayload, NoticeLevel, OutlineContribution, OutlineEntryContribution, OverlayMenuEntry,
     OverlayRequest, PaneItemEvent, PanePersistencePolicy, PreparedSave, SaveMode,
     StatusBarContribution, StatusBarSegment, SymbolNavigationAnchor, SymbolNavigationRequest,
+    UntitledTarget,
 };
 pub use workspace_commands::{
     OUTLINE_JUMP_COMMAND_PREFIX, OutlineJumpTarget, PATH_DELETED_COMMAND_PREFIX,

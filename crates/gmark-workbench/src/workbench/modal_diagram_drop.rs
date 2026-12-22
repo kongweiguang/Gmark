@@ -24,7 +24,7 @@ use crate::overlay::{
 };
 
 use super::Workbench;
-use super::hooks::{SaveAsPromptRequest, default_filename_for_format};
+use super::hooks::{PendingSaveAsTarget, SaveAsPromptRequest, default_filename_for_format_and_ext};
 
 impl Workbench {
     /// 加载 Mermaid/SVG 大图预览源（支持直接传入 `<svg` 源码落盘或已有 SVG 文件路径），
@@ -330,7 +330,16 @@ impl Workbench {
             .file_path(cx)
             .and_then(|path| path.parent().map(Path::to_path_buf))
             .or_else(|| self.workspace_slot.workspace_root());
-        let suggested_name = default_filename_for_format(format_id.clone(), &title);
+        let suggested_ext = if item.file_path(cx).is_none() {
+            item.suggested_save_extension(cx)
+        } else {
+            None
+        };
+        let suggested_name = default_filename_for_format_and_ext(
+            format_id.clone(),
+            suggested_ext.as_deref(),
+            &title,
+        );
         let request = SaveAsPromptRequest {
             request_id: uuid::Uuid::new_v4(),
             target_pane,
@@ -347,7 +356,16 @@ impl Workbench {
             suggested_dir,
             format_id,
         };
-        self.host_hooks.pending_save_as.insert(request.request_id);
+        let effective_document_id = document_id.or_else(|| item.shared_document_id(cx));
+        self.host_hooks.pending_save_as.insert(
+            request.request_id,
+            PendingSaveAsTarget {
+                target_pane,
+                target_tab,
+                target_item,
+                document_id: effective_document_id,
+            },
+        );
         let weak = cx.entity().downgrade();
         window.defer(cx, move |window, cx| {
             let valid = weak
@@ -486,6 +504,8 @@ impl Workbench {
             active_status_line_ending: snapshot.status_bar.line_ending_label.clone(),
             status_picker_selected: self.modal_aux.status_picker_selected,
             status_picker_scroll_handle: self.status_picker_scroll_handle.clone(),
+            status_picker_search_input: self.modal_aux.status_picker_runtime.search_input.clone(),
+            viewport_height: self.modal_aux.last_window_viewport.map(|(_, h)| h),
             // 模态焦点状态由 OverlayStack 持有，渲染入口在组装回调时统一注入。
             modal_focus: None,
         }

@@ -12,8 +12,9 @@ use gmark_document::{
     DocumentError, LineEnding, LineEndingStatus, SourceFormatSnapshot, SourceFormatSummary,
 };
 use gmark_document_core::{
-    DocumentBackendKind, DocumentProfile, DocumentRevision, DocumentSnapshot, DocumentViewId,
-    EditError, LoadingLimits, OpenError, OpenPlan, OpenReason, TextEncoding, Transaction,
+    DocumentBackendKind, DocumentFormat, DocumentProfile, DocumentRevision, DocumentSnapshot,
+    DocumentViewId, EditError, FormatId, FormatRegistry, LoadingLimits, OpenError, OpenPlan,
+    OpenReason, TextEncoding, Transaction,
 };
 use gmark_paged_document::{
     EncodedSavePlan, ExternalChange, FileSource, LineIndex, PagedDocument, PagedDocumentError,
@@ -230,6 +231,8 @@ impl DocumentStore {
 #[derive(Clone)]
 pub struct DocumentSession {
     pub profile: DocumentProfile,
+    /// 当前会话绑定的开放格式标识；可独立于 legacy `profile.format` 精确区分 Typst/SVG 等格式。
+    format_id: FormatId,
     pub store: DocumentStore,
     pub dirty: bool,
     pub file_identity: FileIdentity,
@@ -308,8 +311,10 @@ impl DocumentSession {
         } else {
             None
         };
+        let format_id = profile.format.format_id();
         Ok(Self {
             profile,
+            format_id,
             store,
             dirty: false,
             file_identity,
@@ -327,6 +332,45 @@ impl DocumentSession {
 
     pub fn allowed_views(&self) -> &[DocumentViewId] {
         &self.allowed_views
+    }
+
+    /// 返回当前会话绑定的规范开放格式标识，供多格式插件与恢复流程精确识别文档类型。
+    pub fn format_id(&self) -> &FormatId {
+        &self.format_id
+    }
+
+    /// 判断当前会话是否使用 Resident 后端；格式原位重绑仅允许在 Resident 文档上执行。
+    pub fn is_resident(&self) -> bool {
+        matches!(self.store, DocumentStore::Resident(_))
+    }
+
+    /// 仅在 Resident 后端原位更新格式标识、兼容 profile 与允许视图，保留正文、revision、撤销栈及保存基线。
+    pub(crate) fn rebind_resident_format(
+        &mut self,
+        format_id: FormatId,
+    ) -> Result<(), SessionEditError> {
+        if !self.is_resident() {
+            return Err(SessionEditError::Resident(
+                "format rebinding requires a resident backend".to_owned(),
+            ));
+        }
+        let allowed_views: Arc<[DocumentViewId]> = FormatRegistry::builtin_default()
+            .get(format_id.as_str())
+            .map(|descriptor| {
+                descriptor
+                    .allowed_views
+                    .iter()
+                    .map(|view| view.id.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_else(|| vec![DocumentViewId::source()])
+            .into();
+        self.profile.format = format_id
+            .to_legacy_document_format()
+            .unwrap_or(DocumentFormat::PlainText);
+        self.format_id = format_id;
+        self.allowed_views = allowed_views;
+        Ok(())
     }
 
     /// 返回持久化基线是否可靠；恢复会话或无基线 Paged 绑定保守拒绝自动三方合并。

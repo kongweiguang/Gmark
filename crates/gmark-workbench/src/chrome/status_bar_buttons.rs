@@ -162,11 +162,11 @@ pub(super) struct ControlButtonStyle {
     pub(super) style: StatusBarSurfaceStyle,
 }
 
-/// Renders a text control with semantic active/disabled colors and a tooltip.
+/// Renders a text control with semantic active/disabled colors and an optional tooltip.
 pub(super) fn render_control_button(
     id: &'static str,
     label: SharedString,
-    tooltip: SharedString,
+    tooltip: Option<SharedString>,
     enabled: bool,
     active: bool,
     on_click: Option<StatusBarActionCallback>,
@@ -198,7 +198,9 @@ pub(super) fn render_control_button(
         .whitespace_nowrap()
         .text_size(px(text_size))
         .text_color(foreground)
-        .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
+        .when_some(tooltip, |this, tip| {
+            this.tooltip(move |_window, cx| ui_tooltip(tip.clone(), cx))
+        })
         .child(label)
         .when(enabled, |this| {
             this.cursor_pointer()

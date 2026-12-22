@@ -12,6 +12,7 @@ use gmark_application::OpenEntryPoint;
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{DocumentViewId, FormatId, TextEncoding};
 use gmark_document_runtime::DocumentId;
+use gmark_source_tools::SourceLanguage;
 use gpui::SharedString;
 use uuid::Uuid;
 
@@ -243,6 +244,18 @@ impl PanePersistencePolicy {
     }
 }
 
+/// 未命名可编辑文档在底栏类型选择器中的目标切换语义。
+///
+/// 显式区分一等文档格式与源码高亮语言，避免宿主仅凭字符串猜测是否需要触发跨插件
+/// 视图重建与运行时格式重绑定，还是收口到 `FormatId::PLAIN_TEXT` 仅切换高亮。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UntitledTarget {
+    /// 切换到一等文档格式（可能触发跨插件视图重建与运行时格式重绑定）。
+    Format(FormatId),
+    /// 切换到源码语法高亮语言（非一等文档类型会收口到 `FormatId::PLAIN_TEXT`）。
+    SourceLanguage(SourceLanguage),
+}
+
 /// 由 `Workbench` 统一路由到当前焦点 `PaneItemHandle` 的语义文档命令。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocumentCommand {
@@ -271,6 +284,8 @@ pub enum DocumentCommand {
     ToggleViewMode,
     SetViewMode(String),
     SetSourceLanguage(String),
+    /// 在底栏类型选择器中切换未命名可编辑文档的目标格式或高亮语言。
+    SetUntitledTarget(UntitledTarget),
     ExportHtml,
     ExportImage,
     ExportPdf,

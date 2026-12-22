@@ -169,6 +169,36 @@ impl DocumentPluginFactory for TypstPluginFactory {
             .map(TypstPaneItemHandle::into_any_item)
     }
 
+    /// 声明本工厂仅支持接管 `FormatId::TYPST` 的共享租约，避免跨格式切换时误建视图。
+    fn supports_shared_lease(&self, format: &FormatId) -> bool {
+        *format == FormatId::TYPST
+    }
+
+    /// 基于既有共享 `DocumentLease` 构造 Typst 视图，保留原文档 ID、脏状态与撤销历史。
+    fn create_item_from_shared_lease(
+        &self,
+        open: DocumentOpenRequest,
+        lease: DocumentLease,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> Result<AnyPaneItem> {
+        if open.format_id != FormatId::TYPST {
+            bail!(
+                "gmark.typst factory does not handle format '{}'",
+                open.format_id
+            );
+        }
+        self.create_from_shared_lease(
+            open.path,
+            lease,
+            open.view_state.as_ref(),
+            open.initial_view.as_ref(),
+            open.item_id,
+            cx,
+        )
+        .map(TypstPaneItemHandle::into_any_item)
+    }
+
     /// Declares built-in Typst commands scoped strictly to `FormatId::TYPST`.
     fn command_contributions(&self) -> Vec<CommandContribution> {
         let plugin_id = || Some(PluginId::new(TYPST_PLUGIN_ID));

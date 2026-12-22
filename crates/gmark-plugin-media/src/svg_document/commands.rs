@@ -156,6 +156,10 @@ impl SvgDocumentView {
                 cx.notify();
                 res
             }
+            // SVG 文档语法固定，所有视图模式下均拒绝手动语言覆盖以防状态栏与高亮语义错位。
+            DocumentCommand::SetSourceLanguage(_) => CommandDispatchResult::Unsupported(
+                "source language override is not supported for SVG documents".to_owned(),
+            ),
             other => {
                 if self.mode == SvgViewMode::Preview {
                     CommandDispatchResult::Unsupported(format!(

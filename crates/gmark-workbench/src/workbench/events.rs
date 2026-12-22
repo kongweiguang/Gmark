@@ -44,6 +44,36 @@ impl Workbench {
         Ok(previous)
     }
 
+    /// 批量原子替换多个标签持有的视图项：先取消缩放拖拽，全量校验目标后再原地交换。
+    ///
+    /// 仅当焦点窗格的活动标签被替换时统一恢复一次焦点，并仅触发一次 `cx.notify()`，
+    /// 保证同文档多窗格格式切换时不会出现半切换状态或多余焦点抖动。
+    pub fn replace_tab_items(
+        &mut self,
+        replacements: Vec<(PaneId, TabId, AnyPaneItem)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Vec<(PaneId, TabId, AnyPaneItem)>, PaneError> {
+        self.cancel_all_window_resize_drags(window, cx);
+        let focused_pane = self.pane_tree.focused_pane();
+        let focused_active_tab = self
+            .pane_tree
+            .pane(focused_pane)
+            .and_then(|leaf| leaf.active_tab_id());
+        let focus_target = focused_active_tab.and_then(|active_tab| {
+            replacements
+                .iter()
+                .find(|(pane_id, tab_id, _)| *pane_id == focused_pane && *tab_id == active_tab)
+                .map(|(_, _, item)| item.focus_handle(cx))
+        });
+        let previous = self.pane_tree.replace_tab_items(replacements)?;
+        if let Some(target) = focus_target {
+            window.focus(&target, cx);
+        }
+        cx.notify();
+        Ok(previous)
+    }
+
     /// 汇总窗口级无障碍快照：聚焦项 `PaneAccessibilitySnapshot` + 窗口模态动作列表。
     #[must_use]
     pub fn accessibility_snapshot(&self, cx: &App) -> EditorAccessibilitySnapshot {
@@ -150,6 +180,7 @@ impl Workbench {
                 preferred_default,
             ))
         };
+        self.clear_status_picker_runtime();
         self.overlays
             .open_modal_with_focus(modal, restore, modal_focus);
         if let Some((data, _)) = encoding_snapshot
@@ -259,7 +290,7 @@ impl Workbench {
         );
         let outcome = self.overlays.dismiss_escape(window, cx);
         if outcome == OverlayDismissOutcome::DismissedTransient {
-            self.modal_aux.status_picker_selected = None;
+            self.clear_status_picker_runtime();
         }
         if outcome == OverlayDismissOutcome::DismissedModal {
             if was_export_progress {
@@ -305,6 +336,7 @@ impl Workbench {
     pub fn dismiss_on_blur(&mut self, cx: &mut Context<Self>) -> bool {
         let dismissed = self.overlays.dismiss_on_blur();
         if dismissed {
+            self.clear_status_picker_runtime();
             cx.notify();
         }
         dismissed

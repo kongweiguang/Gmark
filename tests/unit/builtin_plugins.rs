@@ -360,13 +360,10 @@ async fn svg_preview_switches_to_source_sharing_lease_and_switches_back_to_previ
                 assert_eq!(item.shared_document_id(cx), Some(initial_doc_id));
                 let caps = item.capabilities(cx);
                 assert!(caps.editable && caps.supports_view_modes);
-                assert_eq!(
-                    item.status_bar_contribution(cx)
-                        .mode_label
-                        .as_ref()
-                        .map(AsRef::as_ref),
-                    Some("Source")
-                );
+                assert!(matches!(
+                    item.status_bar_contribution(cx).mode_label.as_deref(),
+                    Some("Source" | "源码")
+                ));
                 assert!(item.capabilities(cx).supports_view_modes);
             })
             .expect("verify SVG source state");

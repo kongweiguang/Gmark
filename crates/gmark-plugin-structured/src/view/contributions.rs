@@ -130,6 +130,16 @@ impl StructuredSurfaceView {
             &self.format_id,
         )));
         status.read_only = status.read_only || self.mode.is_read_only_projection();
+        // 结构化文档格式固定，绝不允许在任何模式下从底栏弹出源码语言选择器。
+        status.can_pick_language = false;
+        // 非 Source / Split 的纯投影模式隐藏软换行与只读切换等源码专属控件，避免误暴露无效入口。
+        if !matches!(
+            self.mode,
+            StructuredViewMode::Source | StructuredViewMode::Split
+        ) {
+            status.can_toggle_soft_wrap = false;
+            status.can_toggle_read_only = false;
+        }
         let summary_segment = match &self.domain {
             StructuredDomain::JsonGraph(graph) => StatusBarSegment {
                 id: "structured-summary".into(),

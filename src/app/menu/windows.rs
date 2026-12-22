@@ -30,3 +30,7 @@ pub(crate) use open::{
     open_prepared_recovered_editor_tabs_window, prepare_paged_recovery, prepare_recovered_document,
 };
 pub(crate) use session::open_workspace_session_window;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/untitled_format_e2e.rs"]
+mod untitled_format_e2e_tests;

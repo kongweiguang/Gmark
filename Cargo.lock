@@ -4715,6 +4715,7 @@ dependencies = [
  "gmark-config",
  "gmark-document-core",
  "gmark-document-runtime",
+ "gmark-source-tools",
  "gmark-ui",
  "gpui-pre",
  "serde",

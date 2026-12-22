@@ -25,7 +25,8 @@ impl Drop for SourceSurfaceView {
             cancel.cancel();
         }
         let recovery = self.document.recovery_state();
-        if self.document.lease_count() > 1
+        if !self.document.owns_lease()
+            || self.document.lease_count() > 1
             || recovery.is_discarded()
             || !recovery.begin_close_barrier()
         {

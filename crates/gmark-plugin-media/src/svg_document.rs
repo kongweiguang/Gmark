@@ -23,7 +23,7 @@ use gmark_document_runtime::DocumentLease;
 use gmark_plugin_sdk::{
     ExportPayload, PaneItemEvent, PaneItemId, SPLIT_VIEW_DEFAULT_RATIO, SplitViewHost,
 };
-use gmark_plugin_source::{SourceSurfaceConfig, SourceSurfaceView};
+use gmark_plugin_source::{SharedSourceDocument, SourceSurfaceConfig, SourceSurfaceView};
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, WeakEntity, Window,
@@ -182,6 +182,28 @@ impl SvgDocumentView {
             cx,
         )?;
         let state = initial_state.cloned();
+        Ok(cx.new(|cx| Self::from_source_entity(item_id, source, state.as_ref(), hooks, cx)))
+    }
+
+    /// 创建未命名的三模式 SVG 文档视图：通过独立 `DocumentController` 承接编辑、撤销与实时预览。
+    pub fn create_untitled(
+        item_id: PaneItemId,
+        initial_text: &str,
+        initial_state: Option<&WorkspaceSessionPaneViewState>,
+        hooks: MediaHostHooks,
+        cx: &mut App,
+    ) -> Result<Entity<Self>> {
+        let config = Self::source_config(item_id, &hooks);
+        let (doc, probe) = SharedSourceDocument::new_untitled(FormatId::SVG, initial_text)?;
+        let state = initial_state.cloned();
+        let source = cx.new(|cx| {
+            let mut view =
+                SourceSurfaceView::new_from_shared(doc, probe, FormatId::SVG, None, config, cx);
+            if let Some(st) = state.as_ref() {
+                view.restore_view_state(st, cx);
+            }
+            view
+        });
         Ok(cx.new(|cx| Self::from_source_entity(item_id, source, state.as_ref(), hooks, cx)))
     }
 

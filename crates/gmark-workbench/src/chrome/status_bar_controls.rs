@@ -5,18 +5,38 @@
 //! These controls never create a persistent bar above the editor. Narrow windows move them
 //! into the existing bottom overflow picker with equivalent commands rather than clipping them.
 
-use gmark_plugin_sdk::{DocumentCommand, OverlayMenuEntry, StatusBarContribution};
+use gmark_document_core::FormatId;
+use gmark_plugin_sdk::{DocumentCommand, OverlayMenuEntry, StatusBarContribution, UntitledTarget};
 use gmark_source_tools::{ALL_SOURCE_LANGUAGES, SourceLanguage};
 use gmark_ui::i18n::I18nStrings;
 use gpui::{Context, SharedString};
 
-use crate::chrome::ChromeSnapshot;
+use crate::chrome::{ChromeSnapshot, LanguageControl, effective_language_control};
 use crate::i18n::{current_i18n, is_chinese_strings, localize_read_only_label};
 use crate::overlay::{StatusPickerOverlay, TransientOverlayState};
 use crate::workbench::Workbench;
 
 /// Internal command used by the narrow overflow row to open a second, language-specific picker.
 pub const OPEN_LANGUAGE_PICKER_COMMAND: &str = "wb:open_language_picker";
+/// 未命名可编辑文本统一文档类型 + 源码语言选择器的稳定类别标识。
+pub const DOCUMENT_FORMAT_PICKER_CATEGORY: &str = "document_format";
+/// 已保存纯文本/旧源码视图语法高亮语言选择器的稳定类别标识。
+pub const SOURCE_LANGUAGE_PICKER_CATEGORY: &str = "source_language";
+
+/// 返回未命名可编辑文档支持切换的一等文档格式列表（按常用优先级固定顺序）。
+#[must_use]
+pub fn untitled_document_formats() -> [FormatId; 8] {
+    [
+        FormatId::MARKDOWN,
+        FormatId::JSON,
+        FormatId::JSON_LINES,
+        FormatId::CSV,
+        FormatId::TSV,
+        FormatId::TYPST,
+        FormatId::SVG,
+        FormatId::PLAIN_TEXT,
+    ]
+}
 
 /// Returns the stable SetSourceLanguage payload, keeping JSON Lines distinct from JSON.
 #[must_use]
@@ -28,36 +48,40 @@ pub const fn language_picker_payload(language: SourceLanguage) -> &'static str {
     }
 }
 
-/// Builds the complete scrollable language list with an explicit checked active option.
+/// 构建带搜索过滤与扩展名徽标的源码语言选择器载荷。
 #[must_use]
-pub fn build_language_picker_overlay(
+pub fn filter_language_picker_overlay(
     snapshot: &ChromeSnapshot,
     strings: &I18nStrings,
+    query: &str,
 ) -> StatusPickerOverlay {
     let chinese = is_chinese_strings(strings);
+    let needle = query.trim().to_ascii_lowercase();
     let active_label = snapshot.status_bar.language_label.as_deref();
     let active_option_id = ALL_SOURCE_LANGUAGES
         .iter()
         .copied()
         .find(|language| active_label.is_some_and(|label| language_label_matches(*language, label)))
         .map(|language| SharedString::from(language_option_id(language)));
-    let options = ALL_SOURCE_LANGUAGES
-        .iter()
-        .copied()
-        .map(|language| {
-            let payload = language_picker_payload(language);
-            OverlayMenuEntry {
-                id: SharedString::from(language_option_id(language)),
-                label: SharedString::from(format!("{} · {payload}", language.display_name())),
-                shortcut: None,
-                disabled: false,
-                danger: false,
-                command: Some(DocumentCommand::SetSourceLanguage(payload.to_owned())),
-            }
-        })
-        .collect();
+    let mut options = Vec::new();
+    let mut option_badges = Vec::new();
+    for language in ALL_SOURCE_LANGUAGES.iter().copied() {
+        if !language_matches_query(language, &needle) {
+            continue;
+        }
+        let payload = language_picker_payload(language);
+        options.push(OverlayMenuEntry {
+            id: SharedString::from(language_option_id(language)),
+            label: SharedString::from(format!("{} · {payload}", language.display_name())),
+            shortcut: None,
+            disabled: false,
+            danger: false,
+            command: Some(DocumentCommand::SetSourceLanguage(payload.to_owned())),
+        });
+        option_badges.push(Some(SharedString::from(language.preferred_extension())));
+    }
     StatusPickerOverlay {
-        category: "source_language".into(),
+        category: SOURCE_LANGUAGE_PICKER_CATEGORY.into(),
         title: Some(SharedString::from(if chinese {
             "选择源码语言"
         } else {
@@ -66,13 +90,167 @@ pub fn build_language_picker_overlay(
         active_option_id,
         options,
         option_tooltips: Vec::new(),
+        section_headers: Vec::new(),
+        option_badges,
+        searchable: true,
+        search_placeholder: Some(SharedString::from(if chinese {
+            "搜索源码语言..."
+        } else {
+            "Search source languages..."
+        })),
+        empty_state_label: Some(SharedString::from(if chinese {
+            "无匹配的源码语言"
+        } else {
+            "No matching source languages"
+        })),
+    }
+}
+
+/// Builds the complete scrollable language list with an explicit checked active option.
+#[must_use]
+pub fn build_language_picker_overlay(
+    snapshot: &ChromeSnapshot,
+    strings: &I18nStrings,
+) -> StatusPickerOverlay {
+    filter_language_picker_overlay(snapshot, strings, "")
+}
+
+/// 构建未命名可编辑文档的统一「文档类型 + 源码语言」分组选择器载荷。
+///
+/// 第一段列出宿主已注册的一等文档格式；第二段列出其余源码高亮语言，显式排除
+/// 已由第一段承载的 `Markdown / JSON / JSON Lines / Typst / PlainText`，避免重复项
+/// 与命令语义歧义。`query` 按显示名、规范名、格式 ID、别名及扩展名做大小写无关子串过滤。
+#[must_use]
+pub fn build_untitled_format_picker_overlay(
+    snapshot: &ChromeSnapshot,
+    available_formats: &[FormatId],
+    strings: &I18nStrings,
+    query: &str,
+) -> StatusPickerOverlay {
+    let chinese = is_chinese_strings(strings);
+    let needle = query.trim().to_ascii_lowercase();
+    let formats = untitled_document_formats();
+
+    // 以稳定 option ID 计算当前选中项，不受搜索过滤结果影响。
+    let active_option_id = if snapshot.format_id.as_ref() == Some(&FormatId::PLAIN_TEXT) {
+        snapshot
+            .status_bar
+            .language_label
+            .as_deref()
+            .and_then(|label| {
+                ALL_SOURCE_LANGUAGES
+                    .iter()
+                    .copied()
+                    .filter(|language| !is_format_section_language(*language))
+                    .find(|language| language_label_matches(*language, label))
+            })
+            .map(|language| SharedString::from(language_option_id(language)))
+            .or_else(|| {
+                available_formats
+                    .iter()
+                    .any(|fmt| *fmt == FormatId::PLAIN_TEXT)
+                    .then(|| SharedString::from(format_option_id(&FormatId::PLAIN_TEXT)))
+            })
+    } else {
+        snapshot.format_id.as_ref().and_then(|fmt| {
+            (formats.iter().any(|candidate| candidate == fmt)
+                && available_formats.iter().any(|avail| avail == fmt))
+            .then(|| SharedString::from(format_option_id(fmt)))
+        })
+    };
+
+    let mut options = Vec::new();
+    let mut section_headers = Vec::new();
+    let mut option_badges = Vec::new();
+
+    let mut format_section_started = false;
+    for fmt in formats {
+        if !available_formats.iter().any(|avail| *avail == fmt) {
+            continue;
+        }
+        let Some(meta) = untitled_format_meta(&fmt, chinese) else {
+            continue;
+        };
+        if !format_matches_query(&fmt, meta, &needle) {
+            continue;
+        }
+        section_headers.push((!format_section_started).then(|| {
+            SharedString::from(if chinese {
+                "文档类型"
+            } else {
+                "Document Types"
+            })
+        }));
+        format_section_started = true;
+        option_badges.push(Some(SharedString::from(meta.extension)));
+        options.push(OverlayMenuEntry {
+            id: SharedString::from(format_option_id(&fmt)),
+            label: SharedString::from(meta.display_name),
+            shortcut: None,
+            disabled: false,
+            danger: false,
+            command: Some(DocumentCommand::SetUntitledTarget(UntitledTarget::Format(
+                fmt,
+            ))),
+        });
+    }
+
+    let mut language_section_started = false;
+    for language in ALL_SOURCE_LANGUAGES.iter().copied() {
+        if is_format_section_language(language) || !language_matches_query(language, &needle) {
+            continue;
+        }
+        section_headers.push((!language_section_started).then(|| {
+            SharedString::from(if chinese {
+                "源码语言"
+            } else {
+                "Source Languages"
+            })
+        }));
+        language_section_started = true;
+        option_badges.push(Some(SharedString::from(language.preferred_extension())));
+        options.push(OverlayMenuEntry {
+            id: SharedString::from(language_option_id(language)),
+            label: SharedString::from(language.display_name()),
+            shortcut: None,
+            disabled: false,
+            danger: false,
+            command: Some(DocumentCommand::SetUntitledTarget(
+                UntitledTarget::SourceLanguage(language),
+            )),
+        });
+    }
+
+    StatusPickerOverlay {
+        category: DOCUMENT_FORMAT_PICKER_CATEGORY.into(),
+        title: Some(SharedString::from(if chinese {
+            "选择文档类型或源码语言"
+        } else {
+            "Select document type or language"
+        })),
+        active_option_id,
+        options,
+        option_tooltips: Vec::new(),
+        section_headers,
+        option_badges,
+        searchable: true,
+        search_placeholder: Some(SharedString::from(if chinese {
+            "搜索类型或语言…"
+        } else {
+            "Search type or language…"
+        })),
+        empty_state_label: Some(SharedString::from(if chinese {
+            "无匹配的类型或语言"
+        } else {
+            "No matching types or languages"
+        })),
     }
 }
 
 /// Opens the language picker only when the focused pane explicitly permits it.
 pub fn open_language_picker(workbench: &mut Workbench, cx: &mut Context<Workbench>) -> bool {
     let snapshot = workbench.chrome_snapshot(cx);
-    if !snapshot.status_bar.can_pick_language {
+    if effective_language_control(&snapshot) == LanguageControl::Static {
         return false;
     }
     let picker = build_language_picker_overlay(&snapshot, &current_i18n(cx));
@@ -189,7 +367,8 @@ pub fn interactive_overflow_entries(
                 .then_some(DocumentCommand::ToggleReadOnly),
         });
     }
-    if contribution.can_pick_language || contribution.language_label.is_some() {
+    let can_pick_language = effective_language_control(snapshot) != LanguageControl::Static;
+    if can_pick_language || contribution.language_label.is_some() {
         entries.push(OverlayMenuEntry {
             id: "overflow-language".into(),
             label: contribution.language_label.clone().unwrap_or_else(|| {
@@ -200,10 +379,9 @@ pub fn interactive_overflow_entries(
                 }
             }),
             shortcut: None,
-            disabled: !contribution.can_pick_language,
+            disabled: !can_pick_language,
             danger: false,
-            command: contribution
-                .can_pick_language
+            command: can_pick_language
                 .then(|| DocumentCommand::Custom(OPEN_LANGUAGE_PICKER_COMMAND.to_owned())),
         });
     }
@@ -224,6 +402,120 @@ pub fn interactive_overflow_entries(
 
 fn language_option_id(language: SourceLanguage) -> String {
     format!("language-{}", language_picker_payload(language))
+}
+
+fn format_option_id(format: &FormatId) -> String {
+    format!("format-{}", format.as_str())
+}
+
+/// 标记已由「文档类型」分组承载的语言，避免在「源码语言」分组中重复展示。
+const fn is_format_section_language(language: SourceLanguage) -> bool {
+    matches!(
+        language,
+        SourceLanguage::Markdown
+            | SourceLanguage::Json
+            | SourceLanguage::JsonLines
+            | SourceLanguage::Typst
+            | SourceLanguage::PlainText
+    )
+}
+
+#[derive(Clone, Copy)]
+struct UntitledFormatMeta {
+    display_name: &'static str,
+    extension: &'static str,
+    aliases: &'static [&'static str],
+}
+
+fn untitled_format_meta(format: &FormatId, chinese: bool) -> Option<UntitledFormatMeta> {
+    Some(match format.as_str() {
+        "markdown" => UntitledFormatMeta {
+            display_name: "Markdown",
+            extension: "md",
+            aliases: &["markdown", "md", "mkd"],
+        },
+        "json" => UntitledFormatMeta {
+            display_name: "JSON",
+            extension: "json",
+            aliases: &["json", "jsonc"],
+        },
+        "json_lines" => UntitledFormatMeta {
+            display_name: "JSON Lines",
+            extension: "jsonl",
+            aliases: &["jsonl", "ndjson", "jsonlines", "json_lines", "json-lines"],
+        },
+        "csv" => UntitledFormatMeta {
+            display_name: "CSV",
+            extension: "csv",
+            aliases: &["csv"],
+        },
+        "tsv" => UntitledFormatMeta {
+            display_name: "TSV",
+            extension: "tsv",
+            aliases: &["tsv"],
+        },
+        "typst" => UntitledFormatMeta {
+            display_name: "Typst",
+            extension: "typ",
+            aliases: &["typst", "typ"],
+        },
+        "svg" => UntitledFormatMeta {
+            display_name: "SVG",
+            extension: "svg",
+            aliases: &["svg"],
+        },
+        "plain_text" => UntitledFormatMeta {
+            display_name: if chinese { "纯文本" } else { "Plain Text" },
+            extension: "txt",
+            aliases: &[
+                "plain_text",
+                "plaintext",
+                "plain text",
+                "text",
+                "txt",
+                "纯文本",
+            ],
+        },
+        _ => return None,
+    })
+}
+
+fn format_matches_query(format: &FormatId, meta: UntitledFormatMeta, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    meta.display_name.to_ascii_lowercase().contains(needle)
+        || format.as_str().to_ascii_lowercase().contains(needle)
+        || meta.extension.to_ascii_lowercase().contains(needle)
+        || meta
+            .aliases
+            .iter()
+            .any(|alias| alias.to_ascii_lowercase().contains(needle))
+}
+
+fn language_matches_query(language: SourceLanguage, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    language
+        .display_name()
+        .to_ascii_lowercase()
+        .contains(needle)
+        || language
+            .canonical_name()
+            .to_ascii_lowercase()
+            .contains(needle)
+        || language_picker_payload(language)
+            .to_ascii_lowercase()
+            .contains(needle)
+        || language
+            .preferred_extension()
+            .to_ascii_lowercase()
+            .contains(needle)
+        || language
+            .aliases()
+            .iter()
+            .any(|alias| alias.to_ascii_lowercase().contains(needle))
 }
 
 /// Matches exact display/canonical/alias labels, avoiding JSON vs JSON Lines substring collisions.

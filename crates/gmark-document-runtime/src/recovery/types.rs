@@ -37,6 +37,8 @@ pub struct RecoveredResidentDocument {
     /// 写入恢复日志时的规范文档格式标识（如 `"markdown"` / `"json"` / `"json_lines"` / `"csv"` / `"tsv"` / `"plain_text"`）；
     /// 老版本日志缺失该字段时为 `None`，由宿主按路径扩展名推导或安全回退至 Markdown。
     pub format_id: Option<String>,
+    /// 写入恢复日志时的源码语法语言标识；老版本日志缺失该字段时为 `None`。
+    pub source_language: Option<String>,
     pub source: String,
     pub source_format: SourceFormatSnapshot,
     pub selection: ResidentRecoverySelection,
@@ -186,6 +188,8 @@ pub(super) struct StoredBaseRecord {
     pub(super) file_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) format_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) source_language: Option<String>,
     pub(super) fingerprint: Option<ResidentFileFingerprint>,
     pub(super) source: String,
     #[serde(default)]

@@ -78,6 +78,20 @@ impl StructuredDomain {
         }
     }
 
+    /// 返回当前结构化子域是否存在尚未提交到共享文档的行内编辑会话。
+    ///
+    /// 仅做只读状态探测，不触发自动提交或取消，避免壳层在跨插件切换前误改用户输入。
+    #[must_use]
+    pub fn has_pending_inline_edit(&self) -> bool {
+        match self {
+            Self::JsonGraph(state) => state.edit_target.is_some(),
+            Self::Tabular(state) => state.editing_cell.is_some(),
+            Self::JsonLines(state) => {
+                state.editing_record.is_some() || state.edit_session.is_some()
+            }
+        }
+    }
+
     /// Returns a human-readable structure mode label for the bottom status bar.
     #[must_use]
     pub const fn structure_label(&self) -> &'static str {

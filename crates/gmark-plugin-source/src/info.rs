@@ -52,7 +52,16 @@ impl SourceSurfaceView {
         config: SourceSurfaceConfig,
         cx: &mut App,
     ) -> Result<Entity<Self>> {
-        let (forked_doc, probe, format_id, file_path, locked, conflict) = {
+        let (
+            forked_doc,
+            probe,
+            format_id,
+            file_path,
+            locked,
+            conflict,
+            source_language,
+            source_language_manual,
+        ) = {
             let current = source.read(cx);
             (
                 current.document.fork_view_instance()?,
@@ -61,6 +70,8 @@ impl SourceSurfaceView {
                 current.file_path.clone(),
                 current.encoding_read_only_locked,
                 current.has_external_conflict,
+                current.source_language,
+                current.source_language_manual,
             )
         };
         Ok(cx.new(|cx| {
@@ -68,6 +79,7 @@ impl SourceSurfaceView {
                 Self::new_from_shared(forked_doc, probe, format_id, file_path, config, cx);
             forked.encoding_read_only_locked = locked;
             forked.has_external_conflict = conflict;
+            forked.copy_source_language_state(source_language, source_language_manual, cx);
             forked
         }))
     }

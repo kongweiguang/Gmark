@@ -83,6 +83,7 @@ pub(super) fn markdown_recovery_record(
 pub struct SharedMarkdownDocument {
     pub(in super::super) handle: DocumentHandle,
     pub(in super::super) lease: Option<DocumentLease>,
+    pub(in super::super) replaced: bool,
     pub(in super::super) view_id: DocumentViewInstanceId,
     pub(in super::super) owns_view_registration: bool,
     pub(in super::super) registered: Arc<AtomicBool>,
@@ -99,6 +100,7 @@ impl Clone for SharedMarkdownDocument {
         Self {
             handle: self.handle.clone(),
             lease: None,
+            replaced: self.replaced,
             view_id: self.view_id,
             owns_view_registration: false,
             registered: Arc::clone(&self.registered),
@@ -131,6 +133,7 @@ impl SharedMarkdownDocument {
         Ok(Self {
             handle,
             lease: Some(lease),
+            replaced: false,
             view_id,
             owns_view_registration: true,
             registered: Arc::new(AtomicBool::new(true)),
@@ -145,6 +148,17 @@ impl SharedMarkdownDocument {
     /// 将唯一持有的 `DocumentLease` 移交给内嵌 `SourceSurfaceView`，保持共享文档零双租约。
     pub(in super::super) fn take_lease(&mut self) -> Option<DocumentLease> {
         self.lease.take()
+    }
+
+    /// 标记当前视图已在跨插件切换中被新视图接管，后续延后 `Drop` 不得再触发关闭恢复屏障。
+    pub(in super::super) fn mark_replaced(&mut self) {
+        self.replaced = true;
+    }
+
+    /// 返回当前视图是否已被新视图原地替换。
+    #[must_use]
+    pub(in super::super) fn is_replaced(&self) -> bool {
+        self.replaced
     }
 
     /// 新建空白或指定初始文本的未命名常驻 Markdown 文档。

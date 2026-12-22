@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gmark_document_core::{
-    DocumentRevision, DocumentViewId, RecoveryAction, RecoveryRecord, SourceEdit, SourceSelection,
-    Transaction,
+    DocumentRevision, DocumentViewId, FormatId, RecoveryAction, RecoveryRecord, SourceEdit,
+    SourceSelection, Transaction,
 };
 use gmark_plugin_sdk::{NoticeLevel, PaneItemEvent};
 use gpui::{Context, SharedString};
@@ -25,6 +25,43 @@ impl SourceSurfaceView {
     #[must_use]
     pub fn is_recovered_from_crash(&self) -> bool {
         self.document.recovery_state().is_recovered_from_crash()
+    }
+
+    /// 将当前源码表面关联的恢复日志格式、可选源码语言与视图模式原子重绑定，
+    /// 供 `SourcePaneItemHandle` 与 Structured/Typst/SVG 等嵌入宿主复用同一入口。
+    pub fn rebind_source_recovery_format(
+        &self,
+        format_id: &FormatId,
+        source_language: Option<&str>,
+        view_mode: &str,
+    ) -> Result<()> {
+        let recovery = self.document.recovery_state();
+        if self.recovery_dir.is_none() && !recovery.has_active_worker() {
+            return Ok(());
+        }
+        if recovery.is_discarded() {
+            anyhow::bail!("source recovery session is discarded");
+        }
+        let snapshot = self.document.save_snapshot()?;
+        if snapshot.source_format.is_none() {
+            anyhow::bail!("format rebind requires a resident document backend");
+        }
+        let selection = self.document.selection();
+        let dirty = self.document.is_dirty();
+        recovery
+            .rebind_format(
+                self.recovery_dir.as_deref(),
+                self.file_path.as_deref(),
+                format_id.as_str(),
+                source_language,
+                snapshot,
+                selection,
+                Some(selection.anchor.affinity),
+                Some(selection.head.affinity),
+                view_mode,
+                dirty,
+            )
+            .map_err(|error| anyhow::anyhow!(error))
     }
 
     /// Starts the dedicated background recovery worker thread once if `recovery_dir` is set.

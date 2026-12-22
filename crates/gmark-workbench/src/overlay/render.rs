@@ -108,6 +108,10 @@ pub struct OverlayRenderCallbacks {
     pub active_status_line_ending: Option<SharedString>,
     pub status_picker_selected: Option<usize>,
     pub status_picker_scroll_handle: ScrollHandle,
+    /// 可搜索 `StatusPicker`（如未命名文档类型/源码语言选择器）的顶部搜索输入框实体。
+    pub status_picker_search_input: Option<Entity<TextInput>>,
+    /// 当前窗口逻辑高度（px），用于动态钳制可滚动 `StatusPicker` 最大高度避免矮窗裁剪。
+    pub viewport_height: Option<f32>,
     pub(crate) document_diff: Option<Arc<crate::document_diff::DiffDialogState>>,
     pub(crate) on_document_diff_action: Option<DocumentDiffActionHandler>,
     pub(crate) on_conflict_chooser_action: Option<ConflictChooserActionHandler>,
@@ -329,6 +333,10 @@ fn render_transient(
                     strings,
                     scroll_handle: &callbacks.status_picker_scroll_handle,
                     viewport_width: callbacks.window_viewport_size.map(|(width, _)| width),
+                    viewport_height: callbacks
+                        .viewport_height
+                        .or_else(|| callbacks.window_viewport_size.map(|(_, height)| height)),
+                    search_input: callbacks.status_picker_search_input.clone(),
                 },
             )
         }

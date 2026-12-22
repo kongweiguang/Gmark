@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
 use gmark_document::{SourceDocument, SourceFormatSnapshot};
-use gmark_document_core::{DocumentRevision, RecoveryAction, RecoveryRecord};
+use gmark_document_core::{
+    DocumentRevision, RecoveryAction, RecoveryRecord, SourceAffinity, SourceSelection,
+};
 use gmark_document_runtime::{DocumentSaveSnapshot, ResidentRecoveryJournal};
 use gmark_paged_document::PagedDocumentError;
 
@@ -22,6 +24,17 @@ enum PendingKind {
         revision: DocumentRevision,
         snapshot: DocumentSaveSnapshot,
         record: RecoveryRecord,
+    },
+    RebindFormat {
+        revision: DocumentRevision,
+        format_id: String,
+        source_language: Option<String>,
+        snapshot: DocumentSaveSnapshot,
+        selection: SourceSelection,
+        anchor_affinity: Option<SourceAffinity>,
+        head_affinity: Option<SourceAffinity>,
+        view_mode: String,
+        dirty: bool,
     },
     Checkpoint {
         revision: DocumentRevision,
@@ -49,6 +62,35 @@ impl PendingJob {
                 revision,
                 snapshot,
                 record,
+            },
+        }
+    }
+
+    /// 构造格式/语言重绑任务，在失败重试与队列屏障中保持严格顺序。
+    // 原因: 与 RecoveryJob::RebindFormat 字段一一对应；删除条件: 恢复层统一收敛为 RebindFormatPayload 参数对象。
+    #[allow(clippy::too_many_arguments)]
+    fn rebind_format(
+        format_id: String,
+        source_language: Option<String>,
+        snapshot: DocumentSaveSnapshot,
+        selection: SourceSelection,
+        anchor_affinity: Option<SourceAffinity>,
+        head_affinity: Option<SourceAffinity>,
+        view_mode: String,
+        dirty: bool,
+    ) -> Self {
+        let revision = snapshot.revision;
+        Self {
+            kind: PendingKind::RebindFormat {
+                revision,
+                format_id,
+                source_language,
+                snapshot,
+                selection,
+                anchor_affinity,
+                head_affinity,
+                view_mode,
+                dirty,
             },
         }
     }
@@ -82,7 +124,8 @@ impl PendingJob {
             PendingKind::Record {
                 snapshot, record, ..
             } => snapshot_weight(snapshot).saturating_add(record_payload_bytes(record)),
-            PendingKind::Checkpoint { snapshot, .. } => snapshot_weight(snapshot),
+            PendingKind::RebindFormat { snapshot, .. }
+            | PendingKind::Checkpoint { snapshot, .. } => snapshot_weight(snapshot),
             PendingKind::Discard => 0,
         }
     }
@@ -93,6 +136,7 @@ pub(super) struct WorkerContext {
     recovery_dir: Option<PathBuf>,
     source_path: Option<PathBuf>,
     format_id: Option<String>,
+    source_language: Option<String>,
     initial_snapshot: Option<DocumentSaveSnapshot>,
     initial_source_path: Option<PathBuf>,
     last_record_revision: Option<DocumentRevision>,
@@ -121,12 +165,17 @@ impl WorkerContext {
             .and_then(SourceRecoveryJournal::format_id)
             .map(str::to_owned)
             .or(format_id);
+        let source_language = journal
+            .as_ref()
+            .and_then(SourceRecoveryJournal::source_language)
+            .map(str::to_owned);
         let initial_source_path = source_path.clone();
         Self {
             journal,
             recovery_dir,
             source_path,
             format_id,
+            source_language,
             initial_snapshot,
             initial_source_path,
             last_record_revision: None,
@@ -189,11 +238,12 @@ impl WorkerContext {
                 let canonical = initial_snapshot.identity.canonical_path.as_path();
                 (!canonical.as_os_str().is_empty()).then(|| canonical.to_path_buf())
             });
-            SourceRecoveryJournal::create_from_snapshot_with_format(
+            SourceRecoveryJournal::create_from_snapshot_with_metadata(
                 &dir,
                 initial_path.as_deref(),
                 &initial_snapshot,
                 self.format_id.as_deref(),
+                self.source_language.as_deref(),
             )
         } else if snapshot.source_format.is_some() {
             self.create_fresh_resident_journal(&dir, snapshot)
@@ -241,6 +291,7 @@ impl WorkerContext {
                     Some(id) => journal.with_format_id(id),
                     None => journal,
                 };
+                let journal = journal.with_source_language(self.source_language.clone());
                 SourceRecoveryJournal::Resident(Box::new(journal))
             })
             .map_err(|error| PagedDocumentError::Recovery(error.to_string()))
@@ -292,6 +343,9 @@ impl WorkerContext {
                 PendingKind::Record { revision, .. } => {
                     discarded || barrier.is_some_and(|barrier| *revision <= barrier)
                 }
+                PendingKind::RebindFormat { revision, .. } => {
+                    discarded || barrier.is_some_and(|barrier| *revision <= barrier)
+                }
                 PendingKind::Checkpoint { revision, .. } => {
                     discarded
                         || barrier.is_some_and(|barrier| *revision <= barrier)
@@ -335,6 +389,27 @@ impl WorkerContext {
                     self.execute_resident_record(revision, snapshot, record, shared)
                 }
             }
+            PendingKind::RebindFormat {
+                format_id,
+                source_language,
+                snapshot,
+                selection,
+                anchor_affinity,
+                head_affinity,
+                view_mode,
+                dirty,
+                ..
+            } => self.execute_rebind_format(
+                format_id,
+                source_language.as_deref(),
+                snapshot,
+                *selection,
+                *anchor_affinity,
+                *head_affinity,
+                view_mode,
+                *dirty,
+                shared,
+            ),
             PendingKind::Checkpoint {
                 revision,
                 snapshot,

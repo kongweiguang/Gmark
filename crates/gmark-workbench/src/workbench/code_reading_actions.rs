@@ -72,11 +72,11 @@ macro_rules! with_code_reading_actions {
             }),
         )
         .on_action(
-            $cx.listener(|this, _: &gmark_ui::actions::ChangeLanguage, _window, cx| {
+            $cx.listener(|this, _: &gmark_ui::actions::ChangeLanguage, window, cx| {
                 if this.overlays.has_modal() {
                     return;
                 }
-                let _ = crate::chrome::open_language_picker(this, cx);
+                let _ = this.open_active_language_picker(window, cx);
             }),
         )
         .on_action(

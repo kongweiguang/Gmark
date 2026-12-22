@@ -9,15 +9,23 @@ use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry};
+use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{
     DocumentCapabilities, DocumentViewId, FormatDescriptor, FormatId, FormatRegistry,
+    SourceAffinity, SourceAnchor, SourceSelection,
 };
+use gmark_document_runtime::{DocumentHandle, DocumentId, DocumentLease};
 use gmark_plugin_sdk::{
-    AnyPaneItem, CommandContribution, CommandId, DocumentCommand, DocumentOpenRequest,
-    DocumentPluginFactory, PluginContributionError, PluginContributionRegistry,
-    PluginFactoryRegistry, PluginFactoryRegistryError, PluginId,
+    AnyPaneItem, CommandContribution, CommandDispatchResult, CommandId, DetachGuard,
+    DetachedPaneState, DiscardOutcome, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory,
+    OutlineContribution, PaneItemHandle, PaneItemId, PluginContributionError,
+    PluginContributionRegistry, PluginFactoryRegistry, PluginFactoryRegistryError, PluginId,
+    PreparedSave, SaveMode, SourceLanguage, StatusBarContribution, UntitledTarget,
 };
-use gpui::{App, Window};
+use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
+use gpui::{
+    AnyView, App, AppContext as _, EmptyView, FocusHandle, SharedString, TestAppContext, Window,
+};
 
 struct StubFactory {
     descriptor: DocumentPluginDescriptor,
@@ -457,4 +465,239 @@ fn policy_filtering_excludes_disabled_plugins_and_preserves_format_scoping() {
             .len(),
         3
     );
+}
+
+struct LeaseCapableFactory {
+    descriptor: DocumentPluginDescriptor,
+    format_ids: Vec<FormatId>,
+}
+
+impl DocumentPluginFactory for LeaseCapableFactory {
+    fn format_ids(&self) -> &[FormatId] {
+        &self.format_ids
+    }
+
+    fn descriptor(&self) -> &DocumentPluginDescriptor {
+        &self.descriptor
+    }
+
+    fn create_item(
+        &self,
+        _open: DocumentOpenRequest,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Result<AnyPaneItem> {
+        bail!("lease capable stub does not construct GPUI views")
+    }
+
+    fn supports_shared_lease(&self, format: &FormatId) -> bool {
+        format == &FormatId::MARKDOWN
+    }
+}
+
+struct DefaultPaneItem {
+    item_id: PaneItemId,
+    format_id: FormatId,
+    view: AnyView,
+    focus_handle: FocusHandle,
+}
+
+impl PaneItemHandle for DefaultPaneItem {
+    fn item_id(&self) -> PaneItemId {
+        self.item_id
+    }
+
+    fn format_id(&self) -> FormatId {
+        self.format_id.clone()
+    }
+
+    fn file_path(&self, _cx: &App) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn shared_document_id(&self, _cx: &App) -> Option<DocumentId> {
+        None
+    }
+
+    fn title(&self, _cx: &App) -> SharedString {
+        "Untitled".into()
+    }
+
+    fn is_dirty(&self, _cx: &App) -> bool {
+        false
+    }
+
+    fn capabilities(&self, _cx: &App) -> DocumentCapabilities {
+        DocumentCapabilities::source_text()
+    }
+
+    fn dispatch_command(
+        &self,
+        _cmd: DocumentCommand,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> CommandDispatchResult {
+        CommandDispatchResult::Ignored
+    }
+
+    fn can_detach(&self, _cx: &App) -> DetachGuard {
+        DetachGuard::Allowed
+    }
+
+    fn detach_state(&self, _cx: &App) -> DetachedPaneState {
+        DetachedPaneState {
+            item_id: self.item_id,
+            format_id: self.format_id.clone(),
+            file_path: None,
+            shared_document_id: None,
+            dirty: false,
+            view_state: WorkspaceSessionPaneViewState::default(),
+        }
+    }
+
+    fn fork_view(&self, _window: &mut Window, _cx: &mut App) -> Result<AnyPaneItem> {
+        bail!("fork unsupported in default stub")
+    }
+
+    fn prepare_save(
+        &self,
+        _mode: SaveMode,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Result<PreparedSave> {
+        Ok(PreparedSave::NotDirty)
+    }
+
+    fn discard_unsaved(
+        &self,
+        _expected_owned_leases: usize,
+        _cx: &mut App,
+    ) -> Result<DiscardOutcome> {
+        Ok(DiscardOutcome::NotDirty)
+    }
+
+    fn checkpoint_discarded_recovery(&self, _cx: &mut App) -> Result<()> {
+        Ok(())
+    }
+
+    fn reload_from_disk(&self, _cx: &mut App) -> Result<()> {
+        Ok(())
+    }
+
+    fn status_bar_contribution(&self, _cx: &App) -> StatusBarContribution {
+        StatusBarContribution::default()
+    }
+
+    fn outline_contribution(&self, _cx: &App) -> OutlineContribution {
+        OutlineContribution::default()
+    }
+
+    fn accessibility_snapshot(&self, _cx: &App) -> PaneAccessibilitySnapshot {
+        PaneAccessibilitySnapshot::default()
+    }
+
+    fn dispatch_accessibility_action(
+        &self,
+        _action: PaneAccessibilityAction,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> bool {
+        false
+    }
+
+    fn serialize_view_state(&self, _cx: &App) -> WorkspaceSessionPaneViewState {
+        WorkspaceSessionPaneViewState::default()
+    }
+
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
+    fn view(&self) -> AnyView {
+        self.view.clone()
+    }
+}
+
+#[test]
+fn untitled_target_command_variants_preserve_semantics_and_equality() {
+    let format_target = UntitledTarget::Format(FormatId::MARKDOWN);
+    let lang_target = UntitledTarget::SourceLanguage(SourceLanguage::Rust);
+    assert_ne!(format_target, lang_target);
+    assert_eq!(
+        format_target.clone(),
+        UntitledTarget::Format(FormatId::MARKDOWN)
+    );
+    assert_eq!(
+        lang_target.clone(),
+        UntitledTarget::SourceLanguage(SourceLanguage::Rust)
+    );
+
+    let set_format = DocumentCommand::SetUntitledTarget(format_target);
+    let set_lang = DocumentCommand::SetUntitledTarget(lang_target);
+    let legacy = DocumentCommand::SetSourceLanguage("rust".to_owned());
+    assert_ne!(set_format, set_lang);
+    assert_ne!(set_lang, legacy);
+}
+
+#[test]
+fn plugin_factory_registry_reports_shared_lease_support_accurately() {
+    let md_desc = make_descriptor("plugin.md", vec![builtin_format(&FormatId::MARKDOWN)]);
+    let json_desc = make_descriptor("plugin.json", vec![builtin_format(&FormatId::JSON)]);
+
+    let mut factories = PluginFactoryRegistry::new();
+    factories
+        .register(Arc::new(LeaseCapableFactory {
+            format_ids: md_desc.formats.iter().map(|fmt| fmt.id.clone()).collect(),
+            descriptor: md_desc,
+        }))
+        .expect("register lease-capable md factory");
+    factories
+        .register(Arc::new(DefaultHookFactory {
+            format_ids: json_desc.formats.iter().map(|fmt| fmt.id.clone()).collect(),
+            descriptor: json_desc,
+        }))
+        .expect("register default json factory");
+
+    assert!(factories.supports_shared_lease(&FormatId::MARKDOWN));
+    assert!(!factories.supports_shared_lease(&FormatId::JSON));
+    assert!(!factories.supports_shared_lease(&FormatId::PLAIN_TEXT));
+
+    // Compile-time check for exact registry & factory method signatures.
+    let _: fn(
+        &PluginFactoryRegistry,
+        DocumentOpenRequest,
+        DocumentLease,
+        &mut Window,
+        &mut App,
+    ) -> Result<AnyPaneItem> = PluginFactoryRegistry::create_item_from_shared_lease;
+    let _: fn(&DefaultHookFactory, &App) -> Option<DocumentHandle> = |_f, _cx| None;
+}
+
+#[gpui::test]
+fn any_pane_item_delegates_default_wave1a_hooks(cx: &mut TestAppContext) {
+    let (_, visual_cx) = cx.add_window_view(|_, _| EmptyView);
+    visual_cx.update(|_window, cx| {
+        let view = cx.new(|_| EmptyView).into();
+        let focus_handle = cx.focus_handle();
+        let item = AnyPaneItem::new(DefaultPaneItem {
+            item_id: PaneItemId::new(),
+            format_id: FormatId::PLAIN_TEXT,
+            view,
+            focus_handle,
+        });
+
+        assert!(item.shared_text_handle(cx).is_none());
+        assert!(item.current_source_selection(cx).is_none());
+        assert!(!item.has_pending_inline_edit(cx));
+        assert!(item.suggested_save_extension(cx).is_none());
+        assert!(!item.is_recovery_forced_save_as(cx));
+
+        let selection = SourceSelection {
+            anchor: SourceAnchor::new(2, SourceAffinity::Before),
+            head: SourceAnchor::new(5, SourceAffinity::After),
+        };
+        item.restore_source_selection(selection, cx);
+        item.commit_recovery_format_rebind(&FormatId::MARKDOWN, Some("markdown"), "live", cx)
+            .expect("default recovery format rebind should succeed");
+    });
 }

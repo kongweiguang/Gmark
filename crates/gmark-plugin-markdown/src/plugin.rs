@@ -13,10 +13,11 @@ use anyhow::Result;
 use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService};
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{
-    DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentViewId, FormatId,
-    FormatRegistry, LoadingPolicy, TextEncoding,
+    DocumentBackendKind, DocumentCapabilities, DocumentFormat, DocumentMode, DocumentModeOption,
+    DocumentViewId, FormatId, FormatRegistry, LoadingPolicy, SourceSelection, TextEncoding,
 };
-use gmark_document_runtime::DocumentId;
+use gmark_document_runtime::{DocumentHandle, DocumentId, DocumentLease, DocumentViewInstanceId};
+use gmark_paged_document::{OpenProbe, OpenStrategy, ProbeOptions};
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandContribution, CommandDispatchResult, CommandId, DetachGuard,
     DetachedPaneState, DiscardOutcome, DocumentCommand, DocumentEditBlock, DocumentOpenRequest,
@@ -95,6 +96,45 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
 
     fn shared_document_id(&self, cx: &App) -> Option<DocumentId> {
         self.view.read(cx).shared_document_id()
+    }
+
+    fn shared_text_handle(&self, cx: &App) -> Option<DocumentHandle> {
+        Some(self.view.read(cx).document().handle())
+    }
+
+    fn current_source_selection(&self, cx: &App) -> Option<SourceSelection> {
+        self.view.read(cx).current_source_selection(cx)
+    }
+
+    fn restore_source_selection(&self, selection: SourceSelection, cx: &mut App) {
+        self.view.update(cx, |view, cx| {
+            view.restore_source_selection(selection, cx);
+        });
+    }
+
+    fn commit_recovery_format_rebind(
+        &self,
+        format_id: &FormatId,
+        source_language: Option<&str>,
+        view_mode: &str,
+        cx: &mut App,
+    ) -> Result<()> {
+        self.view.update(cx, |view, cx| {
+            view.commit_recovery_format_rebind(format_id, source_language, view_mode, cx)
+        })
+    }
+
+    fn has_pending_inline_edit(&self, cx: &App) -> bool {
+        self.view.read(cx).has_pending_recovery_input()
+    }
+
+    fn is_recovery_forced_save_as(&self, cx: &App) -> bool {
+        self.view.read(cx).is_recovery_forced_save_as()
+    }
+
+    fn release_replaced_lease(&self, cx: &mut App) {
+        self.view
+            .update(cx, |view, cx| view.release_replaced_lease(cx));
     }
 
     fn title(&self, cx: &App) -> SharedString {
@@ -334,12 +374,8 @@ impl MarkdownPluginFactory {
         Arc::new(self)
     }
 
-    /// 按 `DocumentOpenRequest` 打开磁盘文档或创建空白未命名 Markdown 句柄。
-    pub fn create_markdown_handle(
-        &self,
-        open: DocumentOpenRequest,
-        cx: &mut App,
-    ) -> Result<MarkdownPaneItemHandle> {
+    /// 根据打开请求与工厂选项统一解析视图配置，供磁盘打开与共享租约接管共用。
+    fn build_view_config(&self, open: &DocumentOpenRequest) -> (PaneItemId, MarkdownViewConfig) {
         let item_id = open.item_id.unwrap_or_default();
         let initial_mode = open
             .view_state
@@ -366,6 +402,16 @@ impl MarkdownPluginFactory {
             event_sink: self.options.event_sink.clone(),
             workspace_markdown_provider: self.options.workspace_markdown_provider.clone(),
         };
+        (item_id, config)
+    }
+
+    /// 按 `DocumentOpenRequest` 打开磁盘文档或创建空白未命名 Markdown 句柄。
+    pub fn create_markdown_handle(
+        &self,
+        open: DocumentOpenRequest,
+        cx: &mut App,
+    ) -> Result<MarkdownPaneItemHandle> {
+        let (item_id, config) = self.build_view_config(&open);
 
         let (document, probe) = match open.path.as_deref() {
             Some(path) => SharedMarkdownDocument::open_path(
@@ -410,6 +456,88 @@ impl DocumentPluginFactory for MarkdownPluginFactory {
     ) -> Result<AnyPaneItem> {
         self.create_markdown_handle(open, cx)
             .map(MarkdownPaneItemHandle::into_any)
+    }
+
+    fn supports_shared_lease(&self, format: &FormatId) -> bool {
+        *format == FormatId::MARKDOWN
+    }
+
+    /// 跨插件切换至 Markdown 时直接复用既有共享租约，不触盘且不在候选构造期覆盖恢复格式。
+    ///
+    /// 构造后强制核验 `MarkdownView` 与内嵌 `SourceSurfaceView` 均绑定预期 `DocumentId`，
+    /// 防止底层共享构造失败回退为空白文档时静默丢失正文与撤销历史。
+    fn create_item_from_shared_lease(
+        &self,
+        open: DocumentOpenRequest,
+        lease: DocumentLease,
+        _window: &mut Window,
+        cx: &mut App,
+    ) -> Result<AnyPaneItem> {
+        if open.format_id != FormatId::MARKDOWN {
+            anyhow::bail!(
+                "markdown plugin cannot adopt shared lease for format '{}'",
+                open.format_id
+            );
+        }
+        let handle = lease.handle();
+        let (expected_doc_id, probe) = {
+            let controller = handle
+                .lock()
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            let doc_id = controller.document_id();
+            let session = controller.session();
+            if session.store.kind() != DocumentBackendKind::Resident {
+                anyhow::bail!("markdown shared-lease handoff requires a resident document backend");
+            }
+            let len = session.len();
+            let encoding = session.profile.encoding.clone();
+            let estimated_lines = session.line_count().max(1);
+            let probe = OpenProbe {
+                len,
+                identity: gmark_paged_document::FileIdentity {
+                    path: open.path.clone().unwrap_or_default(),
+                    len,
+                    modified_nanos: None,
+                    os_file_id: None,
+                },
+                options: ProbeOptions::default(),
+                format: DocumentFormat::Markdown,
+                encoding,
+                strategy: OpenStrategy::Resident,
+                force_safe_source: false,
+                estimated_lines,
+                estimated_structural_units: 0,
+            };
+            (doc_id, probe)
+        };
+
+        let (item_id, mut config) = self.build_view_config(&open);
+        // 候选构造期间暂扣 recovery_dir，避免 new_from_shared 提前启动 worker 或发送旧 Configure；
+        // 格式提交统一由事务成功后的 commit_recovery_format_rebind 执行。
+        let recovery_dir = config.recovery_dir.take();
+        let document =
+            SharedMarkdownDocument::from_handle(handle, lease, DocumentViewInstanceId::new())?;
+        let file_path = open.path.clone();
+        let view_state = open.view_state.clone();
+        let view = cx.new(|cx| {
+            let mut instance =
+                MarkdownView::new_from_shared(document, probe, file_path, config, cx);
+            instance.set_recovery_dir(recovery_dir);
+            if let Some(state) = &view_state {
+                instance.restore_view_state(state, cx);
+            }
+            instance
+        });
+
+        let view_doc_id = view.read(cx).shared_document_id();
+        let source_doc_id = view.read(cx).source_surface().read(cx).shared_document_id();
+        if view_doc_id != Some(expected_doc_id) || source_doc_id != Some(expected_doc_id) {
+            anyhow::bail!(
+                "markdown shared-lease handoff lost document identity (expected {expected_doc_id:?}, view={view_doc_id:?}, source={source_doc_id:?})"
+            );
+        }
+
+        Ok(MarkdownPaneItemHandle::new(item_id, view, self.options.clone()).into_any())
     }
 
     fn command_contributions(&self) -> Vec<CommandContribution> {

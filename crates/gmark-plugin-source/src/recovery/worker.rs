@@ -14,7 +14,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use gmark_document_core::{DocumentRevision, RecoveryAction, RecoveryRecord};
+use gmark_document_core::{
+    DocumentRevision, RecoveryAction, RecoveryRecord, SourceAffinity, SourceSelection,
+};
 use gmark_document_runtime::DocumentSaveSnapshot;
 use gmark_paged_document::PagedDocumentError;
 
@@ -42,6 +44,17 @@ pub enum RecoveryJob {
         snapshot: DocumentSaveSnapshot,
         record: RecoveryRecord,
     },
+    /// 在格式或语言重绑时更新恢复元数据与压缩 Base 帧；作为合并屏障绕过同修订去重。
+    RebindFormat {
+        format_id: String,
+        source_language: Option<String>,
+        snapshot: DocumentSaveSnapshot,
+        selection: SourceSelection,
+        anchor_affinity: Option<SourceAffinity>,
+        head_affinity: Option<SourceAffinity>,
+        view_mode: String,
+        dirty: bool,
+    },
     Checkpoint {
         revision: DocumentRevision,
         snapshot: DocumentSaveSnapshot,
@@ -61,6 +74,7 @@ pub enum RecoveryJob {
 enum RecoveryJobClass {
     ResidentRecord,
     PagedRecord,
+    RebindFormat,
     Checkpoint,
     Control,
 }
@@ -154,6 +168,7 @@ fn classify_recovery_job(job: &RecoveryJob) -> RecoveryJobClass {
                 RecoveryJobClass::PagedRecord
             }
         }
+        RecoveryJob::RebindFormat { .. } => RecoveryJobClass::RebindFormat,
         RecoveryJob::Checkpoint { .. } => RecoveryJobClass::Checkpoint,
         RecoveryJob::Configure { .. } | RecoveryJob::Discard { .. } | RecoveryJob::Flush { .. } => {
             RecoveryJobClass::Control
@@ -185,7 +200,9 @@ fn recovery_job_weight(job: &RecoveryJob) -> usize {
         RecoveryJob::Record {
             snapshot, record, ..
         } => snapshot_weight(snapshot).saturating_add(record_payload_bytes(record)),
-        RecoveryJob::Checkpoint { snapshot, .. } => snapshot_weight(snapshot),
+        RecoveryJob::RebindFormat { snapshot, .. } | RecoveryJob::Checkpoint { snapshot, .. } => {
+            snapshot_weight(snapshot)
+        }
         _ => 0,
     }
 }
@@ -241,9 +258,23 @@ impl RecoveryMailbox {
         let class = classify_recovery_job(&job);
         let weight = recovery_job_weight(&job);
         let resident_position = if class == RecoveryJobClass::ResidentRecord {
-            inner.queue.iter().rposition(|queued| {
-                matches!(queued, RecoveryJob::Record { snapshot, .. } if snapshot.source_format.is_some())
-            })
+            // RebindFormat 与 Checkpoint 作为合并屏障：避免新 Record 越过屏障合并到旧 Record，
+            // 也保证屏障本身绝不会被后续 Record 覆盖或丢弃。
+            inner
+                .queue
+                .iter()
+                .enumerate()
+                .rev()
+                .take_while(|(_, queued)| {
+                    !matches!(
+                        queued,
+                        RecoveryJob::RebindFormat { .. } | RecoveryJob::Checkpoint { .. }
+                    )
+                })
+                .find_map(|(idx, queued)| {
+                    matches!(queued, RecoveryJob::Record { snapshot, .. } if snapshot.source_format.is_some())
+                        .then_some(idx)
+                })
         } else {
             None
         };
@@ -529,6 +560,47 @@ fn mark_detached_retry_error(error: String) {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if state.error.is_none() {
         state.error = Some(error);
+    }
+}
+
+impl SharedRecoveryState {
+    /// 将常驻或未命名文档的新格式、可选源码语言与视图模式作为合并屏障提交到恢复线程；
+    /// 干净且无活跃 worker 时按 `recovery_dir` 懒启动线程（不触盘），入队失败必须原样返回错误。
+    // 原因: 与 RecoveryJob::RebindFormat 及 ResidentRecoveryJournal::rebind_format_snapshot 字段一一对应；删除条件: 恢复层统一收敛为 RebindFormatPayload 参数对象。
+    #[allow(clippy::too_many_arguments)]
+    pub fn rebind_format(
+        self: &Arc<Self>,
+        recovery_dir: Option<&Path>,
+        source_path: Option<&Path>,
+        format_id: &str,
+        source_language: Option<&str>,
+        snapshot: DocumentSaveSnapshot,
+        selection: SourceSelection,
+        anchor_affinity: Option<SourceAffinity>,
+        head_affinity: Option<SourceAffinity>,
+        view_mode: &str,
+        dirty: bool,
+    ) -> Result<(), String> {
+        if self.is_discarded() {
+            return Err("source recovery session is discarded".to_owned());
+        }
+        if !self.has_active_worker() {
+            let Some(dir) = recovery_dir else {
+                return Ok(());
+            };
+            self.ensure_started_with_format(dir, source_path, &snapshot, Some(format_id))
+                .map_err(|error| error.to_string())?;
+        }
+        self.send_job(RecoveryJob::RebindFormat {
+            format_id: format_id.to_owned(),
+            source_language: source_language.map(str::to_owned),
+            snapshot,
+            selection,
+            anchor_affinity,
+            head_affinity,
+            view_mode: view_mode.to_owned(),
+            dirty,
+        })
     }
 }
 

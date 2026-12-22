@@ -390,6 +390,15 @@ pub(super) fn build_recovered_item(
     let text_encoding = shared.text_encoding;
     let lease = shared.lease;
     let handle = lease.handle();
+    // 崩溃恢复统一经 ResidentMarkdownSource 进入运行时，这里按日志真实格式重绑定，
+    // 避免 JSON/CSV/Typst/SVG 恢复后底层 Controller 长期停留在 Markdown profile 与视图集合。
+    if handle.is_resident() && format_id != FormatId::MARKDOWN {
+        handle
+            .rebind_resident_format(format_id.clone())
+            .map_err(|error| {
+                anyhow::anyhow!("failed to rebind recovered format '{format_id}': {error}")
+            })?;
+    }
     let resumed_journal = crate::recovery::RecoveryJournal::resume(&recovered);
     let view_file_path = (!force_save_as)
         .then(|| recovered.file_path.clone())
@@ -541,9 +550,17 @@ pub(super) fn build_recovered_item(
         ..SourceSurfaceConfig::default()
     };
     let view_format_id = format_id.clone();
+    let recovered_source_language = recovered.source_language.clone();
     let surface = cx.new(|cx| {
         SourceSurfaceView::new_from_shared(doc, probe, view_format_id, view_file_path, config, cx)
     });
+    if format_id == FormatId::PLAIN_TEXT
+        && let Some(language) = recovered_source_language.as_deref()
+    {
+        surface.update(cx, |view, cx| {
+            let _ = view.restore_manual_source_language(language, cx);
+        });
+    }
     Ok(SourcePaneItemHandle::new(item_id, format_id, surface, options).into_any())
 }
 
