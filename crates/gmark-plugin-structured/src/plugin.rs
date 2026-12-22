@@ -17,10 +17,10 @@ use gmark_document_core::{
 };
 use gmark_document_runtime::DocumentId;
 use gmark_plugin_sdk::{
-    AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
-    DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, ExportPayload,
-    OutlineContribution, PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy,
-    PreparedSave, SaveMode, StatusBarContribution,
+    AnyPaneItem, CommandContribution, CommandDispatchResult, CommandId, DetachGuard,
+    DetachedPaneState, DiscardOutcome, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory,
+    ExportPayload, OutlineContribution, PaneItemEventSink, PaneItemHandle, PaneItemId,
+    PanePersistencePolicy, PluginId, PreparedSave, SaveMode, StatusBarContribution,
 };
 use gmark_plugin_source::SharedSourceDocument;
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
@@ -464,6 +464,55 @@ impl DocumentPluginFactory for StructuredPluginFactory {
     ) -> Result<AnyPaneItem> {
         self.create_structured_handle(open, cx)
             .map(StructuredPaneItemHandle::into_any)
+    }
+
+    /// Declares built-in Structured Data commands scoped to `gmark.structured` formats.
+    fn command_contributions(&self) -> Vec<CommandContribution> {
+        use gmark_plugin_sdk::contributions::CommandCapability;
+        let cmd = |id: &'static str,
+                   title: &'static str,
+                   command: DocumentCommand,
+                   format_ids: Vec<FormatId>| CommandContribution {
+            id: CommandId::new(id),
+            plugin_id: Some(PluginId::new("gmark.structured")),
+            title: title.into(),
+            category: Some("Structured Data".into()),
+            shortcut: None,
+            command,
+            format_ids,
+            capability: CommandCapability::SupportsViewModes,
+        };
+        vec![
+            cmd(
+                "structured.show_structure",
+                "Show Structure View",
+                DocumentCommand::ShowStructureView,
+                vec![
+                    FormatId::JSON,
+                    FormatId::JSON_LINES,
+                    FormatId::CSV,
+                    FormatId::TSV,
+                ],
+            ),
+            cmd(
+                "structured.toggle_inspector",
+                "Toggle Structured Inspector",
+                DocumentCommand::ShowStructuredInspector,
+                vec![FormatId::JSON],
+            ),
+            cmd(
+                "structured.focus_filter",
+                "Focus Structured Filter",
+                DocumentCommand::FocusStructuredFilter,
+                vec![FormatId::JSON_LINES, FormatId::CSV, FormatId::TSV],
+            ),
+            cmd(
+                "structured.focus_columns",
+                "Focus Structured Columns",
+                DocumentCommand::FocusStructuredColumns,
+                vec![FormatId::CSV, FormatId::TSV],
+            ),
+        ]
     }
 }
 

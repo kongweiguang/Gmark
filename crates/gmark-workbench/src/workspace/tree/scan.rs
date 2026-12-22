@@ -146,15 +146,15 @@ pub fn scan_workspace(
         }
 
         // Depth boundary: defer non-empty directories so the user can still expand them lazily.
+        let mut dir_ctx = DirScanCtx {
+            root: &root_path,
+            show_hidden_files: options.show_hidden_files,
+            cancelled,
+            inspected_entries: &mut inspected_entries,
+            max_inspected,
+        };
         if task.depth >= options.max_depth {
-            let has_visible = dir_has_visible_child(
-                &root_path,
-                &task.dir_path,
-                options.show_hidden_files,
-                cancelled,
-                &mut inspected_entries,
-                max_inspected,
-            )?;
+            let has_visible = dir_has_visible_child(&mut dir_ctx, &task.dir_path)?;
             if let Some(node) = node_at_path_mut(&mut root_node, &task.node_path) {
                 node.children_loaded = !has_visible;
                 node.has_children = has_visible;
@@ -168,14 +168,7 @@ pub fn scan_workspace(
         let remaining = options.max_entries.saturating_sub(entry_count);
         // Budget already exhausted before reading this directory: defer non-empty subdirs cleanly.
         if remaining == 0 {
-            let has_visible = dir_has_visible_child(
-                &root_path,
-                &task.dir_path,
-                options.show_hidden_files,
-                cancelled,
-                &mut inspected_entries,
-                max_inspected,
-            )?;
+            let has_visible = dir_has_visible_child(&mut dir_ctx, &task.dir_path)?;
             if let Some(node) = node_at_path_mut(&mut root_node, &task.node_path) {
                 if task.depth == 0 {
                     node.children_loaded = true;
@@ -198,16 +191,12 @@ pub fn scan_workspace(
         gitignore.push_dir(&task.dir_path);
 
         let batch = match read_direct_entries(
-            &root_path,
+            &mut dir_ctx,
             &task.dir_path,
             task.depth == 0,
             task.parent_ignored,
-            options.show_hidden_files,
             remaining,
             &gitignore,
-            cancelled,
-            &mut inspected_entries,
-            max_inspected,
         )? {
             DirectReadOutcome::Loaded(batch) => batch,
             DirectReadOutcome::SkippedNotFound => {
@@ -287,14 +276,7 @@ pub fn scan_workspace(
                     });
                 } else {
                     child.children_loaded = false;
-                    child.has_children = dir_has_visible_child(
-                        &root_path,
-                        &entry.path,
-                        options.show_hidden_files,
-                        cancelled,
-                        &mut inspected_entries,
-                        max_inspected,
-                    )?;
+                    child.has_children = dir_has_visible_child(&mut dir_ctx, &entry.path)?;
                     node.children.push(child);
                 }
             } else if entry.is_file {
@@ -415,17 +397,20 @@ pub fn scan_single_directory_children(
 
     let max_inspected = options.max_entries.saturating_mul(8).max(16_384);
     let mut inspected_entries = 0usize;
+    let mut dir_ctx = DirScanCtx {
+        root: &root_path,
+        show_hidden_files: options.show_hidden_files,
+        cancelled,
+        inspected_entries: &mut inspected_entries,
+        max_inspected,
+    };
     let batch = match read_direct_entries(
-        &root_path,
+        &mut dir_ctx,
         &dir_path,
         true,
         parent_ignored,
-        options.show_hidden_files,
         options.max_entries,
         &gitignore,
-        cancelled,
-        &mut inspected_entries,
-        max_inspected,
     )? {
         DirectReadOutcome::Loaded(batch) => batch,
         DirectReadOutcome::SkippedNotFound => {
@@ -449,14 +434,7 @@ pub fn scan_single_directory_children(
             let mut child = make_dir_node(&entry.path);
             child.ignored = entry.ignored;
             child.children_loaded = false;
-            child.has_children = dir_has_visible_child(
-                &root_path,
-                &entry.path,
-                options.show_hidden_files,
-                cancelled,
-                &mut inspected_entries,
-                max_inspected,
-            )?;
+            child.has_children = dir_has_visible_child(&mut dir_ctx, &entry.path)?;
             children.push(child);
         } else if entry.is_file {
             let mut child = make_file_node(&entry.path);
@@ -495,21 +473,24 @@ enum DirectReadOutcome {
     Unreadable,
 }
 
+struct DirScanCtx<'a> {
+    root: &'a Path,
+    show_hidden_files: bool,
+    cancelled: &'a AtomicBool,
+    inspected_entries: &'a mut usize,
+    max_inspected: usize,
+}
+
 /// 读取单个目录的直接子项并在 `max_entries` 与全局检查预算处立即停止，避免超大扁平目录无界占内存。
 ///
 /// 并发删除产生的 `NotFound` 静默跳过，不会误报“文件树过大”。
-#[allow(clippy::too_many_arguments)]
 fn read_direct_entries(
-    root: &Path,
+    ctx: &mut DirScanCtx<'_>,
     dir: &Path,
     fail_on_read_error: bool,
     parent_ignored: bool,
-    show_hidden_files: bool,
     max_entries: usize,
     gitignore: &GitIgnoreStack,
-    cancelled: &AtomicBool,
-    inspected_entries: &mut usize,
-    max_inspected: usize,
 ) -> Result<DirectReadOutcome> {
     let read_dir = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -530,14 +511,14 @@ fn read_direct_entries(
     let mut had_io_error = false;
 
     for entry_result in read_dir {
-        if cancelled.load(Ordering::Acquire) {
+        if ctx.cancelled.load(Ordering::Acquire) {
             bail!("workspace scan cancelled");
         }
-        if *inspected_entries >= max_inspected {
+        if *ctx.inspected_entries >= ctx.max_inspected {
             limit_exceeded = true;
             break;
         }
-        *inspected_entries = (*inspected_entries).saturating_add(1);
+        *ctx.inspected_entries = (*ctx.inspected_entries).saturating_add(1);
         let entry = match entry_result {
             Ok(entry) => entry,
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
@@ -558,10 +539,10 @@ fn read_direct_entries(
             continue;
         }
         let entry_path = strip_windows_verbatim_prefix(&entry.path());
-        if workspace_path_is_git_metadata_dir(root, &entry_path) {
+        if workspace_path_is_git_metadata_dir(ctx.root, &entry_path) {
             continue;
         }
-        if !show_hidden_files {
+        if !ctx.show_hidden_files {
             let metadata = entry.metadata().ok();
             if workspace_entry_is_hidden(&entry_path, metadata.as_ref()) {
                 continue;
@@ -625,35 +606,27 @@ fn node_at_path_mut<'a>(
 /// 仅检查前 8 项会导致非空目录误判为空并丢失展开箭头。这里在 `DIR_VISIBLE_CHILD_PEEK_LIMIT`
 /// 与全局 `max_inspected` 预算内持续探测，若触达任一上限仍未穷尽目录则保守返回 `true` 保持可展开。
 /// 每个原始目录项都会计入 `inspected_entries`，取消标志在每次读取前检查。
-#[allow(clippy::too_many_arguments)]
-fn dir_has_visible_child(
-    root: &Path,
-    dir: &Path,
-    show_hidden: bool,
-    cancelled: &AtomicBool,
-    inspected_entries: &mut usize,
-    max_inspected: usize,
-) -> Result<bool> {
-    if cancelled.load(Ordering::Acquire) {
+fn dir_has_visible_child(ctx: &mut DirScanCtx<'_>, dir: &Path) -> Result<bool> {
+    if ctx.cancelled.load(Ordering::Acquire) {
         bail!("workspace scan cancelled");
     }
-    if *inspected_entries >= max_inspected {
+    if *ctx.inspected_entries >= ctx.max_inspected {
         return Ok(true);
     }
     let Ok(read_dir) = fs::read_dir(dir) else {
         return Ok(false);
     };
     for (inspected_here, entry_result) in read_dir.enumerate() {
-        if cancelled.load(Ordering::Acquire) {
+        if ctx.cancelled.load(Ordering::Acquire) {
             bail!("workspace scan cancelled");
         }
         if inspected_here >= DIR_VISIBLE_CHILD_PEEK_LIMIT {
             return Ok(true);
         }
-        if *inspected_entries >= max_inspected {
+        if *ctx.inspected_entries >= ctx.max_inspected {
             return Ok(true);
         }
-        *inspected_entries = (*inspected_entries).saturating_add(1);
+        *ctx.inspected_entries = (*ctx.inspected_entries).saturating_add(1);
         let Ok(entry) = entry_result else {
             continue;
         };
@@ -664,10 +637,10 @@ fn dir_has_visible_child(
             continue;
         }
         let entry_path = strip_windows_verbatim_prefix(&entry.path());
-        if workspace_path_is_git_metadata_dir(root, &entry_path) {
+        if workspace_path_is_git_metadata_dir(ctx.root, &entry_path) {
             continue;
         }
-        if !show_hidden {
+        if !ctx.show_hidden_files {
             let metadata = entry.metadata().ok();
             if workspace_entry_is_hidden(&entry_path, metadata.as_ref()) {
                 continue;

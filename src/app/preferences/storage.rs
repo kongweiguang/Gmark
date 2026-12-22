@@ -31,12 +31,13 @@ where
     S: AsRef<str>,
 {
     let fallback_language_id = language_id_for_locale_preferences(locales);
-    let preferences = normalize_loaded_preferences(
-        gmark_config::load_or_create_app_preferences_with_dirs(dirs, fallback_language_id)?,
-    );
-    // Shortcut validation belongs to the GPUI layer. Persist its legacy-normalized
-    // result after the domain crate has handled TOML compatibility and atomic I/O.
-    gmark_config::save_app_preferences_with_dirs(&preferences, dirs)?;
+    let raw = gmark_config::load_or_create_app_preferences_with_dirs(dirs, fallback_language_id)?;
+    let preferences = normalize_loaded_preferences(raw.clone());
+    // Only persist back when GPUI shortcut normalization actually changed a loaded value,
+    // preserving `gmark_config`'s safeguard of never overwriting a corrupted `config.toml`.
+    if preferences.keybindings != raw.keybindings {
+        let _ = gmark_config::save_app_preferences_with_dirs(&preferences, dirs);
+    }
     crate::composition::DesktopComposition::update_live_loading_policy(
         preferences.document_loading.policy(),
     );
@@ -72,9 +73,7 @@ pub(crate) fn apply_configured_language(cx: &mut App, language_id: &str) -> anyh
     if !applied {
         return Ok(false);
     }
-    update_app_preferences(|preferences| {
-        preferences.default_language_id = language_id.into();
-    })?;
+    persist_language_via_store_or_disk(cx, language_id)?;
     Ok(changed)
 }
 
@@ -85,10 +84,31 @@ pub(crate) fn import_language_config_and_select(
     let imported_id = cx.update_global::<I18nManager, _>(|i18n_manager, _cx| {
         i18n_manager.import_language_config(path)
     })?;
-    update_app_preferences(|preferences| {
-        preferences.default_language_id = imported_id.clone();
-    })?;
+    persist_language_via_store_or_disk(cx, &imported_id)?;
     Ok(imported_id)
+}
+
+fn persist_language_via_store_or_disk(cx: &mut App, language_id: &str) -> anyhow::Result<()> {
+    if cx
+        .try_global::<gmark_ui::extensions::PreferencesStore>()
+        .is_some()
+    {
+        let lang_owned = language_id.to_owned();
+        let prefs = gmark_ui::extensions::PreferencesStore::mutate_normalized_and_schedule(
+            cx,
+            |preferences| {
+                preferences.default_language_id = lang_owned;
+            },
+        );
+        crate::composition::DesktopComposition::update_live_loading_policy(
+            prefs.document_loading.policy(),
+        );
+        return Ok(());
+    }
+    update_app_preferences(|preferences| {
+        preferences.default_language_id = language_id.into();
+    })?;
+    Ok(())
 }
 
 fn normalize_loaded_preferences(mut preferences: AppPreferences) -> AppPreferences {

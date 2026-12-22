@@ -35,10 +35,19 @@ pub(crate) fn render(
     let mut lang_rows = Vec::new();
     let label_lang = i18n.text("label_language");
     let desc_lang = i18n.text("desc_language");
-    if matches_query(
-        query,
-        &[&label_lang, &desc_lang, "language locale 语言 中文 english"],
-    ) {
+    let custom_lang_hit = !query.trim().is_empty()
+        && cx.try_global::<I18nManager>().is_some_and(|manager| {
+            manager.custom_language_summaries().into_iter().any(|lang| {
+                let desc = lang.description.as_deref().unwrap_or("");
+                matches_query(query, &[&lang.id, &lang.name, desc])
+            })
+        });
+    if custom_lang_hit
+        || matches_query(
+            query,
+            &[&label_lang, &desc_lang, "language locale 语言 中文 english"],
+        )
+    {
         let languages = cx
             .try_global::<I18nManager>()
             .map(|manager| manager.available_languages().to_vec())
@@ -64,6 +73,7 @@ pub(crate) fn render(
             SelectAppearance {
                 theme,
                 visual_prefs,
+                disabled: false,
             },
             cx,
         );
@@ -155,9 +165,17 @@ pub(crate) fn render(
             .into_iter()
             .map(|format| {
                 let key = format!("opt_new_file_{}", format.as_str());
+                let base_label = i18n.text(&key);
+                let plugin_id = owning_plugin_for_new_file_format(format);
+                let label = if view.preferences.plugins.is_enabled(plugin_id) {
+                    base_label
+                } else {
+                    i18n.text("opt_new_file_disabled_fallback")
+                        .replace("{label}", &base_label)
+                };
                 SelectOption {
                     value: format,
-                    label: i18n.text(&key).into(),
+                    label: label.into(),
                     slug: format.as_str().replace('_', "-"),
                 }
             })
@@ -173,6 +191,7 @@ pub(crate) fn render(
             SelectAppearance {
                 theme,
                 visual_prefs,
+                disabled: false,
             },
             cx,
         );
@@ -260,4 +279,17 @@ pub(crate) fn render(
     }
 
     blocks
+}
+
+/// 返回新建文件格式归属的内置插件 ID，用于在选项中标注已禁用回退提示。
+fn owning_plugin_for_new_file_format(format: NewFileFormatPreference) -> &'static str {
+    match format {
+        NewFileFormatPreference::Markdown => "gmark.markdown",
+        NewFileFormatPreference::PlainText => "gmark.source",
+        NewFileFormatPreference::Json
+        | NewFileFormatPreference::JsonLines
+        | NewFileFormatPreference::Csv
+        | NewFileFormatPreference::Tsv => "gmark.structured",
+        NewFileFormatPreference::Typst => "gmark.typst",
+    }
 }

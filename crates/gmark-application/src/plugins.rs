@@ -8,9 +8,10 @@
 use std::borrow::Cow;
 use std::path::Path;
 
+pub use gmark_config::{OPEN_FAILURE_PLUGIN_ID, is_core_plugin, is_optional_plugin};
 use gmark_document_core::{
     DocumentCapabilities, DocumentViewId, FormatDescriptor, FormatId, FormatRegistry,
-    FormatRegistryError,
+    FormatRegistryError, StorageClass, ViewDescriptor,
 };
 use thiserror::Error;
 
@@ -72,7 +73,7 @@ impl DocumentPluginRegistry {
         Self::default()
     }
 
-    /// 创建包含 GMark 六大内置文档插件族（Markdown / Typst / Structured / Media / PDF / Source）的默认注册表。
+    /// 创建包含 GMark 七大内置文档插件族（Markdown / Typst / Structured / Media / PDF / Source / OpenFailure）的默认注册表。
     pub fn builtin_default() -> Self {
         let mut registry = Self::new();
         for descriptor in builtin_plugin_descriptors() {
@@ -245,6 +246,7 @@ fn builtin_plugin_descriptors() -> Vec<DocumentPluginDescriptor> {
             formats: pick(&[FormatId::SVG, FormatId::IMAGE]),
             provided_views: vec![
                 DocumentViewId::source(),
+                DocumentViewId::split(),
                 DocumentViewId::svg_preview(),
                 DocumentViewId::image_preview(),
             ],
@@ -273,6 +275,30 @@ fn builtin_plugin_descriptors() -> Vec<DocumentPluginDescriptor> {
             capabilities: DocumentCapabilities::source_text(),
             supports_recovery: true,
             supports_external_watch: true,
+        },
+        DocumentPluginDescriptor {
+            id: Cow::Borrowed(OPEN_FAILURE_PLUGIN_ID),
+            display_name: Cow::Borrowed("Open Failure"),
+            version: Cow::Borrowed("1.0.0"),
+            description: Cow::Borrowed(
+                "Built-in fallback view for failed or unsupported document opens",
+            ),
+            formats: vec![FormatDescriptor {
+                id: FormatId::OPEN_FAILURE,
+                label: Cow::Borrowed("Open Failure"),
+                extensions: Cow::Borrowed(&[]),
+                priority: 0,
+                storage_class: StorageClass::BinaryReadOnly,
+                supports_paged_fallback: false,
+                default_view: DocumentViewId::open_failure(),
+                allowed_views: vec![ViewDescriptor::open_failure()],
+                default_capabilities: DocumentCapabilities::read_only_media(),
+                legacy_document_format: None,
+            }],
+            provided_views: vec![DocumentViewId::open_failure()],
+            capabilities: DocumentCapabilities::read_only_media(),
+            supports_recovery: false,
+            supports_external_watch: false,
         },
     ]
 }

@@ -20,7 +20,10 @@ use super::file_ops::{
     plan_workspace_create, plan_workspace_delete, plan_workspace_move, plan_workspace_rename,
 };
 use super::gitignore::GitIgnoreStack;
-use super::paths::{file_node_id, path_identity_eq, path_identity_is_within, path_identity_key};
+use super::paths::{
+    file_node_id, path_identity_eq, path_identity_is_within, path_identity_key,
+    workspace_path_is_hidden,
+};
 use super::routing::WorkspaceAction;
 use super::tree::{
     insert_workspace_directory, insert_workspace_file, remove_workspace_path, sort_workspace_tree,
@@ -297,19 +300,16 @@ impl WorkspaceSidebarView {
         }
         let trash = Arc::clone(&self.trash_port);
         let worker_plan = plan.clone();
-        self.operation_task = Some(cx.spawn_in(window, async move |this, cx| {
+        // 已提交执行的磁盘删除任务通过 `detach()` 独立完成对账，避免切根丢弃 `PathDeleted`。
+        cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
                 .background_spawn(async move { worker_plan.execute(trash.as_ref()) })
                 .await;
             let _ = this.update_in(cx, |view, window, cx| {
-                if view.operation_generation != generation {
-                    return;
-                }
-                view.operation_task = None;
                 let same_root = view.root.as_deref().map(path_identity_key).as_deref()
                     == Some(origin_root_key.as_str());
-                if !same_root {
-                    if outcome.is_ok() {
+                if outcome.is_ok() {
+                    if !same_root {
                         view.emit_action(
                             WorkspaceAction::PathDeleted {
                                 path: plan.workspace_path.clone(),
@@ -317,27 +317,38 @@ impl WorkspaceSidebarView {
                             window,
                             cx,
                         );
+                        return;
                     }
-                    return;
-                }
-                match outcome {
-                    Ok(()) => {
-                        view.apply_deleted_path(&plan.workspace_path, window, cx);
+                    view.workspace_mutation_revision =
+                        view.workspace_mutation_revision.wrapping_add(1);
+                    if view.operation_generation == generation {
+                        view.operation_task = None;
                         view.operation_dialog = None;
                     }
-                    Err(error) => {
-                        if let Some(dialog) = view.operation_dialog.as_mut() {
-                            dialog.running = false;
-                            dialog.executing = false;
-                            dialog.error = Some(error.to_string());
-                        } else {
-                            view.operation_error = Some(error.to_string());
-                        }
-                    }
+                    view.apply_deleted_path(&plan.workspace_path, window, cx);
+                    cx.notify();
+                    return;
+                }
+                if view.operation_generation != generation {
+                    return;
+                }
+                view.operation_task = None;
+                let Err(error) = outcome else {
+                    return;
+                };
+                if let Some(dialog) = view.operation_dialog.as_mut() {
+                    dialog.running = false;
+                    dialog.executing = false;
+                    // 失败时恢复待删计划，允许用户在原对话框直接重试而无需重新打开。
+                    dialog.pending_delete = Some(plan);
+                    dialog.error = Some(error.to_string());
+                } else {
+                    view.operation_error = Some(error.to_string());
                 }
                 cx.notify();
             });
-        }));
+        })
+        .detach();
         cx.notify();
     }
 
@@ -355,27 +366,56 @@ impl WorkspaceSidebarView {
             dialog.executing = true;
             dialog.error = None;
         }
+        let show_hidden_files = self.show_hidden_files;
         let worker_plan = plan.clone();
-        self.operation_task = Some(cx.spawn_in(window, async move |this, cx| {
+        // 在后台一并计算 `.gitignore` 与隐藏属性，保证 UI 回调零磁盘 I/O；
+        // `detach()` 确保切根后已落盘文件的状态对账不被提前取消。
+        cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
-                .background_spawn(async move { worker_plan.execute() })
+                .background_spawn(async move {
+                    worker_plan.execute()?;
+                    let parent_dir = worker_plan
+                        .path
+                        .parent()
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| worker_plan.root.clone());
+                    let is_dir = worker_plan.kind == WorkspaceCreateKind::Directory;
+                    let mut stack = GitIgnoreStack::new(&worker_plan.root);
+                    let mut ancestors: Vec<&Path> = parent_dir
+                        .ancestors()
+                        .filter(|ancestor| path_identity_is_within(ancestor, &worker_plan.root))
+                        .collect();
+                    ancestors.reverse();
+                    for ancestor in ancestors {
+                        let _ = stack.push_dir(ancestor);
+                    }
+                    let entry_ignored = stack.is_entry_ignored(&worker_plan.path, is_dir);
+                    let is_hidden = !show_hidden_files
+                        && workspace_path_is_hidden(&worker_plan.root, &worker_plan.path);
+                    Ok::<(bool, bool), anyhow::Error>((entry_ignored, is_hidden))
+                })
                 .await;
             let _ = this.update_in(cx, |view, window, cx| {
-                if view.operation_generation != generation {
-                    return;
-                }
-                view.operation_task = None;
                 let same_root = view.root.as_deref().map(path_identity_key).as_deref()
                     == Some(origin_root_key.as_str());
-                if !same_root {
-                    return;
-                }
                 match outcome {
-                    Ok(()) => {
-                        view.apply_created_plan(&plan, window, cx);
-                        view.operation_dialog = None;
+                    Ok((entry_ignored, is_hidden)) => {
+                        if !same_root {
+                            return;
+                        }
+                        view.workspace_mutation_revision =
+                            view.workspace_mutation_revision.wrapping_add(1);
+                        if view.operation_generation == generation {
+                            view.operation_task = None;
+                            view.operation_dialog = None;
+                        }
+                        view.apply_created_plan(&plan, entry_ignored, is_hidden, window, cx);
                     }
                     Err(error) => {
+                        if view.operation_generation != generation {
+                            return;
+                        }
+                        view.operation_task = None;
                         if let Some(dialog) = view.operation_dialog.as_mut() {
                             dialog.running = false;
                             dialog.executing = false;
@@ -385,7 +425,8 @@ impl WorkspaceSidebarView {
                 }
                 cx.notify();
             });
-        }));
+        })
+        .detach();
         cx.notify();
     }
 
@@ -404,36 +445,40 @@ impl WorkspaceSidebarView {
             dialog.error = None;
         }
         let worker_plan = plan.clone();
-        self.operation_task = Some(cx.spawn_in(window, async move |this, cx| {
+        // 已提交执行的磁盘移动任务通过 `detach()` 独立完成对账，避免切根丢弃 `PathRenamed`。
+        cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
                 .background_spawn(async move { worker_plan.execute() })
                 .await;
             let _ = this.update_in(cx, |view, window, cx| {
-                if view.operation_generation != generation {
-                    return;
-                }
-                view.operation_task = None;
                 let same_root = view.root.as_deref().map(path_identity_key).as_deref()
                     == Some(origin_root_key.as_str());
-                if !same_root {
-                    if outcome.is_ok() {
-                        view.emit_action(
-                            WorkspaceAction::PathRenamed {
-                                from: plan.source.clone(),
-                                to: plan.destination.clone(),
-                            },
-                            window,
-                            cx,
-                        );
-                    }
-                    return;
-                }
                 match outcome {
                     Ok(()) => {
+                        if !same_root {
+                            view.emit_action(
+                                WorkspaceAction::PathRenamed {
+                                    from: plan.source.clone(),
+                                    to: plan.destination.clone(),
+                                },
+                                window,
+                                cx,
+                            );
+                            return;
+                        }
+                        view.workspace_mutation_revision =
+                            view.workspace_mutation_revision.wrapping_add(1);
+                        if view.operation_generation == generation {
+                            view.operation_task = None;
+                            view.operation_dialog = None;
+                        }
                         view.apply_moved_plan(&plan, window, cx);
-                        view.operation_dialog = None;
                     }
                     Err(error) => {
+                        if view.operation_generation != generation {
+                            return;
+                        }
+                        view.operation_task = None;
                         if let Some(dialog) = view.operation_dialog.as_mut() {
                             dialog.running = false;
                             dialog.executing = false;
@@ -443,16 +488,33 @@ impl WorkspaceSidebarView {
                 }
                 cx.notify();
             });
-        }));
+        })
+        .detach();
         cx.notify();
     }
 
     fn apply_created_plan(
         &mut self,
         plan: &WorkspaceCreatePlan,
+        entry_ignored: bool,
+        is_hidden: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 隐藏模式下新建隐藏条目时照常在标签页打开文件，但绝不向树写入不可见的悬空选中或固定空目录。
+        if is_hidden {
+            if plan.kind == WorkspaceCreateKind::File {
+                self.emit_action(
+                    WorkspaceAction::OpenCreatedFile {
+                        path: plan.path.clone(),
+                        target_pane: None,
+                    },
+                    window,
+                    cx,
+                );
+            }
+            return;
+        }
         let parent_dir = plan
             .path
             .parent()
@@ -464,21 +526,7 @@ impl WorkspaceSidebarView {
             .and_then(|tree| find_node_by_path(tree, &parent_dir))
             .map(|node| (node.ignored, !node.children_loaded))
             .unwrap_or((false, false));
-        let is_dir = plan.kind == WorkspaceCreateKind::Directory;
-        let entry_ignored = if parent_ignored {
-            true
-        } else {
-            let mut stack = GitIgnoreStack::new(&plan.root);
-            let mut ancestors: Vec<&Path> = parent_dir
-                .ancestors()
-                .filter(|ancestor| path_identity_is_within(ancestor, &plan.root))
-                .collect();
-            ancestors.reverse();
-            for ancestor in ancestors {
-                let _ = stack.push_dir(ancestor);
-            }
-            stack.is_entry_ignored(&plan.path, is_dir)
-        };
+        let entry_ignored = parent_ignored || entry_ignored;
         if let Some(tree) = self.file_tree.as_mut() {
             match plan.kind {
                 WorkspaceCreateKind::File => {
@@ -503,12 +551,13 @@ impl WorkspaceSidebarView {
                 .any(|p| path_identity_eq(p, &plan.path))
         {
             self.all_files.push(plan.path.clone());
+            self.file_index_revision = self.file_index_revision.wrapping_add(1);
         }
         self.bump_dir_mutation_version(&parent_dir);
         self.expand_ancestors(&plan.path);
         self.selected_path = Some(plan.path.clone());
         if parent_unloaded {
-            self.spawn_lazy_load_for_dir(&parent_dir, parent_ignored, cx);
+            self.enqueue_lazy_load(&parent_dir, parent_ignored, false, cx);
         }
         if plan.kind == WorkspaceCreateKind::File {
             self.emit_action(
@@ -599,13 +648,19 @@ impl WorkspaceSidebarView {
             .retain(|id| !is_descendant_node_id(id));
         self.loading_dirs
             .retain(|key| !path_identity_is_within(Path::new(key), deleted_path));
+        self.lazy_load_queue
+            .retain(|(path, _)| !path_identity_is_within(path, deleted_path));
         self.pinned_empty_directories
             .retain(|candidate| !path_identity_is_within(candidate, deleted_path));
         if let Some(parent) = parent_path.as_deref() {
             self.bump_dir_mutation_version(parent);
         }
+        let prev_files_len = self.all_files.len();
         self.all_files
             .retain(|candidate| !path_identity_is_within(candidate, deleted_path));
+        if self.all_files.len() != prev_files_len {
+            self.file_index_revision = self.file_index_revision.wrapping_add(1);
+        }
         if self
             .selected_path
             .as_deref()

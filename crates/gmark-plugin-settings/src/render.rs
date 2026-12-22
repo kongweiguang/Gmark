@@ -12,8 +12,8 @@
 
 use std::collections::BTreeMap;
 
-use gmark_plugin_sdk::NoticeLevel;
 use gmark_ui::{
+    controls::{Button, ButtonSize, ButtonVariant},
     theme::{SurfaceKind, Theme, ThemeManager, workbench::ResolvedVisualPreferences},
     visual_preferences::VisualPreferencesManager,
 };
@@ -416,16 +416,72 @@ impl SettingsView {
 
         if let Some(error) = self.save_error.as_ref() {
             let prefix = i18n.text("status_save_failed");
-            inner = inner.child(notice_banner(
-                "settings-save-error-banner",
-                NoticeLevel::Error,
-                SharedString::from(format!("{prefix}: {error}")),
-                cx.listener(|this, _, _window, cx| {
-                    this.save_error = None;
-                    cx.notify();
-                }),
-                theme,
-            ));
+            let retry_btn = Button::new("settings-save-error-retry")
+                .debug_selector("settings-save-error-retry")
+                .variant(ButtonVariant::Secondary)
+                .size(ButtonSize::Compact)
+                .icon("icon/ui/refresh.svg")
+                .label(i18n.text("btn_retry_save"))
+                .on_click(cx.listener(|this, _, _window, cx| {
+                    this.flush_pending_save_now(cx);
+                }));
+            inner = inner.child(
+                div()
+                    .id("settings-save-error-banner")
+                    .debug_selector(|| "settings-save-error-banner".to_owned())
+                    .w_full()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(wb.danger.opacity(0.45))
+                    .bg(wb.danger.opacity(0.10))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                svg()
+                                    .path("icon/ui/shield-alert.svg")
+                                    .size(px(14.0))
+                                    .flex_shrink_0()
+                                    .text_color(wb.danger),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_xs()
+                                    .text_color(wb.text_primary)
+                                    .child(SharedString::from(format!("{prefix}: {error}"))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(retry_btn)
+                            .child(
+                                Button::new("settings-save-error-banner-close")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ButtonSize::Compact)
+                                    .icon("icon/ui/close.svg")
+                                    .on_click(cx.listener(|this, _, _window, cx| {
+                                        this.save_error = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
         }
 
         if let Some((level, message)) = self.status_notice.as_ref() {

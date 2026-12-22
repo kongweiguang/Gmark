@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use gmark_ui::i18n::I18nStrings;
 use gpui::{ClipboardItem, Context, Pixels, Point, SharedString, Window};
 
-use super::paths::{paths_match, relative_display};
+use super::paths::{path_identity_eq, relative_display};
 use super::routing::WorkspaceAction;
 use super::tree::snapshot_path_is_directory;
 use super::view::{
@@ -54,7 +54,7 @@ impl WorkspaceSidebarView {
         let is_root = self
             .root
             .as_deref()
-            .is_some_and(|root| paths_match(root, &path));
+            .is_some_and(|root| path_identity_eq(root, &path));
         self.selected_path = Some(path.clone());
         let (target, items) = if is_directory {
             let mut items = vec![

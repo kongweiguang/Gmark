@@ -6,8 +6,10 @@ pub mod accessibility;
 pub mod actions;
 pub mod code_highlight;
 pub mod controls;
+pub mod extensions;
 pub mod i18n;
 pub mod motion;
+pub mod resize_drag;
 pub mod svg_size;
 pub mod text;
 pub mod text_editing;
@@ -17,6 +19,11 @@ pub mod visual_preferences;
 pub mod zoom_gesture;
 
 pub use controls::{centered_column_ratio, centered_column_width, ui_tooltip};
+pub use extensions::{
+    ExportTemplateManager, ExportTemplateReloadReport, OpenPolicyGlobal,
+    PREFERENCES_DEBOUNCE_DELAY, PreferencesFlushHandle, PreferencesStore, SnippetManager,
+};
+pub use resize_drag::{ResizeDragCoordinator, ResizeDragToken};
 pub use text::{
     HighlightCancellation, ImeCompositionOwner, ImeCompositionState, LineEdit, LineOperation,
     SourceLayoutCacheKey, SourceLayoutIdentity, SourceLayoutMeasurement, SourceLine,

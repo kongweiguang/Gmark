@@ -12,6 +12,8 @@
 mod accessibility_wiring;
 #[path = "composition_export.rs"]
 mod export_wiring;
+#[path = "composition_extensions.rs"]
+pub(crate) mod extensions_wiring;
 #[path = "composition_lifecycle.rs"]
 mod lifecycle_wiring;
 #[path = "composition_ports.rs"]
@@ -35,7 +37,7 @@ use gmark_plugin_markdown::{
     MarkdownOpenOptions, SharedMarkdownViewState, SharedRenderAssetManager,
     WorkspaceMarkdownProvider,
 };
-use gmark_plugin_media::{MediaHostHooks, MediaPluginFactory, StdSystemActionPort};
+use gmark_plugin_media::{MediaHostHooks, StdSystemActionPort};
 use gmark_plugin_source::SourceOpenOptions;
 use gmark_plugin_structured::StructuredOpenOptions;
 use gmark_plugin_typst::{TypstHostHooks, TypstRuntimePreferences, TypstWorkspaceRootProvider};
@@ -59,7 +61,7 @@ use export_wiring::{build_export_command_handler, build_save_as_prompt_handler};
 use lifecycle_wiring::{
     WorkspaceMarkdownSnapshot, build_external_drop_handler, build_typst_workspace_root_provider,
     build_workspace_markdown_provider, install_auto_save_observer, install_session_persistence,
-    install_window_observers, sync_workspace_markdown_snapshot,
+    install_window_observers, sync_workspace_markdown_snapshots,
 };
 #[cfg(not(target_os = "macos"))]
 use ports::build_menu_bar;
@@ -229,6 +231,7 @@ impl DesktopComposition {
                 });
             },
         );
+        let settings_wb = workbench.clone();
         MediaHostHooks {
             system_actions: Arc::new(StdSystemActionPort),
             document_service: Some(self.document_service.inner().clone()),
@@ -238,6 +241,9 @@ impl DesktopComposition {
             on_acquire_svg_lease: Some(on_acquire_svg_lease),
             on_svg_switch_to_source: Some(on_svg_switch_to_source),
             on_open_failure_retry: Some(on_open_failure_retry),
+            on_open_plugin_settings: Some(extensions_wiring::build_open_plugin_settings_hook(
+                settings_wb,
+            )),
         }
     }
 
@@ -285,15 +291,6 @@ impl DesktopComposition {
 
     pub(crate) fn recovery_dir(&self) -> Option<PathBuf> {
         self.recovery_dir.clone()
-    }
-
-    /// 为指定窗口构造携带完整 `MediaHostHooks` 的媒体与失败面插件工厂。
-    pub(crate) fn media_factory_for(
-        &self,
-        workbench: WeakEntity<Workbench>,
-        loading_policy: LoadingPolicy,
-    ) -> MediaPluginFactory {
-        MediaPluginFactory::with_hooks(self.media_hooks_for(workbench, loading_policy))
     }
 
     /// 构造完整的 `TypstHostHooks`（含共享 `DocumentService`、租约回调、恢复目录、实时工作区根提供器与运行期偏好同步）。
@@ -479,6 +476,8 @@ impl DesktopComposition {
             view.set_on_shell_action(Arc::clone(&shell_action));
             view
         });
+        let wb_factories = workbench.read(cx).factories().clone();
+        extensions_wiring::wire_palette_policy(&command_palette, &wb_factories, cx);
 
         #[cfg(not(target_os = "macos"))]
         let menu_bar = Some(build_menu_bar(
@@ -539,10 +538,20 @@ impl DesktopComposition {
 
         let md_sync_snapshot = Arc::clone(&window_md_snapshot);
         let latest_md_snapshot = Arc::clone(&self.latest_workspace_markdown);
+        let last_index_rev = std::cell::Cell::new(None::<u64>);
         window
             .observe(&workspace_sidebar, cx, move |sidebar, _window, cx| {
-                sync_workspace_markdown_snapshot(&sidebar, &md_sync_snapshot, cx);
-                sync_workspace_markdown_snapshot(&sidebar, &latest_md_snapshot, cx);
+                // 仅在文件索引修订变化时重建并排序快照，选中/滚动/悬停等 UI 通知保持 O(1)。
+                let rev = sidebar.read(cx).file_index_revision();
+                if last_index_rev.get() == Some(rev) {
+                    return;
+                }
+                last_index_rev.set(Some(rev));
+                sync_workspace_markdown_snapshots(
+                    &sidebar,
+                    &[&md_sync_snapshot, &latest_md_snapshot],
+                    cx,
+                );
             })
             .detach();
         install_auto_save_observer(workbench, window, cx);
@@ -560,6 +569,19 @@ impl DesktopComposition {
             window,
             cx,
         );
+    }
+
+    /// 返回当前全部存活窗口的命令面板弱引用句柄，供策略/片段变更广播刷新。
+    pub(crate) fn all_command_palettes(cx: &App) -> Vec<WeakEntity<CommandPaletteView>> {
+        cx.try_global::<WindowSlotsRegistry>()
+            .map(|registry| {
+                registry
+                    .windows
+                    .values()
+                    .map(|slots| slots.command_palette.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// 构造桌面宿主本地相对链接回调：支持格式在发起窗格内打开/复用并跳转锚点，其余回退系统默认应用。

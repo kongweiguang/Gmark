@@ -161,6 +161,9 @@ pub type SvgLeaseAcquireCallback =
 pub type OpenFailureRetryCallback =
     Arc<dyn Fn(PaneItemId, PathBuf, &mut Window, &mut App) -> Result<()> + Send + Sync>;
 
+/// Callback invoked when the user asks to open Plugin Settings focused on a disabled plugin ID.
+pub type OpenPluginSettingsCallback = Arc<dyn Fn(&str, &mut Window, &mut App) + Send + Sync>;
+
 /// Shared runtime hooks injected by the host or `MediaPluginFactory` into created views.
 #[derive(Clone)]
 pub struct MediaHostHooks {
@@ -172,6 +175,7 @@ pub struct MediaHostHooks {
     pub on_acquire_svg_lease: Option<SvgLeaseAcquireCallback>,
     pub on_svg_switch_to_source: Option<SvgSwitchToSourceCallback>,
     pub on_open_failure_retry: Option<OpenFailureRetryCallback>,
+    pub on_open_plugin_settings: Option<OpenPluginSettingsCallback>,
 }
 
 impl Default for MediaHostHooks {
@@ -185,6 +189,7 @@ impl Default for MediaHostHooks {
             on_acquire_svg_lease: None,
             on_svg_switch_to_source: None,
             on_open_failure_retry: None,
+            on_open_plugin_settings: None,
         }
     }
 }
@@ -206,6 +211,10 @@ impl std::fmt::Debug for MediaHostHooks {
             .field(
                 "has_open_failure_retry",
                 &self.on_open_failure_retry.is_some(),
+            )
+            .field(
+                "has_open_plugin_settings",
+                &self.on_open_plugin_settings.is_some(),
             )
             .finish()
     }

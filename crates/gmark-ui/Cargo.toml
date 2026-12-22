@@ -36,6 +36,7 @@ code-highlight-extra = [
 
 [dependencies]
 anyhow.workspace = true
+gmark-application = { path = "../gmark-application" }
 gmark-config = { path = "../gmark-config" }
 gmark-export = { path = "../gmark-export", default-features = false }
 gmark-i18n = { path = "../gmark-i18n" }
@@ -45,6 +46,7 @@ gpui_kit.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+toml.workspace = true
 unicode-segmentation.workspace = true
 
 [dev-dependencies]

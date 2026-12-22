@@ -23,8 +23,8 @@ pub use super::pane_sync::{
     sync_pane_tree_path_renamed,
 };
 use super::paths::{
-    canonicalize_parent_preserving_leaf, normalize_workspace_path, path_identity_eq,
-    path_identity_is_within, path_is_within, paths_match,
+    canonicalize_parent_preserving_leaf, is_symlink_or_junction, normalize_workspace_path,
+    path_identity_eq, path_identity_is_within, path_is_within, paths_match,
 };
 
 /// 回收站删除端口：生产壳注入平台回收站适配器，无头测试注入隔离目录端口而不触碰用户回收站。
@@ -144,7 +144,7 @@ impl WorkspaceCreatePlan {
     pub fn undo(&self) -> Result<()> {
         let metadata = fs::symlink_metadata(&self.path)
             .with_context(|| format!("created path no longer exists: '{}'", self.path.display()))?;
-        if metadata.file_type().is_symlink() {
+        if is_symlink_or_junction(&metadata) {
             bail!("created path was replaced by a symbolic link");
         }
         match self.kind {
@@ -230,7 +230,7 @@ impl WorkspaceMovePlan {
                     .with_context(|| format!("failed to inspect source '{}'", source.display()));
             }
         };
-        if is_symlink_or_reparse(&source_meta) {
+        if is_symlink_or_junction(&source_meta) {
             bail!("symbolic links cannot be moved from the workspace");
         }
 
@@ -268,16 +268,21 @@ impl WorkspaceMovePlan {
                 )
             });
         }
-        if source_meta.is_file() {
-            return move_regular_file_no_overwrite(&source, &destination);
+        // 使用平台级原子不覆盖原语一次性移动文件或目录，消除 hard_link + remove_file
+        // 双步操作在并发保存下丢失新版本数据的窗口。
+        match gmark_file_platform::rename_noreplace(&source, &destination) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                bail!("destination already exists: '{}'", destination.display())
+            }
+            Err(error) => Err(error).with_context(|| {
+                format!(
+                    "failed to move '{}' to '{}'",
+                    source.display(),
+                    destination.display()
+                )
+            }),
         }
-        fs::rename(&source, &destination).with_context(|| {
-            format!(
-                "failed to move '{}' to '{}'",
-                source.display(),
-                destination.display()
-            )
-        })
     }
 }
 
@@ -310,7 +315,7 @@ pub fn plan_workspace_move(
     }
     let metadata = fs::symlink_metadata(&source)
         .with_context(|| format!("failed to inspect source '{}'", source.display()))?;
-    if metadata.file_type().is_symlink() {
+    if is_symlink_or_junction(&metadata) {
         bail!("symbolic links cannot be moved from the workspace");
     }
     let dest_parent = destination
@@ -356,7 +361,7 @@ impl WorkspaceDeletePlan {
         }
         let metadata = fs::symlink_metadata(&path)
             .with_context(|| format!("failed to inspect deletion target '{}'", path.display()))?;
-        if metadata.file_type().is_symlink() {
+        if is_symlink_or_junction(&metadata) {
             bail!("symbolic links cannot be deleted from the workspace");
         }
         trash
@@ -375,7 +380,7 @@ pub fn plan_workspace_delete(root: &Path, path: &Path) -> Result<WorkspaceDelete
     }
     let metadata = fs::symlink_metadata(&resolved)
         .with_context(|| format!("failed to inspect deletion target '{}'", resolved.display()))?;
-    if metadata.file_type().is_symlink() {
+    if is_symlink_or_junction(&metadata) {
         bail!("symbolic links cannot be deleted from the workspace");
     }
     if !metadata.is_file() && !metadata.is_dir() {
@@ -393,23 +398,6 @@ fn is_windows_case_only_rename(source: &Path, destination: &Path) -> bool {
     cfg!(windows) && source != destination && path_identity_eq(source, destination)
 }
 
-/// 同时识别所有平台的符号链接与 Windows 重解析点（junction/挂载点）。
-fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
-}
-
 /// 执行移动前的目标校验：目标必须不存在；大小写重命名仅允许指向同一个既有条目。
 fn ensure_move_destination_available(
     destination: &Path,
@@ -421,7 +409,7 @@ fn ensure_move_destination_available(
             if !case_only_rename {
                 bail!("destination already exists: '{}'", destination.display());
             }
-            if is_symlink_or_reparse(&metadata) {
+            if is_symlink_or_junction(&metadata) {
                 bail!("symbolic links cannot be replaced in the workspace");
             }
             let source_canonical = fs::canonicalize(source)
@@ -437,76 +425,6 @@ fn ensure_move_destination_available(
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error)
             .with_context(|| format!("failed to inspect destination '{}'", destination.display())),
-    }
-}
-
-/// 以硬链接实现普通文件的独占移动，确保不覆盖并发出现的同名目标。
-///
-/// 链接成功后删除源路径；仅在跨卷或文件系统不支持硬链接时，重新确认目标不存在后才回退到 `rename`。
-fn move_regular_file_no_overwrite(source: &Path, destination: &Path) -> Result<()> {
-    match fs::hard_link(source, destination) {
-        Ok(()) => {
-            if let Err(error) = fs::remove_file(source) {
-                // 删除源失败时撤销刚建立的链接，避免留下重复文件条目。
-                let _ = fs::remove_file(destination);
-                return Err(error).with_context(|| {
-                    format!(
-                        "failed to remove source '{}' after linking to '{}'",
-                        source.display(),
-                        destination.display()
-                    )
-                });
-            }
-            Ok(())
-        }
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            bail!("destination already exists: '{}'", destination.display())
-        }
-        Err(error) if is_link_fallback_error(&error) => {
-            // 回退 rename 前再次确认目标未出现，缩小 Windows 上 rename 覆盖窗口。
-            match fs::symlink_metadata(destination) {
-                Ok(_) => bail!("destination already exists: '{}'", destination.display()),
-                Err(meta_error) if meta_error.kind() == io::ErrorKind::NotFound => {}
-                Err(meta_error) => {
-                    return Err(meta_error).with_context(|| {
-                        format!("failed to inspect destination '{}'", destination.display())
-                    });
-                }
-            }
-            fs::rename(source, destination).with_context(|| {
-                format!(
-                    "failed to move '{}' to '{}'",
-                    source.display(),
-                    destination.display()
-                )
-            })
-        }
-        Err(error) => Err(error).with_context(|| {
-            format!(
-                "failed to move '{}' to '{}'",
-                source.display(),
-                destination.display()
-            )
-        }),
-    }
-}
-
-/// 判断硬链接失败是否属于跨卷或文件系统不支持链接，可用于目标未存在时的安全回退。
-fn is_link_fallback_error(error: &io::Error) -> bool {
-    if matches!(
-        error.kind(),
-        io::ErrorKind::CrossesDevices | io::ErrorKind::Unsupported
-    ) {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        // Windows 部分文件系统以 ERROR_INVALID_FUNCTION / ERROR_NOT_SAME_DEVICE / ERROR_NOT_SUPPORTED 拒绝链接。
-        matches!(error.raw_os_error(), Some(1 | 17 | 50))
-    }
-    #[cfg(not(windows))]
-    {
-        false
     }
 }
 

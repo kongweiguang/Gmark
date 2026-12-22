@@ -257,17 +257,25 @@ pub(super) fn fork_media_item(
             )
         }
         MediaPaneItemKind::OpenFailure(view) => {
-            let (path, failure_kind, message, hooks) = {
+            let (path, failure_kind, plugin_disabled, message, hooks) = {
                 let current = view.read(cx);
                 (
                     current.path().to_path_buf(),
                     current.kind().clone(),
+                    current.plugin_disabled().cloned(),
                     current.message().to_owned(),
                     current.hooks(),
                 )
             };
-            let forked =
-                cx.new(|cx| OpenFailureView::new(next_id, path, failure_kind, message, hooks, cx));
+            let forked = if let Some(disabled) = plugin_disabled {
+                cx.new(|cx| {
+                    OpenFailureView::with_plugin_disabled(
+                        next_id, path, disabled, message, hooks, cx,
+                    )
+                })
+            } else {
+                cx.new(|cx| OpenFailureView::new(next_id, path, failure_kind, message, hooks, cx))
+            };
             Ok(MediaPaneItemHandle::open_failure(next_id, forked).into_any_item())
         }
     }

@@ -28,7 +28,8 @@ pub use gmark_plugin_sdk::{
     DocumentMenuEntry, DocumentOpenRequest, DocumentPluginFactory, ExportPayload, MenuContribution,
     NoticeLevel, OutlineContribution, OutlineEntryContribution, OverlayMenuEntry, OverlayRequest,
     PaneItemEvent, PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy,
-    PluginFactoryRegistry, PluginFactoryRegistryError, PluginHostContext, PreparedSave, SaveMode,
+    PluginContributionError, PluginContributionRegistry, PluginFactoryRegistry,
+    PluginFactoryRegistryError, PluginHostContext, PreparedSave, SaveMode,
     SettingsSectionContribution, SidebarPanelContribution, SplitViewHost, SplitViewState,
     StatusBarContribution, StatusBarSegment, SymbolNavigationAnchor, SymbolNavigationRequest,
 };
@@ -51,7 +52,8 @@ pub use pane_tree::{
     DEFAULT_SPLIT_RATIO, FocusDirection, MAX_PANES, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, PaneError,
     PaneId, PaneLeafState, PaneNode, PaneRect, PaneSplitDirection, PaneTabEntry, PaneTree,
     RATIO_KEYBOARD_DELTA, RATIO_KEYBOARD_SHIFT_DELTA, SessionChromeMetadata, SplitAxis, TabId,
-    collect_pane_rects, restore_pane_tree_session, serialize_pane_tree_session,
+    collect_pane_rects, restore_pane_tree_session, restore_pane_tree_session_with_requests,
+    serialize_pane_tree_session,
 };
 pub use settings::{GlobalEditorSettings, GlobalLoadingPolicy};
 pub use tabs::{

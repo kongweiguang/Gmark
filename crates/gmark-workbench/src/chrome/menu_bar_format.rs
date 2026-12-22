@@ -5,8 +5,11 @@
 //! 严格保持五层架构纯净：本模块只消费 `FormatId`、`DocumentCapabilities` 与插件声明式
 //! `DocumentMenuContribution` DTO，不依赖任何 `gmark-plugin-*`。
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
+use gmark_application::DocumentPluginRegistry;
 use gmark_document_core::FormatId;
 use gmark_ui::{
     actions::{ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys},
@@ -22,6 +25,27 @@ use crate::i18n::is_chinese_strings;
 
 use super::menu_bar_model::{MenuBarItem, TopLevelMenu};
 
+/// 将历史 `"jsonl"` 别名归一到规范的 `FormatId::JSON_LINES` 字符串标识。
+fn canonical_format_key(format_id: &FormatId) -> &str {
+    match format_id.as_str() {
+        "jsonl" => "json_lines",
+        other => other,
+    }
+}
+
+/// 查询声明指定格式的内置所属插件 ID（进程级缓存，零重复装配）。
+pub(crate) fn owning_plugin_id_for_format(format_id: &FormatId) -> Option<&'static str> {
+    static REGISTRY: OnceLock<DocumentPluginRegistry> = OnceLock::new();
+    let registry = REGISTRY.get_or_init(DocumentPluginRegistry::builtin_default);
+    let canonical = canonical_format_key(format_id);
+    registry
+        .plugin_for_format(canonical)
+        .and_then(|descriptor| match descriptor.id {
+            Cow::Borrowed(id) => Some(id),
+            Cow::Owned(_) => None,
+        })
+}
+
 /// 按焦点文档格式与可选插件菜单贡献构造紧贴在「帮助」之前的专属顶级菜单（默认快捷键表）。
 ///
 /// 无焦点文档（`None`）或聚焦于非文档工具页（`FormatId::SETTINGS` / `FormatId::OPEN_FAILURE`）
@@ -32,7 +56,13 @@ pub fn build_format_top_level_menu(
     custom: Option<&DocumentMenuContribution>,
     strings: &I18nStrings,
 ) -> Option<TopLevelMenu> {
-    build_format_top_level_menu_with_shortcuts(format_id, custom, strings, &BTreeMap::new())
+    build_format_top_level_menu_with_policy(
+        format_id,
+        custom,
+        strings,
+        &BTreeMap::new(),
+        &BTreeSet::new(),
+    )
 }
 
 /// 按焦点文档格式、插件贡献与用户快捷键覆盖构造第 4 顶级格式菜单。
@@ -43,6 +73,33 @@ pub fn build_format_top_level_menu_with_shortcuts(
     strings: &I18nStrings,
     shortcut_overrides: &BTreeMap<String, Vec<String>>,
 ) -> Option<TopLevelMenu> {
+    build_format_top_level_menu_with_policy(
+        format_id,
+        custom,
+        strings,
+        shortcut_overrides,
+        &BTreeSet::new(),
+    )
+}
+
+/// 按焦点文档格式、插件贡献、用户快捷键覆盖与禁用插件集合构造第 4 顶级格式菜单。
+///
+/// 若当前格式所属插件在 `disabled_plugins` 中，即使 `custom` 为 `None` 或传入了旧贡献，
+/// 均直接返回 `None`，绝不回退到硬编码格式菜单导致已禁用插件菜单残留。
+#[must_use]
+pub fn build_format_top_level_menu_with_policy(
+    format_id: Option<FormatId>,
+    custom: Option<&DocumentMenuContribution>,
+    strings: &I18nStrings,
+    shortcut_overrides: &BTreeMap<String, Vec<String>>,
+    disabled_plugins: &BTreeSet<String>,
+) -> Option<TopLevelMenu> {
+    if let Some(format) = format_id.as_ref()
+        && owning_plugin_id_for_format(format).is_some_and(|pid| disabled_plugins.contains(pid))
+    {
+        return None;
+    }
+
     if let Some(contribution) = custom {
         return Some(TopLevelMenu {
             id: contribution.id.clone(),
@@ -57,27 +114,30 @@ pub fn build_format_top_level_menu_with_shortcuts(
 
     let format = format_id?;
     let chinese = is_chinese_strings(strings);
-    match format.as_str() {
-        "settings" | "open_failure" => None,
-        "markdown" => Some(build_markdown_menu(strings, chinese, shortcut_overrides)),
-        "json" => Some(build_json_menu(strings, chinese)),
-        "json_lines" | "jsonl" => Some(build_jsonl_menu(strings, chinese)),
-        "csv" => Some(build_delimited_menu(
+    let canonical = canonical_format_key(&format);
+    match canonical {
+        id if id == FormatId::SETTINGS.as_str() || id == FormatId::OPEN_FAILURE.as_str() => None,
+        id if id == FormatId::MARKDOWN.as_str() => {
+            Some(build_markdown_menu(strings, chinese, shortcut_overrides))
+        }
+        id if id == FormatId::JSON.as_str() => Some(build_json_menu(strings, chinese)),
+        id if id == FormatId::JSON_LINES.as_str() => Some(build_jsonl_menu(strings, chinese)),
+        id if id == FormatId::CSV.as_str() => Some(build_delimited_menu(
             "menu.format.csv",
             "CSV",
             strings,
             chinese,
         )),
-        "tsv" => Some(build_delimited_menu(
+        id if id == FormatId::TSV.as_str() => Some(build_delimited_menu(
             "menu.format.tsv",
             "TSV",
             strings,
             chinese,
         )),
-        "svg" => Some(build_svg_menu(strings, chinese)),
-        "typst" => Some(build_typst_menu(strings, chinese)),
-        "image" => Some(build_image_menu(strings, chinese)),
-        "pdf" => Some(build_pdf_menu(strings, chinese)),
+        id if id == FormatId::SVG.as_str() => Some(build_svg_menu(strings, chinese)),
+        id if id == FormatId::TYPST.as_str() => Some(build_typst_menu(&format, strings, chinese)),
+        id if id == FormatId::IMAGE.as_str() => Some(build_image_menu(strings, chinese)),
+        id if id == FormatId::PDF.as_str() => Some(build_pdf_menu(strings, chinese)),
         _ => Some(build_text_menu(strings)),
     }
 }
@@ -344,8 +404,13 @@ fn build_delimited_menu(
 }
 
 /// 构造 Typst 专属回退顶级菜单：覆盖三模式、编译/错误导航、插入子菜单与 Markdown/PDF/PNG/SVG/选区导出。
-fn build_typst_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
+fn build_typst_menu(format: &FormatId, strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
     let pick = |zh, en| if chinese { zh } else { en };
+    let typst_req = if format.as_str() == FormatId::TYPST.as_str() {
+        CommandCapabilityRequirement::Always
+    } else {
+        CommandCapabilityRequirement::Never
+    };
     let mode_split = typst_export_i18n(strings, "format_menu_mode_split");
     let mode_source = typst_export_i18n(strings, "format_menu_mode_source");
     let mode_preview = typst_export_i18n(strings, "format_menu_mode_preview");
@@ -389,21 +454,21 @@ fn build_typst_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
                 "menu.format.typst.recompile",
                 pick("重新编译 Typst", "Recompile Typst"),
                 None,
-                CommandCapabilityRequirement::ExportMarkdown,
+                typst_req,
                 DocumentCommand::Custom("typst.recompile".to_owned()),
             ),
             doc_item(
                 "menu.format.typst.jump_to_preview",
                 &typst_export_i18n(strings, "action_jump_to_preview"),
                 None,
-                CommandCapabilityRequirement::ExportMarkdown,
+                typst_req,
                 DocumentCommand::Custom("typst.jump_to_preview".to_owned()),
             ),
             doc_item(
                 "menu.format.typst.next_error",
                 pick("下一个错误", "Next Error"),
                 None,
-                CommandCapabilityRequirement::ExportMarkdown,
+                typst_req,
                 DocumentCommand::Custom("typst.next_error".to_owned()),
             ),
             MenuBarItem::Separator,

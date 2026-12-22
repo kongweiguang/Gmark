@@ -218,6 +218,7 @@ impl Workbench {
                                     failure_kind: None,
                                     message: detail,
                                     notice_level: NoticeLevel::Error,
+                                    replace_tab: None,
                                 },
                                 window,
                                 cx,
@@ -351,15 +352,24 @@ impl Workbench {
             policy,
         } = open;
         let normalized = normalize_workspace_path(&path);
+        let mut stale_failure_tab: Option<(PaneId, TabId)> = None;
         if let Some((existing_pane, existing_tab)) =
             find_existing_tab_normalized(self, &normalized, target_pane, cx)
         {
-            self.set_active_tab(existing_pane, existing_tab, window, cx)?;
-            return Ok(WorkspaceOpenResult::ReusedExisting {
-                pane_id: existing_pane,
-                tab_id: existing_tab,
-                path: normalized,
-            });
+            let is_open_failure = self
+                .pane_tree()
+                .tab(existing_pane, existing_tab)
+                .is_some_and(|entry| entry.item.format_id() == FormatId::OPEN_FAILURE);
+            if !is_open_failure {
+                self.set_active_tab(existing_pane, existing_tab, window, cx)?;
+                return Ok(WorkspaceOpenResult::ReusedExisting {
+                    pane_id: existing_pane,
+                    tab_id: existing_tab,
+                    path: normalized,
+                });
+            }
+            // 旧的失败占位标签在重新打开时不得短路为复用：继续经 `OpenRouter` 重路由并原地替换。
+            stale_failure_tab = Some((existing_pane, existing_tab));
         }
 
         // 保持 `route_outcome`（及其持有的 `DocumentLease`）在工厂创建 `AnyPaneItem` 期间存活，
@@ -379,6 +389,7 @@ impl Workbench {
                     &route.plan.initial_view,
                 ),
                 entry_point,
+                stale_failure_tab,
                 window,
                 cx,
             ),
@@ -390,6 +401,7 @@ impl Workbench {
                     &route.plan.initial_view,
                 ),
                 entry_point,
+                stale_failure_tab,
                 window,
                 cx,
             ),
@@ -401,6 +413,7 @@ impl Workbench {
                     &route.plan.initial_view,
                 ),
                 entry_point,
+                stale_failure_tab,
                 window,
                 cx,
             ),
@@ -412,6 +425,7 @@ impl Workbench {
                     pane_id,
                     (&FormatId::PLAIN_TEXT, &route.open.file_path, &paged_view),
                     entry_point,
+                    stale_failure_tab,
                     window,
                     cx,
                 )
@@ -420,6 +434,7 @@ impl Workbench {
                 pane_id,
                 (&route.format_id, &route.path, &route.plan.initial_view),
                 entry_point,
+                stale_failure_tab,
                 window,
                 cx,
             ),
@@ -427,6 +442,7 @@ impl Workbench {
                 pane_id,
                 (&route.format_id, &route.path, &route.plan.initial_view),
                 entry_point,
+                stale_failure_tab,
                 window,
                 cx,
             ),
@@ -444,6 +460,7 @@ impl Workbench {
                         failure_kind: Some(failure_kind),
                         message: message.clone(),
                         notice_level: NoticeLevel::Warning,
+                        replace_tab: stale_failure_tab,
                     },
                     window,
                     cx,
@@ -474,6 +491,7 @@ impl Workbench {
                         failure_kind: None,
                         message: message.clone(),
                         notice_level: NoticeLevel::Error,
+                        replace_tab: stale_failure_tab,
                     },
                     window,
                     cx,
@@ -507,6 +525,7 @@ impl Workbench {
             failure_kind,
             message,
             notice_level,
+            replace_tab,
         } = args;
         if self
             .factories()
@@ -515,9 +534,16 @@ impl Workbench {
         {
             let request = build_open_failure_request(path, entry_point, failure_kind, &message);
             let item = self.factories().create_item(request, window, cx)?;
-            let tab_id = self.open_item_in_pane(pane_id, item.clone(), true, cx)?;
-            let handle = item.focus_handle(cx);
-            window.focus(&handle, cx);
+            let tab_id = if let Some((old_pane, old_tab)) = replace_tab {
+                let _ = self.replace_tab_item(old_pane, old_tab, item, window, cx)?;
+                self.set_active_tab(old_pane, old_tab, window, cx)?;
+                old_tab
+            } else {
+                let tab_id = self.open_item_in_pane(pane_id, item.clone(), true, cx)?;
+                let handle = item.focus_handle(cx);
+                window.focus(&handle, cx);
+                tab_id
+            };
             return Ok(Some(tab_id));
         }
         self.push_notice(notice_level, SharedString::from(message), cx);
@@ -529,6 +555,7 @@ impl Workbench {
         pane_id: PaneId,
         target: (&FormatId, &Path, &DocumentViewId),
         entry_point: OpenEntryPoint,
+        stale_failure_tab: Option<(PaneId, TabId)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<WorkspaceOpenResult> {
@@ -537,7 +564,14 @@ impl Workbench {
         let mut request =
             DocumentOpenRequest::for_path(format_id.clone(), resolved_path.clone(), entry_point);
         request.initial_view = Some(initial_view.clone());
-        self.create_and_focus_routed_item(pane_id, request, resolved_path, window, cx)
+        self.create_and_focus_routed_item(
+            pane_id,
+            request,
+            resolved_path,
+            stale_failure_tab,
+            window,
+            cx,
+        )
     }
 
     fn create_and_focus_routed_item(
@@ -545,16 +579,26 @@ impl Workbench {
         pane_id: PaneId,
         request: DocumentOpenRequest,
         resolved_path: PathBuf,
+        stale_failure_tab: Option<(PaneId, TabId)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<WorkspaceOpenResult> {
         let format_id = request.format_id.clone();
         let item = self.factories().create_item(request, window, cx)?;
-        let tab_id = self.open_item_in_pane(pane_id, item.clone(), true, cx)?;
-        let handle = item.focus_handle(cx);
-        window.focus(&handle, cx);
+        let (result_pane, tab_id) = if let Some((old_pane, old_tab)) = stale_failure_tab
+            && format_id != FormatId::OPEN_FAILURE
+        {
+            let _ = self.replace_tab_item(old_pane, old_tab, item.clone(), window, cx)?;
+            self.set_active_tab(old_pane, old_tab, window, cx)?;
+            (old_pane, old_tab)
+        } else {
+            let tab_id = self.open_item_in_pane(pane_id, item.clone(), true, cx)?;
+            let handle = item.focus_handle(cx);
+            window.focus(&handle, cx);
+            (pane_id, tab_id)
+        };
         Ok(WorkspaceOpenResult::OpenedNew {
-            pane_id,
+            pane_id: result_pane,
             tab_id,
             format_id,
             path: resolved_path,

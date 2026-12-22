@@ -18,8 +18,8 @@ use gmark_application::{
 use gmark_config::{AppDirs, WorkspaceSession, WorkspaceSessionStore};
 use gmark_document_core::{DocumentBackendKind, DocumentViewId, FormatId, LoadingPolicy};
 use gmark_plugin_media::{
-    MEDIA_PLUGIN_ID, MediaPluginFactory, MediaRouteOpenResult, MediaRouteRequest, MediaViewKind,
-    MediaViewState,
+    MEDIA_FORMAT_IDS, MEDIA_PLUGIN_ID, MediaPluginFactory, MediaRouteOpenResult, MediaRouteRequest,
+    MediaViewKind, MediaViewState, OPEN_FAILURE_PLUGIN_ID, OpenFailurePluginFactory,
 };
 use gmark_workbench::{
     AnyPaneItem, CloseRequestOutcome, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory,
@@ -72,23 +72,30 @@ impl DocumentPluginFactory for StubNonMediaFactory {
 fn media_plugin_factory_registers_and_validates_with_builtin_registry() {
     let descriptors = DocumentPluginRegistry::builtin_default();
     let mut registry = PluginFactoryRegistry::new();
-
     let media_factory = Arc::new(MediaPluginFactory::new());
+    let open_failure_factory = Arc::new(OpenFailurePluginFactory::new());
+    assert_eq!(MEDIA_FORMAT_IDS, [FormatId::IMAGE, FormatId::SVG]);
+    assert_eq!(
+        open_failure_factory.descriptor().id.as_ref(),
+        OPEN_FAILURE_PLUGIN_ID
+    );
     registry
         .register(media_factory)
         .expect("register MediaPluginFactory");
+    registry
+        .register(open_failure_factory)
+        .expect("register OpenFailurePluginFactory");
     for descriptor in descriptors.all() {
-        if descriptor.id == MEDIA_PLUGIN_ID {
+        if descriptor.id == MEDIA_PLUGIN_ID || descriptor.id == OPEN_FAILURE_PLUGIN_ID {
             continue;
         }
         registry
             .register(Arc::new(StubNonMediaFactory::new(descriptor.clone())))
             .expect("register stub sibling factory");
     }
-
     registry
         .validate_content_factories(&descriptors)
-        .expect("MediaPluginFactory must cover all media formats in builtin registry");
+        .expect("validate factories");
     assert!(registry.factory_for(FormatId::IMAGE).is_some());
     assert!(registry.factory_for(FormatId::SVG).is_some());
     assert!(registry.factory_for(FormatId::OPEN_FAILURE).is_some());

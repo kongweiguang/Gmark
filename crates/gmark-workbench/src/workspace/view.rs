@@ -6,7 +6,7 @@
 //! 异步文件操作弹窗在 `view_ops.rs`。
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex,
@@ -178,6 +178,12 @@ pub struct WorkspaceSidebarView {
     pub(super) dir_mutation_versions: HashMap<String, u64>,
     /// Normalized path keys of directories currently running an in-flight lazy load.
     pub(super) loading_dirs: HashSet<String>,
+    /// Bounded FIFO/priority queue for pending lazy directory loads (`(dir_path, parent_ignored)`).
+    pub(super) lazy_load_queue: VecDeque<(PathBuf, bool)>,
+    /// Monotonic revision bumped on every successful disk mutation in the current root.
+    pub(super) workspace_mutation_revision: u64,
+    /// Monotonic revision bumped whenever `all_files` changes (scan, lazy merge, create, delete).
+    pub(super) file_index_revision: u64,
     pub(super) root: Option<PathBuf>,
     pub(super) file_tree: Option<WorkspaceTreeNode>,
     /// Cached flattened rows rebuilt only on tree/expansion changes for O(1) virtualized rendering.
@@ -246,6 +252,9 @@ impl WorkspaceSidebarView {
             truncated_dir_ids: HashSet::new(),
             dir_mutation_versions: HashMap::new(),
             loading_dirs: HashSet::new(),
+            lazy_load_queue: VecDeque::new(),
+            workspace_mutation_revision: 0,
+            file_index_revision: 0,
             root: None,
             file_tree: None,
             cached_visible_rows: Arc::new(Vec::new()),
@@ -320,6 +329,8 @@ impl WorkspaceSidebarView {
             // 新扫描完成前后都不得继续显示或路由旧工作区行。
             self.file_tree = None;
             self.all_files.clear();
+            self.file_index_revision = self.file_index_revision.wrapping_add(1);
+            self.workspace_mutation_revision = 0;
             self.pinned_empty_directories.clear();
             self.cached_visible_rows = Arc::new(Vec::new());
             self.has_visible_truncated_dir = false;
@@ -336,6 +347,7 @@ impl WorkspaceSidebarView {
         self.expanded.clear();
         self.truncated_dir_ids.clear();
         self.loading_dirs.clear();
+        self.lazy_load_queue.clear();
         self.dir_mutation_versions.clear();
         self.pending_reveal_target = None;
         self.rebuild_visible_rows();
@@ -378,6 +390,8 @@ impl WorkspaceSidebarView {
         let generation = self.scan_generation.wrapping_add(1);
         self.scan_generation = generation;
         self.tree_revision = TreeRevision::new(&root, generation);
+        let start_mutation_revision = self.workspace_mutation_revision;
+        let origin_root_key = path_identity_key(&root);
         // Fresh cancel flag for the next generation of lazy loads.
         self.lazy_cancel = Some(Arc::new(AtomicBool::new(false)));
         self.pending_reveal_target = None;
@@ -397,6 +411,17 @@ impl WorkspaceSidebarView {
                 view.scan_task = None;
                 match scanned {
                     Ok(result) => {
+                        let same_root = view.root.as_deref().map(path_identity_key).as_deref()
+                            == Some(origin_root_key.as_str());
+                        if same_root && view.workspace_mutation_revision != start_mutation_revision
+                        {
+                            // 全量扫描期间发生了成功的磁盘变更：绝不用过期快照覆盖增量树，
+                            // 改为保留当前树并合并触发一次替代重扫。
+                            if let Some(current_root) = view.root.clone() {
+                                view.start_scan(current_root, cx);
+                            }
+                            return;
+                        }
                         view.apply_scan_result(result, generation, cx);
                     }
                     Err(error) => {
@@ -412,12 +437,13 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// Cancels all in-flight lazy directory loads by signalling the shared cancel flag.
+    /// Cancels all in-flight lazy directory loads and clears pending queue entries.
     fn cancel_all_lazy_loads(&mut self) {
         if let Some(cancel) = self.lazy_cancel.take() {
             cancel.store(true, Ordering::Release);
         }
         self.loading_dirs.clear();
+        self.lazy_load_queue.clear();
     }
 
     /// 切换工作区侧栏标签（文件树 / 全文搜索）。
@@ -488,7 +514,9 @@ impl WorkspaceSidebarView {
             self.truncated_dir_ids.insert(node_id);
         }
         self.loading_dirs.clear();
+        self.lazy_load_queue.clear();
         self.dir_mutation_versions.clear();
+        self.file_index_revision = self.file_index_revision.wrapping_add(1);
         self.expanded.insert(root_id);
         self.applied_revision = applied_revision;
         self.scan_state = WorkspaceScanState::Ready { generation };
@@ -537,10 +565,30 @@ impl WorkspaceSidebarView {
         &self.tree_revision
     }
 
+    /// 返回文件索引修订号；供链接补全等消费者在普通 UI 通知时执行 O(1) 跳过。
+    #[must_use]
+    pub fn file_index_revision(&self) -> u64 {
+        self.file_index_revision
+    }
+
     /// 返回当前外部拖放复制的本地化反馈通知（`(is_warning, message)`）。
     #[must_use]
     pub fn drop_copy_notice(&self) -> Option<&(bool, String)> {
         self.drop_copy_notice.as_ref()
+    }
+
+    /// 关闭外部拖放复制反馈条。
+    pub fn dismiss_drop_copy_notice(&mut self, cx: &mut Context<Self>) {
+        if self.drop_copy_notice.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// 关闭侧栏操作错误反馈条。
+    pub fn dismiss_operation_error(&mut self, cx: &mut Context<Self>) {
+        if self.operation_error.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// 切换侧栏展开/收起状态。

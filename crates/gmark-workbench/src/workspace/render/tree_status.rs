@@ -29,9 +29,9 @@ pub(super) fn render_scan_truncation_notice(
         "File tree too large, showing partial results".into()
     };
     let tooltip: SharedString = if zh {
-        "部分目录已延后加载，展开时会按需读取".into()
+        "当前展开目录包含过多条目或部分子项无法读取，仅显示前段结果".into()
     } else {
-        "Some folders are deferred and load on demand when expanded".into()
+        "An expanded folder exceeded the entry limit or could not be fully read; showing partial results".into()
     };
 
     div()

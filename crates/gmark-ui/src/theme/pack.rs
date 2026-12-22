@@ -6,7 +6,10 @@
 //! 同时支持从用户 `themes_dir` 扫描 `.json`/`.toml` 主题包、`extends` 局部覆写、
 //! 循环继承拦截与 256 KiB 体积上限保护。
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +19,8 @@ use super::{
     pack_colors::ThemePackColors,
     pack_io::{
         MAX_EXTENDS_DEPTH, PACK_SCHEMA_VERSION, PackError, PackFormat, PackLoadDiagnostic,
-        list_pack_files, parse_pack_text, read_bounded_pack_file, validate_pack_id,
+        list_pack_files, pack_error_diagnostic_message, parse_pack_text, read_bounded_pack_file,
+        validate_pack_id,
     },
 };
 
@@ -197,6 +201,7 @@ type BuiltinNativeSpec = (
 struct ThemeEntry {
     summary: ThemeSummary,
     source: ThemeSource,
+    source_path: Option<PathBuf>,
 }
 
 /// 管理全部内置主题与用户外置主题包的注册表，支持 `extends` 继承链展开与热重载。
@@ -312,6 +317,7 @@ impl ThemePackRegistry {
                         is_builtin: true,
                     },
                     source: ThemeSource::BuiltinNative(builder),
+                    source_path: None,
                 },
             );
         }
@@ -334,39 +340,59 @@ impl ThemePackRegistry {
                     ThemeEntry {
                         summary,
                         source: ThemeSource::Pack(Box::new(pack)),
+                        source_path: None,
                     },
                 );
             }
         }
     }
 
-    /// 重新扫描用户主题目录并刷新注册表，非法文件记录至诊断列表而不中断加载。
+    /// 重新扫描用户主题目录并刷新注册表；目录级 IO/符号链接错误会保留上一份已加载快照。
     pub fn reload_from_dir(&mut self, dir: Option<&Path>) {
-        *self = Self::with_builtins();
         let Some(dir) = dir else {
+            *self = Self::with_builtins();
             return;
         };
         let files = match list_pack_files(dir) {
             Ok(files) => files,
             Err(error) => {
-                self.diagnostics.push(PackLoadDiagnostic {
+                self.diagnostics = vec![PackLoadDiagnostic {
                     path: dir.to_path_buf(),
-                    message: error.to_string(),
-                });
+                    message: pack_error_diagnostic_message(&error, dir),
+                }];
                 return;
             }
         };
+        let mut candidate = Self::with_builtins();
+        let mut seen_ids: BTreeMap<String, PathBuf> = BTreeMap::new();
         let mut staged = Vec::new();
         for path in files {
             match ThemePack::from_file(&path) {
-                Ok((_format, _raw, pack)) => staged.push((path, pack)),
-                Err(error) => self.diagnostics.push(PackLoadDiagnostic {
+                Ok((_format, _raw, pack)) => {
+                    if let Some(existing) = seen_ids.get(&pack.id) {
+                        let existing_name = existing
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| existing.display().to_string());
+                        candidate.diagnostics.push(PackLoadDiagnostic {
+                            path,
+                            message: format!(
+                                "duplicate theme pack id '{}' (already loaded from '{existing_name}')",
+                                pack.id
+                            ),
+                        });
+                        continue;
+                    }
+                    seen_ids.insert(pack.id.clone(), path.clone());
+                    staged.push((path, pack));
+                }
+                Err(error) => candidate.diagnostics.push(PackLoadDiagnostic {
+                    message: pack_error_diagnostic_message(&error, &path),
                     path,
-                    message: error.to_string(),
                 }),
             }
         }
-        for (_path, pack) in &staged {
+        for (path, pack) in &staged {
             let summary = ThemeSummary {
                 id: pack.id.clone(),
                 name: pack.name.clone(),
@@ -374,32 +400,34 @@ impl ThemePackRegistry {
                 appearance: pack.appearance,
                 is_builtin: false,
             };
-            self.entries.insert(
+            candidate.entries.insert(
                 pack.id.clone(),
                 ThemeEntry {
                     summary,
                     source: ThemeSource::Pack(Box::new(pack.clone())),
+                    source_path: Some(path.clone()),
                 },
             );
         }
         let mut invalid_ids = Vec::new();
         for (path, pack) in &staged {
-            if let Err(error) = self.resolve_theme(&pack.id) {
-                self.diagnostics.push(PackLoadDiagnostic {
+            if let Err(error) = candidate.resolve_theme(&pack.id) {
+                candidate.diagnostics.push(PackLoadDiagnostic {
                     path: path.clone(),
-                    message: error.to_string(),
+                    message: pack_error_diagnostic_message(&error, path),
                 });
                 invalid_ids.push(pack.id.clone());
             }
         }
         for id in invalid_ids {
-            self.entries.remove(&id);
+            candidate.entries.remove(&id);
         }
         // 恢复可能被无效用户包遮蔽的内置主题。
         let builtins = Self::with_builtins();
         for (id, entry) in builtins.entries {
-            self.entries.entry(id).or_insert(entry);
+            candidate.entries.entry(id).or_insert(entry);
         }
+        *self = candidate;
     }
 
     /// 注册单个用户主题包并立刻校验 `extends` 链完整性；失败时回滚不污染注册表。
@@ -418,6 +446,7 @@ impl ThemePackRegistry {
             ThemeEntry {
                 summary: summary.clone(),
                 source: ThemeSource::Pack(Box::new(pack)),
+                source_path: None,
             },
         );
         if let Err(error) = self.resolve_theme(&id) {
@@ -432,6 +461,35 @@ impl ThemePackRegistry {
             return Err(error);
         }
         Ok(summary)
+    }
+
+    /// 返回指定用户主题包的真实磁盘加载路径（内置或内存注册包返回 `None`）。
+    #[must_use]
+    pub fn source_path(&self, id: &str) -> Option<&Path> {
+        self.entries
+            .get(id)
+            .and_then(|entry| entry.source_path.as_deref())
+    }
+
+    /// 按精确 ID 将指定主题导出为格式化 Hex JSON 文本（从不回退到激活主题）。
+    pub fn export_pack_json(&self, id: &str) -> Result<String, PackError> {
+        let entry = self
+            .entries
+            .get(id)
+            .ok_or_else(|| PackError::NotFound { id: id.to_owned() })?;
+        match &entry.source {
+            ThemeSource::Pack(pack) => pack.to_json_pretty(),
+            ThemeSource::BuiltinNative(builder) => {
+                let theme = builder();
+                ThemePack::from_theme(
+                    entry.summary.id.clone(),
+                    entry.summary.name.clone(),
+                    entry.summary.author.clone(),
+                    &theme,
+                )
+                .to_json_pretty()
+            }
+        }
     }
 
     /// 按主题 ID 解析最终 `Theme` 实例，展开任意深度的 `extends` 继承并检测循环。

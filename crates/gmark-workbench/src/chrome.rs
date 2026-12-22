@@ -13,7 +13,6 @@ pub mod command_palette_catalog;
 mod command_palette_code_reading;
 mod command_palette_defaults;
 mod command_palette_render;
-mod command_palette_workspace;
 pub mod menu_bar;
 mod menu_bar_defaults;
 mod menu_bar_format;
@@ -42,22 +41,26 @@ use crate::overlay::TransientOverlayState;
 use crate::pane_tree::{PaneId, TabId};
 
 pub use command_palette::{
-    CommandPaletteExecution, CommandPaletteSurfaceStyle, CommandPaletteView, ShellActionCallback,
-    command_palette_surface_style,
+    CommandPaletteExecution, CommandPaletteSurfaceStyle, CommandPaletteView,
+    DisabledPluginsProvider, ShellActionCallback, command_palette_surface_style,
 };
 pub use command_palette_catalog::{
     CommandCapabilityRequirement, PaletteAction, PaletteCommandDescriptor, ResolvedPaletteCommand,
-    ShellChromeAction, default_command_palette_catalog, default_command_palette_catalog_localized,
-    filter_resolved_commands, fuzzy_match_score, resolve_palette_commands,
+    ShellChromeAction, contribution_to_descriptor, default_command_palette_catalog,
+    default_command_palette_catalog_localized, filter_resolved_commands, fuzzy_match_score,
+    is_descriptor_allowed, is_descriptor_visible_for_policy, merge_and_resolve_palette_commands,
+    resolve_palette_commands, resolve_palette_commands_for_format,
 };
 pub use menu_bar::{
     MenuBarItem, MenuBarRuntimeState, MenuBarSurfaceStyle, MenuBarView, MenuShellActionCallback,
     RecentFilesProvider, TopLevelMenu, default_top_level_menus, default_top_level_menus_for_format,
     default_top_level_menus_localized, default_top_level_menus_with_recent,
-    default_top_level_menus_with_state, menu_bar_surface_style,
+    default_top_level_menus_with_state, default_top_level_menus_with_state_and_policy,
+    menu_bar_surface_style,
 };
 pub use menu_bar_format::{
-    build_format_top_level_menu, build_format_top_level_menu_with_shortcuts,
+    build_format_top_level_menu, build_format_top_level_menu_with_policy,
+    build_format_top_level_menu_with_shortcuts,
 };
 pub use quick_open::{
     QuickOpenCallback, QuickOpenCandidate, QuickOpenSurfaceStyle, QuickOpenView,

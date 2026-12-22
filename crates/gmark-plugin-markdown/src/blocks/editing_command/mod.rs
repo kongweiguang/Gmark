@@ -6,7 +6,7 @@ mod command_registry;
 mod descriptors;
 
 use super::{BlockKind, CalloutVariant};
-use gpui::{App, AppContext, Global};
+use gpui::{App, Global};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EditingCommandId {
@@ -450,5 +450,7 @@ impl EditingCommandId {
     }
 }
 
-pub use command_registry::{EditingCommandHistory, editing_command_specs, filter_commands};
-pub use command_registry::{normalized_recent_commands, record_recent_command};
+pub use command_registry::{
+    EditingCommandHistory, EditingHistorySink, editing_command_specs, filter_commands,
+    normalized_recent_commands, record_recent_command,
+};

@@ -36,15 +36,23 @@ pub const SETTINGS_SINGLETON_KEY: &str = "settings";
 #[derive(Clone)]
 pub struct SettingsPaneItemHandle {
     item_id: PaneItemId,
+    focus_handle: FocusHandle,
     view: Entity<SettingsView>,
 }
 
 impl SettingsPaneItemHandle {
-    /// 从已创建的 `Entity<SettingsView>` 构造句柄。
+    /// 从已创建的 `Entity<SettingsView>` 构造句柄，并缓存 `focus_handle` 以避免在更新期间重入读取实体。
     #[must_use]
     pub fn new(view: Entity<SettingsView>, cx: &App) -> Self {
-        let item_id = view.read(cx).item_id();
-        Self { item_id, view }
+        let (item_id, focus_handle) = {
+            let v = view.read(cx);
+            (v.item_id(), v.focus_handle(cx))
+        };
+        Self {
+            item_id,
+            focus_handle,
+            view,
+        }
     }
 
     /// 返回底层 `Entity<SettingsView>`，供测试或宿主同步外部变更（如目录热重载）。
@@ -123,6 +131,15 @@ impl PaneItemHandle for SettingsPaneItemHandle {
                 });
                 CommandDispatchResult::Handled
             }
+            DocumentCommand::Custom(ref raw) if raw.starts_with("settings:focus_plugins") => {
+                let plugin_id = raw
+                    .strip_prefix("settings:focus_plugins:")
+                    .filter(|s| !s.is_empty());
+                self.view.update(cx, |view, cx| {
+                    view.focus_plugin_section(plugin_id, cx);
+                });
+                CommandDispatchResult::Handled
+            }
             _ => CommandDispatchResult::Unsupported(
                 "settings tab does not handle document editing commands".to_owned(),
             ),
@@ -175,7 +192,7 @@ impl PaneItemHandle for SettingsPaneItemHandle {
 
     fn reload_from_disk(&self, cx: &mut App) -> Result<()> {
         self.view.update(cx, |view, cx| {
-            view.trigger_reload_packs(cx);
+            view.trigger_reload_all_packs(cx);
         });
         Ok(())
     }
@@ -215,8 +232,8 @@ impl PaneItemHandle for SettingsPaneItemHandle {
         WorkspaceSessionPaneViewState::default()
     }
 
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.view.read(cx).focus_handle(cx)
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 
     fn view(&self) -> AnyView {

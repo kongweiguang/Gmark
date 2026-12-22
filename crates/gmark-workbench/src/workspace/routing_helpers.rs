@@ -24,6 +24,7 @@ pub(super) struct FailureFallbackArgs {
     pub(super) failure_kind: Option<serde_json::Value>,
     pub(super) message: String,
     pub(super) notice_level: NoticeLevel,
+    pub(super) replace_tab: Option<(PaneId, TabId)>,
 }
 
 /// 从失败的 `WorkspaceAction` 中提取对应磁盘路径、目标窗格与入口来源。
@@ -55,7 +56,14 @@ pub(super) fn unsupported_failure_payload(
     reason: &UnsupportedReason,
 ) -> (serde_json::Value, String) {
     let ext = (!extension.is_empty()).then_some(extension);
-    let kind = serde_json::json!({ "binary_unsupported": { "extension": ext } });
+    let kind = match reason {
+        UnsupportedReason::PluginDisabled { plugin_id, .. } => serde_json::json!({
+            "plugin_disabled": {
+                "plugin_id": plugin_id,
+            }
+        }),
+        _ => serde_json::json!({ "binary_unsupported": { "extension": ext } }),
+    };
     let message = match reason {
         UnsupportedReason::KnownBinaryContainer => {
             if extension.is_empty() {
@@ -68,6 +76,7 @@ pub(super) fn unsupported_failure_payload(
         UnsupportedReason::UnsupportedStorageClass => {
             "Unsupported structured storage format".to_owned()
         }
+        UnsupportedReason::PluginDisabled { .. } => String::new(),
     };
     (kind, message)
 }
@@ -80,7 +89,10 @@ pub(super) fn build_open_failure_request(
     message: &str,
 ) -> DocumentOpenRequest {
     let mut payload = serde_json::Map::new();
-    payload.insert("plugin".to_owned(), serde_json::json!("gmark.media"));
+    payload.insert(
+        "plugin".to_owned(),
+        serde_json::json!(gmark_config::OPEN_FAILURE_PLUGIN_ID),
+    );
     payload.insert("version".to_owned(), serde_json::json!(1));
     payload.insert("kind".to_owned(), serde_json::json!("open_failure"));
     if let Some(kind) = failure_kind {

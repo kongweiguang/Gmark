@@ -65,6 +65,30 @@ impl CompiledSearchMatcher {
         }
     }
 
+    /// 在 UTF-8 文本中流式统计全部非空命中数，避免预分配大规模 `Range` 向量并保证与替换数一致。
+    pub(super) fn count_matches(&self, text: &str) -> usize {
+        let mut count = 0usize;
+        let mut cursor = 0usize;
+        while cursor <= text.len() {
+            let Some(hit) = self.regex.find_at(text, cursor) else {
+                break;
+            };
+            let start = hit.start();
+            let end = hit.end();
+            if start == end {
+                cursor = next_char_boundary(text, start);
+                continue;
+            }
+            if self.post_whole_word && !is_whole_word_match(text, start, end) {
+                cursor = next_char_boundary(text, start);
+                continue;
+            }
+            count = count.saturating_add(1);
+            cursor = end;
+        }
+        count
+    }
+
     /// 在 UTF-8 文本中查找全部非空命中字节区间（受 `max_matches` 上限保护）。
     pub(super) fn find_ranges(&self, text: &str, max_matches: usize) -> Vec<Range<usize>> {
         let mut ranges = Vec::new();

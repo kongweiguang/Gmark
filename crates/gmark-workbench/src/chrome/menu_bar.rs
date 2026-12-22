@@ -9,6 +9,7 @@
 //! - 下拉面板采用 `SurfaceKind::Elevated` 不透明表面杜绝下方正文透字，无勾选态菜单不预留左侧勾选槽位。
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -29,7 +30,7 @@ pub use crate::chrome::menu_bar_model::{
     MenuBarItem, MenuBarRuntimeState, MenuBarSurfaceStyle, TopLevelMenu, default_top_level_menus,
     default_top_level_menus_for_format, default_top_level_menus_localized,
     default_top_level_menus_with_recent, default_top_level_menus_with_state,
-    menu_bar_surface_style,
+    default_top_level_menus_with_state_and_policy, menu_bar_surface_style,
 };
 use crate::chrome::menu_bar_model::{
     collect_runtime_state, find_item_enabled_in, focused_format_and_menu,
@@ -52,12 +53,15 @@ pub struct MenuBarView {
     uses_default_menus: bool,
     menu_bar_expanded: bool,
     open_menu_index: Option<usize>,
+    open_menu_id: Option<SharedString>,
     open_submenu_index: Option<usize>,
     trigger_bounds: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
     focus_handle: FocusHandle,
     restore_focus: Option<FocusHandle>,
     on_shell_action: Option<MenuShellActionCallback>,
     recent_files_provider: Option<RecentFilesProvider>,
+    disabled_plugins: BTreeSet<String>,
+    disabled_plugins_provider: Option<crate::chrome::command_palette::DisabledPluginsProvider>,
 }
 
 impl Focusable for MenuBarView {
@@ -91,12 +95,15 @@ impl MenuBarView {
             uses_default_menus: false,
             menu_bar_expanded: true,
             open_menu_index: None,
+            open_menu_id: None,
             open_submenu_index: None,
             trigger_bounds: Rc::new(RefCell::new(vec![None; count])),
             focus_handle: cx.focus_handle(),
             restore_focus: None,
             on_shell_action: None,
             recent_files_provider: None,
+            disabled_plugins: BTreeSet::new(),
+            disabled_plugins_provider: None,
         }
     }
 
@@ -117,6 +124,7 @@ impl MenuBarView {
         self.menu_bar_expanded = !self.menu_bar_expanded;
         if !self.menu_bar_expanded {
             self.open_menu_index = None;
+            self.open_menu_id = None;
             self.open_submenu_index = None;
             self.restore_focus = None;
         }
@@ -128,6 +136,7 @@ impl MenuBarView {
         self.menu_bar_expanded = !self.menu_bar_expanded;
         if !self.menu_bar_expanded {
             let had_open = self.open_menu_index.take().is_some();
+            self.open_menu_id = None;
             self.open_submenu_index = None;
             if had_open || self.focus_handle.is_focused(window) {
                 self.restore_focus_to_target(window, cx);
@@ -146,6 +155,21 @@ impl MenuBarView {
     /// 注册最近打开文件快照提供器，渲染默认菜单时自动同步「最近打开」子菜单。
     pub fn set_recent_files_provider(&mut self, provider: RecentFilesProvider) {
         self.recent_files_provider = Some(provider);
+    }
+
+    /// 设置静态禁用插件集合（覆盖此前的动态 provider）并刷新菜单。
+    pub fn set_disabled_plugins(&mut self, disabled: BTreeSet<String>, cx: &mut Context<Self>) {
+        self.disabled_plugins = disabled;
+        self.disabled_plugins_provider = None;
+        cx.notify();
+    }
+
+    /// 注册动态禁用插件查询回调，渲染默认菜单时实时抑制已禁用插件的格式菜单。
+    pub fn set_disabled_plugins_provider(
+        &mut self,
+        provider: crate::chrome::command_palette::DisabledPluginsProvider,
+    ) {
+        self.disabled_plugins_provider = Some(provider);
     }
 
     /// 返回当前挂载的最近文件快照提供器（供工作台空态欢迎页复用）。
@@ -167,6 +191,12 @@ impl MenuBarView {
     #[must_use]
     pub const fn open_menu_index(&self) -> Option<usize> {
         self.open_menu_index
+    }
+
+    /// 返回当前展开的一级菜单稳定标识，供运行态菜单列表变动检测与测试断言使用。
+    #[must_use]
+    pub fn open_menu_id(&self) -> Option<&SharedString> {
+        self.open_menu_id.as_ref()
     }
 
     /// 返回当前展开的子菜单父条目索引。
@@ -227,9 +257,11 @@ impl MenuBarView {
         self.open_submenu_index = None;
         if self.open_menu_index == Some(index) {
             self.open_menu_index = None;
+            self.open_menu_id = None;
             self.restore_focus = None;
         } else {
             self.open_menu_index = Some(index);
+            self.open_menu_id = Some(self.menus[index].id.clone());
         }
         cx.notify();
     }
@@ -249,6 +281,7 @@ impl MenuBarView {
         } else {
             self.capture_restore_focus(window, cx);
             self.open_menu_index = Some(index);
+            self.open_menu_id = Some(self.menus[index].id.clone());
             self.open_submenu_index = None;
             window.focus(&self.focus_handle, cx);
             cx.notify();
@@ -284,6 +317,7 @@ impl MenuBarView {
             && index < self.menus.len()
         {
             self.open_menu_index = Some(index);
+            self.open_menu_id = Some(self.menus[index].id.clone());
             self.open_submenu_index = None;
             cx.notify();
         }
@@ -293,6 +327,7 @@ impl MenuBarView {
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
         let closed =
             self.open_menu_index.take().is_some() | self.open_submenu_index.take().is_some();
+        self.open_menu_id = None;
         self.restore_focus = None;
         if closed {
             cx.notify();
@@ -303,6 +338,7 @@ impl MenuBarView {
     pub fn close_menu_with_focus_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let closed =
             self.open_menu_index.take().is_some() | self.open_submenu_index.take().is_some();
+        self.open_menu_id = None;
         self.restore_focus_to_target(window, cx);
         if closed {
             cx.notify();
@@ -387,6 +423,7 @@ impl MenuBarView {
             return false;
         }
         self.open_menu_index = None;
+        self.open_menu_id = None;
         self.open_submenu_index = None;
         self.restore_focus_to_target(window, cx);
         cx.notify();
@@ -467,18 +504,30 @@ impl Render for MenuBarView {
                 .unwrap_or_default();
             let (format_id, custom_menu) = focused_format_and_menu(&self.workbench, cx);
             let state = collect_runtime_state(&self.workbench, cx);
-            self.menus = default_top_level_menus_with_state(
+            let disabled = self
+                .disabled_plugins_provider
+                .as_ref()
+                .map(|provider| provider(cx))
+                .unwrap_or_else(|| self.disabled_plugins.clone());
+            self.menus = default_top_level_menus_with_state_and_policy(
                 &strings,
                 &recent,
                 format_id,
                 custom_menu.as_ref(),
                 &state,
+                &disabled,
             );
-            if self
-                .open_menu_index
-                .is_some_and(|idx| idx >= self.menus.len())
-            {
+            // 动态禁用插件会导致顶级菜单收缩，按稳定 menu id 校验防止原格式下拉静默变成帮助菜单。
+            let open_menu_changed = self.open_menu_index.is_some_and(|idx| {
+                self.menus.get(idx).is_none_or(|menu| {
+                    self.open_menu_id
+                        .as_ref()
+                        .is_some_and(|expected_id| &menu.id != expected_id)
+                })
+            });
+            if open_menu_changed {
                 self.open_menu_index = None;
+                self.open_menu_id = None;
                 self.open_submenu_index = None;
                 self.restore_focus = None;
             }

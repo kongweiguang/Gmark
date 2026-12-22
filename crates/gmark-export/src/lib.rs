@@ -19,6 +19,7 @@ mod math;
 pub mod mermaid;
 mod options;
 mod resources;
+mod templates;
 mod theme;
 mod toc;
 mod typst_backend;
@@ -27,10 +28,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use chromium::{
-    chromium_pdf_params, file_url_from_path, normalize_export_base_dir, png_screenshot_params,
-    render_pdf, render_pdf_cancellable, render_pdf_cancellable_with_options, render_pdf_request,
-    render_pdf_request_with_backend, render_png, render_png_cancellable,
-    render_png_cancellable_with_options, render_png_request, render_png_request_with_backend,
+    chromium_pdf_params, chromium_pdf_params_for_paper, file_url_from_path,
+    normalize_export_base_dir, png_screenshot_params, render_pdf, render_pdf_cancellable,
+    render_pdf_cancellable_with_options, render_pdf_request, render_pdf_request_with_backend,
+    render_png, render_png_cancellable, render_png_cancellable_with_options, render_png_request,
+    render_png_request_with_backend,
 };
 pub use clipboard::{
     ClipboardFragment, ClipboardSelection, export_clipboard_fragment,
@@ -60,6 +62,14 @@ pub use resources::{
     PreparedHtmlResources, copy_export_asset_cancellable, count_local_export_resources,
     count_local_resource_cards, prepare_html_resources, prepare_html_resources_with_locale,
     prepare_html_resources_with_options, prepare_html_resources_with_progress,
+};
+pub use templates::{
+    EXPORT_TEMPLATE_SCHEMA_VERSION, ExportTemplateDiagnostic, ExportTemplateDiagnosticSeverity,
+    ExportTemplatePack, ExportTemplatePaperSize, ExportTemplateRegistry, ExportTemplateSummary,
+    ExportTemplateTarget, HtmlTemplateConfig, MAX_TEMPLATE_CUSTOM_CSS_BYTES,
+    MAX_TEMPLATE_HEADING_NUMBERING_CHARS, MAX_TEMPLATE_ID_BYTES, MAX_TEMPLATE_TEXT_CHARS,
+    ResolvedExportTemplate, TypstTemplateConfig, parse_hex_color, validate_custom_css,
+    validate_export_template, validate_heading_numbering, validate_hex_color, validate_template_id,
 };
 pub use theme::{
     ExportColor, ExportColorScheme, ExportFontWeight, ExportTheme, ExportThemeColors,

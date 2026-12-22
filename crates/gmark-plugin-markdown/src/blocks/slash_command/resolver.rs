@@ -1,5 +1,6 @@
 // @author kongweiguang
 
+use super::snippets::{boundary_available_index, selected_available_index, slash_menu_child_index};
 use super::*;
 
 pub(super) fn slash_menu_surface_bounds(
@@ -18,70 +19,6 @@ pub(super) fn slash_menu_surface_bounds(
         return Some((bounds, false));
     }
     None
-}
-
-pub(super) fn selected_available_index(
-    commands: &[SlashCommand],
-    current: usize,
-    direction: i32,
-    context: EditingContext,
-) -> Option<usize> {
-    if commands.is_empty() {
-        return None;
-    }
-    let len = commands.len();
-    (1..=len).find_map(|distance| {
-        let index = if direction < 0 {
-            (current + len - distance % len) % len
-        } else {
-            (current + distance) % len
-        };
-        commands[index].is_available(context).then_some(index)
-    })
-}
-
-pub(super) fn boundary_available_index(
-    commands: &[SlashCommand],
-    from_end: bool,
-    context: EditingContext,
-) -> Option<usize> {
-    if from_end {
-        commands
-            .iter()
-            .rposition(|command| command.is_available(context))
-    } else {
-        commands
-            .iter()
-            .position(|command| command.is_available(context))
-    }
-}
-
-/// Maps a command index to the rendered scroll child, accounting for group headings.
-pub(super) fn slash_menu_child_index(state: &SlashMenuState, target: usize) -> usize {
-    let mut child_index = 0;
-    let mut previous_group = None;
-    for (index, command) in state.filtered.iter().enumerate() {
-        if index == 0 && state.recent_count > 0 {
-            child_index += 1;
-        }
-        if index < state.recent_count {
-            if index == target {
-                return child_index;
-            }
-            child_index += 1;
-            continue;
-        }
-        let group = SlashMenuGroup::for_command(*command);
-        if group.is_some() && previous_group != group {
-            previous_group = group;
-            child_index += 1;
-        }
-        if index == target {
-            return child_index;
-        }
-        child_index += 1;
-    }
-    child_index
 }
 
 pub(super) fn block_gutter_container_inset(
@@ -235,6 +172,7 @@ impl Block {
             self.slash_menu = None;
             self.slash_menu_dismissed_query = None;
         }
+        let snippet_generation = MarkdownSnippetProvider::generation(cx);
         if let Some(state) = self.slash_menu.as_ref()
             && let Some(expected) = state.programmatic_text.as_deref()
         {
@@ -246,6 +184,24 @@ impl Block {
                 && self.cursor_offset() == state.trigger_range.end
                 && self.display_text() == expected;
             if still_valid {
+                if state.programmatic_include_snippets
+                    && state.snippet_generation != snippet_generation
+                {
+                    let allow_raw = state.programmatic_allow_raw;
+                    let include_recent = state.recent_count > 0;
+                    let commands = if allow_raw {
+                        &BLOCK_MENU_COMMANDS[..]
+                    } else {
+                        &SLASH_COMMANDS[..]
+                    };
+                    self.open_programmatic_command_menu(
+                        commands,
+                        include_recent,
+                        allow_raw,
+                        true,
+                        cx,
+                    );
+                }
                 return;
             }
             self.slash_menu = None;
@@ -260,40 +216,53 @@ impl Block {
             return;
         }
         self.slash_menu_dismissed_query = None;
-        if self
-            .slash_menu
-            .as_ref()
-            .is_some_and(|state| state.query == query && state.trigger_range == trigger_range)
-        {
+        if self.slash_menu.as_ref().is_some_and(|state| {
+            state.query == query
+                && state.trigger_range == trigger_range
+                && state.snippet_generation == snippet_generation
+        }) {
             return;
         }
-        let (filtered, recent_count) = if query.trim().is_empty() {
+        let md_snippets = MarkdownSnippetProvider::markdown_entries(cx);
+        let (filtered_commands, filtered_snippets, recent_count) = if query.trim().is_empty() {
             let recent = EditingCommandHistory::recent(cx);
-            let recent_count = recent.len();
             let commands = recent
                 .iter()
                 .copied()
                 .chain(
                     SLASH_COMMANDS
                         .into_iter()
-                        .filter(|command| !recent.contains(command)),
+                        .filter(|cmd| !recent.contains(cmd)),
                 )
                 .collect::<Vec<_>>();
-            (commands, recent_count)
+            (commands, md_snippets, recent.len())
         } else {
-            (filter_slash_commands(&query), 0)
+            (
+                filter_slash_commands(&query),
+                snippets::filter_markdown_snippets(&md_snippets, &query),
+                0,
+            )
         };
+        let filtered = filtered_commands
+            .iter()
+            .copied()
+            .map(SlashMenuEntry::BuiltIn)
+            .chain(filtered_snippets.into_iter().map(SlashMenuEntry::Snippet))
+            .collect::<Vec<_>>();
         let selected =
             boundary_available_index(&filtered, false, self.editing_command_context()).unwrap_or(0);
         self.slash_menu = Some(SlashMenuState {
             filtered,
+            filtered_commands,
             query,
             selected,
             trigger_range,
             recent_count,
             programmatic_text: None,
             programmatic_allow_raw: false,
+            programmatic_include_snippets: false,
             structural_revision: self.structural_context_revision,
+            snippet_generation,
         });
         self.slash_menu_scroll_handle
             .set_offset(point(px(0.0), px(0.0)));
@@ -304,6 +273,7 @@ impl Block {
         commands: &[EditingCommandId],
         include_recent: bool,
         allow_raw_block: bool,
+        include_snippets: bool,
         cx: &App,
     ) {
         if self.is_read_only()
@@ -318,15 +288,22 @@ impl Block {
             Default::default()
         };
         let recent_count = recent.len();
-        let filtered = recent
+        let filtered_commands = recent
             .iter()
             .copied()
-            .chain(
-                commands
-                    .iter()
-                    .copied()
-                    .filter(|command| !recent.contains(command)),
-            )
+            .chain(commands.iter().copied().filter(|cmd| !recent.contains(cmd)))
+            .collect::<Vec<_>>();
+        let snippet_generation = MarkdownSnippetProvider::generation(cx);
+        let snippet_entries = if include_snippets {
+            MarkdownSnippetProvider::markdown_entries(cx)
+        } else {
+            Vec::new()
+        };
+        let filtered = filtered_commands
+            .iter()
+            .copied()
+            .map(SlashMenuEntry::BuiltIn)
+            .chain(snippet_entries.into_iter().map(SlashMenuEntry::Snippet))
             .collect::<Vec<_>>();
         let cursor = self.cursor_offset();
         let selected =
@@ -334,12 +311,15 @@ impl Block {
         self.slash_menu = Some(SlashMenuState {
             query: String::new(),
             filtered,
+            filtered_commands,
             selected,
             trigger_range: cursor..cursor,
             recent_count,
             programmatic_text: Some(self.display_text().to_string()),
             programmatic_allow_raw: allow_raw_block,
+            programmatic_include_snippets: include_snippets,
             structural_revision: self.structural_context_revision,
+            snippet_generation,
         });
         self.slash_menu_scroll_handle
             .set_offset(point(px(0.0), px(0.0)));
@@ -347,17 +327,26 @@ impl Block {
     }
 
     pub fn open_block_action_menu(&mut self, cx: &App) {
-        self.open_programmatic_command_menu(&BLOCK_MENU_COMMANDS, false, true, cx);
+        self.open_programmatic_command_menu(&BLOCK_MENU_COMMANDS, false, true, false, cx);
     }
 
     /// 显式打开 `/` 插入与转换命令菜单（由左 Gutter `+` 按钮及测试复用）。
     pub fn open_insert_command_menu(&mut self, cx: &App) {
-        self.open_programmatic_command_menu(&SLASH_COMMANDS, true, false, cx);
+        self.open_programmatic_command_menu(&SLASH_COMMANDS, true, false, true, cx);
     }
 
-    /// 返回当前 `/` 菜单过滤后的候选命令列表（只读，供无窗口/交互测试校验）。
+    /// 返回当前 `/` 菜单过滤后的内置候选命令列表（向后兼容只读接口）。
     #[must_use]
     pub fn slash_menu_filtered_commands(&self) -> &[SlashCommand] {
+        self.slash_menu
+            .as_ref()
+            .map(|state| state.filtered_commands.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// 返回当前 `/` 菜单过滤后的全部候选条目（内置命令 + 声明式片段）。
+    #[must_use]
+    pub fn slash_menu_filtered_entries(&self) -> &[SlashMenuEntry] {
         self.slash_menu
             .as_ref()
             .map(|state| state.filtered.as_slice())
@@ -403,16 +392,21 @@ impl Block {
                 if event.keystroke.key == "enter" && composing {
                     return false;
                 }
-                let command = state
+                let entry = state
                     .filtered
                     .get(state.selected)
-                    .copied()
-                    .filter(|command| command.is_available(context));
-                if let Some(command) = command {
+                    .filter(|entry| entry.is_available(context))
+                    .cloned();
+                if let Some(entry) = entry {
                     let trigger_range = state.trigger_range.clone();
-                    self.choose_slash_command(command, trigger_range, cx);
+                    self.choose_slash_entry(entry, trigger_range, cx);
+                    return true;
                 }
-                false
+                // 无可用候选时立即收起菜单并放行 Enter/Tab，绝不吞掉正常换行或缩进。
+                self.slash_menu_dismissed_query = Some(state.query.clone());
+                self.slash_menu = None;
+                cx.notify();
+                return false;
             }
             "escape" => {
                 self.slash_menu_dismissed_query = Some(state.query.clone());
@@ -437,18 +431,37 @@ impl Block {
         }
         self.refresh_slash_menu(cx);
         let context = self.editing_command_context();
-        let Some((command, trigger_range)) = self.slash_menu.as_ref().and_then(|state| {
+        let Some((entry, trigger_range)) = self.slash_menu.as_ref().and_then(|state| {
             state
                 .filtered
                 .get(state.selected)
-                .copied()
-                .filter(|command| command.is_available(context))
-                .map(|command| (command, state.trigger_range.clone()))
+                .filter(|entry| entry.is_available(context))
+                .cloned()
+                .map(|entry| (entry, state.trigger_range.clone()))
         }) else {
+            if self.dismiss_slash_menu() {
+                cx.notify();
+            }
             return false;
         };
-        self.choose_slash_command(command, trigger_range, cx);
+        self.choose_slash_entry(entry, trigger_range, cx);
         true
+    }
+
+    pub(super) fn choose_slash_entry(
+        &mut self,
+        entry: SlashMenuEntry,
+        trigger_range: std::ops::Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        match entry {
+            SlashMenuEntry::BuiltIn(command) => {
+                self.choose_slash_command(command, trigger_range, cx)
+            }
+            SlashMenuEntry::Snippet(snippet) => {
+                self.choose_slash_snippet(snippet, trigger_range, cx)
+            }
+        }
     }
 
     pub(super) fn choose_slash_command(
@@ -461,6 +474,26 @@ impl Block {
         self.slash_menu_dismissed_query = None;
         cx.emit(BlockEvent::RequestSlashCommand {
             command,
+            trigger_range,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn choose_slash_snippet(
+        &mut self,
+        entry: gmark_config::SnippetEntry,
+        trigger_range: std::ops::Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        self.slash_menu = None;
+        self.slash_menu_dismissed_query = None;
+        let Some(latest) = MarkdownSnippetProvider::find_markdown_entry(&entry.qualified_id, cx)
+        else {
+            cx.notify();
+            return;
+        };
+        cx.emit(BlockEvent::RequestInsertSnippet {
+            entry: latest,
             trigger_range,
         });
         cx.notify();

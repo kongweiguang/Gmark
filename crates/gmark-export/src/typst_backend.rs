@@ -23,6 +23,7 @@ use gmark_typst::{
 
 use crate::images::{read_bounded_regular_image, resolve_local_image_path_with_root};
 use crate::resources::{is_file_uri_destination, is_safe_export_url, standalone_media_line};
+use crate::templates::{ExportTemplatePaperSize, ResolvedExportTemplate, parse_hex_color};
 use crate::{
     ExportBackend, ExportCancellation, ExportColor, ExportColorScheme, ExportMediaMode,
     ExportOptions, ExportRequest, ExportTheme,
@@ -40,9 +41,15 @@ impl ExportBackend for TypstExportBackend {
     ) -> anyhow::Result<Vec<u8>> {
         let cancel_bridge = CancellationBridge(cancelled);
         check_cancelled(cancelled)?;
-        let paper_size = request.options.paper_size;
-        let typst_theme = export_theme_to_typst(request.theme, paper_size, false);
-        let provider = ExportAssetProvider::new(request);
+        let resolved_theme =
+            resolve_typst_export_theme(request.theme, request.options.template.as_ref());
+        let (paper_size, typst_theme) = export_theme_to_typst(
+            &resolved_theme,
+            request.options.paper_size,
+            false,
+            request.options.template.as_ref(),
+        );
+        let provider = ExportAssetProvider::new(request, &resolved_theme);
         let generated = markdown_to_typst_cancellable(
             request.markdown,
             &typst_theme,
@@ -71,8 +78,15 @@ impl ExportBackend for TypstExportBackend {
     ) -> anyhow::Result<Vec<u8>> {
         let cancel_bridge = CancellationBridge(cancelled);
         check_cancelled(cancelled)?;
-        let typst_theme = export_theme_to_typst(request.theme, request.options.paper_size, false);
-        let provider = ExportAssetProvider::new(request);
+        let resolved_theme =
+            resolve_typst_export_theme(request.theme, request.options.template.as_ref());
+        let (_, typst_theme) = export_theme_to_typst(
+            &resolved_theme,
+            request.options.paper_size,
+            false,
+            request.options.template.as_ref(),
+        );
+        let provider = ExportAssetProvider::new(request, &resolved_theme);
         let generated = markdown_to_typst_cancellable(
             request.markdown,
             &typst_theme,
@@ -106,8 +120,14 @@ pub fn render_typst_source(
 ) -> anyhow::Result<String> {
     check_cancelled(cancelled)?;
     let cancel_bridge = CancellationBridge(cancelled);
-    let paper_size = request.options.paper_size;
-    let typst_theme = export_theme_to_typst(request.theme, paper_size, true);
+    let resolved_theme =
+        resolve_typst_export_theme(request.theme, request.options.template.as_ref());
+    let (paper_size, typst_theme) = export_theme_to_typst(
+        &resolved_theme,
+        request.options.paper_size,
+        true,
+        request.options.template.as_ref(),
+    );
     let generated = markdown_to_typst_cancellable(
         request.markdown,
         &typst_theme,
@@ -309,53 +329,108 @@ fn unwrap_compiled_doc(
     }
 }
 
-/// Maps UI-neutral [`ExportTheme`] tokens into [`TypstMarkdownTheme`] parameters.
+/// Applies Typst template color overrides onto a resolved [`ExportTheme`] so
+/// Typst layout, LaTeX math SVGs, and Mermaid diagrams share one color palette.
+fn resolve_typst_export_theme(
+    theme: &ExportTheme,
+    template: Option<&ResolvedExportTemplate>,
+) -> ExportTheme {
+    let mut resolved = theme.clone();
+    let Some(cfg) = template
+        .filter(|entry| entry.target().supports_typst())
+        .map(ResolvedExportTemplate::typst)
+    else {
+        return resolved;
+    };
+    if let Some(accent) = cfg.accent_color.as_deref().and_then(parse_hex_color) {
+        resolved.colors.link = accent;
+    }
+    if let Some(bg) = cfg.background_color.as_deref().and_then(parse_hex_color) {
+        resolved.colors.background = bg;
+        resolved.colors.table_cell_background = bg;
+        resolved.color_scheme = if to_typst_color(bg).is_dark() {
+            ExportColorScheme::Dark
+        } else {
+            ExportColorScheme::Light
+        };
+    }
+    if let Some(fg) = cfg.text_color.as_deref().and_then(parse_hex_color) {
+        resolved.colors.text = fg;
+        resolved.colors.heading = [fg; 6];
+    }
+    resolved
+}
+
+/// Maps UI-neutral [`ExportTheme`] tokens and optional structured template overrides into
+/// resolved `(TypstPaperSize, TypstMarkdownTheme)` parameters.
 fn export_theme_to_typst(
     theme: &ExportTheme,
     paper_size: TypstPaperSize,
     portable_fonts: bool,
-) -> TypstMarkdownTheme {
+    template: Option<&ResolvedExportTemplate>,
+) -> (TypstPaperSize, TypstMarkdownTheme) {
+    let tpl = template
+        .filter(|entry| entry.target().supports_typst())
+        .map(ResolvedExportTemplate::typst);
+    let effective_paper = tpl
+        .and_then(|cfg| cfg.paper_size)
+        .map(ExportTemplatePaperSize::to_typst_paper_size)
+        .unwrap_or(paper_size);
     let c = &theme.colors;
     let t = &theme.typography;
     let d = &theme.dimensions;
     let px_to_pt = |px: f32, min: f32, max: f32| (px * 0.75).clamp(min, max);
-    TypstMarkdownTheme {
-        colors: TypstMarkdownColors {
-            background: to_typst_color(c.background),
-            text: to_typst_color(c.text),
-            muted: to_typst_color(c.muted),
-            link: to_typst_color(c.link),
-            border: to_typst_color(c.border),
-            code_background: to_typst_color(c.code_background),
-            code_text: to_typst_color(c.code_text),
-            highlight_background: to_typst_color(c.highlight_background),
-            table_header_background: to_typst_color(c.table_header_background),
-            table_cell_background: to_typst_color(c.table_cell_background),
-            quote_border: to_typst_color(c.quote_border),
-            quote_text: to_typst_color(c.quote_text),
-            callout_note_background: to_typst_color(c.callout_note_background),
-            callout_note_border: to_typst_color(c.callout_note_border),
-            callout_tip_background: to_typst_color(c.callout_tip_background),
-            callout_tip_border: to_typst_color(c.callout_tip_border),
-            callout_important_background: to_typst_color(c.callout_important_background),
-            callout_important_border: to_typst_color(c.callout_important_border),
-            callout_warning_background: to_typst_color(c.callout_warning_background),
-            callout_warning_border: to_typst_color(c.callout_warning_border),
-            callout_caution_background: to_typst_color(c.callout_caution_background),
-            callout_caution_border: to_typst_color(c.callout_caution_border),
-            heading: [
-                to_typst_color(c.heading[0]),
-                to_typst_color(c.heading[1]),
-                to_typst_color(c.heading[2]),
-                to_typst_color(c.heading[3]),
-                to_typst_color(c.heading[4]),
-                to_typst_color(c.heading[5]),
-            ],
-        },
-        font_family: t.font_family.clone(),
-        mono_font_family: None,
-        text_size_pt: px_to_pt(t.text_size, 8.0, 24.0),
-        line_height: t.text_line_height.clamp(1.1, 2.5),
+    let mm_to_pt = |mm: f32| mm * 72.0 / 25.4;
+
+    let colors = TypstMarkdownColors {
+        background: to_typst_color(c.background),
+        text: to_typst_color(c.text),
+        muted: to_typst_color(c.muted),
+        link: to_typst_color(c.link),
+        border: to_typst_color(c.border),
+        code_background: to_typst_color(c.code_background),
+        code_text: to_typst_color(c.code_text),
+        highlight_background: to_typst_color(c.highlight_background),
+        table_header_background: to_typst_color(c.table_header_background),
+        table_cell_background: to_typst_color(c.table_cell_background),
+        quote_border: to_typst_color(c.quote_border),
+        quote_text: to_typst_color(c.quote_text),
+        callout_note_background: to_typst_color(c.callout_note_background),
+        callout_note_border: to_typst_color(c.callout_note_border),
+        callout_tip_background: to_typst_color(c.callout_tip_background),
+        callout_tip_border: to_typst_color(c.callout_tip_border),
+        callout_important_background: to_typst_color(c.callout_important_background),
+        callout_important_border: to_typst_color(c.callout_important_border),
+        callout_warning_background: to_typst_color(c.callout_warning_background),
+        callout_warning_border: to_typst_color(c.callout_warning_border),
+        callout_caution_background: to_typst_color(c.callout_caution_background),
+        callout_caution_border: to_typst_color(c.callout_caution_border),
+        heading: [
+            to_typst_color(c.heading[0]),
+            to_typst_color(c.heading[1]),
+            to_typst_color(c.heading[2]),
+            to_typst_color(c.heading[3]),
+            to_typst_color(c.heading[4]),
+            to_typst_color(c.heading[5]),
+        ],
+    };
+
+    let dark_mode = theme.color_scheme == ExportColorScheme::Dark;
+
+    let typst_theme = TypstMarkdownTheme {
+        colors,
+        font_family: tpl
+            .and_then(|cfg| cfg.body_font_family.clone())
+            .or_else(|| t.font_family.clone()),
+        mono_font_family: tpl
+            .and_then(|cfg| cfg.mono_font_family.clone())
+            .or_else(|| t.mono_font_family.clone()),
+        text_size_pt: tpl
+            .and_then(|cfg| cfg.body_font_size_pt)
+            .unwrap_or_else(|| px_to_pt(t.text_size, 8.0, 24.0)),
+        line_height: tpl
+            .and_then(|cfg| cfg.line_height_em)
+            .unwrap_or_else(|| t.text_line_height.clamp(1.1, 2.5)),
         heading_sizes_pt: [
             px_to_pt(t.heading_sizes[0], 12.0, 42.0),
             px_to_pt(t.heading_sizes[1], 11.0, 36.0),
@@ -368,9 +443,17 @@ fn export_theme_to_typst(
         callout_radius_pt: px_to_pt(d.callout_radius, 0.0, 16.0),
         code_radius_pt: px_to_pt(d.code_background_radius, 0.0, 16.0),
         portable_fonts,
-        paper_size,
-        dark_mode: theme.color_scheme == ExportColorScheme::Dark,
-    }
+        paper_size: effective_paper,
+        dark_mode,
+        margin_x_pt: tpl.and_then(|cfg| cfg.margin_x_mm).map(mm_to_pt),
+        margin_y_pt: tpl.and_then(|cfg| cfg.margin_y_mm).map(mm_to_pt),
+        justify: tpl.and_then(|cfg| cfg.justify),
+        heading_numbering: tpl.and_then(|cfg| cfg.heading_numbering.clone()),
+        header_text: tpl.and_then(|cfg| cfg.header_text.clone()),
+        footer_text: tpl.and_then(|cfg| cfg.footer_text.clone()),
+        show_page_numbers: tpl.and_then(|cfg| cfg.show_page_numbers),
+    };
+    (effective_paper, typst_theme)
 }
 
 fn to_typst_color(color: ExportColor) -> TypstColor {
@@ -387,9 +470,9 @@ struct ExportAssetProvider<'a> {
 }
 
 impl<'a> ExportAssetProvider<'a> {
-    fn new(request: &'a ExportRequest<'a>) -> Self {
+    fn new(request: &'a ExportRequest<'a>, theme: &'a ExportTheme) -> Self {
         Self {
-            theme: request.theme,
+            theme,
             base_dir: request.normalized_base_dir(),
             allowed_root: request.effective_allowed_root(),
             options: &request.options,

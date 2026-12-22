@@ -345,6 +345,8 @@ fn evaluate_quit_application(cx: &mut App) {
         return;
     }
 
+    crate::composition::extensions_wiring::flush_preferences_store_now(cx);
+
     match intent {
         QuitIntent::UserQuit => {
             if let Err(error) = confirm_recovery_before_quit(true) {
@@ -379,7 +381,7 @@ pub(crate) fn reopen_closed_tab_on_workbench(
     cx: &mut Context<Workbench>,
 ) {
     let router = DesktopComposition::ensure(cx).open_router();
-    let policy = windows::default_loading_policy();
+    let policy = DesktopComposition::live_loading_policy(cx);
     let Some(record) = wb.pop_closed_tab() else {
         return;
     };

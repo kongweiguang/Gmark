@@ -249,6 +249,7 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
         default_view_modes: default_view_modes_from_toml(value),
         export: export_from_toml(value),
         typst: typst_from_toml(value),
+        plugins: plugins_from_toml(value),
     }
 }
 
@@ -285,6 +286,26 @@ fn export_from_toml(value: &toml::Value) -> ExportPreferences {
         engine: string_value(value, "export", "engine")
             .and_then(ExportEnginePreference::parse)
             .unwrap_or(defaults.engine),
+        template_id: string_value(value, "export", "template_id")
+            .and_then(normalize_optional_pack_id),
+    }
+}
+
+/// 读取 `[plugins]` 节，仅保留已知可选内置插件的禁用标识，确保核心插件永不被误禁用。
+fn plugins_from_toml(value: &toml::Value) -> crate::PluginPreferences {
+    let disabled = value
+        .get("plugins")
+        .and_then(|plugins| plugins.get("disabled"))
+        .and_then(toml::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    crate::PluginPreferences {
+        disabled: crate::normalize_disabled_plugins(disabled),
     }
 }
 

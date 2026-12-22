@@ -7,8 +7,19 @@ use crate::state::SettingsView;
 use crate::ui::{settings_block, settings_readonly_badge, settings_row};
 use crate::ui_select::{SelectAppearance, SelectOption, dropdown_select};
 use gmark_ui::theme::{SurfaceKind, Theme, workbench::ResolvedVisualPreferences};
-use gpui::*;
+use gpui::{prelude::FluentBuilder, *};
 use std::rc::Rc;
+
+fn owning_plugin_for_format(format: &str) -> &'static str {
+    match format {
+        "markdown" => "gmark.markdown",
+        "json" | "jsonl" | "csv_tsv" => "gmark.structured",
+        "svg" | "image" => "gmark.media",
+        "typst" => "gmark.typst",
+        "pdf" => "gmark.pdf",
+        _ => "gmark.source",
+    }
+}
 
 /// 将不同格式共享的行为集中渲染，避免同一偏好出现多份控件。
 pub(crate) fn render(
@@ -114,6 +125,10 @@ pub(crate) fn render(
                 slug: choice.to_owned(),
             })
             .collect();
+        let plugin_disabled = !view
+            .preferences
+            .plugins
+            .is_enabled(owning_plugin_for_format(format));
         let control = dropdown_select(
             view,
             id,
@@ -125,6 +140,7 @@ pub(crate) fn render(
             SelectAppearance {
                 theme,
                 visual_prefs,
+                disabled: plugin_disabled,
             },
             cx,
         );
@@ -134,6 +150,7 @@ pub(crate) fn render(
             desc,
             control,
             icon,
+            plugin_disabled.then(|| i18n.text("plugins_disabled_badge")),
             theme,
         ));
     }
@@ -179,14 +196,38 @@ pub(crate) fn render(
             query,
             &[&label, &desc, keywords, &i18n.text("group_fixed_modes")],
         ) {
-            rows.push(settings_row(
+            let plugin_disabled = !view
+                .preferences
+                .plugins
+                .is_enabled(owning_plugin_for_format(id));
+            let badge = if plugin_disabled {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(settings_readonly_badge(
+                        i18n.text("plugins_disabled_badge"),
+                        theme,
+                    ))
+                    .child(settings_readonly_badge(i18n.text(badge_key), theme))
+                    .into_any_element()
+            } else {
+                settings_readonly_badge(i18n.text(badge_key), theme)
+            };
+            let row = settings_row(
                 format!("settings-row-fixed-mode-{id}"),
                 Some(icon),
                 label,
                 Some(desc.into()),
-                settings_readonly_badge(i18n.text(badge_key), theme),
+                badge,
                 theme,
-            ));
+            );
+            rows.push(
+                div()
+                    .when(plugin_disabled, |el| el.opacity(0.55))
+                    .child(row)
+                    .into_any_element(),
+            );
         }
     }
     if !rows.is_empty() {
@@ -315,16 +356,18 @@ pub(crate) fn render(
     blocks
 }
 
-/// 默认模式始终保持单行；左侧可压缩，避免窄窗中控件错列。
+/// 默认模式始终保持单行；左侧可压缩，避免窄窗中控件错列；所属插件禁用时淡化并给出提示徽章。
 fn mode_row(
     id: String,
     label: String,
     description: String,
     control: AnyElement,
     icon: &'static str,
+    disabled_badge: Option<String>,
     theme: &Theme,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
+    let is_disabled = disabled_badge.is_some();
     let selector = id.clone();
     div()
         .id(SharedString::from(id))
@@ -336,6 +379,7 @@ fn mode_row(
         .flex()
         .items_center()
         .gap(px(10.0))
+        .when(is_disabled, |el| el.opacity(0.55))
         .child(
             svg()
                 .path(icon)
@@ -352,11 +396,20 @@ fn mode_row(
                 .gap(px(2.0))
                 .child(
                     div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(wb.text_primary)
-                        .truncate()
-                        .child(label),
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(wb.text_primary)
+                                .truncate()
+                                .child(label),
+                        )
+                        .when_some(disabled_badge, |row, badge| {
+                            row.child(settings_readonly_badge(badge, theme))
+                        }),
                 )
                 .child(
                     div()

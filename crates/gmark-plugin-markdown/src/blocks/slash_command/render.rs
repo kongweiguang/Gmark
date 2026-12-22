@@ -2,8 +2,6 @@
 
 //! 块左侧 gutter 操作按钮与 Slash 命令菜单浮层渲染。
 
-use gpui::prelude::FluentBuilder;
-
 use super::block_menu_state::{BlockActionMenuStore, BlockCapsuleBadge, block_capsule_badge};
 use super::resolver::{
     block_gutter_container_inset, block_gutter_represents_semantic_block, slash_menu_surface_bounds,
@@ -271,7 +269,6 @@ impl Block {
         let material = palette.material(SurfaceKind::Elevated, visual_preferences);
         let ui = crate::i18n_writing::writing_strings(cx);
         let d = &theme.dimensions;
-        let t = &theme.typography;
         let panel = div()
             .id("slash-command-menu")
             .debug_selector(|| "slash-command-menu".to_owned())
@@ -322,171 +319,61 @@ impl Block {
             );
         }
 
+        let zh = crate::i18n::is_chinese(cx);
         let mut previous_group = None;
         let mut items = Vec::new();
-        for (index, command) in state.filtered.iter().enumerate() {
-            let command = *command;
-            let descriptor = command.descriptor();
-            let available = command.is_available(context);
+        for (index, entry) in state.filtered.iter().enumerate() {
+            let available = entry.is_available(context);
             if index == 0 && state.recent_count > 0 {
-                items.push(
-                    div()
-                        .h(px(22.0))
-                        .px(px(d.menu_item_padding_x))
-                        .flex()
-                        .items_center()
-                        .text_size(px((d.menu_text_size - 2.0).max(10.0)))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.text_tertiary)
-                        .child(
-                            strings
-                                .slash_commands
-                                .get("group_recent")
-                                .cloned()
-                                .unwrap_or_else(|| "Recent".to_owned()),
-                        )
-                        .into_any_element(),
-                );
+                let recent_label = strings
+                    .slash_commands
+                    .get("group_recent")
+                    .cloned()
+                    .unwrap_or_else(|| "Recent".to_owned());
+                items.push(super::render_row::render_slash_group_heading(
+                    SharedString::from(recent_label),
+                    theme,
+                    palette,
+                ));
             }
             if index >= state.recent_count {
-                let Some(group) = SlashMenuGroup::for_command(command) else {
+                let Some(group) = SlashMenuGroup::for_entry(entry) else {
                     continue;
                 };
                 if previous_group != Some(group) {
                     previous_group = Some(group);
-                    items.push(
-                        div()
-                            .h(px(22.0))
-                            .px(px(d.menu_item_padding_x))
-                            .flex()
-                            .items_center()
-                            .text_size(px((d.menu_text_size - 2.0).max(10.0)))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(palette.text_tertiary)
-                            .child(group.label(ui))
-                            .into_any_element(),
-                    );
+                    items.push(super::render_row::render_slash_group_heading(
+                        SharedString::from(group.label(ui, zh)),
+                        theme,
+                        palette,
+                    ));
                 }
             }
             let selected = available && index == state.selected;
+            let row_bg = if selected {
+                palette.accent.opacity(0.12)
+            } else {
+                material.background
+            };
             let trigger_range = state.trigger_range.clone();
-            let hint = slash_command_hint(command, ui);
-            let syntax_hint = markdown_syntax_hint(command)
-                .map(SharedString::from)
-                .or_else(|| descriptor.shortcut.map(super::format_slash_shortcut_hint));
-            let row = div()
-                .id(SharedString::from(format!("slash-command-{command:?}")))
-                .min_h(px(d.menu_item_height.max(38.0)))
-                .px(px(d.menu_item_padding_x))
-                .py(px(4.0))
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .rounded(px(d.menu_item_radius))
-                .opacity(if available { 1.0 } else { 0.45 })
-                .bg(if selected {
-                    palette.accent.opacity(0.12)
-                } else {
-                    material.background
-                })
-                .when(available, |row| {
-                    row.hover(|this| this.bg(palette.control_hover))
-                        .on_hover(cx.listener(move |block, hovered: &bool, _window, cx| {
-                            if *hovered
-                                && let Some(state) = block.slash_menu.as_mut()
-                                && state.selected != index
-                            {
-                                state.selected = index;
-                                cx.notify();
-                            }
-                        }))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |block, _event, _window, cx| {
-                            block.choose_slash_command(command, trigger_range.clone(), cx);
-                        }))
-                });
-            items.push(
-                row.child(
-                    div()
-                        .debug_selector(move || {
-                            format!(
-                                "slash-command-icon-{}",
-                                command.descriptor().localization_key
-                            )
-                        })
-                        .w(px(26.0))
-                        .h(px(26.0))
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(6.0))
-                        .bg(if selected {
-                            palette.accent.opacity(0.16)
-                        } else {
-                            palette.control_surface
-                        })
-                        .text_color(if selected {
-                            palette.accent
-                        } else {
-                            palette.icon
-                        })
-                        .child(svg().path(descriptor.icon_path).size(px(15.0)).text_color(
-                            if selected {
-                                palette.accent
-                            } else {
-                                palette.icon
-                            },
-                        )),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.0))
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .overflow_hidden()
-                                .truncate()
-                                .text_size(px(d.menu_text_size))
-                                .font_weight(t.dialog_body_weight.to_font_weight())
-                                .text_color(palette.text_primary)
-                                .child(
-                                    strings
-                                        .slash_commands
-                                        .get(descriptor.localization_key)
-                                        .cloned()
-                                        .unwrap_or_else(|| descriptor.localization_key.to_owned()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .overflow_hidden()
-                                .truncate()
-                                .text_size(px((d.menu_text_size - 2.0).max(10.0)))
-                                .text_color(palette.text_tertiary)
-                                .child(hint),
-                        ),
-                )
-                .when_some(syntax_hint, |row, syntax| {
-                    row.child(
-                        div()
-                            .debug_selector(|| "slash-command-syntax-hint".to_owned())
-                            .flex_shrink_0()
-                            .px(px(6.0))
-                            .py(px(1.5))
-                            .rounded(px(4.0))
-                            .bg(palette.control_surface.opacity(0.75))
-                            .text_size(px(10.0))
-                            .text_color(palette.text_tertiary)
-                            .child(syntax),
-                    )
-                })
-                .into_any_element(),
-            );
+            let row_style = super::render_row::SlashRowStyle {
+                index,
+                selected,
+                available,
+                trigger_range,
+                row_bg,
+                theme,
+                palette,
+            };
+            let row_el = match entry {
+                SlashMenuEntry::BuiltIn(command) => super::render_row::render_builtin_slash_row(
+                    *command, row_style, strings, ui, cx,
+                ),
+                SlashMenuEntry::Snippet(snippet) => {
+                    super::render_row::render_snippet_slash_row(snippet.clone(), row_style, cx)
+                }
+            };
+            items.push(row_el);
         }
         Some(
             deferred(panel.children(items))

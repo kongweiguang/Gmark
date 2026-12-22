@@ -391,6 +391,12 @@ impl MarkdownView {
             } => {
                 self.execute_slash_command(entity_id, &block, *command, trigger_range.clone(), cx);
             }
+            BlockEvent::RequestInsertSnippet {
+                entry,
+                trigger_range,
+            } => {
+                self.execute_slash_snippet(entity_id, &block, entry, trigger_range.clone(), cx);
+            }
             BlockEvent::RequestEditingCommand { command } => {
                 self.execute_editing_command(entity_id, &block, *command, cx);
             }

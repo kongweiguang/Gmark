@@ -353,6 +353,7 @@ fn saves_and_reads_preferences() {
         default_view_modes: gmark_config::FormatDefaultModes::default(),
         export: gmark_config::ExportPreferences::default(),
         typst: gmark_config::TypstPreferences::default(),
+        plugins: gmark_config::PluginPreferences::default(),
     };
 
     save_app_preferences_with_dirs(&preferences, &dirs)

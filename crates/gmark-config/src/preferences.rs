@@ -519,6 +519,8 @@ pub struct AppPreferences {
     pub export: ExportPreferences,
     /// Typst 排版、预览、编译与安全沙箱偏好。
     pub typst: TypstPreferences,
+    /// 可选内置插件启用/禁用偏好。
+    pub plugins: crate::PluginPreferences,
 }
 
 /// Wave 2 adapter 可使用的简短领域别名。
@@ -559,6 +561,7 @@ impl Default for AppPreferences {
             default_view_modes: FormatDefaultModes::default(),
             export: ExportPreferences::default(),
             typst: TypstPreferences::default(),
+            plugins: crate::PluginPreferences::default(),
         }
     }
 }

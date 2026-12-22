@@ -201,6 +201,13 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         desc_key: "desc_export_engine",
         keywords: "export engine pdf png image typst browser chromium 导出 引擎 图片 浏览器",
     },
+    SearchIndexSpec {
+        section: SettingsSection::MarkdownMedia,
+        item_id: "markdown.export_template",
+        label_key: "export_template_label",
+        desc_key: "export_template_desc",
+        keywords: "export template pdf html typst layout preset 导出 模板 版式 预设",
+    },
     // 6. Typst（默认打开方式统一归属 FilesAndModes，此处仅保留 Typst 专属排版/预览/编译/沙箱项）
     SearchIndexSpec {
         section: SettingsSection::Typst,
@@ -414,6 +421,14 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         label_key: "label_media_file",
         desc_key: "desc_media_file",
         keywords: "file attachment 附件",
+    },
+    // Plugins & Declarative Extensions
+    SearchIndexSpec {
+        section: SettingsSection::Plugins,
+        item_id: "plugins.declarative_extensions",
+        label_key: "group_declarative_extensions",
+        desc_key: "page_desc_plugins",
+        keywords: "extension pack theme style language snippet export template reload import delete 扩展 扩展包 主题 样式 语言包 片段 导出模板 重载 导入 删除",
     },
     // About & Updates
     SearchIndexSpec {

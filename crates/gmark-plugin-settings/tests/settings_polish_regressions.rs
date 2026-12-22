@@ -204,9 +204,9 @@ async fn non_theme_edits_skip_theme_manager_updates_and_avoid_disk_swatch_rescan
 
     handle
         .update(cx, |view, _window, cx| {
-            assert_eq!(view.swatch_disk_sync_count(), 0);
+            let initial_gen = cx.global::<ThemeManager>().reload_generation();
 
-            // 1. 连续修改字体族、拼写检查、隐藏文件等非主题偏好：不触发 ThemeManager 更新与磁盘扫盘
+            // 1. 连续修改字体族、拼写检查、隐藏文件等非主题偏好：不触发 ThemeManager 更新与重载
             for font in ["Inter", "JetBrains Mono", "PingFang SC", "Cascadia Code"] {
                 let font_owned = font.to_owned();
                 view.mutate_preferences(|p| p.editor_font_family = font_owned, cx);
@@ -220,9 +220,9 @@ async fn non_theme_edits_skip_theme_manager_updates_and_avoid_disk_swatch_rescan
                 "non-theme preference edits must not fire ThemeManager global updates"
             );
             assert_eq!(
-                view.swatch_disk_sync_count(),
-                0,
-                "non-theme preference edits must not scan themes_dir on disk"
+                cx.global::<ThemeManager>().reload_generation(),
+                initial_gen,
+                "non-theme preference edits must not bump ThemeManager reload_generation"
             );
 
             // 2. 断言纯函数 theme_manager_needs_update 对当前一致快照返回 false
@@ -232,26 +232,28 @@ async fn non_theme_edits_skip_theme_manager_updates_and_avoid_disk_swatch_rescan
                 WindowAppearance::Light
             ));
 
-            // 3. 修改字号确实需要更新 ThemeManager，但不改变主题目录清单，因此仍不得触发磁盘扫盘
+            // 3. 修改字号确实需要更新 ThemeManager（active theme 变化会推进 reload_generation，但无本地磁盘扫盘）
             view.mutate_preferences(|p| p.editor_font_size = 19, cx);
+            assert!(
+                cx.global::<ThemeManager>().reload_generation() > initial_gen,
+                "changing editor font size updates active ThemeManager snapshot"
+            );
             assert_eq!(
-                view.swatch_disk_sync_count(),
-                0,
-                "changing editor font size must not rescan themes_dir on disk"
+                cx.global::<ThemeManager>().current().typography.text_size,
+                19.0
             );
         })
         .expect("settings view should update");
     cx.run_until_parked();
 
     handle
-        .update(cx, |view, _window, _cx| {
-            assert_eq!(
-                view.swatch_disk_sync_count(),
-                0,
-                "observer after typography update must keep disk rescan count at zero"
+        .update(cx, |_view, _window, cx| {
+            assert!(
+                !cx.global::<ThemeManager>().available_themes().is_empty(),
+                "ThemeManager remains the single authoritative source of themes"
             );
         })
-        .expect("verify zero disk rescan");
+        .expect("verify authoritative theme manager");
 }
 
 #[gpui::test]
@@ -332,4 +334,47 @@ async fn builtin_plugins_are_localized_in_chinese_search_and_render(cx: &mut Tes
             }
         })
         .expect("settings view should update");
+}
+
+#[gpui::test]
+async fn settings_handle_focus_handle_is_reentrant_during_toggle_plugin_callback(
+    cx: &mut TestAppContext,
+) {
+    use gmark_plugin_sdk::PaneItemHandle as _;
+    use gmark_plugin_settings::SettingsPaneItemHandle;
+
+    init_globals(cx, "zh-CN");
+    let handle_slot: Arc<Mutex<Option<SettingsPaneItemHandle>>> = Arc::new(Mutex::new(None));
+    let observed_callback = Arc::new(AtomicUsize::new(0));
+    let slot_for_hook = Arc::clone(&handle_slot);
+    let observed_for_hook = Arc::clone(&observed_callback);
+    let hooks = SettingsHostHooks {
+        persist_preferences: Arc::new(|_| Ok(())),
+        apply_preferences: Arc::new(move |_prefs, cx| {
+            // 复现真实崩溃场景：SettingsView 正处于 update 写锁内，回调读取其 PaneItemHandle::focus_handle。
+            let handle = slot_for_hook
+                .lock()
+                .expect("lock handle slot")
+                .clone()
+                .expect("settings handle populated");
+            let _ = handle.focus_handle(cx);
+            observed_for_hook.fetch_add(1, Ordering::SeqCst);
+        }),
+        ..SettingsHostHooks::default()
+    };
+
+    let window =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
+    let entity = window.entity(cx).expect("settings view entity");
+    let pane_handle = cx.update(|cx| SettingsPaneItemHandle::new(entity.clone(), cx));
+    *handle_slot.lock().expect("store handle") = Some(pane_handle);
+
+    window
+        .update(cx, |view, _window, cx| {
+            view.toggle_plugin_enabled("gmark.pdf", false, cx);
+        })
+        .expect("toggle_plugin_enabled must not double-lease SettingsView");
+    cx.run_until_parked();
+
+    assert_eq!(observed_callback.load(Ordering::SeqCst), 1);
 }

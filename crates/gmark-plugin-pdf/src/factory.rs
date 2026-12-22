@@ -8,7 +8,10 @@ use anyhow::{Result, bail};
 use gmark_application::{DocumentPluginDescriptor, OpenedPdfRoute};
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{DocumentCapabilities, DocumentViewId, FormatId, FormatRegistry};
-use gmark_plugin_sdk::{AnyPaneItem, DocumentOpenRequest, DocumentPluginFactory, PaneItemId};
+use gmark_plugin_sdk::{
+    AnyPaneItem, CommandContribution, CommandId, DocumentCommand, DocumentOpenRequest,
+    DocumentPluginFactory, PaneItemId, PluginId,
+};
 use gpui::{App, AppContext as _, Window};
 
 use crate::actions::PdfHostHooks;
@@ -125,5 +128,52 @@ impl DocumentPluginFactory for PdfPluginFactory {
         let hooks = self.hooks.clone();
         let view = cx.new(|cx| PdfViewerView::with_hooks(item_id, path, state.as_ref(), hooks, cx));
         Ok(PdfPaneItemHandle::new(item_id, view).into_any_item())
+    }
+
+    /// Declares built-in PDF commands matching `PdfPaneItemHandle::dispatch_custom_command`.
+    fn command_contributions(&self) -> Vec<CommandContribution> {
+        use gmark_plugin_sdk::contributions::CommandCapability;
+        let plugin_id = || Some(PluginId::new(PDF_PLUGIN_ID));
+        let cmd = |id: &'static str, title: &'static str, capability: CommandCapability| {
+            CommandContribution {
+                id: CommandId::new(id),
+                plugin_id: plugin_id(),
+                title: title.into(),
+                category: Some("PDF".into()),
+                shortcut: None,
+                command: DocumentCommand::Custom(id.to_owned()),
+                format_ids: vec![FormatId::PDF],
+                capability,
+            }
+        };
+        vec![
+            cmd("pdf.zoom_in", "Zoom In", CommandCapability::Always),
+            cmd("pdf.zoom_out", "Zoom Out", CommandCapability::Always),
+            cmd(
+                "pdf.zoom_reset",
+                "Actual Size (100%)",
+                CommandCapability::Always,
+            ),
+            cmd("pdf.fit_width", "Fit Width", CommandCapability::Always),
+            cmd("pdf.fit_page", "Fit Page", CommandCapability::Always),
+            cmd("pdf.prev_page", "Previous Page", CommandCapability::Always),
+            cmd("pdf.next_page", "Next Page", CommandCapability::Always),
+            cmd(
+                "pdf.copy_selection",
+                "Copy Selection",
+                CommandCapability::SelectableText,
+            ),
+            cmd(
+                "pdf.open_system",
+                "Open with System",
+                CommandCapability::Always,
+            ),
+            cmd(
+                "pdf.reveal_in_manager",
+                "Reveal in File Manager",
+                CommandCapability::Always,
+            ),
+            cmd("pdf.retry", "Reload", CommandCapability::Always),
+        ]
     }
 }

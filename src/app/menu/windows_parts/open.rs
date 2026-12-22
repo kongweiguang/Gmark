@@ -5,27 +5,25 @@
 use super::*;
 
 use futures::future::{Either, select};
-use gmark_document_core::{DocumentFormat, FormatId, LoadingPolicy, TextEncoding};
+use gmark_application::OpenEntryPoint;
+use gmark_document_core::{FormatId, LoadingPolicy, TextEncoding};
 use gmark_document_runtime::{
     DocumentController, DocumentHandle, DocumentId, DocumentSession, DocumentStore,
     DocumentViewInstanceId, FileIdentity,
 };
-use gmark_paged_document::{OpenProbe, OpenStrategy, PagedDocument, ProbeOptions};
+use gmark_paged_document::{OpenProbe, PagedDocument, ProbeOptions};
 use gmark_plugin_markdown::{
     MarkdownPaneItemHandle, MarkdownView, MarkdownViewConfig, SharedMarkdownDocument,
 };
 use gmark_plugin_media::OpenFailureKind;
 use gmark_plugin_source::{
     SharedSourceDocument, SourcePaneItemHandle, SourceSurfaceConfig, SourceSurfaceView,
-    recovery::SourceRecoveryJournal,
-};
-use gmark_plugin_structured::{
-    StructuredPaneItemHandle, StructuredSurfaceConfig, StructuredSurfaceView, StructuredViewMode,
 };
 use gmark_workbench::{NoticeLevel, PaneItemId};
 
 use super::open_parts::{
-    FILE_OPEN_DEADLINE, OpenCancellation, install_prepared_file_open, prepare_file_open,
+    FILE_OPEN_DEADLINE, OpenCancellation, build_recovered_item, create_open_failure_via_registry,
+    install_prepared_file_open, prepare_file_open,
 };
 use crate::composition::DesktopComposition;
 
@@ -118,26 +116,43 @@ pub(crate) fn open_editor_window(
     Ok(handle)
 }
 
-/// 打开一扇展示文件打开失败面的 `Workbench` 窗口（由 `gmark-plugin-media` 承载）。
+/// 打开一扇展示文件打开失败面的 `Workbench` 窗口（统一经 `PluginFactoryRegistry` 创建）。
 pub(super) fn open_file_failure_window(
     cx: &mut App,
     path: PathBuf,
     reason: String,
 ) -> anyhow::Result<WindowHandle<Workbench>> {
     let composition = DesktopComposition::ensure(cx);
-    let wire_composition = composition.clone();
     let title = window_title(Some(&path));
     let options = window_options_for(cx, title, None);
     let policy = default_loading_policy();
     let handle =
-        composition.open_workbench_window(cx, options, policy, move |wb, _window, cx| {
-            let weak_wb = cx.entity().downgrade();
+        composition.open_workbench_window(cx, options, policy, move |wb, window, cx| {
             let ext = path.extension().and_then(|e| e.to_str()).map(str::to_owned);
             let kind = OpenFailureKind::classify(&reason, ext);
-            let item = wire_composition
-                .media_factory_for(weak_wb, policy)
-                .create_open_failure(path, kind, reason, None, cx)
-                .into_any_item();
+            let factories = wb.factories().clone();
+            let item = match create_open_failure_via_registry(
+                &factories,
+                path,
+                kind,
+                reason,
+                OpenEntryPoint::NewWindow,
+                None,
+                window,
+                cx,
+            ) {
+                Ok(item) => item,
+                Err(error) => {
+                    eprintln!("failed to create open-failure item via registry: {error:#}");
+                    let title = cx
+                        .global::<I18nManager>()
+                        .strings()
+                        .open_failed_title
+                        .clone();
+                    wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+                    return;
+                }
+            };
             if let Err(error) = wb.open_item_in_focused_pane(item, cx) {
                 eprintln!("failed to mount open-failure tab: {error:#}");
                 let title = cx
@@ -232,7 +247,7 @@ pub(super) fn recovery_document_id(raw: &str) -> anyhow::Result<DocumentId> {
 
 /// 解析崩溃恢复记录对应的规范格式标识：优先日志记录的 `format_id`，次之按原路径扩展名推导，
 /// 老版本无路径日志安全回退至 `FormatId::MARKDOWN`。
-fn resolve_recovered_format_id(
+pub(super) fn resolve_recovered_format_id(
     recovered: &crate::recovery::RecoveredDocument,
     composition: &DesktopComposition,
 ) -> FormatId {
@@ -247,142 +262,6 @@ fn resolve_recovered_format_id(
         return desc.id.clone();
     }
     FormatId::MARKDOWN
-}
-
-fn build_recovered_item(
-    prepared: PreparedRecoveredDocument,
-    composition: &DesktopComposition,
-    workbench: WeakEntity<Workbench>,
-    policy: LoadingPolicy,
-    cx: &mut App,
-) -> anyhow::Result<gmark_workbench::AnyPaneItem> {
-    let format_id = resolve_recovered_format_id(&prepared.recovered, composition);
-    let PreparedRecoveredDocument {
-        recovered,
-        shared,
-        force_save_as,
-    } = prepared;
-    let text_encoding = shared.text_encoding.clone();
-    let lease = shared.lease;
-    let handle = lease.handle();
-    let resumed_journal = crate::recovery::RecoveryJournal::resume(&recovered);
-    let view_file_path = if force_save_as {
-        None
-    } else {
-        recovered.file_path.clone()
-    };
-    let probe = OpenProbe {
-        len: recovered.source.len() as u64,
-        identity: gmark_paged_document::FileIdentity {
-            path: recovered.file_path.clone().unwrap_or_default(),
-            len: recovered.source.len() as u64,
-            modified_nanos: None,
-            os_file_id: None,
-        },
-        options: ProbeOptions::default(),
-        format: format_id
-            .to_legacy_document_format()
-            .unwrap_or(DocumentFormat::PlainText),
-        encoding: text_encoding,
-        strategy: OpenStrategy::Resident,
-        force_safe_source: false,
-        estimated_lines: recovered.source.bytes().filter(|b| *b == b'\n').count() as u64 + 1,
-        estimated_structural_units: 0,
-    };
-
-    if format_id == FormatId::MARKDOWN {
-        let doc =
-            SharedMarkdownDocument::from_handle(handle, lease, DocumentViewInstanceId::new())?;
-        doc.recovery_state()
-            .attach_resumed_journal(resumed_journal)?;
-        if let Some(doc_id) = doc.document_id() {
-            gmark_plugin_source::recovery::register_recovered_session_guard(
-                doc_id,
-                doc.recovery_state().recovered_flag(),
-            );
-        }
-        let options = composition.markdown_open_options_for(workbench, policy);
-        let item_id = PaneItemId::new();
-        let initial_mode =
-            gmark_plugin_markdown::MarkdownViewMode::from_mode_str(&recovered.view_mode)
-                .unwrap_or(gmark_plugin_markdown::MarkdownViewMode::Live);
-        let config = MarkdownViewConfig {
-            item_id,
-            initial_mode,
-            recovery_dir: options.recovery_dir.clone(),
-            event_sink: options.event_sink.clone(),
-            workspace_markdown_provider: options.workspace_markdown_provider.clone(),
-            ..MarkdownViewConfig::default()
-        };
-        let file_path = view_file_path;
-        let view = cx.new(|cx| MarkdownView::new_from_shared(doc, probe, file_path, config, cx));
-        return Ok(MarkdownPaneItemHandle::new(item_id, view, options).into_any());
-    }
-
-    let doc = SharedSourceDocument::from_handle(
-        handle,
-        lease,
-        DocumentViewInstanceId::new(),
-        format_id.clone(),
-    )?;
-    doc.recovery_state()
-        .attach_resumed_journal(
-            composition.recovery_dir(),
-            recovered.file_path.clone(),
-            SourceRecoveryJournal::Resident(Box::new(resumed_journal.into_resident_journal())),
-        )
-        .map_err(|error| anyhow::anyhow!("failed to attach recovered source journal: {error}"))?;
-    if let Some(doc_id) = doc.document_id() {
-        gmark_plugin_source::recovery::register_recovered_session_guard(
-            doc_id,
-            doc.recovery_state().recovered_flag(),
-        );
-    }
-    let item_id = PaneItemId::new();
-    let file_path = view_file_path;
-
-    if matches!(
-        format_id.as_str(),
-        "json" | "json_lines" | "jsonl" | "csv" | "tsv"
-    ) {
-        let options = composition.structured_open_options_for(workbench, policy);
-        let default_mode_str = crate::preferences::EditorSettings::default_view_modes(cx)
-            .default_mode_for_format(format_id.as_str());
-        let initial_mode =
-            StructuredViewMode::from_mode_str(default_mode_str).unwrap_or(StructuredViewMode::Live);
-        let config = StructuredSurfaceConfig {
-            item_id,
-            initial_mode,
-            recovery_dir: options.recovery_dir.clone(),
-            event_sink: options.event_sink.clone(),
-            ..StructuredSurfaceConfig::default()
-        };
-        let view_format_id = format_id.clone();
-        let surface = cx.new(|cx| {
-            StructuredSurfaceView::new_from_shared(
-                doc,
-                probe,
-                view_format_id,
-                file_path,
-                config,
-                cx,
-            )
-        });
-        return Ok(StructuredPaneItemHandle::new(item_id, format_id, surface, options).into_any());
-    }
-
-    let options = composition.source_open_options_for(workbench, policy);
-    let config = SourceSurfaceConfig {
-        item_id,
-        recovery_dir: options.recovery_dir.clone(),
-        event_sink: options.event_sink.clone(),
-        ..SourceSurfaceConfig::default()
-    };
-    let view_format_id = format_id.clone();
-    let surface = cx.new(|cx| {
-        SourceSurfaceView::new_from_shared(doc, probe, view_format_id, file_path, config, cx)
-    });
-    Ok(SourcePaneItemHandle::new(item_id, format_id, surface, options).into_any())
 }
 
 /// 大文件恢复基线变化时的明确告警：日志原样保留，禁止把当前磁盘副本冒充恢复内容。
@@ -464,16 +343,27 @@ pub(crate) fn open_prepared_recovered_editor_tabs_window(
                     cx,
                 ) {
                     Ok(item) => item,
-                    Err(error) => wire_composition
-                        .media_factory_for(weak_wb.clone(), policy)
-                        .create_open_failure(
+                    Err(error) => {
+                        let factories = wb.factories().clone();
+                        match create_open_failure_via_registry(
+                            &factories,
                             fallback_path,
                             OpenFailureKind::IoOrGeneric,
                             error.to_string(),
+                            OpenEntryPoint::SessionRestore,
                             None,
+                            window,
                             cx,
-                        )
-                        .into_any_item(),
+                        ) {
+                            Ok(item) => item,
+                            Err(fallback_error) => {
+                                eprintln!(
+                                    "failed to create open-failure fallback for recovered tab: {fallback_error:#}"
+                                );
+                                continue;
+                            }
+                        }
+                    }
                 };
                 let pane_id = wb.focused_pane_id();
                 if let Err(error) = wb.open_item_in_pane(pane_id, item, index == 0, cx) {

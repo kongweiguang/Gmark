@@ -8,14 +8,15 @@
 //! 3. 对源码类文件经 `DocumentService` 单飞执行 64 KiB 有界探测与 `OpenPolicyResolver`；
 //! 4. 统一经 `DocumentService` 颁发共享租约（Markdown / SVG / StructuredOrSource / Paged）。
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use gmark_config::FormatDefaultModes;
 use gmark_document_core::{
-    DocumentBackendKind, DocumentCapabilities, DocumentFormat, DocumentProfile, FormatDescriptor,
-    FormatId, FormatRegistry, LoadingPolicy, OpenPlan, OpenPolicyResolver, OpenReason,
-    StorageClass, TextEncoding,
+    DocumentBackendKind, DocumentFormat, DocumentProfile, FormatDescriptor, FormatId,
+    FormatRegistry, LoadingPolicy, OpenPlan, OpenPolicyResolver, OpenReason, StorageClass,
+    TextEncoding,
 };
 use gmark_paged_document::OpenStrategy;
 
@@ -25,21 +26,28 @@ use crate::ports::{DocumentProbePort, DocumentReaderPort, PagedSourcePort, StdPa
 
 mod types;
 
-pub use types::{
-    OpenEntryPoint, OpenRouteOutcome, OpenedHostRoute, OpenedImageRoute, OpenedMarkdownRoute,
-    OpenedPdfRoute, OpenedSvgRoute, UnsupportedReason, is_known_unsupported_binary_extension,
+use types::{
+    DescriptorResolution, OpenPolicyStore, apply_plugin_policy, build_plugin_format_map,
+    builtin_plugin_id_for_format, error_indicates_binary_or_unsupported,
+    lookup_descriptor_with_builtin_fallback, paged_capabilities, path_extension_lowercase,
+    resolve_effective_format_id,
 };
-use types::{error_indicates_binary_or_unsupported, path_extension_lowercase};
+pub use types::{
+    OpenEntryPoint, OpenPolicySnapshot, OpenRouteOutcome, OpenedHostRoute, OpenedImageRoute,
+    OpenedMarkdownRoute, OpenedPdfRoute, OpenedSvgRoute, UnsupportedReason,
+    is_known_unsupported_binary_extension,
+};
 
 /// 组合开放格式注册表、共享文档服务与有界 IO 端口的唯一文件打开路由器。
 #[derive(Clone)]
 pub struct OpenRouter {
     formats: FormatRegistry,
+    plugin_map: Option<Arc<BTreeMap<FormatId, String>>>,
     document_service: DocumentService,
     prober: Arc<dyn DocumentProbePort>,
     reader: Arc<dyn DocumentReaderPort>,
     paged_source: Arc<dyn PagedSourcePort>,
-    default_view_modes: Arc<RwLock<FormatDefaultModes>>,
+    policy: Arc<OpenPolicyStore>,
 }
 
 impl OpenRouter {
@@ -69,11 +77,12 @@ impl OpenRouter {
     ) -> Self {
         Self {
             formats,
+            plugin_map: None,
             document_service,
             prober,
             reader,
             paged_source,
-            default_view_modes: Arc::new(RwLock::new(FormatDefaultModes::default())),
+            policy: Arc::new(OpenPolicyStore::default()),
         }
     }
 
@@ -84,20 +93,56 @@ impl OpenRouter {
         self
     }
 
-    /// 运行期实时刷新各文件类型默认打开模式，立即作用于后续新打开文档。
+    /// 运行期实时刷新各文件类型默认打开模式并递增策略修订号。
     pub fn set_default_view_modes(&self, modes: FormatDefaultModes) {
-        if let Ok(mut guard) = self.default_view_modes.write() {
-            *guard = modes.normalized();
-        }
+        self.policy.set_default_view_modes(modes);
     }
 
     /// 读取当前生效的各文件类型默认打开模式快照。
     #[must_use]
     pub fn default_view_modes(&self) -> FormatDefaultModes {
-        self.default_view_modes
-            .read()
-            .map(|guard| guard.clone())
-            .unwrap_or_default()
+        self.policy.snapshot().default_view_modes
+    }
+
+    /// 一次读取完整策略快照并立即释放锁，供打开路由与上层策略判断共享同一修订号。
+    #[must_use]
+    pub fn policy_snapshot(&self) -> OpenPolicySnapshot {
+        self.policy.snapshot()
+    }
+
+    /// 原子更新禁用插件集合与默认打开模式（自动过滤核心与未知 ID），返回新策略修订号。
+    pub fn update_policy(
+        &self,
+        disabled_plugins: BTreeSet<String>,
+        default_view_modes: FormatDefaultModes,
+    ) -> u64 {
+        self.policy
+            .update_policy(disabled_plugins, default_view_modes)
+    }
+
+    /// 仅更新禁用插件集合并递增策略修订号，保留现有默认打开模式。
+    pub fn set_disabled_plugins(&self, disabled_plugins: BTreeSet<String>) -> u64 {
+        self.policy.set_disabled_plugins(disabled_plugins)
+    }
+
+    /// 判断指定插件当前是否处于启用状态（核心插件始终为 `true`）。
+    #[must_use]
+    pub fn is_plugin_enabled(&self, plugin_id: &str) -> bool {
+        self.policy.snapshot().is_plugin_enabled(plugin_id)
+    }
+
+    /// 按当前插件策略计算给定格式的实际路由目标，供新建标签与会话恢复复用同一规则。
+    ///
+    /// 所属插件被禁用时：`SourceBacked` 降级为 `FormatId::PLAIN_TEXT`，`BinaryReadOnly` 等返回 `None`。
+    /// 兼容历史别名（如 `"jsonl"` -> `FormatId::JSON_LINES`），避免旧恢复记录绕过插件禁用策略。
+    #[must_use]
+    pub fn effective_format_for_plugin_format(&self, format_id: &FormatId) -> Option<FormatId> {
+        let normalized = normalize_format_id(format_id);
+        let snapshot = self.policy.snapshot();
+        let plugin_id = self.plugin_id_for_format(&normalized);
+        let storage_class = lookup_descriptor_with_builtin_fallback(&self.formats, &normalized)
+            .map(|d| d.storage_class);
+        resolve_effective_format_id(&snapshot, plugin_id.as_deref(), &normalized, storage_class)
     }
 
     /// 从已校验的 `DocumentPluginRegistry` 派生路由器，确保插件声明与打开路由保持单一真值。
@@ -107,12 +152,14 @@ impl OpenRouter {
         prober: Arc<dyn DocumentProbePort>,
         reader: Arc<dyn DocumentReaderPort>,
     ) -> Self {
-        Self::new(
+        let mut router = Self::new(
             plugins.format_registry().clone(),
             document_service,
             prober,
             reader,
-        )
+        );
+        router.plugin_map = Some(Arc::new(build_plugin_format_map(plugins)));
+        router
     }
 
     /// 返回当前路由器使用的开放格式注册表。
@@ -153,10 +200,18 @@ impl OpenRouter {
             };
         }
 
-        let descriptor = match self.resolve_descriptor(path) {
+        // 锁内一次读取策略快照后立即释放，避免 IO 期间持有锁或前后策略版本不一致。
+        let policy_snapshot = self.policy.snapshot();
+        let resolved = match self.resolve_descriptor(path) {
             DescriptorResolution::Matched(descriptor) => descriptor,
             DescriptorResolution::EarlyOutcome(outcome) => return *outcome,
         };
+        let plugin_id = self.plugin_id_for_format(&resolved.id);
+        let descriptor =
+            match apply_plugin_policy(path, &self.formats, &policy_snapshot, plugin_id, resolved) {
+                DescriptorResolution::Matched(descriptor) => descriptor,
+                DescriptorResolution::EarlyOutcome(outcome) => return *outcome,
+            };
 
         match descriptor.storage_class {
             StorageClass::BinaryReadOnly => {
@@ -202,8 +257,8 @@ impl OpenRouter {
         }
         let profile = probe.profile();
         let base_plan = OpenPolicyResolver.resolve_for_format(policy, &profile, &descriptor);
-        let default_mode = self
-            .default_view_modes()
+        let default_mode = policy_snapshot
+            .default_view_modes
             .default_mode_for_format(descriptor.id.as_str());
         let plan = OpenPolicyResolver.apply_default_mode(base_plan, &descriptor.id, default_mode);
         probe.strategy = match plan.backend {
@@ -239,14 +294,7 @@ impl OpenRouter {
                 reason: UnsupportedReason::KnownBinaryContainer,
             }));
         }
-        if let Some(plain_text) = self.formats.get(FormatId::PLAIN_TEXT) {
-            return DescriptorResolution::Matched(plain_text.clone());
-        }
-        // 即使调用方使用裁剪后的自定义 FormatRegistry，也允许未知纯文本扩展名回退为内置 PlainText。
-        match FormatRegistry::builtin_default()
-            .get(FormatId::PLAIN_TEXT)
-            .cloned()
-        {
+        match self.plain_text_descriptor() {
             Some(fallback) => DescriptorResolution::Matched(fallback),
             None => DescriptorResolution::EarlyOutcome(Box::new(OpenRouteOutcome::Failed {
                 path: path.to_path_buf(),
@@ -254,6 +302,18 @@ impl OpenRouter {
                 message: "plain_text fallback descriptor is unavailable".to_owned(),
             })),
         }
+    }
+
+    fn plain_text_descriptor(&self) -> Option<FormatDescriptor> {
+        lookup_descriptor_with_builtin_fallback(&self.formats, &FormatId::PLAIN_TEXT)
+    }
+
+    fn plugin_id_for_format(&self, format_id: &FormatId) -> Option<String> {
+        let normalized = normalize_format_id(format_id);
+        if let Some(map) = &self.plugin_map {
+            return map.get(&normalized).cloned();
+        }
+        builtin_plugin_id_for_format(&normalized)
     }
 
     fn open_binary_media(
@@ -432,21 +492,11 @@ impl OpenRouter {
     }
 }
 
-/// 内部格式解析结果，避免将体积较大的 `OpenRouteOutcome` 直接作为 `Result::Err` 传递。
-enum DescriptorResolution {
-    Matched(FormatDescriptor),
-    EarlyOutcome(Box<OpenRouteOutcome>),
-}
-
-/// 降级为大文件分页安全源码模式时，关闭派生视图、大纲、导出、拼写与折叠能力以保吞吐。
-fn paged_capabilities(base: DocumentCapabilities) -> DocumentCapabilities {
-    DocumentCapabilities {
-        outline: false,
-        exportable: false,
-        supports_view_modes: false,
-        supports_spellcheck: false,
-        supports_formatting: false,
-        supports_folding: false,
-        ..base
+/// 将历史格式别名归一化为注册表中的规范 `FormatId`，防止旧恢复日志绕过插件策略。
+fn normalize_format_id(format_id: &FormatId) -> FormatId {
+    if format_id.as_str().eq_ignore_ascii_case("jsonl") {
+        FormatId::JSON_LINES
+    } else {
+        format_id.clone()
     }
 }

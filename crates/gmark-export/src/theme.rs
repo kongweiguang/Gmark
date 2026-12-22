@@ -212,6 +212,10 @@ impl Default for ExportThemeColors {
     }
 }
 
+use gmark_typst::TypstPaperSize;
+
+use crate::templates::{ExportTemplatePaperSize, HtmlTemplateConfig, ResolvedExportTemplate};
+
 /// Typography values needed by browser rendering.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportThemeTypography {
@@ -223,6 +227,8 @@ pub struct ExportThemeTypography {
     /// Optional primary font family (e.g. editor font) safely sanitized and prepended
     /// before the cross-platform CJK/Tibetan fallback chain.
     pub font_family: Option<String>,
+    /// Optional preferred monospace font family forwarded to HTML CSS and Typst exports.
+    pub mono_font_family: Option<String>,
 }
 
 impl Default for ExportThemeTypography {
@@ -234,6 +240,7 @@ impl Default for ExportThemeTypography {
             heading_weight: ExportFontWeight::Bold,
             code_size: 14.0,
             font_family: None,
+            mono_font_family: None,
         }
     }
 }
@@ -274,11 +281,49 @@ impl Default for ExportTheme {
     }
 }
 
-pub(crate) fn theme_css(theme: &ExportTheme) -> String {
+pub(crate) fn theme_css_with_template(
+    theme: &ExportTheme,
+    template: Option<&ResolvedExportTemplate>,
+) -> String {
+    theme_css_with_template_mode(theme, template, false)
+}
+
+fn theme_css_with_template_mode(
+    theme: &ExportTheme,
+    template: Option<&ResolvedExportTemplate>,
+    print_mode: bool,
+) -> String {
+    let html_cfg = html_template_overrides(template);
     let colors = &theme.colors;
     let typography = &theme.typography;
     let dimensions = &theme.dimensions;
-    let body_font_family = build_body_font_family(typography.font_family.as_deref());
+    let body_font_family = build_body_font_family(
+        html_cfg
+            .and_then(|cfg| cfg.body_font_family.as_deref())
+            .or(typography.font_family.as_deref()),
+    );
+    let mono_font_family = build_mono_font_family(
+        html_cfg
+            .and_then(|cfg| cfg.mono_font_family.as_deref())
+            .or(typography.mono_font_family.as_deref()),
+    );
+    let body_font_size = html_cfg
+        .and_then(|cfg| cfg.body_font_size_px)
+        .unwrap_or(typography.text_size);
+    let line_height = html_cfg
+        .and_then(|cfg| cfg.line_height)
+        .unwrap_or(typography.text_line_height);
+    let layout_css = if print_mode {
+        ".vlt-document {\n  width: auto;\n  max-width: none;\n  margin: 0;\n  padding: 0;\n}"
+            .to_owned()
+    } else {
+        html_document_layout_css(html_cfg)
+    };
+    let chrome_layout_css = if print_mode {
+        ".gmark-template-header, .gmark-template-footer { width: auto; max-width: none; margin: 0; color: var(--vlt-muted); font-size: 0.86em; }".to_owned()
+    } else {
+        html_template_chrome_layout_css(html_cfg)
+    };
     let mut css = format!(
         r#":root {{
   color-scheme: {};
@@ -334,7 +379,7 @@ blockquote.markdown-alert-tip {{ background-color: var(--vlt-callout-tip-bg); bo
 blockquote.markdown-alert-important {{ background-color: var(--vlt-callout-important-bg); border-color: var(--vlt-callout-important-border); }}
 blockquote.markdown-alert-warning {{ background-color: var(--vlt-callout-warning-bg); border-color: var(--vlt-callout-warning-border); }}
 blockquote.markdown-alert-caution {{ background-color: var(--vlt-callout-caution-bg); border-color: var(--vlt-callout-caution-border); }}
-code {{ background-color: var(--vlt-code-bg); color: var(--vlt-code-text); border-radius: 4px; padding: 0.12em 0.32em; font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; font-size: {}px; }}
+code {{ background-color: var(--vlt-code-bg); color: var(--vlt-code-text); border-radius: 4px; padding: 0.12em 0.32em; font-family: {}; font-size: {}px; }}
 mark {{ background-color: var(--vlt-highlight-bg); color: inherit; border-radius: 3px; padding: 0.06em 0.22em; }}
 sup, sub {{ font-size: 0.75em; line-height: 0; position: relative; vertical-align: baseline; }}
 sup {{ top: -0.45em; }}
@@ -396,9 +441,9 @@ hr {{ border: 0; border-top: 1px solid var(--vlt-border); }}
         colors.callout_caution_background.css(),
         colors.callout_caution_border.css(),
         body_font_family,
-        typography.text_size,
-        typography.text_line_height,
-        document_layout_css(),
+        body_font_size,
+        line_height,
+        layout_css,
         typography.heading_weight.css_value(),
         colors.heading[0].css(),
         typography.heading_sizes[0],
@@ -413,48 +458,166 @@ hr {{ border: 0; border-top: 1px solid var(--vlt-border); }}
         colors.heading[5].css(),
         typography.heading_sizes[5],
         dimensions.callout_radius,
+        mono_font_family,
         typography.code_size,
         dimensions.code_background_radius,
     );
-    css.push_str(
+    css.push_str(&format!(
         r#"
-.gmark-resource-card { display: flex; align-items: center; gap: 0.65rem; margin: 0 0 1rem; padding: 0.65rem 0.8rem; border: 1px solid var(--vlt-border); border-radius: 0.55rem; background-color: var(--vlt-code-bg); color: var(--vlt-text); text-decoration: none; }
-.gmark-resource-card:hover { border-color: var(--vlt-link); }
-.gmark-resource-kind { flex: 0 0 auto; color: var(--vlt-link); font-size: 0.72em; font-weight: 700; }
-.gmark-resource-main { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 0.12rem; }
-.gmark-resource-main strong, .gmark-resource-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gmark-resource-main small, .gmark-resource-status { color: var(--vlt-muted); }
-.gmark-resource-status { flex: 0 0 auto; font-size: 0.86em; }
-.gmark-media-inline { margin: 1rem 0; }
-.gmark-media-inline video { max-width: 100%; height: auto; border-radius: 0.45rem; display: block; }
-.gmark-media-inline audio { width: 100%; display: block; }
-.gmark-media-inline figcaption { margin-top: 0.35rem; color: var(--vlt-muted); font-size: 0.88em; }
-"#,
-    );
+.gmark-resource-card {{ display: flex; align-items: center; gap: 0.65rem; margin: 0 0 1rem; padding: 0.65rem 0.8rem; border: 1px solid var(--vlt-border); border-radius: 0.55rem; background-color: var(--vlt-code-bg); color: var(--vlt-text); text-decoration: none; }}
+.gmark-resource-card:hover {{ border-color: var(--vlt-link); }}
+.gmark-resource-kind {{ flex: 0 0 auto; color: var(--vlt-link); font-size: 0.72em; font-weight: 700; }}
+.gmark-resource-main {{ min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 0.12rem; }}
+.gmark-resource-main strong, .gmark-resource-main small {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+.gmark-resource-main small, .gmark-resource-status {{ color: var(--vlt-muted); }}
+.gmark-resource-status {{ flex: 0 0 auto; font-size: 0.86em; }}
+.gmark-media-inline {{ margin: 1rem 0; }}
+.gmark-media-inline video {{ max-width: 100%; height: auto; border-radius: 0.45rem; display: block; }}
+.gmark-media-inline audio {{ width: 100%; display: block; }}
+.gmark-media-inline figcaption {{ margin-top: 0.35rem; color: var(--vlt-muted); font-size: 0.88em; }}
+{chrome_layout_css}
+.gmark-template-header {{ padding: 20px 0 0; }}
+.gmark-template-footer {{ padding: 0 0 28px; }}
+"#
+    ));
+    if let Some(custom_css) = html_cfg.and_then(|cfg| cfg.custom_css.as_deref()) {
+        css.push_str("\n/* template custom css */\n");
+        css.push_str(custom_css);
+        css.push('\n');
+    }
     css
 }
 
-pub(crate) fn chromium_pdf_theme_css(theme: &ExportTheme) -> String {
-    let mut css = theme_css(theme);
-    css = css.replace(
-        document_layout_css(),
-        ".vlt-document {\n  width: auto;\n  max-width: none;\n  margin: 0;\n  padding: 0;\n}",
-    );
-    css.push_str(
+pub(crate) fn chromium_pdf_theme_css_with_options(
+    theme: &ExportTheme,
+    paper_size: TypstPaperSize,
+    template: Option<&ResolvedExportTemplate>,
+) -> String {
+    let html_cfg = html_template_overrides(template);
+    let mut css = theme_css_with_template_mode(theme, template, true);
+    let page_css = chromium_page_rule(paper_size, html_cfg);
+    css.push_str(&format!(
         r#"
-@page { size: A4; margin: 15mm; }
-@media print {
-  html, body { background-color: var(--vlt-bg); border: 0; outline: 0; box-shadow: none; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  .vlt-document { width: auto; max-width: none; margin: 0; padding: 0; border: 0; outline: 0; box-shadow: none; }
-  h1, h2, h3, h4, h5, h6 { break-after: avoid; }
-  thead { display: table-header-group; }
-  pre, code { white-space: pre-wrap; overflow-wrap: anywhere; }
-  img, svg { max-width: 100%; height: auto; break-inside: avoid; }
-  tr, figure, blockquote, .vlt-callout, .vlt-math, .vlt-mermaid { break-inside: avoid; }
-}
-"#,
-    );
+{page_css}
+@media print {{
+  html, body {{ background-color: var(--vlt-bg); border: 0; outline: 0; box-shadow: none; print-color-adjust: exact; -webkit-print-color-adjust: exact; }}
+  .vlt-document {{ width: auto; max-width: none; margin: 0; padding: 0; border: 0; outline: 0; box-shadow: none; }}
+  h1, h2, h3, h4, h5, h6 {{ break-after: avoid; }}
+  thead {{ display: table-header-group; }}
+  pre, code {{ white-space: pre-wrap; overflow-wrap: anywhere; }}
+  img, svg {{ max-width: 100%; height: auto; break-inside: avoid; }}
+  tr, figure, blockquote, blockquote[class*="markdown-alert-"], .vlt-math, .vlt-mermaid {{ break-inside: avoid; }}
+}}
+"#
+    ));
     css
+}
+
+const DEFAULT_MONO_FONT_FALLBACK: &str =
+    r#""SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace"#;
+
+fn html_template_overrides(
+    template: Option<&ResolvedExportTemplate>,
+) -> Option<&HtmlTemplateConfig> {
+    template
+        .filter(|tpl| tpl.target().supports_html())
+        .map(ResolvedExportTemplate::html)
+}
+
+fn build_mono_font_family(custom: Option<&str>) -> String {
+    match custom.and_then(sanitize_css_font_family) {
+        Some(sanitized) => format!("{sanitized}, {DEFAULT_MONO_FONT_FALLBACK}"),
+        None => DEFAULT_MONO_FONT_FALLBACK.to_owned(),
+    }
+}
+
+fn html_page_max_width_px(html_cfg: Option<&HtmlTemplateConfig>) -> f32 {
+    html_cfg
+        .and_then(|cfg| cfg.page_max_width_px)
+        .unwrap_or(920.0)
+}
+
+fn html_template_chrome_layout_css(html_cfg: Option<&HtmlTemplateConfig>) -> String {
+    let max_width = html_page_max_width_px(html_cfg);
+    format!(
+        ".gmark-template-header, .gmark-template-footer {{ width: min(100% - 48px, {}px); margin: 0 auto; color: var(--vlt-muted); font-size: 0.86em; }}",
+        max_width
+    )
+}
+
+fn html_document_layout_css(html_cfg: Option<&HtmlTemplateConfig>) -> String {
+    let max_width = html_page_max_width_px(html_cfg);
+    let padding = match (
+        html_cfg.and_then(|cfg| cfg.margin_y_mm),
+        html_cfg.and_then(|cfg| cfg.margin_x_mm),
+    ) {
+        (None, None) => "48px 0 72px".to_owned(),
+        (y, x) => format!("{}mm {}mm", y.unwrap_or(15.0), x.unwrap_or(15.0)),
+    };
+    format!(
+        ".vlt-document {{\n  width: min(100% - 48px, {}px);\n  margin: 0 auto;\n  padding: {padding};\n}}",
+        max_width
+    )
+}
+
+fn chromium_page_rule(paper_size: TypstPaperSize, html_cfg: Option<&HtmlTemplateConfig>) -> String {
+    let size = ExportTemplatePaperSize::from_typst_paper_size(paper_size).css_size();
+    let margin = match (
+        html_cfg.and_then(|cfg| cfg.margin_y_mm),
+        html_cfg.and_then(|cfg| cfg.margin_x_mm),
+    ) {
+        (None, None) => "15mm".to_owned(),
+        (y, x) => format!("{}mm {}mm", y.unwrap_or(15.0), x.unwrap_or(15.0)),
+    };
+    let mut margin_boxes = String::new();
+    if let Some(header) = html_cfg.and_then(|cfg| cfg.header_text.as_deref()) {
+        margin_boxes.push_str(&format!(
+            " @top-right {{ content: \"{}\"; font-size: 9pt; color: var(--vlt-muted); }}",
+            escape_css_string(header)
+        ));
+    }
+    let footer = html_cfg.and_then(|cfg| cfg.footer_text.as_deref());
+    let show_pages = html_cfg
+        .and_then(|cfg| cfg.show_page_numbers)
+        .unwrap_or(false);
+    match (footer, show_pages) {
+        (Some(text), true) => {
+            margin_boxes.push_str(&format!(
+                " @bottom-left {{ content: \"{}\"; font-size: 9pt; color: var(--vlt-muted); }} @bottom-right {{ content: counter(page) \" / \" counter(pages); font-size: 9pt; color: var(--vlt-muted); }}",
+                escape_css_string(text)
+            ));
+        }
+        (Some(text), false) => {
+            margin_boxes.push_str(&format!(
+                " @bottom-left {{ content: \"{}\"; font-size: 9pt; color: var(--vlt-muted); }}",
+                escape_css_string(text)
+            ));
+        }
+        (None, true) => {
+            margin_boxes.push_str(
+                " @bottom-center { content: counter(page) \" / \" counter(pages); font-size: 9pt; color: var(--vlt-muted); }",
+            );
+        }
+        (None, false) => {}
+    }
+    if margin_boxes.is_empty() {
+        format!("@page {{ size: {size}; margin: {margin}; }}")
+    } else {
+        format!("@page {{ size: {size}; margin: {margin};{margin_boxes} }}")
+    }
+}
+
+fn escape_css_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 const DEFAULT_BODY_FONT_FALLBACK: &str = concat!(
@@ -472,7 +635,7 @@ fn build_body_font_family(custom: Option<&str>) -> String {
 
 /// Sanitizes an untrusted CSS `font-family` value so malformed quotes, control bytes,
 /// or CSS/HTML delimiters (`;`, `{`, `}`, `<`, `>`, `/`, `\`) can never inject rules.
-fn sanitize_css_font_family(raw: &str) -> Option<String> {
+pub(crate) fn sanitize_css_font_family(raw: &str) -> Option<String> {
     if raw.chars().any(char::is_control) {
         return None;
     }
@@ -530,8 +693,4 @@ fn is_generic_css_font_family(value: &str) -> bool {
             | "-apple-system"
             | "BlinkMacSystemFont"
     )
-}
-
-fn document_layout_css() -> &'static str {
-    ".vlt-document {\n  width: min(100% - 48px, 920px);\n  margin: 0 auto;\n  padding: 48px 0 72px;\n}"
 }

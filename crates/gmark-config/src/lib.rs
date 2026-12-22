@@ -8,11 +8,14 @@ mod default_modes;
 mod dirs;
 mod installation_id;
 mod media_and_theme;
+mod pack_id;
 mod persistence;
+mod plugin_preferences;
 mod preferences;
 mod preferences_storage;
 mod preferences_toml;
 mod recent_files;
+mod snippets;
 mod typography;
 mod workspace_codec;
 mod workspace_session;
@@ -27,6 +30,15 @@ pub use installation_id::{
 pub use media_and_theme::{
     AttachmentDisplayMode, DEFAULT_MARKDOWN_STYLE_ID, ImageDisplayMode, MediaDisplayPreferences,
     ThemePreferences, parse_toml_str,
+};
+pub use pack_id::{
+    MAX_PACK_BYTES, MAX_PACK_ID_BYTES, PACK_SCHEMA_VERSION, PackKey, PackKind,
+    atomic_write_pack_file, has_allowed_pack_extension, is_windows_reserved_stem,
+    sanitize_pack_stem, validate_pack_id,
+};
+pub use plugin_preferences::{
+    CORE_PLUGIN_IDS, OPEN_FAILURE_PLUGIN_ID, OPTIONAL_PLUGIN_IDS, PluginPreferences,
+    is_core_plugin, is_optional_plugin, normalize_disabled_plugins,
 };
 pub use preferences::{
     AccessibilityOverride, AppPreferences, AutoSavePreference, DEFAULT_LANGUAGE_ID,
@@ -46,6 +58,7 @@ pub use recent_files::{
     record_recent_file, record_recent_file_with_dirs, remove_recent_file,
     remove_recent_file_with_dirs,
 };
+pub use snippets::*;
 pub use typography::{
     DEFAULT_EDITOR_CONTENT_WIDTH, DEFAULT_EDITOR_FONT_SIZE, DEFAULT_EDITOR_LINE_HEIGHT_PERCENT,
     EDITOR_CONTENT_WIDTH_STEP, EDITOR_FONT_SIZE_STEP, EDITOR_LINE_HEIGHT_STEP,

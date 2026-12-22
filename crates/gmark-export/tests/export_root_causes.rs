@@ -177,7 +177,7 @@ fn theme_css_fixes_comment_background_and_pdf_print_pagination_rules() {
     );
     assert!(
         print_section.contains(
-            "tr, figure, blockquote, .vlt-callout, .vlt-math, .vlt-mermaid { break-inside: avoid; }"
+            r#"tr, figure, blockquote, blockquote[class*="markdown-alert-"], .vlt-math, .vlt-mermaid { break-inside: avoid; }"#
         ),
         "print CSS must keep break-inside: avoid on atomic elements: {print_section}"
     );

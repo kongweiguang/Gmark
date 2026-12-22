@@ -2,8 +2,10 @@
 
 //! Localized (`zh-CN` / `en-US`) top-level Typst format menu contribution for `Workbench`.
 
+use gmark_config::{SnippetEntry, SnippetScope};
 use gmark_document_core::DocumentCapabilities;
 use gmark_plugin_sdk::{DocumentCommand, DocumentMenuContribution, DocumentMenuEntry};
+use gmark_plugin_source::{SOURCE_INSERT_SNIPPET_COMMAND_PREFIX, SourceSnippetProvider};
 use gpui::{App, SharedString};
 
 use crate::document::TypstViewMode;
@@ -11,12 +13,36 @@ use crate::i18n::TypstStrings;
 
 /// Builds the top-level `"Typst"` menu with View & Compile, Insert submenu, Zoom & Page submenu,
 /// Convert & Export (`Markdown`/`PDF`/`PNG`/`SVG`/`Selection`), Outline, and Document Info.
+///
+/// Automatically appends any Typst-scoped snippets registered in [`SourceSnippetProvider`].
 #[must_use]
 pub fn build_typst_menu_contribution(
     active_mode: TypstViewMode,
     can_preview: bool,
     has_diagnostics: bool,
     caps: DocumentCapabilities,
+    cx: &App,
+) -> DocumentMenuContribution {
+    let user_snippets = SourceSnippetProvider::entries_for_scope(SnippetScope::Typst, None, cx);
+    build_typst_menu_contribution_with_snippets(
+        active_mode,
+        can_preview,
+        has_diagnostics,
+        caps,
+        &user_snippets,
+        cx,
+    )
+}
+
+/// Builds the top-level `"Typst"` menu with optional declarative user Typst snippets appended
+/// under a separator in the Insert submenu.
+#[must_use]
+pub fn build_typst_menu_contribution_with_snippets(
+    active_mode: TypstViewMode,
+    can_preview: bool,
+    has_diagnostics: bool,
+    caps: DocumentCapabilities,
+    user_snippets: &[SnippetEntry],
     cx: &App,
 ) -> DocumentMenuContribution {
     let strings = TypstStrings::for_app(cx);
@@ -60,73 +86,91 @@ pub fn build_typst_menu_contribution(
     let preview_disabled = !can_preview || active_mode == TypstViewMode::Source;
     let insert_disabled = active_mode == TypstViewMode::Preview || !caps.editable;
 
+    let mut insert_items = vec![
+        custom_item(
+            "menu.format.typst_insert_heading",
+            strings.menu_insert_heading(),
+            "typst.insert.heading",
+            insert_disabled,
+        ),
+        custom_item(
+            "menu.format.typst_insert_bold",
+            strings.menu_insert_bold(),
+            "typst.insert.bold",
+            insert_disabled,
+        ),
+        custom_item(
+            "menu.format.typst_insert_italic",
+            strings.menu_insert_italic(),
+            "typst.insert.italic",
+            insert_disabled,
+        ),
+        DocumentMenuEntry::Separator,
+        custom_item(
+            "menu.format.typst_insert_inline_math",
+            strings.menu_insert_inline_math(),
+            "typst.insert.inline_math",
+            insert_disabled,
+        ),
+        custom_item(
+            "menu.format.typst_insert_display_math",
+            strings.menu_insert_display_math(),
+            "typst.insert.display_math",
+            insert_disabled,
+        ),
+        custom_item(
+            "menu.format.typst_insert_code_block",
+            strings.menu_insert_code_block(),
+            "typst.insert.code_block",
+            insert_disabled,
+        ),
+        DocumentMenuEntry::Separator,
+        custom_item(
+            "menu.format.typst_insert_table",
+            strings.menu_insert_table(),
+            "typst.insert.table",
+            insert_disabled,
+        ),
+        custom_item(
+            "menu.format.typst_insert_image",
+            strings.menu_insert_image(),
+            "typst.insert.image",
+            insert_disabled,
+        ),
+        custom_item(
+            "menu.format.typst_insert_outline",
+            strings.menu_insert_outline(),
+            "typst.insert.outline",
+            insert_disabled,
+        ),
+        custom_item(
+            "menu.format.typst_insert_pagebreak",
+            strings.menu_insert_pagebreak(),
+            "typst.insert.pagebreak",
+            insert_disabled,
+        ),
+    ];
+    if !user_snippets.is_empty() {
+        insert_items.push(DocumentMenuEntry::Separator);
+        for entry in user_snippets {
+            insert_items.push(DocumentMenuEntry::Action {
+                id: format!("menu.format.typst_insert_snippet.{}", entry.qualified_id).into(),
+                label: entry.spec.title.clone().into(),
+                shortcut: None,
+                checked: false,
+                command: DocumentCommand::Custom(format!(
+                    "{SOURCE_INSERT_SNIPPET_COMMAND_PREFIX}{}",
+                    entry.qualified_id
+                )),
+                disabled: insert_disabled,
+            });
+        }
+    }
+
     let insert_submenu = DocumentMenuEntry::Submenu {
         id: "menu.format.typst_insert".into(),
         label: strings.menu_insert_submenu(),
-        items: vec![
-            custom_item(
-                "menu.format.typst_insert_heading",
-                strings.menu_insert_heading(),
-                "typst.insert.heading",
-                insert_disabled,
-            ),
-            custom_item(
-                "menu.format.typst_insert_bold",
-                strings.menu_insert_bold(),
-                "typst.insert.bold",
-                insert_disabled,
-            ),
-            custom_item(
-                "menu.format.typst_insert_italic",
-                strings.menu_insert_italic(),
-                "typst.insert.italic",
-                insert_disabled,
-            ),
-            DocumentMenuEntry::Separator,
-            custom_item(
-                "menu.format.typst_insert_inline_math",
-                strings.menu_insert_inline_math(),
-                "typst.insert.inline_math",
-                insert_disabled,
-            ),
-            custom_item(
-                "menu.format.typst_insert_display_math",
-                strings.menu_insert_display_math(),
-                "typst.insert.display_math",
-                insert_disabled,
-            ),
-            custom_item(
-                "menu.format.typst_insert_code_block",
-                strings.menu_insert_code_block(),
-                "typst.insert.code_block",
-                insert_disabled,
-            ),
-            DocumentMenuEntry::Separator,
-            custom_item(
-                "menu.format.typst_insert_table",
-                strings.menu_insert_table(),
-                "typst.insert.table",
-                insert_disabled,
-            ),
-            custom_item(
-                "menu.format.typst_insert_image",
-                strings.menu_insert_image(),
-                "typst.insert.image",
-                insert_disabled,
-            ),
-            custom_item(
-                "menu.format.typst_insert_outline",
-                strings.menu_insert_outline(),
-                "typst.insert.outline",
-                insert_disabled,
-            ),
-            custom_item(
-                "menu.format.typst_insert_pagebreak",
-                strings.menu_insert_pagebreak(),
-                "typst.insert.pagebreak",
-                insert_disabled,
-            ),
-        ],
+        items: insert_items,
     };
 
     let preview_submenu = DocumentMenuEntry::Submenu {

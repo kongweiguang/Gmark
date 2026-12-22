@@ -230,7 +230,7 @@ impl EditorSettings {
     #[must_use]
     pub(crate) fn export(cx: &App) -> gmark_config::ExportPreferences {
         cx.try_global::<Self>()
-            .map(|settings| settings.state.export)
+            .map(|settings| settings.state.export.clone())
             .unwrap_or_default()
     }
 
@@ -304,6 +304,8 @@ pub(crate) fn apply_preferences_live(preferences: &AppPreferences, cx: &mut App)
     }
 
     EditorSettings::sync_from_preferences(cx, preferences);
+    crate::composition::extensions_wiring::sync_policy_to_globals(preferences, cx);
+    crate::composition::extensions_wiring::refresh_all_command_palettes(cx);
     let loading_policy = preferences.document_loading.policy();
     gmark_workbench::GlobalLoadingPolicy::set(loading_policy, cx);
     crate::composition::DesktopComposition::update_live_loading_policy(loading_policy);
@@ -327,16 +329,19 @@ pub(crate) fn apply_preferences_live(preferences: &AppPreferences, cx: &mut App)
     cx.refresh_windows();
 }
 
+pub(crate) mod extension_packs;
 mod pack_watch;
 mod settings_tab;
 mod storage;
 
-pub(crate) use pack_watch::install_theme_pack_watcher;
+pub(crate) use pack_watch::{ExtensionPackWatchState, install_extension_pack_watcher};
 #[cfg(test)]
 pub(crate) use pack_watch::{install_theme_pack_watcher_for_dirs, start_pack_dirs_watch};
 #[cfg(test)]
 pub(crate) use settings_tab::build_settings_host_hooks;
-pub(crate) use settings_tab::{open_settings_tab, open_settings_tab_in_workbench};
+pub(crate) use settings_tab::{
+    open_plugins_settings_tab_in_workbench, open_settings_tab, open_settings_tab_in_workbench,
+};
 pub(crate) use storage::{
     apply_configured_language, import_language_config_and_select, load_or_create_app_preferences,
     read_app_preferences, save_app_preferences,

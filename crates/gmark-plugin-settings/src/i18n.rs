@@ -2,13 +2,13 @@
 
 //! 设置页双语文案读取与快捷键命令名称本地化映射。
 //!
-//! 统一通过 `gmark-i18n` 的 `settings_tab` 分组和 `I18nManager` 的 `I18nStrings` 解析文案，
-//! 确保切换语言后设置页所有分区、标签与提示立即可同步刷新且零硬编码混杂。
+//! 统一直接消费 `I18nManager::settings_tab_strings()` 的 O(1) 快照，不再维护独立静态语言缓存，
+//! 确保自定义语言包热重载或同 ID 原地修改后次帧立即生效；仅在独立测试未安装 `I18nManager`
+//! 或旧语言包缺少新增键时回退至内置 `zh-CN`/`en-US` 文案与 Wave 3 安全默认值。
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
 
-use gmark_config::AppDirs;
 use gmark_i18n::{
     BUILTIN_LANGUAGE_EN_US_ID, BUILTIN_LANGUAGE_ZH_CN_ID, DEFAULT_LANGUAGE_ID, I18nCatalog,
     TranslationBundle,
@@ -22,34 +22,62 @@ use gpui::App;
 /// 设置页当前语言环境的文案访问器。
 #[derive(Clone)]
 pub(crate) struct SettingsI18n {
-    bundle: Arc<TranslationBundle>,
+    is_zh: bool,
+    resolved_settings_tab: Option<Arc<BTreeMap<String, String>>>,
+    fallback_bundle: Arc<TranslationBundle>,
     ui: Arc<I18nStrings>,
 }
 
 impl SettingsI18n {
-    /// 从 GPUI 全局 `I18nManager` 解析当前激活语言的设置页文案束；缺省回退至内置英文。
-    ///
-    /// 内置语言（`en-US` / `zh-CN`）经进程级 `OnceLock` 缓存实现 O(1) `Arc` 复用，
-    /// 自定义导入语言包经缓存命中或按需从语言包目录加载，避免每帧重建 `I18nCatalog`。
+    /// 从 GPUI 全局 `I18nManager` 解析当前激活语言的设置页文案快照；缺省回退至内置英文。
     #[must_use]
     pub(crate) fn current(cx: &App) -> Self {
-        let (language_id, ui) = cx
-            .try_global::<I18nManager>()
-            .map(|manager| {
-                (
-                    manager.current_language_id().to_owned(),
-                    manager.strings_arc(),
-                )
-            })
-            .unwrap_or_else(|| (DEFAULT_LANGUAGE_ID.to_owned(), default_en_us_ui()));
-        let bundle = resolve_cached_bundle(&language_id);
-        Self { bundle, ui }
+        if let Some(manager) = cx.try_global::<I18nManager>() {
+            let language_id = manager.current_language_id();
+            let is_zh = language_id.to_ascii_lowercase().starts_with("zh");
+            let fallback_bundle = builtin_bundle(if is_zh {
+                BUILTIN_LANGUAGE_ZH_CN_ID
+            } else {
+                BUILTIN_LANGUAGE_EN_US_ID
+            });
+            return Self {
+                is_zh,
+                resolved_settings_tab: Some(manager.settings_tab_strings()),
+                fallback_bundle,
+                ui: manager.strings_arc(),
+            };
+        }
+        let is_zh = DEFAULT_LANGUAGE_ID.to_ascii_lowercase().starts_with("zh");
+        Self {
+            is_zh,
+            resolved_settings_tab: None,
+            fallback_bundle: builtin_bundle(BUILTIN_LANGUAGE_EN_US_ID),
+            ui: default_en_us_ui(),
+        }
     }
 
-    /// 读取 `settings_tab.<key>` 分组内的本地化文案。
+    /// 读取 `settings_tab.<key>` 分组内的本地化文案，确保绝不暴露原始未翻译键名。
     #[must_use]
     pub(crate) fn text(&self, key: &str) -> String {
-        self.bundle.translate_group("settings_tab", key)
+        if let Some(map) = self.resolved_settings_tab.as_deref()
+            && let Some(value) = map.get(key)
+            && !value.is_empty()
+        {
+            return value.clone();
+        }
+        if let Some(value) = self
+            .fallback_bundle
+            .groups()
+            .get("settings_tab")
+            .and_then(|group| group.get(key))
+            && !value.is_empty()
+        {
+            return value.clone();
+        }
+        if let Some(fallback) = gradient_fallback(key, self.is_zh) {
+            return fallback.to_owned();
+        }
+        self.fallback_bundle.translate_group("settings_tab", key)
     }
 
     /// 返回底层通用 UI `I18nStrings` 引用，供快捷键与公共标签复用。
@@ -59,70 +87,66 @@ impl SettingsI18n {
     }
 }
 
-/// 将刚刚导入或热加载的自定义语言包文案束写入缓存，使设置页次帧即可呈现自定义翻译。
-pub(crate) fn cache_custom_language_bundle(language_id: String, bundle: Arc<TranslationBundle>) {
-    if let Ok(mut guard) = custom_bundle_cache().lock() {
-        guard.insert(language_id, bundle);
-    }
-}
-
 fn default_en_us_ui() -> Arc<I18nStrings> {
     static EN_UI: OnceLock<Arc<I18nStrings>> = OnceLock::new();
     Arc::clone(EN_UI.get_or_init(|| Arc::new(I18nStrings::en_us())))
 }
 
-fn builtin_bundle(language_id: &str) -> Option<Arc<TranslationBundle>> {
+fn builtin_bundle(language_id: &str) -> Arc<TranslationBundle> {
     static EN_BUNDLE: OnceLock<Arc<TranslationBundle>> = OnceLock::new();
     static ZH_BUNDLE: OnceLock<Arc<TranslationBundle>> = OnceLock::new();
     match language_id {
-        BUILTIN_LANGUAGE_EN_US_ID => Some(Arc::clone(EN_BUNDLE.get_or_init(|| {
-            I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_EN_US_ID).strings_arc()
-        }))),
-        BUILTIN_LANGUAGE_ZH_CN_ID => Some(Arc::clone(ZH_BUNDLE.get_or_init(|| {
+        BUILTIN_LANGUAGE_ZH_CN_ID => Arc::clone(ZH_BUNDLE.get_or_init(|| {
             I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_ZH_CN_ID).strings_arc()
-        }))),
-        _ => None,
+        })),
+        _ => Arc::clone(EN_BUNDLE.get_or_init(|| {
+            I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_EN_US_ID).strings_arc()
+        })),
     }
 }
 
-fn custom_bundle_cache() -> &'static Mutex<HashMap<String, Arc<TranslationBundle>>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Arc<TranslationBundle>>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn resolve_cached_bundle(language_id: &str) -> Arc<TranslationBundle> {
-    if let Some(bundle) = builtin_bundle(language_id) {
-        return bundle;
-    }
-    if let Ok(guard) = custom_bundle_cache().lock()
-        && let Some(cached) = guard.get(language_id)
-    {
-        return Arc::clone(cached);
-    }
-    let resolved = load_custom_bundle_from_system_dir(language_id).unwrap_or_else(|| {
-        let fallback_id = if language_id.to_ascii_lowercase().starts_with("zh") {
-            BUILTIN_LANGUAGE_ZH_CN_ID
-        } else {
-            BUILTIN_LANGUAGE_EN_US_ID
-        };
-        builtin_bundle(fallback_id)
-            .unwrap_or_else(|| I18nCatalog::new_with_language_id(DEFAULT_LANGUAGE_ID).strings_arc())
-    });
-    if let Ok(mut guard) = custom_bundle_cache().lock() {
-        guard.insert(language_id.to_owned(), Arc::clone(&resolved));
-    }
-    resolved
-}
-
-fn load_custom_bundle_from_system_dir(language_id: &str) -> Option<Arc<TranslationBundle>> {
-    let dirs = AppDirs::from_system().ok()?;
-    let mut catalog = I18nCatalog::new_with_language_id(DEFAULT_LANGUAGE_ID);
-    let _ = catalog.load_language_directory(dirs.languages_dir());
-    if catalog.set_language_by_id(language_id) || catalog.current_language_id() == language_id {
-        Some(catalog.strings_arc())
-    } else {
-        None
-    }
+/// Wave 3 新增键的内联中英兜底表，确保在语言包同步前或旧版自定义语言包下不显示原始键名。
+fn gradient_fallback(key: &str, is_zh: bool) -> Option<&'static str> {
+    let pair = match key {
+        "nav_plugins" => ("插件与扩展", "Plugins & Extensions"),
+        "page_desc_plugins" => (
+            "管理内置功能插件与五类用户声明式扩展包",
+            "Manage built-in plugins and declarative extension packs",
+        ),
+        "group_builtin_plugins" => ("内置插件", "Built-in Plugins"),
+        "group_declarative_extensions" => ("声明式扩展", "Declarative Extensions"),
+        "plugins_core_badge" => ("核心", "Core"),
+        "plugins_disabled_badge" => ("插件已禁用", "Plugin Disabled"),
+        "plugins_reload_all" => ("全部重载", "Reload All"),
+        "plugins_import_pack" => ("导入", "Import"),
+        "plugins_export_pack" => ("导出", "Export"),
+        "plugins_delete_pack" => ("删除", "Delete"),
+        "plugins_confirm_delete" => ("确认删除", "Confirm Delete"),
+        "plugins_cancel_delete" => ("取消", "Cancel"),
+        "plugins_open_folder" => ("打开目录", "Open Folder"),
+        "plugins_empty_user_packs" => ("暂无用户扩展包", "No user packs installed"),
+        "plugins_diagnostics_title" => ("扩展加载诊断", "Extension Diagnostics"),
+        "plugins_diagnostics_count" => ("{count} 项问题", "{count} issues"),
+        "plugins_kind_theme" => ("主题", "Themes"),
+        "plugins_kind_style" => ("Markdown 样式", "Markdown Styles"),
+        "plugins_kind_language" => ("语言包", "Languages"),
+        "plugins_kind_snippet" => ("代码与写作片段", "Snippets"),
+        "plugins_kind_export_template" => ("导出模板", "Export Templates"),
+        "export_template_label" => ("导出模板", "Export Template"),
+        "export_template_desc" => (
+            "选择用于 PDF / HTML / Typst 导出的默认版式模板",
+            "Select the default layout template for PDF, HTML, and Typst exports",
+        ),
+        "export_template_default" => ("内置默认", "Default"),
+        "status_pack_deleted" => ("已删除扩展包 {name}", "Deleted pack {name}"),
+        "status_all_packs_reloaded" => (
+            "已重新加载全部声明式扩展包",
+            "Reloaded all declarative extension packs",
+        ),
+        "status_plugin_toggled" => ("已更新插件状态：{id}", "Updated plugin state: {id}"),
+        _ => return None,
+    };
+    Some(if is_zh { pair.0 } else { pair.1 })
 }
 
 /// 将快捷键分组枚举映射为当前语言的本地化标题。

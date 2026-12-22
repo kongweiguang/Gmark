@@ -8,7 +8,7 @@ use gmark_markdown::{StandardMediaKind, StandardMediaLink};
 use gmark_typst::TypstPaperSize;
 
 use crate::chromium::normalize_export_base_dir;
-use crate::{ExportCancellation, ExportTheme};
+use crate::{ExportCancellation, ExportTheme, ResolvedExportTemplate};
 
 /// How one category of standard Markdown media or file link is presented on export.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -155,6 +155,8 @@ pub struct ExportOptions {
     pub engine: ExportEngine,
     /// Paper size used for paginated Typst PDF and `.typ` export (default: [`TypstPaperSize::A4`]).
     pub paper_size: TypstPaperSize,
+    /// Optional validated structured export template overriding HTML/Chromium and/or Typst output.
+    pub template: Option<ResolvedExportTemplate>,
 }
 
 impl ExportOptions {
@@ -190,6 +192,13 @@ impl ExportOptions {
     #[must_use]
     pub fn with_paper_size(mut self, paper_size: TypstPaperSize) -> Self {
         self.paper_size = paper_size;
+        self
+    }
+
+    /// Sets an optional validated structured export template.
+    #[must_use]
+    pub fn with_template(mut self, template: Option<ResolvedExportTemplate>) -> Self {
+        self.template = template;
         self
     }
 }
@@ -272,6 +281,13 @@ impl<'a> ExportRequest<'a> {
     #[must_use]
     pub fn with_paper_size(mut self, paper_size: TypstPaperSize) -> Self {
         self.options.paper_size = paper_size;
+        self
+    }
+
+    /// Updates the structured export template on the request.
+    #[must_use]
+    pub fn with_template(mut self, template: Option<ResolvedExportTemplate>) -> Self {
+        self.options.template = template;
         self
     }
 

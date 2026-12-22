@@ -24,12 +24,32 @@ use gmark_workbench::{
         ChromeSnapshot, CommandCapabilityRequirement, MenuBarItem, PaletteAction,
         build_format_top_level_menu, build_view_mode_picker_overlay_localized,
         default_command_palette_catalog_localized, resolve_palette_commands,
+        resolve_palette_commands_for_format,
     },
     workspace::{document_sidebar_header, render::workspace_file_icon_for_path},
 };
 use gpui::TestAppContext;
 
 use common::{MockDocData, MockPaneItem, init_test_app};
+
+fn find_palette_enabled_for_format(
+    capabilities: DocumentCapabilities,
+    format_id: Option<&FormatId>,
+    id: &str,
+    strings: &I18nStrings,
+) -> Option<bool> {
+    let catalog = default_command_palette_catalog_localized(strings);
+    let resolved = resolve_palette_commands_for_format(
+        &catalog,
+        capabilities,
+        format_id,
+        &std::collections::BTreeSet::new(),
+    );
+    resolved
+        .into_iter()
+        .find(|entry| entry.descriptor.id.as_ref() == id)
+        .map(|entry| entry.enabled)
+}
 
 fn find_palette_enabled(
     capabilities: DocumentCapabilities,
@@ -94,12 +114,21 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
         Some(false)
     );
     assert_eq!(
-        find_palette_enabled(md, "typst.recompile", &en),
-        Some(false)
+        find_palette_enabled_for_format(md, Some(&FormatId::MARKDOWN), "doc.export_markdown", &en),
+        None
     );
     assert_eq!(
-        find_palette_enabled(md, "typst.jump_to_preview", &en),
-        Some(false)
+        find_palette_enabled_for_format(md, Some(&FormatId::MARKDOWN), "typst.recompile", &en),
+        None
+    );
+    assert_eq!(
+        find_palette_enabled_for_format(
+            md,
+            Some(&FormatId::MARKDOWN),
+            "typst.jump_to_preview",
+            &en
+        ),
+        None
     );
     assert_eq!(
         find_palette_enabled(md, "doc.export_selection", &en),
@@ -133,11 +162,16 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
         Some(true)
     );
     assert_eq!(
-        find_palette_enabled(typst, "typst.recompile", &zh),
+        find_palette_enabled_for_format(typst, Some(&FormatId::TYPST), "typst.recompile", &zh),
         Some(true)
     );
     assert_eq!(
-        find_palette_enabled(typst, "typst.jump_to_preview", &zh),
+        find_palette_enabled_for_format(
+            typst,
+            Some(&FormatId::TYPST),
+            "typst.jump_to_preview",
+            &zh
+        ),
         Some(true)
     );
     assert_eq!(
@@ -172,15 +206,24 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
         Some(false)
     );
     assert_eq!(
-        find_palette_enabled(structured, "typst.recompile", &en),
-        Some(false)
+        find_palette_enabled_for_format(structured, Some(&FormatId::JSON), "typst.recompile", &en),
+        None
+    );
+    assert_eq!(
+        find_palette_enabled_for_format(
+            structured,
+            Some(&FormatId::JSON),
+            "typst.jump_to_preview",
+            &en
+        ),
+        None
     );
     assert_eq!(
         find_palette_enabled(structured, "doc.export_selection", &en),
         Some(true)
     );
 
-    // Read-only media: all export entries and typst.recompile disabled.
+    // Read-only media: all export entries disabled; typst-scoped commands hidden.
     let media = DocumentCapabilities::read_only_media();
     for id in [
         "doc.export_html",
@@ -189,10 +232,16 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
         "doc.export_typst",
         "doc.export_svg",
         "doc.export_markdown",
-        "typst.recompile",
         "doc.export_selection",
     ] {
         assert_eq!(find_palette_enabled(media, id, &en), Some(false), "{id}");
+    }
+    for id in ["typst.recompile", "typst.jump_to_preview"] {
+        assert_eq!(
+            find_palette_enabled_for_format(media, Some(&FormatId::IMAGE), id, &en),
+            None,
+            "{id}"
+        );
     }
 
     // Master `exportable = false` must disable every per-target requirement even if bits are set.
@@ -359,11 +408,6 @@ fn format_menus_gate_markdown_and_expose_typst_fallback_menu() {
             &typst_menu.items,
             "menu.format.typst.next_error",
             typst_caps
-        ));
-        assert!(!menu_item_enabled(
-            &typst_menu.items,
-            "menu.format.typst.recompile",
-            md_caps
         ));
         assert!(find_menu_item(&typst_menu.items, "menu.format.typst.insert").is_some());
         for insert_id in [

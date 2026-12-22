@@ -334,9 +334,22 @@ fn zh_cn_command_palette_and_quick_open_render_single_instance_without_ghosting(
             );
         }
 
-        // 中文与英文关键词均可正常过滤命中。
+        // 中文与英文关键词均可正常过滤命中；Markdown 视图按 format_ids 排除仅属于 Typst 的命令。
         let zh_catalog = default_command_palette_catalog_localized(&strings);
-        assert_eq!(zh_catalog.len(), resolved.len());
+        let expected_md = gmark_workbench::chrome::resolve_palette_commands_for_format(
+            &zh_catalog,
+            DocumentCapabilities::markdown(),
+            Some(&FormatId::MARKDOWN),
+            &std::collections::BTreeSet::new(),
+        );
+        assert_eq!(expected_md.len(), resolved.len());
+        assert!(
+            resolved
+                .iter()
+                .all(|entry| entry.descriptor.id.as_ref() != "typst.recompile"
+                    && entry.descriptor.id.as_ref() != "typst.jump_to_preview"),
+            "typst-scoped commands must be filtered out for Markdown panes"
+        );
     });
     visual_cx.update(|window, cx| window.draw(cx).clear(cx));
 

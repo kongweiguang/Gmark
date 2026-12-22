@@ -40,7 +40,7 @@ pub(crate) fn render_theme_swatch_card(
     let solid = wb.material(SurfaceKind::Solid, visual_prefs);
     let swatch = family
         .resolve_variant(resolved_appearance)
-        .map(|summary| view.preview_swatch(summary))
+        .map(|summary| view.preview_swatch(summary, cx))
         .unwrap_or(ThemePreviewSwatch {
             background: wb.editor_surface,
             surface: wb.navigation_surface,

@@ -5,12 +5,14 @@
 //! 命令可用性 100% 由当前焦点 `PaneItemHandle::capabilities(cx)` 决定，
 //! 不读取根壳空状态，从而从根源消除多窗格下命令面板错误禁用或误启用的问题（BUG-06）。
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
-use gmark_document_core::DocumentCapabilities;
+use gmark_document_core::{DocumentCapabilities, FormatId};
 use gmark_i18n::{
     BUILTIN_LANGUAGE_EN_US_ID, BUILTIN_LANGUAGE_ZH_CN_ID, I18nCatalog, TranslationBundle,
 };
+use gmark_plugin_sdk::{CommandContribution, PluginContributionRegistry};
 use gmark_ui::i18n::I18nStrings;
 use gpui::SharedString;
 
@@ -140,6 +142,10 @@ pub struct PaletteCommandDescriptor {
     pub requirement: CommandCapabilityRequirement,
     pub action: PaletteAction,
     pub danger: bool,
+    /// 可选所属插件 ID；命中禁用插件集合时从命令面板剔除并阻止执行。
+    pub plugin_id: Option<SharedString>,
+    /// 限定可见的格式列表；为空表示对全部格式可见。
+    pub format_ids: Vec<FormatId>,
 }
 
 /// 结合焦点项能力解析后的运行时命令条目。
@@ -184,6 +190,159 @@ pub fn resolve_palette_commands(
             }
         })
         .collect()
+}
+
+/// 将插件声明式 `CommandContribution` 转换为命令面板描述符，保留所属插件、格式作用域与能力门禁。
+#[must_use]
+pub fn contribution_to_descriptor(contribution: &CommandContribution) -> PaletteCommandDescriptor {
+    use gmark_plugin_sdk::contributions::CommandCapability;
+    let description = contribution.category.clone().unwrap_or_default();
+    let keywords = format!(
+        "{} {} {}",
+        contribution.id.as_str(),
+        contribution.title,
+        description
+    );
+    let requirement = match contribution.capability {
+        CommandCapability::Always => CommandCapabilityRequirement::Always,
+        CommandCapability::Editable => CommandCapabilityRequirement::Editable,
+        CommandCapability::Saveable => CommandCapabilityRequirement::Saveable,
+        CommandCapability::Searchable => CommandCapabilityRequirement::Searchable,
+        CommandCapability::Replaceable => CommandCapabilityRequirement::Replaceable,
+        CommandCapability::GoToLine => CommandCapabilityRequirement::GoToLine,
+        CommandCapability::Outline => CommandCapabilityRequirement::Outline,
+        CommandCapability::SelectableText => CommandCapabilityRequirement::SelectableText,
+        CommandCapability::ExportableSelection => CommandCapabilityRequirement::ExportableSelection,
+        CommandCapability::SupportsViewModes => CommandCapabilityRequirement::SupportsViewModes,
+        CommandCapability::SupportsFormatting => CommandCapabilityRequirement::SupportsFormatting,
+        CommandCapability::SupportsFolding => CommandCapabilityRequirement::SupportsFolding,
+    };
+    PaletteCommandDescriptor {
+        id: contribution.id.as_str().to_owned().into(),
+        label: contribution.title.clone(),
+        description,
+        keywords: keywords.into(),
+        shortcut: contribution.shortcut.clone(),
+        icon: "icon/ui/code.svg",
+        requirement,
+        action: PaletteAction::Document(contribution.command.clone()),
+        danger: false,
+        plugin_id: contribution
+            .plugin_id
+            .as_ref()
+            .map(|pid| pid.as_str().to_owned().into()),
+        format_ids: contribution.format_ids.clone(),
+    }
+}
+
+/// 按当前焦点格式、禁用插件集合与贡献注册表综合校验单个命令是否允许展示/执行。
+///
+/// 命令面板解析与执行前二次校验共用此单一真值，消除打开面板后禁用插件的竞态窗口。
+#[must_use]
+pub fn is_descriptor_visible_for_policy(
+    descriptor: &PaletteCommandDescriptor,
+    format_id: Option<&FormatId>,
+    contributions: Option<&PluginContributionRegistry>,
+    disabled_plugins: &BTreeSet<String>,
+) -> bool {
+    if descriptor
+        .plugin_id
+        .as_ref()
+        .is_some_and(|pid| disabled_plugins.contains(pid.as_ref()))
+    {
+        return false;
+    }
+    if let Some(registry) = contributions
+        && registry
+            .all_commands()
+            .iter()
+            .any(|item| item.id.as_str() == descriptor.id.as_ref())
+        && !registry.is_command_enabled(descriptor.id.as_ref(), disabled_plugins)
+    {
+        return false;
+    }
+    descriptor.format_ids.is_empty()
+        || format_id.is_some_and(|fmt| descriptor.format_ids.contains(fmt))
+}
+
+/// 按焦点格式、禁用插件集合与能力校验单个命令当下是否真正可执行。
+#[must_use]
+pub fn is_descriptor_allowed(
+    descriptor: &PaletteCommandDescriptor,
+    capabilities: DocumentCapabilities,
+    format_id: Option<&FormatId>,
+    contributions: Option<&PluginContributionRegistry>,
+    disabled_plugins: &BTreeSet<String>,
+) -> bool {
+    is_descriptor_visible_for_policy(descriptor, format_id, contributions, disabled_plugins)
+        && descriptor.requirement.is_satisfied_by(capabilities)
+}
+
+/// 按焦点格式与禁用插件集合过滤并解析命令目录（不含外部贡献与片段）。
+#[must_use]
+pub fn resolve_palette_commands_for_format(
+    catalog: &[PaletteCommandDescriptor],
+    capabilities: DocumentCapabilities,
+    format_id: Option<&FormatId>,
+    disabled_plugins: &BTreeSet<String>,
+) -> Vec<ResolvedPaletteCommand> {
+    merge_and_resolve_palette_commands(
+        catalog,
+        None,
+        &[],
+        capabilities,
+        format_id,
+        disabled_plugins,
+    )
+}
+
+/// 合并内置目录、插件命令贡献与片段命令，并按当前格式、插件启停与文档能力统一解析。
+///
+/// 同 ID 去重时优先保留内置目录项（拥有更完整的本地化描述、图标与能力门禁），
+/// 但若对应命令在贡献注册表中所属插件被禁用，则仍会被统一剔除。
+#[must_use]
+pub fn merge_and_resolve_palette_commands(
+    base_catalog: &[PaletteCommandDescriptor],
+    contributions: Option<&PluginContributionRegistry>,
+    snippets: &[PaletteCommandDescriptor],
+    capabilities: DocumentCapabilities,
+    format_id: Option<&FormatId>,
+    disabled_plugins: &BTreeSet<String>,
+) -> Vec<ResolvedPaletteCommand> {
+    let mut seen_ids = BTreeSet::new();
+    let mut resolved = Vec::with_capacity(base_catalog.len() + snippets.len());
+
+    let mut push_if_visible = |descriptor: PaletteCommandDescriptor| {
+        if !seen_ids.insert(descriptor.id.clone()) {
+            return;
+        }
+        if !is_descriptor_visible_for_policy(
+            &descriptor,
+            format_id,
+            contributions,
+            disabled_plugins,
+        ) {
+            return;
+        }
+        let enabled = descriptor.requirement.is_satisfied_by(capabilities);
+        resolved.push(ResolvedPaletteCommand {
+            descriptor,
+            enabled,
+        });
+    };
+
+    for descriptor in base_catalog {
+        push_if_visible(descriptor.clone());
+    }
+    if let Some(registry) = contributions {
+        for contribution in registry.commands_for_format_excluding(format_id, disabled_plugins) {
+            push_if_visible(contribution_to_descriptor(contribution));
+        }
+    }
+    for snippet in snippets {
+        push_if_visible(snippet.clone());
+    }
+    resolved
 }
 
 /// 对已解析命令执行不区分大小写的前缀/子串/子序列打分过滤，可用项优先于同分禁用项。

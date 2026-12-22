@@ -54,24 +54,23 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 设置当前焦点文件路径，作为外部输入边界仅在此规范化一次。
+    /// 设置当前焦点文件路径，零文件系统 I/O；仅在调用方需要规范化时使用 `normalize_workspace_path`。
     ///
     /// 宿主接线应使用 `set_focused_file_path_with_context`，以便状态变化立即刷新 Locate 按钮。
     pub fn set_focused_file_path(&mut self, path: Option<PathBuf>) {
-        let normalized = path.map(|value| normalize_workspace_path(&value));
-        self.assign_focused_file_path(normalized);
+        self.assign_focused_file_path(path);
     }
 
     /// 设置当前焦点文件路径，仅在路径身份变化时通知视图刷新并清空待揭示目标。
     ///
-    /// 该上下文感知入口避免活动标签切换后 Locate 按钮依赖下一帧才更新，同时重复同步不会产生重绘。
+    /// 全程采用零 I/O 的 `path_identity_eq` 比较，避免工作台高频通知（如缩放拖拽）在 UI 线程触发
+    /// `fs::canonicalize`。
     pub fn set_focused_file_path_with_context(
         &mut self,
         path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let normalized = path.map(|value| normalize_workspace_path(&value));
-        let changed = match (self.focused_file_path.as_deref(), normalized.as_deref()) {
+        let changed = match (self.focused_file_path.as_deref(), path.as_deref()) {
             (Some(current), Some(next)) => !path_identity_eq(current, next),
             (None, None) => false,
             _ => true,
@@ -79,7 +78,7 @@ impl WorkspaceSidebarView {
         if !changed {
             return;
         }
-        self.assign_focused_file_path(normalized);
+        self.assign_focused_file_path(path);
         cx.notify();
     }
 
@@ -303,6 +302,10 @@ impl WorkspaceSidebarView {
                     Ok(report) => {
                         // Surface localized copy/rename/skip/failure feedback.
                         view.drop_copy_notice = format_drop_copy_notice(&report, chinese);
+                        if !report.copied.is_empty() {
+                            view.workspace_mutation_revision =
+                                view.workspace_mutation_revision.wrapping_add(1);
+                        }
                         // 展开目标目录并选中首个复制项。
                         let target_id = file_node_id(&target_dir_clone);
                         view.expanded.insert(target_id);

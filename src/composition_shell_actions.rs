@@ -172,14 +172,34 @@ pub(super) fn apply_theme_appearance_to_manager(
 /// 菜单切浅色/深色/跟随系统时同步更新运行态 `ThemeManager` 并持久化至 `AppPreferences`，
 /// 完整保留 `custom_theme_id` 避免重置用户已选主题族。
 fn apply_theme_appearance(appearance: ThemeAppearance, window: &Window, cx: &mut App) {
-    let disk_prefs = crate::preferences::read_app_preferences().ok();
-    let fallback_custom = disk_prefs
-        .as_ref()
-        .and_then(|prefs| prefs.custom_theme_id.as_deref());
+    let fallback_custom = cx
+        .try_global::<gmark_ui::extensions::PreferencesStore>()
+        .map(|store| store.current().custom_theme_id.clone())
+        .or_else(|| {
+            crate::preferences::read_app_preferences()
+                .ok()
+                .map(|prefs| prefs.custom_theme_id)
+        })
+        .flatten();
     let (changed, palette, custom_theme_id) = cx.update_global::<ThemeManager, _>(|manager, _| {
-        apply_theme_appearance_to_manager(manager, appearance, window.appearance(), fallback_custom)
+        apply_theme_appearance_to_manager(
+            manager,
+            appearance,
+            window.appearance(),
+            fallback_custom.as_deref(),
+        )
     });
-    if let Some(mut prefs) = disk_prefs {
+    if cx
+        .try_global::<gmark_ui::extensions::PreferencesStore>()
+        .is_some()
+    {
+        let _ =
+            gmark_ui::extensions::PreferencesStore::mutate_normalized_and_schedule(cx, |prefs| {
+                prefs.theme_appearance = appearance;
+                prefs.theme_palette = palette;
+                prefs.custom_theme_id = custom_theme_id;
+            });
+    } else if let Ok(mut prefs) = crate::preferences::read_app_preferences() {
         prefs.theme_appearance = appearance;
         prefs.theme_palette = palette;
         prefs.custom_theme_id = custom_theme_id;

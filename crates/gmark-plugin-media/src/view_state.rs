@@ -153,8 +153,13 @@ impl MediaViewState {
     #[must_use]
     pub fn to_session_view_state(&self) -> WorkspaceSessionPaneViewState {
         let zoom = sanitize_zoom(self.zoom);
+        let plugin = if self.kind == MediaViewKind::OpenFailure {
+            gmark_config::OPEN_FAILURE_PLUGIN_ID
+        } else {
+            MEDIA_STATE_PLUGIN_ID
+        };
         let payload = PersistedMediaPayload {
-            plugin: MEDIA_STATE_PLUGIN_ID.to_owned(),
+            plugin: plugin.to_owned(),
             version: MEDIA_STATE_VERSION,
             kind: self.kind,
             zoom: Some(zoom),
@@ -191,7 +196,9 @@ impl MediaViewState {
             .unwrap_or(0.0);
         if let Some(raw) = state.table_layout.as_ref()
             && let Ok(payload) = serde_json::from_value::<PersistedMediaPayload>(raw.clone())
-            && payload.plugin == MEDIA_STATE_PLUGIN_ID
+            && (payload.plugin == MEDIA_STATE_PLUGIN_ID
+                || (expected_kind == MediaViewKind::OpenFailure
+                    && payload.plugin == gmark_config::OPEN_FAILURE_PLUGIN_ID))
         {
             return Self {
                 kind: expected_kind,

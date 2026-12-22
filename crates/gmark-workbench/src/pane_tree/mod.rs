@@ -16,5 +16,8 @@ pub use ids::{
 };
 pub use leaf::{PaneLeafState, PaneTabEntry};
 pub use node::{PaneNode, collect_pane_rects};
-pub use session::{SessionChromeMetadata, restore_pane_tree_session, serialize_pane_tree_session};
+pub use session::{
+    SessionChromeMetadata, restore_pane_tree_session, restore_pane_tree_session_with_requests,
+    serialize_pane_tree_session,
+};
 pub use tree::PaneTree;

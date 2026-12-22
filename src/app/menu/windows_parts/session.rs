@@ -3,8 +3,10 @@
 //! Workspace-session v10 restoration into `Entity<Workbench>` via `OpenRouter`.
 
 use super::open::{default_loading_policy, open_editor_window, window_options_for, window_title};
+use super::open_parts::{plugin_disabled_request_for_path, request_from_open_route_ref};
 use super::*;
 
+use std::collections::BTreeMap;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -16,6 +18,7 @@ use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter};
 use gmark_config::{WorkspaceSession, WorkspaceSessionDocumentRef, WorkspaceSessionTab};
 use gmark_document_core::{FormatId, LoadingPolicy};
 use gmark_workbench::{DocumentOpenRequest, PaneItemId};
+use uuid::Uuid;
 
 use crate::composition::DesktopComposition;
 
@@ -42,6 +45,9 @@ impl SessionCancellation {
 
 struct PreparedWorkspaceSession {
     session: WorkspaceSession,
+    /// 后台 `OpenRouter` 预计算的精确打开请求（按 `tab.id` 索引），
+    /// 供主线程直接消费，杜绝按扩展名二次推断与绕过插件禁用策略。
+    requests: BTreeMap<Uuid, DocumentOpenRequest>,
     /// 后台预热并持有全部文件的 `OpenRouteOutcome`（含共享租约），
     /// 直至主线程通过 `restore_pane_tree_session` 完成所有窗格重建后再统一释放。
     leases: Vec<OpenRouteOutcome>,
@@ -49,6 +55,7 @@ struct PreparedWorkspaceSession {
 
 fn prepare_workspace_session(
     router: Arc<OpenRouter>,
+    recovery_dir: Option<PathBuf>,
     session: WorkspaceSession,
     loading: LoadingPolicy,
     cancellation: SessionCancellation,
@@ -56,15 +63,50 @@ fn prepare_workspace_session(
     cancellation.check()?;
     let mut tabs = Vec::new();
     collect_workspace_session_tabs(&session.root, &session.panes, &mut tabs);
+
+    // 仅在会话真正包含恢复标签时于后台读取恢复日志元数据，避免普通会话产生多余磁盘 IO。
+    let has_recovery = tabs
+        .iter()
+        .any(|tab| matches!(tab.document, WorkspaceSessionDocumentRef::Recovery(_)));
+    let recovery_meta = if has_recovery {
+        load_recovery_format_metadata(recovery_dir.as_deref(), router.formats())
+    } else {
+        BTreeMap::new()
+    };
+
+    let mut requests = BTreeMap::new();
     let mut leases = Vec::with_capacity(tabs.len());
     for tab in &tabs {
         cancellation.check()?;
-        if let WorkspaceSessionDocumentRef::File(path) = &tab.document {
-            let outcome = router.prepare_open_for(OpenEntryPoint::SessionRestore, path, loading);
-            leases.push(outcome);
+        match &tab.document {
+            WorkspaceSessionDocumentRef::File(path) => {
+                let outcome =
+                    router.prepare_open_for(OpenEntryPoint::SessionRestore, path, loading);
+                let request = request_from_open_route_ref(
+                    &outcome,
+                    OpenEntryPoint::SessionRestore,
+                    Some(tab.state.clone()),
+                    Some(PaneItemId::from_uuid(tab.id)),
+                );
+                requests.insert(tab.id, request);
+                leases.push(outcome);
+            }
+            WorkspaceSessionDocumentRef::Recovery(recovery_id) => {
+                let request = build_recovery_session_request(
+                    tab,
+                    *recovery_id,
+                    recovery_meta.get(recovery_id),
+                    &router,
+                );
+                requests.insert(tab.id, request);
+            }
         }
     }
-    Ok(PreparedWorkspaceSession { session, leases })
+    Ok(PreparedWorkspaceSession {
+        session,
+        requests,
+        leases,
+    })
 }
 
 /// 启动后台会话准备并立即返回，让调用方先展示可绘制首帧。
@@ -79,14 +121,22 @@ pub(crate) fn open_workspace_session_window(cx: &mut App, session: WorkspaceSess
             return false;
         }
     };
-    let router = DesktopComposition::ensure(cx).open_router();
+    let composition = DesktopComposition::ensure(cx);
+    let router = composition.open_router();
+    let recovery_dir = composition.recovery_dir();
     let loading = default_loading_policy();
     let cancellation = SessionCancellation::default();
     cx.spawn(async move |cx| {
         let worker_cancellation = cancellation.clone();
         let prepared = match select(
             cx.background_spawn(async move {
-                prepare_workspace_session(router, session, loading, worker_cancellation)
+                prepare_workspace_session(
+                    router,
+                    recovery_dir,
+                    session,
+                    loading,
+                    worker_cancellation,
+                )
             }),
             cx.background_executor().timer(SESSION_RESTORE_DEADLINE),
         )
@@ -111,36 +161,135 @@ pub(crate) fn open_workspace_session_window(cx: &mut App, session: WorkspaceSess
     true
 }
 
-fn format_id_for_session_tab(
-    tab: &WorkspaceSessionTab,
+fn load_recovery_format_metadata(
+    recovery_dir: Option<&Path>,
     formats: &gmark_document_core::FormatRegistry,
-) -> FormatId {
-    match &tab.document {
-        WorkspaceSessionDocumentRef::File(path) => formats
-            .resolve_by_path(path)
-            .map(|desc| desc.id.clone())
-            .unwrap_or(FormatId::PLAIN_TEXT),
-        WorkspaceSessionDocumentRef::Recovery(_) => FormatId::MARKDOWN,
+) -> BTreeMap<Uuid, (FormatId, Option<PathBuf>)> {
+    let mut map = BTreeMap::new();
+    let Some(dir) = recovery_dir else {
+        return map;
+    };
+    let Ok(records) = crate::recovery::load_recovery_documents(dir) else {
+        return map;
+    };
+    for rec in records {
+        let Ok(id) = Uuid::parse_str(&rec.document_id) else {
+            continue;
+        };
+        let format_id = rec
+            .format_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|raw| !raw.is_empty())
+            .map(|raw| FormatId::from(raw.to_owned()))
+            .or_else(|| {
+                rec.file_path
+                    .as_deref()
+                    .and_then(|path| formats.resolve_by_path(path))
+                    .map(|desc| desc.id.clone())
+            })
+            .unwrap_or(FormatId::PLAIN_TEXT);
+        map.insert(id, (format_id, rec.file_path));
     }
+    map
 }
 
-fn build_session_open_request(
+fn infer_recovery_format_from_tab_state(tab: &WorkspaceSessionTab) -> FormatId {
+    let layout = tab.state.table_layout.as_ref();
+    if layout.and_then(|v| v.get("kind")).and_then(|v| v.as_str()) == Some("open_failure") {
+        return FormatId::OPEN_FAILURE;
+    }
+    if let Some(plugin) = layout
+        .and_then(|v| v.get("plugin"))
+        .and_then(|v| v.as_str())
+    {
+        match plugin {
+            gmark_plugin_typst::TYPST_PLUGIN_ID => return FormatId::TYPST,
+            gmark_plugin_media::MEDIA_PLUGIN_ID => return FormatId::SVG,
+            "gmark.markdown" => return FormatId::MARKDOWN,
+            _ => {}
+        }
+    }
+    if tab.state.markdown_fold.is_some() || !tab.state.markdown_folds.is_empty() {
+        return FormatId::MARKDOWN;
+    }
+    // 元数据与视图状态均无法证明原格式时，安全回退为纯文本而非强行按 Markdown 解析。
+    FormatId::PLAIN_TEXT
+}
+
+fn build_recovery_session_request(
     tab: &WorkspaceSessionTab,
-    formats: &gmark_document_core::FormatRegistry,
+    recovery_id: Uuid,
+    metadata: Option<&(FormatId, Option<PathBuf>)>,
+    router: &OpenRouter,
 ) -> DocumentOpenRequest {
-    let format_id = format_id_for_session_tab(tab, formats);
-    let (path, recovery_id) = match &tab.document {
-        WorkspaceSessionDocumentRef::File(path) => (Some(path.clone()), None),
-        WorkspaceSessionDocumentRef::Recovery(id) => (None, Some(*id)),
+    let raw_format = metadata
+        .map(|(fmt, _)| fmt.clone())
+        .unwrap_or_else(|| infer_recovery_format_from_tab_state(tab));
+    let recovery_path = metadata.and_then(|(_, path)| path.clone());
+    let Some(effective_format) = router.effective_format_for_plugin_format(&raw_format) else {
+        let plugin_id = plugin_id_hint_for_format(&raw_format);
+        return plugin_disabled_request_for_path(
+            recovery_path,
+            Some(recovery_id),
+            plugin_id,
+            &raw_format,
+            OpenEntryPoint::SessionRestore,
+            Some(PaneItemId::from_uuid(tab.id)),
+        );
     };
     DocumentOpenRequest {
-        format_id,
-        path,
-        recovery_id,
+        format_id: effective_format,
+        path: recovery_path,
+        recovery_id: Some(recovery_id),
         initial_view: None,
         view_state: Some(tab.state.clone()),
         entry_point: OpenEntryPoint::SessionRestore,
         item_id: Some(PaneItemId::from_uuid(tab.id)),
+    }
+}
+
+fn plugin_id_hint_for_format(format_id: &FormatId) -> &'static str {
+    match format_id.as_str() {
+        "svg" | "image" => gmark_plugin_media::MEDIA_PLUGIN_ID,
+        "typst" => gmark_plugin_typst::TYPST_PLUGIN_ID,
+        "pdf" => "gmark.pdf",
+        "json" | "json_lines" | "jsonl" | "csv" | "tsv" => "gmark.structured",
+        _ => "gmark.source",
+    }
+}
+
+fn fallback_session_request(tab: &WorkspaceSessionTab, router: &OpenRouter) -> DocumentOpenRequest {
+    match &tab.document {
+        WorkspaceSessionDocumentRef::File(path) => {
+            let raw = router
+                .formats()
+                .resolve_by_path(path)
+                .map(|desc| desc.id.clone())
+                .unwrap_or(FormatId::PLAIN_TEXT);
+            let Some(effective) = router.effective_format_for_plugin_format(&raw) else {
+                return plugin_disabled_request_for_path(
+                    Some(path.clone()),
+                    None,
+                    plugin_id_hint_for_format(&raw),
+                    &raw,
+                    OpenEntryPoint::SessionRestore,
+                    Some(PaneItemId::from_uuid(tab.id)),
+                );
+            };
+            DocumentOpenRequest {
+                format_id: effective,
+                path: Some(path.clone()),
+                recovery_id: None,
+                initial_view: None,
+                view_state: Some(tab.state.clone()),
+                entry_point: OpenEntryPoint::SessionRestore,
+                item_id: Some(PaneItemId::from_uuid(tab.id)),
+            }
+        }
+        WorkspaceSessionDocumentRef::Recovery(id) => {
+            build_recovery_session_request(tab, *id, None, router)
+        }
     }
 }
 
@@ -149,9 +298,13 @@ fn install_prepared_workspace_session(
     prepared: PreparedWorkspaceSession,
     loading: LoadingPolicy,
 ) -> bool {
-    let PreparedWorkspaceSession { session, leases } = prepared;
+    let PreparedWorkspaceSession {
+        session,
+        mut requests,
+        leases,
+    } = prepared;
     let composition = DesktopComposition::ensure(cx);
-    let formats = composition.formats().clone();
+    let router = composition.open_router();
     let window_bounds = session
         .window
         .as_ref()
@@ -175,7 +328,12 @@ fn install_prepared_workspace_session(
             let restored = Workbench::restore_from_session(
                 &session,
                 Arc::clone(&factories),
-                |tab| build_session_open_request(tab, &formats),
+                |tab| {
+                    let request = requests
+                        .remove(&tab.id)
+                        .unwrap_or_else(|| fallback_session_request(tab, &router));
+                    super::open_parts::enforce_live_plugin_policy(request, router.as_ref())
+                },
                 window,
                 cx,
             )
@@ -222,10 +380,7 @@ fn install_prepared_workspace_session(
 
 fn collect_workspace_session_tabs(
     node: &gmark_config::WorkspaceSessionPaneNode,
-    panes: &std::collections::BTreeMap<
-        gmark_config::WorkspaceSessionPaneId,
-        gmark_config::WorkspaceSessionPane,
-    >,
+    panes: &BTreeMap<gmark_config::WorkspaceSessionPaneId, gmark_config::WorkspaceSessionPane>,
     tabs: &mut Vec<WorkspaceSessionTab>,
 ) {
     match node {

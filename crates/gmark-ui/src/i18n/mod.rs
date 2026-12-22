@@ -489,6 +489,9 @@ pub struct I18nStrings {
 
 mod parts;
 
-pub use gmark_i18n::{LanguageCatalogEntry, language_id_for_locale_preferences};
+pub use gmark_i18n::{
+    LanguageCatalogEntry, LanguageDirectoryLoadReport, LanguageLoadDiagnostic, LanguagePackSummary,
+    language_id_for_locale_preferences,
+};
 pub use parts::catalog::I18nManager;
 pub use parts::shell::ShellStrings;

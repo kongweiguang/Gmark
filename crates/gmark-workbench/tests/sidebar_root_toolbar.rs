@@ -130,11 +130,12 @@ fn gitignore_toggle_removed_from_tree_status_context_menu_and_palette(cx: &mut T
         "ToggleRespectGitignore variant must be fully removed from view.rs"
     );
 
-    // 3. command_palette_workspace.rs must no longer define the descriptor.
-    let palette_workspace_src = include_str!("../src/chrome/command_palette_workspace.rs");
+    // 3. Empty command_palette_workspace.rs stub must be deleted.
     assert!(
-        !palette_workspace_src.contains("workspace_gitignore_command_descriptor"),
-        "palette workspace descriptor must be removed"
+        !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/chrome/command_palette_workspace.rs")
+            .exists(),
+        "empty command_palette_workspace.rs stub must be removed"
     );
 
     // 4. command_palette_defaults.rs must not push the gitignore command.

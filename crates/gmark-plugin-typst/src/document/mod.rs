@@ -445,6 +445,11 @@ impl TypstDocumentView {
             target
         };
         let changed = self.mode != effective;
+        if self.mode == TypstViewMode::Split && effective != TypstViewMode::Split {
+            self.split_host.update(cx, |host, cx| {
+                host.cancel_drag(cx);
+            });
+        }
         self.mode = effective;
         let in_split = effective == TypstViewMode::Split;
         let preview_visible = effective != TypstViewMode::Source;

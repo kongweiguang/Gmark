@@ -11,6 +11,7 @@ use gpui::{App, Global, WindowAppearance};
 
 #[path = "catalog_packs.rs"]
 mod packs;
+pub use packs::{ThemePreviewSwatch, resolve_theme_swatch};
 
 const GMARK_DARK_ID: &str = "gmark-dark";
 const GMARK_LIGHT_ID: &str = "gmark-light";
@@ -167,6 +168,7 @@ pub struct ThemeManager {
     styles_dir: Option<PathBuf>,
     theme_registry: ThemePackRegistry,
     style_registry: MarkdownStyleRegistry,
+    reload_generation: u64,
 }
 
 impl Global for ThemeManager {}
@@ -187,6 +189,7 @@ impl Default for ThemeManager {
             styles_dir: None,
             theme_registry: ThemePackRegistry::with_builtins(),
             style_registry: MarkdownStyleRegistry::with_builtins(),
+            reload_generation: 0,
         }
     }
 }
@@ -297,6 +300,7 @@ impl ThemeManager {
         let mut theme = (*self.current).clone();
         apply_typography_override(&mut theme, font_size, line_height_percent);
         self.current = Arc::new(theme);
+        self.bump_reload_generation();
     }
 
     pub fn set_editor_content_width(&mut self, content_width: u16) {
@@ -307,6 +311,7 @@ impl ThemeManager {
         theme.dimensions.centered_max_width = width;
         theme.markdown_style.layout.content_max_width = width;
         self.current = Arc::new(theme);
+        self.bump_reload_generation();
     }
 
     pub fn set_editor_content_width_unlimited(&mut self, unlimited: bool) {
@@ -314,6 +319,7 @@ impl ThemeManager {
         let mut theme = (*self.current).clone();
         theme.dimensions.content_width_unlimited = unlimited;
         self.current = Arc::new(theme);
+        self.bump_reload_generation();
     }
 
     /// Applies both preference dimensions and resolves `system` immediately.
@@ -335,8 +341,10 @@ impl ThemeManager {
         self.current_theme_id = theme_id;
         self.selected_preference = preference;
         self.custom_theme_id = None;
-        self.apply_style_and_overrides(&mut theme, true);
+        let apply_style = self.should_apply_markdown_style_layer();
+        self.apply_style_and_overrides(&mut theme, apply_style);
         self.current = Arc::new(theme);
+        self.bump_reload_generation();
         true
     }
 
@@ -360,9 +368,22 @@ impl ThemeManager {
             return false;
         }
         self.current_theme_id = theme_id;
-        self.apply_style_and_overrides(&mut theme, true);
+        let apply_style = self.should_apply_markdown_style_layer();
+        self.apply_style_and_overrides(&mut theme, apply_style);
         self.current = Arc::new(theme);
+        self.bump_reload_generation();
         true
+    }
+
+    pub(super) fn bump_reload_generation(&mut self) {
+        self.reload_generation = self.reload_generation.wrapping_add(1);
+    }
+
+    pub(super) fn should_apply_markdown_style_layer(&self) -> bool {
+        self.current_markdown_style_id != DEFAULT_MARKDOWN_STYLE_ID
+            || self
+                .style_registry
+                .is_user_override(DEFAULT_MARKDOWN_STYLE_ID)
     }
 
     fn apply_style_and_overrides(&self, theme: &mut Theme, apply_active_style: bool) {

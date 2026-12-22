@@ -12,7 +12,7 @@ use std::time::Duration;
 use anyhow::Result;
 use gmark_application::DocumentPluginRegistry;
 use gmark_config::{
-    AppPreferences, normalize_editor_content_width, normalize_editor_font_size,
+    AppPreferences, PackKey, PackKind, normalize_editor_content_width, normalize_editor_font_size,
     normalize_editor_line_height_percent,
 };
 use gmark_plugin_sdk::PaneItemEventSink;
@@ -42,8 +42,25 @@ pub type SettingsViewHostCallback =
 pub type FallibleWindowHostCallback =
     Arc<dyn Fn(&mut Window, &mut App) -> Result<()> + Send + Sync>;
 
-/// 触发重新加载主题/样式包的回调。
+/// 触发重新加载主题/样式包或全部扩展包的回调。
 pub type ReloadPacksCallback = Arc<dyn Fn(&mut App) -> Result<bool> + Send + Sync>;
+
+/// 切换可选内置插件启用/禁用状态时的宿主回调。
+pub type TogglePluginCallback = Arc<dyn Fn(&str, bool, &mut App) -> Result<()> + Send + Sync>;
+
+/// 导入指定类别声明式扩展包的宿主回调（返回 `Ok(true)` 表示已完成导入）。
+pub type ImportPackCallback =
+    Arc<dyn Fn(PackKind, &mut Window, &mut App) -> Result<bool> + Send + Sync>;
+
+/// 导出指定扩展包的宿主回调（返回 `Ok(true)` 表示已完成导出）。
+pub type ExportPackCallback =
+    Arc<dyn Fn(PackKey, &mut Window, &mut App) -> Result<bool> + Send + Sync>;
+
+/// 删除指定用户扩展包的宿主回调（返回 `Ok(true)` 表示已删除）。
+pub type DeletePackCallback = Arc<dyn Fn(PackKey, &mut App) -> Result<bool> + Send + Sync>;
+
+/// 在系统文件管理器中打开指定类别扩展包目录的宿主回调。
+pub type OpenPackDirCallback = Arc<dyn Fn(PackKind, &mut App) -> Result<()> + Send + Sync>;
 
 /// 设置页「插件」分区展示的只读内置插件元数据条目。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,6 +121,18 @@ pub struct SettingsHostHooks {
     pub open_styles_dir: Option<FallibleWindowHostCallback>,
     /// 导入自定义语言包动作（传入当前 `SettingsView` 弱引用以便导入后同步视图状态）。
     pub import_language: Option<SettingsViewHostCallback>,
+    /// 切换可选内置插件启停状态后的宿主回调（如刷新开放策略快照与菜单）。
+    pub toggle_plugin: Option<TogglePluginCallback>,
+    /// 按类别导入声明式扩展包的统一宿主回调。
+    pub import_pack: Option<ImportPackCallback>,
+    /// 按 `(PackKind, id)` 导出声明式扩展包的统一宿主回调。
+    pub export_pack: Option<ExportPackCallback>,
+    /// 按 `(PackKind, id)` 安全删除用户声明式扩展包的统一宿主回调。
+    pub delete_pack: Option<DeletePackCallback>,
+    /// 按类别在系统文件管理器中打开扩展包目录的统一宿主回调。
+    pub open_pack_dir: Option<OpenPackDirCallback>,
+    /// 重新扫描全部五类声明式扩展包目录的统一宿主回调。
+    pub reload_all_packs: Option<ReloadPacksCallback>,
     /// 触发手动检查更新动作。
     pub check_updates: Option<WindowHostCallback>,
     /// 在系统文件管理器中打开崩溃日志目录动作。
@@ -134,6 +163,12 @@ impl Default for SettingsHostHooks {
             export_style: None,
             open_styles_dir: None,
             import_language: None,
+            toggle_plugin: None,
+            import_pack: None,
+            export_pack: None,
+            delete_pack: None,
+            open_pack_dir: None,
+            reload_all_packs: None,
             check_updates: None,
             open_crash_reports: None,
             app_version: SharedString::from(env!("CARGO_PKG_VERSION")),

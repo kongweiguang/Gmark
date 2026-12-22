@@ -147,9 +147,12 @@ pub(super) fn collect_active_native_menu_context(cx: &App) -> ActiveNativeMenuCo
         document_sidebar_open: wb.is_document_sidebar_open(),
     };
     if let Some(item) = wb.focused_item() {
+        let format_id = item.format_id();
         ctx.has_focused_item = true;
-        ctx.format_id = Some(item.format_id());
-        ctx.custom_menu = item.document_menu_contribution(cx);
+        if crate::composition::extensions_wiring::is_format_plugin_enabled(&format_id, cx) {
+            ctx.format_id = Some(format_id);
+            ctx.custom_menu = item.document_menu_contribution(cx);
+        }
         ctx.capabilities = item.capabilities(cx);
     }
     ctx

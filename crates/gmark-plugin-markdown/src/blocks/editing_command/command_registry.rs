@@ -64,8 +64,12 @@ pub fn editing_command_specs() -> Vec<EditingCommandSpec> {
         .collect()
 }
 
+/// 最近使用命令历史持久化回调（由宿主在 Wave 3 接入 `PreferencesStore`）。
+pub type EditingHistorySink = std::sync::Arc<dyn Fn(Vec<String>, &mut App) + Send + Sync>;
+
 pub struct EditingCommandHistory {
     recent: Vec<EditingCommandId>,
+    persist_sink: Option<EditingHistorySink>,
 }
 
 impl Global for EditingCommandHistory {}
@@ -96,43 +100,65 @@ pub fn record_recent_command(
 }
 
 impl EditingCommandHistory {
+    /// 初始化空的命令历史容器（不再直接读取 `config.toml`，避免绕过 `PreferencesStore`）。
     pub fn init(cx: &mut App) {
-        let recent = gmark_config::read_app_preferences()
-            .map(|preferences| normalized_recent_commands(&preferences.recent_editing_commands))
-            .unwrap_or_default();
-        cx.set_global(Self { recent });
+        Self::init_with_recent(Vec::new(), cx);
     }
 
+    /// 使用宿主从 `PreferencesStore` 加载的历史 ID 列表初始化最近使用命令；保留已注入的持久化回调。
+    pub fn init_with_recent(recent: Vec<String>, cx: &mut App) {
+        let normalized = normalized_recent_commands(&recent);
+        let persist_sink = cx
+            .try_global::<Self>()
+            .and_then(|history| history.persist_sink.clone());
+        cx.set_global(Self {
+            recent: normalized,
+            persist_sink,
+        });
+    }
+
+    /// 注册最近使用命令持久化回调，由宿主统一通过 `PreferencesStore` 写盘。
+    pub fn set_persist_callback(sink: EditingHistorySink, cx: &mut App) {
+        if cx.try_global::<Self>().is_none() {
+            cx.set_global(Self {
+                recent: Vec::new(),
+                persist_sink: Some(sink),
+            });
+            return;
+        }
+        cx.global_mut::<Self>().persist_sink = Some(sink);
+    }
+
+    /// 返回当前内存中的最近使用命令列表（最多 5 条）。
     pub fn recent(cx: &App) -> Vec<EditingCommandId> {
         cx.try_global::<Self>()
             .map(|history| history.recent.clone())
             .unwrap_or_default()
     }
 
+    /// 记录一条已执行的编辑命令并在变更时通过已注册回调通知宿主持久化；绝不直接读写磁盘。
     pub fn record(command: EditingCommandId, cx: &mut App) {
         if cx.try_global::<Self>().is_none() {
-            cx.set_global(Self { recent: Vec::new() });
+            cx.set_global(Self {
+                recent: Vec::new(),
+                persist_sink: None,
+            });
         }
-        let history = cx.global_mut::<Self>();
-        if !record_recent_command(&mut history.recent, command) {
-            return;
-        }
-        let recent = history
-            .recent
-            .iter()
-            .map(|command| command.stable_id().to_owned())
-            .collect::<Vec<_>>();
-        cx.background_spawn(async move {
-            let result = (|| {
-                let mut preferences = gmark_config::read_app_preferences()?;
-                preferences.recent_editing_commands = recent;
-                gmark_config::save_app_preferences(&preferences)
-            })();
-            if let Err(err) = result {
-                eprintln!("failed to persist recent editing commands: {err}");
+        let (recent, sink) = {
+            let history = cx.global_mut::<Self>();
+            if !record_recent_command(&mut history.recent, command) {
+                return;
             }
-        })
-        .detach();
+            let recent = history
+                .recent
+                .iter()
+                .map(|command| command.stable_id().to_owned())
+                .collect::<Vec<_>>();
+            (recent, history.persist_sink.clone())
+        };
+        if let Some(sink) = sink {
+            sink(recent, cx);
+        }
     }
 }
 

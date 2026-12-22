@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! 内置四大文档插件的声明式目录校验与 GPUI 视图工厂装配。
+//! 内置文档插件的声明式目录校验、命令贡献聚合与 GPUI 视图工厂装配。
 //!
 //! 严格分离“声明式格式元数据（`DocumentPluginRegistry`）”与“GPUI 视图工厂
 //! （`PluginFactoryRegistry`）”，启动与建窗时统一经 [`validate_content_factories`]
-//! 核对无重复、无缺声明，避免运行时静默回退。
+//! 核对双向 `(plugin_id, format_id)` 集合完全一致，避免运行时静默回退。
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -16,24 +16,26 @@ use gmark_document_core::LoadingPolicy;
 use gmark_plugin_markdown::{
     MarkdownOpenOptions, MarkdownPluginFactory, WorkspaceMarkdownProvider,
 };
-use gmark_plugin_media::{MediaHostHooks, MediaPluginFactory};
+use gmark_plugin_media::{MediaHostHooks, MediaPluginFactory, OpenFailurePluginFactory};
 use gmark_plugin_pdf::{PdfHostHooks, PdfPluginFactory};
 use gmark_plugin_settings::SettingsPluginMetadata;
 use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory};
 use gmark_plugin_structured::{StructuredOpenOptions, StructuredPluginFactory};
 use gmark_plugin_typst::{TypstHostHooks, TypstPluginFactory};
 use gmark_workbench::{
-    DocumentPluginFactory, PaneItemEventSink, PluginFactoryRegistry, PluginFactoryRegistryError,
+    DocumentPluginFactory, PaneItemEventSink, PluginContributionError, PluginContributionRegistry,
+    PluginFactoryRegistry, PluginFactoryRegistryError,
 };
 
-/// 内置六大文档插件的规范标识清单，与 `DocumentPluginRegistry::builtin_default()` 一一对应。
+/// 内置七大文档与恢复兜底插件的规范标识清单，与 `DocumentPluginRegistry::builtin_default()` 一一对应。
 #[cfg(test)]
-pub(crate) const BUILTIN_PLUGIN_IDS: [&str; 6] = [
+pub(crate) const BUILTIN_PLUGIN_IDS: [&str; 7] = [
     "gmark.markdown",
     "gmark.typst",
     "gmark.source",
     "gmark.structured",
     "gmark.media",
+    "gmark.open_failure",
     "gmark.pdf",
 ];
 
@@ -49,13 +51,13 @@ pub(crate) struct BuiltinPluginOptions {
     pub(crate) typst_hooks: TypstHostHooks,
 }
 
-/// 返回包含 Markdown / Structured / Media / Source 四大内置插件族的声明式元数据注册表。
+/// 返回包含全部七大内置文档与恢复兜底插件族的声明式元数据注册表。
 #[must_use]
 pub(crate) fn builtin_plugin_registry() -> DocumentPluginRegistry {
     DocumentPluginRegistry::builtin_default()
 }
 
-/// 组装设置页「插件」分区展示的全部内置插件目录（四大文档插件 + 单实例设置中心插件）。
+/// 组装设置页「插件与扩展」分区展示的内置插件目录（跳过内部 `gmark.open_failure` 恢复组件）。
 ///
 /// 保持英文规范基线字段供底层标识/回退使用，界面展示与检索由 `gmark-plugin-settings`
 /// 依据当前 `SettingsI18n` 语言动态本地化，切换语言无需重开设置页。
@@ -64,6 +66,7 @@ pub(crate) fn builtin_settings_plugins(
     registry: &DocumentPluginRegistry,
 ) -> Vec<SettingsPluginMetadata> {
     let mut plugins = SettingsPluginMetadata::from_registry(registry);
+    plugins.retain(|plugin| plugin.id.as_ref() != gmark_config::OPEN_FAILURE_PLUGIN_ID);
     plugins.push(SettingsPluginMetadata {
         id: gpui::SharedString::from("gmark.settings"),
         display_name: gpui::SharedString::from("Settings Center"),
@@ -105,7 +108,7 @@ pub(crate) fn validate_content_factories(
     registry.validate_content_factories(descriptors)
 }
 
-/// 构造、注册并校验四大内置文档插件工厂，返回可用于 `Workbench` 的不可变注册表。
+/// 构造、注册并校验全部七大内置文档与恢复兜底插件工厂，返回可用于 `Workbench` 的不可变注册表。
 pub(crate) fn build_builtin_factory_registry(
     descriptors: &DocumentPluginRegistry,
     options: BuiltinPluginOptions,
@@ -163,6 +166,8 @@ pub(crate) fn build_builtin_factory_registry(
         media_hooks.recovery_dir = options.recovery_dir;
     }
     media_hooks.loading_policy = options.loading_policy;
+    let open_failure_factory: Arc<dyn DocumentPluginFactory> =
+        Arc::new(OpenFailurePluginFactory::with_hooks(media_hooks.clone()));
     let media_factory: Arc<dyn DocumentPluginFactory> =
         Arc::new(MediaPluginFactory::with_hooks(media_hooks));
 
@@ -180,6 +185,7 @@ pub(crate) fn build_builtin_factory_registry(
         source_factory,
         structured_factory,
         media_factory,
+        open_failure_factory,
         pdf_factory,
     ] {
         registry.register(factory)?;
@@ -187,6 +193,15 @@ pub(crate) fn build_builtin_factory_registry(
 
     validate_content_factories(descriptors, &registry)?;
     Ok(registry)
+}
+
+/// 从已校验的插件工厂注册表聚合全部声明式命令贡献。
+pub(crate) fn build_plugin_contributions(
+    registry: &PluginFactoryRegistry,
+) -> Result<PluginContributionRegistry, PluginContributionError> {
+    let mut contributions = PluginContributionRegistry::new();
+    contributions.register_all_from_factories(registry)?;
+    Ok(contributions)
 }
 
 #[cfg(test)]

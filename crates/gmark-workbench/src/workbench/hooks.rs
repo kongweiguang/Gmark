@@ -18,7 +18,7 @@ use gmark_document_runtime::DocumentId;
 use gmark_ui::text::TextInput;
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Pixels, ScrollHandle, SharedString,
-    Subscription, Window,
+    Window,
 };
 
 use crate::chrome::{
@@ -124,13 +124,11 @@ pub(super) struct WorkbenchModalAuxState {
     pub(super) diagram_intrinsic_size: Option<(f32, f32)>,
     /// 最近一帧窗口逻辑尺寸，供 Mermaid 大图弹窗与 `Fit` 缩放实时适配紧凑/高分屏视口。
     pub(super) last_window_viewport: Option<(f32, f32)>,
+    pub(super) last_window_id: Option<gpui::WindowId>,
     pub(super) active_export_cancel: Option<Arc<AtomicBool>>,
     pub(super) status_picker_selected: Option<usize>,
     pub(super) tab_scroll_handles: HashMap<PaneId, ScrollHandle>,
     pub(super) resize_drag: Option<super::resize_drag::WorkbenchResizeDrag>,
-    /// 拖拽作用域的 Escape 键拦截器：仅在 `resize_drag.is_some()` 期间注册，
-    /// 保证无论焦点在何处 Escape 都能干净取消活动拖拽；拖拽结束时必须置 `None` 释放。
-    pub(super) resize_drag_escape_interceptor: Option<Subscription>,
     /// 最近一帧 `wb-pane-tree-container` 的实测边界，供 `pane_tree_container_size` 与
     /// 方向键焦点导航共享同一份几何真值；首帧尚未绘制时为 `None`。
     pub(super) last_pane_tree_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -161,11 +159,11 @@ impl Default for WorkbenchModalAuxState {
             diagram_svg_source: None,
             diagram_intrinsic_size: None,
             last_window_viewport: None,
+            last_window_id: None,
             active_export_cancel: None,
             status_picker_selected: None,
             tab_scroll_handles: HashMap::new(),
             resize_drag: None,
-            resize_drag_escape_interceptor: None,
             last_pane_tree_bounds: Rc::new(Cell::new(None)),
             last_has_titlebar: true,
             last_has_status_bar: true,
@@ -224,18 +222,16 @@ impl Drop for WorkbenchModalAuxState {
     }
 }
 
-/// 依据文档格式与展示标题推导合理的另存为默认文件名。
+/// 依据 `FormatRegistry` 中的规范扩展名推导另存为默认文件名（兼容历史 `jsonl` 别名）。
 pub(super) fn default_filename_for_format(format: Option<FormatId>, title: &str) -> String {
     let trimmed = title.trim();
-    let default_ext = match format.as_ref().map(FormatId::as_str) {
-        Some("markdown") | None => "md",
-        Some("json") => "json",
-        Some("json_lines" | "jsonl") => "jsonl",
-        Some("csv") => "csv",
-        Some("tsv") => "tsv",
-        Some("svg") => "svg",
-        Some("typst") => "typ",
-        _ => "txt",
+    let default_ext: String = match format.as_ref().map(FormatId::as_str) {
+        None => "md".to_owned(),
+        Some("jsonl") => "jsonl".to_owned(),
+        Some(raw) => gmark_document_core::FormatRegistry::builtin_default()
+            .get(raw)
+            .and_then(|descriptor| descriptor.extensions.first().map(|ext| ext.to_string()))
+            .unwrap_or_else(|| "txt".to_owned()),
     };
     if trimmed.is_empty() {
         return format!("Untitled.{default_ext}");

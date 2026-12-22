@@ -209,7 +209,11 @@ fn search_dir_recursive(dir: &Path, depth: usize, ctx: &mut SearchWalkContext<'_
     child_paths.sort_by(|a, b| a.0.cmp(&b.0));
 
     for (path, is_dir, is_file) in child_paths {
-        if ctx.matches.len() >= SEARCH_MAX_RESULTS || ctx.cancelled.load(Ordering::Acquire) {
+        if ctx.cancelled.load(Ordering::Acquire) {
+            break;
+        }
+        if ctx.matches.len() >= SEARCH_MAX_RESULTS {
+            ctx.truncated = true;
             break;
         }
         ctx.visited = ctx.visited.saturating_add(1);

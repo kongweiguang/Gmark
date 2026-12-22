@@ -16,31 +16,50 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use super::paths::{
-    canonicalize_parent_preserving_leaf, normalize_workspace_path, path_identity_is_within,
-    paths_match, relative_display,
+    canonicalize_parent_preserving_leaf, is_symlink_or_junction, normalize_workspace_path,
+    path_identity_is_within, paths_match, relative_display,
 };
 use super::search::{SEARCH_MAX_FILE_BYTES, WorkspaceSearchOptions};
 use super::search_matcher::{CompiledSearchMatcher, is_likely_binary};
 
-/// 单文件替换允许的最大匹配计数上限，避免病态输入导致无限分配。
-const MAX_REPLACE_MATCHES_PER_FILE: usize = 100_000;
 /// 临时文件命名自增序号，确保并发或连续替换绝不撞名。
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-/// 磁盘文件修改指纹，用于规划与执行阶段检测并发外部修改。
+/// 磁盘文件修改指纹，组合 `(len, modified, change_marker, content_hash)` 以检测恢复 mtime 后的原位改写。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileDiskFingerprint {
     pub len: u64,
     pub modified: Option<SystemTime>,
+    pub change_marker: Option<i128>,
+    pub content_hash: u64,
 }
 
 impl FileDiskFingerprint {
-    fn from_metadata(meta: &fs::Metadata) -> Self {
+    fn from_metadata_and_bytes(meta: &fs::Metadata, file: &fs::File, bytes: &[u8]) -> Self {
         Self {
             len: meta.len(),
             modified: meta.modified().ok(),
+            change_marker: gmark_file_platform::file_change_marker(file, meta),
+            content_hash: fnv1a_64(bytes),
         }
     }
+
+    /// 对比快速元数据指纹（长度、修改时间、系统变化时间），用于发布前最后一道复核。
+    fn metadata_matches(&self, meta: &fs::Metadata, file: &fs::File) -> bool {
+        let modified = meta.modified().ok();
+        let change_marker = gmark_file_platform::file_change_marker(file, meta);
+        meta.len() == self.len && modified == self.modified && change_marker == self.change_marker
+    }
+}
+
+/// 零依赖 FNV-1a 64 位内容摘要，用于在规划与发布之间识别同长度、同 mtime 的内容变动。
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
 }
 
 /// 目标文件在当前工作台中的打开与脏状态分类。
@@ -125,7 +144,7 @@ pub fn plan_workspace_replace(
     for raw_path in files {
         // 先检查原始候选的末级链接身份，避免规范化后丢失符号链接信息。
         if let Ok(raw_metadata) = fs::symlink_metadata(raw_path)
-            && is_reparse_or_symlink(&raw_metadata)
+            && is_symlink_or_junction(&raw_metadata)
         {
             continue;
         }
@@ -143,17 +162,22 @@ pub fn plan_workspace_replace(
         let Ok(metadata) = fs::symlink_metadata(&path) else {
             continue;
         };
-        if is_reparse_or_symlink(&metadata)
+        if is_symlink_or_junction(&metadata)
             || !metadata.is_file()
             || metadata.len() == 0
             || metadata.len() > SEARCH_MAX_FILE_BYTES
         {
             continue;
         }
-        let fingerprint = FileDiskFingerprint::from_metadata(&metadata);
-        let Ok(bytes) = fs::read(&path) else {
+        let Ok(file) = fs::File::open(&path) else {
             continue;
         };
+        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        if std::io::Read::read_to_end(&mut std::io::BufReader::new(&file), &mut bytes).is_err() {
+            continue;
+        }
+        let fingerprint = FileDiskFingerprint::from_metadata_and_bytes(&metadata, &file, &bytes);
+        drop(file);
         if is_likely_binary(&bytes) {
             continue;
         }
@@ -161,9 +185,8 @@ pub fn plan_workspace_replace(
             continue;
         };
         let content = strip_utf8_bom(full_text).1;
-        let match_count = matcher
-            .find_ranges(content, MAX_REPLACE_MATCHES_PER_FILE)
-            .len();
+        // 流式精确计数，保证确认框展示数量与 `execute_workspace_replace` 实际替换数一致且不预分配 Range 数组。
+        let match_count = matcher.count_matches(content);
         if match_count == 0 {
             continue;
         }
@@ -227,38 +250,18 @@ pub fn execute_workspace_replace(plan: &WorkspaceReplacePlan) -> WorkspaceReplac
             continue;
         }
 
-        let meta = match fs::symlink_metadata(&target.path) {
-            Ok(meta) => meta,
+        let (meta, bytes, current_fp) = match read_verified_target(&target.path) {
+            Ok(data) => data,
             Err(err) => {
                 report.errors.push(WorkspaceReplaceFileError::Io {
                     path: target.path.clone(),
-                    message: err.to_string(),
+                    message: err,
                 });
                 continue;
             }
         };
-        let current_fp = FileDiskFingerprint::from_metadata(&meta);
+        let _ = meta;
         if current_fp != target.fingerprint {
-            report.conflicts.push(target.path.clone());
-            report
-                .errors
-                .push(WorkspaceReplaceFileError::ConcurrentModification {
-                    path: target.path.clone(),
-                });
-            continue;
-        }
-
-        let bytes = match fs::read(&target.path) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                report.errors.push(WorkspaceReplaceFileError::Io {
-                    path: target.path.clone(),
-                    message: err.to_string(),
-                });
-                continue;
-            }
-        };
-        if bytes.len() as u64 != target.fingerprint.len {
             report.conflicts.push(target.path.clone());
             report
                 .errors
@@ -294,44 +297,60 @@ pub fn execute_workspace_replace(plan: &WorkspaceReplacePlan) -> WorkspaceReplac
         }
         output.extend_from_slice(replaced.as_bytes());
 
-        // 写入前再次校验边界与目标类型，防止规划后目标被替换为越界路径或符号链接。
-        if let Err(message) = validate_replace_target(&plan.root, &target.path) {
-            report.errors.push(WorkspaceReplaceFileError::Io {
-                path: target.path.clone(),
-                message,
-            });
-            continue;
+        // 先落盘到自有临时文件，在最终原子发布前再次校验根边界与磁盘指纹，最大限度压缩竞争窗口。
+        match write_file_atomically_if_unchanged(
+            &plan.root,
+            &target.path,
+            &output,
+            &target.fingerprint,
+        ) {
+            Ok(()) => {
+                report.replaced_files.push(target.path.clone());
+                report.total_replacements = report.total_replacements.saturating_add(count);
+            }
+            Err(AtomicReplaceError::Conflict) => {
+                report.conflicts.push(target.path.clone());
+                report
+                    .errors
+                    .push(WorkspaceReplaceFileError::ConcurrentModification {
+                        path: target.path.clone(),
+                    });
+            }
+            Err(AtomicReplaceError::Io(message)) => {
+                report.errors.push(WorkspaceReplaceFileError::Io {
+                    path: target.path.clone(),
+                    message,
+                });
+            }
         }
-        if let Err(message) = write_file_atomically(&target.path, &output) {
-            report.errors.push(WorkspaceReplaceFileError::Io {
-                path: target.path.clone(),
-                message,
-            });
-            continue;
-        }
-
-        report.replaced_files.push(target.path.clone());
-        report.total_replacements = report.total_replacements.saturating_add(count);
     }
 
     report
 }
 
-/// 同时识别所有平台的符号链接与 Windows 重解析点（junction/挂载点）。
-fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
+/// 打开目标文件并一次性读取内容与指纹，避免 metadata 与 read 之间二次打开漂移。
+fn read_verified_target(
+    path: &Path,
+) -> Result<(fs::Metadata, Vec<u8>, FileDiskFingerprint), String> {
+    let meta = fs::symlink_metadata(path).map_err(|err| err.to_string())?;
+    if is_symlink_or_junction(&meta) || !meta.is_file() {
+        return Err(format!(
+            "target path '{}' is not a regular non-symlink file",
+            path.display()
+        ));
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    let file = fs::File::open(path).map_err(|err| err.to_string())?;
+    let mut bytes = Vec::with_capacity(meta.len().min(SEARCH_MAX_FILE_BYTES) as usize);
+    std::io::Read::read_to_end(&mut std::io::BufReader::new(&file), &mut bytes)
+        .map_err(|err| err.to_string())?;
+    let fp = FileDiskFingerprint::from_metadata_and_bytes(&meta, &file, &bytes);
+    Ok((meta, bytes, fp))
+}
+
+/// 区分并发冲突与普通 I/O 错误。
+enum AtomicReplaceError {
+    Conflict,
+    Io(String),
 }
 
 /// 校验替换目标仍位于工作区根内，且父目录与目标的规范化结果均不逃逸、末级为常规非链接文件。
@@ -371,7 +390,7 @@ fn validate_replace_target(root: &Path, path: &Path) -> Result<(), String> {
     }
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| format!("failed to inspect target '{}': {error}", path.display()))?;
-    if is_reparse_or_symlink(&metadata) || !metadata.is_file() {
+    if is_symlink_or_junction(&metadata) || !metadata.is_file() {
         return Err(format!(
             "target path '{}' is not a regular non-symlink file",
             path.display()
@@ -407,12 +426,24 @@ fn strip_utf8_bom(text: &str) -> (bool, &str) {
     }
 }
 
-/// 在目标文件同目录创建唯一临时文件写入并执行原子重命名，失败时清理残留临时文件。
-fn write_file_atomically(target: &Path, data: &[u8]) -> Result<(), String> {
+/// 在目标文件同目录暂存新内容，并在最终 `rename` 前再次验证工作区边界、元数据指纹与系统变化时间。
+///
+/// 失败或检测到外部并发保存时仅清理自有临时文件，绝不覆写较新版本。
+fn write_file_atomically_if_unchanged(
+    root: &Path,
+    target: &Path,
+    data: &[u8],
+    expected: &FileDiskFingerprint,
+) -> Result<(), AtomicReplaceError> {
     let parent = target
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
-        .ok_or_else(|| format!("target path '{}' has no parent directory", target.display()))?;
+        .ok_or_else(|| {
+            AtomicReplaceError::Io(format!(
+                "target path '{}' has no parent directory",
+                target.display()
+            ))
+        })?;
     let existing_perms = fs::metadata(target).ok().map(|meta| meta.permissions());
 
     let pid = std::process::id();
@@ -433,19 +464,19 @@ fn write_file_atomically(target: &Path, data: &[u8]) -> Result<(), String> {
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(err) => {
-                return Err(format!(
+                return Err(AtomicReplaceError::Io(format!(
                     "failed to create temp file in '{}': {err}",
                     parent.display()
-                ));
+                )));
             }
         }
     }
 
     let (Some(temp_path), Some(mut file)) = (temp_path, temp_file) else {
-        return Err(format!(
+        return Err(AtomicReplaceError::Io(format!(
             "failed to allocate unique temp file in '{}'",
             parent.display()
-        ));
+        )));
     };
 
     let write_res = file
@@ -455,7 +486,9 @@ fn write_file_atomically(target: &Path, data: &[u8]) -> Result<(), String> {
     drop(file);
     if let Err(err) = write_res {
         let _ = fs::remove_file(&temp_path);
-        return Err(format!("failed to write temp file: {err}"));
+        return Err(AtomicReplaceError::Io(format!(
+            "failed to write temp file: {err}"
+        )));
     }
 
     if let Some(perms) = existing_perms
@@ -464,12 +497,40 @@ fn write_file_atomically(target: &Path, data: &[u8]) -> Result<(), String> {
         let _ = fs::set_permissions(&temp_path, perms);
     }
 
+    if let Err(message) = validate_replace_target(root, target) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(AtomicReplaceError::Io(message));
+    }
+    let check_meta = match fs::symlink_metadata(target) {
+        Ok(meta) => meta,
+        Err(err) => {
+            let _ = fs::remove_file(&temp_path);
+            return Err(if err.kind() == std::io::ErrorKind::NotFound {
+                AtomicReplaceError::Conflict
+            } else {
+                AtomicReplaceError::Io(err.to_string())
+            });
+        }
+    };
+    let check_file = match fs::File::open(target) {
+        Ok(file) => file,
+        Err(err) => {
+            let _ = fs::remove_file(&temp_path);
+            return Err(AtomicReplaceError::Io(err.to_string()));
+        }
+    };
+    if !expected.metadata_matches(&check_meta, &check_file) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(AtomicReplaceError::Conflict);
+    }
+    drop(check_file);
+
     if let Err(err) = fs::rename(&temp_path, target) {
         let _ = fs::remove_file(&temp_path);
-        return Err(format!(
+        return Err(AtomicReplaceError::Io(format!(
             "failed to atomically replace '{}': {err}",
             target.display()
-        ));
+        )));
     }
     Ok(())
 }

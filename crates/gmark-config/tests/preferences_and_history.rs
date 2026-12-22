@@ -114,6 +114,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
         export: ExportPreferences {
             follow_editor_theme: true,
             engine: ExportEnginePreference::Browser,
+            template_id: None,
         },
         typst: TypstPreferences {
             paper_size: TypstPaperSize::Letter,
@@ -123,6 +124,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
             sandbox_mode: TypstSandboxMode::CurrentFileOnly,
             preview_appearance: TypstPreviewAppearance::OriginalPaper,
         },
+        plugins: gmark_config::PluginPreferences::default(),
     };
 
     save_app_preferences_with_dirs(&preferences, &dirs)?;

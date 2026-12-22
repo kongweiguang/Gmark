@@ -229,7 +229,7 @@ async fn external_pack_hot_reload_syncs_swatches_and_deleted_style_fallback(
                 .into_iter()
                 .find(|t| t.id == "emerald-dark")
                 .expect("dropped theme should appear");
-            let swatch = view.preview_swatch(&emerald);
+            let swatch = view.preview_swatch(&emerald, cx);
             assert_ne!(
                 swatch.accent,
                 Theme::paper_dark().colors.workbench.accent,
@@ -252,4 +252,207 @@ async fn external_pack_hot_reload_syncs_swatches_and_deleted_style_fallback(
         visual.debug_bounds("settings-md-style-default").is_some(),
         "fallback default style card should render"
     );
+}
+
+#[gpui::test]
+async fn two_settings_views_and_mru_patch_do_not_clobber_each_other(cx: &mut TestAppContext) {
+    use gmark_ui::extensions::PreferencesStore;
+
+    init_globals(cx);
+    let persisted = Arc::new(Mutex::new(Vec::<AppPreferences>::new()));
+    let persisted_clone = Arc::clone(&persisted);
+    cx.update(|cx| {
+        cx.set_global(PreferencesStore::with_persist_callback(
+            AppPreferences::default(),
+            move |prefs| {
+                persisted_clone.lock().expect("lock").push(prefs.clone());
+                Ok(())
+            },
+        ));
+    });
+
+    let hooks_a = SettingsHostHooks {
+        persist_preferences: Arc::new(|_| Ok(())),
+        ..SettingsHostHooks::default()
+    };
+    let hooks_b = hooks_a.clone();
+    let win_a = cx
+        .add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks_a, window, cx));
+    let win_b = cx
+        .add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks_b, window, cx));
+    cx.run_until_parked();
+
+    // Tab A disables gmark.pdf; Tab B changes editor_font_size; external command updates MRU.
+    win_a
+        .update(cx, |view, _, cx| {
+            view.toggle_plugin_enabled("gmark.pdf", false, cx);
+        })
+        .expect("tab A toggles plugin");
+    win_b
+        .update(cx, |view, _, cx| {
+            view.mutate_preferences(|p| p.editor_font_size = 22, cx);
+        })
+        .expect("tab B updates font size");
+    cx.update(|cx| {
+        cx.update_global::<PreferencesStore, _>(|store, _| {
+            store.update_recent_editing_commands(vec!["editor.bold".to_owned()]);
+        });
+    });
+    cx.run_until_parked();
+
+    // Both views and authoritative store must contain all three field-level deltas.
+    for (label, win) in [("tab A", &win_a), ("tab B", &win_b)] {
+        win.update(cx, |view, _, _| {
+            assert!(
+                view.preferences().plugins.disabled.contains("gmark.pdf"),
+                "{label} must retain disabled gmark.pdf"
+            );
+            assert_eq!(
+                view.preferences().editor_font_size,
+                22,
+                "{label} must retain editor_font_size = 22"
+            );
+            assert_eq!(
+                view.preferences().recent_editing_commands,
+                vec!["editor.bold".to_owned()],
+                "{label} must retain recent_editing_commands"
+            );
+        })
+        .expect("verify synced state");
+    }
+
+    // Closing Tab A within debounce window must flush through PreferencesStore flush handle.
+    win_a
+        .update(cx, |_view, window, _cx| {
+            window.remove_window();
+        })
+        .expect("close tab A");
+    cx.run_until_parked();
+
+    let saved = persisted.lock().expect("lock");
+    let last = saved.last().expect("close flush must persist");
+    assert!(last.plugins.disabled.contains("gmark.pdf"));
+    assert_eq!(last.editor_font_size, 22);
+    assert_eq!(last.recent_editing_commands, vec!["editor.bold".to_owned()]);
+}
+
+#[gpui::test]
+async fn missing_export_template_and_disabled_dropdown_and_focus_plugin_section(
+    cx: &mut TestAppContext,
+) {
+    use gmark_ui::extensions::{ExportTemplateManager, SnippetManager};
+
+    init_globals(cx);
+    cx.update(|cx| {
+        cx.set_global(SnippetManager::new());
+        cx.set_global(ExportTemplateManager::new());
+    });
+
+    let mut initial = AppPreferences::default();
+    initial.export.template_id = Some("deleted-tpl".to_owned());
+    initial.plugins.set_enabled("gmark.typst", false);
+    let hooks = SettingsHostHooks {
+        persist_preferences: Arc::new(|_| Ok(())),
+        ..SettingsHostHooks::default()
+    };
+
+    let handle = cx.add_window(|window, cx| SettingsView::new(initial, hooks, window, cx));
+    cx.run_until_parked();
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(size(px(1100.0), px(1200.0)));
+
+    // 1. Missing export.template_id must render fallback option in dropdown instead of blank box.
+    handle
+        .update(&mut visual, |view, _, cx| {
+            view.select_section(SettingsSection::MarkdownMedia, cx);
+            view.toggle_select("settings-export-template", cx);
+        })
+        .expect("open export template dropdown");
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        visual
+            .debug_bounds("settings-export-template-opt-missing-deleted-tpl")
+            .is_some(),
+        "missing export.template_id must render explicit fallback option"
+    );
+
+    // 2. Disabled dropdown_select in FilesAndModes must block mouse interaction.
+    handle
+        .update(&mut visual, |view, _, cx| {
+            view.close_select(cx);
+            view.select_section(SettingsSection::FilesAndModes, cx);
+        })
+        .expect("select FilesAndModes");
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    let typst_bounds = visual
+        .debug_bounds("settings-format-mode-typst")
+        .expect("typst mode dropdown should render");
+    visual.simulate_mouse_down(
+        typst_bounds.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        visual
+            .debug_bounds("settings-format-mode-typst-panel")
+            .is_none(),
+        "disabled dropdown_select must not open panel on click"
+    );
+
+    // 3. focus_plugin_section switches to Plugins and clears search query.
+    handle
+        .update(&mut visual, |view, _, cx| {
+            view.set_search_query("typst", cx);
+            view.focus_plugin_section(Some("gmark.typst"), cx);
+            assert_eq!(view.active_section(), SettingsSection::Plugins);
+            assert!(view.search_query().is_empty());
+        })
+        .expect("focus_plugin_section");
+}
+
+#[gpui::test]
+async fn preferences_store_save_error_surfaces_and_retry_recovers(cx: &mut TestAppContext) {
+    use gmark_ui::extensions::PreferencesStore;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    init_globals(cx);
+    let fail = Arc::new(AtomicBool::new(true));
+    let fail_clone = Arc::clone(&fail);
+    cx.update(|cx| {
+        cx.set_global(PreferencesStore::with_persist_callback(
+            AppPreferences::default(),
+            move |_prefs| {
+                if fail_clone.load(Ordering::SeqCst) {
+                    anyhow::bail!("disk full");
+                }
+                Ok(())
+            },
+        ));
+    });
+
+    let hooks = SettingsHostHooks {
+        persist_preferences: Arc::new(|_| Ok(())),
+        ..SettingsHostHooks::default()
+    };
+    let handle =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
+    cx.run_until_parked();
+
+    handle
+        .update(cx, |view, _, cx| {
+            view.mutate_preferences(|p| p.editor_font_size = 21, cx);
+            view.flush_pending_save_now(cx);
+            assert!(
+                view.save_error().is_some_and(|e| e.contains("disk full")),
+                "save error must surface from PreferencesStore"
+            );
+            fail.store(false, Ordering::SeqCst);
+            view.flush_pending_save_now(cx);
+            assert!(
+                view.save_error().is_none(),
+                "retry flush must clear save error once persistence recovers"
+            );
+        })
+        .expect("save error and retry");
 }

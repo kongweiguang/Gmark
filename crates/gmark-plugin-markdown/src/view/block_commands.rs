@@ -2,14 +2,22 @@
 
 //! `MarkdownView` 斜杠命令、选区/块级编辑命令与 `markdown:set_block:*` 类型转换执行器。
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
-use gmark_plugin_sdk::OverlayRequest;
-use gpui::{AppContext as _, Context, Entity, EntityId, SharedString};
+use gmark_config::{
+    MAX_SNIPPET_EXPANDED_BYTES, SnippetEntry, SnippetScope, snippet_body_uses_selection,
+    try_expand_snippet_body,
+};
+use gmark_plugin_sdk::{NoticeLevel, OverlayRequest};
+use gpui::{App, AppContext as _, Context, Entity, EntityId, SharedString};
 
 use crate::blocks::{
     Block, BlockClipboardAction, BlockDropPlacement, BlockKind, BlockRecord, CalloutVariant,
-    CodeFenceOpening, EditingCommandId, HeadingListMarker, InlineFormat,
+    CodeFenceOpening, EditingCommandHistory, EditingCommandId, HeadingListMarker, InlineFormat,
+    MermaidViewMode, SnippetCaretSpan, UndoCaptureKind, byte_offset_to_line_col,
+    clamp_utf8_boundary, collect_numeric_footnote_ids_from_text, find_snippet_target_block,
+    format_next_unused_footnote_ref, project_range_in_target_block, snippet_kind_supports_affix,
 };
 use crate::markdown::inline::InlineTextTree;
 use crate::markdown::table::TableData;
@@ -29,10 +37,247 @@ impl MarkdownView {
         if self.is_rendered_read_only() {
             return;
         }
+        self.document
+            .record_undo_capture_kind(UndoCaptureKind::NonCoalescible);
         block.update(cx, |blk, cx| {
             blk.replace_text_in_visible_range(trigger_range, "", None, false, cx);
         });
         self.execute_editing_command(entity_id, block, command, cx);
+    }
+
+    /// 原子执行声明式 Markdown 片段：校验作用域与展开预算，传入活跃块选区，单行原位替换，
+    /// 多行复用结构化粘贴并将光标/占位符选区精确投影到目标块（单次 Undo 可完整回退）。
+    pub(super) fn execute_slash_snippet(
+        &mut self,
+        entity_id: EntityId,
+        block: &Entity<Block>,
+        entry: &SnippetEntry,
+        trigger_range: Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(err) =
+            self.execute_slash_snippet_checked(entity_id, block, entry, trigger_range, cx)
+        {
+            self.queue_notice(NoticeLevel::Error, err, cx);
+        }
+    }
+
+    /// 可失败版本的声明式 Markdown 片段执行器，供 Slash 与命令面板共享统一校验和单步撤销语义。
+    pub(super) fn execute_slash_snippet_checked(
+        &mut self,
+        entity_id: EntityId,
+        block: &Entity<Block>,
+        entry: &SnippetEntry,
+        trigger_range: Range<usize>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if self.is_rendered_read_only() {
+            return Err(format!(
+                "cannot insert snippet '{}' in read-only mode",
+                entry.qualified_id
+            ));
+        }
+        if !entry.matches_scope(SnippetScope::Markdown, None) {
+            return Err(format!(
+                "snippet '{}' does not match Markdown scope",
+                entry.qualified_id
+            ));
+        }
+        let normalized_body = entry.spec.body.replace("\r\n", "\n").replace('\r', "\n");
+        let uses_selection = snippet_body_uses_selection(&normalized_body);
+        let (clamped, selected_text) = {
+            let blk = block.read(cx);
+            let text = blk.display_text();
+            let t_start = clamp_utf8_boundary(text, trigger_range.start);
+            let t_end = clamp_utf8_boundary(text, trigger_range.end);
+            let (t_lo, t_hi) = (t_start.min(t_end), t_start.max(t_end));
+            let selected = if uses_selection {
+                let s_start = clamp_utf8_boundary(text, blk.selected_range.start);
+                let s_end = clamp_utf8_boundary(text, blk.selected_range.end);
+                let (s_lo, s_hi) = (s_start.min(s_end), s_start.max(s_end));
+                if s_hi.saturating_sub(s_lo) > MAX_SNIPPET_EXPANDED_BYTES {
+                    return Err(format!(
+                        "cannot expand snippet '{}': selection exceeds {MAX_SNIPPET_EXPANDED_BYTES} bytes",
+                        entry.qualified_id
+                    ));
+                }
+                text[s_lo..s_hi].to_owned()
+            } else {
+                String::new()
+            };
+            (t_lo..t_hi, selected)
+        };
+        let expansion =
+            try_expand_snippet_body(&normalized_body, &selected_text, MAX_SNIPPET_EXPANDED_BYTES)
+                .map_err(|err| format!("cannot expand snippet '{}': {err}", entry.qualified_id))?;
+        if !expansion.text.contains('\n') {
+            self.document
+                .record_undo_capture_kind(UndoCaptureKind::NonCoalescible);
+            block.update(cx, |blk, cx| {
+                blk.replace_text_in_visible_range(
+                    clamped,
+                    &expansion.text,
+                    Some(expansion.selection),
+                    false,
+                    cx,
+                );
+            });
+            self.commit_tree_to_shared_document(cx);
+            return Ok(());
+        }
+        // 多行/多块片段复用结构化粘贴事务，避免先删 trigger_range 再插块导致拆成两条 Undo 记录。
+        block.update(cx, |blk, _cx| {
+            blk.selected_range = clamped.clone();
+            blk.selection_reversed = false;
+            blk.marked_range = None;
+        });
+        let root_count_before = self.tree.root_count();
+        let insert_meta = self.capture_snippet_insert_meta(entity_id, block, cx);
+        let saved_cross = self.cross_block_selection.take();
+        if self.paste_structured_markdown_with_prefix_suffix(
+            Some(entity_id),
+            &expansion.text,
+            true,
+            cx,
+        ) {
+            if let Some(meta) = insert_meta {
+                self.project_multiblock_snippet_selection(
+                    &expansion.text,
+                    &expansion.selection,
+                    root_count_before,
+                    meta,
+                    cx,
+                );
+            }
+            return Ok(());
+        }
+        self.cross_block_selection = saved_cross;
+        self.document
+            .record_undo_capture_kind(UndoCaptureKind::NonCoalescible);
+        block.update(cx, |blk, cx| {
+            blk.replace_text_in_visible_range(
+                clamped,
+                &expansion.text,
+                Some(expansion.selection),
+                false,
+                cx,
+            );
+        });
+        self.commit_tree_to_shared_document(cx);
+        Ok(())
+    }
+
+    fn capture_snippet_insert_meta(
+        &self,
+        entity_id: EntityId,
+        block: &Entity<Block>,
+        cx: &App,
+    ) -> Option<(usize, usize, usize)> {
+        let loc = self.tree.find_block_location(entity_id)?;
+        if loc.parent.is_some() {
+            return None;
+        }
+        let blk = block.read(cx);
+        let clean_sel = blk.selection_clean_range();
+        let (prefix, tail) = blk.record.title.split_at(clean_sel.start);
+        let (_, suffix) = tail.split_at(clean_sel.end.saturating_sub(clean_sel.start));
+        Some((
+            loc.index,
+            prefix.visible_text().len(),
+            suffix.visible_text().len(),
+        ))
+    }
+
+    /// 将多块片段展开结果中的字节选区精确投影到新物化的目标块与可见字节范围。
+    fn project_multiblock_snippet_selection(
+        &mut self,
+        expanded: &str,
+        sel_range: &Range<usize>,
+        root_count_before: usize,
+        (insert_index, prefix_len, suffix_len): (usize, usize, usize),
+        cx: &mut Context<Self>,
+    ) {
+        let lines: Vec<String> = expanded.split('\n').map(ToOwned::to_owned).collect();
+        let Some(nodes) = crate::projection::nodes::prepare_complete_nodes(&lines, true) else {
+            return;
+        };
+        let inserted = self
+            .tree
+            .root_count()
+            .saturating_add(1)
+            .saturating_sub(root_count_before);
+        let roots = self.tree.root_blocks();
+        let Some(inserted_roots) = roots.get(insert_index..insert_index.saturating_add(inserted))
+        else {
+            return;
+        };
+        let prefix_inline = prefix_len > 0
+            && nodes
+                .first()
+                .is_some_and(|n| snippet_kind_supports_affix(n.record.kind.clone()));
+        let prefix_separate = usize::from(prefix_len > 0 && !prefix_inline);
+        let suffix_inline = suffix_len > 0
+            && nodes
+                .last()
+                .is_some_and(|n| snippet_kind_supports_affix(n.record.kind.clone()));
+        let Some(snippet_roots) =
+            inserted_roots.get(prefix_separate..prefix_separate.saturating_add(nodes.len()))
+        else {
+            return;
+        };
+        let (start_line, start_col) = byte_offset_to_line_col(expanded, sel_range.start);
+        let (end_line, end_col) = byte_offset_to_line_col(expanded, sel_range.end);
+        let Some((target_node, target_entity, is_first, is_last)) =
+            find_snippet_target_block(&nodes, snippet_roots, start_line, true, true, cx)
+        else {
+            return;
+        };
+        let (local_start, local_end) = {
+            let blk = target_entity.read(cx);
+            let display = blk.display_text();
+            let content_start = if is_first && prefix_inline {
+                prefix_len.min(display.len())
+            } else {
+                0
+            };
+            let content_end = if is_last && suffix_inline {
+                display.len().saturating_sub(suffix_len).max(content_start)
+            } else {
+                display.len()
+            };
+            let span = SnippetCaretSpan {
+                start_line,
+                start_col,
+                end_line,
+                end_col,
+            };
+            let raw_range = project_range_in_target_block(
+                target_node,
+                blk.kind(),
+                &lines,
+                expanded,
+                span,
+                display,
+                content_start..content_end,
+            );
+            let lo =
+                clamp_utf8_boundary(display, raw_range.start.clamp(content_start, content_end));
+            let hi = if sel_range.is_empty() {
+                lo
+            } else {
+                clamp_utf8_boundary(display, raw_range.end.clamp(lo, content_end))
+            };
+            (lo, hi)
+        };
+        let target_id = target_entity.entity_id();
+        target_entity.update(cx, |blk, cx| {
+            blk.selected_range = local_start..local_end;
+            blk.selection_reversed = false;
+            blk.marked_range = None;
+            cx.notify();
+        });
+        self.active_block_id = Some(target_id);
+        self.focus_block_on_next_frame(target_id, cx);
     }
 
     /// 执行全部块级/行内/插入编辑命令（供斜杠菜单、浮动选区栏与原生菜单共用）。
@@ -123,16 +368,53 @@ impl MarkdownView {
                 self.commit_tree_to_shared_document(cx);
             }
             EditingCommandId::Mermaid => {
-                let fence = CodeFenceOpening {
-                    ch: '`',
-                    len: 3,
-                    language: Some(SharedString::from("mermaid")),
-                };
-                block.update(cx, |blk, cx| {
-                    blk.record.set_title(InlineTextTree::plain("```mermaid"));
-                    blk.enter_mermaid_block(fence, cx);
-                });
-                self.commit_tree_to_shared_document(cx);
+                let has_existing_text = !block.read(cx).display_text().trim().is_empty();
+                if has_existing_text {
+                    if !self.ensure_full_tree_for_structural_command(cx) {
+                        return;
+                    }
+                    if let Some(loc) = self.tree.find_block_location(entity_id) {
+                        let source = "```mermaid\n\n```";
+                        let cursor = "```mermaid\n".len();
+                        let mermaid_block = cx.new(|cx| {
+                            let mut blk = Block::with_record(
+                                cx,
+                                BlockRecord::new(
+                                    BlockKind::MermaidBlock,
+                                    InlineTextTree::plain(source),
+                                ),
+                            );
+                            blk.mermaid_view_mode = MermaidViewMode::Source;
+                            blk.sync_edit_mode_from_kind();
+                            blk.sync_render_cache();
+                            blk.selected_range = cursor..cursor;
+                            blk
+                        });
+                        let new_id = mermaid_block.entity_id();
+                        self.tree.insert_blocks_at(
+                            loc.parent,
+                            loc.index + 1,
+                            vec![mermaid_block],
+                            cx,
+                        );
+                        self.resubscribe_blocks(cx);
+                        self.focus_block_on_next_frame(new_id, cx);
+                        self.document
+                            .record_undo_capture_kind(UndoCaptureKind::NonCoalescible);
+                        self.commit_tree_to_shared_document(cx);
+                    }
+                } else {
+                    let fence = CodeFenceOpening {
+                        ch: '`',
+                        len: 3,
+                        language: Some(SharedString::from("mermaid")),
+                    };
+                    block.update(cx, |blk, cx| {
+                        blk.record.set_title(InlineTextTree::plain("```mermaid"));
+                        blk.enter_mermaid_block(fence, cx);
+                    });
+                    self.commit_tree_to_shared_document(cx);
+                }
             }
             EditingCommandId::FootnoteDefinition => {
                 let next_id = format!("fn{}", self.footnote_registry.bindings.len() + 1);
@@ -147,9 +429,10 @@ impl MarkdownView {
                 self.commit_tree_to_shared_document(cx);
             }
             EditingCommandId::FootnoteReference => {
+                let reference = self.next_unused_numeric_footnote_ref(cx);
                 block.update(cx, |blk, cx| {
                     let caret = blk.cursor_offset();
-                    blk.replace_text_in_visible_range(caret..caret, "[^1]", None, false, cx);
+                    blk.replace_text_in_visible_range(caret..caret, &reference, None, false, cx);
                 });
                 self.commit_tree_to_shared_document(cx);
             }
@@ -241,6 +524,44 @@ impl MarkdownView {
                 self.commit_tree_to_shared_document(cx);
             }
         }
+        EditingCommandHistory::record(command, cx);
+    }
+
+    /// 扫描完整文档（常驻源码快照、全部已物化块与表格单元格及脚注注册表）分配最小未占用数字脚注引用。
+    fn next_unused_numeric_footnote_ref(&self, cx: &gpui::App) -> String {
+        let mut used = BTreeSet::new();
+        collect_numeric_footnote_ids_from_text(&self.document.text(), &mut used);
+        for key in self.footnote_registry.bindings.keys() {
+            if let Ok(num) = key.parse::<u64>()
+                && num >= 1
+            {
+                used.insert(num);
+            }
+        }
+        let scan_block = |blk: &Block, used: &mut BTreeSet<u64>| {
+            if blk.kind() == BlockKind::FootnoteDefinition
+                && let Ok(num) = blk.record.title.visible_text().trim().parse::<u64>()
+                && num >= 1
+            {
+                used.insert(num);
+            }
+            for frag in &blk.record.title.fragments {
+                if let Some(ft) = frag.footnote.as_ref()
+                    && let Ok(num) = ft.id.parse::<u64>()
+                    && num >= 1
+                {
+                    used.insert(num);
+                }
+            }
+            collect_numeric_footnote_ids_from_text(blk.display_text(), used);
+        };
+        for visible in self.tree.visible_blocks() {
+            scan_block(visible.entity.read(cx), &mut used);
+        }
+        for binding in self.table_cells.values() {
+            scan_block(binding.cell.read(cx), &mut used);
+        }
+        format_next_unused_footnote_ref(&used)
     }
 
     /// 响应 `markdown:set_block:<tag>` 原生菜单与扩展表格轴命令。

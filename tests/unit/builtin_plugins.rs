@@ -266,8 +266,9 @@ fn open_svg_preview_window(
                 LoadingPolicy::default(),
                 move |wb, _window, cx| {
                     let weak_wb = cx.entity().downgrade();
-                    let media_factory =
-                        wire_composition.media_factory_for(weak_wb, LoadingPolicy::default());
+                    let media_factory = gmark_plugin_media::MediaPluginFactory::with_hooks(
+                        wire_composition.media_hooks_for(weak_wb, LoadingPolicy::default()),
+                    );
                     let gmark_plugin_media::MediaRouteOpenResult::Opened(item) =
                         media_factory.open_from_route(outcome, None, None, cx)
                     else {
@@ -515,4 +516,89 @@ async fn dirty_svg_preview_save_and_discard_close_preserve_or_discard_edits(
         std::fs::read_to_string(&discard_path).expect("read original"),
         orig
     );
+}
+
+#[gpui::test]
+async fn apply_preferences_live_with_focused_settings_tab_updates_policy_without_reentrancy_panic(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        I18nManager::init_with_language_id(cx, "zh-CN");
+        ThemeManager::init(cx);
+        VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
+        EditorSettings::init_from_preferences(cx, &AppPreferences::default());
+        DesktopComposition::init(cx);
+    });
+
+    let settings_entity_slot: std::sync::Arc<
+        std::sync::Mutex<Option<gpui::Entity<gmark_plugin_settings::SettingsView>>>,
+    > = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let settings_slot_for_open = std::sync::Arc::clone(&settings_entity_slot);
+
+    let window_handle = cx
+        .update(|cx| {
+            let composition = DesktopComposition::ensure(cx);
+            composition.open_workbench_window(
+                cx,
+                WindowOptions::default(),
+                LoadingPolicy::default(),
+                move |wb, window, cx| {
+                    let _ = wb.open_or_focus_singleton_item(
+                        gmark_plugin_settings::SETTINGS_SINGLETON_KEY,
+                        |window, cx| {
+                            let prefs = AppPreferences::default();
+                            let hooks = gmark_plugin_settings::SettingsHostHooks {
+                                persist_preferences: std::sync::Arc::new(|_| Ok(())),
+                                apply_preferences: std::sync::Arc::new(
+                                    crate::app::preferences::apply_preferences_live,
+                                ),
+                                ..gmark_plugin_settings::SettingsHostHooks::default()
+                            };
+                            let (settings_view, item) =
+                                gmark_plugin_settings::create_settings_pane_item(
+                                    prefs, hooks, window, cx,
+                                )?;
+                            *settings_slot_for_open.lock().expect("store settings view") =
+                                Some(settings_view);
+                            Ok(item)
+                        },
+                        window,
+                        cx,
+                    );
+                },
+            )
+        })
+        .expect("open workbench window with focused settings tab");
+
+    let window_id = window_handle.window_id();
+    let slots = cx
+        .update(|cx| DesktopComposition::window_slots(window_id, cx))
+        .expect("window slots registered");
+    let settings_view = settings_entity_slot
+        .lock()
+        .expect("read settings view")
+        .clone()
+        .expect("settings view created");
+
+    cx.update(|cx| {
+        settings_view.update(cx, |view, cx| {
+            view.toggle_plugin_enabled("gmark.pdf", false, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert!(
+            !cx.global::<gmark_ui::extensions::OpenPolicyGlobal>()
+                .is_plugin_enabled("gmark.pdf")
+        );
+        let palette = slots.command_palette.upgrade().expect("palette alive");
+        assert!(
+            palette.read(cx).resolved_commands().iter().all(|cmd| cmd
+                .descriptor
+                .plugin_id
+                .as_deref()
+                != Some("gmark.pdf"))
+        );
+    });
 }

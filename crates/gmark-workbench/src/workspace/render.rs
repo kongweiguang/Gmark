@@ -41,6 +41,8 @@ const FOLDER_ICON: &str = "icon/workspace/folder.svg";
 const FILES_TAB_ICON: &str = "icon/ui/files.svg";
 const CHEVRON_RIGHT_ICON: &str = "icon/ui/chevron-right.svg";
 const CHEVRON_DOWN_ICON: &str = "icon/ui/chevron-down.svg";
+const CHECK_ICON: &str = "icon/ui/check.svg";
+const CLOSE_ICON: &str = "icon/ui/close.svg";
 const REFRESH_ICON: &str = "icon/ui/refresh.svg";
 const WARNING_ICON: &str = "icon/ui/triangle-alert.svg";
 const NEW_FILE_ICON: &str = "icon/ui/plus.svg";
@@ -185,14 +187,39 @@ impl WorkspaceSidebarView {
         if self.active_tab != WorkspaceSidebarTab::Files {
             return;
         }
+        let m = &event.keystroke.modifiers;
+        if m.control || m.alt || m.platform || m.function {
+            return;
+        }
         match event.keystroke.key.as_str() {
-            "down" => self.move_selection(1, cx),
-            "up" => self.move_selection(-1, cx),
-            "left" => self.collapse_or_select_parent(cx),
-            "right" => self.expand_or_select_first_child(cx),
-            "home" => self.select_edge(true, cx),
-            "end" => self.select_edge(false, cx),
-            "enter" => self.activate_selected(window, cx),
+            "down" => {
+                self.move_selection(1, cx);
+                cx.stop_propagation();
+            }
+            "up" => {
+                self.move_selection(-1, cx);
+                cx.stop_propagation();
+            }
+            "left" => {
+                self.collapse_or_select_parent(cx);
+                cx.stop_propagation();
+            }
+            "right" => {
+                self.expand_or_select_first_child(cx);
+                cx.stop_propagation();
+            }
+            "home" => {
+                self.select_edge(true, cx);
+                cx.stop_propagation();
+            }
+            "end" => {
+                self.select_edge(false, cx);
+                cx.stop_propagation();
+            }
+            "enter" => {
+                self.activate_selected(window, cx);
+                cx.stop_propagation();
+            }
             _ => {}
         }
     }
@@ -268,22 +295,48 @@ impl WorkspaceSidebarView {
                         .py(px(6.0))
                         .rounded(px(6.0))
                         .bg(wb.control_surface)
-                        .child(render_status_message(
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(div().flex_1().min_w(px(0.0)).child(render_status_message(
                             "wb-workspace-op-error",
                             WARNING_ICON,
                             error,
                             wb.danger,
                             (shell_text_size - 1.0).clamp(12.0, 13.0),
-                        )),
+                        )))
+                        .child(
+                            div()
+                                .id("wb-workspace-op-error-dismiss")
+                                .w(px(18.0))
+                                .h(px(18.0))
+                                .flex_shrink_0()
+                                .rounded(px(4.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|h| h.bg(wb.control_hover))
+                                .child(
+                                    svg()
+                                        .path(CLOSE_ICON)
+                                        .size(px(11.0))
+                                        .text_color(wb.text_tertiary),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.dismiss_operation_error(cx);
+                                    cx.stop_propagation();
+                                })),
+                        ),
                 )
             })
             .when_some(
                 self.drop_copy_notice.as_ref(),
                 |this, (is_warning, message)| {
-                    let color = if *is_warning {
-                        wb.warning
+                    let (icon, color) = if *is_warning {
+                        (WARNING_ICON, wb.warning)
                     } else {
-                        wb.text_secondary
+                        (CHECK_ICON, wb.text_secondary)
                     };
                     this.child(
                         div()
@@ -296,13 +349,39 @@ impl WorkspaceSidebarView {
                             .py(px(6.0))
                             .rounded(px(6.0))
                             .bg(wb.control_surface)
-                            .child(render_status_message(
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(div().flex_1().min_w(px(0.0)).child(render_status_message(
                                 "wb-workspace-drop-copy-notice-text",
-                                WARNING_ICON,
+                                icon,
                                 message,
                                 color,
                                 (shell_text_size - 1.0).clamp(12.0, 13.0),
-                            )),
+                            )))
+                            .child(
+                                div()
+                                    .id("wb-workspace-drop-copy-notice-dismiss")
+                                    .w(px(18.0))
+                                    .h(px(18.0))
+                                    .flex_shrink_0()
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|h| h.bg(wb.control_hover))
+                                    .child(
+                                        svg()
+                                            .path(CLOSE_ICON)
+                                            .size(px(11.0))
+                                            .text_color(wb.text_tertiary),
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.dismiss_drop_copy_notice(cx);
+                                        cx.stop_propagation();
+                                    })),
+                            ),
                     )
                 },
             )
@@ -590,8 +669,9 @@ impl WorkspaceSidebarView {
                 .items_center()
                 .justify_center()
                 .rounded(px(4.0))
-                .cursor_pointer()
-                .when(enabled, |s| s.hover(|h| h.bg(wb.control_hover)))
+                .when(enabled, |s| {
+                    s.cursor_pointer().hover(|h| h.bg(wb.control_hover))
+                })
                 .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
                 .child(
                     svg()

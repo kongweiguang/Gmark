@@ -73,6 +73,16 @@ pub fn path_is_within(path: &Path, prefix: &Path) -> bool {
     path_identity_is_within(&a, &b)
 }
 
+/// 返回元数据是否指向符号链接或 NTFS junction（名称代理重解析点）。
+///
+/// 在 Windows 11 上直接检查 `FILE_ATTRIBUTE_REPARSE_POINT`（`0x0400`）会误伤
+/// OneDrive / iCloud Drive 的云占位文件（`IO_REPARSE_TAG_CLOUD_*`）。Rust 1.98 标准库的
+/// `FileType::is_symlink()` 已精确覆盖符号链接与 junction，同时放行云文件。
+#[must_use]
+pub fn is_symlink_or_junction(meta: &fs::Metadata) -> bool {
+    meta.file_type().is_symlink()
+}
+
 /// 生成工作区节点的稳定字符串 ID。
 #[must_use]
 pub fn file_node_id(path: &Path) -> String {
@@ -234,10 +244,12 @@ pub fn workspace_path_is_hidden(root: &Path, path: &Path) -> bool {
 }
 
 /// 返回相对于工作区根的正斜杠路径展示字符串。
+///
+/// 复用组件级 `strip_workspace_prefix` 以兼容 Windows 盘符大小写差异，全程不访问文件系统。
 #[must_use]
 pub fn relative_display(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
+    strip_workspace_prefix(root, path)
+        .unwrap_or_else(|| path.to_path_buf())
         .to_string_lossy()
         .replace('\\', "/")
 }

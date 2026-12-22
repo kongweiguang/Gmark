@@ -2,7 +2,10 @@
 
 //! Markdown 样式包（`MarkdownStylePack`）与带 `extends` 解析、热重载能力的注册表。
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +15,8 @@ use super::{
 };
 use crate::theme::pack_io::{
     MAX_EXTENDS_DEPTH, PACK_SCHEMA_VERSION, PackError, PackFormat, PackLoadDiagnostic,
-    list_pack_files, parse_pack_text, read_bounded_pack_file, validate_pack_id,
+    list_pack_files, pack_error_diagnostic_message, parse_pack_text, read_bounded_pack_file,
+    validate_pack_id,
 };
 
 const BUILTIN_STYLE_DEFAULT_JSON: &str = include_str!("../../../assets/styles/default.json");
@@ -134,6 +138,7 @@ pub struct MarkdownStyleSummary {
 struct StyleEntry {
     pack: MarkdownStylePack,
     is_builtin: bool,
+    source_path: Option<PathBuf>,
 }
 
 /// 管理内置与用户 Markdown 样式包的注册表，支持 `extends` 继承解析与热重载。
@@ -168,6 +173,7 @@ impl MarkdownStyleRegistry {
                     StyleEntry {
                         pack,
                         is_builtin: true,
+                        source_path: None,
                     },
                 );
             }
@@ -175,53 +181,73 @@ impl MarkdownStyleRegistry {
         registry
     }
 
-    /// 重新扫描用户样式目录，保留全部内置预设，并记录无效文件的诊断信息而不崩溃。
+    /// 重新扫描用户样式目录；目录级 IO/符号链接错误会保留上一份已加载快照并仅更新诊断。
     pub fn reload_from_dir(&mut self, dir: Option<&Path>) {
-        *self = Self::with_builtins();
         let Some(dir) = dir else {
+            *self = Self::with_builtins();
             return;
         };
         let files = match list_pack_files(dir) {
             Ok(files) => files,
             Err(error) => {
-                self.diagnostics.push(PackLoadDiagnostic {
+                self.diagnostics = vec![PackLoadDiagnostic {
                     path: dir.to_path_buf(),
-                    message: error.to_string(),
-                });
+                    message: pack_error_diagnostic_message(&error, dir),
+                }];
                 return;
             }
         };
+        let mut candidate = Self::with_builtins();
+        let mut seen_ids: BTreeMap<String, PathBuf> = BTreeMap::new();
         let mut staged = Vec::new();
         for path in files {
             match MarkdownStylePack::from_file(&path) {
-                Ok((_format, _raw, pack)) => staged.push((path, pack)),
-                Err(error) => self.diagnostics.push(PackLoadDiagnostic {
+                Ok((_format, _raw, pack)) => {
+                    if let Some(existing) = seen_ids.get(&pack.id) {
+                        let existing_name = existing
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| existing.display().to_string());
+                        candidate.diagnostics.push(PackLoadDiagnostic {
+                            path,
+                            message: format!(
+                                "duplicate style pack id '{}' (already loaded from '{existing_name}')",
+                                pack.id
+                            ),
+                        });
+                        continue;
+                    }
+                    seen_ids.insert(pack.id.clone(), path.clone());
+                    staged.push((path, pack));
+                }
+                Err(error) => candidate.diagnostics.push(PackLoadDiagnostic {
+                    message: pack_error_diagnostic_message(&error, &path),
                     path,
-                    message: error.to_string(),
                 }),
             }
         }
-        for (_path, pack) in &staged {
-            self.entries.insert(
+        for (path, pack) in &staged {
+            candidate.entries.insert(
                 pack.id.clone(),
                 StyleEntry {
                     pack: pack.clone(),
                     is_builtin: false,
+                    source_path: Some(path.clone()),
                 },
             );
         }
         let mut invalid_ids = Vec::new();
         for (path, pack) in &staged {
-            if let Err(error) = self.resolve_tokens(&pack.id) {
-                self.diagnostics.push(PackLoadDiagnostic {
+            if let Err(error) = candidate.resolve_tokens(&pack.id) {
+                candidate.diagnostics.push(PackLoadDiagnostic {
                     path: path.clone(),
-                    message: error.to_string(),
+                    message: pack_error_diagnostic_message(&error, path),
                 });
                 invalid_ids.push(pack.id.clone());
             }
         }
         for id in invalid_ids {
-            self.entries.remove(&id);
+            candidate.entries.remove(&id);
         }
         for raw in [
             BUILTIN_STYLE_DEFAULT_JSON,
@@ -229,12 +255,17 @@ impl MarkdownStyleRegistry {
             BUILTIN_STYLE_COMPACT_JSON,
         ] {
             if let Ok(pack) = MarkdownStylePack::from_json_str(raw) {
-                self.entries.entry(pack.id.clone()).or_insert(StyleEntry {
-                    pack,
-                    is_builtin: true,
-                });
+                candidate
+                    .entries
+                    .entry(pack.id.clone())
+                    .or_insert(StyleEntry {
+                        pack,
+                        is_builtin: true,
+                        source_path: None,
+                    });
             }
         }
+        *self = candidate;
     }
 
     /// 临时注册单个样式包并校验其继承链，供导入前预检或单测使用。
@@ -249,6 +280,7 @@ impl MarkdownStyleRegistry {
             StyleEntry {
                 pack: pack.clone(),
                 is_builtin: false,
+                source_path: None,
             },
         );
         if let Err(error) = self.resolve_tokens(&id) {
@@ -269,6 +301,23 @@ impl MarkdownStyleRegistry {
             description: pack.description,
             is_builtin: false,
         })
+    }
+
+    /// 返回指定用户样式包的真实磁盘加载路径（内置或内存注册包返回 `None`）。
+    #[must_use]
+    pub fn source_path(&self, id: &str) -> Option<&Path> {
+        self.entries
+            .get(id)
+            .and_then(|entry| entry.source_path.as_deref())
+    }
+
+    /// 按精确 ID 将指定样式包导出为格式化 JSON 文本（从不回退到激活样式）。
+    pub fn export_pack_json(&self, id: &str) -> Result<String, PackError> {
+        let entry = self
+            .entries
+            .get(id)
+            .ok_or_else(|| PackError::NotFound { id: id.to_owned() })?;
+        entry.pack.to_json_pretty()
     }
 
     /// 按 ID 解析最终的 `MarkdownStyleTokens`，自动展开 `extends` 并拦截循环继承。
@@ -341,6 +390,12 @@ impl MarkdownStyleRegistry {
             description: entry.pack.description.clone(),
             is_builtin: entry.is_builtin,
         })
+    }
+
+    /// 判断指定 ID 的样式是否来自用户外置文件覆写（含 `styles/default.{json,toml}`）。
+    #[must_use]
+    pub fn is_user_override(&self, id: &str) -> bool {
+        self.entries.get(id).is_some_and(|entry| !entry.is_builtin)
     }
 
     /// 返回最近一次扫描用户目录时记录的非致命诊断列表。

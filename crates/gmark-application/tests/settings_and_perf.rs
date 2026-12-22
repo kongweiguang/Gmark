@@ -148,6 +148,7 @@ fn editor_settings_mirror_export_preferences_and_normalize_typst_default_mode() 
         export: ExportPreferences {
             follow_editor_theme: true,
             engine: ExportEnginePreference::Browser,
+            template_id: None,
         },
         typst: TypstPreferences {
             paper_size: TypstPaperSize::Letter,

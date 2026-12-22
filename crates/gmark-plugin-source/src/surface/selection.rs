@@ -379,6 +379,65 @@ impl SourceSurfaceView {
         })
     }
 
+    /// Reads the complete `range` without silent truncation or lossy UTF-8 replacement.
+    ///
+    /// Rejects spans exceeding `max_bytes` before allocating so `$SELECTION` snippet expansion
+    /// fails safely with the original buffer and selection untouched.
+    pub fn read_selection_exact(
+        &self,
+        range: Range<u64>,
+        max_bytes: usize,
+    ) -> Result<String, crate::SelectionReadError> {
+        use crate::SelectionReadError;
+        let doc_len = self.document.len();
+        let start = range.start.min(doc_len);
+        let end = range.end.min(doc_len);
+        if start >= end {
+            return Ok(String::new());
+        }
+        let required = end.saturating_sub(start);
+        let max_u64 = max_bytes as u64;
+        if required > max_u64 {
+            return Err(SelectionReadError::BudgetExceeded {
+                required,
+                max: max_u64,
+            });
+        }
+        let capacity =
+            usize::try_from(required).map_err(|_| SelectionReadError::BudgetExceeded {
+                required,
+                max: max_u64,
+            })?;
+        let mut buffer = Vec::with_capacity(capacity.min(1024 * 1024));
+        let mut cursor = start;
+        while cursor < end {
+            let chunk_end = cursor.saturating_add(SELECTION_READ_CHUNK_BYTES).min(end);
+            let mut read_chunk = None;
+            for backoff in 0_u64..=3 {
+                let candidate = chunk_end.saturating_sub(backoff);
+                if candidate <= cursor {
+                    break;
+                }
+                if let Ok(bytes) = self.document.read_range(cursor..candidate) {
+                    read_chunk = Some((candidate, backoff, bytes));
+                    break;
+                }
+            }
+            let Some((next_cursor, backoff, bytes)) = read_chunk else {
+                return Err(SelectionReadError::ReadFailed);
+            };
+            if bytes.is_empty() {
+                return Err(SelectionReadError::ReadFailed);
+            }
+            if chunk_end == end && backoff > 0 {
+                return Err(SelectionReadError::InvalidUtf8);
+            }
+            buffer.extend_from_slice(&bytes);
+            cursor = next_cursor;
+        }
+        String::from_utf8(buffer).map_err(|_| SelectionReadError::InvalidUtf8)
+    }
+
     /// Returns `true` when Find, Replace, or Go-To-Line overlay input currently owns keyboard focus.
     #[must_use]
     pub(super) fn is_overlay_input_focused(&self, window: &Window, cx: &App) -> bool {

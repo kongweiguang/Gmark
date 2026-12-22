@@ -3,9 +3,21 @@
 //! Typst document preamble and reusable styled layout helpers for Markdown conversion.
 
 use crate::fonts::{
-    default_body_font_families, default_mono_font_families, format_typst_font_list, shared_fonts,
+    default_body_font_families, default_mono_font_families, escape_typst_string,
+    format_typst_font_list, shared_fonts,
 };
 use crate::markdown::{TypstMarkdownTheme, TypstPageMode};
+
+/// Default paged margin in points (`15mm`).
+const DEFAULT_PAGED_MARGIN_PT: f32 = 15.0 * 72.0 / 25.4;
+/// Minimum allowed paged margin in points (`5mm`).
+const MIN_PAGED_MARGIN_PT: f32 = 5.0 * 72.0 / 25.4;
+/// Maximum allowed paged margin in points (`60mm`).
+const MAX_PAGED_MARGIN_PT: f32 = 60.0 * 72.0 / 25.4;
+/// Hard ceiling on running header/footer character count even if a theme bypasses template validation.
+const MAX_RUNNING_TEXT_CHARS: usize = 200;
+/// Hard ceiling on heading numbering pattern length.
+const MAX_HEADING_NUMBERING_CHARS: usize = 16;
 
 /// Renders the Typst preamble configuring page geometry, typography, CJK/Tibetan fonts,
 /// heading styles (preserving PDF bookmarks), tables, callouts, code blocks, and cards.
@@ -25,14 +37,16 @@ pub(crate) fn render_preamble(theme: &TypstMarkdownTheme, page_mode: TypstPageMo
     let body_fonts = format_typst_font_list(&body_list);
     let mono_fonts = format_typst_font_list(&mono_list);
 
+    let paged_margin = format_paged_margin(theme.margin_x_pt, theme.margin_y_pt);
+    let running_args = format_running_header_footer_args(theme);
     let page_setup = match page_mode {
         TypstPageMode::PagedA4 => format!(
-            "#set page(paper: \"{}\", margin: 15mm, fill: {})",
+            "#set page(paper: \"{}\", margin: {paged_margin}, fill: {}{running_args})",
             theme.paper_size.typst_paper_name(),
             theme.colors.background.to_typst_rgb()
         ),
         TypstPageMode::Paged(paper) => format!(
-            "#set page(paper: \"{}\", margin: 15mm, fill: {})",
+            "#set page(paper: \"{}\", margin: {paged_margin}, fill: {}{running_args})",
             paper.typst_paper_name(),
             theme.colors.background.to_typst_rgb()
         ),
@@ -95,6 +109,19 @@ pub(crate) fn render_preamble(theme: &TypstMarkdownTheme, page_mode: TypstPageMo
     }
 
     let is_dark = theme.dark_mode || c.background.is_dark();
+    let justify = theme.justify.unwrap_or(false);
+    let heading_numbering_rule = theme
+        .heading_numbering
+        .as_deref()
+        .and_then(sanitize_heading_numbering)
+        .map(|pattern| {
+            format!(
+                "#set heading(numbering: \"{}\")\n",
+                escape_typst_string(&pattern)
+            )
+        })
+        .unwrap_or_default();
+
     let raw_theme_rule = if is_dark {
         "#set raw(theme: none)\n"
     } else {
@@ -132,12 +159,12 @@ pub(crate) fn render_preamble(theme: &TypstMarkdownTheme, page_mode: TypstPageMo
 #set par(
   leading: {leading_pt:.2}pt,
   spacing: 0.85em,
-  justify: false,
+  justify: {justify},
 )
 {raw_theme_rule}#show raw: set text(font: {mono_fonts}, size: {code_size:.2}pt, fill: gmark-code-text)
 #show link: set text(fill: gmark-link)
 #show heading: set heading(outlined: true, bookmarked: true)
-{heading_rules}
+{heading_numbering_rule}{heading_rules}
 #let gmark-highlight(body) = highlight(
   fill: gmark-highlight-bg,
   radius: 2pt,
@@ -299,4 +326,88 @@ pub(crate) fn render_preamble(theme: &TypstMarkdownTheme, page_mode: TypstPageMo
         note_bg = c.callout_note_background.to_typst_rgb(),
         note_border = c.callout_note_border.to_typst_rgb(),
     )
+}
+
+/// Formats paged margins while preserving the exact historical `15mm` literal when unconfigured.
+fn format_paged_margin(margin_x_pt: Option<f32>, margin_y_pt: Option<f32>) -> String {
+    if margin_x_pt.is_none() && margin_y_pt.is_none() {
+        return "15mm".to_owned();
+    }
+    let clamp = |value: Option<f32>| {
+        value
+            .filter(|v| v.is_finite())
+            .unwrap_or(DEFAULT_PAGED_MARGIN_PT)
+            .clamp(MIN_PAGED_MARGIN_PT, MAX_PAGED_MARGIN_PT)
+    };
+    let x = clamp(margin_x_pt);
+    let y = clamp(margin_y_pt);
+    format!("(x: {x:.2}pt, y: {y:.2}pt)")
+}
+
+/// Formats optional running header, footer, and page-number arguments for paged Typst output.
+///
+/// All caller-provided text is bounded and escaped as Typst string literals so arbitrary markup
+/// or code injection cannot occur even when `TypstMarkdownTheme` is built directly.
+fn format_running_header_footer_args(theme: &TypstMarkdownTheme) -> String {
+    let muted = theme.colors.muted.to_typst_rgb();
+    let mut args = String::new();
+    if let Some(header) = normalize_running_text(theme.header_text.as_deref()) {
+        args.push_str(&format!(
+            ", header: align(right, text(size: 8.5pt, fill: {muted}, \"{}\"))",
+            escape_typst_string(&header)
+        ));
+    }
+    let footer_text = normalize_running_text(theme.footer_text.as_deref());
+    let show_pages = theme.show_page_numbers.unwrap_or(false);
+    match (footer_text, show_pages) {
+        (Some(footer), true) => {
+            args.push_str(&format!(
+                ", footer: context grid(columns: (1fr, auto), align: (left, right), text(size: 8.5pt, fill: {muted}, \"{}\"), text(size: 8.5pt, fill: {muted}, counter(page).display(\"1 / 1\", both: true)))",
+                escape_typst_string(&footer)
+            ));
+        }
+        (Some(footer), false) => {
+            args.push_str(&format!(
+                ", footer: align(left, text(size: 8.5pt, fill: {muted}, \"{}\"))",
+                escape_typst_string(&footer)
+            ));
+        }
+        (None, true) => {
+            args.push_str(&format!(
+                ", footer: context align(center, text(size: 8.5pt, fill: {muted}, counter(page).display(\"1 / 1\", both: true)))"
+            ));
+        }
+        (None, false) => {}
+    }
+    args
+}
+
+fn normalize_running_text(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let cleaned: String = trimmed
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(MAX_RUNNING_TEXT_CHARS)
+        .collect();
+    let final_trimmed = cleaned.trim();
+    (!final_trimmed.is_empty()).then(|| final_trimmed.to_owned())
+}
+
+/// Accepts only safe Typst heading numbering patterns (rejects `#`, `{`, `}`, `;`, `"`, `\`, newlines).
+fn sanitize_heading_numbering(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    if trimmed.chars().count() > MAX_HEADING_NUMBERING_CHARS {
+        return None;
+    }
+    let safe_chars = trimmed.chars().all(|ch| {
+        ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '(' | ')' | '/' | ':' | ' ')
+    });
+    let has_token = trimmed.chars().any(|ch| ch.is_ascii_alphanumeric());
+    (safe_chars && has_token).then(|| trimmed.to_owned())
 }

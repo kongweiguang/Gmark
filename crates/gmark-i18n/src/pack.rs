@@ -1,18 +1,30 @@
 // @author kongweiguang
 
-use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
 use crate::builtins::builtin_catalog;
-use crate::jsonc::parse_jsonc;
-use crate::locale::is_builtin_language_id;
+use crate::locale::{BUILTIN_LANGUAGE_EN_US_ID, BUILTIN_LANGUAGE_ZH_CN_ID, is_builtin_language_id};
+use crate::pack_io::{ensure_size, parse_value, read_value_from_file, write_pack_atomically};
 use crate::{I18nError, LanguagePackFormat, Result, TranslationBundle};
 
 /// Maximum accepted source size for a language pack (1 MiB).
 pub const MAX_LANGUAGE_PACK_BYTES: usize = 1024 * 1024;
+const MAX_LANGUAGE_ID_BYTES: usize = 64;
+
+/// Lightweight metadata summary for a built-in or installed custom language pack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LanguagePackSummary {
+    pub id: String,
+    pub name: String,
+    pub author: Option<String>,
+    pub description: Option<String>,
+    pub version: Option<String>,
+    pub homepage: Option<String>,
+    pub license: Option<String>,
+    pub is_builtin: bool,
+}
 
 /// A parsed language pack with its fallback-completed translations.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,10 +59,43 @@ impl LanguagePack {
     }
 
     /// Reads a `.json` or `.jsonc` language pack, enforcing the size limit
-    /// before deserializing untrusted content.
+    /// and symlink/reparse checks before deserializing untrusted content.
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self> {
         let (value, _format) = read_value_from_file(path.as_ref())?;
         Self::from_value(value)
+    }
+
+    /// Returns a metadata summary without cloning the translation bundle.
+    pub fn summary(&self) -> LanguagePackSummary {
+        LanguagePackSummary {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            author: self.author.clone(),
+            description: self.description.clone(),
+            version: self.version.clone(),
+            homepage: self.homepage.clone(),
+            license: self.license.clone(),
+            is_builtin: is_builtin_language_id(&self.id),
+        }
+    }
+
+    pub(crate) fn export_value(&self) -> Value {
+        let mut object = Map::new();
+        object.insert("id".to_owned(), Value::String(self.id.clone()));
+        object.insert("name".to_owned(), Value::String(self.name.clone()));
+        for (key, value) in [
+            ("author", &self.author),
+            ("description", &self.description),
+            ("version", &self.version),
+            ("homepage", &self.homepage),
+            ("license", &self.license),
+        ] {
+            if let Some(text) = value {
+                object.insert(key.to_owned(), Value::String(text.clone()));
+            }
+        }
+        object.insert("strings".to_owned(), bundle_to_json_value(&self.strings));
+        Value::Object(object)
     }
 
     fn parse_text(input: &str, format: LanguagePackFormat) -> Result<Self> {
@@ -129,25 +174,17 @@ impl CustomLanguagePack {
         })
     }
 
-    /// Persists the normalized pack under its sanitized id in `directory`.
+    /// Atomically persists the normalized pack under its sanitized id in `directory`,
+    /// rejecting symlink/reparse targets and removing stale `<stem>.jsonc` files.
     pub fn write_to_directory(&self, directory: impl AsRef<Path>) -> Result<PathBuf> {
-        let directory = directory.as_ref();
-        fs::create_dir_all(directory).map_err(|source| I18nError::Io {
-            operation: "create language-pack directory",
-            path: directory.to_path_buf(),
-            source,
-        })?;
-        let path = directory.join(format!(
-            "{}.json",
-            sanitize_language_file_stem(&self.pack.id)
-        ));
+        let stem = sanitize_language_file_stem(&self.pack.id);
         let contents = self.normalized_json_pretty()?;
-        fs::write(&path, contents).map_err(|source| I18nError::Io {
-            operation: "write normalized language pack",
-            path: path.clone(),
-            source,
-        })?;
-        Ok(path)
+        write_pack_atomically(
+            directory.as_ref(),
+            &stem,
+            LanguagePackFormat::Json,
+            &contents,
+        )
     }
 
     fn parse_text(input: &str, format: LanguagePackFormat) -> Result<Self> {
@@ -188,112 +225,150 @@ impl CustomLanguagePack {
 }
 
 /// Returns whether an id can safely name an imported custom language.
+///
+/// Enforces ASCII `[A-Za-z0-9._-]`, length `<= 64`, alphanumeric start, at least one
+/// ASCII letter, no `..`, no trailing `.`, no Windows reserved device stems, and no
+/// collision with built-in language ids (`zh-CN`, `en-US`, case-insensitively).
 pub fn is_valid_custom_language_id(language_id: &str) -> bool {
-    !language_id.trim().is_empty()
-        && language_id.chars().all(|character| {
-            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
-        })
-        && language_id
-            .chars()
-            .any(|character| character.is_ascii_alphabetic())
+    if language_id.is_empty() || language_id.len() > MAX_LANGUAGE_ID_BYTES {
+        return false;
+    }
+    if language_id.contains("..") || language_id.ends_with('.') {
+        return false;
+    }
+    if !language_id.as_bytes()[0].is_ascii_alphanumeric() {
+        return false;
+    }
+    if !language_id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return false;
+    }
+    if !language_id.bytes().any(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    if is_builtin_id_ignore_case(language_id) || is_windows_reserved_stem(language_id) {
+        return false;
+    }
+    true
 }
 
-/// Produces the legacy safe persistence stem for a language id.
+/// Produces a filesystem-safe persistence stem for a language id.
+///
+/// Strips unsafe characters, collapses `..`, trims trailing `.`/`_`, caps length at
+/// 64 bytes on UTF-8 boundaries, and avoids Windows reserved device stems.
 pub fn sanitize_language_file_stem(value: &str) -> String {
     let mut output = String::new();
     let mut last_was_separator = false;
+    let mut last_was_dot = false;
     for character in value.trim().chars() {
         if character.is_whitespace() {
             if !last_was_separator && !output.is_empty() {
                 output.push('_');
                 last_was_separator = true;
+                last_was_dot = false;
             }
-        } else if character.is_alphanumeric() || matches!(character, '-' | '_' | '.') {
+        } else if character == '.' {
+            // Collapse runs of dots so the stem never contains `..`.
+            if !last_was_dot && !output.is_empty() {
+                output.push('.');
+                last_was_dot = true;
+                last_was_separator = false;
+            }
+        } else if character.is_alphanumeric() || matches!(character, '-' | '_') {
             output.push(character);
             last_was_separator = false;
+            last_was_dot = false;
         }
     }
-    let output = output.trim_matches(['_', '.']).to_owned();
-    if output.is_empty() {
-        "custom".to_owned()
-    } else {
-        output
+    let mut stem = truncate_utf8(&output, MAX_LANGUAGE_ID_BYTES)
+        .trim_matches(['_', '.'])
+        .to_owned();
+    if stem.is_empty() {
+        return "custom".to_owned();
     }
+    if is_windows_reserved_stem(&stem) {
+        let prefixed = format!("lang_{stem}");
+        stem = truncate_utf8(&prefixed, MAX_LANGUAGE_ID_BYTES)
+            .trim_end_matches(['_', '.'])
+            .to_owned();
+    }
+    stem
 }
 
-fn read_value_from_file(path: &Path) -> Result<(Value, LanguagePackFormat)> {
-    let format = LanguagePackFormat::from_path(path)?;
-    let metadata = fs::metadata(path).map_err(|source| I18nError::Io {
-        operation: "read language-pack metadata",
-        path: path.to_path_buf(),
-        source,
-    })?;
-    if !metadata.is_file() {
-        return Err(I18nError::NotRegularFile {
-            path: path.to_path_buf(),
-        });
-    }
-    ensure_file_size(metadata.len(), Some(path.to_path_buf()))?;
-
-    let mut file = fs::File::open(path).map_err(|source| I18nError::Io {
-        operation: "open language pack",
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let mut bytes = Vec::with_capacity(metadata.len().min(MAX_LANGUAGE_PACK_BYTES as u64) as usize);
-    file.by_ref()
-        .take((MAX_LANGUAGE_PACK_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|source| I18nError::Io {
-            operation: "read language pack",
-            path: path.to_path_buf(),
-            source,
-        })?;
-    ensure_size(bytes.len(), Some(path.to_path_buf()))?;
-    let input = std::str::from_utf8(&bytes).map_err(|source| I18nError::InvalidUtf8 {
-        path: Some(path.to_path_buf()),
-        source,
-    })?;
-    Ok((parse_value(input, format)?, format))
+pub(crate) fn export_builtin_value(id: &str, name: &str, bundle: &TranslationBundle) -> Value {
+    let mut object = Map::new();
+    object.insert("id".to_owned(), Value::String(id.to_owned()));
+    object.insert("name".to_owned(), Value::String(name.to_owned()));
+    object.insert("strings".to_owned(), bundle_to_json_value(bundle));
+    Value::Object(object)
 }
 
-fn parse_value(input: &str, format: LanguagePackFormat) -> Result<Value> {
-    match format {
-        LanguagePackFormat::Json => {
-            serde_json::from_str(input).map_err(|error| I18nError::InvalidJson {
-                format,
-                message: error.to_string(),
-            })
-        }
-        LanguagePackFormat::Jsonc => parse_jsonc(input),
+fn bundle_to_json_value(bundle: &TranslationBundle) -> Value {
+    let mut strings = Map::new();
+    for (key, text) in bundle.scalars() {
+        strings.insert(key.clone(), Value::String(text.clone()));
     }
+    for (group, entries) in bundle.groups() {
+        let group_map = entries
+            .iter()
+            .map(|(key, text)| (key.clone(), Value::String(text.clone())))
+            .collect();
+        strings.insert(group.clone(), Value::Object(group_map));
+    }
+    Value::Object(strings)
 }
 
-fn ensure_size(actual_bytes: usize, path: Option<PathBuf>) -> Result<()> {
-    if actual_bytes > MAX_LANGUAGE_PACK_BYTES {
-        return Err(I18nError::FileTooLarge {
-            path,
-            limit_bytes: MAX_LANGUAGE_PACK_BYTES,
-            actual_bytes,
-        });
-    }
-    Ok(())
+pub(crate) fn is_builtin_id_ignore_case(id: &str) -> bool {
+    id.eq_ignore_ascii_case(BUILTIN_LANGUAGE_ZH_CN_ID)
+        || id.eq_ignore_ascii_case(BUILTIN_LANGUAGE_EN_US_ID)
 }
 
-fn ensure_file_size(actual_bytes: u64, path: Option<PathBuf>) -> Result<()> {
-    if actual_bytes > MAX_LANGUAGE_PACK_BYTES as u64 {
-        return Err(I18nError::FileTooLarge {
-            path,
-            limit_bytes: MAX_LANGUAGE_PACK_BYTES,
-            actual_bytes: usize::try_from(actual_bytes).unwrap_or(usize::MAX),
-        });
+fn is_windows_reserved_stem(value: &str) -> bool {
+    let base = value.split('.').next().unwrap_or(value).trim_end();
+    let upper = base.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn truncate_utf8(input: &str, max_bytes: usize) -> &str {
+    if input.len() <= max_bytes {
+        return input;
     }
-    Ok(())
+    let mut end = max_bytes;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    &input[..end]
 }
 
 fn required_custom_id(object: &Map<String, Value>) -> Result<String> {
     let id = required_text(object, "id")?;
-    if is_builtin_language_id(&id) {
+    if is_builtin_language_id(&id) || is_builtin_id_ignore_case(&id) {
         return Err(I18nError::BuiltinLanguageOverride { id });
     }
     if !is_valid_custom_language_id(&id) {

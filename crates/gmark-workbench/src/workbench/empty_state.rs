@@ -9,7 +9,10 @@
 //! - 快捷键胶囊经 `resolved_active_shortcut_keys` + `format_shortcut_for_display` 动态按平台渲染。
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 
+use gmark_application::DocumentPluginRegistry;
+use gmark_document_core::FormatId;
 use gmark_ui::{
     actions::{
         NewTab, OpenFile, OpenFolder, ReopenClosedTab, ShortcutCommand,
@@ -86,6 +89,26 @@ pub struct EmptyWorkbenchModel {
 /// 极简空态欢迎页构建器与渲染器。
 pub struct EmptyWorkbenchView;
 
+/// 解析当前策略下实际生效的默认新建文件格式（缓存内置插件注册表避免每次渲染重复分配）。
+#[must_use]
+pub fn effective_default_new_file_format(cx: &App) -> FormatId {
+    static BUILTIN_PLUGINS: OnceLock<DocumentPluginRegistry> = OnceLock::new();
+    let preferred = crate::settings::GlobalEditorSettings::default_new_file_format(cx);
+    cx.try_global::<gmark_ui::extensions::OpenPolicyGlobal>()
+        .map(|policy| {
+            let registry = BUILTIN_PLUGINS.get_or_init(DocumentPluginRegistry::builtin_default);
+            let plugin_enabled = registry
+                .plugin_for_format(&preferred)
+                .is_none_or(|plugin| policy.is_plugin_enabled(&plugin.id));
+            if plugin_enabled {
+                preferred.clone()
+            } else {
+                FormatId::PLAIN_TEXT
+            }
+        })
+        .unwrap_or(preferred)
+}
+
 impl EmptyWorkbenchView {
     /// 依据当前语言和快照构造欢迎页模型，显示品牌与窗口标题保持一致。
     #[must_use]
@@ -107,10 +130,12 @@ impl EmptyWorkbenchView {
             "Recent".into()
         };
 
-        let default_format = crate::settings::GlobalEditorSettings::default_new_file_format(cx);
+        let default_format = effective_default_new_file_format(cx);
         let new_label = match (default_format.as_str(), zh) {
             ("plain_text", true) => "新建纯文本",
             ("plain_text", false) => "New Plain Text",
+            ("typst", true) => "新建 Typst",
+            ("typst", false) => "New Typst",
             ("json", true) => "新建 JSON",
             ("json", false) => "New JSON",
             ("json_lines" | "jsonl", true) => "新建 JSONL",

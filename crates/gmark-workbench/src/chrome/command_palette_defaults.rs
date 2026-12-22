@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use gmark_document_core::FormatId;
 use gmark_ui::{
     actions::{ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys},
     i18n::I18nStrings,
@@ -292,18 +293,24 @@ pub fn default_command_palette_catalog_with_shortcuts(
             CommandCapabilityRequirement::ExportSvg,
             DocumentCommand::ExportSvg,
         ),
-        export_cmd(
-            "doc.export_markdown",
-            pick("导出 Markdown (.md)", "Export Markdown (.md)"),
-            pick(
-                "将当前 Typst 文档导出为 Markdown (.md) 文件",
-                "Export focused Typst document to Markdown (.md)",
-            ),
-            "export markdown md typst convert 导出 转换",
+        build_scoped_cmd(
+            CommandMeta {
+                id: "doc.export_markdown",
+                label: pick("导出 Markdown (.md)", "Export Markdown (.md)"),
+                description: pick(
+                    "将当前 Typst 文档导出为 Markdown (.md) 文件",
+                    "Export focused Typst document to Markdown (.md)",
+                ),
+                keywords: "export markdown md typst convert 导出 转换",
+                shortcut: None,
+                icon: "icon/ui/file-output.svg",
+            },
             CommandCapabilityRequirement::ExportMarkdown,
-            DocumentCommand::ExportMarkdown,
+            PaletteAction::Document(DocumentCommand::ExportMarkdown),
+            Some("gmark.typst"),
+            vec![FormatId::TYPST],
         ),
-        build_cmd(
+        build_scoped_cmd(
             CommandMeta {
                 id: "typst.recompile",
                 label: pick("重新编译 Typst", "Recompile Typst"),
@@ -315,10 +322,12 @@ pub fn default_command_palette_catalog_with_shortcuts(
                 shortcut: None,
                 icon: "icon/ui/refresh.svg",
             },
-            CommandCapabilityRequirement::ExportMarkdown,
+            CommandCapabilityRequirement::Always,
             PaletteAction::Document(DocumentCommand::Custom("typst.recompile".to_owned())),
+            Some("gmark.typst"),
+            vec![FormatId::TYPST],
         ),
-        build_cmd(
+        build_scoped_cmd(
             CommandMeta {
                 id: "typst.jump_to_preview",
                 label: typst_export_i18n(strings, "action_jump_to_preview"),
@@ -327,8 +336,10 @@ pub fn default_command_palette_catalog_with_shortcuts(
                 shortcut: None,
                 icon: "icon/ui/preview.svg",
             },
-            CommandCapabilityRequirement::ExportMarkdown,
+            CommandCapabilityRequirement::Always,
             PaletteAction::Document(DocumentCommand::Custom("typst.jump_to_preview".to_owned())),
+            Some("gmark.typst"),
+            vec![FormatId::TYPST],
         ),
         export_cmd(
             "doc.export_selection",
@@ -477,6 +488,21 @@ pub fn default_command_palette_catalog_with_shortcuts(
         ),
         build_cmd(
             CommandMeta {
+                id: "shell.open_preferences",
+                label: strings.menu_preferences.clone(),
+                description: pick(
+                    "打开应用偏好设置与插件管理",
+                    "Open application preferences and plugin settings",
+                ),
+                keywords: "settings preferences config plugins 设置 偏好 配置 插件",
+                shortcut: key(ShortcutCommand::OpenPreferences),
+                icon: "icon/ui/settings.svg",
+            },
+            CommandCapabilityRequirement::Always,
+            PaletteAction::Shell(ShellChromeAction::OpenPreferences),
+        ),
+        build_cmd(
+            CommandMeta {
                 id: "shell.check_updates",
                 label: strings.menu_check_updates.clone(),
                 description: pick(
@@ -539,6 +565,16 @@ fn build_cmd(
     requirement: CommandCapabilityRequirement,
     action: PaletteAction,
 ) -> PaletteCommandDescriptor {
+    build_scoped_cmd(meta, requirement, action, None, Vec::new())
+}
+
+fn build_scoped_cmd(
+    meta: CommandMeta,
+    requirement: CommandCapabilityRequirement,
+    action: PaletteAction,
+    plugin_id: Option<&'static str>,
+    format_ids: Vec<FormatId>,
+) -> PaletteCommandDescriptor {
     PaletteCommandDescriptor {
         id: meta.id.into(),
         label: meta.label.into(),
@@ -549,5 +585,7 @@ fn build_cmd(
         requirement,
         action,
         danger: false,
+        plugin_id: plugin_id.map(Into::into),
+        format_ids,
     }
 }

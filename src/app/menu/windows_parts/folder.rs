@@ -246,17 +246,25 @@ fn spawn_folder_initial_files(
                     Err(error) => {
                         let first_path = initial_files.first().cloned().unwrap_or_default();
                         let reason = error.to_string();
-                        let weak_wb = cx.entity().downgrade();
                         let ext = first_path
                             .extension()
                             .and_then(|e| e.to_str())
                             .map(str::to_owned);
                         let kind = OpenFailureKind::classify(&reason, ext);
-                        let item = composition
-                            .media_factory_for(weak_wb, loading)
-                            .create_open_failure(first_path, kind, reason, None, cx)
-                            .into_any_item();
-                        let _ = wb.open_item_in_focused_pane(item, cx);
+                        let failure_request = super::open_parts::build_open_failure_request(
+                            first_path,
+                            kind,
+                            reason,
+                            gmark_application::OpenEntryPoint::NewWindow,
+                            None,
+                        );
+                        if let Err(fallback_error) =
+                            wb.open_document(failure_request, None, window, cx)
+                        {
+                            eprintln!(
+                                "failed to mount open-failure tab via registry: {fallback_error:#}"
+                            );
+                        }
                     }
                 }
                 if let Some(first_tab) = wb

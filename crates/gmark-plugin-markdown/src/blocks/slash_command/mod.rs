@@ -36,6 +36,7 @@ pub(super) enum SlashMenuGroup {
     Rich,
     MediaMath,
     Actions,
+    Snippets,
 }
 
 impl SlashMenuGroup {
@@ -55,13 +56,27 @@ impl SlashMenuGroup {
         }
     }
 
-    pub(super) fn label(self, ui: crate::i18n_writing::WritingUiStrings) -> &'static str {
+    pub(super) fn for_entry(entry: &SlashMenuEntry) -> Option<Self> {
+        match entry {
+            SlashMenuEntry::BuiltIn(command) => Self::for_command(*command),
+            SlashMenuEntry::Snippet(_) => Some(Self::Snippets),
+        }
+    }
+
+    pub(super) fn label(self, ui: crate::i18n_writing::WritingUiStrings, zh: bool) -> &'static str {
         match self {
             Self::Basic => ui.slash_group_basic,
             Self::Lists => ui.slash_group_lists,
             Self::Rich => ui.slash_group_rich,
             Self::MediaMath => ui.slash_group_media_math,
             Self::Actions => ui.slash_group_actions,
+            Self::Snippets => {
+                if zh {
+                    "代码片段"
+                } else {
+                    "Snippets"
+                }
+            }
         }
     }
 }
@@ -185,13 +200,16 @@ pub type SlashCommand = EditingCommandId;
 #[derive(Clone, Debug)]
 pub struct SlashMenuState {
     query: String,
-    filtered: Vec<SlashCommand>,
+    filtered: Vec<SlashMenuEntry>,
+    filtered_commands: Vec<SlashCommand>,
     selected: usize,
     trigger_range: std::ops::Range<usize>,
     recent_count: usize,
     programmatic_text: Option<String>,
     programmatic_allow_raw: bool,
+    programmatic_include_snippets: bool,
     structural_revision: u64,
+    snippet_generation: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -244,11 +262,11 @@ fn slash_menu_placement(
 fn slash_menu_estimated_height(state: &SlashMenuState, theme: &Theme) -> f32 {
     let mut headings = usize::from(state.recent_count > 0);
     let mut previous_group = None;
-    for (index, command) in state.filtered.iter().enumerate() {
+    for (index, entry) in state.filtered.iter().enumerate() {
         if index < state.recent_count {
             continue;
         }
-        let group = SlashMenuGroup::for_command(*command);
+        let group = SlashMenuGroup::for_entry(entry);
         if group.is_some() && previous_group != group {
             headings += 1;
             previous_group = group;
@@ -268,7 +286,19 @@ fn filter_slash_commands(query: &str) -> Vec<SlashCommand> {
 mod block_menu;
 mod block_menu_state;
 mod render;
+mod render_row;
 mod resolver;
+mod snippets;
 
 pub use block_menu::{BlockActionMenuPlacement, compute_block_action_menu_placement};
 pub use block_menu_state::{BlockActionMenuStore, kind_matches_grid_command};
+pub use snippets::{
+    MarkdownSnippetProvider, MarkdownSnippetsCallback, MarkdownSnippetsGenerationCallback,
+    SlashMenuEntry, set_markdown_snippets_callback, set_markdown_snippets_callback_with_generation,
+    set_markdown_snippets_provider,
+};
+pub(crate) use snippets::{
+    SnippetCaretSpan, byte_offset_to_line_col, clamp_utf8_boundary,
+    collect_numeric_footnote_ids_from_text, find_snippet_target_block,
+    format_next_unused_footnote_ref, project_range_in_target_block, snippet_kind_supports_affix,
+};

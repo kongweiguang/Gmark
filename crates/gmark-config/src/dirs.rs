@@ -144,6 +144,26 @@ impl AppDirs {
         self.config_root.join("styles")
     }
 
+    /// 用户扩展代码片段包目录。
+    #[must_use]
+    pub fn snippets_dir(&self) -> PathBuf {
+        self.config_root.join("snippets")
+    }
+
+    /// 用户扩展导出模板包目录。
+    #[must_use]
+    pub fn export_templates_dir(&self) -> PathBuf {
+        self.config_root.join("export-templates")
+    }
+
+    /// 按需创建并校验指定的用户扩展包目录（位于配置根内，拒绝符号链接/重解析点）。
+    pub fn ensure_pack_dir(&self, kind: crate::PackKind) -> Result<PathBuf> {
+        let dir = kind.resolve_dir(self);
+        ensure_directory_tree(&self.config_root, 0o755)?;
+        ensure_directory_tree(&dir, 0o755)?;
+        Ok(dir)
+    }
+
     /// 最近文件历史状态文件。
     #[must_use]
     pub fn history_file(&self) -> PathBuf {

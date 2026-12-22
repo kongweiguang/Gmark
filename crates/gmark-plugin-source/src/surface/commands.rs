@@ -67,7 +67,7 @@ impl SourceSurfaceView {
         }
     }
 
-    pub(super) fn emit_notice_deferred(
+    pub(crate) fn emit_notice_deferred(
         &self,
         level: NoticeLevel,
         message: impl Into<SharedString>,
@@ -273,6 +273,10 @@ impl SourceSurfaceView {
         if let Some(target_str) = raw.strip_prefix(SAVE_AS_PATH_COMMAND_PREFIX) {
             self.handle_save_as_path_command(target_str, window, cx);
             return CommandDispatchResult::Handled;
+        }
+        if let Some(qualified_id) = crate::parse_insert_snippet_command(raw) {
+            let typst_only = raw.starts_with(crate::TYPST_INSERT_SNIPPET_COMMAND_PREFIX);
+            return self.handle_insert_snippet_command(qualified_id, typst_only, window, cx);
         }
         if let Some((_old_path, new_path)) = parse_path_renamed_command(cmd) {
             self.handle_workspace_path_renamed(new_path, window, cx);

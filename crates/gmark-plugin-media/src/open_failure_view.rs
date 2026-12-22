@@ -14,7 +14,8 @@ use gmark_ui::theme::Theme;
 use gpui::*;
 
 use crate::actions::MediaHostHooks;
-use crate::i18n::{MediaStrings, current_strings};
+use crate::factory::{PluginDisabledInfo, plugin_disabled_display_name};
+use crate::i18n::{MediaStrings, current_locale, current_strings};
 use crate::image_view::current_theme;
 use crate::view_state::{MediaViewState, OpenFailureKind};
 
@@ -24,9 +25,11 @@ pub struct OpenFailureView {
     item_id: PaneItemId,
     path: PathBuf,
     kind: OpenFailureKind,
+    plugin_disabled: Option<PluginDisabledInfo>,
     message: String,
     action_error: Option<String>,
     focus_handle: FocusHandle,
+    settings_focus_handle: FocusHandle,
     action_focus_handles: [FocusHandle; 4],
     hooks: MediaHostHooks,
 }
@@ -45,12 +48,47 @@ impl OpenFailureView {
             item_id,
             path,
             kind,
+            plugin_disabled: None,
             message,
             action_error: None,
             focus_handle: cx.focus_handle(),
+            settings_focus_handle: cx.focus_handle(),
             action_focus_handles: std::array::from_fn(|_| cx.focus_handle()),
             hooks,
         }
+    }
+
+    /// Creates an `OpenFailureView` tailored for a disabled optional plugin recovery state.
+    pub fn with_plugin_disabled(
+        item_id: PaneItemId,
+        path: PathBuf,
+        disabled: PluginDisabledInfo,
+        message: String,
+        hooks: MediaHostHooks,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::new(
+            item_id,
+            path,
+            OpenFailureKind::IoOrGeneric,
+            message,
+            hooks,
+            cx,
+        );
+        view.plugin_disabled = Some(disabled);
+        view
+    }
+
+    /// Returns the `PaneItemId` forwarded to retry and close callbacks.
+    #[must_use]
+    pub const fn item_id(&self) -> PaneItemId {
+        self.item_id
+    }
+
+    /// Returns the disabled plugin metadata when this failure was caused by a disabled plugin.
+    #[must_use]
+    pub fn plugin_disabled(&self) -> Option<&PluginDisabledInfo> {
+        self.plugin_disabled.as_ref()
     }
 
     /// Returns the path that failed to open.
@@ -104,6 +142,25 @@ impl OpenFailureView {
     /// Serializes the classified failure metadata so session restoration preserves the tab.
     #[must_use]
     pub fn serialize_view_state(&self) -> WorkspaceSessionPaneViewState {
+        if let Some(info) = &self.plugin_disabled {
+            let mut pd = serde_json::Map::new();
+            pd.insert("plugin_id".to_owned(), serde_json::json!(info.plugin_id));
+            if let Some(name) = &info.plugin_name {
+                pd.insert("plugin_name".to_owned(), serde_json::json!(name));
+            }
+            let payload = serde_json::json!({
+                "plugin": gmark_config::OPEN_FAILURE_PLUGIN_ID,
+                "version": 1,
+                "kind": "open_failure",
+                "failure_kind": { "plugin_disabled": pd },
+                "failure_message": self.message,
+            });
+            return WorkspaceSessionPaneViewState {
+                view_mode: Some("preview".to_owned()),
+                table_layout: Some(payload),
+                ..WorkspaceSessionPaneViewState::default()
+            };
+        }
         MediaViewState::open_failure(self.kind.clone(), self.message.clone())
             .to_session_view_state()
     }
@@ -117,6 +174,20 @@ impl OpenFailureView {
     /// Focuses the primary recovery action (`Retry`) when triggered from accessibility bridges.
     pub fn focus_primary_action(&self, window: &mut Window, cx: &mut App) {
         self.action_focus_handles[0].focus(window, cx);
+    }
+
+    /// Opens Plugin Settings focused on the disabled plugin through the injected host callback.
+    pub fn trigger_open_plugin_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(info), Some(callback)) = (
+            self.plugin_disabled.as_ref(),
+            self.hooks.on_open_plugin_settings.clone(),
+        ) else {
+            return;
+        };
+        let plugin_id = info.plugin_id.clone();
+        window.defer(cx, move |window, cx| {
+            callback(&plugin_id, window, cx);
+        });
     }
 
     /// Triggers the Retry action through the injected callback, keeping errors local.
@@ -219,63 +290,107 @@ impl Render for OpenFailureView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = current_theme(cx);
         let strings = current_strings(cx);
+        let locale = current_locale(cx);
         let wb = &theme.colors.workbench;
         let typography = &theme.typography;
         let file_name = self.title();
-
+        let entity = cx.entity().downgrade();
+        let h = &self.action_focus_handles;
+        let has_settings_action =
+            self.plugin_disabled.is_some() && self.hooks.on_open_plugin_settings.is_some();
+        let settings_button = has_settings_action.then(|| {
+            let label: SharedString = if locale.is_zh() {
+                "打开插件设置".into()
+            } else {
+                "Open Plugin Settings".into()
+            };
+            action_button(
+                FailureButtonSpec::accent(
+                    "file-open-failure-open-settings",
+                    "icon/ui/settings.svg",
+                    label,
+                    self.settings_focus_handle.clone(),
+                ),
+                &theme,
+                entity.clone(),
+                |view, window, cx| view.trigger_open_plugin_settings(window, cx),
+            )
+        });
         let retry_button = action_button(
-            FailureButtonSpec {
-                id: "file-open-failure-retry",
-                icon: "icon/ui/refresh.svg",
-                label: strings.export_retry.clone().into(),
-                primary: true,
-                focus: self.action_focus_handles[0].clone(),
-            },
+            FailureButtonSpec::new(
+                "file-open-failure-retry",
+                "icon/ui/refresh.svg",
+                strings.export_retry.clone().into(),
+                !has_settings_action,
+                h[0].clone(),
+            ),
             &theme,
-            cx.entity().downgrade(),
+            entity.clone(),
             |view, window, cx| view.trigger_retry(window, cx),
         );
         let open_button = action_button(
-            FailureButtonSpec {
-                id: "file-open-failure-open-system",
-                icon: "icon/ui/file.svg",
-                label: strings.file_open_with_system.clone().into(),
-                primary: false,
-                focus: self.action_focus_handles[1].clone(),
-            },
+            FailureButtonSpec::new(
+                "file-open-failure-open-system",
+                "icon/ui/file.svg",
+                strings.file_open_with_system.clone().into(),
+                false,
+                h[1].clone(),
+            ),
             &theme,
-            cx.entity().downgrade(),
+            entity.clone(),
             |view, _window, cx| view.trigger_open_with_system(cx),
         );
         let reveal_button = action_button(
-            FailureButtonSpec {
-                id: "file-open-failure-reveal",
-                icon: "icon/workspace/folder.svg",
-                label: strings.file_reveal_in_manager.clone().into(),
-                primary: false,
-                focus: self.action_focus_handles[2].clone(),
-            },
+            FailureButtonSpec::new(
+                "file-open-failure-reveal",
+                "icon/workspace/folder.svg",
+                strings.file_reveal_in_manager.clone().into(),
+                false,
+                h[2].clone(),
+            ),
             &theme,
-            cx.entity().downgrade(),
+            entity.clone(),
             |view, _window, cx| view.trigger_reveal_in_file_manager(cx),
         );
         let close_button = action_button(
-            FailureButtonSpec {
-                id: "file-open-failure-close",
-                icon: "icon/ui/close.svg",
-                label: strings.ui_close.clone().into(),
-                primary: false,
-                focus: self.action_focus_handles[3].clone(),
-            },
+            FailureButtonSpec::new(
+                "file-open-failure-close",
+                "icon/ui/close.svg",
+                strings.ui_close.clone().into(),
+                false,
+                h[3].clone(),
+            ),
             &theme,
-            cx.entity().downgrade(),
+            entity,
             |view, window, cx| view.trigger_close(window, cx),
         );
 
-        let subtitle = if self.message.trim().is_empty() {
-            strings.file_open_failed_message.clone()
+        let (title, subtitle, hint) = if let Some(info) = &self.plugin_disabled {
+            let plugin_label = plugin_disabled_display_name(info, locale);
+            let title = if locale.is_zh() {
+                format!("“{plugin_label}”插件已禁用")
+            } else {
+                format!("The '{plugin_label}' plugin is disabled")
+            };
+            // 禁用插件场景始终展示本地化引导文案，避免原始英文路由错误覆盖用户提示。
+            let subtitle = if locale.is_zh() {
+                format!("需要启用“{plugin_label}”插件才能打开此文件。")
+            } else {
+                format!("Enable the '{plugin_label}' plugin to open this file.")
+            };
+            let hint = if locale.is_zh() {
+                "请在“设置 › 插件与扩展”中重新启用该插件，然后点击“重试”。".to_owned()
+            } else {
+                "Re-enable it in Settings › Plugins & Extensions, then click Retry.".to_owned()
+            };
+            (title, subtitle, Some(hint))
         } else {
-            self.message.clone()
+            let subtitle = if self.message.trim().is_empty() {
+                strings.file_open_failed_message.clone()
+            } else {
+                self.message.clone()
+            };
+            (strings.file_open_failed_title.clone(), subtitle, None)
         };
 
         let title_size = typography.text_size.clamp(14.0, 20.0);
@@ -318,7 +433,7 @@ impl Render for OpenFailureView {
                             .text_size(px(title_size))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(wb.text_primary)
-                            .child(strings.file_open_failed_title.clone()),
+                            .child(title),
                     )
                     .child(
                         div()
@@ -342,6 +457,16 @@ impl Render for OpenFailureView {
                             .text_color(wb.text_tertiary)
                             .child(subtitle),
                     )
+                    .children(hint.map(|text| {
+                        div()
+                            .id("file-open-failure-plugin-disabled-hint")
+                            .debug_selector(|| "file-open-failure-plugin-disabled-hint".to_owned())
+                            .w(px(560.0))
+                            .max_w(relative(1.0))
+                            .text_size(px(detail_size))
+                            .text_color(wb.text_secondary)
+                            .child(text)
+                    }))
                     .child(
                         div()
                             .mt(px(4.0))
@@ -351,6 +476,7 @@ impl Render for OpenFailureView {
                             .items_center()
                             .justify_center()
                             .gap(px(6.0))
+                            .children(settings_button)
                             .child(retry_button)
                             .child(open_button)
                             .child(reveal_button)
@@ -370,12 +496,56 @@ impl Render for OpenFailureView {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FailureButtonStyle {
+    Accent,
+    Primary,
+    Ghost,
+}
+
 struct FailureButtonSpec {
     id: &'static str,
     icon: &'static str,
     label: SharedString,
-    primary: bool,
+    style: FailureButtonStyle,
     focus: FocusHandle,
+}
+
+impl FailureButtonSpec {
+    fn new(
+        id: &'static str,
+        icon: &'static str,
+        label: SharedString,
+        primary: bool,
+        focus: FocusHandle,
+    ) -> Self {
+        Self {
+            id,
+            icon,
+            label,
+            style: if primary {
+                FailureButtonStyle::Primary
+            } else {
+                FailureButtonStyle::Ghost
+            },
+            focus,
+        }
+    }
+
+    fn accent(
+        id: &'static str,
+        icon: &'static str,
+        label: SharedString,
+        focus: FocusHandle,
+    ) -> Self {
+        Self {
+            id,
+            icon,
+            label,
+            style: FailureButtonStyle::Accent,
+            focus,
+        }
+    }
 }
 
 fn action_button<F>(
@@ -395,14 +565,20 @@ where
     let key_invoke = invoke;
     let id = spec.id;
 
-    let (bg, border, fg) = if spec.primary {
-        (wb.control_surface, wb.border_subtle, wb.text_primary)
-    } else {
-        (
+    let (bg, border, fg, hover_bg) = match spec.style {
+        FailureButtonStyle::Accent => (wb.accent, wb.accent, wb.text_inverse, wb.accent_hover),
+        FailureButtonStyle::Primary => (
+            wb.control_surface,
+            wb.border_subtle,
+            wb.text_primary,
+            wb.control_hover,
+        ),
+        FailureButtonStyle::Ghost => (
             wb.control_surface.opacity(0.0),
             wb.control_surface.opacity(0.0),
             wb.text_secondary,
-        )
+            wb.control_hover,
+        ),
     };
 
     div()
@@ -419,7 +595,7 @@ where
         .border(px(1.0))
         .border_color(border)
         .bg(bg)
-        .hover(|this| this.bg(wb.control_hover))
+        .hover(move |this| this.bg(hover_bg))
         .focus(|this| this.border_color(wb.focus_ring))
         .cursor_pointer()
         .text_size(px(13.0))

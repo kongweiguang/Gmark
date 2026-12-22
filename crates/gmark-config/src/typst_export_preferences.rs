@@ -36,14 +36,17 @@ impl ExportEnginePreference {
     }
 }
 
-/// 文档导出主题配色与渲染引擎偏好。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// 文档导出主题配色、模板与渲染引擎偏好。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExportPreferences {
     /// 导出时是否跟随编辑器当前主题配色；默认 `false`（始终使用白底纸张浅色配色）。
     pub follow_editor_theme: bool,
     /// PDF 与图片导出使用的引擎偏好（默认 `Typst`）。
     pub engine: ExportEnginePreference,
+    /// 可选的用户导出模板包 ID（`None` 表示内置默认版式）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template_id: Option<String>,
 }
 
 /// Typst 默认纸张规格（用于 Markdown -> Typst PDF 导出与默认页面设置）。

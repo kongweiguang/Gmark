@@ -21,6 +21,7 @@ type OnSelect<T> = Rc<dyn Fn(T, &mut SettingsView, &mut Context<SettingsView>)>;
 pub(crate) struct SelectAppearance<'a> {
     pub theme: &'a Theme,
     pub visual_prefs: ResolvedVisualPreferences,
+    pub disabled: bool,
 }
 
 /// 将触发器测量与浮层分开，避免滚动容器裁剪菜单或点击穿透。
@@ -36,11 +37,12 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
     let SelectAppearance {
         theme,
         visual_prefs,
+        disabled,
     } = appearance;
     let wb = &theme.colors.workbench;
     let solid = wb.material(SurfaceKind::Solid, visual_prefs);
     let elevated = wb.material(SurfaceKind::Elevated, visual_prefs);
-    let is_open = view.open_select_id() == Some(id);
+    let is_open = !disabled && view.open_select_id() == Some(id);
     let label = options
         .iter()
         .find(|opt| opt.value == selected)
@@ -50,12 +52,15 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
         .iter()
         .position(|option| option.value == selected)
         .unwrap_or(0);
-    let focus = view
-        .select_focus
-        .borrow_mut()
-        .entry(id.to_owned())
-        .or_insert_with(|| cx.focus_handle().tab_stop(true).tab_index(0))
-        .clone();
+    let focus = {
+        let mut map = view.select_focus.borrow_mut();
+        let entry = map
+            .entry(id.to_owned())
+            .or_insert_with(|| cx.focus_handle().tab_stop(!disabled).tab_index(0));
+        let updated = entry.clone().tab_stop(!disabled);
+        *entry = updated.clone();
+        updated
+    };
     let focus_on_click = focus.clone();
     let keyboard_options = options.clone();
     let keyboard_select = Rc::clone(&on_select);
@@ -100,8 +105,7 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
     let mut trigger = div()
         .id(id)
         .debug_selector(move || id.to_owned())
-        .tab_index(0)
-        .track_focus(&focus)
+        .when(!disabled, |el| el.tab_index(0).track_focus(&focus))
         .focus(move |s| s.border_color(wb.focus_ring))
         .relative()
         .w(px(148.0))
@@ -112,68 +116,70 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
         .border_1()
         .border_color(if is_open { wb.accent } else { solid.border })
         .bg(wb.control_surface)
-        .hover(move |s| s.bg(wb.control_hover))
+        .when(!disabled, |el| {
+            el.hover(move |s| s.bg(wb.control_hover))
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        this.toggle_select(id, cx);
+                        this.select_cursor = selected_index;
+                        this.select_scroll.scroll_to_item(selected_index);
+                        window.focus(&focus_on_click, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    let open = this.open_select_id() == Some(id);
+                    match event.keystroke.key.as_str() {
+                        "tab" => {
+                            this.close_select(cx);
+                            if event.keystroke.modifiers.shift
+                                && matches!(
+                                    id,
+                                    "settings-language-select"
+                                        | "settings-format-mode-markdown"
+                                        | "settings-resource-insert"
+                                )
+                            {
+                                window.focus(&this.search_input.focus_handle(cx), cx);
+                            } else if event.keystroke.modifiers.shift {
+                                window.focus_prev(cx);
+                            } else {
+                                window.focus_next(cx);
+                            }
+                            cx.stop_propagation();
+                        }
+                        "enter" | "space" if open => {
+                            if let Some(option) = keyboard_options.get(this.select_cursor) {
+                                keyboard_select(option.value.clone(), this, cx);
+                            }
+                            this.close_select(cx);
+                            cx.stop_propagation();
+                        }
+                        "enter" | "space" => {
+                            this.toggle_select(id, cx);
+                            this.select_cursor = selected_index;
+                            this.select_scroll.scroll_to_item(selected_index);
+                            cx.stop_propagation();
+                        }
+                        "down" | "up" if open && !keyboard_options.is_empty() => {
+                            this.select_cursor = if event.keystroke.key == "down" {
+                                (this.select_cursor + 1).min(keyboard_options.len() - 1)
+                            } else {
+                                this.select_cursor.saturating_sub(1)
+                            };
+                            this.select_scroll.scroll_to_item(this.select_cursor);
+                            cx.notify();
+                            cx.stop_propagation();
+                        }
+                        _ => {}
+                    }
+                }))
+        })
         .flex()
         .items_center()
         .gap(px(8.0))
-        .cursor_pointer()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _, window, cx| {
-                this.toggle_select(id, cx);
-                this.select_cursor = selected_index;
-                this.select_scroll.scroll_to_item(selected_index);
-                window.focus(&focus_on_click, cx);
-                cx.stop_propagation();
-            }),
-        )
-        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-            let open = this.open_select_id() == Some(id);
-            match event.keystroke.key.as_str() {
-                "tab" => {
-                    this.close_select(cx);
-                    if event.keystroke.modifiers.shift
-                        && matches!(
-                            id,
-                            "settings-language-select"
-                                | "settings-format-mode-markdown"
-                                | "settings-resource-insert"
-                        )
-                    {
-                        window.focus(&this.search_input.focus_handle(cx), cx);
-                    } else if event.keystroke.modifiers.shift {
-                        window.focus_prev(cx);
-                    } else {
-                        window.focus_next(cx);
-                    }
-                    cx.stop_propagation();
-                }
-                "enter" | "space" if open => {
-                    if let Some(option) = keyboard_options.get(this.select_cursor) {
-                        keyboard_select(option.value.clone(), this, cx);
-                    }
-                    this.close_select(cx);
-                    cx.stop_propagation();
-                }
-                "enter" | "space" => {
-                    this.toggle_select(id, cx);
-                    this.select_cursor = selected_index;
-                    this.select_scroll.scroll_to_item(selected_index);
-                    cx.stop_propagation();
-                }
-                "down" | "up" if open && !keyboard_options.is_empty() => {
-                    this.select_cursor = if event.keystroke.key == "down" {
-                        (this.select_cursor + 1).min(keyboard_options.len() - 1)
-                    } else {
-                        this.select_cursor.saturating_sub(1)
-                    };
-                    this.select_scroll.scroll_to_item(this.select_cursor);
-                    cx.notify();
-                    cx.stop_propagation();
-                }
-                _ => {}
-            }
-        }))
         .child(probe)
         .child(
             div()
@@ -181,7 +187,11 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
                 .min_w(px(0.0))
                 .truncate()
                 .text_xs()
-                .text_color(wb.text_primary)
+                .text_color(if disabled {
+                    wb.text_tertiary
+                } else {
+                    wb.text_primary
+                })
                 .child(label),
         )
         .child(
@@ -193,7 +203,7 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
                 })
                 .size(px(14.0))
                 .flex_shrink_0()
-                .text_color(wb.icon),
+                .text_color(if disabled { wb.text_tertiary } else { wb.icon }),
         );
     if is_open {
         let panel_selector = format!("{id}-panel");

@@ -8,8 +8,14 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::paths::{canonicalize_path_for_io, path_identity_eq, path_identity_is_within};
+use super::paths::{
+    canonicalize_path_for_io, is_symlink_or_junction, path_identity_eq, path_identity_is_within,
+};
+
+/// 同批/并发外部复制临时文件命名自增序号，确保临时文件绝不撞名。
+static COPY_TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// 顶层独占创建的冲突重试上限，避免极端并发下无限循环。
 const TOP_LEVEL_CONFLICT_RETRIES: usize = 32;
@@ -116,7 +122,7 @@ pub fn format_drop_copy_notice(
     let renamed = report.renamed.len();
     if report.skipped.is_empty() && report.failed.is_empty() {
         let mut message = if chinese {
-            format!("已复制 {copied} 项到 workspace")
+            format!("已复制 {copied} 项到工作区")
         } else {
             format!("Copied {} to workspace", english_item_count(copied))
         };
@@ -259,7 +265,7 @@ fn validate_target_directory(target_dir: &Path) -> Result<PathBuf, ExternalDropC
             ))
         }
     })?;
-    if is_reparse_or_symlink(&metadata) {
+    if is_symlink_or_junction(&metadata) {
         return Err(ExternalDropCopyError::IoError(format!(
             "target directory is a symbolic link or reparse point: '{}'",
             target_dir.display()
@@ -316,7 +322,7 @@ pub fn copy_external_paths_to_dir(
                 continue;
             }
         };
-        if is_reparse_or_symlink(&source_meta) {
+        if is_symlink_or_junction(&source_meta) {
             report
                 .skipped
                 .push(ExternalDropSkip::SymlinkOrReparseSkipped {
@@ -495,7 +501,7 @@ fn copy_directory_recursive(
                 continue;
             }
         };
-        if is_reparse_or_symlink(&meta) {
+        if is_symlink_or_junction(&meta) {
             report
                 .skipped
                 .push(ExternalDropSkip::SymlinkOrReparseSkipped { source: entry_path });
@@ -600,13 +606,13 @@ fn record_copy_file_error(
     }
 }
 
-/// 独占复制单文件：检查源非链接后以 `create_new` 创建目标并流式写入。
+/// 独占复制单文件：先写入同目录自有临时文件并同步权限，再以 `rename_noreplace` 原子发布。
 ///
-/// 目标已存在时保留 `AlreadyExists` 错误供顶层换名重试；创建后写入失败会清理不完整的目标，
-/// 避免留下半成品或误删并发创建的他方文件。
+/// 避免其他读者看到半成品文件、保留 Unix 可执行位等权限语义，且任何失败只清理自有临时文件，
+/// 绝不按目标路径误删并发创建的他方文件。
 fn copy_file_safe(source: &Path, destination: &Path) -> Result<(), CopyFileError> {
     let meta = fs::symlink_metadata(source)?;
-    if is_reparse_or_symlink(&meta) {
+    if is_symlink_or_junction(&meta) {
         return Err(CopyFileError::ReparseOrSymlink);
     }
     if !meta.is_file() {
@@ -614,22 +620,56 @@ fn copy_file_safe(source: &Path, destination: &Path) -> Result<(), CopyFileError
             io::Error::new(io::ErrorKind::InvalidInput, "source is not a regular file").into(),
         );
     }
+    let source_perms = meta.permissions();
     let mut source_file = fs::File::open(source)?;
-    if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent)?;
+    let parent = destination
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+
+    let (temp_path, mut temp_file) = create_owned_copy_temp(parent)?;
+    let write_res = io::copy(&mut source_file, &mut temp_file)
+        .and_then(|_| io::Write::flush(&mut temp_file))
+        .and_then(|()| temp_file.sync_all());
+    drop(temp_file);
+    if let Err(error) = write_res {
+        let _ = fs::remove_file(&temp_path);
+        return Err(CopyFileError::Io(error));
     }
-    let mut destination_file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(destination)?;
-    let copy_result = io::copy(&mut source_file, &mut destination_file)
-        .and_then(|_| io::Write::flush(&mut destination_file));
-    if let Err(error) = copy_result {
-        drop(destination_file);
-        let _ = fs::remove_file(destination);
+    if !source_perms.readonly() {
+        let _ = fs::set_permissions(&temp_path, source_perms);
+    }
+    if let Err(error) = gmark_file_platform::rename_noreplace(&temp_path, destination) {
+        let _ = fs::remove_file(&temp_path);
         return Err(CopyFileError::Io(error));
     }
     Ok(())
+}
+
+/// 在目标父目录创建当前进程独占拥有的临时文件，用于安全发布复制结果。
+fn create_owned_copy_temp(parent: &Path) -> io::Result<(PathBuf, fs::File)> {
+    let pid = std::process::id();
+    for _ in 0..TOP_LEVEL_CONFLICT_RETRIES {
+        let seq = COPY_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".gmark-copy-{pid}-{seq}.tmp"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => return Ok((candidate, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        format!(
+            "failed to allocate unique copy temp file in '{}'",
+            parent.display()
+        ),
+    ))
 }
 
 /// 区别对待复制期间新出现的重解析点和普通 I/O 失败，避免安全跳过被误报为损坏文件。
@@ -649,23 +689,6 @@ impl CopyFileError {
 impl From<io::Error> for CopyFileError {
     fn from(error: io::Error) -> Self {
         Self::Io(error)
-    }
-}
-
-/// 同时识别所有平台的符号链接，以及 Windows 上非 symlink 类型的 junction/挂载点/重解析点。
-fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-    #[cfg(not(windows))]
-    {
-        false
     }
 }
 

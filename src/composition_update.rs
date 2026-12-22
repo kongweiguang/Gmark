@@ -6,14 +6,19 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock, RwLock};
 
-use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter};
-use gmark_document_core::LoadingPolicy;
-use gmark_plugin_media::{OpenFailureRetryCallback, SvgLeaseAcquireCallback};
+use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter, UnsupportedReason};
+use gmark_config::{OPEN_FAILURE_PLUGIN_ID, WorkspaceSessionPaneViewState};
+use gmark_document_core::{DocumentViewId, FormatId, LoadingPolicy};
+use gmark_plugin_media::{
+    MediaViewState, OpenFailureKind, OpenFailureRetryCallback, SvgLeaseAcquireCallback,
+};
 use gmark_workbench::chrome::{
     TitleBarCallbacks, UpdatePanelAction, UpdatePanelState, UpdatePanelView,
 };
-use gmark_workbench::workspace::{WorkspacePathOpen, WorkspaceSidebarTab, WorkspaceSidebarView};
-use gmark_workbench::{ExternalFolderDropHandler, GlobalLoadingPolicy, NoticeLevel, Workbench};
+use gmark_workbench::workspace::{WorkspaceSidebarTab, WorkspaceSidebarView};
+use gmark_workbench::{
+    DocumentOpenRequest, ExternalFolderDropHandler, GlobalLoadingPolicy, PaneItemId, Workbench,
+};
 use gpui::{App, AppContext as _, ClipboardItem, Entity, WeakEntity, Window};
 
 use crate::i18n::I18nManager;
@@ -243,42 +248,207 @@ fn dispatch_update_panel_action(action: UpdatePanelAction, cx: &mut App) {
     }
 }
 
-/// 构造 `OpenFailureView` 重试回调，经 `OpenRouter` 动态按最新 `LoadingPolicy` 重新路由。
+/// 构造 `OpenFailureView` 重试回调：按最新 `OpenPolicySnapshot` 重新路由，并原地替换原 `item_id` 所在标签。
+///
+/// 由 `OpenFailureView::trigger_retry` 统一负责 `window.defer` 调度；此处直接返回 `Result<()>`
+/// 以便失败原因精准呈现在失败页内联提示区，且在目标标签已关闭时安静终止而不重开新标签。
 pub(super) fn build_open_failure_retry_hook(
     workbench: WeakEntity<Workbench>,
     open_router: Arc<OpenRouter>,
 ) -> OpenFailureRetryCallback {
     Arc::new(
-        move |_item_id, path: PathBuf, window: &mut Window, cx: &mut App| {
-            let wb = workbench.clone();
-            let router = Arc::clone(&open_router);
-            window.defer(cx, move |window, cx| {
-                let loading_policy = current_live_loading_policy(cx);
-                let _ = wb.update(cx, |this, cx| {
-                    if let Err(error) = this.open_path_via_router(
-                        WorkspacePathOpen::new(
-                            path.clone(),
-                            None,
-                            OpenEntryPoint::WorkspaceTree,
-                            loading_policy,
-                        ),
-                        router.as_ref(),
-                        window,
-                        cx,
-                    ) {
-                        eprintln!("retry open failed for '{}': {error:#}", path.display());
-                        let title = cx
-                            .global::<I18nManager>()
-                            .strings()
-                            .open_failed_title
-                            .clone();
-                        this.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
-                    }
+        move |item_id: PaneItemId, path: PathBuf, window: &mut Window, cx: &mut App| {
+            let zh = cx
+                .try_global::<I18nManager>()
+                .is_some_and(|m| m.current_language_id().starts_with("zh"));
+            if path.as_os_str().is_empty() {
+                anyhow::bail!(if zh {
+                    "该标签没有可重试的文件路径。"
+                } else {
+                    "This tab does not have a file path to retry."
                 });
-            });
+            }
+            let loading_policy = current_live_loading_policy(cx);
+            let mut opened_path_for_recent = None;
+            let update_result: anyhow::Result<()> = workbench.update(cx, |this, cx| {
+                let Some((pane_id, tab_id)) = this.pane_tree().find_item(item_id) else {
+                    // 目标失败页已关闭，安静终止重试以免意外重新打开文件。
+                    return Ok(());
+                };
+                let is_still_failure = this
+                    .pane_tree()
+                    .tab(pane_id, tab_id)
+                    .is_some_and(|entry| entry.item.format_id() == FormatId::OPEN_FAILURE);
+                if !is_still_failure {
+                    return Ok(());
+                }
+                let replaced = retry_replace_item_in_place(
+                    this,
+                    pane_id,
+                    tab_id,
+                    item_id,
+                    &path,
+                    loading_policy,
+                    open_router.as_ref(),
+                    zh,
+                    window,
+                    cx,
+                )?;
+                if replaced {
+                    opened_path_for_recent = Some(path.clone());
+                }
+                Ok(())
+            })?;
+            update_result?;
+            if let Some(recent_path) = opened_path_for_recent {
+                crate::app_menu::record_recent_file_and_refresh(&recent_path, cx);
+            }
             Ok(())
         },
     )
+}
+
+fn retry_replace_item_in_place(
+    workbench: &mut Workbench,
+    pane_id: gmark_workbench::PaneId,
+    tab_id: gmark_workbench::TabId,
+    item_id: PaneItemId,
+    path: &Path,
+    loading_policy: LoadingPolicy,
+    router: &OpenRouter,
+    zh: bool,
+    window: &mut Window,
+    cx: &mut gpui::Context<Workbench>,
+) -> anyhow::Result<bool> {
+    // 保持 `outcome`（及共享 `DocumentLease`）存活至工厂创建完成，杜绝重复读盘。
+    let outcome = router.prepare_open_for(OpenEntryPoint::WorkspaceTree, path, loading_policy);
+    if let OpenRouteOutcome::Unsupported {
+        reason: UnsupportedReason::PluginDisabled { plugin_id, .. },
+        ..
+    } = &outcome
+    {
+        anyhow::bail!(if zh {
+            format!("插件「{plugin_id}」仍处于禁用状态，请先在「设置 › 插件与扩展」中启用。")
+        } else {
+            format!(
+                "Plugin '{plugin_id}' is still disabled. Enable it in Settings > Plugins & Extensions first."
+            )
+        });
+    }
+    let request = build_retry_request_from_outcome(&outcome, item_id);
+    let succeeded = request.format_id != FormatId::OPEN_FAILURE;
+    let new_item = workbench.factories().create_item(request, window, cx)?;
+    let _previous = workbench.replace_tab_item(pane_id, tab_id, new_item, window, cx)?;
+    drop(outcome);
+    Ok(succeeded)
+}
+
+fn build_retry_request_from_outcome(
+    outcome: &OpenRouteOutcome,
+    item_id: PaneItemId,
+) -> DocumentOpenRequest {
+    let entry_point = OpenEntryPoint::WorkspaceTree;
+    let id = Some(item_id);
+    let make = |format_id, path, initial_view, view_state| DocumentOpenRequest {
+        format_id,
+        path: Some(path),
+        recovery_id: None,
+        initial_view: Some(initial_view),
+        view_state,
+        entry_point,
+        item_id: id,
+    };
+    match outcome {
+        OpenRouteOutcome::Markdown(r) => make(
+            r.format_id.clone(),
+            r.open.file_path.clone(),
+            r.plan.initial_view.clone(),
+            None,
+        ),
+        OpenRouteOutcome::StructuredOrSource(r) => make(
+            r.format_id.clone(),
+            r.open.file_path.clone(),
+            r.plan.initial_view.clone(),
+            None,
+        ),
+        OpenRouteOutcome::Svg(r) => make(
+            r.format_id.clone(),
+            r.open.file_path.clone(),
+            r.plan.initial_view.clone(),
+            None,
+        ),
+        OpenRouteOutcome::Paged(r) => make(
+            FormatId::PLAIN_TEXT,
+            r.open.file_path.clone(),
+            DocumentViewId::new("paged-source"),
+            None,
+        ),
+        OpenRouteOutcome::Image(r) => make(
+            r.format_id.clone(),
+            r.path.clone(),
+            r.plan.initial_view.clone(),
+            None,
+        ),
+        OpenRouteOutcome::Pdf(r) => make(
+            r.format_id.clone(),
+            r.path.clone(),
+            r.plan.initial_view.clone(),
+            None,
+        ),
+        OpenRouteOutcome::Unsupported {
+            path,
+            extension,
+            reason,
+        } => {
+            let view_state = match reason {
+                UnsupportedReason::PluginDisabled { plugin_id, .. } => {
+                    let payload = serde_json::json!({
+                        "plugin": OPEN_FAILURE_PLUGIN_ID,
+                        "version": 1,
+                        "kind": "open_failure",
+                        "failure_kind": { "plugin_disabled": { "plugin_id": plugin_id } },
+                        "failure_message": "",
+                    });
+                    WorkspaceSessionPaneViewState {
+                        view_mode: Some("preview".to_owned()),
+                        table_layout: Some(payload),
+                        ..WorkspaceSessionPaneViewState::default()
+                    }
+                }
+                other => {
+                    let ext = (!extension.is_empty()).then(|| extension.clone());
+                    MediaViewState::open_failure(
+                        OpenFailureKind::BinaryUnsupported { extension: ext },
+                        other.message(),
+                    )
+                    .to_session_view_state()
+                }
+            };
+            make(
+                FormatId::OPEN_FAILURE,
+                path.clone(),
+                DocumentViewId::open_failure(),
+                Some(view_state),
+            )
+        }
+        OpenRouteOutcome::Failed { path, message, .. } => {
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase);
+            let state = MediaViewState::open_failure(
+                OpenFailureKind::classify(message, ext),
+                message.clone(),
+            )
+            .to_session_view_state();
+            make(
+                FormatId::OPEN_FAILURE,
+                path.clone(),
+                DocumentViewId::open_failure(),
+                Some(state),
+            )
+        }
+    }
 }
 
 /// 构造桌面标题栏回调集合：接通窗口三键、手动检查更新与独占单例「设置」标签页入口。

@@ -2,14 +2,12 @@
 
 //! 设置页状态机、即时生效调度与 `edit_generation` CAS 防抖单飞自动落盘。
 //!
-//! 借鉴 Kerminal 自动保存设计：
 //! - 任意控件变更后立即同步应用至运行态（主题/样式/语言/编辑器设置/无障碍），实现分屏实时预览；
-//! - 同步递增 `edit_generation` 并重置 250ms 防抖计时器；
-//! - 单飞写盘闭环保证同时最多存在一个后台磁盘写任务，返回后比对 `edit_generation`，
-//!   若落盘期间又产生新编辑则自动追写最新快照，杜绝乱序覆盖。
+//! - 当全局 `PreferencesStore` 已挂载时，统一委托该权威协调器执行防抖单飞 CAS 落盘；
+//! - 独立无头测试未挂载 `PreferencesStore` 时，平滑回退至内置 `AutosaveCoordinator`。
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,23 +16,27 @@ use gmark_application::settings::{
     MAX_EDITOR_FONT_SIZE, MIN_EDITOR_FONT_SIZE, normalize_editor_content_width,
     normalize_editor_font_family, normalize_editor_line_height_percent,
 };
-use gmark_config::{AppPreferences, NewFileFormatPreference};
+use gmark_config::{AppPreferences, NewFileFormatPreference, PackKey, PackKind};
 use gmark_plugin_sdk::{NoticeLevel, PaneItemId};
 use gmark_ui::{
     actions::ShortcutPlatform,
+    extensions::{
+        ExportTemplateManager, OpenPolicyGlobal, PreferencesStore, SnippetManager,
+        preferences_store::PreferencesFlushHandle,
+    },
+    i18n::I18nManager,
     text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions},
-    theme::{ThemeFamily, ThemeManager, ThemePackRegistry, ThemeSummary},
+    theme::{ThemeFamily, ThemeManager, ThemeSummary},
 };
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, ScrollHandle,
-    SharedString, Size, Subscription, Task, Window,
+    App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle, Focusable,
+    Pixels, ScrollHandle, SharedString, Size, Subscription, Task, Window,
 };
 
 use crate::autosave::AutosaveCoordinator;
 use crate::hooks::SettingsHostHooks;
 use crate::i18n::SettingsI18n;
 use crate::model::{SettingsSection, collect_matching_sections};
-use crate::pack_ops::{ThemeCatalogSignature, capture_theme_catalog_signature};
 
 /// 默认防抖自动落盘延迟（250ms），兼顾快速连点合并与及时持久化。
 pub const DEFAULT_AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -60,13 +62,20 @@ pub struct SettingsView {
     pub(crate) search_query: String,
     pub(crate) font_family_input: Entity<TextInput>,
     pub(crate) max_resident_input: Entity<TextInput>,
-    pub(crate) swatch_registry: ThemePackRegistry,
-    pub(crate) last_theme_catalog_signature: ThemeCatalogSignature,
-    pub(crate) swatch_disk_sync_count: usize,
+    pub(crate) last_theme_reload_generation: Option<u64>,
+    pub(crate) last_i18n_reload_generation: Option<u64>,
+    pub(crate) last_snippet_reload_generation: Option<u64>,
+    pub(crate) last_export_template_reload_generation: Option<u64>,
+    pub(crate) last_open_policy_revision: Option<u64>,
+    pub(crate) last_preferences_revision: Option<u64>,
+    pub(crate) expanded_pack_kinds: BTreeSet<PackKind>,
+    pub(crate) pending_delete_pack: Option<PackKey>,
     pub(crate) diagnostics_expanded: bool,
+    pub(crate) plugin_diagnostics_expanded: bool,
     pub(crate) confirm_reset_pending: bool,
     pub(crate) status_notice: Option<(NoticeLevel, SharedString)>,
     pub(crate) save_error: Option<SharedString>,
+    preferences_flush_handle: Option<PreferencesFlushHandle>,
     autosave: Arc<AutosaveCoordinator>,
     save_in_flight: bool,
     autosave_task: Option<Task<()>>,
@@ -126,20 +135,13 @@ impl SettingsView {
             input
         });
 
-        let mut swatch_registry = ThemePackRegistry::with_builtins();
-        swatch_registry.reload_from_dir(hooks.themes_dir.as_deref());
-
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.subscribe_in(
             &search_input,
             window,
             |this: &mut Self, _input, event: &TextInputEvent, window, cx| match event {
-                TextInputEvent::Changed(next) => {
-                    this.apply_search_query(next.as_ref(), cx);
-                }
-                TextInputEvent::Cancelled => {
-                    this.clear_search(cx);
-                }
+                TextInputEvent::Changed(next) => this.apply_search_query(next.as_ref(), cx),
+                TextInputEvent::Cancelled => this.clear_search(cx),
                 TextInputEvent::HostAction(TextInputHostAction::Tab) => window.focus_next(cx),
                 TextInputEvent::HostAction(TextInputHostAction::BackTab) => window.focus_prev(cx),
                 _ => {}
@@ -151,12 +153,7 @@ impl SettingsView {
                 if let TextInputEvent::Changed(next) = event {
                     let normalized = normalize_editor_font_family(next.as_ref());
                     if this.preferences.editor_font_family != normalized {
-                        this.mutate_preferences(
-                            |prefs| {
-                                prefs.editor_font_family = normalized;
-                            },
-                            cx,
-                        );
+                        this.mutate_preferences(|p| p.editor_font_family = normalized, cx);
                     }
                 }
             },
@@ -180,20 +177,33 @@ impl SettingsView {
             },
         ));
 
-        let last_theme_catalog_signature = capture_theme_catalog_signature(cx);
-        subscriptions.push(cx.observe_global::<ThemeManager>(|this: &mut Self, cx| {
-            if let Some(manager) = cx.try_global::<ThemeManager>() {
-                this.preferences.theme_appearance = manager.selected_appearance();
-                this.preferences.theme_palette = manager.selected_palette();
-                this.preferences.custom_theme_id = manager.custom_theme_id().map(str::to_owned);
-            }
-            let next_signature = capture_theme_catalog_signature(cx);
-            if next_signature != this.last_theme_catalog_signature {
-                this.last_theme_catalog_signature = next_signature;
-                this.sync_swatch_registry_from_disk();
-            }
-            cx.notify();
-        }));
+        let last_theme_reload_generation = cx
+            .try_global::<ThemeManager>()
+            .map(ThemeManager::reload_generation);
+        let last_i18n_reload_generation = cx
+            .try_global::<I18nManager>()
+            .map(I18nManager::reload_generation);
+        let last_snippet_reload_generation = cx
+            .try_global::<SnippetManager>()
+            .map(SnippetManager::reload_generation);
+        let last_export_template_reload_generation = cx
+            .try_global::<ExportTemplateManager>()
+            .map(ExportTemplateManager::reload_generation);
+        let last_open_policy_revision = cx
+            .try_global::<OpenPolicyGlobal>()
+            .map(OpenPolicyGlobal::revision);
+        let (last_preferences_revision, preferences_flush_handle, save_error) = cx
+            .try_global::<PreferencesStore>()
+            .map(|store| {
+                (
+                    Some(store.revision()),
+                    Some(store.flush_handle()),
+                    store.last_save_error().map(SharedString::from),
+                )
+            })
+            .unwrap_or((None, None, None));
+
+        subscriptions.extend(Self::register_global_observers(cx));
 
         let autosave = Arc::new(AutosaveCoordinator::new(
             initial_preferences.clone(),
@@ -217,13 +227,20 @@ impl SettingsView {
             search_query: String::new(),
             font_family_input,
             max_resident_input,
-            swatch_registry,
-            last_theme_catalog_signature,
-            swatch_disk_sync_count: 0,
+            last_theme_reload_generation,
+            last_i18n_reload_generation,
+            last_snippet_reload_generation,
+            last_export_template_reload_generation,
+            last_open_policy_revision,
+            last_preferences_revision,
+            expanded_pack_kinds: BTreeSet::new(),
+            pending_delete_pack: None,
             diagnostics_expanded: false,
+            plugin_diagnostics_expanded: false,
             confirm_reset_pending: false,
             status_notice: None,
-            save_error: None,
+            save_error,
+            preferences_flush_handle,
             autosave,
             save_in_flight: false,
             autosave_task: None,
@@ -263,17 +280,41 @@ impl SettingsView {
     pub const fn is_reset_confirmation_pending(&self) -> bool {
         self.confirm_reset_pending
     }
-    /// 返回自视图创建以来触发磁盘主题色板同步的次数（供性能回归测试验证非主题变更零扫盘）。
     #[must_use]
-    pub const fn swatch_disk_sync_count(&self) -> usize {
-        self.swatch_disk_sync_count
+    pub fn is_pack_kind_expanded(&self, kind: PackKind) -> bool {
+        self.expanded_pack_kinds.contains(&kind)
+    }
+    #[must_use]
+    pub fn pending_delete_pack(&self) -> Option<&PackKey> {
+        self.pending_delete_pack.as_ref()
+    }
+    #[must_use]
+    pub const fn is_plugin_diagnostics_expanded(&self) -> bool {
+        self.plugin_diagnostics_expanded
     }
 
-    /// 切换左侧激活分区并取消未确认的重置提示。
+    /// 切换左侧激活分区并取消未确认的重置或删除提示。
     pub fn select_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.open_select_id = None;
         self.active_section = section;
         self.confirm_reset_pending = false;
+        self.pending_delete_pack = None;
+        cx.notify();
+    }
+
+    /// 切换至「插件与扩展」分区并清空搜索词，供宿主错误提示或命令面板直达插件管理。
+    pub fn focus_plugin_section(&mut self, plugin_id: Option<&str>, cx: &mut Context<Self>) {
+        let _ = plugin_id;
+        self.open_select_id = None;
+        self.active_section = SettingsSection::Plugins;
+        self.confirm_reset_pending = false;
+        self.pending_delete_pack = None;
+        if !self.search_query.is_empty() {
+            self.search_query.clear();
+            self.search_input.update(cx, |input, cx| {
+                input.set_text("", cx);
+            });
+        }
         cx.notify();
     }
 
@@ -307,7 +348,7 @@ impl SettingsView {
         self.apply_search_query(&query, cx);
     }
 
-    /// 清空搜索框并回到常规分区展示。
+    /// 清空搜索框并保留当前激活分区。
     pub fn clear_search(&mut self, cx: &mut Context<Self>) {
         if self.search_query.is_empty() {
             return;
@@ -333,18 +374,17 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// 计算当前搜索词在全部 9 个分区中的命中数量映射。
+    /// 计算当前搜索词在全部 10 个分区中的命中数量映射。
     #[must_use]
     pub fn matching_sections(&self, cx: &App) -> BTreeMap<SettingsSection, usize> {
-        let themes = self.available_themes(cx);
         let i18n = SettingsI18n::current(cx);
         collect_matching_sections(
             &self.search_query,
-            &themes,
             &self.hooks.plugins,
             &self.preferences.keybindings,
             self.shortcut_platform,
             &i18n,
+            cx,
         )
     }
 
@@ -353,40 +393,53 @@ impl SettingsView {
     pub fn available_themes(&self, cx: &App) -> Vec<ThemeSummary> {
         cx.try_global::<ThemeManager>()
             .map(ThemeManager::available_themes)
-            .unwrap_or_else(|| self.swatch_registry.summaries())
+            .unwrap_or_default()
     }
 
-    /// 获取按调色板家族合并后的可用主题列表（5 原生族 → 内置包族 → 用户族）。
+    /// 获取按调色板家族合并后的可用主题列表（原生族 → 内置包族 → 用户族）。
     #[must_use]
     pub fn available_theme_families(&self, cx: &App) -> Vec<ThemeFamily> {
         cx.try_global::<ThemeManager>()
             .map(ThemeManager::available_theme_families)
-            .unwrap_or_else(|| self.swatch_registry.families())
+            .unwrap_or_default()
     }
 
-    /// 唯一偏好变更入口：立即同步运行态，递增 `edit_generation`，启动防抖单飞 CAS 自动落盘。
+    /// 唯一偏好变更入口：立即同步运行态，并经 `PreferencesStore` 或后备协调器防抖落盘。
+    ///
+    /// 当全局 `PreferencesStore` 已挂载时，直接把字段级 `mutate` 闭包交给权威存储执行，
+    /// 避免整份快照覆写冲掉并发修改（如另一设置标签页或 `recent_editing_commands`）。
     pub fn mutate_preferences(
         &mut self,
         mutate: impl FnOnce(&mut AppPreferences),
         cx: &mut Context<Self>,
     ) {
-        mutate(&mut self.preferences);
-        self.preferences.editor_font_size = self
-            .preferences
-            .editor_font_size
-            .clamp(MIN_EDITOR_FONT_SIZE, MAX_EDITOR_FONT_SIZE);
-        self.preferences.editor_line_height_percent =
-            normalize_editor_line_height_percent(self.preferences.editor_line_height_percent);
-        self.preferences.editor_content_width =
-            normalize_editor_content_width(self.preferences.editor_content_width);
-        self.preferences.default_view_modes = self.preferences.default_view_modes.normalized();
         self.confirm_reset_pending = false;
-        self.save_error = None;
-
-        (self.hooks.apply_preferences)(&self.preferences, cx);
-
-        self.autosave.record_edit(self.preferences.clone());
-        self.schedule_autosave(self.hooks.autosave_debounce, cx);
+        if cx.has_global::<PreferencesStore>() {
+            let normalized = PreferencesStore::mutate_normalized_and_schedule(cx, mutate);
+            if let Some(store) = cx.try_global::<PreferencesStore>() {
+                self.last_preferences_revision = Some(store.revision());
+                self.preferences_flush_handle = Some(store.flush_handle());
+                self.save_error = store.last_save_error().map(SharedString::from);
+            }
+            self.preferences = normalized;
+            (self.hooks.apply_preferences)(&self.preferences, cx);
+        } else {
+            mutate(&mut self.preferences);
+            self.preferences.editor_font_size = self
+                .preferences
+                .editor_font_size
+                .clamp(MIN_EDITOR_FONT_SIZE, MAX_EDITOR_FONT_SIZE);
+            self.preferences.editor_line_height_percent =
+                normalize_editor_line_height_percent(self.preferences.editor_line_height_percent);
+            self.preferences.editor_content_width =
+                normalize_editor_content_width(self.preferences.editor_content_width);
+            self.preferences.default_view_modes = self.preferences.default_view_modes.normalized();
+            self.preferences.plugins = self.preferences.plugins.normalized();
+            self.save_error = None;
+            (self.hooks.apply_preferences)(&self.preferences, cx);
+            self.autosave.record_edit(self.preferences.clone());
+            self.schedule_autosave(self.hooks.autosave_debounce, cx);
+        }
         cx.notify();
     }
 
@@ -400,9 +453,6 @@ impl SettingsView {
     }
 
     /// 按开放格式标识更新该格式的默认打开视图模式（自动归一化、即时生效并触发防抖落盘）。
-    ///
-    /// SVG 与 Typst 仅支持 `preview` / `source` / `split`，传入非法值（含 `live`）将经
-    /// `FormatDefaultModes::normalized()` 自动安全回退至对应格式默认值（SVG 为 `preview`，Typst 为 `split`）。
     pub fn set_format_default_mode(&mut self, format_id: &str, mode: &str, cx: &mut Context<Self>) {
         let mode_owned = mode.to_owned();
         let format_key = format_id.trim().to_ascii_lowercase();
@@ -420,8 +470,16 @@ impl SettingsView {
         );
     }
 
-    /// 立即跳过防抖等待并触发一次单飞落盘（如响应 `Ctrl+S` 或测试显式刷新）。
+    /// 立即跳过防抖等待并触发一次单飞落盘（如响应 `Ctrl+S`、重试按钮或测试显式刷新）。
     pub fn flush_pending_save_now(&mut self, cx: &mut Context<Self>) {
+        if cx.has_global::<PreferencesStore>() {
+            match cx.update_global::<PreferencesStore, _>(|store, _| store.retry_flush_now()) {
+                Ok(()) => self.save_error = None,
+                Err(error) => self.save_error = Some(SharedString::from(error.to_string())),
+            }
+            cx.notify();
+            return;
+        }
         self.autosave.clear_failed_marker();
         if self.autosave.saved_generation() == self.autosave.edit_generation() {
             return;
@@ -431,12 +489,14 @@ impl SettingsView {
 
     /// 在关闭或卸载设置页前同步串行刷盘，确保未到期防抖或写盘在途期间的最新编辑永不丢失。
     pub fn flush_pending_save_on_close(&self) {
-        self.autosave.flush_on_close();
+        if let Some(handle) = &self.preferences_flush_handle {
+            let _ = handle.flush_now();
+        } else {
+            self.autosave.flush_on_close();
+        }
     }
 
     fn schedule_autosave(&mut self, delay: Duration, cx: &mut Context<Self>) {
-        // 单飞保护：若已有后台写盘任务在飞，不重复拉起第二个任务；
-        // 共享协调器内部循环会在当前写盘完成后自动追写最新快照。
         if self.save_in_flight {
             return;
         }
@@ -460,12 +520,10 @@ impl SettingsView {
                 if !has_pending {
                     break;
                 }
-
                 let drain_coordinator = Arc::clone(&coordinator);
                 let outcome = cx
                     .background_spawn(async move { drain_coordinator.drain_pending_writes() })
                     .await;
-
                 let should_continue = this
                     .update(cx, |view, cx| match outcome {
                         Ok(_) => {
@@ -486,7 +544,6 @@ impl SettingsView {
                         }
                     })
                     .unwrap_or(false);
-
                 if !should_continue {
                     break;
                 }
@@ -497,9 +554,8 @@ impl SettingsView {
 
 impl Drop for SettingsView {
     fn drop(&mut self) {
-        // 取消防抖异步任务句柄避免回调悬挂，并经共享串行写锁将未落盘最新快照安全刷盘。
         self.autosave_task.take();
-        self.autosave.flush_on_close();
+        self.flush_pending_save_on_close();
     }
 }
 

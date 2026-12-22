@@ -469,7 +469,7 @@ fn format_drop_copy_notice_localizes_success_and_issue_summaries() {
     };
     assert_eq!(
         format_drop_copy_notice(&success, true),
-        Some((false, "已复制 2 项到 workspace".to_owned()))
+        Some((false, "已复制 2 项到工作区".to_owned()))
     );
     assert_eq!(
         format_drop_copy_notice(&success, false),

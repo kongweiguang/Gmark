@@ -499,3 +499,175 @@ fn importing_same_id_in_new_format_removes_stale_sibling_extension_file() -> Res
     assert!(!styles_dir.join("dual-style.toml").exists());
     Ok(())
 }
+
+#[test]
+fn swapped_filenames_delete_exact_source_and_export_by_id_returns_json() -> Result<()> {
+    let temp = TempDir::new()?;
+    let themes_dir = temp.path().join("themes");
+    let styles_dir = temp.path().join("styles");
+    let staging_dir = temp.path().join("staging");
+    fs::create_dir_all(&themes_dir)?;
+    fs::create_dir_all(&styles_dir)?;
+    fs::create_dir_all(&staging_dir)?;
+
+    // Theme adversarial swap: personal.json declares "work", work.toml declares "personal".
+    fs::write(
+        themes_dir.join("personal.json"),
+        r#"{"schema_version":1,"id":"work","name":"Work Theme","appearance":"dark","extends":"paper-dark"}"#,
+    )?;
+    fs::write(
+        themes_dir.join("work.toml"),
+        "schema_version = 1\nid = \"personal\"\nname = \"Personal TOML Theme\"\nappearance = \"light\"\nextends = \"paper-light\"\n",
+    )?;
+
+    // Style adversarial swap: personal.json declares "work", work.toml declares "personal".
+    fs::write(
+        styles_dir.join("personal.json"),
+        r#"{"schema_version":1,"id":"work","name":"Work Style","extends":"default"}"#,
+    )?;
+    fs::write(
+        styles_dir.join("work.toml"),
+        "schema_version = 1\nid = \"personal\"\nname = \"Personal TOML Style\"\nextends = \"default\"\n",
+    )?;
+
+    let mut manager =
+        ThemeManager::with_pack_dirs(Some(themes_dir.clone()), Some(styles_dir.clone()));
+
+    // export_*_json_by_id must serialize the requested TOML pack as JSON (not active pack, not raw TOML).
+    let theme_json = manager.export_theme_json_by_id("personal")?;
+    let exported_theme = ThemePack::from_json_str(&theme_json)?;
+    assert_eq!(exported_theme.id, "personal");
+    assert_eq!(exported_theme.name, "Personal TOML Theme");
+    assert!(manager.export_theme_json_by_id("no-such-theme").is_err());
+
+    let style_json = manager.export_style_json_by_id("personal")?;
+    let exported_style = MarkdownStylePack::from_json_str(&style_json)?;
+    assert_eq!(exported_style.id, "personal");
+    assert_eq!(exported_style.name, "Personal TOML Style");
+    assert!(manager.export_style_json_by_id("no-such-style").is_err());
+
+    // Delete "work" must remove personal.json and keep work.toml untouched.
+    assert!(manager.delete_theme_pack("work", &themes_dir)?);
+    assert!(!themes_dir.join("personal.json").exists());
+    assert!(themes_dir.join("work.toml").exists());
+
+    assert!(manager.delete_style_pack("work", &styles_dir)?);
+    assert!(!styles_dir.join("personal.json").exists());
+    assert!(styles_dir.join("work.toml").exists());
+
+    // Tamper test: changing declared id after load causes delete to refuse.
+    fs::write(
+        themes_dir.join("work.toml"),
+        "schema_version = 1\nid = \"hijacked\"\nname = \"Hijacked\"\nappearance = \"light\"\nextends = \"paper-light\"\n",
+    )?;
+    assert!(manager.delete_theme_pack("personal", &themes_dir).is_err());
+    assert!(themes_dir.join("work.toml").exists());
+
+    // Reserved OS device names and trailing dots are rejected via shared gmark_config contract.
+    assert!(matches!(
+        ThemePack::from_json_str(
+            r#"{"schema_version":1,"id":"CON","name":"Bad","appearance":"dark"}"#
+        ),
+        Err(PackError::InvalidId { .. })
+    ));
+    assert!(matches!(
+        MarkdownStylePack::from_json_str(r#"{"schema_version":1,"id":"bad.","name":"Bad"}"#),
+        Err(PackError::InvalidId { .. })
+    ));
+
+    // Sibling cleanup safety: importing safe-theme.json must NOT delete safe-theme.toml declaring another id.
+    fs::write(
+        themes_dir.join("safe-theme.toml"),
+        "schema_version = 1\nid = \"other-theme\"\nname = \"Other\"\nappearance = \"dark\"\nextends = \"paper-dark\"\n",
+    )?;
+    let safe_src = staging_dir.join("safe-theme.json");
+    fs::write(
+        &safe_src,
+        r#"{"schema_version":1,"id":"safe-theme","name":"Safe Theme","appearance":"dark","extends":"paper-dark"}"#,
+    )?;
+    manager.import_theme_file(&safe_src, &themes_dir)?;
+    assert!(themes_dir.join("safe-theme.json").exists());
+    assert!(themes_dir.join("safe-theme.toml").exists());
+
+    Ok(())
+}
+
+#[test]
+fn theme_and_style_registries_preserve_previous_packs_on_dir_error() -> Result<()> {
+    let temp = TempDir::new()?;
+    let themes_dir = temp.path().join("themes");
+    let styles_dir = temp.path().join("styles");
+    fs::create_dir_all(&themes_dir)?;
+    fs::create_dir_all(&styles_dir)?;
+    fs::write(
+        themes_dir.join("custom.json"),
+        r#"{"schema_version":1,"id":"kept-theme","name":"Kept Theme","appearance":"dark","extends":"paper-dark"}"#,
+    )?;
+    fs::write(
+        styles_dir.join("custom.json"),
+        r#"{"schema_version":1,"id":"kept-style","name":"Kept Style","extends":"default"}"#,
+    )?;
+
+    let not_a_dir = temp.path().join("not-a-dir");
+    fs::write(&not_a_dir, "plain file")?;
+
+    let mut theme_reg = ThemePackRegistry::with_builtins();
+    theme_reg.reload_from_dir(Some(&themes_dir));
+    assert!(theme_reg.contains("kept-theme"));
+    theme_reg.reload_from_dir(Some(&not_a_dir));
+    assert!(theme_reg.contains("kept-theme"));
+    assert_eq!(theme_reg.diagnostics().len(), 1);
+
+    let mut style_reg = MarkdownStyleRegistry::with_builtins();
+    style_reg.reload_from_dir(Some(&styles_dir));
+    assert!(style_reg.summary("kept-style").is_some());
+    style_reg.reload_from_dir(Some(&not_a_dir));
+    assert!(style_reg.summary("kept-style").is_some());
+    assert_eq!(style_reg.diagnostics().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn export_template_manager_tracks_source_path_and_attaches_filename_to_diagnostics() -> Result<()> {
+    use gmark_ui::extensions::ExportTemplateManager;
+
+    let temp = TempDir::new()?;
+    let dir = temp.path().join("export-templates");
+    fs::create_dir_all(&dir)?;
+
+    // Adversarial swap.
+    fs::write(
+        dir.join("personal.json"),
+        r#"{"schema_version":1,"id":"work","name":"Work Template","target":"both"}"#,
+    )?;
+    fs::write(
+        dir.join("work.toml"),
+        "schema_version = 1\nid = \"personal\"\nname = \"Personal Template\"\ntarget = \"both\"\n",
+    )?;
+    // Invalid domain field to verify filename is attached to diagnostics.
+    fs::write(
+        dir.join("bad-margin.toml"),
+        "schema_version = 1\nid = \"bad-margin\"\nname = \"Bad Margin\"\ntarget = \"typst\"\n[typst]\nmargin_x_mm = 999.0\n",
+    )?;
+
+    let mut manager = ExportTemplateManager::new();
+    let report = manager.reload_from_dir(&dir);
+    assert_eq!(report.loaded_templates, 2);
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|diag| diag
+                .field
+                .as_deref()
+                .is_some_and(|field| field.contains("bad-margin.toml")
+                    && field.contains("typst.margin_x_mm"))),
+        "expected filename attached to typst.margin_x_mm diagnostic: {:?}",
+        report.diagnostics
+    );
+
+    assert!(manager.delete_pack("work", &dir)?);
+    assert!(!dir.join("personal.json").exists());
+    assert!(dir.join("work.toml").exists());
+    Ok(())
+}

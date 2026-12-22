@@ -247,6 +247,48 @@ pub(super) fn format_export_completed_target(
     }
 }
 
+/// 构造缺失或无效导出模板回退为内置默认版式时的本地化非阻塞警告文案。
+pub(super) fn format_missing_template_warning(template_id: &str, locale: ExportLocale) -> String {
+    match locale {
+        ExportLocale::ZhCn => {
+            format!("未找到或无法加载导出模板“{template_id}”，已回退为内置默认版式。")
+        }
+        ExportLocale::EnUs => {
+            format!(
+                "Export template \"{template_id}\" is missing or invalid; fell back to the built-in default."
+            )
+        }
+    }
+}
+
+/// 判断选区导出目标是否为不经渲染、直接落盘的纯文本/Markdown 扩展名，
+/// 供任务执行与模板回退提示共享同一判定规则。
+pub(super) fn is_plain_text_selection_target(kind: ExportKind, target_path: &Path) -> bool {
+    kind == ExportKind::Selection
+        && target_path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "txt")
+            })
+}
+
+/// 统一构造携带 `base_path`、`allowed_root`、`paper_size`、`engine` 与已解析 `template` 的导出请求，
+/// 确保 HTML、Typst PDF/PNG、Browser PDF 与 `.typ` 源码导出共享完整选项。
+fn build_markdown_export_request<'a>(
+    markdown: &'a str,
+    rendered_theme: &'a gmark_export::ExportTheme,
+    title: &'a str,
+    base_dir: Option<&'a Path>,
+    allowed_root: Option<&'a Path>,
+    options: &crate::adapters::export::ExportOptions,
+) -> ExportRequest<'a> {
+    ExportRequest::new(markdown, rendered_theme, title)
+        .with_base_path(base_dir)
+        .with_allowed_root(allowed_root)
+        .with_options(options.clone())
+}
+
 pub(super) fn export_engine_from_preference(preference: ExportEnginePreference) -> ExportEngine {
     match preference {
         ExportEnginePreference::Typst => ExportEngine::Typst,
@@ -522,14 +564,7 @@ pub(super) fn execute_export_task_with_theme(
     let allowed_root = options.allowed_root.as_deref();
     match kind {
         ExportKind::Html | ExportKind::Selection => {
-            if kind == ExportKind::Selection
-                && target_path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| {
-                        matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "txt")
-                    })
-            {
+            if is_plain_text_selection_target(kind, target_path) {
                 write_file_atomic(target_path, payload.as_bytes())?;
             } else {
                 let prepared = gmark_export::prepare_html_resources_with_locale(
@@ -545,10 +580,14 @@ pub(super) fn execute_export_task_with_theme(
                     prepared.cleanup_created();
                     anyhow::bail!("export cancelled");
                 }
-                let html_request = ExportRequest::new(&prepared.markdown, rendered_theme, title)
-                    .with_base_path(base_dir)
-                    .with_allowed_root(allowed_root)
-                    .with_options(options.clone());
+                let html_request = build_markdown_export_request(
+                    &prepared.markdown,
+                    rendered_theme,
+                    title,
+                    base_dir,
+                    allowed_root,
+                    options,
+                );
                 let html = match gmark_export::render_html_request(&html_request, cancelled) {
                     Ok(html) => html,
                     Err(error) => {
@@ -566,10 +605,14 @@ pub(super) fn execute_export_task_with_theme(
             ]))
         }
         ExportKind::Pdf => {
-            let request = ExportRequest::new(payload, rendered_theme, title)
-                .with_base_path(base_dir)
-                .with_allowed_root(allowed_root)
-                .with_options(options.clone());
+            let request = build_markdown_export_request(
+                payload,
+                rendered_theme,
+                title,
+                base_dir,
+                allowed_root,
+                options,
+            );
             let pdf_bytes = gmark_infrastructure::export::render_pdf_request(&request, cancelled)?;
             if cancelled.load(Ordering::Acquire) {
                 anyhow::bail!("export cancelled");
@@ -580,10 +623,14 @@ pub(super) fn execute_export_task_with_theme(
             ]))
         }
         ExportKind::Image => {
-            let request = ExportRequest::new(payload, rendered_theme, title)
-                .with_base_path(base_dir)
-                .with_allowed_root(allowed_root)
-                .with_options(options.clone());
+            let request = build_markdown_export_request(
+                payload,
+                rendered_theme,
+                title,
+                base_dir,
+                allowed_root,
+                options,
+            );
             let png_bytes = gmark_infrastructure::export::render_png_request(&request, cancelled)?;
             if cancelled.load(Ordering::Acquire) {
                 anyhow::bail!("export cancelled");
@@ -594,10 +641,14 @@ pub(super) fn execute_export_task_with_theme(
             ]))
         }
         ExportKind::Typst => {
-            let request = ExportRequest::new(payload, rendered_theme, title)
-                .with_base_path(base_dir)
-                .with_allowed_root(allowed_root)
-                .with_options(options.clone());
+            let request = build_markdown_export_request(
+                payload,
+                rendered_theme,
+                title,
+                base_dir,
+                allowed_root,
+                options,
+            );
             let typst_source =
                 gmark_infrastructure::export::render_typst_source(&request, cancelled)?;
             if cancelled.load(Ordering::Acquire) {

@@ -25,6 +25,8 @@ pub(crate) struct PreferencesFile {
     default_view_modes: FormatDefaultModes,
     export: ExportPreferencesFile,
     typst: TypstPreferencesFile,
+    #[serde(skip_serializing_if = "PluginPreferencesFile::is_empty")]
+    plugins: PluginPreferencesFile,
     keybindings: ShortcutConfig,
 }
 
@@ -120,6 +122,20 @@ struct DocumentLoadingPreferencesFile {
 struct ExportPreferencesFile {
     follow_editor_theme: bool,
     engine: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    template_id: Option<String>,
+}
+
+#[derive(Serialize)]
+struct PluginPreferencesFile {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    disabled: Vec<String>,
+}
+
+impl PluginPreferencesFile {
+    fn is_empty(&self) -> bool {
+        self.disabled.is_empty()
+    }
 }
 
 #[derive(Serialize)]
@@ -208,6 +224,11 @@ impl From<&AppPreferences> for PreferencesFile {
             export: ExportPreferencesFile {
                 follow_editor_theme: value.export.follow_editor_theme,
                 engine: value.export.engine.as_str().into(),
+                template_id: value
+                    .export
+                    .template_id
+                    .as_deref()
+                    .and_then(normalize_optional_pack_id),
             },
             typst: TypstPreferencesFile {
                 paper_size: value.typst.paper_size.as_str().into(),
@@ -216,6 +237,9 @@ impl From<&AppPreferences> for PreferencesFile {
                 compile_mode: value.typst.compile_mode.as_str().into(),
                 sandbox_mode: value.typst.sandbox_mode.as_str().into(),
                 allow_package_downloads: value.typst.allow_package_downloads,
+            },
+            plugins: PluginPreferencesFile {
+                disabled: value.plugins.normalized().disabled.into_iter().collect(),
             },
             keybindings: value.keybindings.clone(),
         }

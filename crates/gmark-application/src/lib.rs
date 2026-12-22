@@ -22,11 +22,14 @@ pub use document_service::{
     SharedResidentOpen, SharedSaveAsTarget, dispatch_external_conflict, process_external_change,
 };
 pub use open_router::{
-    OpenEntryPoint, OpenRouteOutcome, OpenRouter, OpenedHostRoute, OpenedImageRoute,
-    OpenedMarkdownRoute, OpenedPdfRoute, OpenedSvgRoute, UnsupportedReason,
+    OpenEntryPoint, OpenPolicySnapshot, OpenRouteOutcome, OpenRouter, OpenedHostRoute,
+    OpenedImageRoute, OpenedMarkdownRoute, OpenedPdfRoute, OpenedSvgRoute, UnsupportedReason,
     is_known_unsupported_binary_extension,
 };
-pub use plugins::{DocumentPluginDescriptor, DocumentPluginRegistry, PluginRegistryError};
+pub use plugins::{
+    DocumentPluginDescriptor, DocumentPluginRegistry, OPEN_FAILURE_PLUGIN_ID, PluginRegistryError,
+    is_core_plugin, is_optional_plugin,
+};
 pub use ports::{
     BoundedFileProbePort, DocumentEncoding, DocumentProbePort, DocumentReaderPort, FileWatchHandle,
     FileWatchSignal, FileWatcherPort, NoopFileWatcherPort, OpenedMarkdown, PagedSourcePort,

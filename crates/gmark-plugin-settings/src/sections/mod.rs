@@ -5,10 +5,13 @@
 mod about;
 mod appearance;
 mod editor;
+mod export_rows;
 mod files_and_modes;
 mod general;
 mod markdown_media;
 mod plugins;
+mod plugins_diagnostics;
+mod plugins_packs;
 mod shortcuts;
 mod style_cards;
 mod theme_card;
@@ -66,7 +69,7 @@ pub(crate) fn render_section(
         }
         SettingsSection::Typst => typst::render(view, query, theme, visual_prefs, i18n, cx),
         SettingsSection::Shortcuts => shortcuts::render(view, query, theme, visual_prefs, i18n),
-        SettingsSection::Plugins => plugins::render(view, query, theme, visual_prefs, i18n),
+        SettingsSection::Plugins => plugins::render(view, query, theme, visual_prefs, i18n, cx),
         SettingsSection::About => about::render(view, query, theme, visual_prefs, i18n, cx),
     }
 }

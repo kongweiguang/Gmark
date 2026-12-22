@@ -2,9 +2,10 @@
 
 //! GPUI adapter for the pure `gmark-i18n` catalog and language-pack domain.
 
-use std::{path::Path, sync::Arc};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
-use gmark_config::{AppDirs, read_app_preferences};
+use gmark_config::{AppDirs, PackKind, read_app_preferences};
+use gmark_i18n::{LanguageDirectoryLoadReport, LanguageLoadDiagnostic, LanguagePackSummary};
 use gpui::{App, Global};
 use serde_json::{Map, Value};
 
@@ -14,6 +15,8 @@ use super::super::I18nStrings;
 pub struct I18nManager {
     catalog: gmark_i18n::I18nCatalog,
     strings: Arc<I18nStrings>,
+    reload_generation: u64,
+    diagnostics: Vec<LanguageLoadDiagnostic>,
 }
 
 impl Global for I18nManager {}
@@ -50,13 +53,24 @@ impl I18nManager {
     pub fn new_with_language_id(language_id: &str) -> Self {
         let catalog = gmark_i18n::I18nCatalog::new_with_language_id(language_id);
         let strings = Arc::new(I18nStrings::from_translation_bundle(catalog.strings()));
-        Self { catalog, strings }
+        Self {
+            catalog,
+            strings,
+            reload_generation: 0,
+            diagnostics: Vec::new(),
+        }
     }
 
     /// Returns the currently selected language identifier.
     #[must_use]
     pub fn current_language_id(&self) -> &str {
         self.catalog.current_language_id()
+    }
+
+    /// Monotonic generation bumped on every language change, import, delete, or directory reload delta.
+    #[must_use]
+    pub fn reload_generation(&self) -> u64 {
+        self.reload_generation
     }
 
     /// Returns the strong UI projection used by GPUI render code.
@@ -71,10 +85,44 @@ impl I18nManager {
         self.strings.clone()
     }
 
+    /// Returns an O(1) snapshot of the active language's resolved `settings_tab` strings.
+    #[must_use]
+    pub fn settings_tab_strings(&self) -> Arc<BTreeMap<String, String>> {
+        self.catalog.settings_tab_strings()
+    }
+
+    /// Resolves `settings_tab` strings for a specific language ID without switching active language.
+    #[must_use]
+    pub fn settings_tab_strings_for(&self, language_id: &str) -> Option<BTreeMap<String, String>> {
+        self.catalog.settings_tab_strings_for(language_id)
+    }
+
     /// Returns built-in and imported UI languages in legacy menu order.
     #[must_use]
     pub fn available_languages(&self) -> &[gmark_i18n::LanguageCatalogEntry] {
         self.catalog.available_languages()
+    }
+
+    /// Returns lightweight summaries of all installed custom language packs.
+    #[must_use]
+    pub fn custom_language_summaries(&self) -> Vec<LanguagePackSummary> {
+        self.catalog.custom_language_summaries()
+    }
+
+    /// Returns diagnostics captured during the latest user language directory reload.
+    #[must_use]
+    pub fn language_diagnostics(&self) -> &[LanguageLoadDiagnostic] {
+        &self.diagnostics
+    }
+
+    /// Exports the currently active language (built-in or custom) as pretty JSON.
+    pub fn export_active_language_json(&self) -> gmark_i18n::Result<String> {
+        self.catalog.export_active_language_json()
+    }
+
+    /// Exports a built-in or installed custom language by ID as pretty JSON.
+    pub fn export_language_json(&self, id: &str) -> gmark_i18n::Result<String> {
+        self.catalog.export_language_json(id)
     }
 
     /// Selects a language and updates the GPUI projection on any successful lookup.
@@ -83,7 +131,33 @@ impl I18nManager {
         if changed || self.catalog.current_language_id() == language_id {
             self.refresh_strings();
         }
+        if changed {
+            self.reload_generation = self.reload_generation.wrapping_add(1);
+        }
         changed
+    }
+
+    /// Reloads all custom language packs from `dir`, refreshing active strings and bumping generation
+    /// whenever pack content (including in-place edits to the same language ID) or diagnostics changed.
+    pub fn reload_user_languages(&mut self, dir: &Path) -> LanguageDirectoryLoadReport {
+        let report = self.catalog.reload_language_directory(dir);
+        let diagnostics_changed = self.diagnostics != report.diagnostics;
+        self.diagnostics = report.diagnostics.clone();
+        if report.content_changed || diagnostics_changed {
+            self.refresh_strings();
+            self.reload_generation = self.reload_generation.wrapping_add(1);
+        }
+        report
+    }
+
+    /// Safely deletes a custom language pack from `dir` and reloads installed custom packs.
+    pub fn delete_language_pack(&mut self, id: &str, dir: &Path) -> anyhow::Result<bool> {
+        let removed = self.catalog.delete_custom_language(id, dir)?;
+        let report = self.reload_user_languages(dir);
+        if removed && !report.content_changed {
+            self.reload_generation = self.reload_generation.wrapping_add(1);
+        }
+        Ok(removed)
     }
 
     /// Imports, persists, activates, and projects a custom JSON or JSONC pack.
@@ -98,24 +172,25 @@ impl I18nManager {
         path: impl AsRef<Path>,
         dirs: &AppDirs,
     ) -> anyhow::Result<String> {
-        let languages_dir = dirs.languages_dir();
-        dirs.ensure_config_parent(&languages_dir.join(".gmark-languages-root"))?;
-        let imported = self.catalog.import_language_file(path, languages_dir)?;
+        let languages_dir = dirs.ensure_pack_dir(PackKind::Language)?;
+        let imported = self.catalog.import_language_file(path, &languages_dir)?;
+        let report = self.catalog.reload_language_directory(&languages_dir);
+        self.diagnostics = report.diagnostics;
         self.refresh_strings();
+        self.reload_generation = self.reload_generation.wrapping_add(1);
         Ok(imported.id)
     }
 
     fn load_custom_languages_from_dirs(&mut self, dirs: &AppDirs) -> anyhow::Result<()> {
         dirs.validate_config_root()?;
-        let loaded = self.catalog.load_language_directory(dirs.languages_dir())?;
-        for rejected in loaded.rejected {
+        let report = self.reload_user_languages(&dirs.languages_dir());
+        for diagnostic in &report.diagnostics {
             eprintln!(
                 "skipping custom language config '{}': {}",
-                rejected.path.display(),
-                rejected.error
+                diagnostic.path.display(),
+                diagnostic.message
             );
         }
-        self.refresh_strings();
         Ok(())
     }
 

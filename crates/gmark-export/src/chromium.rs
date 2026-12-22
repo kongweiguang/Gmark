@@ -20,8 +20,10 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::html::{render_chromium_pdf_html_request, render_html_request};
+use crate::templates::ExportTemplatePaperSize;
 use crate::{
     ExportBackend, ExportCancellation, ExportEngine, ExportOptions, ExportRequest, ExportTheme,
+    TypstPaperSize,
 };
 
 const VIEWPORT_WIDTH: u32 = 1280;
@@ -234,13 +236,20 @@ pub fn png_screenshot_params() -> ScreenshotParams {
         .build()
 }
 
-/// Chromium print settings shared by all PDF exports.
+/// Chromium print settings for A4 PDF exports.
 pub fn chromium_pdf_params() -> PrintToPdfParams {
+    chromium_pdf_params_for_paper(TypstPaperSize::A4)
+}
+
+/// Chromium print settings sized to match the requested [`TypstPaperSize`].
+pub fn chromium_pdf_params_for_paper(paper_size: TypstPaperSize) -> PrintToPdfParams {
+    let (paper_width, paper_height) =
+        ExportTemplatePaperSize::from_typst_paper_size(paper_size).inches();
     PrintToPdfParams {
         print_background: Some(true),
         prefer_css_page_size: Some(true),
-        paper_width: Some(8.27),
-        paper_height: Some(11.69),
+        paper_width: Some(paper_width),
+        paper_height: Some(paper_height),
         margin_top: Some(0.0),
         margin_bottom: Some(0.0),
         margin_left: Some(0.0),
@@ -338,7 +347,7 @@ async fn render_pdf_async(
             page.wait_for_navigation()
                 .await
                 .context("Chromium did not finish loading export HTML")?;
-            page.pdf(chromium_pdf_params())
+            page.pdf(chromium_pdf_params_for_paper(request.options.paper_size))
                 .await
                 .context("Chromium failed to print export HTML to PDF")
         },

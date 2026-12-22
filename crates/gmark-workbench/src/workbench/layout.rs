@@ -236,23 +236,13 @@ impl super::Workbench {
                 self.modal_aux.compact_drawer_dismissed_document = false;
             }
         }
-        let layout = resolve_workbench_layout(
+        resolve_workbench_layout(
             width,
             ws_open,
             doc_open,
             self.modal_aux.compact_drawer_dismissed_workspace,
             self.modal_aux.compact_drawer_dismissed_document,
-        );
-        // 紧凑抽屉模式不得保留侧栏缩放拖拽：一旦进入紧凑态立即清空，避免残留预览状态。
-        if layout.is_compact
-            && matches!(
-                self.modal_aux.resize_drag,
-                Some(super::resize_drag::WorkbenchResizeDrag::Sidebar { .. })
-            )
-        {
-            self.modal_aux.resize_drag = None;
-        }
-        layout
+        )
     }
 
     /// 返回左侧工作区侧栏当前是否处于打开状态（供菜单栏实时勾选态消费）。

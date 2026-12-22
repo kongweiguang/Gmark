@@ -11,7 +11,8 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use gmark_export::ExportLocale;
+use gmark_export::{ExportLocale, ResolvedExportTemplate};
+use gmark_ui::extensions::ExportTemplateManager;
 use gmark_workbench::{
     AnyPaneItem, CloseStepOutcome, DocumentCommand, ExportCommandHandler,
     ExportPayload as SdkExportPayload, NoticeLevel, PreparedSave, SaveAsPromptHandler,
@@ -27,6 +28,7 @@ use crate::theme::{ThemeManager, resolve_export_theme};
 use task::{
     ExportContent, ExportKind, ExportTaskOutcome, build_overwrite_prompt_text,
     execute_export_task_with_theme, export_engine_from_preference, format_export_completed_target,
+    format_missing_template_warning, is_plain_text_selection_target,
     needs_normalized_overwrite_confirmation, normalize_export_target_path,
     resolve_markdown_export_allowed_root, resolve_typst_export_root, typst_paper_size_from_config,
     write_typst_svg_pages_cancellable,
@@ -201,6 +203,24 @@ fn observe_typst_export_policy(cx: &mut App, cancel: Arc<AtomicBool>) -> gpui::S
     })
 }
 
+/// 解析用户配置的导出模板 ID；缺失或校验失败时返回非阻塞警告并回退内置默认版式，避免阻断导出。
+fn resolve_export_template(
+    template_id: Option<&str>,
+    locale: ExportLocale,
+    cx: &App,
+) -> (Option<ResolvedExportTemplate>, Option<String>) {
+    let Some(id) = template_id.map(str::trim).filter(|id| !id.is_empty()) else {
+        return (None, None);
+    };
+    let resolved = cx
+        .try_global::<ExportTemplateManager>()
+        .and_then(|manager| manager.resolve(Some(id)));
+    if resolved.is_some() {
+        return (resolved, None);
+    }
+    (None, Some(format_missing_template_warning(id, locale)))
+}
+
 /// 导出回调保留原始文档目标，并在策略收紧时撤销仍在运行的联网导出。
 pub(super) fn build_export_command_handler(
     workbench: WeakEntity<Workbench>,
@@ -291,10 +311,17 @@ pub(super) fn build_export_command_handler(
                 export_prefs.follow_editor_theme,
                 Some(editor_font_family),
             );
+            let (resolved_template, template_warning) =
+                if matches!(extracted, ExportPayload::Markdown(_)) {
+                    resolve_export_template(export_prefs.template_id.as_deref(), export_locale, cx)
+                } else {
+                    (None, None)
+                };
             let workspace_root = active_workspace_root(window, cx);
             let mut export_options = crate::adapters::export::export_options_from_media_display(
                 crate::config::EditorSettings::media_display(cx),
-            );
+            )
+            .with_template(resolved_template);
             export_options.locale = export_locale;
             export_options.engine = export_engine_from_preference(export_prefs.engine);
             export_options.allowed_root = resolve_markdown_export_allowed_root(
@@ -424,9 +451,16 @@ pub(super) fn build_export_command_handler(
                 {
                     prev.store(true, Ordering::Release);
                 }
+                let template_warning = template_warning
+                    .filter(|_| !is_plain_text_selection_target(kind, &target_path));
                 let modal_cancel = Arc::clone(&cancel_flag);
+                let start_warning = template_warning.clone();
                 let _ = window_handle.update(cx, |_, _window, cx| {
                     let _ = wb.update(cx, |this, cx| {
+                        // 先提示模板回退，再开启进度浮层，确保取消或慢导出期间用户也能看到状态栏警告。
+                        if let Some(warning) = start_warning {
+                            this.show_notice(NoticeLevel::Warning, warning, cx);
+                        }
                         this.begin_export_progress(progress_label, modal_cancel, cx);
                     });
                 });
@@ -529,7 +563,16 @@ pub(super) fn build_export_command_handler(
                                 let msg = strings
                                     .export_completed_template
                                     .replace("{path}", &display);
-                                this.show_notice(NoticeLevel::Info, msg, cx);
+                                // 状态栏仅保留最近一条通知，模板回退时合并至完成提示以防被成功消息覆盖。
+                                if let Some(warning) = template_warning.as_deref() {
+                                    this.show_notice(
+                                        NoticeLevel::Warning,
+                                        format!("{msg} {warning}"),
+                                        cx,
+                                    );
+                                } else {
+                                    this.show_notice(NoticeLevel::Info, msg, cx);
+                                }
                             }
                             Err(error) => {
                                 eprintln!(

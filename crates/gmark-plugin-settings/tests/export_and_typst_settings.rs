@@ -45,13 +45,13 @@ async fn export_settings_render_search_apply_and_persist(cx: &mut TestAppContext
             applied_clone
                 .lock()
                 .expect("lock applied")
-                .push(prefs.export);
+                .push(prefs.export.clone());
         }),
         persist_preferences: Arc::new(move |prefs| {
             persisted_clone
                 .lock()
                 .expect("lock persisted")
-                .push(prefs.export);
+                .push(prefs.export.clone());
             Ok(())
         }),
         ..SettingsHostHooks::default()
@@ -140,6 +140,7 @@ async fn export_settings_render_search_apply_and_persist(cx: &mut TestAppContext
         vec![ExportPreferences {
             follow_editor_theme: true,
             engine: ExportEnginePreference::Browser,
+            template_id: None,
         }]
     );
 
@@ -153,6 +154,7 @@ async fn export_settings_render_search_apply_and_persist(cx: &mut TestAppContext
         vec![ExportPreferences {
             follow_editor_theme: true,
             engine: ExportEnginePreference::Browser,
+            template_id: None,
         }]
     );
 }

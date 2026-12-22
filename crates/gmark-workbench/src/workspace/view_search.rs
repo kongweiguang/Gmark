@@ -27,6 +27,15 @@ use super::search::{
 };
 use super::view::WorkspaceSidebarView;
 
+/// 工作区侧栏替换阶段：区分「规划中」与「落盘执行中」，避免编辑输入取消正在写盘的对账任务。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum WorkspaceReplacePhase {
+    #[default]
+    Idle,
+    Planning,
+    Executing,
+}
+
 /// 工作区侧栏搜索/替换面板的聚合状态。
 pub(super) struct WorkspaceSearchPanelState {
     pub(super) search_input: Entity<TextInput>,
@@ -46,6 +55,7 @@ pub(super) struct WorkspaceSearchPanelState {
     pub(super) pending_replace: Option<WorkspaceReplacePlan>,
     pub(super) pending_replace_needs_focus: bool,
     pub(super) replace_running: bool,
+    pub(super) replace_phase: WorkspaceReplacePhase,
     pub(super) replace_generation: u64,
     pub(super) replace_task: Option<Task<()>>,
     pub(super) last_replace_report: Option<WorkspaceReplaceReport>,
@@ -128,7 +138,7 @@ impl WorkspaceSearchPanelState {
                 &replace_input,
                 |this, _, event: &TextInputEvent, cx| match event {
                     TextInputEvent::Changed(_) => {
-                        if this.search_panel.pending_replace.take().is_some() {
+                        if this.invalidate_pending_replace_plan() {
                             cx.notify();
                         }
                     }
@@ -184,6 +194,7 @@ impl WorkspaceSearchPanelState {
             pending_replace: None,
             pending_replace_needs_focus: false,
             replace_running: false,
+            replace_phase: WorkspaceReplacePhase::Idle,
             replace_generation: 0,
             replace_task: None,
             last_replace_report: None,
@@ -204,6 +215,7 @@ impl WorkspaceSearchPanelState {
         self.replace_task = None;
         self.running = false;
         self.replace_running = false;
+        self.replace_phase = WorkspaceReplacePhase::Idle;
         self.outcome = WorkspaceSearchOutcome::default();
         self.collapsed_groups.clear();
         self.error = None;
@@ -293,7 +305,7 @@ impl WorkspaceSidebarView {
     pub fn toggle_replace_expanded(&mut self, cx: &mut Context<Self>) {
         self.search_panel.replace_expanded = !self.search_panel.replace_expanded;
         if !self.search_panel.replace_expanded {
-            self.search_panel.pending_replace = None;
+            self.invalidate_pending_replace_plan();
         }
         cx.notify();
     }
@@ -380,7 +392,7 @@ impl WorkspaceSidebarView {
         }
         let generation = self.search_panel.generation.wrapping_add(1);
         self.search_panel.generation = generation;
-        self.search_panel.pending_replace = None;
+        self.invalidate_pending_replace_plan();
 
         if query.is_empty() {
             self.search_panel.outcome = WorkspaceSearchOutcome::default();
@@ -482,12 +494,30 @@ impl WorkspaceSidebarView {
     }
 
     pub(super) fn rerun_search_if_active(&mut self, cx: &mut Context<Self>) {
-        self.search_panel.pending_replace = None;
+        self.invalidate_pending_replace_plan();
         let query = self.search_panel.search_input.read(cx).text().to_owned();
         if !query.is_empty() {
             self.start_search(query, cx);
         } else {
             cx.notify();
         }
+    }
+
+    /// 清除待确认替换计划，并仅在「规划中」时失效在途规划任务，不影响正在写盘的替换对账。
+    pub(super) fn invalidate_pending_replace_plan(&mut self) -> bool {
+        let mut changed = self.search_panel.pending_replace.take().is_some();
+        if self.search_panel.pending_replace_needs_focus {
+            self.search_panel.pending_replace_needs_focus = false;
+            changed = true;
+        }
+        if self.search_panel.replace_phase == WorkspaceReplacePhase::Planning {
+            self.search_panel.replace_generation =
+                self.search_panel.replace_generation.wrapping_add(1);
+            self.search_panel.replace_task = None;
+            self.search_panel.replace_running = false;
+            self.search_panel.replace_phase = WorkspaceReplacePhase::Idle;
+            changed = true;
+        }
+        changed
     }
 }

@@ -91,7 +91,7 @@ fn image_status_bar_reports_format_and_open_failure_preserves_real_reason(cx: &m
             })),
             ..WorkspaceSessionPaneViewState::default()
         });
-        let failure_item = factory
+        let failure_item = gmark_plugin_media::OpenFailurePluginFactory::new()
             .create_item(failure_req, window, cx)
             .expect("create failure item");
         let snapshot = failure_item.accessibility_snapshot(cx);

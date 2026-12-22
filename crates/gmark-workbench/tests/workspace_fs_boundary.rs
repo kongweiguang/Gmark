@@ -248,3 +248,101 @@ fn unix_symlink_target_directory_is_rejected_for_workspace_copy() {
     assert!(matches!(result, Err(ExternalDropCopyError::IoError(_))));
     assert!(!outside_target.join("item.txt").exists());
 }
+
+/// Windows NTFS Junction 指向工作区外时必须被拖放复制边界拒绝，防止逃逸写入。
+#[cfg(windows)]
+#[test]
+fn windows_ntfs_junction_target_directory_is_rejected_for_workspace_copy() {
+    use std::process::Command;
+
+    let workspace = TempDir::new().expect("workspace");
+    let outside = TempDir::new().expect("outside");
+    let source_dir = TempDir::new().expect("source");
+    let root = workspace.path().join("root");
+    fs::create_dir_all(&root).expect("root");
+    let outside_target = outside.path().join("outside-target");
+    fs::create_dir_all(&outside_target).expect("outside target");
+    let junction = root.join("junction-target");
+    let status = Command::new("cmd")
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &junction.to_string_lossy(),
+            &outside_target.to_string_lossy(),
+        ])
+        .status()
+        .expect("run mklink /J");
+    assert!(status.success(), "mklink /J should succeed");
+
+    let source = source_dir.path().join("item.txt");
+    fs::write(&source, "payload").expect("source");
+
+    let result = copy_external_paths_to_workspace_dir(&root, &[source], &junction);
+    assert!(matches!(result, Err(ExternalDropCopyError::IoError(_))));
+    assert!(!outside_target.join("item.txt").exists());
+
+    // 先解除 junction 避免测试清理误删或异常。
+    let _ = fs::remove_dir(&junction);
+}
+
+/// 目标文件在替换规划后被等长改写时，执行阶段必须因内容指纹失配而拒写并保留外部改动。
+#[test]
+fn replace_execute_rejects_same_length_concurrent_modification() {
+    let workspace = TempDir::new().expect("workspace");
+    let root = workspace.path();
+    let target = root.join("note.md");
+    fs::write(&target, "alpha beta").expect("initial");
+
+    let plan = plan_workspace_replace(
+        root,
+        std::slice::from_ref(&target),
+        "alpha",
+        "omega",
+        &WorkspaceSearchOptions::default(),
+        &[],
+    )
+    .expect("plan");
+    assert_eq!(plan.targets.len(), 1);
+
+    // 等长改写：内容字节数完全相同但内容不同，必须被指纹校验拦截。
+    fs::write(&target, "delta beta").expect("concurrent rewrite");
+    let report = execute_workspace_replace(&plan);
+    assert!(report.replaced_files.is_empty());
+    assert!(
+        report.errors.iter().any(|error| matches!(
+            error,
+            WorkspaceReplaceFileError::ConcurrentModification { .. }
+        )),
+        "expected ConcurrentModification error, got {:?}",
+        report.errors
+    );
+    assert_eq!(
+        fs::read_to_string(&target).expect("preserved"),
+        "delta beta"
+    );
+}
+
+/// 外部拖放复制成功后不得在目标目录残留 `.gmark-copy-*.tmp` 临时文件。
+#[test]
+fn external_copy_leaves_no_temp_artifacts() {
+    let workspace = TempDir::new().expect("workspace");
+    let source_dir = TempDir::new().expect("source");
+    let target = workspace.path().join("target");
+    fs::create_dir_all(&target).expect("target");
+    let source = source_dir.path().join("doc.md");
+    fs::write(&source, "hello copy").expect("source");
+
+    let report = copy_external_paths_to_dir(&[source], &target).expect("copy");
+    assert_eq!(report.copied.len(), 1);
+    let leftovers: Vec<_> = fs::read_dir(&target)
+        .expect("read target")
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(".gmark-copy-") && name.ends_with(".tmp"))
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "unexpected leftover temp files: {leftovers:?}"
+    );
+}

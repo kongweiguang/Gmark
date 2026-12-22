@@ -109,7 +109,7 @@ impl WorkspaceSidebarView {
                 .unwrap_or_else(|| file_node_id(&dir));
             self.expanded.insert(node_id);
             self.rebuild_visible_rows();
-            self.spawn_lazy_load_for_dir(&dir, ignored, cx);
+            self.enqueue_lazy_load(&dir, ignored, true, cx);
             cx.notify();
             return;
         }
@@ -141,13 +141,69 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 为指定目录启动后台惰性加载，携带已应用修订与目录变更代次；完成后校验并推进揭示队列。
+    /// 将目录加入统一的有界惰性加载队列；`high_priority` 为真时插到队首（如 Locate Reveal）。
+    pub(super) fn enqueue_lazy_load(
+        &mut self,
+        dir: &Path,
+        parent_ignored: bool,
+        high_priority: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.applied_revision != self.tree_revision {
+            return;
+        }
+        let dir_key = path_identity_key(dir);
+        if self.loading_dirs.contains(&dir_key) {
+            return;
+        }
+        if let Some(pos) = self
+            .lazy_load_queue
+            .iter()
+            .position(|(queued, _)| path_identity_key(queued) == dir_key)
+        {
+            if high_priority
+                && pos > 0
+                && let Some(entry) = self.lazy_load_queue.remove(pos)
+            {
+                self.lazy_load_queue.push_front(entry);
+            }
+            return;
+        }
+        if high_priority {
+            self.lazy_load_queue
+                .push_front((dir.to_path_buf(), parent_ignored));
+        } else {
+            self.lazy_load_queue
+                .push_back((dir.to_path_buf(), parent_ignored));
+        }
+        self.drain_lazy_load_queue(cx);
+    }
+
+    /// 在 `MAX_CONCURRENT_LAZY_LOADS` 上限内持续从统一队列启动后台加载任务。
+    pub(super) fn drain_lazy_load_queue(&mut self, cx: &mut Context<Self>) {
+        if self.applied_revision != self.tree_revision {
+            return;
+        }
+        while self.loading_dirs.len() < MAX_CONCURRENT_LAZY_LOADS {
+            let Some((dir, parent_ignored)) = self.lazy_load_queue.pop_front() else {
+                break;
+            };
+            self.start_lazy_load_task(&dir, parent_ignored, cx);
+        }
+    }
+
+    /// 为指定目录启动后台惰性加载（经统一队列限流），携带已应用修订与目录变更代次。
     pub(super) fn spawn_lazy_load_for_dir(
         &mut self,
         dir: &Path,
         parent_ignored: bool,
         cx: &mut Context<Self>,
     ) {
+        self.enqueue_lazy_load(dir, parent_ignored, false, cx);
+    }
+
+    /// 实际派发单个后台惰性加载任务；调用方须确保并发数低于 `MAX_CONCURRENT_LAZY_LOADS`。
+    fn start_lazy_load_task(&mut self, dir: &Path, parent_ignored: bool, cx: &mut Context<Self>) {
         // 全量扫描在途时不启动惰性加载，扫描应用后由 reconcile 按新 applied_revision 统一补载。
         if self.applied_revision != self.tree_revision {
             return;
@@ -190,7 +246,12 @@ impl WorkspaceSidebarView {
                         return;
                     }
                     view.loading_dirs.remove(&dir_key);
-                    let dir_id = file_node_id(&dir_path_clone);
+                    let dir_id = view
+                        .file_tree
+                        .as_ref()
+                        .and_then(|tree| find_node_by_path(tree, &dir_path_clone))
+                        .map(|node| node.id.clone())
+                        .unwrap_or_else(|| file_node_id(&dir_path_clone));
                     let current_version = view
                         .dir_mutation_versions
                         .get(&dir_key)
@@ -201,8 +262,9 @@ impl WorkspaceSidebarView {
                         view.rebuild_visible_rows();
                         // 用户已折叠该目录时不再重载，避免浪费后台 I/O。
                         if view.expanded.contains(&dir_id) {
-                            view.spawn_lazy_load_for_dir(&dir_path_clone, parent_ignored, cx);
+                            view.enqueue_lazy_load(&dir_path_clone, parent_ignored, false, cx);
                         }
+                        view.drain_lazy_load_queue(cx);
                         view.reconcile_expanded_unloaded_dirs(cx);
                         cx.notify();
                         return;
@@ -215,6 +277,7 @@ impl WorkspaceSidebarView {
                                 view.truncated_dir_ids.remove(&dir_id);
                             }
                             view.merge_lazy_children(&dir_path_clone, children);
+                            view.drain_lazy_load_queue(cx);
                             view.reconcile_expanded_unloaded_dirs(cx);
                             view.advance_pending_reveal(cx);
                         }
@@ -226,6 +289,7 @@ impl WorkspaceSidebarView {
                             }) {
                                 view.pending_reveal_target = None;
                             }
+                            view.drain_lazy_load_queue(cx);
                             view.reconcile_expanded_unloaded_dirs(cx);
                         }
                     }
@@ -235,20 +299,13 @@ impl WorkspaceSidebarView {
         .detach();
     }
 
-    /// 对当前可见展开且尚未加载的目录补发惰性加载（受并发上限约束），用于扫描应用与加载完成后的对账。
+    /// 对当前可见展开且尚未加载的目录补发惰性加载（经统一队列限流），用于扫描应用与加载完成后的对账。
     pub(super) fn reconcile_expanded_unloaded_dirs(&mut self, cx: &mut Context<Self>) {
         if self.applied_revision != self.tree_revision {
             return;
         }
-        let mut budget = MAX_CONCURRENT_LAZY_LOADS.saturating_sub(self.loading_dirs.len());
-        if budget == 0 {
-            return;
-        }
         let mut candidates = Vec::new();
         for row in self.cached_visible_rows.iter() {
-            if budget == 0 {
-                break;
-            }
             if !(row.expanded && !row.children_loaded) {
                 continue;
             }
@@ -260,10 +317,9 @@ impl WorkspaceSidebarView {
                 continue;
             }
             candidates.push((path.clone(), row.ignored));
-            budget -= 1;
         }
         for (path, ignored) in candidates {
-            self.spawn_lazy_load_for_dir(&path, ignored, cx);
+            self.enqueue_lazy_load(&path, ignored, false, cx);
         }
     }
 
@@ -279,9 +335,10 @@ impl WorkspaceSidebarView {
             })
     }
 
-    /// 返回指定目录是否正处于后台惰性加载中。
+    /// 返回指定目录是否正处于后台惰性加载或排队中。
     pub(super) fn is_dir_loading(&self, path: &Path) -> bool {
-        self.loading_dirs.contains(&path_identity_key(path))
+        let key = path_identity_key(path);
+        self.loading_dirs.contains(&key)
     }
 
     /// 递增父目录的创建/删除变更代次，使旧惰性加载结果失效并触发重载。
@@ -291,12 +348,28 @@ impl WorkspaceSidebarView {
         *entry = entry.wrapping_add(1);
     }
 
-    /// 将惰性加载的子节点合并到树中对应目录节点并同步刷新扁平可见行缓存。
+    /// 将惰性加载的子节点合并到树中对应目录节点，同步补齐 `all_files` 索引并刷新可见行缓存。
     fn merge_lazy_children(&mut self, dir: &Path, children: Vec<WorkspaceTreeNode>) {
-        let Some(tree) = self.file_tree.as_mut() else {
-            return;
-        };
-        if let Some(node) = find_node_by_path_mut(tree, dir) {
+        let mut index_changed = false;
+        for child in &children {
+            if !child.is_directory() && !child.ignored {
+                let path = child.path();
+                if !self
+                    .all_files
+                    .iter()
+                    .any(|existing| path_identity_eq(existing, path))
+                {
+                    self.all_files.push(path.to_path_buf());
+                    index_changed = true;
+                }
+            }
+        }
+        if index_changed {
+            self.file_index_revision = self.file_index_revision.wrapping_add(1);
+        }
+        if let Some(tree) = self.file_tree.as_mut()
+            && let Some(node) = find_node_by_path_mut(tree, dir)
+        {
             node.children = children;
             node.children_loaded = true;
             node.has_children = !node.children.is_empty();

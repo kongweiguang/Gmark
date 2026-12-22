@@ -9,9 +9,11 @@
 //! - 关闭或执行命令后，焦点准确恢复到进入面板前的 `focused_item.focus_handle(cx)`，再经 `Workbench`
 //!   统一派发 `DocumentCommand` 或壳层动作。
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use gmark_document_core::DocumentCapabilities;
+use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_plugin_sdk::PluginContributionRegistry;
 use gmark_ui::text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, WeakEntity, Window,
@@ -20,7 +22,8 @@ use gpui::{
 
 use crate::chrome::command_palette_catalog::{
     PaletteAction, PaletteCommandDescriptor, ResolvedPaletteCommand, ShellChromeAction,
-    default_command_palette_catalog_localized, filter_resolved_commands, resolve_palette_commands,
+    default_command_palette_catalog_localized, filter_resolved_commands, is_descriptor_allowed,
+    merge_and_resolve_palette_commands, resolve_palette_commands,
 };
 use crate::contracts::CommandDispatchResult;
 use crate::i18n::current_i18n;
@@ -34,6 +37,23 @@ pub use crate::chrome::command_palette_render::{
 
 /// 壳层动作分发回调类型。
 pub type ShellActionCallback = Arc<dyn Fn(ShellChromeAction, &mut Window, &mut App) + Send + Sync>;
+
+/// 为命令面板与菜单栏提供实时禁用插件 ID 集合的回调。
+pub type DisabledPluginsProvider = Arc<dyn Fn(&App) -> BTreeSet<String> + Send + Sync>;
+
+enum DisabledPluginsSource {
+    Static(BTreeSet<String>),
+    Provider(DisabledPluginsProvider),
+}
+
+impl DisabledPluginsSource {
+    fn resolve(&self, cx: &App) -> BTreeSet<String> {
+        match self {
+            Self::Static(set) => set.clone(),
+            Self::Provider(provider) => provider(cx),
+        }
+    }
+}
 
 /// 命令面板执行结果，便于调用方与集成测试验证精准派发与禁用拦截。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +75,9 @@ pub struct CommandPaletteView {
     pub(super) focus_handle: FocusHandle,
     catalog: Vec<PaletteCommandDescriptor>,
     uses_default_catalog: bool,
+    contribution_registry: Option<Arc<PluginContributionRegistry>>,
+    disabled_plugins: DisabledPluginsSource,
+    snippet_commands: Vec<PaletteCommandDescriptor>,
     pub(super) resolved: Vec<ResolvedPaletteCommand>,
     pub(super) filtered: Vec<usize>,
     pub(super) selected: usize,
@@ -115,6 +138,9 @@ impl CommandPaletteView {
             focus_handle,
             catalog,
             uses_default_catalog: false,
+            contribution_registry: None,
+            disabled_plugins: DisabledPluginsSource::Static(BTreeSet::new()),
+            snippet_commands: Vec::new(),
             resolved,
             filtered,
             selected,
@@ -128,6 +154,49 @@ impl CommandPaletteView {
     /// 注册窗口级壳层动作回调（如打开 QuickOpen、切换侧栏、检查更新等）。
     pub fn set_on_shell_action(&mut self, callback: ShellActionCallback) {
         self.on_shell_action = Some(callback);
+    }
+
+    /// 注入插件命令贡献注册表，并立即刷新当前解析列表。
+    pub fn set_contribution_registry(
+        &mut self,
+        registry: Arc<PluginContributionRegistry>,
+        cx: &mut Context<Self>,
+    ) {
+        self.contribution_registry = Some(registry);
+        self.refresh_from_focused_pane(cx);
+    }
+
+    /// 设置静态禁用插件集合（覆盖此前的 provider），并立即刷新当前解析列表。
+    pub fn set_disabled_plugins(&mut self, disabled: BTreeSet<String>, cx: &mut Context<Self>) {
+        self.disabled_plugins = DisabledPluginsSource::Static(disabled);
+        self.refresh_from_focused_pane(cx);
+    }
+
+    /// 注册动态禁用插件查询回调（每次刷新与执行前实时读取）。
+    pub fn set_disabled_plugins_provider(&mut self, provider: DisabledPluginsProvider) {
+        self.disabled_plugins = DisabledPluginsSource::Provider(provider);
+    }
+
+    /// 一次性设置插件贡献注册表与静态禁用插件集合，避免两次重复刷新。
+    pub fn set_plugin_policy(
+        &mut self,
+        registry: Arc<PluginContributionRegistry>,
+        disabled: BTreeSet<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.contribution_registry = Some(registry);
+        self.disabled_plugins = DisabledPluginsSource::Static(disabled);
+        self.refresh_from_focused_pane(cx);
+    }
+
+    /// 注入可从命令面板启动的用户片段命令列表，并立即刷新当前解析列表。
+    pub fn set_snippet_commands(
+        &mut self,
+        commands: Vec<PaletteCommandDescriptor>,
+        cx: &mut Context<Self>,
+    ) {
+        self.snippet_commands = commands;
+        self.refresh_from_focused_pane(cx);
     }
 
     /// 返回底层 `TextInput` 过滤框实体句柄（零 `Block` 依赖）。
@@ -173,11 +242,13 @@ impl CommandPaletteView {
     ///
     /// 若 `OverlayStack` 当前存在模态弹窗，遵循窗口级互斥不变量拒绝打开并返回 `false`。
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((capabilities, restore_focus)) = self.read_focused_pane_context(cx) else {
+        let Some((capabilities, format_id, restore_focus)) = self.read_focused_pane_context(cx)
+        else {
             return false;
         };
+        let disabled = self.disabled_plugins.resolve(cx);
         self.sync_localized_copy(cx);
-        self.resolved = resolve_palette_commands(&self.catalog, capabilities);
+        self.resolved = self.resolve_current(capabilities, format_id.as_ref(), &disabled);
         self.input
             .update(cx, |input, cx| input.set_text_silent("", cx));
         self.filtered = filter_resolved_commands(&self.resolved, "");
@@ -204,9 +275,11 @@ impl CommandPaletteView {
 
     /// 仅在能力变化时同步命令；保留仍可用的选中项，避免通知形成无限刷新。
     pub fn refresh_from_focused_pane(&mut self, cx: &mut Context<Self>) {
-        let Some((capabilities, restore_focus)) = self.read_focused_pane_context(cx) else {
+        let Some((capabilities, format_id, restore_focus)) = self.read_focused_pane_context(cx)
+        else {
             return;
         };
+        let disabled = self.disabled_plugins.resolve(cx);
         let previous = self
             .filtered
             .get(self.selected)
@@ -214,7 +287,7 @@ impl CommandPaletteView {
             .map(|entry| entry.descriptor.id.clone());
         self.sync_localized_copy(cx);
         let query = self.input.read(cx).text().to_owned();
-        self.resolved = resolve_palette_commands(&self.catalog, capabilities);
+        self.resolved = self.resolve_current(capabilities, format_id.as_ref(), &disabled);
         self.filtered = filter_resolved_commands(&self.resolved, &query);
         self.selected = previous
             .and_then(|id| {
@@ -332,8 +405,11 @@ impl CommandPaletteView {
             self.open = false;
             self.restore_focus = None;
             cx.notify();
-        } else if let Some((capabilities, restore_focus)) = self.read_focused_pane_context(cx) {
-            if resolve_palette_commands(&self.catalog, capabilities) != self.resolved {
+        } else if let Some((capabilities, format_id, restore_focus)) =
+            self.read_focused_pane_context(cx)
+        {
+            let disabled = self.disabled_plugins.resolve(cx);
+            if self.resolve_current(capabilities, format_id.as_ref(), &disabled) != self.resolved {
                 self.refresh_from_focused_pane(cx);
             } else {
                 self.restore_focus = restore_focus;
@@ -380,6 +456,21 @@ impl CommandPaletteView {
             return CommandPaletteExecution::NoSelection;
         };
         if !entry.enabled {
+            return CommandPaletteExecution::Disabled(entry.descriptor.id);
+        }
+        // P1: 执行前重新读取实时插件禁用策略与焦点窗格能力，杜绝打开面板后状态漂移导致的越权派发。
+        let Some((live_caps, live_format, _)) = self.read_focused_pane_context(cx) else {
+            return CommandPaletteExecution::NoSelection;
+        };
+        let disabled = self.disabled_plugins.resolve(cx);
+        if !is_descriptor_allowed(
+            &entry.descriptor,
+            live_caps,
+            live_format.as_ref(),
+            self.contribution_registry.as_deref(),
+            &disabled,
+        ) {
+            self.refresh_from_focused_pane(cx);
             return CommandPaletteExecution::Disabled(entry.descriptor.id);
         }
 
@@ -444,10 +535,26 @@ impl CommandPaletteView {
         }
     }
 
+    fn resolve_current(
+        &self,
+        capabilities: DocumentCapabilities,
+        format_id: Option<&FormatId>,
+        disabled_plugins: &BTreeSet<String>,
+    ) -> Vec<ResolvedPaletteCommand> {
+        merge_and_resolve_palette_commands(
+            &self.catalog,
+            self.contribution_registry.as_deref(),
+            &self.snippet_commands,
+            capabilities,
+            format_id,
+            disabled_plugins,
+        )
+    }
+
     fn read_focused_pane_context(
         &self,
         cx: &App,
-    ) -> Option<(DocumentCapabilities, Option<FocusHandle>)> {
+    ) -> Option<(DocumentCapabilities, Option<FormatId>, Option<FocusHandle>)> {
         let wb = self.workbench.upgrade()?;
         let wb_ref = wb.read(cx);
         let focused_item = wb_ref.focused_item();
@@ -455,10 +562,11 @@ impl CommandPaletteView {
             .as_ref()
             .map(|item| item.capabilities(cx))
             .unwrap_or_default();
+        let format_id = focused_item.as_ref().map(|item| item.format_id());
         let restore_focus = focused_item
             .map(|item| item.focus_handle(cx))
             .or_else(|| Some(wb_ref.focus_handle(cx)));
-        Some((capabilities, restore_focus))
+        Some((capabilities, format_id, restore_focus))
     }
 
     fn build_overlay_snapshot(&self, cx: &App) -> CommandPaletteOverlay {

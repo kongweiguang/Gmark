@@ -130,7 +130,7 @@ impl EditorSettingsState {
             status_bar: StatusBarSettingsState::from(&preferences.status_bar),
             default_view_modes: preferences.default_view_modes.normalized(),
             default_new_file_format: preferences.default_new_file_format,
-            export: preferences.export,
+            export: preferences.export.clone(),
             typst: preferences.typst,
         }
     }

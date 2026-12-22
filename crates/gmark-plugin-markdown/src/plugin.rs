@@ -18,10 +18,10 @@ use gmark_document_core::{
 };
 use gmark_document_runtime::DocumentId;
 use gmark_plugin_sdk::{
-    AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
-    DocumentCommand, DocumentEditBlock, DocumentOpenRequest, DocumentPluginFactory, ExportPayload,
-    OutlineContribution, PaneItemEventSink, PaneItemHandle, PaneItemId, PanePersistencePolicy,
-    PreparedSave, SaveMode, StatusBarContribution,
+    AnyPaneItem, CommandContribution, CommandDispatchResult, CommandId, DetachGuard,
+    DetachedPaneState, DiscardOutcome, DocumentCommand, DocumentEditBlock, DocumentOpenRequest,
+    DocumentPluginFactory, ExportPayload, OutlineContribution, PaneItemEventSink, PaneItemHandle,
+    PaneItemId, PanePersistencePolicy, PluginId, PreparedSave, SaveMode, StatusBarContribution,
 };
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
 use gpui::{
@@ -410,6 +410,45 @@ impl DocumentPluginFactory for MarkdownPluginFactory {
     ) -> Result<AnyPaneItem> {
         self.create_markdown_handle(open, cx)
             .map(MarkdownPaneItemHandle::into_any)
+    }
+
+    fn command_contributions(&self) -> Vec<CommandContribution> {
+        use gmark_plugin_sdk::contributions::CommandCapability;
+        let plugin_id = Some(PluginId::new("gmark.markdown"));
+        let category = Some(SharedString::from("Markdown"));
+        let format_ids = vec![FormatId::MARKDOWN];
+        vec![
+            CommandContribution {
+                id: CommandId::new("markdown:toggle_focus_mode"),
+                plugin_id: plugin_id.clone(),
+                title: SharedString::from("Toggle Focus Mode"),
+                category: category.clone(),
+                shortcut: None,
+                command: DocumentCommand::Custom("markdown:toggle_focus_mode".to_owned()),
+                format_ids: format_ids.clone(),
+                capability: CommandCapability::Always,
+            },
+            CommandContribution {
+                id: CommandId::new("markdown:toggle_typewriter_mode"),
+                plugin_id: plugin_id.clone(),
+                title: SharedString::from("Toggle Typewriter Mode"),
+                category: category.clone(),
+                shortcut: None,
+                command: DocumentCommand::Custom("markdown:toggle_typewriter_mode".to_owned()),
+                format_ids: format_ids.clone(),
+                capability: CommandCapability::Always,
+            },
+            CommandContribution {
+                id: CommandId::new("markdown:insert_resource"),
+                plugin_id,
+                title: SharedString::from("Insert Resource"),
+                category,
+                shortcut: None,
+                command: DocumentCommand::InsertResource,
+                format_ids,
+                capability: CommandCapability::Editable,
+            },
+        ]
     }
 }
 

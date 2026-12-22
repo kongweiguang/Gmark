@@ -335,6 +335,11 @@ impl SvgDocumentView {
             target
         };
         let changed = self.mode != effective;
+        if self.mode == SvgViewMode::Split && effective != SvgViewMode::Split {
+            self.split_host.update(cx, |host, cx| {
+                host.cancel_drag(cx);
+            });
+        }
         self.mode = effective;
         let in_split = effective == SvgViewMode::Split;
         if effective != SvgViewMode::Source {

@@ -25,6 +25,7 @@ mod modal_diagram_drop;
 mod navigation_runtime;
 mod render;
 mod resize_drag;
+mod resize_handles;
 mod shared_chrome_slot;
 pub mod sidebar_layout;
 mod symbol_nav;
@@ -63,6 +64,7 @@ pub use empty_state::{
     EMPTY_RECENT_PATH_FONT_SIZE, EMPTY_SECTION_FONT_SIZE, EMPTY_SHORTCUT_FONT_SIZE,
     EMPTY_SUBTITLE_FONT_SIZE, EMPTY_TITLE_FONT_SIZE, EmptyWorkbenchActionItem,
     EmptyWorkbenchActionKind, EmptyWorkbenchModel, EmptyWorkbenchRecentItem, EmptyWorkbenchView,
+    effective_default_new_file_format,
 };
 pub use gmark_plugin_sdk::ClosedTabRecord;
 pub use hooks::{
@@ -315,6 +317,17 @@ impl Workbench {
         if let Some(path) = request.path.as_deref()
             && let Some((existing_pane, existing_tab)) = self.pane_tree.find_tab_by_path(path, cx)
         {
+            let is_stale_failure = self
+                .pane_tree
+                .tab(existing_pane, existing_tab)
+                .is_some_and(|entry| entry.item.format_id() == FormatId::OPEN_FAILURE);
+            if !is_stale_failure || request.format_id == FormatId::OPEN_FAILURE {
+                self.set_active_tab(existing_pane, existing_tab, window, cx)?;
+                return Ok((existing_pane, existing_tab));
+            }
+            crate::settings::GlobalEditorSettings::apply_default_view_to_request(&mut request, cx);
+            let item = self.factories.create_item(request, window, cx)?;
+            let _ = self.replace_tab_item(existing_pane, existing_tab, item, window, cx)?;
             self.set_active_tab(existing_pane, existing_tab, window, cx)?;
             return Ok((existing_pane, existing_tab));
         }
@@ -337,9 +350,9 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(PaneId, TabId)> {
-        let preferred = crate::settings::GlobalEditorSettings::default_new_file_format(cx);
-        let format_id = if self.factories.factory_for(&preferred).is_some() {
-            preferred
+        let effective = effective_default_new_file_format(cx);
+        let format_id = if self.factories.factory_for(&effective).is_some() {
+            effective
         } else {
             FormatId::MARKDOWN
         };
@@ -394,6 +407,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), PaneError> {
+        self.cancel_all_window_resize_drags(window, cx);
         let navigation_checkpoint = self.capture_navigation_checkpoint(cx);
         self.pane_tree.set_active_tab(pane_id, tab_id)?;
         self.record_navigation_focus_change(navigation_checkpoint, cx);

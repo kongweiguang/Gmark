@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 use gpui::{AppContext as _, Context, Window};
 
 use super::pane_sync::collect_open_tab_replace_states;
+use super::paths::{path_identity_key, paths_match};
 use super::replace::{WorkspaceReplaceReport, execute_workspace_replace, plan_workspace_replace};
 use super::routing::WorkspaceAction;
 use super::view::WorkspaceSidebarView;
+use super::view_search::WorkspaceReplacePhase;
 
 impl WorkspaceSidebarView {
     /// 点击替换结果中因脏态跳过的文件，直接跳转到该打开标签以便保存。
@@ -48,10 +50,9 @@ impl WorkspaceSidebarView {
         self.request_replace_for_files(vec![path], cx);
     }
 
-    /// 取消当前待确认替换计划。
+    /// 取消当前待确认替换计划（若仍在规划中则同步失效在途规划结果）。
     pub fn cancel_pending_replace(&mut self, cx: &mut Context<Self>) {
-        self.search_panel.pending_replace_needs_focus = false;
-        if self.search_panel.pending_replace.take().is_some() {
+        if self.invalidate_pending_replace_plan() {
             cx.notify();
         }
     }
@@ -63,14 +64,42 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 执行已确认的跨文件替换计划：后台原子落盘 -> 发 `WorkspaceAction::FilesReplaced` -> 重跑搜索。
+    /// 执行已确认的跨文件替换计划：确认瞬间复检脏标签，写盘完成对账跨切根保持投递。
+    ///
+    /// 任务通过 `detach()` 与 `replace_task` 槽位解耦，防止用户写盘中途切换工作区根时丢弃
+    /// `WorkspaceAction::FilesReplaced`，导致已打开的旧工作区干净标签未重载。
     pub fn confirm_pending_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search_panel.replace_running {
             return;
         }
-        let Some(plan) = self.search_panel.pending_replace.take() else {
+        let Some(mut plan) = self.search_panel.pending_replace.take() else {
             return;
         };
+        // 确认瞬间再次采集全 PaneTree 脏态，隔离确认对话框打开期间新产生未保存编辑的文件。
+        let current_open_tabs = self
+            .workbench
+            .as_ref()
+            .and_then(|weak| weak.upgrade())
+            .map(|wb| collect_open_tab_replace_states(wb.read(cx).pane_tree(), cx))
+            .unwrap_or_default();
+        let mut remaining_targets = Vec::with_capacity(plan.targets.len());
+        for target in plan.targets.drain(..) {
+            let became_dirty = current_open_tabs
+                .iter()
+                .any(|tab| tab.dirty && paths_match(&tab.path, &target.path));
+            if became_dirty {
+                if !plan
+                    .skipped_dirty
+                    .iter()
+                    .any(|p| paths_match(p, &target.path))
+                {
+                    plan.skipped_dirty.push(target.path);
+                }
+            } else {
+                remaining_targets.push(target);
+            }
+        }
+        plan.targets = remaining_targets;
         if plan.targets.is_empty() {
             self.search_panel.last_replace_report = Some(WorkspaceReplaceReport {
                 skipped_dirty: plan.skipped_dirty,
@@ -80,22 +109,18 @@ impl WorkspaceSidebarView {
             return;
         }
 
+        let origin_root_key = path_identity_key(&plan.root);
         let generation = self.search_panel.replace_generation.wrapping_add(1);
         self.search_panel.replace_generation = generation;
         self.search_panel.replace_running = true;
+        self.search_panel.replace_phase = WorkspaceReplacePhase::Executing;
         self.search_panel.last_replace_report = None;
-        self.search_panel.replace_task = Some(cx.spawn_in(window, async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let report = cx
                 .background_spawn(async move { execute_workspace_replace(&plan) })
                 .await;
             let _ = this.update_in(cx, |view, window, cx| {
-                if view.search_panel.replace_generation != generation {
-                    return;
-                }
-                view.search_panel.replace_task = None;
-                view.search_panel.replace_running = false;
                 let replaced_paths = report.replaced_files.clone();
-                view.search_panel.last_replace_report = Some(report);
                 if !replaced_paths.is_empty() {
                     view.emit_action(
                         WorkspaceAction::FilesReplaced {
@@ -104,11 +129,24 @@ impl WorkspaceSidebarView {
                         window,
                         cx,
                     );
+                }
+                let same_root = view.root.as_deref().map(path_identity_key).as_deref()
+                    == Some(origin_root_key.as_str());
+                if !same_root || view.search_panel.replace_generation != generation {
+                    return;
+                }
+                view.search_panel.replace_task = None;
+                view.search_panel.replace_running = false;
+                view.search_panel.replace_phase = WorkspaceReplacePhase::Idle;
+                let has_replaced = !report.replaced_files.is_empty();
+                view.search_panel.last_replace_report = Some(report);
+                if has_replaced {
                     view.rerun_search_if_active(cx);
                 }
                 cx.notify();
             });
-        }));
+        })
+        .detach();
         cx.notify();
     }
 
@@ -135,6 +173,7 @@ impl WorkspaceSidebarView {
         let generation = self.search_panel.replace_generation.wrapping_add(1);
         self.search_panel.replace_generation = generation;
         self.search_panel.replace_running = true;
+        self.search_panel.replace_phase = WorkspaceReplacePhase::Planning;
         self.search_panel.pending_replace = None;
         self.search_panel.replace_task = Some(cx.spawn(async move |this, cx| {
             let planned = cx
@@ -155,6 +194,7 @@ impl WorkspaceSidebarView {
                 }
                 view.search_panel.replace_task = None;
                 view.search_panel.replace_running = false;
+                view.search_panel.replace_phase = WorkspaceReplacePhase::Idle;
                 match planned {
                     Ok(plan) => {
                         view.search_panel.pending_replace = Some(plan);

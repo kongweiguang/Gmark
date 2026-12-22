@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use gmark_config::SnippetScope;
 use gmark_plugin_sdk::workspace_commands::{
     parse_jump_heading_anchor_command, parse_jump_line_command, parse_outline_jump_command,
     parse_path_deleted_command, parse_path_renamed_command,
@@ -13,9 +14,11 @@ use gmark_plugin_sdk::workspace_commands::{
 use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent};
 use gmark_plugin_source::{
     SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND, SOURCE_SELECT_ALL_COMMAND,
+    parse_insert_snippet_command,
 };
 use gpui::{Context, Window};
 
+use crate::blocks::{MarkdownSnippetProvider, clamp_utf8_boundary};
 use crate::i18n::markdown_strings;
 use crate::link_completion::parse_link_complete_command;
 use crate::markdown::table::TableColumnAlignment;
@@ -23,6 +26,7 @@ use crate::view_state::{MarkdownTabIdentity, SharedMarkdownViewState};
 
 use super::MarkdownView;
 use super::io::MarkdownSaveMode;
+use super::mode::MarkdownViewMode;
 
 const TABLE_INSERT_MODAL_PREFIX: &str = "markdown:table_insert:";
 const TABLE_INSERT_EXEC_PREFIX: &str = "markdown:insert_table:";
@@ -87,6 +91,9 @@ impl MarkdownView {
                     cx,
                 )
             });
+        }
+        if let Some(qualified_id) = parse_insert_snippet_command(custom) {
+            return self.dispatch_insert_snippet_command(custom, qualified_id, window, cx);
         }
         let wrapped = DocumentCommand::Custom(custom.to_owned());
         if let Some((source_line, entry_id)) = self.resolve_outline_jump_target(custom, cx) {
@@ -203,6 +210,74 @@ impl MarkdownView {
         }
 
         CommandDispatchResult::Unsupported(format!("unknown markdown custom command: {custom}"))
+    }
+
+    /// 统一路由命令面板发来的 `source:insert_snippet:*` / `typst:insert_snippet:*` 命令。
+    fn dispatch_insert_snippet_command(
+        &mut self,
+        custom: &str,
+        qualified_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CommandDispatchResult {
+        match self.view_mode {
+            MarkdownViewMode::Source | MarkdownViewMode::Split => {
+                self.source_surface.update(cx, |source, cx| {
+                    source.dispatch_document_command(
+                        DocumentCommand::Custom(custom.to_owned()),
+                        window,
+                        cx,
+                    )
+                })
+            }
+            MarkdownViewMode::Preview => CommandDispatchResult::Unsupported(format!(
+                "cannot insert snippet '{qualified_id}' in preview mode"
+            )),
+            MarkdownViewMode::Live => {
+                if self.is_rendered_read_only() {
+                    return CommandDispatchResult::Unsupported(format!(
+                        "cannot insert snippet '{qualified_id}' in read-only mode"
+                    ));
+                }
+                let Some(entry) = MarkdownSnippetProvider::find_markdown_entry(qualified_id, cx)
+                else {
+                    let msg = format!("markdown plugin could not find snippet '{qualified_id}'");
+                    self.emit_notice_deferred(NoticeLevel::Warning, msg.clone(), window, cx);
+                    return CommandDispatchResult::Unsupported(msg);
+                };
+                if !entry.matches_scope(SnippetScope::Markdown, None) {
+                    let msg = format!("snippet '{qualified_id}' does not match Markdown scope");
+                    self.emit_notice_deferred(NoticeLevel::Warning, msg.clone(), window, cx);
+                    return CommandDispatchResult::Unsupported(msg);
+                }
+                let Some(block) = self.active_editable_block(cx) else {
+                    return CommandDispatchResult::Ignored;
+                };
+                let trigger_range = {
+                    let blk = block.read(cx);
+                    let display = blk.display_text();
+                    let start = clamp_utf8_boundary(display, blk.selected_range.start);
+                    let end = clamp_utf8_boundary(display, blk.selected_range.end);
+                    start.min(end)..start.max(end)
+                };
+                match self.execute_slash_snippet_checked(
+                    block.entity_id(),
+                    &block,
+                    &entry,
+                    trigger_range,
+                    cx,
+                ) {
+                    Ok(()) => {
+                        self.emit_dirty_changed(window, cx);
+                        CommandDispatchResult::Handled
+                    }
+                    Err(msg) => {
+                        self.emit_notice_deferred(NoticeLevel::Error, msg.clone(), window, cx);
+                        CommandDispatchResult::Unsupported(msg)
+                    }
+                }
+            }
+        }
     }
 
     fn dispatch_document_protocol_custom(

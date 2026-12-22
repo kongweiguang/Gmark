@@ -238,6 +238,11 @@ pub enum BlockEvent {
         command: SlashCommand,
         trigger_range: Range<usize>,
     },
+    /// Execute a declarative Markdown snippet selected from the rendered `/` menu.
+    RequestInsertSnippet {
+        entry: gmark_config::SnippetEntry,
+        trigger_range: Range<usize>,
+    },
     /// Execute a contextual editing command whose structural effect belongs to the editor.
     RequestEditingCommand { command: EditingCommandId },
     /// Left-gutter `+` clicked: insert an empty paragraph below this block and open the `/` menu.

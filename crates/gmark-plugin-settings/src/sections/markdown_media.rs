@@ -7,18 +7,17 @@
 
 use std::rc::Rc;
 
-use gmark_config::{
-    AttachmentDisplayMode, ExportEnginePreference, ImageDisplayMode, ImagePasteBehavior,
-};
+use gmark_config::{AttachmentDisplayMode, ImageDisplayMode, ImagePasteBehavior};
 use gmark_plugin_sdk::NoticeLevel;
 use gmark_ui::{
     controls::{Button, ButtonSize, ButtonVariant},
-    theme::{Theme, workbench::ResolvedVisualPreferences},
+    theme::{Theme, ThemeManager, workbench::ResolvedVisualPreferences},
 };
 use gpui::*;
 
 use crate::i18n::SettingsI18n;
 use crate::model::matches_query;
+use crate::sections::export_rows::render_export_rows;
 use crate::sections::style_cards::render_markdown_style_block;
 use crate::state::SettingsView;
 use crate::ui::{
@@ -140,13 +139,22 @@ pub(crate) fn render(
 
     // 2. Markdown 样式预设卡片网格（直接平铺于小标题下方，零卡片套卡片）
     let style_group_title = i18n.text("group_markdown_styles");
-    if matches_query(
-        query,
-        &[
-            &style_group_title,
-            "markdown style preset default editorial compact import export 样式 预设 排版",
-        ],
-    ) {
+    let custom_style_hit = !query.trim().is_empty()
+        && cx.try_global::<ThemeManager>().is_some_and(|manager| {
+            manager
+                .available_markdown_styles()
+                .into_iter()
+                .any(|style| !style.is_builtin && matches_query(query, &[&style.id, &style.name]))
+        });
+    if custom_style_hit
+        || matches_query(
+            query,
+            &[
+                &style_group_title,
+                "markdown style preset default editorial compact import export 样式 预设 排版",
+            ],
+        )
+    {
         blocks.push(render_markdown_style_block(
             view,
             style_group_title,
@@ -355,99 +363,9 @@ fn render_media_and_insert_rows(
                 SelectAppearance {
                     theme,
                     visual_prefs,
+                    disabled: false,
                 },
                 cx,
-            ),
-            theme,
-        ));
-    }
-
-    rows
-}
-
-/// 渲染导出主题配色跟随开关与 PDF/图片导出引擎分段选择器。
-fn render_export_rows(
-    view: &SettingsView,
-    query: &str,
-    theme: &Theme,
-    visual_prefs: ResolvedVisualPreferences,
-    i18n: &SettingsI18n,
-    cx: &Context<SettingsView>,
-) -> Vec<AnyElement> {
-    let export = view.preferences.export;
-    let group_export = i18n.text("group_export");
-    let mut rows = Vec::new();
-
-    let follow_label = i18n.text("label_export_follow_theme");
-    let follow_desc = i18n.text("desc_export_follow_theme");
-    if matches_query(
-        query,
-        &[
-            &group_export,
-            &follow_label,
-            &follow_desc,
-            "export theme color paper light dark pdf png html 导出 导出配色 主题 配色 白底 深色 浅色",
-        ],
-    ) {
-        rows.push(settings_switch_row(
-            "settings-export-follow-theme",
-            Some("icon/ui/palette.svg"),
-            follow_label,
-            follow_desc,
-            export.follow_editor_theme,
-            cx.listener(|this, _, _window, cx| {
-                this.mutate_preferences(
-                    |prefs| prefs.export.follow_editor_theme = !prefs.export.follow_editor_theme,
-                    cx,
-                );
-            }),
-            theme,
-        ));
-    }
-
-    let engine_label = i18n.text("label_export_engine");
-    let engine_desc = i18n.text("desc_export_engine");
-    let opt_typst = i18n.text("opt_export_engine_typst");
-    let opt_browser = i18n.text("opt_export_engine_browser");
-    if matches_query(
-        query,
-        &[
-            &group_export,
-            &engine_label,
-            &engine_desc,
-            &opt_typst,
-            &opt_browser,
-            "export engine pdf png image typst browser chromium 导出 引擎 图片 浏览器",
-        ],
-    ) {
-        let weak_engine = cx.entity().downgrade();
-        rows.push(settings_row(
-            "settings-row-export-engine",
-            Some("icon/ui/file-output.svg"),
-            engine_label,
-            Some(engine_desc.into()),
-            segmented_selector(
-                "settings-export-engine",
-                vec![
-                    SegmentedOption {
-                        value: ExportEnginePreference::Typst,
-                        label: opt_typst.into(),
-                        slug: "typst",
-                    },
-                    SegmentedOption {
-                        value: ExportEnginePreference::Browser,
-                        label: opt_browser.into(),
-                        slug: "browser",
-                    },
-                ],
-                export.engine,
-                Rc::new(move |next, _window, cx| {
-                    let _ = weak_engine.update(cx, |this, cx| {
-                        this.mutate_preferences(|prefs| prefs.export.engine = next, cx);
-                    });
-                }),
-                theme,
-                visual_prefs,
             ),
             theme,
         ));

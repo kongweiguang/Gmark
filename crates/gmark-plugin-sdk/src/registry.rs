@@ -15,6 +15,7 @@ use gmark_document_core::FormatId;
 use gpui::{App, Window};
 use thiserror::Error;
 
+use crate::contributions::CommandContribution;
 use crate::handle::AnyPaneItem;
 use crate::types::DocumentOpenRequest;
 
@@ -33,6 +34,13 @@ pub trait DocumentPluginFactory: Send + Sync {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<AnyPaneItem>;
+
+    /// 返回本插件向命令面板与动作系统声明的扩展命令列表；默认为空。
+    ///
+    /// 通过默认空实现保持既有工厂向后兼容，新增插件可按需覆盖声明命令。
+    fn command_contributions(&self) -> Vec<CommandContribution> {
+        Vec::new()
+    }
 }
 
 /// 工厂注册与完整性校验错误。
@@ -58,6 +66,23 @@ pub enum PluginFactoryRegistryError {
     MissingFactoryForFormat {
         plugin_id: Cow<'static, str>,
         format_id: FormatId,
+    },
+    #[error("registered plugin factory '{plugin_id}' is not declared in plugin descriptors")]
+    UndeclaredFactoryPlugin { plugin_id: Cow<'static, str> },
+    #[error(
+        "plugin factory '{plugin_id}' registers format '{format_id}' not declared under that plugin"
+    )]
+    UndeclaredFormatInRegistry {
+        plugin_id: Cow<'static, str>,
+        format_id: FormatId,
+    },
+    #[error(
+        "format '{format_id}' is declared by plugin '{declared_plugin}' but registered by factory '{factory_plugin}'"
+    )]
+    FormatOwnershipMismatch {
+        format_id: FormatId,
+        declared_plugin: Cow<'static, str>,
+        factory_plugin: Cow<'static, str>,
     },
 }
 
@@ -143,14 +168,54 @@ impl PluginFactoryRegistry {
         Ok(())
     }
 
-    /// 对照 `DocumentPluginRegistry` 校验所有声明的格式均有对应工厂覆盖，杜绝运行时静默回退。
+    /// 对照 `DocumentPluginRegistry` 做 `(plugin_id, format_id)` 双向集合一致性校验。
+    ///
+    /// 先排查已注册工厂中的未声明插件、格式归属错位与多余格式，再排查声明缺失工厂，
+    /// 确保启动期两表精确相等，杜绝静默回退或越权接管格式。
     pub fn validate_content_factories(
         &self,
         descriptors: &DocumentPluginRegistry,
     ) -> Result<(), PluginFactoryRegistryError> {
+        let mut declared_plugins = BTreeSet::new();
+        let mut declared_format_owner = BTreeMap::new();
+        for plugin in descriptors.all() {
+            declared_plugins.insert(plugin.id.as_ref());
+            for format in &plugin.formats {
+                declared_format_owner.insert(format.id.clone(), plugin.id.clone());
+            }
+        }
+
+        let mut registered_pairs = BTreeSet::new();
+        for factory in &self.factories {
+            let plugin_id = factory.descriptor().id.clone();
+            if !declared_plugins.contains(plugin_id.as_ref()) {
+                return Err(PluginFactoryRegistryError::UndeclaredFactoryPlugin { plugin_id });
+            }
+            for format_id in factory.format_ids() {
+                match declared_format_owner.get(format_id) {
+                    Some(declared_plugin) if declared_plugin != &plugin_id => {
+                        return Err(PluginFactoryRegistryError::FormatOwnershipMismatch {
+                            format_id: format_id.clone(),
+                            declared_plugin: declared_plugin.clone(),
+                            factory_plugin: plugin_id,
+                        });
+                    }
+                    None => {
+                        return Err(PluginFactoryRegistryError::UndeclaredFormatInRegistry {
+                            plugin_id,
+                            format_id: format_id.clone(),
+                        });
+                    }
+                    Some(_) => {
+                        registered_pairs.insert((plugin_id.clone(), format_id.clone()));
+                    }
+                }
+            }
+        }
+
         for plugin in descriptors.all() {
             for format in &plugin.formats {
-                if !self.by_format.contains_key(&format.id) {
+                if !registered_pairs.contains(&(plugin.id.clone(), format.id.clone())) {
                     return Err(PluginFactoryRegistryError::MissingFactoryForFormat {
                         plugin_id: plugin.id.clone(),
                         format_id: format.id.clone(),

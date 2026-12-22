@@ -51,33 +51,9 @@ impl Render for Workbench {
 
         let vp = window.viewport_size();
         self.modal_aux.last_window_viewport = Some((f32::from(vp.width), f32::from(vp.height)));
+        self.modal_aux.last_window_id = Some(window.window_handle().window_id());
         let layout = self.sync_and_resolve_layout(window);
-        let mut sidebar_geometry = self.sidebar_geometry_for_layout(window, layout);
-        // 侧栏拖拽预览期间：拖拽侧用 preview_width、对侧冻结在 opposite_effective_width，
-        // 编辑区宽度按起点绝对几何推导（start_editor_width + start_effective_width - preview_width），
-        // 绝不写回插槽偏好，保证 Escape 可干净取消且对侧不跳动、无累积漂移。
-        if let Some(super::resize_drag::WorkbenchResizeDrag::Sidebar {
-            side,
-            preview_width,
-            opposite_effective_width,
-            start_effective_width,
-            start_editor_width,
-            ..
-        }) = &self.modal_aux.resize_drag
-        {
-            match side {
-                super::sidebar_layout::SidebarSide::Workspace => {
-                    sidebar_geometry.effective.workspace = *preview_width;
-                    sidebar_geometry.effective.document = *opposite_effective_width;
-                }
-                super::sidebar_layout::SidebarSide::Document => {
-                    sidebar_geometry.effective.workspace = *opposite_effective_width;
-                    sidebar_geometry.effective.document = *preview_width;
-                }
-            }
-            sidebar_geometry.editor_width =
-                (start_editor_width + start_effective_width - preview_width).max(1.0);
-        }
+        let sidebar_geometry = self.effective_sidebar_geometry(window, layout);
         let mut chrome_snapshot = self.chrome_snapshot(cx);
         chrome_snapshot.effective_workspace_sidebar_open =
             Some(layout.workspace_sidebar != super::SidebarPresentation::Hidden);
@@ -154,8 +130,7 @@ impl Render for Workbench {
         self.modal_aux.last_has_status_bar = status_bar.is_some();
         let resize_backdrop = self.render_resize_drag_backdrop(window, cx);
 
-        let (pane_width, pane_height) =
-            self.pane_tree_container_size(window, theme.dimensions.status_bar_height);
+        let (pane_width, pane_height) = self.pane_tree_container_size(window, cx);
         let pane_tree_element = self.render_pane_node(
             self.pane_tree.root(),
             Vec::new(),
@@ -165,11 +140,13 @@ impl Render for Workbench {
             cx,
         );
 
-        // 在 `wb-pane-tree-container` 内挂载 canvas 边界探针：
-        // 将实测 bounds 写入 `last_pane_tree_bounds`，供 `pane_tree_container_size`
-        // 与方向键焦点导航共享同一份几何真值；仅在尺寸实际变化 > 0.5px 时请求重绘，
-        // 绝不形成无限重绘循环。
+        // 在 `wb-pane-tree-container` 内挂载 canvas 边界探针：每帧同步最新 origin/size，
+        // 仅在非侧栏拖拽期间且尺寸变化 > 0.5px 时请求下一帧重绘，避免拖拽期间双帧冗余。
         let bounds_slot = Rc::clone(&self.modal_aux.last_pane_tree_bounds);
+        let is_sidebar_drag = matches!(
+            self.modal_aux.resize_drag,
+            Some(super::resize_drag::WorkbenchResizeDrag::Sidebar { .. })
+        );
         let bounds_probe = canvas(
             move |bounds, window, _| {
                 let size_changed = match bounds_slot.get() {
@@ -181,8 +158,8 @@ impl Render for Workbench {
                                 > 0.5
                     }
                 };
-                if size_changed {
-                    bounds_slot.set(Some(bounds));
+                bounds_slot.set(Some(bounds));
+                if size_changed && !is_sidebar_drag {
                     window.request_animation_frame();
                 }
             },
@@ -571,13 +548,7 @@ impl Workbench {
                 let divider = self.render_split_divider(*axis, divider_color);
                 // 交互手柄必须挂在分割容器最后：作为绝对覆盖子项压在两块窗格之上，
                 // 否则跨越 1px 分隔线的另一半命中区与强调条会被 second 窗格遮挡。
-                let split_handle = self.render_split_handle(
-                    *axis,
-                    path,
-                    first_span,
-                    theme.dimensions.status_bar_height,
-                    cx,
-                );
+                let split_handle = self.render_split_handle(*axis, path, first_span, cx);
                 match axis {
                     SplitAxis::Horizontal => div()
                         .relative()

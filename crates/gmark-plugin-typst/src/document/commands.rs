@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
+use gmark_config::{MAX_SNIPPET_EXPANDED_BYTES, SnippetExpandError, SnippetScope};
 use gmark_document_core::{SourceSelection, TextEncoding};
 use gmark_plugin_sdk::workspace_commands::{
     parse_jump_line_command, parse_outline_jump_command, parse_path_deleted_command,
@@ -57,6 +58,74 @@ impl TypstSnippetKind {
             "typst.insert.pagebreak" => Some(Self::PageBreak),
             _ => None,
         }
+    }
+
+    /// Returns `true` when this built-in Typst snippet interpolates the active selection.
+    #[must_use]
+    pub const fn uses_selection(self) -> bool {
+        matches!(
+            self,
+            Self::Heading
+                | Self::Bold
+                | Self::Italic
+                | Self::InlineMath
+                | Self::DisplayMath
+                | Self::CodeBlock
+        )
+    }
+
+    /// Expands this built-in snippet while verifying `max_bytes` before allocating output.
+    pub fn try_expand(
+        self,
+        selected: &str,
+        max_bytes: usize,
+    ) -> std::result::Result<(String, std::ops::Range<usize>), SnippetExpandError> {
+        let required = match self {
+            Self::Heading => 2usize.checked_add(selected.len()),
+            Self::Bold | Self::Italic | Self::InlineMath => {
+                let inner_len = if selected.is_empty() {
+                    match self {
+                        Self::Bold => "bold".len(),
+                        Self::Italic => "italic".len(),
+                        Self::InlineMath => "x".len(),
+                        _ => 0,
+                    }
+                } else {
+                    selected.len()
+                };
+                2usize.checked_add(inner_len)
+            }
+            Self::DisplayMath => {
+                let inner_len = if selected.is_empty() {
+                    "E = m c^2".len()
+                } else {
+                    selected.len()
+                };
+                4usize.checked_add(inner_len)
+            }
+            Self::CodeBlock => {
+                if selected.is_empty() {
+                    Some("```typ\n\n```".len())
+                } else {
+                    "```typ\n\n```".len().checked_add(selected.len())
+                }
+            }
+            Self::Table => Some(
+                "#table(\n  columns: 2,\n  [Header 1], [Header 2],\n  [Cell 1], [Cell 2],\n)\n"
+                    .len(),
+            ),
+            Self::Image => Some("#image(\"image.png\", width: 80%)".len()),
+            Self::Outline => Some("#outline()\n".len()),
+            Self::PageBreak => Some("#pagebreak()\n".len()),
+        }
+        .ok_or(SnippetExpandError::Overflow)?;
+        if required > max_bytes {
+            return Err(SnippetExpandError::BudgetExceeded {
+                required,
+                max: max_bytes,
+            });
+        }
+        Ok(self.expand(selected))
     }
 
     /// Computes `(replacement, relative_selection_start..relative_selection_end)` for `selected` text.
@@ -174,13 +243,32 @@ impl TypstDocumentView {
         if self.mode == TypstViewMode::Preview || !self.capabilities(cx).editable {
             return false;
         }
-        let (range, selected) = {
-            let src = self.source.read(cx);
-            let range = src.document().selection().range();
-            let selected = src.selected_text_snapshot(cx).unwrap_or_default();
-            (range, selected)
+        let range = self.source.read(cx).document().selection().range();
+        let selected = if snippet.uses_selection() {
+            match self
+                .source
+                .read(cx)
+                .read_selection_exact(range.clone(), MAX_SNIPPET_EXPANDED_BYTES)
+            {
+                Ok(text) => text,
+                Err(err) => {
+                    let msg = format!("cannot insert Typst snippet: {err}");
+                    self.emit_notice(NoticeLevel::Error, SharedString::from(msg), window, cx);
+                    return false;
+                }
+            }
+        } else {
+            String::new()
         };
-        let (replacement, rel_sel) = snippet.expand(&selected);
+        let (replacement, rel_sel) = match snippet.try_expand(&selected, MAX_SNIPPET_EXPANDED_BYTES)
+        {
+            Ok(result) => result,
+            Err(err) => {
+                let msg = format!("cannot insert Typst snippet: {err}");
+                self.emit_notice(NoticeLevel::Error, SharedString::from(msg), window, cx);
+                return false;
+            }
+        };
         let inserted = self.source.update(cx, |src, cx| {
             src.replace_document_range(range.clone(), &replacement, cx)
         });
@@ -281,6 +369,35 @@ impl TypstDocumentView {
                         "cannot insert Typst snippet '{name}' in current read-only/preview mode"
                     ))
                 }
+            }
+            DocumentCommand::Custom(ref name)
+                if let Some(qualified_id) =
+                    gmark_plugin_source::parse_insert_snippet_command(name) =>
+            {
+                if self.mode == TypstViewMode::Preview || !self.capabilities(cx).editable {
+                    return CommandDispatchResult::Unsupported(format!(
+                        "cannot insert snippet '{name}' in current read-only/preview mode"
+                    ));
+                }
+                if let Some(entry) =
+                    gmark_plugin_source::SourceSnippetProvider::find_snippet(qualified_id, cx)
+                    && !entry.matches_scope(SnippetScope::Typst, None)
+                    && !entry.matches_scope(SnippetScope::Source, Some("typst"))
+                {
+                    let msg = format!("snippet '{qualified_id}' does not match Typst scope");
+                    self.emit_notice(
+                        NoticeLevel::Warning,
+                        SharedString::from(msg.clone()),
+                        window,
+                        cx,
+                    );
+                    return CommandDispatchResult::Unsupported(msg);
+                }
+                let res = self
+                    .source
+                    .update(cx, |src, cx| src.dispatch_document_command(cmd, window, cx));
+                cx.notify();
+                res
             }
             DocumentCommand::Custom(ref name) if self.dispatch_preview_custom(name, window, cx) => {
                 CommandDispatchResult::Handled

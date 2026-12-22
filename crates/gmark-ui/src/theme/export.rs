@@ -4,12 +4,12 @@
 
 use gpui::{Hsla, Rgba};
 
-use super::{FontWeightDef, Theme};
+use super::{FontWeightDef, MarkdownBlockTokens, MarkdownTypographyTokens, Theme};
 
 /// Projects the active GPUI [`Theme`] into an [`gmark_export::ExportTheme`] for HTML/PDF/PNG export.
 #[must_use]
 pub fn export_theme(theme: &Theme) -> gmark_export::ExportTheme {
-    export_theme_with_font_family(theme, None)
+    export_theme_with_fonts(theme, None, None)
 }
 
 /// Projects the active GPUI [`Theme`] into an [`gmark_export::ExportTheme`] with an optional
@@ -18,6 +18,17 @@ pub fn export_theme(theme: &Theme) -> gmark_export::ExportTheme {
 pub fn export_theme_with_font_family(
     theme: &Theme,
     font_family: Option<String>,
+) -> gmark_export::ExportTheme {
+    export_theme_with_fonts(theme, font_family, None)
+}
+
+/// Projects the active GPUI [`Theme`] into an [`gmark_export::ExportTheme`] with optional
+/// primary body and monospace font family overrides.
+#[must_use]
+pub fn export_theme_with_fonts(
+    theme: &Theme,
+    font_family: Option<String>,
+    mono_font_family: Option<String>,
 ) -> gmark_export::ExportTheme {
     let colors = &theme.colors;
     gmark_export::ExportTheme {
@@ -59,7 +70,7 @@ pub fn export_theme_with_font_family(
                 color(colors.text_h6),
             ],
         },
-        typography: export_typography(theme, font_family),
+        typography: export_typography(theme, font_family, mono_font_family),
         dimensions: export_dimensions(theme),
     }
 }
@@ -73,6 +84,17 @@ pub fn export_theme_with_font_family(
 pub fn paper_light_export_theme(
     theme: &Theme,
     font_family: Option<String>,
+) -> gmark_export::ExportTheme {
+    paper_light_export_theme_with_fonts(theme, font_family, None)
+}
+
+/// Builds a publication-grade paper-light [`gmark_export::ExportTheme`] with optional
+/// body and monospace font family overrides.
+#[must_use]
+pub fn paper_light_export_theme_with_fonts(
+    theme: &Theme,
+    font_family: Option<String>,
+    mono_font_family: Option<String>,
 ) -> gmark_export::ExportTheme {
     use gmark_export::ExportColor;
 
@@ -122,7 +144,7 @@ pub fn paper_light_export_theme(
                 ExportColor::opaque(0x52, 0x5A, 0x66),
             ],
         },
-        typography: export_typography(theme, font_family),
+        typography: export_typography(theme, font_family, mono_font_family),
         dimensions: export_dimensions(theme),
     }
 }
@@ -137,42 +159,98 @@ pub fn resolve_export_theme(
     follow_editor_theme: bool,
     font_family: Option<String>,
 ) -> gmark_export::ExportTheme {
+    resolve_export_theme_with_fonts(theme, follow_editor_theme, font_family, None)
+}
+
+/// Resolves the [`gmark_export::ExportTheme`] with optional body and monospace font overrides.
+#[must_use]
+pub fn resolve_export_theme_with_fonts(
+    theme: &Theme,
+    follow_editor_theme: bool,
+    font_family: Option<String>,
+    mono_font_family: Option<String>,
+) -> gmark_export::ExportTheme {
     if follow_editor_theme {
-        export_theme_with_font_family(theme, font_family)
+        export_theme_with_fonts(theme, font_family, mono_font_family)
     } else {
-        paper_light_export_theme(theme, font_family)
+        paper_light_export_theme_with_fonts(theme, font_family, mono_font_family)
     }
 }
 
+/// 优先读取 `theme.markdown_style` 排版令牌，并在仅修改历史 `theme.typography` 字段时回退兼容。
 fn export_typography(
     theme: &Theme,
     font_family: Option<String>,
+    mono_font_family: Option<String>,
 ) -> gmark_export::ExportThemeTypography {
-    let typography = &theme.typography;
-    let font_family = font_family
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty());
+    let legacy = &theme.typography;
+    let ms = &theme.markdown_style.typography;
+    let defaults = MarkdownTypographyTokens::default();
+    let pick_f32 = |style_val: f32, legacy_val: f32, default_val: f32| {
+        if (style_val - default_val).abs() > f32::EPSILON {
+            style_val
+        } else {
+            legacy_val
+        }
+    };
+    let normalize_font = |value: Option<String>| {
+        value
+            .map(|item| item.trim().to_owned())
+            .filter(|item| !item.is_empty())
+    };
+    let font_family =
+        normalize_font(font_family).or_else(|| normalize_font(ms.body_font_family.clone()));
+    let mono_font_family =
+        normalize_font(mono_font_family).or_else(|| normalize_font(ms.code_font_family.clone()));
+    let heading_weight = if ms.h1.weight != defaults.h1.weight {
+        &ms.h1.weight
+    } else {
+        &legacy.h1_weight
+    };
     gmark_export::ExportThemeTypography {
-        text_size: typography.text_size,
-        text_line_height: typography.text_line_height,
+        text_size: pick_f32(ms.text_size, legacy.text_size, defaults.text_size),
+        text_line_height: pick_f32(
+            ms.text_line_height,
+            legacy.text_line_height,
+            defaults.text_line_height,
+        ),
         heading_sizes: [
-            typography.h1_size,
-            typography.h2_size,
-            typography.h3_size,
-            typography.h4_size,
-            typography.h5_size,
-            typography.h6_size,
+            pick_f32(ms.h1.size, legacy.h1_size, defaults.h1.size),
+            pick_f32(ms.h2.size, legacy.h2_size, defaults.h2.size),
+            pick_f32(ms.h3.size, legacy.h3_size, defaults.h3.size),
+            pick_f32(ms.h4.size, legacy.h4_size, defaults.h4.size),
+            pick_f32(ms.h5.size, legacy.h5_size, defaults.h5.size),
+            pick_f32(ms.h6.size, legacy.h6_size, defaults.h6.size),
         ],
-        heading_weight: font_weight(&typography.h1_weight),
-        code_size: typography.code_size,
+        heading_weight: font_weight(heading_weight),
+        code_size: pick_f32(ms.code_size, legacy.code_size, defaults.code_size),
         font_family,
+        mono_font_family,
     }
 }
 
+/// 优先读取 `theme.markdown_style.blocks` 圆角令牌，并在仅修改历史 `theme.dimensions` 字段时回退兼容。
 fn export_dimensions(theme: &Theme) -> gmark_export::ExportThemeDimensions {
+    let blocks = &theme.markdown_style.blocks;
+    let defaults = MarkdownBlockTokens::default();
+    let pick_f32 = |style_val: f32, legacy_val: f32, default_val: f32| {
+        if (style_val - default_val).abs() > f32::EPSILON {
+            style_val
+        } else {
+            legacy_val
+        }
+    };
     gmark_export::ExportThemeDimensions {
-        callout_radius: theme.dimensions.callout_radius,
-        code_background_radius: theme.dimensions.code_bg_radius,
+        callout_radius: pick_f32(
+            blocks.callout_radius,
+            theme.dimensions.callout_radius,
+            defaults.callout_radius,
+        ),
+        code_background_radius: pick_f32(
+            blocks.inline_code_radius,
+            theme.dimensions.code_bg_radius,
+            defaults.inline_code_radius,
+        ),
     }
 }
 

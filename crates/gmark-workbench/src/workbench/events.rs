@@ -28,6 +28,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<AnyPaneItem, PaneError> {
+        self.cancel_all_window_resize_drags(window, cx);
         let focus_target = item.focus_handle(cx);
         let previous = self.pane_tree.replace_tab_item(pane_id, tab_id, item)?;
         let is_focused_active = self.pane_tree.focused_pane() == pane_id
@@ -102,9 +103,11 @@ impl Workbench {
         preferred_encoding_item: Option<PaneItemId>,
         cx: &mut Context<Self>,
     ) {
-        // 模态打开时同步取消任何进行中的缩放拖拽：丢弃预览值绝不提交，
-        // 保证模态覆盖期间绝不会残留陈旧的拖拽状态或在释放时误提交。
+        // 模态打开时同步取消任何进行中的缩放拖拽（包含工作台拖拽与同窗口嵌入式插件分屏拖拽）。
         self.cancel_resize_drag(cx);
+        if let Some(window_id) = self.modal_aux.last_window_id {
+            gmark_ui::resize_drag::ResizeDragCoordinator::cancel_window(window_id, cx);
+        }
         let encoding_snapshot = match &modal {
             ModalDialogState::EncodingConversion(data) => {
                 Some((data.clone(), preferred_encoding_item))

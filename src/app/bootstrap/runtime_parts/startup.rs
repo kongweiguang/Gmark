@@ -482,7 +482,12 @@ pub(crate) fn run_app() {
         config::EditorSettings::init_from_preferences(cx, &preferences);
         DocumentService::init(cx);
         let _composition = DesktopComposition::init(cx);
-        crate::preferences::install_theme_pack_watcher(cx);
+        crate::composition::extensions_wiring::init_extension_globals(
+            &preferences,
+            &_composition.open_router(),
+            cx,
+        );
+        crate::composition::extensions_wiring::install_extension_watchers(cx);
         net::install_http_client(cx);
         let relaunched_update_transaction = update_acknowledgement.as_deref().and_then(|path| {
             acknowledge_relaunched_update(path, update_acknowledgement_capability.as_deref())

@@ -453,6 +453,9 @@ pub(super) fn build_menu_bar(
         let mut bar = MenuBarView::new(weak_wb, cx);
         bar.set_on_shell_action(shell_action);
         bar.set_recent_files_provider(desktop_recent_files_provider());
+        bar.set_disabled_plugins_provider(Arc::new(
+            crate::composition::extensions_wiring::current_disabled_plugins,
+        ));
         bar
     })
 }

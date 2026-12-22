@@ -6,6 +6,7 @@
 //! 确保宿主壳层可在不依赖具体插件实现的前提下完成装配与展示。
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use gmark_application::DocumentService;
@@ -15,6 +16,7 @@ use thiserror::Error;
 
 use crate::handle::PaneItemEventSink;
 use crate::ids::{CommandId, PluginId};
+use crate::registry::PluginFactoryRegistry;
 use crate::types::{DocumentCommand, DocumentMenuEntry};
 
 /// 宿主注入给文档插件工厂的标准化运行时上下文。
@@ -24,6 +26,36 @@ pub struct PluginHostContext {
     pub loading_policy: LoadingPolicy,
     pub recovery_dir: Option<PathBuf>,
     pub event_sink: Option<PaneItemEventSink>,
+}
+
+/// 插件声明式命令贡献的能力前置条件，映射至宿主 `DocumentCapabilities`。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CommandCapability {
+    /// 始终可用。
+    #[default]
+    Always,
+    /// 需要焦点项支持编辑且未强制只读。
+    Editable,
+    /// 需要焦点项支持保存且未强制只读。
+    Saveable,
+    /// 需要焦点项支持查找。
+    Searchable,
+    /// 需要焦点项支持替换且未强制只读。
+    Replaceable,
+    /// 需要焦点项支持跳转行。
+    GoToLine,
+    /// 需要焦点项支持文档大纲。
+    Outline,
+    /// 需要焦点项支持正文复制与全选。
+    SelectableText,
+    /// 需要焦点项支持导出当前选区。
+    ExportableSelection,
+    /// 需要焦点项支持多视图模式切换。
+    SupportsViewModes,
+    /// 需要焦点项支持文档/选区格式化且未强制只读。
+    SupportsFormatting,
+    /// 需要焦点项支持代码/标题折叠。
+    SupportsFolding,
 }
 
 /// 插件向命令面板或快捷键系统声明的单条命令贡献。
@@ -37,6 +69,8 @@ pub struct CommandContribution {
     pub command: DocumentCommand,
     /// 限定生效的格式列表；为空表示对全部格式可见。
     pub format_ids: Vec<FormatId>,
+    /// 执行所需的文档能力门禁；默认为 `CommandCapability::Always`。
+    pub capability: CommandCapability,
 }
 
 /// 插件向顶栏或上下文菜单声明的扩展菜单贡献。
@@ -197,11 +231,85 @@ impl PluginContributionRegistry {
     pub fn commands_for_format(&self, format_id: Option<&FormatId>) -> Vec<&CommandContribution> {
         self.commands
             .iter()
+            .filter(|item| matches_format(&item.format_ids, format_id))
+            .collect()
+    }
+
+    /// 原子汇总所有已注册工厂声明的命令贡献。
+    ///
+    /// 若命令未显式填写 `plugin_id`，自动补全为所属工厂的 `descriptor().id`；
+    /// 整批先校验后写入，避免中途出现空 ID 或重复 ID 时留下半注册状态。
+    pub fn register_all_from_factories(
+        &mut self,
+        factories: &PluginFactoryRegistry,
+    ) -> Result<(), PluginContributionError> {
+        let mut staged: Vec<CommandContribution> = Vec::new();
+        for factory in factories.all() {
+            let owner_plugin_id = PluginId::from(factory.descriptor().id.clone());
+            for mut contribution in factory.command_contributions() {
+                if contribution.plugin_id.is_none() {
+                    contribution.plugin_id = Some(owner_plugin_id.clone());
+                }
+                if contribution.id.as_str().trim().is_empty() {
+                    return Err(PluginContributionError::EmptyId { kind: "command" });
+                }
+                let duplicate = self
+                    .commands
+                    .iter()
+                    .chain(staged.iter())
+                    .any(|existing| existing.id == contribution.id);
+                if duplicate {
+                    return Err(PluginContributionError::DuplicateId {
+                        kind: "command",
+                        id: contribution.id.0,
+                    });
+                }
+                staged.push(contribution);
+            }
+        }
+        self.commands.extend(staged);
+        Ok(())
+    }
+
+    /// 按可选 `FormatId` 与禁用插件集合筛选可见命令。
+    ///
+    /// 保留 `format_ids` 过滤语义，同时剔除 `plugin_id` 落在 `disabled_plugins` 中的命令；
+    /// 未绑定 `plugin_id` 的宿主级命令不受插件禁用策略影响。
+    #[must_use]
+    pub fn commands_for_format_excluding(
+        &self,
+        format_id: Option<&FormatId>,
+        disabled_plugins: &BTreeSet<String>,
+    ) -> Vec<&CommandContribution> {
+        self.commands
+            .iter()
             .filter(|item| {
-                item.format_ids.is_empty()
-                    || format_id.is_some_and(|fmt| item.format_ids.contains(fmt))
+                !is_plugin_disabled(item.plugin_id.as_ref(), disabled_plugins)
+                    && matches_format(&item.format_ids, format_id)
             })
             .collect()
+    }
+
+    /// 判断指定命令当前是否处于启用状态。
+    ///
+    /// 仅当命令已在注册表中登记且其所属插件不在 `disabled_plugins` 中时返回 `true`；
+    /// 未登记的命令 ID 返回 `false`。
+    #[must_use]
+    pub fn is_command_enabled(
+        &self,
+        command_id: &str,
+        disabled_plugins: &BTreeSet<String>,
+    ) -> bool {
+        self.commands
+            .iter()
+            .find(|item| item.id.as_str() == command_id)
+            .is_some_and(|item| !is_plugin_disabled(item.plugin_id.as_ref(), disabled_plugins))
+    }
+
+    /// 返回当前已注册的全部命令贡献。
+    #[must_use]
+    pub fn all_commands(&self) -> &[CommandContribution] {
+        &self.commands
     }
 
     /// 按可选 `FormatId` 筛选可见菜单贡献。
@@ -236,4 +344,12 @@ impl PluginContributionRegistry {
     pub fn settings_sections(&self) -> &[SettingsSectionContribution] {
         &self.settings_sections
     }
+}
+
+fn matches_format(format_ids: &[FormatId], format_id: Option<&FormatId>) -> bool {
+    format_ids.is_empty() || format_id.is_some_and(|fmt| format_ids.contains(fmt))
+}
+
+fn is_plugin_disabled(plugin_id: Option<&PluginId>, disabled_plugins: &BTreeSet<String>) -> bool {
+    plugin_id.is_some_and(|pid| disabled_plugins.contains(pid.as_str()))
 }

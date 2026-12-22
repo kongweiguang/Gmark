@@ -212,7 +212,9 @@ fn routes_all_builtin_formats_consistently() -> TestResult {
     assert_eq!(probe_calls.load(Ordering::SeqCst), probes_before_binary);
     assert_eq!(readable_calls.load(Ordering::SeqCst), 1);
 
-    assert!(!is_known_unsupported_binary_extension(&pdf));
+    // `.pdf` is in KNOWN_UNSUPPORTED_BINARY_EXTENSIONS as a safety net when `gmark.pdf` is absent/disabled,
+    // yet when the PDF plugin is enabled the full registry matches first and routes directly to Pdf preview.
+    assert!(is_known_unsupported_binary_extension(&pdf));
     let OpenRouteOutcome::Pdf(pdf_route) = router.prepare_open(&pdf, policy) else {
         return Err("expected Pdf route".into());
     };

@@ -10,12 +10,13 @@ mod error;
 mod jsonc;
 mod locale;
 mod pack;
+mod pack_io;
 mod translation;
 
 pub use builtins::LanguageCatalogEntry;
 pub use catalog::{
-    I18nCatalog, ImportedLanguagePack, LanguageDirectoryLoad, LanguagePackRejection,
-    LanguageSelection,
+    I18nCatalog, ImportedLanguagePack, LanguageDirectoryLoad, LanguageDirectoryLoadReport,
+    LanguageLoadDiagnostic, LanguagePackRejection, LanguageSelection,
 };
 pub use error::{I18nError, LanguagePackFormat, Result};
 pub use locale::{
@@ -23,7 +24,8 @@ pub use locale::{
     language_id_for_locale_preferences, normalize_locale,
 };
 pub use pack::{
-    CustomLanguagePack, LanguagePack, MAX_LANGUAGE_PACK_BYTES, is_valid_custom_language_id,
-    sanitize_language_file_stem,
+    CustomLanguagePack, LanguagePack, LanguagePackSummary, MAX_LANGUAGE_PACK_BYTES,
+    is_valid_custom_language_id, sanitize_language_file_stem,
 };
+pub use pack_io::delete_custom_language_from_dir;
 pub use translation::{TranslationBundle, interpolate};

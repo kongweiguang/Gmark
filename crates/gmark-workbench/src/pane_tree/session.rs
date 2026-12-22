@@ -9,14 +9,17 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
+use gmark_application::OpenEntryPoint;
 use gmark_config::{
-    WorkspaceSession, WorkspaceSessionDocumentRef, WorkspaceSessionPane, WorkspaceSessionPaneId,
-    WorkspaceSessionPaneNode, WorkspaceSessionTab, WorkspaceSessionWindow,
+    OPEN_FAILURE_PLUGIN_ID, WorkspaceSession, WorkspaceSessionDocumentRef, WorkspaceSessionPane,
+    WorkspaceSessionPaneId, WorkspaceSessionPaneNode, WorkspaceSessionPaneViewState,
+    WorkspaceSessionTab, WorkspaceSessionWindow,
 };
+use gmark_document_core::{DocumentViewId, FormatId};
 use gpui::{App, Window};
 use uuid::Uuid;
 
-use crate::contracts::{DocumentOpenRequest, PaneItemId, PluginFactoryRegistry};
+use crate::contracts::{AnyPaneItem, DocumentOpenRequest, PaneItemId, PluginFactoryRegistry};
 
 use super::ids::{PaneId, SplitAxis, TabId};
 use super::leaf::{PaneLeafState, PaneTabEntry};
@@ -89,12 +92,36 @@ pub fn serialize_pane_tree_session(
 
 /// 从强类型 `WorkspaceSession` 经 `PluginFactoryRegistry` 恢复完整 `PaneTree`。
 ///
-/// `build_request` 负责把持久化 `WorkspaceSessionTab`（文件路径或恢复 ID + 独立视图状态）
-/// 翻译为对应的 `DocumentOpenRequest`，使恢复路径能无损保留 `.svg`/`.png`/`.md` 等格式与视图模式。
+/// 单个标签页创建失败时（如插件缺失/禁用、视图状态损坏或 IO 异常），绝不中止整棵窗格树恢复：
+/// 优先降级为保留原始 `tab.id`、路径与错误消息的 `FormatId::OPEN_FAILURE` 标签页；
+/// 若未注册 `OPEN_FAILURE` 工厂或降级创建仍失败，则记录日志并跳过该标签页以保住其余窗格与兄弟标签。
 pub fn restore_pane_tree_session(
     session: &WorkspaceSession,
     factories: &PluginFactoryRegistry,
-    mut build_request: impl FnMut(&WorkspaceSessionTab) -> DocumentOpenRequest,
+    build_request: impl FnMut(&WorkspaceSessionTab) -> DocumentOpenRequest,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<PaneTree> {
+    let pre_routed = BTreeMap::new();
+    restore_pane_tree_session_with_requests(
+        session,
+        factories,
+        &pre_routed,
+        build_request,
+        window,
+        cx,
+    )
+}
+
+/// 使用后台 `OpenRouter` 预计算的 `tab.id -> DocumentOpenRequest` 映射恢复完整 `PaneTree`。
+///
+/// 命中预路由表时直接消费后台决策（不再按扩展名二次推断）；仅对表中缺失的标签调用
+/// `fallback_build_request`。单标签失败遵循与 [`restore_pane_tree_session`] 相同的原地降级策略。
+pub fn restore_pane_tree_session_with_requests(
+    session: &WorkspaceSession,
+    factories: &PluginFactoryRegistry,
+    pre_routed: &BTreeMap<Uuid, DocumentOpenRequest>,
+    mut fallback_build_request: impl FnMut(&WorkspaceSessionTab) -> DocumentOpenRequest,
     window: &mut Window,
     cx: &mut App,
 ) -> Result<PaneTree> {
@@ -105,14 +132,19 @@ pub fn restore_pane_tree_session(
         let pane_id = PaneId::from(*session_pane_id);
         let mut entries = Vec::with_capacity(session_pane.tabs.len());
         for session_tab in &session_pane.tabs {
-            let mut request = build_request(session_tab);
+            let mut request = pre_routed
+                .get(&session_tab.id)
+                .cloned()
+                .unwrap_or_else(|| fallback_build_request(session_tab));
             request.item_id = Some(PaneItemId::from_uuid(session_tab.id));
             if request.view_state.is_none() {
                 request.view_state = Some(session_tab.state.clone());
             }
-            let item = factories
-                .create_item(request, window, cx)
-                .with_context(|| format!("failed to restore tab {}", session_tab.id))?;
+            let Some(item) =
+                create_tab_item_with_fallback(session_tab, request, factories, window, cx)
+            else {
+                continue;
+            };
             let mut entry =
                 PaneTabEntry::with_id(TabId::from_uuid(session_tab.id), item, session_tab.pinned);
             if let WorkspaceSessionDocumentRef::Recovery(recovery_id) = &session_tab.document {
@@ -120,13 +152,125 @@ pub fn restore_pane_tree_session(
             }
             entries.push(entry);
         }
-        let active = session_pane.active_tab.map(TabId::from_uuid);
+        let active = session_pane
+            .active_tab
+            .map(TabId::from_uuid)
+            .filter(|id| entries.iter().any(|entry| entry.tab_id == *id))
+            .or_else(|| entries.first().map(|entry| entry.tab_id));
         panes.insert(pane_id, PaneLeafState::with_tabs(entries, active));
     }
 
     let focused = PaneId::from(session.focused_pane);
     PaneTree::from_parts(root, panes, focused)
         .context("restored workspace session violated pane tree invariants")
+}
+
+/// 尝试创建单个恢复标签的 `AnyPaneItem`；失败时原地降级为 `OPEN_FAILURE`，仅在兜底也不可用时跳过。
+fn create_tab_item_with_fallback(
+    session_tab: &WorkspaceSessionTab,
+    request: DocumentOpenRequest,
+    factories: &PluginFactoryRegistry,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyPaneItem> {
+    let original_format = request.format_id.clone();
+    let fallback_path = request.path.clone().or_else(|| {
+        session_tab
+            .document_path()
+            .map(std::path::Path::to_path_buf)
+    });
+    let fallback_recovery_id = request.recovery_id.or(match &session_tab.document {
+        WorkspaceSessionDocumentRef::Recovery(id) => Some(*id),
+        WorkspaceSessionDocumentRef::File(_) => None,
+    });
+    let preserved_failure_state = request
+        .view_state
+        .clone()
+        .filter(has_plugin_disabled_failure_payload);
+
+    match factories.create_item(request, window, cx) {
+        Ok(item) => Some(item),
+        Err(error) => {
+            eprintln!(
+                "failed to restore tab {} (format '{}'): {error:#}",
+                session_tab.id, original_format
+            );
+            // 若原请求本身就是 OPEN_FAILURE 或未注册兜底工厂，不再递归重试以免死循环。
+            if original_format == FormatId::OPEN_FAILURE
+                || factories.factory_for(&FormatId::OPEN_FAILURE).is_none()
+            {
+                return None;
+            }
+            let fallback_request = build_restore_failure_request(
+                session_tab.id,
+                fallback_path,
+                fallback_recovery_id,
+                preserved_failure_state,
+                &error.to_string(),
+            );
+            match factories.create_item(fallback_request, window, cx) {
+                Ok(item) => Some(item),
+                Err(fallback_error) => {
+                    eprintln!(
+                        "failed to create open-failure fallback for tab {}: {fallback_error:#}",
+                        session_tab.id
+                    );
+                    None
+                }
+            }
+        }
+    }
+}
+
+fn has_plugin_disabled_failure_payload(state: &WorkspaceSessionPaneViewState) -> bool {
+    let Some(map) = state.table_layout.as_ref().and_then(|v| v.as_object()) else {
+        return false;
+    };
+    if map.get("kind").and_then(|v| v.as_str()) != Some("open_failure") {
+        return false;
+    }
+    match map.get("failure_kind") {
+        Some(serde_json::Value::String(tag)) => tag == "plugin_disabled",
+        Some(serde_json::Value::Object(obj)) => obj.contains_key("plugin_disabled"),
+        _ => false,
+    }
+}
+
+/// 构造会话恢复单标签失败的 `OPEN_FAILURE` 请求，完整保留 `tab.id`、路径与错误原因。
+fn build_restore_failure_request(
+    tab_id: Uuid,
+    path: Option<PathBuf>,
+    recovery_id: Option<Uuid>,
+    preserved_state: Option<WorkspaceSessionPaneViewState>,
+    error_message: &str,
+) -> DocumentOpenRequest {
+    let view_state = preserved_state.unwrap_or_else(|| {
+        let mut payload = serde_json::Map::new();
+        payload.insert(
+            "plugin".to_owned(),
+            serde_json::json!(OPEN_FAILURE_PLUGIN_ID),
+        );
+        payload.insert("version".to_owned(), serde_json::json!(1));
+        payload.insert("kind".to_owned(), serde_json::json!("open_failure"));
+        payload.insert(
+            "failure_message".to_owned(),
+            serde_json::json!(error_message),
+        );
+        WorkspaceSessionPaneViewState {
+            view_mode: Some("preview".to_owned()),
+            table_layout: Some(serde_json::Value::Object(payload)),
+            ..WorkspaceSessionPaneViewState::default()
+        }
+    });
+    DocumentOpenRequest {
+        format_id: FormatId::OPEN_FAILURE,
+        path,
+        recovery_id,
+        initial_view: Some(DocumentViewId::open_failure()),
+        view_state: Some(view_state),
+        entry_point: OpenEntryPoint::SessionRestore,
+        item_id: Some(PaneItemId::from_uuid(tab_id)),
+    }
 }
 
 fn pane_node_to_session(node: &PaneNode) -> WorkspaceSessionPaneNode {

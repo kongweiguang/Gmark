@@ -6,7 +6,10 @@ use std::borrow::Cow;
 use std::error::Error;
 use std::path::Path;
 
-use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, PluginRegistryError};
+use gmark_application::{
+    DocumentPluginDescriptor, DocumentPluginRegistry, OPEN_FAILURE_PLUGIN_ID, PluginRegistryError,
+    is_core_plugin, is_optional_plugin,
+};
 use gmark_document_core::{
     DocumentCapabilities, DocumentFormat, DocumentViewId, FormatDescriptor, FormatId,
     FormatRegistryError, StorageClass, ViewDescriptor,
@@ -37,13 +40,16 @@ fn sample_custom_format(id: FormatId, ext: &'static str) -> FormatDescriptor {
 #[test]
 fn builtin_default_registers_all_core_plugins_and_formats() -> TestResult {
     let registry = DocumentPluginRegistry::builtin_default();
-    assert_eq!(registry.all().len(), 6);
+    assert_eq!(registry.all().len(), 7);
     assert!(registry.get("gmark.markdown").is_some());
     assert!(registry.get("gmark.typst").is_some());
     assert!(registry.get("gmark.structured").is_some());
     assert!(registry.get("gmark.media").is_some());
     assert!(registry.get("gmark.pdf").is_some());
     assert!(registry.get("gmark.source").is_some());
+    assert!(registry.get(OPEN_FAILURE_PLUGIN_ID).is_some());
+    assert!(is_core_plugin(OPEN_FAILURE_PLUGIN_ID));
+    assert!(!is_optional_plugin(OPEN_FAILURE_PLUGIN_ID));
 
     let (typst_plugin, typst_format) = registry
         .resolve_by_path(Path::new("paper.TYP"))
@@ -78,6 +84,31 @@ fn builtin_default_registers_all_core_plugins_and_formats() -> TestResult {
         .ok_or("missing image plugin")?;
     assert_eq!(img_plugin.id.as_ref(), "gmark.media");
     assert_eq!(img_format.id, FormatId::IMAGE);
+
+    // gmark.media strictly declares [SVG, IMAGE] and its real views without open_failure.
+    let media_formats: Vec<FormatId> = img_plugin.formats.iter().map(|f| f.id.clone()).collect();
+    assert_eq!(media_formats, vec![FormatId::SVG, FormatId::IMAGE]);
+    assert_eq!(
+        img_plugin.provided_views,
+        vec![
+            DocumentViewId::source(),
+            DocumentViewId::split(),
+            DocumentViewId::svg_preview(),
+            DocumentViewId::image_preview(),
+        ]
+    );
+
+    // gmark.open_failure is a separate built-in core plugin owning FormatId::OPEN_FAILURE.
+    let open_failure_plugin = registry
+        .plugin_for_format(FormatId::OPEN_FAILURE)
+        .ok_or("missing plugin for OPEN_FAILURE")?;
+    assert_eq!(open_failure_plugin.id.as_ref(), OPEN_FAILURE_PLUGIN_ID);
+    assert_eq!(open_failure_plugin.formats.len(), 1);
+    assert_eq!(open_failure_plugin.formats[0].id, FormatId::OPEN_FAILURE);
+    assert_eq!(
+        open_failure_plugin.provided_views,
+        vec![DocumentViewId::open_failure()]
+    );
 
     let (pdf_plugin, pdf_format) = registry
         .resolve_by_path(Path::new("manual.PDF"))

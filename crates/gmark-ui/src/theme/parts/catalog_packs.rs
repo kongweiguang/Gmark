@@ -12,12 +12,58 @@ use super::{
 };
 use crate::theme::{
     MarkdownStylePack, MarkdownStyleSummary, PackError, PackLoadDiagnostic, Theme, ThemeFamily,
-    ThemePack, ThemePackAppearance, ThemePackColors, ThemeSummary,
-    pack_io::{remove_alternate_pack_file, write_pack_file},
+    ThemePack, ThemePackAppearance, ThemePackColors, ThemePackRegistry, ThemeSummary,
+    pack_io::{
+        delete_loaded_pack_file, remove_alternate_pack_file, validate_pack_id, write_pack_file,
+    },
 };
-use gpui::WindowAppearance;
+use gpui::{Hsla, WindowAppearance};
+
+/// 单个主题卡片预览色板（全部取自语义主题令牌，零裸色字面量）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThemePreviewSwatch {
+    pub background: Hsla,
+    pub surface: Hsla,
+    pub border: Hsla,
+    pub text: Hsla,
+    pub accent: Hsla,
+}
+
+/// 从 `ThemePackRegistry` 解析指定主题的色板预览色，缺失时按极性安全回退至 Gmark 内置色板。
+#[must_use]
+pub fn resolve_theme_swatch(
+    registry: &ThemePackRegistry,
+    summary: &ThemeSummary,
+) -> ThemePreviewSwatch {
+    let theme = registry
+        .resolve_theme(&summary.id)
+        .unwrap_or_else(|_| match summary.appearance {
+            ThemePackAppearance::Light => Theme::gmark_light(),
+            ThemePackAppearance::Dark => Theme::gmark_dark(),
+        });
+    let wb = &theme.colors.workbench;
+    ThemePreviewSwatch {
+        background: wb.editor_surface,
+        surface: wb.navigation_surface,
+        border: wb.border_subtle,
+        text: wb.text_primary,
+        accent: wb.accent,
+    }
+}
 
 impl ThemeManager {
+    /// 单调递增的重载代次号；任何影响激活主题、可用包列表、诊断或预览色板的变化都会递增。
+    #[must_use]
+    pub fn reload_generation(&self) -> u64 {
+        self.reload_generation
+    }
+
+    /// 直接从权威 `ThemePackRegistry` 解析指定主题卡片的预览色板，消除上层重复注册表。
+    #[must_use]
+    pub fn preview_swatch_for(&self, summary: &ThemeSummary) -> ThemePreviewSwatch {
+        resolve_theme_swatch(&self.theme_registry, summary)
+    }
+
     /// 返回当前生效的 Markdown 样式包 ID。
     #[must_use]
     pub fn current_markdown_style_id(&self) -> &str {
@@ -30,13 +76,13 @@ impl ThemeManager {
         self.custom_theme_id.as_deref()
     }
 
-    /// 列出全部可用主题（内置 10 套核心 + 内置 JSON 预设 + 用户目录主题包）。
+    /// 列出全部可用主题（内置核心 + 内置 JSON 预设 + 用户目录主题包）。
     #[must_use]
     pub fn available_themes(&self) -> Vec<ThemeSummary> {
         self.theme_registry.summaries()
     }
 
-    /// 列出按调色板家族合并后的主题列表（固定顺序：5 原生族 → 内置包族 → 用户族）。
+    /// 列出按调色板家族合并后的主题列表（固定顺序：原生族 → 内置包族 → 用户族）。
     #[must_use]
     pub fn available_theme_families(&self) -> Vec<ThemeFamily> {
         self.theme_registry.families()
@@ -55,7 +101,7 @@ impl ThemeManager {
             .map(|(resolved, _, _)| resolved)
     }
 
-    /// 列出全部可用 Markdown 样式预设（内置 3 套 + 用户目录样式包）。
+    /// 列出全部可用 Markdown 样式预设（内置预设 + 用户目录样式包）。
     #[must_use]
     pub fn available_markdown_styles(&self) -> Vec<MarkdownStyleSummary> {
         self.style_registry.summaries()
@@ -73,8 +119,7 @@ impl ThemeManager {
         self.style_registry.diagnostics()
     }
 
-    /// 按开放字符串 ID 切换主题：支持具体主题 ID（如 `"nord-dark"` / `"paper-dark"`）
-    /// 与按明暗自动拼接的族名（如 `"paper"` / `"solarized"` + `appearance`）。
+    /// 按开放字符串 ID 切换主题，遵循 `base -> embedded style -> active/user default style -> overrides`。
     pub fn set_theme_by_id(
         &mut self,
         id: &str,
@@ -84,8 +129,8 @@ impl ThemeManager {
         let (resolved_id, next_custom_id, next_pref) =
             self.resolve_requested_theme_id(trimmed, appearance)?;
         let mut theme = self.theme_registry.resolve_theme(&resolved_id)?;
-        let apply_custom_style = self.current_markdown_style_id != DEFAULT_MARKDOWN_STYLE_ID;
-        self.apply_style_and_overrides(&mut theme, apply_custom_style);
+        let apply_style = self.should_apply_markdown_style_layer();
+        self.apply_style_and_overrides(&mut theme, apply_style);
         let changed = self.current_theme_id != resolved_id
             || self.custom_theme_id != next_custom_id
             || self.selected_preference != next_pref
@@ -94,20 +139,46 @@ impl ThemeManager {
         self.custom_theme_id = next_custom_id;
         self.selected_preference = next_pref;
         self.current = Arc::new(theme);
+        if changed {
+            self.bump_reload_generation();
+        }
         Ok(changed)
     }
 
     /// 按样式包 ID 切换 Markdown 排版与块渲染样式，并保留用户显式字号/宽度覆盖。
+    ///
+    /// 切回未覆写的内置 `default` 时，重解析当前主题以恢复主题自身内嵌的 `markdown_style`。
     pub fn set_markdown_style_by_id(&mut self, id: &str) -> Result<bool, PackError> {
         let trimmed = id.trim();
-        let tokens = self.style_registry.resolve_tokens(trimmed)?;
-        let mut theme = (*self.current).clone();
-        tokens.apply_to_theme(&mut theme);
+        let is_builtin_default = trimmed == DEFAULT_MARKDOWN_STYLE_ID
+            && !self
+                .style_registry
+                .is_user_override(DEFAULT_MARKDOWN_STYLE_ID);
+        let mut theme = if is_builtin_default {
+            self.theme_registry
+                .resolve_theme(&self.current_theme_id)
+                .unwrap_or_else(|_| {
+                    build_theme(
+                        self.selected_preference.appearance,
+                        self.selected_preference.palette,
+                        self.last_platform_appearance,
+                    )
+                    .1
+                })
+        } else {
+            let tokens = self.style_registry.resolve_tokens(trimmed)?;
+            let mut next = (*self.current).clone();
+            tokens.apply_to_theme(&mut next);
+            next
+        };
         self.apply_editor_overrides_to(&mut theme);
         let changed = self.current_markdown_style_id != trimmed
             || self.current.markdown_style != theme.markdown_style;
         self.current_markdown_style_id = trimmed.to_owned();
         self.current = Arc::new(theme);
+        if changed {
+            self.bump_reload_generation();
+        }
         Ok(changed)
     }
 
@@ -118,15 +189,50 @@ impl ThemeManager {
         dest_dir: &Path,
     ) -> Result<ThemeSummary, PackError> {
         let (format, raw_text, pack) = ThemePack::from_file(src)?;
-        // 先在临时克隆注册表上预检继承链，避免写入破坏性或循环继承文件。
         let mut preview = self.theme_registry.clone();
         let summary = preview.register_user_pack(pack.clone())?;
         write_pack_file(dest_dir, &pack.id, format, &raw_text)?;
-        // 写入新格式成功后再清理同 id 异扩展名旧文件，防止旧 .toml 按字典序覆盖新导入 .json。
         remove_alternate_pack_file(dest_dir, &pack.id, format)?;
         self.themes_dir = Some(dest_dir.to_path_buf());
         let _ = self.reload_user_packs();
         Ok(self.theme_registry.summary(&summary.id).unwrap_or(summary))
+    }
+
+    /// 按真实加载路径安全删除用户主题包文件，重载注册表；若删掉的是当前激活主题则回退内置 `gmark`。
+    pub fn delete_theme_pack(&mut self, id: &str, dir: &Path) -> Result<bool, PackError> {
+        let trimmed = id.trim();
+        validate_pack_id(trimmed)?;
+        let Some(source_path) = self
+            .theme_registry
+            .source_path(trimmed)
+            .map(Path::to_path_buf)
+        else {
+            return Ok(false);
+        };
+        let deleted = delete_loaded_pack_file(dir, trimmed, &source_path)?;
+        self.themes_dir = Some(dir.to_path_buf());
+        let was_active =
+            self.current_theme_id == trimmed || self.custom_theme_id.as_deref() == Some(trimmed);
+        if deleted && was_active {
+            self.custom_theme_id = None;
+            self.selected_preference.palette = ThemePalette::GMark;
+            self.current_theme_id = resolved_theme_id(
+                self.selected_preference.appearance,
+                ThemePalette::GMark,
+                self.last_platform_appearance,
+            )
+            .to_owned();
+        }
+        let reloaded = self.reload_user_packs();
+        if deleted && !reloaded {
+            self.bump_reload_generation();
+        }
+        Ok(deleted)
+    }
+
+    /// 按精确 ID 将指定主题（内置或用户包）导出为标准 JSON 文本，从不返回原始 TOML 或回退到激活主题。
+    pub fn export_theme_json_by_id(&self, id: &str) -> Result<String, PackError> {
+        self.theme_registry.export_pack_json(id.trim())
     }
 
     /// 将当前生效的主题（含颜色与样式令牌）导出为人类可读的 Hex JSON 文本。
@@ -156,6 +262,34 @@ impl ThemeManager {
         Ok(self.style_registry.summary(&summary.id).unwrap_or(summary))
     }
 
+    /// 按真实加载路径安全删除用户 Markdown 样式包文件，重载并在激活包被移除时回退内置 `default`。
+    pub fn delete_style_pack(&mut self, id: &str, dir: &Path) -> Result<bool, PackError> {
+        let trimmed = id.trim();
+        validate_pack_id(trimmed)?;
+        let Some(source_path) = self
+            .style_registry
+            .source_path(trimmed)
+            .map(Path::to_path_buf)
+        else {
+            return Ok(false);
+        };
+        let deleted = delete_loaded_pack_file(dir, trimmed, &source_path)?;
+        self.styles_dir = Some(dir.to_path_buf());
+        if deleted && self.current_markdown_style_id == trimmed {
+            self.current_markdown_style_id = DEFAULT_MARKDOWN_STYLE_ID.to_owned();
+        }
+        let reloaded = self.reload_user_packs();
+        if deleted && !reloaded {
+            self.bump_reload_generation();
+        }
+        Ok(deleted)
+    }
+
+    /// 按精确 ID 将指定 Markdown 样式包（内置或用户包）导出为标准 JSON 文本，从不返回原始 TOML 或回退到激活样式。
+    pub fn export_style_json_by_id(&self, id: &str) -> Result<String, PackError> {
+        self.style_registry.export_pack_json(id.trim())
+    }
+
     /// 将当前生效的 Markdown 样式令牌导出为标准 JSON 文本。
     pub fn export_active_style_json(&self) -> Result<String, PackError> {
         let name = self
@@ -172,8 +306,20 @@ impl ThemeManager {
         pack.to_json_pretty()
     }
 
-    /// 热重载用户主题包与样式包目录（供 `file_watch` 回调直接触发），并刷新当前激活主题。
+    /// 热重载用户主题包与样式包目录；任何激活主题、包列表、预览色板或诊断变化都会递增 `reload_generation`。
     pub fn reload_user_packs(&mut self) -> bool {
+        let prev_themes = self.theme_registry.summaries();
+        let prev_swatches: Vec<(String, ThemePreviewSwatch)> = prev_themes
+            .iter()
+            .map(|summary| (summary.id.clone(), self.preview_swatch_for(summary)))
+            .collect();
+        let prev_styles = self.style_registry.summaries();
+        let prev_theme_diags = self.theme_registry.diagnostics().to_vec();
+        let prev_style_diags = self.style_registry.diagnostics().to_vec();
+        let prev_default_override = self
+            .style_registry
+            .is_user_override(DEFAULT_MARKDOWN_STYLE_ID);
+
         self.theme_registry
             .reload_from_dir(self.themes_dir.as_deref());
         self.style_registry
@@ -192,20 +338,41 @@ impl ThemeManager {
                 Ok(theme) => (self.current_theme_id.clone(), theme),
                 Err(_) => {
                     self.custom_theme_id = None;
+                    self.selected_preference.palette = ThemePalette::GMark;
                     build_theme(
                         self.selected_preference.appearance,
-                        self.selected_preference.palette,
+                        ThemePalette::GMark,
                         self.last_platform_appearance,
                     )
                 }
             };
-        let apply_style = self.current_markdown_style_id != DEFAULT_MARKDOWN_STYLE_ID;
+        let apply_style = self.should_apply_markdown_style_layer();
         self.apply_style_and_overrides(&mut next_theme, apply_style);
 
-        let changed =
+        let next_themes = self.theme_registry.summaries();
+        let next_swatches: Vec<(String, ThemePreviewSwatch)> = next_themes
+            .iter()
+            .map(|summary| (summary.id.clone(), self.preview_swatch_for(summary)))
+            .collect();
+        let next_default_override = self
+            .style_registry
+            .is_user_override(DEFAULT_MARKDOWN_STYLE_ID);
+
+        let active_changed =
             self.current_theme_id != next_id || !theme_visually_equal(&self.current, &next_theme);
+        let meta_changed = prev_themes != next_themes
+            || prev_swatches != next_swatches
+            || prev_styles != self.style_registry.summaries()
+            || prev_theme_diags != self.theme_registry.diagnostics()
+            || prev_style_diags != self.style_registry.diagnostics()
+            || prev_default_override != next_default_override;
+
         self.current_theme_id = next_id;
         self.current = Arc::new(next_theme);
+        let changed = active_changed || meta_changed;
+        if changed {
+            self.bump_reload_generation();
+        }
         changed
     }
 

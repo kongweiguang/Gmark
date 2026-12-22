@@ -45,7 +45,7 @@ pub(super) fn code_reading_command_descriptors(
                 key(CodeReadingShortcutCommand::ToggleReadOnly),
                 "icon/ui/code.svg",
             ),
-            CommandCapabilityRequirement::Always,
+            CommandCapabilityRequirement::GoToLine,
             PaletteAction::Document(DocumentCommand::ToggleReadOnly),
         ),
         descriptor(
@@ -60,7 +60,7 @@ pub(super) fn code_reading_command_descriptors(
                 key(CodeReadingShortcutCommand::ToggleSoftWrap),
                 "icon/ui/type.svg",
             ),
-            CommandCapabilityRequirement::Always,
+            CommandCapabilityRequirement::GoToLine,
             PaletteAction::Document(DocumentCommand::ToggleSoftWrap),
         ),
         descriptor(
@@ -75,7 +75,7 @@ pub(super) fn code_reading_command_descriptors(
                 key(CodeReadingShortcutCommand::ChangeLanguage),
                 "icon/ui/code.svg",
             ),
-            CommandCapabilityRequirement::Always,
+            CommandCapabilityRequirement::GoToLine,
             PaletteAction::Shell(ShellChromeAction::OpenLanguagePicker),
         ),
         descriptor(
@@ -135,7 +135,7 @@ pub(super) fn code_reading_command_descriptors(
                 key(CodeReadingShortcutCommand::NavigateBack),
                 "icon/ui/arrow-left.svg",
             ),
-            CommandCapabilityRequirement::Always,
+            CommandCapabilityRequirement::GoToLine,
             PaletteAction::Document(DocumentCommand::NavigateBack),
         ),
         descriptor(
@@ -150,7 +150,7 @@ pub(super) fn code_reading_command_descriptors(
                 key(CodeReadingShortcutCommand::NavigateForward),
                 "icon/ui/arrow-right.svg",
             ),
-            CommandCapabilityRequirement::Always,
+            CommandCapabilityRequirement::GoToLine,
             PaletteAction::Document(DocumentCommand::NavigateForward),
         ),
     ]
@@ -181,5 +181,7 @@ fn descriptor(
         requirement,
         action,
         danger: false,
+        plugin_id: None,
+        format_ids: Vec::new(),
     }
 }

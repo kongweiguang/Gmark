@@ -16,7 +16,7 @@ use crate::markup::{
 };
 use crate::math::{rewrite_display_math_blocks, rewrite_inline_math, rewrite_mermaid_blocks};
 use crate::resources::rewrite_standalone_media_blocks;
-use crate::theme::{chromium_pdf_theme_css, theme_css};
+use crate::theme::{chromium_pdf_theme_css_with_options, theme_css_with_template};
 use crate::toc::{
     apply_table_of_contents_and_heading_ids, collect_heading_titles, strip_yaml_frontmatter,
 };
@@ -37,7 +37,8 @@ pub fn render_html_request(
     request: &ExportRequest<'_>,
     cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<String> {
-    render_html_document_cancellable(request, &theme_css(request.theme), cancelled)
+    let css = theme_css_with_template(request.theme, request.options.template.as_ref());
+    render_html_document_cancellable(request, &css, true, cancelled)
 }
 
 /// Builds Chromium print-to-PDF HTML from a unified [`ExportRequest`] while honoring cancellation.
@@ -45,7 +46,12 @@ pub fn render_chromium_pdf_html_request(
     request: &ExportRequest<'_>,
     cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<String> {
-    render_html_document_cancellable(request, &chromium_pdf_theme_css(request.theme), cancelled)
+    let css = chromium_pdf_theme_css_with_options(
+        request.theme,
+        request.options.paper_size,
+        request.options.template.as_ref(),
+    );
+    render_html_document_cancellable(request, &css, false, cancelled)
 }
 
 /// Builds only the safe rendered HTML body fragment from a unified [`ExportRequest`] while honoring cancellation.
@@ -193,6 +199,7 @@ pub fn contains_tibetan_text(text: &str) -> bool {
 fn render_html_document_cancellable(
     request: &ExportRequest<'_>,
     css: &str,
+    include_inline_chrome: bool,
     cancelled: &dyn ExportCancellation,
 ) -> anyhow::Result<String> {
     if cancelled.is_cancelled() {
@@ -232,8 +239,37 @@ fn render_html_document_cancellable(
         &request.options,
         cancelled,
     )?;
+    let (header_html, footer_html) = if include_inline_chrome {
+        let html_cfg = request
+            .options
+            .template
+            .as_ref()
+            .filter(|tpl| tpl.target().supports_html())
+            .map(|tpl| tpl.html());
+        let header = html_cfg
+            .and_then(|cfg| cfg.header_text.as_deref())
+            .map(|text| {
+                format!(
+                    "<header class=\"gmark-template-header\">{}</header>\n",
+                    escape_html(text)
+                )
+            })
+            .unwrap_or_default();
+        let footer = html_cfg
+            .and_then(|cfg| cfg.footer_text.as_deref())
+            .map(|text| {
+                format!(
+                    "<footer class=\"gmark-template-footer\">{}</footer>\n",
+                    escape_html(text)
+                )
+            })
+            .unwrap_or_default();
+        (header, footer)
+    } else {
+        (String::new(), String::new())
+    };
     Ok(format!(
-        "<!doctype html>\n<html lang=\"{language}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n<main class=\"vlt-document\">\n{body}</main>\n</body>\n</html>\n",
+        "<!doctype html>\n<html lang=\"{language}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n{header_html}<main class=\"vlt-document\">\n{body}</main>\n{footer_html}</body>\n</html>\n",
         escape_html(title)
     ))
 }

@@ -80,6 +80,9 @@ pub enum I18nError {
     InvalidLanguageId {
         id: String,
     },
+    LanguageNotFound {
+        id: String,
+    },
     Serialization {
         message: String,
     },
@@ -167,10 +170,10 @@ impl fmt::Display for I18nError {
                 )
             }
             Self::InvalidLanguageId { id } => {
-                write!(
-                    formatter,
-                    "custom language id '{id}' contains unsupported characters"
-                )
+                write!(formatter, "custom language id '{id}' is invalid")
+            }
+            Self::LanguageNotFound { id } => {
+                write!(formatter, "language '{id}' was not found")
             }
             Self::Serialization { message } => {
                 write!(

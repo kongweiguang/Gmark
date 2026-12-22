@@ -26,6 +26,42 @@ use crate::preferences::{apply_preferences_live, read_app_preferences, save_app_
 use crate::theme::{ThemeManager, sync_current_gpui_kit_theme};
 use crate::updater::UpdateCoordinator;
 
+/// 在指定工作台窗口中打开或聚焦唯一的「设置」单实例标签页，并跳转到「插件与扩展」分组。
+pub(crate) fn open_plugins_settings_tab_in_workbench(
+    wb: &mut Workbench,
+    plugin_id: Option<String>,
+    window: &mut Window,
+    cx: &mut Context<Workbench>,
+) -> Result<()> {
+    let weak_wb = cx.entity().downgrade();
+    let hooks = build_settings_host_hooks(weak_wb, cx);
+    let initial_preferences = cx
+        .try_global::<gmark_ui::extensions::PreferencesStore>()
+        .map(|store| store.current().clone())
+        .unwrap_or_else(|| read_app_preferences().unwrap_or_default());
+    let tab_ref = wb.open_or_focus_singleton_item(
+        SETTINGS_SINGLETON_KEY,
+        move |window, cx| {
+            let (_view, item) = create_settings_pane_item(initial_preferences, hooks, window, cx)?;
+            Ok(item)
+        },
+        window,
+        cx,
+    )?;
+    let (pane_id, tab_id) = tab_ref;
+    if let Some(entry) = wb.pane_tree().tab(pane_id, tab_id) {
+        let cmd = match plugin_id {
+            Some(id) if !id.is_empty() => format!("settings:focus_plugins:{id}"),
+            _ => "settings:focus_plugins".to_owned(),
+        };
+        let _ =
+            entry
+                .item
+                .dispatch_command(gmark_workbench::DocumentCommand::Custom(cmd), window, cx);
+    }
+    Ok(())
+}
+
 /// 在指定工作台窗口中打开或聚焦唯一的「设置」单实例标签页。
 pub(crate) fn open_settings_tab_in_workbench(
     wb: &mut Workbench,
@@ -34,7 +70,10 @@ pub(crate) fn open_settings_tab_in_workbench(
 ) -> Result<()> {
     let weak_wb = cx.entity().downgrade();
     let hooks = build_settings_host_hooks(weak_wb, cx);
-    let initial_preferences = read_app_preferences().unwrap_or_default();
+    let initial_preferences = cx
+        .try_global::<gmark_ui::extensions::PreferencesStore>()
+        .map(|store| store.current().clone())
+        .unwrap_or_else(|| read_app_preferences().unwrap_or_default());
     wb.open_or_focus_singleton_item(
         SETTINGS_SINGLETON_KEY,
         move |window, cx| {
@@ -117,6 +156,8 @@ pub(crate) fn build_settings_host_hooks(
     let wb_export_theme = weak_wb.clone();
     let wb_import_style = weak_wb.clone();
     let wb_export_style = weak_wb.clone();
+    let ext_hooks =
+        crate::composition::extensions_wiring::build_extension_settings_hooks(weak_wb.clone());
 
     SettingsHostHooks {
         apply_preferences: Arc::new(apply_preferences_live),
@@ -159,6 +200,12 @@ pub(crate) fn build_settings_host_hooks(
         import_language: Some(Arc::new(|weak_view, _window, cx| {
             crate::app_menu::prompt_and_import_language_config_public(Some(weak_view), cx);
         })),
+        toggle_plugin: Some(ext_hooks.toggle_plugin),
+        import_pack: Some(ext_hooks.import_pack),
+        export_pack: Some(ext_hooks.export_pack),
+        delete_pack: Some(ext_hooks.delete_pack),
+        open_pack_dir: Some(ext_hooks.open_pack_dir),
+        reload_all_packs: Some(ext_hooks.reload_all_packs),
         check_updates: Some(Arc::new(|_window, cx| {
             if cx.try_global::<UpdateCoordinator>().is_some() {
                 UpdateCoordinator::check(CheckOrigin::Manual, cx);
@@ -181,11 +228,16 @@ fn prompt_import_theme(
     weak_view: WeakEntity<SettingsView>,
     cx: &mut App,
 ) {
+    let zh = is_zh_ui(cx);
     let prompt = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
         multiple: false,
-        prompt: Some(SharedString::from("Import Theme Pack (.json / .toml)")),
+        prompt: Some(SharedString::from(if zh {
+            "导入主题包（.json / .toml）"
+        } else {
+            "Import Theme Pack (.json / .toml)"
+        })),
     });
     cx.spawn(async move |cx| {
         if let Ok(Ok(Some(paths))) = prompt.await
@@ -206,17 +258,43 @@ fn prompt_import_theme(
                     let summary = cx.update_global::<ThemeManager, _>(|manager, _cx| {
                         manager.import_theme_file(&src, &themes_dir)
                     })?;
-                    let mut prefs = read_app_preferences().unwrap_or_default();
-                    prefs.custom_theme_id = Some(summary.id.clone());
-                    prefs.theme_appearance = match summary.appearance {
+                    let appearance = match summary.appearance {
                         ThemePackAppearance::Light => ThemeAppearance::Light,
                         ThemePackAppearance::Dark => ThemeAppearance::Dark,
                     };
-                    apply_preferences_live(&prefs, cx);
-                    save_app_preferences(&prefs)?;
+                    if cx
+                        .try_global::<gmark_ui::extensions::PreferencesStore>()
+                        .is_some()
+                    {
+                        let id = summary.id.clone();
+                        let prefs =
+                            gmark_ui::extensions::PreferencesStore::mutate_normalized_and_schedule(
+                                cx,
+                                |p| {
+                                    p.custom_theme_id = Some(id);
+                                    p.theme_appearance = appearance;
+                                },
+                            );
+                        apply_preferences_live(&prefs, cx);
+                    } else {
+                        let mut prefs = read_app_preferences().unwrap_or_default();
+                        prefs.custom_theme_id = Some(summary.id.clone());
+                        prefs.theme_appearance = appearance;
+                        apply_preferences_live(&prefs, cx);
+                        save_app_preferences(&prefs)?;
+                    }
                     Ok(summary.name)
                 });
-                notify_workbench(&weak_wb, result, "Imported theme", cx);
+                notify_workbench(
+                    &weak_wb,
+                    result,
+                    if is_zh_ui(cx) {
+                        "已导入主题"
+                    } else {
+                        "Imported theme"
+                    },
+                    cx,
+                );
             });
         }
     })
@@ -224,10 +302,11 @@ fn prompt_import_theme(
 }
 
 fn prompt_export_theme(weak_wb: WeakEntity<Workbench>, cx: &mut App) {
-    let Ok(default_dir) = AppDirs::from_system().map(|dirs| dirs.themes_dir()) else {
+    let Ok(default_dir) =
+        AppDirs::from_system().and_then(|dirs| dirs.ensure_pack_dir(gmark_config::PackKind::Theme))
+    else {
         return;
     };
-    let _ = fs::create_dir_all(&default_dir);
     let suggested = cx
         .try_global::<ThemeManager>()
         .map(|m| format!("{}.json", m.current_theme_id()))
@@ -241,11 +320,20 @@ fn prompt_export_theme(weak_wb: WeakEntity<Workbench>, cx: &mut App) {
                     .export_active_theme_json()
                     .map_err(anyhow::Error::from)
                     .and_then(|json| {
-                        fs::write(&dest, json)
+                        gmark_config::atomic_write_pack_file(&dest, json.as_bytes())
                             .with_context(|| format!("failed to write '{}'", dest.display()))?;
                         Ok(dest.display().to_string())
                     });
-                notify_workbench(&weak_wb, result, "Exported theme", cx);
+                notify_workbench(
+                    &weak_wb,
+                    result,
+                    if is_zh_ui(cx) {
+                        "已导出主题"
+                    } else {
+                        "Exported theme"
+                    },
+                    cx,
+                );
             });
         }
     })
@@ -257,11 +345,16 @@ fn prompt_import_style(
     weak_view: WeakEntity<SettingsView>,
     cx: &mut App,
 ) {
+    let zh = is_zh_ui(cx);
     let prompt = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
         multiple: false,
-        prompt: Some(SharedString::from("Import Markdown Style (.json / .toml)")),
+        prompt: Some(SharedString::from(if zh {
+            "导入 Markdown 样式（.json / .toml）"
+        } else {
+            "Import Markdown Style (.json / .toml)"
+        })),
     });
     cx.spawn(async move |cx| {
         if let Ok(Ok(Some(paths))) = prompt.await
@@ -281,13 +374,37 @@ fn prompt_import_style(
                     let summary = cx.update_global::<ThemeManager, _>(|manager, _cx| {
                         manager.import_style_file(&src, &styles_dir)
                     })?;
-                    let mut prefs = read_app_preferences().unwrap_or_default();
-                    prefs.markdown_style_id = summary.id.clone();
-                    apply_preferences_live(&prefs, cx);
-                    save_app_preferences(&prefs)?;
+                    if cx
+                        .try_global::<gmark_ui::extensions::PreferencesStore>()
+                        .is_some()
+                    {
+                        let id = summary.id.clone();
+                        let prefs =
+                            gmark_ui::extensions::PreferencesStore::mutate_normalized_and_schedule(
+                                cx,
+                                |p| {
+                                    p.markdown_style_id = id;
+                                },
+                            );
+                        apply_preferences_live(&prefs, cx);
+                    } else {
+                        let mut prefs = read_app_preferences().unwrap_or_default();
+                        prefs.markdown_style_id = summary.id.clone();
+                        apply_preferences_live(&prefs, cx);
+                        save_app_preferences(&prefs)?;
+                    }
                     Ok(summary.name)
                 });
-                notify_workbench(&weak_wb, result, "Imported style", cx);
+                notify_workbench(
+                    &weak_wb,
+                    result,
+                    if is_zh_ui(cx) {
+                        "已导入样式"
+                    } else {
+                        "Imported style"
+                    },
+                    cx,
+                );
             });
         }
     })
@@ -295,10 +412,11 @@ fn prompt_import_style(
 }
 
 fn prompt_export_style(weak_wb: WeakEntity<Workbench>, cx: &mut App) {
-    let Ok(default_dir) = AppDirs::from_system().map(|dirs| dirs.styles_dir()) else {
+    let Ok(default_dir) = AppDirs::from_system()
+        .and_then(|dirs| dirs.ensure_pack_dir(gmark_config::PackKind::MarkdownStyle))
+    else {
         return;
     };
-    let _ = fs::create_dir_all(&default_dir);
     let suggested = cx
         .try_global::<ThemeManager>()
         .map(|m| format!("{}-style.json", m.current_markdown_style_id()))
@@ -312,15 +430,29 @@ fn prompt_export_style(weak_wb: WeakEntity<Workbench>, cx: &mut App) {
                     .export_active_style_json()
                     .map_err(anyhow::Error::from)
                     .and_then(|json| {
-                        fs::write(&dest, json)
+                        gmark_config::atomic_write_pack_file(&dest, json.as_bytes())
                             .with_context(|| format!("failed to write '{}'", dest.display()))?;
                         Ok(dest.display().to_string())
                     });
-                notify_workbench(&weak_wb, result, "Exported style", cx);
+                notify_workbench(
+                    &weak_wb,
+                    result,
+                    if is_zh_ui(cx) {
+                        "已导出样式"
+                    } else {
+                        "Exported style"
+                    },
+                    cx,
+                );
             });
         }
     })
     .detach();
+}
+
+fn is_zh_ui(cx: &App) -> bool {
+    cx.try_global::<gmark_ui::i18n::I18nManager>()
+        .is_some_and(|m| m.current_language_id().starts_with("zh"))
 }
 
 fn notify_workbench(
@@ -339,8 +471,14 @@ fn notify_workbench(
 }
 
 fn open_folder_in_explorer(dir: &Path) -> Result<()> {
-    fs::create_dir_all(dir)
-        .with_context(|| format!("failed to create directory '{}'", dir.display()))?;
+    if let Ok(dirs) = AppDirs::from_system()
+        && dir.starts_with(dirs.config_root())
+    {
+        dirs.ensure_config_parent(&dir.join(".gmark-dir-check"))?;
+    } else {
+        fs::create_dir_all(dir)
+            .with_context(|| format!("failed to create directory '{}'", dir.display()))?;
+    }
     #[cfg(target_os = "windows")]
     let mut command = {
         let mut cmd = std::process::Command::new("explorer");

@@ -5,8 +5,8 @@
 //! Provides read-only raster image preview (`ImagePreviewView`), resident SVG preview
 //! (`SvgPreviewView`), open-failure placeholder tabs (`OpenFailureView`), the
 //! non-reentrant `PaneItemHandle` wrapper (`MediaPaneItemHandle`), and
-//! `MediaPluginFactory` covering `FormatId::IMAGE`, `FormatId::SVG`, and
-//! `FormatId::OPEN_FAILURE`.
+//! `MediaPluginFactory` (`gmark.media`) covering `FormatId::IMAGE` and `FormatId::SVG`,
+//! and `OpenFailurePluginFactory` (`gmark.open_failure`) covering `FormatId::OPEN_FAILURE`.
 
 pub mod actions;
 pub mod factory;
@@ -30,7 +30,8 @@ pub use actions::{
 };
 pub use factory::{
     MEDIA_FORMAT_IDS, MEDIA_PLUGIN_ID, MediaPluginFactory, MediaRouteOpenResult, MediaRouteRequest,
-    media_plugin_descriptor,
+    OPEN_FAILURE_FORMAT_IDS, OPEN_FAILURE_PLUGIN_ID, OpenFailurePluginFactory, PluginDisabledInfo,
+    media_plugin_descriptor, open_failure_plugin_descriptor, parse_plugin_disabled_payload,
 };
 pub use handle::{
     MediaPaneItemHandle, MediaPaneItemKind, SAVE_AS_PATH_COMMAND_PREFIX, parse_save_as_path_command,

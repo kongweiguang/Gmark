@@ -2,7 +2,7 @@
 
 //! 自绘菜单栏的数据模型、运行态快照与默认顶层菜单入口（统一消费 `I18nStrings`）。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use gmark_config::ResolvedVisualPreferences;
@@ -17,7 +17,7 @@ use crate::chrome::command_palette_catalog::{CommandCapabilityRequirement, Palet
 use crate::chrome::menu_bar_defaults::{
     build_edit_menu, build_file_menu, build_help_menu, build_recent_menu_items, build_view_menu,
 };
-use crate::chrome::menu_bar_format::build_format_top_level_menu_with_shortcuts;
+use crate::chrome::menu_bar_format::build_format_top_level_menu_with_policy;
 use crate::contracts::DocumentMenuContribution;
 use crate::workbench::Workbench;
 
@@ -153,17 +153,38 @@ pub fn default_top_level_menus_with_state(
     custom_menu: Option<&DocumentMenuContribution>,
     state: &MenuBarRuntimeState,
 ) -> Vec<TopLevelMenu> {
+    default_top_level_menus_with_state_and_policy(
+        strings,
+        recent_files,
+        format_id,
+        custom_menu,
+        state,
+        &BTreeSet::new(),
+    )
+}
+
+/// 按焦点文档格式、插件贡献、窗口运行态与禁用插件集合构造顶栏一级菜单。
+#[must_use]
+pub fn default_top_level_menus_with_state_and_policy(
+    strings: &I18nStrings,
+    recent_files: &[PathBuf],
+    format_id: Option<FormatId>,
+    custom_menu: Option<&DocumentMenuContribution>,
+    state: &MenuBarRuntimeState,
+    disabled_plugins: &BTreeSet<String>,
+) -> Vec<TopLevelMenu> {
     let recent_items = build_recent_menu_items(strings, recent_files);
     let mut menus = vec![
         build_file_menu(strings, recent_items, state),
         build_edit_menu(strings, state),
         build_view_menu(strings, state),
     ];
-    if let Some(format_menu) = build_format_top_level_menu_with_shortcuts(
+    if let Some(format_menu) = build_format_top_level_menu_with_policy(
         format_id,
         custom_menu,
         strings,
         &state.shortcut_overrides,
+        disabled_plugins,
     ) {
         menus.push(format_menu);
     }

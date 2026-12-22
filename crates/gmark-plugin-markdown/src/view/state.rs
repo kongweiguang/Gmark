@@ -86,6 +86,11 @@ impl MarkdownView {
         if self.view_mode == mode || self.has_pending_recovery_input() {
             return;
         }
+        if self.view_mode == MarkdownViewMode::Split && mode != MarkdownViewMode::Split {
+            self.split_host.update(cx, |host, cx| {
+                host.cancel_drag(cx);
+            });
+        }
         self.end_rendered_scrollbar_drag();
         self.before_reading_mode_change(cx);
         for entry in self.tree.visible_blocks() {

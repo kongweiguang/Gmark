@@ -7,15 +7,19 @@
 
 use std::collections::BTreeMap;
 
+use gmark_config::OPEN_FAILURE_PLUGIN_ID;
 use gmark_ui::{
     actions::{
         ShortcutPlatform, format_shortcut_for_platform, resolved_shortcut_keys_for_platform,
         shortcut_definitions,
     },
-    i18n::I18nStrings,
-    theme::{Theme, ThemePackAppearance, ThemePackRegistry, ThemeSummary},
+    extensions::{ExportTemplateManager, SnippetManager},
+    i18n::{I18nManager, I18nStrings},
+    theme::{ThemeManager, ThemeSummary},
 };
-use gpui::Hsla;
+use gpui::App;
+
+pub use gmark_ui::theme::{ThemePreviewSwatch, resolve_theme_swatch};
 
 use crate::hooks::SettingsPluginMetadata;
 use crate::i18n::{SettingsI18n, shortcut_category_label, shortcut_command_label};
@@ -237,15 +241,15 @@ pub fn matches_query(query: &str, haystacks: &[&str]) -> bool {
         .all(|token| lowered_haystack.contains(&token.to_ascii_lowercase()))
 }
 
-/// 统计当前搜索词在全部 10 个分区中命中的条目数（包括动态主题名、快捷键与插件列表）。
+/// 统计当前搜索词在全部 10 个分区中命中的条目数（包括动态主题、样式、语言、片段、导出模板、快捷键与插件列表）。
 #[must_use]
 pub(crate) fn collect_matching_sections(
     query: &str,
-    themes: &[ThemeSummary],
     plugins: &[SettingsPluginMetadata],
     keybindings: &BTreeMap<String, Vec<String>>,
     shortcut_platform: ShortcutPlatform,
     i18n: &SettingsI18n,
+    cx: &App,
 ) -> BTreeMap<SettingsSection, usize> {
     let mut counts = BTreeMap::new();
     let trimmed = query.trim();
@@ -266,10 +270,56 @@ pub(crate) fn collect_matching_sections(
         }
     }
 
-    // 动态枚举已加载主题名称/ID（含用户自定义主题包）。
-    for theme in themes {
-        if matches_query(trimmed, &[&theme.id, &theme.name]) {
-            *counts.entry(SettingsSection::Appearance).or_insert(0) += 1;
+    // 动态枚举已加载主题与 Markdown 样式（含用户自定义扩展包）。
+    if let Some(theme_manager) = cx.try_global::<ThemeManager>() {
+        let themes: Vec<ThemeSummary> = theme_manager.available_themes();
+        for theme in &themes {
+            if matches_query(trimmed, &[&theme.id, &theme.name]) {
+                *counts.entry(SettingsSection::Appearance).or_insert(0) += 1;
+                if !theme.is_builtin {
+                    *counts.entry(SettingsSection::Plugins).or_insert(0) += 1;
+                }
+            }
+        }
+        for style in theme_manager.available_markdown_styles() {
+            if !style.is_builtin && matches_query(trimmed, &[&style.id, &style.name]) {
+                *counts.entry(SettingsSection::MarkdownMedia).or_insert(0) += 1;
+                *counts.entry(SettingsSection::Plugins).or_insert(0) += 1;
+            }
+        }
+    }
+
+    // 动态匹配已安装的自定义语言包。
+    if let Some(i18n_manager) = cx.try_global::<I18nManager>() {
+        for lang in i18n_manager.custom_language_summaries() {
+            let desc = lang.description.as_deref().unwrap_or("");
+            if matches_query(trimmed, &[&lang.id, &lang.name, desc]) {
+                *counts.entry(SettingsSection::General).or_insert(0) += 1;
+                *counts.entry(SettingsSection::Plugins).or_insert(0) += 1;
+            }
+        }
+    }
+
+    // 动态匹配已加载的声明式片段包。
+    if let Some(snippet_manager) = cx.try_global::<SnippetManager>() {
+        for pack in snippet_manager.summaries() {
+            let desc = pack.description.as_deref().unwrap_or("");
+            if matches_query(trimmed, &[&pack.id, &pack.name, desc]) {
+                *counts.entry(SettingsSection::Plugins).or_insert(0) += 1;
+            }
+        }
+    }
+
+    // 动态匹配已加载的导出模板包。
+    if let Some(template_manager) = cx.try_global::<ExportTemplateManager>() {
+        for template in template_manager.summaries() {
+            let desc = template.description.as_deref().unwrap_or("");
+            if matches_query(trimmed, &[&template.id, &template.name, desc]) {
+                *counts.entry(SettingsSection::MarkdownMedia).or_insert(0) += 1;
+                if !template.builtin {
+                    *counts.entry(SettingsSection::Plugins).or_insert(0) += 1;
+                }
+            }
         }
     }
 
@@ -288,8 +338,11 @@ pub(crate) fn collect_matching_sections(
         }
     }
 
-    // 动态匹配已注册插件元数据（同时覆盖本地化中文展示名与原始英文标识）。
+    // 动态匹配已注册插件元数据（隐藏内部恢复插件 `gmark.open_failure` 与展示列表保持一致）。
     for plugin in plugins {
+        if plugin.id.as_ref() == OPEN_FAILURE_PLUGIN_ID {
+            continue;
+        }
         let (localized_name, localized_desc, localized_formats) =
             crate::sections::localized_plugin_display(plugin, i18n);
         let raw_formats = plugin
@@ -316,36 +369,4 @@ pub(crate) fn collect_matching_sections(
     }
 
     counts
-}
-
-/// 单个主题卡片预览色板（全部取自语义主题令牌，零裸色字面量）。
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ThemePreviewSwatch {
-    pub background: Hsla,
-    pub surface: Hsla,
-    pub border: Hsla,
-    pub text: Hsla,
-    pub accent: Hsla,
-}
-
-/// 从 `ThemePackRegistry` 解析指定主题的色板预览色，缺失时按极性安全回退至 Gmark 内置色板。
-#[must_use]
-pub fn resolve_theme_swatch(
-    registry: &ThemePackRegistry,
-    summary: &ThemeSummary,
-) -> ThemePreviewSwatch {
-    let theme = registry
-        .resolve_theme(&summary.id)
-        .unwrap_or_else(|_| match summary.appearance {
-            ThemePackAppearance::Light => Theme::gmark_light(),
-            ThemePackAppearance::Dark => Theme::gmark_dark(),
-        });
-    let wb = &theme.colors.workbench;
-    ThemePreviewSwatch {
-        background: wb.editor_surface,
-        surface: wb.navigation_surface,
-        border: wb.border_subtle,
-        text: wb.text_primary,
-        accent: wb.accent,
-    }
 }

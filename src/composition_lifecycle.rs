@@ -87,10 +87,10 @@ pub(super) fn build_typst_workspace_root_provider(
     })
 }
 
-/// 将侧栏当前工作区根目录与已扫描全部文件列表同步到共享快照，供标准链接补全覆盖非 Markdown 文件。
-pub(super) fn sync_workspace_markdown_snapshot(
+/// 将侧栏当前工作区根目录与已扫描全部文件列表单次排序后同步到多个共享快照，供链接补全零阻塞读取。
+pub(super) fn sync_workspace_markdown_snapshots(
     sidebar: &Entity<WorkspaceSidebarView>,
-    snapshot: &WorkspaceMarkdownSnapshot,
+    targets: &[&WorkspaceMarkdownSnapshot],
     cx: &App,
 ) {
     let view = sidebar.read(cx);
@@ -99,8 +99,10 @@ pub(super) fn sync_workspace_markdown_snapshot(
         files.sort();
         (root, files)
     });
-    if let Ok(mut guard) = snapshot.lock() {
-        *guard = next;
+    for snapshot in targets {
+        if let Ok(mut guard) = snapshot.lock() {
+            *guard = next.clone();
+        }
     }
 }
 
@@ -353,9 +355,11 @@ pub(super) fn install_session_persistence(
     cx: &mut App,
 ) {
     let persistence_state = session_persistence_state(window);
+    let debounce_task: Rc<RefCell<Option<gpui::Task<()>>>> = Rc::new(RefCell::new(None));
     let schedule = {
         let weak_wb = workbench.downgrade();
         let schedule_state = persistence_state.clone();
+        let debounce_slot = Rc::clone(&debounce_task);
         Rc::new(move |window: &mut Window, cx: &mut App| {
             if schedule_state.closed.load(Ordering::Acquire) {
                 return;
@@ -366,53 +370,53 @@ pub(super) fn install_session_persistence(
                 .wrapping_add(1);
             let task_wb = weak_wb.clone();
             let task_state = schedule_state.clone();
-            window
-                .spawn(cx, async move |cx| {
-                    cx.background_executor()
-                        .timer(SESSION_PERSIST_DEBOUNCE)
-                        .await;
-                    let capture_state = task_state.clone();
-                    let session = cx
-                        .update(|window, cx| {
-                            if capture_state.closed.load(Ordering::Acquire)
-                                || capture_state.persist_revision.load(Ordering::Acquire)
-                                    != next_rev
-                            {
-                                return None;
-                            }
-                            let wb = task_wb.upgrade()?;
-                            let session = capture_workbench_session(&wb, window, cx);
-                            let captured_rev =
-                                capture_state.persist_revision.load(Ordering::Acquire);
-                            (captured_rev == next_rev).then_some((session, captured_rev))
-                        })
-                        .ok()
-                        .flatten();
-                    if let Some((session, captured_rev)) = session {
-                        let res = cx
-                            .background_spawn(async move {
-                                let is_current = move || {
-                                    !task_state.closed.load(Ordering::Acquire)
-                                        && task_state.persist_revision.load(Ordering::Acquire)
-                                            == captured_rev
-                                };
-                                WorkspaceSessionStore::from_system().and_then(|store| {
-                                    if session.has_tabs() {
-                                        store.upsert_if_current(&session, is_current).map(|_| ())
-                                    } else {
-                                        store
-                                            .remove_window_if_current(session.id, is_current)
-                                            .map(|_| ())
-                                    }
-                                })
-                            })
-                            .await;
-                        if let Err(error) = res {
-                            eprintln!("failed to persist workspace session: {error:#}");
+            // 仅替换防抖定时器本身；一旦捕获快照开始写盘，后台写入以 detached 任务独立完成，
+            // 绝不被后续编辑取消，同时锁内修订检查继续阻止过期快照覆盖新状态。
+            let task = window.spawn(cx, async move |cx| {
+                cx.background_executor()
+                    .timer(SESSION_PERSIST_DEBOUNCE)
+                    .await;
+                let capture_state = task_state.clone();
+                let session = cx
+                    .update(|window, cx| {
+                        if capture_state.closed.load(Ordering::Acquire)
+                            || capture_state.persist_revision.load(Ordering::Acquire) != next_rev
+                        {
+                            return None;
                         }
-                    }
-                })
-                .detach();
+                        let wb = task_wb.upgrade()?;
+                        let session = capture_workbench_session(&wb, window, cx);
+                        let captured_rev = capture_state.persist_revision.load(Ordering::Acquire);
+                        (captured_rev == next_rev).then_some((session, captured_rev))
+                    })
+                    .ok()
+                    .flatten();
+                if let Some((session, captured_rev)) = session {
+                    let _ = cx.update(|_window, cx| {
+                        cx.background_spawn(async move {
+                            let is_current = move || {
+                                !task_state.closed.load(Ordering::Acquire)
+                                    && task_state.persist_revision.load(Ordering::Acquire)
+                                        == captured_rev
+                            };
+                            let res = WorkspaceSessionStore::from_system().and_then(|store| {
+                                if session.has_tabs() {
+                                    store.upsert_if_current(&session, is_current).map(|_| ())
+                                } else {
+                                    store
+                                        .remove_window_if_current(session.id, is_current)
+                                        .map(|_| ())
+                                }
+                            });
+                            if let Err(error) = res {
+                                eprintln!("failed to persist workspace session: {error:#}");
+                            }
+                        })
+                        .detach();
+                    });
+                }
+            });
+            *debounce_slot.borrow_mut() = Some(task);
         })
     };
 
@@ -494,6 +498,21 @@ pub(super) fn install_window_observers(
         })
         .detach();
 
+    // 窗口失活（Alt+Tab / OS 切换焦点）时取消该窗口下任何活动缩放拖拽（工作台或插件内嵌分屏）。
+    workbench.update(cx, |_, cx| {
+        cx.observe_window_activation(window, move |_, window, cx| {
+            if !window.is_window_active() {
+                gmark_ui::resize_drag::ResizeDragCoordinator::cancel_window(
+                    window.window_handle().window_id(),
+                    cx,
+                );
+            }
+            #[cfg(target_os = "macos")]
+            crate::app_menu::schedule_native_menu_sync(cx);
+        })
+        .detach();
+    });
+
     #[cfg(target_os = "macos")]
     {
         // macOS 原生顶栏动态同步：当焦点标签/格式/模式/侧栏态或活跃窗口变化时，
@@ -503,12 +522,6 @@ pub(super) fn install_window_observers(
                 crate::app_menu::schedule_native_menu_sync(cx);
             })
             .detach();
-        workbench.update(cx, |_, cx| {
-            cx.observe_window_activation(window, move |_, _, cx| {
-                crate::app_menu::schedule_native_menu_sync(cx);
-            })
-            .detach();
-        });
     }
 
     let close_wb = workbench.clone();
@@ -524,6 +537,7 @@ pub(super) fn install_window_observers(
                     return;
                 }
                 persist_session_on_window_close(&wb, window, cx, &persistence_state);
+                crate::composition::extensions_wiring::flush_preferences_store_now(cx);
                 remove_session_persistence_state(window);
                 on_window_closed(cx);
                 window.remove_window();

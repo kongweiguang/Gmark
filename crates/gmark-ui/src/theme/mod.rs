@@ -284,13 +284,15 @@ mod xcode;
 #[path = "parts/catalog.rs"]
 mod catalog;
 pub use catalog::{
-    ThemeAppearance, ThemeManager, ThemePalette, ThemePreference, resolved_theme_id,
+    ThemeAppearance, ThemeManager, ThemePalette, ThemePreference, ThemePreviewSwatch,
+    resolve_theme_swatch, resolved_theme_id,
 };
 
 pub mod export;
 pub mod kit;
 pub mod update_agent;
 pub use export::{
-    export_theme, export_theme_with_font_family, paper_light_export_theme, resolve_export_theme,
+    export_theme, export_theme_with_font_family, export_theme_with_fonts, paper_light_export_theme,
+    paper_light_export_theme_with_fonts, resolve_export_theme, resolve_export_theme_with_fonts,
 };
 pub use kit::{init_gpui_kit, sync_current_gpui_kit_theme, sync_gpui_kit_theme};

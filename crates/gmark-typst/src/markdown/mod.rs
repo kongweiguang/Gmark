@@ -261,6 +261,28 @@ pub struct TypstMarkdownTheme {
     /// Explicit dark-mode indicator so code blocks and highlights preserve crisp contrast on dark pages.
     #[serde(default)]
     pub dark_mode: bool,
+    /// Optional horizontal page margin in points for paged layouts (defaults to `15mm`).
+    #[serde(default)]
+    pub margin_x_pt: Option<f32>,
+    /// Optional vertical page margin in points for paged layouts (defaults to `15mm`).
+    #[serde(default)]
+    pub margin_y_pt: Option<f32>,
+    /// Whether body paragraphs are justified (defaults to `false`).
+    #[serde(default)]
+    pub justify: Option<bool>,
+    /// Optional validated Typst heading numbering pattern (e.g. `"1.1"`, `"1."`, `"I.A"`).
+    /// Unsafe values containing Typst metacharacters are ignored during preamble emission.
+    #[serde(default)]
+    pub heading_numbering: Option<String>,
+    /// Optional plain-text running header for paged layouts (escaped as a Typst string literal).
+    #[serde(default)]
+    pub header_text: Option<String>,
+    /// Optional plain-text running footer for paged layouts (escaped as a Typst string literal).
+    #[serde(default)]
+    pub footer_text: Option<String>,
+    /// Whether to display `page / total` numbering in the footer on paged layouts.
+    #[serde(default)]
+    pub show_page_numbers: Option<bool>,
 }
 
 impl TypstMarkdownTheme {
@@ -280,6 +302,13 @@ impl TypstMarkdownTheme {
             portable_fonts: false,
             paper_size: TypstPaperSize::A4,
             dark_mode: false,
+            margin_x_pt: None,
+            margin_y_pt: None,
+            justify: None,
+            heading_numbering: None,
+            header_text: None,
+            footer_text: None,
+            show_page_numbers: None,
         }
     }
 }
