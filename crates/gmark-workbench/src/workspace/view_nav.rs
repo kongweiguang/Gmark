@@ -15,7 +15,9 @@ use super::drop_copy::{
 use super::file_ops::has_dirty_affected_pane_tabs;
 use super::paths::{file_node_id, normalize_workspace_path, path_identity_eq, path_identity_key};
 use super::routing::WorkspaceAction;
-use super::tree::{VisibleTreeRow, WorkspaceTreeKind, flatten_visible_rows};
+use super::tree::{
+    FlattenTreeOptions, VisibleTreeRow, WorkspaceTreeKind, flatten_visible_rows_with_options,
+};
 use super::view::{WorkspaceOpenFolderHandler, WorkspaceSidebarView, WorkspaceSlotMirror};
 use super::view_lazy::find_node_by_path;
 use super::{WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};
@@ -82,12 +84,23 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 重建扁平可见行缓存并一次性计算可见截断态；每次修改树/展开/截断集合后调用。
+    /// 重建扁平可见行缓存并一次性计算可见截断态；每次修改树/展开/截断/紧凑折叠集合后调用。
     pub(super) fn rebuild_visible_rows(&mut self) {
+        let options = FlattenTreeOptions {
+            compact_folders: self.compact_folders,
+            truncated_dir_ids: Some(&self.truncated_dir_ids),
+        };
         let rows = self
             .file_tree
             .as_ref()
-            .map(|root| flatten_visible_rows(std::slice::from_ref(root), &self.expanded, false))
+            .map(|root| {
+                flatten_visible_rows_with_options(
+                    std::slice::from_ref(root),
+                    &self.expanded,
+                    false,
+                    &options,
+                )
+            })
             .unwrap_or_default();
         self.has_visible_truncated_dir = rows
             .iter()
@@ -107,11 +120,35 @@ impl WorkspaceSidebarView {
         Arc::clone(&self.cached_visible_rows)
     }
 
-    /// 切换目录节点展开/折叠状态；折叠时若隐藏了选中项则移到该目录，展开时触发惰性加载。
+    /// 切换目录节点展开/折叠状态；紧凑行会同步写入或移除整条单子目录链的 ID，
+    /// 以确保后续拆分链或关闭紧凑模式时祖先展开态保持一致。
     pub fn toggle_directory(&mut self, node_id: &str, cx: &mut Context<Self>) {
-        let was_expanded = self.expanded.contains(node_id);
-        if !self.expanded.remove(node_id) {
-            self.expanded.insert(node_id.to_owned());
+        let (tail_id, chain_ids) = self
+            .cached_visible_rows
+            .iter()
+            .find(|row| row.contains_id(node_id))
+            .map(|row| {
+                let ids = if row.is_compact() {
+                    row.compact_segments
+                        .iter()
+                        .map(|seg| seg.id.clone())
+                        .collect::<Vec<_>>()
+                } else {
+                    vec![row.id.clone()]
+                };
+                (row.id.clone(), ids)
+            })
+            .unwrap_or_else(|| (node_id.to_owned(), vec![node_id.to_owned()]));
+        let was_expanded = chain_ids.iter().all(|id| self.expanded.contains(id));
+        if was_expanded {
+            for id in &chain_ids {
+                self.expanded.remove(id);
+            }
+            self.expanded.remove(node_id);
+        } else {
+            for id in &chain_ids {
+                self.expanded.insert(id.clone());
+            }
         }
         self.rebuild_visible_rows();
         if was_expanded {
@@ -120,16 +157,28 @@ impl WorkspaceSidebarView {
                 && let Some(path) = self
                     .file_tree
                     .as_ref()
-                    .and_then(|tree| find_node_by_id(tree, node_id))
+                    .and_then(|tree| find_node_by_id(tree, &tail_id))
                     .map(|node| node.path().to_path_buf())
             {
                 self.selected_path = Some(path);
             }
         } else {
             // 从折叠变为展开且尚未加载子节点时，触发后台惰性加载。
-            self.maybe_lazy_load_directory(node_id, cx);
+            self.maybe_lazy_load_directory(&tail_id, cx);
         }
         cx.notify();
+    }
+
+    /// 点击紧凑文件夹行中的某个目录段：选中该段路径并一键展开或折叠整条目录链。
+    pub fn activate_compact_segment(
+        &mut self,
+        row: &VisibleTreeRow,
+        segment_path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu = None;
+        self.selected_path = Some(segment_path);
+        self.toggle_directory(&row.id, cx);
     }
 
     /// 若节点是尚未加载的惰性目录，启动后台加载其直接子节点（不克隆整棵文件树）。
@@ -172,20 +221,25 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 响应键盘回车：若当前选中项为文件则统一发出 `WorkspaceAction::OpenPath`，目录则切换展开。
+    /// 响应键盘回车：若当前选中项为文件则统一发出 `WorkspaceAction::OpenPath`，
+    /// 目录则关闭上下文菜单并切换展开，同时保留当前选中路径（避免覆盖紧凑链上的中间段选中态）。
     pub fn activate_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.selected_path.as_ref().and_then(|sel| {
             self.cached_visible_rows
                 .iter()
-                .find(|row| match &row.kind {
-                    WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => {
-                        path_identity_eq(p, sel)
-                    }
-                })
+                .find(|row| row.contains_path(sel))
                 .cloned()
         });
         if let Some(row) = target {
-            self.activate_row(&row, window, cx);
+            match &row.kind {
+                WorkspaceTreeKind::Directory(_) => {
+                    self.context_menu = None;
+                    self.toggle_directory(&row.id, cx);
+                }
+                WorkspaceTreeKind::File(_) => {
+                    self.activate_row(&row, window, cx);
+                }
+            }
         }
     }
 
@@ -195,13 +249,10 @@ impl WorkspaceSidebarView {
         if rows.is_empty() {
             return;
         }
-        let current = self.selected_path.as_ref().and_then(|sel| {
-            rows.iter().position(|row| match &row.kind {
-                WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => {
-                    path_identity_eq(p, sel)
-                }
-            })
-        });
+        let current = self
+            .selected_path
+            .as_ref()
+            .and_then(|sel| rows.iter().position(|row| row.contains_path(sel)));
         let next = match current {
             Some(idx) => {
                 let raw = idx as isize + delta;

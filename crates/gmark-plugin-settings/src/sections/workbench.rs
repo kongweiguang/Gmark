@@ -47,6 +47,29 @@ pub(crate) fn render(
         ));
     }
 
+    let label_compact = i18n.text("label_compact_folders");
+    let desc_compact = i18n.text("desc_compact_folders");
+    if matches_query(
+        query,
+        &[
+            &label_compact,
+            &desc_compact,
+            "compact folders nested single child merge package 紧凑 文件夹 合并 单子目录 多层",
+        ],
+    ) {
+        chrome_rows.push(settings_switch_row(
+            "settings-compact-folders",
+            Some("icon/workspace/folder.svg"),
+            label_compact,
+            desc_compact,
+            view.preferences.compact_folders,
+            cx.listener(|this, _, _window, cx| {
+                this.mutate_preferences(|p| p.compact_folders = !p.compact_folders, cx);
+            }),
+            theme,
+        ));
+    }
+
     let label_tab_actions = i18n.text("label_show_tab_bar_actions");
     let desc_tab_actions = i18n.text("desc_show_tab_bar_actions");
     if matches_query(

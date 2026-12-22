@@ -184,6 +184,14 @@ impl EditorSettings {
             .unwrap_or(true)
     }
 
+    /// 返回运行态是否启用工作区单子目录紧凑折叠显示（默认开启）。
+    #[must_use]
+    pub(crate) fn compact_folders(cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .map(|settings| settings.state.compact_folders)
+            .unwrap_or(true)
+    }
+
     /// 返回运行态自动保存偏好设置。
     #[must_use]
     pub(crate) fn auto_save(cx: &App) -> AutoSavePreference {
@@ -317,6 +325,10 @@ pub(crate) fn apply_preferences_live(preferences: &AppPreferences, cx: &mut App)
     }
     crate::composition::DesktopComposition::sync_show_hidden_files_to_all_windows(
         preferences.show_hidden_files,
+        cx,
+    );
+    crate::composition::DesktopComposition::sync_compact_folders_to_all_windows(
+        preferences.compact_folders,
         cx,
     );
     install_keybindings(cx, &preferences.keybindings);

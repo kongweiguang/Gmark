@@ -104,6 +104,7 @@ struct StatusBarPreferencesFile {
 #[derive(Serialize)]
 struct WorkspacePreferencesFile {
     show_hidden_files: bool,
+    compact_folders: bool,
 }
 
 #[derive(Serialize)]
@@ -213,6 +214,7 @@ impl From<&AppPreferences> for PreferencesFile {
             },
             workspace: WorkspacePreferencesFile {
                 show_hidden_files: value.show_hidden_files,
+                compact_folders: value.compact_folders,
             },
             documents: DocumentsPreferencesFile {
                 default_new_format: value.default_new_file_format.as_str().into(),

@@ -193,6 +193,7 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
         visual_accessibility,
         show_table_headers: bool_value(value, "editor", "show_table_headers").unwrap_or(true),
         show_hidden_files: bool_value(value, "workspace", "show_hidden_files").unwrap_or(true),
+        compact_folders: bool_value(value, "workspace", "compact_folders").unwrap_or(true),
         image_paste_behavior,
         media_display,
         auto_save: string_value(value, "editor", "auto_save")

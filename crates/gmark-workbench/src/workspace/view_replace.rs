@@ -73,8 +73,16 @@ impl WorkspaceSidebarView {
             return;
         }
         let Some(mut plan) = self.search_panel.pending_replace.take() else {
+            self.search_panel.pending_replace_policy_revision = None;
             return;
         };
+        let plan_policy_rev = self.search_panel.pending_replace_policy_revision.take();
+        // 策略修订号失配说明生成计划后隐藏文件设置已变更，拒绝执行过期替换计划。
+        if plan_policy_rev != Some(self.visibility_policy_revision) {
+            self.search_panel.pending_replace_needs_focus = false;
+            cx.notify();
+            return;
+        }
         // 确认瞬间再次采集全 PaneTree 脏态，隔离确认对话框打开期间新产生未保存编辑的文件。
         let current_open_tabs = self
             .workbench
@@ -170,11 +178,13 @@ impl WorkspaceSidebarView {
             .map(|wb| collect_open_tab_replace_states(wb.read(cx).pane_tree(), cx))
             .unwrap_or_default();
 
+        let policy_revision = self.visibility_policy_revision;
         let generation = self.search_panel.replace_generation.wrapping_add(1);
         self.search_panel.replace_generation = generation;
         self.search_panel.replace_running = true;
         self.search_panel.replace_phase = WorkspaceReplacePhase::Planning;
         self.search_panel.pending_replace = None;
+        self.search_panel.pending_replace_policy_revision = None;
         self.search_panel.replace_task = Some(cx.spawn(async move |this, cx| {
             let planned = cx
                 .background_spawn(async move {
@@ -189,7 +199,9 @@ impl WorkspaceSidebarView {
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if view.search_panel.replace_generation != generation {
+                if view.search_panel.replace_generation != generation
+                    || view.visibility_policy_revision != policy_revision
+                {
                     return;
                 }
                 view.search_panel.replace_task = None;
@@ -198,6 +210,7 @@ impl WorkspaceSidebarView {
                 match planned {
                     Ok(plan) => {
                         view.search_panel.pending_replace = Some(plan);
+                        view.search_panel.pending_replace_policy_revision = Some(policy_revision);
                         view.search_panel.pending_replace_needs_focus = true;
                         view.search_panel.error = None;
                     }

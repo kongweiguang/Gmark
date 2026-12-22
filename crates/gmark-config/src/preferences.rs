@@ -477,6 +477,8 @@ pub struct AppPreferences {
     pub show_table_headers: bool,
     /// 工作区是否加载隐藏文件和隐藏目录。
     pub show_hidden_files: bool,
+    /// 工作区是否将单子目录链合并为紧凑单行（默认开启）。
+    pub compact_folders: bool,
     /// 插入资源时的存储策略。
     pub image_paste_behavior: ImagePasteBehavior,
     /// 媒体与附件默认展示偏好。
@@ -540,6 +542,7 @@ impl Default for AppPreferences {
             visual_accessibility: VisualAccessibilityPreferences::default(),
             show_table_headers: true,
             show_hidden_files: true,
+            compact_folders: true,
             image_paste_behavior: ImagePasteBehavior::None,
             media_display: MediaDisplayPreferences::default(),
             auto_save: AutoSavePreference::Off,

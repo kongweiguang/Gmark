@@ -180,12 +180,8 @@ fn resource_insert_behavior_migrates_legacy_key_and_new_key_wins() {
     );
     let normalized =
         std::fs::read_to_string(dirs.app_config_file()).expect("migrated config should exist");
-    assert!(normalized.contains(
-        "resource_insert_behavior = \"copy_to_named_assets_folder\""
-    ));
-    assert!(normalized.contains(
-        "image_paste_behavior = \"copy_to_named_assets_folder\""
-    ));
+    assert!(normalized.contains("resource_insert_behavior = \"copy_to_named_assets_folder\""));
+    assert!(normalized.contains("image_paste_behavior = \"copy_to_named_assets_folder\""));
 
     std::fs::write(
         dirs.app_config_file(),
@@ -231,16 +227,12 @@ fn resource_insert_behavior_round_trips_all_modes_and_dual_writes() {
             read_app_preferences_with_dirs(&dirs).expect("resource preferences should reload");
         assert_eq!(loaded.resource_insert_behavior(), behavior);
 
-        let text =
-            std::fs::read_to_string(dirs.app_config_file()).expect("config should exist");
+        let text = std::fs::read_to_string(dirs.app_config_file()).expect("config should exist");
         assert!(text.contains(&format!(
             "resource_insert_behavior = \"{}\"",
             behavior.as_str()
         )));
-        assert!(text.contains(&format!(
-            "image_paste_behavior = \"{}\"",
-            behavior.as_str()
-        )));
+        assert!(text.contains(&format!("image_paste_behavior = \"{}\"", behavior.as_str())));
     }
 
     let _ = std::fs::remove_dir_all(root);
@@ -330,6 +322,7 @@ fn saves_and_reads_preferences() {
         visual_accessibility: Default::default(),
         show_table_headers: false,
         show_hidden_files: false,
+        compact_folders: false,
         image_paste_behavior: ImagePasteBehavior::CopyToAssetsFolder,
         media_display: gmark_config::MediaDisplayPreferences::default(),
         auto_save: AutoSavePreference::AfterDelay,

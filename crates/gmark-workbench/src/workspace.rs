@@ -80,9 +80,10 @@ pub use search::{
     WorkspaceSearchOptions, WorkspaceSearchOutcome, search_workspace, search_workspace_grouped,
 };
 pub use tree::{
-    VisibleTreeRow, WORKSPACE_SCAN_MAX_DEPTH, WORKSPACE_SCAN_MAX_ENTRIES, WorkspaceScanOptions,
-    WorkspaceScanResult, WorkspaceScanState, WorkspaceTreeKind, WorkspaceTreeNode,
-    canonicalize_parent_preserving_leaf, file_node_id, filter_workspace_tree, flatten_visible_rows,
+    CompactFolderSegment, FlattenTreeOptions, VisibleTreeRow, WORKSPACE_SCAN_MAX_DEPTH,
+    WORKSPACE_SCAN_MAX_ENTRIES, WorkspaceScanOptions, WorkspaceScanResult, WorkspaceScanState,
+    WorkspaceTreeKind, WorkspaceTreeNode, canonicalize_parent_preserving_leaf, file_node_id,
+    filter_workspace_tree, flatten_visible_rows, flatten_visible_rows_with_options,
     insert_workspace_directory, insert_workspace_file, normalize_workspace_path, path_is_within,
     paths_match, relative_display, remove_workspace_path, scan_single_directory_children,
     scan_workspace, snapshot_path_is_directory, sort_workspace_tree, stable_node_hash,

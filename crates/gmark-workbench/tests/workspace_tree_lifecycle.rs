@@ -502,6 +502,8 @@ fn rename_remaps_expanded_descendants_and_collapse_moves_hidden_selection(cx: &m
     let (sidebar, visual_cx) = sidebar_for_root(cx, &root);
     visual_cx.update(|_window, cx| {
         sidebar.update(cx, |view, cx| {
+            // Preserve the non-compact multi-level rename/collapse regression scenario.
+            view.set_compact_folders(false, cx);
             let rows = view.visible_rows(cx);
             let docs = rows.iter().find(|r| r.label == "docs").expect("docs");
             view.toggle_directory(&docs.id, cx);

@@ -29,8 +29,9 @@ use super::super::paths::{
 };
 use super::{
     WORKSPACE_SCAN_MAX_DEPTH, WORKSPACE_SCAN_MAX_ENTRIES, WorkspaceTreeNode,
-    insert_workspace_directory_bounded, make_dir_node, make_file_node, path_is_within, path_label,
-    relative_display, sort_workspace_tree, workspace_path_is_git_metadata_dir,
+    insert_workspace_directory_bounded, is_always_excluded_dir_name, make_dir_node, make_file_node,
+    path_is_within, path_label, relative_display, sort_workspace_tree,
+    workspace_path_is_always_excluded, workspace_path_is_git_metadata_dir,
     workspace_path_is_hidden,
 };
 
@@ -148,7 +149,6 @@ pub fn scan_workspace(
 
         // Depth boundary: defer non-empty directories so the user can still expand them lazily.
         let mut dir_ctx = DirScanCtx {
-            root: &root_path,
             show_hidden_files: options.show_hidden_files,
             cancelled,
             inspected_entries: &mut inspected_entries,
@@ -276,8 +276,9 @@ pub fn scan_workspace(
                         gitignore: gitignore.clone(),
                     });
                 } else {
-                    child.children_loaded = false;
-                    child.has_children = dir_has_visible_child(&mut dir_ctx, &entry.path)?;
+                    let has_visible = dir_has_visible_child(&mut dir_ctx, &entry.path)?;
+                    child.children_loaded = !has_visible;
+                    child.has_children = has_visible;
                     node.children.push(child);
                 }
             } else if entry.is_file {
@@ -381,6 +382,9 @@ pub fn scan_single_directory_children(
             root_path.display()
         );
     }
+    if workspace_path_is_always_excluded(&root_path, &dir_path) {
+        return Ok((Vec::new(), false));
+    }
     if !dir_path.is_dir() {
         bail!("not a directory: '{}'", dir_path.display());
     }
@@ -399,7 +403,6 @@ pub fn scan_single_directory_children(
     let max_inspected = options.max_entries.saturating_mul(8).max(16_384);
     let mut inspected_entries = 0usize;
     let mut dir_ctx = DirScanCtx {
-        root: &root_path,
         show_hidden_files: options.show_hidden_files,
         cancelled,
         inspected_entries: &mut inspected_entries,
@@ -434,8 +437,9 @@ pub fn scan_single_directory_children(
         if entry.is_dir {
             let mut child = make_dir_node(&entry.path);
             child.ignored = entry.ignored;
-            child.children_loaded = false;
-            child.has_children = dir_has_visible_child(&mut dir_ctx, &entry.path)?;
+            let has_visible = dir_has_visible_child(&mut dir_ctx, &entry.path)?;
+            child.children_loaded = !has_visible;
+            child.has_children = has_visible;
             children.push(child);
         } else if entry.is_file {
             let mut child = make_file_node(&entry.path);
@@ -475,7 +479,6 @@ enum DirectReadOutcome {
 }
 
 struct DirScanCtx<'a> {
-    root: &'a Path,
     show_hidden_files: bool,
     cancelled: &'a AtomicBool,
     inspected_entries: &'a mut usize,
@@ -540,7 +543,10 @@ fn read_direct_entries(
             continue;
         }
         let entry_path = strip_windows_verbatim_prefix(&entry.path());
-        if workspace_path_is_git_metadata_dir(ctx.root, &entry_path) {
+        if entry_path
+            .file_name()
+            .is_some_and(is_always_excluded_dir_name)
+        {
             continue;
         }
         if !ctx.show_hidden_files {
@@ -638,7 +644,10 @@ fn dir_has_visible_child(ctx: &mut DirScanCtx<'_>, dir: &Path) -> Result<bool> {
             continue;
         }
         let entry_path = strip_windows_verbatim_prefix(&entry.path());
-        if workspace_path_is_git_metadata_dir(ctx.root, &entry_path) {
+        if entry_path
+            .file_name()
+            .is_some_and(is_always_excluded_dir_name)
+        {
             continue;
         }
         if !ctx.show_hidden_files {

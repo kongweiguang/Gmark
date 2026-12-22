@@ -53,6 +53,8 @@ pub(super) struct WorkspaceSearchPanelState {
     pub(super) cancel: Option<Arc<AtomicBool>>,
     pub(super) search_task: Option<Task<()>>,
     pub(super) pending_replace: Option<WorkspaceReplacePlan>,
+    /// 记录生成 `pending_replace` 时的 `visibility_policy_revision`，防止策略切换后旧计划被确认执行。
+    pub(super) pending_replace_policy_revision: Option<u64>,
     pub(super) pending_replace_needs_focus: bool,
     pub(super) replace_running: bool,
     pub(super) replace_phase: WorkspaceReplacePhase,
@@ -192,6 +194,7 @@ impl WorkspaceSearchPanelState {
             cancel: None,
             search_task: None,
             pending_replace: None,
+            pending_replace_policy_revision: None,
             pending_replace_needs_focus: false,
             replace_running: false,
             replace_phase: WorkspaceReplacePhase::Idle,
@@ -220,6 +223,7 @@ impl WorkspaceSearchPanelState {
         self.collapsed_groups.clear();
         self.error = None;
         self.pending_replace = None;
+        self.pending_replace_policy_revision = None;
         self.pending_replace_needs_focus = false;
         self.last_replace_report = None;
     }
@@ -412,6 +416,7 @@ impl WorkspaceSidebarView {
 
         let options = self.search_panel.options.clone();
         let show_hidden = self.show_hidden_files;
+        let policy_revision = self.visibility_policy_revision;
         let cancel = Arc::new(AtomicBool::new(false));
         self.search_panel.cancel = Some(Arc::clone(&cancel));
         self.search_panel.running = true;
@@ -423,7 +428,9 @@ impl WorkspaceSidebarView {
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if view.search_panel.generation != generation {
+                if view.search_panel.generation != generation
+                    || view.visibility_policy_revision != policy_revision
+                {
                     return;
                 }
                 view.search_panel.search_task = None;
@@ -493,6 +500,22 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
+    /// 隐藏文件可见性策略变更时立即取消在途搜索、撤销待确认替换计划、清空旧结果，
+    /// 并在存在非空查询时按新策略重新触发搜索。
+    pub(super) fn invalidate_search_on_visibility_change(&mut self, cx: &mut Context<Self>) {
+        if let Some(cancel) = self.search_panel.cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+        self.search_panel.generation = self.search_panel.generation.wrapping_add(1);
+        self.search_panel.search_task = None;
+        self.search_panel.running = false;
+        self.invalidate_pending_replace_plan();
+        self.search_panel.outcome = WorkspaceSearchOutcome::default();
+        self.search_panel.collapsed_groups.clear();
+        self.search_panel.error = None;
+        self.rerun_search_if_active(cx);
+    }
+
     pub(super) fn rerun_search_if_active(&mut self, cx: &mut Context<Self>) {
         self.invalidate_pending_replace_plan();
         let query = self.search_panel.search_input.read(cx).text().to_owned();
@@ -506,6 +529,14 @@ impl WorkspaceSidebarView {
     /// 清除待确认替换计划，并仅在「规划中」时失效在途规划任务，不影响正在写盘的替换对账。
     pub(super) fn invalidate_pending_replace_plan(&mut self) -> bool {
         let mut changed = self.search_panel.pending_replace.take().is_some();
+        if self
+            .search_panel
+            .pending_replace_policy_revision
+            .take()
+            .is_some()
+        {
+            changed = true;
+        }
         if self.search_panel.pending_replace_needs_focus {
             self.search_panel.pending_replace_needs_focus = false;
             changed = true;

@@ -8,6 +8,7 @@
 mod scan;
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 pub use super::paths::{
@@ -24,6 +25,34 @@ pub use scan::{
 pub const WORKSPACE_SCAN_MAX_ENTRIES: usize = 20_000;
 /// 默认最大目录递归深度上限，防止异常深层路径栈溢出或退化。
 pub const WORKSPACE_SCAN_MAX_DEPTH: usize = 64;
+
+/// 判断单个目录/文件名是否属于工作区始终排除的元数据目录（`.git`）。
+///
+/// Windows 上按 ASCII 大小写不敏感匹配，供目录扫描与新建条目增量插入共用，
+/// 确保创建 `.git` 时不会短暂闪现在文件树或被写入固定空目录集合。
+#[must_use]
+pub(crate) fn is_always_excluded_dir_name(name: &OsStr) -> bool {
+    name.to_str().is_some_and(|text| {
+        if cfg!(windows) {
+            text.eq_ignore_ascii_case(".git")
+        } else {
+            text == ".git"
+        }
+    })
+}
+
+/// 判断目标路径相对工作区根是否落入始终排除的元数据目录（`.git`）。
+///
+/// 供绕过父级 BFS 过滤的单目录惰性扫描入口复用，防止直接对 `.git` 或其子目录
+/// 执行 `read_dir` 暴露元数据；Windows 上按 ASCII 大小写不敏感匹配，且只检查相对根的组件。
+#[must_use]
+pub(crate) fn workspace_path_is_always_excluded(root: &Path, path: &Path) -> bool {
+    strip_workspace_prefix(root, path).is_some_and(|relative| {
+        relative
+            .components()
+            .any(|component| is_always_excluded_dir_name(component.as_os_str()))
+    })
+}
 
 /// 树节点类型：目录或常规文件。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +92,14 @@ impl WorkspaceTreeNode {
     }
 }
 
+/// 紧凑文件夹链中的单个目录段（按从浅到深排列）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompactFolderSegment {
+    pub id: String,
+    pub label: String,
+    pub path: PathBuf,
+}
+
 /// 扁平化后的可见文件树行，供键盘上下导航与列表渲染共用。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VisibleTreeRow {
@@ -77,6 +114,49 @@ pub struct VisibleTreeRow {
     pub ignored: bool,
     /// True for files and eagerly scanned dirs; false for lazily deferred ignored directories.
     pub children_loaded: bool,
+    /// 非紧凑行保持为空避免额外堆分配；合并后按从浅到深保存 `>= 2` 个目录段。
+    pub compact_segments: Vec<CompactFolderSegment>,
+}
+
+impl VisibleTreeRow {
+    /// 返回该行绑定的磁盘路径（紧凑行返回最深层尾节点路径）。
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        match &self.kind {
+            WorkspaceTreeKind::Directory(path) | WorkspaceTreeKind::File(path) => path.as_path(),
+        }
+    }
+
+    /// 返回该行是否合并了两个及以上的单子目录节点。
+    #[must_use]
+    pub fn is_compact(&self) -> bool {
+        self.compact_segments.len() > 1
+    }
+
+    /// 判断目标路径是否命中该行自身或紧凑链中的任意中间目录段。
+    #[must_use]
+    pub fn contains_path(&self, target: &Path) -> bool {
+        path_identity_eq(self.path(), target)
+            || self
+                .compact_segments
+                .iter()
+                .any(|seg| path_identity_eq(&seg.path, target))
+    }
+
+    /// 判断节点 ID 是否命中该行自身或紧凑链中的任意中间目录段。
+    #[must_use]
+    pub fn contains_id(&self, node_id: &str) -> bool {
+        self.id == node_id || self.compact_segments.iter().any(|seg| seg.id == node_id)
+    }
+}
+
+/// 文件树扁平化投影选项。
+#[derive(Clone, Debug, Default)]
+pub struct FlattenTreeOptions<'a> {
+    /// 是否将单子目录链合并为紧凑单行（根节点始终保持独立以承载工具栏）。
+    pub compact_folders: bool,
+    /// 自身直接子项被截断的目录 ID 集合；这些目录存在省略兄弟项，禁止向下合并。
+    pub truncated_dir_ids: Option<&'a HashSet<String>>,
 }
 
 /// 文件树后台扫描的可观察状态机。
@@ -107,15 +187,42 @@ pub fn filter_workspace_tree(root: &WorkspaceTreeNode, query: &str) -> Option<Wo
     filter_node(root, &needle, true)
 }
 
-/// 按当前展开集合将树扁平化为可见行，供键盘上下/左右移动与虚拟列表渲染消费。
+/// 按当前展开集合将树扁平化为可见行（不启用紧凑折叠），供既有调用方与兼容测试复用。
 #[must_use]
 pub fn flatten_visible_rows(
     nodes: &[WorkspaceTreeNode],
     expanded: &HashSet<String>,
     force_expand_all: bool,
 ) -> Vec<VisibleTreeRow> {
+    flatten_visible_rows_with_options(
+        nodes,
+        expanded,
+        force_expand_all,
+        &FlattenTreeOptions::default(),
+    )
+}
+
+/// 按展开集合与可选紧凑折叠规则将树扁平化为可见行。
+///
+/// 紧凑折叠仅合并已加载、未截断且忽略属性一致的连续单子目录链，并始终保留根节点独立；
+/// 行 ID 与 `kind` 指向最深层尾节点，保证直接子行的 `parent_id` 与键盘导航语义稳定一致。
+#[must_use]
+pub fn flatten_visible_rows_with_options(
+    nodes: &[WorkspaceTreeNode],
+    expanded: &HashSet<String>,
+    force_expand_all: bool,
+    options: &FlattenTreeOptions<'_>,
+) -> Vec<VisibleTreeRow> {
     let mut out = Vec::new();
-    collect_visible_rows(nodes, expanded, force_expand_all, 0, None, &mut out);
+    collect_visible_rows(
+        nodes,
+        expanded,
+        force_expand_all,
+        options,
+        0,
+        None,
+        &mut out,
+    );
     out
 }
 
@@ -259,36 +366,103 @@ fn filter_node(node: &WorkspaceTreeNode, needle: &str, is_root: bool) -> Option<
     })
 }
 
+/// 判定目录是否满足向下合并到唯一子目录的条件。
+///
+/// 要求父子均已加载（避免展开惰性目录时意外吞并下一层）、父目录未被截断（可能存在省略兄弟项）
+/// 且 `.gitignore` 忽略属性一致（保持视觉降调边界清晰）。
+fn single_compactable_child<'a>(
+    node: &'a WorkspaceTreeNode,
+    truncated_dir_ids: Option<&HashSet<String>>,
+) -> Option<&'a WorkspaceTreeNode> {
+    if !node.is_directory() || !node.children_loaded {
+        return None;
+    }
+    if truncated_dir_ids.is_some_and(|set| set.contains(&node.id)) {
+        return None;
+    }
+    if node.children.len() != 1 {
+        return None;
+    }
+    let only_child = &node.children[0];
+    if only_child.is_directory() && only_child.children_loaded && only_child.ignored == node.ignored
+    {
+        Some(only_child)
+    } else {
+        None
+    }
+}
+
 fn collect_visible_rows(
     nodes: &[WorkspaceTreeNode],
     expanded: &HashSet<String>,
     force_expand_all: bool,
+    options: &FlattenTreeOptions<'_>,
     depth: usize,
     parent_id: Option<&str>,
     out: &mut Vec<VisibleTreeRow>,
 ) {
     for node in nodes {
+        let mut tail = node;
+        let mut compact_segments = Vec::new();
+        // 根节点承载五按钮工具栏，始终禁止与其他目录合并。
+        if options.compact_folders && depth > 0 && node.is_directory() {
+            while let Some(next) = single_compactable_child(tail, options.truncated_dir_ids) {
+                if compact_segments.is_empty() {
+                    compact_segments.push(CompactFolderSegment {
+                        id: tail.id.clone(),
+                        label: tail.label.clone(),
+                        path: tail.path().to_path_buf(),
+                    });
+                }
+                compact_segments.push(CompactFolderSegment {
+                    id: next.id.clone(),
+                    label: next.label.clone(),
+                    path: next.path().to_path_buf(),
+                });
+                tail = next;
+            }
+        }
+        let label = if compact_segments.len() > 1 {
+            compact_segments
+                .iter()
+                .map(|seg| seg.label.as_str())
+                .collect::<Vec<_>>()
+                .join(" / ")
+        } else {
+            tail.label.clone()
+        };
         // Directories with deferred lazy children still show a chevron via `has_children`.
-        let has_children = node.has_children || !node.children.is_empty();
-        let is_expanded = has_children && (force_expand_all || expanded.contains(&node.id));
+        // 紧凑链要求整条链的所有目录段均处于展开集，避免折叠态祖先因合并/删兄弟/切选项意外弹开。
+        let has_children = tail.has_children || !tail.children.is_empty();
+        let is_expanded = has_children
+            && (force_expand_all
+                || if compact_segments.len() > 1 {
+                    compact_segments
+                        .iter()
+                        .all(|seg| expanded.contains(&seg.id))
+                } else {
+                    expanded.contains(&tail.id)
+                });
         out.push(VisibleTreeRow {
-            id: node.id.clone(),
-            label: node.label.clone(),
-            kind: node.kind.clone(),
+            id: tail.id.clone(),
+            label,
+            kind: tail.kind.clone(),
             depth,
             has_children,
             expanded: is_expanded,
             parent_id: parent_id.map(str::to_owned),
-            ignored: node.ignored,
-            children_loaded: node.children_loaded,
+            ignored: tail.ignored,
+            children_loaded: tail.children_loaded,
+            compact_segments,
         });
         if is_expanded {
             collect_visible_rows(
-                &node.children,
+                &tail.children,
                 expanded,
                 force_expand_all,
+                options,
                 depth + 1,
-                Some(&node.id),
+                Some(&tail.id),
                 out,
             );
         }

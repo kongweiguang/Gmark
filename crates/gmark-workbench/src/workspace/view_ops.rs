@@ -22,11 +22,12 @@ use super::file_ops::{
 use super::gitignore::GitIgnoreStack;
 use super::paths::{
     file_node_id, path_identity_eq, path_identity_is_within, path_identity_key,
-    workspace_path_is_hidden,
+    strip_workspace_prefix, workspace_path_is_hidden,
 };
 use super::routing::WorkspaceAction;
 use super::tree::{
-    insert_workspace_directory, insert_workspace_file, remove_workspace_path, sort_workspace_tree,
+    insert_workspace_directory, insert_workspace_file, is_always_excluded_dir_name,
+    remove_workspace_path, sort_workspace_tree,
 };
 use super::view::{WorkspaceOperationDialogState, WorkspaceOperationKind, WorkspaceSidebarView};
 use super::view_lazy::{find_node_by_path, find_node_by_path_mut};
@@ -390,8 +391,17 @@ impl WorkspaceSidebarView {
                         let _ = stack.push_dir(ancestor);
                     }
                     let entry_ignored = stack.is_entry_ignored(&worker_plan.path, is_dir);
-                    let is_hidden = !show_hidden_files
-                        && workspace_path_is_hidden(&worker_plan.root, &worker_plan.path);
+                    let is_excluded_metadata =
+                        strip_workspace_prefix(&worker_plan.root, &worker_plan.path).is_some_and(
+                            |relative| {
+                                relative.components().any(|component| {
+                                    is_always_excluded_dir_name(component.as_os_str())
+                                })
+                            },
+                        );
+                    let is_hidden = is_excluded_metadata
+                        || (!show_hidden_files
+                            && workspace_path_is_hidden(&worker_plan.root, &worker_plan.path));
                     Ok::<(bool, bool), anyhow::Error>((entry_ignored, is_hidden))
                 })
                 .await;

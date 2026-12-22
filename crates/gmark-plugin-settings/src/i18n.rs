@@ -144,6 +144,11 @@ fn gradient_fallback(key: &str, is_zh: bool) -> Option<&'static str> {
             "Reloaded all declarative extension packs",
         ),
         "status_plugin_toggled" => ("已更新插件状态：{id}", "Updated plugin state: {id}"),
+        "label_compact_folders" => ("紧凑显示单子目录文件夹", "Compact single-child folders"),
+        "desc_compact_folders" => (
+            "将仅包含单个子文件夹的多层目录合并为一行（如 src / main / java），可直接一键展开到最深层而无需逐级点击。",
+            "Merge nested folders containing only a single subfolder into one row (e.g. src / main / java) so you can open them in one click.",
+        ),
         _ => return None,
     };
     Some(if is_zh { pair.0 } else { pair.1 })

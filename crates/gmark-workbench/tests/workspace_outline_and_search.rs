@@ -498,7 +498,9 @@ fn tree_filter_search_and_sidebar_slot_session_metadata_work_end_to_end(cx: &mut
             .find(|h| h.path.ends_with("README.md"))
             .expect("README.md hit");
         assert_eq!(readme_hit.line, 2);
-        sidebar.update(cx, |view, cx| view.open_search_match(readme_hit, window, cx));
+        sidebar.update(cx, |view, cx| {
+            view.open_search_match(readme_hit, window, cx)
+        });
     });
     visual_cx.run_until_parked();
 

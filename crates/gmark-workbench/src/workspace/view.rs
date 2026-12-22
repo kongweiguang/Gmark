@@ -169,6 +169,9 @@ pub struct WorkspaceSidebarView {
     pub(super) slot_mirror: Arc<Mutex<WorkspaceSlotMirror>>,
     pub(super) active_tab: WorkspaceSidebarTab,
     pub(super) show_hidden_files: bool,
+    /// 可见性/搜索策略修订号；每次切换 `show_hidden_files` 递增以失效旧搜索结果与替换计划。
+    pub(super) visibility_policy_revision: u64,
+    pub(super) compact_folders: bool,
     pub(super) scan_max_entries: usize,
     /// 可见展开行中是否存在自身直接子项被截断的目录；在 `rebuild_visible_rows` 一次计算保持 `scan_truncated` O(1)。
     pub(super) has_visible_truncated_dir: bool,
@@ -247,6 +250,8 @@ impl WorkspaceSidebarView {
             slot_mirror: Arc::new(Mutex::new(WorkspaceSlotMirror::default())),
             active_tab: WorkspaceSidebarTab::Files,
             show_hidden_files: true,
+            visibility_policy_revision: 0,
+            compact_folders: true,
             scan_max_entries: WORKSPACE_SCAN_MAX_ENTRIES,
             has_visible_truncated_dir: false,
             truncated_dir_ids: HashSet::new(),
@@ -530,15 +535,49 @@ impl WorkspaceSidebarView {
         self.scan_max_entries = max_entries.max(1);
     }
 
-    /// 切换是否显示隐藏文件并重新扫描当前工作区。
+    /// 切换是否显示隐藏文件：递增策略修订号、立即失效旧搜索/替换计划并重扫当前工作区。
     pub fn set_show_hidden_files(&mut self, show: bool, cx: &mut Context<Self>) {
         if self.show_hidden_files == show {
             return;
         }
         self.show_hidden_files = show;
+        self.visibility_policy_revision = self.visibility_policy_revision.wrapping_add(1);
+        self.invalidate_search_on_visibility_change(cx);
         if let Some(root) = self.root.clone() {
             self.start_scan(root, cx);
         }
+    }
+
+    /// 返回当前是否启用单子目录紧凑折叠显示。
+    #[must_use]
+    pub fn compact_folders(&self) -> bool {
+        self.compact_folders
+    }
+
+    /// 切换单子目录紧凑折叠显示，仅重建可见行投影而无需重新扫描磁盘。
+    ///
+    /// 若切换后原先选中的深层路径不再处于可见行中，则沿祖先链回退到最近的可见目录（兜底根路径）。
+    pub fn set_compact_folders(&mut self, compact: bool, cx: &mut Context<Self>) {
+        if self.compact_folders == compact {
+            return;
+        }
+        self.compact_folders = compact;
+        self.rebuild_visible_rows();
+        if let Some(selected) = self.selected_path.clone()
+            && self.selected_row_index().is_none()
+        {
+            let fallback = selected
+                .ancestors()
+                .find(|ancestor| {
+                    self.cached_visible_rows
+                        .iter()
+                        .any(|row| row.contains_path(ancestor))
+                })
+                .map(Path::to_path_buf)
+                .or_else(|| self.root.clone());
+            self.selected_path = fallback;
+        }
+        cx.notify();
     }
 
     /// 返回当前是否存在可见展开目录，其自身直接子项确实因上限或读取失败而被截断。
@@ -600,10 +639,12 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 调整侧栏偏好宽度：非法输入（NaN/Inf）保留既有宽度，合法值按共享最小值与存储上限钳制。
+    /// 调整侧栏偏好宽度：非法输入（NaN/Inf）保留既有宽度，合法值按共享最小值与存储上限钳制，
+    /// 并清除上一帧宿主注入的临时覆盖宽度以免遮蔽最新偏好更新。
     pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
         if let Some(clamped) = sanitize_runtime_width_update(width, WORKSPACE_SIDEBAR_MIN_WIDTH) {
             self.width = clamped;
+            self.render_width_override.set(None);
             self.sync_slot_mirror();
             cx.notify();
         }

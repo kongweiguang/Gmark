@@ -75,6 +75,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
         },
         show_table_headers: false,
         show_hidden_files: false,
+        compact_folders: false,
         image_paste_behavior: ResourceInsertBehavior::CopyToNamedAssetsFolder,
         media_display: MediaDisplayPreferences {
             image_mode: ImageDisplayMode::Card,
@@ -136,6 +137,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
     assert!(toml.contains("[keybindings]"));
     assert!(toml.contains("[workspace]"));
     assert!(toml.contains("show_hidden_files = false"));
+    assert!(toml.contains("compact_folders = false"));
     assert!(toml.contains("default_new_format = \"json\""));
     assert!(toml.contains("[documents.loading]"));
     assert!(toml.contains("[accessibility]"));

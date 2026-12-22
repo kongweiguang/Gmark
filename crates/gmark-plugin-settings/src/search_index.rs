@@ -91,8 +91,8 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         section: SettingsSection::Workbench,
         item_id: "workbench.chrome",
         label_key: "group_workspace_chrome",
-        desc_key: "desc_show_hidden_files",
-        keywords: "hidden files dotfiles dot-prefixed workspace tab bar actions 隐藏文件 点文件 工作区 标签栏 .git .env",
+        desc_key: "group_workspace_chrome",
+        keywords: "workspace chrome 工作区",
     },
     // 4. Editor
     SearchIndexSpec {
@@ -350,7 +350,14 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         item_id: "workbench.hidden",
         label_key: "label_show_hidden_files",
         desc_key: "desc_show_hidden_files",
-        keywords: "hidden files dotfiles dot-prefixed 隐藏文件 点文件 .git .agents .env gitignore",
+        keywords: "hidden files dotfiles dot-prefixed 隐藏文件 点文件 .github .agents .env .git gitignore",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Workbench,
+        item_id: "workbench.compact_folders",
+        label_key: "label_compact_folders",
+        desc_key: "desc_compact_folders",
+        keywords: "compact folders nested single child merge package 紧凑 文件夹 合并 单子目录 多层",
     },
     SearchIndexSpec {
         section: SettingsSection::Workbench,

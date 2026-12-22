@@ -5,10 +5,12 @@
 use std::fs;
 
 use gmark_workbench::workspace::drop_copy::copy_external_paths_to_workspace_dir;
+#[cfg(windows)]
+use gmark_workbench::workspace::plan_workspace_rename;
 use gmark_workbench::workspace::{
     ExternalDropCopyError, WorkspaceMovePlan, WorkspaceReplaceFileError, WorkspaceSearchOptions,
     copy_external_paths_to_dir, execute_workspace_replace, plan_workspace_move,
-    plan_workspace_rename, plan_workspace_replace, resolve_drop_target_dir,
+    plan_workspace_replace, resolve_drop_target_dir,
 };
 use tempfile::TempDir;
 

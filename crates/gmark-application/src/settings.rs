@@ -86,6 +86,7 @@ impl StatusBarSettingsState {
 pub struct EditorSettingsState {
     pub show_table_headers: bool,
     pub show_hidden_files: bool,
+    pub compact_folders: bool,
     pub auto_save: AutoSavePreference,
     pub spell_check: bool,
     pub auto_pair_brackets: bool,
@@ -116,6 +117,7 @@ impl EditorSettingsState {
         Self {
             show_table_headers: preferences.show_table_headers,
             show_hidden_files: preferences.show_hidden_files,
+            compact_folders: preferences.compact_folders,
             auto_save: preferences.auto_save,
             spell_check: preferences.spell_check,
             auto_pair_brackets: preferences.auto_pair_brackets,

@@ -124,15 +124,9 @@ impl WorkspaceSidebarView {
         if let Some(idx) = self
             .cached_visible_rows
             .iter()
-            .position(|row| match &row.kind {
-                WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => {
-                    path_identity_eq(p, target)
-                }
-            })
+            .position(|row| row.contains_path(target))
         {
-            let row_path = match &self.cached_visible_rows[idx].kind {
-                WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => p.clone(),
-            };
+            let row_path = row_target_path(&self.cached_visible_rows[idx], target);
             self.selected_path = Some(row_path);
             self.last_revealed_row_index = Some(idx);
             self.tree_scroll_handle
@@ -323,16 +317,12 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 返回选中路径当前在可见行中的索引（零 I/O 路径身份比较）。
+    /// 返回选中路径当前在可见行中的索引（支持命中紧凑文件夹链中的任意段）。
     pub(super) fn selected_row_index(&self) -> Option<usize> {
         let selected = self.selected_path.as_deref()?;
         self.cached_visible_rows
             .iter()
-            .position(|row| match &row.kind {
-                WorkspaceTreeKind::Directory(p) | WorkspaceTreeKind::File(p) => {
-                    path_identity_eq(p, selected)
-                }
-            })
+            .position(|row| row.contains_path(selected))
     }
 
     /// 返回指定目录是否正处于后台惰性加载或排队中。
@@ -377,6 +367,15 @@ impl WorkspaceSidebarView {
         }
         self.rebuild_visible_rows();
     }
+}
+
+/// 若目标路径命中紧凑行中的中间目录段则保留该段路径，否则返回行尾路径。
+fn row_target_path(row: &super::tree::VisibleTreeRow, target: &Path) -> PathBuf {
+    row.compact_segments
+        .iter()
+        .find(|seg| path_identity_eq(&seg.path, target))
+        .map(|seg| seg.path.clone())
+        .unwrap_or_else(|| row.path().to_path_buf())
 }
 
 /// 按路径身份在树中查找节点（不可变，零文件系统 I/O）。
