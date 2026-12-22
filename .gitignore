@@ -23,7 +23,6 @@ AGENTS.md
 # BEGIN UPDENG
 # @author kongweiguang
 /.agents/
-/.claude/agents/
 /.codex/
 /.updeng/
 /AGENTS.md
