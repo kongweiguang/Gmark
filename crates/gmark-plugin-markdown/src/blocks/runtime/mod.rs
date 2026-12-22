@@ -299,6 +299,8 @@ pub struct Block {
     pub(crate) virtual_slice: Option<crate::blocks::render::VirtualBlockSlice>,
     /// 当前可见代码切片的排版几何；供阅读锚点按代码行捕获/恢复，不污染完整布局。
     pub(crate) virtual_text_slice: Option<crate::blocks::element::TextSliceHitGeometry>,
+    /// 本帧所有可见绘制的代码切片几何；避免前置切片仅占顶部留白时遮蔽目标切片的行号反查。
+    pub(crate) virtual_visible_text_slices: Vec<crate::blocks::element::TextSliceHitGeometry>,
     /// 当前实体正以代码虚拟切片渲染；为真时阅读定位只读切片几何，
     /// 不回退到聚焦展开时遗留的完整 last_layout/last_bounds。
     pub(crate) virtual_slice_active: bool,

@@ -154,6 +154,7 @@ pub(super) fn paint_block_text(
             input.last_bounds = Some(text_bounds);
             input.virtual_slice_bounds = None;
             input.virtual_text_slice = None;
+            input.virtual_visible_text_slices.clear();
             input.input_slice_geometry = None;
             input.last_line_height = line_height;
         });
@@ -161,12 +162,19 @@ pub(super) fn paint_block_text(
         // 代码切片只记录当前可见段的阅读边界，优先保留视口内更靠上的段；
         // 不触碰完整布局，保证下一次聚焦全量渲染的光标/选区坐标准确。
         let viewport = window.content_mask().bounds;
-        if text_bounds.bottom() > viewport.top() && text_bounds.top() < viewport.bottom() {
+        if viewport.size.width > px(0.0)
+            && viewport.size.height > px(0.0)
+            && text_bounds.bottom() > viewport.top()
+            && text_bounds.top() < viewport.bottom()
+        {
             let geometry = element
                 .slice_hit_geometry
                 .as_ref()
                 .and_then(|geometry| geometry.borrow().clone());
             element.input.update(cx, |input, _cx| {
+                if let Some(geom) = geometry.clone() {
+                    input.virtual_visible_text_slices.push(geom);
+                }
                 let keep_existing = input.virtual_slice_bounds.is_some_and(|old| {
                     old.bottom() > viewport.top() && old.top() < text_bounds.top()
                 });

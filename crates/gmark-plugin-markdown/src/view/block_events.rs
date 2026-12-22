@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use gmark_plugin_sdk::NoticeLevel;
-use gpui::{App, AppContext as _, Context, Entity, EntityId, Window};
+use gpui::{App, AppContext as _, Context, Entity, EntityId, Window, px};
 
 use crate::blocks::interactions::deletion_clipboard::smart_paste::PasteIntent;
 use crate::blocks::{Block, BlockEvent, BlockKind, BlockRecord};
@@ -198,6 +198,7 @@ impl MarkdownView {
                 self.sync_live_cursor_and_selection(cx);
                 self.sync_spellcheck_after_block_change(cx);
                 self.invalidate_layout_block_entity(entity_id, cx);
+                self.queue_reveal_if_offscreen(entity_id, &block, cx);
                 self.remeasure_rendered_entity(entity_id, cx);
                 self.request_typewriter_scroll();
             }
@@ -277,6 +278,7 @@ impl MarkdownView {
             BlockEvent::ImeCompositionStarted => {
                 self.active_block_id = Some(entity_id);
                 self.cancel_workspace_link_completion(cx);
+                self.queue_reveal_if_offscreen(entity_id, &block, cx);
                 self.remeasure_rendered_entity(entity_id, cx);
                 self.bump_accessibility_revision();
                 cx.notify();
@@ -287,6 +289,7 @@ impl MarkdownView {
                         self.sync_table_record_from_runtime(&binding.table_block, cx);
                     }
                     self.commit_tree_to_shared_document(cx);
+                    self.queue_reveal_if_offscreen(entity_id, &block, cx);
                 }
                 self.refresh_workspace_link_completion(&block, cx);
                 self.remeasure_rendered_entity(entity_id, cx);
@@ -550,6 +553,73 @@ impl MarkdownView {
         }
     }
 
+    /// 当正在输入或进行 IME 组合的块/单元格不在当前可见视口内时排队揭示，避免用户在离屏位置盲打。
+    ///
+    /// 多切片表格与代码块不能回退到首切片行判断可见性，否则在后续可见切片输入时会误跳回切片 0。
+    fn queue_reveal_if_offscreen(&mut self, entity_id: EntityId, block: &Entity<Block>, cx: &App) {
+        let viewport = self.rendered_virtual.viewport_bounds();
+        if f32::from(viewport.size.height) <= 1.0 {
+            return;
+        }
+        if block.read(cx).kind().is_code_block() {
+            // 超长代码块单切片可达 120 行、远高于视口；切片本身可见不代表光标可见，
+            // 且光标不得落入底部留白区，因此与渲染侧最小修正共用同一安全视口边界。
+            let editor_padding = cx
+                .try_global::<gmark_ui::theme::ThemeManager>()
+                .map(|theme| theme.current_arc().markdown_style.layout.editor_padding)
+                .unwrap_or(0.0);
+            let (_, bottom_padding) =
+                self.rendered_vertical_padding_px(f32::from(viewport.size.height), editor_padding);
+            let (safe_top, safe_bottom) =
+                Self::rendered_safe_caret_bounds(viewport, bottom_padding);
+            let caret_visible =
+                block
+                    .read(cx)
+                    .active_range_or_cursor_bounds()
+                    .is_some_and(|caret_bounds| {
+                        caret_bounds.top() >= safe_top + px(0.5)
+                            && caret_bounds.bottom() <= safe_bottom - px(0.5)
+                    });
+            if !caret_visible {
+                self.pending_rendered_reveal_target = Some(entity_id);
+            }
+            return;
+        }
+        let own_bounds_visible = block.read(cx).last_bounds.is_some_and(|bounds| {
+            bounds.bottom() > viewport.top() + px(0.5) && bounds.top() < viewport.bottom() - px(0.5)
+        });
+        if own_bounds_visible {
+            return;
+        }
+        if let Some(binding) = self.table_cells.get(&entity_id).cloned() {
+            // 表格单元格若确已离屏，走目标切片级揭示入口，绝不按表首切片触发整表跳回。
+            self.arm_table_cell_reveal(&binding.table_block, entity_id, binding.position);
+            return;
+        }
+        let Some(row_index) = self.cursor_aware_virtual_row_for_entity(entity_id, cx) else {
+            return;
+        };
+        let visible = match self
+            .rendered_virtual
+            .list_state()
+            .bounds_for_item(row_index)
+        {
+            Some(bounds) => {
+                bounds.bottom() > viewport.top() + px(0.5)
+                    && bounds.top() < viewport.bottom() - px(0.5)
+            }
+            // 同帧先前的 `remeasure_rendered_entity` 会把目标行暂时标为未测量；
+            // 若该行仍在上一帧实际绘制范围内，禁止误触发 reveal 把视口甩到超长切片底部。
+            None => self
+                .rendered_virtual
+                .painted_row_range()
+                .contains(&row_index),
+        };
+        if !visible {
+            self.pending_rendered_reveal_target = Some(entity_id);
+        }
+    }
+
     /// 切换指定标题或 Callout 的仅渲染态折叠状态（绝不回写 Markdown 源码）。
     pub fn toggle_rendered_collapse(
         &mut self,
@@ -676,6 +746,7 @@ impl MarkdownView {
             .insert_blocks_at(location.parent, insert_idx, vec![new_block], cx);
         self.resubscribe_blocks(cx);
         self.focus_block_on_next_frame(new_id, cx);
+        self.pending_rendered_reveal_target = Some(new_id);
         self.commit_tree_to_shared_document(cx);
     }
 

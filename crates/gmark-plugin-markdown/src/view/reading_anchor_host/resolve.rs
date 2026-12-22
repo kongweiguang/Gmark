@@ -12,36 +12,42 @@ impl MarkdownView {
             return None;
         }
         let row_height = self.source_row_height_px(cx);
+        // Split 模式下若源码处于软换行模式，直接消费 ListState 逻辑顶行而非按固定行高反算。
         let (first_line, viewport_offset, scroll_x) = {
             let source = self.source_surface.read(cx);
-            let snapshot = source.accessibility_snapshot(cx);
             let state = source.serialize_view_state(cx);
-            let scroll_y = state.scroll_y.unwrap_or(0.0);
-            let origin = source.source_list_origin();
-            let fold_projection = source.fold_projection();
-            // 可见行窗口可能包含上下 buffer；按真实滚动偏移筛出第一个仍与视口相交的行，
-            // 避免把 buffer 首行当成阅读点导致恢复后向上偏移。
-            let visible_top = snapshot
-                .lines
-                .iter()
-                .find_map(|(line, _)| {
-                    let line = *line as usize;
-                    let visible = fold_projection.visible_line_for_real(line);
-                    let content_y = (visible.saturating_sub(origin)) as f32 * row_height;
-                    let top = content_y + scroll_y;
-                    (top >= -0.5).then_some((line, top.max(0.0)))
-                })
-                .or_else(|| {
-                    snapshot
-                        .lines
-                        .first()
-                        .map(|(line, _)| (*line as usize, 0.0))
-                })?;
-            (
-                visible_top.0,
-                visible_top.1.clamp(0.0, row_height),
-                state.scroll_x.unwrap_or(0.0),
-            )
+            if source.soft_wrap_enabled() {
+                let (top_line, offset) = source.wrapped_top_line_and_offset();
+                (top_line, offset, state.scroll_x.unwrap_or(0.0))
+            } else {
+                let snapshot = source.accessibility_snapshot(cx);
+                let scroll_y = state.scroll_y.unwrap_or(0.0);
+                let origin = source.source_list_origin();
+                let fold_projection = source.fold_projection();
+                // 可见行窗口可能包含上下 buffer；按真实滚动偏移筛出第一个仍与视口相交的行，
+                // 避免把 buffer 首行当成阅读点导致恢复后向上偏移。
+                let visible_top = snapshot
+                    .lines
+                    .iter()
+                    .find_map(|(line, _)| {
+                        let line = *line as usize;
+                        let visible = fold_projection.visible_line_for_real(line);
+                        let content_y = (visible.saturating_sub(origin)) as f32 * row_height;
+                        let top = content_y + scroll_y;
+                        (top >= -0.5).then_some((line, top.max(0.0)))
+                    })
+                    .or_else(|| {
+                        snapshot
+                            .lines
+                            .first()
+                            .map(|(line, _)| (*line as usize, 0.0))
+                    })?;
+                (
+                    visible_top.0,
+                    visible_top.1.clamp(0.0, row_height),
+                    state.scroll_x.unwrap_or(0.0),
+                )
+            }
         };
         let document_len = self.document.len();
         let source_offset = self
@@ -482,6 +488,9 @@ impl MarkdownView {
         self.reading.pending_rendered_scroll_frames = 0;
         self.reading.last_external_scroll_generation =
             self.rendered_virtual.external_scroll_generation();
+        self.reading.last_source_user_scroll_generation =
+            self.source_surface.read(cx).user_scroll_generation();
+        self.reading.source_at_end = false;
         self.reading.pending_source = None;
         self.reading.recapture_after_layout = false;
         self.reading.source_recapture_after_layout = false;
@@ -520,12 +529,14 @@ impl MarkdownView {
                         anchor,
                         fallback_scroll: fallback,
                         external: true,
+                        sync_to_end: false,
                     });
                 } else if let Some((x, y)) = fallback {
                     self.rendered_scroll_handle.set_offset(point(px(x), px(y)));
                 }
             }
             if mode.shows_source() {
+                let is_cross_surface = source.is_none();
                 let pending_anchor = source
                     .clone()
                     .or_else(|| rendered.clone().map(|anchor| cross_surface_anchor(&anchor)));
@@ -533,15 +544,12 @@ impl MarkdownView {
                     self.reading.pending_source = Some(PendingSourceRestore {
                         anchor,
                         external: true,
+                        sync_to_end: false,
+                        preserve_horizontal: is_cross_surface,
                     });
-                    // 记录应用前基线：用户在首帧恢复前主动滚动时立即取消待恢复。
-                    self.reading.last_source_offset_y = Some(
-                        self.source_surface
-                            .read(cx)
-                            .serialize_view_state(cx)
-                            .scroll_y
-                            .unwrap_or(0.0),
-                    );
+                    // 记录应用前基线（全局像素坐标，跨 50k 窗口原点连续）：用户在首帧恢复前主动滚动时立即取消待恢复。
+                    self.reading.last_source_offset_y =
+                        Some(self.source_surface.read(cx).global_scroll_offset_y());
                 } else if let Some((x, y)) = fallback {
                     self.restore_source_pixel_scroll(x, y, cx);
                 }
@@ -566,7 +574,8 @@ impl MarkdownView {
         self.source_surface.update(cx, |source, cx| {
             source.restore_view_state(&legacy, cx);
         });
-        self.reading.last_source_offset_y = Some(y);
+        self.reading.last_source_offset_y =
+            Some(self.source_surface.read(cx).global_scroll_offset_y());
     }
 
     /// 进程内同路径重开时继承上次阅读位置；显式会话状态随后可覆盖或清空它。

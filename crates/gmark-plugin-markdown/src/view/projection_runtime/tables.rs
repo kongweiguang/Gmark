@@ -134,7 +134,7 @@ impl MarkdownView {
         if plan_len == 0 {
             return;
         }
-        let mut viewport = self.rendered_virtual.viewport_row_range();
+        let mut viewport = self.rendered_virtual.viewport_row_range(cx);
         if let Some(row) = self.pending_virtual_scroll_row(plan, plan_len, cx) {
             viewport = row..row.saturating_add(1);
         }

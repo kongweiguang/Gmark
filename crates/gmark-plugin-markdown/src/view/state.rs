@@ -375,10 +375,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 取消待执行的防抖快照并把最新不可变文档快照与目标格式元数据提交至共享恢复线程。
-    ///
-    /// 必须在跨插件切换提交时同步取消 `recovery_debounce_task`，防止 250ms 后迟到定时器
-    /// 用旧 Markdown 视图模式或旧快照覆写已重绑的目标格式日志。
+    /// 在恢复重绑定成功后再撤销待执行的防抖快照，确保重绑定失败时未落盘编辑仍由既有定时器兜底。
     pub fn commit_recovery_format_rebind(
         &mut self,
         format_id: &FormatId,
@@ -386,7 +383,6 @@ impl MarkdownView {
         view_mode: &str,
         cx: &App,
     ) -> Result<()> {
-        self.recovery_debounce_task = None;
         let recovery = self.document.recovery_state();
         if recovery.is_discarded() {
             bail!("markdown recovery session is discarded");
@@ -411,7 +407,9 @@ impl MarkdownView {
             Some(selection.head.affinity),
             view_mode,
             dirty,
-        )
+        )?;
+        self.recovery_debounce_task = None;
+        Ok(())
     }
 
     /// 返回崩溃恢复且尚未绑定磁盘路径的文档是否必须走「另存为」路径。
@@ -551,3 +549,7 @@ impl MarkdownView {
         self.derived_outline_contribution(cx)
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/view/state.rs"]
+mod tests;

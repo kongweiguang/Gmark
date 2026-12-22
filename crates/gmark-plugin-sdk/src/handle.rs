@@ -100,6 +100,29 @@ pub trait PaneItemHandle: Send + Sync {
         false
     }
 
+    /// 返回当前视图的规范源码语言标识与是否为手动覆盖；非纯文本或不支持源码语言的视图返回 `None`。
+    ///
+    /// 供未命名文档同格式快速路径判断「是否已为同一手动语言」以及在恢复元数据提交失败时精确回滚。
+    fn source_language_state(&self, _cx: &App) -> Option<(String, bool)> {
+        None
+    }
+
+    /// 在不触发恢复元数据重绑定的前提下设置源码语言与手动覆盖标记。
+    ///
+    /// 仅供壳层在未命名文档格式/语言切换事务中初始化候选视图、同步分屏或失败回滚使用，
+    /// 确保事务期内由壳层统一提交唯一一次恢复重绑定；常规单视图选语言仍走 `DocumentCommand::SetSourceLanguage`。
+    fn apply_source_language_without_recovery(
+        &self,
+        _language: &str,
+        _manual: bool,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> CommandDispatchResult {
+        CommandDispatchResult::Unsupported(
+            "source language override is not supported for this pane item".to_owned(),
+        )
+    }
+
     /// 在 `replace_tab_items` 替换完成后同步释放旧视图持有的共享 `DocumentLease`。
     ///
     /// GPUI 对丢弃的 `Entity<T>` 采用延后回收（`dropped_entity_ids`），若不在此同步归还租约，
@@ -390,6 +413,24 @@ impl AnyPaneItem {
     #[must_use]
     pub fn is_recovery_forced_save_as(&self, cx: &App) -> bool {
         self.0.is_recovery_forced_save_as(cx)
+    }
+
+    /// 转发当前源码语言规范名及手动覆盖状态查询。
+    #[must_use]
+    pub fn source_language_state(&self, cx: &App) -> Option<(String, bool)> {
+        self.0.source_language_state(cx)
+    }
+
+    /// 转发无恢复副作用的源码语言设置请求（供未命名切换事务与回滚专用）。
+    pub fn apply_source_language_without_recovery(
+        &self,
+        language: &str,
+        manual: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> CommandDispatchResult {
+        self.0
+            .apply_source_language_without_recovery(language, manual, window, cx)
     }
 
     /// 转发替换后旧视图共享租约的同步释放请求。

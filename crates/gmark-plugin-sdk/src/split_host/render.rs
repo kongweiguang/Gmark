@@ -285,6 +285,9 @@ pub fn render_split_container<V: 'static>(
                 .flex_basis(px(0.0))
                 .h_full()
                 .min_w(min_w)
+                .min_h(px(0.0))
+                .flex()
+                .flex_col()
                 .overflow_hidden()
                 .child(left),
         )
@@ -355,7 +358,10 @@ pub fn render_split_container<V: 'static>(
                 .flex_grow((1.0 - layout_ratio).max(0.0))
                 .flex_basis(px(0.0))
                 .min_w(min_w)
+                .min_h(px(0.0))
                 .h_full()
+                .flex()
+                .flex_col()
                 .overflow_hidden()
                 .child(right),
         )

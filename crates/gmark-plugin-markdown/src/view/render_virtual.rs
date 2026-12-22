@@ -24,6 +24,9 @@ use super::virtual_rows::{
     GroupPart, RowBlockEntry, RowBlockSlice, RowBody, RowCalloutItem, VirtualRow,
 };
 
+/// 未物化行的占位估算高度（px），与 `RenderedVirtualState::new` 的均匀行高提示保持一致。
+pub(super) const VIRTUAL_UNMATERIALIZED_ROW_HEIGHT_PX: f32 = 32.0;
+
 /// 单帧虚拟行渲染上下文；全部为不可变快照，列表闭包可安全按行重复使用。
 pub(super) struct VirtualRowRenderContext {
     pub(super) theme: Arc<Theme>,
@@ -62,7 +65,10 @@ pub(super) fn render_virtual_row(
     match &row.body {
         RowBody::Block { id, is_heading } => {
             let Some(entity) = context.entities.get(&id.entity_id).cloned() else {
-                return div().w_full().into_any_element();
+                return div()
+                    .w_full()
+                    .h(px(VIRTUAL_UNMATERIALIZED_ROW_HEIGHT_PX))
+                    .into_any_element();
             };
             if entity.read(cx).kind() == BlockKind::Table {
                 context.register_table_chunk(entity.entity_id(), 0);
@@ -115,7 +121,10 @@ pub(super) fn render_virtual_row(
                 }
             }
             if children.is_empty() {
-                return div().w_full().into_any_element();
+                return div()
+                    .w_full()
+                    .h(px(VIRTUAL_UNMATERIALIZED_ROW_HEIGHT_PX))
+                    .into_any_element();
             }
             let blocks = &theme.markdown_style.blocks;
             let padding_x = blocks.callout_padding_x + 2.0;
@@ -161,7 +170,10 @@ pub(super) fn render_virtual_row(
                 .filter_map(|entry| render_entry(entry, context, window, cx))
                 .collect();
             if children.is_empty() {
-                return div().w_full().into_any_element();
+                return div()
+                    .w_full()
+                    .h(px(VIRTUAL_UNMATERIALIZED_ROW_HEIGHT_PX))
+                    .into_any_element();
             }
             let group_active = row.body.contains_entity(context.active_entity_id);
             let opacity = focus_row_opacity(context.focus_mode, group_active, false);
@@ -179,7 +191,10 @@ pub(super) fn render_virtual_row(
             part,
         } => {
             let Some(entity) = context.entities.get(&id.entity_id).cloned() else {
-                return div().w_full().into_any_element();
+                return div()
+                    .w_full()
+                    .h(px(VIRTUAL_UNMATERIALIZED_ROW_HEIGHT_PX))
+                    .into_any_element();
             };
             context.register_table_chunk(entity.entity_id(), body_rows.start);
             ensure_toolbar_viewport(&entity, context, cx);
@@ -192,6 +207,7 @@ pub(super) fn render_virtual_row(
             entity.update(cx, |block, _cx| {
                 block.virtual_slice_bounds = None;
                 block.virtual_text_slice = None;
+                block.virtual_visible_text_slices.clear();
             });
             let element = entity.update(cx, |block, cx| {
                 block.render_virtual_slice(slice, window, cx)
@@ -211,7 +227,10 @@ pub(super) fn render_virtual_row(
             part,
         } => {
             let Some(entity) = context.entities.get(&id.entity_id).cloned() else {
-                return div().w_full().into_any_element();
+                return div()
+                    .w_full()
+                    .h(px(VIRTUAL_UNMATERIALIZED_ROW_HEIGHT_PX))
+                    .into_any_element();
             };
             ensure_toolbar_viewport(&entity, context, cx);
             let slice = VirtualBlockSlice::Code {
@@ -222,6 +241,7 @@ pub(super) fn render_virtual_row(
             entity.update(cx, |block, _cx| {
                 block.virtual_slice_bounds = None;
                 block.virtual_text_slice = None;
+                block.virtual_visible_text_slices.clear();
             });
             let element = entity.update(cx, |block, cx| {
                 block.render_virtual_slice(slice, window, cx)
@@ -280,6 +300,7 @@ fn render_entry(
             entity.update(cx, |block, _cx| {
                 block.virtual_slice_bounds = None;
                 block.virtual_text_slice = None;
+                block.virtual_visible_text_slices.clear();
             });
             entity.update(cx, |block, cx| {
                 block.render_virtual_slice(slice, window, cx)
@@ -298,6 +319,7 @@ fn render_entry(
             entity.update(cx, |block, _cx| {
                 block.virtual_slice_bounds = None;
                 block.virtual_text_slice = None;
+                block.virtual_visible_text_slices.clear();
             });
             entity.update(cx, |block, cx| {
                 block.render_virtual_slice(slice, window, cx)

@@ -37,7 +37,7 @@ use super::reading_anchor::{
 
 const MAX_MUTATION_HISTORY: usize = 256;
 const SCROLL_EPSILON_PX: f32 = 0.75;
-const SOURCE_SCROLL_EPSILON_PX: f32 = 1.0;
+const SOURCE_SCROLL_EPSILON_PX: f64 = 1.0;
 const FALLBACK_SOURCE_ROW_HEIGHT: f32 = 22.0;
 
 struct MutationRecord {
@@ -49,11 +49,16 @@ struct PendingRenderedRestore {
     anchor: ReadingAnchor,
     fallback_scroll: Option<(f32, f32)>,
     external: bool,
+    sync_to_end: bool,
 }
 
 struct PendingSourceRestore {
     anchor: ReadingAnchor,
     external: bool,
+    sync_to_end: bool,
+    /// 跨视图同步（Rendered -> Source）时保留源码列现有横向位置；
+    /// 同侧恢复则显式应用锚点记录的 `horizontal_offset`（包括 `0.0`）。
+    preserve_horizontal: bool,
 }
 
 /// 每个 `MarkdownView` 私有的阅读状态；会话持久化与进程内重开共享同一锚点语义。
@@ -73,9 +78,16 @@ pub(crate) struct ReadingState {
     /// 远端锚点先按行号定位后，ListState 需要至多两帧测量相邻缓冲行；期间偏移跳变
     /// 来自程序化定位而非用户滚动，不能取消待恢复锚点。
     pending_rendered_scroll_frames: u8,
+    /// 程序化同步源码列后允许布局夹取收敛的帧数，避免把 GPUI 夹取误判为用户滚动引发乒乓。
+    pending_source_sync_frames: u8,
     /// 已观察到的外部兼容滚动代次；变化代表用户/外部显式滚动，应取消待恢复。
     last_external_scroll_generation: u64,
-    last_source_offset_y: Option<f32>,
+    /// 已观察到的源码表面用户输入滚动代次；变化代表用户主动滚动，立即失效程序化同步宽限帧。
+    last_source_user_scroll_generation: u64,
+    /// 源码表面全局纵向滚动基线（非负像素，跨 >50k 滑动窗口原点连续）。
+    last_source_offset_y: Option<f64>,
+    /// 切模式前记录源码表面是否已滚至文档末尾，避免跨模式切换时退化为段顶定位。
+    source_at_end: bool,
     last_mode: Option<MarkdownViewMode>,
     rendered_entity_cache: Option<(u128, EntityId)>,
     recapture_after_layout: bool,

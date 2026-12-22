@@ -177,6 +177,8 @@ pub struct MarkdownView {
     pub(super) typewriter_mode: bool,
     pub(super) pending_typewriter_scroll: bool,
     pub(super) pending_rendered_scroll_target: Option<EntityId>,
+    /// 方向键/回车新建块后的最小揭示目标，区别于会贴顶对齐的显式跳转目标。
+    pub(super) pending_rendered_reveal_target: Option<EntityId>,
     /// `pending_rendered_scroll_target` 对应的精确源码行；用于定位巨型表/代码目标切片。
     pub(super) pending_rendered_scroll_source_line: Option<usize>,
     /// 选中切片行后按真实行几何校正视口内位置的剩余等待帧。
@@ -365,6 +367,7 @@ impl MarkdownView {
             typewriter_mode: false,
             pending_typewriter_scroll: false,
             pending_rendered_scroll_target: None,
+            pending_rendered_reveal_target: None,
             pending_rendered_scroll_source_line: None,
             pending_rendered_scroll_line_settle: None,
             pending_table_cell_reveal: None,

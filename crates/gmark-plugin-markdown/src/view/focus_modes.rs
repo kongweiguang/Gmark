@@ -7,7 +7,7 @@
 //! - 专注模式柔和淡化非活动块（标题保持略高于正文的不透明度以维持结构锚点），当前活动块始终保持 `1.0`；
 //! - 打字机模式在 Live / Split 渲染列计算居中上下留白，并在光标或活动块切换时将当前行滚动至视口 45% 舒适区。
 
-use gpui::{App, EntityId, Window, px};
+use gpui::{App, Context, EntityId, Window, px};
 
 use super::{MarkdownView, MarkdownViewMode};
 
@@ -102,8 +102,53 @@ impl MarkdownView {
         }
     }
 
+    /// 解析实体当前应使用的虚拟行号；超长代码块按光标所在硬行定位对应 `CodeSlice`，
+    /// 若编辑刚追加新行导致旧计划尚未包含该行号则退回该块末切片而非首切片 0，
+    /// 避免编辑或 IME 触发的离屏检查/揭示误跳回切片 0。
+    pub(super) fn cursor_aware_virtual_row_for_entity(
+        &self,
+        entity_id: EntityId,
+        cx: &App,
+    ) -> Option<usize> {
+        let plan = self.rendered_virtual.plan();
+        if let Some(block_entity) = self.tree.block_entity_by_id(entity_id) {
+            let block = block_entity.read(cx);
+            if block.kind().is_code_block() {
+                let record_id = block.record.id.as_u128();
+                let id = plan.block_id_for_record_id(record_id).unwrap_or_else(|| {
+                    super::virtual_rows::RowBlockId::new(
+                        record_id,
+                        if self.tree.is_virtual() {
+                            crate::tree::virtual_row_key(record_id)
+                        } else {
+                            entity_id.as_u64()
+                        },
+                    )
+                });
+                let cursor = block.cursor_offset();
+                let line = block.code_line_for_byte_offset(cursor);
+                if let Some(row) = plan.row_for_code_line(id, line) {
+                    return Some(row);
+                }
+                // 新追加硬行尚未重建行计划时，优先落回末切片而非首切片，避免跳回代码顶部。
+                if let Some(old_count) = plan.code_line_count(id)
+                    && line >= old_count
+                    && let Some(&last_row) = plan.row_indices_for_block(id).last()
+                {
+                    return Some(last_row);
+                }
+            }
+        }
+        self.rendered_row_index_for_entity(entity_id)
+    }
+
     /// 在打字机模式下根据当前焦点/活动块几何边界平滑调整渲染列滚动偏移。
-    pub(super) fn ensure_typewriter_caret_centered(&mut self, window: &Window, cx: &App) -> bool {
+    /// 若目标行不在当前视口内，先将列表滚动到该行并保留待居中标志，避免使用离屏焦点保活的合成坐标计算增量。
+    pub(super) fn ensure_typewriter_caret_centered(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !self.typewriter_mode || !self.pending_typewriter_scroll {
             return false;
         }
@@ -121,24 +166,71 @@ impl MarkdownView {
             self.pending_typewriter_scroll = false;
             return false;
         };
-        let active_bounds = block.read_with(cx, |blk, _| {
-            blk.active_range_or_cursor_bounds().or(blk.last_bounds)
-        });
         let viewport = self.rendered_virtual.viewport_bounds();
         let viewport_height = f32::from(viewport.size.height);
         if viewport_height <= 1.0 {
             return false;
         }
+        let block_id = block.entity_id();
+        if let Some(binding) = self.table_cells.get(&block_id).cloned() {
+            let cell_visible = block.read(cx).last_bounds.is_some_and(|bounds| {
+                bounds.bottom() > viewport.top() && bounds.top() < viewport.bottom()
+            });
+            if !cell_visible {
+                self.arm_table_cell_reveal(&binding.table_block, block_id, binding.position);
+                self.pending_typewriter_scroll = false;
+                return true;
+            }
+        } else if let Some(row_index) = self.cursor_aware_virtual_row_for_entity(block_id, cx) {
+            let row_bounds = self
+                .rendered_virtual
+                .list_state()
+                .bounds_for_item(row_index);
+            let row_visible = row_bounds.is_some_and(|bounds| {
+                bounds.bottom() > viewport.top() && bounds.top() < viewport.bottom()
+            });
+            if !row_visible {
+                let before_offset = self.rendered_virtual.scroll_offset_y();
+                self.rendered_virtual.scroll_to_row(row_index);
+                self.sync_rendered_scroll_after_programmatic_scroll(cx);
+                let after_offset = self.rendered_virtual.scroll_offset_y();
+                // 未测量行需要等下一帧真实布局后再居中；已测量但在极限矮窗口中无法再移动时停止重试以免空转。
+                let keep_pending =
+                    row_bounds.is_none() || (after_offset - before_offset).abs() > 0.5;
+                self.pending_typewriter_scroll = keep_pending;
+                if keep_pending {
+                    cx.notify();
+                }
+                return true;
+            }
+        }
+        let is_code_block = block.read(cx).kind().is_code_block();
+        let is_focused = block.read(cx).focus_handle.is_focused(window);
+        let is_read_only = block.read(cx).is_read_only();
+        let active_bounds = block.read_with(cx, |blk, _| {
+            if is_code_block && is_focused && !is_read_only {
+                blk.active_range_or_cursor_bounds()
+            } else {
+                blk.active_range_or_cursor_bounds().or(blk.last_bounds)
+            }
+        });
         let Some(active_bounds) = active_bounds else {
+            // 仅在可编辑且已聚焦的代码切片暂缺光标几何时保留待居中标志，避免只读/失焦态空转重绘。
+            if is_code_block && is_focused && !is_read_only {
+                self.pending_typewriter_scroll = true;
+                cx.notify();
+            } else {
+                self.pending_typewriter_scroll = false;
+            }
             return false;
         };
-        self.pending_typewriter_scroll = false;
         let target = px(typewriter_target_y(
             f32::from(viewport.top()),
             viewport_height,
         ));
         let delta = target - active_bounds.bottom();
         if f32::from(delta).abs() <= 0.5 {
+            self.pending_typewriter_scroll = false;
             return false;
         }
         let current_offset = self.rendered_virtual.scroll_offset_y();
@@ -146,8 +238,23 @@ impl MarkdownView {
         let next_offset = (current_offset + f32::from(delta))
             .min(0.0)
             .max(-max_offset_y);
+        let moved = (current_offset - next_offset).abs() > 0.5;
         self.rendered_virtual
             .scroll_by_px(current_offset - next_offset);
+        if is_code_block {
+            // 光标仍未落入视口且本帧确实还能滚动时保留 pending，等待下一帧真实布局复验；
+            // 已到达 0 或 max_scroll 无法继续移动时停止重试避免空转。
+            let expected_bottom = active_bounds.bottom() + px(next_offset - current_offset);
+            let expected_top = active_bounds.top() + px(next_offset - current_offset);
+            let settles_in_viewport =
+                expected_bottom > viewport.top() && expected_top < viewport.bottom();
+            self.pending_typewriter_scroll = !settles_in_viewport && moved;
+            if self.pending_typewriter_scroll {
+                cx.notify();
+            }
+        } else {
+            self.pending_typewriter_scroll = false;
+        }
         true
     }
 }

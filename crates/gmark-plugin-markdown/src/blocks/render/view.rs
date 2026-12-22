@@ -109,6 +109,7 @@ impl Block {
         if self.virtual_slice.is_none() {
             self.virtual_slice_active = false;
             self.virtual_text_slice = None;
+            self.virtual_visible_text_slices.clear();
             self.virtual_slice_bounds = None;
         }
         let block_id = ElementId::Name(

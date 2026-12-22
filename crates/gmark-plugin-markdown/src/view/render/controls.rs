@@ -3,6 +3,17 @@
 use super::*;
 
 impl MarkdownView {
+    /// 计算避开底部留白后的安全光标纵向视口 `(safe_top, safe_bottom)`，
+    /// 供初始揭示判定与最小像素修正共用同一边界定义。
+    pub(in super::super) fn rendered_safe_caret_bounds(
+        viewport: gpui::Bounds<gpui::Pixels>,
+        bottom_padding: f32,
+    ) -> (gpui::Pixels, gpui::Pixels) {
+        let safe_top = viewport.top();
+        let safe_bottom = (viewport.bottom() - gpui::px(bottom_padding.max(0.0))).max(safe_top);
+        (safe_top, safe_bottom)
+    }
+
     pub(super) fn render_find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let weak = cx.entity().downgrade();
         let callbacks = FindReplaceBarCallbacks {
@@ -325,8 +336,106 @@ impl MarkdownView {
                 self.pending_rendered_scroll_line_settle = Some((settle_entity, line, 3));
             }
         }
-        if let Some((target_entity, source_line, remaining)) =
-            self.pending_rendered_scroll_line_settle.take()
+        let mut armed_code_reveal_settle = false;
+        if let Some(reveal_entity) = self.pending_rendered_reveal_target.take() {
+            let reveal_key = if virtual_mode {
+                self.tree
+                    .block_entity_by_id(reveal_entity)
+                    .map(|block| self.row_block_id_for_entity(&block, cx).entity_id)
+                    .unwrap_or(reveal_entity.as_u64())
+            } else {
+                reveal_entity.as_u64()
+            };
+            let is_code_block = self
+                .tree
+                .block_entity_by_id(reveal_entity)
+                .is_some_and(|block| block.read(cx).kind().is_code_block());
+            let reveal_row = if is_code_block {
+                self.cursor_aware_virtual_row_for_entity(reveal_entity, cx)
+            } else {
+                None
+            }
+            .or_else(|| {
+                self.rendered_virtual
+                    .plan()
+                    .locate_entity_row_with_order(reveal_key, &visible_cache.visible_order)
+            })
+            .or_else(|| {
+                self.focused_virtual_row(self.rendered_virtual.plan(), Some(reveal_entity), cx)
+                    .map(|(row, _)| row)
+            });
+            if let Some(row) = reveal_row {
+                let row_visible = self
+                    .rendered_virtual
+                    .list_state()
+                    .bounds_for_item(row)
+                    .is_some_and(|bounds| {
+                        bounds.bottom() > list_bounds.top() + px(0.5)
+                            && bounds.top() < list_bounds.bottom() - px(0.5)
+                    });
+                let before_offset = self.rendered_virtual.scroll_offset_y();
+                let scrolled_row = if is_code_block && row_visible {
+                    false
+                } else {
+                    self.rendered_virtual.reveal_row(row, bottom_padding);
+                    self.sync_rendered_scroll_after_programmatic_scroll(cx);
+                    true
+                };
+                let after_offset = self.rendered_virtual.scroll_offset_y();
+                let scrolled_this_frame =
+                    scrolled_row && (after_offset - before_offset).abs() > 0.5;
+                if is_code_block {
+                    let viewport = self.rendered_virtual.viewport_bounds();
+                    let (safe_top, safe_bottom) =
+                        Self::rendered_safe_caret_bounds(viewport, bottom_padding);
+                    let caret_bounds = self
+                        .tree
+                        .block_entity_by_id(reveal_entity)
+                        .and_then(|block| block.read(cx).active_range_or_cursor_bounds());
+                    if !scrolled_this_frame
+                        && f32::from(viewport.size.height) > 1.0
+                        && let Some(caret) = caret_bounds
+                    {
+                        // 超长切片已挂载且本帧未发生行级跳动时，用最小像素增量把真实光标拉入安全视口。
+                        let delta = if caret.top() < safe_top {
+                            f32::from(caret.top() - safe_top)
+                        } else if caret.bottom() > safe_bottom {
+                            f32::from(caret.bottom() - safe_bottom)
+                        } else {
+                            0.0
+                        };
+                        if delta.abs() > 0.5 {
+                            let current_offset = self.rendered_virtual.scroll_offset_y();
+                            let max_offset_y = self.rendered_virtual.max_scroll_offset_y().max(0.0);
+                            let next_offset = (current_offset - delta).clamp(-max_offset_y, 0.0);
+                            self.rendered_virtual
+                                .scroll_by_px(current_offset - next_offset);
+                            self.sync_rendered_scroll_after_programmatic_scroll(cx);
+                        }
+                    } else if let Some(code_line) =
+                        self.tree.block_entity_by_id(reveal_entity).map(|block| {
+                            let blk = block.read(cx);
+                            blk.code_line_for_byte_offset(blk.cursor_offset())
+                        })
+                    {
+                        // 切片尚未挂载或本帧刚发生行级滚动导致光标几何过期，复用既有
+                        // `pending_rendered_scroll_line_settle` 在下一帧布局后按真实行坐标收敛。
+                        let source_line = self
+                            .block_start_line_zero_based(reveal_entity, cx)
+                            .saturating_add(1)
+                            .saturating_add(code_line);
+                        self.pending_rendered_scroll_line_settle =
+                            Some((reveal_entity, source_line, 3));
+                        armed_code_reveal_settle = true;
+                        cx.notify();
+                    }
+                }
+                had_explicit_scroll_target = true;
+            }
+        }
+        if !armed_code_reveal_settle
+            && let Some((target_entity, source_line, remaining)) =
+                self.pending_rendered_scroll_line_settle.take()
         {
             let target_row =
                 self.rendered_slice_row_for_source_line(target_entity, source_line, cx);
@@ -364,10 +473,12 @@ impl MarkdownView {
                     } else if remaining > 1 {
                         self.pending_rendered_scroll_line_settle =
                             Some((target_entity, source_line, remaining - 1));
+                        cx.notify();
                     }
                 } else if remaining > 1 {
                     self.pending_rendered_scroll_line_settle =
                         Some((target_entity, source_line, remaining - 1));
+                    cx.notify();
                 }
             } else {
                 had_explicit_scroll_target = true;
@@ -408,6 +519,14 @@ impl MarkdownView {
         } else {
             Rc::clone(&visible_cache.entities)
         };
+        let plan = self.rendered_virtual.plan_arc();
+        if virtual_mode {
+            // 按需 O(1) 就绪查询：只传递计划与物化映射 `Rc`，避免每帧扫描整篇 `plan.rows()`。
+            self.rendered_virtual
+                .set_virtual_readiness(Some((Rc::clone(&plan), Rc::clone(&render_entities))));
+        } else {
+            self.rendered_virtual.set_virtual_readiness(None);
+        }
         let render_context = Rc::new(VirtualRowRenderContext {
             theme: Arc::clone(&theme),
             max_width,
@@ -418,7 +537,6 @@ impl MarkdownView {
             entities: render_entities,
             active_table_chunks: Rc::clone(&active_table_chunks),
         });
-        let plan = self.rendered_virtual.plan_arc();
         let rendered_rows = self.rendered_virtual.begin_frame();
         let list_state = self.rendered_virtual.list_state().clone();
         let list = gpui::list(list_state, move |row_index, window, cx| {

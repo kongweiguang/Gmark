@@ -66,6 +66,7 @@ impl Block {
             cached_line_offsets: None,
             virtual_slice: None,
             virtual_text_slice: None,
+            virtual_visible_text_slices: Vec::new(),
             virtual_slice_active: false,
             input_slice_geometry: None,
             selection_toolbar_viewport: None,

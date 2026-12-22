@@ -344,3 +344,41 @@ fn t07_markdown_json_markdown_same_revision_reuses_single_worker_and_journal(
         assert!(md_second.is_recovery_forced_save_as(cx));
     });
 }
+
+/// 已废弃的恢复会话拒绝 `commit_recovery_format_rebind` 时必须显式返回错误，不得静默吞没。
+#[gpui::test]
+fn rejected_rebind_returns_error_when_recovery_session_is_discarded(cx: &mut TestAppContext) {
+    cx.update(init_test_globals);
+    let dir = TempDir::new().expect("tempdir");
+    let recovery_dir = dir.path().join("recovery");
+    let factory = MarkdownPluginFactory::new(MarkdownOpenOptions {
+        recovery_dir: Some(recovery_dir),
+        ..MarkdownOpenOptions::default()
+    });
+    let (_, vcx) = cx.add_window_view(|_, _| gpui::EmptyView);
+
+    let handle = vcx.update(|_window, cx| {
+        factory
+            .create_markdown_handle(DocumentOpenRequest::new_untitled(FormatId::MARKDOWN), cx)
+            .expect("create untitled markdown")
+    });
+
+    vcx.update(|_window, cx| {
+        let recovery = handle.markdown_view().read(cx).document().recovery_state();
+        handle.markdown_view().update(cx, |view, cx| {
+            view.document()
+                .replace_range(0..0, "keep me safe\n")
+                .expect("edit");
+            let _ = view.sync_from_shared_document(cx);
+        });
+        let rev = handle.markdown_view().read(cx).document().revision();
+        recovery
+            .discard_and_clear(rev, None, String::new())
+            .expect("discard recovery");
+        let err = handle.commit_recovery_format_rebind(&FormatId::JSON, Some("json"), "source", cx);
+        assert!(
+            err.is_err(),
+            "rebind must reject a discarded recovery session"
+        );
+    });
+}

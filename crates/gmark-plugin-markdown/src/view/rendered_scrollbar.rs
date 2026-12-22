@@ -189,7 +189,7 @@ impl MarkdownView {
             return;
         }
         let ratio = ((f32::from(pointer_y - track.top()) - drag_offset) / travel).clamp(0.0, 1.0);
-        if ratio >= 1.0 {
+        if ratio >= 0.999 {
             state.scroll_to_end();
         } else {
             state.set_offset_from_scrollbar(point(

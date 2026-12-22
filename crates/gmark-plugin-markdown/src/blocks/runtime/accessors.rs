@@ -235,6 +235,13 @@ impl Block {
     /// 读取代码块窗口纵坐标对应的全局硬行与行内比例；切片优先用可见切片几何，
     /// 展开编辑时回退完整布局。
     pub(crate) fn reading_code_position_at_y(&self, window_y: Pixels) -> Option<(usize, f32)> {
+        if let Some(position) = self
+            .virtual_visible_text_slices
+            .iter()
+            .find_map(|slice| slice.position_at_window_y(window_y))
+        {
+            return Some(position);
+        }
         if self.virtual_slice_active {
             return self
                 .virtual_text_slice
@@ -265,6 +272,13 @@ impl Block {
 
     /// 将代码硬行号与行内比例换算为当前窗口纵坐标，供阅读恢复和定向跳转。
     pub(crate) fn reading_code_line_y(&self, code_line: usize, progress: f32) -> Option<f32> {
+        if let Some(y) = self
+            .virtual_visible_text_slices
+            .iter()
+            .find_map(|slice| slice.window_y_for_code_line(code_line, progress))
+        {
+            return Some(y);
+        }
         if self.virtual_slice_active {
             return self
                 .virtual_text_slice

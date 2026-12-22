@@ -282,7 +282,7 @@ impl MarkdownView {
         if plan_len == 0 {
             return false;
         }
-        let mut viewport = self.rendered_virtual.viewport_row_range();
+        let mut viewport = self.rendered_virtual.viewport_row_range(cx);
         // 程序化跳转目标在渲染后段才写入 ListState；提前按目标行展开物化窗口，
         // 避免首帧按旧视口物化后 ListState 反向填充时穿过未加载行并把滚动锚点拉回顶部。
         if let Some(row) = self.pending_virtual_scroll_row(plan, plan_len, cx) {

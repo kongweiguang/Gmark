@@ -114,6 +114,8 @@ impl MarkdownView {
         if self.tree.is_virtual() {
             self.pending_rendered_scroll_target = Some(target_id);
             self.pending_rendered_scroll_source_line = None;
+        } else {
+            self.pending_rendered_reveal_target = Some(target_id);
         }
     }
 

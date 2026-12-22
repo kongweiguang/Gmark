@@ -6,7 +6,7 @@
 
 - Upstream source revision: <https://github.com/zed-industries/zed/tree/f126950f9d3b62666f97437ae5d4ccac2272c4db/crates/gpui> (recorded in `vendor/gpui-pre/Cargo.toml` `[package.metadata.gpui-pre]`).
 - Crate: `gpui-pre` 0.3.14, Apache-2.0; upstream license files are kept in `vendor/gpui-pre/`.
-- Local changes are strictly limited to four GMark requirements not yet present in upstream `gpui-pre 0.3.14`:
+- Local changes are strictly limited to six GMark requirements not yet present in upstream `gpui-pre 0.3.14`:
   1. **Windows IME composition terminal protocol** (`src/input.rs`, `src/platform.rs`, `src/window.rs`):
      - Adds `CompositionEnd::{Committed, Cancelled}` and default lifecycle hooks `composition_started`, `composition_ended`, and `composition_finish_failed` on `EntityInputHandler`, `ElementInputHandler`, `InputHandler`, and `PlatformInputHandler`.
      - Adds `PlatformInputHandler::replace_text_in_range_delivered` (returning whether the target window was still alive) while leaving `replace_text_in_range` unchanged for non-Windows platform crates.
@@ -18,6 +18,12 @@
      - Adds `Liberation Sans` to `TextSystem::fallback_font_stack` and falls back to scanning `platform_text_system.all_font_names()` in `resolve_font_uncached` before panicking on minimal Linux desktops. Both paths retain the requested weight, style, features and user fallback list when changing family.
   4. **Trackpad pinch hit-testing after keyboard modality** (`src/elements/div.rs`):
      - Uses `hitbox.should_handle_scroll(window)` in `Interactivity::on_pinch` (matching `on_scroll`) so trackpad pinch gestures are not silently dropped while `last_input_modality == InputModality::Keyboard` (e.g. pinching immediately after opening/navigating with shortcuts without moving the cursor), while still respecting `HitboxBehavior::BlockMouse` (`.occlude()`).
+  5. **Padded viewport geometry & offscreen focus isolation** (`src/elements/list.rs`):
+     - Normalizes end-anchored layouts (`!preserve_anchor`) in `StateInner::layout_items` and end-sentinel offsets in `ListState::scroll_to` so `scroll_to_end()`, `ListAlignment::Bottom`, `is_scrolled_to_end()`, and `scroll_px_offset_for_scrollbar()` agree on exact `scroll_max` even when `padding.top + padding.bottom >= viewport_height`.
+     - Backfills visible items before `scroll_top.item_ix` when `padding.top` shifts rows downward, uses `bounds_for_item` first in `item_is_above_viewport`/`item_is_below_viewport`, accounts for vertical padding in `scroll_to_reveal_item`, `visible_range`, and `prepaint_items` autoscroll-down (`(height - padding.top).max(0)` on short viewports), and renders visible rows whenever `bounds.size.height > 0`.
+     - Pre-paints and paints offscreen focused items outside the viewport under a zero-area `ContentMask` so focus/keyboard/IME remain active without painting into bottom padding, intercepting pointer hits, or breaking vertical bound monotonicity.
+  6. **Bottom-padding non-culling for uniform lists** (`src/elements/uniform_list.rs`):
+     - Computes `last_visible_element_ix` from `(bounds.size.height - padding.top).max(0)` instead of `padded_bounds.size.height` so `padding.bottom` only adds EOF scroll clearance without culling visible rows mid-file, and explicitly clamps `first_visible_element_ix` at `0.0`.
 - Regression command: `cargo test --locked -p gpui-pre --test line_precision`.
 - Font fallback regression: `cargo test --locked -p gpui-pre --test font_fallback`.
 

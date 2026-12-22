@@ -104,6 +104,9 @@ impl MarkdownView {
                 .min_w(px(0.0))
                 .min_h(px(0.0))
                 .flex_1()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
                 .child(self.source_surface.clone())
                 .into_any_element(),
             MarkdownViewMode::Split => div()
@@ -113,6 +116,9 @@ impl MarkdownView {
                 .min_w(px(0.0))
                 .min_h(px(0.0))
                 .flex_1()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
                 .child(self.split_host.clone())
                 .into_any_element(),
         };

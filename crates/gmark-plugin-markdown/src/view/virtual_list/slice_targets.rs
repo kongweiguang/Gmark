@@ -153,7 +153,7 @@ impl MarkdownView {
         cx: &gpui::App,
     ) -> Vec<VisibleBlock> {
         let plan = self.rendered_virtual.plan();
-        let row_indices = self.rendered_virtual.materialized_row_indices();
+        let row_indices = self.rendered_virtual.materialized_row_indices(cx);
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for row_index in row_indices {
@@ -272,9 +272,9 @@ impl MarkdownView {
     }
 
     /// 阅读锚点只关心分组顶层行成员，不包含表格单元格；按计划行顺序返回已物化/保活块。
-    pub(in super::super) fn rendered_reading_blocks(&self, _cx: &gpui::App) -> Vec<VisibleBlock> {
+    pub(in super::super) fn rendered_reading_blocks(&self, cx: &gpui::App) -> Vec<VisibleBlock> {
         let plan = self.rendered_virtual.plan();
-        let row_indices = self.rendered_virtual.materialized_row_indices();
+        let row_indices = self.rendered_virtual.materialized_row_indices(cx);
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for row_index in row_indices {
@@ -295,7 +295,10 @@ impl MarkdownView {
     /// 已物化实体到虚拟行号的映射；阅读锚点据此判断目标块是否已挂载。
     pub(in super::super) fn rendered_reading_row_map(&self) -> HashMap<EntityId, usize> {
         let plan = self.rendered_virtual.plan();
-        let row_indices = self.rendered_virtual.materialized_row_indices();
+        // `render/controls.rs` 调用点暂未传入 `cx`，保持无参签名并走仅几何塌缩的兼容路径。
+        let row_indices = self
+            .rendered_virtual
+            .materialized_row_indices_without_readiness();
         let mut map = HashMap::new();
         for row_index in row_indices {
             let Some(row) = plan.rows().get(row_index) else {

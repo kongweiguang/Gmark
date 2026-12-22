@@ -385,3 +385,94 @@ fn callout_variant_menu_change_rebuilds_plan_without_focus_change(cx: &mut TestA
         );
     });
 }
+
+/// 巨型 6 列虚拟表格跨切片边界连续滚动时，未物化切片不得塌缩并把后续切片批量拉入物化集合。
+#[gpui::test]
+fn scrolling_across_giant_table_slice_boundary_keeps_cells_bounded(cx: &mut TestAppContext) {
+    let mut source = String::new();
+    for index in 0..4 {
+        source.push_str(&format!("Paragraph {index} before giant table.\n\n"));
+    }
+    source.push_str("| C0 | C1 | C2 | C3 | C4 | C5 |\n| --- | --- | --- | --- | --- | --- |\n");
+    for row in 0..2_500 {
+        // 每行填充至 > 220 字节，使 2,500×6 表格超过 512 KiB 字节阈值并按生产策略自动启用虚拟化。
+        source.push_str(&format!(
+            "| r{row:04}c0 payload value alpha beta | r{row:04}c1 payload value gamma delta | r{row:04}c2 payload value epsilon zeta | r{row:04}c3 payload value eta theta | r{row:04}c4 payload value iota kappa | r{row:04}c5 payload value lambda mu |\n"
+        ));
+    }
+    source.push('\n');
+    for index in 0..4 {
+        source.push_str(&format!("Paragraph {index} after giant table.\n\n"));
+    }
+    let (_dir, view, vcx) = open_markdown(&source, cx);
+    render_frames(vcx, &view, 3);
+    vcx.read(|cx| {
+        let view = view.read(cx);
+        assert!(
+            view.tree().is_virtual(),
+            "giant 2500x6 table document must stay virtualized"
+        );
+    });
+
+    // 4 个前导段落共 8 行，表格表头位于第 8 行；先定位到表格切片 0。
+    vcx.update(|_window, cx| {
+        view.update(cx, |view, cx| {
+            view.jump_to_source_line(8, None, cx);
+        });
+    });
+    render_frames(vcx, &view, 4);
+    let (start_slice_ix, start_cells) = vcx.read(|cx| {
+        let view = view.read(cx);
+        let top_ix = view.rendered_list_state().logical_scroll_top().item_ix;
+        let cells = view.virtual_table_cell_count();
+        assert!(
+            cells > 0 && cells < 2000,
+            "initial table slice cells must stay bounded, got {cells} at item_ix={top_ix}"
+        );
+        (top_ix, cells)
+    });
+
+    let mut crossed_boundary = false;
+    let mut max_cells = start_cells;
+    for step in 0..40 {
+        vcx.update(|_window, cx| {
+            view.read(cx).rendered_list_state().scroll_by(px(300.0));
+        });
+        render_frames(vcx, &view, 1);
+        let (top_ix, cells) = vcx.read(|cx| {
+            let view = view.read(cx);
+            (
+                view.rendered_list_state().logical_scroll_top().item_ix,
+                view.virtual_table_cell_count(),
+            )
+        });
+        assert!(
+            cells > 0 && cells < 2000,
+            "step {step} item_ix={top_ix}: giant table cells exploded to {cells} (start_ix={start_slice_ix}, start_cells={start_cells})"
+        );
+        max_cells = max_cells.max(cells);
+        if top_ix > start_slice_ix {
+            crossed_boundary = true;
+            // 跨入下一切片后再渲染数帧，确认新切片已物化且仍受限于有界窗口。
+            render_frames(vcx, &view, 2);
+            let after_cells = vcx.read(|cx| {
+                let cells = view.read(cx).virtual_table_cell_count();
+                assert!(
+                    cells > 0 && cells < 2000,
+                    "after crossing slice boundary at item_ix={top_ix}: cells exploded to {cells}"
+                );
+                cells
+            });
+            max_cells = max_cells.max(after_cells);
+            break;
+        }
+    }
+    assert!(
+        crossed_boundary,
+        "expected gradual scroll to cross out of slice item_ix={start_slice_ix}"
+    );
+    assert!(
+        max_cells > start_cells,
+        "crossing into the next slice must materialize new cells (start={start_cells}, max={max_cells})"
+    );
+}

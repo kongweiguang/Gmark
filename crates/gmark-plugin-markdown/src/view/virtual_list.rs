@@ -26,6 +26,7 @@ use super::virtual_rows::{
     RowBlockId, RowBlockKind, RowBlockMeta, RowBlockSlice, RowBody, RowGapConfig, RowPlanOptions,
     VIRTUAL_VIEWPORT_OVERDRAW_PX, VirtualRow, VirtualRowPlan, build_row_plan,
 };
+use viewport::{VirtualReadinessSnapshot, is_row_materialized};
 
 /// 判断新旧两行是否为同一有效表格切片：范围、总行数、段位置和源码行必须一致。
 /// 仅在已有映射可能把表格锚点配到错误切片时作为 O(1) 证据，不参与其他块类型决策。
@@ -137,19 +138,19 @@ pub(crate) struct RenderedVirtualState {
     /// 外部像素偏移在 ListState 尚未测量前暂存，等首轮真实布局后再换算为滚动锚点。
     pending_mirror_target_y: Option<f32>,
     pending_mirror_attempts: u8,
-    /// 旧 `ScrollHandle` 外部写入代次；阅读锚点据此在布局跳变帧中区分用户滚动
-    /// 与程序化行定位，保证用户滚动优先。
-    external_scroll_generation: u64,
+    /// 旧 `ScrollHandle` 外部写入或列表滚轮输入代次；阅读锚点据此在布局跳变帧中
+    /// 区分用户滚动与程序化行定位，保证用户滚动优先。
+    external_scroll_generation: Rc<Cell<u64>>,
     /// 最近一次实际渲染的行（含视口上下有限缓冲区），供选择/命中测试过滤陈旧 bounds。
     rendered_rows: Rc<RefCell<HashSet<usize>>>,
-    /// 滚动处理器报告的可见行范围，供阅读锚点与预加载查询。
-    viewport_rows: Rc<RefCell<Range<usize>>>,
     /// 当前帧实际渲染的表格分块集合；用于清理上一帧遗留的行探针几何。
     active_table_chunks: Rc<RefCell<HashMap<gpui::EntityId, HashSet<usize>>>>,
     /// 上一帧已保留的表格几何集合；清理时只移除本视图已离屏的实体/分块。
     retained_table_geometry: RefCell<HashMap<gpui::EntityId, HashSet<usize>>>,
     /// 行级重测诊断计数；只统计实际调用 remeasure_items 的行数。
     remeasure_row_requests: Rc<Cell<u64>>,
+    /// 虚拟化模式下用于按需 O(1) 判断行测量是否就绪的快照；`None` 表示非虚拟模式全部就绪。
+    virtual_readiness: Rc<RefCell<Option<VirtualReadinessSnapshot>>>,
     focused_row: Option<(usize, u64)>,
     pub(super) scrollbar_drag_offset: Option<f32>,
     pub(super) scrollbar_hovered: bool,
@@ -168,12 +169,32 @@ impl RenderedVirtualState {
         let list_state = ListState::new(0, ListAlignment::Top, px(VIRTUAL_VIEWPORT_OVERDRAW_PX))
             .with_uniform_item_height(px(32.0));
         let rendered_rows = Rc::new(RefCell::new(HashSet::new()));
-        let viewport_rows = Rc::new(RefCell::new(0..0));
         let active_table_chunks = Rc::new(RefCell::new(HashMap::new()));
         let remeasure_row_requests = Rc::new(Cell::new(0));
-        let viewport_rows_for_handler = Rc::clone(&viewport_rows);
-        list_state.set_scroll_handler(move |event, _, _| {
-            *viewport_rows_for_handler.borrow_mut() = event.visible_range.clone();
+        let virtual_readiness: Rc<RefCell<Option<VirtualReadinessSnapshot>>> =
+            Rc::new(RefCell::new(None));
+        let readiness_for_list = Rc::clone(&virtual_readiness);
+        // 虚拟大文档下未物化的 overdraw 行只返回占位高度，标记为未就绪可防止 List 将其永久
+        // 锁死为 `Measured`，确保滚动至文末时真实高度能替换估算高度；按需查询避免每帧 O(N) 扫描，
+        // 且分组行要求全部子块已物化后才锁定高度。
+        list_state.set_item_measurement_readiness(move |row_index, cx| {
+            let borrow = readiness_for_list.borrow();
+            let Some(snapshot) = borrow.as_ref() else {
+                return true;
+            };
+            snapshot
+                .plan
+                .rows()
+                .get(row_index)
+                .is_some_and(|row| is_row_materialized(row, snapshot.entities.as_ref(), cx))
+        });
+        let external_scroll_generation = Rc::new(Cell::new(0u64));
+        let external_scroll_gen_for_handler = Rc::clone(&external_scroll_generation);
+        // `ListState::scroll_handler` 仅在真实滚轮/触控板滚动事件路径触发，递增代次以立即失效
+        // 阅读锚点恢复宽限帧，防止小幅用户滚动被程序化定位宽限吞掉。
+        list_state.set_scroll_handler(move |_event, _, _| {
+            external_scroll_gen_for_handler
+                .set(external_scroll_gen_for_handler.get().wrapping_add(1));
         });
         Self {
             list_state,
@@ -181,12 +202,12 @@ impl RenderedVirtualState {
             last_synced_mirror_y: 0.0,
             pending_mirror_target_y: None,
             pending_mirror_attempts: 0,
-            external_scroll_generation: 0,
+            external_scroll_generation,
             rendered_rows,
-            viewport_rows,
             active_table_chunks,
             retained_table_geometry: RefCell::new(HashMap::new()),
             remeasure_row_requests,
+            virtual_readiness,
             focused_row: None,
             scrollbar_drag_offset: None,
             scrollbar_hovered: false,
@@ -196,30 +217,6 @@ impl RenderedVirtualState {
 
     pub(super) fn list_state(&self) -> &ListState {
         &self.list_state
-    }
-
-    /// 返回当前有效可见行范围；程序化 `scroll_to`/`scroll_by` 不触发滚动处理器，
-    /// 因此需结合 `logical_scroll_top` 平移最近可见跨度，避免窗口停在旧位置。
-    pub(super) fn viewport_row_range(&self) -> Range<usize> {
-        let plan_len = self.plan.len();
-        if plan_len == 0 {
-            return 0..0;
-        }
-        let stored = self.viewport_rows.borrow().clone();
-        let top = self
-            .list_state
-            .logical_scroll_top()
-            .item_ix
-            .min(plan_len.saturating_sub(1));
-        if stored.start == top && stored.start < stored.end {
-            return stored.start..stored.end.min(plan_len);
-        }
-        let span = if stored.start < stored.end {
-            stored.end.saturating_sub(stored.start).max(1)
-        } else {
-            32
-        };
-        top..top.saturating_add(span).min(plan_len)
     }
 
     pub(super) fn plan(&self) -> &VirtualRowPlan {
@@ -271,28 +268,6 @@ impl RenderedVirtualState {
 
     pub(super) fn focused(&self) -> Option<(usize, u64)> {
         self.focused_row
-    }
-
-    /// 当前应由视图消费的行集合：当前视口行 + 上一帧实际渲染行 + 聚焦保活行；
-    /// 视口行必须在本次渲染前进入集合，否则滚动首帧只看到上一帧集合，新可见块的资源终态会滞后一帧且无后续重绘。
-    /// 首帧尚无渲染集合时仅预热计划内有限的头部行，绝不退化为整表行。
-    pub(super) fn materialized_row_indices(&self) -> Vec<usize> {
-        let mut rows = self.rendered_row_indices();
-        let viewport = self.viewport_row_range();
-        if viewport.start < viewport.end {
-            rows.extend(viewport);
-        }
-        if let Some((focused_row, _)) = self.focused_row
-            && !rows.contains(&focused_row)
-        {
-            rows.push(focused_row);
-        }
-        if rows.is_empty() {
-            rows.extend(0..self.plan.len().min(32));
-        }
-        rows.sort_unstable();
-        rows.dedup();
-        rows
     }
 
     /// 替换单行焦点句柄时保留滚动锚点内偏移：`ListState::splice_focusable` 在替换区间
@@ -351,7 +326,8 @@ impl RenderedVirtualState {
 
     /// 显式用户操作必须压过尚未完成的阅读锚点恢复和旧跳转。
     pub(super) fn note_user_scroll(&mut self) {
-        self.external_scroll_generation = self.external_scroll_generation.wrapping_add(1);
+        self.external_scroll_generation
+            .set(self.external_scroll_generation.get().wrapping_add(1));
     }
 
     /// 同步兼容滚动句柄并识别外部显式滚动请求。
@@ -368,7 +344,8 @@ impl RenderedVirtualState {
         if external_request {
             self.pending_mirror_target_y = Some(mirror_y);
             self.pending_mirror_attempts = 0;
-            self.external_scroll_generation = self.external_scroll_generation.wrapping_add(1);
+            self.external_scroll_generation
+                .set(self.external_scroll_generation.get().wrapping_add(1));
         }
         if let Some(target) = self.pending_mirror_target_y {
             let layout_ready = f32::from(self.list_state.viewport_bounds().size.height) > 1.0
@@ -433,9 +410,36 @@ impl RenderedVirtualState {
         });
     }
 
+    /// 最小幅度揭示目标行；若目标为末行且未完整位于底部留白之上，则走末尾锚点以完整暴露底部留白。
+    pub(super) fn reveal_row(&self, row_index: usize, bottom_pad: f32) {
+        let count = self.list_state.item_count();
+        if count == 0 {
+            return;
+        }
+        let target = row_index.min(count.saturating_sub(1));
+        let viewport = self.list_state.viewport_bounds();
+        let bottom_pad_px = px(bottom_pad.max(0.0));
+        let last_clipped_or_below = target + 1 >= count
+            && self
+                .list_state
+                .bounds_for_item(target)
+                .is_none_or(|b| b.bottom() > viewport.bottom() - bottom_pad_px);
+        if last_clipped_or_below {
+            self.list_state.scroll_to_end();
+        } else {
+            self.list_state.scroll_to_reveal_item(target);
+        }
+    }
+
+    /// 判断渲染列是否已滚至文档最底部（保留 2px 浮点收敛容差）。
+    pub(super) fn is_at_bottom(&self) -> bool {
+        let max_scroll = self.max_scroll_offset_y();
+        max_scroll > 0.5 && (-self.scroll_offset_y()) >= max_scroll - 2.0
+    }
+
     /// 外部镜像滚动代次，供阅读锚点识别用户在待恢复期间主动滚动。
     pub(super) fn external_scroll_generation(&self) -> u64 {
-        self.external_scroll_generation
+        self.external_scroll_generation.get()
     }
 
     /// 只重测指定行；表格单元格输入只触发所在视觉行的单片重测，不扫描整张表切片。
@@ -525,7 +529,6 @@ impl RenderedVirtualState {
             }
             self.list_state
                 .splice_focusable(prefix..old_count.saturating_sub(suffix), handles);
-            *self.viewport_rows.borrow_mut() = 0..0;
             if let Some(old_scroll_top) = old_scroll_top {
                 let preferred_id = self
                     .plan
@@ -616,6 +619,7 @@ mod row_plan;
 #[cfg(test)]
 #[path = "../../tests/unit/view/virtual_list.rs"]
 mod tests;
+mod viewport;
 
 mod slice_targets;
 pub use slice_targets::*;

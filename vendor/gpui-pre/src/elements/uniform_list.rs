@@ -1,3 +1,5 @@
+// @author kongweiguang
+
 //! A scrollable list of elements with uniform height, optimized for large lists.
 //! Rather than use the full taffy layout system, uniform_list simply measures
 //! the first element and then lays out all remaining elements in a line based on that
@@ -472,10 +474,14 @@ impl Element for UniformList {
 
                     let scroll_top = -scroll_offset.y.to_f64();
                     let item_height_f64 = item_height.to_f64();
-                    let first_visible_element_ix =
-                        ((scroll_top - padding.top.to_f64()) / item_height_f64).floor() as usize;
+                    let first_visible_element_ix = (((scroll_top - padding.top.to_f64())
+                        / item_height_f64)
+                        .floor()
+                        .max(0.0)) as usize;
+                    // Subtract only `padding.top` (not `padding.bottom`) because bottom padding
+                    // is trailing EOF scroll clearance rather than a mid-file clip region.
                     let last_visible_element_ix = ((scroll_top
-                        + padded_bounds.size.height.to_f64())
+                        + (bounds.size.height - padding.top).to_f64().max(0.0))
                         / item_height_f64)
                         .ceil() as usize;
 

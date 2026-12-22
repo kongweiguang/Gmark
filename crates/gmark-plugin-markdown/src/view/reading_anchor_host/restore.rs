@@ -19,6 +19,7 @@ impl MarkdownView {
                 anchor: anchor.clone(),
                 fallback_scroll: None,
                 external: true,
+                sync_to_end: false,
             });
             self.reading.rendered = Some(anchor);
         }
@@ -28,26 +29,32 @@ impl MarkdownView {
                 self.reading.pending_source = Some(PendingSourceRestore {
                     anchor: anchor.clone(),
                     external: true,
+                    sync_to_end: false,
+                    preserve_horizontal: false,
                 });
                 self.reading.source = Some(anchor);
             } else if let Some(rendered) = self.reading.rendered.clone() {
                 self.reading.pending_source = Some(PendingSourceRestore {
                     anchor: cross_surface_anchor(&rendered),
                     external: true,
+                    sync_to_end: false,
+                    preserve_horizontal: true,
                 });
             }
         }
         self.reading.last_layout_offset_y = None;
         self.reading.pending_rendered_scroll_frames = 0;
+        self.reading.pending_source_sync_frames = 0;
+        self.reading.last_source_user_scroll_generation =
+            self.source_surface.read(cx).user_scroll_generation();
+        self.reading.source_at_end = false;
         // 外部重载后旧单元格实体可能已替换，清空未完成的表格揭示请求以免向已失效目标滚动。
         self.pending_table_cell_reveal = None;
-        self.reading.last_source_offset_y = self.reading.pending_source.as_ref().map(|_| {
-            self.source_surface
-                .read(cx)
-                .serialize_view_state(cx)
-                .scroll_y
-                .unwrap_or(0.0)
-        });
+        self.reading.last_source_offset_y = self
+            .reading
+            .pending_source
+            .as_ref()
+            .map(|_| self.source_surface.read(cx).global_scroll_offset_y());
         self.reading.recapture_after_layout = false;
         self.reading.source_recapture_after_layout = false;
         self.reading.last_mode = Some(self.view_mode);
@@ -75,10 +82,12 @@ impl MarkdownView {
             self.map_anchor_for_current_revision(&mut anchor, current_revision, pending.external);
             anchor.sanitize();
             self.reading.source = Some(anchor);
+            self.reading.source_at_end = pending.sync_to_end;
         } else if self.view_mode.shows_source()
             && let Some(fresh) = self.capture_source_reading_anchor(cx)
         {
             self.reading.source = Some(fresh);
+            self.reading.source_at_end = self.source_surface.read(cx).is_scrolled_to_end();
             self.reading.source_recapture_after_layout = false;
         }
         self.reading.last_mode = Some(self.view_mode);
@@ -101,20 +110,22 @@ impl MarkdownView {
                 .map(|anchor| cross_surface_anchor(&anchor))
                 .or_else(|| self.reading.rendered.clone())
         };
-        let source_candidate = if previous.shows_source() {
-            self.reading.source.clone()
+        let (source_candidate, preserve_source_horizontal) = if previous.shows_source() {
+            (self.reading.source.clone(), false)
+        } else if let Some(rendered) = self.reading.rendered.clone() {
+            (Some(cross_surface_anchor(&rendered)), true)
         } else {
-            self.reading
-                .rendered
-                .clone()
-                .map(|anchor| cross_surface_anchor(&anchor))
-                .or_else(|| self.reading.source.clone())
+            (self.reading.source.clone(), false)
         };
+        let source_sync_to_end = previous.shows_source() && self.reading.source_at_end;
+        let rendered_sync_to_end = !previous.shows_rendered() && source_sync_to_end;
+        self.reading.source_at_end = false;
         self.reading.pending_rendered = if mode.shows_rendered() {
             rendered_candidate.map(|anchor| PendingRenderedRestore {
                 anchor,
                 fallback_scroll: None,
                 external: false,
+                sync_to_end: rendered_sync_to_end,
             })
         } else {
             None
@@ -123,29 +134,36 @@ impl MarkdownView {
             source_candidate.map(|anchor| PendingSourceRestore {
                 anchor,
                 external: false,
+                sync_to_end: source_sync_to_end,
+                preserve_horizontal: preserve_source_horizontal,
             })
         } else {
             None
         };
         self.reading.last_layout_offset_y = None;
         self.reading.pending_rendered_scroll_frames = 0;
+        self.reading.pending_source_sync_frames = 0;
         self.reading.last_external_scroll_generation =
             self.rendered_virtual.external_scroll_generation();
-        self.reading.last_source_offset_y = self.reading.pending_source.as_ref().map(|_| {
-            self.source_surface
-                .read(cx)
-                .serialize_view_state(cx)
-                .scroll_y
-                .unwrap_or(0.0)
-        });
+        self.reading.last_source_user_scroll_generation =
+            self.source_surface.read(cx).user_scroll_generation();
+        self.reading.last_source_offset_y = self
+            .reading
+            .pending_source
+            .as_ref()
+            .map(|_| self.source_surface.read(cx).global_scroll_offset_y());
         self.reading.recapture_after_layout = false;
         self.reading.source_recapture_after_layout = false;
         self.reading.rendered_entity_cache = None;
     }
 
+    /// 统一经 `SourceSurfaceView` 执行定位或贴底，并返回真实夹取后的 `scroll_y`。
+    /// `preserve_horizontal` 区分跨视图同步（保留源码列横向位置）与同侧恢复（显式应用包括 `0.0` 在内的记录值）。
     pub(super) fn apply_source_anchor(
         &self,
         anchor: &ReadingAnchor,
+        sync_to_end: bool,
+        preserve_horizontal: bool,
         cx: &mut Context<Self>,
     ) -> f32 {
         let document_len = self.document.len();
@@ -153,65 +171,50 @@ impl MarkdownView {
             .document
             .line_for_offset(anchor.source_offset.min(document_len))
             .unwrap_or(0) as usize;
-        let row_height = self.source_row_height_px(cx);
-        let (visible_row, origin) = {
-            let source = self.source_surface.read(cx);
-            (
-                source.fold_projection().visible_line_for_real(line),
-                source.source_list_origin(),
-            )
-        };
-        let target_row = visible_row.saturating_sub(origin);
-        let target_y = (anchor.viewport_offset - target_row as f32 * row_height).min(0.0);
-        let current_horizontal = self
-            .source_surface
-            .read(cx)
-            .serialize_view_state(cx)
-            .scroll_x
-            .unwrap_or(0.0);
-        // 跨视图锚点没有源码水平信息（0）时保留当前横向位置；同侧会话锚点仍按记录值恢复。
-        let horizontal = if anchor.horizontal_offset > 0.0 {
-            anchor.horizontal_offset
+        let horizontal = if preserve_horizontal {
+            None
         } else {
-            current_horizontal
-        };
-        let state = WorkspaceSessionPaneViewState {
-            selection: None,
-            scroll_x: Some(horizontal),
-            scroll_y: Some(target_y),
-            ..Default::default()
+            Some(anchor.horizontal_offset)
         };
         self.source_surface.update(cx, |source, cx| {
-            source.restore_view_state(&state, cx);
-        });
-        target_y
+            if sync_to_end {
+                source.scroll_to_end(cx)
+            } else {
+                source.sync_to_real_line(line, anchor.viewport_offset, horizontal, cx)
+            }
+        })
     }
 
-    /// 渲染入口前同步源码列待恢复与用户滚动优先；渲染列由分组行钩子处理。
+    /// 渲染入口前同步源码列待恢复与用户滚动优先；以全局纵向像素坐标追踪变化，
+    /// 确保跨越 50k 滑动窗口原点时也能识别滚动并同步渲染列。
     pub(in super::super) fn sync_reading_surfaces_before_render(&mut self, cx: &mut Context<Self>) {
         self.poll_reading_mutations();
         if !self.view_mode.shows_source() {
             return;
         }
-        let actual_y = self
-            .source_surface
-            .read(cx)
-            .serialize_view_state(cx)
-            .scroll_y
-            .unwrap_or(0.0);
+        let actual_y = self.source_surface.read(cx).global_scroll_offset_y();
+        let source_user_scroll_generation = self.source_surface.read(cx).user_scroll_generation();
+        let source_user_scrolled =
+            source_user_scroll_generation != self.reading.last_source_user_scroll_generation;
+        self.reading.last_source_user_scroll_generation = source_user_scroll_generation;
         if let Some(mut pending) = self.reading.pending_source.take() {
             let current_revision = self.document.revision();
             let mut anchor = pending.anchor.clone();
             self.map_anchor_for_current_revision(&mut anchor, current_revision, pending.external);
             anchor.sanitize();
             pending.anchor = anchor.clone();
-            let user_scrolled = self
+            let vertical_changed = self
                 .reading
                 .last_source_offset_y
                 .is_some_and(|previous| (previous - actual_y).abs() > SOURCE_SCROLL_EPSILON_PX);
-            if user_scrolled {
+            if source_user_scrolled || vertical_changed {
+                // 横向拖动或未改变纵向偏移的用户滚动信号只取消过期恢复与宽限，
+                // 不触发 Split 预览列的纵向重捕获。
+                self.reading.pending_source_sync_frames = 0;
                 self.reading.last_source_offset_y = Some(actual_y);
-                self.reading.source_recapture_after_layout = true;
+                if vertical_changed {
+                    self.reading.source_recapture_after_layout = true;
+                }
                 return;
             }
             let visible_lines = self
@@ -222,10 +225,20 @@ impl MarkdownView {
                 .len();
             let ready = visible_lines > 0 || self.document.is_empty();
             if ready {
-                let applied_y = self.apply_source_anchor(&anchor, cx);
+                let _ = self.apply_source_anchor(
+                    &anchor,
+                    pending.sync_to_end,
+                    pending.preserve_horizontal,
+                    cx,
+                );
+                // 应用后再读取同一全局坐标系作为基线，避免局部窗口 scroll_y 与全局偏移混用。
+                let applied_global_y = self.source_surface.read(cx).global_scroll_offset_y();
                 anchor.revision = current_revision;
                 self.reading.source = Some(anchor);
-                self.reading.last_source_offset_y = Some(applied_y);
+                self.reading.last_source_offset_y = Some(applied_global_y);
+                self.reading.last_source_user_scroll_generation =
+                    self.source_surface.read(cx).user_scroll_generation();
+                self.reading.pending_source_sync_frames = 1;
                 self.reading.source_recapture_after_layout = false;
                 self.publish_reading_anchor_to_process_state(cx);
             } else {
@@ -241,20 +254,33 @@ impl MarkdownView {
         }
         let previous = self.reading.last_source_offset_y.unwrap_or(actual_y);
         if (previous - actual_y).abs() > SOURCE_SCROLL_EPSILON_PX {
+            // 仅在无用户输入代次变化时允许程序化同步宽限吸收 GPUI 布局夹取；
+            // 用户滚轮/拖动滚动必须立即失效宽限并触发反向同步。
+            if !source_user_scrolled && self.reading.pending_source_sync_frames > 0 {
+                self.reading.pending_source_sync_frames -= 1;
+                self.reading.last_source_offset_y = Some(actual_y);
+                return;
+            }
+            self.reading.pending_source_sync_frames = 0;
             self.reading.last_source_offset_y = Some(actual_y);
             self.reading.source_recapture_after_layout = true;
             return;
         }
+        self.reading.pending_source_sync_frames = 0;
+        // 仅当纵向 global_scroll_offset_y 真正变化时才在上面分支置位 recapture；
+        // 纯横向拖动或无位移按键只取消宽限，不得把 Split 预览列纵向拉回源码顶行。
         if self.reading.source_recapture_after_layout {
             self.reading.source_recapture_after_layout = false;
             if let Some(fresh) = self.capture_source_reading_anchor(cx) {
+                let at_end = self.source_surface.read(cx).is_scrolled_to_end();
                 self.reading.source = Some(fresh.clone());
-                // Split 下以实际滚动的一侧为准，在布局稳定后把同一源码锚点交给另一侧。
+                // Split 下以实际滚动的一侧为准，在布局稳定后把同一源码锚点（含贴底语义）交给另一侧。
                 if self.view_mode == MarkdownViewMode::Split {
                     self.reading.pending_rendered = Some(PendingRenderedRestore {
                         anchor: cross_surface_anchor(&fresh),
                         fallback_scroll: None,
                         external: false,
+                        sync_to_end: at_end,
                     });
                 }
                 self.publish_reading_anchor_to_process_state(cx);
@@ -300,24 +326,23 @@ impl MarkdownView {
             .is_some_and(|previous| (previous - actual_y).abs() <= SCROLL_EPSILON_PX);
         if !consistent {
             self.reading.last_layout_offset_y = Some(actual_y);
-            if self.reading.pending_rendered.is_some()
-                && !external_scroll
-                && self.reading.pending_rendered_scroll_frames > 0
-            {
-                // 程序化远端定位后的缓冲测量会改变滚动换算值；保留待恢复锚点，
-                // 等布局稳定后再按块内进度校正。
+            if !external_scroll && self.reading.pending_rendered_scroll_frames > 0 {
+                // 程序化定位或贴底后的缓冲测量会改变滚动换算值；在宽限帧内只刷新基线，
+                // 不取消待恢复锚点也不触发反向 `recapture_after_layout`。
                 self.reading.pending_rendered_scroll_frames -= 1;
                 return;
             }
             if had_previous_layout {
-                // 非本模块写入的滚动变化（用户滚轮/跳转）立即优先，取消尚未应用的恢复。
+                // 非本模块写入的滚动变化（用户滚轮/跳转）立即优先，取消尚未应用的恢复与宽限。
                 self.reading.pending_rendered = None;
+                self.reading.pending_rendered_scroll_frames = 0;
                 self.reading.recapture_after_layout = true;
             }
             return;
         }
         if self.reading.pending_rendered.is_some() && external_scroll {
             self.reading.pending_rendered = None;
+            self.reading.pending_rendered_scroll_frames = 0;
             self.reading.recapture_after_layout = true;
             self.reading.last_layout_offset_y = Some(actual_y);
             return;
@@ -325,6 +350,34 @@ impl MarkdownView {
         self.reading.pending_rendered_scroll_frames = 0;
         let viewport_top = f32::from(bounds.top());
         if let Some(mut pending) = self.reading.pending_rendered.take() {
+            if pending.sync_to_end {
+                if self.reading_max_scroll_y() <= 0.5 {
+                    // 渲染列一屏可容纳时跳过 `scroll_to_end`，避免触发无效偏移抖动把长源码列弹回首行。
+                    self.reading.last_layout_offset_y = Some(actual_y);
+                    let mut anchor = pending.anchor;
+                    self.map_anchor_for_current_revision(
+                        &mut anchor,
+                        current_revision,
+                        pending.external,
+                    );
+                    anchor.sanitize();
+                    anchor.revision = current_revision;
+                    self.refresh_anchor_context(&mut anchor);
+                    self.reading.rendered = Some(anchor);
+                } else {
+                    self.rendered_virtual.list_state().scroll_to_end();
+                    self.sync_rendered_scroll_after_programmatic_scroll(cx);
+                    self.reading.last_layout_offset_y = Some(-self.reading_max_scroll_y().max(0.0));
+                    // 给予两帧布局收敛宽限，吸收贴底后的测量微调而不反向触发 `recapture_after_layout`。
+                    self.reading.pending_rendered_scroll_frames = 2;
+                    // 清空跨表面锚点，待贴底布局稳定后由渲染列自身重新捕获真实 EOF 锚点，
+                    // 避免下一帧用源码列顶部块与 `viewport_offset = 0.0` 把渲染列拉离文档末尾。
+                    self.reading.rendered = None;
+                }
+                self.reading.pending_rendered = None;
+                self.publish_reading_anchor_to_process_state(cx);
+                return;
+            }
             let mut anchor = pending.anchor.clone();
             self.map_anchor_for_current_revision(&mut anchor, current_revision, pending.external);
             anchor.sanitize();
@@ -408,9 +461,12 @@ impl MarkdownView {
                     fresh.block_id.map(|record_id| (record_id, entity_id));
                 // Split 下让源码列跟随用户实际滚动的渲染列；待应用路径不再反向生成，避免循环。
                 if self.view_mode == MarkdownViewMode::Split {
+                    let at_end = self.rendered_virtual.is_at_bottom();
                     self.reading.pending_source = Some(PendingSourceRestore {
                         anchor: cross_surface_anchor(&fresh),
                         external: false,
+                        sync_to_end: at_end,
+                        preserve_horizontal: true,
                     });
                     self.reading.source_recapture_after_layout = false;
                 }

@@ -6,6 +6,10 @@ use super::table_controls::TableUiOverlayStore;
 use super::*;
 use crate::markdown::table::{TableColumnLayout, TableRuntime};
 
+/// 未物化表格表体行的临时占位高度（px），与 `view::virtual_list::estimate_virtual_row_height_px`
+/// 的单行估算高度保持一致，避免空行塌缩为 ~2px 探针后把后续未物化切片批量拉入 `rendered_range()`。
+pub(crate) const UNMATERIALIZED_TABLE_ROW_HEIGHT_PX: f32 = 30.0;
+
 /// 表头行与表体行渲染参数。
 pub(super) struct TableRowsRenderSpec<'a> {
     pub(super) weak_table_block: &'a WeakEntity<Block>,
@@ -223,6 +227,9 @@ impl Block {
                     .w(px(table_width))
                     .flex()
                     .gap(px(0.0))
+                    .when(row.is_empty(), |el| {
+                        el.min_h(px(UNMATERIALIZED_TABLE_ROW_HEIGHT_PX))
+                    })
                     .child(row_probe(visual_row))
                     .children(
                         row.iter()
