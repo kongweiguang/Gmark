@@ -52,6 +52,7 @@ impl SourceSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let before = self.vertical_scroll_snapshot();
         let range = self.document.selection().range();
         let target_offset = if to_end { range.end } else { range.start };
         let mut pt = self.point_for_doc_offset(target_offset);
@@ -69,6 +70,7 @@ impl SourceSurfaceView {
             pt.byte_col = 0;
         }
         self.focus_line_at(pt.line, pt.byte_col, window, cx);
+        self.note_vertical_user_scroll_if_changed(before);
     }
 
     /// Extends the active selection from its current anchor to `target` (used by Shift+Navigation).
@@ -78,9 +80,11 @@ impl SourceSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let before = self.vertical_scroll_snapshot();
         let anchor = self.current_selection_anchor_point();
         self.apply_text_range_selection(SourceTextRange::new(anchor, target), cx);
         self.scroll_to_real_line(target.line, ScrollStrategy::Center);
+        self.note_vertical_user_scroll_if_changed(before);
         self.focus_mounted_line_handle(target.line, window, cx);
     }
 
@@ -241,16 +245,19 @@ impl SourceSurfaceView {
                 extend,
                 preferred_x,
             } => {
+                let before = self.vertical_scroll_snapshot();
                 let visible_idx = self.fold_projection.visible_line_for_real(line);
                 if let Some(prev_vis) = visible_idx.checked_sub(1) {
                     let prev = self.fold_projection.real_line_for_visible(prev_vis);
                     self.move_vertically_to_line(line, prev, extend, preferred_x, window, cx);
+                    self.note_vertical_user_scroll_if_changed(before);
                 }
             }
             SourceLineHostAction::MoveDown {
                 extend,
                 preferred_x,
             } => {
+                let before = self.vertical_scroll_snapshot();
                 let visible_total = self.fold_projection.visible_line_count().max(1);
                 let next_vis = self
                     .fold_projection
@@ -259,9 +266,11 @@ impl SourceSurfaceView {
                 if next_vis < visible_total {
                     let next = self.fold_projection.real_line_for_visible(next_vis);
                     self.move_vertically_to_line(line, next, extend, preferred_x, window, cx);
+                    self.note_vertical_user_scroll_if_changed(before);
                 }
             }
             SourceLineHostAction::MoveLeftBoundary { extend } => {
+                let before = self.vertical_scroll_snapshot();
                 let visible_idx = self.fold_projection.visible_line_for_real(line);
                 if let Some(prev_vis) = visible_idx.checked_sub(1) {
                     let prev = self.fold_projection.real_line_for_visible(prev_vis);
@@ -275,9 +284,11 @@ impl SourceSurfaceView {
                         window,
                         cx,
                     );
+                    self.note_vertical_user_scroll_if_changed(before);
                 }
             }
             SourceLineHostAction::MoveRightBoundary { extend } => {
+                let before = self.vertical_scroll_snapshot();
                 let visible_total = self.fold_projection.visible_line_count().max(1);
                 let next_vis = self
                     .fold_projection
@@ -286,9 +297,11 @@ impl SourceSurfaceView {
                 if next_vis < visible_total {
                     let next = self.fold_projection.real_line_for_visible(next_vis);
                     self.move_or_extend_to_point(SourceTextPoint::new(next, 0), extend, window, cx);
+                    self.note_vertical_user_scroll_if_changed(before);
                 }
             }
             SourceLineHostAction::PageUp { extend } => {
+                let before = self.vertical_scroll_snapshot();
                 let step = self.viewport_page_step();
                 let target_vis = self
                     .fold_projection
@@ -296,8 +309,10 @@ impl SourceSurfaceView {
                     .saturating_sub(step);
                 let target = self.fold_projection.real_line_for_visible(target_vis);
                 self.move_or_extend_to_point(SourceTextPoint::new(target, 0), extend, window, cx);
+                self.note_vertical_user_scroll_if_changed(before);
             }
             SourceLineHostAction::PageDown { extend } => {
+                let before = self.vertical_scroll_snapshot();
                 let step = self.viewport_page_step();
                 let visible_total = self.fold_projection.visible_line_count().max(1);
                 let target_vis = self
@@ -307,17 +322,22 @@ impl SourceSurfaceView {
                     .min(visible_total.saturating_sub(1));
                 let target = self.fold_projection.real_line_for_visible(target_vis);
                 self.move_or_extend_to_point(SourceTextPoint::new(target, 0), extend, window, cx);
+                self.note_vertical_user_scroll_if_changed(before);
             }
             SourceLineHostAction::MoveToDocumentStart { extend } => {
+                let before = self.vertical_scroll_snapshot();
                 self.move_or_extend_to_point(SourceTextPoint::new(0, 0), extend, window, cx);
+                self.note_vertical_user_scroll_if_changed(before);
             }
             SourceLineHostAction::MoveToDocumentEnd { extend } => {
+                let before = self.vertical_scroll_snapshot();
                 let last = self.line_count().saturating_sub(1);
                 let end = self
                     .ensure_row_window(last)
                     .map(|w| w.text.len())
                     .unwrap_or(0);
                 self.move_or_extend_to_point(SourceTextPoint::new(last, end), extend, window, cx);
+                self.note_vertical_user_scroll_if_changed(before);
             }
             SourceLineHostAction::InsertNewline => {
                 let range = self.document.selection().range();
@@ -403,6 +423,7 @@ impl SourceSurfaceView {
     /// Cancels any active edge auto-scroll task cleanly.
     pub(super) fn stop_drag_autoscroll(&mut self) {
         self.drag_autoscroll_active = false;
+        self.scrollbars.pending_drag_autoscroll_pointer = None;
         self.drag_autoscroll_generation = self.drag_autoscroll_generation.wrapping_add(1);
         self.drag_autoscroll_task = Task::ready(());
     }
@@ -413,10 +434,14 @@ impl SourceSurfaceView {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let viewport = self.scroll_handle.0.borrow().base_handle.bounds();
+        let viewport = if self.soft_wrap_enabled() {
+            self.wrapped_list_state.viewport_bounds()
+        } else {
+            self.scroll_handle.0.borrow().base_handle.bounds()
+        };
         if compute_edge_autoscroll_delta(
             f32::from(position.y),
-            f32::from(viewport.top()),
+            f32::from(viewport.top()) + self.effective_sticky_inset_px(),
             f32::from(viewport.bottom()),
         )
         .is_none()
@@ -458,11 +483,39 @@ impl SourceSurfaceView {
             self.drag_autoscroll_active = false;
             return false;
         };
+        if self.soft_wrap_enabled() {
+            let viewport = self.wrapped_list_state.viewport_bounds();
+            let Some(delta_y) = compute_edge_autoscroll_delta(
+                f32::from(position.y),
+                f32::from(viewport.top()),
+                f32::from(viewport.bottom()),
+            ) else {
+                self.drag_autoscroll_active = false;
+                return false;
+            };
+            let max_scroll =
+                f32::from(self.wrapped_list_state.max_offset_for_scrollbar().y).max(0.0);
+            let current_y = f32::from(self.wrapped_list_state.scroll_px_offset_for_scrollbar().y);
+            let next_y = (current_y + delta_y).clamp(-max_scroll, 0.0);
+            if delta_y < 0.0 && next_y <= -max_scroll + 1.0 {
+                self.wrapped_list_state.scroll_to_end();
+                self.note_vertical_user_scroll();
+            } else if (next_y - current_y).abs() > 0.25 {
+                self.wrapped_list_state.scroll_by(px(current_y - next_y));
+                self.note_vertical_user_scroll();
+            }
+            // Defer soft-wrap hit-testing until `render_wrapped_source_list`'s post-paint
+            // `window.defer` callback so `character_index_for_point` uses the freshly shaped
+            // `Window` layout instead of falling back to `row_text.len()`.
+            self.scrollbars.pending_drag_autoscroll_pointer = Some(position);
+            cx.notify();
+            return true;
+        }
         let scroll = self.scroll_handle.0.borrow().base_handle.clone();
         let viewport = scroll.bounds();
         let Some(delta_y) = compute_edge_autoscroll_delta(
             f32::from(position.y),
-            f32::from(viewport.top()),
+            f32::from(viewport.top()) + self.effective_sticky_inset_px(),
             f32::from(viewport.bottom()),
         ) else {
             self.drag_autoscroll_active = false;
@@ -472,26 +525,40 @@ impl SourceSurfaceView {
         let list_len = visible_total
             .saturating_sub(self.source_list_origin)
             .clamp(1, crate::window::SOURCE_LIST_WINDOW_ROWS);
-        let max_scroll =
-            (list_len as f32 * self.source_row_height - f32::from(viewport.size.height)).max(0.0);
+        let max_scroll = (list_len as f32 * self.source_row_height
+            + self.scrollbars.last_bottom_padding_px
+            - f32::from(viewport.size.height))
+        .max(0.0);
         let current_y = f32::from(scroll.offset().y);
         let next_y = (current_y + delta_y).clamp(-max_scroll, 0.0);
+        let mut scrolled = false;
         if (next_y - current_y).abs() > 0.25 {
             scroll.set_offset(point(scroll.offset().x, px(next_y)));
+            scrolled = true;
         } else if delta_y > 0.0 && self.source_list_origin > 0 {
+            let before = self.vertical_scroll_snapshot();
             let real = self
                 .fold_projection
                 .real_line_for_visible(self.source_list_origin.saturating_sub(1));
             self.scroll_to_real_line(real, ScrollStrategy::Top);
+            let after = self.vertical_scroll_snapshot();
+            scrolled = before.0 != after.0 || (before.1 - after.1).abs() > 0.25;
         } else if delta_y < 0.0 && self.source_list_origin.saturating_add(list_len) < visible_total
         {
+            let before = self.vertical_scroll_snapshot();
             let real = self
                 .fold_projection
                 .real_line_for_visible(self.source_list_origin.saturating_add(list_len));
             self.scroll_to_real_line(real, ScrollStrategy::Bottom);
+            let after = self.vertical_scroll_snapshot();
+            scrolled = before.0 != after.0 || (before.1 - after.1).abs() > 0.25;
         }
-        let target = self.hit_test_source_point(position, None, cx);
-        self.apply_active_drag_target(target, cx);
+        if scrolled {
+            self.note_vertical_user_scroll();
+        }
+        // Defer unwrapped hit-testing until `render_unwrapped_source_list` paints the scrolled
+        // frame so `character_index_for_point` receives `Some(window)` and avoids line-end snaps.
+        self.scrollbars.pending_drag_autoscroll_pointer = Some(position);
         cx.notify();
         true
     }

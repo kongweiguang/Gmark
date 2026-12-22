@@ -180,7 +180,7 @@ impl SourceLanguage {
                 "shell" | "zsh" => Some(Self::Bash),
                 "yml" => Some(Self::Yaml),
                 "md" => Some(Self::Markdown),
-                "text" | "txt" => Some(Self::PlainText),
+                "text" | "txt" | "plaintext" => Some(Self::PlainText),
                 _ => Self::from_alias(name),
             })
     }

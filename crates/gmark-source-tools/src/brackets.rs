@@ -4,12 +4,19 @@
 
 use std::ops::Range;
 
+use crate::SourceLanguage;
 use crate::lexical_keywords::{is_constant, is_keyword};
 use crate::lexical_state::{
     LexicalLineState, LexicalPieceKind, identifier_range_at, is_identifier_continue,
     is_identifier_start, scan_line_pieces,
 };
-use crate::{FoldKind, FoldRange, SourceLanguage};
+#[cfg(feature = "code-highlight-core")]
+pub(crate) use crate::scope_builder::extract_scope_headers_for_tree;
+use crate::scope_builder::split_lines_lf;
+pub use crate::scope_builder::{
+    ScopeHeader, dedup_scope_headers, extract_scope_headers, extract_scope_headers_for_language,
+    extract_scope_headers_for_source,
+};
 
 pub const MAX_BRACKET_SCAN_BYTES: usize = 128 * 1024;
 const MAX_IDENTIFIER_SCAN_BYTES: usize = 8 * 1024 * 1024;
@@ -135,67 +142,235 @@ pub fn indent_guide_columns(line: &str, tab_width: usize) -> Vec<usize> {
     guides
 }
 
-/// A meaningful fold header projected for Sticky Scroll.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScopeHeader {
-    pub start_line: usize,
-    pub end_line: usize,
-    pub level: usize,
-    pub text: String,
-}
-
-/// Projects fold starts into sticky headers using legacy generic matching plus safe import filtering.
-///
-/// Plain-text callers retain the historical acceptance of declaration and control-flow headers;
-/// new UI code should use [`extract_scope_headers_for_language`] so directives match the active language.
-pub fn extract_scope_headers(source: &str, fold_regions: &[FoldRange]) -> Vec<ScopeHeader> {
-    extract_scope_headers_for_language(SourceLanguage::PlainText, source, fold_regions)
-}
-
-/// Projects only meaningful source scopes into sticky headers for `language`.
-///
-/// Import/include/use blocks are directives rather than enclosing semantic scopes. Filtering them
-/// here keeps every caller consistent, while comment, attribute, macro-invocation, and punctuation-
-/// only lines remain excluded. Unknown plain text keeps legacy behavior with cross-language import
-/// filtering rather than guessing a grammar.
-pub fn extract_scope_headers_for_language(
-    language: SourceLanguage,
-    source: &str,
-    fold_regions: &[FoldRange],
-) -> Vec<ScopeHeader> {
-    let lines: Vec<&str> = source.lines().collect();
+/// Builds nested ATX and Setext heading scopes while skipping leading frontmatter and fenced blocks.
+pub fn extract_markdown_scope_headers(source: &str) -> Vec<ScopeHeader> {
+    let lines = split_lines_lf(source);
+    let effective_len = if source.ends_with('\n') {
+        lines.len().saturating_sub(1)
+    } else {
+        lines.len()
+    };
+    let last_line = effective_len.saturating_sub(1);
+    let start_idx = frontmatter_end_line(&lines, effective_len);
     let mut headers = Vec::new();
-    for fold in fold_regions {
-        if matches!(fold.kind, FoldKind::Comment | FoldKind::MarkdownFence) {
+    let mut stack: Vec<(usize, usize, String)> = Vec::new();
+    let mut fence: Option<(u8, usize)> = None;
+    let mut setext_candidate: Option<(usize, String)> = None;
+
+    for (line_idx, raw_line) in lines.iter().take(effective_len).enumerate().skip(start_idx) {
+        if let Some((fence_ch, fence_len)) = fence {
+            if is_closing_fence(raw_line, fence_ch, fence_len) {
+                fence = None;
+            }
             continue;
         }
-        let Some(line) = lines.get(fold.start_line) else {
-            continue;
-        };
-        let text = line.trim();
-        if !meaningful_scope_header(language, text) {
+        if let Some(opening) = parse_opening_fence(raw_line) {
+            fence = Some(opening);
+            setext_candidate = None;
             continue;
         }
+        if let Some((candidate_line, candidate_text)) = setext_candidate.as_ref()
+            && *candidate_line + 1 == line_idx
+            && let Some(level) = parse_setext_underline_level(raw_line)
+        {
+            let start_line = *candidate_line;
+            let text = candidate_text.clone();
+            setext_candidate = None;
+            push_markdown_heading(&mut headers, &mut stack, level, start_line, text);
+            continue;
+        }
+        if let Some(level) = parse_atx_heading_level(raw_line) {
+            setext_candidate = None;
+            push_markdown_heading(
+                &mut headers,
+                &mut stack,
+                level,
+                line_idx,
+                raw_line.trim().to_owned(),
+            );
+            continue;
+        }
+        setext_candidate =
+            is_setext_candidate_line(raw_line).then(|| (line_idx, raw_line.trim().to_owned()));
+    }
+
+    for (open_level, start_line, text) in stack {
         headers.push(ScopeHeader {
-            start_line: fold.start_line,
-            end_line: fold.end_line.max(fold.start_line),
-            level: fold.depth,
-            text: text.to_owned(),
+            start_line,
+            end_line: last_line.max(start_line),
+            level: open_level.saturating_sub(1),
+            text,
         });
     }
-    headers.sort_by(|left, right| {
-        (left.start_line, left.level, &left.text).cmp(&(right.start_line, right.level, &right.text))
-    });
-    headers.dedup_by(|right, left| {
-        right.start_line == left.start_line
-            && right.end_line == left.end_line
-            && right.text == left.text
-    });
+
+    dedup_scope_headers(&mut headers);
     headers
 }
 
+/// Closes open Markdown headings at the same or deeper level before pushing a new heading so
+/// ATX and Setext headings share identical nesting and section-closing boundaries.
+fn push_markdown_heading(
+    headers: &mut Vec<ScopeHeader>,
+    stack: &mut Vec<(usize, usize, String)>,
+    level: usize,
+    heading_line: usize,
+    text: String,
+) {
+    while let Some(&(open_level, _, _)) = stack.last() {
+        if open_level < level {
+            break;
+        }
+        if let Some((popped_level, start_line, popped_text)) = stack.pop() {
+            let end_line = heading_line.saturating_sub(1).max(start_line);
+            headers.push(ScopeHeader {
+                start_line,
+                end_line,
+                level: popped_level.saturating_sub(1),
+                text: popped_text,
+            });
+        }
+    }
+    stack.push((level, heading_line, text));
+}
+
+/// Returns the first body line after a cleanly closed YAML (`---`) or TOML (`+++`) frontmatter
+/// block starting at line 0. Returns `0` when unclosed so thematic breaks never hide headings.
+fn frontmatter_end_line(lines: &[&str], effective_len: usize) -> usize {
+    let Some(first) = lines.first().copied() else {
+        return 0;
+    };
+    let delimiter = match first.trim_end() {
+        "---" => "---",
+        "+++" => "+++",
+        _ => return 0,
+    };
+    for (idx, raw_line) in lines.iter().take(effective_len).enumerate().skip(1) {
+        let trimmed = raw_line.trim_end();
+        if trimmed == delimiter || (delimiter == "---" && trimmed == "...") {
+            return idx + 1;
+        }
+    }
+    0
+}
+
+/// Strips up to 3 leading ASCII spaces allowed by CommonMark for block constructs.
+/// Returns `None` for 4+ spaces or leading tabs (including tabs reaching column 4).
+fn strip_fence_indent(raw_line: &str) -> Option<&str> {
+    let bytes = raw_line.as_bytes();
+    if bytes.first() == Some(&b'\t') {
+        return None;
+    }
+    let spaces = bytes.iter().take_while(|b| **b == b' ').count();
+    if spaces > 3 || bytes.get(spaces) == Some(&b'\t') {
+        return None;
+    }
+    raw_line.get(spaces..)
+}
+
+/// Parses a CommonMark opening code fence (` ``` ` or `~~~`) with up to 3 leading spaces.
+/// Backtick fences reject backticks in the info string so inline spans like ```` ```foo``` ````
+/// never swallow subsequent Markdown headings.
+fn parse_opening_fence(raw_line: &str) -> Option<(u8, usize)> {
+    let rest = strip_fence_indent(raw_line)?;
+    let bytes = rest.as_bytes();
+    let ch = *bytes.first()?;
+    if ch != b'`' && ch != b'~' {
+        return None;
+    }
+    let count = bytes.iter().take_while(|b| **b == ch).count();
+    if count < 3 {
+        return None;
+    }
+    if ch == b'`' && rest.get(count..).is_some_and(|info| info.contains('`')) {
+        return None;
+    }
+    Some((ch, count))
+}
+
+/// Matches a CommonMark closing code fence with up to 3 leading spaces and trailing whitespace only.
+/// Enforces the 3-space limit so indented examples inside a fence cannot close it prematurely.
+fn is_closing_fence(raw_line: &str, fence_ch: u8, fence_len: usize) -> bool {
+    let Some(rest) = strip_fence_indent(raw_line) else {
+        return false;
+    };
+    let bytes = rest.as_bytes();
+    let count = bytes.iter().take_while(|b| **b == fence_ch).count();
+    count >= fence_len && rest.get(count..).is_some_and(|tail| tail.trim().is_empty())
+}
+
+/// Parses a Setext underline (`===` -> level 1, `---` -> level 2) with at most 3 leading spaces.
+fn parse_setext_underline_level(raw_line: &str) -> Option<usize> {
+    let rest = strip_fence_indent(raw_line)?;
+    let trimmed = rest.trim_end();
+    let marker = trimmed.as_bytes().first().copied()?;
+    if !matches!(marker, b'=' | b'-') || !trimmed.bytes().all(|byte| byte == marker) {
+        return None;
+    }
+    Some(if marker == b'=' { 1 } else { 2 })
+}
+
+/// Accepts only plain paragraph lines as Setext heading candidates, excluding indented code,
+/// blank lines, blockquotes, list items, and thematic breaks.
+fn is_setext_candidate_line(raw_line: &str) -> bool {
+    let Some(rest) = strip_fence_indent(raw_line) else {
+        return false;
+    };
+    let trimmed = rest.trim_end();
+    if trimmed.is_empty() || trimmed.starts_with('>') {
+        return false;
+    }
+    let bytes = trimmed.as_bytes();
+    if matches!(bytes.first(), Some(b'-' | b'*' | b'+'))
+        && bytes.get(1).is_none_or(|b| matches!(b, b' ' | b'\t'))
+    {
+        return false;
+    }
+    let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    if (1..=9).contains(&digits)
+        && matches!(bytes.get(digits), Some(b'.' | b')'))
+        && bytes
+            .get(digits + 1)
+            .is_none_or(|b| matches!(b, b' ' | b'\t'))
+    {
+        return false;
+    }
+    !is_markdown_thematic_break(trimmed)
+}
+
+/// Detects horizontal rules (`---`, `***`, `___`) so they are not paired with a following underline.
+fn is_markdown_thematic_break(trimmed: &str) -> bool {
+    let mut marker = None;
+    let mut count = 0usize;
+    for ch in trimmed.chars() {
+        if ch == ' ' || ch == '\t' {
+            continue;
+        }
+        if !matches!(ch, '-' | '*' | '_') {
+            return false;
+        }
+        match marker {
+            Some(active) if active != ch => return false,
+            None => marker = Some(ch),
+            Some(_) => {}
+        }
+        count += 1;
+    }
+    count >= 3
+}
+
+/// Returns heading depth `1..=6` for valid CommonMark ATX headings (allowing up to 3 leading spaces).
+fn parse_atx_heading_level(raw_line: &str) -> Option<usize> {
+    let rest = strip_fence_indent(raw_line)?;
+    let hashes = rest.bytes().take_while(|b| *b == b'#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    let after = rest.get(hashes..)?;
+    (after.is_empty() || after.starts_with(' ') || after.starts_with('\t')).then_some(hashes)
+}
+
 /// Rejects non-scope lines before applying language-specific directive rules.
-fn meaningful_scope_header(language: SourceLanguage, text: &str) -> bool {
+pub(crate) fn meaningful_scope_header(language: SourceLanguage, text: &str) -> bool {
     if text.is_empty()
         || text
             .chars()
@@ -203,8 +378,12 @@ fn meaningful_scope_header(language: SourceLanguage, text: &str) -> bool {
     {
         return false;
     }
-    if text.starts_with("#") && !text[1..].starts_with(char::is_whitespace) {
-        return false;
+    if let Some(rest) = text.strip_prefix('#') {
+        if language == SourceLanguage::Markdown && parse_atx_heading_level(text).is_some() {
+            // Valid Markdown H1..H6 heading.
+        } else if !rest.starts_with(char::is_whitespace) {
+            return false;
+        }
     }
     if text.starts_with("//")
         || text.starts_with("/*")
@@ -400,10 +579,14 @@ fn matching_in_mask(source: &str, mask: &[bool], target: usize) -> Option<(usize
                     b']' => b'[',
                     _ => b'{',
                 };
-                let Some(position) = stack.iter().rposition(|(open, _)| *open == expected) else {
+                // Require stack-top matching so crossed pairs like `({)}` never report false matches.
+                let Some(&(open_byte, open)) = stack.last() else {
                     continue;
                 };
-                let (_, open) = stack.remove(position);
+                if open_byte != expected {
+                    continue;
+                }
+                stack.pop();
                 if target == open || target == index {
                     return Some((open, index));
                 }

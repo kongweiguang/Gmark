@@ -28,6 +28,9 @@ mod lexical_markup;
 mod lexical_scan_utils;
 mod lexical_state;
 mod range;
+mod scope_builder;
+#[cfg(feature = "code-highlight-core")]
+mod scopes_tree;
 mod symbol_format_utils;
 mod symbol_patterns;
 mod symbol_text_utils;
@@ -39,7 +42,8 @@ pub mod syntax_checkpoint;
 pub mod syntax_window;
 
 pub use brackets::{
-    ScopeHeader, extract_scope_headers, extract_scope_headers_for_language,
+    ScopeHeader, dedup_scope_headers, extract_markdown_scope_headers, extract_scope_headers,
+    extract_scope_headers_for_language, extract_scope_headers_for_source,
     find_identifier_occurrences, find_matching_bracket, indent_guide_columns,
 };
 pub use definition::{
@@ -57,7 +61,9 @@ pub use syntax_checkpoint::{
     leading_state_prefix, scan_checkpoints_for_lines, state_before_line,
 };
 
-pub use folding::{FoldKind, FoldRange, fold_ranges, fold_ranges_in_window};
+pub use folding::{
+    FoldKind, FoldRange, fold_ranges, fold_ranges_and_scopes_in_window, fold_ranges_in_window,
+};
 pub use formatting::{FormatResult, FormatterError, format_json, format_json_lines, format_source};
 pub use highlight::{
     HighlightEngine, HighlightResult, HighlightSpan, TokenClass, highlight_fenced_code,

@@ -32,14 +32,12 @@ use super::render_rows::{
     SourceListMetrics, SourceRowStyle, source_gutter_extra_gap, source_row_style,
 };
 use super::scroll_metrics::compute_soft_wrap_text_width;
-use super::scrollbars::HORIZONTAL_SCROLLBAR_HEIGHT;
+use super::scrollbars::source_list_bottom_padding;
 
 const SOURCE_FOLD_LANE_WIDTH: f32 = 18.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct WrappedListKey {
-    revision: u64,
-    list_len: usize,
+pub(super) struct WrappedLayoutKey {
     width_bits: u32,
     row_height_bits: u32,
     fold_generation: u64,
@@ -135,11 +133,62 @@ impl Render for SourceSurfaceView {
         let go_to_panel = self.render_go_to_panel(cx);
         let h_scrollbar = self.render_horizontal_scrollbar(metrics.gutter_width, cx);
         let has_h_scrollbar = h_scrollbar.is_some();
+        self.scrollbars.last_bottom_padding_px = source_list_bottom_padding(has_h_scrollbar);
         let v_scrollbar =
             self.render_vertical_scrollbar(row_height, visible_total, has_h_scrollbar, cx);
-        let sticky = self.render_sticky_scroll(metrics, cx);
-        let list = self.render_source_list(metrics, has_h_scrollbar, cx);
+        let row_style = source_row_style(metrics, soft_wrap, cx);
+        let sticky = self.render_sticky_scroll(metrics, row_style, cx);
+        let list = self.render_source_list(metrics, row_style, has_h_scrollbar, cx);
         let gutter_w_for_wheel = metrics.gutter_width;
+        // Passive capture-phase overlay placed after `list` and before `.occlude()` panels so
+        // unwrapped horizontal pans and Shift+wheel never leak into `UniformList`'s vertical Y,
+        // even when `max_scroll == 0` or the offset is already clamped at an edge.
+        let horizontal_wheel_guard = (!soft_wrap).then(|| {
+            let weak_self = cx.weak_entity();
+            gpui::canvas(
+                move |bounds, window, _cx| {
+                    window.insert_hitbox(bounds, gpui::HitboxBehavior::default())
+                },
+                move |_bounds, hitbox, window, _cx| {
+                    let weak_self = weak_self.clone();
+                    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                        if phase != gpui::DispatchPhase::Capture
+                            || !hitbox.should_handle_scroll(window)
+                        {
+                            return;
+                        }
+                        let delta = event.delta.pixel_delta(px(row_height));
+                        let dx = f32::from(delta.x);
+                        let dy = f32::from(delta.y);
+                        let is_horizontal_gesture = (event.modifiers.shift && dy.abs() > 0.1)
+                            || (dx.abs() > 0.1 && dx.abs() >= dy.abs());
+                        if !is_horizontal_gesture {
+                            return;
+                        }
+                        let consumed = weak_self
+                            .update(cx, |view, cx| {
+                                if view.soft_wrap_enabled() {
+                                    return false;
+                                }
+                                view.handle_scroll_wheel(
+                                    event,
+                                    row_height,
+                                    gutter_w_for_wheel,
+                                    visible_total,
+                                    cx,
+                                );
+                                true
+                            })
+                            .unwrap_or(false);
+                        if consumed {
+                            cx.stop_propagation();
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .inset_0()
+        });
 
         let root = div()
             .id(("gmark-source-surface", cx.entity().entity_id()))
@@ -265,6 +314,13 @@ impl Render for SourceSurfaceView {
                     .w_full()
                     .overflow_hidden()
                     .on_scroll(cx.listener(move |this, event: &ScrollEvent, _window, cx| {
+                        let delta = event.delta.pixel_delta(px(row_height));
+                        let is_horizontal_shift = !this.soft_wrap_enabled()
+                            && event.modifiers.shift
+                            && delta.y.abs() > px(0.1);
+                        if delta.y != px(0.0) && !is_horizontal_shift {
+                            this.note_vertical_user_scroll();
+                        }
                         this.handle_viewport_scroll(cx);
                         this.handle_scroll_wheel(
                             event,
@@ -307,6 +363,7 @@ impl Render for SourceSurfaceView {
                         }),
                     )
                     .child(list)
+                    .children(horizontal_wheel_guard)
                     .children(sticky)
                     .children(v_scrollbar)
                     .children(h_scrollbar)
@@ -325,7 +382,7 @@ impl SourceSurfaceView {
         if !self.soft_wrap_enabled() {
             return 0.0;
         }
-        self.wrapped_list_key
+        self.wrapped_layout_key
             .map_or(0.0, |key| f32::from_bits(key.width_bits))
     }
 
@@ -333,11 +390,11 @@ impl SourceSurfaceView {
     fn render_source_list(
         &mut self,
         metrics: SourceListMetrics,
+        style: SourceRowStyle,
         has_h_scrollbar: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let soft_wrap = self.soft_wrap_enabled();
-        let style = source_row_style(metrics, soft_wrap, cx);
         if soft_wrap {
             self.render_wrapped_source_list(metrics, has_h_scrollbar, style, cx)
         } else {
@@ -349,16 +406,18 @@ impl SourceSurfaceView {
     fn render_unwrapped_source_list(
         &mut self,
         metrics: SourceListMetrics,
-        has_h_scrollbar: bool,
+        _has_h_scrollbar: bool,
         style: SourceRowStyle,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let font_family = self.resolved_font_family();
-        uniform_list(
+        let deferred_autoscroll = Rc::new(Cell::new(false));
+        let weak_self = cx.weak_entity();
+        let mut list = uniform_list(
             ("gmark-source-lines", cx.entity().entity_id()),
             metrics.list_len,
             cx.processor(
-                move |this, local_range: std::ops::Range<usize>, _window, cx| {
+                move |this, local_range: std::ops::Range<usize>, window, cx| {
                     let origin = this.source_list_origin;
                     let is_measure_probe = local_range == (0..1) && metrics.list_len > 1;
                     let real_lines: Vec<usize> = local_range
@@ -383,6 +442,17 @@ impl SourceSurfaceView {
                     this.apply_search_highlights_to_mounted_lines(cx);
                     this.sync_projected_selections(cx);
                     this.refresh_reading_aids(cx);
+                    if !is_measure_probe
+                        && this.scrollbars.pending_drag_autoscroll_pointer.is_some()
+                        && !deferred_autoscroll.replace(true)
+                    {
+                        let weak_self = weak_self.clone();
+                        window.defer(cx, move |window, cx| {
+                            let _ = weak_self.update(cx, |view, cx| {
+                                view.resolve_pending_drag_autoscroll(window, cx);
+                            });
+                        });
+                    }
                     rows
                 },
             ),
@@ -390,18 +460,18 @@ impl SourceSurfaceView {
         .track_scroll(&self.scroll_handle)
         .font_family(font_family)
         .size_full()
-        .when(has_h_scrollbar, |element| {
-            element.pb(px(HORIZONTAL_SCROLLBAR_HEIGHT))
-        })
-        .bg(style.source_bg)
-        .into_any_element()
+        .pb(px(self.scrollbars.last_bottom_padding_px))
+        .bg(style.source_bg);
+        // Prevent GPUI's bubble scroll listener from remapping `delta.x` into vertical `delta_y`.
+        list.interactivity().base_style.restrict_scroll_to_axis = Some(true);
+        list.into_any_element()
     }
 
     /// Uses measured variable heights and coalesces each mount batch into one deferred sync.
     fn render_wrapped_source_list(
         &mut self,
         metrics: SourceListMetrics,
-        has_h_scrollbar: bool,
+        _has_h_scrollbar: bool,
         style: SourceRowStyle,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -412,30 +482,94 @@ impl SourceSurfaceView {
             wrap_text_w: viewport_text_w,
             ..metrics
         };
-        let key = WrappedListKey {
-            revision: self.document.revision(),
-            list_len: metrics.list_len,
+        let layout_key = WrappedLayoutKey {
             width_bits: viewport_text_w.to_bits(),
             row_height_bits: metrics.row_height.to_bits(),
-            fold_generation: self.fold_projection.generation(),
+            // Key on effective collapsed-interval topology so ordinary edits do not wipe measured heights.
+            fold_generation: self.fold_projection.topology_generation(),
         };
+        let revision = self.document.revision();
         let width_changed = self
-            .wrapped_list_key
-            .is_some_and(|previous| previous.width_bits != key.width_bits);
-        // Pixel offsets refer to old continuation heights after a resize. Capture the real line
-        // before reset so narrow panes and outline toggles retain the same logical reading anchor.
+            .wrapped_layout_key
+            .is_some_and(|previous| previous.width_bits != layout_key.width_bits);
+        // Pixel offsets refer to old continuation heights after a resize. Capture the real line,
+        // EOF state, and intra-paragraph fraction before reset so narrow panes retain position.
         let resize_anchor = width_changed.then(|| self.capture_soft_wrap_anchor());
-        if self.wrapped_list_key != Some(key) {
+        let resize_at_end = width_changed && self.scrollbars.pending_soft_wrap_at_end;
+        let resize_intra_fraction = if width_changed {
+            self.scrollbars.pending_soft_wrap_intra_fraction.take()
+        } else {
+            None
+        };
+        let dirty = std::mem::take(&mut self.scrollbars.wrapped_dirty);
+        if self.wrapped_layout_key != Some(layout_key) {
             let offset = self.wrapped_list_state.scroll_px_offset_for_scrollbar();
             self.wrapped_list_state
                 .reset_with_uniform_height(metrics.list_len, px(metrics.row_height));
             if !width_changed {
                 self.wrapped_list_state.set_offset_from_scrollbar(offset);
             }
-            self.wrapped_list_key = Some(key);
+            self.wrapped_layout_key = Some(layout_key);
+            self.wrapped_list_len = metrics.list_len;
+            self.wrapped_list_revision = revision;
+        } else if dirty.needs_full_remeasure {
+            if self.wrapped_list_len != metrics.list_len {
+                let offset = self.wrapped_list_state.scroll_px_offset_for_scrollbar();
+                self.wrapped_list_state
+                    .reset_with_uniform_height(metrics.list_len, px(metrics.row_height));
+                self.wrapped_list_state.set_offset_from_scrollbar(offset);
+            } else {
+                self.wrapped_list_state.remeasure();
+            }
+            self.wrapped_list_len = metrics.list_len;
+            self.wrapped_list_revision = revision;
+        } else if let Some((start, old_end, new_end)) = dirty.pending_splice {
+            // Splice only the exact edited visible-row span and remeasure the split/merged parent
+            // line so tall wrapped rows elsewhere keep their cached pixel heights.
+            let old_len = self.wrapped_list_len;
+            let old_count = old_end.saturating_sub(start);
+            let new_count = new_end.saturating_sub(start);
+            if start <= old_end
+                && old_end <= old_len
+                && old_len.saturating_sub(old_count).saturating_add(new_count) == metrics.list_len
+            {
+                if old_count != new_count {
+                    self.wrapped_list_state.splice(start..old_end, new_count);
+                }
+                let rem_end = start.saturating_add(new_count).min(metrics.list_len);
+                if start < rem_end {
+                    self.wrapped_list_state.remeasure_items(start..rem_end);
+                }
+            } else if old_len != metrics.list_len {
+                let offset = self.wrapped_list_state.scroll_px_offset_for_scrollbar();
+                self.wrapped_list_state
+                    .reset_with_uniform_height(metrics.list_len, px(metrics.row_height));
+                self.wrapped_list_state.set_offset_from_scrollbar(offset);
+            } else {
+                self.wrapped_list_state.remeasure();
+            }
+            self.wrapped_list_len = metrics.list_len;
+            self.wrapped_list_revision = revision;
+        } else if self.wrapped_list_len != metrics.list_len {
+            let offset = self.wrapped_list_state.scroll_px_offset_for_scrollbar();
+            self.wrapped_list_state
+                .reset_with_uniform_height(metrics.list_len, px(metrics.row_height));
+            self.wrapped_list_state.set_offset_from_scrollbar(offset);
+            self.wrapped_list_len = metrics.list_len;
+            self.wrapped_list_revision = revision;
+        } else if self.wrapped_list_revision != revision {
+            self.wrapped_list_state.remeasure();
+            self.wrapped_list_revision = revision;
         }
-        if let Some(anchor) = self.pending_soft_wrap_anchor.take().or(resize_anchor) {
+        let pending_anchor = self.pending_soft_wrap_anchor.take();
+        if width_changed && resize_at_end {
+            self.clear_pending_soft_wrap_scroll_intent();
+            self.wrapped_list_state.scroll_to_end();
+        } else if let Some(anchor) = pending_anchor.or(resize_anchor) {
             self.scroll_wrapped_to_real_anchor(anchor, metrics.list_len);
+            if width_changed && let Some(frac) = resize_intra_fraction {
+                self.scrollbars.pending_soft_wrap_reflow_apply = Some((anchor, frac));
+            }
         }
 
         // Aggregate one variable-list mount batch, then prune/highlight/sync once after the frame.
@@ -456,8 +590,11 @@ impl SourceSurfaceView {
                 if !deferred.replace(true) {
                     let rendered = Rc::clone(&rendered);
                     let weak_self = weak_self.clone();
-                    window.defer(cx, move |_window, cx| {
+                    window.defer(cx, move |window, cx| {
                         let _ = weak_self.update(cx, |view, cx| {
+                            // Consume one-shot EOF intent once layout finishes so later resizes
+                            // only stay pinned when `is_scrolled_to_end()` still holds.
+                            view.scrollbars.pending_soft_wrap_at_end = false;
                             let lines = std::mem::take(&mut *rendered.borrow_mut());
                             if let (Some(&first), Some(&last)) = (lines.first(), lines.last()) {
                                 let visible = first..last.saturating_add(1);
@@ -468,6 +605,8 @@ impl SourceSurfaceView {
                                 view.last_visible_lines = visible.clone();
                                 view.schedule_highlight_for_visible(visible, cx);
                             }
+                            view.apply_pending_soft_wrap_reflow(cx);
+                            view.resolve_pending_drag_autoscroll(window, cx);
                             view.apply_search_highlights_to_mounted_lines(cx);
                             view.sync_projected_selections(cx);
                             view.refresh_reading_aids(cx);
@@ -479,9 +618,7 @@ impl SourceSurfaceView {
         )
         .font_family(font_family)
         .size_full()
-        .when(has_h_scrollbar, |element| {
-            element.pb(px(HORIZONTAL_SCROLLBAR_HEIGHT))
-        })
+        .pb(px(self.scrollbars.last_bottom_padding_px))
         .bg(style.source_bg)
         .into_any_element()
     }

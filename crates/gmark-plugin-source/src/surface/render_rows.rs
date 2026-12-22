@@ -34,30 +34,30 @@ pub(super) struct SourceListMetrics {
 }
 
 #[derive(Clone, Copy)]
-struct GutterStyle {
-    gutter_width: f32,
-    number_width: f32,
-    fold_lane_width: f32,
-    separator_gap: f32,
-    number_text_size: f32,
-    row_height: f32,
-    align_start: bool,
-    text_color: Hsla,
-    separator_color: Hsla,
-    hover_color: Hsla,
+pub(super) struct GutterStyle {
+    pub(super) gutter_width: f32,
+    pub(super) number_width: f32,
+    pub(super) fold_lane_width: f32,
+    pub(super) separator_gap: f32,
+    pub(super) number_text_size: f32,
+    pub(super) row_height: f32,
+    pub(super) align_start: bool,
+    pub(super) text_color: Hsla,
+    pub(super) separator_color: Hsla,
+    pub(super) hover_color: Hsla,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct SourceRowStyle {
-    gutter: GutterStyle,
+    pub(super) gutter: GutterStyle,
     pub(super) source_bg: Hsla,
-    active_line_bg: Hsla,
-    jump_flash_bg: Hsla,
-    text_color: Hsla,
-    line_number_color: Hsla,
-    fold_accent: Hsla,
-    fold_bg: Hsla,
-    text_size: f32,
+    pub(super) active_line_bg: Hsla,
+    pub(super) jump_flash_bg: Hsla,
+    pub(super) text_color: Hsla,
+    pub(super) line_number_color: Hsla,
+    pub(super) fold_accent: Hsla,
+    pub(super) fold_bg: Hsla,
+    pub(super) text_size: f32,
 }
 
 /// Computes shared row metrics while preserving the existing gutter's content-driven spacing.

@@ -39,7 +39,7 @@ impl FoldRegion {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct EffectiveFold {
     start: usize,
     end: usize,
@@ -56,6 +56,7 @@ pub struct FoldProjectionIndex {
     effective: Vec<EffectiveFold>,
     hidden_total: usize,
     generation: u64,
+    topology_generation: u64,
 }
 
 impl FoldProjectionIndex {
@@ -118,6 +119,15 @@ impl FoldProjectionIndex {
     #[must_use]
     pub const fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Returns a monotonic generation incremented only when effective collapsed intervals change.
+    ///
+    /// Soft-wrap layout keys off this instead of [`Self::generation`] so ordinary edits that leave
+    /// collapsed fold topology unchanged do not wipe measured continuation-line heights.
+    #[must_use]
+    pub const fn topology_generation(&self) -> u64 {
+        self.topology_generation
     }
 
     /// Returns all known fold regions in start-line order.
@@ -280,18 +290,20 @@ impl FoldProjectionIndex {
             .min(self.real_line_count.saturating_sub(1))
     }
 
-    /// Maps a real zero-based document line index into its visible list row index.
+    /// Maps a real zero-based document line index into its visible list row index in `O(log F)`.
+    ///
+    /// `self.effective` holds strictly disjoint, start-sorted intervals, so the first interval
+    /// with `end >= real` is the only interval that can contain `real`.
     #[must_use]
     pub fn visible_line_for_real(&self, real: usize) -> usize {
         let real = real.min(self.real_line_count.saturating_sub(1));
-        if let Some(fold) = self
-            .effective
-            .iter()
-            .find(|fold| real > fold.start && real <= fold.end)
+        let count = self.effective.partition_point(|fold| fold.end < real);
+        if let Some(fold) = self.effective.get(count)
+            && real > fold.start
+            && real <= fold.end
         {
             return fold.visible_start;
         }
-        let count = self.effective.partition_point(|fold| fold.end < real);
         let hidden = count.checked_sub(1).map_or(0, |index| {
             let fold = &self.effective[index];
             fold.hidden_before + fold.end - fold.start
@@ -299,9 +311,20 @@ impl FoldProjectionIndex {
         real.saturating_sub(hidden)
     }
 
+    /// Returns the enclosing collapsed interval `(start_line, end_line)` when `real` lies strictly
+    /// inside a collapsed fold body, allowing candidate scans to skip hidden interiors in `O(log F)`.
+    #[must_use]
+    pub fn enclosing_collapsed_fold(&self, real: usize) -> Option<(usize, usize)> {
+        let real = real.min(self.real_line_count.saturating_sub(1));
+        let count = self.effective.partition_point(|fold| fold.end < real);
+        let fold = self.effective.get(count)?;
+        (real > fold.start && real <= fold.end).then_some((fold.start, fold.end))
+    }
+
+    /// Recomputes disjoint collapsed intervals, bumping `topology_generation` only when intervals change.
     fn rebuild(&mut self) {
         self.generation = self.generation.wrapping_add(1);
-        self.effective.clear();
+        let mut next_effective = Vec::new();
         let mut outer_end = None;
         let mut hidden_before = 0_usize;
         for region in &self.regions {
@@ -311,7 +334,7 @@ impl FoldProjectionIndex {
             if outer_end.is_some_and(|end| region.end_line <= end || region.start_line <= end) {
                 continue;
             }
-            self.effective.push(EffectiveFold {
+            next_effective.push(EffectiveFold {
                 start: region.start_line,
                 end: region.end_line,
                 hidden_before,
@@ -319,6 +342,10 @@ impl FoldProjectionIndex {
             });
             hidden_before = hidden_before.saturating_add(region.hidden_line_count());
             outer_end = Some(region.end_line);
+        }
+        if self.effective != next_effective {
+            self.effective = next_effective;
+            self.topology_generation = self.topology_generation.wrapping_add(1);
         }
         self.hidden_total = hidden_before.min(self.real_line_count.saturating_sub(1));
     }

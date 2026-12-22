@@ -5,6 +5,8 @@
 use gmark_config::{WorkspaceSessionPaneViewState, WorkspaceSessionSelection};
 use gpui::{App, Context, point, px};
 
+use crate::window::{FALLBACK_SOURCE_ROW_HEIGHT, SOURCE_LIST_WINDOW_ROWS};
+
 use super::SourceSurfaceView;
 
 impl SourceSurfaceView {
@@ -61,6 +63,7 @@ impl SourceSurfaceView {
             }
         }
         if let Some(scroll_y) = state.scroll_y {
+            self.clear_pending_soft_wrap_scroll_intent();
             if self.soft_wrap_enabled() {
                 self.wrapped_list_state
                     .set_offset_from_scrollbar(point(px(0.0), px(scroll_y)));
@@ -74,5 +77,222 @@ impl SourceSurfaceView {
         }
         self.invalidate_row_cache();
         cx.notify();
+    }
+
+    /// 返回当前列表模式（含底部留白）下的最大纵向滚动距离（像素）。
+    #[must_use]
+    pub fn max_scroll_y(&self) -> f32 {
+        if self.soft_wrap_enabled() {
+            return f32::from(self.wrapped_list_state.max_offset_for_scrollbar().y).max(0.0);
+        }
+        let visible_total = self.fold_projection.visible_line_count().max(1);
+        let list_len = visible_total
+            .saturating_sub(self.source_list_origin)
+            .clamp(1, SOURCE_LIST_WINDOW_ROWS);
+        let viewport_h = f32::from(
+            self.scroll_handle
+                .0
+                .borrow()
+                .base_handle
+                .bounds()
+                .size
+                .height,
+        );
+        let row_height = if self.source_row_height.is_finite() && self.source_row_height > 0.0 {
+            self.source_row_height
+        } else {
+            FALLBACK_SOURCE_ROW_HEIGHT
+        };
+        (list_len as f32 * row_height + self.scrollbars.last_bottom_padding_px - viewport_h)
+            .max(0.0)
+    }
+
+    /// 判断源码表面是否已滚至整份文档的最底端（含 50k 滑动窗口与软换行模式）。
+    #[must_use]
+    pub fn is_scrolled_to_end(&self) -> bool {
+        if self.soft_wrap_enabled() {
+            if self.wrapped_list_state.is_scrolled_to_end() == Some(true) {
+                return true;
+            }
+            let max_scroll = f32::from(self.wrapped_list_state.max_offset_for_scrollbar().y);
+            let offset_y = -f32::from(self.wrapped_list_state.scroll_px_offset_for_scrollbar().y);
+            return max_scroll > 0.5 && offset_y >= max_scroll - 2.0;
+        }
+        let visible_total = self.fold_projection.visible_line_count().max(1);
+        let list_len = visible_total
+            .saturating_sub(self.source_list_origin)
+            .clamp(1, SOURCE_LIST_WINDOW_ROWS);
+        if self.source_list_origin.saturating_add(list_len) < visible_total {
+            return false;
+        }
+        let max_scroll = self.max_scroll_y();
+        if max_scroll <= 0.5 {
+            return false;
+        }
+        let offset_y = -f32::from(self.scroll_handle.0.borrow().base_handle.offset().y);
+        offset_y >= max_scroll - 2.0
+    }
+
+    /// 解析实时主题行高，避免源码表面首帧渲染前使用旧兜底值（22px）造成跨视图锚点漂移。
+    fn effective_row_height(&self, cx: &App) -> f32 {
+        if let Some(theme) = cx.try_global::<gmark_ui::theme::ThemeManager>() {
+            let current = theme.current_arc();
+            let h = crate::window::source_row_height_px(
+                current.typography.text_size,
+                current.typography.text_line_height,
+            );
+            if h.is_finite() && h > 0.0 {
+                return h;
+            }
+        }
+        if self.source_row_height.is_finite() && self.source_row_height > 0.0 {
+            self.source_row_height
+        } else {
+            FALLBACK_SOURCE_ROW_HEIGHT
+        }
+    }
+
+    /// Returns the real top logical line and negative intra-item pixel offset in soft-wrap mode.
+    ///
+    /// Preserves negative `viewport_offset` semantics when scrolled inside a wrapped paragraph so
+    /// Split sync callers can distinguish partial-paragraph scroll from a top-aligned line.
+    #[must_use]
+    pub fn wrapped_top_line_and_offset(&self) -> (usize, f32) {
+        let logical_top = self.wrapped_list_state.logical_scroll_top();
+        let real_line = self
+            .fold_projection
+            .real_line_for_visible(logical_top.item_ix);
+        let offset = f32::from(logical_top.offset_in_item);
+        let viewport_offset = if offset == 0.0 { 0.0 } else { -offset };
+        (real_line, viewport_offset)
+    }
+
+    /// Returns the monotonic generation counter incremented only by explicit user scrolling.
+    ///
+    /// Programmatic sync calls (`sync_to_real_line`, `scroll_to_end`) intentionally leave this
+    /// counter unchanged so Split hosts can separate user-driven scrolls from mirror echoes.
+    #[must_use]
+    pub fn user_scroll_generation(&self) -> u64 {
+        self.scrollbars.user_scroll_generation
+    }
+
+    /// Returns the non-negative global vertical scroll offset in logical pixels across both modes.
+    ///
+    /// Unwrapped mode adds the 50k sliding-window origin to the local `uniform_list` offset, while
+    /// soft-wrap mode negates `ListState::scroll_px_offset_for_scrollbar().y`.
+    #[must_use]
+    pub fn global_scroll_offset_y(&self) -> f64 {
+        if self.soft_wrap_enabled() {
+            return (-f32::from(self.wrapped_list_state.scroll_px_offset_for_scrollbar().y)).max(0.0)
+                as f64;
+        }
+        let row_height = if self.source_row_height.is_finite() && self.source_row_height > 0.0 {
+            self.source_row_height
+        } else {
+            FALLBACK_SOURCE_ROW_HEIGHT
+        };
+        let base_handle = self.scroll_handle.0.borrow().base_handle.clone();
+        (self.source_list_origin as f64 * row_height as f64
+            + (-f32::from(base_handle.offset().y)) as f64)
+            .max(0.0)
+    }
+
+    /// 滚动至文档最底端（保留完整底部留白），返回夹取后的真实纵向滚动偏移 `scroll_y`。
+    pub fn scroll_to_end(&mut self, cx: &mut Context<Self>) -> f32 {
+        let row_height = self.effective_row_height(cx);
+        self.source_row_height = row_height;
+        let applied_y = if self.soft_wrap_enabled() {
+            // Preserve EOF intent across width-changing resets until consumed or user scrolls.
+            self.clear_pending_soft_wrap_scroll_intent();
+            self.scrollbars.pending_soft_wrap_at_end = true;
+            self.wrapped_list_state.scroll_to_end();
+            -f32::from(self.wrapped_list_state.max_offset_for_scrollbar().y)
+        } else {
+            let visible_total = self.fold_projection.visible_line_count().max(1);
+            let bottom_pad = self.scrollbars.last_bottom_padding_px;
+            let total_content_h = visible_total as f64 * row_height as f64 + bottom_pad as f64;
+            let viewport_h = f32::from(
+                self.scroll_handle
+                    .0
+                    .borrow()
+                    .base_handle
+                    .bounds()
+                    .size
+                    .height,
+            )
+            .max(0.0);
+            let max_global_px = (total_content_h - viewport_h as f64).max(0.0);
+            self.scroll_unwrapped_to_global_px(
+                max_global_px,
+                visible_total,
+                row_height,
+                bottom_pad,
+            );
+            f32::from(self.scroll_handle.0.borrow().base_handle.offset().y)
+        };
+        self.invalidate_row_cache();
+        cx.notify();
+        applied_y
+    }
+
+    /// 供 Split 同步调用：统一处理软换行、>50k 滑动窗口与像素夹取，返回真实生效的 `scroll_y`，
+    /// 避免调用方把未夹取目标写入基线后将 GPUI 帧内夹取误判为用户滚动。
+    pub fn sync_to_real_line(
+        &mut self,
+        real_line: usize,
+        viewport_offset: f32,
+        horizontal: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> f32 {
+        if let Some(h) = horizontal {
+            let clamped_h = h.max(0.0);
+            if self.is_paged() {
+                self.source_window_start = clamped_h as u64;
+            } else {
+                self.horizontal_scroll_px = clamped_h;
+            }
+        }
+        let visible_total = self.fold_projection.visible_line_count().max(1);
+        let visible_row = self
+            .fold_projection
+            .visible_line_for_real(real_line)
+            .min(visible_total.saturating_sub(1));
+        let row_height = self.effective_row_height(cx);
+        self.source_row_height = row_height;
+        self.clear_pending_soft_wrap_scroll_intent();
+        let applied_y = if self.soft_wrap_enabled() {
+            // Positive `viewport_offset` places the target line BELOW `viewport.top()`, matching
+            // unwrapped mode and `ReadingAnchor`. Non-positive values scroll into the item itself.
+            if viewport_offset > 0.0 {
+                self.wrapped_list_state.scroll_to(gpui::ListOffset {
+                    item_ix: visible_row,
+                    offset_in_item: px(0.0),
+                });
+                let item_top =
+                    -f32::from(self.wrapped_list_state.scroll_px_offset_for_scrollbar().y);
+                let target_top = (item_top - viewport_offset).max(0.0);
+                self.wrapped_list_state
+                    .set_offset_from_scrollbar(point(px(0.0), px(-target_top)));
+            } else {
+                self.wrapped_list_state.scroll_to(gpui::ListOffset {
+                    item_ix: visible_row,
+                    offset_in_item: px((-viewport_offset).max(0.0)),
+                });
+            }
+            f32::from(self.wrapped_list_state.scroll_px_offset_for_scrollbar().y)
+        } else {
+            let target_global_px =
+                (visible_row as f64 * row_height as f64 - viewport_offset as f64).max(0.0);
+            self.scroll_unwrapped_to_global_px(
+                target_global_px,
+                visible_total,
+                row_height,
+                self.scrollbars.last_bottom_padding_px,
+            );
+            f32::from(self.scroll_handle.0.borrow().base_handle.offset().y)
+        };
+        self.invalidate_row_cache();
+        cx.notify();
+        applied_y
     }
 }

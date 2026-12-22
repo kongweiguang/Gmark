@@ -32,8 +32,10 @@ mod session;
 mod settings;
 mod soft_wrap;
 mod state;
+mod state_hover;
 mod status;
 mod sticky;
+mod sticky_render;
 pub(crate) mod symbols;
 mod tools;
 mod typing_and_vertical;
@@ -51,7 +53,10 @@ pub use selection::{
     extract_cross_line_edit_replacement,
 };
 pub use settings::SourceEditorSettings;
-pub use sticky::{StickyScope, compute_sticky_scopes};
+pub use sticky::{
+    PlacedStickyRow, StickyScope, compute_sticky_scopes, place_sticky_rows,
+    scope_has_closing_delimiter, shift_scope_headers_for_edit,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -92,7 +97,9 @@ pub struct SourceSurfaceView {
     pub(super) focus_handle: FocusHandle,
     pub(super) scroll_handle: UniformListScrollHandle,
     wrapped_list_state: ListState,
-    wrapped_list_key: Option<render::WrappedListKey>,
+    wrapped_layout_key: Option<render::WrappedLayoutKey>,
+    wrapped_list_revision: u64,
+    wrapped_list_len: usize,
     pending_soft_wrap_anchor: Option<usize>,
     pub(super) source_list_origin: usize,
     pub(super) source_window_start: u64,
@@ -145,6 +152,8 @@ pub struct SourceSurfaceView {
     pub(super) symbols_cancel_flag: Option<Arc<AtomicUsize>>,
     pub(super) symbols_task: Task<()>,
     pub(super) scope_headers: Vec<ScopeHeader>,
+    pub(super) sticky_overlay_height_px: f32,
+    sticky_highlights: sticky::StickyHighlightCache,
     reading_aids_key: Option<reading_aids::ReadingAidsKey>,
     pub(super) fold_projection: FoldProjectionIndex,
     pub(super) fold_parser: Arc<Mutex<IncrementalFoldParser>>,
@@ -342,8 +351,11 @@ impl SourceSurfaceView {
             source_language,
             focus_handle: cx.focus_handle(),
             scroll_handle: UniformListScrollHandle::new(),
-            wrapped_list_state: ListState::new(0, ListAlignment::Top, px(256.0)),
-            wrapped_list_key: None,
+            wrapped_list_state: ListState::new(0, ListAlignment::Top, px(256.0))
+                .with_uniform_item_height(px(FALLBACK_SOURCE_ROW_HEIGHT)),
+            wrapped_layout_key: None,
+            wrapped_list_revision: 0,
+            wrapped_list_len: 0,
             pending_soft_wrap_anchor: None,
             source_list_origin: 0,
             source_window_start: 0,
@@ -395,6 +407,8 @@ impl SourceSurfaceView {
             symbols_cancel_flag: None,
             symbols_task: Task::ready(()),
             scope_headers: Vec::new(),
+            sticky_overlay_height_px: 0.0,
+            sticky_highlights: sticky::StickyHighlightCache::default(),
             reading_aids_key: None,
             fold_projection,
             fold_parser: Arc::new(Mutex::new(IncrementalFoldParser::default())),

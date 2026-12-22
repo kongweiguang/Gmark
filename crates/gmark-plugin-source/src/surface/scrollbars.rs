@@ -4,37 +4,46 @@
 
 use gmark_ui::theme::ThemeManager;
 use gpui::{
-    AnyElement, Context, MouseButton, MouseDownEvent, Pixels, ScrollStrategy, Styled, div, point,
-    prelude::*, px,
+    AnyElement, Context, MouseButton, MouseDownEvent, Pixels, Styled, div, point, prelude::*, px,
 };
 
 use crate::window::{
     MAX_RENDERED_LINE_BYTES, horizontal_pixel_offset_from_pointer, horizontal_pixel_thumb_width,
-    source_horizontal_thumb_width, source_line_from_scrollbar_pointer,
-    source_window_start_from_pointer,
+    source_horizontal_thumb_width, source_window_start_from_pointer,
 };
 
 use super::SourceSurfaceView;
-use super::scroll_metrics::SOURCE_SCROLLBAR_RIGHT_CLEARANCE;
+use super::scroll_metrics::{SOURCE_SCROLLBAR_RIGHT_CLEARANCE, UnwrappedVTrack};
 
 pub(super) const HORIZONTAL_SCROLLBAR_HEIGHT: f32 = 12.0;
+/// 源码编辑器底部呼吸留白（px），确保末行不紧贴窗口底部状态栏。
+pub(super) const SOURCE_BOTTOM_BREATHING_PX: f32 = 16.0;
 
-/// Maps a pointer position to a negative `ListState` scroll offset in logical pixels.
+/// 统一计算源码列表底部内边距：有水平滚动条时叠加轨道高度，消除遮挡与紧贴状态栏。
 #[must_use]
-pub(super) fn wrapped_scroll_offset_y(
+pub(super) const fn source_list_bottom_padding(has_h_scrollbar: bool) -> f32 {
+    if has_h_scrollbar {
+        HORIZONTAL_SCROLLBAR_HEIGHT + SOURCE_BOTTOM_BREATHING_PX
+    } else {
+        SOURCE_BOTTOM_BREATHING_PX
+    }
+}
+
+/// Maps a pointer position and grab offset to a normalized `[0.0, 1.0]` scrollbar ratio.
+#[must_use]
+pub(super) fn wrapped_scroll_ratio(
     pointer_y: Pixels,
     track_top: f32,
     track_h: f32,
     thumb_h: f32,
-    max_scroll: f32,
+    grab_offset: f32,
 ) -> f32 {
     let travel = (track_h - thumb_h).max(0.0);
-    if travel <= 0.0 || max_scroll <= 0.0 {
+    if travel <= 0.0 {
         return 0.0;
     }
     let pointer = f32::from(pointer_y);
-    let thumb_top = (pointer - track_top - thumb_h * 0.5).clamp(0.0, travel);
-    -(max_scroll * thumb_top / travel)
+    ((pointer - track_top - grab_offset) / travel).clamp(0.0, 1.0)
 }
 
 impl SourceSurfaceView {
@@ -60,25 +69,33 @@ impl SourceSurfaceView {
         } else {
             0.0
         };
+        let bottom_pad = source_list_bottom_padding(has_h_scrollbar);
         let track_h = (viewport_h - bottom_inset).max(1.0);
-        let visible_rows = (track_h / row_height).ceil().max(1.0) as usize;
-        let max_top = visible_total.saturating_sub(visible_rows);
-        if max_top == 0 {
+        // 与 GPUI `uniform_list` / `div` 使用同一精确像素公式，杜绝 `ceil(track_h / row_height)`
+        // 导致末行截断或溢出不足一行时隐藏滚动条。
+        let total_content_h = visible_total as f64 * row_height as f64 + bottom_pad as f64;
+        let max_scroll_px = (total_content_h - viewport_h as f64).max(0.0);
+        if max_scroll_px <= 0.5 {
             self.scrollbars.v_track = None;
             return None;
         }
-        let local_top = (-f32::from(scroll.offset().y) / row_height)
-            .max(0.0)
-            .floor() as usize;
-        let global_top = self
-            .source_list_origin
-            .saturating_add(local_top)
-            .min(max_top);
-        let thumb_h = (track_h * visible_rows as f32 / visible_total as f32)
+        let local_scroll_px = (-f32::from(scroll.offset().y)).max(0.0) as f64;
+        let global_scroll_px = (self.source_list_origin as f64 * row_height as f64
+            + local_scroll_px)
+            .clamp(0.0, max_scroll_px);
+        let thumb_h = (track_h * (viewport_h as f64 / total_content_h) as f32)
             .clamp(28.0_f32.min(track_h), track_h);
-        let thumb_top = (track_h - thumb_h) * (global_top as f64 / max_top as f64) as f32;
-        let track_top = bounds.top();
-        self.scrollbars.v_track = Some((f32::from(track_top), track_h, thumb_h, max_top));
+        let thumb_top = (track_h - thumb_h) * (global_scroll_px / max_scroll_px) as f32;
+        let track_top = f32::from(bounds.top());
+        self.scrollbars.v_track = Some(UnwrappedVTrack {
+            track_top,
+            track_h,
+            thumb_h,
+            max_scroll_px,
+            row_height,
+            visible_total,
+            bottom_pad,
+        });
         let dragging = self.scrollbars.dragging_v;
 
         Some(
@@ -96,15 +113,32 @@ impl SourceSurfaceView {
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         this.scrollbars.dragging_v = true;
-                        let target_vis = source_line_from_scrollbar_pointer(
+                        this.note_vertical_user_scroll();
+                        let pointer = f32::from(event.position.y) - track_top;
+                        let grab = if pointer >= thumb_top && pointer <= thumb_top + thumb_h {
+                            pointer - thumb_top
+                        } else {
+                            thumb_h * 0.5
+                        };
+                        this.scrollbars.v_drag_grab_offset = Some(grab);
+                        let ratio = wrapped_scroll_ratio(
                             event.position.y,
                             track_top,
                             track_h,
                             thumb_h,
-                            max_top,
+                            grab,
                         );
-                        let real = this.fold_projection.real_line_for_visible(target_vis);
-                        this.scroll_to_real_line(real, ScrollStrategy::Top);
+                        let target_px = if ratio >= 0.999 {
+                            max_scroll_px
+                        } else {
+                            max_scroll_px * ratio as f64
+                        };
+                        this.scroll_unwrapped_to_global_px(
+                            target_px,
+                            visible_total,
+                            row_height,
+                            bottom_pad,
+                        );
                         cx.notify();
                         window.refresh();
                     }),
@@ -112,6 +146,7 @@ impl SourceSurfaceView {
                 .child(
                     div()
                         .id("source-vertical-scrollbar-thumb")
+                        .debug_selector(|| "source-vertical-scrollbar-thumb".to_owned())
                         .absolute()
                         .top(px(thumb_top))
                         .right(px(1.0))
@@ -176,16 +211,28 @@ impl SourceSurfaceView {
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         this.scrollbars.dragging_v = true;
+                        this.note_vertical_user_scroll();
                         this.wrapped_list_state.scrollbar_drag_started();
-                        let offset_y = wrapped_scroll_offset_y(
+                        let pointer = f32::from(event.position.y) - track_top;
+                        let grab = if pointer >= thumb_top && pointer <= thumb_top + thumb_h {
+                            pointer - thumb_top
+                        } else {
+                            thumb_h * 0.5
+                        };
+                        this.scrollbars.v_drag_grab_offset = Some(grab);
+                        let ratio = wrapped_scroll_ratio(
                             event.position.y,
                             track_top,
                             track_h,
                             thumb_h,
-                            max_scroll,
+                            grab,
                         );
-                        this.wrapped_list_state
-                            .set_offset_from_scrollbar(point(px(0.0), px(offset_y)));
+                        if ratio >= 0.999 {
+                            this.wrapped_list_state.scroll_to_end();
+                        } else {
+                            this.wrapped_list_state
+                                .set_offset_from_scrollbar(point(px(0.0), px(-max_scroll * ratio)));
+                        }
                         cx.notify();
                         window.refresh();
                     }),
@@ -193,6 +240,7 @@ impl SourceSurfaceView {
                 .child(
                     div()
                         .id("source-vertical-scrollbar-thumb")
+                        .debug_selector(|| "source-vertical-scrollbar-thumb".to_owned())
                         .absolute()
                         .top(px(thumb_top))
                         .right(px(1.0))
@@ -339,7 +387,7 @@ impl SourceSurfaceView {
                 .absolute()
                 .left(px(gutter_width))
                 .right(px(SOURCE_SCROLLBAR_RIGHT_CLEARANCE))
-                .bottom(px(2.0))
+                .bottom(px(0.0))
                 .h(px(HORIZONTAL_SCROLLBAR_HEIGHT))
                 .cursor_pointer()
                 .on_mouse_down(
@@ -356,6 +404,8 @@ impl SourceSurfaceView {
                         if this.source_window_start != next {
                             this.source_window_start = next;
                             this.row_cache.clear();
+                            this.highlight.invalidate();
+                            this.sticky_highlights.clear();
                             cx.notify();
                         }
                     }),

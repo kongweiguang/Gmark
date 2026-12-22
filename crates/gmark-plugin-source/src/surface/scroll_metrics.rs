@@ -4,15 +4,12 @@
 //! and unified cursor-column horizontal scroll tracking for `SourceSurfaceView`.
 
 use gmark_ui::text::source_line_number_digits_width;
-use gpui::{
-    Context, Font, Hsla, MouseButton, MouseMoveEvent, ScrollEvent, ScrollStrategy, TextRun, Window,
-    px,
-};
+use gpui::{Context, Font, Hsla, MouseButton, MouseMoveEvent, ScrollEvent, TextRun, Window, px};
 
 use crate::window::{
-    FALLBACK_SOURCE_ROW_HEIGHT, MAX_RENDERED_LINE_BYTES, estimate_line_visual_columns,
-    horizontal_pixel_offset_from_pointer, source_line_from_scrollbar_pointer,
-    source_window_start_for_anchor,
+    FALLBACK_SOURCE_ROW_HEIGHT, MAX_RENDERED_LINE_BYTES, SOURCE_LIST_WINDOW_ROWS,
+    estimate_line_visual_columns, horizontal_pixel_offset_from_pointer,
+    source_list_origin_for_target, source_window_start_for_anchor,
 };
 
 use super::SourceSurfaceView;
@@ -40,16 +37,86 @@ pub(super) fn compute_soft_wrap_text_width(viewport_width: f32, gutter_width: f3
         .max(0.0)
 }
 
+/// 非软换行纵向滚动条轨道的精确像素几何快照，确保点击/拖动与视口底部留白使用同一坐标系。
+#[derive(Clone, Copy, Debug)]
+pub(super) struct UnwrappedVTrack {
+    pub(super) track_top: f32,
+    pub(super) track_h: f32,
+    pub(super) thumb_h: f32,
+    pub(super) max_scroll_px: f64,
+    pub(super) row_height: f32,
+    pub(super) visible_total: usize,
+    pub(super) bottom_pad: f32,
+}
+
+/// Tracks pending incremental splice or full-remeasure work for the variable-height soft-wrap list.
+///
+/// Stored on [`ScrollbarState`] so edit paths can communicate exact visible-row splice bounds to
+/// `render_wrapped_source_list` without wiping measured heights of untouched wrapped rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct WrappedDirtyState {
+    pub(super) pending_splice: Option<(usize, usize, usize)>,
+    pub(super) needs_full_remeasure: bool,
+}
+
+impl WrappedDirtyState {
+    /// Forces full remeasurement on the next wrapped render frame (Undo/Redo, Replace All, etc.).
+    pub(super) fn mark_full_remeasure(&mut self) {
+        self.pending_splice = None;
+        self.needs_full_remeasure = true;
+    }
+
+    /// Records a single-range visible-line edit `(start_vis, old_end_vis, new_end_vis)`.
+    ///
+    /// Overlapping/nested follow-up edits coalesce safely into one splice; disjoint multi-edits
+    /// before a frame fall back to full remeasurement rather than corrupting `SumTree` indices.
+    pub(super) fn record_splice(&mut self, start: usize, old_end: usize, new_end: usize) {
+        if self.needs_full_remeasure {
+            return;
+        }
+        let old_end = old_end.max(start);
+        let new_end = new_end.max(start);
+        let Some((prev_start, prev_old_end, prev_new_end)) = self.pending_splice else {
+            self.pending_splice = Some((start, old_end, new_end));
+            return;
+        };
+        if start >= prev_start && old_end <= prev_new_end {
+            let old_count = old_end - start;
+            let new_count = new_end - start;
+            let merged_new_end = prev_new_end
+                .saturating_sub(old_count)
+                .saturating_add(new_count)
+                .max(prev_start);
+            self.pending_splice = Some((prev_start, prev_old_end, merged_new_end));
+        } else {
+            self.mark_full_remeasure();
+        }
+    }
+}
+
 /// Consolidated scrollbar drag state and measured monospace metrics for `SourceSurfaceView`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ScrollbarState {
     pub(super) dragging_h: bool,
     pub(super) h_track: Option<(f32, f32, f32, f32)>,
     pub(super) dragging_v: bool,
-    pub(super) v_track: Option<(f32, f32, f32, usize)>,
+    pub(super) v_track: Option<UnwrappedVTrack>,
     pub(super) wrapped_v_track: Option<(f32, f32, f32, f32)>,
+    pub(super) v_drag_grab_offset: Option<f32>,
+    pub(super) last_bottom_padding_px: f32,
     pub(super) char_advance_px: f32,
     pub(super) last_gutter_width_px: f32,
+    pub(super) wrapped_dirty: WrappedDirtyState,
+    /// Monotonic counter bumped only by explicit vertical user scroll interactions.
+    pub(super) user_scroll_generation: u64,
+    /// Deferred drag-autoscroll pointer waiting for a post-paint `Window` hit-test.
+    pub(super) pending_drag_autoscroll_pointer: Option<gpui::Point<gpui::Pixels>>,
+    /// Intra-paragraph fraction `[0.0, 0.999]` captured before a width-changing soft-wrap reset.
+    pub(super) pending_soft_wrap_intra_fraction: Option<f32>,
+    /// Keeps wrapped mode pinned to EOF across width-changing resets until the user scrolls.
+    pub(super) pending_soft_wrap_at_end: bool,
+    /// Deferred post-measure `(real_line, intra_fraction)` awaiting new-width item bounds.
+    pub(super) pending_soft_wrap_reflow_apply: Option<(usize, f32)>,
 }
 
 impl Default for ScrollbarState {
@@ -60,8 +127,16 @@ impl Default for ScrollbarState {
             dragging_v: false,
             v_track: None,
             wrapped_v_track: None,
+            v_drag_grab_offset: None,
+            last_bottom_padding_px: super::scrollbars::SOURCE_BOTTOM_BREATHING_PX,
             char_advance_px: 8.4,
             last_gutter_width_px: 48.0,
+            wrapped_dirty: WrappedDirtyState::default(),
+            user_scroll_generation: 0,
+            pending_drag_autoscroll_pointer: None,
+            pending_soft_wrap_intra_fraction: None,
+            pending_soft_wrap_at_end: false,
+            pending_soft_wrap_reflow_apply: None,
         }
     }
 }
@@ -80,6 +155,35 @@ pub(super) struct HorizontalWidthCacheKey {
 }
 
 impl SourceSurfaceView {
+    /// Records an explicit vertical user scroll gesture and clears pending soft-wrap EOF stickiness.
+    ///
+    /// Horizontal pans, no-op visible clicks, and programmatic mirror syncs must never call this
+    /// so Split hosts only break sync lock on genuine vertical user movement.
+    pub(super) fn note_vertical_user_scroll(&mut self) {
+        self.scrollbars.user_scroll_generation =
+            self.scrollbars.user_scroll_generation.wrapping_add(1);
+        self.clear_pending_soft_wrap_scroll_intent();
+    }
+
+    /// Captures the active vertical scroll anchor so keyboard/autoscroll paths only bump
+    /// `user_scroll_generation` when vertical position actually moves.
+    pub(super) fn vertical_scroll_snapshot(&self) -> (usize, f64) {
+        if self.soft_wrap_enabled() {
+            let top = self.wrapped_list_state.logical_scroll_top();
+            (top.item_ix, f32::from(top.offset_in_item) as f64)
+        } else {
+            (self.source_list_origin, self.global_scroll_offset_y())
+        }
+    }
+
+    /// Bumps `user_scroll_generation` only when the vertical scroll snapshot changed meaningfully.
+    pub(super) fn note_vertical_user_scroll_if_changed(&mut self, before: (usize, f64)) {
+        let after = self.vertical_scroll_snapshot();
+        if before.0 != after.0 || (before.1 - after.1).abs() > 0.25 {
+            self.note_vertical_user_scroll();
+        }
+    }
+
     /// Returns how many times unwrapped horizontal content width was recomputed (for cache tests).
     #[must_use]
     pub const fn horizontal_width_recompute_count(&self) -> u64 {
@@ -257,6 +361,8 @@ impl SourceSurfaceView {
                     self.source_window_start = desired_start;
                     self.row_cache.clear();
                     self.h_width_cache_key = None;
+                    self.highlight.invalidate();
+                    self.sticky_highlights.clear();
                 }
             }
         }
@@ -327,7 +433,7 @@ impl SourceSurfaceView {
         let next = (self.horizontal_scroll_px + shift_px).clamp(0.0, max_scroll);
         if (self.horizontal_scroll_px - next).abs() > 0.25 {
             self.horizontal_scroll_px = next;
-            self.emit_viewport_invalidated_if_changed();
+            self.handle_viewport_scroll(cx);
             cx.stop_propagation();
             cx.notify();
         }
@@ -380,40 +486,111 @@ impl SourceSurfaceView {
                 self.wrapped_list_state.scrollbar_drag_ended();
             }
             self.scrollbars.dragging_v = false;
+            self.scrollbars.v_drag_grab_offset = None;
             cx.notify();
             return;
         }
         if self.soft_wrap_enabled()
             && let Some((track_top, track_h, thumb_h, max_scroll)) = self.scrollbars.wrapped_v_track
         {
-            let offset_y = super::scrollbars::wrapped_scroll_offset_y(
+            let grab = self.scrollbars.v_drag_grab_offset.unwrap_or(thumb_h * 0.5);
+            let ratio = super::scrollbars::wrapped_scroll_ratio(
                 event.position.y,
                 track_top,
                 track_h,
                 thumb_h,
-                max_scroll,
+                grab,
             );
-            self.wrapped_list_state
-                .set_offset_from_scrollbar(gpui::point(gpui::px(0.0), gpui::px(offset_y)));
+            // 软换行下未测长行可能按单行估算；拖至底端时必须切到末尾锚点消除高度误差。
+            if ratio >= 0.999 {
+                self.wrapped_list_state.scroll_to_end();
+            } else {
+                self.wrapped_list_state
+                    .set_offset_from_scrollbar(gpui::point(
+                        gpui::px(0.0),
+                        gpui::px(-max_scroll * ratio),
+                    ));
+            }
+            self.note_vertical_user_scroll();
             self.emit_viewport_invalidated_if_changed();
             cx.notify();
             window.refresh();
             return;
         }
-        if let Some((track_top, track_h, thumb_h, max_top)) = self.scrollbars.v_track {
-            let target_vis = source_line_from_scrollbar_pointer(
+        if let Some(track) = self.scrollbars.v_track {
+            let grab = self
+                .scrollbars
+                .v_drag_grab_offset
+                .unwrap_or(track.thumb_h * 0.5);
+            let ratio = super::scrollbars::wrapped_scroll_ratio(
                 event.position.y,
-                px(track_top),
-                track_h,
-                thumb_h,
-                max_top,
+                track.track_top,
+                track.track_h,
+                track.thumb_h,
+                grab,
             );
-            let real = self.fold_projection.real_line_for_visible(target_vis);
-            self.scroll_to_real_line(real, ScrollStrategy::Top);
+            let target_px = if ratio >= 0.999 {
+                track.max_scroll_px
+            } else {
+                track.max_scroll_px * ratio as f64
+            };
+            self.scroll_unwrapped_to_global_px(
+                target_px,
+                track.visible_total,
+                track.row_height,
+                track.bottom_pad,
+            );
+            self.note_vertical_user_scroll();
             self.emit_viewport_invalidated_if_changed();
             cx.notify();
             window.refresh();
         }
+    }
+
+    /// 直接按全局像素偏移定位非软换行 `uniform_list`，绕过非严格 `scroll_to_item` 死区与
+    /// `ceil(track_h / row_height)` 截断误差；跨越 50k 行滑动窗口时同步重定位窗口起点。
+    pub(super) fn scroll_unwrapped_to_global_px(
+        &mut self,
+        target_global_px: f64,
+        visible_total: usize,
+        row_height: f32,
+        bottom_pad: f32,
+    ) {
+        if !row_height.is_finite() || row_height <= 0.0 || visible_total == 0 {
+            return;
+        }
+        let mut state = self.scroll_handle.0.borrow_mut();
+        let viewport_h = f32::from(state.base_handle.bounds().size.height).max(0.0);
+        let total_content_h = visible_total as f64 * row_height as f64 + bottom_pad as f64;
+        let max_global_px = (total_content_h - viewport_h as f64).max(0.0);
+        let clamped_global = target_global_px.clamp(0.0, max_global_px);
+        let (next_origin, local_px) = if visible_total <= SOURCE_LIST_WINDOW_ROWS {
+            (0usize, clamped_global)
+        } else {
+            let max_origin = visible_total.saturating_sub(SOURCE_LIST_WINDOW_ROWS);
+            let target_row = (clamped_global / row_height as f64).floor() as usize;
+            let origin =
+                if clamped_global + viewport_h as f64 >= total_content_h - row_height as f64 {
+                    max_origin
+                } else {
+                    source_list_origin_for_target(visible_total, target_row.min(visible_total - 1))
+                };
+            let window_rows = visible_total
+                .saturating_sub(origin)
+                .clamp(1, SOURCE_LIST_WINDOW_ROWS);
+            let window_max = (window_rows as f64 * row_height as f64 + bottom_pad as f64
+                - viewport_h as f64)
+                .max(0.0);
+            let local = (clamped_global - origin as f64 * row_height as f64).clamp(0.0, window_max);
+            (origin, local)
+        };
+        let current_x = state.base_handle.offset().x;
+        state.deferred_scroll_to_item = None;
+        state
+            .base_handle
+            .set_offset(gpui::point(current_x, gpui::px(-(local_px as f32))));
+        drop(state);
+        self.source_list_origin = next_origin;
     }
 
     /// Returns the horizontal pixel scroll range `(viewport_text_width, max_scroll_px)` for the

@@ -1,7 +1,7 @@
 // @author kongweiguang
 use std::cmp::Reverse;
 
-use crate::{ByteRange, SourceLanguage};
+use crate::{ByteRange, ScopeHeader, SourceLanguage};
 
 /// 折叠结构的领域分类，不绑定编辑器图标或可视化策略。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -92,6 +92,99 @@ pub fn fold_ranges_in_window(
     #[cfg(not(feature = "code-highlight-core"))]
     let ranges = Vec::new();
     finish_fold_ranges(language, source, &starts, coordinates, ranges)
+}
+
+/// Discovers folds and semantic Sticky Scroll headers for a paged source window in a single
+/// tree-sitter parse, shifting both `FoldRange` and `ScopeHeader` coordinates to document space.
+///
+/// Fold `id` values are computed against the shifted document byte offset so persistent fold
+/// state matches `fold_ranges_in_window`, while fold-based scope fallbacks read window-local
+/// line indices before shifting headers back out by `line_offset`.
+pub fn fold_ranges_and_scopes_in_window(
+    language: SourceLanguage,
+    source: &str,
+    line_offset: usize,
+    byte_offset: u64,
+) -> (Vec<FoldRange>, Vec<ScopeHeader>) {
+    if !language.supports_folding() || source.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+
+    if language == SourceLanguage::Markdown {
+        let ranges = fold_ranges_in_window(language, source, byte_offset, line_offset);
+        let mut headers = crate::brackets::extract_markdown_scope_headers(source);
+        shift_scope_headers(&mut headers, line_offset);
+        return (ranges, headers);
+    }
+
+    let starts = line_starts(source);
+    let coordinates = FoldCoordinates {
+        byte_base: byte_offset,
+        line_base: line_offset,
+    };
+
+    #[cfg(feature = "code-highlight-core")]
+    let (ranges, tree_headers) = match parse_tree_for_language(language, source) {
+        Some(tree) => {
+            let tree_ranges =
+                tree_sitter_ranges_from_tree(language, source, &starts, coordinates, &tree);
+            let ranges = finish_fold_ranges(language, source, &starts, coordinates, tree_ranges);
+            let headers = crate::scopes_tree::extract_tree_scope_headers(language, source, &tree);
+            (ranges, headers)
+        }
+        None => (
+            finish_fold_ranges(language, source, &starts, coordinates, Vec::new()),
+            None,
+        ),
+    };
+    #[cfg(not(feature = "code-highlight-core"))]
+    let (ranges, tree_headers): (Vec<FoldRange>, Option<Vec<ScopeHeader>>) = (
+        finish_fold_ranges(language, source, &starts, coordinates, Vec::new()),
+        None,
+    );
+
+    let mut headers = match tree_headers {
+        Some(headers) => headers,
+        None if line_offset == 0 => {
+            crate::brackets::extract_scope_headers_for_language(language, source, &ranges)
+        }
+        None => {
+            // `extract_scope_headers_for_language` indexes lines in the window slice, so
+            // supply window-local line bounds before shifting emitted headers back out.
+            let local_ranges: Vec<FoldRange> = ranges
+                .iter()
+                .map(|range| FoldRange {
+                    start_line: range.start_line.saturating_sub(line_offset),
+                    end_line: range.end_line.saturating_sub(line_offset),
+                    ..range.clone()
+                })
+                .collect();
+            crate::brackets::extract_scope_headers_for_language(language, source, &local_ranges)
+        }
+    };
+    shift_scope_headers(&mut headers, line_offset);
+    (ranges, headers)
+}
+
+/// Shifts window-local scope header line bounds into full-document coordinates.
+fn shift_scope_headers(headers: &mut [ScopeHeader], line_offset: usize) {
+    if line_offset == 0 {
+        return;
+    }
+    for header in headers {
+        header.start_line = header.start_line.saturating_add(line_offset);
+        header.end_line = header.end_line.saturating_add(line_offset);
+    }
+}
+
+#[cfg(feature = "code-highlight-core")]
+fn parse_tree_for_language(language: SourceLanguage, source: &str) -> Option<tree_sitter::Tree> {
+    let grammar = crate::language::tree_sitter_language(language)?;
+    let mut parser = tree_sitter::Parser::new();
+    if parser.set_language(&grammar).is_err() {
+        return None;
+    }
+    parser.parse(source, None)
 }
 
 fn finish_fold_ranges(
@@ -207,13 +300,18 @@ fn tree_sitter_ranges_from_tree(
                 .filter(u8::is_ascii)
                 .map(char::from)
                 .filter(|character| matches!(character, '}' | ']' | ')' | '>'));
+            let kind = if matches!(node.kind(), "comment" | "block_comment") {
+                FoldKind::Comment
+            } else {
+                FoldKind::Syntax
+            };
             push_fold(
                 &mut output,
                 starts,
                 coordinates,
                 node.start_byte(),
                 node.end_byte(),
-                FoldKind::Syntax,
+                kind,
                 closing,
             );
         }

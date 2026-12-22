@@ -5,9 +5,7 @@
 use std::sync::Arc;
 
 use gmark_paged_document::{PagedDocumentError, SearchCancellation};
-use gmark_source_tools::{
-    extract_scope_headers_for_language, fold_ranges_in_window, format_source,
-};
+use gmark_source_tools::{dedup_scope_headers, fold_ranges_and_scopes_in_window, format_source};
 use gpui::{AppContext as _, Context, Task};
 
 use crate::folding::fold_regions_from_ranges;
@@ -17,6 +15,7 @@ use super::SourceSurfaceView;
 
 const PAGED_FOLD_OVERSCAN_ROWS: usize = 2_048;
 const PAGED_FOLD_WINDOW_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_RETAINED_OUTER_HEADERS: usize = 64;
 
 impl SourceSurfaceView {
     /// Starts cancellable built-in source formatting (JSON / JSONL on Resident documents).
@@ -83,8 +82,10 @@ impl SourceSurfaceView {
                 view.status_message = None;
                 match formatted {
                     Ok(result) if result.changed => {
-                        if view.document.revision() == revision {
-                            let _ = view.replace_document_range(range, &result.text, cx);
+                        if view.document.revision() == revision
+                            && view.replace_document_range(range, &result.text, cx)
+                        {
+                            view.mark_wrapped_full_remeasure_and_invalidate_scopes();
                         }
                     }
                     Ok(_) => cx.notify(),
@@ -119,6 +120,9 @@ impl SourceSurfaceView {
     /// Schedules background fold discovery (full incremental for Resident, 4 MiB window for Paged).
     pub(super) fn maybe_schedule_fold_refresh(&mut self, cx: &mut Context<Self>) {
         if !self.folding_enabled || !self.source_language.supports_folding() {
+            self.sticky_overlay_height_px = 0.0;
+            self.sticky_highlights.clear();
+            self.scope_headers.clear();
             return;
         }
         let revision = self.document.revision();
@@ -197,26 +201,15 @@ impl SourceSurfaceView {
                         + usize::from(reaches_eof && !source.is_empty() && !source.ends_with('\n'));
                     let parsed_window = line_base..line_base.saturating_add(complete_lines);
                     let (regions, headers) = if paged {
-                        let ranges = fold_ranges_in_window(language, &source, byte_base, line_base);
-                        let mut header_ranges = ranges.clone();
-                        for range in &mut header_ranges {
-                            range.start_line = range.start_line.saturating_sub(line_base);
-                            range.end_line = range.end_line.saturating_sub(line_base);
-                        }
-                        let mut headers =
-                            extract_scope_headers_for_language(language, &source, &header_ranges);
-                        for header in &mut headers {
-                            header.start_line = header.start_line.saturating_add(line_base);
-                            header.end_line = header.end_line.saturating_add(line_base);
-                        }
+                        let (ranges, headers) = fold_ranges_and_scopes_in_window(
+                            language, &source, line_base, byte_base,
+                        );
                         (fold_regions_from_ranges(ranges), headers)
                     } else {
-                        let ranges = parser
+                        let (ranges, headers) = parser
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
-                            .parse(epoch, language, &source);
-                        let headers =
-                            extract_scope_headers_for_language(language, &source, &ranges);
+                            .parse_folds_and_scopes(epoch, language, &source);
                         (fold_regions_from_ranges(ranges), headers)
                     };
                     Ok::<_, PagedDocumentError>((regions, headers, parsed_window))
@@ -227,6 +220,13 @@ impl SourceSurfaceView {
                     return;
                 }
                 view.fold_cancellation = None;
+                // Reject parses produced for a superseded revision or language so stale scopes
+                // can never overwrite newer edits or lock `fold_snapshot_revision`.
+                if view.document.revision() != revision || view.source_language != language {
+                    view.fold_snapshot_revision = None;
+                    cx.notify();
+                    return;
+                }
                 if let Ok((regions, headers, parsed_window)) = parsed {
                     let total = view.line_count();
                     if paged {
@@ -235,33 +235,31 @@ impl SourceSurfaceView {
                             parsed_window.clone(),
                             regions,
                         );
+                        // Keep only enclosing ancestors from before `parsed_window.start`, dropping
+                        // completed or stale post-window headers so long paged scrolling stays bounded.
                         view.scope_headers.retain(|header| {
-                            header.end_line < parsed_window.start
-                                || header.start_line >= parsed_window.end
+                            header.start_line < parsed_window.start
+                                && header.end_line >= parsed_window.start
                         });
+                        if view.scope_headers.len() > MAX_RETAINED_OUTER_HEADERS {
+                            view.scope_headers.sort_by_key(|header| header.start_line);
+                            let drop_count = view.scope_headers.len() - MAX_RETAINED_OUTER_HEADERS;
+                            view.scope_headers.drain(..drop_count);
+                        }
                         view.scope_headers.extend(headers);
-                        view.scope_headers.sort_by(|left, right| {
-                            (left.start_line, left.level, &left.text).cmp(&(
-                                right.start_line,
-                                right.level,
-                                &right.text,
-                            ))
-                        });
-                        view.scope_headers.dedup_by(|right, left| {
-                            right.start_line == left.start_line
-                                && right.end_line == left.end_line
-                                && right.text == left.text
-                        });
+                        dedup_scope_headers(&mut view.scope_headers);
+                        view.rebuild_scope_index();
                         view.fold_window = Some(requested_window);
                     } else {
                         view.fold_projection.set_regions(total, regions);
                         view.scope_headers = headers;
+                        view.rebuild_scope_index();
                         view.fold_window = None;
                     }
                     for id in &view.pending_collapsed_folds {
                         view.fold_projection.set_collapsed(*id, true);
                     }
-                    view.fold_snapshot_revision = Some(view.document.revision());
+                    view.fold_snapshot_revision = Some(revision);
                     cx.notify();
                 }
             });

@@ -328,7 +328,17 @@ impl SourceSurfaceView {
         let next_language = resolve_source_language(Some(target_path), self.format_id.as_str());
         if next_language != self.source_language {
             self.source_language = next_language;
+            self.scope_headers.clear();
+            self.sticky_highlights.clear();
+            self.sticky_overlay_height_px = 0.0;
             self.fold_snapshot_revision = None;
+            self.fold_window = None;
+            self.fold_generation = self.fold_generation.wrapping_add(1);
+            if let Some(cancellation) = self.fold_cancellation.take() {
+                cancellation.cancel();
+            }
+            let line_count = self.line_count();
+            self.fold_projection.set_regions(line_count, Vec::new());
             self.highlight.invalidate();
         }
         self.last_observed_revision = revision;
@@ -570,6 +580,16 @@ impl SourceSurfaceView {
         self.document_epoch = self.document_epoch.wrapping_add(1);
         self.fold_projection.set_real_line_count(self.line_count());
         self.fold_snapshot_revision = None;
+        self.fold_window = None;
+        self.fold_generation = self.fold_generation.wrapping_add(1);
+        if let Some(cancellation) = self.fold_cancellation.take() {
+            cancellation.cancel();
+        }
+        self.scope_headers.clear();
+        self.sticky_highlights.clear();
+        self.sticky_overlay_height_px = 0.0;
+        self.scrollbars.wrapped_dirty.mark_full_remeasure();
+        self.highlight.invalidate();
         self.invalidate_row_cache();
         self.prune_row_lines_except_ime(cx);
         let _ = self.ensure_row_line(0, cx);
@@ -609,6 +629,7 @@ impl SourceSurfaceView {
             let dirty = self.document.is_dirty();
             let selection = self.document.selection();
             self.last_observed_revision = revision;
+            self.scrollbars.wrapped_dirty.mark_full_remeasure();
             self.invalidate_row_cache();
             self.prune_row_lines_except_ime(cx);
             self.enqueue_recovery_snapshot(Some(selection), cx);

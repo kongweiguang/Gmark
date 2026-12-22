@@ -254,13 +254,30 @@ impl SourceSurfaceView {
             }
             self.scrollbars.dragging_h = false;
             self.scrollbars.dragging_v = false;
+            self.scrollbars.v_drag_grab_offset = None;
             cx.notify();
         }
         self.finish_pointer_drag(cx);
     }
 
+    /// Resolves any deferred drag-autoscroll pointer against the freshly painted `Window` layout
+    /// so interior character selection works accurately in both wrapped and unwrapped modes.
+    pub(super) fn resolve_pending_drag_autoscroll(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(pos) = self.scrollbars.pending_drag_autoscroll_pointer.take()
+            && self.is_pointer_drag_active()
+        {
+            let target = self.hit_test_source_point(pos, Some(window), cx);
+            self.apply_active_drag_target(target, cx);
+        }
+    }
+
     /// Terminates any active pointer drag session and cancels edge auto-scrolling.
     pub fn finish_pointer_drag(&mut self, cx: &mut Context<Self>) {
+        self.scrollbars.pending_drag_autoscroll_pointer = None;
         self.stop_drag_autoscroll();
         if let Some(drag) = self.pointer_drag.as_mut() {
             drag.active = false;
@@ -277,6 +294,7 @@ impl SourceSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.scrollbars.pending_drag_autoscroll_pointer = None;
         if let Some(drag) = self.pointer_drag.as_mut() {
             if !drag.active {
                 return;
@@ -391,37 +409,62 @@ impl SourceSurfaceView {
         }
     }
 
+    /// Maps a window Y coordinate to the logical line beneath the pointer without ever scanning
+    /// stale offscreen `row_lines` entries.
+    ///
+    /// Unwrapped mode resolves in `O(1)` from global scroll math clamped below Sticky Scroll;
+    /// soft-wrap mode restricts its bounds scan strictly to `last_visible_lines`.
     fn hit_test_line_for_y(&self, pointer_y: Pixels, cx: &App) -> usize {
-        for (&line, entity) in &self.row_lines {
-            if let Some(bounds) = entity.read(cx).last_bounds()
-                && pointer_y >= bounds.top()
-                && pointer_y < bounds.bottom()
-            {
-                return line;
+        if !self.soft_wrap_enabled() {
+            let scroll = self.scroll_handle.0.borrow().base_handle.clone();
+            let viewport = scroll.bounds();
+            let row_h = if self.source_row_height.is_finite() && self.source_row_height > 0.0 {
+                self.source_row_height
+            } else {
+                crate::window::FALLBACK_SOURCE_ROW_HEIGHT
+            };
+            if f32::from(viewport.size.height) > 1.0 {
+                let top_bound = viewport.top() + px(self.effective_sticky_inset_px());
+                let bottom_bound = (viewport.bottom() - px(0.5)).max(top_bound);
+                let clamped_y = pointer_y.clamp(top_bound, bottom_bound);
+                let visible_total = self.fold_projection.visible_line_count().max(1);
+                let relative_y =
+                    f32::from(clamped_y - viewport.top()) - f32::from(scroll.offset().y);
+                let local_vis = (relative_y / row_h).floor().max(0.0) as usize;
+                let vis_idx = self
+                    .source_list_origin
+                    .saturating_add(local_vis)
+                    .min(visible_total.saturating_sub(1));
+                return self.fold_projection.real_line_for_visible(vis_idx);
             }
         }
-        let visible_total = self.fold_projection.visible_line_count().max(1);
-        let scroll = self.scroll_handle.0.borrow().base_handle.clone();
-        let viewport = scroll.bounds();
-        if f32::from(viewport.size.height) > 1.0 && self.source_row_height > 0.0 {
-            let relative_y = f32::from(pointer_y - viewport.top()) - f32::from(scroll.offset().y);
-            let local_vis = (relative_y / self.source_row_height).floor().max(0.0) as usize;
-            let vis_idx = self
-                .source_list_origin
-                .saturating_add(local_vis)
-                .min(visible_total.saturating_sub(1));
-            return self.fold_projection.real_line_for_visible(vis_idx);
+        let mut best_visible: Option<(usize, f32)> = None;
+        for line in self.last_visible_lines.clone() {
+            let Some(entity) = self.row_lines.get(&line) else {
+                continue;
+            };
+            let Some(bounds) = entity.read(cx).last_bounds() else {
+                continue;
+            };
+            if pointer_y >= bounds.top() && pointer_y < bounds.bottom() {
+                return line;
+            }
+            let dist = f32::from(bounds.center().y - pointer_y).abs();
+            if best_visible.is_none_or(|(_, best)| dist < best) {
+                best_visible = Some((line, dist));
+            }
         }
-        self.row_lines
-            .iter()
-            .filter_map(|(&line, entity)| {
-                entity
-                    .read(cx)
-                    .last_bounds()
-                    .map(|b| (line, f32::from(b.center().y - pointer_y).abs()))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map_or(self.active_line, |(line, _)| line)
+        if let Some((line, _)) = best_visible {
+            return line;
+        }
+        if self.soft_wrap_enabled() {
+            let top_vis = self.wrapped_list_state.logical_scroll_top().item_ix;
+            let visible_total = self.fold_projection.visible_line_count().max(1);
+            return self
+                .fold_projection
+                .real_line_for_visible(top_vis.min(visible_total.saturating_sub(1)));
+        }
+        self.active_line
     }
 
     pub(super) fn hit_test_column_in_line(
@@ -458,8 +501,12 @@ impl SourceSurfaceView {
                 return row_text.len();
             }
         }
-        let scroll = self.scroll_handle.0.borrow().base_handle.clone();
-        let rel_x = f32::from(position.x - scroll.bounds().left()) + self.horizontal_scroll_px;
+        let viewport_left = if self.soft_wrap_enabled() {
+            self.wrapped_list_state.viewport_bounds().left()
+        } else {
+            self.scroll_handle.0.borrow().base_handle.bounds().left()
+        };
+        let rel_x = f32::from(position.x - viewport_left) + self.horizontal_scroll_px;
         if rel_x <= 0.0 { 0 } else { row_text.len() }
     }
 }

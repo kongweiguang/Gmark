@@ -39,10 +39,11 @@ pub use recovery::{
 pub use shared_doc::{SharedSourceDocument, build_session_for_path};
 use std::sync::Arc;
 pub use surface::{
-    PointerDragSession, SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND,
-    SOURCE_SELECT_ALL_COMMAND, SourceEditorSettings, SourceSurfaceConfig, SourceSurfaceEvent,
-    SourceSurfaceView, SourceTextPoint, SourceTextRange, StickyScope, compute_sticky_scopes,
-    project_reading_ranges, source_gutter_extra_gap,
+    PlacedStickyRow, PointerDragSession, SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND,
+    SOURCE_PASTE_COMMAND, SOURCE_SELECT_ALL_COMMAND, SourceEditorSettings, SourceSurfaceConfig,
+    SourceSurfaceEvent, SourceSurfaceView, SourceTextPoint, SourceTextRange, StickyScope,
+    compute_sticky_scopes, place_sticky_rows, project_reading_ranges, scope_has_closing_delimiter,
+    shift_scope_headers_for_edit, source_gutter_extra_gap,
 };
 
 /// Failure reason when strictly reading a selection range without silent truncation.

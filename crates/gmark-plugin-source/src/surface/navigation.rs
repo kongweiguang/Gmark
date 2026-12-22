@@ -317,8 +317,15 @@ impl SourceSurfaceView {
         })
     }
 
-    /// Returns a logical row only when the pointer is inside its painted text bounds.
+    /// Returns a logical row only when the pointer is inside its painted text bounds and below
+    /// any active Sticky Scroll overlay.
     fn mounted_line_at_point(&self, position: Point<Pixels>, cx: &Context<Self>) -> Option<usize> {
+        if self.sticky_overlay_height_px > 0.0 {
+            let viewport = self.scroll_handle.0.borrow().base_handle.bounds();
+            if position.y < viewport.top() + gpui::px(self.sticky_overlay_height_px) {
+                return None;
+            }
+        }
         self.row_lines.iter().find_map(|(&line, entity)| {
             let bounds = entity.read(cx).last_bounds()?;
             point_in_bounds(position, bounds).then_some(line)

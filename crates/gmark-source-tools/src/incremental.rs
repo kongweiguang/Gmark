@@ -2,7 +2,7 @@
 
 //! Stateful full-document folding parser for callers that can retain a syntax tree.
 
-use crate::{SourceLanguage, fold_ranges};
+use crate::{ScopeHeader, SourceLanguage, extract_scope_headers_for_source, fold_ranges};
 
 /// 为常驻源码文档复用 tree-sitter 树的折叠解析器。
 ///
@@ -76,6 +76,25 @@ impl IncrementalFoldParser {
             self.last_parse_incremental = false;
             fold_ranges(language, source)
         }
+    }
+
+    /// 解析完整文档并同时投影语义 Sticky Scroll 作用域头，复用同一棵 tree-sitter 语法树。
+    pub fn parse_folds_and_scopes(
+        &mut self,
+        document_epoch: u64,
+        language: SourceLanguage,
+        source: &str,
+    ) -> (Vec<crate::FoldRange>, Vec<ScopeHeader>) {
+        let ranges = self.parse(document_epoch, language, source);
+        #[cfg(feature = "code-highlight-core")]
+        let headers = if let Some(tree) = self.tree.as_ref() {
+            crate::brackets::extract_scope_headers_for_tree(language, source, tree, &ranges)
+        } else {
+            extract_scope_headers_for_source(language, source, &ranges)
+        };
+        #[cfg(not(feature = "code-highlight-core"))]
+        let headers = extract_scope_headers_for_source(language, source, &ranges);
+        (ranges, headers)
     }
 
     /// 上一次解析是否实际把旧树作为增量输入传给 tree-sitter。

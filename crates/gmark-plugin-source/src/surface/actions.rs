@@ -148,14 +148,30 @@ impl SourceSurfaceView {
             return false;
         }
         let base_revision = self.document.revision();
-        let start_line = self
+        let doc_len = self.document.len();
+        let clamped_start = range.start.min(doc_len);
+        let clamped_end = range.end.min(doc_len);
+        let start_line_u64 = self.document.line_for_offset(clamped_start).unwrap_or(0);
+        let end_line_u64 = self
             .document
-            .line_for_offset(range.start.min(self.document.len()))
-            .unwrap_or(0) as usize;
-        let end_line = self
+            .line_for_offset(clamped_end)
+            .unwrap_or(start_line_u64);
+        let start_line = start_line_u64 as usize;
+        let end_line = end_line_u64 as usize;
+        let edit_starts_at_col0 = self
             .document
-            .line_for_offset(range.end.min(self.document.len()))
-            .unwrap_or(start_line as u64) as usize;
+            .line_range(start_line_u64)
+            .is_some_and(|r| r.start == clamped_start);
+        let edit_ends_at_col0 = self
+            .document
+            .line_range(end_line_u64)
+            .is_some_and(|r| r.start == clamped_end);
+        let start_vis = self.fold_projection.visible_line_for_real(start_line);
+        let old_end_vis = self
+            .fold_projection
+            .visible_line_for_real(end_line)
+            .saturating_add(1)
+            .min(self.fold_projection.visible_line_count());
 
         let (revision_after, selection_after) =
             match self.document.replace_range(range.clone(), replacement) {
@@ -167,11 +183,25 @@ impl SourceSurfaceView {
                 }
             };
 
+        let inserted_lines = replacement.bytes().filter(|b| *b == b'\n').count();
         self.typing_group = None;
         self.preferred_visual_x = None;
         self.last_observed_revision = revision_after.0;
         self.fold_projection
             .apply_source_edit(range.clone(), start_line, end_line, replacement);
+        self.scrollbars.wrapped_dirty.record_splice(
+            start_vis,
+            old_end_vis,
+            start_vis.saturating_add(inserted_lines).saturating_add(1),
+        );
+        super::sticky::shift_scope_headers_for_edit(
+            &mut self.scope_headers,
+            start_line,
+            end_line,
+            edit_starts_at_col0,
+            edit_ends_at_col0,
+            replacement,
+        );
         self.enqueue_recovery_edit(base_revision, range, replacement, Some(selection_after), cx);
         self.after_local_mutation(selection_after, cx);
         true
@@ -195,6 +225,7 @@ impl SourceSurfaceView {
         if changed {
             let selection = self.document.selection();
             self.last_observed_revision = self.document.revision();
+            self.mark_wrapped_full_remeasure_and_invalidate_scopes();
             self.enqueue_recovery_action(RecoveryAction::Undo, Some(selection), cx);
             self.after_local_mutation(selection, cx);
         }
@@ -219,6 +250,7 @@ impl SourceSurfaceView {
         if changed {
             let selection = self.document.selection();
             self.last_observed_revision = self.document.revision();
+            self.mark_wrapped_full_remeasure_and_invalidate_scopes();
             self.enqueue_recovery_action(RecoveryAction::Redo, Some(selection), cx);
             self.after_local_mutation(selection, cx);
         }

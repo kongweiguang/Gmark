@@ -96,6 +96,7 @@ impl SourceSurfaceView {
         self.last_observed_revision = current_revision;
         self.document_epoch = self.document_epoch.wrapping_add(1);
         self.fold_projection.set_real_line_count(self.line_count());
+        self.mark_wrapped_full_remeasure_and_invalidate_scopes();
         self.invalidate_row_cache();
         let selection = self.document.selection();
         if let Some(line) = self.document.line_for_offset(selection.head.byte_offset) {
@@ -345,17 +346,109 @@ impl SourceSurfaceView {
         cx.notify();
     }
 
+    /// Scrolls `real_line` into view using exact global pixel offsets in unwrapped mode so
+    /// `source_list_origin` and `scroll_handle` update atomically while honoring Sticky Scroll
+    /// top inset and bottom clearance.
     pub(super) fn scroll_to_real_line(&mut self, real_line: usize, strategy: ScrollStrategy) {
         let visible_total = self.fold_projection.visible_line_count().max(1);
         let visible_target = self.fold_projection.visible_line_for_real(real_line);
+        self.clear_pending_soft_wrap_scroll_intent();
+        self.pending_soft_wrap_anchor = None;
         if self.soft_wrap_enabled() {
-            self.wrapped_list_state
-                .scroll_to_reveal_item(visible_target);
+            if visible_target + 1 >= visible_total && matches!(strategy, ScrollStrategy::Bottom) {
+                self.scrollbars.pending_soft_wrap_at_end = true;
+                self.wrapped_list_state.scroll_to_end();
+            } else if matches!(strategy, ScrollStrategy::Top) {
+                self.wrapped_list_state.scroll_to(gpui::ListOffset {
+                    item_ix: visible_target,
+                    offset_in_item: gpui::px(0.0),
+                });
+            } else {
+                self.wrapped_list_state
+                    .scroll_to_reveal_item(visible_target);
+            }
             return;
         }
+        let row_height = if self.source_row_height.is_finite() && self.source_row_height > 0.0 {
+            self.source_row_height
+        } else {
+            crate::window::FALLBACK_SOURCE_ROW_HEIGHT
+        };
+        let sticky_inset_px = self.effective_sticky_inset_px();
+        let viewport_h = f32::from(
+            self.scroll_handle
+                .0
+                .borrow()
+                .base_handle
+                .bounds()
+                .size
+                .height,
+        );
+        if viewport_h > 1.0 {
+            let bottom_pad = self.scrollbars.last_bottom_padding_px;
+            let total_content_h = visible_total as f64 * row_height as f64 + bottom_pad as f64;
+            let max_global_px = (total_content_h - viewport_h as f64).max(0.0);
+            let item_top_px = visible_target as f64 * row_height as f64;
+            let item_bottom_px = item_top_px + row_height as f64;
+            let top_inset = (sticky_inset_px as f64)
+                .clamp(0.0, (viewport_h as f64 - row_height as f64).max(0.0));
+            let bottom_clearance = bottom_pad as f64;
+            let usable_h =
+                (viewport_h as f64 - top_inset - bottom_clearance).max(row_height as f64);
+            let current_global_px = self.global_scroll_offset_y();
+
+            let target_global_px = match strategy {
+                ScrollStrategy::Top => item_top_px - top_inset,
+                ScrollStrategy::Center => {
+                    let visible_top_px = current_global_px + top_inset;
+                    let visible_bottom_px =
+                        current_global_px + (viewport_h as f64 - bottom_clearance);
+                    // Visibility-first: keep scroll stationary when the full row is already clear
+                    // of both Sticky Scroll and bottom clearance (e.g. clicking a visible gutter
+                    // line or stepping between visible rows must not recenter away from pointer).
+                    if item_top_px >= visible_top_px - 0.01
+                        && item_bottom_px <= visible_bottom_px + 0.01
+                    {
+                        return;
+                    }
+                    item_top_px - top_inset - (usable_h - row_height as f64) * 0.5
+                }
+                ScrollStrategy::Bottom => {
+                    if visible_target + 1 >= visible_total {
+                        max_global_px
+                    } else {
+                        item_bottom_px - (viewport_h as f64 - bottom_clearance)
+                    }
+                }
+                ScrollStrategy::Nearest => {
+                    let visible_top_px = current_global_px + top_inset;
+                    let visible_bottom_px =
+                        current_global_px + (viewport_h as f64 - bottom_clearance);
+                    if item_top_px < visible_top_px - 0.01 {
+                        item_top_px - top_inset
+                    } else if item_bottom_px > visible_bottom_px + 0.01 {
+                        item_bottom_px - (viewport_h as f64 - bottom_clearance)
+                    } else {
+                        return;
+                    }
+                }
+            };
+            if (target_global_px.clamp(0.0, max_global_px) - current_global_px).abs() <= 0.25 {
+                return;
+            }
+            self.scroll_unwrapped_to_global_px(
+                target_global_px,
+                visible_total,
+                row_height,
+                bottom_pad,
+            );
+            return;
+        }
+        let sticky_rows = (sticky_inset_px / row_height).ceil() as usize;
         self.source_list_origin = source_list_origin_for_target(visible_total, visible_target);
         let local_idx = visible_target.saturating_sub(self.source_list_origin);
-        self.scroll_handle.scroll_to_item(local_idx, strategy);
+        self.scroll_handle
+            .scroll_to_item_with_offset(local_idx, strategy, sticky_rows);
     }
 
     /// Slides `source_list_origin` and compensates `scroll_offset_y` when wheel scrolling approaches
@@ -369,6 +462,17 @@ impl SourceSurfaceView {
             || visible_total <= SOURCE_LIST_WINDOW_ROWS
             || !row_height.is_finite()
             || row_height <= 0.0
+        {
+            return false;
+        }
+        // `deferred_scroll_to_item` 尚未由 `UniformList::prepaint` 消费前，`offset.y` 仍停留在旧位置，
+        // 若此刻触发重平衡会把刚跳到文末的 `source_list_origin` 错误拉回顶部方向。
+        if self
+            .scroll_handle
+            .0
+            .borrow()
+            .deferred_scroll_to_item
+            .is_some()
         {
             return false;
         }

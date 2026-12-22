@@ -54,14 +54,30 @@ impl SourceSurfaceView {
             return false;
         }
         let base_revision = self.document.revision();
-        let start_line = self
+        let doc_len = self.document.len();
+        let clamped_start = range.start.min(doc_len);
+        let clamped_end = range.end.min(doc_len);
+        let start_line_u64 = self.document.line_for_offset(clamped_start).unwrap_or(0);
+        let end_line_u64 = self
             .document
-            .line_for_offset(range.start.min(self.document.len()))
-            .unwrap_or(0) as usize;
-        let end_line = self
+            .line_for_offset(clamped_end)
+            .unwrap_or(start_line_u64);
+        let start_line = start_line_u64 as usize;
+        let end_line = end_line_u64 as usize;
+        let edit_starts_at_col0 = self
             .document
-            .line_for_offset(range.end.min(self.document.len()))
-            .unwrap_or(start_line as u64) as usize;
+            .line_range(start_line_u64)
+            .is_some_and(|r| r.start == clamped_start);
+        let edit_ends_at_col0 = self
+            .document
+            .line_range(end_line_u64)
+            .is_some_and(|r| r.start == clamped_end);
+        let start_vis = self.fold_projection.visible_line_for_real(start_line);
+        let old_end_vis = self
+            .fold_projection
+            .visible_line_for_real(end_line)
+            .saturating_add(1)
+            .min(self.fold_projection.visible_line_count());
         let now = Instant::now();
         let expected_before = SourceSelection::collapsed(range.start, SourceAffinity::After);
         let current_selection = self.document.selection();
@@ -113,6 +129,19 @@ impl SourceSurfaceView {
         self.last_observed_revision = self.document.revision();
         self.fold_projection
             .apply_source_edit(range.clone(), start_line, end_line, replacement);
+        self.scrollbars.wrapped_dirty.record_splice(
+            start_vis,
+            old_end_vis,
+            start_vis.saturating_add(1),
+        );
+        super::sticky::shift_scope_headers_for_edit(
+            &mut self.scope_headers,
+            start_line,
+            end_line,
+            edit_starts_at_col0,
+            edit_ends_at_col0,
+            replacement,
+        );
         self.enqueue_recovery_edit(base_revision, range, replacement, Some(selection_after), cx);
         self.after_local_mutation(selection_after, cx);
         true
@@ -231,20 +260,31 @@ impl SourceSurfaceView {
         clamp_grapheme_boundary(text, best_offset, false)
     }
 
-    /// Computes dynamic PageUp/PageDown line step from actual viewport height and row height.
+    /// Computes dynamic PageUp/PageDown line step from actual viewport height minus sticky and
+    /// horizontal-scrollbar insets so paged navigation never overshoots occluded rows.
     #[must_use]
     pub(super) fn viewport_page_step(&self) -> usize {
-        let viewport_h = f32::from(
-            self.scroll_handle
-                .0
-                .borrow()
-                .base_handle
-                .bounds()
-                .size
-                .height,
-        );
+        let viewport_h = if self.soft_wrap_enabled() {
+            f32::from(self.wrapped_list_state.viewport_bounds().size.height)
+        } else {
+            f32::from(
+                self.scroll_handle
+                    .0
+                    .borrow()
+                    .base_handle
+                    .bounds()
+                    .size
+                    .height,
+            )
+        };
         if viewport_h > 1.0 && self.source_row_height.is_finite() && self.source_row_height > 0.0 {
-            (viewport_h / self.source_row_height).floor().max(1.0) as usize
+            let bottom_inset = if !self.soft_wrap_enabled() && self.scrollbars.h_track.is_some() {
+                super::scrollbars::HORIZONTAL_SCROLLBAR_HEIGHT
+            } else {
+                0.0
+            };
+            let usable_h = (viewport_h - self.effective_sticky_inset_px() - bottom_inset).max(0.0);
+            (usable_h / self.source_row_height).floor().max(1.0) as usize
         } else {
             24
         }
@@ -394,7 +434,7 @@ impl SourceSurfaceView {
         self.typing_group = None;
         self.preferred_visual_x = None;
         self.last_observed_revision = self.document.revision();
-        self.fold_snapshot_revision = None;
+        self.mark_wrapped_full_remeasure_and_invalidate_scopes();
         self.enqueue_recovery_action(
             RecoveryAction::Transaction(transaction),
             Some(selection_after),
