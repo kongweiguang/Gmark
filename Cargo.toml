@@ -2,7 +2,7 @@
 
 [package]
 name = "gmark"
-version = "0.2.26"
+version = "0.2.27"
 edition = "2024"
 rust-version = "1.98"
 authors = ["kongweiguang"]
