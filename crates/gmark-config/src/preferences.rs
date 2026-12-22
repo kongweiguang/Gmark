@@ -539,7 +539,7 @@ impl Default for AppPreferences {
             markdown_style_id: DEFAULT_MARKDOWN_STYLE_ID.into(),
             visual_accessibility: VisualAccessibilityPreferences::default(),
             show_table_headers: true,
-            show_hidden_files: false,
+            show_hidden_files: true,
             image_paste_behavior: ImagePasteBehavior::None,
             media_display: MediaDisplayPreferences::default(),
             auto_save: AutoSavePreference::Off,

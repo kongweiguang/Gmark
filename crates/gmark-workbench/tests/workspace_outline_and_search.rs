@@ -419,23 +419,23 @@ fn tree_filter_search_and_sidebar_slot_session_metadata_work_end_to_end(cx: &mut
         &AtomicBool::new(false),
     )
     .expect("scan");
-    assert!(
-        !default_scan
-            .all_files
-            .iter()
-            .any(|p| p.ends_with("HEAD") || p.ends_with(".env"))
-    );
-    let hidden_scan = scan_workspace(
+    assert!(default_scan.all_files.iter().any(|p| p.ends_with(".env")));
+    assert!(!default_scan.all_files.iter().any(|p| p.ends_with("HEAD")));
+    let hidden_off_scan = scan_workspace(
         temp.path(),
         &WorkspaceScanOptions {
-            show_hidden_files: true,
+            show_hidden_files: false,
             ..WorkspaceScanOptions::default()
         },
         &AtomicBool::new(false),
     )
-    .expect("hidden scan");
-    assert!(hidden_scan.all_files.iter().any(|p| p.ends_with(".env")));
-    assert!(!hidden_scan.all_files.iter().any(|p| p.ends_with("HEAD")));
+    .expect("hidden off scan");
+    assert!(
+        !hidden_off_scan
+            .all_files
+            .iter()
+            .any(|p| p.ends_with("HEAD") || p.ends_with(".env"))
+    );
 
     let created = Arc::new(Mutex::new(Vec::new()));
     let mut registry = PluginFactoryRegistry::new();
@@ -480,6 +480,7 @@ fn tree_filter_search_and_sidebar_slot_session_metadata_work_end_to_end(cx: &mut
         });
         sidebar.update(cx, |view, cx| {
             let rows = view.visible_rows(cx);
+            assert!(rows.iter().any(|r| r.label == ".env"));
             assert!(rows.iter().any(|r| r.label == "README.md"));
             assert!(rows.iter().any(|r| r.label == "binary.dat"));
             view.set_active_tab(WorkspaceSidebarTab::Search, cx);
@@ -491,9 +492,13 @@ fn tree_filter_search_and_sidebar_slot_session_metadata_work_end_to_end(cx: &mut
 
     visual_cx.update(|window, cx| {
         let hits = sidebar.read(cx).search_results().to_vec();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].line, 2);
-        sidebar.update(cx, |view, cx| view.open_search_match(&hits[0], window, cx));
+        assert_eq!(hits.len(), 2);
+        let readme_hit = hits
+            .iter()
+            .find(|h| h.path.ends_with("README.md"))
+            .expect("README.md hit");
+        assert_eq!(readme_hit.line, 2);
+        sidebar.update(cx, |view, cx| view.open_search_match(readme_hit, window, cx));
     });
     visual_cx.run_until_parked();
 

@@ -305,6 +305,12 @@ fn reveal_missing_or_hidden_file_reaches_terminal_state(cx: &mut TestAppContext)
     fs::write(root.join("visible.txt"), "visible").expect("visible");
     fs::write(root.join(".hidden.txt"), "hidden").expect("hidden");
     let (sidebar, visual_cx) = sidebar_for_root(cx, &root);
+    visual_cx.update(|_window, cx| {
+        sidebar.update(cx, |view, cx| {
+            view.set_show_hidden_files(false, cx);
+        });
+    });
+    visual_cx.run_until_parked();
     let missing = normalize_workspace_path(&root.join("missing.txt"));
     let hidden = normalize_workspace_path(&root.join(".hidden.txt"));
     visual_cx.update(|_window, cx| {

@@ -536,7 +536,7 @@ fn preferences_store_concurrent_settings_and_recent_commands_never_clobber() -> 
     // Simulate concurrent Settings mutation and command MRU patch before flush.
     let rev1 = store.mutate(|prefs| {
         prefs.editor_font_size = 19;
-        prefs.show_hidden_files = true;
+        prefs.show_hidden_files = false;
     });
     let (flushed_rev, _snap) = store.begin_flush().expect("should begin flush");
     assert_eq!(flushed_rev, rev1);
@@ -566,7 +566,7 @@ fn preferences_store_concurrent_settings_and_recent_commands_never_clobber() -> 
 
     let reloaded = read_app_preferences_with_dirs(&dirs)?;
     assert_eq!(reloaded.editor_font_size, 19);
-    assert!(reloaded.show_hidden_files);
+    assert!(!reloaded.show_hidden_files);
     assert_eq!(
         reloaded.recent_editing_commands,
         vec!["bold", "italic", "code", "link", "heading"]

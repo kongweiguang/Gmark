@@ -181,7 +181,7 @@ impl EditorSettings {
     pub(crate) fn show_hidden_files(cx: &App) -> bool {
         cx.try_global::<Self>()
             .map(|settings| settings.state.show_hidden_files)
-            .unwrap_or(false)
+            .unwrap_or(true)
     }
 
     /// 返回运行态自动保存偏好设置。

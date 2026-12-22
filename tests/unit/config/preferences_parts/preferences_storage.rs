@@ -32,7 +32,7 @@ fn editor_preferences_match_product_defaults() {
     assert_eq!(preferences.editor_content_width, 1200);
     assert!(preferences.auto_pair_brackets);
     assert!(preferences.auto_pair_markdown);
-    assert!(!preferences.show_hidden_files);
+    assert!(preferences.show_hidden_files);
     assert!(!preferences.show_tab_bar_actions);
     assert_eq!(
         preferences.resource_insert_behavior(),
@@ -81,7 +81,7 @@ fn partial_or_invalid_preferences_fall_back_by_field() {
     assert_eq!(preferences.image_paste_behavior, ImagePasteBehavior::None);
     assert!(preferences.auto_pair_brackets);
     assert!(preferences.auto_pair_markdown);
-    assert!(!preferences.show_hidden_files);
+    assert!(preferences.show_hidden_files);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -329,7 +329,7 @@ fn saves_and_reads_preferences() {
         markdown_style_id: gmark_config::DEFAULT_MARKDOWN_STYLE_ID.into(),
         visual_accessibility: Default::default(),
         show_table_headers: false,
-        show_hidden_files: true,
+        show_hidden_files: false,
         image_paste_behavior: ImagePasteBehavior::CopyToAssetsFolder,
         media_display: gmark_config::MediaDisplayPreferences::default(),
         auto_save: AutoSavePreference::AfterDelay,
@@ -371,7 +371,7 @@ fn saves_and_reads_preferences() {
     assert!(!text.contains("default_theme_id"));
     assert!(text.contains("show_table_headers = false"));
     assert!(text.contains("[workspace]"));
-    assert!(text.contains("show_hidden_files = true"));
+    assert!(text.contains("show_hidden_files = false"));
     assert!(text.contains("resource_insert_behavior = \"copy_to_assets_folder\""));
     assert!(text.contains("image_paste_behavior = \"copy_to_assets_folder\""));
     assert!(text.contains("auto_save = \"after_delay\""));

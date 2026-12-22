@@ -49,7 +49,7 @@ async fn apply_preferences_live_updates_theme_style_typography_and_media_prefs(
             editor_font_size: 19,
             editor_line_height_percent: 175,
             editor_content_width: 1080,
-            show_hidden_files: true,
+            show_hidden_files: false,
             media_display: gmark_config::MediaDisplayPreferences {
                 image_mode: gmark_config::ImageDisplayMode::Card,
                 video_audio_mode: gmark_config::AttachmentDisplayMode::Link,
@@ -67,7 +67,7 @@ async fn apply_preferences_live_updates_theme_style_typography_and_media_prefs(
             "editorial"
         );
         assert_eq!(cx.global::<ThemeManager>().current().typography.text_size, 19.0);
-        assert!(EditorSettings::show_hidden_files(cx));
+        assert!(!EditorSettings::show_hidden_files(cx));
         assert_eq!(
             EditorSettings::media_display(cx).image_mode,
             gmark_config::ImageDisplayMode::Card

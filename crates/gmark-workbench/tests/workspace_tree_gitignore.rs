@@ -140,7 +140,10 @@ fn collapsed_ignored_directory_with_thousands_of_files_does_not_truncate() {
         !result.truncated,
         "ignored target/ must not cause truncation"
     );
-    assert_eq!(result.all_files.len(), 1, "only main.rs in all_files");
+    assert_eq!(
+        relative_files(root, &result.all_files),
+        vec![".gitignore", "main.rs"]
+    );
 
     let target_node = find_node(&result.tree, "target").expect("target in tree");
     assert!(target_node.ignored);
@@ -263,19 +266,19 @@ fn show_hidden_files_controls_dot_entries_independently_of_gitignore() {
     fs::write(root.join("visible.txt"), "visible").expect("visible");
 
     // Hidden files off: dot entries are hidden entirely.
-    let hidden_off = scan(root, &WorkspaceScanOptions::default());
+    let hidden_off = scan(
+        root,
+        &WorkspaceScanOptions {
+            show_hidden_files: false,
+            ..WorkspaceScanOptions::default()
+        },
+    );
     assert!(find_node(&hidden_off.tree, ".agents").is_none());
     assert!(find_node(&hidden_off.tree, ".env").is_none());
     assert!(find_node(&hidden_off.tree, "visible.txt").is_some());
 
-    // Hidden files on: dot entries appear, with accurate ignored flags.
-    let hidden_on = scan(
-        root,
-        &WorkspaceScanOptions {
-            show_hidden_files: true,
-            ..WorkspaceScanOptions::default()
-        },
-    );
+    // Hidden files on (default): dot entries appear, with accurate ignored flags.
+    let hidden_on = scan(root, &WorkspaceScanOptions::default());
     let agents = find_node(&hidden_on.tree, ".agents").expect(".agents visible");
     assert!(agents.ignored, ".agents matches .gitignore");
     let env = find_node(&hidden_on.tree, ".env").expect(".env visible");

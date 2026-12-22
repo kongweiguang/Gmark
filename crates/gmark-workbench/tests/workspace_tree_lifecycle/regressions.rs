@@ -85,6 +85,12 @@ fn hidden_file_creation_when_hidden_files_hidden_does_not_insert_dangling_node(
     let root = temp.path().to_path_buf();
     fs::write(root.join("visible.md"), "visible").expect("visible");
     let (sidebar, visual_cx) = sidebar_for_root(cx, &root);
+    visual_cx.update(|_window, cx| {
+        sidebar.update(cx, |view, cx| {
+            view.set_show_hidden_files(false, cx);
+        });
+    });
+    visual_cx.run_until_parked();
     let root_norm = normalize_workspace_path(&root);
 
     visual_cx.update(|window, cx| {

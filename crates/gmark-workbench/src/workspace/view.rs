@@ -246,7 +246,7 @@ impl WorkspaceSidebarView {
             render_width_override: Cell::new(None),
             slot_mirror: Arc::new(Mutex::new(WorkspaceSlotMirror::default())),
             active_tab: WorkspaceSidebarTab::Files,
-            show_hidden_files: false,
+            show_hidden_files: true,
             scan_max_entries: WORKSPACE_SCAN_MAX_ENTRIES,
             has_visible_truncated_dir: false,
             truncated_dir_ids: HashSet::new(),

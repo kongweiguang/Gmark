@@ -55,10 +55,11 @@ pub struct WorkspaceScanOptions {
 }
 
 impl Default for WorkspaceScanOptions {
-    /// Creates bounded defaults with hidden files excluded and `.gitignore` evaluation enabled.
+    /// Creates bounded defaults with dot-prefixed hidden files/folders included
+    /// (`.git` metadata remains excluded) and `.gitignore` evaluation enabled.
     fn default() -> Self {
         Self {
-            show_hidden_files: false,
+            show_hidden_files: true,
             exclude_gitignored_from_file_index: true,
             max_entries: WORKSPACE_SCAN_MAX_ENTRIES,
             max_depth: WORKSPACE_SCAN_MAX_DEPTH,
