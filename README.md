@@ -181,7 +181,7 @@ In **Files & Opening Modes**, you can choose default views independently for Mar
   <img
     src="assets/screenshots/gmark-settings.png"
     width="1040"
-    alt="Gmark v0.2.25 Settings page with ten sections in three groups on the left and default opening modes per format on the right"
+    alt="Gmark v0.2.26 Settings page with ten sections in three groups on the left and default opening modes per format on the right"
   />
 </p>
 
@@ -199,7 +199,7 @@ In **Files & Opening Modes**, you can choose default views independently for Mar
 | **Media & Previews** | Bitmap zoom preview, SVG source and live preview, native PDF reading, trackpad pinch-to-zoom & `Ctrl`/`Cmd`+wheel zoom across views, drag-and-drop, and asset insertion. |
 | **Export** | Markdown exports to HTML, offline Typst PDF/PNG (default, Paper-Light theme with optional editor-theme follow and optional Chromium/Edge engine), or `.typ` source; Typst exports offline to PDF, PNG, SVG, or Markdown (`.md`). |
 | **Save & Recovery** | Optional delayed auto-save, external change detection, atomic writes, crash recovery, and conflict protection. |
-| **Customization** | Six built-in theme families — Gmark (default), Paper, Xcode, Fleet, Obsidian, and Claude — in Light, Dark, or System mode. Supports importing theme packs, Markdown style packs, and language packs, plus visual accessibility options. |
+| **Customization** | Six built-in theme families — Gmark (default), Paper, Xcode, Fleet, Obsidian, and Claude — in Light, Dark, or System mode. Supports declarative theme packs, Markdown style packs, language packs, snippets, export templates, live pack reload, built-in plugin toggles, and visual accessibility options. |
 
 PDF and PNG export work completely offline out of the box via the built-in Typst engine. When switching to the optional Browser engine in Settings for documents with complex raw HTML, Chrome, Chromium, or Edge is used locally (with automatic fallback across installed Chromium-based browsers on Windows).
 

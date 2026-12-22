@@ -181,7 +181,7 @@ PDF 以只读方式按页渲染，可缩放、适应宽度或页面、全文搜�
   <img
     src="assets/screenshots/gmark-settings.png"
     width="1040"
-    alt="Gmark v0.2.25 设置页左侧为三组十个分区，右侧的「文件与打开方式」按文件格式列出默认视图"
+    alt="Gmark v0.2.26 设置页左侧为三组十个分区，右侧的「文件与打开方式」按文件格式列出默认视图"
   />
 </p>
 
@@ -199,7 +199,7 @@ PDF 以只读方式按页渲染，可缩放、适应宽度或页面、全文搜�
 | **资源与预览** | 位图缩放、SVG 源码与预览、原生 PDF 阅读、跨视图触摸板双指捏合与 `Ctrl`/`Cmd`+滚轮缩放、拖放和资源插入。 |
 | **导出** | Markdown 支持导出 HTML、内置离线 Typst PDF/PNG（默认纸张浅色主题，可选跟随编辑器主题或切换浏览器后端）与 `.typ` 源码；Typst 支持离线导出 PDF、PNG、SVG 与 Markdown（`.md`）。 |
 | **保存与恢复** | 可选延时自动保存、外部修改检查、原子写回、异常退出恢复和冲突保护。 |
-| **个性化** | 内置 Gmark（默认）、Paper、Xcode、Fleet、Obsidian、Claude 六个主题家族，可选浅色、深色或跟随系统。可导入主题包、Markdown 样式包和语言包，也可调整视觉无障碍选项。 |
+| **个性化** | 内置 Gmark（默认）、Paper、Xcode、Fleet、Obsidian、Claude 六个主题家族，可选浅色、深色或跟随系统。支持声明式主题包、Markdown 样式包、语言包、代码片段、导出模板、热重载与内置插件开关，也可调整视觉无障碍选项。 |
 
 PDF 和 PNG 导出默认通过内置 Typst 引擎完全离线完成，无需外部浏览器；在设置中为复杂原生 HTML 文档切换为浏览器后端时，将调用本机 Chrome、Chromium 或 Edge（Windows 下首选浏览器启动失败时会自动尝试其他已安装的 Chromium 系浏览器）。
 
