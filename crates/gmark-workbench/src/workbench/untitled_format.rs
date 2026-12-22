@@ -8,12 +8,12 @@
 use gmark_document_core::{FormatId, SourceSelection};
 use gmark_document_runtime::DocumentLease;
 use gmark_plugin_sdk::UntitledTarget;
+use gmark_source_tools::SourceLanguage;
 use gpui::{App, Context, SharedString, Window};
 
 use crate::chrome::{LanguageControl, language_picker_payload, untitled_document_formats};
 use crate::contracts::{
-    AnyPaneItem, CommandDispatchResult, DocumentCommand, DocumentOpenRequest, NoticeLevel,
-    StatusBarContribution,
+    AnyPaneItem, CommandDispatchResult, DocumentOpenRequest, NoticeLevel, StatusBarContribution,
 };
 use crate::i18n::{current_i18n, is_chinese_strings};
 use crate::pane_tree::{PaneId, TabId};
@@ -59,7 +59,7 @@ fn localized_notice(cx: &App, chinese: &str, english: &str) -> SharedString {
     }
 }
 
-/// 判断状态栏标签是否已与目标源码语言载荷语义等价（避免同语言重复派发）。
+/// 判断状态栏标签或规范语言名是否与目标源码语言载荷语义等价。
 fn language_label_equals_payload(label: &str, payload: &str) -> bool {
     let label = label.trim().to_ascii_lowercase();
     let payload = payload.trim().to_ascii_lowercase();
@@ -68,11 +68,23 @@ fn language_label_equals_payload(label: &str, payload: &str) -> bool {
     }
     matches!(
         (label.as_str(), payload.as_str()),
-        ("plain text", "plaintext")
-            | ("plaintext", "plain text")
+        ("plain text", "plaintext" | "text")
+            | ("plaintext" | "text", "plain text")
+            | ("plaintext", "text")
+            | ("text", "plaintext")
             | ("json lines", "jsonlines")
             | ("jsonl", "jsonlines")
     )
+}
+
+/// 同步释放候选视图集合持有的共享租约，避免 GPUI 延后回收造成假跨窗口阻塞。
+fn release_candidate_leases(
+    candidates: &[(PaneId, TabId, AnyPaneItem, Option<SourceSelection>)],
+    cx: &mut App,
+) {
+    for (_, _, candidate, _) in candidates {
+        candidate.release_replaced_lease(cx);
+    }
 }
 
 impl Workbench {
@@ -296,6 +308,9 @@ impl Workbench {
     }
 
     /// 处理目标格式与当前格式相同的快速路径（无视图重建）。
+    ///
+    /// 事务期内由工作台统一提交唯一一次恢复重绑定；各本地分屏视图均通过无恢复副作用的语言钩子同步，
+    /// 并在任一视图拒收或恢复重绑定失败时按切换前快照全量回滚。
     fn execute_same_format_fast_path(
         &mut self,
         focused_item: &AnyPaneItem,
@@ -308,35 +323,74 @@ impl Workbench {
         if *target_fmt != FormatId::PLAIN_TEXT {
             return CommandDispatchResult::Handled;
         }
-        let current_label = focused_item.status_bar_contribution(cx).language_label;
-        let payload = target_lang.unwrap_or("plaintext");
-        if current_label
-            .as_deref()
-            .is_some_and(|label| language_label_equals_payload(label, payload))
+        let plain_text_payload = language_picker_payload(SourceLanguage::PlainText);
+        let payload = target_lang.unwrap_or(plain_text_payload);
+        let recovery_lang = target_lang.or(Some(plain_text_payload));
+        // 仅当底层确认语言等价且已为手动覆盖时才跳过；避免用户显式选择自动检测语言（如 shebang）
+        // 时误判为无操作而未能锁定 `source_language_manual`（影响另存为建议扩展名）。
+        if let Some((current_lang, manual)) = focused_item.source_language_state(cx)
+            && manual
+            && language_label_equals_payload(&current_lang, payload)
         {
             return CommandDispatchResult::Handled;
         }
-        // 目标为 PLAIN_TEXT 格式本体时若当前仍是手动语言，清空为纯文本；否则切换到目标源码语言。
-        for (_, _, item) in local_items {
-            let _ = item.dispatch_command(
-                DocumentCommand::SetSourceLanguage(payload.to_owned()),
-                window,
-                cx,
-            );
+        let prior_states: Vec<(&AnyPaneItem, Option<(String, bool)>)> = local_items
+            .iter()
+            .map(|(_, _, item)| (item, item.source_language_state(cx)))
+            .collect();
+        for (idx, (item, _)) in prior_states.iter().enumerate() {
+            let result = item.apply_source_language_without_recovery(payload, true, window, cx);
+            if result != CommandDispatchResult::Handled {
+                for (prev_item, prev_state) in prior_states.iter().take(idx) {
+                    if let Some((prev_lang, prev_manual)) = prev_state {
+                        let _ = prev_item.apply_source_language_without_recovery(
+                            prev_lang,
+                            *prev_manual,
+                            window,
+                            cx,
+                        );
+                    }
+                }
+                let reason = match result {
+                    CommandDispatchResult::Unsupported(reason) => reason,
+                    CommandDispatchResult::Ignored => "command ignored".to_owned(),
+                    CommandDispatchResult::Handled => String::new(),
+                };
+                let msg = localized_notice(
+                    cx,
+                    &format!("切换源码语言失败，已保持原状：{reason}"),
+                    &format!("Failed to switch source language; kept previous state: {reason}"),
+                );
+                self.push_notice(NoticeLevel::Warning, msg, cx);
+                cx.notify();
+                return CommandDispatchResult::Ignored;
+            }
         }
         let active_mode = focused_item
             .active_mode(cx)
             .map(|mode| mode.as_str())
             .unwrap_or("source");
         if let Err(err) =
-            focused_item.commit_recovery_format_rebind(target_fmt, Some(payload), active_mode, cx)
+            focused_item.commit_recovery_format_rebind(target_fmt, recovery_lang, active_mode, cx)
         {
+            for (prev_item, prev_state) in &prior_states {
+                if let Some((prev_lang, prev_manual)) = prev_state {
+                    let _ = prev_item.apply_source_language_without_recovery(
+                        prev_lang,
+                        *prev_manual,
+                        window,
+                        cx,
+                    );
+                }
+            }
             let msg = localized_notice(
                 cx,
-                &format!("同步恢复元数据失败：{err}"),
-                &format!("Failed to sync recovery metadata: {err}"),
+                &format!("同步恢复元数据失败，已回滚语言切换：{err}"),
+                &format!("Failed to sync recovery metadata; rolled back language switch: {err}"),
             );
             self.push_notice(NoticeLevel::Warning, msg, cx);
+            cx.notify();
+            return CommandDispatchResult::Ignored;
         }
         cx.notify();
         CommandDispatchResult::Handled
@@ -385,6 +439,8 @@ impl Workbench {
             {
                 Ok(candidate) => {
                     if candidate.shared_document_id(cx) != Some(doc_id) {
+                        candidate.release_replaced_lease(cx);
+                        release_candidate_leases(&candidates, cx);
                         drop(candidate);
                         drop(candidates);
                         let msg = localized_notice(
@@ -398,6 +454,7 @@ impl Workbench {
                     candidates.push((*pane_id, *tab_id, candidate, *selection));
                 }
                 Err(err) => {
+                    release_candidate_leases(&candidates, cx);
                     drop(candidates);
                     let msg = localized_notice(
                         cx,
@@ -411,24 +468,57 @@ impl Workbench {
         }
         let (Some(focused_idx), Some(focused_old_item)) = (focused_candidate_idx, focused_old_item)
         else {
+            release_candidate_leases(&candidates, cx);
             drop(candidates);
             return CommandDispatchResult::Ignored;
         };
 
-        if let Some(payload) = target_lang {
+        let plain_text_payload = language_picker_payload(SourceLanguage::PlainText);
+        // 目标为 PLAIN_TEXT 本体时同样统一规范载荷为 `"text"` 并锁定为手动覆盖，
+        // 避免含 shebang 等特征文本在跨格式切回纯文本或恢复回放时被误重新识别为代码语言。
+        let recovery_lang =
+            target_lang.or((target_fmt == FormatId::PLAIN_TEXT).then_some(plain_text_payload));
+        if let Some(payload) = recovery_lang {
             for (_, _, candidate, _) in &candidates {
-                let _ = candidate.dispatch_command(
-                    DocumentCommand::SetSourceLanguage(payload.to_owned()),
-                    window,
-                    cx,
-                );
+                let result =
+                    candidate.apply_source_language_without_recovery(payload, true, window, cx);
+                if result != CommandDispatchResult::Handled {
+                    release_candidate_leases(&candidates, cx);
+                    drop(candidates);
+                    let reason = match result {
+                        CommandDispatchResult::Unsupported(reason) => reason,
+                        CommandDispatchResult::Ignored => "command ignored".to_owned(),
+                        CommandDispatchResult::Handled => String::new(),
+                    };
+                    let msg = localized_notice(
+                        cx,
+                        &format!("初始化目标源码语言失败，已回滚格式切换：{reason}"),
+                        &format!(
+                            "Failed to initialize target source language; rolled back format switch: {reason}"
+                        ),
+                    );
+                    self.push_notice(NoticeLevel::Warning, msg, cx);
+                    return CommandDispatchResult::Ignored;
+                }
             }
         }
 
-        // 先重绑底层格式并保留原格式以便恢复队列拒收时回滚；
-        // 随后在丢弃旧视图前提交恢复元数据，使 Markdown 等旧插件先撤销防抖定时器并写入最新快照。
+        // 先重绑底层格式并保留旧格式/旧语言/旧模式以便恢复提交或视图替换失败时完整回滚；
+        // 随后在丢弃旧视图前提交恢复元数据，使旧视图仅在成功时撤销防抖并写入最新快照。
         let old_fmt = focused_old_item.format_id();
+        let old_active_mode = focused_old_item
+            .active_mode(cx)
+            .map(|mode| mode.as_str())
+            .unwrap_or("source");
+        let old_recovery_lang = if old_fmt == FormatId::PLAIN_TEXT {
+            focused_old_item
+                .source_language_state(cx)
+                .and_then(|(lang, manual)| manual.then_some(lang))
+        } else {
+            None
+        };
         if let Err(err) = handle.rebind_resident_format(target_fmt.clone()) {
+            release_candidate_leases(&candidates, cx);
             drop(candidates);
             let msg = localized_notice(
                 cx,
@@ -445,11 +535,12 @@ impl Workbench {
             .unwrap_or("source");
         if let Err(err) = focused_old_item.commit_recovery_format_rebind(
             &target_fmt,
-            target_lang,
+            recovery_lang,
             active_mode,
             cx,
         ) {
             let _ = handle.rebind_resident_format(old_fmt);
+            release_candidate_leases(&candidates, cx);
             drop(candidates);
             let msg = localized_notice(
                 cx,
@@ -464,6 +555,10 @@ impl Workbench {
             .iter()
             .filter_map(|(_, _, item, sel)| sel.map(|s| (item.clone(), s)))
             .collect();
+        let candidate_handles: Vec<AnyPaneItem> = candidates
+            .iter()
+            .map(|(_, _, item, _)| item.clone())
+            .collect();
         let replacements: Vec<(PaneId, TabId, AnyPaneItem)> = candidates
             .into_iter()
             .map(|(pane_id, tab_id, item, _)| (pane_id, tab_id, item))
@@ -471,15 +566,39 @@ impl Workbench {
         let old_items = match self.replace_tab_items(replacements, window, cx) {
             Ok(old) => old,
             Err(err) => {
-                let msg = localized_notice(
+                let _ = handle.rebind_resident_format(old_fmt.clone());
+                let rollback_res = focused_old_item.commit_recovery_format_rebind(
+                    &old_fmt,
+                    old_recovery_lang.as_deref(),
+                    old_active_mode,
                     cx,
-                    &format!("批量替换标签视图失败：{err}"),
-                    &format!("Failed to replace pane tab items: {err}"),
                 );
+                for candidate in &candidate_handles {
+                    candidate.release_replaced_lease(cx);
+                }
+                drop(candidate_handles);
+                drop(restore_targets);
+                let msg = match rollback_res {
+                    Ok(()) => localized_notice(
+                        cx,
+                        &format!("批量替换标签视图失败，已回滚格式切换：{err}"),
+                        &format!("Failed to replace pane tab items; rolled back switch: {err}"),
+                    ),
+                    Err(rollback_err) => localized_notice(
+                        cx,
+                        &format!(
+                            "批量替换标签视图失败且恢复元数据回滚失败：{err}；回滚错误：{rollback_err}"
+                        ),
+                        &format!(
+                            "Failed to replace pane tab items and failed to roll back recovery metadata: {err}; rollback error: {rollback_err}"
+                        ),
+                    ),
+                };
                 self.push_notice(NoticeLevel::Warning, msg, cx);
                 return CommandDispatchResult::Ignored;
             }
         };
+        drop(candidate_handles);
         for (new_item, selection) in restore_targets {
             new_item.restore_source_selection(selection, cx);
         }

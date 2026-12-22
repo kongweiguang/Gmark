@@ -6,6 +6,8 @@
 mod common;
 #[path = "untitled_format_switch/fixture.rs"]
 mod fixture;
+#[path = "untitled_format_switch/recovery_and_picker.rs"]
+mod recovery_and_picker;
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, atomic::Ordering};
@@ -18,7 +20,7 @@ use gmark_workbench::{
     NoticeLevel, PaneSplitDirection, PaneTabEntry, PaneTree, SaveAsPromptRequest, TabId,
     TransientOverlayState, Workbench,
 };
-use gpui::{TestAppContext, px, size};
+use gpui::{AppContext as _, InteractiveElement as _, TestAppContext, px, size};
 
 use common::init_test_app;
 use fixture::{SwitchablePaneItem, build_factories, make_shared_doc, sel};
@@ -479,73 +481,4 @@ fn searchable_picker_filters_handles_space_empty_enter_and_escape(cx: &mut TestA
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(wb.read_with(vcx, |wb, _| wb.overlays().transient().is_none()));
     assert!(vcx.update(|window, cx| window.focused(cx) == Some(editor_focus)));
-}
-
-/// 同格式快速路径：`PLAIN_TEXT` 切换源码语言与清空回纯文本不触发重建且同步恢复元数据。
-#[gpui::test]
-fn same_format_fast_path_updates_language_without_rebuilding_views(cx: &mut TestAppContext) {
-    init_test_app(cx);
-    let (doc, lease) = make_shared_doc("Untitled", "fn main() {}");
-    let (factories, _) = build_factories(Arc::clone(&doc), None);
-    let (wb, vcx) = cx.add_window_view(|_window, cx| Workbench::with_factories(factories, cx));
-
-    let (item_id, item) = vcx.update(|_window, cx| {
-        let item = SwitchablePaneItem::new_with_lease(
-            FormatId::PLAIN_TEXT,
-            Arc::clone(&doc),
-            lease,
-            "source",
-            cx,
-        );
-        let id = item.item_id();
-        wb.update(cx, |wb, cx| {
-            wb.open_item_in_focused_pane(item.clone().into_any(), cx)
-                .expect("open");
-        });
-        (id, item)
-    });
-
-    vcx.update(|window, cx| {
-        wb.update(cx, |wb, cx| {
-            assert_eq!(
-                wb.dispatch_document_command(
-                    DocumentCommand::SetUntitledTarget(UntitledTarget::SourceLanguage(
-                        gmark_source_tools::SourceLanguage::Rust
-                    )),
-                    window,
-                    cx,
-                ),
-                gmark_workbench::CommandDispatchResult::Handled
-            );
-            assert_eq!(
-                wb.dispatch_document_command(
-                    DocumentCommand::SetUntitledTarget(UntitledTarget::Format(
-                        FormatId::PLAIN_TEXT
-                    )),
-                    window,
-                    cx,
-                ),
-                gmark_workbench::CommandDispatchResult::Handled
-            );
-        });
-    });
-
-    vcx.read(|cx| {
-        assert_eq!(
-            wb.read(cx).focused_item().expect("focused").item_id(),
-            item_id
-        );
-        let cmds = item.state.lock().expect("state").commands.clone();
-        assert_eq!(
-            cmds,
-            vec![
-                DocumentCommand::SetSourceLanguage("rust".to_owned()),
-                DocumentCommand::SetSourceLanguage("plaintext".to_owned()),
-            ]
-        );
-        let commits = doc.lock().expect("doc").recovery_commits.clone();
-        assert_eq!(commits.len(), 2);
-        assert_eq!(commits[0].1.as_deref(), Some("rust"));
-        assert_eq!(commits[1].1.as_deref(), Some("plaintext"));
-    });
 }

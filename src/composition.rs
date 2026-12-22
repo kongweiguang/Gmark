@@ -28,11 +28,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 use anyhow::Result;
-use gmark_application::{
-    DocumentPluginRegistry, OpenEntryPoint, OpenRouteOutcome, OpenRouter,
-    is_known_unsupported_binary_extension,
-};
-use gmark_document_core::{FormatRegistry, LoadingPolicy, StorageClass};
+use gmark_application::{DocumentPluginRegistry, OpenEntryPoint, OpenRouter};
+use gmark_document_core::{FormatRegistry, LoadingPolicy};
 use gmark_plugin_markdown::{
     MarkdownOpenOptions, SharedMarkdownViewState, SharedRenderAssetManager,
     WorkspaceMarkdownProvider,
@@ -68,7 +65,8 @@ use ports::build_menu_bar;
 use ports::{
     ChromeSlotInputs, CompositionProbePort, CompositionReaderPort, SystemTrashPort,
     build_chrome_slot, build_quick_open_view, build_shell_action_callback,
-    collect_quick_open_candidates, sync_active_file_path_to_sidebar,
+    classify_local_link_support, collect_quick_open_candidates, open_local_resource_with_notice,
+    sync_active_file_path_to_sidebar,
 };
 use update_wiring::{
     build_external_folder_drop_handler, build_open_failure_retry_hook,
@@ -444,10 +442,12 @@ impl DesktopComposition {
         let window_id = window.window_handle().window_id();
 
         let show_hidden = crate::preferences::EditorSettings::show_hidden_files(cx);
+        let compact_folders = crate::preferences::EditorSettings::compact_folders(cx);
         let workspace_sidebar = cx.new(|cx| {
             let mut view = WorkspaceSidebarView::new(cx);
             view.set_open(false, cx);
             view.set_show_hidden_files(show_hidden, cx);
+            view.set_compact_folders(compact_folders, cx);
             view.set_trash_port(self.trash_port());
             view.set_workbench(weak_wb.clone(), cx);
             view.set_on_open_folder(Arc::new(move |_window, cx| {
@@ -698,6 +698,22 @@ impl DesktopComposition {
         }
     }
 
+    /// 将最新 `compact_folders` 偏好同步到所有已打开窗口的工作区侧栏。
+    pub(crate) fn sync_compact_folders_to_all_windows(compact_folders: bool, cx: &mut App) {
+        let sidebars: Vec<_> = cx
+            .try_global::<WindowSlotsRegistry>()
+            .map(|r| {
+                r.windows
+                    .values()
+                    .map(|s| s.workspace_sidebar.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for sidebar in sidebars {
+            let _ = sidebar.update(cx, |v, cx| v.set_compact_folders(compact_folders, cx));
+        }
+    }
+
     /// 打开指定窗口的真实 `CommandPaletteView` 浮层（经 `window.defer` 防重入，依据焦点项实时能力门禁）。
     pub(crate) fn open_command_palette_for_window(
         window_id: WindowId,
@@ -730,54 +746,6 @@ impl DesktopComposition {
                 .update(cx, |v, cx| v.open_with_candidates(items, w, cx));
         });
         true
-    }
-}
-
-/// 判断本地路径是否适合在 GMark 应用内标签打开；对未知扩展名预先经 `OpenRouter` 探测以拦截二进制文件。
-fn classify_local_link_support(
-    path: &std::path::Path,
-    formats: &FormatRegistry,
-    router: &OpenRouter,
-    loading_policy: LoadingPolicy,
-) -> (bool, Option<OpenRouteOutcome>) {
-    if path.is_dir() {
-        return (false, None);
-    }
-    if let Some(descriptor) = formats.resolve_by_path(path) {
-        return (
-            descriptor.storage_class != StorageClass::StructuredBundle,
-            None,
-        );
-    }
-    if is_known_unsupported_binary_extension(path) {
-        return (false, None);
-    }
-    let outcome = router.prepare_open_for(OpenEntryPoint::WorkspaceTree, path, loading_policy);
-    if matches!(outcome, OpenRouteOutcome::Unsupported { .. }) {
-        (false, None)
-    } else {
-        (true, Some(outcome))
-    }
-}
-
-/// 回退交由系统默认应用打开本地资源；失败时经工作台状态栏展示本地化错误提示。
-fn open_local_resource_with_notice(
-    workbench: &WeakEntity<Workbench>,
-    path: &std::path::Path,
-    cx: &mut App,
-) {
-    if let Err(error) = gmark_infrastructure::resource_io::open_local_resource(path) {
-        let _ = workbench.update(cx, |wb, cx| {
-            let chinese = cx
-                .try_global::<crate::i18n::I18nManager>()
-                .is_some_and(|i18n| i18n.current_language_id().starts_with("zh"));
-            let prefix = if chinese {
-                "无法打开链接："
-            } else {
-                "Failed to open link: "
-            };
-            wb.show_notice(NoticeLevel::Error, format!("{prefix}{error}"), cx);
-        });
     }
 }
 

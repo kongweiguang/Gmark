@@ -147,8 +147,7 @@ pub fn build_untitled_format_picker_overlay(
             .map(|language| SharedString::from(language_option_id(language)))
             .or_else(|| {
                 available_formats
-                    .iter()
-                    .any(|fmt| *fmt == FormatId::PLAIN_TEXT)
+                    .contains(&FormatId::PLAIN_TEXT)
                     .then(|| SharedString::from(format_option_id(&FormatId::PLAIN_TEXT)))
             })
     } else {
@@ -165,7 +164,7 @@ pub fn build_untitled_format_picker_overlay(
 
     let mut format_section_started = false;
     for fmt in formats {
-        if !available_formats.iter().any(|avail| *avail == fmt) {
+        if !available_formats.contains(&fmt) {
             continue;
         }
         let Some(meta) = untitled_format_meta(&fmt, chinese) else {
@@ -262,6 +261,7 @@ pub fn open_language_picker(workbench: &mut Workbench, cx: &mut Context<Workbenc
     });
     let opened = workbench.open_transient(TransientOverlayState::StatusPicker(picker), cx);
     if opened {
+        workbench.clear_status_picker_runtime();
         workbench.set_status_picker_selected(active_index.or(Some(0)));
     }
     opened

@@ -513,3 +513,158 @@ async fn saved_composite_files_keep_static_language_control(cx: &mut TestAppCont
         .expect("update window");
     });
 }
+
+/// 回归：真实插件 `Rust -> Plain Text` 必须切回规范 `"text"`、建议 `.txt` 并在恢复回放后保持纯文本。
+#[gpui::test]
+async fn real_plugins_rust_to_plain_text_save_as_txt_and_recovery_replay(cx: &mut TestAppContext) {
+    let (_dir, recovery_dir, win, wb) = open_isolated_real_workbench(cx);
+    let typed = "fn back_to_text() {}\n";
+
+    cx.update(|cx| {
+        DesktopComposition::init(cx);
+        win.update(cx, |_, window, cx| {
+            wb.update(cx, |wb, cx| {
+                let item = wb.pane_tree().focused_item().expect("focused item");
+                let handle = item.shared_text_handle(cx).expect("handle");
+                replace_doc_text(&handle, 0..0, typed);
+                assert_eq!(
+                    wb.dispatch_document_command(
+                        DocumentCommand::SetUntitledTarget(UntitledTarget::SourceLanguage(
+                            SourceLanguage::Rust
+                        )),
+                        window,
+                        cx,
+                    ),
+                    CommandDispatchResult::Handled
+                );
+                assert_eq!(
+                    wb.pane_tree()
+                        .focused_item()
+                        .unwrap()
+                        .suggested_save_extension(cx)
+                        .as_deref(),
+                    Some("rs")
+                );
+                assert_eq!(
+                    wb.dispatch_document_command(
+                        DocumentCommand::SetUntitledTarget(UntitledTarget::Format(
+                            FormatId::PLAIN_TEXT
+                        )),
+                        window,
+                        cx,
+                    ),
+                    CommandDispatchResult::Handled,
+                    "Rust -> Plain Text failed; notice={:?}",
+                    wb.chrome_snapshot(cx).notice
+                );
+                let cur = wb.pane_tree().focused_item().unwrap();
+                assert_eq!(cur.format_id(), FormatId::PLAIN_TEXT);
+                assert_eq!(cur.suggested_save_extension(cx).as_deref(), Some("txt"));
+                assert_eq!(
+                    cur.source_language_state(cx),
+                    Some(("text".to_owned(), true))
+                );
+            });
+        })
+        .expect("update window");
+    });
+
+    let doc = wait_for_recovery_doc(&recovery_dir, |doc| {
+        doc.source == typed
+            && doc.format_id.as_deref() == Some("plain_text")
+            && doc.source_language.as_deref() == Some("text")
+    });
+    assert_eq!(doc.source_language.as_deref(), Some("text"));
+
+    let loaded = gmark_infrastructure::recovery::load_recovery_documents(&recovery_dir)
+        .expect("load recovery docs");
+    let recovered = loaded
+        .into_iter()
+        .find(|d| d.source == typed)
+        .expect("recovered doc");
+    let (service, composition) = cx.update(|cx| {
+        let comp = DesktopComposition::ensure(cx);
+        (comp.document_service().clone(), comp)
+    });
+    let prepared = prepare_recovered_document(service, recovered).expect("prepare recovery");
+    let rebuilt_item = cx
+        .update(|cx| {
+            win.update(cx, |_, _window, cx| {
+                build_recovered_item(
+                    prepared,
+                    &composition,
+                    wb.downgrade(),
+                    LoadingPolicy::default(),
+                    cx,
+                )
+            })
+        })
+        .expect("update window")
+        .expect("build recovered item");
+    cx.update(|cx| {
+        assert_eq!(rebuilt_item.format_id(), FormatId::PLAIN_TEXT);
+        assert_eq!(
+            rebuilt_item.suggested_save_extension(cx).as_deref(),
+            Some("txt")
+        );
+        assert_eq!(
+            rebuilt_item.source_language_state(cx),
+            Some(("text".to_owned(), true))
+        );
+    });
+}
+
+/// 回归：含 shebang 的纯文本在用户显式选择自动检测出的语言（Python）后必须锁定 `manual = true` 以建议 `.py`。
+#[gpui::test]
+async fn real_plugins_explicit_shebang_language_marks_manual_for_save_as(cx: &mut TestAppContext) {
+    let (_dir, _recovery_dir, win, wb) = open_isolated_real_workbench(cx);
+    let shebang = "#!/usr/bin/python3\nprint('hello')\n";
+
+    cx.update(|cx| {
+        win.update(cx, |_, window, cx| {
+            wb.update(cx, |wb, cx| {
+                let item = wb.pane_tree().focused_item().expect("focused item");
+                let handle = item.shared_text_handle(cx).expect("handle");
+                replace_doc_text(&handle, 0..0, shebang);
+                assert_eq!(
+                    wb.dispatch_document_command(
+                        DocumentCommand::SetUntitledTarget(UntitledTarget::Format(
+                            FormatId::PLAIN_TEXT
+                        )),
+                        window,
+                        cx,
+                    ),
+                    CommandDispatchResult::Handled
+                );
+                // 若要模拟打开时自动检测 Python，再显式选 Python，此处经 apply_source_language_without_recovery(..., false) 还原自动态。
+                let cur = wb.pane_tree().focused_item().unwrap();
+                assert_eq!(
+                    cur.apply_source_language_without_recovery("python", false, window, cx),
+                    CommandDispatchResult::Handled
+                );
+                assert_eq!(cur.suggested_save_extension(cx), None);
+                assert_eq!(
+                    cur.source_language_state(cx),
+                    Some(("python".to_owned(), false))
+                );
+
+                assert_eq!(
+                    wb.dispatch_document_command(
+                        DocumentCommand::SetUntitledTarget(UntitledTarget::SourceLanguage(
+                            SourceLanguage::Python
+                        )),
+                        window,
+                        cx,
+                    ),
+                    CommandDispatchResult::Handled
+                );
+                assert_eq!(cur.suggested_save_extension(cx).as_deref(), Some("py"));
+                assert_eq!(
+                    cur.source_language_state(cx),
+                    Some(("python".to_owned(), true))
+                );
+            });
+        })
+        .expect("update window");
+    });
+}

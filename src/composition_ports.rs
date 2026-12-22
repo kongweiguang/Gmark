@@ -12,9 +12,10 @@ use std::sync::{
 
 use anyhow::Result;
 use gmark_application::{
-    DocumentEncoding, DocumentProbePort, DocumentReaderPort, OpenRouter, OpenedMarkdown,
+    DocumentEncoding, DocumentProbePort, DocumentReaderPort, OpenEntryPoint, OpenRouteOutcome,
+    OpenRouter, OpenedMarkdown, is_known_unsupported_binary_extension,
 };
-use gmark_document_core::{FormatRegistry, LoadingLimits, LoadingPolicy};
+use gmark_document_core::{FormatRegistry, LoadingLimits, LoadingPolicy, StorageClass};
 use gmark_infrastructure::document_io::LocalDocumentIo;
 use gmark_paged_document::OpenProbe;
 use gmark_workbench::chrome::{
@@ -567,5 +568,53 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
         document_sidebar_open: doc_sidebar_open,
         outline_state: Rc::new(RefCell::new(OutlineSidebarState::default())),
         update_panel,
+    }
+}
+
+/// 判断本地路径是否适合在 GMark 应用内标签打开；对未知扩展名预先经 `OpenRouter` 探测以拦截二进制文件。
+pub(super) fn classify_local_link_support(
+    path: &Path,
+    formats: &FormatRegistry,
+    router: &OpenRouter,
+    loading_policy: LoadingPolicy,
+) -> (bool, Option<OpenRouteOutcome>) {
+    if path.is_dir() {
+        return (false, None);
+    }
+    if let Some(descriptor) = formats.resolve_by_path(path) {
+        return (
+            descriptor.storage_class != StorageClass::StructuredBundle,
+            None,
+        );
+    }
+    if is_known_unsupported_binary_extension(path) {
+        return (false, None);
+    }
+    let outcome = router.prepare_open_for(OpenEntryPoint::WorkspaceTree, path, loading_policy);
+    if matches!(outcome, OpenRouteOutcome::Unsupported { .. }) {
+        (false, None)
+    } else {
+        (true, Some(outcome))
+    }
+}
+
+/// 回退交由系统默认应用打开本地资源；失败时经工作台状态栏展示本地化错误提示。
+pub(super) fn open_local_resource_with_notice(
+    workbench: &WeakEntity<Workbench>,
+    path: &Path,
+    cx: &mut App,
+) {
+    if let Err(error) = gmark_infrastructure::resource_io::open_local_resource(path) {
+        let _ = workbench.update(cx, |wb, cx| {
+            let chinese = cx
+                .try_global::<crate::i18n::I18nManager>()
+                .is_some_and(|i18n| i18n.current_language_id().starts_with("zh"));
+            let prefix = if chinese {
+                "无法打开链接："
+            } else {
+                "Failed to open link: "
+            };
+            wb.show_notice(NoticeLevel::Error, format!("{prefix}{error}"), cx);
+        });
     }
 }

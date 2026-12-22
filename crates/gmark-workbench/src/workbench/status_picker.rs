@@ -72,7 +72,7 @@ fn initial_picker_selection(picker: &StatusPickerOverlay) -> Option<usize> {
 
 impl Workbench {
     /// 清理状态栏选择器的高亮索引与可搜索运行期资源。
-    pub(super) fn clear_status_picker_runtime(&mut self) {
+    pub(crate) fn clear_status_picker_runtime(&mut self) {
         self.modal_aux.status_picker_selected = None;
         self.modal_aux.status_picker_runtime.clear();
     }
