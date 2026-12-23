@@ -68,6 +68,7 @@ const MORE_HORIZONTAL_ICON: &str = "icon/ui/more-horizontal.svg";
 /// 冒泡反序使内置先按 restrict 轴应用偏移，随后本监听停止纯横向事件继续冒泡，
 /// 避免祖先容器把 x 再映射为 y；普通纵滚与双轴触控板事件仍继续冒泡。
 /// 判定只按事件轴，不依赖速度、步长或平台来源。
+#[cfg(feature = "native-html-render")]
 pub(super) fn claim_table_horizontal_scroll_event(
     event: &ScrollEvent,
     window: &mut Window,

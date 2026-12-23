@@ -169,10 +169,19 @@ impl MarkdownView {
             if new_ordinal >= total || !used_new.insert(new_ordinal) {
                 continue;
             }
-            let Some(new_root) = outcome.projection.root_node(new_ordinal) else {
+            let Some(new_root_ref) = outcome.projection.root_ref(new_ordinal) else {
                 continue;
             };
-            if new_root.record.kind != old_root_kind {
+            let projection = &outcome.projection;
+            let root_kind_matches = new_root_ref.node.map_or_else(
+                || {
+                    projection
+                        .root_node(new_ordinal)
+                        .is_some_and(|root| root.record.kind == old_root_kind)
+                },
+                |root| root.record.kind == old_root_kind,
+            );
+            if !root_kind_matches {
                 continue;
             }
             self.tree

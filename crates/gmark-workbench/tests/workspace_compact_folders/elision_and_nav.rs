@@ -374,7 +374,7 @@ fn enter_key_preserves_intermediate_compact_segment_selection(cx: &mut TestAppCo
 fn hiding_dotfiles_invalidates_search_results_and_pending_replace_plan(cx: &mut TestAppContext) {
     init_sidebar_test(cx);
     let temp = TempDir::new().expect("temp dir");
-    let root = temp.path().to_path_buf();
+    let root = normalize_workspace_path(temp.path());
     let env_path = root.join(".env");
     let note_path = root.join("note.md");
     fs::write(&env_path, "SECRET_TOKEN=old_value\n").expect("env");

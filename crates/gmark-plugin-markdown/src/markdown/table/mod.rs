@@ -410,6 +410,7 @@ impl TableRuntime {
 
 mod fragments;
 pub(crate) mod layout;
+mod layout_measure;
 mod parsing;
 
 pub use fragments::merge_markdown_table_fragments;

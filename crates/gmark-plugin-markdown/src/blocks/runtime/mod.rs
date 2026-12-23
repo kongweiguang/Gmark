@@ -17,6 +17,7 @@ mod construction;
 mod image;
 mod layout_cache;
 pub(crate) use image::ImageRetryTarget;
+#[cfg(feature = "native-html-render")]
 pub(crate) use image::pending_local_image_asset_key;
 pub use image::{ImageResizeSession, ImageRuntime, InlineImageAssetRequest};
 mod mermaid;
