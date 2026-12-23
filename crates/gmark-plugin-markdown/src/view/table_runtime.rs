@@ -65,9 +65,46 @@ pub(super) struct TableCellRuntimeContext<'a> {
     pub(super) revision: Revision,
 }
 
+type TableRuntimeCellSpec = (InlineTextTree, TableColumnAlignment);
+
+struct TableRuntimeSpec {
+    header: Vec<TableRuntimeCellSpec>,
+    rows: Vec<Vec<TableRuntimeCellSpec>>,
+}
+
+impl TableRuntimeSpec {
+    /// 仅复制创建单元格实体需要的字段，避免先深拷贝整张表再逐格复制。
+    fn from_table(table: &TableData) -> Self {
+        let alignment_at = |column| {
+            table
+                .alignments
+                .get(column)
+                .copied()
+                .unwrap_or(TableColumnAlignment::Default)
+        };
+        let header = table
+            .header
+            .iter()
+            .enumerate()
+            .map(|(column, title)| (title.clone(), alignment_at(column)))
+            .collect();
+        let rows = table
+            .rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .enumerate()
+                    .map(|(column, title)| (title.clone(), alignment_at(column)))
+                    .collect()
+            })
+            .collect();
+        Self { header, rows }
+    }
+}
+
 impl MarkdownView {
     /// 扫描当前 `DocumentTree` 中所有 `BlockKind::Table`（含引用/Callout 内嵌表格），
-    /// 重建其 `TableRuntime` 及 `table_cells` 反向索引表。
+    /// 只复制逐格建运行时所需内容，避免额外深拷贝整张 `TableData`。
     pub(super) fn rebuild_table_runtimes(&mut self, cx: &mut Context<Self>) {
         self.table_cells.clear();
         self.table_axis_preview = None;
@@ -80,12 +117,26 @@ impl MarkdownView {
                 .update(cx, |block, _cx| block.clear_table_runtime());
         }
         for item in visible {
-            let (is_table, table) = {
+            let table_spec = {
                 let block = item.entity.read(cx);
-                (block.kind() == BlockKind::Table, block.record.table.clone())
+                if block.kind() == BlockKind::Table {
+                    block
+                        .record
+                        .table
+                        .as_ref()
+                        .map(TableRuntimeSpec::from_table)
+                } else {
+                    None
+                }
             };
-            if is_table && let Some(table) = table {
-                self.install_table_runtime_for_block(&item.entity, &table, read_only, revision, cx);
+            if let Some(table_spec) = table_spec {
+                self.install_table_runtime_for_block(
+                    &item.entity,
+                    table_spec,
+                    read_only,
+                    revision,
+                    cx,
+                );
             }
         }
         self.sync_table_axis_visuals(cx);
@@ -95,22 +146,16 @@ impl MarkdownView {
     fn install_table_runtime_for_block(
         &mut self,
         table_block: &Entity<Block>,
-        table: &TableData,
+        table: TableRuntimeSpec,
         read_only: bool,
         revision: Revision,
         cx: &mut Context<Self>,
     ) {
         let header = table
             .header
-            .iter()
-            .cloned()
+            .into_iter()
             .enumerate()
-            .map(|(column, title)| {
-                let alignment = table
-                    .alignments
-                    .get(column)
-                    .copied()
-                    .unwrap_or(TableColumnAlignment::Default);
+            .map(|(column, (title, alignment))| {
                 let position = TableCellPosition { row: 0, column };
                 let cell =
                     new_table_cell_block(title, position, alignment, read_only, revision, cx);
@@ -128,18 +173,12 @@ impl MarkdownView {
 
         let rows = table
             .rows
-            .iter()
-            .cloned()
+            .into_iter()
             .enumerate()
             .map(|(body_row_index, row)| {
                 row.into_iter()
                     .enumerate()
-                    .map(|(column, title)| {
-                        let alignment = table
-                            .alignments
-                            .get(column)
-                            .copied()
-                            .unwrap_or(TableColumnAlignment::Default);
+                    .map(|(column, (title, alignment))| {
                         let position = TableCellPosition {
                             row: body_row_index + 1,
                             column,
@@ -204,7 +243,7 @@ impl MarkdownView {
         }
     }
 
-    /// 将指定表格块的 `TableRuntime` 单元格最新内容回写至 `record.table`，确保序列化不丢编辑。
+    /// 将指定表格块的 `TableRuntime` 单元格内容回写至 `record.table`；表头变化时同步迁移展示键。
     pub(super) fn sync_table_record_from_runtime(
         &mut self,
         table_block: &Entity<Block>,
@@ -212,6 +251,76 @@ impl MarkdownView {
     ) {
         if self.is_rendered_read_only() {
             return;
+        }
+        let targeted_cell = self
+            .active_block_id
+            .and_then(|entity_id| self.table_cells.get(&entity_id))
+            .filter(|binding| binding.table_block.entity_id() == table_block.entity_id())
+            .map(|binding| (binding.position, binding.cell.clone()));
+        if let Some((position, cell)) = targeted_cell {
+            let title = cell.read(cx).record.title.clone();
+            let (synchronized, header_changed) = table_block.update(cx, move |block, _cx| {
+                let Some(table) = block.record.table.as_mut() else {
+                    return (false, false);
+                };
+                let target = if position.is_header() {
+                    table.header.get_mut(position.column)
+                } else {
+                    table
+                        .rows
+                        .get_mut(position.row - 1)
+                        .and_then(|row| row.get_mut(position.column))
+                };
+                let Some(target) = target else {
+                    return (false, false);
+                };
+                if target == &title {
+                    return (true, false);
+                }
+                *target = title;
+                block.invalidate_table_column_measure(position.column);
+                let header_changed = position.is_header();
+                if header_changed {
+                    block.bump_table_header_generation();
+                }
+                (true, header_changed)
+            });
+            if synchronized {
+                if header_changed {
+                    if position.is_header() {
+                        let (record_id, new_header_cells) = {
+                            let block = table_block.read(cx);
+                            let header_cells = block
+                                .record
+                                .table
+                                .as_ref()
+                                .map(|table| {
+                                    table
+                                        .header
+                                        .iter()
+                                        .map(|cell| cell.visible_text().to_owned())
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            (block.record.id, header_cells)
+                        };
+                        let migrations = self
+                            .projection_runtime
+                            .virtual_table_index
+                            .as_mut()
+                            .map(|index| {
+                                index.update_table_header_and_collect_migrations(
+                                    record_id,
+                                    new_header_cells,
+                                )
+                            })
+                            .unwrap_or_default();
+                        self.migrate_table_column_width_keys(&migrations, cx);
+                    }
+                    self.apply_presentation_state_to_blocks(cx);
+                }
+                return;
+            }
         }
         let Some(runtime) = table_block.read(cx).shared_table_runtime() else {
             return;
@@ -264,6 +373,11 @@ impl MarkdownView {
             rows,
             alignments,
         };
+        let header_changed = original_table
+            .as_ref()
+            .map_or(!new_table.header.is_empty(), |table| {
+                table.header != new_table.header
+            });
         let invalidation = diff_table_measure_invalidation(original_table.as_ref(), &new_table);
         table_block.update(cx, move |block, _cx| {
             block.record.table = Some(new_table);
@@ -279,6 +393,9 @@ impl MarkdownView {
                 }
             }
         });
+        if header_changed {
+            self.apply_presentation_state_to_blocks(cx);
+        }
     }
 
     /// 在可编辑状态下为指定表格块追加一行空数据并同步重建运行时与共享文档。

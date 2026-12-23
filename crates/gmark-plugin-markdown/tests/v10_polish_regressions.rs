@@ -363,21 +363,22 @@ fn block_release_cleans_up_global_transient_stores(cx: &mut TestAppContext) {
             )
         });
         let id = entity.read(cx).record.id;
+        let table_entity_id = entity.entity_id();
         BlockActionMenuStore::set_capsule_hovered(id, true, cx);
         BlockActionMenuStore::toggle_menu(id, cx);
-        TableUiOverlayStore::toggle_menu(id, TableAxisKind::Row, 0, cx);
+        TableUiOverlayStore::toggle_menu_for_entity(table_entity_id, TableAxisKind::Row, 0, cx);
         CalloutVariantPickerStore::toggle(id, cx);
         assert!(BlockActionMenuStore::is_menu_open(id, cx));
-        assert!(TableUiOverlayStore::open_menu_for(id, cx).is_some());
+        assert!(TableUiOverlayStore::open_menu_for_entity(table_entity_id, cx).is_some());
         assert!(CalloutVariantPickerStore::is_open(id, cx));
         drop(entity);
-        id
+        (id, table_entity_id)
     });
     cx.run_until_parked();
     cx.read(|cx| {
-        assert!(!BlockActionMenuStore::is_block_highlighted(block_id, cx));
-        assert!(!BlockActionMenuStore::is_menu_open(block_id, cx));
-        assert!(TableUiOverlayStore::open_menu_for(block_id, cx).is_none());
-        assert!(!CalloutVariantPickerStore::is_open(block_id, cx));
+        assert!(!BlockActionMenuStore::is_block_highlighted(block_id.0, cx));
+        assert!(!BlockActionMenuStore::is_menu_open(block_id.0, cx));
+        assert!(TableUiOverlayStore::open_menu_for_entity(block_id.1, cx).is_none());
+        assert!(!CalloutVariantPickerStore::is_open(block_id.0, cx));
     });
 }

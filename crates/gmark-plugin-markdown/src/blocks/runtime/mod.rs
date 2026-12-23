@@ -45,7 +45,7 @@ use crate::markdown::inline::{
 };
 use crate::markdown::table::{
     TableAxisHighlight, TableAxisMarker, TableCellPosition, TableColumnAlignment,
-    TableColumnLayout, TableRuntime,
+    TableColumnLayout, TableHeaderHeightCache, TableRuntime,
 };
 use crate::render::layout_cache::LayoutView;
 
@@ -375,6 +375,7 @@ pub struct Block {
     pub(crate) table_runtime_shared: Option<std::sync::Arc<TableRuntime>>,
     pub table_cell_position: Option<TableCellPosition>,
     pub table_cell_alignment: Option<TableColumnAlignment>,
+    pub(crate) table_cell_content_width: Option<f32>,
     pub table_axis_preview: Option<TableAxisMarker>,
     pub table_axis_selection: Option<TableAxisMarker>,
     pub table_axis_highlight: TableAxisHighlight,
@@ -408,24 +409,22 @@ pub struct Block {
     pub(crate) table_preferred_widths_cache: crate::markdown::table::TablePreferredWidthsCache,
     /// 表格语义世代号：仅在 `TableData` 内容/结构/对齐实际变更时递增。
     pub(crate) table_semantic_generation: u64,
-    /// 任一可见切片 `host_bounds_probe` 测得的标量宿主宽度，避免覆盖首切片 `last_bounds`。
+    /// 表头布局世代号；只在表头、对齐或列数变化时递增。
+    pub(crate) table_header_generation: u64,
+    /// 任一可见切片测得的宿主宽度，避免覆盖首切片 `last_bounds`。
     pub(crate) measured_table_host_width: Option<f32>,
-    /// 当前帧由 `render_virtual.rs` 在 `Block::render` 前注入的窗格宽度预算提示。
+    /// 记录宿主宽度的父级预算，避免预算变化时复用旧测量值。
+    pub(crate) measured_table_host_parent_budget: Option<f32>,
+    /// 当前帧由 `render_virtual.rs` 注入的窗格宽度预算提示。
     pub(crate) table_width_budget_hint: Option<f32>,
-    /// 视图级帧表面几何收集器句柄，在 `List` prepaint 期间收集可见切片几何。
-    pub(crate) table_frame_surface_collector:
-        Option<crate::blocks::render::FrameTableSurfaceCollector>,
+    /// 当前窗格共享的帧级表面几何与待重测请求。
+    pub(crate) table_frame_state: Option<crate::blocks::render::SharedTableFrameState>,
     /// 当前正在渲染的表格切片虚拟行索引，由 `render_virtual.rs` 在渲染前注入。
     pub(crate) table_frame_row_index: Option<usize>,
     /// 持久化表头高度缓存，不随 chunk 0 滚出视口被清空。
-    pub(crate) table_header_height_cache: Option<crate::blocks::render::TableHeaderHeightCache>,
-    /// 上次宽度重测的 `(effective_content_width_bits, column_layout_signature)`，
-    /// 用于避免同宽度同布局下重复触发重测循环。
-    pub(crate) table_last_width_remeasure_key: Option<(u32, u64)>,
-    /// 自动列宽测量缓存：按内容宽度/列数/字体签名复用，避免每个虚拟切片重排全表。
-    pub(crate) table_layout_measure_cache: Option<(u32, usize, u64, TableColumnLayout)>,
-    /// 无断词内容检测与固有宽度缓存；表格内容重建或上下文改变时失效。
-    pub(crate) table_intrinsic_cache: Option<(u64, bool, f32)>,
+    pub(crate) table_header_height_cache: Option<TableHeaderHeightCache>,
+    /// 上次有效内容宽与列宽签名，用于合并全表切片重测请求。
+    pub(crate) table_last_width_remeasure_key: Option<u64>,
     /// 真正执行全表单元格测量（自动列宽/固有宽度）的次数，供回归校验复用。
     pub(crate) table_full_measure_count: u64,
     pub table_view_key: Option<SharedString>,
@@ -529,6 +528,9 @@ pub struct TableColumnResizeSession {
     pub start_x: Pixels,
     pub start_layout: TableColumnLayout,
     pub table_width: f32,
+    /// 拖拽开始前的未投影用户自定义列宽；拖回起点时据此无损还原原始比例（如 `[0.05, 0.95]`），
+    /// 避免在窄屏下把钳制后的投影比例误存为用户偏好。
+    pub(crate) start_user_layout: Option<TableColumnLayout>,
 }
 
 /// How a collapsed caret at an inline projection boundary inherits style.

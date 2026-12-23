@@ -455,11 +455,46 @@ impl RenderedVirtualState {
         self.remeasure_row_requests.get()
     }
 
-    /// 只重测某稳定块涉及的行；内容/表格列宽/代码换行等局部变化不得重置整个列表。
-    pub(super) fn remeasure_entity(&self, entity_id: u64) {
-        for &row_index in self.plan.row_indices_for_entity(entity_id) {
-            self.remeasure_row(row_index);
+    /// 按连续区间批量重测虚拟行，减少大表多个相邻切片对 `ListState` 的重复调用。
+    pub(super) fn remeasure_rows(&self, row_indices: &[usize]) {
+        if row_indices.is_empty() {
+            return;
         }
+        let item_count = self.list_state.item_count();
+        let mut rows: Vec<usize> = row_indices
+            .iter()
+            .copied()
+            .filter(|row| *row < item_count)
+            .collect();
+        rows.sort_unstable();
+        rows.dedup();
+        let Some(mut start) = rows.first().copied() else {
+            return;
+        };
+        let mut end = start + 1;
+        let mut measured = 0usize;
+        for row in rows.into_iter().skip(1) {
+            if row == end {
+                end += 1;
+                continue;
+            }
+            self.list_state.remeasure_items(start..end);
+            measured += end - start;
+            start = row;
+            end = row + 1;
+        }
+        self.list_state.remeasure_items(start..end);
+        measured += end - start;
+        self.remeasure_row_requests.set(
+            self.remeasure_row_requests
+                .get()
+                .saturating_add(measured as u64),
+        );
+    }
+
+    /// 只重测某稳定块涉及的行；局部变化不重置整个列表。
+    pub(super) fn remeasure_entity(&self, entity_id: u64) {
+        self.remeasure_rows(self.plan.row_indices_for_entity(entity_id));
     }
 
     /// 字体、缩放或宽度预算变化时一次性重测全部行；宽度变化另有 ListState 自身失效保护。

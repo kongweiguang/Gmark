@@ -4,15 +4,14 @@
 //!
 //! 设计要点：
 //! - 吸顶表头是挂载在 `gpui::list` 之后的零延迟 `canvas` 浮层，直接消费当前帧 prepaint 完成的
-//!   `FrameTableSurfaceCollector` 与 `list_state.viewport_bounds()`；
+//!   `SharedTableFrameState` 与 `list_state.viewport_bounds()`；
 //! - 绝不重复挂载真实 `Entity<Block>` 表头单元格（`gpui::list` 存在 600px overdraw），
 //!   而是基于 `TableData.header` 渲染只读镜像；
 //! - 导航、光标揭示与 `boundary_row80` 跳转保护共享同一个 [`TableHeaderOcclusion`] 契约。
 
-use std::cell::{Cell, RefCell};
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -26,25 +25,20 @@ use gpui::{
 
 use crate::blocks::Block;
 use crate::blocks::render::{
-    FrameTableSurfaceCollector, InlineTextStyle, TableChunkSurfaceMetrics, TableHeaderHeightCache,
-    TableUiOverlayStore, render_readonly_inline_tree_runs,
+    InlineTextStyle, ReadonlyInlineRenderContext, SharedTableFrameState, TableChunkSurfaceMetrics,
+    TableHeaderHeightCache, TableUiOverlayStore, render_readonly_inline_tree_runs_with_context,
 };
-use crate::markdown::table::{TableColumnAlignment, TableColumnLayout, TableData};
+use crate::markdown::table::layout::{TableHeaderHeightSignature, TableLayoutMetrics};
+use crate::markdown::table::{
+    TableColumnAlignment, TableColumnLayout, TableData, is_sticky_header_eligible,
+};
 
 use super::focus_modes::focus_row_opacity;
 
-const TALL_HEADER_VIEWPORT_RATIO: f32 = 0.40;
 const SHADOW_BLEED_PX: f32 = 10.0;
 const HSCROLL_INDICATOR_HEIGHT_PX: f32 = 3.5;
 const HSCROLL_INDICATOR_BOTTOM_INSET_PX: f32 = 5.0;
 const HSCROLL_MIN_THUMB_WIDTH_PX: f32 = 24.0;
-const HEADER_HEIGHT_CACHE_CAP: usize = 64;
-
-thread_local! {
-    /// 进程本地吸顶表头自然高度缓存（仅在列宽/内容代次/字体缩放签名变化时失效）。
-    static HEADER_HEIGHT_CACHE: RefCell<HashMap<EntityId, TableHeaderHeightCache>> =
-        RefCell::new(HashMap::new());
-}
 
 /// 当前活跃或预测的吸顶表头遮挡信息，供导航/揭示/点击保护共用。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -96,11 +90,12 @@ pub struct HorizontalScrollIndicatorGeometry {
 /// 点击吸顶表头单元格回调：`(table_entity_id, column_index, focus_for_edit, window, cx)`。
 pub(super) type StickyHeaderClickHandler = Rc<dyn Fn(EntityId, usize, bool, &mut Window, &mut App)>;
 
-/// 渲染吸顶表头与视口相对横向滚动指示条浮层所需的输入参数。
-pub(super) struct StickyTableOverlayArgs<'a> {
+/// 渲染吸顶表头与横向滚动指示条浮层所需的输入参数。
+/// 行实体映射直接复用渲染行键，canvas 只克隆最终获选的表格实体。
+pub(super) struct StickyTableOverlayArgs {
     pub(super) list_state: ListState,
-    pub(super) frame_surfaces: FrameTableSurfaceCollector,
-    pub(super) entities: &'a HashMap<EntityId, Entity<Block>>,
+    pub(super) table_frame_state: SharedTableFrameState,
+    pub(super) entities: Rc<HashMap<u64, Entity<Block>>>,
     pub(super) sticky_enabled: bool,
     pub(super) show_table_headers: bool,
     pub(super) is_read_only: bool,
@@ -126,11 +121,8 @@ pub(crate) fn compute_sticky_table_placement(
     sticky_enabled: bool,
     suppressed_table: Option<EntityId>,
 ) -> Option<StickyHeaderPlacement> {
-    if !sticky_enabled || !header_height.is_finite() || header_height <= 0.0 {
-        return None;
-    }
     let viewport_h = (viewport_bottom - viewport_top).max(0.0);
-    if viewport_h <= 1.0 || header_height > viewport_h * TALL_HEADER_VIEWPORT_RATIO {
+    if !sticky_enabled || viewport_h <= 1.0 {
         return None;
     }
 
@@ -140,6 +132,10 @@ pub(crate) fn compute_sticky_table_placement(
 
     let mut best: Option<(f32, StickyHeaderPlacement)> = None;
     for (entity_id, group) in groups {
+        let body_row_count = group.first().map_or(0, |chunk| chunk.body_row_count);
+        if !is_sticky_header_eligible(sticky_enabled, body_row_count, header_height, viewport_h) {
+            continue;
+        }
         let first_chunk = group.iter().copied().find(|c| c.is_first);
         let has_last = group.iter().any(|c| c.is_last);
         let max_bottom = group
@@ -287,11 +283,11 @@ pub(crate) fn compute_horizontal_scroll_indicator(
 
 /// 挂载在 `gpui::list` 之后的零延迟吸顶表头与横向滚动指示条 `canvas` 浮层。
 pub(super) fn render_sticky_table_header_and_hscroll_overlay(
-    args: StickyTableOverlayArgs<'_>,
+    args: StickyTableOverlayArgs,
 ) -> AnyElement {
     let list_state = args.list_state;
-    let frame_surfaces = args.frame_surfaces;
-    let entities = args.entities.clone();
+    let table_frame_state = args.table_frame_state;
+    let entities = args.entities;
     let sticky_enabled = args.sticky_enabled;
     let show_table_headers = args.show_table_headers;
     let is_read_only = args.is_read_only;
@@ -315,6 +311,7 @@ pub(super) fn render_sticky_table_header_and_hscroll_overlay(
         element: AnyElement,
         header_mask: ContentMask<Pixels>,
         shadow_mask: ContentMask<Pixels>,
+        shadow_opacity: f32,
     }
 
     canvas(
@@ -335,14 +332,19 @@ pub(super) fn render_sticky_table_header_and_hscroll_overlay(
                 };
             }
 
-            let raw_chunks = frame_surfaces.borrow().clone();
-            let valid_chunks: Vec<TableChunkSurfaceMetrics> = raw_chunks
-                .into_iter()
-                .filter(|c| {
-                    entities.contains_key(&c.entity_id)
-                        && c.surface_bottom > c.surface_top
-                        && c.host_right > c.host_left + 1.0
+            let painted_range = list_state.rendered_range();
+            let valid_chunks: Vec<TableChunkSurfaceMetrics> = table_frame_state
+                .borrow()
+                .surfaces
+                .iter()
+                .filter(|chunk| {
+                    chunk
+                        .row_index
+                        .is_some_and(|row_index| painted_range.contains(&row_index))
+                        && chunk.surface_bottom > chunk.surface_top
+                        && chunk.host_right > chunk.host_left + 1.0
                 })
+                .cloned()
                 .collect();
 
             if valid_chunks.is_empty() {
@@ -373,14 +375,7 @@ pub(super) fn render_sticky_table_header_and_hscroll_overlay(
                     });
             }
 
-            let indicators = compute_horizontal_scroll_indicator(
-                &valid_chunks,
-                viewport_top,
-                viewport_bottom,
-                |entity_id| offset_x_by_entity.get(&entity_id).copied().unwrap_or(0.0),
-            );
-
-            let prepainted_header = if sticky_enabled {
+            let prepared_header = if sticky_enabled {
                 prepare_sticky_header(
                     &valid_chunks,
                     viewport_top,
@@ -402,8 +397,33 @@ pub(super) fn render_sticky_table_header_and_hscroll_overlay(
             } else {
                 None
             };
+            let indicator_clearance =
+                HSCROLL_INDICATOR_HEIGHT_PX + HSCROLL_INDICATOR_BOTTOM_INSET_PX + 8.0;
+            let indicators = compute_horizontal_scroll_indicator(
+                &valid_chunks,
+                viewport_top,
+                viewport_bottom,
+                |entity_id| offset_x_by_entity.get(&entity_id).copied().unwrap_or(0.0),
+            )
+            .into_iter()
+            .filter(|indicator| {
+                let Some((placement, _, table_bottom)) =
+                    prepared_header.as_ref().filter(|(placement, _, _)| {
+                        placement.table_entity_id == indicator.table_entity_id
+                    })
+                else {
+                    return true;
+                };
+                if *table_bottom > viewport_bottom || *table_bottom <= viewport_top {
+                    return true;
+                }
+                let remaining_below_header =
+                    (table_bottom.min(viewport_bottom) - placement.clip_bottom).max(0.0);
+                remaining_below_header >= indicator_clearance
+            })
+            .collect();
 
-            if let Some((placement, element)) = prepainted_header {
+            if let Some((placement, element, table_bottom)) = prepared_header {
                 let header_mask = ContentMask {
                     bounds: Bounds::from_corners(
                         point(px(placement.host_left), px(placement.clip_top)),
@@ -413,14 +433,25 @@ pub(super) fn render_sticky_table_header_and_hscroll_overlay(
                         ),
                     ),
                 };
+                let shadow_bottom = (placement.clip_bottom + SHADOW_BLEED_PX)
+                    .min(table_bottom)
+                    .min(viewport_bottom);
                 let shadow_mask = ContentMask {
                     bounds: Bounds::from_corners(
                         point(px(placement.host_left), px(placement.clip_top)),
                         point(
                             px(placement.host_left + placement.host_width),
-                            px((placement.clip_bottom + SHADOW_BLEED_PX).min(viewport_bottom)),
+                            px(shadow_bottom),
                         ),
                     ),
+                };
+                let remaining_push = (table_bottom - viewport_top).max(0.0);
+                let shadow_opacity = if remaining_push <= 1.0 || placement.visible_height <= 1.0 {
+                    0.0
+                } else if remaining_push < placement.header_height {
+                    (remaining_push / placement.header_height).clamp(0.0, 1.0)
+                } else {
+                    1.0
                 };
                 active_sticky_state.set(ActiveStickyTableState {
                     occlusion: Some(TableHeaderOcclusion {
@@ -435,6 +466,7 @@ pub(super) fn render_sticky_table_header_and_hscroll_overlay(
                         element,
                         header_mask,
                         shadow_mask,
+                        shadow_opacity,
                     }),
                     indicators,
                     viewport_mask,
@@ -462,13 +494,13 @@ pub(super) fn render_sticky_table_header_and_hscroll_overlay(
             } = state;
 
             if let Some(mut sticky) = header {
-                if !visual_prefs.high_contrast {
+                if !visual_prefs.high_contrast && sticky.shadow_opacity > 0.0 {
                     let editor_material = theme
                         .colors
                         .workbench
                         .material(SurfaceKind::Editor, visual_prefs);
                     let shadow = BoxShadow {
-                        color: editor_material.shadow,
+                        color: editor_material.shadow.opacity(sticky.shadow_opacity),
                         offset: point(px(0.0), px(3.0)),
                         blur_radius: px(8.0),
                         spread_radius: px(-2.0),
@@ -524,231 +556,202 @@ struct StickyHeaderRenderConfig<'a> {
     on_header_click: &'a StickyHeaderClickHandler,
 }
 
-/// 选出当前帧应吸顶的表格并完成镜像元素布局与 `prepaint_at`。
+/// 先按视口几何选出唯一候选，再测量并预绘制它，避免废弃候选留下命中区域。
 #[allow(clippy::too_many_arguments)]
 fn prepare_sticky_header(
     valid_chunks: &[TableChunkSurfaceMetrics],
     viewport_top: f32,
     viewport_bottom: f32,
-    entities: &HashMap<EntityId, Entity<Block>>,
+    entities: &HashMap<u64, Entity<Block>>,
     offset_x_by_entity: &HashMap<EntityId, f32>,
     config: StickyHeaderRenderConfig<'_>,
     window: &mut gpui::Window,
     cx: &mut App,
-) -> Option<(StickyHeaderPlacement, AnyElement)> {
-    let groups = group_valid_chunks(valid_chunks, |c| {
-        c.body_row_count >= 2 && Some(c.entity_id) != config.suppressed_table
+) -> Option<(StickyHeaderPlacement, AnyElement, f32)> {
+    let groups = group_valid_chunks(valid_chunks, |chunk| {
+        chunk.body_row_count >= 2 && Some(chunk.entity_id) != config.suppressed_table
     });
-
-    let ms_typo = &config.theme.markdown_style.typography;
-    let header_weight = if config.show_table_headers {
-        ms_typo.table_header_weight.to_font_weight()
-    } else {
-        FontWeight::NORMAL
-    };
-    let scale_factor = window.scale_factor();
-
-    let mut chosen: Option<(f32, StickyHeaderPlacement, AnyElement)> = None;
+    let mut candidate: Option<(f32, EntityId, Vec<&TableChunkSurfaceMetrics>, f32)> = None;
 
     for (entity_id, group) in groups {
-        let first_chunk = group.iter().copied().find(|c| c.is_first);
+        let first_chunk = group.iter().copied().find(|chunk| chunk.is_first);
         let max_bottom = group
             .iter()
-            .map(|c| c.surface_bottom)
+            .map(|chunk| chunk.surface_bottom)
             .fold(f32::NEG_INFINITY, f32::max);
         let min_top = group
             .iter()
-            .map(|c| c.surface_top)
+            .map(|chunk| chunk.surface_top)
             .fold(f32::INFINITY, f32::min);
-        let eligible = max_bottom > viewport_top + 0.5
+        let geometry_eligible = max_bottom > viewport_top + 0.5
             && if let Some(first) = first_chunk {
                 first.header_top.unwrap_or(first.surface_top) < viewport_top - 0.5
             } else {
                 min_top <= viewport_top + 0.5
             };
-        if !eligible {
-            continue;
-        }
-        if chosen
-            .as_ref()
-            .is_some_and(|(best_min_top, _, _)| min_top <= *best_min_top)
+        if !geometry_eligible
+            || candidate
+                .as_ref()
+                .is_some_and(|(best_min_top, _, _, _)| min_top <= *best_min_top)
         {
             continue;
         }
+        candidate = Some((min_top, entity_id, group, max_bottom));
+    }
 
-        let Some(host) = group
-            .iter()
-            .copied()
-            .find(|c| c.surface_top <= viewport_top + 0.5 && c.surface_bottom > viewport_top + 0.5)
-            .or_else(|| {
-                group
-                    .iter()
-                    .copied()
-                    .min_by(|a, b| a.surface_top.total_cmp(&b.surface_top))
-            })
-        else {
-            continue;
-        };
+    let (_, entity_id, group, table_bottom) = candidate?;
+    let host = group
+        .iter()
+        .copied()
+        .find(|chunk| {
+            chunk.surface_top <= viewport_top + 0.5 && chunk.surface_bottom > viewport_top + 0.5
+        })
+        .or_else(|| {
+            group
+                .iter()
+                .copied()
+                .min_by(|left, right| left.surface_top.total_cmp(&right.surface_top))
+        })?;
+    let table_entity = resolve_table_entity(host, entities)?;
+    let host_width = (host.host_right - host.host_left).max(0.0);
+    if host_width <= 1.0 {
+        return None;
+    }
 
-        let Some(table_entity) = entities.get(&entity_id) else {
-            continue;
-        };
-        let (table_data, column_layout, semantic_generation) = {
-            let block = table_entity.read(cx);
-            let Some(table) = block.record.table.clone() else {
-                continue;
-            };
-            (
-                table,
-                block.table_column_layout.clone(),
-                block.table_semantic_generation,
-            )
-        };
+    let (signature, header_height, mut header_el, should_record) = {
+        let block = table_entity.read(cx);
+        let table_data = block.record.table.as_ref()?;
+        let header_cells = block
+            .table_runtime
+            .as_ref()
+            .map(|runtime| runtime.header.as_slice());
         if table_data.header.is_empty() {
-            continue;
+            return None;
         }
 
-        let host_width = (host.host_right - host.host_left).max(0.0);
-        if host_width <= 1.0 {
-            continue;
-        }
-        let column_widths = resolved_column_pixel_widths(
-            column_layout.as_ref(),
-            table_data.header.len(),
-            host.content_width,
+        let column_count = table_data.header.len();
+        let column_widths = match host
+            .resolved_layout
+            .as_ref()
+            .filter(|layout| layout.column_widths.len() == column_count)
+        {
+            Some(layout) => Cow::Borrowed(layout.column_widths.as_slice()),
+            None => Cow::Owned(resolved_column_pixel_widths(
+                block.table_column_layout.as_ref(),
+                column_count,
+                host.content_width,
+            )),
+        };
+        let ms_typo = &config.theme.markdown_style.typography;
+        let ms_blocks = &config.theme.markdown_style.blocks;
+        let metrics = TableLayoutMetrics::from_theme(config.theme, config.show_table_headers);
+        let signature = TableHeaderHeightSignature::from_inputs(
+            column_widths.as_ref(),
+            block.table_header_generation,
+            metrics,
+            ms_typo.text_line_height,
+            ms_blocks.table_cell_min_height,
+            TableHeaderHeightSignature::compute_font_hash(window, config.theme),
+            window.scale_factor(),
         );
-        let signature = header_layout_signature(
-            &column_widths,
-            semantic_generation,
-            config.show_table_headers,
-            ms_typo.text_size,
-            header_weight,
-            scale_factor,
-        );
-
+        let cached_height = block
+            .table_header_height_cache
+            .as_ref()
+            .and_then(|cache| cache.get_if_matching(signature))
+            .or_else(|| {
+                TableUiOverlayStore::last_header_height(entity_id, cx)
+                    .and_then(|cache| cache.get_if_matching(signature))
+            });
         let raw_offset_x = offset_x_by_entity.get(&entity_id).copied().unwrap_or(0.0);
         let max_scroll_x = (host.table_width - host_width).max(0.0);
         let clamped_offset_x = raw_offset_x.clamp(-max_scroll_x, 0.0);
-
-        let cached_height = first_chunk
-            .and_then(|c| c.header_height)
-            .filter(|h| h.is_finite() && *h > 0.0)
-            .or_else(|| cached_header_height(entity_id, signature));
-
-        // 若首段已被虚拟列表裁出或签名变更，则立即构建镜像并做一次 Root 测量以获得精确高度。
-        let mut built_header: Option<AnyElement> = None;
-        let mut header_height = match cached_height {
-            Some(h) => {
-                store_header_height(entity_id, signature, h);
-                h
-            }
-            None => {
-                let mut el = build_sticky_header_mirror(
-                    entity_id,
-                    &table_data,
-                    &column_widths,
-                    host_width,
-                    host.table_width,
-                    clamped_offset_x,
-                    None,
-                    &config,
-                    cx,
-                );
-                let measured = el.layout_as_root(
-                    size(
-                        AvailableSpace::Definite(px(host_width)),
-                        AvailableSpace::MinContent,
-                    ),
-                    window,
-                    cx,
-                );
-                let h = f32::from(measured.height);
-                if !h.is_finite() || h <= 0.0 {
-                    continue;
-                }
-                store_header_height(entity_id, signature, h);
-                built_header = Some(el);
-                h
-            }
-        };
-
-        let Some(mut placement) = compute_sticky_table_placement(
-            &group.iter().copied().cloned().collect::<Vec<_>>(),
-            viewport_top,
-            viewport_bottom,
-            header_height,
-            true,
-            config.suppressed_table,
-        ) else {
-            continue;
-        };
-
-        let mut header_el = match built_header {
-            Some(el) => el,
-            None => {
-                let mut el = build_sticky_header_mirror(
-                    entity_id,
-                    &table_data,
-                    &column_widths,
-                    host_width,
-                    host.table_width,
-                    clamped_offset_x,
-                    Some(header_height),
-                    &config,
-                    cx,
-                );
-                let measured = el.layout_as_root(
-                    size(
-                        AvailableSpace::Definite(px(host_width)),
-                        AvailableSpace::MinContent,
-                    ),
-                    window,
-                    cx,
-                );
-                let measured_h = f32::from(measured.height);
-                if measured_h.is_finite()
-                    && measured_h > 0.0
-                    && (measured_h - header_height).abs() > 0.5
-                {
-                    header_height = measured_h;
-                    store_header_height(entity_id, signature, header_height);
-                    let Some(recomputed) = compute_sticky_table_placement(
-                        &group.iter().copied().cloned().collect::<Vec<_>>(),
-                        viewport_top,
-                        viewport_bottom,
-                        header_height,
-                        true,
-                        config.suppressed_table,
-                    ) else {
-                        continue;
-                    };
-                    placement = recomputed;
-                }
-                el
-            }
-        };
-
-        let header_mask = ContentMask {
-            bounds: Bounds::from_corners(
-                point(px(placement.host_left), px(placement.clip_top)),
-                point(
-                    px(placement.host_left + placement.host_width),
-                    px(placement.clip_bottom),
-                ),
+        let mut header_el = build_sticky_header_mirror(
+            entity_id,
+            table_data,
+            header_cells,
+            column_widths.as_ref(),
+            host_width,
+            host.table_width,
+            clamped_offset_x,
+            &config,
+            cx,
+        );
+        let measured = header_el.layout_as_root(
+            size(
+                AvailableSpace::Definite(px(host_width)),
+                AvailableSpace::MinContent,
             ),
-        };
-        let _ = window.with_content_mask(Some(header_mask), |window| {
-            header_el.prepaint_at(
-                point(px(placement.host_left), px(placement.sticky_y)),
-                window,
-                cx,
-            )
-        });
+            window,
+            cx,
+        );
+        let measured_height = f32::from(measured.height);
+        if !measured_height.is_finite() || measured_height <= 0.0 {
+            return None;
+        }
+        let should_record =
+            cached_height.is_none_or(|previous| (previous - measured_height).abs() > 0.5);
+        (signature, measured_height, header_el, should_record)
+    };
 
-        chosen = Some((min_top, placement, header_el));
+    if should_record {
+        let cache = TableHeaderHeightCache {
+            signature,
+            height_px: header_height,
+        };
+        table_entity.update(cx, |block, _cx| {
+            block.table_header_height_cache = Some(cache);
+        });
+        TableUiOverlayStore::record_header_height(entity_id, signature, header_height, cx);
     }
 
-    chosen.map(|(_, placement, element)| (placement, element))
+    let body_row_count = group.first().map_or(0, |chunk| chunk.body_row_count);
+    let viewport_height = (viewport_bottom - viewport_top).max(0.0);
+    if !is_sticky_header_eligible(true, body_row_count, header_height, viewport_height) {
+        return None;
+    }
+    let placement_chunks: Vec<TableChunkSurfaceMetrics> = group.iter().copied().cloned().collect();
+    let placement = compute_sticky_table_placement(
+        &placement_chunks,
+        viewport_top,
+        viewport_bottom,
+        header_height,
+        true,
+        config.suppressed_table,
+    )?;
+    let header_mask = ContentMask {
+        bounds: Bounds::from_corners(
+            point(px(placement.host_left), px(placement.clip_top)),
+            point(
+                px(placement.host_left + placement.host_width),
+                px(placement.clip_bottom),
+            ),
+        ),
+    };
+    let _ = window.with_content_mask(Some(header_mask), |window| {
+        header_el.prepaint_at(
+            point(px(placement.host_left), px(placement.sticky_y)),
+            window,
+            cx,
+        )
+    });
+
+    Some((placement, header_el, table_bottom))
+}
+
+/// 仅从当前候选表格的行键映射中取实体，兼容实体键与虚拟记录键。
+fn resolve_table_entity(
+    surface: &TableChunkSurfaceMetrics,
+    entities: &HashMap<u64, Entity<Block>>,
+) -> Option<Entity<Block>> {
+    entities
+        .get(&surface.entity_id.as_u64())
+        .filter(|entity| entity.entity_id() == surface.entity_id)
+        .or_else(|| {
+            entities
+                .get(&crate::tree::virtual_row_key(surface.record_id.as_u128()))
+                .filter(|entity| entity.entity_id() == surface.entity_id)
+        })
+        .cloned()
 }
 
 /// 构建只读吸顶表头镜像元素：外层不透明底色防止半透明主题与专注模式透出表体行。
@@ -756,11 +759,11 @@ fn prepare_sticky_header(
 fn build_sticky_header_mirror(
     table_entity_id: EntityId,
     table_data: &TableData,
+    header_cells: Option<&[Entity<Block>]>,
     column_widths: &[f32],
     host_width: f32,
     table_width: f32,
     scroll_x: f32,
-    fixed_height: Option<f32>,
     config: &StickyHeaderRenderConfig<'_>,
     cx: &App,
 ) -> AnyElement {
@@ -808,16 +811,30 @@ fn build_sticky_header_mirror(
         let on_click = Rc::clone(config.on_header_click);
         let focus_for_edit = !config.is_read_only;
 
-        let mut text_runs = div()
-            .w_full()
-            .min_w(px(0.0))
-            .child(render_readonly_inline_tree_runs(
-                cell_tree,
-                align,
-                inline_style,
-                theme,
-                cx,
-            ));
+        let source_cell = header_cells
+            .and_then(|header_cells| header_cells.get(col))
+            .map(|header_cell| header_cell.read(cx));
+        let cell_content_w = (col_width - 2.0 * padding_x - border_w).max(1.0);
+        let text_align = match align {
+            TableColumnAlignment::Center => gpui::TextAlign::Center,
+            TableColumnAlignment::Right => gpui::TextAlign::Right,
+            TableColumnAlignment::Default | TableColumnAlignment::Left => gpui::TextAlign::Left,
+        };
+        let mut text_runs =
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .child(render_readonly_inline_tree_runs_with_context(
+                    cell_tree,
+                    theme,
+                    cx,
+                    inline_style,
+                    text_align,
+                    ReadonlyInlineRenderContext {
+                        max_content_width: Some(cell_content_w),
+                        source_cell,
+                    },
+                ));
         if content_opacity < 0.999 {
             text_runs = text_runs.opacity(content_opacity);
         }
@@ -880,12 +897,20 @@ fn build_sticky_header_mirror(
         .flex_shrink_0()
         .border_l(px(border_w))
         .border_r(px(border_w))
-        .border_b(px(border_w.max(1.0)))
         .border_color(c.table_border)
         .bg(cell_bg_opaque)
-        .children(cells);
+        .children(cells)
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(border_w.max(1.0)))
+                .bg(c.table_border),
+        );
 
-    let mut outer = div()
+    div()
         .id(gpui::ElementId::Name(
             format!("sticky-table-header-{}", table_entity_id.as_u64()).into(),
         ))
@@ -894,11 +919,9 @@ fn build_sticky_header_mirror(
         .w(px(host_width))
         .overflow_hidden()
         .bg(wb.editor_surface)
-        .block_mouse_except_scroll();
-    if let Some(height) = fixed_height {
-        outer = outer.h(px(height));
-    }
-    outer.child(inner_row).into_any_element()
+        .block_mouse_except_scroll()
+        .child(inner_row)
+        .into_any_element()
 }
 
 fn group_valid_chunks<'a>(
@@ -930,6 +953,7 @@ fn resolved_column_pixel_widths(
 ) -> Vec<f32> {
     let count = column_count.max(1);
     let safe_total = content_width.max(count as f32);
+    let fraction_count = column_layout.map_or(0, |layout| layout.fractions().len());
     let fallback_fraction = 1.0 / count as f32;
     let mut widths = Vec::with_capacity(count);
     let mut used = 0.0_f32;
@@ -938,7 +962,7 @@ fn resolved_column_pixel_widths(
             (safe_total - used).max(1.0)
         } else {
             let fraction = column_layout
-                .filter(|layout| layout.fractions().len() == count)
+                .filter(|_| fraction_count == count)
                 .map_or(fallback_fraction, |layout| layout.fraction(col));
             let w = (safe_total * fraction).max(1.0);
             used += w;
@@ -947,52 +971,6 @@ fn resolved_column_pixel_widths(
         widths.push(width);
     }
     widths
-}
-
-fn header_layout_signature(
-    column_widths: &[f32],
-    content_epoch: u64,
-    show_table_headers: bool,
-    text_size: f32,
-    header_weight: FontWeight,
-    scale_factor: f32,
-) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    for w in column_widths {
-        w.to_bits().hash(&mut hasher);
-    }
-    content_epoch.hash(&mut hasher);
-    show_table_headers.hash(&mut hasher);
-    text_size.to_bits().hash(&mut hasher);
-    header_weight.0.to_bits().hash(&mut hasher);
-    scale_factor.to_bits().hash(&mut hasher);
-    hasher.finish()
-}
-
-fn cached_header_height(entity_id: EntityId, signature: u64) -> Option<f32> {
-    HEADER_HEIGHT_CACHE.with(|cache| {
-        cache
-            .borrow()
-            .get(&entity_id)
-            .filter(|entry| entry.layout_signature == signature)
-            .map(|entry| entry.height_px)
-    })
-}
-
-fn store_header_height(entity_id: EntityId, signature: u64, height_px: f32) {
-    HEADER_HEIGHT_CACHE.with(|cache| {
-        let mut map = cache.borrow_mut();
-        if map.len() >= HEADER_HEIGHT_CACHE_CAP && !map.contains_key(&entity_id) {
-            map.clear();
-        }
-        map.insert(
-            entity_id,
-            TableHeaderHeightCache {
-                layout_signature: signature,
-                height_px,
-            },
-        );
-    });
 }
 
 #[cfg(test)]
@@ -1004,6 +982,7 @@ mod tests {
         EntityId::from(id)
     }
 
+    /// 构造不依赖解析布局的吸顶几何夹具。
     fn make_chunk(
         entity_id: u64,
         top: f32,
@@ -1025,6 +1004,7 @@ mod tests {
             host_right: 600.0,
             table_width: 500.0,
             content_width: 498.0,
+            resolved_layout: None,
             is_first,
             is_last,
             body_row_count,

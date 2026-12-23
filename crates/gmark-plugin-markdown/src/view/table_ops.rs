@@ -14,11 +14,42 @@ use crate::markdown::table::{TableAxisKind, TableCellPosition, TableColumnAlignm
 
 pub use crate::markdown::table::merge_markdown_table_fragments;
 
-use super::{MarkdownView, PendingTableCellReveal};
+use super::{
+    MarkdownView, PendingStickyHeaderJump, PendingTableCellReveal, PendingTableNavigationVerify,
+};
 
 /// 单元格揭示最多等待的渲染帧数；跨切片滚动后需下一帧采到行与焦点格探针，
 /// 有界重试既覆盖这段布局延迟，也避免目标已删除或未物化时逐帧空转。
 const TABLE_CELL_REVEAL_RETRY_LIMIT: u8 = 6;
+const STICKY_HEADER_JUMP_RETRY_LIMIT: u8 = 6;
+const TABLE_NAVIGATION_OCCLUSION_MARGIN_PX: f32 = 10.0;
+
+/// 计算表格导航/揭示/恢复共用的纵向目标区间。
+/// 超高折行优先追踪目标单元格的活动光标或选区端点，避免后置校验将视口拉回行顶。
+pub(super) fn table_target_vertical_bounds(
+    row_top: f32,
+    row_height: f32,
+    cell: Option<&Block>,
+    usable_h: f32,
+) -> (f32, f32) {
+    let row_h = row_height.max(1.0);
+    if row_h <= usable_h {
+        return (row_top, row_top + row_h);
+    }
+    if let Some(cell) = cell {
+        if let Some(bounds) = cell.active_range_or_cursor_bounds() {
+            let top = f32::from(bounds.top());
+            return (top, f32::from(bounds.bottom()).max(top + 1.0));
+        }
+        if let Some(bounds) = cell
+            .last_bounds
+            .filter(|bounds| f32::from(bounds.size.height) <= usable_h)
+        {
+            return (f32::from(bounds.top()), f32::from(bounds.bottom()));
+        }
+    }
+    (row_top, row_top + usable_h.min(row_h))
+}
 
 impl MarkdownView {
     /// 登记表格目标单元格的聚焦与视口揭示；键盘导航只登记目标，
@@ -35,6 +66,45 @@ impl MarkdownView {
             position,
             attempts: 0,
         });
+        self.arm_pending_table_navigation_verify_with_cell(
+            table_block.entity_id(),
+            position.row,
+            Some(cell_id),
+        );
+    }
+
+    /// 登记表体行的真实吸顶遮挡校验；同一行保留重试预算并刷新目标单元格身份。
+    pub(super) fn arm_pending_table_navigation_verify(
+        &mut self,
+        table_entity_id: EntityId,
+        visual_row: usize,
+    ) {
+        self.arm_pending_table_navigation_verify_with_cell(table_entity_id, visual_row, None);
+    }
+
+    /// 登记带单元格目标的校验，供源码行跳转继续使用无单元格入口。
+    fn arm_pending_table_navigation_verify_with_cell(
+        &mut self,
+        table_entity_id: EntityId,
+        visual_row: usize,
+        cell_id: Option<EntityId>,
+    ) {
+        if visual_row == 0 {
+            self.pending_table_navigation_verify = None;
+            return;
+        }
+        if self.pending_table_navigation_verify.is_none_or(|pending| {
+            pending.table_entity_id != table_entity_id || pending.visual_row != visual_row
+        }) {
+            self.pending_table_navigation_verify = Some(PendingTableNavigationVerify {
+                table_entity_id,
+                visual_row,
+                cell_id,
+                attempts_remaining: 4,
+            });
+        } else if let Some(pending) = self.pending_table_navigation_verify.as_mut() {
+            pending.cell_id = cell_id;
+        }
     }
 
     /// 聚焦表格单元格并登记揭示；Tab、方向键、回车与末格追加行共用同一入口，
@@ -64,15 +134,14 @@ impl MarkdownView {
             .unwrap_or(0.0)
     }
 
-    /// 跳转到指定表格的表头行（视觉行 0）并对齐视口顶部，保持当前横向滚动位置；
-    /// 当 `focus_for_edit` 为真时同步物化/聚焦目标表头单元格并登记 `top_inset = 0.0` 的揭示，
-    /// 使真实表头贴顶显示并自然退出吸顶镜像状态。
+    /// 跳转到指定表格的表头行并保留横向位置；异步行探针就绪后再统一对齐和聚焦。
+    /// 不走普通单元格揭示，避免点击部分可见列时被横向自动平移。
     pub(super) fn jump_to_table_header_cell(
         &mut self,
         table_entity_id: EntityId,
         col: usize,
         focus_for_edit: bool,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(table_block) = self.tree.block_entity_by_id(table_entity_id) else {
@@ -91,73 +160,265 @@ impl MarkdownView {
             plan.row_for_table_row(plan_id, 0)
                 .or_else(|| plan.row_index_for_block(plan_id))
         };
-        let preserved_x =
+        let preserved_x = f32::from(
             TableUiOverlayStore::horizontal_scroll_handle_for_entity(table_entity_id, cx)
                 .offset()
-                .x;
-        let header_row_bounds = target_row
-            .filter(|&row| self.rendered_row_is_materialized(row))
-            .and_then(|_| {
-                TableUiOverlayStore::table_visual_row_window_bounds(table_entity_id, 0, 0, cx)
-            });
+                .x,
+        );
+        self.pending_table_cell_reveal = None;
+        self.pending_table_navigation_verify = None;
+        self.pending_sticky_header_jump = Some(PendingStickyHeaderJump {
+            table_entity_id,
+            col,
+            preserved_x,
+            focus_for_edit,
+            start_hscroll_seq: TableUiOverlayStore::user_horizontal_scroll_seq_for_entity(
+                table_entity_id,
+                cx,
+            ),
+            attempts: 0,
+        });
+
         if let Some(target_row) = target_row {
-            let mut aligned_by_bounds = false;
-            if let Some((row_top, _row_height)) = header_row_bounds {
+            if let Some((row_top, _row_height)) =
+                TableUiOverlayStore::table_visual_row_window_bounds(table_entity_id, 0, 0, cx)
+            {
                 let viewport_top = f32::from(self.reading_viewport_bounds().top());
-                let actual_y = self.rendered_virtual.scroll_offset_y();
-                let max_scroll = self.rendered_virtual.max_scroll_offset_y().max(0.0);
-                if actual_y >= -max_scroll - 0.5 {
-                    let desired_y = (actual_y + viewport_top - row_top).clamp(-max_scroll, 0.0);
-                    if (desired_y - actual_y).abs() > 0.5 {
-                        self.set_reading_scroll_y(desired_y);
-                    }
-                    aligned_by_bounds = true;
+                let actual_y = self.reading_scroll_offset_y();
+                let max_scroll = self.reading_max_scroll_y().max(0.0);
+                let desired_y = (actual_y + viewport_top - row_top).clamp(-max_scroll, 0.0);
+                if (desired_y - actual_y).abs() > 0.5 {
+                    self.set_reading_scroll_y(desired_y);
                 }
-            }
-            if !aligned_by_bounds {
+            } else {
                 self.rendered_virtual.scroll_to_row(target_row);
                 self.sync_rendered_scroll_after_programmatic_scroll(cx);
             }
         }
-        let h_handle =
-            TableUiOverlayStore::horizontal_scroll_handle_for_entity(table_entity_id, cx);
-        let h_offset = h_handle.offset();
-        if (f32::from(h_offset.x) - f32::from(preserved_x)).abs() > 0.5 {
-            h_handle.set_offset(point(preserved_x, h_offset.y));
+        cx.notify();
+    }
+
+    /// 在表头行真实测量后精确贴顶、恢复横向位置并按需聚焦；未就绪时最多等待六帧。
+    pub(super) fn settle_pending_sticky_header_jump(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(mut pending) = self.pending_sticky_header_jump.take() else {
+            return false;
+        };
+        if TableUiOverlayStore::user_horizontal_scroll_seq_for_entity(pending.table_entity_id, cx)
+            != pending.start_hscroll_seq
+        {
+            return false;
         }
-        if focus_for_edit {
-            if self.tree.is_virtual() {
-                self.ensure_virtual_table_rows_materialized(&table_block, 0..0, cx);
+        let Some(table_block) = self.tree.block_entity_by_id(pending.table_entity_id) else {
+            return false;
+        };
+        if table_block.read(cx).kind() != BlockKind::Table {
+            return false;
+        }
+        let table_record_id = table_block.read(cx).record.id.as_u128();
+        let fallback_plan_id = self.row_block_id_for_entity(&table_block, cx);
+        let target_row = {
+            let plan = self.rendered_virtual.plan();
+            let plan_id = plan
+                .block_id_for_record_id(table_record_id)
+                .unwrap_or(fallback_plan_id);
+            plan.row_for_table_row(plan_id, 0)
+                .or_else(|| plan.row_index_for_block(plan_id))
+        };
+        let Some(target_row) = target_row else {
+            return false;
+        };
+        let Some((row_top, _row_height)) =
+            TableUiOverlayStore::table_visual_row_window_bounds(pending.table_entity_id, 0, 0, cx)
+        else {
+            self.rendered_virtual.scroll_to_row(target_row);
+            self.sync_rendered_scroll_after_programmatic_scroll(cx);
+            if pending.attempts < STICKY_HEADER_JUMP_RETRY_LIMIT {
+                pending.attempts = pending.attempts.saturating_add(1);
+                self.pending_sticky_header_jump = Some(pending);
+                cx.notify();
+                return true;
             }
-            let header_cell = table_block
-                .read(cx)
-                .table_runtime
-                .as_ref()
-                .and_then(|runtime| runtime.header.get(col).cloned());
-            if let Some(header_cell) = header_cell {
-                let header_id = header_cell.entity_id();
-                let pos = TableCellPosition {
-                    row: 0,
-                    column: col,
-                };
-                self.arm_table_cell_reveal(&table_block, header_id, pos);
-                if header_row_bounds.is_some() {
+            return false;
+        };
+
+        let viewport_top = f32::from(self.reading_viewport_bounds().top());
+        let actual_y = self.reading_scroll_offset_y();
+        let max_scroll = self.reading_max_scroll_y().max(0.0);
+        let vertical_ready = actual_y >= -max_scroll - 0.5;
+        let vertical_unsettled = if vertical_ready {
+            let raw_desired_y = actual_y + viewport_top - row_top;
+            let desired_y = raw_desired_y.clamp(-max_scroll, 0.0);
+            let cannot_align = (raw_desired_y - desired_y).abs() > 0.5;
+            if (desired_y - actual_y).abs() > 0.5 {
+                self.set_reading_scroll_y(desired_y);
+            }
+            cannot_align || (desired_y - actual_y).abs() > 0.5
+        } else {
+            false
+        };
+
+        let handle =
+            TableUiOverlayStore::horizontal_scroll_handle_for_entity(pending.table_entity_id, cx);
+        let offset = handle.offset();
+        let max_x = f32::from(handle.max_offset().x).max(0.0);
+        let target_x = if pending.preserved_x.is_finite() {
+            pending.preserved_x.clamp(-max_x, 0.0)
+        } else {
+            0.0
+        };
+        let horizontal_unsettled = (f32::from(offset.x) - target_x).abs() > 0.5;
+        if horizontal_unsettled {
+            handle.set_offset(point(px(target_x), offset.y));
+        }
+
+        let mut focused_now = false;
+        if pending.focus_for_edit {
+            pending.focus_for_edit = false;
+            if !self.is_editing_blocked() {
+                let mut header_cell = table_block
+                    .read(cx)
+                    .table_runtime
+                    .as_ref()
+                    .and_then(|runtime| runtime.header.get(pending.col).cloned());
+                if header_cell.is_none() && self.tree.is_virtual() {
+                    self.ensure_virtual_table_rows_materialized(&table_block, 0..1, cx);
+                    header_cell = table_block
+                        .read(cx)
+                        .table_runtime
+                        .as_ref()
+                        .and_then(|runtime| runtime.header.get(pending.col).cloned());
+                }
+                if let Some(header_cell) = header_cell {
+                    let header_id = header_cell.entity_id();
+                    self.pending_sticky_header_jump = Some(pending);
                     self.active_block_id = Some(header_id);
                     header_cell.read(cx).focus_handle(cx).focus(window, cx);
                     self.sync_live_cursor_and_selection(cx);
                     self.bump_accessibility_revision();
-                } else {
-                    self.focus_block_on_next_frame(header_id, cx);
+                    self.pending_sticky_header_jump = None;
+                    focused_now = true;
                 }
             }
         }
+
+        if (!vertical_ready || vertical_unsettled || horizontal_unsettled || focused_now)
+            && pending.attempts < STICKY_HEADER_JUMP_RETRY_LIMIT
+        {
+            pending.attempts = pending.attempts.saturating_add(1);
+            self.pending_sticky_header_jump = Some(pending);
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    /// 取消用户新输入覆盖前尚未完成的吸顶表头点击跳转。
+    pub(super) fn cancel_pending_sticky_header_jump(&mut self) {
+        self.pending_sticky_header_jump = None;
+    }
+
+    /// 有界校验冷跳转/跨切片表体行是否被真实吸顶表头遮挡，并按最小增量修正。
+    pub(super) fn settle_pending_table_navigation_verify(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(pending) = self.pending_table_navigation_verify.take() else {
+            return false;
+        };
+        let Some(table_block) = self.tree.block_entity_by_id(pending.table_entity_id) else {
+            return false;
+        };
+        if table_block.read(cx).kind() != BlockKind::Table {
+            return false;
+        }
+        if self.pending_rendered_scroll_line_settle.is_some() {
+            self.pending_table_navigation_verify = Some(pending);
+            return true;
+        }
+        let chunk_key = TableUiOverlayStore::table_chunk_key_for_visual_row(pending.visual_row);
+        let Some((row_top, row_height)) = TableUiOverlayStore::table_visual_row_window_bounds(
+            pending.table_entity_id,
+            pending.visual_row,
+            chunk_key,
+            cx,
+        ) else {
+            return self.retry_pending_table_navigation_verify(pending, cx);
+        };
+
+        let viewport = self.reading_viewport_bounds();
+        let viewport_top = f32::from(viewport.top());
+        let viewport_bottom = f32::from(viewport.bottom());
+        let actual_inset = self
+            .sticky_header_occlusion_for_table(pending.table_entity_id, cx)
+            .map(|occlusion| occlusion.visible_height.max(0.0))
+            .unwrap_or(0.0);
+        let safe_top = viewport_top + actual_inset;
+        let usable_h = (viewport_bottom - safe_top).max(0.0);
+        let target_cell = pending
+            .cell_id
+            .and_then(|id| self.table_cells.get(&id))
+            .map(|binding| binding.cell.read(cx));
+        let (target_top, target_bottom) =
+            table_target_vertical_bounds(row_top, row_height, target_cell, usable_h);
+        let target_height = (target_bottom - target_top).max(1.0);
+        let vertical_delta = if target_top < safe_top - 0.5 {
+            Some(safe_top + TABLE_NAVIGATION_OCCLUSION_MARGIN_PX - target_top)
+        } else if target_bottom > viewport_bottom + 0.5 {
+            let delta = viewport_bottom - TABLE_NAVIGATION_OCCLUSION_MARGIN_PX - target_bottom;
+            Some(if target_height <= usable_h {
+                delta.max(safe_top - target_top)
+            } else {
+                delta
+            })
+        } else {
+            None
+        };
+        let Some(vertical_delta) = vertical_delta else {
+            return false;
+        };
+
+        let actual_y = self.reading_scroll_offset_y();
+        let max_scroll = self.reading_max_scroll_y().max(0.0);
+        if actual_y >= -max_scroll - 0.5 {
+            let desired_y = (actual_y + vertical_delta).clamp(-max_scroll, 0.0);
+            if (desired_y - actual_y).abs() > 0.5 {
+                self.set_reading_scroll_y(desired_y);
+            }
+        }
+        self.retry_pending_table_navigation_verify(pending, cx)
+    }
+
+    /// 仅在遮挡校验尚未完成时消耗一次布局重试，并请求下一帧重新读取真实几何。
+    fn retry_pending_table_navigation_verify(
+        &mut self,
+        mut pending: PendingTableNavigationVerify,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if pending.attempts_remaining <= 1 {
+            return false;
+        }
+        pending.attempts_remaining -= 1;
+        self.pending_table_navigation_verify = Some(pending);
         cx.notify();
+        true
+    }
+
+    /// 新用户操作或跳转开始时取消旧表体遮挡校验。
+    pub(super) fn cancel_pending_table_navigation_verify(&mut self) {
+        self.pending_table_navigation_verify = None;
     }
 
     /// 处理待定单元格揭示：先确保目标切片行挂载/可见，再按上一次真实绘制的行几何做纵向
     /// 最小滚动，并用焦点格包装层与切片 host 的横向边界调整表格共享水平滚动；
     /// 返回是否发生了程序化滚动或仍在等待几何，供阅读锚点避免在重排/滚动帧反向拉回。
     pub(super) fn reveal_pending_table_cell(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.pending_sticky_header_jump.is_some() {
+            return false;
+        }
         let Some(mut pending) = self.pending_table_cell_reveal.take() else {
             return false;
         };
@@ -210,7 +471,6 @@ impl MarkdownView {
                 return changed;
             }
         };
-        let row_bottom = row_top + row_height.max(1.0);
         let viewport = self.reading_viewport_bounds();
         let viewport_top = f32::from(viewport.top());
         let viewport_bottom = f32::from(viewport.bottom());
@@ -225,45 +485,31 @@ impl MarkdownView {
             let safe_top = viewport_top + top_inset;
             let usable_h = (viewport_bottom - safe_top - margin * 2.0).max(0.0);
             let actual_y = self.rendered_virtual.scroll_offset_y();
-            let desired_y = if row_height.max(1.0) > usable_h {
-                // 超高折行单元格（如整段文字的表格格）无法同时容纳行顶与行底，
-                // 若继续按双端越界校正会在上下边之间来回震荡；优先跟踪目标单元格光标/自身边界，
-                // 仅在缺失或单元格自身也高于可用视口时对齐行顶。
-                let cell_block = binding.cell.read(cx);
-                let caret_or_fitting_cell =
-                    cell_block.active_range_or_cursor_bounds().or_else(|| {
-                        cell_block
-                            .last_bounds
-                            .filter(|bounds| f32::from(bounds.size.height) <= usable_h)
-                    });
-                if let Some(target_bounds) = caret_or_fitting_cell {
-                    let target_top = f32::from(target_bounds.top());
-                    let target_bottom = f32::from(target_bounds.bottom());
-                    let target_h = (target_bottom - target_top).max(1.0);
-                    if target_top < safe_top {
-                        Some(actual_y + (safe_top + margin) - target_top)
-                    } else if target_bottom > viewport_bottom {
-                        if target_h > usable_h {
-                            Some(actual_y + (safe_top + margin) - target_top)
-                        } else {
-                            Some(actual_y + (viewport_bottom - margin) - target_bottom)
-                        }
-                    } else {
-                        None
-                    }
-                } else if row_top < safe_top || row_top > viewport_bottom - margin {
-                    Some(actual_y + (safe_top + margin) - row_top)
+            let cell_block = binding.cell.read(cx);
+            let (target_top, target_bottom) =
+                table_target_vertical_bounds(row_top, row_height, Some(cell_block), usable_h);
+            let row_top_is_fallback_target =
+                row_height.max(1.0) > usable_h && target_top == row_top;
+            // 没有可用光标几何时只跟踪行顶，避免合成下边界把视口带过目标行。
+            let desired_y = if row_top_is_fallback_target {
+                if row_top < safe_top || row_top > viewport_bottom - margin {
+                    Some(actual_y + (safe_top + margin - row_top))
                 } else {
                     None
                 }
-            } else if row_top < safe_top {
-                // 目标行已完整在安全视口内时严禁再做“边距校正”，否则点击/聚焦可见单元格
-                // 会因瞬时几何或估算高度变化挪动视口；仅真正越界或被吸顶表头遮挡时按内边距滚入。
-                Some(actual_y + (safe_top + margin) - row_top)
-            } else if row_bottom > viewport_bottom {
-                Some(actual_y + (viewport_bottom - margin) - row_bottom)
             } else {
-                None
+                let target_h = (target_bottom - target_top).max(1.0);
+                if target_top < safe_top {
+                    Some(actual_y + (safe_top + margin - target_top))
+                } else if target_bottom > viewport_bottom {
+                    if target_h > usable_h {
+                        Some(actual_y + (safe_top + margin - target_top))
+                    } else {
+                        Some(actual_y + (viewport_bottom - margin - target_bottom))
+                    }
+                } else {
+                    None
+                }
             };
             if let Some(desired_y) = desired_y {
                 let max_scroll = self.rendered_virtual.max_scroll_offset_y().max(0.0);

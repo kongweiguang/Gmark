@@ -428,7 +428,9 @@ mod html_text_flow;
 mod inline_find;
 mod inline_media;
 mod inline_runs;
-pub(crate) use inline_runs::render_readonly_inline_tree_runs;
+pub(crate) use inline_runs::{
+    ReadonlyInlineRenderContext, render_readonly_inline_tree_runs_with_context,
+};
 mod math;
 mod math_source;
 mod math_toolbar;
@@ -540,6 +542,6 @@ pub use media_cards::{
 };
 pub use rich_selection::HtmlFlowHitSegment;
 pub use table_controls::{
-    FrameTableSurfaceCollector, TableChunkSurfaceMetrics, TableHeaderHeightCache,
+    SharedTableFrameState, TableChunkSurfaceMetrics, TableFrameState, TableHeaderHeightCache,
     TableUiOverlayStore, clamped_table_column_pill_left, table_visible_right_edge,
 };

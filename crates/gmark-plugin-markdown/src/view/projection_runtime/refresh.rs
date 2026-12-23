@@ -426,6 +426,13 @@ impl MarkdownView {
             self.projection_runtime.results_rejected += 1;
             return false;
         }
+        if apply_tree {
+            self.cancel_pending_sticky_header_jump();
+            self.cancel_pending_table_navigation_verify();
+            self.active_sticky_table
+                .set(super::super::sticky_table_header::ActiveStickyTableState::default());
+            self.table_frame_state.borrow_mut().clear();
+        }
         if apply_tree && self.should_virtualize_projection(&outcome.projection) {
             self.projection_runtime.pending_install = None;
             return self.install_virtual_projection_outcome(outcome, cx);

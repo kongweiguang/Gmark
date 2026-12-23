@@ -414,6 +414,8 @@ mod parsing;
 
 pub use fragments::merge_markdown_table_fragments;
 pub use layout::{
-    ResolvedTableLayout, TableColumnLayout, TableLayoutMetrics, TablePreferredWidthsCache,
+    ResolvedTableLayout, STICKY_HEADER_MAX_VIEWPORT_RATIO, STICKY_HEADER_MIN_BODY_ROWS,
+    TableColumnLayout, TableHeaderHeightCache, TableHeaderHeightSignature, TableLayoutMetrics,
+    TablePreferredWidthsCache, estimate_single_line_header_height, is_sticky_header_eligible,
 };
 pub use parsing::*;

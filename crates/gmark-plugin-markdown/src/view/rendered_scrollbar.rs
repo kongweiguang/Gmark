@@ -78,6 +78,8 @@ impl MarkdownView {
                                     } else {
                                         thumb_height / 2.0
                                     };
+                                    this.cancel_pending_sticky_header_jump();
+                                    this.cancel_pending_table_navigation_verify();
                                     this.rendered_virtual.scrollbar_drag_offset = Some(grab);
                                     this.rendered_virtual.list_state().scrollbar_drag_started();
                                     this.rendered_virtual.scrollbar_activation_subscription = Some(

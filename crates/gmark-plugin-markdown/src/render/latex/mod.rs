@@ -120,15 +120,29 @@ pub fn parse_svg_logical_size(svg: &str) -> Option<(f32, f32)> {
     (w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0).then_some((w, h))
 }
 
-/// 计算受 `max_height` 等比限幅后的行内数学公式逻辑绘制宽高（与窗口 DPI 缩放系数无关）。
+/// 按最大高度与可选最大宽度等比缩放行内公式 SVG，保持原始宽高比。
 #[must_use]
-pub fn fit_inline_math_display_size(svg: &str, max_height: f32) -> Option<(f32, f32)> {
+pub fn fit_inline_math_display_size_within(
+    svg: &str,
+    max_width: Option<f32>,
+    max_height: f32,
+) -> Option<(f32, f32)> {
     if !max_height.is_finite() || max_height <= 0.0 {
         return None;
     }
     let (natural_w, natural_h) = parse_svg_logical_size(svg)?;
-    let scale = (max_height / natural_h).min(1.0);
+    let height_scale = max_height / natural_h;
+    let width_scale = max_width
+        .filter(|width| width.is_finite() && *width > 0.0)
+        .map_or(1.0, |width| width / natural_w);
+    let scale = height_scale.min(width_scale).min(1.0);
     Some((natural_w * scale, natural_h * scale))
+}
+
+/// 按最大高度等比缩放行内公式，保留原有调用的尺寸语义。
+#[must_use]
+pub fn fit_inline_math_display_size(svg: &str, max_height: f32) -> Option<(f32, f32)> {
+    fit_inline_math_display_size_within(svg, None, max_height)
 }
 
 fn extract_svg_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {

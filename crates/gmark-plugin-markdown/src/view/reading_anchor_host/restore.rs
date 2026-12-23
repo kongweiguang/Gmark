@@ -3,6 +3,12 @@
 use super::*;
 
 impl MarkdownView {
+    /// 当前渲染滚动代次是否晚于最近一次布局观察，用来避免选择事件盖过刚发生的手动滚动。
+    pub(in super::super) fn has_new_rendered_user_scroll(&self) -> bool {
+        self.rendered_virtual.external_scroll_generation()
+            != self.reading.last_external_scroll_generation
+    }
+
     /// 外部重载后强制走有限上下文重定位，避免修订号偶然相等时仍沿用旧源码坐标。
     pub(in super::super) fn schedule_reading_restore_after_reload(
         &mut self,
@@ -491,8 +497,26 @@ impl MarkdownView {
                     self.sticky_header_top_inset_for_table(binding.table_block.entity_id(), cx)
                 })
                 .unwrap_or(0.0);
-            let cell_visible = if top_inset > 0.0 {
-                row_top >= viewport_top + top_inset && row_top < viewport_bottom
+            let safe_top = viewport_top + top_inset;
+            let usable_h = (viewport_bottom - safe_top).max(0.0);
+            let active_cell = self
+                .active_block_id
+                .and_then(|id| self.table_cells.get(&id))
+                .map(|binding| binding.cell.read(cx));
+            let (target_top, target_bottom) = super::super::table_ops::table_target_vertical_bounds(
+                row_top,
+                row_height,
+                active_cell,
+                usable_h,
+            );
+            let cell_visible = if row_height.max(1.0) > usable_h {
+                if target_top == row_top {
+                    row_top >= safe_top + 0.5 && row_top < viewport_bottom
+                } else {
+                    target_top >= safe_top + 0.5 && target_bottom <= viewport_bottom - 0.5
+                }
+            } else if top_inset > 0.0 {
+                row_top >= safe_top && row_top < viewport_bottom
             } else {
                 row_bottom > viewport_top && row_top < viewport_bottom
             };

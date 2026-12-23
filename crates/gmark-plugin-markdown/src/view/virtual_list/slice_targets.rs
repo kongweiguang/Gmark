@@ -69,8 +69,7 @@ impl MarkdownView {
         let plan = self.rendered_virtual.plan();
         match kind {
             BlockKind::CodeBlock { .. } => {
-                let code_line = line_in_block.saturating_sub(1);
-                plan.row_for_code_line(id, code_line)
+                plan.row_for_code_line(id, line_in_block.saturating_sub(1))
             }
             BlockKind::Table => {
                 let max_visual = plan.table_row_count(id).unwrap_or(0);
@@ -78,6 +77,32 @@ impl MarkdownView {
                 plan.row_for_table_row(id, visual_row)
             }
             _ => None,
+        }
+    }
+
+    /// 为显式源码行跳转登记表体行遮挡校验；表头、代码和普通块会取消旧表格校验。
+    pub(in super::super) fn arm_table_navigation_verify_for_source_line(
+        &mut self,
+        entity_id: gpui::EntityId,
+        source_line: usize,
+        cx: &gpui::App,
+    ) {
+        let Some((entity, id, kind, line_in_block)) =
+            self.resolved_slice_target_block(entity_id, source_line, cx)
+        else {
+            self.cancel_pending_table_navigation_verify();
+            return;
+        };
+        if kind == BlockKind::Table {
+            let max_visual = self
+                .rendered_virtual
+                .plan()
+                .table_row_count(id)
+                .unwrap_or(0);
+            let visual_row = table_visual_row_for_line(line_in_block, max_visual);
+            self.arm_pending_table_navigation_verify(entity.entity_id(), visual_row);
+        } else {
+            self.cancel_pending_table_navigation_verify();
         }
     }
 

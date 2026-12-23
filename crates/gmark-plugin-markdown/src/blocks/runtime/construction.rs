@@ -112,6 +112,7 @@ impl Block {
             table_runtime_shared: None,
             table_cell_position: None,
             table_cell_alignment: None,
+            table_cell_content_width: None,
             table_axis_preview: None,
             table_axis_selection: None,
             table_axis_highlight: TableAxisHighlight::None,
@@ -135,14 +136,14 @@ impl Block {
             table_preferred_widths_cache:
                 crate::markdown::table::TablePreferredWidthsCache::default(),
             table_semantic_generation: 0,
+            table_header_generation: 0,
             measured_table_host_width: None,
+            measured_table_host_parent_budget: None,
             table_width_budget_hint: None,
-            table_frame_surface_collector: None,
+            table_frame_state: None,
             table_frame_row_index: None,
             table_header_height_cache: None,
             table_last_width_remeasure_key: None,
-            table_layout_measure_cache: None,
-            table_intrinsic_cache: None,
             table_full_measure_count: 0,
             table_view_key: None,
             table_column_resize_session: None,
@@ -209,7 +210,6 @@ impl Block {
         cx.on_release(move |block, cx| {
             let block_id = block.record.id;
             crate::blocks::element::remove_block_layout_cache(block_id.as_u128(), cx);
-            crate::blocks::render::TableUiOverlayStore::remove_block(block_id, cx);
             crate::blocks::render::TableUiOverlayStore::remove_block_geometry(block_entity_id, cx);
             crate::blocks::render::MathToolbarTabStore::remove_block(block_id, cx);
             crate::blocks::slash_command::BlockActionMenuStore::remove_block(block_id, cx);

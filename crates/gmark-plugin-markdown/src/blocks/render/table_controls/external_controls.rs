@@ -36,31 +36,37 @@ pub(in super::super) fn render_table_external_controls(
 
     let mut controls = Vec::with_capacity(6);
     let visible_right_edge = table_visible_right_edge(table_width, host_width);
+    let pill_w = 26.0f32;
+    let column_pill = active_col
+        .filter(|col| *col < column_widths.len())
+        .map(|col| {
+            let scroll_offset_x = f32::from(
+                TableUiOverlayStore::horizontal_scroll_handle_for_entity(geometry_id, cx)
+                    .offset()
+                    .x,
+            );
+            let col_start = theme.markdown_style.blocks.table_border_width
+                + column_widths.iter().take(col).sum::<f32>()
+                + scroll_offset_x;
+            let col_end = col_start + column_widths[col];
+            let is_open = open_menu == Some((TableAxisKind::Column, col));
+            (col, col_start, col_end, is_open)
+        });
 
+    // 已关闭菜单只显示在当前可见列上，避免把横向滚出视口的胶囊钳到 host 边缘。
     if edges.first
-        && let Some(col) = active_col
-        && col < column_widths.len()
+        && let Some((col, col_start, col_end, is_open)) = column_pill
+        && (is_open
+            || !(col_end <= 0.0 || col_start >= visible_right_edge || visible_right_edge < pill_w))
     {
-        // 外挂控件相对 host 定位，需叠加当前水平滚动偏移（GPUI 向右滚为负值），
-        // 避免宽表横向滚动后列 `⋯` 胶囊仍停留在未滚动的旧列位置。
-        let scroll_offset_x = f32::from(
-            TableUiOverlayStore::horizontal_scroll_handle_for_entity(geometry_id, cx)
-                .offset()
-                .x,
-        );
-        // 外挂控件相对表面定位，内容列起点需包含左侧表面边框。
-        let col_left: f32 = theme.markdown_style.blocks.table_border_width
-            + column_widths.iter().take(col).sum::<f32>()
-            + scroll_offset_x;
-        let pill_w = 26.0f32;
         let pill_h = 13.0f32;
         let pill_left = clamped_table_column_pill_left(
-            col_left,
+            col_start,
             column_widths[col],
             pill_w,
             visible_right_edge,
-        );
-        let is_open = open_menu == Some((TableAxisKind::Column, col));
+        )
+        .max(0.0);
         let hover_block = weak_table.clone();
         let click_block = weak_table.clone();
         let right_block = weak_table.clone();
@@ -168,9 +174,8 @@ pub(in super::super) fn render_table_external_controls(
     if rendered_visual_rows.contains(&active_row.unwrap_or(usize::MAX))
         && let Some(row) = active_row
         && row < total_rows
+        && let Some((row_top, row_height)) = TableUiOverlayStore::row_metric(geometry_id, row, cx)
     {
-        let (row_top, row_height) = TableUiOverlayStore::row_metric(geometry_id, row, cx)
-            .unwrap_or((row as f32 * 36.0, 36.0));
         let pill_w = 14.0f32;
         let pill_h = 22.0f32;
         // 续段切片无顶部安全留白，仅首段叠加 `TABLE_SAFE_MARGIN_Y`，防止行 `⋯` 胶囊整体下偏。

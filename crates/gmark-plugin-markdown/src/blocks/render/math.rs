@@ -415,22 +415,29 @@ impl Block {
         let rendered =
             match crate::render::latex::render_inline_math_svg(&math.body, color, math_size) {
                 Ok(rendered) => {
-                    let image = match crate::render::latex::fit_inline_math_display_size(
+                    let image = match crate::render::latex::fit_inline_math_display_size_within(
                         &rendered.svg,
+                        self.table_cell_content_width,
                         max_height,
                     ) {
                         Some((width, height)) => img(rendered.path)
                             .w(px(width))
                             .h(px(height))
+                            .max_w_full()
+                            .min_w(px(0.0))
                             .object_fit(ObjectFit::Contain),
                         None => img(rendered.path)
                             .max_h(px(max_height))
+                            .max_w_full()
+                            .min_w(px(0.0))
                             .object_fit(ObjectFit::Contain),
                     };
                     div()
                         .flex()
                         .items_center()
                         .h(px(max_height))
+                        .max_w_full()
+                        .min_w(px(0.0))
                         .child(image)
                         .into_any_element()
                 }
@@ -460,6 +467,8 @@ impl Block {
             ))
             .relative()
             .mx(px(ms_blocks.math_inline_pad_x))
+            .max_w_full()
+            .min_w(px(0.0))
             .debug_selector(|| "inline-math-editor-target".to_owned())
             .cursor(CursorStyle::PointingHand)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

@@ -69,6 +69,31 @@ pub struct MarkdownViewState {
     pub reading_anchor: Option<gmark_config::WorkspaceSessionReadingAnchor>,
 }
 
+impl MarkdownViewState {
+    /// 先快照所有旧列宽再统一换键，避免重复表格序号互换时丢失宽度。
+    pub(crate) fn migrate_table_column_width_keys(&mut self, renames: &[(String, String)]) {
+        let values: Vec<(String, String, Option<Vec<f32>>)> = renames
+            .iter()
+            .map(|(old_key, new_key)| {
+                (
+                    old_key.clone(),
+                    new_key.clone(),
+                    self.table_column_widths.get(old_key).cloned(),
+                )
+            })
+            .collect();
+        for (old_key, new_key, _) in &values {
+            self.table_column_widths.remove(old_key);
+            self.table_column_widths.remove(new_key);
+        }
+        for (_, new_key, fractions) in values {
+            if let Some(fractions) = fractions {
+                self.table_column_widths.insert(new_key, fractions);
+            }
+        }
+    }
+}
+
 /// Bounded process-local view-state manager.
 #[derive(Debug)]
 pub struct MarkdownViewStateManager {
@@ -389,13 +414,18 @@ pub fn table_view_key(ancestor_path: &[&str], headers: &[&str], ordinal: usize) 
             .map(|value| normalize_key_part(value))
             .collect::<Vec<_>>()
             .join("/"),
-        headers
-            .iter()
-            .map(|value| normalize_key_part(value))
-            .collect::<Vec<_>>()
-            .join("|"),
+        canonical_table_header_signature(headers),
         ordinal
     )
+}
+
+/// 生成与持久化表格键完全一致的规范表头签名。
+pub(crate) fn canonical_table_header_signature(headers: &[&str]) -> String {
+    headers
+        .iter()
+        .map(|value| normalize_key_part(value))
+        .collect::<Vec<_>>()
+        .join("|")
 }
 
 /// Stable Callout identity from heading path, kind/title and ordinal.

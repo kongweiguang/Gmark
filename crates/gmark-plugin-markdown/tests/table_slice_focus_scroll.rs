@@ -112,6 +112,18 @@ fn table_block(view: &MarkdownView, cx: &App) -> Entity<Block> {
         .clone()
 }
 
+/// 返回当前表格的列比例，用来区分内容改动是否确实改变了自动列宽。
+fn table_column_fractions(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>) -> Vec<f32> {
+    vcx.read(|cx| {
+        table_block(view.read(cx), cx)
+            .read(cx)
+            .table_column_layout
+            .as_ref()
+            .expect("resolved table column layout")
+            .fractions()
+    })
+}
+
 /// 读取目标视觉行/列已物化单元格；表头为视觉行 0，表体从 1 开始。
 fn table_cell(view: &MarkdownView, row: usize, column: usize, cx: &App) -> Entity<Block> {
     let table = table_block(view, cx);
@@ -201,11 +213,12 @@ fn assert_cell_visible_in_viewport(
     );
 }
 
-/// 用实体输入处理器提交真实文本修改，覆盖表格单元格 Changed 重测与阅读锚点路径。
+/// 明确替换整格文本，避免折叠光标下的 `None` 选区把回归标记插入旧文本并改变列宽。
 fn replace_cell_text(vcx: &mut VisualTestContext, cell: &Entity<Block>, text: &'static str) {
-    vcx.update(|window, cx| {
+    vcx.update(|_window, cx| {
         cell.update(cx, |block, cx| {
-            block.replace_text_in_range(None, text, window, cx);
+            let current_len = block.display_text().len();
+            block.replace_text_in_visible_range(0..current_len, text, None, false, cx);
         });
     });
 }
@@ -270,8 +283,14 @@ fn clicking_editing_ime_and_selection_in_scrolled_table_slice_keep_cell_visible(
     );
     assert_cell_visible_in_viewport(vcx, &view, &cell10, "after click");
 
+    let column_fractions_before_edit = table_column_fractions(vcx, &view);
     replace_cell_text(vcx, &cell10, "Z");
     render_frames(vcx, &view, 4);
+    let column_fractions_after_edit = table_column_fractions(vcx, &view);
+    assert_eq!(
+        column_fractions_after_edit, column_fractions_before_edit,
+        "short replacement must preserve the resolved column widths"
+    );
     let cell_text = vcx.read(|cx| cell10.read(cx).display_text().to_owned());
     assert!(
         cell_text.contains('Z'),
@@ -360,6 +379,43 @@ fn clicking_editing_ime_and_selection_in_scrolled_table_slice_keep_cell_visible(
     );
 }
 
+/// 宽度变化的单格编辑必须重分配列比例，并重测对应表格切片而非只更新目标行。
+#[gpui::test]
+fn width_changing_table_cell_edit_remeasures_table_slices(cx: &mut TestAppContext) {
+    let (source, _) = table_source(12, 120);
+    let (_dir, view, vcx) = open_markdown(&source, cx);
+    vcx.simulate_resize(size(px(1200.0), px(800.0)));
+    vcx.update(|window, _| {
+        window.activate_window();
+    });
+    render_frames(vcx, &view, 3);
+    let cell10 = vcx.read(|cx| table_cell(view.read(cx), 10, 2, cx));
+    let _ = scroll_cell_into_view(vcx, &view, &cell10);
+    let before_fractions = table_column_fractions(vcx, &view);
+    let remeasure_before = vcx.read(|cx| view.read(cx).rendered_remeasure_row_count());
+
+    replace_cell_text(
+        vcx,
+        &cell10,
+        "A deliberately long cell value that must redistribute the automatic table columns",
+    );
+    render_frames(vcx, &view, 4);
+
+    let after_fractions = table_column_fractions(vcx, &view);
+    assert!(
+        before_fractions
+            .iter()
+            .zip(&after_fractions)
+            .any(|(before, after)| (before - after).abs() > 0.01),
+        "a wider cell must redistribute the resolved column widths: before={before_fractions:?}, after={after_fractions:?}"
+    );
+    assert_eq!(
+        vcx.read(|cx| view.read(cx).rendered_remeasure_row_count()),
+        remeasure_before + 3,
+        "a width-changing edit must remeasure both affected table slice rows"
+    );
+}
+
 /// 滚动到第 80 行并编辑后，真实 Tab 跨切片进入第 81 行首列：目标必须物化聚焦、
 /// 视口滚入第二切片且不回到顶部，阅读锚点停留在目标行附近。
 #[gpui::test]
@@ -400,8 +456,14 @@ fn tab_across_table_slice_boundary_reveals_target_row_and_keeps_reading_anchor(
     );
     assert_cell_visible_in_viewport(vcx, &view, &cell80, "after clicking row 80");
 
+    let column_fractions_before_edit = table_column_fractions(vcx, &view);
     replace_cell_text(vcx, &cell80, "TAB80");
     render_frames(vcx, &view, 4);
+    let column_fractions_after_edit = table_column_fractions(vcx, &view);
+    assert_eq!(
+        column_fractions_after_edit, column_fractions_before_edit,
+        "short replacement must preserve the resolved column widths"
+    );
     let text80 = vcx.read(|cx| cell80.read(cx).display_text().to_owned());
     assert!(
         text80.contains("TAB80"),

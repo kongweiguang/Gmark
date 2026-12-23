@@ -212,7 +212,7 @@ fn transient_block_table_and_callout_menus_close_on_escape_and_body_click(cx: &m
         (para, table, callout)
     });
     let para_id = vcx.read(|cx| para.read(cx).record.id);
-    let table_id = vcx.read(|cx| table.read(cx).record.id);
+    let table_entity_id = table.entity_id();
     let callout_id = vcx.read(|cx| callout.read(cx).record.id);
 
     // 1) 在块聚焦时派发 DismissTransientUi（Escape）关闭全部三个瞬态菜单。
@@ -220,7 +220,7 @@ fn transient_block_table_and_callout_menus_close_on_escape_and_body_click(cx: &m
         let focus = para.read(cx).focus_handle.clone();
         focus.focus(window, cx);
         BlockActionMenuStore::toggle_menu(para_id, cx);
-        TableUiOverlayStore::toggle_menu(table_id, TableAxisKind::Column, 0, cx);
+        TableUiOverlayStore::toggle_menu_for_entity(table_entity_id, TableAxisKind::Column, 0, cx);
         CalloutVariantPickerStore::toggle(callout_id, cx);
         assert!(BlockActionMenuStore::is_menu_open(para_id, cx));
         assert!(TableUiOverlayStore::has_open_menu(cx));
@@ -240,7 +240,7 @@ fn transient_block_table_and_callout_menus_close_on_escape_and_body_click(cx: &m
         let focus = view.read(cx).focus_handle(cx);
         focus.focus(window, cx);
         BlockActionMenuStore::toggle_menu(para_id, cx);
-        TableUiOverlayStore::toggle_menu(table_id, TableAxisKind::Row, 0, cx);
+        TableUiOverlayStore::toggle_menu_for_entity(table_entity_id, TableAxisKind::Row, 0, cx);
         CalloutVariantPickerStore::toggle(callout_id, cx);
     });
     vcx.run_until_parked();
@@ -255,7 +255,7 @@ fn transient_block_table_and_callout_menus_close_on_escape_and_body_click(cx: &m
     // 3) 左键点击另一块正文时，即使块消费事件也统一关闭三个瞬态菜单。
     vcx.update(|window, cx| {
         BlockActionMenuStore::toggle_menu(callout_id, cx);
-        TableUiOverlayStore::toggle_menu(table_id, TableAxisKind::Column, 1, cx);
+        TableUiOverlayStore::toggle_menu_for_entity(table_entity_id, TableAxisKind::Column, 1, cx);
         CalloutVariantPickerStore::toggle(callout_id, cx);
         let click = MouseDownEvent {
             button: MouseButton::Left,

@@ -219,6 +219,14 @@ impl MarkdownView {
                 if self.pointer_block_drag.is_none() && self.cross_block_selection.is_some() {
                     self.clear_cross_block_selection(cx);
                 }
+                if self.table_cells.contains_key(&entity_id)
+                    && self.pointer_block_drag.is_none()
+                    && self.pending_sticky_header_jump.is_none()
+                    && !self.has_new_rendered_user_scroll()
+                {
+                    // 单元格键盘/IME 光标变化后复核可见性；用户滚动或拖选期间不抢视口。
+                    self.queue_reveal_if_offscreen(entity_id, &block, cx);
+                }
                 self.refresh_workspace_link_completion(&block, cx);
                 let prev_cursor = self.live_cursor_position;
                 self.sync_live_cursor_and_selection(cx);
@@ -235,7 +243,9 @@ impl MarkdownView {
             BlockEvent::RequestFocus => {
                 self.active_block_id = Some(entity_id);
                 self.pending_focus_block = Some(entity_id);
-                if let Some(binding) = self.table_cells.get(&entity_id).cloned() {
+                if let Some(binding) = self.table_cells.get(&entity_id).cloned()
+                    && self.pending_sticky_header_jump.is_none()
+                {
                     self.arm_table_cell_reveal(&binding.table_block, entity_id, binding.position);
                 }
                 self.refresh_workspace_link_completion(&block, cx);
@@ -594,11 +604,24 @@ impl MarkdownView {
                 self.sticky_header_top_inset_for_table(binding.table_block.entity_id(), cx)
             };
             let safe_top = viewport.top() + px(top_inset);
-            let cell_visible = block.read(cx).last_bounds.is_some_and(|bounds| {
-                bounds.bottom() > safe_top + px(0.5)
-                    && bounds.top() < viewport.bottom() - px(0.5)
-                    && (top_inset <= 0.0 || bounds.top() >= safe_top)
-            });
+            let safe_bottom = viewport.bottom();
+            let usable_h = (safe_bottom - safe_top).max(px(0.0));
+            let cell_bounds = block.read(cx).last_bounds;
+            let cell_visible = if cell_bounds.is_some_and(|bounds| bounds.size.height > usable_h) {
+                block
+                    .read(cx)
+                    .active_range_or_cursor_bounds()
+                    .is_some_and(|caret_bounds| {
+                        caret_bounds.top() >= safe_top + px(0.5)
+                            && caret_bounds.bottom() <= safe_bottom - px(0.5)
+                    })
+            } else {
+                cell_bounds.is_some_and(|bounds| {
+                    bounds.bottom() > safe_top + px(0.5)
+                        && bounds.top() < safe_bottom - px(0.5)
+                        && (top_inset <= 0.0 || bounds.top() >= safe_top)
+                })
+            };
             if !cell_visible {
                 self.arm_table_cell_reveal(&binding.table_block, entity_id, binding.position);
             }

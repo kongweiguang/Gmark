@@ -58,6 +58,196 @@ const VIRTUAL_INITIAL_ROOTS: usize = 8;
 pub(crate) const VIRTUAL_ADAPTIVE_ROOT_THRESHOLD: usize = 256;
 pub(crate) const VIRTUAL_ADAPTIVE_BYTES_THRESHOLD: usize = 512 * 1024;
 
+/// 缓存的单投影代次逻辑表格顺序索引，避免每次虚拟切片物化都重扫整篇文档。
+#[derive(Clone, Debug)]
+pub(super) struct VirtualTableIndexEntry {
+    pub(super) record_id: uuid::Uuid,
+    pub(super) root_ordinal: usize,
+    pub(super) root_kind: BlockKind,
+    pub(super) header_cells: Vec<String>,
+    pub(super) canonical_header_sig: String,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct CachedVirtualTableIndex {
+    pub(super) projection_revision: u64,
+    pub(super) entries: Vec<VirtualTableIndexEntry>,
+    /// 按稳定 `record_id` 预计算的展示键与列数；普通虚拟切片物化直接 O(1) 查表。
+    pub(super) resolved_keys: HashMap<uuid::Uuid, (String, usize)>,
+    entry_indices_by_record_id: HashMap<uuid::Uuid, usize>,
+    entry_indices_by_header_sig: HashMap<String, Vec<usize>>,
+}
+
+impl CachedVirtualTableIndex {
+    /// 按投影 DFS 顺序一次建立身份、签名分组和展示键索引。
+    pub(super) fn new(projection_revision: u64, entries: Vec<VirtualTableIndexEntry>) -> Self {
+        let mut resolved_keys = HashMap::with_capacity(entries.len());
+        let mut entry_indices_by_record_id = HashMap::with_capacity(entries.len());
+        let mut entry_indices_by_header_sig = HashMap::<String, Vec<usize>>::new();
+        let mut ordinals = HashMap::<String, usize>::new();
+        for (index, entry) in entries.iter().enumerate() {
+            entry_indices_by_record_id.insert(entry.record_id, index);
+            entry_indices_by_header_sig
+                .entry(entry.canonical_header_sig.clone())
+                .or_default()
+                .push(index);
+            let ordinal = ordinals
+                .entry(entry.canonical_header_sig.clone())
+                .or_default();
+            let header_refs = entry
+                .header_cells
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            resolved_keys.insert(
+                entry.record_id,
+                (
+                    crate::view_state::table_view_key(&[], &header_refs, *ordinal),
+                    entry.header_cells.len(),
+                ),
+            );
+            *ordinal += 1;
+        }
+        Self {
+            projection_revision,
+            entries,
+            resolved_keys,
+            entry_indices_by_record_id,
+            entry_indices_by_header_sig,
+        }
+    }
+
+    /// 按稳定身份比较物化表头，避免普通切片路径重扫逻辑表格索引。
+    pub(super) fn header_cells_differ(
+        &self,
+        record_id: uuid::Uuid,
+        header_cells: &[String],
+    ) -> bool {
+        self.entry_indices_by_record_id
+            .get(&record_id)
+            .and_then(|index| self.entries.get(*index))
+            .is_some_and(|entry| entry.header_cells.as_slice() != header_cells)
+    }
+
+    /// 更新一个物化表头，并返回旧/新签名组中所有发生变化的展示键。
+    pub(super) fn update_table_header_and_collect_migrations(
+        &mut self,
+        record_id: uuid::Uuid,
+        new_header_cells: Vec<String>,
+    ) -> Vec<(String, String)> {
+        let Some(&entry_index) = self.entry_indices_by_record_id.get(&record_id) else {
+            return Vec::new();
+        };
+        let Some(entry) = self.entries.get(entry_index) else {
+            return Vec::new();
+        };
+        if entry.header_cells == new_header_cells {
+            return Vec::new();
+        }
+
+        let old_sig = entry.canonical_header_sig.clone();
+        let new_header_refs = new_header_cells
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        let new_sig = crate::view_state::canonical_table_header_signature(&new_header_refs);
+        let mut affected_indices = self
+            .entry_indices_by_header_sig
+            .get(&old_sig)
+            .cloned()
+            .unwrap_or_default();
+        if old_sig != new_sig {
+            affected_indices.extend(
+                self.entry_indices_by_header_sig
+                    .get(&new_sig)
+                    .into_iter()
+                    .flatten()
+                    .copied(),
+            );
+            affected_indices.sort_unstable();
+            affected_indices.dedup();
+        }
+        let previous_keys = affected_indices
+            .iter()
+            .filter_map(|index| {
+                let record_id = self.entries.get(*index)?.record_id;
+                self.resolved_keys
+                    .get(&record_id)
+                    .cloned()
+                    .map(|key| (record_id, key))
+            })
+            .collect::<HashMap<_, _>>();
+
+        self.entries[entry_index].header_cells = new_header_cells;
+        self.entries[entry_index].canonical_header_sig = new_sig.clone();
+        if old_sig != new_sig {
+            let remove_old_group =
+                if let Some(indices) = self.entry_indices_by_header_sig.get_mut(&old_sig) {
+                    indices.retain(|index| *index != entry_index);
+                    indices.is_empty()
+                } else {
+                    false
+                };
+            if remove_old_group {
+                self.entry_indices_by_header_sig.remove(&old_sig);
+            }
+            let new_indices = self
+                .entry_indices_by_header_sig
+                .entry(new_sig.clone())
+                .or_default();
+            let insert_at = new_indices
+                .binary_search(&entry_index)
+                .unwrap_or_else(|index| index);
+            new_indices.insert(insert_at, entry_index);
+        }
+
+        let mut updated_keys = HashMap::with_capacity(affected_indices.len());
+        let mut signatures = vec![old_sig.as_str()];
+        if old_sig != new_sig {
+            signatures.push(new_sig.as_str());
+        }
+        for signature in signatures {
+            let Some(indices) = self.entry_indices_by_header_sig.get(signature) else {
+                continue;
+            };
+            for (ordinal, index) in indices.iter().copied().enumerate() {
+                let Some(entry) = self.entries.get(index) else {
+                    continue;
+                };
+                let header_refs = entry
+                    .header_cells
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>();
+                updated_keys.insert(
+                    index,
+                    (
+                        entry.record_id,
+                        crate::view_state::table_view_key(&[], &header_refs, ordinal),
+                        entry.header_cells.len(),
+                    ),
+                );
+            }
+        }
+
+        let mut migrations = Vec::new();
+        for index in affected_indices {
+            let Some((affected_id, new_key, column_count)) = updated_keys.remove(&index) else {
+                continue;
+            };
+            if let Some((old_key, old_column_count)) = previous_keys.get(&affected_id)
+                && old_key != &new_key
+                && old_column_count == &column_count
+            {
+                migrations.push((old_key.clone(), new_key.clone()));
+            }
+            self.resolved_keys
+                .insert(affected_id, (new_key, column_count));
+        }
+        migrations
+    }
+}
+
 /// 单视图投影运行态；文档级执行/待办/共享结果由共享协调器统一管理。
 pub struct ProjectionRuntime {
     pub(super) task: Option<Task<()>>,
@@ -82,6 +272,10 @@ pub struct ProjectionRuntime {
     pub(super) staged_install_batches: u64,
     /// 当前已安装投影的区域根块前缀索引：`entry_root_starts[i]` 为区域 i 的首个根块序号。
     pub(super) entry_root_starts: Vec<usize>,
+    /// 当前投影代次按 DFS 排列的逻辑表格索引，保留未物化表格的表头签名。
+    pub(super) virtual_table_index: Option<CachedVirtualTableIndex>,
+    /// 投影替换前的展示键快照，供新修订按稳定记录身份迁移所有表格列宽。
+    pub(super) previous_virtual_table_keys: Option<HashMap<uuid::Uuid, (String, usize)>>,
     /// 是否允许轻量逻辑根 + 视口按需实体虚拟模式（生产默认自适应启用）。
     pub(super) virtual_materialization: bool,
     /// 显式测试/反馈开关：强制当前视图使用虚拟模式，不受自适应阈值影响。
@@ -94,6 +288,13 @@ pub struct ProjectionRuntime {
 }
 
 impl ProjectionRuntime {
+    /// 清除当前代次索引时保留展示键，供新投影建立后迁移列宽状态。
+    pub(super) fn clear_virtual_table_index(&mut self) {
+        if let Some(old_index) = self.virtual_table_index.take() {
+            self.previous_virtual_table_keys = Some(old_index.resolved_keys);
+        }
+    }
+
     /// 新建视图默认允许生产自适应虚拟策略；小文档仍走完整现有树保持兼容。
     pub(super) fn new_for_view() -> Self {
         Self {
@@ -156,6 +357,8 @@ impl Default for ProjectionRuntime {
             pending_install: None,
             staged_install_batches: 0,
             entry_root_starts: Vec::new(),
+            virtual_table_index: None,
+            previous_virtual_table_keys: None,
             virtual_materialization: true,
             force_virtual: false,
             virtual_window: None,

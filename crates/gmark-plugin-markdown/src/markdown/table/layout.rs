@@ -12,6 +12,11 @@ use gpui::{FontStyle, FontWeight, Pixels, SharedString, TextRun, Window, px};
 
 use super::{InlineTextTree, TableData};
 
+/// 吸顶表头最高占视口比例；更高的表头会压缩表体可读区域。
+pub const STICKY_HEADER_MAX_VIEWPORT_RATIO: f32 = 0.40;
+/// 只有表体至少保留两行时才启用吸顶，避免短表重复占据视口顶部。
+pub const STICKY_HEADER_MIN_BODY_ROWS: usize = 2;
+
 /// 统一的表格排版度量与自动最小列宽契约，保证渲染、测量缓存和吸顶表头共享同一套像素规则。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TableLayoutMetrics {
@@ -72,6 +77,170 @@ pub struct ResolvedTableLayout {
     pub content_width: f32,
     pub column_widths: Vec<f32>,
     pub fractions: Vec<f32>,
+    /// 内容宽与列宽变化键，供宽度变化时合并触发重测。
+    pub width_remeasure_key: u64,
+}
+
+impl ResolvedTableLayout {
+    /// 创建共享布局快照，并根据内容区与各列宽生成稳定的重测键。
+    pub fn new(
+        host_width: f32,
+        table_width: f32,
+        content_width: f32,
+        column_widths: Vec<f32>,
+        fractions: Vec<f32>,
+    ) -> Self {
+        let width_remeasure_key = Self::compute_width_remeasure_key(content_width, &column_widths);
+        Self {
+            host_width,
+            table_width,
+            content_width,
+            column_widths,
+            fractions,
+            width_remeasure_key,
+        }
+    }
+
+    /// 对宽度按十分之一像素量化，忽略亚像素抖动并统一非有限值。
+    pub fn compute_width_remeasure_key(content_width: f32, column_widths: &[f32]) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        quantized_width(content_width).hash(&mut hasher);
+        hash_quantized_column_widths(column_widths, &mut hasher);
+        hasher.finish()
+    }
+}
+
+/// 吸顶表头自然高度缓存的完整签名；覆盖列宽、表头内容代次、排版度量与缩放因子，
+/// 确保任一影响换行的因素变化都会失效，同时不受表体编辑与滚出视口影响。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TableHeaderHeightSignature {
+    pub column_widths_hash: u64,
+    pub header_generation: u64,
+    pub show_table_headers: bool,
+    pub font_hash: u64,
+    pub text_size_bits: u32,
+    pub text_line_height_bits: u32,
+    pub header_weight_bits: u32,
+    pub padding_y_bits: u32,
+    pub cell_min_height_bits: u32,
+    pub border_width_bits: u32,
+    pub scale_factor_bits: u32,
+}
+
+impl TableHeaderHeightSignature {
+    /// 汇总影响表头换行与自然高度的输入，列宽按十分之一像素量化。
+    pub fn from_inputs(
+        column_widths: &[f32],
+        header_generation: u64,
+        metrics: TableLayoutMetrics,
+        text_line_height: f32,
+        cell_min_height: f32,
+        font_hash: u64,
+        scale_factor: f32,
+    ) -> Self {
+        Self {
+            column_widths_hash: hash_quantized_column_widths_value(column_widths),
+            header_generation,
+            show_table_headers: metrics.show_table_headers,
+            font_hash,
+            text_size_bits: f32_canonical_bits(metrics.text_size),
+            text_line_height_bits: f32_canonical_bits(text_line_height),
+            header_weight_bits: f32_canonical_bits(metrics.header_weight.0),
+            padding_y_bits: f32_canonical_bits(metrics.padding_y),
+            cell_min_height_bits: f32_canonical_bits(cell_min_height),
+            border_width_bits: f32_canonical_bits(metrics.border_width),
+            scale_factor_bits: f32_canonical_bits(scale_factor),
+        }
+    }
+
+    /// 将完整签名压缩为便于兼容旧存储结构的哈希键。
+    pub fn to_u64(self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// 汇总窗口默认字体与主题代码字体，覆盖表头和行内代码字体变化。
+    pub fn compute_font_hash(window: &Window, theme: &Theme) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        window.text_style().font().hash(&mut hasher);
+        resolve_code_font_family(theme).hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
+/// 表头自然高度缓存（跨 chunk 0 离屏保留，仅随完整签名失效）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TableHeaderHeightCache {
+    pub signature: TableHeaderHeightSignature,
+    pub height_px: f32,
+}
+
+impl TableHeaderHeightCache {
+    /// 仅在缓存签名仍匹配时返回自然高度。
+    pub fn get_if_matching(&self, signature: TableHeaderHeightSignature) -> Option<f32> {
+        (self.signature == signature).then_some(self.height_px)
+    }
+}
+
+/// 判断表格在当前视口与设置下是否具备吸顶表头资格。
+/// 约束：`show_table_headers` 仅控制表头视觉强调与字重（表头行仍存在），不禁用吸顶。
+pub fn is_sticky_header_eligible(
+    sticky_enabled: bool,
+    body_row_count: usize,
+    header_height: f32,
+    viewport_height: f32,
+) -> bool {
+    sticky_enabled
+        && body_row_count >= STICKY_HEADER_MIN_BODY_ROWS
+        && header_height.is_finite()
+        && header_height > 0.0
+        && viewport_height.is_finite()
+        && viewport_height > 0.0
+        && header_height <= viewport_height * STICKY_HEADER_MAX_VIEWPORT_RATIO
+}
+
+/// 估算单行表头自然高度，沿用表格当前的行高、内距、边框与最小高度规则。
+pub fn estimate_single_line_header_height(theme: &Theme) -> f32 {
+    let typography = &theme.markdown_style.typography;
+    let blocks = &theme.markdown_style.blocks;
+    let line_h = typography.text_size * typography.text_line_height;
+    let padding_y = blocks.table_cell_padding_y.max(8.0);
+    (line_h + padding_y * 2.0 + blocks.table_border_width).max(blocks.table_cell_min_height)
+}
+
+/// 将有限宽度量化到十分之一像素；非有限输入统一映射为零。
+fn quantized_width(value: f32) -> i64 {
+    let scaled = value * 10.0;
+    if scaled.is_finite() {
+        scaled.round() as i64
+    } else {
+        0
+    }
+}
+
+/// 将列数和量化后的每列宽度依次写入哈希，供布局键与表头签名共用。
+fn hash_quantized_column_widths(column_widths: &[f32], hasher: &mut DefaultHasher) {
+    column_widths.len().hash(hasher);
+    for &width in column_widths {
+        quantized_width(width).hash(hasher);
+    }
+}
+
+/// 计算不含内容宽度的量化列宽哈希，作为表头高度签名的一部分。
+fn hash_quantized_column_widths_value(column_widths: &[f32]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hash_quantized_column_widths(column_widths, &mut hasher);
+    hasher.finish()
+}
+
+/// 统一 `f32` 的 `-0.0` 与 `+0.0` 位模式，避免缓存产生伪失效。
+fn f32_canonical_bits(value: f32) -> u32 {
+    if value == 0.0 {
+        0.0_f32.to_bits()
+    } else {
+        value.to_bits()
+    }
 }
 
 /// 语义级列宽测量缓存：只随单元格内容、列数或字体/度量签名失效，
@@ -86,11 +255,18 @@ pub struct TablePreferredWidthsCache {
 }
 
 impl TablePreferredWidthsCache {
-    /// 判断缓存是否需要完全重置（上下文或列数变化时）。
-    pub fn needs_full_reset(&self, context_key: u64, column_count: usize) -> bool {
+    /// 上下文、列数变化时重置；无目标脏列的语义代次变化也视为整表替换。
+    /// 存在目标脏列时保留其他列，以便单列编辑只重测对应列。
+    pub fn needs_full_reset(
+        &self,
+        context_key: u64,
+        column_count: usize,
+        semantic_generation: u64,
+    ) -> bool {
         !self.has_full_measure
             || self.context_key != context_key
             || self.preferred_widths.len() != column_count
+            || (self.dirty_columns.is_empty() && self.semantic_generation != semantic_generation)
     }
 
     /// 标记单个列需要重新测量，保留其他列的语义测量结果。

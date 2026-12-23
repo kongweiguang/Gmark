@@ -28,6 +28,31 @@ impl MarkdownView {
         let old_ranges: Vec<Option<Range<u64>>> = (0..old_total)
             .map(|ordinal| self.tree.live_root_range_at(ordinal))
             .collect();
+        // 表格索引也覆盖离屏根；先保存旧绑定身份和根类型，避免新投影清空绑定后丢失。
+        let old_virtual_table_roots = self
+            .projection_runtime
+            .virtual_table_index
+            .as_ref()
+            .map(|index| {
+                let bindings = self.tree.live_root_bindings();
+                let mut seen = HashSet::new();
+                index
+                    .entries
+                    .iter()
+                    .filter_map(|entry| {
+                        if !seen.insert(entry.root_ordinal) {
+                            return None;
+                        }
+                        let binding = bindings.get(entry.root_ordinal)?;
+                        Some((
+                            entry.root_ordinal,
+                            binding.block_id,
+                            entry.root_kind.clone(),
+                        ))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         let alignment_mutations =
             self.alignment_mutations_for_revision(outcome.projection.revision().get());
         let new_root_ranges = if !old_entries.is_empty() || !old_pinned.is_empty() {
@@ -136,6 +161,23 @@ impl MarkdownView {
         }
         targets.sort_unstable();
         targets.dedup();
+        // 物化目标之外的旧表格根也继承身份，使嵌套表格的派生记录 ID 保持稳定。
+        for (old_root_ordinal, old_root_block_id, old_root_kind) in old_virtual_table_roots {
+            let Some(new_ordinal) = map_old_ordinal(old_root_ordinal) else {
+                continue;
+            };
+            if new_ordinal >= total || !used_new.insert(new_ordinal) {
+                continue;
+            }
+            let Some(new_root) = outcome.projection.root_node(new_ordinal) else {
+                continue;
+            };
+            if new_root.record.kind != old_root_kind {
+                continue;
+            }
+            self.tree
+                .adopt_virtual_root_identity(new_ordinal, old_root_block_id);
+        }
         let mut created = Vec::new();
         let mut reused_existing = Vec::new();
         let mut remapped_entities: HashMap<EntityId, EntityId> = HashMap::new();
@@ -233,6 +275,9 @@ impl MarkdownView {
                     self.table_cells.insert(cell_id, binding);
                 }
             }
+        }
+        if let Some(old_index) = self.projection_runtime.virtual_table_index.take() {
+            self.projection_runtime.previous_virtual_table_keys = Some(old_index.resolved_keys);
         }
         if !reused_existing.is_empty() || !created.is_empty() {
             let mut all = reused_existing;

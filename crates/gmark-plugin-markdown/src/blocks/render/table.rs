@@ -2,12 +2,14 @@
 
 use super::table_controls::{
     TABLE_HOVER_BLEED_LEFT, TABLE_HOVER_BLEED_RIGHT, TABLE_SAFE_MARGIN_Y,
-    TableExternalControlsArgs, TableUiOverlayStore, claim_table_horizontal_scroll_event,
-    render_table_external_controls, upsert_frame_table_surface,
+    TableExternalControlsArgs, TableUiOverlayStore, claim_table_horizontal_scroll_event_for_entity,
+    render_table_external_controls, request_frame_table_remeasure, upsert_frame_table_surface,
 };
 use super::*;
 use crate::markdown::table::TableLayoutMetrics;
+use crate::markdown::table::layout::{ResolvedTableLayout, TableHeaderHeightSignature};
 use gmark_ui::actions::{End, Home, MoveLeft, MoveRight};
+use std::sync::Arc;
 
 impl Block {
     /// 渲染零抖动原生表格：外容器恒定 `py(14px)`，表格本体宽高在悬停/聚焦/开菜单时严格不变，
@@ -123,23 +125,28 @@ impl Block {
             Some(hint) => max_table_column_budget(self, hint, theme, false),
             None => max_table_column_budget(self, window_width, theme, true),
         };
-        // host_width 必须保持真实容器宽度，绝不能被 min_table_width 撑大，
-        // 否则窄窗格下外挂控件与横向滚动边界会失真。
-        let host_width = self
-            .measured_table_host_width
-            .filter(|w| *w > 1.0)
-            .map(|w| w.min(max_column_budget))
-            .or_else(|| {
-                self.table_width_budget_hint
-                    .filter(|w| *w > 1.0)
-                    .map(|w| w.min(max_column_budget))
-            })
-            .unwrap_or_else(|| {
-                let docked_workspace = fallback_docked_workspace_width(window_width);
-                effective_table_width(self, (window_width - docked_workspace).max(1.0), d)
-                    .min(max_column_budget)
-            })
-            .max(1.0);
+        let measured_host_width = self.measured_table_host_width.filter(|w| *w > 1.0);
+        let measured_host_budget_matches = self
+            .measured_table_host_parent_budget
+            .is_some_and(|budget| (budget - max_column_budget).abs() <= 0.5);
+        // 预算变化会使上一帧的 host 实测失效；窗口变宽时立即用本帧预算解除窄宽滞后。
+        let host_width = if let Some(measured_width) = measured_host_width {
+            if measured_host_budget_matches {
+                measured_width.min(max_column_budget)
+            } else {
+                max_column_budget
+            }
+        } else {
+            self.table_width_budget_hint
+                .filter(|w| *w > 1.0)
+                .map(|w| w.min(max_column_budget))
+                .unwrap_or_else(|| {
+                    let docked_workspace = fallback_docked_workspace_width(window_width);
+                    effective_table_width(self, (window_width - docked_workspace).max(1.0), d)
+                        .min(max_column_budget)
+                })
+        }
+        .max(1.0);
         let min_table_width = metrics.min_table_width(column_count);
         let table_width = host_width.max(min_table_width);
         // 表面边框占用两侧宽度；行、列与拖拽都基于同一内部宽度，避免末格被裁切。
@@ -158,10 +165,11 @@ impl Block {
             self.table_column_layout = Some(projected.clone());
             projected
         } else {
-            if self
-                .table_preferred_widths_cache
-                .needs_full_reset(context_key, column_count)
-            {
+            if self.table_preferred_widths_cache.needs_full_reset(
+                context_key,
+                column_count,
+                self.table_semantic_generation,
+            ) {
                 let preferred = if let Some(table) = self.record.table.as_ref() {
                     self.table_full_measure_count = self.table_full_measure_count.saturating_add(1);
                     crate::markdown::table::layout::measure_preferred_column_widths_with_metrics(
@@ -210,23 +218,35 @@ impl Block {
         let weak_table_block = cx.entity().downgrade();
         let table_entity_id = self.record.id;
         let table_geometry_id = cx.entity_id();
-        let header_layout_signature = table_header_layout_signature(
+        let resolved_layout = Arc::new(ResolvedTableLayout::new(
+            host_width,
             table_width,
-            column_count,
-            context_key,
-            self.table_semantic_generation,
-            &column_layout.fractions(),
+            content_width,
+            column_widths.clone(),
+            column_layout.fractions(),
+        ));
+        let needs_remeasure =
+            self.update_table_width_remeasure_key(resolved_layout.width_remeasure_key);
+        if needs_remeasure && let Some(state) = self.table_frame_state.as_ref() {
+            request_frame_table_remeasure(state, table_geometry_id);
+        }
+        let header_signature = TableHeaderHeightSignature::from_inputs(
+            &column_widths,
+            self.table_header_generation,
+            metrics,
+            t.text_line_height,
+            ms_blocks.table_cell_min_height,
+            TableHeaderHeightSignature::compute_font_hash(window, theme),
+            window.scale_factor(),
         );
-        let frame_surface_collector = self.table_frame_surface_collector.clone();
+        let table_frame_state = self.table_frame_state.clone();
         let cached_header_height = self
             .table_header_height_cache
             .as_ref()
-            .filter(|cache| cache.layout_signature == header_layout_signature)
-            .map(|cache| cache.height_px)
+            .and_then(|cache| cache.get_if_matching(header_signature))
             .or_else(|| {
                 TableUiOverlayStore::last_header_height(table_geometry_id, cx)
-                    .filter(|cache| cache.layout_signature == header_layout_signature)
-                    .map(|cache| cache.height_px)
+                    .and_then(|cache| cache.get_if_matching(header_signature))
             });
         let default_surface = TableChunkSurfaceMetrics {
             entity_id: table_geometry_id,
@@ -241,6 +261,7 @@ impl Block {
             host_right: 0.0,
             table_width,
             content_width,
+            resolved_layout: Some(resolved_layout.clone()),
             is_first: slice_edges.first,
             is_last: slice_edges.last,
             body_row_count: runtime.rows.len(),
@@ -260,8 +281,8 @@ impl Block {
                 body_row_count: total_rows.saturating_sub(1),
                 include_header,
                 focused_cell,
-                header_layout_signature,
-                surface_collector: frame_surface_collector.clone(),
+                header_signature,
+                table_frame_state: table_frame_state.clone(),
                 header_surface_template: include_header.then(|| default_surface.clone()),
             },
             theme,
@@ -382,7 +403,7 @@ impl Block {
             })
             .collect::<Vec<_>>();
 
-        let top_probe_collector = frame_surface_collector.clone();
+        let top_probe_state = table_frame_state.clone();
         let top_probe_surface = default_surface.clone();
         let table_top_probe = canvas(
             move |bounds, window, cx| {
@@ -403,21 +424,14 @@ impl Block {
                     surface_top,
                     cx,
                 );
-                TableUiOverlayStore::record_chunk_surface_bounds(
-                    table_geometry_id,
-                    chunk_key,
-                    surface_top,
-                    surface_bottom,
-                    top_probe_surface.clone(),
-                    cx,
-                );
-                if let Some(collector) = top_probe_collector.as_ref() {
-                    upsert_frame_table_surface(collector, top_probe_surface.clone(), |item| {
+                if let Some(state) = top_probe_state.as_ref() {
+                    upsert_frame_table_surface(state, top_probe_surface.clone(), |item| {
                         item.row_index = top_probe_surface.row_index;
                         item.surface_top = surface_top;
                         item.surface_bottom = surface_bottom;
                         item.table_width = top_probe_surface.table_width;
                         item.content_width = top_probe_surface.content_width;
+                        item.resolved_layout = top_probe_surface.resolved_layout.clone();
                         item.is_first = top_probe_surface.is_first;
                         item.is_last = top_probe_surface.is_last;
                         item.body_row_count = top_probe_surface.body_row_count;
@@ -481,11 +495,18 @@ impl Block {
             TableUiOverlayStore::horizontal_scroll_handle_for_entity(table_geometry_id, cx);
         horizontal_scroll = horizontal_scroll
             .track_scroll(&horizontal_scroll_handle)
-            .on_scroll(claim_table_horizontal_scroll_event);
+            .on_scroll(move |event, window, cx| {
+                claim_table_horizontal_scroll_event_for_entity(
+                    Some(table_geometry_id),
+                    event,
+                    window,
+                    cx,
+                );
+            });
 
         let is_first_slice = slice_edges.first;
         let bounds_probe_block = weak_table_block.clone();
-        let host_probe_collector = frame_surface_collector;
+        let host_probe_state = table_frame_state;
         let host_probe_surface = default_surface;
         let host_bounds_probe = canvas(
             move |bounds, window, cx| {
@@ -510,21 +531,14 @@ impl Block {
                     host_right,
                     cx,
                 );
-                TableUiOverlayStore::record_chunk_surface_host(
-                    table_geometry_id,
-                    chunk_key,
-                    host_left,
-                    host_right,
-                    host_probe_surface.clone(),
-                    cx,
-                );
-                if let Some(collector) = host_probe_collector.as_ref() {
-                    upsert_frame_table_surface(collector, host_probe_surface.clone(), |item| {
+                if let Some(state) = host_probe_state.as_ref() {
+                    upsert_frame_table_surface(state, host_probe_surface.clone(), |item| {
                         item.row_index = host_probe_surface.row_index;
                         item.host_left = host_left;
                         item.host_right = host_right;
                         item.table_width = host_probe_surface.table_width;
                         item.content_width = host_probe_surface.content_width;
+                        item.resolved_layout = host_probe_surface.resolved_layout.clone();
                         item.is_first = host_probe_surface.is_first;
                         item.is_last = host_probe_surface.is_last;
                         item.body_row_count = host_probe_surface.body_row_count;
@@ -539,9 +553,8 @@ impl Block {
                         let width_changed = block
                             .measured_table_host_width
                             .is_none_or(|prev| (prev - measured_width).abs() > 1.0);
-                        if width_changed {
-                            block.measured_table_host_width = Some(measured_width);
-                        }
+                        block.measured_table_host_width = Some(measured_width);
+                        block.measured_table_host_parent_budget = Some(max_column_budget);
                         if is_first_slice {
                             block.last_bounds = Some(clamped_bounds);
                         }
@@ -555,7 +568,9 @@ impl Block {
                     })
                     .unwrap_or(false);
                 if host_width_changed {
-                    TableUiOverlayStore::request_width_remeasure(table_geometry_id, cx);
+                    if let Some(state) = host_probe_state.as_ref() {
+                        request_frame_table_remeasure(state, table_geometry_id);
+                    }
                     let notify_block = bounds_probe_block.clone();
                     window.defer(cx, move |_window, cx| {
                         let _ = notify_block.update(cx, |_block, cx| cx.notify());
@@ -666,26 +681,6 @@ impl Block {
     }
 }
 
-fn table_header_layout_signature(
-    table_width: f32,
-    column_count: usize,
-    context_key: u64,
-    semantic_generation: u64,
-    fractions: &[f32],
-) -> u64 {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let mut hasher = DefaultHasher::new();
-    table_width.to_bits().hash(&mut hasher);
-    column_count.hash(&mut hasher);
-    context_key.hash(&mut hasher);
-    semantic_generation.hash(&mut hasher);
-    for fraction in fractions {
-        fraction.to_bits().hash(&mut hasher);
-    }
-    hasher.finish()
-}
-
 fn focused_table_cell_position(
     runtime: &crate::markdown::table::TableRuntime,
     body_rows: &std::ops::Range<usize>,
@@ -734,7 +729,7 @@ fn max_table_column_budget(
     } else {
         ms.layout.content_max_width.max(360.0).min(available_width)
     };
-    let nested_indent = if block.list_indent_chain.is_empty() {
+    let nested_indent = if block.list_indent_chain.len() != block.render_depth {
         ms.layout.nested_block_indent * block.render_depth as f32
     } else {
         visual_list_content_indent(block, theme)

@@ -16,7 +16,7 @@ use std::sync::Arc;
 use gmark_ui::theme::{Theme, ThemeDimensions};
 use gpui::{AnyElement, App, Bounds, Entity, IntoElement, Styled, Window, div, prelude::*, px};
 
-use crate::blocks::render::{FrameTableSurfaceCollector, SliceEdges, VirtualBlockSlice};
+use crate::blocks::render::{SharedTableFrameState, SliceEdges, VirtualBlockSlice};
 use crate::blocks::{Block, BlockKind, CalloutVariant};
 
 use super::focus_modes::focus_row_opacity;
@@ -41,8 +41,8 @@ pub(super) struct VirtualRowRenderContext {
     pub(super) active_table_chunks: Rc<RefCell<HashMap<gpui::EntityId, HashSet<usize>>>>,
     /// 当前帧 `List` 之前的视口宽度提示（像素），供首帧/缩放帧表格无滞后解析宽度预算。
     pub(super) pane_width_hint: Rc<std::cell::Cell<Option<f32>>>,
-    /// 当前帧实际 prepaint 的表格切片表面几何收集器。
-    pub(super) frame_table_surfaces: FrameTableSurfaceCollector,
+    /// 当前窗格表格帧状态；表面几何与重测请求不得跨窗格共享。
+    pub(super) table_frame_state: SharedTableFrameState,
 }
 
 impl VirtualRowRenderContext {
@@ -55,7 +55,7 @@ impl VirtualRowRenderContext {
             .insert(chunk_key);
     }
 
-    /// 在渲染表格或表格切片前注入本帧视口预算、表面收集器与行号。
+    /// 将当前外层内容列宽与窗格帧状态注入表格，嵌套留白由块的列表/引用/分组元数据统一扣除。
     /// `list` 的 `.px(px(40.0))` 水平内距已在预算中扣除，避免 `table.rs` 二次扣减。
     fn attach_table_frame_context(&self, entity: &Entity<Block>, row_index: usize, cx: &mut App) {
         let content_budget = self.pane_width_hint.get().map(|pane_w| {
@@ -65,10 +65,10 @@ impl VirtualRowRenderContext {
                 None => inner,
             }
         });
-        let collector = Rc::clone(&self.frame_table_surfaces);
+        let table_frame_state = Rc::clone(&self.table_frame_state);
         entity.update(cx, |block, _cx| {
             block.table_width_budget_hint = content_budget;
-            block.table_frame_surface_collector = Some(collector);
+            block.table_frame_state = Some(table_frame_state);
             block.table_frame_row_index = Some(row_index);
         });
     }
@@ -138,7 +138,13 @@ pub(super) fn render_virtual_row(
                                 .w_full()
                                 .flex_shrink_0()
                                 .mt(px(*top_gap))
-                                .child(footnote_surface(child_items, *part, theme, dimensions))
+                                .child(footnote_surface(
+                                    child_items,
+                                    *part,
+                                    theme,
+                                    dimensions,
+                                    false,
+                                ))
                                 .into_any_element(),
                         );
                     }
@@ -203,7 +209,7 @@ pub(super) fn render_virtual_row(
             let group_active = row.body.contains_entity(context.active_entity_id);
             let opacity = focus_row_opacity(context.focus_mode, group_active, false);
             wrap_content_column(
-                footnote_surface(children, *part, theme, dimensions),
+                footnote_surface(children, *part, theme, dimensions, true),
                 max_width,
                 opacity,
                 row.top_gap,
@@ -415,17 +421,21 @@ fn wrap_content_column(
         .into_any_element()
 }
 
+/// 生成脚注表面；嵌套在 Callout 内时外层内容 inset 已由 Callout 提供。
 fn footnote_surface(
     children: Vec<AnyElement>,
     part: GroupPart,
     theme: &Theme,
     dimensions: &ThemeDimensions,
+    apply_outer_inset: bool,
 ) -> AnyElement {
     div()
         .w_full()
         .min_w(px(0.0))
         .flex_shrink_0()
-        .px(px(crate::blocks::rendered_content_inset(dimensions)))
+        .when(apply_outer_inset, |surface| {
+            surface.px(px(crate::blocks::rendered_content_inset(dimensions)))
+        })
         .child(
             div()
                 .debug_selector(|| "footnote-surface".to_owned())

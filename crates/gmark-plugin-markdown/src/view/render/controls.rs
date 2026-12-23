@@ -247,7 +247,6 @@ impl MarkdownView {
                 // 会在焦点句柄替换后的临时高度上夹取滚动，把视口拖离刚编辑的行。
                 if self.pending_rendered_scroll_target.is_none() {
                     self.pending_rendered_scroll_line_settle = None;
-                    self.pending_sticky_suppression = None;
                 }
             }
         }
@@ -306,9 +305,13 @@ impl MarkdownView {
         let mut had_explicit_scroll_target = self.pending_rendered_scroll_target.is_some()
             || self.pending_rendered_scroll_line_settle.is_some();
         if let Some(target_entity) = self.pending_rendered_scroll_target.take() {
+            self.cancel_pending_sticky_header_jump();
             // 新跳转目标覆盖上一轮尚未完成的行级 settle，避免旧目标在下一帧把视口拉回。
             self.pending_rendered_scroll_line_settle = None;
             let target_line = self.pending_rendered_scroll_source_line.take();
+            if let Some(line) = target_line {
+                self.arm_table_navigation_verify_for_source_line(target_entity, line, cx);
+            }
             let target_key = if virtual_mode {
                 self.tree
                     .block_entity_by_id(target_entity)
@@ -434,13 +437,6 @@ impl MarkdownView {
                 had_explicit_scroll_target = true;
             }
         }
-        // 若表宽探针在上帧 prepaint 发现容器宽度变化，安全地在此处（`List::prepaint` 借用之外）重测受影响表格切片。
-        for table_entity_id in
-            crate::blocks::render::TableUiOverlayStore::drain_width_remeasure_requests(cx)
-        {
-            self.remeasure_rendered_entity(table_entity_id, cx);
-        }
-
         if !armed_code_reveal_settle
             && let Some((target_entity, source_line, remaining)) =
                 self.pending_rendered_scroll_line_settle.take()
@@ -456,18 +452,16 @@ impl MarkdownView {
                         let viewport_top = f32::from(bounds.top());
                         let actual_y = self.reading_scroll_offset_y();
                         let max_scroll = self.reading_max_scroll_y().max(0.0);
-                        // 表头/分隔行贴顶对齐（inset=0）；表体行避让吸顶表头高度，
-                        // 并在尚未 settle 稳定前暂抑该表吸顶浮层，保护首帧立即点击（如 boundary_row80）。
-                        let (top_inset, suppress_table) = match slice_target.table {
-                            Some(table_target) if !table_target.is_header_row => (
-                                self.predicted_sticky_header_height_for_table(
+                        // 表体行根据表头估算高度避让；真实遮挡随后由 pane 内校验状态复核。
+                        let top_inset = match slice_target.table {
+                            Some(table_target) if !table_target.is_header_row => self
+                                .predicted_sticky_header_height_for_table(
                                     table_target.table_entity_id,
                                     theme.as_ref(),
+                                    window,
                                     cx,
                                 ),
-                                Some(table_target.table_entity_id),
-                            ),
-                            _ => (0.0, None),
+                            _ => 0.0,
                         };
                         let desired_y = actual_y + viewport_top + top_inset - slice_target.window_y;
                         // 聚焦行重挂焦点句柄时 ListState 会暂时清掉该行高度，使
@@ -482,25 +476,12 @@ impl MarkdownView {
                                 // 首次校正会被夹在切片底部；下一帧新切片测量后再对齐目标行。
                                 self.pending_rendered_scroll_line_settle =
                                     Some((target_entity, source_line, remaining - 1));
-                                if let Some(tid) = suppress_table {
-                                    self.pending_sticky_suppression = Some((tid, remaining - 1));
-                                }
-                                cx.notify();
-                            } else if let Some(tid) = suppress_table
-                                && slice_target.window_y < viewport_top + top_inset - 0.5
-                                && remaining > 1
-                            {
-                                // 首帧尚在吸顶遮挡区，保留一帧抑制防止用户立刻点击时被浮层拦截。
-                                self.pending_sticky_suppression = Some((tid, 1));
                                 cx.notify();
                             }
                         } else if remaining > 1 {
                             // 该帧总高尚未恢复，保留待校正请求等下一次布局后再计算。
                             self.pending_rendered_scroll_line_settle =
                                 Some((target_entity, source_line, remaining - 1));
-                            if let Some(tid) = suppress_table {
-                                self.pending_sticky_suppression = Some((tid, remaining - 1));
-                            }
                             cx.notify();
                         }
                         had_explicit_scroll_target = true;
@@ -520,20 +501,9 @@ impl MarkdownView {
         }
         had_explicit_scroll_target |= self.pending_rendered_scroll_line_settle.is_some();
 
-        let suppressed_sticky_table =
-            self.pending_sticky_suppression
-                .map(|(tid, _)| tid)
-                .or_else(|| {
-                    self.pending_rendered_scroll_line_settle
-                        .map(|(tid, _, _)| tid)
-                });
-        if let Some((tid, frames_left)) = self.pending_sticky_suppression {
-            if frames_left <= 1 {
-                self.pending_sticky_suppression = None;
-            } else {
-                self.pending_sticky_suppression = Some((tid, frames_left - 1));
-            }
-        }
+        let suppressed_sticky_table = self
+            .pending_rendered_scroll_line_settle
+            .map(|(table_entity_id, _, _)| table_entity_id);
 
         let active_table_chunks = self.rendered_virtual.active_table_chunks_handle();
         self.rendered_virtual.prune_table_reading_metrics(cx);
@@ -576,8 +546,6 @@ impl MarkdownView {
         } else {
             self.rendered_virtual.set_virtual_readiness(None);
         }
-        // 每帧开始前清空收集器，确保 post-`List` 吸顶浮层只消费当前帧真实 prepaint 的切片几何。
-        self.frame_table_surfaces.borrow_mut().clear();
         let pane_width_probe_cell = Rc::clone(&self.rendered_pane_width);
         let viewport_width_probe = gpui::canvas(
             move |bounds, _window, _cx| {
@@ -601,11 +569,13 @@ impl MarkdownView {
             entities: Rc::clone(&render_entities),
             active_table_chunks: Rc::clone(&active_table_chunks),
             pane_width_hint: Rc::clone(&self.rendered_pane_width),
-            frame_table_surfaces: Rc::clone(&self.frame_table_surfaces),
+            table_frame_state: Rc::clone(&self.table_frame_state),
         });
         let rendered_rows = self.rendered_virtual.begin_frame();
         let list_state = self.rendered_virtual.list_state().clone();
         let list_state_for_sticky = list_state.clone();
+        // 重测集合在 List prepaint 中写入；只在帧边界清理，随后由 post-List defer 排空。
+        self.table_frame_state.borrow_mut().clear();
         let list = gpui::list(list_state, move |row_index, window, cx| {
             rendered_rows.borrow_mut().insert(row_index);
             let Some(row) = plan.as_ref().rows().get(row_index) else {
@@ -624,11 +594,6 @@ impl MarkdownView {
         let sticky_enabled = crate::settings::MarkdownEditorSettings::sticky_table_headers(cx);
         let show_table_headers = crate::settings::MarkdownEditorSettings::show_table_headers(cx);
         let visual_prefs = gmark_ui::visual_preferences::VisualPreferencesManager::resolved_in(cx);
-        let sticky_entities: HashMap<gpui::EntityId, gpui::Entity<crate::blocks::Block>> =
-            render_entities
-                .values()
-                .map(|entity| (entity.entity_id(), entity.clone()))
-                .collect();
         let click_view = cx.entity().downgrade();
         let on_header_click: crate::view::sticky_table_header::StickyHeaderClickHandler =
             Rc::new(move |table_entity_id, col, focus_for_edit, window, cx| {
@@ -646,8 +611,8 @@ impl MarkdownView {
             crate::view::sticky_table_header::render_sticky_table_header_and_hscroll_overlay(
                 crate::view::sticky_table_header::StickyTableOverlayArgs {
                     list_state: list_state_for_sticky,
-                    frame_surfaces: Rc::clone(&self.frame_table_surfaces),
-                    entities: &sticky_entities,
+                    table_frame_state: Rc::clone(&self.table_frame_state),
+                    entities: Rc::clone(&render_entities),
                     sticky_enabled,
                     show_table_headers,
                     is_read_only: self.is_rendered_read_only(),
@@ -661,17 +626,42 @@ impl MarkdownView {
                 },
             );
 
-        let remeasure_notify_view = cx.entity().downgrade();
+        let post_list_view = cx.entity().downgrade();
+        let post_list_frame_state = Rc::clone(&self.table_frame_state);
+        let settle_sticky_jump = self.pending_sticky_header_jump.is_some();
+        let settle_table_navigation = self.pending_table_navigation_verify.is_some();
         let post_list_remeasure_probe = gpui::canvas(
             move |_bounds, window, cx| {
-                // `List::prepaint` 此时已结束并释放 `ListState` 借用；
-                // 若有表格切片上报了宽度变化，安全地延迟通知 `MarkdownView` 在下帧排空并重测全部切片。
-                if crate::blocks::render::TableUiOverlayStore::has_pending_width_remeasure(cx) {
-                    let view = remeasure_notify_view.clone();
-                    window.defer(cx, move |_window, cx| {
-                        let _ = view.update(cx, |_this, cx| cx.notify());
-                    });
+                // 延迟到 List prepaint 结束后排空本窗格请求，并复核依赖本帧真实几何的跳转。
+                if !settle_sticky_jump
+                    && !settle_table_navigation
+                    && post_list_frame_state.borrow().pending_remeasure.is_empty()
+                {
+                    return;
                 }
+                let view = post_list_view.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        let pending_remeasure = {
+                            let mut frame = this.table_frame_state.borrow_mut();
+                            std::mem::take(&mut frame.pending_remeasure)
+                        };
+                        for table_entity_id in pending_remeasure {
+                            this.remeasure_rendered_entity(table_entity_id, cx);
+                        }
+                        let had_sticky_jump = this.pending_sticky_header_jump.is_some();
+                        let had_table_navigation = this.pending_table_navigation_verify.is_some();
+                        let sticky_jump_pending =
+                            this.settle_pending_sticky_header_jump(window, cx);
+                        let table_navigation_pending =
+                            this.settle_pending_table_navigation_verify(cx);
+                        if (had_sticky_jump && !sticky_jump_pending)
+                            || (had_table_navigation && !table_navigation_pending)
+                        {
+                            cx.notify();
+                        }
+                    });
+                });
             },
             |_, _, _, _| {},
         )
@@ -692,6 +682,17 @@ impl MarkdownView {
             .flex_col()
             .items_center()
             .gap(px(0.0))
+            .on_key_down(cx.listener(|this, _: &gpui::KeyDownEvent, _, _| {
+                this.cancel_pending_sticky_header_jump();
+                this.cancel_pending_table_navigation_verify();
+            }))
+            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, _| {
+                let delta = event.delta.pixel_delta(px(1.0));
+                if delta.x != px(0.0) || delta.y != px(0.0) {
+                    this.cancel_pending_sticky_header_jump();
+                    this.cancel_pending_table_navigation_verify();
+                }
+            }))
             .on_action(cx.listener(|this, _: &Copy, _, cx| {
                 if this.cross_block_selection.is_some() {
                     let _ = this.execute_context_copy(cx);
@@ -741,6 +742,8 @@ impl MarkdownView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.cancel_pending_sticky_header_jump();
+                    this.cancel_pending_table_navigation_verify();
                     if crate::blocks::dismiss_all_transient_block_menus(cx) {
                         cx.refresh_windows();
                     }
@@ -765,6 +768,8 @@ impl MarkdownView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.cancel_pending_sticky_header_jump();
+                    this.cancel_pending_table_navigation_verify();
                     if crate::blocks::dismiss_all_transient_block_menus(cx) {
                         cx.refresh_windows();
                     }
@@ -779,8 +784,8 @@ impl MarkdownView {
             )
             .child(viewport_width_probe)
             .child(list)
-            .child(post_list_remeasure_probe)
             .child(sticky_overlay)
+            .child(post_list_remeasure_probe)
             .children(scrollbar)
             .into_any_element()
     }

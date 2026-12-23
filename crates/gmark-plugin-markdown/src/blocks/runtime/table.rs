@@ -44,19 +44,19 @@ impl Block {
     ///
     /// 主目录第一阶段契约直接持有 `Option<TableRuntime>`，因此此处保留值的副本；
     /// 同时维护共享 `Arc` 供第二阶段虚拟表格切片逐帧借用，避免切片渲染复制整张表行表。
-    /// 该入口仅用于语义级运行时替换，会递增语义世代号并清空全部列宽/表头测量缓存。
+    /// 该入口仅用于语义级运行时替换，会递增语义世代并清空自动测量缓存。
     pub fn set_table_runtime(&mut self, runtime: TableRuntime) {
         self.table_cells_toolbar_viewport_dirty = true;
         self.table_runtime_shared = Some(std::sync::Arc::new(runtime.clone()));
         self.table_runtime = Some(runtime);
+        self.table_last_width_remeasure_key = None;
+        self.table_header_height_cache = None;
         self.invalidate_table_measure_cache();
     }
 
     /// 懒物化补齐离屏行单元格时同步运行时句柄，不改变 `TableData` 语义。
     ///
-    /// 因此刻意保留 `table_preferred_widths_cache`、`table_header_height_cache`、
-    /// `table_layout_measure_cache`、`table_intrinsic_cache` 与 `table_semantic_generation`，
-    /// 避免滚动巨型表格时每物化一个切片就触发全表重测。
+    /// 保留列宽、表头高度缓存与语义世代，避免每物化一个切片就触发全表重测。
     pub(crate) fn sync_materialized_table_runtime(
         &mut self,
         runtime: std::sync::Arc<TableRuntime>,
@@ -73,31 +73,37 @@ impl Block {
         self.table_runtime_shared.clone()
     }
 
-    /// 单个列内容发生变化时仅将该列标记为脏，保留其余列的语义偏好宽度缓存。
+    /// 记录本帧有效列宽签名；首次布局后发生变化时返回 `true` 以触发全表切片重测。
+    pub(crate) fn update_table_width_remeasure_key(&mut self, next_key: u64) -> bool {
+        let needs_remeasure = self
+            .table_last_width_remeasure_key
+            .is_some_and(|prev_key| prev_key != next_key);
+        self.table_last_width_remeasure_key = Some(next_key);
+        needs_remeasure
+    }
+
+    /// 单列内容改变时保留其他列与表头高度缓存，供目标列增量重测。
     pub(crate) fn invalidate_table_column_measure(&mut self, column: usize) {
         self.table_semantic_generation = self.table_semantic_generation.wrapping_add(1);
         self.table_preferred_widths_cache.mark_column_dirty(column);
-        self.table_header_height_cache = None;
-        self.table_layout_measure_cache = None;
-        self.table_intrinsic_cache = None;
-        self.table_last_width_remeasure_key = None;
     }
 
-    /// 表格结构或对齐方式发生整体变化后递增语义世代并清空全部自动测量缓存。
+    /// 表头、对齐或列数变化时递增专用世代并失效自然高度缓存。
+    pub(crate) fn bump_table_header_generation(&mut self) {
+        self.table_header_generation = self.table_header_generation.wrapping_add(1);
+        self.table_header_height_cache = None;
+    }
+
+    /// 表格语义整体变化时清空列宽测量缓存；表头高度由专用世代控制。
     pub(crate) fn invalidate_table_measure_cache(&mut self) {
         self.table_semantic_generation = self.table_semantic_generation.wrapping_add(1);
         self.table_preferred_widths_cache.clear();
-        self.table_header_height_cache = None;
-        self.table_layout_measure_cache = None;
-        self.table_intrinsic_cache = None;
-        self.table_last_width_remeasure_key = None;
     }
 
     /// 显式设置或恢复用户列宽布局，同时同步当前有效渲染布局。
     pub fn set_table_column_layout(&mut self, layout: Option<TableColumnLayout>) {
         self.user_table_column_layout = layout.clone();
         self.table_column_layout = layout;
-        self.table_last_width_remeasure_key = None;
     }
 
     /// 读取全表单元格测量实际执行次数；供回归验证切片/帧复用缓存。
@@ -124,6 +130,7 @@ impl Block {
                     start_x,
                     start_layout,
                     table_width: table_width.max(1.0),
+                    start_user_layout: self.user_table_column_layout.clone(),
                 });
         cx.stop_propagation();
         cx.notify();
@@ -138,21 +145,40 @@ impl Block {
         if self.is_read_only() {
             return false;
         }
-        let Some(session) = self.table_column_resize_session.as_ref() else {
+        let Some(session) = self.table_column_resize_session.as_ref().cloned() else {
             return false;
         };
         let mut next = session.start_layout.clone();
         let delta = f32::from(pointer_x - session.start_x);
         let minimum = 48.0;
         if !next.resize_boundary(session.boundary, delta, session.table_width, minimum) {
-            return false;
+            let needs_restore = self.table_column_layout.as_ref() != Some(&session.start_layout)
+                || self.user_table_column_layout != session.start_user_layout;
+            if !needs_restore {
+                return false;
+            }
+            self.table_column_layout = Some(session.start_layout.clone());
+            self.user_table_column_layout = session.start_user_layout.clone();
+            if let Some(key) = self.table_view_key.as_ref() {
+                if let Some(user_layout) = session.start_user_layout.as_ref() {
+                    cx.emit(BlockEvent::TableColumnLayoutChanged {
+                        key: key.to_string(),
+                        fractions: user_layout.fractions(),
+                    });
+                } else {
+                    cx.emit(BlockEvent::ResetTableColumnLayout {
+                        key: key.to_string(),
+                    });
+                }
+            }
+            cx.notify();
+            return true;
         }
         if self.table_column_layout.as_ref() == Some(&next) {
             return false;
         }
         self.table_column_layout = Some(next.clone());
         self.user_table_column_layout = Some(next.clone());
-        self.table_last_width_remeasure_key = None;
         if let Some(key) = self.table_view_key.as_ref() {
             cx.emit(BlockEvent::TableColumnLayoutChanged {
                 key: key.to_string(),
@@ -202,9 +228,7 @@ impl Block {
         }
         self.user_table_column_layout = None;
         self.table_column_layout = None;
-        self.table_layout_measure_cache = None;
         self.table_header_height_cache = None;
-        self.table_last_width_remeasure_key = None;
         self.table_column_resize_session = None;
         if let Some(key) = self.table_view_key.as_ref() {
             cx.emit(BlockEvent::ResetTableColumnLayout {
@@ -234,7 +258,6 @@ impl Block {
         }
         self.table_column_layout = Some(next.clone());
         self.user_table_column_layout = Some(next.clone());
-        self.table_last_width_remeasure_key = None;
         if let Some(key) = self.table_view_key.as_ref() {
             cx.emit(BlockEvent::TableColumnLayoutChanged {
                 key: key.to_string(),
@@ -266,9 +289,12 @@ impl Block {
         self.table_column_layout = None;
         self.user_table_column_layout = None;
         self.measured_table_host_width = None;
+        self.measured_table_host_parent_budget = None;
         self.table_width_budget_hint = None;
-        self.table_frame_surface_collector = None;
+        self.table_frame_state = None;
         self.table_frame_row_index = None;
+        self.table_header_height_cache = None;
+        self.table_last_width_remeasure_key = None;
         self.table_view_key = None;
         self.table_column_resize_session = None;
         self.table_column_resize_focus_handles.clear();

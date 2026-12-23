@@ -332,14 +332,22 @@ impl MarkdownView {
         }
     }
 
-    /// 创建影子替换实体并继承旧块稳定 UUID/选区，不在安装完成前触碰旧树。
+    /// 创建影子替换实体并继承稳定 UUID/选区；列数不变的同身份表格还沿用旧列宽键与布局。
     pub(super) fn create_shadow_replacement(
         &mut self,
         old_entity: &Entity<Block>,
         node: &PreparedBlockNode,
         cx: &mut Context<Self>,
     ) -> Entity<Block> {
-        let (record_id, selection, reversed, old_table, old_kind, presentation_state) = {
+        let (
+            record_id,
+            selection,
+            reversed,
+            old_table,
+            old_kind,
+            presentation_state,
+            table_presentation_state,
+        ) = {
             let block = old_entity.read(cx);
             (
                 block.record.id,
@@ -352,10 +360,21 @@ impl MarkdownView {
                     block.presentation_fold_heading,
                     block.presentation_collapsed,
                 ),
+                (
+                    block.table_view_key.clone(),
+                    block.table_column_layout.clone(),
+                    block.user_table_column_layout.clone(),
+                ),
             )
         };
         let preserve_heading_presentation = old_kind.heading_level().is_some()
             && old_kind.heading_level() == node.record.kind.heading_level();
+        let preserve_table_presentation = old_kind == BlockKind::Table
+            && node.record.kind == BlockKind::Table
+            && old_table
+                .as_ref()
+                .zip(node.record.table.as_ref())
+                .is_some_and(|(old, new)| old.header.len() == new.header.len());
         let children = node
             .children
             .iter()
@@ -372,6 +391,11 @@ impl MarkdownView {
                 block.presentation_fold_key = presentation_state.0;
                 block.presentation_fold_heading = presentation_state.1;
                 block.presentation_collapsed = presentation_state.2;
+            }
+            if preserve_table_presentation {
+                block.table_view_key = table_presentation_state.0;
+                block.table_column_layout = table_presentation_state.1;
+                block.user_table_column_layout = table_presentation_state.2;
             }
             block.set_read_only(read_only);
             block.set_document_revision(revision);

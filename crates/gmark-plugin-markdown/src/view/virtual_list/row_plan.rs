@@ -458,9 +458,8 @@ impl MarkdownView {
             if let Some(block) = self.tree.block_entity_by_id(entity_id) {
                 let record_id = block.read(cx).record.id.as_u128();
                 if let Some(plan_id) = plan.block_id_for_record_id(record_id) {
-                    for &row in plan.row_indices_for_block(plan_id) {
-                        self.rendered_virtual.remeasure_row(row);
-                    }
+                    self.rendered_virtual
+                        .remeasure_rows(plan.row_indices_for_block(plan_id));
                 }
             }
             return;
