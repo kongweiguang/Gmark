@@ -73,25 +73,24 @@ impl MarkdownView {
                 plan.row_for_code_line(id, code_line)
             }
             BlockKind::Table => {
-                let visual_row = if line_in_block == 0 {
-                    0
-                } else {
-                    line_in_block.saturating_sub(1)
-                };
                 let max_visual = plan.table_row_count(id).unwrap_or(0);
-                plan.row_for_table_row(id, visual_row.min(max_visual))
+                let visual_row = table_visual_row_for_line(line_in_block, max_visual);
+                plan.row_for_table_row(id, visual_row)
             }
             _ => None,
         }
     }
 
-    /// 目标切片已渲染后返回该源码行对应的真实窗口纵坐标；表格按行探针，代码按切片/完整布局。
-    pub(in super::super) fn rendered_slice_y_for_source_line(
+    /// 解析源码行在目标切片内的物理窗口纵坐标及表格视觉行元数据（不做吸顶偏移）。
+    ///
+    /// 保持返回坐标为纯物理位置，供行跳转收敛按 `is_header_row` 区分表头/分隔行
+    /// （`top_inset = 0.0`）与表体行（可按需施加吸顶表头避让）。
+    pub(in super::super) fn rendered_slice_target_for_source_line(
         &self,
         entity_id: gpui::EntityId,
         source_line: usize,
         cx: &gpui::App,
-    ) -> Option<f32> {
+    ) -> Option<SliceTargetGeometry> {
         let (entity, id, kind, line_in_block) =
             self.resolved_slice_target_block(entity_id, source_line, cx)?;
         let plan = self.rendered_virtual.plan();
@@ -103,26 +102,35 @@ impl MarkdownView {
                 if code_line >= total_lines {
                     return None;
                 }
-                block.reading_code_line_y(code_line, 0.0)
+                let window_y = block.reading_code_line_y(code_line, 0.0)?;
+                Some(SliceTargetGeometry {
+                    window_y,
+                    table: None,
+                })
             }
             BlockKind::Table => {
-                let visual_row = if line_in_block == 0 {
-                    0
-                } else {
-                    line_in_block.saturating_sub(1)
-                }
-                .min(plan.table_row_count(id).unwrap_or(0));
+                let max_visual = plan.table_row_count(id).unwrap_or(0);
+                let visual_row = table_visual_row_for_line(line_in_block, max_visual);
                 let chunk_key =
                     crate::blocks::render::TableUiOverlayStore::table_chunk_key_for_visual_row(
                         visual_row,
                     );
-                crate::blocks::render::TableUiOverlayStore::table_visual_row_window_bounds(
-                    entity.entity_id(),
-                    visual_row,
-                    chunk_key,
-                    cx,
-                )
-                .map(|(top, _height)| top)
+                let table_entity_id = entity.entity_id();
+                let (window_y, _height) =
+                    crate::blocks::render::TableUiOverlayStore::table_visual_row_window_bounds(
+                        table_entity_id,
+                        visual_row,
+                        chunk_key,
+                        cx,
+                    )?;
+                Some(SliceTargetGeometry {
+                    window_y,
+                    table: Some(TableSliceRowTarget {
+                        table_entity_id,
+                        visual_row,
+                        is_header_row: visual_row == 0,
+                    }),
+                })
             }
             _ => None,
         }
@@ -449,6 +457,33 @@ pub struct RenderedSourceAnchor {
     pub source_line: usize,
     pub source_byte: Option<u64>,
     pub viewport_offset_y: f32,
+}
+
+/// 源码行解析到表格切片后的视觉行元数据；`visual_row == 0` 同时覆盖表头行与分隔行。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) struct TableSliceRowTarget {
+    pub(in super::super) table_entity_id: gpui::EntityId,
+    pub(in super::super) visual_row: usize,
+    pub(in super::super) is_header_row: bool,
+}
+
+/// 源码行定位到切片目标后的物理窗口纵坐标与可选表格视觉行元数据；
+/// 坐标保持纯物理窗口坐标，由调用方按表头/表体决定是否施加吸顶表头避让。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in super::super) struct SliceTargetGeometry {
+    pub(in super::super) window_y: f32,
+    pub(in super::super) table: Option<TableSliceRowTarget>,
+}
+
+/// 表格块内源码行偏移映射到视觉行：`0`（表头）与 `1`（分隔行）均归入表头视觉行 `0`，
+/// 表体行减 1 并按计划行数上限夹取，保证切片定位与物理行探针口径一致。
+fn table_visual_row_for_line(line_in_block: usize, max_visual: usize) -> usize {
+    let raw = if line_in_block == 0 {
+        0
+    } else {
+        line_in_block.saturating_sub(1)
+    };
+    raw.min(max_visual)
 }
 
 pub(super) fn callout_variant_tag(variant: crate::blocks::CalloutVariant) -> u8 {

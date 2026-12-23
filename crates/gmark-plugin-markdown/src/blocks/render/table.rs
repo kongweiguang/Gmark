@@ -3,10 +3,10 @@
 use super::table_controls::{
     TABLE_HOVER_BLEED_LEFT, TABLE_HOVER_BLEED_RIGHT, TABLE_SAFE_MARGIN_Y,
     TableExternalControlsArgs, TableUiOverlayStore, claim_table_horizontal_scroll_event,
-    render_table_external_controls,
+    render_table_external_controls, upsert_frame_table_surface,
 };
 use super::*;
-use crate::markdown::table::TableData;
+use crate::markdown::table::TableLayoutMetrics;
 use gmark_ui::actions::{End, Home, MoveLeft, MoveRight};
 
 impl Block {
@@ -116,94 +116,135 @@ impl Block {
             cx,
         );
         let window_width = f32::from(window.viewport_size().width.max(px(1.0)));
-        let docked_workspace = fallback_docked_workspace_width(window_width);
+        let show_table_headers = crate::settings::MarkdownEditorSettings::show_table_headers(cx);
+        let metrics = TableLayoutMetrics::from_theme(theme, show_table_headers);
         let column_count = runtime.header.len().max(1);
-        let min_table_width = ((d.table_cell_padding_x * 2.0 + 48.0) * column_count as f32)
-            .max((d.table_cell_padding_x * 2.0 + 80.0).max(120.0));
-        let max_column_budget = max_table_column_budget(self, window_width, d).max(min_table_width);
+        let max_column_budget = match self.table_width_budget_hint.filter(|w| *w > 1.0) {
+            Some(hint) => max_table_column_budget(self, hint, theme, false),
+            None => max_table_column_budget(self, window_width, theme, true),
+        };
+        // host_width 必须保持真实容器宽度，绝不能被 min_table_width 撑大，
+        // 否则窄窗格下外挂控件与横向滚动边界会失真。
         let host_width = self
-            .last_bounds
-            .filter(|bounds| f32::from(bounds.size.width) > 1.0)
-            .map(|bounds| {
-                f32::from(bounds.size.width)
-                    .min(max_column_budget)
-                    .max(min_table_width)
+            .measured_table_host_width
+            .filter(|w| *w > 1.0)
+            .map(|w| w.min(max_column_budget))
+            .or_else(|| {
+                self.table_width_budget_hint
+                    .filter(|w| *w > 1.0)
+                    .map(|w| w.min(max_column_budget))
             })
             .unwrap_or_else(|| {
+                let docked_workspace = fallback_docked_workspace_width(window_width);
                 effective_table_width(self, (window_width - docked_workspace).max(1.0), d)
                     .min(max_column_budget)
-                    .max(min_table_width)
-            });
-        let measure_context = table_measure_context_key(window, theme);
-        let (unbreakable_content, intrinsic_width) = match self
-            .table_intrinsic_cache
-            .filter(|(key, _, _)| *key == measure_context)
-        {
-            Some((_, unbreakable, intrinsic)) => (unbreakable, intrinsic),
-            None => {
-                let unbreakable = self
-                    .record
-                    .table
-                    .as_ref()
-                    .is_some_and(table_has_unbreakable_content);
-                let intrinsic = if unbreakable {
-                    self.table_full_measure_count = self.table_full_measure_count.saturating_add(1);
-                    self.record
-                        .table
-                        .as_ref()
-                        .map(|table| TableColumnLayout::intrinsic_width(table, window, theme))
-                        .unwrap_or(120.0)
-                } else {
-                    0.0
-                };
-                self.table_intrinsic_cache = Some((measure_context, unbreakable, intrinsic));
-                (unbreakable, intrinsic)
-            }
-        };
-        let table_width = if unbreakable_content {
-            host_width.max(intrinsic_width)
-        } else {
-            host_width
-        };
+            })
+            .max(1.0);
+        let min_table_width = metrics.min_table_width(column_count);
+        let table_width = host_width.max(min_table_width);
         // 表面边框占用两侧宽度；行、列与拖拽都基于同一内部宽度，避免末格被裁切。
-        let content_width = (table_width - 2.0 * ms_blocks.table_border_width).max(1.0);
-        let column_count = runtime.header.len();
-        let column_layout = self
-            .table_column_layout
-            .clone()
+        let content_width = (table_width - 2.0 * metrics.border_width).max(1.0);
+        let context_key = crate::markdown::table::layout::measure_context_key(
+            window,
+            theme,
+            metrics.show_table_headers,
+        );
+        let column_layout = if let Some(user_layout) = self
+            .user_table_column_layout
+            .as_ref()
             .filter(|layout| layout.fractions().len() == column_count)
-            .unwrap_or_else(|| {
-                let width_key = content_width.to_bits();
-                let cached = self.table_layout_measure_cache.as_ref().and_then(
-                    |(cached_width, cached_columns, cached_context, layout)| {
-                        (*cached_width == width_key
-                            && *cached_columns == column_count
-                            && *cached_context == measure_context)
-                            .then(|| layout.clone())
-                    },
-                );
-                if let Some(layout) = cached {
-                    return layout;
-                }
-                let measured = if let Some(table) = self.record.table.as_ref() {
+        {
+            let projected = user_layout.project_to_width(content_width, 48.0);
+            self.table_column_layout = Some(projected.clone());
+            projected
+        } else {
+            if self
+                .table_preferred_widths_cache
+                .needs_full_reset(context_key, column_count)
+            {
+                let preferred = if let Some(table) = self.record.table.as_ref() {
                     self.table_full_measure_count = self.table_full_measure_count.saturating_add(1);
-                    TableColumnLayout::measure(table, content_width, window, theme)
+                    crate::markdown::table::layout::measure_preferred_column_widths_with_metrics(
+                        table, metrics, window, theme,
+                    )
                 } else {
-                    TableColumnLayout::equal(column_count)
+                    vec![metrics.min_column_width(); column_count]
                 };
-                self.table_layout_measure_cache =
-                    Some((width_key, column_count, measure_context, measured.clone()));
-                measured
-            });
-        if self.table_column_layout.is_none() {
-            self.table_column_layout = Some(column_layout.clone());
-        }
+                self.table_preferred_widths_cache.context_key = context_key;
+                self.table_preferred_widths_cache.semantic_generation =
+                    self.table_semantic_generation;
+                self.table_preferred_widths_cache.preferred_widths = preferred;
+                self.table_preferred_widths_cache.dirty_columns.clear();
+                self.table_preferred_widths_cache.has_full_measure = true;
+            } else if !self.table_preferred_widths_cache.dirty_columns.is_empty() {
+                let dirty: Vec<usize> = self
+                    .table_preferred_widths_cache
+                    .dirty_columns
+                    .drain()
+                    .collect();
+                if let Some(table) = self.record.table.as_ref() {
+                    for col in dirty {
+                        if col < self.table_preferred_widths_cache.preferred_widths.len() {
+                            let measured = crate::markdown::table::layout::measure_single_column_preferred_width(
+                                table, col, metrics, window, theme,
+                            );
+                            self.table_preferred_widths_cache.preferred_widths[col] = measured;
+                        }
+                    }
+                }
+                self.table_preferred_widths_cache.semantic_generation =
+                    self.table_semantic_generation;
+            }
+            // 自动模式只写入有效布局，绝不污染用户手动拖拽列宽。
+            let auto_layout = TableColumnLayout::from_preferred_widths(
+                &self.table_preferred_widths_cache.preferred_widths,
+                content_width,
+                metrics.min_column_width(),
+            );
+            self.table_column_layout = Some(auto_layout.clone());
+            auto_layout
+        };
         let column_widths =
             table_rows::column_pixel_widths(&column_layout, column_count, content_width);
         let total_rows = 1 + runtime.rows.len();
         let weak_table_block = cx.entity().downgrade();
         let table_entity_id = self.record.id;
         let table_geometry_id = cx.entity_id();
+        let header_layout_signature = table_header_layout_signature(
+            table_width,
+            column_count,
+            context_key,
+            self.table_semantic_generation,
+            &column_layout.fractions(),
+        );
+        let frame_surface_collector = self.table_frame_surface_collector.clone();
+        let cached_header_height = self
+            .table_header_height_cache
+            .as_ref()
+            .filter(|cache| cache.layout_signature == header_layout_signature)
+            .map(|cache| cache.height_px)
+            .or_else(|| {
+                TableUiOverlayStore::last_header_height(table_geometry_id, cx)
+                    .filter(|cache| cache.layout_signature == header_layout_signature)
+                    .map(|cache| cache.height_px)
+            });
+        let default_surface = TableChunkSurfaceMetrics {
+            entity_id: table_geometry_id,
+            record_id: table_entity_id,
+            chunk_key,
+            row_index: self.table_frame_row_index,
+            surface_top: 0.0,
+            surface_bottom: 0.0,
+            header_top: None,
+            header_height: cached_header_height,
+            host_left: 0.0,
+            host_right: 0.0,
+            table_width,
+            content_width,
+            is_first: slice_edges.first,
+            is_last: slice_edges.last,
+            body_row_count: runtime.rows.len(),
+        };
         let divider_hover = wb.control_hover;
         let divider_focus = wb.focus_ring;
 
@@ -219,6 +260,9 @@ impl Block {
                 body_row_count: total_rows.saturating_sub(1),
                 include_header,
                 focused_cell,
+                header_layout_signature,
+                surface_collector: frame_surface_collector.clone(),
+                header_surface_template: include_header.then(|| default_surface.clone()),
             },
             theme,
             cx,
@@ -338,14 +382,47 @@ impl Block {
             })
             .collect::<Vec<_>>();
 
+        let top_probe_collector = frame_surface_collector.clone();
+        let top_probe_surface = default_surface.clone();
         let table_top_probe = canvas(
-            move |bounds, _window, cx| {
+            move |bounds, window, cx| {
+                let viewport = window.content_mask().bounds;
+                let viewport_non_empty =
+                    viewport.size.width > px(0.0) && viewport.size.height > px(0.0);
+                let intersects_viewport = viewport_non_empty
+                    && bounds.bottom() > viewport.top()
+                    && bounds.top() < viewport.bottom();
+                if !intersects_viewport {
+                    return;
+                }
+                let surface_top = f32::from(bounds.top());
+                let surface_bottom = f32::from(bounds.bottom());
                 TableUiOverlayStore::record_chunk_top(
                     table_geometry_id,
                     chunk_key,
-                    f32::from(bounds.top()),
+                    surface_top,
                     cx,
                 );
+                TableUiOverlayStore::record_chunk_surface_bounds(
+                    table_geometry_id,
+                    chunk_key,
+                    surface_top,
+                    surface_bottom,
+                    top_probe_surface.clone(),
+                    cx,
+                );
+                if let Some(collector) = top_probe_collector.as_ref() {
+                    upsert_frame_table_surface(collector, top_probe_surface.clone(), |item| {
+                        item.row_index = top_probe_surface.row_index;
+                        item.surface_top = surface_top;
+                        item.surface_bottom = surface_bottom;
+                        item.table_width = top_probe_surface.table_width;
+                        item.content_width = top_probe_surface.content_width;
+                        item.is_first = top_probe_surface.is_first;
+                        item.is_last = top_probe_surface.is_last;
+                        item.body_row_count = top_probe_surface.body_row_count;
+                    });
+                }
             },
             |_, _, _, _| {},
         )
@@ -401,54 +478,84 @@ impl Block {
             .child(table_surface);
         horizontal_scroll.style().restrict_scroll_to_axis = Some(true);
         let horizontal_scroll_handle =
-            TableUiOverlayStore::horizontal_scroll_handle(table_entity_id, cx);
+            TableUiOverlayStore::horizontal_scroll_handle_for_entity(table_geometry_id, cx);
         horizontal_scroll = horizontal_scroll
             .track_scroll(&horizontal_scroll_handle)
             .on_scroll(claim_table_horizontal_scroll_event);
 
         let is_first_slice = slice_edges.first;
         let bounds_probe_block = weak_table_block.clone();
+        let host_probe_collector = frame_surface_collector;
+        let host_probe_surface = default_surface;
         let host_bounds_probe = canvas(
             move |bounds, window, cx| {
                 if bounds.size.width <= px(1.0) {
                     return;
                 }
+                let viewport = window.content_mask().bounds;
+                let viewport_non_empty =
+                    viewport.size.width > px(0.0) && viewport.size.height > px(0.0);
+                let intersects_viewport = viewport_non_empty
+                    && bounds.bottom() > viewport.top()
+                    && bounds.top() < viewport.bottom();
+                if !intersects_viewport {
+                    return;
+                }
+                let host_left = f32::from(bounds.left());
+                let host_right = f32::from(bounds.right());
                 TableUiOverlayStore::record_chunk_viewport_horizontal(
                     table_geometry_id,
                     chunk_key,
-                    f32::from(bounds.left()),
-                    f32::from(bounds.right()),
+                    host_left,
+                    host_right,
                     cx,
                 );
-                let clamped_width = f32::from(bounds.size.width).min(max_column_budget);
+                TableUiOverlayStore::record_chunk_surface_host(
+                    table_geometry_id,
+                    chunk_key,
+                    host_left,
+                    host_right,
+                    host_probe_surface.clone(),
+                    cx,
+                );
+                if let Some(collector) = host_probe_collector.as_ref() {
+                    upsert_frame_table_surface(collector, host_probe_surface.clone(), |item| {
+                        item.row_index = host_probe_surface.row_index;
+                        item.host_left = host_left;
+                        item.host_right = host_right;
+                        item.table_width = host_probe_surface.table_width;
+                        item.content_width = host_probe_surface.content_width;
+                        item.is_first = host_probe_surface.is_first;
+                        item.is_last = host_probe_surface.is_last;
+                        item.body_row_count = host_probe_surface.body_row_count;
+                    });
+                }
+                let measured_width = f32::from(bounds.size.width).min(max_column_budget);
                 let mut clamped_bounds = bounds;
-                clamped_bounds.size.width = px(clamped_width);
-                let viewport = window.content_mask().bounds;
-                let intersects_viewport =
-                    bounds.bottom() > viewport.top() && bounds.top() < viewport.bottom();
-                let changed = bounds_probe_block
+                clamped_bounds.size.width = px(measured_width);
+                let host_width_changed = bounds_probe_block
                     .update(cx, |block, _cx| {
-                        let mut changed = false;
+                        // 任意可见切片均可更新真实 host 宽度，但 first-slice last_bounds 严禁被续段覆盖。
+                        let width_changed = block
+                            .measured_table_host_width
+                            .is_none_or(|prev| (prev - measured_width).abs() > 1.0);
+                        if width_changed {
+                            block.measured_table_host_width = Some(measured_width);
+                        }
                         if is_first_slice {
-                            let width_changed = block.last_bounds.is_none_or(|prev| {
-                                (f32::from(prev.size.width) - clamped_width).abs() > 1.0
-                            });
                             block.last_bounds = Some(clamped_bounds);
-                            changed |= width_changed;
                         }
-                        if intersects_viewport {
-                            let keep_existing = block.virtual_slice_bounds.is_some_and(|old| {
-                                old.bottom() > viewport.top() && old.top() < clamped_bounds.top()
-                            });
-                            if !keep_existing && block.virtual_slice_bounds != Some(clamped_bounds)
-                            {
-                                block.virtual_slice_bounds = Some(clamped_bounds);
-                            }
+                        let keep_existing = block.virtual_slice_bounds.is_some_and(|old| {
+                            old.bottom() > viewport.top() && old.top() < clamped_bounds.top()
+                        });
+                        if !keep_existing && block.virtual_slice_bounds != Some(clamped_bounds) {
+                            block.virtual_slice_bounds = Some(clamped_bounds);
                         }
-                        changed
+                        width_changed
                     })
                     .unwrap_or(false);
-                if changed {
+                if host_width_changed {
+                    TableUiOverlayStore::request_width_remeasure(table_geometry_id, cx);
                     let notify_block = bounds_probe_block.clone();
                     window.defer(cx, move |_window, cx| {
                         let _ = notify_block.update(cx, |_block, cx| cx.notify());
@@ -460,7 +567,7 @@ impl Block {
         .absolute()
         .size_full();
 
-        let ui_entry = TableUiOverlayStore::entry(table_entity_id, cx);
+        let ui_entry = TableUiOverlayStore::entry_for_entity(table_geometry_id, cx);
         let active_cell = ui_entry.hovered_cell.or(focused_cell);
         let alignments = self
             .record
@@ -474,6 +581,7 @@ impl Block {
             render_table_external_controls(
                 TableExternalControlsArgs {
                     table_id: table_entity_id,
+                    table_geometry_id,
                     column_widths: &column_widths,
                     total_rows,
                     active_cell,
@@ -507,13 +615,19 @@ impl Block {
             .left(px(-TABLE_HOVER_BLEED_LEFT))
             .right(px(-TABLE_HOVER_BLEED_RIGHT))
             .on_hover(move |hovered, _window, cx| {
-                let zone_changed =
-                    TableUiOverlayStore::set_zone_hovered(table_entity_id, *hovered, cx);
+                let zone_changed = TableUiOverlayStore::set_zone_hovered_for_entity(
+                    table_geometry_id,
+                    *hovered,
+                    cx,
+                );
                 if !*hovered {
-                    let entry = TableUiOverlayStore::entry(table_entity_id, cx);
+                    let entry = TableUiOverlayStore::entry_for_entity(table_geometry_id, cx);
                     if entry.open_menu.is_none() {
-                        let cell_changed =
-                            TableUiOverlayStore::set_hovered_cell(table_entity_id, None, cx);
+                        let cell_changed = TableUiOverlayStore::set_hovered_cell_for_entity(
+                            table_geometry_id,
+                            None,
+                            cx,
+                        );
                         let _ = leave_block.update(cx, |block, cx| {
                             let mut changed = zone_changed || cell_changed;
                             if let Some(preview) = block.table_axis_preview {
@@ -552,23 +666,23 @@ impl Block {
     }
 }
 
-fn table_measure_context_key(window: &Window, theme: &Theme) -> u64 {
+fn table_header_layout_signature(
+    table_width: f32,
+    column_count: usize,
+    context_key: u64,
+    semantic_generation: u64,
+    fractions: &[f32],
+) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
     let mut hasher = DefaultHasher::new();
-    window.scale_factor().to_bits().hash(&mut hasher);
-    window.text_style().font().hash(&mut hasher);
-    theme
-        .markdown_style
-        .typography
-        .text_size
-        .to_bits()
-        .hash(&mut hasher);
-    theme
-        .dimensions
-        .table_cell_padding_x
-        .to_bits()
-        .hash(&mut hasher);
+    table_width.to_bits().hash(&mut hasher);
+    column_count.hash(&mut hasher);
+    context_key.hash(&mut hasher);
+    semantic_generation.hash(&mut hasher);
+    for fraction in fractions {
+        fraction.to_bits().hash(&mut hasher);
+    }
     hasher.finish()
 }
 
@@ -598,36 +712,51 @@ fn focused_table_cell_position(
     None
 }
 
-fn table_has_unbreakable_content(table: &TableData) -> bool {
-    table
-        .header
-        .iter()
-        .chain(table.rows.iter().flat_map(|row| row.iter()))
-        .map(|cell| cell.visible_text())
-        .any(|text| text.split_whitespace().any(|token| token.len() > 32))
-}
-
-/// 计算当前表格在渲染正文列内允许占用的最大内容宽度；开启「铺满窗口」时按窗口可用宽度预算，
-/// 避免 GPUI 局部重绘与全量重绘之间出现宽度振荡。
-fn max_table_column_budget(block: &Block, window_width: f32, d: &ThemeDimensions) -> f32 {
+/// 计算当前表格在渲染正文列内允许占用的最大内容宽度；
+/// 扣除与实际嵌套容器（列表缩进、引用引导线、Callout、脚注）一致的水平留白，
+/// 避免局部重绘与全量重绘之间出现宽度振荡。
+fn max_table_column_budget(
+    block: &Block,
+    pane_width: f32,
+    theme: &Theme,
+    subtract_list_padding: bool,
+) -> f32 {
     const RENDERED_COLUMN_HORIZONTAL_PADDING: f32 = 80.0;
-    let available_width = (window_width - RENDERED_COLUMN_HORIZONTAL_PADDING).max(1.0);
+    let d = &theme.dimensions;
+    let ms = &theme.markdown_style;
+    let available_width = if subtract_list_padding {
+        (pane_width - RENDERED_COLUMN_HORIZONTAL_PADDING).max(1.0)
+    } else {
+        pane_width.max(1.0)
+    };
     let column_outer = if d.content_width_unlimited {
         available_width
     } else {
-        d.centered_max_width.max(360.0).min(available_width)
+        ms.layout.content_max_width.max(360.0).min(available_width)
     };
-    let quote_inset = d.quote_padding_left * visible_quote_guides(block) as f32;
+    let nested_indent = if block.list_indent_chain.is_empty() {
+        ms.layout.nested_block_indent * block.render_depth as f32
+    } else {
+        visual_list_content_indent(block, theme)
+    };
+    let quote_inset = ms.blocks.quote_padding_left.max(14.0) * visible_quote_guides(block) as f32;
     let callout_inset = if block.callout_depth > 0 {
-        (d.callout_padding_x + 2.0) * 2.0 + 2.0
+        (ms.blocks.callout_padding_x + 2.0) * 2.0 + 2.0
     } else {
         0.0
     };
-    column_outer
+    let footnote_inset = if block.footnote_anchor.is_some() {
+        d.footnote_padding_x * 2.0 + 2.0
+    } else {
+        0.0
+    };
+    (column_outer
         - rendered_content_inset(d) * 2.0
-        - d.nested_block_indent * block.render_depth as f32
+        - nested_indent
         - quote_inset
         - callout_inset
+        - footnote_inset)
+        .max(1.0)
 }
 
 /// 仅当表格块尚未完成首帧测量时，用于估算窗口内被工作区侧栏占用的默认宽度。

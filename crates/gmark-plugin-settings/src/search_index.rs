@@ -182,6 +182,13 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
     },
     SearchIndexSpec {
         section: SettingsSection::MarkdownMedia,
+        item_id: "markdown.sticky_table_headers",
+        label_key: "label_sticky_table_headers",
+        desc_key: "desc_sticky_table_headers",
+        keywords: "markdown sticky pin header table scroll 固定 吸顶 表头 表格 滚动",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::MarkdownMedia,
         item_id: "markdown.spell_check",
         label_key: "label_spell_check",
         desc_key: "desc_spell_check",

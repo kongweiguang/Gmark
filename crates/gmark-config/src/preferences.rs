@@ -475,6 +475,8 @@ pub struct AppPreferences {
     pub visual_accessibility: VisualAccessibilityPreferences,
     /// 是否显示表格标题行。
     pub show_table_headers: bool,
+    /// 滚动长 Markdown 表格时是否将表头行固定在视口顶部。
+    pub sticky_table_headers: bool,
     /// 工作区是否加载隐藏文件和隐藏目录。
     pub show_hidden_files: bool,
     /// 工作区是否将单子目录链合并为紧凑单行（默认开启）。
@@ -541,6 +543,7 @@ impl Default for AppPreferences {
             markdown_style_id: DEFAULT_MARKDOWN_STYLE_ID.into(),
             visual_accessibility: VisualAccessibilityPreferences::default(),
             show_table_headers: true,
+            sticky_table_headers: true,
             show_hidden_files: true,
             compact_folders: true,
             image_paste_behavior: ImagePasteBehavior::None,

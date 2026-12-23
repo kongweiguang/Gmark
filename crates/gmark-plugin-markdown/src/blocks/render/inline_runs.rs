@@ -467,3 +467,310 @@ impl Block {
         element.into_any_element()
     }
 }
+
+/// 纯展示、无副作用的行内富文本渲染入口，供吸顶表头镜像等只读浮层复用。
+///
+/// 设计约束：
+/// - 绝不持有 `&mut Context<Block>`，不写入任何选区/边界探针，不绑定点击、链接跳转或焦点句柄；
+/// - 与 [`Block::render_inline_text_segment`] 保持一致的排版令牌（粗/斜/下划线/删除线/行内代码/
+///   高亮/上下标/HTML 计算色），保证镜像表头与真实首行在列宽与换行处像素对齐；
+/// - 对行内公式与行内图片渲染干净的只读降级文本/胶囊，绝不触发资源解码或修改缓存。
+pub(crate) fn render_readonly_inline_tree_runs(
+    tree: &crate::markdown::inline::InlineTextTree,
+    text_align: crate::markdown::table::TableColumnAlignment,
+    style: InlineTextStyle,
+    theme: &Theme,
+    cx: &App,
+) -> AnyElement {
+    let cache = tree.render_cache();
+    let text = cache.visible_text();
+    let mut children = Vec::new();
+    let mut cursor = 0usize;
+
+    for span in cache.spans() {
+        if cursor < span.range.start {
+            let fallback_span = crate::markdown::inline::InlineSpan {
+                range: cursor..span.range.start,
+                style: crate::markdown::inline::InlineStyle::default(),
+                html_style: None,
+                link: None,
+                footnote: None,
+                math: None,
+                image: None,
+            };
+            children.extend(render_readonly_inline_text_word_segments(
+                &text[cursor..span.range.start],
+                &fallback_span,
+                style,
+                theme,
+            ));
+        }
+
+        let span_text = &text[span.range.clone()];
+        if let Some(math) = span.math.as_ref() {
+            children.push(render_readonly_inline_math_segment(
+                math, span_text, span, style, theme,
+            ));
+        } else if let Some(image) = span.image.as_ref() {
+            children.push(render_readonly_inline_image_segment(
+                image, span_text, style, theme, cx,
+            ));
+        } else {
+            children.extend(render_readonly_inline_text_word_segments(
+                span_text, span, style, theme,
+            ));
+        }
+        cursor = span.range.end;
+    }
+
+    if cursor < text.len() {
+        let fallback_span = crate::markdown::inline::InlineSpan {
+            range: cursor..text.len(),
+            style: crate::markdown::inline::InlineStyle::default(),
+            html_style: None,
+            link: None,
+            footnote: None,
+            math: None,
+            image: None,
+        };
+        children.extend(render_readonly_inline_text_word_segments(
+            &text[cursor..],
+            &fallback_span,
+            style,
+            theme,
+        ));
+    }
+
+    let ms_typo = &theme.markdown_style.typography;
+    let mut container = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(0.0))
+        .text_size(px(style.font_size))
+        .line_height(rems(ms_typo.text_line_height));
+
+    container = match text_align {
+        crate::markdown::table::TableColumnAlignment::Center => {
+            container.justify_center().text_center()
+        }
+        crate::markdown::table::TableColumnAlignment::Right => container.justify_end().text_right(),
+        crate::markdown::table::TableColumnAlignment::Default
+        | crate::markdown::table::TableColumnAlignment::Left => container.text_left(),
+    };
+
+    container.children(children).into_any_element()
+}
+
+fn readonly_inline_code_font(theme: &Theme) -> SharedString {
+    theme
+        .markdown_style
+        .typography
+        .code_font_family
+        .as_deref()
+        .map(str::trim)
+        .filter(|family| !family.is_empty())
+        .map(|family| SharedString::from(family.to_owned()))
+        .unwrap_or_else(|| {
+            SharedString::from(gmark_ui::text::source_layout::source_monospace_font_family())
+        })
+}
+
+fn render_readonly_inline_text_word_segments(
+    text: &str,
+    span: &crate::markdown::inline::InlineSpan,
+    style: InlineTextStyle,
+    theme: &Theme,
+) -> Vec<AnyElement> {
+    let has_background = span.style.highlight
+        || span
+            .html_style
+            .is_some_and(|html_style| html_style.background_color.is_some());
+    inline_word_chunks(text, span.style.code, has_background)
+        .into_iter()
+        .map(|word| render_readonly_inline_text_segment(word, span, style, theme))
+        .collect()
+}
+
+fn render_readonly_inline_text_segment(
+    text: &str,
+    span: &crate::markdown::inline::InlineSpan,
+    style: InlineTextStyle,
+    theme: &Theme,
+) -> AnyElement {
+    if text.is_empty() {
+        return div().into_any_element();
+    }
+
+    let InlineTextStyle {
+        base_color,
+        font_size,
+        font_weight,
+    } = style;
+    let mut color = if span.link.is_some() || span.footnote.is_some() {
+        theme.colors.text_link
+    } else if span.style.code {
+        theme.colors.inline_code_text
+    } else {
+        base_color
+    };
+    if let Some(html_style) = span.html_style
+        && let Some(html_color) = html_style.color
+    {
+        color = html_css_color_to_hsla(html_color, color);
+    }
+
+    let ms = &theme.markdown_style;
+    let ms_typo = &ms.typography;
+    let ms_blocks = &ms.blocks;
+    let script_offset = match span.style.script {
+        InlineScript::Normal => 0.0,
+        InlineScript::Superscript => -font_size * ms_typo.script_offset * 0.8,
+        InlineScript::Subscript => font_size * ms_typo.script_offset * 0.65,
+    };
+    let display_font_size = if span.style.has_script() {
+        (font_size * ms_typo.script_scale).max(6.0)
+    } else {
+        font_size
+    };
+
+    let mut element = div()
+        .min_w(px(0.0))
+        .text_size(px(display_font_size))
+        .line_height(rems(ms_typo.text_line_height))
+        .text_color(color)
+        .font_weight(if span.style.bold {
+            FontWeight::BOLD
+        } else {
+            font_weight
+        })
+        .child(SharedString::from(text.to_owned()));
+
+    if span.style.italic {
+        element = element.italic();
+    }
+    if script_offset != 0.0 {
+        element = element.relative().top(px(script_offset));
+    }
+    if span.style.underline || span.link.is_some() || span.footnote.is_some() {
+        element = element.underline();
+    }
+    if span.style.strikethrough {
+        element = element.line_through();
+    }
+    if span.style.code {
+        element = element
+            .font_family(readonly_inline_code_font(theme))
+            .rounded(px(ms_blocks.inline_code_radius))
+            .px(px(ms_blocks.inline_code_pad_x))
+            .py(px(ms_blocks.inline_code_pad_y))
+            .bg(theme.colors.inline_code_bg);
+    } else if span.style.highlight {
+        element = element
+            .rounded(px(ms_blocks.inline_code_radius))
+            .px(px(ms_blocks.inline_code_pad_x))
+            .py(px(ms_blocks.inline_code_pad_y))
+            .bg(theme.colors.highlight_bg);
+    }
+    if let Some(html_style) = span.html_style
+        && let Some(background) = html_style.background_color
+    {
+        element = element
+            .rounded(px(3.0))
+            .px(px(2.0))
+            .bg(html_css_color_to_hsla(background, color));
+    }
+
+    element.into_any_element()
+}
+
+fn render_readonly_inline_math_segment(
+    math: &crate::markdown::inline::InlineMath,
+    span_text: &str,
+    span: &crate::markdown::inline::InlineSpan,
+    style: InlineTextStyle,
+    theme: &Theme,
+) -> AnyElement {
+    let formula = if math.body.trim().is_empty() {
+        span_text
+    } else {
+        math.body.as_str()
+    };
+    let ms = &theme.markdown_style;
+    let color = span
+        .html_style
+        .and_then(|html_style| html_style.color)
+        .map(|html_color| html_css_color_to_hsla(html_color, theme.colors.inline_code_text))
+        .unwrap_or(style.base_color);
+
+    div()
+        .min_w(px(0.0))
+        .px(px(ms.blocks.inline_code_pad_x.max(2.0)))
+        .py(px(ms.blocks.inline_code_pad_y.max(1.0)))
+        .rounded(px(ms.blocks.inline_code_radius))
+        .bg(theme.colors.inline_code_bg.opacity(0.65))
+        .font_family(readonly_inline_code_font(theme))
+        .text_size(px((style.font_size * 0.92).max(10.0)))
+        .line_height(rems(ms.typography.text_line_height))
+        .italic()
+        .text_color(color)
+        .child(SharedString::from(formula.to_owned()))
+        .into_any_element()
+}
+
+fn render_readonly_inline_image_segment(
+    image: &crate::markdown::inline::InlineImage,
+    span_text: &str,
+    style: InlineTextStyle,
+    theme: &Theme,
+    cx: &App,
+) -> AnyElement {
+    let wb = &theme.colors.workbench;
+    let ms = &theme.markdown_style;
+    let alt = image.syntax.alt.trim();
+    let label: SharedString = if !alt.is_empty() {
+        SharedString::from(alt.to_owned())
+    } else if !span_text.trim().is_empty() {
+        SharedString::from(span_text.trim().to_owned())
+    } else if let Some(i18n) = cx.try_global::<I18nManager>() {
+        SharedString::from(i18n.strings_arc().image_placeholder.clone())
+    } else {
+        SharedString::from("Image")
+    };
+    let pill_height = (style.font_size * 1.35).max(18.0);
+
+    div()
+        .min_w(px(0.0))
+        .max_w(px(180.0))
+        .h(px(pill_height))
+        .mx(px(2.0))
+        .px(px(5.0))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(3.0))
+        .overflow_hidden()
+        .rounded(px(ms.blocks.image_radius.min(4.0)))
+        .border(px(1.0))
+        .border_color(wb.border_subtle)
+        .bg(wb.elevated_surface)
+        .text_size(px((style.font_size * 0.85).max(10.5)))
+        .text_color(wb.text_secondary)
+        .child(
+            svg()
+                .path(super::media_cards::MEDIA_IMAGE_ICON)
+                .size(px(11.0))
+                .flex_shrink_0()
+                .text_color(wb.text_secondary),
+        )
+        .child(
+            div()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .truncate()
+                .child(label),
+        )
+        .into_any_element()
+}

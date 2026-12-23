@@ -24,6 +24,7 @@ const CLEAR_ICON: &str = "icon/ui/refresh.svg";
 
 pub(super) struct AxisPopoverArgs<'a> {
     pub(super) table_id: Uuid,
+    pub(super) table_geometry_id: EntityId,
     pub(super) kind: TableAxisKind,
     pub(super) index: usize,
     pub(super) total_count: usize,
@@ -40,6 +41,7 @@ pub(super) fn render_axis_popover(
 ) -> AnyElement {
     let AxisPopoverArgs {
         table_id,
+        table_geometry_id,
         kind,
         index,
         total_count,
@@ -95,7 +97,7 @@ pub(super) fn render_axis_popover(
                     .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
                     .on_click(move |_e, _w, cx| {
                         cx.stop_propagation();
-                        TableUiOverlayStore::close_menu(table_id, cx);
+                        TableUiOverlayStore::close_menu_for_entity(table_geometry_id, cx);
                         let _ = block.update(cx, |_block, cx| {
                             cx.emit(BlockEvent::RequestTableAxisAction {
                                 kind,

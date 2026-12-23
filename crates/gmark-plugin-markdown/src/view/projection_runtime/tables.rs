@@ -95,7 +95,8 @@ impl MarkdownView {
         }
         if created_any > 0 {
             table_block.update(cx, |block, _cx| {
-                block.set_table_runtime(runtime);
+                // 懒物化只补齐既有行的实体句柄，不改变 TableData 语义，不得清空列宽/表头缓存。
+                block.sync_materialized_table_runtime(std::sync::Arc::new(runtime));
             });
             self.configure_virtual_roots_after_materialize(std::slice::from_ref(table_block), cx);
         }

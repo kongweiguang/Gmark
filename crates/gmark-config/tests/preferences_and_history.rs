@@ -74,6 +74,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
             high_contrast: AccessibilityOverride::System,
         },
         show_table_headers: false,
+        sticky_table_headers: false,
         show_hidden_files: false,
         compact_folders: false,
         image_paste_behavior: ResourceInsertBehavior::CopyToNamedAssetsFolder,
@@ -138,6 +139,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
     assert!(toml.contains("[workspace]"));
     assert!(toml.contains("show_hidden_files = false"));
     assert!(toml.contains("compact_folders = false"));
+    assert!(toml.contains("sticky_table_headers = false"));
     assert!(toml.contains("default_new_format = \"json\""));
     assert!(toml.contains("[documents.loading]"));
     assert!(toml.contains("[accessibility]"));
@@ -696,5 +698,34 @@ allow_package_downloads = "true"
     save_app_preferences_with_dirs(&custom, &dirs)?;
     let reloaded = read_app_preferences_with_dirs(&dirs)?;
     assert_eq!(reloaded.typst, custom.typst);
+    Ok(())
+}
+
+/// 验证吸顶表头偏好默认开启、支持布尔值往返且旧配置缺键时向后兼容为开启。
+#[test]
+fn sticky_table_headers_round_trips_and_defaults_for_legacy_toml() -> Result<()> {
+    let (_temporary, dirs) = temporary_dirs()?;
+    assert!(AppPreferences::default().sticky_table_headers);
+
+    fs::create_dir_all(dirs.config_root())?;
+    fs::write(
+        dirs.app_config_file(),
+        "[editor]\nshow_table_headers = false\n",
+    )?;
+    let legacy = read_app_preferences_with_dirs(&dirs)?;
+    assert!(!legacy.show_table_headers);
+    assert!(legacy.sticky_table_headers);
+
+    for enabled in [true, false] {
+        let prefs = AppPreferences {
+            sticky_table_headers: enabled,
+            ..AppPreferences::default()
+        };
+        save_app_preferences_with_dirs(&prefs, &dirs)?;
+        let reloaded = read_app_preferences_with_dirs(&dirs)?;
+        assert_eq!(reloaded.sticky_table_headers, enabled);
+        let toml = fs::read_to_string(dirs.app_config_file())?;
+        assert!(toml.contains(&format!("sticky_table_headers = {enabled}")));
+    }
     Ok(())
 }

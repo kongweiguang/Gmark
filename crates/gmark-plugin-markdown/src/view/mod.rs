@@ -57,6 +57,7 @@ mod source_host;
 mod spellcheck;
 mod state;
 mod status_metrics;
+mod sticky_table_header;
 mod table_ops;
 mod table_runtime;
 mod virtual_list;
@@ -185,6 +186,15 @@ pub struct MarkdownView {
     pub(super) pending_rendered_scroll_line_settle: Option<(EntityId, usize, u8)>,
     /// 表格 Tab/方向键/追加行与显式聚焦后的目标单元格揭示请求；与读取位置恢复互不覆盖。
     pub(super) pending_table_cell_reveal: Option<PendingTableCellReveal>,
+    /// 当前帧活跃的吸顶表头状态，由 post-`List` `canvas` 更新供导航/光标揭示消费。
+    pub(super) active_sticky_table:
+        std::rc::Rc<std::cell::Cell<sticky_table_header::ActiveStickyTableState>>,
+    /// 当前帧 `List` 之前的视口容器宽度，供同一帧 `List` prepaint 期间表格解析真实宽度预算。
+    pub(super) rendered_pane_width: std::rc::Rc<std::cell::Cell<Option<f32>>>,
+    /// 当前帧实际 prepaint 的表格切片表面几何收集器，与 `TableUiOverlayStore` 解耦以防跨帧脏数据。
+    pub(super) frame_table_surfaces: crate::blocks::render::FrameTableSurfaceCollector,
+    /// 跳转至表体行且行级 settle 尚未完成时的单帧吸顶抑制目标（保护 `boundary_row80` 首帧点击）。
+    pub(super) pending_sticky_suppression: Option<(EntityId, u8)>,
     pub(super) focus_handle: FocusHandle,
     pub(super) rendered_scroll_handle: ScrollHandle,
     /// 2.5 阅读锚点宿主状态；与虚拟列表共享稳定块行映射和真实滚动视口。
@@ -371,6 +381,12 @@ impl MarkdownView {
             pending_rendered_scroll_source_line: None,
             pending_rendered_scroll_line_settle: None,
             pending_table_cell_reveal: None,
+            active_sticky_table: std::rc::Rc::new(std::cell::Cell::new(
+                sticky_table_header::ActiveStickyTableState::default(),
+            )),
+            rendered_pane_width: std::rc::Rc::new(std::cell::Cell::new(None)),
+            frame_table_surfaces: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
+            pending_sticky_suppression: None,
             focus_handle: cx.focus_handle(),
             rendered_scroll_handle: ScrollHandle::new(),
             reading: reading_anchor_host::ReadingState::default(),
@@ -484,6 +500,53 @@ impl MarkdownView {
             view
         });
         Ok(forked)
+    }
+
+    /// 返回目标表格当前在视口顶部的实际吸顶表头遮挡信息；未吸顶或已关闭设置时返回 `None`。
+    pub(super) fn sticky_header_occlusion_for_table(
+        &self,
+        table_entity_id: EntityId,
+        cx: &App,
+    ) -> Option<sticky_table_header::TableHeaderOcclusion> {
+        if !crate::settings::MarkdownEditorSettings::sticky_table_headers(cx) {
+            return None;
+        }
+        self.active_sticky_table
+            .get()
+            .occlusion
+            .filter(|occ| occ.table_entity_id == table_entity_id)
+    }
+
+    /// 估算冷跳转到表体行时的吸顶表头高度，优先复用该表持久化实测高度缓存。
+    pub(super) fn predicted_sticky_header_height_for_table(
+        &self,
+        table_entity_id: EntityId,
+        theme: &gmark_ui::theme::Theme,
+        cx: &App,
+    ) -> f32 {
+        if !crate::settings::MarkdownEditorSettings::sticky_table_headers(cx) {
+            return 0.0;
+        }
+        if let Some(occ) = self
+            .active_sticky_table
+            .get()
+            .occlusion
+            .filter(|occ| occ.table_entity_id == table_entity_id && occ.full_height > 0.0)
+        {
+            return occ.full_height;
+        }
+        if let Some(cached) =
+            crate::blocks::render::TableUiOverlayStore::last_header_height(table_entity_id, cx)
+            && cached.height_px > 0.0
+        {
+            return cached.height_px;
+        }
+        let ms_blocks = &theme.markdown_style.blocks;
+        let line_h = theme.markdown_style.typography.text_size
+            * theme.markdown_style.typography.text_line_height;
+        let padding_y = ms_blocks.table_cell_padding_y.max(8.0);
+        (line_h + padding_y * 2.0 + ms_blocks.table_border_width)
+            .max(ms_blocks.table_cell_min_height)
     }
 
     /// 返回当前视图是否由崩溃恢复打开且尚未显式保存。

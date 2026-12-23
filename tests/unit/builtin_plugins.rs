@@ -87,6 +87,7 @@ async fn desktop_composition_wires_overlays_outline_sidebar_and_markdown_prefere
             auto_pair_brackets: false,
             auto_pair_markdown: false,
             show_table_headers: false,
+            sticky_table_headers: false,
             ..AppPreferences::default()
         };
         EditorSettings::init_from_preferences(cx, &prefs);
@@ -99,6 +100,7 @@ async fn desktop_composition_wires_overlays_outline_sidebar_and_markdown_prefere
         assert!(!md_settings.state.auto_pair_brackets);
         assert!(!md_settings.state.auto_pair_markdown);
         assert!(!md_settings.state.show_table_headers);
+        assert!(!md_settings.state.sticky_table_headers);
     });
 
     // 2. 经组合根打开带 Markdown 文档的真实窗口并扫描工作区目录。

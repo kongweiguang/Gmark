@@ -99,7 +99,8 @@ impl Block {
             && self.image_preview_width_percent.is_none()
             && !self.image_edit_expanded
             && self.table_cell_position.is_none()
-            && self.table_column_layout.is_none()
+            // 仅把用户显式调整/恢复的列宽纳入资源签名，避免自动测量结果被误视为持久覆盖。
+            && self.user_table_column_layout.is_none()
             && self.toc_entries.is_empty()
             && self.html_details_state.is_empty()
         {
@@ -178,7 +179,8 @@ impl Block {
         self.table_cell_position
             .map(|p| (p.row, p.column))
             .hash(&mut hasher);
-        if let Some(layout) = self.table_column_layout.as_ref() {
+        // 与上方早退判断保持一致，仅哈希用户自定义列宽而非自动均衡产生的临时比例。
+        if let Some(layout) = self.user_table_column_layout.as_ref() {
             for fraction in layout.fractions() {
                 fraction.to_bits().hash(&mut hasher);
             }

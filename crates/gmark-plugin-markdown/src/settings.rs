@@ -145,6 +145,14 @@ impl MarkdownEditorSettings {
             .unwrap_or_else(|| EditorSettingsState::default().show_table_headers)
     }
 
+    /// 滚动长 Markdown 表格时是否将表头行固定在视口顶部（默认开启）。
+    #[must_use]
+    pub fn sticky_table_headers(cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .map(|settings| settings.state.sticky_table_headers)
+            .unwrap_or_else(|| EditorSettingsState::default().sticky_table_headers)
+    }
+
     /// 是否在渲染表格正文行时启用极柔和斑马纹。
     #[must_use]
     pub fn table_stripe_enabled(cx: &App) -> bool {

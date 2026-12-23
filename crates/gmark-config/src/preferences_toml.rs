@@ -64,6 +64,7 @@ struct AccessibilityPreferencesFile {
 #[derive(Serialize)]
 struct EditorPreferencesFile {
     show_table_headers: bool,
+    sticky_table_headers: bool,
     resource_insert_behavior: String,
     image_paste_behavior: String,
     auto_save: String,
@@ -182,6 +183,7 @@ impl From<&AppPreferences> for PreferencesFile {
             },
             editor: EditorPreferencesFile {
                 show_table_headers: value.show_table_headers,
+                sticky_table_headers: value.sticky_table_headers,
                 resource_insert_behavior: value.resource_insert_behavior().as_str().into(),
                 // 一个兼容版本内双写旧键，保障旧版 Gmark 降级时仍读取相同行为。
                 image_paste_behavior: value.image_paste_behavior.as_str().into(),

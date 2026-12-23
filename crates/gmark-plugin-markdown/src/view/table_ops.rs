@@ -6,7 +6,7 @@ use std::path::Path;
 
 use gmark_infrastructure::resource_io::resource_markdown_for_path;
 use gmark_plugin_sdk::NoticeLevel;
-use gpui::{Context, Entity, EntityId, point, px};
+use gpui::{App, Context, Entity, EntityId, Focusable, Window, point, px};
 
 use crate::blocks::render::TableUiOverlayStore;
 use crate::blocks::{Block, BlockKind, TableAxisAction};
@@ -48,6 +48,110 @@ impl MarkdownView {
     ) {
         self.focus_block_on_next_frame(cell_id, cx);
         self.arm_table_cell_reveal(table_block, cell_id, position);
+    }
+
+    /// 返回指定表格表体行在当前视口顶部需要避让的吸顶表头高度（物理像素）。
+    ///
+    /// 复用 `MarkdownView::sticky_header_occlusion_for_table` 单一契约：
+    /// 仅取当前实际遮挡高度 `visible_height`（含 push-up 裁剪），避免在未遮挡时误留空白。
+    pub(super) fn sticky_header_top_inset_for_table(
+        &self,
+        table_entity_id: EntityId,
+        cx: &App,
+    ) -> f32 {
+        self.sticky_header_occlusion_for_table(table_entity_id, cx)
+            .map(|occlusion| occlusion.visible_height.max(0.0))
+            .unwrap_or(0.0)
+    }
+
+    /// 跳转到指定表格的表头行（视觉行 0）并对齐视口顶部，保持当前横向滚动位置；
+    /// 当 `focus_for_edit` 为真时同步物化/聚焦目标表头单元格并登记 `top_inset = 0.0` 的揭示，
+    /// 使真实表头贴顶显示并自然退出吸顶镜像状态。
+    pub(super) fn jump_to_table_header_cell(
+        &mut self,
+        table_entity_id: EntityId,
+        col: usize,
+        focus_for_edit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(table_block) = self.tree.block_entity_by_id(table_entity_id) else {
+            return;
+        };
+        if table_block.read(cx).kind() != BlockKind::Table {
+            return;
+        }
+        let table_record_id = table_block.read(cx).record.id.as_u128();
+        let fallback_plan_id = self.row_block_id_for_entity(&table_block, cx);
+        let target_row = {
+            let plan = self.rendered_virtual.plan();
+            let plan_id = plan
+                .block_id_for_record_id(table_record_id)
+                .unwrap_or(fallback_plan_id);
+            plan.row_for_table_row(plan_id, 0)
+                .or_else(|| plan.row_index_for_block(plan_id))
+        };
+        let preserved_x =
+            TableUiOverlayStore::horizontal_scroll_handle_for_entity(table_entity_id, cx)
+                .offset()
+                .x;
+        let header_row_bounds = target_row
+            .filter(|&row| self.rendered_row_is_materialized(row))
+            .and_then(|_| {
+                TableUiOverlayStore::table_visual_row_window_bounds(table_entity_id, 0, 0, cx)
+            });
+        if let Some(target_row) = target_row {
+            let mut aligned_by_bounds = false;
+            if let Some((row_top, _row_height)) = header_row_bounds {
+                let viewport_top = f32::from(self.reading_viewport_bounds().top());
+                let actual_y = self.rendered_virtual.scroll_offset_y();
+                let max_scroll = self.rendered_virtual.max_scroll_offset_y().max(0.0);
+                if actual_y >= -max_scroll - 0.5 {
+                    let desired_y = (actual_y + viewport_top - row_top).clamp(-max_scroll, 0.0);
+                    if (desired_y - actual_y).abs() > 0.5 {
+                        self.set_reading_scroll_y(desired_y);
+                    }
+                    aligned_by_bounds = true;
+                }
+            }
+            if !aligned_by_bounds {
+                self.rendered_virtual.scroll_to_row(target_row);
+                self.sync_rendered_scroll_after_programmatic_scroll(cx);
+            }
+        }
+        let h_handle =
+            TableUiOverlayStore::horizontal_scroll_handle_for_entity(table_entity_id, cx);
+        let h_offset = h_handle.offset();
+        if (f32::from(h_offset.x) - f32::from(preserved_x)).abs() > 0.5 {
+            h_handle.set_offset(point(preserved_x, h_offset.y));
+        }
+        if focus_for_edit {
+            if self.tree.is_virtual() {
+                self.ensure_virtual_table_rows_materialized(&table_block, 0..0, cx);
+            }
+            let header_cell = table_block
+                .read(cx)
+                .table_runtime
+                .as_ref()
+                .and_then(|runtime| runtime.header.get(col).cloned());
+            if let Some(header_cell) = header_cell {
+                let header_id = header_cell.entity_id();
+                let pos = TableCellPosition {
+                    row: 0,
+                    column: col,
+                };
+                self.arm_table_cell_reveal(&table_block, header_id, pos);
+                if header_row_bounds.is_some() {
+                    self.active_block_id = Some(header_id);
+                    header_cell.read(cx).focus_handle(cx).focus(window, cx);
+                    self.sync_live_cursor_and_selection(cx);
+                    self.bump_accessibility_revision();
+                } else {
+                    self.focus_block_on_next_frame(header_id, cx);
+                }
+            }
+        }
+        cx.notify();
     }
 
     /// 处理待定单元格揭示：先确保目标切片行挂载/可见，再按上一次真实绘制的行几何做纵向
@@ -112,11 +216,50 @@ impl MarkdownView {
         let viewport_bottom = f32::from(viewport.bottom());
         if f32::from(viewport.size.height) > 1.0 {
             let margin = 18.0;
+            let top_inset = if pending.position.row == 0 {
+                // 表头行贴视口顶部揭示，使真实表头接管并收起吸顶浮层。
+                0.0
+            } else {
+                self.sticky_header_top_inset_for_table(table_geometry_id, cx)
+            };
+            let safe_top = viewport_top + top_inset;
+            let usable_h = (viewport_bottom - safe_top - margin * 2.0).max(0.0);
             let actual_y = self.rendered_virtual.scroll_offset_y();
-            // 目标行已完整在视口内时严禁再做“边距校正”，否则点击/聚焦可见单元格
-            // 会因瞬时几何或估算高度变化挪动视口；仅真正越界时按内边距滚入目标行。
-            let desired_y = if row_top < viewport_top {
-                Some(actual_y + (viewport_top + margin) - row_top)
+            let desired_y = if row_height.max(1.0) > usable_h {
+                // 超高折行单元格（如整段文字的表格格）无法同时容纳行顶与行底，
+                // 若继续按双端越界校正会在上下边之间来回震荡；优先跟踪目标单元格光标/自身边界，
+                // 仅在缺失或单元格自身也高于可用视口时对齐行顶。
+                let cell_block = binding.cell.read(cx);
+                let caret_or_fitting_cell =
+                    cell_block.active_range_or_cursor_bounds().or_else(|| {
+                        cell_block
+                            .last_bounds
+                            .filter(|bounds| f32::from(bounds.size.height) <= usable_h)
+                    });
+                if let Some(target_bounds) = caret_or_fitting_cell {
+                    let target_top = f32::from(target_bounds.top());
+                    let target_bottom = f32::from(target_bounds.bottom());
+                    let target_h = (target_bottom - target_top).max(1.0);
+                    if target_top < safe_top {
+                        Some(actual_y + (safe_top + margin) - target_top)
+                    } else if target_bottom > viewport_bottom {
+                        if target_h > usable_h {
+                            Some(actual_y + (safe_top + margin) - target_top)
+                        } else {
+                            Some(actual_y + (viewport_bottom - margin) - target_bottom)
+                        }
+                    } else {
+                        None
+                    }
+                } else if row_top < safe_top || row_top > viewport_bottom - margin {
+                    Some(actual_y + (safe_top + margin) - row_top)
+                } else {
+                    None
+                }
+            } else if row_top < safe_top {
+                // 目标行已完整在安全视口内时严禁再做“边距校正”，否则点击/聚焦可见单元格
+                // 会因瞬时几何或估算高度变化挪动视口；仅真正越界或被吸顶表头遮挡时按内边距滚入。
+                Some(actual_y + (safe_top + margin) - row_top)
             } else if row_bottom > viewport_bottom {
                 Some(actual_y + (viewport_bottom - margin) - row_bottom)
             } else {
@@ -155,8 +298,8 @@ impl MarkdownView {
         if let (Some((cell_left, cell_right)), Some((host_left, host_right))) =
             (cell_horizontal, host_horizontal)
         {
-            let table_id = table_block.read(cx).record.id;
-            let handle = TableUiOverlayStore::horizontal_scroll_handle(table_id, cx);
+            let handle =
+                TableUiOverlayStore::horizontal_scroll_handle_for_entity(table_geometry_id, cx);
             let offset = handle.offset();
             let current_x = f32::from(offset.x);
             let margin = 16.0;

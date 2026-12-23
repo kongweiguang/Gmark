@@ -147,6 +147,7 @@ pub(super) fn wrap_with_quote_guides(
 
     div()
         .w_full()
+        .min_w(px(0.0))
         .relative()
         .pl(px(total_padding))
         .py(px(blocks.quote_padding_y.max(4.0)))

@@ -428,6 +428,7 @@ mod html_text_flow;
 mod inline_find;
 mod inline_media;
 mod inline_runs;
+pub(crate) use inline_runs::render_readonly_inline_tree_runs;
 mod math;
 mod math_source;
 mod math_toolbar;
@@ -505,10 +506,10 @@ pub(crate) enum VirtualBlockSlice {
 
 /// 行内视觉分段共享的基础字色、字号与字重。
 #[derive(Clone, Copy)]
-pub(super) struct InlineTextStyle {
-    pub(super) base_color: Hsla,
-    pub(super) font_size: f32,
-    pub(super) font_weight: FontWeight,
+pub(crate) struct InlineTextStyle {
+    pub(crate) base_color: Hsla,
+    pub(crate) font_size: f32,
+    pub(crate) font_weight: FontWeight,
 }
 
 /// 独立/列表项内图片的尺寸与缩放布局参数。
@@ -539,5 +540,6 @@ pub use media_cards::{
 };
 pub use rich_selection::HtmlFlowHitSegment;
 pub use table_controls::{
+    FrameTableSurfaceCollector, TableChunkSurfaceMetrics, TableHeaderHeightCache,
     TableUiOverlayStore, clamped_table_column_pill_left, table_visible_right_edge,
 };

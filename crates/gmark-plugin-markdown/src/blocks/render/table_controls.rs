@@ -2,10 +2,43 @@
 
 //! 零抖动表格外挂控件层（顶部列 `⋯`、左侧行 `⋯`、右侧与底部 `+` 细条）。
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use gpui::{EntityId, ScrollHandle};
 use uuid::Uuid;
+
+/// 单帧内实际 prepaint 的表格切片表面几何；按当前视图独立收集，
+/// 防止跨帧过期坐标或 GPUI 自动滚动回滚的离屏探针伪装为当前可见几何。
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableChunkSurfaceMetrics {
+    pub entity_id: EntityId,
+    pub record_id: Uuid,
+    pub chunk_key: usize,
+    pub row_index: Option<usize>,
+    pub surface_top: f32,
+    pub surface_bottom: f32,
+    pub header_top: Option<f32>,
+    pub header_height: Option<f32>,
+    pub host_left: f32,
+    pub host_right: f32,
+    pub table_width: f32,
+    pub content_width: f32,
+    pub is_first: bool,
+    pub is_last: bool,
+    pub body_row_count: usize,
+}
+
+/// 帧级表格表面几何收集器，在 `List` prepaint 期间写入、在 post-`List` 浮层 prepaint 期间消费。
+pub type FrameTableSurfaceCollector = Rc<RefCell<Vec<TableChunkSurfaceMetrics>>>;
+
+/// 表头高度缓存：不随 chunk 0 滚出视口被裁剪，仅在列宽/内容/样式签名变化时失效。
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableHeaderHeightCache {
+    pub layout_signature: u64,
+    pub height_px: f32,
+}
 
 use super::table_axis_menu::{AxisPopoverArgs, render_axis_popover};
 use super::*;
@@ -52,24 +85,47 @@ struct TableGeometryEntry {
     chunk_viewports: HashMap<usize, (f32, f32)>,
     /// 上一帧实际绘制的焦点单元格包装层横向边界；仅保存一个单元格，随切片有界。
     focused_cell_horizontal: Option<(usize, usize, f32, f32)>,
+    /// 最近一次测得的有效表头高度；chunk 0 滚出视口时故意保留，仅随整实体释放或签名变更刷新。
+    last_header_height: Option<TableHeaderHeightCache>,
+    /// 各切片的最新完整表面几何（含纵向顶底与横向 host 边界），按切片键随可见集裁剪。
+    chunk_surfaces: HashMap<usize, TableChunkSurfaceMetrics>,
 }
 
 #[derive(Default)]
 pub struct TableUiOverlayStore {
+    /// 按块实体身份隔离的表格外挂 UI 态（悬停单元格、热区悬停、打开的轴菜单），避免同文档多窗格串扰。
+    entity_entries: HashMap<EntityId, TableUiEntry>,
+    /// 保留给既有 UUID 测试入口的兼容存储；运行时渲染与交互统一走 `*_for_entity`。
     entries: HashMap<Uuid, TableUiEntry>,
     /// 表格探针几何按实体身份（每个视图独立实体）保存；读锚点与控件层只读取
     /// 当前视图上次绘制的行坐标，不能用稳定 UUID 共享不同窗格的绝对坐标。
     geometry: HashMap<EntityId, TableGeometryEntry>,
-    /// 分块表格共用同一水平滚动句柄，滚动任意段后其余段下一帧保持相同列偏移。
+    /// 按块实体隔离的水平滚动句柄；分块表格在同一窗格内共享偏移，多窗格彼此独立。
+    entity_horizontal_scroll: HashMap<EntityId, ScrollHandle>,
+    /// 保留给旧 UUID 调用方的兼容滚动句柄；待视图层迁移后可整体移除。
     horizontal_scroll: HashMap<Uuid, ScrollHandle>,
+    /// 在 `List::prepaint` 期间检测到真实容器宽度变化的表格实体集合；
+    /// 由 `MarkdownView` 在 prepaint 外安全排空并触发重测，避免在 prepaint 内调用 `ListState`。
+    pending_width_remeasure: HashSet<EntityId>,
 }
 
 impl TableUiOverlayStore {
-    pub(super) fn entry(table_id: Uuid, cx: &App) -> TableUiEntry {
+    /// 读取指定表格块实体的外挂 UI 态（多窗格隔离）。
+    pub(super) fn entry_for_entity(table_entity_id: EntityId, cx: &App) -> TableUiEntry {
         cx.try_global::<Self>()
-            .and_then(|store| store.entries.get(&table_id))
+            .and_then(|store| store.entity_entries.get(&table_entity_id))
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// 查询指定表格块实体当前打开的轴菜单（多窗格隔离）。
+    pub fn open_menu_for_entity(
+        table_entity_id: EntityId,
+        cx: &App,
+    ) -> Option<(TableAxisKind, usize)> {
+        cx.try_global::<Self>()
+            .and_then(|store| store.entity_entries.get(&table_entity_id))
+            .and_then(|entry| entry.open_menu)
     }
 
     pub fn open_menu_for(table_id: Uuid, cx: &App) -> Option<(TableAxisKind, usize)> {
@@ -81,9 +137,13 @@ impl TableUiOverlayStore {
     pub fn has_open_menu(cx: &App) -> bool {
         cx.try_global::<Self>().is_some_and(|store| {
             store
-                .entries
+                .entity_entries
                 .values()
                 .any(|entry| entry.open_menu.is_some())
+                || store
+                    .entries
+                    .values()
+                    .any(|entry| entry.open_menu.is_some())
         })
     }
 
@@ -118,6 +178,7 @@ impl TableUiOverlayStore {
     }
 
     /// 行/分块探针按当前可见切片键裁剪，避免滚动后旧切片坐标仍参与锚点命中。
+    /// `last_header_height` 必须跨越 chunk 0 离屏保留，供吸顶表头在深滚时维持稳定高度。
     fn prune_geometry_chunks(entry: &mut TableGeometryEntry, chunks: &HashSet<usize>) {
         if !chunks.contains(&0) {
             entry.table_top_y = None;
@@ -125,6 +186,9 @@ impl TableUiOverlayStore {
         entry.chunk_tops.retain(|chunk, _| chunks.contains(chunk));
         entry
             .chunk_viewports
+            .retain(|chunk, _| chunks.contains(chunk));
+        entry
+            .chunk_surfaces
             .retain(|chunk, _| chunks.contains(chunk));
         entry.row_metrics.retain(|&visual_row, _| {
             chunks.contains(&Self::table_chunk_key_for_visual_row(visual_row))
@@ -136,11 +200,149 @@ impl TableUiOverlayStore {
         }
     }
 
-    /// 清除单个块实体的几何条目；块实体释放时调用，防止反复重开累积。
+    /// 清除单个块实体的几何、外挂 UI 态与水平滚动句柄；块实体释放时调用，防止反复重开累积。
     pub(crate) fn remove_block_geometry(entity_id: EntityId, cx: &mut App) {
         if cx.try_global::<Self>().is_some() {
-            cx.global_mut::<Self>().geometry.remove(&entity_id);
+            let store = cx.global_mut::<Self>();
+            store.geometry.remove(&entity_id);
+            store.entity_entries.remove(&entity_id);
+            store.entity_horizontal_scroll.remove(&entity_id);
+            store.pending_width_remeasure.remove(&entity_id);
         }
+    }
+
+    /// 记录指定表格实体的最新有效表头高度缓存，供 chunk 0 离屏后吸顶表头继续使用。
+    pub(crate) fn record_header_height(
+        table_entity_id: EntityId,
+        layout_signature: u64,
+        height_px: f32,
+        cx: &mut App,
+    ) {
+        if height_px <= 0.0 || !height_px.is_finite() {
+            return;
+        }
+        if cx.try_global::<Self>().is_none() {
+            cx.set_global(Self::default());
+        }
+        let entry = cx
+            .global_mut::<Self>()
+            .geometry
+            .entry(table_entity_id)
+            .or_default();
+        entry.last_header_height = Some(TableHeaderHeightCache {
+            layout_signature,
+            height_px,
+        });
+    }
+
+    /// 读取指定表格实体持久保存的表头高度缓存（不受 chunk 0 裁剪影响）。
+    pub(crate) fn last_header_height(
+        table_entity_id: EntityId,
+        cx: &App,
+    ) -> Option<TableHeaderHeightCache> {
+        cx.try_global::<Self>()?
+            .geometry
+            .get(&table_entity_id)?
+            .last_header_height
+            .clone()
+    }
+
+    /// 更新指定切片的表面纵向边界（顶底坐标与元数据），保留同切片已写入的横向 host 边界。
+    pub(crate) fn record_chunk_surface_bounds(
+        table_entity_id: EntityId,
+        chunk_key: usize,
+        surface_top: f32,
+        surface_bottom: f32,
+        default: TableChunkSurfaceMetrics,
+        cx: &mut App,
+    ) {
+        if cx.try_global::<Self>().is_none() {
+            cx.set_global(Self::default());
+        }
+        let entry = cx
+            .global_mut::<Self>()
+            .geometry
+            .entry(table_entity_id)
+            .or_default();
+        let slot = entry
+            .chunk_surfaces
+            .entry(chunk_key)
+            .or_insert_with(|| default.clone());
+        slot.record_id = default.record_id;
+        slot.row_index = default.row_index;
+        slot.surface_top = surface_top;
+        slot.surface_bottom = surface_bottom;
+        slot.table_width = default.table_width;
+        slot.content_width = default.content_width;
+        slot.is_first = default.is_first;
+        slot.is_last = default.is_last;
+        slot.body_row_count = default.body_row_count;
+        if slot.header_height.is_none() {
+            slot.header_height = default.header_height;
+        }
+    }
+
+    /// 更新指定切片的 host 横向边界，保留同切片已写入的纵向表面边界与表头测量。
+    pub(crate) fn record_chunk_surface_host(
+        table_entity_id: EntityId,
+        chunk_key: usize,
+        host_left: f32,
+        host_right: f32,
+        default: TableChunkSurfaceMetrics,
+        cx: &mut App,
+    ) {
+        if cx.try_global::<Self>().is_none() {
+            cx.set_global(Self::default());
+        }
+        let entry = cx
+            .global_mut::<Self>()
+            .geometry
+            .entry(table_entity_id)
+            .or_default();
+        let slot = entry
+            .chunk_surfaces
+            .entry(chunk_key)
+            .or_insert_with(|| default.clone());
+        slot.record_id = default.record_id;
+        slot.row_index = default.row_index;
+        slot.host_left = host_left;
+        slot.host_right = host_right;
+        slot.table_width = default.table_width;
+        slot.content_width = default.content_width;
+        slot.is_first = default.is_first;
+        slot.is_last = default.is_last;
+        slot.body_row_count = default.body_row_count;
+        if slot.header_height.is_none() {
+            slot.header_height = default.header_height;
+        }
+    }
+
+    /// 在 `List::prepaint` 期间标记某表格实体的真实 host 宽度发生变化，
+    /// 供视图层在安全阶段调用 `remeasure_rendered_entity`，避免在 prepaint 内重入 `ListState`。
+    pub(crate) fn request_width_remeasure(table_entity_id: EntityId, cx: &mut App) {
+        if cx.try_global::<Self>().is_none() {
+            cx.set_global(Self::default());
+        }
+        cx.global_mut::<Self>()
+            .pending_width_remeasure
+            .insert(table_entity_id);
+    }
+
+    /// 查询是否存在等待重测宽度的表格实体，供 post-`List` 浮层安全触发延迟视图通知。
+    pub(crate) fn has_pending_width_remeasure(cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|store| !store.pending_width_remeasure.is_empty())
+    }
+
+    /// 排空所有待重测宽度的表格实体 ID。
+    pub(crate) fn drain_width_remeasure_requests(cx: &mut App) -> Vec<EntityId> {
+        if cx.try_global::<Self>().is_none() {
+            return Vec::new();
+        }
+        cx.global_mut::<Self>()
+            .pending_width_remeasure
+            .drain()
+            .collect()
     }
 
     /// 表格切片按 `MAX_TABLE_BODY_ROWS_PER_ROW` 分段；由视觉行推导所属段键，
@@ -242,15 +444,20 @@ impl TableUiOverlayStore {
             .copied()
     }
 
-    pub(super) fn set_hovered_cell(
-        table_id: Uuid,
+    /// 设置指定表格块实体的悬停单元格（多窗格隔离）。
+    pub(super) fn set_hovered_cell_for_entity(
+        table_entity_id: EntityId,
         cell: Option<(usize, usize)>,
         cx: &mut App,
     ) -> bool {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
         }
-        let entry = cx.global_mut::<Self>().entries.entry(table_id).or_default();
+        let entry = cx
+            .global_mut::<Self>()
+            .entity_entries
+            .entry(table_entity_id)
+            .or_default();
         if entry.hovered_cell == cell {
             return false;
         }
@@ -349,15 +556,17 @@ impl TableUiOverlayStore {
         }
     }
 
-    /// 返回表格共享水平滚动句柄；视图层的目标单元格揭示也需按同一实体键调整水平滚动，
-    /// 因此保持 crate 内可见，实体释放时随 `remove_block` 一起清理，避免跨文档累计。
-    pub(crate) fn horizontal_scroll_handle(table_id: Uuid, cx: &mut App) -> ScrollHandle {
+    /// 返回按块实体隔离的表格共享水平滚动句柄；同窗格分块表格共享列偏移，多窗格互不干扰。
+    pub(crate) fn horizontal_scroll_handle_for_entity(
+        table_entity_id: EntityId,
+        cx: &mut App,
+    ) -> ScrollHandle {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
         }
         cx.global_mut::<Self>()
-            .horizontal_scroll
-            .entry(table_id)
+            .entity_horizontal_scroll
+            .entry(table_entity_id)
             .or_default()
             .clone()
     }
@@ -399,6 +608,36 @@ impl TableUiOverlayStore {
         changed
     }
 
+    /// 切换指定表格块实体的轴操作菜单，同时关闭其他窗格/兼容存储上的已开菜单。
+    pub fn toggle_menu_for_entity(
+        table_entity_id: EntityId,
+        kind: TableAxisKind,
+        index: usize,
+        cx: &mut App,
+    ) {
+        if cx.try_global::<Self>().is_none() {
+            cx.set_global(Self::default());
+        }
+        let store = cx.global_mut::<Self>();
+        let already_open = store
+            .entity_entries
+            .get(&table_entity_id)
+            .is_some_and(|entry| entry.open_menu == Some((kind, index)));
+        for entry in store.entity_entries.values_mut() {
+            entry.open_menu = None;
+        }
+        for entry in store.entries.values_mut() {
+            entry.open_menu = None;
+        }
+        if !already_open {
+            store
+                .entity_entries
+                .entry(table_entity_id)
+                .or_default()
+                .open_menu = Some((kind, index));
+        }
+    }
+
     pub fn toggle_menu(table_id: Uuid, kind: TableAxisKind, index: usize, cx: &mut App) {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
@@ -408,6 +647,9 @@ impl TableUiOverlayStore {
             .entries
             .get(&table_id)
             .is_some_and(|entry| entry.open_menu == Some((kind, index)));
+        for entry in store.entity_entries.values_mut() {
+            entry.open_menu = None;
+        }
         for entry in store.entries.values_mut() {
             entry.open_menu = None;
         }
@@ -416,11 +658,20 @@ impl TableUiOverlayStore {
         }
     }
 
-    pub(super) fn set_zone_hovered(table_id: Uuid, hovered: bool, cx: &mut App) -> bool {
+    /// 设置指定表格块实体的外扩热区悬停态（多窗格隔离）。
+    pub(super) fn set_zone_hovered_for_entity(
+        table_entity_id: EntityId,
+        hovered: bool,
+        cx: &mut App,
+    ) -> bool {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
         }
-        let entry = cx.global_mut::<Self>().entries.entry(table_id).or_default();
+        let entry = cx
+            .global_mut::<Self>()
+            .entity_entries
+            .entry(table_entity_id)
+            .or_default();
         if entry.zone_hovered == hovered {
             return false;
         }
@@ -433,6 +684,21 @@ impl TableUiOverlayStore {
             let store = cx.global_mut::<Self>();
             store.entries.remove(&table_id);
             store.horizontal_scroll.remove(&table_id);
+        }
+    }
+
+    /// 仅关闭指定表格块实体的轴操作菜单（多窗格隔离）。
+    pub fn close_menu_for_entity(table_entity_id: EntityId, cx: &mut App) {
+        if cx.try_global::<Self>().is_some()
+            && let Some(entry) = cx
+                .global_mut::<Self>()
+                .entity_entries
+                .get_mut(&table_entity_id)
+        {
+            entry.open_menu = None;
+            if !entry.zone_hovered {
+                entry.hovered_cell = None;
+            }
         }
     }
 
@@ -451,13 +717,40 @@ impl TableUiOverlayStore {
         if !Self::has_open_menu(cx) {
             return false;
         }
-        for entry in cx.global_mut::<Self>().entries.values_mut() {
+        let store = cx.global_mut::<Self>();
+        for entry in store.entity_entries.values_mut() {
+            entry.open_menu = None;
+            if !entry.zone_hovered {
+                entry.hovered_cell = None;
+            }
+        }
+        for entry in store.entries.values_mut() {
             entry.open_menu = None;
             if !entry.zone_hovered {
                 entry.hovered_cell = None;
             }
         }
         true
+    }
+}
+
+/// 在本帧收集器中按 `(entity_id, chunk_key)` 合并写入切片表面几何，
+/// 确保 `table_top_probe`、`host_bounds_probe` 与 `row_probe(0)` 汇聚为同一条完整记录。
+pub(super) fn upsert_frame_table_surface(
+    collector: &FrameTableSurfaceCollector,
+    default: TableChunkSurfaceMetrics,
+    update: impl FnOnce(&mut TableChunkSurfaceMetrics),
+) {
+    let mut list = collector.borrow_mut();
+    if let Some(existing) = list
+        .iter_mut()
+        .find(|item| item.entity_id == default.entity_id && item.chunk_key == default.chunk_key)
+    {
+        update(existing);
+    } else {
+        let mut item = default;
+        update(&mut item);
+        list.push(item);
     }
 }
 
@@ -479,6 +772,7 @@ pub fn clamped_table_column_pill_left(
 
 pub(super) struct TableExternalControlsArgs<'a> {
     pub(super) table_id: Uuid,
+    pub(super) table_geometry_id: EntityId,
     pub(super) column_widths: &'a [f32],
     pub(super) total_rows: usize,
     pub(super) active_cell: Option<(usize, usize)>,

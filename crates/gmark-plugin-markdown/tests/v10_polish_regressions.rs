@@ -168,7 +168,7 @@ fn table_hover_reaches_left_row_capsule_opens_menu_and_hides_append_bars_when_id
     vcx.run_until_parked();
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    let table_id = vcx.read(|cx| {
+    let table_entity_id = vcx.read(|cx| {
         md_view
             .read(cx)
             .tree()
@@ -177,9 +177,7 @@ fn table_hover_reaches_left_row_capsule_opens_menu_and_hides_append_bars_when_id
             .find(|b| b.entity.read(cx).kind() == BlockKind::Table)
             .expect("table block")
             .entity
-            .read(cx)
-            .record
-            .id
+            .entity_id()
     });
 
     // 静止态：表格 `+` 细条隐藏，记录初始表格表面 Y 坐标。
@@ -241,7 +239,7 @@ fn table_hover_reaches_left_row_capsule_opens_menu_and_hides_append_bars_when_id
     vcx.run_until_parked();
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    let open = vcx.read(|cx| TableUiOverlayStore::open_menu_for(table_id, cx));
+    let open = vcx.read(|cx| TableUiOverlayStore::open_menu_for_entity(table_entity_id, cx));
     assert!(
         matches!(open, Some((TableAxisKind::Row, _))),
         "clicking left row capsule must open Row axis menu, got {open:?}"

@@ -475,14 +475,28 @@ impl MarkdownView {
             self.reading.last_layout_offset_y = Some(actual_y);
             return;
         }
-        // 活动表格单元格仍在视口内时，阅读锚点校正不得把视口移离正在编辑的行；
+        // 活动表格单元格仍在安全视口内时，阅读锚点校正不得把视口移离正在编辑的行；
+        // 表体行在吸顶表头活跃时必须按 `viewport_top + top_inset` 判定，避免被遮挡行跳过揭示。
         // 行高变化由列表锚点与单元格揭示处理，下一稳定帧再以当前视口刷新锚点，
         // 避免陈旧表格行探针或重映射把视口跳到其它切片。
         if let Some((row_top, row_height)) = self.active_table_cell_row_window_bounds(cx) {
             let row_bottom = row_top + row_height.max(1.0);
             let viewport_top = f32::from(bounds.top());
             let viewport_bottom = f32::from(bounds.bottom());
-            if row_bottom > viewport_top && row_top < viewport_bottom {
+            let top_inset = self
+                .active_block_id
+                .and_then(|id| self.table_cells.get(&id))
+                .filter(|binding| binding.position.row > 0)
+                .map(|binding| {
+                    self.sticky_header_top_inset_for_table(binding.table_block.entity_id(), cx)
+                })
+                .unwrap_or(0.0);
+            let cell_visible = if top_inset > 0.0 {
+                row_top >= viewport_top + top_inset && row_top < viewport_bottom
+            } else {
+                row_bottom > viewport_top && row_top < viewport_bottom
+            };
+            if cell_visible {
                 if let Some((fresh, entity_id)) =
                     self.capture_rendered_anchor_with_entity(visible_blocks, cx)
                 {

@@ -5,10 +5,12 @@ use super::*;
 /// 超宽表格的键盘和鼠标步长都应以渲染后的内容宽度计算，不受可视区域宽度影响。
 #[gpui::test]
 async fn wide_table_keyboard_and_mouse_resize_share_rendered_width(cx: &mut TestAppContext) {
-    let source = format!(
-        "| short | {} |\n| --- | --- |\n| a | b |\n",
-        "longword".repeat(300)
-    );
+    // 使用真实多列表格触发横向溢出（单列长词现在会按列宽自动折行，不再把整表撑出视口）。
+    const COLS: usize = 24;
+    let header: String = (0..COLS).map(|c| format!(" C{c} |")).collect();
+    let sep: String = (0..COLS).map(|_| " --- |").collect();
+    let row: String = (0..COLS).map(|c| format!(" V{c} |")).collect();
+    let source = format!("|{header}\n|{sep}\n|{row}\n");
     let (_dir, view, vcx) = open_markdown_view_in_window(&source, MarkdownViewMode::Live, cx);
     vcx.run_until_parked();
     let table = vcx.read(|cx| {
@@ -21,8 +23,10 @@ async fn wide_table_keyboard_and_mouse_resize_share_rendered_width(cx: &mut Test
             .entity
             .clone()
     });
+    let mut initial = vec![0.04; COLS];
+    initial[0] = 0.08;
     table.update(vcx, |block, cx| {
-        block.set_table_column_layout(TableColumnLayout::from_fractions(&[0.10, 0.90]));
+        block.set_table_column_layout(TableColumnLayout::from_fractions(&initial));
         cx.notify();
     });
     vcx.run_until_parked();
@@ -50,7 +54,7 @@ async fn wide_table_keyboard_and_mouse_resize_share_rendered_width(cx: &mut Test
     let content_width = f32::from(surface.size.width) - 2.0 * border_width;
     assert!(
         content_width > host_width * 1.5,
-        "fixture must overflow the host"
+        "fixture must overflow the host: content={content_width}, host={host_width}"
     );
     let divider = point(
         surface.left() + px(border_width + before * content_width),
@@ -75,7 +79,7 @@ async fn wide_table_keyboard_and_mouse_resize_share_rendered_width(cx: &mut Test
     );
 
     table.update(vcx, |block, cx| {
-        block.set_table_column_layout(TableColumnLayout::from_fractions(&[before, 1.0 - before]));
+        block.set_table_column_layout(TableColumnLayout::from_fractions(&initial));
         cx.notify();
     });
     vcx.run_until_parked();

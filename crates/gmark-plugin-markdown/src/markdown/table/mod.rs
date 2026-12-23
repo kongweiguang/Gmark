@@ -409,9 +409,11 @@ impl TableRuntime {
 }
 
 mod fragments;
-mod layout;
+pub(crate) mod layout;
 mod parsing;
 
 pub use fragments::merge_markdown_table_fragments;
-pub use layout::TableColumnLayout;
+pub use layout::{
+    ResolvedTableLayout, TableColumnLayout, TableLayoutMetrics, TablePreferredWidthsCache,
+};
 pub use parsing::*;

@@ -111,6 +111,29 @@ pub(crate) fn render(
         ));
     }
 
+    let label_sticky_th = i18n.text("label_sticky_table_headers");
+    let desc_sticky_th = i18n.text("desc_sticky_table_headers");
+    if matches_query(
+        query,
+        &[
+            &label_sticky_th,
+            &desc_sticky_th,
+            "sticky pin header table scroll 固定 吸顶 表头 表格 滚动",
+        ],
+    ) {
+        md_behavior_rows.push(settings_switch_row(
+            "settings-sticky-table-headers",
+            Some("icon/ui/table.svg"),
+            label_sticky_th,
+            desc_sticky_th,
+            prefs.sticky_table_headers,
+            cx.listener(|this, _, _window, cx| {
+                this.mutate_preferences(|p| p.sticky_table_headers = !p.sticky_table_headers, cx);
+            }),
+            theme,
+        ));
+    }
+
     let label_spell = i18n.text("label_spell_check");
     let desc_spell = i18n.text("desc_spell_check");
     if matches_query(query, &[&label_spell, &desc_spell, "spell check 拼写"]) {

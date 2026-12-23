@@ -476,12 +476,14 @@ fn tab_across_table_slice_boundary_reveals_target_row_and_keeps_reading_anchor(
 fn tab_to_offscreen_table_column_reveals_target_horizontally_without_vertical_jump(
     cx: &mut TestAppContext,
 ) {
-    let token = "longword".repeat(9);
-    let mut source = String::from("| Wide | Body | Detail |\n| --- | --- | --- |\n");
+    // 使用真实多列表格触发横向溢出（单列长词现在自动折行贴合视口）。
+    const COLS: usize = 18;
+    let header: String = (0..COLS).map(|c| format!(" C{c} |")).collect();
+    let sep: String = (0..COLS).map(|_| " --- |").collect();
+    let mut source = format!("|{header}\n|{sep}\n");
     for row in 1..=10 {
-        source.push_str(&format!(
-            "| {row} {token} | B{row} {token} | C{row} {token} |\n"
-        ));
+        let cells: String = (0..COLS).map(|c| format!(" R{row}C{c} |")).collect();
+        source.push_str(&format!("|{cells}\n"));
     }
     let (_dir, view, vcx) = open_markdown(&source, cx);
     vcx.simulate_resize(size(px(1200.0), px(800.0)));
@@ -507,18 +509,19 @@ fn tab_to_offscreen_table_column_reveals_target_horizontally_without_vertical_ju
     let before_vertical = vcx.read(|cx| view.read(cx).rendered_scroll_offset_y());
     let _ = click_cell(vcx, &view, &cell0);
     assert_cell_focused(vcx, &cell0, "wide table first column");
-    // 每次 Tab 后先完成下一帧聚焦投递，模拟真实按键间隔并确保第二次从新格继续步进。
-    vcx.simulate_keystrokes("tab");
+    // 逐步 Tab 到最右侧离屏列，确保每次聚焦投递与横向揭示都平稳完成。
+    for _ in 0..(COLS - 1) {
+        vcx.simulate_keystrokes("tab");
+        render_frames(vcx, &view, 3);
+    }
     render_frames(vcx, &view, 4);
-    vcx.simulate_keystrokes("tab");
-    render_frames(vcx, &view, 6);
-    let cell2 = vcx.read(|cx| table_cell(view.read(cx), 3, 2, cx));
+    let far_cell = vcx.read(|cx| table_cell(view.read(cx), 3, COLS - 1, cx));
     assert_eq!(
         vcx.read(|cx| view.read(cx).active_block_id()),
-        Some(cell2.entity_id()),
-        "Tab twice must focus the far right table column"
+        Some(far_cell.entity_id()),
+        "Tab across columns must focus the far right table column"
     );
-    assert_cell_focused(vcx, &cell2, "wide table far column");
+    assert_cell_focused(vcx, &far_cell, "wide table far column");
     assert_eq!(
         vcx.read(|cx| view.read(cx).rendered_remeasure_row_count()),
         before_remeasure,
@@ -529,16 +532,16 @@ fn tab_to_offscreen_table_column_reveals_target_horizontally_without_vertical_ju
         (after_vertical - before_vertical).abs() < 1.0,
         "horizontal reveal must not move the vertical viewport: {before_vertical} -> {after_vertical}"
     );
-    let cell2_bounds = vcx
-        .read(|cx| cell2.read(cx).last_bounds)
+    let far_bounds = vcx
+        .read(|cx| far_cell.read(cx).last_bounds)
         .expect("focused wide table cell bounds");
     let host_bounds = vcx
         .read(|cx| table.read(cx).last_bounds)
         .expect("wide table host bounds after Tab");
     assert!(
-        cell2_bounds.left() >= host_bounds.left() - px(1.0)
-            && cell2_bounds.right() <= host_bounds.right() + px(1.0),
-        "focused far column must be revealed inside table host: cell={cell2_bounds:?}, host={host_bounds:?}"
+        far_bounds.left() >= host_bounds.left() - px(1.0)
+            && far_bounds.right() <= host_bounds.right() + px(1.0),
+        "focused far column must be revealed inside table host: cell={far_bounds:?}, host={host_bounds:?}"
     );
 }
 

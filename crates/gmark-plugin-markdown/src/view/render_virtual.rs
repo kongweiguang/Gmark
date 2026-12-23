@@ -16,7 +16,7 @@ use std::sync::Arc;
 use gmark_ui::theme::{Theme, ThemeDimensions};
 use gpui::{AnyElement, App, Bounds, Entity, IntoElement, Styled, Window, div, prelude::*, px};
 
-use crate::blocks::render::{SliceEdges, VirtualBlockSlice};
+use crate::blocks::render::{FrameTableSurfaceCollector, SliceEdges, VirtualBlockSlice};
 use crate::blocks::{Block, BlockKind, CalloutVariant};
 
 use super::focus_modes::focus_row_opacity;
@@ -39,6 +39,10 @@ pub(super) struct VirtualRowRenderContext {
     pub(super) entities: Rc<HashMap<u64, Entity<Block>>>,
     /// 当前帧渲染的表格分块登记集合（按块实体身份隔离视图）；供帧首清理旧行探针几何。
     pub(super) active_table_chunks: Rc<RefCell<HashMap<gpui::EntityId, HashSet<usize>>>>,
+    /// 当前帧 `List` 之前的视口宽度提示（像素），供首帧/缩放帧表格无滞后解析宽度预算。
+    pub(super) pane_width_hint: Rc<std::cell::Cell<Option<f32>>>,
+    /// 当前帧实际 prepaint 的表格切片表面几何收集器。
+    pub(super) frame_table_surfaces: FrameTableSurfaceCollector,
 }
 
 impl VirtualRowRenderContext {
@@ -50,10 +54,29 @@ impl VirtualRowRenderContext {
             .or_default()
             .insert(chunk_key);
     }
+
+    /// 在渲染表格或表格切片前注入本帧视口预算、表面收集器与行号。
+    /// `list` 的 `.px(px(40.0))` 水平内距已在预算中扣除，避免 `table.rs` 二次扣减。
+    fn attach_table_frame_context(&self, entity: &Entity<Block>, row_index: usize, cx: &mut App) {
+        let content_budget = self.pane_width_hint.get().map(|pane_w| {
+            let inner = (pane_w - 80.0).max(1.0);
+            match self.max_width {
+                Some(max_w) => inner.min(max_w),
+                None => inner,
+            }
+        });
+        let collector = Rc::clone(&self.frame_table_surfaces);
+        entity.update(cx, |block, _cx| {
+            block.table_width_budget_hint = content_budget;
+            block.table_frame_surface_collector = Some(collector);
+            block.table_frame_row_index = Some(row_index);
+        });
+    }
 }
 
 /// 将一条轻量行计划转换为真实 GPUI 元素；只有列表实际渲染的行才会解析实体并构建子树。
 pub(super) fn render_virtual_row(
+    row_index: usize,
     row: &VirtualRow,
     context: &VirtualRowRenderContext,
     window: &mut Window,
@@ -72,6 +95,7 @@ pub(super) fn render_virtual_row(
             };
             if entity.read(cx).kind() == BlockKind::Table {
                 context.register_table_chunk(entity.entity_id(), 0);
+                context.attach_table_frame_context(&entity, row_index, cx);
             }
             ensure_toolbar_viewport(&entity, context, cx);
             let active = context.active_entity_id == Some(id.entity_id);
@@ -92,7 +116,7 @@ pub(super) fn render_virtual_row(
             for item in items {
                 match item {
                     RowCalloutItem::Block(entry) => {
-                        if let Some(child) = render_entry(entry, context, window, cx) {
+                        if let Some(child) = render_entry(row_index, entry, context, window, cx) {
                             children.push(child);
                         }
                     }
@@ -104,7 +128,7 @@ pub(super) fn render_virtual_row(
                     } => {
                         let child_items: Vec<AnyElement> = blocks
                             .iter()
-                            .filter_map(|entry| render_entry(entry, context, window, cx))
+                            .filter_map(|entry| render_entry(row_index, entry, context, window, cx))
                             .collect();
                         if child_items.is_empty() {
                             continue;
@@ -154,6 +178,7 @@ pub(super) fn render_virtual_row(
             wrap_content_column(
                 div()
                     .w_full()
+                    .min_w(px(0.0))
                     .flex_shrink_0()
                     .px(px(crate::blocks::rendered_content_inset(dimensions)))
                     .child(surface)
@@ -167,7 +192,7 @@ pub(super) fn render_virtual_row(
         RowBody::Footnote { part, items, .. } => {
             let children: Vec<AnyElement> = items
                 .iter()
-                .filter_map(|entry| render_entry(entry, context, window, cx))
+                .filter_map(|entry| render_entry(row_index, entry, context, window, cx))
                 .collect();
             if children.is_empty() {
                 return div()
@@ -197,6 +222,7 @@ pub(super) fn render_virtual_row(
                     .into_any_element();
             };
             context.register_table_chunk(entity.entity_id(), body_rows.start);
+            context.attach_table_frame_context(&entity, row_index, cx);
             ensure_toolbar_viewport(&entity, context, cx);
             let slice = VirtualBlockSlice::Table {
                 body_rows: body_rows.clone(),
@@ -277,6 +303,7 @@ fn callout_variant_from_tag(tag: u8) -> CalloutVariant {
 
 /// 单块条目只解析一次实体；渲染入口已按折叠顺序提供实体映射，不做树/正文扫描。
 fn render_entry(
+    row_index: usize,
     entry: &RowBlockEntry,
     context: &VirtualRowRenderContext,
     window: &mut Window,
@@ -291,6 +318,7 @@ fn render_entry(
             part,
         }) => {
             context.register_table_chunk(entity.entity_id(), body_rows.start);
+            context.attach_table_frame_context(&entity, row_index, cx);
             let slice = VirtualBlockSlice::Table {
                 body_rows: body_rows.clone(),
                 body_row_count: *body_row_count,
@@ -328,6 +356,7 @@ fn render_entry(
         None => {
             if entity.read(cx).kind() == BlockKind::Table {
                 context.register_table_chunk(entity.entity_id(), 0);
+                context.attach_table_frame_context(&entity, row_index, cx);
             }
             entity.into_any_element()
         }
@@ -355,6 +384,7 @@ fn ensure_toolbar_viewport(
 fn wrap_any_gap(inner: AnyElement, top_gap: f32) -> AnyElement {
     div()
         .w_full()
+        .min_w(px(0.0))
         .flex_shrink_0()
         .mt(px(top_gap))
         .child(inner)
@@ -393,6 +423,7 @@ fn footnote_surface(
 ) -> AnyElement {
     div()
         .w_full()
+        .min_w(px(0.0))
         .flex_shrink_0()
         .px(px(crate::blocks::rendered_content_inset(dimensions)))
         .child(

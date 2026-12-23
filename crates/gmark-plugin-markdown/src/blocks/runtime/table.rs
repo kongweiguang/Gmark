@@ -44,12 +44,26 @@ impl Block {
     ///
     /// 主目录第一阶段契约直接持有 `Option<TableRuntime>`，因此此处保留值的副本；
     /// 同时维护共享 `Arc` 供第二阶段虚拟表格切片逐帧借用，避免切片渲染复制整张表行表。
+    /// 该入口仅用于语义级运行时替换，会递增语义世代号并清空全部列宽/表头测量缓存。
     pub fn set_table_runtime(&mut self, runtime: TableRuntime) {
         self.table_cells_toolbar_viewport_dirty = true;
         self.table_runtime_shared = Some(std::sync::Arc::new(runtime.clone()));
         self.table_runtime = Some(runtime);
-        self.table_layout_measure_cache = None;
-        self.table_intrinsic_cache = None;
+        self.invalidate_table_measure_cache();
+    }
+
+    /// 懒物化补齐离屏行单元格时同步运行时句柄，不改变 `TableData` 语义。
+    ///
+    /// 因此刻意保留 `table_preferred_widths_cache`、`table_header_height_cache`、
+    /// `table_layout_measure_cache`、`table_intrinsic_cache` 与 `table_semantic_generation`，
+    /// 避免滚动巨型表格时每物化一个切片就触发全表重测。
+    pub(crate) fn sync_materialized_table_runtime(
+        &mut self,
+        runtime: std::sync::Arc<TableRuntime>,
+    ) {
+        self.table_cells_toolbar_viewport_dirty = true;
+        self.table_runtime = Some((*runtime).clone());
+        self.table_runtime_shared = Some(runtime);
     }
 
     /// 返回第二阶段渲染使用的共享表格运行时快照；未设置运行时时返回 `None`。
@@ -59,14 +73,31 @@ impl Block {
         self.table_runtime_shared.clone()
     }
 
-    /// 表格结构或单元格内容变化后清空自动测量缓存，避免复用旧列宽与固有宽度。
-    pub(crate) fn invalidate_table_measure_cache(&mut self) {
+    /// 单个列内容发生变化时仅将该列标记为脏，保留其余列的语义偏好宽度缓存。
+    pub(crate) fn invalidate_table_column_measure(&mut self, column: usize) {
+        self.table_semantic_generation = self.table_semantic_generation.wrapping_add(1);
+        self.table_preferred_widths_cache.mark_column_dirty(column);
+        self.table_header_height_cache = None;
         self.table_layout_measure_cache = None;
         self.table_intrinsic_cache = None;
+        self.table_last_width_remeasure_key = None;
     }
 
+    /// 表格结构或对齐方式发生整体变化后递增语义世代并清空全部自动测量缓存。
+    pub(crate) fn invalidate_table_measure_cache(&mut self) {
+        self.table_semantic_generation = self.table_semantic_generation.wrapping_add(1);
+        self.table_preferred_widths_cache.clear();
+        self.table_header_height_cache = None;
+        self.table_layout_measure_cache = None;
+        self.table_intrinsic_cache = None;
+        self.table_last_width_remeasure_key = None;
+    }
+
+    /// 显式设置或恢复用户列宽布局，同时同步当前有效渲染布局。
     pub fn set_table_column_layout(&mut self, layout: Option<TableColumnLayout>) {
+        self.user_table_column_layout = layout.clone();
         self.table_column_layout = layout;
+        self.table_last_width_remeasure_key = None;
     }
 
     /// 读取全表单元格测量实际执行次数；供回归验证切片/帧复用缓存。
@@ -120,6 +151,8 @@ impl Block {
             return false;
         }
         self.table_column_layout = Some(next.clone());
+        self.user_table_column_layout = Some(next.clone());
+        self.table_last_width_remeasure_key = None;
         if let Some(key) = self.table_view_key.as_ref() {
             cx.emit(BlockEvent::TableColumnLayoutChanged {
                 key: key.to_string(),
@@ -162,12 +195,16 @@ impl Block {
         self.finish_table_column_resize(cx);
     }
 
-    /// 复位会放弃当前拖拽，并同步已持久化的列宽状态。
+    /// 复位会放弃当前拖拽，清空用户自定义列宽并允许下一帧基于语义缓存自动重新均衡。
     pub fn reset_table_column_layout(&mut self, cx: &mut Context<Self>) {
         if self.is_read_only() {
             return;
         }
+        self.user_table_column_layout = None;
         self.table_column_layout = None;
+        self.table_layout_measure_cache = None;
+        self.table_header_height_cache = None;
+        self.table_last_width_remeasure_key = None;
         self.table_column_resize_session = None;
         if let Some(key) = self.table_view_key.as_ref() {
             cx.emit(BlockEvent::ResetTableColumnLayout {
@@ -196,6 +233,8 @@ impl Block {
             return;
         }
         self.table_column_layout = Some(next.clone());
+        self.user_table_column_layout = Some(next.clone());
+        self.table_last_width_remeasure_key = None;
         if let Some(key) = self.table_view_key.as_ref() {
             cx.emit(BlockEvent::TableColumnLayoutChanged {
                 key: key.to_string(),
@@ -225,6 +264,11 @@ impl Block {
         self.table_append_row_button_hovered = false;
         self.table_append_row_close_task = None;
         self.table_column_layout = None;
+        self.user_table_column_layout = None;
+        self.measured_table_host_width = None;
+        self.table_width_budget_hint = None;
+        self.table_frame_surface_collector = None;
+        self.table_frame_row_index = None;
         self.table_view_key = None;
         self.table_column_resize_session = None;
         self.table_column_resize_focus_handles.clear();

@@ -2,7 +2,10 @@
 
 //! 表格表头行与表体行的零抖动 GPUI 元素构建（无流式轴控行、无表头热区遮挡）。
 
-use super::table_controls::TableUiOverlayStore;
+use super::table_controls::{
+    FrameTableSurfaceCollector, TableChunkSurfaceMetrics, TableUiOverlayStore,
+    upsert_frame_table_surface,
+};
 use super::*;
 use crate::markdown::table::{TableColumnLayout, TableRuntime};
 
@@ -25,6 +28,12 @@ pub(super) struct TableRowsRenderSpec<'a> {
     /// 当前视图焦点所在的表格视觉行/列；仅该格挂载轻量探针记录外边界，
     /// 供键盘导航后的横向揭示按真实列宽做最小滚动。
     pub(super) focused_cell: Option<(usize, usize)>,
+    /// 本帧表头高度缓存的签名；与列宽、字体/主题及语义世代绑定。
+    pub(super) header_layout_signature: u64,
+    /// 可选帧级收集器，供 `row_probe(0)` 写入表头真实顶边与高度。
+    pub(super) surface_collector: Option<FrameTableSurfaceCollector>,
+    /// 本切片的默认表面元数据（仅在需要记录表头高度时传入）。
+    pub(super) header_surface_template: Option<TableChunkSurfaceMetrics>,
 }
 
 /// 按归一化列宽比例与确定像素总宽计算每列的稳定像素宽度，避免 `overflow_x_scroll` 内
@@ -70,6 +79,9 @@ impl Block {
             body_row_count,
             include_header,
             focused_cell,
+            header_layout_signature,
+            surface_collector,
+            header_surface_template,
         } = spec;
         let column_count = runtime.header.len();
         let table_geometry_id = weak_table_block.entity_id();
@@ -94,15 +106,45 @@ impl Block {
             } else {
                 visual_row == body_start + 1
             };
+            let header_collector = (visual_row == 0)
+                .then(|| surface_collector.clone())
+                .flatten();
+            let header_template = (visual_row == 0)
+                .then(|| header_surface_template.clone())
+                .flatten();
             canvas(
                 move |bounds, window, cx| {
-                    if chunk_first {
+                    let viewport = window.content_mask().bounds;
+                    let viewport_non_empty =
+                        viewport.size.width > px(0.0) && viewport.size.height > px(0.0);
+                    let intersects_viewport = viewport_non_empty
+                        && bounds.bottom() > viewport.top()
+                        && bounds.top() < viewport.bottom();
+                    if chunk_first && intersects_viewport {
                         TableUiOverlayStore::record_chunk_top(
                             table_geometry_id,
                             chunk_key,
                             f32::from(bounds.top()),
                             cx,
                         );
+                    }
+                    if visual_row == 0 && intersects_viewport && bounds.size.height > px(0.0) {
+                        let height_px = f32::from(bounds.size.height);
+                        let top_px = f32::from(bounds.top());
+                        TableUiOverlayStore::record_header_height(
+                            table_geometry_id,
+                            header_layout_signature,
+                            height_px,
+                            cx,
+                        );
+                        if let (Some(collector), Some(template)) =
+                            (header_collector.as_ref(), header_template.as_ref())
+                        {
+                            upsert_frame_table_surface(collector, template.clone(), |item| {
+                                item.header_top = Some(top_px);
+                                item.header_height = Some(height_px);
+                            });
+                        }
                     }
                     let changed = TableUiOverlayStore::record_row_bounds(
                         table_geometry_id,
@@ -159,10 +201,13 @@ impl Block {
                 .w(px(col_width(column)))
                 .h_full()
                 .min_w(px(0.0))
+                // 单一裁切边界放在单元格包装层，防止超长不可断内容撑破列宽或覆盖相邻单元格，
+                // 同时避免与内层 cell_base 双重裁切焦点环。
+                .overflow_hidden()
                 .on_hover(move |hovered, _window, cx| {
                     if *hovered
-                        && TableUiOverlayStore::set_hovered_cell(
-                            table_entity_id,
+                        && TableUiOverlayStore::set_hovered_cell_for_entity(
+                            table_geometry_id,
                             Some((visual_row, column)),
                             cx,
                         )

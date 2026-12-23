@@ -158,9 +158,32 @@ impl MarkdownView {
                         .get(&key)
                         .and_then(|fractions| TableColumnLayout::from_fractions(fractions));
                     visible.entity.update(cx, |block, cx| {
-                        block.table_view_key = Some(SharedString::from(key));
-                        block.set_table_column_layout(layout);
-                        cx.notify();
+                        let key_changed = block.table_view_key.as_deref() != Some(key.as_str());
+                        if key_changed {
+                            block.table_view_key = Some(SharedString::from(key));
+                        }
+                        let mut layout_changed = false;
+                        match layout {
+                            Some(next_layout) => {
+                                if block.user_table_column_layout.as_ref() != Some(&next_layout)
+                                    || block.table_column_layout.as_ref() != Some(&next_layout)
+                                {
+                                    block.set_table_column_layout(Some(next_layout));
+                                    layout_changed = true;
+                                }
+                            }
+                            None => {
+                                // 仅在视图键切换且原本存在用户自定义列宽时清除，避免滚动/物化
+                                // 或无持久化条目时误覆盖自动列宽或未落盘的用户拖拽态。
+                                if key_changed && block.user_table_column_layout.is_some() {
+                                    block.set_table_column_layout(None);
+                                    layout_changed = true;
+                                }
+                            }
+                        }
+                        if key_changed || layout_changed {
+                            cx.notify();
+                        }
                     });
                 }
                 _ => {

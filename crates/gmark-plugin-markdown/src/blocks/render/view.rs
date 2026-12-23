@@ -510,6 +510,7 @@ impl Block {
                 .flex()
                 .flex_col()
                 .w_full()
+                .min_w(px(0.0))
                 .drag_over::<BlockDragPayload>(move |style, _payload, _window, _cx| {
                     match drop_placement {
                         BlockDropPlacement::Before => style.border_t(px(2.0)),

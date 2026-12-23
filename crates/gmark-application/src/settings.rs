@@ -85,6 +85,7 @@ impl StatusBarSettingsState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditorSettingsState {
     pub show_table_headers: bool,
+    pub sticky_table_headers: bool,
     pub show_hidden_files: bool,
     pub compact_folders: bool,
     pub auto_save: AutoSavePreference,
@@ -116,6 +117,7 @@ impl EditorSettingsState {
     pub fn from_preferences(preferences: &AppPreferences) -> Self {
         Self {
             show_table_headers: preferences.show_table_headers,
+            sticky_table_headers: preferences.sticky_table_headers,
             show_hidden_files: preferences.show_hidden_files,
             compact_folders: preferences.compact_folders,
             auto_save: preferences.auto_save,

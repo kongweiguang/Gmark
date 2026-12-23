@@ -397,7 +397,31 @@ pub struct Block {
     pub fold_focus_handle: FocusHandle,
     /// Table width fractions are view state and are deliberately separate
     /// from the editable table model and its undo history.
+    /// Effective rendered layout (auto-measured or user-customized).
     pub table_column_layout: Option<TableColumnLayout>,
+    /// User-customized table column fractions. Only set on explicit drag/keyboard
+    /// resize, `set_table_column_layout`, or restored presentation state — never
+    /// populated by automatic column measurement.
+    pub user_table_column_layout: Option<TableColumnLayout>,
+    /// 语义级列宽测量缓存；与 `host_width`、滚动、焦点、悬停及懒物化切片解耦，
+    /// 仅随语义内容、列数或字体度量签名失效。
+    pub(crate) table_preferred_widths_cache: crate::markdown::table::TablePreferredWidthsCache,
+    /// 表格语义世代号：仅在 `TableData` 内容/结构/对齐实际变更时递增。
+    pub(crate) table_semantic_generation: u64,
+    /// 任一可见切片 `host_bounds_probe` 测得的标量宿主宽度，避免覆盖首切片 `last_bounds`。
+    pub(crate) measured_table_host_width: Option<f32>,
+    /// 当前帧由 `render_virtual.rs` 在 `Block::render` 前注入的窗格宽度预算提示。
+    pub(crate) table_width_budget_hint: Option<f32>,
+    /// 视图级帧表面几何收集器句柄，在 `List` prepaint 期间收集可见切片几何。
+    pub(crate) table_frame_surface_collector:
+        Option<crate::blocks::render::FrameTableSurfaceCollector>,
+    /// 当前正在渲染的表格切片虚拟行索引，由 `render_virtual.rs` 在渲染前注入。
+    pub(crate) table_frame_row_index: Option<usize>,
+    /// 持久化表头高度缓存，不随 chunk 0 滚出视口被清空。
+    pub(crate) table_header_height_cache: Option<crate::blocks::render::TableHeaderHeightCache>,
+    /// 上次宽度重测的 `(effective_content_width_bits, column_layout_signature)`，
+    /// 用于避免同宽度同布局下重复触发重测循环。
+    pub(crate) table_last_width_remeasure_key: Option<(u32, u64)>,
     /// 自动列宽测量缓存：按内容宽度/列数/字体签名复用，避免每个虚拟切片重排全表。
     pub(crate) table_layout_measure_cache: Option<(u32, usize, u64, TableColumnLayout)>,
     /// 无断词内容检测与固有宽度缓存；表格内容重建或上下文改变时失效。

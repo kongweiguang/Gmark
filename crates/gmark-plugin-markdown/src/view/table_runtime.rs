@@ -259,13 +259,25 @@ impl MarkdownView {
                     .unwrap_or_default()
             })
             .collect::<Vec<_>>();
+        let new_table = TableData {
+            header,
+            rows,
+            alignments,
+        };
+        let invalidation = diff_table_measure_invalidation(original_table.as_ref(), &new_table);
         table_block.update(cx, move |block, _cx| {
-            block.record.table = Some(TableData {
-                header,
-                rows,
-                alignments,
-            });
-            block.invalidate_table_measure_cache();
+            block.record.table = Some(new_table);
+            match invalidation {
+                TableMeasureInvalidation::None => {}
+                TableMeasureInvalidation::Columns(columns) => {
+                    for column in columns {
+                        block.invalidate_table_column_measure(column);
+                    }
+                }
+                TableMeasureInvalidation::Full => {
+                    block.invalidate_table_measure_cache();
+                }
+            }
         });
     }
 
@@ -497,6 +509,56 @@ fn new_table_cell_block(
         block.set_document_revision(revision);
         block
     })
+}
+
+enum TableMeasureInvalidation {
+    None,
+    Columns(Vec<usize>),
+    Full,
+}
+
+/// 对比回写前后的 `TableData`，区分单列单元格编辑与结构/对齐变更，
+/// 避免编辑单个单元格时清空其余列的语义偏好宽度缓存。
+fn diff_table_measure_invalidation(
+    old: Option<&TableData>,
+    new: &TableData,
+) -> TableMeasureInvalidation {
+    let Some(old) = old else {
+        return TableMeasureInvalidation::Full;
+    };
+    if old.header.len() != new.header.len()
+        || old.rows.len() != new.rows.len()
+        || old.alignments != new.alignments
+    {
+        return TableMeasureInvalidation::Full;
+    }
+    let column_count = new.header.len();
+    let mut dirty = vec![false; column_count];
+    for (col, flag) in dirty.iter_mut().enumerate().take(column_count) {
+        if old.header[col] != new.header[col] {
+            *flag = true;
+        }
+    }
+    for (old_row, new_row) in old.rows.iter().zip(new.rows.iter()) {
+        if old_row.len() != new_row.len() || new_row.len() > column_count {
+            return TableMeasureInvalidation::Full;
+        }
+        for (col, (old_cell, new_cell)) in old_row.iter().zip(new_row.iter()).enumerate() {
+            if old_cell != new_cell {
+                dirty[col] = true;
+            }
+        }
+    }
+    let dirty_columns: Vec<usize> = dirty
+        .into_iter()
+        .enumerate()
+        .filter_map(|(col, is_dirty)| is_dirty.then_some(col))
+        .collect();
+    if dirty_columns.is_empty() {
+        TableMeasureInvalidation::None
+    } else {
+        TableMeasureInvalidation::Columns(dirty_columns)
+    }
 }
 
 fn resolve_cell_axis_highlight(

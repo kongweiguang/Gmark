@@ -733,10 +733,12 @@ fn run_table_scroll_matrix(
 /// GFM 表格在 Live/Preview 两种真实渲染路径上的滚动归属与轴位移回归。
 #[gpui::test]
 async fn table_shift_wheel_scrolls_horizontally_without_axis_bleed(cx: &mut TestAppContext) {
-    let source = table_fixture(&format!(
-        "| 列一 | 列二 |\n| --- | --- |\n| 左 | {} |",
-        "wide_table_token".repeat(120)
-    ));
+    // 使用真实多列表格触发横向溢出（单列长词现在自动折行贴合视口）。
+    const COLS: usize = 24;
+    let header: String = (0..COLS).map(|c| format!(" 列{c} |")).collect();
+    let sep: String = (0..COLS).map(|_| " --- |").collect();
+    let row: String = (0..COLS).map(|c| format!(" 值{c} |")).collect();
+    let source = table_fixture(&format!("|{header}\n|{sep}\n|{row}"));
     let selectors = ("table-horizontal-scroll", "table-surface");
     for mode in [MarkdownViewMode::Live, MarkdownViewMode::Preview] {
         run_table_scroll_matrix(cx, &source, mode, selectors);

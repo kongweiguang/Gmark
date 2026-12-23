@@ -9,6 +9,7 @@ pub(in super::super) fn render_table_external_controls(
 ) -> Vec<AnyElement> {
     let TableExternalControlsArgs {
         table_id,
+        table_geometry_id,
         column_widths,
         total_rows,
         active_cell,
@@ -23,8 +24,8 @@ pub(in super::super) fn render_table_external_controls(
     let theme = env.theme;
     let strings = env.strings;
     let wb = &theme.colors.workbench;
-    let geometry_id = cx.entity_id();
-    let ui_entry = TableUiOverlayStore::entry(table_id, cx);
+    let geometry_id = table_geometry_id;
+    let ui_entry = TableUiOverlayStore::entry_for_entity(geometry_id, cx);
     let open_menu = ui_entry.open_menu;
     let active_col = open_menu
         .and_then(|(kind, idx)| (kind == TableAxisKind::Column).then_some(idx))
@@ -40,9 +41,17 @@ pub(in super::super) fn render_table_external_controls(
         && let Some(col) = active_col
         && col < column_widths.len()
     {
+        // 外挂控件相对 host 定位，需叠加当前水平滚动偏移（GPUI 向右滚为负值），
+        // 避免宽表横向滚动后列 `⋯` 胶囊仍停留在未滚动的旧列位置。
+        let scroll_offset_x = f32::from(
+            TableUiOverlayStore::horizontal_scroll_handle_for_entity(geometry_id, cx)
+                .offset()
+                .x,
+        );
         // 外挂控件相对表面定位，内容列起点需包含左侧表面边框。
         let col_left: f32 = theme.markdown_style.blocks.table_border_width
-            + column_widths.iter().take(col).sum::<f32>();
+            + column_widths.iter().take(col).sum::<f32>()
+            + scroll_offset_x;
         let pill_w = 26.0f32;
         let pill_h = 13.0f32;
         let pill_left = clamped_table_column_pill_left(
@@ -99,13 +108,18 @@ pub(in super::super) fn render_table_external_controls(
                     cx.stop_propagation();
                     crate::blocks::slash_command::BlockActionMenuStore::close_menu(cx);
                     super::super::CalloutVariantPickerStore::close(cx);
-                    TableUiOverlayStore::toggle_menu(table_id, TableAxisKind::Column, col, cx);
+                    TableUiOverlayStore::toggle_menu_for_entity(
+                        geometry_id,
+                        TableAxisKind::Column,
+                        col,
+                        cx,
+                    );
                     cx.refresh_windows();
                     let _ = click_block.update(cx, |_block, cx| cx.notify());
                 })
                 .on_mouse_down(MouseButton::Right, move |event, _w, cx| {
                     cx.stop_propagation();
-                    TableUiOverlayStore::close_menu(table_id, cx);
+                    TableUiOverlayStore::close_menu_for_entity(geometry_id, cx);
                     let _ = right_block.update(cx, |_block, cx| {
                         cx.emit(BlockEvent::RequestOpenTableAxisMenu {
                             kind: TableAxisKind::Column,
@@ -136,6 +150,7 @@ pub(in super::super) fn render_table_external_controls(
             controls.push(render_axis_popover(
                 AxisPopoverArgs {
                     table_id,
+                    table_geometry_id: geometry_id,
                     kind: TableAxisKind::Column,
                     index: col,
                     total_count: column_widths.len(),
@@ -158,7 +173,13 @@ pub(in super::super) fn render_table_external_controls(
             .unwrap_or((row as f32 * 36.0, 36.0));
         let pill_w = 14.0f32;
         let pill_h = 22.0f32;
-        let pill_top = TABLE_SAFE_MARGIN_Y + row_top + ((row_height - pill_h) / 2.0).max(0.0);
+        // 续段切片无顶部安全留白，仅首段叠加 `TABLE_SAFE_MARGIN_Y`，防止行 `⋯` 胶囊整体下偏。
+        let top_margin = if edges.first {
+            TABLE_SAFE_MARGIN_Y
+        } else {
+            0.0
+        };
+        let pill_top = top_margin + row_top + ((row_height - pill_h) / 2.0).max(0.0);
         let is_open = open_menu == Some((TableAxisKind::Row, row));
         let hover_block = weak_table.clone();
         let click_block = weak_table.clone();
@@ -207,13 +228,18 @@ pub(in super::super) fn render_table_external_controls(
                     cx.stop_propagation();
                     crate::blocks::slash_command::BlockActionMenuStore::close_menu(cx);
                     super::super::CalloutVariantPickerStore::close(cx);
-                    TableUiOverlayStore::toggle_menu(table_id, TableAxisKind::Row, row, cx);
+                    TableUiOverlayStore::toggle_menu_for_entity(
+                        geometry_id,
+                        TableAxisKind::Row,
+                        row,
+                        cx,
+                    );
                     cx.refresh_windows();
                     let _ = click_block.update(cx, |_block, cx| cx.notify());
                 })
                 .on_mouse_down(MouseButton::Right, move |event, _w, cx| {
                     cx.stop_propagation();
-                    TableUiOverlayStore::close_menu(table_id, cx);
+                    TableUiOverlayStore::close_menu_for_entity(geometry_id, cx);
                     let _ = right_block.update(cx, |_block, cx| {
                         cx.emit(BlockEvent::RequestOpenTableAxisMenu {
                             kind: TableAxisKind::Row,
@@ -239,6 +265,7 @@ pub(in super::super) fn render_table_external_controls(
             controls.push(render_axis_popover(
                 AxisPopoverArgs {
                     table_id,
+                    table_geometry_id: geometry_id,
                     kind: TableAxisKind::Row,
                     index: row,
                     total_count: total_rows,

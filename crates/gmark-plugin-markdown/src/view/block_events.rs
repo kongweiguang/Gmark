@@ -585,15 +585,29 @@ impl MarkdownView {
             }
             return;
         }
+        if let Some(binding) = self.table_cells.get(&entity_id).cloned() {
+            // 吸顶表头遮挡期间，表体行仅凭 `bounds.bottom() > viewport.top()` 会被误判为可见，
+            // 导致用户在被吸顶表头盖住的单元格内盲打；先于通用早退按 `safe_top` 校验并走切片级揭示。
+            let top_inset = if binding.position.row == 0 {
+                0.0
+            } else {
+                self.sticky_header_top_inset_for_table(binding.table_block.entity_id(), cx)
+            };
+            let safe_top = viewport.top() + px(top_inset);
+            let cell_visible = block.read(cx).last_bounds.is_some_and(|bounds| {
+                bounds.bottom() > safe_top + px(0.5)
+                    && bounds.top() < viewport.bottom() - px(0.5)
+                    && (top_inset <= 0.0 || bounds.top() >= safe_top)
+            });
+            if !cell_visible {
+                self.arm_table_cell_reveal(&binding.table_block, entity_id, binding.position);
+            }
+            return;
+        }
         let own_bounds_visible = block.read(cx).last_bounds.is_some_and(|bounds| {
             bounds.bottom() > viewport.top() + px(0.5) && bounds.top() < viewport.bottom() - px(0.5)
         });
         if own_bounds_visible {
-            return;
-        }
-        if let Some(binding) = self.table_cells.get(&entity_id).cloned() {
-            // 表格单元格若确已离屏，走目标切片级揭示入口，绝不按表首切片触发整表跳回。
-            self.arm_table_cell_reveal(&binding.table_block, entity_id, binding.position);
             return;
         }
         let Some(row_index) = self.cursor_aware_virtual_row_for_entity(entity_id, cx) else {

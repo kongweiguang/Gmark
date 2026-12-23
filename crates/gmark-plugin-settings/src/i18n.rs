@@ -149,6 +149,11 @@ fn gradient_fallback(key: &str, is_zh: bool) -> Option<&'static str> {
             "将仅包含单个子文件夹的多层目录合并为一行（如 src / main / java），可直接一键展开到最深层而无需逐级点击。",
             "Merge nested folders containing only a single subfolder into one row (e.g. src / main / java) so you can open them in one click.",
         ),
+        "label_sticky_table_headers" => ("固定表格表头", "Sticky Table Headers"),
+        "desc_sticky_table_headers" => (
+            "滚动长 Markdown 表格时，将表头行固定在视口顶部。",
+            "Keep Markdown table header rows pinned at the top while scrolling long tables.",
+        ),
         _ => return None,
     };
     Some(if is_zh { pair.0 } else { pair.1 })
