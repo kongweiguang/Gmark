@@ -592,3 +592,94 @@ fn duplicate_folds_and_math_cells_never_violate_tree_invariants() {
         Some(NodeId(FIRST_MATH_GRID_CELL_ID + 1))
     );
 }
+
+#[test]
+fn fold_node_ids_stay_out_of_math_namespaces() {
+    for id in [FIRST_FOLD_ID, FIRST_FOLD_ID + 42, FIRST_MATH_ACTION_ID - 1] {
+        assert_eq!(
+            source_line_for_fold_node(NodeId(id)),
+            usize::try_from(id - FIRST_FOLD_ID).ok()
+        );
+    }
+    assert_eq!(source_line_for_fold_node(NodeId(FIRST_FOLD_ID - 1)), None);
+    assert_eq!(
+        source_line_for_fold_node(NodeId(FIRST_MATH_ACTION_ID)),
+        None
+    );
+    assert_eq!(
+        source_line_for_fold_node(NodeId(FIRST_MATH_GRID_CELL_ID)),
+        None
+    );
+
+    // A large but valid source line must not emit a fold node in the math range.
+    let overlapping_line = FIRST_MATH_ACTION_ID - FIRST_FOLD_ID;
+    let tree = build_tree(
+        EditorAccessibilitySnapshot {
+            lines: vec![(overlapping_line, String::from("high line"))],
+            folds: vec![AccessibilityFold {
+                start_line: overlapping_line,
+                end_line: overlapping_line,
+                collapsed: false,
+                target: Some(AccessibilityFoldTarget::SourceLine),
+            }],
+            ..EditorAccessibilitySnapshot::default()
+        }
+        .bounded(),
+    );
+    assert_valid_accesskit_tree(&tree);
+    assert!(
+        !tree
+            .nodes
+            .iter()
+            .any(|(id, _)| *id == NodeId(FIRST_MATH_ACTION_ID))
+    );
+}
+
+#[test]
+fn bridge_callbacks_defer_initial_snapshot_and_drain_actions() {
+    let (bridge, callbacks, mut wake_rx) = AccessibilityBridge::prepare_for_test();
+
+    // Activation can win the race with the first Workbench snapshot.
+    assert!((callbacks.activation)().is_none());
+    let snapshot = EditorAccessibilitySnapshot {
+        title: String::from("bridge.md"),
+        ..EditorAccessibilitySnapshot::default()
+    };
+    let published = bridge
+        .publish_for_test(snapshot.clone())
+        .expect("pending initial snapshot should be published");
+    assert_valid_accesskit_tree(&published);
+    assert!((callbacks.activation)().is_some());
+
+    (callbacks.deactivation)();
+    assert!(bridge.publish_for_test(snapshot.clone()).is_none());
+
+    (callbacks.action)(ActionRequest {
+        action: Action::Click,
+        target_tree: accesskit::TreeId::ROOT,
+        target_node: SAVE_ID,
+        data: None,
+    });
+    let queue = bridge.actions_queue();
+    let requests = AccessibilityBridge::take_actions_from(&queue);
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].target_node, SAVE_ID);
+    assert_eq!(requests[0].action, Action::Click);
+    assert!(bridge.take_actions().is_empty());
+    let wake = futures::executor::block_on(futures::StreamExt::next(&mut wake_rx));
+    assert_eq!(wake, Some(()));
+
+    // Re-activation sees the latest stored snapshot after a deactivated publish.
+    assert!((callbacks.activation)().is_some());
+
+    // Bridge and queue are still alive, but neither may retain the wake sender.
+    drop(callbacks);
+    let closed = futures::executor::block_on(futures::StreamExt::next(&mut wake_rx));
+    assert_eq!(closed, None);
+}
+
+#[test]
+fn prepare_disables_native_accessibility_for_test_windows() {
+    let (_bridge, accessibility, _wake_rx) = AccessibilityBridge::prepare();
+    assert!(matches!(accessibility, gpui::WindowAccessibility::Disabled));
+}

@@ -17,6 +17,7 @@ use windows::{
     core::PCWSTR,
 };
 
+use crate::window::{A11yFocusState, ModalLoopBits};
 use crate::*;
 use gpui::*;
 
@@ -28,6 +29,7 @@ pub(crate) const WM_GPUI_FORCE_UPDATE_WINDOW: u32 = WM_USER + 5;
 pub(crate) const WM_GPUI_KEYBOARD_LAYOUT_CHANGED: u32 = WM_USER + 6;
 pub(crate) const WM_GPUI_GPU_DEVICE_LOST: u32 = WM_USER + 7;
 pub(crate) const WM_GPUI_FINISH_IME_COMPOSITION: u32 = WM_USER + 8;
+pub(crate) const WM_GPUI_FLUSH_A11Y: u32 = WM_USER + 9;
 pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 10;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
@@ -66,7 +68,9 @@ pub(crate) fn ime_rect_from_bounds(bounds: Bounds<Pixels>, scale_factor: f32) ->
     let left = (bounds.origin.x.as_f32() * scale_factor).round() as i32;
     let top = (bounds.origin.y.as_f32() * scale_factor).round() as i32;
     let width = (bounds.size.width.as_f32() * scale_factor).round().max(1.0) as i32;
-    let height = (bounds.size.height.as_f32() * scale_factor).round().max(1.0) as i32;
+    let height = (bounds.size.height.as_f32() * scale_factor)
+        .round()
+        .max(1.0) as i32;
     RECT {
         left,
         top,
@@ -142,12 +146,36 @@ impl WindowsWindowInner {
             // So, let's eagerly activate the window.
             WM_MOUSEACTIVATE => Some(MA_ACTIVATE as isize),
             WM_ACTIVATE => self.handle_activate_msg(wparam),
+            WM_SETFOCUS => {
+                self.sync_a11y_focus(|s| s.set_keyboard_focus(true));
+                None
+            }
+            WM_KILLFOCUS => {
+                self.sync_a11y_focus(|s| s.set_keyboard_focus(false));
+                None
+            }
             WM_CREATE => self.handle_create_msg(handle),
             WM_MOVE => self.handle_move_msg(handle, lparam),
             WM_SIZE => self.handle_size_msg(wparam, lparam),
             WM_GETMINMAXINFO => self.handle_get_min_max_info_msg(lparam),
-            WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => self.handle_size_move_loop(handle),
-            WM_EXITSIZEMOVE | WM_EXITMENULOOP => self.handle_size_move_loop_exit(handle),
+            WM_ENTERSIZEMOVE => {
+                self.sync_a11y_focus(A11yFocusState::enter_size_move);
+                self.handle_size_move_loop(handle, ModalLoopBits::SIZE_MOVE)
+            }
+            WM_ENTERMENULOOP => {
+                self.sync_a11y_focus(A11yFocusState::enter_menu_loop);
+                self.handle_size_move_loop(handle, ModalLoopBits::MENU)
+            }
+            WM_EXITSIZEMOVE => {
+                let has_focus = unsafe { GetFocus() } == handle;
+                self.sync_a11y_focus(|s| s.exit_size_move(has_focus));
+                self.handle_size_move_loop_exit(handle, ModalLoopBits::SIZE_MOVE)
+            }
+            WM_EXITMENULOOP => {
+                let has_focus = unsafe { GetFocus() } == handle;
+                self.sync_a11y_focus(|s| s.exit_menu_loop(has_focus));
+                self.handle_size_move_loop_exit(handle, ModalLoopBits::MENU)
+            }
             WM_TIMER => self.handle_timer_msg(handle, wparam),
             WM_NCCALCSIZE => self.handle_calc_client_size(handle, wparam, lparam),
             WM_DPICHANGED => self.handle_dpi_changed_msg(handle, wparam, lparam),
@@ -208,6 +236,13 @@ impl WindowsWindowInner {
             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
             WM_GPUI_FINISH_IME_COMPOSITION => self.handle_ime_finish_request(handle, wparam.0),
+            WM_GPUI_FLUSH_A11Y => {
+                // Continuation posted by flush_pending_a11y when the drain
+                // budget was exhausted with work still queued. Re-enters the
+                // guarded drain on the UI thread; zero allocation, zero Rc cycle.
+                self.flush_pending_a11y();
+                Some(0)
+            }
             WM_GPUI_CURSOR_STYLE_CHANGED
             | WM_GPUI_FORCE_UPDATE_WINDOW
             | WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(handle, msg, wparam, lparam),
@@ -325,27 +360,39 @@ impl WindowsWindowInner {
         }
     }
 
-    fn handle_size_move_loop(&self, handle: HWND) -> Option<isize> {
-        unsafe {
-            let ret = SetTimer(
-                Some(handle),
-                SIZE_MOVE_LOOP_TIMER_ID,
-                USER_TIMER_MINIMUM,
-                None,
-            );
-            if ret == 0 {
-                log::error!(
-                    "unable to create timer: {}",
-                    std::io::Error::last_os_error()
+    fn handle_size_move_loop(&self, handle: HWND, bit: u8) -> Option<isize> {
+        let (next, start_timer) = ModalLoopBits::enter(self.state.modal_loop_bits.get(), bit);
+        self.state.modal_loop_bits.set(next);
+        // Only start the shared timer on the 0 -> nonzero transition, so
+        // overlapping menu + size/move loops do not reset it.
+        if start_timer {
+            unsafe {
+                let ret = SetTimer(
+                    Some(handle),
+                    SIZE_MOVE_LOOP_TIMER_ID,
+                    USER_TIMER_MINIMUM,
+                    None,
                 );
+                if ret == 0 {
+                    log::error!(
+                        "unable to create timer: {}",
+                        std::io::Error::last_os_error()
+                    );
+                }
             }
         }
         None
     }
 
-    fn handle_size_move_loop_exit(&self, handle: HWND) -> Option<isize> {
-        unsafe {
-            KillTimer(Some(handle), SIZE_MOVE_LOOP_TIMER_ID).log_err();
+    fn handle_size_move_loop_exit(&self, handle: HWND, bit: u8) -> Option<isize> {
+        let (next, stop_timer) = ModalLoopBits::exit(self.state.modal_loop_bits.get(), bit);
+        self.state.modal_loop_bits.set(next);
+        // Only kill the shared timer on the nonzero -> 0 transition, so
+        // exiting one loop while another is still active keeps it running.
+        if stop_timer {
+            unsafe {
+                KillTimer(Some(handle), SIZE_MOVE_LOOP_TIMER_ID).log_err();
+            }
         }
         None
     }
@@ -370,10 +417,34 @@ impl WindowsWindowInner {
         let mut callback = self.state.callbacks.should_close.take()?;
         let should_close = callback();
         self.state.callbacks.should_close.set(Some(callback));
-        if should_close { None } else { Some(0) }
+        if should_close {
+            // The window is about to be destroyed. Mark a11y closed and
+            // clear deferred work so no further adapter calls are made.
+            self.state.a11y_closed.set(true);
+            self.state.pending_a11y_focus_dirty.set(false);
+            self.state.pending_a11y_trees.borrow_mut().clear();
+            // Drop the adapter now if it is not mid-borrow; otherwise the
+            // outer borrow sees `a11y_closed` and the adapter is dropped
+            // with the window state.
+            if let Ok(mut a11y) = self.state.a11y.try_borrow_mut() {
+                a11y.take();
+            }
+            None
+        } else {
+            Some(0)
+        }
     }
 
     fn handle_destroy_msg(&self, handle: HWND) -> Option<isize> {
+        // WM_DESTROY is the last chance to detach the a11y adapter cleanly
+        // before the HWND is destroyed. Mark closed and drop the adapter if
+        // it is not currently borrowed by a re-entrant call.
+        self.state.a11y_closed.set(true);
+        self.state.pending_a11y_focus_dirty.set(false);
+        self.state.pending_a11y_trees.borrow_mut().clear();
+        if let Ok(mut a11y) = self.state.a11y.try_borrow_mut() {
+            a11y.take();
+        }
         let callback = { self.state.callbacks.close.take() };
         // Re-enable parent window if this was a modal dialog
         if let Some(parent_hwnd) = self.parent_hwnd {
@@ -460,13 +531,9 @@ impl WindowsWindowInner {
     }
 
     fn handle_syskeyup_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
-        let input = handle_key_event(
-            self.hwnd,
-            wparam,
-            lparam,
-            &self.state,
-            |keystroke, _| PlatformInput::KeyUp(KeyUpEvent { keystroke }),
-        )?;
+        let input = handle_key_event(self.hwnd, wparam, lparam, &self.state, |keystroke, _| {
+            PlatformInput::KeyUp(KeyUpEvent { keystroke })
+        })?;
         let mut func = self.state.callbacks.input.take()?;
 
         func(input);
@@ -526,13 +593,11 @@ impl WindowsWindowInner {
     }
 
     fn handle_keyup_msg(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
-        let Some(input) = handle_key_event(
-            self.hwnd,
-            wparam,
-            lparam,
-            &self.state,
-            |keystroke, _| PlatformInput::KeyUp(KeyUpEvent { keystroke }),
-        ) else {
+        let Some(input) =
+            handle_key_event(self.hwnd, wparam, lparam, &self.state, |keystroke, _| {
+                PlatformInput::KeyUp(KeyUpEvent { keystroke })
+            })
+        else {
             return Some(1);
         };
 
@@ -1142,18 +1207,173 @@ impl WindowsWindowInner {
         }
     }
 
+    /// Synchronizes accessibility focus state from a window message transition.
+    ///
+    /// The focus state machine (`a11y_focus_state`) lives in its own `RefCell`
+    /// on `WindowsWindowState`, separate from the `a11y` adapter `RefCell`.
+    /// Every transition advances the state machine first, then marks
+    /// `pending_a11y_focus_dirty` and delegates delivery to the single guarded
+    /// `flush_pending_a11y()` drain. The drain always reads the LATEST
+    /// effective focus from `a11y_focus_state` rather than a stale captured
+    /// bool, so a newer `true` is never overwritten by an older deferred
+    /// `false` (coalescing).
+    fn sync_a11y_focus(&self, update: impl FnOnce(&mut A11yFocusState) -> Option<bool>) {
+        // Step 1: Always advance the focus state machine. This borrow is on a
+        // separate RefCell and never contends with the adapter borrow.
+        let transition = {
+            let mut focus_state = self.state.a11y_focus_state.borrow_mut();
+            update(&mut focus_state)
+        };
+        if transition.is_none() {
+            return;
+        }
+
+        if self.state.a11y_closed.get() {
+            return;
+        }
+
+        // Step 2: Mark focus as dirty and let the guarded drain deliver the
+        // LATEST effective focus. Do NOT capture the bool here — it could be
+        // stale by the time the drain runs.
+        self.state.pending_a11y_focus_dirty.set(true);
+        self.flush_pending_a11y();
+    }
+
+    /// Drains pending a11y focus and tree updates through a single guarded
+    /// loop. All focus and tree updates are routed through this function;
+    /// there is no direct-to-adapter fast path, which eliminates stale-order
+    /// bugs and unguarded recursion.
+    ///
+    /// Re-entrancy model:
+    /// - `a11y_draining` guard: if a nested call arrives while the outer drain
+    ///   is in progress (e.g. via `events.raise()` re-entering the WndProc),
+    ///   the nested call returns immediately. The outer drain's loop picks up
+    ///   the newly enqueued work on its next iteration. Zero recursion.
+    /// - Adapter borrow: always dropped before `events.raise()`. If the
+    ///   adapter is still borrowed when the drain tries to deliver, the work
+    ///   is re-queued (dirty flag set back / tree `push_front`) and the drain
+    ///   breaks; the outer context that holds the borrow will call
+    ///   `flush_pending_a11y` again after releasing it.
+    /// - Focus coalescing: the drain reads `is_effectively_focused()` from
+    ///   `a11y_focus_state` at delivery time, never a captured bool.
+    /// - Tree ordering: `VecDeque` preserves FIFO order; `push_front` on
+    ///   contention puts the un-delivered tree back at the front.
+    pub(crate) fn flush_pending_a11y(&self) {
+        const MAX_DRAIN_ITERATIONS: usize = 16;
+
+        if self.state.a11y_closed.get() {
+            self.state.pending_a11y_focus_dirty.set(false);
+            self.state.pending_a11y_trees.borrow_mut().clear();
+            return;
+        }
+
+        // Guard against recursive drain: if we're already inside a drain,
+        // the outer loop will pick up any newly enqueued work.
+        if self.state.a11y_draining.replace(true) {
+            return;
+        }
+
+        // Tracks whether the drain broke early due to adapter borrow
+        // contention. When contention is hit, the outer frame still holds
+        // the adapter borrow; posting a continuation message here could
+        // repost endlessly via a nested message pump. The outer borrow
+        // holder will call flush_pending_a11y again after releasing it.
+        let mut hit_contention = false;
+
+        for _ in 0..MAX_DRAIN_ITERATIONS {
+            if self.state.a11y_closed.get() {
+                self.state.pending_a11y_focus_dirty.set(false);
+                self.state.pending_a11y_trees.borrow_mut().clear();
+                break;
+            }
+
+            // Priority 1: deliver pending focus (coalesced — always latest).
+            if self.state.pending_a11y_focus_dirty.take() {
+                let focused = self
+                    .state
+                    .a11y_focus_state
+                    .borrow()
+                    .is_effectively_focused();
+                let events = {
+                    let Ok(mut a11y) = self.state.a11y.try_borrow_mut() else {
+                        // Adapter still borrowed; re-mark dirty and stop.
+                        // The outer borrow holder will flush again.
+                        hit_contention = true;
+                        self.state.pending_a11y_focus_dirty.set(true);
+                        break;
+                    };
+                    let Some(a11y) = a11y.as_mut() else {
+                        // a11y not initialized; nothing to deliver to.
+                        break;
+                    };
+                    a11y.adapter.update_window_focus_state(focused)
+                };
+                // Borrow dropped before raise (may re-enter WndProc).
+                if let Some(events) = events {
+                    events.raise();
+                }
+                continue;
+            }
+
+            // Priority 2: deliver next tree update in FIFO order.
+            let next_tree = self.state.pending_a11y_trees.borrow_mut().pop_front();
+            let Some(tree_update) = next_tree else {
+                // Queue empty and no focus pending — done.
+                break;
+            };
+            let events = {
+                let Ok(mut a11y) = self.state.a11y.try_borrow_mut() else {
+                    // Adapter still borrowed; put the tree back at the front
+                    // to preserve order and stop.
+                    hit_contention = true;
+                    self.state
+                        .pending_a11y_trees
+                        .borrow_mut()
+                        .push_front(tree_update);
+                    break;
+                };
+                let Some(a11y) = a11y.as_mut() else {
+                    break;
+                };
+                a11y.adapter.update_if_active(|| tree_update)
+            };
+            // Borrow dropped before raise (may re-enter WndProc).
+            if let Some(events) = events {
+                events.raise();
+            }
+        }
+
+        self.state.a11y_draining.set(false);
+
+        // If the drain budget was exhausted with work still queued (and the
+        // window is not closing, and we did NOT break on adapter contention),
+        // post a continuation message so the remaining updates are drained on
+        // the next UI-thread pass instead of being stranded until some
+        // unrelated event arrives. When hit_contention is true, the outer
+        // frame still holds the adapter borrow — posting here could repost
+        // endlessly via a nested message pump, so we skip it and rely on the
+        // outer borrow holder to flush after releasing the borrow.
+        if !hit_contention
+            && !self.state.a11y_closed.get()
+            && (self.state.pending_a11y_focus_dirty.get()
+                || !self.state.pending_a11y_trees.borrow().is_empty())
+        {
+            unsafe {
+                PostMessageW(Some(self.hwnd), WM_GPUI_FLUSH_A11Y, WPARAM(0), LPARAM(0)).log_err();
+            }
+        }
+    }
+
     fn handle_activate_msg(self: &Rc<Self>, wparam: WPARAM) -> Option<isize> {
         let activated = wparam.loword() > 0;
 
-        let events = self
-            .state
-            .a11y
-            .try_borrow_mut()
-            .ok()
-            .and_then(|mut a11y| a11y.as_mut()?.adapter.update_window_focus_state(activated));
-        if let Some(events) = events {
-            events.raise();
-        }
+        // Do NOT blindly pass `activated` as keyboard focus: WM_ACTIVATE can
+        // fire without this window actually holding keyboard focus (e.g. a
+        // child window or another process's window may own it). Query
+        // GetFocus() to determine the real keyboard focus state, matching
+        // accesskit_windows::SubclassingAdapter parity.
+        let has_focus = activated && unsafe { GetFocus() } == self.hwnd;
+        self.sync_a11y_focus(|s| s.set_keyboard_focus(has_focus));
 
         let this = self.clone();
 
@@ -1196,8 +1416,17 @@ impl WindowsWindowInner {
     }
 
     fn handle_wm_getobject(&self, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
+        // Reject immediately during/after teardown so the dying adapter is
+        // never asked to produce a provider for a half-destroyed window.
+        if self.state.a11y_closed.get() {
+            return None;
+        }
         let result = {
-            let mut a11y = self.state.a11y.borrow_mut();
+            // Use try_borrow_mut: events.raise() from flush_pending_a11y
+            // can re-enter here via a nested WM_GETOBJECT.
+            // A nested borrow must return None (fall through to
+            // DefWindowProcW) rather than panic.
+            let mut a11y = self.state.a11y.try_borrow_mut().ok()?;
             let a11y = a11y.as_mut()?;
             a11y.adapter.handle_wm_getobject(
                 accesskit_windows::WPARAM(wparam.0),
@@ -1205,10 +1434,20 @@ impl WindowsWindowInner {
                 &mut a11y.activation_handler,
             )?
         };
-        // The borrow above must be dropped before calling `.into()`, because
-        // it calls `UiaReturnRawElementProvider` which may send a nested
-        // `WM_GETOBJECT` back into this window procedure.
+        // The borrow above has been released. Recheck a11y_closed before
+        // calling `.into()`: a re-entrant close during activation (triggered
+        // by the activation handler inside handle_wm_getobject) may have
+        // started teardown while we held the borrow. Never return a UIA
+        // provider for a closing HWND.
+        if self.state.a11y_closed.get() {
+            return None;
+        }
+        // `.into()` calls `UiaReturnRawElementProvider` which may send a
+        // nested `WM_GETOBJECT` back into this window procedure.
         let lresult: accesskit_windows::LRESULT = result.into();
+        // `.into()` may have re-entered the WndProc and enqueued focus/tree
+        // updates; flush them now that the borrow is released.
+        self.flush_pending_a11y();
         Some(lresult.0)
     }
 

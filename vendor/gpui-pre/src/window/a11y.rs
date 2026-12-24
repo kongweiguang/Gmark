@@ -124,10 +124,16 @@ pub(crate) type A11yActionListener =
 /// Manages the AccessKit tree that is built each frame and the mappings
 /// needed to dispatch incoming action requests back to the right elements.
 pub(crate) struct A11y {
-    /// Whether accessibility has been [forcibly disabled] for this window.
+    /// Whether accessibility has been disabled globally or for this window.
     ///
-    /// [forcibly disabled]: crate::Application::new_inaccessible
+    /// Global disabling comes from [`crate::Application::new_inaccessible`]; per-window
+    /// disabling comes from [`crate::WindowAccessibility::Disabled`].
     force_disabled: bool,
+    /// Whether the caller owns semantic tree generation for this window.
+    ///
+    /// The native adapter still exists, but GPUI must not compete with the caller by
+    /// building or publishing its element-derived tree.
+    custom_provider: bool,
     /// Whether a11y features have been requested by the system.
     ///
     /// Updated by AccessKit using callbacks provided to the adapter. Can change
@@ -167,10 +173,12 @@ impl A11y {
     pub(crate) fn new(
         active_flag: Arc<AtomicBool>,
         force_disabled: bool,
+        custom_provider: bool,
         window_title: Option<SharedString>,
     ) -> Self {
         Self {
             force_disabled,
+            custom_provider,
             active_flag,
             active_this_frame: false,
             nodes: A11yNodeBuilder::new(),
@@ -213,8 +221,15 @@ impl A11y {
         self.active_this_frame = self.is_enabled() && self.active_flag.load(Ordering::SeqCst);
     }
 
+    /// Returns whether GPUI should build and publish element-derived accessibility trees.
+    /// Custom providers disable this pipeline even when their native adapter is active.
     pub(crate) fn is_enabled(&self) -> bool {
-        !self.force_disabled
+        !self.force_disabled && !self.custom_provider
+    }
+
+    /// Returns whether global or per-window disabling blocks all adapter updates.
+    pub(crate) fn is_force_disabled(&self) -> bool {
+        self.force_disabled
     }
 
     pub(crate) fn is_active(&self) -> bool {
@@ -653,20 +668,29 @@ mod tests {
     }
 
     fn new_a11y() -> A11y {
-        let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
+        let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, false, None);
         a11y.begin_frame();
         a11y
     }
 
+    /// Custom providers suppress element trees even if their native active flag is set.
     #[test]
-    fn accessibility_enabled_is_independent_of_activation() {
+    fn element_tree_enablement_respects_force_disable_and_custom_provider() {
         for force_disabled in [false, true] {
-            for active in [false, true] {
-                let mut a11y = A11y::new(Arc::new(AtomicBool::new(active)), force_disabled, None);
-                a11y.sync_active_flag();
+            for custom_provider in [false, true] {
+                for active in [false, true] {
+                    let mut a11y = A11y::new(
+                        Arc::new(AtomicBool::new(active)),
+                        force_disabled,
+                        custom_provider,
+                        None,
+                    );
+                    a11y.sync_active_flag();
 
-                assert_eq!(a11y.is_enabled(), !force_disabled);
-                assert_eq!(a11y.is_active(), !force_disabled && active);
+                    let element_tree_enabled = !force_disabled && !custom_provider;
+                    assert_eq!(a11y.is_enabled(), element_tree_enabled);
+                    assert_eq!(a11y.is_active(), element_tree_enabled && active);
+                }
             }
         }
     }

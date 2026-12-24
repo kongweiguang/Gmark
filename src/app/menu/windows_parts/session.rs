@@ -2,7 +2,10 @@
 
 //! Workspace-session v10 restoration into `Entity<Workbench>` via `OpenRouter`.
 
-use super::open::{default_loading_policy, open_editor_window, window_options_for, window_title};
+use super::open::{
+    default_loading_policy, open_editor_window, retire_placeholder_if_suppressed,
+    retire_untouched_placeholder_window, window_options_for, window_title,
+};
 use super::open_parts::{plugin_disabled_request_for_path, request_from_open_route_ref};
 use super::*;
 
@@ -111,6 +114,15 @@ fn prepare_workspace_session(
 
 /// 启动后台会话准备并立即返回，让调用方先展示可绘制首帧。
 pub(crate) fn open_workspace_session_window(cx: &mut App, session: WorkspaceSession) -> bool {
+    open_workspace_session_window_with_suppression(cx, session, None)
+}
+
+/// Starts session restoration with an optional external-open suppression generation.
+fn open_workspace_session_window_with_suppression(
+    cx: &mut App,
+    session: WorkspaceSession,
+    suppress_if: Option<Arc<AtomicBool>>,
+) -> bool {
     if !session.has_tabs() {
         return false;
     }
@@ -148,17 +160,33 @@ pub(crate) fn open_workspace_session_window(cx: &mut App, session: WorkspaceSess
                 Err(anyhow::anyhow!("timed out restoring workspace session"))
             }
         };
-        cx.update(move |cx| match prepared {
-            Ok(prepared) => {
-                if install_prepared_workspace_session(cx, prepared, loading) {
-                    let _ = first_frame.update(cx, |_wb, window, _cx| window.remove_window());
-                }
+        cx.update(move |cx| {
+            if retire_placeholder_if_suppressed(cx, first_frame, &suppress_if) {
+                return;
             }
-            Err(error) => eprintln!("failed to prepare workspace session: {error:#}"),
+            match prepared {
+                Ok(prepared) => {
+                    if install_prepared_workspace_session(cx, prepared, loading) {
+                        let _ = retire_untouched_placeholder_window(cx, Some(first_frame));
+                    }
+                }
+                Err(error) => eprintln!("failed to prepare workspace session: {error:#}"),
+            }
         });
     })
     .detach();
     true
+}
+
+impl DesktopComposition {
+    /// Startup-facing session restoration with shared external-open suppression.
+    pub(crate) fn open_workspace_session_window_with_suppression(
+        cx: &mut App,
+        session: WorkspaceSession,
+        suppress_if: Option<Arc<AtomicBool>>,
+    ) -> bool {
+        open_workspace_session_window_with_suppression(cx, session, suppress_if)
+    }
 }
 
 fn load_recovery_format_metadata(

@@ -55,8 +55,8 @@ use crate::{
     PromptButton, PromptHandle, PromptLevel, Render, RenderImage, RenderablePromptHandle,
     Reservation, ScreenCaptureSource, SharedString, SubscriberSet, Subscription, SvgRenderer,
     SystemNotification, SystemNotificationResponse, Task, TextRenderingMode, TextSystem,
-    ThermalState, Window, WindowAppearance, WindowBounds, WindowButtonLayout, WindowHandle,
-    WindowId, WindowInvalidator, WindowingRequest,
+    ThermalState, Window, WindowAccessibility, WindowAppearance, WindowBounds, WindowButtonLayout,
+    WindowHandle, WindowId, WindowInvalidator, WindowOptions, WindowingRequest,
     colors::{Colors, GlobalColors},
     hash, init_app_menus,
 };
@@ -1641,16 +1641,30 @@ impl App {
 
     /// Opens a new window with the given option and the root view returned by the given function.
     /// The function is invoked with a `Window`, which can be used to interact with window-specific
-    /// functionality.
+    /// functionality. Accessibility uses [`WindowAccessibility::Default`]; use
+    /// [`Self::open_window_with_accessibility`] to select another ownership mode.
     pub fn open_window<V: 'static + Render>(
         &mut self,
-        options: crate::WindowOptions,
+        options: WindowOptions,
+        build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+    ) -> anyhow::Result<WindowHandle<V>> {
+        self.open_window_with_accessibility(options, WindowAccessibility::Default, build_root_view)
+    }
+
+    /// Opens a window with an explicit owner for its platform accessibility adapter.
+    ///
+    /// Custom providers suppress GPUI's element-tree builder and default callback tasks so
+    /// only one semantic tree publisher competes for the native adapter.
+    pub fn open_window_with_accessibility<V: 'static + Render>(
+        &mut self,
+        options: WindowOptions,
+        accessibility: WindowAccessibility,
         build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
     ) -> anyhow::Result<WindowHandle<V>> {
         self.update(|cx| {
             let id = cx.windows.insert(None);
             let handle = WindowHandle::new(id);
-            match Window::new(handle.into(), options, cx) {
+            match Window::new(handle.into(), options, accessibility, cx) {
                 Ok(mut window) => {
                     cx.window_update_stack.push(WindowUpdateEntry {
                         window_id: id,

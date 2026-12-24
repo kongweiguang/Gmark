@@ -4,7 +4,13 @@
 
 use super::*;
 
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use futures::future::{Either, select};
 use gmark_workbench::Workbench;
@@ -47,7 +53,12 @@ fn absolute_input_path(path: PathBuf) -> PathBuf {
 
 #[cfg(any(target_os = "windows", unix))]
 // 原因：单实例转发复用统一路径路由入口，确保目录与目录+文件组合与首次 CLI 启动语义一致。
-fn handle_instance_message(cx: &mut App, message: single_instance::InstanceMessage) {
+/// 非空路径打开成功后同步协调外部打开状态，避免后台恢复覆盖用户新目标。
+fn handle_instance_message(
+    cx: &mut App,
+    message: single_instance::InstanceMessage,
+    startup_state: &std::cell::RefCell<StartupRestoreState>,
+) {
     if message.paths.is_empty() {
         let window = app_menu::primary_window(cx);
         if let Some(window) = window {
@@ -57,7 +68,9 @@ fn handle_instance_message(cx: &mut App, message: single_instance::InstanceMessa
         }
         return;
     }
-    let _ = app_menu::open_input_paths_in_windows(cx, &message.paths);
+    if app_menu::open_input_paths_in_windows(cx, &message.paths) {
+        mark_external_open_and_remove_placeholder(cx, startup_state);
+    }
 }
 
 struct PreparedStartupState {
@@ -210,6 +223,7 @@ fn install_prepared_startup_state(
     startup_open: config::StartupOpenPreference,
     restore_sessions: bool,
     first_frame: Option<WindowHandle<Workbench>>,
+    suppress_if: Option<Arc<AtomicBool>>,
 ) {
     let mut first_frame = first_frame;
     let mut opened_recovery = false;
@@ -231,14 +245,26 @@ fn install_prepared_startup_state(
     }
     let mut opened_session = false;
     for session in prepared.sessions {
-        opened_session |= open_workspace_session_window(cx, session);
+        opened_session |= if suppress_if.is_some() {
+            DesktopComposition::open_workspace_session_window_with_suppression(
+                cx,
+                session,
+                suppress_if.clone(),
+            )
+        } else {
+            open_workspace_session_window(cx, session)
+        };
     }
     if opened_session {
         remove_startup_first_frame(cx, first_frame.take());
         return;
     }
     if !opened_recovery && let Some(path) = prepared.recent_file {
-        if let Err(error) = app_menu::open_file_in_new_window(cx, &path) {
+        if let Err(error) = DesktopComposition::open_file_in_new_window_with_suppression(
+            cx,
+            &path,
+            suppress_if.clone(),
+        ) {
             eprintln!("failed to open recent file '{}': {error}", path.display());
         } else {
             remove_startup_first_frame(cx, first_frame.take());
@@ -248,9 +274,7 @@ fn install_prepared_startup_state(
 
 /// 恢复已经创建了替代窗口后才移除占位首帧，失败或超时仍保留可交互窗口。
 fn remove_startup_first_frame(cx: &mut App, first_frame: Option<WindowHandle<Workbench>>) {
-    if let Some(first_frame) = first_frame {
-        let _ = first_frame.update(cx, |_workbench, window, _cx| window.remove_window());
-    }
+    let _ = DesktopComposition::retire_untouched_placeholder_window(cx, first_frame);
 }
 
 /// 启动阶段占位首帧与外部打开事件的共享状态：
@@ -260,33 +284,27 @@ fn remove_startup_first_frame(cx: &mut App, first_frame: Option<WindowHandle<Wor
 struct StartupRestoreState {
     placeholder: Option<WindowHandle<Workbench>>,
     external_opened: bool,
+    external_open_flag: Arc<AtomicBool>,
 }
 
-#[cfg(target_os = "macos")]
-/// 若冷启动创建的占位首帧仍为空白未修改态，则在 Finder `on_open_urls` 成功打开目标后移除，
+impl StartupRestoreState {
+    /// 记录外部打开并只取出一次占位句柄，后续恢复不得再次关闭用户已经接管的窗口。
+    fn take_external_open_placeholder(&mut self) -> Option<WindowHandle<Workbench>> {
+        self.external_opened = true;
+        self.external_open_flag.store(true, Ordering::Release);
+        self.placeholder.take()
+    }
+}
+
+/// 若冷启动创建的占位首帧仍为空白未修改态，则在 Finder `on_open_urls` 或单实例转发成功打开目标后移除，
 /// 同时抑制尚未落地的旧 session/recent 恢复（不抑制未保存崩溃恢复），避免双重窗口或覆盖目标。
 fn mark_external_open_and_remove_placeholder(
     cx: &mut App,
     state: &std::cell::RefCell<StartupRestoreState>,
 ) {
-    let handle = {
-        let mut guard = state.borrow_mut();
-        guard.external_opened = true;
-        guard.placeholder.take()
-    };
-    let Some(handle) = handle else {
-        return;
-    };
-    let is_untouched = handle
-        .update(cx, |wb, _window, cx| {
-            wb.pane_tree()
-                .all_tabs()
-                .iter()
-                .all(|(_, entry)| entry.item.file_path(cx).is_none() && !entry.item.is_dirty(cx))
-        })
-        .unwrap_or(false);
-    if is_untouched {
-        let _ = handle.update(cx, |_wb, window, _cx| window.remove_window());
+    let handle = state.borrow_mut().take_external_open_placeholder();
+    if let Some(handle) = handle {
+        let _ = DesktopComposition::retire_untouched_placeholder_window(cx, Some(handle));
     }
 }
 
@@ -327,9 +345,13 @@ fn schedule_startup_restore(
             }
         };
         cx.update(move |cx| {
-            let (current_first_frame, external_opened) = {
+            let (current_first_frame, external_opened, external_open_flag) = {
                 let mut guard = startup_state.borrow_mut();
-                (guard.placeholder.take(), guard.external_opened)
+                (
+                    guard.placeholder.take(),
+                    guard.external_opened,
+                    Arc::clone(&guard.external_open_flag),
+                )
             };
             install_prepared_startup_state(
                 cx,
@@ -337,6 +359,7 @@ fn schedule_startup_restore(
                 startup_open,
                 restore_sessions && !external_opened,
                 current_first_frame,
+                Some(external_open_flag),
             );
         });
     })
@@ -501,18 +524,25 @@ pub(crate) fn run_app() {
         init_app_menu(cx);
         install_system_theme_observer(cx);
 
-        #[cfg(any(target_os = "windows", unix))]
-        cx.spawn(async move |cx| {
-            while let Some(request) = single_instance_rx.next().await {
-                let message = request.message.clone();
-                cx.update(move |cx| handle_instance_message(cx, message));
-                request.respond(true);
-            }
-        })
-        .detach();
-
         let startup_state =
             std::rc::Rc::new(std::cell::RefCell::new(StartupRestoreState::default()));
+
+        #[cfg(any(target_os = "windows", unix))]
+        {
+            let ipc_startup_state = std::rc::Rc::clone(&startup_state);
+            cx.spawn(async move |cx| {
+                while let Some(request) = single_instance_rx.next().await {
+                    let message = request.message.clone();
+                    let state = std::rc::Rc::clone(&ipc_startup_state);
+                    cx.update(move |cx| {
+                        handle_instance_message(cx, message, state.as_ref());
+                    });
+                    request.respond(true);
+                }
+            })
+            .detach();
+        }
+
         schedule_startup_restore(
             cx,
             preferences.startup_open,
@@ -528,7 +558,7 @@ pub(crate) fn run_app() {
                     // 批量经统一入口路由，兼容 Finder 双击文件、拖拽目录到 Dock 以及目录+文件混合打开。
                     let opened = app_menu::open_input_paths_in_windows(cx, &paths);
                     if opened {
-                        mark_external_open_and_remove_placeholder(cx, &state);
+                        mark_external_open_and_remove_placeholder(cx, state.as_ref());
                     }
                     app_menu::install_menus(cx);
                     cx.refresh_windows();
@@ -549,3 +579,7 @@ pub(crate) fn run_app() {
         cx.refresh_windows();
     });
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/app/bootstrap/startup.rs"]
+mod tests;

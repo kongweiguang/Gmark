@@ -2,20 +2,15 @@
 
 //! Small AccessKit tree for the standalone update feedback window.
 //!
-//! GPUI 0.2.2 does not derive accessibility semantics from element ids, so
-//! the agent publishes a two-node tree directly.  The platform adapter is
-//! intentionally local to the agent; it has no action path back to the
-//! installer and therefore cannot turn UI interaction into cancellation.
+//! GPUI does not derive accessibility semantics from element ids, so the agent
+//! publishes a small tree directly through its single-owner custom provider.
+//! The provider has no action path back to the installer and therefore cannot
+//! turn UI interaction into cancellation.
 
 use std::sync::{Arc, Mutex};
 
-use accesskit::{
-    ActionHandler, ActionRequest, ActivationHandler, Live, Node, NodeId, Role, Tree, TreeId,
-    TreeUpdate,
-};
+use accesskit::{ActionHandler, ActionRequest, Live, Node, NodeId, Role, Tree, TreeId, TreeUpdate};
 use gpui::Window;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 const ROOT_ID: NodeId = NodeId(0);
 const STATUS_ID: NodeId = NodeId(1);
@@ -28,18 +23,10 @@ pub(crate) struct Snapshot {
     pub(crate) failure: bool,
 }
 
-#[derive(Clone)]
-struct SharedSnapshot(Arc<Mutex<Snapshot>>);
-
-impl ActivationHandler for SharedSnapshot {
-    fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
-        let snapshot = self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
-        Some(build_tree(snapshot))
-    }
+struct SharedSnapshotState {
+    snapshot: Snapshot,
+    active: bool,
+    pending_initial: bool,
 }
 
 struct NoopActionHandler;
@@ -48,133 +35,91 @@ impl ActionHandler for NoopActionHandler {
     fn do_action(&mut self, _request: ActionRequest) {}
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
-struct DeactivationHandler;
-
-#[cfg(all(unix, not(target_os = "macos")))]
-impl accesskit::DeactivationHandler for DeactivationHandler {
-    fn deactivate_accessibility(&mut self) {}
-}
-
-#[cfg(target_os = "windows")]
-type PlatformAdapter = accesskit_windows::SubclassingAdapter;
-
-#[cfg(target_os = "macos")]
-type PlatformAdapter = accesskit_macos::SubclassingAdapter;
-
-#[cfg(all(unix, not(target_os = "macos")))]
-type PlatformAdapter = accesskit_unix::Adapter;
-
+/// Semantic publisher for the update window; GPUI owns the native adapter.
+#[derive(Clone)]
 pub(crate) struct Bridge {
-    state: Arc<Mutex<Snapshot>>,
-    #[cfg(any(
-        target_os = "windows",
-        target_os = "macos",
-        all(unix, not(target_os = "macos"))
-    ))]
-    platform: PlatformAdapter,
+    state: Arc<Mutex<SharedSnapshotState>>,
 }
 
 impl Bridge {
-    /// Installs before the first frame is shown, as required by the native
-    /// AccessKit adapters.  Unsupported targets simply omit the bridge.
-    // 原因：AccessKit 需要读取 GPUI 原生窗口句柄；当 GPUI 提供安全句柄 API 后移除 unsafe。
-    #[allow(unsafe_code)]
-    pub(crate) fn new(window: &Window, initial: Snapshot) -> Option<Self> {
-        // GPUI visual tests use a synthetic window without a native handle.
+    /// Builds the same callbacks used by production and callback-level unit tests.
+    fn prepare_callbacks(initial: Snapshot) -> (Self, gpui::A11yCallbacks) {
+        let state = Arc::new(Mutex::new(SharedSnapshotState {
+            snapshot: initial,
+            active: false,
+            pending_initial: true,
+        }));
+        let activation_state = Arc::clone(&state);
+        let deactivation_state = Arc::clone(&state);
+        let callbacks = gpui::A11yCallbacks {
+            activation: Box::new(move || {
+                let snapshot = {
+                    let mut guard = activation_state
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    guard.active = true;
+                    guard.pending_initial = false;
+                    guard.snapshot.clone()
+                };
+                Some(build_tree(snapshot))
+            }),
+            action: Box::new(|request| {
+                // The feedback window intentionally has no cancellation action path.
+                NoopActionHandler.do_action(request);
+            }),
+            deactivation: Box::new(move || {
+                let mut guard = deactivation_state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.active = false;
+                guard.pending_initial = false;
+            }),
+        };
+        (Self { state }, callbacks)
+    }
+
+    /// Prepares the provider before opening the update feedback window.
+    pub(crate) fn prepare(initial: Snapshot) -> (Self, gpui::WindowAccessibility) {
+        let (bridge, callbacks) = Self::prepare_callbacks(initial);
         if cfg!(test) {
-            return None;
-        }
-        #[cfg(not(any(target_os = "windows", target_os = "macos", unix)))]
-        {
-            let _ = (window, initial);
-            return None;
-        }
-
-        let state = Arc::new(Mutex::new(initial));
-        let activation = SharedSnapshot(Arc::clone(&state));
-        #[cfg(target_os = "windows")]
-        let platform = {
-            let raw = HasWindowHandle::window_handle(window).ok()?.as_raw();
-            let RawWindowHandle::Win32(handle) = raw else {
-                return None;
-            };
-            let hwnd = windows::Win32::Foundation::HWND(handle.hwnd.get() as *mut _);
-            use windows::Win32::UI::WindowsAndMessaging::{
-                IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow,
-            };
-            let was_visible = unsafe { IsWindowVisible(hwnd).as_bool() };
-            if was_visible {
-                unsafe {
-                    let _ = ShowWindow(hwnd, SW_HIDE);
-                }
-            }
-            let adapter =
-                accesskit_windows::SubclassingAdapter::new(hwnd, activation, NoopActionHandler);
-            if was_visible {
-                unsafe {
-                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                }
-            }
-            adapter
-        };
-
-        #[cfg(target_os = "macos")]
-        let platform = {
-            let raw = HasWindowHandle::window_handle(window).ok()?.as_raw();
-            let RawWindowHandle::AppKit(handle) = raw else {
-                return None;
-            };
-            unsafe {
-                accesskit_macos::SubclassingAdapter::new(
-                    handle.ns_view.as_ptr(),
-                    activation,
-                    NoopActionHandler,
-                )
-            }
-        };
-
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let platform = {
-            let _ = window;
-            accesskit_unix::Adapter::new(activation, NoopActionHandler, DeactivationHandler)
-        };
-
-        #[cfg(any(
-            target_os = "windows",
-            target_os = "macos",
-            all(unix, not(target_os = "macos"))
-        ))]
-        {
-            Some(Self { state, platform })
-        }
-
-        #[cfg(not(any(
-            target_os = "windows",
-            target_os = "macos",
-            all(unix, not(target_os = "macos"))
-        )))]
-        {
-            let _ = state;
-            None
+            (bridge, gpui::WindowAccessibility::Disabled)
+        } else {
+            (bridge, gpui::WindowAccessibility::Custom(callbacks))
         }
     }
 
-    pub(crate) fn update(&mut self, snapshot: Snapshot) {
-        *self
+    /// Exposes the production callback path to unit tests without a native adapter.
+    #[cfg(test)]
+    pub(crate) fn prepare_for_test(initial: Snapshot) -> (Self, gpui::A11yCallbacks) {
+        Self::prepare_callbacks(initial)
+    }
+
+    /// Stores the latest state and returns it only when a tree push is needed.
+    fn stage_snapshot(&self, snapshot: Snapshot) -> Option<Snapshot> {
+        let mut guard = self
             .state
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = snapshot.clone();
-        #[cfg(any(target_os = "windows", target_os = "macos"))]
-        if let Some(events) = self
-            .platform
-            .update_if_active(|| build_tree(snapshot.clone()))
-        {
-            events.raise();
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.snapshot = snapshot.clone();
+        let should_push = guard.active || guard.pending_initial;
+        if should_push {
+            guard.pending_initial = false;
         }
-        #[cfg(all(unix, not(target_os = "macos")))]
-        self.platform
-            .update_if_active(|| build_tree(snapshot.clone()));
+        drop(guard);
+        should_push.then_some(snapshot)
+    }
+
+    /// Publishes after releasing the state lock, avoiding re-entrant native calls.
+    pub(crate) fn publish(&self, window: &Window, snapshot: Snapshot) {
+        if let Some(snapshot) = self.stage_snapshot(snapshot) {
+            window.update_custom_a11y_tree(build_tree(snapshot));
+        }
+    }
+
+    /// Exercises the production publication transition without a native window.
+    #[cfg(test)]
+    pub(crate) fn publish_for_test(&self, snapshot: Snapshot) -> Option<TreeUpdate> {
+        self.stage_snapshot(snapshot).map(build_tree)
     }
 }
 

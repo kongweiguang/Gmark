@@ -2,12 +2,11 @@
 
 //! 桌面窗口 `Entity<Workbench>` 与原生 `AccessibilityBridge` 的双向同步桥接。
 //!
-//! - 仅在真实桌面进程中安装（测试窗口自动由 `AccessibilityBridge::new` 跳过）；
+//! - 通过 GPUI 的单一所有者自定义无障碍 API 安装（测试窗口自动禁用）；
 //! - 每次 `Workbench` 或全局更新状态变化时推送有界 `EditorAccessibilitySnapshot`；
 //! - 将平台辅助技术发来的 `ActionRequest` 翻译为 `PaneAccessibilityAction` 或窗口级
 //!   关闭/更新决策并派发给 `Workbench` / `UpdateCoordinator`。
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use accesskit::{Action, ActionData, ActionRequest, NodeId};
@@ -24,62 +23,66 @@ use crate::accessibility::{
 };
 use crate::updater::{UpdateCoordinator, UpdateState};
 
-/// 在 `open_window` 构造闭包内为 `Workbench` 安装原生 AccessKit 桥接并绑定同步订阅。
-pub(crate) fn install_accessibility_bridge(
+/// Prepares the single-owner accessibility provider before the native window exists.
+pub(crate) fn prepare_window_accessibility() -> (
+    AccessibilityBridge,
+    gpui::WindowAccessibility,
+    futures::channel::mpsc::UnboundedReceiver<()>,
+) {
+    AccessibilityBridge::prepare()
+}
+
+/// Binds semantic publishers and the action consumer to an already-opened window.
+pub(crate) fn bind_accessibility_bridge(
+    bridge: AccessibilityBridge,
+    mut wake_rx: futures::channel::mpsc::UnboundedReceiver<()>,
     workbench: &Entity<Workbench>,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let bridge = Rc::new(bridge);
     let initial = build_window_accessibility_snapshot(workbench, cx);
-    let Some((bridge, mut wake_rx)) = AccessibilityBridge::new(window, initial) else {
-        return;
-    };
-    let bridge = Rc::new(RefCell::new(bridge));
+    // This also covers activation that happened while GPUI was constructing the window.
+    bridge.publish(window, initial);
     let weak_wb = workbench.downgrade();
 
-    // 监听工作台状态变化，持续向平台辅助技术推送最新语义快照。
+    // Observers never hold a borrow or mutex across native tree publication.
     let sync_bridge = Rc::clone(&bridge);
-    let sync_wb = weak_wb.clone();
     window
-        .observe(workbench, cx, move |wb, _window, cx| {
+        .observe(workbench, cx, move |wb, window, cx| {
             let snapshot = build_window_accessibility_snapshot(&wb, cx);
-            sync_bridge.borrow_mut().update(snapshot);
+            sync_bridge.publish(window, snapshot);
         })
         .detach();
 
-    // 同步窗口激活态到 macOS/Linux AccessKit 适配器。
-    let focus_bridge = Rc::clone(&bridge);
-    workbench.update(cx, |_, cx| {
-        cx.observe_window_activation(window, move |_, window, _| {
-            focus_bridge
-                .borrow_mut()
-                .update_focus(window.is_window_active());
-        })
-        .detach();
-    });
-
-    // 监听全局更新协调器状态变化，使更新动作按钮及时进入语义树。
+    // Update actions are part of the same window-level semantic snapshot.
     if cx.try_global::<UpdateCoordinator>().is_some() {
         let update_entity = UpdateCoordinator::entity(cx);
-        let update_bridge = Rc::clone(&bridge);
+        // The global coordinator must not retain a closed window's semantic snapshot.
+        let update_bridge = Rc::downgrade(&bridge);
         let update_wb = weak_wb.clone();
         window
-            .observe(&update_entity, cx, move |_service, _window, cx| {
+            .observe(&update_entity, cx, move |_service, window, cx| {
+                let Some(update_bridge) = update_bridge.upgrade() else {
+                    return;
+                };
                 if let Some(wb) = update_wb.upgrade() {
                     let snapshot = build_window_accessibility_snapshot(&wb, cx);
-                    update_bridge.borrow_mut().update(snapshot);
+                    update_bridge.publish(window, snapshot);
                 }
             })
             .detach();
     }
 
-    // 在窗口主线程循环消费来自辅助技术的 `ActionRequest`。
+    // Only the platform-owned action callback owns the sender. Once that callback
+    // is dropped during window teardown, this receiver closes and the task exits.
     let action_bridge = Rc::clone(&bridge);
-    let action_wb = sync_wb;
+    let actions_queue = bridge.actions_queue();
+    let action_wb = weak_wb;
     window
         .spawn(cx, async move |cx| {
             while wake_rx.next().await.is_some() {
-                let requests = action_bridge.borrow().take_actions();
+                let requests = AccessibilityBridge::take_actions_from(&actions_queue);
                 if requests.is_empty() {
                     continue;
                 }
@@ -89,7 +92,7 @@ pub(crate) fn install_accessibility_bridge(
                     }
                     if let Some(wb) = action_wb.upgrade() {
                         let snapshot = build_window_accessibility_snapshot(&wb, cx);
-                        action_bridge.borrow_mut().update(snapshot);
+                        action_bridge.publish(window, snapshot);
                     }
                 });
             }

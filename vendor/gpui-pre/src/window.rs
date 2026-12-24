@@ -22,9 +22,10 @@ use crate::{
     SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
     SystemWindowTab, SystemWindowTabController, TabStopMap, Task, TextInputConfiguration,
     TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
-    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
-    WindowTextSystem, WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
+    TransformationMatrix, Underline, UnderlineStyle, WindowAccessibility, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations, WindowInsets,
+    WindowOptions, WindowParams, WindowTextSystem, WindowVisibility, point, prelude::*, px, rems,
+    size, transparent_black,
 };
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
@@ -1325,6 +1326,8 @@ pub struct Window {
     inspector: Option<Entity<Inspector>>,
     #[cfg(feature = "profiler")]
     debug_frame_overlay: crate::debug_overlay::DebugFrameOverlay,
+    /// Whether caller-owned tree updates may be forwarded to the native adapter.
+    custom_a11y_enabled: bool,
     pub(crate) a11y: A11y,
 }
 
@@ -1646,6 +1649,7 @@ impl Window {
     pub(crate) fn new(
         handle: AnyWindowHandle,
         options: WindowOptions,
+        accessibility: WindowAccessibility,
         cx: &mut App,
     ) -> Result<Self> {
         let WindowOptions {
@@ -1761,10 +1765,26 @@ impl Window {
         }
 
         let accessibility_force_disabled = cx.accessibility_force_disabled;
+        let custom_provider = !accessibility_force_disabled
+            && matches!(&accessibility, WindowAccessibility::Custom(_));
+        let custom_a11y_enabled = custom_provider && cfg!(not(target_family = "wasm"));
+        let a11y_force_disabled =
+            accessibility_force_disabled || matches!(&accessibility, WindowAccessibility::Disabled);
         let a11y_active_flag = Arc::new(AtomicBool::new(false));
+        #[cfg(not(target_family = "wasm"))]
+        let use_default_accessibility = matches!(&accessibility, WindowAccessibility::Default);
 
         #[cfg(not(target_family = "wasm"))]
-        if !accessibility_force_disabled {
+        if !accessibility_force_disabled
+            && let WindowAccessibility::Custom(callbacks) = accessibility
+        {
+            // The caller owns semantic generation, so install no GPUI callbacks or tasks.
+            platform_window.a11y_init(callbacks);
+            platform_window.a11y_update_window_bounds();
+        }
+
+        #[cfg(not(target_family = "wasm"))]
+        if !accessibility_force_disabled && use_default_accessibility {
             let mut initial_root_node = accesskit::Node::new(accesskit::Role::Window);
             if let Some(title) = &initial_window_title {
                 initial_root_node.set_label(title.to_string());
@@ -1826,6 +1846,7 @@ impl Window {
                     })
                 },
             });
+            platform_window.a11y_update_window_bounds();
 
             // A11y can be activated at any time, and so we cannot compute a
             // correct `TreeUpdate` on-demand. When this happens, we return a
@@ -2532,9 +2553,11 @@ impl Window {
             inspector: None,
             #[cfg(feature = "profiler")]
             debug_frame_overlay: crate::debug_overlay::DebugFrameOverlay::new(),
+            custom_a11y_enabled,
             a11y: A11y::new(
                 a11y_active_flag,
-                accessibility_force_disabled,
+                a11y_force_disabled,
+                custom_provider,
                 initial_window_title,
             ),
         })
@@ -3189,6 +3212,9 @@ impl Window {
         self.last_window_bounds = self.platform_window.window_bounds();
         cx.sync_window_update_entry(self);
         self.mouse_position = self.platform_window.mouse_position();
+        if !self.a11y.is_force_disabled() {
+            self.platform_window.a11y_update_window_bounds();
+        }
 
         self.refresh();
 
@@ -3427,6 +3453,9 @@ impl Window {
     pub fn set_client_inset(&mut self, inset: Pixels) {
         self.client_inset = Some(inset);
         self.platform_window.set_client_inset(inset);
+        if !self.a11y.is_force_disabled() {
+            self.platform_window.a11y_update_window_bounds();
+        }
     }
 
     /// Sets the client-drawn corner radii so platform effects can match the window's shape.
@@ -7562,9 +7591,21 @@ impl Window {
         self.platform_window.play_system_bell()
     }
 
-    /// Returns whether accessibility support is enabled for this window.
+    /// Publishes a caller-owned AccessKit tree update when this window was opened
+    /// with [`WindowAccessibility::Custom`] and accessibility is not globally disabled.
     ///
-    /// This is false when the app was created with [`crate::Application::new_inaccessible`].
+    /// Custom mode disables GPUI's element-tree builder so the two publishers cannot
+    /// compete for the same native adapter. Other modes safely ignore this call.
+    pub fn update_custom_a11y_tree(&self, tree_update: accesskit::TreeUpdate) {
+        if self.custom_a11y_enabled && !self.a11y.is_force_disabled() {
+            self.platform_window.a11y_tree_update(tree_update);
+        }
+    }
+
+    /// Returns whether GPUI's element-tree accessibility support is enabled for this window.
+    ///
+    /// This is false when the app was created with [`crate::Application::new_inaccessible`],
+    /// or when the window uses [`WindowAccessibility::Disabled`] or [`WindowAccessibility::Custom`].
     /// Unlike [`Self::is_a11y_active`], this does not depend on whether assistive
     /// technology is currently connected, so it can be used to gate subscriptions
     /// that are only needed for accessibility.
@@ -7572,9 +7613,10 @@ impl Window {
         self.a11y.is_enabled()
     }
 
-    /// Returns whether accessibility features are active for this frame,
+    /// Returns whether GPUI's element-tree accessibility features are active for this frame,
     /// i.e. whether assistive technology (such as a screen reader) is
-    /// connected and an accessibility tree is being built.
+    /// connected and an accessibility tree is being built. This is always false for disabled
+    /// and custom-provider windows; custom providers manage their own activation state.
     ///
     /// Use this to skip computing data during rendering that is only
     /// observable through the accessibility tree. When accessibility is

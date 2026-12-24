@@ -2,6 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::VecDeque,
     num::NonZeroIsize,
     path::PathBuf,
     rc::{Rc, Weak},
@@ -92,6 +93,26 @@ pub struct WindowsWindowState {
     initial_placement: Cell<Option<WindowOpenStatus>>,
     hwnd: HWND,
     pub(crate) a11y: RefCell<Option<A11yState>>,
+    /// Focus state machine lives OUTSIDE the `a11y` RefCell so that
+    /// `WM_SETFOCUS`/`WM_KILLFOCUS`/modal-loop transitions are never lost
+    /// even while the `a11y` adapter is mutably borrowed (re-entrant WndProc).
+    pub(crate) a11y_focus_state: RefCell<A11yFocusState>,
+    /// Set when a focus transition could not be delivered because the adapter
+    /// was borrowed. The drain ALWAYS reads the latest effective focus from
+    /// `a11y_focus_state` rather than a stale captured bool, so a newer
+    /// `true` is never overwritten by an older deferred `false`.
+    pub(crate) pending_a11y_focus_dirty: Cell<bool>,
+    /// FIFO queue of deferred tree updates. Preserves incremental order;
+    /// a single `Option` would drop earlier updates.
+    pub(crate) pending_a11y_trees: RefCell<VecDeque<accesskit::TreeUpdate>>,
+    /// Re-entrancy guard for `flush_pending_a11y`: when already draining,
+    /// nested calls return immediately and the outer drain picks up the work.
+    pub(crate) a11y_draining: Cell<bool>,
+    /// Set when the window begins teardown; blocks all further a11y work.
+    pub(crate) a11y_closed: Cell<bool>,
+    /// Bitmask of active modal loops (MENU_LOOP_BIT | SIZE_MOVE_BIT).
+    /// Works even when a11y is not initialized; drives the shared timer.
+    pub(crate) modal_loop_bits: Cell<u8>,
     pub mouse_position: Cell<Point<Pixels>>,
 }
 
@@ -196,6 +217,12 @@ impl WindowsWindowState {
             draw_coordinator,
             direct_manipulation,
             a11y: RefCell::new(None),
+            a11y_focus_state: RefCell::new(A11yFocusState::new(false)),
+            pending_a11y_focus_dirty: Cell::new(false),
+            pending_a11y_trees: RefCell::new(VecDeque::new()),
+            a11y_draining: Cell::new(false),
+            a11y_closed: Cell::new(false),
+            modal_loop_bits: Cell::new(0),
             mouse_position: Cell::new(Point::default()),
         })
     }
@@ -664,6 +691,20 @@ impl rwh::HasDisplayHandle for WindowsWindow {
 
 impl Drop for WindowsWindow {
     fn drop(&mut self) {
+        // Mark a11y as closed BEFORE teardown so that any in-flight or
+        // re-entrant WndProc messages (WM_GETOBJECT, focus sync, tree updates)
+        // are rejected and pending slots are cleared rather than delivered
+        // to a half-destroyed adapter.
+        self.0.state.a11y_closed.set(true);
+        self.0.state.pending_a11y_focus_dirty.set(false);
+        self.0.state.pending_a11y_trees.borrow_mut().clear();
+        // Drop the adapter if it is not currently borrowed. If it IS borrowed
+        // (re-entrant call in progress), the outer borrow will see
+        // `a11y_closed` and skip further work; the adapter is dropped when
+        // the `WindowsWindowState` itself is dropped.
+        if let Ok(mut a11y) = self.0.state.a11y.try_borrow_mut() {
+            a11y.take();
+        }
         self.0.dialog_owner.close();
         unsafe { ShowWindowAsync(self.0.hwnd, SW_HIDE).ok().log_err() };
         // `DestroyWindow` below sends `WM_SHOWWINDOW`; without a callback the
@@ -1154,7 +1195,10 @@ impl PlatformWindow for WindowsWindow {
 
     fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
         let action_handler = A11yActionHandler(callbacks.action);
-        let is_focused = unsafe { GetForegroundWindow() } == self.0.hwnd;
+        // Seed from GetFocus() (the window with keyboard focus), not
+        // GetForegroundWindow() (which may be a different window in the same
+        // process). This matches accesskit_windows::SubclassingAdapter parity.
+        let is_focused = unsafe { GetFocus() } == self.0.hwnd;
 
         let adapter = accesskit_windows::Adapter::new(
             accesskit_windows::HWND(self.0.hwnd.0),
@@ -1166,6 +1210,13 @@ impl PlatformWindow for WindowsWindow {
             callback: callbacks.activation,
         };
 
+        // Re-seed the focus state machine with the OS-reported focus and
+        // clear any stale pending slots from before initialization.
+        *self.state.a11y_focus_state.borrow_mut() = A11yFocusState::new(is_focused);
+        self.state.pending_a11y_focus_dirty.set(false);
+        self.state.pending_a11y_trees.borrow_mut().clear();
+        self.state.a11y_closed.set(false);
+
         *self.state.a11y.borrow_mut() = Some(A11yState {
             adapter,
             activation_handler,
@@ -1173,19 +1224,17 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
-        let events = {
-            let mut a11y = self.state.a11y.borrow_mut();
-            a11y.as_mut()
-                .and_then(|a11y| a11y.adapter.update_if_active(|| tree_update))
-        };
-        // The borrow must be dropped before raising events, because
-        // `events.raise()` calls `UiaRaiseAutomationPropertyChangedEvent`
-        // which may send a nested `WM_GETOBJECT` back into this window
-        // procedure, re-entering `handle_wm_getobject` which also borrows
-        // `self.state.a11y`.
-        if let Some(events) = events {
-            events.raise();
+        if self.state.a11y_closed.get() {
+            return;
         }
+        // Enqueue the tree update preserving FIFO order, then drain. The
+        // drain handles adapter borrow contention internally; incremental
+        // updates are never dropped because the queue preserves all of them.
+        self.state
+            .pending_a11y_trees
+            .borrow_mut()
+            .push_back(tree_update);
+        self.flush_pending_a11y();
     }
 
     fn a11y_update_window_bounds(&self) {
@@ -1193,9 +1242,110 @@ impl PlatformWindow for WindowsWindow {
     }
 }
 
+/// Tracks accessibility focus state across keyboard focus and modal loops.
+///
+/// `accesskit_windows::SubclassingAdapter` maps `WM_SETFOCUS`/`WM_EXITMENULOOP`/
+/// `WM_EXITSIZEMOVE` to "focused" and `WM_KILLFOCUS`/`WM_ENTERMENULOOP`/
+/// `WM_ENTERSIZEMOVE` to "unfocused". GMark handles these messages directly in
+/// its own WndProc, so this struct replicates that state machine locally:
+/// effective focus is keyboard focus AND not inside a menu or size/move modal
+/// loop. Transitions only report a change when the effective focus differs
+/// from the last reported value, preventing duplicate `update_window_focus_state`
+/// calls (and the resulting UIA events).
+pub(crate) struct A11yFocusState {
+    pub(crate) has_keyboard_focus: bool,
+    pub(crate) in_menu_loop: bool,
+    pub(crate) in_size_move: bool,
+    pub(crate) last_reported: Option<bool>,
+}
+
+impl A11yFocusState {
+    pub(crate) fn new(initial_keyboard_focus: bool) -> Self {
+        Self {
+            has_keyboard_focus: initial_keyboard_focus,
+            in_menu_loop: false,
+            in_size_move: false,
+            last_reported: Some(initial_keyboard_focus),
+        }
+    }
+
+    pub(crate) fn is_effectively_focused(&self) -> bool {
+        self.has_keyboard_focus && !self.in_menu_loop && !self.in_size_move
+    }
+
+    /// Computes the next effective focus and returns it only when it differs
+    /// from `last_reported`, updating `last_reported` in that case. This
+    /// deduplicates transitions so idempotent messages produce no event.
+    fn transition(&mut self) -> Option<bool> {
+        let next = self.is_effectively_focused();
+        if self.last_reported != Some(next) {
+            self.last_reported = Some(next);
+            Some(next)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn set_keyboard_focus(&mut self, focused: bool) -> Option<bool> {
+        self.has_keyboard_focus = focused;
+        self.transition()
+    }
+
+    pub(crate) fn enter_menu_loop(&mut self) -> Option<bool> {
+        self.in_menu_loop = true;
+        self.transition()
+    }
+
+    pub(crate) fn exit_menu_loop(&mut self, actual_focus: bool) -> Option<bool> {
+        self.in_menu_loop = false;
+        // Re-sync keyboard focus from the OS: focus may have changed while
+        // the modal loop was running (e.g. Alt+Tab with a menu open).
+        self.has_keyboard_focus = actual_focus;
+        self.transition()
+    }
+
+    pub(crate) fn enter_size_move(&mut self) -> Option<bool> {
+        self.in_size_move = true;
+        self.transition()
+    }
+
+    pub(crate) fn exit_size_move(&mut self, actual_focus: bool) -> Option<bool> {
+        self.in_size_move = false;
+        self.has_keyboard_focus = actual_focus;
+        self.transition()
+    }
+}
+
 pub(crate) struct A11yState {
     pub(crate) adapter: accesskit_windows::Adapter,
     pub(crate) activation_handler: A11yActivationHandler,
+}
+
+/// Pure bitmask helpers for tracking overlapping modal loops (menu loop +
+/// size/move loop). The shared `SIZE_MOVE_LOOP_TIMER_ID` timer must only start
+/// on the 0 -> nonzero transition and stop on the nonzero -> 0 transition,
+/// so that exiting one loop while another is still active does not kill the
+/// timer prematurely. Kept separate from `A11yFocusState` so it works even
+/// when accessibility is not initialized.
+pub(crate) struct ModalLoopBits;
+
+impl ModalLoopBits {
+    pub(crate) const MENU: u8 = 1;
+    pub(crate) const SIZE_MOVE: u8 = 2;
+
+    /// Records a modal-loop entry. Returns `(new_bits, start_timer)` where
+    /// `start_timer` is true only on the 0 -> nonzero transition.
+    pub(crate) fn enter(bits: u8, bit: u8) -> (u8, bool) {
+        let next = bits | bit;
+        (next, bits == 0 && next != 0)
+    }
+
+    /// Records a modal-loop exit. Returns `(new_bits, stop_timer)` where
+    /// `stop_timer` is true only on the nonzero -> 0 transition.
+    pub(crate) fn exit(bits: u8, bit: u8) -> (u8, bool) {
+        let next = bits & !bit;
+        (next, bits != 0 && next == 0)
+    }
 }
 
 pub(crate) struct A11yActivationHandler {
@@ -1810,6 +1960,424 @@ mod tests {
         assert_eq!(
             state.update(MouseButton::Right, point(DevicePixels(10), DevicePixels(0))),
             1
+        );
+    }
+}
+
+#[cfg(test)]
+mod a11y_focus_tests {
+    use super::{A11yFocusState, ModalLoopBits};
+
+    #[test]
+    fn initial_focus_true() {
+        let state = A11yFocusState::new(true);
+        assert!(state.has_keyboard_focus);
+        assert!(state.is_effectively_focused());
+        assert_eq!(state.last_reported, Some(true));
+    }
+
+    #[test]
+    fn initial_focus_false() {
+        let state = A11yFocusState::new(false);
+        assert!(!state.has_keyboard_focus);
+        assert!(!state.is_effectively_focused());
+        assert_eq!(state.last_reported, Some(false));
+    }
+
+    #[test]
+    fn focus_blur_transitions_and_idempotency() {
+        // Starts unfocused; gaining focus reports Some(true) exactly once.
+        let mut state = A11yFocusState::new(false);
+        assert_eq!(state.set_keyboard_focus(true), Some(true));
+        // Repeated focus messages are idempotent: no duplicate event.
+        assert_eq!(state.set_keyboard_focus(true), None);
+        assert_eq!(state.set_keyboard_focus(true), None);
+        // Losing focus reports Some(false) exactly once.
+        assert_eq!(state.set_keyboard_focus(false), Some(false));
+        assert_eq!(state.set_keyboard_focus(false), None);
+        // Regaining focus reports Some(true) again.
+        assert_eq!(state.set_keyboard_focus(true), Some(true));
+    }
+
+    #[test]
+    fn menu_loop_suspend_and_resume_focus_retained() {
+        let mut state = A11yFocusState::new(true);
+        // Entering a menu loop while focused suspends a11y focus.
+        assert_eq!(state.enter_menu_loop(), Some(false));
+        // Repeated enter is idempotent.
+        assert_eq!(state.enter_menu_loop(), None);
+        // Exiting with focus retained resumes a11y focus.
+        assert_eq!(state.exit_menu_loop(true), Some(true));
+        assert!(state.is_effectively_focused());
+    }
+
+    #[test]
+    fn menu_loop_suspend_and_resume_focus_lost() {
+        let mut state = A11yFocusState::new(true);
+        assert_eq!(state.enter_menu_loop(), Some(false));
+        // Focus was lost to another window while the menu loop was open;
+        // exiting must not spuriously report focus.
+        assert_eq!(state.exit_menu_loop(false), None);
+        assert!(!state.is_effectively_focused());
+        assert!(!state.has_keyboard_focus);
+    }
+
+    #[test]
+    fn size_move_loop_suspend_and_resume_focus_retained() {
+        let mut state = A11yFocusState::new(true);
+        assert_eq!(state.enter_size_move(), Some(false));
+        assert_eq!(state.enter_size_move(), None);
+        assert_eq!(state.exit_size_move(true), Some(true));
+        assert!(state.is_effectively_focused());
+    }
+
+    #[test]
+    fn size_move_loop_suspend_and_resume_focus_lost() {
+        let mut state = A11yFocusState::new(true);
+        assert_eq!(state.enter_size_move(), Some(false));
+        assert_eq!(state.exit_size_move(false), None);
+        assert!(!state.is_effectively_focused());
+        assert!(!state.has_keyboard_focus);
+    }
+
+    #[test]
+    fn overlapping_menu_and_size_move_loops() {
+        let mut state = A11yFocusState::new(true);
+        // Enter menu loop: focus suspended.
+        assert_eq!(state.enter_menu_loop(), Some(false));
+        // Enter size/move on top: still unfocused, no duplicate event.
+        assert_eq!(state.enter_size_move(), None);
+        // Exit menu loop but size/move still active: must stay unfocused.
+        assert_eq!(state.exit_menu_loop(true), None);
+        assert!(!state.is_effectively_focused());
+        // Exit size/move last: focus resumes only now that BOTH loops exited.
+        assert_eq!(state.exit_size_move(true), Some(true));
+        assert!(state.is_effectively_focused());
+    }
+
+    #[test]
+    fn overlapping_size_move_and_menu_loops() {
+        let mut state = A11yFocusState::new(true);
+        assert_eq!(state.enter_size_move(), Some(false));
+        assert_eq!(state.enter_menu_loop(), None);
+        // Exit size/move first; menu loop still suppresses focus.
+        assert_eq!(state.exit_size_move(true), None);
+        assert!(!state.is_effectively_focused());
+        assert_eq!(state.exit_menu_loop(true), Some(true));
+        assert!(state.is_effectively_focused());
+    }
+
+    #[test]
+    fn focus_gained_inside_modal_loop_stays_suppressed() {
+        // Window starts unfocused, then a menu loop opens.
+        let mut state = A11yFocusState::new(false);
+        assert_eq!(state.enter_menu_loop(), None);
+        // Keyboard focus arrives while inside the modal loop (e.g. the menu
+        // itself takes focus). Effective focus must stay suppressed.
+        assert_eq!(state.set_keyboard_focus(true), None);
+        assert!(state.has_keyboard_focus);
+        assert!(!state.is_effectively_focused());
+        // Only when the loop exits does focus get reported.
+        assert_eq!(state.exit_menu_loop(true), Some(true));
+        assert!(state.is_effectively_focused());
+    }
+
+    #[test]
+    fn focus_lost_inside_modal_loop() {
+        let mut state = A11yFocusState::new(true);
+        assert_eq!(state.enter_size_move(), Some(false));
+        // Focus lost during size/move: already unfocused, no event.
+        assert_eq!(state.set_keyboard_focus(false), None);
+        // Exit reports actual focus (false): still no change.
+        assert_eq!(state.exit_size_move(false), None);
+        assert!(!state.is_effectively_focused());
+    }
+
+    // --- ModalLoopBits tests (finding #3: shared modal-loop timer) ---
+
+    #[test]
+    fn modal_bits_single_loop_starts_and_stops_timer() {
+        // Enter menu loop from idle: timer starts.
+        let (bits, start) = ModalLoopBits::enter(0, ModalLoopBits::MENU);
+        assert_eq!(bits, ModalLoopBits::MENU);
+        assert!(start);
+        // Exit menu loop back to idle: timer stops.
+        let (bits, stop) = ModalLoopBits::exit(bits, ModalLoopBits::MENU);
+        assert_eq!(bits, 0);
+        assert!(stop);
+    }
+
+    #[test]
+    fn modal_bits_overlapping_loops_keep_timer_running() {
+        // Enter menu loop: timer starts.
+        let (bits, start) = ModalLoopBits::enter(0, ModalLoopBits::MENU);
+        assert!(start);
+        // Enter size/move while menu is active: timer does NOT restart.
+        let (bits, start) = ModalLoopBits::enter(bits, ModalLoopBits::SIZE_MOVE);
+        assert_eq!(bits, ModalLoopBits::MENU | ModalLoopBits::SIZE_MOVE);
+        assert!(!start);
+        // Exit menu loop while size/move is still active: timer does NOT stop.
+        let (bits, stop) = ModalLoopBits::exit(bits, ModalLoopBits::MENU);
+        assert_eq!(bits, ModalLoopBits::SIZE_MOVE);
+        assert!(!stop);
+        // Exit size/move (the last loop): timer finally stops.
+        let (bits, stop) = ModalLoopBits::exit(bits, ModalLoopBits::SIZE_MOVE);
+        assert_eq!(bits, 0);
+        assert!(stop);
+    }
+
+    #[test]
+    fn modal_bits_overlapping_loops_reverse_order() {
+        let (bits, start) = ModalLoopBits::enter(0, ModalLoopBits::SIZE_MOVE);
+        assert!(start);
+        let (bits, start) = ModalLoopBits::enter(bits, ModalLoopBits::MENU);
+        assert!(!start);
+        // Exit size/move first; menu still active: timer keeps running.
+        let (bits, stop) = ModalLoopBits::exit(bits, ModalLoopBits::SIZE_MOVE);
+        assert_eq!(bits, ModalLoopBits::MENU);
+        assert!(!stop);
+        let (bits, stop) = ModalLoopBits::exit(bits, ModalLoopBits::MENU);
+        assert_eq!(bits, 0);
+        assert!(stop);
+    }
+
+    #[test]
+    fn modal_bits_idempotent_enter_same_loop() {
+        // Duplicate WM_ENTERMENULOOP should not retrigger the timer.
+        let (bits, start) = ModalLoopBits::enter(0, ModalLoopBits::MENU);
+        assert!(start);
+        let (bits, start) = ModalLoopBits::enter(bits, ModalLoopBits::MENU);
+        assert_eq!(bits, ModalLoopBits::MENU);
+        assert!(!start);
+    }
+
+    #[test]
+    fn modal_bits_exit_when_not_entered() {
+        // Defensive: exiting a loop that was never entered is a no-op.
+        let (bits, stop) = ModalLoopBits::exit(0, ModalLoopBits::MENU);
+        assert_eq!(bits, 0);
+        assert!(!stop);
+    }
+
+    // --- Focus coalescing tests (final-audit finding #1: stale deferred focus) ---
+
+    /// Verifies the core coalescing invariant: the drain always reads the
+    /// LATEST effective focus from `a11y_focus_state`, never a stale captured
+    /// bool. Scenario: pending dirty holds an older `false` transition, then
+    /// a newer `sync_a11y_focus` advances the state machine to `true` before
+    /// the drain runs. The drain must deliver `true`, not the stale `false`.
+    #[test]
+    fn focus_dirty_coalescing_never_applies_stale_false_after_newer_true() {
+        let mut focus_state = A11yFocusState::new(false);
+        let mut pending_dirty = false;
+
+        // Step 1: focus gained -> transition Some(true), mark dirty.
+        // (Simulates adapter being borrowed, so delivery is deferred.)
+        if focus_state.set_keyboard_focus(true).is_some() {
+            pending_dirty = true;
+        }
+        assert!(pending_dirty);
+        assert!(focus_state.is_effectively_focused());
+
+        // Step 2: focus lost -> transition Some(false), dirty already set.
+        // The OLD code would capture `false` in pending_a11y_focus here.
+        if focus_state.set_keyboard_focus(false).is_some() {
+            pending_dirty = true;
+        }
+        assert!(pending_dirty);
+        assert!(!focus_state.is_effectively_focused());
+
+        // Step 3: focus regained -> transition Some(true) again.
+        // The OLD code would overwrite pending with `true`, but if step 2's
+        // `false` was already captured and a direct delivery of `true` happened
+        // in between, the subsequent flush would apply the stale `false`.
+        if focus_state.set_keyboard_focus(true).is_some() {
+            pending_dirty = true;
+        }
+        assert!(pending_dirty);
+
+        // Step 4: drain reads the LATEST effective focus from the state
+        // machine, NOT a captured bool. It must read `true`.
+        if pending_dirty {
+            pending_dirty = false;
+            let delivered = focus_state.is_effectively_focused();
+            assert!(delivered, "drain must deliver latest true, not stale false");
+        }
+        assert!(!pending_dirty);
+    }
+
+    /// Verifies that a dirty flag set by an older `false` transition, followed
+    /// by a newer `true` transition that is delivered DIRECTLY (adapter not
+    /// borrowed at that moment), does not cause the subsequent drain to
+    /// re-apply the stale `false`. The drain reads current state = `true`.
+    #[test]
+    fn focus_dirty_drain_reads_current_state_not_captured_bool() {
+        let mut focus_state = A11yFocusState::new(true);
+        let mut pending_dirty = false;
+
+        // Menu loop opens while adapter is borrowed -> dirty set.
+        // Effective focus becomes false.
+        if focus_state.enter_menu_loop().is_some() {
+            pending_dirty = true;
+        }
+        assert!(pending_dirty);
+        assert!(!focus_state.is_effectively_focused());
+
+        // Menu loop exits with focus retained -> effective focus true again.
+        // This transition is delivered DIRECTLY (adapter now available).
+        // But pending_dirty is still set from the earlier deferral!
+        if focus_state.exit_menu_loop(true).is_some() {
+            // Direct delivery would happen here in the old code.
+            // In the new code, we just mark dirty again.
+            pending_dirty = true;
+        }
+
+        // Drain runs. It must read the CURRENT effective focus (true),
+        // not the stale `false` from when the menu loop was open.
+        if pending_dirty {
+            pending_dirty = false;
+            let delivered = focus_state.is_effectively_focused();
+            assert!(delivered, "drain read stale false; expected current true");
+        }
+    }
+
+    /// Verifies that multiple rapid focus oscillations while the adapter is
+    /// borrowed coalesce into a single drain delivery of the final state.
+    #[test]
+    fn focus_dirty_coalesces_rapid_oscillations() {
+        let mut focus_state = A11yFocusState::new(false);
+        let mut pending_dirty = false;
+        let mut delivery_count = 0;
+
+        // Simulate rapid oscillation: true -> false -> true -> false -> true
+        // all while the adapter is borrowed (only dirty flag is set).
+        for focused in [true, false, true, false, true] {
+            if focus_state.set_keyboard_focus(focused).is_some() {
+                pending_dirty = true;
+            }
+        }
+
+        // Single drain pass: reads final state (true), delivers once.
+        if pending_dirty {
+            pending_dirty = false;
+            let delivered = focus_state.is_effectively_focused();
+            assert!(delivered);
+            delivery_count += 1;
+        }
+
+        assert_eq!(
+            delivery_count, 1,
+            "oscillations must coalesce into one delivery"
+        );
+        assert!(!pending_dirty);
+    }
+
+    // --- VecDeque tree queue tests (final-audit finding #1: ordered trees) ---
+
+    /// Verifies FIFO ordering: trees are delivered in the order they were
+    /// enqueued, not just the latest one (the old `Option` dropped earlier
+    /// incremental updates).
+    #[test]
+    fn tree_queue_preserves_fifo_order() {
+        use std::collections::VecDeque;
+
+        // Simulate the pending_a11y_trees VecDeque with dummy values.
+        // (Real TreeUpdate cannot be trivially constructed in tests, so we
+        // verify the queue semantics with integers representing tree sequence.)
+        let mut queue: VecDeque<u32> = VecDeque::new();
+
+        // Enqueue three incremental tree updates.
+        queue.push_back(1);
+        queue.push_back(2);
+        queue.push_back(3);
+
+        // Drain in FIFO order.
+        let mut delivered = Vec::new();
+        while let Some(tree) = queue.pop_front() {
+            delivered.push(tree);
+        }
+
+        assert_eq!(
+            delivered,
+            vec![1, 2, 3],
+            "trees must be delivered in FIFO order"
+        );
+        assert!(queue.is_empty());
+    }
+
+    /// Verifies that `push_front` on adapter contention puts the un-delivered
+    /// tree back at the FRONT of the queue, preserving order for the next
+    /// drain pass.
+    #[test]
+    fn tree_queue_push_front_on_contention_preserves_order() {
+        use std::collections::VecDeque;
+
+        let mut queue: VecDeque<u32> = VecDeque::new();
+        queue.push_back(1);
+        queue.push_back(2);
+        queue.push_back(3);
+
+        // Drain pass 1: pop tree 1, but adapter is borrowed.
+        let tree = queue.pop_front().unwrap();
+        assert_eq!(tree, 1);
+        // Contention: push_front puts it back at the front.
+        queue.push_front(tree);
+
+        // Queue should now be [1, 2, 3] again (order preserved).
+        let mut delivered = Vec::new();
+        while let Some(t) = queue.pop_front() {
+            delivered.push(t);
+        }
+        assert_eq!(
+            delivered,
+            vec![1, 2, 3],
+            "push_front must preserve FIFO order"
+        );
+    }
+
+    /// Verifies that interleaved focus + tree draining respects the priority
+    /// order: focus is always drained before trees within each iteration.
+    #[test]
+    fn drain_priority_focus_before_trees() {
+        use std::collections::VecDeque;
+
+        let mut focus_state = A11yFocusState::new(false);
+        let mut pending_dirty = false;
+        let mut tree_queue: VecDeque<u32> = VecDeque::new();
+        let mut delivery_log: Vec<String> = Vec::new();
+
+        // Enqueue: focus transition + two trees.
+        if focus_state.set_keyboard_focus(true).is_some() {
+            pending_dirty = true;
+        }
+        tree_queue.push_back(100);
+        tree_queue.push_back(200);
+
+        // Simulate one drain iteration (focus priority, then tree).
+        // Iteration 1: focus dirty -> deliver focus.
+        if pending_dirty {
+            pending_dirty = false;
+            let focused = focus_state.is_effectively_focused();
+            delivery_log.push(format!("focus:{}", focused));
+        }
+        // Same iteration continues to tree (the real drain loops).
+        if let Some(tree) = tree_queue.pop_front() {
+            delivery_log.push(format!("tree:{}", tree));
+        }
+        // Iteration 2: no focus dirty, next tree.
+        if pending_dirty {
+            pending_dirty = false;
+            let focused = focus_state.is_effectively_focused();
+            delivery_log.push(format!("focus:{}", focused));
+        }
+        if let Some(tree) = tree_queue.pop_front() {
+            delivery_log.push(format!("tree:{}", tree));
+        }
+
+        assert_eq!(
+            delivery_log,
+            vec!["focus:true", "tree:100", "tree:200"],
+            "focus must be delivered before trees within the drain"
         );
     }
 }

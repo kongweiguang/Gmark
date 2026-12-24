@@ -185,6 +185,15 @@ impl AgentState {
     }
 }
 
+/// Converts the presentation state into the update window's semantic DTO.
+fn snapshot_for_state(state: &AgentState) -> accessibility::Snapshot {
+    accessibility::Snapshot {
+        phase: state.label().to_owned(),
+        message: state.message().to_owned(),
+        failure: state.is_failure(),
+    }
+}
+
 /// Result of one bounded progress-file poll.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProgressRead {
@@ -238,7 +247,7 @@ fn format_progress_error(error: UpdateCoreError) -> String {
 /// Runs the UI process and returns a process exit code suitable for `main`.
 pub fn run(args: AgentArgs) -> i32 {
     let progress_path = args.progress_path;
-    let app = gpui_platform::application();
+    let app = gpui_platform::application().with_quit_mode(gpui::QuitMode::LastWindowClosed);
     let exit_code = Arc::new(AtomicI32::new(0));
     let exit_code_for_app = exit_code.clone();
     app.run(move |cx: &mut App| {
@@ -254,13 +263,24 @@ pub fn run(args: AgentArgs) -> i32 {
             app_id: Some("com.kongweiguang.gmark.update-agent".to_owned()),
             ..WindowOptions::default()
         };
+        let initial_a11y_snapshot = snapshot_for_state(&AgentState::waiting());
+        let (a11y_bridge, window_a11y) = accessibility::Bridge::prepare(initial_a11y_snapshot);
         let progress_path_for_window = progress_path.clone();
-        let handle = cx.open_window(options, move |window, cx| {
+        let handle = cx.open_window_with_accessibility(options, window_a11y, move |window, cx| {
             // The helper owns installation and cancellation. Closing this
             // feedback process is presentation-only and must never write a
             // cancellation marker or otherwise signal the helper.
             window.on_window_should_close(cx, |_window, _cx| true);
-            cx.new(|cx| UpdateAgentWindow::new(progress_path_for_window, window, cx))
+            let agent = cx.new(|cx| UpdateAgentWindow::new(progress_path_for_window, cx));
+            a11y_bridge.publish(window, snapshot_for_state(&agent.read(cx).state));
+            let bridge = a11y_bridge.clone();
+            window
+                .observe(&agent, cx, move |view, window, cx| {
+                    let snapshot = view.read(cx).accessibility_snapshot();
+                    bridge.publish(window, snapshot);
+                })
+                .detach();
+            agent
         });
         if let Err(error) = handle {
             eprintln!("failed to open update feedback window: {error}");
@@ -275,24 +295,16 @@ struct UpdateAgentWindow {
     progress_path: PathBuf,
     state: AgentState,
     observed_state: Option<AgentState>,
-    accessibility: Option<accessibility::Bridge>,
     poll_task: Option<gpui::Task<()>>,
 }
 
 impl UpdateAgentWindow {
-    fn new(progress_path: PathBuf, window: &Window, cx: &mut Context<Self>) -> Self {
+    /// Starts polling without owning a native adapter; the window observer publishes state.
+    fn new(progress_path: PathBuf, cx: &mut Context<Self>) -> Self {
         let mut window = Self {
             progress_path,
             state: AgentState::waiting(),
             observed_state: None,
-            accessibility: accessibility::Bridge::new(
-                window,
-                accessibility::Snapshot {
-                    phase: "Waiting".to_owned(),
-                    message: "Waiting for the update helper…".to_owned(),
-                    failure: false,
-                },
-            ),
             poll_task: None,
         };
         window.start_polling(cx);
@@ -321,6 +333,12 @@ impl UpdateAgentWindow {
         }));
     }
 
+    /// Builds the semantic snapshot published by the window observer.
+    fn accessibility_snapshot(&self) -> accessibility::Snapshot {
+        snapshot_for_state(&self.state)
+    }
+
+    /// Applies one poll result; `cx.notify()` drives accessibility publication.
     fn apply_read(&mut self, read: ProgressRead, cx: &mut Context<Self>) {
         let state = read.state();
         if self.observed_state.as_ref() == Some(&state) {
@@ -328,13 +346,6 @@ impl UpdateAgentWindow {
         }
         self.observed_state = Some(state.clone());
         self.state = state;
-        if let Some(bridge) = self.accessibility.as_mut() {
-            bridge.update(accessibility::Snapshot {
-                phase: self.state.label().to_owned(),
-                message: self.state.message().to_owned(),
-                failure: self.state.is_failure(),
-            });
-        }
         if self.state.is_success() {
             let entity = cx.entity().downgrade();
             cx.spawn(async move |_this, cx| {

@@ -55,8 +55,6 @@ dependencies = [
 [[package]]
 name = "accesskit_macos"
 version = "0.26.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce02dc63b43f0c9296af9ac946312a2dc8814427d7a64d2d600971dac55b6076"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -4339,9 +4337,6 @@ name = "gmark"
 version = "0.2.27"
 dependencies = [
  "accesskit",
- "accesskit_macos",
- "accesskit_unix",
- "accesskit_windows",
  "anyhow",
  "base64 0.22.1",
  "chromiumoxide",
@@ -4380,7 +4375,6 @@ dependencies = [
  "notify-debouncer-full",
  "png 0.18.1",
  "pulldown-cmark",
- "raw-window-handle",
  "regex",
  "reqwest 0.13.4",
  "resvg 0.46.0",
@@ -5707,8 +5701,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-macos"
 version = "0.3.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23eeb64494000782e17b0ae0ec2c402ba7d76e5918a6af4759e60094fc8d6dcf"
 dependencies = [
  "accesskit",
  "accesskit_macos",

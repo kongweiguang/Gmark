@@ -7,9 +7,15 @@ use super::{
 use crate::app::document_service::DocumentService;
 use crate::recovery::{RecoveryJournal, RecoverySelection, load_recovery_documents};
 use gmark_document::SourceDocument;
-use gmark_document_core::{SourceSelection, TextEncoding};
+use gmark_document_core::{FormatId, SourceSelection, TextEncoding};
 use gmark_paged_document::ProbeOptions;
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 /// 恢复编码只能在原文件基线指纹一致且探测结果一致时沿用；
 /// 文件变化后必须降级为另存并给出明确提示，禁止默认 UTF-8 覆盖。
@@ -88,4 +94,172 @@ fn paged_base_changed_notice_names_retained_journal_without_fake_recovery() {
         "notice={en}"
     );
     assert!(en.contains("large.large-journal"), "notice={en}");
+}
+
+#[test]
+fn open_window_placeholder_snapshot_checks_every_combination() {
+    for tab_count in [0, 1, 2] {
+        for has_path in [false, true] {
+            for dirty in [false, true] {
+                for has_modal in [false, true] {
+                    for has_workspace in [false, true] {
+                        let expected =
+                            tab_count == 1 && !has_path && !dirty && !has_modal && !has_workspace;
+                        assert_eq!(
+                            super::is_placeholder_snapshot_untouched(
+                                tab_count,
+                                has_path,
+                                dirty,
+                                has_modal,
+                                has_workspace,
+                            ),
+                            expected,
+                            "tab_count={tab_count}, has_path={has_path}, dirty={dirty}, has_modal={has_modal}, has_workspace={has_workspace}",
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Initializes the same real desktop services used by the window lifecycle tests.
+fn init_open_window_test(cx: &mut gpui::App) {
+    crate::i18n::I18nManager::init_with_language_id(cx, "en-US");
+    crate::theme::ThemeManager::init(cx);
+    gmark_ui::visual_preferences::VisualPreferencesManager::init(cx, Default::default());
+    crate::preferences::EditorSettings::init_from_preferences(cx, &Default::default());
+    crate::composition::DesktopComposition::init(cx);
+}
+
+/// Exercises the guard against a real assembled Workbench, not only its pure snapshot predicate.
+#[gpui::test]
+fn open_window_real_placeholder_retirement_preserves_touched_window(cx: &mut gpui::TestAppContext) {
+    cx.update(init_open_window_test);
+
+    let first = cx.update(|cx| {
+        super::open_editor_window(cx, String::new(), None).expect("open fresh placeholder")
+    });
+    let first_id = first.window_id();
+    let untouched = cx.update(|cx| {
+        first
+            .update(cx, |wb, window, cx| {
+                super::is_placeholder_window_untouched(wb, window.window_handle().window_id(), cx)
+            })
+            .expect("inspect fresh placeholder")
+    });
+    assert!(untouched, "a fresh untitled placeholder must be untouched");
+    assert!(cx.update(|cx| super::retire_untouched_placeholder_window(cx, Some(first))));
+    assert_eq!(cx.update(|cx| cx.windows().len()), 0);
+    assert!(
+        cx.update(
+            |cx| crate::composition::DesktopComposition::window_slots(first_id, cx).is_none()
+        ),
+        "programmatic removal must clean the window slots registry"
+    );
+
+    let touched = cx.update(|cx| {
+        super::open_editor_window(cx, String::new(), None).expect("open touched placeholder")
+    });
+    cx.update(|cx| {
+        touched
+            .update(cx, |wb, window, cx| {
+                wb.open_new_untitled_tab(None, window, cx)
+                    .expect("add a second tab");
+            })
+            .expect("touch placeholder");
+    });
+    assert!(!cx.update(|cx| super::retire_untouched_placeholder_window(cx, Some(touched))));
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+
+    cx.update(|cx| {
+        touched
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("clean up touched test window");
+    });
+}
+
+#[gpui::test]
+fn open_window_placeholder_identity_mismatch_is_not_retired(cx: &mut gpui::TestAppContext) {
+    cx.update(init_open_window_test);
+    let handle = cx.update(|cx| {
+        super::open_editor_window(cx, String::new(), None).expect("open identity placeholder")
+    });
+    assert!(cx.update(|cx| {
+        crate::composition::DesktopComposition::capture_placeholder_identity(cx, handle).is_some()
+    }));
+    let (pane_id, tab_id, old_item_id) = cx.update(|cx| {
+        handle
+            .update(cx, |wb, _, _| {
+                let (pane_id, entry) = wb
+                    .pane_tree()
+                    .all_tabs()
+                    .first()
+                    .copied()
+                    .expect("single placeholder tab");
+                (pane_id, entry.tab_id, entry.item.item_id())
+            })
+            .expect("read placeholder identity")
+    });
+
+    cx.update(|cx| {
+        handle
+            .update(cx, |wb, window, cx| {
+                let item = wb
+                    .factories()
+                    .create_item(
+                        gmark_workbench::DocumentOpenRequest::new_untitled(FormatId::MARKDOWN),
+                        window,
+                        cx,
+                    )
+                    .expect("create clean replacement item");
+                assert_ne!(item.item_id(), old_item_id);
+                let _previous = wb
+                    .replace_tab_item(pane_id, tab_id, item, window, cx)
+                    .expect("replace placeholder item");
+            })
+            .expect("replace placeholder item");
+    });
+
+    assert!(!cx.update(|cx| {
+        handle
+            .update(cx, |wb, window, cx| {
+                super::is_placeholder_window_untouched(wb, window.window_handle().window_id(), cx)
+            })
+            .expect("inspect replaced placeholder")
+    }));
+    assert!(!cx.update(|cx| super::retire_untouched_placeholder_window(cx, Some(handle))));
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+    cx.update(|cx| {
+        handle
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("clean up identity test window");
+    });
+}
+
+#[gpui::test]
+fn open_window_suppression_skips_install_and_retires_placeholder(cx: &mut gpui::TestAppContext) {
+    cx.update(init_open_window_test);
+    let handle = cx.update(|cx| {
+        super::open_editor_window(cx, String::new(), None).expect("open suppressed placeholder")
+    });
+    let flag = Arc::new(AtomicBool::new(false));
+    let suppress_if = Some(Arc::clone(&flag));
+    let install_called = std::cell::Cell::new(false);
+
+    assert!(!cx.update(|cx| super::retire_placeholder_if_suppressed(cx, handle, &suppress_if,)));
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+
+    flag.store(true, Ordering::Release);
+    let suppressed = cx.update(|cx| {
+        if super::retire_placeholder_if_suppressed(cx, handle, &suppress_if) {
+            true
+        } else {
+            install_called.set(true);
+            false
+        }
+    });
+    assert!(suppressed);
+    assert!(!install_called.get(), "stale installation must not run");
+    assert_eq!(cx.update(|cx| cx.windows().len()), 0);
 }

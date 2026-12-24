@@ -366,8 +366,10 @@ fn attach_status_and_controls(
     }
 }
 
+/// Keeps fold IDs in their own namespace, below the math action range.
 fn fold_node_id(start_line: u64) -> Option<NodeId> {
-    FIRST_FOLD_ID.checked_add(start_line).map(NodeId)
+    let id = FIRST_FOLD_ID.checked_add(start_line)?;
+    (id < FIRST_MATH_ACTION_ID).then_some(NodeId(id))
 }
 
 fn math_grid_cell_node(row: usize, column: usize) -> NodeId {

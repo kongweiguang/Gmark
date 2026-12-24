@@ -292,6 +292,11 @@ name = "line_precision"
 path = "tests/line_precision.rs"
 
 [[test]]
+name = "custom_a11y"
+path = "tests/custom_a11y.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "font_fallback"
 path = "tests/font_fallback.rs"
 required-features = ["test-support"]

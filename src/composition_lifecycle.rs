@@ -23,8 +23,8 @@ use gmark_plugin_markdown::WorkspaceMarkdownProvider;
 use gmark_workbench::chrome::UpdatePanelView;
 use gmark_workbench::workspace::{WorkspaceOpenResult, WorkspacePathOpen, WorkspaceSidebarView};
 use gmark_workbench::{
-    DetachGuard, ExternalDropHandler, NoticeLevel, PreparedSave, SaveMode, Workbench,
-    WorkbenchEvent,
+    DetachGuard, ExternalDropHandler, NoticeLevel, PaneId, PaneItemId, PreparedSave, SaveMode,
+    TabId, Workbench, WorkbenchEvent,
 };
 use gpui::{App, AppContext as _, BorrowAppContext as _, Entity, WeakEntity, Window, WindowBounds};
 
@@ -33,6 +33,7 @@ use crate::preferences::EditorSettings;
 use crate::theme::ThemeManager;
 use crate::updater::UpdateCoordinator;
 
+use super::DesktopComposition;
 use super::accessibility_wiring;
 use super::update_wiring::sync_update_panel;
 
@@ -50,6 +51,35 @@ thread_local! {
         RefCell::new(HashMap::new());
 }
 
+/// The original tab identity captured when a temporary editor window is created.
+#[derive(Clone, Copy)]
+pub(crate) struct PlaceholderIdentity {
+    pub(crate) handle: gpui::WindowHandle<Workbench>,
+    pub(crate) pane_id: PaneId,
+    pub(crate) tab_id: TabId,
+    pub(crate) item_id: PaneItemId,
+}
+
+#[derive(Default)]
+struct PlaceholderIdentityRegistry {
+    identities: HashMap<gpui::WindowId, PlaceholderIdentity>,
+}
+
+impl gpui::Global for PlaceholderIdentityRegistry {}
+
+type WindowCleanupCallback = Box<dyn FnOnce(&mut App) + 'static>;
+
+/// 进程级唯一关闭观察者及各窗口的一次性清理回调。
+///
+/// subscription 随 App 一起存活；callback 在移除前取出，避免关闭通知重入时重复执行。
+struct WindowClosedCleanupGlobal {
+    _subscription: gpui::Subscription,
+    callbacks: HashMap<gpui::WindowId, Vec<WindowCleanupCallback>>,
+    subscriptions: HashMap<gpui::WindowId, Vec<gpui::Subscription>>,
+}
+
+impl gpui::Global for WindowClosedCleanupGlobal {}
+
 /// 返回真实窗口的调度器与关闭路径共享修订栅栏，避免后台快照越过最终落盘。
 fn session_persistence_state(window: &Window) -> SessionPersistenceState {
     let window_id = window.window_handle().window_id();
@@ -57,12 +87,161 @@ fn session_persistence_state(window: &Window) -> SessionPersistenceState {
         .with(|states| states.borrow_mut().entry(window_id).or_default().clone())
 }
 
-/// 窗口关闭后移除索引；已有任务仍通过各自的 `Arc` 完成安全的过期检查。
-fn remove_session_persistence_state(window: &Window) {
-    let window_id = window.window_handle().window_id();
-    SESSION_PERSISTENCE_STATES.with(|states| {
-        states.borrow_mut().remove(&window_id);
+/// 整个 App 只安装一次 GPUI 关闭观察者，程序化 `remove_window` 也能进入同一清理路径。
+fn ensure_window_closed_hook(cx: &mut App) {
+    if cx.has_global::<WindowClosedCleanupGlobal>() {
+        return;
+    }
+    let subscription = cx.on_window_closed(move |cx, window_id| {
+        run_window_cleanup(window_id, cx);
     });
+    cx.set_global(WindowClosedCleanupGlobal {
+        _subscription: subscription,
+        callbacks: HashMap::new(),
+        subscriptions: HashMap::new(),
+    });
+}
+
+/// 登记窗口自己的注册表清理；回调与会话状态都由 `run_window_cleanup` 统一消费。
+fn register_window_cleanup(
+    window_id: gpui::WindowId,
+    callback: WindowCleanupCallback,
+    cx: &mut App,
+) {
+    ensure_window_closed_hook(cx);
+    cx.global_mut::<WindowClosedCleanupGlobal>()
+        .callbacks
+        .entry(window_id)
+        .or_default()
+        .push(callback);
+}
+
+/// Retains a window observer only until that window's cleanup runs.
+fn register_window_subscription(
+    window_id: gpui::WindowId,
+    subscription: gpui::Subscription,
+    cx: &mut App,
+) {
+    ensure_window_closed_hook(cx);
+    cx.global_mut::<WindowClosedCleanupGlobal>()
+        .subscriptions
+        .entry(window_id)
+        .or_default()
+        .push(subscription);
+}
+
+/// 窗口关闭后移除索引；已有任务仍通过各自的 `Arc` 完成安全的过期检查。
+fn remove_session_persistence_state(window_id: gpui::WindowId) -> Option<SessionPersistenceState> {
+    SESSION_PERSISTENCE_STATES.with(|states| states.borrow_mut().remove(&window_id))
+}
+
+/// Closes the persistence generation once, regardless of which close path arrives first.
+fn fence_session_persistence(state: &SessionPersistenceState) {
+    if !state.closed.swap(true, Ordering::AcqRel) {
+        let _ = state.persist_revision.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+/// 对正常关闭和程序化移除执行完全相同的幂等清理。
+///
+/// 先摘除回调、订阅和会话状态再执行外部回调，重复通知、重入及并发旧写入都不会再次清理或落盘。
+fn run_window_cleanup(window_id: gpui::WindowId, cx: &mut App) {
+    let (callbacks, subscriptions) = if cx.has_global::<WindowClosedCleanupGlobal>() {
+        let global = cx.global_mut::<WindowClosedCleanupGlobal>();
+        (
+            global.callbacks.remove(&window_id),
+            global.subscriptions.remove(&window_id),
+        )
+    } else {
+        (None, None)
+    };
+    // Dropping the subscriptions here immediately releases UpdateCoordinator observers.
+    drop(subscriptions);
+    if let Some(state) = remove_session_persistence_state(window_id) {
+        fence_session_persistence(&state);
+    }
+    for callback in callbacks.unwrap_or_default() {
+        callback(cx);
+    }
+}
+
+impl DesktopComposition {
+    /// Captures the original pane/tab/item identity of a temporary editor window.
+    pub(crate) fn capture_placeholder_identity(
+        cx: &mut App,
+        handle: gpui::WindowHandle<Workbench>,
+    ) -> Option<PlaceholderIdentity> {
+        let identity_handle = handle;
+        handle
+            .update(cx, move |wb, _, _| {
+                let pane_tree = wb.pane_tree();
+                let tabs = pane_tree.all_tabs();
+                if pane_tree.pane_count() != 1 || tabs.len() != 1 {
+                    return None;
+                }
+                let (pane_id, entry) = tabs.first().copied()?;
+                Some(PlaceholderIdentity {
+                    handle: identity_handle,
+                    pane_id,
+                    tab_id: entry.tab_id,
+                    item_id: entry.item.item_id(),
+                })
+            })
+            .ok()
+            .flatten()
+    }
+
+    /// Registers identity and its cleanup alongside the other per-window close callbacks.
+    pub(crate) fn register_placeholder_identity(
+        cx: &mut App,
+        handle: gpui::WindowHandle<Workbench>,
+    ) {
+        let window_id = handle.window_id();
+        if cx
+            .try_global::<PlaceholderIdentityRegistry>()
+            .is_some_and(|registry| registry.identities.contains_key(&window_id))
+        {
+            return;
+        }
+        let Some(identity) = Self::capture_placeholder_identity(cx, handle) else {
+            return;
+        };
+        let _ = cx
+            .default_global::<PlaceholderIdentityRegistry>()
+            .identities
+            .insert(window_id, identity);
+        register_window_cleanup(
+            window_id,
+            Box::new(move |cx| {
+                if cx.has_global::<PlaceholderIdentityRegistry>() {
+                    let _ = cx
+                        .global_mut::<PlaceholderIdentityRegistry>()
+                        .identities
+                        .remove(&window_id);
+                }
+            }),
+            cx,
+        );
+    }
+
+    /// Checks the captured pane/tab/item identity without exposing the registry type.
+    pub(crate) fn placeholder_identity_matches(
+        window_id: gpui::WindowId,
+        pane_id: PaneId,
+        tab_id: TabId,
+        item_id: PaneItemId,
+        cx: &App,
+    ) -> bool {
+        let expected = cx
+            .try_global::<PlaceholderIdentityRegistry>()
+            .and_then(|registry| registry.identities.get(&window_id).copied());
+        expected.is_some_and(|expected| {
+            expected.handle.window_id() == window_id
+                && expected.pane_id == pane_id
+                && expected.tab_id == tab_id
+                && expected.item_id == item_id
+        })
+    }
 }
 
 /// 窗口级工作区文件快照，供 Wiki 与标准链接补全零阻塞读取；索引与 Markdown 过滤由视图按需派生。
@@ -442,12 +621,26 @@ pub(super) fn persist_session_on_window_close(
     cx: &App,
     persistence_state: &SessionPersistenceState,
 ) {
-    persistence_state.closed.store(true, Ordering::Release);
-    let _ = persistence_state
-        .persist_revision
-        .fetch_add(1, Ordering::AcqRel);
+    persist_session_on_window_close_with(
+        workbench,
+        window,
+        cx,
+        persistence_state,
+        WorkspaceSessionStore::from_system,
+    );
+}
+
+/// Store-injectable form of the normal close path, keeping production and tests on one fence.
+fn persist_session_on_window_close_with(
+    workbench: &Entity<Workbench>,
+    window: &Window,
+    cx: &App,
+    persistence_state: &SessionPersistenceState,
+    store: impl FnOnce() -> anyhow::Result<WorkspaceSessionStore>,
+) {
+    fence_session_persistence(persistence_state);
     let session = capture_workbench_session(workbench, window, cx);
-    let result = WorkspaceSessionStore::from_system().and_then(|store| {
+    let result = store().and_then(|store| {
         if session.has_tabs() {
             store.upsert(&session)
         } else {
@@ -472,17 +665,18 @@ pub(super) fn install_window_observers(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let window_id = window.window_handle().window_id();
     let persistence_state = session_persistence_state(window);
+    register_window_cleanup(window_id, Box::new(move |cx| on_window_closed(cx)), cx);
     if cx.try_global::<UpdateCoordinator>().is_some() {
         let update_entity = UpdateCoordinator::entity(cx);
         let wb = workbench.downgrade();
         let panel = update_panel;
-        window
-            .observe(&update_entity, cx, move |_, _, cx| {
-                sync_update_panel(&panel, cx);
-                let _ = wb.update(cx, |_, cx| cx.notify());
-            })
-            .detach();
+        let subscription = window.observe(&update_entity, cx, move |_, _, cx| {
+            sync_update_panel(&panel, cx);
+            let _ = wb.update(cx, |_, cx| cx.notify());
+        });
+        register_window_subscription(window_id, subscription, cx);
     }
 
     window
@@ -538,8 +732,7 @@ pub(super) fn install_window_observers(
                 }
                 persist_session_on_window_close(&wb, window, cx, &persistence_state);
                 crate::composition::extensions_wiring::flush_preferences_store_now(cx);
-                remove_session_persistence_state(window);
-                on_window_closed(cx);
+                run_window_cleanup(window_id, cx);
                 window.remove_window();
                 crate::app_menu::schedule_native_menu_sync(cx);
                 if crate::app_menu::QuitCoordinator::is_pending(cx) {
@@ -574,3 +767,7 @@ fn capture_window_geometry(window: &Window, cx: &App) -> WorkspaceSessionWindow 
         display_uuid: window.display(cx).and_then(|display| display.uuid().ok()),
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/app/composition_lifecycle.rs"]
+mod tests;

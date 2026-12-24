@@ -6,7 +6,7 @@
 
 - Upstream source revision: <https://github.com/zed-industries/zed/tree/f126950f9d3b62666f97437ae5d4ccac2272c4db/crates/gpui> (recorded in `vendor/gpui-pre/Cargo.toml` `[package.metadata.gpui-pre]`).
 - Crate: `gpui-pre` 0.3.14, Apache-2.0; upstream license files are kept in `vendor/gpui-pre/`.
-- Local changes are strictly limited to six GMark requirements not yet present in upstream `gpui-pre 0.3.14`:
+- Local changes are strictly limited to seven GMark requirements not yet present in upstream `gpui-pre 0.3.14`:
   1. **Windows IME composition terminal protocol** (`src/input.rs`, `src/platform.rs`, `src/window.rs`):
      - Adds `CompositionEnd::{Committed, Cancelled}` and default lifecycle hooks `composition_started`, `composition_ended`, and `composition_finish_failed` on `EntityInputHandler`, `ElementInputHandler`, `InputHandler`, and `PlatformInputHandler`.
      - Adds `PlatformInputHandler::replace_text_in_range_delivered` (returning whether the target window was still alive) while leaving `replace_text_in_range` unchanged for non-Windows platform crates.
@@ -24,7 +24,12 @@
      - Pre-paints and paints offscreen focused items outside the viewport under a zero-area `ContentMask` so focus/keyboard/IME remain active without painting into bottom padding, intercepting pointer hits, or breaking vertical bound monotonicity.
   6. **Bottom-padding non-culling for uniform lists** (`src/elements/uniform_list.rs`):
      - Computes `last_visible_element_ix` from `(bounds.size.height - padding.top).max(0)` instead of `padded_bounds.size.height` so `padding.bottom` only adds EOF scroll clearance without culling visible rows mid-file, and explicitly clamps `first_visible_element_ix` at `0.0`.
+  7. **Single-owner custom window accessibility** (`src/platform.rs`, `src/app.rs`, `src/window.rs`, `src/window/a11y.rs`):
+     - Adds `WindowAccessibility::{Default, Disabled, Custom(A11yCallbacks)}` so a caller can own semantic tree generation while GPUI exclusively owns the native adapter lifecycle.
+     - Adds `App::open_window_with_accessibility` and `Window::update_custom_a11y_tree`; custom mode suppresses GPUI's competing element-tree publisher and callback tasks.
+     - Wires `a11y_update_window_bounds()` on initialization, `bounds_changed`, and `set_client_inset`, gated by `!is_force_disabled()` so disabled windows never touch platform accessibility.
 - Regression command: `cargo test --locked -p gpui-pre --test line_precision`.
+- Custom accessibility regression: `cargo test --locked -p gpui-pre --test custom_a11y`.
 - Font fallback regression: `cargo test --locked -p gpui-pre --test font_fallback`.
 
 ## `gpui-pre-wgpu` 0.3.14
@@ -45,4 +50,24 @@
   - Tracks provisional `CS_INSERTCHAR` preedit with UTF-16 surrogate buffering, suppresses duplicate trailing `WM_CHAR`/`WM_IME_CHAR` units emitted after `GCS_RESULTSTR`, and keeps unmodified keydowns routed to the native IME while letting modifier shortcuts pass through.
 - Local wheel modifier patch (`src/events.rs`):
   - Merges `MK_CONTROL` and `MK_SHIFT` from `LOWORD(wParam)` in `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL` into `Modifiers` so non-Precision touchpad drivers and remote desktop sessions synthesizing `Ctrl+wheel` pinch zoom without updating `GetKeyState(VK_CONTROL)` are recognized accurately.
+- Accessibility focus parity patch (`src/window.rs`, `src/events.rs`):
+  - Adds `A11yFocusState` parity for `WM_SETFOCUS`/`WM_KILLFOCUS` and menu & size-move loops, with `GetFocus()` seeding instead of foreground-window guesswork.
+  - Defers contended focus/tree work through `flush_pending_a11y`, tears down adapters with close-time `a11y_closed`, and uses `ModalLoopBits` to reference-count the shared modal-loop timer.
 - Regression command: `cargo test --locked -p gpui-pre-windows --lib ime_` and `cargo test --locked -p gpui-pre-windows --lib wheel_modifier_tests`.
+- Accessibility focus regression: `cargo test --locked -p gpui-pre-windows --lib a11y_focus`.
+
+## `gpui-pre-macos` 0.3.14
+
+- Upstream source revision: `f126950f9d3b62666f97437ae5d4ccac2272c4db` (Zed `crates/gpui_macos`, recorded in `vendor/gpui-pre-macos/Cargo.toml` `[package.metadata.gpui-pre]`).
+- Crate: `gpui-pre-macos` 0.3.14, Apache-2.0; upstream license files are kept in `vendor/gpui-pre-macos/`.
+- Local changes:
+  - Implements direct `GPUIView` accessibility methods backed by plain `accesskit_macos::Adapter`, eliminating `SubclassingAdapter`/`object_setClass` dynamic-class mutation and the Touch Bar KVO crash #23.
+  - Makes teardown idempotent and drops adapters outside the window mutex; adds `NSPanel` superclass dispatch and defers focus/tree updates when AppKit re-enters during contention.
+  - Separates main/dock menu action tables with overflow-safe encoding, fixes the build-outside-lock deadlock, corrects `setServicesMenu:` to take `NSMenu*`, and registers the localized Window menu.
+  - Adds `tests/kvo_touchbar_a11y.rs` with `harness = false`; regression command: `cargo test --locked -p gpui-pre-macos --test kvo_touchbar_a11y`.
+
+## `accesskit_macos` 0.26.3
+
+- Upstream revision: `0.26.3` (AccessKit `accesskit_macos`, recorded in `vendor/accesskit_macos/Cargo.toml`).
+- Crate: `accesskit_macos` 0.26.3, MIT OR Apache-2.0; upstream license files are kept in `vendor/accesskit_macos/`.
+- Local change: makes `from_ns_point`/`to_ns_rect` non-panicking when `view.window()` is `None`, covering detached-view geometry during teardown and fixing Zed #61825.

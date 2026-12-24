@@ -10,14 +10,10 @@ mod tree;
 
 use std::sync::{Arc, Mutex};
 
-#[cfg(all(unix, not(target_os = "macos")))]
-use accesskit::DeactivationHandler;
 #[cfg(test)]
-use accesskit::{Action, Role, TextPosition};
-use accesskit::{ActionHandler, ActionRequest, ActivationHandler, NodeId, TreeUpdate};
+use accesskit::{Action, Role, TextPosition, TreeUpdate};
+use accesskit::{ActionRequest, NodeId};
 use gpui::Window;
-#[cfg(any(target_os = "windows", target_os = "macos"))]
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 pub(crate) use gmark_ui::accessibility::{
     AccessibilityFold, AccessibilityFoldTarget, AccessibilityMath, AccessibilityMathPage,
@@ -63,10 +59,12 @@ pub(crate) const FIRST_MATH_GRID_CELL_ID: u64 = 2_100_000;
 const MATH_GRID_CELL_STRIDE: u64 = 1_024;
 
 /// 从 AccessKit 折叠节点 ID 还原对应的 0-based 源码行号。
+/// 折叠 ID 必须位于 math 动作命名空间之前，避免跨命名空间误派发。
 pub(crate) fn source_line_for_fold_node(node: NodeId) -> Option<usize> {
-    node.0
-        .checked_sub(FIRST_FOLD_ID)
-        .and_then(|line| usize::try_from(line).ok())
+    let line = node.0.checked_sub(FIRST_FOLD_ID)?;
+    (node.0 < FIRST_MATH_ACTION_ID)
+        .then(|| usize::try_from(line).ok())
+        .flatten()
 }
 
 /// 从 AccessKit 公式按钮节点 ID 还原公式面板按钮索引。
@@ -85,179 +83,168 @@ pub(crate) fn math_grid_cell_for_node(node: NodeId) -> Option<(usize, usize)> {
     Some((row, column))
 }
 
-#[derive(Clone)]
-struct SharedActivationState(Arc<Mutex<EditorAccessibilitySnapshot>>);
-
-impl ActivationHandler for SharedActivationState {
-    fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
-        let snapshot = self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
-        Some(build_tree(snapshot))
-    }
+struct SharedAccessibilityState {
+    snapshot: Option<EditorAccessibilitySnapshot>,
+    active: bool,
+    pending_initial: bool,
 }
 
-#[derive(Clone)]
-struct SharedActionQueue {
-    actions: Arc<Mutex<Vec<ActionRequest>>>,
-    wake: futures::channel::mpsc::UnboundedSender<()>,
-}
-
-impl ActionHandler for SharedActionQueue {
-    fn do_action(&mut self, request: ActionRequest) {
-        self.actions
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(request);
-        let _ = self.wake.unbounded_send(());
-    }
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-struct SharedDeactivationState;
-
-#[cfg(all(unix, not(target_os = "macos")))]
-impl DeactivationHandler for SharedDeactivationState {
-    fn deactivate_accessibility(&mut self) {}
-}
-
-/// 跨平台原生 AccessKit 窗口桥接器，仅在桌面进程内安装（测试窗口自动跳过）。
+/// Publishes semantic snapshots while GPUI's platform window owns the native adapter.
+///
+/// The wake sender is deliberately not stored here: it belongs exclusively to the
+/// action callback owned by `PlatformWindow`, so closing that window closes the
+/// receiver instead of keeping a detached task alive through a retention cycle.
 pub(crate) struct AccessibilityBridge {
-    state: Arc<Mutex<EditorAccessibilitySnapshot>>,
+    state: Arc<Mutex<SharedAccessibilityState>>,
     actions: Arc<Mutex<Vec<ActionRequest>>>,
-    platform: PlatformAdapter,
 }
-
-#[cfg(target_os = "windows")]
-type PlatformAdapter = accesskit_windows::SubclassingAdapter;
-
-#[cfg(target_os = "macos")]
-type PlatformAdapter = accesskit_macos::SubclassingAdapter;
-
-#[cfg(all(unix, not(target_os = "macos")))]
-type PlatformAdapter = accesskit_unix::Adapter;
 
 impl AccessibilityBridge {
-    /// 必须在原生窗口第一次显示前安装；调用方应在 `open_window` 构造闭包内执行。
-    // reason: AccessKit 适配器必须接收原生句柄并调用平台 API；remove when: 上游提供覆盖三平台的安全构造接口。
-    #[allow(unsafe_code)]
-    pub(crate) fn new(
-        window: &Window,
-        initial: EditorAccessibilitySnapshot,
-    ) -> Option<(Self, futures::channel::mpsc::UnboundedReceiver<()>)> {
-        // GPUI 的测试窗口没有原生平台句柄，调用 `HasWindowHandle` 会直接 panic。
-        // 语义树由本模块纯函数测试覆盖；真实 adapter 仅在非测试应用进程安装。
-        if cfg!(test) {
-            return None;
-        }
-        let initial = initial.bounded();
-        let state = Arc::new(Mutex::new(initial));
+    /// Builds the production callbacks and their single action wake channel.
+    fn prepare_callbacks() -> (
+        Self,
+        gpui::A11yCallbacks,
+        futures::channel::mpsc::UnboundedReceiver<()>,
+    ) {
+        let state = Arc::new(Mutex::new(SharedAccessibilityState {
+            snapshot: None,
+            active: false,
+            pending_initial: false,
+        }));
         let actions = Arc::new(Mutex::new(Vec::new()));
-        let (wake, receiver) = futures::channel::mpsc::unbounded();
-        let activation = SharedActivationState(Arc::clone(&state));
-        let action_handler = SharedActionQueue {
-            actions: Arc::clone(&actions),
-            wake,
-        };
-        #[cfg(target_os = "windows")]
-        let platform = {
-            let raw = HasWindowHandle::window_handle(window).ok()?.as_raw();
-            let RawWindowHandle::Win32(handle) = raw else {
-                return None;
-            };
-            let hwnd = windows::Win32::Foundation::HWND(handle.hwnd.get() as *mut _);
-            use windows::Win32::UI::WindowsAndMessaging::{
-                IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow,
-            };
-            let was_visible = unsafe { IsWindowVisible(hwnd).as_bool() };
-            if was_visible {
-                unsafe {
-                    let _ = ShowWindow(hwnd, SW_HIDE);
+        let (wake_tx, wake_rx) = futures::channel::mpsc::unbounded();
+
+        let activation_state = Arc::clone(&state);
+        let action_queue = Arc::clone(&actions);
+        let deactivation_state = Arc::clone(&state);
+        let callbacks = gpui::A11yCallbacks {
+            activation: Box::new(move || {
+                // Activation may arrive on any platform accessibility thread. Only
+                // clone the snapshot under the lock; tree construction stays outside it.
+                let snapshot = {
+                    let mut guard = activation_state
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    guard.active = true;
+                    match guard.snapshot.clone() {
+                        Some(snapshot) => {
+                            guard.pending_initial = false;
+                            Some(snapshot)
+                        }
+                        None => {
+                            guard.pending_initial = true;
+                            None
+                        }
+                    }
+                };
+                snapshot.map(build_tree)
+            }),
+            action: Box::new(move |request| {
+                {
+                    let mut queue = action_queue
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    queue.push(request);
                 }
-            }
-            let adapter =
-                accesskit_windows::SubclassingAdapter::new(hwnd, activation, action_handler);
-            if was_visible {
-                unsafe {
-                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                }
-            }
-            adapter
+                // This sender is owned only by this callback, not by the bridge or task.
+                let _ = wake_tx.unbounded_send(());
+            }),
+            deactivation: Box::new(move || {
+                let mut guard = deactivation_state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.active = false;
+                guard.pending_initial = false;
+            }),
         };
 
-        #[cfg(target_os = "macos")]
-        let platform = {
-            let raw = HasWindowHandle::window_handle(window).ok()?.as_raw();
-            let RawWindowHandle::AppKit(handle) = raw else {
-                return None;
-            };
-            // SAFETY: GPUI owns this NSView for at least as long as the Workbench and its bridge.
-            unsafe {
-                accesskit_macos::SubclassingAdapter::new(
-                    handle.ns_view.as_ptr(),
-                    activation,
-                    action_handler,
-                )
-            }
-        };
-
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let platform = {
-            let _ = window;
-            accesskit_unix::Adapter::new(activation, action_handler, SharedDeactivationState)
-        };
-
-        Some((
-            Self {
-                state,
-                actions,
-                platform,
-            },
-            receiver,
-        ))
+        (Self { state, actions }, callbacks, wake_rx)
     }
 
-    /// 推送最新窗口级无障碍快照到已激活的平台辅助技术适配器。
-    pub(crate) fn update(&mut self, snapshot: EditorAccessibilitySnapshot) {
+    /// Prepares a window-owned accessibility provider before opening the window.
+    /// Test windows disable the native provider but retain the same bridge shape.
+    pub(crate) fn prepare() -> (
+        Self,
+        gpui::WindowAccessibility,
+        futures::channel::mpsc::UnboundedReceiver<()>,
+    ) {
+        let (bridge, callbacks, wake_rx) = Self::prepare_callbacks();
+        if cfg!(test) {
+            (bridge, gpui::WindowAccessibility::Disabled, wake_rx)
+        } else {
+            (
+                bridge,
+                gpui::WindowAccessibility::Custom(callbacks),
+                wake_rx,
+            )
+        }
+    }
+
+    /// Exposes the exact production callback state machine to unit tests without
+    /// constructing a platform adapter or a synthetic native window.
+    #[cfg(test)]
+    pub(crate) fn prepare_for_test() -> (
+        Self,
+        gpui::A11yCallbacks,
+        futures::channel::mpsc::UnboundedReceiver<()>,
+    ) {
+        Self::prepare_callbacks()
+    }
+
+    /// Stores a bounded snapshot and returns it only when the platform needs a push.
+    /// The mutex guard is released before the caller constructs or raises a tree update.
+    fn stage_snapshot(
+        &self,
+        snapshot: EditorAccessibilitySnapshot,
+    ) -> Option<EditorAccessibilitySnapshot> {
         let snapshot = snapshot.bounded();
-        *self
+        let mut guard = self
             .state
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = snapshot.clone();
-
-        #[cfg(any(target_os = "windows", target_os = "macos"))]
-        if let Some(events) = self.platform.update_if_active(|| build_tree(snapshot)) {
-            events.raise();
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.snapshot = Some(snapshot.clone());
+        let should_push = guard.active || guard.pending_initial;
+        if should_push {
+            guard.pending_initial = false;
         }
-
-        #[cfg(all(unix, not(target_os = "macos")))]
-        self.platform.update_if_active(|| build_tree(snapshot));
+        drop(guard);
+        should_push.then_some(snapshot)
     }
 
-    /// 同步窗口焦点变化到 macOS/Linux AccessKit 适配器（Windows 由子类化窗口过程直接处理）。
-    pub(crate) fn update_focus(&mut self, is_focused: bool) {
-        #[cfg(target_os = "windows")]
-        let _ = is_focused;
-
-        #[cfg(target_os = "macos")]
-        if let Some(events) = self.platform.update_view_focus_state(is_focused) {
-            events.raise();
+    /// Publishes a snapshot without holding the state lock across GPUI or AppKit calls.
+    pub(crate) fn publish(&self, window: &Window, snapshot: EditorAccessibilitySnapshot) {
+        if let Some(snapshot) = self.stage_snapshot(snapshot) {
+            window.update_custom_a11y_tree(build_tree(snapshot));
         }
-
-        #[cfg(all(unix, not(target_os = "macos")))]
-        self.platform.update_window_focus_state(is_focused);
     }
 
-    /// 取出当前排队的全部 AccessKit 动作请求供窗口主线程派发。
-    pub(crate) fn take_actions(&self) -> Vec<ActionRequest> {
+    /// Exercises the same publication transition as `publish` without a native window.
+    #[cfg(test)]
+    pub(crate) fn publish_for_test(
+        &self,
+        snapshot: EditorAccessibilitySnapshot,
+    ) -> Option<TreeUpdate> {
+        self.stage_snapshot(snapshot).map(build_tree)
+    }
+
+    /// Returns the shared queue so the action task need not retain a wake sender.
+    pub(crate) fn actions_queue(&self) -> Arc<Mutex<Vec<ActionRequest>>> {
+        Arc::clone(&self.actions)
+    }
+
+    /// Drains a shared action queue on the window thread.
+    pub(crate) fn take_actions_from(queue: &Arc<Mutex<Vec<ActionRequest>>>) -> Vec<ActionRequest> {
         std::mem::take(
-            &mut *self
-                .actions
+            &mut *queue
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
         )
+    }
+
+    /// Retains the original convenience API for existing unit-test callers.
+    #[cfg(test)]
+    pub(crate) fn take_actions(&self) -> Vec<ActionRequest> {
+        Self::take_actions_from(&self.actions)
     }
 }
 

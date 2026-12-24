@@ -1086,6 +1086,19 @@ pub struct A11yCallbacks {
     pub deactivation: Box<dyn Fn() + Send + 'static>,
 }
 
+/// Selects how a window's single platform accessibility adapter is owned.
+#[derive(Default)]
+pub enum WindowAccessibility {
+    /// GPUI builds and publishes its element-derived AccessKit tree.
+    #[default]
+    Default,
+    /// Never initialize a platform accessibility adapter for this window.
+    Disabled,
+    /// Caller owns semantic tree generation and pushes updates via
+    /// `Window::update_custom_a11y_tree`; GPUI owns the native adapter lifecycle.
+    Custom(A11yCallbacks),
+}
+
 /// The source of a platform frame request's timestamp.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
 pub enum FrameRequestSource {

@@ -42,7 +42,14 @@ members = [
     "crates/gmark-workbench",
     "xtask",
 ]
-exclude = ["fuzz", "vendor/gpui-pre", "vendor/gpui-pre-windows", "vendor/gpui-pre-wgpu"]
+exclude = [
+    "fuzz",
+    "vendor/gpui-pre",
+    "vendor/gpui-pre-windows",
+    "vendor/gpui-pre-wgpu",
+    "vendor/gpui-pre-macos",
+    "vendor/accesskit_macos",
+]
 resolver = "3"
 
 [workspace.package]
@@ -253,7 +260,6 @@ uuid.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 accesskit = "=0.24.1"
-raw-window-handle = "=0.6.2"
 unicode-segmentation.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -279,14 +285,7 @@ sys-locale = "0.3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 uds_windows = "=1.2.1"
-accesskit_windows = "=0.34.0"
 windows = { version = "=0.62.0", features = ["UI_ViewManagement", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-accesskit_macos = "=0.26.3"
-
-[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
-accesskit_unix = { version = "=0.22.1", default-features = false, features = ["async-io"] }
 
 [dev-dependencies]
 base64.workspace = true
@@ -406,10 +405,12 @@ embed-resource = "3"
 [patch.crates-io]
 # Zed's macOS process handling requires adopt_raw_pid from its pinned fork.
 async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "0b6d6713570af61806e1e5cb40e0f757cb93fd9d" }
-# Vendored for GMark's Windows IME lifecycle, WrappedLine recoloring, and Linux font fallback/italic patches (see UPSTREAM_PATCHES.md).
+# Vendored for GMark's IME, rendering, font, and single-owner accessibility patches (see UPSTREAM_PATCHES.md).
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
+gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
+accesskit_macos = { path = "vendor/accesskit_macos" }
 
 [profile.bench]
 # Keep DWARF for samply / perf / cargo flamegraph; doesn't disable opts.

@@ -4,6 +4,11 @@
 
 use super::*;
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
 use futures::future::{Either, select};
 use gmark_application::OpenEntryPoint;
 use gmark_document_core::{FormatId, LoadingPolicy, TextEncoding};
@@ -67,9 +72,10 @@ pub(crate) fn open_editor_window(
     let title = window_title(file_path.as_deref());
     let options = window_options_for(cx, title, None);
     let policy = default_loading_policy();
+    let is_placeholder = markdown.is_empty() && file_path.is_none();
     let handle =
         composition.open_workbench_window(cx, options, policy, move |wb, window, cx| {
-            if markdown.is_empty() && file_path.is_none() {
+            if is_placeholder {
                 if let Err(error) = wb.open_new_untitled_tab(None, window, cx) {
                     eprintln!("failed to open initial untitled tab: {error:#}");
                     let title = cx
@@ -112,6 +118,9 @@ pub(crate) fn open_editor_window(
                 }
             }
         })?;
+    if is_placeholder {
+        DesktopComposition::register_placeholder_identity(cx, handle);
+    }
     let _ = handle.update(cx, |_wb, window, _cx| window.activate_window());
     Ok(handle)
 }
@@ -573,7 +582,7 @@ pub(crate) fn open_file_in_new_window(cx: &mut App, path: &Path) -> anyhow::Resu
     if path.is_dir() {
         return super::open_folder_in_new_window(cx, path);
     }
-    open_file_in_new_window_with_policy(cx, path, None)
+    open_file_in_new_window_with_policy(cx, path, None, None)
 }
 
 /// 安全源码模式打开入口：复用同一 `OpenRouter` 流水线，仅强制 `force_safe_source = true`。
@@ -588,6 +597,7 @@ pub(crate) fn open_file_in_safe_source_window(cx: &mut App, path: &Path) -> anyh
             force_safe_source: true,
             ..LoadingPolicy::default()
         }),
+        None,
     )
 }
 
@@ -603,10 +613,127 @@ pub(crate) fn default_loading_policy() -> LoadingPolicy {
         .unwrap_or_default()
 }
 
+/// 纯快照谓词：只有单标签、无路径、无修改、无模态且无工作区时才允许退休。
+pub(crate) fn is_placeholder_snapshot_untouched(
+    tab_count: usize,
+    single_tab_has_path: bool,
+    single_tab_dirty: bool,
+    has_modal: bool,
+    has_workspace: bool,
+) -> bool {
+    tab_count == 1 && !single_tab_has_path && !single_tab_dirty && !has_modal && !has_workspace
+}
+
+/// 判断临时窗口是否仍保持刚创建时的空白状态，任何可疑状态都保守保留窗口。
+pub(crate) fn is_placeholder_window_untouched(
+    wb: &Workbench,
+    window_id: gpui::WindowId,
+    cx: &App,
+) -> bool {
+    let pane_tree = wb.pane_tree();
+    let tabs = pane_tree.all_tabs();
+    if pane_tree.pane_count() != 1 || tabs.len() != 1 {
+        return false;
+    }
+    let Some((pane_id, entry)) = tabs.first().copied() else {
+        return false;
+    };
+    let item = &entry.item;
+    if !DesktopComposition::placeholder_identity_matches(
+        window_id,
+        pane_id,
+        entry.tab_id,
+        item.item_id(),
+        cx,
+    ) {
+        return false;
+    }
+    // title 是本地化派生值且没有初始基线；revision、行内编辑和 detach 门禁才是可靠的非脏检查。
+    let item_touched = item.is_dirty(cx)
+        || item.has_pending_inline_edit(cx)
+        || item
+            .content_revision(cx)
+            .is_some_and(|revision| revision.0 != 0)
+        || !item.can_detach(cx).is_allowed();
+    let Some(slots) = DesktopComposition::window_slots(window_id, cx) else {
+        return false;
+    };
+    let Some(sidebar) = slots.workspace_sidebar.upgrade() else {
+        return false;
+    };
+    let has_workspace = sidebar.read(cx).workspace_root().is_some();
+    is_placeholder_snapshot_untouched(
+        tabs.len(),
+        item.file_path(cx).is_some(),
+        item_touched,
+        wb.overlays().modal().is_some(),
+        has_workspace,
+    )
+}
+
+/// 只退休仍未被用户触碰的临时窗口；已修改、已打开内容或已打开工作区的窗口绝不关闭。
+pub(crate) fn retire_untouched_placeholder_window(
+    cx: &mut App,
+    handle: Option<WindowHandle<Workbench>>,
+) -> bool {
+    let Some(handle) = handle else {
+        return false;
+    };
+    handle
+        .update(cx, |wb, window, cx| {
+            if !is_placeholder_window_untouched(wb, window.window_handle().window_id(), cx) {
+                return false;
+            }
+            window.remove_window();
+            true
+        })
+        .unwrap_or(false)
+}
+
+/// Retires a placeholder and reports whether the caller must suppress its installation.
+pub(crate) fn retire_placeholder_if_suppressed(
+    cx: &mut App,
+    first_frame: WindowHandle<Workbench>,
+    suppress_if: &Option<Arc<AtomicBool>>,
+) -> bool {
+    if !suppress_if
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::Acquire))
+    {
+        return false;
+    }
+    let _ = retire_untouched_placeholder_window(cx, Some(first_frame));
+    true
+}
+
+impl DesktopComposition {
+    /// startup 位于 windows 私有模块之外；转发到同一自由函数，避免修改父模块导出或复制守卫。
+    pub(crate) fn retire_untouched_placeholder_window(
+        cx: &mut App,
+        handle: Option<WindowHandle<Workbench>>,
+    ) -> bool {
+        retire_untouched_placeholder_window(cx, handle)
+    }
+
+    /// Forwarded recent-file opening with the shared external-open suppression flag.
+    pub(crate) fn open_file_in_new_window_with_suppression(
+        cx: &mut App,
+        path: &Path,
+        suppress_if: Option<Arc<AtomicBool>>,
+    ) -> anyhow::Result<()> {
+        if path.is_dir() {
+            return super::open_folder_in_new_window(cx, path);
+        }
+        open_file_in_new_window_with_policy(cx, path, None, suppress_if)
+    }
+}
+
+/// 后台打开完成后只退休仍空白的首帧；用户已编辑或已接管的首帧始终保留。
 fn open_file_in_new_window_with_policy(
     cx: &mut App,
     path: &Path,
     policy: Option<LoadingPolicy>,
+    suppress_if: Option<Arc<AtomicBool>>,
 ) -> anyhow::Result<()> {
     let first_frame = open_editor_window(cx, String::new(), None)?;
     let composition = DesktopComposition::ensure(cx);
@@ -636,6 +763,9 @@ fn open_file_in_new_window_with_policy(
             }
         };
         cx.update(move |cx| {
+            if retire_placeholder_if_suppressed(cx, first_frame, &suppress_if) {
+                return;
+            }
             let (replacement_installed, opened_successfully) = match result {
                 Ok(prepared) => match install_prepared_file_open(cx, prepared, loading) {
                     Ok(ok) => (true, ok),
@@ -650,7 +780,7 @@ fn open_file_in_new_window_with_policy(
                 ),
             };
             if replacement_installed {
-                let _ = first_frame.update(cx, |_wb, window, _cx| window.remove_window());
+                let _ = retire_untouched_placeholder_window(cx, Some(first_frame));
             }
             if opened_successfully {
                 crate::app_menu::record_recent_file_and_refresh(&path, cx);

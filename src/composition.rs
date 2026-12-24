@@ -389,9 +389,11 @@ impl DesktopComposition {
             ) -> Workbench
             + 'static,
     {
+        let (a11y_bridge, window_a11y, a11y_wake_rx) =
+            accessibility_wiring::prepare_window_accessibility();
         let composition = self.clone();
         let handle = cx
-            .open_window(options, move |window, cx| {
+            .open_window_with_accessibility(options, window_a11y, move |window, cx| {
                 let window_md_snapshot: WorkspaceMarkdownSnapshot = Arc::new(Mutex::new(None));
                 let md_provider =
                     build_workspace_markdown_provider(Arc::clone(&window_md_snapshot));
@@ -422,7 +424,13 @@ impl DesktopComposition {
                     build(factories, window, cx)
                 });
                 composition.wire_window_shell(&workbench, window_md_snapshot, window, cx);
-                accessibility_wiring::install_accessibility_bridge(&workbench, window, cx);
+                accessibility_wiring::bind_accessibility_bridge(
+                    a11y_bridge,
+                    a11y_wake_rx,
+                    &workbench,
+                    window,
+                    cx,
+                );
                 workbench
             })
             .map_err(|error| anyhow::anyhow!("failed to open workbench window: {error}"))?;
