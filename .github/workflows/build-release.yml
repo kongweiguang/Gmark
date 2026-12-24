@@ -260,12 +260,17 @@ jobs:
       matrix:
         include:
           - arch: aarch64
-            os: macos-15
+            os: macos-15-intel
+            cross_target: aarch64-apple-darwin
           - arch: x86_64
             os: macos-15-intel
+            cross_target: ""
     steps:
       - uses: actions/checkout@v6
       - run: rustup show
+      - name: Install Rust cross-compilation target
+        if: ${{ matrix.cross_target != '' }}
+        run: rustup target add "${{ matrix.cross_target }}"
       - uses: Swatinem/rust-cache@v2
         with:
           key: macos-${{ matrix.arch }}
@@ -276,7 +281,13 @@ jobs:
         run: |
           test "$(printf '%s' "$UPDATE_PUBLIC_KEY_BASE64" | base64 --decode | wc -c)" -eq 32
           echo "GMARK_UPDATE_PUBLIC_KEY_BASE64=$UPDATE_PUBLIC_KEY_BASE64" >> "$GITHUB_ENV"
-      - run: cargo build --release --locked
+      - name: Build release binary
+        run: |
+          if [ -n "${{ matrix.cross_target }}" ]; then
+            cargo build --release --locked --target "${{ matrix.cross_target }}"
+          else
+            cargo build --release --locked
+          fi
       - name: Fetch PDFium runtime
         run: bash scripts/fetch-pdfium.sh --target "${{ matrix.arch }}-apple-darwin"
       - name: Install pinned .NET runtime for Velopack
@@ -288,6 +299,7 @@ jobs:
       - name: Build unsigned installable DMG
         env:
           VPK_PATH: ${{ runner.temp }}/velopack/vpk
+          GMARK_BINARY_PATH: ${{ matrix.cross_target != '' && format('target/{0}/release/gmark', matrix.cross_target) || 'target/release/gmark' }}
         run: bash scripts/package-macos-dmg.sh "${{ needs.validate.outputs.version }}" "${{ matrix.arch }}" "dist/gmark-v${{ needs.validate.outputs.version }}-macos-${{ matrix.arch }}.dmg" "dist/gmark-v${{ needs.validate.outputs.version }}-macos-${{ matrix.arch }}.app.tar.gz"
       - name: Mount and verify DMG
         run: bash scripts/smoke-macos-dmg.sh "dist/gmark-v${{ needs.validate.outputs.version }}-macos-${{ matrix.arch }}.dmg" "${{ needs.validate.outputs.version }}"

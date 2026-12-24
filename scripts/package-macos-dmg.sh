@@ -54,7 +54,9 @@ fi
 # The stage path is fixed below the resolved release output so recursive cleanup cannot escape it.
 rm -rf "$STAGE"
 mkdir -p "$INPUT_APP/Contents/MacOS" "$INPUT_APP/Contents/Resources" "$VPK_OUTPUT" "$COMPAT_ROOT" "$VOLUME"
-cp "$ROOT/target/release/gmark" "$INPUT_APP/Contents/MacOS/gmark"
+BINARY_PATH="${GMARK_BINARY_PATH:-$ROOT/target/release/gmark}"
+[[ "$BINARY_PATH" = /* ]] || BINARY_PATH="$ROOT/$BINARY_PATH"
+cp "$BINARY_PATH" "$INPUT_APP/Contents/MacOS/gmark"
 cp "$ROOT/resources/macos/Info.plist" "$INPUT_APP/Contents/Info.plist"
 cp "$ROOT/resources/macos/gmark.icns" "$INPUT_APP/Contents/Resources/gmark.icns"
 cp "$ROOT/README.md" "$ROOT/LICENSE" "$INPUT_APP/Contents/Resources/"

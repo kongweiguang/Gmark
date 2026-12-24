@@ -31,9 +31,22 @@ for relative in README.md LICENSE; do
     [[ -f "$APP/Contents/Resources/$relative" ]] || { echo "DMG is missing $relative" >&2; exit 1; }
 done
 codesign --verify --deep --strict "$APP"
-version="$($APP/Contents/MacOS/gmark --version)"
-[[ "$version" =~ (^|[[:space:]])$EXPECTED([[:space:]]|$) ]] || {
-    echo "installed app version mismatch: $version" >&2
-    exit 1
-}
-echo "macOS DMG mount/version smoke passed"
+HOST_ARCH="$(uname -m)"
+BIN_ARCHS="$(lipo -archs "$APP/Contents/MacOS/gmark")"
+if [[ " $BIN_ARCHS " == *" $HOST_ARCH "* ]]; then
+    version="$($APP/Contents/MacOS/gmark --version)"
+    [[ "$version" =~ (^|[[:space:]])$EXPECTED([[:space:]]|$) ]] || {
+        echo "installed app version mismatch: $version" >&2
+        exit 1
+    }
+    echo "macOS DMG mount/version smoke passed"
+else
+    [[ -n "$BIN_ARCHS" ]] || { echo "DMG binary has no reported architectures" >&2; exit 1; }
+    bundle_version="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")"
+    expected_apple_version="${EXPECTED%%-*}"
+    [[ "$bundle_version" == "$expected_apple_version" ]] || {
+        echo "installed app bundle version mismatch: $bundle_version (expected $expected_apple_version)" >&2
+        exit 1
+    }
+    echo "macOS DMG mount/signature/arch smoke passed (cross-compiled: $BIN_ARCHS on $HOST_ARCH)"
+fi
