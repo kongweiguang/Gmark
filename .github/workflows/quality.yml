@@ -57,7 +57,7 @@ jobs:
           - name: Linux
             os: ubuntu-22.04
           - name: macOS
-            os: macos-15
+            os: macos-15-intel
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -86,3 +86,6 @@ jobs:
           cargo test --locked -p gmark-config -p gmark-document-core -p gmark-document -p gmark-document-runtime -p gmark-export -p gmark-i18n -p gmark-json-graph -p gmark-markdown -p gmark-math-edit -p gmark-paged-document -p gmark-recovery-codec -p gmark-source-tools -p gmark-update-core -p gmark-application -p gmark-infrastructure
           cargo test --lib -p gmark --locked single_instance
           cargo test --lib -p gmark --locked visual_preferences
+      - name: Run macOS AccessKit KVO regression test
+        if: runner.os == 'macOS'
+        run: cargo test --locked -p gpui-pre-macos --test kvo_touchbar_a11y
