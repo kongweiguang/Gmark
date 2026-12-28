@@ -571,7 +571,7 @@ impl SourceSurfaceView {
             self.wrapped_list_state.remeasure();
             self.wrapped_list_revision = revision;
         }
-        let viewport_ready = bounds.size.height > px(1.0);
+        let viewport_ready = bounds.size.height > px(1.0) && bounds.size.width > px(1.0);
         let pending_scroll_px = if viewport_ready {
             self.scrollbars.pending_soft_wrap_scroll_px.take()
         } else {

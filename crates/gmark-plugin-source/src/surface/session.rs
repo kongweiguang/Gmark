@@ -66,8 +66,11 @@ impl SourceSurfaceView {
             self.clear_pending_soft_wrap_scroll_intent();
             if self.soft_wrap_enabled() {
                 self.pending_soft_wrap_anchor = None;
-                if f32::from(self.wrapped_list_state.viewport_bounds().size.height) <= 1.0 {
-                    // Defer applying pixel scroll until the wrapped viewport has measured height.
+                if f32::from(self.wrapped_list_state.viewport_bounds().size.height) <= 1.0
+                    || !self.is_wrapped_layout_ready()
+                {
+                    // Defer applying pixel scroll until the wrapped viewport has measured height
+                    // and layout has converged for the real width.
                     self.scrollbars.pending_soft_wrap_scroll_px = Some(scroll_y);
                 } else {
                     self.scrollbars.pending_soft_wrap_scroll_px = None;

@@ -714,7 +714,7 @@ async fn restore_view_state_with_soft_wrap_preserves_scroll_y_before_viewport_me
         .join("\n");
 
     let (view, visual) = cx.add_window_view(move |_window, cx| {
-        SourceSurfaceView::new_untitled(
+        let mut view = SourceSurfaceView::new_untitled(
             FormatId::PLAIN_TEXT,
             &content,
             SourceSurfaceConfig {
@@ -724,19 +724,27 @@ async fn restore_view_state_with_soft_wrap_preserves_scroll_y_before_viewport_me
             },
             cx,
         )
-        .expect("create wrapped source view")
-    });
-
-    // Before first paint, viewport height is unmeasured so restore_view_state must defer scroll_y.
-    view.update(visual, |v, cx| {
-        assert!(v.soft_wrap_enabled());
-        assert!(!v.is_wrapped_layout_ready());
-        v.restore_view_state(
+        .expect("create wrapped source view");
+        // Before first paint, viewport is unmeasured so restore_view_state must defer scroll_y.
+        assert!(view.soft_wrap_enabled());
+        assert!(!view.is_wrapped_layout_ready());
+        view.restore_view_state(
             &WorkspaceSessionPaneViewState {
                 scroll_y: Some(-240.0),
                 ..WorkspaceSessionPaneViewState::default()
             },
             cx,
+        );
+        view
+    });
+
+    visual.run_until_parked();
+    view.read_with(visual, |v, _| {
+        assert!(v.is_wrapped_layout_ready());
+        let restored_y = v.global_scroll_offset_y();
+        assert!(
+            (restored_y - 240.0).abs() < 24.0,
+            "deferred soft-wrap restore_view_state must land near 240px after initial convergence, got {restored_y}"
         );
     });
 
@@ -753,7 +761,7 @@ async fn restore_view_state_with_soft_wrap_preserves_scroll_y_before_viewport_me
         let restored_y = v.global_scroll_offset_y();
         assert!(
             (restored_y - 240.0).abs() < 24.0,
-            "deferred soft-wrap restore_view_state must land near 240px, got {restored_y}"
+            "deferred soft-wrap restore_view_state must land near 240px after resize, got {restored_y}"
         );
     });
 }
