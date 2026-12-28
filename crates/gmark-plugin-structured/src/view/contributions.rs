@@ -137,6 +137,7 @@ impl StructuredSurfaceView {
             self.mode,
             StructuredViewMode::Source | StructuredViewMode::Split
         ) {
+            status.soft_wrap = None;
             status.can_toggle_soft_wrap = false;
             status.can_toggle_read_only = false;
         }

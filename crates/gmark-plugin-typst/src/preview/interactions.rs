@@ -112,6 +112,8 @@ impl TypstPreviewView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.pending_page_jump = None;
+        self.pending_source_jump = None;
         if event.modifiers.control || event.modifiers.platform {
             if let Some(factor) = wheel_zoom_factor(event, px(WHEEL_LINE_HEIGHT_PX)) {
                 self.layout.zoom_at(
@@ -166,6 +168,8 @@ impl TypstPreviewView {
             .pointer
             .try_begin_scrollbar_drag(local, &mut self.layout)
         {
+            self.pending_page_jump = None;
+            self.pending_source_jump = None;
             self.scroll_dir_down = dir_down;
             self.request_wanted_pages();
             cx.notify();
@@ -173,6 +177,8 @@ impl TypstPreviewView {
             return;
         }
         if self.pointer.space_held {
+            self.pending_page_jump = None;
+            self.pending_source_jump = None;
             self.pointer.begin_pan(event.position, &self.layout);
             cx.notify();
             return;
@@ -191,6 +197,8 @@ impl TypstPreviewView {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus_handle, cx);
+        self.pending_page_jump = None;
+        self.pending_source_jump = None;
         self.pointer.begin_pan(event.position, &self.layout);
         cx.notify();
     }
@@ -242,7 +250,9 @@ impl TypstPreviewView {
     ) {
         let mut dirty = self.pointer.pan_anchor.take().is_some()
             | self.pointer.scrollbar_drag_offset.take().is_some();
-        if let Some((start, page, x_pt, y_pt)) = self.pointer.click_start.take() {
+        if event.button == MouseButton::Left
+            && let Some((start, page, x_pt, y_pt)) = self.pointer.click_start.take()
+        {
             let moved =
                 f32::from(event.position.x - start.x).hypot(f32::from(event.position.y - start.y));
             if moved <= CLICK_SLOP_PX
@@ -310,6 +320,8 @@ impl TypstPreviewView {
                 cx.notify();
             }
             "up" => {
+                self.pending_page_jump = None;
+                self.pending_source_jump = None;
                 self.scroll_dir_down = false;
                 self.layout.scroll_by(0.0, -KEYBOARD_SCROLL_STEP_PX);
                 self.request_wanted_pages();
@@ -317,6 +329,8 @@ impl TypstPreviewView {
                 cx.stop_propagation();
             }
             "down" => {
+                self.pending_page_jump = None;
+                self.pending_source_jump = None;
                 self.scroll_dir_down = true;
                 self.layout.scroll_by(0.0, KEYBOARD_SCROLL_STEP_PX);
                 self.request_wanted_pages();
@@ -324,6 +338,8 @@ impl TypstPreviewView {
                 cx.stop_propagation();
             }
             "left" if self.layout.max_scroll_x() > 0.0 => {
+                self.pending_page_jump = None;
+                self.pending_source_jump = None;
                 self.layout
                     .scroll_by(-(KEYBOARD_SCROLL_STEP_PX as f32), 0.0);
                 self.request_wanted_pages();
@@ -331,6 +347,8 @@ impl TypstPreviewView {
                 cx.stop_propagation();
             }
             "right" if self.layout.max_scroll_x() > 0.0 => {
+                self.pending_page_jump = None;
+                self.pending_source_jump = None;
                 self.layout.scroll_by(KEYBOARD_SCROLL_STEP_PX as f32, 0.0);
                 self.request_wanted_pages();
                 cx.notify();

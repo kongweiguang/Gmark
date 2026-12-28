@@ -139,6 +139,22 @@ impl MarkdownView {
                 self.emit_accessibility_changed_deferred(window, cx);
                 CommandDispatchResult::Handled
             }
+            DocumentCommand::ToggleSoftWrap => {
+                if self.view_mode.shows_source() {
+                    let result = self.source_surface.update(cx, |source, cx| {
+                        source.dispatch_document_command(
+                            DocumentCommand::ToggleSoftWrap,
+                            window,
+                            cx,
+                        )
+                    });
+                    cx.notify();
+                    return result;
+                }
+                CommandDispatchResult::Unsupported(
+                    "soft wrap toggle requires source or split view".to_owned(),
+                )
+            }
             DocumentCommand::CollapseFold => {
                 if self.view_mode == MarkdownViewMode::Source {
                     return self.source_surface.update(cx, |source, cx| {

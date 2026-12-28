@@ -187,26 +187,20 @@ impl StructuredSurfaceView {
     }
 
     /// Forks a sibling [`StructuredSurfaceView`] sharing the same `DocumentController` with a fresh
-    /// `DocumentLease` and independent `DocumentViewInstanceId`.
+    /// `DocumentLease`, independent `DocumentViewInstanceId`, and inherited manual soft-wrap override.
     pub fn fork_from_existing(
         source_entity: &Entity<SourceSurfaceView>,
         format_id: FormatId,
         config: StructuredSurfaceConfig,
         cx: &mut App,
     ) -> Result<Entity<Self>> {
-        let source_config = SourceSurfaceConfig {
-            item_id: config.item_id,
-            recovery_dir: config.recovery_dir.clone(),
-            embedded_in_split: true,
-            event_sink: config.event_sink.clone(),
-            ..SourceSurfaceConfig::default()
-        };
-        let (forked_doc, file_path, has_conflict, conflict_reason, probe) = {
+        let (forked_doc, file_path, has_conflict, conflict_reason, probe, soft_wrap_override) = {
             let src = source_entity.read(cx);
             let forked_doc = src.document().fork_view_instance()?;
             let file_path = src.file_path();
             let has_conflict = src.has_external_conflict();
             let conflict_reason = src.external_conflict_reason();
+            let soft_wrap_override = src.soft_wrap_manual_override();
             let strategy = match forked_doc.backend_kind() {
                 DocumentBackendKind::Resident => OpenStrategy::Resident,
                 DocumentBackendKind::Paged => OpenStrategy::Paged,
@@ -229,7 +223,22 @@ impl StructuredSurfaceView {
                 estimated_lines: forked_doc.line_count(),
                 estimated_structural_units: 0,
             };
-            (forked_doc, file_path, has_conflict, conflict_reason, probe)
+            (
+                forked_doc,
+                file_path,
+                has_conflict,
+                conflict_reason,
+                probe,
+                soft_wrap_override,
+            )
+        };
+        let source_config = SourceSurfaceConfig {
+            item_id: config.item_id,
+            recovery_dir: config.recovery_dir.clone(),
+            soft_wrap: soft_wrap_override,
+            embedded_in_split: true,
+            event_sink: config.event_sink.clone(),
+            ..SourceSurfaceConfig::default()
         };
         let source_format_id = format_id.clone();
         let forked_source = cx.new(|inner_cx| {

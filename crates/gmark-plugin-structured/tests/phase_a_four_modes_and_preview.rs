@@ -384,3 +384,101 @@ fn csv_and_jsonl_preview_block_edits_while_allowing_sort_filter_copy_and_split_r
         assert!(!jsonl.is_dirty(cx));
     });
 }
+
+/// Ensures `Live` and `Preview` omit soft-wrap status fields and reject `ToggleSoftWrap`,
+/// while `Source` and `Split` continue exposing and toggling the underlying source surface.
+#[gpui::test]
+fn structured_soft_wrap_hidden_and_unsupported_outside_source_and_split(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("wrap.csv");
+    std::fs::write(&path, "a,b\n1,2\n").expect("write csv");
+
+    let factory = StructuredPluginFactory::new(StructuredOpenOptions::default());
+    let (_, visual_cx) = cx.add_window_view(|_, _| gpui::EmptyView);
+
+    let handle = visual_cx.update(|_window, cx| {
+        factory
+            .create_structured_handle(
+                DocumentOpenRequest::for_path(FormatId::CSV, path, OpenEntryPoint::WorkspaceTree),
+                cx,
+            )
+            .expect("open csv")
+    });
+
+    visual_cx.update(|window, cx| {
+        let initial_wrap = handle
+            .surface()
+            .read(cx)
+            .source_surface()
+            .read(cx)
+            .soft_wrap_enabled();
+
+        for mode in ["live", "preview"] {
+            assert_eq!(
+                handle.dispatch_command(DocumentCommand::SetViewMode(mode.to_owned()), window, cx),
+                CommandDispatchResult::Handled
+            );
+            let status = handle.status_bar_contribution(cx);
+            assert_eq!(status.soft_wrap, None, "mode {mode} must hide soft_wrap");
+            assert!(
+                !status.can_toggle_soft_wrap,
+                "mode {mode} must disable can_toggle_soft_wrap"
+            );
+            assert!(
+                matches!(
+                    handle.dispatch_command(DocumentCommand::ToggleSoftWrap, window, cx),
+                    CommandDispatchResult::Unsupported(_)
+                ),
+                "mode {mode} must reject ToggleSoftWrap"
+            );
+            assert_eq!(
+                handle
+                    .surface()
+                    .read(cx)
+                    .source_surface()
+                    .read(cx)
+                    .soft_wrap_enabled(),
+                initial_wrap,
+                "mode {mode} must not mutate hidden source_surface"
+            );
+        }
+
+        // Source and Split expose and toggle soft wrap.
+        assert_eq!(
+            handle.dispatch_command(
+                DocumentCommand::SetViewMode("source".to_owned()),
+                window,
+                cx
+            ),
+            CommandDispatchResult::Handled
+        );
+        let source_status = handle.status_bar_contribution(cx);
+        assert_eq!(source_status.soft_wrap, Some(initial_wrap));
+        assert!(source_status.can_toggle_soft_wrap);
+        assert_eq!(
+            handle.dispatch_command(DocumentCommand::ToggleSoftWrap, window, cx),
+            CommandDispatchResult::Handled
+        );
+        assert_eq!(
+            handle.status_bar_contribution(cx).soft_wrap,
+            Some(!initial_wrap)
+        );
+
+        assert_eq!(
+            handle.dispatch_command(DocumentCommand::SetViewMode("split".to_owned()), window, cx),
+            CommandDispatchResult::Handled
+        );
+        let split_status = handle.status_bar_contribution(cx);
+        assert_eq!(split_status.soft_wrap, Some(!initial_wrap));
+        assert!(split_status.can_toggle_soft_wrap);
+        assert_eq!(
+            handle.dispatch_command(DocumentCommand::ToggleSoftWrap, window, cx),
+            CommandDispatchResult::Handled
+        );
+        assert_eq!(
+            handle.status_bar_contribution(cx).soft_wrap,
+            Some(initial_wrap)
+        );
+    });
+}

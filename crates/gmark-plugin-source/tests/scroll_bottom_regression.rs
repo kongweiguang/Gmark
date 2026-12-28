@@ -33,7 +33,7 @@ fn open_source<'a>(
             Default::default(),
             None,
             SourceSurfaceConfig {
-                soft_wrap,
+                soft_wrap: Some(soft_wrap),
                 ..SourceSurfaceConfig::default()
             },
             cx,

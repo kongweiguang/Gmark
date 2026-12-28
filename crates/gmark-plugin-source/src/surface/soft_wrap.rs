@@ -5,6 +5,7 @@
 //! GPUI `list` plus `SourceLine(soft_wrap = true)` is the only visual-row projection. This module
 //! deliberately contains no parallel wrapping or byte-range model.
 
+use gmark_plugin_sdk::PaneItemEvent;
 use gpui::{Context, ListOffset, px};
 
 use super::SourceSurfaceView;
@@ -18,6 +19,7 @@ impl SourceSurfaceView {
         self.scrollbars.pending_soft_wrap_at_end = false;
         self.scrollbars.pending_soft_wrap_intra_fraction = None;
         self.scrollbars.pending_soft_wrap_reflow_apply = None;
+        self.scrollbars.pending_soft_wrap_scroll_px = None;
     }
 
     /// Captures the current real logical line plus soft-wrap EOF and intra-paragraph fraction
@@ -82,12 +84,12 @@ impl SourceSurfaceView {
         }
     }
 
-    /// Updates effective soft-wrap state and all mounted lines without changing document bytes.
+    /// Applies an effective soft-wrap change without altering manual-override tracking.
     ///
-    /// Paged mode always remains unwrapped. The latest visible real line is carried across the
-    /// list-mode switch and applied after the destination list resets, preserving the reading
-    /// position while horizontal state and paint overlays are invalidated.
-    pub fn set_soft_wrap(&mut self, enabled: bool, cx: &mut Context<Self>) {
+    /// Paged mode always remains unwrapped. Clears `wrapped_layout_key` so background tabs
+    /// re-wrap on their next paint, and queues `AccessibilityChanged` so Workbench refreshes
+    /// status bar chrome immediately.
+    pub(super) fn apply_soft_wrap(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let effective = enabled && !self.is_paged();
         if self.soft_wrap == effective {
             return;
@@ -96,6 +98,7 @@ impl SourceSurfaceView {
         self.pending_soft_wrap_anchor = Some(anchor);
         self.clear_pending_soft_wrap_scroll_intent();
         self.soft_wrap = effective;
+        self.wrapped_layout_key = None;
         self.horizontal_scroll_px = 0.0;
         self.h_width_cache_key = None;
         self.reading_aids_key = None;
@@ -106,6 +109,20 @@ impl SourceSurfaceView {
         for entity in self.row_lines.values() {
             entity.update(cx, |line, cx| line.set_soft_wrap(effective, cx));
         }
+        self.queue_pane_event(PaneItemEvent::AccessibilityChanged {
+            item_id: self.item_id,
+        });
         cx.notify();
+    }
+
+    /// Updates effective soft-wrap state and tracks whether this tab overrides the global default.
+    ///
+    /// Paged mode never records a manual override. Toggling back to match `editor_settings.soft_wrap`
+    /// clears `soft_wrap_manual` so subsequent global updates resume flowing into this tab.
+    pub fn set_soft_wrap(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if !self.is_paged() {
+            self.soft_wrap_manual = enabled != self.editor_settings.soft_wrap;
+        }
+        self.apply_soft_wrap(enabled, cx);
     }
 }

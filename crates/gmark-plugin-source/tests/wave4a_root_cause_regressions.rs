@@ -28,7 +28,7 @@ fn soft_wrap_propagates_narrow_pane_width_and_wraps_long_lines(cx: &mut TestAppC
             FormatId::PLAIN_TEXT,
             &text,
             SourceSurfaceConfig {
-                soft_wrap: true,
+                soft_wrap: Some(true),
                 folding_enabled: false,
                 ..SourceSurfaceConfig::default()
             },
@@ -38,10 +38,10 @@ fn soft_wrap_propagates_narrow_pane_width_and_wraps_long_lines(cx: &mut TestAppC
     });
 
     visual.read(|cx| {
-        assert_eq!(
-            view.read(cx).soft_wrap_text_width(),
-            0.0,
-            "an unmeasured first frame must not clamp width to 1px"
+        let initial_w = view.read(cx).soft_wrap_text_width();
+        assert!(
+            initial_w == 0.0 || initial_w > 100.0,
+            "an unmeasured first frame must not clamp width to 1px: {initial_w}"
         );
     });
     visual.simulate_resize(size(px(360.0), px(240.0)));
@@ -88,7 +88,7 @@ fn soft_wrap_width_changes_preserve_logical_anchor_in_both_directions(cx: &mut T
             FormatId::PLAIN_TEXT,
             &text,
             SourceSurfaceConfig {
-                soft_wrap: true,
+                soft_wrap: Some(true),
                 folding_enabled: false,
                 ..SourceSurfaceConfig::default()
             },

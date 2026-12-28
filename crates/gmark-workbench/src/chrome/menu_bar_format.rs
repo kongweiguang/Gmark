@@ -12,7 +12,10 @@ use std::sync::OnceLock;
 use gmark_application::DocumentPluginRegistry;
 use gmark_document_core::FormatId;
 use gmark_ui::{
-    actions::{ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys},
+    actions::{
+        ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys,
+        typst_jump_to_preview_shortcut_display,
+    },
     i18n::I18nStrings,
 };
 use gpui::SharedString;
@@ -411,6 +414,11 @@ fn build_typst_menu(format: &FormatId, strings: &I18nStrings, chinese: bool) -> 
     } else {
         CommandCapabilityRequirement::Never
     };
+    let typst_preview_req = if format.as_str() == FormatId::TYPST.as_str() {
+        CommandCapabilityRequirement::SupportsViewModes
+    } else {
+        CommandCapabilityRequirement::Never
+    };
     let mode_split = typst_export_i18n(strings, "format_menu_mode_split");
     let mode_source = typst_export_i18n(strings, "format_menu_mode_source");
     let mode_preview = typst_export_i18n(strings, "format_menu_mode_preview");
@@ -454,14 +462,14 @@ fn build_typst_menu(format: &FormatId, strings: &I18nStrings, chinese: bool) -> 
                 "menu.format.typst.recompile",
                 pick("重新编译 Typst", "Recompile Typst"),
                 None,
-                typst_req,
+                typst_preview_req,
                 DocumentCommand::Custom("typst.recompile".to_owned()),
             ),
             doc_item(
                 "menu.format.typst.jump_to_preview",
                 &typst_export_i18n(strings, "action_jump_to_preview"),
-                None,
-                typst_req,
+                Some(typst_jump_to_preview_shortcut_display().into()),
+                typst_preview_req,
                 DocumentCommand::Custom("typst.jump_to_preview".to_owned()),
             ),
             doc_item(

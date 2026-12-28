@@ -5,10 +5,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gmark_ui::actions::{
-    ShortcutCommand, ShortcutPlatform, format_shortcut_for_platform,
-    resolved_shortcut_keys_for_platform, shortcut_definitions,
+    ShortcutCommand, ShortcutPlatform, code_reading_shortcut_definitions,
+    format_shortcut_for_platform, resolved_keybindings, resolved_shortcut_keys_for_platform,
+    shortcut_definitions, typst_jump_to_preview_default_keys,
+    typst_jump_to_preview_shortcut_display,
 };
-use gpui::Keystroke;
+use gpui::{Keystroke, TestAppContext};
 
 #[test]
 fn three_platform_defaults_are_valid_and_conflict_free() {
@@ -175,4 +177,101 @@ fn format_shortcut_for_platform_follows_apple_hig_windows_and_linux_conventions(
         format_shortcut_for_platform("ctrl-alt-shift-super-k", ShortcutPlatform::Linux),
         "Ctrl+Alt+Shift+Super+K"
     );
+}
+
+/// 校验 Typst 跳转到预览全局快捷键在三大桌面平台上均可解析且不与任何默认快捷键冲突。
+#[test]
+fn typst_jump_to_preview_defaults_have_no_platform_conflicts() {
+    for platform in ShortcutPlatform::all() {
+        let os = platform.operating_system();
+        let jump_keys = typst_jump_to_preview_default_keys(platform);
+        assert!(
+            !jump_keys.is_empty(),
+            "missing jump-to-preview defaults on {platform:?}"
+        );
+        for key in jump_keys {
+            assert!(
+                Keystroke::parse_with_os(key, os).is_ok(),
+                "invalid jump-to-preview key {key} on {platform:?}"
+            );
+            for def in shortcut_definitions() {
+                let other_keys = def.default_keys.for_platform(platform);
+                assert!(
+                    !other_keys.contains(key),
+                    "JumpToTypstPreview ({key}) conflicts with {} on {platform:?}",
+                    def.id
+                );
+            }
+            for def in code_reading_shortcut_definitions() {
+                let other_keys = def.default_keys.for_platform(platform);
+                assert!(
+                    !other_keys.contains(key),
+                    "JumpToTypstPreview ({key}) conflicts with {} on {platform:?}",
+                    def.id
+                );
+            }
+        }
+    }
+
+    let display = typst_jump_to_preview_shortcut_display();
+    #[cfg(target_os = "macos")]
+    assert_eq!(display, "⌥⌘J");
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(display, "Ctrl+Alt+J");
+}
+
+/// 校验用户将其他全局或代码阅读命令改绑到跳预览默认键时，`JumpToTypstPreview` 不会覆盖用户自定义绑定。
+#[gpui::test]
+fn typst_jump_to_preview_does_not_hijack_user_custom_shortcuts(cx: &mut TestAppContext) {
+    let platform = ShortcutPlatform::current();
+    let os = platform.operating_system();
+    let jump_key = typst_jump_to_preview_default_keys(platform)[0];
+    assert!(Keystroke::parse_with_os(jump_key, os).is_ok());
+
+    let mut global_config = BTreeMap::new();
+    global_config.insert("toggle_view_mode".to_owned(), vec![jump_key.to_owned()]);
+
+    let mut code_reading_config = BTreeMap::new();
+    code_reading_config.insert("toggle_soft_wrap".to_owned(), vec![jump_key.to_owned()]);
+
+    cx.update(|cx| {
+        let bindings = resolved_keybindings(&global_config, cx);
+        assert!(
+            bindings.iter().any(|binding| {
+                binding.action().name() == "gmark::ToggleViewMode"
+                    && binding.keystrokes().len() == 1
+                    && binding.keystrokes()[0].unparse(os) == jump_key
+            }),
+            "user-customized ToggleViewMode binding on {jump_key} must be preserved"
+        );
+        assert!(
+            bindings
+                .iter()
+                .all(|binding| binding.action().name() != "gmark::JumpToTypstPreview"),
+            "JumpToTypstPreview must not be bound over user-customized {jump_key}"
+        );
+
+        let cr_bindings = resolved_keybindings(&code_reading_config, cx);
+        assert!(
+            cr_bindings.iter().any(|binding| {
+                binding.action().name() == "gmark::ToggleSoftWrap"
+                    && binding.keystrokes().len() == 1
+                    && binding.keystrokes()[0].unparse(os) == jump_key
+            }),
+            "user-customized ToggleSoftWrap binding on {jump_key} must be preserved"
+        );
+        assert!(
+            cr_bindings
+                .iter()
+                .all(|binding| binding.action().name() != "gmark::JumpToTypstPreview"),
+            "JumpToTypstPreview must not be bound over code-reading shortcut {jump_key}"
+        );
+
+        let defaults = resolved_keybindings(&BTreeMap::new(), cx);
+        assert!(defaults.iter().any(|binding| {
+            binding.action().name() == "gmark::JumpToTypstPreview"
+                && binding.keystrokes().len() == 1
+                && binding.keystrokes()[0].unparse(os) == jump_key
+        }));
+    });
 }

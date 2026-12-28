@@ -529,10 +529,16 @@ impl MarkdownView {
     }
 
     /// 生成按当前界面语种本地化的状态栏贡献（四模式名严格统一为 `实时编辑`/`源码`/`分屏`/`预览` 与 `Live`/`Source`/`Split`/`Preview`）。
+    /// 仅在包含源码编辑列的模式（`Source`/`Split`）暴露软换行状态与切换能力，避免纯渲染视图误导用户。
     #[must_use]
     pub fn status_bar_contribution_for_app(&self, cx: &App) -> StatusBarContribution {
         let mut contribution = self.status_bar_contribution();
         contribution.mode_label = Some(SharedString::from(self.view_mode.localized_label(cx)));
+        if self.view_mode.shows_source() {
+            let source = self.source_surface.read(cx);
+            contribution.soft_wrap = Some(source.soft_wrap_enabled());
+            contribution.can_toggle_soft_wrap = !source.is_paged();
+        }
         contribution
     }
 

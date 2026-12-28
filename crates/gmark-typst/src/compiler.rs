@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,10 +15,8 @@ use typst::WorldExt as _;
 use typst::diag::{Severity, SourceDiagnostic};
 use typst::foundations::{NativeElement, StyleChain};
 use typst::introspection::{Introspector as _, PagedPosition};
-use typst::layout::{Abs, Point};
 use typst::model::HeadingElem;
 use typst::utils::Scalar;
-use typst_ide::Jump;
 use typst_layout::PagedDocument;
 use typst_render::RenderOptions;
 
@@ -27,6 +24,7 @@ pub use crate::pixel::{
     RenderedPageBgra, RenderedPageRgba, TypstPreviewTone, premultiplied_rgba_to_straight_bgra,
     premultiplied_rgba_to_straight_bgra_with_tone, premultiplied_rgba_to_straight_rgba,
 };
+pub use crate::sync::{jump_from_click, jump_from_cursor};
 use crate::world::{CompiledWorldSnapshot, GmarkTypstWorld, TypstWorldMode};
 use crate::{TypstError, TypstResult};
 
@@ -42,6 +40,7 @@ pub const MAX_PREVIEW_RENDER_PIXELS: u64 = 64_000_000;
 pub struct CompiledTypstDoc {
     document: PagedDocument,
     snapshot: CompiledWorldSnapshot,
+    pub(crate) sync_index: std::sync::OnceLock<Arc<crate::sync::SyncIndex>>,
 }
 
 impl std::fmt::Debug for CompiledTypstDoc {
@@ -330,7 +329,11 @@ fn compile_with_world(world: Arc<GmarkTypstWorld>) -> TypstCompileResult {
             let pages = extract_page_meta(&document);
             let outline = extract_outline(&snapshot, &document);
             TypstCompileResult {
-                document: Some(CompiledTypstDoc { document, snapshot }),
+                document: Some(CompiledTypstDoc {
+                    document,
+                    snapshot,
+                    sync_index: std::sync::OnceLock::new(),
+                }),
                 pages,
                 outline,
                 diagnostics,
@@ -399,112 +402,6 @@ pub fn render_page_straight_bgra_with_tone(
             bgra: premultiplied_rgba_to_straight_bgra_with_tone(premul, tone),
         }
     })
-}
-
-/// Resolves a UTF-8 byte offset in the active main Typst source to a rendered preview page location.
-///
-/// Safely clamps out-of-range or mid-codepoint offsets onto a valid UTF-8 boundary. When the cursor
-/// sits on a main-file `HeadingElem`, resolves its authoritative layout position via Typst's
-/// `Introspector` first so front-matter `#outline()` TOC duplicates never hijack forward sync.
-/// For all other AST nodes, queries `typst_ide::jump_from_cursor` against the document's immutable
-/// main-source snapshot.
-#[must_use]
-pub fn jump_from_cursor(
-    doc: &CompiledTypstDoc,
-    byte_offset: usize,
-) -> Option<TypstPreviewLocation> {
-    let source = doc.snapshot().main_source();
-    let text = source.text();
-    let mut clamped = byte_offset.min(text.len());
-    while clamped > 0 && !text.is_char_boundary(clamped) {
-        clamped -= 1;
-    }
-
-    let page_count = doc.document.pages().len();
-    let lines = source.lines();
-    let cursor_line = lines.byte_to_line(clamped);
-
-    // 1. Authoritative heading disambiguation: if the cursor is on a main-file heading's span or
-    //    source line, jump directly to that heading's introspected body position (never its `#outline()` copy).
-    let introspector = doc.document.introspector();
-    for elem in introspector.query(&HeadingElem::ELEM.select()).iter() {
-        let span = elem.span();
-        if span.id() != Some(source.id()) {
-            continue;
-        }
-        let Some(range) = doc.snapshot().range(span) else {
-            continue;
-        };
-        let on_span = clamped >= range.start && clamped <= range.end;
-        let on_line = cursor_line.is_some() && lines.byte_to_line(range.start) == cursor_line;
-        if (on_span || on_line)
-            && let Some(loc) = elem.location()
-            && let Some(pos) = introspector.position(loc)
-        {
-            let page_index = pos.page.get().saturating_sub(1);
-            if page_index < page_count {
-                return Some(TypstPreviewLocation {
-                    page_index,
-                    x_pt: (pos.point.x.to_pt() as f32).max(0.0),
-                    y_pt: (pos.point.y.to_pt() as f32).max(0.0),
-                });
-            }
-        }
-    }
-
-    // 2. General AST forward sync via `typst_ide::jump_from_cursor`. When multiple frames carry
-    //    the same span (e.g. front-matter summary + body), prefer the last valid body occurrence.
-    typst_ide::jump_from_cursor(doc.paged_document(), source, clamped)
-        .into_iter()
-        .filter_map(|pos| {
-            let page_index = pos.page.get().saturating_sub(1);
-            (page_index < page_count).then(|| TypstPreviewLocation {
-                page_index,
-                x_pt: (pos.point.x.to_pt() as f32).max(0.0),
-                y_pt: (pos.point.y.to_pt() as f32).max(0.0),
-            })
-        })
-        .next_back()
-}
-
-/// Resolves a click at `(x_pt, y_pt)` on `page_index` back to a source location.
-#[must_use]
-pub fn jump_from_click(
-    doc: &CompiledTypstDoc,
-    page_index: usize,
-    x_pt: f32,
-    y_pt: f32,
-) -> Option<TypstSourceLocation> {
-    if page_index >= doc.document.pages().len() || !x_pt.is_finite() || !y_pt.is_finite() {
-        return None;
-    }
-    let page = NonZeroUsize::new(page_index + 1)?;
-    let primary = Point::new(Abs::pt(f64::from(x_pt)), Abs::pt(f64::from(y_pt)));
-
-    // Try exact click first, then small neighborhood offsets for clicks near glyph edges.
-    let offsets = [
-        (0.0_f64, 0.0_f64),
-        (0.0, -3.0),
-        (0.0, 3.0),
-        (-3.0, 0.0),
-        (3.0, 0.0),
-    ];
-    for (dx, dy) in offsets {
-        let position = PagedPosition {
-            page,
-            point: Point::new(
-                Abs::pt((primary.x.to_pt() + dx).max(0.0)),
-                Abs::pt((primary.y.to_pt() + dy).max(0.0)),
-            ),
-        };
-        if let Some(Jump::File(file_id, offset)) =
-            typst_ide::jump_from_click(doc.snapshot(), doc.paged_document(), &position)
-            && let Some(location) = resolve_source_location(doc.snapshot(), file_id, offset)
-        {
-            return Some(location);
-        }
-    }
-    None
 }
 
 /// 计算不突破预览光栅化单边（[`MAX_PREVIEW_RENDER_EDGE`]）与总像素（[`MAX_PREVIEW_RENDER_PIXELS`]）
@@ -652,23 +549,6 @@ fn span_to_one_based_line(
     let source = snapshot.source(id).ok()?;
     let line_zero_based = source.lines().byte_to_line(range.start)?;
     Some(line_zero_based + 1)
-}
-
-fn resolve_source_location(
-    snapshot: &CompiledWorldSnapshot,
-    file_id: typst::syntax::FileId,
-    byte_offset: usize,
-) -> Option<TypstSourceLocation> {
-    let source = snapshot.source(file_id).ok()?;
-    let clamped = byte_offset.min(source.text().len());
-    let (line_idx, col_idx) = source.lines().byte_to_line_column(clamped)?;
-    Some(TypstSourceLocation {
-        path: snapshot.display_path(file_id),
-        is_main_file: snapshot.is_main_file(file_id),
-        byte_offset: clamped,
-        line: line_idx + 1,
-        col: col_idx + 1,
-    })
 }
 
 fn map_diagnostic(world: &GmarkTypstWorld, diag: &SourceDiagnostic) -> TypstDiagnostic {

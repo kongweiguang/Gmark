@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 
 use gmark_document_core::FormatId;
 use gmark_ui::{
-    actions::{ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys},
+    actions::{
+        ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys,
+        typst_jump_to_preview_shortcut_display,
+    },
     i18n::I18nStrings,
 };
 
@@ -322,7 +325,7 @@ pub fn default_command_palette_catalog_with_shortcuts(
                 shortcut: None,
                 icon: "icon/ui/refresh.svg",
             },
-            CommandCapabilityRequirement::Always,
+            CommandCapabilityRequirement::SupportsViewModes,
             PaletteAction::Document(DocumentCommand::Custom("typst.recompile".to_owned())),
             Some("gmark.typst"),
             vec![FormatId::TYPST],
@@ -333,10 +336,10 @@ pub fn default_command_palette_catalog_with_shortcuts(
                 label: typst_export_i18n(strings, "action_jump_to_preview"),
                 description: typst_export_i18n(strings, "palette_jump_to_preview_desc"),
                 keywords: "typst jump sync preview cursor locate 定位 预览 同步 光标",
-                shortcut: None,
+                shortcut: Some(typst_jump_to_preview_shortcut_display()),
                 icon: "icon/ui/preview.svg",
             },
-            CommandCapabilityRequirement::Always,
+            CommandCapabilityRequirement::SupportsViewModes,
             PaletteAction::Document(DocumentCommand::Custom("typst.jump_to_preview".to_owned())),
             Some("gmark.typst"),
             vec![FormatId::TYPST],

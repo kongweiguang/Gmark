@@ -58,7 +58,13 @@ impl SourceSurfaceView {
         let can_format = !read_only && !self.is_paged() && supports_builtin_format;
 
         let fold_entry = self.build_fold_context_entry(zh);
-        let mut entries = Vec::with_capacity(13);
+        let mut entries = if let Some(provider) = &self.extra_context_menu_entries {
+            let mut extra = provider(cx);
+            extra.reserve(13);
+            extra
+        } else {
+            Vec::with_capacity(13)
+        };
         if !read_only {
             entries.push(OverlayMenuEntry {
                 id: "source-ctx-undo".into(),

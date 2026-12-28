@@ -333,6 +333,7 @@ fn saves_and_reads_preferences() {
         auto_pair_markdown: true,
         code_folding: true,
         format_on_save: false,
+        soft_wrap: false,
         editor_font_size: 19,
         editor_line_height_percent: 170,
         editor_content_width: 920,

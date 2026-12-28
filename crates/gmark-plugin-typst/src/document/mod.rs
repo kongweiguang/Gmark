@@ -10,13 +10,13 @@
 mod commands;
 mod mode;
 mod render;
+mod sync;
 
 pub use commands::TypstSnippetKind;
 pub use mode::TypstViewMode;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
@@ -25,9 +25,11 @@ use gmark_document_core::{
 };
 use gmark_document_runtime::DocumentLease;
 use gmark_plugin_sdk::{
-    ExportPayload, PaneItemEvent, PaneItemId, SPLIT_VIEW_DEFAULT_RATIO, SplitViewHost,
+    DocumentCommand, ExportPayload, OverlayMenuEntry, PaneItemId, SPLIT_VIEW_DEFAULT_RATIO,
+    SplitViewHost,
 };
 use gmark_plugin_source::{SharedSourceDocument, SourceSurfaceConfig, SourceSurfaceView};
+use gmark_ui::actions::typst_jump_to_preview_shortcut_display;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, WeakEntity, Window,
 };
@@ -36,10 +38,7 @@ use crate::hooks::{
     TypstCompileCadence, TypstEditorSettings, TypstHostHooks, TypstRuntimePreferences,
 };
 use crate::i18n::TypstStrings;
-use crate::preview::layout::TypstFitMode;
-use crate::preview::{
-    RecompileCallback, SourceJumpCallback, TypstCompileOptions, TypstPreviewView,
-};
+use crate::preview::{RecompileCallback, SourceJumpCallback, TypstPreviewView};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TypstHostStatusKey {
@@ -209,7 +208,45 @@ impl TypstDocumentView {
         let on_jump_to_preview: RecompileCallback = Arc::new(move |window, cx| {
             let _ = weak_jump_preview.update(cx, |this, cx| {
                 let _ = this.jump_preview_to_cursor(window, cx);
+                // Return keyboard focus to the active editor line so clicking the toolbar Jump
+                // button never strands focus on `toolbar_focus_handles[7]`.
+                if this.mode == TypstViewMode::Split {
+                    this.source
+                        .update(cx, |src, cx| src.focus_active_line_in_place(window, cx));
+                }
             });
+        });
+
+        let can_preview = !is_paged;
+        let weak_ctrl_click: WeakEntity<Self> = cx.entity().downgrade();
+        source.update(cx, |src, _| {
+            // Defer jump out of the mouse-down callback so `SourceSurfaceView` is never
+            // re-entrantly borrowed while handling pointer selection/drag state.
+            src.set_on_ctrl_click(Some(Arc::new(move |_line_idx, byte_offset, window, cx| {
+                if !can_preview {
+                    return false;
+                }
+                let weak = weak_ctrl_click.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        let _ = this.jump_preview_to_offset(byte_offset as usize, window, cx);
+                    });
+                });
+                true
+            })));
+            // Capture `can_preview` directly instead of reading `self.source` inside the menu
+            // builder, preventing borrow panics when invoked from `source.update(...)`.
+            src.set_extra_context_menu_entries(Some(Arc::new(move |cx| {
+                let strings = TypstStrings::for_app(cx);
+                vec![OverlayMenuEntry {
+                    id: "typst-ctx-jump-to-preview".into(),
+                    label: strings.jump_to_preview_label(),
+                    shortcut: Some(typst_jump_to_preview_shortcut_display().into()),
+                    disabled: !can_preview,
+                    danger: false,
+                    command: Some(DocumentCommand::Custom("typst.jump_to_preview".to_owned())),
+                }]
+            })));
         });
 
         let mut hooks = hooks;
@@ -344,94 +381,6 @@ impl TypstDocumentView {
         self.hooks.runtime_preferences
     }
 
-    /// Applies updated live runtime preferences (compile debounce, default fit, sandbox policy).
-    pub fn apply_runtime_preferences(
-        &mut self,
-        prefs: TypstRuntimePreferences,
-        cx: &mut Context<Self>,
-    ) {
-        let prev = self.hooks.runtime_preferences;
-        if prev == prefs {
-            return;
-        }
-        self.hooks.runtime_preferences = prefs;
-
-        if let Some(ms) = prefs.compile_cadence.debounce_ms() {
-            self.preview
-                .read(cx)
-                .set_debounce(Duration::from_millis(ms));
-        }
-
-        if prefs.default_fit != prev.default_fit {
-            let (fit_mode, _zoom) = prefs.default_fit.to_fit_and_zoom();
-            self.preview.update(cx, |p, cx| match fit_mode {
-                TypstFitMode::Width => p.set_fit_mode(TypstFitMode::Width, cx),
-                TypstFitMode::Page => p.set_fit_mode(TypstFitMode::Page, cx),
-                TypstFitMode::Manual => p.zoom_reset(cx),
-            });
-        }
-
-        if prefs.preview_appearance != prev.preview_appearance {
-            self.preview.update(cx, |p, cx| {
-                p.set_preview_appearance(prefs.preview_appearance, cx)
-            });
-        }
-
-        if self.can_preview(cx) {
-            if prefs.sandbox != prev.sandbox
-                || prefs.allow_package_downloads != prev.allow_package_downloads
-            {
-                if prefs.sandbox != prev.sandbox {
-                    self.preview
-                        .update(cx, |preview, cx| preview.clear_previous_document(cx));
-                }
-                self.submit_source_to_preview_with_options(true, true, cx);
-            } else if prev.compile_cadence == TypstCompileCadence::OnSave
-                && prefs.compile_cadence != TypstCompileCadence::OnSave
-            {
-                let current_rev = self.source.read(cx).document().revision();
-                if self.last_compiled_revision != Some(current_rev) {
-                    self.submit_source_to_preview(false, cx);
-                }
-            }
-        }
-        cx.notify();
-    }
-
-    /// Computes a compact status fingerprint and notifies the workbench via `AccessibilityChanged`
-    /// whenever compile status, page index, diagnostics, or outline changes.
-    pub(super) fn notify_host_if_state_changed(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let key = {
-            let prev = self.preview.read(cx);
-            let (errors, warnings) = prev.diagnostic_counts();
-            TypstHostStatusKey {
-                mode: self.mode,
-                compiling: prev.is_compiling(),
-                last_compiled_revision: prev.last_compiled_revision(),
-                page_count: prev.layout().page_count(),
-                current_page: prev.layout().current_page(),
-                errors,
-                warnings,
-                outline_len: prev.outline().len(),
-                source_empty: prev.is_source_empty(),
-            }
-        };
-        if self.last_notified_host_state == Some(key) {
-            return;
-        }
-        self.last_notified_host_state = Some(key);
-        if let Some(sink) = self.hooks.event_sink.clone() {
-            let item_id = self.item_id;
-            window.defer(cx, move |window, cx| {
-                sink(PaneItemEvent::AccessibilityChanged { item_id }, window, cx);
-            });
-        }
-    }
-
     /// Switches view mode in place without replacing the tab or recreating the document lease.
     pub fn set_mode(
         &mut self,
@@ -470,120 +419,19 @@ impl TypstDocumentView {
                 self.preview
                     .update(cx, |prev, _| prev.flush_pending_drops(window));
             }
-            let focus = match effective {
-                TypstViewMode::Preview => self.preview.focus_handle(cx),
-                TypstViewMode::Source | TypstViewMode::Split => self.source.focus_handle(cx),
-            };
-            focus.focus(window, cx);
+            // Focus the active editor line directly in Source/Split instead of the outer
+            // container handle so typing and IME work immediately after mode switches.
+            match effective {
+                TypstViewMode::Preview => self.preview.focus_handle(cx).focus(window, cx),
+                TypstViewMode::Source | TypstViewMode::Split => {
+                    self.source
+                        .update(cx, |src, cx| src.focus_active_line_in_place(window, cx));
+                }
+            }
             self.notify_host_if_state_changed(window, cx);
         }
         cx.notify();
         changed
-    }
-
-    /// Jumps the left `SourceSurfaceView` directly to 1-based `(line, col)`.
-    /// If currently in `Preview` mode, switches smoothly to `Split` so the target line is visible.
-    pub fn jump_source_to_line_col(
-        &mut self,
-        line_1_based: usize,
-        col_1_based: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.mode == TypstViewMode::Preview && self.can_preview(cx) {
-            self.set_mode(TypstViewMode::Split, Some(window), cx);
-        }
-        let line_0 = line_1_based.saturating_sub(1);
-        let col_0 = col_1_based.saturating_sub(1);
-        self.source.update(cx, |src, cx| {
-            src.navigate_to_line_and_column(line_0, col_0, cx);
-            src.focus_active_selection_line(window, cx);
-        });
-        cx.notify();
-    }
-
-    /// Scrolls the preview pane to the rendered position matching the current source cursor,
-    /// switching `Source` mode smoothly into `Split` so the target page is visible immediately.
-    pub fn jump_preview_to_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.can_preview(cx) {
-            return false;
-        }
-        if self.mode == TypstViewMode::Source {
-            self.set_mode(TypstViewMode::Split, Some(window), cx);
-        }
-        let byte_offset = self.source.read(cx).document().selection().range().start as usize;
-        let jumped = self
-            .preview
-            .update(cx, |prev, cx| prev.jump_to_source_offset(byte_offset, cx));
-        cx.notify();
-        jumped
-    }
-
-    /// Reads the current full UTF-8 Typst source text from the single shared `DocumentHandle`.
-    #[must_use]
-    pub fn read_full_source(&self, cx: &App) -> Option<String> {
-        let src = self.source.read(cx);
-        if src.is_paged() {
-            return None;
-        }
-        src.document()
-            .handle()
-            .lock()
-            .ok()
-            .and_then(|ctrl| ctrl.session().resident_snapshot())
-            .map(|snap| snap.text())
-    }
-
-    /// Submits the current resident source snapshot (plus unsaved sibling `.typ` shadow overlays)
-    /// to `TypstPreviewView`'s background worker.
-    pub(super) fn submit_source_to_preview(&mut self, immediate: bool, cx: &mut Context<Self>) {
-        self.submit_source_to_preview_with_options(immediate, false, cx);
-    }
-
-    /// Submits the current source snapshot with explicit control over immediate scheduling and
-    /// auxiliary disk cache invalidation (`force_invalidate = true` on explicit Recompile/Save/Reload).
-    pub(super) fn submit_source_to_preview_with_options(
-        &mut self,
-        immediate: bool,
-        force_invalidate: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(text) = self.read_full_source(cx) else {
-            return;
-        };
-        let (revision, main_path) = {
-            let src = self.source.read(cx);
-            (src.document().revision(), src.file_path())
-        };
-        let root_dir = self.hooks.resolve_root_dir(main_path.as_deref());
-        let shadows = if root_dir.is_some() {
-            self.hooks.collect_typst_shadow_sources()
-        } else {
-            std::collections::HashMap::new()
-        };
-        self.last_compiled_revision = Some(revision);
-        self.preview.update(cx, |prev, cx| {
-            prev.set_allow_package_downloads(
-                self.hooks.runtime_preferences.allow_package_downloads,
-            );
-            if immediate {
-                prev.compile_now_with_options(
-                    revision,
-                    text,
-                    root_dir,
-                    main_path,
-                    TypstCompileOptions {
-                        shadows,
-                        force_invalidate,
-                    },
-                    cx,
-                );
-            } else {
-                prev.schedule_compile_with_shadows(
-                    revision, text, root_dir, main_path, shadows, cx,
-                );
-            }
-        });
     }
 
     /// Returns localized mode options (`Source` / `Split` / `Preview`, or `[Source]` if paged).

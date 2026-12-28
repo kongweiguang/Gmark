@@ -495,6 +495,8 @@ pub struct AppPreferences {
     pub auto_pair_markdown: bool,
     /// 是否开启代码折叠。
     pub code_folding: bool,
+    /// 源码与分屏编辑器是否默认自动折行显示超长行。
+    pub soft_wrap: bool,
     /// 是否在保存时格式化。
     pub format_on_save: bool,
     /// 编辑器字体大小。
@@ -553,6 +555,7 @@ impl Default for AppPreferences {
             auto_pair_brackets: true,
             auto_pair_markdown: true,
             code_folding: true,
+            soft_wrap: false,
             format_on_save: false,
             editor_font_size: crate::DEFAULT_EDITOR_FONT_SIZE,
             editor_line_height_percent: crate::DEFAULT_EDITOR_LINE_HEIGHT_PERCENT,

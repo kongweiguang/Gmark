@@ -403,6 +403,15 @@ impl TypstDocumentView {
                 cx.notify();
                 res
             }
+            DocumentCommand::Custom(ref name) if name == "typst.jump_to_preview" => {
+                if !self.can_preview(cx) || self.mode == TypstViewMode::Preview {
+                    return CommandDispatchResult::Unsupported(
+                        "typst.jump_to_preview is unavailable in current view mode".to_owned(),
+                    );
+                }
+                let _ = self.jump_preview_to_cursor(window, cx);
+                CommandDispatchResult::Handled
+            }
             DocumentCommand::Custom(ref name) if self.dispatch_preview_custom(name, window, cx) => {
                 CommandDispatchResult::Handled
             }
@@ -492,9 +501,6 @@ impl TypstDocumentView {
                 if self.can_preview(cx) {
                     self.submit_source_to_preview_with_options(true, true, cx);
                 }
-            }
-            "typst.jump_to_preview" => {
-                let _ = self.jump_preview_to_cursor(window, cx);
             }
             "typst.next_error" => {
                 if !self.preview.read(cx).diagnostics().is_empty() {

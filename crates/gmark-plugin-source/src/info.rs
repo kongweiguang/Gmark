@@ -49,7 +49,7 @@ impl SourceSurfaceView {
     /// Forks an existing `Entity<SourceSurfaceView>` into a sibling entity sharing the same `DocumentController`.
     pub fn fork_entity(
         source: &Entity<Self>,
-        config: SourceSurfaceConfig,
+        mut config: SourceSurfaceConfig,
         cx: &mut App,
     ) -> Result<Entity<Self>> {
         let (
@@ -61,6 +61,10 @@ impl SourceSurfaceView {
             conflict,
             source_language,
             source_language_manual,
+            soft_wrap,
+            soft_wrap_manual,
+            on_ctrl_click,
+            extra_context_menu_entries,
         ) = {
             let current = source.read(cx);
             (
@@ -72,8 +76,21 @@ impl SourceSurfaceView {
                 current.has_external_conflict,
                 current.source_language,
                 current.source_language_manual,
+                current.soft_wrap,
+                current.soft_wrap_manual,
+                current.on_ctrl_click.clone(),
+                current.extra_context_menu_entries.clone(),
             )
         };
+        if config.soft_wrap.is_none() && soft_wrap_manual {
+            config.soft_wrap = Some(soft_wrap);
+        }
+        if config.on_ctrl_click.is_none() {
+            config.on_ctrl_click = on_ctrl_click;
+        }
+        if config.extra_context_menu_entries.is_none() {
+            config.extra_context_menu_entries = extra_context_menu_entries;
+        }
         Ok(cx.new(|cx| {
             let mut forked =
                 Self::new_from_shared(forked_doc, probe, format_id, file_path, config, cx);

@@ -51,10 +51,18 @@ impl TypstPreviewView {
                         if self.latest_submitted_revision.is_none() && !pages.is_empty() {
                             self.source_empty = false;
                         }
+                        self.last_compiled_doc_revision = Some(revision);
                         self.compiled_doc = Some(doc);
                         self.outline = outline;
                         self.cache.sync_pages(&pages);
                         self.layout.set_pages(pages);
+                        if self
+                            .jump_highlight
+                            .is_some_and(|(p, _)| p >= self.layout.page_count())
+                        {
+                            self.jump_highlight = None;
+                            self._highlight_task = None;
+                        }
                         self.try_apply_pending_restore();
                         need_render_queue = true;
                     }
@@ -75,7 +83,24 @@ impl TypstPreviewView {
                 }
             }
         }
-        if need_render_queue {
+        let mut jump_called_request_pages = false;
+        if let Some((target_rev, byte_offset)) = self.pending_source_jump
+            && self
+                .last_compiled_revision
+                .is_some_and(|rev| rev >= target_rev)
+        {
+            self.pending_source_jump = None;
+            if self.last_compiled_doc_revision == self.last_compiled_revision
+                && self.compiled_doc.is_some()
+            {
+                jump_called_request_pages = self.jump_to_source_offset(byte_offset, cx);
+            } else {
+                // Requested revision (or newer) failed to compile; expand diagnostics instead of
+                // mapping new byte offsets against a retained stale document.
+                self.expand_diagnostics(cx);
+            }
+        }
+        if need_render_queue && !jump_called_request_pages {
             self.request_wanted_pages();
         }
         cx.notify();

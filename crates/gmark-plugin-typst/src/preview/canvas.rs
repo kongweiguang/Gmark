@@ -66,9 +66,22 @@ impl Element for TypstCanvasElement {
         cx: &mut App,
     ) {
         let device_scale = window.scale_factor();
-        self.view.update(cx, |view, _cx| {
-            view.sync_canvas_bounds(bounds, device_scale);
+        let outcome = self.view.update(cx, |view, _cx| {
+            view.sync_canvas_bounds(bounds, device_scale)
         });
+        // Defer a single refresh outside prepaint when cached pages already existed and only
+        // toolbar chrome or a replayed jump highlight timer needs to update.
+        if outcome.chrome_changed || outcome.replayed_jump {
+            let weak = self.view.downgrade();
+            window.defer(cx, move |_window, cx| {
+                let _ = weak.update(cx, |v, cx| {
+                    if outcome.replayed_jump {
+                        v.restart_jump_highlight_timer(cx);
+                    }
+                    cx.notify();
+                });
+            });
+        }
     }
 
     fn paint(
@@ -213,35 +226,49 @@ fn paint_pages(
         // Subtle transient forward-sync highlight band when jumping from source cursor to preview.
         if let Some((hl_page, y_pt)) = jump_highlight
             && hl_page == page_index
+            && y_pt.is_finite()
         {
-            let band_h = 24.0_f32.min((page_h_lpx - 12.0).max(8.0));
-            let target_y = (y_pt * PT_TO_LPX * layout.zoom() - band_h * 0.45)
-                .clamp(6.0, (page_h_lpx - band_h - 6.0).max(6.0));
             let inset_x = 10.0_f32.min(page_w_lpx * 0.08);
-            let band_w = (page_w_lpx - inset_x * 2.0).max(12.0);
-            let band_bounds = Bounds::new(
-                point(px(page_x_lpx + inset_x), px(page_y_lpx + target_y)),
-                size(px(band_w), px(band_h)),
-            );
-            window.paint_quad(PaintQuad {
-                bounds: band_bounds,
-                corner_radii: Corners::all(px(4.0)),
-                background: wb.accent.opacity(0.14).into(),
-                border_widths: Edges::default(),
-                border_color: wb.accent.opacity(0.0),
-                border_style: BorderStyle::Solid,
-            });
-            window.paint_quad(PaintQuad {
-                bounds: Bounds::new(
+            let band_w = (page_w_lpx - inset_x * 2.0).clamp(0.0, page_w_lpx);
+            if band_w >= 1.0 && page_h_lpx >= 4.0 {
+                let band_h = (22.0 * layout.zoom())
+                    .clamp(12.0, 44.0)
+                    .min((page_h_lpx - 4.0).max(4.0));
+                let target_y = (y_pt * PT_TO_LPX * layout.zoom() - band_h * 0.5)
+                    .clamp(0.0, (page_h_lpx - band_h).max(0.0));
+                let band_bounds = Bounds::new(
                     point(px(page_x_lpx + inset_x), px(page_y_lpx + target_y)),
-                    size(px(3.0), px(band_h)),
-                ),
-                corner_radii: Corners::all(px(1.5)),
-                background: wb.accent.opacity(0.88).into(),
-                border_widths: Edges::default(),
-                border_color: wb.accent.opacity(0.0),
-                border_style: BorderStyle::Solid,
-            });
+                    size(px(band_w), px(band_h)),
+                );
+                window.paint_quad(PaintQuad {
+                    bounds: band_bounds,
+                    corner_radii: Corners::all(px(4.0)),
+                    background: wb
+                        .accent
+                        .opacity(if high_contrast { 0.22 } else { 0.14 })
+                        .into(),
+                    border_widths: Edges::default(),
+                    border_color: wb.accent.opacity(0.0),
+                    border_style: BorderStyle::Solid,
+                });
+                let bar_w = 3.0_f32.min(band_w);
+                window.paint_quad(PaintQuad {
+                    bounds: Bounds::new(
+                        point(px(page_x_lpx + inset_x), px(page_y_lpx + target_y)),
+                        size(px(bar_w), px(band_h)),
+                    ),
+                    corner_radii: Corners {
+                        top_left: px(4.0),
+                        bottom_left: px(4.0),
+                        top_right: px(0.0),
+                        bottom_right: px(0.0),
+                    },
+                    background: wb.accent.opacity(0.88).into(),
+                    border_widths: Edges::default(),
+                    border_color: wb.accent.opacity(0.0),
+                    border_style: BorderStyle::Solid,
+                });
+            }
         }
     }
 }

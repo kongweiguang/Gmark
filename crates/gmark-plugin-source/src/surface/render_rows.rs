@@ -222,6 +222,35 @@ impl SourceSurfaceView {
                 }));
         }
 
+        // Attach Ctrl/Cmd+Click capture only to the text body so gutter and fold chevron clicks
+        // are never intercepted.
+        body = body.capture_any_mouse_down(cx.listener(
+            move |this, event: &MouseDownEvent, window, cx| {
+                if event.button != MouseButton::Left {
+                    return;
+                }
+                this.last_pointer_pressed = true;
+                if event.modifiers.control || event.modifiers.platform {
+                    if let Some(handler) = this.on_ctrl_click.clone() {
+                        if this.move_caret_to_window_position(line, event.position, window, cx) {
+                            this.focus_mounted_line_handle(line, window, cx);
+                        }
+                        let byte_offset = this.document.selection().head.byte_offset;
+                        if handler(line, byte_offset, window, cx) {
+                            // Capture-phase consumption prevents SourceLine from starting a drag.
+                            cx.stop_propagation();
+                        }
+                    } else {
+                        let result = this.handle_definition_click(line, event.position, window, cx);
+                        if result == CommandDispatchResult::Handled {
+                            // Capture-phase consumption prevents SourceLine from starting a drag.
+                            cx.stop_propagation();
+                        }
+                    }
+                }
+            },
+        ));
+
         div()
             .id(("gmark-source-row", line))
             .w_full()
@@ -244,21 +273,6 @@ impl SourceSurfaceView {
             })
             .child(gutter)
             .child(body)
-            .capture_any_mouse_down(
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    if event.button != MouseButton::Left {
-                        return;
-                    }
-                    this.last_pointer_pressed = true;
-                    if event.modifiers.control || event.modifiers.platform {
-                        let result = this.handle_definition_click(line, event.position, window, cx);
-                        if result == CommandDispatchResult::Handled {
-                            // Capture-phase consumption prevents SourceLine from starting a drag.
-                            cx.stop_propagation();
-                        }
-                    }
-                }),
-            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {

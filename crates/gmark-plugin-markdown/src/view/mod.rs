@@ -332,10 +332,22 @@ impl Render for MarkdownView {
 impl MarkdownView {
     /// 从共享 [`SharedMarkdownDocument`] 构造全新 `MarkdownView` 并建立投影与后台事件同步。
     pub fn new_from_shared(
+        document: SharedMarkdownDocument,
+        probe: OpenProbe,
+        file_path: Option<PathBuf>,
+        config: MarkdownViewConfig,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_from_shared_with_soft_wrap(document, probe, file_path, config, None, cx)
+    }
+
+    /// 内部构造方法：额外接受可选的手动软换行覆盖值，供 `fork_from_existing` 在不破坏公开签名的前提下继承窗格覆盖。
+    fn new_from_shared_with_soft_wrap(
         mut document: SharedMarkdownDocument,
         probe: OpenProbe,
         file_path: Option<PathBuf>,
         config: MarkdownViewConfig,
+        soft_wrap_override: Option<bool>,
         cx: &mut Context<Self>,
     ) -> Self {
         let encoding_locked = EncodingConversionGate::requires_confirmation(&document.encoding());
@@ -356,6 +368,7 @@ impl MarkdownView {
             probe.clone(),
             file_path.clone(),
             &config,
+            soft_wrap_override,
             cx,
         );
         let split_host = source_host::build_markdown_split_host(&source_surface, clamped_ratio, cx);
@@ -492,7 +505,8 @@ impl MarkdownView {
         view
     }
 
-    /// 基于既有 `Entity<MarkdownView>` 拆分同文档独立视图，保持各自 `ViewMode`、选区与滚动互不干扰。
+    /// 基于既有 `Entity<MarkdownView>` 拆分同文档独立视图，保持各自 `ViewMode`、选区与滚动互不干扰，
+    /// 同时继承源窗格显式设置的手动软换行覆盖。
     pub fn fork_from_existing(
         source: &Entity<Self>,
         config: MarkdownViewConfig,
@@ -506,8 +520,10 @@ impl MarkdownView {
             has_conflict,
             conflict_reason,
             view_state,
+            soft_wrap_override,
         ) = {
             let existing = source.read(cx);
+            let soft_wrap_override = existing.source_surface.read(cx).soft_wrap_manual_override();
             (
                 existing.document.fork_view_instance()?,
                 existing.probe.clone(),
@@ -516,10 +532,18 @@ impl MarkdownView {
                 existing.has_external_conflict,
                 existing.external_conflict_reason,
                 existing.view_state.clone(),
+                soft_wrap_override,
             )
         };
         let forked = cx.new(|cx| {
-            let mut view = Self::new_from_shared(forked_doc, probe, file_path, config, cx);
+            let mut view = Self::new_from_shared_with_soft_wrap(
+                forked_doc,
+                probe,
+                file_path,
+                config,
+                soft_wrap_override,
+                cx,
+            );
             view.encoding_read_only_locked = encoding_locked;
             view.has_external_conflict = has_conflict;
             view.external_conflict_reason = conflict_reason;

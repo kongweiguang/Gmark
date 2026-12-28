@@ -7,7 +7,7 @@ use crate::{
     SharedRenderAssetManager,
 };
 use gmark_document_core::FormatId;
-use gmark_plugin_sdk::DocumentOpenRequest;
+use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, DocumentOpenRequest};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
@@ -56,6 +56,82 @@ fn pending_debounce_survives_rejected_recovery_rebind(cx: &mut TestAppContext) {
             assert!(
                 view.recovery_debounce_task.is_some(),
                 "pending debounce task must survive a rejected rebind"
+            );
+        });
+    });
+}
+
+/// 软换行状态与切换命令仅在包含源码列的 `Source` / `Split` 模式暴露与生效；
+/// `Live` / `Preview` 必须返回 `Unsupported` 并隐藏状态栏入口，避免修改隐藏的源码表面。
+#[gpui::test]
+fn soft_wrap_parity_across_markdown_view_modes(cx: &mut TestAppContext) {
+    cx.update(init_globals);
+    let factory = MarkdownPluginFactory::new(MarkdownOpenOptions::default());
+    let (_, vcx) = cx.add_window_view(|_, _| gpui::EmptyView);
+    let handle = vcx.update(|_, cx| {
+        factory
+            .create_markdown_handle(DocumentOpenRequest::new_untitled(FormatId::MARKDOWN), cx)
+            .expect("create markdown")
+    });
+
+    vcx.update(|window, cx| {
+        handle.markdown_view().update(cx, |view, cx| {
+            let initial_source_wrap = view.source_surface().read(cx).soft_wrap_enabled();
+
+            // Live: hidden from status bar, ToggleSoftWrap unsupported, hidden source unchanged.
+            assert_eq!(view.view_mode(), super::MarkdownViewMode::Live);
+            let live_status = view.status_bar_contribution_for_app(cx);
+            assert_eq!(live_status.soft_wrap, None);
+            assert!(!live_status.can_toggle_soft_wrap);
+            assert!(matches!(
+                view.dispatch_document_command(DocumentCommand::ToggleSoftWrap, window, cx),
+                CommandDispatchResult::Unsupported(_)
+            ));
+            assert_eq!(
+                view.source_surface().read(cx).soft_wrap_enabled(),
+                initial_source_wrap
+            );
+
+            // Source: exposed and toggleable.
+            view.set_view_mode(super::MarkdownViewMode::Source, cx);
+            let source_status = view.status_bar_contribution_for_app(cx);
+            assert_eq!(source_status.soft_wrap, Some(initial_source_wrap));
+            assert!(source_status.can_toggle_soft_wrap);
+            assert_eq!(
+                view.dispatch_document_command(DocumentCommand::ToggleSoftWrap, window, cx),
+                CommandDispatchResult::Handled
+            );
+            assert_eq!(
+                view.status_bar_contribution_for_app(cx).soft_wrap,
+                Some(!initial_source_wrap)
+            );
+
+            // Split: exposed and toggleable back.
+            view.set_view_mode(super::MarkdownViewMode::Split, cx);
+            let split_status = view.status_bar_contribution_for_app(cx);
+            assert_eq!(split_status.soft_wrap, Some(!initial_source_wrap));
+            assert!(split_status.can_toggle_soft_wrap);
+            assert_eq!(
+                view.dispatch_document_command(DocumentCommand::ToggleSoftWrap, window, cx),
+                CommandDispatchResult::Handled
+            );
+            assert_eq!(
+                view.status_bar_contribution_for_app(cx).soft_wrap,
+                Some(initial_source_wrap)
+            );
+
+            // Preview: hidden from status bar, ToggleSoftWrap unsupported, hidden source unchanged.
+            view.set_view_mode(super::MarkdownViewMode::Preview, cx);
+            let preview_status = view.status_bar_contribution_for_app(cx);
+            assert_eq!(preview_status.soft_wrap, None);
+            assert!(!preview_status.can_toggle_soft_wrap);
+            assert!(matches!(
+                view.dispatch_document_command(DocumentCommand::ToggleSoftWrap, window, cx),
+                CommandDispatchResult::Unsupported(_)
+            ));
+            assert_eq!(
+                view.source_surface().read(cx).soft_wrap_enabled(),
+                initial_source_wrap
             );
         });
     });

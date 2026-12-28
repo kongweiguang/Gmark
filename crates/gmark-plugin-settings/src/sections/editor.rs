@@ -372,6 +372,29 @@ pub(crate) fn render(
         ));
     }
 
+    let label_wrap = i18n.text("label_soft_wrap");
+    let desc_wrap = i18n.text("desc_soft_wrap");
+    if matches_query(
+        query,
+        &[
+            &label_wrap,
+            &desc_wrap,
+            "soft wrap word wrap line wrap 自动换行 自动分行 自动折行 折行 换行",
+        ],
+    ) {
+        aid_rows.push(settings_switch_row(
+            "settings-soft-wrap",
+            Some("icon/ui/align-left.svg"),
+            label_wrap,
+            desc_wrap,
+            prefs.soft_wrap,
+            cx.listener(|this, _, _window, cx| {
+                this.mutate_preferences(|p| p.soft_wrap = !p.soft_wrap, cx);
+            }),
+            theme,
+        ));
+    }
+
     let label_fmt = i18n.text("label_format_on_save");
     let desc_fmt = i18n.text("desc_format_on_save");
     if matches_query(

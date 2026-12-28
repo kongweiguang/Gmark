@@ -22,7 +22,7 @@ use gmark_ui::theme::{SurfaceKind, ThemeManager};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
     AnyElement, Context, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Render, ScrollEvent, ScrollStrategy, Styled, Window, div, prelude::*, px, uniform_list,
+    Render, ScrollEvent, ScrollStrategy, Styled, Window, div, point, prelude::*, px, uniform_list,
 };
 
 use crate::window::{SOURCE_LIST_WINDOW_ROWS, source_list_origin_for_target, source_row_height_px};
@@ -31,7 +31,7 @@ use super::SourceSurfaceView;
 use super::render_rows::{
     SourceListMetrics, SourceRowStyle, source_gutter_extra_gap, source_row_style,
 };
-use super::scroll_metrics::compute_soft_wrap_text_width;
+use super::scroll_metrics::{MIN_EXPLICIT_SOFT_WRAP_WIDTH, compute_soft_wrap_text_width};
 use super::scrollbars::source_list_bottom_padding;
 
 const SOURCE_FOLD_LANE_WIDTH: f32 = 18.0;
@@ -386,6 +386,15 @@ impl SourceSurfaceView {
             .map_or(0.0, |key| f32::from_bits(key.width_bits))
     }
 
+    /// Returns whether layout has converged enough to trust wrapped scroll offsets.
+    ///
+    /// Unwrapped surfaces are always ready; wrapped surfaces wait until the measured viewport
+    /// yields a text width strictly above [`MIN_EXPLICIT_SOFT_WRAP_WIDTH`].
+    #[must_use]
+    pub fn is_wrapped_layout_ready(&self) -> bool {
+        !self.soft_wrap_enabled() || self.soft_wrap_text_width() > MIN_EXPLICIT_SOFT_WRAP_WIDTH
+    }
+
     /// Selects the variable-height list only for effective Resident soft wrap.
     fn render_source_list(
         &mut self,
@@ -501,12 +510,13 @@ impl SourceSurfaceView {
         } else {
             None
         };
+        let is_initial_layout = self.wrapped_layout_key.is_none();
         let dirty = std::mem::take(&mut self.scrollbars.wrapped_dirty);
         if self.wrapped_layout_key != Some(layout_key) {
             let offset = self.wrapped_list_state.scroll_px_offset_for_scrollbar();
             self.wrapped_list_state
                 .reset_with_uniform_height(metrics.list_len, px(metrics.row_height));
-            if !width_changed {
+            if !width_changed && !self.scrollbars.pending_soft_wrap_at_end {
                 self.wrapped_list_state.set_offset_from_scrollbar(offset);
             }
             self.wrapped_layout_key = Some(layout_key);
@@ -561,9 +571,27 @@ impl SourceSurfaceView {
             self.wrapped_list_state.remeasure();
             self.wrapped_list_revision = revision;
         }
-        let pending_anchor = self.pending_soft_wrap_anchor.take();
-        if width_changed && resize_at_end {
+        let viewport_ready = bounds.size.height > px(1.0);
+        let pending_scroll_px = if viewport_ready {
+            self.scrollbars.pending_soft_wrap_scroll_px.take()
+        } else {
+            None
+        };
+        let pending_anchor = if viewport_ready {
+            self.pending_soft_wrap_anchor.take()
+        } else {
+            None
+        };
+        if let Some(scroll_px) = pending_scroll_px {
             self.clear_pending_soft_wrap_scroll_intent();
+            self.wrapped_list_state
+                .set_offset_from_scrollbar(point(px(0.0), px(scroll_px)));
+        } else if (width_changed && resize_at_end)
+            || (is_initial_layout && self.scrollbars.pending_soft_wrap_at_end)
+        {
+            if bounds.size.width > px(1.0) {
+                self.clear_pending_soft_wrap_scroll_intent();
+            }
             self.wrapped_list_state.scroll_to_end();
         } else if let Some(anchor) = pending_anchor.or(resize_anchor) {
             self.scroll_wrapped_to_real_anchor(anchor, metrics.list_len);
@@ -592,9 +620,25 @@ impl SourceSurfaceView {
                     let weak_self = weak_self.clone();
                     window.defer(cx, move |window, cx| {
                         let _ = weak_self.update(cx, |view, cx| {
-                            // Consume one-shot EOF intent once layout finishes so later resizes
-                            // only stay pinned when `is_scrolled_to_end()` still holds.
-                            view.scrollbars.pending_soft_wrap_at_end = false;
+                            let viewport_w =
+                                f32::from(view.wrapped_list_state.viewport_bounds().size.width);
+                            let next_width = compute_soft_wrap_text_width(
+                                viewport_w,
+                                view.scrollbars.last_gutter_width_px,
+                            );
+                            let width_needs_convergence = view.soft_wrap_enabled()
+                                && viewport_w > 1.0
+                                && view.wrapped_layout_key.map(|k| k.width_bits)
+                                    != Some(next_width.to_bits());
+                            if width_needs_convergence {
+                                // Trigger one convergence frame so initial/background tabs re-wrap
+                                // immediately once GPUI finishes measuring viewport bounds.
+                                cx.notify();
+                            } else if viewport_w > 1.0 || !view.soft_wrap_enabled() {
+                                // Consume one-shot EOF intent once layout converges so later
+                                // resizes only stay pinned when `is_scrolled_to_end()` still holds.
+                                view.scrollbars.pending_soft_wrap_at_end = false;
+                            }
                             let lines = std::mem::take(&mut *rendered.borrow_mut());
                             if let (Some(&first), Some(&last)) = (lines.first(), lines.last()) {
                                 let visible = first..last.saturating_add(1);

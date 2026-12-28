@@ -37,6 +37,7 @@ fn preferences_init_and_sync_propagate_to_markdown_source_and_workbench(cx: &mut
             editor_font_family: "JetBrains Mono".to_owned(),
             code_folding: false,
             format_on_save: true,
+            soft_wrap: true,
             spell_check: true,
             show_hidden_files: true,
             image_paste_behavior: ImagePasteBehavior::CopyToNamedAssetsFolder,
@@ -53,18 +54,23 @@ fn preferences_init_and_sync_propagate_to_markdown_source_and_workbench(cx: &mut
             Some("JetBrains Mono")
         );
         assert!(MarkdownEditorSettings::spell_check(cx));
+        assert!(MarkdownEditorSettings::current(cx).soft_wrap);
 
         let src_settings = &cx.global::<SourceEditorSettings>().0;
         assert_eq!(src_settings.editor_font_family, "JetBrains Mono");
         assert!(!src_settings.code_folding);
         assert!(src_settings.format_on_save);
+        assert!(src_settings.soft_wrap);
 
-        assert!(GlobalEditorSettings::current(cx).show_hidden_files);
+        let global_settings = GlobalEditorSettings::current(cx);
+        assert!(global_settings.show_hidden_files);
+        assert!(global_settings.soft_wrap);
 
         let updated = AppPreferences {
             editor_font_family: "Cascadia Code".to_owned(),
             code_folding: true,
             format_on_save: false,
+            soft_wrap: false,
             spell_check: false,
             show_hidden_files: false,
             image_paste_behavior: ImagePasteBehavior::CopyToDocumentFolder,
@@ -81,12 +87,17 @@ fn preferences_init_and_sync_propagate_to_markdown_source_and_workbench(cx: &mut
             Some("Cascadia Code")
         );
         assert!(!MarkdownEditorSettings::spell_check(cx));
+        assert!(!MarkdownEditorSettings::current(cx).soft_wrap);
 
         let src_updated = &cx.global::<SourceEditorSettings>().0;
         assert_eq!(src_updated.editor_font_family, "Cascadia Code");
         assert!(src_updated.code_folding);
         assert!(!src_updated.format_on_save);
-        assert!(!GlobalEditorSettings::current(cx).show_hidden_files);
+        assert!(!src_updated.soft_wrap);
+
+        let global_updated = GlobalEditorSettings::current(cx);
+        assert!(!global_updated.show_hidden_files);
+        assert!(!global_updated.soft_wrap);
     });
 }
 

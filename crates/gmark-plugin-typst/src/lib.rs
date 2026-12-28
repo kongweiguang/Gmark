@@ -46,7 +46,9 @@ pub use preview::toolbar::{
 pub use preview::worker::{
     PageRenderRequest, TYPST_COMPILE_DEBOUNCE_MS, TypstWorker, TypstWorkerEvent,
 };
-pub use preview::{RecompileCallback, SourceJumpCallback, TypstPreviewView, current_theme};
+pub use preview::{
+    CanvasSyncOutcome, RecompileCallback, SourceJumpCallback, TypstPreviewView, current_theme,
+};
 pub use state_codec::{
     TYPST_STATE_PLUGIN_ID, TYPST_STATE_VERSION, TypstViewState, decode_view_state,
     encode_view_state, sanitize_zoom,

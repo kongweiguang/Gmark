@@ -9,8 +9,8 @@ use std::time::Duration;
 use gmark_application::OpenEntryPoint;
 use gmark_document_runtime::DocumentId;
 use gmark_workbench::{
-    CloseRequestOutcome, CommandDispatchResult, DocumentOpenRequest, ModalDialogState, NoticeLevel,
-    workspace::WorkspacePathOpen,
+    CloseRequestOutcome, CommandDispatchResult, DocumentCommand, DocumentOpenRequest,
+    ModalDialogState, NoticeLevel, workspace::WorkspacePathOpen,
 };
 
 use crate::composition::DesktopComposition;
@@ -484,6 +484,17 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
         });
     } else if let Some(command) = action_to_document_command(action) {
         let _ = with_active_workbench(cx, move |wb, window, cx| {
+            // 模态弹窗打开时阻止全局菜单文档命令穿透；非 Typst 标签触发跳预览静默忽略，避免误弹警告。
+            if wb.overlays().has_modal() {
+                return;
+            }
+            if matches!(&command, DocumentCommand::Custom(raw) if raw == "typst.jump_to_preview")
+                && wb
+                    .focused_item()
+                    .is_none_or(|item| item.format_id() != gmark_document_core::FormatId::TYPST)
+            {
+                return;
+            }
             if let CommandDispatchResult::Unsupported(reason) =
                 wb.dispatch_document_command(command, window, cx)
             {

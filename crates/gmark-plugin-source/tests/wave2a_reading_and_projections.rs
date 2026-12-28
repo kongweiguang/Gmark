@@ -346,7 +346,7 @@ fn read_only_soft_wrap_status_and_paged_fallback_are_honest(cx: &mut TestAppCont
         }
     });
     let config = SourceSurfaceConfig {
-        soft_wrap: true,
+        soft_wrap: Some(true),
         event_sink: Some(sink),
         ..SourceSurfaceConfig::default()
     };

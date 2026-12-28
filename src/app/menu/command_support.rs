@@ -3,6 +3,7 @@
 //! Shared menu command helpers and recent-file actions for `Entity<Workbench>`.
 
 use super::*;
+use crate::ui::actions::JumpToTypstPreview;
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -288,6 +289,8 @@ pub(super) fn action_to_document_command(action: &dyn Action) -> Option<Document
         Some(DocumentCommand::ExportTypst)
     } else if any.is::<ExportSvg>() {
         Some(DocumentCommand::ExportSvg)
+    } else if any.is::<JumpToTypstPreview>() {
+        Some(DocumentCommand::Custom("typst.jump_to_preview".to_owned()))
     } else if any.is::<ExportSelection>() {
         Some(DocumentCommand::ExportSelection)
     } else if any.is::<ShowDocumentInfo>() {

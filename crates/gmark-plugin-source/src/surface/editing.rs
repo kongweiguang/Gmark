@@ -358,14 +358,20 @@ impl SourceSurfaceView {
             if visible_target + 1 >= visible_total && matches!(strategy, ScrollStrategy::Bottom) {
                 self.scrollbars.pending_soft_wrap_at_end = true;
                 self.wrapped_list_state.scroll_to_end();
-            } else if matches!(strategy, ScrollStrategy::Top) {
-                self.wrapped_list_state.scroll_to(gpui::ListOffset {
-                    item_ix: visible_target,
-                    offset_in_item: gpui::px(0.0),
-                });
             } else {
-                self.wrapped_list_state
-                    .scroll_to_reveal_item(visible_target);
+                if f32::from(self.wrapped_list_state.viewport_bounds().size.height) <= 1.0 {
+                    // Preserve real-line intent until wrapped viewport height is measured.
+                    self.pending_soft_wrap_anchor = Some(real_line);
+                }
+                if matches!(strategy, ScrollStrategy::Top) {
+                    self.wrapped_list_state.scroll_to(gpui::ListOffset {
+                        item_ix: visible_target,
+                        offset_in_item: gpui::px(0.0),
+                    });
+                } else {
+                    self.wrapped_list_state
+                        .scroll_to_reveal_item(visible_target);
+                }
             }
             return;
         }

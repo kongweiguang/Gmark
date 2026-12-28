@@ -13,7 +13,7 @@ use gmark_source_tools::{
     navigable_identifier_at_offset,
 };
 use gmark_ui::text::utf8_range_to_utf16;
-use gpui::{Bounds, Context, EntityInputHandler as _, Pixels, Point, Window};
+use gpui::{Bounds, Context, EntityInputHandler as _, Focusable as _, Pixels, Point, Window};
 
 use crate::window::read_bounded_line_window;
 
@@ -182,12 +182,39 @@ impl SourceSurfaceView {
         self.active_line = line;
         self.selection_anchor_line = Some(line);
         self.selected_lines = Some(line..line.saturating_add(1));
-        self.cross_line_selection = None;
+        self.clear_cross_line_selection(None, cx);
+        if let Some(entity) = self.row_lines.get(&line).cloned() {
+            // Keep the clicked SourceLine's local caret aligned without re-entering edit sync.
+            let prev = self.suppress_line_edit_sync;
+            self.suppress_line_edit_sync = true;
+            entity.update(cx, |source_line, cx| {
+                source_line.move_to_with_preferred_x(column, None, cx);
+            });
+            self.suppress_line_edit_sync = prev;
+        }
         self.reading_aids_key = None;
         self.sync_projected_selections(cx);
         cx.emit(SourceSurfaceEvent::SelectionChanged(selection));
         cx.notify();
         true
+    }
+
+    /// Focuses the active logical line in place without scrolling or re-centering the viewport.
+    ///
+    /// Reuses the mounted `SourceLine` handle when present, materializing it if `active_line` is
+    /// within document bounds, and falls back to the surface container handle otherwise.
+    pub fn focus_active_line_in_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let entity = self.row_lines.get(&self.active_line).cloned().or_else(|| {
+            (self.active_line < self.line_count())
+                .then(|| self.ensure_row_line(self.active_line, cx))
+                .flatten()
+        });
+        if let Some(entity) = entity {
+            let handle = entity.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        } else {
+            window.focus(&self.focus_handle, cx);
+        }
     }
 
     /// Resolves an outline entry back to its symbol's exact zero-based byte column.

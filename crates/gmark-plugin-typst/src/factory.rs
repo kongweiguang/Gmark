@@ -15,6 +15,7 @@ use gmark_plugin_sdk::{
     AnyPaneItem, CommandContribution, CommandId, DocumentCommand, DocumentOpenRequest,
     DocumentPluginFactory, PaneItemId, PluginId,
 };
+use gmark_ui::actions::typst_jump_to_preview_shortcut_display;
 use gpui::{App, Window};
 
 use crate::document::{TypstDocumentView, TypstViewMode};
@@ -202,20 +203,26 @@ impl DocumentPluginFactory for TypstPluginFactory {
     /// Declares built-in Typst commands scoped strictly to `FormatId::TYPST`.
     fn command_contributions(&self) -> Vec<CommandContribution> {
         let plugin_id = || Some(PluginId::new(TYPST_PLUGIN_ID));
-        let cmd = |id: &'static str, title: &'static str| CommandContribution {
-            id: CommandId::new(id),
-            plugin_id: plugin_id(),
-            title: title.into(),
-            category: Some("Typst".into()),
-            shortcut: None,
-            command: DocumentCommand::Custom(id.to_owned()),
-            format_ids: vec![FormatId::TYPST],
-            capability: gmark_plugin_sdk::contributions::CommandCapability::Always,
+        let cmd = |id: &'static str, title: &'static str, shortcut: Option<gpui::SharedString>| {
+            CommandContribution {
+                id: CommandId::new(id),
+                plugin_id: plugin_id(),
+                title: title.into(),
+                category: Some("Typst".into()),
+                shortcut,
+                command: DocumentCommand::Custom(id.to_owned()),
+                format_ids: vec![FormatId::TYPST],
+                capability: gmark_plugin_sdk::contributions::CommandCapability::Always,
+            }
         };
         vec![
-            cmd("typst.recompile", "Recompile Typst"),
-            cmd("typst.jump_to_preview", "Jump to Preview"),
-            cmd("typst.next_error", "Next Typst Error"),
+            cmd("typst.recompile", "Recompile Typst", None),
+            cmd(
+                "typst.jump_to_preview",
+                "Jump to Preview",
+                Some(typst_jump_to_preview_shortcut_display().into()),
+            ),
+            cmd("typst.next_error", "Next Typst Error", None),
         ]
     }
 }

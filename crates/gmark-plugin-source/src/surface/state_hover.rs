@@ -122,6 +122,11 @@ impl SourceSurfaceView {
             }
             return;
         }
+        if self.on_ctrl_click.is_some() {
+            self.link_modifier_active = false;
+            self.clear_symbol_hover(cx);
+            return;
+        }
         self.clear_stale_symbol_hover(cx);
     }
 
@@ -143,6 +148,11 @@ impl SourceSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.on_ctrl_click.is_some() {
+            self.link_modifier_active = false;
+            self.clear_symbol_hover(cx);
+            return;
+        }
         let active = event.modifiers.control || event.modifiers.platform;
         self.link_modifier_active = active;
         if !active {
@@ -200,6 +210,11 @@ impl SourceSurfaceView {
         cx: &mut Context<Self>,
     ) {
         self.last_pointer_position = Some(position);
+        if self.on_ctrl_click.is_some() {
+            self.link_modifier_active = false;
+            self.clear_symbol_hover(cx);
+            return;
+        }
         self.link_modifier_active = modifiers.control || modifiers.platform;
         if !self.link_modifier_active
             || pressed

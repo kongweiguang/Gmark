@@ -14,6 +14,7 @@ mod events;
 mod interactions;
 pub mod layout;
 mod layout_geometry;
+mod navigation;
 mod render;
 pub mod toolbar;
 pub mod worker;
@@ -25,19 +26,19 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_typst::{CompiledTypstDoc, TypstDiagnostic, TypstOutlineItem, TypstPreviewTone};
+use gmark_typst::{
+    CompiledTypstDoc, TypstDiagnostic, TypstOutlineItem, TypstPreviewLocation, TypstPreviewTone,
+};
 use gmark_ui::theme::{Theme, ThemeManager};
 use gpui::*;
 
 use self::cache::TypstPageCache;
 use self::diagnostics::count_diagnostics;
 use self::interactions::TypstPointerState;
-use self::layout::{TypstFitMode, TypstPreviewLayout};
+use self::layout::TypstPreviewLayout;
 use self::worker::{TYPST_COMPILE_DEBOUNCE_MS, TypstWorker, TypstWorkerEvent};
 use crate::hooks::{TypstPreviewAppearancePolicy, TypstRuntimePreferences};
-use crate::state_codec::{
-    TYPST_STATE_PLUGIN_ID, TypstViewState, decode_view_state, encode_view_state,
-};
+use crate::state_codec::{TYPST_STATE_PLUGIN_ID, TypstViewState, decode_view_state};
 
 /// Callback invoked when clicking a preview page or diagnostic row jumps to 1-based `(line, col)`.
 pub type SourceJumpCallback = Arc<dyn Fn(usize, usize, &mut Window, &mut App) + Send + Sync>;
@@ -67,6 +68,17 @@ pub struct TypstCompileOptions {
     pub force_invalidate: bool,
 }
 
+/// Summary of state changes performed by [`TypstPreviewView::sync_canvas_bounds`] during
+/// `prepaint`, allowing the canvas element to defer a single chrome refresh or highlight timer
+/// restart without triggering synchronous notify loops.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CanvasSyncOutcome {
+    /// `true` when a queued forward-sync jump was replayed into newly measured viewport bounds.
+    pub replayed_jump: bool,
+    /// `true` when the displayed page index, rounded zoom %, or responsive toolbar tier changed.
+    pub chrome_changed: bool,
+}
+
 /// Real-time Typst preview view owning a dedicated background worker, virtualized layout, and VRAM cache.
 pub struct TypstPreviewView {
     worker: TypstWorker,
@@ -79,6 +91,7 @@ pub struct TypstPreviewView {
     source_empty: bool,
     latest_submitted_revision: Option<u64>,
     last_compiled_revision: Option<u64>,
+    last_compiled_doc_revision: Option<u64>,
     active_root_dir: Option<PathBuf>,
     active_main_path: Option<PathBuf>,
     layout: TypstPreviewLayout,
@@ -88,6 +101,10 @@ pub struct TypstPreviewView {
     scroll_dir_down: bool,
     pending_restore: Option<TypstViewState>,
     pending_jump_y_pt: Option<f32>,
+    pending_source_jump: Option<(u64, usize)>,
+    pending_page_jump: Option<TypstPreviewLocation>,
+    viewport_needs_measure: bool,
+    last_toolbar_chrome: Option<(usize, i32, toolbar::TypstToolbarTier)>,
     pointer: TypstPointerState,
     embedded_in_split: bool,
     preview_visible: bool,
@@ -110,10 +127,15 @@ impl TypstPreviewView {
     /// 收紧沙箱时移除旧预览，避免继续展示已禁止读取的内容。
     pub(crate) fn clear_previous_document(&mut self, cx: &mut Context<Self>) {
         self.compiled_doc = None;
+        self.last_compiled_doc_revision = None;
         self.outline.clear();
         self.diagnostics.clear();
         self.layout.set_pages(Vec::new());
         self.cache.clear();
+        self.jump_highlight = None;
+        self._highlight_task = None;
+        self.pending_source_jump = None;
+        self.pending_page_jump = None;
         self.worker.set_wanted_pages(Vec::new());
         cx.notify();
     }
@@ -226,6 +248,7 @@ impl TypstPreviewView {
             source_empty: initial_source_empty,
             latest_submitted_revision: None,
             last_compiled_revision: None,
+            last_compiled_doc_revision: None,
             active_root_dir: None,
             active_main_path: None,
             layout,
@@ -235,6 +258,10 @@ impl TypstPreviewView {
             scroll_dir_down: true,
             pending_restore: Some(restored),
             pending_jump_y_pt: None,
+            pending_source_jump: None,
+            pending_page_jump: None,
+            viewport_needs_measure: true,
+            last_toolbar_chrome: None,
             pointer: TypstPointerState::default(),
             embedded_in_split: false,
             preview_visible: true,
@@ -294,6 +321,7 @@ impl TypstPreviewView {
         }
         self.preview_visible = visible;
         if visible {
+            self.viewport_needs_measure = true;
             self.request_wanted_pages();
             cx.notify();
         }
@@ -314,45 +342,6 @@ impl TypstPreviewView {
             self.request_wanted_pages();
         }
         cx.notify();
-    }
-
-    /// Returns the active transient forward-sync highlight target `(page_index, y_pt)` if any.
-    #[must_use]
-    pub const fn jump_highlight(&self) -> Option<(usize, f32)> {
-        self.jump_highlight
-    }
-
-    /// Scrolls the preview to the page and vertical position corresponding to a UTF-8 byte offset
-    /// in the main `.typ` source buffer and displays a subtle 1.3s accent highlight band.
-    pub fn jump_to_source_offset(&mut self, byte_offset: usize, cx: &mut Context<Self>) -> bool {
-        let Some(doc) = self.compiled_doc.as_ref() else {
-            return false;
-        };
-        let Some(loc) = gmark_typst::jump_from_cursor(doc, byte_offset) else {
-            return false;
-        };
-        self.go_to_page_offset(loc.page_index, (loc.y_pt - 72.0).max(0.0), cx);
-        self.jump_highlight = Some((loc.page_index, loc.y_pt));
-        self._highlight_task = Some(cx.spawn(async move |weak, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(1300))
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                this.jump_highlight = None;
-                cx.notify();
-            });
-        }));
-        cx.notify();
-        true
-    }
-
-    /// Invokes the forward-sync callback (toolbar jump-to-preview button).
-    pub fn trigger_jump_to_preview(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(cb) = self.on_jump_to_preview.clone() {
-            window.defer(cx, move |window, cx| {
-                cb(window, cx);
-            });
-        }
     }
 
     /// Updates the worker's edit debounce window live without restarting the thread.
@@ -462,6 +451,7 @@ impl TypstPreviewView {
         self.source_empty = true;
         self.compiling = false;
         self.last_compiled_revision = Some(revision);
+        self.last_compiled_doc_revision = None;
         self.compiled_doc = None;
         self.outline.clear();
         self.diagnostics.clear();
@@ -470,6 +460,10 @@ impl TypstPreviewView {
         self.diag_row_focus_handles.clear();
         self.layout.set_pages(Vec::new());
         self.cache.clear();
+        self.jump_highlight = None;
+        self._highlight_task = None;
+        self.pending_source_jump = None;
+        self.pending_page_jump = None;
         self.worker.cancel_pending_compile();
         self.worker.set_wanted_pages(Vec::new());
         cx.notify();
@@ -479,6 +473,7 @@ impl TypstPreviewView {
     pub fn set_embedded_in_split(&mut self, embedded: bool, cx: &mut Context<Self>) {
         if self.embedded_in_split != embedded {
             self.embedded_in_split = embedded;
+            self.viewport_needs_measure = true;
             cx.notify();
         }
     }
@@ -532,9 +527,27 @@ impl TypstPreviewView {
         self.compiled_doc.as_ref()
     }
 
+    /// Returns `true` when this preview is hosted inside a `SplitViewHost`.
+    #[must_use]
+    pub const fn is_embedded_in_split(&self) -> bool {
+        self.embedded_in_split
+    }
+
     #[must_use]
     pub const fn last_compiled_revision(&self) -> Option<u64> {
         self.last_compiled_revision
+    }
+
+    /// Returns the source revision that produced the currently retained compiled document, if any.
+    #[must_use]
+    pub const fn last_compiled_doc_revision(&self) -> Option<u64> {
+        self.last_compiled_doc_revision
+    }
+
+    /// Returns the latest source revision submitted to the compilation worker, if any.
+    #[must_use]
+    pub const fn latest_submitted_revision(&self) -> Option<u64> {
+        self.latest_submitted_revision
     }
 
     #[must_use]
@@ -551,204 +564,6 @@ impl TypstPreviewView {
     #[must_use]
     pub fn active_root_dir(&self) -> Option<&Path> {
         self.active_root_dir.as_deref()
-    }
-
-    /// Formats a diagnostic file path cleanly (relative to `root_dir` when inside workspace).
-    #[must_use]
-    pub fn format_diagnostic_path(&self, raw_path: Option<&str>) -> Option<String> {
-        let raw = raw_path?.trim();
-        if raw.is_empty() {
-            return None;
-        }
-        let path = Path::new(raw);
-        if let Some(root) = self.active_root_dir.as_deref() {
-            if let Ok(rel) = path.strip_prefix(root) {
-                return Some(rel.to_string_lossy().replace('\\', "/"));
-            }
-            if let (Ok(canon_root), Ok(canon_path)) =
-                (std::fs::canonicalize(root), std::fs::canonicalize(path))
-                && let Ok(rel) = canon_path.strip_prefix(&canon_root)
-            {
-                return Some(rel.to_string_lossy().replace('\\', "/"));
-            }
-        }
-        if let Some(name) = path.file_name().and_then(|n| n.to_str())
-            && path.is_absolute()
-        {
-            return Some(name.to_owned());
-        }
-        Some(raw.replace('\\', "/"))
-    }
-
-    /// Toggles the bottom diagnostic drawer between compact summary and expanded list.
-    pub fn toggle_diagnostics_expanded(&mut self, cx: &mut Context<Self>) {
-        self.diagnostics_expanded = !self.diagnostics_expanded;
-        cx.notify();
-    }
-
-    /// Opens the bottom diagnostic drawer if diagnostics are present.
-    pub fn expand_diagnostics(&mut self, cx: &mut Context<Self>) {
-        if !self.diagnostics.is_empty() && !self.diagnostics_expanded {
-            self.diagnostics_expanded = true;
-            cx.notify();
-        }
-    }
-
-    /// Advances to the next diagnostic (expanding the bar) and jumps source when it belongs to the main file.
-    pub fn jump_next_diagnostic(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.diagnostics.is_empty() {
-            return false;
-        }
-        self.diagnostics_expanded = true;
-        let count = self.diagnostics.len();
-        let start = self.diagnostic_cursor % count;
-        for step in 0..count {
-            let idx = (start + step) % count;
-            let diag = &self.diagnostics[idx];
-            if diag.is_main_file
-                && let Some(line) = diag.line
-            {
-                let col = diag.col.unwrap_or(1);
-                self.diagnostic_cursor = (idx + 1) % count;
-                self.jump_to_source_location(line, col, window, cx);
-                cx.notify();
-                return true;
-            }
-        }
-        cx.notify();
-        true
-    }
-
-    /// Invokes the source-jump callback for 1-based `(line, col)`.
-    pub fn jump_to_source_location(
-        &self,
-        line: usize,
-        col: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(cb) = self.on_jump_to_source.clone() {
-            window.defer(cx, move |window, cx| {
-                cb(line, col, window, cx);
-            });
-        }
-    }
-
-    /// Invokes the recompile callback (toolbar refresh button).
-    pub fn trigger_recompile(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(cb) = self.on_recompile.clone() {
-            window.defer(cx, move |window, cx| {
-                cb(window, cx);
-            });
-        }
-    }
-
-    /// Serializes preview zoom, fit mode, current page, and scroll offsets.
-    #[must_use]
-    pub fn serialize_view_state(&self) -> WorkspaceSessionPaneViewState {
-        if let Some(state) = &self.pending_restore {
-            return encode_view_state(state);
-        }
-        encode_view_state(&TypstViewState::new(
-            self.layout.current_page(),
-            self.layout.zoom(),
-            self.layout.fit_mode(),
-            self.layout.scroll_x(),
-            self.layout.scroll_y() as f32,
-        ))
-    }
-
-    /// Synchronizes canvas bounds and display scale during `prepaint` without notify loops.
-    pub fn sync_canvas_bounds(&mut self, bounds: Bounds<Pixels>, device_scale: f32) {
-        self.canvas_origin = bounds.origin;
-        let dpr = if device_scale.is_finite() && device_scale > 0.25 {
-            device_scale
-        } else {
-            1.0
-        };
-        let dpr_changed = (self.device_scale - dpr).abs() > 0.01;
-        self.device_scale = dpr;
-        let geom_changed = self
-            .layout
-            .set_viewport(f32::from(bounds.size.width), f32::from(bounds.size.height));
-        let restore_applied = self.try_apply_pending_restore();
-        if geom_changed || dpr_changed || restore_applied {
-            self.request_wanted_pages();
-        }
-    }
-
-    pub fn go_to_page(&mut self, page_index: usize, cx: &mut Context<Self>) {
-        self.go_to_page_offset(page_index, 0.0, cx);
-    }
-
-    pub fn go_to_page_offset(&mut self, page_index: usize, y_pt: f32, cx: &mut Context<Self>) {
-        if let Some(restored) = &mut self.pending_restore {
-            restored.page = page_index;
-            restored.scroll_x = 0.0;
-            restored.scroll_y = 0.0;
-            self.pending_jump_y_pt = (y_pt > 0.0).then_some(y_pt);
-        }
-        self.layout.scroll_to_page_offset(page_index, y_pt);
-        self.request_wanted_pages();
-        cx.notify();
-    }
-
-    pub fn prev_page(&mut self, cx: &mut Context<Self>) {
-        let current = self
-            .pending_restore
-            .as_ref()
-            .map_or_else(|| self.layout.current_page(), |r| r.page);
-        self.go_to_page(current.saturating_sub(1), cx);
-    }
-
-    pub fn next_page(&mut self, cx: &mut Context<Self>) {
-        let current = self
-            .pending_restore
-            .as_ref()
-            .map_or_else(|| self.layout.current_page(), |r| r.page);
-        let next = current.saturating_add(1);
-        let count = self.layout.page_count();
-        let target = if count == 0 {
-            next
-        } else {
-            next.min(count.saturating_sub(1))
-        };
-        self.go_to_page(target, cx);
-    }
-
-    pub fn zoom_in(&mut self, cx: &mut Context<Self>) {
-        self.layout.step_zoom_in();
-        self.remember_pending_zoom();
-        self.request_wanted_pages();
-        cx.notify();
-    }
-
-    pub fn zoom_out(&mut self, cx: &mut Context<Self>) {
-        self.layout.step_zoom_out();
-        self.remember_pending_zoom();
-        self.request_wanted_pages();
-        cx.notify();
-    }
-
-    pub fn zoom_reset(&mut self, cx: &mut Context<Self>) {
-        self.layout.set_manual_zoom(1.0);
-        self.remember_pending_zoom();
-        self.request_wanted_pages();
-        cx.notify();
-    }
-
-    pub fn set_fit_mode(&mut self, mode: TypstFitMode, cx: &mut Context<Self>) {
-        self.layout.set_fit_mode(mode);
-        self.remember_pending_zoom();
-        self.request_wanted_pages();
-        cx.notify();
-    }
-
-    pub(super) fn remember_pending_zoom(&mut self) {
-        if let Some(restored) = &mut self.pending_restore {
-            restored.fit_mode = self.layout.fit_mode();
-            restored.zoom = self.layout.zoom();
-        }
     }
 }
 

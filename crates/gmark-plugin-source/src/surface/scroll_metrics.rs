@@ -117,6 +117,8 @@ pub(super) struct ScrollbarState {
     pub(super) pending_soft_wrap_at_end: bool,
     /// Deferred post-measure `(real_line, intra_fraction)` awaiting new-width item bounds.
     pub(super) pending_soft_wrap_reflow_apply: Option<(usize, f32)>,
+    /// Deferred session-restore vertical pixel offset waiting for a measured wrapped viewport.
+    pub(super) pending_soft_wrap_scroll_px: Option<f32>,
 }
 
 impl Default for ScrollbarState {
@@ -137,6 +139,7 @@ impl Default for ScrollbarState {
             pending_soft_wrap_intra_fraction: None,
             pending_soft_wrap_at_end: false,
             pending_soft_wrap_reflow_apply: None,
+            pending_soft_wrap_scroll_px: None,
         }
     }
 }

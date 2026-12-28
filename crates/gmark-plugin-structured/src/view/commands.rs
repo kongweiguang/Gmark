@@ -148,6 +148,16 @@ impl StructuredSurfaceView {
                 cx.notify();
                 res
             }
+            DocumentCommand::ToggleSoftWrap
+                if !matches!(
+                    self.mode,
+                    StructuredViewMode::Source | StructuredViewMode::Split
+                ) =>
+            {
+                CommandDispatchResult::Unsupported(
+                    "soft wrap toggle requires source or split view".to_owned(),
+                )
+            }
             DocumentCommand::SetSourceLanguage(_) => CommandDispatchResult::Unsupported(
                 "source language override is not supported for structured documents".to_owned(),
             ),

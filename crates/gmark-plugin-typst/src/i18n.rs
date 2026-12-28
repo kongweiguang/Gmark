@@ -227,9 +227,9 @@ impl TypstStrings {
     #[must_use]
     pub fn empty_preview_subtitle(&self) -> SharedString {
         if self.zh {
-            "支持实时排版、数学公式与点击反跳源码"
+            "支持实时排版、数学公式与源码/预览双向跳转"
         } else {
-            "Live typesetting, math equations, and click-to-source sync"
+            "Live typesetting, math equations, and bidirectional source-preview sync"
         }
         .into()
     }

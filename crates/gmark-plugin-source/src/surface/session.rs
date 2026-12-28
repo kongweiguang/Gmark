@@ -65,8 +65,15 @@ impl SourceSurfaceView {
         if let Some(scroll_y) = state.scroll_y {
             self.clear_pending_soft_wrap_scroll_intent();
             if self.soft_wrap_enabled() {
-                self.wrapped_list_state
-                    .set_offset_from_scrollbar(point(px(0.0), px(scroll_y)));
+                self.pending_soft_wrap_anchor = None;
+                if f32::from(self.wrapped_list_state.viewport_bounds().size.height) <= 1.0 {
+                    // Defer applying pixel scroll until the wrapped viewport has measured height.
+                    self.scrollbars.pending_soft_wrap_scroll_px = Some(scroll_y);
+                } else {
+                    self.scrollbars.pending_soft_wrap_scroll_px = None;
+                    self.wrapped_list_state
+                        .set_offset_from_scrollbar(point(px(0.0), px(scroll_y)));
+                }
             } else {
                 self.scroll_handle
                     .0
@@ -260,7 +267,12 @@ impl SourceSurfaceView {
         let row_height = self.effective_row_height(cx);
         self.source_row_height = row_height;
         self.clear_pending_soft_wrap_scroll_intent();
+        self.pending_soft_wrap_anchor = None;
         let applied_y = if self.soft_wrap_enabled() {
+            if f32::from(self.wrapped_list_state.viewport_bounds().size.height) <= 1.0 {
+                // Preserve real-line intent across the initial pre-paint reset.
+                self.pending_soft_wrap_anchor = Some(real_line);
+            }
             // Positive `viewport_offset` places the target line BELOW `viewport.top()`, matching
             // unwrapped mode and `ReadingAnchor`. Non-positive values scroll into the item itself.
             if viewport_offset > 0.0 {

@@ -88,6 +88,7 @@ actions!(
         ExportPdf,
         ExportTypst,
         ExportSvg,
+        JumpToTypstPreview,
         ExportMarkdown,
         ExportSelection,
         ShowDocumentInfo,
@@ -495,5 +496,6 @@ pub use shortcuts::{
     format_shortcut_for_display, format_shortcut_for_platform, host_operating_system,
     init_with_keybindings, install_keybindings, normalize_shortcut_config, normalize_shortcut_keys,
     resolved_keybindings, resolved_shortcut_keys, resolved_shortcut_keys_for_platform,
-    shortcut_conflict_for, shortcut_definitions,
+    shortcut_conflict_for, shortcut_definitions, typst_jump_to_preview_default_keys,
+    typst_jump_to_preview_shortcut_display,
 };

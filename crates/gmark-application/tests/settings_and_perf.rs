@@ -137,14 +137,16 @@ fn editor_settings_propagate_media_display_style_id_and_resource_insert_behavior
         fallback_state.media_display,
         MediaDisplayPreferences::default()
     );
+    assert!(!fallback_state.soft_wrap);
     assert_eq!(fallback_state.export, ExportPreferences::default());
     assert_eq!(fallback_state.typst, TypstPreferences::default());
 }
 
-/// 确保应用设置镜像包含网络授权，并保持既有格式默认值回退。
+/// 确保应用设置镜像包含默认自动换行、网络授权，并保持既有格式默认值回退。
 #[test]
 fn editor_settings_mirror_export_preferences_and_normalize_typst_default_mode() {
     let prefs = AppPreferences {
+        soft_wrap: true,
         export: ExportPreferences {
             follow_editor_theme: true,
             engine: ExportEnginePreference::Browser,
@@ -165,6 +167,7 @@ fn editor_settings_mirror_export_preferences_and_normalize_typst_default_mode() 
         ..AppPreferences::default()
     };
     let state = EditorSettingsState::from_preferences(&prefs);
+    assert!(state.soft_wrap);
     assert!(state.export.follow_editor_theme);
     assert_eq!(state.export.engine, ExportEnginePreference::Browser);
     assert_eq!(state.typst, prefs.typst);

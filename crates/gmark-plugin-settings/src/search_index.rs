@@ -139,6 +139,13 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
     },
     SearchIndexSpec {
         section: SettingsSection::Editor,
+        item_id: "editor.soft_wrap",
+        label_key: "label_soft_wrap",
+        desc_key: "desc_soft_wrap",
+        keywords: "soft wrap word wrap line wrap 自动换行 自动分行 自动折行 折行 换行",
+    },
+    SearchIndexSpec {
+        section: SettingsSection::Editor,
         item_id: "editor.format_on_save",
         label_key: "label_format_on_save",
         desc_key: "desc_format_on_save",

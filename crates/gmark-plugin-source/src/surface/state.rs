@@ -69,6 +69,16 @@ impl SourceSurfaceView {
         self.soft_wrap && !self.is_paged()
     }
 
+    /// Returns the explicit per-tab soft-wrap override, or `None` when following global settings.
+    #[must_use]
+    pub const fn soft_wrap_manual_override(&self) -> Option<bool> {
+        if self.soft_wrap_manual {
+            Some(self.soft_wrap)
+        } else {
+            None
+        }
+    }
+
     /// Returns the number of currently mounted logical row entities.
     #[must_use]
     pub fn mounted_row_count(&self) -> usize {

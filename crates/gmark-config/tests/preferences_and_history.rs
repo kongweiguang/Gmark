@@ -88,6 +88,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
         auto_pair_brackets: false,
         auto_pair_markdown: false,
         code_folding: false,
+        soft_wrap: true,
         format_on_save: true,
         editor_font_size: 28,
         editor_line_height_percent: 225,
@@ -140,6 +141,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
     assert!(toml.contains("show_hidden_files = false"));
     assert!(toml.contains("compact_folders = false"));
     assert!(toml.contains("sticky_table_headers = false"));
+    assert!(toml.contains("soft_wrap = true"));
     assert!(toml.contains("default_new_format = \"json\""));
     assert!(toml.contains("[documents.loading]"));
     assert!(toml.contains("[accessibility]"));
@@ -726,6 +728,32 @@ fn sticky_table_headers_round_trips_and_defaults_for_legacy_toml() -> Result<()>
         assert_eq!(reloaded.sticky_table_headers, enabled);
         let toml = fs::read_to_string(dirs.app_config_file())?;
         assert!(toml.contains(&format!("sticky_table_headers = {enabled}")));
+    }
+    Ok(())
+}
+
+/// 验证默认自动换行偏好默认关闭、支持布尔值往返且旧配置缺键时安全回退为关闭。
+#[test]
+fn soft_wrap_round_trips_and_defaults_for_legacy_toml() -> Result<()> {
+    let (_temporary, dirs) = temporary_dirs()?;
+    assert!(!AppPreferences::default().soft_wrap);
+
+    fs::create_dir_all(dirs.config_root())?;
+    fs::write(dirs.app_config_file(), "[editor]\ncode_folding = false\n")?;
+    let legacy = read_app_preferences_with_dirs(&dirs)?;
+    assert!(!legacy.code_folding);
+    assert!(!legacy.soft_wrap);
+
+    for enabled in [true, false] {
+        let prefs = AppPreferences {
+            soft_wrap: enabled,
+            ..AppPreferences::default()
+        };
+        save_app_preferences_with_dirs(&prefs, &dirs)?;
+        let reloaded = read_app_preferences_with_dirs(&dirs)?;
+        assert_eq!(reloaded.soft_wrap, enabled);
+        let toml = fs::read_to_string(dirs.app_config_file())?;
+        assert!(toml.contains(&format!("soft_wrap = {enabled}")));
     }
     Ok(())
 }

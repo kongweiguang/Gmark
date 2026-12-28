@@ -3,6 +3,7 @@
 //! Application menu lifecycle and action registration.
 
 use super::*;
+use crate::ui::actions::JumpToTypstPreview;
 
 /// 窗口关闭生命周期收口：
 /// - 存在待决退出流程时继续推进退出协调器；
@@ -58,6 +59,7 @@ pub(crate) fn init(cx: &mut App) {
     register_global_menu_action::<ExportPdf>(cx);
     register_global_menu_action::<ExportTypst>(cx);
     register_global_menu_action::<ExportSvg>(cx);
+    register_global_menu_action::<JumpToTypstPreview>(cx);
     register_global_menu_action::<ExportSelection>(cx);
     register_global_menu_action::<ShowDocumentInfo>(cx);
     register_global_menu_action::<ShowDocumentOutline>(cx);

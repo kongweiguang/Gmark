@@ -41,7 +41,9 @@ mod tools;
 mod typing_and_vertical;
 
 pub(super) use config::first_line_snapshot;
-pub use config::{SourceSurfaceConfig, SourceSurfaceEvent};
+pub use config::{
+    SourceContextMenuProvider, SourceCtrlClickHandler, SourceSurfaceConfig, SourceSurfaceEvent,
+};
 pub use context_menu::{
     SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND, SOURCE_SELECT_ALL_COMMAND,
 };
@@ -141,7 +143,10 @@ pub struct SourceSurfaceView {
     pub(super) show_line_numbers: bool,
     pub(super) show_line_endings: bool,
     pub(super) soft_wrap: bool,
+    pub(super) soft_wrap_manual: bool,
     pub(super) embedded_in_split: bool,
+    pub(super) on_ctrl_click: Option<SourceCtrlClickHandler>,
+    pub(super) extra_context_menu_entries: Option<SourceContextMenuProvider>,
     pub(super) source_language_manual: bool,
     pub(super) highlight: SourceHighlightState,
     pub(super) symbols: Vec<SourceSymbol>,
@@ -233,7 +238,15 @@ impl SourceSurfaceView {
             format_id.as_str(),
             first_line.as_deref(),
         );
-        let soft_wrap = config.soft_wrap && document.backend_kind() != DocumentBackendKind::Paged;
+        let editor_settings = settings::resolve_initial_editor_settings(
+            config.editor_settings,
+            config.folding_enabled,
+            cx,
+        );
+        let effective_folding = editor_settings.code_folding;
+        let soft_wrap_manual = config.soft_wrap.is_some();
+        let initial_soft_wrap = config.soft_wrap.unwrap_or(editor_settings.soft_wrap);
+        let soft_wrap = initial_soft_wrap && document.backend_kind() != DocumentBackendKind::Paged;
         let find_placeholder = i18n::find_placeholder(cx);
         let replace_placeholder = i18n::replace_placeholder(cx);
         let go_to_placeholder = i18n::go_to_placeholder(cx);
@@ -330,16 +343,14 @@ impl SourceSurfaceView {
             }
         });
 
-        let editor_settings = settings::resolve_initial_editor_settings(
-            config.editor_settings,
-            config.folding_enabled,
-            cx,
-        );
-        let effective_folding = editor_settings.code_folding;
-
         let line_count = document.line_count().min(usize::MAX as u64) as usize;
         let mut fold_projection = FoldProjectionIndex::default();
         fold_projection.set_real_line_count(line_count);
+        let initial_wrapped_len = if soft_wrap {
+            fold_projection.visible_line_count().max(1)
+        } else {
+            0
+        };
         let initial_revision = document.revision();
 
         let mut view = Self {
@@ -351,11 +362,11 @@ impl SourceSurfaceView {
             source_language,
             focus_handle: cx.focus_handle(),
             scroll_handle: UniformListScrollHandle::new(),
-            wrapped_list_state: ListState::new(0, ListAlignment::Top, px(256.0))
+            wrapped_list_state: ListState::new(initial_wrapped_len, ListAlignment::Top, px(256.0))
                 .with_uniform_item_height(px(FALLBACK_SOURCE_ROW_HEIGHT)),
             wrapped_layout_key: None,
-            wrapped_list_revision: 0,
-            wrapped_list_len: 0,
+            wrapped_list_revision: if soft_wrap { initial_revision } else { 0 },
+            wrapped_list_len: initial_wrapped_len,
             pending_soft_wrap_anchor: None,
             source_list_origin: 0,
             source_window_start: 0,
@@ -396,7 +407,10 @@ impl SourceSurfaceView {
             show_line_numbers: config.show_line_numbers,
             show_line_endings: config.show_line_endings,
             soft_wrap,
+            soft_wrap_manual,
             embedded_in_split: config.embedded_in_split,
+            on_ctrl_click: config.on_ctrl_click,
+            extra_context_menu_entries: config.extra_context_menu_entries,
             source_language_manual: false,
             highlight: SourceHighlightState::new(),
             symbols: Vec::new(),
@@ -506,10 +520,19 @@ impl SourceSurfaceView {
     /// Forks a sibling [`SourceSurfaceView`] sharing the same `DocumentController` with a fresh lease.
     pub fn fork_surface(
         &self,
-        config: SourceSurfaceConfig,
+        mut config: SourceSurfaceConfig,
         cx: &mut Context<Self>,
     ) -> Result<Self> {
         let forked_doc = self.document.fork_view_instance()?;
+        if config.soft_wrap.is_none() && self.soft_wrap_manual {
+            config.soft_wrap = Some(self.soft_wrap);
+        }
+        if config.on_ctrl_click.is_none() {
+            config.on_ctrl_click = self.on_ctrl_click.clone();
+        }
+        if config.extra_context_menu_entries.is_none() {
+            config.extra_context_menu_entries = self.extra_context_menu_entries.clone();
+        }
         let mut forked = Self::new_from_shared(
             forked_doc,
             self.probe.clone(),
@@ -523,5 +546,18 @@ impl SourceSurfaceView {
         forked.has_external_conflict = self.has_external_conflict;
         forked.external_conflict_reason = self.external_conflict_reason;
         Ok(forked)
+    }
+
+    /// Installs or clears a host callback that intercepts `Ctrl/Cmd+Click` before code Go-to-Definition.
+    ///
+    /// When set, modifier-hover symbol underlining is suppressed so host prose (such as Typst)
+    /// is not visually presented as code identifiers; any active hover is cleared on reconcile.
+    pub fn set_on_ctrl_click(&mut self, handler: Option<SourceCtrlClickHandler>) {
+        self.on_ctrl_click = handler;
+    }
+
+    /// Installs or clears a host callback whose menu entries are prepended to the context menu.
+    pub fn set_extra_context_menu_entries(&mut self, provider: Option<SourceContextMenuProvider>) {
+        self.extra_context_menu_entries = provider;
     }
 }

@@ -14,6 +14,7 @@ pub mod fonts;
 pub mod highlight;
 pub mod markdown;
 pub mod pixel;
+pub mod sync;
 pub mod to_markdown;
 pub mod world;
 

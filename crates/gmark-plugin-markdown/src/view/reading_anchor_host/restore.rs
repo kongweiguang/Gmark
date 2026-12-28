@@ -223,13 +223,16 @@ impl MarkdownView {
                 }
                 return;
             }
-            let visible_lines = self
-                .source_surface
-                .read(cx)
-                .accessibility_snapshot(cx)
-                .lines
-                .len();
-            let ready = visible_lines > 0 || self.document.is_empty();
+            let (visible_lines, wrap_ready) = {
+                let source = self.source_surface.read(cx);
+                (
+                    source.accessibility_snapshot(cx).lines.len(),
+                    !source.soft_wrap_enabled() || source.is_wrapped_layout_ready(),
+                )
+            };
+            // 软换行模式下非空文档需等待 wrapped 布局就绪后再消费 pending_source，
+            // 防止首帧按未换行的临时行高错误定位并丢失待恢复锚点。
+            let ready = self.document.is_empty() || (visible_lines > 0 && wrap_ready);
             if ready {
                 let _ = self.apply_source_anchor(
                     &anchor,

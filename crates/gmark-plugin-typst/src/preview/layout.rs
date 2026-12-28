@@ -378,6 +378,30 @@ impl TypstPreviewLayout {
         }
     }
 
+    /// Scrolls to `(page_index, x_pt, y_pt)` (0-based page index, Typst points from page top-left),
+    /// bringing the horizontal target comfortably into view when horizontal overflow exists.
+    pub fn scroll_to_page_location(&mut self, page_index: usize, x_pt: f32, y_pt: f32) {
+        self.scroll_to_page_offset(page_index, y_pt);
+        if self.pages.is_empty() || self.max_scroll_x() <= 0.0 || !x_pt.is_finite() {
+            return;
+        }
+        let clamped = page_index.min(self.pages.len().saturating_sub(1));
+        if let Some(rect) = self.page_rect(clamped) {
+            let target_x_lpx = rect.x + x_pt.max(0.0) * PT_TO_LPX * self.zoom;
+            let margin = 24.0_f32;
+            let visible_left = self.scroll_x + margin;
+            let visible_right = self.scroll_x + self.viewport_w - margin;
+            if self.viewport_w > 0.0
+                && (visible_left >= visible_right
+                    || target_x_lpx < visible_left
+                    || target_x_lpx > visible_right)
+            {
+                self.scroll_x = target_x_lpx - self.viewport_w * 0.5;
+                self.clamp_scroll();
+            }
+        }
+    }
+
     /// Maps a point in viewport logical coordinates to `(page_index, x_pt, y_pt)` in Typst points.
     #[must_use]
     pub fn hit_test_page(

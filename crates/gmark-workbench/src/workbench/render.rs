@@ -15,8 +15,9 @@ use gmark_ui::{
         BalancePanes, CODE_READING_KEY_CONTEXT, CancelFormatting, CloseTab, CloseWindow,
         CollapseAllFolds, CollapseFold, DismissTransientUi, ExpandAllFolds, ExpandFold,
         FindInDocument, FindNext, FindPrevious, FocusPaneDown, FocusPaneLeft, FocusPaneRight,
-        FocusPaneUp, FormatDocument, FormatSelection, GoToLine, NewTab, Redo, ReplaceInDocument,
-        SaveDocument, SaveDocumentAs, SplitDown, SplitRight, ToggleViewMode, Undo,
+        FocusPaneUp, FormatDocument, FormatSelection, GoToLine, JumpToTypstPreview, NewTab, Redo,
+        ReplaceInDocument, SaveDocument, SaveDocumentAs, SplitDown, SplitRight, ToggleViewMode,
+        Undo,
     },
     theme::{SurfaceKind, Theme, ThemeManager},
     visual_preferences::VisualPreferencesManager,
@@ -306,6 +307,19 @@ impl Render for Workbench {
                     return;
                 }
                 let _ = this.dispatch_document_command(DocumentCommand::ToggleViewMode, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &JumpToTypstPreview, window, cx| {
+                if !this.overlays.has_modal()
+                    && this.focused_item().is_some_and(|item| {
+                        item.format_id() == gmark_document_core::FormatId::TYPST
+                    })
+                {
+                    let _ = this.dispatch_document_command(
+                        DocumentCommand::Custom("typst.jump_to_preview".to_owned()),
+                        window,
+                        cx,
+                    );
+                }
             }))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| {
                 if this.overlays.has_modal() {

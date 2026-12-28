@@ -2,9 +2,9 @@
 
 //! Subtle bottom-center floating pill toolbar for Typst paged preview.
 //!
-//! Adapts smoothly across four responsive width tiers (`Full` >= 580px, `Compact` 400..580px,
-//! `Narrow` 260..400px, `Minimal` < 260px) so controls never hard-clip inside narrow split panes
-//! (including CJK labels + Jump-to-Preview + Recompile buttons).
+//! Adapts smoothly across four responsive width tiers (`Full` >= 580px, `Compact` 430..580px,
+//! `Narrow` 300..430px, `Minimal` < 300px) so controls never hard-clip inside narrow split panes
+//! (including CJK labels + Jump-to-Preview + Recompile buttons, even at `"100 / 250"`).
 //! Mouse clicks return focus to the preview canvas so `Space`-drag panning keeps working
 //! immediately, while keyboard users retain full `Tab` + `Enter`/`Space` access.
 //! Surface fill, border, and shadow are resolved strictly through
@@ -14,6 +14,7 @@
 use std::sync::Arc;
 
 use gmark_ui::{
+    actions::typst_jump_to_preview_shortcut_display,
     controls::ui_tooltip,
     theme::{SurfaceKind, Theme},
     visual_preferences::VisualPreferencesManager,
@@ -25,19 +26,19 @@ use super::layout::{TypstFitMode, TypstPreviewLayout};
 use crate::i18n::TypstStrings;
 
 const COMPACT_TOOLBAR_THRESHOLD_W: f32 = 580.0;
-const NARROW_TOOLBAR_THRESHOLD_W: f32 = 400.0;
-const MINIMAL_TOOLBAR_THRESHOLD_W: f32 = 260.0;
+const NARROW_TOOLBAR_THRESHOLD_W: f32 = 430.0;
+const MINIMAL_TOOLBAR_THRESHOLD_W: f32 = 300.0;
 
 /// Responsive layout tier for the floating Typst preview pill toolbar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TypstToolbarTier {
     /// Wide preview (`>= 580px` or unmeasured): full labels + fit buttons + refresh.
     Full,
-    /// Medium split pane (`400px..580px`): compact labels + fit buttons + refresh.
+    /// Medium split pane (`430px..580px`): compact labels + fit buttons + refresh.
     Compact,
-    /// Narrow split pane (`260px..400px`): hides fit buttons & refresh; keeps page + zoom `-/%/+`.
+    /// Narrow split pane (`300px..430px`): hides fit buttons & refresh; keeps page + zoom `-/%/+`.
     Narrow,
-    /// Ultra-narrow split pane (`< 260px`): hides fit buttons & zoom `+/-`; keeps compact page + `%`.
+    /// Ultra-narrow split pane (`< 300px`): hides fit buttons & zoom `+/-`; keeps compact page + `%`.
     Minimal,
 }
 
@@ -105,6 +106,8 @@ pub fn render_typst_toolbar(props: TypstToolbarProps<'_>, theme: &Theme, cx: &Ap
     let show_zoom_steppers = tier != TypstToolbarTier::Minimal;
     let show_fit_buttons = matches!(tier, TypstToolbarTier::Full | TypstToolbarTier::Compact);
     let show_refresh = matches!(tier, TypstToolbarTier::Full | TypstToolbarTier::Compact);
+    let show_jump = tier != TypstToolbarTier::Minimal && has_jump_to_preview;
+    let show_trailing_group = show_refresh || show_jump;
 
     let page_count = layout.page_count();
     let current_page = layout.current_page();
@@ -273,12 +276,17 @@ pub fn render_typst_toolbar(props: TypstToolbarProps<'_>, theme: &Theme, cx: &Ap
         )
     });
 
-    let jump_preview_btn = (show_refresh && has_jump_to_preview).then(|| {
+    let jump_preview_btn = show_jump.then(|| {
         icon_button(
             IconButtonSpec {
                 id: "typst-toolbar-jump-preview",
-                icon: "icon/ui/arrow-right.svg",
-                tooltip: strings.jump_to_preview_label(),
+                icon: "icon/ui/locate.svg",
+                tooltip: format!(
+                    "{} ({})",
+                    strings.jump_to_preview_label(),
+                    typst_jump_to_preview_shortcut_display()
+                )
+                .into(),
                 action: TypstToolbarAction::JumpToPreview,
                 focus: focus_handles[7].clone(),
                 canvas_focus: preview_focus.clone(),
@@ -359,7 +367,7 @@ pub fn render_typst_toolbar(props: TypstToolbarProps<'_>, theme: &Theme, cx: &Ap
                 .children(fit_width_btn)
                 .children(fit_page_btn)
         })
-        .when(show_refresh, |el| {
+        .when(show_trailing_group, |el| {
             el.child(divider(wb.border_subtle))
                 .children(jump_preview_btn)
                 .children(refresh_btn)
@@ -452,8 +460,11 @@ fn icon_button(spec: IconButtonSpec, theme: &Theme, on_action: TypstToolbarCallb
             if disabled {
                 return;
             }
-            // Keep focus on the preview canvas so holding Space pans instead of re-clicking.
-            canvas_focus.focus(window, cx);
+            // Keep focus on the preview canvas so holding Space pans instead of re-clicking,
+            // except for JumpToPreview which preserves editor caret focus in Split mode.
+            if action != TypstToolbarAction::JumpToPreview {
+                canvas_focus.focus(window, cx);
+            }
             click_cb(action, window, cx);
         })
         .on_key_down(move |event, window, cx| {

@@ -12,11 +12,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use gmark_application::{EditorSettingsState, OpenEntryPoint};
+use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{FormatId, LoadingPolicy, SourceSelection};
 use gmark_plugin_source::{
     SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND, SOURCE_SELECT_ALL_COMMAND,
-    SourceEditorSettings, SourceOpenOptions, SourcePluginFactory, SourceSurfaceConfig,
-    SourceSurfaceView,
+    SourceContextMenuProvider, SourceEditorSettings, SourceOpenOptions, SourcePluginFactory,
+    SourceSurfaceConfig, SourceSurfaceView,
     highlight::{highlight_language_key, resolve_source_language},
     i18n::{format_language_label, format_language_label_for_path},
 };
@@ -26,7 +27,7 @@ use gmark_workbench::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, OverlayRequest, PaneItemEvent,
     PaneItemEventSink, PaneItemHandle as _,
 };
-use gpui::{ClipboardItem, TestAppContext, point, px};
+use gpui::{AppContext as _, ClipboardItem, TestAppContext, point, px, size};
 
 #[gpui::test]
 async fn selection_counts_unicode_characters_and_exports_snapshot(cx: &mut TestAppContext) {
@@ -419,5 +420,340 @@ async fn svg_source_reports_svg_format_label_while_preserving_html_syntax_highli
             .find(|entry| entry.id.as_ref() == "info:format")
             .expect("info:format entry en-US");
         assert_eq!(format_entry_en.title.as_ref(), "Format: SVG");
+    });
+}
+
+#[gpui::test]
+async fn soft_wrap_inherits_settings_tracks_live_updates_and_respects_manual_and_paged(
+    cx: &mut TestAppContext,
+) {
+    common::init_test_app(cx);
+    cx.update(|cx| {
+        SourceEditorSettings::set(
+            EditorSettingsState {
+                soft_wrap: true,
+                ..EditorSettingsState::default()
+            },
+            cx,
+        );
+    });
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paged_path = dir.path().join("paged.txt");
+    std::fs::write(&paged_path, "line one\nline two\n").expect("write paged fixture");
+
+    let (inherited_view, visual) = cx.add_window_view(|_window, cx| {
+        SourceSurfaceView::new_untitled(
+            FormatId::PLAIN_TEXT,
+            "inherited tab content",
+            SourceSurfaceConfig::default(),
+            cx,
+        )
+        .expect("create inherited source view")
+    });
+    let (manual_view, paged_view) = visual.update(|_window, cx| {
+        let manual = cx.new(|cx| {
+            SourceSurfaceView::new_untitled(
+                FormatId::PLAIN_TEXT,
+                "manual tab content",
+                SourceSurfaceConfig::default(),
+                cx,
+            )
+            .expect("create manual source view")
+        });
+        let policy = LoadingPolicy {
+            force_safe_source: true,
+            ..LoadingPolicy::default()
+        };
+        let path = paged_path.clone();
+        let paged = cx.new(|cx| {
+            SourceSurfaceView::open_file(
+                path,
+                FormatId::PLAIN_TEXT,
+                policy,
+                None,
+                SourceSurfaceConfig::default(),
+                cx,
+            )
+            .expect("open paged source view")
+        });
+        (manual, paged)
+    });
+
+    inherited_view.read_with(visual, |v, _| assert!(v.soft_wrap_enabled()));
+    manual_view.read_with(visual, |v, _| assert!(v.soft_wrap_enabled()));
+    paged_view.read_with(visual, |v, _| {
+        assert!(v.is_paged());
+        assert!(!v.soft_wrap_enabled());
+    });
+
+    // Manually toggle one tab off; subsequent live global updates must leave it untouched.
+    manual_view.update_in(visual, |v, window, cx| {
+        assert_eq!(
+            v.dispatch_document_command(DocumentCommand::ToggleSoftWrap, window, cx),
+            CommandDispatchResult::Handled
+        );
+        assert!(!v.soft_wrap_enabled());
+    });
+
+    // Forking the manually toggled tab must preserve its explicit soft-wrap override.
+    let manual_fork = visual.update(|_window, cx| {
+        SourceSurfaceView::fork_entity(&manual_view, SourceSurfaceConfig::default(), cx)
+            .expect("fork manual view")
+    });
+    manual_fork.read_with(visual, |v, _| assert!(!v.soft_wrap_enabled()));
+
+    // Global soft_wrap -> false updates inherited tab live, leaving manual tab/fork off and paged off.
+    visual.update(|_window, cx| {
+        SourceEditorSettings::set(
+            EditorSettingsState {
+                soft_wrap: false,
+                ..EditorSettingsState::default()
+            },
+            cx,
+        );
+    });
+    visual.run_until_parked();
+    inherited_view.read_with(visual, |v, _| assert!(!v.soft_wrap_enabled()));
+    manual_view.read_with(visual, |v, _| assert!(!v.soft_wrap_enabled()));
+    manual_fork.read_with(visual, |v, _| assert!(!v.soft_wrap_enabled()));
+    paged_view.read_with(visual, |v, _| assert!(!v.soft_wrap_enabled()));
+
+    // Global soft_wrap -> true re-enables inherited tab, never overrides manual tab/fork or paged.
+    visual.update(|_window, cx| {
+        SourceEditorSettings::set(
+            EditorSettingsState {
+                soft_wrap: true,
+                ..EditorSettingsState::default()
+            },
+            cx,
+        );
+    });
+    visual.run_until_parked();
+    inherited_view.read_with(visual, |v, _| assert!(v.soft_wrap_enabled()));
+    manual_view.read_with(visual, |v, _| assert!(!v.soft_wrap_enabled()));
+    manual_fork.read_with(visual, |v, _| assert!(!v.soft_wrap_enabled()));
+    paged_view.read_with(visual, |v, _| assert!(!v.soft_wrap_enabled()));
+}
+
+#[gpui::test]
+async fn extra_context_menu_entries_prepend_before_builtin_items(cx: &mut TestAppContext) {
+    common::init_test_app(cx);
+    let provider: SourceContextMenuProvider = Arc::new(|_cx| {
+        vec![
+            gmark_plugin_sdk::OverlayMenuEntry {
+                id: "host-ctx-first".into(),
+                label: "Host First".into(),
+                shortcut: None,
+                disabled: false,
+                danger: false,
+                command: Some(gmark_plugin_sdk::DocumentCommand::Custom(
+                    "host:first".to_owned(),
+                )),
+            },
+            gmark_plugin_sdk::OverlayMenuEntry {
+                id: "host-ctx-second".into(),
+                label: "Host Second".into(),
+                shortcut: None,
+                disabled: false,
+                danger: false,
+                command: Some(gmark_plugin_sdk::DocumentCommand::Custom(
+                    "host:second".to_owned(),
+                )),
+            },
+        ]
+    });
+
+    let (view, visual) = cx.add_window_view({
+        let provider = Arc::clone(&provider);
+        move |_window, cx| {
+            SourceSurfaceView::new_untitled(
+                FormatId::PLAIN_TEXT,
+                "hello host menu",
+                SourceSurfaceConfig {
+                    extra_context_menu_entries: Some(provider),
+                    ..SourceSurfaceConfig::default()
+                },
+                cx,
+            )
+            .expect("create view with host context menu")
+        }
+    });
+
+    view.read_with(visual, |v, cx| {
+        let entries = v.build_context_menu_entries(cx);
+        assert!(
+            entries.len() > 2,
+            "expected host entries plus built-in entries"
+        );
+        assert_eq!(entries[0].id.as_ref(), "host-ctx-first");
+        assert_eq!(entries[1].id.as_ref(), "host-ctx-second");
+        assert_eq!(entries[2].id.as_ref(), "source-ctx-undo");
+    });
+
+    // Clearing the provider removes host entries immediately.
+    view.update(visual, |v, cx| {
+        v.set_extra_context_menu_entries(None);
+        let entries = v.build_context_menu_entries(cx);
+        assert_eq!(entries[0].id.as_ref(), "source-ctx-undo");
+    });
+}
+
+#[gpui::test]
+async fn toggle_soft_wrap_queues_accessibility_changed_and_reattaches_to_global_default(
+    cx: &mut TestAppContext,
+) {
+    common::init_test_app(cx);
+    cx.update(|cx| {
+        SourceEditorSettings::set(
+            EditorSettingsState {
+                soft_wrap: false,
+                ..EditorSettingsState::default()
+            },
+            cx,
+        );
+    });
+
+    let recorded: Arc<Mutex<Vec<PaneItemEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink_events = Arc::clone(&recorded);
+    let sink: PaneItemEventSink = Arc::new(move |event, _window, _cx| {
+        sink_events.lock().expect("lock").push(event);
+    });
+
+    let (view, visual) = cx.add_window_view(move |_window, cx| {
+        SourceSurfaceView::new_untitled(
+            FormatId::PLAIN_TEXT,
+            "toggle wrap status sync",
+            SourceSurfaceConfig {
+                event_sink: Some(sink),
+                ..SourceSurfaceConfig::default()
+            },
+            cx,
+        )
+        .expect("create untitled source view")
+    });
+
+    // Initial state inherits global false with no manual override.
+    view.read_with(visual, |v, _| {
+        assert!(!v.soft_wrap_enabled());
+        assert_eq!(v.soft_wrap_manual_override(), None);
+    });
+
+    // Toggle false -> true: sets manual override and queues AccessibilityChanged.
+    visual.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            assert_eq!(
+                v.dispatch_document_command(DocumentCommand::ToggleSoftWrap, window, cx),
+                CommandDispatchResult::Handled
+            );
+            assert!(v.soft_wrap_enabled());
+            assert_eq!(v.soft_wrap_manual_override(), Some(true));
+            assert!(v.has_pending_pane_events());
+            v.flush_pending_pane_events(window, cx);
+        });
+    });
+    visual.run_until_parked();
+    assert!(
+        recorded
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|event| matches!(event, PaneItemEvent::AccessibilityChanged { .. })),
+        "toggling soft wrap on must emit AccessibilityChanged for status bar refresh"
+    );
+
+    // Toggle true -> false (matching global false): clears manual override and emits again.
+    recorded.lock().expect("lock").clear();
+    visual.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            assert_eq!(
+                v.dispatch_document_command(DocumentCommand::ToggleSoftWrap, window, cx),
+                CommandDispatchResult::Handled
+            );
+            assert!(!v.soft_wrap_enabled());
+            assert_eq!(v.soft_wrap_manual_override(), None);
+            assert!(v.has_pending_pane_events());
+            v.flush_pending_pane_events(window, cx);
+        });
+    });
+    visual.run_until_parked();
+    assert!(
+        recorded
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|event| matches!(event, PaneItemEvent::AccessibilityChanged { .. })),
+        "toggling soft wrap back off must emit AccessibilityChanged for status bar refresh"
+    );
+
+    // Because false -> true -> false re-attached to global default, global true updates this tab.
+    visual.update(|_window, cx| {
+        SourceEditorSettings::set(
+            EditorSettingsState {
+                soft_wrap: true,
+                ..EditorSettingsState::default()
+            },
+            cx,
+        );
+    });
+    visual.run_until_parked();
+    view.read_with(visual, |v, _| {
+        assert!(v.soft_wrap_enabled());
+        assert_eq!(v.soft_wrap_manual_override(), None);
+    });
+}
+
+#[gpui::test]
+async fn restore_view_state_with_soft_wrap_preserves_scroll_y_before_viewport_measurement(
+    cx: &mut TestAppContext,
+) {
+    common::init_test_app(cx);
+    let content = (0..200)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let (view, visual) = cx.add_window_view(move |_window, cx| {
+        SourceSurfaceView::new_untitled(
+            FormatId::PLAIN_TEXT,
+            &content,
+            SourceSurfaceConfig {
+                soft_wrap: Some(true),
+                folding_enabled: false,
+                ..SourceSurfaceConfig::default()
+            },
+            cx,
+        )
+        .expect("create wrapped source view")
+    });
+
+    // Before first paint, viewport height is unmeasured so restore_view_state must defer scroll_y.
+    view.update(visual, |v, cx| {
+        assert!(v.soft_wrap_enabled());
+        assert!(!v.is_wrapped_layout_ready());
+        v.restore_view_state(
+            &WorkspaceSessionPaneViewState {
+                scroll_y: Some(-240.0),
+                ..WorkspaceSessionPaneViewState::default()
+            },
+            cx,
+        );
+    });
+
+    visual.simulate_resize(size(px(480.0), px(240.0)));
+    for _ in 0..4 {
+        visual.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        visual.run_until_parked();
+    }
+
+    view.read_with(visual, |v, _| {
+        assert!(v.is_wrapped_layout_ready());
+        let restored_y = v.global_scroll_offset_y();
+        assert!(
+            (restored_y - 240.0).abs() < 24.0,
+            "deferred soft-wrap restore_view_state must land near 240px, got {restored_y}"
+        );
     });
 }

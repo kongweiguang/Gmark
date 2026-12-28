@@ -204,6 +204,7 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
         auto_pair_brackets: bool_value(value, "editor", "auto_pair_brackets").unwrap_or(true),
         auto_pair_markdown: bool_value(value, "editor", "auto_pair_markdown").unwrap_or(true),
         code_folding: bool_value(value, "editor", "code_folding").unwrap_or(true),
+        soft_wrap: bool_value(value, "editor", "soft_wrap").unwrap_or(false),
         format_on_save: bool_value(value, "editor", "format_on_save").unwrap_or(false),
         editor_font_size: normalize_editor_font_size(
             integer_value(value, "editor", "font_size")

@@ -40,6 +40,8 @@ const KIND_NORMALIZE_LINE_ENDINGS: &str = "normalize_line_endings";
 const KIND_CUSTOM: &str = "custom";
 
 use crate::ui::actions::DispatchFormatDocumentCommand;
+#[cfg(any(target_os = "macos", test))]
+use crate::ui::actions::JumpToTypstPreview;
 
 /// 驱动原生系统菜单动态态（格式菜单、能力门禁、零窗口门禁与侧栏勾选态）的最小只读快照。
 #[derive(Clone, Debug)]
@@ -301,6 +303,9 @@ fn document_command_to_native_action(command: DocumentCommand) -> Box<dyn Action
         }
         DocumentCommand::Custom(cmd) if cmd == "markdown:toggle_typewriter_mode" => {
             Box::new(ToggleTypewriterMode)
+        }
+        DocumentCommand::Custom(cmd) if cmd == "typst.jump_to_preview" => {
+            Box::new(JumpToTypstPreview)
         }
         DocumentCommand::Custom(cmd) => Box::new(DispatchFormatDocumentCommand {
             kind: KIND_CUSTOM.to_owned(),

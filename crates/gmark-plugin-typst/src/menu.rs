@@ -6,6 +6,7 @@ use gmark_config::{SnippetEntry, SnippetScope};
 use gmark_document_core::DocumentCapabilities;
 use gmark_plugin_sdk::{DocumentCommand, DocumentMenuContribution, DocumentMenuEntry};
 use gmark_plugin_source::{SOURCE_INSERT_SNIPPET_COMMAND_PREFIX, SourceSnippetProvider};
+use gmark_ui::actions::typst_jump_to_preview_shortcut_display;
 use gpui::{App, SharedString};
 
 use crate::document::TypstViewMode;
@@ -250,12 +251,14 @@ pub fn build_typst_menu_contribution_with_snippets(
                 "typst.recompile",
                 !can_preview,
             ),
-            custom_item(
-                "menu.format.typst_jump_to_preview",
-                strings.jump_to_preview_label(),
-                "typst.jump_to_preview",
-                !can_preview || active_mode == TypstViewMode::Preview,
-            ),
+            DocumentMenuEntry::Action {
+                id: "menu.format.typst_jump_to_preview".into(),
+                label: strings.jump_to_preview_label(),
+                shortcut: Some(typst_jump_to_preview_shortcut_display().into()),
+                checked: false,
+                command: DocumentCommand::Custom("typst.jump_to_preview".to_owned()),
+                disabled: !can_preview || active_mode == TypstViewMode::Preview,
+            },
             custom_item(
                 "menu.format.typst_next_error",
                 strings.next_error_label(),

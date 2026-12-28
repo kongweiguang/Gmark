@@ -378,3 +378,76 @@ async fn settings_handle_focus_handle_is_reentrant_during_toggle_plugin_callback
 
     assert_eq!(observed_callback.load(Ordering::SeqCst), 1);
 }
+
+/// 验证默认自动换行双语文案对称存在，且搜索 `"自动分行"` / `"soft wrap"` 命中 `editor.soft_wrap` 并渲染开关。
+#[gpui::test]
+async fn soft_wrap_setting_has_bilingual_copy_and_matches_search_queries(cx: &mut TestAppContext) {
+    use gmark_i18n::{BUILTIN_LANGUAGE_EN_US_ID, BUILTIN_LANGUAGE_ZH_CN_ID, I18nCatalog};
+
+    let en = I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_EN_US_ID).strings_clone();
+    let zh = I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_ZH_CN_ID).strings_clone();
+    assert_eq!(
+        en.get("settings_tab.label_soft_wrap"),
+        Some("Default Soft Wrap")
+    );
+    assert_eq!(
+        en.get("settings_tab.desc_soft_wrap"),
+        Some(
+            "Wrap long lines automatically in source and split editors by default. Individual tabs can still be toggled anytime."
+        )
+    );
+    assert_eq!(zh.get("settings_tab.label_soft_wrap"), Some("默认自动换行"));
+    assert_eq!(
+        zh.get("settings_tab.desc_soft_wrap"),
+        Some("在源码与分屏编辑器中默认自动折行显示超长行；单个标签页仍可随时独立切换。")
+    );
+
+    let source = include_str!("../src/search_index.rs");
+    assert!(
+        source.contains(r#"item_id: "editor.soft_wrap""#)
+            && source.contains(r#"label_key: "label_soft_wrap""#)
+            && source.contains(r#"desc_key: "desc_soft_wrap""#),
+        "search_index.rs must register editor.soft_wrap with label_soft_wrap/desc_soft_wrap"
+    );
+
+    init_globals(cx, "zh-CN");
+    let hooks = SettingsHostHooks {
+        persist_preferences: Arc::new(|_| Ok(())),
+        ..SettingsHostHooks::default()
+    };
+    let handle =
+        cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
+    cx.run_until_parked();
+
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.simulate_resize(size(px(1100.0), px(900.0)));
+
+    for query in ["自动分行", "soft wrap"] {
+        handle
+            .update(&mut visual, |view, _window, cx| {
+                view.set_search_query(query, cx);
+                let hits = view.matching_sections(cx);
+                assert!(
+                    hits.get(&SettingsSection::Editor).copied().unwrap_or(0) > 0,
+                    "searching '{query}' must hit Editor section for editor.soft_wrap"
+                );
+                view.select_section(SettingsSection::Editor, cx);
+            })
+            .expect("apply soft wrap search query");
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            visual.debug_bounds("settings-soft-wrap").is_some(),
+            "searching '{query}' must render settings-soft-wrap switch"
+        );
+    }
+
+    let toggle = visual
+        .debug_bounds("settings-soft-wrap")
+        .expect("settings-soft-wrap switch bounds");
+    visual.simulate_click(toggle.center(), gpui::Modifiers::none());
+    handle
+        .update(&mut visual, |view, _window, _cx| {
+            assert!(view.preferences().soft_wrap);
+        })
+        .expect("soft_wrap toggle should update preferences");
+}

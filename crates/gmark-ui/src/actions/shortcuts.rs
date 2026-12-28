@@ -451,23 +451,75 @@ fn key_binding_for(
     .ok()
 }
 
+/// Typst 源码位置同步到预览的全局默认快捷键（独立于 `ShortcutCommand` 以保持穷举匹配稳定）。
+const TYPST_JUMP_TO_PREVIEW_DEFAULTS: ShortcutDefaults =
+    ShortcutDefaults::platform(&["ctrl-alt-j"], &["cmd-alt-j"]);
+
+/// 返回指定平台上 Typst「跳转到预览」的默认快捷键列表。
+#[must_use]
+pub fn typst_jump_to_preview_default_keys(platform: ShortcutPlatform) -> &'static [&'static str] {
+    TYPST_JUMP_TO_PREVIEW_DEFAULTS.for_platform(platform)
+}
+
+/// 返回当前平台下 Typst「跳转到预览」快捷键的用户展示文案。
+///
+/// 与 [`resolved_keybindings`] 共享同一默认常量，避免菜单、命令面板与实际绑定出现漂移。
+#[must_use]
+pub fn typst_jump_to_preview_shortcut_display() -> String {
+    TYPST_JUMP_TO_PREVIEW_DEFAULTS
+        .current()
+        .first()
+        .map(|raw| format_shortcut_for_display(raw))
+        .unwrap_or_default()
+}
+
 /// Resolves legacy and code-reading bindings, installing the dedicated context last.
+///
+/// `JumpToTypstPreview` is skipped for any key already claimed by a user override or default
+/// binding in either shortcut registry so it never silently hijacks custom keymaps.
 pub fn resolved_keybindings(config: &BTreeMap<String, Vec<String>>, cx: &App) -> Vec<KeyBinding> {
     let normalized = normalize_shortcut_config(config);
     let mut bindings = Vec::new();
+    let mut claimed_keys = BTreeSet::new();
     for definition in shortcut_definitions() {
         let keys = normalized
             .get(definition.id)
             .cloned()
             .unwrap_or_else(|| default_keys(*definition));
+        claimed_keys.extend(keys.iter().cloned());
         bindings
             .extend(keys.iter().filter_map(|key| {
                 key_binding_for(definition.command, key, definition.context, cx)
             }));
     }
+    let normalized_code_reading =
+        super::code_reading::normalize_code_reading_shortcut_config(config);
+    for definition in super::code_reading::code_reading_shortcut_definitions() {
+        if let Some(keys) = normalized_code_reading.get(definition.id) {
+            claimed_keys.extend(keys.iter().cloned());
+        } else {
+            claimed_keys.extend(
+                definition
+                    .default_keys
+                    .current()
+                    .iter()
+                    .map(|key| (*key).to_owned()),
+            );
+        }
+    }
     bindings.extend(super::code_reading::resolved_code_reading_keybindings(
         config, cx,
     ));
+    bindings.extend(
+        TYPST_JUMP_TO_PREVIEW_DEFAULTS
+            .current()
+            .iter()
+            .copied()
+            .filter(|key| !claimed_keys.contains(*key))
+            .filter_map(|key| {
+                KeyBinding::load(key, Box::new(JumpToTypstPreview), None, false, None, cx).ok()
+            }),
+    );
     bindings
 }
 

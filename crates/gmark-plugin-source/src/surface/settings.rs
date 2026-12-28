@@ -56,11 +56,13 @@ impl SourceSurfaceView {
         &self.editor_settings
     }
 
-    /// Applies updated runtime editor settings (`editor_font_family`, `code_folding`, `format_on_save`).
+    /// Applies updated runtime editor settings (`editor_font_family`, `code_folding`, `soft_wrap`,
+    /// `format_on_save`).
     ///
     /// Disabling `code_folding` immediately expands any collapsed regions and cancels pending
     /// fold discovery so no lines stay hidden; changing `editor_font_family` invalidates the
-    /// horizontal width measurement cache so scrollbar sizing stays accurate.
+    /// horizontal width measurement cache so scrollbar sizing stays accurate; changing `soft_wrap`
+    /// propagates live only to tabs that have not explicitly overridden soft wrap.
     pub fn set_editor_settings(
         &mut self,
         mut settings: EditorSettingsState,
@@ -74,6 +76,10 @@ impl SourceSurfaceView {
         let folding_was_enabled = self.folding_enabled;
         self.editor_settings = settings;
         self.folding_enabled = self.allow_folding && self.editor_settings.code_folding;
+
+        if !self.soft_wrap_manual {
+            self.apply_soft_wrap(self.editor_settings.soft_wrap, cx);
+        }
 
         if font_changed {
             self.h_width_cache_key = None;

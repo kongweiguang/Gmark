@@ -174,6 +174,29 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
         ),
         Some(true)
     );
+    // Paged `.typ` safe-source fallback disables view modes -> preview commands must be disabled.
+    let paged_typst = DocumentCapabilities {
+        supports_view_modes: false,
+        ..typst
+    };
+    assert_eq!(
+        find_palette_enabled_for_format(
+            paged_typst,
+            Some(&FormatId::TYPST),
+            "typst.recompile",
+            &zh
+        ),
+        Some(false)
+    );
+    assert_eq!(
+        find_palette_enabled_for_format(
+            paged_typst,
+            Some(&FormatId::TYPST),
+            "typst.jump_to_preview",
+            &zh
+        ),
+        Some(false)
+    );
     assert_eq!(
         find_palette_enabled(typst, "doc.export_selection", &zh),
         Some(true)
@@ -306,6 +329,15 @@ fn command_palette_gates_export_targets_per_format_capabilities() {
             recompile.action,
             PaletteAction::Document(DocumentCommand::Custom("typst.recompile".to_owned()))
         );
+        let expected_jump_shortcut = gmark_ui::actions::typst_jump_to_preview_shortcut_display();
+        let jump_to_preview = catalog
+            .iter()
+            .find(|cmd| cmd.id.as_ref() == "typst.jump_to_preview")
+            .expect("missing typst.jump_to_preview");
+        assert_eq!(
+            jump_to_preview.shortcut.as_deref(),
+            Some(expected_jump_shortcut.as_str())
+        );
     }
 }
 
@@ -404,6 +436,29 @@ fn format_menus_gate_markdown_and_expose_typst_fallback_menu() {
             "menu.format.typst.jump_to_preview",
             typst_caps
         ));
+        let paged_typst_caps = DocumentCapabilities {
+            supports_view_modes: false,
+            ..typst_caps
+        };
+        assert!(!menu_item_enabled(
+            &typst_menu.items,
+            "menu.format.typst.recompile",
+            paged_typst_caps
+        ));
+        assert!(!menu_item_enabled(
+            &typst_menu.items,
+            "menu.format.typst.jump_to_preview",
+            paged_typst_caps
+        ));
+        let expected_jump_shortcut = gmark_ui::actions::typst_jump_to_preview_shortcut_display();
+        match find_menu_item(&typst_menu.items, "menu.format.typst.jump_to_preview")
+            .expect("jump_to_preview item")
+        {
+            MenuBarItem::Action { shortcut, .. } => {
+                assert_eq!(shortcut.as_deref(), Some(expected_jump_shortcut.as_str()));
+            }
+            _ => panic!("expected action item for menu.format.typst.jump_to_preview"),
+        }
         assert!(menu_item_enabled(
             &typst_menu.items,
             "menu.format.typst.next_error",

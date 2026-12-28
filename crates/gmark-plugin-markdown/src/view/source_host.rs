@@ -55,11 +55,15 @@ impl Render for MarkdownRenderedPane {
 }
 
 /// 基于 `MarkdownView` 唯一租约构造共享的 `SourceSurfaceView` 实体（零额外 `DocumentLease`）。
+///
+/// `soft_wrap_override` 用于 `fork_from_existing` 继承源窗格的手动软换行覆盖，
+/// 避免分屏/克隆窗格时意外回退到全局默认设置。
 pub(super) fn build_embedded_source_surface(
     document: &mut SharedMarkdownDocument,
     probe: OpenProbe,
     file_path: Option<PathBuf>,
     config: &MarkdownViewConfig,
+    soft_wrap_override: Option<bool>,
     cx: &mut Context<MarkdownView>,
 ) -> Entity<SourceSurfaceView> {
     let lease = document
@@ -86,6 +90,7 @@ pub(super) fn build_embedded_source_surface(
         item_id: config.item_id,
         // 崩溃恢复日志由 `MarkdownView` 独占维护，避免同一文件写出双份 recovery journal。
         recovery_dir: None,
+        soft_wrap: soft_wrap_override,
         embedded_in_split: true,
         event_sink: config.event_sink.clone(),
         ..SourceSurfaceConfig::default()

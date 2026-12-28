@@ -287,12 +287,6 @@ impl PaneItemHandle for SourcePaneItemHandle {
 
     fn fork_view(&self, _window: &mut Window, cx: &mut App) -> Result<AnyPaneItem> {
         let new_item_id = PaneItemId::new();
-        let config = SourceSurfaceConfig {
-            item_id: new_item_id,
-            recovery_dir: self.options.recovery_dir.clone(),
-            event_sink: self.options.event_sink.clone(),
-            ..SourceSurfaceConfig::default()
-        };
         let (
             forked_doc,
             probe,
@@ -302,6 +296,10 @@ impl PaneItemHandle for SourcePaneItemHandle {
             has_conflict,
             source_language,
             source_language_manual,
+            soft_wrap,
+            soft_wrap_manual,
+            on_ctrl_click,
+            extra_context_menu_entries,
         ) = {
             let source_view = self.surface.read(cx);
             (
@@ -313,7 +311,20 @@ impl PaneItemHandle for SourcePaneItemHandle {
                 source_view.has_external_conflict(),
                 source_view.source_language(),
                 source_view.source_language_manually_set(),
+                source_view.soft_wrap,
+                source_view.soft_wrap_manual,
+                source_view.on_ctrl_click.clone(),
+                source_view.extra_context_menu_entries.clone(),
             )
+        };
+        let config = SourceSurfaceConfig {
+            item_id: new_item_id,
+            recovery_dir: self.options.recovery_dir.clone(),
+            event_sink: self.options.event_sink.clone(),
+            soft_wrap: soft_wrap_manual.then_some(soft_wrap),
+            on_ctrl_click,
+            extra_context_menu_entries,
+            ..SourceSurfaceConfig::default()
         };
         let view_format_id = format_id.clone();
         let forked_surface = cx.new(|cx| {

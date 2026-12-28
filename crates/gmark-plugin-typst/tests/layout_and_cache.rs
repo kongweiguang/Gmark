@@ -352,10 +352,13 @@ fn host_hooks_root_dir_resolution_respects_untitled_and_workspace_root() {
 fn toolbar_tiers_and_snippets() {
     assert_eq!(toolbar_tier_for_width(0.0), TypstToolbarTier::Full);
     assert_eq!(toolbar_tier_for_width(600.0), TypstToolbarTier::Full);
+    assert_eq!(toolbar_tier_for_width(580.0), TypstToolbarTier::Full);
     assert_eq!(toolbar_tier_for_width(532.0), TypstToolbarTier::Compact);
-    assert_eq!(toolbar_tier_for_width(420.0), TypstToolbarTier::Compact);
+    assert_eq!(toolbar_tier_for_width(430.0), TypstToolbarTier::Compact);
+    assert_eq!(toolbar_tier_for_width(429.0), TypstToolbarTier::Narrow);
     assert_eq!(toolbar_tier_for_width(380.0), TypstToolbarTier::Narrow);
     assert_eq!(toolbar_tier_for_width(300.0), TypstToolbarTier::Narrow);
+    assert_eq!(toolbar_tier_for_width(299.0), TypstToolbarTier::Minimal);
     assert_eq!(toolbar_tier_for_width(220.0), TypstToolbarTier::Minimal);
     assert_eq!(toolbar_tier_for_width(160.0), TypstToolbarTier::Minimal);
 

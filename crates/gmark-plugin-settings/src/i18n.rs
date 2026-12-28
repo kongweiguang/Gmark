@@ -154,6 +154,11 @@ fn gradient_fallback(key: &str, is_zh: bool) -> Option<&'static str> {
             "滚动长 Markdown 表格时，将表头行固定在视口顶部。",
             "Keep Markdown table header rows pinned at the top while scrolling long tables.",
         ),
+        "label_soft_wrap" => ("默认自动换行", "Default Soft Wrap"),
+        "desc_soft_wrap" => (
+            "在源码与分屏编辑器中默认自动折行显示超长行；单个标签页仍可随时独立切换。",
+            "Wrap long lines automatically in source and split editors by default. Individual tabs can still be toggled anytime.",
+        ),
         _ => return None,
     };
     Some(if is_zh { pair.0 } else { pair.1 })
