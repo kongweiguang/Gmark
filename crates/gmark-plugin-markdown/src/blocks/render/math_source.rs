@@ -20,6 +20,10 @@ impl Block {
         let is_inline = self.math_edit_inline_range.is_some();
         let delimiter_badge = if is_inline { "$" } else { "$$" };
         let zh = crate::i18n::is_chinese(cx);
+        let code_font = gmark_ui::text::resolve_gpui_code_font_stack(
+            theme.markdown_style.typography.code_font_family.as_deref(),
+            &crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx),
+        );
 
         let input_row = div()
             .id("math-source-editor")
@@ -38,7 +42,10 @@ impl Block {
             .bg(colors.code_language_input_bg)
             .text_size(px((theme.typography.code_size - 0.5).max(11.0)))
             .text_color(colors.code_language_input_text)
-            .font_family(gmark_ui::text::source_layout::source_monospace_font_family())
+            .when_some(code_font.family, |el, family| el.font_family(family))
+            .when_some(code_font.fallbacks, |el, fallbacks| {
+                el.font_fallbacks(fallbacks)
+            })
             .cursor(CursorStyle::IBeam)
             .key_context(BLOCK_EDITOR_CONTEXT)
             .track_focus(&focus)
@@ -241,17 +248,26 @@ impl Block {
                         render_math_svg_content(&rendered, theme)
                     }
                 }
-                Err(_) => div()
-                    .w_full()
-                    .py(px(8.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(12.0))
-                    .font_family(gmark_ui::text::source_layout::source_monospace_font_family())
-                    .text_color(wb.text_secondary)
-                    .child(SharedString::from(body))
-                    .into_any_element(),
+                Err(_) => {
+                    let code_font = gmark_ui::text::resolve_gpui_code_font_stack(
+                        theme.markdown_style.typography.code_font_family.as_deref(),
+                        &crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx),
+                    );
+                    div()
+                        .w_full()
+                        .py(px(8.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(12.0))
+                        .when_some(code_font.family, |el, family| el.font_family(family))
+                        .when_some(code_font.fallbacks, |el, fallbacks| {
+                            el.font_fallbacks(fallbacks)
+                        })
+                        .text_color(wb.text_secondary)
+                        .child(SharedString::from(body))
+                        .into_any_element()
+                }
             };
 
         let structure_focus = self.math_structure_focus_handle.clone();

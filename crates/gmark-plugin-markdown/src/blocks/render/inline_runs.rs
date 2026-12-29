@@ -317,15 +317,12 @@ impl Block {
         } else {
             font_size
         };
-        let inline_code_font: SharedString = ms_typo
-            .code_font_family
-            .as_deref()
-            .map(str::trim)
-            .filter(|family| !family.is_empty())
-            .map(|family| SharedString::from(family.to_owned()))
-            .unwrap_or_else(|| {
-                SharedString::from(gmark_ui::text::source_layout::source_monospace_font_family())
-            });
+        let inline_code_font_spec = span.style.code.then(|| {
+            gmark_ui::text::resolve_gpui_code_font_stack(
+                ms_typo.code_font_family.as_deref(),
+                &crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx),
+            )
+        });
 
         let mut element = div()
             .min_w(px(0.0))
@@ -357,7 +354,10 @@ impl Block {
         if span.style.code {
             element = element
                 .debug_selector(|| "inline-code-run".to_owned())
-                .font_family(inline_code_font)
+                .when_some(inline_code_font_spec, |el, spec| {
+                    el.when_some(spec.family, |el, family| el.font_family(family))
+                        .when_some(spec.fallbacks, |el, fallbacks| el.font_fallbacks(fallbacks))
+                })
                 .rounded(px(ms_blocks.inline_code_radius))
                 .px(px(ms_blocks.inline_code_pad_x))
                 .py(px(ms_blocks.inline_code_pad_y))

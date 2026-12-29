@@ -13,8 +13,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gmark_application::settings::{
-    MAX_EDITOR_FONT_SIZE, MIN_EDITOR_FONT_SIZE, normalize_editor_content_width,
-    normalize_editor_font_family, normalize_editor_line_height_percent,
+    EditorFontStack, MAX_EDITOR_FONT_FAMILY_CHARS, MAX_EDITOR_FONT_SIZE, MIN_EDITOR_FONT_SIZE,
+    normalize_editor_content_width, normalize_editor_font_family,
+    normalize_editor_line_height_percent,
 };
 use gmark_config::{AppPreferences, NewFileFormatPreference, PackKey, PackKind};
 use gmark_plugin_sdk::{NoticeLevel, PaneItemId};
@@ -61,6 +62,10 @@ pub struct SettingsView {
     pub(crate) search_input: Entity<TextInput>,
     pub(crate) search_query: String,
     pub(crate) font_family_input: Entity<TextInput>,
+    pub(crate) font_picker_open: bool,
+    pub(crate) font_picker_search_input: Entity<TextInput>,
+    pub(crate) font_picker_query: String,
+    pub(crate) installed_fonts_cache: Option<Vec<SharedString>>,
     pub(crate) max_resident_input: Entity<TextInput>,
     pub(crate) last_theme_reload_generation: Option<u64>,
     pub(crate) last_i18n_reload_generation: Option<u64>,
@@ -93,6 +98,8 @@ impl SettingsView {
         let i18n = SettingsI18n::current(cx);
         let search_placeholder: SharedString = i18n.text("search_placeholder").into();
         let font_placeholder: SharedString = i18n.text("placeholder_font_family").into();
+        let font_picker_placeholder: SharedString =
+            i18n.text("font_stack_search_placeholder").into();
 
         let search_input = cx.new(|cx| {
             TextInput::new(
@@ -110,11 +117,22 @@ impl SettingsView {
                 cx,
                 TextInputOptions {
                     placeholder: font_placeholder,
+                    max_len: Some(MAX_EDITOR_FONT_FAMILY_CHARS),
                     ..TextInputOptions::default()
                 },
             );
             input.set_text(initial_font, cx);
             input
+        });
+
+        let font_picker_search_input = cx.new(|cx| {
+            TextInput::new(
+                cx,
+                TextInputOptions {
+                    placeholder: font_picker_placeholder,
+                    ..TextInputOptions::default()
+                },
+            )
         });
 
         let initial_mib = initial_preferences
@@ -156,6 +174,20 @@ impl SettingsView {
                         this.mutate_preferences(|p| p.editor_font_family = normalized, cx);
                     }
                 }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &font_picker_search_input,
+            window,
+            |this: &mut Self, _input, event: &TextInputEvent, window, cx| match event {
+                TextInputEvent::Changed(next) => {
+                    this.font_picker_query = next.to_string();
+                    cx.notify();
+                }
+                TextInputEvent::Cancelled => this.close_font_picker(cx),
+                TextInputEvent::HostAction(TextInputHostAction::Tab) => window.focus_next(cx),
+                TextInputEvent::HostAction(TextInputHostAction::BackTab) => window.focus_prev(cx),
+                _ => {}
             },
         ));
         subscriptions.push(cx.subscribe(
@@ -226,6 +258,10 @@ impl SettingsView {
             search_input,
             search_query: String::new(),
             font_family_input,
+            font_picker_open: false,
+            font_picker_search_input,
+            font_picker_query: String::new(),
+            installed_fonts_cache: None,
             max_resident_input,
             last_theme_reload_generation,
             last_i18n_reload_generation,
@@ -296,6 +332,7 @@ impl SettingsView {
     /// 切换左侧激活分区并取消未确认的重置或删除提示。
     pub fn select_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.open_select_id = None;
+        self.reset_font_picker_state(cx);
         self.active_section = section;
         self.confirm_reset_pending = false;
         self.pending_delete_pack = None;
@@ -306,6 +343,7 @@ impl SettingsView {
     pub fn focus_plugin_section(&mut self, plugin_id: Option<&str>, cx: &mut Context<Self>) {
         let _ = plugin_id;
         self.open_select_id = None;
+        self.reset_font_picker_state(cx);
         self.active_section = SettingsSection::Plugins;
         self.confirm_reset_pending = false;
         self.pending_delete_pack = None;
@@ -354,6 +392,7 @@ impl SettingsView {
             return;
         }
         self.open_select_id = None;
+        self.reset_font_picker_state(cx);
         self.search_query.clear();
         self.search_input.update(cx, |input, cx| {
             input.set_text("", cx);
@@ -363,6 +402,7 @@ impl SettingsView {
 
     fn apply_search_query(&mut self, query: &str, cx: &mut Context<Self>) {
         self.open_select_id = None;
+        self.reset_font_picker_state(cx);
         self.search_query = query.to_owned();
         let counts = self.matching_sections(cx);
         if !self.search_query.trim().is_empty()
@@ -372,6 +412,145 @@ impl SettingsView {
             self.active_section = first_hit;
         }
         cx.notify();
+    }
+
+    /// 仅在字体选择器首次打开或显式调用时懒加载系统已安装字体列表，避免拖慢设置页首屏打开。
+    pub(crate) fn ensure_installed_fonts_loaded(&mut self, window: &Window) {
+        if self.installed_fonts_cache.is_none() {
+            let fonts = window
+                .text_system()
+                .all_font_names()
+                .into_iter()
+                .map(SharedString::from)
+                .collect();
+            self.installed_fonts_cache = Some(fonts);
+        }
+    }
+
+    /// 静默同步字体族输入框文本与当前偏好，防止 `TextInputEvent::Changed` 触发重入写入。
+    pub(crate) fn sync_font_family_input_silent(&mut self, cx: &mut Context<Self>) {
+        let target = self.preferences.editor_font_family.clone();
+        self.font_family_input.update(cx, |input, cx| {
+            if input.text() != target {
+                input.set_text_silent(target, cx);
+            }
+        });
+    }
+
+    /// 将结构化字体栈写回偏好并静默同步输入框；值未变化时跳过落盘避免多余修订号递增。
+    pub(crate) fn apply_font_stack(&mut self, stack: EditorFontStack, cx: &mut Context<Self>) {
+        let next = stack.to_config_string();
+        if self.preferences.editor_font_family != next {
+            self.mutate_preferences(|p| p.editor_font_family = next, cx);
+        }
+        self.sync_font_family_input_silent(cx);
+    }
+
+    /// 向当前字体回退链末尾追加字体族（自动清理引号与控制字符并按大小写无关去重）。
+    #[cfg(test)]
+    pub(crate) fn append_font_to_stack(&mut self, family: &str, cx: &mut Context<Self>) {
+        let mut entries = EditorFontStack::parse(&self.preferences.editor_font_family)
+            .entries()
+            .to_vec();
+        entries.push(family.to_owned());
+        self.apply_font_stack(EditorFontStack::from_entries(entries), cx);
+    }
+
+    /// 切换指定字体在回退链中的选中状态：已存在（大小写无关）则移除，否则追加至末尾。
+    pub(crate) fn toggle_font_in_stack(&mut self, family: &str, cx: &mut Context<Self>) {
+        let normalized_target = EditorFontStack::parse(family);
+        let Some(target) = normalized_target.entries().first() else {
+            return;
+        };
+        let mut entries = EditorFontStack::parse(&self.preferences.editor_font_family)
+            .entries()
+            .to_vec();
+        if let Some(existing_idx) = entries
+            .iter()
+            .position(|existing| existing.eq_ignore_ascii_case(target))
+        {
+            entries.remove(existing_idx);
+        } else {
+            entries.push(target.clone());
+        }
+        self.apply_font_stack(EditorFontStack::from_entries(entries), cx);
+    }
+
+    /// 按索引移除字体回退链中的指定条目；越界索引直接忽略。
+    pub(crate) fn remove_font_from_stack(&mut self, index: usize, cx: &mut Context<Self>) {
+        let mut entries = EditorFontStack::parse(&self.preferences.editor_font_family)
+            .entries()
+            .to_vec();
+        if index >= entries.len() {
+            return;
+        }
+        entries.remove(index);
+        self.apply_font_stack(EditorFontStack::from_entries(entries), cx);
+    }
+
+    /// 按相对偏移移动字体回退链中的指定条目；越界或原地移动直接忽略。
+    pub(crate) fn move_font_in_stack(
+        &mut self,
+        index: usize,
+        delta: isize,
+        cx: &mut Context<Self>,
+    ) {
+        let mut entries = EditorFontStack::parse(&self.preferences.editor_font_family)
+            .entries()
+            .to_vec();
+        if index >= entries.len() {
+            return;
+        }
+        let Some(target) = index.checked_add_signed(delta) else {
+            return;
+        };
+        if target >= entries.len() || target == index {
+            return;
+        }
+        entries.swap(index, target);
+        self.apply_font_stack(EditorFontStack::from_entries(entries), cx);
+    }
+
+    /// 清空字体回退链，恢复为跟随系统默认字体。
+    pub(crate) fn clear_font_stack(&mut self, cx: &mut Context<Self>) {
+        self.apply_font_stack(EditorFontStack::default(), cx);
+    }
+
+    /// 内部无通知清理字体选择器瞬态状态，供换页、外部同步与互斥浮层复用。
+    pub(crate) fn reset_font_picker_state(&mut self, cx: &mut Context<Self>) {
+        if self.font_picker_open || !self.font_picker_query.is_empty() {
+            self.font_picker_open = false;
+            self.font_picker_query.clear();
+            self.font_picker_search_input.update(cx, |input, cx| {
+                input.set_text_silent("", cx);
+            });
+        }
+    }
+
+    /// 展开或收起系统字体选择器面板；展开时懒加载字体列表并互斥关闭下拉浮层。
+    pub(crate) fn toggle_font_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.font_picker_open {
+            self.close_font_picker(cx);
+            return;
+        }
+        self.ensure_installed_fonts_loaded(window);
+        self.open_select_id = None;
+        self.font_picker_open = true;
+        self.font_picker_query.clear();
+        self.font_picker_search_input.update(cx, |input, cx| {
+            input.set_text_silent("", cx);
+        });
+        let focus = self.font_picker_search_input.focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// 收起系统字体选择器面板并重置搜索词。
+    pub(crate) fn close_font_picker(&mut self, cx: &mut Context<Self>) {
+        if self.font_picker_open {
+            self.reset_font_picker_state(cx);
+            cx.notify();
+        }
     }
 
     /// 计算当前搜索词在全部 10 个分区中的命中数量映射。
@@ -429,6 +608,8 @@ impl SettingsView {
                 .preferences
                 .editor_font_size
                 .clamp(MIN_EDITOR_FONT_SIZE, MAX_EDITOR_FONT_SIZE);
+            self.preferences.editor_font_family =
+                normalize_editor_font_family(&self.preferences.editor_font_family);
             self.preferences.editor_line_height_percent =
                 normalize_editor_line_height_percent(self.preferences.editor_line_height_percent);
             self.preferences.editor_content_width =

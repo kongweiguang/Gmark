@@ -136,13 +136,19 @@ impl Element for BlockTextElement {
                                 )
                             }
                         } else {
+                            let resolved_code_font = gmark_ui::text::resolve_gpui_code_font_stack(
+                                theme.markdown_style.typography.code_font_family.as_deref(),
+                                &crate::settings::MarkdownEditorSettings::raw_editor_font_family(
+                                    cx,
+                                ),
+                            );
                             build_text_runs(
                                 input,
                                 &display_text,
                                 &run,
                                 px(theme.dimensions.underline_thickness),
                                 &theme.colors,
-                                theme.markdown_style.typography.code_font_family.as_deref(),
+                                &resolved_code_font,
                                 show_inline_code_backgrounds,
                             )
                         }

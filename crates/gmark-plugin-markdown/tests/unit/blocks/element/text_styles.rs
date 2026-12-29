@@ -73,7 +73,7 @@ async fn build_text_runs_suppresses_spellcheck_wavy_underlines_on_syntax_spans(
             &base_run,
             px(1.0),
             &theme.colors,
-            None,
+            &gmark_ui::text::resolve_gpui_code_font_stack(None, ""),
             true,
         );
         let wavy = run_wavy_ranges(&runs);
@@ -83,6 +83,72 @@ async fn build_text_runs_suppresses_spellcheck_wavy_underlines_on_syntax_spans(
             vec![end_start..end_start + "endword".len()],
             "only plain text word should receive wavy spellcheck underline, got: {:?}",
             wavy.iter().map(|r| &display[r.clone()]).collect::<Vec<_>>()
+        );
+    });
+}
+
+#[gpui::test]
+async fn build_text_runs_applies_merged_code_font_fallbacks(cx: &mut TestAppContext) {
+    let block = cx.update(|cx| {
+        cx.new(|cx| {
+            Block::with_record(
+                cx,
+                BlockRecord::new(
+                    BlockKind::Paragraph,
+                    InlineTextTree::from_markdown("Plain `中文code` end"),
+                ),
+            )
+        })
+    });
+
+    cx.read(|cx| {
+        let block = block.read(cx);
+        let display = block.display_text_with_ime();
+        let theme = Theme::default_theme();
+        let base_run = TextRun {
+            len: display.len(),
+            font: gpui::font("Inter"),
+            color: theme.colors.workbench.text_primary,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let resolved_code_font = gmark_ui::text::resolve_gpui_code_font_stack(
+            Some("Fira Code, 'Sarasa Mono SC'"),
+            "Liga SFMono Nerd Font, 'LXGW WenKai Mono Medium'",
+        );
+        let runs = build_text_runs(
+            block,
+            &display,
+            &base_run,
+            px(1.0),
+            &theme.colors,
+            &resolved_code_font,
+            true,
+        );
+        let code_start = display.find("中文code").expect("code span present");
+        let mut cursor = 0usize;
+        let code_run = runs
+            .iter()
+            .find(|run| {
+                let start = cursor;
+                cursor += run.len;
+                start <= code_start && code_start < cursor
+            })
+            .expect("code run found");
+        assert_eq!(code_run.font.family.as_ref(), "Fira Code");
+        assert_eq!(
+            code_run
+                .font
+                .fallbacks
+                .as_ref()
+                .expect("code run fallbacks preserved")
+                .fallback_list(),
+            &[
+                "Sarasa Mono SC".to_owned(),
+                "Liga SFMono Nerd Font".to_owned(),
+                "LXGW WenKai Mono Medium".to_owned(),
+            ]
         );
     });
 }

@@ -9,11 +9,11 @@
 
 use gmark_config::ResolvedVisualPreferences;
 use gmark_plugin_sdk::{SplitContainerTheme, render_split_container};
+use gmark_ui::text::ResolvedGpuiFont;
 use gmark_ui::theme::{SurfaceKind, ThemeColors, ThemeManager, ThemeTypography};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{
-    AnyElement, Context, Focusable as _, IntoElement, Render, SharedString, Styled, Window, div,
-    prelude::*, px,
+    AnyElement, Context, Focusable as _, IntoElement, Render, Styled, Window, div, prelude::*, px,
 };
 
 use crate::json_graph::render::{JsonGraphRenderStyle, render_json_graph_panel};
@@ -50,7 +50,7 @@ impl Render for StructuredSurfaceView {
         let theme = cx.global::<ThemeManager>().current_arc();
         let colors = &theme.colors;
         let typography = &theme.typography;
-        let font_family = self.source_surface.read(cx).resolved_font_family();
+        let font_spec = self.source_surface.read(cx).resolved_font_spec();
         let prefs = cx
             .try_global::<VisualPreferencesManager>()
             .map(VisualPreferencesManager::current)
@@ -70,14 +70,8 @@ impl Render for StructuredSurfaceView {
                 .child(self.source_surface.clone())
                 .into_any_element(),
             StructuredViewMode::Live | StructuredViewMode::Preview => {
-                let structured_el = self.render_structured_subdomain(
-                    colors,
-                    typography,
-                    font_family,
-                    prefs,
-                    window,
-                    cx,
-                );
+                let structured_el = self
+                    .render_structured_subdomain(colors, typography, font_spec, prefs, window, cx);
                 let id = if self.mode == StructuredViewMode::Preview {
                     "structured-mode-body-preview"
                 } else {
@@ -104,7 +98,7 @@ impl Render for StructuredSurfaceView {
             }
             StructuredViewMode::Split => {
                 let split_el =
-                    self.render_split_body(colors, typography, font_family, prefs, window, cx);
+                    self.render_split_body(colors, typography, font_spec, prefs, window, cx);
                 div()
                     .id("structured-mode-body-split")
                     .flex_1()
@@ -138,7 +132,7 @@ impl StructuredSurfaceView {
         &mut self,
         colors: &ThemeColors,
         typography: &ThemeTypography,
-        font_family: SharedString,
+        font_spec: ResolvedGpuiFont,
         prefs: ResolvedVisualPreferences,
         window: &Window,
         cx: &mut Context<Self>,
@@ -151,7 +145,7 @@ impl StructuredSurfaceView {
                     read_only,
                     colors,
                     typography,
-                    font_family,
+                    font_spec,
                     prefs,
                 },
                 window,
@@ -164,7 +158,7 @@ impl StructuredSurfaceView {
                     read_only,
                     colors,
                     typography,
-                    font_family,
+                    font_spec,
                     prefs,
                 },
                 window,
@@ -177,7 +171,7 @@ impl StructuredSurfaceView {
                     read_only,
                     colors,
                     typography,
-                    font_family,
+                    font_spec,
                     prefs,
                 },
                 cx,
@@ -190,13 +184,13 @@ impl StructuredSurfaceView {
         &mut self,
         colors: &ThemeColors,
         typography: &ThemeTypography,
-        font_family: SharedString,
+        font_spec: ResolvedGpuiFont,
         prefs: ResolvedVisualPreferences,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let structured_el =
-            self.render_structured_subdomain(colors, typography, font_family, prefs, window, cx);
+            self.render_structured_subdomain(colors, typography, font_spec, prefs, window, cx);
         let left_el = self.source_surface.clone().into_any_element();
         let state_snapshot = self.split_state.clone();
         render_split_container(

@@ -31,10 +31,10 @@ use gmark_ui::{
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Hsla,
-    IntoElement, KeyDownEvent, Pixels, Render, Role, ScrollHandle, SharedString, Subscription,
-    Task, TextRun, WeakEntity, Window, WrappedLine, canvas, div, fill, font, point, px, relative,
-    svg,
+    AnyElement, AnyView, App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Font,
+    Hsla, IntoElement, KeyDownEvent, Pixels, Render, Role, ScrollHandle, SharedString,
+    Subscription, Task, TextRun, WeakEntity, Window, WrappedLine, canvas, div, fill, point, px,
+    relative, svg,
 };
 use uuid::Uuid;
 
@@ -299,6 +299,16 @@ impl TabFocusHandles {
     }
 }
 
+/// 解析冲突 Diff 视图使用的编辑器字体与有序回退链；配置留空时回落平台默认等宽字体。
+pub(super) fn diff_editor_font_spec(cx: &App) -> gmark_ui::text::ResolvedGpuiFont {
+    let raw = crate::settings::GlobalEditorSettings::current(cx).editor_font_family;
+    let mut spec = gmark_ui::text::resolve_gpui_font_stack(&raw);
+    if spec.family.is_none() {
+        spec.family = Some(SharedString::from(source_monospace_font_family()));
+    }
+    spec
+}
+
 /// 右侧差异行背景的排版缓存键；只缓存与文本流形相关的输入，块选择与活动态
 /// 由每帧轻量计算，避免切换活动块也重排整份草稿。
 #[derive(Clone, PartialEq, Eq)]
@@ -308,6 +318,7 @@ struct DiffBackdropCacheKey {
     font_size_bits: u32,
     line_height_bits: u32,
     gutter_width_bits: u32,
+    font_spec: gmark_ui::text::ResolvedGpuiFont,
 }
 
 #[derive(Default)]
@@ -493,6 +504,7 @@ impl ConflictDiffTabView {
         let weak_view = cx.weak_entity();
         let entity = cx.new(|cx| {
             let mut line = SourceLine::new(String::new(), cx);
+            line.set_inherit_host_font(true);
             line.set_soft_wrap(true, cx);
             line.set_show_line_numbers(true, cx);
             let handler_view = weak_view.clone();

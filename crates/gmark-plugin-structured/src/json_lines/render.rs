@@ -8,11 +8,11 @@
 
 use gmark_config::ResolvedVisualPreferences;
 use gmark_plugin_source::source_row_height_px;
-use gmark_ui::text::text_input_host;
+use gmark_ui::text::{ResolvedGpuiFont, text_input_host};
 use gmark_ui::theme::{SurfaceKind, ThemeColors, ThemeTypography};
 use gpui::{
-    Context, Div, MouseButton, MouseDownEvent, SharedString, Stateful, Styled, div, prelude::*, px,
-    svg, uniform_list,
+    Context, Div, MouseButton, MouseDownEvent, Stateful, Styled, div, prelude::*, px, svg,
+    uniform_list,
 };
 
 use crate::i18n;
@@ -29,7 +29,7 @@ pub struct JsonLinesRenderStyle<'a> {
     pub read_only: bool,
     pub colors: &'a ThemeColors,
     pub typography: &'a ThemeTypography,
-    pub font_family: SharedString,
+    pub font_spec: ResolvedGpuiFont,
     pub prefs: ResolvedVisualPreferences,
 }
 
@@ -59,7 +59,7 @@ pub fn render_json_lines_panel(
         read_only,
         colors,
         typography,
-        font_family,
+        font_spec,
         prefs,
     } = style;
     let text_size = typography.text_size.clamp(10.0, 40.0);
@@ -150,7 +150,7 @@ pub fn render_json_lines_panel(
         );
 
     let list_colors = colors.clone();
-    let list_font_family = font_family;
+    let list_font_spec = font_spec;
     let body_el = if visible == 0 {
         let mut empty = div()
             .id("structured-jsonl-empty")
@@ -279,7 +279,12 @@ pub fn render_json_lines_panel(
                                 .when(!is_selected && !is_editing, |el| {
                                     el.hover(|s| s.bg(wb.control_hover))
                                 })
-                                .font_family(list_font_family.clone())
+                                .when_some(list_font_spec.family.clone(), |el, family| {
+                                    el.font_family(family)
+                                })
+                                .when_some(list_font_spec.fallbacks.clone(), |el, fallbacks| {
+                                    el.font_fallbacks(fallbacks)
+                                })
                                 .text_size(px(row_font_size))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, window, cx| {

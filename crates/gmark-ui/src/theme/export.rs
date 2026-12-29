@@ -2,7 +2,10 @@
 
 //! Converts GPUI-owned [`Theme`] values into platform-independent [`gmark_export::ExportTheme`].
 
+use gmark_config::EditorFontStack;
 use gpui::{Hsla, Rgba};
+
+use crate::text::source_monospace_font_family;
 
 use super::{FontWeightDef, MarkdownBlockTokens, MarkdownTypographyTokens, Theme};
 
@@ -200,8 +203,10 @@ fn export_typography(
     };
     let font_family =
         normalize_font(font_family).or_else(|| normalize_font(ms.body_font_family.clone()));
-    let mono_font_family =
-        normalize_font(mono_font_family).or_else(|| normalize_font(ms.code_font_family.clone()));
+    let mono_font_family = merge_mono_font_fallbacks(
+        font_family.as_deref(),
+        normalize_font(mono_font_family).or_else(|| normalize_font(ms.code_font_family.clone())),
+    );
     let heading_weight = if ms.h1.weight != defaults.h1.weight {
         &ms.h1.weight
     } else {
@@ -252,6 +257,48 @@ fn export_dimensions(theme: &Theme) -> gmark_export::ExportThemeDimensions {
             defaults.inline_code_radius,
         ),
     }
+}
+
+/// 当用户配置了多字体回退栈时，将回退条目按顺序合并到导出等宽字体栈末尾并按 ASCII 大小写去重。
+///
+/// 保持单字体或未配置正文栈时的既有行为不变，避免干扰未设置回退链时的默认导出结果。
+fn merge_mono_font_fallbacks(
+    font_family: Option<&str>,
+    mono_font_family: Option<String>,
+) -> Option<String> {
+    let Some(ff) = font_family else {
+        return mono_font_family;
+    };
+    let user_stack = EditorFontStack::parse(ff);
+    if user_stack.len() <= 1 {
+        return mono_font_family;
+    }
+    let mut merged = Vec::new();
+    let push_unique = |target: &mut Vec<String>, candidate: &str| {
+        let trimmed = candidate.trim();
+        if !trimmed.is_empty()
+            && !target
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(trimmed))
+        {
+            target.push(trimmed.to_owned());
+        }
+    };
+    match mono_font_family {
+        Some(mf) => {
+            for entry in EditorFontStack::parse(&mf).entries() {
+                push_unique(&mut merged, entry);
+            }
+            if merged.is_empty() {
+                push_unique(&mut merged, source_monospace_font_family());
+            }
+        }
+        None => push_unique(&mut merged, source_monospace_font_family()),
+    }
+    for entry in user_stack.entries() {
+        push_unique(&mut merged, entry);
+    }
+    (!merged.is_empty()).then(|| merged.join(", "))
 }
 
 fn color(color: Hsla) -> gmark_export::ExportColor {

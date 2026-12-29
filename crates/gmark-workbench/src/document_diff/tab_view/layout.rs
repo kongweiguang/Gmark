@@ -296,15 +296,24 @@ impl ConflictDiffTabView {
         zh: bool,
         small_size: f32,
         editor: Entity<SourceLine>,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let wb = &theme.colors.workbench;
+        let font_spec = diff_editor_font_spec(cx);
         let active = self.model.active_block_index();
         let blocks = self.model.blocks();
         let inline_scroll = self.inline_scroll.clone();
         let inline_children: Vec<AnyElement> = blocks
             .iter()
-            .map(|block| render_inline_block(wb, block, active == Some(block.index), small_size))
+            .map(|block| {
+                render_inline_block(
+                    wb,
+                    block,
+                    active == Some(block.index),
+                    small_size,
+                    &font_spec,
+                )
+            })
             .collect();
         let legend = div()
             .px(px(DIFF_COLUMN_PAD_X))
@@ -322,7 +331,8 @@ impl ConflictDiffTabView {
                     .gap(px(4.0))
                     .child(
                         div()
-                            .font_family(source_monospace_font_family())
+                            .when_some(font_spec.family.clone(), |el, f| el.font_family(f))
+                            .when_some(font_spec.fallbacks.clone(), |el, fb| el.font_fallbacks(fb))
                             .text_color(wb.danger)
                             .child("-"),
                     )
@@ -339,7 +349,8 @@ impl ConflictDiffTabView {
                     .gap(px(4.0))
                     .child(
                         div()
-                            .font_family(source_monospace_font_family())
+                            .when_some(font_spec.family.clone(), |el, f| el.font_family(f))
+                            .when_some(font_spec.fallbacks.clone(), |el, fb| el.font_fallbacks(fb))
                             .text_color(wb.success)
                             .child("+"),
                     )
@@ -381,6 +392,7 @@ impl ConflictDiffTabView {
             editor,
             Rc::clone(&self.editor_width_slot),
             None,
+            &font_spec,
         );
         let editor_pane = div()
             .debug_selector(|| "conflict-diff-editor-pane".to_owned())
@@ -443,6 +455,7 @@ impl ConflictDiffTabView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let wb = &theme.colors.workbench;
+        let font_spec = diff_editor_font_spec(cx);
         let disk_scroll = self.disk_scroll.clone();
         let editor_scroll = self.draft_scroll.clone();
         let min_heights = disk_row_min_heights(
@@ -450,15 +463,24 @@ impl ConflictDiffTabView {
             &self.backdrop_cache.borrow(),
             self.editor_width_slot.get(),
             small_size,
+            &font_spec,
         );
-        let disk_pane =
-            render_disk_column(wb, zh, &self.model, small_size, disk_scroll, &min_heights);
+        let disk_pane = render_disk_column(
+            wb,
+            zh,
+            &self.model,
+            small_size,
+            disk_scroll,
+            &min_heights,
+            &font_spec,
+        );
         let backdrop = render_editor_backdrop(
             theme,
             &self.model,
             small_size,
             Rc::clone(&self.backdrop_cache),
             cx.weak_entity(),
+            font_spec.clone(),
         );
         let editor_host = render_editor_host(
             theme,
@@ -466,6 +488,7 @@ impl ConflictDiffTabView {
             editor,
             Rc::clone(&self.editor_width_slot),
             Some(backdrop),
+            &font_spec,
         );
         let editor_pane = div()
             .debug_selector(|| "conflict-diff-editor-pane".to_owned())
@@ -487,7 +510,8 @@ impl ConflictDiffTabView {
                     .text_color(wb.text_tertiary)
                     .child(
                         div()
-                            .font_family(source_monospace_font_family())
+                            .when_some(font_spec.family.clone(), |el, f| el.font_family(f))
+                            .when_some(font_spec.fallbacks.clone(), |el, fb| el.font_fallbacks(fb))
                             .text_color(wb.success)
                             .child("+"),
                     )
@@ -541,6 +565,7 @@ pub(super) fn render_inline_block(
     block: &ConflictDiffBlockState,
     active: bool,
     small_size: f32,
+    font_spec: &gmark_ui::text::ResolvedGpuiFont,
 ) -> AnyElement {
     let mut children: Vec<AnyElement> = Vec::new();
     let max_line = block.new_lines.end.max(block.old_lines.end).max(99);
@@ -557,6 +582,7 @@ pub(super) fn render_inline_block(
                 Some(DiffLineTone::Danger),
                 active,
                 small_size,
+                font_spec,
             ));
         }
         if disk_truncated {
@@ -575,6 +601,7 @@ pub(super) fn render_inline_block(
                 Some(DiffLineTone::Success),
                 active,
                 small_size,
+                font_spec,
             ));
         }
         if local_truncated {
@@ -591,6 +618,7 @@ pub(super) fn render_inline_block(
             None,
             active,
             small_size,
+            font_spec,
         ));
     }
     div()

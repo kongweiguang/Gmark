@@ -431,7 +431,9 @@ impl Render for SourceLine {
             .min_w(px(0.0))
             .w_full()
             .overflow_hidden()
-            .font_family(source_monospace_font_family())
+            .when(!self.inherit_host_font, |el| {
+                el.font_family(source_monospace_font_family())
+            })
             .text_color(theme.colors.code_text);
 
         if self.host_input_focus_handle.is_none() {

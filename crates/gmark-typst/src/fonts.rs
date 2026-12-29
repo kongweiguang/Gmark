@@ -80,6 +80,38 @@ impl std::fmt::Debug for SharedFonts {
     }
 }
 
+/// Common trailing weight/style tokens stripped when matching face-qualified names
+/// (e.g. `"LXGW WenKai Mono Medium"`) against Typst `FontBook` base family names.
+const FONT_WEIGHT_STYLE_SUFFIXES: &[&str] = &[
+    "Thin",
+    "ExtraLight",
+    "UltraLight",
+    "Light",
+    "Regular",
+    "Normal",
+    "Book",
+    "Medium",
+    "SemiBold",
+    "DemiBold",
+    "Bold",
+    "ExtraBold",
+    "UltraBold",
+    "Black",
+    "Heavy",
+    "Italic",
+    "Oblique",
+    "Condensed",
+    "Expanded",
+];
+
+/// Returns the canonical `FontBook` family name matching `candidate` (ASCII case-insensitive).
+#[must_use]
+fn find_canonical_family(book: &FontBook, candidate: &str) -> Option<String> {
+    book.families()
+        .find(|(family, _)| family.eq_ignore_ascii_case(candidate))
+        .map(|(family, _)| family.to_owned())
+}
+
 impl SharedFonts {
     fn load_system_and_embedded() -> Self {
         let mut store = FontStore::new();
@@ -100,22 +132,48 @@ impl SharedFonts {
         self.store.book().families().count()
     }
 
-    /// Returns `true` if a font family matching `name` (ASCII case-insensitive) is available.
+    /// Resolves a user-supplied font family name to its canonical `FontBook` family name.
+    ///
+    /// Handles surrounding quotes and face-qualified names such as `"LXGW WenKai Mono Medium"`
+    /// by falling back to repeated trailing weight/style suffix stripping when an exact match
+    /// is absent, keeping Typst's font lookup aligned with platform font pickers.
+    #[must_use]
+    pub fn resolve_family_name(&self, name: &str) -> Option<String> {
+        let cleaned = sanitize_font_family_name(name)?;
+        let book = self.store.book();
+        if let Some(canonical) = find_canonical_family(book, &cleaned) {
+            return Some(canonical);
+        }
+        let mut current = cleaned.as_str();
+        while let Some((base, suffix)) = current.rsplit_once(' ') {
+            if !FONT_WEIGHT_STYLE_SUFFIXES
+                .iter()
+                .any(|known| suffix.eq_ignore_ascii_case(known))
+            {
+                break;
+            }
+            let base = base.trim_end();
+            if base.is_empty() {
+                break;
+            }
+            if let Some(canonical) = find_canonical_family(book, base) {
+                return Some(canonical);
+            }
+            current = base;
+        }
+        None
+    }
+
+    /// Returns `true` if a font family matching `name` (including weight-suffixed aliases)
+    /// is available in this font store.
     #[must_use]
     pub fn has_family(&self, name: &str) -> bool {
-        let needle = name.trim().to_ascii_lowercase();
-        if needle.is_empty() {
-            return false;
-        }
-        self.store
-            .book()
-            .families()
-            .any(|(family, _)| family.eq_ignore_ascii_case(&needle))
+        self.resolve_family_name(name).is_some()
     }
 
     /// Filters [`default_body_font_families`] to families installed in this font store,
-    /// always keeping a sanitized user-specified `preferred` family (if provided) and
-    /// embedded fallback fonts.
+    /// retaining every installed concrete family from `preferred` (or keeping only the first
+    /// sanitized preferred family when none are installed) plus embedded fallback fonts.
     #[must_use]
     pub fn available_body_font_families(&self, preferred: Option<&str>) -> Vec<String> {
         filter_available_families(
@@ -127,8 +185,8 @@ impl SharedFonts {
     }
 
     /// Filters [`default_mono_font_families`] to families installed in this font store,
-    /// always keeping a sanitized user-specified `preferred` family (if provided) and
-    /// `"DejaVu Sans Mono"`.
+    /// retaining every installed concrete family from `preferred` (or keeping only the first
+    /// sanitized preferred family when none are installed) plus `"DejaVu Sans Mono"`.
     #[must_use]
     pub fn available_mono_font_families(&self, preferred: Option<&str>) -> Vec<String> {
         filter_available_families(
@@ -159,20 +217,22 @@ pub fn shared_fonts() -> Arc<SharedFonts> {
     Arc::clone(SHARED_FONTS.get_or_init(|| Arc::new(SharedFonts::load_system_and_embedded())))
 }
 
-/// Builds the ordered body font fallback chain, optionally preferring a user font family.
+/// Builds the ordered body font fallback chain, optionally expanding a user font stack.
 ///
-/// Covers Latin/UI fonts, cross-platform CJK fonts, Tibetan fonts, and Typst's
-/// embedded fallback fonts.
+/// Covers concrete preferred families, Latin/UI fonts, cross-platform CJK fonts, Tibetan
+/// fonts, and Typst's embedded fallback fonts.
 #[must_use]
 pub fn default_body_font_families(preferred: Option<&str>) -> Vec<String> {
+    let preferred_list = preferred.map(parse_font_family_list).unwrap_or_default();
     let mut families = Vec::with_capacity(
-        1 + LATIN_BODY_FONTS.len()
+        preferred_list.len()
+            + LATIN_BODY_FONTS.len()
             + CJK_FALLBACK_FONTS.len()
             + TIBETAN_FALLBACK_FONTS.len()
             + EMBEDDED_BODY_FONTS.len(),
     );
-    if let Some(name) = preferred.and_then(sanitize_font_family_name) {
-        push_unique(&mut families, &name);
+    for name in &preferred_list {
+        push_unique(&mut families, name);
     }
     for &font in LATIN_BODY_FONTS
         .iter()
@@ -185,15 +245,20 @@ pub fn default_body_font_families(preferred: Option<&str>) -> Vec<String> {
     families
 }
 
-/// Builds the ordered monospace font fallback chain, including CJK and Tibetan fallbacks
-/// so non-ASCII identifiers and comments inside code blocks never render tofu.
+/// Builds the ordered monospace font fallback chain, optionally expanding a user font stack
+/// ahead of built-in monospace, CJK, and Tibetan fallbacks so non-ASCII identifiers and
+/// comments inside code blocks never render tofu.
 #[must_use]
 pub fn default_mono_font_families(preferred: Option<&str>) -> Vec<String> {
+    let preferred_list = preferred.map(parse_font_family_list).unwrap_or_default();
     let mut families = Vec::with_capacity(
-        1 + MONO_FALLBACK_FONTS.len() + CJK_FALLBACK_FONTS.len() + TIBETAN_FALLBACK_FONTS.len(),
+        preferred_list.len()
+            + MONO_FALLBACK_FONTS.len()
+            + CJK_FALLBACK_FONTS.len()
+            + TIBETAN_FALLBACK_FONTS.len(),
     );
-    if let Some(name) = preferred.and_then(sanitize_font_family_name) {
-        push_unique(&mut families, &name);
+    for name in &preferred_list {
+        push_unique(&mut families, name);
     }
     for &font in MONO_FALLBACK_FONTS
         .iter()
@@ -243,14 +308,41 @@ pub fn format_typst_font_list(families: &[String]) -> String {
     out
 }
 
+/// 解析逗号（英文 `,` 或中文 `，`）分隔的字体栈，过滤空项与 CSS 通用关键字并按序去重。
+///
+/// 保持 `gmark-typst` 与 `gmark-config` 解耦，同时与 `EditorFontStack` 维持一致的清洗口径。
+fn parse_font_family_list(raw: &str) -> Vec<String> {
+    let mut families = Vec::new();
+    for segment in raw.split([',', '，']) {
+        if let Some(name) = sanitize_font_family_name(segment)
+            && !is_generic_css_font_keyword(&name)
+        {
+            push_unique(&mut families, &name);
+        }
+    }
+    families
+}
+
+fn is_generic_css_font_keyword(name: &str) -> bool {
+    const KEYWORDS: &[&str] = &[
+        "monospace",
+        "ui-monospace",
+        "sans-serif",
+        "system-ui",
+        "ui-sans-serif",
+        "serif",
+        "ui-serif",
+        "cursive",
+        "fantasy",
+    ];
+    KEYWORDS
+        .iter()
+        .any(|keyword| name.eq_ignore_ascii_case(keyword))
+}
+
 fn sanitize_font_family_name(raw: &str) -> Option<String> {
-    let cleaned = raw
-        .trim()
-        .trim_matches(|ch| matches!(ch, '"' | '\''))
-        .chars()
-        .filter(|ch| !ch.is_control())
-        .collect::<String>();
-    let trimmed = cleaned.trim();
+    let cleaned: String = raw.chars().filter(|ch| !ch.is_control()).collect();
+    let trimmed = cleaned.trim_matches(|ch: char| ch.is_whitespace() || ch == '"' || ch == '\'');
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
@@ -260,14 +352,29 @@ fn filter_available_families(
     candidates: Vec<String>,
     guaranteed_fallbacks: &[&str],
 ) -> Vec<String> {
-    let preferred_clean = preferred.and_then(sanitize_font_family_name);
+    let preferred_list = preferred.map(parse_font_family_list).unwrap_or_default();
     let mut resolved = Vec::with_capacity(candidates.len());
+    let mut any_preferred_installed = false;
+    // 先将用户偏好栈逐项解析为规范 FontBook 名称并去重，避免原始带字重后缀字符串混入结果。
+    for pref in &preferred_list {
+        if let Some(canonical) = fonts.resolve_family_name(pref) {
+            any_preferred_installed = true;
+            push_unique(&mut resolved, &canonical);
+        }
+    }
+    // 没有任何用户指定字体安装在系统中时仍保留首项，延续缺失字体可见的既有契约。
+    if !any_preferred_installed && let Some(first_missing) = preferred_list.first() {
+        push_unique(&mut resolved, first_missing);
+    }
     for family in candidates {
-        let is_preferred = preferred_clean
-            .as_deref()
-            .is_some_and(|pref| pref.eq_ignore_ascii_case(&family));
-        if is_preferred || fonts.has_family(&family) {
-            push_unique(&mut resolved, &family);
+        if preferred_list
+            .iter()
+            .any(|pref| pref.eq_ignore_ascii_case(&family))
+        {
+            continue;
+        }
+        if let Some(canonical) = fonts.resolve_family_name(&family) {
+            push_unique(&mut resolved, &canonical);
         }
     }
     if resolved.is_empty() {
@@ -474,3 +581,7 @@ fn is_font_reparse_point(metadata: &fs::Metadata) -> bool {
         false
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/fonts.rs"]
+mod tests;

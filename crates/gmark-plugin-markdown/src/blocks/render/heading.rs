@@ -23,7 +23,7 @@ struct HeadingTypography {
     text_size: f32,
     line_height_px: f32,
     font_weight: FontWeight,
-    font_family: Option<SharedString>,
+    font_spec: gmark_ui::text::ResolvedGpuiFont,
     margin_top: f32,
     margin_bottom: f32,
     bottom_divider: Option<(f32, Hsla)>,
@@ -172,12 +172,9 @@ impl Block {
         };
         let text_size = token.size;
         let font_weight = token.weight.to_font_weight();
-        let heading_font_family = ms_typo
-            .heading_font_family
-            .as_deref()
-            .map(str::trim)
-            .filter(|family| !family.is_empty())
-            .map(|family| SharedString::from(family.to_owned()));
+        let font_spec = gmark_ui::text::resolve_gpui_font_stack(
+            ms_typo.heading_font_family.as_deref().unwrap_or(""),
+        );
         // 顶层第一块为标题时 margin_top 归零，消除文档顶部多余空白；其余保持 H1/H2 充沛段前留白。
         let is_first_top_level_block = self.render_depth == 0
             && self.structural_sibling_index == 0
@@ -216,7 +213,7 @@ impl Block {
             text_size,
             line_height_px: text_size * ms_typo.heading_line_height,
             font_weight,
-            font_family: heading_font_family,
+            font_spec,
             margin_top,
             margin_bottom,
             bottom_divider,
@@ -400,6 +397,16 @@ impl Block {
         };
 
         let ms_typo = &theme.markdown_style.typography;
+        // 样式包多字体标题声明 `fallbacks` 时合并用户编辑器字体，防止吞掉 CJK 回退链；
+        // 单字体标题保持 `None` 以继续继承外层编辑器的用户回退字体。
+        let heading_fallbacks = typography.font_spec.fallbacks.map(|heading_fb| {
+            let editor_font_spec = resolve_heading_editor_font_spec(theme, cx);
+            merge_heading_font_fallbacks(
+                typography.font_spec.family.as_deref(),
+                &heading_fb,
+                &editor_font_spec,
+            )
+        });
         focused_base
             .debug_selector(move || {
                 if marker.is_some() {
@@ -408,8 +415,11 @@ impl Block {
                     format!("heading-level-{level}")
                 }
             })
-            .when_some(typography.font_family, |base, family| {
+            .when_some(typography.font_spec.family, |base, family| {
                 base.font_family(family)
+            })
+            .when_some(heading_fallbacks, |base, fallbacks| {
+                base.font_fallbacks(fallbacks)
             })
             .text_size(px(typography.text_size))
             .line_height(relative(ms_typo.heading_line_height))
@@ -470,4 +480,58 @@ impl Block {
             cx,
         )
     }
+}
+
+/// 解析供多字体标题合并的用户编辑器字体规格（用户设置优先，其次主题正文字体）。
+fn resolve_heading_editor_font_spec(theme: &Theme, cx: &App) -> gmark_ui::text::ResolvedGpuiFont {
+    let raw = crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx);
+    if !raw.trim().is_empty() {
+        let spec = gmark_ui::text::resolve_gpui_font_stack(&raw);
+        if spec.family.is_some() {
+            return spec;
+        }
+    }
+    gmark_ui::text::resolve_gpui_font_stack(
+        theme
+            .markdown_style
+            .typography
+            .body_font_family
+            .as_deref()
+            .unwrap_or(""),
+    )
+}
+
+/// 在多字体标题样式包自身的回退链后追加用户编辑器字体（去重且排除标题主字体），
+/// 确保用户 CJK 回退字体不会被样式包覆盖。
+fn merge_heading_font_fallbacks(
+    heading_primary: Option<&str>,
+    heading_fallbacks: &FontFallbacks,
+    editor_font_spec: &gmark_ui::text::ResolvedGpuiFont,
+) -> FontFallbacks {
+    let primary = heading_primary.unwrap_or("");
+    let mut merged = Vec::new();
+    let mut push_unique = |candidate: &str| {
+        if candidate.is_empty() || (!primary.is_empty() && candidate.eq_ignore_ascii_case(primary))
+        {
+            return;
+        }
+        if !merged
+            .iter()
+            .any(|existing: &String| existing.eq_ignore_ascii_case(candidate))
+        {
+            merged.push(candidate.to_owned());
+        }
+    };
+    for font in heading_fallbacks.fallback_list() {
+        push_unique(font);
+    }
+    if let Some(editor_primary) = editor_font_spec.family.as_deref() {
+        push_unique(editor_primary);
+    }
+    if let Some(editor_fallbacks) = editor_font_spec.fallbacks.as_ref() {
+        for font in editor_fallbacks.fallback_list() {
+            push_unique(font);
+        }
+    }
+    FontFallbacks::from_fonts(merged)
 }

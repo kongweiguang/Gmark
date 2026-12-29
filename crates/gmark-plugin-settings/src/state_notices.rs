@@ -11,8 +11,9 @@ impl SettingsView {
     /// 恢复全部出厂默认偏好，同步刷新文本输入控件并立即落盘。
     pub fn reset_to_defaults(&mut self, cx: &mut Context<Self>) {
         let defaults = AppPreferences::default();
+        self.reset_font_picker_state(cx);
         self.font_family_input.update(cx, |input, cx| {
-            input.set_text(defaults.editor_font_family.clone(), cx);
+            input.set_text_silent(defaults.editor_font_family.clone(), cx);
         });
         self.max_resident_input.update(cx, |input, cx| {
             input.set_text(

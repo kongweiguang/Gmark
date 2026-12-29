@@ -100,3 +100,64 @@ fn fallback_keeps_requested_weight_and_style() {
         assert_eq!(selected.fallbacks, requested.fallbacks);
     }
 }
+
+/// 当主字体缺失时，优先将用户配置的 fallback[0] 提升为主字体，并保留剩余 fallback[1..]。
+#[test]
+fn missing_primary_promotes_user_fallback_and_preserves_tail() {
+    let platform = Arc::new(FallbackProbe {
+        family: "User Fallback",
+        lookups: Mutex::new(Vec::new()),
+        noop: NoopTextSystem::new(),
+    });
+    let text_system = TextSystem::new(platform.clone());
+    let mut requested = font("Missing Font").bold().italic();
+    requested.features = FontFeatures(Arc::new(vec![("liga".to_string(), 0)]));
+    requested.fallbacks = Some(FontFallbacks::from_fonts(vec![
+        "User Fallback".to_string(),
+        "Second Fallback".to_string(),
+        "Third Fallback".to_string(),
+    ]));
+
+    assert_eq!(text_system.resolve_font(&requested), FontId(42));
+    let lookups = platform.lookups.lock().unwrap();
+    assert_eq!(lookups.len(), 2);
+    assert_eq!(lookups[0].family.as_ref(), "Missing Font");
+    assert_eq!(lookups[1].family.as_ref(), "User Fallback");
+    assert_eq!(lookups[1].weight, requested.weight);
+    assert_eq!(lookups[1].style, requested.style);
+    assert_eq!(lookups[1].features, requested.features);
+    assert_eq!(
+        lookups[1].fallbacks,
+        Some(FontFallbacks::from_fonts(vec![
+            "Second Fallback".to_string(),
+            "Third Fallback".to_string(),
+        ]))
+    );
+}
+
+/// `has_font_family` 仅在平台直接命中时返回 `true`，即使缺失字体已被缓存为 `Fallback` 也必须返回 `false`。
+#[test]
+fn has_font_family_distinguishes_direct_and_fallback_cache_entries() {
+    let platform = Arc::new(FallbackProbe {
+        family: "Known Family",
+        lookups: Mutex::new(Vec::new()),
+        noop: NoopTextSystem::new(),
+    });
+    let text_system = TextSystem::new(platform.clone());
+
+    assert!(text_system.has_font_family("Known Family"));
+    assert!(!text_system.has_font_family("Missing Family"));
+
+    // 先触发 resolve_font 将另一缺失家族缓存为 CachedFont::Fallback，再验证判定不被回退命中污染。
+    let fallback_cached = font("Fallback Cached Missing");
+    assert_eq!(text_system.resolve_font(&fallback_cached), FontId(42));
+    assert!(!text_system.has_font_family("Fallback Cached Missing"));
+
+    // 已被 has_font_family 缓存为 Missing 的家族在后续 resolve_font 写入 Fallback 后仍返回 false。
+    assert_eq!(
+        text_system.resolve_font(&font("Missing Family")),
+        FontId(42)
+    );
+    assert!(!text_system.has_font_family("Missing Family"));
+    assert!(text_system.has_font_family("Known Family"));
+}

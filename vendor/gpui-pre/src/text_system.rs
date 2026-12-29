@@ -358,6 +358,32 @@ impl TextSystem {
         self.resolve_font_uncached(font)
     }
 
+    /// Returns `true` if the platform text system directly resolves `family` without falling back.
+    ///
+    /// Results are cached in `font_ids_by_font` using default font attributes so UI checks
+    /// (including localized or weight-suffixed Windows names) avoid repeated platform lookups.
+    pub fn has_font_family(&self, family: &str) -> bool {
+        let candidate = Font {
+            family: family.to_owned().into(),
+            ..Font::default()
+        };
+        if let Some(cached) = self.font_ids_by_font.read().get(&candidate) {
+            return matches!(cached, CachedFont::Direct(_));
+        }
+        let mut font_ids = self.font_ids_by_font.upgradable_read();
+        if let Some(cached) = font_ids.get(&candidate) {
+            return matches!(cached, CachedFont::Direct(_));
+        }
+        let (cached, found) = match self.platform_text_system.font_id(&candidate) {
+            Ok(font_id) => (CachedFont::Direct(font_id), true),
+            Err(error) => (CachedFont::Missing(Arc::new(error)), false),
+        };
+        font_ids.with_upgraded(|font_ids| {
+            font_ids.insert(candidate, cached);
+        });
+        found
+    }
+
     /// Prewarm any system font caches needed to shape text.
     ///
     /// This may be expensive, so callers should generally invoke it on a
@@ -606,14 +632,31 @@ impl TextSystem {
             if let Some(font_id) = lookup_font(font) {
                 Some(font_id)
             } else {
-                // 最小化 Linux 桌面可能未安装预设字体家族；在放弃前遍历系统已安装字体兜底。
-                let font_id = self
-                    .fallback_font_stack
-                    .iter()
-                    .find_map(|fallback| {
+                // Promote user-configured fallbacks ahead of the global fallback stack so a
+                // missing primary family keeps the remaining user fallback chain intact.
+                let user_fallback = font.fallbacks.as_ref().and_then(|fallbacks| {
+                    let list = fallbacks.fallback_list();
+                    list.iter().enumerate().find_map(|(idx, fallback_family)| {
+                        let remaining = if idx + 1 < list.len() {
+                            Some(FontFallbacks::from_fonts(list[idx + 1..].to_vec()))
+                        } else {
+                            None
+                        };
                         lookup_font(&Font {
-                            family: fallback.family.clone(),
+                            family: fallback_family.clone().into(),
+                            fallbacks: remaining,
                             ..font.clone()
+                        })
+                    })
+                });
+                // 最小化 Linux 桌面可能未安装预设字体家族；在放弃前遍历系统已安装字体兜底。
+                let font_id = user_fallback
+                    .or_else(|| {
+                        self.fallback_font_stack.iter().find_map(|fallback| {
+                            lookup_font(&Font {
+                                family: fallback.family.clone(),
+                                ..font.clone()
+                            })
                         })
                     })
                     .or_else(|| {

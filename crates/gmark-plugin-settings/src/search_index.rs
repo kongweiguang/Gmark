@@ -100,7 +100,7 @@ pub(crate) const SEARCH_SPECS: &[SearchIndexSpec] = &[
         item_id: "editor.font_family",
         label_key: "label_font_family",
         desc_key: "desc_font_family",
-        keywords: "font family typeface monospace 字体 字体族",
+        keywords: "font family typeface monospace fallback 回退 字体链 微软雅黑 落霞孤鹜 字体 字体族",
     },
     SearchIndexSpec {
         section: SettingsSection::Editor,

@@ -610,6 +610,8 @@ impl MarkdownView {
                 .and_then(|surface| surface.resolved_layout.as_ref())
                 .filter(|layout| layout.fractions.as_slice() == fractions.as_slice())
                 .and_then(|layout| {
+                    let editor_font =
+                        crate::markdown::table::layout::effective_editor_font_spec(theme, cx);
                     let signature =
                         crate::markdown::table::layout::TableHeaderHeightSignature::from_inputs(
                             &layout.column_widths,
@@ -618,7 +620,7 @@ impl MarkdownView {
                             typography.text_line_height,
                             table_style.table_cell_min_height,
                             crate::markdown::table::layout::TableHeaderHeightSignature::compute_font_hash(
-                                window, theme,
+                                &editor_font, theme, window,
                             ),
                             window.scale_factor(),
                         );

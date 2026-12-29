@@ -17,6 +17,7 @@ use std::ops::Range;
 
 use gmark_document_core::DocumentMutationMap;
 use gmark_document_runtime::{DocumentEvent, DocumentId};
+use gmark_ui::text::{ResolvedGpuiFont, resolve_gpui_font_stack};
 use gmark_ui::theme::{Theme, ThemeManager};
 use gpui::{App, Bounds, Context, Pixels, Window, point, px};
 
@@ -188,11 +189,13 @@ fn layout_geometry_tokens(theme: &Theme) -> u64 {
     hasher.finish()
 }
 
-/// 帧级字体度量指纹：字体族、实际文本样式、rem 与 DPI 缩放；颜色不参与。
-fn frame_font_metrics(
+/// 帧级字体度量指纹的纯哈希核心：同时哈希主字体族与回退链，使仅变更回退字体时也触发缓存失效。
+fn frame_font_metrics_hash(
     theme: &Theme,
-    editor_font: Option<gpui::SharedString>,
-    window: &Window,
+    editor_font: &ResolvedGpuiFont,
+    window_font: &gpui::Font,
+    rem_size: f32,
+    scale_factor: f32,
 ) -> u64 {
     let mut hasher = DefaultHasher::new();
     editor_font.hash(&mut hasher);
@@ -200,10 +203,21 @@ fn frame_font_metrics(
     typo.body_font_family.hash(&mut hasher);
     typo.heading_font_family.hash(&mut hasher);
     typo.code_font_family.hash(&mut hasher);
-    window.text_style().font().hash(&mut hasher);
-    hash_f32(&mut hasher, f32::from(window.rem_size()));
-    hash_f32(&mut hasher, window.scale_factor());
+    window_font.hash(&mut hasher);
+    hash_f32(&mut hasher, rem_size);
+    hash_f32(&mut hasher, scale_factor);
     hasher.finish()
+}
+
+/// 帧级字体度量指纹：字体族、回退链、实际文本样式、rem 与 DPI 缩放；颜色不参与。
+fn frame_font_metrics(theme: &Theme, editor_font: &ResolvedGpuiFont, window: &Window) -> u64 {
+    frame_font_metrics_hash(
+        theme,
+        editor_font,
+        &window.text_style().font(),
+        f32::from(window.rem_size()),
+        window.scale_factor(),
+    )
 }
 
 /// 用块最近真实 bounds 与滚动容器求纵向交集，作为 H 未提供视口提示时的回退。
@@ -211,18 +225,23 @@ fn block_intersects_viewport(bounds: Bounds<Pixels>, viewport: Bounds<Pixels>) -
     bounds.bottom() >= viewport.top() && bounds.top() <= viewport.bottom()
 }
 
-/// 解析当前编辑器字体（用户设置优先，其次主题正文字体），与 render.rs 保持一致。
-fn editor_font_for_view(theme: &Theme, cx: &App) -> Option<gpui::SharedString> {
-    crate::settings::MarkdownEditorSettings::editor_font_family(cx).or_else(|| {
+/// 解析当前编辑器字体族与回退链（用户设置优先，其次主题正文字体），与渲染入口保持一致。
+pub(super) fn editor_font_spec_for_view(theme: &Theme, cx: &App) -> ResolvedGpuiFont {
+    let raw = crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx);
+    if !raw.trim().is_empty() {
+        let spec = resolve_gpui_font_stack(&raw);
+        if spec.family.is_some() {
+            return spec;
+        }
+    }
+    resolve_gpui_font_stack(
         theme
             .markdown_style
             .typography
             .body_font_family
             .as_deref()
-            .map(str::trim)
-            .filter(|family| !family.is_empty())
-            .map(|family| gpui::SharedString::from(family.to_owned()))
-    })
+            .unwrap_or(""),
+    )
 }
 
 /// 单帧块资源/视图采样；不持有块实体或正文，失效后再由 text element 重读。
@@ -325,10 +344,10 @@ impl MarkdownView {
         self.layout_cache_state
             .prune_signatures_if_sparse(&ordered_ids);
 
-        let editor_font = editor_font_for_view(&theme, cx);
+        let editor_font = editor_font_spec_for_view(&theme, cx);
         let frame_inputs = LayoutFrameInputs::new(
             column_width,
-            frame_font_metrics(&theme, editor_font, window),
+            frame_font_metrics(&theme, &editor_font, window),
             theme.markdown_style.typography.text_size,
             window.scale_factor(),
             view,
@@ -537,3 +556,7 @@ impl MarkdownView {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/view/layout_cache_wiring.rs"]
+mod tests;

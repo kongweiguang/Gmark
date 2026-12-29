@@ -7,6 +7,7 @@ mod appearance;
 mod editor;
 mod export_rows;
 mod files_and_modes;
+mod font_picker;
 mod general;
 mod markdown_media;
 mod plugins;

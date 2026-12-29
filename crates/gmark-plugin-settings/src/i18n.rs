@@ -159,6 +159,24 @@ fn gradient_fallback(key: &str, is_zh: bool) -> Option<&'static str> {
             "在源码与分屏编辑器中默认自动折行显示超长行；单个标签页仍可随时独立切换。",
             "Wrap long lines automatically in source and split editors by default. Individual tabs can still be toggled anytime.",
         ),
+        "font_stack_add" => ("添加字体", "Add Font"),
+        "font_stack_search_placeholder" => ("搜索已安装字体…", "Search installed fonts…"),
+        "font_stack_empty_results" => ("未找到匹配字体", "No matching fonts"),
+        "font_stack_truncated_hint" => (
+            "当前显示前 {shown} / {total} 项，输入关键词可继续筛选",
+            "Showing {shown} of {total} fonts — type to filter",
+        ),
+        "font_stack_clear" => ("重置为系统默认", "Reset to system default"),
+        "font_stack_primary_badge" => ("主", "Primary"),
+        "font_stack_fallback_badge" => ("回退", "Fallback"),
+        "font_stack_not_found_hint" => ("未在系统字体中检测到", "Not detected in system fonts"),
+        "font_stack_generic_group" => ("通用字体族", "Generic Families"),
+        "font_stack_installed_group" => ("系统已安装字体", "Installed Fonts"),
+        "font_stack_preview_label" => ("实时预览", "Preview"),
+        "font_stack_preview_sample" => (
+            "AaBbCc 0123 -> != 落霞孤鹜，中文混排预览",
+            "AaBbCc 0123 -> != 落霞孤鹜 CJK Fallback Preview",
+        ),
         _ => return None,
     };
     Some(if is_zh { pair.0 } else { pair.1 })

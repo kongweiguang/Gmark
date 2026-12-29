@@ -76,15 +76,10 @@ impl Block {
             .unwrap_or_default();
         let wrapped = CodeBlockWrapStore::is_wrapped(block_id, cx);
         let zh = crate::i18n::is_chinese(cx);
-        let code_font: SharedString = typo
-            .code_font_family
-            .as_deref()
-            .map(str::trim)
-            .filter(|family| !family.is_empty())
-            .map(|family| SharedString::from(family.to_owned()))
-            .unwrap_or_else(|| {
-                SharedString::from(gmark_ui::text::source_layout::source_monospace_font_family())
-            });
+        let code_font_spec = gmark_ui::text::resolve_gpui_code_font_stack(
+            typo.code_font_family.as_deref(),
+            &crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx),
+        );
         let language_placeholder = SharedString::from(strings.code_language_placeholder.clone());
         let language_menu_tooltip: SharedString = strings.code_language_menu.clone().into();
         let copy_tooltip: SharedString = if self.code_copy_feedback {
@@ -405,7 +400,12 @@ impl Block {
             .when(body_pad_bottom, |body| {
                 body.pb(px(blocks.code_block_padding_y))
             })
-            .font_family(code_font)
+            .when_some(code_font_spec.family, |body, family| {
+                body.font_family(family)
+            })
+            .when_some(code_font_spec.fallbacks, |body, fallbacks| {
+                body.font_fallbacks(fallbacks)
+            })
             .when(!wrapped, |body| {
                 body.overflow_x_scroll()
                     .whitespace_nowrap()

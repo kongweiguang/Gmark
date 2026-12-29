@@ -14,7 +14,7 @@ pub(crate) fn build_text_runs(
     base_run: &TextRun,
     underline_thickness: Pixels,
     colors: &ThemeColors,
-    code_font_family: Option<&str>,
+    resolved_code_font: &gmark_ui::text::ResolvedGpuiFont,
     show_inline_code_backgrounds: bool,
 ) -> Vec<TextRun> {
     let spans = input
@@ -111,14 +111,6 @@ pub(crate) fn build_text_runs(
     boundaries.sort_unstable();
     boundaries.dedup();
 
-    let resolved_code_font: SharedString = code_font_family
-        .map(str::trim)
-        .filter(|family| !family.is_empty())
-        .map(|family| SharedString::from(family.to_owned()))
-        .unwrap_or_else(|| {
-            SharedString::from(gmark_ui::text::source_layout::source_monospace_font_family())
-        });
-
     let mut runs = Vec::new();
     let mut span_idx = 0usize;
     for boundary_pair in boundaries.windows(2) {
@@ -173,7 +165,13 @@ pub(crate) fn build_text_runs(
             font.style = FontStyle::Italic;
         }
         if show_inline_code_backgrounds && inline_style.code {
-            font.family = resolved_code_font.clone();
+            if let Some(family) = resolved_code_font.family.clone() {
+                font.family = family;
+            }
+            // 仅在合并出回退链时覆写；单字体时 base_run 已源自用户或主题字体规格。
+            if resolved_code_font.fallbacks.is_some() {
+                font.fallbacks = resolved_code_font.fallbacks.clone();
+            }
         }
 
         let mut run_color = if is_delimiter {

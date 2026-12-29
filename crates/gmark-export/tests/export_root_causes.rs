@@ -153,6 +153,62 @@ fn typography_font_family_sanitizes_css_and_includes_cjk_and_tibetan_fallbacks()
 }
 
 #[test]
+fn typography_font_family_exports_vscode_and_chinese_comma_stacks() {
+    for raw in [
+        "Liga SFMono Nerd Font,'LXGW WenKai Mono Medium', monospace",
+        "Liga SFMono Nerd Font，'LXGW WenKai Mono Medium'，monospace",
+    ] {
+        let mut theme = ExportTheme::default();
+        theme.typography.font_family = Some(raw.to_owned());
+        theme.typography.mono_font_family = Some(raw.to_owned());
+        let html = gmark_export::render_html("# Hello\n\n`code`", &theme, "Doc");
+        assert!(
+            html.contains(
+                r#"font-family: "Liga SFMono Nerd Font", "LXGW WenKai Mono Medium", monospace, system-ui"#
+            ),
+            "body CSS font-family stack should split cleanly for {raw:?}: {html}"
+        );
+        assert!(
+            html.contains(
+                r#"font-family: "Liga SFMono Nerd Font", "LXGW WenKai Mono Medium", monospace, "SFMono-Regular""#
+            ),
+            "mono CSS font-family stack should split cleanly for {raw:?}: {html}"
+        );
+    }
+}
+
+#[test]
+fn typography_font_family_tolerates_dangling_quotes_and_skips_only_bad_segments() {
+    let mut theme = ExportTheme::default();
+    theme.typography.font_family =
+        Some("Liga SFMono Nerd Font, 'LXGW WenKai Mono Medium".to_owned());
+    let html = gmark_export::render_html("# Hello", &theme, "Doc");
+    assert!(
+        html.contains(
+            r#"font-family: "Liga SFMono Nerd Font", "LXGW WenKai Mono Medium", system-ui"#
+        ),
+        "dangling quote must not drop valid font stack: {html}"
+    );
+
+    let oversized = "A".repeat(140);
+    theme.typography.font_family = Some(format!(
+        "Arial; background: url(evil), {oversized}, \"Good Sans, 'Fallback Mono"
+    ));
+    let mixed_html = gmark_export::render_html("# Hello", &theme, "Doc");
+    assert!(
+        mixed_html.contains(r#"font-family: "Good Sans", "Fallback Mono", system-ui"#),
+        "invalid/oversized segment must be skipped without dropping valid fonts: {mixed_html}"
+    );
+    assert!(!mixed_html.contains("url(evil)"));
+    assert!(!mixed_html.contains(&oversized));
+
+    theme.typography.font_family = Some("Arial; background: url(evil)".to_owned());
+    let blocked_html = gmark_export::render_html("# Hello", &theme, "Doc");
+    assert!(blocked_html.contains("font-family: system-ui,"));
+    assert!(!blocked_html.contains("url(evil)"));
+}
+
+#[test]
 fn theme_css_fixes_comment_background_and_pdf_print_pagination_rules() {
     let theme = ExportTheme::default();
     let html = gmark_export::render_html("<!-- note -->", &theme, "Doc");

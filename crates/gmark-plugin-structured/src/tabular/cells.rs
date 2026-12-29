@@ -2,11 +2,10 @@
 
 //! Header strip, resizable column header cells, and data cells for CSV/TSV virtualized tables.
 
-use gmark_ui::text::text_input_host;
+use gmark_ui::text::{ResolvedGpuiFont, text_input_host};
 use gmark_ui::theme::{MaterialStyle, ThemeColors};
 use gpui::{
-    ClickEvent, Context, Div, MouseButton, MouseDownEvent, SharedString, Stateful, Styled, div,
-    prelude::*, px,
+    ClickEvent, Context, Div, MouseButton, MouseDownEvent, Stateful, Styled, div, prelude::*, px,
 };
 
 use crate::i18n;
@@ -23,7 +22,7 @@ pub(super) struct TabularCellStyle<'a> {
     pub cell_font_size: f32,
     pub gutter_font_size: f32,
     pub colors: &'a ThemeColors,
-    pub font_family: &'a SharedString,
+    pub font_spec: &'a ResolvedGpuiFont,
 }
 
 /// Geometry and pin-edge metadata for a single rendered cell column slot.
@@ -158,7 +157,7 @@ fn render_header_cell(
     let colors = style.colors;
     let row_height = style.row_height;
     let cell_font_size = style.cell_font_size;
-    let font_family = style.font_family;
+    let font_spec = style.font_spec;
     let wb = &colors.workbench;
     let label = if !has_headers {
         i18n::tabular_column_fallback(cx, col + 1)
@@ -241,7 +240,12 @@ fn render_header_cell(
         .bg(colors.table_header_bg)
         .hover(|s| s.bg(wb.control_hover))
         .cursor_pointer()
-        .font_family(font_family.clone())
+        .when_some(font_spec.family.clone(), |el, family| {
+            el.font_family(family)
+        })
+        .when_some(font_spec.fallbacks.clone(), |el, fallbacks| {
+            el.font_fallbacks(fallbacks)
+        })
         .text_size(px(cell_font_size))
         .text_color(wb.text_primary)
         .overflow_hidden()
@@ -289,7 +293,7 @@ pub(super) fn render_data_cell(
     let colors = style.colors;
     let row_height = style.row_height;
     let cell_font_size = style.cell_font_size;
-    let font_family = style.font_family;
+    let font_spec = style.font_spec;
     let col = coord.column;
     let wb = &colors.workbench;
     let is_selected = tabular.selected_cell == Some(coord);
@@ -329,7 +333,12 @@ pub(super) fn render_data_cell(
                 .hover(|s| s.bg(wb.control_hover))
         })
         .bg(cell_bg)
-        .font_family(font_family.clone())
+        .when_some(font_spec.family.clone(), |el, family| {
+            el.font_family(family)
+        })
+        .when_some(font_spec.fallbacks.clone(), |el, fallbacks| {
+            el.font_fallbacks(fallbacks)
+        })
         .text_size(px(cell_font_size))
         .text_color(colors.text_default)
         .overflow_hidden()

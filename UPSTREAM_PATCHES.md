@@ -14,7 +14,10 @@
   2. **Zero-relayout recoloring & fractional long-line glyph precision** (`src/text_system/line.rs`, `src/text_system/line_tests.rs`):
      - Derives `Clone` on `WrappedLine` and adds `WrappedLine::with_decoration_runs` so syntax highlighting updates decoration runs without invalidating shaped layout or wrap boundaries.
      - Projects glyph and background x-coordinates directly from each visual line origin (`visual_line_origin_x + (glyph.position.x - visual_line_start_x)`) so horizontally scrolled long lines do not drift from shaped caret positions.
-  3. **Minimal Linux font environment fallback** (`src/text_system.rs`):
+  3. **Font fallback API & minimal Linux font environment fallback** (`src/styled.rs`, `src/text_system.rs`):
+     - Adds `Styled::font_fallbacks` so elements can configure per-element fallback chains alongside `font_family` and `font_features`.
+     - Adds `TextSystem::has_font_family` to cache direct platform resolution checks (returning `false` for `CachedFont::Missing` and `CachedFont::Fallback` entries).
+     - Promotes user-configured `font.fallbacks[0]` ahead of `TextSystem::fallback_font_stack` in `resolve_font_uncached` while preserving the remaining `font.fallbacks[1..]` chain.
      - Adds `Liberation Sans` to `TextSystem::fallback_font_stack` and falls back to scanning `platform_text_system.all_font_names()` in `resolve_font_uncached` before panicking on minimal Linux desktops. Both paths retain the requested weight, style, features and user fallback list when changing family.
   4. **Trackpad pinch hit-testing after keyboard modality** (`src/elements/div.rs`):
      - Uses `hitbox.should_handle_scroll(window)` in `Interactivity::on_pinch` (matching `on_scroll`) so trackpad pinch gestures are not silently dropped while `last_input_modality == InputModality::Keyboard` (e.g. pinching immediately after opening/navigating with shortcuts without moving the cursor), while still respecting `HitboxBehavior::BlockMouse` (`.occlude()`).
@@ -53,8 +56,14 @@
 - Accessibility focus parity patch (`src/window.rs`, `src/events.rs`):
   - Adds `A11yFocusState` parity for `WM_SETFOCUS`/`WM_KILLFOCUS` and menu & size-move loops, with `GetFocus()` seeding instead of foreground-window guesswork.
   - Defers contended focus/tree work through `flush_pending_a11y`, tears down adapters with close-time `a11y_closed`, and uses `ModalLoopBits` to reference-count the shared modal-loop timer.
+- Font fallback & DirectWrite resolution patch (`src/direct_write.rs`):
+  - Adds unified `resolve_matching_fonts_in_collection` covering DirectWrite fast path, cross-locale/case-insensitive family names, and property-based matching (`WIN32_FAMILY_NAME`, `FULL_NAME`, `PREFERRED_FAMILY_NAME`, `FAMILY_NAME`), preserving exact face weight/style for weight-suffixed names and returning canonical family names for `IDWriteFontFallbackBuilder::AddMapping`.
+  - Makes `generate_font_fallbacks` search `custom_font_collection` before `system_font_collection`, map `.SystemUIFont`, slice unicode ranges to `&unicode_ranges[..count as usize]`, skip individual failing fonts instead of aborting the chain, and only attach a custom fallback object when at least one mapping succeeded.
+  - Segments `layout_line_without_separators` into contiguous `fallback_key` runs, uses stored `layout_weight`/`layout_style`, and dynamically retries `GetLineMetrics` on `ERROR_INSUFFICIENT_BUFFER`.
+  - Registers DirectWrite-selected fallback `IDWriteFontFace3` instances directly in `DrawGlyphRun` without round-tripping through family-name lookup, adds index-0 fallback in `get_name`, and clears `font_to_font_id` inside `add_fonts`.
 - Regression command: `cargo test --locked -p gpui-pre-windows --lib ime_` and `cargo test --locked -p gpui-pre-windows --lib wheel_modifier_tests`.
 - Accessibility focus regression: `cargo test --locked -p gpui-pre-windows --lib a11y_focus`.
+- Font fallback regression: `cargo test --locked -p gpui-pre-windows --lib font_fallback_tests`.
 
 ## `gpui-pre-macos` 0.3.14
 

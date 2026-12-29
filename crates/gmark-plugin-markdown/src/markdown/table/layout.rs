@@ -6,11 +6,12 @@ use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+use gmark_ui::text::{ResolvedGpuiFont, resolve_gpui_font_stack};
 use gmark_ui::theme::Theme;
-use gpui::{FontWeight, Window};
+use gpui::{App, FontWeight, Window};
 
 use super::TableData;
-use super::layout_measure::resolve_code_font_family;
+use super::layout_measure::resolve_code_font_spec;
 pub use super::layout_measure::{
     measure_preferred_column_widths_with_metrics, measure_single_column_preferred_width,
 };
@@ -163,13 +164,40 @@ impl TableHeaderHeightSignature {
         hasher.finish()
     }
 
-    /// 汇总窗口默认字体与主题代码字体，覆盖表头和行内代码字体变化。
-    pub fn compute_font_hash(window: &Window, theme: &Theme) -> u64 {
+    /// 汇总生效的编辑器字体栈、主题代码字体、根字号与缩放因子，
+    /// 覆盖表头和行内代码字体变化并避免依赖窗口环境字体。
+    pub fn compute_font_hash(
+        editor_font: &ResolvedGpuiFont,
+        theme: &Theme,
+        window: &Window,
+    ) -> u64 {
         let mut hasher = DefaultHasher::new();
-        window.text_style().font().hash(&mut hasher);
-        resolve_code_font_family(theme).hash(&mut hasher);
+        editor_font.hash(&mut hasher);
+        resolve_code_font_spec(theme).hash(&mut hasher);
+        hash_f32(&mut hasher, f32::from(window.rem_size()));
+        hash_f32(&mut hasher, window.scale_factor());
         hasher.finish()
     }
+}
+
+/// 解析当前生效的编辑器字体族与回退链（用户设置优先，其次主题正文字体），
+/// 供吸顶表头高度签名与表格渲染共享同一字体来源。
+pub(crate) fn effective_editor_font_spec(theme: &Theme, cx: &App) -> ResolvedGpuiFont {
+    let raw = crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx);
+    if !raw.trim().is_empty() {
+        let spec = resolve_gpui_font_stack(&raw);
+        if spec.family.is_some() {
+            return spec;
+        }
+    }
+    resolve_gpui_font_stack(
+        theme
+            .markdown_style
+            .typography
+            .body_font_family
+            .as_deref()
+            .unwrap_or(""),
+    )
 }
 
 /// 表头自然高度缓存（跨 chunk 0 离屏保留，仅随完整签名失效）。

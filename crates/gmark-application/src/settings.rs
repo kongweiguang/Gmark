@@ -13,11 +13,11 @@ use gmark_config::{
 
 pub use gmark_config::{
     DEFAULT_EDITOR_CONTENT_WIDTH, DEFAULT_EDITOR_FONT_SIZE, DEFAULT_EDITOR_LINE_HEIGHT_PERCENT,
-    EDITOR_CONTENT_WIDTH_STEP, EDITOR_FONT_SIZE_STEP, EDITOR_LINE_HEIGHT_STEP,
+    EDITOR_CONTENT_WIDTH_STEP, EDITOR_FONT_SIZE_STEP, EDITOR_LINE_HEIGHT_STEP, EditorFontStack,
     MAX_EDITOR_CONTENT_WIDTH, MAX_EDITOR_FONT_FAMILY_CHARS, MAX_EDITOR_FONT_SIZE,
     MAX_EDITOR_LINE_HEIGHT_PERCENT, MIN_EDITOR_CONTENT_WIDTH, MIN_EDITOR_FONT_SIZE,
-    MIN_EDITOR_LINE_HEIGHT_PERCENT, normalize_editor_content_width, normalize_editor_font_family,
-    normalize_editor_font_size, normalize_editor_line_height_percent,
+    MIN_EDITOR_LINE_HEIGHT_PERCENT, ResolvedFontSpec, normalize_editor_content_width,
+    normalize_editor_font_family, normalize_editor_font_size, normalize_editor_line_height_percent,
 };
 
 /// 清理 Markdown 样式包标识输入，空值安全回退到内置 `"default"` 预设。

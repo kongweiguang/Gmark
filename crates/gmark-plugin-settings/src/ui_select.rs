@@ -364,8 +364,9 @@ impl SettingsView {
         self.open_select_id.as_deref()
     }
 
-    /// 相同触发器再次点击时关闭，其余触发器替换当前面板。
+    /// 相同触发器再次点击时关闭，其余触发器替换当前面板并互斥关闭字体选择器。
     pub fn toggle_select(&mut self, id: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.reset_font_picker_state(cx);
         let id = id.into();
         self.open_select_id = if self.open_select_id.as_ref() == Some(&id) {
             None

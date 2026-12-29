@@ -230,13 +230,16 @@ impl Block {
         if needs_remeasure && let Some(state) = self.table_frame_state.as_ref() {
             request_frame_table_remeasure(state, table_geometry_id);
         }
+        let editor_font = crate::markdown::table::layout::effective_editor_font_spec(theme, cx);
+        let header_font_hash =
+            TableHeaderHeightSignature::compute_font_hash(&editor_font, theme, window);
         let header_signature = TableHeaderHeightSignature::from_inputs(
             &column_widths,
             self.table_header_generation,
             metrics,
             t.text_line_height,
             ms_blocks.table_cell_min_height,
-            TableHeaderHeightSignature::compute_font_hash(window, theme),
+            header_font_hash,
             window.scale_factor(),
         );
         let table_frame_state = self.table_frame_state.clone();

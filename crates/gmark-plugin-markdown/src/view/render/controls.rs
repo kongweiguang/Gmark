@@ -137,7 +137,6 @@ impl MarkdownView {
     ) -> AnyElement {
         let theme = cx.global::<ThemeManager>().current_arc();
         let ms_layout = &theme.markdown_style.layout;
-        let ms_typo = &theme.markdown_style.typography;
         let visible_cache = self.cached_visible_render_cache(cx);
         let virtual_mode = self.tree.is_virtual();
         let visible_blocks = &visible_cache.blocks;
@@ -292,15 +291,8 @@ impl MarkdownView {
         let (top_padding, bottom_padding) =
             self.rendered_vertical_padding_px(viewport_height, ms_layout.editor_padding);
         let _ = self.ensure_typewriter_caret_centered(window, cx);
-        let editor_font =
-            crate::settings::MarkdownEditorSettings::editor_font_family(cx).or_else(|| {
-                ms_typo
-                    .body_font_family
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|family| !family.is_empty())
-                    .map(|family| gpui::SharedString::from(family.to_owned()))
-            });
+        let editor_font_spec =
+            crate::view::layout_cache_wiring::editor_font_spec_for_view(&theme, cx);
 
         let mut had_explicit_scroll_target = self.pending_rendered_scroll_target.is_some()
             || self.pending_rendered_scroll_line_settle.is_some();
@@ -589,7 +581,12 @@ impl MarkdownView {
         .px(px(40.0))
         .pt(px(top_padding))
         .pb(px(bottom_padding))
-        .when_some(editor_font, |this, family| this.font_family(family));
+        .when_some(editor_font_spec.family, |this, family| {
+            this.font_family(family)
+        })
+        .when_some(editor_font_spec.fallbacks, |this, fallbacks| {
+            this.font_fallbacks(fallbacks)
+        });
 
         let sticky_enabled = crate::settings::MarkdownEditorSettings::sticky_table_headers(cx);
         let show_table_headers = crate::settings::MarkdownEditorSettings::show_table_headers(cx);

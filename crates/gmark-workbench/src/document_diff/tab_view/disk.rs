@@ -15,6 +15,7 @@ pub(super) fn render_diff_line(
     tone: Option<DiffLineTone>,
     active: bool,
     small_size: f32,
+    font_spec: &gmark_ui::text::ResolvedGpuiFont,
 ) -> AnyElement {
     let (tone_color, row_background) = match tone {
         Some(DiffLineTone::Danger) => (
@@ -38,13 +39,14 @@ pub(super) fn render_diff_line(
         .min_h(px(row_height))
         .items_start()
         .rounded(px(3.0))
+        .when_some(font_spec.family.clone(), |el, f| el.font_family(f))
+        .when_some(font_spec.fallbacks.clone(), |el, fb| el.font_fallbacks(fb))
         .when(tone.is_some(), |this| this.bg(row_background))
         .child(
             div()
                 .w(number_width)
                 .flex_shrink_0()
                 .text_right()
-                .font_family(source_monospace_font_family())
                 .text_size(px(font_size))
                 .line_height(px(row_height))
                 .text_color(wb.text_tertiary)
@@ -55,7 +57,6 @@ pub(super) fn render_diff_line(
                 .w(marker_width)
                 .flex_shrink_0()
                 .text_center()
-                .font_family(source_monospace_font_family())
                 .text_size(px(font_size))
                 .line_height(px(row_height))
                 .text_color(tone_color)
@@ -66,7 +67,6 @@ pub(super) fn render_diff_line(
                 .flex_1()
                 .min_w(px(0.0))
                 .pr(px(8.0))
-                .font_family(source_monospace_font_family())
                 .text_size(px(font_size))
                 .line_height(px(row_height))
                 .text_color(wb.text_primary)
@@ -76,12 +76,13 @@ pub(super) fn render_diff_line(
 }
 
 /// 草稿新增的行由对应磁盘块最后一行预留高度，保持后续共同段落对齐。缓存与当前文字、
-/// 宽度或字号不一致时不填充，避免错误的旧测量影响左侧布局。
+/// 宽度、字号或字体栈不一致时不填充，避免错误的旧测量影响左侧布局。
 pub(super) fn disk_row_min_heights(
     model: &ConflictDiffModel,
     cache: &DiffBackdropCache,
     editor_width: f32,
     small_size: f32,
+    font_spec: &gmark_ui::text::ResolvedGpuiFont,
 ) -> std::collections::HashMap<usize, f32> {
     let mut heights = std::collections::HashMap::new();
     let draft = model.draft_text();
@@ -93,6 +94,7 @@ pub(super) fn disk_row_min_heights(
         || key.width_bits != editor_width.to_bits()
         || key.font_size_bits != small_size.max(11.0).to_bits()
         || key.line_height_bits != row_height.to_bits()
+        || key.font_spec != *font_spec
     {
         return heights;
     }
@@ -146,6 +148,7 @@ pub(super) fn render_disk_column(
     small_size: f32,
     scroll: ScrollHandle,
     min_heights: &std::collections::HashMap<usize, f32>,
+    font_spec: &gmark_ui::text::ResolvedGpuiFont,
 ) -> AnyElement {
     let disk_text = model
         .comparison()
@@ -171,10 +174,13 @@ pub(super) fn render_disk_column(
             wb,
             (Some(line_index + 1), line_count),
             line,
-            changed.then_some(DiffLineTone::Danger),
-            is_active,
-            small_size,
-            min_heights.get(&line_index).copied(),
+            DiskLineStyle {
+                tone: changed.then_some(DiffLineTone::Danger),
+                active: is_active,
+                small_size,
+                min_height: min_heights.get(&line_index).copied(),
+                font_spec,
+            },
         ));
         if line_index + 1 == MAX_DISK_RENDER_LINES && lines.next().is_some() {
             truncated_lines = true;
@@ -186,10 +192,13 @@ pub(super) fn render_disk_column(
             wb,
             (Some(1), 1),
             " ",
-            None,
-            false,
-            small_size,
-            None,
+            DiskLineStyle {
+                tone: None,
+                active: false,
+                small_size,
+                min_height: None,
+                font_spec,
+            },
         ));
     }
     if truncated_bytes || truncated_lines {
@@ -215,7 +224,8 @@ pub(super) fn render_disk_column(
                 .text_color(wb.text_tertiary)
                 .child(
                     div()
-                        .font_family(source_monospace_font_family())
+                        .when_some(font_spec.family.clone(), |el, f| el.font_family(f))
+                        .when_some(font_spec.fallbacks.clone(), |el, fb| el.font_fallbacks(fb))
                         .text_color(wb.danger)
                         .child("-"),
                 )
@@ -240,6 +250,15 @@ pub(super) fn render_disk_column(
         .into_any_element()
 }
 
+/// 磁盘对比行的外观与字体配置，收拢参数以避免 `render_disk_line` 参数膨胀。
+pub(super) struct DiskLineStyle<'a> {
+    pub(super) tone: Option<DiffLineTone>,
+    pub(super) active: bool,
+    pub(super) small_size: f32,
+    pub(super) min_height: Option<f32>,
+    pub(super) font_spec: &'a gmark_ui::text::ResolvedGpuiFont,
+}
+
 /// 宽窗磁盘行只通过最小高度补齐右侧折行，真实磁盘文字与行号保持原样；
 /// 行号槽沿用 SourceLine 的宽度和间距，保证内容起点稳定。
 /// 行号与总行数共同决定编号槽，成对传递可防止将两者误当独立布局配置。
@@ -247,11 +266,15 @@ pub(super) fn render_disk_line(
     wb: &gmark_ui::theme::workbench::WorkbenchThemeTokens,
     line_info: (Option<usize>, usize),
     text: &str,
-    tone: Option<DiffLineTone>,
-    active: bool,
-    small_size: f32,
-    min_height: Option<f32>,
+    style: DiskLineStyle<'_>,
 ) -> AnyElement {
+    let DiskLineStyle {
+        tone,
+        active,
+        small_size,
+        min_height,
+        font_spec,
+    } = style;
     let (line_number, line_count) = line_info;
     let row_height = diff_row_height(small_size);
     let font_size = small_size.max(11.0);
@@ -280,6 +303,8 @@ pub(super) fn render_disk_line(
         .min_h(px(row_height.max(min_height.unwrap_or(0.0))))
         .items_start()
         .rounded(px(3.0))
+        .when_some(font_spec.family.clone(), |el, f| el.font_family(f))
+        .when_some(font_spec.fallbacks.clone(), |el, fb| el.font_fallbacks(fb))
         .when_some(row_background, |this, background| this.bg(background))
         .child(
             div()
@@ -287,7 +312,6 @@ pub(super) fn render_disk_line(
                 .flex_shrink_0()
                 .pr(gap_width)
                 .text_right()
-                .font_family(source_monospace_font_family())
                 .text_size(px(font_size))
                 .line_height(px(row_height))
                 .text_color(wb.text_tertiary)
@@ -297,7 +321,6 @@ pub(super) fn render_disk_line(
             div()
                 .flex_1()
                 .min_w(px(0.0))
-                .font_family(source_monospace_font_family())
                 .text_size(px(font_size))
                 .line_height(px(row_height))
                 .text_color(text_color)
@@ -347,6 +370,7 @@ pub(super) fn render_editor_host(
     editor: Entity<SourceLine>,
     editor_width_slot: Rc<Cell<f32>>,
     backdrop: Option<AnyElement>,
+    font_spec: &gmark_ui::text::ResolvedGpuiFont,
 ) -> AnyElement {
     let probe = canvas(
         move |bounds, _window, _cx| {
@@ -365,6 +389,8 @@ pub(super) fn render_editor_host(
         .flex_col()
         .w_full()
         .min_w(px(0.0))
+        .when_some(font_spec.family.clone(), |el, f| el.font_family(f))
+        .when_some(font_spec.fallbacks.clone(), |el, fb| el.font_fallbacks(fb))
         .text_size(px(small_size.max(11.0)))
         .line_height(px(diff_row_height(small_size)))
         .child(probe);
@@ -389,6 +415,7 @@ pub(super) fn render_editor_backdrop(
     small_size: f32,
     cache: Rc<RefCell<DiffBackdropCache>>,
     view: WeakEntity<ConflictDiffTabView>,
+    font_spec: gmark_ui::text::ResolvedGpuiFont,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
     let text = model.draft_text().to_owned();
@@ -425,14 +452,21 @@ pub(super) fn render_editor_backdrop(
                 font_size_bits: f32::from(font_size_px).to_bits(),
                 line_height_bits: f32::from(row_height_px).to_bits(),
                 gutter_width_bits: f32::from(gutter_width).to_bits(),
+                font_spec: font_spec.clone(),
             };
             let mut reshaped = false;
             {
                 let mut guard = cache.borrow_mut();
                 if guard.key.as_ref() != Some(&key) {
+                    let default_font = window.text_style().font();
+                    let run_font = Font {
+                        family: font_spec.family.clone().unwrap_or(default_font.family),
+                        fallbacks: font_spec.fallbacks.clone().or(default_font.fallbacks),
+                        ..default_font
+                    };
                     let run = TextRun {
                         len: text.len(),
-                        font: font(source_monospace_font_family()),
+                        font: run_font,
                         color: base_color,
                         background_color: None,
                         underline: None,

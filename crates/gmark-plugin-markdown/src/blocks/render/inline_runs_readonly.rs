@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::markdown::inline::InlineScript;
+use gmark_ui::text::{ResolvedGpuiFont, resolve_gpui_code_font_stack, resolve_gpui_font_stack};
 
 /// 只读行内渲染上下文：传入单元格内容宽度上限与源单元格实体以复用公式限幅和已解析图片资产。
 #[derive(Clone, Copy, Default)]
@@ -27,11 +28,17 @@ pub(crate) fn render_readonly_inline_tree_runs_with_context(
         .any(|span| span.math.is_some() || span.image.is_some());
 
     let ms_typo = &theme.markdown_style.typography;
-    let body_font = readonly_inline_body_font(theme, cx);
+    let body_font = readonly_inline_body_font_spec(theme, cx);
+    let code_font = readonly_inline_code_font_spec(theme, cx);
     let mut container = div()
         .w_full()
         .min_w(px(0.0))
-        .font_family(body_font.clone())
+        .when_some(body_font.family.clone(), |el, family| {
+            el.font_family(family)
+        })
+        .when_some(body_font.fallbacks.clone(), |el, fallbacks| {
+            el.font_fallbacks(fallbacks)
+        })
         .font_weight(style.font_weight)
         .text_color(style.base_color)
         .text_size(px(style.font_size))
@@ -43,7 +50,8 @@ pub(crate) fn render_readonly_inline_tree_runs_with_context(
     };
 
     if !has_visuals {
-        let runs = readonly_inline_text_runs(text.len(), spans, style, theme, &body_font);
+        let runs =
+            readonly_inline_text_runs(text.len(), spans, style, theme, &body_font, &code_font);
         return container
             .child(gpui::StyledText::new(text.to_owned()).with_runs(runs))
             .into_any_element();
@@ -68,6 +76,7 @@ pub(crate) fn render_readonly_inline_tree_runs_with_context(
                 style,
                 theme,
                 &body_font,
+                &code_font,
             ));
         }
 
@@ -79,7 +88,10 @@ pub(crate) fn render_readonly_inline_tree_runs_with_context(
                 span,
                 style,
                 theme,
-                &body_font,
+                ReadonlyFontPair {
+                    body: &body_font,
+                    code: &code_font,
+                },
                 ctx.max_content_width,
             ));
         } else if let Some(image) = span.image.as_ref() {
@@ -88,7 +100,7 @@ pub(crate) fn render_readonly_inline_tree_runs_with_context(
             ));
         } else {
             children.extend(render_readonly_inline_text_word_segments(
-                span_text, span, style, theme, &body_font,
+                span_text, span, style, theme, &body_font, &code_font,
             ));
         }
         cursor = span.range.end;
@@ -110,6 +122,7 @@ pub(crate) fn render_readonly_inline_tree_runs_with_context(
             style,
             theme,
             &body_font,
+            &code_font,
         ));
     }
 
@@ -128,7 +141,8 @@ fn readonly_inline_text_runs(
     spans: &[crate::markdown::inline::InlineSpan],
     style: InlineTextStyle,
     theme: &Theme,
-    body_font: &SharedString,
+    body_font: &ResolvedGpuiFont,
+    code_font: &ResolvedGpuiFont,
 ) -> Vec<gpui::TextRun> {
     let mut runs = Vec::with_capacity(spans.len().saturating_mul(2).saturating_add(1));
     let mut cursor = 0usize;
@@ -142,6 +156,7 @@ fn readonly_inline_text_runs(
                 style,
                 theme,
                 body_font,
+                code_font,
             ));
             cursor = start;
         }
@@ -152,6 +167,7 @@ fn readonly_inline_text_runs(
                 style,
                 theme,
                 body_font,
+                code_font,
             ));
             cursor = end;
         }
@@ -163,18 +179,20 @@ fn readonly_inline_text_runs(
             style,
             theme,
             body_font,
+            code_font,
         ));
     }
     runs
 }
 
-/// 把单个可见片段映射为与 BlockTextElement 相同的字体、颜色和装饰 run。
+/// 把单个可见片段映射为与 BlockTextElement 相同的字体、回退链、颜色和装饰 run。
 fn readonly_inline_text_run(
     len: usize,
     span: Option<&crate::markdown::inline::InlineSpan>,
     style: InlineTextStyle,
     theme: &Theme,
-    body_font: &SharedString,
+    body_font: &ResolvedGpuiFont,
+    code_font: &ResolvedGpuiFont,
 ) -> gpui::TextRun {
     let inline_style = span.map_or_else(Default::default, |span| span.style);
     let is_link = span.is_some_and(|span| span.link.is_some());
@@ -192,12 +210,18 @@ fn readonly_inline_text_run(
         color = html_css_color_to_hsla(html_color, color);
     }
 
-    let family = if inline_style.code {
-        readonly_inline_code_font(theme)
+    let active_font = if inline_style.code {
+        code_font
     } else {
-        body_font.clone()
+        body_font
     };
+    let family = active_font
+        .family
+        .clone()
+        .unwrap_or_else(|| gpui::Font::default().family);
     let mut font = gpui::font(family);
+    // 显式透传回退链，避免 `gpui::font(family)` 将 `fallbacks` 重置为 `None`。
+    font.fallbacks = active_font.fallbacks.clone();
     font.weight = if inline_style.bold && style.font_weight < FontWeight::BOLD {
         FontWeight::BOLD
     } else {
@@ -244,34 +268,43 @@ fn readonly_inline_text_run(
     }
 }
 
-/// 按编辑器设置、主题正文、GPUI 默认字体优先级返回只读文本字体。
-fn readonly_inline_body_font(theme: &Theme, cx: &App) -> SharedString {
-    crate::settings::MarkdownEditorSettings::editor_font_family(cx)
-        .or_else(|| {
+/// 按编辑器设置、主题正文、GPUI 默认字体优先级返回只读文本字体族与回退链。
+fn readonly_inline_body_font_spec(theme: &Theme, cx: &App) -> ResolvedGpuiFont {
+    let raw = crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx);
+    let mut spec = resolve_gpui_font_stack(&raw);
+    if spec.family.is_none() {
+        spec = resolve_gpui_font_stack(
             theme
                 .markdown_style
                 .typography
                 .body_font_family
                 .as_deref()
-                .map(str::trim)
-                .filter(|family| !family.is_empty())
-                .map(|family| SharedString::from(family.to_owned()))
-        })
-        .unwrap_or_else(|| gpui::Font::default().family)
+                .unwrap_or(""),
+        );
+    }
+    if spec.family.is_none() {
+        spec.family = Some(gpui::Font::default().family);
+    }
+    spec
 }
 
-fn readonly_inline_code_font(theme: &Theme) -> SharedString {
-    theme
-        .markdown_style
-        .typography
-        .code_font_family
-        .as_deref()
-        .map(str::trim)
-        .filter(|family| !family.is_empty())
-        .map(|family| SharedString::from(family.to_owned()))
-        .unwrap_or_else(|| {
-            SharedString::from(gmark_ui::text::source_layout::source_monospace_font_family())
-        })
+/// 解析只读行内代码字体族，并合并用户编辑器或主题正文回退链（与 `BlockTextElement` 一致）。
+fn readonly_inline_code_font_spec(theme: &Theme, cx: &App) -> ResolvedGpuiFont {
+    let raw_editor = crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx);
+    let effective_editor = if raw_editor.trim().is_empty() {
+        theme
+            .markdown_style
+            .typography
+            .body_font_family
+            .as_deref()
+            .unwrap_or("")
+    } else {
+        raw_editor.as_str()
+    };
+    resolve_gpui_code_font_stack(
+        theme.markdown_style.typography.code_font_family.as_deref(),
+        effective_editor,
+    )
 }
 
 fn render_readonly_inline_text_word_segments(
@@ -279,7 +312,8 @@ fn render_readonly_inline_text_word_segments(
     span: &crate::markdown::inline::InlineSpan,
     style: InlineTextStyle,
     theme: &Theme,
-    body_font: &SharedString,
+    body_font: &ResolvedGpuiFont,
+    code_font: &ResolvedGpuiFont,
 ) -> Vec<AnyElement> {
     let has_background = span.style.highlight
         || span
@@ -287,7 +321,9 @@ fn render_readonly_inline_text_word_segments(
             .is_some_and(|html_style| html_style.background_color.is_some());
     inline_word_chunks(text, span.style.code, has_background)
         .into_iter()
-        .map(|word| render_readonly_inline_text_segment(word, span, style, theme, body_font))
+        .map(|word| {
+            render_readonly_inline_text_segment(word, span, style, theme, body_font, code_font)
+        })
         .collect()
 }
 
@@ -297,7 +333,8 @@ fn render_readonly_inline_text_segment(
     span: &crate::markdown::inline::InlineSpan,
     style: InlineTextStyle,
     theme: &Theme,
-    body_font: &SharedString,
+    body_font: &ResolvedGpuiFont,
+    code_font: &ResolvedGpuiFont,
 ) -> AnyElement {
     if text.is_empty() {
         return div().into_any_element();
@@ -314,10 +351,15 @@ fn render_readonly_inline_text_segment(
         InlineScript::Superscript => -style.font_size * ms_typo.script_offset * 0.8,
         InlineScript::Subscript => style.font_size * ms_typo.script_offset * 0.65,
     };
-    let run = readonly_inline_text_run(text.len(), Some(span), style, theme, body_font);
+    let run = readonly_inline_text_run(text.len(), Some(span), style, theme, body_font, code_font);
     let mut element = div()
         .min_w(px(0.0))
-        .font_family(body_font.clone())
+        .when_some(body_font.family.clone(), |el, family| {
+            el.font_family(family)
+        })
+        .when_some(body_font.fallbacks.clone(), |el, fallbacks| {
+            el.font_fallbacks(fallbacks)
+        })
         .font_weight(style.font_weight)
         .text_color(style.base_color)
         .text_size(px(display_font_size))
@@ -329,6 +371,13 @@ fn render_readonly_inline_text_segment(
     element.into_any_element()
 }
 
+/// 打包只读行内渲染所需的正文与代码字体规格，避免公式回退路径参数膨胀。
+#[derive(Clone, Copy)]
+struct ReadonlyFontPair<'a> {
+    body: &'a ResolvedGpuiFont,
+    code: &'a ResolvedGpuiFont,
+}
+
 /// 行内公式优先复用 LaTeX SVG 缓存，失败时以同一 run 样式显示源码。
 fn render_readonly_inline_math_segment(
     math: &crate::markdown::inline::InlineMath,
@@ -336,7 +385,7 @@ fn render_readonly_inline_math_segment(
     span: &crate::markdown::inline::InlineSpan,
     style: InlineTextStyle,
     theme: &Theme,
-    body_font: &SharedString,
+    fonts: ReadonlyFontPair<'_>,
     max_content_width: Option<f32>,
 ) -> AnyElement {
     let formula = if math.body.trim().is_empty() {
@@ -385,7 +434,14 @@ fn render_readonly_inline_math_segment(
                 .child(image)
                 .into_any_element()
         }
-        Err(_) => render_readonly_inline_text_segment(&math.source, span, style, theme, body_font),
+        Err(_) => render_readonly_inline_text_segment(
+            &math.source,
+            span,
+            style,
+            theme,
+            fonts.body,
+            fonts.code,
+        ),
     }
 }
 
@@ -472,3 +528,7 @@ fn render_readonly_inline_image_segment(
         )
         .into_any_element()
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/blocks/render/inline_runs_readonly.rs"]
+mod tests;

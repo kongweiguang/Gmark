@@ -248,9 +248,15 @@ impl SourceSurfaceView {
         }
         let digits = line_count.max(1).to_string().len().max(2);
         let sample_str = "8".repeat(digits);
+        let font_spec = self.resolved_font_spec();
+        let default_font = window.text_style().font();
+        // 与渲染侧 `when_some(fallbacks, ...)` 保持一致：未显式指定回退链时沿用窗口继承值。
         let mono_font = Font {
-            family: self.resolved_font_family(),
-            ..window.text_style().font()
+            family: font_spec
+                .family
+                .unwrap_or_else(|| default_font.family.clone()),
+            fallbacks: font_spec.fallbacks.or(default_font.fallbacks),
+            ..default_font
         };
         let shaped = window.text_system().shape_line(
             sample_str.into(),
@@ -302,9 +308,15 @@ impl SourceSurfaceView {
             self.horizontal_scroll_px = 0.0;
             return;
         }
+        let font_spec = self.resolved_font_spec();
+        let default_font = window.text_style().font();
+        // 与渲染侧 `when_some(fallbacks, ...)` 保持一致：未显式指定回退链时沿用窗口继承值。
         let mono_font = Font {
-            family: self.resolved_font_family(),
-            ..window.text_style().font()
+            family: font_spec
+                .family
+                .unwrap_or_else(|| default_font.family.clone()),
+            fallbacks: font_spec.fallbacks.or(default_font.fallbacks),
+            ..default_font
         };
         let sample = window.text_system().shape_line(
             "0000000000".into(),

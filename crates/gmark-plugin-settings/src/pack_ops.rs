@@ -38,7 +38,15 @@ impl SettingsView {
                     let err_changed = this.save_error != next_error;
                     if rev_changed {
                         this.last_preferences_revision = Some(rev);
-                        this.preferences = store.snapshot();
+                        let next_prefs = store.snapshot();
+                        let font_changed =
+                            this.preferences.editor_font_family != next_prefs.editor_font_family;
+                        this.preferences = next_prefs;
+                        if font_changed {
+                            // 仅在字体配置真正变化时同步输入框，避免输入 trailing 逗号或空格时被无关修订覆写。
+                            this.sync_font_family_input_silent(cx);
+                            this.reset_font_picker_state(cx);
+                        }
                     }
                     if err_changed {
                         this.save_error = next_error;

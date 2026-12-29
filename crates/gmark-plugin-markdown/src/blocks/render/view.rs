@@ -299,18 +299,19 @@ impl Block {
         {
             // Blink timer lifecycle is reconciled once at the top of
             // render_inner via should_run_cursor_blink; no per-branch management.
-            let source_font = crate::settings::MarkdownEditorSettings::editor_font_family(cx)
-                .unwrap_or_else(|| {
-                    ms_typo
-                        .code_font_family
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|family| !family.is_empty())
-                        .map(|family| SharedString::from(family.to_owned()))
-                        .unwrap_or_else(|| {
-                            gmark_ui::text::source_layout::source_monospace_font_family().into()
-                        })
-                });
+            let raw_editor_font =
+                crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx);
+            let source_font_spec = {
+                let spec = gmark_ui::text::resolve_gpui_font_stack(&raw_editor_font);
+                if spec.family.is_some() {
+                    spec
+                } else {
+                    gmark_ui::text::resolve_gpui_code_font_stack(
+                        ms_typo.code_font_family.as_deref(),
+                        "",
+                    )
+                }
+            };
             let source_base = self
                 .render_shell(
                     block_id.clone(),
@@ -321,7 +322,10 @@ impl Block {
                     shell_interactive,
                     cx,
                 )
-                .font_family(source_font)
+                .when_some(source_font_spec.family, |el, family| el.font_family(family))
+                .when_some(source_font_spec.fallbacks, |el, fallbacks| {
+                    el.font_fallbacks(fallbacks)
+                })
                 .text_size(px(ms_typo.text_size))
                 .text_color(c.text_default)
                 .line_height(rems(ms_typo.text_line_height));

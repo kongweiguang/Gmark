@@ -90,6 +90,7 @@ impl SourceSurfaceView {
         let initial_text = window_row.text.to_string();
         let entity = cx.new(|cx| {
             let mut source_line = SourceLine::new(initial_text, cx);
+            source_line.set_inherit_host_font(true);
             source_line.set_layout_identity(identity);
             source_line.set_read_only(read_only);
             source_line.set_soft_wrap(soft_wrap, cx);

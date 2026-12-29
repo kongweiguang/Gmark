@@ -1,8 +1,8 @@
 use crate::{
     self as gpui, AbsoluteLength, AlignContent, AlignItems, AlignSelf, BorderStyle, CursorStyle,
-    DefiniteLength, Display, Fill, FlexDirection, FlexWrap, Font, FontFeatures, FontStyle,
-    FontWeight, GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length,
-    SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow,
+    DefiniteLength, Display, Fill, FlexDirection, FlexWrap, Font, FontFallbacks, FontFeatures,
+    FontStyle, FontWeight, GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent,
+    Length, SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow,
     TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
 };
 pub use gpui_macros::{
@@ -713,6 +713,12 @@ pub trait Styled: Sized {
     /// Sets the font features of this element and its children.
     fn font_features(mut self, features: FontFeatures) -> Self {
         self.text_style().font_features = Some(features);
+        self
+    }
+
+    /// Sets the fallback font families used when the primary font lacks glyphs.
+    fn font_fallbacks(mut self, fallbacks: FontFallbacks) -> Self {
+        self.text_style().font_fallbacks = Some(fallbacks);
         self
     }
 

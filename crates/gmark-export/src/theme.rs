@@ -635,19 +635,19 @@ fn build_body_font_family(custom: Option<&str>) -> String {
 
 /// Sanitizes an untrusted CSS `font-family` value so malformed quotes, control bytes,
 /// or CSS/HTML delimiters (`;`, `{`, `}`, `<`, `>`, `/`, `\`) can never inject rules.
+///
+/// Strips dangling surrounding quotes per segment and skips only invalid/oversized segments
+/// so a single truncated or malformed entry never drops valid fallback fonts.
 pub(crate) fn sanitize_css_font_family(raw: &str) -> Option<String> {
-    if raw.chars().any(char::is_control) {
-        return None;
-    }
     let mut parts = Vec::new();
-    for segment in raw.split(',') {
+    for segment in raw.split([',', '，']) {
         let trimmed = segment.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let unquoted = strip_matching_quotes(trimmed).trim();
+        let unquoted = trimmed.trim_matches(|ch| matches!(ch, '"' | '\'')).trim();
         if unquoted.is_empty() || unquoted.len() > 128 {
-            return None;
+            continue;
         }
         if unquoted.chars().any(|ch| {
             ch.is_control()
@@ -656,7 +656,7 @@ pub(crate) fn sanitize_css_font_family(raw: &str) -> Option<String> {
                     '"' | '\'' | '\\' | ';' | '{' | '}' | '<' | '>' | '(' | ')' | '/' | '*' | ':'
                 )
         }) {
-            return None;
+            continue;
         }
         if is_generic_css_font_family(unquoted) {
             parts.push(unquoted.to_owned());
@@ -665,17 +665,6 @@ pub(crate) fn sanitize_css_font_family(raw: &str) -> Option<String> {
         }
     }
     (!parts.is_empty()).then(|| parts.join(", "))
-}
-
-fn strip_matching_quotes(value: &str) -> &str {
-    if value.len() >= 2
-        && ((value.starts_with('"') && value.ends_with('"'))
-            || (value.starts_with('\'') && value.ends_with('\'')))
-    {
-        &value[1..value.len() - 1]
-    } else {
-        value
-    }
 }
 
 fn is_generic_css_font_family(value: &str) -> bool {

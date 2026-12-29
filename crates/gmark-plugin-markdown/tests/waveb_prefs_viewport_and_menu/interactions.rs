@@ -346,6 +346,36 @@ fn editor_font_family_and_spell_check_preferences_apply_and_clear_cleanly(cx: &m
 }
 
 #[gpui::test]
+fn editor_font_spec_splits_comma_separated_stack_and_keeps_primary_family(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let raw = "Liga SFMono Nerd Font, 'LXGW WenKai Mono Medium', monospace";
+        let next = EditorSettingsState {
+            editor_font_family: raw.to_owned(),
+            ..EditorSettingsState::default()
+        };
+        MarkdownEditorSettings::set(next, cx);
+
+        assert_eq!(MarkdownEditorSettings::raw_editor_font_family(cx), raw);
+        assert_eq!(
+            MarkdownEditorSettings::editor_font_family(cx).as_deref(),
+            Some("Liga SFMono Nerd Font")
+        );
+        let spec = MarkdownEditorSettings::editor_font_spec(cx);
+        assert_eq!(spec.family.as_deref(), Some("Liga SFMono Nerd Font"));
+        assert_eq!(
+            spec.fallbacks
+                .as_ref()
+                .expect("expected fallback stack")
+                .fallback_list(),
+            &[
+                "LXGW WenKai Mono Medium".to_owned(),
+                gmark_ui::text::source_layout::source_monospace_font_family().to_owned(),
+            ]
+        );
+    });
+}
+
+#[gpui::test]
 fn selection_toolbar_receives_rendered_column_viewport_and_body_context_menu_executes(
     cx: &mut TestAppContext,
 ) {

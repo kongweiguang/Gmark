@@ -12,9 +12,9 @@ use std::collections::HashMap;
 use gmark_json_graph::{
     JsonGraphEdge, JsonGraphField, JsonGraphNode, JsonGraphProjection, JsonValueKind,
 };
+use gmark_ui::text::ResolvedGpuiFont;
 use gpui::{
-    AnyElement, App, Context, Div, MouseButton, SharedString, Stateful, Styled, div, prelude::*,
-    px, svg,
+    AnyElement, App, Context, Div, MouseButton, Stateful, Styled, div, prelude::*, px, svg,
 };
 
 use crate::i18n;
@@ -35,7 +35,7 @@ struct CardRenderContext<'a> {
     projection: &'a JsonGraphProjection,
     layout: &'a GraphLayout,
     palette: JsonGraphPalette,
-    font_family: SharedString,
+    font_spec: ResolvedGpuiFont,
     node_by_id: HashMap<&'a str, usize>,
     branch_by_index: HashMap<usize, Option<usize>>,
 }
@@ -46,7 +46,7 @@ pub fn render_visible_cards(
     projection: &JsonGraphProjection,
     layout: &GraphLayout,
     palette: JsonGraphPalette,
-    font_family: SharedString,
+    font_spec: ResolvedGpuiFont,
     viewport_size: (f32, f32),
     cx: &mut Context<StructuredSurfaceView>,
 ) -> Vec<Stateful<Div>> {
@@ -67,7 +67,7 @@ pub fn render_visible_cards(
         projection,
         layout,
         palette,
-        font_family,
+        font_spec,
         node_by_id,
         branch_by_index,
     };
@@ -167,7 +167,12 @@ fn render_card(
             palette.card_border
         })
         .bg(palette.card_bg)
-        .font_family(render_ctx.font_family.clone())
+        .when_some(render_ctx.font_spec.family.clone(), |el, family| {
+            el.font_family(family)
+        })
+        .when_some(render_ctx.font_spec.fallbacks.clone(), |el, fallbacks| {
+            el.font_fallbacks(fallbacks)
+        })
         .overflow_hidden()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(

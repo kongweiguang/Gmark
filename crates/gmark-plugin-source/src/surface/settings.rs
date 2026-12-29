@@ -8,7 +8,7 @@
 
 use gmark_application::{EditorSettingsState, normalize_editor_font_family};
 use gmark_source_tools::{SourceLanguage, format_source};
-use gmark_ui::text::source_monospace_font_family;
+use gmark_ui::text::{ResolvedGpuiFont, resolve_gpui_font_stack, source_monospace_font_family};
 use gpui::{Context, Global, SharedString, Task};
 
 use super::SourceSurfaceView;
@@ -104,18 +104,28 @@ impl SourceSurfaceView {
         cx.notify();
     }
 
-    /// Resolves the effective monospace font family for source rendering and width measurement.
+    /// 解析源码渲染、结构化视图与宽度测量共用的主字体及有序回退链。
     ///
-    /// Uses `editor_settings.editor_font_family` when configured, falling back to the platform
-    /// monospace default when empty.
+    /// 当 `editor_font_family` 留空时将主字体回落到平台默认等宽字体并保持 `fallbacks` 为
+    /// `None`，避免未配置回退字体时额外构造 DirectWrite 回退表。
+    #[must_use]
+    pub fn resolved_font_spec(&self) -> ResolvedGpuiFont {
+        let mut spec = resolve_gpui_font_stack(&self.editor_settings.editor_font_family);
+        if spec.family.is_none() {
+            spec.family = Some(SharedString::from(source_monospace_font_family()));
+        }
+        spec
+    }
+
+    /// Resolves the effective monospace primary font family for source rendering and measurement.
+    ///
+    /// Delegates to [`Self::resolved_font_spec`] so callers needing only the primary family stay
+    /// consistent with multi-font fallback parsing.
     #[must_use]
     pub fn resolved_font_family(&self) -> SharedString {
-        let configured = self.editor_settings.editor_font_family.trim();
-        if configured.is_empty() {
-            SharedString::from(source_monospace_font_family())
-        } else {
-            SharedString::from(configured.to_owned())
-        }
+        self.resolved_font_spec()
+            .family
+            .unwrap_or_else(|| SharedString::from(source_monospace_font_family()))
     }
 
     /// Applies built-in source formatting before saving when `format_on_save` is enabled.

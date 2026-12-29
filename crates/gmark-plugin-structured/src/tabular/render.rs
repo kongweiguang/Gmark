@@ -10,10 +10,11 @@
 use std::sync::Arc;
 
 use gmark_config::ResolvedVisualPreferences;
+use gmark_ui::text::ResolvedGpuiFont;
 use gmark_ui::theme::{SurfaceKind, ThemeColors, ThemeTypography};
 use gpui::{
-    Context, Div, ScrollEvent, SharedString, Stateful, Styled, Window, canvas, div, prelude::*, px,
-    svg, uniform_list,
+    Context, Div, ScrollEvent, Stateful, Styled, Window, canvas, div, prelude::*, px, svg,
+    uniform_list,
 };
 
 use crate::i18n;
@@ -31,7 +32,7 @@ pub struct TabularRenderStyle<'a> {
     pub read_only: bool,
     pub colors: &'a ThemeColors,
     pub typography: &'a ThemeTypography,
-    pub font_family: SharedString,
+    pub font_spec: ResolvedGpuiFont,
     pub prefs: ResolvedVisualPreferences,
 }
 
@@ -47,7 +48,7 @@ pub fn render_tabular_panel(
         read_only,
         colors,
         typography,
-        font_family,
+        font_spec,
         prefs,
     } = style;
     let text_size = typography.text_size.clamp(10.0, 40.0);
@@ -74,13 +75,13 @@ pub fn render_tabular_panel(
         cell_font_size,
         gutter_font_size,
         colors,
-        font_family: &font_family,
+        font_spec: &font_spec,
     };
     let header_row = (total_cols > 0)
         .then(|| render_header_strip(state, &slice, &headers, content_mat, header_style, cx));
 
     let list_colors = colors.clone();
-    let list_font_family = font_family;
+    let list_font_spec = font_spec;
     let body_el = if visible_rows == 0 {
         let mut empty = div()
             .id("structured-tabular-empty")
@@ -149,7 +150,7 @@ pub fn render_tabular_panel(
                     cell_font_size,
                     gutter_font_size,
                     colors: &list_colors,
-                    font_family: &list_font_family,
+                    font_spec: &list_font_spec,
                 };
                 range
                     .filter_map(|display_row| {

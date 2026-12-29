@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gmark_config::{
-    AppDirs, AppPreferences, normalize_editor_content_width, normalize_editor_font_size,
-    normalize_editor_line_height_percent, read_app_preferences_with_dirs,
-    save_app_preferences_with_dirs,
+    AppDirs, AppPreferences, normalize_editor_content_width, normalize_editor_font_family,
+    normalize_editor_font_size, normalize_editor_line_height_percent,
+    read_app_preferences_with_dirs, save_app_preferences_with_dirs,
 };
 use gpui::{App, BorrowAppContext as _, Global};
 
@@ -476,6 +476,7 @@ fn make_persist_callback(
 }
 
 fn normalize_preferences(prefs: &mut AppPreferences) {
+    prefs.editor_font_family = normalize_editor_font_family(&prefs.editor_font_family);
     prefs.editor_font_size = normalize_editor_font_size(prefs.editor_font_size);
     prefs.editor_line_height_percent =
         normalize_editor_line_height_percent(prefs.editor_line_height_percent);

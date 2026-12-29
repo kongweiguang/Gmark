@@ -10,11 +10,11 @@ use gmark_application::perf::{
     store_input_to_gpui_paint, take_input_to_gpui_paint_for_target,
 };
 use gmark_application::settings::{
-    EditorSettingsState, MAX_EDITOR_CONTENT_WIDTH, MAX_EDITOR_FONT_FAMILY_CHARS,
+    EditorFontStack, EditorSettingsState, MAX_EDITOR_CONTENT_WIDTH, MAX_EDITOR_FONT_FAMILY_CHARS,
     MAX_EDITOR_FONT_SIZE, MAX_EDITOR_LINE_HEIGHT_PERCENT, MIN_EDITOR_CONTENT_WIDTH,
-    MIN_EDITOR_FONT_SIZE, MIN_EDITOR_LINE_HEIGHT_PERCENT, normalize_editor_content_width,
-    normalize_editor_font_family, normalize_editor_font_size, normalize_editor_line_height_percent,
-    normalize_markdown_style_id,
+    MIN_EDITOR_FONT_SIZE, MIN_EDITOR_LINE_HEIGHT_PERCENT, ResolvedFontSpec,
+    normalize_editor_content_width, normalize_editor_font_family, normalize_editor_font_size,
+    normalize_editor_line_height_percent, normalize_markdown_style_id,
 };
 use gmark_config::{
     AppPreferences, AttachmentDisplayMode, DEFAULT_MARKDOWN_STYLE_ID, ExportEnginePreference,
@@ -76,12 +76,23 @@ fn settings_normalizers_clamp_step_and_strip_control_chars() {
         MAX_EDITOR_CONTENT_WIDTH
     );
 
+    assert_eq!(MAX_EDITOR_FONT_FAMILY_CHARS, 256);
     let cleaned = normalize_editor_font_family("  JetBrains\tMono\n  ");
     assert_eq!(cleaned, "JetBrainsMono");
     let overlong = "a".repeat(MAX_EDITOR_FONT_FAMILY_CHARS + 20);
     assert_eq!(
         normalize_editor_font_family(&overlong).chars().count(),
         MAX_EDITOR_FONT_FAMILY_CHARS
+    );
+
+    let font_stack =
+        EditorFontStack::parse("Liga SFMono Nerd Font,'LXGW WenKai Mono Medium', monospace");
+    assert_eq!(
+        font_stack.resolve_for_platform("Consolas", "Segoe UI", "Georgia"),
+        ResolvedFontSpec {
+            primary: Some("Liga SFMono Nerd Font".to_owned()),
+            fallbacks: vec!["LXGW WenKai Mono Medium".to_owned(), "Consolas".to_owned()],
+        }
     );
 
     let prefs = AppPreferences {

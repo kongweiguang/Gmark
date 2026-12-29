@@ -136,13 +136,15 @@ pub(super) fn prepare_sticky_header(
         let ms_typo = &config.theme.markdown_style.typography;
         let ms_blocks = &config.theme.markdown_style.blocks;
         let metrics = TableLayoutMetrics::from_theme(config.theme, config.show_table_headers);
+        let editor_font =
+            crate::markdown::table::layout::effective_editor_font_spec(config.theme, cx);
         let signature = TableHeaderHeightSignature::from_inputs(
             column_widths.as_ref(),
             block.table_header_generation,
             metrics,
             ms_typo.text_line_height,
             ms_blocks.table_cell_min_height,
-            TableHeaderHeightSignature::compute_font_hash(window, config.theme),
+            TableHeaderHeightSignature::compute_font_hash(&editor_font, config.theme, window),
             window.scale_factor(),
         );
         let cached_height = block

@@ -4,6 +4,7 @@
 //! line operations, and zero-reshape syntax-decoration layout caching.
 
 mod cursor_blink;
+pub mod font_stack;
 pub mod ime;
 mod ime_codec;
 pub mod input;
@@ -25,6 +26,10 @@ mod source_line_quads;
 
 pub use cursor_blink::{
     CURSOR_BLINK_INTERVAL, cursor_opacity_for_elapsed, should_run_cursor_blink,
+};
+pub use font_stack::{
+    ResolvedGpuiFont, resolve_gpui_code_font_stack, resolve_gpui_font_stack,
+    system_serif_font_family,
 };
 pub use ime::{
     ImeCommitOutcome, ImeComposition, ImeCompositionOwner, ImeCompositionState, ImeEndOutcome,

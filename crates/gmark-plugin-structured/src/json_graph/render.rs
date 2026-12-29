@@ -6,11 +6,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use gmark_config::ResolvedVisualPreferences;
+use gmark_ui::text::ResolvedGpuiFont;
 use gmark_ui::theme::{SurfaceKind, ThemeColors, ThemeTypography};
 use gpui::{
     AnyElement, Bounds, Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder,
-    PinchEvent, Pixels, ScrollEvent, SharedString, Stateful, Styled, WeakEntity, Window, canvas,
-    div, point, prelude::*, px,
+    PinchEvent, Pixels, ScrollEvent, Stateful, Styled, WeakEntity, Window, canvas, div, point,
+    prelude::*, px,
 };
 
 use crate::i18n;
@@ -31,7 +32,7 @@ pub struct JsonGraphRenderStyle<'a> {
     pub read_only: bool,
     pub colors: &'a ThemeColors,
     pub typography: &'a ThemeTypography,
-    pub font_family: SharedString,
+    pub font_spec: ResolvedGpuiFont,
     pub prefs: ResolvedVisualPreferences,
 }
 
@@ -46,7 +47,7 @@ pub fn render_json_graph_panel(
         read_only,
         colors,
         typography,
-        font_family,
+        font_spec,
         prefs,
     } = style;
     state.set_typography(typography.text_size, typography.text_line_height);
@@ -124,7 +125,7 @@ pub fn render_json_graph_panel(
             snapshot.projection(),
             &layout,
             palette,
-            font_family,
+            font_spec,
             (viewport_w, viewport_h),
             cx,
         );

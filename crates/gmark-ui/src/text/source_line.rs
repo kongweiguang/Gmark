@@ -38,6 +38,7 @@ pub struct SourceLine {
     pub(super) read_only: bool,
     pub(super) soft_wrap: bool,
     pub(super) show_line_numbers: bool,
+    pub(super) inherit_host_font: bool,
     pub(super) layout_identity: Option<SourceLayoutIdentity>,
     pub(super) syntax_language: Option<&'static str>,
     pub(super) syntax_context: Option<SourceSyntaxContext>,
@@ -105,6 +106,7 @@ impl SourceLine {
             read_only: false,
             soft_wrap: false,
             show_line_numbers: false,
+            inherit_host_font: false,
             layout_identity: None,
             syntax_language: None,
             syntax_context: None,
@@ -332,6 +334,18 @@ impl SourceLine {
         }
         self.show_line_numbers = show;
         cx.notify();
+    }
+
+    /// When `true`, `SourceLine` inherits `font_family` and `font_fallbacks` from its host container
+    /// instead of overriding them with the platform default monospace font.
+    pub fn set_inherit_host_font(&mut self, inherit: bool) {
+        self.inherit_host_font = inherit;
+    }
+
+    /// Returns `true` when this line inherits its font stack from the enclosing host container.
+    #[must_use]
+    pub fn inherits_host_font(&self) -> bool {
+        self.inherit_host_font
     }
 
     /// Updates syntax highlighting metadata and spans without invalidating shaped text layout.

@@ -551,7 +551,7 @@ impl SourceSurfaceView {
             .fold(0.0_f32, f32::max);
         self.sticky_overlay_height_px = overlay_height;
 
-        let font_family = self.resolved_font_family();
+        let font_spec = self.resolved_font_spec();
         let theme = cx.global::<ThemeManager>().current_arc();
         let colors = theme.colors.clone();
         let visual_prefs = cx
@@ -693,7 +693,10 @@ impl SourceSurfaceView {
             .left_0()
             .right_0()
             .h(px(overlay_height + 1.0))
-            .font_family(font_family)
+            .when_some(font_spec.family, |el, family| el.font_family(family))
+            .when_some(font_spec.fallbacks, |el, fallbacks| {
+                el.font_fallbacks(fallbacks)
+            })
             .bg(style.source_bg)
             .border_b(px(1.0))
             .border_color(style.gutter.separator_color)

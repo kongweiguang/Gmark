@@ -300,7 +300,7 @@ impl ConflictDiffTabView {
                         .start
                         .min(display_source_lines(&draft_text).len().saturating_sub(1)),
                 };
-                self.scroll_editor_to_line(&draft_text, target_line, window);
+                self.scroll_editor_to_line(&draft_text, target_line, window, cx);
             }
             cx.notify();
         }
@@ -313,6 +313,7 @@ impl ConflictDiffTabView {
         text: &str,
         line_index: usize,
         window: &mut Window,
+        cx: &App,
     ) {
         let small_size = self.last_small_size;
         let row_height = diff_row_height(small_size);
@@ -323,7 +324,13 @@ impl ConflictDiffTabView {
         let gutter_width = source_line_number_gutter_width(hard_line_count, font_size_px);
         let target_y = if editor_width > 1.0 && !text.is_empty() {
             let wrap_width = (editor_width - f32::from(gutter_width)).max(1.0);
-            let style_font = font(source_monospace_font_family());
+            let font_spec = diff_editor_font_spec(cx);
+            let default_font = window.text_style().font();
+            let style_font = Font {
+                family: font_spec.family.unwrap_or(default_font.family),
+                fallbacks: font_spec.fallbacks.or(default_font.fallbacks),
+                ..default_font
+            };
             let run = TextRun {
                 len: text.len(),
                 font: style_font,

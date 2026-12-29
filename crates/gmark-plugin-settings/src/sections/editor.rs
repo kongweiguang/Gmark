@@ -11,11 +11,12 @@ use gmark_application::settings::{
     MAX_EDITOR_CONTENT_WIDTH, MAX_EDITOR_FONT_SIZE, MAX_EDITOR_LINE_HEIGHT_PERCENT,
     MIN_EDITOR_CONTENT_WIDTH, MIN_EDITOR_FONT_SIZE, MIN_EDITOR_LINE_HEIGHT_PERCENT,
 };
-use gmark_ui::theme::{SurfaceKind, Theme, workbench::ResolvedVisualPreferences};
+use gmark_ui::theme::{Theme, workbench::ResolvedVisualPreferences};
 use gpui::*;
 
 use crate::i18n::SettingsI18n;
 use crate::model::matches_query;
+use crate::sections::font_picker::render_font_family_section;
 use crate::state::SettingsView;
 use crate::ui::{
     PresetPill, StepperSpec, settings_block, settings_row, settings_switch_row,
@@ -34,8 +35,6 @@ pub(crate) fn render(
     i18n: &SettingsI18n,
     cx: &Context<SettingsView>,
 ) -> Vec<AnyElement> {
-    let wb = &theme.colors.workbench;
-    let solid = wb.material(SurfaceKind::Solid, visual_prefs);
     let prefs = &view.preferences;
     let mut blocks = Vec::new();
 
@@ -43,31 +42,22 @@ pub(crate) fn render(
     let mut typo_rows = Vec::new();
     let label_font = i18n.text("label_font_family");
     let desc_font = i18n.text("desc_font_family");
-    if matches_query(query, &[&label_font, &desc_font, "font family 字体"]) {
-        let input_host = div()
-            .w(px(220.0))
-            .max_w_full()
-            .px(px(8.0))
-            .py(px(5.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(solid.border)
-            .bg(wb.input_surface)
-            .flex()
-            .items_center()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .child(view.font_family_input.clone()),
-            );
-        typo_rows.push(settings_row(
-            "settings-row-font-family",
-            Some("icon/ui/type.svg"),
+    if matches_query(
+        query,
+        &[
+            &label_font,
+            &desc_font,
+            "font family fallback 回退 字体链 微软雅黑 落霞孤鹜 字体",
+        ],
+    ) {
+        typo_rows.push(render_font_family_section(
+            view,
             label_font,
-            Some(desc_font.into()),
-            input_host.into_any_element(),
+            desc_font,
             theme,
+            visual_prefs,
+            i18n,
+            cx,
         ));
     }
 

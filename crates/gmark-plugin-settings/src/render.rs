@@ -60,17 +60,33 @@ impl Render for SettingsView {
                     if this.open_select_id.is_some() {
                         this.close_select(cx);
                         cx.stop_propagation();
+                    } else if this.font_picker_open {
+                        this.close_font_picker(cx);
+                        cx.stop_propagation();
                     } else {
                         cx.propagate();
                     }
                 },
             ))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && this.open_select_id.is_some() {
-                    this.close_select(cx);
-                    cx.stop_propagation();
+                if event.keystroke.key == "escape" {
+                    if this.open_select_id.is_some() {
+                        this.close_select(cx);
+                        cx.stop_propagation();
+                    } else if this.font_picker_open {
+                        this.close_font_picker(cx);
+                        cx.stop_propagation();
+                    }
                 }
             }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _window, cx| {
+                    if this.font_picker_open {
+                        this.close_font_picker(cx);
+                    }
+                }),
+            )
             .size_full()
             .flex()
             .flex_row()

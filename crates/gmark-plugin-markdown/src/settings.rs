@@ -4,6 +4,7 @@
 
 use gmark_application::EditorSettingsState;
 use gmark_config::{MediaDisplayPreferences, ResourceInsertBehavior};
+use gmark_ui::text::{ResolvedGpuiFont, resolve_gpui_font_stack};
 use gpui::{App, BorrowAppContext as _, Global, SharedString};
 
 /// 挂在 GPUI `App` 全局槽中的 Markdown 编辑器设置快照。
@@ -121,12 +122,22 @@ impl MarkdownEditorSettings {
             .unwrap_or(ResourceInsertBehavior::CopyToAssetsFolder)
     }
 
-    /// 读取规范化后的编辑器字体族；为空字符串时返回 `None` 以沿用主题默认字体。
+    /// 读取未经拆分的原始编辑器字体配置串，供代码块与只读链路合并回退链使用。
+    #[must_use]
+    pub fn raw_editor_font_family(cx: &App) -> String {
+        Self::current(cx).editor_font_family
+    }
+
+    /// 将当前编辑器字体配置解析为 GPUI 主字体族与回退链组合。
+    #[must_use]
+    pub fn editor_font_spec(cx: &App) -> ResolvedGpuiFont {
+        resolve_gpui_font_stack(&Self::current(cx).editor_font_family)
+    }
+
+    /// 读取规范化后的编辑器主字体族；为空字符串时返回 `None` 以沿用主题默认字体。
     #[must_use]
     pub fn editor_font_family(cx: &App) -> Option<SharedString> {
-        let configured = Self::current(cx).editor_font_family;
-        let trimmed = configured.trim();
-        (!trimmed.is_empty()).then(|| SharedString::from(trimmed.to_owned()))
+        Self::editor_font_spec(cx).family
     }
 
     /// 是否开启本地离线拼写检查。

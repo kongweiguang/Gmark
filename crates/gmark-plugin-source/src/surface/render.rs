@@ -419,7 +419,7 @@ impl SourceSurfaceView {
         style: SourceRowStyle,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let font_family = self.resolved_font_family();
+        let font_spec = self.resolved_font_spec();
         let deferred_autoscroll = Rc::new(Cell::new(false));
         let weak_self = cx.weak_entity();
         let mut list = uniform_list(
@@ -467,7 +467,10 @@ impl SourceSurfaceView {
             ),
         )
         .track_scroll(&self.scroll_handle)
-        .font_family(font_family)
+        .when_some(font_spec.family, |el, family| el.font_family(family))
+        .when_some(font_spec.fallbacks, |el, fallbacks| {
+            el.font_fallbacks(fallbacks)
+        })
         .size_full()
         .pb(px(self.scrollbars.last_bottom_padding_px))
         .bg(style.source_bg);
@@ -604,7 +607,7 @@ impl SourceSurfaceView {
         let rendered = Rc::new(RefCell::new(BTreeSet::new()));
         let deferred = Rc::new(Cell::new(false));
         let weak_self = cx.weak_entity();
-        let font_family = self.resolved_font_family();
+        let font_spec = self.resolved_font_spec();
         gpui::list(
             self.wrapped_list_state.clone(),
             cx.processor(move |this, index: usize, window, cx| {
@@ -660,7 +663,10 @@ impl SourceSurfaceView {
                 this.render_source_row(line, metrics, style, cx)
             }),
         )
-        .font_family(font_family)
+        .when_some(font_spec.family, |el, family| el.font_family(family))
+        .when_some(font_spec.fallbacks, |el, fallbacks| {
+            el.font_fallbacks(fallbacks)
+        })
         .size_full()
         .pb(px(self.scrollbars.last_bottom_padding_px))
         .bg(style.source_bg)
