@@ -5,6 +5,8 @@
 //! 独立拆出以保持 `editor.rs` 精简；全部色彩统一经 `theme.colors.workbench` 与
 //! `wb.material(SurfaceKind::..., visual_prefs)` 解析，所有容器允许在 `680x620` 窄窗内自然折行。
 
+use std::collections::HashSet;
+
 use gmark_application::settings::EditorFontStack;
 use gmark_ui::{
     controls::ui_tooltip,
@@ -12,13 +14,14 @@ use gmark_ui::{
     theme::{SurfaceKind, Theme, workbench::ResolvedVisualPreferences},
 };
 use gpui::{prelude::FluentBuilder, *};
-use gpui_kit::component::scroll::ScrollableElement as _;
 
 use crate::i18n::SettingsI18n;
 use crate::state::SettingsView;
 
-/// 系统字体选择器中最多同时渲染的已安装字体条目数，避免庞大字体库造成首帧卡顿。
-const MAX_PICKER_INSTALLED_ITEMS: usize = 120;
+/// 系统字体选择器虚拟列表单行固定高度（px），与 `uniform_list` 偏移计算严格一致。
+const PICKER_ROW_HEIGHT: f32 = 28.0;
+/// 系统字体选择器虚拟列表视口最大高度（px），在 `680x620` 窄窗内保持紧凑且可滚动。
+const PICKER_LIST_MAX_HEIGHT: f32 = 184.0;
 /// 通用 CSS 字体族快捷选项，按使用频率排列。
 const GENERIC_FONT_FAMILIES: [&str; 3] = ["monospace", "sans-serif", "serif"];
 
@@ -33,22 +36,16 @@ pub(crate) fn render_font_family_section(
     cx: &Context<SettingsView>,
 ) -> AnyElement {
     let wb = &theme.colors.workbench;
-    let solid = wb.material(SurfaceKind::Solid, visual_prefs);
     let raw_font = &view.preferences.editor_font_family;
     let stack = EditorFontStack::parse(raw_font);
     let has_value = !raw_font.trim().is_empty();
 
     let clear_tooltip: SharedString = i18n.text("font_stack_clear").into();
+    // `TextInput` 自带边框与 `wb.input_surface` 背景，外层仅做横向布局对齐避免双层描边。
     let input_host = div()
         .w(px(300.0))
         .max_w_full()
         .min_w(px(0.0))
-        .px(px(8.0))
-        .py(px(5.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(solid.border)
-        .bg(wb.input_surface)
         .flex()
         .items_center()
         .gap(px(6.0))
@@ -198,8 +195,9 @@ fn render_chips_strip(
         let is_primary = index == 0;
         let can_left = index > 0;
         let can_right = index + 1 < total;
-        let is_missing =
-            !EditorFontStack::is_generic_keyword(family) && !text_system.has_font_family(family);
+        let is_missing = !EditorFontStack::is_mapped_generic_keyword(family)
+            && (EditorFontStack::is_generic_keyword(family)
+                || !text_system.has_font_family(family));
 
         let chip_id = format!("settings-font-chip-{index}");
         let chip_selector = chip_id.clone();
@@ -268,9 +266,12 @@ fn render_chips_strip(
                     .child(family.clone()),
             )
             .when(is_missing, |row| {
+                let missing_id = format!("settings-font-missing-{index}");
+                let missing_selector = missing_id.clone();
                 row.child(
                     div()
-                        .id(SharedString::from(format!("settings-font-missing-{index}")))
+                        .id(SharedString::from(missing_id))
+                        .debug_selector(move || missing_selector.clone())
                         .flex_shrink_0()
                         .flex()
                         .items_center()
@@ -392,23 +393,23 @@ fn render_picker_panel(
         .filter(|kw| needle.is_empty() || kw.to_ascii_lowercase().contains(&needle))
         .collect();
 
-    let matching_installed: Vec<&SharedString> = view
+    let filtered_installed: Vec<SharedString> = view
         .installed_fonts_cache
         .as_deref()
         .unwrap_or(&[])
         .iter()
         .filter(|name| needle.is_empty() || name.to_ascii_lowercase().contains(&needle))
-        .collect();
-    let total_matching = matching_installed.len();
-    let filtered_installed: Vec<SharedString> = matching_installed
-        .into_iter()
-        .take(MAX_PICKER_INSTALLED_ITEMS)
         .cloned()
         .collect();
-    let shown_installed = filtered_installed.len();
+    let active_fonts: HashSet<String> = stack
+        .entries()
+        .iter()
+        .map(|entry| entry.to_ascii_lowercase())
+        .collect();
 
     let is_empty = filtered_generics.is_empty() && filtered_installed.is_empty();
 
+    // `TextInput` 自带边框与 `wb.input_surface` 背景，此处仅保留图标、输入框与清除按钮的横向排版。
     let search_bar = div()
         .w_full()
         .min_w(px(0.0))
@@ -419,12 +420,6 @@ fn render_picker_panel(
             div()
                 .w_full()
                 .min_w(px(0.0))
-                .px(px(8.0))
-                .py(px(5.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(solid.border)
-                .bg(wb.input_surface)
                 .flex()
                 .items_center()
                 .gap(px(6.0))
@@ -472,22 +467,21 @@ fn render_picker_panel(
         );
 
     let mut body = div()
-        .id("settings-font-picker-scroll")
-        .debug_selector(|| "settings-font-picker-scroll".to_owned())
         .w_full()
         .min_w(px(0.0))
-        .max_h(px(210.0))
         .px(px(8.0))
         .pb(px(8.0))
         .flex()
         .flex_col()
-        .gap(px(8.0))
-        .overflow_y_scrollbar();
+        .gap(px(8.0));
 
     if is_empty {
         body = body.child(
             div()
-                .id("settings-font-picker-empty")
+                .id("settings-font-picker-scroll")
+                .debug_selector(|| "settings-font-picker-scroll".to_owned())
+                .w_full()
+                .min_w(px(0.0))
                 .py(px(16.0))
                 .flex()
                 .items_center()
@@ -562,6 +556,7 @@ fn render_picker_panel(
             }
             body = body.child(
                 div()
+                    .flex_shrink_0()
                     .flex()
                     .flex_col()
                     .gap(px(5.0))
@@ -577,92 +572,106 @@ fn render_picker_panel(
         }
 
         if !filtered_installed.is_empty() {
-            let mut list = div().w_full().min_w(px(0.0)).flex().flex_col().gap(px(2.0));
-            for (idx, name) in filtered_installed.into_iter().enumerate() {
-                let already_added = in_stack(name.as_ref());
-                let name_for_click = name.clone();
-                let item_id = format!("settings-font-picker-item-{idx}");
-                list = list.child(
-                    div()
-                        .id(SharedString::from(item_id))
-                        .w_full()
-                        .min_w(px(0.0))
-                        .px(px(8.0))
-                        .py(px(5.0))
-                        .rounded(px(5.0))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .cursor_pointer()
-                        .bg(if already_added {
-                            wb.accent_soft
-                        } else {
-                            elevated.background.opacity(0.0)
-                        })
-                        .when(!already_added, |el| {
-                            el.hover(move |s| s.bg(wb.control_hover))
-                        })
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _window, cx| {
-                                this.toggle_font_in_stack(name_for_click.as_ref(), cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .child(
+            let item_count = filtered_installed.len();
+            let list_height = (item_count as f32 * PICKER_ROW_HEIGHT).min(PICKER_LIST_MAX_HEIGHT);
+            let transparent_bg = elevated.background.opacity(0.0);
+            let accent_soft = wb.accent_soft;
+            let control_hover = wb.control_hover;
+            let text_primary = wb.text_primary;
+            let text_secondary = wb.text_secondary;
+            let accent = wb.accent;
+
+            let mut list = uniform_list(
+                ("settings-font-picker-list", cx.entity().entity_id()),
+                item_count,
+                cx.processor(move |_this, range: std::ops::Range<usize>, _window, cx| {
+                    let mut rows = Vec::with_capacity(range.len());
+                    for idx in range {
+                        let Some(name) = filtered_installed.get(idx) else {
+                            continue;
+                        };
+                        let name_value = name.clone();
+                        let name_for_click = name.clone();
+                        let already_added = active_fonts.contains(&name.to_ascii_lowercase());
+                        let item_id = format!("settings-font-picker-item-{idx}");
+                        let item_selector = item_id.clone();
+                        rows.push(
                             div()
-                                .flex_1()
+                                .id(SharedString::from(item_id))
+                                .debug_selector(move || item_selector.clone())
+                                .w_full()
                                 .min_w(px(0.0))
-                                .truncate()
-                                .text_xs()
-                                .text_color(if already_added {
-                                    wb.text_secondary
+                                .h(px(PICKER_ROW_HEIGHT))
+                                .px(px(8.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .cursor_pointer()
+                                .bg(if already_added {
+                                    accent_soft
                                 } else {
-                                    wb.text_primary
+                                    transparent_bg
                                 })
-                                .child(name),
-                        )
-                        .when(already_added, |row| {
-                            row.child(
-                                svg()
-                                    .path("icon/ui/check.svg")
-                                    .size(px(12.0))
-                                    .flex_shrink_0()
-                                    .text_color(wb.accent),
-                            )
-                        }),
-                );
-            }
+                                .when(!already_added, |el| el.hover(move |s| s.bg(control_hover)))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _window, cx| {
+                                        this.toggle_font_in_stack(name_for_click.as_ref(), cx);
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(if already_added {
+                                            text_secondary
+                                        } else {
+                                            text_primary
+                                        })
+                                        .child(name_value),
+                                )
+                                .when(already_added, |row| {
+                                    row.child(
+                                        svg()
+                                            .path("icon/ui/check.svg")
+                                            .size(px(12.0))
+                                            .flex_shrink_0()
+                                            .text_color(accent),
+                                    )
+                                })
+                                .into_any_element(),
+                        );
+                    }
+                    rows
+                }),
+            )
+            .size_full();
+            list.interactivity().base_style.restrict_scroll_to_axis = Some(true);
+
+            // 直接将虚拟化 `uniform_list` 置于显式高度容器中，避免外层 `overflow_y_scrollbar` 破坏按需渲染。
             body = body.child(
                 div()
+                    .id("settings-font-picker-scroll")
+                    .debug_selector(|| "settings-font-picker-scroll".to_owned())
+                    .w_full()
+                    .min_w(px(0.0))
                     .flex()
                     .flex_col()
                     .gap(px(5.0))
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(wb.text_tertiary)
                             .child(i18n.text("font_stack_installed_group")),
                     )
-                    .child(list)
-                    .when(total_matching > MAX_PICKER_INSTALLED_ITEMS, |group| {
-                        let hint = i18n
-                            .text("font_stack_truncated_hint")
-                            .replace("{shown}", &shown_installed.to_string())
-                            .replace("{total}", &total_matching.to_string());
-                        group.child(
-                            div()
-                                .id("settings-font-picker-truncated-hint")
-                                .debug_selector(|| "settings-font-picker-truncated-hint".to_owned())
-                                .px(px(8.0))
-                                .pt(px(2.0))
-                                .text_xs()
-                                .text_color(wb.text_tertiary)
-                                .child(hint),
-                        )
-                    }),
+                    .child(div().w_full().min_w(px(0.0)).h(px(list_height)).child(list)),
             );
         }
     }
@@ -672,7 +681,7 @@ fn render_picker_panel(
         .debug_selector(|| "settings-font-picker-panel".to_owned())
         .w_full()
         .max_w(px(440.0))
-        .max_h(px(260.0))
+        .max_h(px(320.0))
         .rounded(px(8.0))
         .border_1()
         .border_color(elevated.border)

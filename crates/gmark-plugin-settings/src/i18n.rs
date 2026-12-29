@@ -166,6 +166,10 @@ fn gradient_fallback(key: &str, is_zh: bool) -> Option<&'static str> {
             "当前显示前 {shown} / {total} 项，输入关键词可继续筛选",
             "Showing {shown} of {total} fonts — type to filter",
         ),
+        "font_stack_max_length_notice" => (
+            "字体链已达到 256 字符上限，超出部分未添加",
+            "Font list reached the 256-character limit; extra entries were ignored",
+        ),
         "font_stack_clear" => ("重置为系统默认", "Reset to system default"),
         "font_stack_primary_badge" => ("主", "Primary"),
         "font_stack_fallback_badge" => ("回退", "Fallback"),

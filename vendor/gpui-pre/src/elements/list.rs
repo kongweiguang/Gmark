@@ -13,7 +13,7 @@ use crate::{
     Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase, Edges,
     Element, EntityId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size, Style, StyleRefinement, Styled,
-    Window, point, px, size,
+    TextStyleRefinement, Window, point, px, size,
 };
 use collections::VecDeque;
 use refineable::Refineable as _;
@@ -235,6 +235,7 @@ struct ItemLayout {
 pub struct ListPrepaintState {
     hitbox: Hitbox,
     layout: LayoutItemsResponse,
+    text_style: Option<TextStyleRefinement>,
 }
 
 #[derive(Clone)]
@@ -1828,6 +1829,9 @@ impl Element for List {
 
         let mut style = Style::default();
         style.refine(&self.style);
+        // Capture and re-push the list's text style across prepaint and paint so
+        // item layout, measurement, and painting all inherit font_family/font_fallbacks.
+        let text_style = style.text_style().cloned();
 
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
 
@@ -1859,7 +1863,7 @@ impl Element for List {
         }
 
         let mut autoscroll = true;
-        let layout = loop {
+        let layout = window.with_text_style(text_style.clone(), |window| loop {
             match state.prepaint_items(
                 bounds,
                 padding,
@@ -1874,11 +1878,15 @@ impl Element for List {
                     autoscroll = false;
                 }
             }
-        };
+        });
 
         state.last_layout_bounds = Some(bounds);
         state.last_padding = Some(padding);
-        ListPrepaintState { hitbox, layout }
+        ListPrepaintState {
+            hitbox,
+            layout,
+            text_style,
+        }
     }
 
     fn paint(
@@ -1918,21 +1926,25 @@ impl Element for List {
             }
         });
 
-        window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            for item in &mut prepaint.layout.item_layouts {
-                item.element.paint(window, cx);
+        // Re-push the captured text style during paint so both visible and offscreen
+        // focused items resolve text with the same family and fallback chain as prepaint.
+        window.with_text_style(prepaint.text_style.clone(), |window| {
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                for item in &mut prepaint.layout.item_layouts {
+                    item.element.paint(window, cx);
+                }
+            });
+            if let Some(item) = prepaint.layout.offscreen_focused_item.as_mut() {
+                window.with_content_mask(
+                    Some(ContentMask {
+                        bounds: Bounds::default(),
+                    }),
+                    |window| {
+                        item.element.paint(window, cx);
+                    },
+                );
             }
         });
-        if let Some(item) = prepaint.layout.offscreen_focused_item.as_mut() {
-            window.with_content_mask(
-                Some(ContentMask {
-                    bounds: Bounds::default(),
-                }),
-                |window| {
-                    item.element.paint(window, cx);
-                },
-            );
-        }
     }
 }
 

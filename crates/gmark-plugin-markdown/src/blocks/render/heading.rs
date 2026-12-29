@@ -397,16 +397,18 @@ impl Block {
         };
 
         let ms_typo = &theme.markdown_style.typography;
-        // 样式包多字体标题声明 `fallbacks` 时合并用户编辑器字体，防止吞掉 CJK 回退链；
-        // 单字体标题保持 `None` 以继续继承外层编辑器的用户回退字体。
-        let heading_fallbacks = typography.font_spec.fallbacks.map(|heading_fb| {
+        // 只要标题设置了主字体族（无论单字体还是多字体），都必须合并用户编辑器字体及其回退链；
+        // 否则 GPUI/DirectWrite 只会按标题主字体匹配，吞掉外层编辑器的 CJK 回退链。
+        let heading_fallbacks = if typography.font_spec.family.is_some() {
             let editor_font_spec = resolve_heading_editor_font_spec(theme, cx);
             merge_heading_font_fallbacks(
                 typography.font_spec.family.as_deref(),
-                &heading_fb,
+                typography.font_spec.fallbacks.as_ref(),
                 &editor_font_spec,
             )
-        });
+        } else {
+            None
+        };
         focused_base
             .debug_selector(move || {
                 if marker.is_some() {
@@ -482,14 +484,12 @@ impl Block {
     }
 }
 
-/// 解析供多字体标题合并的用户编辑器字体规格（用户设置优先，其次主题正文字体）。
+/// 解析供标题合并的用户编辑器字体规格（复用统一入口，非空但无法解析时仍回落主题正文字体）。
 fn resolve_heading_editor_font_spec(theme: &Theme, cx: &App) -> gmark_ui::text::ResolvedGpuiFont {
-    let raw = crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx);
-    if !raw.trim().is_empty() {
-        let spec = gmark_ui::text::resolve_gpui_font_stack(&raw);
-        if spec.family.is_some() {
-            return spec;
-        }
+    let effective = crate::settings::MarkdownEditorSettings::effective_editor_font_raw(theme, cx);
+    let spec = gmark_ui::text::resolve_gpui_font_stack(&effective);
+    if spec.family.is_some() {
+        return spec;
     }
     gmark_ui::text::resolve_gpui_font_stack(
         theme
@@ -501,13 +501,13 @@ fn resolve_heading_editor_font_spec(theme: &Theme, cx: &App) -> gmark_ui::text::
     )
 }
 
-/// 在多字体标题样式包自身的回退链后追加用户编辑器字体（去重且排除标题主字体），
-/// 确保用户 CJK 回退字体不会被样式包覆盖。
+/// 在标题样式包自身的回退链后追加用户编辑器主字体与回退链（去重且排除标题主字体），
+/// 确保单字体与多字体标题都不会覆盖用户的 CJK 回退字体；仅合并结果为空时返回 `None`。
 fn merge_heading_font_fallbacks(
     heading_primary: Option<&str>,
-    heading_fallbacks: &FontFallbacks,
+    heading_fallbacks: Option<&FontFallbacks>,
     editor_font_spec: &gmark_ui::text::ResolvedGpuiFont,
-) -> FontFallbacks {
+) -> Option<FontFallbacks> {
     let primary = heading_primary.unwrap_or("");
     let mut merged = Vec::new();
     let mut push_unique = |candidate: &str| {
@@ -522,8 +522,10 @@ fn merge_heading_font_fallbacks(
             merged.push(candidate.to_owned());
         }
     };
-    for font in heading_fallbacks.fallback_list() {
-        push_unique(font);
+    if let Some(heading_fallbacks) = heading_fallbacks {
+        for font in heading_fallbacks.fallback_list() {
+            push_unique(font);
+        }
     }
     if let Some(editor_primary) = editor_font_spec.family.as_deref() {
         push_unique(editor_primary);
@@ -533,5 +535,9 @@ fn merge_heading_font_fallbacks(
             push_unique(font);
         }
     }
-    FontFallbacks::from_fonts(merged)
+    (!merged.is_empty()).then(|| FontFallbacks::from_fonts(merged))
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/blocks/render/heading.rs"]
+mod tests;

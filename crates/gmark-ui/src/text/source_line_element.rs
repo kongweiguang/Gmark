@@ -419,14 +419,37 @@ impl Element for SourceLineElement {
         let theme_identity = Arc::as_ptr(&theme) as usize;
         let underline_thickness_bits = theme.dimensions.underline_thickness.to_bits();
         let lines = Arc::clone(&prepaint.lines);
+        let fallback_font = window.text_style().font();
+        let fallback_font_size_bits = f32::from(font_size).to_bits();
+        let fallback_scale_bits = window.scale_factor().to_bits();
+        let layout_key = prepaint.cache_key.as_ref();
+        let cache_hit = prepaint.cache_hit;
 
         let decorated_lines = self.input.update(cx, |input, _cx| {
+            // Re-shaping changes glyph metrics, line breaks, and font stacks; clear any cached
+            // decorated `WrappedLine` snapshots before lookup so paint never serves stale runs.
+            if !cache_hit {
+                input.decoration_cache.clear();
+            }
             let Some(highlight) = input.syntax_highlight.clone() else {
                 return Vec::new();
             };
             let marked_range = input.ime.marked_range();
             let syntax_generation = input.syntax_generation;
             let base_color = prepaint.base_text_color;
+            let font = layout_key
+                .map(|key| key.font.clone())
+                .unwrap_or_else(|| fallback_font.clone());
+            let font_size_bits = layout_key
+                .map(|key| key.font_size_bits)
+                .unwrap_or(fallback_font_size_bits);
+            let scale_bits = layout_key
+                .map(|key| key.scale_bits)
+                .unwrap_or(fallback_scale_bits);
+            let wrap_width_bits = layout_key.and_then(|key| key.wrap_width_bits);
+            let soft_wrap = layout_key
+                .map(|key| key.soft_wrap)
+                .unwrap_or(input.soft_wrap);
             let mut byte_start = 0usize;
             let mut results = Vec::with_capacity(lines.len());
             for line in lines.iter() {
@@ -438,6 +461,11 @@ impl Element for SourceLineElement {
                     base_color,
                     marked_range: marked_range.clone(),
                     underline_thickness_bits,
+                    font: font.clone(),
+                    font_size_bits,
+                    scale_bits,
+                    wrap_width_bits,
+                    soft_wrap,
                 };
                 let ime = &input.ime;
                 let source_text = input.text.as_ref();

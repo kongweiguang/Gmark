@@ -170,45 +170,37 @@ impl EditorFontStack {
         out
     }
 
-    /// 判断名称是否为 CSS 通用字体族关键字（ASCII 大小写无关）。
+    /// 判断名称是否为可映射至平台具体默认字体的 CSS 通用关键字（ASCII 大小写无关，忽略首尾空白）。
+    ///
+    /// 仅覆盖 `resolve_for_platform` 实际映射的 7 个关键字；`cursive` 与 `fantasy` 无统一跨平台映射，
+    /// 因此不在本集合内，避免 UI 错误跳过缺失字体提示。
+    #[must_use]
+    pub fn is_mapped_generic_keyword(name: &str) -> bool {
+        classify_mapped_generic_keyword(name).is_some()
+    }
+
+    /// 判断名称是否为 CSS 通用字体族关键字（ASCII 大小写无关，供 Typst 等引擎剔除全部 CSS 关键字）。
     #[must_use]
     pub fn is_generic_keyword(name: &str) -> bool {
+        if Self::is_mapped_generic_keyword(name) {
+            return true;
+        }
         let trimmed = name.trim();
-        const KEYWORDS: &[&str] = &[
-            "monospace",
-            "ui-monospace",
-            "sans-serif",
-            "system-ui",
-            "ui-sans-serif",
-            "serif",
-            "ui-serif",
-            "cursive",
-            "fantasy",
-        ];
-        KEYWORDS
-            .iter()
-            .any(|keyword| trimmed.eq_ignore_ascii_case(keyword))
+        trimmed.eq_ignore_ascii_case("cursive") || trimmed.eq_ignore_ascii_case("fantasy")
     }
 
     /// 将 CSS 通用关键字映射为当前平台具体字体并再次去重，拆分出主字体与回退链。
+    ///
+    /// 与 [`Self::is_mapped_generic_keyword`] 共享 `classify_mapped_generic_keyword` 分类逻辑，防止两处集合漂移。
     #[must_use]
     pub fn resolve_for_platform(&self, mono: &str, sans: &str, serif: &str) -> ResolvedFontSpec {
         let mut resolved = Vec::with_capacity(self.entries.len());
         for entry in &self.entries {
-            let mapped = if entry.eq_ignore_ascii_case("monospace")
-                || entry.eq_ignore_ascii_case("ui-monospace")
-            {
-                mono.trim()
-            } else if entry.eq_ignore_ascii_case("sans-serif")
-                || entry.eq_ignore_ascii_case("system-ui")
-                || entry.eq_ignore_ascii_case("ui-sans-serif")
-            {
-                sans.trim()
-            } else if entry.eq_ignore_ascii_case("serif") || entry.eq_ignore_ascii_case("ui-serif")
-            {
-                serif.trim()
-            } else {
-                entry.as_str()
+            let mapped = match classify_mapped_generic_keyword(entry) {
+                Some(MappedGenericFamily::Monospace) => mono.trim(),
+                Some(MappedGenericFamily::SansSerif) => sans.trim(),
+                Some(MappedGenericFamily::Serif) => serif.trim(),
+                None => entry.as_str(),
             };
             if !mapped.is_empty() {
                 push_unique_ascii(&mut resolved, mapped.to_owned());
@@ -229,6 +221,30 @@ impl EditorFontStack {
             .filter(|entry| !Self::is_generic_keyword(entry))
             .cloned()
             .collect()
+    }
+}
+
+/// 可映射为平台默认字体槽位的 CSS 通用字体族分类。
+enum MappedGenericFamily {
+    Monospace,
+    SansSerif,
+    Serif,
+}
+
+/// 统一分类可映射的 CSS 通用字体族关键字，供缺失检测与平台解析共用唯一真值。
+fn classify_mapped_generic_keyword(name: &str) -> Option<MappedGenericFamily> {
+    let trimmed = name.trim();
+    if trimmed.eq_ignore_ascii_case("monospace") || trimmed.eq_ignore_ascii_case("ui-monospace") {
+        Some(MappedGenericFamily::Monospace)
+    } else if trimmed.eq_ignore_ascii_case("sans-serif")
+        || trimmed.eq_ignore_ascii_case("system-ui")
+        || trimmed.eq_ignore_ascii_case("ui-sans-serif")
+    {
+        Some(MappedGenericFamily::SansSerif)
+    } else if trimmed.eq_ignore_ascii_case("serif") || trimmed.eq_ignore_ascii_case("ui-serif") {
+        Some(MappedGenericFamily::Serif)
+    } else {
+        None
     }
 }
 

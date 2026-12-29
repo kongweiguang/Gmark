@@ -497,11 +497,12 @@ impl RenderedVirtualState {
         self.remeasure_rows(self.plan.row_indices_for_entity(entity_id));
     }
 
-    /// 字体、缩放或宽度预算变化时一次性重测全部行；宽度变化另有 ListState 自身失效保护。
+    /// 字体、缩放或宽度预算变化时一次性重测全部行；调用 `ListState::remeasure()` 按比例保留
+    /// 滚动锚点，避免字体或行高变化造成视口跳变；宽度变化另有 ListState 自身失效保护。
     pub(super) fn remeasure_all(&self) {
         let count = self.list_state.item_count();
         if count > 0 {
-            self.list_state.remeasure_items(0..count);
+            self.list_state.remeasure();
             self.remeasure_row_requests.set(
                 self.remeasure_row_requests
                     .get()

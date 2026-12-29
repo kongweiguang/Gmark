@@ -6,7 +6,7 @@
 
 - Upstream source revision: <https://github.com/zed-industries/zed/tree/f126950f9d3b62666f97437ae5d4ccac2272c4db/crates/gpui> (recorded in `vendor/gpui-pre/Cargo.toml` `[package.metadata.gpui-pre]`).
 - Crate: `gpui-pre` 0.3.14, Apache-2.0; upstream license files are kept in `vendor/gpui-pre/`.
-- Local changes are strictly limited to seven GMark requirements not yet present in upstream `gpui-pre 0.3.14`:
+- Local changes are strictly limited to eight GMark requirements not yet present in upstream `gpui-pre 0.3.14`:
   1. **Windows IME composition terminal protocol** (`src/input.rs`, `src/platform.rs`, `src/window.rs`):
      - Adds `CompositionEnd::{Committed, Cancelled}` and default lifecycle hooks `composition_started`, `composition_ended`, and `composition_finish_failed` on `EntityInputHandler`, `ElementInputHandler`, `InputHandler`, and `PlatformInputHandler`.
      - Adds `PlatformInputHandler::replace_text_in_range_delivered` (returning whether the target window was still alive) while leaving `replace_text_in_range` unchanged for non-Windows platform crates.
@@ -25,12 +25,16 @@
      - Normalizes end-anchored layouts (`!preserve_anchor`) in `StateInner::layout_items` and end-sentinel offsets in `ListState::scroll_to` so `scroll_to_end()`, `ListAlignment::Bottom`, `is_scrolled_to_end()`, and `scroll_px_offset_for_scrollbar()` agree on exact `scroll_max` even when `padding.top + padding.bottom >= viewport_height`.
      - Backfills visible items before `scroll_top.item_ix` when `padding.top` shifts rows downward, uses `bounds_for_item` first in `item_is_above_viewport`/`item_is_below_viewport`, accounts for vertical padding in `scroll_to_reveal_item`, `visible_range`, and `prepaint_items` autoscroll-down (`(height - padding.top).max(0)` on short viewports), and renders visible rows whenever `bounds.size.height > 0`.
      - Pre-paints and paints offscreen focused items outside the viewport under a zero-area `ContentMask` so focus/keyboard/IME remain active without painting into bottom padding, intercepting pointer hits, or breaking vertical bound monotonicity.
-  6. **Bottom-padding non-culling for uniform lists** (`src/elements/uniform_list.rs`):
+     - Captures `style.text_style().cloned()` on `ListPrepaintState` and re-pushes it via `window.with_text_style` around both `List::prepaint`'s `prepaint_items` loop and `List::paint`'s visible/offscreen item painting so list children inherit `font_family`/`font_fallbacks` across all three phases.
+  6. **Bottom-padding non-culling & measurement text-style propagation for uniform lists** (`src/elements/uniform_list.rs`):
      - Computes `last_visible_element_ix` from `(bounds.size.height - padding.top).max(0)` instead of `padded_bounds.size.height` so `padding.bottom` only adds EOF scroll clearance without culling visible rows mid-file, and explicitly clamps `first_visible_element_ix` at `0.0`.
+     - Pushes the computed `style.text_style()` via `window.with_text_style` around `measure_item` in both `UniformList::request_layout` (computed before `interactivity.request_layout` when `item_count > 0`) and `UniformList::prepaint` so measurement probes inherit `font_family`/`font_fallbacks`.
   7. **Single-owner custom window accessibility** (`src/platform.rs`, `src/app.rs`, `src/window.rs`, `src/window/a11y.rs`):
      - Adds `WindowAccessibility::{Default, Disabled, Custom(A11yCallbacks)}` so a caller can own semantic tree generation while GPUI exclusively owns the native adapter lifecycle.
      - Adds `App::open_window_with_accessibility` and `Window::update_custom_a11y_tree`; custom mode suppresses GPUI's competing element-tree publisher and callback tasks.
      - Wires `a11y_update_window_bounds()` on initialization, `bounds_changed`, and `set_client_inset`, gated by `!is_force_disabled()` so disabled windows never touch platform accessibility.
+  8. **Deferred draw `text_style_stack` restoration during paint** (`src/window.rs`):
+     - Mirrors `Window::prepaint_deferred_draws` in `Window::paint_deferred_draws` by cloning `deferred_draw.text_style_stack` before painting each deferred element and clearing `self.text_style_stack` after the loop so popovers, overlays, and other deferred subtrees keep their parent `font_family`/`font_fallbacks` during paint.
 - Regression command: `cargo test --locked -p gpui-pre --test line_precision`.
 - Custom accessibility regression: `cargo test --locked -p gpui-pre --test custom_a11y`.
 - Font fallback regression: `cargo test --locked -p gpui-pre --test font_fallback`.
@@ -57,9 +61,10 @@
   - Adds `A11yFocusState` parity for `WM_SETFOCUS`/`WM_KILLFOCUS` and menu & size-move loops, with `GetFocus()` seeding instead of foreground-window guesswork.
   - Defers contended focus/tree work through `flush_pending_a11y`, tears down adapters with close-time `a11y_closed`, and uses `ModalLoopBits` to reference-count the shared modal-loop timer.
 - Font fallback & DirectWrite resolution patch (`src/direct_write.rs`):
-  - Adds unified `resolve_matching_fonts_in_collection` covering DirectWrite fast path, cross-locale/case-insensitive family names, and property-based matching (`WIN32_FAMILY_NAME`, `FULL_NAME`, `PREFERRED_FAMILY_NAME`, `FAMILY_NAME`), preserving exact face weight/style for weight-suffixed names and returning canonical family names for `IDWriteFontFallbackBuilder::AddMapping`.
+  - Adds unified `resolve_matching_fonts_in_collection` covering DirectWrite fast path, cross-locale/case-insensitive family names, and property-based matching (`WIN32_FAMILY_NAME`, `FULL_NAME`, `PREFERRED_FAMILY_NAME`, `FAMILY_NAME`), returning `(fonts, canonical_family_name, matched_exact_face, preferred_index)` via `select_best_face_index` so exact/alias matches pick the closest `(style, weight)` face, keep `intrinsic_weight` when re-matching Win32 weight-suffixed aliases with italic/oblique styles, and keep `family_h` alive across `GetMatchingFonts2`.
+  - Stores `layout_stretch` on `FontInfo`, passes it to `CreateTextFormat` and `SetFontStretch`, and tries `preferred_index` first in `make_font_from_font_collection`.
   - Makes `generate_font_fallbacks` search `custom_font_collection` before `system_font_collection`, map `.SystemUIFont`, slice unicode ranges to `&unicode_ranges[..count as usize]`, skip individual failing fonts instead of aborting the chain, and only attach a custom fallback object when at least one mapping succeeded.
-  - Segments `layout_line_without_separators` into contiguous `fallback_key` runs, uses stored `layout_weight`/`layout_style`, and dynamically retries `GetLineMetrics` on `ERROR_INSUFFICIENT_BUFFER`.
+  - Segments `layout_line_without_separators` into contiguous `fallback_key` runs, uses stored `layout_weight`/`layout_style`/`layout_stretch`, computes `GetLineMetrics` after applying all runs so multi-run lines reflect taller subsequent runs without laying out twice, and dynamically retries `GetLineMetrics` on `ERROR_INSUFFICIENT_BUFFER`.
   - Registers DirectWrite-selected fallback `IDWriteFontFace3` instances directly in `DrawGlyphRun` without round-tripping through family-name lookup, adds index-0 fallback in `get_name`, and clears `font_to_font_id` inside `add_fonts`.
 - Regression command: `cargo test --locked -p gpui-pre-windows --lib ime_` and `cargo test --locked -p gpui-pre-windows --lib wheel_modifier_tests`.
 - Accessibility focus regression: `cargo test --locked -p gpui-pre-windows --lib a11y_focus`.

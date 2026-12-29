@@ -292,6 +292,7 @@ pub struct MarkdownView {
     pub(super) event_sink: Option<PaneItemEventSink>,
     pub(super) _source_subscription: Subscription,
     pub(super) _find_subscriptions: Vec<Subscription>,
+    pub(super) _subscriptions: Vec<Subscription>,
     pub(super) _shared_sync_task: Option<Task<()>>,
 }
 
@@ -492,9 +493,14 @@ impl MarkdownView {
             event_sink: config.event_sink,
             _source_subscription: source_subscription,
             _find_subscriptions: Vec::new(),
+            _subscriptions: Vec::new(),
             _shared_sync_task: None,
         };
 
+        // 监听全局编辑器设置变更（如字体族与回退链），实时触发重绘以同步排版缓存与行高重测。
+        view._subscriptions.push(
+            cx.observe_global::<crate::settings::MarkdownEditorSettings>(|_this, cx| cx.notify()),
+        );
         view.subscribe_find_and_goto_inputs(cx);
         view.init_reading_state();
         view.rebuild_projection_from_document(cx);

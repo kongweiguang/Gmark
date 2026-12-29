@@ -282,7 +282,18 @@ impl Element for UniformList {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let max_items = self.item_count;
-        let item_size = self.measure_item(None, window, cx);
+        // Measure outside `interactivity.request_layout`'s closure to avoid borrowing
+        // `self` twice, while still pushing the list's text style into the probe item.
+        let item_size = if self.item_count > 0 {
+            let style_for_measure = self
+                .interactivity
+                .compute_style(global_id, None, window, cx);
+            window.with_text_style(style_for_measure.text_style().cloned(), |window| {
+                self.measure_item(None, window, cx)
+            })
+        } else {
+            Size::default()
+        };
         let layout_id = self.interactivity.request_layout(
             global_id,
             inspector_id,
@@ -358,7 +369,11 @@ impl Element for UniformList {
             ListHorizontalSizingBehavior::Unconstrained
         );
 
-        let longest_item_size = self.measure_item(None, window, cx);
+        // Match `interactivity.prepaint` by pushing the list's text style for the
+        // measurement probe so measured row heights reflect the configured font.
+        let longest_item_size = window.with_text_style(style.text_style().cloned(), |window| {
+            self.measure_item(None, window, cx)
+        });
         let content_width = if can_scroll_horizontally {
             padded_bounds.size.width.max(longest_item_size.width)
         } else {

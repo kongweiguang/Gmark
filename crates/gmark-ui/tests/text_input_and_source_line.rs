@@ -16,7 +16,8 @@ use gmark_ui::{
     code_highlight::{CodeHighlightClass, CodeHighlightResult, CodeHighlightSpan},
     text::{
         SourceLayoutIdentity, SourceLine, SourceLineEvent, SourceLineHostAction, TextInput,
-        TextInputEvent, TextInputOptions, source_line_number_digits_width, text_input_host,
+        TextInputEvent, TextInputOptions, resolve_gpui_font_stack, source_line_number_digits_width,
+        source_monospace_font_family, text_input_host,
     },
     theme::{ThemeAppearance, ThemeManager, ThemePalette},
     visual_preferences::VisualPreferencesManager,
@@ -438,4 +439,111 @@ fn sample_rust_highlights(sample: &str) -> CodeHighlightResult {
             },
         ],
     }
+}
+
+struct FontStackSourceLineHarness {
+    line: Entity<SourceLine>,
+    font_family: gpui::SharedString,
+    font_fallbacks: gpui::FontFallbacks,
+}
+
+impl Render for FontStackSourceLineHarness {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .w(px(320.0))
+            .font_family(self.font_family.clone())
+            .font_fallbacks(self.font_fallbacks.clone())
+            .child(self.line.clone())
+    }
+}
+
+/// Ensures changing the host container's font family/fallback stack updates the shaped layout
+/// font on `SourceLine` and invalidates cached syntax-decorated `WrappedLine` snapshots.
+#[gpui::test]
+async fn source_line_font_stack_change_invalidates_decoration_cache(cx: &mut TestAppContext) {
+    init_ui_globals(cx);
+    let mono_default = source_monospace_font_family();
+    let stack_a =
+        resolve_gpui_font_stack("Liga SFMono Nerd Font, 'LXGW WenKai Mono Medium', monospace");
+    let stack_b = resolve_gpui_font_stack("JetBrains Mono, 'Sarasa Mono SC', monospace");
+    let sample = "fn compute_answer(value: usize) -> usize { value + 42 }";
+
+    let (view, cx) = cx.add_window_view(|_window, cx| {
+        let line = cx.new(|cx| {
+            let mut source = SourceLine::new(sample.to_owned(), cx);
+            source.set_inherit_host_font(true);
+            source.set_syntax_highlight(
+                Some("rust"),
+                None,
+                Some(Arc::new(sample_rust_highlights(sample))),
+                cx,
+            );
+            source
+        });
+        FontStackSourceLineHarness {
+            line,
+            font_family: stack_a.family.clone().expect("stack A primary"),
+            font_fallbacks: stack_a.fallbacks.clone().expect("stack A fallbacks"),
+        }
+    });
+
+    cx.run_until_parked();
+    let (recolor_before, misses_before) = view.read_with(cx, |view, cx| {
+        let source = view.line.read(cx);
+        let font = source
+            .cached_layout_font()
+            .expect("initial draw records layout font");
+        assert_eq!(font.family.as_ref(), "Liga SFMono Nerd Font");
+        assert_eq!(
+            font.fallbacks
+                .as_ref()
+                .expect("stack A fallbacks shaped")
+                .fallback_list(),
+            &[
+                "LXGW WenKai Mono Medium".to_owned(),
+                mono_default.to_owned(),
+            ]
+        );
+        let recolor_count = source.decoration_recolor_count();
+        assert!(
+            recolor_count >= 1,
+            "highlighted line must populate decoration cache"
+        );
+        (recolor_count, source.layout_cache_misses())
+    });
+
+    // Switch host font family and fallbacks to stack B; cached decorations for stack A must be dropped.
+    view.update_in(cx, |view, _window, cx| {
+        view.font_family = stack_b.family.clone().expect("stack B primary");
+        view.font_fallbacks = stack_b.fallbacks.clone().expect("stack B fallbacks");
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    view.read_with(cx, |view, cx| {
+        let source = view.line.read(cx);
+        let font = source
+            .cached_layout_font()
+            .expect("redrawn line records updated layout font");
+        assert_eq!(font.family.as_ref(), "JetBrains Mono");
+        assert_eq!(
+            font.fallbacks
+                .as_ref()
+                .expect("stack B fallbacks shaped")
+                .fallback_list(),
+            &["Sarasa Mono SC".to_owned(), mono_default.to_owned()]
+        );
+        assert!(
+            source.layout_cache_misses() > misses_before,
+            "changing font stack must reshape text layout ({misses_before} -> {})",
+            source.layout_cache_misses()
+        );
+        assert!(
+            source.decoration_recolor_count() > recolor_before,
+            "changing font stack must invalidate decoration cache ({recolor_before} -> {})",
+            source.decoration_recolor_count()
+        );
+    });
 }

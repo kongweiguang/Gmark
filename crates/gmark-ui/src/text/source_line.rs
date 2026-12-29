@@ -587,6 +587,12 @@ impl SourceLine {
         self.decoration_cache.recolor_count()
     }
 
+    /// Returns the font recorded in the most recent shaped layout cache key for inspection in tests.
+    #[must_use]
+    pub fn cached_layout_font(&self) -> Option<gpui::Font> {
+        self.layout_cache_key.as_ref().map(|key| key.font.clone())
+    }
+
     /// Returns the last painted selection quad count (0 when suppressed by an active find match).
     #[must_use]
     pub fn last_painted_selection_quads(&self) -> usize {

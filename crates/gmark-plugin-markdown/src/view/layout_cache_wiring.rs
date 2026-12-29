@@ -371,6 +371,8 @@ impl MarkdownView {
                 record_layout_refresh_plan(&plan, cx);
                 self.layout_cache_state.queue.install(&plan);
                 self.layout_cache_state.inputs = Some(frame_inputs);
+                // 字体、字号、缩放或列宽变化会改变行高，同步触发比例锚点全量重测避免裁切或留白。
+                self.rendered_virtual.remeasure_all();
             }
         } else {
             self.layout_cache_state.inputs = Some(frame_inputs);

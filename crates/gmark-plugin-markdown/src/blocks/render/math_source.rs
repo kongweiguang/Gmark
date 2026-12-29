@@ -20,10 +20,8 @@ impl Block {
         let is_inline = self.math_edit_inline_range.is_some();
         let delimiter_badge = if is_inline { "$" } else { "$$" };
         let zh = crate::i18n::is_chinese(cx);
-        let code_font = gmark_ui::text::resolve_gpui_code_font_stack(
-            theme.markdown_style.typography.code_font_family.as_deref(),
-            &crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx),
-        );
+        let code_font =
+            crate::settings::MarkdownEditorSettings::effective_code_font_spec(theme, cx);
 
         let input_row = div()
             .id("math-source-editor")
@@ -249,10 +247,10 @@ impl Block {
                     }
                 }
                 Err(_) => {
-                    let code_font = gmark_ui::text::resolve_gpui_code_font_stack(
-                        theme.markdown_style.typography.code_font_family.as_deref(),
-                        &crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx),
-                    );
+                    let code_font =
+                        crate::settings::MarkdownEditorSettings::effective_code_font_spec(
+                            theme, cx,
+                        );
                     div()
                         .w_full()
                         .py(px(8.0))

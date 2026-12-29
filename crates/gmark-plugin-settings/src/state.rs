@@ -7,7 +7,7 @@
 //! - 独立无头测试未挂载 `PreferencesStore` 时，平滑回退至内置 `AutosaveCoordinator`。
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -41,6 +41,23 @@ use crate::model::{SettingsSection, collect_matching_sections};
 
 /// 默认防抖自动落盘延迟（250ms），兼顾快速连点合并与及时持久化。
 pub const DEFAULT_AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(250);
+
+/// 归一化系统已安装字体列表：剔除 Windows 竖排别名（`@` 前缀）、按 ASCII 大小写无关去重
+/// （保留首次出现的大小写写法）并按小写字母序稳定排列，避免选择器出现重复与噪音条目。
+pub(crate) fn normalize_installed_font_names(names: Vec<String>) -> Vec<SharedString> {
+    let mut seen = HashSet::with_capacity(names.len());
+    let mut normalized = Vec::with_capacity(names.len());
+    for name in names {
+        if name.starts_with('@') {
+            continue;
+        }
+        if seen.insert(name.to_ascii_lowercase()) {
+            normalized.push(name);
+        }
+    }
+    normalized.sort_by_cached_key(|name| name.to_lowercase());
+    normalized.into_iter().map(SharedString::from).collect()
+}
 
 /// 每个触发器在布局时记录自身边界和最宽选项，供浮层定位。
 type SelectMeasurements = BTreeMap<String, (Bounds<Pixels>, Pixels)>;
@@ -167,13 +184,17 @@ impl SettingsView {
         ));
         subscriptions.push(cx.subscribe(
             &font_family_input,
-            |this: &mut Self, _input, event: &TextInputEvent, cx| {
-                if let TextInputEvent::Changed(next) = event {
+            |this: &mut Self, _input, event: &TextInputEvent, cx| match event {
+                TextInputEvent::Changed(next) => {
                     let normalized = normalize_editor_font_family(next.as_ref());
                     if this.preferences.editor_font_family != normalized {
                         this.mutate_preferences(|p| p.editor_font_family = normalized, cx);
                     }
                 }
+                TextInputEvent::Submitted(_) | TextInputEvent::FocusLost => {
+                    this.sync_font_family_input_silent(cx);
+                }
+                _ => {}
             },
         ));
         subscriptions.push(cx.subscribe_in(
@@ -417,14 +438,15 @@ impl SettingsView {
     /// 仅在字体选择器首次打开或显式调用时懒加载系统已安装字体列表，避免拖慢设置页首屏打开。
     pub(crate) fn ensure_installed_fonts_loaded(&mut self, window: &Window) {
         if self.installed_fonts_cache.is_none() {
-            let fonts = window
-                .text_system()
-                .all_font_names()
-                .into_iter()
-                .map(SharedString::from)
-                .collect();
+            let fonts = normalize_installed_font_names(window.text_system().all_font_names());
             self.installed_fonts_cache = Some(fonts);
         }
+    }
+
+    /// 仅供集成测试注入模拟已安装字体列表，避免依赖宿主操作系统字体环境。
+    #[doc(hidden)]
+    pub fn set_installed_fonts_for_test(&mut self, fonts: Vec<SharedString>) {
+        self.installed_fonts_cache = Some(fonts);
     }
 
     /// 静默同步字体族输入框文本与当前偏好，防止 `TextInputEvent::Changed` 触发重入写入。
@@ -437,11 +459,20 @@ impl SettingsView {
         });
     }
 
-    /// 将结构化字体栈写回偏好并静默同步输入框；值未变化时跳过落盘避免多余修订号递增。
+    /// 将结构化字体栈写回偏好并静默同步输入框；超出 256 字符上限时写入警示提示，
+    /// 值未变化且未发生截断时跳过落盘避免多余修订号递增。
     pub(crate) fn apply_font_stack(&mut self, stack: EditorFontStack, cx: &mut Context<Self>) {
         let next = stack.to_config_string();
-        if self.preferences.editor_font_family != next {
+        let truncated = stack.entries().len() > EditorFontStack::parse(&next).entries().len();
+        let changed = self.preferences.editor_font_family != next;
+        if truncated {
+            let notice = SettingsI18n::current(cx).text("font_stack_max_length_notice");
+            self.status_notice = Some((NoticeLevel::Warning, SharedString::from(notice)));
+        }
+        if changed {
             self.mutate_preferences(|p| p.editor_font_family = next, cx);
+        } else if truncated {
+            cx.notify();
         }
         self.sync_font_family_input_silent(cx);
     }
@@ -457,8 +488,10 @@ impl SettingsView {
     }
 
     /// 切换指定字体在回退链中的选中状态：已存在（大小写无关）则移除，否则追加至末尾。
+    ///
+    /// 使用 `from_entries` 构造单条目，避免包含逗号的字体族名被误拆分为多段。
     pub(crate) fn toggle_font_in_stack(&mut self, family: &str, cx: &mut Context<Self>) {
-        let normalized_target = EditorFontStack::parse(family);
+        let normalized_target = EditorFontStack::from_entries([family]);
         let Some(target) = normalized_target.entries().first() else {
             return;
         };

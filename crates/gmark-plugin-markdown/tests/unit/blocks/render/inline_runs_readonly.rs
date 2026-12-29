@@ -3,6 +3,7 @@
 //! 只读行内 `TextRun` 回退链保留回归测试。
 
 use super::*;
+use gmark_ui::text::resolve_gpui_code_font_stack;
 
 #[::core::prelude::v1::test]
 fn readonly_inline_text_run_preserves_body_and_code_fallbacks() {

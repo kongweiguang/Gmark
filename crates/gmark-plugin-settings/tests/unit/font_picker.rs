@@ -4,14 +4,16 @@
 
 use std::sync::Arc;
 
-use gmark_config::{AppPreferences, ThemeAppearance, ThemePalette};
+use gmark_config::{AppPreferences, EditorFontStack, ThemeAppearance, ThemePalette};
+use gmark_plugin_sdk::NoticeLevel;
 use gmark_ui::{
     i18n::I18nManager,
     theme::{ThemeManager, init_gpui_kit},
     visual_preferences::VisualPreferencesManager,
 };
-use gpui::TestAppContext;
+use gpui::{SharedString, TestAppContext};
 
+use crate::state::normalize_installed_font_names;
 use crate::{SettingsHostHooks, SettingsSection, SettingsView};
 
 fn init_globals(cx: &mut TestAppContext) {
@@ -129,4 +131,79 @@ async fn font_family_input_accepts_vscode_string_and_search_matches_fallback_key
             );
         })
         .expect("vscode string input and search");
+}
+
+#[test]
+fn normalize_installed_font_names_filters_vertical_dedups_and_sorts() {
+    let raw = vec![
+        "@SimSun".to_owned(),
+        "Consolas".to_owned(),
+        "arial".to_owned(),
+        "@MS Gothic".to_owned(),
+        "Arial".to_owned(),
+        "beta".to_owned(),
+        "CONSOLAS".to_owned(),
+        "Alpha".to_owned(),
+    ];
+    let normalized = normalize_installed_font_names(raw);
+    assert_eq!(
+        normalized,
+        vec![
+            SharedString::from("Alpha"),
+            SharedString::from("arial"),
+            SharedString::from("beta"),
+            SharedString::from("Consolas"),
+        ]
+    );
+}
+
+#[gpui::test]
+async fn toggle_font_preserves_comma_name_and_apply_warns_on_max_length(cx: &mut TestAppContext) {
+    init_globals(cx);
+    let handle = cx.add_window(|window, cx| {
+        SettingsView::new(
+            AppPreferences::default(),
+            SettingsHostHooks::default(),
+            window,
+            cx,
+        )
+    });
+
+    handle
+        .update(cx, |view, _w, cx| {
+            // 含逗号的字体名经 from_entries 保持为单一目标，不得被误拆为两段或丢弃后半段。
+            view.toggle_font_in_stack("Acme, Sans", cx);
+            assert_eq!(view.preferences().editor_font_family, "Acme, Sans");
+            assert!(view.status_notice.is_none());
+
+            // 超过 256 字符上限时应触发 Warning 提示而非静默吞掉多余条目。
+            let entries: Vec<String> = (0..12)
+                .map(|idx| format!("VeryLongFontFamilyName_{idx:02}_Extra"))
+                .collect();
+            let oversized = EditorFontStack::from_entries(entries);
+            view.apply_font_stack(oversized, cx);
+            assert!(
+                view.preferences().editor_font_family.chars().count()
+                    <= gmark_application::settings::MAX_EDITOR_FONT_FAMILY_CHARS
+            );
+            let (level, message) = view
+                .status_notice
+                .as_ref()
+                .expect("expected warning notice when font stack exceeds 256 chars");
+            assert_eq!(*level, NoticeLevel::Warning);
+            assert!(message.contains("256"), "unexpected notice: {message}");
+
+            // 值未变化但仍超限时也必须保持警示通知（不因 changed == false 被静默跳过）。
+            view.status_notice = None;
+            let current = view.preferences().editor_font_family.clone();
+            let mut next_entries = EditorFontStack::parse(&current).entries().to_vec();
+            next_entries.push("OneMoreVeryLongFontFamilyThatCannotFitInLimit".to_owned());
+            view.apply_font_stack(EditorFontStack::from_entries(next_entries), cx);
+            assert_eq!(view.preferences().editor_font_family, current);
+            assert_eq!(
+                view.status_notice.as_ref().map(|(lvl, _)| *lvl),
+                Some(NoticeLevel::Warning)
+            );
+        })
+        .expect("comma name and max length warning");
 }

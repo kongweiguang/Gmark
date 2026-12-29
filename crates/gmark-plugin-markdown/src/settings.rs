@@ -2,9 +2,12 @@
 
 //! GPUI 运行期全局 Markdown 编辑器设置镜像，包装无 GPUI 的 [`gmark_application::EditorSettingsState`]。
 
+use std::borrow::Cow;
+
 use gmark_application::EditorSettingsState;
 use gmark_config::{MediaDisplayPreferences, ResourceInsertBehavior};
-use gmark_ui::text::{ResolvedGpuiFont, resolve_gpui_font_stack};
+use gmark_ui::text::{ResolvedGpuiFont, resolve_gpui_code_font_stack, resolve_gpui_font_stack};
+use gmark_ui::theme::Theme;
 use gpui::{App, BorrowAppContext as _, Global, SharedString};
 
 /// 挂在 GPUI `App` 全局槽中的 Markdown 编辑器设置快照。
@@ -128,6 +131,35 @@ impl MarkdownEditorSettings {
         Self::current(cx).editor_font_family
     }
 
+    /// 返回当前生效的原始编辑器字体配置串：用户设置非空（经 `trim()`）时优先采用，
+    /// 否则借用主题正文 `body_font_family`，避免未自定义字体时各渲染入口丢失主题回退链。
+    #[must_use]
+    pub(crate) fn effective_editor_font_raw<'a>(theme: &'a Theme, cx: &App) -> Cow<'a, str> {
+        let raw = Self::raw_editor_font_family(cx);
+        if !raw.trim().is_empty() {
+            Cow::Owned(raw)
+        } else {
+            Cow::Borrowed(
+                theme
+                    .markdown_style
+                    .typography
+                    .body_font_family
+                    .as_deref()
+                    .unwrap_or(""),
+            )
+        }
+    }
+
+    /// 统一解析代码块与行内代码字体规格：合并样式包 `code_font_family` 与生效的编辑器回退链，
+    /// 保证用户未配置字体时仍保留主题正文回退字体，消除各渲染分支的重复拼接与行为漂移。
+    #[must_use]
+    pub(crate) fn effective_code_font_spec(theme: &Theme, cx: &App) -> ResolvedGpuiFont {
+        resolve_gpui_code_font_stack(
+            theme.markdown_style.typography.code_font_family.as_deref(),
+            &Self::effective_editor_font_raw(theme, cx),
+        )
+    }
+
     /// 将当前编辑器字体配置解析为 GPUI 主字体族与回退链组合。
     #[must_use]
     pub fn editor_font_spec(cx: &App) -> ResolvedGpuiFont {
@@ -204,3 +236,7 @@ impl MarkdownEditorSettings {
             .unwrap_or_default()
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/settings.rs"]
+mod tests;

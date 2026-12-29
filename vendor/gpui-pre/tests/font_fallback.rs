@@ -1,12 +1,17 @@
 // @author kongweiguang
 
 use gpui::{
-    Bounds, DevicePixels, Font, FontFallbacks, FontFeatures, FontId, FontMetrics, FontRun, GlyphId,
-    LineLayout, NoopTextSystem, Pixels, PlatformTextSystem, RenderGlyphParams, Size,
-    TextRenderingMode, TextSystem, font,
+    App, Bounds, Context, DevicePixels, Element, ElementId, Font, FontFallbacks, FontFeatures,
+    FontId, FontMetrics, FontRun, GlobalElementId, GlyphId, InspectorElementId, IntoElement,
+    LayoutId, LineLayout, ListAlignment, ListSizingBehavior, ListState, NoopTextSystem,
+    ParentElement, Pixels, PlatformTextSystem, Render, RenderGlyphParams, Size, Style, Styled,
+    TestAppContext, TextRenderingMode, TextSystem, Window, deferred, div, font, list, px, size,
+    uniform_list,
 };
 use std::{
     borrow::Cow,
+    cell::{Cell, RefCell},
+    rc::Rc,
     sync::{Arc, Mutex},
 };
 
@@ -160,4 +165,258 @@ fn has_font_family_distinguishes_direct_and_fallback_cache_entries() {
     );
     assert!(!text_system.has_font_family("Missing Family"));
     assert!(text_system.has_font_family("Known Family"));
+}
+
+#[derive(Clone)]
+struct RecordedTextStyle {
+    tag: usize,
+    phase: &'static str,
+    font: Font,
+}
+
+struct TextStyleProbeElement {
+    tag: usize,
+    records: Rc<RefCell<Vec<RecordedTextStyle>>>,
+}
+
+impl TextStyleProbeElement {
+    fn new(tag: usize, records: Rc<RefCell<Vec<RecordedTextStyle>>>) -> Self {
+        Self { tag, records }
+    }
+}
+
+impl Element for TextStyleProbeElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> (LayoutId, ()) {
+        self.records.borrow_mut().push(RecordedTextStyle {
+            tag: self.tag,
+            phase: "request_layout",
+            font: window.text_style().font(),
+        });
+        let layout_id = window
+            .request_measured_layout(Style::default(), |_, _, _, _| size(px(120.0), px(24.0)));
+        (layout_id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        window: &mut Window,
+        _cx: &mut App,
+    ) {
+        self.records.borrow_mut().push(RecordedTextStyle {
+            tag: self.tag,
+            phase: "prepaint",
+            font: window.text_style().font(),
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        _prepaint: &mut (),
+        window: &mut Window,
+        _cx: &mut App,
+    ) {
+        self.records.borrow_mut().push(RecordedTextStyle {
+            tag: self.tag,
+            phase: "paint",
+            font: window.text_style().font(),
+        });
+    }
+}
+
+fn assert_recorded_font(
+    records: &[RecordedTextStyle],
+    expected_family: &str,
+    expected_fallbacks: &FontFallbacks,
+) {
+    assert!(!records.is_empty(), "expected at least one recorded phase");
+    for record in records {
+        assert_eq!(
+            record.font.family.as_ref(),
+            expected_family,
+            "tag={} phase={} lost font_family",
+            record.tag,
+            record.phase
+        );
+        assert_eq!(
+            record.font.fallbacks.as_ref(),
+            Some(expected_fallbacks),
+            "tag={} phase={} lost font_fallbacks",
+            record.tag,
+            record.phase
+        );
+    }
+}
+
+struct ListProbeView {
+    state: ListState,
+    records: Rc<RefCell<Vec<RecordedTextStyle>>>,
+    fallbacks: FontFallbacks,
+}
+
+impl Render for ListProbeView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let records = self.records.clone();
+        list(self.state.clone(), move |ix, _, _| {
+            TextStyleProbeElement::new(ix, records.clone()).into_any_element()
+        })
+        .with_sizing_behavior(ListSizingBehavior::Auto)
+        .w(px(200.0))
+        .h(px(100.0))
+        .font_family("Custom Primary")
+        .font_fallbacks(self.fallbacks.clone())
+    }
+}
+
+/// `ListSizingBehavior::Auto` 列表必须在 `request_layout`、`prepaint` 和 `paint` 三阶段持续向子元素传递字体与回退链。
+#[gpui::test]
+fn list_auto_propagates_font_family_and_fallbacks_to_all_phases(cx: &mut TestAppContext) {
+    let records = Rc::new(RefCell::new(Vec::new()));
+    let fallbacks = FontFallbacks::from_fonts(vec!["Fallback CJK".into()]);
+    let state = ListState::new(1, ListAlignment::Top, px(0.0));
+    let expected_fallbacks = fallbacks.clone();
+    let _ = cx.add_window_view(|_, _| ListProbeView {
+        state,
+        records: records.clone(),
+        fallbacks,
+    });
+
+    let records = records.borrow();
+    assert_recorded_font(&records, "Custom Primary", &expected_fallbacks);
+    for phase in ["request_layout", "prepaint", "paint"] {
+        assert!(
+            records.iter().any(|record| record.phase == phase),
+            "expected phase {phase} to be recorded"
+        );
+    }
+}
+
+struct UniformListProbeView {
+    call_counter: Rc<Cell<usize>>,
+    records: Rc<RefCell<Vec<RecordedTextStyle>>>,
+    fallbacks: FontFallbacks,
+}
+
+impl Render for UniformListProbeView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let call_counter = self.call_counter.clone();
+        let records = self.records.clone();
+        uniform_list("probe-uniform-list", 3, move |range, _, _| {
+            let call_ix = call_counter.get();
+            call_counter.set(call_ix + 1);
+            range
+                .map(|ix| TextStyleProbeElement::new(call_ix * 10 + ix, records.clone()))
+                .collect()
+        })
+        .w(px(200.0))
+        .h(px(100.0))
+        .font_family("Custom Primary")
+        .font_fallbacks(self.fallbacks.clone())
+    }
+}
+
+/// `uniform_list` 必须在测量探针（`request_layout`/`prepaint`）及可见行渲染中保留字体与回退链。
+#[gpui::test]
+fn uniform_list_propagates_font_family_and_fallbacks_to_measure_and_rows(cx: &mut TestAppContext) {
+    let call_counter = Rc::new(Cell::new(0));
+    let records = Rc::new(RefCell::new(Vec::new()));
+    let fallbacks = FontFallbacks::from_fonts(vec!["Fallback CJK".into()]);
+    let expected_fallbacks = fallbacks.clone();
+    let _ = cx.add_window_view(|_, _| UniformListProbeView {
+        call_counter: call_counter.clone(),
+        records: records.clone(),
+        fallbacks,
+    });
+
+    assert!(
+        call_counter.get() >= 3,
+        "expected request_layout probe, prepaint probe, and visible rows calls"
+    );
+    let records = records.borrow();
+    assert_recorded_font(&records, "Custom Primary", &expected_fallbacks);
+    // Tag encodes `call_ix * 10 + item_ix`; call 0 is request_layout probe, call 1 is prepaint probe.
+    assert!(
+        records
+            .iter()
+            .any(|record| record.tag == 0 && record.phase == "request_layout"),
+        "expected request_layout measure probe to be recorded"
+    );
+    assert!(
+        records
+            .iter()
+            .any(|record| record.tag == 10 && record.phase == "request_layout"),
+        "expected prepaint measure probe to be recorded"
+    );
+    assert!(
+        records
+            .iter()
+            .any(|record| record.tag >= 20 && record.phase == "paint"),
+        "expected visible rows to paint with inherited text style"
+    );
+}
+
+struct DeferredProbeView {
+    records: Rc<RefCell<Vec<RecordedTextStyle>>>,
+    fallbacks: FontFallbacks,
+}
+
+impl Render for DeferredProbeView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .w(px(200.0))
+            .h(px(100.0))
+            .font_family("Custom Primary")
+            .font_fallbacks(self.fallbacks.clone())
+            .child(deferred(TextStyleProbeElement::new(
+                0,
+                self.records.clone(),
+            )))
+    }
+}
+
+/// `deferred` 绘制必须在 `prepaint` 与 `paint` 阶段完整恢复父级的 `text_style_stack`。
+#[gpui::test]
+fn deferred_preserves_parent_font_family_and_fallbacks_in_prepaint_and_paint(
+    cx: &mut TestAppContext,
+) {
+    let records = Rc::new(RefCell::new(Vec::new()));
+    let fallbacks = FontFallbacks::from_fonts(vec!["Fallback CJK".into()]);
+    let expected_fallbacks = fallbacks.clone();
+    let _ = cx.add_window_view(|_, _| DeferredProbeView {
+        records: records.clone(),
+        fallbacks,
+    });
+
+    let records = records.borrow();
+    assert_recorded_font(&records, "Custom Primary", &expected_fallbacks);
+    for phase in ["request_layout", "prepaint", "paint"] {
+        assert!(
+            records.iter().any(|record| record.phase == phase),
+            "expected phase {phase} to be recorded"
+        );
+    }
 }

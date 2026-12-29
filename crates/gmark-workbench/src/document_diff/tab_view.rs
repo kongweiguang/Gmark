@@ -351,6 +351,7 @@ pub struct ConflictDiffTabView {
     draft_scroll: ScrollHandle,
     action_focus: TabFocusHandles,
     backdrop_cache: Rc<RefCell<DiffBackdropCache>>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl ConflictDiffTabView {
@@ -366,6 +367,9 @@ impl ConflictDiffTabView {
         tab_id: TabId,
         cx: &mut Context<Self>,
     ) -> Self {
+        let subscriptions = vec![cx.observe_global::<crate::settings::GlobalEditorSettings>(
+            |_this, cx| cx.notify(),
+        )];
         Self {
             model: ConflictDiffModel::new(request),
             port,
@@ -389,6 +393,7 @@ impl ConflictDiffTabView {
             draft_scroll: ScrollHandle::new(),
             action_focus: TabFocusHandles::new(cx),
             backdrop_cache: Rc::new(RefCell::new(DiffBackdropCache::default())),
+            _subscriptions: subscriptions,
         }
     }
 

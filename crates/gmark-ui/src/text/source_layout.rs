@@ -162,10 +162,21 @@ pub struct SourceDecorationCacheKey {
     pub marked_range: Option<Range<usize>>,
     /// Underline thickness bits in pixels.
     pub underline_thickness_bits: u32,
+    /// Font family and fallback chain used to shape the cached base line.
+    pub font: Font,
+    /// Font size in pixel bits used to shape the cached base line.
+    pub font_size_bits: u32,
+    /// Display/rem scale bits matching `SourceLayoutCacheKey`.
+    pub scale_bits: u32,
+    /// Wrap width in pixel bits when soft-wrapping shaped the cached base line.
+    pub wrap_width_bits: Option<u32>,
+    /// Whether soft wrapping was enabled when shaping the cached base line.
+    pub soft_wrap: bool,
 }
 
 impl SourceDecorationCacheKey {
-    /// Compares decoration inputs by text pointer identity so unchanged paints avoid rebuilding runs.
+    /// Compares decoration inputs by text pointer identity plus shaping font and wrap geometry
+    /// so unchanged paints reuse runs without serving stale snapshots across font/width changes.
     #[must_use]
     pub fn matches(&self, other: &Self) -> bool {
         std::ptr::eq(self.text.as_ref(), other.text.as_ref())
@@ -175,6 +186,11 @@ impl SourceDecorationCacheKey {
             && self.base_color == other.base_color
             && self.marked_range == other.marked_range
             && self.underline_thickness_bits == other.underline_thickness_bits
+            && self.font == other.font
+            && self.font_size_bits == other.font_size_bits
+            && self.scale_bits == other.scale_bits
+            && self.wrap_width_bits == other.wrap_width_bits
+            && self.soft_wrap == other.soft_wrap
     }
 }
 

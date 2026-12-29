@@ -376,6 +376,131 @@ fn editor_font_spec_splits_comma_separated_stack_and_keeps_primary_family(cx: &m
 }
 
 #[gpui::test]
+fn live_markdown_view_observes_editor_font_changes_and_remeasures_rows(cx: &mut TestAppContext) {
+    let (_dir, _workbench, md_view, vcx) = open_markdown_in_workbench(
+        "font-live-observe.md",
+        "# Heading\n\nBody text with `inline_code`\n\n```rust\nlet x = 1;\n```\n",
+        cx,
+    );
+
+    vcx.update(|window, cx| {
+        MarkdownEditorSettings::set(
+            EditorSettingsState {
+                editor_font_family: "Consolas, SimSun".to_owned(),
+                ..EditorSettingsState::default()
+            },
+            cx,
+        );
+        window.refresh();
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+
+    let (initial_spec, before_refreshes, before_remeasures) = vcx.read(|cx| {
+        let view = md_view.read(cx);
+        (
+            MarkdownEditorSettings::editor_font_spec(cx),
+            view.layout_cache_stats(cx).viewport_refreshes,
+            view.rendered_remeasure_row_count(),
+        )
+    });
+    assert_eq!(initial_spec.family.as_deref(), Some("Consolas"));
+    assert_eq!(
+        initial_spec
+            .fallbacks
+            .as_ref()
+            .expect("initial fallback stack")
+            .fallback_list(),
+        &["SimSun".to_owned()]
+    );
+
+    // 不手动调用 cx.notify() 或 window.refresh()，验证 observe_global 订阅自动触发重绘与全量重测。
+    vcx.update(|_window, cx| {
+        MarkdownEditorSettings::set(
+            EditorSettingsState {
+                editor_font_family: "Liga SFMono Nerd Font, 'LXGW WenKai Mono Medium', monospace"
+                    .to_owned(),
+                ..EditorSettingsState::default()
+            },
+            cx,
+        );
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+
+    let (updated_spec, after_refreshes, after_remeasures) = vcx.read(|cx| {
+        let view = md_view.read(cx);
+        (
+            MarkdownEditorSettings::editor_font_spec(cx),
+            view.layout_cache_stats(cx).viewport_refreshes,
+            view.rendered_remeasure_row_count(),
+        )
+    });
+    assert_eq!(
+        updated_spec.family.as_deref(),
+        Some("Liga SFMono Nerd Font")
+    );
+    assert_eq!(
+        updated_spec
+            .fallbacks
+            .as_ref()
+            .expect("updated fallback stack")
+            .fallback_list(),
+        &[
+            "LXGW WenKai Mono Medium".to_owned(),
+            gmark_ui::text::source_layout::source_monospace_font_family().to_owned(),
+        ]
+    );
+    assert!(
+        after_refreshes > before_refreshes,
+        "font stack change must invalidate layout cache frame inputs ({before_refreshes} -> {after_refreshes})"
+    );
+    assert!(
+        after_remeasures > before_remeasures,
+        "font stack change must trigger rendered_virtual.remeasure_all ({before_remeasures} -> {after_remeasures})"
+    );
+
+    // 仅变更回退字体也应再次触发排版缓存失效与行高重测。
+    vcx.update(|_window, cx| {
+        MarkdownEditorSettings::set(
+            EditorSettingsState {
+                editor_font_family: "Liga SFMono Nerd Font, 'Sarasa Mono SC', monospace".to_owned(),
+                ..EditorSettingsState::default()
+            },
+            cx,
+        );
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    vcx.run_until_parked();
+
+    let (fallback_only_refreshes, fallback_only_remeasures) = vcx.read(|cx| {
+        let view = md_view.read(cx);
+        (
+            view.layout_cache_stats(cx).viewport_refreshes,
+            view.rendered_remeasure_row_count(),
+        )
+    });
+    assert!(
+        fallback_only_refreshes > after_refreshes,
+        "fallback-only change must invalidate layout cache frame inputs ({after_refreshes} -> {fallback_only_refreshes})"
+    );
+    assert!(
+        fallback_only_remeasures > after_remeasures,
+        "fallback-only change must trigger rendered_virtual.remeasure_all ({after_remeasures} -> {fallback_only_remeasures})"
+    );
+}
+
+#[gpui::test]
 fn selection_toolbar_receives_rendered_column_viewport_and_body_context_menu_executes(
     cx: &mut TestAppContext,
 ) {

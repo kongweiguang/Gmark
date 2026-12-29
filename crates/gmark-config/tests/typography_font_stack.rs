@@ -133,6 +133,44 @@ fn generic_keywords_and_platform_resolution_deduplicate_after_mapping() {
 }
 
 #[test]
+fn is_mapped_generic_keyword_excludes_cursive_and_fantasy() {
+    for kw in [
+        "monospace",
+        " UI-Monospace ",
+        "sans-serif",
+        "SYSTEM-UI",
+        "ui-sans-serif",
+        "Serif",
+        "ui-serif",
+    ] {
+        assert!(
+            EditorFontStack::is_mapped_generic_keyword(kw),
+            "expected mapped generic: {kw}"
+        );
+        assert!(
+            EditorFontStack::is_generic_keyword(kw),
+            "expected generic: {kw}"
+        );
+    }
+    for kw in ["cursive", "Cursive", "fantasy", " FANTASY "] {
+        assert!(
+            !EditorFontStack::is_mapped_generic_keyword(kw),
+            "expected unmapped generic: {kw}"
+        );
+        assert!(
+            EditorFontStack::is_generic_keyword(kw),
+            "expected generic for typst filtering: {kw}"
+        );
+    }
+    assert!(!EditorFontStack::is_mapped_generic_keyword(
+        "JetBrains Mono"
+    ));
+    assert!(!EditorFontStack::is_mapped_generic_keyword(
+        "LXGW WenKai Mono Medium"
+    ));
+}
+
+#[test]
 fn typst_families_strips_css_generic_keywords() {
     let stack = EditorFontStack::parse(
         "Liga SFMono Nerd Font, monospace, 'LXGW WenKai Mono Medium', UI-Monospace, sans-serif, cursive, fantasy",

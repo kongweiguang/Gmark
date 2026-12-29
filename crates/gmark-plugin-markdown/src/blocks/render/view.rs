@@ -306,10 +306,7 @@ impl Block {
                 if spec.family.is_some() {
                     spec
                 } else {
-                    gmark_ui::text::resolve_gpui_code_font_stack(
-                        ms_typo.code_font_family.as_deref(),
-                        "",
-                    )
+                    crate::settings::MarkdownEditorSettings::effective_code_font_spec(&theme, cx)
                 }
             };
             let source_base = self

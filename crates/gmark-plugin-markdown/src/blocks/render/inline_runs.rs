@@ -317,12 +317,10 @@ impl Block {
         } else {
             font_size
         };
-        let inline_code_font_spec = span.style.code.then(|| {
-            gmark_ui::text::resolve_gpui_code_font_stack(
-                ms_typo.code_font_family.as_deref(),
-                &crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx),
-            )
-        });
+        let inline_code_font_spec = span
+            .style
+            .code
+            .then(|| crate::settings::MarkdownEditorSettings::effective_code_font_spec(theme, cx));
 
         let mut element = div()
             .min_w(px(0.0))

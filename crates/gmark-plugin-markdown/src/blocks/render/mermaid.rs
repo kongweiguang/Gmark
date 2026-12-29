@@ -319,10 +319,8 @@ impl Block {
         let available_width = effective_image_width(self, viewport_width, d).max(1.0);
         let source_id = ElementId::Name(format!("mermaid-source-{}", self.record.id).into());
         let render_source = |height: f32, cx: &mut Context<Block>| {
-            let code_font = gmark_ui::text::resolve_gpui_code_font_stack(
-                theme.markdown_style.typography.code_font_family.as_deref(),
-                &crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx),
-            );
+            let code_font =
+                crate::settings::MarkdownEditorSettings::effective_code_font_spec(theme, cx);
             div()
                 .id(source_id.clone())
                 .debug_selector(|| "mermaid-source-editor".to_owned())

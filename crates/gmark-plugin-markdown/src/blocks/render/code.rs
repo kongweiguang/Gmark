@@ -76,10 +76,8 @@ impl Block {
             .unwrap_or_default();
         let wrapped = CodeBlockWrapStore::is_wrapped(block_id, cx);
         let zh = crate::i18n::is_chinese(cx);
-        let code_font_spec = gmark_ui::text::resolve_gpui_code_font_stack(
-            typo.code_font_family.as_deref(),
-            &crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx),
-        );
+        let code_font_spec =
+            crate::settings::MarkdownEditorSettings::effective_code_font_spec(theme, cx);
         let language_placeholder = SharedString::from(strings.code_language_placeholder.clone());
         let language_menu_tooltip: SharedString = strings.code_language_menu.clone().into();
         let copy_tooltip: SharedString = if self.code_copy_feedback {

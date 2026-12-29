@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::markdown::inline::InlineScript;
-use gmark_ui::text::{ResolvedGpuiFont, resolve_gpui_code_font_stack, resolve_gpui_font_stack};
+use gmark_ui::text::{ResolvedGpuiFont, resolve_gpui_font_stack};
 
 /// 只读行内渲染上下文：传入单元格内容宽度上限与源单元格实体以复用公式限幅和已解析图片资产。
 #[derive(Clone, Copy, Default)]
@@ -288,23 +288,9 @@ fn readonly_inline_body_font_spec(theme: &Theme, cx: &App) -> ResolvedGpuiFont {
     spec
 }
 
-/// 解析只读行内代码字体族，并合并用户编辑器或主题正文回退链（与 `BlockTextElement` 一致）。
+/// 解析只读行内代码字体族，复用统一入口合并用户编辑器或主题正文回退链（与 `BlockTextElement` 一致）。
 fn readonly_inline_code_font_spec(theme: &Theme, cx: &App) -> ResolvedGpuiFont {
-    let raw_editor = crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx);
-    let effective_editor = if raw_editor.trim().is_empty() {
-        theme
-            .markdown_style
-            .typography
-            .body_font_family
-            .as_deref()
-            .unwrap_or("")
-    } else {
-        raw_editor.as_str()
-    };
-    resolve_gpui_code_font_stack(
-        theme.markdown_style.typography.code_font_family.as_deref(),
-        effective_editor,
-    )
+    crate::settings::MarkdownEditorSettings::effective_code_font_spec(theme, cx)
 }
 
 fn render_readonly_inline_text_word_segments(
