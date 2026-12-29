@@ -8,6 +8,7 @@ mod editor;
 mod export_rows;
 mod files_and_modes;
 mod font_picker;
+mod font_picker_panel;
 mod general;
 mod markdown_media;
 mod plugins;

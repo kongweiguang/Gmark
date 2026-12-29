@@ -367,9 +367,9 @@ impl ConflictDiffTabView {
         tab_id: TabId,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscriptions = vec![cx.observe_global::<crate::settings::GlobalEditorSettings>(
-            |_this, cx| cx.notify(),
-        )];
+        let subscriptions = vec![
+            cx.observe_global::<crate::settings::GlobalEditorSettings>(|_this, cx| cx.notify()),
+        ];
         Self {
             model: ConflictDiffModel::new(request),
             port,

@@ -23,6 +23,7 @@ mod resident;
 mod search_index;
 mod sections;
 mod state;
+mod state_font;
 mod state_notices;
 mod ui;
 mod ui_controls;

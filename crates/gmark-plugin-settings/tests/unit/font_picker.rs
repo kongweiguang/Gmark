@@ -13,7 +13,7 @@ use gmark_ui::{
 };
 use gpui::{SharedString, TestAppContext};
 
-use crate::state::normalize_installed_font_names;
+use crate::state_font::normalize_installed_font_names;
 use crate::{SettingsHostHooks, SettingsSection, SettingsView};
 
 fn init_globals(cx: &mut TestAppContext) {
