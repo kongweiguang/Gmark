@@ -21,8 +21,8 @@ use crate::state::SettingsView;
 
 /// 系统字体选择器虚拟列表单行固定高度（px），与 `uniform_list` 偏移计算严格一致。
 const PICKER_ROW_HEIGHT: f32 = 28.0;
-/// 系统字体选择器虚拟列表视口最大高度（px），在 `680x620` 窄窗内保持紧凑且可滚动。
-const PICKER_LIST_MAX_HEIGHT: f32 = 184.0;
+/// 系统字体选择器虚拟列表视口最大高度（px），精确容纳 7 行避免首屏末行半裁切。
+const PICKER_LIST_MAX_HEIGHT: f32 = 196.0;
 /// 通用 CSS 字体族快捷选项，按使用频率排列。
 const GENERIC_FONT_FAMILIES: [&str; 3] = ["monospace", "sans-serif", "serif"];
 
@@ -777,7 +777,7 @@ fn render_picker_panel(
         .debug_selector(|| "settings-font-picker-panel".to_owned())
         .w_full()
         .max_w(px(440.0))
-        .max_h(px(320.0))
+        .max_h(px(360.0))
         .rounded(px(8.0))
         .border_1()
         .border_color(elevated.border)
