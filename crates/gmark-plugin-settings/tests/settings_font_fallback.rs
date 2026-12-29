@@ -130,7 +130,11 @@ async fn font_picker_virtualizes_over_120_fonts_inside_narrow_viewport(cx: &mut 
     let viewport = visual
         .debug_bounds("settings-content-scroll")
         .expect("content viewport");
-    for selector in ["settings-font-picker-panel", "settings-font-picker-scroll"] {
+    for selector in [
+        "settings-font-picker-panel",
+        "settings-font-picker-scroll",
+        "settings-font-picker-list-viewport",
+    ] {
         let bounds = visual
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("missing selector: {selector}"));

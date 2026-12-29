@@ -26,12 +26,13 @@ use gmark_ui::{
         preferences_store::PreferencesFlushHandle,
     },
     i18n::I18nManager,
-    text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions},
+    text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions, TextInputSlot},
     theme::{ThemeFamily, ThemeManager, ThemeSummary},
 };
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle, Focusable,
-    Pixels, ScrollHandle, SharedString, Size, Subscription, Task, Window,
+    Pixels, ScrollHandle, ScrollStrategy, SharedString, Size, Subscription, Task,
+    UniformListScrollHandle, Window, prelude::*, px, svg,
 };
 
 use crate::autosave::AutosaveCoordinator;
@@ -82,6 +83,7 @@ pub struct SettingsView {
     pub(crate) font_picker_open: bool,
     pub(crate) font_picker_search_input: Entity<TextInput>,
     pub(crate) font_picker_query: String,
+    pub(crate) font_picker_scroll_handle: UniformListScrollHandle,
     pub(crate) installed_fonts_cache: Option<Vec<SharedString>>,
     pub(crate) max_resident_input: Entity<TextInput>,
     pub(crate) last_theme_reload_generation: Option<u64>,
@@ -143,13 +145,31 @@ impl SettingsView {
         });
 
         let font_picker_search_input = cx.new(|cx| {
-            TextInput::new(
+            let mut input = TextInput::new(
                 cx,
                 TextInputOptions {
                     placeholder: font_picker_placeholder,
                     ..TextInputOptions::default()
                 },
-            )
+            );
+            input.set_prefix_slot(
+                Some(TextInputSlot::Element(Arc::new(|_window, cx| {
+                    let icon_color = cx
+                        .global::<ThemeManager>()
+                        .current_arc()
+                        .colors
+                        .workbench
+                        .icon;
+                    svg()
+                        .path("icon/ui/search.svg")
+                        .size(px(13.0))
+                        .flex_shrink_0()
+                        .text_color(icon_color)
+                        .into_any_element()
+                }))),
+                cx,
+            );
+            input
         });
 
         let initial_mib = initial_preferences
@@ -203,6 +223,8 @@ impl SettingsView {
             |this: &mut Self, _input, event: &TextInputEvent, window, cx| match event {
                 TextInputEvent::Changed(next) => {
                     this.font_picker_query = next.to_string();
+                    this.font_picker_scroll_handle
+                        .scroll_to_item(0, ScrollStrategy::Top);
                     cx.notify();
                 }
                 TextInputEvent::Cancelled => this.close_font_picker(cx),
@@ -282,6 +304,7 @@ impl SettingsView {
             font_picker_open: false,
             font_picker_search_input,
             font_picker_query: String::new(),
+            font_picker_scroll_handle: UniformListScrollHandle::new(),
             installed_fonts_cache: None,
             max_resident_input,
             last_theme_reload_generation,
@@ -570,6 +593,8 @@ impl SettingsView {
         self.open_select_id = None;
         self.font_picker_open = true;
         self.font_picker_query.clear();
+        self.font_picker_scroll_handle
+            .scroll_to_item(0, ScrollStrategy::Top);
         self.font_picker_search_input.update(cx, |input, cx| {
             input.set_text_silent("", cx);
         });

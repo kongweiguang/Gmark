@@ -176,6 +176,7 @@ fn gradient_fallback(key: &str, is_zh: bool) -> Option<&'static str> {
         "font_stack_not_found_hint" => ("未在系统字体中检测到", "Not detected in system fonts"),
         "font_stack_generic_group" => ("通用字体族", "Generic Families"),
         "font_stack_installed_group" => ("系统已安装字体", "Installed Fonts"),
+        "font_stack_resolved_alias_group" => ("已识别字体别名", "Matched Font Alias"),
         "font_stack_preview_label" => ("实时预览", "Preview"),
         "font_stack_preview_sample" => (
             "AaBbCc 0123 -> != 落霞孤鹜，中文混排预览",

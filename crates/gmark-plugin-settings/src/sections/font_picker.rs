@@ -14,6 +14,7 @@ use gmark_ui::{
     theme::{SurfaceKind, Theme, workbench::ResolvedVisualPreferences},
 };
 use gpui::{prelude::FluentBuilder, *};
+use gpui_kit::component::scroll::ScrollableElement as _;
 
 use crate::i18n::SettingsI18n;
 use crate::state::SettingsView;
@@ -381,6 +382,7 @@ fn render_picker_panel(
     let elevated = wb.material(SurfaceKind::Elevated, visual_prefs);
     let solid = wb.material(SurfaceKind::Solid, visual_prefs);
     let needle = view.font_picker_query.trim().to_ascii_lowercase();
+    let trimmed_query = view.font_picker_query.trim();
     let in_stack = |name: &str| {
         stack
             .entries()
@@ -401,15 +403,32 @@ fn render_picker_panel(
         .filter(|name| needle.is_empty() || name.to_ascii_lowercase().contains(&needle))
         .cloned()
         .collect();
+    let text_system = cx.text_system();
+    let already_listed = filtered_generics
+        .iter()
+        .any(|kw| kw.eq_ignore_ascii_case(trimmed_query))
+        || filtered_installed
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(trimmed_query));
+    // DirectWrite resolves English and Win32 weight-suffixed aliases that do not appear in the
+    // localized `all_font_names()` list; guard with a missing-font probe so `NoopTextSystem`
+    // tests do not falsely treat every query as an alias.
+    let resolved_alias = (!trimmed_query.is_empty()
+        && !already_listed
+        && !EditorFontStack::is_generic_keyword(trimmed_query)
+        && !text_system.has_font_family("__gmark_nonexistent_font_probe__")
+        && text_system.has_font_family(trimmed_query))
+    .then(|| SharedString::from(trimmed_query.to_owned()));
     let active_fonts: HashSet<String> = stack
         .entries()
         .iter()
         .map(|entry| entry.to_ascii_lowercase())
         .collect();
 
-    let is_empty = filtered_generics.is_empty() && filtered_installed.is_empty();
+    let is_empty =
+        filtered_generics.is_empty() && filtered_installed.is_empty() && resolved_alias.is_none();
 
-    // `TextInput` 自带边框与 `wb.input_surface` 背景，此处仅保留图标、输入框与清除按钮的横向排版。
+    // `TextInput` 自带边框、背景与内置 `prefix_slot` 搜索图标，此处仅保留清除按钮横向排版。
     let search_bar = div()
         .w_full()
         .min_w(px(0.0))
@@ -423,13 +442,6 @@ fn render_picker_panel(
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(
-                    svg()
-                        .path("icon/ui/search.svg")
-                        .size(px(13.0))
-                        .flex_shrink_0()
-                        .text_color(wb.icon),
-                )
                 .child(
                     div()
                         .flex_1()
@@ -449,6 +461,8 @@ fn render_picker_panel(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _window, cx| {
                                     this.font_picker_query.clear();
+                                    this.font_picker_scroll_handle
+                                        .scroll_to_item(0, ScrollStrategy::Top);
                                     this.font_picker_search_input.update(cx, |input, cx| {
                                         input.set_text_silent("", cx);
                                     });
@@ -571,6 +585,77 @@ fn render_picker_panel(
             );
         }
 
+        if let Some(alias) = resolved_alias {
+            let already_added = in_stack(alias.as_ref());
+            let alias_for_click = alias.clone();
+            body = body.child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(wb.text_tertiary)
+                            .child(i18n.text("font_stack_resolved_alias_group")),
+                    )
+                    .child(
+                        div()
+                            .id("settings-font-picker-resolved-alias")
+                            .debug_selector(|| "settings-font-picker-resolved-alias".to_owned())
+                            .w_full()
+                            .min_w(px(0.0))
+                            .h(px(PICKER_ROW_HEIGHT))
+                            .px(px(8.0))
+                            .rounded(px(5.0))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .cursor_pointer()
+                            .bg(if already_added {
+                                wb.accent_soft
+                            } else {
+                                elevated.background.opacity(0.0)
+                            })
+                            .when(!already_added, |el| {
+                                el.hover(move |s| s.bg(wb.control_hover))
+                            })
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _window, cx| {
+                                    this.toggle_font_in_stack(alias_for_click.as_ref(), cx);
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(if already_added {
+                                        wb.text_secondary
+                                    } else {
+                                        wb.text_primary
+                                    })
+                                    .child(alias),
+                            )
+                            .when(already_added, |row| {
+                                row.child(
+                                    svg()
+                                        .path("icon/ui/check.svg")
+                                        .size(px(12.0))
+                                        .flex_shrink_0()
+                                        .text_color(wb.accent),
+                                )
+                            }),
+                    ),
+            );
+        }
+
         if !filtered_installed.is_empty() {
             let item_count = filtered_installed.len();
             let list_height = (item_count as f32 * PICKER_ROW_HEIGHT).min(PICKER_LIST_MAX_HEIGHT);
@@ -650,10 +735,11 @@ fn render_picker_panel(
                     rows
                 }),
             )
+            .track_scroll(&view.font_picker_scroll_handle)
             .size_full();
             list.interactivity().base_style.restrict_scroll_to_axis = Some(true);
 
-            // 直接将虚拟化 `uniform_list` 置于显式高度容器中，避免外层 `overflow_y_scrollbar` 破坏按需渲染。
+            // 直接将虚拟化 `uniform_list` 置于显式高度容器中并叠加原生垂直滚动条。
             body = body.child(
                 div()
                     .id("settings-font-picker-scroll")
@@ -671,7 +757,17 @@ fn render_picker_panel(
                             .text_color(wb.text_tertiary)
                             .child(i18n.text("font_stack_installed_group")),
                     )
-                    .child(div().w_full().min_w(px(0.0)).h(px(list_height)).child(list)),
+                    .child(
+                        div()
+                            .id("settings-font-picker-list-viewport")
+                            .debug_selector(|| "settings-font-picker-list-viewport".to_owned())
+                            .relative()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .h(px(list_height))
+                            .child(list)
+                            .vertical_scrollbar(&view.font_picker_scroll_handle),
+                    ),
             );
         }
     }

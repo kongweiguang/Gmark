@@ -317,8 +317,10 @@ impl DirectWriteState {
                     DWRITE_FONT_WEIGHT_NORMAL,
                     DWRITE_FONT_STYLE_NORMAL,
                 )
-                .map(|(fonts, canonical, _, _)| (fonts, canonical, Some(custom_font_collection)));
-                let Some((fonts, canonical_family_h, target_collection)) =
+                .map(|(fonts, canonical, _, preferred_index)| {
+                    (fonts, canonical, preferred_index, Some(custom_font_collection))
+                });
+                let Some((fonts, canonical_family_h, preferred_index, target_collection)) =
                     custom_match.or_else(|| {
                         resolve_matching_fonts_in_collection(
                             system_font_collection,
@@ -326,12 +328,15 @@ impl DirectWriteState {
                             DWRITE_FONT_WEIGHT_NORMAL,
                             DWRITE_FONT_STYLE_NORMAL,
                         )
-                        .map(|(fonts, canonical, _, _)| (fonts, canonical, None))
+                        .map(|(fonts, canonical, _, preferred_index)| {
+                            (fonts, canonical, preferred_index, None)
+                        })
                     })
                 else {
                     continue;
                 };
-                let Some(font_face_ref) = fonts.GetFontFaceReference(0).log_err() else {
+                let face_index = preferred_index.unwrap_or(0);
+                let Some(font_face_ref) = fonts.GetFontFaceReference(face_index).log_err() else {
                     continue;
                 };
                 let Some(font) = font_face_ref.CreateFontFace().log_err() else {
@@ -354,12 +359,15 @@ impl DirectWriteState {
                 }
                 // `AddMapping` requires a collection reference only for non-system fonts and
                 // expects the canonical DirectWrite family name in `targetFamilyNames`.
+                let target_family_h =
+                    canonical_family_name_from_font_set(&fonts, face_index)
+                        .unwrap_or(canonical_family_h);
                 let collection_param: Option<&IDWriteFontCollection> =
                     target_collection.map(|collection| &**collection);
                 if builder
                     .AddMapping(
                         &unicode_ranges[..count as usize],
-                        &[canonical_family_h.as_ptr()],
+                        &[target_family_h.as_ptr()],
                         collection_param,
                         None,
                         None,
@@ -2594,6 +2602,56 @@ mod font_fallback_tests {
         assert!(!layout.runs.is_empty());
         assert!(layout.width > px(0.0));
         assert_run_uses_cjk_family(&text_system, &layout, "Hello ".len(), chosen_cjk);
+        Ok(())
+    }
+
+    #[test]
+    fn localized_chinese_fallback_name_applies_without_falling_back_to_yahei() -> Result<()> {
+        let text_system = DirectWriteTextSystem::new()?;
+        let picked = {
+            let state = text_system.state.read();
+            let collection = &state.system_font_collection;
+            [
+                ("SimSun", "宋体"),
+                ("KaiTi", "楷体"),
+                ("FangSong", "仿宋"),
+                ("NSimSun", "新宋体"),
+            ]
+            .into_iter()
+            .find(|(_, localized)| {
+                unsafe {
+                    resolve_matching_fonts_in_collection(
+                        collection,
+                        localized,
+                        DWRITE_FONT_WEIGHT_NORMAL,
+                        DWRITE_FONT_STYLE_NORMAL,
+                    )
+                }
+                .is_some()
+            })
+        };
+        let Some((english_key, localized_name)) = picked else {
+            anyhow::bail!("expected at least one localized Chinese font (宋体/楷体/仿宋/新宋体) to be installed");
+        };
+
+        let font = Font {
+            family: "Consolas".into(),
+            fallbacks: Some(FontFallbacks::from_fonts(vec![localized_name.to_string()])),
+            ..Default::default()
+        };
+        let font_id = text_system.font_id(&font)?;
+        let text = "Hello 中文混排";
+        let layout = text_system.layout_line(
+            text,
+            px(14.0),
+            &[FontRun {
+                len: text.len(),
+                font_id,
+            }],
+        );
+        assert!(!layout.runs.is_empty());
+        assert!(layout.width > px(0.0));
+        assert_run_uses_cjk_family(&text_system, &layout, "Hello ".len(), english_key);
         Ok(())
     }
 
