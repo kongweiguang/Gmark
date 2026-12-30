@@ -18,3 +18,12 @@ rustix = { version = "1.1.4", default-features = false, features = ["fs"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[lints.rust]
+# 文件系统平台桥需要经审计的原生系统调用，显式声明不继承 workspace 的 unsafe_code = "forbid"。
+unused_must_use = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"

@@ -871,7 +871,7 @@ impl CosmicTextSystemState {
                     (glyph.y - glyph.y_offset * f32::from(font_size)).into(),
                 ),
                 index: glyph.start,
-                is_emoji: loaded_font.has_color_glyphs,
+                is_emoji,
             };
 
             if let Some(last_run) = runs
@@ -1298,15 +1298,17 @@ mod tests {
     }
 
     #[test]
+    /// 使用自带单色与彩色测试字体验证彩色字形表检测。
     fn color_glyph_support_is_detected_from_tables() -> Result<()> {
-        let platform_text_system = Arc::new(CosmicTextSystem::new_without_system_fonts("Lilex"));
+        let platform_text_system =
+            Arc::new(CosmicTextSystem::new_without_system_fonts("Fira Mono"));
         let text_system = Arc::new(gpui::TextSystem::new(platform_text_system.clone()));
         text_system.add_fonts(vec![
-            Cow::Borrowed(LILEX),
+            Cow::Borrowed(FIRA_MONO),
             Cow::Borrowed(include_bytes!("../../gpui/test_fonts/GpuiTestColor.ttf")),
         ])?;
 
-        let monochrome_id = platform_text_system.font_id(&gpui::font("Lilex"))?;
+        let monochrome_id = platform_text_system.font_id(&gpui::font("Fira Mono"))?;
         let color_id = platform_text_system.font_id(&gpui::font("GpuiTestColor"))?;
         assert!(
             !platform_text_system
