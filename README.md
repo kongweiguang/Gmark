@@ -58,9 +58,9 @@ Markdown currently supports:
 
 - Headings, paragraphs, bold, italic, strikethrough, underline, highlight (`==...==`), superscript, subscript, inline code, links, GFM bare URL autolinks (`https://`, `www.`, `localhost`), inline images, and linked badges.
 - Ordered, unordered, and task lists, blockquotes, GFM callouts, footnotes, definition lists, horizontal rules, YAML frontmatter (automatically stripped on export), and comments.
-- Native tables, syntax-highlighted code blocks, inline and block math formulas, theme-unified Mermaid diagrams with a zoomable full-diagram overlay, a safe HTML subset, and local asset cards.
-- In-app local relative link routing and heading anchor navigation (`./doc.md#section`), selection formatting toolbar, block actions gutter, context menu, slash menu, command palette, and copy as Markdown.
-- Find and replace, go to line, syntax-aware spell checking, marker and bracket auto-pairing, lossless escaped inline trigger roundtrip, heading and callout folding, focus mode, and typewriter mode.
+- Native tables (with wide-table wrapping and sticky table headers on scroll), syntax-highlighted code blocks, inline and block math formulas, theme-unified Mermaid diagrams with a zoomable full-diagram overlay, a safe HTML subset, and local asset cards.
+- In-app local relative link routing and heading anchor navigation (`./doc.md#section`), selection formatting toolbar, block actions gutter, context menu, slash menu, command palette, in-place format/language switching for untitled documents, and copy as Markdown.
+- Find and replace, go to line, syntax-aware spell checking, marker and bracket auto-pairing, lossless escaped inline trigger roundtrip, heading and callout folding, configurable default soft wrap, focus mode, and typewriter mode.
 
 ## Native Typst Editing & Offline Export
 
@@ -102,7 +102,7 @@ $ integral_(-infinity)^infinity e^(-x^2) dif x = sqrt(pi) $
 
 - **Three Views (`Split` default, `Source`, `Preview`)**: Edit `.typ` source alongside incremental vector preview while retaining the last valid frame on syntax errors.
 - **Theme-Following Eye-Care Preview**: Preview automatically adapts to dark themes (`Follow Theme`) with zero recompilation, or stays crisp white (`Always Paper`) for print proofing — exported PDF, PNG, and SVG always preserve the document's true colors.
-- **Bidirectional Sync & Live Multi-File Shadowing**: Click the preview or outline to jump to source; trigger **Jump to Typst Preview** from the editor cursor (accurately disambiguating body headings from `#outline()` entries). Unsaved sibling `.typ` tabs referenced via `#include` / `#import` update both live preview and exports immediately inside the workspace sandbox, with automatic `<workspace>/fonts` local font discovery.
+- **Bidirectional Sync & Live Multi-File Shadowing**: Click the preview or outline to jump straight back to the matching source span; press `Ctrl+Alt+J` (`Cmd+Alt+J` on macOS) or click the preview toolbar jump button to locate the editor cursor in the preview with a highlight band (accurately disambiguating body headings from `#outline()` entries). Unsaved sibling `.typ` tabs referenced via `#include` / `#import` update both live preview and exports immediately inside the workspace sandbox, with automatic `<workspace>/fonts` local font discovery.
 - **Dedicated Typst Menu, Diagnostics & Bidirectional Conversion**: Top-bar **Typst** menu with 10 insert snippets, collapsible diagnostics bar with clickable jump-to-error, and offline export to **PDF** (with `/Outlines` bookmarks), **PNG** (long-image stitching with automatic downsampling protection), **SVG** (multi-page sequence), and clean editable **Markdown (`.md`)**.
 - **Built-in Offline PDF Engine for Markdown**: Markdown export now uses the built-in Typst engine by default for fast offline PDF/PNG output (with Paper-Light default print styling and `.typ` source export), while keeping Chromium / Edge as an optional browser engine for complex raw HTML documents.
 
@@ -117,15 +117,15 @@ No heavy language server required: Source view delivers fast local code reading,
     <img
       src="assets/screenshots/gmark-code-light.png"
       width="1040"
-      alt="Gmark Source view showing Rust code with syntax highlighting, folding, occurrence highlights, and a blinking caret, alongside an anchored syntax-highlighted Definition Picker with RS and TS language badges and a virtualized sidebar with a 5-button root toolbar and dimmed .gitignore folders"
+      alt="Gmark Source view showing Rust code with syntax highlighting, folding, occurrence highlights, and an anchored syntax-highlighted Definition Picker with RS and TS language badges alongside a virtualized sidebar with compact folders, dimmed .gitignore folders, visible dotfiles, and a 5-button root toolbar"
     />
   </picture>
 </div>
 
 - **Zero-LSP Symbol Jump & Definition Picker**: Hold `Ctrl`/`Cmd` and hover an identifier to underline it with a pointer cursor, then `Ctrl`/`Cmd`+Click or press `F12` to jump to its definition. When multiple definitions exist, a content-sized, syntax-highlighted Definition Picker opens beside the symbol; when none is found, an anchored hint bubble appears. Jump targets scroll into view automatically and briefly highlight the destination line.
 - **Cross-File & Cross-Mode History Navigation**: Use mouse Back/Forward buttons or `Alt+Left` / `Alt+Right` to move precisely backward and forward along click and jump trails, covering both source and Markdown views while automatically staying protected from popovers and overlays.
-- **High-Density Code Reading Aids**: Built-in syntax highlighting for 20+ languages, code folding, bracket matching and same-identifier occurrence highlighting, indent guides, a sticky scope header, soft wrap, and a 500ms blinking caret.
-- **Modern Workspace File Tree**: The virtualized file tree dims `.gitignore` matches by default and lazily loads collapsed ignored directories on demand. Drop external files or folders directly onto it to copy them in; the project root row carries five quick-action buttons (New File, New Folder, Refresh, Collapse All, Reveal Active File), alongside a clear "Show hidden files and folders starting with `.`" setting.
+- **High-Density Code Reading Aids**: Built-in syntax highlighting for 20+ languages, fold-aware semantic Sticky Scroll scope headers, code folding, bracket matching and same-identifier occurrence highlighting, indent guides, persistent default soft wrap with per-tab overrides, in-place document type and language switching for untitled tabs, and a 500ms blinking caret.
+- **Modern Workspace File Tree**: The virtualized file tree merges single-child folder chains into compact rows (such as `crates / app / src`) with per-segment navigation, dims `.gitignore` matches by default with lazy expansion for ignored folders, and shows dot-prefixed hidden files and folders by default consistently across both the tree and search (always excluding `.git`). Drop external files or folders directly onto the tree to copy them in, or use the five quick-action buttons on the project root row (New File, New Folder, Refresh, Collapse All, Reveal Active File).
 
 ## Structured Data, Made Readable
 
@@ -173,9 +173,9 @@ Settings are organized into ten sections across three groups, with a search box 
 
 - **Basics & Appearance**: General, Appearance & Themes, Workbench & Status Bar
 - **Documents & Formats**: Editor, Files & Opening Modes, Markdown, Typst
-- **System & Extensions**: Shortcuts, Plugins, About & Updates
+- **System & Extensions**: Shortcuts, Plugins & Extensions, About & Updates
 
-In **Files & Opening Modes**, you can choose default views independently for Markdown, Typst (`Split` / `Source` / `Preview`), JSON, JSONL, and CSV / TSV. SVG opens in Preview by default, with Source and Split also available. Images and PDFs always open in read-only Preview, and plain text always opens in Source. In **Typst**, you can configure paper size (`A4` / `Letter` / `A5`), default preview fit, preview paper appearance (`Follow Theme` / `Always Paper`), compile cadence (`Realtime` / `Balanced` / `On Save`), and sandbox mode (`Workspace` / `Current File Only`). The **Files & Opening Modes** page also lets you adjust the large-file threshold so pageable text files above the limit open in Paged Source automatically.
+In **Files & Opening Modes**, you can choose default views independently for Markdown, Typst (`Split` / `Source` / `Preview`), JSON, JSONL, and CSV / TSV, and adjust the large-file threshold so pageable text files above the limit open in Paged Source automatically. SVG opens in Preview by default, with Source and Split also available; images and PDFs always open in read-only Preview, and plain text always opens in Source. In **Editor**, you can configure a VS Code-style comma-separated **Editor Font Family** fallback chain via a searchable installed-font picker with Primary/Fallback tags, alias resolution, and live Latin + CJK preview, along with **Default Soft Wrap** and **Sticky Table Headers**. In **Workbench & Status Bar**, you can toggle **Compact single-child folders** and dot-prefixed hidden file visibility. In **Typst**, you can configure paper size (`A4` / `Letter` / `A5`), default preview fit, preview paper appearance (`Follow Theme` / `Always Paper`), compile cadence (`Realtime` / `Balanced` / `On Save`), sandbox mode (`Workspace` / `Current File Only`), and opt-in `@preview` package downloads.
 
 <p align="center">
   <img
@@ -189,17 +189,17 @@ In **Files & Opening Modes**, you can choose default views independently for Mar
 
 | Area | Implemented Features |
 | --- | --- |
-| **Markdown Editing** | Live / Source / Split / Preview, extended Markdown, bare URL autolinks, first-class inline images & linked badges, local link/anchor routing, tables, callouts, tasks, footnotes, safe HTML, and local asset cards. |
-| **Typst Typesetting** | Built-in offline Typst 0.15.1, Source / Split / Preview, dark-theme paper tone, bidirectional sync, cross-tab `#include` shadow preview, local `<workspace>/fonts`, diagnostics bar, insert snippets, and `.typ` ↔ `.md` conversion. |
-| **Code & Source** | Line numbers, language-aware syntax highlighting, structural folding, blinking caret, find and replace, line ending conversion, and built-in formatting for strict JSON / JSONL. `Ctrl`/`Cmd`+Hover underlines symbols; `Ctrl`/`Cmd`+Click or `F12` provides zero-LSP Go to Definition with an anchored syntax-highlighted picker, not-found bubble, and jump destination highlight. Mouse Back/Forward or `Alt+Left`/`Alt+Right` walks cross-mode navigation history. |
+| **Markdown Editing** | Live / Source / Split / Preview, extended Markdown, bare URL autolinks, first-class inline images & linked badges, local link/anchor routing, wide-table wrapping & sticky table headers, callouts, tasks, footnotes, safe HTML, and local asset cards. |
+| **Typst Typesetting** | Built-in offline Typst 0.15.1, Source / Split / Preview, dark-theme paper tone, bidirectional sync (`Ctrl+Alt+J` / `Cmd+Alt+J` + click-to-source), cross-tab `#include` shadow preview, local `<workspace>/fonts`, diagnostics bar, insert snippets, and `.typ` ↔ `.md` conversion. |
+| **Code & Source** | Line numbers, language-aware syntax highlighting, structural folding, semantic Sticky Scroll scopes, persistent default soft wrap, blinking caret, find and replace, line ending conversion, in-place type/language switching for untitled documents, and built-in formatting for strict JSON / JSONL. `Ctrl`/`Cmd`+Hover underlines symbols; `Ctrl`/`Cmd`+Click or `F12` provides zero-LSP Go to Definition with an anchored syntax-highlighted picker, not-found bubble, and jump destination highlight. Mouse Back/Forward or `Alt+Left`/`Alt+Right` walks cross-mode navigation history. |
 | **Math & Diagrams** | LaTeX source input, 2D formula editing, symbol and structure palette, theme-unified Mermaid Source / Preview / Split, and zoomable full-diagram overlay with atomic SVG export. |
 | **Structured Data** | JSON Graph (with pinch-to-zoom), JSON/JSONL structure navigation, and virtualized CSV/TSV tables (column resizing, frozen first column, continuous horizontal scrolling, filtering, sorting, atomic row/column edits, and source jump). |
-| **Workspace** | Virtualized file tree with dimmed `.gitignore` entries and lazy ignored-directory expansion, drag-and-drop external file/folder copy, project root toolbar (New File, New Folder, Refresh, Collapse All, Reveal Active File), dot-prefixed hidden files toggle in Settings, document outline, cross-file regex search and replace (respecting `.gitignore` and path filters with per-file atomic writes), quick open, command palette, tabs, split panes, multiple windows, and session restore. |
+| **Workspace** | Virtualized file tree with compact single-child folders & segment navigation, dimmed `.gitignore` entries and lazy ignored-directory expansion, dot-prefixed hidden files shown by default (consistent across tree and search, excluding `.git`), drag-and-drop external file/folder copy, project root toolbar (New File, New Folder, Refresh, Collapse All, Reveal Active File), document outline, cross-file regex search and replace (respecting `.gitignore` and path filters with per-file atomic writes), quick open, command palette, tabs, split panes, multiple windows, and session restore. |
 | **Large Files** | Pageable text files (including Markdown and Typst) larger than 16 MiB (default threshold) open in Paged Source, reading only visible regions while supporting search, editing, and saving. |
 | **Media & Previews** | Bitmap zoom preview, SVG source and live preview, native PDF reading, trackpad pinch-to-zoom & `Ctrl`/`Cmd`+wheel zoom across views, drag-and-drop, and asset insertion. |
 | **Export** | Markdown exports to HTML, offline Typst PDF/PNG (default, Paper-Light theme with optional editor-theme follow and optional Chromium/Edge engine), or `.typ` source; Typst exports offline to PDF, PNG, SVG, or Markdown (`.md`). |
 | **Save & Recovery** | Optional delayed auto-save, external change detection, atomic writes, crash recovery, and conflict protection. |
-| **Customization** | Six built-in theme families — Gmark (default), Paper, Xcode, Fleet, Obsidian, and Claude — in Light, Dark, or System mode. Supports declarative theme packs, Markdown style packs, language packs, snippets, export templates, live pack reload, built-in plugin toggles, and visual accessibility options. |
+| **Customization** | Six built-in theme families — Gmark (default), Paper, Xcode, Fleet, Obsidian, and Claude — in Light, Dark, or System mode. Custom comma-separated font fallback chains with a searchable system font picker and live Latin + CJK preview, declarative theme packs, Markdown style packs, language packs, snippets, export templates, live pack reload, built-in plugin toggles, and visual accessibility options. |
 
 PDF and PNG export work completely offline out of the box via the built-in Typst engine. When switching to the optional Browser engine in Settings for documents with complex raw HTML, Chrome, Chromium, or Edge is used locally (with automatic fallback across installed Chromium-based browsers on Windows).
 
@@ -277,9 +277,10 @@ Common keyboard shortcuts:
 | Format Document | `Ctrl+Alt+L` | `Cmd+Alt+L` |
 | Paragraph / Heading 1–6 | `Ctrl+0` / `Ctrl+1..6` | `Cmd+0` / `Cmd+1..6` |
 | Cycle Markdown View (Live → Source → Split → Preview) | `Ctrl+/` | `Cmd+/` |
-| Previous / Next Tab | `Alt+Left` / `Alt+Right` | `Cmd+Shift+[` / `Cmd+Shift+]` |
+| Jump to Typst Preview | `Ctrl+Alt+J` | `Cmd+Alt+J` |
+| Previous / Next Tab | `Alt+Left` / `Alt+Right` *(outside Source view)* | `Cmd+Shift+[` / `Cmd+Shift+]` |
 | Go to Definition | `F12` / `Ctrl+Click` | `F12` / `Cmd+Click` |
-| Navigate Back / Forward (in Source view) | `Alt+Left` / `Alt+Right` or Mouse Back / Forward | `Alt+Left` / `Alt+Right` or Mouse Back / Forward |
+| Navigate Back / Forward *(in Source view)* | `Alt+Left` / `Alt+Right` or Mouse Back / Forward | `Alt+Left` / `Alt+Right` or Mouse Back / Forward |
 | Focus Mode / Typewriter Mode | `F8` / `F9` | `F8` / `F9` |
 
 Text selection supports click to place the caret, drag to select, double-click to select a word, triple-click to select a paragraph or logical source line, and Shift+click to extend the selection. Links can be opened from the context menu or with `Ctrl+Click` (`Cmd+Click` on macOS), while a plain click stays focused on caret placement and text selection.
