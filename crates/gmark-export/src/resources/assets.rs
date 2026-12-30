@@ -290,18 +290,17 @@ fn is_regular_asset_file(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_file() && !is_link_or_reparse_point(metadata)
 }
 
+/// Checks whether metadata represents a symlink or (on Windows) any reparse point.
 fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
     #[cfg(windows)]
     {
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        metadata.file_type().is_symlink()
+            || (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
     }
     #[cfg(not(windows))]
     {
-        false
+        metadata.file_type().is_symlink()
     }
 }
 

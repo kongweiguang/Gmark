@@ -193,39 +193,39 @@ pub fn workspace_path_has_dot_hidden_component(root: &Path, path: &Path) -> bool
 /// Windows 上每个文件重复触发 $O(\text{depth})$ 次 `symlink_metadata` 系统调用。
 #[must_use]
 pub fn workspace_entry_is_hidden(path: &Path, metadata: Option<&fs::Metadata>) -> bool {
-    if path
+    let dot_hidden = path
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name.starts_with('.') && name != "." && name != "..")
-    {
-        return true;
-    }
+        .is_some_and(|name| name.starts_with('.') && name != "." && name != "..");
     #[cfg(windows)]
     {
+        if dot_hidden {
+            return true;
+        }
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
         if let Some(meta) = metadata {
             return meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0;
         }
-        if fs::symlink_metadata(path)
+        fs::symlink_metadata(path)
             .is_ok_and(|meta| meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
-        {
-            return true;
-        }
     }
     #[cfg(not(windows))]
-    let _ = metadata;
-    false
+    {
+        let _ = metadata;
+        dot_hidden
+    }
 }
 
 /// 综合点号与平台隐藏属性判断路径是否隐藏。
 #[must_use]
 pub fn workspace_path_is_hidden(root: &Path, path: &Path) -> bool {
-    if workspace_path_has_dot_hidden_component(root, path) {
-        return true;
-    }
+    let dot_hidden = workspace_path_has_dot_hidden_component(root, path);
     #[cfg(windows)]
     {
+        if dot_hidden {
+            return true;
+        }
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
         if let Some(relative) = strip_workspace_prefix(root, path) {
@@ -239,8 +239,12 @@ pub fn workspace_path_is_hidden(root: &Path, path: &Path) -> bool {
                 }
             }
         }
+        false
     }
-    false
+    #[cfg(not(windows))]
+    {
+        dot_hidden
+    }
 }
 
 /// 返回相对于工作区根的正斜杠路径展示字符串。

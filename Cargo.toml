@@ -403,6 +403,8 @@ bench = false
 embed-resource = "3"
 
 [patch.crates-io]
+# Zed's macOS process handling (pulled in via zed-rope -> util) requires adopt_raw_pid from its pinned fork.
+async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "38a7dba2fd347920788adf3d7b69e87b393af757" }
 # Vendored for GMark's IME, rendering, font, and single-owner accessibility patches (see UPSTREAM_PATCHES.md).
 gpui = { path = "vendor/gpui" }
 gpui_platform_windows = { path = "vendor/gpui_platform_windows" }

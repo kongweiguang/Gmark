@@ -608,8 +608,7 @@ dependencies = [
 [[package]]
 name = "async-process"
 version = "2.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d70bec07044e0c42fcd4189783da1f378c3664e63145570fe43599b76a7dfba"
+source = "git+https://github.com/zed-industries/async-process.git?rev=38a7dba2fd347920788adf3d7b69e87b393af757#38a7dba2fd347920788adf3d7b69e87b393af757"
 dependencies = [
  "async-channel",
  "async-io",

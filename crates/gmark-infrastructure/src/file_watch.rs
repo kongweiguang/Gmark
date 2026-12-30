@@ -87,20 +87,20 @@ pub fn same_watch_path(expected: &Path, event_path: &Path) -> bool {
     if expected == event_path {
         return true;
     }
-    if let (Ok(expected), Ok(event)) = (expected.canonicalize(), event_path.canonicalize())
-        && expected == event
-    {
-        return true;
-    }
+    let canonical_match = matches!(
+        (expected.canonicalize(), event_path.canonicalize()),
+        (Ok(expected), Ok(event)) if expected == event
+    );
     #[cfg(target_os = "windows")]
     {
-        expected
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&event_path.to_string_lossy())
+        canonical_match
+            || expected
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&event_path.to_string_lossy())
     }
     #[cfg(not(target_os = "windows"))]
     {
-        false
+        canonical_match
     }
 }
 
