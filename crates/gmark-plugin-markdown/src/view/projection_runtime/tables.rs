@@ -59,8 +59,8 @@ impl MarkdownView {
         let start = requested_rows.start.min(total_rows);
         let end = requested_rows.end.min(total_rows).max(start);
         let mut created_any = 0usize;
-        for row_index in start..end {
-            if !runtime.rows[row_index].is_empty() {
+        for (row_index, row_slot) in runtime.rows.iter_mut().enumerate().take(end).skip(start) {
+            if !row_slot.is_empty() {
                 continue;
             }
             let Some(source_row) = table_block
@@ -91,7 +91,7 @@ impl MarkdownView {
                 ));
                 created_any += 1;
             }
-            runtime.rows[row_index] = row_cells;
+            *row_slot = row_cells;
         }
         if created_any > 0 {
             table_block.update(cx, |block, _cx| {

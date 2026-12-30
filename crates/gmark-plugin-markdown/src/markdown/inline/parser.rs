@@ -29,9 +29,9 @@ pub(super) fn parse_autolink(
     let normalized_start = builder.normalized_len;
     let target_len = target.len();
 
-    for boundary in tokens[index].source_range.start..=tokens[index].source_range.end {
-        builder.visible_to_normalized[boundary] = normalized_start;
-    }
+    builder.visible_to_normalized
+        [tokens[index].source_range.start..=tokens[index].source_range.end]
+        .fill(normalized_start);
 
     let mut local_boundary = 0usize;
     for token in target_tokens {
@@ -44,9 +44,9 @@ pub(super) fn parse_autolink(
     }
 
     let normalized_end = normalized_start + target_len;
-    for boundary in tokens[end_index].source_range.start..=tokens[end_index].source_range.end {
-        builder.visible_to_normalized[boundary] = normalized_end;
-    }
+    builder.visible_to_normalized
+        [tokens[end_index].source_range.start..=tokens[end_index].source_range.end]
+        .fill(normalized_end);
 
     for fragment in fragments {
         builder.normalized_len += fragment.text.len();

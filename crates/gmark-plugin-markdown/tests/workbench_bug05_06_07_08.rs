@@ -414,10 +414,12 @@ fn bug05_06_focused_pane_commands_find_replace_save_undo_redo_and_palette_capabi
 /// 回归验证 `1280×800` 首帧在 `Workbench` 中打开真实 `00-rendering-showcase.md` 时，
 /// Tab 栏铺满 1280px 全宽，且 Live/Split 下代码块、GFM 表格与 Mermaid 顶栏均铺满内容列、按钮不重叠。
 #[gpui::test]
-fn showcase_in_workbench_1280x800_first_frame_keeps_tab_and_blocks_full_width(
+async fn showcase_in_workbench_1280x800_first_frame_keeps_tab_and_blocks_full_width(
     cx: &mut TestAppContext,
 ) {
     use gpui::AppContext as _;
+    use std::cell::RefCell;
+    use std::rc::Rc;
     cx.update(init_workbench_test_globals);
     let showcase = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../gmark-docs/markdown/00-rendering-showcase.md");
@@ -428,10 +430,13 @@ fn showcase_in_workbench_1280x800_first_frame_keeps_tab_and_blocks_full_width(
         ))),
         ..gpui::WindowOptions::default()
     };
-    let (mut pane_id_out, mut wb_out) = (None, None);
+    let pane_id_out = Rc::new(RefCell::new(None));
+    let wb_out = Rc::new(RefCell::new(None));
+    let pane_id_slot = Rc::clone(&pane_id_out);
+    let wb_slot = Rc::clone(&wb_out);
     let window = cx
         .update(|cx| {
-            cx.open_window(options, |window, cx| {
+            cx.open_window(options, move |window, cx| {
                 let mut registry = PluginFactoryRegistry::new();
                 registry
                     .register(MarkdownPluginFactory::new(MarkdownOpenOptions::default()).into_arc())
@@ -443,14 +448,19 @@ fn showcase_in_workbench_1280x800_first_frame_keeps_tab_and_blocks_full_width(
                         showcase.clone(),
                         OpenEntryPoint::WorkspaceTree,
                     );
-                    pane_id_out = Some(this.open_document(req, None, window, cx).unwrap().0);
+                    *pane_id_slot.borrow_mut() =
+                        Some(this.open_document(req, None, window, cx).unwrap().0);
                 });
-                wb_out = Some(wb.clone());
+                *wb_slot.borrow_mut() = Some(wb.clone());
                 wb
             })
         })
+        .await
         .expect("open 1280x800 workbench window");
-    let (pane_id, wb) = (pane_id_out.expect("pane id"), wb_out.expect("workbench"));
+    let (pane_id, wb) = (
+        pane_id_out.borrow_mut().take().expect("pane id"),
+        wb_out.borrow_mut().take().expect("workbench"),
+    );
     let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
     vcx.update(|window, cx| window.draw(cx).clear(cx)); // 严格首帧绘制，零二次 resize。
 

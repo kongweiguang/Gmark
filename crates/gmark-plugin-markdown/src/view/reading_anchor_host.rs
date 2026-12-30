@@ -75,6 +75,8 @@ pub(crate) struct ReadingState {
     pending_source: Option<PendingSourceRestore>,
     /// 当前 `Block::last_bounds` 对应的渲染列滚动偏移；偏移突变代表用户/外部滚动或跳转。
     last_layout_offset_y: Option<f32>,
+    /// 最近一次布局观察到的渲染列视口宽度；列宽变化引起的换行重排偏移突变不属于用户滚动。
+    last_layout_viewport_width: Option<f32>,
     /// 远端锚点先按行号定位后，ListState 需要至多两帧测量相邻缓冲行；期间偏移跳变
     /// 来自程序化定位而非用户滚动，不能取消待恢复锚点。
     pending_rendered_scroll_frames: u8,

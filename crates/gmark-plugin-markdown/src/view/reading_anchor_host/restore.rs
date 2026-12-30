@@ -49,6 +49,7 @@ impl MarkdownView {
             }
         }
         self.reading.last_layout_offset_y = None;
+        self.reading.last_layout_viewport_width = None;
         self.reading.pending_rendered_scroll_frames = 0;
         self.reading.pending_source_sync_frames = 0;
         self.reading.last_source_user_scroll_generation =
@@ -147,6 +148,7 @@ impl MarkdownView {
             None
         };
         self.reading.last_layout_offset_y = None;
+        self.reading.last_layout_viewport_width = None;
         self.reading.pending_rendered_scroll_frames = 0;
         self.reading.pending_source_sync_frames = 0;
         self.reading.last_external_scroll_generation =
@@ -318,8 +320,15 @@ impl MarkdownView {
             f32::from(bounds.size.width) > 1.0 && f32::from(bounds.size.height) > 1.0;
         if !layout_ready {
             self.reading.last_layout_offset_y = Some(actual_y);
+            self.reading.last_layout_viewport_width = None;
             return;
         }
+        let current_width = f32::from(bounds.size.width);
+        let width_changed = self
+            .reading
+            .last_layout_viewport_width
+            .is_some_and(|previous| (previous - current_width).abs() > 0.5);
+        self.reading.last_layout_viewport_width = Some(current_width);
         if had_explicit_scroll_target {
             // 显式跳转/大纲导航优先：取消待恢复，并在跳转后的布局帧再捕获新锚点。
             self.reading.pending_rendered = None;
@@ -335,10 +344,14 @@ impl MarkdownView {
             .is_some_and(|previous| (previous - actual_y).abs() <= SCROLL_EPSILON_PX);
         if !consistent {
             self.reading.last_layout_offset_y = Some(actual_y);
-            if !external_scroll && self.reading.pending_rendered_scroll_frames > 0 {
-                // 程序化定位或贴底后的缓冲测量会改变滚动换算值；在宽限帧内只刷新基线，
-                // 不取消待恢复锚点也不触发反向 `recapture_after_layout`。
-                self.reading.pending_rendered_scroll_frames -= 1;
+            if !external_scroll
+                && (self.reading.pending_rendered_scroll_frames > 0 || width_changed)
+            {
+                // 程序化定位、贴底缓冲测量或视口列宽变化引起的换行重排会改变滚动换算值；
+                // 在无外部用户滚动输入时只刷新基线，不取消待恢复锚点也不触发反向 `recapture_after_layout`。
+                if !width_changed {
+                    self.reading.pending_rendered_scroll_frames -= 1;
+                }
                 return;
             }
             if had_previous_layout {

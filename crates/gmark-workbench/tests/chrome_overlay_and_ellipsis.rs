@@ -133,7 +133,7 @@ impl Render for EllipsisProbeView {
 }
 
 #[gpui::test]
-fn gpui_line_clamp_ellipsis_produces_real_tail_ellipsis_in_tab_and_narrow_titlebar(
+async fn gpui_line_clamp_ellipsis_produces_real_tail_ellipsis_in_tab_and_narrow_titlebar(
     cx: &mut TestAppContext,
 ) {
     init_test_app(cx);
@@ -163,6 +163,7 @@ fn gpui_line_clamp_ellipsis_produces_real_tail_ellipsis_in_tab_and_narrow_titleb
                 })
             })
         })
+        .await
         .expect("open ellipsis probe window");
 
     let mut visual_cx = gpui::VisualTestContext::from_window(window.into(), cx);
@@ -217,7 +218,7 @@ fn gpui_line_clamp_ellipsis_produces_real_tail_ellipsis_in_tab_and_narrow_titleb
 }
 
 #[gpui::test]
-fn zh_cn_command_palette_and_quick_open_render_single_instance_without_ghosting(
+async fn zh_cn_command_palette_and_quick_open_render_single_instance_without_ghosting(
     cx: &mut TestAppContext,
 ) {
     init_test_app(cx);
@@ -233,11 +234,13 @@ fn zh_cn_command_palette_and_quick_open_render_single_instance_without_ghosting(
         ..WindowOptions::default()
     };
 
-    let mut palette_out: Option<Entity<CommandPaletteView>> = None;
-    let mut quick_open_out: Option<Entity<QuickOpenView>> = None;
+    let palette_out: Rc<RefCell<Option<Entity<CommandPaletteView>>>> = Rc::new(RefCell::new(None));
+    let quick_open_out: Rc<RefCell<Option<Entity<QuickOpenView>>>> = Rc::new(RefCell::new(None));
+    let palette_slot = Rc::clone(&palette_out);
+    let quick_open_slot = Rc::clone(&quick_open_out);
     let window = cx
         .update(|cx| {
-            cx.open_window(window_options, |window, cx| {
+            cx.open_window(window_options, move |window, cx| {
                 let wb = cx.new(Workbench::new);
                 let palette = cx.new(|cx| CommandPaletteView::new(wb.downgrade(), window, cx));
                 let quick_open = cx.new(|cx| QuickOpenView::new(wb.downgrade(), window, cx));
@@ -272,15 +275,19 @@ fn zh_cn_command_palette_and_quick_open_render_single_instance_without_ghosting(
                         .expect("open markdown item");
                 });
 
-                palette_out = Some(palette);
-                quick_open_out = Some(quick_open);
+                *palette_slot.borrow_mut() = Some(palette);
+                *quick_open_slot.borrow_mut() = Some(quick_open);
                 wb
             })
         })
+        .await
         .expect("open narrow workbench window");
 
-    let palette = palette_out.expect("palette created");
-    let quick_open = quick_open_out.expect("quick open created");
+    let palette = palette_out.borrow_mut().take().expect("palette created");
+    let quick_open = quick_open_out
+        .borrow_mut()
+        .take()
+        .expect("quick open created");
     let mut visual_cx = gpui::VisualTestContext::from_window(window.into(), cx);
 
     // 1. 验证 680x620 窄窗下极简标题栏（无居中标题/格式徽标/多余工具按钮，保留拖拽区与品牌词标）与 Tab 几何布局。

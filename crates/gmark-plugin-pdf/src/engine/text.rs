@@ -379,8 +379,14 @@ impl PageText {
                 haystack.push(' ');
             }
 
-            for gi in line_start..line_end {
-                let ch = self.glyphs[gi].ch;
+            for (gi, glyph) in self
+                .glyphs
+                .iter()
+                .enumerate()
+                .take(line_end)
+                .skip(line_start)
+            {
+                let ch = glyph.ch;
                 for lc in ch.to_lowercase() {
                     char_bytes.push(haystack.len());
                     char_glyphs.push(Some(gi));
@@ -424,8 +430,8 @@ impl PageText {
         }
 
         let mut best_glyph: Option<(usize, f32)> = None;
-        for gi in start..end {
-            let rect = self.glyphs[gi].rect;
+        for (gi, glyph) in self.glyphs.iter().enumerate().take(end).skip(start) {
+            let rect = glyph.rect;
             if rect.is_empty() {
                 continue;
             }
@@ -455,8 +461,14 @@ impl PageText {
 
         let mut best_glyph = line_start;
         let mut best_dist = f32::INFINITY;
-        for gi in line_start..line_end {
-            let rect = self.glyphs[gi].rect;
+        for (gi, glyph) in self
+            .glyphs
+            .iter()
+            .enumerate()
+            .take(line_end)
+            .skip(line_start)
+        {
+            let rect = glyph.rect;
             if rect.is_empty() {
                 continue;
             }

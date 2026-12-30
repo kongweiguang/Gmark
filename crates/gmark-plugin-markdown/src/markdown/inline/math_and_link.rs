@@ -198,9 +198,7 @@ pub(super) fn parse_footnote_reference(
         }
     }
 
-    for boundary in tokens[end_index].source_range.end..=tokens[end_index].source_range.end {
-        builder.visible_to_normalized[boundary] = normalized_end;
-    }
+    builder.visible_to_normalized[tokens[end_index].source_range.end] = normalized_end;
 
     Some(end_index + 1)
 }
@@ -393,9 +391,9 @@ pub(super) fn parse_inline_link(
     let normalized_start = builder.normalized_len;
     let label_len = label_result.tree.visible_len();
 
-    for boundary in tokens[index].source_range.start..=tokens[index].source_range.end {
-        builder.visible_to_normalized[boundary] = normalized_start;
-    }
+    builder.visible_to_normalized
+        [tokens[index].source_range.start..=tokens[index].source_range.end]
+        .fill(normalized_start);
 
     let mut local_boundary = 0usize;
     for token in label_tokens {
@@ -409,9 +407,8 @@ pub(super) fn parse_inline_link(
 
     let normalized_end = normalized_start + label_len;
     for token in &tokens[label_end..=located.end_index] {
-        for boundary in token.source_range.start..=token.source_range.end {
-            builder.visible_to_normalized[boundary] = normalized_end;
-        }
+        builder.visible_to_normalized[token.source_range.start..=token.source_range.end]
+            .fill(normalized_end);
     }
 
     for mut fragment in label_result.tree.fragments {

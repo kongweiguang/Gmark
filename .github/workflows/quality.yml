@@ -88,4 +88,4 @@ jobs:
           cargo test --lib -p gmark --locked visual_preferences
       - name: Run macOS AccessKit KVO regression test
         if: runner.os == 'macOS'
-        run: cargo test --locked -p gpui-pre-macos --test kvo_touchbar_a11y
+        run: cargo test --locked -p gpui_platform_macos --test kvo_touchbar_a11y

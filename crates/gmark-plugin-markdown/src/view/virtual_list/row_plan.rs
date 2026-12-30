@@ -542,10 +542,13 @@ impl MarkdownView {
     }
 
     /// 滚动到稳定根块；找不到时返回 `false` 并保留当前视口，不猜测源码行。
+    ///
+    /// 递增外部滚动代次，避免紧邻模式切换后的显式跳转被尚未消费的待恢复锚点拉回旧位置。
     pub fn scroll_to_rendered_root(&self, record_id: uuid::Uuid) -> bool {
         let Some(row) = self.rendered_root_row_index(record_id) else {
             return false;
         };
+        self.rendered_virtual.note_user_scroll();
         self.rendered_virtual.scroll_to_row(row);
         true
     }

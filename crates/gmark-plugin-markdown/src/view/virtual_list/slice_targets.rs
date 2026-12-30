@@ -304,10 +304,19 @@ impl MarkdownView {
         out
     }
 
-    /// 阅读锚点只关心分组顶层行成员，不包含表格单元格；按计划行顺序返回已物化/保活块。
+    /// 阅读锚点只关心分组顶层行成员，不包含表格单元格。
+    ///
+    /// `List::layout_items` 会为上下 overdraw 行调用 `render_item` 仅做高度测量而不绘制，
+    /// 这些未绘制行保留旧帧 `last_bounds` 会破坏 `rendered_anchor_block` 二分查找的单调性；
+    /// 因此已有真实绘制范围时优先使用 `painted_row_range()`，仅在首帧或重置前退回物化集合。
     pub(in super::super) fn rendered_reading_blocks(&self, cx: &gpui::App) -> Vec<VisibleBlock> {
         let plan = self.rendered_virtual.plan();
-        let row_indices = self.rendered_virtual.materialized_row_indices(cx);
+        let painted = self.rendered_virtual.painted_row_range();
+        let row_indices: Vec<usize> = if !painted.is_empty() {
+            painted.collect()
+        } else {
+            self.rendered_virtual.materialized_row_indices(cx)
+        };
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for row_index in row_indices {
@@ -325,13 +334,20 @@ impl MarkdownView {
         out
     }
 
-    /// 已物化实体到虚拟行号的映射；阅读锚点据此判断目标块是否已挂载。
+    /// 实际绘制实体到虚拟行号的映射；阅读锚点据此判断目标块是否已有本帧有效几何。
+    ///
+    /// 与 `rendered_reading_blocks` 同源：排除仅被 overdraw 测量但未绘制的行，
+    /// 避免恢复路径误用旧滚动位置的陈旧 `reading_bounds()`。
     pub(in super::super) fn rendered_reading_row_map(&self) -> HashMap<EntityId, usize> {
         let plan = self.rendered_virtual.plan();
-        // `render/controls.rs` 调用点暂未传入 `cx`，保持无参签名并走仅几何塌缩的兼容路径。
-        let row_indices = self
-            .rendered_virtual
-            .materialized_row_indices_without_readiness();
+        let painted = self.rendered_virtual.painted_row_range();
+        // `render/controls.rs` 调用点暂未传入 `cx`，未绘制首帧时走仅几何塌缩的兼容路径。
+        let row_indices: Vec<usize> = if !painted.is_empty() {
+            painted.collect()
+        } else {
+            self.rendered_virtual
+                .materialized_row_indices_without_readiness()
+        };
         let mut map = HashMap::new();
         for row_index in row_indices {
             let Some(row) = plan.rows().get(row_index) else {

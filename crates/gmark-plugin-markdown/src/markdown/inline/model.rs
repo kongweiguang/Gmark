@@ -192,8 +192,12 @@ impl NormalizeBuilder {
 
         let text = token.ch.to_string();
         let start = self.normalized_len;
-        for boundary in token.source_range.start..=token.source_range.end {
-            self.visible_to_normalized[boundary] = start + (boundary - token.source_range.start);
+        for (offset, slot) in self.visible_to_normalized
+            [token.source_range.start..=token.source_range.end]
+            .iter_mut()
+            .enumerate()
+        {
+            *slot = start + offset;
         }
         self.normalized_len += text.len();
 

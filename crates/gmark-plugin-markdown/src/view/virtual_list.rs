@@ -324,8 +324,8 @@ impl RenderedVirtualState {
         self.pending_mirror_attempts = 0;
     }
 
-    /// 显式用户操作必须压过尚未完成的阅读锚点恢复和旧跳转。
-    pub(super) fn note_user_scroll(&mut self) {
+    /// 显式用户操作或外部行跳转必须压过尚未完成的阅读锚点恢复和旧跳转。
+    pub(super) fn note_user_scroll(&self) {
         self.external_scroll_generation
             .set(self.external_scroll_generation.get().wrapping_add(1));
     }

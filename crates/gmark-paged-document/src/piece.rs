@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gmark_document_core::TypingGroupId;
-use gpui_sum_tree::{Bias, ContextLessSummary, Dimension, Dimensions, Item, SumTree};
+use sum_tree::{Bias, ContextLessSummary, Dimension, Dimensions, Item, SumTree};
 
 use crate::{FileSource, LineIndex, PagedDocumentError, SourceAffinity, SourceAnchor};
 
@@ -434,7 +434,7 @@ impl Piece {
 
 struct PieceCursor<'a> {
     document: &'a PieceDocument,
-    cursor: gpui_sum_tree::Cursor<'a, 'static, Piece, Bytes>,
+    cursor: sum_tree::Cursor<'a, 'static, Piece, Bytes>,
     offset: u64,
 }
 

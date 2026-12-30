@@ -121,12 +121,13 @@ fn path_starts_with_target(tokens: &[Token], mut index: usize, target: &str) -> 
     false
 }
 
-/// 判断依赖名是否属于禁止进入纯域/应用/基础设施层的 UI/平台包（保留纯数据结构包 `gpui-pre-sum-tree`）。
+/// 判断依赖名是否属于禁止进入纯域/应用/基础设施层的 UI/平台包（保留纯数据结构包 `gpui_sum_tree`）。
 pub(super) fn forbidden_platform_dependency(dependency: &str) -> Option<&'static str> {
     let is_gpui = matches!(
         dependency,
         "gpui"
             | "gpui-pre"
+            | "gpui-macros"
             | "gpui_platform"
             | "gpui-kit"
             | "gpui_kit"
@@ -134,7 +135,8 @@ pub(super) fn forbidden_platform_dependency(dependency: &str) -> Option<&'static
             | "gpui-base"
     ) || dependency.starts_with("gpui-kit-")
         || dependency.starts_with("gpui-component-")
-        || (dependency.starts_with("gpui-pre-") && dependency != "gpui-pre-sum-tree");
+        || (dependency.starts_with("gpui-pre-") && dependency != "gpui-pre-sum-tree")
+        || (dependency.starts_with("gpui_") && dependency != "gpui_sum_tree");
     if is_gpui {
         Some("GPUI")
     } else if dependency == "accesskit" || dependency.starts_with("accesskit_") {

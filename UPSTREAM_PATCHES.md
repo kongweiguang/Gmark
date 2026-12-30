@@ -2,18 +2,17 @@
 
 # Vendored upstream patches
 
-## `gpui-pre` 0.3.14
+## `gpui` 0.3.0
 
-- Upstream source revision: <https://github.com/zed-industries/zed/tree/f126950f9d3b62666f97437ae5d4ccac2272c4db/crates/gpui> (recorded in `vendor/gpui-pre/Cargo.toml` `[package.metadata.gpui-pre]`).
-- Crate: `gpui-pre` 0.3.14, Apache-2.0; upstream license files are kept in `vendor/gpui-pre/`.
-- Local changes are strictly limited to eight GMark requirements not yet present in upstream `gpui-pre 0.3.14`:
+- Upstream source: crates.io `gpui` `0.3.0` (<https://github.com/zed-industries/gpui>), Apache-2.0; upstream license files are kept in `vendor/gpui/`.
+- `[dev-dependencies]` are omitted from `vendor/gpui/Cargo.toml` (matching prior `gpui-pre` packaging) so the excluded package's targeted regression tests run directly against the root workspace lockfile with `--locked`.
+- Local changes are strictly limited to eight GMark requirements not yet present in upstream `gpui 0.3.0`:
   1. **Windows IME composition terminal protocol** (`src/input.rs`, `src/platform.rs`, `src/window.rs`):
      - Adds `CompositionEnd::{Committed, Cancelled}` and default lifecycle hooks `composition_started`, `composition_ended`, and `composition_finish_failed` on `EntityInputHandler`, `ElementInputHandler`, `InputHandler`, and `PlatformInputHandler`.
      - Adds `PlatformInputHandler::replace_text_in_range_delivered` (returning whether the target window was still alive) while leaving `replace_text_in_range` unchanged for non-Windows platform crates.
-     - Adds `PlatformWindow::finish_ime_composition` (default `Ok(false)`) and `Window::finish_ime_composition`.
-  2. **Zero-relayout recoloring & fractional long-line glyph precision** (`src/text_system/line.rs`, `src/text_system/line_tests.rs`):
-     - Derives `Clone` on `WrappedLine` and adds `WrappedLine::with_decoration_runs` so syntax highlighting updates decoration runs without invalidating shaped layout or wrap boundaries.
-     - Projects glyph and background x-coordinates directly from each visual line origin (`visual_line_origin_x + (glyph.position.x - visual_line_start_x)`) so horizontally scrolled long lines do not drift from shaped caret positions.
+     - Adds `PlatformWindow::finish_ime_composition` (default `Ok(false)`) and `Window::finish_ime_composition`, plus frame-coalesced `character_coordinates_dirty` / `flush_character_coordinates` in `Window::invalidate_character_coordinates`.
+  2. **Zero-relayout recoloring & wrapped tail alignment** (`src/text_system/line.rs`, `src/text_system/line_tests.rs`):
+     - Upstream `gpui 0.3.0` absorbed per-glyph `anchor_x` projection for long-line fractional precision; our remaining `line.rs` patch derives `Clone` on `WrappedLine`, adds `WrappedLine::with_decoration_runs` so syntax highlighting updates decoration runs without invalidating shaped layout or wrap boundaries, and computes `last_line_end_x` from `anchor_x + (layout.width - anchor_position)` so wrapped center/right-aligned tail underlines and backgrounds align with the final visual line.
   3. **Font fallback API & minimal Linux font environment fallback** (`src/styled.rs`, `src/text_system.rs`):
      - Adds `Styled::font_fallbacks` so elements can configure per-element fallback chains alongside `font_family` and `font_features`.
      - Adds `TextSystem::has_font_family` to cache direct platform resolution checks (returning `false` for `CachedFont::Missing` and `CachedFont::Fallback` entries).
@@ -35,23 +34,21 @@
      - Wires `a11y_update_window_bounds()` on initialization, `bounds_changed`, and `set_client_inset`, gated by `!is_force_disabled()` so disabled windows never touch platform accessibility.
   8. **Deferred draw `text_style_stack` restoration during paint** (`src/window.rs`):
      - Mirrors `Window::prepaint_deferred_draws` in `Window::paint_deferred_draws` by cloning `deferred_draw.text_style_stack` before painting each deferred element and clearing `self.text_style_stack` after the loop so popovers, overlays, and other deferred subtrees keep their parent `font_family`/`font_fallbacks` during paint.
-- Regression command: `cargo test --locked -p gpui-pre --test line_precision`.
-- Custom accessibility regression: `cargo test --locked -p gpui-pre --test custom_a11y`.
-- Font fallback regression: `cargo test --locked -p gpui-pre --test font_fallback`.
+- Regression command: `cargo test --locked -p gpui --test line_precision`.
+- Custom accessibility regression: `cargo test --locked -p gpui --test custom_a11y`.
+- Font fallback regression: `cargo test --locked -p gpui --test font_fallback`.
 
-## `gpui-pre-wgpu` 0.3.14
+## `gpui_renderer_wgpu` 0.3.0
 
-- Upstream source revision: <https://github.com/zed-industries/zed/tree/f126950f9d3b62666f97437ae5d4ccac2272c4db/crates/gpui_wgpu> (recorded in `vendor/gpui-pre-wgpu/Cargo.toml` `[package.metadata.gpui-pre]`).
-- Crate: `gpui-pre-wgpu` 0.3.14, Apache-2.0; the upstream license is retained in `vendor/gpui-pre-wgpu/LICENSE-APACHE`.
-- The local text system preserves requested italic when the chosen face is upright: synthetic font IDs isolate glyph caches, cosmic-text's per-glyph fallback flags decide which faces need synthesis, and Swash applies cosmic-text's 14-degree slant to both raster bounds and rendering. Real italic and emoji glyphs remain unslanted by this patch. The physical face remains the source of reported font properties.
-- The upstream crate's external font test assets are supplied as standalone fixtures. `IBMPlexSans-Regular.ttf` and its license come from [the same Zed revision](https://github.com/zed-industries/zed/tree/f126950f9d3b62666f97437ae5d4ccac2272c4db/assets/fonts/ibm-plex-sans); its SHA-256 is `975dcda37d80f038dcd143c22e33ca2d97a0cc5a929aace1c749153b0fe1afa5`. `FiraMono-Medium.ttf`, `InterVariable-Italic.ttf` and `NotoSansHebrew.ttf` and their accompanying licenses come from `cosmic-text` 0.19.0; `KaTeX_Main-Regular.ttf`, `OFL.txt` and `FONT_NOTICE.txt` come from the project's existing `ratex-katex-fonts` 0.1.13 dependency. All five fonts are distributed under their included SIL Open Font License terms.
-- On Linux, run the vendored package's standalone tests with its `Cargo.toml` and an explicit `[patch.crates-io]` pointing `gpui-pre` to `vendor/gpui-pre`; the excluded package's dev-dependencies are resolved in the standalone test lock, not the root lock. The targeted integration test is `synthetic_italic`; the upstream library tests need `--features font-kit,test-support --lib`.
+- Upstream source: crates.io `gpui_renderer_wgpu` `0.3.0` (<https://github.com/zed-industries/gpui>), Apache-2.0; upstream license files are retained in `vendor/gpui_renderer_wgpu/`.
+- The local text system preserves requested italic when the chosen face is upright: synthetic font IDs isolate glyph caches, cosmic-text's per-glyph fallback flags decide which faces need synthesis, and Swash applies cosmic-text's 14-degree slant to both raster bounds and rendering. Real italic and color/emoji (`has_color_glyphs`) glyphs remain unslanted by this patch. The physical face remains the source of reported font properties.
+- The upstream crate's external font test assets are supplied as standalone fixtures (`tests/fixtures/`). `IBMPlexSans-Regular.ttf` and its license come from Zed (`f126950f9d3b62666f97437ae5d4ccac2272c4db`, SHA-256 `975dcda37d80f038dcd143c22e33ca2d97a0cc5a929aace1c749153b0fe1afa5`). `FiraMono-Medium.ttf`, `InterVariable-Italic.ttf`, and `NotoSansHebrew.ttf` and their accompanying licenses come from `cosmic-text` 0.19.0; `KaTeX_Main-Regular.ttf`, `OFL.txt`, and `FONT_NOTICE.txt` come from `ratex-katex-fonts` 0.1.13. All five fonts are distributed under their included SIL Open Font License terms.
+- On Linux, run the vendored package's standalone tests with its `Cargo.toml` and an explicit `[patch.crates-io]` pointing `gpui` to `vendor/gpui`; the excluded package's dev-dependencies are resolved in the standalone test lock, not the root lock. The targeted integration test is `synthetic_italic`; the upstream library tests need `--features font-kit,test-support --lib`.
 
-## `gpui-pre-windows` 0.3.14
+## `gpui_platform_windows` 0.3.0
 
-- Upstream source revision: <https://github.com/zed-industries/zed/tree/f126950f9d3b62666f97437ae5d4ccac2272c4db/crates/gpui_windows> (recorded in `vendor/gpui-pre-windows/Cargo.toml` `[package.metadata.gpui-pre]`).
-- Crate: `gpui-pre-windows` 0.3.14, Apache-2.0; upstream license files are kept in `vendor/gpui-pre-windows/`.
-- Local changes implement the Windows side of GMark's IME composition lifecycle protocol (`src/ime_composition.rs`, `src/gpui_windows.rs`, `src/window.rs`, `src/events.rs`):
+- Upstream source: crates.io `gpui_platform_windows` `0.3.0` (<https://github.com/zed-industries/gpui>), Apache-2.0; upstream license files are kept in `vendor/gpui_platform_windows/`.
+- Local changes implement the Windows side of GMark's IME composition lifecycle protocol (`src/ime_composition.rs`, `src/gpui_platform_windows.rs`, `src/window.rs`, `src/events.rs`):
   - Pins the `PlatformInputHandler` captured at `WM_IME_STARTCOMPOSITION` inside `WindowsImeComposition`, routing composition updates, caret queries, and terminal `CompositionEnd::{Committed, Cancelled}` notifications exclusively to the pinned owner.
   - Handles `WM_GPUI_FINISH_IME_COMPOSITION` asynchronously via `PostMessageW` + `ImmNotifyIME(..., CPS_COMPLETE, 0)` so shortcut-triggered completion never re-enters an active GPUI update, reporting IMM rejection through `composition_finish_failed`.
   - Tracks provisional `CS_INSERTCHAR` preedit with UTF-16 surrogate buffering, suppresses duplicate trailing `WM_CHAR`/`WM_IME_CHAR` units emitted after `GCS_RESULTSTR`, and keeps unmodified keydowns routed to the native IME while letting modifier shortcuts pass through.
@@ -63,25 +60,24 @@
 - Font fallback & DirectWrite resolution patch (`src/direct_write.rs`):
   - Adds unified `resolve_matching_fonts_in_collection` covering DirectWrite fast path, cross-locale/case-insensitive family names, and property-based matching (`WIN32_FAMILY_NAME`, `FULL_NAME`, `PREFERRED_FAMILY_NAME`, `FAMILY_NAME`), returning `(fonts, canonical_family_name, matched_exact_face, preferred_index)` via `select_best_face_index` so exact/alias matches pick the closest `(style, weight)` face, keep `intrinsic_weight` when re-matching Win32 weight-suffixed aliases with italic/oblique styles, and keep `family_h` alive across `GetMatchingFonts2`.
   - Stores `layout_stretch` on `FontInfo`, passes it to `CreateTextFormat` and `SetFontStretch`, and tries `preferred_index` first in `make_font_from_font_collection`.
-  - Makes `generate_font_fallbacks` search `custom_font_collection` before `system_font_collection`, map `.SystemUIFont`, slice unicode ranges to `&unicode_ranges[..count as usize]`, skip individual failing fonts instead of aborting the chain, and only attach a custom fallback object when at least one mapping succeeded.
-  - Segments `layout_line_without_separators` into contiguous `fallback_key` runs, uses stored `layout_weight`/`layout_style`/`layout_stretch`, computes `GetLineMetrics` after applying all runs so multi-run lines reflect taller subsequent runs without laying out twice, and dynamically retries `GetLineMetrics` on `ERROR_INSUFFICIENT_BUFFER`.
+  - Makes `generate_font_fallbacks` search `custom_font_collection` before `system_font_collection`, map `.SystemUIFont`, retry `GetUnicodeRanges` on `ERROR_INSUFFICIENT_BUFFER` (for concurrent DirectWrite shared-factory cache growth), slice unicode ranges to `&unicode_ranges[..count as usize]`, skip individual failing fonts instead of aborting the chain, and only attach a custom fallback object when at least one mapping succeeded.
+  - Segments `layout_line_without_separators` into contiguous `fallback_key` runs while preserving upstream `0.3.0` tab-interval and `ShapedGlyphs::translate` handling, uses stored `layout_weight`/`layout_style`/`layout_stretch`, computes `GetLineMetrics` after applying all runs so multi-run lines reflect taller subsequent runs without laying out twice, and dynamically retries `GetLineMetrics` on `ERROR_INSUFFICIENT_BUFFER`.
   - Registers DirectWrite-selected fallback `IDWriteFontFace3` instances directly in `DrawGlyphRun` without round-tripping through family-name lookup, adds index-0 fallback in `get_name`, and clears `font_to_font_id` inside `add_fonts`.
-- Regression command: `cargo test --locked -p gpui-pre-windows --lib ime_` and `cargo test --locked -p gpui-pre-windows --lib wheel_modifier_tests`.
-- Accessibility focus regression: `cargo test --locked -p gpui-pre-windows --lib a11y_focus`.
-- Font fallback regression: `cargo test --locked -p gpui-pre-windows --lib font_fallback_tests`.
+- Regression command: `cargo test --locked -p gpui_platform_windows --lib ime_` and `cargo test --locked -p gpui_platform_windows --lib wheel_modifier_tests`.
+- Accessibility focus regression: `cargo test --locked -p gpui_platform_windows --lib a11y_focus`.
+- Font fallback regression: `cargo test --locked -p gpui_platform_windows --lib font_fallback_tests`.
 
-## `gpui-pre-macos` 0.3.14
+## `gpui_platform_macos` 0.3.0
 
-- Upstream source revision: `f126950f9d3b62666f97437ae5d4ccac2272c4db` (Zed `crates/gpui_macos`, recorded in `vendor/gpui-pre-macos/Cargo.toml` `[package.metadata.gpui-pre]`).
-- Crate: `gpui-pre-macos` 0.3.14, Apache-2.0; upstream license files are kept in `vendor/gpui-pre-macos/`.
+- Upstream source: crates.io `gpui_platform_macos` `0.3.0` (<https://github.com/zed-industries/gpui>), Apache-2.0; upstream license files are kept in `vendor/gpui_platform_macos/`.
 - Local changes:
   - Implements direct `GPUIView` accessibility methods backed by plain `accesskit_macos::Adapter`, eliminating `SubclassingAdapter`/`object_setClass` dynamic-class mutation and the Touch Bar KVO crash #23.
-  - Makes teardown idempotent and drops adapters outside the window mutex; adds `NSPanel` superclass dispatch and defers focus/tree updates when AppKit re-enters during contention.
+  - Makes teardown idempotent and drops adapters outside the window mutex (while preserving `0.3.0`'s `FrameSource::View` invalidation and `quick_look::window_will_close` teardown); adds `NSPanel` superclass dispatch and defers focus/tree updates when AppKit re-enters during contention.
   - Separates main/dock menu action tables with overflow-safe encoding, fixes the build-outside-lock deadlock, corrects `setServicesMenu:` to take `NSMenu*`, and registers the localized Window menu.
-  - Adds `tests/kvo_touchbar_a11y.rs` with `harness = false`; regression command: `cargo test --locked -p gpui-pre-macos --test kvo_touchbar_a11y`.
+  - Adds `tests/kvo_touchbar_a11y.rs` with `harness = false`; regression command: `cargo test --locked -p gpui_platform_macos --test kvo_touchbar_a11y`.
 
 ## `accesskit_macos` 0.26.3
 
-- Upstream revision: `0.26.3` (AccessKit `accesskit_macos`, recorded in `vendor/accesskit_macos/Cargo.toml`).
+- Upstream revision: `0.26.3` (AccessKit `accesskit_macos`, aligned with `gpui_platform_macos 0.3.0`'s `accesskit_macos = "0.26.0"` requirement; recorded in `vendor/accesskit_macos/Cargo.toml`).
 - Crate: `accesskit_macos` 0.26.3, MIT OR Apache-2.0; upstream license files are kept in `vendor/accesskit_macos/`.
-- Local change: makes `from_ns_point`/`to_ns_rect` non-panicking when `view.window()` is `None`, covering detached-view geometry during teardown and fixing Zed #61825.
+- Local change: makes `from_ns_point`/`to_ns_rect` non-panicking when `view.window()` is `None`, covering detached-view geometry during teardown and fixing Zed #61825 (tracked upstream in `AccessKit/accesskit#889`).

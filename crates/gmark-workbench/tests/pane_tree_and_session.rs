@@ -405,7 +405,9 @@ fn assert_pane_strip_full_width(
 /// 回归验证 `1280×800` 首帧单 Tab（不触发二次 resize）在宽正文下 `wb-pane-tabs-*` 铺满窗格全宽、
 /// 分屏按钮紧贴最右端、Windows Terminal 凹圆肩与非活动分隔线完好，且长标题保持尾部 `…` 省略号。
 #[gpui::test]
-fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut TestAppContext) {
+async fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
     init_test_app(cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -415,10 +417,13 @@ fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut TestAppC
         ..WindowOptions::default()
     };
 
-    let (mut pane_id_out, mut wb_out) = (None, None);
+    let pane_id_out = Rc::new(RefCell::new(None));
+    let wb_out = Rc::new(RefCell::new(None));
+    let pane_id_slot = Rc::clone(&pane_id_out);
+    let wb_slot = Rc::clone(&wb_out);
     let window = cx
         .update(|cx| {
-            cx.open_window(options, |_, cx| {
+            cx.open_window(options, move |_, cx| {
                 let wb = cx.new(Workbench::new);
                 let mut slot = StandardChromeSlot::for_workbench(wb.downgrade());
                 slot.titlebar_config.show_window_controls = true;
@@ -428,15 +433,19 @@ fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut TestAppC
                 wb.update(cx, |this, cx| {
                     this.set_chrome_slot(Box::new(slot), cx);
                     this.open_item_in_focused_pane(item, cx).unwrap();
-                    pane_id_out = Some(this.focused_pane_id());
+                    *pane_id_slot.borrow_mut() = Some(this.focused_pane_id());
                 });
-                wb_out = Some(wb.clone());
+                *wb_slot.borrow_mut() = Some(wb.clone());
                 wb
             })
         })
+        .await
         .expect("open 1280x800 workbench window");
 
-    let (pane_id, wb) = (pane_id_out.expect("pane id"), wb_out.expect("workbench"));
+    let (pane_id, wb) = (
+        pane_id_out.borrow_mut().take().expect("pane id"),
+        wb_out.borrow_mut().take().expect("workbench"),
+    );
     let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
     vcx.update(|window, cx| window.draw(cx).clear(cx)); // 严格首帧绘制，绝不触发二次 resize。
 
