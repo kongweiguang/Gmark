@@ -1,90 +1,53 @@
 // @author kongweiguang
+//! Real production benchmark for `gmark-plugin-markdown::link_completion` fuzzy ranking
+//! and heading anchor extraction.
 
-//! Bench: menu labels dedup
-//!
-//! Validates the review-feedback refactor of `Editor::render` that hoisted
-//! the `cx.get_menus()` call and the `menus.iter().map(|m| m.name.to_string())
-//! .collect::<Vec<_>>()` collection out of both `render_in_window_menu_bar`
-//! and `render_in_window_menu_panel`. Pre-refactor each renderer called
-//! `cx.get_menus()` independently and walked menus → labels twice per frame.
-//! Post-refactor the work is done once and the slice is shared with both
-//! renderers via parameter.
-//!
-//! Additional win: the per-label `SharedString::to_string()` conversion
-//! (one allocation per menu name) became `SharedString::clone()` (atomic
-//! Arc bump), since the consumer signatures were widened to take
-//! `&[impl AsRef<str>]`.
-//!
-//! Both production menu types are private to gpui; this bench uses a
-//! representative shape (5 menus with ~1 KB total of cumulative name
-//! bytes) to capture the algorithmic difference.
+mod common;
 
+use criterion::{Criterion, Throughput, criterion_group, criterion_main};
+use gmark_plugin_markdown::{compute_heading_anchors, rank_workspace_link_candidates};
 use std::hint::black_box;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 
-use criterion::{Criterion, criterion_group, criterion_main};
+fn bench_link_completion(c: &mut Criterion) {
+    let root = Path::new("/workspace");
+    let current = Path::new("/workspace/docs/index.md");
+    let paths: Vec<PathBuf> = (0..1_000)
+        .map(|i| PathBuf::from(format!("/workspace/docs/section-{}/note-{i}.md", i % 12)))
+        .collect();
+    let headings: Vec<(u8, String)> = (0..200)
+        .map(|i| {
+            let level = (i % 6 + 1) as u8;
+            (level, format!("Heading Section {i} 中文标题"))
+        })
+        .collect();
 
-#[derive(Clone)]
-struct MockMenu {
-    name: Arc<str>,
-}
+    let mut group = c.benchmark_group("markdown_link_completion");
+    group.sample_size(20);
+    group.throughput(Throughput::Elements(paths.len() as u64));
 
-fn mock_menus() -> Vec<MockMenu> {
-    [
-        "File",
-        "Edit",
-        "View",
-        "Selection",
-        "Window",
-        "Help",
-        "Tools",
-        "Format",
-    ]
-    .iter()
-    .map(|s| MockMenu {
-        name: Arc::<str>::from(*s),
-    })
-    .collect()
-}
-
-// --- Pre-refactor: each renderer fetches menus + builds Vec<String>. ---
-fn old_frame(menus_count_call: &dyn Fn() -> Vec<MockMenu>) -> usize {
-    // render_in_window_menu_bar
-    let menus = menus_count_call();
-    let labels_a: Vec<String> = menus.iter().map(|m| m.name.to_string()).collect();
-    let sum_a: usize = labels_a.iter().map(|l| l.len()).sum();
-    // render_in_window_menu_panel
-    let menus = menus_count_call();
-    let labels_b: Vec<String> = menus.iter().map(|m| m.name.to_string()).collect();
-    let sum_b: usize = labels_b.iter().map(|l| l.len()).sum();
-    sum_a + sum_b
-}
-
-// --- Post-refactor: caller fetches once, builds Vec<Arc<str>>, both
-// renderers receive it by reference. ---
-fn new_frame(menus_count_call: &dyn Fn() -> Vec<MockMenu>) -> usize {
-    let menus = menus_count_call();
-    let labels: Vec<Arc<str>> = menus.iter().map(|m| m.name.clone()).collect();
-    // both renderers consume the same slice
-    let sum_a: usize = labels.iter().map(|l| l.len()).sum();
-    let sum_b: usize = labels.iter().map(|l| l.len()).sum();
-    sum_a + sum_b
-}
-
-fn menu_labels_dedup(c: &mut Criterion) {
-    let fetch = || mock_menus();
-
-    assert_eq!(old_frame(&fetch), new_frame(&fetch));
-
-    let mut group = c.benchmark_group("menu labels dedup");
-    group.bench_function("baseline (2x get_menus + 2x Vec<String>)", |b| {
-        b.iter(|| black_box(old_frame(&fetch)));
+    group.bench_function("rank_1000_candidates", |b| {
+        b.iter(|| {
+            let ranked = rank_workspace_link_candidates(
+                black_box(root),
+                paths.clone(),
+                black_box(current),
+                black_box("note-42"),
+            );
+            black_box(ranked.len());
+        });
     });
-    group.bench_function("current (1x get_menus + 1x Vec<Arc<str>>)", |b| {
-        b.iter(|| black_box(new_frame(&fetch)));
+
+    group.throughput(Throughput::Elements(headings.len() as u64));
+    group.bench_function("compute_heading_anchors_200", |b| {
+        b.iter(|| {
+            let anchors = compute_heading_anchors(headings.iter().cloned());
+            black_box(anchors.len());
+        });
     });
+
     group.finish();
 }
 
-criterion_group!(benches, menu_labels_dedup);
+criterion_group!(benches, bench_link_completion);
 criterion_main!(benches);

@@ -1,62 +1,53 @@
 // @author kongweiguang
+//! Real production benchmark for `gmark-markdown` inline parsing, canonical inline
+//! serialization, and slug generation.
 
-//! Bench: shared display text
-//!
-//! Validates commit `1a21dd5 perf(editor): cache display text as
-//! SharedString`. Pre-commit, `BlockTextElement::request_layout` did
-//! `let content = input.display_text().to_string();` then `content.into()`
-//! to convert `String -> SharedString` on every render frame — two
-//! allocations sized to the block's visible text. Post-commit,
-//! `input.shared_display_text()` returns a cached `SharedString` clone
-//! (atomic Arc bump), recomputed only when the text actually changes.
-//!
-//! Uses gpui's public `SharedString` directly — no mocks needed.
+mod common;
 
+use criterion::{Criterion, Throughput, criterion_group, criterion_main};
+use gmark_markdown::{parse_markdown, serialize_inlines_canonical, slugify};
 use std::hint::black_box;
 
-use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use gpui::SharedString;
+fn bench_markdown_inlines(c: &mut Criterion) {
+    let sample = common::markdown_document(64 * 1024);
+    let doc = parse_markdown(&sample);
+    let mut group = c.benchmark_group("markdown_inlines");
+    group.sample_size(20);
+    group.throughput(Throughput::Bytes(sample.len() as u64));
 
-fn shared_display_text(c: &mut Criterion) {
-    let inputs = [
-        (
-            "short ~56 B",
-            "Lorem ipsum dolor sit amet, consectetur adipiscing elit.".to_string(),
-        ),
-        (
-            "long ~4 KB",
-            "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(72),
-        ),
-    ];
+    group.bench_function("serialize_all_block_inlines", |b| {
+        b.iter(|| {
+            let mut total = 0usize;
+            for block in &doc.blocks {
+                if !block.inlines.is_empty() {
+                    total = total
+                        .wrapping_add(serialize_inlines_canonical(black_box(&block.inlines)).len());
+                }
+            }
+            black_box(total);
+        });
+    });
 
-    let mut group = c.benchmark_group("shared display text");
-    for (label, text) in &inputs {
-        let cached: SharedString = SharedString::from(text.clone());
-        group.throughput(Throughput::Bytes(text.len() as u64));
-        group.bench_with_input(
-            BenchmarkId::new("baseline (String alloc + into)", label),
-            text,
-            |b, text| {
-                b.iter(|| {
-                    let owned: String = text.clone();
-                    let s: SharedString = owned.into();
-                    black_box(s);
-                });
-            },
-        );
-        group.bench_with_input(
-            BenchmarkId::new("current (Arc bump)", label),
-            &cached,
-            |b, cached| {
-                b.iter(|| {
-                    let s: SharedString = cached.clone();
-                    black_box(s);
-                });
-            },
-        );
-    }
+    let headings: Vec<&str> = (0..200)
+        .map(|i| match i % 3 {
+            0 => "GMark v2 Architecture & Performance Targets (100x)",
+            1 => "中文标题：增量语法树与表格虚拟化",
+            _ => "API Reference: `DocumentLease::acquire`",
+        })
+        .collect();
+    group.throughput(Throughput::Elements(headings.len() as u64));
+    group.bench_function("slugify_200_headings", |b| {
+        b.iter(|| {
+            let mut total = 0usize;
+            for h in &headings {
+                total = total.wrapping_add(slugify(black_box(h)).len());
+            }
+            black_box(total);
+        });
+    });
+
     group.finish();
 }
 
-criterion_group!(benches, shared_display_text);
+criterion_group!(benches, bench_markdown_inlines);
 criterion_main!(benches);

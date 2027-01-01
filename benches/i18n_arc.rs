@@ -1,37 +1,40 @@
-//! @author kongweiguang
-//! Bench: I18n Arc clone
-//!
-//! Validates commit `d221136 perf(theme,i18n): wrap Theme and I18nStrings in
-//! Arc` for the I18n path. Pre-commit, `cx.global::<I18nManager>().strings()
-//! .clone()` cloned an `I18nStrings` struct containing 137 `String` fields —
-//! each clone is a separate heap allocation, so a single `strings().clone()`
-//! was 137 allocations. Post-commit, `strings_arc()` returns an
-//! `Arc<I18nStrings>` clone (atomic increment).
-//!
-//! The real `I18nStrings` is private to the gmark bin; this bench uses
-//! `MockI18nStrings` (137 `String` fields, same allocation profile).
-
-use std::hint::black_box;
-use std::sync::Arc;
+// @author kongweiguang
+//! Real production benchmark for `gmark-ui::i18n::I18nManager` catalog creation,
+//! language switching, and Arc string lookup.
 
 use criterion::{Criterion, criterion_group, criterion_main};
+use gmark_ui::i18n::{I18nManager, language_id_for_locale_preferences};
+use std::hint::black_box;
 
-mod common;
-use common::MockI18nStrings;
+fn bench_i18n_catalog(c: &mut Criterion) {
+    let mut group = c.benchmark_group("i18n_catalog");
+    group.sample_size(20);
 
-fn i18n_arc_clone(c: &mut Criterion) {
-    let owned = MockI18nStrings::new();
-    let shared = Arc::new(MockI18nStrings::new());
-
-    let mut group = c.benchmark_group("I18n Arc clone");
-    group.bench_function("baseline (137 String allocs)", |b| {
-        b.iter(|| black_box(owned.clone()));
+    group.bench_function("new_en_us", |b| {
+        b.iter(|| {
+            let mgr = I18nManager::new_with_language_id(black_box("en-US"));
+            black_box(mgr.current_language_id().len());
+        });
     });
-    group.bench_function("current (Arc bump)", |b| {
-        b.iter(|| black_box(shared.clone()));
+
+    group.bench_function("new_zh_cn", |b| {
+        b.iter(|| {
+            let mgr = I18nManager::new_with_language_id(black_box("zh-CN"));
+            black_box(mgr.current_language_id().len());
+        });
     });
+
+    let mgr = I18nManager::new_with_language_id("zh-CN");
+    group.bench_function("strings_arc_borrow_and_locale_match", |b| {
+        b.iter(|| {
+            let strings = mgr.strings();
+            let resolved = language_id_for_locale_preferences(black_box(["zh-Hans-CN", "en-US"]));
+            black_box(strings.menu_file.len() + resolved.len());
+        });
+    });
+
     group.finish();
 }
 
-criterion_group!(benches, i18n_arc_clone);
+criterion_group!(benches, bench_i18n_catalog);
 criterion_main!(benches);

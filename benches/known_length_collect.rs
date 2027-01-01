@@ -1,58 +1,80 @@
 // @author kongweiguang
+//! Real production macro-benchmark for `gmark-paged-document::DelimitedIndex` and
+//! `gmark-plugin-structured::tabular::TabularModel` CSV 20k-row indexing, filtering, and sorting.
 
-//! Bench: known-length Vec collection
-//!
-//! Validates the review-feedback refactor at `document::parse_fenced_code`
-//! that replaced `Vec::new() + while-push` with `slice[start..end].to_vec()`
-//! when the final length is known.
-//!
-//! `Vec::new()` starts at capacity 0 and doubles on each push that overflows
-//! (4, 8, 16, …), so for an N-line code fence the inner loop does
-//! O(log N) reallocations + memcpys before the final push. `slice.to_vec()`
-//! pre-allocates the exact capacity and copies all elements in one pass.
+mod common;
 
+use criterion::{Criterion, Throughput, criterion_group, criterion_main};
+use gmark_paged_document::{
+    DelimitedFilterOptions, DelimitedIndex, DelimitedIndexOptions, SearchCancellation,
+};
+use gmark_plugin_structured::tabular::{SortDirection, TabularModel};
 use std::hint::black_box;
+use std::sync::Arc;
 
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+fn bench_csv_20k_indexing_filter_sort(c: &mut Criterion) {
+    let csv = common::csv_document(20_000, 8);
+    let csv_arc: Arc<[u8]> = Arc::from(csv.as_bytes());
+    let csv_len = csv.len() as u64;
+    let options = DelimitedIndexOptions {
+        delimiter: b',',
+        has_headers: true,
+        ..DelimitedIndexOptions::default()
+    };
+    let cancel = SearchCancellation::default();
 
-fn make_lines(n: usize) -> Vec<String> {
-    (0..n).map(|i| format!("    println!({i});")).collect()
-}
+    let mut group = c.benchmark_group("csv_20k");
+    group.sample_size(10);
+    group.throughput(Throughput::Bytes(csv_len));
 
-// Pre-refactor: empty Vec + per-line clone + per-line push.
-fn old_collect(lines: &[String], start: usize, end: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut i = start;
-    while i < end {
-        out.push(lines[i].clone());
-        i += 1;
-    }
-    out
-}
+    group.bench_function("delimited_index_build_snapshot", |b| {
+        b.iter(|| {
+            let idx =
+                DelimitedIndex::build_snapshot_cancellable(Arc::clone(&csv_arc), options, &cancel)
+                    .expect("build CSV index");
+            black_box(idx.record_count());
+        });
+    });
 
-// Post-refactor: slice + to_vec().
-fn new_collect(lines: &[String], start: usize, end: usize) -> Vec<String> {
-    lines[start..end].to_vec()
-}
+    let index = DelimitedIndex::build_snapshot_cancellable(Arc::clone(&csv_arc), options, &cancel)
+        .expect("build CSV index");
+    group.throughput(Throughput::Elements(20_000));
+    group.bench_function("delimited_filter_column", |b| {
+        let filter = DelimitedFilterOptions {
+            column: Some(1),
+            case_sensitive: false,
+            result_limit: 50_000,
+        };
+        b.iter(|| {
+            let hits = index
+                .filter_record_indices(black_box("group-7"), filter, &cancel)
+                .expect("filter CSV rows");
+            black_box(hits.len());
+        });
+    });
 
-fn known_length_collect(c: &mut Criterion) {
-    let mut group = c.benchmark_group("known length collect");
-    for &n in &[10usize, 50, 200] {
-        let lines = make_lines(n);
-        assert_eq!(old_collect(&lines, 0, n), new_collect(&lines, 0, n));
-        group.bench_with_input(
-            BenchmarkId::new("baseline (Vec::new + while push)", n),
-            &lines,
-            |b, lines| b.iter(|| black_box(old_collect(black_box(lines), 0, n))),
-        );
-        group.bench_with_input(
-            BenchmarkId::new("current (slice.to_vec())", n),
-            &lines,
-            |b, lines| b.iter(|| black_box(new_collect(black_box(lines), 0, n))),
-        );
-    }
+    let mut model = TabularModel::new(b',');
+    model
+        .rebuild_from_bytes(Arc::clone(&csv_arc))
+        .expect("rebuild tabular model");
+    group.bench_function("tabular_sort_numeric_col0_20k", |b| {
+        b.iter(|| {
+            model.set_sort(0, SortDirection::Ascending);
+            black_box(model.visible_row_count());
+            model.restore_sort(None);
+        });
+    });
+
+    group.bench_function("tabular_sort_text_col1_20k", |b| {
+        b.iter(|| {
+            model.set_sort(1, SortDirection::Descending);
+            black_box(model.visible_row_count());
+            model.restore_sort(None);
+        });
+    });
+
     group.finish();
 }
 
-criterion_group!(benches, known_length_collect);
+criterion_group!(benches, bench_csv_20k_indexing_filter_sort);
 criterion_main!(benches);

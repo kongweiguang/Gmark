@@ -1,38 +1,62 @@
-//! @author kongweiguang
-//! Bench: Theme Arc clone
-//!
-//! Validates commit `d221136 perf(theme,i18n): wrap Theme and I18nStrings in
-//! Arc` for the Theme path. Pre-commit, `cx.global::<ThemeManager>().current()
-//! .clone()` did a deep clone of a ~2 KB struct + a String allocation for the
-//! theme name on every render frame, for every visible block. Post-commit,
-//! `current_arc()` returns an `Arc<Theme>` clone (atomic increment).
-//!
-//! The real `Theme` type is private to the gmark bin crate, so this bench
-//! uses `MockTheme` (`benches/common/mod.rs`) with the same allocation
-//! profile — the algorithmic comparison (deep clone vs Arc bump) is what
-//! moves.
-
-use std::hint::black_box;
-use std::sync::Arc;
+// @author kongweiguang
+//! Real production benchmark for `gmark-ui::theme` theme lookup, palette resolution,
+//! and swatch derivation across built-in themes.
 
 use criterion::{Criterion, criterion_group, criterion_main};
+use gmark_config::{ThemeAppearance, ThemePalette};
+use gmark_ui::theme::{Theme, ThemePackRegistry, resolve_theme_swatch, resolved_theme_id};
+use gpui::WindowAppearance;
+use std::hint::black_box;
 
-mod common;
-use common::MockTheme;
+fn bench_theme_resolution(c: &mut Criterion) {
+    let palettes = [
+        ThemePalette::GMark,
+        ThemePalette::Paper,
+        ThemePalette::Xcode,
+        ThemePalette::Fleet,
+        ThemePalette::Obsidian,
+        ThemePalette::Claude,
+    ];
+    let appearances = [
+        ThemeAppearance::Light,
+        ThemeAppearance::Dark,
+        ThemeAppearance::System,
+    ];
+    let registry = ThemePackRegistry::default();
+    let summaries = registry.summaries();
 
-fn theme_arc_clone(c: &mut Criterion) {
-    let owned = MockTheme::new();
-    let shared = Arc::new(MockTheme::new());
-
-    let mut group = c.benchmark_group("Theme Arc clone");
-    group.bench_function("baseline (deep clone)", |b| {
-        b.iter(|| black_box(owned.clone()));
+    let mut group = c.benchmark_group("ui_theme");
+    group.sample_size(20);
+    group.bench_function("resolve_id_and_swatch_matrix", |b| {
+        b.iter(|| {
+            let mut count = 0usize;
+            for palette in palettes {
+                for appearance in appearances {
+                    let id = resolved_theme_id(
+                        black_box(appearance),
+                        black_box(palette),
+                        WindowAppearance::Dark,
+                    );
+                    count = count.wrapping_add(id.len());
+                }
+            }
+            for summary in &summaries {
+                let swatch = resolve_theme_swatch(&registry, black_box(summary));
+                count = count.wrapping_add(usize::from(swatch.background.a > 0.0));
+            }
+            black_box(count);
+        });
     });
-    group.bench_function("current (Arc bump)", |b| {
-        b.iter(|| black_box(shared.clone()));
+
+    group.bench_function("build_builtin_light_dark", |b| {
+        b.iter(|| {
+            let light = Theme::gmark_light();
+            let dark = Theme::gmark_dark();
+            black_box(light.name.len() + dark.name.len());
+        });
     });
     group.finish();
 }
 
-criterion_group!(benches, theme_arc_clone);
+criterion_group!(benches, bench_theme_resolution);
 criterion_main!(benches);

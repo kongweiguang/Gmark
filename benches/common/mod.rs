@@ -1,133 +1,185 @@
 //! @author kongweiguang
-//! Shared bench fixtures.
+//! Shared deterministic fixture generators for GMark's real production benchmarks.
 //!
-//! Each `*.rs` directly under `benches/` is auto-discovered as its own bench
-//! binary; subdirectories are not. Per Cargo's rules (same as `tests/`), the
-//! helpers below have to live under a *subdirectory* (`common/`) and each
-//! bench file pulls them in with `mod common;`.
-//!
-//! gmark is a bin crate, so benches can't import private items — the
-//! mocks below mirror the production types' allocation profile so the
-//! algorithmic comparison stays faithful (e.g. `MockTheme` is sized to match
-//! the real `Theme`; `MockI18nStrings` has 137 `String` fields like the
-//! real `I18nStrings`). Where the production code uses a public, accessible
-//! crate (gpui's `SharedString`, `unicode-segmentation`'s `GraphemeCursor`),
-//! the bench calls it directly.
+//! Every `*.rs` directly under `benches/` is auto-discovered as its own Criterion
+//! binary; subdirectories like `common/` are shared helper modules. All fixtures
+//! below feed real `gmark_*` crate APIs — zero mock types live in this module.
 
 #![allow(dead_code)]
 
-use std::ops::Range;
+use std::fmt::Write as _;
+use std::io::Write as _;
 
-// ---------------------------------------------------------------------------
-// Theme-shaped mock — matches production Theme struct allocation profile.
-// Real Theme has ~84 `Hsla` colors (16 B each), ~110 `f32` dimensions, ~22
-// `f32` typography fields, plus a `String` name and `Placeholders`. Total
-// ~2 KB stack + 1 String allocation per clone.
-// ---------------------------------------------------------------------------
+/// Generates rich Markdown (headings, inline emphasis, links, footnotes, code
+/// fences, blockquotes, lists, callouts, and small tables) up to roughly
+/// `target_bytes`. Deterministic so baseline runs across commits stay comparable.
+pub fn markdown_document(target_bytes: usize) -> String {
+    const SECTION: &str = "\
+## Section Heading With **Bold**, *Italic*, and `inline_code`\n\
+\n\
+Paragraph explaining [GMark documentation](https://example.com/docs \"Title\") with a footnote[^note1], ~~deleted~~ text, ==highlighted== phrases, and UTF-8 中文内容用于测试边界。\n\
+\n\
+> Quoted insight referencing `PieceTree` and incremental syntax indexing.\n\
+\n\
+- First list item with **nested *emphasis***\n\
+- [x] Completed task item referencing [guide](./guide.md)\n\
+- [ ] Pending task item for benchmark coverage\n\
+\n\
+```rust\n\
+pub fn compute_index(items: &[u64]) -> u64 {\n\
+    items.iter().copied().fold(0, u64::saturating_add)\n\
+}\n\
+```\n\
+\n\
+| Key | Value | Unit | Notes |\n\
+| --- | ---: | :---: | --- |\n\
+| latency | 12.4 | ms | p95 target |\n\
+| memory | 48.0 | MiB | resident |\n\
+\n\
+[^note1]: Reference footnote body describing benchmark repeatability.\n\
+\n";
 
-#[derive(Clone)]
-pub struct MockTheme {
-    pub colors: [(f32, f32, f32, f32); 84],
-    pub dimensions: [f32; 110],
-    pub typography: [f32; 22],
-    pub name: String,
+    let mut out = String::with_capacity(target_bytes + SECTION.len());
+    out.push_str("# GMark Real Benchmark Document\n\n");
+    let mut index = 0usize;
+    while out.len() < target_bytes {
+        let _ = writeln!(out, "<!-- block:{index} -->");
+        out.push_str(SECTION);
+        index += 1;
+    }
+    out
 }
 
-impl MockTheme {
-    pub fn new() -> Self {
-        Self {
-            colors: [(0.1, 0.2, 0.3, 1.0); 84],
-            dimensions: [12.0; 110],
-            typography: [14.0; 22],
-            name: String::from("gmark"),
+/// Generates a deterministic GFM pipe table with `rows` data rows and `cols` columns.
+pub fn markdown_table(rows: usize, cols: usize) -> String {
+    let mut out = String::with_capacity(rows * cols * 16 + 256);
+    out.push('|');
+    for c in 0..cols {
+        let _ = write!(out, " Col {c} |");
+    }
+    out.push('\n');
+    out.push('|');
+    for c in 0..cols {
+        let sep = match c % 3 {
+            0 => " --- |",
+            1 => " ---: |",
+            _ => " :---: |",
+        };
+        out.push_str(sep);
+    }
+    out.push('\n');
+    for r in 0..rows {
+        out.push('|');
+        for c in 0..cols {
+            let _ = write!(out, " r{r}c{c} value_{} |", (r * 31 + c * 17) % 997);
         }
+        out.push('\n');
     }
+    out
 }
 
-impl Default for MockTheme {
-    fn default() -> Self {
-        Self::new()
+/// Generates realistic Rust source text with roughly `target_lines` lines for
+/// tree-sitter highlighting, folding, symbol extraction, and scope scanning.
+pub fn rust_source(target_lines: usize) -> String {
+    let mut out = String::with_capacity(target_lines * 42);
+    out.push_str("// @author benchmark-fixture\nuse std::collections::HashMap;\n\n");
+    let mut line_count = 3usize;
+    let mut idx = 0usize;
+    while line_count < target_lines {
+        let _ = writeln!(
+            out,
+            "/// Documentation for entry processor {idx}.\npub struct Processor{idx} {{\n    pub id: u64,\n    pub name: String,\n    pub cache: HashMap<String, usize>,\n}}\n\nimpl Processor{idx} {{\n    pub fn run(&mut self, input: &str) -> Result<usize, &'static str> {{\n        if input.is_empty() {{\n            return Err(\"empty input\");\n        }}\n        let key = format!(\"item-{idx}-{{}}\", input.len());\n        let score = self.id.wrapping_add(input.len() as u64) as usize;\n        self.cache.insert(key, score);\n        match score % 3 {{\n            0 => Ok(score),\n            1 => Ok(score + 1),\n            _ => Ok(score.saturating_sub(1)),\n        }}\n    }}\n}}\n"
+        );
+        line_count += 22;
+        idx += 1;
     }
+    out
 }
 
-// ---------------------------------------------------------------------------
-// I18nStrings-shaped mock — 137 `String` fields, each cloned individually
-// in the baseline path. Each field clone is one heap allocation.
-// ---------------------------------------------------------------------------
-
-#[derive(Clone)]
-pub struct MockI18nStrings {
-    pub fields: [String; 137],
-}
-
-impl MockI18nStrings {
-    pub fn new() -> Self {
-        // Representative short UI strings.
-        Self {
-            fields: std::array::from_fn(|i| match i % 4 {
-                0 => String::from("Open"),
-                1 => String::from("Save"),
-                2 => String::from("Cancel"),
-                _ => String::from("Untitled document"),
-            }),
+/// Generates deterministic CSV bytes with `rows` data rows and `cols` columns.
+pub fn csv_document(rows: usize, cols: usize) -> String {
+    let mut out = String::with_capacity(rows * cols * 12 + 256);
+    for c in 0..cols {
+        if c > 0 {
+            out.push(',');
         }
+        let _ = write!(out, "col_{c}");
     }
-}
-
-impl Default for MockI18nStrings {
-    fn default() -> Self {
-        Self::new()
+    out.push('\n');
+    for r in 0..rows {
+        for c in 0..cols {
+            if c > 0 {
+                out.push(',');
+            }
+            match c % 4 {
+                0 => {
+                    let _ = write!(out, "{}", (r * 7919) % 100_000);
+                }
+                1 => {
+                    let _ = write!(out, "\"item-{:06}, group-{}\"", r, r % 19);
+                }
+                2 => {
+                    let _ = write!(out, "{}.{:02}", (r * 13) % 9_999, r % 100);
+                }
+                _ => {
+                    let _ = write!(out, "tag_{}", (r + c * 3) % 37);
+                }
+            }
+        }
+        out.push('\n');
     }
+    out
 }
 
-// ---------------------------------------------------------------------------
-// Inline span mock for build_text_runs comparison.
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Default)]
-pub struct MockStyle {
-    pub bold: bool,
-    pub italic: bool,
+/// Generates a valid JSON document with `node_count` nested entries for
+/// `gmark_json_graph` parsing and layout benchmarks.
+pub fn json_document(node_count: usize) -> String {
+    let mut out = String::with_capacity(node_count * 120 + 64);
+    out.push_str("{\"root\":{\"items\":[");
+    for i in 0..node_count {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            "{{\"id\":{i},\"name\":\"node-{i}\",\"active\":{},\"score\":{}.5,\"meta\":{{\"group\":\"g{}\",\"tags\":[\"a\",\"b{i}\"]}}}}",
+            i % 2 == 0,
+            i * 3,
+            i % 16
+        );
+    }
+    out.push_str("]}}");
+    out
 }
 
-#[derive(Clone)]
-pub struct MockSpan {
-    pub range: Range<usize>,
-    pub style: MockStyle,
-    pub html_style: Option<u32>,
-    pub link: Option<&'static str>,
-    pub footnote: Option<&'static str>,
+/// Generates a realistic HTML fragment containing safe formatting, attributes,
+/// links, tables, and unsafe tags to exercise sanitization and conversion.
+pub fn html_fragment(sections: usize) -> String {
+    let mut out = String::with_capacity(sections * 320);
+    out.push_str("<article class=\"doc-body\">");
+    for i in 0..sections {
+        let _ = write!(
+            out,
+            "<section id=\"s-{i}\" data-idx=\"{i}\"><h2>Heading {i}</h2><p class=\"lead\" style=\"color:#333\">Text with <strong>bold</strong>, <em>italic</em>, and <a href=\"https://example.com/{i}\" title=\"Link {i}\">link {i}</a>.</p><table><tr><th>K</th><th>V</th></tr><tr><td>k{i}</td><td>{i}</td></tr></table><script>window.x={i}</script></section>"
+        );
+    }
+    out.push_str("</article>");
+    out
 }
 
-pub fn mock_spans(n: usize) -> Vec<MockSpan> {
-    (0..n)
-        .map(|i| MockSpan {
-            range: (i * 10)..((i + 1) * 10),
-            style: MockStyle {
-                bold: i % 3 == 0,
-                italic: i % 4 == 0,
-            },
-            html_style: (i % 5 == 0).then_some(i as u32),
-            link: (i % 6 == 0).then_some("https://example.com"),
-            footnote: (i % 7 == 0).then_some("note"),
-        })
-        .collect()
+/// Writes `bytes` to a flushed temporary file so disk-backed paged benchmarks
+/// measure genuine filesystem I/O and cache behavior.
+pub fn write_temp_file(bytes: &[u8]) -> tempfile::NamedTempFile {
+    let mut file = tempfile::NamedTempFile::new().expect("create benchmark tempfile");
+    file.write_all(bytes).expect("write benchmark tempfile");
+    file.flush().expect("flush benchmark tempfile");
+    file
 }
 
-// ---------------------------------------------------------------------------
-// Inline fragment mock for projection_cache build cost simulation.
-// ---------------------------------------------------------------------------
-
-pub struct MockFragment {
-    pub text: String,
-    pub has_link: bool,
-}
-
-pub fn mock_fragments(n: usize) -> Vec<MockFragment> {
-    (0..n)
-        .map(|i| MockFragment {
-            text: "fragment ".repeat(2),
-            has_link: i % 4 == 0,
-        })
-        .collect()
+/// Prefixes UTF-8 bytes with a standard BOM (`EF BB BF`).
+pub fn utf8_with_bom(body: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(3 + body.len());
+    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    bytes.extend_from_slice(body.as_bytes());
+    bytes
 }
