@@ -3,7 +3,7 @@
 //! Application menu lifecycle and action registration.
 
 use super::*;
-use crate::ui::actions::JumpToTypstPreview;
+use crate::actions::JumpToTypstPreview;
 
 /// 窗口关闭生命周期收口：
 /// - 存在待决退出流程时继续推进退出协调器；

@@ -54,7 +54,7 @@ pub(super) struct CompositionProbePort;
 
 impl DocumentProbePort for CompositionProbePort {
     fn probe_with_policy(&self, path: &Path, policy: LoadingPolicy) -> Result<OpenProbe> {
-        crate::document_io::probe_document_with_policy(path, policy)
+        crate::app::document_service::probe_document_with_policy(path, policy)
     }
 }
 

@@ -303,9 +303,9 @@ pub(super) fn build_export_command_handler(
             let suggested = kind.default_filename(&stem, plain_text);
             let prompt = cx.prompt_for_new_path(&default_dir, Some(&suggested));
             let theme = cx.global::<ThemeManager>().current_arc();
-            let export_prefs = crate::config::EditorSettings::export(cx);
-            let typst_prefs = crate::config::EditorSettings::typst(cx);
-            let editor_font_family = crate::config::EditorSettings::editor_font_family(cx);
+            let export_prefs = crate::preferences::EditorSettings::export(cx);
+            let typst_prefs = crate::preferences::EditorSettings::typst(cx);
+            let editor_font_family = crate::preferences::EditorSettings::editor_font_family(cx);
             let rendered_theme = resolve_export_theme(
                 &theme,
                 export_prefs.follow_editor_theme,
@@ -318,8 +318,8 @@ pub(super) fn build_export_command_handler(
                     (None, None)
                 };
             let workspace_root = active_workspace_root(window, cx);
-            let mut export_options = crate::adapters::export::export_options_from_media_display(
-                crate::config::EditorSettings::media_display(cx),
+            let mut export_options = export_options_from_media_display(
+                crate::preferences::EditorSettings::media_display(cx),
             )
             .with_template(resolved_template);
             export_options.locale = export_locale;
@@ -377,7 +377,7 @@ pub(super) fn build_export_command_handler(
 
                 let Ok((typst_prefs, effective_root, typst_shadows)) =
                     window_handle.update(cx, |_, window, cx| {
-                        let prefs = crate::config::EditorSettings::typst(cx);
+                        let prefs = crate::preferences::EditorSettings::typst(cx);
                         let effective_root = if let ExportPayload::Typst {
                             main_path,
                             root_dir,
@@ -651,6 +651,42 @@ fn extract_export_payload(item: &AnyPaneItem, selection_only: bool, cx: &App) ->
     }
 }
 
+use gmark_config::{AttachmentDisplayMode, ImageDisplayMode, MediaDisplayPreferences};
+pub(crate) use gmark_infrastructure::export::{ExportMediaDisplay, ExportMediaMode, ExportOptions};
+
+/// 将配置域的 `MediaDisplayPreferences` 映射为导出域的 `ExportOptions`，使 HTML/PDF/PNG 导出遵循用户媒体展示偏好。
+pub(crate) fn export_options_from_media_display(
+    preferences: MediaDisplayPreferences,
+) -> ExportOptions {
+    ExportOptions {
+        media_display: ExportMediaDisplay {
+            image: match preferences.image_mode {
+                ImageDisplayMode::Inline => ExportMediaMode::Inline,
+                ImageDisplayMode::Card => ExportMediaMode::Card,
+                ImageDisplayMode::Link => ExportMediaMode::Link,
+            },
+            video_audio: match preferences.video_audio_mode {
+                AttachmentDisplayMode::Card => ExportMediaMode::Card,
+                AttachmentDisplayMode::Link => ExportMediaMode::Link,
+            },
+            file: match preferences.file_mode {
+                AttachmentDisplayMode::Card => ExportMediaMode::Card,
+                AttachmentDisplayMode::Link => ExportMediaMode::Link,
+            },
+        },
+        ..ExportOptions::default()
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/export/html.rs"]
+mod html_tests;
+#[cfg(test)]
+#[path = "../tests/unit/export/image.rs"]
+mod image_tests;
+#[cfg(test)]
+#[path = "../tests/unit/export/pdf.rs"]
+mod pdf_tests;
 #[cfg(test)]
 #[path = "../tests/unit/composition_export.rs"]
 mod tests;

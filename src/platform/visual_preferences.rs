@@ -373,6 +373,33 @@ fn platform_snapshot() -> SystemVisualPreferences {
     SystemVisualPreferences::default()
 }
 
+/// Platform-backed provider reading host OS visual accessibility settings.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PlatformSystemVisualPreferencesProvider;
+
+impl gmark_ui::visual_preferences::SystemVisualPreferencesProvider
+    for PlatformSystemVisualPreferencesProvider
+{
+    fn read(&self) -> SystemVisualPreferences {
+        read_system_visual_preferences()
+    }
+}
+
+/// Initializes [`gmark_ui::visual_preferences::VisualPreferencesManager`] with the host OS provider.
+///
+/// 生产应用启动期必须走该入口注入平台回调，确保 `init` 与后续 `refresh_system()` 真实读取系统设置，
+/// 同时保持 `crates/gmark-ui` 对平台层零反向依赖。
+pub(crate) fn init_platform(
+    cx: &mut gpui::App,
+    preferences: gmark_config::VisualAccessibilityPreferences,
+) {
+    gmark_ui::visual_preferences::VisualPreferencesManager::init_with_provider(
+        cx,
+        preferences,
+        std::sync::Arc::new(PlatformSystemVisualPreferencesProvider),
+    );
+}
+
 #[cfg(test)]
 #[path = "../../tests/unit/visual_preferences.rs"]
 mod tests;

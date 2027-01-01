@@ -21,6 +21,7 @@ use gpui::{
     SharedString, TestAppContext, VisualContext as _, Window, div,
 };
 
+use crate::actions::QuitApplication;
 use crate::app_menu::{
     QuitCoordinator, QuitIntent, QuitPhase, QuitRequestOutcome, dispatch_menu_action,
     request_quit_application, request_update_quit_application,
@@ -29,8 +30,7 @@ use crate::app_menu::{
 use crate::composition::DesktopComposition;
 use crate::i18n::I18nManager;
 use crate::theme::ThemeManager;
-use crate::ui::actions::QuitApplication;
-use crate::ui::visual_preferences::VisualPreferencesManager;
+use gmark_ui::visual_preferences::VisualPreferencesManager;
 
 struct StubPaneView {
     focus_handle: FocusHandle,

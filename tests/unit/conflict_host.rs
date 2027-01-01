@@ -59,7 +59,7 @@ fn open_markdown_file(
     policy: LoadingPolicy,
 ) -> TestResult<super::super::SharedResidentOpen> {
     let opened = service.open_resident_file(path, policy, |normalized, policy| {
-        let probe = crate::document_io::probe_document_with_policy(normalized, policy)?;
+        let probe = crate::app::document_service::probe_document_with_policy(normalized, policy)?;
         let opened = crate::document_io::read_resident_text_from_probe(
             normalized,
             &probe,
@@ -79,7 +79,7 @@ fn open_paged_file(
         max_resident_bytes: Some(1),
         force_safe_source: false,
     };
-    let probe = crate::document_io::probe_document_with_policy(path, policy)?;
+    let probe = crate::app::document_service::probe_document_with_policy(path, policy)?;
     let opened = service.open_paged(path, probe.clone(), policy, |normalized, _, _| {
         let source = gmark_paged_document::FileSource::open(normalized)?;
         gmark_paged_document::prepare_utf8_source(source, probe.encoding.clone())

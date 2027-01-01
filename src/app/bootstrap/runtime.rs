@@ -26,19 +26,20 @@ use crate::file_url::parse_file_url;
 #[cfg(any(target_os = "windows", unix))]
 use crate::single_instance;
 use crate::{
+    actions::init_with_keybindings,
     app::document_service::DocumentService,
     app_menu::{
         self, init as init_app_menu, open_editor_window, open_prepared_paged_recovery_window,
         open_workspace_session_window, prepare_paged_recovery, prepare_recovered_document,
     },
     composition::DesktopComposition,
-    config, crash_report,
+    crash_report,
     i18n::I18nManager,
-    net, recovery,
+    net, preferences as config, recovery,
     theme::ThemeManager,
-    ui::{actions::init_with_keybindings, visual_preferences::VisualPreferencesManager},
     updater,
 };
+use gmark_ui::visual_preferences::VisualPreferencesManager;
 
 use super::assets::GmarkAssets;
 

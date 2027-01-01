@@ -56,7 +56,7 @@ fn open_disk_as_untitled(
     path: &Path,
 ) -> TestResult<super::SharedResidentOpen> {
     let policy = LoadingPolicy::default();
-    let probe = crate::document_io::probe_document_with_policy(path, policy)?;
+    let probe = crate::app::document_service::probe_document_with_policy(path, policy)?;
     let opened =
         crate::document_io::read_resident_text_from_probe(path, &probe, policy.effective_limits())?;
     let resident = ResidentMarkdownSource::from_opened(path, opened);

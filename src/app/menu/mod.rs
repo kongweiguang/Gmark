@@ -12,12 +12,7 @@ use std::path::{Path, PathBuf};
 use gmark_workbench::Workbench;
 use gpui::*;
 
-use crate::config::{
-    apply_configured_language, import_language_config_and_select, open_settings_tab,
-};
-use crate::i18n::I18nManager;
-use crate::theme::ThemeManager;
-use crate::ui::actions::{
+use crate::actions::{
     AddLanguageConfig, BalancePanes, BoldSelection, CancelFormatting, CheckForUpdates, ClosePane,
     CloseTab, CloseWindow, CodeSelection, CollapseAllFolds, CollapseFold, CommandPalette, Copy,
     CopyAsMarkdown, Cut, DeleteLine, DispatchFormatDocumentCommand, DuplicateLine, ExpandAllFolds,
@@ -38,7 +33,12 @@ use crate::ui::actions::{
     ToggleWorkspace, UnderlineSelection, Undo, UninstallCliTool, ZoomWindow,
 };
 #[cfg(test)]
-use crate::ui::actions::{NextTab, PreviousTab};
+use crate::actions::{NextTab, PreviousTab};
+use crate::i18n::I18nManager;
+use crate::preferences::{
+    apply_configured_language, import_language_config_and_select, open_settings_tab,
+};
+use crate::theme::ThemeManager;
 use crate::window_chrome::{
     gmark_window_options, gmark_window_options_with_bounds, restored_window_bounds,
 };

@@ -25,10 +25,7 @@ use gpui::{
 use uuid::Uuid;
 
 mod accessibility;
-#[path = "../ui/theme/update_agent.rs"]
-mod update_agent_theme;
-
-use update_agent_theme::UpdateAgentPalette;
+use gmark_ui::theme::update_agent::UpdateAgentPalette;
 
 const PROGRESS_ARGUMENT: &str = "--progress";
 const WINDOW_WIDTH: f32 = 380.0;

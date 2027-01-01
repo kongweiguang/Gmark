@@ -40,8 +40,10 @@ fn save_as_commit_rekeys_the_process_watcher() -> TestResult {
     std::fs::write(&target, b"# target\n")?;
     let service = DocumentService::new();
     let shared = service.open_resident_file(&path, LoadingPolicy::default(), |normalized, _| {
-        let probe =
-            crate::document_io::probe_document_with_policy(normalized, LoadingPolicy::default())?;
+        let probe = crate::app::document_service::probe_document_with_policy(
+            normalized,
+            LoadingPolicy::default(),
+        )?;
         let opened = crate::document_io::read_resident_text_from_probe(
             normalized,
             &probe,
@@ -143,7 +145,8 @@ fn save_as_occupied_paged_target_switches_without_second_body_open() -> TestResu
         max_resident_bytes: Some(1),
         force_safe_source: false,
     };
-    let target_probe = crate::document_io::probe_document_with_policy(&target_path, policy)?;
+    let target_probe =
+        crate::app::document_service::probe_document_with_policy(&target_path, policy)?;
     assert_eq!(target_probe.strategy, OpenStrategy::Paged);
     let service = DocumentService::new();
     let source_open = service.open_resident_file(&source_path, policy, |normalized, _| {

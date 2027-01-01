@@ -4,10 +4,31 @@
 
 use std::collections::BTreeMap;
 
+use gmark_ui::i18n::I18nStrings;
 #[cfg(target_os = "macos")]
 use gmark_workbench::chrome::CommandCapabilityRequirement;
 
 use super::*;
+
+#[cfg(target_os = "macos")]
+fn item(
+    name: impl Into<SharedString>,
+    action: impl Action,
+    enabled: bool,
+    checked: bool,
+) -> MenuItem {
+    gated_menu_action(name, action, enabled, checked)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn item(
+    name: impl Into<SharedString>,
+    action: impl Action,
+    _enabled: bool,
+    _checked: bool,
+) -> MenuItem {
+    MenuItem::action(name, action)
+}
 
 /// 原生菜单与自绘顶栏使用相同的品牌拼写，并保持各平台的命令语义。
 #[cfg(test)]
@@ -74,32 +95,56 @@ pub(super) fn build_menus_with_context(
         can_split,
         has_multi_pane,
         has_doc_sidebar,
+        ws_open,
+        doc_open,
     ) = {
-        let has_win = context.has_window;
-        let caps = context.capabilities;
+        let w = context.has_window;
+        let c = context.capabilities;
         (
-            has_win,
-            has_win && context.has_focused_item,
-            has_win && context.has_closed_tabs,
-            has_win && CommandCapabilityRequirement::Saveable.is_satisfied_by(caps),
-            has_win && CommandCapabilityRequirement::GoToLine.is_satisfied_by(caps),
-            has_win && CommandCapabilityRequirement::SupportsFormatting.is_satisfied_by(caps),
-            has_win && CommandCapabilityRequirement::SupportsFolding.is_satisfied_by(caps),
-            has_win && CommandCapabilityRequirement::SupportsViewModes.is_satisfied_by(caps),
-            has_win && CommandCapabilityRequirement::CanSplitSameDocument.is_satisfied_by(caps),
-            has_win && context.pane_count > 1,
-            has_win && CommandCapabilityRequirement::HasDocumentSidebar.is_satisfied_by(caps),
+            w,
+            w && context.has_focused_item,
+            w && context.has_closed_tabs,
+            w && CommandCapabilityRequirement::Saveable.is_satisfied_by(c),
+            w && CommandCapabilityRequirement::GoToLine.is_satisfied_by(c),
+            w && CommandCapabilityRequirement::SupportsFormatting.is_satisfied_by(c),
+            w && CommandCapabilityRequirement::SupportsFolding.is_satisfied_by(c),
+            w && CommandCapabilityRequirement::SupportsViewModes.is_satisfied_by(c),
+            w && CommandCapabilityRequirement::CanSplitSameDocument.is_satisfied_by(c),
+            w && context.pane_count > 1,
+            w && CommandCapabilityRequirement::HasDocumentSidebar.is_satisfied_by(c),
+            context.workspace_sidebar_open,
+            context.document_sidebar_open,
+        )
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (
+        has_window,
+        can_close_tab,
+        can_reopen_tab,
+        can_save,
+        can_go_to_line,
+        can_format,
+        can_fold,
+        can_toggle_view_mode,
+        can_split,
+        has_multi_pane,
+        has_doc_sidebar,
+        ws_open,
+        doc_open,
+    ) = {
+        let _ = (context, shortcut_overrides);
+        (
+            true, true, true, true, true, true, true, true, true, true, true, false, false,
         )
     };
 
-    #[cfg(target_os = "macos")]
     let file_items = vec![
         MenuItem::action(strings.menu_new_tab.clone(), NewTab),
         MenuItem::action(strings.menu_new_window.clone(), NewWindow),
         MenuItem::separator(),
         MenuItem::action(strings.menu_open_file.clone(), OpenFile),
         MenuItem::action(strings.menu_open_folder.clone(), OpenFolder),
-        gated_menu_action(
+        item(
             strings.quick_open_title.clone(),
             QuickOpen,
             has_window,
@@ -111,27 +156,27 @@ pub(super) fn build_menus_with_context(
             items: recent_items,
         }),
         MenuItem::separator(),
-        gated_menu_action(strings.menu_save.clone(), SaveDocument, can_save, false),
-        gated_menu_action(
+        item(strings.menu_save.clone(), SaveDocument, can_save, false),
+        item(
             strings.menu_save_as.clone(),
             SaveDocumentAs,
             can_save,
             false,
         ),
         MenuItem::separator(),
-        gated_menu_action(
+        item(
             strings.menu_reopen_closed_tab.clone(),
             ReopenClosedTab,
             can_reopen_tab,
             false,
         ),
-        gated_menu_action(
+        item(
             strings.menu_close_tab.clone(),
             CloseTab,
             can_close_tab,
             false,
         ),
-        gated_menu_action(
+        item(
             strings.menu_close_window.clone(),
             CloseWindow,
             has_window,
@@ -139,165 +184,86 @@ pub(super) fn build_menus_with_context(
         ),
     ];
 
-    #[cfg(not(target_os = "macos"))]
-    let file_items = vec![
-        MenuItem::action(strings.menu_new_tab.clone(), NewTab),
-        MenuItem::action(strings.menu_new_window.clone(), NewWindow),
-        MenuItem::separator(),
-        MenuItem::action(strings.menu_open_file.clone(), OpenFile),
-        MenuItem::action(strings.menu_open_folder.clone(), OpenFolder),
-        MenuItem::action(strings.quick_open_title.clone(), QuickOpen),
-        MenuItem::submenu(Menu {
-            name: strings.menu_open_recent_file.clone().into(),
-            disabled: false,
-            items: recent_items,
-        }),
-        MenuItem::separator(),
-        MenuItem::action(strings.menu_save.clone(), SaveDocument),
-        MenuItem::action(strings.menu_save_as.clone(), SaveDocumentAs),
-        MenuItem::separator(),
-        MenuItem::action(strings.menu_reopen_closed_tab.clone(), ReopenClosedTab),
-        MenuItem::action(strings.menu_close_tab.clone(), CloseTab),
-        MenuItem::action(strings.menu_close_window.clone(), CloseWindow),
-    ];
-
-    #[cfg(target_os = "macos")]
-    let app_menu = {
-        let cli_installed = is_cli_symlink_current_app();
-        let cli_item = if cli_installed {
-            MenuItem::action(
-                SharedString::new(strings.menu_uninstall_cli_tool.as_str()),
-                UninstallCliTool,
-            )
-        } else {
-            MenuItem::action(
-                SharedString::new(strings.menu_install_cli_tool.as_str()),
-                InstallCliTool,
-            )
-        };
-        let services_label = if zh { "服务" } else { "Services" };
-        let hide_label = if zh { "隐藏 Gmark" } else { "Hide Gmark" };
-        let hide_others_label = if zh { "隐藏其他" } else { "Hide Others" };
-        let show_all_label = if zh { "全部显示" } else { "Show All" };
-        Menu {
-            name: "Gmark".into(),
-            disabled: false,
-            items: vec![
-                MenuItem::action(strings.menu_about.clone(), ShowAbout),
-                MenuItem::action(strings.menu_check_updates.clone(), CheckForUpdates),
-                MenuItem::separator(),
-                MenuItem::action(strings.menu_preferences.clone(), OpenPreferences),
-                MenuItem::separator(),
-                cli_item,
-                MenuItem::separator(),
-                MenuItem::os_submenu(services_label, SystemMenuType::Services),
-                MenuItem::separator(),
-                MenuItem::action(hide_label, HideApplication),
-                MenuItem::action(hide_others_label, HideOtherApplications),
-                MenuItem::action(show_all_label, ShowAllApplications),
-                MenuItem::separator(),
-                MenuItem::action(strings.menu_quit.clone(), QuitApplication),
-            ],
-        }
-    };
-
-    #[cfg(not(target_os = "macos"))]
-    let app_menu = Menu {
-        name: "Gmark".into(),
-        disabled: false,
-        items: vec![
-            MenuItem::action(strings.menu_preferences.clone(), OpenPreferences),
-            MenuItem::separator(),
-            MenuItem::action(strings.menu_check_updates.clone(), CheckForUpdates),
-            MenuItem::separator(),
-            MenuItem::action(strings.menu_about.clone(), ShowAbout),
-            MenuItem::action(strings.menu_quit.clone(), QuitApplication),
-        ],
-    };
-
-    let help_items = vec![MenuItem::action(
-        strings.menu_open_crash_reports.clone(),
-        OpenCrashReports,
-    )];
-
-    #[cfg(target_os = "macos")]
-    let edit_items = vec![
-        gated_menu_action(
+    let mut edit_items = vec![
+        item(
             strings.preferences_shortcut_undo.clone(),
             Undo,
             has_window,
             false,
         ),
-        gated_menu_action(
+        item(
             strings.preferences_shortcut_redo.clone(),
             Redo,
             has_window,
             false,
         ),
         MenuItem::separator(),
-        gated_menu_action(
+        item(
             strings.preferences_shortcut_cut.clone(),
             Cut,
             has_window,
             false,
         ),
-        gated_menu_action(
+        item(
             strings.preferences_shortcut_copy.clone(),
             Copy,
             has_window,
             false,
         ),
-        gated_menu_action(
+        item(
             strings.preferences_shortcut_paste.clone(),
             Paste,
             has_window,
             false,
         ),
-        gated_menu_action(
-            strings.preferences_shortcut_paste_as_plain_text.clone(),
-            PasteAsPlainText,
-            has_window,
-            false,
-        ),
-        gated_menu_action(
+    ];
+    #[cfg(target_os = "macos")]
+    edit_items.push(item(
+        strings.preferences_shortcut_paste_as_plain_text.clone(),
+        PasteAsPlainText,
+        has_window,
+        false,
+    ));
+    edit_items.extend([
+        item(
             strings.preferences_shortcut_select_all.clone(),
             SelectAll,
             has_window,
             false,
         ),
         MenuItem::separator(),
-        gated_menu_action(
+        item(
             strings.preferences_shortcut_find_in_document.clone(),
             FindInDocument,
             has_window,
             false,
         ),
-        gated_menu_action(
+        item(
             strings.preferences_shortcut_replace_in_document.clone(),
             ReplaceInDocument,
             has_window,
             false,
         ),
-        gated_menu_action(
+        item(
             strings.preferences_shortcut_find_next.clone(),
             FindNext,
             has_window,
             false,
         ),
-        gated_menu_action(
+        item(
             strings.preferences_shortcut_find_previous.clone(),
             FindPrevious,
             has_window,
             false,
         ),
-        gated_menu_action(
+        item(
             strings.preferences_shortcut_go_to_line.clone(),
             GoToLine,
             can_go_to_line,
             false,
         ),
         MenuItem::separator(),
-        gated_menu_action(
+        item(
             strings.shell.menu_format_document.clone(),
             FormatDocument,
             can_format,
@@ -305,28 +271,28 @@ pub(super) fn build_menus_with_context(
         ),
         MenuItem::submenu(Menu {
             name: folding_label.into(),
-            disabled: !can_fold,
+            disabled: cfg!(target_os = "macos") && !can_fold,
             items: vec![
-                gated_menu_action(
+                item(
                     strings.shell.menu_collapse_fold.clone(),
                     CollapseFold,
                     can_fold,
                     false,
                 ),
-                gated_menu_action(
+                item(
                     strings.shell.menu_expand_fold.clone(),
                     ExpandFold,
                     can_fold,
                     false,
                 ),
                 MenuItem::separator(),
-                gated_menu_action(
+                item(
                     strings.shell.menu_collapse_all_folds.clone(),
                     CollapseAllFolds,
                     can_fold,
                     false,
                 ),
-                gated_menu_action(
+                item(
                     strings.shell.menu_expand_all_folds.clone(),
                     ExpandAllFolds,
                     can_fold,
@@ -334,133 +300,71 @@ pub(super) fn build_menus_with_context(
                 ),
             ],
         }),
-    ];
+    ]);
 
-    #[cfg(not(target_os = "macos"))]
-    let edit_items = vec![
-        MenuItem::action(strings.preferences_shortcut_undo.clone(), Undo),
-        MenuItem::action(strings.preferences_shortcut_redo.clone(), Redo),
-        MenuItem::separator(),
-        MenuItem::action(strings.preferences_shortcut_cut.clone(), Cut),
-        MenuItem::action(strings.preferences_shortcut_copy.clone(), Copy),
-        MenuItem::action(strings.preferences_shortcut_paste.clone(), Paste),
-        MenuItem::action(strings.preferences_shortcut_select_all.clone(), SelectAll),
-        MenuItem::separator(),
-        MenuItem::action(
-            strings.preferences_shortcut_find_in_document.clone(),
-            FindInDocument,
-        ),
-        MenuItem::action(
-            strings.preferences_shortcut_replace_in_document.clone(),
-            ReplaceInDocument,
-        ),
-        MenuItem::action(strings.preferences_shortcut_find_next.clone(), FindNext),
-        MenuItem::action(
-            strings.preferences_shortcut_find_previous.clone(),
-            FindPrevious,
-        ),
-        MenuItem::action(strings.preferences_shortcut_go_to_line.clone(), GoToLine),
-        MenuItem::separator(),
-        MenuItem::action(strings.shell.menu_format_document.clone(), FormatDocument),
-        MenuItem::submenu(Menu {
-            name: folding_label.into(),
-            disabled: false,
-            items: vec![
-                MenuItem::action(strings.shell.menu_collapse_fold.clone(), CollapseFold),
-                MenuItem::action(strings.shell.menu_expand_fold.clone(), ExpandFold),
-                MenuItem::separator(),
-                MenuItem::action(
-                    strings.shell.menu_collapse_all_folds.clone(),
-                    CollapseAllFolds,
-                ),
-                MenuItem::action(strings.shell.menu_expand_all_folds.clone(), ExpandAllFolds),
-            ],
-        }),
-    ];
-
-    #[cfg(target_os = "macos")]
     let view_items = vec![
-        gated_menu_action(
+        item(
             strings.command_palette_title.clone(),
             CommandPalette,
             has_window,
             false,
         ),
-        gated_menu_action(
+        item(
             strings.preferences_shortcut_toggle_view_mode.clone(),
             ToggleViewMode,
             can_toggle_view_mode,
             false,
         ),
         MenuItem::separator(),
-        gated_menu_action(
+        item(
             strings.preferences_shortcut_split_right.clone(),
             SplitRight,
             can_split,
             false,
         ),
-        gated_menu_action(
+        item(
             strings.preferences_shortcut_split_down.clone(),
             SplitDown,
             can_split,
             false,
         ),
-        gated_menu_action(
+        item(
             strings.preferences_shortcut_close_pane.clone(),
             ClosePane,
             has_multi_pane,
             false,
         ),
-        gated_menu_action(
+        item(
             strings.preferences_shortcut_balance_panes.clone(),
             BalancePanes,
             has_multi_pane,
             false,
         ),
         MenuItem::separator(),
-        gated_menu_action(
+        item(
             strings.menu_toggle_workspace.clone(),
             ToggleWorkspace,
             has_window,
-            context.workspace_sidebar_open,
+            ws_open,
         ),
-        gated_menu_action(
+        item(
             strings.menu_toggle_document_sidebar.clone(),
             ToggleDocumentSidebar,
             has_doc_sidebar,
-            context.document_sidebar_open,
+            doc_open,
         ),
     ];
 
-    #[cfg(not(target_os = "macos"))]
-    let view_items = {
-        let _ = (context, shortcut_overrides);
-        vec![
-            MenuItem::action(strings.command_palette_title.clone(), CommandPalette),
-            MenuItem::action(
-                strings.preferences_shortcut_toggle_view_mode.clone(),
-                ToggleViewMode,
-            ),
-            MenuItem::separator(),
-            MenuItem::action(strings.preferences_shortcut_split_right.clone(), SplitRight),
-            MenuItem::action(strings.preferences_shortcut_split_down.clone(), SplitDown),
-            MenuItem::action(strings.preferences_shortcut_close_pane.clone(), ClosePane),
-            MenuItem::action(
-                strings.preferences_shortcut_balance_panes.clone(),
-                BalancePanes,
-            ),
-            MenuItem::separator(),
-            MenuItem::action(strings.menu_toggle_workspace.clone(), ToggleWorkspace),
-            MenuItem::action(
-                strings.menu_toggle_document_sidebar.clone(),
-                ToggleDocumentSidebar,
-            ),
-        ]
-    };
+    let app_menu = build_app_menu(
+        &strings,
+        #[cfg(target_os = "macos")]
+        zh,
+    );
+    let help_items = vec![MenuItem::action(
+        strings.menu_open_crash_reports.clone(),
+        OpenCrashReports,
+    )];
 
-    #[cfg(target_os = "macos")]
-    let format_menu = build_native_format_menu(context, &strings, shortcut_overrides);
-    #[cfg(target_os = "macos")]
     let mut menus = vec![
         app_menu,
         Menu {
@@ -481,57 +385,89 @@ pub(super) fn build_menus_with_context(
     ];
     #[cfg(target_os = "macos")]
     {
-        if let Some(format_menu) = format_menu {
+        if let Some(format_menu) = build_native_format_menu(context, &strings, shortcut_overrides) {
             menus.push(format_menu);
         }
-        let window_menu_name = if zh { "窗口" } else { "Window" };
-        let minimize_label = if zh { "最小化" } else { "Minimize" };
-        let zoom_label = if zh { "缩放" } else { "Zoom" };
-        // macOS AppKit 会自动在「视图」菜单注入「进入/退出全屏幕」并在「窗口」菜单注入系统平铺与窗口列表，
-        // 此处仅放标准 Minimize / Zoom，避免出现重复全屏菜单项。
+        let (window_name, minimize, zoom) = if zh {
+            ("窗口", "最小化", "缩放")
+        } else {
+            ("Window", "Minimize", "Zoom")
+        };
+        // macOS AppKit 会自动注入全屏幕与窗口列表，此处仅保留 Minimize / Zoom。
         menus.push(Menu {
-            name: window_menu_name.into(),
+            name: window_name.into(),
             disabled: false,
             items: vec![
-                gated_menu_action(minimize_label, MinimizeWindow, has_window, false),
-                gated_menu_action(zoom_label, ZoomWindow, has_window, false),
+                item(minimize, MinimizeWindow, has_window, false),
+                item(zoom, ZoomWindow, has_window, false),
             ],
         });
-        menus.push(Menu {
-            name: strings.menu_help.into(),
-            disabled: false,
-            items: help_items,
-        });
-        menus
     }
-    #[cfg(not(target_os = "macos"))]
-    vec![
-        app_menu,
-        Menu {
-            name: strings.menu_file.into(),
-            disabled: false,
-            items: file_items,
-        },
-        Menu {
-            name: strings.menu_edit.clone().into(),
-            disabled: false,
-            items: edit_items,
-        },
-        Menu {
-            name: strings.menu_view.into(),
-            disabled: false,
-            items: view_items,
-        },
-        Menu {
-            name: strings.menu_help.into(),
-            disabled: false,
-            items: help_items,
-        },
-    ]
+    menus.push(Menu {
+        name: strings.menu_help.into(),
+        disabled: false,
+        items: help_items,
+    });
+    menus
+}
+
+#[cfg(target_os = "macos")]
+fn build_app_menu(strings: &I18nStrings, zh: bool) -> Menu {
+    let cli_item = if is_cli_symlink_current_app() {
+        MenuItem::action(
+            SharedString::new(strings.menu_uninstall_cli_tool.as_str()),
+            UninstallCliTool,
+        )
+    } else {
+        MenuItem::action(
+            SharedString::new(strings.menu_install_cli_tool.as_str()),
+            InstallCliTool,
+        )
+    };
+    let (services, hide, hide_others, show_all) = if zh {
+        ("服务", "隐藏 Gmark", "隐藏其他", "全部显示")
+    } else {
+        ("Services", "Hide Gmark", "Hide Others", "Show All")
+    };
+    Menu {
+        name: "Gmark".into(),
+        disabled: false,
+        items: vec![
+            MenuItem::action(strings.menu_about.clone(), ShowAbout),
+            MenuItem::action(strings.menu_check_updates.clone(), CheckForUpdates),
+            MenuItem::separator(),
+            MenuItem::action(strings.menu_preferences.clone(), OpenPreferences),
+            MenuItem::separator(),
+            cli_item,
+            MenuItem::separator(),
+            MenuItem::os_submenu(services, SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action(hide, HideApplication),
+            MenuItem::action(hide_others, HideOtherApplications),
+            MenuItem::action(show_all, ShowAllApplications),
+            MenuItem::separator(),
+            MenuItem::action(strings.menu_quit.clone(), QuitApplication),
+        ],
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn build_app_menu(strings: &I18nStrings) -> Menu {
+    Menu {
+        name: "Gmark".into(),
+        disabled: false,
+        items: vec![
+            MenuItem::action(strings.menu_preferences.clone(), OpenPreferences),
+            MenuItem::separator(),
+            MenuItem::action(strings.menu_check_updates.clone(), CheckForUpdates),
+            MenuItem::separator(),
+            MenuItem::action(strings.menu_about.clone(), ShowAbout),
+            MenuItem::action(strings.menu_quit.clone(), QuitApplication),
+        ],
+    }
 }
 
 pub(crate) fn install_menus(cx: &mut App) {
-    // 测试和窗口级重装菜单可能早于应用启动钩子；菜单快照必须能独立初始化。
     if cx.try_global::<AppMenuState>().is_none() {
         cx.set_global(AppMenuState::default());
     }
@@ -546,9 +482,7 @@ pub(crate) fn install_menus_with_recent_files(cx: &mut App, recent_files: Vec<Pa
     }
     cx.global_mut::<AppMenuState>().recent_files = recent_files.clone();
     #[cfg(target_os = "macos")]
-    {
-        sync_native_menus_inner(cx, &recent_files, true);
-    }
+    sync_native_menus_inner(cx, &recent_files, true);
     #[cfg(not(target_os = "macos"))]
     {
         let menus = build_menus_with_context(

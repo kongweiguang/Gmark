@@ -26,8 +26,8 @@ use crate::builtin_plugins::{
     BuiltinPluginOptions, build_builtin_factory_registry, builtin_plugin_registry,
 };
 use crate::composition::DesktopComposition;
-use crate::config::EditorSettings;
 use crate::i18n::I18nManager;
+use crate::preferences::EditorSettings;
 
 /// 构造隔离恢复目录与全部 7 个真实内置插件工厂的测试 `Workbench` 窗口，绝不污染系统恢复目录。
 fn open_isolated_real_workbench(

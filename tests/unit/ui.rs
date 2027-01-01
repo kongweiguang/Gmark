@@ -6,12 +6,10 @@
 use gmark_config::{AccessibilityOverride, VisualAccessibilityPreferences};
 use gpui::{BorrowAppContext, Fill, Styled, TestAppContext};
 
-use crate::ui::{
+use crate::platform::visual_preferences::{PlatformSystemVisualPreferencesProvider, init_platform};
+use gmark_ui::{
     theme::Theme,
-    visual_preferences::{
-        PlatformSystemVisualPreferencesProvider, SystemVisualPreferencesProvider,
-        VisualPreferencesManager, init_platform,
-    },
+    visual_preferences::{SystemVisualPreferencesProvider, VisualPreferencesManager},
 };
 
 /// BUG-09 根包集成回归：验证 `dialog_panel` 与 `Switch` 已接入 `material()` 并清零旧 `c.dialog_*`。
