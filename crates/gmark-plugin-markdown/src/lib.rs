@@ -20,7 +20,7 @@ pub mod assets;
 pub mod blocks;
 pub mod find_replace;
 pub mod i18n;
-pub mod i18n_writing;
+pub use i18n as i18n_writing;
 pub mod link_completion;
 pub mod markdown;
 pub mod math_edit;
@@ -66,10 +66,9 @@ pub use find_replace::{
     render_find_replace_bar,
 };
 pub use i18n::{
-    MarkdownUiStrings, current_language_id, is_chinese, is_chinese_locale, markdown_strings,
-    markdown_strings_for_locale,
+    MarkdownUiStrings, WritingUiStrings, current_language_id, is_chinese, is_chinese_locale,
+    markdown_strings, markdown_strings_for_locale, writing_strings, writing_strings_for_locale,
 };
-pub use i18n_writing::{WritingUiStrings, writing_strings, writing_strings_for_locale};
 pub use link_completion::{
     LINK_COMPLETE_COMMAND_PREFIX, MarkdownHeading, MarkdownLinkTrigger, StandardLinkCandidate,
     StandardLinkCandidateKind, StandardLinkCompletionContext, StandardLinkCompletionEdit,

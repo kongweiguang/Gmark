@@ -199,23 +199,64 @@ fn markdown_strings_with_optional_base(
         }
     };
 
+    let find_placeholder = pick(
+        base.map(|s| &s.find_query_placeholder),
+        "在文档中查找…",
+        "Find in document…",
+    );
+    let replace_placeholder = pick(
+        base.map(|s| &s.find_replace_placeholder),
+        "替换为…",
+        "Replace with…",
+    );
+    let find_no_results = pick(base.map(|s| &s.find_no_results), "无匹配结果", "No results");
+    let replace_one = pick(base.map(|s| &s.find_replace), "替换", "Replace");
+    let replace_all = pick(base.map(|s| &s.find_replace_all), "全部替换", "Replace All");
+    let convert_to_utf8 = pick(
+        base.map(|s| &s.encoding_convert_utf8),
+        "转换为 UTF-8",
+        "Convert to UTF-8",
+    );
+    let table_insert_title = pick(
+        base.map(|s| &s.table_insert_title),
+        "插入表格",
+        "Insert Table",
+    );
+    let table_delete_row = pick(
+        base.map(|s| &s.table_axis_delete_row),
+        "删除当前行",
+        "Delete Row",
+    );
+    let table_delete_col = pick(
+        base.map(|s| &s.table_axis_delete_column),
+        "删除当前列",
+        "Delete Column",
+    );
+    let table_align_left = pick(
+        base.map(|s| &s.table_axis_align_column_left),
+        "左对齐",
+        "Align Left",
+    );
+    let table_align_center = pick(
+        base.map(|s| &s.table_axis_align_column_center),
+        "居中对齐",
+        "Align Center",
+    );
+    let table_align_right = pick(
+        base.map(|s| &s.table_axis_align_column_right),
+        "右对齐",
+        "Align Right",
+    );
+
     if zh {
         MarkdownUiStrings {
             untitled_document: "未命名.md",
-            find_placeholder: pick(
-                base.map(|s| &s.find_query_placeholder),
-                "在文档中查找…",
-                "Find in document…",
-            ),
-            replace_placeholder: pick(
-                base.map(|s| &s.find_replace_placeholder),
-                "替换为…",
-                "Replace with…",
-            ),
-            find_no_results: pick(base.map(|s| &s.find_no_results), "无匹配结果", "No results"),
+            find_placeholder,
+            replace_placeholder,
+            find_no_results,
             invalid_regex_prefix: "正则表达式无效：",
-            replace_one: pick(base.map(|s| &s.find_replace), "替换", "Replace"),
-            replace_all: pick(base.map(|s| &s.find_replace_all), "全部替换", "Replace All"),
+            replace_one,
+            replace_all,
             go_to_line_placeholder: "跳至行号…",
             fold_expand: "展开",
             fold_collapse: "折叠",
@@ -223,11 +264,7 @@ fn markdown_strings_with_optional_base(
             mode_source: "源码".to_owned(),
             mode_split: "分屏".to_owned(),
             mode_preview: "预览".to_owned(),
-            convert_to_utf8: pick(
-                base.map(|s| &s.encoding_convert_utf8),
-                "转换为 UTF-8",
-                "Convert to UTF-8",
-            ),
+            convert_to_utf8,
             encoding_banner_prefix: "只读（",
             encoding_banner_suffix: "）：转换为 UTF-8 后可编辑此 Markdown 文档。",
             encoding_converted_status: "已转换为 UTF-8（尚未保存）",
@@ -251,11 +288,7 @@ fn markdown_strings_with_optional_base(
             mermaid_export_title: "导出 Mermaid SVG",
             mermaid_export_saved_prefix: "已导出 Mermaid SVG：",
             mermaid_export_failed_prefix: "导出 Mermaid SVG 失败：",
-            table_insert_title: pick(
-                base.map(|s| &s.table_insert_title),
-                "插入表格",
-                "Insert Table",
-            ),
+            table_insert_title,
             table_insert_menu: "插入表格…",
             table_merge_title_prefix: "合并 ",
             table_merge_title_suffix: " 个表格碎片",
@@ -263,33 +296,13 @@ fn markdown_strings_with_optional_base(
             table_merge_summary: "将相邻的表格碎片合并为一个标准 GFM 表格",
             table_insert_row_above: "上方插入行",
             table_insert_row_below: "下方插入行",
-            table_delete_row: pick(
-                base.map(|s| &s.table_axis_delete_row),
-                "删除当前行",
-                "Delete Row",
-            ),
+            table_delete_row,
             table_insert_col_left: "左侧插入列",
             table_insert_col_right: "右侧插入列",
-            table_delete_col: pick(
-                base.map(|s| &s.table_axis_delete_column),
-                "删除当前列",
-                "Delete Column",
-            ),
-            table_align_left: pick(
-                base.map(|s| &s.table_axis_align_column_left),
-                "左对齐",
-                "Align Left",
-            ),
-            table_align_center: pick(
-                base.map(|s| &s.table_axis_align_column_center),
-                "居中对齐",
-                "Align Center",
-            ),
-            table_align_right: pick(
-                base.map(|s| &s.table_axis_align_column_right),
-                "右对齐",
-                "Align Right",
-            ),
+            table_delete_col,
+            table_align_left,
+            table_align_center,
+            table_align_right,
             table_row_prefix: "第",
             table_col_prefix: "第",
             resource_title_modal: "编辑资源标题",
@@ -317,20 +330,12 @@ fn markdown_strings_with_optional_base(
     } else {
         MarkdownUiStrings {
             untitled_document: "Untitled.md",
-            find_placeholder: pick(
-                base.map(|s| &s.find_query_placeholder),
-                "在文档中查找…",
-                "Find in document…",
-            ),
-            replace_placeholder: pick(
-                base.map(|s| &s.find_replace_placeholder),
-                "替换为…",
-                "Replace with…",
-            ),
-            find_no_results: pick(base.map(|s| &s.find_no_results), "无匹配结果", "No results"),
+            find_placeholder,
+            replace_placeholder,
+            find_no_results,
             invalid_regex_prefix: "Invalid regex: ",
-            replace_one: pick(base.map(|s| &s.find_replace), "替换", "Replace"),
-            replace_all: pick(base.map(|s| &s.find_replace_all), "全部替换", "Replace All"),
+            replace_one,
+            replace_all,
             go_to_line_placeholder: "Go to line…",
             fold_expand: "Expand",
             fold_collapse: "Collapse",
@@ -338,11 +343,7 @@ fn markdown_strings_with_optional_base(
             mode_source: "Source".to_owned(),
             mode_split: "Split".to_owned(),
             mode_preview: "Preview".to_owned(),
-            convert_to_utf8: pick(
-                base.map(|s| &s.encoding_convert_utf8),
-                "转换为 UTF-8",
-                "Convert to UTF-8",
-            ),
+            convert_to_utf8,
             encoding_banner_prefix: "Read-only (",
             encoding_banner_suffix: "): convert to UTF-8 to enable Markdown editing.",
             encoding_converted_status: "Converted encoding to UTF-8 (unsaved)",
@@ -366,11 +367,7 @@ fn markdown_strings_with_optional_base(
             mermaid_export_title: "Export Mermaid SVG",
             mermaid_export_saved_prefix: "Exported Mermaid SVG: ",
             mermaid_export_failed_prefix: "Failed to export Mermaid SVG: ",
-            table_insert_title: pick(
-                base.map(|s| &s.table_insert_title),
-                "插入表格",
-                "Insert Table",
-            ),
+            table_insert_title,
             table_insert_menu: "Insert Table…",
             table_merge_title_prefix: "Merge ",
             table_merge_title_suffix: " Table Fragments",
@@ -378,33 +375,13 @@ fn markdown_strings_with_optional_base(
             table_merge_summary: "Merge adjacent table fragments into one GFM table",
             table_insert_row_above: "Insert Row Above",
             table_insert_row_below: "Insert Row Below",
-            table_delete_row: pick(
-                base.map(|s| &s.table_axis_delete_row),
-                "删除当前行",
-                "Delete Row",
-            ),
+            table_delete_row,
             table_insert_col_left: "Insert Column Left",
             table_insert_col_right: "Insert Column Right",
-            table_delete_col: pick(
-                base.map(|s| &s.table_axis_delete_column),
-                "删除当前列",
-                "Delete Column",
-            ),
-            table_align_left: pick(
-                base.map(|s| &s.table_axis_align_column_left),
-                "左对齐",
-                "Align Left",
-            ),
-            table_align_center: pick(
-                base.map(|s| &s.table_axis_align_column_center),
-                "居中对齐",
-                "Align Center",
-            ),
-            table_align_right: pick(
-                base.map(|s| &s.table_axis_align_column_right),
-                "右对齐",
-                "Align Right",
-            ),
+            table_delete_col,
+            table_align_left,
+            table_align_center,
+            table_align_right,
             table_row_prefix: "Row",
             table_col_prefix: "Column",
             resource_title_modal: "Edit Resource Title",
@@ -428,6 +405,128 @@ fn markdown_strings_with_optional_base(
             live_recovery_copy_success: "Recovery backup copied and authoritative projection restored",
             live_recovery_copy_failed: "Clipboard backup readback failed; pending input kept",
             live_recovery_retry_failed: "Pending input still cannot be retried safely",
+        }
+    }
+}
+
+/// Phase F 媒体卡片/链接、左 Gutter 块操作与分组 `/` 斜杠菜单双语文案。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WritingUiStrings {
+    pub media_open: &'static str,
+    pub media_play: &'static str,
+    pub media_open_link: &'static str,
+    pub media_reveal: &'static str,
+    pub media_kind_image: &'static str,
+    pub media_kind_video: &'static str,
+    pub media_kind_audio: &'static str,
+    pub media_kind_file: &'static str,
+    pub gutter_add_block: &'static str,
+    pub gutter_block_actions: &'static str,
+    pub slash_group_basic: &'static str,
+    pub slash_group_lists: &'static str,
+    pub slash_group_rich: &'static str,
+    pub slash_group_media_math: &'static str,
+    pub slash_group_actions: &'static str,
+    pub slash_hint_paragraph: &'static str,
+    pub slash_hint_heading: &'static str,
+    pub slash_hint_list: &'static str,
+    pub slash_hint_task: &'static str,
+    pub slash_hint_quote: &'static str,
+    pub slash_hint_callout: &'static str,
+    pub slash_hint_code: &'static str,
+    pub slash_hint_table: &'static str,
+    pub slash_hint_divider: &'static str,
+    pub slash_hint_media: &'static str,
+    pub slash_hint_math: &'static str,
+    pub slash_hint_mermaid: &'static str,
+    pub slash_hint_footnote: &'static str,
+    pub slash_hint_block_action: &'static str,
+    pub paste_limit_title: &'static str,
+    pub paste_too_large_message: &'static str,
+    pub paste_too_many_cells_message: &'static str,
+    pub paste_commit_failed_message: &'static str,
+}
+
+/// 按当前 GPUI 应用上下文语言返回写作体验双语文案。
+#[must_use]
+pub fn writing_strings(cx: &App) -> WritingUiStrings {
+    writing_strings_for_locale(current_language_id(cx))
+}
+
+/// 按显式语言标识返回写作体验双语文案（便于单测与无 App 路径调用）。
+#[must_use]
+pub fn writing_strings_for_locale(language_id: &str) -> WritingUiStrings {
+    if is_chinese_locale(language_id) {
+        WritingUiStrings {
+            media_open: "打开",
+            media_play: "播放",
+            media_open_link: "打开链接",
+            media_reveal: "在文件夹中显示",
+            media_kind_image: "图片",
+            media_kind_video: "视频",
+            media_kind_audio: "音频",
+            media_kind_file: "文件",
+            gutter_add_block: "在下方插入块",
+            gutter_block_actions: "块操作与转换",
+            slash_group_basic: "基础文本",
+            slash_group_lists: "列表与任务",
+            slash_group_rich: "丰富块与代码",
+            slash_group_media_math: "媒体与公式",
+            slash_group_actions: "块操作",
+            slash_hint_paragraph: "普通正文段落",
+            slash_hint_heading: "章节结构标题",
+            slash_hint_list: "结构化条目列表",
+            slash_hint_task: "可勾选待办清单",
+            slash_hint_quote: "左侧竖线引用块",
+            slash_hint_callout: "语义高亮提示块",
+            slash_hint_code: "语法高亮代码块",
+            slash_hint_table: "标准 GFM 表格",
+            slash_hint_divider: "水平章节分割线",
+            slash_hint_media: "插入标准 CommonMark 媒体",
+            slash_hint_math: "LaTeX 块级公式",
+            slash_hint_mermaid: "流程图与架构图",
+            slash_hint_footnote: "文末脚注与引用",
+            slash_hint_block_action: "重排、复制或删除当前块",
+            paste_limit_title: "无法粘贴",
+            paste_too_large_message: "粘贴内容超过 64 MiB 安全限制",
+            paste_too_many_cells_message: "表格粘贴超过 10,000 个单元格上限",
+            paste_commit_failed_message: "粘贴内容未能提交，已保留当前编辑；请重试或复制备份。",
+        }
+    } else {
+        WritingUiStrings {
+            media_open: "Open",
+            media_play: "Play",
+            media_open_link: "Open Link",
+            media_reveal: "Reveal in Folder",
+            media_kind_image: "Image",
+            media_kind_video: "Video",
+            media_kind_audio: "Audio",
+            media_kind_file: "File",
+            gutter_add_block: "Add block below",
+            gutter_block_actions: "Block actions & turn into",
+            slash_group_basic: "Basic Text",
+            slash_group_lists: "Lists & Tasks",
+            slash_group_rich: "Rich Blocks & Code",
+            slash_group_media_math: "Media & Math",
+            slash_group_actions: "Block Actions",
+            slash_hint_paragraph: "Plain body paragraph",
+            slash_hint_heading: "Section heading",
+            slash_hint_list: "Structured list item",
+            slash_hint_task: "Interactive checklist item",
+            slash_hint_quote: "Quoted passage",
+            slash_hint_callout: "Semantic callout block",
+            slash_hint_code: "Syntax-highlighted code",
+            slash_hint_table: "Standard GFM table",
+            slash_hint_divider: "Horizontal divider",
+            slash_hint_media: "Standard CommonMark media",
+            slash_hint_math: "LaTeX display formula",
+            slash_hint_mermaid: "Flowchart or diagram",
+            slash_hint_footnote: "Footnote definition or ref",
+            slash_hint_block_action: "Reorder, duplicate, or delete",
+            paste_limit_title: "Cannot Paste",
+            paste_too_large_message: "Pasted content exceeds the 64 MiB safety limit",
+            paste_too_many_cells_message: "Table paste exceeds the 10,000 cell limit",
+            paste_commit_failed_message: "Paste could not be committed; current edits are kept. Retry or copy a backup.",
         }
     }
 }

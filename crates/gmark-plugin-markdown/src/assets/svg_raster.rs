@@ -2,8 +2,8 @@
 
 //! SVG 解析与光栅化的共享安全边界。
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, LazyLock};
 
 use anyhow::{Context as _, Result, bail};
 
@@ -38,10 +38,10 @@ pub fn parse_restricted_svg(source: &[u8]) -> Result<resvg::usvg::Tree> {
         );
     }
 
-    static FONT_DB: LazyLock<Arc<resvg::usvg::fontdb::Database>> = LazyLock::new(|| {
+    let fontdb = gmark_ui::fonts::shared_font_database_or_init(|| {
         let mut database = resvg::usvg::fontdb::Database::new();
         database.load_system_fonts();
-        Arc::new(database)
+        database
     });
 
     let violation = Arc::new(AtomicU8::new(RESOURCE_VIOLATION_NONE));
@@ -75,7 +75,7 @@ pub fn parse_restricted_svg(source: &[u8]) -> Result<resvg::usvg::Tree> {
     let options = resvg::usvg::Options {
         resources_dir: None,
         image_href_resolver,
-        fontdb: Arc::clone(&FONT_DB),
+        fontdb,
         ..resvg::usvg::Options::default()
     };
     let parsed = resvg::usvg::Tree::from_data(source, &options);

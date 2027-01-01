@@ -22,7 +22,47 @@ pub(super) struct ListItemBodySpec {
     pub(super) image_max_height: f32,
 }
 
+/// 列表项与任务项共享的「左标记列 + 右内容列」行外壳参数。
+pub(super) struct ListItemRowSpec {
+    pub(super) marker_width: f32,
+    pub(super) marker_slot: Div,
+    pub(super) body: ListItemBodySpec,
+}
+
 impl Block {
+    /// 统一组装无序列表、有序列表与任务列表项的标记列与正文列，确保三类列表的首行基线、
+    /// 间距与文本排版令牌完全一致。
+    pub(super) fn render_list_item_row(
+        &self,
+        focused_base: Stateful<Div>,
+        spec: ListItemRowSpec,
+        env: BlockRenderEnv<'_>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let d = &env.theme.dimensions;
+        let typo = &env.theme.markdown_style.typography;
+        let first_line_height = typo.text_size * typo.text_line_height;
+        focused_base
+            .text_size(px(typo.text_size))
+            .text_color(spec.body.text_color)
+            .line_height(rems(typo.text_line_height))
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(d.list_marker_gap))
+            .children([
+                spec.marker_slot
+                    .w(px(spec.marker_width))
+                    .h(px(first_line_height))
+                    .flex_shrink_0()
+                    .flex(),
+                self.render_list_item_body(spec.body, env, window, cx),
+            ])
+            .into_any_element()
+    }
+
     /// 统一渲染无序列表、有序列表与任务列表项的内容列（资源卡片 / 独立图片 / 文本或混排），
     /// 消除三处重复分支并保留已完成任务项的透明度与删除线语义。
     pub(super) fn render_list_item_body(
@@ -101,13 +141,11 @@ impl Block {
         let c = &theme.colors;
         let wb = &c.workbench;
         let d = &theme.dimensions;
-        let typo = &theme.markdown_style.typography;
         let blocks = &theme.markdown_style.blocks;
         let checkbox_size = d.task_checkbox_size.max(15.0);
         let checkbox_radius = d.task_checkbox_radius.max(4.0);
         let check_icon_size = d.task_checkbox_check_size.max(10.5);
         let marker_width = d.list_marker_width.max(checkbox_size);
-        let first_line_height = typo.text_size * typo.text_line_height;
         let checkbox = div()
             .id(ElementId::Name(
                 format!("task-checkbox-{}", self.record.id).into(),
@@ -157,51 +195,40 @@ impl Block {
         } else {
             c.text_default
         };
-        focused_base
-            .debug_selector(move || {
-                if checked {
-                    "task-item-checked".to_owned()
-                } else {
-                    "task-item-unchecked".to_owned()
-                }
-            })
-            .text_size(px(typo.text_size))
-            .text_color(task_text_color)
-            .line_height(rems(typo.text_line_height))
-            .w_full()
-            .flex()
-            .flex_row()
-            .items_start()
-            .gap(px(d.list_marker_gap))
-            .children([
-                div()
-                    .w(px(marker_width))
-                    .h(px(first_line_height))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(checkbox.children(checked.then(|| {
-                        svg()
-                            .path(CHECK_ICON)
-                            .size(px(check_icon_size))
-                            .text_color(c.task_checkbox_check)
-                            .debug_selector(|| "task-checkbox-check".to_owned())
-                    }))),
-                self.render_list_item_body(
-                    ListItemBodySpec {
-                        focused,
-                        is_placeholder,
-                        showing_rendered_image,
-                        checked_task: checked,
-                        text_color: task_text_color,
-                        image_max_height: blocks.image_root_max_height,
-                    },
-                    env,
-                    window,
-                    cx,
-                ),
-            ])
-            .into_any_element()
+        let focused_base = focused_base.debug_selector(move || {
+            if checked {
+                "task-item-checked".to_owned()
+            } else {
+                "task-item-unchecked".to_owned()
+            }
+        });
+        let marker_slot = div()
+            .items_center()
+            .justify_center()
+            .child(checkbox.children(checked.then(|| {
+                svg()
+                    .path(CHECK_ICON)
+                    .size(px(check_icon_size))
+                    .text_color(c.task_checkbox_check)
+                    .debug_selector(|| "task-checkbox-check".to_owned())
+            })));
+        self.render_list_item_row(
+            focused_base,
+            ListItemRowSpec {
+                marker_width,
+                marker_slot,
+                body: ListItemBodySpec {
+                    focused,
+                    is_placeholder,
+                    showing_rendered_image,
+                    checked_task: checked,
+                    text_color: task_text_color,
+                    image_max_height: blocks.image_root_max_height,
+                },
+            },
+            env,
+            window,
+            cx,
+        )
     }
 }

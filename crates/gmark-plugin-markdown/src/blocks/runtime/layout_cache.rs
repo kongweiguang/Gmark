@@ -89,11 +89,7 @@ impl Block {
             && self.math_preview_key.is_none()
             && self.math_render_error.is_none()
             && self.last_successful_math_render.is_none()
-            && self.mermaid_preview_key.is_none()
-            && self.mermaid_successful_preview_key.is_none()
-            && self.mermaid_render_error.is_none()
-            && self.last_successful_mermaid_render.is_none()
-            && self.mermaid_view_mode == MermaidViewMode::Preview
+            && self.mermaid.is_none()
             && self.math_edit_session.is_none()
             && self.math_edit_inline_range.is_none()
             && self.image_preview_width_percent.is_none()
@@ -163,16 +159,18 @@ impl Block {
             rendered.path.hash(&mut hasher);
             rendered.svg.len().hash(&mut hasher);
         }
-        self.mermaid_preview_key.hash(&mut hasher);
-        self.mermaid_successful_preview_key.hash(&mut hasher);
-        self.mermaid_render_error.hash(&mut hasher);
-        format!("{:?}", self.mermaid_view_mode).hash(&mut hasher);
-        if let Some(rendered) = self.last_successful_mermaid_render.as_ref() {
-            rendered.path.hash(&mut hasher);
-            rendered.display_width.to_bits().hash(&mut hasher);
-            rendered.display_height.to_bits().hash(&mut hasher);
-            rendered.display_scale.to_bits().hash(&mut hasher);
-            rendered.svg.len().hash(&mut hasher);
+        if let Some(mermaid) = self.mermaid_state() {
+            mermaid.preview_key.hash(&mut hasher);
+            mermaid.successful_preview_key.hash(&mut hasher);
+            mermaid.render_error.hash(&mut hasher);
+            format!("{:?}", mermaid.view_mode).hash(&mut hasher);
+            if let Some(rendered) = mermaid.last_successful_render.as_ref() {
+                rendered.path.hash(&mut hasher);
+                rendered.display_width.to_bits().hash(&mut hasher);
+                rendered.display_height.to_bits().hash(&mut hasher);
+                rendered.display_scale.to_bits().hash(&mut hasher);
+                rendered.svg.len().hash(&mut hasher);
+            }
         }
         self.math_edit_session.is_some().hash(&mut hasher);
         self.math_edit_inline_range.hash(&mut hasher);
@@ -208,9 +206,7 @@ impl Block {
             && self.html_image_asset_states.is_empty()
             && self.math_preview_key.is_none()
             && self.last_successful_math_render.is_none()
-            && self.mermaid_preview_key.is_none()
-            && self.mermaid_successful_preview_key.is_none()
-            && self.last_successful_mermaid_render.is_none()
+            && self.mermaid.is_none()
         {
             return Vec::new();
         }
@@ -237,16 +233,18 @@ impl Block {
                 ),
             ));
         }
-        if self.mermaid_preview_key.is_some()
-            || self.mermaid_successful_preview_key.is_some()
-            || self.last_successful_mermaid_render.is_some()
+        if let Some(mermaid) = self.mermaid_state()
+            && (mermaid.preview_key.is_some()
+                || mermaid.successful_preview_key.is_some()
+                || mermaid.last_successful_render.is_some())
         {
             refs.push(hash_resource_identity(
                 "mermaid",
                 (
-                    self.mermaid_preview_key,
-                    self.mermaid_successful_preview_key,
-                    self.last_successful_mermaid_render
+                    mermaid.preview_key,
+                    mermaid.successful_preview_key,
+                    mermaid
+                        .last_successful_render
                         .as_ref()
                         .map(|r| r.path.clone()),
                 ),

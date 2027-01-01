@@ -307,55 +307,58 @@ impl Block {
         let quantized_width = quantize_mermaid_display_width(available_width.max(1.0));
         let palette = MermaidThemePalette::from_theme(theme);
         let key = preview_key(&raw, (quantized_width.to_bits(), palette));
-        if self.mermaid_preview_key != Some(key) {
-            self.mermaid_preview_key = Some(key);
-            self.mermaid_successful_preview_key = None;
-            self.mermaid_render_error = None;
+        if self.mermaid_state().and_then(|state| state.preview_key) != Some(key) {
             let source = raw.clone();
-            self.mermaid_preview_task = Some(cx.spawn(
-                async move |this: WeakEntity<Block>, cx: &mut AsyncApp| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(250))
-                        .await;
-                    let result = cx
-                        .background_spawn(async move {
-                            parse_mermaid_fence_source(&source)
-                                .ok_or_else(|| "invalid Mermaid fence source".to_owned())
-                                .and_then(|parsed| {
-                                    render_mermaid_svg_for_display_with_palette(
-                                        &parsed,
-                                        quantized_width,
-                                        viewport_width,
-                                        palette,
-                                    )
-                                    .map_err(|error| error.to_string())
-                                })
-                        })
-                        .await;
-                    let _ = this.update(cx, |block, cx| {
-                        if block.mermaid_preview_key != Some(key) {
-                            return;
+            let task = cx.spawn(async move |this: WeakEntity<Block>, cx: &mut AsyncApp| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let result = cx
+                    .background_spawn(async move {
+                        parse_mermaid_fence_source(&source)
+                            .ok_or_else(|| "invalid Mermaid fence source".to_owned())
+                            .and_then(|parsed| {
+                                render_mermaid_svg_for_display_with_palette(
+                                    &parsed,
+                                    quantized_width,
+                                    viewport_width,
+                                    palette,
+                                )
+                                .map_err(|error| error.to_string())
+                            })
+                    })
+                    .await;
+                let _ = this.update(cx, |block, cx| {
+                    let state = block.mermaid_state_mut();
+                    if state.preview_key != Some(key) {
+                        return;
+                    }
+                    state.preview_task = None;
+                    match result {
+                        Ok(rendered) => {
+                            state.last_successful_render = Some(rendered);
+                            state.successful_preview_key = Some(key);
+                            state.render_error = None;
                         }
-                        block.mermaid_preview_task = None;
-                        match result {
-                            Ok(rendered) => {
-                                block.last_successful_mermaid_render = Some(rendered);
-                                block.mermaid_successful_preview_key = Some(key);
-                                block.mermaid_render_error = None;
-                            }
-                            Err(error) => {
-                                block.mermaid_successful_preview_key = None;
-                                block.mermaid_render_error = Some(error);
-                            }
+                        Err(error) => {
+                            state.successful_preview_key = None;
+                            state.render_error = Some(error);
                         }
-                        cx.notify();
-                    });
-                },
-            ));
+                    }
+                    cx.notify();
+                });
+            });
+            let state = self.mermaid_state_mut();
+            state.preview_key = Some(key);
+            state.successful_preview_key = None;
+            state.render_error = None;
+            state.preview_task = Some(task);
         }
         match (
-            self.last_successful_mermaid_render.as_ref(),
-            self.mermaid_render_error.as_ref(),
+            self.mermaid_state()
+                .and_then(|state| state.last_successful_render.as_ref()),
+            self.mermaid_state()
+                .and_then(|state| state.render_error.as_ref()),
         ) {
             (Some(rendered), None) => {
                 render_mermaid_svg_content(rendered, d.block_padding_y, content_height)

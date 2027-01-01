@@ -269,57 +269,77 @@ impl Block {
     }
 
     pub(super) fn table_append_column_should_stay_visible(&self) -> bool {
-        self.table_append_column_edge_hovered
-            || self.table_append_column_zone_hovered
-            || self.table_append_column_button_hovered
+        self.table_state.as_ref().is_some_and(|state| {
+            state.append_column_edge_hovered
+                || state.append_column_zone_hovered
+                || state.append_column_button_hovered
+        })
     }
 
     pub(super) fn table_append_row_should_stay_visible(&self) -> bool {
-        self.table_append_row_edge_hovered
-            || self.table_append_row_zone_hovered
-            || self.table_append_row_button_hovered
+        self.table_state.as_ref().is_some_and(|state| {
+            state.append_row_edge_hovered
+                || state.append_row_zone_hovered
+                || state.append_row_button_hovered
+        })
     }
 
     pub(super) fn schedule_table_append_column_close(&mut self, cx: &mut Context<Self>) {
-        if !self.table_append_column_hovered {
+        if !self
+            .table_state
+            .as_ref()
+            .is_some_and(|state| state.append_column_hovered)
+        {
             return;
         }
 
-        self.table_append_column_close_task = Some(cx.spawn(
-            async |this: WeakEntity<Block>, cx: &mut AsyncApp| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(120))
-                    .await;
-                let _ = this.update(cx, |block, cx| {
-                    block.table_append_column_close_task = None;
-                    if !block.table_append_column_should_stay_visible() {
-                        block.table_append_column_hovered = false;
+        let task = cx.spawn(async |this: WeakEntity<Block>, cx: &mut AsyncApp| {
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
+            let _ = this.update(cx, |block, cx| {
+                let keep_visible = block.table_append_column_should_stay_visible();
+                if let Some(state) = block.table_state.as_mut() {
+                    state.append_column_close_task = None;
+                    if !keep_visible {
+                        state.append_column_hovered = false;
                         cx.notify();
                     }
-                });
-            },
-        ));
+                }
+            });
+        });
+        self.table_state
+            .get_or_insert_with(Box::default)
+            .append_column_close_task = Some(task);
     }
 
     pub(super) fn schedule_table_append_row_close(&mut self, cx: &mut Context<Self>) {
-        if !self.table_append_row_hovered {
+        if !self
+            .table_state
+            .as_ref()
+            .is_some_and(|state| state.append_row_hovered)
+        {
             return;
         }
 
-        self.table_append_row_close_task = Some(cx.spawn(
-            async |this: WeakEntity<Block>, cx: &mut AsyncApp| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(120))
-                    .await;
-                let _ = this.update(cx, |block, cx| {
-                    block.table_append_row_close_task = None;
-                    if !block.table_append_row_should_stay_visible() {
-                        block.table_append_row_hovered = false;
+        let task = cx.spawn(async |this: WeakEntity<Block>, cx: &mut AsyncApp| {
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
+            let _ = this.update(cx, |block, cx| {
+                let keep_visible = block.table_append_row_should_stay_visible();
+                if let Some(state) = block.table_state.as_mut() {
+                    state.append_row_close_task = None;
+                    if !keep_visible {
+                        state.append_row_hovered = false;
                         cx.notify();
                     }
-                });
-            },
-        ));
+                }
+            });
+        });
+        self.table_state
+            .get_or_insert_with(Box::default)
+            .append_row_close_task = Some(task);
     }
 
     pub(super) fn set_table_append_column_hover_part(
@@ -329,34 +349,37 @@ impl Block {
         button_hovered: Option<bool>,
         cx: &mut Context<Self>,
     ) {
+        let state = self.table_state.get_or_insert_with(Box::default);
         let mut changed = false;
         if let Some(edge_hovered) = edge_hovered
-            && self.table_append_column_edge_hovered != edge_hovered
+            && state.append_column_edge_hovered != edge_hovered
         {
-            self.table_append_column_edge_hovered = edge_hovered;
+            state.append_column_edge_hovered = edge_hovered;
             changed = true;
         }
         if let Some(zone_hovered) = zone_hovered
-            && self.table_append_column_zone_hovered != zone_hovered
+            && state.append_column_zone_hovered != zone_hovered
         {
-            self.table_append_column_zone_hovered = zone_hovered;
+            state.append_column_zone_hovered = zone_hovered;
             changed = true;
         }
         if let Some(button_hovered) = button_hovered
-            && self.table_append_column_button_hovered != button_hovered
+            && state.append_column_button_hovered != button_hovered
         {
-            self.table_append_column_button_hovered = button_hovered;
+            state.append_column_button_hovered = button_hovered;
             changed = true;
         }
 
-        if self.table_append_column_should_stay_visible() {
-            self.table_append_column_close_task = None;
-            if !self.table_append_column_hovered {
-                self.table_append_column_hovered = true;
+        let stay_visible = state.append_column_edge_hovered
+            || state.append_column_zone_hovered
+            || state.append_column_button_hovered;
+        if stay_visible {
+            state.append_column_close_task = None;
+            if !state.append_column_hovered {
+                state.append_column_hovered = true;
                 changed = true;
             }
-        } else if self.table_append_column_hovered && self.table_append_column_close_task.is_none()
-        {
+        } else if state.append_column_hovered && state.append_column_close_task.is_none() {
             self.schedule_table_append_column_close(cx);
         }
 
@@ -372,33 +395,37 @@ impl Block {
         button_hovered: Option<bool>,
         cx: &mut Context<Self>,
     ) {
+        let state = self.table_state.get_or_insert_with(Box::default);
         let mut changed = false;
         if let Some(edge_hovered) = edge_hovered
-            && self.table_append_row_edge_hovered != edge_hovered
+            && state.append_row_edge_hovered != edge_hovered
         {
-            self.table_append_row_edge_hovered = edge_hovered;
+            state.append_row_edge_hovered = edge_hovered;
             changed = true;
         }
         if let Some(zone_hovered) = zone_hovered
-            && self.table_append_row_zone_hovered != zone_hovered
+            && state.append_row_zone_hovered != zone_hovered
         {
-            self.table_append_row_zone_hovered = zone_hovered;
+            state.append_row_zone_hovered = zone_hovered;
             changed = true;
         }
         if let Some(button_hovered) = button_hovered
-            && self.table_append_row_button_hovered != button_hovered
+            && state.append_row_button_hovered != button_hovered
         {
-            self.table_append_row_button_hovered = button_hovered;
+            state.append_row_button_hovered = button_hovered;
             changed = true;
         }
 
-        if self.table_append_row_should_stay_visible() {
-            self.table_append_row_close_task = None;
-            if !self.table_append_row_hovered {
-                self.table_append_row_hovered = true;
+        let stay_visible = state.append_row_edge_hovered
+            || state.append_row_zone_hovered
+            || state.append_row_button_hovered;
+        if stay_visible {
+            state.append_row_close_task = None;
+            if !state.append_row_hovered {
+                state.append_row_hovered = true;
                 changed = true;
             }
-        } else if self.table_append_row_hovered && self.table_append_row_close_task.is_none() {
+        } else if state.append_row_hovered && state.append_row_close_task.is_none() {
             self.schedule_table_append_row_close(cx);
         }
 

@@ -435,27 +435,28 @@ pub(super) fn apply_outcome_to_entity(
             let successful_key =
                 matches!(outcome, DemandOutcome::Cached { .. }).then_some(*preview_key);
             entity.update(cx, |block, cx| {
+                let state = block.mermaid_state_mut();
                 let mut changed = false;
-                if block.mermaid_preview_key != Some(*preview_key) {
-                    block.mermaid_preview_key = Some(*preview_key);
+                if state.preview_key != Some(*preview_key) {
+                    state.preview_key = Some(*preview_key);
                     changed = true;
                 }
                 if let Some(rendered) = cached_render
-                    && block.last_successful_mermaid_render.as_ref() != Some(&rendered)
+                    && state.last_successful_render.as_ref() != Some(&rendered)
                 {
-                    block.last_successful_mermaid_render = Some(rendered);
+                    state.last_successful_render = Some(rendered);
                     changed = true;
                 }
-                if block.mermaid_successful_preview_key != successful_key {
-                    block.mermaid_successful_preview_key = successful_key;
+                if state.successful_preview_key != successful_key {
+                    state.successful_preview_key = successful_key;
                     changed = true;
                 }
-                if block.mermaid_render_error != error {
-                    block.mermaid_render_error = error;
+                if state.render_error != error {
+                    state.render_error = error;
                     changed = true;
                 }
-                if block.mermaid_preview_task.is_some() {
-                    block.mermaid_preview_task = None;
+                if state.preview_task.is_some() {
+                    state.preview_task = None;
                     changed = true;
                 }
                 if changed {
@@ -610,15 +611,15 @@ pub(super) fn clear_target_state(
             changed
         }),
         AssetTargetSlot::Mermaid { preview_key } => binding.entity.update(cx, |block, cx| {
-            let changed = block.mermaid_preview_key == Some(*preview_key)
-                && (block.last_successful_mermaid_render.is_some()
-                    || block.mermaid_render_error.is_some());
+            let state = block.mermaid_state_mut();
+            let changed = state.preview_key == Some(*preview_key)
+                && (state.last_successful_render.is_some() || state.render_error.is_some());
             // 同上：离屏释放只清 payload，保留预览键以抑制 Block 内部重复 spawn。
-            block.mermaid_preview_key = Some(*preview_key);
-            block.mermaid_successful_preview_key = None;
-            block.last_successful_mermaid_render = None;
-            block.mermaid_render_error = None;
-            block.mermaid_preview_task = None;
+            state.preview_key = Some(*preview_key);
+            state.successful_preview_key = None;
+            state.last_successful_render = None;
+            state.render_error = None;
+            state.preview_task = None;
             if changed {
                 cx.notify();
             }
