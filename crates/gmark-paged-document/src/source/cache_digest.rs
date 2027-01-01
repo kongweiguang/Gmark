@@ -16,14 +16,15 @@ impl FileSource {
         if let Some(digest) = self.indexed_digest() {
             return Ok(digest);
         }
+        let logical_len = self.logical_len();
         let mut hasher = Sha256::new();
         let mut offset = 0u64;
         let mut buffer = vec![0; 256 * 1024];
-        while offset < self.opened_len {
+        while offset < logical_len {
             if cancellation.is_cancelled() {
                 return Err(PagedDocumentError::Cancelled);
             }
-            let count = (self.opened_len - offset).min(buffer.len() as u64) as usize;
+            let count = (logical_len - offset).min(buffer.len() as u64) as usize;
             self.read_exact_at(offset, &mut buffer[..count])?;
             hasher.update(&buffer[..count]);
             offset += count as u64;

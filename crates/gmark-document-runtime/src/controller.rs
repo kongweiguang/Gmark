@@ -290,7 +290,7 @@ pub struct DocumentController {
     events: VecDeque<DocumentEvent>,
     event_sequence: u64,
     views: BTreeMap<DocumentViewInstanceId, ViewRuntimeState>,
-    undo_transactions: Vec<TransactionRuntimeRecord>,
+    undo_transactions: VecDeque<TransactionRuntimeRecord>,
     redo_transactions: Vec<TransactionRuntimeRecord>,
     active_typing_group: Option<ActiveTypingGroup>,
     next_transaction_id: u64,
@@ -303,6 +303,8 @@ pub struct DocumentController {
 }
 
 const MAX_EVENT_LOG: usize = 4_096;
+/// Matches the backend history limit (`HISTORY_LIMIT = 1_024`) so undo metadata never grows unbounded.
+const MAX_UNDO_TRANSACTIONS: usize = 1_024;
 
 #[derive(Clone, Copy, Debug)]
 struct ViewRuntimeState {
@@ -332,6 +334,15 @@ impl DocumentController {
     fn break_typing_group(&mut self) {
         self.active_typing_group = None;
         self.session.break_typing_group();
+    }
+
+    /// 压入撤销元数据并维持与后端历史深度一致的有界环，超出时丢弃最旧记录。
+    fn push_undo_transaction(&mut self, record: TransactionRuntimeRecord) {
+        if self.undo_transactions.len() >= MAX_UNDO_TRANSACTIONS {
+            let excess = self.undo_transactions.len() - MAX_UNDO_TRANSACTIONS + 1;
+            self.undo_transactions.drain(..excess);
+        }
+        self.undo_transactions.push_back(record);
     }
 }
 

@@ -40,7 +40,9 @@ fn make_handle(path: &Path, text: &str, format: DocumentFormat) -> TestResult<Do
         .and_then(|source| source.identity())
         .map_err(|error| test_error(error.to_string()))?;
     let identity = FileIdentity::from(&source_identity);
-    let encoding = TextEncoding::Utf8 { bom: false };
+    let encoding = TextEncoding::Utf8 {
+        bom: text.starts_with('\u{feff}'),
+    };
     let profile = DocumentProfile {
         len: text.len() as u64,
         format,

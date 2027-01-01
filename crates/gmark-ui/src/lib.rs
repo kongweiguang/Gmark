@@ -7,8 +7,12 @@ pub mod actions;
 pub mod code_highlight;
 pub mod controls;
 pub mod extensions;
+pub mod fonts;
+pub mod hosts;
 pub mod i18n;
+pub mod lru;
 pub mod motion;
+pub mod paged_canvas;
 pub mod resize_drag;
 pub mod svg_size;
 pub mod text;
@@ -22,6 +26,15 @@ pub use controls::{centered_column_ratio, centered_column_width, ui_tooltip};
 pub use extensions::{
     ExportTemplateManager, ExportTemplateReloadReport, OpenPolicyGlobal,
     PREFERENCES_DEBOUNCE_DELAY, PreferencesFlushHandle, PreferencesStore, SnippetManager,
+};
+pub use fonts::{
+    get_shared_font_database, shared_font_database_or_init, shared_system_font_families,
+};
+pub use hosts::{FitMode, ZoomLimits, ZoomPanController};
+pub use lru::BoundedLru;
+pub use paged_canvas::{
+    DEFAULT_MAX_PAGED_CACHE_BYTES, PageMetrics, PageRect, PagedCacheKey, PagedCacheStats,
+    PagedLayout, PagedTextureCache,
 };
 pub use resize_drag::{ResizeDragCoordinator, ResizeDragToken};
 pub use text::{

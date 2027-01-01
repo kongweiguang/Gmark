@@ -200,6 +200,8 @@ pub struct FileSource {
     path: PathBuf,
     file: Arc<File>,
     opened_len: u64,
+    /// 逻辑视图相对物理文件起点的字节偏移（如 UTF-8 BOM 零拷贝切片为 3，其余为 0）。
+    base_offset: u64,
     opened_identity: FileIdentity,
     /// 打开时固定的句柄版本；len/mtime 或内容指纹不一致时返回 SourceChanged，
     /// 不再清缓存后把外部新字节混入旧 Paged 修订。
@@ -229,7 +231,7 @@ impl Default for PageCache {
 
 impl PageCache {
     fn with_capacity(capacity: usize) -> Self {
-        let capacity = NonZeroUsize::new(capacity).expect("page cache capacity must be non-zero");
+        let capacity = NonZeroUsize::new(capacity).unwrap_or(NonZeroUsize::MIN);
         Self {
             pages: LruCache::new(capacity),
         }
@@ -246,10 +248,50 @@ impl PageCache {
     fn len(&self) -> usize {
         self.pages.len()
     }
+
+    fn clear(&mut self) {
+        self.pages.clear();
+    }
 }
 
 impl FileSource {
+    /// 基于同一文件句柄、页哈希与 LRU 缓存创建从 `offset` 开始的零拷贝逻辑视图。
+    ///
+    /// 用于 UTF-8 BOM 大文件直接跳过前 3 字节，避免把数 GiB 文件拷贝到 `%TEMP%` 影子文件。
+    pub fn slice_from(&self, offset: u64) -> Result<Self, PagedDocumentError> {
+        let next_base = self
+            .base_offset
+            .checked_add(offset)
+            .filter(|value| *value <= self.opened_len)
+            .ok_or(PagedDocumentError::InvalidRange {
+                start: offset,
+                end: offset,
+                len: self.logical_len(),
+            })?;
+        let mut sliced = self.clone();
+        sliced.base_offset = next_base;
+        sliced.opened_identity.len = self.opened_len.saturating_sub(next_base);
+        Ok(sliced)
+    }
+
+    /// 返回逻辑视图相对物理文件起点的字节偏移。
+    pub fn base_offset(&self) -> u64 {
+        self.base_offset
+    }
+
+    /// 返回逻辑视图的字节长度（物理文件长度减去 `base_offset`）。
+    pub fn logical_len(&self) -> u64 {
+        self.opened_len.saturating_sub(self.base_offset)
+    }
+
+    /// 返回当前句柄的内核变化时间（Windows ChangeTime / Unix ctime）。
+    pub fn current_change_marker(&self) -> Option<i128> {
+        let metadata = self.file.metadata().ok()?;
+        file_change_marker(&self.file, &metadata)
+    }
+
     /// 仅在调用方已独立证明内容未变时同步句柄版本；内容凭据保持不变。
+    /// 同时清空页缓存，确保后续读取在元数据变更后仍经过内容摘要复核。
     pub(crate) fn adopt_current_metadata_version(&mut self) {
         let Ok(metadata) = self.file.metadata() else {
             return;
@@ -264,6 +306,9 @@ impl FileSource {
             modified_nanos: modified,
             change_marker: file_change_marker(&self.file, &metadata),
         };
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.clear();
+        }
     }
 
     /// 检查打开句柄的文件代次；缺少可靠凭据或写入通知时保守拒绝大文件读取。
@@ -436,24 +481,31 @@ impl FileSource {
     /// 逐页摘要覆盖的读取始终按打开长度校验原始字节，允许追加及原子替换后的旧句柄。
     /// 无逐页摘要时严格检查代次，避免缓存与后续写入的字节混合。
     pub fn read_range(&self, start: u64, end: u64) -> Result<Vec<u8>, PagedDocumentError> {
-        if start > end || end > self.opened_len {
+        let logical_len = self.logical_len();
+        if start > end || end > logical_len {
             return Err(PagedDocumentError::InvalidRange {
                 start,
                 end,
-                len: self.opened_len,
+                len: logical_len,
             });
         }
         let len = usize::try_from(end - start).map_err(|_| PagedDocumentError::RangeTooLarge)?;
         let mut output = Vec::with_capacity(len);
-        let mut cursor = start;
-        while cursor < end {
+        let phys_start = start
+            .checked_add(self.base_offset)
+            .ok_or(PagedDocumentError::RangeTooLarge)?;
+        let phys_end = end
+            .checked_add(self.base_offset)
+            .ok_or(PagedDocumentError::RangeTooLarge)?;
+        let mut cursor = phys_start;
+        while cursor < phys_end {
             let page_number = cursor / CACHE_PAGE_BYTES;
             let page_start = page_number * CACHE_PAGE_BYTES;
             let page = self.page(page_number, page_start, self.opened_len)?;
             let relative_start = usize::try_from(cursor - page_start)
                 .map_err(|_| PagedDocumentError::RangeTooLarge)?;
             let take =
-                usize::try_from((end - cursor).min(page.len() as u64 - relative_start as u64))
+                usize::try_from((phys_end - cursor).min(page.len() as u64 - relative_start as u64))
                     .map_err(|_| PagedDocumentError::RangeTooLarge)?;
             output.extend_from_slice(&page[relative_start..relative_start + take]);
             cursor += take as u64;
@@ -469,17 +521,24 @@ impl FileSource {
     }
 
     pub fn read_exact_at(&self, offset: u64, buffer: &mut [u8]) -> Result<(), PagedDocumentError> {
+        let end = offset
+            .checked_add(buffer.len() as u64)
+            .ok_or(PagedDocumentError::RangeTooLarge)?;
+        if end > self.logical_len() {
+            return Err(PagedDocumentError::InvalidRange {
+                start: offset,
+                end,
+                len: self.logical_len(),
+            });
+        }
         if self.verified_page_hashes()?.is_some() {
             self.ensure_metadata_unmodified()?;
-            let end = offset
-                .checked_add(buffer.len() as u64)
-                .ok_or(PagedDocumentError::RangeTooLarge)?;
             let bytes = self.read_range(offset, end)?;
             buffer.copy_from_slice(&bytes);
             return self.ensure_metadata_unmodified();
         }
         self.ensure_unmodified()?;
-        self.read_exact_at_unchecked(offset, buffer)?;
+        self.read_exact_at_unchecked(self.base_offset + offset, buffer)?;
         self.ensure_metadata_unmodified()
     }
 
@@ -547,7 +606,9 @@ impl FileSource {
         Ok(hasher.finalize())
     }
 
-    /// 小文件从句柄复读并比对打开时的页摘要，只有依赖缓存的大文件需要先核对代次。
+    /// 优先命中 LRU 页缓存避免每次视口读取都重复读盘和 SHA-256；仅在未命中或句柄元数据发生变化时读取并校验页摘要。
+    /// 逐页摘要覆盖的小文件与 fallback 源在重命名/纯追加后若原页字节未变仍允许继续读取，
+    /// 原位改写（含同长度同 mtime）则会触发页摘要失配返回 `SourceChanged`。
     fn page(
         &self,
         page_number: u64,
@@ -556,24 +617,19 @@ impl FileSource {
     ) -> Result<Arc<[u8]>, PagedDocumentError> {
         let page_len = usize::try_from((file_len - page_start).min(CACHE_PAGE_BYTES))
             .map_err(|_| PagedDocumentError::RangeTooLarge)?;
-        if let Some(hashes) = self.verified_page_hashes()?.as_deref() {
-            let expected = hashes
-                .get(page_number as usize)
-                .ok_or(PagedDocumentError::SourceChanged)?;
-            let bytes = read_file_range(&self.file, &self.path, page_start, page_len as u64)?;
-            if digest_bytes(&bytes) != *expected {
-                return Err(PagedDocumentError::SourceChanged);
+        #[cfg(windows)]
+        let has_verified_hashes = self.page_hashes.is_some() || self.fallback.is_some();
+        #[cfg(not(windows))]
+        let has_verified_hashes = self.page_hashes.is_some();
+        let metadata_stable = match self.ensure_metadata_unmodified() {
+            Ok(()) => true,
+            Err(error) if has_verified_hashes => {
+                let _ = error;
+                false
             }
-            let page: Arc<[u8]> = bytes.into();
-            let mut cache = self
-                .cache
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            cache.insert(page_number, Arc::clone(&page));
-            return Ok(page);
-        }
-        self.ensure_metadata_unmodified()?;
-        {
+            Err(error) => return Err(error),
+        };
+        if metadata_stable {
             let mut cache = self
                 .cache
                 .lock()
@@ -583,9 +639,20 @@ impl FileSource {
             }
         }
 
-        let mut bytes = vec![0; page_len];
-        self.read_exact_at_unchecked(page_start, &mut bytes)?;
-        let page: Arc<[u8]> = bytes.into();
+        let page: Arc<[u8]> = if let Some(hashes) = self.verified_page_hashes()?.as_deref() {
+            let expected = hashes
+                .get(page_number as usize)
+                .ok_or(PagedDocumentError::SourceChanged)?;
+            let bytes = read_file_range(&self.file, &self.path, page_start, page_len as u64)?;
+            if digest_bytes(&bytes) != *expected {
+                return Err(PagedDocumentError::SourceChanged);
+            }
+            bytes.into()
+        } else {
+            let mut bytes = vec![0; page_len];
+            self.read_exact_at_unchecked(page_start, &mut bytes)?;
+            bytes.into()
+        };
         let mut cache = self
             .cache
             .lock()

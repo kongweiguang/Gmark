@@ -2,6 +2,8 @@
 
 //! Source-line layout caching, line-number gutter metrics, and zero-reshape syntax recoloring.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,7 +13,21 @@ use gpui::{
 };
 
 use crate::code_highlight::{CodeHighlightResult, code_highlight_color};
+use crate::lru::BoundedLru;
 use crate::theme::Theme;
+
+/// 源码行装饰缓存默认容量（覆盖高分辨率大屏可见行并保留上下滚动缓冲，避免 >16 行 FIFO 抖动）。
+pub const DEFAULT_DECORATION_CACHE_CAPACITY: usize = 512;
+
+/// 合并 `scale_factor` 与 `rem_size` 为统一的 32 位缓存键位，确保 `request_layout` 与 `paint` 口径一致（`BUG-046`）。
+#[must_use]
+pub fn compute_scale_bits(scale_factor: f32, rem_size: Pixels) -> u32 {
+    let mut hasher = DefaultHasher::new();
+    scale_factor.to_bits().hash(&mut hasher);
+    f32::from(rem_size).to_bits().hash(&mut hasher);
+    let combined = hasher.finish();
+    (combined as u32) ^ ((combined >> 32) as u32)
+}
 
 const SOURCE_LINE_NUMBER_MIN_DIGITS: usize = 2;
 const SOURCE_LINE_NUMBER_GAP: f32 = 12.0;
@@ -174,12 +190,27 @@ pub struct SourceDecorationCacheKey {
     pub soft_wrap: bool,
 }
 
+/// 短文本直接按值比较，避免 `SharedString`（基于 `SmolStr`）对 `<= 23` 字节内联字符串每次 `clone()`
+/// 改变栈地址而导致 `std::ptr::eq` 永远 miss；长堆文本保留指针身份实现 O(1) 零字节扫描比对。
+const INLINE_DECORATION_TEXT_MAX_BYTES: usize = 64;
+
+fn decoration_text_matches(left: &SharedString, right: &SharedString) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    if left.len() <= INLINE_DECORATION_TEXT_MAX_BYTES {
+        left.as_ref() == right.as_ref()
+    } else {
+        std::ptr::eq(left.as_ref(), right.as_ref())
+    }
+}
+
 impl SourceDecorationCacheKey {
-    /// Compares decoration inputs by text pointer identity plus shaping font and wrap geometry
+    /// Compares decoration inputs by inline-safe text identity plus shaping font and wrap geometry
     /// so unchanged paints reuse runs without serving stale snapshots across font/width changes.
     #[must_use]
     pub fn matches(&self, other: &Self) -> bool {
-        std::ptr::eq(self.text.as_ref(), other.text.as_ref())
+        decoration_text_matches(&self.text, &other.text)
             && self.byte_start == other.byte_start
             && self.syntax_generation == other.syntax_generation
             && self.theme_identity == other.theme_identity
@@ -194,19 +225,118 @@ impl SourceDecorationCacheKey {
     }
 }
 
-/// Caches syntax-recolored [`WrappedLine`] copies so paint passes reuse `with_decoration_runs` output
-/// without re-shaping or re-wrapping glyphs.
-#[derive(Clone, Default)]
+/// 仅以值语义与文本指针身份参与哈希的查找键，供 O(1) LRU 缓存检索使用。
+///
+/// 文本缓存键：短文本（含 `SmolStr` 内联 `<= 23B` 行）按内容哈希，长堆文本按指针哈希。
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum DecorationTextKey {
+    Content(SharedString),
+    HeapPtr { ptr: usize, len: usize },
+}
+
+impl DecorationTextKey {
+    fn from_shared(text: &SharedString) -> Self {
+        if text.len() <= INLINE_DECORATION_TEXT_MAX_BYTES {
+            Self::Content(text.clone())
+        } else {
+            Self::HeapPtr {
+                ptr: text.as_ref().as_ptr() as usize,
+                len: text.len(),
+            }
+        }
+    }
+}
+
+/// 仅以值语义与文本身份参与哈希的查找键，供 O(1) LRU 缓存检索使用。
+///
+/// 实际 `SourceDecorationCacheKey` 仍随缓存值一同保留 `SharedString` 强引用，
+/// 确保堆文本条目常驻期间指针不会被释放复用，从而保证指针相等等价于内容相等。
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct DecorationLookupKey {
+    text: DecorationTextKey,
+    byte_start: usize,
+    syntax_generation: u64,
+    theme_identity: usize,
+    base_color_bits: [u32; 4],
+    marked_range: Option<Range<usize>>,
+    underline_thickness_bits: u32,
+    font: Font,
+    font_size_bits: u32,
+    scale_bits: u32,
+    wrap_width_bits: Option<u32>,
+    soft_wrap: bool,
+}
+
+impl DecorationLookupKey {
+    fn from_cache_key(key: &SourceDecorationCacheKey) -> Self {
+        Self {
+            text: DecorationTextKey::from_shared(&key.text),
+            byte_start: key.byte_start,
+            syntax_generation: key.syntax_generation,
+            theme_identity: key.theme_identity,
+            base_color_bits: [
+                key.base_color.h.to_bits(),
+                key.base_color.s.to_bits(),
+                key.base_color.l.to_bits(),
+                key.base_color.a.to_bits(),
+            ],
+            marked_range: key.marked_range.clone(),
+            underline_thickness_bits: key.underline_thickness_bits,
+            font: key.font.clone(),
+            font_size_bits: key.font_size_bits,
+            scale_bits: key.scale_bits,
+            wrap_width_bits: key.wrap_width_bits,
+            soft_wrap: key.soft_wrap,
+        }
+    }
+}
+
+/// Caches syntax-recolored [`WrappedLine`] copies in an O(1) bounded LRU (default 512 entries)
+/// so paint passes reuse `with_decoration_runs` output without re-shaping or thrashing on >16 lines.
+#[derive(Clone)]
 pub struct SourceLineDecorationCache {
-    entries: Vec<(SourceDecorationCacheKey, WrappedLine)>,
+    entries: BoundedLru<DecorationLookupKey, (SourceDecorationCacheKey, WrappedLine)>,
     recolor_count: u64,
 }
 
+impl Default for SourceLineDecorationCache {
+    fn default() -> Self {
+        Self::with_capacity(DEFAULT_DECORATION_CACHE_CAPACITY)
+    }
+}
+
 impl SourceLineDecorationCache {
-    /// Creates an empty decoration cache.
+    /// Creates an empty decoration cache with [`DEFAULT_DECORATION_CACHE_CAPACITY`] entries.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates an empty decoration cache with an explicit bounded entry capacity.
+    #[must_use]
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: BoundedLru::new(capacity),
+            recolor_count: 0,
+        }
+    }
+
+    /// Returns the number of cached decorated lines.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Returns `true` when the cache holds no entries.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Returns the maximum number of cached entries before LRU eviction triggers.
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.entries.capacity()
     }
 
     /// Returns the number of times `WrappedLine::with_decoration_runs` had to be computed.
@@ -220,8 +350,8 @@ impl SourceLineDecorationCache {
         self.entries.clear();
     }
 
-    /// Returns a cached decorated [`WrappedLine`] when inputs match, otherwise recolors `line`
-    /// in place via [`WrappedLine::with_decoration_runs`] without re-shaping.
+    /// Returns a cached decorated [`WrappedLine`] in O(1) when inputs match, otherwise recolors `line`
+    /// via [`WrappedLine::with_decoration_runs`] without re-shaping.
     pub fn get_or_decorate(
         &mut self,
         key: SourceDecorationCacheKey,
@@ -230,10 +360,9 @@ impl SourceLineDecorationCache {
         map_range: impl Fn(Range<usize>) -> Range<usize>,
         theme: &Theme,
     ) -> Option<WrappedLine> {
-        if let Some((_, cached)) = self
-            .entries
-            .iter()
-            .find(|(entry_key, _)| entry_key.matches(&key))
+        let lookup_key = DecorationLookupKey::from_cache_key(&key);
+        if let Some((entry_key, cached)) = self.entries.get(&lookup_key)
+            && entry_key.matches(&key)
         {
             return Some(cached.clone());
         }
@@ -248,10 +377,7 @@ impl SourceLineDecorationCache {
             key.marked_range.as_ref(),
         )?;
         self.recolor_count = self.recolor_count.saturating_add(1);
-        if self.entries.len() >= 16 {
-            self.entries.remove(0);
-        }
-        self.entries.push((key, decorated.clone()));
+        let _ = self.entries.insert(lookup_key, (key, decorated.clone()));
         Some(decorated)
     }
 }

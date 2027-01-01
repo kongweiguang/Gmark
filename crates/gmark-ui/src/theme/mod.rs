@@ -268,6 +268,12 @@ pub use pack_colors::ThemePackColors;
 mod model;
 pub use model::Theme;
 
+#[path = "parts/palette_builder.rs"]
+mod palette_builder;
+use palette_builder::{
+    DARK_FIND_MATCH, DARK_MEDIA_BACKDROP, LIGHT_FIND_MATCH, ThemeColorSeed, build_builtin_theme,
+};
+
 #[path = "parts/claude.rs"]
 mod claude;
 #[path = "parts/fleet.rs"]

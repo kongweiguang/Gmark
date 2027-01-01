@@ -18,7 +18,7 @@ use super::source_geometry::{
     reshape_plain_source, wrapped_line_height,
 };
 use super::source_layout::{
-    SourceDecorationCacheKey, SourceLayoutCacheKey, SourceLayoutMeasurement,
+    SourceDecorationCacheKey, SourceLayoutCacheKey, SourceLayoutMeasurement, compute_scale_bits,
     source_line_number_gap, source_line_number_gutter_width,
 };
 use super::source_line::SourceLine;
@@ -45,7 +45,6 @@ pub(super) struct SourceLineRequestLayoutState {
     lines: Rc<RefCell<Option<Arc<Vec<WrappedLine>>>>>,
     cache_key: Rc<RefCell<Option<SourceLayoutCacheKey>>>,
     cache_size: Rc<RefCell<Option<Size<Pixels>>>>,
-    measurements: Rc<RefCell<Vec<SourceLayoutMeasurement>>>,
     shaped_in_pass: Rc<Cell<bool>>,
 }
 
@@ -56,7 +55,6 @@ pub(super) struct SourceLinePrepaintState {
     horizontal_offset: Pixels,
     cache_key: Option<SourceLayoutCacheKey>,
     cache_size: Option<Size<Pixels>>,
-    measurements: Vec<SourceLayoutMeasurement>,
     cache_hit: bool,
     base_text_color: Hsla,
     quads: PreparedLineQuads,
@@ -94,16 +92,16 @@ impl Element for SourceLineElement {
         let cached_key = input.layout_cache_key.clone();
         let cached_lines = input.last_layout.clone();
         let cached_size = input.layout_cache_size;
-        let previous_measurements = input.layout_measurements.clone();
-        let measurements = Rc::new(RefCell::new(previous_measurements.clone()));
-        let measurements_ref = Rc::clone(&measurements);
+        // 共享 Rc<RefCell<...>> 句柄以消除每帧双重 Vec<SourceLayoutMeasurement> 堆克隆，
+        // 即使 GPUI 在极端裁剪路径下跳过 paint 也不会丢失已更新的缓存条目。
+        let measurements_ref = Rc::clone(&input.layout_measurements);
         let style = window.text_style();
         let font = style.font();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = window.line_height().max(px(18.0));
         let theme_identity = Arc::as_ptr(&theme) as usize;
         let text_color = style.color;
-        let scale_bits = f32::from(window.rem_size()).to_bits();
+        let scale_bits = compute_scale_bits(window.scale_factor(), window.rem_size());
         let marked_range = input.ime.marked_range();
         let preedit_accent = theme.colors.workbench.accent;
         let hard_line_count = display_text.split('\n').count().max(1);
@@ -199,33 +197,37 @@ impl Element for SourceLineElement {
                     marked_range.as_ref(),
                     preedit_accent,
                 );
-                let previous = marked_range.is_none().then(|| {
-                    previous_measurements.iter().find(|entry| {
-                        entry.key.wrap_width_bits == cache_key.wrap_width_bits
-                            && entry.key.same_style(&cache_key)
-                    })
-                });
-                let shaped = if let Some(Some(previous)) = previous {
-                    reshape_plain_source(
-                        window.text_system(),
-                        &previous.lines,
-                        display_text.as_ref(),
-                        hard_line_count,
-                        &base_run,
-                        font_size,
-                        text_wrap_width,
-                    )
-                } else {
-                    window
-                        .text_system()
-                        .shape_text(
-                            display_text.clone(),
+                let shaped = {
+                    let entries = measurements_ref.borrow();
+                    let previous = marked_range.is_none().then(|| {
+                        entries.iter().find(|entry| {
+                            entry.key.wrap_width_bits == cache_key.wrap_width_bits
+                                && entry.key.same_style(&cache_key)
+                        })
+                    });
+                    if let Some(Some(previous)) = previous {
+                        reshape_plain_source(
+                            window.text_system(),
+                            &previous.lines,
+                            display_text.as_ref(),
+                            hard_line_count,
+                            &base_run,
                             font_size,
-                            &runs,
                             text_wrap_width,
-                            None,
                         )
-                        .map(|lines| lines.into_vec())
+                    } else {
+                        drop(entries);
+                        window
+                            .text_system()
+                            .shape_text(
+                                display_text.clone(),
+                                font_size,
+                                &runs,
+                                text_wrap_width,
+                                None,
+                            )
+                            .map(|lines| lines.into_vec())
+                    }
                 };
 
                 match shaped {
@@ -257,7 +259,6 @@ impl Element for SourceLineElement {
                 lines: shared_lines,
                 cache_key: shared_key,
                 cache_size: shared_size,
-                measurements,
                 shaped_in_pass,
             },
         )
@@ -343,7 +344,6 @@ impl Element for SourceLineElement {
             horizontal_offset,
             cache_key: request_layout.cache_key.borrow().clone(),
             cache_size: *request_layout.cache_size.borrow(),
-            measurements: std::mem::take(&mut *request_layout.measurements.borrow_mut()),
             cache_hit: !request_layout.shaped_in_pass.get(),
             base_text_color: style.color,
             quads,
@@ -421,7 +421,7 @@ impl Element for SourceLineElement {
         let lines = Arc::clone(&prepaint.lines);
         let fallback_font = window.text_style().font();
         let fallback_font_size_bits = f32::from(font_size).to_bits();
-        let fallback_scale_bits = window.scale_factor().to_bits();
+        let fallback_scale_bits = compute_scale_bits(window.scale_factor(), window.rem_size());
         let layout_key = prepaint.cache_key.as_ref();
         let cache_hit = prepaint.cache_hit;
 
@@ -512,7 +512,6 @@ impl Element for SourceLineElement {
             input.last_layout = Some(lines);
             input.layout_cache_key = prepaint.cache_key.clone();
             input.layout_cache_size = prepaint.cache_size;
-            input.layout_measurements = std::mem::take(&mut prepaint.measurements);
             if prepaint.cache_key.is_some() {
                 if prepaint.cache_hit {
                     input.layout_cache_hits = input.layout_cache_hits.saturating_add(1);

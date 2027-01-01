@@ -6,15 +6,11 @@ use std::path::Path;
 
 use crate::source;
 
-const LEGACY_UI_COLOR_LINES: &[(&str, &str)] = &[];
-
-const CONTENT_COLOR_PATHS: &[&str] = &[];
-
 /// 校验运行期 UI 代码不使用裸色字面量，强制走语义主题令牌。
 ///
-/// 扫描根包 `src/` 以及未来五层架构下的 `crates/gmark-ui/src/**`、
+/// 扫描根包 `src/` 以及 `crates/gmark-ui/src/**`、
 /// `crates/gmark-workbench/src/**`、`crates/gmark-plugin-*/src/**`；
-/// 排除 `theme/**` 主题定义目录、`*/evidence.rs` 证据脚本以及内容渲染白名单。
+/// 排除 `theme/**` 主题定义目录、`*/evidence.rs` 证据脚本，并跳过注释中的示例色值。
 pub(crate) fn check(root: &Path) -> Result<(), String> {
     let mut violations = Vec::new();
     for path in source::manual_production_rust_files(root)? {
@@ -22,11 +18,14 @@ pub(crate) fn check(root: &Path) -> Result<(), String> {
         if !is_checked_ui_source(&relative) {
             continue;
         }
-        for (index, line) in source::read_text(&path)?.lines().enumerate() {
-            let trimmed = line.trim();
-            if !contains_raw_ui_color(trimmed)
+        let text = source::read_text(&path)?;
+        let mut block_comment_depth = 0usize;
+        for (index, line) in text.lines().enumerate() {
+            let code = strip_line_comments(line, &mut block_comment_depth);
+            let trimmed = code.trim();
+            if trimmed.is_empty()
+                || !contains_raw_ui_color(trimmed)
                 || is_transparent_geometry(trimmed)
-                || LEGACY_UI_COLOR_LINES.contains(&(relative.as_str(), trimmed))
             {
                 continue;
             }
@@ -48,9 +47,7 @@ fn is_checked_ui_source(relative: &str) -> bool {
     if !in_ui_root {
         return false;
     }
-    !relative.contains("/theme/")
-        && !relative.ends_with("/evidence.rs")
-        && !CONTENT_COLOR_PATHS.contains(&relative)
+    !relative.contains("/theme/") && !relative.ends_with("/evidence.rs")
 }
 
 /// 匹配 `crates/gmark-plugin-<name>/src/**`，排除空后缀及非 `src/` 目录。
@@ -62,6 +59,69 @@ fn is_plugin_crate_source(relative: &str) -> bool {
         return false;
     };
     !crate_suffix.is_empty() && inner.starts_with("src/")
+}
+
+/// 剥离单行与嵌套块注释，避免文档注释或 TODO 注释中的示例色值误报。
+///
+/// 同步跳过普通字符串字面量，防止字符串中的 `//` 或 `/*` 错误截断后续代码。
+fn strip_line_comments(line: &str, block_depth: &mut usize) -> String {
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut index = 0usize;
+    let mut in_string = false;
+
+    while index < bytes.len() {
+        if *block_depth > 0 {
+            if bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'*') {
+                *block_depth += 1;
+                index += 2;
+            } else if bytes[index] == b'*' && bytes.get(index + 1) == Some(&b'/') {
+                *block_depth -= 1;
+                index += 2;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if in_string {
+            let ch = line[index..].chars().next();
+            let Some(ch) = ch else {
+                break;
+            };
+            out.push(ch);
+            if ch == '\\' && index + ch.len_utf8() < bytes.len() {
+                if let Some(escaped) = line[index + ch.len_utf8()..].chars().next() {
+                    out.push(escaped);
+                    index += ch.len_utf8() + escaped.len_utf8();
+                    continue;
+                }
+            } else if ch == '"' {
+                in_string = false;
+            }
+            index += ch.len_utf8();
+            continue;
+        }
+        if bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'/') {
+            break;
+        }
+        if bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'*') {
+            *block_depth += 1;
+            index += 2;
+            continue;
+        }
+        if bytes[index] == b'"' {
+            in_string = true;
+            out.push('"');
+            index += 1;
+            continue;
+        }
+        let Some(ch) = line[index..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    out
 }
 
 fn contains_raw_ui_color(line: &str) -> bool {

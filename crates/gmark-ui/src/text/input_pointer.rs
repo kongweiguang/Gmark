@@ -8,6 +8,7 @@ use gpui::{ClipboardItem, Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
 
 use super::ime::clamp_ime_range;
 use super::input::{TextInput, TextInputEvent, TextInputSnapshot};
+use super::shared_ops::compute_cursor_move;
 use crate::text_editing::{
     MultiClickDragState, SelectionGranularity, extend_unit_selection, word_range_at,
 };
@@ -138,24 +139,15 @@ impl TextInput {
     }
 
     pub(super) fn move_cursor_to(&mut self, offset: usize, extend: bool, cx: &mut Context<Self>) {
-        let target = clamp_ime_range(&self.text, offset..offset).start;
-        if extend {
-            let anchor = if self.selection_reversed {
-                self.selected_range.end
-            } else {
-                self.selected_range.start
-            };
-            if target < anchor {
-                self.selected_range = target..anchor;
-                self.selection_reversed = true;
-            } else {
-                self.selected_range = anchor..target;
-                self.selection_reversed = false;
-            }
-        } else {
-            self.selected_range = target..target;
-            self.selection_reversed = false;
-        }
+        let (range, reversed) = compute_cursor_move(
+            &self.text,
+            &self.selected_range,
+            self.selection_reversed,
+            offset,
+            extend,
+        );
+        self.selected_range = range;
+        self.selection_reversed = reversed;
         cx.notify();
     }
 

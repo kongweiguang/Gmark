@@ -14,6 +14,7 @@ use super::ime::{
     ImePreeditRequest, ImeStageOutcome, clamp_ime_range, utf8_range_to_utf16, utf8_to_utf16,
     utf16_range_to_utf8,
 };
+use super::shared_ops::restore_ime_selection;
 use super::source_geometry::{
     aligned_line_left, hard_line_ranges, range_bounds, wrapped_line_for_y,
 };
@@ -106,8 +107,9 @@ impl EntityInputHandler for SourceLine {
     /// explicit sessions terminate strictly via `composition_ended`.
     fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if let Some(original) = self.ime.unmark_compat() {
-            self.selected_range = clamp_ime_range(self.text.as_ref(), original.range);
-            self.selection_reversed = original.reversed && !self.selected_range.is_empty();
+            let (range, reversed) = restore_ime_selection(self.text.as_ref(), original);
+            self.selected_range = range;
+            self.selection_reversed = reversed;
             cx.emit(SourceLineEvent::ImeCompositionEnded { committed: false });
         }
         self.reset_cursor_blink();
@@ -190,8 +192,9 @@ impl EntityInputHandler for SourceLine {
         match outcome {
             ImeStageOutcome::CancelledImplicit { restore_selection } => {
                 if let Some(original) = restore_selection {
-                    self.selected_range = clamp_ime_range(self.text.as_ref(), original.range);
-                    self.selection_reversed = original.reversed && !self.selected_range.is_empty();
+                    let (range, reversed) = restore_ime_selection(self.text.as_ref(), original);
+                    self.selected_range = range;
+                    self.selection_reversed = reversed;
                 }
                 self.reset_cursor_blink();
                 cx.emit(SourceLineEvent::ImeCompositionEnded { committed: false });
@@ -233,8 +236,9 @@ impl EntityInputHandler for SourceLine {
             }
             ImeEndOutcome::Cancelled { restore_selection } => {
                 if let Some(original) = restore_selection {
-                    self.selected_range = clamp_ime_range(self.text.as_ref(), original.range);
-                    self.selection_reversed = original.reversed && !self.selected_range.is_empty();
+                    let (range, reversed) = restore_ime_selection(self.text.as_ref(), original);
+                    self.selected_range = range;
+                    self.selection_reversed = reversed;
                 }
                 false
             }
