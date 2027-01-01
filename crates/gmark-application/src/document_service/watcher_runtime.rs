@@ -371,6 +371,8 @@ fn process_external_change_once(
         return Ok(ProcessStep::Done(false));
     };
 
+    // 保留原始未切片源句柄，以便 `external_format_compatible` 检测磁盘 BOM 变化。
+    let raw_source = source.clone();
     let disk_prepared = match prepare_utf8_source(source, snapshot.profile.encoding.clone()) {
         Ok(prepared) => prepared,
         Err(_) => {
@@ -379,13 +381,7 @@ fn process_external_change_once(
         }
     };
     let disk_source = disk_prepared.source().clone();
-    let disk_len = match disk_source.identity() {
-        Ok(identity) => identity.len,
-        Err(_) => {
-            report_conflict(handle, ExternalConflictReason::DiskUnavailable)?;
-            return Ok(ProcessStep::Done(false));
-        }
-    };
+    let disk_len = disk_source.logical_len();
     let small_compare = local_len <= MAX_AUTO_MERGE_BYTES as u64
         && disk_len <= MAX_AUTO_MERGE_BYTES as u64
         && identity_paged.len <= MAX_AUTO_MERGE_BYTES as u64;
@@ -472,9 +468,10 @@ fn process_external_change_once(
         report_conflict(handle, ExternalConflictReason::BaselineUnavailable)?;
         return Ok(ProcessStep::Done(false));
     };
-    // 格式属于受保护的磁盘修改，不能通过规范化文本比较抹掉 BOM 或换行变化。
-    let disk_bytes = disk_source
-        .read_range(0, disk_len)
+    // 格式属于受保护的磁盘修改，不能通过规范化文本或剥离 BOM 后的切片抹掉 BOM/换行变化。
+    let raw_len = raw_source.logical_len();
+    let disk_bytes = raw_source
+        .read_range(0, raw_len)
         .map_err(|error| error.to_string())?;
     let disk_text = std::str::from_utf8(&disk_bytes).map_err(|error| error.to_string())?;
     {
@@ -555,24 +552,11 @@ fn adopt_identity_or_retry(
     if !disk_identity_matches(path, identity_paged)? {
         return Ok(ProcessStep::Retry);
     }
-    if let Some(digest) = new_digest {
-        match handle.record_external_baseline_digest(
-            snapshot.revision,
-            snapshot.identity.clone(),
-            digest,
-        ) {
-            Ok(()) => {}
-            Err(error) if is_stale_controller_error(&error) => return Ok(ProcessStep::Retry),
-            Err(_) => {
-                report_conflict(handle, ExternalConflictReason::Error)?;
-                return Ok(ProcessStep::Done(false));
-            }
-        }
-    }
-    match handle.adopt_external_baseline_identity(
+    match handle.adopt_external_baseline_identity_and_digest(
         snapshot.revision,
         snapshot.identity.clone(),
         identity_paged.clone(),
+        new_digest,
     ) {
         Ok(()) => Ok(ProcessStep::Done(false)),
         Err(error) if is_stale_controller_error(&error) => Ok(ProcessStep::Retry),

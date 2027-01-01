@@ -448,3 +448,21 @@ fn windows_replace_retry_refuses_same_identity_content_rewrite() {
         assert!(temporary.path().is_file(), "replacement must remain staged");
     }
 }
+
+#[test]
+fn small_verified_file_source_hits_lru_cache_and_clears_on_adopt_metadata() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("cached-small.txt");
+    std::fs::write(&path, vec![b'a'; 512 * 1024]).expect("write small file");
+
+    let mut source = super::super::FileSource::open(&path).expect("open source");
+    assert_eq!(source.cache_stats().resident_pages, 0);
+    assert_eq!(source.read_range(0, 16).expect("first read"), [b'a'; 16]);
+    assert_eq!(source.cache_stats().resident_pages, 1);
+    // Repeated read must reuse the resident LRU entry rather than adding duplicates.
+    assert_eq!(source.read_range(0, 16).expect("cached read"), [b'a'; 16]);
+    assert_eq!(source.cache_stats().resident_pages, 1);
+    // Adopting a metadata update clears cached pages so subsequent reads re-verify hashes.
+    source.adopt_current_metadata_version();
+    assert_eq!(source.cache_stats().resident_pages, 0);
+}

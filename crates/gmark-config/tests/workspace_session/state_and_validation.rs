@@ -584,3 +584,74 @@ fn remove_key_recursive(value: &mut serde_json::Value, key: &str) -> bool {
         _ => false,
     }
 }
+
+#[test]
+fn opaque_validation_enforces_exact_limits_linearly_on_wide_and_deep_payloads() -> Result<()> {
+    let (_temporary, store) = temporary_store()?;
+
+    // Wide object right under the 64 KiB opaque byte limit (16 keys * 4000 bytes + framing).
+    let mut wide_map = serde_json::Map::new();
+    for i in 0..15 {
+        wide_map.insert(
+            format!("k{i:02}"),
+            serde_json::Value::String("x".repeat(4000)),
+        );
+    }
+    let mut ok_cell = tab("wide-ok.md", false);
+    ok_cell.state.markdown_fold = Some(serde_json::Value::Object(wide_map.clone()));
+    let ok_session = session_with_tabs(Uuid::new_v4(), vec![ok_cell], 0, None);
+    store.upsert(&ok_session)?;
+
+    // Push slightly over 64 KiB using escaping (each quote serializes to 2 bytes,
+    // so min_bytes_budget passes and the exact CountingWriter pass rejects it).
+    let mut escaped_map = serde_json::Map::new();
+    for i in 0..10 {
+        escaped_map.insert(
+            format!("q{i:02}"),
+            serde_json::Value::String("\"".repeat(3800)),
+        );
+    }
+    let mut escaped_over_cell = tab("wide-escaped-over.md", false);
+    escaped_over_cell.state.markdown_fold = Some(serde_json::Value::Object(escaped_map));
+    assert!(
+        store
+            .upsert(&session_with_tabs(
+                Uuid::new_v4(),
+                vec![escaped_over_cell],
+                0,
+                None
+            ))
+            .is_err()
+    );
+
+    // Depth 17 must fail with depth limit error.
+    let mut deep = serde_json::json!(1);
+    for _ in 0..17 {
+        deep = serde_json::json!([deep]);
+    }
+    let mut deep_cell = tab("deep-over.md", false);
+    deep_cell.state.table_layout = Some(deep);
+    let err = store
+        .upsert(&session_with_tabs(Uuid::new_v4(), vec![deep_cell], 0, None))
+        .expect_err("depth 17 must be rejected");
+    assert!(err.to_string().contains("depth limit"));
+
+    // Depth 14 wide binary tree exceeding 64 KiB must be rejected quickly without O(N^2) blowup.
+    let mut nested = serde_json::json!([1, 2, 3, 4]);
+    for _ in 0..13 {
+        nested = serde_json::json!([nested.clone(), nested]);
+    }
+    let mut blowup_cell = tab("deep-wide-over.md", false);
+    blowup_cell.state.markdown_fold = Some(nested);
+    let err = store
+        .upsert(&session_with_tabs(
+            Uuid::new_v4(),
+            vec![blowup_cell],
+            0,
+            None,
+        ))
+        .expect_err("oversized nested tree must be rejected");
+    assert!(err.to_string().contains("size limit"));
+
+    Ok(())
+}

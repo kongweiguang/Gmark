@@ -78,3 +78,57 @@ fn watcher_survives_atomic_replacement_and_filters_siblings() {
         }
     }
 }
+
+#[test]
+fn multiplexed_watches_isolate_events_and_unwatch_cleanly_on_drop() {
+    let temp = tempfile::tempdir().unwrap();
+    let first = temp.path().join("first.md");
+    let second = temp.path().join("second.md");
+    std::fs::write(&first, "one").unwrap();
+    std::fs::write(&second, "two").unwrap();
+
+    let (first_guard, mut first_rx) = start_file_watch(first.clone()).unwrap();
+    let (second_guard, mut second_rx) = start_file_watch(second.clone()).unwrap();
+
+    gmark_document::atomic_write(&first, b"one updated").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match first_rx.try_recv() {
+            Ok(FileWatchSignal::Changed) => break,
+            Ok(FileWatchSignal::Error(error)) => {
+                panic!("first watcher reported error: {error}")
+            }
+            Err(TryRecvError::Empty) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(TryRecvError::Empty) => panic!("timed out waiting for first file change"),
+            Err(TryRecvError::Closed) => panic!("first watcher closed unexpectedly"),
+        }
+    }
+    assert!(matches!(second_rx.try_recv(), Err(TryRecvError::Empty)));
+
+    drop(first_guard);
+    std::fs::write(&second, "two updated").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match second_rx.try_recv() {
+            Ok(FileWatchSignal::Changed) => break,
+            Ok(FileWatchSignal::Error(error)) => {
+                panic!("second watcher reported error: {error}")
+            }
+            Err(TryRecvError::Empty) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(TryRecvError::Empty) => panic!("timed out waiting for second file change"),
+            Err(TryRecvError::Closed) => panic!("second watcher closed unexpectedly"),
+        }
+    }
+
+    drop(second_guard);
+    std::fs::write(&second, "two after drop").unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!matches!(
+        second_rx.try_recv(),
+        Ok(FileWatchSignal::Changed)
+    ));
+}

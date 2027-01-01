@@ -421,6 +421,24 @@ pub fn prepare_utf8_source(
         });
     }
     let identity = original.identity()?;
+    // UTF-8 BOM 文件直接以 3..len 零拷贝切片作为逻辑源，彻底消除大文件复制到 %TEMP% 的开销。
+    // UTF-8 合法性由后续 `LineIndex::build` 流式验证；保存计划保留物理 `original_source` 以重新写出 BOM。
+    if matches!(&encoding, TextEncoding::Utf8 { bom: true })
+        && identity.len >= 3
+        && original.probe_range(0, 3)? == [0xef, 0xbb, 0xbf]
+    {
+        let sliced = original.slice_from(3)?;
+        return Ok(PreparedUtf8Source {
+            source: sliced,
+            encoding: encoding.clone(),
+            _shadow: None,
+            save_plan: Some(EncodedSavePlan {
+                encoding,
+                original_identity: identity,
+                original_source: Some(original),
+            }),
+        });
+    }
     let decoder_encoding = resolve_encoding(&encoding)?;
     let mut decoder = decoder_encoding.new_decoder_with_bom_removal();
     let mut shadow = tempfile::NamedTempFile::new().map_err(|source| PagedDocumentError::Io {

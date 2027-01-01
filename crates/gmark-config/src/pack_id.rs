@@ -242,7 +242,8 @@ pub fn atomic_write_pack_file(path: &Path, contents: &[u8]) -> Result<()> {
         let meta = std::fs::symlink_metadata(parent);
         match meta {
             Ok(metadata) => {
-                if metadata.file_type().is_symlink() || is_reparse_point(&metadata) {
+                // 使用 FileType::is_symlink() 覆盖符号链接与 NTFS junction，放行 OneDrive/iCloud 云占位文件。
+                if metadata.file_type().is_symlink() {
                     bail!(
                         "pack directory '{}' must not be a symbolic link",
                         parent.display()
@@ -265,16 +266,4 @@ pub fn atomic_write_pack_file(path: &Path, contents: &[u8]) -> Result<()> {
         }
     }
     atomic_write(path, contents)
-}
-
-#[cfg(windows)]
-fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt as _;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse_point(_metadata: &std::fs::Metadata) -> bool {
-    false
 }

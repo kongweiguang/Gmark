@@ -25,7 +25,16 @@ fn paged_utf8_bom_strips_bom_from_first_line_and_saves_single_bom() {
         .save_plan()
         .expect("UTF-8 BOM source must strip BOM into shadow with an EncodedSavePlan");
     let source = prepared.source().clone();
-    let index = LineIndex::build(&source).expect("line index");
+    assert_eq!(
+        source.base_offset(),
+        3,
+        "UTF-8 BOM source must use zero-copy 3..len slice instead of %TEMP% copy"
+    );
+    let cache_dir = dir.path().join("cache");
+    let index = LineIndex::build_cached(&source, &cache_dir).expect("line index");
+    // Reload cached sidecar to prove base_offset is isolated and fast-hit succeeds.
+    let cached_index = LineIndex::build_cached(&source, &cache_dir).expect("cached line index");
+    assert_eq!(cached_index.line_count(), index.line_count());
     let mut doc = PieceDocument::open(source, index).expect("open piece doc");
 
     let paged = PagedDocument::new(doc.clone());

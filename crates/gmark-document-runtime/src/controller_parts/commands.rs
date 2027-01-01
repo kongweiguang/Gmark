@@ -19,7 +19,6 @@ impl DocumentController {
                 | DocumentCommand::AdoptExternalBaselineIdentity { .. }
                 | DocumentCommand::ResolveIdenticalExternalContent { .. }
                 | DocumentCommand::InstallExternalReload { .. }
-                | DocumentCommand::ApplyExternalAutoMerge { .. }
                 | DocumentCommand::RecordExternalBaselineDigest { .. }
                 | DocumentCommand::Undo { .. }
                 | DocumentCommand::Redo { .. }
@@ -220,7 +219,7 @@ impl DocumentController {
         if let Some(view) = self.views.get_mut(&view_id) {
             view.selection = selection_after;
         }
-        self.undo_transactions.push(TransactionRuntimeRecord {
+        self.push_undo_transaction(TransactionRuntimeRecord {
             view_id,
             mutation: mutation.clone(),
             selection_before,
@@ -269,7 +268,7 @@ impl DocumentController {
             }
         };
         let current_revision = DocumentRevision(self.session.revision());
-        let record_is_current = self.undo_transactions.last().is_some_and(|record| {
+        let record_is_current = self.undo_transactions.back().is_some_and(|record| {
             record.view_id == view_id
                 && record.typing_group == Some(group_id)
                 && record.selection_after == selection_before
@@ -314,13 +313,13 @@ impl DocumentController {
         }
 
         let accumulated_mutation = if let Some(combined) = combined {
-            if let Some(record) = self.undo_transactions.last_mut() {
+            if let Some(record) = self.undo_transactions.back_mut() {
                 record.mutation = combined.clone();
                 record.selection_after = selection_after;
             }
             combined
         } else {
-            self.undo_transactions.push(TransactionRuntimeRecord {
+            self.push_undo_transaction(TransactionRuntimeRecord {
                 view_id,
                 mutation: mutation.clone(),
                 selection_before,
@@ -378,7 +377,7 @@ impl DocumentController {
         }
         let revision = DocumentRevision(self.session.revision());
         self.set_all_selections(view_id, selection_after, &DocumentMutationMap::empty());
-        self.undo_transactions.push(TransactionRuntimeRecord {
+        self.push_undo_transaction(TransactionRuntimeRecord {
             view_id,
             mutation: DocumentMutationMap::empty(),
             selection_before,
@@ -423,7 +422,7 @@ impl DocumentController {
         }
         let revision = DocumentRevision(self.session.revision());
         self.set_all_selections(view_id, selection_after, &DocumentMutationMap::empty());
-        self.undo_transactions.push(TransactionRuntimeRecord {
+        self.push_undo_transaction(TransactionRuntimeRecord {
             view_id,
             mutation: DocumentMutationMap::empty(),
             selection_before,
@@ -462,7 +461,7 @@ impl DocumentController {
         if !self.session.undo() {
             return Ok(());
         }
-        let record = self.undo_transactions.pop();
+        let record = self.undo_transactions.pop_back();
         let mutation = record
             .as_ref()
             .and_then(|record| record.mutation.inverse())
@@ -516,7 +515,7 @@ impl DocumentController {
             if let Some(origin) = self.views.get_mut(&record.view_id) {
                 origin.selection = record.selection_after;
             }
-            self.undo_transactions.push(record);
+            self.push_undo_transaction(record);
         }
         let revision = DocumentRevision(self.session.revision());
         self.emit(DocumentEvent::RevisionChanged {
