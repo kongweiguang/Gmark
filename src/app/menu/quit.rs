@@ -126,27 +126,6 @@ impl QuitCoordinator {
         }
     }
 
-    /// Legacy continuation entry point used in tests when no specific `WindowId` is available;
-    /// promotes pending documents only when they are no longer dirty in any live window.
-    #[cfg(test)]
-    pub(crate) fn schedule_continuation(
-        cx: &mut App,
-        still_dirty_docs: &BTreeSet<DocumentId>,
-    ) -> bool {
-        Self::ensure(cx);
-        let coordinator = cx.global_mut::<Self>();
-        if coordinator.intent.is_none() || !matches!(coordinator.phase, QuitPhase::AwaitingUser) {
-            return false;
-        }
-        coordinator.resolve_cleared_pending_documents(still_dirty_docs);
-        if coordinator.pending_by_window.is_empty() {
-            coordinator.phase = QuitPhase::Scheduled;
-            true
-        } else {
-            false
-        }
-    }
-
     pub(crate) fn begin_evaluation(cx: &mut App) -> Option<QuitIntent> {
         Self::ensure(cx);
         let coordinator = cx.global_mut::<Self>();
@@ -253,28 +232,6 @@ impl QuitCoordinator {
                     self.handled_documents.insert(doc_id);
                 }
             }
-        }
-    }
-
-    #[cfg(test)]
-    fn resolve_cleared_pending_documents(&mut self, still_dirty_docs: &BTreeSet<DocumentId>) {
-        let mut empty_windows = Vec::new();
-        for (&window_id, docs) in &mut self.pending_by_window {
-            let resolved: Vec<DocumentId> = docs
-                .iter()
-                .copied()
-                .filter(|doc_id| !still_dirty_docs.contains(doc_id))
-                .collect();
-            for doc_id in resolved {
-                docs.remove(&doc_id);
-                self.handled_documents.insert(doc_id);
-            }
-            if docs.is_empty() {
-                empty_windows.push(window_id);
-            }
-        }
-        for window_id in empty_windows {
-            self.pending_by_window.remove(&window_id);
         }
     }
 

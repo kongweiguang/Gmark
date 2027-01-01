@@ -120,20 +120,16 @@ pub(super) struct CommandCatalogEntry {
     #[cfg(test)]
     icon: Option<&'static str>,
     #[cfg(test)]
-    workbench_scoped: bool,
-    #[cfg(test)]
     window_context: bool,
 }
 
 macro_rules! entry {
-    ($action:ty, $route:expr, $icon:expr, wb: $wb:expr, ctx: $ctx:expr) => {
+    ($action:ty, $route:expr, $icon:expr, wb: $_wb:expr, ctx: $ctx:expr) => {
         CommandCatalogEntry {
             type_id: TypeId::of::<$action>,
             route: $route,
             #[cfg(test)]
             icon: $icon,
-            #[cfg(test)]
-            workbench_scoped: $wb,
             #[cfg(test)]
             window_context: $ctx,
         }
@@ -280,11 +276,6 @@ pub(crate) fn action_icon(action: &dyn Action) -> Option<&'static str> {
         return Some("icon/ui/arrow-right.svg");
     }
     lookup(action).and_then(|entry| entry.icon)
-}
-
-#[cfg(test)]
-pub(super) fn is_workbench_scoped_action(action: &dyn Action) -> bool {
-    lookup(action).is_some_and(|entry| entry.workbench_scoped)
 }
 
 #[cfg(test)]

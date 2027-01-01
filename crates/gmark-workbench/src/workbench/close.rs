@@ -22,7 +22,6 @@ use crate::i18n::current_i18n;
 use crate::overlay::{ConflictDraftCloseModal, ModalDialogState, UnsavedChangesModal};
 use crate::pane_tree::{PaneId, TabId};
 
-use super::document_diff_actions::PendingDiffWrite;
 use super::modal_actions::EncodingConfirmationCheck;
 use super::{Workbench, WorkbenchEvent};
 
@@ -57,8 +56,6 @@ pub(super) struct ActiveCloseWorkflow {
     pub(super) state: CloseWorkflowState,
     pub(super) single_target: Option<(PaneId, TabId)>,
     pub(super) pane_target: Option<PaneId>,
-    /// 手动合并/显式覆盖后保留的写入绑定，跨编码确认等中间弹窗仍可复核目标修订。
-    pub(super) pending_diff_write: Option<PendingDiffWrite>,
 }
 
 impl Workbench {
@@ -67,11 +64,10 @@ impl Workbench {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<CloseRequestOutcome> {
-        let open_diff = self.modal_aux.document_diff.is_some()
-            || matches!(
-                self.overlays.modal(),
-                Some(ModalDialogState::ExternalConflict(_) | ModalDialogState::DocumentDiff(_))
-            );
+        let open_diff = matches!(
+            self.overlays.modal(),
+            Some(ModalDialogState::ExternalConflict(_) | ModalDialogState::DocumentDiff(_))
+        );
         if !open_diff {
             return None;
         }
@@ -595,7 +591,6 @@ impl Workbench {
                     state: workflow,
                     single_target,
                     pane_target,
-                    pending_diff_write: None,
                 });
                 self.open_modal(modal, cx);
                 CloseRequestOutcome::PromptingUser { dirty_count }

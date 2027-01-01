@@ -30,7 +30,6 @@ use gmark_application::{DocumentProbePort, FileWatchHandle, FileWatchSignal, Fil
 
 mod conflict_diff_port;
 mod conflict_host;
-mod diff_host;
 #[path = "document_service_types.rs"]
 mod types;
 
@@ -88,7 +87,7 @@ impl DocumentProbePort for InfraDocumentProbePort {
 #[derive(Clone)]
 pub(crate) struct DocumentService {
     inner: gmark_application::DocumentService,
-    diff_state: Arc<diff_host::DiffHostState>,
+    diff_state: Arc<conflict_host::DiffHostState>,
 }
 
 impl Global for DocumentService {}
@@ -107,26 +106,18 @@ impl DocumentService {
                 Arc::new(InfraFileWatcherPort),
                 Arc::new(InfraDocumentProbePort),
             ),
-            diff_state: Arc::new(diff_host::DiffHostState::default()),
+            diff_state: Arc::new(conflict_host::DiffHostState::default()),
         }
     }
 
-    /// 在 GPUI 应用上下文中安装全局文档服务、差异桥接与冲突安全端口句柄。
+    /// 在 GPUI 应用上下文中安装全局文档服务与冲突安全端口句柄。
     pub(crate) fn init(cx: &mut App) {
         let service = Self::new();
-        let diff_host: Arc<dyn gmark_workbench::document_diff::DocumentDiffHost> =
-            Arc::new(diff_host::RootDocumentDiffHost::new(
-                service.inner.clone(),
-                Arc::clone(&service.diff_state),
-            ));
         let conflict_host = Arc::new(conflict_host::RootConflictHost::new(
             service.inner.clone(),
-            Arc::clone(&diff_host),
+            Arc::clone(&service.diff_state),
         ));
         cx.set_global(service);
-        cx.set_global(gmark_workbench::contracts::DocumentDiffHostHandle::new(
-            Arc::clone(&diff_host),
-        ));
         let conflict_trait_host: Arc<dyn gmark_workbench::contracts::ConflictHost> =
             Arc::clone(&conflict_host) as Arc<dyn gmark_workbench::contracts::ConflictHost>;
         cx.set_global(gmark_workbench::contracts::ConflictHostHandle::new(

@@ -14,7 +14,6 @@ mod modal_focus;
 mod render;
 mod render_modals;
 mod render_modals_content;
-mod render_modals_diff;
 mod status_picker_match;
 mod status_picker_render;
 
@@ -78,21 +77,6 @@ pub struct ExternalConflictModal {
 pub struct DocumentDiffModal {
     pub left_path: PathBuf,
     pub right_path: PathBuf,
-}
-
-/// 差异界面交互动作，统一由工作台按当前弹窗状态分派。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DocumentDiffAction {
-    PreviousBlock,
-    NextBlock,
-    SetChoice(crate::document_diff::BlockChoice),
-    ApplyMerge,
-    WriteDisk,
-    SaveAs,
-    Reload,
-    Overwrite,
-    Refresh,
-    Cancel,
 }
 
 /// 非 UTF-8 编码保存确认模态载荷。

@@ -12,7 +12,6 @@ use crate::overlay::{EncodingConversionModal, ModalDialogState};
 use crate::pane_tree::{PaneId, PaneTabEntry, TabId};
 
 use super::close::{ActiveCloseWorkflow, CloseStepOutcome};
-use super::document_diff_actions::CloseConflictOverwriteError;
 use super::{Workbench, WorkbenchEvent};
 
 impl Workbench {
@@ -44,61 +43,23 @@ impl Workbench {
                             cx,
                         );
                     };
-                    let conflict_acknowledged = workflow
-                        .state
-                        .current_document()
-                        .is_some_and(|task| task.conflict_acknowledged);
-                    let use_bridge_overwrite = conflict_acknowledged
-                        && workflow.pending_diff_write.is_some()
-                        && cx
-                            .try_global::<crate::contracts::DocumentDiffHostHandle>()
-                            .is_some();
-                    let save_result = if use_bridge_overwrite {
-                        self.execute_close_conflict_overwrite(
-                            &item,
-                            document_id,
-                            &target_path,
-                            convert_to_utf8,
-                            &mut workflow,
-                            window,
-                            cx,
-                        )
-                    } else {
-                        item.execute_save(&target_path, convert_to_utf8, window, cx)
-                            .map_err(|error| CloseConflictOverwriteError::Failed(error.to_string()))
-                    };
-                    match save_result {
-                        Ok(()) => {
-                            workflow.pending_diff_write = None;
-                            match workflow.state.mark_current_saved() {
-                                Ok(next) => step = next,
-                                Err(error) => {
-                                    return self.abort_close_modal(
-                                        is_window,
-                                        &error.to_string(),
-                                        window,
-                                        cx,
-                                    );
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            let (msg, stale) = match error {
-                                CloseConflictOverwriteError::Stale(msg) => (msg, true),
-                                CloseConflictOverwriteError::Failed(msg) => (msg, false),
-                            };
-                            let _ = workflow.state.mark_current_failed(&msg);
-                            let outcome = self.abort_close_modal(is_window, &msg, window, cx);
-                            if stale {
-                                self.push_notice(NoticeLevel::Warning, SharedString::from(msg), cx);
-                                self.reopen_conflict_after_stale(
-                                    document_id,
-                                    target_path.clone(),
+                    match item.execute_save(&target_path, convert_to_utf8, window, cx) {
+                        Ok(()) => match workflow.state.mark_current_saved() {
+                            Ok(next) => step = next,
+                            Err(error) => {
+                                return self.abort_close_modal(
+                                    is_window,
+                                    &error.to_string(),
+                                    window,
                                     cx,
                                 );
-                            } else {
-                                self.push_notice(NoticeLevel::Error, SharedString::from(msg), cx);
                             }
+                        },
+                        Err(error) => {
+                            let msg = error.to_string();
+                            let _ = workflow.state.mark_current_failed(&msg);
+                            let outcome = self.abort_close_modal(is_window, &msg, window, cx);
+                            self.push_notice(NoticeLevel::Error, SharedString::from(msg), cx);
                             return outcome;
                         }
                     }
@@ -183,17 +144,18 @@ impl Workbench {
                         self.push_notice(NoticeLevel::Warning, message, cx);
                         return CloseStepOutcome::AwaitingUserInput;
                     }
-                    // 无冲突宿主的旧回退：保持旧安全差异弹窗与既有回归行为。
+                    // 无冲突宿主的旧回退：保持简单三按钮冲突确认弹窗。
                     let strings = current_i18n(cx);
                     let message = strings
                         .shell
                         .external_change_disk_modified_template
                         .replace("{path}", &target_path.display().to_string());
-                    self.open_external_conflict_with_diff(
-                        document_id,
-                        target_path,
-                        SharedString::from(message),
-                        true,
+                    self.open_modal_bound(
+                        ModalDialogState::ExternalConflict(crate::overlay::ExternalConflictModal {
+                            document_id,
+                            target_path,
+                            message: SharedString::from(message),
+                        }),
                         target_item_id,
                         cx,
                     );

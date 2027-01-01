@@ -36,10 +36,15 @@ use gmark_plugin_source::SharedRecoveryState;
 use gmark_workbench::contracts::{
     ConflictExpected, ConflictHost, ConflictKind, ConflictObservation, ConflictWriteError,
 };
-use gmark_workbench::document_diff::{DiffCapture, DiffScenario, DocumentDiffHost};
+use gmark_workbench::document_diff::{DiffCapture, DiffScenario};
 use sha2::{Digest, Sha256};
 
-use super::diff_host::{MAX_DIFF_BYTES, PagedRawSourceMap};
+mod capture;
+mod raw_source_map;
+
+pub(super) use capture::DiffHostState;
+use capture::{MAX_DIFF_BYTES, capture_external_conflict_snapshot};
+use raw_source_map::PagedRawSourceMap;
 
 /// 冻结磁盘身份的摘要标签；借用 FileIdentity.platform_id 承载原始字节摘要，保持 B/C 类型不变。
 const FROZEN_DIGEST_TAG: &str = "gmark-conflict-v1";
@@ -113,22 +118,29 @@ enum CommittedCreate {
     CopiedThroughTemp,
 }
 
-/// 冲突宿主实现：与旧差异宿主共享同一进程注册表/控制器，并缓存最近磁盘摘要。
+/// 冲突宿主实现：与根服务共享同一进程注册表/控制器，并缓存最近磁盘摘要。
 pub(super) struct RootConflictHost {
     service: AppDocumentService,
-    diff_host: Arc<dyn DocumentDiffHost>,
+    diff_state: Arc<DiffHostState>,
     bindings: Mutex<HashMap<DocumentId, DiskBinding>>,
     routes: Mutex<HashMap<DocumentId, DocumentRegistryKey>>,
 }
 
 impl RootConflictHost {
-    /// 由共享文档服务与既有差异宿主构造安全端口；不复制注册表或持有 GPUI 状态。
-    pub(super) fn new(service: AppDocumentService, diff_host: Arc<dyn DocumentDiffHost>) -> Self {
+    /// 由共享文档服务与差异状态构造安全端口；不复制注册表或持有 GPUI 状态。
+    pub(super) fn new(service: AppDocumentService, diff_state: Arc<DiffHostState>) -> Self {
         Self {
             service,
-            diff_host,
+            diff_state,
             bindings: Mutex::new(HashMap::new()),
             routes: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// 清除文档关联的恢复种子与差异路由。
+    pub(super) fn forget_document(&self, document_id: DocumentId) {
+        if let Err(error) = self.diff_state.forget(document_id) {
+            eprintln!("failed to clear diff recovery state: {error}");
         }
     }
 
@@ -139,9 +151,12 @@ impl RootConflictHost {
         path: &Path,
     ) -> Result<DiffCapture, String> {
         let normalized = normalize_operation_path(path)?;
-        let mut capture = self
-            .diff_host
-            .capture_external_conflict(document_id, &normalized)?;
+        let mut capture = capture_external_conflict_snapshot(
+            &self.service,
+            &self.diff_state,
+            document_id,
+            &normalized,
+        )?;
         let stored_path = self.validate_capture(document_id, &normalized, &capture)?;
         let disk = match inspect_disk(&normalized) {
             Ok(disk) => disk,

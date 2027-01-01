@@ -15,11 +15,6 @@ use gmark_workbench::{
 
 use crate::composition::DesktopComposition;
 
-#[cfg(test)]
-fn is_workbench_scoped_menu_action(action: &dyn Action) -> bool {
-    command_catalog::is_workbench_scoped_action(action)
-}
-
 /// 这些 action 必须沿窗口焦点路径分发，才能由当前焦点文档视图或输入框处理。
 fn is_focused_window_dispatch_action(action: &dyn Action) -> bool {
     command_catalog::is_focused_window_action(action)
@@ -110,15 +105,6 @@ fn request_quit_with_intent(intent: QuitIntent, cx: &mut App) -> QuitRequestOutc
 pub(crate) fn continue_pending_quit_for_window(window_id: WindowId, cx: &mut App) {
     let still_dirty = collect_live_dirty_documents(cx);
     if QuitCoordinator::schedule_continuation_for_window(cx, window_id, &still_dirty) {
-        cx.defer(evaluate_quit_application);
-    }
-}
-
-/// 在未保存确认弹窗完成保存/丢弃后继续评估（无具体窗口标识时仅结算已不再脏的文档）。
-#[cfg(test)]
-pub(crate) fn continue_pending_quit(cx: &mut App) {
-    let still_dirty = collect_live_dirty_documents(cx);
-    if QuitCoordinator::schedule_continuation(cx, &still_dirty) {
         cx.defer(evaluate_quit_application);
     }
 }

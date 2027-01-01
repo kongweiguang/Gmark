@@ -24,7 +24,6 @@ mod tab;
 mod tab_save;
 mod tab_view;
 
-pub(crate) use review::DiffDialogState;
 pub use review::{
     BoundWriteError, DiffCapture, DiffReview, DiffScenario, DocumentDiffHost, OversizeSummary,
     degraded_oversize_outcome,

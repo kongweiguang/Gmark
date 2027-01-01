@@ -27,7 +27,7 @@ impl RawLineEnding {
 ///
 /// 差异引擎使用规范 LF 坐标，而 Paged 后端保持原始 UTF-8 影子字节和行尾；
 /// 此映射把合并事务的 LF 范围换算回原始字节范围，未编辑区不进入事务、原样保留。
-pub(in super::super) struct PagedRawSourceMap<'a> {
+pub(super) struct PagedRawSourceMap<'a> {
     raw: &'a str,
     normalized_to_raw: Vec<usize>,
     newline_offsets: Vec<usize>,
@@ -38,7 +38,7 @@ pub(in super::super) struct PagedRawSourceMap<'a> {
 impl<'a> PagedRawSourceMap<'a> {
     /// 扫描原始快照一次，建立规范 LF 边界到原始 UTF-8 字节偏移的映射；
     /// BOM 仅映射前跳过，不进入事务范围，从而在保存时保持原样。
-    pub(in super::super) fn new(raw: &'a str) -> Self {
+    pub(super) fn new(raw: &'a str) -> Self {
         let body = raw.strip_prefix('\u{feff}').unwrap_or(raw);
         let body_offset = raw.len().saturating_sub(body.len());
         let mut normalized_to_raw = Vec::with_capacity(body.len().saturating_add(1));
@@ -104,7 +104,7 @@ impl<'a> PagedRawSourceMap<'a> {
     }
 
     /// 将 LF 快照上的编辑范围对齐到 Paged 原始快照范围。
-    pub(super) fn raw_range(&self, range: &Range<u64>) -> Result<Range<u64>, String> {
+    fn raw_range(&self, range: &Range<u64>) -> Result<Range<u64>, String> {
         if range.start > range.end {
             return Err("merge edit range is reversed".to_owned());
         }
@@ -118,11 +118,7 @@ impl<'a> PagedRawSourceMap<'a> {
 
     /// 把 LF 合并替换文本转换为原始行尾样式：优先沿用被替换行的原始行尾，
     /// 新增行再取邻近行尾或本地主导样式，未触及文本不重写。
-    pub(super) fn raw_replacement(
-        &self,
-        old_range: &Range<u64>,
-        replacement: &str,
-    ) -> Result<String, String> {
+    fn raw_replacement(&self, old_range: &Range<u64>, replacement: &str) -> Result<String, String> {
         if !replacement
             .bytes()
             .any(|byte| matches!(byte, b'\r' | b'\n'))
@@ -181,10 +177,7 @@ impl<'a> PagedRawSourceMap<'a> {
     }
 
     /// 将差异步长事务映射成原始字节范围事务，保留基线修订和全部未触及区域。
-    pub(in super::super) fn map_transaction(
-        &self,
-        transaction: &Transaction,
-    ) -> Result<Transaction, String> {
+    pub(super) fn map_transaction(&self, transaction: &Transaction) -> Result<Transaction, String> {
         let mut edits = Vec::with_capacity(transaction.edits.len());
         for edit in &transaction.edits {
             let range = self.raw_range(&edit.range)?;

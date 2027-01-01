@@ -9,11 +9,14 @@
 //! - 持有者替换根目录或 `Drop` 视图时先关闭信号并唤醒任务，再停止底层 watcher 线程，零泄漏。
 
 use std::ffi::OsStr;
+#[cfg(not(test))]
 use std::future::Future;
 use std::path::{Path, PathBuf};
+#[cfg(not(test))]
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+#[cfg(not(test))]
 use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::Duration;
 
@@ -46,6 +49,7 @@ struct WatcherSignal {
 struct SignalState {
     pending: bool,
     closed: bool,
+    #[cfg(not(test))]
     waker: Option<Waker>,
 }
 
@@ -57,6 +61,7 @@ impl WatcherSignal {
     }
 
     fn notify(&self) {
+        #[cfg(not(test))]
         let waker = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if state.closed {
@@ -65,19 +70,34 @@ impl WatcherSignal {
             state.pending = true;
             state.waker.take()
         };
+        #[cfg(not(test))]
         if let Some(waker) = waker {
             waker.wake();
+        }
+        #[cfg(test)]
+        {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if !state.closed {
+                state.pending = true;
+            }
         }
     }
 
     fn close(&self) {
+        #[cfg(not(test))]
         let waker = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.closed = true;
             state.waker.take()
         };
+        #[cfg(not(test))]
         if let Some(waker) = waker {
             waker.wake();
+        }
+        #[cfg(test)]
+        {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.closed = true;
         }
     }
 

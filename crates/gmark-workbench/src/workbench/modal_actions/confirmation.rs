@@ -345,9 +345,6 @@ impl Workbench {
             (M::DropReplace(_), 2) => self.handle_drop_replace_choice(true, window, cx),
             (M::ExternalConflict(_), 1) => self.handle_external_conflict_reload(window, cx),
             (M::ExternalConflict(_), 2) => self.handle_external_conflict_overwrite(window, cx),
-            (M::DocumentDiff(_), 1) => {
-                self.handle_document_diff_action(DocumentDiffAction::SaveAs, window, cx)
-            }
             (M::EncodingConversion(_), 1) => self.handle_encoding_keep_original(window, cx),
             (M::EncodingConversion(_), 2) => self.handle_encoding_convert_utf8(window, cx),
             (M::ExportProgress(_), 0) if cancellable => self.cancel_active_export(window, cx),

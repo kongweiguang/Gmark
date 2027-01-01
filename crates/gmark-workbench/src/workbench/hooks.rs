@@ -30,7 +30,6 @@ use crate::pane_tree::{
 };
 use crate::workspace::WorkspaceSlotSnapshot;
 
-use super::document_diff_actions::ActiveDocumentDiff;
 use super::{ClosedTabRecord, WorkbenchEvent};
 
 /// 桌面宿主另存为路径选择器的结构化请求。
@@ -145,8 +144,6 @@ pub(super) struct WorkbenchModalAuxState {
     pub(super) last_has_status_bar: bool,
     pub(super) compact_drawer_dismissed_workspace: bool,
     pub(super) compact_drawer_dismissed_document: bool,
-    pub(super) document_diff: Option<Arc<ActiveDocumentDiff>>,
-    pub(super) next_diff_generation: u64,
     pub(super) encoding_confirmation: Option<EncodingConfirmationBinding>,
     /// 手动保存触发的外部冲突事件有效窗口；自动保存无此资格，不弹窗抢焦点。
     pub(super) pending_manual_saves: HashMap<PaneItemId, std::time::Instant>,
@@ -177,8 +174,6 @@ impl Default for WorkbenchModalAuxState {
             last_has_status_bar: true,
             compact_drawer_dismissed_workspace: false,
             compact_drawer_dismissed_document: false,
-            document_diff: None,
-            next_diff_generation: 0,
             encoding_confirmation: None,
             pending_manual_saves: HashMap::new(),
             conflict_diff_watch: HashMap::new(),
@@ -188,14 +183,11 @@ impl Default for WorkbenchModalAuxState {
 }
 
 impl WorkbenchModalAuxState {
-    /// 关闭模态弹窗时清理临时 SVG、临时输入与差异后台任务，避免迟到结果安装。
+    /// 关闭模态弹窗时清理临时 SVG 与临时输入状态。
     pub(super) fn clear(&mut self) {
         self.resource_title_input = None;
         self.encoding_confirmation = None;
         self.clear_diagram();
-        if let Some(active) = self.document_diff.take() {
-            active.cancel.cancel();
-        }
     }
 
     /// 清理大图预览相关的临时 SVG 文件与缩放状态，确保重复打开或空载荷不会泄漏旧临时文件。
@@ -218,12 +210,9 @@ impl WorkbenchModalAuxState {
 }
 
 impl Drop for WorkbenchModalAuxState {
-    /// 释放窗口时取消在途差异/导出任务并删除临时 SVG，避免后台任务继续持有旧目标。
+    /// 释放窗口时取消在途导出任务并删除临时 SVG，避免后台任务继续持有旧目标。
     fn drop(&mut self) {
         self.cancel_export();
-        if let Some(active) = self.document_diff.take() {
-            active.cancel.cancel();
-        }
         if let Some(temp) = self.diagram_temp_file.take() {
             let _ = fs::remove_file(temp);
         }

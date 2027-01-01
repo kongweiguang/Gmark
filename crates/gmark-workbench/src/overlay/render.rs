@@ -7,7 +7,6 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gmark_ui::{
     controls::{Popover, PopoverSurfaceKind, PopupMenu, PopupMenuItem, ui_tooltip},
@@ -21,9 +20,7 @@ use gpui::{prelude::FluentBuilder, *};
 use super::render_modals::render_modal;
 use super::status_picker_match::{is_status_picker_entry_active, mode_picker_icon_for_item_id};
 use super::status_picker_render::status_picker_surface_style;
-use super::{
-    ConflictChooserAction, DocumentDiffAction, ModalFocusState, OverlayStack, TransientOverlayState,
-};
+use super::{ConflictChooserAction, ModalFocusState, OverlayStack, TransientOverlayState};
 use crate::contracts::DocumentCommand;
 use crate::i18n::current_i18n;
 
@@ -112,15 +109,9 @@ pub struct OverlayRenderCallbacks {
     pub status_picker_search_input: Option<Entity<TextInput>>,
     /// 当前窗口逻辑高度（px），用于动态钳制可滚动 `StatusPicker` 最大高度避免矮窗裁剪。
     pub viewport_height: Option<f32>,
-    pub(crate) document_diff: Option<Arc<crate::document_diff::DiffDialogState>>,
-    pub(crate) on_document_diff_action: Option<DocumentDiffActionHandler>,
     pub(crate) on_conflict_chooser_action: Option<ConflictChooserActionHandler>,
     pub(crate) modal_focus: Option<ModalFocusState>,
 }
-
-/// 差异弹窗动作回调类型别名，避免渲染回调字段出现嵌套函数 trait 类型。
-pub(crate) type DocumentDiffActionHandler =
-    Box<dyn Fn(DocumentDiffAction, &mut Window, &mut App) + 'static>;
 
 /// 冲突小框/草稿关闭确认统一动作回调类型别名。
 pub(crate) type ConflictChooserActionHandler =
