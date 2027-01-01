@@ -6,15 +6,15 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentRevision, DocumentViewId, LoadingPolicy, RecoveryAction, RecoveryRecord, SourceEdit,
     TextEncoding, Transaction,
 };
-use gmark_document_runtime::{
+use gmark_paged_document::{PagedDocumentError, SearchCancellation};
+use gmark_session::{
     DocumentCommand, DocumentEvent, DocumentHandle, DocumentId, DocumentViewInstanceId,
     ExternalConflictReason, FileIdentity,
 };
-use gmark_paged_document::{PagedDocumentError, SearchCancellation};
 use gmark_workbench::contracts::{
     ConflictExpected, ConflictHost, ConflictKind, ConflictWriteError,
 };
@@ -32,9 +32,9 @@ type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 
 /// Use the application documentation service with no-file monitoring mechanism to create the root service. This helps prevent synchronization conflicts during testing, as the background watcher cannot interfere with these processes.
 fn test_service() -> DocumentService {
-    let inner = gmark_application::DocumentService::with_ports(
-        Arc::new(gmark_application::NoopFileWatcherPort),
-        Arc::new(gmark_application::BoundedFileProbePort),
+    let inner = gmark_session::DocumentService::with_ports(
+        Arc::new(gmark_session::NoopFileWatcherPort),
+        Arc::new(gmark_session::BoundedFileProbePort),
     );
     DocumentService {
         inner,
@@ -60,7 +60,7 @@ fn open_markdown_file(
 ) -> TestResult<super::super::SharedResidentOpen> {
     let opened = service.open_resident_file(path, policy, |normalized, policy| {
         let probe = crate::app::document_service::probe_document_with_policy(normalized, policy)?;
-        let opened = crate::document_io::read_resident_text_from_probe(
+        let opened = gmark_session::io::document_io::read_resident_text_from_probe(
             normalized,
             &probe,
             policy.effective_limits(),

@@ -5,11 +5,11 @@ use super::*;
 #[test]
 fn same_version_transactions_keep_fixed_v2_paths_isolated() {
     let root = tempfile::tempdir().unwrap();
-    let first = gmark_update_core::ApplyPlanV2::from_v1(
+    let first = gmark_updater::ApplyPlanV2::from_v1(
         &v1_plan_fixture(root.path()),
         uuid::Uuid::from_u128(11),
     );
-    let second = gmark_update_core::ApplyPlanV2::from_v1(
+    let second = gmark_updater::ApplyPlanV2::from_v1(
         &v1_plan_fixture(root.path()),
         uuid::Uuid::from_u128(12),
     );
@@ -19,14 +19,14 @@ fn same_version_transactions_keep_fixed_v2_paths_isolated() {
             .artifact_path
             .file_name()
             .and_then(|name| name.to_str()),
-        Some(gmark_update_core::ApplyPlanV2::ARTIFACT_FILE_NAME)
+        Some(gmark_updater::ApplyPlanV2::ARTIFACT_FILE_NAME)
     );
     assert_eq!(
         first
             .signed_envelope_path
             .file_name()
             .and_then(|name| name.to_str()),
-        Some(gmark_update_core::ApplyPlanV2::SIGNED_ENVELOPE_FILE_NAME)
+        Some(gmark_updater::ApplyPlanV2::SIGNED_ENVELOPE_FILE_NAME)
     );
     assert!(first.transaction_dir().is_some_and(|path| {
         path.ends_with("v1.1.0/transactions/00000000-0000-0000-0000-00000000000b")
@@ -89,19 +89,19 @@ fn cleanup_preserves_nonterminal_and_locked_transactions() {
         .join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir(&pending).unwrap();
     let locked_plan =
-        gmark_update_core::ApplyPlanV2::from_v1(&v1_plan_fixture(&root_path), uuid::Uuid::new_v4());
+        gmark_updater::ApplyPlanV2::from_v1(&v1_plan_fixture(&root_path), uuid::Uuid::new_v4());
     let locked = locked_plan.transaction_dir().unwrap();
     std::fs::create_dir_all(locked).unwrap();
     register_lifecycle_lock(&locked_plan).unwrap();
-    let result = gmark_update_core::ApplyResultV2::failed(
+    let result = gmark_updater::ApplyResultV2::failed(
         locked_plan.transaction_id,
         locked_plan.current_version.clone(),
         locked_plan.target_version.clone(),
-        gmark_update_core::ApplyFailureCode::InstallerFailed,
-        gmark_update_core::RecoveryAction::ReattemptInstall,
+        gmark_updater::ApplyFailureCode::InstallerFailed,
+        gmark_updater::RecoveryAction::ReattemptInstall,
         "failed",
     );
-    gmark_update_core::write_apply_result_v2(&locked_plan.result_path, &result).unwrap();
+    gmark_updater::write_apply_result_v2(&locked_plan.result_path, &result).unwrap();
 
     cleanup_update_cache(&root_path);
     assert!(pending.is_dir());
@@ -194,13 +194,13 @@ pub(super) fn release_fixture() -> UpdateRelease {
         artifact_size: 100,
         artifact_sha256: "00".repeat(32),
         artifact_format: if cfg!(target_os = "windows") {
-            update_v2::ArtifactFormat::WindowsSetupExe
+            gmark_updater::transport::ArtifactFormat::WindowsSetupExe
         } else if cfg!(target_os = "macos") {
-            update_v2::ArtifactFormat::MacosAppTarGz
+            gmark_updater::transport::ArtifactFormat::MacosAppTarGz
         } else {
-            update_v2::ArtifactFormat::LinuxAppImage
+            gmark_updater::transport::ArtifactFormat::LinuxAppImage
         },
-        system_trust: update_v2::SystemTrust::Unsigned,
+        system_trust: gmark_updater::transport::SystemTrust::Unsigned,
         signed_envelope: std::sync::Arc::from(&b"{}"[..]),
     }
 }

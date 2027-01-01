@@ -3,7 +3,7 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use gmark_document_core::{
+use gmark_document::{
     DEFAULT_DELIMITED_COLUMN_WINDOW, DEFAULT_DELIMITED_ROW_WINDOW, DelimitedCellProjection,
     DelimitedWindowProjection, DerivedProjectionProvider, DerivedProjectionRequest,
     DerivedProjectionSnapshot, DerivedProjectionStatus, DocumentFormat, DocumentRevision,
@@ -249,8 +249,8 @@ fn clipboard_boundary_and_stale_source_transaction_are_explicit_contracts() {
 fn derived_snapshot_preserves_revision_generation_and_source_ranges() {
     struct TestDocument;
     impl DocumentSnapshot for TestDocument {
-        fn revision(&self) -> gmark_document_core::DocumentRevision {
-            gmark_document_core::DocumentRevision(11)
+        fn revision(&self) -> gmark_document::DocumentRevision {
+            gmark_document::DocumentRevision(11)
         }
 
         fn len(&self) -> u64 {
@@ -260,7 +260,7 @@ fn derived_snapshot_preserves_revision_generation_and_source_ranges() {
         fn read_range(
             &self,
             range: std::ops::Range<u64>,
-        ) -> Result<Vec<u8>, gmark_document_core::SnapshotError> {
+        ) -> Result<Vec<u8>, gmark_document::SnapshotError> {
             Ok(vec![0; (range.end - range.start) as usize])
         }
     }

@@ -8,14 +8,14 @@
 
 use std::sync::Arc;
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::{FormatId, SourceSelection};
+use gmark_document::{FormatId, SourceSelection};
 use gmark_plugin_markdown::{
     BlockEvent, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
     MarkdownViewMode, SharedMarkdownViewState, SharedRenderAssetManager,
     TYPEWRITER_MIN_TOP_PADDING, count_characters, editor_bottom_padding, editor_top_padding,
     focus_row_opacity, typewriter_target_y,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
@@ -216,7 +216,7 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
         let doc = md_view.read(cx).document().clone();
         doc.set_selection(SourceSelection::collapsed(
             0,
-            gmark_document_core::SourceAffinity::After,
+            gmark_document::SourceAffinity::After,
         ))
         .expect("clear source selection");
     });

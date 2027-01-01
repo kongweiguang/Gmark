@@ -5,12 +5,12 @@
 
 use std::path::Path;
 
-use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter, UnsupportedReason};
 use gmark_config::{
     WorkspaceSessionDocumentRef, WorkspaceSessionPaneViewState, WorkspaceSessionTab,
 };
-use gmark_document_core::{DocumentViewId, FormatId, LoadingPolicy};
+use gmark_document::{DocumentViewId, FormatId, LoadingPolicy};
 use gmark_plugin_sdk::{ClosedTabRecord, DocumentOpenRequest, PaneItemId};
+use gmark_session::{OpenEntryPoint, OpenRouteOutcome, OpenRouter, UnsupportedReason};
 
 use super::{MediaPluginFactory, MediaRouteRequest};
 use crate::i18n::MediaLocale;

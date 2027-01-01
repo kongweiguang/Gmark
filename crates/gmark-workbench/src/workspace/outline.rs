@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_ui::i18n::I18nStrings;
 use gpui::{App, Context, SharedString, Window};
 

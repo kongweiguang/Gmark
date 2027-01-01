@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_ui::{
     actions::{
         ShortcutCommand as SC, format_shortcut_for_display, resolved_shortcut_keys,

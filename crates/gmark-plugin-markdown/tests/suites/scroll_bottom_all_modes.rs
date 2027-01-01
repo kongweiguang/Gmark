@@ -11,12 +11,12 @@
 //! - In a small non-typewriter document, pressing Enter in the last block auto-reveals the new last line;
 //! - In Split mode, scrolling either side to the bottom converges at the bottom without bounce ping-pong.
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
     MarkdownViewMode, SharedMarkdownViewState, SharedRenderAssetManager,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::actions::Newline;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;

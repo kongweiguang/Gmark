@@ -1,20 +1,16 @@
 // @author kongweiguang
 
-//! Derived information incremental maintenance: character count, outline, footnote dependencies, and spelling cache.
+//! 派生信息增量维护：字素字数、大纲、脚注依赖与拼写缓存。
 //!
-//! All derived values are derived only from the shared document snapshot and the connected
-//! continuous `DocumentMutationMap`, without copying the authoritative text. In case of a missing
-//! revision chain, character context out of bounds, or failure in snapshot reading, a conservative
-//! fallback is performed to recalculate the entire data, while keeping the count for regression
-//! purposes.
+//! 所有派生值都只从共享文档快照与已接入的连续 `DocumentMutationMap` 推导，不复制权威正文；
+//! 修订链缺失、字符上下文越界或快照读取失败时保守回退完整重算，并保留计数便于回归。
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::Ordering;
 
-use gmark_document::DocumentSnapshot;
-use gmark_document_core::{DocumentMutationMap, SourceAffinity};
+use gmark_document::{DocumentMutationMap, ResidentSnapshot, SourceAffinity};
 use gpui::{App, Context, EntityId, SharedString, Task};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -30,7 +26,7 @@ const MAX_GRAPHEME_CONTEXT_BYTES: usize = 256 * 1024;
 const MAX_IMPACT_CONTEXT_BYTES: usize = 16 * 1024;
 const MAX_COUNT_SEGMENT_BYTES: usize = 512 * 1024;
 
-/// The derived information workload count is used to verify that regular editing no longer traverses the entire tree or the entire text.
+/// 派生信息工作量计数，用于验证普通编辑不再遍历整树或全文。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DerivedInfoMetrics {
     pub mutation_batches: u64,
@@ -60,7 +56,7 @@ pub(crate) struct EditDelta {
     pub(crate) line_delta: i64,
 }
 
-/// Record the changes in the pure text of headings that have undergone semantic validation. Updates are only performed when the changes occur in a single line, at the same level, and can be uniquely identified in the cache.
+/// 记录经行语义校验的标题纯文字变更；只有单行、同层级且能在缓存中唯一定位时才走原地更新。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HeadingTitleEdit {
     pub(crate) old_range: Range<usize>,
@@ -68,9 +64,8 @@ pub(crate) struct HeadingTitleEdit {
     pub(crate) title: String,
 }
 
-/// The minimum description of the migration of fold keys caused by repeated heading numbers or
-/// changes in heading text in the outline; the caller can synchronize the materialized blocks and
-/// fold states accordingly, avoiding the need to reconstruct all headings.
+/// 大纲中重复标题编号或标题文字变化引起折叠键迁移的最小描述；
+/// 调用方据此同步已物化块与折叠状态，避免重建全部标题。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct HeadingKeyUpdate {
     pub(super) record_id: u128,
@@ -93,7 +88,7 @@ struct NormalizedEdit {
     new_start: usize,
 }
 
-/// Normalize and validate the mutation map of the old coordinate system; any out-of-bounds, disordered, overlapping, or length mismatches should be returned to the fallback state.
+/// 归一化并校验旧坐标系的 mutation map；任何越界、乱序、重叠或长度失配都回退。
 fn normalize_mutation(
     old_len: usize,
     new_len: usize,
@@ -143,7 +138,7 @@ fn normalize_mutation(
 }
 
 fn read_snapshot_range(
-    snapshot: &DocumentSnapshot,
+    snapshot: &ResidentSnapshot,
     range: Range<usize>,
 ) -> Result<String, DerivedFallback> {
     snapshot
@@ -151,12 +146,10 @@ fn read_snapshot_range(
         .map_err(|_| DerivedFallback::SnapshotRead)
 }
 
-/// The original byte reading window is used to find the boundary of the ASCII line wrap context.
-/// The budget window may be located within Chinese/emoji code points, and it cannot use the strict
-/// character boundary `text_for_range` to read the entire window. Otherwise, the mixed-packed
-/// document will incorrectly fall back.
+/// 以原始字节读取窗口，用于寻找 ASCII 换行定位上下文边界；预算窗口可能切在中文/emoji
+/// 码点内部，不能用严格字符边界的 `text_for_range` 读整窗，否则实际混排文档会误回退。
 fn read_snapshot_window_bytes(
-    snapshot: &DocumentSnapshot,
+    snapshot: &ResidentSnapshot,
     range: Range<usize>,
 ) -> Result<Vec<u8>, DerivedFallback> {
     snapshot
@@ -164,9 +157,9 @@ fn read_snapshot_window_bytes(
         .map_err(|_| DerivedFallback::SnapshotRead)
 }
 
-/// Return the absolute offset of the last line wrap byte within the window; the window allows starting from within the UTF-8 code points.
+/// 返回窗口内最后一个换行字节的绝对偏移；窗口允许从 UTF-8 码点内部开始。
 fn window_last_newline(
-    snapshot: &DocumentSnapshot,
+    snapshot: &ResidentSnapshot,
     range: Range<usize>,
 ) -> Result<Option<usize>, DerivedFallback> {
     let start = range.start;
@@ -177,9 +170,9 @@ fn window_last_newline(
         .map(|position| start + position))
 }
 
-/// Return the absolute offset of the first line wrap byte within the window; the end of the window is allowed to stop within the UTF-8 code points.
+/// 返回窗口内第一个换行字节的绝对偏移；窗口末端允许停在 UTF-8 码点内部。
 fn window_first_newline(
-    snapshot: &DocumentSnapshot,
+    snapshot: &ResidentSnapshot,
     range: Range<usize>,
 ) -> Result<Option<usize>, DerivedFallback> {
     let start = range.start;
@@ -190,10 +183,9 @@ fn window_first_newline(
         .map(|position| start + position))
 }
 
-/// Align the offset that may fall within the multi-byte code point forward to the next valid
-/// character boundary. This ensures that the truncated window can still be safely used to construct
-/// strings for dependency analysis without losing context information.
-fn char_boundary_at_or_after(snapshot: &DocumentSnapshot, offset: usize) -> usize {
+/// 将可能落在多字节码点内部的偏移向前对齐到下一个合法字符边界，保证截断窗口
+/// 仍可安全构造用于依赖分析的字符串而不丢上下文判定。
+fn char_boundary_at_or_after(snapshot: &ResidentSnapshot, offset: usize) -> usize {
     let len = snapshot.len();
     if offset >= len {
         return len;
@@ -209,10 +201,9 @@ fn char_boundary_at_or_after(snapshot: &DocumentSnapshot, offset: usize) -> usiz
     offset.saturating_add(advance).min(len)
 }
 
-/// Align the offset that may fall within the multi-byte code point to the starting boundary of the
-/// current code point, thereby avoiding truncation when the window is used as the end point of the
-/// text range, and preventing strict character boundary errors.
-fn char_boundary_at_or_before(snapshot: &DocumentSnapshot, offset: usize) -> usize {
+/// 将可能落在多字节码点内部的偏移向后对齐到当前码点起始边界，避免截断窗口
+/// 作为文本范围端点时触发严格字符边界错误。
+fn char_boundary_at_or_before(snapshot: &ResidentSnapshot, offset: usize) -> usize {
     let len = snapshot.len();
     if offset >= len {
         return len;
@@ -236,15 +227,13 @@ fn char_boundary_at_or_before(snapshot: &DocumentSnapshot, offset: usize) -> usi
     offset
 }
 
-/// Incremental update of the total number of characters at the word boundary: Expand to both sides up to the stable line wrap boundary, only counting the affected segments.
+/// 在字素边界上增量更新字符总数：向两侧扩展到稳定换行边界，仅统计受影响段。
 ///
-/// Use line wrap as the permanent character boundary to prevent combined phonetic symbols, ZWJ
-/// emojis, or CRLF from being truncated on either side of the editing point. If a line wrap within
-/// the boundary cannot be found or if it exceeds the budget, the fallback will be returned. The
-/// caller will need to recalculate the entire process on the same snapshot.
+/// 使用换行作为永久字素边界，避免组合音标、ZWJ emoji 或 CRLF 在编辑点两侧被截断；
+/// 找不到界内换行或跨越预算时返回回退，由调用方在同一快照上完整重算。
 pub(crate) fn incremental_grapheme_count(
-    old_snapshot: &DocumentSnapshot,
-    new_snapshot: &DocumentSnapshot,
+    old_snapshot: &ResidentSnapshot,
+    new_snapshot: &ResidentSnapshot,
     old_count: usize,
     mutation: &DocumentMutationMap,
 ) -> Result<usize, DerivedFallback> {
@@ -307,10 +296,8 @@ pub(crate) fn incremental_grapheme_count(
         .ok_or(DerivedFallback::StaleContext)
 }
 
-/// The snapshot does not expose the Rope row index; instead, it retains the existing 16KB bounded
-/// row scanning mechanism. Additionally, the next row of the current row is also retrieved. The old
-/// implementation only returned the row being edited. Truncation and conservative fallback only
-/// occur when the row exceeds the budget or there is no line wrap.
+/// 快照未暴露 Rope 行索引；保留既有 16KB 有界行扫描，并顺带取出所在行下一行。
+/// 旧实现返回的已是编辑所在行本身；只有行超过预算或无换行时才会截断并触发保守回退。
 struct LineContext {
     text: String,
     next_line: Option<String>,
@@ -318,7 +305,7 @@ struct LineContext {
 }
 
 fn read_line_context(
-    snapshot: &DocumentSnapshot,
+    snapshot: &ResidentSnapshot,
     range: Range<usize>,
 ) -> Result<LineContext, DerivedFallback> {
     let len = snapshot.len();
@@ -378,18 +365,18 @@ fn read_line_context(
     })
 }
 
-/// Whether the reference/image reference definition is included in one line; only affects the diagnostic count, without triggering a full reconstruction.
+/// 一行内是否触及引用/图片引用定义语法；只影响诊断计数，不触发全量重建。
 fn line_touches_reference_syntax(line: &str) -> bool {
     line.contains("][") || line.contains("]:") || line.contains("![")
 }
 
-/// Reuse the existing fence parsing to determine whether editing may change the code block boundary (including 0-3 spaces of indent).
+/// 复用既有围栏解析判断编辑是否可能改变代码块边界（含 0-3 空格缩进）。
 fn is_code_fence_line(line: &str) -> bool {
     let trimmed = line.trim_start_matches(' ');
     line.len() - trimmed.len() <= 3 && BlockKind::parse_code_fence_opening(trimmed).is_some()
 }
 
-/// Reuses existing semantic parsing entries; string fields are allocated only when they are actually used in certain syntax contexts.
+/// 复用既有行语义解析入口；字符串字段仅在真正触达对应语法时才分配。
 #[derive(PartialEq, Eq)]
 enum HeadingFact {
     Atx(u8, String),
@@ -411,7 +398,7 @@ fn line_dependency_facts(line: &str, next_line: Option<&str>) -> LineDependencyF
         headings.push(HeadingFact::Atx(level, title));
     }
     if let Some(level) = BlockKind::parse_setext_underline(line) {
-        // Whether the underlined lines/separators form a setext heading with the previous line cannot be determined solely from this line. It is advisable to assume that the heading depends on touchpoints.
+        // 下划线/分隔线是否与上一行组成 Setext 标题无法仅凭本行确定，保守视为标题依赖触达。
         headings.push(HeadingFact::SetextUnderline(
             level,
             line.trim_end().to_owned(),
@@ -439,7 +426,7 @@ fn line_dependency_facts(line: &str, next_line: Option<&str>) -> LineDependencyF
     }
 }
 
-/// Changes in the indent at the beginning of a line may alter the ownership of code blocks/footnotes, and should be triggered only when necessary to ensure updates.
+/// 行首缩进变化可能改变代码块/脚注定义等块归属，保守触发依赖刷新。
 fn leading_indent_bytes(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
@@ -449,10 +436,8 @@ struct ChainDerivedUpdate {
     analysis: MutationAnalysis,
 }
 
-/// Determine whether the changes in the heading are merely variations in visible text at the same
-/// level or within the same heading. Changes in hierarchy, format, or Setext underlines should be
-/// considered structural changes, to avoid mistaking these changes for local text updates that
-/// require renumbering/reflow.
+/// 判断标题事实是否只是同一标题、同一层级的可见文字变化；层级、形态或 Setext 下划线变化
+/// 都保留为结构变化，避免把需要重新编号/重排的改动误当成局部文字更新。
 fn heading_title_change(old: &[HeadingFact], new: &[HeadingFact]) -> Option<(u8, String)> {
     let (level, new_title) = match (old, new) {
         ([HeadingFact::Atx(old_level, old_title)], [HeadingFact::Atx(new_level, new_title)])

@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gmark_application::settings::EditorFontStack;
+use gmark_config::EditorFontStack;
 use gmark_plugin_sdk::NoticeLevel;
 use gpui::{
     AppContext as _, Context, Focusable as _, ScrollStrategy, SharedString, TextSystem, Window,

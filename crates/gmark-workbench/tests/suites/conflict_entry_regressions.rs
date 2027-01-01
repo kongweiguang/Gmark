@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use gmark_document_core::{DocumentCapabilities, DocumentRevision, FormatId};
-use gmark_document_runtime::{DocumentId, FileIdentity};
+use gmark_document::{DocumentCapabilities, DocumentRevision, FormatId};
+use gmark_session::{DocumentId, FileIdentity};
 use gmark_ui::accessibility::PaneAccessibilityAction;
 use gmark_ui::i18n::I18nStrings;
 use gmark_workbench::chrome::StandardChromeSlot;

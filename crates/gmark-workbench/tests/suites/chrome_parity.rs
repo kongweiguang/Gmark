@@ -10,7 +10,7 @@
 
 use crate::common;
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gmark_workbench::{
     ChromeSnapshot, DocumentCommand, StatusBarContribution, WORKBENCH_TAB_STRIP_HEIGHT, Workbench,
@@ -148,7 +148,7 @@ fn document_sidebar_headers_and_mode_pickers_match_every_format() {
     assert_eq!(paged_md.title.as_ref(), "文档信息");
     assert_eq!(paged_md.icon, "icon/ui/info.svg");
 
-    use gmark_document_core::{DocumentMode, DocumentModeOption};
+    use gmark_document::{DocumentMode, DocumentModeOption};
     let picker_entries = |format: FormatId,
                           modes: &[(DocumentMode, &'static str)]|
      -> Vec<(String, &'static str, bool)> {

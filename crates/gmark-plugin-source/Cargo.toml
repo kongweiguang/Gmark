@@ -43,11 +43,9 @@ code-highlight-extra = [
 [dependencies]
 anyhow.workspace = true
 encoding_rs.workspace = true
-gmark-application = { path = "../gmark-application" }
+gmark-session = { path = "../gmark-session" }
 gmark-config = { path = "../gmark-config" }
 gmark-document = { path = "../gmark-document" }
-gmark-document-core = { path = "../gmark-document-core" }
-gmark-document-runtime = { path = "../gmark-document-runtime" }
 gmark-paged-document = { path = "../gmark-paged-document" }
 gmark-source-tools = { path = "../gmark-source-tools", default-features = false }
 gmark-ui = { path = "../gmark-ui", default-features = false }

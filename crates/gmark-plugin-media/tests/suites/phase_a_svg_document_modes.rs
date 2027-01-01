@@ -6,13 +6,13 @@
 #[allow(dead_code)]
 use crate::common;
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::{DocumentMode, FormatId, SourceSelection};
+use gmark_document::{DocumentMode, FormatId, SourceSelection};
 use gmark_plugin_media::{MediaPluginFactory, SvgViewMode};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DetachGuard, DocumentCommand, DocumentOpenRequest,
     DocumentPluginFactory as _, ExportPayload, SPLIT_VIEW_MAX_RATIO,
 };
+use gmark_session::OpenEntryPoint;
 use gpui::TestAppContext;
 
 const SAMPLE_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80">
@@ -159,7 +159,7 @@ fn svg_initial_view_honors_default_mode_and_image_exposes_preview_mode_capabilit
             svg_path.clone(),
             OpenEntryPoint::WorkspaceTree,
         );
-        split_req.initial_view = Some(gmark_document_core::DocumentViewId::split());
+        split_req.initial_view = Some(gmark_document::DocumentViewId::split());
         let split_item = factory
             .create_item(split_req, window, cx)
             .expect("svg split");
@@ -171,7 +171,7 @@ fn svg_initial_view_honors_default_mode_and_image_exposes_preview_mode_capabilit
             svg_path.clone(),
             OpenEntryPoint::SessionRestore,
         );
-        session_req.initial_view = Some(gmark_document_core::DocumentViewId::split());
+        session_req.initial_view = Some(gmark_document::DocumentViewId::split());
         session_req.view_state = Some(gmark_config::WorkspaceSessionPaneViewState {
             view_mode: Some("source".to_owned()),
             ..gmark_config::WorkspaceSessionPaneViewState::default()

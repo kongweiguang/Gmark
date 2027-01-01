@@ -10,7 +10,7 @@
 
 use crate::common;
 
-use gmark_document_core::{FormatId, SourceAnchor, SourceSelection};
+use gmark_document::{FormatId, SourceAnchor, SourceSelection};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory as _,
     PaneItemHandle as _,
@@ -28,13 +28,11 @@ fn read_all_bytes(doc: &SharedSourceDocument) -> Vec<u8> {
     snap.read_range(0..snap.len()).expect("read_all_bytes")
 }
 
-fn handle_document_id(
-    handle: &gmark_document_runtime::DocumentHandle,
-) -> gmark_document_runtime::DocumentId {
+fn handle_document_id(handle: &gmark_session::DocumentHandle) -> gmark_session::DocumentId {
     handle.lock().expect("lock document handle").document_id()
 }
 
-fn read_handle_bytes(handle: &gmark_document_runtime::DocumentHandle) -> Vec<u8> {
+fn read_handle_bytes(handle: &gmark_session::DocumentHandle) -> Vec<u8> {
     let controller = handle.lock().expect("lock document handle");
     let snap = controller.session().snapshot();
     snap.read_range(0..snap.len()).expect("read_all_bytes")
@@ -171,8 +169,8 @@ fn create_item_from_shared_lease_preserves_unicode_crlf_bom_selection_and_undo(
 
         // Restore round-trip verification for the selection (including clamping security when the document length exceeds the limit).
         let target_selection = SourceSelection {
-            anchor: SourceAnchor::new(3, gmark_document_core::SourceAffinity::After),
-            head: SourceAnchor::new(10, gmark_document_core::SourceAffinity::After),
+            anchor: SourceAnchor::new(3, gmark_document::SourceAffinity::After),
+            head: SourceAnchor::new(10, gmark_document::SourceAffinity::After),
         };
         item.restore_source_selection(target_selection, cx);
         assert_eq!(item.current_source_selection(cx), Some(target_selection));

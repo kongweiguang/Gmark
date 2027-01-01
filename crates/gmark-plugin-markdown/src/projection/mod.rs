@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use gmark_document::{DocumentSnapshot, Revision};
+use gmark_document::{ResidentSnapshot, Revision};
 
 pub mod block_rules;
 mod fallback_list;
@@ -30,14 +30,13 @@ pub use nodes::{
 pub use region_rules::parse_markdown_value;
 pub use scanner::{scan_projection_regions, scan_projection_regions_from_offset};
 
-/// These are recursive block nodes that do not contain GPUI entities. They can be fully constructed by background threads.
+/// 不含 GPUI Entity 的可递归块节点，可由后台线程完整构造。
 #[derive(Clone, Debug)]
 pub struct PreparedBlockNode {
     pub record: BlockRecord,
     pub children: Vec<PreparedBlockNode>,
-    /// The relative row range within the top-level projection area (0-based, right-open); after the
-    /// reuse area is translated, the consumer uniformly adds an area start point to restore the
-    /// absolute row number of the current document.
+    /// 所属顶层投影区域内的相对行范围（0-based，右开）；复用区域平移后
+    /// 消费方统一加区域起点还原当前文档绝对行号。
     pub source_lines: Option<Range<usize>>,
 }
 
@@ -62,19 +61,19 @@ impl PreparedBlockNode {
         }
     }
 
-    /// Assign a relative row range within the region to each node for parsing purposes; subsequent virtual replication will read the snapshot text based on this range.
+    /// 为解析节点附上所属区域内的相对行范围；后续虚拟复制按范围读取快照原文。
     pub fn with_source_lines(mut self, lines: Range<usize>) -> Self {
         self.source_lines = Some(lines);
         self
     }
 
-    /// Create leaf nodes with specified source code ranges, allowing nested sub-blocks such as lists/references to maintain precise source code boundaries.
+    /// 创建带源码行范围的叶节点，供列表/引用等嵌套子块保留精确源码区间。
     pub fn leaf_at(record: BlockRecord, lines: Range<usize>) -> Self {
         Self::leaf(record).with_source_lines(lines)
     }
 }
 
-/// The top-level Markdown area type obtained through backend scanning; this description only covers the boundary and does not include UI state information.
+/// 后台扫描得到的顶层 Markdown 区域类型；这里只描述边界，不持有 UI 状态。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectionRegionKind {
     Blank,
@@ -98,7 +97,7 @@ pub enum ProjectionRegionKind {
     Paragraph,
 }
 
-/// The continuous top-level area in the source code. The byte range uses UTF-8 offsets and does not include the line wrap after the area.
+/// 源码中的连续顶层区域。字节范围使用 UTF-8 偏移且不包含区域后的换行符。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectionRegion {
     pub kind: ProjectionRegionKind,
@@ -106,20 +105,20 @@ pub struct ProjectionRegion {
     pub bytes: Range<usize>,
 }
 
-/// The regional projection input that does not include GPUI Entities can be safely generated in background threads and reused incrementally.
+/// 不包含 GPUI Entity 的区域级投影输入，可安全在后台线程生成和增量复用。
 pub struct PreparedSplitProjection {
     pub revision: Revision,
     pub source: String,
     pub lines: Vec<String>,
     pub regions: Vec<ProjectionRegion>,
-    /// Corresponding one by one with regions; `None` indicates that the build for this region needs to be dropped during the UI installation phase.
+    /// 与 regions 一一对应；`None` 表示该区域需要在 UI 安装阶段回退构建。
     pub nodes: Vec<Option<Arc<[PreparedBlockNode]>>>,
-    /// The number of top-level regions that are directly reused from the previous revision, used for performance analysis and regression testing.
+    /// 从上一 revision 直接复用的顶层区域数量，用于性能诊断和回归测试。
     pub reused_prefix_regions: usize,
 }
 
 impl PreparedSplitProjection {
-    pub fn from_snapshot(snapshot: DocumentSnapshot) -> Self {
+    pub fn from_snapshot(snapshot: ResidentSnapshot) -> Self {
         let revision = snapshot.revision();
         let source = snapshot.text();
         let lines = source
@@ -138,13 +137,11 @@ impl PreparedSplitProjection {
         }
     }
 
-    /// Reuse the unchanged region prefix, and scan from the previous boundary of the affected area to the end of the text.
+    /// 复用未变化的区域前缀，并从受影响区域的前一个边界重新扫描到文末。
     ///
-    /// Markdown blocks may be affected by subsequent closing markers, so it's not possible to reuse
-    /// the same suffix. This approach ensures that the semantic correctness of the markup is
-    /// maintained, while also optimizing the editing process for long documents where multiple
-    /// sections need to be edited together.
-    pub fn from_snapshot_incremental(snapshot: DocumentSnapshot, previous: &Self) -> Self {
+    /// Markdown 块可能受后续闭合标记影响，因此不尝试复用后缀。该策略在保证
+    /// 闭合语义正确的前提下，优化长文档后半段的连续编辑。
+    pub fn from_snapshot_incremental(snapshot: ResidentSnapshot, previous: &Self) -> Self {
         let revision = snapshot.revision();
         let source = snapshot.text();
         let lines = source
@@ -175,7 +172,7 @@ impl PreparedSplitProjection {
         let rescan_line = previous.regions[rescan_region].lines.start;
         let rescan_byte = previous.regions[rescan_region].bytes.start;
 
-        // The rescan must start from the exact same source code prefix. Otherwise, the full scan will be retried.
+        // rescan 起点必须处于完全相同的源码前缀，否则退回全量扫描。
         if previous.source.get(..rescan_byte) != source.get(..rescan_byte)
             || rescan_line > lines.len()
         {

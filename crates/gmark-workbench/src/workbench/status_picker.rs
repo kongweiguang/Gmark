@@ -6,7 +6,7 @@
 //! (such as the narrow-window overflow menu or the legacy `open_language_picker`), so during rendering
 //! `sync_status_picker_runtime` idempotently backfills the search `TextInput` subscription and performs the one-time focus.
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_ui::text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions};
 use gpui::{
     AppContext as _, Context, Entity, Focusable as _, KeyDownEvent, SharedString, Subscription,

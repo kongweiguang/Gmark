@@ -379,7 +379,7 @@ impl MarkdownView {
             }
         }
         self.encoding_read_only_locked =
-            gmark_application::workflows::EncodingConversionGate::requires_confirmation(
+            gmark_session::workflows::EncodingConversionGate::requires_confirmation(
                 &self.document.encoding(),
             );
         self.sync_source_surface_from_shared(cx);

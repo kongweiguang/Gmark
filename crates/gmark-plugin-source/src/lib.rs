@@ -77,7 +77,7 @@ use gmark_config::{
     MAX_SNIPPET_EXPANDED_BYTES, SnippetEntry, SnippetScope, snippet_body_uses_selection,
     try_expand_snippet_body,
 };
-use gmark_document_core::{FormatId, SourceSelection};
+use gmark_document::{FormatId, SourceSelection};
 use gmark_plugin_sdk::{CommandDispatchResult, NoticeLevel};
 use gmark_source_tools::SourceLanguage;
 use gpui::{App, Context, Global, Window};

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
-use gmark_document_core::DEFAULT_DELIMITED_COLUMN_WINDOW;
+use gmark_document::DEFAULT_DELIMITED_COLUMN_WINDOW;
 use gmark_paged_document::{DelimitedIndex, DelimitedIndexOptions, SearchCancellation};
 use serde::{Deserialize, Serialize};
 

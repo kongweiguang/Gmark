@@ -1,7 +1,6 @@
 // @author kongweiguang
 
-use gmark_document::{Revision, SourceDocument, TextEdit, Transaction};
-use gmark_document_core::DocumentSnapshot;
+use gmark_document::{DocumentSnapshot, ResidentTransaction, Revision, SourceDocument, TextEdit};
 use gmark_paged_document::{FileSource, LineIndex, PagedDocument, PieceDocument};
 
 #[test]
@@ -19,7 +18,7 @@ fn resident_and_paged_snapshots_share_revision_range_and_edit_semantics() {
         .into();
 
     resident
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             Revision::INITIAL,
             vec![TextEdit::new(6..10, "BETA")],
         ))

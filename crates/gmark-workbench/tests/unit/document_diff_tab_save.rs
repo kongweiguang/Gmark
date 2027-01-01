@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::document_diff::{DiffScenario, DiffSnapshot};
-use gmark_document_runtime::DocumentId;
+use gmark_session::DocumentId;
 use std::path::Path;
 
 /// Capture output follows the existing budget: complete inputs produce a full diff, over-limit summaries downgrade directly to read-only and skip the full computation.

@@ -504,7 +504,7 @@ impl PreRenderedAssetProvider for ExportAssetProvider<'_> {
     }
 
     fn render_mermaid_svg(&self, source: &str) -> Option<String> {
-        let palette = crate::mermaid::MermaidPalette::from_export_theme(self.theme);
+        let palette = crate::mermaid_palette_from_export_theme(self.theme);
         crate::mermaid::render_mermaid_svg(source, palette).ok()
     }
 

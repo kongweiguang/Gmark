@@ -24,7 +24,7 @@ pub use delimited::{
     MAX_DELIMITED_RECORD_BYTES, apply_delimited_column_edit, serialize_delimited_record,
 };
 pub use encoding::{EncodedSavePlan, PreparedUtf8Source, prepare_utf8_source};
-pub use gmark_document_core::DocumentSnapshot;
+pub use gmark_document::DocumentSnapshot;
 pub use index::LineIndex;
 pub use json::{
     JsonIndex, JsonIndexOptions, JsonRootKind, validate_json_lines_cancellable,

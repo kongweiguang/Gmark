@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{DocumentMode, DocumentViewId};
+use gmark_document::{DocumentMode, DocumentViewId};
 use gmark_plugin_typst::{
     MAX_ZOOM, MIN_ZOOM, PAGE_GAP, PAGE_MARGIN, PT_TO_LPX, PageCacheKey, TYPST_STATE_PLUGIN_ID,
     TypstCompileCadence, TypstDefaultFit, TypstFitMode, TypstHostHooks, TypstPageCache,

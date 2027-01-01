@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use anyhow::Result;
-use gmark_document_core::TextEncoding;
+use gmark_document::TextEncoding;
 use gmark_plugin_sdk::workspace_commands::{
     parse_path_deleted_command, parse_path_renamed_command,
 };

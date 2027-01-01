@@ -6,8 +6,7 @@ use crate::common;
 
 use std::sync::{Arc, Mutex};
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, PaneItemEvent, PaneItemEventSink,
     PaneItemHandle as _, PaneItemId, SymbolNavigationRequest,
@@ -16,6 +15,7 @@ use gmark_plugin_source::{
     SourceOpenOptions, SourcePaneItemHandle, SourcePluginFactory, SourceSurfaceConfig,
     SourceSurfaceView,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_workbench::Workbench;
 use gpui::{
     AppContext as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,

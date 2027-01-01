@@ -13,8 +13,8 @@ use std::sync::{
 };
 
 use gmark_config::WorkspaceSession;
-use gmark_document_core::{DocumentCapabilities, DocumentRevision, FormatId, TextEncoding};
-use gmark_document_runtime::DocumentId;
+use gmark_document::{DocumentCapabilities, DocumentRevision, FormatId, TextEncoding};
+use gmark_session::DocumentId;
 use gmark_ui::text::TextInput;
 use gpui::{App, Bounds, Context, Entity, FocusHandle, Pixels, ScrollHandle, SharedString, Window};
 
@@ -261,7 +261,7 @@ pub(super) fn default_filename_for_format(format: Option<FormatId>, title: &str)
     let default_ext: String = match format.as_ref().map(FormatId::as_str) {
         None => "md".to_owned(),
         Some("jsonl") => "jsonl".to_owned(),
-        Some(raw) => gmark_document_core::FormatRegistry::builtin_default()
+        Some(raw) => gmark_document::FormatRegistry::builtin_default()
             .get(raw)
             .and_then(|descriptor| descriptor.extensions.first().map(|ext| ext.to_string()))
             .unwrap_or_else(|| "txt".to_owned()),

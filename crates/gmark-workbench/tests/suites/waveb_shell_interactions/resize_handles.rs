@@ -2,7 +2,7 @@
 
 //! Regression tests for the three kinds of resize-handle drags, editor-area minimum-width protection, and precise double-click reset.
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_workbench::{
     PaneSplitDirection, Workbench,
     chrome::StandardChromeSlot,

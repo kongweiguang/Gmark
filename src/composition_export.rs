@@ -654,7 +654,7 @@ fn extract_export_payload(item: &AnyPaneItem, selection_only: bool, cx: &App) ->
 }
 
 use gmark_config::{AttachmentDisplayMode, ImageDisplayMode, MediaDisplayPreferences};
-pub(crate) use gmark_infrastructure::export::{ExportMediaDisplay, ExportMediaMode, ExportOptions};
+pub(crate) use gmark_export::{ExportMediaDisplay, ExportMediaMode, ExportOptions};
 
 /// Map the configuration domain's `MediaDisplayPreferences` to the export domain's `ExportOptions`, so that HTML/PDF/PNG exports follow the user's media display preferences.
 pub(crate) fn export_options_from_media_display(

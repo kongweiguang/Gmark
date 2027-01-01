@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gmark_document_core::recovery_codec::{RecordKind, encode_record_payload};
+use gmark_document::recovery_codec::{RecordKind, encode_record_payload};
 
 use super::frame::{
     append_frames, atomic_write, encode_json_record, monotonic_timestamp, sampled_hash, utf8_chunks,
@@ -23,7 +23,7 @@ impl PagedRecoveryJournal {
     pub fn create(
         recovery_dir: impl AsRef<Path>,
         source: &FileSource,
-        encoding: gmark_document_core::TextEncoding,
+        encoding: gmark_document::TextEncoding,
     ) -> Result<Self, PagedDocumentError> {
         let recovery_dir = recovery_dir.as_ref();
         fs::create_dir_all(recovery_dir).map_err(|source| PagedDocumentError::Io {
@@ -75,7 +75,7 @@ impl PagedRecoveryJournal {
         &mut self,
         range: Range<u64>,
         replacement: &str,
-        group_id: gmark_document_core::TypingGroupId,
+        group_id: gmark_document::TypingGroupId,
         selection: Option<PagedRecoverySelection>,
         view_mode: &str,
     ) -> Result<(), PagedDocumentError> {
@@ -87,7 +87,7 @@ impl PagedRecoveryJournal {
         &mut self,
         range: Range<u64>,
         replacement: &str,
-        typing_group: Option<gmark_document_core::TypingGroupId>,
+        typing_group: Option<gmark_document::TypingGroupId>,
         selection: Option<PagedRecoverySelection>,
         view_mode: &str,
     ) -> Result<(), PagedDocumentError> {
@@ -132,7 +132,7 @@ impl PagedRecoveryJournal {
     /// disabled due to a single large paste operation.
     pub fn record_replace_batch(
         &mut self,
-        edits: &[gmark_document_core::SourceEdit],
+        edits: &[gmark_document::SourceEdit],
         selection: Option<PagedRecoverySelection>,
         view_mode: &str,
     ) -> Result<(), PagedDocumentError> {
@@ -227,26 +227,26 @@ impl PagedRecoveryJournal {
     }
 }
 
-impl gmark_document_core::RecoveryBackend for PagedRecoveryJournal {
+impl gmark_document::RecoveryBackend for PagedRecoveryJournal {
     fn record(
         &mut self,
-        record: &gmark_document_core::RecoveryRecord,
-    ) -> Result<(), gmark_document_core::PersistenceError> {
+        record: &gmark_document::RecoveryRecord,
+    ) -> Result<(), gmark_document::PersistenceError> {
         let view = record.view_id.as_str();
         let (transaction, typing_group) = match &record.action {
-            gmark_document_core::RecoveryAction::Transaction(transaction) => (transaction, None),
-            gmark_document_core::RecoveryAction::TypingTransaction {
+            gmark_document::RecoveryAction::Transaction(transaction) => (transaction, None),
+            gmark_document::RecoveryAction::TypingTransaction {
                 transaction,
                 group_id,
             } => (transaction, Some(*group_id)),
-            gmark_document_core::RecoveryAction::Undo => {
+            gmark_document::RecoveryAction::Undo => {
                 return self.record_undo(record.selection, view).map_err(|error| {
-                    gmark_document_core::PersistenceError::Recovery(error.to_string())
+                    gmark_document::PersistenceError::Recovery(error.to_string())
                 });
             }
-            gmark_document_core::RecoveryAction::Redo => {
+            gmark_document::RecoveryAction::Redo => {
                 return self.record_redo(record.selection, view).map_err(|error| {
-                    gmark_document_core::PersistenceError::Recovery(error.to_string())
+                    gmark_document::PersistenceError::Recovery(error.to_string())
                 });
             }
         };
@@ -256,9 +256,7 @@ impl gmark_document_core::RecoveryBackend for PagedRecoveryJournal {
         if transaction.edits.len() > 1 {
             return self
                 .record_replace_batch(&transaction.edits, record.selection, view)
-                .map_err(|error| {
-                    gmark_document_core::PersistenceError::Recovery(error.to_string())
-                });
+                .map_err(|error| gmark_document::PersistenceError::Recovery(error.to_string()));
         }
         let edit = &transaction.edits[0];
         match typing_group {
@@ -276,6 +274,6 @@ impl gmark_document_core::RecoveryBackend for PagedRecoveryJournal {
                 view,
             ),
         }
-        .map_err(|error| gmark_document_core::PersistenceError::Recovery(error.to_string()))
+        .map_err(|error| gmark_document::PersistenceError::Recovery(error.to_string()))
     }
 }

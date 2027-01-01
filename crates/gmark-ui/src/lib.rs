@@ -24,8 +24,8 @@ pub mod zoom_gesture;
 
 pub use controls::{centered_column_ratio, centered_column_width, ui_tooltip};
 pub use extensions::{
-    ExportTemplateManager, ExportTemplateReloadReport, OpenPolicyGlobal,
-    PREFERENCES_DEBOUNCE_DELAY, PreferencesFlushHandle, PreferencesStore, SnippetManager,
+    ExportTemplateManager, ExportTemplateReloadReport, PREFERENCES_DEBOUNCE_DELAY,
+    PreferencesFlushHandle, PreferencesStore, SnippetManager,
 };
 pub use fonts::{
     get_shared_font_database, shared_font_database_or_init, shared_system_font_families,

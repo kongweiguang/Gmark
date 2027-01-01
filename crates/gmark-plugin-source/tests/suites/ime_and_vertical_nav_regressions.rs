@@ -5,7 +5,7 @@
 
 use crate::common;
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_source::{SourceSurfaceConfig, SourceSurfaceView};
 use gmark_ui::actions::{FocusNext, FocusPrev, MoveLeft};
 use gmark_workbench::{CommandDispatchResult, DocumentCommand};

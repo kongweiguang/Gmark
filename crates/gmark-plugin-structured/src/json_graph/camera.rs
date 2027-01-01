@@ -3,7 +3,7 @@
 //! Viewport culling and camera fitting helpers for JSON Graph layouts.
 
 use crate::json_graph_model::JsonGraphProjection;
-use gmark_document_core::DocumentSnapshot;
+use gmark_document::DocumentSnapshot;
 use gpui::SharedString;
 
 use super::layout::{

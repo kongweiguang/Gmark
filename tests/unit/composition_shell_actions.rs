@@ -4,7 +4,7 @@
 //! 1. `shell:new_tab` / `shell:close_tab` / `shell:close_window` / `shell:about` take effect directly within the window's frame;
 //! 2. `apply_theme_appearance_to_manager` retains `Solarized` / `Nord` / custom packages completely. It serves as a safety fallback option only when the specified packages are missing.
 
-use gmark_document_core::{FormatId, LoadingPolicy};
+use gmark_document::{FormatId, LoadingPolicy};
 use gmark_ui::{
     theme::{ThemeAppearance, ThemeManager, ThemePalette},
     visual_preferences::VisualPreferencesManager,

@@ -10,19 +10,21 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
-use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService};
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{
+use gmark_document::{
     DocumentBackendKind, DocumentCapabilities, DocumentFormat, DocumentMode, DocumentModeOption,
     DocumentViewId, FormatId, FormatRegistry, LoadingPolicy, SourceSelection, TextEncoding,
 };
-use gmark_document_runtime::{DocumentHandle, DocumentId, DocumentLease, DocumentViewInstanceId};
 use gmark_paged_document::{OpenProbe, OpenStrategy, ProbeOptions};
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandContribution, CommandDispatchResult, CommandId, DetachGuard,
     DetachedPaneState, DiscardOutcome, DocumentCommand, DocumentEditBlock, DocumentOpenRequest,
     DocumentPluginFactory, ExportPayload, OutlineContribution, PaneItemEventSink, PaneItemHandle,
     PaneItemId, PanePersistencePolicy, PluginId, PreparedSave, SaveMode, StatusBarContribution,
+};
+use gmark_session::{
+    DocumentHandle, DocumentId, DocumentLease, DocumentPluginDescriptor, DocumentPluginRegistry,
+    DocumentService, DocumentViewInstanceId,
 };
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
 use gpui::{
@@ -200,7 +202,7 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
     fn acknowledge_bound_save(
         &self,
         target_path: &Path,
-        saved_revision: gmark_document_core::DocumentRevision,
+        saved_revision: gmark_document::DocumentRevision,
         cx: &mut App,
     ) {
         self.view.update(cx, |view, cx| {
@@ -263,8 +265,8 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
         self.view.read(cx).encoding()
     }
 
-    fn content_revision(&self, cx: &App) -> Option<gmark_document_core::DocumentRevision> {
-        Some(gmark_document_core::DocumentRevision(
+    fn content_revision(&self, cx: &App) -> Option<gmark_document::DocumentRevision> {
+        Some(gmark_document::DocumentRevision(
             self.view.read(cx).document().revision(),
         ))
     }

@@ -12,7 +12,7 @@ use crate::common;
 use std::sync::Arc;
 
 use gmark_config::{SnippetEntry, SnippetScope, SnippetSpec};
-use gmark_document_core::{FormatId, SourceSelection};
+use gmark_document::{FormatId, SourceSelection};
 use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand};
 use gmark_plugin_source::{
     SOURCE_INSERT_SNIPPET_COMMAND_PREFIX, SourceSnippetProvider, SourceSurfaceConfig,

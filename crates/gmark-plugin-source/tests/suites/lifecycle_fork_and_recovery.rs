@@ -11,12 +11,12 @@ use crate::common;
 
 use std::sync::Arc;
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_source::{
     SourceOpenOptions, SourcePluginFactory, SourceRecoveryJournal, retired_recovery_journal_path,
     retry_retired_recovery_artifacts, suppression_marker_path,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_workbench::{
     CloseRequestOutcome, DetachGuard, DiscardOutcome, DocumentOpenRequest, PaneItemHandle as _,
     PaneSplitDirection, PluginFactoryRegistry, Workbench,

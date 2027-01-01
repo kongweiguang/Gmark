@@ -5,13 +5,13 @@
 use std::borrow::Cow;
 
 use anyhow::{Result, bail};
-use gmark_application::{DocumentPluginDescriptor, OpenedPdfRoute};
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{DocumentCapabilities, DocumentViewId, FormatId, FormatRegistry};
+use gmark_document::{DocumentCapabilities, DocumentViewId, FormatId, FormatRegistry};
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandContribution, CommandId, DocumentCommand, DocumentOpenRequest,
     DocumentPluginFactory, PaneItemId, PluginId,
 };
+use gmark_session::{DocumentPluginDescriptor, OpenedPdfRoute};
 use gpui::{App, AppContext as _, Window};
 
 use crate::actions::PdfHostHooks;

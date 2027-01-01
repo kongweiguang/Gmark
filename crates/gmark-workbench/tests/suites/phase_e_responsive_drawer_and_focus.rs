@@ -10,8 +10,8 @@ use std::sync::{
 
 use anyhow::Result;
 use gmark_config::{ThemeAppearance, ThemePalette, WorkspaceSessionPaneViewState};
-use gmark_document_core::{DocumentCapabilities, FormatId};
-use gmark_document_runtime::DocumentId;
+use gmark_document::{DocumentCapabilities, FormatId};
+use gmark_session::DocumentId;
 use gmark_ui::{
     accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot},
     i18n::I18nManager,

@@ -4,10 +4,10 @@
 
 use std::path::PathBuf;
 
-use gmark_application::workflows::{
+use gmark_document::TextEncoding;
+use gmark_session::workflows::{
     CloseWorkflowPhase, EncodingConversionDecision, ExternalConflictDecision,
 };
-use gmark_document_core::TextEncoding;
 use gmark_ui::text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions};
 use gpui::{App, AppContext as _, Context, SharedString, Window};
 

@@ -1,80 +1,38 @@
 // @author kongweiguang
 
-//! Root-crate GPUI `Global` thin facade: composes `gmark_application::DocumentService` with infrastructure ports.
+//! 根包 GPUI `Global` 薄门面：组合 `gmark_session::DocumentService` 与本地探测/监视端口。
 //!
-//! All single-flight registry orchestration, 30-second probe single-flighting, Save As anti-overwrite placeholders, and watcher lifecycle have been sunk into
-//! `gmark-application`; this module only provides GPUI `Global` binding and `gmark-infrastructure` port bridging.
+//! 全部单飞注册表编排、30 秒探测单飞、Save As 防覆盖占位与监视器生命周期均已下沉至
+//! `gmark-session`；本模块仅提供 GPUI `Global` 绑定与带性能埋点的本地探测端口桥接。
 
 #[cfg(test)]
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::thread;
 #[cfg(test)]
 use std::time::Duration;
 
-use futures::StreamExt as _;
-use futures::channel::mpsc::{UnboundedReceiver, unbounded};
-use gmark_document_core::LoadingPolicy;
-use gmark_document_runtime::DocumentId;
-#[cfg(test)]
-use gmark_document_runtime::{DocumentHandle, DocumentRegistry};
+use gmark_document::LoadingPolicy;
 use gmark_paged_document::OpenProbe;
 #[cfg(test)]
 use gmark_paged_document::PreparedUtf8Source;
-use gpui::{App, Global};
-
 #[cfg(test)]
-pub(crate) use gmark_application::DocumentServiceError;
-use gmark_application::{DocumentProbePort, FileWatchHandle, FileWatchSignal, FileWatcherPort};
+pub(crate) use gmark_session::DocumentServiceError;
+#[cfg(test)]
+use gmark_session::{DocumentHandle, DocumentRegistry};
+use gmark_session::{DocumentId, DocumentProbePort};
+use gpui::{App, Global};
 
 mod conflict_diff_port;
 mod conflict_host;
-#[path = "document_service_types.rs"]
-mod types;
 
-pub(crate) use types::{ResidentMarkdownSource, SharedResidentOpen};
+pub(crate) use gmark_session::{ResidentMarkdownSource, SharedResidentOpen};
 #[cfg(test)]
-pub(crate) use types::{SaveAsTargetReservation, SharedDocumentHostOpen, SharedExistingOpen};
+pub(crate) use gmark_session::{
+    SaveAsTargetReservation, SharedDocumentHostOpen, SharedExistingOpen,
+};
 
-struct InfraFileWatchHandle {
-    _guard: gmark_infrastructure::file_watch::FileWatchGuard,
-}
-
-impl FileWatchHandle for InfraFileWatchHandle {}
-
-/// Adapt the `gmark-infrastructure` debounced file watcher into `gmark-application`'s pure `FileWatcherPort`.
-struct InfraFileWatcherPort;
-
-impl FileWatcherPort for InfraFileWatcherPort {
-    fn start_watch(
-        &self,
-        path: PathBuf,
-    ) -> anyhow::Result<(Box<dyn FileWatchHandle>, UnboundedReceiver<FileWatchSignal>)> {
-        let (guard, mut infra_receiver) = gmark_infrastructure::file_watch::start_file_watch(path)?;
-        let (sender, receiver) = unbounded();
-        thread::spawn(move || {
-            futures::executor::block_on(async move {
-                while let Some(signal) = infra_receiver.next().await {
-                    let mapped = match signal {
-                        gmark_infrastructure::file_watch::FileWatchSignal::Changed => {
-                            FileWatchSignal::Changed
-                        }
-                        gmark_infrastructure::file_watch::FileWatchSignal::Error(detail) => {
-                            FileWatchSignal::Error(detail)
-                        }
-                    };
-                    if sender.unbounded_send(mapped).is_err() {
-                        break;
-                    }
-                }
-            });
-        });
-        Ok((Box::new(InfraFileWatchHandle { _guard: guard }), receiver))
-    }
-}
-
-/// Adapt the root crate's performance-instrumented `probe_document_with_policy` into `DocumentProbePort`.
+/// 将根包带性能埋点的 `probe_document_with_policy` 适配为 `DocumentProbePort`。
 struct InfraDocumentProbePort;
 
 impl DocumentProbePort for InfraDocumentProbePort {
@@ -83,10 +41,10 @@ impl DocumentProbePort for InfraDocumentProbePort {
     }
 }
 
-/// GPUI `Global` thin wrapper of the process-wide document service.
+/// 进程级文档服务的 GPUI `Global` 薄包装。
 #[derive(Clone)]
 pub(crate) struct DocumentService {
-    inner: gmark_application::DocumentService,
+    inner: gmark_session::DocumentService,
     diff_state: Arc<conflict_host::DiffHostState>,
 }
 
@@ -99,18 +57,18 @@ impl Default for DocumentService {
 }
 
 impl DocumentService {
-    /// Compose the `gmark-application` document service with real OS watch/probe ports.
+    /// 组合 `gmark-session` 文档服务与真实 OS 监视/探测端口。
     pub(crate) fn new() -> Self {
         Self {
-            inner: gmark_application::DocumentService::with_ports(
-                Arc::new(InfraFileWatcherPort),
+            inner: gmark_session::DocumentService::with_ports(
+                Arc::new(gmark_session::LocalFileWatcherPort),
                 Arc::new(InfraDocumentProbePort),
             ),
             diff_state: Arc::new(conflict_host::DiffHostState::default()),
         }
     }
 
-    /// Install the global document service and conflict-safe port handles into the GPUI application context.
+    /// 在 GPUI 应用上下文中安装全局文档服务与冲突安全端口句柄。
     pub(crate) fn init(cx: &mut App) {
         let service = Self::new();
         let conflict_host = Arc::new(conflict_host::RootConflictHost::new(
@@ -128,44 +86,42 @@ impl DocumentService {
         ));
     }
 
-    /// Record a recovery comparison seed; both the shared wrapper layer and the Paged recovery window entry register original file paths through this.
+    /// 记录恢复对比种子；共享包装层与 Paged 恢复窗口入口都经此登记原文件路径。
     pub(crate) fn record_recovery_seed(&self, document_id: DocumentId, file_path: PathBuf) {
         if let Err(error) = self.diff_state.record_recovery(document_id, file_path) {
             eprintln!("failed to record recovery diff seed: {error}");
         }
     }
 
-    /// Return the underlying pure application-layer `gmark_application::DocumentService`, letting the composition root and `OpenRouter` share the same registry and watcher.
-    pub(crate) fn inner(&self) -> &gmark_application::DocumentService {
+    /// 返回底层纯应用层 `gmark_session::DocumentService`，供组合根与 `OpenRouter` 共享同一注册表与监视器。
+    pub(crate) fn inner(&self) -> &gmark_session::DocumentService {
         &self.inner
     }
 
-    /// Return a reference to the process-wide shared `DocumentRegistry`.
+    /// 返回进程级共享 `DocumentRegistry` 引用。
     #[cfg(test)]
     pub(crate) fn registry(cx: &App) -> Arc<DocumentRegistry> {
         cx.global::<Self>().inner.registry_arc()
     }
 
-    /// Delegate to the pure application-layer service to claim an atomic placeholder for a Save As target path.
+    /// 委托纯应用层服务为 Save As 目标路径申请原子占位。
     #[cfg(test)]
     pub(crate) fn reserve_save_as_target(
         &self,
         source: &DocumentHandle,
         path: impl AsRef<Path>,
-    ) -> Result<SaveAsTargetReservation, gmark_application::DocumentServiceError> {
-        self.inner
-            .reserve_save_as_target(source, path)
-            .map(SaveAsTargetReservation::from_app)
+    ) -> Result<SaveAsTargetReservation, gmark_session::DocumentServiceError> {
+        self.inner.reserve_save_as_target(source, path)
     }
 
-    /// Delegate to the pure application-layer service to perform single-flight probing.
+    /// 委托纯应用层服务执行单飞探测。
     #[cfg(test)]
     pub(crate) fn probe_file<F, E>(
         &self,
         path: impl AsRef<Path>,
         policy: LoadingPolicy,
         loader: F,
-    ) -> Result<OpenProbe, gmark_application::DocumentServiceError>
+    ) -> Result<OpenProbe, gmark_session::DocumentServiceError>
     where
         F: FnOnce(&Path, LoadingPolicy) -> Result<OpenProbe, E>,
         E: fmt::Display,
@@ -180,7 +136,7 @@ impl DocumentService {
         policy: LoadingPolicy,
         deadline: Duration,
         loader: F,
-    ) -> Result<OpenProbe, gmark_application::DocumentServiceError>
+    ) -> Result<OpenProbe, gmark_session::DocumentServiceError>
     where
         F: FnOnce(&Path, LoadingPolicy) -> Result<OpenProbe, E>,
         E: fmt::Display,
@@ -189,26 +145,22 @@ impl DocumentService {
             .probe_file_with_deadline(path, policy, deadline, loader)
     }
 
-    /// Delegate to the pure application-layer service to open a resident Markdown file.
+    /// 委托纯应用层服务打开常驻 Markdown 文件。
     #[cfg(test)]
     pub(crate) fn open_resident_file<F, E>(
         &self,
         path: impl AsRef<Path>,
         policy: LoadingPolicy,
         loader: F,
-    ) -> Result<SharedResidentOpen, gmark_application::DocumentServiceError>
+    ) -> Result<SharedResidentOpen, gmark_session::DocumentServiceError>
     where
         F: FnOnce(&Path, LoadingPolicy) -> Result<ResidentMarkdownSource, E>,
         E: fmt::Display,
     {
-        self.inner
-            .open_resident_file(path, policy, |normalized, loading| {
-                loader(normalized, loading).map(|source| source.inner)
-            })
-            .map(SharedResidentOpen::from_app)
+        self.inner.open_resident_file(path, policy, loader)
     }
 
-    /// Delegate to the pure application-layer service to open structured or paged host documents.
+    /// 委托纯应用层服务打开结构化或分页宿主文档。
     #[cfg(test)]
     pub(crate) fn open_document_host<F, E>(
         &self,
@@ -216,17 +168,15 @@ impl DocumentService {
         probe: OpenProbe,
         policy: LoadingPolicy,
         loader: F,
-    ) -> Result<SharedDocumentHostOpen, gmark_application::DocumentServiceError>
+    ) -> Result<SharedDocumentHostOpen, gmark_session::DocumentServiceError>
     where
         F: FnOnce(&Path, &OpenProbe, LoadingPolicy) -> Result<PreparedUtf8Source, E>,
         E: fmt::Display,
     {
-        self.inner
-            .open_document_host(path, probe, policy, loader)
-            .map(SharedDocumentHostOpen::from_app)
+        self.inner.open_document_host(path, probe, policy, loader)
     }
 
-    /// Delegate to the pure application-layer service to open a large-file paged host document.
+    /// 委托纯应用层服务打开大文件分页宿主文档。
     #[cfg(test)]
     pub(crate) fn open_paged<F, E>(
         &self,
@@ -234,39 +184,32 @@ impl DocumentService {
         probe: OpenProbe,
         policy: LoadingPolicy,
         loader: F,
-    ) -> Result<SharedDocumentHostOpen, gmark_application::DocumentServiceError>
+    ) -> Result<SharedDocumentHostOpen, gmark_session::DocumentServiceError>
     where
         F: FnOnce(&Path, &OpenProbe, LoadingPolicy) -> Result<PreparedUtf8Source, E>,
         E: fmt::Display,
     {
-        self.inner
-            .open_paged(path, probe, policy, loader)
-            .map(SharedDocumentHostOpen::from_app)
+        self.inner.open_paged(path, probe, policy, loader)
     }
 
-    /// Delegate to the pure application-layer service to register or reuse an unnamed Markdown document.
+    /// 委托纯应用层服务注册或复用未命名 Markdown 文档。
     #[cfg(test)]
     pub(crate) fn open_untitled(
         &self,
         document_id: Option<DocumentId>,
         source: ResidentMarkdownSource,
-    ) -> Result<SharedResidentOpen, gmark_application::DocumentServiceError> {
-        self.inner
-            .open_untitled(document_id, source.inner)
-            .map(SharedResidentOpen::from_app)
+    ) -> Result<SharedResidentOpen, gmark_session::DocumentServiceError> {
+        self.inner.open_untitled(document_id, source)
     }
 
-    /// Delegate to the pure application-layer service to register a crash-recovery document, recording the original file path for recovery-comparison UI capture.
+    /// 委托纯应用层服务注册崩溃恢复文档，并记录原文件路径供恢复对比 UI 捕获。
     pub(crate) fn open_recovery(
         &self,
         document_id: DocumentId,
         source: ResidentMarkdownSource,
-    ) -> Result<SharedResidentOpen, gmark_application::DocumentServiceError> {
-        let recovery_path = source.inner.file_identity.path.clone();
-        let opened = self
-            .inner
-            .open_recovery(document_id, source.inner)
-            .map(SharedResidentOpen::from_app)?;
+    ) -> Result<SharedResidentOpen, gmark_session::DocumentServiceError> {
+        let recovery_path = source.file_identity.path.clone();
+        let opened = self.inner.open_recovery(document_id, source)?;
         self.record_recovery_seed(document_id, recovery_path);
         Ok(opened)
     }
@@ -282,14 +225,14 @@ impl DocumentService {
     }
 }
 
-/// Probes a document via `gmark-infrastructure` and emits the root perf trace.
+/// Probes a document via `gmark-session` and emits the root perf trace.
 pub(crate) fn probe_document_with_policy(
     path: &Path,
     loading: LoadingPolicy,
 ) -> anyhow::Result<OpenProbe> {
     let probe_started = crate::perf::start();
     let (probe, profile, plan) =
-        gmark_infrastructure::document_io::probe_document_plan(path, loading)?;
+        gmark_session::io::document_io::probe_document_plan(path, loading)?;
     if let Some(started) = probe_started {
         crate::perf::emit_document(
             "document_open_plan",
@@ -306,7 +249,7 @@ pub(crate) fn probe_document_with_policy(
 
 #[cfg(test)]
 pub(crate) fn dispatch_external_conflict(handle: &DocumentHandle, path: &Path) {
-    gmark_application::dispatch_external_conflict(handle, path);
+    gmark_session::dispatch_external_conflict(handle, path);
 }
 
 #[cfg(test)]
@@ -316,7 +259,7 @@ pub(crate) fn process_external_change(
     probe: Option<&OpenProbe>,
 ) -> Result<bool, String> {
     let prober = InfraDocumentProbePort;
-    gmark_application::process_external_change(handle, path, probe, &prober)
+    gmark_session::process_external_change(handle, path, probe, &prober)
 }
 
 #[cfg(test)]

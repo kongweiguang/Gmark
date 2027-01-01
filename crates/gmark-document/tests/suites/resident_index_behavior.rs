@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use gmark_document::{DocumentSnapshot, Revision, SourceDocument, TextEdit, Transaction};
+use gmark_document::{ResidentSnapshot, ResidentTransaction, Revision, SourceDocument, TextEdit};
 
 /// Builds reference line ranges from LF source, always with a sentinel final line to cover empty files and trailing newlines.
 fn reference_line_ranges(text: &str) -> Vec<Range<u64>> {
@@ -68,10 +68,10 @@ fn assert_document_matches_reference(document: &SourceDocument, expected: &str) 
 fn line_index_and_structural_units_follow_multi_edit_history() {
     let mut document = SourceDocument::new("甲🙂|,{}\t[]\r\na\n");
     let mut expected = String::from("甲🙂|,{}\t[]\na\n");
-    let initial: DocumentSnapshot = document.snapshot();
+    let initial: ResidentSnapshot = document.snapshot();
     assert_document_matches_reference(&document, &expected);
 
-    let transaction = Transaction::new(
+    let transaction = ResidentTransaction::new(
         Revision::INITIAL,
         vec![
             TextEdit::new(0..3, "表[p]"),
@@ -86,7 +86,7 @@ fn line_index_and_structural_units_follow_multi_edit_history() {
     assert_document_matches_reference(&document, &expected);
     assert!(!document.content_matches_snapshot(&initial));
 
-    let edited: DocumentSnapshot = document.snapshot();
+    let edited: ResidentSnapshot = document.snapshot();
     assert!(document.undo().expect("undo").is_some());
     assert_document_matches_reference(&document, "甲🙂|,{}\t[]\na\n");
     assert!(document.content_matches_snapshot(&initial));
@@ -101,14 +101,14 @@ fn convergent_edit_matches_snapshot_through_exact_fallback() {
     let mut document = SourceDocument::new("alpha beta");
     let initial = document.snapshot();
     document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             Revision::INITIAL,
             vec![TextEdit::new(0..5, "X")],
         ))
         .expect("diverge");
     assert!(!document.content_matches_snapshot(&initial));
     document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             document.revision(),
             vec![TextEdit::new(0..1, "alpha")],
         ))
@@ -123,7 +123,7 @@ fn lightweight_metrics_collision_falls_back_to_exact_comparison() {
     let mut document = SourceDocument::new("ab");
     let initial = document.snapshot();
     document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             Revision::INITIAL,
             vec![TextEdit::new(0..2, "ba")],
         ))
@@ -131,7 +131,7 @@ fn lightweight_metrics_collision_falls_back_to_exact_comparison() {
     assert_eq!(document.structural_units(), 0);
     assert!(!document.content_matches_snapshot(&initial));
     document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             document.revision(),
             vec![TextEdit::new(0..2, "ab")],
         ))
@@ -207,7 +207,7 @@ fn randomized_source_edits_match_reference_line_and_metrics_model() {
             let replacement = ALPHABET[(next() as usize) % ALPHABET.len()];
             let start = boundaries[start_index];
             let end = boundaries[end_index];
-            let transaction = Transaction::new(
+            let transaction = ResidentTransaction::new(
                 document.revision(),
                 vec![TextEdit::new(start..end, replacement)],
             );

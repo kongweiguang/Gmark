@@ -16,14 +16,14 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentViewId, FormatId,
 };
-use gmark_document_runtime::DocumentLease;
 use gmark_plugin_sdk::{
     ExportPayload, PaneItemEvent, PaneItemId, SPLIT_VIEW_DEFAULT_RATIO, SplitViewHost,
 };
 use gmark_plugin_source::{SharedSourceDocument, SourceSurfaceConfig, SourceSurfaceView};
+use gmark_session::DocumentLease;
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, WeakEntity, Window,

@@ -9,14 +9,14 @@
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     Block, BlockEvent, BlockKind, CrossBlockSelection, MarkdownEditorSettings, MarkdownOpenOptions,
     MarkdownPluginFactory, MarkdownView, MarkdownViewMode, SharedMarkdownViewState,
     SharedRenderAssetManager, build_editor_context_menu_items,
 };
 use gmark_plugin_sdk::PaneItemEvent;
+use gmark_session::OpenEntryPoint;
 use gmark_ui::actions::{Paste, install_keybindings};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;

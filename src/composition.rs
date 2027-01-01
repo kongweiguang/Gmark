@@ -30,8 +30,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 use anyhow::Result;
-use gmark_application::{DocumentPluginRegistry, OpenEntryPoint, OpenRouter};
-use gmark_document_core::{FormatRegistry, LoadingPolicy};
+use gmark_document::{FormatRegistry, LoadingPolicy};
 use gmark_plugin_markdown::{
     MarkdownOpenOptions, SharedMarkdownViewState, SharedRenderAssetManager,
     WorkspaceMarkdownProvider,
@@ -40,6 +39,8 @@ use gmark_plugin_media::{MediaHostHooks, StdSystemActionPort};
 use gmark_plugin_source::SourceOpenOptions;
 use gmark_plugin_structured::StructuredOpenOptions;
 use gmark_plugin_typst::{TypstHostHooks, TypstRuntimePreferences, TypstWorkspaceRootProvider};
+use gmark_session::io::document_io::LocalDocumentIo;
+use gmark_session::{DocumentPluginRegistry, OpenEntryPoint, OpenRouter};
 use gmark_workbench::chrome::{CommandPaletteView, QuickOpenView};
 use gmark_workbench::workspace::{
     WorkspaceOpenResult, WorkspacePathOpen, WorkspaceSidebarSlot, WorkspaceSidebarView,
@@ -65,9 +66,9 @@ use lifecycle_wiring::{
 #[cfg(not(target_os = "macos"))]
 use ports::build_menu_bar;
 use ports::{
-    ChromeSlotInputs, CompositionProbePort, CompositionReaderPort, SystemTrashPort,
-    build_chrome_slot, build_quick_open_view, build_shell_action_callback,
-    classify_local_link_support, collect_quick_open_candidates, open_local_resource_with_notice,
+    ChromeSlotInputs, CompositionProbePort, SystemTrashPort, build_chrome_slot,
+    build_quick_open_view, build_shell_action_callback, classify_local_link_support,
+    collect_quick_open_candidates, open_local_resource_with_notice,
     sync_active_file_path_to_sidebar,
 };
 use update_wiring::{
@@ -141,7 +142,7 @@ impl DesktopComposition {
                 &plugins,
                 document_service.inner().clone(),
                 Arc::new(CompositionProbePort),
-                Arc::new(CompositionReaderPort),
+                Arc::new(LocalDocumentIo),
             )
             .with_default_view_modes(default_modes),
         );
@@ -222,11 +223,11 @@ impl DesktopComposition {
                 let Some(path) = req.path else { return };
                 let _ = switch_wb.update(cx, |wb, cx| {
                     let mut open = gmark_workbench::DocumentOpenRequest::for_path(
-                        gmark_document_core::FormatId::PLAIN_TEXT,
+                        gmark_document::FormatId::PLAIN_TEXT,
                         path,
-                        gmark_application::OpenEntryPoint::WorkspaceTree,
+                        OpenEntryPoint::WorkspaceTree,
                     );
-                    open.initial_view = Some(gmark_document_core::DocumentViewId::source());
+                    open.initial_view = Some(gmark_document::DocumentViewId::source());
                     let _ = wb.open_document(open, None, window, cx);
                 });
             },

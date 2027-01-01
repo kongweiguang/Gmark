@@ -13,7 +13,7 @@ use crate::common;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_workbench::{PaneId, PaneItemEvent, PaneItemHandle as _, PaneSplitDirection, Workbench};
 use gpui::TestAppContext;
 

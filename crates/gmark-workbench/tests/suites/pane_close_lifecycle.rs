@@ -7,7 +7,7 @@
 
 use crate::common;
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_workbench::{
     CloseRequestOutcome, CloseStepOutcome, DetachGuard, PaneError, PaneSplitDirection, Workbench,
 };

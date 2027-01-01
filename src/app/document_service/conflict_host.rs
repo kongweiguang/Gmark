@@ -16,16 +16,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gmark_application::DocumentService as AppDocumentService;
-use gmark_document_core::{
+use gmark_document::{
     DocumentBackendKind, DocumentFormat, DocumentRevision, DocumentSnapshot, LoadingPolicy,
     OpenPolicyResolver, SourceEdit, SourceSelection, TextEncoding, Transaction,
-};
-use gmark_document_runtime::{
-    ControllerError, DocumentCommand, DocumentController, DocumentHandle, DocumentId,
-    DocumentLease, DocumentRegistryKey, DocumentSaveSnapshot, DocumentSession, DocumentStore,
-    DocumentViewInstanceId, ExternalConflictReason, FileIdentity, ResidentDocument,
-    SaveAsReserveOutcome, SaveFailureCode, diff_to_source_edits, normalize_external_text,
 };
 use gmark_paged_document::{
     FileSource, LineIndex, OpenProbe, OpenStrategy, PagedDocument, PagedDocumentError,
@@ -33,6 +26,13 @@ use gmark_paged_document::{
 };
 use gmark_plugin_markdown::MarkdownRecoveryCheckpointState;
 use gmark_plugin_source::SharedRecoveryState;
+use gmark_session::{
+    ControllerError, DocumentCommand, DocumentController, DocumentHandle, DocumentId,
+    DocumentLease, DocumentRegistryKey, DocumentSaveSnapshot,
+    DocumentService as AppDocumentService, DocumentSession, DocumentStore, DocumentViewInstanceId,
+    ExternalConflictReason, FileIdentity, ResidentDocument, SaveAsReserveOutcome, SaveFailureCode,
+    diff_to_source_edits, normalize_external_text,
+};
 use gmark_workbench::contracts::{
     ConflictExpected, ConflictHost, ConflictKind, ConflictObservation, ConflictWriteError,
 };

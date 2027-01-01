@@ -64,7 +64,7 @@ pub(super) fn normalize_raw_edits(
 /// the calculation of the projection's internal range or the reading of the snapshot, and no
 /// silence will be applied.
 pub(super) fn read_snapshot_range(
-    snapshot: &DocumentSnapshot,
+    snapshot: &ResidentSnapshot,
     range: Range<usize>,
     budget: &mut ScanBudget,
     boundary_is_mutation: bool,

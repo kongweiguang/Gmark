@@ -400,7 +400,7 @@ fn loading_preferences_apply_valid_overrides_and_ignore_invalid_values() {
     }
     .policy()
     .effective_limits();
-    assert_eq!(fallback, gmark_document_core::DEFAULT_LOADING_LIMITS);
+    assert_eq!(fallback, gmark_document::DEFAULT_LOADING_LIMITS);
 
     let valid_preferences = DocumentLoadingPreferences {
         max_resident_mib: Some(24),

@@ -8,18 +8,18 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use anyhow::{Result, bail};
-use gmark_document::LineEnding;
-use gmark_document_core::{
-    DocumentBackendKind, DocumentRevision, DocumentSnapshot, LoadingPolicy, OpenPolicyResolver,
-    SourceAffinity, SourceEdit, SourceSelection, TextEncoding, Transaction, TypingGroupId,
-};
-use gmark_document_runtime::{
-    ControllerError, DocumentCommand as RuntimeCommand, DocumentEvent, DocumentId,
-    DocumentSaveSnapshot, DocumentSession, DocumentStore, ExternalConflictReason,
-    ExternalSyncResolution, FileIdentity, ResidentDocument, SaveFailureCode, TransactionId,
+use gmark_document::{
+    DocumentBackendKind, DocumentRevision, DocumentSnapshot, LineEnding, LoadingPolicy,
+    OpenPolicyResolver, SourceAffinity, SourceEdit, SourceSelection, TextEncoding, Transaction,
+    TypingGroupId,
 };
 use gmark_paged_document::{
     FileSource, LineIndex, OpenProbe, OpenStrategy, PagedDocument, prepare_utf8_source,
+};
+use gmark_session::{
+    ControllerError, DocumentCommand as RuntimeCommand, DocumentEvent, DocumentId,
+    DocumentSaveSnapshot, DocumentSession, DocumentStore, ExternalConflictReason,
+    ExternalSyncResolution, FileIdentity, ResidentDocument, SaveFailureCode, TransactionId,
 };
 
 use super::SharedSourceDocument;

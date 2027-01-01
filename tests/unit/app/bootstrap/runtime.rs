@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gmark_update_core::{ApplyPlanV1, ApplyPlanV2, write_apply_plan, write_apply_plan_v2};
+use gmark_updater::{ApplyPlanV1, ApplyPlanV2, write_apply_plan, write_apply_plan_v2};
 
 use self::test_tempfile as tempfile;
 use super::{take_update_acknowledgement, write_update_acknowledgement};
@@ -145,7 +145,7 @@ fn external_v2_install_binding_can_be_checked_with_an_explicit_target_fixture() 
     let root = tempfile::tempdir().unwrap();
     let acknowledgement_path = v2_active_transaction(root.path());
     let transaction = acknowledgement_path.parent().unwrap();
-    let plan = gmark_update_core::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
+    let plan = gmark_updater::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
     let install_root = root.path().join("installed-gmark");
     let target = if cfg!(target_os = "windows") {
         install_root.join("gmark.exe")
@@ -164,12 +164,11 @@ fn external_v2_acknowledgement_writes_only_startup_ack() {
     let updates_root = tempfile::tempdir().unwrap();
     let acknowledgement_path = v2_active_transaction(old_root.path());
     let transaction = acknowledgement_path.parent().unwrap();
-    let plan = gmark_update_core::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
-    let result_path = transaction.join(gmark_update_core::ApplyPlanV2::RESULT_FILE_NAME);
-    let progress_path = transaction.join(gmark_update_core::ApplyPlanV2::PROGRESS_FILE_NAME);
-    let helper_log_path = transaction.join(gmark_update_core::ApplyPlanV2::HELPER_LOG_FILE_NAME);
-    let installer_log_path =
-        transaction.join(gmark_update_core::ApplyPlanV2::INSTALLER_LOG_FILE_NAME);
+    let plan = gmark_updater::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
+    let result_path = transaction.join(gmark_updater::ApplyPlanV2::RESULT_FILE_NAME);
+    let progress_path = transaction.join(gmark_updater::ApplyPlanV2::PROGRESS_FILE_NAME);
+    let helper_log_path = transaction.join(gmark_updater::ApplyPlanV2::HELPER_LOG_FILE_NAME);
+    let installer_log_path = transaction.join(gmark_updater::ApplyPlanV2::INSTALLER_LOG_FILE_NAME);
     for path in [
         &result_path,
         &progress_path,
@@ -211,8 +210,7 @@ fn external_v2_acknowledgement_rejects_version_and_install_binding_mismatches() 
     let updates_root = tempfile::tempdir().unwrap();
     let acknowledgement_path = v2_active_transaction(old_root.path());
     let transaction = acknowledgement_path.parent().unwrap();
-    let mut plan =
-        gmark_update_core::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
+    let mut plan = gmark_updater::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
     let target = plan.target_path.clone();
     plan.target_version = "1.2.0".to_owned();
     rewrite_v2_plan(transaction, &plan);
@@ -261,8 +259,7 @@ fn external_v2_acknowledgement_rejects_forged_escape_and_symlink_paths() {
     let updates_root = tempfile::tempdir().unwrap();
     let acknowledgement_path = v2_active_transaction(old_root.path());
     let transaction = acknowledgement_path.parent().unwrap();
-    let mut plan =
-        gmark_update_core::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
+    let mut plan = gmark_updater::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
     let target = plan.target_path.clone();
     plan.result_path = old_root.path().join("escaped-result.json");
     rewrite_v2_plan(transaction, &plan);
@@ -282,7 +279,7 @@ fn external_v2_acknowledgement_rejects_forged_escape_and_symlink_paths() {
 
     let acknowledgement_path = v2_active_transaction(old_root.path());
     let transaction = acknowledgement_path.parent().unwrap();
-    let plan = gmark_update_core::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
+    let plan = gmark_updater::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
     let victim = old_root.path().join("result-victim");
     std::fs::write(&victim, b"preserve victim").unwrap();
     if let Err(error) = create_file_symlink(&victim, &plan.result_path) {

@@ -2,7 +2,7 @@
 
 //! Regression tests for window-level drag ownership, lost-button cancellation (`dragging: false`), direct commit of release-point coordinates, and first-frame unmeasured splits.
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_ui::resize_drag::ResizeDragCoordinator;
 use gmark_workbench::{
     PaneSplitDirection, Workbench,

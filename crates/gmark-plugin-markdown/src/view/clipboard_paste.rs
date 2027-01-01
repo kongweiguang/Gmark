@@ -9,10 +9,10 @@ use std::fs;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
-use gmark_config::ResourceInsertBehavior;
-use gmark_infrastructure::resource_io::{
+use crate::assets::resource_io::{
     markdown_target, resource_candidate_path, resource_markdown_for_path,
 };
+use gmark_config::ResourceInsertBehavior;
 use gmark_markdown::{format_standard_markdown_link, percent_decode_link_component};
 use gmark_plugin_sdk::{CommandDispatchResult, NoticeLevel};
 use gpui::{App, Context, Entity, EntityId, Image, WeakEntity, Window};
@@ -875,7 +875,7 @@ impl MarkdownView {
         selection: CrossBlockPasteSelection,
         target_key: EntityId,
         generation: u64,
-        document_id: Option<gmark_document_runtime::DocumentId>,
+        document_id: Option<gmark_session::DocumentId>,
         expected_path: Option<PathBuf>,
         result: anyhow::Result<PastedImagePayload>,
         cx: &mut Context<Self>,
@@ -941,7 +941,7 @@ impl MarkdownView {
         entity_id: EntityId,
         generation: u64,
         target_snapshot: ImagePasteTargetSnapshot,
-        document_id: Option<gmark_document_runtime::DocumentId>,
+        document_id: Option<gmark_session::DocumentId>,
         expected_path: Option<PathBuf>,
         leading: InlineTextTree,
         trailing: InlineTextTree,

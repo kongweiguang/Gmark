@@ -6,13 +6,13 @@
 
 use std::time::Duration;
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_paged_document::SearchCancellation;
 use gmark_plugin_markdown::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownViewMode,
     SharedMarkdownViewState, SharedRenderAssetManager,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

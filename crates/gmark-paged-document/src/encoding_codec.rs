@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! It provides underlying support for streaming encoding/decoding, allowing the `encoding` module to reuse this functionality while maintaining simplicity in the overall file structure.
+//! 流式编码/解码底层辅助，供 `encoding` 模块复用并保持单文件简洁。
 
 use std::io::Write;
 use std::path::PathBuf;
 
 use encoding_rs::{CoderResult, Encoding, UTF_16BE, UTF_16LE};
-use gmark_document_core::DocumentSnapshot;
+use gmark_document::DocumentSnapshot;
 
 use crate::{PagedDocumentError, TextEncoding};
 
@@ -60,10 +60,9 @@ pub(crate) fn stream_snapshot_utf8(
     Ok(())
 }
 
-/// Map the change in the underlying pagination source of the snapshot back to SourceChanged, so
-/// that the save/conflict paths can distinguish between outdated rewrites and ordinary coding
-/// errors. This way, not all failures will be classified as InvalidTransaction.
-fn map_snapshot_read_error(error: gmark_document_core::SnapshotError) -> PagedDocumentError {
+/// 将快照底层分页源变更映射回 SourceChanged，让保存/冲突路径能区分陈旧改写与
+/// 普通编码错误，而不是把所有失败都降级成 InvalidTransaction。
+fn map_snapshot_read_error(error: gmark_document::SnapshotError) -> PagedDocumentError {
     let message = error.to_string();
     if message.contains("the source file changed on disk") {
         PagedDocumentError::SourceChanged

@@ -13,7 +13,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_plugin_sdk::PluginContributionRegistry;
 use gmark_ui::text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions};
 use gpui::{

@@ -9,7 +9,7 @@ use crate::json_graph_model::{
     DEFAULT_JSON_GRAPH_ITEM_LIMIT, JsonGraphError, JsonGraphProvider, JsonGraphRequest,
     JsonGraphRoot, SourceLocator as JsonSourceLocator,
 };
-use gmark_document_core::{
+use gmark_document::{
     DerivedProjectionProvider, DerivedProjectionRequest, DerivedProjectionSnapshot,
     DocumentSnapshot, DocumentViewId, ProjectionCancellation, ProjectionError, ViewDescriptor,
     ViewFormat,

@@ -10,10 +10,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, TextEncoding,
 };
-use gmark_document_runtime::DocumentId;
 use gmark_plugin_sdk::workspace_commands::{
     parse_jump_line_command, parse_outline_jump_command, parse_path_deleted_command,
     parse_path_renamed_command,
@@ -24,6 +23,7 @@ use gmark_plugin_sdk::{
     OutlineContribution, OutlineEntryContribution, PaneItemHandle, PaneItemId,
     PanePersistencePolicy, PreparedSave, SaveMode, StatusBarContribution, StatusBarSegment,
 };
+use gmark_session::DocumentId;
 use gmark_ui::accessibility::{
     AccessibilityMode, PaneAccessibilityAction, PaneAccessibilitySnapshot,
 };

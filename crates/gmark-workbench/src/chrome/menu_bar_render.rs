@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use gmark_document_core::DocumentCapabilities;
+use gmark_document::DocumentCapabilities;
 use gmark_ui::theme::Theme;
 use gpui::{prelude::FluentBuilder, *};
 

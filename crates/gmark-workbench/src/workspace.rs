@@ -1,14 +1,14 @@
 // @author kongweiguang
 
-//! Workspace sidebar, file tree, safe file operations, full-text search, document outline container, and unified open routing (`S2-WB-Workspace`).
+//! 工作区侧栏、文件树、安全文件操作、全文搜索、文档大纲容器与统一打开路由（`S2-WB-Workspace`）。
 //!
-//! Key architectural invariants:
-//! - Preserve the `S2-WB-Core`-frozen `WorkbenchWorkspaceSlot` / `WorkspaceSlotSnapshot` / `NoopWorkspaceSlot`;
-//! - File tree clicks, Enter-to-open, search-result jumps, and external drops uniformly flow through `WorkspaceAction` to `Workbench`
-//!   and the `gmark_application::OpenRouter` + `DocumentService` single-flight route (permanent fix for BUG-03);
-//! - Newly created files stay zero-content and editable on the first frame; blank-area right-clicks explicitly isolate the context target and never reuse a stale file;
-//!   deletion confirmation invokes the injected `WorkspaceTrashPort` in a background task to keep the window responsive;
-//! - The document outline sidebar purely consumes the focused `PaneItemHandle::outline_contribution(cx)` and precisely dispatches jump commands.
+//! 关键架构不变量：
+//! - 保留 `S2-WB-Core` 冻结的 `WorkbenchWorkspaceSlot` / `WorkspaceSlotSnapshot` / `NoopWorkspaceSlot`；
+//! - 文件树点击、回车打开、全文搜索结果跳转与外部拖放统一经 `WorkspaceAction` 交由 `Workbench`
+//!   走 `gmark_session::OpenRouter` + `DocumentService` 单飞路由（根治 BUG-03）；
+//! - 新建文件保持零内容且首帧可编辑；空白区右键显式隔离上下文目标绝不复用旧文件；
+//!   删除确认经后台任务调用注入的 `WorkspaceTrashPort` 保持窗口响应；
+//! - 文档大纲侧栏纯消费当前焦点 `PaneItemHandle::outline_contribution(cx)` 并精准派发跳转命令。
 
 mod context_menu;
 pub mod drop_copy;
@@ -96,21 +96,21 @@ pub use view::{
 };
 pub use view_nav::WorkspaceSidebarSlot;
 
-/// Read-only context snapshot passed to workspace sidebar rendering.
+/// 传递给工作区侧栏渲染的只读上下文快照。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkspaceSlotSnapshot {
     pub workspace_root: Option<PathBuf>,
     pub focused_file_path: Option<PathBuf>,
 }
 
-/// Window-level workspace sidebar slot, injected by `WorkspaceSidebarSlot` with the real file tree and search views.
+/// 窗口级工作区侧栏插槽，由 `WorkspaceSidebarSlot` 注入真实文件树与搜索视图。
 pub trait WorkbenchWorkspaceSlot {
-    /// Return the currently open workspace root directory.
+    /// 返回当前打开的工作区根目录。
     fn workspace_root(&self) -> Option<PathBuf> {
         None
     }
 
-    /// Render the optional left workspace file tree docked panel.
+    /// 渲染可选左侧工作区文件树停靠面板。
     fn render_sidebar(
         &self,
         _snapshot: &WorkspaceSlotSnapshot,
@@ -120,7 +120,7 @@ pub trait WorkbenchWorkspaceSlot {
         None
     }
 
-    /// Render the sidebar at the effective width allocated by `Workbench` this frame; defaults to delegating to the original render method for existing slot compatibility.
+    /// 按 `Workbench` 本帧分配的有效宽度渲染侧栏；默认委托原渲染方法保持既有插槽兼容。
     fn render_sidebar_with_width(
         &self,
         snapshot: &WorkspaceSlotSnapshot,
@@ -131,26 +131,26 @@ pub trait WorkbenchWorkspaceSlot {
         self.render_sidebar(snapshot, window, cx)
     }
 
-    /// Return the workspace docked panel width (for `WorkspaceSession` persistence).
+    /// 返回工作区停靠面板宽度（供 `WorkspaceSession` 持久化）。
     fn sidebar_width(&self) -> Option<f32> {
         None
     }
 
-    /// Update the left workspace docked panel's preferred width (called by `Workbench`'s unified drag and double-click reset).
+    /// 更新左侧工作区停靠面板偏好宽度（供 `Workbench` 统一拖拽和双击重置调用）。
     fn set_sidebar_width(&mut self, _width: f32, _cx: &mut App) {}
 
-    /// Return whether the workspace docked panel is open.
+    /// 返回工作区停靠面板是否处于打开状态。
     fn sidebar_open(&self) -> Option<bool> {
         None
     }
 
-    /// Return the file tree focus that can safely inherit code-reading shortcuts; returns `None` for input box/search/dialog focus.
+    /// 返回可安全继承代码阅读快捷键的文件树焦点；输入框/搜索/对话框焦点返回 `None`。
     fn code_reading_focus_handle(&self, _cx: &App) -> Option<FocusHandle> {
         None
     }
 }
 
-/// Default empty workspace slot for sidebar-less unit tests and minimal shells.
+/// 默认空工作区插槽，供无侧栏单测与最小壳使用。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoopWorkspaceSlot;
 

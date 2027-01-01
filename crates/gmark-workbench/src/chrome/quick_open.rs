@@ -8,8 +8,8 @@
 
 use std::path::PathBuf;
 
-use gmark_application::OpenEntryPoint;
 use gmark_plugin_sdk::OutlineEntryContribution;
+use gmark_session::OpenEntryPoint;
 use gmark_ui::text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, WeakEntity, Window,

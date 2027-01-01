@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
-use gmark_document_core::DocumentSnapshot;
+use gmark_document::DocumentSnapshot;
 
 use crate::encoding_codec::{
     EncodingWriter, TRANSCODE_BLOCK_BYTES, decode_block, resolve_encoding, stream_snapshot_utf8,

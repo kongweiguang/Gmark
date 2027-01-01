@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use crate::json_graph_model::{JsonGraphItemId, JsonGraphNode, JsonGraphSnapshot};
-use gmark_document_core::{
+use gmark_document::{
     DerivedProjectionProvider as _, DerivedProjectionRequest, DocumentSnapshot,
     ProjectionCancellation, ProjectionError,
 };

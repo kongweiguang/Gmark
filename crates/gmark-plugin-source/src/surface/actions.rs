@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use gmark_document_core::{RecoveryAction, SourceAffinity, SourceSelection};
+use gmark_document::{RecoveryAction, SourceAffinity, SourceSelection};
 use gmark_paged_document::{
     MAX_SYSTEM_CLIPBOARD_BYTES, SelectionTransfer, selection_transfer_for_len,
 };

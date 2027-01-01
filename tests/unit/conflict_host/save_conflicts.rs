@@ -685,7 +685,7 @@ fn late_recovery_cleanup_after_new_edit_skips_and_keeps_new_record() -> TestResu
     let journal_path = recovery
         .journal_path()
         .ok_or("new revision recovery journal should exist")?;
-    let replayed = gmark_document_runtime::replay_resident_recovery_journal(&journal_path)
+    let replayed = gmark_session::replay_resident_recovery_journal(&journal_path)
         .map_err(|error| error.to_string())?;
     assert_eq!(replayed.source, "newer\n");
     let _ = recovery.shutdown_and_join();

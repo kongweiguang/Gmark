@@ -2,7 +2,7 @@
 
 //! Contract testing for Markdown block parsing, projection round-trip, view state isolation, and line editing.
 
-use gmark_document::{SourceDocument, Transaction};
+use gmark_document::{ResidentTransaction, SourceDocument};
 use gmark_plugin_markdown::{
     Block, BlockKind, BlockRecord, CalloutVariant, DocumentTree, InlineTextTree, LineOperation,
     MarkdownTabIdentity, MarkdownViewStateManager, PreparedBlockNode, PreparedSplitProjection,
@@ -176,7 +176,7 @@ fn prepared_split_projection_incremental_update_matches_full_build() {
     let base = PreparedSplitProjection::from_snapshot(base_snapshot.clone());
 
     let edit = minimal_projection_edit(initial, updated).expect("diff should exist");
-    let tx = Transaction::new(base_snapshot.revision(), vec![edit]);
+    let tx = ResidentTransaction::new(base_snapshot.revision(), vec![edit]);
     doc.apply_transaction(tx)
         .expect("minimal projection edit must apply");
     let updated_snapshot = doc.snapshot();

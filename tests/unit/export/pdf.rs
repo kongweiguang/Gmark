@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use crate::theme::{Theme, export_theme};
-use gmark_infrastructure::export::{chromium_pdf_params, file_url_from_path};
+use gmark_export::{chromium_pdf_params, file_url_from_path};
 
 fn render_chromium_pdf_html_with_base_dir(
     markdown: &str,
@@ -12,7 +12,7 @@ fn render_chromium_pdf_html_with_base_dir(
     title: &str,
     base_dir: Option<&Path>,
 ) -> String {
-    gmark_infrastructure::export::render_chromium_pdf_html_with_base_dir(
+    gmark_export::render_chromium_pdf_html_with_base_dir(
         markdown,
         &export_theme(theme),
         title,
@@ -26,7 +26,7 @@ fn render_pdf(
     title: &str,
     base_path: Option<&Path>,
 ) -> anyhow::Result<Vec<u8>> {
-    gmark_infrastructure::export::render_pdf(markdown, &export_theme(theme), title, base_path)
+    gmark_export::render_pdf(markdown, &export_theme(theme), title, base_path)
 }
 
 fn render_pdf_cancellable(
@@ -36,7 +36,7 @@ fn render_pdf_cancellable(
     base_path: Option<&Path>,
     cancelled: &AtomicBool,
 ) -> anyhow::Result<Vec<u8>> {
-    gmark_infrastructure::export::render_pdf_cancellable(
+    gmark_export::render_pdf_cancellable(
         markdown,
         &export_theme(theme),
         title,

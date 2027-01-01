@@ -16,9 +16,10 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gmark_document::{DocumentSnapshot, Revision};
-use gmark_document_core::{DocumentMutationMap, SourceAffinity, SourceAnchor};
-use gmark_document_runtime::DocumentId;
+use gmark_document::{
+    DocumentMutationMap, ResidentSnapshot, Revision, SourceAffinity, SourceAnchor,
+};
+use gmark_session::DocumentId;
 use gpui::{App, AppContext as _, Context, Entity, EntityId, Task};
 
 use crate::blocks::{Block, BlockKind, BlockRecord};
@@ -381,7 +382,7 @@ struct ProjectionJobMeta {
 struct ProjectionJobRequest {
     document_id: DocumentId,
     base_revision: u64,
-    snapshot: DocumentSnapshot,
+    snapshot: ResidentSnapshot,
     mutation: Option<DocumentMutationMap>,
     previous: Option<PreparedProjection>,
     force_full: bool,

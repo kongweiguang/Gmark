@@ -8,12 +8,12 @@
 #[allow(dead_code)]
 use crate::common;
 
-use gmark_application::OpenEntryPoint;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_media::{
     MediaPluginFactory, compute_fit_stage_layout, image_decode::image_format_label_from_path,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_workbench::{DocumentOpenRequest, DocumentPluginFactory as _};
 use gpui::{EmptyView, TestAppContext};
 use tempfile::TempDir;

@@ -462,8 +462,8 @@ fn backup_rescheduled_recovery_old_task_cannot_overwrite_newer_edit(cx: &mut Tes
 /// The pre-merge backup copy must be cleaned after a save or reload; it must be retained when the content is unchanged and unsaved edits remain.
 #[gpui::test]
 fn external_resolution_cleans_obsolete_merge_backup(cx: &mut TestAppContext) {
-    use gmark_document_core::DocumentRevision;
-    use gmark_document_runtime::ExternalSyncResolution;
+    use gmark_document::DocumentRevision;
+    use gmark_session::ExternalSyncResolution;
 
     let (_dir, recovery_dir, view, vcx) = open_view_with_recovery("Original\n", cx);
     std::fs::create_dir_all(&recovery_dir).expect("create recovery directory");

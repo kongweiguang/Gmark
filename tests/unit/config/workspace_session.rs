@@ -283,15 +283,9 @@ fn invalid_view_state_is_normalized_before_persistence() {
 fn workspace_session_round_trips_source_anchor_affinity() {
     let root = temp_root("selection-affinity");
     let dirs = AppDirs::from_root(&root);
-    let source_selection = gmark_document_core::SourceSelection {
-        anchor: gmark_document_core::SourceAnchor::new(
-            9,
-            gmark_document_core::SourceAffinity::After,
-        ),
-        head: gmark_document_core::SourceAnchor::new(
-            2,
-            gmark_document_core::SourceAffinity::Before,
-        ),
+    let source_selection = gmark_document::SourceSelection {
+        anchor: gmark_document::SourceAnchor::new(9, gmark_document::SourceAffinity::After),
+        head: gmark_document::SourceAnchor::new(2, gmark_document::SourceAffinity::Before),
     };
     let mut tab = WorkspaceSessionTab::new(PathBuf::from("a.md"), false);
     tab.state.selection = Some(WorkspaceSessionSelection::from_source_selection(

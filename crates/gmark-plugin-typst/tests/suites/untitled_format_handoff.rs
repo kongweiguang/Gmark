@@ -3,7 +3,7 @@
 //! No path documents are transferred between plugins to Typst for shared lease handover, status bar language selection, and gate access and command rejection testing.
 
 use gmark_config::VisualAccessibilityPreferences;
-use gmark_document_core::{FormatId, SourceSelection};
+use gmark_document::{FormatId, SourceSelection};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory as _,
 };

@@ -15,15 +15,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
-use gmark_document::SourceDocument;
-use gmark_document_core::{
-    DocumentBackendKind, DocumentRevision, DocumentViewInstanceId, LoadingPolicy, SourceEdit,
-    SourceSelection, TextEncoding, Transaction,
-};
-use gmark_document_runtime::{
-    DocumentCommand, DocumentEvent, DocumentId, RegistryOpen, SaveFailureCode,
+use gmark_document::{
+    DocumentBackendKind, DocumentRevision, DocumentViewInstanceId, LoadingPolicy, SourceDocument,
+    SourceEdit, SourceSelection, TextEncoding, Transaction,
 };
 use gmark_paged_document::{FileSource, OpenStrategy, prepare_utf8_source};
+use gmark_session::{DocumentCommand, DocumentEvent, DocumentId, RegistryOpen, SaveFailureCode};
 
 use super::{
     DocumentService, DocumentServiceError, ResidentMarkdownSource, SaveAsTargetReservation,
@@ -58,7 +55,7 @@ fn open_disk_as_untitled(
     let policy = LoadingPolicy::default();
     let probe = crate::app::document_service::probe_document_with_policy(path, policy)?;
     let opened =
-        crate::document_io::read_resident_text_from_probe(path, &probe, policy.effective_limits())?;
+        gmark_session::io::document_io::read_resident_text_from_probe(path, &probe, policy.effective_limits())?;
     let resident = ResidentMarkdownSource::from_opened(path, opened);
     Ok(service.open_untitled(Some(DocumentId::new()), resident)?)
 }

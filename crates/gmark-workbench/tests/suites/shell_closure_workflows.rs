@@ -11,8 +11,8 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use gmark_document_core::{DocumentCapabilities, FormatId, TextEncoding};
-use gmark_document_runtime::DocumentId;
+use gmark_document::{DocumentCapabilities, FormatId, TextEncoding};
+use gmark_session::DocumentId;
 use gmark_ui::i18n::I18nStrings;
 use gmark_workbench::chrome::{
     MenuBarItem, MenuBarView, default_top_level_menus_localized,

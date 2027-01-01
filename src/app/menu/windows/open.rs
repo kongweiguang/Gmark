@@ -10,12 +10,7 @@ use std::sync::{
 };
 
 use futures::future::{Either, select};
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::{FormatId, LoadingPolicy, TextEncoding};
-use gmark_document_runtime::{
-    DocumentController, DocumentHandle, DocumentId, DocumentSession, DocumentStore,
-    DocumentViewInstanceId, FileIdentity,
-};
+use gmark_document::{FormatId, LoadingPolicy, TextEncoding};
 use gmark_paged_document::{OpenProbe, PagedDocument, ProbeOptions};
 use gmark_plugin_markdown::{
     MarkdownPaneItemHandle, MarkdownView, MarkdownViewConfig, SharedMarkdownDocument,
@@ -23,6 +18,10 @@ use gmark_plugin_markdown::{
 use gmark_plugin_media::OpenFailureKind;
 use gmark_plugin_source::{
     SharedSourceDocument, SourcePaneItemHandle, SourceSurfaceConfig, SourceSurfaceView,
+};
+use gmark_session::{
+    DocumentController, DocumentHandle, DocumentId, DocumentSession, DocumentStore,
+    DocumentViewInstanceId, FileIdentity, OpenEntryPoint,
 };
 use gmark_workbench::{NoticeLevel, PaneItemId};
 
@@ -472,7 +471,7 @@ pub(crate) fn open_prepared_paged_recovery_window(
         force_safe_source: true,
         ..default_loading_policy()
     };
-    let plan = gmark_document_core::OpenPolicyResolver.resolve(policy, &profile);
+    let plan = gmark_document::OpenPolicyResolver.resolve(policy, &profile);
     let runtime_identity = FileIdentity::from(&probe.identity);
     let mut session = DocumentSession::new(
         profile,
@@ -485,11 +484,11 @@ pub(crate) fn open_prepared_paged_recovery_window(
     let document_id = DocumentId::new();
     let (doc_handle, lease) = if let Some(service) = cx.try_global::<DocumentService>() {
         let registry = service.inner().registry_arc();
-        let key = gmark_document_runtime::DocumentRegistryKey::Untitled(document_id);
+        let key = gmark_session::DocumentRegistryKey::Untitled(document_id);
         let controller = DocumentController::new(document_id, session);
         let (handle, lease, _) = registry
             .open_or_insert_leased(key, move || {
-                Ok::<_, gmark_document_runtime::ControllerError>(controller)
+                Ok::<_, gmark_session::ControllerError>(controller)
             })
             .map_err(|error| {
                 anyhow::anyhow!("failed to register paged recovery controller: {error}")

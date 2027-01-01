@@ -8,13 +8,13 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gmark_application::DocumentPluginRegistry;
 use gmark_config::{
     AppPreferences, FormatDefaultModes, NewFileFormatPreference, ThemeAppearance, ThemePalette,
 };
 use gmark_plugin_settings::{
     SettingsHostHooks, SettingsNavGroup, SettingsPluginMetadata, SettingsSection, SettingsView,
 };
+use gmark_session::DocumentPluginRegistry;
 use gmark_ui::{
     i18n::I18nManager,
     theme::{ThemeManager, init_gpui_kit},

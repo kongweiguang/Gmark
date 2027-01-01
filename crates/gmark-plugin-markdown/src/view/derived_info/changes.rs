@@ -4,8 +4,8 @@ use super::*;
 
 /// Generate gating results for an old/new snapshot range; cross-row changes and fence code boundaries are refreshed conservatively.
 pub(super) fn analyze_edit_pair(
-    old_snapshot: &DocumentSnapshot,
-    new_snapshot: &DocumentSnapshot,
+    old_snapshot: &ResidentSnapshot,
+    new_snapshot: &ResidentSnapshot,
     old_range: Range<usize>,
     new_range: Range<usize>,
 ) -> Result<(EditDelta, bool, Option<HeadingTitleEdit>, bool, bool), DerivedFallback> {
@@ -100,8 +100,8 @@ pub(super) fn analyze_edit_pair(
 
 /// Generate a conservative MutationAnalysis for a certain old/new snapshot range, so that the same dependency gating can be reused across chained revisions.
 pub(super) fn analyze_span(
-    old_snapshot: &DocumentSnapshot,
-    new_snapshot: &DocumentSnapshot,
+    old_snapshot: &ResidentSnapshot,
+    new_snapshot: &ResidentSnapshot,
     old_range: Range<usize>,
     new_range: Range<usize>,
 ) -> Result<MutationAnalysis, DerivedFallback> {
@@ -153,8 +153,8 @@ pub(super) fn map_offset_through_mutation_inverse(
 /// are read. In cases where there is no reverse mapping, out-of-bounds conditions, or insufficient
 /// budget, the fallback is returned for backend validation.
 pub(super) fn incremental_chain_update(
-    old_snapshot: &DocumentSnapshot,
-    new_snapshot: &DocumentSnapshot,
+    old_snapshot: &ResidentSnapshot,
+    new_snapshot: &ResidentSnapshot,
     old_count: usize,
     chain: &[DocumentMutationMap],
 ) -> Result<ChainDerivedUpdate, DerivedFallback> {
@@ -266,8 +266,8 @@ pub(super) fn incremental_chain_update(
 
 /// Analyze dependencies based on mutations and between old and new snapshots, to manage the cache control for the outline, footnote, and reference.
 pub(crate) fn analyze_mutation(
-    old_snapshot: &DocumentSnapshot,
-    new_snapshot: &DocumentSnapshot,
+    old_snapshot: &ResidentSnapshot,
+    new_snapshot: &ResidentSnapshot,
     mutation: &DocumentMutationMap,
 ) -> Result<MutationAnalysis, DerivedFallback> {
     let old_len = old_snapshot.len();
@@ -341,7 +341,7 @@ pub(super) struct OutlineCache {
 pub(crate) struct DerivedViewState {
     pub(super) revision: u64,
     pub(super) char_count: usize,
-    pub(super) last_snapshot: Option<DocumentSnapshot>,
+    pub(super) last_snapshot: Option<ResidentSnapshot>,
     pub(super) outline: RefCell<OutlineCache>,
     pub(super) footnote_due: bool,
     pub(super) spellcheck_checked: HashMap<EntityId, String>,

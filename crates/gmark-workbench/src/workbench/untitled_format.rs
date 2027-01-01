@@ -5,9 +5,9 @@
 //! When all local splits share the same `DocumentHandle`, candidate view construction, recovery rebinding,
 //! runtime format rebinding, and batched `replace_tab_items` must complete atomically, guaranteeing rollback at any failed stage and a lease count that never hits zero.
 
-use gmark_document_core::{FormatId, SourceSelection};
-use gmark_document_runtime::DocumentLease;
+use gmark_document::{FormatId, SourceSelection};
 use gmark_plugin_sdk::UntitledTarget;
+use gmark_session::DocumentLease;
 use gmark_source_tools::SourceLanguage;
 use gpui::{App, Context, SharedString, Window};
 
@@ -94,7 +94,7 @@ impl Workbench {
     /// keeps the picker's display set and the transaction execution whitelist a single source of truth.
     #[must_use]
     pub(crate) fn available_untitled_formats(&self, cx: &App) -> Vec<FormatId> {
-        let open_policy = cx.try_global::<gmark_ui::extensions::OpenPolicyGlobal>();
+        let open_policy = cx.try_global::<gmark_plugin_sdk::OpenPolicyGlobal>();
         untitled_document_formats()
             .into_iter()
             .filter(|fmt| {
@@ -242,7 +242,7 @@ impl Workbench {
     /// Validate whether the underlying shared handle's save queue, recovery gate, and cross-window lease count permit a format switch.
     fn check_handle_switch_blockers(
         &self,
-        handle: &gmark_document_runtime::DocumentHandle,
+        handle: &gmark_session::DocumentHandle,
         local_count: usize,
         cx: &App,
     ) -> Option<SharedString> {
@@ -401,8 +401,8 @@ impl Workbench {
     #[allow(clippy::too_many_arguments)]
     fn execute_cross_format_switch(
         &mut self,
-        doc_id: gmark_document_runtime::DocumentId,
-        handle: &gmark_document_runtime::DocumentHandle,
+        doc_id: gmark_session::DocumentId,
+        handle: &gmark_session::DocumentHandle,
         focused_item: &AnyPaneItem,
         local_items: Vec<(PaneId, TabId, AnyPaneItem)>,
         target_fmt: FormatId,

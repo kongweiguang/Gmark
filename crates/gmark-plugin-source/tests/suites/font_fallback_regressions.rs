@@ -4,8 +4,8 @@
 
 use crate::common;
 
-use gmark_application::EditorSettingsState;
-use gmark_document_core::FormatId;
+use gmark_config::EditorSettingsState;
+use gmark_document::FormatId;
 use gmark_plugin_source::{SourceSurfaceConfig, SourceSurfaceView};
 use gpui::{TestAppContext, px, size};
 

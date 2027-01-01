@@ -326,7 +326,7 @@ cargo check --workspace --all-targets --all-features --locked
 cargo test --workspace --all-features --locked -j 2 -- --test-threads=2
 ```
 
-By default, local English spell checking uses a built-in zero-ML curated dictionary (no `harper-core` or `burn` ML stack compiled). To opt back into Harper, enable the `spellcheck-harper` feature on `gmark-infrastructure` (`-p gmark-infrastructure --features spellcheck-harper`).
+By default, local English spell checking uses a built-in zero-ML curated dictionary (no `harper-core` or `burn` ML stack compiled). To opt back into Harper, enable the `spellcheck-harper` feature on `gmark-plugin-markdown` (`-p gmark-plugin-markdown --features spellcheck-harper`).
 
 The release binary is placed in `target/release`. The CLI accepts one or more file or folder paths and supports `--help`, `--version`, and `--detach`. When running the PDF reader from source, you can point `GMARK_PDFIUM_PATH` to the PDFium shared library. See the [release workflow](.github/workflows/build-release.yml) for platform dependencies and packaging steps.
 

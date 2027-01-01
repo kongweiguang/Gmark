@@ -10,7 +10,7 @@ use std::sync::{
 };
 
 use common::{MockDocData, MockPaneItem, init_test_app};
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_ui::i18n::I18nStrings;
 use gmark_workbench::{
     CommandDispatchResult, DocumentCommand, Workbench,

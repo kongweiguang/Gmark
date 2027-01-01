@@ -8,8 +8,10 @@
 
 use std::collections::HashMap;
 
-use gmark_application::workflows::{CloseTargetScope, DirtyDocumentCandidate};
-use gmark_document_runtime::DocumentId;
+use gmark_session::{
+    DocumentId,
+    workflows::{CloseTargetScope, DirtyDocumentCandidate},
+};
 use gpui::App;
 
 use crate::contracts::AnyPaneItem;

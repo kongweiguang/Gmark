@@ -44,7 +44,7 @@ fn save_as_commit_rekeys_the_process_watcher() -> TestResult {
             normalized,
             LoadingPolicy::default(),
         )?;
-        let opened = crate::document_io::read_resident_text_from_probe(
+        let opened = gmark_session::io::document_io::read_resident_text_from_probe(
             normalized,
             &probe,
             LoadingPolicy::default().effective_limits(),
@@ -245,7 +245,7 @@ fn process_watcher_dirty_change_broadcasts_conflict() -> TestResult {
         .map_err(|error| test_error(error.to_string()))?
         .dispatch(DocumentCommand::ApplyTransaction {
             view_id: DocumentViewInstanceId::new(),
-            transaction_id: gmark_document_runtime::TransactionId(1),
+            transaction_id: gmark_session::TransactionId(1),
             transaction: Transaction::new(
                 DocumentRevision(0),
                 vec![SourceEdit::new(0..0, "local ")],
@@ -287,7 +287,7 @@ fn completed_own_save_identity_is_not_reported_as_external_conflict() -> TestRes
         .map_err(|error| test_error(error.to_string()))?
         .dispatch(DocumentCommand::ApplyTransaction {
             view_id: DocumentViewInstanceId::new(),
-            transaction_id: gmark_document_runtime::TransactionId(1),
+            transaction_id: gmark_session::TransactionId(1),
             transaction: Transaction::new(
                 DocumentRevision(0),
                 vec![SourceEdit::new(0..0, "local ")],
@@ -305,8 +305,7 @@ fn completed_own_save_identity_is_not_reported_as_external_conflict() -> TestRes
     // controller publishes the completed identity rather than reporting an
     // external conflict from this own write.
     process_external_change(&handle, &path, None).map_err(test_error)?;
-    let identity =
-        gmark_document_runtime::FileIdentity::from(&FileSource::open(&path)?.identity()?);
+    let identity = gmark_session::FileIdentity::from(&FileSource::open(&path)?.identity()?);
     handle.complete_save(save.revision, identity)?;
 
     process_external_change(&handle, &path, None).map_err(test_error)?;
@@ -337,7 +336,7 @@ fn pending_watcher_signal_is_reclassified_after_own_save_without_second_notifica
         .map_err(|error| test_error(error.to_string()))?
         .dispatch(DocumentCommand::ApplyTransaction {
             view_id: DocumentViewInstanceId::new(),
-            transaction_id: gmark_document_runtime::TransactionId(2),
+            transaction_id: gmark_session::TransactionId(2),
             transaction: Transaction::new(
                 DocumentRevision(0),
                 vec![SourceEdit::new(0..0, "local ")],
@@ -361,8 +360,7 @@ fn pending_watcher_signal_is_reclassified_after_own_save_without_second_notifica
             "watcher did not retain the in-flight file signal",
         ));
     }
-    let identity =
-        gmark_document_runtime::FileIdentity::from(&FileSource::open(&path)?.identity()?);
+    let identity = gmark_session::FileIdentity::from(&FileSource::open(&path)?.identity()?);
     handle.complete_save(save.revision, identity)?;
     for _ in 0..80 {
         if service.pending_watcher_count() == 0 {
@@ -397,7 +395,7 @@ fn pending_external_replace_reloads_after_save_completion_without_second_notific
         .map_err(|error| test_error(error.to_string()))?
         .dispatch(DocumentCommand::ApplyTransaction {
             view_id: DocumentViewInstanceId::new(),
-            transaction_id: gmark_document_runtime::TransactionId(3),
+            transaction_id: gmark_session::TransactionId(3),
             transaction: Transaction::new(
                 DocumentRevision(0),
                 vec![SourceEdit::new(0..0, "local ")],
@@ -420,7 +418,7 @@ fn pending_external_replace_reloads_after_save_completion_without_second_notific
             "watcher did not retain the external file signal",
         ));
     }
-    let synthetic_save_identity = gmark_document_runtime::FileIdentity {
+    let synthetic_save_identity = gmark_session::FileIdentity {
         canonical_path: path.clone(),
         len: save.identity.len,
         modified_nanos: None,
@@ -463,7 +461,7 @@ fn pending_external_replace_reports_conflict_after_save_failure_without_second_n
         .map_err(|error| test_error(error.to_string()))?
         .dispatch(DocumentCommand::ApplyTransaction {
             view_id: DocumentViewInstanceId::new(),
-            transaction_id: gmark_document_runtime::TransactionId(4),
+            transaction_id: gmark_session::TransactionId(4),
             transaction: Transaction::new(
                 DocumentRevision(0),
                 vec![SourceEdit::new(0..0, "local ")],

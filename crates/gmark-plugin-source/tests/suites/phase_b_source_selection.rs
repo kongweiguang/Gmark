@@ -13,7 +13,7 @@ use crate::common;
 
 use std::io::Write as _;
 
-use gmark_document_core::{FormatId, SourceSelection};
+use gmark_document::{FormatId, SourceSelection};
 use gmark_plugin_source::surface::{
     compute_cross_line_drag_range, compute_edge_autoscroll_delta,
     extract_cross_line_edit_replacement,

@@ -8,14 +8,14 @@ use crate::common;
 
 use std::path::PathBuf;
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::LoadingPolicy;
+use gmark_document::LoadingPolicy;
 use gmark_plugin_media::{
     ImagePreviewView, MEDIA_PREVIEW_PADDING, MEDIA_TOOLBAR_SAFE_HEIGHT, MediaHostHooks,
     MediaPaneItemHandle, MediaPluginFactory, MediaRouteOpenResult, MediaZoomAction, SvgPreviewView,
     compute_fit_stage_layout, compute_stage_layout_in_safe_viewport, parse_save_as_path_command,
     should_fit_image_height,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_workbench::{PaneItemHandle, PaneItemId};
 use gpui::{AppContext as _, TestAppContext, px, size};
 use image::{ImageBuffer, Rgba};

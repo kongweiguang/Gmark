@@ -120,13 +120,13 @@ jobs:
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
-      - run: cargo test -p gmark-update-core --tests --all-features --locked -j 1
+      - run: cargo test -p gmark-updater --tests --all-features --locked -j 1
       - run: cargo test --bin gmark-update-helper --all-features --locked -j 1
       - run: cargo test --bin gmark-update-agent --all-features --locked -j 1
       - run: cargo test --lib -p gmark --locked quit_application -- --nocapture
       - run: cargo test --lib -p gmark --locked acknowledgement -- --nocapture
       - run: cargo test -p xtask --locked -j 1
-      - run: cargo clippy -p gmark-update-core --all-targets --all-features --locked -- -D warnings
+      - run: cargo clippy -p gmark-updater --all-targets --all-features --locked -- -D warnings
       - run: cargo run -p xtask -- quality
       - name: Validate workflows
         shell: pwsh

@@ -8,7 +8,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use gmark_document_core::DocumentSnapshot;
+use gmark_document::DocumentSnapshot;
 use gmark_paged_document::{DelimitedIndex, SearchCancellation};
 use gmark_plugin_source::SharedSourceDocument;
 use gmark_ui::text::{TextInput, TextInputOptions, TextInputSlot};

@@ -11,9 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gmark_update_core::{
-    ApplyPhaseV1, ApplyPlanV2, ApplyProgressV1, write_apply_progress_for_plan,
-};
+use gmark_updater::{ApplyPhaseV1, ApplyPlanV2, ApplyProgressV1, write_apply_progress_for_plan};
 
 pub const LIFETIME_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
 pub const LOCK_POLL: Duration = Duration::from_millis(100);

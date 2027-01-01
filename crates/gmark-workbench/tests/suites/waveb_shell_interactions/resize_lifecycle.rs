@@ -2,7 +2,7 @@
 
 //! Regression tests for Escape cancellation, click-without-movement preference preservation, focus retention, compact-breakpoint switching, and nested-split extremes.
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_workbench::{
     PaneSplitDirection, Workbench,
     chrome::StandardChromeSlot,

@@ -6,8 +6,7 @@
 
 use crate::common;
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_source::SharedSourceDocument;
 use gmark_plugin_structured::tabular::{
     TABULAR_CELL_WIDTH, TABULAR_ROW_NUMBER_WIDTH, TabularCellCoord,
@@ -16,6 +15,7 @@ use gmark_plugin_structured::{
     StructuredOpenOptions, StructuredPluginFactory, StructuredSurfaceConfig, StructuredSurfaceView,
     StructuredViewMode,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_workbench::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, PaneItemHandle as _,

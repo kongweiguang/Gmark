@@ -2,7 +2,7 @@
 
 //! Regression tests for chromeless vertical split-handle alignment, outer-half focus-stealing prevention, click sequences, and non-finite widths.
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_workbench::{
     PaneSplitDirection, Workbench,
     chrome::StandardChromeSlot,

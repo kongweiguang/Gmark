@@ -3,16 +3,16 @@
 use super::*;
 use std::sync::Arc;
 
-use gmark_document::{SourceDocument, TextEdit, Transaction as DocumentTransaction};
-use gmark_document_core::{
-    DocumentMutationMap, DocumentRevision, SourceEdit, Transaction as CoreTransaction,
+use gmark_document::{
+    DocumentMutationMap, DocumentRevision, ResidentTransaction as DocumentTransaction,
+    SourceDocument, SourceEdit, TextEdit, Transaction as CoreTransaction,
 };
 
 fn apply_single_edit(
     old_text: &str,
     range: Range<usize>,
     replacement: &str,
-) -> (DocumentSnapshot, DocumentSnapshot, DocumentMutationMap) {
+) -> (ResidentSnapshot, ResidentSnapshot, DocumentMutationMap) {
     let mut document = SourceDocument::new(old_text);
     let old_snapshot = document.snapshot();
     let revision = document.revision();

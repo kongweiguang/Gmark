@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use gmark_document_runtime::DocumentId;
+use gmark_session::DocumentId;
 use gpui::{App, Global, WindowId};
 
 /// Why the application is being asked to close.

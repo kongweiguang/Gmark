@@ -3,12 +3,12 @@
 //! Real GPUI table-slice keyboard/mouse regression: scroll editing, IME/selection, cross-slice Tab, and wide-table column reveal,
 //! verifying the focus target always stays in the viewport, focus switches do not reset the in-slice scroll anchor, and unchanged slices are not re-measured.
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     Block, BlockKind, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
     MarkdownView, SharedMarkdownViewState, SharedRenderAssetManager,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::actions::install_keybindings;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;

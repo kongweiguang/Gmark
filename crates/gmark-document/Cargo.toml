@@ -14,7 +14,9 @@ publish = false
 workspace = true
 
 [dependencies]
-gmark-document-core = { path = "../gmark-document-core" }
+crc32fast.workspace = true
+serde.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
 zed-rope = { package = "rope", git = "https://github.com/zed-industries/zed", rev = "63692b8b4724357fa63d6318b45f3c3fee6f672a" }

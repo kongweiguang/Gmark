@@ -9,9 +9,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use gmark_application::OpenEntryPoint;
 use gmark_config::ResolvedVisualPreferences;
-use gmark_document_core::{DocumentCapabilities, FormatId, FormatRegistry};
+use gmark_document::{DocumentCapabilities, FormatId, FormatRegistry};
+use gmark_session::OpenEntryPoint;
 use gmark_ui::theme::ThemeManager;
 use gmark_workbench::{
     DocumentCommand, DocumentOpenRequest, PaneSplitDirection, Workbench,
@@ -430,16 +430,16 @@ fn zh_cn_chrome_localizes_menus_status_bar_and_uses_noun_title_for_outline(
                 ..gmark_workbench::StatusBarContribution::default()
             },
             available_modes: vec![
-                gmark_document_core::DocumentModeOption::new(
-                    gmark_document_core::DocumentMode::Source,
+                gmark_document::DocumentModeOption::new(
+                    gmark_document::DocumentMode::Source,
                     "源码",
                 ),
-                gmark_document_core::DocumentModeOption::new(
-                    gmark_document_core::DocumentMode::Split,
+                gmark_document::DocumentModeOption::new(
+                    gmark_document::DocumentMode::Split,
                     "分屏",
                 ),
-                gmark_document_core::DocumentModeOption::new(
-                    gmark_document_core::DocumentMode::Preview,
+                gmark_document::DocumentModeOption::new(
+                    gmark_document::DocumentMode::Preview,
                     "预览",
                 ),
             ],

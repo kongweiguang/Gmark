@@ -3,7 +3,7 @@
 //! Command dispatch, detach guards, outline/line jumping, and capability computation for
 //! [`StructuredSurfaceView`].
 
-use gmark_document_core::DocumentCapabilities;
+use gmark_document::DocumentCapabilities;
 use gmark_plugin_sdk::workspace_commands::{
     OutlineJumpTarget, build_jump_line_command, parse_jump_line_command,
     parse_outline_jump_command, parse_path_deleted_command, parse_path_renamed_command,

@@ -13,14 +13,14 @@
 
 use std::path::PathBuf;
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     BlockEvent, BlockKind, CalloutVariant, InlineTextTree, MarkdownEditorSettings,
     MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView, MarkdownViewMode,
     SharedMarkdownViewState, SharedRenderAssetManager, decode_local_image, decode_local_svg,
     natural_image_frame_width_px, parse_standalone_image,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

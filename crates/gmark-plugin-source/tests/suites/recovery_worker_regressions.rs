@@ -8,13 +8,10 @@ use std::fs;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use gmark_application::OpenEntryPoint;
-use gmark_document::LineEnding;
-use gmark_document_core::{
-    DocumentRevision, DocumentViewId, FormatId, RecoveryAction, RecoveryRecord, SourceEdit,
-    SourceSelection, Transaction,
+use gmark_document::{
+    DocumentRevision, DocumentViewId, FormatId, LineEnding, RecoveryAction, RecoveryRecord,
+    SourceEdit, SourceSelection, Transaction,
 };
-use gmark_document_runtime::{DocumentCommand as RuntimeCommand, DocumentViewInstanceId};
 use gmark_paged_document::{
     PagedRecoveryReadStatus, list_paged_recovery_journals, replay_paged_recovery,
 };
@@ -22,6 +19,7 @@ use gmark_plugin_sdk::DocumentOpenRequest;
 use gmark_plugin_source::{
     RecoveryJob, SourceOpenOptions, SourcePluginFactory, SourceSurfaceConfig, SourceSurfaceView,
 };
+use gmark_session::{DocumentCommand as RuntimeCommand, DocumentViewInstanceId, OpenEntryPoint};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use tempfile::TempDir;
 
@@ -127,8 +125,7 @@ fn resident_worker_creation_failure_is_visible_and_retryable(cx: &mut TestAppCon
     assert!(surface.read_with(visual, |view, _| {
         view.document().recovery_state().journal_path().is_some()
     }));
-    let recovered =
-        gmark_document_runtime::load_resident_recovery_documents(&recovery_dir).expect("scan");
+    let recovered = gmark_session::load_resident_recovery_documents(&recovery_dir).expect("scan");
     assert_eq!(recovered.len(), 1);
     assert_eq!(recovered[0].source, "EDIT\n");
 
@@ -138,8 +135,7 @@ fn resident_worker_creation_failure_is_visible_and_retryable(cx: &mut TestAppCon
         });
     });
     flush_worker(&surface, visual).expect("flush subsequent edit");
-    let recovered =
-        gmark_document_runtime::load_resident_recovery_documents(&recovery_dir).expect("rescan");
+    let recovered = gmark_session::load_resident_recovery_documents(&recovery_dir).expect("rescan");
     assert_eq!(recovered.len(), 1);
     assert_eq!(recovered[0].source, "NEXT\n");
 }
@@ -325,8 +321,7 @@ fn resident_recovery_queue_coalesces_burst_and_recovers_latest_snapshot(cx: &mut
         "Resident snapshots should coalesce instead of being rejected"
     );
     flush_worker(&surface, visual).expect("flush resident burst");
-    let recovered =
-        gmark_document_runtime::load_resident_recovery_documents(&recovery_dir).expect("scan");
+    let recovered = gmark_session::load_resident_recovery_documents(&recovery_dir).expect("scan");
     assert_eq!(recovered.len(), 1);
     assert_eq!(recovered[0].source, "line-299\n");
 }

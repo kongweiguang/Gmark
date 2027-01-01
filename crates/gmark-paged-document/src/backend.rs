@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
-pub use gmark_document_core::{SourceAffinity, SourceAnchor};
+pub use gmark_document::{SourceAffinity, SourceAnchor};
 
 use crate::{
     EncodedSavePlan, ExternalChange, FileIdentity, FileSource, LineIndex, PagedDocumentError,
@@ -571,7 +571,7 @@ impl PagedDocument {
     /// before they can affect the main text.
     pub fn apply_transaction(
         &mut self,
-        transaction: &gmark_document_core::Transaction,
+        transaction: &gmark_document::Transaction,
     ) -> Result<(), PagedDocumentError> {
         self.apply_transaction_with_group(transaction, None)
     }
@@ -579,8 +579,8 @@ impl PagedDocument {
     /// Map the Source text that is clearly grouped by the Controller to a Paged undo root.
     pub fn apply_typing_transaction(
         &mut self,
-        transaction: &gmark_document_core::Transaction,
-        group_id: gmark_document_core::TypingGroupId,
+        transaction: &gmark_document::Transaction,
+        group_id: gmark_document::TypingGroupId,
     ) -> Result<(), PagedDocumentError> {
         self.apply_transaction_with_group(transaction, Some(group_id))
     }
@@ -588,8 +588,8 @@ impl PagedDocument {
     /// Share the stale checks and revision advancement to avoid bypassing regular transaction contracts at the group entry point.
     fn apply_transaction_with_group(
         &mut self,
-        transaction: &gmark_document_core::Transaction,
-        group_id: Option<gmark_document_core::TypingGroupId>,
+        transaction: &gmark_document::Transaction,
+        group_id: Option<gmark_document::TypingGroupId>,
     ) -> Result<(), PagedDocumentError> {
         if transaction.base_revision.0 != self.revision() {
             self.backend.document.break_typing_group();
@@ -699,27 +699,27 @@ fn read_line_window(
     }))
 }
 
-impl gmark_document_core::DocumentSnapshot for PagedDocument {
-    fn revision(&self) -> gmark_document_core::DocumentRevision {
-        gmark_document_core::DocumentRevision(PagedDocument::revision(self))
+impl gmark_document::DocumentSnapshot for PagedDocument {
+    fn revision(&self) -> gmark_document::DocumentRevision {
+        gmark_document::DocumentRevision(PagedDocument::revision(self))
     }
 
     fn len(&self) -> u64 {
         PagedDocument::len(self)
     }
 
-    fn read_range(&self, range: Range<u64>) -> Result<Vec<u8>, gmark_document_core::SnapshotError> {
+    fn read_range(&self, range: Range<u64>) -> Result<Vec<u8>, gmark_document::SnapshotError> {
         PagedDocument::read_range(self, range).map_err(|error| match error {
             PagedDocumentError::InvalidRange { start, end, len } => {
-                gmark_document_core::SnapshotError::InvalidRange { start, end, len }
+                gmark_document::SnapshotError::InvalidRange { start, end, len }
             }
-            PagedDocumentError::RangeTooLarge => gmark_document_core::SnapshotError::RangeTooLarge,
-            error => gmark_document_core::SnapshotError::Read(error.to_string()),
+            PagedDocumentError::RangeTooLarge => gmark_document::SnapshotError::RangeTooLarge,
+            error => gmark_document::SnapshotError::Read(error.to_string()),
         })
     }
 }
 
-impl gmark_document_core::ProjectionCancellation for SearchCancellation {
+impl gmark_document::ProjectionCancellation for SearchCancellation {
     fn is_cancelled(&self) -> bool {
         SearchCancellation::is_cancelled(self)
     }

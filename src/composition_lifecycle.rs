@@ -12,14 +12,14 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use gmark_application::{
-    AUTO_SAVE_IDLE_DELAY, AutoSaveEligibility, AutoSaveScheduleInput, AutoSaveTriggerInput,
-    OpenEntryPoint, OpenRouter,
-};
 use gmark_config::{
     WorkspaceSession, WorkspaceSessionStore, WorkspaceSessionWindow, WorkspaceSessionWindowState,
 };
 use gmark_plugin_markdown::WorkspaceMarkdownProvider;
+use gmark_session::{
+    AUTO_SAVE_IDLE_DELAY, AutoSaveEligibility, AutoSaveScheduleInput, AutoSaveTriggerInput,
+    OpenEntryPoint, OpenRouter,
+};
 use gmark_workbench::chrome::UpdatePanelView;
 use gmark_workbench::workspace::{WorkspaceOpenResult, WorkspacePathOpen, WorkspaceSidebarView};
 use gmark_workbench::{

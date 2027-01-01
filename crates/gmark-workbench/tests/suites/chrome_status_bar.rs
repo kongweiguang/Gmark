@@ -10,10 +10,9 @@ use crate::common;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use gmark_application::workflows::CloseTargetScope;
 use gmark_config::{ResolvedVisualPreferences, WorkspaceSessionPaneViewState};
-use gmark_document_core::{DocumentCapabilities, FormatId};
-use gmark_document_runtime::DocumentId;
+use gmark_document::{DocumentCapabilities, FormatId};
+use gmark_session::{DocumentId, workflows::CloseTargetScope};
 use gmark_ui::{
     accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot},
     i18n::I18nStrings,

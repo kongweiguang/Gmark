@@ -11,11 +11,10 @@ use std::process::Command;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use gmark_application::DocumentService;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::LoadingPolicy;
-use gmark_document_runtime::{DocumentId, DocumentLease};
+use gmark_document::LoadingPolicy;
 use gmark_plugin_sdk::{PaneItemEventSink, PaneItemId};
+use gmark_session::{DocumentId, DocumentLease, DocumentService};
 use gpui::{App, Window};
 
 /// Port for opening or revealing a failed path in the host operating system.

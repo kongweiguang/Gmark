@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use gmark_config::{VisualAccessibilityPreferences, WorkspaceSessionPaneViewState};
-use gmark_document_core::{DocumentCapabilities, DocumentRevision, FormatId, TextEncoding};
-use gmark_document_runtime::DocumentId;
+use gmark_document::{DocumentCapabilities, DocumentRevision, FormatId, TextEncoding};
+use gmark_session::DocumentId;
 use gmark_ui::{
     accessibility::{AccessibilityMode, PaneAccessibilityAction, PaneAccessibilitySnapshot},
     theme::ThemeManager,
@@ -252,8 +252,8 @@ impl PaneItemHandle for MockPaneItem {
             .unwrap_or(self.capabilities)
     }
 
-    fn available_modes(&self, cx: &App) -> Vec<gmark_document_core::DocumentModeOption> {
-        use gmark_document_core::{DocumentMode, DocumentModeOption};
+    fn available_modes(&self, cx: &App) -> Vec<gmark_document::DocumentModeOption> {
+        use gmark_document::{DocumentMode, DocumentModeOption};
         if !self.capabilities.supports_view_modes {
             return Vec::new();
         }
@@ -335,11 +335,11 @@ impl PaneItemHandle for MockPaneItem {
         }
     }
 
-    fn active_mode(&self, _cx: &App) -> Option<gmark_document_core::DocumentMode> {
+    fn active_mode(&self, _cx: &App) -> Option<gmark_document::DocumentMode> {
         self.state
             .lock()
             .ok()
-            .and_then(|s| gmark_document_core::DocumentMode::from_str_compat(&s.view_mode))
+            .and_then(|s| gmark_document::DocumentMode::from_str_compat(&s.view_mode))
     }
 
     /// Configurable unsupported results used to verify host fallback paths while still recording the original commands.

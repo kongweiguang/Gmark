@@ -11,9 +11,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use anyhow::Result;
-use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, OpenEntryPoint};
 use gmark_config::WorkspaceSessionDocumentRef;
-use gmark_document_core::{DocumentCapabilities, FormatId, FormatRegistry};
+use gmark_document::{DocumentCapabilities, FormatId, FormatRegistry};
+use gmark_session::{DocumentPluginDescriptor, DocumentPluginRegistry, OpenEntryPoint};
 use gmark_ui::{controls::tabs::should_render_inactive_tab_separator, theme::ThemeManager};
 use gmark_workbench::{
     AnyPaneItem, DocumentOpenRequest, DocumentPluginFactory, FocusDirection, PaneSplitDirection,
@@ -512,7 +512,7 @@ fn close_pane_preserves_focus_on_other_pane_and_deduplicates_shared_documents(
 ) {
     let mut tree = gmark_workbench::PaneTree::new();
     let left_pane = tree.focused_pane();
-    let shared_doc_id = gmark_document_runtime::DocumentId::new();
+    let shared_doc_id = gmark_session::DocumentId::new();
 
     cx.update(|cx| {
         let left_shared = mock_item_with_doc("shared-left.md", shared_doc_id, cx);
@@ -569,11 +569,7 @@ fn close_pane_preserves_focus_on_other_pane_and_deduplicates_shared_documents(
     });
 }
 
-fn mock_item_with_doc(
-    title: &str,
-    doc_id: gmark_document_runtime::DocumentId,
-    cx: &mut App,
-) -> AnyPaneItem {
+fn mock_item_with_doc(title: &str, doc_id: gmark_session::DocumentId, cx: &mut App) -> AnyPaneItem {
     let doc = MockDocData::new(title, title, None, false);
     doc.lock().expect("doc lock").document_id = doc_id;
     AnyPaneItem::new(MockPaneItem::create(

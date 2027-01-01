@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use gmark_document_core::{SourceAffinity, SourceSelection};
+use gmark_document::{SourceAffinity, SourceSelection};
 use gmark_paged_document::SearchMatch;
 use gmark_plugin_sdk::PaneItemEvent;
 use gmark_ui::text_editing::clamp_grapheme_boundary;

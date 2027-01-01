@@ -8,7 +8,7 @@ use crate::common;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_plugin_sdk::{CommandContribution, CommandId, PluginContributionRegistry, PluginId};
 use gmark_ui::i18n::I18nStrings;
 use gmark_workbench::{

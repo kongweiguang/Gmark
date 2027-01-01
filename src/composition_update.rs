@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock, RwLock};
 
-use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter, UnsupportedReason};
 use gmark_config::{OPEN_FAILURE_PLUGIN_ID, WorkspaceSessionPaneViewState};
-use gmark_document_core::{DocumentViewId, FormatId, LoadingPolicy};
+use gmark_document::{DocumentViewId, FormatId, LoadingPolicy};
 use gmark_plugin_media::{
     MediaViewState, OpenFailureKind, OpenFailureRetryCallback, SvgLeaseAcquireCallback,
 };
+use gmark_session::{OpenEntryPoint, OpenRouteOutcome, OpenRouter, UnsupportedReason};
 use gmark_workbench::chrome::{
     TitleBarCallbacks, UpdatePanelAction, UpdatePanelState, UpdatePanelView,
 };
@@ -22,8 +22,8 @@ use gmark_workbench::{
 use gpui::{App, AppContext as _, ClipboardItem, Entity, WeakEntity, Window};
 
 use crate::i18n::I18nManager;
-use crate::net::update_v2::SystemTrust;
 use crate::updater::{UpdateCoordinator, UpdateState};
+use gmark_updater::transport::SystemTrust;
 
 static LIVE_LOADING_POLICY: OnceLock<RwLock<Option<LoadingPolicy>>> = OnceLock::new();
 

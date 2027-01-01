@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::json_graph_model::DEFAULT_JSON_GRAPH_ITEM_LIMIT;
 use anyhow::Result;
-use gmark_document_core::{DocumentBackendKind, DocumentFormat, FormatId};
+use gmark_document::{DocumentBackendKind, DocumentFormat, FormatId};
 use gmark_paged_document::{
     FileIdentity, OpenProbe, OpenStrategy, ProbeOptions, SearchCancellation,
 };
@@ -269,9 +269,7 @@ impl StructuredSurfaceView {
                 inner_cx,
             );
             view.set_external_conflict_reason(if has_conflict {
-                conflict_reason.or(Some(
-                    gmark_document_runtime::ExternalConflictReason::DiskChanged,
-                ))
+                conflict_reason.or(Some(gmark_session::ExternalConflictReason::DiskChanged))
             } else {
                 None
             });

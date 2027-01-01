@@ -10,11 +10,11 @@ use crate::common;
 
 use std::time::{Duration, Instant};
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_paged_document::{PagedRecoveryReadStatus, replay_paged_recovery};
 use gmark_plugin_sdk::DocumentOpenRequest;
 use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory};
+use gmark_session::OpenEntryPoint;
 use gpui::TestAppContext;
 use tempfile::TempDir;
 

@@ -4,7 +4,7 @@
 //! for [`StructuredSurfaceView`].
 
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{DocumentMode, DocumentModeOption};
+use gmark_document::{DocumentMode, DocumentModeOption};
 use gmark_plugin_sdk::{OutlineContribution, StatusBarContribution};
 use gmark_ui::accessibility::{
     AccessibilityMode, PaneAccessibilityAction, PaneAccessibilitySnapshot,

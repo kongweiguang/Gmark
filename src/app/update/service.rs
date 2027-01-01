@@ -88,7 +88,7 @@ impl UpdateService {
         cx.background_spawn(async move {
             cleanup_update_cache(&updates_root);
             let restored =
-                update_v2::restore_ready_release(&updates_root, env!("CARGO_PKG_VERSION"));
+                transport::restore_ready_release(&updates_root, env!("CARGO_PKG_VERSION"));
             let _ = sender.send(restored);
         })
         .detach();
@@ -185,12 +185,12 @@ impl UpdateService {
 
         let (sender, receiver) = oneshot::channel();
         std::thread::spawn(move || {
-            let result = update_v2::check_latest_version_v2(env!("CARGO_PKG_VERSION"));
+            let result = transport::check_latest_version_v2(env!("CARGO_PKG_VERSION"));
             let _ = sender.send(result);
         });
         self.worker = Some(cx.spawn(async move |this, cx| {
             let result = receiver.await.unwrap_or_else(|_| {
-                Err(update_v2::UpdateV2Error::Network(
+                Err(transport::UpdateV2Error::Network(
                     "update check worker ended unexpectedly".to_owned(),
                 ))
             });
@@ -220,7 +220,7 @@ impl UpdateService {
                             UpdateState::Idle
                         };
                     }
-                    Err(update_v2::UpdateV2Error::UnconfiguredVerificationKey) => {
+                    Err(transport::UpdateV2Error::UnconfiguredVerificationKey) => {
                         service.state = if origin == CheckOrigin::Manual {
                             UpdateState::UnconfiguredDevBuild
                         } else {
@@ -232,7 +232,7 @@ impl UpdateService {
                             UpdateState::Failed {
                                 release: None,
                                 message: error.to_string(),
-                                retryable: matches!(error, update_v2::UpdateV2Error::Network(_)),
+                                retryable: matches!(error, transport::UpdateV2Error::Network(_)),
                             }
                         } else {
                             UpdateState::Idle
@@ -288,7 +288,7 @@ impl UpdateService {
                 if thread_control.is_paused() {
                     break;
                 }
-                let result = update_v2::download_release(
+                let result = transport::download_release(
                     &release,
                     &updates_root,
                     &thread_control,

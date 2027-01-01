@@ -419,6 +419,20 @@ fn is_audio_ext_str(extension: &str) -> bool {
     )
 }
 
+/// Returns whether `source` is a valid credential-free HTTP(S) image URL.
+///
+/// Centralized here so both the Markdown plugin parser and the desktop HTTP
+/// transport share the exact same URL safety policy without pulling `reqwest`
+/// into pure parsing or plugin crates.
+pub fn is_remote_image_source(source: &str) -> bool {
+    let Ok(url) = url::Url::parse(source) else {
+        return false;
+    };
+    matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
 fn is_document_navigation_ext(extension: &str) -> bool {
     matches!(
         extension.to_ascii_lowercase().as_str(),

@@ -7,7 +7,7 @@ use crate::common;
 
 use std::io::Write as _;
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_source::{
     HighlightBatchOutput, SourceHighlightState, SourceSurfaceConfig, SourceSurfaceView,
 };

@@ -10,13 +10,13 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
-use gmark_application::OpenEntryPoint;
 use gmark_config::{
     OPEN_FAILURE_PLUGIN_ID, WorkspaceSession, WorkspaceSessionDocumentRef, WorkspaceSessionPane,
     WorkspaceSessionPaneId, WorkspaceSessionPaneNode, WorkspaceSessionPaneViewState,
     WorkspaceSessionTab, WorkspaceSessionWindow,
 };
-use gmark_document_core::{DocumentViewId, FormatId};
+use gmark_document::{DocumentViewId, FormatId};
+use gmark_session::OpenEntryPoint;
 use gpui::{App, Window};
 use uuid::Uuid;
 

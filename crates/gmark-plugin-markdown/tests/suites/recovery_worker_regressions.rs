@@ -5,14 +5,12 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use gmark_application::OpenEntryPoint;
-use gmark_document::LineEnding;
-use gmark_document_core::FormatId;
-use gmark_document_runtime::load_resident_recovery_documents;
+use gmark_document::{FormatId, LineEnding};
 use gmark_plugin_markdown::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
     MarkdownViewConfig, SharedMarkdownDocument, SharedMarkdownViewState, SharedRenderAssetManager,
 };
+use gmark_session::{OpenEntryPoint, load_resident_recovery_documents};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
@@ -129,7 +127,7 @@ fn markdown_recovery_preserves_bom_and_crlf(cx: &mut TestAppContext) {
             SharedMarkdownDocument::new_untitled("\u{feff}# Base\r\n\r\nBody\r\n")
                 .expect("markdown document");
         document
-            .set_encoding(gmark_document_core::TextEncoding::Utf8 { bom: true })
+            .set_encoding(gmark_document::TextEncoding::Utf8 { bom: true })
             .expect("keep UTF-8 BOM encoding");
         let config = MarkdownViewConfig {
             item_id: PaneItemId::new(),

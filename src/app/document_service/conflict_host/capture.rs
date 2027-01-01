@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use gmark_document_core::{DocumentRevision, DocumentSnapshot};
-use gmark_document_runtime::{
+use gmark_document::{DocumentRevision, DocumentSnapshot};
+use gmark_session::{
     ControllerError, DocumentHandle, DocumentId, DocumentLease, DocumentRegistryKey, FileIdentity,
 };
 use gmark_workbench::document_diff::{
@@ -108,7 +108,7 @@ struct DiskRead {
 
 /// Capture same-moment snapshots of the shared document and its conflicting disk version for the independent Diff tab.
 pub(super) fn capture_external_conflict_snapshot(
-    service: &gmark_application::DocumentService,
+    service: &gmark_session::DocumentService,
     state: &DiffHostState,
     document_id: DocumentId,
     path: &Path,
@@ -135,7 +135,7 @@ pub(super) fn capture_external_conflict_snapshot(
 }
 
 fn lease_existing(
-    service: &gmark_application::DocumentService,
+    service: &gmark_session::DocumentService,
     key: DocumentRegistryKey,
 ) -> Result<LeasedDocument, String> {
     let registry = service.registry_arc();
@@ -433,7 +433,7 @@ fn count_text_lines(text: &str) -> u64 {
 }
 
 fn decode_disk_text(bytes: &[u8]) -> Result<String, String> {
-    gmark_infrastructure::document_io::decode_markdown_bytes(bytes)
+    gmark_session::io::document_io::decode_markdown_bytes(bytes)
         .map(|opened| opened.text)
         .map_err(|error| error.to_string())
 }

@@ -21,7 +21,7 @@ fn paged_live_typing_batch_replaces_selection_and_undoes_once() {
     let index = LineIndex::build(&source).unwrap_or_else(|error| panic!("batch index: {error}"));
     let mut document = PieceDocument::open(source, index)
         .unwrap_or_else(|error| panic!("batch document: {error}"));
-    let group_id = gmark_document_core::TypingGroupId::new();
+    let group_id = gmark_document::TypingGroupId::new();
     for (range, text) in [(3..14, "替"), (6..6, "换"), (9..9, "🙂")] {
         document
             .replace_text_batch_in_typing_group(&[(range, text.into())], group_id)
@@ -590,7 +590,7 @@ fn paged_recovery_keeps_base_on_disk_and_replays_edits_undo_redo_and_truncated_t
 /// After the input group is restored, it should still be undone in one go; old logs without grouping fields remain within their own independent transaction boundaries.
 #[test]
 fn paged_recovery_replays_typing_groups_as_one_undo_and_accepts_legacy_records() {
-    use gmark_document_core::{
+    use gmark_document::{
         DocumentRevision, RecoveryAction, RecoveryBackend, RecoveryRecord, SourceEdit, Transaction,
         TypingGroupId,
     };
@@ -605,7 +605,7 @@ fn paged_recovery_replays_typing_groups_as_one_undo_and_accepts_legacy_records()
         TextEncoding::Utf8 { bom: false },
     )
     .unwrap();
-    let view_id = gmark_document_core::DocumentViewId::source();
+    let view_id = gmark_document::DocumentViewId::source();
     let group_id = TypingGroupId::new();
     let mut record = |action| {
         RecoveryBackend::record(
@@ -729,7 +729,7 @@ fn paged_recovery_listing_skips_a_suppressed_stale_journal_and_keeps_the_active_
 fn paged_recovery_rejects_unbounded_chunk_count_without_allocating() {
     use std::io::Write as _;
 
-    use gmark_document_core::recovery_codec::{RecordKind, encode_record_payload};
+    use gmark_document::recovery_codec::{RecordKind, encode_record_payload};
 
     let dir = tempfile::tempdir().unwrap();
     let source_path = dir.path().join("bounded-recovery-source.txt");

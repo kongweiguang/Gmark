@@ -15,7 +15,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 #[cfg(any(target_os = "macos", test))]
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 #[cfg(any(target_os = "macos", test))]
 use gmark_ui::i18n::I18nStrings;
 use gmark_workbench::DocumentCommand;

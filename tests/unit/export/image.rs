@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::theme::{Theme, export_theme};
 use chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotFormat;
-use gmark_infrastructure::export::png_screenshot_params;
+use gmark_export::png_screenshot_params;
 
 fn render_png(
     markdown: &str,
@@ -13,7 +13,7 @@ fn render_png(
     title: &str,
     base_path: Option<&Path>,
 ) -> anyhow::Result<Vec<u8>> {
-    gmark_infrastructure::export::render_png(markdown, &export_theme(theme), title, base_path)
+    gmark_export::render_png(markdown, &export_theme(theme), title, base_path)
 }
 
 fn render_png_cancellable(
@@ -23,7 +23,7 @@ fn render_png_cancellable(
     base_path: Option<&Path>,
     cancelled: &AtomicBool,
 ) -> anyhow::Result<Vec<u8>> {
-    gmark_infrastructure::export::render_png_cancellable(
+    gmark_export::render_png_cancellable(
         markdown,
         &export_theme(theme),
         title,

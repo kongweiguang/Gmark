@@ -15,14 +15,13 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gmark_application::workflows::EncodingConversionGate;
-use gmark_document_core::FormatId;
-use gmark_document_runtime::DocumentViewInstanceId;
+use gmark_document::FormatId;
 use gmark_paged_document::OpenProbe;
 use gmark_plugin_sdk::{SplitViewHost, clamp_split_ratio};
 use gmark_plugin_source::{
     SharedSourceDocument, SourceSurfaceConfig, SourceSurfaceEvent, SourceSurfaceView,
 };
+use gmark_session::{DocumentViewInstanceId, workflows::EncodingConversionGate};
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, Render, Subscription, WeakEntity, Window,
     div, prelude::*,

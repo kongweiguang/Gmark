@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use gmark_document_core::{SourceSelection, TextEncoding, TypingGroupId};
+use gmark_document::{SourceSelection, TextEncoding, TypingGroupId};
 
 use crate::{PieceDocument, PreparedUtf8Source};
 

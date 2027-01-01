@@ -17,7 +17,7 @@ fn resident_disk_open_keeps_runtime_identity_for_first_save() -> TestResult {
         crate::app::document_service::probe_document_with_policy(normalized, loading)
     })?;
     let opened = service.open_resident_file(&path, policy, |normalized, _| {
-        crate::document_io::read_resident_text_from_probe(
+        gmark_session::io::document_io::read_resident_text_from_probe(
             normalized,
             &probe,
             policy.effective_limits(),
@@ -30,7 +30,7 @@ fn resident_disk_open_keeps_runtime_identity_for_first_save() -> TestResult {
         .map_err(|error| test_error(error.to_string()))?
         .dispatch(DocumentCommand::ApplyTransaction {
             view_id: DocumentViewInstanceId::new(),
-            transaction_id: gmark_document_runtime::TransactionId(1),
+            transaction_id: gmark_session::TransactionId(1),
             transaction: Transaction::new(
                 DocumentRevision(0),
                 vec![SourceEdit::new(0..0, "saved\n")],

@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_source_tools::SourceLanguage;
 use gmark_workbench::{
     CommandDispatchResult, DEFINITION_PICKER_WIDTH, DefinitionPickerKind, DocumentCommand,

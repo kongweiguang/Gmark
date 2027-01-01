@@ -13,13 +13,13 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use gmark_config::{AppPreferences, WorkspaceSessionPaneViewState};
-use gmark_document_core::{DocumentCapabilities, FormatId};
-use gmark_document_runtime::DocumentId;
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, OutlineContribution, PaneItemHandle, PaneItemId, PanePersistencePolicy,
     PreparedSave, SaveMode, StatusBarContribution,
 };
+use gmark_session::DocumentId;
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
 use gpui::{
     AnyView, App, AppContext as _, Entity, FocusHandle, Focusable as _, SharedString, Window,

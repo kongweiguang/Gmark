@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use gmark_config::{SnippetEntry, SnippetScope, SnippetSpec, VisualAccessibilityPreferences};
-use gmark_document_core::{DocumentCapabilities, FormatId, SourceSelection};
+use gmark_document::{DocumentCapabilities, FormatId, SourceSelection};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentMenuEntry, DocumentOpenRequest,
     DocumentPluginFactory as _, PluginId,

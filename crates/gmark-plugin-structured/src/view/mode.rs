@@ -2,7 +2,7 @@
 
 //! Per-view presentation mode (`Live` / `Source` / `Split` / `Preview`) for structured documents.
 
-use gmark_document_core::{DocumentMode, DocumentViewId};
+use gmark_document::{DocumentMode, DocumentViewId};
 
 /// Active presentation mode inside one structured tab (strictly per-view-instance).
 ///

@@ -7,7 +7,7 @@ use crate::common;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_ui::i18n::I18nManager;
 use gmark_workbench::{
     Workbench,

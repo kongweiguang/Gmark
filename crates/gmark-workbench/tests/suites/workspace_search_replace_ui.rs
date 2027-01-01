@@ -10,13 +10,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use gmark_application::{
+use gmark_document::{
+    DocumentCapabilities, FormatId, FormatRegistry, LoadingPolicy, OpenPolicyResolver, TextEncoding,
+};
+use gmark_session::{
     BoundedFileProbePort, DocumentEncoding, DocumentPluginDescriptor, DocumentPluginRegistry,
     DocumentProbePort, DocumentService, OpenEntryPoint, OpenRouteOutcome, OpenedMarkdown,
     OpenedMarkdownRoute, ResidentMarkdownSource,
-};
-use gmark_document_core::{
-    DocumentCapabilities, FormatId, FormatRegistry, LoadingPolicy, OpenPolicyResolver, TextEncoding,
 };
 use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
@@ -88,7 +88,7 @@ impl PaneItemHandle for ReloadTrackingPaneItem {
     fn file_path(&self, cx: &App) -> Option<PathBuf> {
         self.inner.file_path(cx)
     }
-    fn shared_document_id(&self, cx: &App) -> Option<gmark_document_runtime::DocumentId> {
+    fn shared_document_id(&self, cx: &App) -> Option<gmark_session::DocumentId> {
         self.inner.shared_document_id(cx)
     }
     fn title(&self, cx: &App) -> SharedString {

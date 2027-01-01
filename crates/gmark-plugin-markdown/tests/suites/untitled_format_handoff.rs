@@ -5,20 +5,19 @@
 use std::fs;
 use std::time::Duration;
 
-use gmark_document::LineEnding;
-use gmark_document_core::{
-    DocumentFormat, DocumentProfile, FormatId, LoadingPolicy, OpenPolicyResolver, SourceAffinity,
-    SourceAnchor, SourceSelection, TextEncoding,
-};
-use gmark_document_runtime::{
-    DocumentController, DocumentHandle, DocumentId, DocumentSession, FileIdentity,
-    ResidentDocument, load_resident_recovery_documents,
+use gmark_document::{
+    DocumentFormat, DocumentProfile, FormatId, LineEnding, LoadingPolicy, OpenPolicyResolver,
+    SourceAffinity, SourceAnchor, SourceSelection, TextEncoding,
 };
 use gmark_plugin_markdown::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, SharedMarkdownViewState,
     SharedRenderAssetManager,
 };
 use gmark_plugin_sdk::{DocumentOpenRequest, DocumentPluginFactory as _, PaneItemHandle as _};
+use gmark_session::{
+    DocumentController, DocumentHandle, DocumentId, DocumentSession, FileIdentity,
+    ResidentDocument, load_resident_recovery_documents,
+};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
@@ -54,7 +53,7 @@ fn build_utf8_bom_crlf_handle(text: &str) -> DocumentHandle {
     let resident = ResidentDocument::new(text, encoding, paged_identity.clone());
     let session = DocumentSession::new(
         profile,
-        gmark_document_runtime::DocumentStore::Resident(Box::new(resident)),
+        gmark_session::DocumentStore::Resident(Box::new(resident)),
         plan,
         FileIdentity::from(&paged_identity),
     )
@@ -81,7 +80,7 @@ fn supports_shared_lease_and_preserves_document_identity_history_encoding_and_se
     let edit_doc = gmark_plugin_markdown::SharedMarkdownDocument::from_handle(
         source_handle.clone(),
         source_handle.lease(),
-        gmark_document_runtime::DocumentViewInstanceId::new(),
+        gmark_session::DocumentViewInstanceId::new(),
     )
     .expect("shared doc");
     let end = edit_doc.len();
@@ -331,8 +330,8 @@ fn t07_markdown_json_markdown_same_revision_reuses_single_worker_and_journal(
 
     // 5. Verify recovered untitled Markdown enforces Save As via `is_recovery_forced_save_as`.
     vcx.update(|_window, cx| {
-        let resumed = gmark_infrastructure::recovery::RecoveryJournal::resume(
-            &gmark_infrastructure::recovery::load_recovery_documents(&recovery_dir)
+        let resumed = gmark_session::recovery::RecoveryJournal::resume(
+            &gmark_session::recovery::load_recovery_documents(&recovery_dir)
                 .expect("scan legacy wrapper")
                 .into_iter()
                 .next()

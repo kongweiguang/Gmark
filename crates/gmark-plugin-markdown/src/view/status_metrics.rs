@@ -11,7 +11,7 @@
 
 use std::sync::atomic::Ordering;
 
-use gmark_document_core::{SourceAffinity, SourceSelection};
+use gmark_document::{SourceAffinity, SourceSelection};
 use gmark_plugin_sdk::PaneItemEvent;
 use gpui::{App, Context, Entity, EntityId};
 use unicode_segmentation::UnicodeSegmentation;

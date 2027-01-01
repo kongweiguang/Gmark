@@ -16,7 +16,7 @@ mod images;
 mod inline_events;
 mod markup;
 mod math;
-pub mod mermaid;
+mod mermaid_theme;
 mod options;
 mod resources;
 mod templates;
@@ -38,6 +38,7 @@ pub use clipboard::{
     ClipboardFragment, ClipboardSelection, export_clipboard_fragment,
     export_clipboard_fragment_with_options,
 };
+pub use gmark_markdown::mermaid;
 pub use gmark_typst::TypstPaperSize;
 pub use html::{
     contains_tibetan_text, render_chromium_pdf_html_request,
@@ -54,6 +55,7 @@ pub use mermaid::{
     build_mermaid_render_options, contrast_text_rgb, detect_mermaid_diagram_label,
     looks_like_supported_mermaid, relative_luminance, render_mermaid_svg, rgb_to_hex,
 };
+pub use mermaid_theme::mermaid_palette_from_export_theme;
 pub use options::{
     ExportBackend, ExportEngine, ExportLocale, ExportMediaDisplay, ExportMediaMode, ExportOptions,
     ExportRequest,
@@ -84,6 +86,28 @@ pub use typst_backend::{
     render_typst_doc_svg_with_package_policy, render_typst_doc_svg_with_shadows,
     render_typst_source,
 };
+
+/// Export target selected from the app menu or command palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFormat {
+    /// Full HTML document with embedded theme CSS.
+    Html,
+    /// Full-document PNG rendered from the themed HTML document.
+    Png,
+    /// PDF bytes rendered from the themed HTML document.
+    Pdf,
+}
+
+impl ExportFormat {
+    /// File extension used for save-dialog defaults.
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Html => "html",
+            Self::Png => "png",
+            Self::Pdf => "pdf",
+        }
+    }
+}
 
 /// Small cancellation boundary shared by synchronous resource work and
 /// Chromium-backed rendering. Integrators may use [`AtomicBool`] directly.

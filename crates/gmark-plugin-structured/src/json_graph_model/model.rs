@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use gmark_document_core::{SnapshotError, SourceLocator};
+use gmark_document::{SnapshotError, SourceLocator};
 use thiserror::Error;
 
 pub const DEFAULT_JSON_GRAPH_ITEM_LIMIT: usize = 1_500;

@@ -153,7 +153,7 @@ impl MarkdownView {
         }
         self.last_observed_revision = current;
         self.encoding_read_only_locked =
-            gmark_application::workflows::EncodingConversionGate::requires_confirmation(
+            gmark_session::workflows::EncodingConversionGate::requires_confirmation(
                 &self.document.encoding(),
             );
         let accepted = self.refresh_projection_from_shared(true, cx);
@@ -185,7 +185,7 @@ impl MarkdownView {
         base_revision: u64,
         previous: Option<PreparedProjection>,
         mutation: Option<DocumentMutationMap>,
-        snapshot: DocumentSnapshot,
+        snapshot: ResidentSnapshot,
         force_full: bool,
         apply_tree: bool,
         cx: &mut Context<Self>,

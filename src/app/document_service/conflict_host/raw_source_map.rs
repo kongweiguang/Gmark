@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use gmark_document_core::{SourceEdit, Transaction};
+use gmark_document::{SourceEdit, Transaction};
 
 /// Byte style of a single newline in original text, used only for local mapping of Paged diff merging.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

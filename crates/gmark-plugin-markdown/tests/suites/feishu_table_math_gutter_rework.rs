@@ -10,9 +10,7 @@
 
 use std::sync::Arc;
 
-use gmark_application::OpenEntryPoint;
-use gmark_document::Revision;
-use gmark_document_core::FormatId;
+use gmark_document::{FormatId, Revision};
 use gmark_plugin_markdown::blocks::{
     BlockActionMenuStore, CalloutVariantPickerStore, TableUiOverlayStore,
     clamped_table_column_pill_left, compute_block_action_menu_placement, table_visible_right_edge,
@@ -22,6 +20,7 @@ use gmark_plugin_markdown::{
     MarkdownPluginFactory, MarkdownView, SharedMarkdownViewState, SharedRenderAssetManager,
     TableAxisKind,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::actions::DismissTransientUi;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;

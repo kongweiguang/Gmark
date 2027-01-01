@@ -8,7 +8,7 @@ use crate::common;
 
 use std::sync::Arc;
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_source::SharedSourceDocument;
 use gmark_plugin_structured::json_graph_model::JsonValueKind;
 use gmark_plugin_structured::tabular::{TabularModel, truncate_bounded_delimited_bytes};

@@ -8,10 +8,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gmark_application::DocumentService;
-use gmark_document_core::LoadingPolicy;
-use gmark_document_runtime::{DocumentId, DocumentLease};
+use gmark_document::LoadingPolicy;
 use gmark_plugin_sdk::PaneItemEventSink;
+use gmark_session::{DocumentId, DocumentLease, DocumentService};
 pub use gmark_typst::TypstPreviewTone;
 use gpui::{App, Global};
 

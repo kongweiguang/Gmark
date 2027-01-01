@@ -14,20 +14,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, MutexGuard};
 
 use anyhow::{Context as _, Result};
-use gmark_application::DocumentService;
-use gmark_document::LineEnding;
-use gmark_document_core::{
-    DocumentBackendKind, DocumentFormat, DocumentProfile, FormatId, LoadingPolicy,
+use gmark_document::{
+    DocumentBackendKind, DocumentFormat, DocumentProfile, FormatId, LineEnding, LoadingPolicy,
     OpenPolicyResolver, TextEncoding,
-};
-use gmark_document_runtime::{
-    DocumentController, DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
-    DocumentSession, DocumentStore, DocumentViewInstanceId, ExternalConflictReason, FileIdentity,
-    ResidentDocument,
 };
 use gmark_paged_document::{
     ExternalChange, FileSource, LineIndex, OpenProbe, OpenStrategy, PagedDocumentError,
     ProbeOptions, SearchCancellation, SearchMatch, SearchOptions, prepare_utf8_source, probe_file,
+};
+use gmark_session::{
+    DocumentController, DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
+    DocumentService, DocumentSession, DocumentStore, DocumentViewInstanceId,
+    ExternalConflictReason, FileIdentity, ResidentDocument,
 };
 
 use crate::recovery::SharedRecoveryState;
@@ -256,18 +254,16 @@ impl SharedSourceDocument {
         )
     }
 
-    /// Returns whether the current instance still holds independent ownership of `DocumentLease`.
+    /// 返回当前实例是否仍持有独立的 `DocumentLease` 所有权。
     #[must_use]
     pub fn owns_lease(&self) -> bool {
         self.lease.is_some()
     }
 
-    /// After the view is replaced by the new one, the lease is returned to its original state. This prevents GPUI from delaying `Drop`, thereby avoiding false cross-window lease counts.
+    /// 在视图已被新视图原地替换后同步归还租约，防止 GPUI 延后 `Drop` 造成虚假跨窗口租约计数。
     ///
-    /// Directly assign `DocumentLease::try_release_if_not_last` to `gmark-document-runtime`. Under
-    /// the supervision of `handle.lock_lease_gate()`, this task will be completed efficiently:
-    /// checking whether it's the last lease agreement being processed, and releasing resources
-    /// accordingly. This will effectively eliminate cross-crate TOCTOU issues (BUG-012).
+    /// 直接委派给 `gmark-session` 的 `DocumentLease::try_release_if_not_last`，
+    /// 在 `handle.lock_lease_gate()` 下原子完成“检查是否最后一份租约并释放”，彻底消除跨 crate TOCTOU（BUG-012）。
     pub fn release_replaced_lease(&mut self) -> bool {
         let Some(lease) = self.lease.take() else {
             return false;
@@ -414,7 +410,7 @@ impl SharedSourceDocument {
         self.with_session(|s| s.file_identity.clone())
     }
 
-    /// Return the current external conflict classification of the shared controller, for use in views and gatekeeping queries.
+    /// 返回共享 Controller 当前外部冲突分类，供视图与保存门禁查询。
     #[must_use]
     pub fn external_conflict_reason(&self) -> Option<ExternalConflictReason> {
         self.handle

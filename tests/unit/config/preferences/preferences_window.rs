@@ -12,7 +12,7 @@ async fn settings_tab_opens_as_singleton_and_injects_builtin_plugins(cx: &mut Te
         .update(cx, |wb, window, cx| {
             open_settings_tab_in_workbench(wb, window, cx).expect("settings tab should open");
             let item = wb.focused_item().expect("settings tab should be focused");
-            assert_eq!(item.format_id(), gmark_document_core::FormatId::SETTINGS);
+            assert_eq!(item.format_id(), gmark_document::FormatId::SETTINGS);
             assert!(!item.is_dirty(cx));
             let hooks = build_settings_host_hooks(cx.entity().downgrade(), cx);
             assert!(

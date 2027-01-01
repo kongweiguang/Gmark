@@ -1,17 +1,16 @@
 // @author kongweiguang
 
-//! Pure-data planning for Live range transactions: top-level root block source attribution, minimal UTF-8 diffs, and structural-change fallbacks.
+//! Live 范围事务的纯数据规划：顶层根块源码归属、最小 UTF-8 差异与结构变更回退。
 //!
-//! This module depends on neither GPUI nor the document controller, so high-risk rules such as "unedited source keeps its original bytes"
-//! and "structural changes replace only affected groups" are pinned down as independently executable pure-logic tests; the view layer only
-//! serializes the block tree into update descriptions and hands them to the shared document, which validates the commit against the original revision and source ranges.
+//! 这里不依赖 GPUI 或文档控制器，便于把“未编辑源码保持原字节”“结构变更只替换受影响组”
+//! 等高风险规则固定为可独立执行的纯逻辑测试；视图层只负责把块树序列化为更新描述，
+//! 再交给共享文档按原 revision 与源码范围校验提交。
 
 use std::ops::Range;
 
-use gmark_document::DocumentSnapshot;
-use gmark_document_core::{DocumentMutationMap, SourceAffinity, SourceAnchor};
+use gmark_document::{DocumentMutationMap, ResidentSnapshot, SourceAffinity, SourceAnchor};
 
-/// Computes a lightweight fingerprint of a root block's original text, replacing resident source copies for validating old revisions and wrong documents.
+/// 计算根块原文的轻量指纹，替代常驻源码副本校验旧修订与错误文档。
 pub(crate) fn hash_source_text(text: &str) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;
     for byte in text.as_bytes() {
@@ -21,7 +20,7 @@ pub(crate) fn hash_source_text(text: &str) -> u64 {
     hash
 }
 
-/// Shifts root block ranges along a contiguous mutation chain; if any edit in the chain touches a range, reject and stay conservative on relocation.
+/// 沿连续 mutation 链平移根块范围；链中任一编辑触碰范围即拒绝，保持保守重定位。
 pub(crate) fn map_live_range_through_chain(
     range: &Range<u64>,
     chain: &[DocumentMutationMap],
@@ -60,10 +59,10 @@ pub(crate) fn map_live_range_through_chain(
     Some(mapped)
 }
 
-/// Read-only abstraction for reading authoritative source by root block range.
+/// 按根块范围读取权威源码的只读抽象。
 ///
-/// Live planning no longer stores each root block's `source_text` and canonical serialization separately: unchanged root blocks keep only
-/// ranges and content generations; the target root block is read by range from the shared immutable snapshot only when truly edited, avoiding resident whole-document copies.
+/// Live 规划不再把每个根块的 `source_text` 与规范化序列化各存一份：未变化根块只保存
+/// 范围与内容代次，真正编辑时才从共享不可变快照按范围读取目标根块，避免整文副本常驻。
 pub(crate) trait LiveSourceText {
     fn source_range(&self, range: Range<u64>) -> Option<String>;
 }
@@ -76,8 +75,8 @@ impl LiveSourceText for str {
     }
 }
 
-impl LiveSourceText for DocumentSnapshot {
-    /// Materializes the immutable snapshot text of this range only when the root block truly changed, without copying the whole document.
+impl LiveSourceText for ResidentSnapshot {
+    /// 仅在根块真正变化时物化该范围的不可变快照文本，不复制整篇正文。
     fn source_range(&self, range: Range<u64>) -> Option<String> {
         let start = usize::try_from(range.start).ok()?;
         let end = usize::try_from(range.end).ok()?;
@@ -88,40 +87,40 @@ impl LiveSourceText for DocumentSnapshot {
     }
 }
 
-/// Baseline attribution of a top-level root block in the authoritative snapshot.
+/// 顶层根块在权威快照中的基线归属。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LiveRootBaseline {
-    /// Stable identity of the root block, used to recognize moved, deleted, and newly added root blocks.
+    /// 根块稳定身份，用于识别移动、删除与新增根块。
     pub block_id: u128,
-    /// UTF-8 byte range of this root block in the baseline snapshot (excluding inter-root blank separators and the trailing newline).
+    /// 该根块在基线快照中的 UTF-8 字节范围（不含根间分隔空行与文末换行）。
     pub range: Range<u64>,
-    /// Current source length of the root block; local edits update only length and offsets without cloning source text.
+    /// 根块当前源码长度；本地编辑只更新长度与偏移，不再克隆源码文本。
     pub source_len: u64,
-    /// Fingerprint of the root block's original text; structural planning and wrong-document validation need no resident source copy.
+    /// 根块原文指纹；结构规划与错误文档校验无需常驻源码副本。
     pub source_hash: u64,
-    /// The entity's content generation at baseline installation time; unchanged generation plus metadata fingerprint means "focus-only/content unchanged".
+    /// 基线安装时实体的内容代次；代次与元数据指纹不变即可判定“仅聚焦/未改内容”。
     pub baseline_epoch: u64,
-    /// Whether the root block is a list item, deciding whether adjacent root blocks are separated by a single newline or a blank line.
+    /// 根块是否为列表项，决定相邻根块之间使用单换行还是空行分隔。
     pub is_list_item: bool,
-    /// Whether the root block is an empty paragraph proxy, used to preserve empty paragraph semantics on structural insertion.
+    /// 根块是否为空段落代理，结构插入时用于保持空段落语义。
     pub is_empty_paragraph: bool,
-    /// Lightweight metadata fingerprint (kind/table shape/table content/child block count, etc.), used to locate affected root blocks.
+    /// 轻量元数据指纹（种类/表格形状/表格内容/子块数等），用于定位受影响根块。
     pub meta_tag: u64,
 }
 
-/// Serialization update description of a single root block in the current block tree.
+/// 当前块树中单个根块的序列化更新描述。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LiveRootUpdate {
     pub block_id: u128,
     pub serialized: String,
-    /// The block entity's current content generation; unchanged root blocks can skip canonical serialization comparison.
+    /// 块实体当前内容代次；未变化根块可跳过规范化序列化比较。
     pub content_epoch: u64,
     pub is_empty_paragraph: bool,
     pub is_list_item: bool,
     pub meta_tag: u64,
 }
 
-/// Decides whether a root block is exactly identical to its baseline, avoiding snapshot reads and serialization diffs for focus-only or unchanged root blocks.
+/// 判断根块是否与基线完全一致，避免为仅聚焦或未变根块读取快照与做序列化差异。
 pub(crate) fn root_update_unchanged(baseline: &LiveRootBaseline, update: &LiveRootUpdate) -> bool {
     baseline.block_id == update.block_id
         && baseline.baseline_epoch == update.content_epoch
@@ -130,10 +129,10 @@ pub(crate) fn root_update_unchanged(baseline: &LiveRootBaseline, update: &LiveRo
         && baseline.is_empty_paragraph == update.is_empty_paragraph
 }
 
-/// One pending Live range edit.
+/// 一条待提交的 Live 范围编辑。
 ///
-/// Keeps both the root block range and the edit sub-range, so the shared document can perform bounded, verifiable
-/// relocation as revisions advance; the whole old document is not stored, so ordinary input never copies the full text.
+/// 同时保留根块范围与编辑子范围，使共享文档能在 revision 前进时做有界、可验证的
+/// 重定位；不保存整篇旧正文，避免普通输入复制全文。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LiveEditPlan {
     pub root_block_id: u128,
@@ -144,17 +143,17 @@ pub(crate) struct LiveEditPlan {
     pub replacement: String,
 }
 
-/// Structural-change transaction planning result: the edit list and the root block attribution after a successful commit.
+/// 结构变更事务规划结果：编辑列表与提交成功后的根块归属。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LiveCommitPlan {
     pub edits: Vec<LiveEditPlan>,
     pub new_bindings: Vec<LiveRootBaseline>,
 }
 
-/// Computes the UTF-8-safe minimal contiguous replacement range.
+/// 计算 UTF-8 安全的最小连续替换范围。
 ///
-/// Prefix/suffix shrinking is done by characters rather than bytes, so the generated edit range always lands on character boundaries;
-/// consistent with projection diff semantics, and independent of external crates so the pure logic can be verified standalone.
+/// 按字符而不是字节收缩前后缀，确保生成的编辑范围始终落在字符边界；
+/// 与投影差分语义一致，且不依赖外部 crate 以便纯逻辑独立验证。
 pub(crate) fn minimal_utf8_edit(previous: &str, current: &str) -> Option<(Range<usize>, String)> {
     if previous == current {
         return None;
@@ -180,9 +179,9 @@ pub(crate) fn minimal_utf8_edit(previous: &str, current: &str) -> Option<(Range<
     ))
 }
 
-/// Generates content edits for a batch of aligned root baselines/updates; any root identity mismatch returns a conservative error.
+/// 为一批对齐的根块基线/更新生成内容编辑；任一根块身份不匹配即返回保守错误。
 ///
-/// Reads source by range only for root blocks whose content generation or metadata truly changed; unchanged root blocks trigger no snapshot reads.
+/// 只对内容代次或元数据确实变化的根块按范围读取源码，未变化根块不触发快照读取。
 pub(crate) fn plan_root_edits<S: LiveSourceText + ?Sized>(
     source: &S,
     baselines: &[LiveRootBaseline],
@@ -238,7 +237,7 @@ pub(crate) fn plan_root_edits<S: LiveSourceText + ?Sized>(
     Ok(edits)
 }
 
-/// Generates content edits for selected root blocks; compares only content generation and serialization output, producing no edit when focus-only or canonical output is unchanged.
+/// 为选定根块生成内容编辑；只比较内容代次与序列化结果，仅聚焦或规范化无变化时不产生编辑。
 #[cfg(test)]
 pub(crate) fn plan_selected_root_edits<S: LiveSourceText + ?Sized>(
     source: &S,
@@ -292,7 +291,7 @@ pub(crate) fn plan_selected_root_edits<S: LiveSourceText + ?Sized>(
     Some(edits)
 }
 
-/// Updates root block attribution in place after a content edit commits, avoiding rebuilding the whole tree and re-serializing unedited root blocks.
+/// 内容编辑提交成功后原地更新根块归属，避免重建整棵树并把未编辑根块重新序列化。
 #[cfg(test)]
 pub(crate) fn rebind_after_selected_edits(
     old_document: &str,
@@ -374,10 +373,10 @@ pub(crate) fn rebind_after_selected_edits(
 #[path = "../../tests/unit/tree/live_range.rs"]
 mod tests;
 
-/// Plans a structural-change transaction: preserves original bytes of unchanged root blocks and performs deletion/insertion/replacement only inside the affected anchor interval.
+/// 规划结构变更事务：保留未变化根块的原始字节，只在受影响锚点区间做删除/插入/替换。
 ///
-/// When structure is uncertain (overlapping root blocks, non-UTF-8 boundaries, or LCS budget exceeded), returns `None` and lets the caller decide
-/// between a conservative fallback or entering pending-recovery — unedited regions must never be silently rewritten.
+/// 结构不确定（根块重叠、非 UTF-8 边界或 LCS 预算超限）返回 `None`，由调用方决定
+/// 保守回退或进入待恢复状态，绝不能静默改写未编辑区域。
 pub(crate) fn plan_structural_edits(
     old_document: &str,
     baseline: &[LiveRootBaseline],
@@ -466,7 +465,7 @@ pub(crate) fn plan_structural_edits(
         let left_root = left.map(|(old_index, _)| &baseline[old_index]);
         let right_root = right.map(|(old_index, _)| &baseline[old_index]);
         if old_between.is_empty() {
-            // Pure insertion: insert at the end of the left anchor (leaving the original anchor spacing for the new block tail) or just before the start of the right anchor.
+            // 纯插入：插在左锚点末尾（保留原锚点间距给新块尾部）或右锚点起点之前。
             let mut sequence = RootSequenceBuilder::new(left_root);
             for (new_index, update) in new_between.iter() {
                 sequence.push_update(*new_index, update);
@@ -498,7 +497,7 @@ pub(crate) fn plan_structural_edits(
                 no_op: false,
             });
         } else if new_between.is_empty() {
-            // Pure deletion: absorb one side's anchor spacing so no duplicate blank lines remain.
+            // 纯删除：吸收一侧锚点间隔，避免留下重复空行。
             let (range, replacement) = match (left_root, right_root) {
                 (Some(left_root), Some(right_root)) => (
                     left_root.range.end..right_root.range.start,
@@ -535,7 +534,7 @@ pub(crate) fn plan_structural_edits(
                 no_op: false,
             });
         } else {
-            // Middle replacement caused by adjacent deletion and insertion or by moves.
+            // 删除与插入相邻或移动造成的中段替换。
             let range = match (left_root, right_root) {
                 (Some(left_root), Some(right_root)) => left_root.range.end..right_root.range.start,
                 (Some(left_root), None) => left_root.range.end..old_between.last()?.range.end,
@@ -689,7 +688,7 @@ pub(crate) fn plan_structural_edits(
         });
     }
 
-    // Replays the new document text from the plan and validates every new root block's source attribution; any deviation falls back to the conservative path.
+    // 用规划结果回放新正文并校验每个新根块的源码归属，任何偏差都回退保守路径。
     let mut new_document = String::new();
     let mut cursor = 0usize;
     for edit in &raw_edits {
@@ -785,7 +784,7 @@ fn validate_baseline(old_document: &str, baseline: &[LiveRootBaseline]) -> Optio
     Some(())
 }
 
-/// Aligns root block identities with prefix/suffix trimming plus bounded LCS; returns `None` when over budget so the upper layer can handle it conservatively.
+/// 以前后缀裁剪 + 有界 LCS 对齐根块身份；超预算返回 `None` 由上层保守处理。
 fn align_roots(
     baseline: &[LiveRootBaseline],
     updates: &[LiveRootUpdate],
@@ -846,10 +845,10 @@ fn align_roots(
     Some(pairs)
 }
 
-/// Concatenates replacement fragments per actual root block layout, preserving the rule that an explicit empty root contributes only one blank line between list items.
+/// 按根块实际布局拼接替换片段，保留显式空根在列表项之间只贡献一条空行的规则。
 ///
-/// When `separator` is called pair by pair, the context of "whether the previous non-empty root is a list item" is missing after an empty root,
-/// which would join `list item -> empty root -> list item` with two blank lines. Here the context is carried across empty roots.
+/// 逐对调用 `separator` 时，空根之后缺少“前一个非空根是否为列表项”的上下文，
+/// 会把 `列表项 -> 空根 -> 列表项` 拼成两个空行。这里跨空根延续该上下文。
 struct RootSequenceBuilder {
     output: String,
     pieces: Vec<NewRootPiece>,

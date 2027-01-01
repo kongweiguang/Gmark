@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering;
 
 use gmark_config::{AppPreferences, VisualAccessibilityPreferences};
-use gmark_document_core::{FormatId, LoadingPolicy};
+use gmark_document::{FormatId, LoadingPolicy};
 use gmark_plugin_markdown::MarkdownEditorSettings;
 use gmark_ui::{theme::ThemeManager, visual_preferences::VisualPreferencesManager};
 use gmark_workbench::workspace::dispatch_outline_jump;
@@ -116,7 +116,7 @@ async fn desktop_composition_wires_overlays_outline_sidebar_and_markdown_prefere
                     let request = DocumentOpenRequest::for_path(
                         FormatId::MARKDOWN,
                         open_path,
-                        gmark_application::OpenEntryPoint::NewWindow,
+                        gmark_session::OpenEntryPoint::NewWindow,
                     );
                     wb.open_document(request, None, window, cx)
                         .expect("open markdown document");
@@ -242,7 +242,7 @@ fn open_svg_preview_window(
     gpui::WindowHandle<gmark_workbench::Workbench>,
     gmark_workbench::PaneId,
     gmark_workbench::TabId,
-    gmark_document_runtime::DocumentId,
+    gmark_session::DocumentId,
     std::path::PathBuf,
 ) {
     cx.update(|cx| {
@@ -257,7 +257,7 @@ fn open_svg_preview_window(
         .update(|cx| {
             let composition = DesktopComposition::ensure(cx);
             let outcome = composition.open_router().prepare_open_for(
-                gmark_application::OpenEntryPoint::NewWindow,
+                gmark_session::OpenEntryPoint::NewWindow,
                 &open_path,
                 LoadingPolicy::default(),
             );
@@ -426,9 +426,9 @@ fn mutate_shared_svg_via_router(
 ) {
     cx.update(|cx| {
         let composition = DesktopComposition::ensure(cx);
-        let gmark_application::OpenRouteOutcome::Svg(route) =
+        let gmark_session::OpenRouteOutcome::Svg(route) =
             composition.open_router().prepare_open_for(
-                gmark_application::OpenEntryPoint::WorkspaceTree,
+                gmark_session::OpenEntryPoint::WorkspaceTree,
                 svg_path,
                 LoadingPolicy::default(),
             )
@@ -588,7 +588,7 @@ async fn apply_preferences_live_with_focused_settings_tab_updates_policy_without
 
     cx.update(|cx| {
         assert!(
-            !cx.global::<gmark_ui::extensions::OpenPolicyGlobal>()
+            !cx.global::<gmark_plugin_sdk::OpenPolicyGlobal>()
                 .is_plugin_enabled("gmark.pdf")
         );
         let palette = slots.command_palette.upgrade().expect("palette alive");

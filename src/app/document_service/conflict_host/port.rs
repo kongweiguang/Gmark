@@ -347,7 +347,7 @@ pub(super) fn inspect_disk(path: &Path) -> Result<DiskSnapshot, DiskFailure> {
 
 /// Reuse the existing decoder to recognize UTF-8/UTF-16/legacy text while preserving the BOM/line-ending facts covered by the raw-byte digest.
 pub(super) fn decode_disk_bytes(bytes: &[u8]) -> Result<(String, TextEncoding), String> {
-    gmark_infrastructure::document_io::decode_markdown_bytes(bytes)
+    gmark_session::io::document_io::decode_markdown_bytes(bytes)
         .map(|opened| (opened.text, opened.text_encoding))
         .map_err(|error| error.to_string())
 }

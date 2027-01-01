@@ -29,7 +29,7 @@ pub(crate) fn restored_startup_state(updates_root: &Path) -> Option<UpdateState>
     if let Some(result_path) = v2_results.pop()
         && let Ok(bytes) =
             read_bounded_cache_file(&result_path, MAX_CACHED_RESULT_BYTES, "v2 update result")
-        && let Ok(result) = gmark_update_core::parse_apply_result_v2(&bytes)
+        && let Ok(result) = gmark_updater::parse_apply_result_v2(&bytes)
         && result_matches_transaction_directory(&result, &result_path)
     {
         let fingerprint = result_fingerprint(&bytes);
@@ -90,10 +90,10 @@ pub(crate) fn restored_startup_state(updates_root: &Path) -> Option<UpdateState>
 /// entries; the relaunched process uses this narrow path to surface the helper
 /// outcome that can be written only after startup acknowledgement succeeds.
 pub(crate) fn restored_transaction_state(transaction_dir: &Path) -> Option<UpdateState> {
-    let result_path = transaction_dir.join(gmark_update_core::ApplyPlanV2::RESULT_FILE_NAME);
+    let result_path = transaction_dir.join(gmark_updater::ApplyPlanV2::RESULT_FILE_NAME);
     let bytes =
         read_bounded_cache_file(&result_path, MAX_CACHED_RESULT_BYTES, "v2 update result").ok()?;
-    let result = gmark_update_core::parse_apply_result_v2(&bytes).ok()?;
+    let result = gmark_updater::parse_apply_result_v2(&bytes).ok()?;
     result_matches_transaction_directory(&result, &result_path)
         .then(|| state_from_v2_result_with_diagnostics(&result, Some(&result_path)))
 }
@@ -142,7 +142,7 @@ fn collect_v2_result_paths(root: &Path, paths: &mut Vec<PathBuf>) {
         {
             continue;
         }
-        let transactions = version_dir.join(gmark_update_core::ApplyPlanV2::TRANSACTIONS_DIR_NAME);
+        let transactions = version_dir.join(gmark_updater::ApplyPlanV2::TRANSACTIONS_DIR_NAME);
         let Ok(transactions_metadata) = fs::symlink_metadata(&transactions) else {
             continue;
         };
@@ -160,7 +160,7 @@ fn collect_v2_result_paths(root: &Path, paths: &mut Vec<PathBuf>) {
             if !is_real_directory(&metadata) {
                 continue;
             }
-            let result = transaction_dir.join(gmark_update_core::ApplyPlanV2::RESULT_FILE_NAME);
+            let result = transaction_dir.join(gmark_updater::ApplyPlanV2::RESULT_FILE_NAME);
             if fs::symlink_metadata(&result)
                 .ok()
                 .is_some_and(|metadata| is_real_regular_file(&metadata))
@@ -172,7 +172,7 @@ fn collect_v2_result_paths(root: &Path, paths: &mut Vec<PathBuf>) {
 }
 
 fn result_matches_transaction_directory(
-    result: &gmark_update_core::ApplyResultV2,
+    result: &gmark_updater::ApplyResultV2,
     result_path: &Path,
 ) -> bool {
     result_path
@@ -183,14 +183,14 @@ fn result_matches_transaction_directory(
 }
 
 #[cfg(test)]
-pub(crate) fn state_from_v2_result(result: &gmark_update_core::ApplyResultV2) -> UpdateState {
+pub(crate) fn state_from_v2_result(result: &gmark_updater::ApplyResultV2) -> UpdateState {
     state_from_v2_result_with_diagnostics(result, None)
 }
 
 /// Keeps the original failure text copyable while adding concrete recovery
 /// locations, because the old process is gone once the helper owns handoff.
 pub(crate) fn state_from_v2_result_with_diagnostics(
-    result: &gmark_update_core::ApplyResultV2,
+    result: &gmark_updater::ApplyResultV2,
     result_path: Option<&Path>,
 ) -> UpdateState {
     if result.status == "succeeded" {
@@ -202,17 +202,17 @@ pub(crate) fn state_from_v2_result_with_diagnostics(
     let retryable = result.recovery_action.is_some_and(|action| {
         matches!(
             action,
-            gmark_update_core::RecoveryAction::ReattemptInstall
-                | gmark_update_core::RecoveryAction::Redownload
-                | gmark_update_core::RecoveryAction::Recheck
+            gmark_updater::RecoveryAction::ReattemptInstall
+                | gmark_updater::RecoveryAction::Redownload
+                | gmark_updater::RecoveryAction::Recheck
         )
     });
     let (helper_log, installer_log) = result_path
         .and_then(Path::parent)
         .map(|transaction_dir| {
             (
-                transaction_dir.join(gmark_update_core::ApplyPlanV2::HELPER_LOG_FILE_NAME),
-                transaction_dir.join(gmark_update_core::ApplyPlanV2::INSTALLER_LOG_FILE_NAME),
+                transaction_dir.join(gmark_updater::ApplyPlanV2::HELPER_LOG_FILE_NAME),
+                transaction_dir.join(gmark_updater::ApplyPlanV2::INSTALLER_LOG_FILE_NAME),
             )
         })
         .unwrap_or_else(|| {
@@ -229,7 +229,7 @@ pub(crate) fn state_from_v2_result_with_diagnostics(
 }
 
 fn format_v2_failure_with_diagnostics(
-    result: &gmark_update_core::ApplyResultV2,
+    result: &gmark_updater::ApplyResultV2,
     helper_log: &Path,
     installer_log: &Path,
 ) -> String {
@@ -320,7 +320,7 @@ pub(crate) fn discard_verified_source(updates_root: &Path, version: &str) -> Res
 }
 
 fn cleanup_transaction_children(version_dir: &Path, now: SystemTime, retention: Duration) {
-    let transactions = version_dir.join(gmark_update_core::ApplyPlanV2::TRANSACTIONS_DIR_NAME);
+    let transactions = version_dir.join(gmark_updater::ApplyPlanV2::TRANSACTIONS_DIR_NAME);
     let Ok(transactions_metadata) = fs::symlink_metadata(&transactions) else {
         return;
     };
@@ -352,7 +352,7 @@ fn cleanup_transaction_children(version_dir: &Path, now: SystemTime, retention: 
 }
 
 fn transaction_is_active(transaction_dir: &Path) -> bool {
-    let lock_path = transaction_dir.join(gmark_update_core::ApplyPlanV2::LIFETIME_LOCK_FILE_NAME);
+    let lock_path = transaction_dir.join(gmark_updater::ApplyPlanV2::LIFETIME_LOCK_FILE_NAME);
     let metadata = match fs::symlink_metadata(&lock_path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
@@ -374,10 +374,10 @@ fn transaction_is_active(transaction_dir: &Path) -> bool {
     }
 }
 
-fn read_terminal_result(transaction_dir: &Path) -> Option<gmark_update_core::ApplyResultV2> {
-    let path = transaction_dir.join(gmark_update_core::ApplyPlanV2::RESULT_FILE_NAME);
+fn read_terminal_result(transaction_dir: &Path) -> Option<gmark_updater::ApplyResultV2> {
+    let path = transaction_dir.join(gmark_updater::ApplyPlanV2::RESULT_FILE_NAME);
     let bytes = read_bounded_cache_file(&path, MAX_CACHED_RESULT_BYTES, "v2 update result").ok()?;
-    let result = gmark_update_core::parse_apply_result_v2(&bytes).ok()?;
+    let result = gmark_updater::parse_apply_result_v2(&bytes).ok()?;
     result_matches_transaction_directory(&result, &path)
         .then_some(result)
         .filter(|result| matches!(result.status.as_str(), "succeeded" | "failed"))

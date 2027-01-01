@@ -5,9 +5,7 @@
 #[allow(dead_code)]
 use crate::common;
 
-use gmark_document_core::{
-    DocumentViewId, FormatId, SourceAffinity, SourceAnchor, SourceSelection,
-};
+use gmark_document::{DocumentViewId, FormatId, SourceAffinity, SourceAnchor, SourceSelection};
 use gmark_plugin_media::{MediaPluginFactory, SvgDocumentView, SvgViewMode};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory,
@@ -16,7 +14,7 @@ use gmark_plugin_source::SharedSourceDocument;
 use gmark_ui::i18n::I18nManager;
 use gpui::TestAppContext;
 
-fn read_handle_text(handle: &gmark_document_runtime::DocumentHandle) -> String {
+fn read_handle_text(handle: &gmark_session::DocumentHandle) -> String {
     let controller = handle.lock().expect("lock document handle");
     let snap = controller.session().store.snapshot();
     let bytes = snap.read_range(0..snap.len()).expect("read snapshot bytes");

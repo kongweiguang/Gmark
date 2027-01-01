@@ -5,9 +5,8 @@
 
 use std::sync::Arc;
 
-use gmark_application::OpenEntryPoint;
 use gmark_config::VisualAccessibilityPreferences;
-use gmark_document_core::{FormatId, SourceSelection};
+use gmark_document::{FormatId, SourceSelection};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory as _,
 };
@@ -16,6 +15,7 @@ use gmark_plugin_typst::{
     CanvasSyncOutcome, PAGE_MARGIN, TypstDocumentView, TypstPluginFactory, TypstViewMode,
     TypstWorkerEvent,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_typst::{
     TypstDiagnostic, TypstDiagnosticSeverity, TypstPreviewTone, TypstWorldMode, compile_document,
 };

@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use gmark_config::{SnippetEntry, SnippetScope, SnippetSpec};
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_markdown::blocks::{
     Block, BlockEvent, BlockKind, BlockRecord, EditingCommandHistory, EditingCommandId,
     SlashMenuEntry, set_markdown_snippets_callback_with_generation, set_markdown_snippets_provider,
@@ -93,7 +93,7 @@ fn open_markdown_in_workbench<'a>(
                 DocumentOpenRequest::for_path(
                     FormatId::MARKDOWN,
                     file_path,
-                    gmark_application::OpenEntryPoint::WorkspaceTree,
+                    gmark_session::OpenEntryPoint::WorkspaceTree,
                 ),
                 None,
                 window,

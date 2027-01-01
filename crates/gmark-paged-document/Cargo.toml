@@ -19,7 +19,7 @@ crc32fast.workspace = true
 csv.workspace = true
 encoding_rs.workspace = true
 file-id = "0.2"
-gmark-document-core = { path = "../gmark-document-core" }
+gmark-document = { path = "../gmark-document" }
 gmark-file-platform = { path = "../gmark-file-platform" }
 gpui_sum_tree = "=0.3.0"
 lru = "0.18.1"

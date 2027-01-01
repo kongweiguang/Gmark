@@ -5,15 +5,15 @@
 //!   `image_paste_behavior`), `SourceEditorSettings`, and `GlobalEditorSettings`.
 //! - `ExportSelection` supports the export of plain-text selections and the export without selection prompts on `SourceSurfaceView` / `StructuredSurfaceView`.
 
-use gmark_application::OpenEntryPoint;
 use gmark_config::{
     AppPreferences, AttachmentDisplayMode, ImageDisplayMode, ImagePasteBehavior,
     MediaDisplayPreferences, VisualAccessibilityPreferences,
 };
-use gmark_document_core::{FormatId, LoadingPolicy, SourceSelection};
+use gmark_document::{FormatId, LoadingPolicy, SourceSelection};
 use gmark_plugin_markdown::MarkdownEditorSettings;
 use gmark_plugin_source::{SourceEditorSettings, SourceSurfaceView};
 use gmark_plugin_structured::StructuredSurfaceView;
+use gmark_session::OpenEntryPoint;
 use gmark_ui::{theme::ThemeManager, visual_preferences::VisualPreferencesManager};
 use gmark_workbench::{DocumentCommand, DocumentOpenRequest, GlobalEditorSettings, NoticeLevel};
 use gpui::{TestAppContext, WindowOptions};

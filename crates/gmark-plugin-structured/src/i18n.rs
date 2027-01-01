@@ -9,7 +9,7 @@ mod json_graph;
 
 use std::sync::Arc;
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gpui::{App, SharedString};
 

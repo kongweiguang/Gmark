@@ -9,15 +9,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gmark_application::{EditorSettingsState, OpenEntryPoint};
-use gmark_config::ResourceInsertBehavior;
-use gmark_document_core::FormatId;
+use gmark_config::{EditorSettingsState, ResourceInsertBehavior};
+use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     BlockEvent, BlockKind, CrossBlockSelection, InlineTextTree, MarkdownEditorSettings,
     MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView, PastedImageSource,
     SharedMarkdownViewState, SharedRenderAssetManager, TableAxisKind,
     build_editor_context_menu_items,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

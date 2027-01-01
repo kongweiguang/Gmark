@@ -17,10 +17,10 @@ use anyhow::{Context as _, Result, bail};
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 #[cfg(test)]
-use gmark_update_core::{ApplyPlanV1, parse_apply_result};
+use gmark_updater::{ApplyPlanV1, parse_apply_result};
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Task};
 
-use crate::net::update_v2::{
+use gmark_updater::transport::{
     self, CheckOrigin, CheckOutcome, DownloadControl, DownloadEvent, UpdateRelease,
 };
 

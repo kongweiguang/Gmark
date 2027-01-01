@@ -9,13 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
-use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService};
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentViewId, FormatId,
     FormatRegistry, LoadingPolicy, SourceSelection, TextEncoding,
 };
-use gmark_document_runtime::{DocumentHandle, DocumentId, DocumentLease};
 use gmark_paged_document::OpenProbe;
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandContribution, CommandDispatchResult, CommandId, DetachGuard,
@@ -24,6 +22,10 @@ use gmark_plugin_sdk::{
     PanePersistencePolicy, PluginId, PreparedSave, SaveMode, StatusBarContribution,
 };
 use gmark_plugin_source::SharedSourceDocument;
+use gmark_session::{
+    DocumentHandle, DocumentId, DocumentLease, DocumentPluginDescriptor, DocumentPluginRegistry,
+    DocumentService,
+};
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
 use gpui::{
     AnyView, App, AppContext as _, Entity, FocusHandle, Focusable as _, SharedString, Window,
@@ -310,8 +312,8 @@ impl PaneItemHandle for StructuredPaneItemHandle {
         self.surface.read(cx).source_surface().read(cx).encoding()
     }
 
-    fn content_revision(&self, cx: &App) -> Option<gmark_document_core::DocumentRevision> {
-        Some(gmark_document_core::DocumentRevision(
+    fn content_revision(&self, cx: &App) -> Option<gmark_document::DocumentRevision> {
+        Some(gmark_document::DocumentRevision(
             self.surface
                 .read(cx)
                 .source_surface()

@@ -1,15 +1,15 @@
 // @author kongweiguang
 
-//! Built-in plugin enable/disable preferences and authoritative core/optional classification constants.
+//! 内置插件启用/禁用偏好与核心/可选分类权威常量。
 //!
-//! Maintain the core and optional plugin lists centrally in Layer 1, avoiding hardcoded
-//! divergent lists in `gmark-application`, `gmark-workbench`, `gmark-plugin-settings` and the desktop composition root.
+//! 统一在 Layer 1 维护核心插件与可选插件清单，避免 `gmark-session`、
+//! `gmark-workbench`、`gmark-plugin-settings` 与桌面组合根各自硬编码分叉列表。
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-/// Set of core built-in plugin IDs that are always locked to enabled.
+/// 始终锁定启用的核心内置插件标识集合。
 pub const CORE_PLUGIN_IDS: [&str; 4] = [
     "gmark.markdown",
     "gmark.source",
@@ -17,7 +17,7 @@ pub const CORE_PLUGIN_IDS: [&str; 4] = [
     "gmark.open_failure",
 ];
 
-/// Set of optional built-in plugin IDs the user can enable or disable live in "Settings > Plugins & Extensions".
+/// 允许用户在「设置 › 插件与扩展」中实时启用或禁用的可选内置插件标识集合。
 pub const OPTIONAL_PLUGIN_IDS: [&str; 4] = [
     "gmark.typst",
     "gmark.structured",
@@ -25,22 +25,22 @@ pub const OPTIONAL_PLUGIN_IDS: [&str; 4] = [
     "gmark.pdf",
 ];
 
-/// Internal recovery fallback plugin ID (hidden by default in the settings plugin list).
+/// 内部恢复兜底插件标识（在设置页插件列表中默认隐藏）。
 pub const OPEN_FAILURE_PLUGIN_ID: &str = "gmark.open_failure";
 
-/// Returns whether the plugin ID belongs to a locked always-on core plugin.
+/// 判断插件 ID 是否属于锁定常驻的核心插件。
 #[must_use]
 pub fn is_core_plugin(plugin_id: &str) -> bool {
     CORE_PLUGIN_IDS.contains(&plugin_id)
 }
 
-/// Returns whether the plugin ID belongs to an optional plugin that can be toggled live.
+/// 判断插件 ID 是否属于可实时启停的可选插件。
 #[must_use]
 pub fn is_optional_plugin(plugin_id: &str) -> bool {
     OPTIONAL_PLUGIN_IDS.contains(&plugin_id)
 }
 
-/// Filters and normalizes the disabled-plugin set: keeps only known optional plugin IDs and drops core plugins and unknown IDs.
+/// 过滤并规范化禁用插件集合：仅保留已知可选插件 ID，自动丢弃核心插件与未知 ID。
 #[must_use]
 pub fn normalize_disabled_plugins<I, S>(ids: I) -> BTreeSet<String>
 where
@@ -53,17 +53,17 @@ where
         .collect()
 }
 
-/// Plugin enable/disable preferences (the `[plugins]` section of `config.toml`).
+/// 插件启停偏好（对应 `config.toml` 中 `[plugins]` 节）。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PluginPreferences {
-    /// Set of disabled optional built-in plugin IDs; core and unknown IDs are filtered out automatically on load and save.
+    /// 已禁用的可选内置插件标识集合；加载与保存时会自动过滤核心与未知 ID。
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub disabled: BTreeSet<String>,
 }
 
 impl PluginPreferences {
-    /// Returns a normalized copy (core and unknown IDs removed).
+    /// 返回规范化副本（剔除核心与未知 ID）。
     #[must_use]
     pub fn normalized(&self) -> Self {
         Self {
@@ -71,7 +71,7 @@ impl PluginPreferences {
         }
     }
 
-    /// Returns whether the given plugin is currently enabled (core plugins are always `true`).
+    /// 判断指定插件当前是否处于启用状态（核心插件始终为 `true`）。
     #[must_use]
     pub fn is_enabled(&self, plugin_id: &str) -> bool {
         if is_core_plugin(plugin_id) {
@@ -80,7 +80,7 @@ impl PluginPreferences {
         !self.disabled.contains(plugin_id)
     }
 
-    /// Updates the enabled state of a plugin; no-op returning `false` for core or unknown plugins.
+    /// 更新指定插件启用状态；对核心或未知插件无操作并返回 `false`。
     pub fn set_enabled(&mut self, plugin_id: &str, enabled: bool) -> bool {
         if !is_optional_plugin(plugin_id) {
             return false;

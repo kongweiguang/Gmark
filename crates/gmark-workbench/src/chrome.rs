@@ -33,7 +33,7 @@ pub mod titlebar;
 pub mod update_panel;
 mod update_panel_model;
 
-use gmark_document_core::{DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId};
+use gmark_document::{DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId};
 use gpui::{AnyElement, App, SharedString, Window};
 
 use crate::contracts::{NoticeLevel, OutlineContribution, StatusBarContribution};
@@ -108,7 +108,7 @@ pub use update_panel::{
 /// The read-only snapshot at the status bar conflict entry; it is bound to the original document during rendering, and does not change focus instantaneously when clicked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictIndicator {
-    pub document_id: gmark_document_runtime::DocumentId,
+    pub document_id: gmark_session::DocumentId,
     pub item_id: Option<crate::contracts::PaneItemId>,
     pub pane_id: Option<PaneId>,
     pub tab_id: Option<TabId>,

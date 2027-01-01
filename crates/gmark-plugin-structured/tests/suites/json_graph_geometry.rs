@@ -15,7 +15,7 @@ use crate::common;
 
 use std::collections::{HashMap, HashSet};
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_source::SharedSourceDocument;
 use gmark_plugin_structured::json_graph::{
     CARD_HEADER_HEIGHT, CARD_ROW_HEIGHT, CardRowKind, DEFAULT_ROW_LIMIT, GraphLayout, MIN_ZOOM,
@@ -463,7 +463,7 @@ fn overflow_row_limit_and_collapse_preserve_geometry_without_orphan_roots(cx: &m
 fn pure_layout_is_deterministic_and_preserves_sample_json_invariants() {
     let snapshot = common::MemorySnapshot::new(SAMPLE_JSON, 1);
     let provider = gmark_plugin_structured::JsonGraphProjectionProvider::new(Default::default());
-    let request = gmark_document_core::DerivedProjectionRequest {
+    let request = gmark_document::DerivedProjectionRequest {
         document_epoch: 1,
         revision: 1,
         generation: 1,
@@ -471,12 +471,12 @@ fn pure_layout_is_deterministic_and_preserves_sample_json_invariants() {
         item_limit: 1_500,
     };
     struct NeverCancelled;
-    impl gmark_document_core::ProjectionCancellation for NeverCancelled {
+    impl gmark_document::ProjectionCancellation for NeverCancelled {
         fn is_cancelled(&self) -> bool {
             false
         }
     }
-    let raw = gmark_document_core::DerivedProjectionProvider::build(
+    let raw = gmark_document::DerivedProjectionProvider::build(
         &provider,
         &snapshot,
         &request,

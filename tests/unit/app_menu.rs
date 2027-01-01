@@ -473,7 +473,7 @@ fn open_preferences_action_and_ctrl_comma_shortcut_open_settings_tab(
             .read(cx)
             .focused_item()
             .expect("settings tab should be focused");
-        assert_eq!(item.format_id(), gmark_document_core::FormatId::SETTINGS);
+        assert_eq!(item.format_id(), gmark_document::FormatId::SETTINGS);
         assert_eq!(item.title(cx).as_ref(), "设置");
         item.item_id()
     });
@@ -526,7 +526,7 @@ fn native_format_menu_projects_all_formats_custom_contributions_and_disabled_gua
         ActiveNativeMenuContext, DispatchFormatDocumentCommand, build_native_format_menu,
         decode_format_document_command,
     };
-    use gmark_document_core::{DocumentCapabilities, FormatId};
+    use gmark_document::{DocumentCapabilities, FormatId};
     use gmark_workbench::{DocumentCommand, DocumentMenuContribution, DocumentMenuEntry};
     use std::collections::BTreeMap;
 
@@ -649,7 +649,7 @@ fn native_format_menu_projects_all_formats_custom_contributions_and_disabled_gua
 #[cfg(target_os = "macos")]
 fn macos_native_menu_bar_inserts_dynamic_format_menu_between_view_and_window() {
     use super::{ActiveNativeMenuContext, build_menus_with_context};
-    use gmark_document_core::{DocumentCapabilities, FormatId};
+    use gmark_document::{DocumentCapabilities, FormatId};
     use std::collections::BTreeMap;
 
     let theme_manager = ThemeManager::default();
@@ -698,7 +698,7 @@ fn macos_native_menu_bar_inserts_dynamic_format_menu_between_view_and_window() {
 #[cfg(target_os = "macos")]
 fn macos_native_menu_bar_enforces_zero_window_and_capability_gating() {
     use super::{ActiveNativeMenuContext, build_menus_with_context};
-    use gmark_document_core::{DocumentCapabilities, FormatId};
+    use gmark_document::{DocumentCapabilities, FormatId};
     use std::collections::BTreeMap;
 
     let is_disabled_noop = |menu: &gpui::Menu, label: &str| {

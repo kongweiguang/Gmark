@@ -8,7 +8,7 @@ mod structural;
 
 use std::fmt::Write as _;
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_source::{
     FoldProjectionIndex, FoldRegion, SourceSurfaceConfig, SourceSurfaceView, place_sticky_rows,
     scope_has_closing_delimiter, shift_scope_headers_for_edit,
@@ -398,7 +398,7 @@ fn sticky_header_keeps_syntax_highlights_after_scrolling_past_and_clears_on_save
     });
     let txt_path = dir.path().join("Example.txt");
     view.update_in(visual, |view, _window, cx| {
-        let rev = gmark_document_core::DocumentRevision(view.document().revision());
+        let rev = gmark_document::DocumentRevision(view.document().revision());
         view.apply_save_completion(&txt_path, rev, cx);
         assert_eq!(view.source_language(), SourceLanguage::PlainText);
         assert!(view.scope_headers().is_empty());

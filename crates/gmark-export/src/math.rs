@@ -262,7 +262,7 @@ fn parse_mermaid_fence_source(raw: &str) -> Option<String> {
 
 /// Share the unified Mermaid rendering pipeline with the editor so HTML/PDF/PNG exports match the in-editor visuals exactly.
 fn render_mermaid_to_svg(source: &str, theme: &ExportTheme) -> anyhow::Result<String> {
-    let palette = crate::mermaid::MermaidPalette::from_export_theme(theme);
+    let palette = crate::mermaid_palette_from_export_theme(theme);
     crate::mermaid::render_mermaid_svg(source, palette)
 }
 

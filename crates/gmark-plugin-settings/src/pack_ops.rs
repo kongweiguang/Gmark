@@ -10,9 +10,9 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result};
 use gmark_config::{AppDirs, PackKey, PackKind, ThemeAppearance, ThemePalette, is_optional_plugin};
-use gmark_plugin_sdk::NoticeLevel;
+use gmark_plugin_sdk::{NoticeLevel, OpenPolicyGlobal};
 use gmark_ui::{
-    extensions::{ExportTemplateManager, OpenPolicyGlobal, PreferencesStore, SnippetManager},
+    extensions::{ExportTemplateManager, PreferencesStore, SnippetManager},
     i18n::I18nManager,
     theme::{
         MarkdownStyleSummary, Theme, ThemeFamily, ThemeManager, ThemePackAppearance,

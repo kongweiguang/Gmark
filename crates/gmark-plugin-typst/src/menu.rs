@@ -3,7 +3,7 @@
 //! Localized (`zh-CN` / `en-US`) top-level Typst format menu contribution for `Workbench`.
 
 use gmark_config::{SnippetEntry, SnippetScope};
-use gmark_document_core::DocumentCapabilities;
+use gmark_document::DocumentCapabilities;
 use gmark_plugin_sdk::{DocumentCommand, DocumentMenuContribution, DocumentMenuEntry};
 use gmark_plugin_source::{SOURCE_INSERT_SNIPPET_COMMAND_PREFIX, SourceSnippetProvider};
 use gmark_ui::actions::typst_jump_to_preview_shortcut_display;

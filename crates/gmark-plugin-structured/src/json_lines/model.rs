@@ -6,7 +6,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use gmark_document_core::{
+use gmark_document::{
     DerivedProjectionProvider as _, DerivedProjectionRequest, DocumentSnapshot,
     ProjectionCancellation,
 };

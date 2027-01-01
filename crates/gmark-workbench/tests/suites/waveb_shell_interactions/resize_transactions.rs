@@ -2,7 +2,7 @@
 
 //! Regression tests for drag-transaction isolation, modal cancellation, nested 1:1 following, cross-window Escape isolation, and compact-state splits.
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_workbench::{
     InfoModal, ModalDialogState, PaneSplitDirection, Workbench,
     chrome::StandardChromeSlot,

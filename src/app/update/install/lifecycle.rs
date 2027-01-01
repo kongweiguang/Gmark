@@ -130,7 +130,7 @@ pub(crate) fn release_transaction_claim(transaction_dir: &Path) {
 /// Holds the OS lock in a process-static map until the helper has a terminal
 /// result, cancellation is committed, or the app process exits.
 #[cfg(test)]
-pub(crate) fn register_lifecycle_lock(plan: &gmark_update_core::ApplyPlanV2) -> Result<(), String> {
+pub(crate) fn register_lifecycle_lock(plan: &gmark_updater::ApplyPlanV2) -> Result<(), String> {
     let parent = plan
         .lifetime_lock_path
         .parent()

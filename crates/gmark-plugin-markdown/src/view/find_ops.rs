@@ -2,7 +2,7 @@
 
 //! `MarkdownView` find/replace operations, Go-To-Line jumps, outline navigation history, and GFM table insertion.
 
-use gmark_document_core::{SourceAffinity, SourceSelection};
+use gmark_document::{SourceAffinity, SourceSelection};
 use gpui::{App, Context, EntityId, Focusable as _, SharedString, Window};
 
 use crate::find_replace::{

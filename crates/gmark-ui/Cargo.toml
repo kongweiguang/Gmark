@@ -36,7 +36,6 @@ code-highlight-extra = [
 
 [dependencies]
 anyhow.workspace = true
-gmark-application = { path = "../gmark-application" }
 gmark-config = { path = "../gmark-config" }
 gmark-file-platform = { path = "../gmark-file-platform" }
 gmark-i18n = { path = "../gmark-i18n" }

@@ -10,7 +10,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentRevision, DocumentViewId, RecoveryAction, RecoveryBackend, RecoveryRecord, SourceEdit,
     TextEncoding, Transaction,
 };

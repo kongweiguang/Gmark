@@ -13,9 +13,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use gmark_document_core::{RecoveryBackend as _, RecoveryRecord};
-use gmark_document_runtime::{DocumentId, DocumentSaveSnapshot, ResidentRecoveryJournal};
+use gmark_document::{RecoveryBackend as _, RecoveryRecord};
 use gmark_paged_document::{FileSource, PagedDocumentError, PagedRecoveryJournal};
+use gmark_session::{DocumentId, DocumentSaveSnapshot, ResidentRecoveryJournal};
 
 pub use worker::{RecoveryJob, SharedRecoveryState};
 

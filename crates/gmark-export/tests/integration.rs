@@ -6,6 +6,8 @@
 mod chromium;
 #[path = "suites/clipboard.rs"]
 mod clipboard;
+#[path = "suites/export.rs"]
+mod export;
 #[path = "suites/export_alignment.rs"]
 mod export_alignment;
 #[path = "suites/export_engine.rs"]

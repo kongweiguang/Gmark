@@ -4,7 +4,7 @@
 
 use std::fmt::Write as _;
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_source::{
     FoldProjectionIndex, FoldRegion, PlacedStickyRow, SourceSurfaceConfig, SourceSurfaceView,
 };

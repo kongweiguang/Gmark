@@ -4,7 +4,7 @@
 
 use crate::common;
 
-use gmark_document_core::{FormatId, SourceSelection};
+use gmark_document::{FormatId, SourceSelection};
 use gmark_plugin_source::{SourceSurfaceConfig, SourceSurfaceView};
 use gpui::{TestAppContext, VisualTestContext, px, size};
 use tempfile::TempDir;

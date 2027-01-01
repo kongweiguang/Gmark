@@ -7,11 +7,11 @@ use crate::common;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_paged_document::SearchCancellation;
 use gmark_plugin_sdk::{DocumentOpenRequest, PaneItemHandle as _};
 use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory, SourceSurfaceView};
+use gmark_session::OpenEntryPoint;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use tempfile::TempDir;
 
@@ -101,7 +101,7 @@ fn source_edit_block_and_bound_save_cleanup(cx: &mut TestAppContext) {
     let recovery_error = vcx.read(|cx| surface.read(cx).document().recovery_state().last_error());
     assert_eq!(recovery_error, None);
     assert!(
-        gmark_document_runtime::load_resident_recovery_documents(&recovery_dir)
+        gmark_session::load_resident_recovery_documents(&recovery_dir)
             .expect("scan recovery dir")
             .is_empty()
     );

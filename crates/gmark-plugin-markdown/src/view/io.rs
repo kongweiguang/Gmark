@@ -6,16 +6,15 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use gmark_application::workflows::EncodingConversionGate;
-use gmark_document_core::{DocumentRevision, LoadingPolicy, TextEncoding};
-use gmark_document_runtime::{
-    ControllerError, ExternalConflictReason, ExternalSyncResolution, SaveFailureCode,
-    same_saved_target_path,
-};
+use gmark_document::{DocumentRevision, LoadingPolicy, TextEncoding};
 use gmark_paged_document::{
     ExternalChange, PagedDocumentError, ProbeOptions, SearchCancellation, probe_file,
 };
 use gmark_plugin_sdk::{DiscardOutcome, NoticeLevel, PaneItemEvent, PreparedSave, SaveMode};
+use gmark_session::{
+    ControllerError, ExternalConflictReason, ExternalSyncResolution, SaveFailureCode,
+    same_saved_target_path, workflows::EncodingConversionGate,
+};
 use gpui::{Context, Window};
 
 use crate::i18n::markdown_strings;
@@ -699,7 +698,7 @@ impl MarkdownView {
                     ..ProbeOptions::default()
                 },
             )?;
-            probe.format = gmark_document_core::DocumentFormat::Markdown;
+            probe.format = gmark_document::DocumentFormat::Markdown;
             let prepared = build_markdown_session_for_path(&path, &probe, policy)?;
             self.document.reload_prepared_after_confirmation(
                 expected_revision,
@@ -780,7 +779,7 @@ impl MarkdownView {
             let path = backup.identity.canonical_path.clone();
             (!path.as_os_str().is_empty()).then_some(path)
         });
-        match gmark_document_runtime::ResidentRecoveryJournal::create_formatted(
+        match gmark_session::ResidentRecoveryJournal::create_formatted(
             &recovery_dir,
             file_path,
             source,

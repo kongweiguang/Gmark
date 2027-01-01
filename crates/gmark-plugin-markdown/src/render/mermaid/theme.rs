@@ -1,17 +1,16 @@
 // @author kongweiguang
 
-//! Derive the Mermaid rendering from the current theme of GMark, unify the editor preview, cache identities, and export visuals using the palette.
+//! 从 GMark 当前主题派生 Mermaid 渲染色板，统一编辑器预览、缓存身份与导出视觉。
 
 use gpui::{Hsla, Rgba};
 
-use gmark_infrastructure::export::mermaid::MermaidPalette;
+use gmark_markdown::mermaid::MermaidPalette;
 use gmark_ui::theme::Theme;
 
 use super::MermaidThemeMode;
 
-/// Mermaid theme palette snapshot (full value type, hashable). It can be directly used as a cache
-/// key and input to the renderer. This ensures that switching between any built-in or custom
-/// palettes will instantly refresh and isolate the cache.
+/// Mermaid 主题色板快照（全值类型、可哈希），直接作为缓存键与渲染器输入，
+/// 确保切换任意内置或自定义调色板都能即时刷新并隔离缓存。
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct MermaidThemePalette {
     pub is_dark: bool,
@@ -32,7 +31,7 @@ pub struct MermaidThemePalette {
 }
 
 impl MermaidThemePalette {
-    /// Derive a Mermaid semantic palette from the current GMark theme through a unified anchor algorithm, ensuring consistent visual appearance between the editor and the exported results.
+    /// 从当前 GMark 主题经统一锚点算法派生 Mermaid 语义调色板，保证编辑器与导出视觉一致。
     pub fn from_theme(theme: &Theme) -> Self {
         let c = &theme.colors;
         let wb = &c.workbench;
@@ -69,7 +68,7 @@ impl MermaidThemePalette {
             series,
         );
 
-        let node_tertiary_fill = gmark_infrastructure::export::mermaid::blend_rgb(
+        let node_tertiary_fill = gmark_markdown::mermaid::blend_rgb(
             series[2],
             core.surface,
             if is_dark { 0.16 } else { 0.09 },
@@ -94,7 +93,7 @@ impl MermaidThemePalette {
         }
     }
 
-    /// This palette is used for calling functions that specify bright/dark modes, as well as for testing the default Paper palette in build processes.
+    /// 供仅指定亮/暗模式的调用与测试构建默认 Paper 调色板。
     pub fn from_mode(mode: MermaidThemeMode) -> Self {
         match mode {
             MermaidThemeMode::Light => Self::from_theme(&Theme::paper_light()),
@@ -102,7 +101,7 @@ impl MermaidThemePalette {
         }
     }
 
-    /// Convert to GPUI-free [`MermaidPalette`] format, which is used by `gmark-export` shared cores.
+    /// 转换为 `gmark-export` 共享核心使用的 GPUI-free [`MermaidPalette`]。
     pub fn to_core_palette(self) -> MermaidPalette {
         MermaidPalette {
             is_dark: self.is_dark,
@@ -120,11 +119,6 @@ impl MermaidThemePalette {
             accent: self.accent,
             series: self.series,
         }
-    }
-
-    /// Construct and inject the `mermaid_rs_renderer::Theme` from the current palette.
-    pub fn to_renderer_theme(self) -> mermaid_rs_renderer::Theme {
-        self.to_core_palette().to_renderer_theme()
     }
 }
 

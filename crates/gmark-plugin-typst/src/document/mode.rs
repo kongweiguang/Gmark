@@ -2,7 +2,7 @@
 
 //! Three-mode view selector (`Source` / `Split` / `Preview`) for native `.typ` documents.
 
-use gmark_document_core::{DocumentMode, DocumentModeCapabilities, DocumentViewId};
+use gmark_document::{DocumentMode, DocumentModeCapabilities, DocumentViewId};
 
 /// Three view modes natively supported by `.typ` documents (`Split` is default).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

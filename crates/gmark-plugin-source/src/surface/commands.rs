@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_sdk::workspace_commands::{
     parse_jump_line_col_command, parse_outline_jump_command, parse_path_deleted_command,
     parse_path_renamed_command,
@@ -486,8 +486,7 @@ impl SourceSurfaceView {
     ) {
         let warning = i18n::file_deleted_on_disk_warning(cx, &deleted_path);
         self.has_external_conflict = true;
-        self.external_conflict_reason =
-            Some(gmark_document_runtime::ExternalConflictReason::DiskDeleted);
+        self.external_conflict_reason = Some(gmark_session::ExternalConflictReason::DiskDeleted);
         self.status_message = Some(warning.clone());
         self.emit_notice_deferred(NoticeLevel::Warning, warning, window, cx);
         cx.notify();

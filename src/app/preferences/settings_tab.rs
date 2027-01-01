@@ -21,11 +21,11 @@ use gpui::{
 };
 
 use crate::composition::DesktopComposition;
-use crate::net::update_v2::CheckOrigin;
 use crate::preferences::{apply_preferences_live, read_app_preferences, save_app_preferences};
 use crate::theme::{ThemeManager, sync_current_gpui_kit_theme};
 use crate::updater::UpdateCoordinator;
 use gmark_config::AppDirs;
+use gmark_updater::transport::CheckOrigin;
 
 /// Open or focus the only "Settings" tab in the specified workbench window, and navigate to the "Plugins and Extensions" section.
 pub(crate) fn open_plugins_settings_tab_in_workbench(

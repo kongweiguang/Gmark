@@ -10,9 +10,9 @@ use crate::common;
 
 use std::sync::Arc;
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_structured::{StructuredOpenOptions, StructuredPluginFactory, StructuredViewMode};
+use gmark_session::OpenEntryPoint;
 use gmark_ui::accessibility::AccessibilityMode;
 use gmark_workbench::{
     CommandDispatchResult, DetachGuard, DiscardOutcome, DocumentCommand, DocumentOpenRequest,

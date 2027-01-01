@@ -1,20 +1,17 @@
 // @author kongweiguang
 
-//! Incremental projection: Only reads the changed range and necessary boundaries, reuses stable prefixes, and maintains equivalence with the fully parsed version.
+//! 局部增量投影：只读取变更范围与必要边界，复用稳定前后缀，并与完整解析保持等价。
 //!
-//! This module does not hold mutable documents, nor does it modify the source code. The caller must
-//! provide an immutable snapshot of the same shared document, an old projection revision, and the
-//! corresponding `DocumentMutationMap`; any situation that cannot be proven to converge locally
-//! will return an explicit reason for the fallback, and the caller will perform a complete parsing
-//! on the same snapshot.
+//! 该模块不持有可变文档，也不改写源码。调用方必须传入同一共享文档身份的
+//! 不可变快照、旧投影修订与对应 `DocumentMutationMap`；任何无法证明局部收敛的
+//! 情况都返回显式回退原因，由调用方在同一快照上执行完整解析。
 
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use gmark_document::{DocumentError, DocumentSnapshot, Revision};
-use gmark_document_core::DocumentMutationMap;
-use gmark_document_runtime::DocumentId;
+use gmark_document::{DocumentError, DocumentMutationMap, ResidentSnapshot, Revision};
+use gmark_session::DocumentId;
 
 use crate::blocks::BlockRecord;
 use crate::markdown::footnote::parse_footnote_definition_head;
@@ -32,11 +29,10 @@ use super::scanner::{
 };
 use super::{PreparedBlockNode, ProjectionRegion, ProjectionRegionKind};
 
-/// Initial local scanning budget; any exceeding of any of the upper limits requires a fallback to full parsing in the background.
+/// 初始局部扫描预算；超过任一上限都必须回退到后台完整解析。
 ///
-/// The budget also restricts the number of bytes read from old and new snapshots, the number of
-/// rows loaded, and the number of new regions created. This helps prevent abnormal structures or
-/// multiple editing transactions across long documents from causing excessive resource usage.
+/// 预算同时约束新旧快照的读取字节、已加载行数和新建区域数量，避免异常结构
+/// 或跨越很长文档的多编辑事务把一次键击拖入无界工作。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProjectionBudget {
     pub max_scan_bytes: usize,
@@ -45,7 +41,7 @@ pub struct ProjectionBudget {
 }
 
 impl Default for ProjectionBudget {
-    /// By default, the budget overwrites only the local areas edited in regular paragraphs. This area is much smaller than the entire document, thereby preventing abnormal structures from being scanned indefinitely.
+    /// 默认预算覆盖普通段落编辑的局部邻域，同时远小于整篇大文档，防止异常结构无界扫描。
     fn default() -> Self {
         Self {
             max_scan_bytes: 256 * 1024,
@@ -55,17 +51,17 @@ impl Default for ProjectionBudget {
     }
 }
 
-/// An incremental update request. The identity, original revision, source code scope, and mapping of changes are all essential components.
+/// 一次增量更新请求。身份、原修订、源码范围与变更映射缺一不可。
 #[derive(Clone, Copy, Debug)]
 pub struct ProjectionUpdateRequest<'a> {
     pub document_id: DocumentId,
     pub base_revision: Revision,
-    pub snapshot: &'a DocumentSnapshot,
+    pub snapshot: &'a ResidentSnapshot,
     pub mutation: &'a DocumentMutationMap,
     pub budget: ProjectionBudget,
 }
 
-/// The result of incremental updates locally; fallback is not an error, but rather requires the caller to fully parse the same snapshot.
+/// 局部增量更新的结果；回退不是错误，而是要求调用方完整解析同一快照。
 #[derive(Clone, Debug)]
 pub enum ProjectionUpdate {
     Applied {
@@ -76,12 +72,10 @@ pub enum ProjectionUpdate {
     Fallback(ProjectionFallbackReason),
 }
 
-/// The bounded workload and reuse statistics when incremental updates are successfully applied.
+/// 成功应用增量更新时的有界工作量与复用统计。
 ///
-/// `structural_entries` and `tree_nodes_allocated` record the actual number of boundary
-/// entries/node pairs processed during the persistent block tree update. This helps to demonstrate
-/// that the number of ordinary inputs does not increase linearly with the number of full-text
-/// regions.
+/// `structural_entries` 与 `tree_nodes_allocated` 记录持久分块树更新实际处理的
+/// 边界条目/节点数，用于证明普通输入不随全文区域数线性增长。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProjectionUpdateStats {
     pub rescanned_regions: usize,
@@ -93,14 +87,14 @@ pub struct ProjectionUpdateStats {
     pub tree_nodes_allocated: usize,
 }
 
-/// This rewrite affects the cross-block semantic dependencies; the definition changes have been rolled back. Here, it is marked that the view requires refreshing the used index.
+/// 本次改写触及的跨块语义依赖；定义变化本身已走回退，这里标记视图需刷新的使用侧索引。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProjectionDependencyImpact {
     pub footnote_markers_touched: bool,
     pub reference_syntax_touched: bool,
 }
 
-/// Conservative fallback reasons; the caller must discard the old projection and reconstruct it completely from request.snapshot.
+/// 保守回退原因；调用方必须丢弃旧投影并从 request.snapshot 完整重建。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectionFallbackReason {
     EmptyMutationWithChangedRevision,
@@ -111,7 +105,7 @@ pub enum ProjectionFallbackReason {
     ReferenceDefinitionChanged,
 }
 
-/// The caller's contract is incorrect or the snapshot reading failed; this should be strictly distinguished from the fully recoverable fallback.
+/// 调用方契约错误或快照读取失败；与可恢复的完整解析回退严格区分。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectionUpdateError {
     DocumentIdentityMismatch {
@@ -136,7 +130,7 @@ pub enum ProjectionUpdateError {
     },
 }
 
-/// When `DocumentMutationMap` is inconsistent with the old projection/new snapshot, it results in segmentation errors.
+/// `DocumentMutationMap` 与旧投影/新快照不一致时的细分错误。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectionMutationError {
     UnorderedEdits {
@@ -239,7 +233,7 @@ impl fmt::Display for ProjectionMutationError {
     }
 }
 
-/// Error occurred during the reading of the boundary for the region/line source code.
+/// 区域/行源码读取边界错误。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectionContentError {
     RegionOutOfBounds {
@@ -281,14 +275,12 @@ impl fmt::Display for ProjectionContentError {
     }
 }
 
-/// A thread-safe, area-level projection snapshot.
+/// 线程安全的区域级投影快照。
 ///
-/// Unlike the old `PreparedSplitProjection`, it only stores immutable `DocumentSnapshot` (Rope
-/// shared handles) and region/node indices. It does not retain a full copy of `String` or
-/// line-by-line string copies for a long time. Snapshots are updated quickly based on ranges; only
-/// when a complete fallback is explicitly parsed will the full text be read once. It provides a
-/// read-only view of projections at the region level. Absolute ranges are accumulated and restored
-/// by the persistent tree, without holding a full copy of the text.
+/// 与旧 `PreparedSplitProjection` 不同，它只保存不可变 `ResidentSnapshot`
+/// （Rope 共享句柄）与区域/节点索引，不长期保留整份 `String` 和逐行字符串副本；
+/// 快速更新按范围从快照读取，只有显式完整解析回退才会一次性读取正文。
+/// 区域级投影的只读条目视图；绝对范围由持久树累计和还原，不持有整文副本。
 #[derive(Clone, Debug)]
 pub struct ProjectionEntryRef<'a> {
     pub index: usize,
@@ -297,7 +289,7 @@ pub struct ProjectionEntryRef<'a> {
     pub forward_dependency: bool,
 }
 
-/// A read-only view of the top-level root block; does not copy nodes or source code, but is used for materialization and row/column description as needed.
+/// 顶层根块的只读定位视图；不复制节点或源码，供按需实体物化与行列描述使用。
 #[derive(Clone, Debug)]
 pub struct ProjectionRootRef<'a> {
     pub ordinal: usize,
@@ -309,7 +301,7 @@ pub struct ProjectionRootRef<'a> {
     pub nodes: Option<&'a Arc<[PreparedBlockNode]>>,
 }
 
-/// Local range iterator; only expands and overwrites the tree paths and leaf blocks within the requested range.
+/// 局部范围迭代器；只展开覆盖请求区间的树路径与叶块。
 pub struct ProjectionEntries<'a> {
     inner: ProjectionKeyIter<'a>,
 }
@@ -332,14 +324,14 @@ impl<'a> Iterator for ProjectionEntries<'a> {
 pub struct PreparedProjection {
     document_id: DocumentId,
     revision: Revision,
-    snapshot: DocumentSnapshot,
+    snapshot: ResidentSnapshot,
     tree: Arc<region_tree::TreeNode>,
     link_reference_definitions: Arc<LinkReferenceDefinitions>,
     image_reference_definitions: Arc<ImageReferenceDefinitions>,
 }
 
 impl fmt::Debug for PreparedProjection {
-    /// Only the index summary is provided to avoid expanding the entire block tree or revealing sensitive content in the debug logs.
+    /// 仅输出索引摘要，避免调试日志展开整棵块树或敏感正文。
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("PreparedProjection")
@@ -352,12 +344,11 @@ impl fmt::Debug for PreparedProjection {
 }
 
 impl PreparedProjection {
-    /// Build the projection completely from the immutable snapshot of the same shared document identity.
+    /// 从同一共享文档身份的不可变快照完整构建投影。
     ///
-    /// A complete analysis can read the main text once in the background and divide it into
-    /// regions. However, no full-text/sentence-by-sentence copies are retained at the end.
-    /// Subsequent local reads and incremental updates are all accessed through the snapshot range.
-    pub fn from_snapshot(document_id: DocumentId, snapshot: DocumentSnapshot) -> Self {
+    /// 完整解析可以在后台读取一次正文文本并切分区域，但结束时不保留整文/逐行
+    /// 副本，后续局部读取与增量更新均通过快照范围访问。
+    pub fn from_snapshot(document_id: DocumentId, snapshot: ResidentSnapshot) -> Self {
         let revision = snapshot.revision();
         let source = snapshot.text();
         let lines = source
@@ -387,37 +378,37 @@ impl PreparedProjection {
         }
     }
 
-    /// Returns the identity of the shared document bound to the projection, used to reject the application of the old projection across different documents.
+    /// 返回投影绑定的共享文档身份，用于拒绝跨文档套用旧投影。
     pub fn document_id(&self) -> DocumentId {
         self.document_id
     }
 
-    /// Return the revised source code corresponding to the projection.
+    /// 返回投影对应的规范源码修订。
     pub fn revision(&self) -> Revision {
         self.revision
     }
 
-    /// Returns a read-only, immutable snapshot handle. The caller should read data within a specified range; it should not be used for materialization on the hot path.
-    pub fn snapshot(&self) -> &DocumentSnapshot {
+    /// 返回只读不可变快照句柄；调用方按范围读取，不应在热路径整文物化。
+    pub fn snapshot(&self) -> &ResidentSnapshot {
         &self.snapshot
     }
 
-    /// Return the number of logical lines that match the snapshot `split('\n')`, including the cumulative number of lines from the root of the tree.
+    /// 返回与快照 `split('\n')` 一致的逻辑行数，来自树根累计行数。
     pub fn line_count(&self) -> usize {
         self.tree.metrics().lines
     }
 
-    /// Returns the total number of top-level areas. Access to previous areas can be done based on the sequence number or location, and the boundary is determined accordingly.
+    /// 返回顶层区域总数，按序号或位置访问前先据此做边界判断。
     pub fn region_count(&self) -> usize {
         self.tree.metrics().regions
     }
 
-    /// Returns the total number of top-level root blocks, retrieved from the region's persistent storage. The operation is O(1) in complexity.
+    /// 返回全部顶层根块总数，来自区域持久累计，O(1) 读取。
     pub fn root_count(&self) -> usize {
         self.tree.metrics().roots
     }
 
-    /// Locate the root block node within the source code range based on the root serial number, without materializing any other root entities.
+    /// 按根序号定位根块节点与源码范围，不物化其他根实体。
     pub fn root_ref(&self, ordinal: usize) -> Option<ProjectionRootRef<'_>> {
         let lookup = region_tree::lookup_root(self.tree.as_ref(), 0, 0, 0, ordinal)?;
         let produced = lookup.entry.produced_roots();
@@ -437,7 +428,7 @@ impl PreparedProjection {
         })
     }
 
-    /// Derive the range of source code bytes for the specified root block. For a single root area, the area range is returned directly. Only for multi-root lists/tables, the local row offset is parsed.
+    /// 推导指定根块的源码字节范围；单根区域直接返回区域范围，多根列表/表格才解析局部行偏移。
     pub fn root_range(&self, ordinal: usize) -> Option<Range<u64>> {
         let root = self.root_ref(ordinal)?;
         if root.produced <= 1 {
@@ -492,7 +483,7 @@ impl PreparedProjection {
         Some((base + start) as u64..(base + end) as u64)
     }
 
-    /// Read the original text within the area belonging to the specified logical root based on the absolute row range. Nested block copies directly return the exact source code slice.
+    /// 按绝对行范围读取指定逻辑根所属区域内的原文；嵌套块复制直接返回精确源码切片。
     pub fn source_text_for_lines(&self, ordinal: usize, lines: Range<usize>) -> Option<String> {
         let root = self.root_ref(ordinal)?;
         let region = root.region;
@@ -524,7 +515,7 @@ impl PreparedProjection {
         markdown.get(start..end).map(str::to_owned)
     }
 
-    /// It traverses the entire range of source code for all logical root blocks. This is useful for backup and virtual baseline installations, preventing repeated reading of text in multiple regions.
+    /// 一次遍历推导全部逻辑根块的源码范围；供整文备份与虚拟基线安装避免多根区域反复读文本。
     pub fn root_ranges(&self) -> Option<Vec<Range<u64>>> {
         let total = self.root_count();
         let mut ranges = Vec::with_capacity(total);
@@ -588,7 +579,7 @@ impl PreparedProjection {
         (ranges.len() == total).then_some(ranges)
     }
 
-    /// Read the source code within the root block range; it is used only for the materialization of the target root block or for backup purposes. The root blocks that are not affected by this process will not be copied.
+    /// 按根块范围读取其源码；仅用于目标根块物化或保存备份，不复制未触及根块。
     pub fn root_source_text(&self, ordinal: usize) -> Option<String> {
         let range = self.root_range(ordinal)?;
         self.snapshot
@@ -596,7 +587,7 @@ impl PreparedProjection {
             .ok()
     }
 
-    /// The lightweight nodes that clone a single root block are used for materialization as needed; unresolved areas are fallback to the original Markdown of the current area.
+    /// 克隆单个根块的轻量节点用于按需物化；未解析区域回退为当前区域原始 Markdown。
     pub fn root_node(&self, ordinal: usize) -> Option<PreparedBlockNode> {
         let root = self.root_ref(ordinal)?;
         if let Some(node) = root.node {
@@ -627,27 +618,27 @@ impl PreparedProjection {
         super::resolve_node_source_lines(root.region.lines.start, node)
     }
 
-    /// Returns the fully parsed link reference definition index. If the incremental path remains unchanged, the definition is reused directly.
+    /// 返回完整解析得到的链接引用定义索引，增量路径未改动定义时直接复用。
     pub fn link_reference_definitions(&self) -> &LinkReferenceDefinitions {
         &self.link_reference_definitions
     }
 
-    /// Returns the fully parsed image reference definition index. If the incremental path remains unchanged, the definition can be reused directly.
+    /// 返回完整解析得到的图片引用定义索引，增量路径未改动定义时直接复用。
     pub fn image_reference_definitions(&self) -> &ImageReferenceDefinitions {
         &self.image_reference_definitions
     }
 
-    /// Return the absolute source code range by region number; for complex trees, only an O(log block count) path is taken.
+    /// 按区域序号返回绝对源码范围；复杂树只走 O(log 块数) 路径。
     pub fn region(&self, index: usize) -> Option<ProjectionRegion> {
         region_tree::lookup_index(self.tree.as_ref(), 0, 0, 0, index).map(|lookup| lookup.region)
     }
 
-    /// Return read-only entries by region serial number (including node references); only used for single-point access.
+    /// 按区域序号返回只读条目（含节点引用）；只用于单点访问。
     pub fn entry(&self, index: usize) -> Option<ProjectionEntryRef<'_>> {
         self.entries_in(index..index.saturating_add(1)).next()
     }
 
-    /// Use the 0-based source line numbers to locate specific areas, avoiding the need to scan the entire document for location purposes.
+    /// 按 0-based 源码行号定位所属区域，避免为定位扫描整篇文档。
     pub fn entry_for_line(&self, line_index: usize) -> Option<ProjectionEntryRef<'_>> {
         let lookup = region_tree::lookup_line(self.tree.as_ref(), 0, 0, 0, line_index)?;
         Some(ProjectionEntryRef {
@@ -658,7 +649,7 @@ impl PreparedProjection {
         })
     }
 
-    /// Locate the first `bytes.end >= offset` region based on the UTF-8 offset. The boundary semantics are consistent with the old detection method.
+    /// 按 UTF-8 偏移定位首个 `bytes.end >= offset` 的区域，边界语义与旧探测一致。
     pub fn entry_for_byte(&self, byte_offset: usize) -> Option<ProjectionEntryRef<'_>> {
         let lookup = region_tree::lookup_byte(self.tree.as_ref(), 0, 0, 0, byte_offset)?;
         Some(ProjectionEntryRef {
@@ -669,22 +660,20 @@ impl PreparedProjection {
         })
     }
 
-    /// Iterative processing of all read-only entries. Leaf blocks are expanded as needed, without creating full copies of the entire region/node.
+    /// 全量只读条目迭代，按需展开叶块而不构造整份区域/节点副本。
     pub fn entries(&self) -> ProjectionEntries<'_> {
         self.entries_in(0..self.region_count())
     }
 
-    /// Local area iteration interface; only accesses the tree paths and leaf blocks that are covered by the requested range, for subsequent incremental installation.
+    /// 局部区域迭代接口；只访问请求区间覆盖的树路径与叶块，供后续接线增量安装。
     pub fn entries_in(&self, range: Range<usize>) -> ProjectionEntries<'_> {
         ProjectionEntries {
             inner: ProjectionKeyIter::from_range(self.tree.as_ref(), range),
         }
     }
 
-    /// Build the entry point according to the outline: Access only the areas that may generate
-    /// headings, and skip the persistent subtrees with no candidates. The callback also provides
-    /// the first root number of that area, ensuring that the virtual logical root identity is
-    /// consistent with the source code line/byte positioning.
+    /// 按需大纲构建入口：仅访问可能产出标题的区域，并跳过无候选的持久子树；
+    /// 回调同时给出该区域首个根序号，保持虚拟逻辑根身份与源码行/字节定位一致。
     pub(crate) fn visit_outline_candidates<'a>(
         &'a self,
         visit: &mut impl FnMut(ProjectionEntryRef<'a>, usize),
@@ -712,12 +701,12 @@ impl PreparedProjection {
         );
     }
 
-    /// Explicit range reading entry; the caller can still perform local checks on the snapshot without needing to copy the entire document.
+    /// 显式范围读取入口；调用方仍可只读快照做局部检查，不需要整文复制。
     pub fn read_text_range(&self, range: Range<usize>) -> Result<String, DocumentError> {
         self.snapshot.text_for_range(range)
     }
 
-    /// Read the authoritative source code for a single region; only copy that region, without serializing the entire document.
+    /// 读取单个区域的权威源码；仅复制该区域，不序列化整篇文档。
     pub fn region_markdown(&self, region_index: usize) -> Result<String, ProjectionContentError> {
         let Some(region) = self.region(region_index) else {
             return Err(ProjectionContentError::RegionOutOfBounds {
@@ -733,7 +722,7 @@ impl PreparedProjection {
             })
     }
 
-    /// Read the text of a single line; directly locate the desired area using the persistent tree index, thereby avoiding the need for a full row scan.
+    /// 读取单行文本；按持久树行索引直接定位区域后再读取，避免全量行扫描。
     pub fn line_text(&self, line_index: usize) -> Result<String, ProjectionContentError> {
         let Some(entry) = self.entry_for_line(line_index) else {
             return Err(ProjectionContentError::LineOutOfBounds {
@@ -756,7 +745,7 @@ impl PreparedProjection {
             .to_owned())
     }
 
-    /// An incremental entry in the form of an instance, with the same semantics as [`Self::try_update_incremental`].
+    /// 实例形式的增量入口，语义与 [`Self::try_update_incremental`] 相同。
     pub fn update_incremental(
         &self,
         request: ProjectionUpdateRequest<'_>,

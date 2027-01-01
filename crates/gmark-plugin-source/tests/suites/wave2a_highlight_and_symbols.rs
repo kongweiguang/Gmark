@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, OutlineEntryContribution, PaneItemEvent,
     PaneItemEventSink, PaneItemHandle as _, PaneItemId, SymbolNavigationAnchor,

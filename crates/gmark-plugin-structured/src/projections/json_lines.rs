@@ -10,7 +10,7 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use gmark_document_core::{
+use gmark_document::{
     DerivedProjectionProvider, DerivedProjectionRequest, DerivedProjectionSnapshot,
     DerivedProjectionStatus, DocumentSnapshot, DocumentViewId, ProjectionCancellation,
     ProjectionError, SourceLocator, ViewDescriptor, ViewFormat,

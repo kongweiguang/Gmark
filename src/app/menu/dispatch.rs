@@ -6,8 +6,7 @@ use super::*;
 
 use std::time::Duration;
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_runtime::DocumentId;
+use gmark_session::{DocumentId, OpenEntryPoint};
 use gmark_workbench::{
     CloseRequestOutcome, CommandDispatchResult, DocumentCommand, DocumentOpenRequest,
     ModalDialogState, NoticeLevel, workspace::WorkspacePathOpen,
@@ -572,7 +571,7 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
             if matches!(&command, DocumentCommand::Custom(raw) if raw == "typst.jump_to_preview")
                 && wb
                     .focused_item()
-                    .is_none_or(|item| item.format_id() != gmark_document_core::FormatId::TYPST)
+                    .is_none_or(|item| item.format_id() != gmark_document::FormatId::TYPST)
             {
                 return;
             }

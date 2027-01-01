@@ -6,7 +6,7 @@ use crate::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, SharedMarkdownViewState,
     SharedRenderAssetManager,
 };
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, DocumentOpenRequest};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;

@@ -6,8 +6,7 @@ use super::{
 };
 use crate::app::document_service::DocumentService;
 use crate::recovery::{RecoveryJournal, RecoverySelection, load_recovery_documents};
-use gmark_document::SourceDocument;
-use gmark_document_core::{FormatId, SourceSelection, TextEncoding};
+use gmark_document::{FormatId, SourceDocument, SourceSelection, TextEncoding};
 use gmark_paged_document::ProbeOptions;
 use std::{
     path::Path,
@@ -61,7 +60,7 @@ fn recovered_legacy_encoding_is_probed_and_changed_file_degrades_to_save_as() {
     assert!(matches!(&expected, TextEncoding::Legacy(_)));
     assert_eq!(prepared.shared.text_encoding, expected);
     assert!(
-        gmark_application::workflows::EncodingConversionGate::requires_confirmation(
+        gmark_session::workflows::EncodingConversionGate::requires_confirmation(
             &prepared.shared.text_encoding
         )
     );

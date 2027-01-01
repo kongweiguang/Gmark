@@ -10,8 +10,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-use gmark_application::DocumentPluginRegistry;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
+use gmark_session::DocumentPluginRegistry;
 use gmark_ui::{
     actions::{
         ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys,

@@ -9,8 +9,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gmark_application::OpenEntryPoint;
 use gmark_plugin_sdk::build_jump_line_col_command;
+use gmark_session::OpenEntryPoint;
 use gpui::{App, Context, NavigationDirection, Window};
 
 use crate::contracts::{AnyPaneItem, CommandDispatchResult, NoticeLevel, PaneItemId};

@@ -7,11 +7,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
-use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService};
-use gmark_document_core::{DocumentCapabilities, FormatId, LoadingPolicy};
-use gmark_document_runtime::DocumentLease;
+use gmark_document::{DocumentCapabilities, FormatId, LoadingPolicy};
 use gmark_plugin_sdk::{
     AnyPaneItem, DocumentOpenRequest, DocumentPluginFactory, PaneItemEventSink,
+};
+use gmark_session::{
+    DocumentLease, DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService,
 };
 use gpui::{App, AppContext as _, Window};
 
@@ -199,7 +200,7 @@ pub fn builtin_source_descriptor() -> DocumentPluginDescriptor {
     if let Some(desc) = registry.get("gmark.source").cloned() {
         return desc;
     }
-    let formats = gmark_document_core::FormatRegistry::builtin_default()
+    let formats = gmark_document::FormatRegistry::builtin_default()
         .get(FormatId::PLAIN_TEXT)
         .cloned()
         .into_iter()
@@ -210,7 +211,7 @@ pub fn builtin_source_descriptor() -> DocumentPluginDescriptor {
         version: Cow::Borrowed("1.0.0"),
         description: Cow::Borrowed("Built-in plain text and large-file paged source host"),
         formats,
-        provided_views: vec![gmark_document_core::DocumentViewId::source()],
+        provided_views: vec![gmark_document::DocumentViewId::source()],
         capabilities: DocumentCapabilities::source_text(),
         supports_recovery: true,
         supports_external_watch: true,

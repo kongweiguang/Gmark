@@ -7,8 +7,7 @@
 //!   horizontal-scroll sync and multi-pane isolation, clicking the sticky header to return to top (Live focuses editing, Preview only scrolls),
 //!   plus suppression when the setting is off, for small tables, or for extra-tall headers.
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_markdown::markdown::table::{
     ResolvedTableLayout, TableLayoutMetrics, estimate_single_line_header_height,
 };
@@ -17,6 +16,7 @@ use gmark_plugin_markdown::{
     MarkdownPluginFactory, MarkdownView, MarkdownViewMode, SharedMarkdownViewState,
     SharedRenderAssetManager, TableColumnLayout,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::actions::install_keybindings;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;

@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use gmark_config::VisualAccessibilityPreferences;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_pdf::{PdfPaneItemHandle, PdfViewerView};
 use gmark_plugin_sdk::{PaneItemHandle, PaneItemId};
 use gmark_ui::{

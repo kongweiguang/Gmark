@@ -6,9 +6,10 @@
 
 use std::sync::Arc;
 
-use gmark_application::{EditorSettingsState, OpenEntryPoint};
-use gmark_config::{AttachmentDisplayMode, ImageDisplayMode, MediaDisplayPreferences};
-use gmark_document_core::FormatId;
+use gmark_config::{
+    AttachmentDisplayMode, EditorSettingsState, ImageDisplayMode, MediaDisplayPreferences,
+};
+use gmark_document::FormatId;
 use gmark_markdown::{StandardMediaKind, classify_standard_media_link, parse_standard_media_link};
 use gmark_plugin_markdown::{
     Block, BlockEvent, BlockKind, BlockRecord, EditingCommandId, InlineFormat, InlineTextTree,
@@ -16,6 +17,7 @@ use gmark_plugin_markdown::{
     ResolvedMediaPresentation, SharedMarkdownViewState, SharedRenderAssetManager,
     media_extension_badge, resolve_media_presentation,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

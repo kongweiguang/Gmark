@@ -12,9 +12,9 @@ use std::sync::{
 };
 
 use anyhow::Result;
-use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry};
 use gmark_config::WorkspaceSessionDocumentRef;
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
+use gmark_session::{DocumentPluginDescriptor, DocumentPluginRegistry};
 use gmark_ui::{
     actions::{CloseTab, CloseWindow, NewTab, format_shortcut_for_display},
     i18n::{I18nManager, I18nStrings},

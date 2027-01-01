@@ -149,7 +149,7 @@ impl ScanBudget {
 
 /// Read the incremental window, only process segments within the snapshot range, without constructing the entire text.
 pub(super) struct LineWindow<'a> {
-    pub(super) snapshot: &'a DocumentSnapshot,
+    pub(super) snapshot: &'a ResidentSnapshot,
     pub(super) start_line: usize,
     pub(super) next_byte: usize,
     pub(super) pending_line_start_byte: usize,
@@ -162,7 +162,7 @@ pub(super) struct LineWindow<'a> {
 impl<'a> LineWindow<'a> {
     /// Create a window starting from the first byte of the known row; the caller ensures that this offset represents the boundary of the old area.
     pub(super) fn new(
-        snapshot: &'a DocumentSnapshot,
+        snapshot: &'a ResidentSnapshot,
         start_line: usize,
         start_byte: usize,
     ) -> Result<Self, IncrementalFailure> {

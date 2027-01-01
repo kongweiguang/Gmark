@@ -11,7 +11,7 @@ use crate::common;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeCapabilities, DocumentModeOption,
     ExportTargetSet, FormatId,
 };

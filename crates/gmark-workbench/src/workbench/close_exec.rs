@@ -2,8 +2,10 @@
 
 //! Close the step executor of the workflow: save, discard, restore checkpoint notifications, and unmount the final target.
 
-use gmark_application::workflows::{CloseTargetScope, CloseWorkflowStep, DirtyDocumentTask};
-use gmark_document_runtime::DocumentId;
+use gmark_session::{
+    DocumentId,
+    workflows::{CloseTargetScope, CloseWorkflowStep, DirtyDocumentTask},
+};
 use gpui::{Context, SharedString, Window};
 
 use crate::contracts::{AnyPaneItem, DiscardOutcome, NoticeLevel};

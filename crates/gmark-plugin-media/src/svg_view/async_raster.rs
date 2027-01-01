@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::Duration;
 
-use gmark_document_runtime::DocumentEvent;
+use gmark_session::DocumentEvent;
 use gpui::{Context, Task};
 
 use super::{SvgPreviewView, SvgSourceBacking};
@@ -274,7 +274,7 @@ impl SvgPreviewView {
     /// Registers a 0Hz-idle push-driven wakeup for standalone lease-backed `SvgPreviewView`
     /// instances instead of running a periodic 80ms polling timer.
     ///
-    /// Note: `gmark-document-runtime` currently exposes push callbacks for save-state transitions
+    /// Note: `gmark-session` currently exposes push callbacks for save-state transitions
     /// (`complete_save` / `fail_save`); embedded `SvgDocumentView` previews additionally observe
     /// live in-memory edits directly via `cx.observe(&source, ...)` at 0Hz idle.
     pub(super) fn start_shared_controller_subscription(&mut self, cx: &mut Context<Self>) {
@@ -317,7 +317,7 @@ impl SvgPreviewView {
 
     fn poll_shared_controller_events(
         &mut self,
-        document_id: gmark_document_runtime::DocumentId,
+        document_id: gmark_session::DocumentId,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(subscription) = self.controller_events.as_mut() else {

@@ -15,12 +15,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use anyhow::{Result as AnyResult, bail};
-use gmark_document::DocumentSnapshot as ResidentDocumentSnapshot;
-use gmark_document_core::{
-    DocumentMutationMap, DocumentRevision, SourceAffinity, SourceAnchor, SourceEdit,
-    SourceSelection, Transaction, TypingGroupId,
+use gmark_document::{
+    DocumentMutationMap, DocumentRevision, ResidentSnapshot as ResidentDocumentSnapshot,
+    SourceAffinity, SourceAnchor, SourceEdit, SourceSelection, Transaction, TypingGroupId,
 };
-use gmark_document_runtime::{
+use gmark_session::{
     DocumentCommand as RuntimeCommand, DocumentController, DocumentEvent,
     DocumentEventSubscription, DocumentHandle, DocumentViewInstanceId, WeakDocumentHandle,
 };

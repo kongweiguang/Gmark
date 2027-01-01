@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use gmark_config::{
     WorkspaceSessionPaneId, WorkspaceSessionPaneViewState, WorkspaceSessionSplitAxis,
 };
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use uuid::Uuid;
 
 /// Open-ended plugin identifier; built-in plugins borrow static strings with zero allocation, while external dynamic plugins may carry their own strings.

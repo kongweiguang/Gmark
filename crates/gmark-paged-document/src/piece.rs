@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use gmark_document_core::TypingGroupId;
+use gmark_document::TypingGroupId;
 use sum_tree::{Bias, ContextLessSummary, Dimension, Dimensions, Item, SumTree};
 
 use crate::{FileSource, LineIndex, PagedDocumentError, SourceAffinity, SourceAnchor};

@@ -4,14 +4,14 @@
 
 use std::time::Duration;
 
-use gmark_application::OpenEntryPoint;
 use gmark_config::{AppDirs, WorkspaceSession, WorkspaceSessionStore, WorkspaceSessionTab};
-use gmark_document_core::{FormatId, LoadingPolicy, TextEncoding};
+use gmark_document::{FormatId, LoadingPolicy, TextEncoding};
 use gmark_plugin_markdown::{
     BlockImeComposition, BlockImeCompositionOwner, MarkdownEditorSettings, MarkdownOpenOptions,
     MarkdownPluginFactory, MarkdownView, MarkdownViewMode, SharedMarkdownViewState,
     SharedRenderAssetManager,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::accessibility::{AccessibilityMathPage, AccessibilityMode, PaneAccessibilityAction};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;

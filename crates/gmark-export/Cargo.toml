@@ -14,12 +14,7 @@ publish = false
 workspace = true
 
 [features]
-default = ["code-highlight-core", "code-highlight-official", "code-highlight-config", "code-highlight-extra", "html-native"]
-# Retained as no-op compatibility features until workspace-wide feature forwarding is simplified.
-code-highlight-core = []
-code-highlight-official = ["code-highlight-core"]
-code-highlight-config = ["code-highlight-core"]
-code-highlight-extra = ["code-highlight-core"]
+default = ["html-native"]
 html-native = ["gmark-markdown/html-native"]
 
 [dependencies]
@@ -28,9 +23,8 @@ base64.workspace = true
 chromiumoxide.workspace = true
 futures.workspace = true
 gmark-config = { path = "../gmark-config" }
-gmark-markdown = { path = "../gmark-markdown", default-features = false }
+gmark-markdown = { path = "../gmark-markdown", default-features = false, features = ["mermaid"] }
 gmark-typst = { path = "../gmark-typst" }
-mermaid-rs-renderer.workspace = true
 pulldown-cmark.workspace = true
 ratex-layout.workspace = true
 ratex-parser.workspace = true

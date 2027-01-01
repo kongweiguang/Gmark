@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gmark_document_core::SourceSelection;
+use gmark_document::SourceSelection;
 use gpui::{App, Context, Entity, SharedString};
 
 use crate::blocks::{Block, BlockKind};

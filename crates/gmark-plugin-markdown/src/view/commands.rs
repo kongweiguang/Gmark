@@ -2,8 +2,7 @@
 
 //! `MarkdownView` semantic documentation for command routing, fold commands, and distribution of custom overlay commands.
 
-use gmark_document::LineEnding;
-use gmark_document_core::SourceSelection;
+use gmark_document::{LineEnding, SourceSelection};
 use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent};
 use gpui::{App, Context, Focusable as _, PathPromptOptions, SharedString, Window};
 

@@ -52,7 +52,7 @@ fn staging_rejects_an_incompatible_package_before_velopack_import() {
         } else {
             ArtifactFormat::WindowsVelopackNupkg
         },
-        system_trust: gmark_update_core::SystemTrust::Unsigned,
+        system_trust: gmark_updater::SystemTrust::Unsigned,
         signed_envelope: std::sync::Arc::from(&b"{}"[..]),
     };
 

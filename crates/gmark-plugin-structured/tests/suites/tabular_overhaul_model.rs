@@ -3,7 +3,7 @@
 //! Phase 2 model, horizontal-virtualization, session persistence, and atomic row/column mutation
 //! tests for CSV/TSV tables.
 
-use gmark_document_core::{FormatId, LoadingPolicy};
+use gmark_document::{FormatId, LoadingPolicy};
 use gmark_plugin_source::SharedSourceDocument;
 use gmark_plugin_structured::tabular::{
     AUTO_FIT_MAX_COLUMN_WIDTH, MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, SortDirection,

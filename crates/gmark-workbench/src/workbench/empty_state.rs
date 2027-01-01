@@ -11,8 +11,8 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
-use gmark_application::DocumentPluginRegistry;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
+use gmark_session::DocumentPluginRegistry;
 use gmark_ui::{
     actions::{
         NewTab, OpenFile, OpenFolder, ReopenClosedTab, ShortcutCommand,
@@ -94,7 +94,7 @@ pub struct EmptyWorkbenchView;
 pub fn effective_default_new_file_format(cx: &App) -> FormatId {
     static BUILTIN_PLUGINS: OnceLock<DocumentPluginRegistry> = OnceLock::new();
     let preferred = crate::settings::GlobalEditorSettings::default_new_file_format(cx);
-    cx.try_global::<gmark_ui::extensions::OpenPolicyGlobal>()
+    cx.try_global::<gmark_plugin_sdk::OpenPolicyGlobal>()
         .map(|policy| {
             let registry = BUILTIN_PLUGINS.get_or_init(DocumentPluginRegistry::builtin_default);
             let plugin_enabled = registry

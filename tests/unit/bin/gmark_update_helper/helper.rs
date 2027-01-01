@@ -41,7 +41,7 @@ fn persistence_plan(root: &Path) -> ApplyPlanV2 {
         lifetime_lock_path: transaction.join("lifetime.lock"),
         progress_path: transaction.join("progress.json"),
         installer_log_path: transaction.join("installer.log"),
-        feedback_mode: gmark_update_core::ApplyFeedbackModeV1::ProgressFile,
+        feedback_mode: gmark_updater::ApplyFeedbackModeV1::ProgressFile,
     }
 }
 

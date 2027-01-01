@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use gmark_document_core::TextEncoding;
+use gmark_document::TextEncoding;
 use gmark_paged_document::PagedDocumentError;
 use gpui::{Pixels, SharedString};
 

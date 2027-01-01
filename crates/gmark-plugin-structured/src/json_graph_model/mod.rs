@@ -9,7 +9,7 @@ mod model;
 mod parser;
 mod provider;
 
-pub use gmark_document_core::{
+pub use gmark_document::{
     DocumentSnapshot, ProjectionCancellation as CancellationSignal, SnapshotError, SourceLocator,
 };
 pub use model::{

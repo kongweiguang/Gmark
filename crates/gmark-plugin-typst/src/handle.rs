@@ -10,16 +10,16 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, SourceSelection, TextEncoding,
 };
-use gmark_document_runtime::{DocumentHandle, DocumentId};
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, DocumentMenuContribution, ExportPayload, OutlineContribution,
     OutlineEntryContribution, PaneItemHandle, PaneItemId, PanePersistencePolicy, PreparedSave,
     SaveMode, StatusBarContribution, StatusBarSegment,
 };
+use gmark_session::{DocumentHandle, DocumentId};
 use gmark_ui::accessibility::{
     AccessibilityMode, PaneAccessibilityAction, PaneAccessibilitySnapshot,
 };
@@ -229,8 +229,8 @@ impl PaneItemHandle for TypstPaneItemHandle {
         self.document.read(cx).encoding(cx)
     }
 
-    fn content_revision(&self, cx: &App) -> Option<gmark_document_core::DocumentRevision> {
-        Some(gmark_document_core::DocumentRevision(
+    fn content_revision(&self, cx: &App) -> Option<gmark_document::DocumentRevision> {
+        Some(gmark_document::DocumentRevision(
             self.document
                 .read(cx)
                 .source_view()

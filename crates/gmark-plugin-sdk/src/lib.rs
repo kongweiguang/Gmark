@@ -1,25 +1,26 @@
 // @author kongweiguang
 
-//! GMark lightweight plugin host contract layer (Layer 3.5 SDK).
+//! GMark 轻量插件宿主契约层（Layer 3.5 SDK）。
 //!
-//! Sits above `gmark-document-core` / `gmark-document-runtime` / `gmark-application` / `gmark-ui`,
-//! strictly forbidden from depending on `gmark-workbench` or any `gmark-plugin-*`, serving as the sole stable boundary
-//! between the workbench shell and all document plugins:
-//! - freezes the re-entrancy-proof `PaneItemHandle` / `AnyPaneItem` / `PaneItemEvent` / `DocumentPluginFactory` contracts;
-//! - provides declarative extension contribution types and workspace command codecs;
-//! - provides the draggable split-view compositor `SplitViewHost` reusable across plugins.
+//! 位于 `gmark-document` / `gmark-session` / `gmark-ui` 之上，
+//! 严格禁止依赖 `gmark-workbench` 或任何 `gmark-plugin-*`，作为工作台壳层与所有文档插件之间
+//! 的唯一稳定边界：
+//! - 冻结防重入 `PaneItemHandle` / `AnyPaneItem` / `PaneItemEvent` / `DocumentPluginFactory` 契约；
+//! - 提供声明式扩展贡献类型与工作区命令编解码器；
+//! - 提供跨插件复用的可拖拽分屏组合器 `SplitViewHost`。
 
 #![forbid(unsafe_code)]
 
 pub mod contributions;
 pub mod handle;
 pub mod ids;
+pub mod open_policy;
 pub mod registry;
 pub mod split_host;
 pub mod types;
 pub mod workspace_commands;
 
-pub use gmark_document_core::{
+pub use gmark_document::{
     DocumentMode, DocumentModeCapabilities, DocumentModeOption, DocumentModeSet, FormatId,
 };
 pub use gmark_source_tools::SourceLanguage;
@@ -32,6 +33,7 @@ pub use handle::{AnyPaneItem, PaneItemEventSink, PaneItemHandle};
 pub use ids::{
     ClosedTabRecord, CommandId, PaneId, PaneItemId, PaneSplitDirection, PluginId, SplitAxis, TabId,
 };
+pub use open_policy::OpenPolicyGlobal;
 pub use registry::{DocumentPluginFactory, PluginFactoryRegistry, PluginFactoryRegistryError};
 pub use split_host::{
     SPLIT_VIEW_DEFAULT_RATIO, SPLIT_VIEW_DIVIDER_WIDTH, SPLIT_VIEW_MAX_DIVIDER_WIDTH,
