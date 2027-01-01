@@ -1,210 +1,167 @@
 // @author kongweiguang
 
-//! Built-in palette constructors.
+//! Built-in Claude palette constructors and historical fixture compatibility aliases.
 
 use super::*;
 
 impl Theme {
     /// Returns Claude's current official dark palette from claude.com.
     pub fn claude_dark() -> Self {
-        let mut theme = Self::xcode_dark();
-        theme.name = "Claude Dark".into();
-        let colors = &mut theme.colors;
-        colors.workbench = WorkbenchThemeTokens::claude_dark();
-        // 直接映射 claude.com 的 theme-dark 与品牌色变量，锚点为 gray-950/050 和 clay-dark。
-        colors.editor_background = Hsla::from(rgba(0x141413ff));
-        colors.source_mode_block_bg = Hsla::from(rgba(0x1a1918ff));
-        colors.active_line_bg = Hsla::from(rgba(0x26252288));
-        colors.comment_bg = Hsla::from(rgba(0xc4684926));
-        colors.highlight_bg = Hsla::from(rgba(0xeab30833));
-        colors.text_default = Hsla::from(rgba(0xfaf9f5ff));
-        colors.text_link = Hsla::from(rgba(0xc46849ff));
-        colors.text_placeholder = Hsla::from(rgba(0x87867fcc));
-        colors.list_marker = Hsla::from(rgba(0x87867fff));
-        colors.task_checked_text = Hsla::from(rgba(0x87867fff));
-        colors.text_h1 = Hsla::from(rgba(0xfaf9f5ff));
-        colors.text_h2 = Hsla::from(rgba(0xfaf9f5ff));
-        colors.text_h3 = Hsla::from(rgba(0xfaf9f5ff));
-        colors.text_h4 = Hsla::from(rgba(0xfaf9f5ff));
-        colors.text_h5 = Hsla::from(rgba(0xb0aea5ff));
-        colors.text_h6 = Hsla::from(rgba(0x87867fff));
-        colors.border_h1 = Hsla::from(rgba(0x5e5d59ff));
-        colors.border_h2 = Hsla::from(rgba(0x3d3d3aff));
-        colors.text_quote = Hsla::from(rgba(0xb0aea5ff));
-        colors.border_quote = Hsla::from(rgba(0xc46849ff));
-        colors.callout_note_bg = Hsla::from(rgba(0x6a9bcc26));
-        colors.callout_note_border = Hsla::from(rgba(0x6a9bccff));
-        colors.callout_tip_bg = Hsla::from(rgba(0x788c5d26));
-        colors.callout_tip_border = Hsla::from(rgba(0x788c5dff));
-        colors.callout_important_bg = Hsla::from(rgba(0xc4668626));
-        colors.callout_important_border = Hsla::from(rgba(0xc46686ff));
-        colors.callout_warning_bg = Hsla::from(rgba(0xd9775726));
-        colors.callout_warning_border = Hsla::from(rgba(0xd97757ff));
-        colors.callout_caution_bg = Hsla::from(rgba(0xbf4d4326));
-        colors.callout_caution_border = Hsla::from(rgba(0xbf4d43ff));
-        colors.footnote_bg = Hsla::from(rgba(0x1a1918ff));
-        colors.footnote_border = Hsla::from(rgba(0x3d3d3aff));
-        colors.footnote_badge_bg = Hsla::from(rgba(0x262624ff));
-        colors.footnote_badge_text = Hsla::from(rgba(0xb0aea5ff));
-        colors.footnote_backref = Hsla::from(rgba(0xc46849ff));
-        colors.task_checkbox_border = Hsla::from(rgba(0x5e5d59ff));
-        colors.task_checkbox_bg = Hsla::from(rgba(0x000000ff));
-        colors.task_checkbox_checked_bg = Hsla::from(rgba(0xc46849ff));
-        colors.task_checkbox_check = Hsla::from(rgba(0xffffffff));
-        colors.separator_color = Hsla::from(rgba(0x3d3d3aff));
-        colors.code_bg = Hsla::from(rgba(0x1a1918ff));
-        colors.code_text = Hsla::from(rgba(0xfaf9f5ff));
-        colors.inline_code_bg = Hsla::from(rgba(0x262522ff));
-        colors.inline_code_text = Hsla::from(rgba(0xe3997aff));
-        colors.code_language_input_bg = Hsla::from(rgba(0x262624ff));
-        colors.code_language_input_border = Hsla::from(rgba(0x3d3d3aff));
-        colors.code_language_input_text = Hsla::from(rgba(0xfaf9f5ff));
-        colors.code_language_input_placeholder = Hsla::from(rgba(0x87867fcc));
-        colors.code_syntax_comment = Hsla::from(rgba(0x918f87ff));
-        colors.code_syntax_keyword = Hsla::from(rgba(0xc46686ff));
-        colors.code_syntax_string = Hsla::from(rgba(0xbcd1caff));
-        colors.code_syntax_number = Hsla::from(rgba(0xd97757ff));
-        colors.code_syntax_type = Hsla::from(rgba(0x6a9bccff));
-        colors.code_syntax_function = Hsla::from(rgba(0xe3daccff));
-        colors.code_syntax_constant = Hsla::from(rgba(0xebceceff));
-        colors.code_syntax_variable = Hsla::from(rgba(0xfaf9f5ff));
-        colors.code_syntax_property = Hsla::from(rgba(0x6a9bccff));
-        colors.code_syntax_operator = Hsla::from(rgba(0xb0aea5ff));
-        colors.code_syntax_punctuation = Hsla::from(rgba(0xb0aea5ff));
-        colors.table_border = Hsla::from(rgba(0x3d3d3aff));
-        colors.table_header_bg = Hsla::from(rgba(0x1a1918ff));
-        colors.table_cell_bg = Hsla::from(rgba(0x141413ff));
-        colors.table_cell_active_outline = Hsla::from(rgba(0xc46849ff));
-        colors.table_axis_preview_bg = Hsla::from(rgba(0xc4684933));
-        colors.table_axis_selected_bg = Hsla::from(rgba(0xc4684955));
-        colors.table_append_button_bg = Hsla::from(rgba(0x262624ff));
-        colors.table_append_button_hover = Hsla::from(rgba(0x30302eff));
-        colors.table_append_button_text = Hsla::from(rgba(0xfaf9f5ff));
-        colors.image_placeholder_bg = Hsla::from(rgba(0x1a1918ff));
-        colors.image_placeholder_border = Hsla::from(rgba(0x3d3d3aff));
-        colors.image_placeholder_text = Hsla::from(rgba(0xb0aea5ff));
-        colors.image_caption_text = Hsla::from(rgba(0x87867fff));
-        colors.media_backdrop_light = Hsla::from(rgba(0x94918aff));
-        colors.media_backdrop_dark = Hsla::from(rgba(0x84817aff));
-        colors.media_backdrop_border = Hsla::from(rgba(0xffffff24));
-        colors.scrollbar_thumb = Hsla::from(rgba(0x5e5d59b8));
-        colors.cursor = Hsla::from(rgba(0xfaf9f5ff));
-        colors.selection = Hsla::from(rgba(0xc468494d));
-        // Claude 选区偏陶土红，查找高亮保持金黄色系以形成清晰色相区分。
-        colors.find_match_bg = Hsla::from(rgba(0xeab30836));
-        colors.find_match_active_bg = Hsla::from(rgba(0xf59e0b66));
-        colors.status_bar_background = Hsla::from(rgba(0x1a1918ff));
-        colors.status_bar_text = Hsla::from(rgba(0xb0aea5ff));
-        colors.status_bar_text_dim = Hsla::from(rgba(0x87867fff));
-        colors.status_bar_button_hover = Hsla::from(rgba(0x30302eff));
-        colors.chrome_background = Hsla::from(rgba(0x141413ff));
-        colors.chrome_hover = Hsla::from(rgba(0x262624ff));
-        colors.sidebar_background = Hsla::from(rgba(0x1a1918ff));
-        colors.tab_strip_background = Hsla::from(rgba(0x1a1918ff));
-        colors.tab_active_background = Hsla::from(rgba(0x141413ff));
-        theme
+        build_builtin_theme(
+            "Claude Dark",
+            WorkbenchThemeTokens::claude_dark(),
+            ThemeColorSeed {
+                // 直接映射 claude.com 的 theme-dark 与品牌色变量，锚点为 gray-950/050 和 clay-dark。
+                editor_background: 0x141413ff,
+                source_mode_block_bg: 0x1a1918ff,
+                active_line_bg: 0x26252288,
+                comment_bg: 0xc4684926,
+                highlight_bg: 0xeab30833,
+                text_default: 0xfaf9f5ff,
+                text_link: 0xc46849ff,
+                text_placeholder: 0x87867fcc,
+                muted_marker: 0x87867fff,
+                headings: [
+                    0xfaf9f5ff, 0xfaf9f5ff, 0xfaf9f5ff, 0xfaf9f5ff, 0xb0aea5ff, 0x87867fff,
+                ],
+                border_h1: 0x5e5d59ff,
+                border_h2: 0x3d3d3aff,
+                text_quote: 0xb0aea5ff,
+                border_quote: 0xc46849ff,
+                callouts: [
+                    (0x6a9bcc26, 0x6a9bccff),
+                    (0x788c5d26, 0x788c5dff),
+                    (0xc4668626, 0xc46686ff),
+                    (0xd9775726, 0xd97757ff),
+                    (0xbf4d4326, 0xbf4d43ff),
+                ],
+                footnote_bg: 0x1a1918ff,
+                footnote_border: 0x3d3d3aff,
+                footnote_badge_bg: 0x262624ff,
+                footnote_badge_text: 0xb0aea5ff,
+                footnote_backref: 0xc46849ff,
+                task_checkbox_border: 0x5e5d59ff,
+                task_checkbox_bg: 0x000000ff,
+                task_checkbox_checked_bg: 0xc46849ff,
+                task_checkbox_check: 0xffffffff,
+                separator_color: 0x3d3d3aff,
+                code_bg: 0x1a1918ff,
+                inline_code_bg: 0x262522ff,
+                inline_code_text: 0xe3997aff,
+                code_input_bg: 0x262624ff,
+                code_input_border: 0x3d3d3aff,
+                syntax: [
+                    0x918f87ff, 0xc46686ff, 0xbcd1caff, 0xd97757ff, 0x6a9bccff, 0xe3daccff,
+                    0xebceceff, 0x6a9bccff, 0xb0aea5ff,
+                ],
+                table_border: 0x3d3d3aff,
+                table_header_bg: 0x1a1918ff,
+                table_cell_active_outline: 0xc46849ff,
+                table_axis_preview_bg: 0xc4684933,
+                table_axis_selected_bg: 0xc4684955,
+                table_append_bg: 0x262624ff,
+                table_append_hover: 0x30302eff,
+                table_append_text: 0xfaf9f5ff,
+                image_placeholder_bg: 0x1a1918ff,
+                image_placeholder_border: 0x3d3d3aff,
+                image_placeholder_text: 0xb0aea5ff,
+                image_caption_text: 0x87867fff,
+                media_backdrop: [0x94918aff, 0x84817aff, 0xffffff24],
+                scrollbar_thumb: 0x5e5d59b8,
+                cursor: 0xfaf9f5ff,
+                selection: 0xc468494d,
+                // Claude 选区偏陶土红，查找高亮保持金黄色系以形成清晰色相区分。
+                find_match: [0xeab30836, 0xf59e0b66],
+                status_bar_bg: 0x1a1918ff,
+                status_bar_text: 0xb0aea5ff,
+                status_bar_text_dim: 0x87867fff,
+                status_bar_button_hover: 0x30302eff,
+                chrome_bg: 0x141413ff,
+                chrome_hover: 0x262624ff,
+                sidebar_bg: 0x1a1918ff,
+                tab_strip_bg: 0x1a1918ff,
+            },
+        )
     }
 
     /// Returns Claude's current official light palette from claude.com.
     pub fn claude_light() -> Self {
-        let mut theme = Self::xcode_light();
-        theme.name = "Claude Light".into();
-        let colors = &mut theme.colors;
-        colors.workbench = WorkbenchThemeTokens::claude_light();
-        colors.editor_background = Hsla::from(rgba(0xfaf9f5ff));
-        colors.source_mode_block_bg = Hsla::from(rgba(0xf5f4edff));
-        colors.active_line_bg = Hsla::from(rgba(0xe8e5db80));
-        colors.comment_bg = Hsla::from(rgba(0xd9775726));
-        colors.highlight_bg = Hsla::from(rgba(0xfde68a99));
-        colors.text_default = Hsla::from(rgba(0x141413ff));
-        colors.text_link = Hsla::from(rgba(0xd97757ff));
-        colors.text_placeholder = Hsla::from(rgba(0x5e5d59cc));
-        colors.list_marker = Hsla::from(rgba(0x7c7a72ff));
-        colors.task_checked_text = Hsla::from(rgba(0x7c7a72ff));
-        colors.text_h1 = Hsla::from(rgba(0x141413ff));
-        colors.text_h2 = Hsla::from(rgba(0x141413ff));
-        colors.text_h3 = Hsla::from(rgba(0x141413ff));
-        colors.text_h4 = Hsla::from(rgba(0x141413ff));
-        colors.text_h5 = Hsla::from(rgba(0x30302eff));
-        colors.text_h6 = Hsla::from(rgba(0x5e5d59ff));
-        colors.border_h1 = Hsla::from(rgba(0xb0aea5ff));
-        colors.border_h2 = Hsla::from(rgba(0xd1cfc5ff));
-        colors.text_quote = Hsla::from(rgba(0x30302eff));
-        colors.border_quote = Hsla::from(rgba(0xd97757ff));
-        colors.callout_note_bg = Hsla::from(rgba(0x6a9bcc1f));
-        colors.callout_note_border = Hsla::from(rgba(0x6a9bccff));
-        colors.callout_tip_bg = Hsla::from(rgba(0x788c5d1f));
-        colors.callout_tip_border = Hsla::from(rgba(0x788c5dff));
-        colors.callout_important_bg = Hsla::from(rgba(0xc466861f));
-        colors.callout_important_border = Hsla::from(rgba(0xc46686ff));
-        colors.callout_warning_bg = Hsla::from(rgba(0xd977571f));
-        colors.callout_warning_border = Hsla::from(rgba(0xd97757ff));
-        colors.callout_caution_bg = Hsla::from(rgba(0xbf4d431f));
-        colors.callout_caution_border = Hsla::from(rgba(0xbf4d43ff));
-        colors.footnote_bg = Hsla::from(rgba(0xf5f4edff));
-        colors.footnote_border = Hsla::from(rgba(0xd1cfc5ff));
-        colors.footnote_badge_bg = Hsla::from(rgba(0xe8e6dcff));
-        colors.footnote_badge_text = Hsla::from(rgba(0x30302eff));
-        colors.footnote_backref = Hsla::from(rgba(0xd97757ff));
-        colors.task_checkbox_border = Hsla::from(rgba(0xb0aea5ff));
-        colors.task_checkbox_bg = Hsla::from(rgba(0xffffffff));
-        colors.task_checkbox_checked_bg = Hsla::from(rgba(0xd97757ff));
-        colors.task_checkbox_check = Hsla::from(rgba(0xffffffff));
-        colors.separator_color = Hsla::from(rgba(0xd1cfc5ff));
-        colors.code_bg = Hsla::from(rgba(0xf5f4edff));
-        colors.code_text = Hsla::from(rgba(0x141413ff));
-        colors.inline_code_bg = Hsla::from(rgba(0xeeece3ff));
-        colors.inline_code_text = Hsla::from(rgba(0xa84424ff));
-        colors.code_language_input_bg = Hsla::from(rgba(0xffffffff));
-        colors.code_language_input_border = Hsla::from(rgba(0xd1cfc5ff));
-        colors.code_language_input_text = Hsla::from(rgba(0x141413ff));
-        colors.code_language_input_placeholder = Hsla::from(rgba(0x5e5d59cc));
-        colors.code_syntax_comment = Hsla::from(rgba(0x5e5d59ff));
-        // 压沉浅色羊皮纸上的陶土/鼠尾草语法色，保证对比度达标。
-        colors.code_syntax_keyword = Hsla::from(rgba(0xa63a62ff));
-        colors.code_syntax_string = Hsla::from(rgba(0x4f6b34ff));
-        colors.code_syntax_number = Hsla::from(rgba(0xa84424ff));
-        colors.code_syntax_type = Hsla::from(rgba(0x3a618aff));
-        colors.code_syntax_function = Hsla::from(rgba(0x8c4d32ff));
-        colors.code_syntax_constant = Hsla::from(rgba(0xa63a62ff));
-        colors.code_syntax_variable = Hsla::from(rgba(0x141413ff));
-        colors.code_syntax_property = Hsla::from(rgba(0x476f98ff));
-        colors.code_syntax_operator = Hsla::from(rgba(0x30302eff));
-        colors.code_syntax_punctuation = Hsla::from(rgba(0x30302eff));
-        colors.table_border = Hsla::from(rgba(0xd1cfc5ff));
-        colors.table_header_bg = Hsla::from(rgba(0xf5f4edff));
-        colors.table_cell_bg = Hsla::from(rgba(0xfaf9f5ff));
-        colors.table_cell_active_outline = Hsla::from(rgba(0xd97757ff));
-        colors.table_axis_preview_bg = Hsla::from(rgba(0xd977571f));
-        colors.table_axis_selected_bg = Hsla::from(rgba(0xd977573d));
-        colors.table_append_button_bg = Hsla::from(rgba(0xf0eee6ff));
-        colors.table_append_button_hover = Hsla::from(rgba(0xe8e6dcff));
-        colors.table_append_button_text = Hsla::from(rgba(0x141413ff));
-        colors.image_placeholder_bg = Hsla::from(rgba(0xf5f4edff));
-        colors.image_placeholder_border = Hsla::from(rgba(0xd1cfc5ff));
-        colors.image_placeholder_text = Hsla::from(rgba(0x30302eff));
-        colors.image_caption_text = Hsla::from(rgba(0x5e5d59ff));
-        colors.media_backdrop_light = Hsla::from(rgba(0xefede6ff));
-        colors.media_backdrop_dark = Hsla::from(rgba(0xe1ded5ff));
-        colors.media_backdrop_border = Hsla::from(rgba(0xd2cfc4ff));
-        colors.scrollbar_thumb = Hsla::from(rgba(0xb0aea5b8));
-        colors.cursor = Hsla::from(rgba(0x141413ff));
-        colors.selection = Hsla::from(rgba(0xd9775733));
-        colors.find_match_bg = Hsla::from(rgba(0xeab30838));
-        colors.find_match_active_bg = Hsla::from(rgba(0xd9770666));
-        colors.status_bar_background = Hsla::from(rgba(0xf5f4edff));
-        colors.status_bar_text = Hsla::from(rgba(0x30302eff));
-        colors.status_bar_text_dim = Hsla::from(rgba(0x5e5d59ff));
-        colors.status_bar_button_hover = Hsla::from(rgba(0xe8e6dcff));
-        colors.chrome_background = Hsla::from(rgba(0xfaf9f5ff));
-        colors.chrome_hover = Hsla::from(rgba(0xf0eee6ff));
-        colors.sidebar_background = Hsla::from(rgba(0xf5f4edff));
-        colors.tab_strip_background = Hsla::from(rgba(0xf5f4edff));
-        colors.tab_active_background = Hsla::from(rgba(0xfaf9f5ff));
-        theme
+        build_builtin_theme(
+            "Claude Light",
+            WorkbenchThemeTokens::claude_light(),
+            ThemeColorSeed {
+                editor_background: 0xfaf9f5ff,
+                source_mode_block_bg: 0xf5f4edff,
+                active_line_bg: 0xe8e5db80,
+                comment_bg: 0xd9775726,
+                highlight_bg: 0xfde68a99,
+                text_default: 0x141413ff,
+                text_link: 0xd97757ff,
+                text_placeholder: 0x5e5d59cc,
+                muted_marker: 0x7c7a72ff,
+                headings: [
+                    0x141413ff, 0x141413ff, 0x141413ff, 0x141413ff, 0x30302eff, 0x5e5d59ff,
+                ],
+                border_h1: 0xb0aea5ff,
+                border_h2: 0xd1cfc5ff,
+                text_quote: 0x30302eff,
+                border_quote: 0xd97757ff,
+                callouts: [
+                    (0x6a9bcc1f, 0x6a9bccff),
+                    (0x788c5d1f, 0x788c5dff),
+                    (0xc466861f, 0xc46686ff),
+                    (0xd977571f, 0xd97757ff),
+                    (0xbf4d431f, 0xbf4d43ff),
+                ],
+                footnote_bg: 0xf5f4edff,
+                footnote_border: 0xd1cfc5ff,
+                footnote_badge_bg: 0xe8e6dcff,
+                footnote_badge_text: 0x30302eff,
+                footnote_backref: 0xd97757ff,
+                task_checkbox_border: 0xb0aea5ff,
+                task_checkbox_bg: 0xffffffff,
+                task_checkbox_checked_bg: 0xd97757ff,
+                task_checkbox_check: 0xffffffff,
+                separator_color: 0xd1cfc5ff,
+                code_bg: 0xf5f4edff,
+                inline_code_bg: 0xeeece3ff,
+                inline_code_text: 0xa84424ff,
+                code_input_bg: 0xffffffff,
+                code_input_border: 0xd1cfc5ff,
+                syntax: [
+                    // 压沉浅色羊皮纸上的陶土/鼠尾草语法色，保证对比度达标。
+                    0x5e5d59ff, 0xa63a62ff, 0x4f6b34ff, 0xa84424ff, 0x3a618aff, 0x8c4d32ff,
+                    0xa63a62ff, 0x476f98ff, 0x30302eff,
+                ],
+                table_border: 0xd1cfc5ff,
+                table_header_bg: 0xf5f4edff,
+                table_cell_active_outline: 0xd97757ff,
+                table_axis_preview_bg: 0xd977571f,
+                table_axis_selected_bg: 0xd977573d,
+                table_append_bg: 0xf0eee6ff,
+                table_append_hover: 0xe8e6dcff,
+                table_append_text: 0x141413ff,
+                image_placeholder_bg: 0xf5f4edff,
+                image_placeholder_border: 0xd1cfc5ff,
+                image_placeholder_text: 0x30302eff,
+                image_caption_text: 0x5e5d59ff,
+                media_backdrop: [0xefede6ff, 0xe1ded5ff, 0xd2cfc4ff],
+                scrollbar_thumb: 0xb0aea5b8,
+                cursor: 0x141413ff,
+                selection: 0xd9775733,
+                find_match: [0xeab30838, 0xd9770666],
+                status_bar_bg: 0xf5f4edff,
+                status_bar_text: 0x30302eff,
+                status_bar_text_dim: 0x5e5d59ff,
+                status_bar_button_hover: 0xe8e6dcff,
+                chrome_bg: 0xfaf9f5ff,
+                chrome_hover: 0xf0eee6ff,
+                sidebar_bg: 0xf5f4edff,
+                tab_strip_bg: 0xf5f4edff,
+            },
+        )
     }
 
-    /// Test-only compatibility aliases for the historical export fixtures.
     /// Compatibility theme aliases used by fixtures and tests.
     /// They resolve to Xcode and are not part of the persisted theme model.
     #[must_use]

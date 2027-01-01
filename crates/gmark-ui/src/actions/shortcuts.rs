@@ -218,9 +218,13 @@ pub fn normalize_shortcut_config(
     loop {
         let mut conflicted = BTreeSet::new();
         for (index, left) in shortcut_definitions().iter().enumerate() {
-            let (left_custom, left_keys) = effective.get(left.id).expect("known shortcut");
+            let Some((left_custom, left_keys)) = effective.get(left.id) else {
+                continue;
+            };
             for right in shortcut_definitions().iter().skip(index + 1) {
-                let (right_custom, right_keys) = effective.get(right.id).expect("known shortcut");
+                let Some((right_custom, right_keys)) = effective.get(right.id) else {
+                    continue;
+                };
                 if shortcuts_conflict(*left, left_keys, *right, right_keys) {
                     if *left_custom {
                         conflicted.insert(left.id);
@@ -257,10 +261,12 @@ pub fn resolved_shortcut_keys(
     command: ShortcutCommand,
 ) -> Vec<String> {
     let normalized = normalize_shortcut_config(config);
-    let definition = shortcut_definitions()
+    let Some(definition) = shortcut_definitions()
         .iter()
         .find(|definition| definition.command == command)
-        .expect("known shortcut command");
+    else {
+        return Vec::new();
+    };
     normalized
         .get(definition.id)
         .cloned()

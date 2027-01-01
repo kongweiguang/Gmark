@@ -220,6 +220,8 @@ async fn text_input_ime_committed_cancelled_and_finish_failed(cx: &mut TestAppCo
     });
 
     view.update_in(cx, |view, window, cx| {
+        window.activate_window();
+        view.input.read(cx).focus_handle(cx).focus(window, cx);
         view.input.update(cx, |input, cx| {
             input.set_text_silent("A B", cx);
             input.set_selection(2..2, false, cx);
@@ -307,6 +309,7 @@ async fn implicit_marked_text_ime_commits_and_cancels_without_composition_ended(
 
     view.update_in(cx, |view, window, cx| {
         window.activate_window();
+        view.input.read(cx).focus_handle(cx).focus(window, cx);
         view.input.update(cx, |input, cx| {
             input.set_text_silent("A B", cx);
             input.set_selection(2..2, false, cx);

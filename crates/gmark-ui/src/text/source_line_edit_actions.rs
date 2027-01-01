@@ -5,15 +5,13 @@
 use gpui::{ClipboardItem, Context, Window};
 
 use super::line_edit::LineOperation;
+use super::shared_ops::{DeleteDirection, resolve_delete_range};
 use super::source_line::{SourceLine, SourceLineHostAction};
 use crate::actions::{
     Copy, Cut, Delete, DeleteBack, DeleteLine, DuplicateLine, IndentBlock, MoveLineDown,
     MoveLineUp, MoveToDocumentEnd, MoveToDocumentStart, Newline, OutdentBlock, PageDown, PageUp,
     Paste, PasteAsPlainText, Redo, SelectPageDown, SelectPageUp, SelectToDocumentEnd,
     SelectToDocumentStart, Undo, WordDeleteBack, WordDeleteForward,
-};
-use crate::text_editing::{
-    next_grapheme_boundary, next_word_boundary, previous_grapheme_boundary, previous_word_boundary,
 };
 
 impl SourceLine {
@@ -127,13 +125,7 @@ impl SourceLine {
             let _ = self.dispatch_host_action(SourceLineHostAction::BackspaceAtStart, window, cx);
             return;
         }
-        let range = if !self.selected_range.is_empty() {
-            self.selected_range.clone()
-        } else {
-            let start = previous_grapheme_boundary(self.text.as_ref(), self.cursor_offset());
-            start..self.cursor_offset()
-        };
-        self.replace_text_in_visible_range(range, "", None, true, cx);
+        self.apply_delete(DeleteDirection::BackwardGrapheme, cx);
     }
 
     pub(super) fn on_delete_forward(
@@ -149,13 +141,7 @@ impl SourceLine {
             let _ = self.dispatch_host_action(SourceLineHostAction::DeleteAtEnd, window, cx);
             return;
         }
-        let range = if !self.selected_range.is_empty() {
-            self.selected_range.clone()
-        } else {
-            let end = next_grapheme_boundary(self.text.as_ref(), self.cursor_offset());
-            self.cursor_offset()..end
-        };
-        self.replace_text_in_visible_range(range, "", None, true, cx);
+        self.apply_delete(DeleteDirection::ForwardGrapheme, cx);
     }
 
     pub(super) fn on_word_delete_back(
@@ -164,16 +150,7 @@ impl SourceLine {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only || self.ime.has_active_ime_composition() {
-            return;
-        }
-        let range = if !self.selected_range.is_empty() {
-            self.selected_range.clone()
-        } else {
-            let start = previous_word_boundary(self.text.as_ref(), self.cursor_offset());
-            start..self.cursor_offset()
-        };
-        self.replace_text_in_visible_range(range, "", None, true, cx);
+        self.apply_delete(DeleteDirection::BackwardWord, cx);
     }
 
     pub(super) fn on_word_delete_forward(
@@ -182,15 +159,19 @@ impl SourceLine {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.apply_delete(DeleteDirection::ForwardWord, cx);
+    }
+
+    fn apply_delete(&mut self, direction: DeleteDirection, cx: &mut Context<Self>) {
         if self.read_only || self.ime.has_active_ime_composition() {
             return;
         }
-        let range = if !self.selected_range.is_empty() {
-            self.selected_range.clone()
-        } else {
-            let end = next_word_boundary(self.text.as_ref(), self.cursor_offset());
-            self.cursor_offset()..end
-        };
+        let range = resolve_delete_range(
+            self.text.as_ref(),
+            &self.selected_range,
+            self.cursor_offset(),
+            direction,
+        );
         self.replace_text_in_visible_range(range, "", None, true, cx);
     }
 

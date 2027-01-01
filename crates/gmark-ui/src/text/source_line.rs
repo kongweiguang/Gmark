@@ -2,7 +2,9 @@
 
 //! Shared GPUI source-line editing kernel decoupled from Markdown `Block`.
 
+use std::cell::RefCell;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -56,7 +58,7 @@ pub struct SourceLine {
     pub(super) last_layout: Option<Arc<Vec<WrappedLine>>>,
     pub(super) layout_cache_key: Option<SourceLayoutCacheKey>,
     pub(super) layout_cache_size: Option<gpui::Size<Pixels>>,
-    pub(super) layout_measurements: Vec<SourceLayoutMeasurement>,
+    pub(super) layout_measurements: Rc<RefCell<Vec<SourceLayoutMeasurement>>>,
     pub(super) decoration_cache: SourceLineDecorationCache,
     pub(super) layout_cache_hits: u64,
     pub(super) layout_cache_misses: u64,
@@ -124,7 +126,7 @@ impl SourceLine {
             last_layout: None,
             layout_cache_key: None,
             layout_cache_size: None,
-            layout_measurements: Vec::new(),
+            layout_measurements: Rc::new(RefCell::new(Vec::new())),
             decoration_cache: SourceLineDecorationCache::new(),
             layout_cache_hits: 0,
             layout_cache_misses: 0,

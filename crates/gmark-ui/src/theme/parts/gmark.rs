@@ -12,100 +12,79 @@ impl Theme {
     /// 编辑画布采用沉静午夜蓝灰石板 `#161A23` 配月霜正文 `#E2E8F2`（>13.5:1），
     /// 亮蔚蓝 `#5C9DFF` 用于链接与聚焦环，主按钮填充 `#3574F0` 配纯白文字。
     pub fn gmark_dark() -> Self {
-        let mut theme = Self::paper_dark();
-        theme.name = "Gmark Dark".into();
-        let colors = &mut theme.colors;
-        colors.workbench = WorkbenchThemeTokens::gmark_dark();
-        colors.editor_background = Hsla::from(rgba(0x161a23ff));
-        colors.source_mode_block_bg = Hsla::from(rgba(0x11141cff));
-        colors.active_line_bg = Hsla::from(rgba(0x20263699));
-        colors.comment_bg = Hsla::from(rgba(0x6e7a9424));
-        colors.highlight_bg = Hsla::from(rgba(0xf4b26b33));
-        colors.text_default = Hsla::from(rgba(0xe2e8f2ff));
-        colors.text_link = Hsla::from(rgba(0x5c9dffff));
-        colors.text_placeholder = Hsla::from(rgba(0x7d889ecc));
-        colors.list_marker = Hsla::from(rgba(0x7d889eff));
-        colors.task_checked_text = Hsla::from(rgba(0x7d889eff));
-        colors.text_h1 = Hsla::from(rgba(0xf4f7fcff));
-        colors.text_h2 = Hsla::from(rgba(0xf4f7fcff));
-        colors.text_h3 = Hsla::from(rgba(0xe6ecf5ff));
-        colors.text_h4 = Hsla::from(rgba(0xe6ecf5ff));
-        colors.text_h5 = Hsla::from(rgba(0xb6c0d4ff));
-        colors.text_h6 = Hsla::from(rgba(0x8d98aeff));
-        colors.border_h1 = Hsla::from(rgba(0x252b3bff));
-        colors.border_h2 = Hsla::from(rgba(0x1f2433ff));
-        colors.text_quote = Hsla::from(rgba(0x9aa6bcff));
-        colors.border_quote = Hsla::from(rgba(0x434d66ff));
-        colors.callout_note_bg = Hsla::from(rgba(0x5c9dff1f));
-        colors.callout_note_border = Hsla::from(rgba(0x5c9dffff));
-        colors.callout_tip_bg = Hsla::from(rgba(0x4ade801f));
-        colors.callout_tip_border = Hsla::from(rgba(0x4ade80ff));
-        colors.callout_important_bg = Hsla::from(rgba(0xc4a5ff1f));
-        colors.callout_important_border = Hsla::from(rgba(0xc4a5ffff));
-        colors.callout_warning_bg = Hsla::from(rgba(0xf4b26b1f));
-        colors.callout_warning_border = Hsla::from(rgba(0xf4b26bff));
-        colors.callout_caution_bg = Hsla::from(rgba(0xf871711f));
-        colors.callout_caution_border = Hsla::from(rgba(0xf87171ff));
-        colors.footnote_bg = Hsla::from(rgba(0x11141cff));
-        colors.footnote_border = Hsla::from(rgba(0x252b3bff));
-        colors.footnote_badge_bg = Hsla::from(rgba(0x202636ff));
-        colors.footnote_badge_text = Hsla::from(rgba(0xb6c0d4ff));
-        colors.footnote_backref = Hsla::from(rgba(0x5c9dffff));
-        colors.task_checkbox_border = Hsla::from(rgba(0x525d75ff));
-        colors.task_checkbox_bg = Hsla::from(rgba(0x00000000));
-        colors.task_checkbox_checked_bg = Hsla::from(rgba(0x3574f0ff));
-        colors.task_checkbox_check = Hsla::from(rgba(0xffffffff));
-        colors.separator_color = Hsla::from(rgba(0x252b3bff));
-        colors.code_bg = Hsla::from(rgba(0x11141cff));
-        colors.code_text = Hsla::from(rgba(0xe2e8f2ff));
-        colors.inline_code_bg = Hsla::from(rgba(0x202636ff));
-        colors.inline_code_text = Hsla::from(rgba(0x93b8ffff));
-        colors.code_language_input_bg = Hsla::from(rgba(0x161a23ff));
-        colors.code_language_input_border = Hsla::from(rgba(0x252b3bff));
-        colors.code_language_input_text = Hsla::from(rgba(0xe2e8f2ff));
-        colors.code_language_input_placeholder = Hsla::from(rgba(0x7d889ecc));
-        colors.code_syntax_comment = Hsla::from(rgba(0x6e7a94ff));
-        colors.code_syntax_keyword = Hsla::from(rgba(0xc4a5ffff));
-        colors.code_syntax_string = Hsla::from(rgba(0x7cd4a6ff));
-        colors.code_syntax_number = Hsla::from(rgba(0xf4b26bff));
-        colors.code_syntax_type = Hsla::from(rgba(0x66d4e8ff));
-        colors.code_syntax_function = Hsla::from(rgba(0x7db0ffff));
-        colors.code_syntax_constant = Hsla::from(rgba(0xf38fb1ff));
-        colors.code_syntax_variable = Hsla::from(rgba(0xe2e8f2ff));
-        colors.code_syntax_property = Hsla::from(rgba(0x7ad7d2ff));
-        colors.code_syntax_operator = Hsla::from(rgba(0x9aa6bcff));
-        colors.code_syntax_punctuation = Hsla::from(rgba(0x9aa6bcff));
-        colors.table_border = Hsla::from(rgba(0x252b3bff));
-        colors.table_header_bg = Hsla::from(rgba(0x1b202cff));
-        colors.table_cell_bg = Hsla::from(rgba(0x161a23ff));
-        colors.table_cell_active_outline = Hsla::from(rgba(0x5c9dffff));
-        colors.table_axis_preview_bg = Hsla::from(rgba(0x5c9dff29));
-        colors.table_axis_selected_bg = Hsla::from(rgba(0x5c9dff4a));
-        colors.table_append_button_bg = Hsla::from(rgba(0x1d2230ff));
-        colors.table_append_button_hover = Hsla::from(rgba(0x252b3bff));
-        colors.table_append_button_text = Hsla::from(rgba(0xe2e8f2ff));
-        colors.image_placeholder_bg = Hsla::from(rgba(0x11141cff));
-        colors.image_placeholder_border = Hsla::from(rgba(0x252b3bff));
-        colors.image_placeholder_text = Hsla::from(rgba(0x9aa6bcff));
-        colors.image_caption_text = Hsla::from(rgba(0x7d889eff));
-        colors.media_backdrop_light = Hsla::from(rgba(0x90949cff));
-        colors.media_backdrop_dark = Hsla::from(rgba(0x80848cff));
-        colors.media_backdrop_border = Hsla::from(rgba(0xffffff24));
-        colors.scrollbar_thumb = Hsla::from(rgba(0x7d889e99));
-        colors.cursor = Hsla::from(rgba(0xf4f7fcff));
-        colors.selection = Hsla::from(rgba(0x5c9dff3d));
-        colors.find_match_bg = Hsla::from(rgba(0xeab30838));
-        colors.find_match_active_bg = Hsla::from(rgba(0xf59e0b66));
-        colors.status_bar_background = Hsla::from(rgba(0x12161fff));
-        colors.status_bar_text = Hsla::from(rgba(0x9aa6bcff));
-        colors.status_bar_text_dim = Hsla::from(rgba(0x7d889eff));
-        colors.status_bar_button_hover = Hsla::from(rgba(0x202636ff));
-        colors.chrome_background = Hsla::from(rgba(0x12161fff));
-        colors.chrome_hover = Hsla::from(rgba(0x1d2230ff));
-        colors.sidebar_background = Hsla::from(rgba(0x11141cff));
-        colors.tab_strip_background = Hsla::from(rgba(0x0e1017ff));
-        colors.tab_active_background = Hsla::from(rgba(0x161a23ff));
-        theme
+        build_builtin_theme(
+            "Gmark Dark",
+            WorkbenchThemeTokens::gmark_dark(),
+            ThemeColorSeed {
+                editor_background: 0x161a23ff,
+                source_mode_block_bg: 0x11141cff,
+                active_line_bg: 0x20263699,
+                comment_bg: 0x6e7a9424,
+                highlight_bg: 0xf4b26b33,
+                text_default: 0xe2e8f2ff,
+                text_link: 0x5c9dffff,
+                text_placeholder: 0x7d889ecc,
+                muted_marker: 0x7d889eff,
+                headings: [
+                    0xf4f7fcff, 0xf4f7fcff, 0xe6ecf5ff, 0xe6ecf5ff, 0xb6c0d4ff, 0x8d98aeff,
+                ],
+                border_h1: 0x252b3bff,
+                border_h2: 0x1f2433ff,
+                text_quote: 0x9aa6bcff,
+                border_quote: 0x434d66ff,
+                callouts: [
+                    (0x5c9dff1f, 0x5c9dffff),
+                    (0x4ade801f, 0x4ade80ff),
+                    (0xc4a5ff1f, 0xc4a5ffff),
+                    (0xf4b26b1f, 0xf4b26bff),
+                    (0xf871711f, 0xf87171ff),
+                ],
+                footnote_bg: 0x11141cff,
+                footnote_border: 0x252b3bff,
+                footnote_badge_bg: 0x202636ff,
+                footnote_badge_text: 0xb6c0d4ff,
+                footnote_backref: 0x5c9dffff,
+                task_checkbox_border: 0x525d75ff,
+                task_checkbox_bg: 0x00000000,
+                task_checkbox_checked_bg: 0x3574f0ff,
+                task_checkbox_check: 0xffffffff,
+                separator_color: 0x252b3bff,
+                code_bg: 0x11141cff,
+                inline_code_bg: 0x202636ff,
+                inline_code_text: 0x93b8ffff,
+                code_input_bg: 0x161a23ff,
+                code_input_border: 0x252b3bff,
+                syntax: [
+                    0x6e7a94ff, 0xc4a5ffff, 0x7cd4a6ff, 0xf4b26bff, 0x66d4e8ff, 0x7db0ffff,
+                    0xf38fb1ff, 0x7ad7d2ff, 0x9aa6bcff,
+                ],
+                table_border: 0x252b3bff,
+                table_header_bg: 0x1b202cff,
+                table_cell_active_outline: 0x5c9dffff,
+                table_axis_preview_bg: 0x5c9dff29,
+                table_axis_selected_bg: 0x5c9dff4a,
+                table_append_bg: 0x1d2230ff,
+                table_append_hover: 0x252b3bff,
+                table_append_text: 0xe2e8f2ff,
+                image_placeholder_bg: 0x11141cff,
+                image_placeholder_border: 0x252b3bff,
+                image_placeholder_text: 0x9aa6bcff,
+                image_caption_text: 0x7d889eff,
+                media_backdrop: DARK_MEDIA_BACKDROP,
+                scrollbar_thumb: 0x7d889e99,
+                cursor: 0xf4f7fcff,
+                selection: 0x5c9dff3d,
+                find_match: DARK_FIND_MATCH,
+                status_bar_bg: 0x12161fff,
+                status_bar_text: 0x9aa6bcff,
+                status_bar_text_dim: 0x7d889eff,
+                status_bar_button_hover: 0x202636ff,
+                chrome_bg: 0x12161fff,
+                chrome_hover: 0x1d2230ff,
+                sidebar_bg: 0x11141cff,
+                tab_strip_bg: 0x0e1017ff,
+            },
+        )
     }
 
     /// 返回 Gmark 第一方专属浅色调色板——晴雾宣纸（Gmark Light）。
@@ -113,99 +92,78 @@ impl Theme {
     /// 编辑画布采用清爽微冷宣白 `#FCFCFD` 配深墨正文 `#18202C`（>15:1），
     /// 钴蓝 `#2B6CE6` 品牌主色贯穿控件与链接，行内代码采用浅蓝胶囊 `#EEF2FA` 配深靛蓝 `#3749B8`。
     pub fn gmark_light() -> Self {
-        let mut theme = Self::paper_light();
-        theme.name = "Gmark Light".into();
-        let colors = &mut theme.colors;
-        colors.workbench = WorkbenchThemeTokens::gmark_light();
-        colors.editor_background = Hsla::from(rgba(0xfcfcfdff));
-        colors.source_mode_block_bg = Hsla::from(rgba(0xf3f6faff));
-        colors.active_line_bg = Hsla::from(rgba(0xebf0f699));
-        colors.comment_bg = Hsla::from(rgba(0x7b879824));
-        colors.highlight_bg = Hsla::from(rgba(0xfde68a99));
-        colors.text_default = Hsla::from(rgba(0x18202cff));
-        colors.text_link = Hsla::from(rgba(0x2b6ce6ff));
-        colors.text_placeholder = Hsla::from(rgba(0x64748bcc));
-        colors.list_marker = Hsla::from(rgba(0x64748bff));
-        colors.task_checked_text = Hsla::from(rgba(0x64748bff));
-        colors.text_h1 = Hsla::from(rgba(0x0f172aff));
-        colors.text_h2 = Hsla::from(rgba(0x0f172aff));
-        colors.text_h3 = Hsla::from(rgba(0x1e293bff));
-        colors.text_h4 = Hsla::from(rgba(0x1e293bff));
-        colors.text_h5 = Hsla::from(rgba(0x475569ff));
-        colors.text_h6 = Hsla::from(rgba(0x64748bff));
-        colors.border_h1 = Hsla::from(rgba(0xe2e8f0ff));
-        colors.border_h2 = Hsla::from(rgba(0xedf2f7ff));
-        colors.text_quote = Hsla::from(rgba(0x526074ff));
-        colors.border_quote = Hsla::from(rgba(0xcbd5e1ff));
-        colors.callout_note_bg = Hsla::from(rgba(0x2b6ce612));
-        colors.callout_note_border = Hsla::from(rgba(0x2b6ce6ff));
-        colors.callout_tip_bg = Hsla::from(rgba(0x108a5b12));
-        colors.callout_tip_border = Hsla::from(rgba(0x108a5bff));
-        colors.callout_important_bg = Hsla::from(rgba(0x7c3aed12));
-        colors.callout_important_border = Hsla::from(rgba(0x7c3aedff));
-        colors.callout_warning_bg = Hsla::from(rgba(0xc86d0d14));
-        colors.callout_warning_border = Hsla::from(rgba(0xc86d0dff));
-        colors.callout_caution_bg = Hsla::from(rgba(0xd6334512));
-        colors.callout_caution_border = Hsla::from(rgba(0xd63345ff));
-        colors.footnote_bg = Hsla::from(rgba(0xf3f6faff));
-        colors.footnote_border = Hsla::from(rgba(0xe2e8f0ff));
-        colors.footnote_badge_bg = Hsla::from(rgba(0xe6ecf5ff));
-        colors.footnote_badge_text = Hsla::from(rgba(0x475569ff));
-        colors.footnote_backref = Hsla::from(rgba(0x2b6ce6ff));
-        colors.task_checkbox_border = Hsla::from(rgba(0x94a3b8ff));
-        colors.task_checkbox_bg = Hsla::from(rgba(0xffffffff));
-        colors.task_checkbox_checked_bg = Hsla::from(rgba(0x2b6ce6ff));
-        colors.task_checkbox_check = Hsla::from(rgba(0xffffffff));
-        colors.separator_color = Hsla::from(rgba(0xe2e8f0ff));
-        colors.code_bg = Hsla::from(rgba(0xf3f6faff));
-        colors.code_text = Hsla::from(rgba(0x18202cff));
-        colors.inline_code_bg = Hsla::from(rgba(0xeef2faff));
-        colors.inline_code_text = Hsla::from(rgba(0x3749b8ff));
-        colors.code_language_input_bg = Hsla::from(rgba(0xffffffff));
-        colors.code_language_input_border = Hsla::from(rgba(0xe2e8f0ff));
-        colors.code_language_input_text = Hsla::from(rgba(0x18202cff));
-        colors.code_language_input_placeholder = Hsla::from(rgba(0x64748bcc));
-        colors.code_syntax_comment = Hsla::from(rgba(0x7b8798ff));
-        colors.code_syntax_keyword = Hsla::from(rgba(0x7c3aedff));
-        colors.code_syntax_string = Hsla::from(rgba(0x0f7b58ff));
-        colors.code_syntax_number = Hsla::from(rgba(0xc2590aff));
-        colors.code_syntax_type = Hsla::from(rgba(0x0277bdff));
-        colors.code_syntax_function = Hsla::from(rgba(0x2558d4ff));
-        colors.code_syntax_constant = Hsla::from(rgba(0xb83268ff));
-        colors.code_syntax_variable = Hsla::from(rgba(0x18202cff));
-        colors.code_syntax_property = Hsla::from(rgba(0x0e7490ff));
-        colors.code_syntax_operator = Hsla::from(rgba(0x526074ff));
-        colors.code_syntax_punctuation = Hsla::from(rgba(0x526074ff));
-        colors.table_border = Hsla::from(rgba(0xe2e8f0ff));
-        colors.table_header_bg = Hsla::from(rgba(0xf3f6faff));
-        colors.table_cell_bg = Hsla::from(rgba(0xfcfcfdff));
-        colors.table_cell_active_outline = Hsla::from(rgba(0x2b6ce6ff));
-        colors.table_axis_preview_bg = Hsla::from(rgba(0x2b6ce61c));
-        colors.table_axis_selected_bg = Hsla::from(rgba(0x2b6ce638));
-        colors.table_append_button_bg = Hsla::from(rgba(0xf4f6faff));
-        colors.table_append_button_hover = Hsla::from(rgba(0xebf0f6ff));
-        colors.table_append_button_text = Hsla::from(rgba(0x18202cff));
-        colors.image_placeholder_bg = Hsla::from(rgba(0xf3f6faff));
-        colors.image_placeholder_border = Hsla::from(rgba(0xe2e8f0ff));
-        colors.image_placeholder_text = Hsla::from(rgba(0x526074ff));
-        colors.image_caption_text = Hsla::from(rgba(0x64748bff));
-        colors.media_backdrop_light = Hsla::from(rgba(0xf1f5f9ff));
-        colors.media_backdrop_dark = Hsla::from(rgba(0xe2e8f0ff));
-        colors.media_backdrop_border = Hsla::from(rgba(0xcbd5e1ff));
-        colors.scrollbar_thumb = Hsla::from(rgba(0x94a3b8a8));
-        colors.cursor = Hsla::from(rgba(0x0f172aff));
-        colors.selection = Hsla::from(rgba(0x2b6ce61f));
-        colors.find_match_bg = Hsla::from(rgba(0xf59e0b36));
-        colors.find_match_active_bg = Hsla::from(rgba(0xf9731666));
-        colors.status_bar_background = Hsla::from(rgba(0xf6f8fcff));
-        colors.status_bar_text = Hsla::from(rgba(0x526074ff));
-        colors.status_bar_text_dim = Hsla::from(rgba(0x64748bff));
-        colors.status_bar_button_hover = Hsla::from(rgba(0xebf0f6ff));
-        colors.chrome_background = Hsla::from(rgba(0xf6f8fcff));
-        colors.chrome_hover = Hsla::from(rgba(0xebf0f6ff));
-        colors.sidebar_background = Hsla::from(rgba(0xf4f6faff));
-        colors.tab_strip_background = Hsla::from(rgba(0xebf0f6ff));
-        colors.tab_active_background = Hsla::from(rgba(0xfcfcfdff));
-        theme
+        build_builtin_theme(
+            "Gmark Light",
+            WorkbenchThemeTokens::gmark_light(),
+            ThemeColorSeed {
+                editor_background: 0xfcfcfdff,
+                source_mode_block_bg: 0xf3f6faff,
+                active_line_bg: 0xebf0f699,
+                comment_bg: 0x7b879824,
+                highlight_bg: 0xfde68a99,
+                text_default: 0x18202cff,
+                text_link: 0x2b6ce6ff,
+                text_placeholder: 0x64748bcc,
+                muted_marker: 0x64748bff,
+                headings: [
+                    0x0f172aff, 0x0f172aff, 0x1e293bff, 0x1e293bff, 0x475569ff, 0x64748bff,
+                ],
+                border_h1: 0xe2e8f0ff,
+                border_h2: 0xedf2f7ff,
+                text_quote: 0x526074ff,
+                border_quote: 0xcbd5e1ff,
+                callouts: [
+                    (0x2b6ce612, 0x2b6ce6ff),
+                    (0x108a5b12, 0x108a5bff),
+                    (0x7c3aed12, 0x7c3aedff),
+                    (0xc86d0d14, 0xc86d0dff),
+                    (0xd6334512, 0xd63345ff),
+                ],
+                footnote_bg: 0xf3f6faff,
+                footnote_border: 0xe2e8f0ff,
+                footnote_badge_bg: 0xe6ecf5ff,
+                footnote_badge_text: 0x475569ff,
+                footnote_backref: 0x2b6ce6ff,
+                task_checkbox_border: 0x94a3b8ff,
+                task_checkbox_bg: 0xffffffff,
+                task_checkbox_checked_bg: 0x2b6ce6ff,
+                task_checkbox_check: 0xffffffff,
+                separator_color: 0xe2e8f0ff,
+                code_bg: 0xf3f6faff,
+                inline_code_bg: 0xeef2faff,
+                inline_code_text: 0x3749b8ff,
+                code_input_bg: 0xffffffff,
+                code_input_border: 0xe2e8f0ff,
+                syntax: [
+                    0x7b8798ff, 0x7c3aedff, 0x0f7b58ff, 0xc2590aff, 0x0277bdff, 0x2558d4ff,
+                    0xb83268ff, 0x0e7490ff, 0x526074ff,
+                ],
+                table_border: 0xe2e8f0ff,
+                table_header_bg: 0xf3f6faff,
+                table_cell_active_outline: 0x2b6ce6ff,
+                table_axis_preview_bg: 0x2b6ce61c,
+                table_axis_selected_bg: 0x2b6ce638,
+                table_append_bg: 0xf4f6faff,
+                table_append_hover: 0xebf0f6ff,
+                table_append_text: 0x18202cff,
+                image_placeholder_bg: 0xf3f6faff,
+                image_placeholder_border: 0xe2e8f0ff,
+                image_placeholder_text: 0x526074ff,
+                image_caption_text: 0x64748bff,
+                media_backdrop: [0xf1f5f9ff, 0xe2e8f0ff, 0xcbd5e1ff],
+                scrollbar_thumb: 0x94a3b8a8,
+                cursor: 0x0f172aff,
+                selection: 0x2b6ce61f,
+                find_match: LIGHT_FIND_MATCH,
+                status_bar_bg: 0xf6f8fcff,
+                status_bar_text: 0x526074ff,
+                status_bar_text_dim: 0x64748bff,
+                status_bar_button_hover: 0xebf0f6ff,
+                chrome_bg: 0xf6f8fcff,
+                chrome_hover: 0xebf0f6ff,
+                sidebar_bg: 0xf4f6faff,
+                tab_strip_bg: 0xebf0f6ff,
+            },
+        )
     }
 }
