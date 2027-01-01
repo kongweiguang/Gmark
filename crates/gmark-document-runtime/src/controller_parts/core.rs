@@ -65,7 +65,7 @@ impl DocumentController {
             events: VecDeque::new(),
             event_sequence: 0,
             views: BTreeMap::new(),
-            undo_transactions: Vec::new(),
+            undo_transactions: VecDeque::new(),
             redo_transactions: Vec::new(),
             active_typing_group: None,
             next_transaction_id: 1,
@@ -344,7 +344,26 @@ impl DocumentController {
         expected_identity: &FileIdentity,
         backend_identity: gmark_paged_document::FileIdentity,
     ) -> Result<(), ControllerError> {
+        self.adopt_external_baseline_identity_and_digest(
+            expected_revision,
+            expected_identity,
+            backend_identity,
+            None,
+        )
+    }
+
+    /// 原子校验监听基线并同步磁盘身份与可选内容摘要，确保两者在同一锁临界区内提交。
+    pub fn adopt_external_baseline_identity_and_digest(
+        &mut self,
+        expected_revision: DocumentRevision,
+        expected_identity: &FileIdentity,
+        backend_identity: gmark_paged_document::FileIdentity,
+        digest: Option<gmark_paged_document::FileDigest>,
+    ) -> Result<(), ControllerError> {
         self.validate_watcher_baseline(expected_revision, expected_identity)?;
+        if let Some(digest) = digest {
+            self.session.record_external_baseline_digest(digest);
+        }
         self.session
             .adopt_external_baseline_identity(backend_identity);
         if self.external_conflict.take().is_some() {
@@ -426,7 +445,6 @@ impl DocumentController {
         disk_digest: gmark_paged_document::FileDigest,
         merged_text: String,
     ) -> Result<(), ControllerError> {
-        self.break_typing_group();
         self.validate_watcher_baseline(expected_revision, expected_identity)?;
         if !matches!(self.session.store, DocumentStore::Resident(_)) {
             return Err(ControllerError::Mutation(
@@ -474,22 +492,23 @@ impl DocumentController {
         let transaction = Transaction::new(expected_revision, edits);
         let mutation = build_mutation_map(&transaction, snapshot.as_ref())?;
         let merge_backup = self.session.save_snapshot();
-        let revision = self.session.apply_transaction(&transaction)?;
-        self.external_merge_backup = Some(merge_backup);
-        for view in self.views.values_mut() {
-            view.selection = mutation.map_selection(view.selection);
-        }
-        if !self
-            .session
-            .mark_external_merge_baseline(Arc::<str>::from(disk_text), disk_digest)
-        {
+        // 先在克隆会话上完成全部可失败步骤，确保基线更新失败时不会污染 session、views 或撤销/事件状态。
+        let mut next_session = self.session.clone();
+        next_session.break_typing_group();
+        let revision = next_session.apply_transaction(&transaction)?;
+        if !next_session.mark_external_merge_baseline(Arc::<str>::from(disk_text), disk_digest) {
             return Err(ControllerError::Mutation(
                 "external auto merge baseline update failed".to_owned(),
             ));
         }
-        self.session
-            .adopt_external_baseline_identity(backend_identity);
-        self.undo_transactions.push(TransactionRuntimeRecord {
+        next_session.adopt_external_baseline_identity(backend_identity);
+        self.active_typing_group = None;
+        self.session = next_session;
+        self.external_merge_backup = Some(merge_backup);
+        for view in self.views.values_mut() {
+            view.selection = mutation.map_selection(view.selection);
+        }
+        self.push_undo_transaction(TransactionRuntimeRecord {
             view_id: DocumentViewInstanceId::from_uuid(Uuid::nil()),
             mutation: mutation.clone(),
             selection_before: SourceSelection::default(),

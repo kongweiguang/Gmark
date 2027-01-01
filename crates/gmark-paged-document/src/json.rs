@@ -127,8 +127,9 @@ impl JsonIndex {
         cache_dir: impl AsRef<Path>,
     ) -> Result<PathBuf, PagedDocumentError> {
         let identity = source.identity()?;
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut hasher = crate::index::StableHasher::default();
         identity.path.hash(&mut hasher);
+        source.base_offset().hash(&mut hasher);
         options.checkpoint_items.hash(&mut hasher);
         options.checkpoint_bytes.hash(&mut hasher);
         Ok(cache_dir.as_ref().join(format!(

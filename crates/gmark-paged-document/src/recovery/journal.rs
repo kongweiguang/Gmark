@@ -13,7 +13,7 @@ use super::frame::{
 use super::records::{BaseRecord, EditRecord, RecoveryEncoding};
 use super::{
     MAX_RECOVERY_BATCH_EDITS, MAX_RECOVERY_CHUNKS_PER_REPLACE, PagedRecoveryJournal,
-    PagedRecoverySelection, RECOVERY_CHUNK_BYTES,
+    PagedRecoverySelection,
 };
 use crate::{FileSource, PagedDocumentError};
 
@@ -126,8 +126,8 @@ impl PagedRecoveryJournal {
         append_frames(&self.path, &frames)
     }
 
-    /// 将同一事务下的多段不相交编辑打包为共享 `transaction` ID 的原子批次帧，
-    /// 使崩溃重放后既保持原始字节坐标 100% 一致，又维持单步 Undo 语义。
+    /// 将同一事务下的多段不相交编辑打包为共享 `transaction` ID 的原子批次帧；
+    /// 超大替换文本自动按 UTF-8 边界分块，避免单次大粘贴触发 `paged_gap` 永久关闭恢复。
     pub fn record_replace_batch(
         &mut self,
         edits: &[gmark_document_core::SourceEdit],
@@ -156,22 +156,30 @@ impl PagedRecoveryJournal {
                     len: edit.range.end,
                 });
             }
-            if edit.replacement.len() > RECOVERY_CHUNK_BYTES {
+            let chunks = utf8_chunks(&edit.replacement);
+            let chunk_count = u32::try_from(chunks.len()).map_err(|_| {
+                PagedDocumentError::Recovery("too many recovery batch chunks".to_owned())
+            })?;
+            if chunk_count > MAX_RECOVERY_CHUNKS_PER_REPLACE {
                 return Err(PagedDocumentError::Recovery(
-                    "recovery batch edit replacement exceeds chunk size".to_owned(),
+                    "recovery batch edit replacement exceeds the chunk limit".to_owned(),
                 ));
             }
-            let record = EditRecord::BatchReplaceItem {
-                transaction,
-                edit_index: edit_index as u32,
-                edit_count,
-                start: edit.range.start,
-                end: edit.range.end,
-                text: edit.replacement.to_string(),
-                selection: selection.map(Into::into),
-                view_mode: view_mode.to_owned(),
-            };
-            frames.push(encode_json_record(RecordKind::Edit, &record)?);
+            for (chunk_index, text) in chunks.into_iter().enumerate() {
+                let record = EditRecord::BatchReplaceItem {
+                    transaction,
+                    edit_index: edit_index as u32,
+                    edit_count,
+                    chunk_index: chunk_index as u32,
+                    chunk_count,
+                    start: edit.range.start,
+                    end: edit.range.end,
+                    text: text.to_owned(),
+                    selection: selection.map(Into::into),
+                    view_mode: view_mode.to_owned(),
+                };
+                frames.push(encode_json_record(RecordKind::Edit, &record)?);
+            }
         }
         append_frames(&self.path, &frames)
     }

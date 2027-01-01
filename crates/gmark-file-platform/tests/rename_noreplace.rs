@@ -70,3 +70,51 @@ fn missing_source_returns_not_found() {
     assert_eq!(error.kind(), ErrorKind::NotFound);
     assert!(!dst.exists());
 }
+
+#[test]
+fn atomic_replace_with_retry_creates_and_replaces_target() {
+    let temp = TempDir::new().expect("temp dir");
+    let src_create = temp.path().join("create.tmp");
+    let dst = temp.path().join("target.md");
+    fs::write(&src_create, "first").expect("write create temp");
+
+    gmark_file_platform::replace_file_atomic_with_retry(&src_create, &dst).expect("atomic create");
+    assert_eq!(fs::read_to_string(&dst).expect("read first"), "first");
+    assert!(!src_create.exists());
+
+    let src_replace = temp.path().join("replace.tmp");
+    fs::write(&src_replace, "second").expect("write replace temp");
+    gmark_file_platform::replace_file_atomic_with_retry(&src_replace, &dst)
+        .expect("atomic replace");
+    assert_eq!(fs::read_to_string(&dst).expect("read second"), "second");
+    assert!(!src_replace.exists());
+}
+
+#[test]
+fn symlink_check_allows_regular_files_and_verbatim_strip_normalizes_windows_prefixes() {
+    use std::path::Path;
+
+    let temp = TempDir::new().expect("temp dir");
+    let file = temp.path().join("plain.md");
+    fs::write(&file, "ok").expect("write file");
+    let meta = fs::symlink_metadata(&file).expect("metadata");
+    assert!(!gmark_file_platform::is_symlink_or_junction(&meta));
+
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            gmark_file_platform::strip_windows_verbatim_prefix(Path::new(r"\\?\C:\foo\bar.md")),
+            Path::new(r"C:\foo\bar.md")
+        );
+        assert_eq!(
+            gmark_file_platform::strip_windows_verbatim_prefix(Path::new(
+                r"\\?\UNC\server\share\bar.md"
+            )),
+            Path::new(r"\\server\share\bar.md")
+        );
+    }
+    assert_eq!(
+        gmark_file_platform::strip_windows_verbatim_prefix(Path::new("relative/file.md")),
+        Path::new("relative/file.md")
+    );
+}

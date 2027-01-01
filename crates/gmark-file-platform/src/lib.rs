@@ -4,12 +4,68 @@
 
 use std::fs::{File, Metadata};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[cfg(windows)]
 mod change_watch;
 #[cfg(windows)]
 pub use change_watch::FileChangeWatch;
+
+/// 判断元数据是否指向符号链接或 NTFS junction，同时放行 Windows 11 云占位文件。
+///
+/// 直接检查 `FILE_ATTRIBUTE_REPARSE_POINT`（`0x0400`）会误伤 OneDrive / iCloud Drive 的
+/// `IO_REPARSE_TAG_CLOUD_*` 占位文件；标准库 `FileType::is_symlink()` 已准确区分名称代理
+/// 重解析点与云占位属性，全仓安全路径检查统一复用该入口。
+#[must_use]
+pub fn is_symlink_or_junction(metadata: &Metadata) -> bool {
+    metadata.file_type().is_symlink()
+}
+
+/// 剥离 Windows 扩展长度前缀（`\\?\` 与 `\\?\UNC\`）以便路径比较和展示。
+///
+/// 调用方应仅在身份比较或 UI 展示场景剥离前缀；需要突破 legacy MAX_PATH 的底层 I/O
+/// 仍应保留原始 canonicalize 结果。
+#[must_use]
+pub fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let raw = path.to_string_lossy();
+        if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{unc}"));
+        }
+        if let Some(rest) = raw.strip_prefix(r"\\?\") {
+            let bytes = rest.as_bytes();
+            if bytes.len() >= 3
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && (bytes[2] == b'\\' || bytes[2] == b'/')
+            {
+                return PathBuf::from(rest);
+            }
+        }
+    }
+    path.to_path_buf()
+}
+
+/// Windows 路径转 UTF-16 NUL 结尾缓冲区，显式拒绝嵌入式 NUL。
+#[cfg(windows)]
+fn to_wide_nul(path: &Path) -> io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let mut wide = Vec::with_capacity(path.as_os_str().len() + 1);
+    for unit in path.as_os_str().encode_wide() {
+        if unit == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "path contains embedded NUL character",
+            ));
+        }
+        wide.push(unit);
+    }
+    wide.push(0);
+    Ok(wide)
+}
 
 /// 原子移动文件或目录且绝不覆盖已存在的目标路径。
 ///
@@ -19,23 +75,7 @@ pub use change_watch::FileChangeWatch;
 // Reason: MoveFileExW requires an audited Win32 FFI call; remove when std exposes atomic noreplace rename.
 #[allow(unsafe_code)]
 pub fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
-
-    fn to_wide_nul(path: &Path) -> io::Result<Vec<u16>> {
-        let mut wide = Vec::with_capacity(path.as_os_str().len() + 1);
-        for unit in path.as_os_str().encode_wide() {
-            if unit == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "path contains embedded NUL character",
-                ));
-            }
-            wide.push(unit);
-        }
-        wide.push(0);
-        Ok(wide)
-    }
 
     let src = to_wide_nul(source)?;
     let dst = to_wide_nul(destination)?;
@@ -46,6 +86,110 @@ pub fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     } else {
         Err(io::Error::last_os_error())
     }
+}
+
+/// 在目标已存在时调用 Windows `ReplaceFileW(..., REPLACEFILE_WRITE_THROUGH)` 执行单次原子替换。
+///
+/// 相比 `winsafe::ReplaceFile` 的 `&str` 接口，直接使用 UTF-16 `to_wide_nul` 可完整保留
+/// 非 UTF-8 文件名与长路径语义，供 paged 和 resident 保存路径共享同一 FFI 边界。
+#[cfg(windows)]
+// Reason: ReplaceFileW requires an audited Win32 FFI call; remove when std exposes write-through atomic file replacement.
+#[allow(unsafe_code)]
+pub fn replace_file_atomic_once(source: &Path, destination: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{REPLACEFILE_WRITE_THROUGH, ReplaceFileW};
+
+    let dst = to_wide_nul(destination)?;
+    let src = to_wide_nul(source)?;
+    // SAFETY: `dst` 与 `src` 均为 NUL 结尾的不可变 UTF-16 缓冲区，备份路径参数为空指针。
+    let ok = unsafe {
+        ReplaceFileW(
+            dst.as_ptr(),
+            src.as_ptr(),
+            std::ptr::null(),
+            REPLACEFILE_WRITE_THROUGH,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// 在目标不存在或可原子覆盖时完成跨平台原子替换，Windows 对瞬时共享/锁定冲突做有界重试。
+///
+/// 杀毒软件与索引器会在保存窗口短暂持有目标句柄；重试退避固定且有界（20/40/80ms），
+/// 既避免无谓失败，也不掩盖权限拒绝或跨卷等不可恢复错误。
+#[cfg(windows)]
+// Reason: MoveFileExW requires an audited Win32 FFI call for write-through creation; remove when std exposes MOVEFILE_WRITE_THROUGH semantics.
+#[allow(unsafe_code)]
+pub fn replace_file_atomic_with_retry(source: &Path, destination: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
+
+    const RETRY_DELAYS: [Duration; 3] = [
+        Duration::from_millis(20),
+        Duration::from_millis(40),
+        Duration::from_millis(80),
+    ];
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    const ERROR_LOCK_VIOLATION: i32 = 33;
+    const ERROR_UNABLE_TO_REMOVE_REPLACED: i32 = 1175;
+
+    let destination_exists = match std::fs::metadata(destination) {
+        Ok(_) => true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error),
+    };
+    if !destination_exists {
+        let src = to_wide_nul(source)?;
+        let dst = to_wide_nul(destination)?;
+        // SAFETY: `src` 与 `dst` 均为有效的 NUL 结尾 UTF-16 缓冲区。
+        let ok = unsafe {
+            MoveFileExW(
+                src.as_ptr(),
+                dst.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        return if ok != 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        };
+    }
+
+    let mut attempt = 0usize;
+    loop {
+        match replace_file_atomic_once(source, destination) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                let retryable = matches!(
+                    error.raw_os_error(),
+                    Some(
+                        ERROR_SHARING_VIOLATION
+                            | ERROR_LOCK_VIOLATION
+                            | ERROR_UNABLE_TO_REMOVE_REPLACED
+                    )
+                );
+                if !retryable || attempt >= RETRY_DELAYS.len() {
+                    return Err(error);
+                }
+                std::thread::sleep(RETRY_DELAYS[attempt]);
+                attempt += 1;
+            }
+        }
+    }
+}
+
+/// 非 Windows 平台直接使用 POSIX 原子 `rename`。
+#[cfg(not(windows))]
+pub fn replace_file_atomic_with_retry(source: &Path, destination: &Path) -> io::Result<()> {
+    let _ = Duration::ZERO;
+    std::fs::rename(source, destination)
 }
 
 /// 原子移动文件或目录且绝不覆盖已存在的目标路径。

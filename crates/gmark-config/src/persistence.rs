@@ -30,7 +30,8 @@ fn atomic_write_with_mode(path: &Path, contents: &[u8], mode: Option<u32>) -> Re
         .unwrap_or_else(|| Path::new("."));
     let temporary = temporary_path(parent);
     let permissions = match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() || is_reparse_point(&metadata) => {
+        // 使用 FileType::is_symlink() 覆盖符号链接与 NTFS junction，放行 OneDrive/iCloud 云占位文件。
+        Ok(metadata) if metadata.file_type().is_symlink() => {
             bail!(
                 "atomic write target '{}' must not be a symbolic link",
                 path.display()
@@ -102,18 +103,6 @@ fn set_mode(file: &fs::File, mode: u32, path: &Path) -> Result<()> {
         let _ = (file, mode, path);
     }
     Ok(())
-}
-
-#[cfg(windows)]
-fn is_reparse_point(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt as _;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse_point(_metadata: &fs::Metadata) -> bool {
-    false
 }
 
 fn temporary_path(parent: &Path) -> PathBuf {

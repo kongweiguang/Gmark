@@ -5,9 +5,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
-use gmark_document::{
-    SourceDocument, TextEdit, Transaction as ResidentTransaction, atomic_write_verified,
-};
+use gmark_document::{SourceDocument, TextEdit, Transaction as ResidentTransaction};
 use gmark_document_core::{
     DocumentRevision, DocumentSnapshot, SourceAffinity, SourceAnchor, SourceEdit, TextEncoding,
     Transaction, TypingGroupId,
@@ -383,63 +381,91 @@ impl ResidentDocument {
         Ok(())
     }
 
+    /// 通过统一的流式原子替换入口落盘（含取消检查、写前/替换前身份复核与 Windows ReplaceFileW 重试）。
     pub fn save_atomic_cancellable(
         &mut self,
         path: impl AsRef<Path>,
         cancellation: &SearchCancellation,
     ) -> Result<(), PagedDocumentError> {
+        let path = path.as_ref();
         if cancellation.is_cancelled() {
             return Err(PagedDocumentError::Cancelled);
         }
-        if path.as_ref() == self.source_identity.path
-            && !matches!(self.external_change()?, ExternalChange::Unchanged)
-        {
-            return Err(PagedDocumentError::SourceChanged);
-        }
+        let expected_identity = if path == self.source_identity.path {
+            Some(&self.source_identity)
+        } else {
+            None
+        };
         let bytes = self.encoded_bytes()?;
-        atomic_write_verified(path.as_ref(), &bytes).map_err(|error| {
-            PagedDocumentError::Persist {
-                path: path.as_ref().to_path_buf(),
-                source: std::io::Error::other(error.to_string()),
-            }
-        })?;
-        self.source_identity = FileSource::open(path.as_ref())?.identity()?;
+        let identity = gmark_paged_document::atomic_write_stream(
+            path,
+            expected_identity,
+            cancellation,
+            |output, cancellation| {
+                if cancellation.is_cancelled() {
+                    return Err(PagedDocumentError::Cancelled);
+                }
+                output
+                    .write_all(&bytes)
+                    .map_err(|source| PagedDocumentError::Io {
+                        path: path.to_path_buf(),
+                        source,
+                    })
+            },
+        )?;
+        self.source_identity = identity;
         self.persisted_content = PersistedContent::Snapshot(self.document.snapshot());
         Ok(())
     }
 
+    /// 原子导出指定字节范围，复用流式原子替换与平台重试策略。
     pub fn save_range_atomic_cancellable(
         &self,
         range: Range<u64>,
         path: impl AsRef<Path>,
         cancellation: &SearchCancellation,
     ) -> Result<(), PagedDocumentError> {
+        let path = path.as_ref();
         if cancellation.is_cancelled() {
             return Err(PagedDocumentError::Cancelled);
         }
         let bytes = self.read_range(range)?;
-        atomic_write_verified(path.as_ref(), &bytes).map_err(|error| PagedDocumentError::Persist {
-            path: path.as_ref().to_path_buf(),
-            source: std::io::Error::other(error.to_string()),
-        })
+        gmark_paged_document::atomic_write_stream(path, None, cancellation, |output, cancel| {
+            if cancel.is_cancelled() {
+                return Err(PagedDocumentError::Cancelled);
+            }
+            output
+                .write_all(&bytes)
+                .map_err(|source| PagedDocumentError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                })
+        })?;
+        Ok(())
     }
 
+    /// 原子保存编码副本并返回落盘身份，不修改当前会话身份与保存基线。
     pub fn save_copy_atomic_cancellable(
         &self,
         path: impl AsRef<Path>,
         cancellation: &SearchCancellation,
     ) -> Result<FileIdentity, PagedDocumentError> {
+        let path = path.as_ref();
         if cancellation.is_cancelled() {
             return Err(PagedDocumentError::Cancelled);
         }
         let bytes = self.encoded_bytes()?;
-        atomic_write_verified(path.as_ref(), &bytes).map_err(|error| {
-            PagedDocumentError::Persist {
-                path: path.as_ref().to_path_buf(),
-                source: std::io::Error::other(error.to_string()),
+        gmark_paged_document::atomic_write_stream(path, None, cancellation, |output, cancel| {
+            if cancel.is_cancelled() {
+                return Err(PagedDocumentError::Cancelled);
             }
-        })?;
-        FileSource::open(path.as_ref())?.identity()
+            output
+                .write_all(&bytes)
+                .map_err(|source| PagedDocumentError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                })
+        })
     }
 
     /// 把源码编辑交给 SourceDocument 统一维护版本、历史、轻量校验和与结构统计；
@@ -525,26 +551,34 @@ impl ResidentDocument {
         }))
     }
 
+    /// 以 `TextEncoding` 作为唯一 BOM 权威输出编码字节：先剥离正文前导 UTF-8 BOM，
+    /// 再仅按目标编码追加一次 BOM，避免编码切换后残留 BOM、UTF-16 双 BOM 或 Legacy 转码失败。
     pub fn encoded_bytes(&self) -> Result<Vec<u8>, PagedDocumentError> {
         let utf8 = self.document.serialized_bytes();
+        let body = strip_leading_utf8_bom_bytes(&utf8);
         match &self.encoding {
-            TextEncoding::Utf8 { bom } => {
-                if *bom && !utf8.starts_with(&[0xef, 0xbb, 0xbf]) {
-                    let mut bytes = vec![0xef, 0xbb, 0xbf];
-                    bytes.extend_from_slice(&utf8);
-                    Ok(bytes)
-                } else {
+            TextEncoding::Utf8 { bom: true } => {
+                let mut bytes = Vec::with_capacity(body.len().saturating_add(3));
+                bytes.extend_from_slice(&[0xef, 0xbb, 0xbf]);
+                bytes.extend_from_slice(body);
+                Ok(bytes)
+            }
+            TextEncoding::Utf8 { bom: false } => {
+                if body.len() == utf8.len() {
                     Ok(utf8)
+                } else {
+                    Ok(body.to_vec())
                 }
             }
             TextEncoding::Utf16Le | TextEncoding::Utf16Be => {
-                let text = String::from_utf8(utf8).map_err(|_| PagedDocumentError::Binary)?;
+                let text = std::str::from_utf8(body).map_err(|_| PagedDocumentError::Binary)?;
                 let little_endian = matches!(self.encoding, TextEncoding::Utf16Le);
-                let mut bytes = if little_endian {
-                    vec![0xff, 0xfe]
+                let mut bytes = Vec::with_capacity(text.len().saturating_mul(2).saturating_add(2));
+                bytes.extend_from_slice(if little_endian {
+                    &[0xff, 0xfe]
                 } else {
-                    vec![0xfe, 0xff]
-                };
+                    &[0xfe, 0xff]
+                });
                 for unit in text.encode_utf16() {
                     let encoded = if little_endian {
                         unit.to_le_bytes()
@@ -558,8 +592,8 @@ impl ResidentDocument {
             TextEncoding::Legacy(label) => {
                 let encoding = encoding_rs::Encoding::for_label(label.as_bytes())
                     .ok_or_else(|| PagedDocumentError::UnsupportedEncoding(label.clone()))?;
-                let text = String::from_utf8(utf8).map_err(|_| PagedDocumentError::Binary)?;
-                let (bytes, _, had_errors) = encoding.encode(&text);
+                let text = std::str::from_utf8(body).map_err(|_| PagedDocumentError::Binary)?;
+                let (bytes, _, had_errors) = encoding.encode(text);
                 if had_errors {
                     return Err(PagedDocumentError::UnrepresentableEncoding {
                         encoding: label.clone(),
@@ -569,6 +603,14 @@ impl ResidentDocument {
             }
         }
     }
+}
+
+/// 剥离前导 UTF-8 BOM 序列，使 `TextEncoding` 成为序列化输出 BOM 的唯一来源。
+fn strip_leading_utf8_bom_bytes(mut bytes: &[u8]) -> &[u8] {
+    while let Some(rest) = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]) {
+        bytes = rest;
+    }
+    bytes
 }
 
 fn search_match(range: Range<u64>) -> SearchMatch {

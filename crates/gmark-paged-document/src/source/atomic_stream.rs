@@ -29,14 +29,22 @@ pub fn atomic_write_stream_with_digest(
     if cancellation.is_cancelled() {
         return Err(PagedDocumentError::Cancelled);
     }
+    let mut staged_change_marker: Option<i128> = None;
     if let Some(expected) = expected_identity {
-        let current = FileSource::open(path)?.identity()?;
+        let opened = FileSource::open(path)?;
+        let current = opened.identity()?;
         if !identity_matches(expected, &current) {
             return Err(PagedDocumentError::SourceChanged);
         }
+        staged_change_marker = opened.current_change_marker();
     }
     if let Some(expected) = expected_digest {
         verify_file_digest(path, expected)?;
+        if staged_change_marker.is_none() {
+            staged_change_marker = FileSource::open(path)
+                .ok()
+                .and_then(|s| s.current_change_marker());
+        }
     }
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let mut temporary =
@@ -65,13 +73,20 @@ pub fn atomic_write_stream_with_digest(
                 source,
             })?;
     }
+    let mut marker_stable = false;
     if let Some(expected) = expected_identity {
-        let current = FileSource::open(path)?.identity()?;
+        let opened = FileSource::open(path)?;
+        let current = opened.identity()?;
         if !identity_matches(expected, &current) {
             return Err(PagedDocumentError::SourceChanged);
         }
+        marker_stable = staged_change_marker.is_some()
+            && opened.current_change_marker() == staged_change_marker;
     }
-    if let Some(expected) = expected_digest {
+    // 仅在内核变化时间不可用或发生变动时才重复全量 SHA-256，避免大文件保存三遍读盘哈希。
+    if let Some(expected) = expected_digest
+        && !marker_stable
+    {
         verify_file_digest(path, expected)?;
     }
     if cancellation.is_cancelled() {

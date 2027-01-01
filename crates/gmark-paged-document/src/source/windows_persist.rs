@@ -88,10 +88,12 @@ pub(super) fn replace_existing_windows(
     }
 
     let original_identity = windows_file_identity(destination_path)?;
-    replace_existing_windows_with_retry(
+    let original_marker = windows_file_change_marker(destination_path);
+    replace_existing_windows_with_retry_marker(
         source_path,
         destination_path,
         &original_identity,
+        original_marker,
         expected_digest,
         cancellation,
         replace_existing_windows_once,
@@ -124,13 +126,43 @@ fn windows_file_identity(path: &Path) -> std::io::Result<FileIdentity> {
         })
 }
 
-/// 仅对仍可安全再次原子尝试的 Win32 错误重试；次数与退避总时长固定，并在尝试前检查取消。
-/// 预期摘要用于退避后和预算耗尽时的状态复核，初次尝试不重复哈希。
+/// 读取文件内核变化时间；可用时在重试间 O(1) 判定未发生原位改写，免除重复全文件 SHA-256。
 #[cfg(windows)]
+fn windows_file_change_marker(path: &Path) -> Option<i128> {
+    FileSource::open(path).ok()?.current_change_marker()
+}
+
+/// 兼容原有 7 参测试入口，委托到带 change_marker 的实现（无 marker 时退回摘要复核）。
+#[cfg(all(test, windows))]
 pub(super) fn replace_existing_windows_with_retry(
     source: &Path,
     destination: &Path,
     original_identity: &FileIdentity,
+    expected_digest: Option<&FileDigest>,
+    cancellation: &crate::SearchCancellation,
+    replace: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+    wait: impl FnMut(std::time::Duration),
+) -> std::io::Result<()> {
+    replace_existing_windows_with_retry_marker(
+        source,
+        destination,
+        original_identity,
+        None,
+        expected_digest,
+        cancellation,
+        replace,
+        wait,
+    )
+}
+
+/// 仅对仍可安全再次原子尝试的 Win32 错误重试；次数与退避总时长固定，并在尝试前检查取消。
+/// 当内核变化时间保持不变时跳过重复全量哈希，否则仍执行摘要复核。
+#[cfg(windows)]
+pub(super) fn replace_existing_windows_with_retry_marker(
+    source: &Path,
+    destination: &Path,
+    original_identity: &FileIdentity,
+    original_marker: Option<i128>,
     expected_digest: Option<&FileDigest>,
     cancellation: &crate::SearchCancellation,
     mut replace: impl FnMut(&Path, &Path) -> std::io::Result<()>,
@@ -155,6 +187,7 @@ pub(super) fn replace_existing_windows_with_retry(
                         source,
                         destination,
                         original_identity,
+                        original_marker,
                         expected_digest,
                     )?;
                     return Err(std::io::Error::new(
@@ -170,6 +203,7 @@ pub(super) fn replace_existing_windows_with_retry(
                     source,
                     destination,
                     original_identity,
+                    original_marker,
                     expected_digest,
                 )?;
                 retries += 1;
@@ -178,21 +212,29 @@ pub(super) fn replace_existing_windows_with_retry(
     }
 }
 
-/// 每次退避后同时核对目标身份、暂存文件和可选摘要，防止同身份改写或暂存丢失演变为覆盖。
+/// 每次退避后同时核对目标身份、暂存文件和变化时间/摘要，防止同身份改写演变为覆盖。
 #[cfg(windows)]
 fn verify_windows_replace_retry_state(
     source: &Path,
     destination: &Path,
     original_identity: &FileIdentity,
+    original_marker: Option<i128>,
     expected_digest: Option<&FileDigest>,
 ) -> std::io::Result<()> {
-    let current_identity = match windows_file_identity(destination) {
-        Ok(identity) => identity,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+    let opened = match FileSource::open(destination) {
+        Ok(opened) => opened,
+        Err(PagedDocumentError::Io { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
             return Err(windows_replace_source_changed());
         }
-        Err(error) => return Err(error),
+        Err(PagedDocumentError::Io { source, .. }) => return Err(source),
+        Err(error) => return Err(std::io::Error::other(error)),
     };
+    let current_identity = opened.identity().map_err(|error| match error {
+        PagedDocumentError::Io { source, .. } => source,
+        error => std::io::Error::other(error),
+    })?;
     if current_identity != *original_identity {
         return Err(windows_replace_source_changed());
     }
@@ -203,7 +245,11 @@ fn verify_windows_replace_retry_state(
             "temporary replacement source is no longer a file",
         ));
     }
-    verify_windows_replace_digest(destination, expected_digest)?;
+    let marker_unchanged =
+        original_marker.is_some() && opened.current_change_marker() == original_marker;
+    if !marker_unchanged {
+        verify_windows_replace_digest(destination, expected_digest)?;
+    }
     Ok(())
 }
 
@@ -242,23 +288,13 @@ fn is_retryable_windows_replace_error(error: &std::io::Error) -> bool {
     )
 }
 
-/// 隔离真实原子 API，使测试能注入首轮失败并让后续尝试仍走同一 Windows 替换接口。
+/// 隔离真实原子 API，统一复用 `gmark-file-platform` 的 UTF-16 `ReplaceFileW` 封装。
 #[cfg(windows)]
 pub(super) fn replace_existing_windows_once(
     source: &Path,
     destination: &Path,
 ) -> std::io::Result<()> {
-    let (Some(source_name), Some(destination_name)) = (source.to_str(), destination.to_str())
-    else {
-        return atomicwrites::replace_atomic(source, destination);
-    };
-    winsafe::ReplaceFile(
-        destination_name,
-        source_name,
-        None,
-        winsafe::co::REPLACEFILE::WRITE_THROUGH,
-    )
-    .map_err(|error| std::io::Error::from_raw_os_error(error.raw() as i32))
+    gmark_file_platform::replace_file_atomic_once(source, destination)
 }
 
 /// 用 Interrupted 表示取消的替换尝试；持久化边界再映射为领域取消错误并清理暂存文件。

@@ -392,7 +392,9 @@ fn ensure_directory_tree(path: &Path, mode: u32) -> Result<()> {
 }
 
 fn ensure_directory_metadata(path: &Path, metadata: &Metadata) -> Result<()> {
-    if metadata.file_type().is_symlink() || is_reparse_point(metadata) {
+    // Windows 11 的 OneDrive / iCloud 云占位文件也带 FILE_ATTRIBUTE_REPARSE_POINT (0x0400)；
+    // FileType::is_symlink() 已覆盖符号链接与 NTFS junction，同时放行云文件。
+    if metadata.file_type().is_symlink() {
         bail!("directory '{}' must not be a symbolic link", path.display());
     }
     if !metadata.is_dir() {
@@ -409,18 +411,6 @@ fn validate_existing_directory(path: &Path) -> Result<()> {
             Err(error).with_context(|| format!("failed to inspect directory '{}'", path.display()))
         }
     }
-}
-
-#[cfg(windows)]
-fn is_reparse_point(metadata: &Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt as _;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse_point(_metadata: &Metadata) -> bool {
-    false
 }
 
 fn create_directory(path: &Path, mode: u32) -> std::io::Result<()> {
