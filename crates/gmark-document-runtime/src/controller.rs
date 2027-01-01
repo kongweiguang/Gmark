@@ -5,7 +5,7 @@
 //! 文件、Watcher、Recovery 等 adapter 由应用层提供；本模块只串行化文档命令、保存
 //! 请求和代次校验。因此跨窗口可以共享正文、撤销和保存队列，而每个 DocumentTab 仍
 //! 独占 selection、滚动和活动 ViewMode。具体实现按生命周期、命令、租约和 Registry
-//! 拆到 [`controller_parts`]，避免单个入口文件承载无关的实现细节。
+//! 拆到 [`controller`]，避免单个入口文件承载无关的实现细节。
 
 // Reason: typed identity/path errors preserve recovery details across lock and transition boundaries; remove when the public error contract is boxed without losing those details.
 #![allow(clippy::result_large_err)]
@@ -674,8 +674,14 @@ fn next_revision(current: DocumentRevision) -> Result<DocumentRevision, Controll
         .ok_or_else(|| ControllerError::Mutation("document revision overflow".to_owned()))
 }
 
-#[path = "controller_parts/mod.rs"]
-mod controller_parts;
+#[path = "controller/commands.rs"]
+mod commands;
+#[path = "controller/core.rs"]
+mod core;
+#[path = "controller/handle.rs"]
+mod handle;
+#[path = "controller/registry.rs"]
+mod registry;
 
 #[cfg(test)]
 #[path = "../tests/unit/controller.rs"]

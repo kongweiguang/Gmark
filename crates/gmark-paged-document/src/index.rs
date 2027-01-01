@@ -827,7 +827,7 @@ impl LineIndex {
         Ok(())
     }
 }
-#[path = "index_parts/sidecar.rs"]
+#[path = "index_sidecar.rs"]
 mod sidecar;
 pub(crate) use sidecar::StableHasher;
 use sidecar::{
