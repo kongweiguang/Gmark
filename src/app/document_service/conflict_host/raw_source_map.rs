@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use gmark_document_core::{SourceEdit, Transaction};
 
-/// 原始文本单个换行的字节样式，仅用于 Paged 差异合并的局部映射。
+/// Byte style of a single newline in original text, used only for local mapping of Paged diff merging.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RawLineEnding {
     Lf,
@@ -13,7 +13,7 @@ enum RawLineEnding {
 }
 
 impl RawLineEnding {
-    /// 返回原始字节片段，确保插入行沿用本地已有行尾样式。
+    /// Return the original byte fragment, ensuring inserted lines follow locally existing line-ending styles.
     fn as_str(self) -> &'static str {
         match self {
             Self::Lf => "\n",
@@ -23,10 +23,10 @@ impl RawLineEnding {
     }
 }
 
-/// 仅在差异合并入口局部构造的 Paged 原始快照映射。
+/// Paged raw snapshot mapping constructed locally at the diff-merge entry only.
 ///
-/// 差异引擎使用规范 LF 坐标，而 Paged 后端保持原始 UTF-8 影子字节和行尾；
-/// 此映射把合并事务的 LF 范围换算回原始字节范围，未编辑区不进入事务、原样保留。
+/// The diff engine uses canonical LF coordinates while the Paged backend keeps original UTF-8 shadow bytes and line endings;
+/// this mapping converts merged-transaction LF ranges back to raw byte ranges, leaving unedited regions out of transactions and preserved as-is.
 pub(super) struct PagedRawSourceMap<'a> {
     raw: &'a str,
     normalized_to_raw: Vec<usize>,
@@ -36,8 +36,8 @@ pub(super) struct PagedRawSourceMap<'a> {
 }
 
 impl<'a> PagedRawSourceMap<'a> {
-    /// 扫描原始快照一次，建立规范 LF 边界到原始 UTF-8 字节偏移的映射；
-    /// BOM 仅映射前跳过，不进入事务范围，从而在保存时保持原样。
+    /// Scan the original snapshot once to build a mapping from canonical LF boundaries to original UTF-8 byte offsets;
+    /// the BOM is skipped before mapping only and never enters transaction ranges, so it stays byte-identical on save.
     pub(super) fn new(raw: &'a str) -> Self {
         let body = raw.strip_prefix('\u{feff}').unwrap_or(raw);
         let body_offset = raw.len().saturating_sub(body.len());
@@ -93,7 +93,7 @@ impl<'a> PagedRawSourceMap<'a> {
         }
     }
 
-    /// 把规范 LF 字节边界换算为原始 UTF-8 字节边界，越界或非边界显式拒绝。
+    /// Convert canonical LF byte boundaries into original UTF-8 byte boundaries; out-of-range or non-boundary positions are explicitly rejected.
     fn raw_offset(&self, normalized_offset: u64) -> Result<usize, String> {
         let index = usize::try_from(normalized_offset)
             .map_err(|_| "normalized merge offset overflow".to_owned())?;
@@ -103,7 +103,7 @@ impl<'a> PagedRawSourceMap<'a> {
             .ok_or_else(|| "normalized merge offset is out of range".to_owned())
     }
 
-    /// 将 LF 快照上的编辑范围对齐到 Paged 原始快照范围。
+    /// Align edit ranges on the LF snapshot to Paged raw snapshot ranges.
     fn raw_range(&self, range: &Range<u64>) -> Result<Range<u64>, String> {
         if range.start > range.end {
             return Err("merge edit range is reversed".to_owned());
@@ -116,8 +116,8 @@ impl<'a> PagedRawSourceMap<'a> {
         Ok(start as u64..end as u64)
     }
 
-    /// 把 LF 合并替换文本转换为原始行尾样式：优先沿用被替换行的原始行尾，
-    /// 新增行再取邻近行尾或本地主导样式，未触及文本不重写。
+    /// Convert LF merge replacement text to original line-ending styles: prefer the original line endings of replaced lines,
+    /// newly added lines take neighboring line endings or the locally dominant style, and untouched text is not rewritten.
     fn raw_replacement(&self, old_range: &Range<u64>, replacement: &str) -> Result<String, String> {
         if !replacement
             .bytes()
@@ -176,7 +176,7 @@ impl<'a> PagedRawSourceMap<'a> {
         Ok(output)
     }
 
-    /// 将差异步长事务映射成原始字节范围事务，保留基线修订和全部未触及区域。
+    /// Map diff-step transactions into raw byte-range transactions, preserving baseline revision and all untouched regions.
     pub(super) fn map_transaction(&self, transaction: &Transaction) -> Result<Transaction, String> {
         let mut edits = Vec::with_capacity(transaction.edits.len());
         for edit in &transaction.edits {

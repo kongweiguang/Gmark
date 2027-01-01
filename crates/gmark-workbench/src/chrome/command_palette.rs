@@ -1,13 +1,14 @@
 // @author kongweiguang
 
-//! 命令面板视图与控制器（根治 BUG-06）。
+//! Command panel view and controller functionality improved (fixed BUG-06).
 //!
-//! 关键不变量：
-//! - 过滤输入框彻底采用 `gmark_ui::text::TextInput`（经 `text_input_host` 防塌陷，零 `Block` 依赖）；
-//! - 命令可用性 100% 由当前焦点 `PaneItemHandle::capabilities(cx)` 实时决定，绝不误读根壳空状态；
-//! - 打开时经 `Workbench::open_transient` 纳入窗口级唯一 `OverlayStack` 互斥管理，模态激活期间拒绝打开；
-//! - 关闭或执行命令后，焦点准确恢复到进入面板前的 `focused_item.focus_handle(cx)`，再经 `Workbench`
-//!   统一派发 `DocumentCommand` 或壳层动作。
+//! Key invariant:
+//! - The filtering input field strictly uses `gmark_ui::text::TextInput` (protected against collapse by `text_input_host`; no dependencies required from __CODE2)).
+//! - The command availability of 100% is determined in real time by the current focus `PaneItemHandle::capabilities(cx)`. There is no risk of misinterpretation when the root shell is in an empty state.
+//! - When opened, it will be managed using the unique `OverlayStack` identifier at the window level. It cannot be opened during the modal activation period.
+//! - After the command is executed or canceled, the focus will accurately return to the state it
+//!   was in before entering the panel. Then, it will be distributed uniformly through `Workbench` to
+//!   perform `DocumentCommand` or execute actions related to the shell.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -35,10 +36,10 @@ pub use crate::chrome::command_palette_render::{
     CommandPaletteSurfaceStyle, command_palette_surface_style,
 };
 
-/// 壳层动作分发回调类型。
+/// Type of callback for shell action distribution.
 pub type ShellActionCallback = Arc<dyn Fn(ShellChromeAction, &mut Window, &mut App) + Send + Sync>;
 
-/// 为命令面板与菜单栏提供实时禁用插件 ID 集合的回调。
+/// Provide a callback for the menu bar to update the list of disabled plugin IDs in real time.
 pub type DisabledPluginsProvider = Arc<dyn Fn(&App) -> BTreeSet<String> + Send + Sync>;
 
 enum DisabledPluginsSource {
@@ -55,20 +56,20 @@ impl DisabledPluginsSource {
     }
 }
 
-/// 命令面板执行结果，便于调用方与集成测试验证精准派发与禁用拦截。
+/// The results of the command panel operations facilitate verification by both the caller and integration testers regarding the precise distribution of tasks and the prevention of interceptions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandPaletteExecution {
-    /// 文档语义命令已通过 `Workbench::dispatch_document_command` 派发至当前焦点项。
+    /// The document semantic command has been dispatched to the current focus item via `Workbench::dispatch_document_command`.
     DispatchedDocument(CommandDispatchResult),
-    /// 窗口级壳层动作已执行。
+    /// Window-level shell actions have been executed.
     DispatchedShell(ShellChromeAction),
-    /// 目标命令因焦点项能力不满足被拦截，不触发任何副作用。
+    /// The target command was intercepted because the focus item did not meet the required conditions. No side effects were triggered.
     Disabled(SharedString),
-    /// 当前无匹配选中项。
+    /// There are no matching items currently.
     NoSelection,
 }
 
-/// 基于 `gmark-ui::text::TextInput` 的窗口级命令面板实体视图。
+/// Window-level command panel entity view based on `gmark-ui::text::TextInput`.
 pub struct CommandPaletteView {
     workbench: WeakEntity<Workbench>,
     pub(super) input: Entity<TextInput>,
@@ -94,7 +95,7 @@ impl Focusable for CommandPaletteView {
 }
 
 impl CommandPaletteView {
-    /// 创建绑定到指定 `Workbench` 与本地化默认命令目录的命令面板视图。
+    /// Created a command panel view that is bound to the specified `Workbench` and uses the localized default command directory.
     pub fn new(
         workbench: WeakEntity<Workbench>,
         window: &mut Window,
@@ -106,7 +107,7 @@ impl CommandPaletteView {
         view
     }
 
-    /// 使用自定义命令目录构造命令面板视图。
+    /// Use the custom command directory to configure the command panel interface.
     pub fn with_catalog(
         workbench: WeakEntity<Workbench>,
         catalog: Vec<PaletteCommandDescriptor>,
@@ -151,12 +152,12 @@ impl CommandPaletteView {
         }
     }
 
-    /// 注册窗口级壳层动作回调（如打开 QuickOpen、切换侧栏、检查更新等）。
+    /// Registering callback functions for shell-level actions, such as opening QuickOpen, switching between sidebars, and checking for updates.
     pub fn set_on_shell_action(&mut self, callback: ShellActionCallback) {
         self.on_shell_action = Some(callback);
     }
 
-    /// 注入插件命令贡献注册表，并立即刷新当前解析列表。
+    /// The plugin installation command will add the necessary entries to the registry, and immediately refresh the current list of resolved addresses.
     pub fn set_contribution_registry(
         &mut self,
         registry: Arc<PluginContributionRegistry>,
@@ -166,18 +167,18 @@ impl CommandPaletteView {
         self.refresh_from_focused_pane(cx);
     }
 
-    /// 设置静态禁用插件集合（覆盖此前的 provider），并立即刷新当前解析列表。
+    /// Set the static disabled plugin collection (overwriting the previous provider), and refresh the current parsing list immediately.
     pub fn set_disabled_plugins(&mut self, disabled: BTreeSet<String>, cx: &mut Context<Self>) {
         self.disabled_plugins = DisabledPluginsSource::Static(disabled);
         self.refresh_from_focused_pane(cx);
     }
 
-    /// 注册动态禁用插件查询回调（每次刷新与执行前实时读取）。
+    /// Register for callback notifications in case the plugin needs to be disabled dynamically. Information will be updated in real time before each refresh or execution.
     pub fn set_disabled_plugins_provider(&mut self, provider: DisabledPluginsProvider) {
         self.disabled_plugins = DisabledPluginsSource::Provider(provider);
     }
 
-    /// 一次性设置插件贡献注册表与静态禁用插件集合，避免两次重复刷新。
+    /// The plugin settings are configured once, and the registry and static disabled plugins are stored together. This prevents unnecessary refreshes from occurring twice.
     pub fn set_plugin_policy(
         &mut self,
         registry: Arc<PluginContributionRegistry>,
@@ -189,7 +190,7 @@ impl CommandPaletteView {
         self.refresh_from_focused_pane(cx);
     }
 
-    /// 注入可从命令面板启动的用户片段命令列表，并立即刷新当前解析列表。
+    /// The command list for user segments can be initiated from the command panel. Immediately after doing so, the current parsing list will be refreshed.
     pub fn set_snippet_commands(
         &mut self,
         commands: Vec<PaletteCommandDescriptor>,
@@ -199,37 +200,37 @@ impl CommandPaletteView {
         self.refresh_from_focused_pane(cx);
     }
 
-    /// 返回底层 `TextInput` 过滤框实体句柄（零 `Block` 依赖）。
+    /// Return the underlying `TextInput` filter box entity handle (zero `Block` dependency).
     #[must_use]
     pub fn input(&self) -> &Entity<TextInput> {
         &self.input
     }
 
-    /// 返回当前是否处于打开状态。
+    /// Returns whether the current object is in the open state.
     #[must_use]
     pub const fn is_open(&self) -> bool {
         self.open
     }
 
-    /// 返回最近一次从焦点 `PaneItemHandle` 解析出的完整命令列表。
+    /// Returns the complete command list parsed from the focus `PaneItemHandle` last time.
     #[must_use]
     pub fn resolved_commands(&self) -> &[ResolvedPaletteCommand] {
         &self.resolved
     }
 
-    /// 返回当前过滤结果索引列表。
+    /// Returns the list of index for the currently filtered results.
     #[must_use]
     pub fn filtered_indices(&self) -> &[usize] {
         &self.filtered
     }
 
-    /// 返回当前键盘高亮行索引。
+    /// Returns the index of the highlighted line on the keyboard.
     #[must_use]
     pub const fn selected_row(&self) -> usize {
         self.selected
     }
 
-    /// 按命令 ID 查询该命令在当前焦点窗格下是否可用。
+    /// Check whether the command is available in the current pane under the focus.
     #[must_use]
     pub fn is_command_enabled(&self, command_id: &str) -> Option<bool> {
         self.resolved
@@ -238,9 +239,9 @@ impl CommandPaletteView {
             .map(|entry| entry.enabled)
     }
 
-    /// 打开命令面板：实时采集当前焦点 `PaneItemHandle` 的能力与焦点句柄，并注册到 `OverlayStack`。
+    /// Open the command panel: capture the capabilities of the current focus `PaneItemHandle` and its handle, and register them with `OverlayStack`.
     ///
-    /// 若 `OverlayStack` 当前存在模态弹窗，遵循窗口级互斥不变量拒绝打开并返回 `false`。
+    /// If there is a modal window currently active for `OverlayStack`, the system will refuse to open it due to window-level mutual exclusion invariants and return to `false`.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some((capabilities, format_id, restore_focus)) = self.read_focused_pane_context(cx)
         else {
@@ -273,7 +274,7 @@ impl CommandPaletteView {
         true
     }
 
-    /// 仅在能力变化时同步命令；保留仍可用的选中项，避免通知形成无限刷新。
+    /// Commands are synchronized only when there are changes in capabilities. Selected items that are still available will be retained, preventing notifications from causing an infinite refresh process.
     pub fn refresh_from_focused_pane(&mut self, cx: &mut Context<Self>) {
         let Some((capabilities, format_id, restore_focus)) = self.read_focused_pane_context(cx)
         else {
@@ -305,7 +306,7 @@ impl CommandPaletteView {
         cx.notify();
     }
 
-    /// 按当前语言包刷新内置命令目录与搜索占位符，确保切换语言或快捷键后不残留旧状态。
+    /// Refresh the built-in command directory and replace placeholders with the current language pack settings. This ensures that no old states remain after switching languages or using shortcuts.
     fn sync_localized_copy(&mut self, cx: &mut Context<Self>) {
         let strings = current_i18n(cx);
         if self.uses_default_catalog {
@@ -317,19 +318,19 @@ impl CommandPaletteView {
             .update(cx, |input, cx| input.set_placeholder(prompt, cx));
     }
 
-    /// 编程式更新过滤词并立即重新过滤命令列表。
+    /// The filter criteria are updated programmatically, and the command list is rechecked immediately.
     pub fn set_query(&mut self, query: &str, cx: &mut Context<Self>) {
         self.input
             .update(cx, |input, cx| input.set_text_silent(query, cx));
         self.apply_filter(query, cx);
     }
 
-    /// 向上移动高亮项。
+    /// Move the highlighted item upward.
     pub fn select_prev(&mut self, cx: &mut Context<Self>) {
         self.move_selection(-1, cx);
     }
 
-    /// 向下移动高亮项。
+    /// Move the highlighted item downward.
     pub fn select_next(&mut self, cx: &mut Context<Self>) {
         self.move_selection(1, cx);
     }
@@ -345,7 +346,7 @@ impl CommandPaletteView {
         cx.notify();
     }
 
-    /// 直接选中过滤列表中的指定行索引。
+    /// Directly select the specified row index in the filter list.
     pub fn select_row(&mut self, row: usize, cx: &mut Context<Self>) {
         if row < self.filtered.len() {
             self.selected = row;
@@ -354,10 +355,11 @@ impl CommandPaletteView {
         }
     }
 
-    /// 关闭命令面板并把键盘焦点准确恢复到进入前的 `focused_item.focus_handle(cx)`。
+    /// Close the command panel and accurately restore the keyboard focus to the state before entering `focused_item.focus_handle(cx)`.
     ///
-    /// 仅当 `OverlayStack` 当前无模态弹窗且顶层瞬态仍属于命令面板自身时才向 `Workbench`
-    /// 发起关闭并恢复焦点，绝不误关其他同行浮层或活跃模态弹窗。
+    /// The overlay will only close and restore the focus to `Workbench` when there are no modal
+    /// windows active for `OverlayStack` and the top-level transient still belongs to the command
+    /// panel itself. It will never accidentally close other overlays or active modal windows.
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let owns_overlay = self.owns_active_overlay(cx);
         if !self.open && !owns_overlay {
@@ -390,7 +392,7 @@ impl CommandPaletteView {
         })
     }
 
-    /// 监听工作台变化时仅在能力结果改变后回写浮层，避免重入和通知回环。
+    /// Only writes the overlay back after the ability results change when watching the workbench for changes, to avoid reentrancy and notification loops.
     fn sync_open_state_from_workbench(&mut self, wb: Entity<Workbench>, cx: &mut Context<Self>) {
         if !self.open {
             return;
@@ -417,7 +419,7 @@ impl CommandPaletteView {
         }
     }
 
-    /// 执行当前选中命令：禁用项直接拒绝；可用项先关闭并恢复焦点，再经 `Workbench` 派发。
+    /// Execute the currently selected command: Disabled items are directly rejected; available items are first closed and the focus is restored, then distributed through `Workbench`.
     pub fn execute_selected(
         &mut self,
         window: &mut Window,
@@ -429,7 +431,7 @@ impl CommandPaletteView {
         self.execute_resolved_index(resolved_index, window, cx)
     }
 
-    /// 按命令 ID 执行指定命令，供点击条目与自动化测试调用。
+    /// Execute the specified command based on the command ID. This can be used to trigger actions when clicking on specific entries, or during automated testing processes.
     pub fn execute_by_id(
         &mut self,
         command_id: &str,
@@ -458,7 +460,7 @@ impl CommandPaletteView {
         if !entry.enabled {
             return CommandPaletteExecution::Disabled(entry.descriptor.id);
         }
-        // P1: 执行前重新读取实时插件禁用策略与焦点窗格能力，杜绝打开面板后状态漂移导致的越权派发。
+        // P1: Before execution, re-read the real-time plugin disabling policies and the ability to focus on the pane. This ensures that state drift after opening the panel is avoided, preventing unauthorized distribution of resources.
         let Some((live_caps, live_format, _)) = self.read_focused_pane_context(cx) else {
             return CommandPaletteExecution::NoSelection;
         };
@@ -474,7 +476,7 @@ impl CommandPaletteView {
             return CommandPaletteExecution::Disabled(entry.descriptor.id);
         }
 
-        // 先关闭面板并恢复原焦点窗格句柄，避免后续命令在面板未卸载时错投焦点。
+        // First, unmount the panel and restore the focus to the original pane handle, to prevent subsequent commands from misfocusing when the panel is not unmounted.
         let _ = self.close(window, cx);
 
         match entry.descriptor.action {

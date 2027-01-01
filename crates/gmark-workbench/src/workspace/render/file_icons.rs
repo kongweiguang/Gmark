@@ -16,7 +16,7 @@ const CONFIG_ICON: &str = "icon/ui/settings.svg";
 const DATA_ICON: &str = "icon/ui/table.svg";
 const FILE_ICON: &str = "icon/ui/file.svg";
 
-/// 文件图标的语义分类；分类与颜色集中在此，避免树与搜索结果出现两套规则。
+/// The semantic classification of file icons is handled here. Categories and colors are organized together, thereby avoiding the need for two separate sets of rules for sorting and searching.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileIconCategory {
     Markdown,
@@ -29,7 +29,7 @@ pub enum FileIconCategory {
     Plain,
 }
 
-/// 按扩展名及少量无扩展名特殊文件名返回稳定的文件分类。
+/// Return files into stable categories based on file extensions, along with a small number of files without any extensions.
 #[must_use]
 pub fn workspace_file_icon_category_for_path(path: &Path) -> FileIconCategory {
     let file_name = path
@@ -71,7 +71,7 @@ pub fn workspace_file_icon_category_for_path(path: &Path) -> FileIconCategory {
     }
 }
 
-/// 返回分类对应的现有 SVG 资源，不引入重复的语言图标资产。
+/// Return to the existing SVG resources corresponding to the selected category. This avoids introducing duplicate language icons.
 #[must_use]
 pub fn workspace_file_icon_for_path(path: &Path) -> &'static str {
     match workspace_file_icon_category_for_path(path) {
@@ -86,7 +86,7 @@ pub fn workspace_file_icon_for_path(path: &Path) -> &'static str {
     }
 }
 
-/// 从语义主题令牌选择克制的分类颜色，浅色与深色主题均不使用裸色值。
+/// Select a restrained color from the semantic theme tokens. Light and dark themes do not use nude colors.
 #[must_use]
 pub fn workspace_file_icon_color_for_path(path: &Path, theme: &Theme) -> Hsla {
     let wb = &theme.colors.workbench;

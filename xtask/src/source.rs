@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 质量门禁共用的文件遍历与轻量 Rust 词法工具。
+//! A tool for traversing files shared by gate users, along with lightweight Rust lexical tools.
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;

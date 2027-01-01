@@ -1,11 +1,13 @@
 // @author kongweiguang
 
-//! Gmark 进程入口；应用装配与平台生命周期由库门面负责。
+//! Gmark process entry; application assembly and platform lifecycle are managed by the library interface.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-/// 兼容 Inno 迁移时旧 helper 对根 `gmark.exe --version` 的严格检查；正常启动立即
-/// 转交 Velopack 的 `current` 版本，避免根入口在后续更新后继续运行旧业务二进制。
+/// Compatibility: During the migration process, the old helper function strictly checks against the
+/// root `gmark.exe --version`; after a successful startup, it immediately transfers to the
+/// `current` version of Velopack. This ensures that the root entry continues to run the old
+/// business binary only after subsequent updates.
 #[cfg(windows)]
 fn dispatch_windows_bridge_root() -> Result<bool, String> {
     let executable =
@@ -41,8 +43,9 @@ fn dispatch_windows_bridge_root() -> Result<bool, String> {
     Ok(true)
 }
 
-/// 让 Velopack 在 GPUI、单实例锁和文档恢复之前处理安装生命周期参数，避免更新器
-/// 为了替换正在运行的目录再次复制应用自己的退出与重启状态机。
+/// Let Velopack handle the installation lifecycle parameters before GPUI, single-instance locks,
+/// and document recovery. This prevents the updater from recopying its exit and restart state
+/// machines when replacing the currently running directory.
 fn main() {
     #[cfg(windows)]
     match dispatch_windows_bridge_root() {

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 删除时固定目录别名的真实路径，并保留工作区与末级链接边界。
+//! Pin the real paths of directory aliases at deletion time while preserving workspace and leaf-link boundaries.
 
 use std::fs;
 use std::path::Path;
@@ -11,7 +11,7 @@ use gmark_workbench::workspace::{
 };
 use tempfile::TempDir;
 
-/// 删除后源文件无法再被规范化，计划必须在执行前固定目录别名对应的真实路径。
+/// After deletion the source file can no longer be canonicalized, so the plan must pin the real path corresponding to the directory alias before execution.
 #[test]
 fn deleting_through_a_parent_alias_keeps_the_tab_path_identifiable() {
     let temp = TempDir::new().expect("workspace fixture");
@@ -78,7 +78,7 @@ fn deleting_through_a_parent_alias_keeps_the_tab_path_identifiable() {
     assert!(replacement_plan.execute(&trash_port).is_err());
 }
 
-/// 不存在的文件仍需继承已存在祖先的真实路径，否则别名会让忽略规则失效。
+/// Nonexistent files must still inherit the real path of an existing ancestor, otherwise aliases would defeat ignore rules.
 #[test]
 fn missing_paths_use_the_resolved_existing_ancestor() {
     let temp = TempDir::new().expect("workspace fixture");
@@ -123,7 +123,7 @@ fn missing_paths_use_the_resolved_existing_ancestor() {
     assert!(!path_is_within(&missing_outside, &real_root));
 }
 
-/// Windows 使用无需管理员权限的目录联接，Unix 使用符号链接，固定相同的路径别名场景。
+/// Windows uses directory junctions (no admin rights needed) and Unix uses symlinks, pinning the same path-alias scenario.
 fn create_directory_alias(target: &Path, link: &Path) {
     #[cfg(unix)]
     std::os::unix::fs::symlink(target, link).expect("create directory alias");

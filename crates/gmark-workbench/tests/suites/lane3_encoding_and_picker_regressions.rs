@@ -3,7 +3,7 @@
 //! Lane 3 audit regression tests for `gmark-workbench`:
 //! - P0-3: Non-close `EncodingConversion` modal both buttons (`handle_encoding_convert_utf8` and
 //!   `handle_encoding_keep_original`) persist dirty non-UTF-8 files to disk;
-//! - P1-5 & P1-7: Status bar distinguishes Paged Source (`"分页源码"` / `"Paged Source"`) and disables
+//! - P1-5 & P1-7: Status bar distinguishes Paged Source (Chinese localized label / English "Paged Source") and disables
 //!   line-ending picker in Paged mode; 4-mode view picker supplies localized disabled-mode tooltips.
 
 use crate::common;
@@ -61,7 +61,7 @@ fn view_mode_picker_populates_disabled_tooltips_and_paged_status_bar_is_honest()
     let zh = I18nStrings::zh_cn();
     let en = I18nStrings::en_us();
 
-    // 1. Paged Source status bar shows distinct "分页源码" / "Paged Source" and disables line-ending picker.
+    // 1. Paged Source status bar shows the distinct Chinese localized label / "Paged Source" and disables the line-ending picker.
     let paged_snapshot = snapshot_with_modes(
         FormatId::PLAIN_TEXT,
         "Paged Source",

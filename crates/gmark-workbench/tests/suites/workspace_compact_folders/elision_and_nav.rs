@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 紧凑单子目录链的键盘导航、省略渲染边界、折叠态保持与隐藏文件搜索联动回归测试。
+//! Regression tests for keyboard navigation of compact single-child directory chains, elided rendering boundaries, collapsed-state preservation, and hidden-file search interaction.
 
 use super::*;
 

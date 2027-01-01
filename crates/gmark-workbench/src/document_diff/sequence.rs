@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 构造超预算降级结果：只扫描计数和首个差异位置的截断上下文，内存不随输入增长。
+/// Builds the over-budget degraded outcome: only scans counts and a truncated context around the first difference, so memory does not grow with input size.
 pub(super) fn build_degraded(
     old: &DiffSnapshot,
     new: &DiffSnapshot,
@@ -50,12 +50,12 @@ pub(super) fn build_degraded(
     })
 }
 
-/// 把字节长度转为 u64；32/64 位平台均无损，异常平台统一报内部范围错误而不截断。
+/// Converts a byte length to u64; lossless on 32/64-bit platforms, while unusual platforms uniformly report an internal range error instead of truncating.
 pub(super) fn usize_to_u64_diff(value: usize) -> Result<u64, DiffError> {
     u64::try_from(value).map_err(|_| DiffError::InvalidRange)
 }
 
-/// 提取首个差异位置附近的有界 UTF-8 摘录；返回文本与是否截断标志。
+/// Extracts a bounded UTF-8 excerpt around the first difference position; returns the text plus a truncation flag.
 pub(super) fn bounded_excerpt(
     text: &str,
     offset: usize,
@@ -81,7 +81,7 @@ pub(super) fn bounded_excerpt(
     Ok((excerpt, truncated))
 }
 
-/// 计算偏移所在的一基行号；在降级摘要里只做线性计数，不分配行数组。
+/// Computes the one-based line number of an offset; in degraded summaries this is a linear count with no line array allocated.
 pub(super) fn line_number_at(
     text: &str,
     offset: usize,
@@ -115,7 +115,7 @@ pub(super) fn line_number_at(
     Ok(line)
 }
 
-/// 对序列执行带上限的 Myers 差异，先裁掉公共前后缀；返回的 ops 使用完整原索引。
+/// Runs a bounded Myers diff over the sequences after trimming common prefix/suffix; returned ops use the full original indexes.
 pub(super) fn diff_sequences(
     old_len: usize,
     new_len: usize,
@@ -212,7 +212,7 @@ pub(super) fn diff_sequences(
     })
 }
 
-/// 校验压缩编辑步没有因算术错误越出原序列长度。
+/// Validates that a shifted edit step does not exceed the original sequence lengths due to arithmetic errors.
 pub(super) fn shifted_end_exceeds(op: &EditStep, old_len: usize, new_len: usize) -> bool {
     match op {
         EditStep::Equal { old, new, len } => {
@@ -224,8 +224,8 @@ pub(super) fn shifted_end_exceeds(op: &EditStep, old_len: usize, new_len: usize)
     }
 }
 
-/// 有界 Myers 前向搜索与紧凑回溯。轨迹只保存每条对角线的有效值，停止距离受预算
-/// 与硬上限双重约束；找不到路径返回降级原因而不是耗尽内存。
+/// Bounded Myers forward search with compact backtracking. The trace keeps only valid values per diagonal,
+/// and the stop distance is constrained by both the budget and a hard cap; if no path is found, a degradation reason is returned instead of exhausting memory.
 pub(super) fn myers_ops(
     old_len: usize,
     new_len: usize,
@@ -299,7 +299,7 @@ pub(super) fn myers_ops(
     Err(Abort::Degraded(DiffDegradeReason::EditDistanceExceeded))
 }
 
-/// 从紧凑 Myers 轨迹回溯并压缩相等对角线；全程使用 checked 索引转换，不使用无保护索引。
+/// Backtracks through the compact Myers trace and compresses equal diagonal runs; uses checked index conversions throughout, never unprotected indexing.
 pub(super) fn backtrack(
     trace: &[Vec<isize>],
     found_distance: usize,
@@ -374,7 +374,7 @@ pub(super) fn backtrack(
     Ok(ops)
 }
 
-/// 读取紧凑轨迹中距离 `distance` 的对角线 `k` 值；Parity/范围校验失败说明内部范围损坏。
+/// Reads the diagonal `k` value at distance `distance` from the compact trace; parity/range validation failure means internal range corruption.
 pub(super) fn trace_value(row: &[isize], distance: usize, k: isize) -> Result<isize, Abort> {
     let distance_i = isize::try_from(distance).map_err(|_| Abort::InvalidRange)?;
     let shifted = k.checked_add(distance_i).ok_or(Abort::InvalidRange)?;
@@ -385,7 +385,7 @@ pub(super) fn trace_value(row: &[isize], distance: usize, k: isize) -> Result<is
     row.get(index).copied().ok_or(Abort::InvalidRange)
 }
 
-/// 按行编辑步生成差异块，并为每个块计算连续范围与行内高亮；块数受预算上限约束。
+/// Generates diff blocks from line edit steps, computing contiguous ranges and inline highlights per block; block count is capped by the budget.
 pub(super) fn build_blocks(
     old: &DiffSnapshot,
     new: &DiffSnapshot,
@@ -476,8 +476,8 @@ pub(super) fn build_blocks(
     Ok(blocks)
 }
 
-/// 由一段连续行变更构造公开差异块，块范围保留原始字节与行尾并附带行内片段。
-// 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
+/// Builds a public diff block from one contiguous line change, keeping original bytes and line endings in the block range and attaching inline fragments.
+// Reason: the call boundary needs state and context passed separately; remove once the parameters converge into a stable context object.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_block(
     old: &DiffSnapshot,
@@ -520,7 +520,7 @@ pub(super) fn build_block(
     })
 }
 
-/// 将行索引范围映射为字节范围；空范围落在相邻行边界或文本末尾，供纯插入/删除定位。
+/// Maps a line-index range to a byte range; empty ranges land on the adjacent line boundary or end of text, locating pure insertions/deletions.
 pub(super) fn line_byte_range(
     lines: &[LineEntry<'_>],
     start: usize,
@@ -543,17 +543,17 @@ pub(super) fn line_byte_range(
     Ok(first.range.start..last.range.end)
 }
 
-/// 将已验证的 usize 范围转换为公开 u64 UTF-8 字节范围。
+/// Converts a validated usize range into the public u64 UTF-8 byte range.
 pub(super) fn byte_range_to_u64(range: &Range<usize>) -> Result<Range<u64>, Abort> {
     Ok(to_u64(range.start)?..to_u64(range.end)?)
 }
 
-/// usize 转 u64 的 checked 包装，避免极少数平台上的截断改变源码坐标。
+/// Checked usize-to-u64 conversion wrapper, avoiding truncation that would corrupt source coordinates on rare platforms.
 pub(super) fn to_u64(value: usize) -> Result<u64, Abort> {
     u64::try_from(value).map_err(|_| Abort::InvalidRange)
 }
 
-/// 计算块内词/中文字符差异；纯插入删除直接单片段，修改块按 token 序列做有界差异。
+/// Computes intra-block word/CJK-character differences; pure insertions/deletions yield a single span directly, while modified blocks run a bounded diff over the token sequence.
 pub(super) fn build_inline_spans(
     old_text: &str,
     new_text: &str,

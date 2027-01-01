@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 顶栏更新/设置图标交互与右下角统一四模式选择器（禁用态 + 键盘跳过 + 单例设置页）回归测试。
+//! Update/set icons in the top bar, with a unified four-mode selector in the lower right corner (disabled state + keyboard skip option + singleton settings page). Regression testing is also required.
 
 use crate::common;
 
@@ -270,7 +270,7 @@ fn titlebar_update_and_settings_buttons_trigger_callbacks_and_singleton_settings
     });
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 校验更新按钮、待更新小圆点与设置齿轮按钮均存在且位于窗口控制按钮左侧。
+    // The validate button, the small circle indicating pending updates, and the set gear button are all present and located on the left side of the window control buttons.
     let updates_bounds = vcx
         .debug_bounds("wb-titlebar-updates")
         .expect("titlebar updates button");
@@ -280,12 +280,12 @@ fn titlebar_update_and_settings_buttons_trigger_callbacks_and_singleton_settings
     assert!(vcx.debug_bounds("wb-titlebar-updates-dot").is_some());
     assert!(updates_bounds.right() <= settings_bounds.left() + px(1.0));
 
-    // 点击更新按钮触发回调。
+    // Clicking the Update button will trigger the callback function.
     vcx.simulate_click(updates_bounds.center(), Modifiers::none());
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(update_clicks.load(Ordering::SeqCst), 1);
 
-    // 连续两次点击设置齿轮按钮，均聚焦同一个独占单例设置 Tab，绝不新建第二个。
+    // Click the gear button twice in a row to focus on the same exclusive singleton setting. Do not create a second one at all.
     vcx.simulate_click(settings_bounds.center(), Modifiers::none());
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     vcx.simulate_click(settings_bounds.center(), Modifiers::none());
@@ -317,7 +317,7 @@ fn canonical_four_mode_picker_skips_disabled_options_on_keyboard_and_blocks_disa
     });
     vcx.simulate_resize(size(px(1024.0), px(680.0)));
 
-    // 1. SVG（默认 Preview，禁用 Live）：打开选择器后展示固定 4 项且第 0 项 Live 不可点击。
+    // 1. SVG (Default preview mode, Live feature disabled): After the selector is opened, only 4 items are displayed. The 0th item in the list cannot be clicked.
     let mut svg_cmds_out = None;
     vcx.update(|_w, cx| {
         let (svg_item, svg_cmds) = ModeStubItem::create(
@@ -360,7 +360,7 @@ fn canonical_four_mode_picker_skips_disabled_options_on_keyboard_and_blocks_disa
     }
     assert!(vcx.debug_bounds("wb-status-picker-check-3").is_some());
 
-    // 点击禁用的第 0 项 Live 不应派发任何 SetViewMode 命令且不关闭浮层。
+    // The first item that is disabled cannot issue any SetViewMode commands and does not close the overlay.
     let disabled_live = vcx
         .debug_bounds("wb-status-picker-item-0")
         .expect("disabled live item");
@@ -369,7 +369,7 @@ fn canonical_four_mode_picker_skips_disabled_options_on_keyboard_and_blocks_disa
     assert!(svg_cmds.lock().expect("lock").is_empty());
     assert!(vcx.debug_bounds("wb-transient-status-picker").is_some());
 
-    // 键盘 ↓ 从 Preview(3) 跳过禁用的 Live(0) 落到 Source(1)，按 Enter 切换为 source。
+    // Press the ↓ key. The option "Preview(3)" will be skipped, while the disabled option "Live(0)" will be selected instead. Finally, press Enter to switch to the "Source(1)" option.
     vcx.simulate_keystrokes("down");
     vcx.simulate_keystrokes("enter");
     vcx.update(|window, cx| window.draw(cx).clear(cx));
@@ -378,7 +378,7 @@ fn canonical_four_mode_picker_skips_disabled_options_on_keyboard_and_blocks_disa
         &[DocumentCommand::SetViewMode("source".to_owned())]
     );
 
-    // 2. PlainText（仅 Source 启用）：打开选择器后展示 4 项、勾选 Source(1)，按 ↑/↓ 始终停留在 Source(1)。
+    // 2. PlainText (only available in the Source mode): After the selector is opened, four options will be displayed. Select "Source(1)", and use ↑/↓ to keep the selection focused on "Source(1)".
     let mut txt_cmds_out = None;
     vcx.update(|_w, cx| {
         let (txt_item, txt_cmds) = ModeStubItem::create(
@@ -417,7 +417,7 @@ fn canonical_four_mode_picker_skips_disabled_options_on_keyboard_and_blocks_disa
         &[DocumentCommand::SetViewMode("source".to_owned())]
     );
 
-    // 3. Image（仅 Preview 启用）：展示 4 项、勾选 Preview(3)，按 ↓ 仍停留在 Preview(3)。
+    // 3. Image (Only available in Preview mode): Displays 4 items. Select "Preview(3)". Press ↓, and the item will remain in the Preview(3) state.
     let mut img_cmds_out = None;
     vcx.update(|_w, cx| {
         let (img_item, img_cmds) = ModeStubItem::create(
@@ -461,7 +461,7 @@ fn titlebar_update_button_is_on_demand_and_click_preserves_ready_state(cx: &mut 
     init_test_app(cx);
     cx.update(|cx| I18nManager::init_with_language_id(cx, "zh-CN"));
 
-    // 1. 纯模型真值：无更新/信息态隐藏，可用/进行中/就绪/可操作失败态显示。
+    // 1. Pure model status: No updates/information hidden; available/under process/prepared for use/failed to be operated.
     for hidden in [
         UpdatePanelState::Hidden,
         UpdatePanelState::Restoring,
@@ -531,7 +531,7 @@ fn titlebar_update_button_is_on_demand_and_click_preserves_ready_state(cx: &mut 
         );
     }
 
-    // 2. 真实顶栏渲染：Hidden 隐藏按钮、Ready 显示按钮，点击聚焦面板且绝不覆盖 Ready 状态。
+    // 2. Real top bar render: The "Hidden" button is hidden, and the "Ready" button is displayed. When the focus panel is clicked, the "Ready" state will not be overwritten.
     let mut panel_out = None;
     let (_wb, vcx) = cx.add_window_view(|_window, cx| {
         let mut wb = Workbench::new(cx);

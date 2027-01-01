@@ -94,7 +94,7 @@ async fn desktop_composition_wires_overlays_outline_sidebar_and_markdown_prefere
         DesktopComposition::init(cx);
     });
 
-    // 1. 偏好设置必须实时镜像到 `gmark_plugin_markdown::MarkdownEditorSettings`。
+    // 1. Preferences must be mirrored into `gmark_plugin_markdown::MarkdownEditorSettings` in real time.
     cx.update(|cx| {
         let md_settings = cx.global::<MarkdownEditorSettings>();
         assert!(!md_settings.state.auto_pair_brackets);
@@ -103,7 +103,7 @@ async fn desktop_composition_wires_overlays_outline_sidebar_and_markdown_prefere
         assert!(!md_settings.state.sticky_table_headers);
     });
 
-    // 2. 经组合根打开带 Markdown 文档的真实窗口并扫描工作区目录。
+    // 2. Open the real window with the Markdown document through the root combination and scan the workspace directory.
     let open_path = note_path.clone();
     let window_handle = cx
         .update(|cx| {
@@ -130,7 +130,7 @@ async fn desktop_composition_wires_overlays_outline_sidebar_and_markdown_prefere
         .update(|cx| DesktopComposition::window_slots(window_id, cx))
         .expect("window slots registered");
 
-    // 3. 挂载并打开真实 `CommandPaletteView`，断言命令列表基于焦点 Markdown 能力解析且单实例无重影。
+    // 3. Mount and open the actual `CommandPaletteView`. The list of assertion commands is parsed based on the focus Markdown capabilities, and there are no duplicates in a single instance.
     let opened_palette = cx
         .update(|cx| {
             window_handle.update(cx, |_, window, cx| {
@@ -165,7 +165,7 @@ async fn desktop_composition_wires_overlays_outline_sidebar_and_markdown_prefere
         .expect("read pane count after split");
     assert_eq!(pane_count, 2, "shell.split_right must split once (1 -> 2)");
 
-    // 4. 扫描工作区文件并打开真实 `QuickOpenView`，断言采集到工作区候选文件且单实例无重影。
+    // 4. Scan the workspace files and open the actual `QuickOpenView` file. Assert that the candidate files in the workspace are collected, and there are no duplicates in a single instance.
     let root_path = workspace_dir.path().to_path_buf();
     cx.update(|cx| {
         slots
@@ -204,7 +204,7 @@ async fn desktop_composition_wires_overlays_outline_sidebar_and_markdown_prefere
     });
     cx.run_until_parked();
 
-    // 5. 开启文档大纲侧栏并验证大纲条目可经 `dispatch_outline_jump` 派发至焦点 Markdown 项。
+    // 5. Enable the outline sidebar and verify that outline items can be distributed to the focus Markdown items via `dispatch_outline_jump`.
     slots.document_sidebar_open.store(true, Ordering::Release);
     let jump_result = cx
         .update(|cx| {
@@ -223,7 +223,7 @@ async fn desktop_composition_wires_overlays_outline_sidebar_and_markdown_prefere
         .expect("dispatch outline jump");
     assert_eq!(jump_result, CommandDispatchResult::Handled);
 
-    // 6. 验证带初值的 `open_editor_window` 与 `open_file_failure_window` 均正常挂载到 `Workbench`。
+    // 6. Verify that both `open_editor_window` and `open_file_failure_window` with their initial values are successfully mounted to `Workbench`.
     let non_empty = cx
         .update(|cx| crate::app_menu::open_editor_window(cx, "# Draft\n".to_owned(), None))
         .expect("open non-empty markdown window");
@@ -349,7 +349,7 @@ async fn svg_preview_switches_to_source_sharing_lease_and_switches_back_to_previ
 
     switch_svg_view_mode(&window_handle, "source", cx);
 
-    // 断言同一窗格、同一 Tab 已原地切换为可编辑源码视图，且共享完全一致的 DocumentId 与路径。
+    // The assertion indicates that the same pane and the same tab have been switched to an editable source view in place, and they share exactly the same DocumentId and path.
     cx.update(|cx| {
         window_handle
             .update(cx, |wb, _window, cx| {
@@ -371,7 +371,7 @@ async fn svg_preview_switches_to_source_sharing_lease_and_switches_back_to_previ
             .expect("verify SVG source state");
     });
 
-    // 源码 -> 分屏 -> 预览 -> 分屏直切：均保留同一 Tab 与共享 DocumentId。
+    // Split pane -> Preview -> Split pane direct access: Both retain the same Tab and shared DocumentId.
     switch_svg_view_mode(&window_handle, "split", cx);
     cx.update(|cx| {
         window_handle
@@ -452,7 +452,7 @@ async fn dirty_svg_preview_save_and_discard_close_preserve_or_discard_edits(
     let orig = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"60\"><rect width=\"100\" height=\"60\" fill=\"#2563eb\"/></svg>\n";
     let edited = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"80\"><rect width=\"200\" height=\"80\" fill=\"#16a34a\"/></svg>\n";
 
-    // 1) Save & Close 路径 + SVG Source fork 保留切回预览能力
+    // 1) Save & Close path + SVG source fork: Ensures the ability to revert to preview mode.
     let save_path = dir.path().join("save_case.svg");
     std::fs::write(&save_path, orig).expect("seed save_case.svg");
     let (win, pane_id, tab_id, _, _) = open_svg_preview_window(&save_path, cx);
@@ -492,7 +492,7 @@ async fn dirty_svg_preview_save_and_discard_close_preserve_or_discard_edits(
         edited
     );
 
-    // 2) Discard & Close 路径：丢弃未保存修改并保持磁盘原内容不变
+    // 2) Discard & Close path: Discards any unsaved changes, keeping the disk in its original state.
     let discard_path = dir.path().join("discard_case.svg");
     std::fs::write(&discard_path, orig).expect("seed discard_case.svg");
     let (win2, pane2, tab2, _, _) = open_svg_preview_window(&discard_path, cx);

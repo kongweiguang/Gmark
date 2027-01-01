@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 打开时绑定目录联接别名；联接随后改指时，旧文档不得操作新目标。
+/// When the directory is opened, an alias is assigned to the connection. If the connection is changed later, the old documents must not be used as the new target.
 #[cfg(windows)]
 #[test]
 fn opened_junction_alias_binds_conflict_without_redirecting_writes() -> TestResult {
@@ -96,7 +96,7 @@ fn reload_disk_installs_disk_version_and_rejects_stale_binding() -> TestResult {
     let (host, _port) = test_host(&service);
     let expected = modified_expected(&host, opened.document_id, &path)?;
 
-    // 过期绑定：先改文档修订再重载必须 Stale 且不改本地。
+    // Expired bindings: It is necessary to modify the document version before reloading it. The state must remain "Stale", and no changes should be made locally.
     replace_local_text(&handle, "local dirty 2\n")?;
     let before = controller_state(&handle)?;
     assert!(matches!(
@@ -122,7 +122,7 @@ fn reload_disk_installs_disk_version_and_rejects_stale_binding() -> TestResult {
     assert_eq!(fs::read(&path)?, b"\xef\xbb\xbfdisk\r\nversion\r\n");
     assert!(host.observe(opened.document_id, &path)?.is_none());
 
-    // 重载后的下一次普通保存仍保留磁盘 BOM/CRLF 与编码。
+    // After the reload, the next normal save operation will still maintain the disk's BOM/CRLF encoding.
     let controller = handle.lock()?;
     assert!(matches!(
         controller.session().profile.encoding,
@@ -160,7 +160,7 @@ fn save_copy_preserves_format_and_leaves_original_conflict_untouched() -> TestRe
         Err(ConflictWriteError::Failed(_))
     ));
 
-    // 原文档再变后冻结绑定过期，不得再写副本。
+    // After the original document is modified, it becomes frozen and its binding becomes invalid. No more copies can be created from it.
     replace_local_text(&handle, "local newer\n")?;
     let stale_destination = root.path().join("stale-copy.md");
     assert!(matches!(
@@ -182,21 +182,21 @@ fn observe_does_not_treat_normalized_equal_bom_or_line_endings_as_resolved() -> 
     replace_local_text(&handle, "alpha\nlocal\n")?;
     let (host, _port) = test_host(&service);
 
-    // 归一文本相同但新增 BOM：仍必须保留冲突，不能误判一致。
+    // The normalized text is the same, but the BOM code has been added. It's still necessary to keep any conflicts identified, to avoid misjudgments regarding their consistency.
     mark_disk_conflict(&handle, &path, b"\xef\xbb\xbfalpha\r\nlocal\r\n")?;
     let observation = host
         .observe(opened.document_id, &path)?
         .ok_or("BOM difference must remain a conflict")?;
     assert_eq!(observation.kind, ConflictKind::Modified);
 
-    // 归一文本相同但行尾改为 LF：仍保留冲突。
+    // The normalized text remains the same, but the line endings have been changed to LF format. Still, conflicts remain.
     fs::write(&path, b"alpha\nlocal\n")?;
     assert!(
         host.observe(opened.document_id, &path)?.is_some(),
         "line-ending difference must remain a conflict"
     );
 
-    // 只有与本地实际保存字节完全一致才视为一致解除。
+    // Only those bytes that match exactly those stored locally are considered to be successfully resolved.
     fs::write(&path, b"alpha\r\nlocal\r\n")?;
     assert!(host.observe(opened.document_id, &path)?.is_none());
     Ok(())
@@ -244,7 +244,7 @@ fn observe_refresh_cannot_refresh_old_overwrite_or_reload_binding() -> TestResul
         decode_frozen_disk_identity(&old_expected.disk_identity.clone().expect("disk"))
             .expect("old frozen identity");
 
-    // 同元数据原地改写后再 observe：新观测必须是新摘要，旧 Expected 仍被拒绝。
+    // Rewrite the metadata in place before attempting to observe it again: The new observation must be a new summary. The old one will still be rejected.
     let current = rewrite_preserving_identity(&path, b"disk-bbbb\n")?;
     assert_eq!(current, old_actual, "same metadata preserves raw identity");
     let fresh = host
@@ -267,7 +267,7 @@ fn observe_refresh_cannot_refresh_old_overwrite_or_reload_binding() -> TestResul
     ));
     assert_eq!(fs::read(&path)?, b"disk-bbbb\n");
 
-    // 使用新观测冻结的新 Expected 覆盖成功，证明新确认没有被误判过期。
+    // The new Expected Overwrite has been successfully completed, proving that the newly confirmed data has not been misjudged as expired.
     let new_expected = modified_expected(&host, opened.document_id, &path)?;
     assert_ne!(new_expected.disk_identity, old_expected.disk_identity);
     host.overwrite(&new_expected)?;
@@ -396,7 +396,7 @@ fn atomic_write_pre_replace_digest_guard_rejects_staging_period_rewrite() -> Tes
         Some(&expected_digest),
         &cancellation,
         |output, _| {
-            // 暂存期间原地改写目标并保留同元数据；替换前摘要检查必须拒绝提交。
+            // During the temporary storage period, the target data will be rewritten in place, while the metadata remains unchanged. Before the replacement process begins, a check on the summary must be performed to ensure that the submission cannot be accepted.
             let metadata = fs::metadata(&path)
                 .map_err(|error| PagedDocumentError::InvalidTransaction(error.to_string()))?;
             let modified = metadata
@@ -658,7 +658,7 @@ fn late_recovery_cleanup_after_new_edit_skips_and_keeps_new_record() -> TestResu
         .map_err(|error| format!("save should succeed: {error}"))?
         .saved_revision;
 
-    // 同文档新编辑推进到下一修订后，迟到的旧保存清理必须跳过而不是建立新屏障。
+    // After the document is edited and moved to the next revision stage, any outdated versions that were saved later must be skipped over, rather than creating new barriers between them.
     replace_local_text(&handle, "newer\n")?;
     let checkpoints_before = recovery.checkpoint_count();
     host.clear_recovery_after_commit(&handle, &path, saved_revision);

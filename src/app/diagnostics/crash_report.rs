@@ -50,8 +50,8 @@ struct ReportInput<'a> {
 
 /// Installs the panic hook before GPUI or user configuration is initialized.
 ///
-/// 报告默认只保存在本地，不含 panic 文本与 backtrace。两者都可能嵌入文档片段或用户路径，
-/// 因此不能在用户审阅前进入持久化诊断数据。
+/// Reports are kept local only by default and exclude panic text and backtraces. Both may embed document fragments or user paths,
+/// so they must not enter persisted diagnostic data before user review.
 pub(crate) fn install() -> anyhow::Result<()> {
     let dirs = AppDirs::from_system()?;
     install_with_dirs(dirs)
@@ -104,7 +104,7 @@ fn folder_open_command(report_dir: &Path) -> Command {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let mut command = Command::new("xdg-open");
-        // 配置目录始终是绝对路径，不会被 xdg-open 当成命令行选项。
+        // The config directory is always an absolute path, so xdg-open never treats it as a command-line option.
         command.arg(report_dir);
         command
     }

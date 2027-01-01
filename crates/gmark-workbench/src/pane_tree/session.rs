@@ -1,9 +1,10 @@
 // @author kongweiguang
 
-//! `PaneTree` 与强类型 `WorkspaceSession` (v1–v10) 的无损序列化与恢复编解码器。
+//! Serializer and lossless serialization/recording codec for `PaneTree` and strongly typed `WorkspaceSession` (v1–v10).
 //!
-//! 保留完整二叉树结构、拆分比例、焦点窗格、各叶子 `active_tab`/`pinned` 与每个
-//! `PaneItem` 独立的 `WorkspaceSessionPaneViewState`。
+//! Maintain the complete binary tree structure, split ratio, focus pane, and each leaf
+//! `active_tab`/`pinned` as well as each `PaneItem` as an independent
+//! `WorkspaceSessionPaneViewState`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -26,7 +27,7 @@ use super::leaf::{PaneLeafState, PaneTabEntry};
 use super::node::PaneNode;
 use super::tree::PaneTree;
 
-/// 窗口壳层随 `WorkspaceSession` 一同持久化的布局辅助字段。
+/// The layout auxiliary fields that are persisted along with `WorkspaceSession` in the shell.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SessionChromeMetadata {
     pub window: Option<WorkspaceSessionWindow>,
@@ -36,7 +37,7 @@ pub struct SessionChromeMetadata {
     pub document_sidebar_docked_open: Option<bool>,
 }
 
-/// 将运行期 `PaneTree` 序列化为强类型 v10 `WorkspaceSession`。
+/// Serialize the runtime `PaneTree` into a strongly typed v10 format `WorkspaceSession`.
 #[must_use]
 pub fn serialize_pane_tree_session(
     tree: &PaneTree,
@@ -90,11 +91,14 @@ pub fn serialize_pane_tree_session(
     }
 }
 
-/// 从强类型 `WorkspaceSession` 经 `PluginFactoryRegistry` 恢复完整 `PaneTree`。
+/// Restoring the complete `PaneTree` from the strongly typed `WorkspaceSession`, through `PluginFactoryRegistry`.
 ///
-/// 单个标签页创建失败时（如插件缺失/禁用、视图状态损坏或 IO 异常），绝不中止整棵窗格树恢复：
-/// 优先降级为保留原始 `tab.id`、路径与错误消息的 `FormatId::OPEN_FAILURE` 标签页；
-/// 若未注册 `OPEN_FAILURE` 工厂或降级创建仍失败，则记录日志并跳过该标签页以保住其余窗格与兄弟标签。
+/// When the creation of a single tab fails (e.g., due to missing/disabled plugins, corrupted view
+/// state, or IO errors), the entire pane tree should never be aborted. Instead, the tab should be
+/// degraded to a state that retains the original `tab.id`, path, and error message of
+/// `FormatId::OPEN_FAILURE`. If the `OPEN_FAILURE` factory is not registered or the degradation
+/// attempt still fails, then a log should be recorded, and the tab should be skipped in order to
+/// preserve the remaining panes and sibling tabs.
 pub fn restore_pane_tree_session(
     session: &WorkspaceSession,
     factories: &PluginFactoryRegistry,
@@ -113,10 +117,12 @@ pub fn restore_pane_tree_session(
     )
 }
 
-/// 使用后台 `OpenRouter` 预计算的 `tab.id -> DocumentOpenRequest` 映射恢复完整 `PaneTree`。
+/// Use the pre-calculated `tab.id -> DocumentOpenRequest` mapping provided by the backend `OpenRouter` to restore the complete `PaneTree`.
 ///
-/// 命中预路由表时直接消费后台决策（不再按扩展名二次推断）；仅对表中缺失的标签调用
-/// `fallback_build_request`。单标签失败遵循与 [`restore_pane_tree_session`] 相同的原地降级策略。
+/// When hitting the pre-routing table, the backend decision is directly applied (no secondary
+/// inference based on file extensions). Only for tags missing in the table,
+/// `fallback_build_request` is called. For single-tag failures, the same in-place degradation
+/// strategy as [`restore_pane_tree_session`] is followed.
 pub fn restore_pane_tree_session_with_requests(
     session: &WorkspaceSession,
     factories: &PluginFactoryRegistry,
@@ -165,7 +171,7 @@ pub fn restore_pane_tree_session_with_requests(
         .context("restored workspace session violated pane tree invariants")
 }
 
-/// 尝试创建单个恢复标签的 `AnyPaneItem`；失败时原地降级为 `OPEN_FAILURE`，仅在兜底也不可用时跳过。
+/// Attempt to create a single recovery tag with `AnyPaneItem`; if it fails, degrade to `OPEN_FAILURE` in place, and skip the process if neither fallback nor `AnyPaneItem` are available.
 fn create_tab_item_with_fallback(
     session_tab: &WorkspaceSessionTab,
     request: DocumentOpenRequest,
@@ -195,7 +201,7 @@ fn create_tab_item_with_fallback(
                 "failed to restore tab {} (format '{}'): {error:#}",
                 session_tab.id, original_format
             );
-            // 若原请求本身就是 OPEN_FAILURE 或未注册兜底工厂，不再递归重试以免死循环。
+            // If the original request is already of the type OPEN_FAILURE or does not have a registered fallback factory, no further recursive retries will be performed to avoid infinite loops.
             if original_format == FormatId::OPEN_FAILURE
                 || factories.factory_for(&FormatId::OPEN_FAILURE).is_none()
             {
@@ -236,7 +242,7 @@ fn has_plugin_disabled_failure_payload(state: &WorkspaceSessionPaneViewState) ->
     }
 }
 
-/// 构造会话恢复单标签失败的 `OPEN_FAILURE` 请求，完整保留 `tab.id`、路径与错误原因。
+/// The request with `OPEN_FAILURE` failed to construct the session recovery tag. However, `tab.id`, the path, and the reason for the failure are retained completely.
 fn build_restore_failure_request(
     tab_id: Uuid,
     path: Option<PathBuf>,

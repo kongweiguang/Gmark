@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! BUG-07 表现层闭环与底部状态栏集成测试：
-//! - 多窗格共享同一文档但各自持有独立视图模式、光标与行尾元数据，状态栏随焦点窗格实时切换；
-//! - 共享文档视图计数唯一落位于底部状态栏，Tab 栏与正文之间绝不插入常驻条；
-//! - 模式切换与行尾选择器统一经 `OverlayStack` 触发（互斥、Escape 收起并恢复原焦点）。
+//! BUG-07 End-to-end integration test for the presentation layer and the status bar at the bottom:
+//! - Multiple panes share the same document, but each has its own view mode, caret, and line-end metadata. The status bar updates in real time according to the focus pane.
+//! - The count of shared document views is uniquely displayed in the bottom status bar. There is no space inserted between the Tab bar and the main text;
+//! - Mode switching and line-end selection are both triggered by `OverlayStack` (mutually exclusive, Escape retracts and restores the original focus).
 
 use crate::common;
 
@@ -34,7 +34,7 @@ use gpui::{AnyView, App, FocusHandle, Focusable, SharedString, TestAppContext, W
 
 use common::{MockDocData, MockPaneItem, init_test_app};
 
-/// 包装 `MockPaneItem` 并提供自定义完整 `StatusBarContribution` 的测试适配器。
+/// The package includes `MockPaneItem`, along with a custom test adapter that can handle the complete `StatusBarContribution` configuration.
 #[derive(Clone)]
 struct StatusOverridePaneItem {
     inner: MockPaneItem,
@@ -146,7 +146,7 @@ impl PaneItemHandle for StatusOverridePaneItem {
     }
 }
 
-/// 信息弹窗只保留互不重复的文档事实，并排除状态栏中的临时操作状态。
+/// The information window only retains non-duplicate document facts, and excludes the temporary operation status in the status bar.
 #[gpui::test]
 fn document_info_filters_duplicate_and_transient_status_segments(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -212,7 +212,7 @@ fn document_info_filters_duplicate_and_transient_status_segments(cx: &mut TestAp
     });
 }
 
-/// 非 PDF 文档继续使用本地化视图模式和插件提供的尺寸信息，编码值不重复展示。
+/// For non-PDF documents, the localized view mode and the size information provided by plugins continue to be used. Encoding values are displayed without repetition.
 #[gpui::test]
 fn document_info_preserves_localized_mode_and_media_metadata(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -351,7 +351,7 @@ fn bug07_status_bar_tracks_focused_pane_independently_without_secondary_bar(
 
     visual_cx.run_until_parked();
 
-    // 聚焦左窗格：验证状态栏独立反映左窗格的源码模式、行尾、光标、恢复段与共享视图数。
+    // Focus the left pane: Ensure that the status bar independently reflects the source code mode, line end, caret position, restore section, and number of shared views in the left pane.
     visual_cx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.focus_pane(pane_left, window, cx).expect("focus left");
@@ -387,7 +387,7 @@ fn bug07_status_bar_tracks_focused_pane_independently_without_secondary_bar(
                 vec![SharedString::from("Recovered")]
             );
 
-            // 严禁在 Tab 栏与正文之间新增常驻条。
+            // It is strictly prohibited to add any resident elements between the tab bar and the main text.
             let left_leaf = wb.pane_tree().pane(pane_left).expect("left leaf");
             let tab_metrics = pane_tab_strip_metrics(left_leaf, cx);
             assert!(!tab_metrics.has_secondary_chrome_bar);
@@ -396,7 +396,7 @@ fn bug07_status_bar_tracks_focused_pane_independently_without_secondary_bar(
     });
     visual_cx.run_until_parked();
 
-    // 聚焦右窗格：状态栏切换为右窗格的 Live 模式、CRLF 与选区计数，且不篡改左窗格。
+    // Focus on the right pane: The status bar is switched to the Live mode of the right pane, including CRLF and selection count, without altering the left pane.
     visual_cx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.focus_pane(pane_right, window, cx).expect("focus right");
@@ -473,7 +473,7 @@ fn status_bar_pickers_route_through_overlay_stack_and_respect_capabilities(
     });
 
     visual_cx.update(|window, cx| {
-        // 1. 聚焦 Markdown 窗格：打开模式选择器 -> 经 OverlayStack 注册 StatusPicker("view_mode")。
+        // 1. Focus on the Markdown pane: Open the mode selector -> Register StatusPicker ("view_mode") through OverlayStack.
         workbench.update(cx, |wb, cx| {
             assert!(open_view_mode_picker(wb, cx));
             match wb.overlays().transient() {
@@ -484,7 +484,7 @@ fn status_bar_pickers_route_through_overlay_stack_and_respect_capabilities(
                 other => panic!("expected view_mode status picker, got {other:?}"),
             }
 
-            // 2. 打开行尾选择器 -> 自动互斥替换为 StatusPicker("line_ending")。
+            // 2. Open the line-end selector, and replace the automatic muting mechanism with StatusPicker("line_ending").
             assert!(open_line_ending_picker(wb, cx));
             match wb.overlays().transient() {
                 Some(TransientOverlayState::StatusPicker(picker)) => {
@@ -494,14 +494,14 @@ fn status_bar_pickers_route_through_overlay_stack_and_respect_capabilities(
                 other => panic!("expected line_ending status picker, got {other:?}"),
             }
 
-            // 3. 按 Escape 关闭浮层并恢复焦点到 Markdown 窗格。
+            // 3. Press Escape to close the overlay and restore the focus to the Markdown pane.
             assert_eq!(
                 wb.dismiss_escape(window, cx),
                 OverlayDismissOutcome::DismissedTransient
             );
             assert!(md_focus.is_focused(window));
 
-            // 4. 模态激活期拒绝状态栏选择器覆盖其上。
+            // 4. The status bar selector is overwritten during the modal activation period.
             wb.open_modal(
                 ModalDialogState::UnsavedChanges(UnsavedChangesModal {
                     scope: CloseTargetScope::Window,
@@ -515,12 +515,12 @@ fn status_bar_pickers_route_through_overlay_stack_and_respect_capabilities(
             assert!(!open_line_ending_picker(wb, cx));
             let _ = wb.dismiss_escape(window, cx);
 
-            // 5. 切到只读 Image 窗格：模式与行尾选择器均不可打开。
+            // 5. Switch to the read-only Image pane: Neither the mode nor the row end selector can be activated.
             wb.focus_pane(pane_img, window, cx).expect("focus img");
             assert!(!open_view_mode_picker(wb, cx));
             assert!(!open_line_ending_picker(wb, cx));
 
-            // 切回 Markdown 检查高对比度材质。
+            // Switch back to Markdown to check the high-contrast material.
             wb.focus_pane(pane_md, window, cx).expect("focus md");
         });
 
@@ -554,7 +554,7 @@ fn non_multi_mode_tabs_omit_misleading_pencil_mode_button_in_status_bar(cx: &mut
         wb
     });
 
-    // 1. OpenFailure 标签页（带 mode_label="打开失败" 但 supports_view_modes=false）不得渲染模式图标按钮。
+    // 1. OpenFailure tab (with mode_label="Open Failure" but supports_view_modes=false) should not display the render mode icon button.
     visual_cx.update(|_window, cx| {
         let fail_item = StatusOverridePaneItem {
             inner: MockPaneItem::create(
@@ -592,7 +592,7 @@ fn non_multi_mode_tabs_omit_misleading_pencil_mode_button_in_status_bar(cx: &mut
             .is_some()
     );
 
-    // 2. Settings 标签页（带 mode_label="设置" 但 supports_view_modes=false）同样不得渲染模式图标按钮。
+    // 2. The Settings tab (with mode_label="Settings" but supports_view_modes=false) also does not support rendering icons for buttons.
     visual_cx.update(|_window, cx| {
         let settings_item = StatusOverridePaneItem {
             inner: MockPaneItem::create(
@@ -620,7 +620,7 @@ fn non_multi_mode_tabs_omit_misleading_pencil_mode_button_in_status_bar(cx: &mut
         "Settings tab must not render misleading pencil mode button"
     );
 
-    // 3. 切回真正支持多模式切换的 Markdown 标签页：模式按钮必须正常渲染。
+    // 3. Return to the Markdown tab that truly supports multi-mode switching: The mode buttons must be rendered properly.
     visual_cx.update(|_window, cx| {
         let md_item = MockPaneItem::create(
             FormatId::MARKDOWN,

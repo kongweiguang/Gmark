@@ -125,7 +125,7 @@ fn desktop_composition_opens_and_reuses_cross_doc_markdown_link_with_anchor(
 
     let origin_pane = cx.update(|cx| window.read(cx).expect("read wb").focused_pane_id());
 
-    // 从 index.md 发起跨文档相对链接 + 中文锚点跳转。
+    // Initiate cross-doc relative links and Chinese anchor jumps from index.md.
     let _ = window.update(cx, |wb, _window, cx| {
         let md_view = wb
             .focused_item()
@@ -143,7 +143,7 @@ fn desktop_composition_opens_and_reuses_cross_doc_markdown_link_with_anchor(
     });
     cx.run_until_parked();
 
-    // 验证在发起窗格内打开了 guide.md 并精准定位到 `## 详细 说明`。
+    // Verify guide.md opened in the initiating pane and scrolled precisely to the target detailed heading.
     let (tab_count_after_open, guide_active_heading) = cx.update(|cx| {
         let wb = window.read(cx).expect("read wb");
         let tabs = wb
@@ -173,7 +173,7 @@ fn desktop_composition_opens_and_reuses_cross_doc_markdown_link_with_anchor(
     assert_eq!(tab_count_after_open, 2);
     assert_eq!(guide_active_heading, "详细 说明");
 
-    // 切回 index.md 并再次点击指向 guide.md#第二章 的链接：必须复用既有标签且跳至 `## 第二章`。
+    // Switch back to index.md and click the link to guide.md's second chapter again: must reuse the existing tab and jump to that heading.
     let _ = window.update(cx, |wb, window, cx| {
         let first_tab = wb
             .pane_tree()

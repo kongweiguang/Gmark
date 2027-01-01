@@ -121,7 +121,7 @@ fn path_starts_with_target(tokens: &[Token], mut index: usize, target: &str) -> 
     false
 }
 
-/// 判断依赖名是否属于禁止进入纯域/应用/基础设施层的 UI/平台包（保留纯数据结构包 `gpui_sum_tree`）。
+/// Determine whether the dependency name belongs to those UI/platform packages that are prohibited from accessing pure domains/application layers or infrastructure components (the pure data structure package `gpui_sum_tree` is exempted).
 pub(super) fn forbidden_platform_dependency(dependency: &str) -> Option<&'static str> {
     let is_gpui = matches!(
         dependency,
@@ -161,7 +161,7 @@ pub(super) fn forbidden_platform_source_path(
     forbidden_source_path(tokens, forbid_process_ext, false)
 }
 
-/// 扫描受审计 FFI 底层包源码：禁止 UI/AccessKit/窗口进程路径，但允许 `windows_sys::` 原生调用。
+/// Scan the source code of the underlying packages under audit FFI: UI/AccessKit/window processes are prohibited, but `windows_sys::` native calls are allowed.
 pub(super) fn forbidden_ffi_source_path(tokens: &[Token]) -> Option<String> {
     forbidden_source_path(tokens, true, true)
 }

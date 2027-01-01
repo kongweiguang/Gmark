@@ -15,7 +15,7 @@ use gmark_workbench::{
 
 use crate::composition::DesktopComposition;
 
-/// 这些 action 必须沿窗口焦点路径分发，才能由当前焦点文档视图或输入框处理。
+/// These actions must be dispatched along the window focus path so the currently focused document view or input box can handle them.
 fn is_focused_window_dispatch_action(action: &dyn Action) -> bool {
     command_catalog::is_focused_window_action(action)
 }
@@ -58,8 +58,8 @@ fn request_close_workbench_window(window: AnyWindowHandle, cx: &mut App) -> bool
 
     window
         .update(cx, |workbench, window, cx| {
-            // 关闭完成统一由 `WorkbenchEvent::WindowCloseCompleted` 订阅器单点执行 `window.remove_window()`，
-            // 此处不再二次销毁窗口。
+            // Close completion is uniformly executed by the `WorkbenchEvent::WindowCloseCompleted` subscriber as the single point calling `window.remove_window()`;
+            // the window is not destroyed a second time here.
             let _ = workbench.request_close_window(window, cx);
         })
         .is_ok()
@@ -80,12 +80,12 @@ fn request_close_current_workbench_window(cx: &mut App) {
     }
 }
 
-/// 发起用户主动退出流程；实际窗口检查延后至下一 GPUI 回合，避免在实体回调中持锁重入。
+/// Initiate the user-driven quit flow; actual window checks are deferred to the next GPUI turn to avoid lock re-entrancy inside entity callbacks.
 pub(crate) fn request_quit_application(cx: &mut App) -> QuitRequestOutcome {
     request_quit_with_intent(QuitIntent::UserQuit, cx)
 }
 
-/// 发起更新重启退出流程；仅记录意图并延后检查所有窗口，所有脏文档批准后才移交安装器。
+/// Initiate the update-restart quit flow; only the intent is recorded and all windows are checked later, handing over to the installer only after all dirty documents approve.
 pub(crate) fn request_update_quit_application(cx: &mut App) -> QuitRequestOutcome {
     request_quit_with_intent(QuitIntent::ApplyUpdate, cx)
 }
@@ -98,10 +98,10 @@ fn request_quit_with_intent(intent: QuitIntent, cx: &mut App) -> QuitRequestOutc
     outcome
 }
 
-/// 在未保存确认弹窗完成保存/丢弃或窗口关闭后继续评估剩余窗口的退出批准状态。
+/// After the unsaved-confirmation popup finishes saving/discarding or the window closes, continue evaluating the quit approval state of remaining windows.
 ///
-/// 仅结算指定 `window_id` 名下的待决文档，且仍留在任意存活窗口中的脏文档绝不会被标记为已处理，
-/// 根治关闭窗口 B 误吞窗口 A 未决脏文档的 BUG-001 以及跨窗共享脏文档提前关窗的 BUG-026。
+/// Only settle pending documents under the specified `window_id`, and dirty documents still present in any surviving window are never marked as handled,
+/// fixing BUG-001 where closing window B swallowed window A's pending dirty documents, and BUG-026 where cross-window shared dirty documents closed windows early.
 pub(crate) fn continue_pending_quit_for_window(window_id: WindowId, cx: &mut App) {
     let still_dirty = collect_live_dirty_documents(cx);
     if QuitCoordinator::schedule_continuation_for_window(cx, window_id, &still_dirty) {
@@ -109,7 +109,7 @@ pub(crate) fn continue_pending_quit_for_window(window_id: WindowId, cx: &mut App
     }
 }
 
-/// 收集所有存活 `Workbench` 窗口中当前仍处于脏状态的文档集合。
+/// Collect the set of documents currently in dirty state across all surviving `Workbench` windows.
 fn collect_live_dirty_documents(cx: &mut App) -> std::collections::BTreeSet<DocumentId> {
     let mut dirty = std::collections::BTreeSet::new();
     for candidate in current_window_candidates(cx) {
@@ -131,7 +131,7 @@ fn collect_live_dirty_documents(cx: &mut App) -> std::collections::BTreeSet<Docu
     dirty
 }
 
-/// 在用户取消关闭、保存失败或存在未解决外部冲突时中止当前退出流程。
+/// Abort the current quit flow when the user cancels closing, saving fails, or unresolved external conflicts exist.
 pub(crate) fn abort_pending_quit(cx: &mut App) {
     let _ = QuitCoordinator::abort(cx);
 }
@@ -140,14 +140,14 @@ enum WindowQuitCheck {
     Approved,
     Vetoed(Vec<DocumentId>),
     AbortedExternalConflict,
-    /// 关闭被保存/IME/待恢复门禁阻塞且无弹窗可继续；整次退出回到 Idle 以便稍后重试。
+    /// Closing is blocked by save/IME/pending-recovery gates with no popup to continue; the whole quit returns to Idle for later retry.
     AbortedBlocked,
 }
 
-/// 在单扇 `Workbench` 窗口上检查退出前置条件：
-/// - 干净窗口直接批准且不提前销毁窗口（防止后续脏窗口取消时误关干净窗口）；
-/// - 存在未解决外部冲突模态时立即中止整次退出；
-/// - 存在未处理脏文档或不可分离项时委托 `Workbench::request_close_window` 弹出唯一模态。
+/// Check quit preconditions on a single `Workbench` window:
+/// - clean windows are approved directly without early destruction (preventing mistakenly closing clean windows when a later dirty window cancels);
+/// - abort the whole quit immediately when an unresolved external-conflict modal exists;
+/// - delegate to `Workbench::request_close_window` to pop the single modal when unhandled dirty documents or undetachable items exist.
 fn check_workbench_for_quit(
     window: WindowHandle<Workbench>,
     cx: &mut App,
@@ -217,7 +217,7 @@ thread_local! {
         const { std::cell::RefCell::new(None::<String>) };
 }
 
-/// 测试辅助：注入下一次恢复退出屏障失败，并在读取后自动清空，避免跨测试污染。
+/// Test helper: inject the next recovery exit barrier failure, auto-cleared after reading to avoid cross-test pollution.
 #[cfg(test)]
 pub(crate) fn set_recovery_exit_barrier_test_error(error: Option<String>) {
     RECOVERY_EXIT_BARRIER_TEST_ERROR.with(|slot| {
@@ -225,7 +225,7 @@ pub(crate) fn set_recovery_exit_barrier_test_error(error: Option<String>) {
     });
 }
 
-/// 测试辅助：仅向 join=true 的退出清理阶段注入一次失败，便于区分 flush 与最终 join 门禁顺序。
+/// Test helper: inject a failure once only into the join=true exit cleanup phase, making it easy to distinguish flush from final join gate ordering.
 #[cfg(test)]
 pub(crate) fn set_recovery_join_exit_barrier_test_error(error: Option<String>) {
     RECOVERY_JOIN_EXIT_BARRIER_TEST_ERROR.with(|slot| {
@@ -233,8 +233,8 @@ pub(crate) fn set_recovery_join_exit_barrier_test_error(error: Option<String>) {
     });
 }
 
-/// 根应用退出前必须确认所有共享恢复 worker 已排空；失败时保持 worker/journal
-/// 原状并取消退出，绝不能把未确认写入伪装成成功退出。
+/// Before the root application exits it must confirm all shared recovery workers have drained; on failure the worker/journal
+/// state is kept as-is and the quit cancelled, never disguising unconfirmed writes as a successful exit.
 fn abort_quit_for_recovery_failure(cx: &mut App, error: &str) {
     eprintln!("recovery exit barrier failed; quit cancelled: {error}");
     let message = format!("Crash recovery write failed; quit cancelled: {error}");
@@ -438,8 +438,8 @@ fn evaluate_quit_application(cx: &mut App) {
             cx.quit();
         }
         QuitIntent::ApplyUpdate => {
-            // 恢复屏障必须在启动安装等待器之前完成全部可失败校验；交接成功后
-            // 不再保留会拒绝退出的门禁，避免不可撤销的等待器与普通退出/重试叠加。
+            // The recovery barrier must complete all failable validation before starting the install waiter; after successful handover
+            // no exit-refusing gates remain, avoiding the irrevocable waiter stacking with normal quit/retry.
             if let Err(error) = confirm_recovery_before_quit(false) {
                 abort_quit_for_recovery_failure(cx, &error);
                 return;
@@ -455,7 +455,7 @@ fn evaluate_quit_application(cx: &mut App) {
     }
 }
 
-/// 在已持有的 `Workbench` 与 `&mut Window` 上直接恢复最近关闭的标签页，避免同帧重入 `window.update`。
+/// Restore the most recently closed tab directly on the already-held `Workbench` and `&mut Window`, avoiding same-frame re-entrancy of `window.update`.
 pub(crate) fn reopen_closed_tab_on_workbench(
     wb: &mut Workbench,
     window: &mut Window,
@@ -497,7 +497,7 @@ pub(crate) fn reopen_closed_tab_on_workbench(
     }
 }
 
-/// 恢复活跃工作台窗口中最近关闭的标签页；若当前窗口正被借用则延后至帧外执行，防止 `window not found` 静默失效。
+/// Restore the most recently closed tab in the active workbench window; if the current window is being borrowed, defer execution out-of-frame to prevent silent failure from `window not found`.
 fn reopen_closed_tab_on_active_workbench(cx: &mut App) {
     if with_active_workbench(cx, reopen_closed_tab_on_workbench).is_none() {
         cx.defer(|cx| {
@@ -506,9 +506,9 @@ fn reopen_closed_tab_on_active_workbench(cx: &mut App) {
     }
 }
 
-/// 供 `initialization.rs` 经 `cx.on_action` 延后派发使用：
-/// 仅跳过 `is_focused_window_dispatch_action`（因为到达全局监听器意味着窗口焦点树已经遍历过且无人消费，
-/// 再次 `window.dispatch_action` 会触发无限重入），其余所有菜单命令全部复用到 `dispatch_menu_action`。
+/// For deferred dispatch by `initialization.rs` via `cx.on_action`:
+/// only `is_focused_window_dispatch_action` is skipped (because reaching the global listener means the window focus tree was already traversed and unconsumed,
+/// and dispatching `window.dispatch_action` again would trigger infinite re-entrancy); all other menu commands are fully reused into `dispatch_menu_action`.
 pub(super) fn dispatch_global_menu_action(action: &dyn Action, cx: &mut App) {
     if is_focused_window_dispatch_action(action) {
         return;
@@ -565,7 +565,7 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
         });
     } else if let Some(command) = action_to_document_command(action) {
         let _ = with_active_workbench(cx, move |wb, window, cx| {
-            // 模态弹窗打开时阻止全局菜单文档命令穿透；非 Typst 标签触发跳预览静默忽略，避免误弹警告。
+            // While a modal popup is open, block global menu document commands from passing through; jump-preview triggered from non-Typst tabs is silently ignored to avoid false warnings.
             if wb.overlays().has_modal() {
                 return;
             }

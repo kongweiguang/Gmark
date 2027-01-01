@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 窗格标签栏右键菜单构造、菜单命令执行与标签拖拽重排/跨窗格移动闭环。
+//! Pane tab strip context menu construction, menu command execution, and the tab drag reorder/cross-pane move closed loop.
 
 use gpui::{ClipboardItem, Context, Pixels, Point, SharedString, Window};
 use uuid::Uuid;
@@ -13,11 +13,11 @@ use crate::pane_tree::{PaneId, PaneSplitDirection, TabId};
 use super::Workbench;
 use super::close::CloseRequestOutcome;
 
-/// 标签右键菜单在 `DocumentCommand::Custom` 中使用的内部命令前缀。
+/// Internal command prefix used by the tab context menu inside `DocumentCommand::Custom`.
 pub(super) const TAB_CONTEXT_COMMAND_PREFIX: &str = "wb:tab:";
 
 impl Workbench {
-    /// 打开指定标签的右键上下文菜单，经窗口级唯一 `OverlayStack::ContextMenu` 呈现。
+    /// Open the context menu for the given tab, presented through the window-unique `OverlayStack::ContextMenu`.
     pub fn open_tab_context_menu(
         &mut self,
         pane_id: PaneId,
@@ -121,7 +121,7 @@ impl Workbench {
         )
     }
 
-    /// 消费标签右键菜单派发的 `wb:tab:<action>:<pane_uuid>:<tab_uuid>` 指令。
+    /// Consume the `wb:tab:<action>:<pane_uuid>:<tab_uuid>` directive dispatched by the tab context menu.
     pub(super) fn dispatch_tab_context_command(
         &mut self,
         raw: &str,
@@ -218,7 +218,7 @@ impl Workbench {
         }
     }
 
-    /// 处理标签拖放：同窗格执行重排，跨窗格经 `PaneTree::move_tab` 移动并按落点排序。
+    /// Handle tab drop: reorder within the same pane, or move across panes via `PaneTree::move_tab` ordered by the drop position.
     pub fn handle_tab_drop(
         &mut self,
         source_pane: PaneId,

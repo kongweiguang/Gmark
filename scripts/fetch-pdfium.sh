@@ -3,7 +3,7 @@
 
 set -euo pipefail
 
-# 原因：默认按宿主机 OS 与架构推导 Rust target triple，减少本地开发与 CI 调用时的样板参数。
+# Rationale: derive the Rust target triple from host OS and architecture by default, reducing boilerplate parameters for local development and CI invocations.
 detect_target() {
     local os arch
     os="$(uname -s)"
@@ -28,7 +28,7 @@ detect_target() {
     esac
 }
 
-# 原因：固定版本默认值保证构建可复现，同时接受 PDFIUM_VERSION 或显式参数覆盖并校验为纯版本号。
+# Rationale: the pinned version default keeps builds reproducible while accepting PDFIUM_VERSION or an explicit argument override, validated as a plain version number.
 resolve_version() {
     local raw="${1:-${PDFIUM_VERSION:-7881}}"
     raw="${raw#chromium/}"
@@ -39,7 +39,7 @@ resolve_version() {
     printf '%s\n' "$raw"
 }
 
-# 原因：将目标 triple 显式映射到 pdfium-binaries 归档与动态库路径，避免跨平台打包取错二进制。
+# Rationale: explicitly map the target triple to pdfium-binaries archive and dynamic library paths, avoiding wrong binaries in cross-platform packaging.
 resolve_target_spec() {
     local target="$1"
     case "$target" in
@@ -71,7 +71,7 @@ resolve_target_spec() {
     esac
 }
 
-# 原因：优先使用 curl，缺失时回退到 wget，兼容精简 Linux 容器环境。
+# Rationale: prefer curl and fall back to wget when missing, staying compatible with minimal Linux container environments.
 download_file() {
     local url="$1"
     local output="$2"

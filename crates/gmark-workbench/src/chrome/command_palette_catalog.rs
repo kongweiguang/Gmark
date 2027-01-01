@@ -1,9 +1,11 @@
 // @author kongweiguang
 
-//! 命令面板与自绘菜单共用的能力门禁、命令目录与模糊过滤算法。
+//! The ability to share the command panel with custom menus, along with gate management, command directories, and fuzzy filtering algorithms.
 //!
-//! 命令可用性 100% 由当前焦点 `PaneItemHandle::capabilities(cx)` 决定，
-//! 不读取根壳空状态，从而从根源消除多窗格下命令面板错误禁用或误启用的问题（BUG-06）。
+//! The command availability of 100% is determined by the current focus
+//! `PaneItemHandle::capabilities(cx)`. No empty state of the root shell is read, thereby
+//! eliminating the problem of incorrect disabling or enabling of command panels under multiple
+//! panes (BUG-06).
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
@@ -21,60 +23,60 @@ use crate::i18n::is_chinese_strings;
 
 const MAX_PALETTE_RESULTS: usize = 100;
 
-/// 命令面板与菜单项的能力前置条件，严格映射到 `DocumentCapabilities`。
+/// The prerequisites for the command panel and menu items are strictly mapped to `DocumentCapabilities`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CommandCapabilityRequirement {
-    /// 始终可用（如壳层窗口/平衡窗格/快速打开/检查更新等动作）。
+    /// Always available (such as shell windows, balanced panes, quick access, checking for updates, etc.).
     #[default]
     Always,
-    /// 需要焦点项支持编辑且未强制只读。
+    /// The focus item needs to support editing and should not be read-only by default.
     Editable,
-    /// 需要焦点项支持保存且未强制只读。
+    /// The focus item needs to support saving and should not be read-only by default.
     Saveable,
-    /// 需要焦点项支持查找。
+    /// The focus item needs to support the search function.
     Searchable,
-    /// 需要焦点项支持替换且未强制只读。
+    /// The focus item needs to support replacement and should not be read-only by default.
     Replaceable,
-    /// 需要焦点项支持跳转行。
+    /// The focus item needs to support the jump row.
     GoToLine,
-    /// 需要焦点项支持文档大纲。
+    /// It is necessary for the focus items to support the document outline.
     Outline,
-    /// 需要焦点项支持右侧文档导航/检查器/文档信息侧栏。
+    /// It is necessary for the focus item to support the right-side document navigation/editor/doc information sidebar.
     HasDocumentSidebar,
-    /// 需要焦点项支持正文复制与全选。
+    /// It is necessary for the focus item to support text copy and full selection.
     SelectableText,
-    /// 需要焦点项支持整文档导出（任一导出目标）。
+    /// It is necessary for the focus item to support exporting the entire document (to any target).
     Exportable,
-    /// 需要焦点项支持导出为 HTML。
+    /// It is necessary for the focus item to support export as HTML.
     ExportHtml,
-    /// 需要焦点项支持导出为 PDF。
+    /// The focus item needs to support export as PDF.
     ExportPdf,
-    /// 需要焦点项支持导出为 PNG 图片。
+    /// The focus item needs to support export as a PNG image.
     ExportImage,
-    /// 需要焦点项支持导出为 Typst `.typ` 源码。
+    /// The focus item needs to support exporting as Typst `.typ` source code.
     ExportTypst,
-    /// 需要焦点项支持导出为 SVG。
+    /// The focus item needs to support export as SVG.
     ExportSvg,
-    /// 需要焦点项支持导出为 Markdown `.md`。
+    /// It is necessary for the focus item to support export in Markdown format `.md`.
     ExportMarkdown,
-    /// 需要焦点项支持导出当前选区。
+    /// It is necessary for the focus item to support exporting the current selection.
     ExportableSelection,
-    /// 需要焦点项支持同文档拆分视图。
+    /// It is necessary for the focus item to support splitting the view with the document.
     CanSplitSameDocument,
-    /// 需要焦点项支持多视图模式切换。
+    /// The focus item needs to support switching between multiple views.
     SupportsViewModes,
-    /// 需要焦点项支持拼写检查。
+    /// The focus item needs to support spellcheck.
     SupportsSpellcheck,
-    /// 需要焦点项支持文档/选区格式化且未强制只读。
+    /// The focus item must support document/selection formatting, and it should not be forced to read-only status.
     SupportsFormatting,
-    /// 需要焦点项支持代码/标题折叠。
+    /// It is necessary for the focus item to support code/heading folding.
     SupportsFolding,
-    /// 始终不可用（供插件显式声明禁用态菜单条目）。
+    /// Always unavailable (used by plugins to explicitly declare menu items as disabled).
     Never,
 }
 
 impl CommandCapabilityRequirement {
-    /// 依据当前焦点 `PaneItemHandle::capabilities(cx)` 动态判定命令是否可用。
+    /// Dynamically determine whether the command is available based on the current focus `PaneItemHandle::capabilities(cx)`.
     #[must_use]
     pub const fn is_satisfied_by(self, capabilities: DocumentCapabilities) -> bool {
         match self {
@@ -107,7 +109,7 @@ impl CommandCapabilityRequirement {
     }
 }
 
-/// 窗口级壳层动作（非单文档语义命令）。
+/// Window-level shell actions (non-single document semantic commands).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShellChromeAction {
     SplitRight,
@@ -123,14 +125,14 @@ pub enum ShellChromeAction {
     Custom(SharedString),
 }
 
-/// 命令面板条目触发的目标动作：文档命令或窗口壳层动作。
+/// The target action triggered by the command panel entry: either a document command or a window shell action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaletteAction {
     Document(DocumentCommand),
     Shell(ShellChromeAction),
 }
 
-/// 单条命令面板静态描述符。
+/// Static description of a single command panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaletteCommandDescriptor {
     pub id: SharedString,
@@ -142,13 +144,13 @@ pub struct PaletteCommandDescriptor {
     pub requirement: CommandCapabilityRequirement,
     pub action: PaletteAction,
     pub danger: bool,
-    /// 可选所属插件 ID；命中禁用插件集合时从命令面板剔除并阻止执行。
+    /// Optional plugin ID. If the plugin is found to be banned, it will be removed from the command panel and its execution will be prevented.
     pub plugin_id: Option<SharedString>,
-    /// 限定可见的格式列表；为空表示对全部格式可见。
+    /// List of formats that are visible only to certain users; leaving this field empty means all formats are visible to everyone.
     pub format_ids: Vec<FormatId>,
 }
 
-/// 结合焦点项能力解析后的运行时命令条目。
+/// Runtime command entries analyzed in conjunction with the focus items' capabilities.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedPaletteCommand {
     pub descriptor: PaletteCommandDescriptor,
@@ -156,7 +158,7 @@ pub struct ResolvedPaletteCommand {
 }
 
 impl ResolvedPaletteCommand {
-    /// 转换为 `OverlayStack` 可承载的 `OverlayMenuEntry` 快照。
+    /// Convert to a `OverlayMenuEntry` snapshot that can be carried by `OverlayStack`.
     #[must_use]
     pub fn to_overlay_entry(&self) -> OverlayMenuEntry {
         OverlayMenuEntry {
@@ -173,7 +175,7 @@ impl ResolvedPaletteCommand {
     }
 }
 
-/// 依据焦点 `DocumentCapabilities` 解析整份命令目录的启用/禁用状态。
+/// Based on the focus `DocumentCapabilities`, determine the enable/disable status of the entire command directory.
 #[must_use]
 pub fn resolve_palette_commands(
     catalog: &[PaletteCommandDescriptor],
@@ -192,7 +194,7 @@ pub fn resolve_palette_commands(
         .collect()
 }
 
-/// 将插件声明式 `CommandContribution` 转换为命令面板描述符，保留所属插件、格式作用域与能力门禁。
+/// Convert the plugin declarative `CommandContribution` into a command panel descriptor, while retaining the associated plugin, format scope, and capabilities.
 #[must_use]
 pub fn contribution_to_descriptor(contribution: &CommandContribution) -> PaletteCommandDescriptor {
     use gmark_plugin_sdk::contributions::CommandCapability;
@@ -235,9 +237,9 @@ pub fn contribution_to_descriptor(contribution: &CommandContribution) -> Palette
     }
 }
 
-/// 按当前焦点格式、禁用插件集合与贡献注册表综合校验单个命令是否允许展示/执行。
+/// Validate whether a single command can be displayed/executed according to the current focus format, disabling the plugin collection and contributing to the comprehensive validation of the registry.
 ///
-/// 命令面板解析与执行前二次校验共用此单一真值，消除打开面板后禁用插件的竞态窗口。
+/// The single truth value is used for both the validation before parsing the command panel and the validation after execution, thereby eliminating the race condition that occurs when the panel is opened and the plugin is disabled.
 #[must_use]
 pub fn is_descriptor_visible_for_policy(
     descriptor: &PaletteCommandDescriptor,
@@ -265,7 +267,7 @@ pub fn is_descriptor_visible_for_policy(
         || format_id.is_some_and(|fmt| descriptor.format_ids.contains(fmt))
 }
 
-/// 按焦点格式、禁用插件集合与能力校验单个命令当下是否真正可执行。
+/// Validate whether a single command can actually be executed based on the focus format, disabled plugin collection, and other validation criteria.
 #[must_use]
 pub fn is_descriptor_allowed(
     descriptor: &PaletteCommandDescriptor,
@@ -278,7 +280,7 @@ pub fn is_descriptor_allowed(
         && descriptor.requirement.is_satisfied_by(capabilities)
 }
 
-/// 按焦点格式与禁用插件集合过滤并解析命令目录（不含外部贡献与片段）。
+/// Filter and parse command directories based on the focus format and disabled plugin settings (excluding external contributions and segments).
 #[must_use]
 pub fn resolve_palette_commands_for_format(
     catalog: &[PaletteCommandDescriptor],
@@ -296,10 +298,12 @@ pub fn resolve_palette_commands_for_format(
     )
 }
 
-/// 合并内置目录、插件命令贡献与片段命令，并按当前格式、插件启停与文档能力统一解析。
+/// Merge the functionality of built-in directories, plugin commands, and segment commands. Ensure that all these elements are parsed consistently according to the current format, along with the activation and deactivation mechanisms of plugins, as well as other relevant documentation details.
 ///
-/// 同 ID 去重时优先保留内置目录项（拥有更完整的本地化描述、图标与能力门禁），
-/// 但若对应命令在贡献注册表中所属插件被禁用，则仍会被统一剔除。
+/// When deduplicating with the same ID, the built-in directory items are prioritized (they have
+/// more complete localized descriptions, icons, and capabilities related to the gate). However, if
+/// the corresponding command belongs to a plugin that is disabled in the contribution registry, it
+/// will still be removed uniformly.
 #[must_use]
 pub fn merge_and_resolve_palette_commands(
     base_catalog: &[PaletteCommandDescriptor],
@@ -345,7 +349,7 @@ pub fn merge_and_resolve_palette_commands(
     resolved
 }
 
-/// 对已解析命令执行不区分大小写的前缀/子串/子序列打分过滤，可用项优先于同分禁用项。
+/// It filters out commands whose prefixes/substrings/subsequences are not case-sensitive. Items that meet these criteria will be given higher priority over those with the same score but different prefixes/substrings/subsequences.
 #[must_use]
 pub fn filter_resolved_commands(commands: &[ResolvedPaletteCommand], query: &str) -> Vec<usize> {
     let trimmed = query.trim();
@@ -367,7 +371,7 @@ pub fn filter_resolved_commands(commands: &[ResolvedPaletteCommand], query: &str
     matches.into_iter().map(|(index, _)| index).collect()
 }
 
-/// 通用大小写不敏感模糊匹配打分，供命令面板与 QuickOpen 共用。
+/// It uses a case-insensitive fuzzy matching algorithm, which is shared between the command panel and QuickOpen.
 #[must_use]
 pub fn fuzzy_match_score(haystack: &str, query: &str) -> Option<i64> {
     if query.is_empty() {
@@ -405,7 +409,7 @@ pub fn fuzzy_match_score(haystack: &str, query: &str) -> Option<i64> {
     None
 }
 
-/// 读取 `gmark-i18n` 内置 `typst_export` 分组文案（进程级 `OnceLock` 缓存，零重复解析）。
+/// Read the built-in `typst_export` group text for `gmark-i18n` (at the process-level `OnceLock` cache, with zero duplicate parsing).
 #[must_use]
 pub(crate) fn typst_export_i18n(strings: &I18nStrings, key: &str) -> String {
     static EN_BUNDLE: OnceLock<Arc<TranslationBundle>> = OnceLock::new();

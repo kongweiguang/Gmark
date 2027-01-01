@@ -5,7 +5,7 @@ use super::*;
 /// Builds a valid transaction layout so result/log tests exercise the same
 /// path validation that protects production helper persistence.
 fn persistence_plan(root: &Path) -> ApplyPlanV2 {
-    // 解析 macOS `/var` -> `/private/var` 等系统临时目录别名，确保测试覆盖事务内真实链接校验。
+    // Parse system temporary directory aliases such as macOS `/var` -> `/private/var`, to ensure that test coverage includes real link validation within transactions.
     #[cfg(unix)]
     let canonical = fs::canonicalize(root).expect("canonical temporary root");
     #[cfg(unix)]
@@ -106,7 +106,7 @@ fn reporting_a_failure_does_not_replay_an_existing_terminal_result() {
 
 #[test]
 fn execution_claim_makes_a_transaction_single_use_without_a_result() {
-    // 结果盘故障不能成为重跑安装器的旁路，因此 durable claim 必须独立于 result.json 生效。
+    // Since disk failures cannot be used as a reason to rerun the installer, the durable claim must work independently of result.json.
     let root = tempfile::tempdir().expect("temporary update root");
     let plan = persistence_plan(root.path());
 
@@ -122,7 +122,7 @@ fn execution_claim_makes_a_transaction_single_use_without_a_result() {
 
 #[test]
 fn committed_platform_failure_is_manual_and_never_retryable() {
-    // 提交后的同步/校验错误必须保留新版并引导人工处理，不能让客户端重新执行同一安装。
+    // Any synchronization/validate errors after submission must be addressed by using the new version, and manual intervention should be taken. The client should not be allowed to re-perform the same installation process.
     let root = tempfile::tempdir().expect("temporary update root");
     let plan = persistence_plan(root.path());
     let platform = PlatformInstallFailure::committed_or_unknown("post-commit validation failed");

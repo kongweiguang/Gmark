@@ -18,7 +18,7 @@ use gpui::{AppContext as _, WindowHandle};
 
 const STARTUP_RESTORE_DEADLINE: Duration = Duration::from_secs(30);
 
-/// 在新工作台窗口创建时同步一次系统视觉偏好，确保高对比度/降动效生效。
+/// Synchronize system visual preferences once when a new workbench window is created, ensuring high contrast/reduced motion take effect.
 fn install_system_theme_observer(cx: &mut App) {
     cx.observe_new::<Workbench>(|_, window, cx| {
         if window.is_some() && cx.try_global::<VisualPreferencesManager>().is_some() {
@@ -41,7 +41,7 @@ struct SingleInstanceState {
 #[cfg(any(target_os = "windows", unix))]
 impl Global for SingleInstanceState {}
 
-// 原因：统一把 CLI 相对路径转换为进程工作目录下的绝对路径，避免平台窗口打开分支各自解释路径。
+// Rationale: uniformly convert CLI relative paths to absolute paths under the process working directory, avoiding each platform window-open branch interpreting paths on its own.
 fn absolute_input_path(path: PathBuf) -> PathBuf {
     if path.is_absolute() {
         return path;
@@ -52,8 +52,8 @@ fn absolute_input_path(path: PathBuf) -> PathBuf {
 }
 
 #[cfg(any(target_os = "windows", unix))]
-// 原因：单实例转发复用统一路径路由入口，确保目录与目录+文件组合与首次 CLI 启动语义一致。
-/// 非空路径打开成功后同步协调外部打开状态，避免后台恢复覆盖用户新目标。
+// Rationale: single-instance forwarding reuses the unified path-routing entry, ensuring directory and directory+file combinations match first-CLI-launch semantics.
+/// After a non-empty path opens successfully, synchronously coordinate external-open state, preventing background restoration from overwriting the user's new target.
 fn handle_instance_message(
     cx: &mut App,
     message: single_instance::InstanceMessage,
@@ -80,8 +80,8 @@ struct PreparedStartupState {
     recent_file: Option<PathBuf>,
 }
 
-/// 读取启动所需的历史路径时复用配置层的固定上限，避免损坏的历史文件把恢复
-/// worker 变成无界内存读取；历史文件本身仍由普通文件打开任务负责真正的 probe/read。
+/// When reading history paths needed at startup, reuse the config layer's fixed cap, preventing a corrupted history file from turning the recovery
+/// worker into an unbounded memory read; history files themselves are still genuinely probed/read by the normal file-open task.
 fn first_existing_recent_markdown_file_bounded() -> Option<PathBuf> {
     gmark_config::read_recent_files()
         .ok()?
@@ -89,7 +89,7 @@ fn first_existing_recent_markdown_file_bounded() -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// 在 GPUI 建立前读取并归一化偏好，保持首个 UI 回调只做内存初始化和窗口工作。
+/// Read and normalize preferences before GPUI is established, keeping the first UI callback doing only in-memory initialization and window work.
 fn load_preferences_before_gpui() -> crate::preferences::AppPreferences {
     match std::thread::spawn(config::load_or_create_app_preferences).join() {
         Ok(Ok(preferences)) => preferences,
@@ -104,8 +104,8 @@ fn load_preferences_before_gpui() -> crate::preferences::AppPreferences {
     }
 }
 
-/// 在后台完成 recovery journal、恢复文本、工作区会话和最近文件的读取，
-/// 让 GPUI 线程只接收已经准备好的 lease；失败分支保留可继续操作的空窗口。
+/// Complete recovery journal, recovery text, workspace session, and recent-file reads in the background,
+/// so the GPUI thread only receives ready-made leases; failure branches keep a usable empty window.
 fn prepare_startup_state(
     service: DocumentService,
     startup_open: config::StartupOpenPreference,
@@ -214,7 +214,7 @@ fn prepare_startup_state(
     }
 }
 
-/// 只在 GPUI 线程安装后台准备结果，并先安排 session/recent 的增量窗口。
+/// Install background-prepared results only on the GPUI thread, scheduling incremental session/recent windows first.
 fn install_prepared_startup_state(
     cx: &mut App,
     prepared: PreparedStartupState,
@@ -270,14 +270,14 @@ fn install_prepared_startup_state(
     }
 }
 
-/// 恢复已经创建了替代窗口后才移除占位首帧，失败或超时仍保留可交互窗口。
+/// Remove the placeholder first frame only after restoration has created a replacement window; failure or timeout keeps an interactive window.
 fn remove_startup_first_frame(cx: &mut App, first_frame: Option<WindowHandle<Workbench>>) {
     let _ = DesktopComposition::retire_untouched_placeholder_window(cx, first_frame);
 }
 
-/// 启动阶段占位首帧与外部打开事件的共享状态：
-/// 当 Finder `on_open_urls` 或单实例转发先于后台 session 恢复到达时，
-/// 标记 `external_opened = true` 并关闭未触碰的空白首帧，防止旧 session/recent 窗口覆盖用户显式打开的目标。
+/// Shared state between the startup placeholder first frame and external open events:
+/// when Finder `on_open_urls` or single-instance forwarding arrives before background session restoration,
+/// mark `external_opened = true` and close the untouched blank first frame, preventing old session/recent windows from overriding the user's explicit open target.
 #[derive(Default)]
 struct StartupRestoreState {
     placeholder: Option<WindowHandle<Workbench>>,
@@ -286,7 +286,7 @@ struct StartupRestoreState {
 }
 
 impl StartupRestoreState {
-    /// 记录外部打开并只取出一次占位句柄，后续恢复不得再次关闭用户已经接管的窗口。
+    /// Record the external open and take the placeholder handle only once; later restoration must not close a window the user has already taken over.
     fn take_external_open_placeholder(&mut self) -> Option<WindowHandle<Workbench>> {
         self.external_opened = true;
         self.external_open_flag.store(true, Ordering::Release);
@@ -294,8 +294,8 @@ impl StartupRestoreState {
     }
 }
 
-/// 若冷启动创建的占位首帧仍为空白未修改态，则在 Finder `on_open_urls` 或单实例转发成功打开目标后移除，
-/// 同时抑制尚未落地的旧 session/recent 恢复（不抑制未保存崩溃恢复），避免双重窗口或覆盖目标。
+/// If the placeholder first frame created at cold start is still blank and unmodified, remove it after Finder `on_open_urls` or single-instance forwarding successfully opens the target,
+/// while suppressing not-yet-landed old session/recent restoration (but not unsaved crash recovery), avoiding duplicate windows or overriding the target.
 fn mark_external_open_and_remove_placeholder(
     cx: &mut App,
     state: &std::cell::RefCell<StartupRestoreState>,
@@ -306,8 +306,8 @@ fn mark_external_open_and_remove_placeholder(
     }
 }
 
-/// 立即创建首帧，再以后台任务恢复文件、journal 和 workspace session；超过
-/// deadline 的代次只留下首帧，不再把迟到 lease 安装到窗口树。
+/// Create the first frame immediately, then restore files, journals, and the workspace session via background tasks; generations exceeding
+/// the deadline keep only the first frame and never install late leases into the window tree.
 fn schedule_startup_restore(
     cx: &mut App,
     startup_open: config::StartupOpenPreference,
@@ -364,7 +364,7 @@ fn schedule_startup_restore(
     .detach();
 }
 
-/// 只有启动确认已经安全落盘后才绑定终态监听，避免无效 capability 让新进程永久轮询不存在的事务结果。
+/// Bind terminal-state listening only after the startup acknowledgement is safely persisted, avoiding an invalid capability making the new process poll forever for a non-existent transaction result.
 fn acknowledge_relaunched_update(
     acknowledgement: &Path,
     capability: Option<&str>,
@@ -388,7 +388,7 @@ fn acknowledge_relaunched_update(
     acknowledgement.parent().map(Path::to_path_buf)
 }
 
-/// 解析进程参数并启动 GPUI 应用、全局组合根、平台监听与初始窗口恢复。
+/// Parse process arguments and start the GPUI application, global composition root, platform listeners, and initial window restoration.
 pub(crate) fn run_app() {
     if let Err(error) = crash_report::install() {
         eprintln!("failed to initialize local crash reporting: {error:#}");
@@ -495,7 +495,7 @@ pub(crate) fn run_app() {
                 theme_manager.set_pack_dirs(Some(dirs.themes_dir()), Some(dirs.styles_dir()));
             });
         }
-        // 进程级只读渲染状态（折叠/列宽与有界资产预算）来自 `gmark-plugin-markdown`。
+        // Process-wide read-only rendering state (folding/column widths and bounded asset budgets) comes from `gmark-plugin-markdown`.
         cx.set_global(gmark_plugin_markdown::SharedMarkdownViewState::default());
         cx.set_global(gmark_plugin_markdown::SharedRenderAssetManager::default());
         crate::platform::visual_preferences::init_platform(cx, preferences.visual_accessibility);
@@ -553,7 +553,7 @@ pub(crate) fn run_app() {
             while let Some(paths) = open_file_rx.next().await {
                 let state = std::rc::Rc::clone(&startup_state);
                 cx.update(move |cx| {
-                    // 批量经统一入口路由，兼容 Finder 双击文件、拖拽目录到 Dock 以及目录+文件混合打开。
+                    // Route batches through the unified entry, compatible with Finder double-clicking files, dragging directories onto the Dock, and mixed directory+file opens.
                     let opened = app_menu::open_input_paths_in_windows(cx, &paths);
                     if opened {
                         mark_external_open_and_remove_placeholder(cx, state.as_ref());

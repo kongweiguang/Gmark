@@ -560,7 +560,7 @@ fn v2_active_transaction(updates_root: &Path) -> PathBuf {
 }
 
 #[cfg(not(target_os = "macos"))]
-// 原因：仅非 macOS 的安装路径夹具需要篡改计划，以验证绑定校验拒绝伪造内容。
+// Reason: Only the installation path fixtures that are not based on macOS require a tampering plan to verify that the binding validation rejects forged content.
 fn rewrite_v2_plan(transaction: &Path, plan: &ApplyPlanV2) {
     std::fs::write(
         transaction.join(ApplyPlanV2::PLAN_FILE_NAME),

@@ -7,18 +7,18 @@ impl PaneItemHandle for ConflictDiffPaneItem {
         self.item_id
     }
 
-    /// 借用现有非文档工具页格式，让顶栏自动隐藏与 Diff 无关的格式菜单；
-    /// 条目识别由 `is_conflict_diff_item` 的登记表负责，不依赖此格式值。
+    /// Borrows an existing non-document tool-page format so the top bar automatically hides format menus
+    /// unrelated to Diff; item identification is handled by the registry in `is_conflict_diff_item`, not by this format value.
     fn format_id(&self) -> FormatId {
         FormatId::SETTINGS
     }
 
-    /// 不返回目标路径，防止工作区“按路径打开”把原文档请求误路由到 Diff 标签。
+    /// Returns no target path, preventing workspace "open by path" from misrouting original-document requests to the Diff tab.
     fn file_path(&self, _cx: &App) -> Option<PathBuf> {
         None
     }
 
-    /// 独立 Diff 标签不是共享文档视图，不持租约、不参与多视图计数与恢复清理。
+    /// The standalone Diff tab is not a shared-document view: it holds no lease and takes no part in multi-view counting or restore cleanup.
     fn shared_document_id(&self, _cx: &App) -> Option<DocumentId> {
         None
     }
@@ -228,8 +228,9 @@ impl PaneItemHandle for ConflictDiffPaneItem {
 }
 
 impl Render for ConflictDiffTabView {
-    /// 渲染完整 Diff 标签：顶部只保留一组轻量工具（宽窗单行左右分组、窄窗合理换行），
-    /// 主体按实测窗格宽切换左右对照或行内增删，全部颜色/字号来自现有主题令牌。
+    /// Renders the full Diff tab: a single lightweight toolbar at the top (single-row left/right groups in wide
+    /// windows, sensible wrapping in narrow ones), with the body switching between side-by-side comparison and
+    /// inline add/delete by measured pane width; all colors and font sizes come from existing theme tokens.
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<ThemeManager>().current_arc();
         let wb = &theme.colors.workbench;
@@ -314,9 +315,10 @@ impl Render for ConflictDiffTabView {
 }
 
 impl ConflictDiffTabView {
-    /// 顶部工具条：去掉重复文件名，宽窗单行左右分组（导航/块动作归左、重比较/唯一主保存归右），
-    /// 窄窗拆成两行并按可用宽度换行；状态徽标保持小字克制，主操作始终只有一个。
-    // 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
+    /// Top toolbar: drops the duplicate file name, groups left/right in a single wide row (navigation/block actions
+    /// on the left, re-compare and the sole primary save on the right), and splits into two wrapping rows in narrow
+    /// windows; status badges stay small and restrained, with only one primary action at all times.
+    // Reason: the call boundary needs state and context passed separately; remove once the parameters converge into a stable context object.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_toolbar(
         &self,
@@ -403,8 +405,9 @@ impl ConflictDiffTabView {
                     .child(count_label),
             );
         }
-        // 草稿脏状态由 Tab 蓝点与结果编辑器直接呈现，工具条不再插入“草稿已改”文本，
-        // 避免首次选择/键入时徽标撑开左组导致按钮和鼠标命中位置横向位移。
+        // Draft dirty state is shown directly by the tab's blue dot and the result editor; the toolbar no longer
+        // inserts "draft changed" text, avoiding a badge widening the left group on first selection/typing and
+        // shifting buttons and mouse hit positions horizontally.
         if self.model.is_stale() {
             left = left.child(
                 div()
@@ -527,8 +530,9 @@ impl ConflictDiffTabView {
             .into_any_element()
     }
 
-    /// 逐块选择按钮组：选中项用次级描边与勾选图标，未选项保持幽灵样式，
-    /// 禁用时只显灰且不进入 Tab 循环；所有动作只更新草稿，不直接写盘。
+    /// Per-block choice button group: selected items use a secondary outline and check icon, unselected items stay
+    /// ghost-styled, and disabled items are grayed out and excluded from the Tab cycle; all actions only update
+    /// the draft and never write to disk directly.
     pub(super) fn render_choice_buttons(
         &self,
         theme: &Theme,

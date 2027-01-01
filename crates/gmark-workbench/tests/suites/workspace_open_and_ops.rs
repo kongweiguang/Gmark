@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `S2-WB-Workspace` 核心 GPUI 集成测试（文件打开路由 BUG-03、零字节新建、空白区右键隔离与大纲派发）。
+//! `S2-WB-Workspace` core GPUI integration tests (file open-routing BUG-03, zero-byte file creation, blank-area right-click isolation, and outline dispatch).
 
 use crate::common;
 
@@ -353,7 +353,7 @@ fn bug03_workspace_click_enter_and_drop_reuse_tab_with_single_watcher(cx: &mut T
     });
     assert_eq!(service.watcher_count(), 1);
 
-    // 1. 焦点在右窗格时点击已打开的 note.md -> 复用左窗格原 Tab 且不新建 watcher。
+    // 1. With focus on the right pane, clicking the already-open note.md reuses the original tab in the left pane without creating a new watcher.
     visual_cx.update(|window, cx| {
         let row = sidebar
             .read(cx)
@@ -375,7 +375,7 @@ fn bug03_workspace_click_enter_and_drop_reuse_tab_with_single_watcher(cx: &mut T
                 Some(note_tab)
             );
         });
-        // 2. 切回右窗格并通过键盘移动+回车打开 data.json，走统一 OpenRouter。
+        // 2. Switch back to the right pane and open data.json via keyboard move + Enter, going through the unified OpenRouter.
         workbench.update(cx, |wb, cx| {
             wb.focus_pane(pane_right, window, cx).expect("focus right");
         });
@@ -393,7 +393,7 @@ fn bug03_workspace_click_enter_and_drop_reuse_tab_with_single_watcher(cx: &mut T
     visual_cx.run_until_parked();
     assert_eq!(service.watcher_count(), 2);
 
-    // 3. 外部拖放 [note.md, dropped.txt]：note.md 复用既有 Tab，dropped.txt 经 OpenRouter 打开。
+    // 3. External drop of [note.md, dropped.txt]: note.md reuses the existing tab, dropped.txt opens via the OpenRouter.
     visual_cx.update(|window, cx| {
         sidebar.update(cx, |view, cx| {
             view.handle_external_drop(vec![note_path.clone(), drop_path.clone()], window, cx);
@@ -434,7 +434,7 @@ fn new_zero_byte_file_and_blank_area_right_click_isolation(cx: &mut TestAppConte
         sidebar.update(cx, |view, cx| {
             view.open_node_context_menu(guide.clone(), false, point(px(10.0), px(12.0)), cx);
             assert!(view.selected_path().is_some_and(|p| paths_match(p, &guide)));
-            // 空白区右键：显式清空旧文件选中，且目标为 BlankArea（不含 Rename/Move/Delete）。
+            // Blank-area right-click: the stale file selection is explicitly cleared, and the target is BlankArea (no Rename/Move/Delete).
             view.open_blank_area_context_menu(point(px(30.0), px(200.0)), cx);
             assert!(view.selected_path().is_none());
             let menu = view.context_menu().expect("blank menu");

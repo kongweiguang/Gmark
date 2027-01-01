@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! BUG-05 与 BUG-07 回归测试及 `window.defer` 防重入事件通道测试：
-//! - `Find` / `Replace` / `GoToLine` 精准路由到当前焦点窗格，对非焦点窗格零副作用（BUG-05）；
-//! - 双 Markdown 分屏通过 `fork_view` 共享文档但在多次渲染与焦点切换后保持各自独立 `view_mode`（BUG-07）；
-//! - 子视图经 `Workbench::enqueue_item_event` 通过 `window.defer` 异步联动壳层。
+//! BUG-05 and BUG-07 regression tests plus `window.defer` anti-reentrancy event-channel tests:
+//! - `Find` / `Replace` / `GoToLine` route precisely to the currently focused pane with zero side effects on unfocused panes (BUG-05);
+//! - A dual Markdown split sharing a document via `fork_view` keeps independent `view_mode` per view across repeated renders and focus switches (BUG-07);
+//! - Child views drive shell coordination asynchronously through `Workbench::enqueue_item_event` via `window.defer`.
 
 use crate::common;
 
@@ -95,7 +95,7 @@ fn multi_pane_find_replace_and_go_to_line_route_to_focused_host_pane(cx: &mut Te
         assert!(left_state.received_commands.is_empty());
     }
 
-    // 切回左窗格再派发 Find，仅命中左窗格。
+    // Switch back to the left pane and dispatch Find again: only the left pane is hit.
     visual_cx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.focus_pane(pane_left, window, cx).expect("focus left");
@@ -137,7 +137,7 @@ fn markdown_panes_keep_independent_view_modes_across_renders(cx: &mut TestAppCon
             let (right, _) = wb
                 .split_focused(PaneSplitDirection::Right, true, None, window, cx)
                 .expect("fork right");
-            // 右窗格独立切换到 Live，左窗格保持 Source。
+            // The right pane independently switches to Live while the left pane stays in Source.
             let _ = wb.dispatch_document_command(
                 DocumentCommand::SetViewMode("live".to_owned()),
                 window,
@@ -148,7 +148,7 @@ fn markdown_panes_keep_independent_view_modes_across_renders(cx: &mut TestAppCon
         (left, right, left_item)
     });
 
-    // 触发真实渲染帧与多次焦点来回切换，验证绝不互相广播覆盖 view_mode。
+    // Trigger real render frames and repeated focus switches back and forth; verify view_mode is never broadcast or overwritten across panes.
     visual_cx.run_until_parked();
     visual_cx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {

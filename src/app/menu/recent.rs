@@ -10,8 +10,8 @@ use futures::future::{Either, select};
 
 const RECENT_HISTORY_DEADLINE: Duration = Duration::from_secs(30);
 
-/// 启动菜单先使用空快照，再由 worker 读取有界历史并回到 UI 安装结果。
-// 原因：菜单初始化发生在首帧前，不能让慢盘历史读取占用 GPUI 回调。
+/// The startup menu first uses an empty snapshot, then a worker reads the bounded history and returns to the UI to install results.
+// Rationale: menu initialization happens before the first frame, so slow-disk history reads must not occupy GPUI callbacks.
 pub(crate) fn load_recent_files_in_background(cx: &mut App) {
     cx.spawn(async move |cx| {
         let result = match select(
@@ -39,8 +39,8 @@ pub(crate) fn load_recent_files_in_background(cx: &mut App) {
     .detach();
 }
 
-/// 成功的文件操作把历史读改写交给单独 worker，并以返回快照刷新菜单。
-// 原因：历史文件既可能位于慢盘，也必须在配置层锁住整个读改写事务。
+/// Successful file operations hand history read-modify-write to a dedicated worker and refresh menus with the returned snapshot.
+// Rationale: history files may live on slow disks, and the config layer must lock the entire read-modify-write transaction.
 pub(crate) fn record_recent_file_and_refresh(path: &Path, cx: &mut App) {
     let path = path.to_path_buf();
     cx.spawn(async move |cx| {
@@ -69,8 +69,8 @@ pub(crate) fn record_recent_file_and_refresh(path: &Path, cx: &mut App) {
     .detach();
 }
 
-/// 缺失的历史项在 worker 中移除，保持 UI 提示与持久化清理的先后关系。
-// 原因：即使只是删除一行历史，也会读改写整个文件，不能在菜单动作线程执行。
+/// Missing history entries are removed in the worker, preserving the ordering between UI hints and persistent cleanup.
+// Rationale: even deleting a single history line rewrites the whole file, so it must not run on the menu action thread.
 pub(crate) fn remove_recent_file_and_refresh(path: &Path, cx: &mut App) {
     let path = path.to_path_buf();
     cx.spawn(async move |cx| {

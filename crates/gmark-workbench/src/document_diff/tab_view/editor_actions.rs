@@ -3,8 +3,9 @@
 use super::*;
 
 impl ConflictDiffTabView {
-    /// 处理编辑器委托给宿主的操作（撤销/重做/Enter/剪贴板/行操作）：统一走模型编辑管线并
-    /// 在完成后一次性回写文本与选区，避免 `Entity` 订阅回调重入或手改漏记。
+    /// Handles operations the editor delegates to the host (undo/redo/Enter/clipboard/line operations): all go
+    /// through the unified model edit pipeline and write text and selection back once on completion, avoiding
+    /// re-entry of `Entity` subscription callbacks or missed manual-edit tracking.
     pub(super) fn handle_editor_host_action(
         &mut self,
         action: SourceLineHostAction,
@@ -72,8 +73,8 @@ impl ConflictDiffTabView {
                 });
             }
             SourceLineHostAction::LineOperation(operation) => {
-                // 编辑器的 Tab/Shift+Tab 在 BlockEditor 上下文中先绑定为缩进动作；
-                // 在 Diff 结果编辑区把它们转为工具条焦点循环，避免用户被困在编辑器或误改缩进。
+                // The editor's Tab/Shift+Tab are bound as indent actions in the BlockEditor context;
+                // in the Diff result editing area they become toolbar focus cycling instead, so users are neither trapped in the editor nor accidentally change indentation.
                 match operation {
                     LineOperation::Indent => self.cycle_tab_focus(false, window, cx),
                     LineOperation::Outdent => self.cycle_tab_focus(true, window, cx),
@@ -101,7 +102,7 @@ impl ConflictDiffTabView {
                 self.sync_editor_after_model(Some(caret..caret), cx);
                 cx.notify();
             }
-            // 单个 SourceLine 已含全部硬行；剩余边界/翻页动作不改变草稿，保持 no-op。
+            // A single SourceLine already contains all hard lines; remaining boundary/paging actions do not change the draft and stay no-ops.
             SourceLineHostAction::MoveUp { .. }
             | SourceLineHostAction::MoveDown { .. }
             | SourceLineHostAction::MoveLeftBoundary { .. }
@@ -113,7 +114,7 @@ impl ConflictDiffTabView {
         }
     }
 
-    /// 通过模型执行一次来自编辑器的显式编辑并同步回编辑器与选区，失败时回滚到权威文本。
+    /// Executes one explicit edit from the editor through the model and syncs back to editor and selection, rolling back to the authoritative text on failure.
     pub(super) fn apply_editor_edit(
         &mut self,
         range: Range<usize>,
@@ -138,7 +139,7 @@ impl ConflictDiffTabView {
         cx.notify();
     }
 
-    /// 复制编辑器当前选区到剪贴板；空选区不覆盖剪贴板并返回 false。
+    /// Copies the editor's current selection to the clipboard; an empty selection does not overwrite the clipboard and returns false.
     pub(super) fn copy_editor_selection(
         &self,
         editor: &Entity<SourceLine>,
@@ -160,8 +161,9 @@ impl ConflictDiffTabView {
         true
     }
 
-    /// 触发“合并并保存”：模型通过门禁后冻结绑定与草稿，后台调用端口；结果按保存代次
-    /// 安装，成功自动关闭 Diff 标签并回焦原文档，失败/过期保留草稿与错误。
+    /// Triggers "merge and save": after the model passes the gate, binding and draft are frozen and the port is
+    /// called in the background; the result is installed by save generation — success auto-closes the Diff tab
+    /// and refocuses the original document, failure/staleness keeps the draft and error.
     pub(super) fn request_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(request) = self.model.begin_save() else {
             return;
@@ -182,8 +184,9 @@ impl ConflictDiffTabView {
         task.detach();
     }
 
-    /// 安装保存结果：成功回执刷新为已保存并关闭标签；失败分类记录可重试或过期状态，
-    /// 任何失败都只更新状态和提示，绝不丢弃草稿或自动重排比较。
+    /// Installs the save result: a success receipt refreshes to saved and closes the tab; failure kinds record
+    /// retryable or stale states, and any failure only updates state and hints — never discarding the draft or
+    /// automatically re-arranging the comparison.
     pub(super) fn finish_save(
         &mut self,
         generation: u64,
@@ -210,9 +213,10 @@ impl ConflictDiffTabView {
         }
     }
 
-    /// 保存成功后延后一拍关闭自己并切回仍挂载的原文档标签：当前仍处于视图更新回调内，
-    /// 若立即走 Workbench 关闭路径会再次读取自身 `can_detach` 造成重入 panic，因此先通过
-    /// `window.defer` 退出更新栈，再按正常关闭路径卸载并恢复原稿焦点。
+    /// After a successful save, defers one tick before closing itself and switching back to the still-mounted
+    /// original document tab: we are currently inside the view update callback, and taking the Workbench close
+    /// path immediately would re-read our own `can_detach` and panic from re-entry, so `window.defer` first
+    /// unwinds the update stack before the normal close path unmounts and restores focus to the original.
     pub(super) fn close_tab_and_focus_origin(
         &mut self,
         window: &mut Window,
@@ -251,7 +255,7 @@ impl ConflictDiffTabView {
         });
     }
 
-    /// 对当前活动块应用逐块选择，更新编辑器高亮/光标并同步标签脏点；被拒绝时回滚到权威草稿。
+    /// Applies a per-block choice to the current active block, updating editor highlight/caret and syncing the tab dirty dot; rejected actions roll back to the authoritative draft.
     pub(super) fn apply_block_choice(
         &mut self,
         index: usize,
@@ -271,8 +275,9 @@ impl ConflictDiffTabView {
         cx.notify();
     }
 
-    /// 上下跳转差异块：不循环；窄窗滚动行内差异，宽窗同步把磁盘行与结果编辑器的
-    /// 对应位置滚入视口，避免长文档只移动活动块却看不到任一侧目标。
+    /// Jumps up/down between diff blocks without wrapping; narrow windows scroll the inline diff, wide windows
+    /// also scroll the disk line and the result editor's matching position into view, avoiding long documents
+    /// where only the active block moves while neither side's target is visible.
     pub(super) fn navigate_block(
         &mut self,
         next: bool,
@@ -306,8 +311,9 @@ impl ConflictDiffTabView {
         }
     }
 
-    /// 把结果编辑器滚动到指定硬行附近；只在目标当前不在视口时移动，避免短文档
-    /// 导航时无谓跳动，长文档则以 1/4 视口留白定位，保证软折行后的目标行仍可见。
+    /// Scrolls the result editor near the given hard line; only moves when the target is currently outside the
+    /// viewport, avoiding pointless jumps when navigating short documents, while long documents position with a
+    /// 1/4-viewport margin so the target line stays visible after soft wrapping.
     pub(super) fn scroll_editor_to_line(
         &mut self,
         text: &str,
@@ -378,8 +384,9 @@ impl ConflictDiffTabView {
             .set_offset(gpui::point(px(0.0), px(-desired)));
     }
 
-    /// 从结果编辑器出发按视觉顺序循环 Tab 焦点：编辑器 → 导航/块动作 → 重新比较 → 合并保存；
-    /// 只把当前可用控件放进循环，禁用或不可见的动作自动跳过，避免焦点卡在不存在按钮上。
+    /// Cycles Tab focus from the result editor in visual order: editor -> navigation/block actions ->
+    /// re-compare -> merge-save; only currently available controls enter the cycle, and disabled or invisible
+    /// actions are skipped automatically so focus never gets stuck on a nonexistent button.
     pub(super) fn cycle_tab_focus(
         &mut self,
         backwards: bool,
@@ -401,7 +408,7 @@ impl ConflictDiffTabView {
         cx.notify();
     }
 
-    /// 按当前可见/可用状态构建焦点顺序；编辑器始终在首位，便于从工具栏循环回编辑。
+    /// Builds the focus order by current visibility/availability; the editor always comes first, making it easy to cycle back from the toolbar into editing.
     pub(super) fn tab_focus_cycle_handles(&self, cx: &App) -> Vec<FocusHandle> {
         let mut handles = Vec::new();
         let editor_handle = self
@@ -453,7 +460,7 @@ impl ConflictDiffTabView {
         handles
     }
 
-    /// 重新比较按钮与顶部工具条的启用条件；捕获中与保存中/已保存阶段都不可重复发起。
+    /// Enable condition for the re-compare button and the top toolbar; re-comparison cannot be started again during capture or the saving/saved phases.
     pub(super) fn can_recompare(&self) -> bool {
         !self.model.capture_pending()
             && !matches!(
@@ -462,12 +469,12 @@ impl ConflictDiffTabView {
             )
     }
 
-    /// 判断当前窗格实际宽度是否采用窄窗行内布局；未预绘制前默认宽布局，首帧后按探针修正。
+    /// Determines whether the current pane's actual width uses the narrow inline layout; defaults to wide layout before the first paint and corrects per the probe after the first frame.
     pub(super) fn use_inline_layout(&self) -> bool {
         conflict_diff_uses_inline_layout(self.width_slot.get())
     }
 
-    /// 关闭/分离门禁：保存中禁止关闭避免写盘结果迟到丢失；编辑器存在活动 IME 组合时先完成组合。
+    /// Close/detach gate: closing is forbidden while saving so a late write result is never lost; when the editor has an active IME composition, the composition is finished first.
     pub(super) fn detach_guard(&self, cx: &App) -> DetachGuard {
         if matches!(self.model.save_state(), ConflictDiffSaveState::Saving) {
             return DetachGuard::Saving;
@@ -482,7 +489,7 @@ impl ConflictDiffTabView {
         DetachGuard::Allowed
     }
 
-    /// 脏点变化时才通知 Workbench 重绘，既保持标签脏点及时更新，也避免每次键入重绘整窗壳层。
+    /// Notifies the Workbench to repaint only when the dirty state changes, keeping the tab dirty dot timely without repainting the whole window shell on every keystroke.
     pub(super) fn report_dirty_if_changed(&mut self, cx: &mut Context<Self>) {
         let dirty = self.model.has_unsaved_draft();
         if dirty == self.last_reported_dirty {
@@ -496,14 +503,14 @@ impl ConflictDiffTabView {
 }
 
 impl Focusable for ConflictDiffTabView {
-    /// 标签根焦点句柄供 Workbench 切换标签时聚焦；实际文本输入可点击进入结果编辑器。
+    /// The tab root focus handle, focused by the Workbench when switching tabs; actual text input can click into the result editor.
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
 }
 
 impl Drop for ConflictDiffTabView {
-    /// 释放时同步清理本窗口登记项，避免已关闭标签继续接收陈旧标记或占用弱引用槽位。
+    /// Cleans up this window's registry entry on drop, so a closed tab no longer receives stale marks or occupies weak-reference slots.
     fn drop(&mut self) {
         let window_id = self.window_id;
         let document_id = self.model.request().document_id;
@@ -517,7 +524,7 @@ impl Drop for ConflictDiffTabView {
     }
 }
 
-/// `PaneItemHandle` 包装：只暴露工具标签契约，不参与共享文档租约/会话/路径路由。
+/// `PaneItemHandle` wrapper: exposes only the tool-tab contract and takes no part in shared-document lease/session/path routing.
 pub(super) struct ConflictDiffPaneItem {
     pub(super) item_id: PaneItemId,
     pub(super) view: Entity<ConflictDiffTabView>,

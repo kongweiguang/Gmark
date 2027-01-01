@@ -1,10 +1,12 @@
 // @author kongweiguang
 
-//! 独立冲突 Diff 标签与宿主之间的最小端口：捕获只读比较、一次确认的合并并保存。
+//! Minimal port between the standalone conflict Diff tab and the host: capture a read-only
+//! comparison, then confirm once and merge-and-save.
 //!
-//! 标签本身不直接触碰 `DocumentController`、磁盘或 dirty 真值；B 负责把 A 的冲突快照/
-//! 受保护写盘能力适配成此端口并安装为全局句柄，同时负责入口、确认框与关闭防丢展示。
-//! 这里只保留后台捕获/保存所需的最小类型，避免把 UI 或通用框架塞进端口。
+//! The tab itself never touches `DocumentController`, disk, or the dirty truth directly; B adapts A's
+//! conflict snapshot/protected write capability into this port and installs it as a global handle, while
+//! also owning the entry point, confirmation dialog, and close loss-protection display.
+//! Only the minimal types needed by background capture/save are kept here, so no UI or generic framework leaks into the port.
 
 use std::fmt;
 use std::sync::Arc;
@@ -18,54 +20,57 @@ use super::{
     compute_diff, degraded_oversize_outcome,
 };
 
-/// 宿主必须实现的冲突 Diff 端口；实现内部负责真实线程安全与身份复核，不持有 GPUI 上下文。
+/// The conflict Diff port the host must implement; implementations own real thread safety and identity re-checks internally and hold no GPUI context.
 pub trait ConflictDiffPort: Send + Sync {
-    /// 按冻结请求捕获一次新的“磁盘版本 vs 当前本地编辑”比较。
+    /// Captures a fresh "disk version vs current local edit" comparison for the frozen request.
     ///
-    /// 实现必须从同一目标身份读取本地共享快照与磁盘快照，返回既有 `DiffCapture` 约定
-    /// （`old` 为本地当前编辑、`new` 为磁盘、`target` 为完整绑定）；文件缺失或读取失败返回
-    /// `Err`，由 B 走外删/失败分支，不打开 Diff 标签。不得读取当前焦点标签来定位目标。
+    /// The implementation must read the local shared snapshot and the disk snapshot under the same target
+    /// identity, following the existing `DiffCapture` convention (`old` is the current local edit, `new` is
+    /// disk, `target` is the full binding); a missing file or read failure returns `Err` and B takes the
+    /// externally-deleted/failure branch without opening a Diff tab. The focused tab must not be used to locate the target.
     fn capture(&self, request: &ConflictDiffRequest) -> Result<DiffCapture, String>;
 
-    /// 一次性确认并保存草稿：校验原文档身份/路径/修订/本地身份/磁盘快照身份，写前复核，
-    /// 受保护地写入 `resolved_text` 并让原文档收敛到同一结果；成功后由实现清理 A 的冲突状态。
+    /// Confirms once and saves the draft: validates the original document identity/path/revision/local
+    /// identity/disk snapshot identity, re-checks before writing, writes `resolved_text` with protection,
+    /// and converges the original document to the same result; on success the implementation clears A's conflict state.
     ///
-    /// 任一端在捕获后变化必须返回 `Stale` 且不得先改原文档；写盘/收敛失败返回 `Failed`
-    /// 并保留草稿可重试；两步结果不一致同样按失败返回而不是报告成功。
+    /// If either side changed after capture, return `Stale` without touching the original document first;
+    /// write/convergence failure returns `Failed` while keeping the draft retryable; if the two steps
+    /// disagree, report failure rather than success.
     fn save_resolved(
         &self,
         request: ConflictSaveRequest,
     ) -> Result<ConflictSaveOutcome, ConflictSaveError>;
 }
 
-/// 合并并保存请求：冻结捕获时目标绑定、本地快照身份与当前草稿全文。
+/// Merge-and-save request: the frozen target binding from capture time, the local snapshot identity, and the current full draft text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictSaveRequest {
-    /// 捕获时冻结的目标绑定（文档身份、路径、基线修订、磁盘身份）。
+    /// Target binding frozen at capture time (document identity, path, baseline revision, disk identity).
     pub target: MergeTarget,
-    /// 捕获时本地快照身份；与 `target` 一起供端口在写前核验原文档未被替换。
+    /// Local snapshot identity at capture time; together with `target`, lets the port verify before writing that the original document was not replaced.
     pub local_identity: FileIdentity,
-    /// 当前可编辑草稿全文（规范 LF）；由 A 的保存格式快照恢复原 BOM/行尾/编码。
+    /// Current editable full draft text (normalized LF); A's saved-format snapshot restores the original BOM/line endings/encoding.
     pub resolved_text: String,
 }
 
-/// 保存成功回执：仅携带实际收敛后的修订，供状态机标记已保存并允许关闭。
+/// Save-success receipt: carries only the revision actually converged to, letting the state machine mark saved and allow closing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictSaveOutcome {
     pub saved_revision: DocumentRevision,
 }
 
-/// 保存失败分类；两类都保留草稿，但 Stale 禁止用旧绑定重试，Failed 允许重试或重新比较。
+/// Save-failure classification; both kinds keep the draft, but `Stale` forbids retrying with the old binding while `Failed` allows retrying or re-comparing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConflictSaveError {
-    /// 目标文档、路径、修订、磁盘快照或本地身份已变化：拒绝旧操作并要求重新比较。
+    /// Target document, path, revision, disk snapshot, or local identity has changed: reject the stale operation and require re-comparison.
     Stale { message: String },
-    /// 写盘/收敛失败：保留草稿与失败原因，可重试（下次仍由端口复核绑定）。
+    /// Write/convergence failure: keeps the draft and failure reason; retryable (the port re-checks the binding on the next attempt).
     Failed { message: String },
 }
 
 impl fmt::Display for ConflictSaveError {
-    /// 输出稳定可读原因，便于界面在保留草稿的同时直接提示失败来源。
+    /// Outputs a stable readable reason so the UI can show the failure source directly while keeping the draft.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Stale { message } | Self::Failed { message } => formatter.write_str(message),
@@ -75,26 +80,26 @@ impl fmt::Display for ConflictSaveError {
 
 impl std::error::Error for ConflictSaveError {}
 
-/// 安装到 GPUI 全局的独立冲突 Diff 端口句柄；与 `ConflictHostHandle` 共享同一宿主安全核心。
+/// Standalone conflict Diff port handle installed as a GPUI global; shares the same host safety core as `ConflictHostHandle`.
 #[derive(Clone)]
 pub struct ConflictDiffPortHandle {
     host: Arc<dyn ConflictDiffPort>,
 }
 
 impl ConflictDiffPortHandle {
-    /// 包装宿主适配器；可在组合根与无头测试中注入脚本化端口。
+    /// Wraps the host adapter; scripted ports can be injected in composition roots and headless tests.
     #[must_use]
     pub fn new(host: Arc<dyn ConflictDiffPort>) -> Self {
         Self { host }
     }
 
-    /// 返回底层只读端口引用，供视图在同一线程读取元信息。
+    /// Returns the underlying read-only port reference so the view can read metadata on the same thread.
     #[must_use]
     pub fn host(&self) -> &dyn ConflictDiffPort {
         self.host.as_ref()
     }
 
-    /// 返回共享端口引用，供后台捕获/保存任务捕获，避免 UI 线程被同步 IO 阻塞。
+    /// Returns a shared port reference for background capture/save tasks, avoiding blocking the UI thread with synchronous IO.
     #[must_use]
     pub fn host_arc(&self) -> Arc<dyn ConflictDiffPort> {
         Arc::clone(&self.host)
@@ -103,15 +108,16 @@ impl ConflictDiffPortHandle {
 
 impl gpui::Global for ConflictDiffPortHandle {}
 
-/// 从全局句柄读取当前端口；未安装时返回 `None`，由打开入口显式报错而不静默降级。
+/// Reads the current port from the global handle; returns `None` when not installed, letting the open entry report the error explicitly instead of silently degrading.
 #[must_use]
 pub(crate) fn current_conflict_diff_port(cx: &gpui::App) -> Option<Arc<dyn ConflictDiffPort>> {
     cx.try_global::<ConflictDiffPortHandle>()
         .map(ConflictDiffPortHandle::host_arc)
 }
 
-/// 用既有纯差异预算计算捕获输出：宿主已给出超限摘要时直接生成只读降级结果，否则走
-/// `compute_diff`；取消/内部错误显式返回，避免把半成品差异当成可比较结果安装。
+/// Computes capture output with the existing pure diff budget: if the host already supplied an over-budget
+/// summary, produce the read-only degraded outcome directly; otherwise run `compute_diff`. Cancellation/internal
+/// errors are returned explicitly so a half-finished diff is never installed as a comparable result.
 pub(crate) fn compute_conflict_outcome(capture: &DiffCapture) -> Result<DiffOutcome, String> {
     if let Some(outcome) = degraded_oversize_outcome(capture) {
         return Ok(outcome);

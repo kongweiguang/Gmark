@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 相同文本必须无差异块、摘要完整且全本地选择不产生任何写回编辑。
+/// Identical text must produce no diff blocks and a complete summary, and selecting all-local produces no write-back edits.
 #[test]
 fn identical_text_is_noop_and_keeps_original_bytes() {
     let text = "第一行\r\nsecond\nkeep\r";
@@ -27,7 +27,7 @@ fn identical_text_is_noop_and_keeps_original_bytes() {
     assert_eq!(draft.merged_text, text);
 }
 
-/// 行差异与合并选择必须保留 CRLF、LF、混合行尾，替换单行时不改写相邻行尾。
+/// Line diffs and merge selections must preserve CRLF, LF, and mixed line endings; replacing a single line must not rewrite adjacent line endings.
 #[test]
 fn line_diff_and_merge_preserve_mixed_line_endings() {
     let old = "alpha\r\nbeta\nkeep\r\ngamma";
@@ -70,7 +70,7 @@ fn line_diff_and_merge_preserve_mixed_line_endings() {
     assert_eq!(apply_transaction(old, &transaction), new);
 }
 
-/// 仅行尾变化也必须成为可比较差异，选择任一侧都保持该侧原始终止符字节。
+/// Line-ending-only changes must still be comparable diffs, and selecting either side keeps that side's original terminator bytes.
 #[test]
 fn line_ending_only_change_preserves_selected_ending() {
     let old = "a\r\nb\r\n";
@@ -111,7 +111,7 @@ fn line_ending_only_change_preserves_selected_ending() {
     assert_eq!(keep_both.merged_text, "a\r\na\nb\r\n");
 }
 
-/// 英文词级差异按词与标点切分并保留未变上下文，而不是把整行标为替换。
+/// English word-level diffs split by words and punctuation while preserving unchanged context, rather than marking the whole line as replaced.
 #[test]
 fn word_diff_highlights_changed_words_inside_line() {
     let old = "The quick brown fox jumps.\r\n";
@@ -148,7 +148,7 @@ fn word_diff_highlights_changed_words_inside_line() {
     }));
 }
 
-/// 中文连续文本必须按字符切分并高亮实际变化字符，同时保留相同前缀和英文词。
+/// Continuous Chinese text must split per character and highlight the actually changed characters while preserving shared prefixes and English words.
 #[test]
 fn chinese_diff_highlights_character_level_changes() {
     let old = "你好世界，欢迎使用 GMark 文档对比。\r\n";
@@ -166,7 +166,7 @@ fn chinese_diff_highlights_character_level_changes() {
         .map(|(_, old_text, new_text)| (old_text.as_str(), new_text.as_str()))
         .collect();
     assert!(changed.contains(&("世界", "朋友")));
-    // “对比”与“比较”共享“比”字；字符级差异应只删除/插入不同字而不是整词改写。
+    // Two near-identical words share one character; character-level diffing should only delete/insert the differing characters instead of rewriting whole words.
     assert!(spans.iter().any(|(kind, old_text, new_text)| {
         *kind == InlineSpanKind::Delete && old_text == "对" && new_text.is_empty()
     }));
@@ -208,7 +208,7 @@ fn chinese_diff_highlights_character_level_changes() {
     );
 }
 
-/// 多块差异的导航、块类型与行/字节范围应精确对应插入、删除和修改。
+/// Multi-block diff navigation, block types, and line/byte ranges must precisely correspond to insertions, deletions, and modifications.
 #[test]
 fn blocks_navigation_and_insert_modify_ranges() {
     let old = "a\nb\nc\nd\ne\n";
@@ -263,7 +263,7 @@ fn blocks_navigation_and_insert_modify_ranges() {
     assert_inline_covers(third, old, new);
 }
 
-/// 纯删除块在旧侧携带完整删除范围和行范围，在新侧落在删除点空范围。
+/// Pure deletion blocks carry the full deletion range and line range on the old side, landing as an empty range at the deletion point on the new side.
 #[test]
 fn deleted_block_has_empty_new_range_at_boundary() {
     let old = "a\r\nb\r\nc";
@@ -291,7 +291,7 @@ fn deleted_block_has_empty_new_range_at_boundary() {
     assert_eq!(draft.edits.len(), 1);
 }
 
-/// 按块选择本地、传入或两者时，只生成变化块的最小编辑且不发明分隔符。
+/// When selecting local, incoming, or both per block, only minimal edits for the changed blocks are generated without inventing separators.
 #[test]
 fn block_selection_builds_minimal_preview_without_touching_equal_source() {
     let old = "a\r\nb\nc\rd";
@@ -344,7 +344,7 @@ fn block_selection_builds_minimal_preview_without_touching_equal_source() {
     );
 }
 
-/// 共享文档合并计划要绑定原快照与目标身份，确认后产出单事务与可用的选区映射。
+/// A shared-document merge plan must bind the original snapshot and target identity, producing a single transaction and a usable selection mapping after confirmation.
 #[test]
 fn merge_plan_confirms_single_transaction_and_maps_selection() {
     let document_id = DocumentId::new();

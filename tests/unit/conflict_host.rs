@@ -30,7 +30,7 @@ use super::{
 
 type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 
-/// 用无文件监视器的应用文档服务构造根服务，避免后台 watcher 抢跑测试中的同步冲突动作。
+/// Use the application documentation service with no-file monitoring mechanism to create the root service. This helps prevent synchronization conflicts during testing, as the background watcher cannot interfere with these processes.
 fn test_service() -> DocumentService {
     let inner = gmark_application::DocumentService::with_ports(
         Arc::new(gmark_application::NoopFileWatcherPort),
@@ -42,7 +42,7 @@ fn test_service() -> DocumentService {
     }
 }
 
-/// 以当前测试根服务装配安全端口与差异端口，共享同一注册表与差异状态。
+/// The current test root service configures both secure ports and differential ports. These ports share the same registry entries and differential status.
 fn test_host(service: &DocumentService) -> (Arc<RootConflictHost>, Arc<dyn ConflictDiffPort>) {
     let host = Arc::new(RootConflictHost::new(
         service.inner().clone(),
@@ -52,7 +52,7 @@ fn test_host(service: &DocumentService) -> (Arc<RootConflictHost>, Arc<dyn Confl
     (host, port)
 }
 
-/// 通过根 DocumentService 打开磁盘上的真实 Markdown 文件，保留探测到的编码与身份。
+/// Open the actual Markdown file on the disk through the root DocumentService interface. The detected encoding and identity will be retained.
 fn open_markdown_file(
     service: &DocumentService,
     path: &Path,
@@ -70,7 +70,7 @@ fn open_markdown_file(
     Ok(opened)
 }
 
-/// 以强制分页策略打开真实文件，用于验证 Paged 原始行尾映射与保存收敛。
+/// Open the actual file using the forced paging strategy to verify that the mapping at the end of the Paged original rows is consistent with the saved mapping.
 fn open_paged_file(
     service: &DocumentService,
     path: &Path,
@@ -87,7 +87,7 @@ fn open_paged_file(
     Ok(opened)
 }
 
-/// 在共享控制器内以单个事务替换全文，模拟用户冲突前的本地编辑并保留 dirty。
+/// Replace the entire document with a single transaction within the shared controller. This simulates the local editing behavior before any user conflicts occur, while still maintaining the "dirty" state of the data.
 fn replace_local_text(handle: &DocumentHandle, text: &str) -> TestResult {
     let mut controller = handle.lock()?;
     let revision = DocumentRevision(controller.session().revision());
@@ -105,14 +105,14 @@ fn replace_local_text(handle: &DocumentHandle, text: &str) -> TestResult {
     Ok(())
 }
 
-/// 模拟外部写入并上报 Modified 冲突，冻结当前修订与磁盘身份供后续断言。
+/// Simulate external write operations and report the Modified conflict. Freeze the current revision and disk identity for subsequent assertions.
 fn mark_disk_conflict(handle: &DocumentHandle, path: &Path, disk_bytes: &[u8]) -> TestResult {
     fs::write(path, disk_bytes)?;
     handle.report_external_conflict(ExternalConflictReason::DiskChanged)?;
     Ok(())
 }
 
-/// 当前控制器本地身份、修订、dirty 与冲突原因快照，用于断言失败不改原稿与成功收敛。
+/// Snapshot of the current controller's local identity, revisions, dirty status, and reasons for assertions. Used to determine whether the original manuscript is changed in case of assertion failures or whether it converges successfully.
 fn controller_state(
     handle: &DocumentHandle,
 ) -> TestResult<(
@@ -141,7 +141,7 @@ fn controller_state(
     ))
 }
 
-/// 取得当前冻结目标的 Modified 预期绑定（来自真实 observe）。
+/// Obtained the Modified expected binding of the currently frozen target (based on actual observations).
 fn modified_expected(
     host: &RootConflictHost,
     document_id: DocumentId,
@@ -159,7 +159,7 @@ fn modified_expected(
     })
 }
 
-/// 同长度、同文件 ID 并恢复 mtime 的原地改写，用于验证冻结摘要而不只是元数据。
+/// Local rewriting is performed with the same length, same file ID, and restoration of the mtime. This method is used to verify the frozen summary, rather than just the metadata.
 fn rewrite_preserving_identity(path: &Path, bytes: &[u8]) -> TestResult<FileIdentity> {
     let metadata = fs::metadata(path)?;
     let modified = metadata.modified()?;
@@ -176,7 +176,7 @@ fn rewrite_preserving_identity(path: &Path, bytes: &[u8]) -> TestResult<FileIden
     ))
 }
 
-/// UTF-16LE BOM 字节编码，用于验证编码与 BOM/CRLF 原样保持。
+/// UTF-16LE BOM byte encoding, used to ensure that the encoding remains unchanged compared to the original BOM/CRLF format.
 fn utf16le(text: &str) -> Vec<u8> {
     let mut bytes = vec![0xff, 0xfe];
     for unit in text.encode_utf16() {
@@ -185,7 +185,7 @@ fn utf16le(text: &str) -> Vec<u8> {
     bytes
 }
 
-/// 冲突状态和捕获使用同一文档的规范身份，打开路径可以是文件系统别名。
+/// The conflict state and the document identity used for capturing are the same. The path can be a file system alias.
 #[test]
 fn conflict_state_observe_and_capture_bind_revision_identity_and_digest() -> TestResult {
     let root = tempfile::tempdir()?;
@@ -225,13 +225,13 @@ fn conflict_state_observe_and_capture_bind_revision_identity_and_digest() -> Tes
     assert_eq!(target.disk_identity, disk_identity);
     assert_eq!(capture.old.identity, Some(opened_identity(&handle)?));
 
-    // 冲突解除：磁盘内容与本地一致时 observe 返回 None，不再提供操作。
+    // Conflict resolved: When the disk content matches the local one, "observer" returns None, and no further actions are required.
     fs::write(&path, "local\r\n")?;
     assert!(host.observe(document_id, &path)?.is_none());
     Ok(())
 }
 
-/// 取得当前共享会话本地身份，供捕获绑定断言。
+/// Obtain the local identity of the current shared session, for capturing the bound assertion.
 fn opened_identity(handle: &DocumentHandle) -> TestResult<FileIdentity> {
     Ok(handle.lock()?.session().file_identity.clone())
 }
@@ -356,7 +356,7 @@ fn save_resolved_rejects_stale_revision_disk_and_spoofed_metadata() -> TestResul
     let target = capture.target.clone().expect("target");
     let old_identity = capture.old.identity.clone().expect("old identity");
 
-    // 本地修订再变 -> Stale 且不写盘。
+    // Local revisions become stale and are not written to disk.
     replace_local_text(&handle, "local newer\n")?;
     let error = port
         .save_resolved(ConflictSaveRequest {
@@ -368,7 +368,7 @@ fn save_resolved_rejects_stale_revision_disk_and_spoofed_metadata() -> TestResul
     assert!(matches!(error, ConflictSaveError::Stale { .. }));
     assert_eq!(fs::read(&path)?, b"disk\n");
 
-    // 重新捕获绑定新修订，再改磁盘 -> Stale，保留磁盘新内容不被覆盖。
+    // Recover and bind the new revisions, then modify the disk. Keep the new content of the disk intact to avoid overwriting it.
     mark_disk_conflict(&handle, &path, b"disk2\n")?;
     let capture = port.capture(&request)?;
     let target2 = capture.target.clone().expect("target2");
@@ -384,7 +384,7 @@ fn save_resolved_rejects_stale_revision_disk_and_spoofed_metadata() -> TestResul
     assert!(matches!(error, ConflictSaveError::Stale { .. }));
     assert_eq!(fs::read(&path)?, b"disk changed again\n");
 
-    // 同长度、同文件 ID、恢复 mtime 的原地改写必须被内容摘要识别。
+    // Local rewriting of files with the same length, same file ID, and same recovery mtime must be recognized by the content summary mechanism.
     mark_disk_conflict(&handle, &path, b"disk-aaaa\n")?;
     replace_local_text(&handle, "local\n")?;
     let capture = port.capture(&request)?;
@@ -468,7 +468,7 @@ fn save_resolved_encoding_failure_keeps_document_and_disk_then_retries() -> Test
     }
     assert_eq!(fs::read(&path)?, b"disk\r\n");
 
-    // 同一冻结绑定可重试；成功保留 windows-1252 与 CRLF。
+    // The same freezing and binding process can be attempted multiple times; successfully retaining Windows-1252 and CRLF formats is possible.
     port.save_resolved(ConflictSaveRequest {
         target,
         local_identity: old_identity,
@@ -500,7 +500,7 @@ fn overwrite_modified_clears_conflict_and_recreate_uses_create_new() -> TestResu
     assert!(conflict.is_none());
     assert_eq!(text, "local\n");
 
-    // 外删：记录删除冲突，capture 失败、save_resolved 拒绝，observe 返回 Deleted。
+    // External deletion: Conflicts in record deletion, failure to capture data, refusal of save_resolved operation. The result returned by observe function is "Deleted".
     fs::remove_file(&path)?;
     handle.report_external_conflict(ExternalConflictReason::DiskDeleted)?;
     let deleted = host
@@ -529,7 +529,7 @@ fn overwrite_modified_clears_conflict_and_recreate_uses_create_new() -> TestResu
         Err(ConflictWriteError::Stale)
     ));
 
-    // 同名文件在冻结后出现：拒绝重建且新文件内容不被覆盖。
+    // When a file with the same name is overwritten after freezing: Rebuilding is rejected, and the content of the new file is not overwritten.
     fs::write(&path, b"\xef\xbb\xbfnew same name\r\n")?;
     assert!(matches!(
         host.overwrite(&expected_deleted),
@@ -537,7 +537,7 @@ fn overwrite_modified_clears_conflict_and_recreate_uses_create_new() -> TestResu
     ));
     assert_eq!(fs::read(&path)?, b"\xef\xbb\xbfnew same name\r\n");
 
-    // 删除后重新观察并重建：保留 BOM/CRLF，置净清冲突。
+    // After deletion, re-examine and rebuild the configuration. Keep the BOM/CRLF format, and handle any conflicts that may arise.
     fs::remove_file(&path)?;
     handle.report_external_conflict(ExternalConflictReason::DiskDeleted)?;
     let deleted = host
@@ -580,7 +580,7 @@ fn recreate_commit_helper_never_overwrites_or_deletes_existing_target() -> TestR
     ));
     assert_eq!(fs::read(&target)?, b"existing bytes");
 
-    // 提交失败（缺暂存文件）只能清理自己的暂存，绝不能删除或改写已有用户文件。
+    // Submission failed (no temporary storage of files available). In this case, you can only clean up your own temporary files. It is not possible to delete or modify the existing user files.
     let missing_dir = tempfile::Builder::new()
         .prefix("missing-")
         .tempdir_in(root.path())?;

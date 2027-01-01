@@ -7,7 +7,7 @@ use super::super::{
     folder_window_title, resolve_folder_initial_files,
 };
 
-/// 窗口标题与输入路径路由一起校验，确保展示名更新不改变实际路径。
+/// The window title is validated together with the input path route to ensure that the updated display name does not affect the actual path.
 #[test]
 fn launch_input_path_classification_routes_folders_mixed_inputs_and_files() {
     assert_eq!(
@@ -60,7 +60,7 @@ fn launch_input_path_classification_routes_folders_mixed_inputs_and_files() {
         "gmark-docs — Gmark"
     );
 
-    // 真实临时目录测试：含 README.md 自动打开；不含 README.md 返回空列表（打开干净未命名页）。
+    // Real-time directory test: If the README.md file is present, the page will open automatically; if the README.md file is not present, an empty list will be displayed (opening a clean, unnamed page).
     let with_readme = tempfile::tempdir().expect("tempdir with readme");
     let readme_path = with_readme.path().join("README.md");
     let explicit_file = with_readme.path().join("guide.md");
@@ -90,7 +90,7 @@ fn launch_input_path_classification_routes_folders_mixed_inputs_and_files() {
         vec![explicit_file]
     );
 
-    // 保留磁盘实际大小写（如混合大小写 Readme.md），不硬编码替换大小写。
+    // Keep the actual case of the disk file names intact (e.g., "Readme.md" should remain in mixed case). Do not hardcode any changes to the case of these filenames.
     let mixed_case_dir = tempfile::tempdir().expect("tempdir with mixed-case readme");
     let mixed_readme = mixed_case_dir.path().join("Readme.md");
     std::fs::write(&mixed_readme, "# Mixed\n").expect("write mixed readme");

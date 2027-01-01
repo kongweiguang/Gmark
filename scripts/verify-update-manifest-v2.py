@@ -86,7 +86,7 @@ def verify_signature(payload: bytes, signature: bytes, key: bytes) -> None:
 
 def main() -> None:
     args = parse_args()
-    # 原因：两个端点共享 schema 和签名算法，但必须验证互斥的安装包格式集合。
+    # Rationale: both endpoints share the schema and signing algorithm, but their mutually exclusive installer format sets must be validated.
     artifacts_definition = VELOPACK_ARTIFACTS if args.velopack else ARTIFACTS
     envelope = exact_object(
         json.loads(args.manifest.read_text(encoding="utf-8")),

@@ -41,7 +41,7 @@ Start-Sleep -Milliseconds 500
 [IO.File]::AppendAllText($path, "`n# changed during soak")
 Start-Sleep -Seconds 30
 '@
-    # 同名哨兵进程证明 harness 只终止 Start 返回的 PID，不按可执行文件名清理。
+    # The same-name sentinel process proves the harness only terminates the PID returned by Start, never cleaning up by executable name.
     $sentinel = Start-Process -FilePath $app `
         -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 30') `
         -PassThru -WindowStyle Hidden

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 工作区侧栏全文搜索按文件分组结果列表、高亮胶囊切片与替换结果横幅渲染器。
+//! The workspace sidebar allows for full-text search by file group, highlighting capsule slices and replacement result banners in the render.
 
 use gmark_ui::{controls::ui_tooltip, theme::Theme};
 use gpui::{prelude::FluentBuilder, *};
@@ -19,7 +19,7 @@ const CHEVRON_RIGHT_ICON: &str = "icon/ui/chevron-right.svg";
 const CHEVRON_DOWN_ICON: &str = "icon/ui/chevron-down.svg";
 const CHECK_ICON: &str = "icon/ui/check.svg";
 
-/// 渲染搜索结果列表区域（运行态、报错态、空态或按文件分组的折叠结果树）。
+/// Render the list of search results (in running state, error state, empty state, or foldable result trees grouped by files).
 pub(super) fn render_search_results_body(
     view: &WorkspaceSidebarView,
     theme: &Theme,
@@ -103,8 +103,10 @@ fn render_file_group(
     let replace_path = group.path.clone();
     let show_file_replace = panel.replace_expanded && !panel.replace_running;
 
-    // 文件名是唯一可伸缩元素：窄侧栏下优先压缩文件名与目录副标题，
-    // 绝不挤压 chevron/图标/匹配数/替换按钮；宽侧栏下文件名自由扩展填满剩余空间。
+    // The file name is the only scalable element: Under the narrow sidebar, the file names and
+    // directory subtitles are compressed preferentially, without squeezing the chevron/icon/match
+    // count/substitution buttons; under the wide sidebar, the file names can be expanded freely to
+    // fill the remaining space.
     let full_path_tip: SharedString = group.relative_path.clone().into();
     let header = div()
         .id(("wb-search-group", group_hash))
@@ -281,7 +283,7 @@ fn render_match_row(
         .into_any_element()
 }
 
-/// 将预览文本按 `preview_match_range` 切分为 `[before, highlighted_match, after]` 渲染。
+/// Split the preview text into `[before, highlighted_match, after]` segments for render.
 fn render_highlighted_preview(
     preview: &str,
     range: std::ops::Range<usize>,

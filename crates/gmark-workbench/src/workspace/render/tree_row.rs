@@ -1,9 +1,10 @@
 // @author kongweiguang
 
-//! 文件树单行节点与根行紧凑五按钮工具栏的 GPUI 渲染实现。
+//! Implementation of GPUI render with a compact toolbar consisting of five buttons for single-line nodes and the root node in the file tree.
 //!
-//! 从 `workspace/render.rs` 拆出，集中维护行缩进上限、`.gitignore` 降调样式、
-//! 紧凑分段路径标签接入、外部拖放目标高亮及根行工具栏的防冒泡交互。
+//! Extract from `workspace/render.rs`, centrally maintain the maximum indent level, `.gitignore`
+//! lowering style, compact segment path labels, highlight external drag-and-drop targets, and
+//! anti-bubble interaction for the root row toolbar.
 
 use gmark_ui::{
     controls::ui_tooltip,
@@ -37,10 +38,12 @@ const ROOT_TOOLBAR_ICON_SIZE: f32 = 13.0;
 type RootToolbarClickHandler =
     Box<dyn Fn(&mut WorkspaceSidebarView, &mut Window, &mut Context<WorkspaceSidebarView>)>;
 
-/// 渲染单行文件树节点；根行（depth == 0）额外挂载紧凑五按钮工具栏，
-/// 被 `.gitignore` 命中的行以 `text_tertiary` 降低文本与图标对比度，
-/// 外部拖放悬停时：目录行高亮自身（目标即该目录），文件行以更柔和的样式
-/// 提示目标为其父目录，避免误导用户以为会覆盖文件本身。
+/// Render the nodes of single-line file trees; the root row (depth == 0) is additionally mounted
+/// with a compact five-button toolbar. The rows hit by `.gitignore` have their text and icon
+/// contrast reduced to `text_tertiary`. When hovering over external drag-and-drop items: directory
+/// rows are highlighted (the target is that directory itself), and file rows are indicated in a
+/// softer style to indicate that they are the parent directory, thereby avoiding misleading users
+/// into thinking that the file itself will be overwritten.
 pub(super) fn render_tree_row(
     view: &WorkspaceSidebarView,
     row: &VisibleTreeRow,
@@ -71,8 +74,9 @@ pub(super) fn render_tree_row(
         .as_deref()
         .is_some_and(|focused| path_identity_eq(focused, &row_path));
 
-    // `.gitignore` 命中行整体降调：文本与图标均回落到 text_tertiary，
-    // 选中/焦点态仍保留主色以维持可读性与状态反馈。
+    // `.gitignore` The entire hit row is downcased: both the text and icons are changed to
+    // text_tertiary. The selected/focused state still retains the primary color to maintain
+    // readability and status feedback.
     let (icon_path, icon_color) = if is_dir {
         (
             FOLDER_ICON,
@@ -95,7 +99,7 @@ pub(super) fn render_tree_row(
     };
 
     let chevron = if is_dir && view.is_dir_loading(&row_path) {
-        // 惰性加载中在箭头槽位展示旋转/刷新图标，向用户反馈后台读取进度。
+        // During lazy loading, a rotation/refresh icon is displayed in the arrow slot to inform users of the progress of background processing.
         div()
             .w(px(14.0))
             .h(px(18.0))
@@ -168,7 +172,7 @@ pub(super) fn render_tree_row(
         .into();
     let font_size_px = t.dialog_body_size.clamp(12.0, 13.5);
 
-    // 缩进上限必须基于本帧实际绘制宽度（而非偏好宽度），避免被预算压缩时行内容溢出侧栏。
+    // The maximum indent should be based on the actual drawing width of this frame (rather than the preferred width), to avoid overflowing the sidebar when the budget is compressed.
     let max_indent = (view.effective_render_width() - 116.0).max(0.0);
     let indent_px = (row.depth as f32 * TREE_INDENT_PX).min(max_indent);
     let (pad_left, pad_right, gap_px) = if is_root_row {
@@ -177,7 +181,7 @@ pub(super) fn render_tree_row(
         (6.0 + indent_px, 8.0, 6.0)
     };
     let label_element: AnyElement = if row.is_compact() && !is_root_row {
-        // 扣除侧栏左右内边距（16px）、行内边距、展开箭头（14px）、文件夹图标（15px）与两段间距。
+        // deduct the left and right margins of the inline element (16px), the inline margin, the expansion arrow (14px), the folder icon (15px), and the spacing between the two sections.
         let available_w = (view.effective_render_width()
             - 16.0
             - pad_left
@@ -250,7 +254,7 @@ pub(super) fn render_tree_row(
         )
         .child(label_element);
 
-    // 根行右侧紧凑五按钮工具栏：新建文件/文件夹、刷新、全部折叠、定位当前文件。
+    // On the right side of the root row, there is a compact toolbar with five buttons: create a new file/folder, refresh, collapse all items, and locate the current file.
     if is_root_row {
         row_element = row_element.child(render_root_toolbar(view, theme, cx));
     }
@@ -292,12 +296,14 @@ pub(super) fn render_tree_row(
         .into_any_element()
 }
 
-/// 渲染工作区根行右侧的紧凑五按钮工具栏（新建文件、新建文件夹、刷新、全部折叠、定位）。
+/// On the right side of the render workspace root row, there is a compact toolbar with five buttons: create a new file, create a new folder, refresh, fold all items, and locate.
 ///
-/// 按钮统一 20×20px、13px 图标、gap 1px，在 200px 窄侧栏下仍为项目根文件夹名称
-/// 保留足够腿部空间；悬停底色与中英双语 tooltip；所有鼠标按下/点击均
-/// `stop_propagation`，避免误触发根目录折叠。定位按钮在无可定位活动文件时置灰禁用。
-/// 所有 `svg()` 显式设置 `.text_color(...)`。
+/// Buttons should be uniformly sized at 20×20px, with icons of 13px in size, and a gap of 1px
+/// between them. Enough space should still be reserved under the 200px narrow sidebar for the root
+/// folder name. The hover background color and tooltips in both Chinese and English should be
+/// properly displayed. All mouse clicks should trigger `stop_propagation`, to avoid accidentally
+/// folding the root directory. Buttons should be disabled when no active files can be located. All
+/// `svg()` values should be explicitly set to `.text_color(...)`.
 fn render_root_toolbar(
     view: &WorkspaceSidebarView,
     theme: &Theme,

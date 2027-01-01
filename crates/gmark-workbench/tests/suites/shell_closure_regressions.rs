@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! 壳层收口审查回归测试：覆盖非焦点未命名文档关闭 `PromptSaveAs`、非 UTF-8 编码弹窗真实读取、
-//! 导出进度并发完成防误关与 Escape 取消、以及中文/英文状态栏视图模式选择器激活判定。
+//! Shell-closure review regression tests: unfocused untitled-document close `PromptSaveAs`, real reads behind the non-UTF-8 encoding dialog,
+//! export-progress concurrent-completion misclose prevention and Escape cancellation, plus Chinese/English status-bar view-mode picker activation detection.
 
 use crate::common;
 
@@ -81,11 +81,11 @@ fn close_prompt_save_as_uses_target_document_metadata_and_closes_unsaved_modal(
 
         let step = workbench.update(cx, |wb, cx| wb.confirm_close_save(window, cx));
         assert_eq!(step, CloseStepOutcome::AwaitingUserInput);
-        // 唤起原生 SaveAs 后必须立即收起底层 UnsavedChanges 弹窗，防止重复点击。
+        // After invoking the native SaveAs, the underlying UnsavedChanges dialog must be dismissed immediately to prevent duplicate clicks.
         assert!(!workbench.read(cx).overlays().has_modal());
     });
 
-    // 对话框请求须先实际交给宿主，然后才能模拟用户选定路径。
+    // The dialog request must actually be handed to the host before simulating the user picking a path.
     visual_cx.run_until_parked();
     visual_cx.update(|window, cx| {
         let done = workbench.update(cx, |wb, cx| {
@@ -159,7 +159,7 @@ fn export_progress_prevents_stale_finish_race_and_cancels_on_escape(cx: &mut Tes
 
     visual_cx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
-            // 1. 导出 #1 取消后启动导出 #2；旧任务 #1 延迟收尾不得误关导出 #2。
+            // 1. After export #1 is canceled, export #2 starts; the delayed teardown of old task #1 must not wrongly close export #2.
             wb.begin_export_progress("Export 1", Arc::clone(&flag1), cx);
             wb.cancel_active_export(window, cx);
             assert!(flag1.load(Ordering::Acquire));
@@ -175,7 +175,7 @@ fn export_progress_prevents_stale_finish_race_and_cancels_on_escape(cx: &mut Tes
             assert!(wb.finish_export_progress(&flag2, window, cx));
             assert!(!wb.overlays().has_modal());
 
-            // 2. Escape 关闭可取消导出进度窗时同步置位取消令牌并提示取消。
+            // 2. When Escape closes the cancelable export-progress window, the cancel token is set synchronously and cancellation is reported.
             wb.begin_export_progress("Export 3", Arc::clone(&flag3), cx);
             let outcome = wb.dismiss_escape(window, cx);
             assert_eq!(outcome, OverlayDismissOutcome::DismissedModal);
@@ -305,7 +305,7 @@ fn status_picker_active_detection_supports_both_zh_cn_and_en_us_mode_labels() {
     ));
 }
 
-/// 复现并覆盖跨窗格编码确认：请求、确认与切换焦点后都必须锁定原发起条目和路径。
+/// Reproduce and cover cross-pane encoding confirmation: request, confirmation, and post-focus-switch must all stay locked to the original initiating item and path.
 #[gpui::test]
 fn encoding_confirmation_request_and_convert_write_only_to_original_pane_target(
     cx: &mut TestAppContext,
@@ -355,7 +355,7 @@ fn encoding_confirmation_request_and_convert_write_only_to_original_pane_target(
             wb.open_item_in_pane(right, item_b.clone().into_any(), true, cx)
                 .expect("open B");
             wb.focus_pane(right, window, cx).expect("focus B");
-            // 焦点已在 B 时收到 A 的延迟编码确认请求，弹窗必须记录 A 的身份与路径。
+            // When A's deferred encoding-confirmation request arrives while focus is already on B, the dialog must record A's identity and path.
             wb.handle_item_event(
                 PaneItemEvent::RequestOverlay {
                     item_id: item_a.item_id,

@@ -1,14 +1,14 @@
 // @author kongweiguang
 
-//! 冲突写盘安全端口：按冻结文档身份复核原稿与磁盘，复用现有原子保存/格式树完成写入与收敛。
+//! Conflict write-safety port: re-verifies draft and disk against frozen document identities, reusing existing atomic save/format trees to complete writes and convergence.
 //!
-//! 设计约束：
-//! - 所有写动作绑定 `DocumentId + 规范化路径 + revision + 本地身份 + 磁盘 FileIdentity + 内容摘要`，
-//!   写前在控制器锁内重检两端，过期一律 `Stale` 且不触碰原稿/磁盘；
-//! - `save_resolved` 先在克隆会话上准备原格式内容（保留编码/BOM/行尾/Paged 原始字节），
-//!   单次原子写盘成功后才把同一事务应用到真实控制器并走 `complete_save`，失败不污染原稿；
-//! - 外删重建使用 `hard_link`/`persist_noclobber`/`create_new` 语义，绝不覆盖新出现的同名文件；
-//! - 仅复用现有 DocumentService / DocumentDiffHost / Controller / 保存快照，不新增通用框架。
+//! Design constraints:
+//! - All write actions bind `DocumentId + normalized path + revision + local identity + disk FileIdentity + content digest`,
+//!   re-checking both ends inside the controller lock before writing; anything stale returns `Stale` without touching draft or disk;
+//! - `save_resolved` first prepares original-format content on a cloned session (preserving encoding/BOM/line endings/Paged raw bytes),
+//!   and only after a single successful atomic disk write applies the same transaction to the real controller via `complete_save`; failure never contaminates the draft;
+//! - External-deletion rebuilds use `hard_link`/`persist_noclobber`/`create_new` semantics, never overwriting a newly appearing same-name file;
+//! - Only existing DocumentService / DocumentDiffHost / Controller / save snapshots are reused; no new generic framework is introduced.
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -46,12 +46,12 @@ pub(super) use capture::DiffHostState;
 use capture::{MAX_DIFF_BYTES, capture_external_conflict_snapshot};
 use raw_source_map::PagedRawSourceMap;
 
-/// 冻结磁盘身份的摘要标签；借用 FileIdentity.platform_id 承载原始字节摘要，保持 B/C 类型不变。
+/// Digest label for frozen disk identity; borrows FileIdentity.platform_id to carry the raw-byte digest, keeping B/C types unchanged.
 const FROZEN_DIGEST_TAG: &str = "gmark-conflict-v1";
-/// 大文件流式摘要块大小，避免为计算原始内容指纹常驻全文。
+/// Streaming digest chunk size for large files, avoiding holding full content resident just to fingerprint raw bytes.
 const STREAM_DIGEST_CHUNK_BYTES: u64 = 256 * 1024;
 
-/// 根包安全端口错误：区分旧绑定失效（禁止重试）与可重试失败（保留编辑）。
+/// Root-crate safe-port error: distinguishes stale bindings (retry forbidden) from retryable failures (edits preserved).
 #[derive(Debug)]
 enum ConflictFailure {
     Stale(String),
@@ -59,7 +59,7 @@ enum ConflictFailure {
 }
 
 impl ConflictFailure {
-    /// 转成 B 契约错误，丢弃仅供内部诊断的 Stale 文本而保留可读失败原因。
+    /// Convert into a branch-B contract error, dropping internal-diagnostic-only Stale text while keeping the readable failure reason.
     fn into_write_error(self) -> ConflictWriteError {
         match self {
             Self::Stale(message) => {
@@ -71,27 +71,27 @@ impl ConflictFailure {
     }
 }
 
-/// 最近一次观察/捕获的磁盘身份缓存；只服务 UI 只读状态，绝不参与任何旧绑定校验。
+/// Cache of the most recently observed/captured disk identity; serves UI read-only state only and never participates in any stale-binding validation.
 #[derive(Clone)]
 struct DiskBinding {
     path: PathBuf,
     identity: FileIdentity,
 }
 
-/// 持有共享句柄与短租约的绑定对象；租约随方法返回自动释放，避免文档在操作中被回收。
+/// Binding object holding a shared handle and a short lease; the lease releases automatically when the method returns, preventing the document from being recycled mid-operation.
 struct BoundDocument {
     handle: DocumentHandle,
     _lease: DocumentLease,
 }
 
-/// 磁盘读取分类：缺失用于外删/重建，读失败与身份变化分别决定失败或过期。
+/// Disk read classification: missing drives external-deletion/rebuild; read failure and identity change decide failure or staleness respectively.
 enum DiskFailure {
     Missing,
     Unavailable(String),
     Changed(String),
 }
 
-/// 一次磁盘读取结果；原始字节摘要与解码事实用于严格比较 BOM/行尾/编码，而非只比归一文本。
+/// Result of one disk read; raw-byte digest and decode facts enable strict BOM/line-ending/encoding comparison instead of comparing only normalized text.
 struct DiskSnapshot {
     identity: FileIdentity,
     decoded_text: Option<String>,
@@ -99,26 +99,26 @@ struct DiskSnapshot {
     raw_digest: [u8; 32],
 }
 
-/// 外删重建/另存提交失败：目标已出现时必须是 Stale，不得降级为覆盖写。
+/// External-deletion rebuild / save-as commit failure: when the target already exists it must be Stale, never downgraded to an overwrite write.
 enum CommitCreateNewError {
     Exists,
     Failed(String),
 }
 
-/// 已完整写入私有阶段目录的待提交文件；仅通过无覆盖原子提交发布到目标。
+/// File fully written into the private staging directory awaiting commit; published to the target only through an atomic no-clobber commit.
 struct StagedCreateFile {
     _stage_dir: tempfile::TempDir,
     payload: PathBuf,
     payload_identity: gmark_paged_document::FileIdentity,
 }
 
-/// 无覆盖原子提交方式；两者都只发布完整阶段文件，绝不直写可见目标。
+/// Atomic no-clobber commit methods; both publish only complete staged files and never write the visible target directly.
 enum CommittedCreate {
     HardLinked,
     CopiedThroughTemp,
 }
 
-/// 冲突宿主实现：与根服务共享同一进程注册表/控制器，并缓存最近磁盘摘要。
+/// Conflict host implementation: shares the process-wide registry/controllers with the root service and caches recent disk digests.
 pub(super) struct RootConflictHost {
     service: AppDocumentService,
     diff_state: Arc<DiffHostState>,
@@ -127,7 +127,7 @@ pub(super) struct RootConflictHost {
 }
 
 impl RootConflictHost {
-    /// 由共享文档服务与差异状态构造安全端口；不复制注册表或持有 GPUI 状态。
+    /// Construct the safe port from the shared document service and diff state; does not copy the registry or hold GPUI state.
     pub(super) fn new(service: AppDocumentService, diff_state: Arc<DiffHostState>) -> Self {
         Self {
             service,
@@ -137,14 +137,14 @@ impl RootConflictHost {
         }
     }
 
-    /// 清除文档关联的恢复种子与差异路由。
+    /// Clear the recovery seed and diff route associated with a document.
     pub(super) fn forget_document(&self, document_id: DocumentId) {
         if let Err(error) = self.diff_state.forget(document_id) {
             eprintln!("failed to clear diff recovery state: {error}");
         }
     }
 
-    /// 按冻结请求捕获一次外部冲突差异；把实际磁盘原始摘要写入冻结的磁盘身份。
+    /// Capture one external-conflict diff per the frozen request; writes the actual disk raw digest into the frozen disk identity.
     pub(super) fn capture_for_request(
         &self,
         document_id: DocumentId,
@@ -197,7 +197,7 @@ impl RootConflictHost {
         Ok(capture)
     }
 
-    /// 供 C 适配器/B 合并保存调用：把冻结预期映射为内部单次确认写盘/收敛流程。
+    /// For the C adapter / branch-B merge save: maps frozen expectations into the internal single-confirmation write/convergence flow.
     pub(super) fn save_resolved_expected(
         &self,
         expected: &ConflictExpected,
@@ -208,7 +208,7 @@ impl RootConflictHost {
             .map_err(ConflictFailure::into_write_error)
     }
 
-    /// 校验差异捕获完整绑定到冻结文档与同一时刻磁盘身份，防止半成品捕获流入 Diff 标签。
+    /// Validate that a diff capture is fully bound to the frozen document and the same-moment disk identity, preventing half-baked captures from flowing into Diff tabs.
     fn validate_capture(
         &self,
         document_id: DocumentId,
@@ -241,7 +241,7 @@ impl RootConflictHost {
         if capture.new.identity.as_ref() != Some(&target.disk_identity) {
             return Err("磁盘快照身份与目标绑定不一致".to_owned());
         }
-        // 捕获后再取一次共享锁，确认本地修订/身份未在读取磁盘期间变化。
+        // After capture, take the shared lock once more to confirm local revision/identity did not change while reading the disk.
         let bound = self.lease_for_path(document_id, normalized_path)?;
         let controller = bound.handle.lock().map_err(|error| error.to_string())?;
         if controller.document_id() != document_id
@@ -259,7 +259,7 @@ impl RootConflictHost {
         Ok(stored_path)
     }
 
-    /// 缓存最近一次观察/捕获的富化磁盘身份，仅用于渲染层只读状态，不参与任何写前校验。
+    /// Cache the most recently observed/captured enriched disk identity, only for rendering-layer read-only state, never participating in any pre-write validation.
     fn store_binding(&self, document_id: DocumentId, path: &Path, identity: FileIdentity) {
         let mut bindings = self
             .bindings
@@ -274,7 +274,7 @@ impl RootConflictHost {
         );
     }
 
-    /// 读取当前文档缓存绑定副本；锁只覆盖克隆，绝不在持锁时做磁盘/控制器 IO。
+    /// Read the cached binding copy of the current document; the lock covers only cloning, never holding it during disk/controller IO.
     fn binding_for(&self, document_id: DocumentId) -> Option<DiskBinding> {
         self.bindings
             .lock()
@@ -283,7 +283,7 @@ impl RootConflictHost {
             .cloned()
     }
 
-    /// 清除某文档的缓存磁盘身份；仅防止渲染缓存滞留，不影响冻结请求校验。
+    /// Clear a document's cached disk identity; only prevents rendering-cache residue, without affecting frozen-request validation.
     fn clear_binding(&self, document_id: DocumentId) {
         self.bindings
             .lock()
@@ -291,10 +291,10 @@ impl RootConflictHost {
             .remove(&document_id);
     }
 
-    /// 保存/重载/重建成功后，仅在精确已保存修订仍干净时同步清理该文档恢复日志。
+    /// After save/reload/rebuild succeeds, synchronously clean up the document's recovery log only while the exact saved revision is still clean.
     ///
-    /// 快照与修订必须在同一控制器锁内冻结：锁释放后出现的新稿不能被旧保存的
-    /// checkpoint 屏障覆盖，否则随后同修订的恢复记录会被 worker 当作过期丢弃。
+    /// Snapshot and revision must freeze within the same controller lock: a new draft appearing after lock release must not be covered by the old save's
+    /// checkpoint barrier, otherwise subsequent recovery records of the same revision would be discarded by the worker as stale.
     fn clear_recovery_after_commit(
         &self,
         handle: &DocumentHandle,
@@ -343,7 +343,7 @@ impl RootConflictHost {
         }
     }
 
-    /// 在同一控制器锁内确认仍处于精确已保存修订且干净/无保存队列，再返回该修订的不可变快照。
+    /// Within the same controller lock, confirm we are still at the exact saved revision with clean state/no save queue, then return an immutable snapshot of that revision.
     fn capture_exact_clean_snapshot(
         handle: &DocumentHandle,
         expected_revision: DocumentRevision,
@@ -360,7 +360,7 @@ impl RootConflictHost {
         (snapshot.revision == expected_revision).then_some(snapshot)
     }
 
-    /// 记录文档当前注册表路由，供纯内存状态查询避免走文件系统规范化。
+    /// Record the document's current registry route, letting pure in-memory state queries avoid filesystem canonicalization.
     fn record_route(&self, document_id: DocumentId, key: DocumentRegistryKey) {
         self.routes
             .lock()
@@ -368,7 +368,7 @@ impl RootConflictHost {
             .insert(document_id, key);
     }
 
-    /// 读取已记录路由；仅返回克隆，调用方随后自行获取注册表租约。
+    /// Read the recorded route; returns only a clone, and the caller acquires the registry lease itself afterwards.
     fn route_for(&self, document_id: DocumentId) -> Option<DocumentRegistryKey> {
         self.routes
             .lock()
@@ -377,8 +377,8 @@ impl RootConflictHost {
             .cloned()
     }
 
-    /// 取得已存在文档的短租约；缺失时明确失败且不创建新文档。
-    // 原因：runtime 的 ControllerError 固定较大且此处复用于只读查询；等待 runtime 装箱后再移除 allow。
+    /// Acquire a short lease for an existing document; missing documents fail explicitly and no new document is created.
+    // Reason: runtime's ControllerError is fixed-size large and reused here for read-only queries; remove the allow once runtime boxes it.
     #[allow(clippy::result_large_err)]
     fn try_lease(&self, key: DocumentRegistryKey) -> Result<BoundDocument, String> {
         let registry = self.service.registry_arc();
@@ -395,7 +395,7 @@ impl RootConflictHost {
         })
     }
 
-    /// 按冻结文档与规范化路径获取已打开文档；优先复用已记录路由，再按路径键查找。
+    /// Get an opened document by frozen document and normalized path; prefers the recorded route, then falls back to path-key lookup.
     fn lease_for_path(
         &self,
         document_id: DocumentId,
@@ -433,7 +433,7 @@ impl RootConflictHost {
         Ok(bound)
     }
 
-    /// 纯内存状态查询专用：只做词法路径键查找，不做 canonicalize/stat 等磁盘 IO。
+    /// Pure in-memory state query only: performs only lexical path-key lookup, no canonicalize/stat or other disk IO.
     fn lookup_handle_memory(&self, document_id: DocumentId, path: &Path) -> Option<BoundDocument> {
         if let Some(key) = self.route_for(document_id)
             && let Ok(bound) = self.try_lease(key)
@@ -470,7 +470,7 @@ impl RootConflictHost {
         }
     }
 
-    /// 在控制器锁内验证保存门禁与队列空闲，防止受保护写盘绕过待恢复输入或并发保存。
+    /// Validate the save gate and idle queue inside the controller lock, preventing protected disk writes from bypassing pending recovery input or concurrent saves.
     fn ensure_save_ready(controller: &DocumentController) -> Result<(), ConflictFailure> {
         if let Some(reason) = controller.save_blocked_reason() {
             return Err(ConflictFailure::Failed(format!(
@@ -487,7 +487,7 @@ impl RootConflictHost {
         Ok(())
     }
 
-    /// 在控制器锁内核对身份/路径/修订/冲突态；返回锁内本地文件身份供后续绑定比较。
+    /// Check identity/path/revision/conflict state inside the controller lock; returns the in-lock local file identity for later binding comparison.
     fn verify_document_binding(
         controller: &DocumentController,
         document_id: DocumentId,
@@ -517,7 +517,7 @@ impl RootConflictHost {
         Ok(session.file_identity.clone())
     }
 
-    /// 复核磁盘仍匹配冻结在请求身份里的原始摘要与真实身份；不读取任何可变缓存。
+    /// Re-verify the disk still matches the raw digest and real identity frozen in the request identity; never reads any mutable cache.
     fn verify_disk_expected(
         normalized_target: &Path,
         expected_identity: &FileIdentity,
@@ -553,7 +553,7 @@ impl RootConflictHost {
         Ok(disk)
     }
 
-    /// 短锁内校验本地文档身份/修订/冲突态与类别绑定，禁止在锁内做磁盘读取或全文摘要。
+    /// Validate local document identity/revision/conflict state and kind binding within a short lock; disk reads or full-text digests inside the lock are forbidden.
     fn verify_local_expected(
         controller: &DocumentController,
         expected: &ConflictExpected,
@@ -583,7 +583,7 @@ impl RootConflictHost {
         Ok(local_identity)
     }
 
-    /// 锁外校验磁盘端：Modified 按冻结身份/原始摘要复核；Deleted 要求文件仍缺失。
+    /// Verify the disk side outside the lock: Modified re-checks frozen identity/raw digest; Deleted requires the file still missing.
     fn validate_disk_expected(
         &self,
         expected: &ConflictExpected,

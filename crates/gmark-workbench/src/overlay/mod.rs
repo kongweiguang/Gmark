@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 窗口级唯一模态弹窗与瞬态浮层状态机（根治 BUG-08）。
+//! Window-level unique modal pop-up and transient overlay state machine (completely fixes BUG-08).
 //!
-//! 取代旧壳层散落的 25+ 布尔开关：
-//! - 同一窗口内最多只允许存在 1 个 `ModalDialogState`；
-//! - 同一窗口内最多只允许存在 1 个 `TransientOverlayState`；
-//! - 打开模态弹窗时强制自动收起瞬态浮层；模态激活期间拒绝瞬态浮层覆盖其上；
-//! - Escape、失焦收起与原焦点恢复收口在本状态机统一管理。
+//! Replace the 25+ Boolean switches scattered throughout the old shell layer:
+//! - Only one `ModalDialogState` can exist in the same window.
+//! - Only one `TransientOverlayState` can exist in the same window.
+//! - Force the overlay to automatically collapse when the modal window is opened; prevent the overlay from covering the overlay during the modal activation period.
+//! - Blur, blur restoration, and returning to the original focus are all managed under this state machine.
 
 mod conflict_chooser;
 mod definition_picker;
@@ -55,7 +55,7 @@ pub use status_picker_render::{
     SYMBOL_STATUS_PICKER_WIDTH, resolve_status_picker_width, status_picker_surface_style,
 };
 
-/// 未保存修改确认模态载荷。
+/// The confirmation modal for modifications has not been saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnsavedChangesModal {
     pub scope: CloseTargetScope,
@@ -64,7 +64,7 @@ pub struct UnsavedChangesModal {
     pub summary: SharedString,
 }
 
-/// 外部磁盘冲突解决模态载荷。
+/// External disk conflict resolution modal load.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExternalConflictModal {
     pub document_id: DocumentId,
@@ -72,14 +72,14 @@ pub struct ExternalConflictModal {
     pub message: SharedString,
 }
 
-/// 两个文本/Markdown 文件的差异对比模态载荷；共享冲突仍复用 `ExternalConflict` 槽位。
+/// The difference between the two text/Markdown files is in modal loads; shared conflicts still use the `ExternalConflict` slot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentDiffModal {
     pub left_path: PathBuf,
     pub right_path: PathBuf,
 }
 
-/// 非 UTF-8 编码保存确认模态载荷。
+/// The confirmation modal data is saved in a non-UTF-8 encoding format.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EncodingConversionModal {
     pub document_id: DocumentId,
@@ -87,7 +87,7 @@ pub struct EncodingConversionModal {
     pub encoding: TextEncoding,
 }
 
-/// 拖放替换确认模态载荷。
+/// Drag-and-drop replacement confirmation modal load.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DropReplaceModal {
     pub target_pane: PaneId,
@@ -95,7 +95,7 @@ pub struct DropReplaceModal {
     pub incoming_paths: Vec<PathBuf>,
 }
 
-/// 导出进度模态载荷（进行中时通常不可由 Esc 静默取消）。
+/// Export progress modal load (Generally, it cannot be silently canceled using Esc while it is in progress.)
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExportProgressModal {
     pub label: SharedString,
@@ -103,7 +103,7 @@ pub struct ExportProgressModal {
     pub cancellable: bool,
 }
 
-/// 通用信息/错误提示模态载荷。
+/// General information/fault-related modal loads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InfoModal {
     pub title: SharedString,
@@ -111,7 +111,7 @@ pub struct InfoModal {
     pub warning: bool,
 }
 
-/// 工作区文件操作确认（新建/重命名/删除确认）模态载荷。
+/// Workspace file operation confirmation (creation/renaming/ deletion confirmation) modal load.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceOpModal {
     pub operation: SharedString,
@@ -120,35 +120,35 @@ pub struct WorkspaceOpModal {
     pub destructive: bool,
 }
 
-/// 资源插入标题输入模态载荷。
+/// Resource insertion heading input modal load.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceTitleModal {
     pub source_path: PathBuf,
     pub default_title: SharedString,
 }
 
-/// 插入表格行列配置模态载荷。
+/// Insert table rows and columns to configure modal loads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableInsertModal {
     pub rows: usize,
     pub columns: usize,
 }
 
-/// 表格碎片合并确认模态载荷。
+/// Modal loads have been confirmed for the merging of table fragments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableFragmentMergeModal {
     pub fragment_count: usize,
     pub summary: SharedString,
 }
 
-/// 图表（Mermaid/SVG）全屏检视模态载荷。
+/// Chart (Mermaid/SVG) allows for full-screen viewing of load values.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiagramOverlayModal {
     pub title: SharedString,
     pub diagram_kind: SharedString,
 }
 
-/// 插件自定义模态载荷。
+/// Custom modal loads for plugins.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CustomModal {
     pub kind: SharedString,
@@ -156,7 +156,7 @@ pub struct CustomModal {
     pub detail: SharedString,
 }
 
-/// 窗口级互斥模态弹窗状态枚举。
+/// Enumeration of window-level mutual exclusion modal pop-up states.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ModalDialogState {
     UnsavedChanges(UnsavedChangesModal),
@@ -177,7 +177,7 @@ pub enum ModalDialogState {
 }
 
 impl ModalDialogState {
-    /// 返回是否允许通过 Escape 键取消关闭。
+    /// Determine whether it is allowed to cancel the closure using the Escape key.
     #[must_use]
     pub const fn is_escape_dismissible(&self) -> bool {
         match self {
@@ -190,7 +190,7 @@ impl ModalDialogState {
         }
     }
 
-    /// 返回用于调试与断言的稳定模态类别标识。
+    /// Returns the stable mode category identifiers used for debugging and assertion purposes.
     #[must_use]
     pub const fn kind_name(&self) -> &'static str {
         match self {
@@ -212,7 +212,7 @@ impl ModalDialogState {
         }
     }
 
-    /// 返回供无障碍快照暴露的模态动作标签列表（槽位 `0` 固定取消/关闭，与派发器及 `CLOSE_*_ID` 对齐）。
+    /// Returns a list of modal action labels that can be exposed via snapshots (slot `0` is fixed to cancel/close, aligned with dispatcher and `CLOSE_*_ID`).
     #[must_use]
     pub fn accessibility_actions(&self) -> Vec<String> {
         let labels: &[&str] = match self {
@@ -239,7 +239,7 @@ impl ModalDialogState {
     }
 }
 
-/// 上下文菜单瞬态浮层状态。
+/// Context menu transient overlay state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContextMenuOverlay {
     pub title: Option<SharedString>,
@@ -248,7 +248,7 @@ pub struct ContextMenuOverlay {
     pub items: Vec<OverlayMenuEntry>,
 }
 
-/// 命令面板瞬态浮层状态。
+/// Command panel transient overlay status.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandPaletteOverlay {
     pub query: SharedString,
@@ -256,7 +256,7 @@ pub struct CommandPaletteOverlay {
     pub commands: Vec<OverlayMenuEntry>,
 }
 
-/// 快速打开文件浮层状态。
+/// Quickly turn on the overlay state of the file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuickOpenOverlay {
     pub query: SharedString,
@@ -264,7 +264,7 @@ pub struct QuickOpenOverlay {
     pub candidates: Vec<PathBuf>,
 }
 
-/// 状态栏选择器（编码/换行/语言/模式/文档类型）浮层状态。
+/// Status bar selector (encoding/line wrap/language/mode/document type) overlay status.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StatusPickerOverlay {
     pub category: SharedString,
@@ -273,41 +273,42 @@ pub struct StatusPickerOverlay {
     /// Explicit checked item, independent of view-mode/EOL label matching.
     pub active_option_id: Option<SharedString>,
     pub options: Vec<OverlayMenuEntry>,
-    /// 与 `options` 等长或为空的可选禁用原因提示（hover tooltip）。
+    /// Optional reason for disabling, which should be long enough to match `options` or can be left empty. This is displayed as a tooltip when hovered over the relevant element.
     pub option_tooltips: Vec<Option<SharedString>>,
-    /// 与 `options` 等长或为空的可选分段标题；非 `None` 时渲染在选项外层滚动包裹内，
-    /// 确保 `ScrollHandle::scroll_to_item(index)` 与选项下标严格 1:1 对应。
+    /// An optional subtitle that is equal to `options` in length or empty. When it is not `None`,
+    /// it is rendered within the outer scroll container of the options. Ensure that
+    /// `ScrollHandle::scroll_to_item(index)` corresponds strictly 1:1 to the subtitle.
     pub section_headers: Vec<Option<SharedString>>,
-    /// 与 `options` 等长或为空的右侧等宽扩展名徽标（例如 `md`、`json`、`rs`）。
+    /// Extended logos that are equal in length to `options` or empty at all, such as `md`, `json`, `rs`.
     pub option_badges: Vec<Option<SharedString>>,
-    /// 是否在滚动容器上方固定显示搜索框（需宿主同时注入 `status_picker_search_input`）。
+    /// Should a search box be displayed fixed above the scrolling container? (Requires the host to inject `status_picker_search_input` at the same time.)
     pub searchable: bool,
-    /// 搜索输入框占位文案。
+    /// Search input placeholder text.
     pub search_placeholder: Option<SharedString>,
-    /// 过滤结果为空时显示的居中弱化文案。
+    /// When the filtering results are empty, a centered and faded message will be displayed.
     pub empty_state_label: Option<SharedString>,
 }
 
 impl StatusPickerOverlay {
-    /// 返回下标 `index` 选项的禁用原因提示文案（若存在）。
+    /// Returns the explanation for why the `index` option is disabled, if any.
     #[must_use]
     pub fn tooltip_for(&self, index: usize) -> Option<&SharedString> {
         self.option_tooltips.get(index).and_then(Option::as_ref)
     }
 
-    /// 返回下标 `index` 选项前附带的分段标题（若存在）。
+    /// Return the segmented heading that precedes the `index` option, if any.
     #[must_use]
     pub fn header_for(&self, index: usize) -> Option<&SharedString> {
         self.section_headers.get(index).and_then(Option::as_ref)
     }
 
-    /// 返回下标 `index` 选项右侧显示的扩展名徽标（若存在）。
+    /// Return to the extension icon displayed on the right side of the `index` option (if available).
     #[must_use]
     pub fn badge_for(&self, index: usize) -> Option<&SharedString> {
         self.option_badges.get(index).and_then(Option::as_ref)
     }
 
-    /// 沿指定方向（`+1` 向下、`-1` 向上）循环查找下一个非禁用选项下标；全禁用时返回 `None`。
+    /// Search in the specified direction (`+1` downward, `-1` upward) for the next non-disabled option. If all options are disabled, `None` will be returned.
     #[must_use]
     pub fn step_enabled_index(&self, current: Option<usize>, delta: isize) -> Option<usize> {
         let len = self.options.len();
@@ -460,21 +461,21 @@ impl DefinitionNotFoundOverlay {
     }
 }
 
-/// 新建标签类型菜单浮层状态。
+/// Create a new overlay for the tag type menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewTabMenuOverlay {
     pub target_pane: PaneId,
     pub options: Vec<OverlayMenuEntry>,
 }
 
-/// 分屏方向菜单浮层状态。
+/// Split pane direction menu overlay status.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SplitMenuOverlay {
     pub target_pane: PaneId,
     pub options: Vec<OverlayMenuEntry>,
 }
 
-/// 工作区链接自动补全浮层状态。
+/// The workspace links automatically complete the status of the overlay.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkspaceLinkCompletionOverlay {
     pub anchor_x: f32,
@@ -484,7 +485,7 @@ pub struct WorkspaceLinkCompletionOverlay {
     pub selected_index: usize,
 }
 
-/// 窗口级互斥瞬态浮层状态枚举。
+/// Window-level mutual exclusion transient overlay state enumeration.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TransientOverlayState {
     ContextMenu(ContextMenuOverlay),
@@ -499,7 +500,7 @@ pub enum TransientOverlayState {
 }
 
 impl TransientOverlayState {
-    /// 返回用于调试与断言的稳定瞬态类别标识。
+    /// Returns the stable transient category identifiers used for debugging and assertion purposes.
     #[must_use]
     pub const fn kind_name(&self) -> &'static str {
         match self {
@@ -515,7 +516,7 @@ impl TransientOverlayState {
         }
     }
 
-    /// 提取供菜单类浮层执行命令的候选项切片（如有）。
+    /// Extract candidate slices for command execution in the overlay section of menu-related elements (if any).
     #[must_use]
     pub fn command_entries(&self) -> Option<&[OverlayMenuEntry]> {
         match self {
@@ -531,7 +532,7 @@ impl TransientOverlayState {
         }
     }
 
-    /// 返回指定命令条目在浮层中携带的文档命令。
+    /// Returns the document commands carried by the specified command entry within the overlay.
     #[must_use]
     pub fn command_at(&self, index: usize) -> Option<&DocumentCommand> {
         self.command_entries()?
@@ -540,20 +541,20 @@ impl TransientOverlayState {
     }
 }
 
-/// Escape 收起动作的执行反馈。
+/// Escape hides the execution feedback of the action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverlayDismissOutcome {
-    /// 当前无任何浮层打开。
+    /// Currently, no overlay is open.
     NoneOpen,
-    /// 收起了当前瞬态浮层。
+    /// Discard the current transient overlay.
     DismissedTransient,
-    /// 收起了当前可取消模态弹窗。
+    /// Canceled the currently active cancelable modal window.
     DismissedModal,
-    /// 当前模态弹窗不允许由 Escape 静默关闭。
+    /// The current modal window cannot be closed using the Escape key.
     BlockedByNonDismissibleModal,
 }
 
-/// 窗口级唯一浮层栈：统一维护互斥模态弹窗、互斥瞬态浮层与原焦点句柄。
+/// Window-level unique overlay stack: Manages mutually exclusive modal windows, mutually exclusive transient overlays, and the original focus handle uniformly.
 #[derive(Clone, Debug, Default)]
 pub struct OverlayStack {
     modal: Option<ModalDialogState>,
@@ -563,7 +564,7 @@ pub struct OverlayStack {
 }
 
 impl OverlayStack {
-    /// 创建空浮层栈。
+    /// Create an empty overlay stack.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -574,7 +575,7 @@ impl OverlayStack {
         self.modal.as_ref()
     }
 
-    /// 返回当前激活模态弹窗的可变引用（用于表格行列步进器等交互状态原地更新）。
+    /// Return the variable reference of the currently active modal window (used for in-place updates of interactive states such as table row and column stepping).
     pub fn modal_mut(&mut self) -> Option<&mut ModalDialogState> {
         self.modal.as_mut()
     }
@@ -604,18 +605,18 @@ impl OverlayStack {
         self.modal.is_none() && self.transient.is_none()
     }
 
-    /// 返回当前已记录的待恢复焦点句柄（供测试与焦点审计使用）。
+    /// Returns the currently recorded focus handle that needs to be restored (for testing and focus auditing purposes).
     #[must_use]
     pub fn saved_focus(&self) -> Option<&FocusHandle> {
         self.saved_focus.as_ref()
     }
 
-    /// 打开模态弹窗：自动收起所有瞬态浮层，并仅在首次进入浮层栈时捕获原焦点。
+    /// Open the modal window: Automatically collapse all overlay layers, and capture the original focus only when entering the overlay stack for the first time.
     pub fn open_modal(&mut self, modal: ModalDialogState, focus_to_restore: Option<FocusHandle>) {
         self.open_modal_with_focus(modal, focus_to_restore, None);
     }
 
-    /// 打开模态弹窗并绑定本窗口的焦点生命周期句柄表；同模态后台进度刷新可复用原句柄表。
+    /// Open the modal window and bind the focus lifecycle handle table of this window; the same modal background progress refresh can reuse the original handle table.
     pub(crate) fn open_modal_with_focus(
         &mut self,
         modal: ModalDialogState,
@@ -630,14 +631,16 @@ impl OverlayStack {
         self.modal_focus = modal_focus;
     }
 
-    /// 返回当前模态焦点状态供渲染层注册控件布局与绑定焦点句柄。
+    /// Returns the current modal focus state for the render layer to register control layouts and bind focus handles.
     #[must_use]
     pub(crate) fn modal_focus_state(&self) -> Option<&ModalFocusState> {
         self.modal_focus.as_ref()
     }
 
-    /// 在每帧渲染结束后修正模态焦点：首次进入默认安全操作，焦点逃逸或当前
-    /// 控件禁用/移除时回退到安全默认；必须由唯一工作台根渲染调用。
+    /// After each frame of render is completed, the modal focus is adjusted: when entering the
+    /// default safe mode for the first time, or when the focus escapes or the current control is
+    /// disabled/moved away, it reverts to the safe default state. This must be called by the root
+    /// render of the unique workbench.
     pub(crate) fn sync_modal_focus(&self, window: &mut Window, cx: &mut App) {
         if self.modal.is_none() {
             return;
@@ -647,21 +650,21 @@ impl OverlayStack {
         }
     }
 
-    /// 无窗口事件上下文（资源标题输入框 Tab 等）请求下一次渲染执行一次焦点循环。
+    /// Windowless event contexts (such as the Tab key used in resource heading input boxes) trigger a focus cycle during the next render.
     pub(crate) fn request_modal_focus_cycle(&self, backwards: bool) {
         if let Some(focus) = self.modal_focus.as_ref() {
             focus.request_cycle(backwards);
         }
     }
 
-    /// 后台准备完成、小框恢复可操作时，请求下一帧聚焦该模态的默认安全动作。
+    /// When the background preparation is completed and the small box becomes available for operation, request the next frame to focus on the default security actions for this mode.
     pub(crate) fn request_modal_default_focus(&self) {
         if let Some(focus) = self.modal_focus.as_ref() {
             focus.request_default_focus();
         }
     }
 
-    /// 返回当前实际持有窗口焦点的模态控件标识，供焦点审计与回归断言使用。
+    /// Returns the identifier of the modal control that currently has the focus, for use in focus auditing and regression assertions.
     #[must_use]
     pub fn modal_focused_control(&self, window: &Window, cx: &App) -> Option<&'static str> {
         let focus = self.modal_focus.as_ref()?;
@@ -671,7 +674,7 @@ impl OverlayStack {
             .map(ModalFocusControl::as_str)
     }
 
-    /// 打开瞬态浮层：替换旧瞬态实现互斥；若当前存在模态弹窗则拒绝打开并返回 `false`。
+    /// Open the overlay: Replace the old overlay to achieve mutual exclusion. If there is a modal window currently open, the operation will be rejected and `false` will be returned.
     pub fn open_transient(
         &mut self,
         transient: TransientOverlayState,
@@ -687,7 +690,7 @@ impl OverlayStack {
         true
     }
 
-    /// 关闭当前瞬态浮层；若浮层栈随后清空则将焦点恢复到进入浮层前的句柄。
+    /// Close the current overlay; if the overlay stack is subsequently cleared, the focus will be restored to the handle before entering the overlay.
     pub fn close_transient(&mut self, window: &mut Window, cx: &mut gpui::App) -> bool {
         if self.transient.take().is_none() {
             return false;
@@ -707,7 +710,7 @@ impl OverlayStack {
         true
     }
 
-    /// 关闭当前模态弹窗；若浮层栈随后清空则将焦点恢复到进入浮层前的句柄。
+    /// Close the current modal window; if the overlay stack is cleared later, the focus will be restored to the handle before entering the overlay.
     pub fn close_modal(
         &mut self,
         window: &mut Window,
@@ -719,7 +722,7 @@ impl OverlayStack {
         Some(closed)
     }
 
-    /// 统一处理 Escape：优先收起瞬态浮层，其次收起可取消模态，栈空时自动恢复原焦点。
+    /// Handle the overlay uniformly: Prioritize collapsing the transient overlay, followed by collapsing the cancelable modal. When the stack is empty, restore the original focus automatically.
     pub fn dismiss_escape(
         &mut self,
         window: &mut Window,
@@ -741,7 +744,7 @@ impl OverlayStack {
         OverlayDismissOutcome::NoneOpen
     }
 
-    /// 窗口或浮层失焦时自动收起瞬态浮层，保持模态弹窗不受影响且不抢回用户新焦点。
+    /// When the window or overlay is blurred, the transient overlay automatically hides, ensuring that the modal window remains unaffected and does not interfere with the user's new focus.
     pub fn dismiss_on_blur(&mut self) -> bool {
         if self.transient.take().is_none() {
             return false;
@@ -752,7 +755,7 @@ impl OverlayStack {
         true
     }
 
-    /// 强制清空全部模态与瞬态浮层，并视需要恢复焦点。
+    /// Force the clearance of all modal and transient overlays, and restore the focus as necessary.
     pub fn clear_all(&mut self, window: &mut Window, cx: &mut gpui::App) {
         self.transient = None;
         self.modal = None;

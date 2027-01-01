@@ -133,7 +133,7 @@ fn panic_hook_subprocess_child() {
 #[test]
 fn installed_hook_writes_a_redacted_report_before_process_failure() {
     let temp = tempfile::tempdir().unwrap();
-    // 模块完整路径会随目录重整变化；按唯一测试名过滤，避免子进程静默执行零项测试。
+    // The full path to the module may change due to directory restructuring. It's recommended to filter by unique test names to prevent subprocesses from executing zero-item tests silently.
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["panic_hook_subprocess_child", "--nocapture"])
         .env("GMARK_CRASH_TEST_DIR", temp.path())

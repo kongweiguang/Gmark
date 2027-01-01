@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! BUG-08 回归测试：窗口级唯一 `OverlayStack` 互斥与焦点恢复不变量。
-//! - 瞬态浮层之间严格互斥；
-//! - 模态弹窗打开时强制自动收起瞬态浮层，且模态激活期阻止瞬态覆盖；
-//! - Escape 按“瞬态优先 -> 可取消模态”收起并在浮层栈清空时恢复原编辑器焦点；
-//! - 失焦只收起瞬态浮层，不误伤模态弹窗；
-//! - 多窗格渲染时全窗口仅存在单点弹窗层。
+//! BUG-08 regression tests: window-wide unique `OverlayStack` exclusivity and focus-restoration invariants.
+//! - Transient overlays are strictly mutually exclusive;
+//! - Opening a modal dialog force-collapses transient overlays, and transient overlays are blocked while a modal is active;
+//! - Escape collapses in the order "transient first -> cancelable modal" and restores the original editor focus when the overlay stack empties;
+//! - Window blur collapses only transient overlays without harming modal dialogs;
+//! - With multi-pane rendering, only a single window-level overlay layer exists.
 
 use crate::common;
 
@@ -45,7 +45,7 @@ fn overlay_stack_enforces_exclusivity_and_single_window_render(cx: &mut TestAppC
                 .split_focused(PaneSplitDirection::Right, true, None, window, cx)
                 .expect("split right");
 
-            // 1. 打开命令面板
+            // 1. Open the command palette
             assert!(wb.open_transient(
                 TransientOverlayState::CommandPalette(CommandPaletteOverlay {
                     query: "find".into(),
@@ -61,7 +61,7 @@ fn overlay_stack_enforces_exclusivity_and_single_window_render(cx: &mut TestAppC
                 Some("command_palette")
             );
 
-            // 2. 再打开上下文菜单 -> 自动替换命令面板（瞬态互斥）
+            // 2. Open the context menu -> automatically replaces the command palette (transient exclusivity)
             assert!(wb.open_transient(
                 TransientOverlayState::ContextMenu(ContextMenuOverlay {
                     title: None,
@@ -78,7 +78,7 @@ fn overlay_stack_enforces_exclusivity_and_single_window_render(cx: &mut TestAppC
                 Some("context_menu")
             );
 
-            // 3. 打开未保存关闭模态 -> 自动收起上下文菜单
+            // 3. Open the unsaved-close modal -> automatically collapses the context menu
             wb.open_modal(
                 ModalDialogState::UnsavedChanges(UnsavedChangesModal {
                     scope: CloseTargetScope::Window,
@@ -91,7 +91,7 @@ fn overlay_stack_enforces_exclusivity_and_single_window_render(cx: &mut TestAppC
             assert!(wb.overlays().has_modal());
             assert!(!wb.overlays().has_transient());
 
-            // 4. 模态激活期禁止瞬态浮层叠加
+            // 4. Transient overlays may not stack while a modal is active
             let rejected = wb.open_transient(
                 TransientOverlayState::CommandPalette(CommandPaletteOverlay {
                     query: "".into(),
@@ -107,13 +107,13 @@ fn overlay_stack_enforces_exclusivity_and_single_window_render(cx: &mut TestAppC
                 Some("unsaved_changes")
             );
 
-            // 5. 窗口无障碍快照暴露唯一模态动作集合
+            // 5. The window accessibility snapshot exposes a unique modal action set
             let a11y = wb.accessibility_snapshot(cx);
             assert_eq!(a11y.close_actions, vec!["Cancel", "Discard", "Save"]);
         });
     });
 
-    // 多窗格下执行完整渲染帧，确认单点窗口级浮层栈稳定渲染无 panic。
+    // Run a full render frame with multiple panes; confirm the single window-level overlay stack renders stably without panicking.
     visual_cx.run_until_parked();
 }
 
@@ -145,7 +145,7 @@ fn escape_and_blur_dismiss_overlays_and_restore_focus(cx: &mut TestAppContext) {
     visual_cx.update(|window, cx| {
         assert!(focus_handle.is_focused(window));
 
-        // 打开瞬态浮层，将焦点转给工作台根容器，再按 Escape 应恢复到原编辑器句柄。
+        // Open a transient overlay, move focus to the workbench root container, then press Escape: focus should restore to the original editor handle.
         workbench.update(cx, |wb, cx| {
             assert!(wb.open_transient(
                 TransientOverlayState::CommandPalette(CommandPaletteOverlay {
@@ -169,7 +169,7 @@ fn escape_and_blur_dismiss_overlays_and_restore_focus(cx: &mut TestAppContext) {
             "closing last overlay via Escape must restore original editor focus"
         );
 
-        // 打开不可取消的导出进度模态 -> Escape 被拦截且 blur 不会关闭模态。
+        // Open a non-cancelable export-progress modal -> Escape is intercepted and blur does not close the modal.
         workbench.update(cx, |wb, cx| {
             wb.open_modal(
                 ModalDialogState::ExportProgress(ExportProgressModal {
@@ -189,7 +189,7 @@ fn escape_and_blur_dismiss_overlays_and_restore_focus(cx: &mut TestAppContext) {
     });
 }
 
-/// 返回当前真正持有窗口焦点的模态控件标识。
+/// Returns the identity of the modal control that truly holds window focus right now.
 fn focused_modal_control(
     workbench: &gpui::Entity<Workbench>,
     visual_cx: &mut gpui::VisualTestContext,
@@ -201,15 +201,15 @@ fn focused_modal_control(
     })
 }
 
-/// 强制完成一帧渲染，使模态布局注册与焦点修正生效。
+/// Forces one render frame so modal layout registration and focus correction take effect.
 fn draw_modal_frame(visual_cx: &mut gpui::VisualTestContext) {
     visual_cx.update(|window, cx| {
         window.draw(cx).clear(cx);
     });
 }
 
-/// 窄窗深色冲突弹窗：打开即进入默认取消，Tab/Shift+Tab 循环且不惊扰底层编辑器，
-/// Enter/Space 仅激活当前聚焦按钮，Esc 关闭后还原原编辑器焦点。
+/// Narrow-window dark-theme conflict dialog: opens with Cancel as the default; Tab/Shift+Tab cycles without disturbing the underlying editor,
+/// Enter/Space activates only the currently focused button, and Esc closes the dialog and restores the original editor focus.
 #[gpui::test]
 fn conflict_modal_keyboard_focus_traps_keys_and_restores_editor_focus(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -309,7 +309,7 @@ fn conflict_modal_keyboard_focus_traps_keys_and_restores_editor_focus(cx: &mut T
         "keys sent to the focused modal must never reach the obscured editor"
     );
 
-    // 默认焦点在取消：Enter 只关闭弹窗，不重新加载也不覆盖磁盘。
+    // Default focus is on Cancel: Enter only closes the dialog, neither reloading nor overwriting the disk.
     visual_cx.simulate_keystrokes("enter");
     visual_cx.run_until_parked();
     visual_cx.update(|window, cx| {
@@ -325,7 +325,7 @@ fn conflict_modal_keyboard_focus_traps_keys_and_restores_editor_focus(cx: &mut T
             .is_empty()
     );
 
-    // 只有显式 Tab 到重新加载后 Enter 才触发当前聚焦按钮，且不写盘。
+    // Only after explicitly tabbing to Reload does Enter trigger the focused button, without writing to disk.
     visual_cx.update(|window, cx| {
         open_conflict(&workbench, cx);
         window.draw(cx).clear(cx);
@@ -347,7 +347,7 @@ fn conflict_modal_keyboard_focus_traps_keys_and_restores_editor_focus(cx: &mut T
     );
     assert_eq!(doc.lock().expect("doc").save_count, 0);
 
-    // Esc 取消并还原原焦点，仍不触发底层编辑器。
+    // Esc cancels and restores the original focus, still without triggering the underlying editor.
     visual_cx.update(|window, cx| {
         open_conflict(&workbench, cx);
         window.draw(cx).clear(cx);

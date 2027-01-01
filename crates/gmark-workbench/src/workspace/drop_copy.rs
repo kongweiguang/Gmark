@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 安全的外部文件/目录拖放复制模块。
+//! Safe external file/directory drag-drop copy module.
 //!
-//! 纯文件系统操作，零 `.unwrap()` / `.expect()`；不跟随符号链接或重解析点，拒绝目录拷贝到自身或其后代，
-//! 冲突时确定性生成唯一名称，绝不覆盖已有用户文件。
+//! Pure filesystem operations with zero `.unwrap()` / `.expect()`; never follows symlinks or reparse points, refuses to copy a directory into itself or its descendants,
+//! and deterministically generates unique names on conflict, never overwriting existing user files.
 
 use std::fs;
 use std::io;
@@ -14,38 +14,38 @@ use super::paths::{
     canonicalize_path_for_io, is_symlink_or_junction, path_identity_eq, path_identity_is_within,
 };
 
-/// 同批/并发外部复制临时文件命名自增序号，确保临时文件绝不撞名。
+/// Monotonic counter for temp file naming in same-batch/concurrent external copies, ensuring temp files never collide.
 static COPY_TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-/// 顶层独占创建的冲突重试上限，避免极端并发下无限循环。
+/// Upper bound on conflict retries for top-level exclusive creation, avoiding infinite loops under extreme concurrency.
 const TOP_LEVEL_CONFLICT_RETRIES: usize = 32;
 
-/// 外部拖放复制中主动跳过的条目；每个变体都保留触发跳过的源路径。
+/// Entries actively skipped during external drag-drop copy; each variant retains the source path that triggered the skip.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExternalDropSkip {
-    /// 目标目录与源目录相同或位于源目录内，继续复制会造成递归。
+    /// The target directory equals or lies inside the source directory; continuing would cause recursion.
     SameOrDescendantTarget { source: PathBuf },
-    /// 遇到符号链接、 junction、挂载点或其他 Windows 重解析点。
+    /// A symlink, junction, mount point, or other Windows reparse point was encountered.
     SymlinkOrReparseSkipped { source: PathBuf },
-    /// 源路径不存在。
+    /// The source path does not exist.
     MissingSource { source: PathBuf },
-    /// 规范化后的子目录逃逸出源根目录，或与根目录意外重合。
+    /// The canonicalized subdirectory escapes the source root or unexpectedly coincides with the root.
     OutsideSourceRoot { source: PathBuf },
-    /// 既非常规文件也不是目录的特殊文件类型。
+    /// A special file type that is neither a regular file nor a directory.
     UnsupportedFileType { source: PathBuf },
 }
 
-/// 外部拖放复制的结果报告。
+/// Result report of an external drag-drop copy.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExternalDropCopyReport {
     pub copied: Vec<PathBuf>,
     pub renamed: Vec<(PathBuf, PathBuf)>,
     pub skipped: Vec<ExternalDropSkip>,
-    /// 每个失败源路径及可展示的原因；目录内部分失败不会中断其他兄弟条目。
+    /// Each failed source path with a displayable reason; partial failures inside a directory do not interrupt other sibling entries.
     pub failed: Vec<(PathBuf, String)>,
 }
 
-/// 外部拖放复制的致命错误（目标目录无效等）。
+/// Fatal errors of external drag-drop copy (invalid target directory, etc.).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExternalDropCopyError {
     TargetNotDirectory(PathBuf),
@@ -70,7 +70,7 @@ impl std::fmt::Display for ExternalDropCopyError {
 impl std::error::Error for ExternalDropCopyError {}
 
 impl ExternalDropSkip {
-    /// 返回产生该跳过项的源路径，供结构化日志和本地化摘要共同使用。
+    /// Return the source path that produced this skip entry, shared by structured logging and the localized summary.
     fn source(&self) -> &Path {
         match self {
             Self::SameOrDescendantTarget { source }
@@ -81,7 +81,7 @@ impl ExternalDropSkip {
         }
     }
 
-    /// 返回不含路径的本地化原因，路径由摘要统一添加，避免各变体重复拼接。
+    /// Return the localized reason without the path; the summary appends the path uniformly, avoiding duplicate concatenation in each variant.
     fn reason(&self, chinese: bool) -> &'static str {
         match (self, chinese) {
             (Self::SameOrDescendantTarget { .. }, true) => "目标目录与源目录相同或位于源目录内",
@@ -102,9 +102,9 @@ impl ExternalDropSkip {
     }
 }
 
-/// 将结构化复制报告格式化为侧栏通知；没有可展示的结果时返回 `None`。
+/// Format the structured copy report as a sidebar notification; returns `None` when there is nothing displayable.
 ///
-/// 跳过或失败均升级为警告；有多个问题时优先展示首个失败，否则展示首个跳过原因。
+/// Both skips and failures escalate to warnings; with multiple problems the first failure is preferred, otherwise the first skip reason is shown.
 #[must_use]
 pub fn format_drop_copy_notice(
     report: &ExternalDropCopyReport,
@@ -195,16 +195,16 @@ pub fn format_drop_copy_notice(
     Some((true, message))
 }
 
-/// 生成英文项数标签，避免通知出现 `1 items`。
+/// Generate an English item-count label, avoiding `1 items` in notifications.
 fn english_item_count(count: usize) -> String {
     format!("{count} {}", if count == 1 { "item" } else { "items" })
 }
 
-/// 根据悬停行解析拖放目标目录。
+/// Resolve the drop target directory from the hovered row.
 ///
-/// - 悬停在目录行上：仅当目录位于工作区根内时使用，否则回退到工作区根；
-/// - 悬停在文件行上：目标为其父目录（钳制在工作区根内）；
-/// - 未悬停任何行：目标为工作区根。
+/// - Hovering a directory row: use it only when it lies inside the workspace root, otherwise fall back to the workspace root;
+/// - Hovering a file row: the target is its parent directory (clamped inside the workspace root);
+/// - Hovering no row: the target is the workspace root.
 #[must_use]
 pub fn resolve_drop_target_dir(
     workspace_root: &Path,
@@ -215,7 +215,7 @@ pub fn resolve_drop_target_dir(
         return workspace_root.to_path_buf();
     };
     if hovered_is_dir {
-        // 目录行同样必须受工作区根约束，防止悬停外部路径时把复制目标带出工作区。
+        // Directory rows must also be constrained by the workspace root, preventing hovering an external path from dragging the copy target outside the workspace.
         if path_identity_is_within(path, workspace_root) {
             return path.to_path_buf();
         }
@@ -227,10 +227,10 @@ pub fn resolve_drop_target_dir(
         .unwrap_or_else(|| workspace_root.to_path_buf())
 }
 
-/// 将外部路径安全复制到工作区内的目标目录。
+/// Safely copy an external path into a target directory inside the workspace.
 ///
-/// 同时规范化工作区根与目标目录，拒绝目标自身为符号链接/重解析点或规范化后逃逸工作区根，
-/// 通过后复用底层复制实现以保持全部冲突命名与部分失败语义。
+/// Canonicalizes both the workspace root and the target directory, rejecting targets that are themselves symlinks/reparse points or escape the workspace root after canonicalization,
+/// then reuses the underlying copy implementation to preserve all conflict-naming and partial-failure semantics.
 pub fn copy_external_paths_to_workspace_dir(
     workspace_root: &Path,
     sources: &[PathBuf],
@@ -253,7 +253,7 @@ pub fn copy_external_paths_to_workspace_dir(
     copy_external_paths_to_dir(sources, &canonical_target)
 }
 
-/// 校验复制目标存在、自身非符号链接/重解析点且为目录，返回 canonical 路径。
+/// Validate that the copy target exists, is itself not a symlink/reparse point, and is a directory; return the canonical path.
 fn validate_target_directory(target_dir: &Path) -> Result<PathBuf, ExternalDropCopyError> {
     let metadata = fs::symlink_metadata(target_dir).map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
@@ -284,19 +284,19 @@ fn validate_target_directory(target_dir: &Path) -> Result<PathBuf, ExternalDropC
     })
 }
 
-/// 将外部路径安全复制到目标目录，返回结构化报告。
+/// Safely copy an external path into the target directory, returning a structured report.
 ///
-/// 冲突时按 `foo (copy).md`、`foo (copy 2).md` 或 `.agents (copy)` 格式生成唯一名称；
-/// 所有 I/O 都保留 canonical/verbatim 路径，目录递归不跟随任何重解析点，部分失败逐项记录。
+/// On conflict, generate unique names in the form `foo (copy).md`, `foo (copy 2).md`, or `.agents (copy)`;
+/// all I/O keeps canonical/verbatim paths, directory recursion never follows any reparse point, and partial failures are recorded per entry.
 pub fn copy_external_paths_to_dir(
     sources: &[PathBuf],
     target_dir: &Path,
 ) -> Result<ExternalDropCopyReport, ExternalDropCopyError> {
-    // 目标必须先存在且为真实目录；非 NotFound 错误保留原因，不能伪装成“缺失”。
+    // The target must already exist as a real directory; non-NotFound errors keep their reason and must not masquerade as "missing".
     let canonical_target = validate_target_directory(target_dir)?;
 
     let mut report = ExternalDropCopyReport::default();
-    // 同一批次内所有已选目标都预留，防止大小写变体或失败重试互相冲突。
+    // All selected targets within the same batch have been reserved, ensuring that variations in case or failures do not cause conflicts.
     let mut reserved: Vec<PathBuf> = Vec::new();
 
     for source in sources {
@@ -384,7 +384,7 @@ pub fn copy_external_paths_to_dir(
     Ok(report)
 }
 
-/// 顶层条目独占复制入口：目录用 `create_dir`、文件用 `create_new`，并发冲突时换名重试 32 次。
+/// Top-level entries have exclusive copy access: directories are denoted by `create_dir`, and files by `create_new`. In case of concurrency conflicts, the names are rechecked 32 times.
 fn copy_top_level_entry(
     source: &Path,
     desired: &Path,
@@ -458,10 +458,12 @@ fn copy_top_level_entry(
     false
 }
 
-/// 递归复制目录；`canonical_source_root` 在整棵递归树中保持不变，用于限制每个子目录。
+/// Recursively copy directories; `canonical_source_root` remains unchanged throughout the entire recursive tree structure. This is used to ensure that each subdirectory remains identical.
 ///
-/// 调用方负责先行独占创建 `target_dir`；单个子项失败只记录到报告并继续兄弟项，
-/// 当前目录自身无法读取时才向调用方返回错误。
+/// The caller is responsible for creating `target_dir` exclusively. If any one of the sub-items
+/// fails to be created, only a report will be generated, and the process will continue as normal.
+/// Only when the current directory itself cannot be read does an error message be sent back to the
+/// caller.
 fn copy_directory_recursive(
     source_dir: &Path,
     canonical_source_root: &Path,
@@ -515,7 +517,7 @@ fn copy_directory_recursive(
         };
         let destination = target_dir.join(name);
         if meta.is_dir() {
-            // 在递归前同时验证 canonical containment；重解析点检查之外再提供一层逃逸防护。
+            // Verifies canonical containment before recursion occurs. In addition to checking for redirection points, this approach also provides additional protection against escape attacks.
             let canonical_child = match canonicalize_path_for_io(&entry_path) {
                 Ok(path) => path,
                 Err(error) => {
@@ -534,7 +536,7 @@ fn copy_directory_recursive(
                     .push(ExternalDropSkip::OutsideSourceRoot { source: entry_path });
                 continue;
             }
-            // 子目录同样使用 create_dir 独占创建，失败仅记录当前条目，不影响兄弟项。
+            // Subdirectories are also created using the create_dir function. If there is a failure, only the current entry will be recorded, and this will not affect any sibling items.
             if let Err(error) = fs::create_dir(&destination) {
                 report.failed.push((
                     canonical_child,
@@ -564,7 +566,7 @@ fn copy_directory_recursive(
     Ok(())
 }
 
-/// 复制一个文件并立即记录成功、跳过或失败，返回是否成功以供顶层处理重命名报告。
+/// Copy a file and immediately report whether the operation was successful, failed, or skipped. Then determine whether the renaming process was successful, so that the top-level entity can generate a proper report based on the results.
 fn copy_file_and_record(
     source: &Path,
     destination: &Path,
@@ -582,7 +584,7 @@ fn copy_file_and_record(
     }
 }
 
-/// 将单文件复制错误写入结构化报告，区分安全跳过与 I/O 失败。
+/// Error messages related to single-file copying operations are recorded in a structured report. It's necessary to distinguish between cases where the operation is safely skipped and those where an I/O failure occurs.
 fn record_copy_file_error(
     source: &Path,
     destination: &Path,
@@ -606,10 +608,12 @@ fn record_copy_file_error(
     }
 }
 
-/// 独占复制单文件：先写入同目录自有临时文件并同步权限，再以 `rename_noreplace` 原子发布。
+/// Exclusive copy of a single file: First, write the own temporary file in the same directory and synchronize permissions. Then, perform the atomic release using `rename_noreplace`.
 ///
-/// 避免其他读者看到半成品文件、保留 Unix 可执行位等权限语义，且任何失败只清理自有临时文件，
-/// 绝不按目标路径误删并发创建的他方文件。
+/// Avoid letting other readers see semi-finished files, maintain permissions such as Unix
+/// executable status, and only clean up their own temporary files in case of any failures. Never
+/// mistakenly delete files created by other parties along the target path due to concurrency
+/// issues.
 fn copy_file_safe(source: &Path, destination: &Path) -> Result<(), CopyFileError> {
     let meta = fs::symlink_metadata(source)?;
     if is_symlink_or_junction(&meta) {
@@ -647,7 +651,7 @@ fn copy_file_safe(source: &Path, destination: &Path) -> Result<(), CopyFileError
     Ok(())
 }
 
-/// 在目标父目录创建当前进程独占拥有的临时文件，用于安全发布复制结果。
+/// Create a temporary file in the target parent directory that is exclusive to the current process. This file is used to securely store the copied results.
 fn create_owned_copy_temp(parent: &Path) -> io::Result<(PathBuf, fs::File)> {
     let pid = std::process::id();
     for _ in 0..TOP_LEVEL_CONFLICT_RETRIES {
@@ -672,7 +676,7 @@ fn create_owned_copy_temp(parent: &Path) -> io::Result<(PathBuf, fs::File)> {
     ))
 }
 
-/// 区别对待复制期间新出现的重解析点和普通 I/O 失败，避免安全跳过被误报为损坏文件。
+/// Differentiate between newly encountered redirection points during replication processes, and ordinary I/O failures. This helps prevent false positives that might lead to the assumption that files are damaged.
 #[derive(Debug)]
 enum CopyFileError {
     ReparseOrSymlink,
@@ -680,7 +684,7 @@ enum CopyFileError {
 }
 
 impl CopyFileError {
-    /// 判断是否为目标已存在导致的独占创建冲突，供顶层换名重试。
+    /// Determine whether there is a conflict due to the target already existing, and if so, retry the renaming process at the top level.
     fn is_already_exists(&self) -> bool {
         matches!(self, Self::Io(error) if error.kind() == io::ErrorKind::AlreadyExists)
     }
@@ -692,7 +696,7 @@ impl From<io::Error> for CopyFileError {
     }
 }
 
-/// 预留一个顶层唯一目标并写入同批次预留表，防止同批复制互相占用同一名称。
+/// Reserve a unique target for the top layer, and write it into the corresponding batch reservation table. This ensures that copies from the same batch do not use the same name.
 fn reserve_unique_destination(
     desired: &Path,
     is_dir: bool,
@@ -703,7 +707,7 @@ fn reserve_unique_destination(
     candidate
 }
 
-/// 释放冲突重试前的旧预留，确保预留表只保留当前有效候选。
+/// Release the old reservations that were reserved before the conflict was resolved. This ensures that the reservation table only keeps those candidates that are still valid at the moment.
 fn release_reserved_destination(reserved: &mut Vec<PathBuf>, path: &Path) {
     if let Some(index) = reserved
         .iter()
@@ -713,7 +717,7 @@ fn release_reserved_destination(reserved: &mut Vec<PathBuf>, path: &Path) {
     }
 }
 
-/// 判断候选路径是否既不存在也未被同批次预留。
+/// Determine whether the candidate path does not exist, or has already been reserved by other parties in the same batch.
 fn candidate_is_available(candidate: &Path, reserved: &[PathBuf]) -> bool {
     !path_entry_may_exist(candidate)
         && !reserved
@@ -721,7 +725,7 @@ fn candidate_is_available(candidate: &Path, reserved: &[PathBuf]) -> bool {
             .any(|path| path_identity_eq(path, candidate))
 }
 
-/// 为目标路径生成唯一名称；已存在或已被同批次预留时追加 ` (copy)` / ` (copy N)`。
+/// Generate a unique name for the target path. If the path already exists or has been reserved in the same batch, then append ` (copy)` / ` (copy N)` to it.
 fn unique_destination(desired: &Path, is_dir: bool, reserved: &[PathBuf]) -> PathBuf {
     if candidate_is_available(desired, reserved) {
         return desired.to_path_buf();
@@ -744,12 +748,12 @@ fn unique_destination(desired: &Path, is_dir: bool, reserved: &[PathBuf]) -> Pat
             return candidate;
         }
     }
-    // 极端情况下回退到带时间戳的名称，并继续检查占用与同批预留，绝不返回未经检查的候选。
+    // In extreme cases, fall back to the timestamped name and continue checking the occupancy and reservations for the same batch. Never return any unverified candidates.
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or(0);
-    // 固定上限避免目标目录永久不可读时无限自旋；耗尽时返回最后一个候选，交由调用方独占创建失败。
+    // Setting a maximum limit prevents the target directory from becoming permanently unreadable due to infinite spinning. If resources are exhausted, the last available candidate will be used for creation. The creation process is then handled exclusively by the caller.
     let mut last_candidate = desired.to_path_buf();
     for attempt in 0..10_000usize {
         let candidate_name = if attempt == 0 {
@@ -766,7 +770,7 @@ fn unique_destination(desired: &Path, is_dir: bool, reserved: &[PathBuf]) -> Pat
     last_candidate
 }
 
-/// 将元数据查询失败也视为目标可能存在，避免权限或瞬时 I/O 错误导致覆盖已有文件。
+/// Also consider metadata query failures as potential targets, to avoid overwriting existing files due to permission issues or temporary I/O errors.
 fn path_entry_may_exist(path: &Path) -> bool {
     match fs::symlink_metadata(path) {
         Ok(_) => true,
@@ -774,12 +778,12 @@ fn path_entry_may_exist(path: &Path) -> bool {
     }
 }
 
-/// 拆分文件名为词干与扩展名；目录、点文件、无扩展名文件的扩展名部分为空。
+/// Splitting files involves separating the stem name from the extension; for directories, dot-separated files, and files without an extension, the extension part is left empty.
 fn split_file_stem_extension(file_name: &str, is_dir: bool) -> (String, String) {
     if is_dir {
         return (file_name.to_owned(), String::new());
     }
-    // 点文件（如 `.agents`）或无扩展名文件：整体作为词干。
+    // Files with no extension (e.g., `.agents`), or files that lack a file extension: such files are treated as stems.
     if file_name.starts_with('.') && file_name[1..].find('.').is_none() {
         return (file_name.to_owned(), String::new());
     }

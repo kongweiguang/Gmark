@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! C 独立 Diff 标签端口的根包薄适配：只做类型映射，全部安全写盘/捕获复用 `RootConflictHost`。
+//! Thin root-crate adapter for branch C's independent Diff tab port: only type mapping; all safe disk writes/captures reuse `RootConflictHost`.
 //!
-//! 该适配器不持有 GPUI 上下文，C 可在后台线程调用；捕获与保存仍绑定冻结的
-//! `DocumentId + target_path`，不按当前焦点文档查找目标。磁盘缺失或读取失败直接
-//! 返回 `Err`，由 B 的外删/失败分支处理。
+//! This adapter holds no GPUI context, so C can call it from background threads; capture and save still bind to the frozen
+//! `DocumentId + target_path` and never resolve targets through the currently focused document. Missing disk files or read failures
+//! return `Err` directly, handled by B's external-deletion/failure branches.
 
 use std::sync::Arc;
 
@@ -16,26 +16,26 @@ use gmark_workbench::document_diff::{
 
 use super::conflict_host::RootConflictHost;
 
-/// 根包安装为 `ConflictDiffPortHandle` 的实现；与 `ConflictHostHandle` 共享同一状态。
+/// Root-crate implementation installed as `ConflictDiffPortHandle`; shares the same state with `ConflictHostHandle`.
 pub(super) struct RootConflictDiffPort {
     host: Arc<RootConflictHost>,
 }
 
 impl RootConflictDiffPort {
-    /// 以共享安全核心构造薄适配器，避免另建一套磁盘身份、摘要缓存或保存逻辑。
+    /// Construct the thin adapter from the shared safe core, avoiding a second set of disk identity, digest cache, or save logic.
     pub(super) fn new(host: Arc<RootConflictHost>) -> Self {
         Self { host }
     }
 }
 
 impl ConflictDiffPort for RootConflictDiffPort {
-    /// 按冻结请求重新捕获本地与磁盘快照；禁止用请求外焦点解析目标，目标缺失/不可读显式失败。
+    /// Re-capture local and disk snapshots per the frozen request; resolving targets through focus outside the request is forbidden, and missing/unreadable targets fail explicitly.
     fn capture(&self, request: &ConflictDiffRequest) -> Result<DiffCapture, String> {
         self.host
             .capture_for_request(request.document_id, &request.target_path)
     }
 
-    /// 将 C 的冻结目标与草稿映射到同一受保护保存核心，保证过期/失败分类与 B 小框完全一致。
+    /// Map C's frozen target and draft into the same protected save core, guaranteeing staleness/failure classification identical to branch B's small pane.
     fn save_resolved(
         &self,
         request: ConflictSaveRequest,
@@ -61,7 +61,7 @@ impl ConflictDiffPort for RootConflictDiffPort {
     }
 }
 
-/// 仅用于文档服务模块内部显式标注端口类型；避免 UI 依赖根包具体类型。
+/// Only for explicitly annotating the port type inside the document service module; keeps the UI independent of root-crate concrete types.
 pub(super) fn installable_port(host: Arc<RootConflictHost>) -> Arc<dyn ConflictDiffPort> {
     Arc::new(RootConflictDiffPort::new(host))
 }

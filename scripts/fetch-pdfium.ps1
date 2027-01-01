@@ -10,7 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# 原因：CI 与本地开发共享默认固定版本以保证构建可复现，同时允许用参数或环境变量临时切换版本做验证。
+# Rationale: CI and local development share a pinned default version for reproducible builds, while a parameter or environment variable can temporarily switch versions for validation.
 function Resolve-PdfiumVersion {
     param([string]$ExplicitVersion)
 
@@ -28,7 +28,7 @@ function Resolve-PdfiumVersion {
     throw "Invalid PDFium version '$raw'. Expected a Chromium build number such as '7881'."
 }
 
-# 原因：将 Rust target triple 显式映射到 pdfium-binaries 发布包与归档内路径，避免猜测命名导致误下错误架构库。
+# Rationale: explicitly map the Rust target triple to pdfium-binaries release packages and in-archive paths, avoiding guess-based naming that could download the wrong architecture library.
 function Resolve-PdfiumTargetSpec {
     param([string]$TargetTriple)
 

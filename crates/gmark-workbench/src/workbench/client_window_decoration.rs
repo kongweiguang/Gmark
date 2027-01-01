@@ -1,15 +1,15 @@
 // @author kongweiguang
 
-//! 客户端窗口边缘缩放命中测试，确保标题栏遮挡时窗口仍可拖拽。
+//! Perform a drag-and-drop test on the edge of the client window to ensure that the window can still be dragged even when the title bar is in the way.
 
 use gpui::{Pixels, Point, ResizeEdge, Size, Tiling, px};
 
 use super::layout::CLIENT_WINDOW_SHADOW_SIZE;
 
-/// 与 gpui-kit 的光标覆盖带共享宽度，避免可点击区域与提示不一致。
+/// Share the same width with the caret overwrite band of gpui-kit to avoid inconsistencies between the clickable area and the prompt.
 pub(super) const RESIZE_HIT_SIZE: Pixels = px(4.0);
 
-/// 使用与窗口组件相同的可见框边界，优先角点且不触及贴靠边。
+/// Use the same visible border as window components. Prioritize corner points and avoid touching the edges of the window.
 fn resize_edge(position: Point<Pixels>, size: Size<Pixels>, tiling: Tiling) -> Option<ResizeEdge> {
     let zero = px(0.0);
     let left = if tiling.left {
@@ -55,7 +55,7 @@ fn resize_edge(position: Point<Pixels>, size: Size<Pixels>, tiling: Tiling) -> O
     }
 }
 
-/// 在鼠标捕获阶段接管真实窗口边缘；普通控件与提示框保留既有事件路由。
+/// During the mouse capture phase, the actual window boundaries are captured; regular controls and dialog boxes continue to use their existing event routing mechanisms.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub(super) fn resize_capture() -> impl gpui::IntoElement {
     use gpui::{Decorations, DispatchPhase, MouseButton, MouseDownEvent, Styled, canvas};

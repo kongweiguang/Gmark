@@ -59,7 +59,7 @@ fn install_location_matching_accepts_paths_with_spaces() {
     ));
 }
 
-/// 锁定安装后版本探测为精确匹配，防止旧版输出中偶然包含目标版本号而通过门禁。
+/// After the installation, the version detection is precise to prevent accidental inclusion of the target version number in older versions, which could lead to unauthorized access through the gate.
 #[test]
 fn installed_version_output_requires_the_exact_target() {
     assert!(validate_installed_version_output("Gmark 0.2.1\r\n", "0.2.1").is_ok());

@@ -11,10 +11,11 @@ use super::super::view::WorkspaceSidebarView;
 
 const WARNING_ICON: &str = "icon/ui/triangle-alert.svg";
 
-/// 渲染仅在文件树真正截断（达到扫描上限）时出现的紧凑警告横幅。
+/// The compact warning banner only appears when the file tree is truly truncated (reaching the scanning limit).
 ///
-/// `.gitignore` 忽略项如今始终以浅色常驻展示，不再需要切换入口或计数文案；
-/// 这里只保留真实的树规模溢出提示。
+/// `.gitignore` The ignored items are now always displayed in light colors as residents. There is
+/// no need to switch between entries or change the text description anymore. Only the real
+/// tree-scale overflow notifications are retained here.
 pub(super) fn render_scan_truncation_notice(
     _view: &WorkspaceSidebarView,
     theme: &Theme,

@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 空态欢迎页（`EmptyWorkbenchView`）：单根空叶子无打开文档时的极简居中入口。
+//! Empty State Welcome Page (`EmptyWorkbenchView`): A minimalist-style interface that appears when there are no open documents on a single empty leaf node.
 //!
-//! 视觉与工程约束：
-//! - 严格遵循 Apple 克制 + Zed 清晰 + 实色无滥用卡片：直接呈现于 `wb.editor_surface`；
-//! - 全程使用壳层固定 UI 字号（不受编辑器 40px 等大字号正文设置撑爆）；
-//! - 窄窗安全不溢出，所有 SVG 图标显式 `.text_color(...)`，零裸色，零无保护 `unwrap`/`expect`；
-//! - 快捷键胶囊经 `resolved_active_shortcut_keys` + `format_shortcut_for_display` 动态按平台渲染。
+//! Visual and engineering constraints:
+//! - Follow Apple's guidelines strictly: use restraint in design, keep colors simple without overuse of special effects. The `wb.editor_surface` will be displayed directly.
+//! - The UI font size is fixed using the shell throughout the process (not affected by the editor's setting of a large font size of 40px or more);
+//! - The narrow window prevents overflow. All SVG icons are explicitly marked as `.text_color(...)`; there are no raw colors, and none of the elements are protected by `unwrap`/`expect`.
+//! - The shortcut key capsule renders dynamically based on `resolved_active_shortcut_keys` + `format_shortcut_for_display` according to the platform.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
@@ -31,9 +31,9 @@ use crate::i18n::{current_i18n, is_chinese_strings};
 
 use super::Workbench;
 
-/// 空态欢迎页展示的最近文件最大条数。
+/// The number of recent files displayed on the welcome page in the empty state.
 pub const EMPTY_MAX_RECENT_FILES: usize = 5;
-/// 空态欢迎页固定壳层 UI 字号（与文档正文放大字号隔离）。
+/// The fixed shell UI font size for the empty state welcome page (separated from the enlarged font size used in the document text).
 pub const EMPTY_TITLE_FONT_SIZE: f32 = 22.0;
 pub const EMPTY_SUBTITLE_FONT_SIZE: f32 = 13.0;
 pub const EMPTY_ACTION_FONT_SIZE: f32 = 13.0;
@@ -49,7 +49,7 @@ const ICON_OPEN_FOLDER: &str = "icon/workspace/folder.svg";
 const ICON_REOPEN_CLOSED: &str = "icon/ui/corner-up-left.svg";
 const ICON_RECENT_FILE: &str = "icon/ui/file.svg";
 
-/// 空态欢迎页主操作类型。
+/// Main types of operations on the empty state welcome page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EmptyWorkbenchActionKind {
     NewMarkdown,
@@ -58,7 +58,7 @@ pub enum EmptyWorkbenchActionKind {
     ReopenClosedTab,
 }
 
-/// 空态欢迎页单条主操作描述。
+/// Description of the single main operation in the empty state welcome page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EmptyWorkbenchActionItem {
     pub id: &'static str,
@@ -68,7 +68,7 @@ pub struct EmptyWorkbenchActionItem {
     pub kind: EmptyWorkbenchActionKind,
 }
 
-/// 空态欢迎页最近文件展示项。
+/// Recent files displayed on the welcome page in the empty state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EmptyWorkbenchRecentItem {
     pub path: PathBuf,
@@ -76,7 +76,7 @@ pub struct EmptyWorkbenchRecentItem {
     pub parent_display: Option<SharedString>,
 }
 
-/// 空态欢迎页不可变展示快照，供渲染与无头回归测试共享单一真值。
+/// The empty state welcome page displays the snapshot in an immutable manner, allowing it to be shared for render and headless regression testing purposes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EmptyWorkbenchModel {
     pub title: SharedString,
@@ -86,10 +86,10 @@ pub struct EmptyWorkbenchModel {
     pub recent_files: Vec<EmptyWorkbenchRecentItem>,
 }
 
-/// 极简空态欢迎页构建器与渲染器。
+/// A simple welcome page builder and renderer.
 pub struct EmptyWorkbenchView;
 
-/// 解析当前策略下实际生效的默认新建文件格式（缓存内置插件注册表避免每次渲染重复分配）。
+/// Parse the actual effective default file format that takes effect under the current policy (cache built-in plugin registry to avoid repeated allocation during each render).
 #[must_use]
 pub fn effective_default_new_file_format(cx: &App) -> FormatId {
     static BUILTIN_PLUGINS: OnceLock<DocumentPluginRegistry> = OnceLock::new();
@@ -110,7 +110,7 @@ pub fn effective_default_new_file_format(cx: &App) -> FormatId {
 }
 
 impl EmptyWorkbenchView {
-    /// 依据当前语言和快照构造欢迎页模型，显示品牌与窗口标题保持一致。
+    /// Construct the welcome page model based on the current language and snapshot, ensuring that the displayed brand and window title are consistent.
     #[must_use]
     pub fn build_model(
         has_closed_tabs: bool,
@@ -216,7 +216,7 @@ impl EmptyWorkbenchView {
         }
     }
 
-    /// 在 `wb.editor_surface` 实色画布中央渲染极简欢迎页。
+    /// Render a minimalist welcome page in the center of the `wb.editor_surface` real-color canvas.
     pub fn render(
         model: EmptyWorkbenchModel,
         weak_wb: WeakEntity<Workbench>,
@@ -522,14 +522,14 @@ fn format_recent_parent(path: &Path) -> Option<SharedString> {
 }
 
 impl Workbench {
-    /// 替换提供器时递增代次，防止此前排队的结果覆盖新提供器的快照。
+    /// When replacing the provider, increment the generation to prevent the results from previous queues from overwriting the snapshot of the new provider.
     pub fn set_recent_files_provider(&mut self, provider: RecentFilesProvider) {
         self.host_hooks.recent_files_generation =
             self.host_hooks.recent_files_generation.wrapping_add(1);
         self.host_hooks.recent_files_provider = Some(provider);
     }
 
-    /// 显式提供器优先；桥接时也更新代次，避免旧快照覆盖新注册的来源。
+    /// The explicit provider takes precedence; the generation is also updated during bridging to prevent old snapshots from overwriting newly registered sources.
     pub(crate) fn set_recent_files_provider_if_unset(
         &mut self,
         provider: RecentFilesProvider,
@@ -541,13 +541,13 @@ impl Workbench {
         true
     }
 
-    /// 只读已提交的快照，避免同步提供器读取正在租用的工作台。
+    /// Read-only snapshots are used to prevent the synchronization provider from reading the workbenches that are currently in use.
     #[must_use]
     pub fn recent_files(&self, _cx: &App) -> Vec<PathBuf> {
         self.host_hooks.recent_files_snapshot.clone()
     }
 
-    /// 租约释放后读取显式提供器或原插槽兜底，仅在快照变化时重绘。
+    /// After the lease is released, the explicit provider or the original slot will be used as a fallback. Repaints only occur when the snapshot changes.
     pub(super) fn refresh_recent_files_after_render(
         &self,
         window: &mut Window,
@@ -570,14 +570,14 @@ impl Workbench {
         });
     }
 
-    /// 构建当前工作台的空态欢迎页展示模型。
+    /// Construct the empty welcome page for the current workbench.
     #[must_use]
     pub fn empty_workbench_model(&self, cx: &App) -> EmptyWorkbenchModel {
         let recent = self.recent_files(cx);
         EmptyWorkbenchView::build_model(!self.closed_tabs.is_empty(), &recent, cx)
     }
 
-    /// 按当前默认新建文件类型打开未命名标签，失败时向用户展示错误提示。
+    /// If the creation of the new file type fails, a error message will be displayed to the user. Otherwise, the unnamed tag will be opened using the current default file type setting.
     pub(super) fn open_new_untitled_tab_with_notice(
         &mut self,
         target_pane: Option<crate::pane_tree::PaneId>,
@@ -607,7 +607,7 @@ impl Workbench {
     }
 }
 
-/// 在彻底释放 `Entity<Workbench>` 借用后再执行空态欢迎页主操作，杜绝宿主回调内重入更新工作台失败。
+/// After completely releasing `Entity<Workbench>` and borrowing it again, execute the main operations of the empty state welcome page. This prevents failures in reentrancy updates to the workbench during the host callback process.
 fn dispatch_empty_workbench_action(
     weak_wb: &WeakEntity<Workbench>,
     kind: EmptyWorkbenchActionKind,
@@ -646,7 +646,7 @@ fn dispatch_empty_workbench_action(
     }
 }
 
-/// 在彻底释放 `Entity<Workbench>` 借用后再执行最近文件点击回调。
+/// After completely releasing `Entity<Workbench>` and borrowing it again, execute the recent file click callback.
 fn dispatch_empty_recent_file(
     weak_wb: &WeakEntity<Workbench>,
     full_path: &SharedString,

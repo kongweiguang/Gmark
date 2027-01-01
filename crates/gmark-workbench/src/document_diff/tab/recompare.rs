@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// 把块的草稿范围映射过一次编辑：未触碰块保持或平移；被触碰块按边界亲和性映射到
-/// 新文本范围，保证后续撤销能通过对称的逆向映射恢复原范围。
+/// Maps a block's draft range across one edit: untouched blocks stay or shift; touched blocks map onto the new
+/// text range by edge affinity, so a later undo can restore the original range through the symmetric inverse mapping.
 pub(super) fn transform_block_range(
     edit: &Range<usize>,
     inserted_len: usize,
@@ -46,7 +46,7 @@ pub(super) fn transform_block_range(
     start..end.max(start)
 }
 
-/// 首次捕获/重比较前的加载状态；失败态保留错误以便用户重试。
+/// Load state before the first capture/re-comparison; the failure state keeps the error so the user can retry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConflictDiffLoadState {
     Loading,
@@ -54,7 +54,7 @@ pub enum ConflictDiffLoadState {
     Failed { message: String },
 }
 
-/// 合并并保存的状态；失败保留草稿并区分是否可用同一绑定重试。
+/// Merge-and-save state; failures keep the draft and distinguish whether retrying with the same binding is allowed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConflictDiffSaveState {
     Idle,
@@ -63,14 +63,14 @@ pub enum ConflictDiffSaveState {
     Saved { revision: DocumentRevision },
 }
 
-/// 冻结捕获开始时的共同基线和草稿，供后台安全合并并在安装时重新核对。
+/// Freezes the common baseline and draft at capture start, for safe background merging and re-verification at install time.
 #[derive(Clone, Debug)]
 pub(crate) struct RebaseInput {
     pub(super) base: Arc<str>,
     pub(super) draft: String,
 }
 
-/// 后台合并结果保留全部输入，避免迟到结果被应用于已变化的草稿或捕获。
+/// The background merge result keeps all inputs, so a late result cannot be applied to a changed draft or capture.
 #[derive(Clone, Debug)]
 pub(crate) struct PreparedRebase {
     pub(super) input: RebaseInput,
@@ -79,7 +79,7 @@ pub(crate) struct PreparedRebase {
 }
 
 impl RebaseInput {
-    /// 本地文字可能较大，保守合并在捕获工作线程执行，不阻塞窗口事件循环。
+    /// Local text may be large, so the conservative merge runs on the capture worker thread instead of blocking the window event loop.
     pub(crate) fn prepare(self, original: Arc<str>) -> PreparedRebase {
         let merged = rebase_draft(&self.base, &self.draft, &original);
         PreparedRebase {
@@ -90,7 +90,7 @@ impl RebaseInput {
     }
 }
 
-/// 只在三方输入可原样处理时调用既有合并；其规范化步骤不能静默删除草稿字符。
+/// Only calls the existing merge when all three inputs can be processed verbatim; its normalization step must not silently delete draft characters.
 pub(super) fn rebase_draft(base: &str, draft: &str, original: &str) -> Option<String> {
     if draft == base || draft == original {
         Some(original.to_owned())
@@ -109,7 +109,7 @@ pub(super) fn rebase_draft(base: &str, draft: &str, original: &str) -> Option<St
     }
 }
 
-/// 独立 Diff 标签的完整纯状态：冻结请求、比较、草稿、陈旧/捕获/保存状态与活动块。
+/// Complete pure state of the standalone Diff tab: frozen request, comparison, draft, staleness/capture/save states, and the active block.
 #[derive(Clone, Debug)]
 pub struct ConflictDiffModel {
     pub(super) request: ConflictDiffRequest,
@@ -127,7 +127,7 @@ pub struct ConflictDiffModel {
 }
 
 impl ConflictDiffModel {
-    /// 新建加载态模型；调用方负责启动首次后台捕获。
+    /// Creates a loading-state model; the caller is responsible for starting the first background capture.
     #[must_use]
     pub fn new(request: ConflictDiffRequest) -> Self {
         Self {
@@ -191,13 +191,13 @@ impl ConflictDiffModel {
         self.stale_notice.as_deref()
     }
 
-    /// 标记原稿与草稿无法安全自动合并，让视图提供保留或明确放弃的恢复路径。
+    /// Marks that original and draft cannot be safely auto-merged, letting the view offer a keep-or-explicitly-discard recovery path.
     #[must_use]
     pub fn has_rebase_conflict(&self) -> bool {
         self.rebase_conflict
     }
 
-    /// 捕获期间冻结旧绑定；失败时不能假定原稿或磁盘仍与旧比较一致。
+    /// Freezes the old binding during capture; on failure it cannot be assumed that original or disk still matches the old comparison.
     pub fn begin_capture(&mut self) {
         self.capture_pending = true;
         self.capture_invalidated = false;
@@ -209,7 +209,7 @@ impl ConflictDiffModel {
         }
     }
 
-    /// 捕获失败：首次加载进入失败态；已有比较（重比较失败）时保留原比较与草稿，仅记录错误。
+    /// Capture failure: first load enters the failure state; when a comparison already exists (re-comparison failure), the original comparison and draft are kept and only the error is recorded.
     pub fn fail_capture(&mut self, message: String) {
         self.capture_pending = false;
         if self.comparison.is_none() {
@@ -219,7 +219,7 @@ impl ConflictDiffModel {
         }
     }
 
-    /// 首次捕获必须为空视图且未收到途中失效通知，不能借此覆盖已有草稿。
+    /// The first capture requires an empty view with no mid-flight invalidation notice; it must not overwrite an existing draft through this path.
     pub fn install_initial_comparison(
         &mut self,
         capture: DiffCapture,
@@ -248,7 +248,7 @@ impl ConflictDiffModel {
         Ok(())
     }
 
-    /// 仅复制需要合并的文本；草稿编辑在捕获期间冻结，安装时仍复核内容。
+    /// Copies only the text needed for merging; draft edits are frozen during capture and content is re-verified at install time.
     pub(crate) fn rebase_input(&self) -> Option<RebaseInput> {
         Some(RebaseInput {
             base: Arc::clone(&self.comparison.as_ref()?.capture.old.text),
@@ -256,7 +256,7 @@ impl ConflictDiffModel {
         })
     }
 
-    /// 按旧原稿基线合并草稿与新原稿；无法证明安全时保留旧绑定和历史，禁止保存。
+    /// Merges the draft and the new original against the old original baseline; when safety cannot be proven, the old binding and history are kept and saving is forbidden.
     pub fn install_recompare(
         &mut self,
         capture: DiffCapture,
@@ -265,7 +265,7 @@ impl ConflictDiffModel {
         self.install_recompare_inner(capture, outcome, false, None)
     }
 
-    /// 将后台合并结果与当前草稿、旧基线和新快照核对，避免迟到计算越过绑定。
+    /// Cross-checks the background merge result against the current draft, old baseline, and new snapshot, so late computation cannot slip past the binding.
     pub(crate) fn install_prepared_recompare(
         &mut self,
         capture: DiffCapture,
@@ -275,7 +275,7 @@ impl ConflictDiffModel {
         self.install_recompare_inner(capture, outcome, false, prepared)
     }
 
-    /// 只有用户确认放弃草稿后才能调用；捕获失败或降级时仍保留原草稿。
+    /// May only be called after the user confirms discarding the draft; capture failure or degradation still preserves the original draft.
     pub(crate) fn install_discarded_recompare(
         &mut self,
         capture: DiffCapture,
@@ -287,7 +287,7 @@ impl ConflictDiffModel {
         self.install_recompare_inner(capture, outcome, true, None)
     }
 
-    /// 统一处理两种重比，确保确认放弃也必须通过身份、捕获代次和完整结果校验。
+    /// Unified handling of both re-compare kinds, ensuring even a confirmed discard must pass identity, capture-generation, and complete-result validation.
     pub(super) fn install_recompare_inner(
         &mut self,
         capture: DiffCapture,
@@ -358,7 +358,7 @@ impl ConflictDiffModel {
         Ok(())
     }
 
-    /// 校验捕获目标仍是请求冻结的同一文档，防止迟到结果或复用标签把比较切到别的文档。
+    /// Validates the capture target is still the same document frozen in the request, preventing late results or reused tabs from switching the comparison to another document.
     pub(super) fn ensure_document_matches(
         &self,
         comparison: &ConflictDiffComparison,
@@ -369,7 +369,7 @@ impl ConflictDiffModel {
         Ok(())
     }
 
-    /// 捕获途中也记录新的过期事件，避免异步结果安装时清掉更新通知。
+    /// Staleness events arriving mid-capture are also recorded, so installing the async result does not clear newer notices.
     pub fn mark_stale(&mut self, notice: Option<String>) {
         if self.capture_pending {
             self.capture_invalidated = true;
@@ -412,7 +412,7 @@ impl ConflictDiffModel {
         self.active_block
     }
 
-    /// 跳到下一差异块，末尾不回绕；返回新活动块下标。
+    /// Jumps to the next diff block without wrapping at the end; returns the new active block index.
     pub fn next_block(&mut self) -> Option<usize> {
         let count = self.blocks().len();
         let next = match self.active_block {
@@ -423,7 +423,7 @@ impl ConflictDiffModel {
         Some(next)
     }
 
-    /// 跳到上一差异块，开头不回绕；返回新活动块下标。
+    /// Jumps to the previous diff block without wrapping at the start; returns the new active block index.
     pub fn previous_block(&mut self) -> Option<usize> {
         let count = self.blocks().len();
         if count == 0 {
@@ -438,8 +438,9 @@ impl ConflictDiffModel {
         Some(previous)
     }
 
-    /// 草稿可编辑条件：比较完整就绪、非重新比较中、非保存中/已保存；过期仍允许继续
-    /// 直接编辑草稿（保存与块动作另行禁用），避免过期提示锁死手改内容。
+    /// Draft-editability gate: comparison complete and ready, not re-comparing, not saving/saved; a stale state
+    /// still allows directly editing the draft (save and block actions are disabled separately), so the stale
+    /// notice never locks in hand-edited content.
     #[must_use]
     pub fn can_edit_draft(&self) -> bool {
         !self.capture_pending
@@ -451,8 +452,8 @@ impl ConflictDiffModel {
             )
     }
 
-    /// 保存前门禁：比较完整、非过期、非重新比较中、非保存中/已保存；草稿可等于磁盘或本地，
-    /// 仍允许“合并并保存”让端口完成收敛与冲突清理。
+    /// Pre-save gate: comparison complete, not stale, not re-comparing, not saving/saved; even when the draft
+    /// equals disk or local, "merge and save" is still allowed so the port can finish convergence and conflict cleanup.
     #[must_use]
     pub fn can_save(&self) -> bool {
         !self.capture_pending
@@ -469,7 +470,7 @@ impl ConflictDiffModel {
             )
     }
 
-    /// 指定块自动动作是否可用：既要草稿可编辑，又要比较未过期、块仍有可靠范围且未被手改。
+    /// Whether the automatic action for a given block is available: the draft must be editable, the comparison not stale, and the block must still have a reliable range untouched by manual edits.
     #[must_use]
     pub fn can_apply_block(&self, index: usize) -> bool {
         self.can_edit_draft()
@@ -480,7 +481,7 @@ impl ConflictDiffModel {
                 .is_some_and(|block| block.action_enabled())
     }
 
-    /// 应用直接文本输入；只在草稿可编辑时接受，返回替换后的范围供视图定位光标。
+    /// Applies direct text input; accepted only while the draft is editable, returning the replaced range so the view can position the caret.
     pub fn apply_user_text(&mut self, new_text: &str) -> Option<ConflictDiffEditResult> {
         if !self.can_edit_draft() {
             return None;
@@ -488,7 +489,7 @@ impl ConflictDiffModel {
         self.draft.as_mut()?.apply_user_text(new_text)
     }
 
-    /// 应用视图层解析出的显式用户编辑（Enter/粘贴/行操作等），并保证过期态仍允许修改草稿。
+    /// Applies an explicit user edit resolved by the view layer (Enter/paste/line operations, etc.), while still allowing draft modification in the stale state.
     pub fn apply_user_edit(
         &mut self,
         range: Range<usize>,
@@ -500,7 +501,7 @@ impl ConflictDiffModel {
         self.draft.as_mut()?.apply_user_edit(range, replacement)
     }
 
-    /// 撤销草稿一步；过期态仍可撤销保留草稿，保存中/已保存/重比较中拒绝。
+    /// Undoes one draft step; undoing still works in the stale state to preserve the draft, but is rejected while saving/saved/re-comparing.
     pub fn undo(&mut self) -> Option<ConflictDiffEditResult> {
         if !self.can_edit_draft() {
             return None;
@@ -508,7 +509,7 @@ impl ConflictDiffModel {
         self.draft.as_mut()?.undo()
     }
 
-    /// 重做草稿一步；门禁与撤销一致。
+    /// Redoes one draft step; the gate matches undo.
     pub fn redo(&mut self) -> Option<ConflictDiffEditResult> {
         if !self.can_edit_draft() {
             return None;
@@ -516,8 +517,9 @@ impl ConflictDiffModel {
         self.draft.as_mut()?.redo()
     }
 
-    /// 对指定块应用“采用磁盘/保留当前/两者保留”；过期、保存中、重比较中、既降级或块被
-    /// 手改覆盖时明确拒绝并保留草稿，成功时把活动块切到该块便于反馈。
+    /// Applies "take disk / keep current / keep both" to the given block; stale, saving, re-comparing, degraded,
+    /// or manually-overwritten blocks are explicitly rejected with the draft preserved, and on success the active
+    /// block switches to that block for feedback.
     pub fn apply_block_choice(
         &mut self,
         index: usize,
@@ -557,8 +559,9 @@ impl ConflictDiffModel {
         Ok(result)
     }
 
-    /// 生成一次保存请求：只冻结当前绑定与草稿全文，不触碰原文档；随后把保存态置为 Saving
-    /// 防止重比较/再次保存竞态，失败后按错误类型恢复可重试或过期状态。
+    /// Generates one save request: freezes only the current binding and the full draft text without touching the
+    /// original document; then sets the save state to Saving to prevent re-compare/re-save races, and failures
+    /// restore retryable or stale states by error kind.
     pub fn begin_save(&mut self) -> Option<ConflictSaveRequest> {
         if !self.can_save() {
             return None;
@@ -574,7 +577,7 @@ impl ConflictDiffModel {
         Some(request)
     }
 
-    /// 端口报告保存成功：记录实际新修订并置为已保存，让关闭钩子不再提示草稿未保存。
+    /// Port reports save success: records the actual new revision and marks saved, so the close hook no longer warns about an unsaved draft.
     pub fn finish_save_ok(&mut self, outcome: ConflictSaveOutcome) {
         self.save = ConflictDiffSaveState::Saved {
             revision: outcome.saved_revision,
@@ -583,8 +586,9 @@ impl ConflictDiffModel {
         self.capture_error = None;
     }
 
-    /// 端口报告保存失败：任何失败都保留草稿与比较显示；Stale 标陈旧并要求重新比较，
-    /// Failed 保留可重试状态（是否仍可写由端口下次复核决定）。
+    /// Port reports save failure: any failure keeps the draft and comparison display; Stale marks stale and
+    /// requires re-comparison, while Failed keeps a retryable state (whether writing is still possible is decided
+    /// by the port's next re-check).
     pub fn finish_save_error(&mut self, error: ConflictSaveError) {
         match error {
             ConflictSaveError::Stale { message } => {
@@ -604,7 +608,7 @@ impl ConflictDiffModel {
         }
     }
 
-    /// 未保存草稿判断：保存成功后的短暂关闭阶段视为干净，其余以草稿是否偏离初始本地文本为准。
+    /// Unsaved-draft check: the brief closing phase after a successful save counts as clean; otherwise it depends on whether the draft diverges from the initial local text.
     #[must_use]
     pub fn has_unsaved_draft(&self) -> bool {
         if matches!(self.save, ConflictDiffSaveState::Saved { .. }) {
@@ -613,8 +617,9 @@ impl ConflictDiffModel {
         self.draft.as_ref().is_some_and(ConflictDraft::is_dirty)
     }
 
-    /// 标签标题始终把短“比较”前缀放在最前，保证长文件名被标签栏省略时
-    /// 仍能与原稿标签区分；完整文件名保留在标题字符串中供 Tab 悬浮提示读取。
+    /// The tab title always puts the short "Compare" prefix first, so it stays distinguishable from the original
+    /// tab even when the tab strip elides a long file name; the full file name remains in the title string for the
+    /// tab hover tooltip.
     #[must_use]
     pub fn title(&self, chinese: bool) -> String {
         let path = self.target_path();
@@ -636,7 +641,7 @@ impl ConflictDiffModel {
         }
     }
 
-    /// 当前比较绑定目标路径；尚未捕获完成时退回请求冻结路径。
+    /// The target path bound by the current comparison; falls back to the request-frozen path before capture completes.
     #[must_use]
     pub fn target_path(&self) -> &Path {
         self.comparison
@@ -645,7 +650,7 @@ impl ConflictDiffModel {
             .unwrap_or(self.request.target_path.as_path())
     }
 
-    /// 当前草稿全文，供视图同步编辑器；尚未产生草稿时返回空串。
+    /// The current full draft text, for the view to sync the editor; returns an empty string before a draft exists.
     #[must_use]
     pub fn draft_text(&self) -> &str {
         self.draft.as_ref().map_or("", ConflictDraft::text)

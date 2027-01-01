@@ -1,7 +1,8 @@
 // @author kongweiguang
 
-//! 独立冲突 Diff 标签的 GPUI 集成回归：标签策略/去重/不串文档、过期标记与
-//! 合并并保存成功关闭回原稿、失败保留草稿可重试。
+//! Independent conflict Diff tag integration regression: Tag strategy/deduplicate/non-sequential
+//! documents, expired tags, merging and successful closure back to the original manuscript; failed
+//! cases are retained as drafts for retrying.
 
 use crate::common;
 
@@ -24,8 +25,9 @@ use tempfile::TempDir;
 
 use common::{MockDocData, MockPaneItem, init_test_app};
 
-/// 脚本化冲突端口：捕获固定一对本地/磁盘快照，保存结果由测试队列控制，
-/// 并记录每次请求以验证冻结目标、草稿文本与调用次数。
+/// Scripted conflict ports: Capture a fixed pair of local/disk snapshots. The saved results are
+/// controlled by the test queue. Each request is recorded to verify the frozen target, draft text,
+/// and number of calls.
 struct FakeConflictPort {
     document_id: DocumentId,
     target_path: PathBuf,
@@ -37,7 +39,7 @@ struct FakeConflictPort {
 }
 
 impl FakeConflictPort {
-    /// 为指定文档构造端口，本地与磁盘各有一个修改块。
+    /// A port is created for the specified document. Both local and disk versions have their own areas where modifications can be made.
     fn new(document_id: DocumentId, target_path: PathBuf) -> Self {
         Self {
             document_id,
@@ -50,7 +52,7 @@ impl FakeConflictPort {
         }
     }
 
-    /// 预置重比捕获或失败，模拟原稿继续编辑及确认重置后的读取失败。
+    /// If the reset operation fails, it will simulate the process of continuing to edit the original manuscript. Once confirmation is obtained, the reading operation will be attempted again.
     fn push_capture_result(&self, result: Result<DiffCapture, String>) {
         self.capture_results
             .lock()
@@ -58,7 +60,7 @@ impl FakeConflictPort {
             .push_back(result);
     }
 
-    /// 预置下一次（或多次）保存结果，按 FIFO 消费以便验证重试与过期路径。
+    /// Pre-setting the results for the next time (or multiple times), allowing consumption according to the FIFO mechanism, thereby facilitating verification of retry mechanisms and handling expired entries.
     fn push_save_result(&self, result: Result<ConflictSaveOutcome, ConflictSaveError>) {
         self.save_results
             .lock()
@@ -66,7 +68,7 @@ impl FakeConflictPort {
             .push_back(result);
     }
 
-    /// 返回最近一次保存请求，便于核对冻结绑定与草稿内容。
+    /// Return to the most recent save request, which makes it easier to verify the frozen bindings and draft contents.
     fn last_save_request(&self) -> Option<ConflictSaveRequest> {
         self.last_save_request
             .lock()
@@ -74,7 +76,7 @@ impl FakeConflictPort {
             .clone()
     }
 
-    /// 构造与请求身份一致的外部冲突捕获；失败时返回错误由界面保留失败态。
+    /// Construct an external conflict capture that matches the requested identity. If there is a failure, return an error message, and the interface will retain the failed state.
     fn build_capture(&self, request: &ConflictDiffRequest) -> Result<DiffCapture, String> {
         if request.document_id != self.document_id {
             return Err("request document mismatch".to_owned());
@@ -118,7 +120,7 @@ impl FakeConflictPort {
 }
 
 impl ConflictDiffPort for FakeConflictPort {
-    /// 按队列模拟原稿变化和读取失败，无预置时沿用默认捕获。
+    /// Simulates changes in the queue during reading, and applies default capture methods in case there are no predefined settings.
     fn capture(&self, request: &ConflictDiffRequest) -> Result<DiffCapture, String> {
         self.capture_calls.fetch_add(1, Ordering::AcqRel);
         match self
@@ -148,7 +150,7 @@ impl ConflictDiffPort for FakeConflictPort {
     }
 }
 
-/// 安装脚本化端口全局句柄；每个测试独立全局避免串数据。
+/// Install the script-based global handle for ports; ensure that each test has its own global handle to avoid data duplication.
 fn install_port(cx: &mut TestAppContext, port: &Arc<FakeConflictPort>) {
     let handle: Arc<dyn ConflictDiffPort> = port.clone();
     cx.update(|cx| {
@@ -156,7 +158,7 @@ fn install_port(cx: &mut TestAppContext, port: &Arc<FakeConflictPort>) {
     });
 }
 
-/// 打开原始文档并返回真实条目句柄；直接使用 `MockPaneItem` 不包 Entity。
+/// Open the original document and return the actual entry handle; directly using `MockPaneItem` does not include the Entity.
 fn open_origin(
     workbench: &gpui::Entity<Workbench>,
     visual: &mut gpui::VisualTestContext,
@@ -186,7 +188,7 @@ fn open_origin(
     })
 }
 
-/// 打开 Diff 标签并等待后台捕获完成，再绘制一帧以安装布局/调试选择器边界。
+/// Open the Diff tab and wait for the background capture to complete. Then, draw a frame to install the layout/debugging selector boundary.
 fn open_diff_and_pump(
     workbench: &gpui::Entity<Workbench>,
     visual: &mut gpui::VisualTestContext,
@@ -207,7 +209,7 @@ fn open_diff_and_pump(
     opened
 }
 
-/// 点击带 debug selector 的按钮；未找到边界时直接失败，避免静默跳过交互验证。
+/// Click the button with the debug selector; if the boundary is not found, it will fail directly, preventing silent skipping of interactive verification.
 fn click_selector(visual: &mut gpui::VisualTestContext, selector: &'static str) {
     visual.update(|window, cx| {
         let _ = window.draw(cx);
@@ -219,8 +221,9 @@ fn click_selector(visual: &mut gpui::VisualTestContext, selector: &'static str) 
     visual.run_until_parked();
 }
 
-/// 标签必须是真实 Ephemeral 工具页：无共享文档/路径/租约、不进会话、重复打开只聚焦，
-/// 另一目标文档不会复用同一标签；过期标记显示且禁用保存。
+/// The tag must be a real, ephemeral tool page: no shared documents/path/leases, no session
+/// participation, repeated opening focuses only on one target document; the same tag will not be
+/// reused for other target documents. Expired tags are displayed and saving is disabled.
 #[gpui::test]
 fn conflict_diff_tab_is_ephemeral_deduped_and_marks_stale(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -268,7 +271,7 @@ fn conflict_diff_tab_is_ephemeral_deduped_and_marks_stale(cx: &mut TestAppContex
         assert_eq!(workbench_ref.pane_tree().all_tabs().len(), 2);
     });
 
-    // 切回原稿后重复打开同一目标：复用既有标签并聚焦，不新增标签、不重新创建。
+    // After returning to the original manuscript, open the same target again: reuse existing tags and focus on them. No new tags should be created, nor should any new instances be created.
     let reopen_calls = port.capture_calls.load(Ordering::Acquire);
     visual.update(|window, cx| {
         workbench.update(cx, |workbench, cx| {
@@ -289,7 +292,7 @@ fn conflict_diff_tab_is_ephemeral_deduped_and_marks_stale(cx: &mut TestAppContex
     });
     assert_eq!(port.capture_calls.load(Ordering::Acquire), reopen_calls);
 
-    // 另一目标文档打开独立 Diff 标签，不复用同一 PaneItemId/标签。
+    // The other target document opens a separate diff tab, without reusing the same PaneItemId/tag.
     let other_doc = MockDocData::new("other.md", "x\n", None, true);
     let other_id = other_doc.lock().expect("doc").document_id;
     let other_port = Arc::new(FakeConflictPort::new(other_id, dir.path().join("other.md")));
@@ -314,7 +317,7 @@ fn conflict_diff_tab_is_ephemeral_deduped_and_marks_stale(cx: &mut TestAppContex
         assert!(wb.pane_tree().tab(diff_pane, diff_tab).is_some());
     });
 
-    // 切回原文档的 Diff 标签并标陈旧：显示过期徽标且保存按钮点击不再发出保存请求。
+    // Return to the diff label of the original document and mark it as outdated: Display an expired icon, and the save button no longer triggers a save request.
     visual.update(|window, cx| {
         workbench.update(cx, |workbench, cx| {
             workbench
@@ -337,7 +340,7 @@ fn conflict_diff_tab_is_ephemeral_deduped_and_marks_stale(cx: &mut TestAppContex
     assert_eq!(port.save_calls.load(Ordering::Acquire), saves_before);
 }
 
-/// 主按钮“合并并保存”经端口保存成功后自动关闭 Diff 标签并回焦原稿。
+/// The "Merge and Save" button will automatically close the Diff panel and refocus on the original document after the merge process is completed successfully.
 #[gpui::test]
 fn merge_and_save_success_closes_tab_and_focuses_origin(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -381,7 +384,7 @@ fn merge_and_save_success_closes_tab_and_focuses_origin(cx: &mut TestAppContext)
     });
 }
 
-/// 保存 Failed 保留标签、错误行与草稿脏状态；编辑后重试成功才关闭并回原稿。
+/// Saving failed. Tags, error rows, and draft status remains intact. Please try again after making necessary edits. Only after successful completion can the process be completed and the original document restored.
 #[gpui::test]
 fn save_failure_keeps_draft_then_retry_success_closes(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -405,7 +408,7 @@ fn save_failure_keeps_draft_then_retry_success_closes(cx: &mut TestAppContext) {
         visual,
         ConflictDiffRequest::new(document_id, path.clone()),
     );
-    // 点击进入结果编辑器并键入一个字，验证保存失败后草稿脏状态与文本不丢失。
+    // Click to enter the result editor and type a word. Verify that the draft remains intact after the save operation fails, and that the text is not lost.
     click_selector(visual, "conflict-diff-editor-host");
     visual.simulate_input("X");
     visual.run_until_parked();

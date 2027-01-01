@@ -1,10 +1,11 @@
 // @author kongweiguang
 
-//! 窗口级唯一单轨 `PaneTree` 状态与变更控制器。
+//! The window-level unique single-track `PaneTree` state is managed by the Change Controller.
 //!
-//! 窗口从创建首帧起即只维护唯一一棵 `PaneTree`（单文档 = 1 叶子），彻底消灭 legacy
-//! `TabState` 双轨与 `pane_canvas: bool`；所有标签关闭、跨窗格移动、脏文档收集均严格以
-//! `(PaneId, TabId)` 与 `AnyPaneItem` 为唯一事实来源。
+//! Since the creation of the first frame, each window only maintains a single `PaneTree` (single
+//! document = 1 leaf). The legacy `TabState` dual-track and `pane_canvas: bool` systems are
+//! completely eliminated. All tag operations, cross-pane movements, and dirty document collection
+//! are strictly based on the unique facts provided by `(PaneId, TabId)` and `AnyPaneItem`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -24,14 +25,14 @@ use super::node::{
     normalize_ratio, ratio_at_path, set_ratio_at_path, split_leaf,
 };
 
-/// 窗口级唯一单轨 `PaneTree`。
+/// The window-level unique track is `PaneTree`.
 #[derive(Clone, Debug)]
 pub struct PaneTree {
     root: PaneNode,
     panes: BTreeMap<PaneId, PaneLeafState>,
     focused_pane: PaneId,
-    /// 单调递增的拓扑修订计数器：任何改变 `self.root` 拓扑结构的操作都会递增，
-    /// 供进行中的拖拽生命周期校验检测树结构是否已变化（拆分/关闭/恢复等）。
+    /// Monotonic topology revision counter incremented on any operation that changes `self.root`,
+    /// used by in-flight drag lifecycles to detect structural changes (split/close/restore, etc.).
     topology_revision: u64,
 }
 
@@ -42,13 +43,13 @@ impl Default for PaneTree {
 }
 
 impl PaneTree {
-    /// 创建首帧单叶子 `PaneTree`。
+    /// Created the first frame of the single leaf `PaneTree`.
     #[must_use]
     pub fn new() -> Self {
         Self::with_root_id(PaneId::new())
     }
 
-    /// 使用显式根叶子 ID 创建单叶子 `PaneTree`。
+    /// Use explicit root-leaf IDs to create a single leaf `PaneTree`.
     #[must_use]
     pub fn with_root_id(root_id: PaneId) -> Self {
         let mut panes = BTreeMap::new();
@@ -61,7 +62,7 @@ impl PaneTree {
         }
     }
 
-    /// 校验树结构、叶子集合与焦点不变量后还原 `PaneTree`。
+    /// After validating the tree structure, the set of leaves, and the focus invariant, `PaneTree` can be restored.
     pub fn from_parts(
         root: PaneNode,
         panes: BTreeMap<PaneId, PaneLeafState>,
@@ -89,13 +90,13 @@ impl PaneTree {
         &self.root
     }
 
-    /// 返回当前拓扑修订号；任何结构性 mutations（split/close/replace_root/restore）都会递增。
+    /// Returns the current topology revision number. Any structural mutations (split/close/replace_root/restore) will result in an increase in this number.
     #[must_use]
     pub const fn topology_revision(&self) -> u64 {
         self.topology_revision
     }
 
-    /// 结构性变更后递增拓扑修订号，使进行中的拖拽能够检测到树拓扑已失效。
+    /// After the structural changes, the topology revision number is incremented, so that ongoing drags can detect that the tree topology has become invalid.
     fn bump_topology_revision(&mut self) {
         self.topology_revision = self.topology_revision.wrapping_add(1);
     }
@@ -149,7 +150,7 @@ impl PaneTree {
         self.focused_tab().map(|entry| entry.item.clone())
     }
 
-    /// 按稳定 `TabId` 全局查找所属 `(PaneId, &PaneTabEntry)`。
+    /// Search for all instances of `(PaneId, &PaneTabEntry)` based on `TabId` stability.
     #[must_use]
     pub fn find_tab(&self, tab_id: TabId) -> Option<(PaneId, &PaneTabEntry)> {
         for pane_id in self.pane_ids() {
@@ -160,7 +161,7 @@ impl PaneTree {
         None
     }
 
-    /// 按 `PaneItemId` 全局查找所属 `(PaneId, TabId)`。
+    /// Search for `PaneItemId` globally to find items belonging to `(PaneId, TabId)`.
     #[must_use]
     pub fn find_item(&self, item_id: PaneItemId) -> Option<(PaneId, TabId)> {
         for pane_id in self.pane_ids() {
@@ -173,7 +174,7 @@ impl PaneTree {
         None
     }
 
-    /// 按磁盘路径查找已打开标签（供工作区打开路由复用既有窗格 Tab）。
+    /// Find opened tabs by disk path (for the workspace to open routed panes using existing panes).
     #[must_use]
     pub fn find_tab_by_path(&self, path: &Path, cx: &App) -> Option<(PaneId, TabId)> {
         for pane_id in self.pane_ids() {
@@ -188,7 +189,7 @@ impl PaneTree {
         None
     }
 
-    /// 按确定性树顺序遍历整棵 `PaneTree` 的全部标签。
+    /// Traverse all the tags of the `PaneTree` in order, according to the hierarchical structure of the tree.
     #[must_use]
     pub fn all_tabs(&self) -> Vec<(PaneId, &PaneTabEntry)> {
         let mut out = Vec::new();
@@ -202,7 +203,7 @@ impl PaneTree {
         out
     }
 
-    /// 切换焦点窗格。
+    /// Switch the pane with the focus.
     pub fn focus_pane(&mut self, pane_id: PaneId) -> Result<(), PaneError> {
         if !self.panes.contains_key(&pane_id) {
             return Err(PaneError::PaneNotFound(pane_id));
@@ -211,7 +212,7 @@ impl PaneTree {
         Ok(())
     }
 
-    /// 按方向切换到相邻几何窗格。
+    /// Switch to the adjacent geometric pane by direction.
     pub fn focus_adjacent(&mut self, direction: FocusDirection) -> Result<PaneId, PaneError> {
         let from = self.focused_pane;
         let rects = self.pane_rects();
@@ -226,12 +227,13 @@ impl PaneTree {
         Ok(target)
     }
 
-    /// 按方向切换到相邻几何窗格，使用实测容器尺寸与有效比例解析几何。
+    /// Switch to the adjacent geometric pane by direction, and use the measured container dimensions and effective scale for analytical geometry.
     ///
-    /// 与 `focus_adjacent` 的区别：矩形投影经过 `ratio_resolver`（应为
-    /// `resolve_effective_split_ratio`）解析为有效比例，与 `render_pane_node`
-    /// 使用完全相同的几何数学，保证方向键导航与实际渲染布局一致。
-    /// `width`/`height` 为 pane 容器的实测像素尺寸。
+    /// The differences from `focus_adjacent` are as follows: The rectangular projection is parsed
+    /// into a valid scale through `ratio_resolver` (it should be `resolve_effective_split_ratio`).
+    /// It uses exactly the same geometric calculations as `render_pane_node`, ensuring that the
+    /// navigation with direction keys matches the actual render layout. `width`/`height` represent
+    /// the actual pixel sizes of the pane containers.
     pub fn focus_adjacent_in_bounds(
         &mut self,
         direction: FocusDirection,
@@ -253,11 +255,13 @@ impl PaneTree {
         Ok(target)
     }
 
-    /// 按方向切换到相邻几何窗格，允许对指定路径的拆分比例使用临时覆盖值。
+    /// Switch to the adjacent geometric pane by direction, allowing the use of temporary overwrite values for the split ratio of the specified path.
     ///
-    /// 供进行中的 `PaneSplit` 拖拽使用：方向键焦点导航必须与当前渲染的预览几何
-    /// （`preview_ratio`）完全一致，因此在计算矩形投影前先将 `ratio_override`
-    /// 指定的路径比例替换为预览值，其余路径保持持久化比例。
+    /// For use during the ongoing `PaneSplit` drag operation: The focus navigation of the direction
+    /// keys must be exactly consistent with the currently rendered preview geometry
+    /// (`preview_ratio`). Therefore, before calculating the rectangular projection, replace the
+    /// path ratio specified by `ratio_override` with the preview value. The remaining paths remain
+    /// at their persistent ratios.
     pub fn focus_adjacent_in_bounds_with_override(
         &mut self,
         direction: FocusDirection,
@@ -288,7 +292,7 @@ impl PaneTree {
         Ok(target)
     }
 
-    /// 在指定窗格插入并可选激活标签，同时校验 `TabId` 全局唯一。
+    /// Insert and optionally activate a tag in the specified pane, while validating that `TabId` is globally unique.
     pub fn insert_tab(
         &mut self,
         pane_id: PaneId,
@@ -311,7 +315,7 @@ impl PaneTree {
         Ok(tab_id)
     }
 
-    /// 在指定窗格切换活动标签（并将焦点切换到该窗格）。
+    /// Switch the active tab in the specified pane (and move the focus to that pane).
     pub fn set_active_tab(&mut self, pane_id: PaneId, tab_id: TabId) -> Result<(), PaneError> {
         self.panes
             .get_mut(&pane_id)
@@ -321,10 +325,11 @@ impl PaneTree {
         Ok(())
     }
 
-    /// 原地替换 `(pane_id, tab_id)` 对应的视图项并返回旧项，保留标签位置与活动状态。
+    /// Replace the view item corresponding to `(pane_id, tab_id)`, and return the old item. Keep the tag position and active status unchanged.
     ///
-    /// 调用方在先构造新视图项（完成共享 `DocumentLease` 交接）后再调用本方法并丢弃旧项，
-    /// 可保证租约计数在视图切换期间永不归零。
+    /// The caller should create a new view item first (after completing the sharing process
+    /// `DocumentLease`), then call this method and discard the old item. This ensures that the
+    /// lease count will never be reset during view switching.
     pub fn replace_tab_item(
         &mut self,
         pane_id: PaneId,
@@ -338,10 +343,11 @@ impl PaneTree {
             .ok_or(PaneError::TabNotFound(tab_id))
     }
 
-    /// 批量原子替换多个 `(pane_id, tab_id)` 对应的视图项并返回旧项列表。
+    /// Batch atomic replacement of multiple `(pane_id, tab_id)` corresponding to view items, returning the list of old items.
     ///
-    /// 先全量校验每个目标窗格与标签均存在（且无重复目标），再执行原地交换，
-    /// 保证任一目标失效时树状态零变化；保留 `TabId`、顺序、固定标记、活动指针与 `recovery_id`。
+    /// First, validate all target panes and tags to ensure there are no duplicate targets. Then
+    /// perform in-place swaps to ensure that the tree state remains unchanged in case any target
+    /// fails. Keep `TabId`, sequence, fixed markers, active pointers, and `recovery_id`.
     pub fn replace_tab_items(
         &mut self,
         replacements: Vec<(PaneId, TabId, AnyPaneItem)>,
@@ -371,7 +377,7 @@ impl PaneTree {
         Ok(previous)
     }
 
-    /// 拆分指定窗格并聚焦新生成的空叶子。
+    /// Split the specified pane and focus on the newly created empty leaf.
     pub fn split_pane(
         &mut self,
         pane_id: PaneId,
@@ -402,12 +408,12 @@ impl PaneTree {
         Ok(new_id)
     }
 
-    /// 使用默认 `0.5` 比例拆分当前焦点窗格。
+    /// Use the default `0.5` scale to split the current focus pane.
     pub fn split_focused(&mut self, direction: PaneSplitDirection) -> Result<PaneId, PaneError> {
         self.split_pane(self.focused_pane, direction, DEFAULT_SPLIT_RATIO)
     }
 
-    /// 按轴向拆分（Horizontal -> Right，Vertical -> Down）。
+    /// Split along the axial direction: Horizontal -> Right, Vertical -> Down.
     pub fn split_axis(&mut self, pane_id: PaneId, axis: SplitAxis) -> Result<PaneId, PaneError> {
         let direction = match axis {
             SplitAxis::Horizontal => PaneSplitDirection::Right,
@@ -416,7 +422,7 @@ impl PaneTree {
         self.split_pane(pane_id, direction, DEFAULT_SPLIT_RATIO)
     }
 
-    /// 调整包含指定叶子的直接父级拆分比例。
+    /// Adjust the splitting ratio of the direct parent node that includes the specified leaf node.
     pub fn adjust_split_ratio(
         &mut self,
         pane_id: PaneId,
@@ -443,7 +449,7 @@ impl PaneTree {
         self.set_split_ratio_at_path(split_path, next).map(|_| next)
     }
 
-    /// 按根到拆分节点的路径直接设置比例（供拖曳分隔条使用）。
+    /// Set the ratio directly based on the path from the root node to the splitting node. This value is used for dragging the dividing bars.
     pub fn set_split_ratio_at_path(&mut self, path: &[bool], ratio: f32) -> Result<f32, PaneError> {
         let ratio = normalize_ratio(ratio)?;
         let old = ratio_at_path(&self.root, path).ok_or(PaneError::InvalidTree)?;
@@ -453,12 +459,12 @@ impl PaneTree {
         Ok(old)
     }
 
-    /// 按各子树叶子数量重新平衡整棵树的所有拆分比例。
+    /// Rebalance all the split ratios in the tree based on the number of leaves in each subtree.
     pub fn balance(&mut self) {
         let _ = balance_node(&mut self.root);
     }
 
-    /// 在同一叶子窗格内重排指定标签到 `target_index`。
+    /// Reflow the specified tag within the same pane to `target_index`.
     pub fn reorder_tab(
         &mut self,
         pane_id: PaneId,
@@ -472,7 +478,7 @@ impl PaneTree {
         leaf.reorder_tab(tab_id, target_index)
     }
 
-    /// 跨窗格移动标签，执行前强制校验 `can_detach(cx)` 与目标窗格共享文档唯一性。
+    /// Move the tag across panes. Before execution, it is necessary to validate whether `can_detach(cx)` shares the document with the target pane.
     pub fn move_tab(
         &mut self,
         source: PaneId,
@@ -518,7 +524,7 @@ impl PaneTree {
         Ok(())
     }
 
-    /// 严格按 `(pane_id, tab_id)` 移除目标标签；若非根叶子变空则自动折叠至相邻边界叶子。
+    /// Strictly remove the target tag according to `(pane_id, tab_id)`; if the root or leaf nodes are not empty, automatically fold them into the adjacent boundary nodes.
     pub fn close_tab_entry(
         &mut self,
         pane_id: PaneId,
@@ -537,10 +543,10 @@ impl PaneTree {
         Ok(removed)
     }
 
-    /// 关闭指定非根叶子并将剩余标签合并至相邻边界叶子。
+    /// Close the specified non-root leaves and merge the remaining tags into the adjacent boundary leaves.
     ///
-    /// - 仅当关闭的是当前焦点窗格时才将焦点迁至相邻目标窗格，避免关闭后台窗格时抢夺焦点（BUG-022）。
-    /// - 合并时通过 [`Self::close_pane_with_cx`] 可额外执行共享文档去重。
+    /// - The focus will only move to the adjacent target pane when the current focused pane is closed, to avoid losing the focus when background panes are closed (BUG-022).
+    /// - During merging, you can use [`Self::close_pane_with_cx`] to additionally perform deduplication on shared documents.
     pub fn close_pane(&mut self, pane_id: PaneId) -> Result<PaneId, PaneError> {
         let was_focused = self.focused_pane == pane_id;
         let path = find_path(&self.root, pane_id).ok_or(PaneError::PaneNotFound(pane_id))?;
@@ -576,10 +582,12 @@ impl PaneTree {
         Ok(target)
     }
 
-    /// 关闭指定非根叶子并合并剩余标签至相邻目标叶子，严格维护“每窗格唯一共享文档”不变量（BUG-022）。
+    /// Close the specified non-root leaves and merge the remaining tags with the adjacent target leaves, while strictly maintaining the invariant of "unique shared document per pane" (BUG-022).
     ///
-    /// 若目标窗格已持有相同 `shared_document_id` 的视图，跳过重复合并并保留目标窗格现有视图，
-    /// 通过返回的被丢弃条目列表交由调用方释放租约或清理状态；仅关闭焦点窗格时迁移焦点。
+    /// If the target pane already holds a view with the same `shared_document_id`, skip the
+    /// duplicate merging and retain the existing view of the target pane. The discarded entries are
+    /// returned for the caller to release the lease or clear the status. The focus is only migrated
+    /// when the focus pane is closed.
     pub fn close_pane_dedup(
         &mut self,
         pane_id: PaneId,

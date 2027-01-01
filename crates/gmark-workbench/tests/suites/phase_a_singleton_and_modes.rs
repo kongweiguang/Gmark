@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! Phase A 外部测试：`Workbench::open_or_focus_singleton_item`、非持久化策略（`SingletonTool`/`Ephemeral`）、
-//! Tab 右键拆分禁用、`FormatId::SETTINGS` 隐藏顶栏格式菜单、状态栏动态消费 `item.available_modes(cx)`。
+//! Phase A external tests: `Workbench::open_or_focus_singleton_item`, non-persistence strategies (`SingletonTool`/`Ephemeral`),
+//! tab context-menu split disabling, `FormatId::SETTINGS` hiding the top format menu, and the status bar dynamically consuming `item.available_modes(cx)`.
 
 #[allow(dead_code)]
 use crate::common;

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! gmark 仓库级质量门禁。
+//! gmark is a gateway-level quality control system.
 
 mod architecture;
 mod metadata;
@@ -17,7 +17,7 @@ pub use updater_e2e::{
     resolve_paths, version_is_newer,
 };
 
-/// 执行一个质量子命令。
+/// Execute a quality sub-command.
 pub fn run(arguments: impl IntoIterator<Item = String>) -> Result<(), String> {
     let arguments = arguments.into_iter().collect::<Vec<_>>();
     let command = arguments.first().map(String::as_str).unwrap_or("quality");
@@ -25,12 +25,12 @@ pub fn run(arguments: impl IntoIterator<Item = String>) -> Result<(), String> {
     run_at_args(&root, command, arguments.get(1..).unwrap_or(&[]))
 }
 
-/// 在指定仓库根目录执行门禁，供 fixture integration tests 使用。
+/// Execute the gate in the root directory of the specified repository, for use in fixture integration tests.
 pub fn run_at(root: &Path, command: &str) -> Result<(), String> {
     run_at_args(root, command, &[])
 }
 
-/// 在指定仓库根目录执行门禁，并把子命令参数传给对应实现。
+/// Execute the gate in the root directory of the specified repository, and pass the sub-command parameters to the corresponding implementation.
 pub fn run_at_args(root: &Path, command: &str, arguments: &[String]) -> Result<(), String> {
     match command {
         "source-size" => quality::check_source_size(root),
@@ -70,10 +70,11 @@ fn check_all(root: &Path) -> Result<(), String> {
     }
 }
 
-/// 解析当前工作区根目录，确保共享 `CARGO_TARGET_DIR` 时仍扫描调用方所在 worktree。
+/// Parse the root directory of the current workspace to ensure that when `CARGO_TARGET_DIR` is shared, the worktree where the caller is located is still scanned.
 ///
-/// 优先从 `current_dir` 向上查找包含 `[workspace]` 的 `Cargo.toml`；在非工作区目录运行时
-/// 回退到编译期 `CARGO_MANIFEST_DIR` 的父目录。
+/// Fallback to `Cargo.toml` that contains `[workspace]` by first searching from `current_dir`. When
+/// running in non-workplace directories, fall back to the parent directory of `CARGO_MANIFEST_DIR`
+/// at the time of compilation.
 fn repository_root() -> Result<PathBuf, String> {
     if let Ok(cwd) = std::env::current_dir()
         && let Some(root) = find_workspace_root(&cwd)
@@ -87,7 +88,7 @@ fn repository_root() -> Result<PathBuf, String> {
         .ok_or_else(|| "xtask manifest has no repository parent".to_owned())
 }
 
-/// 从 `start` 向上查找首个声明 `[workspace]` 的仓库根目录。
+/// Search the root directory of the repository for the first declaration with `[workspace]`, starting from `start`.
 pub fn find_workspace_root(start: &Path) -> Option<PathBuf> {
     for ancestor in start.ancestors() {
         let manifest = ancestor.join("Cargo.toml");

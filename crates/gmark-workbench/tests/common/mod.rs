@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 共享的模拟 `PaneItemHandle` 与 `DocumentPluginFactory` 测试夹具。
+//! Shared mock `PaneItemHandle` and `DocumentPluginFactory` test fixtures.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -24,7 +24,7 @@ use gpui::{
     TestAppContext, WeakEntity, Window, div, prelude::*,
 };
 
-/// 初始化 `ThemeManager`、`VisualPreferencesManager` 与动作快捷键，供所有 GPUI 测试复用。
+/// Initializes `ThemeManager`, `VisualPreferencesManager`, and action key bindings for reuse by all GPUI tests.
 pub fn init_test_app(cx: &mut TestAppContext) {
     cx.update(|cx| {
         ThemeManager::init(cx);
@@ -33,7 +33,7 @@ pub fn init_test_app(cx: &mut TestAppContext) {
     });
 }
 
-/// 多视图共享的底层文档模拟状态（记录落盘次数、丢弃次数与活跃租约计数）。
+/// Underlying mock document state shared by multiple views (records save count, discard count, and active lease count).
 #[derive(Debug)]
 pub struct MockDocData {
     pub document_id: DocumentId,
@@ -71,7 +71,7 @@ impl MockDocData {
     }
 }
 
-/// 每个 `MockPaneItem` 独立持有的视图私有状态（用于验证独立 view_mode 与命令精准命中）。
+/// View-private state held independently by each `MockPaneItem` (used to verify independent view_mode and precise command targeting).
 #[derive(Debug)]
 pub struct MockViewState {
     pub view_mode: String,
@@ -122,7 +122,7 @@ impl Default for MockViewState {
     }
 }
 
-/// 最小可渲染 GPUI 视图，承载独立 `FocusHandle` 与渲染计数。
+/// Minimal renderable GPUI view carrying an independent `FocusHandle` and a render counter.
 pub struct MockPaneView {
     label: SharedString,
     focus_handle: FocusHandle,
@@ -170,7 +170,7 @@ impl Render for MockPaneView {
     }
 }
 
-/// 完整实现 `PaneItemHandle` 的可控模拟项。
+/// Controllable mock item fully implementing `PaneItemHandle`.
 #[derive(Clone)]
 pub struct MockPaneItem {
     pub item_id: PaneItemId,
@@ -243,7 +243,7 @@ impl PaneItemHandle for MockPaneItem {
         self.doc.lock().map(|d| d.dirty).unwrap_or(false)
     }
 
-    /// 可模拟异步文档就绪导致的能力变化，同时保持默认夹具行为。
+    /// Can simulate capability changes caused by asynchronous document readiness while keeping default fixture behavior.
     fn capabilities(&self, _cx: &App) -> DocumentCapabilities {
         self.state
             .lock()
@@ -342,7 +342,7 @@ impl PaneItemHandle for MockPaneItem {
             .and_then(|s| gmark_document_core::DocumentMode::from_str_compat(&s.view_mode))
     }
 
-    /// 可配置的不支持结果用于验证宿主回退路径，同时保留原有命令记录。
+    /// Configurable unsupported results used to verify host fallback paths while still recording the original commands.
     fn dispatch_command(
         &self,
         cmd: DocumentCommand,

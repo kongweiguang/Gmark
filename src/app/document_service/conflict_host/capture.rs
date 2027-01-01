@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 冲突宿主内聚的外部冲突快照捕获与恢复种子状态（替代已退场的旧模态 `diff_host`）。
+//! Conflict-host-internal external-conflict snapshot capture and recovery seed state (replacing the retired modal `diff_host`).
 //!
-//! 仅保留 `ConflictDiffTabView` + `ConflictChooser` 真正需要的捕获、摘要与清理原语；
-//! 不再维护旧模态 diff 的观察/合并/覆盖桥接。
+//! Keeps only the capture, digest, and cleanup primitives that `ConflictDiffTabView` + `ConflictChooser` actually need;
+//! no longer maintains the old modal diff's observe/merge/overwrite bridging.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -20,16 +20,16 @@ use gmark_workbench::document_diff::{
 
 use super::simplify_verbatim_path;
 
-/// 差异输入单侧最大字节数；超过后仅生成有界只读摘要，不把整份文本读入内存。
+/// Maximum bytes per side of diff input; beyond it only a bounded read-only digest is produced instead of reading the whole text into memory.
 pub(super) const MAX_DIFF_BYTES: u64 = DEFAULT_DIFF_BUDGET.max_input_bytes_per_side as u64;
-/// 超限摘要流式统计时的读取块大小，保证内存占用恒定。
+/// Read chunk size for streaming statistics of over-limit digests, keeping memory usage constant.
 const SUMMARY_CHUNK_BYTES: u64 = 256 * 1024;
-/// 超限摘要截取文件首部样本的最大字节数。
+/// Maximum bytes of file-head sample clipped for over-limit digests.
 const EXCERPT_SAMPLE_BYTES: usize = 512;
-/// 超限摘要展示文本的最大字节数（按字符边界截断）。
+/// Maximum bytes of display text for over-limit digests (truncated at character boundaries).
 const EXCERPT_MAX_BYTES: usize = 160;
 
-/// 宿主冲突状态：恢复对比种子与已捕获文档的注册表路由。
+/// Host conflict state: recovery-comparison seeds and registry routes of captured documents.
 #[derive(Default)]
 pub(in super::super) struct DiffHostState {
     recovery_seeds: Mutex<HashMap<DocumentId, PathBuf>>,
@@ -37,7 +37,7 @@ pub(in super::super) struct DiffHostState {
 }
 
 impl DiffHostState {
-    /// 记录恢复文档对应的原文件路径，供挂载后按需读取原文件。
+    /// Record the original file path corresponding to a recovery document, so it can be read on demand after mounting.
     pub(in super::super) fn record_recovery(
         &self,
         document_id: DocumentId,
@@ -53,7 +53,7 @@ impl DiffHostState {
         Ok(())
     }
 
-    /// 记住共享文档当前路由 key，供后续冲突捕获复核。
+    /// Remember the shared document's current route key for later conflict-capture re-verification.
     fn record_route(
         &self,
         document_id: DocumentId,
@@ -66,7 +66,7 @@ impl DiffHostState {
         Ok(())
     }
 
-    /// 文档保存、丢弃或关闭后同时删除恢复种子与路由。
+    /// Remove both the recovery seed and the route once a document is saved, discarded, or closed.
     pub(super) fn forget(&self, document_id: DocumentId) -> Result<(), String> {
         self.recovery_seeds
             .lock()
@@ -106,7 +106,7 @@ struct DiskRead {
     oversize: Option<SideSummary>,
 }
 
-/// 捕获共享文档与磁盘冲突版本的同一时刻快照，供独立 Diff 标签使用。
+/// Capture same-moment snapshots of the shared document and its conflicting disk version for the independent Diff tab.
 pub(super) fn capture_external_conflict_snapshot(
     service: &gmark_application::DocumentService,
     state: &DiffHostState,
@@ -139,7 +139,7 @@ fn lease_existing(
     key: DocumentRegistryKey,
 ) -> Result<LeasedDocument, String> {
     let registry = service.registry_arc();
-    // 原因：open_or_insert_leased 签名固定要求返回 Result<_, ControllerError>；移除条件：ControllerError 装箱或注册表提供无插入借用入口时移除。
+    // Reason: open_or_insert_leased's fixed signature requires returning Result<_, ControllerError>; remove this when ControllerError is boxed or the registry offers a borrow entry without insertion.
     #[allow(clippy::result_large_err)]
     let (handle, lease, _) = registry
         .open_or_insert_leased(key, || {

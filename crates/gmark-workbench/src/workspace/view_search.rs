@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 工作区侧栏全文搜索与跨文件替换的状态容器及异步调度控制器。
+//! State container and async dispatch controller for workspace sidebar full-text search and cross-file replace.
 //!
-//! 职责划分：
-//! - `WorkspaceSearchPanelState` 收敛搜索框、替换框、Include/Exclude 过滤框、分组折叠态、
-//!   待确认替换计划与最近一次替换结果报告，避免 `WorkspaceSidebarView` 膨胀；
-//! - 所有磁盘扫描、替换规划与原子写盘均在 `background_spawn` 执行，按代次丢弃过期结果；
-//! - 替换写盘完成后统一发出 `WorkspaceAction::FilesReplaced`，驱动 `Workbench` 刷新干净标签并重跑搜索。
+//! Division of responsibilities:
+//! - `WorkspaceSearchPanelState` holds the search box, replace box, Include/Exclude filter boxes, group collapse state,
+//!   the pending replace plan, and the latest replace report, keeping `WorkspaceSidebarView` from bloating;
+//! - All disk scanning, replace planning, and atomic writes run in `background_spawn`, discarding stale results by generation;
+//! - After replace writes finish, `WorkspaceAction::FilesReplaced` is uniformly emitted, driving the `Workbench` to reload clean tabs and rerun search.
 
 use std::collections::HashSet;
 use std::sync::{
@@ -27,7 +27,7 @@ use super::search::{
 };
 use super::view::WorkspaceSidebarView;
 
-/// 工作区侧栏替换阶段：区分「规划中」与「落盘执行中」，避免编辑输入取消正在写盘的对账任务。
+/// Workspace sidebar replace phase: distinguishes "planning" from "writing to disk", so editing input never cancels an in-flight write reconciliation task.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum WorkspaceReplacePhase {
     #[default]
@@ -36,7 +36,7 @@ pub(super) enum WorkspaceReplacePhase {
     Executing,
 }
 
-/// 工作区侧栏搜索/替换面板的聚合状态。
+/// Aggregate state of the workspace sidebar search/replace panel.
 pub(super) struct WorkspaceSearchPanelState {
     pub(super) search_input: Entity<TextInput>,
     pub(super) replace_input: Entity<TextInput>,
@@ -53,7 +53,7 @@ pub(super) struct WorkspaceSearchPanelState {
     pub(super) cancel: Option<Arc<AtomicBool>>,
     pub(super) search_task: Option<Task<()>>,
     pub(super) pending_replace: Option<WorkspaceReplacePlan>,
-    /// 记录生成 `pending_replace` 时的 `visibility_policy_revision`，防止策略切换后旧计划被确认执行。
+    /// Records the `visibility_policy_revision` at the time `pending_replace` was generated, preventing a stale plan from being confirmed after a policy change.
     pub(super) pending_replace_policy_revision: Option<u64>,
     pub(super) pending_replace_needs_focus: bool,
     pub(super) replace_running: bool,
@@ -64,7 +64,7 @@ pub(super) struct WorkspaceSearchPanelState {
 }
 
 impl WorkspaceSearchPanelState {
-    /// 构造搜索/替换/过滤输入框并绑定事件订阅。
+    /// Constructs the search/replace/filter inputs and binds their event subscriptions.
     pub(super) fn new(cx: &mut Context<WorkspaceSidebarView>) -> (Self, Vec<Subscription>) {
         let strings = current_i18n(cx);
         let zh = is_chinese_strings(&strings);
@@ -305,7 +305,7 @@ impl WorkspaceSidebarView {
         self.search_panel.replace_running
     }
 
-    /// 展开或收起侧栏替换输入行；收起时一并清理未确认替换计划。
+    /// Expands or collapses the sidebar replace input row; collapsing also clears any unconfirmed replace plan.
     pub fn toggle_replace_expanded(&mut self, cx: &mut Context<Self>) {
         self.search_panel.replace_expanded = !self.search_panel.replace_expanded;
         if !self.search_panel.replace_expanded {
@@ -314,7 +314,7 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 在窗口上下文中切换替换行，并在展开时自动聚焦替换输入框，收起时焦点回退搜索框。
+    /// Toggles the replace row in a window context, auto-focusing the replace input on expand and returning focus to the search input on collapse.
     pub fn toggle_replace_expanded_in_window(
         &mut self,
         window: &mut Window,
@@ -329,13 +329,13 @@ impl WorkspaceSidebarView {
         window.focus(&focus, cx);
     }
 
-    /// 展开或收起 Include/Exclude/`.gitignore` 过滤区。
+    /// Expands or collapses the Include/Exclude/`.gitignore` filter section.
     pub fn toggle_filters_expanded(&mut self, cx: &mut Context<Self>) {
         self.search_panel.filters_expanded = !self.search_panel.filters_expanded;
         cx.notify();
     }
 
-    /// 在窗口上下文中切换路径过滤区，并在展开时自动聚焦 Include 输入框。
+    /// Toggles the path filter section in a window context, auto-focusing the Include input on expand.
     pub fn toggle_filters_expanded_in_window(
         &mut self,
         window: &mut Window,
@@ -348,7 +348,7 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 运行时语言切换后按需同步四个搜索/替换/过滤输入框的本地化占位文案（零多余 notify）。
+    /// Syncs the localized placeholder text of the four search/replace/filter inputs on runtime language change (with zero redundant notify calls).
     pub(super) fn sync_localized_search_placeholders(&self, cx: &mut Context<Self>) {
         let strings = current_i18n(cx);
         let zh = is_chinese_strings(&strings);
@@ -379,7 +379,7 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 折叠或展开单个文件搜索结果分组。
+    /// Collapses or expands a single file's search result group.
     pub fn toggle_search_group(&mut self, relative_path: &str, cx: &mut Context<Self>) {
         if !self.search_panel.collapsed_groups.remove(relative_path) {
             self.search_panel
@@ -389,7 +389,7 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 启动后台全文搜索；自动取消旧检索任务并清理过期替换确认条。
+    /// Starts a background full-text search; automatically cancels the previous search task and clears stale replace confirmation state.
     pub fn start_search(&mut self, query: String, cx: &mut Context<Self>) {
         if let Some(prev) = self.search_panel.cancel.take() {
             prev.store(true, Ordering::Release);
@@ -459,7 +459,7 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 取消进行中的全文搜索。
+    /// Cancels the in-progress full-text search.
     pub fn cancel_search(&mut self, cx: &mut Context<Self>) {
         if let Some(cancel) = self.search_panel.cancel.take() {
             cancel.store(true, Ordering::Release);
@@ -470,7 +470,7 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 切换搜索选项并自动重跑当前查询。
+    /// Toggles a search option and automatically reruns the current query.
     pub fn toggle_search_option(
         &mut self,
         mutate: impl FnOnce(&mut WorkspaceSearchOptions),
@@ -480,7 +480,7 @@ impl WorkspaceSidebarView {
         self.rerun_search_if_active(cx);
     }
 
-    /// 点击全文搜索结果项，统一发出 `WorkspaceAction::OpenSearchHit`。
+    /// Clicking a full-text search result uniformly emits `WorkspaceAction::OpenSearchHit`.
     pub fn open_search_match(
         &mut self,
         matched: &WorkspaceSearchMatch,
@@ -500,8 +500,8 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 隐藏文件可见性策略变更时立即取消在途搜索、撤销待确认替换计划、清空旧结果，
-    /// 并在存在非空查询时按新策略重新触发搜索。
+    /// On a hidden-file visibility policy change, immediately cancels in-flight search, revokes the pending replace plan, and clears stale results,
+    /// then retriggers search under the new policy if there is a non-empty query.
     pub(super) fn invalidate_search_on_visibility_change(&mut self, cx: &mut Context<Self>) {
         if let Some(cancel) = self.search_panel.cancel.take() {
             cancel.store(true, Ordering::Release);
@@ -526,7 +526,7 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 清除待确认替换计划，并仅在「规划中」时失效在途规划任务，不影响正在写盘的替换对账。
+    /// Clears the pending replace plan, invalidating an in-flight planning task only in the "planning" phase without affecting write-in-progress reconciliation.
     pub(super) fn invalidate_pending_replace_plan(&mut self) -> bool {
         let mut changed = self.search_panel.pending_replace.take().is_some();
         if self

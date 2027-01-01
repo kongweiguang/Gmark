@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Windows 身份键折叠大小写和 verbatim 前缀，但包含判断仍按完整路径段边界进行。
+/// Windows identity keys fold case and verbatim prefixes, but containment checks still follow full path-segment boundaries.
 #[cfg(windows)]
 #[test]
 fn windows_identity_key_unifies_case_slashes_and_verbatim_prefixes() {
@@ -25,7 +25,7 @@ fn windows_identity_key_unifies_case_slashes_and_verbatim_prefixes() {
     ));
 }
 
-/// 非 Windows 身份比较保留大小写，同时仍排除同名前缀目录的误匹配。
+/// Non-Windows identity comparison preserves case while still excluding false matches from same-prefix directories.
 #[cfg(not(windows))]
 #[test]
 fn non_windows_identity_key_preserves_case_and_component_boundaries() {
@@ -47,12 +47,12 @@ fn non_windows_identity_key_preserves_case_and_component_boundaries() {
     ));
 }
 
-/// I/O 规范路径保留 Windows verbatim 表示，身份键则与普通路径表示一致。
+/// I/O-canonical paths retain the Windows verbatim representation, while identity keys match the ordinary path representation.
 ///
-/// GitHub Actions Windows 运行器的 `TempDir` 可能返回 8.3 短路径（如 `RUNNER~1`），
-/// 而 `canonicalize` 会解析为长名（如 `runneradmin`）。`path_identity_eq` 仅做词法比较，
-/// 因此这里与 `normalize_workspace_path` 归一后的展示路径比较；
-/// 同时用 `paths_match`（两侧均 canonicalize）验证原始短路径也能匹配。
+/// `TempDir` on GitHub Actions Windows runners may return an 8.3 short path (e.g. `RUNNER~1`),
+/// while `canonicalize` resolves it to the long name (e.g. `runneradmin`). `path_identity_eq` only compares lexically,
+/// so here we compare against the display path normalized by `normalize_workspace_path`;
+/// meanwhile `paths_match` (canonicalize on both sides) verifies the original short path also matches.
 #[cfg(windows)]
 #[test]
 fn io_canonicalization_preserves_verbatim_path_representation() {

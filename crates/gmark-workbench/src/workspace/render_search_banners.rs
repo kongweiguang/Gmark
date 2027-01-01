@@ -1,11 +1,13 @@
 // @author kongweiguang
 
-//! 工作区侧栏跨文件替换的居中确认弹窗与极简内联结果提示渲染器。
+//! The workspace sidebar provides a centered confirmation window for cross-file replacement, along with a minimalistic inline result prompt renderer.
 //!
-//! 视觉与交互约束（对齐 VS Code / Zed 与 GMark 原生删除确认弹窗）：
-//! - 替换前确认统一复用 `gmark-ui` 标准居中 `Dialog`（`deferred` 脱离 256px 侧栏裁剪层），
-//!   避免在窄侧栏内塞入厚重卡片挤压搜索结果；支持 `Enter` 确认、`Esc` 与点击遮罩取消；
-//! - 替换完成后常规成功仅以单行无框轻提示呈现，仅在存在跳过脏文件或错误时展开细左导引线。
+//! Visual and interactive constraints (alignment with VS Code/Zed, as well as native deletion confirmation dialogs for GMark):
+//! - Before replacement, confirm to use the `gmark-ui` standard for centered placement, and
+//!   `Dialog` (with `deferred` excluded from the 256px sidebar clipping layer). This prevents heavy
+//!   cards from being placed in narrow sidebars and squeezing out search results. Support for `Enter`
+//!   confirmation, `Esc` mask-based cancellation, and cancellation by clicking.
+//! - After the replacement is completed, a simple alert will appear indicating that the operation was successful. Additionally, a detailed left-hand menu will be displayed only in cases where any dirty files or errors were encountered during the process.
 
 use gmark_ui::{
     controls::{
@@ -28,7 +30,7 @@ const CLOSE_ICON: &str = "icon/ui/close.svg";
 
 const DIALOG_SNIPPET_MAX_CHARS: usize = 26;
 
-/// 渲染跨文件替换前的全窗口居中确认 `Dialog`（复用 GMark 标准弹窗体系，零侧栏布局抖动）。
+/// Confirm centering the entire window before rendering across files `Dialog` (reusing the GMark standard pop-up system, with zero sidebar layout jitter).
 pub(super) fn render_replace_confirm_dialog_layer(
     view: &WorkspaceSidebarView,
     theme: &Theme,
@@ -182,7 +184,7 @@ pub(super) fn render_replace_confirm_dialog_layer(
     Some(deferred(overlay).with_priority(60).into_any_element())
 }
 
-/// 渲染替换完成后的极简反馈条：无多余外框，仅在存在跳过脏文件或冲突/错误时展示细左导引线。
+/// After the render replacement is completed, there is no additional border. Only a thin left guide line is displayed when there are issues with skipping dirty files or conflicts/errors.
 pub(super) fn render_replace_report_banner(
     view: &WorkspaceSidebarView,
     report: &WorkspaceReplaceReport,

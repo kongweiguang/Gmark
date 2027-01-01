@@ -1,9 +1,10 @@
 // @author kongweiguang
 
-//! 按当前焦点文档 `FormatId` 或插件 `DocumentMenuContribution` 构建顶栏专属格式菜单。
+//! Build a custom format menu for the top bar based on the current focused document `FormatId` or the plugin `DocumentMenuContribution`.
 //!
-//! 严格保持五层架构纯净：本模块只消费 `FormatId`、`DocumentCapabilities` 与插件声明式
-//! `DocumentMenuContribution` DTO，不依赖任何 `gmark-plugin-*`。
+//! Maintains a pure five-tier architecture: This module only processes `FormatId` and
+//! `DocumentCapabilities`, as well as the declarative `DocumentMenuContribution` DTOs provided by
+//! plugins. It does not rely on any `gmark-plugin-*`.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,7 +57,7 @@ fn canonical_format_key(format_id: &FormatId) -> &str {
     }
 }
 
-/// 查询声明指定格式的内置所属插件 ID（进程级缓存，零重复装配）。
+/// Query the built-in plugin ID in the specified format (process-level cache, zero-duplication assembly).
 pub(crate) fn owning_plugin_id_for_format(format_id: &FormatId) -> Option<&'static str> {
     static REGISTRY: OnceLock<DocumentPluginRegistry> = OnceLock::new();
     let registry = REGISTRY.get_or_init(DocumentPluginRegistry::builtin_default);
@@ -69,10 +70,11 @@ pub(crate) fn owning_plugin_id_for_format(format_id: &FormatId) -> Option<&'stat
         })
 }
 
-/// 按焦点文档格式与可选插件菜单贡献构造紧贴在「帮助」之前的专属顶级菜单（默认快捷键表）。
+/// The focus document format and the menu of available plugins are organized in a dedicated top-level menu located right before the "Help" section (default shortcut table).
 ///
-/// 无焦点文档（`None`）或聚焦于非文档工具页（`FormatId::SETTINGS` / `FormatId::OPEN_FAILURE`）
-/// 时返回 `None`，绝不伪造空洞的「文本」菜单。
+/// When the document has no focus (`None`) or is focused on a non-document tool page
+/// (`FormatId::SETTINGS` / `FormatId::OPEN_FAILURE`), `None` will be returned. Never forge an empty
+/// "text" menu.
 #[must_use]
 pub fn build_format_top_level_menu(
     format_id: Option<FormatId>,
@@ -88,7 +90,7 @@ pub fn build_format_top_level_menu(
     )
 }
 
-/// 按焦点文档格式、插件贡献与用户快捷键覆盖构造第 4 顶级格式菜单。
+/// Construct the fourth top-level format menu based on the focus document format, plugin contributions, and user shortcut overrides.
 #[must_use]
 pub fn build_format_top_level_menu_with_shortcuts(
     format_id: Option<FormatId>,
@@ -105,10 +107,11 @@ pub fn build_format_top_level_menu_with_shortcuts(
     )
 }
 
-/// 按焦点文档格式、插件贡献、用户快捷键覆盖与禁用插件集合构造第 4 顶级格式菜单。
+/// Construct the 4th top-level format menu based on the focus document format, plugin contributions, user shortcut settings, and enabled/disabled plugins.
 ///
-/// 若当前格式所属插件在 `disabled_plugins` 中，即使 `custom` 为 `None` 或传入了旧贡献，
-/// 均直接返回 `None`，绝不回退到硬编码格式菜单导致已禁用插件菜单残留。
+/// If the current format belongs to the plugin in `disabled_plugins`, even if `custom` is `None` or
+/// an old contribution is provided, `None` will be returned directly. In no case will it fall back
+/// to the hardcoded format menu, causing any disabled plugin menus to remain unremoved.
 #[must_use]
 pub fn build_format_top_level_menu_with_policy(
     format_id: Option<FormatId>,

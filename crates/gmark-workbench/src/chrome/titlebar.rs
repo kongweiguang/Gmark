@@ -1,15 +1,18 @@
 // @author kongweiguang
 
-//! 极简窗口级自绘标题栏：严格还原原版 `main` 布局与平台拖动/控制按钮策略。
+//! Simple window-level custom title bars: Strictly restores the original `main` layout and platform drag/control button strategy.
 //!
-//! 关键约束：
-//! - 固定紧凑高度 `34.0px`（`WORKBENCH_TITLEBAR_HEIGHT`），使用 `SurfaceKind::Glass` 材质与底边细线；
-//! - 左侧仅承载应用菜单栏（macOS 预留原生红绿灯区），中间整片留白作为窗口拖拽区，
-//!   绝不堆叠居中文档标题、格式徽标或多余快捷图标；
-//! - 右侧窗口三键使用原版 `46px` 宽 × 全高按钮与 `12px` 矢量 SVG 图标，显式 `.text_color(...)`，
-//!   关闭按钮悬停使用 `wb.danger` 红底与 `wb.text_inverse` 白色图标；
-//! - Windows/macOS 使用 `WindowControlArea` 平台原生命中（兼容 Win11 Snap Layouts 且不双派发），
-//!   Linux 客户端装饰使用显式 `start_window_move()` 与应用回调。
+//! Key constraints:
+//! - Fixed compact height `34.0px`(`WORKBENCH_TITLEBAR_HEIGHT`), using `SurfaceKind::Glass` material and a thin line at the bottom;
+//! - The left side only contains the menu bar (the native traffic light area is reserved for
+//!   macOS). The entire middle section is left blank as a drag area for windows. No Chinese document
+//!   titles, format icons, or unnecessary shortcut icons should be stacked there.
+//! - In the right-side window, the three buttons use the original `46px`-sized icons and `12px`
+//!   vector SVG icons. The "Close" button features an `wb.danger`-colored background with a
+//!   `wb.text_inverse`-white icon.
+//! - For Windows/macOS, use `WindowControlArea` as the platform default (compatible with Win11 Snap
+//!   Layouts and not dual-rendered). For Linux clients, use explicit `start_window_move()` for
+//!   decoration and application callbacks.
 
 use std::rc::Rc;
 
@@ -25,13 +28,13 @@ use gpui::{prelude::FluentBuilder, *};
 use crate::chrome::ChromeSnapshot;
 use crate::i18n::{current_i18n, is_chinese_strings};
 
-/// 标题栏显示品牌，独立于更新包及用户配置的持久化标识。
+/// The heading column displays the brand name, which is independent of the update package and the persistence identifier configured by the user.
 pub const APP_BRAND_NAME: &str = "Gmark";
-/// 窗口标题栏固定紧凑高度（对齐原版 `TITLEBAR_MIN_HEIGHT`）。
+/// The window title bar has a fixed and compact height (aligned with the original version `TITLEBAR_MIN_HEIGHT`).
 pub const WORKBENCH_TITLEBAR_HEIGHT: f32 = 34.0;
-/// 右侧窗口控制按钮宽度（对齐原版 `TITLEBAR_BUTTON_WIDTH`）。
+/// Width of the control buttons in the right-side window (alignment with the original version `TITLEBAR_BUTTON_WIDTH`).
 pub const TITLEBAR_BUTTON_WIDTH: f32 = 46.0;
-/// 右侧窗口控制按钮矢量图标尺寸（对齐原版 `TITLEBAR_ICON_SIZE`）。
+/// Vector icon size of the control buttons in the right-side window (aligned with the original version `TITLEBAR_ICON_SIZE`).
 pub const TITLEBAR_ICON_SIZE: f32 = 12.0;
 
 const MAC_TRAFFIC_LIGHT_RESERVED_WIDTH: f32 = 84.0;
@@ -42,24 +45,24 @@ const TITLEBAR_MAXIMIZE_ICON: &str = "icon/titlebar/chrome-maximize.svg";
 const TITLEBAR_RESTORE_ICON: &str = "icon/titlebar/chrome-restore.svg";
 const TITLEBAR_CLOSE_ICON: &str = "icon/titlebar/chrome-close.svg";
 
-/// 标题栏按钮回调类型。
+/// Button callback type in the title bar.
 pub type TitleBarCallback = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 
-/// 标题栏拖拽机制策略（Windows/macOS 走系统命中区，Linux 客户端装饰显式发起窗口移动）。
+/// Heading drag mechanism strategy (Windows/macOS uses system hit area, Linux client initiates window movement explicitly).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitlebarDragStrategy {
     PlatformHitTest,
     ExplicitMoveRequest,
 }
 
-/// 区分系统非客户区命中与应用回调，避免同一次标题栏点击被派发两次。
+/// Differentiate between hits in the system's non-client area and application callbacks, to avoid sending the same click event twice due to the same heading column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitlebarControlStrategy {
     SystemHitTest,
     AppCallback,
 }
 
-/// 标题栏双击策略：服从各平台约定，macOS 遵循系统偏好，Windows 交由 `HTCAPTION` 原生处理。
+/// Double-clicking the title bar strategy: Comply with platform-specific agreements. macOS follows the system preferences, while Windows is handled by `HTCAPTION` natively.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitlebarDoubleClickStrategy {
     PlatformDefault,
@@ -67,7 +70,7 @@ pub enum TitlebarDoubleClickStrategy {
     ToggleMaximize,
 }
 
-/// 标题栏可见项配置。
+/// Configuration of visible items in the title bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TitleBarConfig {
     pub enabled: bool,
@@ -76,7 +79,7 @@ pub struct TitleBarConfig {
 }
 
 impl Default for TitleBarConfig {
-    /// 默认配置复用标题栏词标，避免不同入口显示不一致的品牌拼写。
+    /// The default configuration uses the same title bar text, to avoid inconsistencies in brand spelling when displayed at different entry points.
     fn default() -> Self {
         Self {
             enabled: true,
@@ -86,7 +89,7 @@ impl Default for TitleBarConfig {
     }
 }
 
-/// 标题栏宿主交互回调集合（覆盖右侧快捷动作与平台窗口控制回退路径）。
+/// Heading Host Interaction Callback Collection (overwrites the right-side shortcut actions and platform window control fallback paths).
 #[derive(Clone, Default)]
 pub struct TitleBarCallbacks {
     pub on_minimize_window: Option<TitleBarCallback>,
@@ -98,7 +101,7 @@ pub struct TitleBarCallbacks {
     pub update_tooltip: Option<SharedString>,
 }
 
-/// 标题栏解析后的表面材质与语义色彩。
+/// The surface material and semantic colors after parsing the heading bar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TitleBarSurfaceStyle {
     pub material: MaterialStyle,
@@ -110,7 +113,7 @@ pub struct TitleBarSurfaceStyle {
     pub danger_icon: Hsla,
 }
 
-/// 经 `WorkbenchThemeTokens::material(SurfaceKind::Glass, ...)` 解析标题栏表面与边框。
+/// The heading is processed by `WorkbenchThemeTokens::material(SurfaceKind::Glass, ...)` to determine the surface and border of the title bar.
 #[must_use]
 pub fn titlebar_surface_style(
     theme: &Theme,
@@ -129,7 +132,7 @@ pub fn titlebar_surface_style(
     }
 }
 
-/// 根据目标平台与窗口装饰类型选择拖拽策略。
+/// Select the drag strategy based on the target platform and the window decoration type.
 #[must_use]
 pub fn titlebar_drag_strategy_for_target_os(
     target_os: &str,
@@ -143,7 +146,7 @@ pub fn titlebar_drag_strategy_for_target_os(
     }
 }
 
-/// 根据目标平台选择窗口三键命中策略，确保 Windows 兼容原生 Snap Layouts 且不双派发。
+/// Select the window triple-click strategy based on the target platform to ensure compatibility with Windows and that native Snap Layouts are not used, preventing double distribution.
 #[must_use]
 pub fn titlebar_control_strategy_for_target_os(target_os: &str) -> TitlebarControlStrategy {
     match target_os {
@@ -152,7 +155,7 @@ pub fn titlebar_control_strategy_for_target_os(target_os: &str) -> TitlebarContr
     }
 }
 
-/// 根据目标平台选择标题栏空白区双击行为。
+/// Double-click the blank area of the title bar according to the target platform.
 #[must_use]
 pub fn titlebar_double_click_strategy_for_target_os(
     target_os: &str,
@@ -164,7 +167,7 @@ pub fn titlebar_double_click_strategy_for_target_os(
     }
 }
 
-/// 按窗口最大化/全屏状态动态返回最大化或还原矢量图标路径。
+/// Dynamically returns the path to the vector icon for maximizing or resizing the window to full screen mode.
 #[must_use]
 pub const fn titlebar_maximize_icon(is_maximized: bool, is_fullscreen: bool) -> &'static str {
     if is_maximized || is_fullscreen {
@@ -174,7 +177,7 @@ pub const fn titlebar_maximize_icon(is_maximized: bool, is_fullscreen: bool) -> 
     }
 }
 
-/// 渲染极简窗口标题栏：左侧菜单栏 + 中间完整留白拖拽区 + 右侧原生 SVG 三键。
+/// Render the minimalist window heading: left menu bar + a fully empty drag area in the middle + native SVG controls on the right side.
 pub fn render_titlebar(
     _snapshot: &ChromeSnapshot,
     config: &TitleBarConfig,
@@ -263,7 +266,7 @@ pub fn render_titlebar(
     Some(root.into_any_element())
 }
 
-/// 渲染标题栏右侧紧邻窗口三键左侧的按需「更新」与常驻「设置」紧凑图标按钮（不参与窗口拖拽命中）。
+/// The compact icon buttons for "Update" and "Settings" located right next to the window's three keys on the right side of the heading bar during rendering (do not participate in window drag interactions).
 fn render_right_utility_actions(
     callbacks: &TitleBarCallbacks,
     style: TitleBarSurfaceStyle,

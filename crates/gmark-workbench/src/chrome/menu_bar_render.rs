@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 自绘菜单栏下拉面板与嵌套子菜单渲染器（`SurfaceKind::Elevated` 不透明表面，零透字）。
+//! Custom-designed menu bar drop-down panels and nested sub-menu renderers (`SurfaceKind::Elevated` opaque surfaces, zero-transparency characters).
 
 use std::rc::Rc;
 
@@ -14,7 +14,7 @@ use super::menu_bar_model::MenuBarItem;
 const CHECK_ICON: &str = "icon/ui/check.svg";
 const CHEVRON_RIGHT_ICON: &str = "icon/ui/chevron-right.svg";
 
-/// 词标与标题栏默认名称共享显示文案，避免菜单展开状态影响品牌拼写。
+/// The default names for word marks and title bars share the same display text, to avoid any impact on brand spelling when the menu is expanded.
 pub(super) fn render_brand_button(
     theme: &Theme,
     style: MenuBarSurfaceStyle,
@@ -49,7 +49,7 @@ pub(super) fn render_brand_button(
         .into_any_element()
 }
 
-/// 渲染展开态下的一级导航菜单触发按钮（支持点击开关与已展开时的悬停平滑切换）。
+/// Trigger the primary navigation menu button when it is in the expanded state (support smooth switching between clicking to activate and hovering during expansion).
 pub(super) fn render_top_level_triggers(
     view: &MenuBarView,
     theme: &Theme,
@@ -131,7 +131,7 @@ struct ActionRowSpec {
     enabled: bool,
 }
 
-/// 渲染当前展开的一级菜单下拉面板与可选嵌套子菜单浮层。
+/// Render the overlay of the currently expanded primary menu dropdown panel and the optional nested sub-menus.
 pub(super) fn render_open_menu_dropdown(
     view: &MenuBarView,
     menu_index: usize,
@@ -241,7 +241,7 @@ pub(super) fn render_open_menu_dropdown(
         )
     });
 
-    // 遮罩从标题栏下沿开始覆盖内容区，避免拦截标题栏内一级菜单的点击与悬停切换。
+    // The mask starts from the lower edge of the title bar and overwrites the content area, ensuring that clicks and hover interactions with the primary menu in the title bar are not interrupted.
     let top_offset = px(d.menu_bar_height.max(super::WORKBENCH_TITLEBAR_HEIGHT));
     let backdrop = anchored().position(point(px(0.0), top_offset)).child(
         div()
@@ -277,7 +277,7 @@ pub(super) fn render_open_menu_dropdown(
     Some(deferred(overlay).with_priority(55).into_any_element())
 }
 
-/// 仅当菜单内至少存在一个勾选态条目时才预留左侧 14px 勾选槽位，避免无勾选菜单整体右偏。
+/// The 14px slot on the left will only be reserved if there is at least one checked item in the menu, to prevent the entire menu from shifting to the right when no items are checked.
 pub(super) fn menu_has_checked_item(items: &[MenuBarItem]) -> bool {
     items
         .iter()

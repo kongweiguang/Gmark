@@ -35,7 +35,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-# GPUI 测试宏会识别目标专属依赖并展开为 gpui_kit 路径，测试需在所有平台提供该依赖。
+# The GPUI test macro resolves target-specific dependencies and expands them into gpui_kit paths, so tests need this dependency on all platforms.
 gpui_kit.workspace = true
 tempfile.workspace = true
 

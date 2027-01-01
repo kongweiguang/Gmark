@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 侧栏 `.gitignore` 可见性、惰性加载、顺序定位、拖放提示与 `.git` 元数据排除回归测试。
+//! Regression tests for sidebar `.gitignore` visibility, lazy loading, ordered positioning, drop hints, and `.git` metadata exclusion.
 
 use gmark_config::VisualAccessibilityPreferences;
 use gmark_ui::{theme::ThemeManager, visual_preferences::VisualPreferencesManager};

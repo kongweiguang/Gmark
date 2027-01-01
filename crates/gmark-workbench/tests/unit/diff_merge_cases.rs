@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 预算耗尽、编辑距离超限、输入规模或 token 超限都必须降级为有界只读摘要且不能合并。
+/// Budget exhaustion, edit-distance overflow, input-size or token overflow must all degrade to a bounded read-only summary that cannot be merged.
 #[test]
 fn budget_overrun_degrades_to_bounded_readonly_summary() {
     let old = "a\nb\nc\nd\ne\n";
@@ -106,7 +106,7 @@ fn budget_overrun_degrades_to_bounded_readonly_summary() {
     assert!(degraded_tokens.excerpts().len() <= 1);
 }
 
-/// 取消检查必须优先于降级摘要，预取消、计算中取消和摘要扫描取消都返回取消错误。
+/// Cancellation checks must take priority over degraded summaries: pre-canceled, mid-computation canceled, and summary-scan canceled all return cancellation errors.
 #[test]
 fn cancellation_aborts_without_partial_or_degraded_result() {
     let cancellation = DiffCancellation::new();
@@ -162,7 +162,7 @@ fn cancellation_aborts_without_partial_or_degraded_result() {
     assert_eq!(summary_result, Err(DiffError::Cancelled));
 }
 
-/// 构造计划前必须拒绝本地文档、修订、缺失身份或外部身份与目标不匹配的快照。
+/// Before constructing a plan, snapshots must be rejected for local documents, revisions, missing identity, or external identity not matching the target.
 #[test]
 fn merge_plan_rejects_snapshot_identity_mismatches() {
     let setup = sample_merge_setup();
@@ -225,7 +225,7 @@ fn merge_plan_rejects_snapshot_identity_mismatches() {
     );
 }
 
-/// 确认前复核文档、路径、本地修订与磁盘身份；任一变化拒绝并使旧计划永久失效。
+/// Before confirming, re-verify the document, path, local revision, and on-disk identity; any change refuses and permanently invalidates the old plan.
 #[test]
 fn merge_confirmation_rejects_stale_target_and_requires_reconfirmation() {
     type Mutation = fn(&mut TargetObservation);
@@ -307,7 +307,7 @@ fn merge_confirmation_rejects_stale_target_and_requires_reconfirmation() {
     );
 }
 
-/// 应用后修订必须前进；落盘前门禁复用同一目标字段校验并在失效后拒绝重复放行。
+/// The revision must advance after applying; the pre-write gate reuses the same target-field validation and refuses repeated passes after invalidation.
 #[test]
 fn applied_merge_gate_rechecks_revision_and_target_before_disk_write() {
     let mut fixture = prepare_applied_fixture();
@@ -438,7 +438,7 @@ fn applied_merge_gate_rechecks_revision_and_target_before_disk_write() {
     }
 }
 
-/// 手工构造损坏的差异块时，保守合并校验必须拒绝而不是重写未编辑源码。
+/// When diff blocks are manually corrupted, conservative merge validation must refuse rather than rewriting unedited source.
 #[test]
 fn conservative_merge_rejects_equal_region_mismatch_and_invalid_boundaries() {
     let summary = DiffSummary {

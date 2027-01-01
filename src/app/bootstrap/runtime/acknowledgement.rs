@@ -24,7 +24,7 @@ pub(crate) fn write_update_acknowledgement(
 }
 
 #[cfg(all(test, not(target_os = "macos")))]
-// 原因：测试夹具需要复用生产校验流程并显式绑定安装目标，避免为测试引入旁路协议。
+// Rationale: test fixtures must reuse the production validation flow and explicitly bind install targets, avoiding a bypass protocol just for tests.
 pub(crate) fn write_update_acknowledgement_for_target(
     requested_path: &Path,
     updates_root: &Path,
@@ -42,7 +42,7 @@ pub(crate) fn write_update_acknowledgement_for_target(
     )
 }
 
-// 原因：只有在事务、计划和能力都通过校验后才允许写入启动确认，避免确认文件脱离活动更新。
+// Rationale: the startup acknowledgement may only be written after transaction, plan, and capability all pass validation, preventing acknowledgement files from detaching from the active update.
 fn write_update_acknowledgement_inner(
     requested_path: &Path,
     updates_root: &Path,
@@ -100,7 +100,7 @@ struct AcknowledgementTransaction {
     external: bool,
 }
 
-// 原因：逐段检查确认路径的链接和重解析点，阻止路径校验被文件系统别名绕过。
+// Rationale: check every segment of the acknowledgement path for links and reparse points, preventing path validation bypasses via filesystem aliases.
 fn validate_acknowledgement_path_components(path: &Path) -> Result<(), String> {
     if path.components().any(|component| {
         matches!(
@@ -133,7 +133,7 @@ fn validate_acknowledgement_path_components(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-// 原因：把请求路径绑定到活动更新目录，确保 helper 不能向任意位置写入确认文件。
+// Rationale: bind request paths to the active update directory, ensuring the helper cannot write acknowledgement files to arbitrary locations.
 fn acknowledgement_transaction_dir(
     requested_path: &Path,
     updates_root: &Path,
@@ -216,7 +216,7 @@ enum ActiveAcknowledgementPlan {
 }
 
 impl ActiveAcknowledgementPlan {
-    // 原因：把协议事务标识集中提供给能力校验，避免调用方重复处理 v1/v2 分支。
+    // Rationale: provide protocol transaction identifiers centrally to capability validation, avoiding callers duplicating v1/v2 branching.
     fn transaction_id(self) -> Option<Uuid> {
         match self {
             Self::V1 => None,
@@ -225,7 +225,7 @@ impl ActiveAcknowledgementPlan {
     }
 }
 
-// 原因：统一校验 v1/v2 计划与当前事务的绑定关系，保持两种协议共享同一写入门槛。
+// Rationale: validate v1/v2 plan-to-current-transaction binding uniformly, keeping both protocols sharing the same write gate.
 fn validate_active_acknowledgement_plan(
     transaction_dir: &Path,
     plan_path: &Path,
@@ -335,7 +335,7 @@ fn validate_active_acknowledgement_plan(
     Ok(ActiveAcknowledgementPlan::V1)
 }
 
-// 原因：外部更新目录不在默认缓存根内时，必须把计划绑定到当前运行安装，避免接受跨安装确认。
+// Rationale: when the external update directory is outside the default cache root, the plan must bind to the currently running installation, avoiding acceptance of cross-installation acknowledgements.
 fn validate_external_v2_install_binding(
     plan: &gmark_update_core::ApplyPlanV2,
     expected_target: Option<(&Path, &Path)>,
@@ -352,7 +352,7 @@ fn validate_external_v2_install_binding(
     )
 }
 
-// 原因：测试和运行时都使用真实路径比较安装目标，避免不同路径拼写造成错误放行。
+// Rationale: both tests and runtime compare install targets by real paths, avoiding false passes caused by different path spellings.
 pub(crate) fn validate_external_v2_install_binding_against(
     plan: &gmark_update_core::ApplyPlanV2,
     current_target_path: &Path,
@@ -393,7 +393,7 @@ pub(crate) fn validate_external_v2_install_binding_against(
     Ok(())
 }
 
-// 原因：外部 v2 计划需要完整检查固定布局和安装路径，防止目录外的伪造计划进入确认流程。
+// Rationale: external v2 plans need full verification of fixed layout and install path, preventing forged plans outside the directory from entering the acknowledgement flow.
 fn validate_external_v2_plan(
     plan: &gmark_update_core::ApplyPlanV2,
     plan_path: &Path,
@@ -593,7 +593,7 @@ fn validate_external_v2_plan(
     Ok(())
 }
 
-// 原因：计划路径必须先通过词法规范化检查，避免父目录跳转改变后续绑定语义。
+// Rationale: plan paths must pass lexical normalization checks first, avoiding parent-directory traversal changing later binding semantics.
 fn validate_clean_plan_path(path: &Path, label: &str) -> Result<(), String> {
     if !path.is_absolute()
         || path.components().any(|component| {
@@ -610,7 +610,7 @@ fn validate_clean_plan_path(path: &Path, label: &str) -> Result<(), String> {
     Ok(())
 }
 
-// 原因：校验计划路径的每个组件，防止链接或重解析点把安全检查引向另一棵目录树。
+// Rationale: validate every component of the plan path, preventing links or reparse points from redirecting security checks into another directory tree.
 fn validate_no_link_components(path: &Path, label: &str) -> Result<(), String> {
     let mut current = PathBuf::new();
     for component in path.components() {
@@ -638,7 +638,7 @@ fn validate_no_link_components(path: &Path, label: &str) -> Result<(), String> {
     Ok(())
 }
 
-// 原因：在比较关键安装路径前拒绝链接并解析真实位置，保证绑定判断针对实际文件系统对象。
+// Rationale: reject links and resolve real locations before comparing critical install paths, ensuring binding decisions target actual filesystem objects.
 fn canonical_real_path(path: &Path, label: &str) -> Result<PathBuf, String> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| format!("failed to inspect {label}: {error}"))?;
@@ -651,12 +651,12 @@ fn canonical_real_path(path: &Path, label: &str) -> Result<PathBuf, String> {
     fs::canonicalize(path).map_err(|error| format!("failed to resolve {label}: {error}"))
 }
 
-/// 复用 `gmark-file-platform` 检查名称代理重解析点，避免误伤 Windows 11 云占位文件。
+/// Reuse `gmark-file-platform` to check for name-surrogate reparse points, avoiding false positives on Windows 11 cloud placeholder files.
 fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
     gmark_file_platform::is_symlink_or_junction(metadata)
 }
 
-// 原因：确认计划文件的叶子名和事务父目录一致，防止同名文件跨事务冒用。
+// Rationale: confirm the plan file's leaf name matches the transaction parent directory, preventing same-name files from being impersonated across transactions.
 fn plan_path_in_transaction(path: &Path, transaction_dir: &Path, expected_name: &str) -> bool {
     path.file_name().and_then(|name| name.to_str()) == Some(expected_name)
         && path
@@ -666,7 +666,7 @@ fn plan_path_in_transaction(path: &Path, transaction_dir: &Path, expected_name: 
             == Some(transaction_dir)
 }
 
-// 原因：能力文件内容必须匹配当前事务，避免持有任意 UUID 就能触发确认。
+// Rationale: capability file contents must match the current transaction, avoiding acknowledgement being triggered by merely holding an arbitrary UUID.
 fn validate_acknowledgement_capability(
     transaction_dir: &Path,
     capability: &str,
@@ -703,7 +703,7 @@ fn validate_acknowledgement_capability(
     Ok(())
 }
 
-// 原因：通过临时文件和无覆盖提交写入确认，避免并发或符号链接覆盖既有结果。
+// Rationale: write the acknowledgement through a temporary file with no-clobber commit, avoiding concurrency or symlink overwrites of existing results.
 fn write_acknowledgement_exclusive(
     transaction_dir: &Path,
     current_version: &str,
@@ -747,7 +747,7 @@ fn write_acknowledgement_exclusive(
 }
 
 #[cfg(unix)]
-// 原因：限制确认文件权限，避免启动确认内容被无关进程读取。
+// Rationale: restrict acknowledgement file permissions, preventing unrelated processes from reading startup acknowledgement contents.
 fn set_private_acknowledgement_permissions(file: &File) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
 
@@ -756,12 +756,12 @@ fn set_private_acknowledgement_permissions(file: &File) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-// 原因：限制确认文件权限，避免启动确认内容被无关进程读取。
+// Rationale: restrict acknowledgement file permissions, preventing unrelated processes from reading startup acknowledgement contents.
 fn set_private_acknowledgement_permissions(_file: &File) -> Result<(), String> {
     Ok(())
 }
 
-/// Helper 参数不属于用户 CLI；必须在普通参数解析前消费，避免文件路径或未知参数分支误判。
+/// Helper arguments are not part of the user CLI; they must be consumed before normal argument parsing, avoiding misjudgment by file-path or unknown-argument branches.
 pub(crate) fn take_update_acknowledgement(args: &mut Vec<String>) -> Option<PathBuf> {
     let index = args
         .iter()

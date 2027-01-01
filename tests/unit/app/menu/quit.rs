@@ -369,8 +369,9 @@ async fn quit_application_allows_clean_workbench_windows_to_quit(cx: &mut TestAp
     assert_eq!(outcome, Some(QuitRequestOutcome::Approved));
 }
 
-/// 根退出屏障必须等待共享恢复 worker；写入失败时取消退出并保留可重试状态，
-/// 不能先关闭进程或把 Flush 失败伪装成退出成功。
+/// The root exit barrier must wait for the shared resources to be restored before proceeding. If
+/// the write operation fails, the exit process is canceled, but the system retains the ability to
+/// retry. It is not allowed to close the process or to mask a flush failure as a successful exit.
 #[gpui::test]
 async fn quit_application_aborts_when_recovery_flush_is_not_confirmed(cx: &mut TestAppContext) {
     init_workbench_quit_test_app(cx);
@@ -520,7 +521,7 @@ async fn quit_application_update_aborts_on_unresolved_external_conflict(cx: &mut
     assert_eq!(outcome, Some(QuitRequestOutcome::Aborted));
 }
 
-/// 普通文件对比弹窗同样属于未解决差异审阅，更新退出时必须中止而不是直接关窗。
+/// The pop-up window for comparing ordinary files also belongs to the category of unresolved differences that require review. When updating or exiting the process, it's necessary to terminate the window rather than simply closing it.
 #[gpui::test]
 async fn quit_application_update_aborts_on_document_diff_modal(cx: &mut TestAppContext) {
     init_workbench_quit_test_app(cx);
@@ -573,7 +574,7 @@ async fn quit_application_cancelled_or_escaped_resets_coordinator_to_idle(cx: &m
         })
         .expect("open workbench window");
 
-    // 1. 首次 Quit 弹出未保存确认，点击 Cancel（cancel_close_workflow）必须触发 WindowCloseAborted 回到 Idle。
+    // 1. When quitting for the first time, a prompt asking for confirmation before quitting will appear. Click "Cancel" to trigger the WindowCloseAborted event, thereby returning to the Idle state.
     cx.update(|cx| {
         assert_eq!(request_quit_application(cx), QuitRequestOutcome::Scheduled);
     });
@@ -595,7 +596,7 @@ async fn quit_application_cancelled_or_escaped_resets_coordinator_to_idle(cx: &m
         Some(QuitRequestOutcome::Aborted)
     );
 
-    // 2. 再次 Quit 必须重新进入 AwaitingUser（不再卡死），按 Escape（dismiss_escape）同样重置为 Idle。
+    // 2. When you close the application again, you need to re-enter the AwaitingUser state (so that the program won't get stuck). Pressing Escape will also reset the state back to Idle.
     cx.update(|cx| {
         assert_eq!(request_quit_application(cx), QuitRequestOutcome::Scheduled);
     });
@@ -618,8 +619,9 @@ async fn quit_application_cancelled_or_escaped_resets_coordinator_to_idle(cx: &m
     );
 }
 
-/// 退出被恢复/IME/保存门禁阻塞且没有弹窗可继续时，必须回到 Idle 而不是卡在
-/// AwaitingUser；阻塞解除后再次触发退出必须能够正常批准。
+/// When the exit is restored, IME/saved, and the gate is blocked, and there is no pop-up window to
+/// continue, it is necessary to return to Idle instead of getting stuck in AwaitingUser. After the
+/// block is removed, the exit trigger must be able to be approved successfully.
 #[gpui::test]
 async fn blocked_quit_aborts_to_idle_and_allows_retry_after_unblock(cx: &mut TestAppContext) {
     init_workbench_quit_test_app(cx);

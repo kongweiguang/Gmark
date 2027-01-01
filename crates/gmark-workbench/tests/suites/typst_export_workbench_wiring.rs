@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! Typst 与完整导出动作的壳层接线回归测试：
-//! 1. 命令面板按 `DocumentCapabilities::can_export_*` 细粒度门禁并补齐 Image/Typst/SVG/Selection；
-//! 2. 格式菜单回退在 Markdown 与 Typst 下精准门禁导出目标并补齐 Typst 三模式/导出菜单；
-//! 3. 工作区 `.typ` 文件图标、右侧文档侧栏大纲/信息自动切换与状态栏 Typst 禁用 Live 提示；
-//! 4. `Workbench` 将全部导出命令（含 `ExportTypst`/`ExportSvg`）正确路由至宿主回调。
+//! Shell wiring regression tests for Typst and the full export actions:
+//! 1. The command palette applies fine-grained gating per `DocumentCapabilities::can_export_*` and fills in Image/Typst/SVG/Selection;
+//! 2. The format-menu fallback precisely gates export targets under Markdown and Typst, filling in Typst's three modes/export menus;
+//! 3. Workspace `.typ` file icons, automatic outline/info switching in the right document sidebar, and the status bar's Typst Live-disabled hint;
+//! 4. `Workbench` routes all export commands (including `ExportTypst`/`ExportSvg`) correctly to the host callback.
 
 use crate::common;
 

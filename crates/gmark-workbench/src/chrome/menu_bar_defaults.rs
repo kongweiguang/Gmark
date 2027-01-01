@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 自绘菜单栏默认一级菜单（文件 / 编辑 / 视图 / 帮助）构建实现。
+//! The self-drawn menu bar is built based on a default level-1 menu structure (File / Edit / View / Help).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! 目录与混合 CLI/IPC 输入路径的分类、工作区窗口创建与批量标签页挂载。
+//! Classification of directory and mixed CLI/IPC input paths, workspace window creation, and batch tab mounting.
 //!
-//! 关键约束：
-//! - 任何目录路径（CLI、单实例转发、macOS OpenURL、或直调 `open_file_in_new_window`）
-//!   都作为工作区根目录打开，绝不落入普通文件探测报错；
-//! - 同时传入目录与文件时，首个目录作为工作区根，同批文件直接在该窗口作为标签页打开；
-//! - 仅传入目录且根目录存在 `README.md` 时自动在工作区窗口打开 `README.md` 方便即时阅读，
-//!   否则打开干净未命名页，且左侧工作区文件树始终展开。
+//! Key constraints:
+//! - Any directory path (CLI, single-instance forwarding, macOS OpenURL, or direct `open_file_in_new_window` calls)
+//!   opens as a workspace root, never falling into ordinary file probing errors;
+//! - when directories and files are passed together, the first directory becomes the workspace root and same-batch files open as tabs in that window;
+//! - when only directories are passed and a `README.md` exists at the root, it opens automatically in the workspace window for instant reading,
+//!   otherwise a clean unnamed page opens, with the left workspace file tree always expanded.
 
 use super::open::{default_loading_policy, open_file_in_new_window, window_options_for};
 use super::open_flow::{
@@ -25,7 +25,7 @@ use gmark_workbench::NoticeLevel;
 
 use crate::composition::DesktopComposition;
 
-/// CLI / 单实例 IPC 输入路径的归一化打开计划。
+/// Normalized open plan for CLI / single-instance IPC input paths.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LaunchInputPlan {
     Empty,
@@ -37,12 +37,12 @@ pub(crate) enum LaunchInputPlan {
     },
 }
 
-/// 按文件系统元数据分类输入路径，区分纯文件、纯目录与目录+文件混合场景。
+/// Classify input paths by filesystem metadata, distinguishing pure files, pure directories, and mixed directory+file scenarios.
 pub(crate) fn classify_launch_input_paths(paths: &[PathBuf]) -> LaunchInputPlan {
     classify_launch_input_paths_with(paths, |path| path.is_dir())
 }
 
-/// 可注入目录谓词的纯路径分类函数，便于无 IO 单测覆盖全部路由分支。
+/// Pure path classification function with injectable directory predicate, enabling no-IO unit tests covering all routing branches.
 pub(crate) fn classify_launch_input_paths_with(
     paths: &[PathBuf],
     mut is_dir: impl FnMut(&Path) -> bool,
@@ -75,7 +75,7 @@ pub(crate) fn classify_launch_input_paths_with(
     }
 }
 
-/// 工作区标题保留路径的真实大小写；根盘符等无末级名称时回退完整路径。
+/// The workspace title preserves the path's real case; falls back to the full path when there is no leaf name such as at drive roots.
 pub(crate) fn folder_window_title(folder: &Path) -> SharedString {
     let name = folder
         .file_name()
@@ -85,7 +85,7 @@ pub(crate) fn folder_window_title(folder: &Path) -> SharedString {
     format!("{name} — Gmark").into()
 }
 
-/// 决定新工作区窗口初始要打开的文件列表：显式文件优先；仅传目录时通过 `read_dir` 精确保留磁盘真实文件名大小写探测根目录 README。
+/// Decide the initial file list to open in the new workspace window: explicit files first; when only a directory is passed, probe the root README through `read_dir`, exactly preserving on-disk filename case.
 pub(crate) fn resolve_folder_initial_files(
     folder: &Path,
     explicit_files: &[PathBuf],
@@ -100,8 +100,8 @@ pub(crate) fn resolve_folder_initial_files(
     }
 }
 
-/// 扫描目录条目按大小写不敏感匹配 `README.md` 并保留磁盘真实条目名，
-/// 优先精确匹配 `README.md`，避免 Windows 大小写不敏感路径拼接导致 Tab 展示小写 `readme.md`。
+/// Scan directory entries matching `README.md` case-insensitively while keeping the real on-disk entry name,
+/// preferring exact `README.md` matches, avoiding Windows case-insensitive path concatenation showing lowercase `readme.md` in the Tab.
 fn find_disk_readme_file(folder: &Path) -> Option<PathBuf> {
     let entries = std::fs::read_dir(folder).ok()?;
     let mut matches: Vec<(String, PathBuf)> = Vec::new();
@@ -125,12 +125,12 @@ fn find_disk_readme_file(folder: &Path) -> Option<PathBuf> {
     matches.into_iter().next().map(|(_, path)| path)
 }
 
-/// 将目录作为新工作区窗口打开，自动挂载并展开左侧文件树。
+/// Open a directory as a new workspace window, auto-mounting and expanding the left file tree.
 pub(crate) fn open_folder_in_new_window(cx: &mut App, folder: &Path) -> anyhow::Result<()> {
     open_folder_in_new_window_with_files(cx, folder, &[])
 }
 
-/// 打开挂载指定目录的新 `Workbench` 窗口，并按需在同一窗口内挂载初始文件标签页。
+/// Open a new `Workbench` window with the specified directory mounted, mounting initial file tabs in the same window as needed.
 pub(crate) fn open_folder_in_new_window_with_files(
     cx: &mut App,
     folder: &Path,
@@ -176,7 +176,7 @@ pub(crate) fn open_folder_in_new_window_with_files(
     Ok(())
 }
 
-/// 后台经唯一 `OpenRouter` 准备目录窗口的初始文件集合，并在 UI 线程一次性挂载到同一工作区窗口。
+/// In the background prepare the initial file set of the directory window through the unique `OpenRouter`, then mount them all at once on the UI thread into the same workspace window.
 fn spawn_folder_initial_files(
     cx: &mut App,
     handle: WindowHandle<Workbench>,
@@ -287,7 +287,7 @@ fn spawn_folder_initial_files(
     .detach();
 }
 
-/// 聚合打开 CLI / 单实例转发的输入路径列表；至少打开一扇窗口时返回 `true`。
+/// Aggregate-open the input path list from CLI / single-instance forwarding; returns `true` if at least one window opened.
 pub(crate) fn open_input_paths_in_windows(cx: &mut App, paths: &[PathBuf]) -> bool {
     match classify_launch_input_paths(paths) {
         LaunchInputPlan::Empty => false,

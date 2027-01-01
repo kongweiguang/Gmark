@@ -267,7 +267,7 @@ def validate_release_contract(
         if not (0 <= manifest_index < tag_index < publish_index):
             fail(path, "immutable tag creation must follow manifest verification and precede publishing")
 
-    # 各平台构建 job 在 validate 通过后与质量门禁并行跑在独立 runner 上，由 release 统一汇聚门禁与产物。
+    # Per-platform build jobs run in parallel with quality gates on independent runners after validate passes, with release aggregating gates and artifacts in one place.
     for platform in ("windows", "linux", "macos"):
         job = jobs.get(platform)
         job_needs = job.get("needs") if isinstance(job, dict) else None

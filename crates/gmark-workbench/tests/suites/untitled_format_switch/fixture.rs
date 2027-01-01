@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `untitled_format_switch` 集成测试共享桩对象与工厂构造器。
+//! Shared stub objects and factory constructors for the `untitled_format_switch` integration tests.
 
 use std::path::PathBuf;
 use std::sync::{

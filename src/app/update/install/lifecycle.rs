@@ -343,7 +343,7 @@ pub(crate) fn current_update_target() -> Result<CurrentUpdateTarget, String> {
             expected_install_root: target,
         });
     }
-    // 原因：三平台 cfg 分支在目标平台都会提前返回；当改为每平台独立实现模块后移除。
+    // Reason: all three platform cfg branches return early on their target platform; remove when split into per-platform implementation modules.
     #[allow(unreachable_code)]
     Err("this platform cannot install gmark updates".to_owned())
 }

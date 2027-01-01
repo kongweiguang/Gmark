@@ -28,7 +28,7 @@ fn more_options_confirm_overwrite_uses_frozen_target_after_focus_moves(cx: &mut 
 
     let _ = trigger_save(&workbench, visual);
     draw(visual);
-    // 焦点漂移到另一标签，小框动作仍必须绑定冻结的 alpha 文档。
+    // When the focus moves to another tab, the actions of the small box must still be associated with the frozen alpha document.
     visual.update(|window, cx| {
         let (pane, tab_b) = workbench
             .read(cx)
@@ -63,7 +63,7 @@ fn more_options_confirm_overwrite_uses_frozen_target_after_focus_moves(cx: &mut 
     assert_eq!(host.overwrite_calls.load(Ordering::Acquire), 0);
     assert!(visual.debug_bounds("wb-conflict-chooser-confirm").is_some());
     assert!(visual.debug_bounds("wb-conflict-chooser-back").is_some());
-    // 确认阶段默认焦点为安全返回，Enter 不会误覆盖。
+    // In the confirmation stage, the focus is set to "safe return" by default. Entering a key will not lead to an accidental overwrite.
     visual.update(|window, cx| {
         assert_eq!(
             workbench
@@ -263,7 +263,7 @@ fn deleted_conflict_omits_view_diff_and_use_disk_and_confirms_recreate_safe_clos
             .is_some()
     );
 
-    // 外删重建前同名文件重新出现：旧确认必须失效，不覆盖新文件。
+    // When overwriting a file with the same name before reconstruction, the old confirmation must become invalid, and the new file will not be overwritten.
     click_selector(visual, "wb-conflict-chooser-recreate");
     host.set_kind(ConflictKind::Modified);
     click_selector(visual, "wb-conflict-chooser-confirm");
@@ -276,7 +276,7 @@ fn deleted_conflict_omits_view_diff_and_use_disk_and_confirms_recreate_safe_clos
     visual.run_until_parked();
     draw(visual);
 
-    // 安全关闭走既有未保存确认，取消后标签与编辑仍在。
+    // Cancel the current action without saving any changes. After cancellation, the tags and edits will still remain active.
     host.set_kind(ConflictKind::Deleted);
     let _ = trigger_save(&workbench, visual);
     draw(visual);
@@ -348,7 +348,7 @@ fn first_save_discovered_conflict_opens_chooser_but_autosave_event_does_not(
     let (workbench, visual) = cx.add_window_view(|_, cx| Workbench::new(cx));
     let item = visual.update(|_, cx| open_doc(&workbench, &doc, cx));
 
-    // 已知状态为空，手动保存派发给插件；插件随后回传首次发现的外部冲突事件。
+    // It is known that the current state is empty. Please save the data sent to the plugin manually. The plugin will then send back any external conflicts it encounters.
     let _ = trigger_save(&workbench, visual);
     assert!(
         item.state
@@ -398,7 +398,7 @@ fn first_save_discovered_conflict_opens_chooser_but_autosave_event_does_not(
     visual.run_until_parked();
     draw(visual);
 
-    // 自动保存/后台检测回传同类事件时不得弹窗或回流旧模态。
+    // When automatically saving data or performing background checks to handle similar events, no pop-ups or reloading of the previous modal interface are allowed.
     visual.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.handle_item_event(

@@ -17,13 +17,15 @@ use std::{
     },
 };
 
-/// 恢复编码只能在原文件基线指纹一致且探测结果一致时沿用；
-/// 文件变化后必须降级为另存并给出明确提示，禁止默认 UTF-8 覆盖。
+/// The recovery of encoding can only be used when the baseline fingerprint of the original file is
+/// consistent and the detection results are also consistent. After changes to the file, it must be
+/// degraded to a new file with clear prompts. Overwriting using the default UTF-8 encoding is
+/// prohibited.
 #[test]
 fn recovered_legacy_encoding_is_probed_and_changed_file_degrades_to_save_as() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("legacy.md");
-    // GBK "中文\n"
+    // GBK "Chinese\n"
     std::fs::write(&path, b"\xd6\xd0\xce\xc4\n").expect("write legacy fixture");
     let text = "中文\n";
     let format = SourceDocument::new(text).source_format();
@@ -77,7 +79,7 @@ fn recovered_legacy_encoding_is_probed_and_changed_file_degrades_to_save_as() {
     assert!(notice.contains("编码"), "notice={notice}");
 }
 
-/// 大文件恢复基线变化后必须明确告警并保留日志，禁止把当前磁盘副本冒充恢复数据。
+/// After changes are made to the large file recovery baseline, it is essential to trigger an alert and retain relevant logs. It is strictly prohibited to use the current disk copy as if it were the recovered data.
 #[test]
 fn paged_base_changed_notice_names_retained_journal_without_fake_recovery() {
     let path = Path::new("C:/docs/large.txt");

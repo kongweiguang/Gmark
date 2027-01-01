@@ -2,8 +2,10 @@
 
 //! Application-wide update coordinator.
 //!
-//! 多窗口共享一个权威状态与一个后台 worker；UI 只能发送命令，网络、缓存和状态转换
-//! 都集中在这里，避免两个窗口同时下载或启动两次安装事务。
+//! Multiple windows share a single authoritative state and a background worker. The UI can only
+//! send commands, while network operations, cache management, and state transitions are all handled
+//! here. This prevents two windows from downloading or initiating the installation process
+//! simultaneously.
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{
@@ -173,7 +175,7 @@ fn validate_real_directory_metadata(path: &Path, metadata: &fs::Metadata) -> Res
     Ok(())
 }
 
-/// 复用 `gmark-file-platform` 检查名称代理重解析点，避免误伤 Windows 11 云占位文件。
+/// Reuse `gmark-file-platform` to check the name proxy redirection point, to avoid accidentally damaging Windows 11 cloud placeholder files.
 fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
     gmark_file_platform::is_symlink_or_junction(metadata)
 }

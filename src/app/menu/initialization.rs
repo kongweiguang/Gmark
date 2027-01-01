@@ -5,10 +5,10 @@
 use super::*;
 use crate::actions::JumpToTypstPreview;
 
-/// 窗口关闭生命周期收口：
-/// - 存在待决退出流程时继续推进退出协调器；
-/// - 非 macOS 平台在最后一扇窗口关闭后自动退出进程；
-/// - macOS 遵循 Apple HIG 保持进程常驻 Dock 与原生菜单栏，等待 `on_reopen`、`⌘N` 或 Finder 打开事件。
+/// Window close lifecycle finalization:
+/// - continue advancing the exit coordinator when a pending exit flow exists;
+/// - non-macOS platforms auto-exit the process after the last window closes;
+/// - macOS follows Apple HIG by keeping the process resident in the Dock and native menu bar, waiting for `on_reopen`, `Cmd+N`, or Finder open events.
 fn handle_window_closed(cx: &mut App, window_id: gpui::WindowId) {
     if cx.windows().is_empty() {
         if QuitCoordinator::is_pending(cx) {
@@ -21,16 +21,16 @@ fn handle_window_closed(cx: &mut App, window_id: gpui::WindowId) {
         } else if cfg!(not(target_os = "macos")) {
             let _ = crate::app_menu::request_quit_application(cx);
         } else {
-            // 最后一扇窗口关闭后立即同步原生顶栏，移除不再适用的动态格式菜单。
+            // Sync the native menu bar immediately after the last window closes, removing no-longer-applicable dynamic format menus.
             schedule_native_menu_sync(cx);
         }
     }
 }
 
-/// 统一注册全局菜单动作：经 `cx.on_action` 触发时（包括 macOS 原生 `NSMenu` 经
-/// `App::dispatch_action -> active_window.update -> window.dispatch_action` 冒泡以及窗口快捷键冒泡），
-/// 当前活跃窗口仍处于调用栈独占借用中；统一经 `cx.defer` 延后至退栈后执行，
-/// 彻底根除全量菜单命令因重入 `window.update` 返回 `window not found` 而静默失效或误开新窗的缺陷。
+/// Uniformly register global menu actions: when triggered via `cx.on_action` (including macOS native `NSMenu` bubbling through
+/// `App::dispatch_action -> active_window.update -> window.dispatch_action` as well as window shortcut bubbling),
+/// the currently active window is still exclusively borrowed on the call stack; uniformly defer execution until after unwinding via `cx.defer`,
+/// completely eradicating the defect where all menu commands silently fail or open extra windows due to `window.update` re-entrancy returning `window not found`.
 fn register_global_menu_action<A: Action + Clone + 'static>(cx: &mut App) {
     cx.on_action(|action: &A, cx| {
         let action = action.clone();

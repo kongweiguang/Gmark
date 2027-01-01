@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 回归宿主在收到命令后立即重新更新工作台时的 GPUI 实体租约边界。
+//! When the host regresses and immediately updates the GPUI entity lease boundaries of the workbench upon receiving the command.
 
 use crate::common;
 
@@ -24,13 +24,13 @@ use gpui::{AppContext, TestAppContext};
 struct SidebarSlot(Arc<AtomicBool>);
 
 impl WorkbenchChromeSlot for SidebarSlot {
-    /// 使用与宿主共用的状态，使断言覆盖工作台实际读取的侧栏状态。
+    /// Use the state shared with the host to overwrite the sidebar state actually read by the workbench.
     fn document_sidebar_open(&self) -> Option<bool> {
         Some(self.0.load(Ordering::Acquire))
     }
 }
 
-/// 菜单、命令面板和自定义状态栏命令均须在释放工作台租约后调用可能重入的宿主。
+/// Menus, command panels, and custom status bar commands must be called on the host that may reenter after releasing the workbench lease.
 #[gpui::test]
 fn outline_menu_palette_and_custom_callbacks_can_reenter_workbench(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -113,7 +113,7 @@ fn outline_menu_palette_and_custom_callbacks_can_reenter_workbench(cx: &mut Test
     assert_eq!(custom_count.load(Ordering::Acquire), 1);
 }
 
-/// 无头窗口覆盖另存、导出、文件及文件夹拖放的宿主回写，并核对顺序与原始目标。
+/// The headless window overwrites the host's write-back functions for saving, exporting, and dragging files and folders. It also checks the order against the original target.
 #[gpui::test]
 fn host_requests_preserve_targets_and_can_reenter(cx: &mut TestAppContext) {
     use std::path::PathBuf;
@@ -186,7 +186,7 @@ fn host_requests_preserve_targets_and_can_reenter(cx: &mut TestAppContext) {
     );
 }
 
-/// 模式回退拒绝时保留用户可见原因，文档信息则由工作台呈现实际弹窗内容。
+/// When the fallback mode rejects, the reason visible to users is retained, while the actual window content is presented by the workbench.
 #[gpui::test]
 fn unsupported_mode_reports_rejection_and_document_info_opens_modal(cx: &mut TestAppContext) {
     use gmark_workbench::ModalDialogState;
@@ -256,7 +256,7 @@ fn unsupported_mode_reports_rejection_and_document_info_opens_modal(cx: &mut Tes
     });
 }
 
-/// 快照提供器可读取工作台，且旧代次的延迟结果不得覆盖后来注册的来源。
+/// The snapshot provider can read the workbench, and the delayed results of older generations must not overwrite the sources registered later.
 #[gpui::test]
 fn recent_files_provider_reads_workbench_without_reentrancy_and_replaces_snapshot(
     cx: &mut TestAppContext,
@@ -324,7 +324,7 @@ fn recent_files_provider_reads_workbench_without_reentrancy_and_replaces_snapsho
     });
 }
 
-/// 验证旧 Chrome 插槽兜底仍可读取工作台自身，并在替换来源时丢弃旧快照。
+/// Verify that the fallback mechanism for old Chrome slots can still be used to access the workbench itself, and that the old snapshot is discarded when the source is replaced.
 #[gpui::test]
 fn legacy_chrome_slot_recent_files_are_safe_and_do_not_override_new_sources(
     cx: &mut TestAppContext,
@@ -338,7 +338,7 @@ fn legacy_chrome_slot_recent_files_are_safe_and_do_not_override_new_sources(
         calls: Arc<AtomicUsize>,
     }
     impl WorkbenchChromeSlot for LegacySlot {
-        /// 延迟读取需允许回到工作台以及同一插槽的只读方法。
+        /// Delayed reading requires permission to return to the workbench and the read-only method in the same slot.
         fn recent_files(&self, cx: &App) -> Vec<PathBuf> {
             assert!(
                 self.workbench
@@ -348,11 +348,11 @@ fn legacy_chrome_slot_recent_files_are_safe_and_do_not_override_new_sources(
             self.calls.fetch_add(1, Ordering::AcqRel);
             vec![self.path.clone()]
         }
-        /// 快照回调重入时读取同一共享插槽，覆盖嵌套共享借用。
+        /// When the snapshot callback occurs due to reentrancy, it reads the same shared slot, overwriting the nested shared borrow.
         fn document_sidebar_open(&self) -> Option<bool> {
             Some(true)
         }
-        /// 返回固定宽度以确认插槽的其余方法仍指向同一对象。
+        /// Returning to a fixed width ensures that the remaining methods for accessing the slot still refer to the same object.
         fn document_sidebar_width(&self) -> Option<f32> {
             Some(271.0)
         }
@@ -382,7 +382,7 @@ fn legacy_chrome_slot_recent_files_are_safe_and_do_not_override_new_sources(
     });
     assert!(calls.load(Ordering::Acquire) > 0);
 
-    // 首个旧任务仍可完成，但它的结果不得覆盖后续插槽或显式提供器。
+    // The first old task can still be completed, but its results must not overwrite subsequent slots or explicit providers.
     visual.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.set_chrome_slot(
@@ -428,7 +428,7 @@ fn legacy_chrome_slot_recent_files_are_safe_and_do_not_override_new_sources(
     });
 }
 
-/// 原始拖放目标变更后不能将“替换”请求交给宿主，以免关闭新活动标签。
+/// After the original drag-and-drop target is changed, it is not possible to submit a "replace" request to the host, to avoid closing the new active tag.
 #[gpui::test]
 fn stale_drop_replace_does_not_target_new_active_tab(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -474,7 +474,7 @@ fn stale_drop_replace_does_not_target_new_active_tab(cx: &mut TestAppContext) {
     );
 }
 
-/// 焦点切走后仍应保存原标签，关闭或替换原项后的旧回执必须失效。
+/// After the focus is removed, the original tags should still be preserved. The old receipts after closing or replacing the original item must become invalid.
 #[gpui::test]
 fn save_as_request_keeps_original_tab_and_rejects_stale_item(cx: &mut TestAppContext) {
     use gmark_workbench::SaveAsPromptRequest;
@@ -544,7 +544,7 @@ fn save_as_request_keeps_original_tab_and_rejects_stale_item(cx: &mut TestAppCon
     assert!(second_doc.lock().expect("second").saved_targets.is_empty());
 }
 
-/// 旧关闭对话框即使返回取消或路径，也不能取消或推进后来创建的关闭流程。
+/// Even if the old dialog box is canceled or the path is changed, the subsequently created cancellation process cannot be canceled or advanced.
 #[gpui::test]
 fn stale_close_save_as_request_cannot_affect_new_close_workflow(cx: &mut TestAppContext) {
     use gmark_workbench::SaveAsPromptRequest;
@@ -592,7 +592,7 @@ fn stale_close_save_as_request_cannot_affect_new_close_workflow(cx: &mut TestApp
     });
 }
 
-/// GPUI Action 在入队时固定焦点，随后焦点切换不得改变动作目标或重入工作台。
+/// When the GPUI Action is enqueued, the focus is fixed. Subsequent focus changes should not change the action target or cause reentrancy of the workbench.
 #[gpui::test]
 fn status_action_captures_focus_before_deferred_dispatch(cx: &mut TestAppContext) {
     use gpui::{
@@ -607,7 +607,7 @@ fn status_action_captures_focus_before_deferred_dispatch(cx: &mut TestAppContext
         seen: Arc<AtomicUsize>,
     }
     impl Render for ActionHost {
-        /// 使用两个真实焦点节点，检查 GPUI 按捕获时的焦点派发动作。
+        /// Use two real focus nodes to check the focus distribution action when GPUI is captured.
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             let first_seen = Arc::clone(&self.seen);
             let second_seen = Arc::clone(&self.seen);
@@ -663,7 +663,7 @@ fn status_action_captures_focus_before_deferred_dispatch(cx: &mut TestAppContext
     assert_eq!(seen.load(Ordering::Acquire), 1);
 }
 
-/// 文档异步加载或失败时，打开的命令面板应更新能力且不改变搜索焦点。
+/// When the document is loaded async or fails to load, the opened command panel should be updated without changing the search focus.
 #[gpui::test]
 fn open_palette_tracks_document_readiness_without_stealing_focus(cx: &mut TestAppContext) {
     use gpui::Focusable;

@@ -58,7 +58,7 @@ const FORBIDDEN_ROOT_PLUGIN_VIEW_DOWNCASTS: &[&str] = &[
     "SettingsView",
 ];
 
-/// 执行全仓 Cargo 依赖方向、五层架构门禁、根包模块边界与源码结构检查。
+/// Execute the full warehouse Cargo dependency directions, five-layer architecture gate management, root package module boundary checks, and source code structure inspections.
 pub(crate) fn check(root: &Path) -> Result<(), String> {
     let metadata = metadata::load(root)?;
     let mut violations = Vec::new();
@@ -72,10 +72,12 @@ pub(crate) fn check(root: &Path) -> Result<(), String> {
     source::finish("architecture", violations)
 }
 
-/// 校验显式注册的受审计 FFI 底层包 `gmark-file-platform`。
+/// Validate the explicitly registered audited FFI underlying package `gmark-file-platform`.
 ///
-/// 仅允许依赖最小 OS 原语包（`windows-sys` / `rustix`），禁止反向依赖 UI/AccessKit/上层工作区包，
-/// 且 `Cargo.toml` 必须显式声明 `unsafe_code = "deny"`（防止静默漂移为未受控 unsafe）。
+/// Only dependency on the minimum OS primitive packages (`windows-sys` / `rustix`) is allowed.
+/// Reverse dependencies on UI/AccessKit/upper-level workspace packages are prohibited.
+/// Additionally, `Cargo.toml` must be explicitly declared in relation to `unsafe_code = "deny"` (to
+/// prevent silent drift from becoming uncontrolled and unsafe).
 fn check_audited_ffi_layer(
     root: &Path,
     metadata: &WorkspaceMetadata,
@@ -126,7 +128,7 @@ fn check_audited_ffi_layer(
     Ok(())
 }
 
-/// 检查 `Cargo.toml` 是否在 `[lints.rust]` 区块下显式声明 `unsafe_code = "deny"`。
+/// Check whether `Cargo.toml` is explicitly declared under the `[lints.rust]` block, with `unsafe_code = "deny"` as the parameter.
 fn declares_unsafe_code_deny(manifest_text: &str) -> bool {
     let mut in_lints_rust = false;
     for raw_line in manifest_text.lines() {
@@ -149,9 +151,9 @@ fn declares_unsafe_code_deny(manifest_text: &str) -> bool {
     false
 }
 
-/// 校验全部 14 个纯域 crate 不依赖 GPUI、AccessKit、窗口平台或上层应用壳。
+/// The validate of all 14 pure-domain crates does not depend on GPUI, AccessKit, window platforms, or upper-layer application shells.
 ///
-/// 纯域 crate 必须可在无窗口环境独立编译复用；同时禁止源码中直接引用平台进程或 UI 根路径。
+/// The pure domain crate must be able to be compiled and reused independently in a windowless environment. At the same time, direct references to platform processes or UI root paths in the source code are prohibited.
 fn check_domain_dependencies(
     root: &Path,
     metadata: &WorkspaceMetadata,
@@ -186,16 +188,17 @@ fn check_domain_dependencies(
     Ok(())
 }
 
-/// 校验目标五层架构（含 L3.5 `gmark-plugin-sdk`）的单向依赖门禁。
+/// Validate the one-way dependency of the five-layer architecture of the target (including L3.5 `gmark-plugin-sdk`) on the gate.
 ///
-/// 门禁对当前工作区已存在的目标层 crate 强制锁死反向边：
-/// - `gmark-application` 与 `gmark-infrastructure` 禁 GPUI/AccessKit/窗口平台及上层 UI/SDK/壳包；
-/// - `gmark-ui` 禁依赖 `gmark-plugin-sdk`、`gmark-workbench`、`gmark-plugin-*` 与 `gmark`；
-/// - `gmark-plugin-sdk` 禁依赖 `gmark-workbench`、`gmark-plugin-*` 与 `gmark`；
-/// - `gmark-workbench` 禁依赖 `gmark-plugin-*` 与 `gmark`（允许依赖 `gmark-plugin-sdk`）；
-/// - `gmark-plugin-*` 禁依赖 `gmark` 与 `gmark-workbench`（生产依赖与源码均禁止），
-///   插件间仅允许 `gmark-plugin-markdown`、`gmark-plugin-structured` 与 `gmark-plugin-media`
-///   复用统一源码编辑器核 `gmark-plugin-source`。
+/// The gate forces the lock on the target layer that already exists in the current workspace:
+/// - `gmark-application` and `gmark-infrastructure` prohibit access to GPUI/AccessKit, window platforms, as well as upper-level UI/SDK/package layers;
+/// - `gmark-ui` cannot depend on `gmark-plugin-sdk`, `gmark-workbench`, `gmark-plugin-*`, and `gmark`.
+/// - `gmark-plugin-sdk` cannot depend on `gmark-workbench`, `gmark-plugin-*`, and `gmark`.
+/// - `gmark-workbench` cannot depend on `gmark-plugin-*` and `gmark` (However, it can depend on `gmark-plugin-sdk`).
+/// - `gmark-plugin-*` is prohibited from depending on `gmark` and `gmark-workbench` (both
+///   production dependencies and source code are prohibited). Only `gmark-plugin-markdown`,
+///   `gmark-plugin-structured`, and `gmark-plugin-media` are allowed to reuse the same source code
+///   editor core with `gmark-plugin-source`.
 fn check_layered_crate_dependencies(
     root: &Path,
     metadata: &WorkspaceMetadata,
@@ -274,7 +277,7 @@ fn check_layered_crate_dependencies(
     Ok(())
 }
 
-/// 扫描插件生产 `src/` 目录，拦截任何 `gmark_workbench::` 反向源码引用。
+/// Scan the plugin to generate the `src/` directory, and intercept any `gmark_workbench::` reference to the reverse source code.
 fn check_plugin_forbids_workbench_source(
     root: &Path,
     package: &Package,
@@ -301,10 +304,12 @@ fn check_plugin_forbids_workbench_source(
     Ok(())
 }
 
-/// 校验无 UI 依赖的中层 crate（`gmark-application` 与 `gmark-infrastructure`）。
+/// Validate middle-level crates that have no UI dependencies (`gmark-application` and `gmark-infrastructure`).
 ///
-/// 两者均禁止 GPUI/AccessKit/窗口平台及上层 UI/SDK/壳包；`gmark-infrastructure` 允许按需封装
-/// OS 进程扩展（如外部格式化器/更新器拉起），而 `gmark-application` 保持纯用例与端口定义。
+/// Both methods prohibit the use of GPUI/AccessKit/window platforms, as well as upper-level
+/// UI/SDK/package frameworks. `gmark-infrastructure` allows for the encapsulation of OS-related
+/// processes as needed (e.g., external formatters/updaters can be launched). However,
+/// `gmark-application` retains the pure use cases and port definitions.
 fn check_ui_free_layer_crate(
     root: &Path,
     metadata: &WorkspaceMetadata,
@@ -338,12 +343,12 @@ fn check_ui_free_layer_crate(
     check_crate_source_paths(root, package, layer_label, forbid_process_ext, violations)
 }
 
-/// 判定 crate 名称是否属于 Layer 4 文档插件（排除 Layer 3.5 的 `gmark-plugin-sdk`）。
+/// Determine whether the crate name belongs to a Layer 4 documentation plugin (excluding `gmark-plugin-sdk` in Layer 3.5).
 fn is_plugin_crate(name: &str) -> bool {
     name.starts_with("gmark-plugin-") && name != "gmark-plugin-sdk"
 }
 
-/// 扫描 `crates/` 下的全部 `gmark-plugin-*` 文档插件包（排除 `gmark-plugin-sdk`）。
+/// Scanned all `gmark-plugin-*` document plugins under `crates/` (excluding `gmark-plugin-sdk`).
 fn discover_plugin_packages<'a>(
     root: &Path,
     metadata: &'a WorkspaceMetadata,
@@ -376,7 +381,7 @@ fn discover_plugin_packages<'a>(
         .collect())
 }
 
-/// 扫描无 UI crate 的 `src/` 源码，拦截直接引入 GPUI/AccessKit/窗口平台或进程扩展路径。
+/// Scan the source code of `src/` without the UI crate. Intercept any direct references to GPUI/AccessKit, window platforms, or process extension paths.
 fn check_crate_source_paths(
     root: &Path,
     package: &Package,
@@ -454,7 +459,7 @@ fn check_module_boundaries(root: &Path, violations: &mut Vec<String>) -> Result<
     Ok(())
 }
 
-/// 扫描桌面根包 `src/`，禁止重新引入对具体插件视图实体的 `downcast::<...>` 耦合。
+/// The desktop root package `src/` has been scanned. Reintroducing dependencies on specific plugin entities `downcast::<...>` is now prohibited.
 fn check_root_forbids_plugin_view_downcasts(
     root: &Path,
     violations: &mut Vec<String>,

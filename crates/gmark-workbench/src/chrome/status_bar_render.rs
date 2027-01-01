@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 窗口底部状态栏 GPUI 渲染实现。
+//! Implementation of GPUI render in the status bar at the bottom of the window.
 
 use gmark_ui::{
     controls::ui_tooltip, theme::ThemeManager, visual_preferences::VisualPreferencesManager,
@@ -31,7 +31,7 @@ const SHARED_DOCUMENT_ICON: &str = "icon/ui/link.svg";
 const NOTICE_ICON: &str = "icon/ui/triangle-alert.svg";
 const OVERFLOW_ICON: &str = "icon/ui/more-horizontal.svg";
 
-/// 渲染窗口底部状态栏；若配置关闭则返回 `None`。
+/// In the status bar at the bottom of the render window; if the configuration is disabled, `None` will be returned.
 pub fn render_status_bar(
     snapshot: &ChromeSnapshot,
     config: &StatusBarConfig,
@@ -404,7 +404,7 @@ pub fn render_status_bar(
         ));
     }
 
-    // 所有真实文档格式渲染右下角模式图标按钮；空态及 OpenFailure/Settings 等非文档工具页隐藏该按钮。
+    // The icon button for the render mode is displayed in the lower right corner for all real document formats. This button is hidden on non-document tool pages such as empty states and OpenFailure/Settings.
     if has_document
         && config.show_mode_switch
         && summary.mode_picker_enabled

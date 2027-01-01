@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 侧栏文件树键盘导航、右键菜单键盘隔离与 200px 根工具栏布局回归测试。
+//! Regression tests for sidebar file-tree keyboard navigation, context-menu keyboard isolation, and the 200px root toolbar layout.
 
 use std::fs;
 
@@ -11,7 +11,7 @@ use tempfile::TempDir;
 
 use super::{init_sidebar_test, row_path, sidebar_for_root, visible_rows};
 
-/// 键盘 Right/Left/Home/End 导航与右键菜单键盘隔离必须按树语义工作。
+/// Right/Left/Home/End keyboard navigation and context-menu keyboard isolation must follow tree semantics.
 #[gpui::test]
 fn keyboard_tree_navigation_and_context_menu_isolate_keys(cx: &mut TestAppContext) {
     init_sidebar_test(cx);
@@ -127,7 +127,7 @@ fn keyboard_tree_navigation_and_context_menu_isolate_keys(cx: &mut TestAppContex
     });
 }
 
-/// 请求 180px 时必须被最小宽度钳制到 200px，且根行五按钮完整落在侧栏内。
+/// Requesting 180px must be clamped to the 200px minimum width, and all five root-row buttons must land fully inside the sidebar.
 #[gpui::test]
 fn root_toolbar_min_width_clamps_to_200px_and_fits(cx: &mut TestAppContext) {
     init_sidebar_test(cx);
@@ -166,7 +166,7 @@ fn root_toolbar_min_width_clamps_to_200px_and_fits(cx: &mut TestAppContext) {
     }
 }
 
-/// 200px 窄侧栏下根行五个工具栏按钮必须完整落在侧栏右边界以内。
+/// In a 200px narrow sidebar, the root row's five toolbar buttons must land fully within the sidebar's right edge.
 #[gpui::test]
 fn root_toolbar_fits_inside_200px_sidebar(cx: &mut TestAppContext) {
     init_sidebar_test(cx);

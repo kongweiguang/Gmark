@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! `WorkspaceSidebarView` 的上下文菜单控制流。
+//! Context menu control flow of `WorkspaceSidebarView`.
 //!
-//! 严格遵守 `AGENTS.md` 硬纠错规则：空白区右键通过 `WorkspaceContextTarget::BlankArea`
-//! 与显式清除 `selected_path` 彻底杜绝复用旧文件目标。
+//! Strictly follow the `AGENTS.md` hard correction rule: blank-area right-clicks use `WorkspaceContextTarget::BlankArea`
+//! plus explicit clearing of `selected_path` to completely eliminate reuse of stale file targets.
 
 use std::path::{Path, PathBuf};
 
@@ -40,7 +40,7 @@ pub fn workspace_context_menu_label(
 }
 
 impl WorkspaceSidebarView {
-    /// 在具体文件或目录节点上打开上下文菜单；若窗口级存在模态弹窗则拒绝打开以保持互斥。
+    /// Open the context menu on a concrete file or directory node; refuse to open when a window-level modal popup exists to keep mutual exclusion.
     pub fn open_node_context_menu(
         &mut self,
         path: PathBuf,
@@ -94,7 +94,7 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 在文件树空白区打开上下文菜单：显式清除旧文件选中，仅提供根目录级安全动作。
+    /// Open the context menu on blank file tree area: explicitly clear stale file selection and only offer root-level safe actions.
     pub fn open_blank_area_context_menu(&mut self, anchor: Point<Pixels>, cx: &mut Context<Self>) {
         if self.operation_dialog.is_some() || self.workbench_has_modal(cx) {
             return;
@@ -105,7 +105,7 @@ impl WorkspaceSidebarView {
             cx.notify();
             return;
         };
-        // 严格遵循 AGENTS.md：空白区右键绝不得复用旧文件目标，显式清除历史选中。
+        // Strictly follow AGENTS.md: blank-area right-clicks must never reuse stale file targets; explicitly clear the historical selection.
         self.selected_path = None;
         self.context_menu = Some(WorkspaceContextMenuState {
             target: WorkspaceContextTarget::BlankArea {
@@ -121,14 +121,14 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 关闭当前打开的上下文菜单。
+    /// Close the currently open context menu.
     pub fn dismiss_context_menu(&mut self, cx: &mut Context<Self>) {
         if self.context_menu.take().is_some() {
             cx.notify();
         }
     }
 
-    /// 执行上下文菜单中的指定动作；空白区拒绝重命名/移动/删除。
+    /// Execute the given context menu action; blank-area targets reject rename/move/delete.
     pub fn trigger_context_menu_item(
         &mut self,
         item: WorkspaceContextMenuItem,

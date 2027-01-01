@@ -40,7 +40,7 @@ use super::{
 /// while keeping peek latency strictly bounded.
 const DIR_VISIBLE_CHILD_PEEK_LIMIT: usize = 512;
 
-/// 文件树扫描配置。
+/// File-tree scan configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceScanOptions {
     pub show_hidden_files: bool,
@@ -70,7 +70,7 @@ impl Default for WorkspaceScanOptions {
     }
 }
 
-/// 一次完整后台扫描的结果快照。
+/// Result snapshot of one complete background scan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceScanResult {
     pub root: PathBuf,
@@ -78,18 +78,18 @@ pub struct WorkspaceScanResult {
     pub all_files: Vec<PathBuf>,
     /// True when a limit or read failure prevented a complete snapshot.
     pub truncated: bool,
-    /// 仅记录自身直接子项确实被截断或读取失败的目录路径；
-    /// 不同于 `truncated`（后者也包含快照/索引受深度、条目或检查预算影响），
-    /// 仅为惰性展开而延迟的目录不在此列。
+    /// Records only directories whose own direct children were actually truncated or failed to read;
+    /// unlike `truncated` (which also covers snapshot/index impact from depth, entry, or inspection budgets),
+    /// directories deferred purely for lazy expansion are not listed here.
     pub truncated_dirs: Vec<PathBuf>,
 }
 
-/// 在后台安全扫描工作区目录树；采用广度优先（按层）遍历并在预算/深度边界无缝退化为惰性目录。
+/// Safely scans the workspace directory tree in the background; uses breadth-first (level-order) traversal and degrades seamlessly to lazy directories at budget/depth boundaries.
 ///
-/// `.gitignore` 匹配项以 `ignored: true` 显示在树中；被忽略目录默认惰性延迟递归，
-/// 仅当其路径已在 `expanded_paths` 中时才立即扫描子节点。
-/// 取消和根目录读取失败仍然返回错误；单次遍历期间并发删除引发的 `NotFound` 静默跳过，
-/// 真实权限/IO 失败或规模上限标记截断但绝不让树退化为空或不可展开死路。
+/// `.gitignore`-matched entries appear in the tree with `ignored: true`; ignored directories defer recursion lazily by default,
+/// scanning children immediately only when their path is already in `expanded_paths`.
+/// Cancellation and root read failure still return errors; `NotFound` caused by concurrent deletion during a single traversal is silently skipped,
+/// while real permission/IO failures or size limits mark truncation but never let the tree degrade to empty or an unexpandable dead end.
 pub fn scan_workspace(
     path: &Path,
     options: &WorkspaceScanOptions,
@@ -107,7 +107,7 @@ pub fn scan_workspace(
             root_path.display()
         );
     }
-    // 在应用任何限制前验证根目录可读，避免把无权限根目录误报成空工作区。
+    // Verifies the root directory is readable before applying any limits, avoiding misreporting a permissionless root as an empty workspace.
     fs::read_dir(&root_path)
         .with_context(|| format!("failed to read workspace root '{}'", root_path.display()))?;
 
@@ -348,17 +348,17 @@ pub fn scan_workspace(
     })
 }
 
-/// 将目录路径按路径身份去重后记入截断目录列表。
+/// Deduplicates a directory path by path identity before recording it in the truncated directory list.
 fn push_unique_dir(dirs: &mut Vec<PathBuf>, path: &Path) {
     if !dirs.iter().any(|existing| path_identity_eq(existing, path)) {
         dirs.push(path.to_path_buf());
     }
 }
 
-/// 扫描单个目录的直接子节点（用于惰性加载被忽略目录或预算/深度延迟目录的展开）。
+/// Scans the direct children of a single directory (used for lazy expansion of ignored or budget/depth-deferred directories).
 ///
-/// 严格只加载一层直接子项：返回的子目录均保持 `children_loaded = false`，避免在展开
-/// 未忽略的大目录时再次触发深层递归爆炸。
+/// Strictly loads only one level of direct children: returned subdirectories keep `children_loaded = false`, avoiding another deep recursion explosion
+/// when expanding a non-ignored large directory.
 pub fn scan_single_directory_children(
     root: &Path,
     dir: &Path,
@@ -485,9 +485,9 @@ struct DirScanCtx<'a> {
     max_inspected: usize,
 }
 
-/// 读取单个目录的直接子项并在 `max_entries` 与全局检查预算处立即停止，避免超大扁平目录无界占内存。
+/// Reads a single directory's direct entries, stopping immediately at `max_entries` and the global inspection budget to avoid unbounded memory use by huge flat directories.
 ///
-/// 并发删除产生的 `NotFound` 静默跳过，不会误报“文件树过大”。
+/// `NotFound` caused by concurrent deletion is silently skipped and never misreported as "file tree too large".
 fn read_direct_entries(
     ctx: &mut DirScanCtx<'_>,
     dir: &Path,
@@ -580,7 +580,7 @@ fn read_direct_entries(
     }))
 }
 
-/// 对单层扫描结果按“目录优先、名称忽略大小写、路径兜底”排序，确保插入树后各层直接子项有序。
+/// Sorts single-level scan results by "directories first, case-insensitive name, path as tiebreak", keeping direct children ordered at each level after tree insertion.
 fn sort_scan_entries(entries: &mut [ScanEntry]) {
     entries.sort_by(|left, right| {
         right
@@ -595,7 +595,7 @@ fn sort_scan_entries(entries: &mut [ScanEntry]) {
     });
 }
 
-/// 按子节点索引路径定位可变节点，用于 BFS 任务回填对应目录状态。
+/// Locates a mutable node by child-index path, used by BFS tasks to backfill the corresponding directory state.
 fn node_at_path_mut<'a>(
     root: &'a mut WorkspaceTreeNode,
     path: &[usize],
@@ -607,12 +607,12 @@ fn node_at_path_mut<'a>(
     Some(current)
 }
 
-/// 廉价检查目录是否至少有一个可见子项（在上限内跳过前导点文件与符号链接）。
+/// Cheaply checks whether a directory has at least one visible child (skipping leading dotfiles and symlinks within the limit).
 ///
-/// 在按字母序返回目录项的文件系统（如 Windows NTFS）上，大量前导点文件会排在正常文件之前；
-/// 仅检查前 8 项会导致非空目录误判为空并丢失展开箭头。这里在 `DIR_VISIBLE_CHILD_PEEK_LIMIT`
-/// 与全局 `max_inspected` 预算内持续探测，若触达任一上限仍未穷尽目录则保守返回 `true` 保持可展开。
-/// 每个原始目录项都会计入 `inspected_entries`，取消标志在每次读取前检查。
+/// On filesystems that return entries alphabetically (e.g. Windows NTFS), many leading dotfiles sort before normal files;
+/// checking only the first 8 entries would misjudge a non-empty directory as empty and lose the expand arrow. Here we keep probing within `DIR_VISIBLE_CHILD_PEEK_LIMIT`
+/// and the global `max_inspected` budget; if either limit is hit before the directory is exhausted, conservatively return `true` to keep it expandable.
+/// Every raw directory entry counts toward `inspected_entries`, and the cancel flag is checked before each read.
 fn dir_has_visible_child(ctx: &mut DirScanCtx<'_>, dir: &Path) -> Result<bool> {
     if ctx.cancelled.load(Ordering::Acquire) {
         bail!("workspace scan cancelled");

@@ -22,7 +22,7 @@ fn linux_and_freebsd_request_client_decorations() {
     assert_eq!(window_decorations_for_target_os("unknown"), None);
 }
 
-/// 客户端阴影依赖 X11 合成透明像素，不能仅靠 Wayland 自动启用 alpha。
+/// The client's shadow rendering relies on X11 to generate transparent pixels. Therefore, alpha blending cannot be enabled automatically through Wayland alone.
 #[test]
 fn linux_client_window_supports_transparent_shadows() {
     let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(1080.0), px(720.0)));

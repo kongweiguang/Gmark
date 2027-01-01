@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! 可搜索状态栏选择器的运行期状态、输入过滤、IME 安全键盘交互与目标陈旧校验。
+//! Runtime state, input filtering, IME-safe keyboard interaction, and target staleness validation for the searchable status bar picker.
 //!
-//! 选择器可能由带 `&mut Window` 的状态栏点击/快捷键打开，也可能由仅持有 `&mut Context`
-//! 的命令入口（如窄窗溢出菜单或旧 `open_language_picker`）打开，因此渲染期通过
-//! `sync_status_picker_runtime` 幂等补齐搜索 `TextInput` 订阅并执行一次性聚焦。
+//! The picker may be opened by a status bar click/shortcut holding `&mut Window`, or by a command entry holding only `&mut Context`
+//! (such as the narrow-window overflow menu or the legacy `open_language_picker`), so during rendering
+//! `sync_status_picker_runtime` idempotently backfills the search `TextInput` subscription and performs the one-time focus.
 
 use gmark_document_core::FormatId;
 use gmark_ui::text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions};
@@ -25,7 +25,7 @@ use crate::pane_tree::{PaneId, TabId};
 
 use super::Workbench;
 
-/// 可搜索状态栏选择器的窗口级运行期状态，关闭或切换浮层时统一清理防订阅泄漏。
+/// Window-level runtime state of the searchable status bar picker, uniformly cleaned up on close or overlay switch to prevent subscription leaks.
 #[derive(Default)]
 pub(super) struct StatusPickerRuntimeState {
     pub(super) search_input: Option<Entity<TextInput>>,
@@ -38,7 +38,7 @@ pub(super) struct StatusPickerRuntimeState {
 }
 
 impl StatusPickerRuntimeState {
-    /// 释放搜索框实体、事件订阅与快照引用，避免选择器关闭后保留过期目标。
+    /// Release the search box entity, event subscriptions, and snapshot references, avoiding stale targets after the picker closes.
     pub(super) fn clear(&mut self) {
         self.search_input = None;
         self._search_sub = None;
@@ -50,7 +50,7 @@ impl StatusPickerRuntimeState {
     }
 }
 
-/// 判断给定选择器类别是否需要挂载顶部搜索框与动态过滤。
+/// Determine whether the given picker kind needs a top search box and dynamic filtering.
 fn is_searchable_language_category(category: &str) -> bool {
     matches!(
         category,
@@ -58,7 +58,7 @@ fn is_searchable_language_category(category: &str) -> bool {
     )
 }
 
-/// 解析选择器打开或重过滤后的默认选中项下标。
+/// Resolve the default selected item index after the picker opens or re-filters.
 fn initial_picker_selection(picker: &StatusPickerOverlay) -> Option<usize> {
     if picker.options.is_empty() {
         return None;
@@ -71,20 +71,20 @@ fn initial_picker_selection(picker: &StatusPickerOverlay) -> Option<usize> {
 }
 
 impl Workbench {
-    /// 清理状态栏选择器的高亮索引与可搜索运行期资源。
+    /// Clean up the status bar picker's highlight index and searchable runtime resources.
     pub(crate) fn clear_status_picker_runtime(&mut self) {
         self.modal_aux.status_picker_selected = None;
         self.modal_aux.status_picker_runtime.clear();
     }
 
-    /// 返回当前焦点窗格活动标签的稳定三元组身份，用于拦截跨标签陈旧选择器执行。
+    /// Return the stable triple identity of the focused pane's active tab, used to intercept stale picker execution across tabs.
     fn current_picker_target(&self) -> Option<(PaneId, TabId, PaneItemId)> {
         let pane_id = self.pane_tree.focused_pane();
         let tab = self.pane_tree.pane(pane_id)?.active_tab()?;
         Some((pane_id, tab.tab_id, tab.item.item_id()))
     }
 
-    /// 按当前焦点文档语义打开对应的统一文档类型选择器或源码语言选择器并聚焦搜索框。
+    /// Open the unified document type picker or source language picker matching the focused document's semantics and focus the search box.
     pub fn open_active_language_picker(
         &mut self,
         window: &mut Window,
@@ -131,7 +131,7 @@ impl Workbench {
         true
     }
 
-    /// 在无 `Window` 引用上下文中打开未命名文档统一类型+语言选择器；搜索框于首帧渲染时自动补齐并聚焦。
+    /// Open the untitled document unified type+language picker in a context without a `Window` reference; the search box is auto-backfilled and focused on the first rendered frame.
     pub fn open_untitled_format_picker(&mut self, cx: &mut Context<Self>) -> bool {
         let snapshot = self.chrome_snapshot(cx);
         if effective_language_control(&snapshot) != LanguageControl::UntitledDocument {
@@ -158,7 +158,7 @@ impl Workbench {
         true
     }
 
-    /// 供命令/溢出菜单共用的语言选择器打开入口：未命名可编辑文档打开双段格式选择器，其余回落源码语言选择器。
+    /// Shared language picker entry for commands/overflow menus: untitled editable documents open the two-segment format picker, everything else falls back to the source language picker.
     pub(super) fn open_untitled_or_language_picker(&mut self, cx: &mut Context<Self>) -> bool {
         let snapshot = self.chrome_snapshot(cx);
         if effective_language_control(&snapshot) == LanguageControl::UntitledDocument {
@@ -168,7 +168,7 @@ impl Workbench {
         }
     }
 
-    /// 在渲染期同步可搜索选择器的 `TextInput` 实例与一次性焦点，兼容未传 `Window` 的打开路径。
+    /// Sync the searchable picker's `TextInput` instance and one-time focus during rendering, compatible with open paths that lack a `Window`.
     pub(super) fn sync_status_picker_runtime(
         &mut self,
         window: &mut Window,
@@ -217,7 +217,7 @@ impl Workbench {
         }
     }
 
-    /// 惰性创建单行搜索 `TextInput` 并挂载 `subscribe_in` 事件监听。
+    /// Lazily create the single-line search `TextInput` and attach `subscribe_in` event listeners.
     pub(super) fn ensure_status_picker_search_input(
         &mut self,
         window: &mut Window,
@@ -248,7 +248,7 @@ impl Workbench {
         Some(input)
     }
 
-    /// 处理搜索输入框文本变更、提交、取消及上下方向键转发事件。
+    /// Handle search input text change, submit, cancel, and up/down arrow-key forwarding events.
     fn on_status_picker_search_event(
         &mut self,
         _input: &Entity<TextInput>,
@@ -276,7 +276,7 @@ impl Workbench {
         }
     }
 
-    /// 根据当前查询词原地刷新选择器选项与高亮，不关闭浮层以保留搜索框焦点与 IME 状态。
+    /// Refresh picker options and highlight in place for the current query, without closing the overlay so the search box focus and IME state are preserved.
     pub(super) fn apply_status_picker_query(&mut self, query: &str, cx: &mut Context<Self>) {
         let Some(category) = self.modal_aux.status_picker_runtime.base_category.clone() else {
             return;
@@ -310,7 +310,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 按方向步进当前选择器的可选高亮行并滚入视口。
+    /// Step the current picker's selectable highlighted row in the given direction and scroll it into view.
     fn step_status_picker_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
         let Some(TransientOverlayState::StatusPicker(picker)) = self.overlays.transient() else {
             return;
@@ -323,7 +323,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 确认当前高亮且启用的选择器选项；空列表或禁用项保持无副作用不关闭浮层。
+    /// Confirm the currently highlighted enabled picker option; empty lists or disabled items are no-ops that keep the overlay open.
     fn confirm_selected_status_picker_option(
         &mut self,
         window: &mut Window,
@@ -346,7 +346,7 @@ impl Workbench {
         }
     }
 
-    /// 在派发类型/语言切换命令前核对绑定目标仍为当前焦点文档，防止跨标签误改。
+    /// Before dispatching a type/language switch command, verify the bound target is still the currently focused document, preventing cross-tab misapplication.
     pub(super) fn validate_status_picker_target(&mut self, cx: &mut Context<Self>) -> bool {
         let is_language_or_format = matches!(
             self.overlays.transient(),
@@ -371,7 +371,7 @@ impl Workbench {
         false
     }
 
-    /// 响应状态栏选择器激活期间的键盘事件，对可搜索选择器保护 IME 组合与空格输入。
+    /// Respond to keyboard events while the status bar picker is active, protecting IME composition and space input for searchable pickers.
     pub(super) fn handle_status_picker_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -383,7 +383,7 @@ impl Workbench {
             return false;
         };
         if picker.searchable {
-            // 组合输入期间绝不截获 Enter/Space/Up/Down/Escape，交由 TextInput 完成选词或取消。
+            // During composition input never intercept Enter/Space/Up/Down/Escape; leave them to the TextInput for candidate selection or cancellation.
             if self
                 .modal_aux
                 .status_picker_runtime

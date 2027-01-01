@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 三类调宽手柄拖拽、编辑区最小宽度保护与双击精准重置回归测试。
+//! Regression tests for the three kinds of resize-handle drags, editor-area minimum-width protection, and precise double-click reset.
 
 use gmark_document_core::{DocumentCapabilities, FormatId};
 use gmark_workbench::{
@@ -63,7 +63,7 @@ fn three_resize_handles_adjust_sidebars_and_split_ratio(cx: &mut TestAppContext)
     });
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 1. 左侧工作区侧栏拖拽调宽。
+    // 1. Drag-resize the left workspace sidebar.
     let ws_before = sidebar.read_with(vcx, |s, _| s.width());
     let ws_handle = vcx
         .debug_bounds("wb-workspace-resize-handle")
@@ -83,7 +83,7 @@ fn three_resize_handles_adjust_sidebars_and_split_ratio(cx: &mut TestAppContext)
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(sidebar.read_with(vcx, |s, _| s.width()) > ws_before + 20.0);
 
-    // 2. 右侧文档导航侧栏拖拽调宽（向左拖变宽）。
+    // 2. Drag-resize the right document-navigation sidebar (dragging left widens it).
     let doc_before = wb.read_with(vcx, |w, cx| {
         w.serialize_session(cx)
             .document_sidebar_width
@@ -112,7 +112,7 @@ fn three_resize_handles_adjust_sidebars_and_split_ratio(cx: &mut TestAppContext)
     });
     assert!(doc_after > doc_before + 20.0);
 
-    // 3. 多窗格拆分线拖拽调比。
+    // 3. Drag-resize the multi-pane split line ratio.
     let split_handle = vcx
         .debug_bounds("wb-pane-split-handle-root")
         .expect("pane split resize handle");
@@ -139,8 +139,8 @@ fn three_resize_handles_adjust_sidebars_and_split_ratio(cx: &mut TestAppContext)
     );
 }
 
-/// Phase B/C1: 宽窗下从调宽手柄外侧（编辑器侧）半区发起拖拽不被 pane 容器遮挡，
-/// 拖拽提交后持久化偏好与渲染宽度一致，且编辑区 400px 最小宽度始终受保护。
+/// Phase B/C1: in wide windows, starting a drag from the handle's outer half (editor side) is not occluded by the pane container,
+/// the committed persisted preference matches the rendered width after the drag, and the editor area's 400px minimum width is always protected.
 #[gpui::test]
 fn wide_drag_respects_editor_minimum_and_outer_handle_half_is_not_occluded(
     cx: &mut TestAppContext,
@@ -162,7 +162,7 @@ fn wide_drag_respects_editor_minimum_and_outer_handle_half_is_not_occluded(
     vcx.simulate_resize(size(px(1800.0), px(800.0)));
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 1. 从左侧栏边界外侧 +2px（8px 手柄的编辑器侧 4px 半区内）按下，证明未被遮挡。
+    // 1. Press at +2px outside the left sidebar boundary (inside the editor-side 4px half of the 8px handle), proving it is not occluded.
     let ws_sidebar_bounds = vcx
         .debug_bounds("wb-workspace-sidebar")
         .expect("ws sidebar");
@@ -177,7 +177,7 @@ fn wide_drag_respects_editor_minimum_and_outer_handle_half_is_not_occluded(
         "drag backdrop must appear when pressing the outer editor-side half of the handle"
     );
 
-    // 向右拖拽 500px，使左侧栏超过 700px 后松手提交。
+    // Drag right 500px so the left sidebar exceeds 700px, then release to commit.
     let drag_target = point(drag_start.x + px(500.0), drag_start.y);
     vcx.simulate_mouse_move(drag_target, MouseButton::Left, Modifiers::none());
     vcx.update(|window, cx| window.draw(cx).clear(cx));
@@ -198,7 +198,7 @@ fn wide_drag_respects_editor_minimum_and_outer_handle_half_is_not_occluded(
         f32::from(rendered_ws.size.width)
     );
 
-    // 2. 右侧文档栏向左拖拽使其超过 600px，编辑区保持 >= 399px（400px 最小值含 1px 容差）。
+    // 2. Drag the right document sidebar leftward beyond 600px; the editor area stays >= 399px (400px minimum with 1px tolerance).
     let doc_handle = vcx
         .debug_bounds("wb-document-sidebar-resize-handle")
         .expect("doc handle");
@@ -228,7 +228,7 @@ fn wide_drag_respects_editor_minimum_and_outer_handle_half_is_not_occluded(
         f32::from(pane_container.size.width)
     );
 
-    // 3. 极限拖拽：把左侧栏手柄拖到屏幕外，编辑区宽度绝不跌破 399px。
+    // 3. Extreme drag: drag the left sidebar handle off-screen; the editor area width never drops below 399px.
     let ws_handle = vcx
         .debug_bounds("wb-workspace-resize-handle")
         .expect("ws handle");
@@ -250,7 +250,7 @@ fn wide_drag_respects_editor_minimum_and_outer_handle_half_is_not_occluded(
     );
 }
 
-/// Phase B: 双击调宽手柄精准重置——侧栏回到默认值、拆分线只重置当前节点不波及兄弟节点。
+/// Phase B: double-click reset precision -- sidebars return to their defaults, and a split line resets only its own node without affecting siblings.
 #[gpui::test]
 fn double_click_resets_sidebars_and_targeted_split_only(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -269,7 +269,7 @@ fn double_click_resets_sidebars_and_targeted_split_only(cx: &mut TestAppContext)
     let sidebar = sidebar_out.expect("sidebar");
     vcx.simulate_resize(size(px(2400.0), px(800.0)));
 
-    // 先把两个侧栏拖离默认值。
+    // First drag both sidebars away from their defaults.
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {
             let doc_a = MockDocData::new("a.md", "# A", None, false);
@@ -295,7 +295,7 @@ fn double_click_resets_sidebars_and_targeted_split_only(cx: &mut TestAppContext)
     });
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 1. 双击左侧栏手柄 -> 回到默认 256px，且不残留拖拽遮罩。
+    // 1. Double-click the left sidebar handle -> back to the default 256px, leaving no drag backdrop behind.
     let ws_handle = vcx
         .debug_bounds("wb-workspace-resize-handle")
         .expect("ws handle");
@@ -317,7 +317,7 @@ fn double_click_resets_sidebars_and_targeted_split_only(cx: &mut TestAppContext)
         "no drag backdrop should remain after double-click reset"
     );
 
-    // 2. 双击右侧栏手柄 -> 回到默认 248px。
+    // 2. Double-click the right sidebar handle -> back to the default 248px.
     let doc_handle = vcx
         .debug_bounds("wb-document-sidebar-resize-handle")
         .expect("doc handle");
@@ -340,8 +340,8 @@ fn double_click_resets_sidebars_and_targeted_split_only(cx: &mut TestAppContext)
     );
     assert!(vcx.debug_bounds("wb-resize-drag-backdrop").is_none());
 
-    // 3. 三窗格树：先把根拆分和嵌套拆分都拖离 0.5，再双击根手柄，仅根重置。
-    // 根拆分柄：wb-pane-split-handle-root；嵌套拆分柄（根的 second 子节点）：wb-pane-split-handle-1。
+    // 3. Three-pane tree: first drag both the root split and the nested split away from 0.5, then double-click the root handle -- only the root resets.
+    // Root split handle: wb-pane-split-handle-root; nested split handle (the root's second child node): wb-pane-split-handle-1.
     let root_handle = vcx
         .debug_bounds("wb-pane-split-handle-root")
         .expect("root split handle");
@@ -390,7 +390,7 @@ fn double_click_resets_sidebars_and_targeted_split_only(cx: &mut TestAppContext)
         "nested ratio should have been dragged away from 0.5, got {nested_before}"
     );
 
-    // 双击根拆分柄：仅根重置为 0.5，嵌套拆分保持原比例。
+    // Double-clicking the root split handle: only the root resets to 0.5; the nested split keeps its ratio.
     let root_handle2 = vcx
         .debug_bounds("wb-pane-split-handle-root")
         .expect("root split handle again");

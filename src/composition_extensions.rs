@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! 声明式扩展、进程级偏好单写入源与插件策略的桌面组合根装配模块。
+//! It involves declarative extensions, single-writing sources at the process level, as well as desktop-based assemblies that integrate plugin strategies.
 //!
-//! 独立拆分以控制 `src/composition.rs` 规模，集中收口：
-//! - `PreferencesStore`、`OpenPolicyGlobal`、`SnippetManager`、`ExportTemplateManager` 初始化；
-//! - `EditingCommandHistory` 与 `MarkdownSnippetProvider` / `SourceSnippetProvider` 桥接；
-//! - 五类扩展目录统一监听与后台扫描、代次防抖重载协调；
-//! - 全窗口命令面板、菜单栏与 macOS 原生菜单策略同步；
-//! - 设置页 `SettingsHostHooks` 的扩展包 CRUD 宿主回调及直达插件设置入口。
+//! Separate management is implemented to control the scale of `src/composition.rs`; centralized management is also utilized.
+//! - Initialize `PreferencesStore`, `OpenPolicyGlobal`, `SnippetManager`, and __CODE3;
+//! - `EditingCommandHistory` and `MarkdownSnippetProvider` / `SourceSnippetProvider` are connected together.
+//! - The five types of extended directories are uniformly watched and scanned in the background, with generation debounce and reload coordination.
+//! - The full window command panel and menu bar are synchronized with the native macOS menu structure.
+//! - The extension package CRUD host callback and direct plugin settings entry for the `SettingsHostHooks` setting page.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -50,7 +50,7 @@ use crate::preferences::extension_packs::{
 };
 use crate::preferences::{apply_preferences_live, install_extension_pack_watcher};
 
-/// 设置页扩展 CRUD 宿主回调束，供 `settings_tab.rs` 一次性注入 `SettingsHostHooks`。
+/// The setting page extends the CRUD host callback interface, allowing `settings_tab.rs` to inject `SettingsHostHooks` in one go.
 pub(crate) struct ExtensionSettingsHooks {
     pub(crate) toggle_plugin: TogglePluginCallback,
     pub(crate) import_pack: ImportPackCallback,
@@ -60,7 +60,7 @@ pub(crate) struct ExtensionSettingsHooks {
     pub(crate) reload_all_packs: ReloadPacksCallback,
 }
 
-/// 启动阶段一次性初始化全部声明式扩展全局服务与偏好单写入源。
+/// During the initialization phase, all declarative extensions to the global services and preferences are set up once. This process involves a single write operation to the sources involved.
 pub(crate) fn init_extension_globals(
     preferences: &AppPreferences,
     open_router: &Arc<OpenRouter>,
@@ -82,7 +82,7 @@ pub(crate) fn init_extension_globals(
     cx.set_global(SnippetManager::with_dir(snippets_dir));
     cx.set_global(ExportTemplateManager::with_dir(templates_dir));
 
-    // 将 Markdown Recent 历史收口至唯一 PreferencesStore，彻底消除并发读改写 config.toml。
+    // Move the Markdown Recent history to a single PreferencesStore, completely eliminating concurrent read and write operations on config.toml.
     EditingCommandHistory::init_with_recent(preferences.recent_editing_commands.clone(), cx);
     EditingCommandHistory::set_persist_callback(
         Arc::new(|recent, cx| {
@@ -95,7 +95,7 @@ pub(crate) fn init_extension_globals(
         cx,
     );
 
-    // 桥接 Markdown Live Slash（含代次缓存失效）与 Source/Typst 代码片段数据源至唯一 SnippetManager。
+    // Connect Markdown Live Slash (including generation cache expiration) with Source/Typst code snippet data sources to a single SnippetManager.
     set_markdown_snippets_callback_with_generation(
         Arc::new(|cx| {
             cx.try_global::<SnippetManager>()
@@ -112,7 +112,7 @@ pub(crate) fn init_extension_globals(
     sync_source_snippet_provider(cx);
 }
 
-/// 刷新 `SourceSnippetProvider` 运行期快照，使热重载后的片段立即对 Source/Typst 生效。
+/// Refresh the `SourceSnippetProvider` runtime snapshot, so that the segments after hot reloading take effect immediately for Source/Typst.
 pub(crate) fn sync_source_snippet_provider(cx: &mut App) {
     let manager = cx
         .try_global::<SnippetManager>()
@@ -126,7 +126,7 @@ pub(crate) fn sync_source_snippet_provider(cx: &mut App) {
     cx.set_global(provider);
 }
 
-/// 安装五类扩展包目录统一监听，按事件影响集合精确重载对应 Manager 并同步全窗。
+/// Install a unified watch for the directories of Class 5 extension packages. Reload the corresponding Managers precisely based on the affected events, and synchronize across all windows.
 pub(crate) fn install_extension_watchers(cx: &mut App) {
     install_extension_pack_watcher(
         |event, cx| {
@@ -146,8 +146,10 @@ pub(crate) fn install_extension_watchers(cx: &mut App) {
     );
 }
 
-/// 延后至顶层 GPUI effect 边界再同步代码片段命令到全部已打开窗口的命令面板，
-/// 避免在调用方仍持有焦点窗格实体写锁时触发 `PaneItemHandle` 双重借用 panic。
+/// Delay the synchronization of the code snippet command to the focus boundary of the top-level
+/// GPUI effect until all open windows have their command panels updated. This prevents a
+/// `PaneItemHandle` double borrowing panic when the calling party still holds a focus pane entity
+/// lock.
 pub(crate) fn sync_snippets_to_all_windows(cx: &mut App) {
     cx.defer(|cx| {
         let snippet_cmds = build_palette_snippet_commands(cx);
@@ -162,8 +164,10 @@ pub(crate) fn sync_snippets_to_all_windows(cx: &mut App) {
     });
 }
 
-/// 延后至顶层 GPUI effect 边界再刷新全部已打开窗口的命令面板列表，
-/// 避免在 `SettingsView::mutate_preferences` 等写锁回调内重入读取当前焦点 `PaneItemHandle`。
+/// Delay the refresh of the command panel list for all open windows until after the top-level GPUI
+/// effect boundary is updated. This prevents reentrancy during lock callback operations like
+/// `SettingsView::mutate_preferences`, thereby avoiding the need to read the current focus
+/// `PaneItemHandle`.
 pub(crate) fn refresh_all_command_palettes(cx: &mut App) {
     cx.defer(|cx| {
         let palettes = crate::composition::DesktopComposition::all_command_palettes(cx);
@@ -178,7 +182,7 @@ pub(crate) fn refresh_all_command_palettes(cx: &mut App) {
     });
 }
 
-/// 根据监听事件或手动「全部重载」请求刷新受影响的扩展包管理器并广播窗口更新。
+/// Refresh the affected extension package manager based on watch events or manual "full reload" requests, and broadcast window updates.
 pub(crate) fn reload_extensions_for_event(event: &ExtensionWatchEvent, cx: &mut App) -> bool {
     let Ok(dirs) = AppDirs::from_system() else {
         return false;
@@ -249,7 +253,7 @@ pub(crate) fn reload_extensions_for_event(event: &ExtensionWatchEvent, cx: &mut 
     changed
 }
 
-/// 当活动扩展包在外部重载或被删除后失配时，统一将权威 `PreferencesStore` 回退并应用至运行态。
+/// When the active extension package becomes mismatched due to external reloading or deletion, the authoritative `PreferencesStore` will be fallback to and applied in the running state.
 fn reconcile_active_extension_selections(cx: &mut App) -> bool {
     if cx.try_global::<PreferencesStore>().is_none() {
         return false;
@@ -308,7 +312,7 @@ fn reconcile_active_extension_selections(cx: &mut App) -> bool {
     true
 }
 
-/// 立即重载全部五类声明式扩展包并返回是否有任意内容或诊断变更。
+/// Immediately reload all five types of declarative extension packages, and determine whether there are any changes or errors in the data.
 pub(crate) fn reload_all_extension_packs(cx: &mut App) -> bool {
     let mut kinds = BTreeSet::new();
     for kind in PackKind::all() {
@@ -317,7 +321,7 @@ pub(crate) fn reload_all_extension_packs(cx: &mut App) -> bool {
     reload_extensions_for_event(&ExtensionWatchEvent::new(kinds), cx)
 }
 
-/// 为新窗口的命令面板装配插件命令贡献、实时禁用策略查询与用户片段命令。
+/// Contributed plugin commands for the command panel in the new window. Also included are real-time policy queries and user-specific commands.
 pub(crate) fn wire_palette_policy(
     command_palette: &Entity<CommandPaletteView>,
     factories: &PluginFactoryRegistry,
@@ -336,7 +340,7 @@ pub(crate) fn wire_palette_policy(
     });
 }
 
-/// 返回当前运行态禁用的可选插件集合（供命令面板与菜单栏实时读取）。
+/// Returns the set of optional plugins that are currently disabled and available for real-time reading by the command panel and menu bar.
 #[must_use]
 pub(crate) fn current_disabled_plugins(cx: &App) -> BTreeSet<String> {
     cx.try_global::<OpenPolicyGlobal>()
@@ -344,7 +348,7 @@ pub(crate) fn current_disabled_plugins(cx: &App) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-/// 将运行态偏好中的禁用插件与默认视图模式同步至 `OpenRouter` 与 `OpenPolicyGlobal`。
+/// Synchronize the disabled plugins from the running state preferences with the default view modes in `OpenRouter` and `OpenPolicyGlobal`.
 pub(crate) fn sync_policy_to_globals(preferences: &AppPreferences, cx: &mut App) {
     if let Some(composition) = cx.try_global::<crate::composition::DesktopComposition>() {
         let router = composition.open_router();
@@ -363,7 +367,7 @@ pub(crate) fn sync_policy_to_globals(preferences: &AppPreferences, cx: &mut App)
     }
 }
 
-/// 从 `SnippetManager` 为每条唯一片段生成带精确作用域与插件归属的命令面板描述符。
+/// For each unique segment, a command panel descriptor is generated, including precise scope information and details regarding the plugin responsible for handling that segment.
 fn build_palette_snippet_commands(cx: &App) -> Vec<PaletteCommandDescriptor> {
     let Some(manager) = cx.try_global::<SnippetManager>() else {
         return Vec::new();
@@ -439,7 +443,7 @@ fn push_unique_format(target: &mut Vec<FormatId>, fmt: FormatId) {
     }
 }
 
-/// 判断给定格式在当前运行态策略下是否处于已启用状态（供 macOS 原生菜单同步使用）。
+/// Determines whether the given format is enabled under the current running policy (used for synchronization with macOS native menus).
 #[cfg(target_os = "macos")]
 #[must_use]
 pub(crate) fn is_format_plugin_enabled(format_id: &FormatId, cx: &App) -> bool {
@@ -456,7 +460,7 @@ pub(crate) fn is_format_plugin_enabled(format_id: &FormatId, cx: &App) -> bool {
         .is_none_or(|plugin| !disabled.contains(plugin.id.as_ref()))
 }
 
-/// 构造 `OpenFailureView` 「打开插件设置」按钮宿主回调，直达设置页并聚焦「插件与扩展」。
+/// Construct a `OpenFailureView` button for "Open Plugin Settings". The host will call back to the settings page, and the focus will be set on "Plugins and Extensions".
 pub(crate) fn build_open_plugin_settings_hook(
     workbench: WeakEntity<Workbench>,
 ) -> OpenPluginSettingsCallback {
@@ -480,7 +484,7 @@ pub(crate) fn build_open_plugin_settings_hook(
     )
 }
 
-/// 构造注入 `SettingsHostHooks` 的全部 6 个统一扩展管理回调。
+/// Constructed all 6 unified extension management callbacks for `SettingsHostHooks`.
 pub(crate) fn build_extension_settings_hooks(
     weak_wb: WeakEntity<Workbench>,
 ) -> ExtensionSettingsHooks {
@@ -729,7 +733,7 @@ fn is_zh_ui(cx: &App) -> bool {
         .is_some_and(|m| m.current_language_id().starts_with("zh"))
 }
 
-/// 在应用关闭或窗口退出前立即将 `PreferencesStore` 中的未落盘偏好刷入磁盘，并记录失败日志。
+/// Persist to disk the preferences in `PreferencesStore` immediately before the application closes or the window exits, and record any failure logs.
 pub(crate) fn flush_preferences_store_now(cx: &mut App) {
     if cx.try_global::<PreferencesStore>().is_some()
         && let Err(error) = cx.update_global::<PreferencesStore, _>(|store, _cx| store.flush_now())

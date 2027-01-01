@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! BUG-01 回归与单标签关闭生命周期测试：
-//! - 关闭同窗格非活动脏标签并选择丢弃时，严禁误伤活动脏标签；
-//! - `can_detach` 在 `Saving` / `Reloading` / `ActiveIme` 下拦截关闭与跨窗格移动；
-//! - 共享文档丢弃修改后向所有视图派发 `checkpoint_discarded_recovery`。
+//! BUG-01 regression and single-tab close-lifecycle tests:
+//! - When closing an inactive dirty tab in the same pane and choosing discard, the active dirty tab must never be harmed;
+//! - `can_detach` blocks closing and cross-pane moves under `Saving` / `Reloading` / `ActiveIme`;
+//! - After discarding changes to a shared document, `checkpoint_discarded_recovery` is dispatched to all views.
 
 use crate::common;
 
@@ -183,7 +183,7 @@ fn discard_shared_document_notifies_checkpoint_across_all_views(cx: &mut TestApp
                 .expect("open shared tab");
             (left, tab)
         });
-        // 通过 fork_view 拆分出共享同一文档的第二个视图。
+        // Split out a second view sharing the same document via fork_view.
         let (pane_right, tab_right) = workbench.update(cx, |wb, cx| {
             let (right, tab_right) = wb
                 .split_focused(PaneSplitDirection::Right, true, None, window, cx)
@@ -191,14 +191,14 @@ fn discard_shared_document_notifies_checkpoint_across_all_views(cx: &mut TestApp
             (right, tab_right.expect("forked tab created"))
         });
 
-        // 先尝试关闭单个视图：由于仍有另一个视图持有共享文档租约，应直接卸载且不丢弃未保存内容。
+        // First try closing a single view: since another view still holds the shared document lease, it should unload directly without discarding unsaved content.
         let single_close = workbench.update(cx, |wb, cx| {
             wb.request_close_tab(pane_right, tab_right, window, cx)
         });
         assert_eq!(single_close, CloseRequestOutcome::ClosedImmediately);
         assert!(shared_doc.lock().expect("doc").dirty);
 
-        // 恢复成双视图再触发整窗关闭并丢弃。
+        // Restore the two-view layout, then trigger a whole-window close with discard.
         shared_doc.lock().expect("doc").lease_count = 1;
         workbench.update(cx, |wb, cx| {
             wb.focus_pane(pane_left, window, cx).expect("focus left");
@@ -307,8 +307,8 @@ fn close_pane_aggregates_duplicate_shared_dirty_views_and_prompts_user(cx: &mut 
             right
         });
 
-        // 关闭右窗格：pane_only_discard_doc 聚合租约 2 >= 2 必须弹出确认，
-        // 而 still_shared_doc 在左窗格仍有租约 (1 < 2) 不应被误提示或丢弃。
+        // Closing the right pane: pane_only_discard_doc aggregates lease 2 >= 2 and must prompt for confirmation,
+        // while still_shared_doc still has a lease in the left pane (1 < 2) and must not be wrongly prompted or discarded.
         let outcome = workbench.update(cx, |wb, cx| wb.request_close_pane(pane_right, window, cx));
         assert_eq!(
             outcome,
@@ -347,7 +347,7 @@ fn close_pane_aggregates_duplicate_shared_dirty_views_and_prompts_user(cx: &mut 
         assert_eq!(kept.discard_count, 0);
     }
 
-    // 同步验证同窗格 2 个共享脏视图在关闭窗格时走“保存并关闭”路径只落盘 1 次。
+    // Also verify that 2 shared dirty views in the same pane take the "save and close" path and write to disk only once when the pane closes.
     let pane_only_save_doc = MockDocData::new(
         "pane-shared-save.md",
         "# Saved Once",

@@ -1,8 +1,8 @@
 // @author kongweiguang
 
-//! 二叉 `PaneNode` 布局树与纯几何/路径操作辅助。
+//! Binary `PaneNode` layout tree and pure geometric/path-based operations.
 //!
-//! 保持纯函数与确定性几何投影，使渲染布局、键盘跨窗格导航与持久化树完全共享单一真值。
+//! Maintain pure functions and deterministic geometric projections, ensuring that the render layout, keyboard navigation across panes, and persistence trees fully share a single truth value.
 
 use std::collections::BTreeSet;
 
@@ -10,7 +10,7 @@ use super::ids::{
     FocusDirection, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, PaneError, PaneId, PaneRect, SplitAxis,
 };
 
-/// 窗口内容区的唯一递归布局节点；单文档场景同样表现为单个 `Leaf`。
+/// The unique recursive layout node of the window content area; in single document scenarios, it also represents a single `Leaf`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PaneNode {
     Leaf(PaneId),
@@ -23,13 +23,13 @@ pub enum PaneNode {
 }
 
 impl PaneNode {
-    /// 构造叶子节点。
+    /// Construct the leaf node.
     #[must_use]
     pub const fn leaf(id: PaneId) -> Self {
         Self::Leaf(id)
     }
 
-    /// 校验并构造拆分节点，将非有限值拒之门外并钳位比例到 `[0.1, 0.9]`。
+    /// Validate and construct the split node, rejecting non-finite values and clamping the ratio to `[0.1, 0.9]`.
     pub fn split(
         axis: SplitAxis,
         ratio: f32,
@@ -45,7 +45,7 @@ impl PaneNode {
         })
     }
 
-    /// 统计当前子树中的叶子总数。
+    /// Count the total number of leaves in the current subtree.
     #[must_use]
     pub fn leaf_count(&self) -> usize {
         match self {
@@ -54,7 +54,7 @@ impl PaneNode {
         }
     }
 
-    /// 判断子树是否包含指定叶子。
+    /// Determine whether a subtree contains the specified leaf node.
     #[must_use]
     pub fn contains_pane(&self, pane: PaneId) -> bool {
         match self {
@@ -232,7 +232,7 @@ pub(crate) fn rightmost_id(node: &PaneNode) -> PaneId {
     }
 }
 
-/// 沿根到父节点路径折叠掉指定分支，返回替换后的子树和用于承接剩余标签的兄弟边界叶子。
+/// Fold the specified branch along the path from the root to the parent node. Return the subtree after replacement, as well as the sibling boundary leaf that will carry the remaining tags.
 pub(crate) fn collapse_branch(
     node: PaneNode,
     parent_path: &[bool],
@@ -283,7 +283,7 @@ pub(crate) fn collapse_branch(
     }
 }
 
-/// 将整棵树投影为归一化坐标 `[0, 1] x [0, 1]` 下的确定性几何矩形列表。
+/// Project the entire tree into a list of deterministic geometric rectangles in normalized coordinates `[0, 1] x [0, 1]`.
 pub fn collect_pane_rects(node: &PaneNode, rect: PaneRect, out: &mut Vec<(PaneId, PaneRect)>) {
     match node {
         PaneNode::Leaf(id) => out.push((*id, rect)),
@@ -343,14 +343,18 @@ pub fn collect_pane_rects(node: &PaneNode, rect: PaneRect, out: &mut Vec<(PaneId
     }
 }
 
-/// 将整棵树投影为指定像素容器 `(width, height)` 下的确定性几何矩形列表。
+/// Project the entire tree into a list of deterministic geometric rectangles under the specified pixel container `(width, height)`.
 ///
-/// 与 `collect_pane_rects` 的区别：每层拆分比例经过 `ratio_resolver` 解析为
-/// **有效比例**（尊重像素最小约束），与 `render_pane_node` 使用完全相同的几何数学，
-/// 保证方向键焦点导航与实际渲染布局一致，绝不因原始偏好比例与有效比例漂移而选错相邻窗格。
+/// The differences from `collect_pane_rects` are as follows: The split ratio for each layer is
+/// parsed by `ratio_resolver` into a **valid ratio** (respecting the minimum pixel constraint). It
+/// uses exactly the same geometric calculations as `render_pane_node`, ensuring that the navigation
+/// with the direction key focus matches the actual render layout. This way, adjacent panes will
+/// never be selected incorrectly due to deviations between the original preferred ratio and the
+/// valid ratio.
 ///
-/// `ratio_resolver` 签名为 `(axis, preferred_ratio, first, second, container_span) -> effective_ratio`，
-/// 调用方应传入 `resolve_effective_split_ratio`。
+/// `ratio_resolver` has a signature of
+/// `(axis, preferred_ratio, first, second, container_span) -> effective_ratio`, and the caller
+/// should provide `resolve_effective_split_ratio` as the input.
 pub fn collect_pane_rects_in_bounds(
     node: &PaneNode,
     width: f32,
@@ -369,7 +373,7 @@ pub fn collect_pane_rects_in_bounds(
     );
 }
 
-/// `collect_pane_rects_in_bounds` 的递归内部实现，携带当前节点的像素原点与尺寸。
+/// The recursive implementation of `collect_pane_rects_in_bounds`, which carries the pixel origin and size of the current node.
 fn collect_pane_rects_in_bounds_at(
     node: &PaneNode,
     x: f64,
@@ -441,7 +445,7 @@ fn collect_pane_rects_in_bounds_at(
     }
 }
 
-/// 在给定方向上寻找最近且共边重叠的相邻叶子；若无共边重叠则退化为方向前方的最近中心叶子。
+/// Search for the nearest adjacent leaf that shares edges with the given direction. If there are no such leaves, then the search will be directed towards the nearest central leaf ahead in that direction.
 pub(crate) fn choose_adjacent_pane(
     from: PaneId,
     current: PaneRect,

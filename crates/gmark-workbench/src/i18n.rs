@@ -1,14 +1,14 @@
 // @author kongweiguang
 
-//! `gmark-workbench` 内部国际化辅助函数：统一消费 `gmark_ui::i18n::I18nManager`，
-//! 在未注册全局语言包的无头单测中安全回退至 `I18nStrings::en_us()`。
+//! `gmark-workbench` internal i18n helpers: uniformly consume `gmark_ui::i18n::I18nManager`,
+//! safely falling back to `I18nStrings::en_us()` in headless unit tests without a global language pack.
 
 use std::sync::Arc;
 
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gpui::{App, SharedString};
 
-/// 读取当前全局 `I18nStrings` 快照；测试未初始化 `I18nManager` 时回退到英文默认文案。
+/// Reads the current global `I18nStrings` snapshot; falls back to the English default copy when tests have not initialized `I18nManager`.
 #[must_use]
 pub(crate) fn current_i18n(cx: &App) -> Arc<I18nStrings> {
     cx.try_global::<I18nManager>()
@@ -16,14 +16,14 @@ pub(crate) fn current_i18n(cx: &App) -> Arc<I18nStrings> {
         .unwrap_or_else(|| Arc::new(I18nStrings::en_us()))
 }
 
-/// 判断当前语言包是否为简体/繁体中文环境（基于 `I18nStrings::is_chinese()` 真实语言标识，避免匹配译文）。
+/// Returns whether the current language pack is a Simplified/Traditional Chinese environment (based on the real language flag `I18nStrings::is_chinese()`, avoiding matching translated text).
 #[must_use]
 pub(crate) fn is_chinese_strings(strings: &I18nStrings) -> bool {
     strings.is_chinese()
 }
 
-/// 将插件上报的视图模式标签统一规范化为全格式一致的四模式名称（`实时编辑`/`源码`/`分屏`/`预览`
-/// 或 `Live`/`Source`/`Split`/`Preview`），避免格式专属渲染器名或旧别名泄漏到状态栏与 tooltip。
+/// Normalizes view-mode labels reported by plugins into the four mode names consistent across all formats
+/// (`Live`/`Source`/`Split`/`Preview` or their localized equivalents), preventing format-specific renderer names or legacy aliases from leaking into the status bar and tooltips.
 #[must_use]
 pub(crate) fn localize_mode_label(raw: &str, strings: &I18nStrings) -> SharedString {
     let zh = is_chinese_strings(strings);
@@ -51,7 +51,7 @@ pub(crate) fn localize_mode_label(raw: &str, strings: &I18nStrings) -> SharedStr
     }
 }
 
-/// 返回状态栏只读徽标的本地化文案。
+/// Returns the localized copy for the status bar read-only badge.
 #[must_use]
 pub(crate) fn localize_read_only_label(strings: &I18nStrings) -> SharedString {
     if is_chinese_strings(strings) {
@@ -61,7 +61,7 @@ pub(crate) fn localize_read_only_label(strings: &I18nStrings) -> SharedString {
     }
 }
 
-/// 返回当前活动块位置与总块数的导航摘要。
+/// Returns a navigation summary with the active block position and total block count.
 #[must_use]
 pub(crate) fn document_diff_nav_label(
     current: usize,
@@ -75,7 +75,7 @@ pub(crate) fn document_diff_nav_label(
     }
 }
 
-/// 返回降级只读状态标记。
+/// Returns the degraded read-only state marker.
 #[must_use]
 pub(crate) fn document_diff_readonly_label(strings: &I18nStrings) -> SharedString {
     if is_chinese_strings(strings) {
@@ -85,7 +85,7 @@ pub(crate) fn document_diff_readonly_label(strings: &I18nStrings) -> SharedStrin
     }
 }
 
-/// 将降级原因与有界摘录拼成只读说明文本。
+/// Composes the degraded reason and the bounded excerpt into read-only explanatory text.
 #[must_use]
 pub(crate) fn document_diff_degraded_text(
     degraded: &crate::document_diff::DegradedDiff,
@@ -111,7 +111,7 @@ pub(crate) fn document_diff_degraded_text(
     lines.join("\n")
 }
 
-/// 命令面板/菜单入口：比较两个文本或 Markdown 文件。
+/// Command palette/menu entry: compare two text or Markdown files.
 #[must_use]
 pub(crate) fn document_diff_compare_files_label(strings: &I18nStrings) -> String {
     if is_chinese_strings(strings) {
@@ -121,7 +121,7 @@ pub(crate) fn document_diff_compare_files_label(strings: &I18nStrings) -> String
     }
 }
 
-/// 命令面板入口说明。
+/// Command palette entry description.
 #[must_use]
 pub(crate) fn document_diff_compare_files_description(strings: &I18nStrings) -> String {
     if is_chinese_strings(strings) {
@@ -131,7 +131,7 @@ pub(crate) fn document_diff_compare_files_description(strings: &I18nStrings) -> 
     }
 }
 
-/// 文件选择器标题。
+/// File picker title.
 #[must_use]
 pub(crate) fn document_diff_compare_files_prompt(strings: &I18nStrings) -> String {
     if is_chinese_strings(strings) {

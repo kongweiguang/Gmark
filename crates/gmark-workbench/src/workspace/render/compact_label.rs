@@ -1,12 +1,15 @@
 // @author kongweiguang
 
-//! 紧凑单子目录链的分段渲染与中间省略（`java / ... / kongweiguang / ja / solon`）布局规划。
+//! Segmented rendering and intermediate omission of compact list directory chains (`java / ... / kongweiguang / ja / solon`) for layout planning.
 //!
-//! 设计约束：
-//! - 全部颜色严格消费 `WorkbenchThemeTokens`，零裸色；
-//! - 每一段独立承载左键（一键展开/折叠整条链并高亮所选段）、右键（以该中间目录为目标打开菜单）
-//!   以及外部文件拖放（落入该中间目录），避免用户必须先拆开目录才能操作中间层；
-//! - 空间不足时优先保留首段与尾部若干段，中间折叠为带完整路径 Tooltip 的 `...`。
+//! Design constraints:
+//! - All colors must be used strictly. `WorkbenchThemeTokens`; no pure colors allowed.
+//! - Each segment can be operated independently by holding down the left mouse button (to
+//!   expand/fold the entire chain and highlight the selected segment), right-clicking (to open the
+//!   menu with the intermediate directory as the target), or by dragging an external file into the
+//!   intermediate directory. This prevents users from having to disassemble the directory before
+//!   being able to operate on the intermediate layer.
+//! - When there is insufficient space, prioritize retaining the first and last segments. The middle segments are folded into `...`, along with the complete path. Tooltip
 
 use std::ops::Range;
 
@@ -21,18 +24,18 @@ const SEGMENT_PILL_H_PAD_PX: f32 = 3.0;
 const SEPARATOR_GAP_PX: f32 = 2.0;
 const MIN_TAIL_READABLE_WIDTH_PX: f32 = 48.0;
 
-/// 紧凑文件夹链在当前可用宽度下的可见段规划结果。
+/// The result of the visible section planning for the compact folder chain at the current available width.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CompactDisplayPlan {
-    /// 保留的首段索引（通常为 `Some(0)`）；极端窄栏无法同时容纳首尾时为 `None`。
+    /// The first index retained (usually `Some(0)`); when the extreme narrow column cannot accommodate both the beginning and end, it becomes `None`.
     pub head_index: Option<usize>,
-    /// 被 `...` 替代的中间段索引范围。
+    /// The range of intermediate segment indices replaced by `...`
     pub elided_range: Option<Range<usize>>,
-    /// 尾部完整展示的目录段索引范围（始终至少保留最深层尾段）。
+    /// The index range of the fully displayed directory segments at the end (always retains at least the deepest segment).
     pub tail_range: Range<usize>,
 }
 
-/// 估算单个目录段胶囊在给定字号下的近似像素宽度（CJK 按全角、ASCII 按比例）。
+/// Estimated approximate pixel width of a single character segment in a given font size (CJK characters are represented in full-width ASCII format).
 #[cfg(test)]
 fn estimate_segment_width_px(label: &str, font_size_px: f32) -> f32 {
     let text_w: f32 = label
@@ -48,7 +51,7 @@ fn estimate_segment_width_px(label: &str, font_size_px: f32) -> f32 {
     text_w + SEGMENT_PILL_H_PAD_PX * 2.0
 }
 
-/// 使用 GPUI `text_system().shape_line(...)` 测量单段文本在当前字体与字号下的真实像素宽度。
+/// Use GPUI `text_system().shape_line(...)` to measure the actual pixel width of a single piece of text, considering the current font and font size.
 fn measure_text_width_px(text: &str, font: &Font, font_size_px: f32, window: &Window) -> f32 {
     let width = window
         .text_system()
@@ -69,13 +72,13 @@ fn measure_text_width_px(text: &str, font: &Font, font_size_px: f32, window: &Wi
     f32::from(width).max(0.0)
 }
 
-/// 根据各段、分隔符 `/` 与省略号 `...` 的像素宽度计算紧凑文件夹段的显示与省略区间。
+/// The display range for compact folder sections, as well as the areas marked with underscores `...`, are determined based on the pixel width of each segment and the separator character `/`.
 ///
-/// 策略：
-/// 1. 仅 0~1 段时原样展示；
-/// 2. 2 段放不下且尾段会被挤到 `widths[1].min(48.0)` 以下时，省略首段为 `... / 尾段`，保证可点击尾段清晰可读；
-/// 3. 3 段及以上放不下且 `首段 / ... / 尾段` 能放下时，保留首段并从尾段向前贪心补齐；
-/// 4. 极端窄侧栏连 `首段 / ... / 尾段` 都放不下时，仅保留 `... / 尽可能多的尾段`（至少尾段）。
+/// Strategy:
+/// 1. The original content is displayed only during the 0~1 seconds period.
+/// 2. When 2 segments do not fit and the tail would shrink below `widths[1].min(48.0)`, elide the head to `... / <tail>` so the clickable tail stays readable;
+/// 3. When 3+ segments do not fit and `<head> / ... / <tail>` fits, keep the head and greedily pack segments backward from the tail;
+/// 4. In extremely narrow sidebars where even `<head> / ... / <tail>` does not fit, keep only `... / <as many tail segments as fit>` (at least the final segment).
 #[must_use]
 pub(crate) fn plan_compact_segment_display_with_widths(
     widths: &[f32],
@@ -124,7 +127,7 @@ pub(crate) fn plan_compact_segment_display_with_widths(
     if head_ellipsis_tail_w <= available_width_px {
         let mut used = head_ellipsis_tail_w;
         let mut tail_start = tail_idx;
-        // 从倒数第二段向前贪心纳入，直到再加一段就会超出可用宽度。
+        // By greedily incorporating content from the second last paragraph onwards, it seems that adding another paragraph would exceed the available width.
         while tail_start > 2 {
             let candidate = tail_start - 1;
             let extra = widths[candidate] + sep_w;
@@ -142,7 +145,7 @@ pub(crate) fn plan_compact_segment_display_with_widths(
         };
     }
 
-    // 极端窄栏：优先确保尾段与省略号可见。
+    // Extremely narrow columns: It's important to ensure that the end portion and the ellipsis are visible.
     let mut used = ellipsis_w + sep_w + widths[tail_idx];
     let mut tail_start = tail_idx;
     while tail_start > 1 {
@@ -162,7 +165,7 @@ pub(crate) fn plan_compact_segment_display_with_widths(
     }
 }
 
-/// 按可用像素宽度计算紧凑文件夹段的显示与省略区间（无窗口上下文时使用估算字宽）。
+/// Determines the display range and omission range for compact folder segments, based on the available pixel width. This value is used when there is no window context available, and an estimated character width is required.
 #[cfg(test)]
 #[must_use]
 pub(crate) fn plan_compact_segment_display(
@@ -180,7 +183,7 @@ pub(crate) fn plan_compact_segment_display(
     plan_compact_segment_display_with_widths(&widths, sep_w, ellipsis_w, available_width_px)
 }
 
-/// 紧凑分段标签渲染所需上下文参数。
+/// Context parameters required for rendering compact segmented tags.
 pub(super) struct CompactLabelSpec<'a> {
     pub(super) row: &'a VisibleTreeRow,
     pub(super) row_hash: u64,
@@ -191,7 +194,7 @@ pub(super) struct CompactLabelSpec<'a> {
     pub(super) full_tooltip: SharedString,
 }
 
-/// 渲染紧凑单子目录链的交互式分段路径标签（基于当前窗口字体真实排版测宽）。
+/// Render the interactive segmented path labels of the compact list directory chain (based on the actual font layout of the current window).
 pub(super) fn render_compact_label(
     view: &WorkspaceSidebarView,
     spec: CompactLabelSpec<'_>,
@@ -291,7 +294,7 @@ pub(super) fn render_compact_label(
             .drag_over::<ExternalPaths>(|s, _, _, cx| {
                 let theme = cx.global::<gmark_ui::theme::ThemeManager>().current_arc();
                 let wb = &theme.colors.workbench;
-                // 使用比整行 `wb.accent_soft` 更明确的选中色区分具体的中间目录段拖放目标。
+                // Use a more distinct selection color than the default color for the entire row, to clearly identify specific intermediate directory segments as targets for dragging and dropping.
                 s.bg(wb.selection).text_color(wb.text_primary)
             })
             .on_drop::<ExternalPaths>(cx.listener(
@@ -323,8 +326,10 @@ pub(super) fn render_compact_label(
                     .iter()
                     .any(|seg| path_identity_eq(sel, &seg.path))
             });
-        // 省略号不拦截左键冒泡，点击 `...` 直接触发展开/折叠整条紧凑目录行；
-        // 当选中路径落入被省略段时同步高亮 `...` 以保持可见选中反馈。
+        // The ellipsis does not prevent the left-click bubble from being triggered. Clicking `...`
+        // will directly expand/fold the entire compact directory line. When a selected path falls
+        // within the omitted section, `...` will be highlighted simultaneously to ensure that the
+        // selected area remains visible.
         children.push(
             div()
                 .id(("wb-tree-compact-ellipsis", row_hash))

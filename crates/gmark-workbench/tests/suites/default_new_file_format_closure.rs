@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! 「默认新建文件类型」全链路闭环回归测试：
-//! 1. 验证 `open_new_untitled_tab`、`NewTab` 快捷键动作与标签栏 `+` 按钮统一遵循 `GlobalEditorSettings`；
-//! 2. 验证设置变更热生效，覆盖 Markdown / PlainText / JSON / JSONL / CSV / TSV 全部 6 种内置格式；
-//! 3. 验证与 `default_view_modes` 联动、未命名文档 `Save` 自动触发按格式建议扩展名的 `SaveAsPromptRequest`；
-//! 4. 验证目标格式工厂缺失时安全回退至 `FormatId::MARKDOWN` 而不报错。
+//! "Default new file type" end-to-end regression testing:
+//! 1. Verify that the shortcut actions for `open_new_untitled_tab` and `NewTab` follow the same rules as the button on the tab bar for `+`, and that they comply with `GlobalEditorSettings`.
+//! 2. The verification settings take effect immediately after the change. They overwrite all six built-in formats: Markdown, PlainText, JSON, JSONL, CSV, and TSV.
+//! 3. The validation process is linked to `default_view_modes`; the unnamed document `Save` will automatically be extended with the recommended file extension `SaveAsPromptRequest`.
+//! 4. When the target format factory is missing, a safe fallback to `FormatId::MARKDOWN` is performed without generating an error message.
 
 use crate::common;
 
@@ -116,7 +116,7 @@ async fn new_tab_button_action_and_api_follow_default_format_hot_update_and_save
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.simulate_resize(size(px(960.0), px(640.0)));
 
-    // 1. 默认设置（未显式修改）必须创建 Markdown。
+    // 1. By default, Markdown must be created. (No explicit modifications are required.)
     let initial_pane = handle
         .update(&mut visual, |wb, window, cx| {
             let (pane_id, _) = wb
@@ -128,7 +128,7 @@ async fn new_tab_button_action_and_api_follow_default_format_hot_update_and_save
         })
         .expect("default open");
 
-    // 2. 切换全部 6 种偏好并验证热生效 + 默认视图模式联动 + SaveAs 推荐扩展名。
+    // 2. Switched between all 6 preferences, and verified the effective changes after the updates. Also confirmed the proper linkage between the default view mode and the "SaveAs" extension file name.
     let cases = [
         (
             NewFileFormatPreference::PlainText,
@@ -197,7 +197,7 @@ async fn new_tab_button_action_and_api_follow_default_format_hot_update_and_save
         }
     }
 
-    // 3. 验证 Ctrl+N (NewTab action) 与 Tab 栏 `+` 按钮点击均遵循最新偏好（TSV）。
+    // 3. It has been verified that both the Ctrl+N action and clicking on the `+` button in the Tab bar follow the latest preferences defined in the TSV file.
     visual.update(|_window, cx| {
         GlobalEditorSettings::set(
             EditorSettingsState {

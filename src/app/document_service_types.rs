@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 根包 `document_service` 过渡 DTO 包装，保持既有 `crate::document_io::DocumentEncoding` 兼容。
+//! Transitional DTO wrappers for root-crate `document_service`, keeping compatibility with the existing `crate::document_io::DocumentEncoding`.
 
 use std::fmt;
 #[cfg(test)]
@@ -51,7 +51,7 @@ fn to_app_opened(opened: crate::document_io::OpenedMarkdown) -> gmark_applicatio
     }
 }
 
-/// 过渡包装，兼容根包 `crate::document_io::OpenedMarkdown` 与 `gmark_application::ResidentMarkdownSource`。
+/// Transitional wrapper compatible with both root-crate `crate::document_io::OpenedMarkdown` and `gmark_application::ResidentMarkdownSource`.
 #[derive(Debug)]
 pub(crate) struct ResidentMarkdownSource {
     pub(super) inner: gmark_application::ResidentMarkdownSource,
@@ -95,7 +95,7 @@ impl ResidentMarkdownSource {
             .map(|inner| Self { inner })
     }
 
-    /// 以已经复核身份与探测结果的编码构造恢复载荷，保留非 UTF-8 编码门禁。
+    /// Construct the recovery payload with encoding whose identity and probe results were already re-verified, preserving the non-UTF-8 encoding gate.
     pub(crate) fn from_recovered_with_encoding(
         text: impl AsRef<str>,
         path: Option<PathBuf>,
@@ -114,7 +114,7 @@ impl ResidentMarkdownSource {
     }
 }
 
-/// 过渡包装，保持根包既有 `crate::document_io::DocumentEncoding` 字段类型。
+/// Transitional wrapper keeping the root crate's existing `crate::document_io::DocumentEncoding` field type.
 pub(crate) struct SharedResidentOpen {
     pub(crate) lease: DocumentLease,
     pub(crate) open: RegistryOpen,
@@ -163,7 +163,7 @@ impl fmt::Debug for SharedResidentOpen {
     }
 }
 
-/// 过渡包装，供测试验证 `DocumentService` 对结构化与分页宿主的共享打开语义。
+/// Transitional wrapper letting tests verify `DocumentService`'s shared open semantics for structured and paged hosts.
 #[cfg(test)]
 pub(crate) struct SharedDocumentHostOpen {
     pub(crate) lease: DocumentLease,

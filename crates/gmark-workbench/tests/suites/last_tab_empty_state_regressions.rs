@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! Lane S2 回归测试：关闭最后一个 Tab 不退窗、空态欢迎页与壳层净化、
-//! `closed_tabs` 32 条上限及会话序列化卫生。
+//! Lane S2 regression tests: closing the last tab must not exit the window, empty-state welcome page and shell hygiene,
+//! the `closed_tabs` 32-entry cap, and session serialization hygiene.
 
 use crate::common;
 
@@ -142,13 +142,13 @@ fn closing_last_tab_stays_open_focuses_workbench_and_handles_empty_actions(
     vcx.simulate_resize(size(px(1000.0), px(700.0)));
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 有 Tab 时显示 Tab 栏且不显示空态欢迎页。
+    // With tabs present, the tab bar is shown and the empty-state welcome page is not.
     let tab_strip_selector: &'static str =
         Box::leak(format!("wb-pane-tabs-{}", pane_id.as_uuid()).into_boxed_str());
     assert!(vcx.debug_bounds(tab_strip_selector).is_some());
     assert!(vcx.debug_bounds("wb-empty-state").is_none());
 
-    // 1. 关闭最后一个 Tab：窗口绝不退出，焦点切回 Workbench 根句柄，进入空态欢迎页并隐藏空 Tab 栏。
+    // 1. Closing the last tab: the window must never exit; focus returns to the Workbench root handle, the empty-state welcome page appears, and the empty tab bar is hidden.
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {
             assert_eq!(
@@ -171,10 +171,10 @@ fn closing_last_tab_stays_open_focuses_workbench_and_handles_empty_actions(
     assert!(vcx.debug_bounds("wb-empty-new-markdown").is_some());
     assert!(vcx.debug_bounds("wb-empty-open-file").is_some());
     assert!(vcx.debug_bounds("wb-empty-open-folder").is_some());
-    // 刚关闭了带真实磁盘路径的 notes.md，因此“重新打开关闭的标签页”按钮显示。
+    // We just closed notes.md, which has a real on-disk path, so the "Reopen closed tab" button is shown.
     assert!(vcx.debug_bounds("wb-empty-reopen-closed").is_some());
 
-    // 2. 空态下底部状态栏隐藏全部文档专属字段，仅保留侧栏切换与通知。
+    // 2. In the empty state, the bottom status bar hides all document-specific fields and keeps only the sidebar toggles and notifications.
     assert!(vcx.debug_bounds("wb-status-sidebar-toggle").is_some());
     assert!(
         vcx.debug_bounds("wb-status-document-sidebar-toggle")
@@ -198,7 +198,7 @@ fn closing_last_tab_stays_open_focuses_workbench_and_handles_empty_actions(
         assert!(summary.notice.is_some());
     });
 
-    // 3. 空态下 Ctrl+W (CloseTab) 安全 no-op（不关窗、不 panic）。
+    // 3. In the empty state, Ctrl+W (CloseTab) is a safe no-op (no window close, no panic).
     vcx.update(|window, cx| {
         window.dispatch_action(Box::new(CloseTab), cx);
     });
@@ -206,7 +206,7 @@ fn closing_last_tab_stays_open_focuses_workbench_and_handles_empty_actions(
     assert!(wb.read_with(vcx, |wb, _| !wb.window_close_completed()
         && wb.pane_tree().all_tabs().is_empty()));
 
-    // 4. 空态下 Ctrl+N (NewTab) 立即可新建 Markdown 标签并恢复 Tab 栏。
+    // 4. In the empty state, Ctrl+N (NewTab) immediately creates a new Markdown tab and restores the tab bar.
     vcx.update(|window, cx| {
         window.dispatch_action(Box::new(NewTab), cx);
     });
@@ -218,7 +218,7 @@ fn closing_last_tab_stays_open_focuses_workbench_and_handles_empty_actions(
     assert!(vcx.debug_bounds("wb-empty-state").is_none());
     assert!(vcx.debug_bounds(tab_strip_selector).is_some());
 
-    // 5. 显式 CloseWindow 仍正常发射 WindowCloseCompleted。
+    // 5. Explicit CloseWindow still emits WindowCloseCompleted normally.
     vcx.update(|window, cx| {
         window.dispatch_action(Box::new(CloseWindow), cx);
     });
@@ -226,7 +226,7 @@ fn closing_last_tab_stays_open_focuses_workbench_and_handles_empty_actions(
     assert!(wb.read_with(vcx, |wb, _| wb.window_close_completed()));
 }
 
-/// 欢迎页的品牌与操作使用同一模型，窄窗口和大字号也应保持可用。
+/// The welcome page brand and actions share one model; it must stay usable in narrow windows and at large font sizes.
 #[gpui::test]
 fn empty_workbench_view_renders_actions_recent_files_and_fits_narrow_or_large_font(
     cx: &mut TestAppContext,
@@ -254,11 +254,11 @@ fn empty_workbench_view_renders_actions_recent_files_and_fits_narrow_or_large_fo
         });
     });
 
-    // 快照提供器在工作台租约外读取，等待渲染提交首个快照。
+    // The snapshot provider reads outside the workbench lease; wait for rendering to commit the first snapshot.
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     vcx.run_until_parked();
 
-    // 模型：无 closed_tabs 时只有 3 个主操作；最近文件严格截断为最多 5 条。
+    // Model: without closed_tabs there are only 3 primary actions; recent files are strictly truncated to at most 5 entries.
     vcx.read(|cx| {
         let model = wb.read(cx).empty_workbench_model(cx);
         assert_eq!(model.title.as_ref(), "Gmark");
@@ -276,7 +276,7 @@ fn empty_workbench_view_renders_actions_recent_files_and_fits_narrow_or_large_fo
         );
     });
 
-    // 窄窗 + 大正文号（40px）下不溢出、不撑爆（壳层字号独立固定）。
+    // Narrow window + large body font (40px): no overflow and no blowout (the shell font size is fixed independently).
     vcx.update(|_window, cx| {
         cx.global_mut::<ThemeManager>()
             .set_editor_typography(40, 160);
@@ -301,7 +301,7 @@ fn empty_workbench_view_renders_actions_recent_files_and_fits_narrow_or_large_fo
     assert!(vcx.debug_bounds("wb-empty-recent-4").is_some());
     assert!(vcx.debug_bounds("wb-empty-recent-5").is_none());
 
-    // 点击“打开文件…”、“打开文件夹…”与第 0 条最近文件，确认精准派发 shell:* 指令。
+    // Click "Open File...", "Open Folder...", and recent-file entry 0; verify precise dispatch of shell:* commands.
     let open_file_bounds = vcx.debug_bounds("wb-empty-open-file").expect("open file");
     vcx.simulate_mouse_down(
         open_file_bounds.center(),
@@ -350,7 +350,7 @@ fn empty_workbench_view_renders_actions_recent_files_and_fits_narrow_or_large_fo
         ]
     );
 
-    // 清空最近文件后隐藏最近文件区。
+    // After clearing recent files, the recent-files section is hidden.
     vcx.update(|_window, cx| {
         wb.update(cx, |wb, cx| {
             wb.set_recent_files_provider(Arc::new(|_| Vec::new()));
@@ -371,7 +371,7 @@ fn closed_tabs_capped_at_32_fifo_skips_untitled_and_session_omits_untitled_recov
     vcx.update(|window, cx| {
         let pane = wb.read(cx).focused_pane_id();
 
-        // 1. 干净未命名标签与丢弃后的脏未命名标签均不压入 closed_tabs。
+        // 1. Clean untitled tabs and discarded dirty untitled tabs are never pushed into closed_tabs.
         let clean_untitled = MockPaneItem::create(
             FormatId::MARKDOWN,
             DocumentCapabilities::markdown(),
@@ -416,7 +416,7 @@ fn closed_tabs_capped_at_32_fifo_skips_untitled_and_session_omits_untitled_recov
             );
         });
 
-        // 2. 连续关闭 36 个带真实磁盘路径的标签，closed_tabs 严格保留最新 32 条（FIFO 淘汰最老 4 条）。
+        // 2. Closing 36 tabs with real on-disk paths in a row: closed_tabs strictly keeps the newest 32 entries (FIFO evicts the oldest 4).
         let total = MAX_CLOSED_TABS_HISTORY + 4;
         for idx in 0..total {
             let path = PathBuf::from(format!("/tmp/gmark/file-{idx}.md"));
@@ -450,7 +450,7 @@ fn closed_tabs_capped_at_32_fifo_skips_untitled_and_session_omits_untitled_recov
             );
         });
 
-        // 3. 会话序列化仅保留带真实磁盘路径的 File(path)，绝不把无路径未命名标签写成 Recovery(tab_id)。
+        // 3. Session serialization keeps only File(path) entries with real on-disk paths, never writing pathless untitled tabs as Recovery(tab_id).
         let disk_path = PathBuf::from("/tmp/gmark/persisted.md");
         let disk_item = MockPaneItem::create(
             FormatId::MARKDOWN,

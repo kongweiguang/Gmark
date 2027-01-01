@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 命令面板/QuickOpen 单实例防重影、中文命令目录，以及 GPUI 0.2.2 窄窗标题/Tab 真实省略号回归测试。
+//! Command Panel/QuickOpen features single-instance anti-duplication, Chinese command menus, as well as the narrow window heading/Tab of GPUI 0.2.2, along with real ellipsis regression testing.
 
 use crate::common;
 
@@ -24,7 +24,7 @@ use gpui::{
 
 use common::{MockDocData, MockPaneItem, init_test_app};
 
-/// 用于直接读取 GPUI 0.2.2 真实布局后 `TextLayout::text()` 的窄窗标题栏与 Tab 探针视图。
+/// Used to directly read the narrow window title bar and Tab probe views of the real layout of GPUI 0.2.2, as indicated by `TextLayout::text()`.
 struct EllipsisProbeView {
     tab_title: SharedString,
     caption: SharedString,
@@ -50,7 +50,7 @@ impl Render for EllipsisProbeView {
             .flex_col()
             .gap(px(12.0))
             .p(px(12.0))
-            // 1. 模拟 tabs.rs: 220px Tab 容器内 icon + 标题 + close
+            // 1. Simulated tabs.rs: 220px Tab container with icon + heading + close button
             .child(
                 div()
                     .w(px(220.0))
@@ -73,7 +73,7 @@ impl Render for EllipsisProbeView {
                     )
                     .child(div().size(px(18.0)).flex_shrink_0()),
             )
-            // 2. 模拟 titlebar.rs 在 680px 窄窗下：左菜单 190px + 中间标题/徽标 + 右操作 210px
+            // 2. Simulated titlebar.rs in a narrow window of 680px: left menu 190px + middle title/logo + right controls 210px
             .child(
                 div()
                     .w(px(656.0))
@@ -107,7 +107,7 @@ impl Render for EllipsisProbeView {
                     )
                     .child(div().w(px(210.0)).h_full().flex_shrink_0()),
             )
-            // 3. 对照组：旧的 whitespace_nowrap + text_ellipsis（复现 GPUI 0.2.2 缓存跳过截断）
+            // 3. Control group: old whitespace_nowrap + text_ellipsis (reproduces the cache skipping truncation from GPUI 0.2.2)
             .child(
                 div()
                     .w(px(220.0))
@@ -290,7 +290,7 @@ async fn zh_cn_command_palette_and_quick_open_render_single_instance_without_gho
         .expect("quick open created");
     let mut visual_cx = gpui::VisualTestContext::from_window(window.into(), cx);
 
-    // 1. 验证 680x620 窄窗下极简标题栏（无居中标题/格式徽标/多余工具按钮，保留拖拽区与品牌词标）与 Tab 几何布局。
+    // 1. The verification layout features a minimalistic title bar below the 680x620 size narrow window (without centered headings, format icons, or unnecessary tool buttons). The drag area and brand logo are retained, along with a tab-based geometry.
     visual_cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(visual_cx.debug_bounds("wb-titlebar-drag").is_some());
     assert!(visual_cx.debug_bounds("wb-menubar-brand").is_some());
@@ -317,7 +317,7 @@ async fn zh_cn_command_palette_and_quick_open_render_single_instance_without_gho
         "tab title ({tab_title_bounds:?}) must stay single-line inside tab ({tab_bounds:?})"
     );
 
-    // 2. 打开命令面板：验证全窗口仅存在单一 CommandPaletteView 实例，绝无 OverlayStack 重影节点。
+    // 2. Open the command panel: Ensure that there is only one instance of CommandPaletteView in the entire window. There should be no duplicate nodes of type OverlayStack.
     visual_cx.update(|window, cx| {
         assert!(palette.update(cx, |view, cx| view.open(window, cx)));
         let strings = cx.global::<I18nManager>().strings_arc();
@@ -341,7 +341,7 @@ async fn zh_cn_command_palette_and_quick_open_render_single_instance_without_gho
             );
         }
 
-        // 中文与英文关键词均可正常过滤命中；Markdown 视图按 format_ids 排除仅属于 Typst 的命令。
+        // Both Chinese and English keywords can be filtered and matched correctly. In the Markdown view, commands that belong only to Typst are excluded based on format_ids.
         let zh_catalog = default_command_palette_catalog_localized(&strings);
         let expected_md = gmark_workbench::chrome::resolve_palette_commands_for_format(
             &zh_catalog,
@@ -383,7 +383,7 @@ async fn zh_cn_command_palette_and_quick_open_render_single_instance_without_gho
         "fallback OverlayStack transient layer must NOT render while CommandPaletteView owns overlay"
     );
 
-    // 3. 切到 QuickOpen：同样仅存在单一 QuickOpenView 实例，无回退重影节点。
+    // 3. Switch to QuickOpen: Similarly, there is only a single QuickOpenView instance, with no redundant nodes from the fallback state.
     visual_cx.update(|window, cx| {
         assert!(quick_open.update(cx, |view, cx| {
             view.open_with_candidates(
@@ -417,8 +417,10 @@ fn is_cjk(ch: char) -> bool {
     matches!(ch, '\u{4E00}'..='\u{9FFF}')
 }
 
-/// 回归验证顶栏自绘菜单经 `deferred + anchored` 渲染于正文上方，点击“文件 -> 偏好设置”触发
-/// `ShellChromeAction::OpenPreferences`，且点击外部遮罩与按 `Escape` 均干净收起下拉菜单。
+/// The self-drawn menu in the regression verification top bar is rendered above the text by
+/// `deferred + anchored`. Clicking "File -> Preferences" triggers
+/// `ShellChromeAction::OpenPreferences`, and both clicking on the external mask and pressing
+/// `Escape` will hide the drop-down menu completely.
 #[gpui::test]
 fn menu_bar_dropdown_renders_in_deferred_overlay_above_editor_and_routes_preferences(
     cx: &mut TestAppContext,
@@ -462,7 +464,7 @@ fn menu_bar_dropdown_renders_in_deferred_overlay_above_editor_and_routes_prefere
     vcx.simulate_resize(size(px(1280.0), px(800.0)));
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 1. 真实点击“文件”触发按钮，验证下拉面板与全窗外部遮罩位于顶栏正下方且压在正文之上。
+    // 1. When the "File" button is actually clicked, verify that the dropdown panel and any external masks located outside the entire window are positioned directly below the top bar, and that they cover the main text content.
     let trigger = vcx
         .debug_bounds("wb-menubar-trigger-0")
         .expect("file trigger");
@@ -483,7 +485,7 @@ fn menu_bar_dropdown_renders_in_deferred_overlay_above_editor_and_routes_prefere
         "deferred dropdown must anchor directly below trigger over editor: trigger={trigger:?} panel={panel:?}"
     );
 
-    // 2. 真实点击“偏好设置”菜单项，验证命中顶层而非穿透到正文且触发 OpenPreferences。
+    // 2. Click on the "Preferences" menu item. Verify that the action occurs at the top level, rather than being routed to the main content area. This should trigger the OpenPreferences function.
     let pref_idx = menu_bar
         .read_with(vcx, |b, _| b.find_item_index(0, "menu.file.preferences"))
         .expect("menu.file.preferences must exist");
@@ -498,7 +500,7 @@ fn menu_bar_dropdown_renders_in_deferred_overlay_above_editor_and_routes_prefere
         &[ShellChromeAction::OpenPreferences]
     );
 
-    // 3. 再次展开后点击正文外部区域，遮罩收起菜单；再展开后按 Escape 同样收起。
+    // 3. After expanding again, click on the area outside the text content to hide the menu. When expanding again, press Escape to hide the menu as well.
     vcx.simulate_click(trigger.center(), gpui::Modifiers::none());
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(menu_bar.read_with(vcx, |b, _| b.open_menu_index()), Some(0));

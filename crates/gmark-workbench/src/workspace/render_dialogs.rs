@@ -1,9 +1,11 @@
 // @author kongweiguang
 
-//! 工作区上下文菜单与文件操作弹窗（新建、重命名、移动、删除确认）渲染器。
+//! Workspace context menu and file operation pop-ups (create, rename, move, delete confirmation) for renderers.
 //!
-//! 统一复用 `gmark-ui` 标准控件（`PopupMenu`, `Dialog`, `Button`, `text_input_host`），
-//! 零裸色、零 `Entity<Block>`，所有输入框在水平 `flex()` 中受 `text_input_host` 保护不塌缩。
+//! The `gmark-ui` standard controls (`PopupMenu`, `Dialog`, `Button`, `text_input_host`) are used
+//! for unified reuse. There are no raw colors, and no `Entity<Block>` elements. All input fields
+//! are protected by `text_input_host` at the horizontal position `flex()`, preventing them from
+//! collapsing.
 
 use std::sync::Arc;
 
@@ -26,11 +28,12 @@ const FILES_ICON: &str = "icon/ui/files.svg";
 const FOLDER_ICON: &str = "icon/workspace/folder.svg";
 const SEARCH_ICON: &str = "icon/ui/search.svg";
 
-/// 渲染工作区右键上下文菜单浮层（如打开）。
+/// Right-click the workspace context menu to open the overlay.
 ///
-/// 通过 `deferred(...)` 脱离 256px 侧栏的 `overflow_hidden()` 裁剪层，并使用全窗口遮罩与
-/// `anchored().position(menu.anchor).snap_to_window_with_margin(...)` 按窗口坐标防溢出定位；
-/// 外部遮罩对左右键按下均收起菜单，菜单面板内部阻止冒泡。
+/// Through `deferred(...)`, detach from the `overflow_hidden()` clip layer of the 256px sidebar.
+/// Use a full window mask and `anchored().position(menu.anchor).snap_to_window_with_margin(...)` to
+/// prevent overflow by positioning based on window coordinates. The external mask collapses the
+/// menu when the left and right keys are pressed, and prevents bubbling within the menu panel.
 pub(super) fn render_context_menu_layer(
     view: &WorkspaceSidebarView,
     _theme: &Theme,
@@ -96,10 +99,12 @@ pub(super) fn render_context_menu_layer(
     Some(deferred(overlay).with_priority(50).into_any_element())
 }
 
-/// 渲染工作区新建/重命名/移动/删除确认弹窗（全部输入框采用 `TextInput`）。
+/// Pop-up window for confirming creation, renaming, moving, or deleting the render workspace (all input fields are marked with `TextInput`).
 ///
-/// 通过 `deferred(...)` 与按 `window.viewport_size()` 锚定的全窗口容器脱离侧栏裁剪层，
-/// 使 `Dialog` 的 `modal_overlay` 覆盖整窗并让 420px 弹窗在窗口内居中呈现而非被侧栏压扁。
+/// Through `deferred(...)` and the full-window container anchored by `window.viewport_size()`, the
+/// sidebar clip layer is removed. This allows the `modal_overlay` of `Dialog` to overwrite the
+/// entire window, ensuring that the 420px pop-up appears centered within the window, rather than
+/// being compressed by the sidebar.
 pub(super) fn render_operation_dialog_layer(
     view: &WorkspaceSidebarView,
     theme: &Theme,
@@ -272,7 +277,7 @@ pub(super) fn render_operation_dialog_layer(
     Some(deferred(overlay).with_priority(60).into_any_element())
 }
 
-/// 渲染空工作区状态（「未打开文件夹」）并附带「打开文件夹」主操作按钮。
+/// Render the empty workspace status ("Folder not opened"), along with the main "Open Folder" button.
 pub(super) fn render_empty_workspace_state(
     theme: &Theme,
     cx: &Context<WorkspaceSidebarView>,
@@ -324,7 +329,7 @@ pub(super) fn render_empty_workspace_state(
         .into_any_element()
 }
 
-/// 为工作区过滤/搜索输入框提供内置搜索图标前置槽位，避免在外层叠加双层边框。
+/// The input box for filtering/searching the workspace provides built-in search icons in front of the slots, avoiding the need for double borders on the outer layer.
 pub(super) fn search_input_prefix_slot() -> Option<TextInputSlot> {
     Some(TextInputSlot::Element(Arc::new(|_window, cx| {
         let wb = &cx.global::<ThemeManager>().current_arc().colors.workbench;
@@ -337,7 +342,7 @@ pub(super) fn search_input_prefix_slot() -> Option<TextInputSlot> {
     })))
 }
 
-/// 渲染侧栏单行状态提示（空目录、扫描中、操作报错等），确保 SVG 图标显式设置 `.text_color(...)`。
+/// Render the single-line status prompts for the sidebar (such as empty directory, scanning in progress, operation error, etc.). Ensure that the SVG icon explicitly sets `.text_color(...)`.
 pub(super) fn render_status_message(
     id: &'static str,
     icon: &'static str,

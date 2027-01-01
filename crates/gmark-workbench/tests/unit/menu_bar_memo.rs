@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 自绘菜单栏记忆化与 BUG-039 焦点恢复回归测试。
+//! Self-drawn menu bar memoization and BUG-039 focus-recovery regression tests.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -161,8 +161,8 @@ fn init_unit_test_app(cx: &mut TestAppContext) {
     });
 }
 
-/// BUG-039 回归：后台插件策略禁用当前已展开的格式菜单导致 `open_menu_changed` 时，
-/// 菜单栏收起后必须把焦点恢复给原编辑器，而不能滞留在已关闭的 MenuBarView 上。
+/// BUG-039 regression: when a background plugin policy disables the currently expanded format menu and `open_menu_changed` fires,
+/// after the menu bar collapses focus must be restored to the original editor instead of lingering on the closed MenuBarView.
 #[gpui::test]
 fn bug_039_policy_shrink_restores_focus_from_closed_menu_bar(cx: &mut TestAppContext) {
     init_unit_test_app(cx);
@@ -208,7 +208,7 @@ fn bug_039_policy_shrink_restores_focus_from_closed_menu_bar(cx: &mut TestAppCon
         window.draw(cx).clear(cx);
         let editor_focus = editor.read(cx).focus_handle(cx);
         assert!(editor_focus.is_focused(window));
-        // 展开第 4 个菜单（索引 3：Markdown），此时焦点被 MenuBarView 接管。
+        // Expand the 4th menu (index 3: Markdown); focus is now taken over by the MenuBarView.
         menu_bar.update(cx, |bar, cx| {
             assert_eq!(bar.menus().len(), 5);
             bar.toggle_menu_with_focus(3, window, cx);
@@ -219,7 +219,7 @@ fn bug_039_policy_shrink_restores_focus_from_closed_menu_bar(cx: &mut TestAppCon
             assert!(bar.focus_handle(cx).is_focused(window));
         });
 
-        // 后台策略禁用 Markdown 插件并重新渲染：菜单收缩为 4 项，焦点必须还原给编辑器。
+        // The background policy disables the Markdown plugin and re-renders: the menu shrinks to 4 items and focus must return to the editor.
         let mut disabled = BTreeSet::new();
         disabled.insert(md_plugin.clone());
         menu_bar.update(cx, |bar, cx| bar.set_disabled_plugins(disabled, cx));
@@ -240,7 +240,7 @@ fn bug_039_policy_shrink_restores_focus_from_closed_menu_bar(cx: &mut TestAppCon
         );
     });
 
-    // 若原菜单失效时 MenuBarView 已不再持焦，则只清理状态，不得抢回焦点。
+    // If the MenuBarView no longer holds focus when the original menu becomes invalid, only clean up state; never steal focus back.
     vcx.update(|window, cx| {
         let other_focus = cx.focus_handle();
         menu_bar.update(cx, |bar, cx| bar.set_disabled_plugins(BTreeSet::new(), cx));
@@ -260,7 +260,7 @@ fn bug_039_policy_shrink_restores_focus_from_closed_menu_bar(cx: &mut TestAppCon
     });
 }
 
-/// 验证默认菜单栏记忆化：输入不变时重复 render 不重建菜单树，任一输入维度变动时精准失效并重建。
+/// Verify default menu bar memoization: repeated renders with unchanged inputs do not rebuild the menu tree, and any input dimension change precisely invalidates and rebuilds it.
 #[gpui::test]
 fn menu_bar_memoizes_default_menus_and_invalidates_on_each_input_change(cx: &mut TestAppContext) {
     init_unit_test_app(cx);
@@ -294,7 +294,7 @@ fn menu_bar_memoizes_default_menus_and_invalidates_on_each_input_change(cx: &mut
     vcx.simulate_resize(size(px(1200.0), px(720.0)));
 
     vcx.update(|window, cx| {
-        // 首次 render 填充缓存并重建 1 次；连续多帧无变化不再重建。
+        // The first render fills the cache and rebuilds once; consecutive unchanged frames do not rebuild.
         window.draw(cx).clear(cx);
         assert_eq!(menu_bar.read(cx).menu_rebuild_count, 1);
         for _ in 0..5 {
@@ -302,7 +302,7 @@ fn menu_bar_memoizes_default_menus_and_invalidates_on_each_input_change(cx: &mut
         }
         assert_eq!(menu_bar.read(cx).menu_rebuild_count, 1);
 
-        // 1. recent_files 变更触发重建。
+        // 1. recent_files changes trigger a rebuild.
         recent_slot
             .lock()
             .expect("lock")
@@ -312,7 +312,7 @@ fn menu_bar_memoizes_default_menus_and_invalidates_on_each_input_change(cx: &mut
         window.draw(cx).clear(cx);
         assert_eq!(menu_bar.read(cx).menu_rebuild_count, 2);
 
-        // 2. I18n 语言切换触发重建并更新标签。
+        // 2. I18n language switches trigger a rebuild and update labels.
         cx.global_mut::<I18nManager>().set_language_by_id("zh-CN");
         window.draw(cx).clear(cx);
         assert_eq!(menu_bar.read(cx).menu_rebuild_count, 3);
@@ -320,7 +320,7 @@ fn menu_bar_memoizes_default_menus_and_invalidates_on_each_input_change(cx: &mut
         window.draw(cx).clear(cx);
         assert_eq!(menu_bar.read(cx).menu_rebuild_count, 3);
 
-        // 3. 主题外观（运行态标量）变更触发重建。
+        // 3. Theme appearance (runtime scalar) changes trigger a rebuild.
         let (current_appearance, palette) = {
             let tm = cx.global::<ThemeManager>();
             (tm.selected_appearance(), tm.selected_palette())
@@ -336,14 +336,14 @@ fn menu_bar_memoizes_default_menus_and_invalidates_on_each_input_change(cx: &mut
         window.draw(cx).clear(cx);
         assert_eq!(menu_bar.read(cx).menu_rebuild_count, 4);
 
-        // 4. 用户自定义快捷键变更触发重建。
+        // 4. User-defined shortcut changes trigger a rebuild.
         let mut overrides = BTreeMap::new();
         overrides.insert("open_preferences".to_owned(), vec!["ctrl-alt-k".to_owned()]);
         install_keybindings(cx, &overrides);
         window.draw(cx).clear(cx);
         assert_eq!(menu_bar.read(cx).menu_rebuild_count, 5);
 
-        // 5. 焦点文档格式变更触发重建。
+        // 5. Focused document format changes trigger a rebuild.
         let editor = cx.new(|cx| DummyFocusView {
             focus_handle: cx.focus_handle(),
         });
@@ -361,7 +361,7 @@ fn menu_bar_memoizes_default_menus_and_invalidates_on_each_input_change(cx: &mut
         assert_eq!(menu_bar.read(cx).menu_rebuild_count, 6);
         assert_eq!(menu_bar.read(cx).menus().len(), 5);
 
-        // 6. 自定义插件菜单贡献变更触发重建。
+        // 6. Custom plugin menu contribution changes trigger a rebuild.
         *custom_menu.lock().expect("lock") = Some(DocumentMenuContribution {
             id: "menu.format.custom_md".into(),
             label: "CustomMD".into(),
@@ -374,7 +374,7 @@ fn menu_bar_memoizes_default_menus_and_invalidates_on_each_input_change(cx: &mut
             "menu.format.custom_md"
         );
 
-        // 7. 禁用插件集合变更触发重建。
+        // 7. Disabled plugin set changes trigger a rebuild.
         let mut disabled = BTreeSet::new();
         disabled.insert(
             owning_plugin_id_for_format(&FormatId::MARKDOWN)

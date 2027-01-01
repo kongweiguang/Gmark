@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 关闭工作流的步骤执行器：保存、丢弃、恢复检查点通知与最终目标卸载。
+//! Close the step executor of the workflow: save, discard, restore checkpoint notifications, and unmount the final target.
 
 use gmark_application::workflows::{CloseTargetScope, CloseWorkflowStep, DirtyDocumentTask};
 use gmark_document_runtime::DocumentId;
@@ -127,7 +127,7 @@ impl Workbench {
                         ) {
                             return CloseStepOutcome::AwaitingUserInput;
                         }
-                        // 新冲突宿主已安装时禁止回流旧差异模态；无法冻结绑定时中止关闭并提示。
+                        // When a new conflict host is installed, the return of the old difference mode is prohibited. If the binding cannot be frozen, the process will be terminated and a prompt will be displayed.
                         let message = crate::workbench::conflict_entry::notice_text(
                             cx,
                             "无法建立冲突绑定，请重新保存或查看差异",
@@ -144,7 +144,7 @@ impl Workbench {
                         self.push_notice(NoticeLevel::Warning, message, cx);
                         return CloseStepOutcome::AwaitingUserInput;
                     }
-                    // 无冲突宿主的旧回退：保持简单三按钮冲突确认弹窗。
+                    // No conflicting hosts in the fallback: Keep the simple three-button conflict confirmation window.
                     let strings = current_i18n(cx);
                     let message = strings
                         .shell
@@ -303,8 +303,11 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 关闭指定窗格内的全部标签（逐条记录关闭历史），空非根叶子随后自动折叠至兄弟边界；
-    /// 即使关闭后退化为单根空叶子也绝不关闭窗口，而是将焦点切回工作台根句柄以进入空态欢迎页。
+    /// Close all tags within the specified pane (close each record one by one). Empty non-root leaf
+    /// nodes will automatically fold into their sibling boundaries. Even if the window is closed
+    /// and reduced to a single empty leaf node, the window will never be closed. Instead, the focus
+    /// will be moved back to the workbench root handle, allowing access to the empty state welcome
+    /// page.
     pub(super) fn finish_close_pane_tabs(
         &mut self,
         pane_id: PaneId,
@@ -384,7 +387,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 关闭独立 Diff 标签后优先回到仍挂载的原稿标签，符合“关闭比较不丢原稿”的焦点预期。
+    /// After closing the independent Diff tab, it is preferred to return to the original document tab that is still mounted. This aligns with the focus expectation of "not losing the original document during comparison".
     fn focus_first_conflict_origin(
         &mut self,
         origins: &[DocumentId],
@@ -415,7 +418,7 @@ impl Workbench {
         }
     }
 
-    /// 关闭标签或窗格后同步焦点：仍有焦点文档时聚焦该文档，无标签时立即切回 `self.focus_handle` 保障空态快捷键可用。
+    /// When the tag or pane is closed, the focus is synchronized: If there is still a focused document, it will be focused on that document. If there are no tags, the focus will immediately revert to `self.focus_handle` to ensure that the shortcut keys remain available in the empty state.
     fn restore_focus_after_tab_close(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(item) = self.pane_tree.focused_item() {
             let handle = item.focus_handle(cx);

@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! 壳层收口综合集成测试：覆盖扩展菜单栏与子菜单、全量交互式模态闭环、
-//! SaveAs / Close `PromptSaveAs` 宿主钩子、外部拖放、工作区空态打开文件夹与会话序列化。
+//! Shell-closure comprehensive integration tests: the extended menu bar and submenus, full interactive modal loops,
+//! SaveAs / Close `PromptSaveAs` host hooks, external drop, workspace empty-state open-folder, and session serialization.
 
 use crate::common;
 
@@ -244,7 +244,7 @@ fn interactive_modals_dispatch_real_commands_and_cleanup_resources(cx: &mut Test
             ));
             wb.handle_external_conflict_overwrite(window, cx);
 
-            // 编码确认必须与目标条目实际编码一致，模拟非 UTF-8 文档保存确认。
+            // The encoding confirmation must match the target item's actual encoding; simulate a non-UTF-8 document save confirmation.
             doc.lock().expect("doc").encoding = TextEncoding::Legacy("GBK".to_owned());
             wb.open_modal(
                 ModalDialogState::EncodingConversion(EncodingConversionModal {
@@ -314,7 +314,7 @@ fn interactive_modals_dispatch_real_commands_and_cleanup_resources(cx: &mut Test
     )));
 }
 
-/// 宿主请求延迟交付后再推进关闭流程，确保会话快照反映最终保存路径。
+/// Advances the close flow only after host requests are delivered with a delay, ensuring the session snapshot reflects the final save path.
 #[gpui::test]
 fn save_as_close_prompt_drop_and_workspace_open_folder_hooks_work(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -397,7 +397,7 @@ fn save_as_close_prompt_drop_and_workspace_open_folder_hooks_work(cx: &mut TestA
         item
     });
 
-    // 关闭流程先交付对话框请求，再模拟用户选择路径。
+    // The close flow first delivers the dialog request, then simulates the user picking a path.
     visual_cx.run_until_parked();
     visual_cx.update(|window, cx| {
         let req = workbench.update(cx, |wb, cx| wb.request_close_window(window, cx));
@@ -431,8 +431,8 @@ fn save_as_close_prompt_drop_and_workspace_open_folder_hooks_work(cx: &mut TestA
     assert!(commands.contains(&DocumentCommand::CollapseFold));
 }
 
-/// 旧式无 document_diff 外部冲突弹窗必须绑定到弹窗记录的文档/路径，
-/// 焦点切到另一文档后不得向焦点项派发重载/覆盖/另存或把 B 内容写入 A 文件。
+/// The legacy external-conflict dialog without document_diff must bind to the document/path recorded by the dialog;
+/// after focus switches to another document, it must not dispatch reload/overwrite/save-as to the focused item or write B's content into A's file.
 #[gpui::test]
 fn legacy_external_conflict_actions_bind_modal_target_not_focused_item(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -484,7 +484,7 @@ fn legacy_external_conflict_actions_bind_modal_target_not_focused_item(cx: &mut 
         })
     };
 
-    // 1. 重载：只向 A 派发，焦点 B 不得收到命令。
+    // 1. Reload: dispatched only to A; focus-B must not receive the command.
     visual_cx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.open_modal(conflict_modal_a(true), cx);
@@ -512,7 +512,7 @@ fn legacy_external_conflict_actions_bind_modal_target_not_focused_item(cx: &mut 
         "focused B must not receive A's reload command"
     );
 
-    // 2. 覆盖：即使 B 拒绝命令走回退，也不能执行 B 的保存写入 A 路径。
+    // 2. Overwrite: even if B rejects the command and falls back, B's save must not write into A's path.
     item_b
         .state
         .lock()
@@ -549,7 +549,7 @@ fn legacy_external_conflict_actions_bind_modal_target_not_focused_item(cx: &mut 
         "ORIGINAL_B"
     );
 
-    // 3. 另存为：稳定文档身份与仅路径匹配（旧式默认/过期 ID）都绑定 A 而非焦点 B。
+    // 3. Save As: both stable document identity and path-only matching (legacy default/stale IDs) bind to A rather than focus-B.
     let requests = Arc::new(Mutex::new(Vec::<SaveAsPromptRequest>::new()));
     let log = Arc::clone(&requests);
     visual_cx.update(|_window, cx| {
@@ -576,7 +576,7 @@ fn legacy_external_conflict_actions_bind_modal_target_not_focused_item(cx: &mut 
         assert_ne!(request.target_item, item_b.item_id);
     }
 
-    // 4. 找不到目标文档时必须安全拒绝，不得回退到焦点 B。
+    // 4. When the target document cannot be found, the operation must be safely refused instead of falling back to focus-B.
     let stale_path = dir.path().join("missing.md");
     visual_cx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {

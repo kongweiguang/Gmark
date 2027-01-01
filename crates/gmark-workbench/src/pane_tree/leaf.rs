@@ -1,8 +1,8 @@
 // @author kongweiguang
 
-//! 单个叶子窗格内的标签条目 `PaneTabEntry` 与局部标签状态 `PaneLeafState`。
+//! The label entry `PaneTabEntry` within a single pane, along with the local label status `PaneLeafState`.
 //!
-//! 每个标签条目独立持有自己的 `AnyPaneItem` 句柄，使多窗格同文档视图模式互不覆盖。
+//! Each tag entry independently holds its own `AnyPaneItem` handle, ensuring that multiple pane views do not overwrite each other.
 
 use uuid::Uuid;
 
@@ -10,7 +10,7 @@ use crate::contracts::AnyPaneItem;
 
 use super::ids::{PaneError, TabId};
 
-/// 叶子窗格中的一个标签条目；独立持有 `AnyPaneItem` 实例，杜绝跨窗格视图状态广播覆盖。
+/// A tag entry in the pane; independently holding an `AnyPaneItem` instance, preventing overwrite by cross-pane view state broadcasts.
 #[derive(Clone, Debug)]
 pub struct PaneTabEntry {
     pub tab_id: TabId,
@@ -20,7 +20,7 @@ pub struct PaneTabEntry {
 }
 
 impl PaneTabEntry {
-    /// 以 `item.item_id()` 对应的 UUID 作为稳定 `TabId` 构造标签条目。
+    /// Use the UUID corresponding to `item.item_id()` as the stable tag entry for `TabId`.
     #[must_use]
     pub fn from_item(item: AnyPaneItem) -> Self {
         let tab_id = TabId::from_uuid(item.item_id().as_uuid());
@@ -32,7 +32,7 @@ impl PaneTabEntry {
         }
     }
 
-    /// 使用显式 `TabId` 与固定标记构造标签条目（用于会话恢复）。
+    /// Use explicit `TabId` and fixed tags to construct tag entries (for session recovery).
     #[must_use]
     pub fn with_id(tab_id: TabId, item: AnyPaneItem, pinned: bool) -> Self {
         Self {
@@ -44,7 +44,7 @@ impl PaneTabEntry {
     }
 }
 
-/// 单个叶子窗格的局部标签列表与活动标签指针。
+/// The list of local tags and the active tag pointer for a single leaf pane.
 #[derive(Clone, Debug, Default)]
 pub struct PaneLeafState {
     pub(super) tabs: Vec<PaneTabEntry>,
@@ -124,7 +124,7 @@ impl PaneLeafState {
         }
     }
 
-    /// 原地替换指定标签持有的 `AnyPaneItem`，保留原 `TabId`、顺序、固定标记与活动状态。
+    /// Replace the `AnyPaneItem` held by the specified tag with another value. The original `TabId`, order, fixed markers, and active status will remain unchanged.
     pub(super) fn replace_tab_item(
         &mut self,
         tab_id: TabId,
@@ -153,7 +153,7 @@ impl PaneLeafState {
         Some(removed)
     }
 
-    /// 在同一叶子窗格内将指定标签移动到 `target_index` 位置。
+    /// Move the specified tag to the `target_index` position within the same pane.
     pub(super) fn reorder_tab(
         &mut self,
         tab_id: TabId,

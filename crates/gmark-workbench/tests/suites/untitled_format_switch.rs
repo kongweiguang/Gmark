@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 未命名文档格式切换事务引擎、可搜索选择器、SaveAs 扩展名联动与批量替换回归测试。
+//! Untitled-document format-switch transaction engine, searchable picker, SaveAs extension coordination, and batch-replacement regression tests.
 
 #[allow(dead_code)]
 use crate::common;
@@ -25,7 +25,7 @@ use gpui::{AppContext as _, InteractiveElement as _, TestAppContext, px, size};
 use common::init_test_app;
 use fixture::{SwitchablePaneItem, build_factories, make_shared_doc, sel};
 
-/// T04：3 个分屏共享同一未命名文档时原子切换，保留 TabId、顺序、pinned 与独立选区。
+/// T04: atomic switch across 3 splits sharing the same untitled document, preserving TabId, order, pinned state, and independent selections.
 #[gpui::test]
 fn t04_three_split_panes_switch_atomically_preserving_ids_order_pin_and_selections(
     cx: &mut TestAppContext,
@@ -93,7 +93,7 @@ fn t04_three_split_panes_switch_atomically_preserving_ids_order_pin_and_selectio
         (p1, t1, p2, t2, p3, t3, sel1, sel2, sel3)
     });
 
-    // 验证 PaneTree::replace_tab_items 原子保留 pinned 标记、顺序与 recovery_id，且坏目标零变异。
+    // Verify PaneTree::replace_tab_items atomically preserves pinned flags, order, and recovery_id, with zero mutation on bad targets.
     vcx.update(|_window, cx| {
         let mut tree = PaneTree::new();
         let pane = tree.focused_pane();
@@ -174,7 +174,7 @@ fn t04_three_split_panes_switch_atomically_preserving_ids_order_pin_and_selectio
     });
 }
 
-/// T05：第 2 个候选工厂构建失败时全量回滚，旧标签、恢复记录与底层格式零损坏。
+/// T05: when the 2nd candidate factory fails to build, everything rolls back: old tabs, recovery records, and the underlying format suffer zero damage.
 #[gpui::test]
 fn t05_second_candidate_factory_failure_rolls_back_atomically(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -236,7 +236,7 @@ fn t05_second_candidate_factory_failure_rolls_back_atomically(cx: &mut TestAppCo
     });
 }
 
-/// T10：挂起 SaveAs、行内未提交编辑与跨窗口额外租约均应阻止格式切换并给出警告。
+/// T10: a pending SaveAs, uncommitted inline edits, and extra cross-window leases should all block the format switch with a warning.
 #[gpui::test]
 fn t10_blockers_prevent_format_switch_cleanly(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -315,7 +315,7 @@ fn t10_blockers_prevent_format_switch_cleanly(cx: &mut TestAppContext) {
     });
 }
 
-/// T14：选择器打开后目标切换/插件禁用均拒绝执行且给出警告。
+/// T14: after the picker opens, target switching/plugin disabling both refuse execution with a warning.
 #[gpui::test]
 fn t14_stale_picker_target_and_disabled_plugin_are_rejected(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -391,7 +391,7 @@ fn t14_stale_picker_target_and_disabled_plugin_are_rejected(cx: &mut TestAppCont
     });
 }
 
-/// SaveAs 默认文件名应尊重 `suggested_save_extension`（例如 `Untitled.rs` 覆盖 `Untitled.txt`）。
+/// The SaveAs default file name should respect `suggested_save_extension` (e.g. `Untitled.rs` overriding `Untitled.txt`).
 #[gpui::test]
 fn save_as_default_filename_uses_suggested_extension_for_untitled_doc(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -433,7 +433,7 @@ fn save_as_default_filename_uses_suggested_extension_for_untitled_doc(cx: &mut T
     );
 }
 
-/// 可搜索选择器过滤、空态、Space 不误确认、Enter 空列表无副作用、Escape 关闭并恢复焦点。
+/// Searchable picker filtering, empty state, Space not mis-confirming, Enter on an empty list having no side effects, Escape closing and restoring focus.
 #[gpui::test]
 fn searchable_picker_filters_handles_space_empty_enter_and_escape(cx: &mut TestAppContext) {
     init_test_app(cx);

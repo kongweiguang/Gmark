@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 窗口外围 Chrome 模块（标题栏、自绘菜单栏、底部状态栏、命令面板、QuickOpen 与更新浮层）。
+//! The Chrome module surrounding the window (title bar, custom-made menu bar, bottom status bar, command panel, QuickOpen, and update overlay).
 //!
-//! 严格遵守 `AGENTS.md` 与 `DESIGN.md`：
-//! - 共享文档状态只经 `ChromeSnapshot` 汇入底部状态栏，绝不在 Tab 栏与编辑正文之间增加任何常驻条；
-//! - 命令面板与 QuickOpen 输入框彻底使用 `gmark-ui::text::TextInput`（零 `Block` 依赖）；
-//! - 命令可用性 100% 依据当前焦点 `PaneItemHandle::capabilities(cx)` 实时判定，关闭后恢复原焦点（BUG-06）；
-//! - 全部表面与浮层经 `WorkbenchThemeTokens::material` 解析，零裸色且全部 `svg()` 显式 `.text_color(...)`。
+//! Strictly follow `AGENTS.md` and `DESIGN.md`:
+//! - The status of shared documents is only displayed in the bottom status bar via `ChromeSnapshot`. No permanent elements are added between the tab bar and the edited text.
+//! - The command panel and QuickOpen input fields now fully utilize `gmark-ui::text::TextInput` (no reliance on `Block`);
+//! - Command availability is 100%. It is determined in real time based on the current focus `PaneItemHandle::capabilities(cx)`. The original focus will be restored after the command is disabled (BUG-06).
+//! - All surfaces and the overlay have been parsed using `WorkbenchThemeTokens::material`; there are no bare colors, and all elements are explicitly marked as `.text_color(...)` using `svg()`.
 
 pub mod command_palette;
 pub mod command_palette_catalog;
@@ -105,7 +105,7 @@ pub use update_panel::{
     update_panel_surface_style,
 };
 
-/// 状态栏冲突入口的只读快照；渲染时绑定原文档，不随点击瞬间焦点漂移。
+/// The read-only snapshot at the status bar conflict entry; it is bound to the original document during rendering, and does not change focus instantaneously when clicked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictIndicator {
     pub document_id: gmark_document_runtime::DocumentId,
@@ -116,22 +116,23 @@ pub struct ConflictIndicator {
     pub kind: crate::overlay::ConflictChooserKind,
 }
 
-/// 底部状态栏类型/语言按钮的交互语义（由宿主依据文档落盘状态与共享句柄能力统一解析）。
+/// The interaction semantics of the type/language button at the bottom status bar (parsed by the host based on the document persistence to disk status and the ability to share handles).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LanguageControl {
-    /// 静态只读标签（已保存复合文档、强制只读、非文本媒体、工具页）。
+    /// Static read-only tags (compound documents that have been saved, forced to read-only mode, non-text media files, and tool pages).
     #[default]
     Static,
-    /// 源码语法高亮语言选择器（仅已保存 `PLAIN_TEXT` 或无共享句柄的旧源码插件）。
+    /// Source code syntax highlighting language selector (only available for source code plugins that have saved `PLAIN_TEXT` or do not have shared handles).
     SourceLanguage,
-    /// 未命名可编辑文本的统一文档类型 + 源码语言切换器。
+    /// A unified document type for unnamed editable text + a source language switcher.
     UntitledDocument,
 }
 
-/// 解析底部状态栏类型/语言按钮的生效交互语义。
+/// Analyze the effective interaction semantics of the type/language button in the status bar at the bottom.
 ///
-/// 宿主显式写入 `language_control` 时优先采用；旧快照或单测仅设置
-/// `status_bar.can_pick_language = true` 时平滑回退为 `SourceLanguage`。
+/// When the host explicitly writes `language_control`, it will be prioritized. When old snapshots
+/// or unit tests only set `status_bar.can_pick_language = true`, it will smoothly fallback to
+/// `SourceLanguage`.
 #[must_use]
 pub fn effective_language_control(snapshot: &ChromeSnapshot) -> LanguageControl {
     if snapshot.language_control != LanguageControl::Static {
@@ -143,7 +144,7 @@ pub fn effective_language_control(snapshot: &ChromeSnapshot) -> LanguageControl 
     }
 }
 
-/// 每一帧从当前焦点窗格汇聚出的只读 Chrome 视图模型。
+/// The read-only Chrome view model that is gathered from the current focus pane at each frame.
 #[derive(Clone, Debug, Default)]
 pub struct ChromeSnapshot {
     pub focused_pane: Option<PaneId>,
@@ -152,34 +153,35 @@ pub struct ChromeSnapshot {
     pub title: SharedString,
     pub dirty: bool,
     pub capabilities: DocumentCapabilities,
-    /// 当前焦点文档通过 `PaneItemHandle::available_modes` 声明的全部可用视图模式（供底部模式选择器动态渲染）。
+    /// The current focus document supports all available view modes declared by `PaneItemHandle::available_modes` (used for dynamic rendering of the bottom mode selector).
     pub available_modes: Vec<DocumentModeOption>,
-    /// 当前焦点文档通过 `PaneItemHandle::active_mode` 声明的强类型当前视图模式。
+    /// The current focus document uses the strongly typed current view mode declared by `PaneItemHandle::active_mode`.
     pub active_mode: Option<DocumentMode>,
     pub status_bar: StatusBarContribution,
     pub outline: OutlineContribution,
-    /// 当前焦点文档在窗口内同时打开的视图总数（>1 时仅显示在底部状态栏）。
+    /// The total number of views of the currently focused document that are open within the window (only displayed in the bottom status bar when there are more than 1 views).
     pub shared_views_for_focused_document: usize,
     pub pane_count: usize,
     pub notice: Option<(NoticeLevel, SharedString)>,
-    /// 右下角视图模式选择器（`StatusPicker("view_mode")`）当前是否处于展开态；
-    /// 打开时状态栏模式按钮禁止挂载 hover tooltip，避免与浮层底边重叠。
+    /// Whether the view mode selector in the bottom right corner (`StatusPicker("view_mode")`) is
+    /// in expanded mode. When it is enabled, the status bar mode button prevents the hover tooltip
+    /// from being displayed on the mount, to avoid overlapping with the bottom edge of the overlay.
     pub mode_picker_open: bool,
-    /// 文档类型/源码语言选择器当前是否处于展开态；打开时抑制语言按钮 tooltip 避免遮挡底部行。
+    /// Whether the document type/source language selector is expanded currently; when expanded, the language button tooltip is hidden to avoid covering the bottom row.
     pub language_picker_open: bool,
-    /// 底部状态栏类型/语言按钮的交互语义；默认 `Static`，兼容仅设置 `can_pick_language` 的旧快照。
+    /// Interactions for the type/language button in the bottom status bar; by default, it is set to `Static`. Only old snapshots that are compatible with this setting can be used.
     pub language_control: LanguageControl,
-    /// 当前帧左侧工作区侧栏的实际有效可见态（`<900px` 临时收起抽屉时为 `Some(false)`，不篡改停靠偏好）。
+    /// The actual visible state of the sidebar in the workspace on the left side of the current frame (`<900px` is `Some(false)` when the drawer is temporarily closed; docking preferences are not altered).
     pub effective_workspace_sidebar_open: Option<bool>,
-    /// 当前帧右侧文档大纲侧栏的实际有效可见态（`<900px` 临时收起抽屉时为 `Some(false)`，不篡改停靠偏好）。
+    /// The actual visible state of the outline column on the right side of the current frame (`<900px` is set to `Some(false)` when the drawer is temporarily closed; docking preferences are not altered).
     pub effective_document_sidebar_open: Option<bool>,
-    /// 当前焦点文档在冲突宿主内存状态中的外部冲突指示；无冲突或未安装宿主为 None。
+    /// The current focus document indicates external conflicts in the conflicting host memory state; there are no conflicts or the host is not installed, denoted as None.
     pub focused_conflict: Option<ConflictIndicator>,
 }
 
-/// 窗口级 Chrome 插槽，向 `Workbench` 注入标题栏、底部状态栏与右侧文档大纲侧栏。
+/// Window-level Chrome slot, injecting the title bar, bottom status bar, and right-side document outline sidebar into `Workbench`.
 pub trait WorkbenchChromeSlot {
-    /// 渲染可选顶部窗口标题栏/工具栏。
+    /// The render can be selected from the top window title bar/toolbar.
     fn render_titlebar(
         &self,
         _snapshot: &ChromeSnapshot,
@@ -189,7 +191,7 @@ pub trait WorkbenchChromeSlot {
         None
     }
 
-    /// 渲染可选底部状态栏（共享文档状态唯一落位）。
+    /// The status bar at the bottom can be rendered as an option (the shared document status is uniquely displayed there).
     fn render_status_bar(
         &self,
         _snapshot: &ChromeSnapshot,
@@ -199,7 +201,7 @@ pub trait WorkbenchChromeSlot {
         None
     }
 
-    /// 渲染可选右侧文档大纲/检视器侧栏。
+    /// The outline of the document on the right side or the sidebar in the viewer can be selected for rendering.
     fn render_document_sidebar(
         &self,
         _snapshot: &ChromeSnapshot,
@@ -209,7 +211,7 @@ pub trait WorkbenchChromeSlot {
         None
     }
 
-    /// 按 `Workbench` 本帧分配的有效宽度渲染文档侧栏；默认委托原方法保持既有插槽兼容。
+    /// Render the document sidebar with the effective width allocated for this frame according to `Workbench`; by default, the original method is used to maintain compatibility with existing slots.
     fn render_document_sidebar_with_width(
         &self,
         snapshot: &ChromeSnapshot,
@@ -220,8 +222,9 @@ pub trait WorkbenchChromeSlot {
         self.render_document_sidebar(snapshot, window, cx)
     }
 
-    /// 当插槽已挂载专用瞬态浮层视图（如 `CommandPaletteView` / `QuickOpenView`）时，
-    /// 由插槽接管该瞬态浮层的唯一渲染；返回 `Some` 时 `Workbench` 绝不再绘制回退 `OverlayStack` 面板。
+    /// When the slot is mounted with a dedicated overlay view (such as `CommandPaletteView` /
+    /// `QuickOpenView`), the slot will handle the rendering of that overlay view exclusively. When
+    /// returning to `Some`, `Workbench` will never redraw the `OverlayStack` panel again.
     fn render_transient_overlay(
         &self,
         _transient: &TransientOverlayState,
@@ -231,36 +234,36 @@ pub trait WorkbenchChromeSlot {
         None
     }
 
-    /// 返回当前文档侧栏宽度（供 `WorkspaceSession` 持久化）。
+    /// Returns the width of the current document sidebar (for persistence by `WorkspaceSession`).
     fn document_sidebar_width(&self) -> Option<f32> {
         None
     }
 
-    /// 调整右侧文档导航侧栏宽度（供左侧 6px 拖拽手柄调用）。
+    /// Adjust the width of the right-side document navigation sidebar (used for calling the 6px drag handle on the left side).
     fn set_document_sidebar_width(&mut self, _width: f32) {}
 
-    /// 返回当前文档侧栏是否处于停靠打开状态。
+    /// Returns whether the sidebar of the current document is in the expanded state.
     fn document_sidebar_open(&self) -> Option<bool> {
         None
     }
 
-    /// 返回是否在窗格标签栏右侧显示可选的快捷工具按钮（默认关闭，仅保留 `+` 与拆分窗格）。
+    /// Whether optional quick tool buttons are displayed on the right side of the tab bar in the pane (disabled by default, only `+` and split panes are retained).
     fn show_tab_bar_actions(&self, _cx: &App) -> bool {
         false
     }
 
-    /// 响应窗口级 `Escape` 键关闭当前可见的更新浮层；未打开或未挂载更新浮层时返回 `false`。
+    /// Respond to the overlay `Escape` key to close the currently visible update overlay; return `false` if the update overlay is not enabled or mounted.
     fn dismiss_update_panel(&self, _window: &mut Window, _cx: &mut App) -> bool {
         false
     }
 
-    /// 返回当前窗口可用的最近打开文件列表快照（供空态欢迎页复用，默认空）。
+    /// Returns a list of the most recently opened files available in the current window (used for reuse in the welcome page when it is empty; default is empty).
     fn recent_files(&self, _cx: &App) -> Vec<std::path::PathBuf> {
         Vec::new()
     }
 }
 
-/// 默认无 Chrome 空实现，供无头单测与最小工作台壳启动使用。
+/// By default, there is no Chrome implementation available. It is used for headless unit testing and starting the minimum workbench shell.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoopChromeSlot;
 

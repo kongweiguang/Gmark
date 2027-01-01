@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 状态栏选择器图标映射与激活项匹配逻辑（从 `overlay/render.rs` 拆分以保持单文件简洁）。
+//! Logic for matching the icons in the status bar selector with the activated items (split from `overlay/render.rs` to keep the single-file structure concise).
 
 use gmark_ui::i18n::I18nStrings;
 
@@ -9,7 +9,7 @@ const MODE_SOURCE_ICON: &str = "icon/ui/source.svg";
 const MODE_SPLIT_ICON: &str = "icon/ui/split.svg";
 const MODE_PREVIEW_ICON: &str = "icon/ui/preview.svg";
 
-/// 返回视图模式选择器候选项对应的 15px 矢量图标路径。
+/// Returns the 15px vector icon path corresponding to the selected option in the view mode selector.
 #[must_use]
 pub fn mode_picker_icon_for_item_id(item_id: &str) -> &'static str {
     match item_id {
@@ -20,7 +20,7 @@ pub fn mode_picker_icon_for_item_id(item_id: &str) -> &'static str {
     }
 }
 
-/// 判断底部状态栏弹出选择器的候选项是否对应当前激活视图模式或换行符（兼容中英文本地化模式文案）。
+/// Determine whether the options displayed in the status bar correspond to the currently active view mode or line wrap (compatible with Chinese-English text localization mode).
 pub fn is_status_picker_entry_active(
     category: &str,
     item_id: &str,

@@ -1,11 +1,13 @@
 // @author kongweiguang
 
-//! 外部冲突确认小框：标题说明冲突类别，正文只保留文件名与“编辑已保留”，
-//! 左侧“更多选项”折叠破坏性动作，右侧“取消 / 查看差异”保持默认主操作清晰。
+//! External-confirmation dialog: the title states the conflict kind, the body keeps only the file name and
+//! "edits kept", "More options" on the left folds away destructive actions, and "Cancel / View Diff" on the
+//! right keeps the default primary action clear.
 //!
-//! 小框只消费冻结的原文档目标快照，不查询当前焦点或执行磁盘 IO；所有动作经
-//! `ConflictChooserAction` 回到工作台按绑定目标复核后再调用冲突宿主端口。
-//! 使用窗口唯一模态焦点生命周期，保证默认焦点、Tab/Enter/Esc 与鼠标一致。
+//! The dialog consumes only the frozen original-document target snapshot; it never queries current focus or
+//! performs disk IO. All actions return through `ConflictChooserAction` to the workbench, which re-checks the
+//! bound target before calling the conflict host port. Uses the window's unique modal focus lifecycle so default
+//! focus, Tab/Enter/Esc, and the mouse stay consistent.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -27,19 +29,19 @@ use super::modal_focus::{ModalFocusControl, ModalFocusState, modal_button, modal
 use super::render::OverlayRenderCallbacks;
 use super::render_modals::ModalActionCallback;
 
-/// 小框宽度：容纳标题、两行说明与两组紧凑动作，窄窗由 `Dialog` 自动收窄。
+/// Dialog width: accommodates the title, two lines of explanation, and two compact action groups; `Dialog` narrows it automatically in small windows.
 pub(crate) const CONFLICT_CHOOSER_WIDTH: f32 = 400.0;
-/// 正文文件名最大字符数：超出时省略并保留完整路径 tooltip，避免长文件名挤压说明与操作。
+/// Maximum character count for the file name in the body; longer names are elided while the full path stays in the hover tooltip, preventing long names from crowding the explanation and actions.
 const MAX_CHOOSER_NAME_CHARS: usize = 44;
 
-/// 冲突类别：只区分外部修改与外删，外删不提供无效的差异比较入口。
+/// Conflict kind: distinguishes only external modification from external deletion; external deletion offers no invalid diff-comparison entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConflictChooserKind {
     Modified,
     Deleted,
 }
 
-/// 打开小框时冻结的原文档目标；之后焦点切换或切换标签都不改变这些字段。
+/// Original-document target frozen when the dialog opens; later focus changes or tab switches never alter these fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictChooserTarget {
     pub document_id: DocumentId,
@@ -51,11 +53,11 @@ pub struct ConflictChooserTarget {
     pub kind: ConflictChooserKind,
     pub document_revision: DocumentRevision,
     pub disk_identity: Option<FileIdentity>,
-    /// 关闭/退出流程触发的小框必须让取消中止原关闭流程，而不是只收起浮层。
+    /// A dialog triggered by the close/exit flow must let Cancel abort that original flow instead of only dismissing the overlay.
     pub close_flow: bool,
 }
 
-/// 需要二次确认的破坏性动作；确认文案按类别生成，避免用户误触覆盖或丢失本地编辑。
+/// Destructive actions requiring a second confirmation; confirmation copy is generated per kind to prevent accidental overwrites or loss of local edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConflictConfirmKind {
     UseDisk,
@@ -63,7 +65,7 @@ pub enum ConflictConfirmKind {
     Recreate,
 }
 
-/// 小框内的全部用户动作；工作台只接受来自当前冻结目标的动作。
+/// All user actions inside the dialog; the workbench only accepts actions coming from the currently frozen target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConflictChooserAction {
     Cancel,
@@ -77,7 +79,8 @@ pub enum ConflictChooserAction {
     Confirm,
 }
 
-/// 小框对应的后台/交互状态：Checking 准备目标（可取消），Working 已进入路径选择或写盘（禁止取消）。
+/// Background/interaction state of the dialog: `Checking` is preparing the target (cancellable), `Working` has
+/// entered path selection or writing (cancellation forbidden).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConflictChooserActivity {
     Ready,
@@ -85,7 +88,7 @@ pub enum ConflictChooserActivity {
     Working,
 }
 
-/// 冲突确认小框的窗口级模态载荷；状态可变但目标绑定保持冻结。
+/// Window-level modal payload for the conflict-confirmation dialog; state is mutable while the target binding stays frozen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictChooserModal {
     pub target: ConflictChooserTarget,
@@ -96,7 +99,7 @@ pub struct ConflictChooserModal {
 }
 
 impl ConflictChooserModal {
-    /// 创建主操作态小框；默认折叠更多选项，首次保存不直接暴露破坏性入口。
+    /// Creates the dialog in primary-action state; more options are collapsed by default so the first save does not expose destructive entries directly.
     #[must_use]
     pub fn new(target: ConflictChooserTarget) -> Self {
         Self {
@@ -108,30 +111,30 @@ impl ConflictChooserModal {
         }
     }
 
-    /// 设置后台状态；保留冻结目标、确认上下文与错误文本，由完成回调决定清除或替换。
+    /// Sets the background state; preserves the frozen target, confirmation context, and error text, leaving clearing or replacement to the completion callback.
     pub fn set_activity(&mut self, activity: ConflictChooserActivity) {
         self.activity = activity;
     }
 
-    /// 只有 Ready 状态接受非取消动作，防止双击与后台任务重入。
+    /// Only the `Ready` state accepts non-cancel actions, preventing double clicks and re-entry of background tasks.
     #[must_use]
     pub fn is_ready(&self) -> bool {
         self.activity == ConflictChooserActivity::Ready
     }
 
-    /// Working 正在选路或写盘，禁止关闭模态以免取消与暗中继续写盘混淆。
+    /// `Working` is selecting a path or writing; dismissing the modal is forbidden so cancel cannot be confused with a hidden ongoing write.
     #[must_use]
     pub fn blocks_dismiss(&self) -> bool {
         self.activity == ConflictChooserActivity::Working
     }
 
-    /// 外删没有可打开的差异页，主动作改为另存副本并省略无效入口。
+    /// External deletion has no diff page to open, so the primary action becomes "save a copy" and invalid entries are omitted.
     #[must_use]
     pub fn is_deleted(&self) -> bool {
         self.target.kind == ConflictChooserKind::Deleted
     }
 
-    /// 展开或收起更多选项；确认阶段禁止折叠，避免丢失当前确认上下文。
+    /// Expands or collapses more options; collapsing is forbidden during the confirmation phase to avoid losing the current confirmation context.
     pub fn toggle_more(&mut self) {
         if self.confirm.is_some() {
             return;
@@ -140,26 +143,26 @@ impl ConflictChooserModal {
         self.error = None;
     }
 
-    /// 进入小框内二次确认；冻结目标的修订与磁盘身份保持不变。
+    /// Enters second confirmation inside the dialog; the frozen target's revision and disk identity stay unchanged.
     pub fn request_confirm(&mut self, kind: ConflictConfirmKind) {
         self.more_open = true;
         self.confirm = Some(kind);
         self.error = None;
     }
 
-    /// 从确认阶段返回更多选项；清掉旧错误，允许重新选择动作。
+    /// Returns from the confirmation phase to more options; clears the old error and allows choosing a different action.
     pub fn back(&mut self) {
         self.confirm = None;
         self.error = None;
     }
 
-    /// 展示失败或过期提示；保留当前阶段与目标，便于原地重试或返回。
+    /// Displays a failure or staleness message; keeps the current phase and target so the user can retry in place or go back.
     pub fn set_error(&mut self, message: impl Into<SharedString>) {
         self.error = Some(message.into());
     }
 }
 
-/// 关闭含未保存比较草稿范围时的小确认载荷；确认后由工作台走正常关闭门禁。
+/// Small-confirmation payload when closing a scope containing an unsaved comparison draft; after confirmation the workbench runs the normal close gate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictDraftCloseModal {
     pub scope: CloseTargetScope,
@@ -168,7 +171,7 @@ pub struct ConflictDraftCloseModal {
     pub draft_count: usize,
 }
 
-/// 小框后台状态短文案：沿用工作台短标签本地化方式，不新增语言键，保持与既有键集一致。
+/// Short background-state copy for the dialog: reuses the workbench's short-label localization style without adding new language keys, keeping the existing key set intact.
 fn chooser_busy_label(activity: ConflictChooserActivity, strings: &I18nStrings) -> SharedString {
     let zh = crate::i18n::is_chinese_strings(strings);
     match activity {
@@ -184,7 +187,7 @@ fn chooser_busy_label(activity: ConflictChooserActivity, strings: &I18nStrings) 
     }
 }
 
-/// 返回用于正文展示的有界文件名；极长名称省略但完整路径仍保留在悬停 tooltip。
+/// Returns a bounded file name for the body; extremely long names are elided while the full path remains in the hover tooltip.
 fn display_name(data: &ConflictChooserModal, strings: &I18nStrings) -> String {
     let name = data.target.display_name.trim();
     if name.is_empty() {
@@ -201,7 +204,7 @@ fn display_name(data: &ConflictChooserModal, strings: &I18nStrings) -> String {
     }
 }
 
-/// 标题只区分修改/外删；正文用自然中文完整说明文件名、当前状态和编辑已保留。
+/// The title only distinguishes modified/deleted; the body states the file name, current state, and that edits are kept in natural copy.
 fn chooser_title_and_body(
     data: &ConflictChooserModal,
     strings: &I18nStrings,
@@ -230,7 +233,7 @@ fn chooser_title_and_body(
     }
 }
 
-/// 确认阶段短标题、后果说明与确认按钮文本；明确区分重载、覆盖和重建。
+/// Short title, consequence explanation, and confirm-button text for the confirmation phase; clearly distinguishes reload, overwrite, and recreate.
 fn confirm_copy(
     data: &ConflictChooserModal,
     kind: ConflictConfirmKind,
@@ -301,11 +304,11 @@ fn confirm_copy(
     }
 }
 
-/// 小框动作分发闭包别名，避免多处重复复杂 trait 类型。
+/// Dialog action-dispatch closure alias, avoiding repetition of complex trait types across multiple sites.
 type ConflictDispatch = Rc<dyn Fn(ConflictChooserAction, &mut Window, &mut App)>;
 
-/// 构造带统一焦点生命周期的小框动作按钮；动作只经调用方处理器派发。
-// 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
+/// Builds a dialog action button with the unified focus lifecycle; actions are only dispatched through the caller's handler.
+// Reason: the call boundary needs state and context passed separately; remove once the parameters converge into a stable context object.
 #[allow(clippy::too_many_arguments)]
 fn action_button(
     id: &'static str,
@@ -331,8 +334,9 @@ fn action_button(
     )
 }
 
-/// 构造左对齐紧凑菜单行；与普通模态按钮共享焦点句柄、焦点环与 Enter/Space 单次激活。
-// 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
+/// Builds a left-aligned compact menu row; shares focus handles, focus ring, and single Enter/Space activation with
+/// ordinary modal buttons.
+// Reason: the call boundary needs state and context passed separately; remove once the parameters converge into a stable context object.
 #[allow(clippy::too_many_arguments)]
 fn menu_action_button(
     id: &'static str,
@@ -360,7 +364,7 @@ fn menu_action_button(
     )
 }
 
-/// 渲染外部冲突确认小框；默认焦点由 `ModalDialogState` 绑定到“查看差异/另存副本”。
+/// Renders the external-conflict confirmation dialog; `ModalDialogState` binds the default focus to "View Diff / Save Copy".
 pub(super) fn render_conflict_chooser_dialog(
     data: &ConflictChooserModal,
     callbacks: &mut OverlayRenderCallbacks,
@@ -478,8 +482,9 @@ pub(super) fn render_conflict_chooser_dialog(
         );
     }
 
-    // 更多选项改为左对齐紧凑菜单行：统一 30px 行高、全宽悬浮/焦点表面与左对齐文案，
-    // 外删只保留有效的重建/安全关闭，不展示禁用或无效入口。
+    // More options are left-aligned compact menu rows: uniform 30px row height, full-width hover/focus surface,
+    // and left-aligned copy; external deletion keeps only valid recreate/safe-close entries, showing no disabled or
+    // invalid ones.
     if confirm_action.is_none() && data.more_open && ready {
         let mut options = div()
             .id("wb-conflict-chooser-more-panel")
@@ -600,8 +605,8 @@ pub(super) fn render_conflict_chooser_dialog(
                 more_handler(ConflictChooserAction::ToggleMore, window, cx);
             },
         );
-        // 先注册取消再注册主操作，使 ModalFocusState 的 Tab 顺序严格匹配视觉顺序
-        // （左更多 -> 右取消 -> 主操作），避免 Shift+Tab 跳过取消。
+        // Register Cancel before the primary action so ModalFocusState's Tab order strictly matches the visual
+        // order (left More -> right Cancel -> primary action), preventing Shift+Tab from skipping Cancel.
         let cancel_button = action_button(
             "wb-conflict-chooser-cancel",
             strings.shell.conflict_chooser_cancel.clone(),
@@ -660,7 +665,7 @@ pub(super) fn render_conflict_chooser_dialog(
         .into_any_element()
 }
 
-/// 渲染关闭未保存比较草稿的小确认框；默认焦点在“继续编辑”，确认才按正常关闭继续。
+/// Renders the small confirmation dialog for closing an unsaved comparison draft; default focus is on "keep editing", and only confirming continues with the normal close.
 pub(super) fn render_conflict_draft_close_dialog(
     data: &ConflictDraftCloseModal,
     callbacks: &mut OverlayRenderCallbacks,

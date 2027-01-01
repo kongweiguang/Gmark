@@ -86,10 +86,11 @@ pub fn resolve_status_picker_width(
     desired.min((viewport_width - STATUS_PICKER_VIEWPORT_GUTTER).max(1.0))
 }
 
-/// 计算可滚动状态栏选择器列表的最大高度。
+/// Calculate the maximum height of the scrollable status bar selector list.
 ///
-/// 需预留顶部标题栏、标签栏、底部状态栏及可选标题/搜索框高度，
-/// 避免矮窗口（如 962×630）中浮层卡片向上溢出并遮挡标题栏或标签栏。
+/// It is necessary to reserve the space for the top tab bar, tab bar, bottom status bar, and
+/// optional heading/search box, to prevent the overlay cards from overflowing upwards in shorter
+/// windows (such as 962×630), thereby covering the tab bar or heading.
 fn resolve_status_picker_max_list_height(
     viewport_height: Option<f32>,
     status_bar_height: f32,
@@ -279,7 +280,7 @@ pub(super) fn render_generic_status_picker(
             row = row.on_click(move |_, window, cx| handler(command.clone(), window, cx));
         }
 
-        // 将分段标题放在选项外层包裹容器内，确保直接子元素下标与 scroll_to_item(index) 严格 1:1 对齐。
+        // Place the subheading within the outer container of the options, ensuring that the subscript of the direct child element is strictly aligned with scroll_to_item(index) in a 1:1 ratio.
         let wrapper = div()
             .id(("wb-status-picker-row", index))
             .debug_selector(move || format!("wb-status-picker-item-{index}"))

@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! 未命名文档同格式语言切换、多窗格恢复重绑定与租约回滚回归测试。
+//! Regression tests for same-format language switching of untitled documents, multi-pane recovery rebinding, and lease rollback.
 
 use super::*;
 
-/// 同格式快速路径：`PLAIN_TEXT` 切换源码语言与切回纯文本不触发重建，且仅由工作台提交一次规范恢复元数据。
+/// Same-format fast path: switching `PLAIN_TEXT` source language and back to plain text does not trigger a rebuild, and the workbench commits canonical recovery metadata exactly once.
 #[gpui::test]
 fn same_format_fast_path_updates_language_without_rebuilding_views(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -72,7 +72,7 @@ fn same_format_fast_path_updates_language_without_rebuilding_views(cx: &mut Test
     });
 }
 
-/// 显式选择已被自动检测的语言（如 shebang Python）不得被跳过，必须锁定 `manual = true` 并写入恢复记录。
+/// Explicitly selecting an auto-detected language (e.g. shebang Python) must not be skipped; it must lock `manual = true` and write the recovery record.
 #[gpui::test]
 fn explicitly_selecting_auto_detected_language_marks_manual(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -124,7 +124,7 @@ fn explicitly_selecting_auto_detected_language_marks_manual(cx: &mut TestAppCont
     });
 }
 
-/// 多分屏同格式切换仅提交一次恢复重绑定，且重绑定失败时全量回滚所有窗格语言与手动位。
+/// Same-format switching across multiple splits commits the recovery rebind exactly once, and on rebind failure all panes' languages and manual bits fully roll back.
 #[gpui::test]
 fn multi_pane_same_format_switch_commits_once_and_rolls_back_on_failure(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -229,7 +229,7 @@ fn multi_pane_same_format_switch_commits_once_and_rolls_back_on_failure(cx: &mut
     });
 }
 
-/// 跨格式切换在恢复重绑定失败后必须同步归还候选租约，使紧接着的重试不会误报跨窗口阻塞。
+/// After a cross-format switch fails during recovery rebinding, candidate leases must be returned synchronously so an immediate retry does not falsely report a cross-window block.
 #[gpui::test]
 fn cross_format_rollback_releases_leases_for_immediate_retry(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -254,7 +254,7 @@ fn cross_format_rollback_releases_leases_for_immediate_retry(cx: &mut TestAppCon
         });
     });
 
-    // 第一次切换在 commit_recovery_format_rebind 阶段失败，必须释放候选租约并回滚底层格式。
+    // The first switch fails at the commit_recovery_format_rebind stage and must release the candidate lease and roll back the underlying format.
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {
             assert_eq!(
@@ -273,7 +273,7 @@ fn cross_format_rollback_releases_leases_for_immediate_retry(cx: &mut TestAppCon
         "failed cross-format rollback must release candidate lease synchronously"
     );
 
-    // 立即重试必须成功，绝不能因 GPUI 延后回收误报「已在其他窗口打开」。
+    // The immediate retry must succeed, never falsely reporting "already open in another window" due to GPUI's deferred reclamation.
     fail_commit.store(false, Ordering::Release);
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {

@@ -70,8 +70,8 @@ pub(crate) struct InstanceRequest {
 }
 
 impl InstanceRequest {
-    /// UI 完成接收后才回传结果，避免 IPC 客户端把“进入队列”误认为“已处理”。
-    // 原因：只有 GPUI 回调成功返回，转发方才可以安全结束本次启动请求。
+    /// The UI will only send the result after it has completed receiving the data. This prevents the IPC client from misunderstanding the message "Entered Queue" as meaning that the request has been processed.
+    // Reason: Only when the GPUI callback is successful can the forwarding party safely terminate this startup request.
     pub(crate) fn respond(self, accepted: bool) {
         let _ = self.acknowledgement.send(accepted);
     }
@@ -140,8 +140,9 @@ impl Drop for ActiveConnectionGuard {
 }
 
 pub(crate) fn acquire(paths: &[PathBuf]) -> anyhow::Result<InstanceLaunch> {
-    // 运行时根目录承载敏感的实例锁；不能回退到配置目录，也不能读取旧验收
-    // 环境变量，否则验收实例会与真实进程共享锁语义。
+    // The root directory during runtime carries sensitive instance locks; it cannot be returned to
+    // the configuration directory, nor can old acceptance environment variables be read. Otherwise,
+    // the acceptance instance will share the lock semantics with the actual process.
     let dirs = AppDirs::from_system()?;
     dirs.ensure_runtime_root()?;
     let installation_id = load_or_create_installation_id_with_dirs(&dirs)?;
@@ -149,11 +150,12 @@ pub(crate) fn acquire(paths: &[PathBuf]) -> anyhow::Result<InstanceLaunch> {
     acquire_with_paths(&dirs.instance_lock_file(), &socket_path, paths)
 }
 
-/// 为当前安装解析稳定的 AF_UNIX 套接字路径。
+/// Returns the path of the AF_UNIX socket used for resolving addresses. This path is currently installed and configured properly.
 ///
-/// 优先使用 `runtime_root`；若用户目录过长超出平台 `sun_path` 字节上限，则确定性
-/// 回退到系统临时目录并继续沿用按 `installation_id` 哈希隔离的文件名，避免长家目录
-/// 启动失败且不与其他安装实例冲突。
+/// Prefer to use `runtime_root`; if the user directory is too long and exceeds the platform's
+/// `sun_path` byte limit, it will be definitely redirected to the system's temporary directory. The
+/// filenames isolated by `installation_id` hash will continue to be used to avoid startup failures
+/// due to long directories, and to prevent conflicts with other installation instances.
 fn instance_socket_path(
     runtime_root: &Path,
     installation_id: uuid::Uuid,
@@ -161,7 +163,7 @@ fn instance_socket_path(
     instance_socket_path_with_fallback(runtime_root, &std::env::temp_dir(), installation_id)
 }
 
-/// 在给定运行目录与回退临时目录之间选择满足 `SUN_LEN` 约束的确定性套接字路径。
+/// Select a deterministic socket path that satisfies the `SUN_LEN` constraint between the given running directory and the fallback temporary directory.
 fn instance_socket_path_with_fallback(
     runtime_root: &Path,
     fallback_root: &Path,
@@ -282,7 +284,7 @@ fn acquire_with_paths(
     }
 }
 
-/// 移除残留套接字文件（缺失时忽略），供主实例持锁后清理上次异常退出遗留端点。
+/// Removes any remaining socket files (ignores those that are missing). This is necessary so that the main instance can clean up the endpoints left behind after an abnormal exit.
 fn remove_stale_socket(socket_path: &Path) -> anyhow::Result<()> {
     match std::fs::remove_file(socket_path) {
         Ok(()) => Ok(()),
@@ -562,8 +564,8 @@ fn next_request_id() -> u64 {
     if nonce == 0 { sequence } else { nonce }
 }
 
-/// 只保留最近一小段已接受请求，既能去重重试又不会让常驻进程无界增长。
-// 原因：IPC 请求可能无限到达，去重状态必须有明确的内存上限。
+/// Only the most recently accepted requests are retained. This approach not only reduces the number of duplicate requests, but also prevents the resident process from growing indefinitely.
+// Reason: IPC requests may be sent indefinitely, so the deduplicate state must have a clear memory limit.
 fn remember_completed_request(
     completed_ids: &mut HashSet<u64>,
     completed_order: &mut VecDeque<u64>,

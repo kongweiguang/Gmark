@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! 工作区侧栏全文搜索与跨文件替换端到端 GPUI 集成测试：
-//! 验证分组渲染、确认条保护、干净标签自动 `reload_from_disk`、脏标签绝不覆写与 UI 控件布局。
+//! End-to-end GPUI integration tests for workspace sidebar full-text search and cross-file replacement:
+//! verifying grouped rendering, confirmation-bar protection, automatic `reload_from_disk` for clean tabs, never overwriting dirty tabs, and UI control layout.
 
 use crate::common;
 
@@ -314,7 +314,7 @@ fn workspace_replace_reloads_open_clean_tabs_skips_dirty_tabs_and_renders_contro
         (sidebar, clean_item, dirty_item)
     });
 
-    // 切到搜索页，展开替换与过滤区，执行检索。
+    // Switch to the search page, expand the replace and filter sections, and run the search.
     visual_cx.update(|_window, cx| {
         sidebar.update(cx, |view, cx| {
             view.set_active_tab(WorkspaceSidebarTab::Search, cx);
@@ -337,7 +337,7 @@ fn workspace_replace_reloads_open_clean_tabs_skips_dirty_tabs_and_renders_contro
     assert!(visual_cx.debug_bounds("wb-search-filters-row").is_some());
     assert!(visual_cx.debug_bounds("wb-search-summary").is_some());
 
-    // 点击 Replace All 仅生成待确认计划，绝不直接改盘。
+    // Clicking Replace All only produces a pending-confirmation plan, never touching the disk directly.
     visual_cx.update(|_window, cx| {
         let groups = sidebar.read(cx).search_groups().len();
         assert_eq!(groups, 3);
@@ -364,7 +364,7 @@ fn workspace_replace_reloads_open_clean_tabs_skips_dirty_tabs_and_renders_contro
         assert_eq!(plan.skipped_dirty.len(), 1);
     });
 
-    // 确认替换：原子落盘 + 重载干净标签 + 保护脏标签 + 自动重跑搜索。
+    // Confirm the replacement: atomic disk write + reload clean tabs + protect dirty tabs + auto-rerun the search.
     visual_cx.update(|window, cx| {
         sidebar.update(cx, |view, cx| view.confirm_pending_replace(window, cx));
     });
@@ -384,13 +384,13 @@ fn workspace_replace_reloads_open_clean_tabs_skips_dirty_tabs_and_renders_contro
         "# Dirty\nlegacy_token on disk\n"
     );
 
-    // 干净打开标签已自动调用 reload_from_disk，内存内容同步；脏标签未被重载且保留内存编辑。
+    // Clean open tabs have automatically called reload_from_disk, syncing in-memory content; dirty tabs were not reloaded and keep in-memory edits.
     assert_eq!(clean_item.reload_count(), 1);
     assert_eq!(clean_item.content(), "# Clean\nmodern_token here\n");
     assert_eq!(dirty_item.reload_count(), 0);
     assert_eq!(dirty_item.content(), "# Dirty\nunsaved in-memory edit\n");
 
-    // 替换后搜索自动刷新，仅剩被跳过的脏文件仍命中旧词。
+    // The search auto-refreshes after replacement, leaving only the skipped dirty file still hitting the old term.
     visual_cx.update(|_window, cx| {
         let view = sidebar.read(cx);
         let report = view.last_replace_report().expect("report");

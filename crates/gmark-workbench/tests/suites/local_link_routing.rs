@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! `PaneItemEvent::RequestOpenLocalLink` 工作台事件路由与 `on_open_local_link` 钩子回归测试。
+//! Regression tests for `PaneItemEvent::RequestOpenLocalLink` workbench event routing and the `on_open_local_link` hook.
 //!
-//! 验证：
-//! - 多窗格分屏下，即使焦点已切走，`RequestOpenLocalLink` 仍精准定位发起项所属 `pane_id`；
-//! - 回调经 `window.defer` 异步触发（零重入）并透传完整 `(pane_id, path, anchor)`；
-//! - `Workbench::build_jump_heading_anchor_command` 与 `gmark-plugin-sdk` 协议一致；
-//! - 未注册 `on_open_local_link` 时保持安全空操作。
+//! Verifies:
+//! - In multi-pane splits, even after focus has moved elsewhere, `RequestOpenLocalLink` still pinpoints the `pane_id` of the originating item;
+//! - The callback fires asynchronously via `window.defer` (zero reentrancy) and passes through the full `(pane_id, path, anchor)`;
+//! - `Workbench::build_jump_heading_anchor_command` matches the `gmark-plugin-sdk` protocol;
+//! - Without a registered `on_open_local_link` hook, behavior stays a safe no-op.
 
 use crate::common;
 
@@ -21,7 +21,7 @@ use common::{MockDocData, MockPaneItem, init_test_app};
 
 type RecordedLocalLink = (PaneId, PathBuf, Option<String>);
 
-/// 分屏场景下，左侧非焦点窗格发出的 `RequestOpenLocalLink` 必须精准路由回左侧发起窗格并透传路径与锚点。
+/// In a split scenario, a `RequestOpenLocalLink` emitted by the unfocused left pane must route precisely back to the originating left pane and pass through the path and anchor.
 #[gpui::test]
 fn request_open_local_link_routes_to_originating_pane_even_when_other_pane_focused(
     cx: &mut TestAppContext,
@@ -105,7 +105,7 @@ fn request_open_local_link_routes_to_originating_pane_even_when_other_pane_focus
     );
 }
 
-/// 未注册 `on_open_local_link` 回调的无头单测环境下，消费 `RequestOpenLocalLink` 不应 panic 或破坏状态。
+/// In a headless unit-test environment without a registered `on_open_local_link` callback, consuming `RequestOpenLocalLink` must not panic or corrupt state.
 #[gpui::test]
 fn request_open_local_link_without_hook_is_safe_noop(cx: &mut TestAppContext) {
     init_test_app(cx);

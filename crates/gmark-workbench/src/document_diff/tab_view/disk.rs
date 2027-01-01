@@ -2,9 +2,10 @@
 
 use super::*;
 
-/// 行内单行渲染：行号槽 + `+/-` 符号 + 文本；行号、符号与正文统一等宽字体、
-/// 字号与行高，软折行由文本列自然增高且不截断内容。
-// 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
+/// Inline single-line rendering: line-number gutter + `+/-` marker + text; line number, marker, and body share
+/// the same monospace font, size, and line height, while soft wrapping grows naturally in the text column
+/// without truncating content.
+// Reason: the call boundary needs state and context passed separately; remove once the parameters converge into a stable context object.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_diff_line(
     wb: &gmark_ui::theme::workbench::WorkbenchThemeTokens,
@@ -75,8 +76,9 @@ pub(super) fn render_diff_line(
         .into_any_element()
 }
 
-/// 草稿新增的行由对应磁盘块最后一行预留高度，保持后续共同段落对齐。缓存与当前文字、
-/// 宽度、字号或字体栈不一致时不填充，避免错误的旧测量影响左侧布局。
+/// Lines added in the draft reserve height from the corresponding disk block's last row, keeping following
+/// shared paragraphs aligned. When the cache mismatches current text, width, font size, or font stack, no
+/// filling happens, avoiding stale measurements corrupting the left-side layout.
 pub(super) fn disk_row_min_heights(
     model: &ConflictDiffModel,
     cache: &DiffBackdropCache,
@@ -139,8 +141,9 @@ pub(super) fn disk_row_min_heights(
     heights
 }
 
-/// 宽窗左列：只读磁盘版本全文；差异行的最小高度取对应右侧软折行高度，
-/// 原有磁盘行更高时自然撑开，展示截断范围不变。
+/// Wide-window left column: read-only full disk version; a diff line's minimum height takes the corresponding
+/// right-side soft-wrapped height, while taller original disk lines expand naturally — the displayed truncation
+/// range stays unchanged.
 pub(super) fn render_disk_column(
     wb: &gmark_ui::theme::workbench::WorkbenchThemeTokens,
     zh: bool,
@@ -250,7 +253,7 @@ pub(super) fn render_disk_column(
         .into_any_element()
 }
 
-/// 磁盘对比行的外观与字体配置，收拢参数以避免 `render_disk_line` 参数膨胀。
+/// Appearance and font configuration of a disk comparison row, gathering parameters to avoid `render_disk_line` parameter bloat.
 pub(super) struct DiskLineStyle<'a> {
     pub(super) tone: Option<DiffLineTone>,
     pub(super) active: bool,
@@ -259,9 +262,9 @@ pub(super) struct DiskLineStyle<'a> {
     pub(super) font_spec: &'a gmark_ui::text::ResolvedGpuiFont,
 }
 
-/// 宽窗磁盘行只通过最小高度补齐右侧折行，真实磁盘文字与行号保持原样；
-/// 行号槽沿用 SourceLine 的宽度和间距，保证内容起点稳定。
-/// 行号与总行数共同决定编号槽，成对传递可防止将两者误当独立布局配置。
+/// Wide-window disk lines only pad out right-side wrapping via minimum height; real disk text and line numbers
+/// stay untouched; the line-number gutter follows SourceLine's width and spacing so content start stays stable.
+/// Line number and total line count jointly determine the number gutter; passing them as a pair prevents mistaking them for independent layout configuration.
 pub(super) fn render_disk_line(
     wb: &gmark_ui::theme::workbench::WorkbenchThemeTokens,
     line_info: (Option<usize>, usize),
@@ -335,7 +338,7 @@ pub(super) enum DiffLineTone {
     Success,
 }
 
-/// 由块行号范围建立“磁盘行号 -> 块下标”映射；只保留块行，避免对全部行反复遍历块列表。
+/// Builds a "disk line number -> block index" map from block line ranges; only block lines are kept, avoiding repeatedly scanning the block list for every line.
 pub(super) fn disk_line_block_map(
     blocks: &[ConflictDiffBlockState],
 ) -> std::collections::HashMap<usize, usize> {
@@ -348,7 +351,7 @@ pub(super) fn disk_line_block_map(
     map
 }
 
-/// 渲染被截断提示行，保持克制的小字说明而不是大卡片。
+/// Renders the truncation notice line as a restrained small-text hint rather than a large card.
 pub(super) fn render_truncated_note(
     wb: &gmark_ui::theme::workbench::WorkbenchThemeTokens,
     small_size: f32,
@@ -362,8 +365,9 @@ pub(super) fn render_truncated_note(
         .into_any_element()
 }
 
-/// 结果编辑器宿主：绑定宽度探针、可选差异背景层与 `SourceLine`，三者同处一个
-/// 相对定位栈，背景只负责低饱和着色，文本、选择、光标与 IME 仍完全由原生编辑器绘制。
+/// Result editor host: binds the width probe, optional diff backdrop layer, and `SourceLine` in one
+/// relatively-positioned stack, where the backdrop only does low-saturation tinting while text, selection,
+/// caret, and IME remain entirely drawn by the native editor.
 pub(super) fn render_editor_host(
     _theme: &Theme,
     small_size: f32,
@@ -407,8 +411,8 @@ pub(super) fn render_editor_host(
     host.child(editor).into_any_element()
 }
 
-/// 草稿背景与左列留白共用同一份软折行缓存；排版输入变化时请求下一帧，
-/// 不对原生编辑器注入占位行或改变其输入几何。
+/// The draft backdrop and the left column's padding share the same soft-wrap cache; when layout inputs change a
+/// next frame is requested, without injecting placeholder lines into the native editor or altering its input geometry.
 pub(super) fn render_editor_backdrop(
     theme: &Theme,
     model: &ConflictDiffModel,

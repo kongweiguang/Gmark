@@ -2,7 +2,7 @@
 
 use gpui::{ElementId, TestAppContext};
 
-/// 保留的克隆和弱引用升级必须遵守同一焦点生命周期。
+/// The retained clones and weak references must follow the same lifecycle.
 #[gpui::test]
 async fn focus_handle_clone_keeps_weak_reference_alive(cx: &mut TestAppContext) {
     let handle = cx.update(|app| app.focus_handle());
@@ -14,7 +14,7 @@ async fn focus_handle_clone_keeps_weak_reference_alive(cx: &mut TestAppContext) 
     assert!(weak.upgrade().is_none());
 }
 
-/// 校验窗口记录的焦点身份被清除，不能只让弱引用无法升级。
+/// The focus identity recorded in the validate window has been cleared. It is not possible to prevent weak references from being upgraded.
 #[gpui::test]
 async fn dropping_focus_clears_focus_in_both_windows(cx: &mut TestAppContext) {
     let handle = cx.update(|app| app.focus_handle());

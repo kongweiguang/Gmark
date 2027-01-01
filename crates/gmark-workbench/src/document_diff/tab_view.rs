@@ -1,12 +1,13 @@
 // @author kongweiguang
 
-//! 独立可关闭的外部冲突 Diff 标签：GPUI 视图、原生多行结果编辑、宽窄对照渲染与
-//! 关闭/保存/过期接线。
+//! Standalone closable external-conflict Diff tab: GPUI view, native multi-line result editing,
+//! wide/narrow comparison rendering, and close/save/staleness wiring.
 //!
-//! 标签不是共享文档视图：`shared_document_id` 恒为 `None`，不持有 `DocumentLease`，
-//! 使用 `PanePersistencePolicy::Ephemeral` 且不返回文件路径，因此不会进入会话恢复、关闭
-//! 历史或按路径打开路由。所有写盘/收敛动作只经 `ConflictDiffPort`，比较与草稿完全由
-//! `ConflictDiffModel` 自持；原文档或磁盘再变只标陈旧并保留草稿，可重新比较。
+//! The tab is not a shared-document view: `shared_document_id` is always `None`, it holds no
+//! `DocumentLease`, uses `PanePersistencePolicy::Ephemeral`, and returns no file path, so it never enters
+//! session restore, close history, or open-by-path routing. All write/convergence actions go exclusively
+//! through `ConflictDiffPort`; comparison and draft are fully owned by `ConflictDiffModel`; further changes
+//! to the original document or disk only mark it stale while keeping the draft, and re-comparison is possible.
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -57,23 +58,24 @@ use super::tab_save::{
     current_conflict_diff_port,
 };
 
-/// 行内块与只读磁盘列单侧渲染的字节上限，防止超长块拖垮单帧排版；完整草稿仍在右侧编辑器中。
+/// Per-side byte cap for inline-block and read-only disk-column rendering, preventing oversized blocks from wrecking single-frame layout; the full draft still lives in the right-hand editor.
 const MAX_BLOCK_RENDER_BYTES: usize = 12_000;
-/// 宽窗只读磁盘列的展示上限；超过时截断并提示，不阻塞真实编辑与保存。
+/// Display cap for the wide-window read-only disk column; beyond it the content is truncated with a notice without blocking real editing and saving.
 const MAX_DISK_RENDER_BYTES: usize = 256 * 1024;
-/// 宽窗只读磁盘列最多渲染的逻辑行数。
+/// Maximum number of logical lines rendered in the wide-window read-only disk column.
 const MAX_DISK_RENDER_LINES: usize = 4_000;
-/// 宽窗左右列与窄窗图例共用的水平留白，保证两列首字符与行号槽的起点一致。
+/// Horizontal padding shared by the wide-window columns and the narrow-window legend, keeping the first character and line-number gutter aligned across both columns.
 const DIFF_COLUMN_PAD_X: f32 = 12.0;
-/// 滚动正文顶部留白；左右两列必须一致，否则同一行会整体错开。
+/// Top padding of the scrollable body; both columns must match, otherwise the same line would shift out of alignment as a whole.
 const DIFF_CONTENT_PAD_TOP: f32 = 4.0;
-/// 滚动正文底部留白，保持两侧尾部空间相同。
+/// Bottom padding of the scrollable body, keeping trailing space identical on both sides.
 const DIFF_CONTENT_PAD_BOTTOM: f32 = 12.0;
-/// 窄窗行内差异区最多占正文高度的比例，超出后内部滚动，把更多高度留给结果编辑区。
+/// Maximum fraction of body height the narrow-window inline diff area may occupy; beyond it the area scrolls internally, leaving more height for the result editor.
 const INLINE_DIFF_MAX_HEIGHT_RATIO: f32 = 0.38;
 
-/// 线程本地登记表只保存弱引用，用于 B 在不做 downcast 的前提下找到原文档身份与陈旧目标；
-/// GPUI 视图自身在主线程创建/销毁，弱引用失效后按需清理。
+/// The thread-local registry stores only weak references, letting B find original document identities and
+/// staleness targets without downcasting; GPUI views are created/destroyed on the main thread and dead weak
+/// references are cleaned up on demand.
 struct RegisteredTab {
     window_id: Uuid,
     document_id: DocumentId,
@@ -85,7 +87,7 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
 }
 
-/// 登记或刷新本窗口的 Diff 标签弱引用；重复打开同一目标不会产生第二个任务。
+/// Registers or refreshes this window's Diff tab weak reference; reopening the same target never spawns a second task.
 fn register_conflict_diff_tab(
     item_id: PaneItemId,
     window_id: Uuid,
@@ -112,8 +114,9 @@ fn register_conflict_diff_tab(
     });
 }
 
-/// 判断条目是否为本模块创建的独立 Diff 标签：以本模块存活弱引用登记为准，
-/// 不依赖 downcast 或工具页共用的 `FormatId`，不会误认设置页。
+/// Determines whether an item is a standalone Diff tab created by this module: based on this module's live
+/// weak-reference registry, not on downcasting or the `FormatId` shared with tool pages, so settings pages are
+/// never misidentified.
 #[must_use]
 pub fn is_conflict_diff_item(item: &AnyPaneItem, _cx: &App) -> bool {
     let item_id = item.item_id();
@@ -124,13 +127,13 @@ pub fn is_conflict_diff_item(item: &AnyPaneItem, _cx: &App) -> bool {
     })
 }
 
-/// 判断 Diff 标签是否存在未保存草稿：保存成功后返回 false，避免自动关闭时被再次确认。
+/// Determines whether a Diff tab has an unsaved draft: returns false after a successful save, avoiding re-confirmation during automatic close.
 #[must_use]
 pub fn has_unsaved_draft(item: &AnyPaneItem, cx: &App) -> bool {
     is_conflict_diff_item(item, cx) && item.is_dirty(cx)
 }
 
-/// 返回 Diff 标签冻结的原文档 ID，供 B 在关闭后切回原稿；非 Diff 标签或视图已释放返回 None。
+/// Returns the original document ID frozen by the Diff tab, letting B switch back to the original after closing; non-Diff tabs or released views return None.
 #[must_use]
 pub fn conflict_diff_origin_document_id(item: &AnyPaneItem, cx: &App) -> Option<DocumentId> {
     if !is_conflict_diff_item(item, cx) {
@@ -141,8 +144,9 @@ pub fn conflict_diff_origin_document_id(item: &AnyPaneItem, cx: &App) -> Option<
     Some(view.read(cx).model.request().document_id)
 }
 
-/// 查找任一同 `PaneItemId` 的存活视图；同一文档跨窗口的 `PaneItemId` 相同，
-/// 但目标 `document_id` 与唯一性作用域由各自窗口的 `PaneTree` 决定，不影响这里返回文档身份。
+/// Finds any live view with the same `PaneItemId`; the same document shares its `PaneItemId` across windows,
+/// but the target `document_id` and uniqueness scope are decided by each window's own `PaneTree`, which does not
+/// affect returning the document identity here.
 fn find_registered_view_by_item(item_id: PaneItemId) -> Option<Entity<ConflictDiffTabView>> {
     CONFLICT_DIFF_TABS.with(|tabs| {
         let mut tabs = tabs.borrow_mut();
@@ -160,8 +164,9 @@ fn find_registered_view_by_item(item_id: PaneItemId) -> Option<Entity<ConflictDi
     })
 }
 
-/// B 在 A 观察到原文档修订或磁盘再变时调用：让本窗口对应文档的 Diff 标签立即进入陈旧态，
-/// 保留草稿与显示，禁用保存/块动作；保存端口返回 Stale 时视图也会自行进入同一状态。
+/// Called by B when A observes the original document revision or disk changing again: makes this window's Diff
+/// tab for that document enter the stale state immediately, keeping draft and display while disabling save/block
+/// actions; the view also enters the same state on its own when the save port returns Stale.
 pub fn mark_conflict_diff_stale(workbench: &Workbench, document_id: DocumentId, cx: &mut App) {
     let window_id = workbench.window_id();
     let views: Vec<Entity<ConflictDiffTabView>> = CONFLICT_DIFF_TABS.with(|tabs| {
@@ -190,7 +195,7 @@ pub fn mark_conflict_diff_stale(workbench: &Workbench, document_id: DocumentId, 
     }
 }
 
-/// 打开或聚焦指定原文档的独立 Diff 标签；需要宿主已安装 `ConflictDiffPortHandle`。
+/// Opens or focuses the standalone Diff tab for the given original document; requires the host to have installed `ConflictDiffPortHandle`.
 pub fn open_or_focus_conflict_diff(
     workbench: &mut Workbench,
     request: ConflictDiffRequest,
@@ -243,7 +248,7 @@ pub fn open_or_focus_conflict_diff(
     Ok((actual_pane, tab_id))
 }
 
-/// 优先在原文档已挂载的窗格打开 Diff 标签，使关闭/保存后更容易回到原稿；找不到时用焦点窗格。
+/// Prefers opening the Diff tab in the pane where the original document is mounted, making it easier to return to the original after close/save; falls back to the focused pane when not found.
 fn choose_conflict_diff_pane(workbench: &Workbench, document_id: DocumentId, cx: &App) -> PaneId {
     let focused = workbench.focused_pane_id();
     let mut fallback = None;
@@ -260,12 +265,13 @@ fn choose_conflict_diff_pane(workbench: &Workbench, document_id: DocumentId, cx:
     fallback.unwrap_or(focused)
 }
 
-/// 工具栏动作回调别名；避免多个按钮构造点重复展开 `Rc<dyn Fn(...)>`，
-/// 也保持保存/重比较/逐块动作在鼠标与键盘路径上调用同一入口。
+/// Toolbar action callback alias; avoids repeating `Rc<dyn Fn(...)>` expansions at multiple button construction
+/// sites and keeps save/re-compare/per-block actions entering through the same path for mouse and keyboard.
 type TabAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// 工具栏与对话框动作的持久焦点句柄：跨刷新复用，Tab 循环、焦点环和 Enter/Space 激活
-/// 都指向同一批句柄，避免每次重绘后焦点丢失或落到看不见的按钮上。
+/// Persistent focus handles for toolbar and dialog actions: reused across refreshes, so Tab cycling, focus
+/// rings, and Enter/Space activation all target the same handles, avoiding focus loss after each repaint or
+/// landing on invisible buttons.
 struct TabFocusHandles {
     prev: FocusHandle,
     next: FocusHandle,
@@ -281,7 +287,7 @@ struct TabFocusHandles {
 }
 
 impl TabFocusHandles {
-    /// 在视图创建时一次分配全部句柄，保证后台刷新与模型更新不重建焦点身份。
+    /// Allocates all handles once at view creation, so background refreshes and model updates never rebuild focus identity.
     fn new(cx: &mut Context<ConflictDiffTabView>) -> Self {
         Self {
             prev: cx.focus_handle(),
@@ -299,7 +305,7 @@ impl TabFocusHandles {
     }
 }
 
-/// 解析冲突 Diff 视图使用的编辑器字体与有序回退链；配置留空时回落平台默认等宽字体。
+/// Resolves the editor font and ordered fallback chain used by the conflict Diff view; falls back to the platform default monospace font when configuration is empty.
 pub(super) fn diff_editor_font_spec(cx: &App) -> gmark_ui::text::ResolvedGpuiFont {
     let raw = crate::settings::GlobalEditorSettings::current(cx).editor_font_family;
     let mut spec = gmark_ui::text::resolve_gpui_font_stack(&raw);
@@ -309,8 +315,9 @@ pub(super) fn diff_editor_font_spec(cx: &App) -> gmark_ui::text::ResolvedGpuiFon
     spec
 }
 
-/// 右侧差异行背景的排版缓存键；只缓存与文本流形相关的输入，块选择与活动态
-/// 由每帧轻量计算，避免切换活动块也重排整份草稿。
+/// Layout cache key for the right-hand diff-line backdrop; only inputs related to text shape are cached, while
+/// block choice and active state are cheaply recomputed per frame, avoiding re-laying-out the whole draft when
+/// the active block changes.
 #[derive(Clone, PartialEq, Eq)]
 struct DiffBackdropCacheKey {
     text: String,
@@ -327,7 +334,7 @@ struct DiffBackdropCache {
     lines: Vec<WrappedLine>,
 }
 
-/// 独立 Diff 标签视图；每个标签独立持模型/编辑器/异步代次，切换标签不会串文档或丢草稿。
+/// Standalone Diff tab view; each tab independently owns its model/editor/async generations, so switching tabs never crosses documents or loses drafts.
 pub struct ConflictDiffTabView {
     model: ConflictDiffModel,
     port: Arc<dyn ConflictDiffPort>,
@@ -355,8 +362,8 @@ pub struct ConflictDiffTabView {
 }
 
 impl ConflictDiffTabView {
-    /// 构造空白加载态视图；后台捕获与编辑器挂载由打开入口/首帧同步驱动。
-    // 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
+    /// Builds the empty loading-state view; background capture and editor mounting are driven by the open entry/first-frame sync.
+    // Reason: the call boundary needs state and context passed separately; remove once the parameters converge into a stable context object.
     #[allow(clippy::too_many_arguments)]
     fn new(
         request: ConflictDiffRequest,
@@ -397,12 +404,12 @@ impl ConflictDiffTabView {
         }
     }
 
-    /// 普通重比较总是保留草稿；放弃路径必须经独立的二次确认入口。
+    /// Ordinary re-comparison always preserves the draft; the discard path must go through the separate second-confirmation entry.
     fn start_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.start_capture_with_mode(false, window, cx);
     }
 
-    /// 后台捕获带上确认模式，但直到新比较完整且未过期时才允许替换草稿。
+    /// The background capture carries the confirmation mode, but the draft may only be replaced once the new comparison is complete and not stale.
     fn start_capture_with_mode(
         &mut self,
         discard_draft: bool,
@@ -446,7 +453,7 @@ impl ConflictDiffTabView {
         cx.notify();
     }
 
-    /// 安装后台结果时复核确认模式；任何捕获错误都保留旧草稿和撤销历史。
+    /// Re-checks the confirmation mode when installing background results; any capture error keeps the old draft and undo history.
     fn finish_capture(
         &mut self,
         generation: u64,
@@ -486,8 +493,8 @@ impl ConflictDiffTabView {
         }
         self.report_dirty_if_changed(cx);
         self.sync_editor_after_model(None, cx);
-        // 仅在首次加载完成且本视图仍持有键盘焦点时把焦点交给结果编辑器；
-        // 后台重比较或用户已切走标签时不抢焦点。
+        // Hand focus to the result editor only when the first load completes and this view still holds keyboard
+        // focus; never steal focus during background re-comparison or after the user switched away.
         if was_initial
             && self.model.is_ready()
             && self.model.draft().is_some()
@@ -500,8 +507,9 @@ impl ConflictDiffTabView {
         cx.notify();
     }
 
-    /// 构建或复用原生多行结果编辑器；单个 `SourceLine` 承载整份草稿，直接复用既有
-    /// IME/选区/折行/输入能力，通过 host action 把撤销/剪贴板/行操作交回模型以保护手改跟踪。
+    /// Builds or reuses the native multi-line result editor; a single `SourceLine` carries the entire draft,
+    /// directly reusing existing IME/selection/wrapping/input capabilities, while host actions route
+    /// undo/clipboard/line operations back to the model to protect manual-edit tracking.
     fn ensure_editor(&mut self, cx: &mut Context<Self>) -> Entity<SourceLine> {
         if let Some(editor) = &self.editor {
             return editor.clone();
@@ -528,8 +536,9 @@ impl ConflictDiffTabView {
         entity
     }
 
-    /// 把模型草稿同步到编辑器：文本未变时只更新只读/选区与高亮，避免光标跳动；
-    /// 程序化同步不触发 `Edited`，防止把回写当作手改重新计入历史。
+    /// Syncs the model draft into the editor: when text is unchanged only read-only/selection/highlights update,
+    /// avoiding caret jumps; programmatic sync never fires `Edited`, preventing write-backs from being re-counted
+    /// as manual edits in history.
     fn sync_editor_after_model(&mut self, selection: Option<Range<usize>>, cx: &mut Context<Self>) {
         let Some(draft_text) = self.model.draft().map(|draft| draft.text().to_owned()) else {
             if let Some(editor) = self.editor.clone() {
@@ -563,9 +572,10 @@ impl ConflictDiffTabView {
             cx.notify();
         });
         self.suppress_editor_events = false;
-        // 不把差异范围写入编辑器搜索高亮：SourceLine 的搜索样式固定使用主题的
-        // 黄/橙 find 颜色且带描边，与左侧浅红语义不对应；改由独立低饱和背景层
-        // 绘制新增色，确保光标、选区与 IME 组合样式保持原有行为。
+        // Do not write diff ranges into the editor's search highlights: SourceLine's search style is fixed to the
+        // theme's yellow/orange find colors with an outline, which does not match the left side's light-red
+        // semantics; instead a separate low-saturation background layer draws the addition color, keeping caret,
+        // selection, and IME composition styles behaving as before.
         if let Some(editor) = self.editor.clone() {
             editor.update(cx, |line, cx| {
                 if !line.search_highlights().0.is_empty() {
@@ -575,8 +585,9 @@ impl ConflictDiffTabView {
         }
     }
 
-    /// 处理来自结果编辑器的文本变化：只接受模型允许的编辑并把新全文交由统一最小范围管线，
-    /// 写盘/重比较中拒绝的编辑立即回滚到权威草稿，避免界面与模型分叉。
+    /// Handles text changes from the result editor: only edits the model allows are accepted and the new full text
+    /// goes through the unified minimal-range pipeline; edits rejected during writing/re-comparison roll back to
+    /// the authoritative draft immediately, avoiding UI/model divergence.
     fn on_editor_event(&mut self, event: &SourceLineEvent, cx: &mut Context<Self>) {
         if self.suppress_editor_events {
             return;

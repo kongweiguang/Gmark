@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 单轨 `PaneTree` 模型、几何投影与 `WorkspaceSession` v10 往返编解码器。
+//! Single-track `PaneTree` model, geometric projection, and `WorkspaceSession` v10 round-trip codec.
 
 mod dirty;
 mod ids;

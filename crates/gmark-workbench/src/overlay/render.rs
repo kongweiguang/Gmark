@@ -1,9 +1,11 @@
 // @author kongweiguang
 
-//! 窗口级唯一浮层与模态弹窗渲染器入口与瞬态浮层渲染实现。
+//! The entry point for the overlay and modal pop-up renderers, as well as the implementation of transient overlay rendering.
 //!
-//! 所有视觉表面均通过 `gmark-ui` 统一控件原语（`Dialog`, `PopupMenu`, `Popover`, `Button`）
-//! 及 `WorkbenchThemeTokens::material(...)` 解析，严格遵守零裸色与显式 SVG `.text_color(...)`。
+//! All visual surfaces are processed using the unified control primitives `gmark-ui` (`Dialog`,
+//! `PopupMenu`, `Popover`, `Button`), as well as `WorkbenchThemeTokens::material(...)`. Strict
+//! adherence is maintained regarding the use of no pure colors, and explicit SVG formats
+//! `.text_color(...)`.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -40,25 +42,28 @@ type TableAdjustHandler = Box<dyn Fn(isize, isize, &mut Window, &mut App) + 'sta
 type DiagramZoomHandler = Box<dyn Fn(DiagramZoomAction, &mut Window, &mut App) + 'static>;
 type DiagramZoomFactorHandler = Box<dyn Fn(f32, &mut Window, &mut App) + 'static>;
 
-/// Mermaid/SVG 大图弹窗宽度（px）。
+/// Width of the Mermaid/SVG large image pop-up window (in px).
 pub(crate) const DIAGRAM_MODAL_WIDTH: f32 = 880.0;
-/// Mermaid/SVG 大图弹窗最大视口高度（px），小窗口下由 `resolve_diagram_viewport_size` 自适应收缩。
+/// The maximum viewport height (in px) for the Mermaid/SVG large image pop-up window. The size of the small window will be automatically adjusted by `resolve_diagram_viewport_size` below.
 pub(crate) const DIAGRAM_VIEWPORT_HEIGHT: f32 = 520.0;
 
-/// 依据当前窗口逻辑尺寸计算 Mermaid/SVG 大图弹窗视口尺寸（宽、高），确保窄/矮窗口下
-/// 标题栏、滚动画布与底部按钮均完整落在弹窗卡片内不溢出，且初始/点击「适应」能完整容纳整图。
+/// Calculate the viewport dimensions (width and height) of the Mermaid/SVG large image pop-up
+/// window based on the current window's logical size. Ensure that in narrow/wide windows, the title
+/// bar, scroll bars, and bottom buttons are fully contained within the pop-up window without any
+/// overflow. Additionally, ensure that the initial or "adapt" mode allows the entire image to be
+/// fully displayed.
 pub(crate) fn resolve_diagram_viewport_size(window_viewport: Option<(f32, f32)>) -> (f32, f32) {
     let Some((win_w, win_h)) = window_viewport.filter(|(w, h)| *w > 1.0 && *h > 1.0) else {
         return (DIAGRAM_MODAL_WIDTH - 48.0, DIAGRAM_VIEWPORT_HEIGHT);
     };
     let modal_w = (win_w * 0.92).min(DIAGRAM_MODAL_WIDTH);
     let inner_w = (modal_w - 48.0).clamp(240.0, DIAGRAM_MODAL_WIDTH - 48.0);
-    // 弹窗最大高度 90%，扣除上下 padding + 合并顶栏 + 底栏与间距约 166px，为画布留出真实可用高度。
+    // The maximum height of the pop-up window is 90%. After deducting the padding at the top and bottom, as well as the space required for the top and bottom navigation bars, approximately 166px is remaining. This leaves a usable height of about 166px on the canvas.
     let inner_h = ((win_h * 0.90) - 166.0).clamp(120.0, DIAGRAM_VIEWPORT_HEIGHT);
     (inner_w, inner_h)
 }
 
-/// Mermaid/SVG 大图弹窗缩放控制动作。
+/// Controls the zooming of the Mermaid/SVG large image pop-up window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagramZoomAction {
     ZoomOut,
@@ -67,7 +72,7 @@ pub enum DiagramZoomAction {
     Fit,
 }
 
-/// 渲染窗口级浮层时注入的宿主交互回调集合。
+/// The set of host interaction callbacks injected when rendering the window-level overlay.
 #[derive(Default)]
 pub struct OverlayRenderCallbacks {
     pub on_unsaved_save: Option<ActionHandler>,
@@ -105,22 +110,23 @@ pub struct OverlayRenderCallbacks {
     pub active_status_line_ending: Option<SharedString>,
     pub status_picker_selected: Option<usize>,
     pub status_picker_scroll_handle: ScrollHandle,
-    /// 可搜索 `StatusPicker`（如未命名文档类型/源码语言选择器）的顶部搜索输入框实体。
+    /// Searchable in the top search input field of `StatusPicker` (if no document type/source language selector is named).
     pub status_picker_search_input: Option<Entity<TextInput>>,
-    /// 当前窗口逻辑高度（px），用于动态钳制可滚动 `StatusPicker` 最大高度避免矮窗裁剪。
+    /// Current window logical height in pixels. Used to dynamically constrain the maximum height of scrollable `StatusPicker` elements, preventing low-window clipping.
     pub viewport_height: Option<f32>,
     pub(crate) on_conflict_chooser_action: Option<ConflictChooserActionHandler>,
     pub(crate) modal_focus: Option<ModalFocusState>,
 }
 
-/// 冲突小框/草稿关闭确认统一动作回调类型别名。
+/// Confirm to close the conflict dialog box/ drafts, and define an alias for the unified action callback type.
 pub(crate) type ConflictChooserActionHandler =
     Box<dyn Fn(ConflictChooserAction, &mut Window, &mut App) + 'static>;
 
-/// 在窗口根部单点渲染当前激活的瞬态浮层或模态弹窗。
+/// Render the currently active transient overlay or modal window at the bottom of the window.
 ///
-/// 由 `OverlayStack` 保证模态与瞬态不会冲突叠加，且全窗口只会调用本函数一次，
-/// 彻底杜绝多窗格下弹窗重复渲染（BUG-08）。
+/// `OverlayStack` ensures that modal and transient states do not conflict or overlap. Additionally,
+/// this function is only called once across all panes, completely preventing repeated rendering of
+/// pop-ups in multiple panes (BUG-08).
 pub fn render_overlay_stack(
     stack: &OverlayStack,
     mut callbacks: OverlayRenderCallbacks,
@@ -151,15 +157,18 @@ pub fn render_overlay_stack(
     None
 }
 
-/// 将模态内容包裹在可聚焦的窗口级键盘作用域中，捕获 Tab/Shift+Tab 并阻止焦点
-/// 逃逸到底层编辑器；视觉表面仍由 `Dialog` 完整提供，不额外增加遮罩层。
+/// The modal content is enclosed within a focusable window-level keyboard scope. Tab/Shift+Tab
+/// actions are captured, and the focus is prevented from escaping to the underlying editor. The
+/// visual surface is still fully provided by `Dialog`, with no additional mask layers added.
 fn wrap_modal_focus(content: AnyElement, focus: Option<ModalFocusState>) -> AnyElement {
     let Some(focus) = focus else {
         return content;
     };
     let container = focus.container_handle();
-    // 有可用按钮/输入框时由具体控件持有焦点，避免点击弹窗空白面板把焦点抢到根节点；
-    // 无可用控件的模态（如不可取消导出进度）才由根容器直接承接键盘焦点。
+    // When there are available buttons/input fields, the focus is held by the specific control.
+    // This prevents the focus from being taken away by clicking on a blank panel in the dialog box.
+    // Only when there are no available controls, such as when the export progress cannot be
+    // canceled, will the keyboard focus be directly taken by the root container.
     let track_container = !focus.has_enabled_controls();
     let mut wrapper = div()
         .id("wb-modal-focus-root")

@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! 文档大纲侧栏模型、格式专属顶栏元数据与跳转命令路由。
+//! Outline column model, format-specific top-level metadata, and navigation command routing.
 //!
-//! 本模块不直接解析任何文档格式（Markdown / JSON / CSV 等）：
-//! - 所有大纲/结构/列/文档信息条目均由当前焦点窗格插件经 `OutlineContribution` 提供；
-//! - 点击大纲项统一构造跳转命令并通过 `Workbench::dispatch_document_command` 精准派发给焦点窗格。
+//! This module does not parse any document formats directly (Markdown, JSON, CSV, etc.).
+//! - All outline/structure/list/document information items are provided by the current focus pane plugin through `OutlineContribution`;
+//! - Click on the outline item to construct the jump command, and then use `Workbench::dispatch_document_command` to precisely deliver it to the focus pane.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -32,7 +32,7 @@ const STRUCTURE_ICON: &str = "icon/ui/code.svg";
 const COLUMNS_ICON: &str = "icon/ui/table.svg";
 const INFO_ICON: &str = "icon/ui/info.svg";
 
-/// 按当前焦点文档格式解析出的右侧文档导航栏标题与图标元数据。
+/// Metadata of the right-side document navigation bar headings and icons parsed according to the current focus document format.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentSidebarHeader {
     pub title: SharedString,
@@ -40,9 +40,9 @@ pub struct DocumentSidebarHeader {
     pub is_info_mode: bool,
 }
 
-/// 依据 `ChromeSnapshot` 的 `format_id` 与分页状态解析右侧文档导航栏专属图标与标题。
+/// Based on `ChromeSnapshot`'s `format_id`, and the pagination status, analyze the icons and headings in the document navigation bar on the right.
 ///
-/// PDF、Typst 与源码文档存在非 `"info:"` 前缀的真实条目时展示可跳转大纲，否则回退为文档信息模式。
+/// When there are real entries in PDF, Typst, and source documents that do not have a `"info:"` prefix, the outline will be displayed for navigation. Otherwise, the document information mode will be used as the fallback option.
 #[must_use]
 pub fn document_sidebar_header(
     snapshot: &ChromeSnapshot,
@@ -119,7 +119,7 @@ pub fn document_sidebar_header(
     }
 }
 
-/// 当信息模式插件未提供显式条目时，由 `ChromeSnapshot` 生成基础文档元信息回退列表。
+/// When the information mode plugin does not provide an explicit entry, `ChromeSnapshot` generates a fallback list of basic document metadata.
 #[must_use]
 pub fn fallback_document_info_entries(
     snapshot: &ChromeSnapshot,
@@ -167,14 +167,14 @@ pub fn fallback_document_info_entries(
     entries
 }
 
-/// 层次化后的大纲展示节点，兼容 Markdown 标题与任意 JSON/结构化插件层级。
+/// The hierarchical outline displays nodes, with compatibility for Markdown headings and any JSON/structured plugin levels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutlineTreeNode {
     pub entry: OutlineEntryContribution,
     pub children: Vec<OutlineTreeNode>,
 }
 
-/// 扁平化后的大纲可见行。
+/// The flattened outline is visible on the row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VisibleOutlineRow {
     pub entry: OutlineEntryContribution,
@@ -183,7 +183,7 @@ pub struct VisibleOutlineRow {
     pub collapsed: bool,
 }
 
-/// 将大纲点击事件精准派发给当前焦点窗格。
+/// Precisely assign the focus on the outline events to the current focus pane.
 pub fn dispatch_outline_jump(
     workbench: &mut Workbench,
     entry: &OutlineEntryContribution,
@@ -205,7 +205,7 @@ pub fn dispatch_outline_jump(
     )
 }
 
-/// 根据平铺 `OutlineContribution::entries` 的 `level` 构建层级大纲树。
+/// Build a hierarchical outline based on the `level` of `OutlineContribution::entries`.
 #[must_use]
 pub fn build_outline_hierarchy(entries: &[OutlineEntryContribution]) -> Vec<OutlineTreeNode> {
     let mut roots: Vec<OutlineTreeNode> = Vec::new();
@@ -235,7 +235,7 @@ pub fn build_outline_hierarchy(entries: &[OutlineEntryContribution]) -> Vec<Outl
     roots
 }
 
-/// 按当前折叠状态将大纲树扁平化为可见行。
+/// Flatten the outline tree into visible rows according to the current fold state.
 #[must_use]
 pub fn flatten_outline_rows(
     nodes: &[OutlineTreeNode],
@@ -246,7 +246,7 @@ pub fn flatten_outline_rows(
     rows
 }
 
-/// 大纲侧栏折叠与停靠状态（独立于文档内容，不污染插件状态）。
+/// Outline sidebar fold and docking status (independent of document content, does not affect plugin status).
 #[derive(Clone, Debug)]
 pub struct OutlineSidebarState {
     pub is_open: bool,
@@ -267,21 +267,21 @@ impl Default for OutlineSidebarState {
 }
 
 impl OutlineSidebarState {
-    /// 切换指定大纲节点的展开/折叠状态。
+    /// Switch the expanded/folded state of the specified outline node.
     pub fn toggle_collapsed(&mut self, entry_id: &SharedString) {
         if !self.collapsed.remove(entry_id) {
             self.collapsed.insert(entry_id.clone());
         }
     }
 
-    /// 调整侧栏偏好宽度：非法输入（NaN/Inf）保留既有宽度，合法值按共享最小值与存储上限钳制。
+    /// Adjusting the preferred width of sidebars: Invalid inputs (NaN/Inf) will retain their current width. Valid values will be constrained to the minimum value required for sharing purposes, or to the maximum storage capacity available.
     pub fn set_width(&mut self, width: f32) {
         if let Some(clamped) = sanitize_runtime_width_update(width, DOCUMENT_SIDEBAR_MIN_WIDTH) {
             self.width = clamped;
         }
     }
 
-    /// 按最新 `OutlineContribution` 裁剪已失效的折叠/选中 ID，防止跨文档切换残留旧状态。
+    /// Clip the invalid folded/selected IDs according to the latest `OutlineContribution`, to prevent the retention of old states during cross-document switching.
     pub fn prune_against(&mut self, contribution: &OutlineContribution) {
         let valid: HashSet<&SharedString> = contribution.entries.iter().map(|e| &e.id).collect();
         self.collapsed.retain(|id| valid.contains(id));
@@ -293,9 +293,9 @@ impl OutlineSidebarState {
     }
 }
 
-/// 点击大纲条目的回调类型。
+/// Click on the callback type for the outline item.
 pub type OutlineJumpHandler = Rc<dyn Fn(OutlineEntryContribution, &mut Window, &mut App) + 'static>;
-/// 切换大纲节点折叠状态的回调类型。
+/// The callback type for switching the fold state of the outline nodes.
 pub type OutlineToggleHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App) + 'static>;
 
 fn children_at_path_mut<'a>(

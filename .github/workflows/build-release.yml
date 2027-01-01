@@ -411,7 +411,7 @@ jobs:
             echo "release tag $RELEASE_TAG already exists at $tagged; tags are immutable, use a new SemVer or RC tag"
             exit 1
           fi
-          # 只在所有本地产物与签名清单验证完成后创建不可变标签，降低失败时遗留空标签的概率。
+          # Immutable tags are created only after all items and signatures listed on the list have been verified. This helps reduce the likelihood of leaving empty tags behind in case of failures.
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git tag -a "$RELEASE_TAG" -m "$RELEASE_TITLE" "$current"

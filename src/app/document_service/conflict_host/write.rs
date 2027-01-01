@@ -3,7 +3,7 @@
 use super::*;
 
 impl RootConflictHost {
-    /// 单次确认保存核心：短锁校验并占位 -> 锁外准备/原子写盘 -> 再校验后短锁收敛与保存确认。
+    /// Single-confirmation save core: short-lock validate and occupy placeholder -> out-of-lock prepare/atomic disk write -> re-validate then short-lock converge and confirm save.
     pub(super) fn save_resolved_inner(
         &self,
         expected: &ConflictExpected,
@@ -68,11 +68,11 @@ impl RootConflictHost {
             decode_frozen_disk_identity(&expected_disk_identity)?;
         let mut write_snapshot = simulated.save_snapshot();
         write_snapshot.identity = frozen_disk_actual.clone();
-        // 复用保存快照基线身份/摘要字段，让原子写盘器在暂存前与替换前都重新校验冻结摘要。
+        // Reuse the save snapshot's baseline identity/digest fields so the atomic writer re-validates the frozen digest both before staging and before replacement.
         write_snapshot.baseline_identity = frozen_disk_actual;
         write_snapshot.baseline_digest = Some(frozen_digest);
 
-        // 原子写前在短锁内再次复核原稿修订/身份与冻结磁盘摘要，并占用保存队列让 watcher 延迟自身写入。
+        // Before atomic writing, re-verify draft revision/identity and the frozen disk digest within a short lock, occupying the save queue so the watcher defers its own writes.
         {
             let mut controller = bound
                 .handle
@@ -96,7 +96,7 @@ impl RootConflictHost {
                 ));
             }
         }
-        // 占位后、写盘前在锁外再次读取磁盘，确认原始身份与内容摘要仍匹配；写盘器还会在暂存/替换前双检身份。
+        // After placeholder and before writing to disk, re-read the disk outside the lock to confirm original identity and content digest still match; the writer also double-checks identity before staging/replacement.
         if let Err(error) = self.validate_disk_expected(expected, &normalized_target) {
             let _ = bound
                 .handle
@@ -138,7 +138,7 @@ impl RootConflictHost {
             None
         };
 
-        // 写盘已提交：在同一个短锁内完成原稿收敛/队列收口，避免磁盘变更后留下半收敛状态。
+        // Disk write committed: finish draft convergence/queue finalization within the same short lock, avoiding half-converged states after disk changes.
         let saved_revision = {
             let mut controller = bound
                 .handle
@@ -243,7 +243,7 @@ impl RootConflictHost {
         Ok(saved_revision)
     }
 
-    /// 覆盖已修改磁盘或按 create_new 重建外删文件；写盘在短锁外执行，成功才确认保存。
+    /// Overwrite the modified disk or rebuild externally-deleted files per create_new; disk writes execute outside the short lock and save is confirmed only on success.
     pub(super) fn overwrite_inner(
         &self,
         expected: &ConflictExpected,
@@ -285,7 +285,7 @@ impl RootConflictHost {
                     snapshot.baseline_digest = Some(frozen_digest);
                     snapshot
                 };
-                // 锁外复核磁盘身份与冻结原始摘要；写盘器仍在暂存/替换前双检身份与摘要。
+                // Re-verify disk identity and frozen raw digest outside the lock; the writer still double-checks identity and digest before staging/replacement.
                 if let Err(error) = self.validate_disk_expected(expected, &normalized_target) {
                     let _ = bound
                         .handle
@@ -340,7 +340,7 @@ impl RootConflictHost {
         }
     }
 
-    /// 外删重建：私有阶段文件完整写入后，仅用原子无覆盖提交发布目标并按提交身份收敛。
+    /// External-deletion rebuild: after the private staged file is fully written, publish the target only through atomic no-clobber commit and converge per committed identity.
     pub(super) fn recreate_deleted_inner(
         &self,
         expected: &ConflictExpected,
@@ -418,7 +418,7 @@ impl RootConflictHost {
                 return Err(ConflictFailure::Failed(message));
             }
         };
-        // 提交后的身份回读失败时沿用已提交阶段文件的平台身份，不再把目标已存在的成功提交误报失败。
+        // When identity re-reading after commit fails, reuse the committed staged file's platform identity instead of misreporting a successful commit (target already existing) as failure.
         let (new_identity, committed_paged) =
             committed_create_identity(&staged, normalized_target, committed);
         if backend_kind == DocumentBackendKind::Paged {
@@ -468,7 +468,7 @@ impl RootConflictHost {
         Ok(())
     }
 
-    /// 放弃本地编辑并安装磁盘当前版本；保留磁盘编码/BOM/行尾，成功后发 Saved 通知视图清理。
+    /// Abandon local edits and install the current disk version; preserves disk encoding/BOM/line endings and sends a Saved notification after success to tell views to clean up.
     pub(super) fn reload_disk_inner(
         &self,
         expected: &ConflictExpected,
@@ -612,7 +612,7 @@ impl RootConflictHost {
         Ok(())
     }
 
-    /// 将冻结原文档当前不可变快照另存为新副本；拒绝写回原件或覆盖任何已存在目标。
+    /// Save-as the frozen original document's current immutable snapshot as a new copy; writing back to the original or overwriting any existing target is refused.
     pub(super) fn save_copy_inner(
         &self,
         expected: &ConflictExpected,
@@ -655,7 +655,7 @@ impl RootConflictHost {
                 )));
             }
         }
-        // 无等待地占用目标注册表键，既避免 UI 线程等待正在打开的槽位，也阻止写副本期间新打开目标。
+        // Occupy the target registry key without waiting, both avoiding the UI thread waiting on a slot being opened and blocking new opens of the target while writing the copy.
         let _destination_reservation = match self
             .service
             .registry_arc()

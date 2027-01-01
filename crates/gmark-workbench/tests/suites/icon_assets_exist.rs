@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 静态资产契约测试：校验 `gmark-workbench` 与 `gmark-plugin-media` 引用的全部 `icon/*.svg` 均真实存在。
+//! Static asset contract test: verify that every `icon/*.svg` referenced by `gmark-workbench` and `gmark-plugin-media` actually exists on disk.
 
 use std::fs;
 use std::path::{Path, PathBuf};

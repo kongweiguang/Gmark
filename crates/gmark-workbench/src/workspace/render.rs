@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! `WorkspaceSidebarView` 的 GPUI 渲染实现（极简清爽文件树与外部拖放）。
+//! The GPUI render implementation for `WorkspaceSidebarView` (a minimalistic file tree and external drag-and-drop functionality).
 //!
-//! 视觉与交互约束：
-//! - 严格对齐原版 `main` 与 Zed：绝不渲染常驻顶部切换/刷新栏或常驻文件名过滤框，内容从顶部边缘齐平开始；
-//! - 文件树与搜索切换唯一由底部状态栏左下角 `panel-left` / `search` 图标控制，刷新保留在右键菜单与命令面板；
-//! - 全部表面背景与边框通过 `WorkbenchThemeTokens::material(...)` 解析，零裸色，所有 `svg()` 显式 `.text_color(...)`；
-//! - 树节点右键调用 `cx.stop_propagation()`，滚动区空白处右键单独进入 `open_blank_area_context_menu`。
+//! Visual and interactive constraints:
+//! - Strictly align the original version `main` with Zed: Do not render the resident top-switching/refreshing bar or the resident file name filtering box. The content should start flush against the top edge.
+//! - The switching between the file tree and search is controlled solely by the `panel-left` / `search` icons located in the lower left corner of the status bar. The refresh function is available only in the right-click menu and command panel.
+//! - All surface backgrounds and borders are processed using `WorkbenchThemeTokens::material(...)` technology. There are no pure colors used; all `svg()` values are explicitly represented as `.text_color(...)`.
+//! - Right-click on a tree node to invoke `cx.stop_propagation()`. Alternatively, right-click in the empty area of the scroll region to access `open_blank_area_context_menu`.
 
 mod compact_label;
 mod file_icons;
@@ -96,7 +96,7 @@ impl Render for WorkspaceSidebarView {
                 let theme = cx.global::<ThemeManager>().current_arc();
                 s.bg(theme.colors.workbench.accent_soft)
             })
-            // 对齐原版与 Zed：左侧工作区内容直接从顶部边缘展开，绝不叠加常驻切换/刷新头栏。
+            // Align the original version with Zed: The content in the left-side workspace expands directly from the top edge, without overlapping with the resident tabbar during switching/refreshing.
             .child(body)
             .when_some(context_menu, |this, layer| this.child(layer))
             .when_some(dialog_layer, |this, layer| this.child(layer))
@@ -105,10 +105,11 @@ impl Render for WorkspaceSidebarView {
 }
 
 impl WorkspaceSidebarView {
-    /// 响应全局 `DismissTransientUi`（`Escape` 快捷键绑定优先于 `on_key_down` 派发）。
+    /// Respond to global `DismissTransientUi` (`Escape` shortcut takes precedence over `on_key_down` distribution).
     ///
-    /// 侧栏存在操作弹窗或右键菜单时优先就地收起并阻断冒泡；无侧栏浮层时调用 `cx.propagate()`
-    /// 交还给 `Workbench` 处理窗口级浮层。
+    /// When the sidebar has an operation pop-up or right-click menu, it will prioritize being
+    /// collapsed and blocking any bubbling behavior. When there is no sidebar overlay, call
+    /// `cx.propagate()` to handle the window-level overlay for `Workbench`.
     fn handle_dismiss_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.operation_dialog.is_some() {
             self.cancel_operation_dialog(window, cx);
@@ -121,7 +122,7 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 处理侧栏键盘导航与操作弹窗快捷键：弹窗激活时拦截 `Escape` 取消，确认弹窗额外响应 `Enter`。
+    /// Handle the shortcut keys for keyboard navigation and operation pop-ups in the sidebar: Intercept `Escape` when the pop-up is activated. For canceling, a separate response is required when confirming the pop-up `Enter`.
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -387,8 +388,11 @@ impl WorkspaceSidebarView {
                             cx.stop_propagation();
                         }),
                     )
-                    // 截断警告横幅作为兄弟节点直接挂在滚动容器内，绝不包裹虚拟化 `uniform_list`，
-                    // 防止无高度约束的中间容器把 `uniform_list` 压缩为 0px 导致整棵文件树空白。
+                    // The truncation warning banner is directly displayed within the scrolling
+                    // container as a sibling node. It never wraps around the virtualization
+                    // `uniform_list` element. This prevents intermediate containers with no height
+                    // constraints from compressing `uniform_list` to 0px, thereby preventing the
+                    // entire file tree from becoming blank.
                     .when(self.scan_truncated(), |this| {
                         this.child(render_scan_truncation_notice(self, theme, cx))
                     })

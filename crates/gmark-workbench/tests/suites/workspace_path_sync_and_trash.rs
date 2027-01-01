@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 工作区文件重命名/移动/删除同步整棵 `PaneTree` 与安全边界/隔离回收站集成测试。
+//! Integration tests for workspace file rename/move/delete syncing the entire `PaneTree`, plus safety-boundary and isolated recycle-bin behavior.
 
 use crate::common;
 
@@ -305,7 +305,7 @@ fn rename_delete_notify_full_pane_tree_and_block_dirty_deletion(cx: &mut TestApp
         (left, right, sidebar)
     });
 
-    // 重命名目录 docs -> notes：非焦点左窗格内所有标签（含非活动 beta.md）同步收到新路径。
+    // Renaming directory docs -> notes: all tabs in the unfocused left pane (including inactive beta.md) synchronously receive the new path.
     visual_cx.update(|window, cx| {
         sidebar.update(cx, |view, cx| {
             view.open_node_context_menu(docs_dir.clone(), true, Point::<Pixels>::default(), cx);
@@ -343,7 +343,7 @@ fn rename_delete_notify_full_pane_tree_and_block_dirty_deletion(cx: &mut TestApp
         });
     });
 
-    // 经隔离回收站删除 notes/beta.md，非焦点窗格的干净 Tab 随之关闭。
+    // Deleting notes/beta.md via the isolated recycle bin: the clean tab in the unfocused pane closes along with it.
     visual_cx.update(|window, cx| {
         sidebar.update(cx, |view, cx| {
             view.open_delete_dialog(renamed_beta.clone(), window, cx)
@@ -370,7 +370,7 @@ fn rename_delete_notify_full_pane_tree_and_block_dirty_deletion(cx: &mut TestApp
         });
     });
 
-    // 任意窗格存在脏文档时，删除规划必须拦截并保留原文件。
+    // Whenever any pane holds a dirty document, delete planning must intercept it and preserve the original file.
     {
         let list = created.lock().expect("created");
         let alpha_item = list

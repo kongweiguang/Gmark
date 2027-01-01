@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 保留原编码、取消与切换焦点都必须保持其他窗格完全不受影响。
+/// Keep-original-encoding, cancellation, and focus switching must all leave the other panes completely unaffected.
 #[gpui::test]
 fn encoding_confirmation_keep_original_and_cancel_never_touch_focused_other_pane(
     cx: &mut TestAppContext,
@@ -69,7 +69,7 @@ fn encoding_confirmation_keep_original_and_cancel_never_touch_focused_other_pane
             );
             assert!(doc_b.lock().expect("doc_b").saved_targets.is_empty());
 
-            // 第二次请求在 B 焦点下取消，不得触发任何落盘。
+            // Canceling the second request while focus is on B must not trigger any disk write.
             wb.handle_item_event(
                 PaneItemEvent::RequestOverlay {
                     item_id: item_a.item_id,
@@ -89,7 +89,7 @@ fn encoding_confirmation_keep_original_and_cancel_never_touch_focused_other_pane
             assert!(wb.dispatch_modal_accessibility_action(0, window, cx));
             assert!(!wb.overlays().has_modal());
 
-            // Escape 取消同样只关闭弹窗，不触碰焦点 B 或原目标 A。
+            // Escape cancellation likewise only closes the dialog, touching neither focus-B nor the original target A.
             wb.handle_item_event(
                 PaneItemEvent::RequestOverlay {
                     item_id: item_a.item_id,
@@ -115,7 +115,7 @@ fn encoding_confirmation_keep_original_and_cancel_never_touch_focused_other_pane
     assert!(!path_b.exists());
 }
 
-/// 弹窗后正文修订或路径变化时旧确认必须失效；仅修订变化刷新后再次确认才允许落盘。
+/// When the body revision or path changes after the dialog opens, stale confirmations must be invalidated; only re-confirming after a revision-change refresh may write to disk.
 #[gpui::test]
 fn encoding_confirmation_rechecks_revision_and_refreshes_before_write(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -190,7 +190,7 @@ fn encoding_confirmation_rechecks_revision_and_refreshes_before_write(cx: &mut T
         });
     });
 
-    // 路径在弹窗后被改写时必须拒绝旧确认，不能写入旧路径。
+    // If the path is rewritten after the dialog opens, stale confirmations must be rejected and must not write to the old path.
     let (workbench2, visual2) = cx.add_window_view(|_window, cx| Workbench::new(cx));
     let doc_a2 = MockDocData::new("rev-a.txt", "alpha", Some(path_a.clone()), true);
     doc_a2.lock().expect("doc_a2").encoding = TextEncoding::Legacy("gbk".to_owned());
@@ -230,7 +230,7 @@ fn encoding_confirmation_rechecks_revision_and_refreshes_before_write(cx: &mut T
     assert!(!path_moved.exists());
 }
 
-/// 关闭流程的编码确认在焦点切到其他窗格和修订变化后，仍只保存并关闭原目标标签。
+/// In the close flow, encoding confirmation must still save and close only the original target tab even after focus switches to another pane and revisions change.
 #[gpui::test]
 fn close_encoding_confirmation_rechecks_and_closes_original_tab_not_focused_pane(
     cx: &mut TestAppContext,
@@ -318,7 +318,7 @@ fn close_encoding_confirmation_rechecks_and_closes_original_tab_not_focused_pane
     assert!(!path_b.exists());
 }
 
-/// 宿主另存为路径选定后命中编码门禁时，必须绑定原条目与选定新路径而非当前焦点。
+/// When the host-picked Save-As path hits the encoding gate, it must bind to the original item and the newly picked path rather than the current focus.
 #[gpui::test]
 fn save_as_encoding_confirmation_writes_original_item_to_selected_target(cx: &mut TestAppContext) {
     init_test_app(cx);

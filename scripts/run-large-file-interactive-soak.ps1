@@ -125,8 +125,8 @@ try {
             if ($null -eq $resourceBaseline) {
                 $resourceBaseline = $sample
             }
-            # progress.json 只会在应用完成打开、首屏和第一轮保存后出现。资源趋势从这个
-            # 预热点开始统计，避免把进程启动和 1 GiB 首次索引误判为长期泄漏。
+            # progress.json only appears after the app finishes opening, the first paint, and the first save round. Resource trends are measured
+            # from this preheating point, avoiding misjudging process startup and the initial 1 GiB indexing as a long-term leak.
             if (Test-Path -LiteralPath $progress -PathType Leaf) {
                 if ($null -eq $steadyStartedAt) {
                     $steadyStartedAt = [DateTime]::UtcNow
@@ -185,8 +185,8 @@ $result = Get-Content -LiteralPath $progress -Raw | ConvertFrom-Json
 if (-not [bool]$result.completed) {
     throw "Interactive soak ended without a completed progress record: $progress"
 }
-# 1 GiB 会话的线程池、文件页缓存和编辑布局分配器需要比普通 smoke 更长的稳定期。
-# 最多预热十分钟且不超过总时长三分之一，确保 30 分钟门禁仍比较完整 20 分钟长稳窗口。
+# A 1 GiB session's thread pool, file page cache, and editing layout allocator need a longer stabilization period than a normal smoke run.
+# Preheat at most ten minutes and no more than one third of the total duration, so the 30-minute gate still compares a full 20-minute steady-state window.
 $warmupSeconds = [Math]::Min(600.0, [Math]::Max(1.0, $DurationSeconds / 3.0))
 $postWarmup = @($steadySamples | Where-Object { $_.observed_seconds -ge $warmupSeconds })
 if ($postWarmup.Count -eq 0) {

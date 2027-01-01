@@ -86,8 +86,10 @@ fn high_contrast_from_system_parameters() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-/// 通过单次 `defaults read com.apple.universalaccess` 读取全部视觉辅助功能项，
-/// 相比逐项启动三次子进程减少 2/3 启动开销；无 shell 调用，失败时安全回退为默认 `false`。
+/// By reading all visual assistance functions in one call to
+/// `defaults read com.apple.universalaccess`, the startup overhead is reduced by 2/3 compared to
+/// launching sub-programs three times for each function. No shell calls are required, and a safe
+/// fallback to the default `false` is performed in case of failure.
 fn platform_snapshot() -> SystemVisualPreferences {
     let Ok(output) = std::process::Command::new("defaults")
         .args(["read", "com.apple.universalaccess"])
@@ -104,8 +106,9 @@ fn platform_snapshot() -> SystemVisualPreferences {
 }
 
 #[cfg(any(target_os = "macos", test))]
-/// 解析 `defaults read com.apple.universalaccess` 整域输出，提取 `reduceMotion`、
-/// `reduceTransparency` 与 `increaseContrast` 三个顶层键，忽略嵌套块与异常行。
+/// Parsed the entire output of `defaults read com.apple.universalaccess` domain. Extracted three
+/// top-level keys: `reduceMotion`, `reduceTransparency`, and `increaseContrast`. Nested blocks and
+/// abnormal lines were ignored.
 #[must_use]
 pub(crate) fn parse_macos_universal_access_domain(raw: &str) -> SystemVisualPreferences {
     let mut prefs = SystemVisualPreferences::default();
@@ -160,8 +163,8 @@ pub(crate) fn parse_macos_universal_access_domain(raw: &str) -> SystemVisualPref
 }
 
 #[cfg(any(target_os = "macos", test))]
-/// 解析 `defaults read com.apple.universalaccess` 的布尔文本输出（`1`/`true`/`YES`），
-/// 异常或未设置文本一律安全回退为 `false`。
+/// Parse the boolean text output of `defaults read com.apple.universalaccess` (`1`/`true`/`YES`).
+/// In case of an exception or no text is set, the safe fallback value is `false`.
 #[must_use]
 pub(crate) fn parse_macos_universal_access_bool(raw: &str) -> bool {
     let trimmed = raw.trim();
@@ -183,7 +186,7 @@ fn linux_config_dir() -> Option<std::path::PathBuf> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-/// 有界读取 GTK `settings.ini`，防止异常大文件或非法 UTF-8 影响启动与建窗。
+/// Limited reading of GTK `settings.ini` to prevent issues caused by extremely large files or invalid UTF-8 characters, thereby ensuring smooth startup and proper window creation.
 fn read_bounded_utf8(path: &std::path::Path) -> Option<String> {
     use std::io::Read as _;
 
@@ -196,7 +199,7 @@ fn read_bounded_utf8(path: &std::path::Path) -> Option<String> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-/// 直接调用 `gsettings get`（无 shell），命令缺失或返回非零状态时返回 `None`。
+/// If `gsettings get` is directly called (without the shell), or if the command fails or returns a non-zero value, `None` will be returned.
 fn run_gsettings_get(schema: &str, key: &str) -> Option<String> {
     let output = std::process::Command::new("gsettings")
         .args(["get", schema, key])
@@ -230,9 +233,9 @@ fn platform_snapshot() -> SystemVisualPreferences {
 }
 
 #[cfg(any(all(unix, not(target_os = "macos")), test))]
-/// 按“环境变量 -> GTK settings.ini -> gsettings 按需回退”的顺序解析 Linux 视觉无障碍信号。
+/// Parse the Linux accessibility signals in the order of "Environment Variables -> GTK settings.ini -> gsettings to fall back as needed".
 ///
-/// 优先使用纯内存与本地文件信号，仅在缺少明确结果时才触发外部 `gsettings` 探测。
+/// Prioritize the use of pure memory and local files for processing. Only trigger external `gsettings` checks when no clear results can be determined.
 fn resolve_linux_preferences_with_probes<FA, FH, FT>(
     gtk_theme_env: Option<&str>,
     gtk3_ini: Option<&str>,
@@ -286,7 +289,7 @@ where
 }
 
 #[cfg(any(all(unix, not(target_os = "macos")), test))]
-/// 解析 GTK `settings.ini` 中的 `[Settings]` 节，返回 `(reduced_motion, high_contrast)`。
+/// Parsed the `[Settings]` section in GTK `settings.ini`, and returned `(reduced_motion, high_contrast)`.
 #[must_use]
 pub(crate) fn parse_gtk_settings_ini(content: &str) -> (Option<bool>, Option<bool>) {
     let mut in_settings_section = true;
@@ -345,7 +348,7 @@ fn parse_gtk_ini_bool(raw: &str) -> Option<bool> {
 }
 
 #[cfg(any(all(unix, not(target_os = "macos")), test))]
-/// 解析 `gsettings get` 返回的布尔值（`true`/`false`），无效输出返回 `None`。
+/// Parsing the boolean value returned by `gsettings get` (`true`/`false`). For invalid outputs, `None` is returned.
 #[must_use]
 pub(crate) fn parse_gsettings_bool(raw: &str) -> Option<bool> {
     let trimmed = raw.trim();
@@ -359,7 +362,7 @@ pub(crate) fn parse_gsettings_bool(raw: &str) -> Option<bool> {
 }
 
 #[cfg(any(all(unix, not(target_os = "macos")), test))]
-/// 判断 GTK / GNOME 主题名是否属于高对比度主题（兼容引号、变体后缀与连字符写法）。
+/// Determine whether the GTK/GNOME theme name is compatible with high-contrast themes (including different spellings of quotation marks, variant suffixes, and hyphens).
 #[must_use]
 pub(crate) fn parse_linux_theme_high_contrast(theme: &str) -> bool {
     let normalized = theme.trim().trim_matches(['\'', '"']).to_ascii_lowercase();
@@ -387,8 +390,10 @@ impl gmark_ui::visual_preferences::SystemVisualPreferencesProvider
 
 /// Initializes [`gmark_ui::visual_preferences::VisualPreferencesManager`] with the host OS provider.
 ///
-/// 生产应用启动期必须走该入口注入平台回调，确保 `init` 与后续 `refresh_system()` 真实读取系统设置，
-/// 同时保持 `crates/gmark-ui` 对平台层零反向依赖。
+/// During the initial phase of production application deployment, it is necessary to send platform
+/// callbacks through this interface. This ensures that `init` and subsequent versions like
+/// `refresh_system()` can accurately access system settings. At the same time, `crates/gmark-ui`
+/// should have no reverse dependencies on the platform layer.
 pub(crate) fn init_platform(
     cx: &mut gpui::App,
     preferences: gmark_config::VisualAccessibilityPreferences,

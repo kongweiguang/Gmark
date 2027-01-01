@@ -45,7 +45,7 @@ impl UpdateCoordinator {
             {
                 let mut service = service;
                 if let Some(message) = e2e_failure {
-                    // 首帧前写入确定性失败，避免视觉验收依赖一次额外输入或后台调度时序。
+                    // Failed to write the first frame properly, resulting in visual inspection being dependent on an additional input or background scheduling.
                     service.state = UpdateState::Failed {
                         release: None,
                         message,
@@ -65,7 +65,7 @@ impl UpdateCoordinator {
 
         if let Some(transaction_dir) = relaunched_transaction {
             let result_service = service.clone();
-            // 仅在重启后短窗口内有界轮询结果文件，避免 helper 未落盘 result.json 时无限 200ms 空转。
+            // The result file is only accessible during a short window after restarting, to avoid endless 200ms of idle time when the result.json file is not persisted to disk by the helper process.
             const MAX_RELAUNCH_POLL_ATTEMPTS: usize = 150; // 150 * 200ms = 30s
             cx.spawn(async move |cx: &mut AsyncApp| {
                 for _ in 0..MAX_RELAUNCH_POLL_ATTEMPTS {
@@ -83,7 +83,7 @@ impl UpdateCoordinator {
             .detach();
         }
 
-        // 确定性失败场景必须保持到验收驱动完成操作；自动检查不能在十秒后把面板重置为 Idle。
+        // Deterministic failure scenarios must be persisted until the acceptance checks are completed. Automatic resets of the panel to the "Idle" state should not occur within ten seconds.
         #[cfg(feature = "updater-e2e")]
         let automatic_check_allowed = !has_e2e_failure;
         #[cfg(not(feature = "updater-e2e"))]
@@ -230,20 +230,20 @@ impl UpdateCoordinator {
         })
     }
 
-    /// 测试辅助：为下一次交接设置结果并清零调用计数；Some(true/false) 时不会触碰真实更新器。
+    /// Test assistance: Sets the results for the next transfer process, and clears the call count. When values are set to "Some" (true/false), no actual updates will occur in the real-time editor.
     #[cfg(test)]
     pub(crate) fn set_handoff_test_result(result: Option<bool>) {
         HANDOFF_TEST_CALLS.with(|calls| calls.set(0));
         HANDOFF_TEST_RESULT.with(|slot| slot.set(result));
     }
 
-    /// 测试辅助：读取测试交接钩子的调用次数。
+    /// Test assistance: Count the number of calls to read the test transfer hook.
     #[cfg(test)]
     pub(crate) fn handoff_test_calls() -> usize {
         HANDOFF_TEST_CALLS.with(std::cell::Cell::get)
     }
 
-    /// 取消仍在后台进行的本地 staging；已 Staged 的包保留，供下一次退出审批重试。
+    /// Cancel the ongoing local staging process in the background. The already staged packages will be retained for retrying the exit approval process next time.
     pub(crate) fn cancel_pending_install(cx: &mut App) {
         let Some(entity) = cx
             .try_global::<Self>()

@@ -98,7 +98,7 @@ fn applescript_string_literal_escapes_special_characters() {
     );
 }
 
-// 所有平台的第一项都是应用菜单；Windows/Linux 客户端标题栏将其渲染为菜单图标。
+// The first element on all platforms is the application menu; in Windows/Linux clients, the title bar renders it as menu icons.
 const FILE_IDX: usize = 1;
 
 const EDIT_IDX: usize = 2;
@@ -114,7 +114,7 @@ const HELP_IDX: usize = 5;
 #[cfg(not(target_os = "macos"))]
 const HELP_IDX: usize = 4;
 
-/// 系统语言未确定时，英文菜单仍需沿用统一的应用显示名称。
+/// When the system language is not determined, the English menu will still use the standardized naming convention for menus.
 #[test]
 fn build_menus_uses_english_fallback_by_default() {
     let theme_manager = ThemeManager::default();
@@ -252,7 +252,7 @@ fn navigation_keeps_only_global_non_editor_capabilities() {
     ));
 }
 
-/// 语言切换只改变本地化菜单项，不改变应用品牌拼写。
+/// Language switching only affects the localized menu items, and does not change the application's brand spelling.
 #[test]
 fn build_menus_uses_chinese_language_when_selected() {
     let theme_manager = ThemeManager::default();
@@ -438,8 +438,10 @@ fn help_menu_keeps_diagnostics_and_omits_broken_privacy_link() {
     }
 }
 
-/// 回归验证 `OpenPreferences` 动作（经 `Ctrl+,` / `Ctrl+Alt+S` 键位与全局 `app_menu::init` 路由）
-/// 在真实 GPUI 应用中直接在当前工作台打开/聚焦单实例 `Settings` 标签页，不再弹出独立旧窗口。
+/// Regression verification of the `OpenPreferences` action (triggered by the `Ctrl+,` /
+/// `Ctrl+Alt+S` keys and the global `app_menu::init` route) results in the direct opening of the
+/// single instance `Settings` tab in the current workbench within the real GPUI application. No
+/// separate new window is displayed.
 #[gpui::test]
 fn open_preferences_action_and_ctrl_comma_shortcut_open_settings_tab(
     cx: &mut gpui::TestAppContext,
@@ -458,7 +460,7 @@ fn open_preferences_action_and_ctrl_comma_shortcut_open_settings_tab(
     let (wb, vcx) = cx.add_window_view(|_, cx| gmark_workbench::Workbench::new(cx));
     assert_eq!(vcx.update(|_, cx| cx.windows().len()), 1);
 
-    // 1. 直接触发 OpenPreferences 动作，应在当前工作台打开单实例设置标签页且不新建窗口。
+    // 1. Directly triggering the OpenPreferences action should open the single instance settings tab in the current workbench without creating a new window.
     vcx.update(|window, cx| window.dispatch_action(Box::new(OpenPreferences), cx));
     vcx.run_until_parked();
     assert_eq!(
@@ -476,7 +478,7 @@ fn open_preferences_action_and_ctrl_comma_shortcut_open_settings_tab(
         item.item_id()
     });
 
-    // 2. 通过平台快捷键（Windows/Linux: ctrl-,；macOS: cmd-,）再次触发应复用同一设置标签页。
+    // 2. By using the platform shortcut (Windows/Linux: ctrl-,; macOS: cmd-), triggering it again will reuse the same settings tab.
     let key = if cfg!(target_os = "macos") {
         "cmd-,"
     } else {
@@ -497,8 +499,9 @@ fn open_preferences_action_and_ctrl_comma_shortcut_open_settings_tab(
         );
     });
 
-    // 3. 回归验证 macOS 原生菜单栏经 `App::dispatch_action -> active_window.update -> window.dispatch_action`
-    //    冒泡到 `cx.on_action` 时，ShowAbout 等全局命令必须在当前活跃窗口执行，不得因重入借用失败而误开新窗口。
+    // 3. When the macOS native menu bar undergoes reentrancy and regression, global commands such
+    // as ShowAbout must be executed in the currently active window. It is important to avoid
+    // opening new windows due to failed reentrancy or borrowing attempts.
     vcx.update(|window, cx| window.dispatch_action(Box::new(ShowAbout), cx));
     vcx.run_until_parked();
     assert_eq!(

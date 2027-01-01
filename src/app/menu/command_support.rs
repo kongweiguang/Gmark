@@ -31,16 +31,16 @@ pub(super) fn show_window_prompt(
     }
 }
 
-/// 解析当前最前端窗口句柄：优先 `cx.active_window()`，在 macOS 原生菜单栏回调或弹窗收起瞬间
-/// `NSApp.mainWindow` 暂为空时，依次回退到按真实 Z 序排列的 `cx.window_stack()` 前端与 `cx.windows()`。
+/// Resolve the current frontmost window handle: prefer `cx.active_window()`, and when `NSApp.mainWindow` is temporarily
+/// empty during macOS native menu bar callbacks or popup dismissal moments, fall back in order to the front of the true Z-ordered `cx.window_stack()` and then `cx.windows()`.
 pub(crate) fn primary_window(cx: &App) -> Option<AnyWindowHandle> {
     cx.active_window()
         .or_else(|| cx.window_stack().and_then(|stack| stack.into_iter().next()))
         .or_else(|| cx.windows().last().copied())
 }
 
-/// 在当前最前端 `Workbench` 窗口上执行操作，避免 macOS 原生菜单栏触发时因 `mainWindow == NULL`
-/// 导致命令被静默吞掉或误开多余空白窗口。
+/// Execute operations on the current frontmost `Workbench` window, avoiding commands being silently swallowed or extra blank windows opened
+/// when macOS native menu bar triggers fire with `mainWindow == NULL`.
 pub(super) fn with_active_workbench<R>(
     cx: &mut App,
     update: impl FnOnce(&mut Workbench, &mut Window, &mut Context<Workbench>) -> R,
@@ -64,8 +64,8 @@ pub(super) fn with_active_workbench<R>(
     window.update(cx, update).ok()
 }
 
-/// 侧栏开关经全局动作或原生菜单切换后，必须同步清除紧凑抽屉收起态并通知对应 `Workbench` 重绘，
-/// 否则窗口布局与 macOS 原生「视图」菜单勾选态会滞后到下一次无关刷新。
+/// After sidebar toggles via global actions or native menus, the compact drawer collapsed state must be cleared in sync and the corresponding `Workbench` notified to repaint,
+/// otherwise window layout and the macOS native View menu checkmark state lag behind until the next unrelated refresh.
 fn notify_workbench_sidebar_change(window_id: WindowId, cx: &mut App) {
     if let Some(window) = cx
         .windows()
@@ -129,8 +129,8 @@ pub(crate) fn prompt_open_folder_in_window(window_id: WindowId, cx: &mut App) {
     .detach();
 }
 
-/// 无活跃窗口时（典型于 macOS 关闭所有窗口后通过顶栏点击「打开文件夹」）弹出目录选择器，
-/// 选中后经统一入口创建带工作区目录的新窗口。
+/// When there is no active window (typically after closing all windows on macOS and clicking Open Folder in the menu bar), pop up the directory picker,
+/// and after selection create a new window with the workspace directory through the unified entry.
 pub(super) fn prompt_open_folder_for_app(cx: &mut App) {
     let prompt_title = cx
         .global::<I18nManager>()
@@ -157,7 +157,7 @@ pub(super) fn prompt_open_folder_for_app(cx: &mut App) {
     .detach();
 }
 
-/// 在已持有的 `Workbench` 上直接打开「关于 Gmark」弹窗，避免帧内重入 `window.update`。
+/// Open the About Gmark popup directly on the already-held `Workbench`, avoiding in-frame re-entrancy of `window.update`.
 pub(crate) fn show_about_dialog_on_workbench(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     let strings = cx.global::<I18nManager>().strings().clone();
     let title = strings.help_about_title.clone();
@@ -177,7 +177,7 @@ pub(crate) fn show_about_dialog_on_workbench(wb: &mut Workbench, cx: &mut Contex
     );
 }
 
-/// 在当前活跃工作台展示「关于 Gmark」弹窗；macOS 零窗口状态下先创建窗口再弹出，避免顶栏菜单静默无响应。
+/// Show the About Gmark popup on the currently active workbench; in macOS zero-window state create a window first then pop it, avoiding silent no-op of menu-bar menus.
 pub(super) fn show_about_dialog_on_active_workbench(cx: &mut App) {
     if with_active_workbench(cx, |wb, _window, cx| {
         show_about_dialog_on_workbench(wb, cx);
@@ -269,7 +269,7 @@ pub(super) fn open_recent_file_with_error_window(
     .detach();
 }
 
-/// 将原生菜单动作映射为工作台文档命令，交由当前焦点 `PaneItemHandle` 处理。
+/// Map native menu actions to workbench document commands, handled by the currently focused `PaneItemHandle`.
 pub(super) fn action_to_document_command(action: &dyn Action) -> Option<DocumentCommand> {
     command_catalog::to_document_command(action)
 }

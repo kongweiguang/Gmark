@@ -2,8 +2,11 @@
 
 use super::*;
 
-/// 手改必须被随后尝试的逐块动作和过期重新比较保留：不清空草稿、不静默覆盖手改，
-/// 重新比较后显示已保留草稿/块动作暂停提示，并仍能用最新绑定保存手改内容。
+/// The overwritten changes must be rechecked against subsequent block actions and expiration
+/// conditions. Draft files will not be cleared, and overwritten changes will not be silently
+/// preserved. After rechecking, a prompt indicating that the draft files have been preserved or the
+/// block actions have been paused will be displayed. However, the overwritten changes can still be
+/// saved using the latest binding settings.
 #[gpui::test]
 fn manual_draft_survives_block_attempt_and_stale_recompare(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -24,7 +27,7 @@ fn manual_draft_survives_block_attempt_and_stale_recompare(cx: &mut TestAppConte
         visual,
         ConflictDiffRequest::new(document_id, path.clone()),
     );
-    // 打开后默认焦点在结果编辑器，按 Enter 不会误触保存或块动作。
+    // After opening, the focus defaults to the result editor. Pressing Enter will prevent accidental saving or block actions from occurring.
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     assert_eq!(
@@ -33,7 +36,7 @@ fn manual_draft_survives_block_attempt_and_stale_recompare(cx: &mut TestAppConte
         "default focus must not activate save"
     );
 
-    // 直接手改草稿后尝试“采用磁盘”：触碰了当前块，自动动作必须禁用且不能抹掉手改。
+    // After directly modifying the draft, try using "Use Disk". Please note that this automatic action must be disabled, and any changes made during this process cannot be undone.
     click_selector(visual, "conflict-diff-editor-host");
     visual.simulate_input("X");
     visual.run_until_parked();
@@ -60,7 +63,7 @@ fn manual_draft_survives_block_attempt_and_stale_recompare(cx: &mut TestAppConte
         );
     });
 
-    // 过期后重新比较：新快照仍是原本地文本，草稿已被手改，必须保留草稿并暂停块动作。
+    // After expiration, recompare: The new snapshot remains the original local text. The draft has been manually modified. It is necessary to retain the draft and pause the block action.
     visual.update(|_window, cx| {
         workbench.update(cx, |workbench, cx| {
             mark_conflict_diff_stale(workbench, document_id, cx);
@@ -75,7 +78,7 @@ fn manual_draft_survives_block_attempt_and_stale_recompare(cx: &mut TestAppConte
         visual.debug_bounds("conflict-diff-status-line").is_some(),
         "preserved-draft hint must be visible after recompare"
     );
-    // 再尝试一次块动作也不得覆盖手改。
+    // Try the block action again, but it still won't overwrite the changes made by hand.
     click_selector(visual, "conflict-diff-use-disk");
     visual.run_until_parked();
     click_selector(visual, "conflict-diff-save");
@@ -95,7 +98,7 @@ fn manual_draft_survives_block_attempt_and_stale_recompare(cx: &mut TestAppConte
     });
 }
 
-/// 手改与原稿重叠时，Ctrl+S、取消和捕获失败都不得丢草稿；确认后只用新原稿重建。
+/// When the hand-written version overlaps with the original manuscript, pressing Ctrl+S, canceling, or attempting to capture will not result in the draft being lost. After confirmation, only the new manuscript needs to be used to reconstruct the document.
 #[gpui::test]
 fn recompare_conflict_requires_confirmed_discard_and_preserves_on_failure(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -142,7 +145,7 @@ fn recompare_conflict_requires_confirmed_discard_and_preserves_on_failure(cx: &m
         assert!(has_unsaved_draft(item, cx));
     });
 
-    // 首次选择放弃仅展示确认，默认焦点为取消；Enter 和 Esc 都保留草稿。
+    // For the first time, it is chosen to only display confirmation. The default focus is cancel. Both Enter and Esc keys retain their draft status.
     click_selector(visual, "conflict-diff-discard-draft");
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
@@ -151,7 +154,7 @@ fn recompare_conflict_requires_confirmed_discard_and_preserves_on_failure(cx: &m
     visual.run_until_parked();
     assert_eq!(port.capture_calls.load(Ordering::Acquire), 2);
     assert_eq!(port.save_calls.load(Ordering::Acquire), 0);
-    // 关闭仍按未保存草稿确认，选择继续编辑后保留比较稿。
+    // After closing the window, confirm by pressing "Don't save the draft". If you choose to continue editing, the preliminary version will be retained.
     visual.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             let _ = wb.request_close_tab(diff_pane, diff_tab, window, cx);
@@ -168,7 +171,7 @@ fn recompare_conflict_requires_confirmed_discard_and_preserves_on_failure(cx: &m
         assert!(has_unsaved_draft(item, cx));
     });
 
-    // 确认后捕获失败，草稿和关闭时的脏状态仍存在，仍可取消或再次尝试。
+    // After confirmation, the capture failed. The dirty state remains as it was during the draft stage and when the process was stopped. It is still possible to cancel or try again.
     port.push_capture_result(Err("capture failed".to_owned()));
     click_selector(visual, "conflict-diff-discard-draft");
     click_selector(visual, "conflict-diff-confirm-discard");
@@ -204,7 +207,7 @@ fn recompare_conflict_requires_confirmed_discard_and_preserves_on_failure(cx: &m
     assert_eq!(saved.resolved_text, "THE NEW ORIGINAL\n");
 }
 
-/// 通过实际按钮选块后，重比和再次重比都必须把原稿独立新输入带入保存请求。
+/// After selecting a block using the actual buttons, both the initial comparison and subsequent comparisons require that the original manuscript be entered separately and saved as an independent request.
 #[gpui::test]
 fn selected_block_recompare_preserves_new_original_through_ctrl_s(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -260,9 +263,9 @@ fn selected_block_recompare_preserves_new_original_through_ctrl_s(cx: &mut TestA
     assert_eq!(saved.resolved_text, "disk-one\nkeep\nNEW ORIGINAL\n");
 }
 
-/// 真实软折行测量必须用于左侧差异行的最小高度，后续上下文才能与右侧基线对齐。
+/// In true soft folding measurement, it is necessary to use the minimum height of the rows on the left side, so that the subsequent text can be aligned with the right-side baseline.
 #[gpui::test]
-// 增行与折行共同影响后续上下文高度，验证移动后仍按原始草稿保存。
+// The addition of new lines and the adjustment of existing lines both affect the height of the subsequent text. It is verified that after the movement, the layout still remains as originally saved in the draft mode.
 fn wide_long_draft_line_aligns_following_disk_context(cx: &mut TestAppContext) {
     use gmark_ui::text::{source_line_number_gutter_width, source_monospace_font_family};
     use gmark_ui::theme::ThemeManager;
@@ -383,7 +386,7 @@ fn wide_long_draft_line_aligns_following_disk_context(cx: &mut TestAppContext) {
     );
 }
 
-/// 保存返回 Stale 保留标签与草稿，显示过期状态并禁止旧绑定再次保存；重新比较后可继续。
+/// Save the changes. The "Stale" tag and drafts will be retained, while expired entries will be marked as such. Old bindings will no longer be allowed to be saved. After re-checking, the process can continue.
 #[gpui::test]
 fn save_stale_marks_tab_stale_and_keeps_draft(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -429,13 +432,13 @@ fn save_stale_marks_tab_stale_and_keeps_draft(cx: &mut TestAppContext) {
         let request = port.last_save_request().expect("save request");
         assert!(request.resolved_text.contains('Y'));
     });
-    // 过期后主按钮禁用；再次点击不能复用旧绑定发出保存。
+    // After the expiration of the validity period, the main button becomes disabled. Repeated clicks will no longer be able to reuse the previous binding for saving purposes.
     click_selector(visual, "conflict-diff-save");
     visual.run_until_parked();
     assert_eq!(port.save_calls.load(Ordering::Acquire), 1);
 }
 
-/// 窄窗两行差异应随内容收缩并保留足够结果编辑高度，同时保持行内 `-`/`+` 布局可定位。
+/// The difference between the two lines in the narrow window should shrink with the content, while maintaining sufficient editing height. At the same time, the inline `-`/`+` layout should remain accessible.
 #[gpui::test]
 fn narrow_layout_shrinks_diff_area_and_preserves_editor_space(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -493,8 +496,10 @@ fn narrow_layout_shrinks_diff_area_and_preserves_editor_space(cx: &mut TestAppCo
     );
 }
 
-/// 键盘焦点必须能从编辑器进入工具栏并用 Enter 激活逐块动作与唯一保存按钮，
-/// 同时验证保存成功后自动关闭并回到原稿；Ctrl+S 必须走同一合并保存入口。
+/// The keyboard focus must be able to enter the toolbar from the editor, and activate the
+/// block-by-block action and the unique save button with Enter. At the same time, it should
+/// automatically close after successful saving and return to the original document. The Ctrl+S key
+/// combination must also use the same save entry.
 #[gpui::test]
 fn keyboard_tab_actions_save_and_ctrl_s_work(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -512,7 +517,7 @@ fn keyboard_tab_actions_save_and_ctrl_s_work(cx: &mut TestAppContext) {
         visual,
         ConflictDiffRequest::new(document_id, path.clone()),
     );
-    // 先点击进入结果编辑器，确认焦点从编辑器进入工具条。
+    // First, click to enter the result editor, and ensure that the focus has shifted from the editor to the toolbar.
     click_selector(visual, "conflict-diff-editor-host");
     visual.update(|window, cx| {
         let _ = window.draw(cx);
@@ -530,7 +535,7 @@ fn keyboard_tab_actions_save_and_ctrl_s_work(cx: &mut TestAppContext) {
                 .unwrap_or_else(|| panic!("missing bounds for {selector}"))
         })
         .collect();
-    // 单块差异下上一处/下一处禁用，第一次 Tab 必须落到“采用磁盘”，Enter 只改草稿不写盘。
+    // If a single file is disabled, the previous or next one must also be disabled. The first tab click should always target the "disk-based" mode. Pressing Enter will only modify the draft version; the actual file will not be written to disk.
     visual.simulate_keystrokes("tab");
     visual.run_until_parked();
     visual.simulate_keystrokes("enter");
@@ -543,7 +548,7 @@ fn keyboard_tab_actions_save_and_ctrl_s_work(cx: &mut TestAppContext) {
     visual.update(|window, cx| {
         let _ = window.draw(cx);
     });
-    // 选中态只移动固定图标槽里的勾号，不插入脏徽标、不改变任何选择按钮的几何位置。
+    // In the selected state, only the checkmark in the icon slot is moved. No dirty icons are inserted, and the geometric positions of any selection buttons remain unchanged.
     for (selector, before) in choice_selectors.iter().zip(before_choice_bounds.iter()) {
         let after = visual
             .debug_bounds(selector)
@@ -562,7 +567,7 @@ fn keyboard_tab_actions_save_and_ctrl_s_work(cx: &mut TestAppContext) {
             .clone();
         assert!(has_unsaved_draft(&entry, cx));
     });
-    // 焦点顺序：采用磁盘 → 保留当前 → 两者保留 → 重新比较 → 合并并保存。
+    // Focus order: Use disk first → Keep the current state → Keep both states → Recompare → Merge and save.
     for _ in 0..4 {
         visual.simulate_keystrokes("tab");
         visual.run_until_parked();
@@ -585,7 +590,7 @@ fn keyboard_tab_actions_save_and_ctrl_s_work(cx: &mut TestAppContext) {
         );
     });
 
-    // 新开一份比较验证 Ctrl+S：保留手改并走同一个保存端口。
+    // Save a new file for verification. Ctrl+S: Keep the changes and use the same save port.
     let ctrl_port = Arc::new(FakeConflictPort::new(document_id, path.clone()));
     let handle: Arc<dyn ConflictDiffPort> = ctrl_port.clone();
     visual.update(|_window, cx| {

@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 侧栏浮层（操作弹窗、右键上下文菜单）与键盘焦点闭环的真实窗口渲染回归测试。
+//! Real-window rendering regression tests for sidebar overlays (operation dialogs, right-click context menus) and the keyboard focus loop.
 //!
-//! 覆盖 #80 全部渲染与交互不变量：
-//! - 256px `overflow_hidden` 侧栏内打开 `wb-workspace-op-dialog` 通过 `deferred` 全窗渲染，宽度 >380px；
-//! - `x=200` 右键菜单脱离 256px 侧栏裁剪并按窗口坐标精确定位，近边防溢出、左右键点外部遮罩均收起；
-//! - `Workbench` 打开瞬态浮层（命令面板）时侧栏右键菜单自动收起，模态激活时拒绝打开侧栏操作弹窗；
-//! - 焦点在编辑区时打开删除确认弹窗自动抢占焦点至侧栏，支持 `Escape` 取消与 `Enter` 确认删除。
+//! Covers all #80 rendering and interaction invariants:
+//! - Opening `wb-workspace-op-dialog` inside the 256px `overflow_hidden` sidebar renders window-wide via `deferred` with width >380px;
+//! - The `x=200` context menu escapes the 256px sidebar clipping and positions precisely in window coordinates, anti-overflow near edges, and both left/right clicks on the outside backdrop collapse it;
+//! - When the `Workbench` opens a transient overlay (command palette), the sidebar context menu auto-collapses, and opening sidebar operation dialogs is refused while a modal is active;
+//! - With focus in the editing area, opening the delete-confirmation dialog automatically grabs focus to the sidebar, supporting `Escape` to cancel and `Enter` to confirm deletion.
 
 use crate::common;
 
@@ -31,7 +31,7 @@ use tempfile::TempDir;
 
 use common::{MockDocData, MockPaneItem, init_test_app};
 
-/// 测试用隔离回收站端口：记录移入请求并把目标移动到临时目录，绝不触碰系统回收站。
+/// Isolated test recycle-bin port: records move-in requests and moves targets into a temp directory, never touching the system recycle bin.
 struct IsolatedTrashPort {
     trash_dir: PathBuf,
     trashed: Arc<Mutex<Vec<PathBuf>>>,
@@ -52,7 +52,7 @@ impl WorkspaceTrashPort for IsolatedTrashPort {
     }
 }
 
-/// 模拟带 38px 顶部标题栏的窗口壳层插槽，用于验证侧栏浮层按窗口坐标系渲染不受标题栏纵向偏移影响。
+/// Simulates a window shell slot with a 38px top title bar, verifying sidebar overlays render in window coordinates unaffected by the title bar's vertical offset.
 struct TitlebarChromeSlot;
 
 impl WorkbenchChromeSlot for TitlebarChromeSlot {
@@ -72,7 +72,7 @@ impl WorkbenchChromeSlot for TitlebarChromeSlot {
     }
 }
 
-/// 构造挂载 38px 标题栏与 256px `WorkspaceSidebarSlot` 的 `Workbench` 真实窗口并缩放至 `1024x720`。
+/// Builds a real `Workbench` window mounting a 38px title bar and a 256px `WorkspaceSidebarSlot`, scaled to `1024x720`.
 fn setup_workbench_with_sidebar<'a>(
     cx: &'a mut TestAppContext,
     root: &Path,
@@ -125,7 +125,7 @@ fn operation_dialog_escapes_256px_sidebar_and_respects_workbench_modal_guard(
         sidebar_bounds
     );
 
-    // 打开 420px 新建文件弹窗，验证其通过 deferred 脱离 256px 侧栏裁剪并全窗居中。
+    // Open the 420px new-file dialog; verify it escapes the 256px sidebar clipping via deferred rendering and centers window-wide.
     visual_cx.update(|window, cx| {
         sidebar.update(cx, |view, cx| {
             view.open_text_operation_dialog(
@@ -160,7 +160,7 @@ fn operation_dialog_escapes_256px_sidebar_and_respects_workbench_modal_guard(
     assert_eq!(overlay_bounds.origin, point(px(0.0), px(0.0)));
     assert_eq!(overlay_bounds.size, size(px(1024.0), px(720.0)));
 
-    // 取消侧栏弹窗后，当 Workbench 打开窗口级模态弹窗时，拒绝打开侧栏文本/删除操作弹窗。
+    // After canceling the sidebar dialog, when the Workbench opens a window-level modal, opening sidebar text/delete operation dialogs is refused.
     visual_cx.update(|window, cx| {
         sidebar.update(cx, |view, cx| view.cancel_operation_dialog(window, cx));
         workbench.update(cx, |wb, cx| {
@@ -198,7 +198,7 @@ fn context_menu_escapes_sidebar_clips_to_viewport_and_auto_dismisses(cx: &mut Te
 
     let (workbench, sidebar, visual_cx) = setup_workbench_with_sidebar(cx, temp.path());
 
-    // 1. 在侧栏 x=200 处打开右键菜单，验证不被 256px 侧栏裁剪且完整落在 1024x720 窗口内。
+    // 1. Open the context menu at sidebar x=200; verify it is not clipped by the 256px sidebar and lands fully inside the 1024x720 window.
     visual_cx.update(|_window, cx| {
         sidebar.update(cx, |view, cx| {
             view.open_node_context_menu(note.clone(), false, point(px(200.0), px(120.0)), cx);
@@ -227,7 +227,7 @@ fn context_menu_escapes_sidebar_clips_to_viewport_and_auto_dismisses(cx: &mut Te
     assert_eq!(backdrop_bounds.origin, point(px(0.0), px(0.0)));
     assert_eq!(backdrop_bounds.size, size(px(1024.0), px(720.0)));
 
-    // 2. 右键点击右侧编辑区外部遮罩 -> 收起菜单。
+    // 2. Right-click the outside backdrop in the right editing area -> menu collapses.
     visual_cx.simulate_mouse_down(
         point(px(640.0), px(360.0)),
         MouseButton::Right,
@@ -237,7 +237,7 @@ fn context_menu_escapes_sidebar_clips_to_viewport_and_auto_dismisses(cx: &mut Te
         assert!(sidebar.read(cx).context_menu().is_none());
     });
 
-    // 3. 左键点击右侧编辑区外部遮罩 -> 收起菜单。
+    // 3. Left-click the outside backdrop in the right editing area -> menu collapses.
     visual_cx.update(|_window, cx| {
         sidebar.update(cx, |view, cx| {
             view.open_node_context_menu(note.clone(), false, point(px(200.0), px(120.0)), cx);
@@ -253,7 +253,7 @@ fn context_menu_escapes_sidebar_clips_to_viewport_and_auto_dismisses(cx: &mut Te
         assert!(sidebar.read(cx).context_menu().is_none());
     });
 
-    // 4. 在窗口右下边缘附近打开菜单 -> anchored 自动防溢出贴边。
+    // 4. Open the menu near the window's bottom-right edge -> anchored auto anti-overflow hugs the edge.
     visual_cx.update(|_window, cx| {
         sidebar.update(cx, |view, cx| {
             view.open_node_context_menu(note.clone(), false, point(px(980.0), px(690.0)), cx);
@@ -272,7 +272,7 @@ fn context_menu_escapes_sidebar_clips_to_viewport_and_auto_dismisses(cx: &mut Te
         edge_bounds
     );
 
-    // 5. Workbench 打开瞬态浮层（命令面板）时，侧栏右键菜单自动收起。
+    // 5. When the Workbench opens a transient overlay (command palette), the sidebar context menu auto-collapses.
     visual_cx.update(|_window, cx| {
         workbench.update(cx, |wb, cx| {
             assert!(wb.open_transient(
@@ -307,7 +307,7 @@ fn delete_dialog_focuses_sidebar_and_closes_on_escape_or_confirms_on_enter(
         trashed: Arc::clone(&trashed),
     });
 
-    // 在编辑区打开一个文档并把焦点放在编辑区，模拟用户焦点在编辑器时触发删除确认弹窗。
+    // Open a document in the editing area with focus there, simulating the user triggering the delete-confirmation dialog while focused in the editor.
     let editor_focus = visual_cx.update(|window, cx| {
         sidebar.update(cx, |view, _cx| view.set_trash_port(trash_port));
         let doc = MockDocData::new("other.md", "# Other", None, false);
@@ -332,7 +332,7 @@ fn delete_dialog_focuses_sidebar_and_closes_on_escape_or_confirms_on_enter(
         assert!(editor_focus.is_focused(window));
     });
 
-    // 1. 打开删除弹窗 -> 自动聚焦侧栏，弹窗全尺寸渲染；按 Escape 关闭且不删除文件。
+    // 1. Open the delete dialog -> sidebar auto-focuses and the dialog renders full-size; pressing Escape closes it without deleting the file.
     visual_cx.update(|window, cx| {
         sidebar.update(cx, |view, cx| {
             view.open_delete_dialog(target.clone(), window, cx);
@@ -361,7 +361,7 @@ fn delete_dialog_focuses_sidebar_and_closes_on_escape_or_confirms_on_enter(
         "Escape must cancel delete without trashing"
     );
 
-    // 2. 切回编辑区焦点后再次打开删除弹窗 -> 按 Enter 触发隔离回收站删除并关闭弹窗。
+    // 2. After switching focus back to the editing area, open the delete dialog again -> pressing Enter triggers the isolated recycle-bin deletion and closes the dialog.
     visual_cx.update(|window, cx| {
         window.focus(&editor_focus, cx);
         sidebar.update(cx, |view, cx| {

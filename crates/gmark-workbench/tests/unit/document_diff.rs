@@ -12,7 +12,7 @@ use gmark_document_runtime::{DocumentId, FileIdentity};
 
 use super::*;
 
-/// 构造稳定文件身份，覆盖路径、长度、修改时间与平台文件 ID 四类比较字段。
+/// Builds a stable file identity covering the four comparison fields: path, length, modification time, and platform file ID.
 fn identity(path: &str, len: u64, modified: u128, platform: &str) -> FileIdentity {
     FileIdentity {
         canonical_path: PathBuf::from(path),
@@ -22,7 +22,7 @@ fn identity(path: &str, len: u64, modified: u128, platform: &str) -> FileIdentit
     }
 }
 
-/// 运行默认预算差异并在非完整结果时直接失败，避免测试把降级结果当成完整差异。
+/// Runs the default-budget diff and fails directly on non-complete results, preventing tests from treating degraded results as complete diffs.
 fn complete(outcome: DiffOutcome) -> DiffResult {
     match outcome {
         DiffOutcome::Complete(result) => result,
@@ -35,7 +35,7 @@ fn complete(outcome: DiffOutcome) -> DiffResult {
     }
 }
 
-/// 运行默认预算差异并断言返回降级结果。
+/// Runs the default-budget diff and asserts a degraded result is returned.
 fn degraded(outcome: DiffOutcome) -> DegradedDiff {
     match outcome {
         DiffOutcome::Degraded(degraded) => degraded,
@@ -43,7 +43,7 @@ fn degraded(outcome: DiffOutcome) -> DegradedDiff {
     }
 }
 
-/// 同步生成并安装审阅预览，保持既有纯模型测试不依赖 GPUI 后台任务。
+/// Synchronously generates and installs the review preview, keeping existing pure-model tests independent of GPUI background tasks.
 fn install_preview_now(review: &mut DiffReview) {
     let result = match review.outcome().complete() {
         Some(result) => result,
@@ -57,7 +57,7 @@ fn install_preview_now(review: &mut DiffReview) {
     assert!(review.install_preview(&choices, Ok(draft)));
 }
 
-/// 以默认预算和未取消标记运行纯文本差异。
+/// Runs the plain-text diff with the default budget and a not-canceled flag.
 fn run_diff(old: &str, new: &str) -> DiffOutcome {
     let cancellation = DiffCancellation::new();
     match compute_diff(
@@ -71,7 +71,7 @@ fn run_diff(old: &str, new: &str) -> DiffOutcome {
     }
 }
 
-/// 以指定预算运行纯文本差异，供降级边界测试复用。
+/// Runs the plain-text diff with a given budget, reused by degradation-boundary tests.
 fn run_diff_with_budget(old: &str, new: &str, budget: &DiffBudget) -> DiffOutcome {
     let cancellation = DiffCancellation::new();
     match compute_diff(
@@ -85,7 +85,7 @@ fn run_diff_with_budget(old: &str, new: &str, budget: &DiffBudget) -> DiffOutcom
     }
 }
 
-/// 安全转换 u64 源码偏移到 usize；测试中失败直接报错而不是静默截断。
+/// Safely converts a u64 source offset to usize; in tests, failure errors directly instead of silently truncating.
 fn usize_from(value: u64) -> usize {
     match usize::try_from(value) {
         Ok(converted) => converted,
@@ -93,7 +93,7 @@ fn usize_from(value: u64) -> usize {
     }
 }
 
-/// 查找测试语料中的精确字节偏移，避免手写偏移随示例调整而漂移。
+/// Finds exact byte offsets in the test corpus, avoiding hand-written offsets drifting as examples change.
 fn offset_in(text: &str, needle: &str) -> usize {
     match text.find(needle) {
         Some(offset) => offset,
@@ -101,7 +101,7 @@ fn offset_in(text: &str, needle: &str) -> usize {
     }
 }
 
-/// 按 UTF-8 范围切片，断言范围始终落在字符边界并返回文本。
+/// Slices by UTF-8 range, asserting the range always lands on character boundaries, and returns the text.
 fn slice<'a>(text: &'a str, range: &Range<u64>) -> &'a str {
     let start = usize_from(range.start);
     let end = usize_from(range.end);
@@ -111,7 +111,7 @@ fn slice<'a>(text: &'a str, range: &Range<u64>) -> &'a str {
     }
 }
 
-/// 提取块内每个行内片段的类型与两侧文本，便于直接断言词/中文高亮粒度。
+/// Extracts each inline segment's type and both sides' text within a block, making it easy to assert word/CJK highlight granularity directly.
 fn inline_texts(block: &DiffBlock, old: &str, new: &str) -> Vec<(InlineSpanKind, String, String)> {
     block
         .inline
@@ -126,7 +126,7 @@ fn inline_texts(block: &DiffBlock, old: &str, new: &str) -> Vec<(InlineSpanKind,
         .collect()
 }
 
-/// 验证行内片段连续覆盖整个块范围，且只有 Equal 两侧文本相同、其他类型满足空侧约束。
+/// Verifies inline segments contiguously cover the entire block range, with only Equal having identical text on both sides and other types satisfying their empty-side constraints.
 fn assert_inline_covers(block: &DiffBlock, old: &str, new: &str) {
     let mut old_cursor = usize_from(block.old_range.start);
     let mut new_cursor = usize_from(block.new_range.start);
@@ -162,7 +162,7 @@ fn assert_inline_covers(block: &DiffBlock, old: &str, new: &str) {
     assert_eq!(new_cursor, usize_from(block.new_range.end));
 }
 
-/// 模拟共享文档在基线修订上应用单事务；仅用于独立核对编辑范围与预览一致。
+/// Simulates applying a single transaction at the baseline revision of a shared document; used only to independently cross-check edit ranges against the preview.
 fn apply_transaction(local: &str, transaction: &Transaction) -> String {
     let mut text = local.to_owned();
     let mut previous_end = 0usize;
@@ -182,13 +182,13 @@ fn apply_transaction(local: &str, transaction: &Transaction) -> String {
     text
 }
 
-/// 合并测试基础差异与目标绑定，避免测试直接散落重复的身份字段。
+/// Merges test base diffs with target binding, avoiding scattered duplicated identity fields across tests.
 struct SampleSetup {
     outcome: DiffOutcome,
     target: MergeTarget,
 }
 
-/// 构造带两个文档身份差异的合并夹具，供确认与落盘门禁测试重复使用。
+/// Builds a merge fixture with two differing document identities, reused by confirmation and write-gate tests.
 fn sample_merge_setup() -> SampleSetup {
     let document_id = DocumentId::new();
     let base_revision = DocumentRevision(9);
@@ -217,7 +217,7 @@ fn sample_merge_setup() -> SampleSetup {
     SampleSetup { outcome, target }
 }
 
-/// 生成与夹具差异块数量匹配的全部保留传入内容的选择列表。
+/// Generates a selection list keeping all incoming content, matching the fixture's diff-block count.
 fn incoming_choices(outcome: &DiffOutcome) -> Vec<BlockChoice> {
     let count = match outcome.complete() {
         Some(result) => result.blocks().len(),
@@ -226,7 +226,7 @@ fn incoming_choices(outcome: &DiffOutcome) -> Vec<BlockChoice> {
     vec![BlockChoice::KeepIncoming; count]
 }
 
-/// 构造与夹具目标一致的目标观察，减少确认门禁测试的样板。
+/// Builds a target observation consistent with the fixture target, reducing boilerplate in confirmation-gate tests.
 fn matching_observation(
     document_id: DocumentId,
     target_path: &Path,
@@ -241,14 +241,14 @@ fn matching_observation(
     }
 }
 
-/// 待确认计划及其目标夹具；方法统一生成基线观察，减少字段组合错误。
+/// A pending-confirmation plan and its target fixture; the method uniformly generates the baseline observation, reducing field-combination errors.
 struct SamplePlanFixture {
     target: MergeTarget,
     plan: MergePlan,
 }
 
 impl SamplePlanFixture {
-    /// 按当前目标字段生成确认前观察，供失效测试基于干净观察做局部变更。
+    /// Generates a pre-confirmation observation from the current target fields, letting invalidation tests apply local mutations on a clean observation.
     fn matching_observation(&self) -> TargetObservation {
         matching_observation(
             self.target.document_id,
@@ -259,7 +259,7 @@ impl SamplePlanFixture {
     }
 }
 
-/// 构造待确认计划，便于每个字段失效测试从干净状态开始。
+/// Builds a pending-confirmation plan so each field-invalidation test starts from a clean state.
 fn prepare_sample_plan() -> SamplePlanFixture {
     let setup = sample_merge_setup();
     let choices = incoming_choices(&setup.outcome);
@@ -273,13 +273,13 @@ fn prepare_sample_plan() -> SamplePlanFixture {
     }
 }
 
-/// 已确认并绑定应用后修订的落盘门禁夹具及其预期观察。
+/// A confirmed write-gate fixture bound to the post-apply revision, plus its expected observation.
 struct AppliedFixture {
     applied: AppliedMerge,
     matching: TargetObservation,
 }
 
-/// 构造已确认并绑定应用后修订的落盘门禁夹具。
+/// Builds a confirmed write-gate fixture bound to the post-apply revision.
 fn prepare_applied_fixture() -> AppliedFixture {
     let fixture = prepare_sample_plan();
     let observation = fixture.matching_observation();
@@ -302,14 +302,14 @@ fn prepare_applied_fixture() -> AppliedFixture {
     }
 }
 
-/// 测试脚本化取消探针：第 `cancel_at` 次检查开始返回取消，覆盖计算中取消路径。
+/// Scripted cancellation probe for tests: starts returning canceled at the `cancel_at`-th check, covering mid-computation cancellation paths.
 struct CancelAfter {
     checks: AtomicUsize,
     cancel_at: usize,
 }
 
 impl CancellationCheck for CancelAfter {
-    /// 通过原子计数让取消发生在确定的检查点，避免多线程时序导致测试抖动。
+    /// Uses an atomic counter so cancellation happens at a deterministic checkpoint, avoiding multi-threaded timing flakiness.
     fn is_cancelled(&self) -> bool {
         let count = self.checks.fetch_add(1, Ordering::SeqCst) + 1;
         count >= self.cancel_at

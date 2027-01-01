@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Phase A 架构门禁专项测试：验证插件零依赖 `gmark-workbench` 与根包 `src/` 禁止具体插件视图 downcast。
+//! Phase A Gate Special Testing: Verifies that the plugin with zero dependencies `gmark-workbench` and the root package `src/` prevent specific plugin views from being downcast.
 
 use std::fs;
 use std::path::PathBuf;

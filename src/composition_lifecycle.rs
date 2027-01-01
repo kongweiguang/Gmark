@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 桌面窗口生命周期接线：外部拖放打开、延迟自动保存调度、工作区会话持久化与 `[[` 链接补全数据源。
+//! Desktop window lifecycle connection: external drag-and-drop opening, delayed automatic save scheduling, persistence of workspace session and `[[` link completion data source.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -39,7 +39,7 @@ use super::update_wiring::sync_update_panel;
 
 const SESSION_PERSIST_DEBOUNCE: Duration = Duration::from_millis(350);
 
-/// 窗口级会话持久化修订与关闭栅栏。
+/// Persistence of session-level sessions and the closure of barriers.
 #[derive(Clone, Default)]
 pub(super) struct SessionPersistenceState {
     persist_revision: Arc<AtomicU64>,
@@ -69,9 +69,9 @@ impl gpui::Global for PlaceholderIdentityRegistry {}
 
 type WindowCleanupCallback = Box<dyn FnOnce(&mut App) + 'static>;
 
-/// 进程级唯一关闭观察者及各窗口的一次性清理回调。
+/// It performs a one-time cleanup of all observers and windows at the process level.
 ///
-/// subscription 随 App 一起存活；callback 在移除前取出，避免关闭通知重入时重复执行。
+/// Reentrancy means that the subscription continues to exist along with the app. The callback is retrieved before it is removed, preventing repeated execution during reentrancy when the notification is closed.
 struct WindowClosedCleanupGlobal {
     _subscription: gpui::Subscription,
     callbacks: HashMap<gpui::WindowId, Vec<WindowCleanupCallback>>,
@@ -80,14 +80,14 @@ struct WindowClosedCleanupGlobal {
 
 impl gpui::Global for WindowClosedCleanupGlobal {}
 
-/// 返回真实窗口的调度器与关闭路径共享修订栅栏，避免后台快照越过最终落盘。
+/// The scheduler that returns to the actual window shares the revision barrier with the closing path, preventing background snapshots from persisting to disk.
 fn session_persistence_state(window: &Window) -> SessionPersistenceState {
     let window_id = window.window_handle().window_id();
     SESSION_PERSISTENCE_STATES
         .with(|states| states.borrow_mut().entry(window_id).or_default().clone())
 }
 
-/// 整个 App 只安装一次 GPUI 关闭观察者，程序化 `remove_window` 也能进入同一清理路径。
+/// The GPUI is installed only once throughout the entire app. By disabling observers, programs like `remove_window` can still be cleaned up using the same cleanup path.
 fn ensure_window_closed_hook(cx: &mut App) {
     if cx.has_global::<WindowClosedCleanupGlobal>() {
         return;
@@ -102,7 +102,7 @@ fn ensure_window_closed_hook(cx: &mut App) {
     });
 }
 
-/// 登记窗口自己的注册表清理；回调与会话状态都由 `run_window_cleanup` 统一消费。
+/// The registration window handles its own registry cleanup; both callback and session status are managed by `run_window_cleanup`.
 fn register_window_cleanup(
     window_id: gpui::WindowId,
     callback: WindowCleanupCallback,
@@ -130,7 +130,7 @@ pub(super) fn register_window_subscription(
         .push(subscription);
 }
 
-/// 窗口关闭后移除索引；已有任务仍通过各自的 `Arc` 完成安全的过期检查。
+/// The index will be removed after the window closes. However, existing tasks will still undergo secure expiration checks through their respective `Arc`.
 fn remove_session_persistence_state(window_id: gpui::WindowId) -> Option<SessionPersistenceState> {
     SESSION_PERSISTENCE_STATES.with(|states| states.borrow_mut().remove(&window_id))
 }
@@ -142,9 +142,9 @@ fn fence_session_persistence(state: &SessionPersistenceState) {
     }
 }
 
-/// 对正常关闭和程序化移除执行完全相同的幂等清理。
+/// Perform identical idempotent cleanup operations for both normal shutdown and programmatic removal.
 ///
-/// 先摘除回调、订阅和会话状态再执行外部回调，重复通知、重入及并发旧写入都不会再次清理或落盘。
+/// First, remove the callback, subscription, and session states before executing the external callbacks. Repeated notifications, reentrancy, and concurrent writes will not be cleared or persisted to disk again.
 fn run_window_cleanup(window_id: gpui::WindowId, cx: &mut App) {
     let (callbacks, subscriptions) = if cx.has_global::<WindowClosedCleanupGlobal>() {
         let global = cx.global_mut::<WindowClosedCleanupGlobal>();
@@ -244,17 +244,17 @@ impl DesktopComposition {
     }
 }
 
-/// 窗口级工作区文件快照，供 Wiki 与标准链接补全零阻塞读取；索引与 Markdown 过滤由视图按需派生。
+/// The window-level workspace file snapshot is used for Wiki and standard link completion without any blockage during reading. The index and Markdown filtering are derived based on the needs of the view.
 pub(super) type WorkspaceMarkdownSnapshot = Arc<Mutex<Option<(PathBuf, Vec<PathBuf>)>>>;
 
-/// 构造传给 `MarkdownPluginFactory` 的实时 `WorkspaceMarkdownProvider`。
+/// Construct a real-time value of type `WorkspaceMarkdownProvider`, which will be passed to `MarkdownPluginFactory`.
 pub(super) fn build_workspace_markdown_provider(
     snapshot: WorkspaceMarkdownSnapshot,
 ) -> WorkspaceMarkdownProvider {
     Arc::new(move || snapshot.lock().ok().and_then(|guard| guard.clone()))
 }
 
-/// 构造传给 `TypstPluginFactory` 的实时 `TypstWorkspaceRootProvider`，复用窗口级工作区根目录快照。
+/// Construct a real-time snapshot of `TypstWorkspaceRootProvider` that is passed to `TypstPluginFactory`, reusing the snapshot of the window-level workspace root directory.
 pub(super) fn build_typst_workspace_root_provider(
     snapshot: WorkspaceMarkdownSnapshot,
 ) -> gmark_plugin_typst::TypstWorkspaceRootProvider {
@@ -266,7 +266,7 @@ pub(super) fn build_typst_workspace_root_provider(
     })
 }
 
-/// 将侧栏当前工作区根目录与已扫描全部文件列表单次排序后同步到多个共享快照，供链接补全零阻塞读取。
+/// Synchronize the root directory of the current workspace in the sidebar with the sorted list of all scanned files to multiple shared snapshots, so that link completion can be performed without any blockages.
 pub(super) fn sync_workspace_markdown_snapshots(
     sidebar: &Entity<WorkspaceSidebarView>,
     targets: &[&WorkspaceMarkdownSnapshot],
@@ -285,7 +285,7 @@ pub(super) fn sync_workspace_markdown_snapshots(
     }
 }
 
-/// 打开前复核原窗格和替换标签，避免排队期间焦点变化导致误关其他文档。
+/// Open the original pane and replace the focus before proceeding, to avoid closing other documents due to changes in the focus during the queueing process.
 pub(super) fn build_external_drop_handler(
     workbench: WeakEntity<Workbench>,
     open_router: Arc<OpenRouter>,
@@ -401,10 +401,11 @@ pub(super) fn build_external_drop_handler(
     )
 }
 
-/// 安装基于 `AutoSaveEligibility` 的 `AfterDelay` 静默防抖自动保存调度器。
+/// Install the `AfterDelay` silent debounce automatic saving scheduler based on `AutoSaveEligibility`.
 ///
-/// 使用单槽 `Option<gpui::Task<()>>` 覆盖防抖，避免每次 `cx.notify()`（打字/滚动/悬停）
-/// 都通过 `spawn().detach()` 堆积数百个并发定时器。
+/// Use a single slot `Option<gpui::Task<()>>` to overwrite the debounce function, preventing
+/// hundreds of concurrent timers from being accumulated each time `cx.notify()`
+/// (typing/scrolling/hovering) occurs through `spawn().detach()`.
 pub(super) fn install_auto_save_observer(
     workbench: &Entity<Workbench>,
     window: &mut Window,
@@ -432,7 +433,7 @@ pub(super) fn install_auto_save_observer(
                         })
                 });
             if !has_eligible {
-                // 取消已排队的过期防抖定时器，避免干净状态下无谓唤醒。
+                // Cancel the expired debounce timers that are already queued, to avoid unnecessary awakenings in a clean state.
                 let _ = debounce_task.borrow_mut().take();
                 return;
             }
@@ -448,7 +449,7 @@ pub(super) fn install_auto_save_observer(
         .detach();
 }
 
-/// 执行单轮到期自动保存：严格按 `AutoSaveEligibility::can_trigger` 与 `PreparedSave::Ready` 复核。
+/// Automatically save when the task expires: Reviews are conducted strictly in accordance with `AutoSaveEligibility::can_trigger` and `PreparedSave::Ready`.
 fn run_auto_save_pass(workbench: &WeakEntity<Workbench>, window: &mut Window, cx: &mut App) {
     let preference = EditorSettings::auto_save(cx);
     let Some(wb) = workbench.upgrade() else {
@@ -507,7 +508,7 @@ fn run_auto_save_pass(workbench: &WeakEntity<Workbench>, window: &mut Window, cx
     }
 }
 
-/// 采集当前窗口几何边界与工作台 `PaneTree` 状态为强类型 v10 `WorkspaceSession`。
+/// The geometric boundary of the current window is detected, and the status of the workbench `PaneTree` is strong-type v10 `WorkspaceSession`.
 pub(super) fn capture_workbench_session(
     workbench: &Entity<Workbench>,
     window: &Window,
@@ -518,9 +519,9 @@ pub(super) fn capture_workbench_session(
     session
 }
 
-/// 安装防抖工作区会话持久化观察者，在标签/窗格/侧栏变化时后台写入 `WorkspaceSession`。
+/// Install a debounce workspace session persistence observer. Write `WorkspaceSession` in the background when the tag/pane/sidebar changes.
 ///
-/// 每次调度递增修订；后台写入必须在 registry 写锁内再次复核快照修订与关闭状态。
+/// Each scheduling increment requires revisions; backend writes must re-examine the snapshot revisions and close status within the registry write lock.
 pub(super) fn install_session_persistence(
     workbench: &Entity<Workbench>,
     workspace_sidebar: &Entity<WorkspaceSidebarView>,
@@ -543,8 +544,10 @@ pub(super) fn install_session_persistence(
                 .wrapping_add(1);
             let task_wb = weak_wb.clone();
             let task_state = schedule_state.clone();
-            // 仅替换防抖定时器本身；一旦捕获快照开始写盘，后台写入以 detached 任务独立完成，
-            // 绝不被后续编辑取消，同时锁内修订检查继续阻止过期快照覆盖新状态。
+            // Only the debounce timer itself is replaced. Once a snapshot is captured and writing
+            // starts, the backend writing is completed independently by the detached task. It will
+            // never be canceled by subsequent edits. At the same time, the revision check within
+            // the lock continues to prevent expired snapshots from overwriting the new state.
             let task = window.spawn(cx, async move |cx| {
                 cx.background_executor()
                     .timer(SESSION_PERSIST_DEBOUNCE)
@@ -608,7 +611,7 @@ pub(super) fn install_session_persistence(
         .detach();
 }
 
-/// 先关闭修订栅栏再同步落盘最终快照，确保任何较旧后台写入都不能覆盖它。
+/// First, disable the revision barrier, then synchronize the persist to disk of the final snapshot. This ensures that any older backend writes cannot overwrite it.
 pub(super) fn persist_session_on_window_close(
     workbench: &Entity<Workbench>,
     window: &Window,
@@ -651,7 +654,7 @@ fn is_recovered_session(item: &gmark_workbench::AnyPaneItem, cx: &App) -> bool {
         .is_some_and(gmark_plugin_source::recovery::is_recovered_session_active)
 }
 
-/// 绑定窗口级观察者：更新协调器同步、系统深浅色联动、关闭拦截与关闭完成清理。
+/// Bind to window-level observers: update coordinator synchronization, system color matching functionality, disable interception mechanisms, and initiate cleanup processes when tasks are completed.
 pub(super) fn install_window_observers(
     workbench: &Entity<Workbench>,
     update_panel: Entity<UpdatePanelView>,
@@ -686,7 +689,7 @@ pub(super) fn install_window_observers(
         })
         .detach();
 
-    // 窗口失活（Alt+Tab / OS 切换焦点）时取消该窗口下任何活动缩放拖拽（工作台或插件内嵌分屏）。
+    // When the window becomes inactive (Alt+Tab / OS switches focus), any active scaling and drag operations under that window are canceled (including split pane within the workbench or plugins).
     workbench.update(cx, |_, cx| {
         cx.observe_window_activation(window, move |_, window, cx| {
             if !window.is_window_active() {
@@ -703,8 +706,10 @@ pub(super) fn install_window_observers(
 
     #[cfg(target_os = "macos")]
     {
-        // macOS 原生顶栏动态同步：当焦点标签/格式/模式/侧栏态或活跃窗口变化时，
-        // 经单飞指纹去重按需刷新系统顶栏中的格式专属菜单（Markdown/Typst/PDF/JSON/CSV/SVG 等）。
+        // Native macOS dynamic top bar synchronization: When the focus label/frame/mode/sidebar
+        // state changes, or when an active window is updated, the system's top bar will refresh the
+        // format-specific menu (Markdown/Typst/PDF/JSON/CSV/SVG, etc.) based on the deduplicated
+        // data.
         window
             .observe(workbench, cx, move |_, _, cx| {
                 crate::app_menu::schedule_native_menu_sync(cx);

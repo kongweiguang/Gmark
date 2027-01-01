@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! 会话恢复韧性回归测试：
-//! 1. 多窗格会话中单个标签工厂报错时，仅将该标签原地降级为 `OPEN_FAILURE` 并保留原始 `tab.id`，
-//!    其余健康窗格与兄弟标签无损恢复；
-//! 2. 预路由 `DocumentOpenRequest` 按 `tab.id` 覆写扩展名推断（例如 `.json` 在插件禁用时保持 `PLAIN_TEXT`）；
-//! 3. 未注册 `OPEN_FAILURE` 工厂时安全跳过损坏标签并修复 `active_tab`；
-//! 4. 已含 `plugin_disabled` 载荷的失败请求降级时完整保留该载荷。
+//! Session-restore resilience regression tests:
+//! 1. When a single tab's factory errors in a multi-pane session, only that tab degrades in place to `OPEN_FAILURE` while keeping its original `tab.id`,
+//!    and the remaining healthy panes and sibling tabs restore without loss;
+//! 2. Pre-routed `DocumentOpenRequest` overrides extension inference by `tab.id` (e.g. `.json` stays `PLAIN_TEXT` when the plugin is disabled);
+//! 3. Without a registered `OPEN_FAILURE` factory, broken tabs are safely skipped and `active_tab` is repaired;
+//! 4. When a failing request already carrying a `plugin_disabled` payload degrades, that payload is fully preserved.
 
 use crate::common;
 
@@ -316,7 +316,7 @@ fn single_tab_factory_error_degrades_only_bad_tab_and_preserves_siblings_and_pre
         .register(Arc::new(ResilientMockFactory::open_failure_factory()))
         .expect("register open_failure");
 
-    // 预路由表模拟后台 OpenRouter：gmark.structured 被禁用时将 `.json` 降级为 PLAIN_TEXT。
+    // The pre-routing table simulates the background OpenRouter: when gmark.structured is disabled, `.json` degrades to PLAIN_TEXT.
     let mut pre_routed = BTreeMap::new();
     pre_routed.insert(
         json_id,

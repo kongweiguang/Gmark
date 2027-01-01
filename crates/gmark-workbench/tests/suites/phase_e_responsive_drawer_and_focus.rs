@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Phase E 工作台响应式 `<900px` 抽屉降级与多窗格捕获阶段焦点切换回归测试。
+//! Phase E workbench responsive `<900px` drawer degradation and multi-pane capture-phase focus-switching regression tests.
 
 use std::path::PathBuf;
 use std::sync::{
@@ -43,28 +43,28 @@ fn init_workbench_test_globals(cx: &mut TestAppContext) {
 
 #[test]
 fn resolve_workbench_layout_degrades_below_900_and_restores_above_without_mutating_prefs() {
-    // >= 900px：常规停靠，忽略紧凑态临时收起标志
+    // >= 900px: regular docking, ignoring the compact-state temporary collapse flag
     let wide = resolve_workbench_layout(WORKBENCH_COMPACT_BREAKPOINT_PX, true, true, true, true);
     assert!(!wide.is_compact);
     assert_eq!(wide.workspace_sidebar, SidebarPresentation::Docked);
     assert_eq!(wide.document_sidebar, SidebarPresentation::Docked);
     assert!(!wide.drawer_scrim_visible);
 
-    // < 900px：自动降级为覆盖抽屉并显示遮罩
+    // < 900px: automatically degrades to overlay drawer and shows the backdrop
     let compact = resolve_workbench_layout(899.0, true, true, false, false);
     assert!(compact.is_compact);
     assert_eq!(compact.workspace_sidebar, SidebarPresentation::Drawer);
     assert_eq!(compact.document_sidebar, SidebarPresentation::Drawer);
     assert!(compact.drawer_scrim_visible);
 
-    // 紧凑态点击遮罩或 Esc 收起后隐藏抽屉，但入参 sidebar_open/outline_open 仍为 true
+    // In compact state, clicking the backdrop or pressing Esc hides the drawer, but the sidebar_open/outline_open inputs remain true
     let dismissed = resolve_workbench_layout(800.0, true, true, true, true);
     assert!(dismissed.is_compact);
     assert_eq!(dismissed.workspace_sidebar, SidebarPresentation::Hidden);
     assert_eq!(dismissed.document_sidebar, SidebarPresentation::Hidden);
     assert!(!dismissed.drawer_scrim_visible);
 
-    // 拉宽回 1024px 自动还原停靠态
+    // Widening back to 1024px automatically restores the docked state
     let restored = resolve_workbench_layout(1024.0, true, false, true, false);
     assert!(!restored.is_compact);
     assert_eq!(restored.workspace_sidebar, SidebarPresentation::Docked);
@@ -160,7 +160,7 @@ async fn compact_viewport_renders_overlay_drawers_and_preserves_persisted_dock_s
     cx.run_until_parked();
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
 
-    // 1. 宽屏 1100px：双侧栏常规停靠，无抽屉遮罩，主编辑区宽度 = 1100 - 220 - 240 = 640px
+    // 1. Wide screen 1100px: both sidebars docked normally, no drawer backdrop, main editing area width = 1100 - 220 - 240 = 640px
     visual.simulate_resize(size(px(1100.0), px(700.0)));
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
@@ -174,7 +174,7 @@ async fn compact_viewport_renders_overlay_drawers_and_preserves_persisted_dock_s
         "wide docked sidebars should occupy horizontal space: {wide_panes:?}"
     );
 
-    // 2. 窄屏 820px：侧栏降级为覆盖抽屉，主编辑区占满 820px，且持久化偏好保持 true
+    // 2. Narrow screen 820px: sidebars degrade to overlay drawers, the main editing area fills the full 820px, and persisted preferences stay true
     visual.simulate_resize(size(px(820.0), px(700.0)));
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
@@ -190,7 +190,7 @@ async fn compact_viewport_renders_overlay_drawers_and_preserves_persisted_dock_s
         "overlay drawers must not shrink main pane width: {compact_panes:?}"
     );
 
-    // 3. 按 Escape 收起抽屉：遮罩消失，状态栏侧栏按钮同步取消高亮，但持久化会话仍保留双侧栏展开偏好
+    // 3. Pressing Escape collapses the drawers: the backdrop disappears, status-bar sidebar buttons lose their highlight, but the persisted session still keeps both sidebars' expanded preference
     handle
         .update(&mut visual, |wb, window, cx| {
             let before_escape = wb.chrome_snapshot_for_window(window, cx);
@@ -225,7 +225,7 @@ async fn compact_viewport_renders_overlay_drawers_and_preserves_persisted_dock_s
     visual.run_until_parked();
     assert!(visual.debug_bounds("wb-compact-drawer-scrim").is_none());
 
-    // 4. 重新拉宽回 1080px：自动恢复双侧栏停靠态与状态栏高亮
+    // 4. Widening back to 1080px: both sidebars' docked state and the status-bar highlight are automatically restored
     visual.simulate_resize(size(px(1080.0), px(700.0)));
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
@@ -241,7 +241,7 @@ async fn compact_viewport_renders_overlay_drawers_and_preserves_persisted_dock_s
         .expect("check restored sidebar active highlight");
 }
 
-/// 模拟内部消费冒泡（调用 `cx.stop_propagation()`）的 `SourceLine`/`TextInput` 子视图。
+/// Simulates a `SourceLine`/`TextInput` child view that internally consumes bubbling (calls `cx.stop_propagation()`).
 struct StopPropLeafView {
     selector: String,
     focus_handle: FocusHandle,
@@ -265,7 +265,7 @@ impl Render for StopPropLeafView {
             .size_full()
             .on_mouse_down(MouseButton::Left, move |_, _window, cx| {
                 clicks.fetch_add(1, Ordering::SeqCst);
-                // 关键：模拟 SourceLine/TextInput 阻断冒泡，验证 Workbench 捕获阶段仍能切换焦点窗格。
+                // Key: simulate SourceLine/TextInput blocking bubbling; verify the Workbench capture phase can still switch the focused pane.
                 cx.stop_propagation();
             })
     }
@@ -442,7 +442,7 @@ async fn capture_phase_switches_focused_pane_even_when_child_stops_propagation(
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
 
-    // 点击左侧非焦点窗格内部调用 stop_propagation 的子视图
+    // Click a stop_propagation-consuming child view inside the unfocused left pane
     let left_bounds = visual
         .debug_bounds("stop-prop-pane-left")
         .expect("left child should render");
@@ -464,7 +464,7 @@ async fn capture_phase_switches_focused_pane_even_when_child_stops_propagation(
         })
         .expect("check left focus");
 
-    // 再次点击右侧非焦点窗格内部调用 stop_propagation 的子视图
+    // Click a stop_propagation-consuming child view inside the unfocused right pane again
     let right_bounds = visual
         .debug_bounds("stop-prop-pane-right")
         .expect("right child should render");

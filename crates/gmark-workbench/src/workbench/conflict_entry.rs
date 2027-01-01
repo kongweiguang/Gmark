@@ -1,11 +1,15 @@
 // @author kongweiguang
 
-//! 外部冲突低打扰入口与轻量保存确认小框接线。
+//! External conflicts cause minimal disruption; confirmation boxes for lightweight storage are easily dismissed.
 //!
-//! 渲染路径只读冲突端口的内存状态（`conflict_state`），不做磁盘 IO、全文摘要或抢焦点。
-//! 仅在明确交互（保存/关闭入口、点击入口、确认动作、另存选址）时冻结原文档目标；
-//! 重新观察、重载、覆盖、重建与另存副本全部移交 GPUI 后台线程，完成后按模态代次与
-//! 活动状态回收结果，防止双击/重复、标签/窗口切换、过期或失败时错写或悬挂关闭队列。
+//! The memory status of the read-only conflict port in the render path (`conflict_state`). No disk
+//! I/O, full text summary, or focus stealing is performed. The original document target is frozen
+//! only during explicit interactions (saving/Closing entries, clicking on entries, confirming
+//! actions, saving locations). Re-examination, reloading, overwriting, reconstruction, and saving
+//! copies all are transferred to the GPUI background thread. After completion, the results are
+//! reclaimed in a modal generation and active state. This prevents incorrect writing or hanging of
+//! the close queue due to double-clicking/repeated operations, tab/window switching, expiration, or
+//! failures.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,11 +34,13 @@ use crate::pane_tree::{PaneId, TabId};
 
 use super::Workbench;
 
-/// 手动保存触发首次冲突回传的有效窗口：仅此窗口内的外部冲突事件可弹小框，
-/// 超时或非手动保存（自动保存/监听）只刷新状态，避免后台任务抢焦点或弹窗。
+/// Manually save the valid window for triggering the first conflict return: Only external conflict
+/// events within this window will trigger a pop-up. Timeouts or non-manual saves (automatic
+/// saves/watch) only refresh the status to avoid background tasks taking control of the focus or
+/// causing pop-ups.
 const MANUAL_SAVE_CONFLICT_WINDOW: Duration = Duration::from_secs(5);
 
-/// UI 侧冲突快照；由冲突端口观测结果映射而来，隔绝控制器与插件私有状态。
+/// UI-side conflict snapshot; mapped from the observation results of conflicting ports, isolating the private states of controllers and plugins.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictEntrySnapshot {
     pub kind: ConflictChooserKind,
@@ -44,7 +50,7 @@ pub struct ConflictEntrySnapshot {
 }
 
 impl ConflictEntrySnapshot {
-    /// 把端口冲突类别收敛为界面只需区分的外部修改/外删两类。
+    /// Converging port conflict categories into two simple categories: external modification and deletion.
     fn from_observation(observation: &ConflictObservation) -> Self {
         Self {
             kind: match observation.kind {
@@ -57,7 +63,7 @@ impl ConflictEntrySnapshot {
         }
     }
 
-    /// 构造外删回退快照；仅在首存发现磁盘缺失且尚无控制器状态时补齐绑定。
+    /// Create a fallback snapshot; only replenish the binding when the first disk is found to be missing and there are no controllers available.
     fn deleted(path: PathBuf, revision: DocumentRevision) -> Self {
         Self {
             kind: ConflictChooserKind::Deleted,
@@ -67,27 +73,27 @@ impl ConflictEntrySnapshot {
         }
     }
 
-    /// 是否具备可写动作所需的完整绑定：外删无需磁盘身份，修改冲突必须有冻结磁盘身份。
+    /// Whether the complete bindings required for write operations are available: In cases where data needs to be deleted, no disk identity is required; however, in cases of modifications that cause conflicts, the disk identity must be frozen.
     fn is_complete(&self) -> bool {
         self.kind == ConflictChooserKind::Deleted || self.disk_identity.is_some()
     }
 }
 
-/// 每个打开的比较标签跟踪原文档修订/冲突观测；变化时通知 C 标陈旧并保留草稿。
+/// Each opened comparison label tracks the revisions/conflicts within the original document. When there are changes, the label is marked as outdated, and the draft remains intact.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ConflictDiffWatch {
     pub(crate) content_revision: Option<DocumentRevision>,
     pub(crate) conflict: Option<ConflictEntrySnapshot>,
 }
 
-/// 小框准备阶段模式：已知冲突仅重新观察，首存事件允许用捕获补全缺失控制器状态。
+/// Small box preparation phase mode: Known conflicts are only re-examined. For the first event, capturing is allowed to complete the missing controller states.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConflictPrepareMode {
     ObserveOnly,
     Discover,
 }
 
-/// 后台确认动作结果；所有分支都回到 UI 线程按当前模态代次回收。
+/// Confirm the action results in the background; all branches return to the UI thread and are reclaimed according to the current generation.
 enum ConflictActionOutcome {
     Done,
     Stale(Option<ConflictEntrySnapshot>),
@@ -95,13 +101,13 @@ enum ConflictActionOutcome {
     ObserveFailed(String),
 }
 
-/// 返回当前窗体的冲突宿主；未安装时沿用旧安全保存/差异路径，不错误拦截普通保存。
+/// Return the conflicting host of the current form. If not installed, use the old safe save/diff path instead, avoiding incorrect interception during normal saves.
 fn conflict_host(cx: &App) -> Option<Arc<dyn ConflictHost>> {
     cx.try_global::<ConflictHostHandle>()
         .map(ConflictHostHandle::host_arc)
 }
 
-/// 本地化短提示；用于少量尚无独立词条的门禁文案，小框与入口文案走语言包。
+/// Localized short prompts; used for gate-related text that does not have its own entries yet. The small box and entrance text are provided through the language package.
 pub(super) fn notice_text(cx: &App, zh: &str, en: &str) -> SharedString {
     if is_chinese_strings(&current_i18n(cx)) {
         SharedString::from(zh)
@@ -110,7 +116,7 @@ pub(super) fn notice_text(cx: &App, zh: &str, en: &str) -> SharedString {
     }
 }
 
-/// 把端口失败转为用户可读提示；保留原始错误片段便于定位磁盘/锁定问题。
+/// Convert port failure messages into readable text for users. Keep the original error details intact, which helps in identifying disk-related or locking issues.
 fn write_failed_notice(cx: &App, error: &str) -> SharedString {
     let strings = current_i18n(cx);
     SharedString::from(
@@ -121,7 +127,7 @@ fn write_failed_notice(cx: &App, error: &str) -> SharedString {
     )
 }
 
-/// 供 Tab 与状态栏查询指定条目当前是否处于外部冲突；只读端口内存状态，不做磁盘 IO。
+/// The status bar allows you to check whether the specified entry is currently in an external conflict. It also shows the memory status of read-only ports, without affecting disk I/O operations.
 pub(crate) fn observe_item_conflict(item: &AnyPaneItem, cx: &App) -> Option<ConflictEntrySnapshot> {
     let document_id = item.shared_document_id(cx)?;
     let path = item.file_path(cx)?;
@@ -133,7 +139,7 @@ pub(crate) fn observe_item_conflict(item: &AnyPaneItem, cx: &App) -> Option<Conf
         .map(|observation| ConflictEntrySnapshot::from_observation(&observation))
 }
 
-/// 生成只展示文件名的冻结目标；完整路径只留在 tooltip 与绑定字段中。
+/// Generate frozen targets that only display the file names. The full paths are displayed in the tooltips and associated fields.
 fn frozen_target(
     item: &AnyPaneItem,
     document_id: DocumentId,
@@ -162,7 +168,7 @@ fn frozen_target(
     }
 }
 
-/// 由冻结目标生成端口预期绑定；每次动作重新生成，避免陈旧字段被复用。
+/// Generate port bindings based on the frozen targets. Each time an action is performed, the bindings are re-generated to prevent the reuse of outdated fields.
 fn expected_from_target(target: &ConflictChooserTarget) -> ConflictExpected {
     ConflictExpected {
         document_id: target.document_id,
@@ -176,7 +182,7 @@ fn expected_from_target(target: &ConflictChooserTarget) -> ConflictExpected {
     }
 }
 
-/// 新观测与冻结目标完全一致才允许写盘；供后台任务只携带 Send 的预期绑定做比较。
+/// Only when the new observations are completely consistent with those of the frozen targets is it allowed to write the data to disk. The backend tasks use only the expected results from the "Send" operation for comparison purposes.
 fn observation_matches_expected(
     expected: &ConflictExpected,
     fresh: &ConflictEntrySnapshot,
@@ -191,7 +197,7 @@ fn observation_matches_expected(
         && fresh.disk_identity == expected.disk_identity
 }
 
-/// 路径比较允许 Windows verbatim/大小写与规范化写法差异，但不把缺失路径误判为同一文件。
+/// Path comparison allows for differences between Windows' exact/uppercase and canonical notations, but it does not mistakenly identify missing paths as the same file.
 fn same_conflict_path(left: &Path, right: &Path) -> bool {
     if left == right {
         return true;
@@ -199,7 +205,7 @@ fn same_conflict_path(left: &Path, right: &Path) -> bool {
     comparable_conflict_path(left) == comparable_conflict_path(right)
 }
 
-/// 仅用于身份比较的路径规范化；文件缺失时 canonicalize 失败退回绝对路径。
+/// The path canonicalization is used only for identity comparison purposes. If the file is missing, canonicalization fails and the absolute path is returned instead.
 fn comparable_conflict_path(path: &Path) -> PathBuf {
     let resolved = std::fs::canonicalize(path)
         .or_else(|_| std::path::absolute(path))
@@ -208,7 +214,7 @@ fn comparable_conflict_path(path: &Path) -> PathBuf {
 }
 
 #[cfg(windows)]
-/// Windows 长路径可能仅一侧带 `\\?\` 前缀；常规驱动器路径剥离前缀后比较。
+/// In Windows systems, long path names may contain a prefix like `\\?\` on only one side of the name. It's recommended to remove this prefix before comparing regular drive paths.
 fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     let Some(raw) = path.to_str() else {
         return path;
@@ -230,12 +236,12 @@ fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
 }
 
 #[cfg(not(windows))]
-/// 非 Windows 环境保留规范化绝对路径，不剥离平台特定前缀。
+/// In non-Windows environments, canonical absolute paths are retained, without removing platform-specific prefixes.
 fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     path
 }
 
-/// 根据冻结绑定定位原文档条目；绝不使用当前焦点条目不匹配时替代。
+/// Locate the original document entry based on the frozen binding; never use this method when the current focus entry does not match.
 fn target_item(
     workbench: &Workbench,
     target: &ConflictChooserTarget,
@@ -264,7 +270,7 @@ fn target_item(
         })
 }
 
-/// 写入门禁：同文档保存/重载/活动 IME/只读/未确认编码锁定任一命中都阻断写盘。
+/// Writing to the gate: Similar to saving/overloading documents, active IME, read-only mode, or unconfirmed encoding lock states-any of these conditions will cause writing to the disk to be blocked.
 fn write_gate_notice(
     workbench: &Workbench,
     target: &ConflictChooserTarget,
@@ -353,7 +359,7 @@ fn write_gate_notice(
     None
 }
 
-/// 为另存副本生成默认文件名：保留扩展名并插入 copy 标记，避免与现有目标重名。
+/// Generating the default file name for saving a copy: Keep the extension and add the "copy" prefix to prevent conflicts with existing files.
 fn copy_file_name(path: &Path) -> String {
     let base = path
         .file_name()
@@ -367,7 +373,7 @@ fn copy_file_name(path: &Path) -> String {
     }
 }
 
-/// 从差异捕获结果合成冲突快照，供首存事件缺少控制器冲突状态时补齐绑定。
+/// Generate a snapshot based on the differences between the results, to fill in the gaps when the first event lacks a controller that can resolve conflicts.
 fn snapshot_from_capture(
     capture: &crate::document_diff::DiffCapture,
 ) -> Option<ConflictEntrySnapshot> {
@@ -380,7 +386,7 @@ fn snapshot_from_capture(
     })
 }
 
-/// 根据端口错误文本保守识别磁盘缺失；仅用于首存事件，不代替端口存在性校验。
+/// Based on the port error message, it is inferred that the disk is missing. This method is only used for initial events and does not replace the port existence validation.
 fn looks_like_missing_path(error: &str) -> bool {
     let lower = error.to_ascii_lowercase();
     lower.contains("missing")
@@ -393,7 +399,7 @@ fn looks_like_missing_path(error: &str) -> bool {
         || error.contains("找不到")
 }
 
-/// 后台已知冲突重新观察：只调用端口，不访问 GPUI；None 表示冲突已解除。
+/// Backend recognizes a conflict and decides to re-examine the situation: Only the relevant ports are being called, without accessing the GPUI. "None" indicates that the conflict has been resolved.
 fn observe_conflict_background(
     host: &dyn ConflictHost,
     document_id: DocumentId,
@@ -403,7 +409,7 @@ fn observe_conflict_background(
         .map(|observation| observation.map(|value| ConflictEntrySnapshot::from_observation(&value)))
 }
 
-/// 后台首存冲突补全：控制器状态可能尚未写入，缺失时用捕获补全绑定并按缺失兜底外删。
+/// Backend first storage conflict completion: The controller status may not have been written yet. In case of a missing entry, capture the completion binding and perform an external deletion if necessary.
 fn discover_conflict_background(
     host: &dyn ConflictHost,
     document_id: DocumentId,
@@ -444,7 +450,7 @@ fn discover_conflict_background(
     }
 }
 
-/// 后台确认动作：先复核两端，再执行受保护重载/覆盖/重建；过期重新观察供刷新 UI。
+/// Backend confirmation action: First, review both ends, then perform the protected overwriting/overwriting/reconstruction. If it has expired, re-examine it to refresh the UI.
 fn run_confirmed_action_background(
     host: Arc<dyn ConflictHost>,
     expected: ConflictExpected,
@@ -476,7 +482,7 @@ fn run_confirmed_action_background(
     }
 }
 
-/// 后台另存副本：先按冻结绑定复核原文档两端，再在后台线程写副本，不阻塞 UI/锁等待。
+/// Background copy creation: First, freeze and bind the original document at both ends. Then, create a copy in the background without blocking the UI or waiting for locks.
 fn run_save_copy_background(
     host: Arc<dyn ConflictHost>,
     expected: ConflictExpected,
@@ -504,7 +510,7 @@ fn run_save_copy_background(
     }
 }
 
-/// 把最新观测写回当前小框目标；保留冻结条目/关闭上下文，仅刷新绑定与展示名。
+/// Write the latest observations back to the current target box. Keep the frozen entries/closed contexts intact, while only updating those entries that are relevant and useful for display purposes.
 fn apply_snapshot_to_modal_target(
     modal: &mut ConflictChooserModal,
     snapshot: ConflictEntrySnapshot,
@@ -524,7 +530,7 @@ fn apply_snapshot_to_modal_target(
 }
 
 impl Workbench {
-    /// 文档在窗口内已无挂载视图时清除差异恢复状态；多窗格仍持有租约则保留。
+    /// When there are no mounted views of the document within the window, the differences are cleared and the state is restored. If multiple panes still hold leases, they will be retained.
     pub(super) fn forget_diff_document_if_unmounted(&self, document_id: DocumentId, cx: &App) {
         if self
             .pane_tree
@@ -535,10 +541,12 @@ impl Workbench {
         }
     }
 
-    /// 清除指定文档的差异恢复种子与路由；保存完成或明确关闭后调用。
+    /// Clear the differences between the specified documents, and restore the seeds and routes. This operation will be called after the saving process is completed, or when the option to close is explicitly selected.
     ///
-    /// 优先经 `WorkbenchHostHooks::on_forget_diff_document` 派发，未显式注册钩子时直接
-    /// 转发至全局 `ConflictHostHandle::forget_document`，确保关闭冲突标签必释放 `diff_state`。
+    /// Priority is given to distribution through `WorkbenchHostHooks::on_forget_diff_document`. If
+    /// no hook is explicitly registered, the request will be forwarded directly to global
+    /// `ConflictHostHandle::forget_document`. This ensures that any conflicting tags are resolved
+    /// properly, and `diff_state` is always released.
     pub(super) fn forget_diff_document_state(&self, document_id: DocumentId, cx: &App) {
         if let Some(handler) = self.host_hooks.on_forget_diff_document.as_ref() {
             handler(document_id, cx);
@@ -549,10 +557,11 @@ impl Workbench {
         }
     }
 
-    /// 弹出文件选择器并打开两个文件的只读对比提示。
+    /// The file selector will appear, and a prompt for reading-only comparison of two files will be displayed.
     ///
-    /// 旧模态 diff 渲染器已在 Stage 2B 退场；完整独立标签化双文件对比由 `ConflictDiffTabView`
-    /// 统一承接，此处保留入口避免命令面板/菜单断裂。
+    /// The old modal diff renderer has been removed from Stage 2B. The complete and independent
+    /// labeling of the two files will be handled by `ConflictDiffTabView`. An entry point is
+    /// retained here to prevent breaks in the command panel/menus.
     pub fn prompt_file_comparison(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let prompt_title = crate::i18n::document_diff_compare_files_prompt(&current_i18n(cx));
         let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
@@ -575,8 +584,9 @@ impl Workbench {
         .detach();
     }
 
-    /// 打开两个文件的对比视图入口（统一收口至 `ModalDialogState::DocumentDiff` 占位说明，
-    /// 完整双文件标签对比由 `ConflictDiffTabView` 扩展承接）。
+    /// Open the comparison view for the two files (consolidate to `ModalDialogState::DocumentDiff`
+    /// for placeholder explanation. The complete comparison of the two files will be handled by
+    /// `ConflictDiffTabView`).
     pub fn open_file_comparison(&mut self, left: PathBuf, right: PathBuf, cx: &mut Context<Self>) {
         self.open_modal(
             ModalDialogState::DocumentDiff(crate::overlay::DocumentDiffModal {

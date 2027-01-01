@@ -1,8 +1,8 @@
 // @author kongweiguang
 
-//! BUG-02 回归与窗口级关闭保存工作流测试：
-//! - 多窗格含重复共享文档时按 `DocumentId` 精确去重落盘，每份脏文档只保存一次；
-//! - 覆盖未命名文档另存为、非 UTF-8 编码确认与外部磁盘冲突决策分支。
+//! BUG-02 regression and window-level close-save workflow tests:
+//! - With multiple panes containing duplicated shared documents, writes are deduplicated precisely by `DocumentId` so each dirty document is saved only once;
+//! - Covers untitled-document Save As, non-UTF-8 encoding confirmation, and external on-disk conflict decision branches.
 
 use crate::common;
 
@@ -50,7 +50,7 @@ fn window_save_and_close_saves_all_dirty_pane_tabs_and_closes_window(cx: &mut Te
             let left = wb.focused_pane_id();
             wb.open_item_in_pane(left, item_a.into_any(), true, cx)
                 .expect("open alpha on left");
-            // 拆分出右窗格并 fork alpha 形成重复共享文档视图，再在右窗格打开 beta。
+            // Split out a right pane, fork alpha to form a duplicated shared-document view, then open beta in the right pane.
             let (right, _) = wb
                 .split_focused(PaneSplitDirection::Right, true, None, window, cx)
                 .expect("split right with forked alpha");
@@ -59,7 +59,7 @@ fn window_save_and_close_saves_all_dirty_pane_tabs_and_closes_window(cx: &mut Te
         });
 
         let req = workbench.update(cx, |wb, cx| wb.request_close_window(window, cx));
-        // 整棵树共有 3 个脏标签（左 alpha + 右 alpha 副本 + 右 beta），按 DocumentId 去重后应为 2。
+        // The whole tree has 3 dirty tabs (left alpha + right alpha copy + right beta); after deduplicating by DocumentId there should be 2.
         assert_eq!(req, CloseRequestOutcome::PromptingUser { dirty_count: 2 });
         workbench.read_with(cx, |wb, _| {
             assert_eq!(wb.pending_close_dirty_count(), 2);
@@ -138,11 +138,11 @@ fn window_close_handles_save_as_encoding_and_external_conflict_gates(cx: &mut Te
         let req = workbench.update(cx, |wb, cx| wb.request_close_window(window, cx));
         assert_eq!(req, CloseRequestOutcome::PromptingUser { dirty_count: 2 });
 
-        // 第 1 份未命名文档要求先提供 Save As 路径。
+        // The first untitled document requires a Save As path first.
         let step1 = workbench.update(cx, |wb, cx| wb.confirm_close_save(window, cx));
         assert_eq!(step1, CloseStepOutcome::AwaitingUserInput);
 
-        // 提供 Save As 路径后，第 1 份落盘并停在第 2 份的外部冲突确认。
+        // After the Save As path is provided, document 1 is written and the flow pauses at document 2's external-conflict confirmation.
         let step2 = workbench.update(cx, |wb, cx| {
             wb.provide_close_save_as_path(save_as_path.clone(), window, cx)
         });
@@ -154,7 +154,7 @@ fn window_close_handles_save_as_encoding_and_external_conflict_gates(cx: &mut Te
             ));
         });
 
-        // 确认覆盖外部变更后，再进入非 UTF-8 编码转换确认。
+        // After confirming overwrite of the external change, the flow proceeds to the non-UTF-8 encoding-conversion confirmation.
         let step3 = workbench.update(cx, |wb, cx| {
             wb.resolve_close_external_conflict(ExternalConflictDecision::OverwriteDisk, window, cx)
         });
@@ -166,7 +166,7 @@ fn window_close_handles_save_as_encoding_and_external_conflict_gates(cx: &mut Te
             ));
         });
 
-        // 确认转换为 UTF-8，完成第 2 份落盘并结束整窗关闭。
+        // Confirm conversion to UTF-8, finishing document 2's write and completing the whole-window close.
         let step4 = workbench.update(cx, |wb, cx| {
             wb.confirm_close_encoding_conversion(
                 EncodingConversionDecision::ConvertToUtf8,

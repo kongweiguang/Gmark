@@ -1,15 +1,17 @@
 // @author kongweiguang
 
-//! 单叶子/多叶子统一的 Windows Terminal 风格窗格标签栏渲染器。
+//! A unified Windows Terminal-style pane tab bar renderer for single or multiple leaves.
 //!
-//! 严格遵守工程规则：
-//! - 复用 `gmark_ui::controls::tabs` 的活动 Tab 连续表面、下沿凹圆肩与相邻非活动 Tab 分隔线；
-//! - 单叶子与多叶子均使用同一固定高度标签栏，绝不在 Tab 栏与正文之间增加常驻条；
-//! - 活动 Tab 表面采用 `workbench.editor_surface` 直接接到正文且绝不向正文下探；
-//! - 焦点窗格不通过改变盒尺寸的整窗格描边表达；
-//! - 标签标题显式声明 `.overflow_hidden().text_ellipsis().line_clamp(1)`（不加 `.whitespace_nowrap()`），
-//!   规避 GPUI 0.2.2 在 `WhiteSpace::Nowrap` 下把首轮 `MaxContent` 测量结果错误复用为终值而跳过
-//!   `truncate_line` 的缺陷，保证尾部稳定产出真实 `…` 省略号且严格单行。
+//! Strictly adhere to engineering rules and regulations:
+//! - The active tab uses the same design elements as the inactive tabs: a continuous surface, a concave rounded shoulder at the bottom, and a dividing line separating it from adjacent inactive tabs.
+//! - Both single-leaf and multi-leaf versions use the same fixed-height tab bar. There are no resident sections added between the tab bar and the main text.
+//! - The active tab is directly connected to the main content via `workbench.editor_surface`; it never extends further down from the main content.
+//! - The focus pane does not use the entire pane outline to represent the change in box size;
+//! - The heading explicitly states `.overflow_hidden().text_ellipsis().line_clamp(1)` (without
+//!   `.whitespace_nowrap()`), thereby avoiding the flaw in GPUI 0.2.2, where the first-round
+//!   `MaxContent` measurement results are incorrectly reused as the final value, thereby skipping
+//!   `truncate_line`. This ensures that the final output is a true `…` with no omissions and strictly
+//!   within a single line.
 
 use std::rc::Rc;
 
@@ -32,7 +34,7 @@ use crate::overlay::ConflictChooserKind;
 use crate::pane_tree::{PaneId, PaneLeafState, TabId};
 use crate::tabs_drag::{TabDragPayload, TabDragPreview};
 
-/// 统一的窗格标签栏固定高度（单叶子与多叶子完全一致，杜绝布局跳变）。
+/// The tab bar in each pane has a fixed height (the same for single-leaf and multi-leaf layouts, ensuring no layout jumps).
 pub const WORKBENCH_TAB_STRIP_HEIGHT: f32 = 36.0;
 
 const TAB_MIN_WIDTH: f32 = 104.0;
@@ -43,10 +45,10 @@ const TAB_SPLIT_ICON: &str = "icon/ui/split.svg";
 const TAB_QUICK_OPEN_ICON: &str = "icon/ui/search.svg";
 const TAB_FIND_ICON: &str = "icon/ui/sliders.svg";
 const TAB_COMMAND_PALETTE_ICON: &str = "icon/ui/code.svg";
-/// 标题尾部固定指示位宽度：冲突琥珀点与未保存圆点共用位置，避免状态切换引起标题跳动。
+/// Fixed the width of the indicator at the end of the heading: The conflicted amber point shares the same position with the unsaved dot, to avoid the heading jumping during state transitions.
 const TAB_INDICATOR_SLOT_WIDTH: f32 = 14.0;
 
-/// 供布局不变量与视觉断言消费的标签栏几何摘要。
+/// A tab bar geometry summary that provides information about the layout invariant and visual assertion consumption.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaneTabStripMetrics {
     pub height: f32,
@@ -60,7 +62,7 @@ pub struct PaneTabStripMetrics {
     pub separator_indices: [bool; 8],
 }
 
-/// 计算指定叶子窗格的标签栏几何与分隔线不变量摘要。
+/// Calculate the tab bar geometry and separator invariant of the specified leaf pane.
 #[must_use]
 pub fn pane_tab_strip_metrics(leaf: &PaneLeafState, cx: &App) -> PaneTabStripMetrics {
     let theme = cx.global::<ThemeManager>().current_arc();
@@ -87,19 +89,19 @@ pub fn pane_tab_strip_metrics(leaf: &PaneLeafState, cx: &App) -> PaneTabStripMet
     }
 }
 
-/// 绑定到具体 `(PaneId, TabId)` 的标签交互回调。
+/// Bound to the interaction callback related to the specific `(PaneId, TabId)` tag.
 pub type PaneTabAction = Rc<dyn Fn(PaneId, TabId, &mut Window, &mut App) + 'static>;
-/// 标签右键上下文菜单回调。
+/// Right-click context menu for tags.
 pub type PaneTabContextMenuAction =
     Rc<dyn Fn(PaneId, TabId, Point<Pixels>, &mut Window, &mut App) + 'static>;
-/// 标签拖放回调：`(source_pane, tab_id, target_pane, target_index)`。
+/// Tag drag-and-drop callback: `(source_pane, tab_id, target_pane, target_index)`.
 pub type PaneTabDropAction =
     Rc<dyn Fn(PaneId, TabId, PaneId, Option<usize>, &mut Window, &mut App) + 'static>;
 
-/// 绑定到具体 `PaneId` 的窗格交互回调。
+/// Binding the pane interaction callback to a specific `PaneId`.
 pub type PaneAction = Rc<dyn Fn(PaneId, &mut Window, &mut App) + 'static>;
 
-/// 窗格标签栏交互回调。
+/// Pane tab bar interaction callback.
 pub struct PaneTabStripCallbacks {
     pub on_select_tab: PaneTabAction,
     pub on_open_conflict: Option<PaneTabAction>,
@@ -114,10 +116,11 @@ pub struct PaneTabStripCallbacks {
     pub scroll_handle: Option<ScrollHandle>,
 }
 
-/// 渲染单个叶子窗格的 Windows Terminal 风格标签栏。
+/// Render the tab bar in Windows Terminal style for a single leaf pane.
 ///
-/// 无论窗口当前是单叶子还是多叶子分屏，均统一调用本渲染器，确保活动 Tab 与正文连续无缝、
-/// 按钮点击精准传递 `(pane_id, tab_id)` 而不依赖全局或焦点状态。
+/// Regardless of whether the window is in a single-pane or split-pane mode, this renderer is called
+/// uniformly to ensure that the active tab and text are connected seamlessly, and button clicks are
+/// accurately processed `(pane_id, tab_id)` without relying on global or focus status.
 pub fn render_pane_tab_strip(
     pane_id: PaneId,
     leaf: &PaneLeafState,
@@ -172,8 +175,11 @@ pub fn render_pane_tab_strip(
         div()
             .id(SharedString::from(format!("wb-tab-{}", tab_id.as_uuid())))
             .debug_selector(move || format!("ui-tab-{index}"))
-            // 宽容器按估算宽度自然展示，多标签时允许等比收缩至 TAB_MIN_WIDTH（104px），
-            // 保留 18px 关闭按钮并优雅省略文件名；超过最小宽后由横向滚动自动把活动标签滚入视口。
+            // The wide container will be displayed according to the estimated width. When there are
+            // multiple tabs, it will automatically shrink to TAB_MIN_WIDTH (104px) if necessary. A
+            // 18px space will be reserved for the close button, and the file names will be omitted
+            // gracefully. If the width exceeds the minimum value, the active tab will automatically
+            // scroll into the viewport.
             .w(px(tab_width))
             .min_w(px(TAB_MIN_WIDTH))
             .max_w(px(TAB_MAX_WIDTH))
@@ -204,7 +210,7 @@ pub fn render_pane_tab_strip(
             .when(active, |this| {
                 this.rounded_t(px(TERMINAL_TAB_SHOULDER_RADIUS))
                     .when(is_focused_pane, |tab| {
-                        // 焦点窗格活动 Tab 顶部叠加 2px 柔和强调线，纯绝对定位不改变盒尺寸且不触碰正文。
+                        // The focus pane has a 2px soft underline overlay at the top, which is purely absolute positioned and does not change the box size or touch the text.
                         tab.child(
                             div()
                                 .id(("ui-tab-focus-accent", index))
@@ -493,8 +499,9 @@ pub fn render_pane_tab_strip(
         })
 }
 
-/// 为标签估算确定宽度并钳制到 `[TAB_MIN_WIDTH, TAB_MAX_WIDTH]`，
-/// 使 GPUI 在首轮布局即获得明确可用宽度以触发像素级省略号截断。
+/// Determine the width for the label and constrain it to `[TAB_MIN_WIDTH, TAB_MAX_WIDTH]`. This
+/// ensures that the GPUI has a clear usable width during the initial layout process, enabling
+/// pixel-level ellipsis truncation.
 fn estimate_tab_width(title: &str, has_icon: bool, text_size: f32) -> f32 {
     let char_width = title
         .chars()

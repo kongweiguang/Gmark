@@ -187,7 +187,7 @@ pub(crate) fn check_source_structure(
     Ok(())
 }
 
-/// 禁止在 `src/` 与 `crates/` 下重新引入 `parts` 或 `*_parts` 目录/文件，强制按职责命名模块。
+/// It is prohibited to re-reference the `parts` or `*_parts` directories/files under `src/` and `crates/`. Modules must be named according to their functions.
 fn check_no_parts_paths(root: &Path, violations: &mut Vec<String>) -> Result<(), String> {
     for scan_root in [root.join("src"), root.join("crates")] {
         if !scan_root.exists() {

@@ -1,12 +1,14 @@
 // @author kongweiguang
 
-//! GMark 桌面唯一组合根（Layer 5 Composition Root）。
+//! GMark: The unique composition root for desktop environments (Layer 5 Composition Root).
 //!
-//! 集中装配进程级共享服务（`DocumentService`、`DocumentPluginRegistry`、`FormatRegistry`、
-//! `OpenRouter`、`SharedMarkdownViewState`、`SharedRenderAssetManager`、原生 `SystemTrashPort`）
-//! 与窗口级 `Entity<Workbench>`（`StandardChromeSlot`、`CommandPaletteView`、`QuickOpenView`、
-//! `UpdatePanelView`、`WorkspaceSidebarSlot`、菜单/标题栏/状态栏/交互式大纲、更新协调器订阅、
-//! 窗口外观联动、关闭拦截与原生 `AccessibilityBridge`）。
+//! Centralized assembly of process-level shared services (`DocumentService`,
+//! `DocumentPluginRegistry`, `FormatRegistry`, `OpenRouter`, `SharedMarkdownViewState`,
+//! `SharedRenderAssetManager`, native `SystemTrashPort`) and window-level `Entity<Workbench>`
+//! (`StandardChromeSlot`, `CommandPaletteView`, `QuickOpenView`, `UpdatePanelView`,
+//! `WorkspaceSidebarSlot`, menu/titlebar/status bar/interactive outline, update coordinator
+//! subscription, window appearance synchronization, close interception, and native
+//! `AccessibilityBridge`.
 
 #[path = "composition_accessibility.rs"]
 mod accessibility_wiring;
@@ -74,7 +76,7 @@ use update_wiring::{
     current_live_loading_policy, update_live_loading_policy,
 };
 
-/// 每个桌面窗口在组合根侧保留的轻量插槽控制柄，供菜单命令与端到端测试访问侧栏与浮层视图。
+/// Each desktop window retains a lightweight slot control on the combined root side, allowing menu commands and end-to-end testing to access the sidebar and overlay views.
 #[derive(Clone)]
 pub(crate) struct WindowSlotHandles {
     pub(crate) workspace_sidebar: WeakEntity<WorkspaceSidebarView>,
@@ -83,7 +85,7 @@ pub(crate) struct WindowSlotHandles {
     pub(crate) quick_open: WeakEntity<QuickOpenView>,
 }
 
-/// 进程级窗口插槽注册表，将 `WindowId` 映射到该窗口的侧栏/浮层句柄并在窗口关闭时清理。
+/// The process-level window handle registration table maps `WindowId` to the sidebar/overlay handle of the window, and clears it when the window is closed.
 #[derive(Default)]
 struct WindowSlotsRegistry {
     windows: HashMap<WindowId, WindowSlotHandles>,
@@ -91,7 +93,7 @@ struct WindowSlotsRegistry {
 
 impl Global for WindowSlotsRegistry {}
 
-/// 桌面唯一服务组合根；全局共享一份 `DocumentService`、`OpenRouter`、插件目录与原生端口。
+/// It represents the root of the unique services on the desktop. It also shares a global directory for `DocumentService`, `OpenRouter`, plugins, and native ports.
 #[derive(Clone)]
 pub(crate) struct DesktopComposition {
     document_service: DocumentService,
@@ -106,12 +108,12 @@ pub(crate) struct DesktopComposition {
 impl Global for DesktopComposition {}
 
 impl DesktopComposition {
-    /// 初始化桌面进程全部共享服务并注册为 GPUI 全局对象。
+    /// Initialize all desktop processes, share their services, and register them as global objects of the GPUI framework.
     ///
-    /// 启动顺序保证：
-    /// 1. 进程级只读渲染状态（`SharedMarkdownViewState` / `SharedRenderAssetManager`）先就绪；
-    /// 2. 唯一 `DocumentService` 与 `OpenRouter` 共享底层单飞文档注册表；
-    /// 3. 四大内置插件声明与工厂在首窗创建前即通过 `validate_content_factories` 校验。
+    /// Launch sequence is guaranteed:
+    /// 1. Process-level read-only render state (`SharedMarkdownViewState` / `SharedRenderAssetManager`) is ready first.
+    /// 2. The unique `DocumentService` and `OpenRouter` share the same underlying documentation registry.
+    /// 3. The four built-in plugins are validated by `validate_content_factories` before being created in the main window.
     pub(crate) fn init(cx: &mut App) -> Self {
         if cx.try_global::<SharedMarkdownViewState>().is_none() {
             cx.set_global(SharedMarkdownViewState::default());
@@ -160,7 +162,7 @@ impl DesktopComposition {
         composition
     }
 
-    /// 获取已初始化的全局组合根；测试或早期调用尚未初始化时按需幂等创建。
+    /// Obtain the initialized global combination root; test or early calls can be idempotently created when not yet initialized.
     pub(crate) fn ensure(cx: &mut App) -> Self {
         if let Some(existing) = cx.try_global::<Self>() {
             return existing.clone();
@@ -188,7 +190,7 @@ impl DesktopComposition {
         Arc::clone(&self.trash_port)
     }
 
-    /// 为指定窗口构造防重入 `PaneItemEventSink`，确保任意直建插件项同样连通 `Workbench` 事件流。
+    /// Construct a reentrancy guard for the specified window `PaneItemEventSink`, ensuring that any directly created plugin items are also connected to the `Workbench` event flow.
     pub(crate) fn event_sink_for(&self, workbench: WeakEntity<Workbench>) -> PaneItemEventSink {
         Arc::new(move |event, window, cx| {
             Workbench::enqueue_item_event(workbench.clone(), event, window, cx);
@@ -203,7 +205,7 @@ impl DesktopComposition {
         current_live_loading_policy(cx)
     }
 
-    /// 构造完整的 `MediaHostHooks`（含系统动作、文档服务、事件通道、SVG 租约/切源码与失败重试）。
+    /// Construct a complete `MediaHostHooks` (including system actions, documentation services, event channels, SVG leases/source code replacement, and failure retry mechanisms).
     pub(crate) fn media_hooks_for(
         &self,
         workbench: WeakEntity<Workbench>,
@@ -291,7 +293,7 @@ impl DesktopComposition {
         self.recovery_dir.clone()
     }
 
-    /// 构造完整的 `TypstHostHooks`（含共享 `DocumentService`、租约回调、恢复目录、实时工作区根提供器与运行期偏好同步）。
+    /// Construct a complete `TypstHostHooks` (including shared `DocumentService`, lease callbacks, recovery directory, real-time workspace root provider, and synchronization with runtime preferences).
     pub(crate) fn typst_hooks_for(
         &self,
         workbench: WeakEntity<Workbench>,
@@ -317,7 +319,7 @@ impl DesktopComposition {
         }
     }
 
-    /// 为指定窗口构造并校验绑定防重入事件通道与 `[[` 工作区链接补全的六大内置插件工厂注册表。
+    /// Construct and validate the reentrancy guard for the specified window, and register it with the six built-in plugin factories that complete the link between the reentrancy channel and the `[[` workspace.
     pub(crate) fn build_window_factories(
         &self,
         workbench: WeakEntity<Workbench>,
@@ -350,7 +352,7 @@ impl DesktopComposition {
         Ok(Arc::new(registry))
     }
 
-    /// 打开一扇完整装配的桌面 `Workbench` 窗口，并在首帧前挂载 Chrome/Workspace/AccessKit 与生命周期钩子。
+    /// Open a fully assembled `Workbench` window, and mount Chrome/Workspace/AccessKit along with the lifecycle hooks before the first frame.
     pub(crate) fn open_workbench_window<F>(
         &self,
         cx: &mut App,
@@ -373,7 +375,7 @@ impl DesktopComposition {
         )
     }
 
-    /// 打开一扇由自定义构造器（如 `Workbench::restore_from_session`）建立的桌面 `Workbench` 窗口。
+    /// Open a desktop window created by a custom constructor, such as `Workbench::restore_from_session`.`Workbench`.
     pub(crate) fn open_workbench_window_with_builder<B>(
         &self,
         cx: &mut App,
@@ -437,7 +439,7 @@ impl DesktopComposition {
         Ok(handle)
     }
 
-    /// 将 Chrome 插槽、工作区侧栏、`CommandPaletteView`/`QuickOpenView`、更新观察者与关闭协调绑定到窗口。
+    /// Bind the Chrome slot, workspace sidebar, `CommandPaletteView`/`QuickOpenView`, update observer, and close functionality to the window.
     fn wire_window_shell(
         &self,
         workbench: &Entity<Workbench>,
@@ -549,7 +551,7 @@ impl DesktopComposition {
         let last_index_rev = std::cell::Cell::new(None::<u64>);
         window
             .observe(&workspace_sidebar, cx, move |sidebar, _window, cx| {
-                // 仅在文件索引修订变化时重建并排序快照，选中/滚动/悬停等 UI 通知保持 O(1)。
+                // The snapshot is only recreated and sorted when the index changes. UI notifications such as selection, scrolling, and hovering remain O(1).
                 let rev = sidebar.read(cx).file_index_revision();
                 if last_index_rev.get() == Some(rev) {
                     return;
@@ -579,7 +581,7 @@ impl DesktopComposition {
         );
     }
 
-    /// 返回当前全部存活窗口的命令面板弱引用句柄，供策略/片段变更广播刷新。
+    /// Returns the weak reference handle of the command panel for all currently active windows, used for refreshing policy/fragment changes.
     pub(crate) fn all_command_palettes(cx: &App) -> Vec<WeakEntity<CommandPaletteView>> {
         cx.try_global::<WindowSlotsRegistry>()
             .map(|registry| {
@@ -592,7 +594,7 @@ impl DesktopComposition {
             .unwrap_or_default()
     }
 
-    /// 构造桌面宿主本地相对链接回调：支持格式在发起窗格内打开/复用并跳转锚点，其余回退系统默认应用。
+    /// Construct a local relative link callback for the desktop host: The supported format allows opening/reusing the pane and redirecting to the anchor. Other fallbacks are applied by default in the system.
     fn build_open_local_link_handler(
         &self,
         workbench: WeakEntity<Workbench>,
@@ -684,13 +686,13 @@ impl DesktopComposition {
         )
     }
 
-    /// 查找指定窗口对应的侧栏与浮层控制柄。
+    /// Find the sidebar and overlay controls corresponding to the specified window.
     pub(crate) fn window_slots(window_id: WindowId, cx: &App) -> Option<WindowSlotHandles> {
         cx.try_global::<WindowSlotsRegistry>()
             .and_then(|registry| registry.windows.get(&window_id).cloned())
     }
 
-    /// 将最新 `show_hidden_files` 偏好同步到所有已打开窗口的工作区侧栏。
+    /// Synchronize the latest `show_hidden_files` preferences with the workspace sidebar of all open windows.
     pub(crate) fn sync_show_hidden_files_to_all_windows(show_hidden: bool, cx: &mut App) {
         let sidebars: Vec<_> = cx
             .try_global::<WindowSlotsRegistry>()
@@ -706,7 +708,7 @@ impl DesktopComposition {
         }
     }
 
-    /// 将最新 `compact_folders` 偏好同步到所有已打开窗口的工作区侧栏。
+    /// Synchronize the latest `compact_folders` preferences with the workspace sidebar of all open windows.
     pub(crate) fn sync_compact_folders_to_all_windows(compact_folders: bool, cx: &mut App) {
         let sidebars: Vec<_> = cx
             .try_global::<WindowSlotsRegistry>()
@@ -722,7 +724,7 @@ impl DesktopComposition {
         }
     }
 
-    /// 打开指定窗口的真实 `CommandPaletteView` 浮层（经 `window.defer` 防重入，依据焦点项实时能力门禁）。
+    /// The real `CommandPaletteView` overlay of the specified window is opened (protected against reentrancy by `window.defer`, and operates based on the real-time capabilities of the focus item and gate).
     pub(crate) fn open_command_palette_for_window(
         window_id: WindowId,
         window: &mut Window,
@@ -737,7 +739,7 @@ impl DesktopComposition {
         true
     }
 
-    /// 采集工作区候选文件并打开指定窗口的真实 `QuickOpenView` 浮层（经 `window.defer` 防重入）。
+    /// Collect candidate files from the workspace and open the specified window with the real `QuickOpenView` overlay (protected against reentrancy by `window.defer`).
     pub(crate) fn open_quick_open_for_window(
         window_id: WindowId,
         window: &mut Window,

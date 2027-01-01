@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! 工作台边界拖拽手柄、1px 分隔线与全屏拖拽捕获层的 GPUI 渲染。
+//! GPUI rendering of workbench boundary drag handles, 1px divider lines, and the fullscreen drag capture layer.
 //!
-//! - 8px 命中区跨越 1px 边框居中，内部 2px 强调条仅改变颜色绝不改变布局边界；
-//! - `.occlude()` 保证手柄覆盖的半区点击绝不穿透到底层窗格抢占焦点；
-//! - 所有交互绝不调用 `window.focus(...)`，不得抢占搜索框等现有键盘焦点。
+//! - The 8px hit area centers across the 1px border; the inner 2px accent bar only changes color and never affects layout bounds;
+//! - `.occlude()` ensures clicks in the handle-covered half never pass through to the underlying pane to steal focus;
+//! - No interaction ever calls `window.focus(...)`; existing keyboard focus such as the search box must never be stolen.
 
 use gpui::{prelude::FluentBuilder, *};
 
@@ -17,13 +17,13 @@ use super::sidebar_layout::{
     DOCUMENT_SIDEBAR_DEFAULT_WIDTH, SidebarSide, WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
 };
 
-/// 缩放手柄命中区宽度（px）：居中跨越 1px 边框，两侧各延伸约 4px。
+/// Resize handle hit-area width (px): centered across the 1px border, extending about 4px to each side.
 const RESIZE_HANDLE_HIT_PX: f32 = 8.0;
-/// 强调条粗细（px）：居中绘制于命中区内，仅改颜色绝不参与布局。
+/// Accent bar thickness (px): drawn centered inside the hit area; only its color changes and it never participates in layout.
 const RESIZE_ACCENT_BAR_PX: f32 = 2.0;
 
 impl Workbench {
-    /// 渲染居中于命中区内的 2px 强调条：默认透明、悬停 `accent_hover`、拖拽中 `accent`。
+    /// Render the 2px accent bar centered in the hit area: transparent by default, `accent_hover` on hover, `accent` while dragging.
     fn render_resize_accent_bar(
         is_row_resize: bool,
         group: SharedString,
@@ -45,7 +45,7 @@ impl Workbench {
         }
     }
 
-    /// 渲染停靠侧栏的 8px 绝对定位调宽手柄，挂载于主工作台行最后作为覆盖层。
+    /// Render the 8px absolutely-positioned width handle of a docked sidebar, mounted last on the main workbench row as an overlay.
     fn render_sidebar_resize_handle(
         &self,
         side: SidebarSide,
@@ -187,7 +187,7 @@ impl Workbench {
             .into_any_element()
     }
 
-    /// 渲染左侧停靠工作区侧栏的覆盖式调宽手柄（仅停靠态由调用方挂载）。
+    /// Render the overlay width handle of the left docked workspace sidebar (mounted by the caller only in docked state).
     pub(super) fn render_workspace_sidebar_resize_handle(
         &self,
         effective_ws_width: f32,
@@ -196,7 +196,7 @@ impl Workbench {
         self.render_sidebar_resize_handle(SidebarSide::Workspace, effective_ws_width, cx)
     }
 
-    /// 渲染右侧停靠文档侧栏的覆盖式调宽手柄（仅停靠态由调用方挂载）。
+    /// Render the overlay width handle of the right docked document sidebar (mounted by the caller only in docked state).
     pub(super) fn render_document_sidebar_resize_handle(
         &self,
         effective_doc_width: f32,
@@ -205,7 +205,7 @@ impl Workbench {
         self.render_sidebar_resize_handle(SidebarSide::Document, effective_doc_width, cx)
     }
 
-    /// 渲染 1px 视觉分隔线（交互手柄由 `render_split_handle` 叠放于分割容器最后）。
+    /// Render the 1px visual divider line (the interactive handle is stacked last in the split container by `render_split_handle`).
     pub(super) fn render_split_divider(&self, axis: SplitAxis, divider_color: Hsla) -> AnyElement {
         match axis {
             SplitAxis::Horizontal => div()
@@ -223,7 +223,7 @@ impl Workbench {
         }
     }
 
-    /// 渲染叠放在分割容器最上层的 8px 透明拆分拖拽手柄（横向用 `col_resize`，纵向用 `row_resize`）。
+    /// Render the 8px transparent split drag handle stacked on top of the split container (`col_resize` horizontal, `row_resize` vertical).
     pub(super) fn render_split_handle(
         &self,
         axis: SplitAxis,
@@ -362,7 +362,7 @@ impl Workbench {
         }
     }
 
-    /// 拖拽期间挂载透明全屏鼠标捕获层，确保跨窗格拖动顺滑且松手坐标精确提交。
+    /// Mount a transparent fullscreen mouse capture layer during drags, ensuring smooth cross-pane dragging and precise release-coordinate commits.
     pub(super) fn render_resize_drag_backdrop(
         &self,
         window: &Window,

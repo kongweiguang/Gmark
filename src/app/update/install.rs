@@ -30,7 +30,7 @@ pub(crate) fn is_real_directory(metadata: &fs::Metadata) -> bool {
         && !is_windows_reparse_point(metadata)
 }
 
-/// 复用 `gmark-file-platform` 检查名称代理重解析点，避免误伤 Windows 11 云占位文件。
+/// Reuse `gmark-file-platform` to check the name proxy redirection point, to avoid accidentally damaging Windows 11 cloud placeholder files.
 fn is_windows_reparse_point(metadata: &fs::Metadata) -> bool {
     gmark_file_platform::is_symlink_or_junction(metadata)
 }

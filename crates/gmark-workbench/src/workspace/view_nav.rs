@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `WorkspaceSidebarView` 的树导航、全文检索任务调度与 `WorkspaceSidebarSlot` 适配器。
+//! Tree navigation, full-text search task dispatch, and the `WorkspaceSidebarSlot` adapter for `WorkspaceSidebarView`.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -23,12 +23,12 @@ use super::view_lazy::find_node_by_path;
 use super::{WorkbenchWorkspaceSlot, WorkspaceSlotSnapshot};
 
 impl WorkspaceSidebarView {
-    /// 注册空工作区「打开文件夹」主操作按钮的宿主回调。
+    /// Registers the host callback for the empty-workspace "Open Folder" primary action button.
     pub fn set_on_open_folder(&mut self, callback: WorkspaceOpenFolderHandler) {
         self.on_open_folder = Some(callback);
     }
 
-    /// 触发「打开文件夹」宿主流程。
+    /// Triggers the "Open Folder" host flow.
     pub fn trigger_open_folder(&self, window: &mut Window, cx: &mut App) -> bool {
         let Some(callback) = self.on_open_folder.as_ref() else {
             return false;
@@ -37,13 +37,13 @@ impl WorkspaceSidebarView {
         true
     }
 
-    /// 返回当前工作区已扫描的全部磁盘文件路径切片（供 `[[` 链接补全等复用）。
+    /// Returns a slice of all scanned disk file paths in the current workspace (reused by `[[` link completion, etc.).
     #[must_use]
     pub fn all_files(&self) -> &[PathBuf] {
         &self.all_files
     }
 
-    /// 写入已规范化的焦点路径；路径身份变化时清空旧的待揭示目标。
+    /// Writes the already-normalized focused path; clears the stale pending reveal target when the path identity changes.
     fn assign_focused_file_path(&mut self, normalized: Option<PathBuf>) {
         let changed = match (self.focused_file_path.as_deref(), normalized.as_deref()) {
             (Some(current), Some(next)) => !path_identity_eq(current, next),
@@ -56,17 +56,17 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 设置当前焦点文件路径，零文件系统 I/O；仅在调用方需要规范化时使用 `normalize_workspace_path`。
+    /// Sets the current focused file path with zero filesystem I/O; use `normalize_workspace_path` only when the caller needs normalization.
     ///
-    /// 宿主接线应使用 `set_focused_file_path_with_context`，以便状态变化立即刷新 Locate 按钮。
+    /// Host wiring should use `set_focused_file_path_with_context` so state changes refresh the Locate button immediately.
     pub fn set_focused_file_path(&mut self, path: Option<PathBuf>) {
         self.assign_focused_file_path(path);
     }
 
-    /// 设置当前焦点文件路径，仅在路径身份变化时通知视图刷新并清空待揭示目标。
+    /// Sets the current focused file path, notifying the view and clearing the pending reveal target only when the path identity changes.
     ///
-    /// 全程采用零 I/O 的 `path_identity_eq` 比较，避免工作台高频通知（如缩放拖拽）在 UI 线程触发
-    /// `fs::canonicalize`。
+    /// Uses the zero-I/O `path_identity_eq` comparison throughout, avoiding `fs::canonicalize` on the UI thread
+    /// from high-frequency workbench notifications (e.g. zoom dragging).
     pub fn set_focused_file_path_with_context(
         &mut self,
         path: Option<PathBuf>,
@@ -84,7 +84,7 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 重建扁平可见行缓存并一次性计算可见截断态；每次修改树/展开/截断/紧凑折叠集合后调用。
+    /// Rebuilds the flattened visible-row cache and computes the visible truncation state in one pass; call after every change to the tree/expansion/truncation/compact-folding sets.
     pub(super) fn rebuild_visible_rows(&mut self) {
         let options = FlattenTreeOptions {
             compact_folders: self.compact_folders,
@@ -108,20 +108,20 @@ impl WorkspaceSidebarView {
         self.cached_visible_rows = Arc::new(rows);
     }
 
-    /// 返回当前展开态下的可见文件树行（从缓存克隆，避免重复遍历整棵树）。
+    /// Returns the visible file-tree rows under the current expansion state (cloned from cache, avoiding repeated whole-tree traversal).
     #[must_use]
     pub fn visible_rows(&self, _cx: &App) -> Vec<VisibleTreeRow> {
         self.cached_visible_rows.as_ref().clone()
     }
 
-    /// 以零拷贝 `Arc` 返回缓存的可见行切片，供 `uniform_list` 与热路径导航使用。
+    /// Returns the cached visible-row slice as a zero-copy `Arc`, used by `uniform_list` and hot-path navigation.
     #[must_use]
     pub(super) fn cached_visible_rows(&self) -> Arc<Vec<VisibleTreeRow>> {
         Arc::clone(&self.cached_visible_rows)
     }
 
-    /// 切换目录节点展开/折叠状态；紧凑行会同步写入或移除整条单子目录链的 ID，
-    /// 以确保后续拆分链或关闭紧凑模式时祖先展开态保持一致。
+    /// Toggles a directory node's expanded/collapsed state; compact rows synchronously write or remove the IDs of the entire single-child directory chain,
+    /// ensuring ancestor expansion state stays consistent when the chain is later split or compact mode is turned off.
     pub fn toggle_directory(&mut self, node_id: &str, cx: &mut Context<Self>) {
         let (tail_id, chain_ids) = self
             .cached_visible_rows
@@ -163,13 +163,13 @@ impl WorkspaceSidebarView {
                 self.selected_path = Some(path);
             }
         } else {
-            // 从折叠变为展开且尚未加载子节点时，触发后台惰性加载。
+            // When transitioning from collapsed to expanded with unloaded children, trigger the background lazy load.
             self.maybe_lazy_load_directory(&tail_id, cx);
         }
         cx.notify();
     }
 
-    /// 点击紧凑文件夹行中的某个目录段：选中该段路径并一键展开或折叠整条目录链。
+    /// Clicking a directory segment in a compact folder row: selects that segment's path and expands or collapses the whole directory chain in one action.
     pub fn activate_compact_segment(
         &mut self,
         row: &VisibleTreeRow,
@@ -181,7 +181,7 @@ impl WorkspaceSidebarView {
         self.toggle_directory(&row.id, cx);
     }
 
-    /// 若节点是尚未加载的惰性目录，启动后台加载其直接子节点（不克隆整棵文件树）。
+    /// If the node is a not-yet-loaded lazy directory, starts a background load of its direct children (without cloning the whole file tree).
     fn maybe_lazy_load_directory(&mut self, node_id: &str, cx: &mut Context<Self>) {
         let target = self.file_tree.as_ref().and_then(|tree| {
             let node = find_node_by_id(tree, node_id)?;
@@ -193,7 +193,7 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 选中并激活指定文件树行：目录切换展开，文件统一发出 `WorkspaceAction::OpenPath`。
+    /// Selects and activates the given file-tree row: directories toggle expansion, files uniformly emit `WorkspaceAction::OpenPath`.
     pub fn activate_row(
         &mut self,
         row: &VisibleTreeRow,
@@ -221,8 +221,8 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 响应键盘回车：若当前选中项为文件则统一发出 `WorkspaceAction::OpenPath`，
-    /// 目录则关闭上下文菜单并切换展开，同时保留当前选中路径（避免覆盖紧凑链上的中间段选中态）。
+    /// Handles keyboard Enter: files uniformly emit `WorkspaceAction::OpenPath`,
+    /// directories close the context menu and toggle expansion, while preserving the current selected path (avoiding clobbering intermediate-segment selection on compact chains).
     pub fn activate_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.selected_path.as_ref().and_then(|sel| {
             self.cached_visible_rows
@@ -243,7 +243,7 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 键盘上下移动文件树选中项，并同步将虚拟列表滚动到可见区域。
+    /// Moves the file-tree selection up/down via keyboard and scrolls the virtual list to keep it visible.
     pub fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
         let rows = &self.cached_visible_rows;
         if rows.is_empty() {
@@ -269,8 +269,8 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 响应外部拖放：文件仍按既有路由打开为文档；目录在根存在时安全复制到工作区根，
-    /// 根不存在时通过「打开文件夹」宿主回调路由，绝不静默丢弃。
+    /// Handles external drag-and-drop: files are still opened as documents via the existing route; directories are safely copied into the workspace root when one exists,
+    /// and routed through the "Open Folder" host callback when no root exists — never silently discarded.
     pub fn handle_external_drop(
         &mut self,
         paths: Vec<PathBuf>,
@@ -289,7 +289,7 @@ impl WorkspaceSidebarView {
                 files.push(path);
             }
         }
-        // 文件走既有打开路由，保持与 Workbench 单飞打开行为一致。
+        // Files go through the existing open route, staying consistent with the Workbench single-flight open behavior.
         if !files.is_empty() {
             self.emit_action(
                 WorkspaceAction::OpenDroppedPaths {
@@ -300,7 +300,7 @@ impl WorkspaceSidebarView {
                 cx,
             );
         }
-        // 目录：有根时安全复制到工作区根；无根时路由到「打开文件夹」宿主流程。
+        // Directories: safely copied into the workspace root when one exists; routed to the "Open Folder" host flow when rootless.
         if !directories.is_empty() {
             if let Some(root) = self.root.clone() {
                 self.handle_external_drop_into_target(directories, root, cx);
@@ -312,9 +312,9 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 将外部拖放的路径异步复制到指定目标目录，完成后刷新树、选中首个复制项并显示本地化反馈。
+    /// Asynchronously copies externally dropped paths into the given target directory, then refreshes the tree, selects the first copied item, and shows localized feedback.
     ///
-    /// 复制通过工作区边界校验入口；任务绑定发起时根身份，切换根目录后迟到结果绝不污染新工作区。
+    /// Copying goes through the workspace boundary validation entry; tasks bind to the root identity at initiation, so late results after a root switch never pollute the new workspace.
     pub fn handle_external_drop_into_target(
         &mut self,
         paths: Vec<PathBuf>,
@@ -357,7 +357,7 @@ impl WorkspaceSidebarView {
                             view.workspace_mutation_revision =
                                 view.workspace_mutation_revision.wrapping_add(1);
                         }
-                        // 展开目标目录并选中首个复制项。
+                        // Expands the target directory and selects the first copied item.
                         let target_id = file_node_id(&target_dir_clone);
                         view.expanded.insert(target_id);
                         if let Some(first) = report.copied.first() {
@@ -367,7 +367,7 @@ impl WorkspaceSidebarView {
                         } else {
                             view.rebuild_visible_rows();
                         }
-                        // 刷新文件树以反映新复制的文件。
+                        // Refreshes the file tree to reflect the newly copied files.
                         if let Some(root) = view.root.clone() {
                             view.start_scan(root, cx);
                         }
@@ -388,7 +388,7 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 根据悬停行解析目标目录并执行外部拖放复制。
+    /// Resolves the target directory from the hovered row and performs the external drop copy.
     pub fn handle_external_drop_on_row(
         &mut self,
         paths: Vec<PathBuf>,
@@ -437,7 +437,7 @@ impl WorkspaceSidebarView {
             .is_some_and(|wb| wb.read(cx).overlays().has_modal())
     }
 
-    /// 规范化祖先路径并优先复用树中已有节点 ID，避免 Windows 大小写差异导致展开 ID 失配。
+    /// Normalizes ancestor paths and prefers reusing existing tree node IDs, avoiding expansion ID mismatches caused by Windows case differences.
     pub(super) fn expand_ancestors(&mut self, path: &Path) {
         let Some(root) = self.root.clone() else {
             return;
@@ -460,7 +460,7 @@ impl WorkspaceSidebarView {
         self.rebuild_visible_rows();
     }
 
-    /// 键盘 Left：展开中的目录先折叠，否则把选中项移到父目录行并滚动到最近可见位置。
+    /// Keyboard Left: collapses an expanded directory first; otherwise moves the selection to the parent directory row and scrolls to the nearest visible position.
     pub(super) fn collapse_or_select_parent(&mut self, cx: &mut Context<Self>) {
         let Some(idx) = self.selected_row_index() else {
             return;
@@ -489,7 +489,7 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 键盘 Right：折叠目录先展开，已展开目录若下一可见行是其首个子项则选中并滚动到可见位置。
+    /// Keyboard Right: expands a collapsed directory first; for an expanded directory, if the next visible row is its first child, selects it and scrolls it into view.
     pub(super) fn expand_or_select_first_child(&mut self, cx: &mut Context<Self>) {
         let Some(idx) = self.selected_row_index() else {
             return;
@@ -519,7 +519,7 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 键盘 Home/End：选中可见行首或行尾并把虚拟列表滚动到最近可见位置。
+    /// Keyboard Home/End: selects the first or last visible row and scrolls the virtual list to the nearest visible position.
     pub(super) fn select_edge(&mut self, first: bool, cx: &mut Context<Self>) {
         if self.cached_visible_rows.is_empty() {
             return;
@@ -539,7 +539,7 @@ impl WorkspaceSidebarView {
     }
 }
 
-/// 按节点 ID 在树中查找节点。
+/// Finds a node in the tree by node ID.
 fn find_node_by_id<'a>(
     node: &'a super::tree::WorkspaceTreeNode,
     id: &str,
@@ -552,7 +552,7 @@ fn find_node_by_id<'a>(
         .find_map(|child| find_node_by_id(child, id))
 }
 
-/// 将 `Entity<WorkspaceSidebarView>` 桥接到 `Workbench::set_workspace_slot` 的标准插槽实现。
+/// Standard slot implementation bridging `Entity<WorkspaceSidebarView>` to `Workbench::set_workspace_slot`.
 #[derive(Clone)]
 pub struct WorkspaceSidebarSlot {
     view: Entity<WorkspaceSidebarView>,
@@ -560,20 +560,20 @@ pub struct WorkspaceSidebarSlot {
 }
 
 impl WorkspaceSidebarSlot {
-    /// 使用已构造的 `WorkspaceSidebarView` 创建侧栏插槽并共享元数据镜像。
+    /// Creates a sidebar slot from an already-constructed `WorkspaceSidebarView` and shares the metadata mirror.
     #[must_use]
     pub fn new(view: Entity<WorkspaceSidebarView>, cx: &App) -> Self {
         let mirror = Arc::clone(&view.read(cx).slot_mirror);
         Self { view, mirror }
     }
 
-    /// 返回底层侧栏视图句柄。
+    /// Returns the underlying sidebar view handle.
     #[must_use]
     pub fn view(&self) -> &Entity<WorkspaceSidebarView> {
         &self.view
     }
 
-    /// 在单帧渲染前注入有效宽度并复用既有焦点同步逻辑；绝不修改持久化偏好宽度。
+    /// Injects the effective width before a single-frame render and reuses the existing focus sync logic; never modifies the persisted preferred width.
     fn render_sidebar_at_width(
         &self,
         snapshot: &WorkspaceSlotSnapshot,
@@ -638,7 +638,7 @@ impl WorkbenchWorkspaceSlot for WorkspaceSidebarSlot {
         self.mirror.lock().ok().map(|mirror| mirror.sidebar_width)
     }
 
-    /// 将 `Workbench` 统一拖拽/双击重置的偏好宽度写入底层视图并同步持久化镜像。
+    /// Writes the preferred width from the `Workbench`'s unified drag/double-click reset into the underlying view and syncs the persisted mirror.
     fn set_sidebar_width(&mut self, width: f32, cx: &mut App) {
         self.view.update(cx, |view, cx| view.set_width(width, cx));
     }

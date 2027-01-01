@@ -28,7 +28,7 @@ pub(super) struct StagedInstall {
 }
 
 impl UpdateSource for VerifiedPackageSource {
-    /// 返回由签名 V2 清单构造的单资产 feed，避免 Velopack 再信任一个未签名的远端索引。
+    /// Return a single asset feed constructed from the signed V2 manifest, to prevent Velopack from trusting another unsigned remote index again.
     fn get_release_feed(
         &self,
         _channel: &str,
@@ -40,8 +40,9 @@ impl UpdateSource for VerifiedPackageSource {
         })
     }
 
-    /// 只把 Gmark 已完成 Ed25519、大小和 SHA-256 校验的文件交给 Velopack；
-    /// Velopack 随后还会按同一 SHA-256 与大小再验证一次再进入安装缓存。
+    /// Only those files that have completed the Ed25519, size, and SHA-256 validation processes
+    /// will be handed over to Velopack. After that, Velopack will perform another validation using
+    /// the same SHA-256 and size criteria before proceeding with the installation in the cache.
     fn download_release_entry(
         &self,
         _asset: &VelopackAsset,
@@ -59,8 +60,9 @@ impl UpdateSource for VerifiedPackageSource {
     }
 }
 
-/// 只有 Velopack 能从当前可执行文件定位到受管安装布局时才显示自安装入口，
-/// 这样 DEB、源码构建和旧 Inno 直装不会在点击后才退出失败。
+/// Only Velopack displays the self-installation option when it can locate the managed installation
+/// layout from the current executable file. This ensures that DEB, source-based builds, and old
+/// Inno direct installations do not fail after clicking on the option.
 pub(super) fn is_managed_install() -> bool {
     UpdateManager::new(velopack::sources::NoneSource {}, None, None)
         .is_ok_and(|manager| manager.get_app_id() == VELOPACK_PACKAGE_ID)
@@ -134,8 +136,9 @@ pub(super) fn handoff_staged_install(staged: &StagedInstall) -> Result<(), Strin
         .map_err(|error| format!("无法启动 Velopack 更新进程：{error}"))
 }
 
-/// 限定每个平台只接受对应的 Velopack 包，避免兼容用 Inno/AppImage/Bundle
-/// 误入新安装路径后再次产生两套安装语义。
+/// It is ensured that each platform only accepts the corresponding Velopack package. This prevents
+/// compatibility issues where users who use Inno/AppImage/Bundle mistakenly install the software in
+/// a new installation path, resulting in two separate installation processes.
 fn validate_platform_package(format: ArtifactFormat) -> Result<(), String> {
     let expected = if cfg!(target_os = "windows") {
         ArtifactFormat::WindowsVelopackNupkg
@@ -153,7 +156,7 @@ fn validate_platform_package(format: ArtifactFormat) -> Result<(), String> {
     }
 }
 
-/// 交接前再次拒绝链接或非普通文件，避免下载校验完成后路径被本地替换。
+/// Before the transfer, reject links or non-standard files again to prevent the path from being replaced locally after the validation is completed.
 fn validate_verified_file(path: &Path) -> Result<(), String> {
     let metadata = std::fs::symlink_metadata(path)
         .map_err(|error| format!("无法检查已验证更新包：{error}"))?;
@@ -163,8 +166,9 @@ fn validate_verified_file(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 从已限制为官方 GitHub Release 的 URL 取文件名，并再次约束为单段 nupkg 名称，
-/// 防止远端字段参与 Velopack 本地缓存路径拼接。
+/// Extract the file name from the URLs that have been restricted to official GitHub releases. Then,
+/// reformat it into a single nupkg name. This prevents remote fields from being involved in the
+/// concatenation of local cache paths within Velopack.
 fn package_filename(artifact_url: &str) -> Result<String, String> {
     let url = url::Url::parse(artifact_url).map_err(|error| format!("更新包 URL 无效：{error}"))?;
     let filename = url

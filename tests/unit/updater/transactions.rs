@@ -236,8 +236,10 @@ fn v1_plan_fixture(root: &std::path::Path) -> ApplyPlanV1 {
     }
 }
 
-/// 更新退出必须先通过 flush 屏障再启动交接；交接一旦成功不得再被后续 join 门禁
-/// 拒绝或触发第二次交接，避免不可撤销等待器叠加普通退出。
+/// To undo an exit, it is necessary to pass through the flush barrier first before initiating the
+/// handover process. Once the handover is successful, it cannot be rejected by subsequent join gate
+/// operations or trigger a second handover attempt. This prevents the accumulation of irreversible
+/// waiters along with normal exits.
 #[gpui::test]
 async fn update_quit_recovery_failure_aborts_before_handoff_without_late_exit_gate(
     cx: &mut gpui::TestAppContext,
@@ -249,7 +251,7 @@ async fn update_quit_recovery_failure_aborts_before_handoff_without_late_exit_ga
 
     cx.update(QuitCoordinator::ensure);
 
-    // 1. flush 阶段失败：必须在 handoff 启动前中止，且回到 Idle 允许再看更新状态。
+    // 1. Flush phase failed: It is necessary to abort the process before handoff begins. Returning to the Idle state will allow checking the updated status again.
     set_recovery_exit_barrier_test_error(Some("simulated flush failure".to_owned()));
     UpdateCoordinator::set_handoff_test_result(Some(true));
     cx.update(|cx| {
@@ -266,8 +268,10 @@ async fn update_quit_recovery_failure_aborts_before_handoff_without_late_exit_ga
         Some(QuitRequestOutcome::Aborted)
     );
 
-    // 2. flush 成功但 join 钩子失败：新流程在 handoff 前不再有可失败的 join 门禁，
-    // 因此交接只调用一次后直接完成，而不会被后置门禁 abort 或重复交接。
+    // 2. The flush operation was successful, but the join hook failed. In the new process, there
+    // are no more join gate operations that can fail before the handoff occurs. Therefore, the
+    // transfer is completed after being called once, without any abort or repeated transfers due to
+    // subsequent gate operations.
     set_recovery_join_exit_barrier_test_error(Some("simulated join failure".to_owned()));
     UpdateCoordinator::set_handoff_test_result(Some(true));
     cx.update(|cx| {

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 共享 Chrome 插槽，使其快照回调能在 Workbench 实体租约外读取。
+//! Shared chrome slot, allowing its snapshot callbacks to be read outside the Workbench entity lease.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -11,19 +11,19 @@ use gpui::{AnyElement, App, Window};
 use crate::chrome::{ChromeSnapshot, WorkbenchChromeSlot};
 use crate::overlay::TransientOverlayState;
 
-/// 延迟读取与正常渲染共享同一实例；宽度写入仍经原插槽方法完成。
+/// Deferred reads and normal rendering share the same instance; width writes still go through the original slot methods.
 #[derive(Clone)]
 pub(super) struct SharedChromeSlot(Rc<RefCell<Box<dyn WorkbenchChromeSlot>>>);
 
 impl SharedChromeSlot {
-    /// 额外共享层只管理生命周期，不改变外部插槽契约。
+    /// The extra sharing layer only manages lifetimes; it does not change the external slot contract.
     pub(super) fn new(slot: Box<dyn WorkbenchChromeSlot>) -> Self {
         Self(Rc::new(RefCell::new(slot)))
     }
 }
 
 impl WorkbenchChromeSlot for SharedChromeSlot {
-    /// 标题栏继续使用原插槽，避免复制状态。
+    /// The title bar keeps using the original slot, avoiding state duplication.
     fn render_titlebar(
         &self,
         snapshot: &ChromeSnapshot,
@@ -32,7 +32,7 @@ impl WorkbenchChromeSlot for SharedChromeSlot {
     ) -> Option<AnyElement> {
         self.0.borrow().render_titlebar(snapshot, window, cx)
     }
-    /// 状态栏必须读取同一插槽实例。
+    /// The status bar must read from the same slot instance.
     fn render_status_bar(
         &self,
         snapshot: &ChromeSnapshot,
@@ -41,7 +41,7 @@ impl WorkbenchChromeSlot for SharedChromeSlot {
     ) -> Option<AnyElement> {
         self.0.borrow().render_status_bar(snapshot, window, cx)
     }
-    /// 侧栏渲染沿用插槽自身的状态。
+    /// Sidebar rendering keeps using the slot's own state.
     fn render_document_sidebar(
         &self,
         snapshot: &ChromeSnapshot,
@@ -52,7 +52,7 @@ impl WorkbenchChromeSlot for SharedChromeSlot {
             .borrow()
             .render_document_sidebar(snapshot, window, cx)
     }
-    /// 将本帧有效宽度透传给底层插槽，由底层决定只覆盖绘制宽度而不改偏好。
+    /// Pass this frame's effective width through to the underlying slot, letting it decide to only override the drawn width without touching the preference.
     fn render_document_sidebar_with_width(
         &self,
         snapshot: &ChromeSnapshot,
@@ -64,7 +64,7 @@ impl WorkbenchChromeSlot for SharedChromeSlot {
             .borrow()
             .render_document_sidebar_with_width(snapshot, effective_width, window, cx)
     }
-    /// 瞬态浮层的接管决定仍由原插槽同步返回。
+    /// The takeover decision for transient overlays is still returned synchronously by the original slot.
     fn render_transient_overlay(
         &self,
         transient: &TransientOverlayState,
@@ -75,27 +75,27 @@ impl WorkbenchChromeSlot for SharedChromeSlot {
             .borrow()
             .render_transient_overlay(transient, window, cx)
     }
-    /// 宽度读取与拖拽写入共享同一实例。
+    /// Width reads and drag writes share the same instance.
     fn document_sidebar_width(&self) -> Option<f32> {
         self.0.borrow().document_sidebar_width()
     }
-    /// 仅实际写入宽度期间持有可变借用。
+    /// The mutable borrow is held only for the duration of the actual width write.
     fn set_document_sidebar_width(&mut self, width: f32) {
         self.0.borrow_mut().set_document_sidebar_width(width);
     }
-    /// 停靠状态必须与宽度和渲染使用相同来源。
+    /// Dock state must come from the same source as width and rendering.
     fn document_sidebar_open(&self) -> Option<bool> {
         self.0.borrow().document_sidebar_open()
     }
-    /// 保留已有的同步按钮门禁。
+    /// Preserve the existing synchronous button gate.
     fn show_tab_bar_actions(&self, cx: &App) -> bool {
         self.0.borrow().show_tab_bar_actions(cx)
     }
-    /// 同步返回关闭结果以保留 Escape 的冒泡行为。
+    /// Return the close result synchronously to preserve Escape's bubbling behavior.
     fn dismiss_update_panel(&self, window: &mut Window, cx: &mut App) -> bool {
         self.0.borrow().dismiss_update_panel(window, cx)
     }
-    /// 此入口由延迟任务调用；共享借用允许回调再只读工作台及插槽。
+    /// This entry is invoked by deferred tasks; the shared borrow allows callbacks to read the workbench and slot again.
     fn recent_files(&self, cx: &App) -> Vec<PathBuf> {
         self.0.borrow().recent_files(cx)
     }

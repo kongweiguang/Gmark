@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 并发扫描修订合并、隐藏文件新建防悬空、删除失败原位重试、惰性加载索引同步与替换计划失效回归测试。
+//! Regression tests for concurrent scan-revision merging, hidden-file creation without dangling state, in-place retry after delete failure, lazy-load index sync, and stale replacement-plan invalidation.
 
 use std::fs;
 use std::path::Path;
@@ -16,7 +16,7 @@ use tempfile::TempDir;
 
 use super::{init_sidebar_test, sidebar_for_root, visible_rows};
 
-/// 首轮失败、次轮放行的测试回收站端口，用于验证删除失败保留 `pending_delete` 原位重试。
+/// Test recycle-bin port that fails the first round and allows the second, verifying delete failure keeps `pending_delete` for in-place retry.
 struct FlakyTrashPort {
     inner: DirectoryTrashPort,
     fail_once: AtomicBool,
@@ -31,7 +31,7 @@ impl WorkspaceTrashPort for FlakyTrashPort {
     }
 }
 
-/// 异步全量扫描在途时发生新建变更，扫描完成后不得覆盖掉新建文件行或索引。
+/// When a create change happens while the async full scan is in flight, scan completion must not clobber the newly created file row or index.
 #[gpui::test]
 fn concurrent_scan_and_create_mutation_does_not_drop_created_file(cx: &mut TestAppContext) {
     init_sidebar_test(cx);
@@ -75,7 +75,7 @@ fn concurrent_scan_and_create_mutation_does_not_drop_created_file(cx: &mut TestA
     });
 }
 
-/// `show_hidden_files == false` 时新建隐藏文件应落盘但不插入可见树节点或悬空选中项。
+/// With `show_hidden_files == false`, creating a hidden file should write to disk without inserting a visible tree node or a dangling selection.
 #[gpui::test]
 fn hidden_file_creation_when_hidden_files_hidden_does_not_insert_dangling_node(
     cx: &mut TestAppContext,
@@ -125,7 +125,7 @@ fn hidden_file_creation_when_hidden_files_hidden_does_not_insert_dangling_node(
     });
 }
 
-/// 删除失败时必须保留 `pending_delete` 与操作错误提示，支持用户原位直接重试。
+/// When deletion fails, `pending_delete` and the operation error hint must be preserved, letting the user retry in place directly.
 #[gpui::test]
 fn failed_delete_keeps_pending_delete_for_retry(cx: &mut TestAppContext) {
     init_sidebar_test(cx);
@@ -148,7 +148,7 @@ fn failed_delete_keeps_pending_delete_for_retry(cx: &mut TestAppContext) {
     });
     visual_cx.run_until_parked();
 
-    // 首次确认：回收站模拟失败 -> 错误可见，弹窗及 pending_delete 仍保留。
+    // First confirmation: the recycle bin simulates failure -> error is visible, dialog and pending_delete are both retained.
     visual_cx.update(|window, cx| {
         sidebar.update(cx, |view, cx| view.confirm_delete_operation(window, cx));
     });
@@ -171,7 +171,7 @@ fn failed_delete_keeps_pending_delete_for_retry(cx: &mut TestAppContext) {
         });
     });
 
-    // 第二次确认：无需重新规划，直接原位重试成功。
+    // Second confirmation: no re-planning needed, the in-place retry succeeds directly.
     visual_cx.update(|window, cx| {
         sidebar.update(cx, |view, cx| view.confirm_delete_operation(window, cx));
     });
@@ -189,7 +189,7 @@ fn failed_delete_keeps_pending_delete_for_retry(cx: &mut TestAppContext) {
     });
 }
 
-/// 非忽略目录因扫描上限延迟加载后，展开完成必须把新加载的非忽略文件补入 `all_files`。
+/// After a non-ignored directory is lazily loaded due to the scan cap, completing expansion must add the newly loaded non-ignored files into `all_files`.
 #[gpui::test]
 fn lazy_loaded_non_ignored_file_is_added_to_all_files(cx: &mut TestAppContext) {
     init_sidebar_test(cx);
@@ -233,7 +233,7 @@ fn lazy_loaded_non_ignored_file_is_added_to_all_files(cx: &mut TestAppContext) {
     });
 }
 
-/// 搜索关键词变化必须立即使待确认替换计划失效，防止用旧查询范围覆盖新意图。
+/// Changing the search keyword must immediately invalidate the pending replacement plan, preventing an old query scope from overriding the new intent.
 #[gpui::test]
 fn search_query_edit_invalidates_pending_replace_plan(cx: &mut TestAppContext) {
     init_sidebar_test(cx);

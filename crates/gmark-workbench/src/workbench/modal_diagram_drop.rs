@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Mermaid/SVG 大图缩放与保存、导出进度取消、外部文件拖放与宿主 SaveAs 请求调度。
+//! Mermaid/SVG: Scaling and saving large images, canceling the export process, dragging external files into the host's SaveAs request scheduling.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,8 +27,10 @@ use super::Workbench;
 use super::hooks::{PendingSaveAsTarget, SaveAsPromptRequest, default_filename_for_format_and_ext};
 
 impl Workbench {
-    /// 加载 Mermaid/SVG 大图预览源（支持直接传入 `<svg` 源码落盘或已有 SVG 文件路径），
-    /// 先清理前序临时文件与状态，再解析真实固有尺寸并自动按视口计算初始适配缩放比例。
+    /// Load the Mermaid/SVG large image preview source (supports direct input of `<svg` source code
+    /// for persistence to disk or existing SVG file paths). First, clean up any previous temporary
+    /// files and state, then parse the actual native dimensions and automatically calculate the
+    /// initial scaling ratio based on the viewport size.
     pub(super) fn prepare_diagram_payload(&mut self, payload: &str) {
         self.modal_aux.clear_diagram();
         let trimmed = payload.trim();
@@ -64,7 +66,7 @@ impl Workbench {
         }
     }
 
-    /// 调整 Mermaid/SVG 大图弹窗缩放比例：`Reset` 回到 100% 原始尺寸，`Fit` 适配当前窗口视口。
+    /// Adjust the zoom ratio of the Mermaid/SVG large image pop-up window: `Reset` will return to the original 100% size, while `Fit` will adapt to the current window viewport.
     pub fn adjust_diagram_zoom(&mut self, action: DiagramZoomAction, cx: &mut Context<Self>) {
         let next = match action {
             DiagramZoomAction::ZoomOut => (self.modal_aux.diagram_zoom - 0.25).clamp(0.25, 4.0),
@@ -79,7 +81,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 按连续倍率调整 Mermaid/SVG 大图弹窗缩放比例（用于触摸板双指捏合与 `Ctrl`/滚轮缩放）。
+    /// Adjust the zoom level of the Mermaid/SVG large image pop-up window based on the desired magnification factor. This can be done by using the two-finger pinch gesture on the touchpad, or by using the `Ctrl`/scroll wheel.
     pub fn scale_diagram_zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
         if !factor.is_finite() || factor <= 0.0 {
             return;
@@ -91,7 +93,7 @@ impl Workbench {
         }
     }
 
-    /// 弹出原生保存路径选择器并将当前 Mermaid SVG 写入磁盘。
+    /// The native save path selector is displayed, allowing you to save the current Mermaid SVG file to the disk.
     pub fn save_diagram_svg(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(svg_source) = self.modal_aux.diagram_svg_source.clone() else {
             let strings = current_i18n(cx);
@@ -150,7 +152,7 @@ impl Workbench {
         .detach();
     }
 
-    /// 展示可取消的导出进度模态，并注册后台取消令牌；若已有前序导出在途则先协同取消。
+    /// Display a cancelable export progress modal, and register a cancel token in the backend; if there are already ongoing previous exports, cancel them together first.
     pub fn begin_export_progress(
         &mut self,
         label: impl Into<SharedString>,
@@ -169,7 +171,7 @@ impl Workbench {
         self.modal_aux.active_export_cancel = Some(cancel_flag);
     }
 
-    /// 仅当传入令牌与当前活动导出一致时结束导出进度模态并释放取消令牌，防止旧任务竞态误关新导出弹窗。
+    /// The export progress modal will only end and the cancel token will be released when the passed token matches the currently active export. This prevents new exports from being accidentally closed due to race conditions between old tasks.
     pub fn finish_export_progress(
         &mut self,
         cancel_flag: &Arc<AtomicBool>,
@@ -194,7 +196,7 @@ impl Workbench {
         true
     }
 
-    /// 取消当前进行中的导出任务并关闭进度弹窗。
+    /// Cancel the currently ongoing export task and close the progress dialog box.
     pub fn cancel_active_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.modal_aux.cancel_export();
         let strings = current_i18n(cx);
@@ -206,7 +208,7 @@ impl Workbench {
         );
     }
 
-    /// 先固定拖放目标与决策，再于实体租约结束后通知宿主，确保宿主可以安全打开文档。
+    /// First, fix the drag-and-drop target and the decision-making process. Then, notify the host after the physical lease expires, ensuring that the host can safely open the document.
     pub fn handle_external_drop(
         &mut self,
         paths: Vec<PathBuf>,
@@ -280,7 +282,7 @@ impl Workbench {
         }
     }
 
-    /// 在当前关闭流程中捕获原始文档身份，再延迟通知宿主以避免回写时重入。
+    /// Capture the original document identity during the current shutdown process, and then delay notifying the host to prevent reentrancy during the write-back process.
     pub(super) fn trigger_host_save_as(
         &mut self,
         is_close_workflow: bool,
@@ -300,9 +302,9 @@ impl Workbench {
         self.trigger_host_save_as_for_item(&item, is_close_workflow, document_id, window, cx)
     }
 
-    /// 为指定条目构造并异步投递另存请求；目标窗格/标签随条目固定而非读取当前焦点。
+    /// Construct and async-upload the request for the specified entry; the target pane/tag remains fixed to the entry rather than updating the current focus.
     ///
-    /// 编码确认后的未命名回退与宿主编码确认入口都必须复用该路径，防止焦点切换后错存。
+    /// The unnamed fallback and the host encoding confirmation entry must reuse this path after encoding confirmation, to prevent incorrect storage due to focus switching.
     pub(super) fn trigger_host_save_as_for_item(
         &mut self,
         item: &AnyPaneItem,
@@ -382,7 +384,7 @@ impl Workbench {
         true
     }
 
-    /// 返回导出取消令牌当前是否已被取消（供测试断言）。
+    /// Returns whether the export cancel token has been canceled so far (for testing assertions).
     #[must_use]
     pub fn is_export_cancelled(&self) -> bool {
         self.modal_aux
@@ -495,7 +497,7 @@ impl Workbench {
             status_picker_scroll_handle: self.status_picker_scroll_handle.clone(),
             status_picker_search_input: self.modal_aux.status_picker_runtime.search_input.clone(),
             viewport_height: self.modal_aux.last_window_viewport.map(|(_, h)| h),
-            // 模态焦点状态由 OverlayStack 持有，渲染入口在组装回调时统一注入。
+            // The modal focus state is held by OverlayStack, and the render entry is injected during the assembly callback.
             modal_focus: None,
         }
     }
@@ -512,7 +514,7 @@ fn is_image_path(path: &Path) -> bool {
         })
 }
 
-/// 依据 SVG 固有尺寸与当前窗口实际可用画布净空计算适配缩放，既不压扁超宽图也不撑爆竖长图。
+/// The scaling is calculated based on the SVG element's natural dimensions and the available space in the current window. This ensures that both extremely wide images are properly scaled, without any risk of them being distorted or overly enlarged.
 fn compute_diagram_fit_zoom(
     intrinsic: Option<(f32, f32)>,
     window_viewport: Option<(f32, f32)>,

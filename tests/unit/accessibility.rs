@@ -4,12 +4,12 @@ use std::collections::{HashMap, HashSet};
 
 use super::*;
 
-/// 严格校验 `accesskit::TreeUpdate` 满足平台消费者树不变量，防止在 FFI 边界触发 panic：
-/// - `tree.root` 存在且在 `nodes` 中；
-/// - `nodes` 无重复 `NodeId`；
-/// - 所有 `children()` ID 均指向已发射节点；
-/// - 根节点有 0 个父节点，每个非根节点恰好有 1 个父节点（无孤儿、无多父）；
-/// - `focus` 及所有 `TextSelection` 的 `anchor`/`focus` 节点、`active_descendant` 均在 `nodes` 中。
+/// The strict validate `accesskit::TreeUpdate` satisfies the platform consumer tree invariant, preventing panics at the FFI boundary:
+/// - `tree.root` exists and is located within `nodes`;
+/// - `nodes` has no duplicates. `NodeId` also has no duplicates.
+/// - All `children()` IDs point to already launched nodes.
+/// - The root node has 0 parent nodes. Each non-root node has exactly 1 parent node (no orphan nodes, no nodes with multiple parents).
+/// - `focus` and all `TextSelection`'s `anchor`/`focus` nodes, as well as `active_descendant`, are located within `nodes`.
 fn assert_valid_accesskit_tree(update: &TreeUpdate) {
     let root_id = update
         .tree
@@ -228,7 +228,7 @@ fn busy_document_exposes_progress_role() {
     assert_eq!(status.role(), Role::ProgressIndicator);
 }
 
-/// 更新动作必须进入系统可访问性树，真实平台 driver 才能操作可见流程而无需像素猜测。
+/// The update action must be placed within the system's accessibility tree, so that the real-platform drivers can operate on the visible processes without any need for pixel guessing.
 #[test]
 fn updater_actions_expose_stable_secondary_and_primary_buttons() {
     let tree = build_tree(EditorAccessibilitySnapshot {
@@ -254,7 +254,7 @@ fn updater_actions_expose_stable_secondary_and_primary_buttons() {
     assert!(primary.supports_action(Action::Click));
 }
 
-/// 普通关闭确认也必须通过系统语义树可达，三平台 E2E 才能验证真实退出语义而非坐标点击。
+/// The confirmation for closing an ordinary window must also be accessible through the system's semantic tree. Only then can we ensure that the real exit semantics are respected, rather than just clicking on coordinates.
 #[test]
 fn unsaved_close_actions_expose_all_three_decisions() {
     let tree = build_tree(EditorAccessibilitySnapshot {
@@ -412,8 +412,9 @@ fn active_math_exposes_slot_tabs_page_and_grid_roving_focus() {
     assert_eq!(tree.focus, MATH_INPUT_ID);
 }
 
-/// 回归测试：覆盖 0..=4 个模态动作与 0..=3 个更新动作的全部基数组合，
-/// 确保 `root.children()` 与已发射节点严格一一对应且不产生悬空子 ID。
+/// Regression testing: Overwrite all combinations of 0..=4 modal actions and 0..=3 update actions.
+/// Ensure that `root.children()` corresponds strictly to the emitted nodes, and no empty IDs are
+/// generated.
 #[test]
 fn modal_actions_of_all_cardinalities_produce_valid_trees() {
     let close_slots = [CLOSE_CANCEL_ID, CLOSE_DISCARD_ID, CLOSE_SAVE_ID];
@@ -468,8 +469,9 @@ fn modal_actions_of_all_cardinalities_produce_valid_trees() {
     }
 }
 
-/// 回归测试：重复 `start_line` 折叠、`SourceLine` 与 `Rendered` 碰撞、重复 `(row, column)`
-/// 公式矩阵单元均不得导致重复 `NodeId` 或多父节点违规。
+/// Regression testing: Repeated `start_line` folds, collisions between `SourceLine` and `Rendered`,
+/// and repeated `(row, column)` formula matrix units must not lead to repeated `NodeId` or
+/// multi-parent node violations.
 #[test]
 fn duplicate_folds_and_math_cells_never_violate_tree_invariants() {
     let tree = build_tree(EditorAccessibilitySnapshot {
@@ -569,9 +571,9 @@ fn duplicate_folds_and_math_cells_never_violate_tree_invariants() {
         .expect("root node");
     let line0_fold_id = NodeId(FIRST_FOLD_ID);
     let line2_fold_id = NodeId(FIRST_FOLD_ID + 2);
-    // `start_line = 0` 已由 `SourceLine` 挂入行内段落，不得重复挂到 `root`
+    // `start_line = 0` has been linked to the inline paragraph by `SourceLine`, and cannot be linked to `root` again.
     assert!(!root.children().contains(&line0_fold_id));
-    // `start_line = 2` 的重复 `Rendered` 折叠仅挂入 `root` 一次
+    // The repetition of `start_line = 2` and `Rendered` is handled by folding them once in `root`.
     assert_eq!(
         root.children()
             .iter()

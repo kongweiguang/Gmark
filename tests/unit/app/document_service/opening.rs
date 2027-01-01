@@ -2,9 +2,11 @@
 
 use super::*;
 
-/// Resident Markdown 的注册表键可以使用 UI 友好的规范路径，但保存快照必须保留
-/// 文件适配器探测到的真实身份；Windows 下两种 canonical path 表示不同，混用会
-/// 把未发生外部修改的第一次保存误判为 SourceChanged。
+/// The registry key for Resident Markdown can use a user-friendly canonical path. However, when
+/// saving a snapshot, it is necessary to retain the actual identity detected by the file adapter.
+/// In Windows, these two canonical paths represent different meanings. Using them together may lead
+/// to misjudging the first save operation that has not undergone any external modifications as
+/// being in a state where SourceChanged has occurred.
 #[test]
 fn resident_disk_open_keeps_runtime_identity_for_first_save() -> TestResult {
     let root = tempfile::tempdir()?;
@@ -469,7 +471,7 @@ fn paged_host_open_failure_is_shared_then_retryable() -> TestResult {
     Ok(())
 }
 
-// 原因：超时后必须切换到新代次，旧 owner 的迟到 probe 结果不能污染重试。
+// Reason: After a timeout occurs, it is necessary to switch to the next generation. The results of the late probes from the old owner cannot contaminate the retry process.
 #[test]
 fn probe_waiter_timeout_does_not_run_a_second_loader() -> TestResult {
     let root = tempfile::tempdir()?;
@@ -542,7 +544,7 @@ fn probe_waiter_timeout_does_not_run_a_second_loader() -> TestResult {
     Ok(())
 }
 
-// 原因：owner 失败需要广播同一错误并清理槽位，使后续同路径打开可以重试。
+// Reason: When the owner fails, it is necessary to broadcast the same error and clear the slot, so that subsequent attempts to open the same path can succeed.
 #[test]
 fn probe_owner_failure_is_broadcast_and_next_generation_can_retry() -> TestResult {
     let root = tempfile::tempdir()?;

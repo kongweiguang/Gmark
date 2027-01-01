@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! 工作区全文检索执行器（统一 Regex/Unicode 匹配、`.gitignore`/Glob 过滤、`rayon` 分块并行与高亮切片）。
+//! Workspace full-text search executor (unified Regex/Unicode matching, `.gitignore`/Glob filtering, `rayon` chunked parallelism, and highlight slicing).
 //!
-//! 匹配内核与预览切片位于 `search_matcher.rs`；本模块先按确定性排序收集候选文件，
-//! 再以 `rayon` 分块并行嗅探二进制/体积上限并检索内容，合并时严格保持路径顺序、
-//! `SEARCH_MAX_RESULTS` 上限与精确的 `truncated` 标记。
+//! The matching kernel and preview slicing live in `search_matcher.rs`; this module first collects candidate files in deterministic order,
+//! then uses `rayon` chunked parallelism to sniff binary/size limits and search contents, merging with strict path ordering,
+//! the `SEARCH_MAX_RESULTS` cap, and a precise `truncated` flag.
 
 use std::fs::{self, File};
 use std::io::Read as _;
@@ -24,25 +24,25 @@ use super::tree::{
     relative_display, workspace_path_is_hidden,
 };
 
-/// 单次全文搜索返回的最大命中条数。
+/// Maximum number of hits returned by a single full-text search.
 pub const SEARCH_MAX_RESULTS: usize = 500;
-/// 跳过超大单文件的体积阈值（5 MiB），避免侧栏检索占用过多内存。
+/// Size threshold (5 MiB) for skipping oversized single files, avoiding excessive memory use in sidebar search.
 pub const SEARCH_MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
-/// 并行检索的分块大小：兼顾多核吞吐与达到命中上限后的早停粒度。
+/// Chunk size for parallel search: balances multi-core throughput against early-stop granularity once the hit cap is reached.
 const SEARCH_PAR_CHUNK_SIZE: usize = 64;
 
-/// 工作区全文搜索开关与过滤选项。
+/// Workspace full-text search switches and filter options.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceSearchOptions {
     pub case_sensitive: bool,
     pub whole_word: bool,
-    /// 正则模式：启用完整 Rust `regex` 语法（多行与 CRLF 感知）。
+    /// Regex mode: enables the full Rust `regex` syntax (multiline and CRLF aware).
     pub regex: bool,
-    /// 是否遵循工作区各级 `.gitignore` 规则（默认开启）。
+    /// Whether to honor `.gitignore` rules at all levels of the workspace (on by default).
     pub respect_gitignore: bool,
-    /// 逗号分隔包含 Glob（如 `*.md, docs/**`），为空表示不限制。
+    /// Comma-separated include Globs (e.g. `*.md, docs/**`); empty means unrestricted.
     pub include_glob: String,
-    /// 逗号分隔排除 Glob（如 `dist/**, *.min.js`），为空表示不排除。
+    /// Comma-separated exclude Globs (e.g. `dist/**, *.min.js`); empty means nothing excluded.
     pub exclude_glob: String,
 }
 
@@ -59,23 +59,23 @@ impl Default for WorkspaceSearchOptions {
     }
 }
 
-/// 单条工作区全文搜索命中记录，携带文件精确字节区间与预览高亮区间。
+/// A single workspace full-text search hit, carrying the exact byte range in the file and the highlight range in the preview.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceSearchMatch {
     pub path: PathBuf,
     pub relative_path: String,
-    /// 命中内容在原 UTF-8 文件中的精确字节区间（含 BOM 偏移）。
+    /// Exact byte range of the hit in the original UTF-8 file (including BOM offset).
     pub byte_range: Range<usize>,
-    /// 1-based 行号。
+    /// 1-based line number.
     pub line: usize,
-    /// 1-based 字符列号。
+    /// 1-based character column.
     pub column: usize,
     pub preview: String,
-    /// 命中内容在 `preview` 中的精确 UTF-8 字节区间，供高亮胶囊切片渲染。
+    /// Exact UTF-8 byte range of the hit inside `preview`, used for highlight capsule slice rendering.
     pub preview_match_range: Range<usize>,
 }
 
-/// 按文件聚合的全文搜索结果分组。
+/// Full-text search result grouping aggregated by file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceSearchFileGroup {
     pub path: PathBuf,
@@ -85,7 +85,7 @@ pub struct WorkspaceSearchFileGroup {
     pub matches: Vec<WorkspaceSearchMatch>,
 }
 
-/// 工作区全文搜索完整结果（同时提供按文件分组视图、扁平命中表与截断标记）。
+/// Complete workspace full-text search result (provides grouped-by-file view, flat hit list, and truncation flag).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkspaceSearchOutcome {
     pub groups: Vec<WorkspaceSearchFileGroup>,
@@ -98,10 +98,10 @@ struct FileSearchHits {
     group: WorkspaceSearchFileGroup,
 }
 
-/// 在工作区根目录下执行有界并行全文搜索并返回分组与扁平结果。
+/// Runs a bounded parallel full-text search under the workspace root and returns grouped and flat results.
 ///
-/// 目录遍历与候选排序保持确定性顺序；文件内容读取前先嗅探大小与前 8 KiB 二进制特征，
-/// 并按有序分块并行执行，确保跨线程命中顺序、`SEARCH_MAX_RESULTS` 与 `truncated` 完全确定。
+/// Directory traversal and candidate ordering stay deterministic; file contents are sniffed for size and first-8-KiB binary signatures before reading,
+/// and searched in ordered parallel chunks, so cross-thread hit ordering, `SEARCH_MAX_RESULTS`, and `truncated` are fully deterministic.
 pub fn search_workspace_grouped(
     root: &Path,
     query: &str,
@@ -152,7 +152,7 @@ pub fn search_workspace_grouped(
             truncated = true;
             break;
         }
-        // 每个分块请求 remaining + 1 条上限，以便准确判断是否触发全局截断。
+        // Each chunk requests a limit of remaining + 1 hits so global truncation can be detected precisely.
         let per_file_limit = remaining.saturating_add(1);
         let chunk_results: Vec<Option<FileSearchHits>> = if chunk.len() <= 4 {
             chunk
@@ -206,7 +206,7 @@ pub fn search_workspace_grouped(
     })
 }
 
-/// 在工作区根目录下执行有界全文搜索并返回扁平命中列表（兼容既有调用方）。
+/// Runs a bounded full-text search under the workspace root and returns a flat hit list (compatible with existing callers).
 pub fn search_workspace(
     root: &Path,
     query: &str,
@@ -257,7 +257,7 @@ fn collect_eligible_files(dir: &Path, depth: usize, ctx: &mut CollectWalkContext
             continue;
         }
         let path = entry.path();
-        // 即使显示隐藏文件或关闭 gitignore，也绝不把元数据/关联工作树混入结果。
+        // Even when hidden files are shown or gitignore is disabled, metadata/linked worktrees must never be mixed into results.
         if workspace_path_is_excluded_metadata_dir(ctx.root, &path) {
             continue;
         }
@@ -300,9 +300,9 @@ fn collect_eligible_files(dir: &Path, depth: usize, ctx: &mut CollectWalkContext
     }
 }
 
-/// 在完整读取文件内容前先检查体积并嗅探前 8 KiB 是否包含 NUL 字节。
+/// Checks size and sniffs the first 8 KiB for NUL bytes before reading the full file content.
 ///
-/// 对小文件一次性返回已读字节避免二次 I/O；对并发增长的文件用 `take(limit + 1)` 防止无界分配。
+/// For small files the already-read bytes are returned in one shot to avoid a second I/O; for concurrently growing files `take(limit + 1)` prevents unbounded allocation.
 fn read_searchable_text_bytes(path: &Path) -> Option<Vec<u8>> {
     let metadata = fs::metadata(path).ok()?;
     let meta_len = metadata.len();

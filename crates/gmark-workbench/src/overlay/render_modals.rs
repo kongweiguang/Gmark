@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 窗口级全量交互式模态弹窗渲染器（100% 消费 `I18nStrings` 与 `gmark-ui` 标准原语）。
+//! Window-level full interactive modal pop-up renderer (100% consumes `I18nStrings` and `gmark-ui` standard primitives).
 
 use gmark_ui::{
     controls::{ButtonVariant, Dialog, DialogFooter, DialogHeader},
@@ -18,10 +18,10 @@ use super::render_modals_content::{
     render_table_merge_modal,
 };
 
-/// 模态按钮无参交互回调类型别名。
+/// Modal button has no alias for the callback type used in parameter-free interactions.
 pub(super) type ModalActionCallback = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 
-/// 渲染窗口级唯一模态弹窗，覆盖全部业务模态的真实交互闭环。
+/// A unique modal window at the render window level, which overwrites all the real-time interactions within the business model and forms an end-to-end loop.
 pub(super) fn render_modal(
     modal: &ModalDialogState,
     callbacks: &mut OverlayRenderCallbacks,
@@ -489,7 +489,7 @@ fn format_text_encoding_label(encoding: &gmark_document_core::TextEncoding) -> S
     }
 }
 
-// 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
+// Reason: The boundary needs to pass the state and context separately when calling it. The parameters are removed once a stable context object is obtained.
 #[allow(clippy::too_many_arguments)]
 fn render_simple_close_modal(
     id: &'static str,

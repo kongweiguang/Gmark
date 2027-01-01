@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 命令面板材质解析与 GPUI 渲染实现。
+//! Command panel material parsing and implementation with GPUI rendering.
 
 use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::{
@@ -17,7 +17,7 @@ use crate::i18n::current_i18n;
 const CLOSE_ICON: &str = "icon/ui/close.svg";
 const SEARCH_ICON: &str = "icon/ui/search.svg";
 
-/// 命令面板解析后的材质令牌（供高对比度/降透明度单测断言）。
+/// The material token parsed from the command panel (used for assertions in single tests with high contrast/low transparency settings).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CommandPaletteSurfaceStyle {
     pub overlay_material: MaterialStyle,
@@ -32,7 +32,7 @@ pub struct CommandPaletteSurfaceStyle {
     pub show_shadow: bool,
 }
 
-/// 经 `WorkbenchThemeTokens::material` 解析命令面板材质与高对比度回退。
+/// After parsing the command panel material and high contrast fallback by `WorkbenchThemeTokens::material`.
 #[must_use]
 pub fn command_palette_surface_style(
     theme: &Theme,

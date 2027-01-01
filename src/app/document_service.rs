@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 根包 GPUI `Global` 薄门面：组合 `gmark_application::DocumentService` 与基础设施端口。
+//! Root-crate GPUI `Global` thin facade: composes `gmark_application::DocumentService` with infrastructure ports.
 //!
-//! 全部单飞注册表编排、30 秒探测单飞、Save As 防覆盖占位与监视器生命周期均已下沉至
-//! `gmark-application`；本模块仅提供 GPUI `Global` 绑定与 `gmark-infrastructure` 端口桥接。
+//! All single-flight registry orchestration, 30-second probe single-flighting, Save As anti-overwrite placeholders, and watcher lifecycle have been sunk into
+//! `gmark-application`; this module only provides GPUI `Global` binding and `gmark-infrastructure` port bridging.
 
 #[cfg(test)]
 use std::fmt;
@@ -43,7 +43,7 @@ struct InfraFileWatchHandle {
 
 impl FileWatchHandle for InfraFileWatchHandle {}
 
-/// 将 `gmark-infrastructure` 防抖文件监视器适配为 `gmark-application` 的纯 `FileWatcherPort`。
+/// Adapt the `gmark-infrastructure` debounced file watcher into `gmark-application`'s pure `FileWatcherPort`.
 struct InfraFileWatcherPort;
 
 impl FileWatcherPort for InfraFileWatcherPort {
@@ -74,7 +74,7 @@ impl FileWatcherPort for InfraFileWatcherPort {
     }
 }
 
-/// 将根包带性能埋点的 `probe_document_with_policy` 适配为 `DocumentProbePort`。
+/// Adapt the root crate's performance-instrumented `probe_document_with_policy` into `DocumentProbePort`.
 struct InfraDocumentProbePort;
 
 impl DocumentProbePort for InfraDocumentProbePort {
@@ -83,7 +83,7 @@ impl DocumentProbePort for InfraDocumentProbePort {
     }
 }
 
-/// 进程级文档服务的 GPUI `Global` 薄包装。
+/// GPUI `Global` thin wrapper of the process-wide document service.
 #[derive(Clone)]
 pub(crate) struct DocumentService {
     inner: gmark_application::DocumentService,
@@ -99,7 +99,7 @@ impl Default for DocumentService {
 }
 
 impl DocumentService {
-    /// 组合 `gmark-application` 文档服务与真实 OS 监视/探测端口。
+    /// Compose the `gmark-application` document service with real OS watch/probe ports.
     pub(crate) fn new() -> Self {
         Self {
             inner: gmark_application::DocumentService::with_ports(
@@ -110,7 +110,7 @@ impl DocumentService {
         }
     }
 
-    /// 在 GPUI 应用上下文中安装全局文档服务与冲突安全端口句柄。
+    /// Install the global document service and conflict-safe port handles into the GPUI application context.
     pub(crate) fn init(cx: &mut App) {
         let service = Self::new();
         let conflict_host = Arc::new(conflict_host::RootConflictHost::new(
@@ -128,25 +128,25 @@ impl DocumentService {
         ));
     }
 
-    /// 记录恢复对比种子；共享包装层与 Paged 恢复窗口入口都经此登记原文件路径。
+    /// Record a recovery comparison seed; both the shared wrapper layer and the Paged recovery window entry register original file paths through this.
     pub(crate) fn record_recovery_seed(&self, document_id: DocumentId, file_path: PathBuf) {
         if let Err(error) = self.diff_state.record_recovery(document_id, file_path) {
             eprintln!("failed to record recovery diff seed: {error}");
         }
     }
 
-    /// 返回底层纯应用层 `gmark_application::DocumentService`，供组合根与 `OpenRouter` 共享同一注册表与监视器。
+    /// Return the underlying pure application-layer `gmark_application::DocumentService`, letting the composition root and `OpenRouter` share the same registry and watcher.
     pub(crate) fn inner(&self) -> &gmark_application::DocumentService {
         &self.inner
     }
 
-    /// 返回进程级共享 `DocumentRegistry` 引用。
+    /// Return a reference to the process-wide shared `DocumentRegistry`.
     #[cfg(test)]
     pub(crate) fn registry(cx: &App) -> Arc<DocumentRegistry> {
         cx.global::<Self>().inner.registry_arc()
     }
 
-    /// 委托纯应用层服务为 Save As 目标路径申请原子占位。
+    /// Delegate to the pure application-layer service to claim an atomic placeholder for a Save As target path.
     #[cfg(test)]
     pub(crate) fn reserve_save_as_target(
         &self,
@@ -158,7 +158,7 @@ impl DocumentService {
             .map(SaveAsTargetReservation::from_app)
     }
 
-    /// 委托纯应用层服务执行单飞探测。
+    /// Delegate to the pure application-layer service to perform single-flight probing.
     #[cfg(test)]
     pub(crate) fn probe_file<F, E>(
         &self,
@@ -189,7 +189,7 @@ impl DocumentService {
             .probe_file_with_deadline(path, policy, deadline, loader)
     }
 
-    /// 委托纯应用层服务打开常驻 Markdown 文件。
+    /// Delegate to the pure application-layer service to open a resident Markdown file.
     #[cfg(test)]
     pub(crate) fn open_resident_file<F, E>(
         &self,
@@ -208,7 +208,7 @@ impl DocumentService {
             .map(SharedResidentOpen::from_app)
     }
 
-    /// 委托纯应用层服务打开结构化或分页宿主文档。
+    /// Delegate to the pure application-layer service to open structured or paged host documents.
     #[cfg(test)]
     pub(crate) fn open_document_host<F, E>(
         &self,
@@ -226,7 +226,7 @@ impl DocumentService {
             .map(SharedDocumentHostOpen::from_app)
     }
 
-    /// 委托纯应用层服务打开大文件分页宿主文档。
+    /// Delegate to the pure application-layer service to open a large-file paged host document.
     #[cfg(test)]
     pub(crate) fn open_paged<F, E>(
         &self,
@@ -244,7 +244,7 @@ impl DocumentService {
             .map(SharedDocumentHostOpen::from_app)
     }
 
-    /// 委托纯应用层服务注册或复用未命名 Markdown 文档。
+    /// Delegate to the pure application-layer service to register or reuse an unnamed Markdown document.
     #[cfg(test)]
     pub(crate) fn open_untitled(
         &self,
@@ -256,7 +256,7 @@ impl DocumentService {
             .map(SharedResidentOpen::from_app)
     }
 
-    /// 委托纯应用层服务注册崩溃恢复文档，并记录原文件路径供恢复对比 UI 捕获。
+    /// Delegate to the pure application-layer service to register a crash-recovery document, recording the original file path for recovery-comparison UI capture.
     pub(crate) fn open_recovery(
         &self,
         document_id: DocumentId,

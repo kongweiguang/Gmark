@@ -1,14 +1,15 @@
 // @author kongweiguang
 
-//! 统一工作区文件打开路由与动作派发（根治 BUG-03）。
+//! Unified workspace file-open routing and action dispatch (root-cause fix for BUG-03).
 //!
-//! 工作区文件树点击、回车打开、全文搜索结果跳转、新建零内容文件后打开、外部文件拖放
-//! 均不再直接读盘或操作 legacy `tabs.records`：
-//! 1. 统一产生 `WorkspaceAction`，通过 `window.defer` 防重入投递给 `Workbench`；
-//! 2. 先在整棵单轨 `PaneTree` 按规范化路径查找是否已打开，若已打开则直接复用并聚焦既有 Tab；
-//! 3. 未打开时经唯一 `gmark_application::OpenRouter` + `DocumentService` 决策格式与共享租约，
-//!    并在 `PluginFactoryRegistry::create_item` 完成前保持单飞租约存活，确保零重复 watcher；
-//! 4. 打开完成后显式聚焦新项 `focus_handle(cx)`，保证新建零内容文件首帧即可编辑。
+//! Workspace file-tree clicks, Enter-to-open, full-text search result jumps, opening after
+//! creating a zero-content file, and external file drops no longer read the disk directly or
+//! touch legacy `tabs.records`:
+//! 1. They all produce a `WorkspaceAction`, delivered reentrancy-safe to the `Workbench` via `window.defer`;
+//! 2. The whole single-track `PaneTree` is searched by normalized path first; if already open, the existing tab is reused and focused;
+//! 3. When not yet open, the single `gmark_application::OpenRouter` + `DocumentService` decides the format and shared lease,
+//!    and the single-flight lease is kept alive until `PluginFactoryRegistry::create_item` completes, guaranteeing zero duplicate watchers;
+//! 4. After opening, the new item's `focus_handle(cx)` is explicitly focused, so newly created zero-content files are editable on the first frame.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -37,14 +38,14 @@ pub use gmark_plugin_sdk::{
     WORKSPACE_JUMP_LINE_COMMAND_PREFIX, build_jump_line_command, parse_jump_line_command,
 };
 
-/// 供工作区侧栏向 `Workbench` 上报高层动作的异步回调句柄。
+/// Async callback handle for the workspace sidebar to report high-level actions to the `Workbench`.
 pub type WorkspaceActionSink = Arc<dyn Fn(WorkspaceAction, &mut Window, &mut App) + Send + Sync>;
-/// 按实时运行态偏好读取当前 `LoadingPolicy` 的回调，确保阈值调整即时生效。
+/// Callback that reads the current `LoadingPolicy` from live runtime preferences, so threshold changes take effect immediately.
 pub type WorkspaceLoadingPolicyProvider = Arc<dyn Fn(&App) -> LoadingPolicy + Send + Sync>;
 
-/// 供 `Workbench` 消费的统一文件打开路由契约；`gmark_application::OpenRouter` 直接实现本 trait。
+/// Unified file-open routing contract consumed by the `Workbench`; `gmark_application::OpenRouter` implements this trait directly.
 pub trait WorkspaceOpenRouter: Send + Sync {
-    /// 依据入口来源、路径与加载策略执行唯一打开路由决策并返回共享租约结果。
+    /// Performs the single open-routing decision based on entry point, path, and loading policy, and returns the shared lease outcome.
     fn prepare_open_for(
         &self,
         entry_point: OpenEntryPoint,
@@ -64,41 +65,41 @@ impl WorkspaceOpenRouter for OpenRouter {
     }
 }
 
-/// 工作区侧栏产生的所有语义动作，统一收口到 `Workbench` 路由。
+/// All semantic actions produced by the workspace sidebar, funneled into `Workbench` routing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceAction {
-    /// 文件树点击或键盘回车打开路径。
+    /// Opens a path via file-tree click or keyboard Enter.
     OpenPath {
         path: PathBuf,
         target_pane: Option<PaneId>,
     },
-    /// 外部拖放打开一个或多个路径。
+    /// Opens one or more paths via external drag-and-drop.
     OpenDroppedPaths {
         paths: Vec<PathBuf>,
         target_pane: Option<PaneId>,
     },
-    /// 从侧栏全文搜索结果打开文件并跳转到指定 1-based 行号。
+    /// Opens a file from a sidebar full-text search result and jumps to the given 1-based line.
     OpenSearchHit {
         path: PathBuf,
         line: usize,
         target_pane: Option<PaneId>,
     },
-    /// 新建零内容文件落盘后立即在目标窗格打开并聚焦编辑器。
+    /// Opens a newly created zero-content file in the target pane immediately after it lands on disk and focuses the editor.
     OpenCreatedFile {
         path: PathBuf,
         target_pane: Option<PaneId>,
     },
-    /// 点击文档大纲条目，精准派发给当前焦点窗格。
+    /// Clicking a document outline entry, dispatched precisely to the currently focused pane.
     JumpToOutline(OutlineEntryContribution),
-    /// 重命名或移动文件/目录完成后同步整棵 `PaneTree`。
+    /// Syncs the whole `PaneTree` after a file/directory rename or move completes.
     PathRenamed { from: PathBuf, to: PathBuf },
-    /// 删除文件/目录完成后同步整棵 `PaneTree`。
+    /// Syncs the whole `PaneTree` after a file/directory deletion completes.
     PathDeleted { path: PathBuf },
-    /// 跨文件替换落盘完成后重载所有匹配的干净打开标签。
+    /// Reloads all matching clean open tabs after a cross-file replace finishes writing to disk.
     FilesReplaced { paths: Vec<PathBuf> },
 }
 
-/// 通过 `OpenRouter` 打开单个磁盘路径的结构化请求参数。
+/// Structured request parameters for opening a single disk path via the `OpenRouter`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspacePathOpen {
     pub path: PathBuf,
@@ -108,7 +109,7 @@ pub struct WorkspacePathOpen {
 }
 
 impl WorkspacePathOpen {
-    /// 构造带默认加载策略的路径打开请求。
+    /// Builds a path-open request with the default loading policy.
     #[must_use]
     pub fn new(
         path: impl Into<PathBuf>,
@@ -125,36 +126,36 @@ impl WorkspacePathOpen {
     }
 }
 
-/// 经 `OpenRouter` 打开路径后的结构化结果。
+/// Structured result of opening a path through the `OpenRouter`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceOpenResult {
-    /// 路径已在单轨 `PaneTree` 中打开，直接复用既有 `(PaneId, TabId)` 且不新建 watcher。
+    /// The path is already open in the single-track `PaneTree`; reuses the existing `(PaneId, TabId)` without creating a new watcher.
     ReusedExisting {
         pane_id: PaneId,
         tab_id: TabId,
         path: PathBuf,
     },
-    /// 经 `OpenRouter` + `PluginFactoryRegistry` 在目标窗格新建并聚焦 `AnyPaneItem`。
+    /// A new `AnyPaneItem` was created and focused in the target pane via `OpenRouter` + `PluginFactoryRegistry`.
     OpenedNew {
         pane_id: PaneId,
         tab_id: TabId,
         format_id: FormatId,
         path: PathBuf,
     },
-    /// 打开失败或不受支持的格式已降级为真实 `OPEN_FAILURE` 标签。
+    /// Open failure or unsupported format degraded to a real `OPEN_FAILURE` tab.
     OpenedFailureTab {
         pane_id: PaneId,
         tab_id: TabId,
         path: PathBuf,
         message: String,
     },
-    /// 不受支持的二进制或编码格式且未注册 `OPEN_FAILURE` 工厂，仅给出清晰提示。
+    /// Unsupported binary or encoding format with no `OPEN_FAILURE` factory registered; only a clear notice is shown.
     Unsupported {
         path: PathBuf,
         extension: String,
         reason: UnsupportedReason,
     },
-    /// 打开失败且未注册 `OPEN_FAILURE` 工厂，保留原工作区状态。
+    /// Open failed with no `OPEN_FAILURE` factory registered; the original workspace state is preserved.
     Failed {
         path: PathBuf,
         format_id: FormatId,
@@ -162,7 +163,7 @@ pub enum WorkspaceOpenResult {
     },
 }
 
-/// 执行单条 `WorkspaceAction` 后的结构化反馈。
+/// Structured feedback after executing a single `WorkspaceAction`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceActionOutcome {
     Opened(WorkspaceOpenResult),
@@ -173,7 +174,7 @@ pub enum WorkspaceActionOutcome {
 }
 
 impl Workbench {
-    /// 构造绑定到指定 `Workbench` 与 `WorkspaceOpenRouter`（如 `OpenRouter`）的防重入动作回调。
+    /// Builds a reentrancy-safe action callback bound to the given `Workbench` and `WorkspaceOpenRouter` (e.g. `OpenRouter`).
     #[must_use]
     pub fn workspace_action_sink(
         workbench: WeakEntity<Self>,
@@ -187,7 +188,7 @@ impl Workbench {
         )
     }
 
-    /// 构造带动态 `LoadingPolicy` 提供者的防重入动作回调，打开失败时清晰提示或降级为 `OPEN_FAILURE` 标签。
+    /// Builds a reentrancy-safe action callback with a dynamic `LoadingPolicy` provider; open failures either show a clear notice or degrade to an `OPEN_FAILURE` tab.
     #[must_use]
     pub fn workspace_action_sink_with_policy_provider(
         workbench: WeakEntity<Self>,
@@ -240,7 +241,7 @@ impl Workbench {
         })
     }
 
-    /// 统一处理来自工作区侧栏或外部拖放的 `WorkspaceAction`。
+    /// Uniformly handles a `WorkspaceAction` coming from the workspace sidebar or external drag-and-drop.
     pub fn handle_workspace_action(
         &mut self,
         action: WorkspaceAction,
@@ -311,7 +312,7 @@ impl Workbench {
                     policy,
                 );
                 let result = self.open_path_via_router(open, router, window, cx)?;
-                // 严格保证新建文件打开后首帧焦点落在实际可编辑项上。
+                // Strictly guarantees that after opening a newly created file, first-frame focus lands on the actual editable item.
                 if let Some(item) = self.focused_item() {
                     let handle = item.focus_handle(cx);
                     window.focus(&handle, cx);
@@ -337,7 +338,7 @@ impl Workbench {
         }
     }
 
-    /// 唯一文件打开路径：先复用单轨 `PaneTree` 既有标签，未打开时走 `OpenRouter` + `DocumentService` 单飞创建。
+    /// The single file-open path: reuse an existing tab in the single-track `PaneTree` first; otherwise create via `OpenRouter` + `DocumentService` single-flight.
     pub fn open_path_via_router(
         &mut self,
         open: WorkspacePathOpen,
@@ -368,13 +369,13 @@ impl Workbench {
                     path: normalized,
                 });
             }
-            // 旧的失败占位标签在重新打开时不得短路为复用：继续经 `OpenRouter` 重路由并原地替换。
+            // A stale failure placeholder tab must not short-circuit to reuse on reopening: re-route through the `OpenRouter` and replace it in place.
             stale_failure_tab = Some((existing_pane, existing_tab));
         }
 
-        // 保持 `route_outcome`（及其持有的 `DocumentLease`）在工厂创建 `AnyPaneItem` 期间存活，
-        // 使插件向 `DocumentService` 申请同路径租约时 100% 命中 `RegistryOpen::Reused`，
-        // 避免租约归零导致 controller 回收与重复启动 watcher。
+        // Keeps `route_outcome` (and the `DocumentLease` it holds) alive while the factory creates the `AnyPaneItem`,
+        // so that when the plugin requests a lease for the same path from `DocumentService` it always hits `RegistryOpen::Reused`,
+        // avoiding lease count dropping to zero, controller reclamation, and duplicate watcher startup.
         let route_outcome = router.prepare_open_for(entry_point, &normalized, policy);
         let pane_id = target_pane
             .filter(|id| self.pane_tree().pane(*id).is_some())
@@ -418,8 +419,8 @@ impl Workbench {
                 cx,
             ),
             OpenRouteOutcome::Paged(route) => {
-                // 超限或安全源码回退文档统一经 `FormatId::PLAIN_TEXT` + `"paged-source"` 分页源码工厂打开，
-                // 绝不把 Markdown/SVG/结构化格式原样交给常驻工厂导致创建失败。
+                // Oversized or safe-source-fallback documents are uniformly opened via `FormatId::PLAIN_TEXT` + the `"paged-source"` paged-source factory,
+                // never handing Markdown/SVG/structured formats as-is to the resident factory, which would fail to create them.
                 let paged_view = DocumentViewId::new("paged-source");
                 self.open_routed_file(
                     pane_id,

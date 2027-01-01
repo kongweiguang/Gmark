@@ -1,13 +1,14 @@
 // @author kongweiguang
 
-//! 安全的跨文件原子替换引擎（规划期指纹与脏标签隔离、执行期并发守卫、BOM/换行保持与同目录原子落盘）。
+//! A secure, cross-file atomic replacement engine (isolates fingerprints from dirty tags during planning phase, ensures concurrency protection during execution, and maintains BOM/line wrap consistency when persisted to disk in the same directory).
 //!
-//! 闭环不变量：
-//! - 规划阶段 [`plan_workspace_replace`] 记录每个文件的 `(len, modified)` 磁盘指纹并将打开的脏标签
-//!   隔离到 `skipped_dirty`，绝不覆写未保存编辑；
-//! - 执行阶段 [`execute_workspace_replace`] 在后台线程运行，写入前复检磁盘指纹，若文件已变动则报冲突并跳过；
-//! - 替换过程保持原文件的 UTF-8 BOM 与 `\r\n`/`\n` 行尾风格，通过同目录临时文件 + 原子重命名落盘；
-//! - 替换完成后由侧栏发出 `WorkspaceAction::FilesReplaced`，驱动 `Workbench` 刷新所有已打开的干净标签。
+//! End-to-end invariant:
+//! - In the planning phase [`plan_workspace_replace`], each file's `(len, modified)` disk
+//!   fingerprint is recorded. Any dirty tags associated with opened files are isolated in
+//!   `skipped_dirty`. No edits will be overwritten if they haven't been saved yet.
+//! - The execution phase [`execute_workspace_replace`] runs in the background. It checks the disk fingerprint before writing the file. If the file has changed, a conflict will be reported and the operation will be skipped.
+//! - The replacement process preserves the original file's UTF-8 BOM and `\r\n`/`\n` style at the end of each line. The changes are stored in temporary files within the same directory, followed by a simple renaming of those files.
+//! - After the replacement is completed, the sidebar will send a `WorkspaceAction::FilesReplaced` signal, and the driver `Workbench` will be activated to refresh all the open, clean tabs.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -22,10 +23,10 @@ use super::paths::{
 use super::search::{SEARCH_MAX_FILE_BYTES, WorkspaceSearchOptions};
 use super::search_matcher::{CompiledSearchMatcher, is_likely_binary};
 
-/// 临时文件命名自增序号，确保并发或连续替换绝不撞名。
+/// Temporary files are named with an incremental serial number to ensure that no conflicts occur during concurrent or continuous replacements.
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-/// 磁盘文件修改指纹，组合 `(len, modified, change_marker, content_hash)` 以检测恢复 mtime 后的原位改写。
+/// The disk file's fingerprint has been modified. Combining `(len, modified, change_marker, content_hash)` can help detect any attempts to restore the file to its original state after the mtime was altered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileDiskFingerprint {
     pub len: u64,
@@ -44,7 +45,7 @@ impl FileDiskFingerprint {
         }
     }
 
-    /// 对比快速元数据指纹（长度、修改时间、系统变化时间），用于发布前最后一道复核。
+    /// Compare the characteristics of the fast metadata fingerprints (length, modification time, system changes over time). This is used as a final check before publishing.
     fn metadata_matches(&self, meta: &fs::Metadata, file: &fs::File) -> bool {
         let modified = meta.modified().ok();
         let change_marker = gmark_file_platform::file_change_marker(file, meta);
@@ -52,7 +53,7 @@ impl FileDiskFingerprint {
     }
 }
 
-/// 零依赖 FNV-1a 64 位内容摘要，用于在规划与发布之间识别同长度、同 mtime 的内容变动。
+/// It relies entirely on FNV-1a 64-bit content hashing algorithms. This approach allows for the identification of content changes that have the same length and mtime, thereby facilitating planning and release processes.
 fn fnv1a_64(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for &byte in bytes {
@@ -62,25 +63,25 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// 目标文件在当前工作台中的打开与脏状态分类。
+/// The target file is categorized as open or dirty in the current workbench.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenFileTabState {
-    /// 未在任何窗格中打开。
+    /// Not opened in any pane.
     Closed,
-    /// 已在窗格中打开且无未保存更改，替换落盘后应自动重载。
+    /// It has been opened in the pane and no changes have been saved. Any changes persisted to disk will be automatically reloaded after the replacement.
     OpenClean,
-    /// 已在窗格中打开且含未保存更改，必须跳过以防覆盖用户编辑。
+    /// The changes have already been made in the pane and are not saved. It is necessary to skip this step to avoid overwriting the user's edits.
     OpenDirty,
 }
 
-/// 从 `Workbench::pane_tree()` 采集的单个已打开标签状态快照。
+/// A snapshot of a single opened tag state collected from `Workbench::pane_tree()`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenTabReplaceState {
     pub path: PathBuf,
     pub dirty: bool,
 }
 
-/// 单个待替换文件的规划条目。
+/// The planning entries for each file that needs to be replaced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceReplaceFilePlan {
     pub path: PathBuf,
@@ -90,7 +91,7 @@ pub struct WorkspaceReplaceFilePlan {
     pub fingerprint: FileDiskFingerprint,
 }
 
-/// 跨文件替换执行前生成的不可变计划（用于展示确认条并在用户确认后安全落盘）。
+/// Persist to disk the immutable plan generated before cross-file replacement execution (used to display confirmation bars and safely persist to disk after user confirmation).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceReplacePlan {
     pub root: PathBuf,
@@ -102,18 +103,18 @@ pub struct WorkspaceReplacePlan {
     pub total_matches: usize,
 }
 
-/// 跨文件替换执行期间的单文件失败原因。
+/// Identifies the reasons for single-file failures during cross-file replacement operations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceReplaceFileError {
-    /// 文件在规划与写入之间发生并发外部修改，已安全跳过。
+    /// The file has undergone concurrent external modifications between planning and writing, which have been safely skipped.
     ConcurrentModification { path: PathBuf },
-    /// 读写或原子替换失败。
+    /// Failed to read or write data, or perform atomic replacement operations.
     Io { path: PathBuf, message: String },
-    /// 匹配模式非法。
+    /// Invalid matching mode.
     InvalidPattern { message: String },
 }
 
-/// 跨文件替换执行完成后的结构化结果报告。
+/// A structured report detailing the results of the cross-file replacement operation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkspaceReplaceReport {
     pub replaced_files: Vec<PathBuf>,
@@ -123,9 +124,9 @@ pub struct WorkspaceReplaceReport {
     pub errors: Vec<WorkspaceReplaceFileError>,
 }
 
-/// 规划跨文件替换：检查每个候选文件的磁盘指纹、精确匹配计数与打开/脏状态分类。
+/// Plan cross-file replacements: Check the disk fingerprint of each candidate file, calculate the number of exact matches, and determine whether the file is open or dirty.
 ///
-/// 所有 `OpenDirty` 文件均被隔离到 `skipped_dirty` 且绝不进入 `targets`。
+/// All `OpenDirty` files are isolated in `skipped_dirty`, and never access `targets`.
 pub fn plan_workspace_replace(
     root: &Path,
     files: &[PathBuf],
@@ -142,14 +143,14 @@ pub fn plan_workspace_replace(
     let mut total_matches = 0usize;
 
     for raw_path in files {
-        // 先检查原始候选的末级链接身份，避免规范化后丢失符号链接信息。
+        // First, check the identity of the original candidate's final link to avoid losing symbolic link information after canonicalization.
         if let Ok(raw_metadata) = fs::symlink_metadata(raw_path)
             && is_symlink_or_junction(&raw_metadata)
         {
             continue;
         }
         let path = normalize_workspace_path(raw_path);
-        // 规划阶段也强制工作区根包含，防止外部候选路径进入替换计划。
+        // The planning phase also enforces that the workspace root must be included, to prevent external candidate paths from being used in the replacement plan.
         if !path_identity_is_within(&path, &normalized_root) {
             continue;
         }
@@ -185,7 +186,7 @@ pub fn plan_workspace_replace(
             continue;
         };
         let content = strip_utf8_bom(full_text).1;
-        // 流式精确计数，保证确认框展示数量与 `execute_workspace_replace` 实际替换数一致且不预分配 Range 数组。
+        // It implements precise counting for streaming operations, ensuring that the number displayed in the confirmation box matches the actual number of `execute_workspace_replace` elements being replaced. Additionally, the Range array is not preallocated during the process.
         let match_count = matcher.count_matches(content);
         if match_count == 0 {
             continue;
@@ -217,10 +218,12 @@ pub fn plan_workspace_replace(
     })
 }
 
-/// 在后台线程执行经用户确认的跨文件替换计划。
+/// The cross-file replacement operation, confirmed by the user, is executed in the background thread.
 ///
-/// 对每个目标文件严格复检 `(len, modified)` 指纹；保留原文件 UTF-8 BOM 与 `\r\n`/`\n` 行尾；
-/// 通过同目录临时文件 + 原子重命名落盘，单文件失败或冲突不会中断其余文件。
+/// Strictly recheck the `(len, modified)` fingerprint for each target file; retain the original
+/// file's UTF-8 BOM and the `\r\n`/`\n` line endings. Persist to disk by using temporary files in
+/// the same directory, and perform atomic renaming. If a single file fails or causes conflicts, it
+/// will not interrupt the operation of the remaining files.
 #[must_use]
 pub fn execute_workspace_replace(plan: &WorkspaceReplacePlan) -> WorkspaceReplaceReport {
     let mut report = WorkspaceReplaceReport {
@@ -297,7 +300,7 @@ pub fn execute_workspace_replace(plan: &WorkspaceReplacePlan) -> WorkspaceReplac
         }
         output.extend_from_slice(replaced.as_bytes());
 
-        // 先落盘到自有临时文件，在最终原子发布前再次校验根边界与磁盘指纹，最大限度压缩竞争窗口。
+        // First, persist to disk the data in a temporary file. Before the final atomic release, validate the root boundary and disk fingerprint again to minimize the competition window.
         match write_file_atomically_if_unchanged(
             &plan.root,
             &target.path,
@@ -328,7 +331,7 @@ pub fn execute_workspace_replace(plan: &WorkspaceReplacePlan) -> WorkspaceReplac
     report
 }
 
-/// 打开目标文件并一次性读取内容与指纹，避免 metadata 与 read 之间二次打开漂移。
+/// Open the target file and read its content as well as its fingerprint in one go. This helps prevent any drift that might occur during the process of opening metadata again.
 fn read_verified_target(
     path: &Path,
 ) -> Result<(fs::Metadata, Vec<u8>, FileDiskFingerprint), String> {
@@ -347,13 +350,13 @@ fn read_verified_target(
     Ok((meta, bytes, fp))
 }
 
-/// 区分并发冲突与普通 I/O 错误。
+/// It is necessary to distinguish between concurrency conflicts and ordinary I/O errors.
 enum AtomicReplaceError {
     Conflict,
     Io(String),
 }
 
-/// 校验替换目标仍位于工作区根内，且父目录与目标的规范化结果均不逃逸、末级为常规非链接文件。
+/// The validated target still resides within the root of the workspace. Both the parent directory and the normalized result of the target do not escape from the workspace. The ultimate level of the target is a regular, non-linked file.
 fn validate_replace_target(root: &Path, path: &Path) -> Result<(), String> {
     let normalized_root = normalize_workspace_path(root);
     if !path_identity_is_within(path, &normalized_root) {
@@ -426,9 +429,9 @@ fn strip_utf8_bom(text: &str) -> (bool, &str) {
     }
 }
 
-/// 在目标文件同目录暂存新内容，并在最终 `rename` 前再次验证工作区边界、元数据指纹与系统变化时间。
+/// Save the new content in the same directory as the target file, and verify the workspace boundary, metadata fingerprint, and system change time again before finalizing `rename`.
 ///
-/// 失败或检测到外部并发保存时仅清理自有临时文件，绝不覆写较新版本。
+/// If a save operation fails or detects external concurrency, only the own temporary files will be cleaned up. No newer versions will be overwritten.
 fn write_file_atomically_if_unchanged(
     root: &Path,
     target: &Path,

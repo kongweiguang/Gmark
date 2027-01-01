@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-// 桌面设置标签页（`SettingsView`）集成接线、即时运行态同步与用户主题目录热重载回归测试。
+// The Tab page for desktop settings (`SettingsView`) integrates connection management, real-time synchronization, and hot reload functionality for user theme directories. Regression testing is also performed.
 
 #[gpui::test]
 async fn settings_tab_opens_as_singleton_and_injects_builtin_plugins(cx: &mut TestAppContext) {
@@ -108,12 +108,12 @@ async fn theme_pack_watcher_creates_dirs_and_watches_json_changes(cx: &mut TestA
         "watcher should ensure styles_dir"
     );
 
-    // 验证底层 watcher 构造与非阻塞 drop 正常完成，不崩溃不挂起
+    // Verify that the construction of the underlying watcher and the non-block drop are completed properly, without crashes or pauses.
     let (guard, _rx) =
         start_pack_dirs_watch(&[dirs.themes_dir(), dirs.styles_dir()]).expect("watch should start");
     drop(guard);
 
-    // 先显式移除全局 watcher 句柄，避免清理临时目录时在测试 teardown 期间触发滞后文件系统事件
+    // First, explicitly remove the global watcher handle to avoid triggering delayed file system events during the test teardown process when cleaning up temporary directories.
     cx.update(|cx| {
         if cx
             .try_global::<super::pack_watch::ThemePackWatchState>()

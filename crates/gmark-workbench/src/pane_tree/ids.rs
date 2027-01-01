@@ -1,9 +1,10 @@
 // @author kongweiguang
 
-//! 单轨 `PaneTree` 的稳定标识、方向、几何矩形与领域错误类型。
+//! Single track `PaneTree` has a stable identifier, direction, geometric shape, as well as error types related to its functionality.
 //!
-//! 共享标识（`PaneId`、`TabId`、`SplitAxis`、`PaneSplitDirection`）由 `gmark-plugin-sdk`
-//! 统一定义并在此重导出，确保会话持久化与插件异步事件零漂移。
+//! The shared identifiers (`PaneId`, `TabId`, `SplitAxis`, `PaneSplitDirection`) are defined and
+//! re-exported by `gmark-plugin-sdk`, ensuring the persistence of sessions and zero drift in async
+//! events of plugins.
 
 use thiserror::Error;
 
@@ -11,20 +12,20 @@ use crate::contracts::DetachGuard;
 
 pub use gmark_plugin_sdk::{PaneId, PaneSplitDirection, SplitAxis, TabId};
 
-/// 单个窗口允许的最大叶子窗格数量。
+/// The maximum number of leaf panes allowed per window.
 pub const MAX_PANES: usize = 8;
-/// 新建拆分时的默认第一子树占比。
+/// The default proportion of the first subtree when creating a new split.
 pub const DEFAULT_SPLIT_RATIO: f32 = 0.5;
-/// 拆分占比下界（与 `WorkspaceSessionPaneNode` v10 归一化区间一致）。
+/// The lower limit of the splitting ratio (consistent with the normalized range defined in `WorkspaceSessionPaneNode` v10).
 pub const MIN_SPLIT_RATIO: f32 = 0.1;
-/// 拆分占比上界（与 `WorkspaceSessionPaneNode` v10 归一化区间一致）。
+/// The upper limit for the split ratio is consistent with the normalized range specified in `WorkspaceSessionPaneNode` v10.
 pub const MAX_SPLIT_RATIO: f32 = 0.9;
-/// 常规键盘步进调整拆分比例的增量。
+/// The incremental value used for adjusting the split ratio of the regular keyboard.
 pub const RATIO_KEYBOARD_DELTA: f32 = 0.02;
-/// Shift 加速键盘调整拆分比例的增量。
+/// Shift accelerates the incremental adjustment of the keyboard's split ratio.
 pub const RATIO_KEYBOARD_SHIFT_DELTA: f32 = 0.1;
 
-/// 几何相邻窗格的导航方向。
+/// The navigation direction of geometrically adjacent panes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FocusDirection {
     Left,
@@ -33,7 +34,7 @@ pub enum FocusDirection {
     Down,
 }
 
-/// 归一化坐标系 `[0, 1] x [0, 1]` 下的叶子几何矩形。
+/// Leaf geometric rectangles in the normalized coordinate system `[0, 1] x [0, 1]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaneRect {
     pub x: f64,
@@ -43,7 +44,7 @@ pub struct PaneRect {
 }
 
 impl PaneRect {
-    /// 根节点覆盖整个窗口内容区域。
+    /// The root node overwrites the entire content area of the window.
     pub const ROOT: Self = Self {
         x: 0.0,
         y: 0.0,
@@ -72,7 +73,7 @@ impl PaneRect {
     }
 }
 
-/// `PaneTree` 操作返回的领域错误。
+/// `PaneTree` An error occurred during the execution of this operation.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum PaneError {
     #[error("pane {0:?} was not found")]

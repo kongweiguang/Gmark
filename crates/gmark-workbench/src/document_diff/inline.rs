@@ -2,8 +2,10 @@
 
 use super::*;
 
-/// 词/中文 token 化：拉丁词连续成词，CJK 与标点逐字符，换行序列单独成 token，
-/// 既保留英文词级高亮，也保证中文按字符粒度而不是整句粒度比较。
+/// Tokenization of words/chinese characters: Latin words are converted into tokens, while CJK
+/// characters and punctuation marks are processed character by character. Line wrap sequences are
+/// treated as separate tokens. This ensures that English words are highlighted appropriately, while
+/// Chinese characters are compared at the character level rather than the sentence level.
 pub(super) fn tokenize<'a>(
     text: &'a str,
     start: usize,
@@ -82,7 +84,7 @@ pub(super) fn tokenize<'a>(
     Ok(tokens)
 }
 
-/// 判断字符是否属于需要逐字符高亮的中日韩文字或全角标点范围。
+/// Determine whether a character falls within the range of characters that require highlighting individually. These characters include Chinese, Japanese, and Korean letters, as well as full-width punctuation marks.
 pub(super) fn is_cjk(character: char) -> bool {
     matches!(
         character as u32,
@@ -103,12 +105,12 @@ pub(super) fn is_cjk(character: char) -> bool {
     )
 }
 
-/// 判断字符是否可并入拉丁/Unicode 词 token；下划线保留在标识符词中，连字符作标点。
+/// Determine whether a character can be incorporated into a Latin/Unicode word token. Underscores are retained within identifier words, while hyphens are used as punctuation marks.
 pub(super) fn is_word_character(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
 
-/// 把 token 编辑步转换为连续覆盖块范围的行内片段；空侧范围落在运行游标处。
+/// Convert the token editing steps into inline segments that overwrite the entire block range; the empty side range falls within the running cursor position.
 pub(super) fn assemble_inline_spans(
     old_tokens: &[TokenEntry<'_>],
     new_tokens: &[TokenEntry<'_>],
@@ -247,7 +249,7 @@ pub(super) fn assemble_inline_spans(
     Ok(spans)
 }
 
-/// 将当前非相等 token 运行合并为一个片段；两侧都有内容为 Replace，单侧为删除或插入。
+/// Combine the operations for those tokens that are not equal to each other into a single operation. Both sides of the operation will have the "Replace" option; however, one side will involve deletion or insertion operations.
 pub(super) fn flush_inline_change(
     spans: &mut Vec<InlineSpan>,
     pending: &mut Option<(usize, usize, usize, usize)>,
@@ -273,7 +275,7 @@ pub(super) fn flush_inline_change(
     Ok(())
 }
 
-/// 追加行内片段并合并相邻同类型片段，保持片段顺序覆盖且减少界面绘制节点。
+/// Add inline segments and merge adjacent segments of the same type, maintaining the order of segments while reducing the number of interface rendering nodes.
 pub(super) fn push_inline_span(
     spans: &mut Vec<InlineSpan>,
     kind: InlineSpanKind,
@@ -299,7 +301,7 @@ pub(super) fn push_inline_span(
     });
 }
 
-/// 按差异块选择保留内容：左侧本地、右侧传入，或两侧按原字节顺序追加。
+/// Select the content to be retained based on the difference between the two blocks: either by choosing from the local files on the left side, or by selecting the files that were uploaded on the right side. Alternatively, the files can be added in their original byte order on both sides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BlockChoice {
     KeepLocal,
@@ -307,7 +309,7 @@ pub enum BlockChoice {
     KeepBoth,
 }
 
-/// 合并错误。目标变化会携带具体字段变化集合并使旧确认失效，调用方必须刷新后重试。
+/// Merge error occurred. Any changes to the target will include a set of specific fields that need to be updated, and the old confirmations will become invalid. The caller must refresh the data and try again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MergeError {
     ReadOnlyDiff,
@@ -335,7 +337,7 @@ pub enum MergeError {
     PreviewCancelled,
 }
 
-/// 将计算层错误映射为内部中止原因，保持取消与超预算降级在两条路径上语义一致。
+/// Map the calculation layer errors to internal abort reasons, ensuring that the semantics of cancel and degrade due to budget exceeded are consistent on both paths.
 pub(super) fn map_diff_error(error: DiffError) -> Abort {
     match error {
         DiffError::Cancelled => Abort::Cancelled,
@@ -344,7 +346,7 @@ pub(super) fn map_diff_error(error: DiffError) -> Abort {
 }
 
 impl fmt::Display for MergeError {
-    /// 输出具体的拒绝原因，便于界面区分只读、快照失效和二次变化并给出恢复动作。
+    /// Specify the specific reasons for the rejection, so that it is easy to distinguish between read-only status, invalid snapshot, and other changes. Also, provide instructions on how to restore the situation.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ReadOnlyDiff => formatter.write_str("差异已降级为只读摘要，不能生成合并事务"),
@@ -378,7 +380,7 @@ impl fmt::Display for MergeError {
     }
 }
 
-/// 合并目标绑定：文档身份、路径、基线本地修订以及读取外部内容时的磁盘身份。
+/// Combined target bindings: document identity, path, local revisions of baselines, as well as disk identity during the reading of external content.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeTarget {
     pub document_id: DocumentId,
@@ -387,7 +389,7 @@ pub struct MergeTarget {
     pub disk_identity: FileIdentity,
 }
 
-/// 确认或落盘前重新观察到的目标状态；磁盘缺失用 `None` 表示并触发身份变化。
+/// The target state observed again before confirmation or persist to disk; disk loss is represented by `None`, which triggers an identity change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TargetObservation {
     pub document_id: DocumentId,
@@ -396,7 +398,7 @@ pub struct TargetObservation {
     pub disk_identity: Option<FileIdentity>,
 }
 
-/// 目标变化的细分标志，方便界面精确提示哪一项需要刷新或重新确认。
+/// Detailed indicators for changes in targets, enabling the interface to accurately indicate which items need to be refreshed or reconfirmed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TargetChanges {
     pub document_changed: bool,
@@ -406,7 +408,7 @@ pub struct TargetChanges {
 }
 
 impl TargetChanges {
-    /// 任一字段变化即需要重新确认。
+    /// Any changes to any field require reconfirmation.
     pub fn any(self) -> bool {
         self.document_changed
             || self.path_changed
@@ -414,14 +416,14 @@ impl TargetChanges {
             || self.disk_identity_changed
     }
 
-    /// 目标完全未变时返回 true，供调用方断言字段语义。
+    /// Returns true when the target remains unchanged, allowing the caller to assert the semantics of the field.
     pub fn unchanged(self) -> bool {
         !self.any()
     }
 }
 
 impl MergeTarget {
-    /// 对比当前观察与期望修订，分别报告文档、路径、本地修订和磁盘身份变化。
+    /// Compare the current state with the desired revisions. Report differences regarding documents, paths, local changes, and disk identities.
     pub fn detect_changes(
         &self,
         expected_local_revision: DocumentRevision,
@@ -436,7 +438,7 @@ impl MergeTarget {
     }
 }
 
-/// 合并预览与最小源编辑；构建时验证应用这些编辑能逐字节还原预览，绝不重写未编辑区。
+/// Merge preview functionality with minimal source editing capabilities. During compilation, it is ensured that these edits are applied byte by byte, ensuring that unedited areas remain unchanged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeDraft {
     pub merged_text: String,
@@ -444,23 +446,23 @@ pub struct MergeDraft {
 }
 
 impl MergeDraft {
-    /// 判断当前选择是否保持本地原文、无写回编辑。
+    /// Determine whether to keep the selected text in its original local format, or perform a write-back edit.
     pub fn is_noop(&self) -> bool {
         self.edits.is_empty()
     }
 
-    /// 以指定基线修订生成单个共享文档事务；编辑范围来自不可变快照 UTF-8 坐标。
+    /// Generate a single shared document transaction using the specified baseline revision; the editing range comes from immutable snapshot UTF-8 coordinates.
     pub fn transaction(&self, base_revision: DocumentRevision) -> Transaction {
         Transaction::new(base_revision, self.edits.clone())
     }
 
-    /// 生成与事务对应的 `DocumentMutationMap`，供各视图按原有契约重定位选区。
+    /// Generate the `DocumentMutationMap` corresponding to the transaction, so that each view can reposition the selection according to the original contract.
     pub fn mutation_map(&self, base_revision: DocumentRevision) -> DocumentMutationMap {
         DocumentMutationMap::from_transaction(&self.transaction(base_revision))
     }
 }
 
-/// 依据完整差异与逐块选择生成预览草稿；降级结果无完整块，因此不能调用此入口。
+/// Generate a preview draft based on complete differences and block-by-block selection. Since there are no complete blocks in the degrade result, this entry cannot be called.
 pub fn build_merge_draft(
     result: &DiffResult,
     choices: &[BlockChoice],
@@ -468,7 +470,7 @@ pub fn build_merge_draft(
     build_merge_draft_inner(result, choices, None)
 }
 
-/// 可取消的后台合并预览构建；每次块选择变化都应取消旧任务，避免迟到预览覆盖新选择。
+/// The background merging preview build can be canceled. Each time the block selection changes, old tasks should be canceled to prevent late preview overwriting of the new selections.
 pub fn build_merge_draft_cancellable(
     result: &DiffResult,
     choices: &[BlockChoice],

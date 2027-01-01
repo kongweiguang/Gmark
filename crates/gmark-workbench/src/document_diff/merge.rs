@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 合并预览内部实现；取消只在块边界和重放编辑边界检查，保证内存有界且及时停止。
+/// The internal implementation of merging is handled in a way that cancels only at the block boundary and during playback editing, ensuring that memory usage is bounded and stops promptly.
 pub(super) fn build_merge_draft_inner(
     result: &DiffResult,
     choices: &[BlockChoice],
@@ -96,7 +96,7 @@ pub(super) fn build_merge_draft_inner(
     })
 }
 
-/// 在预览构建中响应取消标记；取消不返回部分预览，也不伪装成普通无效范围。
+/// Respond to the cancel signal during the preview build; the cancel operation does not result in partial previews being returned, nor does it disguise itself as an ordinary invalid range.
 pub(super) fn check_preview_cancelled(
     cancellation: Option<&dyn CancellationCheck>,
 ) -> Result<(), MergeError> {
@@ -108,7 +108,7 @@ pub(super) fn check_preview_cancelled(
     Ok(())
 }
 
-/// 向字符串追加片段并显式报告容量失败，避免合并预览放大时静默溢出或中止进程。
+/// Failed to append segments to the string and explicitly report the capacity limit. This prevents silent overflow during preview merging, or even terminates the process altogether.
 pub(super) fn push_str_checked(output: &mut String, text: &str) -> Result<(), MergeError> {
     output
         .try_reserve(text.len())
@@ -117,7 +117,7 @@ pub(super) fn push_str_checked(output: &mut String, text: &str) -> Result<(), Me
     Ok(())
 }
 
-/// 独立重放最小编辑并与预览比对；任何范围/顺序/结果不一致都按保守回退拒绝。
+/// Fallback is used for minimal editing and comparison with the preview. Any inconsistencies in scope, order, or results will be rejected based on conservative fallback strategies.
 pub(super) fn verify_conservative_edits(
     old_text: &str,
     edits: &[SourceEdit],
@@ -155,7 +155,7 @@ pub(super) fn verify_conservative_edits(
     Ok(())
 }
 
-/// 待确认合并计划：保存预览但只在通过确认后生成事务，避免未确认结果被直接应用。
+/// Pending confirmation of the merge plan: The preview is saved, but transactions will only be generated after confirmation. This prevents unconfirmed results from being applied directly.
 #[derive(Clone, Debug)]
 pub struct MergePlan {
     pub(super) target: MergeTarget,
@@ -164,7 +164,7 @@ pub struct MergePlan {
 }
 
 impl MergePlan {
-    /// 从完整差异、块选择和目标绑定构造待确认计划；降级结果与快照不匹配直接拒绝。
+    /// Construct a confirmation plan based on the complete difference, block selection, and target binding; direct rejection if the degrade result does not match the snapshot.
     pub fn prepare(
         outcome: &DiffOutcome,
         choices: &[BlockChoice],
@@ -196,7 +196,7 @@ impl MergePlan {
         })
     }
 
-    /// 复用审阅阶段已生成且与当前选择绑定的预览，避免应用前再次整文构建与重放。
+    /// The preview generated during the reuse review phase is already associated with the current selection. This prevents the need for re-building and replaying the entire application process before applying the preview.
     pub(crate) fn prepare_with_draft(
         outcome: &DiffOutcome,
         target: MergeTarget,
@@ -227,27 +227,27 @@ impl MergePlan {
         })
     }
 
-    /// 返回待确认预览文本与最小编辑，用于确认前展示。
+    /// Returns the preview text and minimum editing requirements for confirmation purposes. This information is displayed before the actual confirmation process begins.
     pub fn draft(&self) -> &MergeDraft {
         self.draft.as_ref()
     }
 
-    /// 返回预览合并文本的只读引用。
+    /// Return a read-only reference to the merged text.
     pub fn preview_text(&self) -> &str {
         &self.draft.merged_text
     }
 
-    /// 返回计划绑定的目标身份。
+    /// Returns the target identity that the plan is associated with.
     pub fn target(&self) -> &MergeTarget {
         &self.target
     }
 
-    /// 目标曾经变化后旧计划永久失效，只能重新比较和重新确认。
+    /// Since the target has changed, the original plan becomes ineffective permanently. It's necessary to re-evaluate and confirm everything again.
     pub fn is_invalidated(&self) -> bool {
         self.invalidated
     }
 
-    /// 确认前复核文档、路径、磁盘身份与本地基线修订；通过后才生成单事务与映射表。
+    /// Confirm the document, path, disk identity, and local baseline revisions before proceeding. Only after confirmation will a single transaction and mapping table be generated.
     pub fn confirm(
         &mut self,
         observation: &TargetObservation,
@@ -273,7 +273,7 @@ impl MergePlan {
     }
 }
 
-/// 已确认合并结果：是可交给共享文档的唯一单事务入口，并附带选区重定位映射。
+/// The merging result has been confirmed: it is the only single transaction entry that can be shared with other documents, along with a mapping that re-locates the selection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfirmedMerge {
     pub(super) target: MergeTarget,
@@ -283,32 +283,32 @@ pub struct ConfirmedMerge {
 }
 
 impl ConfirmedMerge {
-    /// 返回已确认的预览草稿，用于应用前展示或核对。
+    /// Returns the confirmed preview draft, which can be used for display or verification before implementation.
     pub fn draft(&self) -> &MergeDraft {
         self.draft.as_ref()
     }
 
-    /// 返回以基线修订构造的单个事务；应用时必须走共享文档命令入口。
+    /// Returns individual transactions that have been constructed using the baseline revision mechanism. When applied, they must go through the shared document command interface.
     pub fn transaction(&self) -> &Transaction {
         &self.transaction
     }
 
-    /// 返回与事务对应的 `DocumentMutationMap`。
+    /// Return the corresponding `DocumentMutationMap` for the transaction.
     pub fn mutation_map(&self) -> &DocumentMutationMap {
         &self.mutation
     }
 
-    /// 按原映射规则重定位基线选区或锚点，避免各视图自行计算偏移。
+    /// Reposition the baseline selection or anchor according to the original mapping rules, to avoid unnecessary calculations of offsets in different views.
     pub fn map_selection(&self, selection: SourceSelection) -> SourceSelection {
         self.mutation.map_selection(selection)
     }
 
-    /// 判断确认结果是否保持本地原文；无变化选择不能冒充已应用事务。
+    /// Determine whether the confirmation result should be kept locally. If there are no changes, it means that the transaction cannot be impersonated.
     pub fn is_noop(&self) -> bool {
         self.draft.is_noop()
     }
 
-    /// 单个非空事务成功后 revision 必须精确前进 1；无变化选择不产生可绑定修订。
+    /// If a single non-empty transaction is successful, the revision must be incremented by 1 exactly. If there are no changes, no binding revisions will be generated.
     pub fn expected_applied_revision(&self) -> Result<Option<DocumentRevision>, MergeError> {
         if self.draft.edits.is_empty() {
             return Ok(None);
@@ -321,7 +321,7 @@ impl ConfirmedMerge {
             .ok_or(MergeError::InvalidAppliedRevision)
     }
 
-    /// 绑定共享文档实际应用后的修订；只接受精确的基线 + 1，不接受任意更大修订。
+    /// Revisions made after binding shared documents into a unified structure are allowed. Only precise changes of one level are accepted; any larger revisions are not permitted.
     pub fn bind_applied_revision(
         &self,
         applied_revision: DocumentRevision,
@@ -343,7 +343,7 @@ impl ConfirmedMerge {
     }
 }
 
-/// 已应用事务的落盘门禁。保存、关闭和退出触发的冲突都复用同一目标与修订复核。
+/// The persist to disk of the applied transactions has been tracked through the gate. Conflicts that are saved, closed, and exited are all processed using the same target and revision review mechanism.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppliedMerge {
     pub(super) target: MergeTarget,
@@ -352,22 +352,22 @@ pub struct AppliedMerge {
 }
 
 impl AppliedMerge {
-    /// 返回合并事务应用后绑定的本地修订。
+    /// Returns the local revisions that were associated with the merged transaction application.
     pub fn applied_revision(&self) -> DocumentRevision {
         self.applied_revision
     }
 
-    /// 返回仍然生效的目标绑定。
+    /// Return to the target binding that remains effective.
     pub fn target(&self) -> &MergeTarget {
         &self.target
     }
 
-    /// 记录一次目标变化后门禁永久失效，避免同一确认在变化回退后被重复放行。
+    /// After recording a target change, the gate becomes permanently invalidated. This prevents the same confirmation from being allowed again after the change falls back to its original state.
     pub fn is_invalidated(&self) -> bool {
         self.invalidated
     }
 
-    /// 落盘前统一复核目标文档、路径、磁盘身份和应用后的本地修订；变化后必须刷新重确认。
+    /// Before persisting to disk, it is necessary to recheck the target document, path, disk identity, and any local revisions made after application. Any changes must be refreshed and rechecked before proceeding.
     pub fn validate_before_disk_write(
         &mut self,
         observation: &TargetObservation,

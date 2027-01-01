@@ -1222,7 +1222,7 @@ function Invoke-ImeProbeScenario {
         $sent = [GMarkBench.DesktopSession]::NowMs()
         [void]$session.PostImeStart()
         Start-Sleep -Milliseconds 60
-        # CS_INSERTCHAR (0x2000) with the UTF-16 code unit for 你 is an app
+        # CS_INSERTCHAR (0x2000) with the UTF-16 code unit for the CJK character U+4F60 is an app
         # message-handler probe only; it is not a native IME candidate session.
         [void]$session.PostImeComposition(0x2000, 0x4F60)
         Start-Sleep -Milliseconds 500

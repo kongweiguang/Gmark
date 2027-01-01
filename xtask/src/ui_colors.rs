@@ -6,11 +6,12 @@ use std::path::Path;
 
 use crate::source;
 
-/// 校验运行期 UI 代码不使用裸色字面量，强制走语义主题令牌。
+/// The UI code during validation does not use raw literals; semantic theme tokens are required.
 ///
-/// 扫描根包 `src/` 以及 `crates/gmark-ui/src/**`、
-/// `crates/gmark-workbench/src/**`、`crates/gmark-plugin-*/src/**`；
-/// 排除 `theme/**` 主题定义目录、`*/evidence.rs` 证据脚本，并跳过注释中的示例色值。
+/// Scan the root packages `src/` as well as `crates/gmark-ui/src/**`,
+/// `crates/gmark-workbench/src/**`, and `crates/gmark-plugin-*/src/**`. Exclude the `theme/**`
+/// theme definition directory, `*/evidence.rs` evidence scripts, and skip the example color values
+/// mentioned in the comments.
 pub(crate) fn check(root: &Path) -> Result<(), String> {
     let mut violations = Vec::new();
     for path in source::manual_production_rust_files(root)? {
@@ -38,7 +39,7 @@ pub(crate) fn check(root: &Path) -> Result<(), String> {
     source::finish("ui-colors", violations)
 }
 
-/// 判定相对路径是否属于需要执行 UI 裸色扫描的生产源码文件。
+/// Determine whether the relative path belongs to the production source code files that require UI bare-scanning.
 fn is_checked_ui_source(relative: &str) -> bool {
     let in_ui_root = relative.starts_with("src/")
         || relative.starts_with("crates/gmark-ui/src/")
@@ -50,7 +51,7 @@ fn is_checked_ui_source(relative: &str) -> bool {
     !relative.contains("/theme/") && !relative.ends_with("/evidence.rs")
 }
 
-/// 匹配 `crates/gmark-plugin-<name>/src/**`，排除空后缀及非 `src/` 目录。
+/// Matches `crates/gmark-plugin-<name>/src/**`; empty suffixes and directories that do not match `src/` are excluded.
 fn is_plugin_crate_source(relative: &str) -> bool {
     let Some(rest) = relative.strip_prefix("crates/gmark-plugin-") else {
         return false;
@@ -61,9 +62,9 @@ fn is_plugin_crate_source(relative: &str) -> bool {
     !crate_suffix.is_empty() && inner.starts_with("src/")
 }
 
-/// 剥离单行与嵌套块注释，避免文档注释或 TODO 注释中的示例色值误报。
+/// Remove single-line comments and nested block comments, to avoid incorrect reporting of color values in documentation comments or TODO notes.
 ///
-/// 同步跳过普通字符串字面量，防止字符串中的 `//` 或 `/*` 错误截断后续代码。
+/// Synchronously skip over ordinary string literals, preventing any truncation of subsequent code due to errors like `//` or `/*` in the strings.
 fn strip_line_comments(line: &str, block_depth: &mut usize) -> String {
     let bytes = line.as_bytes();
     let mut out = String::with_capacity(line.len());

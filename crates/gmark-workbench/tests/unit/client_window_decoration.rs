@@ -3,7 +3,7 @@
 use super::*;
 use gpui::{point, px, size};
 
-/// 靠近可见边框内外侧都要能缩放，角点优先于相邻边。
+/// Resizing must work near both the inside and outside of the visible border, with corners taking priority over adjacent edges.
 #[test]
 fn resize_capture_covers_all_edges_without_stealing_content() {
     let size = size(px(640.0), px(480.0));

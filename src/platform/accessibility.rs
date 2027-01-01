@@ -58,8 +58,9 @@ pub(crate) const FIRST_MATH_ACTION_ID: u64 = 2_000_000;
 pub(crate) const FIRST_MATH_GRID_CELL_ID: u64 = 2_100_000;
 const MATH_GRID_CELL_STRIDE: u64 = 1_024;
 
-/// 从 AccessKit 折叠节点 ID 还原对应的 0-based 源码行号。
-/// 折叠 ID 必须位于 math 动作命名空间之前，避免跨命名空间误派发。
+/// Restore the corresponding 0-based source line number from the fold node ID in AccessKit. The
+/// fold ID must be located before the math action namespace to avoid misassignment across
+/// namespaces.
 pub(crate) fn source_line_for_fold_node(node: NodeId) -> Option<usize> {
     let line = node.0.checked_sub(FIRST_FOLD_ID)?;
     (node.0 < FIRST_MATH_ACTION_ID)
@@ -67,7 +68,7 @@ pub(crate) fn source_line_for_fold_node(node: NodeId) -> Option<usize> {
         .flatten()
 }
 
-/// 从 AccessKit 公式按钮节点 ID 还原公式面板按钮索引。
+/// Restore the index of the formula panel button from the AccessKit formula button node ID.
 pub(crate) fn math_action_index(node: NodeId) -> Option<usize> {
     let index = node.0.checked_sub(FIRST_MATH_ACTION_ID)?;
     (node.0 < FIRST_MATH_GRID_CELL_ID)
@@ -75,7 +76,7 @@ pub(crate) fn math_action_index(node: NodeId) -> Option<usize> {
         .flatten()
 }
 
-/// 从 AccessKit 公式矩阵单元格节点 ID 还原 `(row, column)` 坐标。
+/// Restore the coordinate of `(row, column)` from the table cell ID in the AccessKit formula matrix.
 pub(crate) fn math_grid_cell_for_node(node: NodeId) -> Option<(usize, usize)> {
     let encoded = node.0.checked_sub(FIRST_MATH_GRID_CELL_ID)?;
     let row = usize::try_from(encoded / MATH_GRID_CELL_STRIDE).ok()?;

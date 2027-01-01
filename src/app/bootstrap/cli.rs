@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 无副作用的命令行解析；路径解析和进程退出留给应用启动 adapter。
+//! Side-effect-free command line parsing; path resolution and process exit are left to the application startup adapter.
 
 use std::path::PathBuf;
 

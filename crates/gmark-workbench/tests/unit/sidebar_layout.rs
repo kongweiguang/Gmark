@@ -7,7 +7,7 @@ use super::*;
 use crate::pane_tree::{PaneId, PaneNode, SplitAxis};
 use crate::workbench::layout::resolve_workbench_layout;
 
-/// 构造 `count` 个叶子按同一轴向链式拆分的树，用于验证最小尺寸递归。
+/// Build a tree of `count` leaves chain-split along the same axis, used to verify minimum-size recursion.
 fn pane_chain(count: usize, axis: SplitAxis) -> PaneNode {
     if count <= 1 {
         return PaneNode::Leaf(PaneId::new());
@@ -145,13 +145,13 @@ fn allocate_two_widths_handles_inactive_single_and_min_compression() {
     assert!((a + b - 300.0).abs() <= 0.01);
     assert!(a >= 0.0 && b >= 0.0);
 
-    // 预算刚好等于双侧最小宽度：不压缩，各取最小宽度。
+    // Budget exactly equals both sides' minimum widths: no compression, each side takes its minimum width.
     assert_eq!(
         allocate_two_widths(700.0, min_a, true, 650.0, min_b, true, 360.0),
         (200.0, 160.0)
     );
 
-    // 一侧先触及最小宽度后，剩余压缩量全部由另一侧承担。
+    // After one side hits its minimum width first, all remaining compression is borne by the other side.
     let (a, b) = allocate_two_widths(700.0, min_a, true, 248.0, min_b, true, 370.0);
     assert!((a + b - 370.0).abs() <= 0.01);
     assert!(a >= min_a && b >= min_b);
@@ -395,12 +395,12 @@ fn drag_width_freezes_opposite_sidebar_and_respects_min_max() {
         ),
         content - reserve - 300.0
     );
-    // 对侧冻结宽度超出可用预算时，最大宽度安全回退到当前侧最小值。
+    // When the opposite side's frozen width exceeds the available budget, the maximum width safely falls back to the current side's minimum.
     assert_eq!(
         resolve_sidebar_drag_width(SidebarSide::Workspace, 300.0, 100.0, 900.0, 500.0, 400.0),
         WORKSPACE_SIDEBAR_MIN_WIDTH
     );
-    // 异常输入保持有限输出。
+    // Abnormal inputs keep outputs finite.
     let result = resolve_sidebar_drag_width(
         SidebarSide::Document,
         f32::NAN,

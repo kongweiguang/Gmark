@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 无 Chrome 垂直拆分手柄对齐、外半区防抢焦点、点击序列与非有限宽度回归测试。
+//! Regression tests for chromeless vertical split-handle alignment, outer-half focus-stealing prevention, click sequences, and non-finite widths.
 
 use gmark_document_core::{DocumentCapabilities, FormatId};
 use gmark_workbench::{
@@ -14,11 +14,11 @@ use gpui::{
 
 use super::common::{MockDocData, MockPaneItem, init_test_app};
 
-/// Pi-A2 回归 3：无 Chrome（NoopChromeSlot）下垂直拆分手柄中心 Y 与物理边界对齐（≤1.5px）。
+/// Pi-A2 regression 3: without chrome (NoopChromeSlot), the vertical split handle's center Y aligns with the physical boundary (<=1.5px).
 #[gpui::test]
 fn vertical_split_handle_aligns_with_physical_boundary_no_chrome(cx: &mut TestAppContext) {
     init_test_app(cx);
-    // Workbench::new 默认使用 NoopChromeSlot：无标题栏、无状态栏。
+    // Workbench::new uses NoopChromeSlot by default: no title bar, no status bar.
     let (wb, vcx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
     vcx.simulate_resize(size(px(1000.0), px(800.0)));
     vcx.update(|window, cx| {
@@ -35,7 +35,7 @@ fn vertical_split_handle_aligns_with_physical_boundary_no_chrome(cx: &mut TestAp
             let p1 = wb.focused_pane_id();
             wb.open_item_in_pane(p1, item_a.into_any(), true, cx)
                 .expect("open a");
-            // 向下拆分 -> SplitAxis::Vertical（上下结构）。
+            // Split downward -> SplitAxis::Vertical (top-bottom structure).
             let _ = wb
                 .split_focused(PaneSplitDirection::Down, false, None, window, cx)
                 .expect("split down");
@@ -43,7 +43,7 @@ fn vertical_split_handle_aligns_with_physical_boundary_no_chrome(cx: &mut TestAp
     });
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 收集两个叶子的 debug selector。
+    // Collect the debug selectors of the two leaves.
     let leaf_selectors: Vec<&'static str> = wb.read_with(vcx, |w, _| {
         fn collect(node: &gmark_workbench::PaneNode, out: &mut Vec<String>) {
             match node {
@@ -70,7 +70,7 @@ fn vertical_split_handle_aligns_with_physical_boundary_no_chrome(cx: &mut TestAp
         .debug_bounds("wb-pane-split-handle-root")
         .expect("vertical split handle");
 
-    // 手柄中心 Y 应与「上叶子底边 + 下叶子顶边」的中点对齐（1px 分隔线居中）。
+    // The handle's center Y should align with the midpoint of "upper leaf bottom + lower leaf top" (the 1px divider centered).
     let boundary_y = (f32::from(top_leaf.bottom()) + f32::from(bottom_leaf.top())) / 2.0;
     let handle_center_y = f32::from(handle.center().y);
     assert!(
@@ -81,7 +81,7 @@ fn vertical_split_handle_aligns_with_physical_boundary_no_chrome(cx: &mut TestAp
     );
 }
 
-/// Pi-A2 回归 4：多窗格外半区手柄拖拽不抢焦点（`.occlude()` 阻止穿透）。
+/// Pi-A2 regression 4: dragging the outer half of a handle in multi-pane layouts does not steal focus (`.occlude()` blocks pass-through).
 #[gpui::test]
 fn multi_pane_outer_half_handle_drag_does_not_steal_focus(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -115,7 +115,7 @@ fn multi_pane_outer_half_handle_drag_does_not_steal_focus(cx: &mut TestAppContex
             );
             wb.open_item_in_pane(p2, item_b.into_any(), true, cx)
                 .expect("open b");
-            // 聚焦左窗格。
+            // Focus the left pane.
             let _ = wb.focus_pane(p1, window, cx);
             p1
         })
@@ -123,7 +123,7 @@ fn multi_pane_outer_half_handle_drag_does_not_steal_focus(cx: &mut TestAppContex
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(wb.read_with(vcx, |w, _| w.focused_pane_id()), left_pane);
 
-    // 按下拆分手柄的右半区（+2px，进入未聚焦的右窗格一侧）并拖拽。
+    // Press the right half of the split handle (+2px, entering the unfocused right pane's side) and drag.
     let handle = vcx
         .debug_bounds("wb-pane-split-handle-root")
         .expect("split handle");
@@ -136,7 +136,7 @@ fn multi_pane_outer_half_handle_drag_does_not_steal_focus(cx: &mut TestAppContex
     vcx.simulate_mouse_up(drag, MouseButton::Left, Modifiers::none());
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 焦点必须仍在左窗格，未被右窗格的 capture_any_mouse_down 抢走。
+    // Focus must remain on the left pane, not stolen by the right pane's capture_any_mouse_down.
     assert_eq!(
         wb.read_with(vcx, |w, _| w.focused_pane_id()),
         left_pane,
@@ -144,7 +144,7 @@ fn multi_pane_outer_half_handle_drag_does_not_steal_focus(cx: &mut TestAppContex
     );
 }
 
-/// Pi-A2 回归 5：完整 click1 -> click2 -> click3 序列（武装/重置/忽略）。
+/// Pi-A2 regression 5: the complete click1 -> click2 -> click3 sequence (arm/reset/ignore).
 #[gpui::test]
 fn full_click_sequence_arm_reset_ignore(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -171,7 +171,7 @@ fn full_click_sequence_arm_reset_ignore(cx: &mut TestAppContext) {
         .debug_bounds("wb-workspace-resize-handle")
         .expect("ws handle");
 
-    // Click 1（click_count=1）：down 武装拖拽，up 无位移结束 -> 不提交，宽度不变。
+    // Click 1 (click_count=1): down arms the drag, up ends without movement -> nothing committed, width unchanged.
     vcx.simulate_event(MouseDownEvent {
         position: handle.center(),
         modifiers: Modifiers::none(),
@@ -187,7 +187,7 @@ fn full_click_sequence_arm_reset_ignore(cx: &mut TestAppContext) {
         "click 1 with no movement must not change width"
     );
 
-    // Click 2（click_count=2）：重置为默认值 256，且不残留拖拽遮罩。
+    // Click 2 (click_count=2): resets to the default 256, leaving no drag backdrop behind.
     vcx.simulate_event(MouseDownEvent {
         position: handle.center(),
         modifiers: Modifiers::none(),
@@ -202,13 +202,13 @@ fn full_click_sequence_arm_reset_ignore(cx: &mut TestAppContext) {
     );
     assert!(vcx.debug_bounds("wb-resize-drag-backdrop").is_none());
 
-    // 恢复到 500 以验证 click 3 被忽略。
+    // Restore to 500 to verify click 3 is ignored.
     vcx.update(|_window, cx| {
         sidebar.update(cx, |s, cx| s.set_width(500.0, cx));
     });
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // Click 3（click_count=3）：忽略（stop_propagation），不重置、不武装。
+    // Click 3 (click_count=3): ignored (stop_propagation); no reset, no arming.
     vcx.simulate_event(MouseDownEvent {
         position: handle.center(),
         modifiers: Modifiers::none(),
@@ -229,7 +229,7 @@ fn full_click_sequence_arm_reset_ignore(cx: &mut TestAppContext) {
     );
 }
 
-/// Pi-A2 回归 6：停靠态拖拽进行中窗口缩放（仍停靠）时活动拖拽被取消、编辑区达标。
+/// Pi-A2 regression 6: when the window resizes mid-drag while staying docked, the active drag is canceled and the editor area stays compliant.
 #[gpui::test]
 fn window_resize_during_active_docked_drag_cancels_cleanly(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -249,7 +249,7 @@ fn window_resize_during_active_docked_drag_cancels_cleanly(cx: &mut TestAppConte
     vcx.simulate_resize(size(px(1800.0), px(800.0)));
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 开始左侧栏拖拽并移动，确认遮罩出现。
+    // Start the left sidebar drag and move; confirm the backdrop appears.
     let handle = vcx
         .debug_bounds("wb-workspace-resize-handle")
         .expect("ws handle");
@@ -263,16 +263,16 @@ fn window_resize_during_active_docked_drag_cancels_cleanly(cx: &mut TestAppConte
         "backdrop should be present during active drag"
     );
 
-    // 窗口缩放到 1000x800（仍 >900px 断点，保持停靠态）。
+    // Resize the window to 1000x800 (still above the 900px breakpoint, staying docked).
     vcx.simulate_resize(size(px(1000.0), px(800.0)));
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 活动拖拽被生命周期校验取消：遮罩消失。
+    // The active drag is canceled by lifecycle validation: the backdrop disappears.
     assert!(
         vcx.debug_bounds("wb-resize-drag-backdrop").is_none(),
         "drag backdrop must be cleared when window resizes during active docked drag"
     );
-    // 编辑区宽度仍满足 >= 399px（400px 最小值含 1px 容差）。
+    // The editor area width still satisfies >= 399px (400px minimum with 1px tolerance).
     let pane_container = vcx
         .debug_bounds("wb-pane-tree-container")
         .expect("pane container");
@@ -283,14 +283,14 @@ fn window_resize_during_active_docked_drag_cancels_cleanly(cx: &mut TestAppConte
     );
 }
 
-/// Pi-A2 回归 8：运行时 setter 传入 NaN 时保留既有宽度。
+/// Pi-A2 regression 8: runtime setters receiving NaN keep the existing width.
 #[gpui::test]
 fn runtime_setter_nan_preserves_existing_width(cx: &mut TestAppContext) {
     init_test_app(cx);
     let (_wb, vcx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
     vcx.simulate_resize(size(px(1400.0), px(800.0)));
 
-    // WorkspaceSidebarView::set_width：NaN 保留 700。
+    // WorkspaceSidebarView::set_width: NaN keeps 700.
     let sidebar = vcx.update(|_window, cx| cx.new(WorkspaceSidebarView::new));
     vcx.update(|_window, cx| {
         sidebar.update(cx, |s, cx| {
@@ -311,7 +311,7 @@ fn runtime_setter_nan_preserves_existing_width(cx: &mut TestAppContext) {
         });
     });
 
-    // OutlineSidebarState::set_width：NaN 保留 600。
+    // OutlineSidebarState::set_width: NaN keeps 600.
     let mut outline_state = gmark_workbench::workspace::OutlineSidebarState::default();
     outline_state.set_width(600.0);
     assert!((outline_state.width - 600.0).abs() < 0.01);

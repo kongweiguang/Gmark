@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 紧凑单子目录文件夹（Compact Folders）单元与 GPUI 集成回归测试。
+//! Unit and GPUI integration regression tests for compact single-child folder chains (Compact Folders).
 
 use std::collections::HashSet;
 use std::fs;

@@ -22,7 +22,7 @@ pub(crate) use gmark_config::{
     DocumentLoadingPreferences, ImagePasteBehavior, ResourceInsertBehavior, StatusBarPreferences,
 };
 
-/// 将配置域 `TypstPreferences` 映射为 `gmark-plugin-typst` 的运行期偏好结构。
+/// Map the config-domain `TypstPreferences` into the runtime preference struct of `gmark-plugin-typst`.
 #[must_use]
 pub(crate) fn typst_runtime_preferences_from_config(
     preferences: gmark_config::TypstPreferences,
@@ -88,7 +88,7 @@ impl EditorSettings {
         }
     }
 
-    /// 测试入口固定从默认偏好派生，避免读取宿主磁盘上的用户配置污染测试结果。
+    /// Test entry points always derive from default preferences, avoiding host-disk user config polluting test results.
     #[cfg(test)]
     pub fn init(
         cx: &mut App,
@@ -105,7 +105,7 @@ impl EditorSettings {
         Self::init_from_preferences(cx, &preferences);
     }
 
-    /// 从已加载的权威偏好一次性初始化运行态与排版参数，避免重复读取磁盘配置并防止漏字段。
+    /// Initialize runtime state and layout parameters in one pass from loaded authoritative preferences, avoiding repeated disk reads and missing fields.
     pub fn init_from_preferences(cx: &mut App, preferences: &AppPreferences) {
         let settings = Self::from_preferences(preferences);
         gmark_plugin_markdown::MarkdownEditorSettings::set_with_image_paste_behavior(
@@ -146,7 +146,7 @@ impl EditorSettings {
         }
     }
 
-    /// 用最新保存的偏好全量刷新运行态与各插件共享的全局设置镜像。
+    /// Fully refresh runtime state and the global settings mirror shared by plugins with the latest saved preferences.
     pub(crate) fn sync_from_preferences(cx: &mut App, preferences: &AppPreferences) {
         let next_state = EditorSettingsState::from_preferences(preferences);
         if cx.try_global::<Self>().is_some() {
@@ -176,7 +176,7 @@ impl EditorSettings {
         }
     }
 
-    /// 返回运行态是否在工作区文件树展示隐藏文件。
+    /// Return whether the runtime shows hidden files in the workspace file tree.
     #[must_use]
     pub(crate) fn show_hidden_files(cx: &App) -> bool {
         cx.try_global::<Self>()
@@ -184,7 +184,7 @@ impl EditorSettings {
             .unwrap_or(true)
     }
 
-    /// 返回运行态是否启用工作区单子目录紧凑折叠显示（默认开启）。
+    /// Return whether the runtime enables compact collapsing of a single child workspace directory (enabled by default).
     #[must_use]
     pub(crate) fn compact_folders(cx: &App) -> bool {
         cx.try_global::<Self>()
@@ -192,7 +192,7 @@ impl EditorSettings {
             .unwrap_or(true)
     }
 
-    /// 返回运行态自动保存偏好设置。
+    /// Return the runtime autosave preference.
     #[must_use]
     pub(crate) fn auto_save(cx: &App) -> AutoSavePreference {
         cx.try_global::<Self>()
@@ -200,7 +200,7 @@ impl EditorSettings {
             .unwrap_or(AutoSavePreference::Off)
     }
 
-    /// 返回运行态状态栏显隐与分段设置快照。
+    /// Return a snapshot of runtime status-bar visibility and segment settings.
     #[must_use]
     pub(crate) fn status_bar_settings(
         cx: &App,
@@ -210,7 +210,7 @@ impl EditorSettings {
             .unwrap_or_default()
     }
 
-    /// 返回是否在标签栏右侧展示额外快捷动作按钮（默认 `false`）。
+    /// Return whether to show extra shortcut action buttons on the right of the tab bar (default `false`).
     #[must_use]
     pub(crate) fn show_tab_bar_actions(cx: &App) -> bool {
         cx.try_global::<Self>()
@@ -218,7 +218,7 @@ impl EditorSettings {
             .unwrap_or(false)
     }
 
-    /// 返回运行态媒体与附件展示偏好快照，供 HTML 导出与渲染共享。
+    /// Return a snapshot of runtime media/attachment display preferences shared by HTML export and rendering.
     #[must_use]
     pub(crate) fn media_display(cx: &App) -> gmark_config::MediaDisplayPreferences {
         cx.try_global::<Self>()
@@ -226,7 +226,7 @@ impl EditorSettings {
             .unwrap_or_default()
     }
 
-    /// 返回运行态各文档格式默认打开模式偏好快照。
+    /// Return a snapshot of runtime default open-mode preferences per document format.
     #[must_use]
     pub(crate) fn default_view_modes(cx: &App) -> gmark_config::FormatDefaultModes {
         cx.try_global::<Self>()
@@ -234,7 +234,7 @@ impl EditorSettings {
             .unwrap_or_default()
     }
 
-    /// 返回运行态导出偏好快照（主题配色跟随与 PDF/图片导出引擎）。
+    /// Return a snapshot of runtime export preferences (theme color following and PDF/image export engines).
     #[must_use]
     pub(crate) fn export(cx: &App) -> gmark_config::ExportPreferences {
         cx.try_global::<Self>()
@@ -242,7 +242,7 @@ impl EditorSettings {
             .unwrap_or_default()
     }
 
-    /// 返回运行态 Typst 排版、预览、编译与安全沙箱偏好快照。
+    /// Return a snapshot of runtime Typst layout, preview, compilation, and sandbox preferences.
     #[must_use]
     pub(crate) fn typst(cx: &App) -> gmark_config::TypstPreferences {
         cx.try_global::<Self>()
@@ -250,7 +250,7 @@ impl EditorSettings {
             .unwrap_or_default()
     }
 
-    /// 返回运行态规范化后的编辑器字体族（留空表示跟随系统或当前主题默认字体）。
+    /// Return the runtime normalized editor font family (empty means follow the system or current theme default font).
     #[must_use]
     pub(crate) fn editor_font_family(cx: &App) -> String {
         cx.try_global::<Self>()
@@ -259,7 +259,7 @@ impl EditorSettings {
     }
 }
 
-/// 立即将最新偏好应用到全部运行态全局服务（语言、视觉无障碍、主题/样式、编辑器设置、隐藏文件与快捷键）并刷新全部窗口。
+/// Immediately apply the latest preferences to all runtime global services (language, visual accessibility, theme/styles, editor settings, hidden files, and shortcuts) and refresh all windows.
 pub(crate) fn apply_preferences_live(preferences: &AppPreferences, cx: &mut App) {
     let mut language_changed = false;
     if cx.try_global::<I18nManager>().is_some() {

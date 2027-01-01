@@ -1,12 +1,14 @@
 // @author kongweiguang
 
-//! 独立外部冲突 Diff 标签的纯状态机：冻结目标与基线、可撤销草稿、逐块操作、
-//! 手改范围保护、过期/重新比较与保存状态转换。
+//! Pure state machine for the standalone external-conflict Diff tab: frozen target and baseline,
+//! undoable draft, per-block actions, manual-edit range protection, staleness/re-comparison, and
+//! save state transitions.
 //!
-//! 本模块不依赖 GPUI、文件系统或 `DocumentController`；所有磁盘读写与受保护写盘都经
-//! `ConflictDiffPort`（见 `tab_save.rs`），这样纯状态转换可以脱离界面完整回归，也避免
-//! 把 Diff 标签误当成共享文档视图。比较沿用既有约定：`capture.old` 是捕获时的本地
-//! 编辑，`capture.new` 是磁盘版本；界面展示时左列磁盘、右列当前/结果。
+//! This module does not depend on GPUI, the filesystem, or `DocumentController`; all disk reads/writes
+//! and protected writes go through `ConflictDiffPort` (see `tab_save.rs`), so pure state transitions can
+//! be fully regression-tested without the UI and the Diff tab is never mistaken for a shared-document view.
+//! The comparison follows the existing convention: `capture.old` is the local edit at capture time and
+//! `capture.new` is the disk version; the UI shows disk in the left column and current/result in the right.
 
 #[cfg(test)]
 #[path = "../../tests/unit/document_diff_tab.rs"]
@@ -25,38 +27,39 @@ use super::review::DiffScenario;
 use super::tab_save::{ConflictSaveError, ConflictSaveOutcome, ConflictSaveRequest};
 use super::{BlockChoice, DiffBlockKind, DiffCapture, DiffOutcome, DiffResult, MergeTarget};
 
-/// 实际窗格内容宽度低于该阈值时切换为单列行内增删（与旧差异弹窗口径一致）。
+/// When the actual pane content width drops below this threshold, switch to single-column inline insertions/deletions (same criterion as the old diff popup).
 pub const CONFLICT_DIFF_INLINE_BREAKPOINT_PX: f32 = 760.0;
-/// 同一 `DocumentId` 在窗口内映射到稳定 `PaneItemId` 的盐值，保证重复打开只聚焦同一标签。
+/// Salt mapping a `DocumentId` to a stable `PaneItemId` within a window, so repeated opens only focus the same tab.
 const CONFLICT_DIFF_ITEM_SALT: u128 = 0x676d_6172_6b5f_636f_6e66_6c69_6374_6162;
-/// 单标签草稿撤销栈上限，避免长时间键入为整份文本保留无界历史；超出后丢弃最旧一步。
+/// Per-tab draft undo-stack cap, avoiding unbounded history of the entire text during long typing sessions; the oldest step is dropped beyond the cap.
 const MAX_DRAFT_HISTORY: usize = 256;
 
-/// 判断实际窗格宽度是否需要行内布局；测试与视图共用同一阈值，避免窗口宽度替代窗格宽度。
+/// Determines whether the actual pane width requires the inline layout; tests and the view share the same threshold so window width never substitutes for pane width.
 #[must_use]
 pub fn conflict_diff_uses_inline_layout(pane_width_px: f32) -> bool {
     pane_width_px > 0.0 && pane_width_px < CONFLICT_DIFF_INLINE_BREAKPOINT_PX
 }
 
-/// 由原文档身份派生稳定的 Diff 标签 `PaneItemId`：同一窗口重复打开同一文档只聚焦既有标签，
-/// 不同文档或不同窗口保持独立；该 ID 不进入会话恢复，也不与共享文档租约关联。
+/// Derives a stable Diff tab `PaneItemId` from the original document identity: reopening the same document in
+/// the same window only focuses the existing tab, while different documents or windows stay independent; the ID
+/// neither enters session restore nor is associated with shared-document leases.
 #[must_use]
 pub fn conflict_diff_item_id(document_id: DocumentId) -> PaneItemId {
     let raw = document_id.uuid().as_u128() ^ CONFLICT_DIFF_ITEM_SALT;
     PaneItemId::from_uuid(Uuid::from_u128(raw))
 }
 
-/// 打开独立 Diff 标签的冻结请求；只记录原文档身份与路径，不随当前焦点或后续切换改变。
+/// Frozen request to open a standalone Diff tab; records only the original document identity and path, unaffected by current focus or later switches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictDiffRequest {
     pub document_id: DocumentId,
     pub target_path: PathBuf,
-    /// 发起冲突入口的原始文档视图，仅保留诊断锚点；写盘目标始终按 `document_id` 绑定。
+    /// The original document view that initiated the conflict entry, kept only as a diagnostic anchor; write targets are always bound by `document_id`.
     pub source_item_id: Option<PaneItemId>,
 }
 
 impl ConflictDiffRequest {
-    /// 以原文档与路径构造冻结请求；路径仅用于标题与端口捕获，不会用于定位焦点标签。
+    /// Builds the frozen request from the original document and path; the path is only used for the title and port capture, never for locating a focused tab.
     #[must_use]
     pub fn new(document_id: DocumentId, target_path: impl Into<PathBuf>) -> Self {
         Self {
@@ -66,14 +69,14 @@ impl ConflictDiffRequest {
         }
     }
 
-    /// 附加发起入口的视图身份，仅作为诊断信息保存，不参与写盘目标解析。
+    /// Attaches the initiating entry's view identity, stored purely as diagnostic information and not involved in write-target resolution.
     #[must_use]
     pub fn with_source_item(mut self, item_id: PaneItemId) -> Self {
         self.source_item_id = Some(item_id);
         self
     }
 
-    /// 返回只含文件名的标题片段，避免界面暴露长路径。
+    /// Returns a title fragment containing only the file name, avoiding exposing long paths in the UI.
     #[must_use]
     pub fn file_name(&self) -> String {
         self.target_path
@@ -84,7 +87,7 @@ impl ConflictDiffRequest {
     }
 }
 
-/// 一次成功捕获并校验过的外部冲突比较；保留完整快照与唯一落盘绑定。
+/// A successfully captured and validated external-conflict comparison; keeps the full snapshots and the single write-to-disk binding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictDiffComparison {
     capture: DiffCapture,
@@ -94,8 +97,9 @@ pub struct ConflictDiffComparison {
 }
 
 impl ConflictDiffComparison {
-    /// 校验宿主捕获绑定后才允许生成可写比较：必须绑定同一文档、基线修订、本地身份与
-    /// 磁盘身份，防止 UI 或迟到任务把外部冲突写到其它文档或过期磁盘快照上。
+    /// A writable comparison may only be created after validating the host capture binding: it must bind the same
+    /// document, baseline revision, local identity, and disk identity, preventing the UI or late tasks from writing
+    /// the external conflict onto another document or a stale disk snapshot.
     pub fn new(capture: DiffCapture, outcome: DiffOutcome) -> Result<Self, String> {
         if capture.scenario != DiffScenario::ExternalConflict {
             return Err("独立 Diff 标签只接受外部冲突比较".to_owned());
@@ -171,7 +175,7 @@ impl ConflictDiffComparison {
     }
 }
 
-/// 独立 Diff 标签中单个差异块的草稿映射与保护状态。
+/// Draft mapping and protection state of a single diff block in the standalone Diff tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictDiffBlockState {
     pub index: usize,
@@ -180,54 +184,54 @@ pub struct ConflictDiffBlockState {
     pub new_range: Range<u64>,
     pub old_lines: Range<usize>,
     pub new_lines: Range<usize>,
-    /// 本地快照中的块文本（“保留当前”）。
+    /// Block text in the local snapshot ("keep current").
     pub old_text: String,
-    /// 磁盘快照中的块文本（“采用磁盘”）。
+    /// Block text in the disk snapshot ("take disk").
     pub disk_text: String,
-    /// 块在草稿中的当前字节范围；重新比较发现草稿不匹配新本地快照时为 `None`。
+    /// The block's current byte range in the draft; `None` when re-comparison finds the draft no longer matches the new local snapshot.
     pub draft_range: Option<Range<usize>>,
-    /// 最近一次仍保持对齐的自动选择；手改或脱离基线后为 `None`。
+    /// The most recent automatic choice still aligned; `None` after manual edits or once detached from the baseline.
     pub choice: Option<BlockChoice>,
-    /// 手改与块范围重叠后置真，逐块动作必须保持禁用以免覆盖手改。
+    /// Set once a manual edit overlaps the block range; per-block actions must stay disabled so they cannot overwrite manual edits.
     pub manually_edited: bool,
 }
 
 impl ConflictDiffBlockState {
-    /// 仅当块仍有可靠草稿范围且未被手改触碰时允许自动逐块动作。
+    /// Automatic per-block actions are only allowed while the block still has a reliable draft range and has not been touched by manual edits.
     #[must_use]
     pub const fn action_enabled(&self) -> bool {
         self.draft_range.is_some() && !self.manually_edited
     }
 }
 
-/// 一次草稿编辑后在新文本中的范围，供视图把光标放到安全位置。
+/// The range in the new text after one draft edit, letting the view place the caret at a safe position.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictDiffEditResult {
     pub range: Range<usize>,
 }
 
-/// 逐块动作已被拒绝的原因；界面据此保留手改并在需要时提示下一步。
+/// Reason a per-block action was rejected; the UI uses it to preserve manual edits and hint at next steps when needed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConflictDiffDraftError {
-    /// 草稿缓冲区范围失效（防御性拒绝，绝不覆盖未知文本）。
+    /// The draft buffer range is invalid (defensive rejection — unknown text is never overwritten).
     InvalidRange,
-    /// 请求的块下标不存在。
+    /// The requested block index does not exist.
     BlockOutOfRange,
-    /// 重新比较后草稿已被手改，旧块坐标不再可信，自动动作保持停用。
+    /// After re-comparison the draft has been manually edited, so old block coordinates are no longer trustworthy and automatic actions stay disabled.
     BlockDetached,
-    /// 该块已与手改范围重叠，自动动作被禁用。
+    /// The block overlaps a manual-edit range, so automatic actions are disabled.
     BlockManuallyEdited,
-    /// 当前比较仍是只读降级，不能生成草稿或块动作。
+    /// The current comparison is still a read-only degradation and cannot produce a draft or block actions.
     ComparisonReadOnly,
-    /// 比较尚未就绪或已被加载失败替换。
+    /// The comparison is not ready yet or has been replaced by a load failure.
     NotReady,
-    /// 重新比较进行中，先等待新基线安装，避免把旧坐标写进新绑定。
+    /// Re-comparison is in progress; wait for the new baseline to install rather than writing old coordinates into the new binding.
     CapturePending,
-    /// 比较已陈旧（原文档或磁盘再变），需重新比较后再操作。
+    /// The comparison is stale (the original document or disk changed again); re-compare before operating.
     StaleComparison,
-    /// 保存进行中，草稿与绑定已冻结。
+    /// A save is in progress; draft and binding are frozen.
     SaveInProgress,
-    /// 保存已成功，后续编辑/保存等待标签关闭。
+    /// The save already succeeded; further edits/saves wait for the tab to close.
     AlreadySaved,
 }
 
@@ -248,16 +252,17 @@ struct BlockStateChange {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct DraftHistoryEntry {
-    /// 编辑前文本中的替换范围；撤销/重做据此应用正向或逆向编辑。
+    /// The replacement range in the pre-edit text; undo/redo apply the forward or reverse edit based on it.
     range: Range<usize>,
     removed: String,
     inserted: String,
-    /// 记录所有被本次编辑触碰的块状态与范围，撤销/重做时精确恢复；未触碰块仍由
-    /// `apply_plain_edit` 的位移保证对称还原，避免跨块删除/插入后范围不可逆。
+    /// Records the state and ranges of all blocks touched by this edit so undo/redo restore them exactly;
+    /// untouched blocks are still symmetrically restored by `apply_plain_edit`'s shifting, keeping ranges
+    /// reversible even after cross-block deletions/insertions.
     changes: Vec<BlockStateChange>,
 }
 
-/// 标签自持的可撤销草稿：文本、差异块映射与历史均不写入原文档或 Controller。
+/// The tab-owned undoable draft: text, diff-block mapping, and history are never written into the original document or Controller.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictDraft {
     text: String,
@@ -268,8 +273,8 @@ pub struct ConflictDraft {
 }
 
 impl ConflictDraft {
-    /// 从完整比较生成初始草稿：草稿等于当前本地编辑，所有块默认“保留当前”，
-    /// 保证打开比较尚未操作时不会改变原稿语义。
+    /// Generates the initial draft from a complete comparison: the draft equals the current local edit and every
+    /// block defaults to "keep current", so opening a comparison without operating never changes the original semantics.
     pub(crate) fn fresh(comparison: &ConflictDiffComparison) -> Result<Option<Self>, String> {
         let Some(result) = comparison.result() else {
             return Ok(None);
@@ -307,8 +312,9 @@ impl ConflictDraft {
         }))
     }
 
-    /// 重新比较时保留用户草稿：文本原样保留但把块动作标为停用（范围置空），
-    /// 因为新比较的块坐标基于新的本地快照，不能拿去覆盖可能已手改的草稿。
+    /// Preserves the user draft across re-comparison: the text is kept verbatim but block actions are marked
+    /// disabled (ranges cleared), because the new comparison's block coordinates are based on the new local
+    /// snapshot and must not overwrite a possibly hand-edited draft.
     pub(crate) fn preserved(
         comparison: &ConflictDiffComparison,
         preserved_text: String,
@@ -340,14 +346,15 @@ impl ConflictDraft {
         &self.blocks
     }
 
-    /// 草稿文本偏离本次捕获本地快照时视为未保存；撤销回原稿后自动恢复干净。
+    /// The draft is considered unsaved once its text diverges from the local snapshot of this capture; undoing back to the original restores the clean state automatically.
     #[must_use]
     pub fn is_dirty(&self) -> bool {
         self.text != self.initial_text
     }
 
-    /// 接收原生编辑控件给出的新全文，推导最小替换范围后走统一编辑管线，
-    /// 使直接键入、粘贴、IME 提交与删除都精确更新块范围和手改保护。
+    /// Accepts the new full text from the native edit control, derives the minimal replacement range, and runs the
+    /// unified edit pipeline so direct typing, paste, IME commits, and deletions all precisely update block ranges
+    /// and manual-edit protection.
     pub(crate) fn apply_user_text(&mut self, new_text: &str) -> Option<ConflictDiffEditResult> {
         if new_text == self.text {
             return None;
@@ -356,7 +363,7 @@ impl ConflictDraft {
         self.apply_edit_internal(range, &replacement, None).ok()
     }
 
-    /// 按显式范围执行一次用户编辑；越界或非字符边界直接拒绝，避免破坏草稿 UTF-8。
+    /// Applies one user edit at an explicit range; out-of-bounds or non-character-boundary input is rejected outright, avoiding corrupting the draft's UTF-8.
     pub(crate) fn apply_user_edit(
         &mut self,
         range: Range<usize>,
@@ -371,8 +378,9 @@ impl ConflictDraft {
         self.apply_edit_internal(range, replacement, None).ok()
     }
 
-    /// 执行逐块动作：只替换该块草稿范围；若草稿范围内容与块状态记录不符（可能被未知
-    /// 编辑改动），拒绝覆盖并把块标为手改，防止“选择其他块”悄悄抹掉用户文字。
+    /// Executes a per-block action: replaces only that block's draft range; if the draft range content no longer
+    /// matches the block state record (possibly altered by unknown edits), the overwrite is rejected and the block
+    /// is marked manually edited, preventing "choosing another block" from silently erasing user text.
     pub(crate) fn apply_block_choice(
         &mut self,
         index: usize,
@@ -396,7 +404,7 @@ impl ConflictDraft {
             .ok_or(ConflictDiffDraftError::InvalidRange)?;
         let expected = block.choice.unwrap_or(BlockChoice::KeepLocal);
         if !block_slice_matches(&block, expected, slice) {
-            // 防御性降级：范围内容与记录不符时不再信任自动动作，保留现有文本并禁用该块。
+            // Defensive degradation: when range content disagrees with the record, automatic actions are no longer trusted — keep the existing text and disable the block.
             if let Some(current) = self.blocks.get_mut(index) {
                 current.choice = None;
                 current.manually_edited = true;
@@ -421,7 +429,7 @@ impl ConflictDraft {
         self.apply_edit_internal(range, &replacement, Some((index, choice)))
     }
 
-    /// 撤销最近一步；文本范围、块范围与块选择状态一并恢复，保证撤销后自动动作可用性一致。
+    /// Undoes the most recent step; text ranges, block ranges, and block choice states are restored together, keeping automatic action availability consistent after undo.
     pub(crate) fn undo(&mut self) -> Option<ConflictDiffEditResult> {
         let entry = self.undo.pop()?;
         let range = entry.range.start..entry.range.start.saturating_add(entry.inserted.len());
@@ -444,7 +452,7 @@ impl ConflictDraft {
         Some(result)
     }
 
-    /// 重做最近一次被撤销的编辑，与撤销严格对称地恢复范围与块状态。
+    /// Redoes the most recently undone edit, restoring ranges and block states in strict symmetry with undo.
     pub(crate) fn redo(&mut self) -> Option<ConflictDiffEditResult> {
         let entry = self.redo.pop()?;
         if !valid_text_range(&self.text, &entry.range) {
@@ -466,8 +474,9 @@ impl ConflictDraft {
         Some(result)
     }
 
-    /// 统一编辑管线：先记录块状态变化，再替换文本并平移所有块范围，最后写入历史。
-    /// 任何失败都发生在实际修改前，因此不会留下半更新的草稿或块映射。
+    /// Unified edit pipeline: record block state changes first, then replace the text and shift all block ranges,
+    /// and finally write history. Any failure happens before the actual mutation, so a half-updated draft or block
+    /// mapping is never left behind.
     fn apply_edit_internal(
         &mut self,
         range: Range<usize>,
@@ -550,8 +559,9 @@ impl ConflictDraft {
         Ok(result)
     }
 
-    /// 仅替换文本并同步平移所有仍对齐的块范围；块选择/手改标记由调用方按历史或编辑来源
-    /// 单独恢复，这样撤销与重做可以复用同一套范围平移逻辑且保持对称。
+    /// Only replaces the text and synchronously shifts all still-aligned block ranges; block choice/manual-edit
+    /// flags are restored separately by the caller based on history or edit origin, so undo and redo share the same
+    /// range-shifting logic symmetrically.
     fn apply_plain_edit(&mut self, range: &Range<usize>, replacement: &str) {
         self.text.replace_range(range.clone(), replacement);
         let inserted_len = replacement.len();
@@ -569,7 +579,7 @@ impl ConflictDraft {
     }
 }
 
-/// 读取比较阶段的自动选择与草稿切片是否一致，防止未知改动被下一回块动作覆盖。
+/// Checks whether the comparison-phase automatic choice still matches the draft slice, preventing unknown changes from being overwritten by the next block action.
 fn block_slice_matches(block: &ConflictDiffBlockState, choice: BlockChoice, slice: &str) -> bool {
     match choice {
         BlockChoice::KeepLocal => slice == block.old_text,
@@ -584,7 +594,7 @@ fn block_slice_matches(block: &ConflictDiffBlockState, choice: BlockChoice, slic
     }
 }
 
-/// 从快照按 `u64` 范围切片并校验 UTF-8 边界，越界直接报错而不是截断。
+/// Slices a snapshot by a `u64` range validating UTF-8 boundaries; out-of-range input errors instead of truncating.
 fn snapshot_piece<'a>(text: &'a str, range: &Range<u64>) -> Result<&'a str, String> {
     let start = usize::try_from(range.start).map_err(|_| "块范围起点溢出".to_owned())?;
     let end = usize::try_from(range.end).map_err(|_| "块范围终点溢出".to_owned())?;
@@ -592,7 +602,7 @@ fn snapshot_piece<'a>(text: &'a str, range: &Range<u64>) -> Result<&'a str, Stri
         .ok_or_else(|| "块范围不是有效的 UTF-8 快照范围".to_owned())
 }
 
-/// 校验编辑范围位于 UTF-8 边界内，任何越界/反序/切码点输入都拒绝进入草稿。
+/// Validates that an edit range lies on UTF-8 boundaries; any out-of-bounds, reversed, or mid-codepoint input is rejected from entering the draft.
 fn valid_text_range(text: &str, range: &Range<usize>) -> bool {
     range.start <= range.end
         && range.end <= text.len()
@@ -600,8 +610,9 @@ fn valid_text_range(text: &str, range: &Range<usize>) -> bool {
         && text.is_char_boundary(range.end)
 }
 
-/// 推导两版文本之间的最小单段替换范围：原生编辑控件只产生一次连续修改，
-/// 用公共前后缀还原替换范围即可用于块范围映射；边界回退保证不切在 UTF-8 码点内部。
+/// Derives the minimal single replacement range between two text versions: native edit controls produce one
+/// contiguous change, so reconstructing the replacement range from the common prefix/suffix suffices for block
+/// range mapping; boundary back-off guarantees no cut inside a UTF-8 codepoint.
 fn minimal_text_edit(old: &str, new: &str) -> (Range<usize>, String) {
     let old_bytes = old.as_bytes();
     let new_bytes = new.as_bytes();
@@ -633,8 +644,9 @@ fn minimal_text_edit(old: &str, new: &str) -> (Range<usize>, String) {
     (old_range, replacement)
 }
 
-/// 判断一次编辑是否触碰块范围：块内非空编辑直接重叠；空插入只在块内部触碰；
-/// 空块只要编辑经过其单点即触碰（保守防止覆盖插在插入块位置的手打字）。
+/// Determines whether an edit touches a block range: a non-empty edit inside the block overlaps directly; an
+/// empty insertion only touches inside the block; an empty block is touched whenever the edit passes its single
+/// point (conservatively preventing overwrites of hand-typed text inserted at an insertion block's position).
 fn range_touches_block(edit: &Range<usize>, block: &Range<usize>) -> bool {
     if block.is_empty() {
         let point = block.start;
@@ -644,15 +656,16 @@ fn range_touches_block(edit: &Range<usize>, block: &Range<usize>) -> bool {
             edit.start <= point && point <= edit.end
         }
     } else if edit.is_empty() {
-        // 边界插入也视为触碰相邻块：光标落在块首/块尾输入时，不让后续自动动作按旧坐标
-        // 重写该块；普通块间上下文（不在任一块范围内）仍不影响其它块。
+        // Boundary insertions also count as touching the adjacent block: when typing with the caret at a block's
+        // start/end, later automatic actions must not rewrite that block using stale coordinates; ordinary
+        // inter-block context (outside every block range) still affects no other block.
         edit.start >= block.start && edit.start <= block.end
     } else {
         edit.start < block.end && edit.end > block.start
     }
 }
 
-/// 在大小未知的有符号偏移中安全平移；负增量不会下溢到非法范围。
+/// Safely shifts by a signed offset of unknown magnitude; negative deltas never underflow into invalid ranges.
 fn shift_signed(value: usize, delta: isize) -> usize {
     if delta >= 0 {
         value.saturating_add(delta as usize)

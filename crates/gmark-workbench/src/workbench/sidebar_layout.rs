@@ -1,45 +1,45 @@
 // @author kongweiguang
 
-//! 工作台侧栏动态宽度预算（单一权威纯布局核心）。
+//! Dynamic sidebar width budgeting for the workbench (the single authoritative pure layout core).
 //!
-//! 关键不变量：
-//! - 偏好宽度只表达用户意图，有效宽度每帧从真实内容宽度推导，绝不把有效宽度写回偏好；
-//! - 停靠模式下主编辑区始终优先保留 `SINGLE_EDITOR_MIN_WIDTH` 与当前 `PaneTree` 最小几何宽度；
-//! - 紧凑抽屉模式下双侧抽屉共享 `content_width - 48px` 预算，绝不重叠并始终保留遮罩露出；
-//! - 所有边界输入（非有限值、非正数、极小预算）都安全回退，不 panic、不溢出。
+//! Key invariants:
+//! - Preferred width only expresses user intent; effective width is derived each frame from the real content width and is never written back to the preference;
+//! - In docked mode the main editor area always keeps priority for `SINGLE_EDITOR_MIN_WIDTH` and the current `PaneTree` minimum geometry width;
+//! - In compact drawer mode both drawers share the `content_width - 48px` budget, never overlap, and always leave the overlay partially visible;
+//! - All boundary inputs (non-finite values, non-positive numbers, tiny budgets) fall back safely without panicking or overflowing.
 
 use super::layout::ResponsiveWorkbenchLayout;
 use crate::pane_tree::{MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, PaneNode, SplitAxis};
 
-/// 左侧工作区文件树默认偏好宽度。
+/// Default preferred width of the left workspace file tree.
 pub const WORKSPACE_SIDEBAR_DEFAULT_WIDTH: f32 = 256.0;
-/// 左侧工作区文件树最小宽度（px）。
+/// Minimum width of the left workspace file tree (px).
 ///
-/// 根行五按钮工具栏为 104px，叠加行内边距、缩进、图标与根名最小宽度共需 177px，
-/// 而 `200px` 侧栏扣除滚动区 16px 水平内边距与 1px 边框后可用 183px，刚好完整容纳；
-/// `180px` 下单边仅剩 163px，会裁剪工具栏右侧按钮，因此保留 200px 下限。
+/// The root row's five-button toolbar is 104px; with row padding, indent, icon, and minimum root-name width it needs 177px total,
+/// and a `200px` sidebar offers 183px after subtracting the scroll area's 16px horizontal padding and 1px border, just enough to fit;
+/// at `180px` only 163px remain per side, which would clip the toolbar's right-side buttons, so the 200px floor is kept.
 pub const WORKSPACE_SIDEBAR_MIN_WIDTH: f32 = 200.0;
-/// 右侧文档导航侧栏默认偏好宽度。
+/// Default preferred width of the right document navigation sidebar.
 pub const DOCUMENT_SIDEBAR_DEFAULT_WIDTH: f32 = 248.0;
-/// 右侧文档导航侧栏最小宽度。
+/// Minimum width of the right document navigation sidebar.
 pub const DOCUMENT_SIDEBAR_MIN_WIDTH: f32 = 160.0;
-/// 单编辑区的最小保留宽度（停靠模式下优先保证）。
+/// Minimum reserved width of a single editor area (guaranteed first in docked mode).
 pub const SINGLE_EDITOR_MIN_WIDTH: f32 = 400.0;
-/// 单个窗格叶子的最小宽度。
+/// Minimum width of a single pane leaf.
 pub const PANE_LEAF_MIN_WIDTH: f32 = 200.0;
-/// 单个窗格叶子的最小高度。
+/// Minimum height of a single pane leaf.
 pub const PANE_LEAF_MIN_HEIGHT: f32 = 120.0;
-/// 紧凑抽屉模式下必须保留给遮罩的露出宽度。
+/// Width that must remain visible for the overlay in compact drawer mode.
 pub const COMPACT_DRAWER_SCRIM_MARGIN: f32 = 48.0;
-/// 侧栏偏好宽度的防御性存储上限（仅防止异常存储值，不是视觉最大宽度）。
+/// Defensive storage cap for sidebar preferred width (only guards against corrupt stored values, not a visual maximum).
 pub const SIDEBAR_WIDTH_STORAGE_MAX: f32 = 32_768.0;
-/// 侧栏拖拽净变化提交阈值（px）：预览宽度与起始有效宽度之差超过该值才提交，
-/// 保证拖走再拖回原位时绝不覆盖被压缩的偏好宽度。
+/// Sidebar drag net-change commit threshold (px): the commit happens only when the preview width differs from the drag-start effective width by more than this,
+/// ensuring dragging away and back never overwrites a compressed preferred width.
 pub const SIDEBAR_DRAG_COMMIT_EPSILON: f32 = 1.5;
-/// 拆分比例拖拽净变化提交阈值（ratio）：预览比例与起始比例之差超过该值才提交。
+/// Split-ratio drag net-change commit threshold (ratio): the commit happens only when the preview ratio differs from the starting ratio by more than this.
 pub const SPLIT_DRAG_COMMIT_EPSILON: f32 = 0.001;
 
-/// 侧栏方位标识，供拖拽宽度解析选择对应最小宽度。
+/// Sidebar side identifier, letting drag width resolution pick the corresponding minimum width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SidebarSide {
     Workspace,
@@ -47,7 +47,7 @@ pub enum SidebarSide {
 }
 
 impl SidebarSide {
-    /// 返回该侧栏的最小有效宽度。
+    /// Return this sidebar's minimum effective width.
     #[must_use]
     pub const fn min_width(self) -> f32 {
         match self {
@@ -57,14 +57,14 @@ impl SidebarSide {
     }
 }
 
-/// 左右侧栏的一对宽度值（偏好或有效）。
+/// A pair of width values (preferred or effective) for the left and right sidebars.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SidebarWidths {
     pub workspace: f32,
     pub document: f32,
 }
 
-/// 单帧侧栏有效布局的纯计算结果。
+/// The pure computation result of a single frame's effective sidebar layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SidebarGeometry {
     pub effective: SidebarWidths,
@@ -72,7 +72,7 @@ pub struct SidebarGeometry {
     pub editor_reserve: f32,
 }
 
-/// 将偏好宽度规范到配置范围：非有限或非正数回退默认值，其余按最小值与存储上限钳制。
+/// Normalize a preferred width into the configured range: non-finite or non-positive values fall back to the default, others are clamped to the minimum and storage cap.
 #[must_use]
 pub fn normalize_preferred_width(width: f32, min: f32, default: f32) -> f32 {
     if !width.is_finite() || width <= 0.0 {
@@ -82,11 +82,11 @@ pub fn normalize_preferred_width(width: f32, min: f32, default: f32) -> f32 {
     width.clamp(min, upper)
 }
 
-/// 清洗运行时宽度更新：非有限值返回 `None`（调用方应保留既有宽度），
-/// 其余按 `[min, SIDEBAR_WIDTH_STORAGE_MAX]` 钳制后返回 `Some`。
+/// Sanitize a runtime width update: non-finite values return `None` (the caller should keep the existing width),
+/// others are clamped to `[min, SIDEBAR_WIDTH_STORAGE_MAX]` and returned as `Some`.
 ///
-/// 与 `normalize_preferred_width` 的区别：后者用于初始化/恢复默认值，
-/// 本函数用于运行时 setter，NaN/Inf 等非法输入绝不重置用户已设置的宽度。
+/// Difference from `normalize_preferred_width`: the latter is for initialization/default restoration,
+/// while this function serves runtime setters, so invalid input like NaN/Inf never resets a user-set width.
 #[must_use]
 pub fn sanitize_runtime_width_update(width: f32, min: f32) -> Option<f32> {
     if !width.is_finite() {
@@ -96,7 +96,7 @@ pub fn sanitize_runtime_width_update(width: f32, min: f32) -> Option<f32> {
     Some(width.clamp(min, upper))
 }
 
-/// 计算 `PaneTree` 在最小叶子尺寸约束下的最小宽度。
+/// Compute the minimum width of the `PaneTree` under the minimum leaf-size constraints.
 #[must_use]
 pub fn pane_tree_min_width(root: &PaneNode) -> f32 {
     match root {
@@ -116,7 +116,7 @@ pub fn pane_tree_min_width(root: &PaneNode) -> f32 {
     }
 }
 
-/// 计算 `PaneTree` 在最小叶子尺寸约束下的最小高度。
+/// Compute the minimum height of the `PaneTree` under the minimum leaf-size constraints.
 #[must_use]
 pub fn pane_tree_min_height(root: &PaneNode) -> f32 {
     match root {
@@ -136,7 +136,7 @@ pub fn pane_tree_min_height(root: &PaneNode) -> f32 {
     }
 }
 
-/// 清洗运行时传入的最小值与预算，避免异常配置导致 NaN 传播。
+/// Sanitize runtime-supplied minimums and budget, preventing abnormal configuration from propagating NaN.
 fn sanitize_min(min: f32) -> f32 {
     if min.is_finite() && min > 0.0 {
         min
@@ -145,7 +145,7 @@ fn sanitize_min(min: f32) -> f32 {
     }
 }
 
-/// 清洗运行时传入的偏好宽度；异常值回退到最小值，保证分配结果始终有限。
+/// Sanitize runtime-supplied preferred widths; abnormal values fall back to the minimum, keeping allocation results finite.
 fn sanitize_preferred(preferred: f32, min: f32) -> f32 {
     let min = sanitize_min(min);
     if preferred.is_finite() && preferred > 0.0 {
@@ -155,12 +155,12 @@ fn sanitize_preferred(preferred: f32, min: f32) -> f32 {
     }
 }
 
-/// 清洗预算：NaN 视为 0，正无穷保持正无穷以自然返回全部偏好宽度。
+/// Sanitize the budget: NaN counts as 0, positive infinity stays infinite so all preferred widths are returned naturally.
 fn sanitize_budget(budget: f32) -> f32 {
     if budget.is_nan() { 0.0 } else { budget }
 }
 
-/// 单侧激活时的预算分配：预算不足下限时返回可用预算，绝不超出预算。
+/// Budget allocation when only one side is active: returns the available budget when it is below the floor, never exceeding the budget.
 fn allocate_single_width(preferred: f32, min: f32, budget: f32) -> f32 {
     let min = sanitize_min(min);
     let preferred = sanitize_preferred(preferred, min);
@@ -176,11 +176,11 @@ fn allocate_single_width(preferred: f32, min: f32, budget: f32) -> f32 {
     preferred.clamp(min, budget)
 }
 
-/// 在两侧之间分配共享宽度预算，顺序无关并优先压缩较宽一侧。
+/// Distribute a shared width budget between the two sides, order-independent, compressing the wider side first.
 ///
-/// 设计意图：两侧同时打开且预算不足时，先以较大侧独自让出空间直到两侧等高；
-/// 剩余压缩量均摊，且任何一侧都不低于自身最小宽度；预算低于双侧最小宽度之和时
-/// 按最小宽度比例等比压缩，确保总和严格等于预算且永不溢出。
+/// Design intent: when both sides are open and the budget is insufficient, the larger side gives up space alone until both sides are equal;
+/// the remaining compression is split evenly, and neither side drops below its own minimum width; when the budget is below the sum of both minimums
+/// both sides compress proportionally to their minimums, ensuring the total strictly equals the budget and never overflows.
 #[must_use]
 pub fn allocate_two_widths(
     preferred_a: f32,
@@ -220,7 +220,7 @@ pub fn allocate_two_widths(
     }
 
     let mut excess = a + b - budget;
-    // 第一步：仅压缩较大的一侧，直到两侧等高或预算已满足。
+    // Step 1: compress only the wider side until both sides are equal or the budget is satisfied.
     if excess > 0.0 && a > b {
         let reduce = excess.min(a - b);
         a -= reduce;
@@ -230,7 +230,7 @@ pub fn allocate_two_widths(
         b -= reduce;
         excess -= reduce;
     }
-    // 第二步：等高后均摊剩余压缩量，若一侧先触及最小宽度，剩余量转移到另一侧。
+    // Step 2: after equalization, split the remaining compression evenly; if one side hits its minimum first, the remainder transfers to the other side.
     if excess > 0.0 {
         let half = excess * 0.5;
         let reduce_a = half.min((a - min_a).max(0.0));
@@ -250,10 +250,10 @@ pub fn allocate_two_widths(
     (a, b)
 }
 
-/// 从内容宽度、响应式布局、偏好宽度与窗格树计算本帧完整侧栏几何。
+/// Compute this frame's complete sidebar geometry from content width, responsive layout, preferred widths, and the pane tree.
 ///
-/// 停靠模式优先保证编辑区保留 `max(400, pane_tree_min_width)`，剩余预算才分配给停靠侧栏；
-/// 紧凑模式双侧抽屉共享 `content_width - 48px` 预算且不挤占编辑区宽度。
+/// In docked mode the editor area first keeps `max(400, pane_tree_min_width)`; only the remaining budget is allocated to docked sidebars;
+/// in compact mode both drawers share the `content_width - 48px` budget without encroaching on the editor area width.
 #[must_use]
 pub fn resolve_sidebar_geometry(
     content_width: f32,
@@ -337,9 +337,9 @@ pub fn resolve_sidebar_geometry(
     }
 }
 
-/// 按子树的像素最小需求与容器可用跨度解析当前拆分节点的有效比例，绝不修改持久化比例。
+/// Resolve the current split node's effective ratio from the subtrees' pixel-minimum needs and the container's available span, never modifying the persisted ratio.
 ///
-/// 当容器无法同时满足两侧像素最小值时按最小需求比例回退，保证任何窗格都不会被隐藏或 panic。
+/// When the container cannot satisfy both sides' pixel minimums, fall back proportionally to the minimum needs, ensuring no pane is hidden and no panic occurs.
 #[must_use]
 pub fn resolve_effective_split_ratio(
     axis: SplitAxis,
@@ -375,7 +375,7 @@ pub fn resolve_effective_split_ratio(
     }
 }
 
-/// 计算拖拽中的单侧有效宽度：冻结对侧有效宽度并钳制到 `[min, max]`，上下界异常时也安全。
+/// Compute one side's effective width during a drag: freezes the opposite side's effective width and clamps to `[min, max]`, staying safe even with abnormal bounds.
 #[must_use]
 pub fn resolve_sidebar_drag_width(
     side: SidebarSide,

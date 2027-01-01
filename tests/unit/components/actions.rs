@@ -7,12 +7,12 @@ use gmark_ui::actions::{
 use gpui::Keystroke;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// 将静态键位转换为运行时比较形式，保持断言只关注产品契约而非分配细节。
+/// Convert static keys into runtime-ready formats, ensuring that assertions focus solely on the product contract rather than detailed allocation details.
 fn owned_keys(keys: &[&str]) -> Vec<String> {
     keys.iter().map(|key| (*key).to_owned()).collect()
 }
 
-/// 根据当前测试目标选择平台期望值，同时让同一断言明确记录 Windows/Linux 与 macOS 契约。
+/// Based on the current test objectives and platform expectations, it is necessary to ensure that the same assertion clearly specifies the contract requirements for Windows/Linux and macOS.
 fn current_platform_keys(windows_linux: &[&str], macos: &[&str]) -> Vec<String> {
     if cfg!(target_os = "macos") {
         owned_keys(macos)
@@ -21,7 +21,7 @@ fn current_platform_keys(windows_linux: &[&str], macos: &[&str]) -> Vec<String> 
     }
 }
 
-/// 同时核对两套静态默认值，Windows CI 也能防止 macOS 键位在重构中回退。
+/// At the same time, two sets of static default values are checked. Windows CI can also prevent any backtracking in the refactoring process related to macOS key mappings.
 fn assert_platform_defaults(command: ShortcutCommand, windows_linux: &[&str], macos: &[&str]) {
     let definition = shortcut_definitions()
         .iter()
@@ -79,7 +79,7 @@ fn shortcut_display_formatting_preserves_unreadable_fallbacks() {
     );
 }
 
-/// 自定义键可以替换默认值，但测试刻意避开 IDEA 已占用的偏好设置组合。
+/// Custom keys can replace the default values. However, during testing, we made sure to avoid using those combination of preferences that are already occupied by IDEA.
 #[test]
 fn custom_shortcut_replaces_command_defaults() {
     let mut config = BTreeMap::new();
@@ -94,7 +94,7 @@ fn custom_shortcut_replaces_command_defaults() {
     );
 }
 
-/// 锁定 IDEA 优先、Typora 补充的两套产品键位，避免只在当前 Windows 构建上验证 macOS。
+/// Lock in the product keys for IDEA as a priority, with Typora providing additional verification steps. This ensures that verifications are carried out only on the current Windows build, thereby avoiding any issues related to macOS.
 #[test]
 fn idea_first_defaults_cover_windows_linux_and_macos() {
     assert_platform_defaults(ShortcutCommand::SaveDocument, &["ctrl-s"], &["cmd-s"]);
@@ -153,7 +153,7 @@ fn idea_first_defaults_cover_windows_linux_and_macos() {
     );
 }
 
-/// 校验两套默认键都可解析、无平台修饰键串用，并且同一上下文不存在重复占用。
+/// The validate function ensures that both default keys can be parsed, and there are no platform-specific modifier keys involved. Additionally, no duplicate keys exist within the same context.
 #[test]
 fn platform_defaults_are_valid_and_conflict_free() {
     for macos in [false, true] {
@@ -220,7 +220,7 @@ fn platform_defaults_are_valid_and_conflict_free() {
     }
 }
 
-/// 没有行业惯例的窗格操作保持未绑定，但仍允许用户在偏好设置中显式配置。
+/// Pane operations without industry conventions remain unbound, but users are still allowed to explicitly configure them in their preferences.
 #[test]
 fn pane_commands_are_configurable_without_global_defaults() {
     let commands = [
@@ -259,7 +259,7 @@ fn pane_commands_are_configurable_without_global_defaults() {
     }
 }
 
-/// 链接、复制 Markdown 与打开目录沿用 Markdown/桌面编辑器的成熟组合。
+/// Linking, copying Markdown files, and opening directories all follow the same principles as those in the Markdown/Desktop Editor.
 #[test]
 fn common_markdown_and_file_shortcuts_are_default() {
     assert_platform_defaults(ShortcutCommand::LinkSelection, &["ctrl-k"], &["cmd-k"]);
@@ -285,7 +285,7 @@ fn common_markdown_and_file_shortcuts_are_default() {
     );
 }
 
-/// 全选使用平台主修饰键，并且不会与同上下文的默认动作冲突。
+/// Selecting this option ensures that the platform's primary modifiers are used, and it does not conflict with any default actions within the same context.
 #[test]
 fn select_all_has_default_shortcuts() {
     let keys = current_platform_keys(&["ctrl-a"], &["cmd-a"]);
@@ -355,7 +355,7 @@ fn legacy_split_select_all_shortcut_config_maps_to_unified_command() {
     assert!(!normalized.contains_key("select_focused_block_text_rendered"));
 }
 
-/// 退出遵循 macOS 的 Cmd+Q；Windows/Linux 继续交给系统 Alt+F4，不抢占应用级组合。
+/// To exit, use Cmd+Q on macOS. On Windows/Linux, simply use the system's Alt+F4 shortcut. This will not preempt any ongoing applications.
 #[test]
 fn close_and_quit_defaults_are_platform_specific() {
     assert_platform_defaults(
@@ -366,7 +366,7 @@ fn close_and_quit_defaults_are_platform_specific() {
     assert_platform_defaults(ShortcutCommand::QuitApplication, &[], &["cmd-q"]);
 }
 
-/// 单词、块和选择移动使用各平台原生导航修饰键，而不是同时注册 Ctrl 与 Alt。
+/// Words, blocks, and selections can be moved using the native navigation keys available on each platform. It's not necessary to register both Ctrl and Alt keys simultaneously for this purpose.
 #[test]
 fn word_and_block_shortcuts_follow_platform_navigation() {
     assert_platform_defaults(ShortcutCommand::WordMoveLeft, &["ctrl-left"], &["alt-left"]);
@@ -458,7 +458,7 @@ fn invalid_or_empty_shortcuts_fall_back_to_defaults() {
     assert!(!normalized.contains_key("open_file"));
 }
 
-/// 自定义键与同上下文命令冲突时回退到当前平台默认值，避免静默覆盖剪切。
+/// When a custom key conflicts with a command in the same context, it will fall back to the default value of the current platform, preventing the cut operation from being silently overwritten.
 #[test]
 fn conflicting_custom_shortcut_falls_back_to_default() {
     let mut config = BTreeMap::new();
@@ -475,7 +475,7 @@ fn conflicting_custom_shortcut_falls_back_to_default() {
     );
 }
 
-/// 偏好设置录制阶段应在写盘前指出当前平台的剪切冲突。
+/// It is recommended that the preference setting for the recording phase should indicate any cutting conflicts on the current platform before writing to disk.
 #[test]
 fn detects_shortcut_conflicts_for_preferences_drafts() {
     let conflict = shortcut_conflict_for(

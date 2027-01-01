@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 基于 `notify-debouncer-full` 的工作区文件系统监听与防抖自动刷新控制器（BUG-045）。
+//! Workspace filesystem watching and debounced auto-refresh controller based on `notify-debouncer-full` (BUG-045).
 //!
-//! 关键约束：
-//! - 使用 250ms 防抖合并批量写入、重命名与外部构建输出，避免高频重扫；
-//! - 始终忽略 `.git` / `.worktrees` 元数据目录与工作区外路径；当 `show_hidden_files` 关闭时忽略隐藏项；
-//! - 忽略纯文件内容/元数据改动（`.gitignore` 内容改动除外），仅在创建、删除、重命名或需重扫标记时触发刷新；
-//! - 持有者替换根目录或 `Drop` 视图时先关闭信号并唤醒任务，再停止底层 watcher 线程，零泄漏。
+//! Key constraints:
+//! - A 250ms debounce merges batch writes, renames, and external build output, avoiding high-frequency rescans;
+//! - `.git` / `.worktrees` metadata directories and paths outside the workspace are always ignored; hidden entries are ignored when `show_hidden_files` is off;
+//! - Pure file content/metadata changes are ignored (except `.gitignore` content changes); refresh triggers only on create, delete, rename, or rescan-needed flags;
+//! - When the holder switches roots or drops the view, the signal is closed and the task woken first, then the underlying watcher thread stops — zero leaks.
 
 use std::ffi::OsStr;
 use std::future::Future;
@@ -31,13 +31,13 @@ use super::paths::{
 };
 use super::view::WorkspaceSidebarView;
 
-/// 工作区文件系统监听防抖窗口。
+/// Debounce window for workspace filesystem watching.
 pub(super) const WORKSPACE_WATCH_DEBOUNCE: Duration = Duration::from_millis(250);
 
-/// 轻量零依赖唤醒信号，将 `notify` 后台线程事件安全桥接到 GPUI 前台 `Task`。
+/// Lightweight zero-dependency wakeup signal that safely bridges `notify` background thread events to the GPUI foreground `Task`.
 ///
-/// 与 `futures::channel::mpsc` 相比避免引入额外依赖；合并连续突发事件为单次待处理标记，
-/// 并在 `close()` 时立即唤醒挂起的 Future 使其干净退出。
+/// Avoids the extra dependency of `futures::channel::mpsc`; coalesces bursts of events into a single pending flag,
+/// and immediately wakes any pending Future on `close()` so it exits cleanly.
 struct WatcherSignal {
     state: Mutex<SignalState>,
 }
@@ -122,7 +122,7 @@ impl Future for WatcherNext<'_> {
     }
 }
 
-/// 绑定到单个工作区根目录的防抖文件监听句柄；随根目录切换或视图销毁自动释放。
+/// Debounced file-watch handle bound to a single workspace root; released automatically on root switch or view destruction.
 pub(super) struct WorkspaceFsWatcher {
     root: PathBuf,
     show_hidden_files: Arc<AtomicBool>,
@@ -138,9 +138,9 @@ impl Drop for WorkspaceFsWatcher {
 }
 
 impl WorkspaceFsWatcher {
-    /// 启动对 `root` 的递归防抖监听，并把相关事件投递回 `WorkspaceSidebarView` 刷新树。
+    /// Starts recursive debounced watching of `root` and posts relevant events back to `WorkspaceSidebarView` to refresh the tree.
     ///
-    /// 系统 watch 资源耗尽或权限受限时返回错误，调用方应降级为仅手动刷新而不中断打开工作区。
+    /// Returns an error when system watch resources are exhausted or permissions are limited; callers should degrade to manual refresh only without interrupting the open workspace.
     pub(super) fn start(
         root: PathBuf,
         show_hidden_files: bool,
@@ -205,25 +205,25 @@ impl WorkspaceFsWatcher {
         })
     }
 
-    /// 测试辅助：在当前线程消费已防抖的待刷新标记，避免后台线程直接唤醒 `TestScheduler`。
+    /// Test helper: consumes the debounced pending-refresh flag on the current thread, avoiding background threads waking the `TestScheduler` directly.
     #[cfg(test)]
     pub(super) fn take_pending(&self) -> bool {
         self.signal.take_pending()
     }
 
-    /// 判断当前 watcher 是否已在监听指定根目录。
+    /// Returns whether this watcher is already watching the given root directory.
     pub(super) fn is_watching(&self, root: &Path) -> bool {
         path_identity_eq(&self.root, root)
     }
 
-    /// 原地同步隐藏文件过滤开关，无需重建底层 OS watcher。
+    /// Syncs the hidden-file filter switch in place, without rebuilding the underlying OS watcher.
     pub(super) fn set_show_hidden_files(&self, show: bool) {
         self.show_hidden_files.store(show, Ordering::Release);
     }
 }
 
 impl WorkspaceSidebarView {
-    /// 绑定或更新当前根目录的防抖文件监听；切换根目录或系统拒绝监听时安全替换/降级。
+    /// Binds or updates the debounced file watch for the current root; safely replaces or degrades on root switch or when the system refuses watching.
     pub(super) fn ensure_fs_watcher(&mut self, root: &Path, cx: &mut Context<Self>) {
         if let Some(watcher) = self.fs_watcher.as_ref()
             && watcher.is_watching(root)
@@ -240,7 +240,7 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 测试辅助：在测试线程内驱动已到达的防抖 FS 监听信号刷新文件树。
+    /// Test helper: drives already-arrived debounced FS watch signals to refresh the file tree on the test thread.
     #[cfg(test)]
     pub(super) fn drain_fs_watcher_for_test(&mut self, cx: &mut Context<Self>) {
         if self
@@ -253,10 +253,10 @@ impl WorkspaceSidebarView {
     }
 }
 
-/// 判定单个防抖 FS 事件是否应触发工作区文件树刷新。
+/// Determines whether a single debounced FS event should trigger a workspace file-tree refresh.
 ///
-/// 仅响应目录结构变化（创建、删除、重命名）、`.gitignore` 内容更新或 OS 溢出重扫提示；
-/// 始终排除工作区外路径以及 `.git` / `.worktrees` 元数据目录。
+/// Responds only to directory structure changes (create, delete, rename), `.gitignore` content updates, or OS overflow rescan hints;
+/// always excludes paths outside the workspace and `.git` / `.worktrees` metadata directories.
 pub(super) fn should_refresh_for_event(
     root: &Path,
     event: &DebouncedEvent,

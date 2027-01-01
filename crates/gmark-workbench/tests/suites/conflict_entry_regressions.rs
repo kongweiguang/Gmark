@@ -1,8 +1,10 @@
 // @author kongweiguang
 
-//! B 阶段回归：低打扰入口、保存小框（默认查看差异/左更多右取消与查看差异）、
-//! 首次保存才发现冲突、自动保存不弹窗、跨标签冻结目标、写前复核与失败重试、
-//! 外删分支、另存副本、关闭流程与未保存比较草稿确认。
+//! Stage B regression: Low-disruption entry point, save in a small box (default mode for viewing
+//! differences/left for more, right for cancel and viewing differences), conflicts only detected
+//! during the first save, automatic saving without pop-ups, freezing targets across tags,
+//! pre-review before writing and retry if failed, deleting branches externally, saving copies,
+//! closing processes, and confirming drafts without saving comparisons.
 
 use crate::common;
 
@@ -36,7 +38,7 @@ use tempfile::TempDir;
 
 use common::{MockDocData, MockPaneItem, init_test_app};
 
-/// 可脚本化冲突宿主：记录冻结绑定与写盘次数，支持过期、外删与失败注入。
+/// Scriptable conflict host: Records the number of times freezing binding and writing to disk occur, supports expiration, external deletion, and failure injection.
 struct FakeConflictHost {
     document_id: DocumentId,
     path: PathBuf,
@@ -58,7 +60,7 @@ struct FakeConflictHost {
 }
 
 impl FakeConflictHost {
-    /// 构造外部修改冲突宿主；磁盘身份与修订在打开小框时被冻结。
+    /// Construct an external modification conflict with the host; the disk identity and revisions are frozen when the small box is opened.
     fn modified(document_id: DocumentId, path: PathBuf) -> Self {
         Self {
             document_id,
@@ -81,7 +83,7 @@ impl FakeConflictHost {
         }
     }
 
-    /// 构造磁盘缺失冲突宿主；端口观察返回 Deleted 且无磁盘身份。
+    /// The disk structure is missing, and there is a conflict with the host. The port observation returns that the disk has been deleted, and no identity is available.
     fn deleted(document_id: DocumentId, path: PathBuf) -> Self {
         let host = Self::modified(document_id, path);
         host.set_kind(ConflictKind::Deleted);
@@ -246,7 +248,7 @@ impl ConflictHost for FakeConflictHost {
     }
 }
 
-/// 供 C 独立比较标签使用的脚本化端口；捕获固定本地/磁盘差异，保存固定成功。
+/// It serves as a scripted port for comparing tags independently by C. It captures any fixed differences between the local/disk states and records successful comparisons.
 struct FakeDiffPort {
     document_id: DocumentId,
     path: PathBuf,
@@ -452,7 +454,7 @@ fn manual_save_known_conflict_opens_chooser_with_default_view_diff_and_compact_o
             .contains(&DocumentCommand::Save)
     );
 
-    // Esc 回原稿：不写盘、不丢编辑。
+    // Esc: Go back to the original text. No need to save or discard any files; the editor will handle everything.
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     draw(visual);
@@ -527,14 +529,14 @@ fn modal_keyboard_tab_space_and_escape_keep_focus_visible_and_operable(cx: &mut 
     let save_copy = visual
         .debug_bounds("wb-conflict-chooser-save-copy")
         .expect("save copy row");
-    // 左对齐紧凑菜单：同宽同左缘、30px 行高，文案不再居中参差。
+    // Left-aligned compact menu: The same width and left edge, with a row height of 30px. The text is no longer centered unevenly.
     assert_eq!(use_disk.origin.x, overwrite.origin.x);
     assert_eq!(overwrite.origin.x, save_copy.origin.x);
     assert_eq!(use_disk.size.width, overwrite.size.width);
     assert_eq!(overwrite.size.width, save_copy.size.width);
     assert!(use_disk.size.width > px(280.0));
     assert_eq!(use_disk.size.height, px(30.0));
-    // 再次 Space 收起后焦点仍在“更多选项”，Tab 可继续到取消与查看差异。
+    // When pressing Space again to hide the focus, the "More Options" option will still be displayed. Pressing Tab will allow you to continue to cancel or view the differences.
     visual.simulate_keystrokes("space");
     visual.run_until_parked();
     draw(visual);
@@ -629,7 +631,7 @@ fn default_view_diff_enter_opens_conflict_tab_and_cancel_tab_focus_returns(
         assert!(doc.lock().expect("doc").dirty);
     });
 
-    // Tab 点与底栏入口按原文档身份打开，不误用其他标签。
+    // The Tab key and the entries in the bottom bar are opened according to the original document's structure. Ensure that no other tabs are accidentally used instead.
     let (diff_pane, diff_tab) = visual.update(|_, cx| {
         workbench
             .read(cx)
@@ -676,7 +678,7 @@ fn closing_last_conflict_tab_forgets_diff_document_state(cx: &mut TestAppContext
     let (workbench, visual) = cx.add_window_view(|_, cx| Workbench::new(cx));
     let item = visual.update(|_, cx| open_doc(&workbench, &doc, cx));
 
-    // 关闭最后一个持有该文档的标签必须转发至 ConflictHostHandle::forget_document。
+    // Closing the last tag that holds this document must be handled through ConflictHostHandle::forget_document.
     visual.update(|window, cx| {
         let (pane_id, tab_id) = workbench
             .read(cx)
@@ -695,7 +697,7 @@ fn closing_last_conflict_tab_forgets_diff_document_state(cx: &mut TestAppContext
         "expected ConflictHostHandle::forget_document to be called on close"
     );
 
-    // 若宿主通过 WorkbenchHostHooks 注册自定义钩子，则优先走钩子。
+    // If the host registers custom hooks through WorkbenchHostHooks, then the hooks will be executed first.
     let hook_docs = Arc::new(Mutex::new(Vec::new()));
     let hook_docs_clone = Arc::clone(&hook_docs);
     let doc2 = MockDocData::new("conflict-hook.md", "local body", Some(path), false);

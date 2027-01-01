@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 自绘菜单栏的数据模型、运行态快照与默认顶层菜单入口（统一消费 `I18nStrings`）。
+//! The data model of the custom-made menu bar, the running snapshot, and the default top-level menu entry (all consumed together by `I18nStrings`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -23,7 +23,7 @@ use crate::chrome::menu_bar_format::build_format_top_level_menu_with_policy;
 use crate::contracts::DocumentMenuContribution;
 use crate::workbench::Workbench;
 
-/// 自绘菜单栏样式令牌解析结果。
+/// Token parsing results for the custom menu bar style.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MenuBarSurfaceStyle {
     pub bar_material: MaterialStyle,
@@ -36,7 +36,7 @@ pub struct MenuBarSurfaceStyle {
     pub show_shadow: bool,
 }
 
-/// 经 `WorkbenchThemeTokens::material` 解析自绘菜单栏与下拉面板材质。
+/// The menu bar and drop-down panel materials are generated based on the `WorkbenchThemeTokens::material` parsed data.
 #[must_use]
 pub fn menu_bar_surface_style(
     theme: &Theme,
@@ -57,7 +57,7 @@ pub fn menu_bar_surface_style(
     }
 }
 
-/// 自绘菜单栏构建所需的窗口级实时运行态（勾选态、历史/窗格门禁与真实用户快捷键覆盖）。
+/// A window-level real-time running state for constructing the self-drawn menu bar (selected state, history/pane gate override with real user shortcut overrides).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuBarRuntimeState {
     pub has_closed_tabs: bool,
@@ -81,7 +81,7 @@ impl Default for MenuBarRuntimeState {
     }
 }
 
-/// 菜单条目模型：命令项、子菜单或分隔线。
+/// Menu item model: Command items, sub-menus, or separators.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuBarItem {
     Action {
@@ -100,7 +100,7 @@ pub enum MenuBarItem {
     Separator,
 }
 
-/// 一级菜单定义（如 File / Edit / View / `<Format>` / Help 或 文件 / 编辑 / 视图 / `<格式>` / 帮助）。
+/// Top-level menu definition (e.g. File / Edit / View / `<Format>` / Help and localized equivalents).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TopLevelMenu {
     pub id: SharedString,
@@ -108,19 +108,19 @@ pub struct TopLevelMenu {
     pub items: Vec<MenuBarItem>,
 }
 
-/// 使用默认英文文案构造应用自绘菜单定义（无焦点文档时为 File / Edit / View / Help）。
+/// Use the default English text to create a custom menu definition for the application (for non-focus documents, it should include File / Edit / View / Help).
 #[must_use]
 pub fn default_top_level_menus() -> Vec<TopLevelMenu> {
     default_top_level_menus_localized(&I18nStrings::en_us())
 }
 
-/// 按当前 `I18nStrings` 构造本地化应用自绘菜单定义，消除中文环境下的中英混排。
+/// Based on the current `I18nStrings` configuration, the localized application uses custom menu definitions to avoid any mixed display of Chinese and English characters in Chinese-speaking environments.
 #[must_use]
 pub fn default_top_level_menus_localized(strings: &I18nStrings) -> Vec<TopLevelMenu> {
     default_top_level_menus_with_recent(strings, &[])
 }
 
-/// 按当前 `I18nStrings` 与最近文件列表构造完整应用自绘菜单定义（无焦点文档时不伪造格式菜单）。
+/// Construct a complete application self-drawn menu definition based on the current `I18nStrings` and the nearest file list (do not create a formatted menu for documents without a focus).
 #[must_use]
 pub fn default_top_level_menus_with_recent(
     strings: &I18nStrings,
@@ -129,7 +129,7 @@ pub fn default_top_level_menus_with_recent(
     default_top_level_menus_for_format(strings, recent_files, None, None)
 }
 
-/// 按焦点文档格式与可选插件菜单贡献构造顶栏一级菜单（默认运行态）。
+/// Construct the top-level menu based on the focus document format and available plugin options (default mode).
 #[must_use]
 pub fn default_top_level_menus_for_format(
     strings: &I18nStrings,
@@ -146,7 +146,7 @@ pub fn default_top_level_menus_for_format(
     )
 }
 
-/// 按焦点文档格式、插件贡献与窗口实时运行态构造完整顶栏一级菜单（含勾选态、门禁与用户快捷键）。
+/// Construct a complete top-level menu based on the focus document format, plugin contributions, and real-time running state of the window (including selected states, gate controls, and user shortcuts).
 #[must_use]
 pub fn default_top_level_menus_with_state(
     strings: &I18nStrings,
@@ -165,7 +165,7 @@ pub fn default_top_level_menus_with_state(
     )
 }
 
-/// 按焦点文档格式、插件贡献、窗口运行态与禁用插件集合构造顶栏一级菜单。
+/// Construct the top-level menu by considering the focus document format, plugin contributions, window running state, and disabled plugins.
 #[must_use]
 pub fn default_top_level_menus_with_state_and_policy(
     strings: &I18nStrings,
@@ -239,7 +239,7 @@ pub(super) struct MenuBarRuntimeScalars {
     theme_appearance: ThemeAppearance,
 }
 
-/// 缓存本地化词条来源：有 `I18nManager` 时同时校验世代号与 `Arc` 地址（持有强引用杜绝 ABA 地址复用）。
+/// Cache localized entries: When there is `I18nManager`, both the generation number and `Arc` address are validated (strong references prevent ABA address reuse).
 pub(super) enum I18nCacheKey {
     FallbackEnUs(Arc<I18nStrings>),
     Managed {
@@ -283,7 +283,7 @@ impl I18nCacheKey {
     }
 }
 
-/// 默认菜单栏构建输入的精确记忆化键，避免每帧重复克隆快捷键表、禁用插件集合并重建全部菜单树。
+/// The default menu bar automatically memorizes the input shortcuts, preventing the need to repeatedly clone the shortcut table at each frame, disabling plugin collections, and reconstructing the entire menu tree.
 pub(super) struct MenuBarCacheKey {
     i18n: I18nCacheKey,
     recent_files: Vec<PathBuf>,
@@ -293,7 +293,7 @@ pub(super) struct MenuBarCacheKey {
     disabled_plugins: BTreeSet<String>,
 }
 
-/// 待比对的菜单栏实时输入借用视图；热路径命中时无需克隆 `shortcut_overrides` 与静态 `disabled_plugins`。
+/// The menu bar for comparison is updated in real time with the borrowed view; when the hot path is hit, there is no need to clone `shortcut_overrides` and static `disabled_plugins`.
 pub(super) struct MenuBarCacheInput<'a> {
     pub(super) i18n_manager: Option<&'a I18nManager>,
     pub(super) recent_files: &'a [PathBuf],
@@ -304,13 +304,13 @@ pub(super) struct MenuBarCacheInput<'a> {
     pub(super) disabled_plugins: &'a BTreeSet<String>,
 }
 
-/// 默认菜单重建时的禁用插件更新来源，动态来源直接移交所有权避免额外克隆。
+/// During the default menu reconstruction process, the use of plugin-based update sources is disabled. For dynamic sources, ownership is directly transferred to the relevant components to avoid unnecessary cloning efforts.
 pub(super) enum DisabledPluginsUpdate<'a> {
     Dynamic(BTreeSet<String>),
     Static(&'a BTreeSet<String>),
 }
 
-/// 缓存 miss 时一次性提交的输入载荷，避免多参数签名并复用已持有的堆分配。
+/// The input payload is committed once when a cache miss occurs, avoiding multiple parameter signatures and reusing already held heap allocations.
 pub(super) struct MenuBarCacheUpdate<'a> {
     pub(super) i18n_manager: Option<&'a I18nManager>,
     pub(super) recent_files: Vec<PathBuf>,
@@ -322,7 +322,7 @@ pub(super) struct MenuBarCacheUpdate<'a> {
 }
 
 impl MenuBarCacheKey {
-    /// 以精确值比较判断缓存是否仍然有效，消除哈希碰撞风险。
+    /// Compare with the exact value to determine whether the cache is still valid, thereby eliminating the risk of hash collisions.
     pub(super) fn matches(&self, input: &MenuBarCacheInput<'_>) -> bool {
         self.i18n.matches(input.i18n_manager)
             && self.recent_files.as_slice() == input.recent_files
@@ -337,7 +337,7 @@ impl MenuBarCacheKey {
             && self.disabled_plugins == *input.disabled_plugins
     }
 
-    /// 首次 miss 时捕获完整缓存快照（仅克隆仍为借用的配置表）。
+    /// Capture a complete cache snapshot during the first miss (only for configuration tables that are still borrowed after cloning).
     pub(super) fn from_update(update: MenuBarCacheUpdate<'_>) -> Self {
         let state = MenuBarRuntimeState {
             has_closed_tabs: update.scalars.has_closed_tabs,
@@ -361,7 +361,7 @@ impl MenuBarCacheKey {
         }
     }
 
-    /// 按需就地更新缓存快照，未变更的 `i18n` / `shortcut_overrides` / `disabled_plugins` 不触发额外克隆。
+    /// Update the cache snapshot on the fly as needed. Changes to `i18n` / `shortcut_overrides` / `disabled_plugins` will not trigger additional cloning.
     pub(super) fn update(&mut self, update: MenuBarCacheUpdate<'_>) {
         if !self.i18n.matches(update.i18n_manager) {
             self.i18n = I18nCacheKey::capture(update.i18n_manager);
@@ -389,7 +389,7 @@ impl MenuBarCacheKey {
         }
     }
 
-    /// 基于已更新的缓存快照直接重建默认顶层菜单，避免二次克隆运行时状态。
+    /// Rebuild the default top-level menu directly based on the updated cache snapshot, to avoid re-cloning the runtime state.
     pub(super) fn build_menus(&self) -> Vec<TopLevelMenu> {
         default_top_level_menus_with_state_and_policy(
             self.i18n.strings(),
@@ -402,7 +402,7 @@ impl MenuBarCacheKey {
     }
 }
 
-/// 读取不涉及堆分配的窗口级菜单运行态标量，供渲染热路径先比对缓存再决定是否克隆快捷键表。
+/// Read the window-level menu state scalars that do not involve heap allocation. This information is used for the rendering hot path to compare the cache first before deciding whether to clone the shortcut table.
 pub(super) fn collect_runtime_scalars(
     workbench: &WeakEntity<Workbench>,
     cx: &App,
@@ -427,7 +427,7 @@ pub(super) fn collect_runtime_scalars(
     scalars
 }
 
-/// 借用当前全局用户快捷键覆盖表引用，无覆盖或测试未初始化时返回空表引用避免堆分配。
+/// Borrow the current global user shortcut override table reference. Return an empty reference if there is no overwrite or the test has not been initialized, to avoid heap allocation.
 pub(super) fn borrow_shortcut_overrides(cx: &App) -> &BTreeMap<String, Vec<String>> {
     static EMPTY: BTreeMap<String, Vec<String>> = BTreeMap::new();
     cx.try_global::<ActiveShortcutOverrides>()

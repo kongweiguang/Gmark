@@ -1,9 +1,11 @@
 // @author kongweiguang
 
-//! 后台导出任务执行、目标路径规范化、覆盖确认规划与多页 Typst SVG 原子落盘。
+//! The background export task is executed, the target path is canonicalized, the overwrite confirmation is planned, and the multi-page Typst SVG data is persisted to disk.
 //!
-//! 本模块保持纯同步/无 UI 依赖，使导出路由、工作区根沙箱、`.txt` 选区纯文本、
-//! 覆盖检测与多页 SVG 取消清理均可在单元测试中确定性验证。
+//! This module operates in a pure synchronization mode without any UI dependencies. This allows for
+//! deterministic verification of actions such as exporting routes, the root sandbox of the
+//! workspace, the `.txt` selection in plain text, overwrite detection, and canceling cleanup for
+//! multi-page SVG files through unit testing.
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -32,7 +34,7 @@ pub(super) enum ExportKind {
 }
 
 impl ExportKind {
-    /// 将工作台导出命令映射为具体导出类型。
+    /// Map the workbench export command to specific export types.
     pub(super) fn from_command(command: &DocumentCommand) -> Option<Self> {
         match command {
             DocumentCommand::ExportHtml => Some(Self::Html),
@@ -46,7 +48,7 @@ impl ExportKind {
         }
     }
 
-    /// 依据文档主名与是否为纯文本载荷生成保存对话框默认文件名。
+    /// The default file name for the save dialog box is determined based on the document's main name and whether it contains plain-text payloads.
     pub(super) fn default_filename(self, stem: &str, plain_text: bool) -> String {
         match self {
             Self::Html => format!("{stem}.html"),
@@ -86,7 +88,7 @@ impl ExportKind {
         }
     }
 
-    /// 生成导出进度浮层与不支持提示使用的本地化标题。
+    /// Generate an overlay for the export progress, along with a localized heading indicating that the operation is not supported.
     pub(super) fn progress_label(
         self,
         strings: &crate::i18n::I18nStrings,
@@ -113,7 +115,7 @@ impl ExportKind {
     }
 }
 
-/// 补齐用户在保存对话框中省略的目标扩展名，同时保留已合法指定的扩展名（如选区导出 `.md` / `.txt`）。
+/// Complete the target extensions omitted by the user in the save dialog box, while retaining the legally specified extensions (such as selection export `.md` / `.txt`).
 pub(super) fn normalize_export_target_path(
     target_path: PathBuf,
     kind: ExportKind,
@@ -133,7 +135,7 @@ pub(super) fn normalize_export_target_path(
     PathBuf::from(os)
 }
 
-/// 当扩展名规范化改写了操作系统保存对话框返回的路径时，OS 不会为新路径弹窗确认覆盖，必须由宿主二次确认。
+/// When the file extension is canonicalized and the path returned by the operating system's save dialog box is changed, the OS will not pop up a window to confirm the overwrite; it requires secondary confirmation from the host.
 pub(super) fn needs_normalized_overwrite_confirmation(
     raw_path: &Path,
     normalized_path: &Path,
@@ -141,9 +143,9 @@ pub(super) fn needs_normalized_overwrite_confirmation(
     raw_path != normalized_path
 }
 
-/// 计算单页或多页 Typst SVG 导出的真实目标文件列表。
+/// Calculate the list of actual target files produced by exporting Typst SVG formats, either for a single page or multiple pages.
 ///
-/// 约定：单页直接写入 `target_path`；多页拆分为同目录下的 `<stem>-1.svg` .. `<stem>-N.svg`。
+/// Instructions: Write `target_path` directly onto a single page. For multiple pages, organize them in files named `<stem>-1.svg`..`<stem>-N.svg` within the same directory.
 pub(super) fn typst_svg_page_paths(target_path: &Path, page_count: usize) -> Vec<PathBuf> {
     if page_count == 0 {
         return Vec::new();
@@ -165,12 +167,12 @@ pub(super) fn typst_svg_page_paths(target_path: &Path, page_count: usize) -> Vec
         .collect()
 }
 
-/// 过滤出当前已存在于磁盘的目标路径列表，用于写入前触发覆盖确认。
+/// Filter out the list of target paths that already exist on the disk, to trigger an overwrite confirmation before writing.
 pub(super) fn existing_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
     paths.iter().filter(|path| path.exists()).cloned().collect()
 }
 
-/// 构造本地化的覆盖确认对话框文案（标题、详情、确认按钮、取消按钮）。
+/// Construct localized confirmation dialog boxes for overwrite (heading, details, confirm button, cancel button).
 pub(super) fn build_overwrite_prompt_text(
     existing: &[PathBuf],
     locale: ExportLocale,
@@ -216,7 +218,7 @@ pub(super) fn build_overwrite_prompt_text(
     }
 }
 
-/// 将实际落盘的路径列表格式化为完成通知展示文本，确保多页 SVG 准确汇报真实文件名与页数。
+/// Format the list of actual persist to disk paths into a notification display text, ensuring that multi-page SVG files accurately report the actual file names and page numbers.
 pub(super) fn format_export_completed_target(
     written_paths: &[PathBuf],
     locale: ExportLocale,
@@ -247,7 +249,7 @@ pub(super) fn format_export_completed_target(
     }
 }
 
-/// 构造缺失或无效导出模板回退为内置默认版式时的本地化非阻塞警告文案。
+/// Construct a fallback version of the export template when it is missing or invalid, using the localized non-block warning text that applies to the built-in default layout.
 pub(super) fn format_missing_template_warning(template_id: &str, locale: ExportLocale) -> String {
     match locale {
         ExportLocale::ZhCn => {
@@ -261,8 +263,9 @@ pub(super) fn format_missing_template_warning(template_id: &str, locale: ExportL
     }
 }
 
-/// 判断选区导出目标是否为不经渲染、直接落盘的纯文本/Markdown 扩展名，
-/// 供任务执行与模板回退提示共享同一判定规则。
+/// Determine whether the export target of the selection is a plain text/Markdown file that does not
+/// require rendering and is directly persisted to disk. This determination rule should be used for
+/// sharing the same rules for task execution and template fallback notifications.
 pub(super) fn is_plain_text_selection_target(kind: ExportKind, target_path: &Path) -> bool {
     kind == ExportKind::Selection
         && target_path
@@ -273,8 +276,9 @@ pub(super) fn is_plain_text_selection_target(kind: ExportKind, target_path: &Pat
             })
 }
 
-/// 统一构造携带 `base_path`、`allowed_root`、`paper_size`、`engine` 与已解析 `template` 的导出请求，
-/// 确保 HTML、Typst PDF/PNG、Browser PDF 与 `.typ` 源码导出共享完整选项。
+/// Unify the export requests that carry `base_path`, `allowed_root`, `paper_size`, `engine`, and
+/// the parsed `template`. Ensure that HTML, Typst PDF/PNG, Browser PDF, and `.typ` source code
+/// exports share complete options.
 fn build_markdown_export_request<'a>(
     markdown: &'a str,
     rendered_theme: &'a gmark_export::ExportTheme,
@@ -296,7 +300,7 @@ pub(super) fn export_engine_from_preference(preference: ExportEnginePreference) 
     }
 }
 
-/// 将配置域纸张尺寸枚举映射为导出域 `gmark_export::TypstPaperSize`。
+/// Map the enumeration of paper sizes in the configuration domain to the export domain `gmark_export::TypstPaperSize`.
 pub(super) fn typst_paper_size_from_config(size: ConfigTypstPaperSize) -> ExportTypstPaperSize {
     match size {
         ConfigTypstPaperSize::A4 => ExportTypstPaperSize::A4,
@@ -305,8 +309,10 @@ pub(super) fn typst_paper_size_from_config(size: ConfigTypstPaperSize) -> Export
     }
 }
 
-/// 仅当 Markdown 源文件确实位于当前打开的工作区根目录内时返回该工作区根作为 `allowed_root`；
-/// 外部独立文档返回 `None`，以免侧栏工作区根误杀外部文档自身的同目录本地图片与资源卡片。
+/// The workspace root is returned as `allowed_root` only when the Markdown source file is indeed
+/// located in the root directory of the currently opened workspace. For external independent
+/// documents, `None` is returned to prevent the sidebar workspace root from mistakenly affecting
+/// the local images and resource cards within the same directory as the external document.
 pub(super) fn resolve_markdown_export_allowed_root(
     source_path: Option<&Path>,
     workspace_root: Option<&Path>,
@@ -321,12 +327,12 @@ pub(super) fn resolve_markdown_export_allowed_root(
     canon_base.starts_with(&canon_ws).then(|| ws.to_path_buf())
 }
 
-/// 按沙箱模式解析原生 Typst 导出的允许根目录。
+/// Parse the root directory allowed by the native Typst output in sandbox mode.
 ///
-/// 安全约束：
-/// - 未命名文档（`main_path == None`）严格返回 `None`，绝不扩大沙箱权限；
-/// - `TypstSandboxMode::CurrentFileOnly` 严格返回 `None`，禁止所有外部本地文件读取（含同目录兄弟文件）；
-/// - `TypstSandboxMode::Workspace` 在主文件位于活动工作区内时开放该工作区根目录，以支持 `../` 模板与图片引用。
+/// Security restrictions:
+/// - Unnamed documents (`main_path == None`) will always return `None` as the result, and never allow any expansion of sandbox permissions.
+/// - `TypstSandboxMode::CurrentFileOnly` strictly returns `None`, preventing any access to external local files (including files in the same directory).
+/// - `TypstSandboxMode::Workspace` opens the root directory of the workspace when the main file is located in the active workspace, to support the reference of `../` templates and images.
 pub(super) fn resolve_typst_export_root(
     main_path: Option<&Path>,
     payload_root_dir: Option<&Path>,
@@ -351,7 +357,7 @@ pub(super) fn resolve_typst_export_root(
     }
 }
 
-/// 传给后台导出线程的借用内容载荷：区分 Markdown、原生 Typst（含同工作区未保存影子源码）与原样落盘的 UTF-8 纯文本。
+/// The content payload borrowed to the background export thread: distinguishes between Markdown, native Typst (including shadow source codes not saved in the same workspace), and plain UTF-8 text that remains on disk.
 #[derive(Clone, Copy)]
 pub(super) enum ExportContent<'a> {
     Markdown(&'a str),
@@ -364,7 +370,7 @@ pub(super) enum ExportContent<'a> {
     },
 }
 
-/// 后台导出阶段结果：除直接完成外，多页 SVG 在命中磁盘已有页文件时先回传 UI 线程征求覆盖确认。
+/// Backend export phase results: In addition to direct completion, for multi-page SVG files, if they match existing page files on the disk, the UI thread will be notified to request confirmation of overwriting.
 pub(super) enum ExportTaskOutcome {
     Completed(Vec<PathBuf>),
     NeedsSvgFanoutOverwrite {
@@ -373,9 +379,9 @@ pub(super) enum ExportTaskOutcome {
     },
 }
 
-/// 在后台线程落盘导出载荷（测试入口，默认遵循 `follow_editor_theme = false` 的纸张浅色主题）。
+/// Persist to disk the exported payload in the background thread (test entry, default follows `follow_editor_theme = false` for light-colored paper themes).
 #[cfg(test)]
-// 原因: 兼容既有单元测试签名；移除条件: 统一迁移至 ExportRequest 测试入口。
+// Reason: compatibility with existing unit test signatures; remove when migrated to the ExportRequest test entry point.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_export_task(
     kind: ExportKind,
@@ -400,9 +406,9 @@ pub(super) fn run_export_task(
     )
 }
 
-/// 兼容测试入口：直接执行导出并在遇到多页 SVG 冲突时由测试环境直接写盘。
+/// Compatibility testing entry: Directly execute the export process, and when conflicts occur between multiple pages of SVG files, the test environment will write the results to disk directly.
 #[cfg(test)]
-// 原因: 兼容既有单元测试签名；移除条件: 统一迁移至 execute_export_task_with_theme 测试入口。
+// Reason: compatibility with existing unit test signatures; remove when migrated to the execute_export_task_with_theme test entry point.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_export_task_with_theme(
     kind: ExportKind,
@@ -432,8 +438,8 @@ pub(super) fn run_export_task_with_theme(
     }
 }
 
-/// 在后台线程渲染并落盘，共享联网取消令牌以保证策略变化及时生效。
-// 原因: 后台导出线程需要同时接收载荷、已解析导出主题、路径、导出选项与取消标志；移除条件: 收敛为单请求结构时清理。
+/// It is rendered in the background thread and persisted to disk. The shared network cancel token is used to ensure that policy changes take effect promptly.
+// Reason: The background export thread needs to receive the payload, parsed exported themes, paths, export options, and cancel flags simultaneously. Condition for removal: Cleared when the structure becomes a single request-based structure.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn execute_export_task_with_theme(
     kind: ExportKind,
@@ -462,8 +468,10 @@ pub(super) fn execute_export_task_with_theme(
             root_dir,
             shadows,
         } => {
-            // 未命名 Typst 文档（main_path 为 None）或 CurrentFileOnly 沙箱（root_dir 为 None）
-            // 必须严格保持 effective_root 为 None，绝不静默回退到 main_path.parent() 放宽文件访问。
+            // Fallback documents that are not named (with main_path being None) or CurrentFileOnly
+            // sandboxes (with root_dir being None) must strictly maintain effective_root as None.
+            // They should never silently fall back to main_path.parent(), thereby relaxing file
+            // access restrictions.
             let effective_root = match main_path {
                 Some(_) => root_dir,
                 None => None,
@@ -664,8 +672,9 @@ pub(super) fn execute_export_task_with_theme(
     }
 }
 
-/// 将单页或多页 Typst SVG 导出结果原子落盘；每页写入前后均检查 `cancelled`，
-/// 若中途取消或写入失败，自动清理本次新建的部分页文件，避免残留残缺输出。
+/// Persist to disk the results of exporting single or multiple Typst SVGs. Check `cancelled` before
+/// and after writing each page. If cancellation or writing failure occurs, automatically clean up
+/// the partially created page files to avoid incomplete output.
 pub(super) fn write_typst_svg_pages_cancellable(
     target_path: &Path,
     pages: &[String],
@@ -703,7 +712,7 @@ fn cleanup_created_files(paths: &[PathBuf]) {
     }
 }
 
-/// 通过同目录临时文件落盘并原子替换目标路径，避免写入中断遗留半截导出文件。
+/// Persist to disk in the same directory and atomically replace the target path, to avoid leaving half-written export files after interruptions in writing.
 pub(super) fn write_file_atomic(target_path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let parent = target_path
         .parent()

@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! QuickOpen 过滤与统一打开回调、更新进度浮层 Elevated 材质与焦点稳定性、
-//! 标题栏/自绘菜单栏令牌消费与能力门禁集成测试。
+//! QuickOpen filters and unified opening callbacks, update progress overlay, Elevated material and
+//! focus stability, menu bar/token consumption, and integration testing of ability gate control.
 
 use crate::common;
 
@@ -135,7 +135,7 @@ fn quick_open_filters_with_text_input_routes_unified_callback_and_high_contrast(
     assert_eq!(requests[0].entry_point, OpenEntryPoint::WorkspaceTree);
     drop(requests);
 
-    // 验证 QuickOpenView 在真实 GPUI 窗口中完整渲染无 panic（覆盖 TextInput 与 SVG 显式着色）。
+    // Verify that the QuickOpenView is fully rendered in the actual GPUI window without any panics (overwriting TextInput and SVG explicit coloring).
     let (rendered_qo, qo_visual_cx) =
         cx.add_window_view(|window, cx| QuickOpenView::new(workbench.downgrade(), window, cx));
     qo_visual_cx.update(|window, cx| {
@@ -187,7 +187,7 @@ fn update_panel_uses_elevated_material_and_keeps_focus_stable_across_refreshes(
     });
     visual_cx.run_until_parked();
 
-    // 多次进度刷新期间，持久 FocusHandle 保持稳定聚焦不丢失。
+    // During multiple progress refreshes, the persistent FocusHandle remains focused without any loss of focus.
     for downloaded in [100_000_u64, 500_000, 950_000] {
         visual_cx.update(|window, cx| {
             panel.update(cx, |view, cx| {
@@ -310,7 +310,7 @@ fn titlebar_and_menu_bar_consume_workbench_tokens_and_focused_capabilities(
     visual_cx.run_until_parked();
 
     visual_cx.update(|window, cx| {
-        // 聚焦 Markdown：Edit 菜单下的 Find 与 Copy 可用，Format 因 Markdown 尚无格式化实现而诚实禁用。
+        // Focus on Markdown: The "Find" and "Copy" options are available under the "Edit" menu. The "Format" option is disabled due to the lack of a formatting mechanism for Markdown.
         menu_bar.read_with(cx, |bar, cx| {
             assert_eq!(bar.is_item_enabled(1, "menu.edit.find", cx), Some(true));
             assert_eq!(bar.is_item_enabled(1, "menu.edit.copy", cx), Some(true));
@@ -327,7 +327,7 @@ fn titlebar_and_menu_bar_consume_workbench_tokens_and_focused_capabilities(
             assert_eq!(bar.open_menu_index(), None);
         });
 
-        // 切换到只读 Image：Edit 菜单下 Format / Find / Save 全部动态禁用。
+        // Switch to read-only mode: All options under the "Edit" menu-Format, Find, and Save-are disabled.
         workbench.update(cx, |wb, cx| {
             wb.focus_pane(pane_img, window, cx).expect("focus img");
         });
@@ -344,7 +344,7 @@ fn titlebar_and_menu_bar_consume_workbench_tokens_and_focused_capabilities(
             assert!(!bar.activate_item(1, find_index, window, cx));
         });
 
-        // 切回 Markdown 并核对标题栏与菜单栏均严格消费 WorkbenchThemeTokens。
+        // Switch back to Markdown, and ensure that both the heading bar and the menu bar strictly use WorkbenchThemeTokens.
         workbench.update(cx, |wb, cx| {
             wb.focus_pane(pane_md, window, cx).expect("focus md");
         });

@@ -6,7 +6,7 @@ use crate::document_diff::{
 };
 use std::sync::Arc;
 
-/// 构造带稳定身份与路径的测试快照。
+/// Builds a test snapshot with stable identity and path.
 fn identity(path: &Path, len: u64, modified: u128, platform: &str) -> FileIdentity {
     FileIdentity {
         canonical_path: path.to_path_buf(),
@@ -16,13 +16,13 @@ fn identity(path: &Path, len: u64, modified: u128, platform: &str) -> FileIdenti
     }
 }
 
-/// 构造跨平台测试文档路径，避免在 Unix 上把反斜杠当作文件名字符。
+/// Builds cross-platform test document paths, avoiding backslashes being treated as file-name characters on Unix.
 fn fixture_path(name: &str) -> PathBuf {
     Path::new("docs").join(name)
 }
 
-/// 在两个修改块上构造完整外部冲突模型：本地为“本地一 / 保持 / 本地二”，
-/// 磁盘为“磁盘一 / 保持 / 磁盘二”，便于验证逐块动作只改对应范围。
+/// Builds a complete external-conflict model over two modification blocks: local is "local-one / keep / local-two",
+/// disk is "disk-one / keep / disk-two", making it easy to verify per-block actions only change their corresponding ranges.
 fn sample_model() -> (ConflictDiffModel, MergeTarget) {
     let document_id = DocumentId::new();
     let base_revision = DocumentRevision(7);
@@ -64,7 +64,7 @@ fn sample_model() -> (ConflictDiffModel, MergeTarget) {
     (model, target)
 }
 
-/// 构造同一文档的新捕获，使回归覆盖真实的修订更新而非只替换草稿文本。
+/// Builds a new capture of the same document so the regression covers real revision updates rather than just replacing draft text.
 fn recompare_capture(target: &MergeTarget, local: &str, disk: &str) -> (DiffCapture, DiffOutcome) {
     let revision = DocumentRevision(target.base_revision.0 + 1);
     let local_identity = identity(&fixture_path("note.md"), 101, 30, "local-new");
@@ -93,7 +93,7 @@ fn recompare_capture(target: &MergeTarget, local: &str, disk: &str) -> (DiffCapt
     (capture, outcome)
 }
 
-/// 手改与原稿在不同位置更新时，保存的新修订必须包含双方修改。
+/// When manual edits and upstream updates land in different positions, the saved new revision must include both sides' modifications.
 #[test]
 fn recompare_merges_independent_manual_and_original_edits() {
     let (mut model, target) = sample_model();
@@ -115,7 +115,7 @@ fn recompare_merges_independent_manual_and_original_edits() {
     assert_eq!(request.resolved_text, "draft-one\nkeep\nnew-original-two\n");
 }
 
-/// 通过选择磁盘块产生的草稿同样与原稿基线绑定，不能覆盖后续原稿输入。
+/// Drafts produced by selecting disk blocks likewise bind to the upstream baseline and must not overwrite subsequent upstream input.
 #[test]
 fn recompare_merges_independent_selected_block_and_original_edits() {
     let (mut model, target) = sample_model();
@@ -136,7 +136,7 @@ fn recompare_merges_independent_selected_block_and_original_edits() {
     assert_eq!(request.resolved_text, "disk-one\nkeep\nnew-original-two\n");
 }
 
-/// 同一位置修改无法自动判定取舍，必须保留旧草稿且禁止绑定新修订保存。
+/// Modifications at the same position cannot be auto-adjudicated; the old draft must be kept and binding a new revision for saving must be forbidden.
 #[test]
 fn recompare_rejects_overlapping_draft_and_original_edits() {
     let (mut model, target) = sample_model();
@@ -161,7 +161,7 @@ fn recompare_rejects_overlapping_draft_and_original_edits() {
     );
 }
 
-/// 复刻 QA4 的首行手改加原稿追加，不能把缺少追加内容的草稿写到新修订。
+/// Reproduces QA4's first-line manual edit plus upstream append; a draft missing the appended content must not be written to the new revision.
 #[test]
 fn recompare_preserves_the_qa4_original_append() {
     let (_, target) = sample_model();
@@ -200,7 +200,7 @@ fn recompare_preserves_the_qa4_original_append() {
     }
 }
 
-/// 重叠失败后重复重比、撤销/重做和捕获中再次变化均不得绕过旧基线。
+/// After an overlap failure, repeated re-comparison, undo/redo, and further mid-capture changes must not bypass the old baseline.
 #[test]
 fn conflicting_recompare_preserves_history_until_a_safe_retry() {
     let (mut model, target) = sample_model();
@@ -242,7 +242,7 @@ fn conflicting_recompare_preserves_history_until_a_safe_retry() {
     assert_eq!(request.resolved_text, changed);
 }
 
-/// 确认重置也只在新捕获有效后生效；错误、降级和途中失效都保留旧草稿。
+/// Confirm-reset also takes effect only after the new capture is valid; errors, degradation, and mid-flight invalidation all keep the old draft.
 #[test]
 fn confirmed_discard_requires_a_fresh_successful_capture() {
     let (mut model, target) = sample_model();
@@ -285,7 +285,7 @@ fn confirmed_discard_requires_a_fresh_successful_capture() {
     );
 }
 
-/// 初始状态保持本地原文为草稿，避免打开比较时意外改变原稿语义。
+/// The initial state keeps the local original text as the draft, avoiding accidental changes to upstream semantics when opening the comparison.
 #[test]
 fn fresh_model_starts_from_local_edit_and_keeps_blocks_aligned() {
     let (model, _) = sample_model();
@@ -305,7 +305,7 @@ fn fresh_model_starts_from_local_edit_and_keeps_blocks_aligned() {
     assert_eq!(model.title(false), "Compare · note.md");
 }
 
-/// 逐块动作只替换对应草稿范围；后续块范围随之准确平移，且可撤销/重做。
+/// Per-block actions only replace the corresponding draft range; subsequent block ranges shift accurately, and undo/redo works.
 #[test]
 fn block_actions_only_change_their_range_and_undo_redo() {
     let (mut model, _) = sample_model();
@@ -342,7 +342,7 @@ fn block_actions_only_change_their_range_and_undo_redo() {
     assert!(model.has_unsaved_draft());
     assert!(model.can_apply_block(1));
 
-    // 对第二个块执行“两者保留”：只替换其平移后的范围，不触碰第一个块的新文本。
+    // Applying "keep both" to the second block: only replaces its shifted range without touching the first block's new text.
     model
         .apply_block_choice(1, BlockChoice::KeepBoth)
         .expect("keep both second");
@@ -352,7 +352,7 @@ fn block_actions_only_change_their_range_and_undo_redo() {
         Some(BlockChoice::KeepBoth)
     );
 
-    // 撤销恢复第二个块，再次撤销恢复第一个块。
+    // Undo restores the second block; undoing again restores the first block.
     assert!(model.undo().is_some());
     assert_eq!(model.draft_text(), "disk-one\nkeep\nlocal-two\n");
     assert_eq!(
@@ -367,7 +367,7 @@ fn block_actions_only_change_their_range_and_undo_redo() {
     );
     assert!(!model.has_unsaved_draft());
 
-    // 重做两步恢复两块选择与范围。
+    // Redoing both steps restores both blocks' selections and ranges.
     assert!(model.redo().is_some());
     assert!(model.redo().is_some());
     assert_eq!(model.draft_text(), "disk-one\nkeep\nlocal-two\ndisk-two\n");
@@ -377,8 +377,8 @@ fn block_actions_only_change_their_range_and_undo_redo() {
     );
 }
 
-/// 直接手改重叠第一个块后，仅该块动作禁用；第二个块仍可动作且不会覆盖手改，
-/// 撤销手改后第一个块恢复可动作与原有范围。
+/// After manual edits overlapping the first block, only that block's actions are disabled; the second block can still act without overwriting the manual edits,
+/// and undoing the manual edit restores the first block's actionability and original range.
 #[test]
 fn manual_edit_disables_only_touched_block_and_preserves_text() {
     let (mut model, _) = sample_model();
@@ -386,7 +386,7 @@ fn manual_edit_disables_only_touched_block_and_preserves_text() {
         .block(0)
         .and_then(|b| b.draft_range.clone())
         .expect("range");
-    // 在第一个块中间插入“手写”。
+    // Insert manual text in the middle of the first block.
     let insert_at = first_range.start + "local".len();
     model
         .apply_user_edit(insert_at..insert_at, "手写")
@@ -400,14 +400,14 @@ fn manual_edit_disables_only_touched_block_and_preserves_text() {
         Err(ConflictDiffDraftError::BlockManuallyEdited)
     );
 
-    // 第二个块仍能按平移后的范围采用磁盘，且手写保留。
+    // The second block can still adopt disk content at its shifted range, with the manual text preserved.
     model
         .apply_block_choice(1, BlockChoice::KeepIncoming)
         .expect("second block stays actionable");
     assert_eq!(model.draft_text(), "local手写-one\nkeep\ndisk-two\n");
     assert!(model.draft_text().contains("手写"));
 
-    // 撤销两次回到原文，手改标记与第一个块可用性一起恢复。
+    // Undo twice back to the original text; the manual-edit marker and the first block's usability restore together.
     assert!(model.undo().is_some());
     assert!(model.undo().is_some());
     assert_eq!(model.draft_text(), "local-one\nkeep\nlocal-two\n");
@@ -416,7 +416,7 @@ fn manual_edit_disables_only_touched_block_and_preserves_text() {
     assert!(!model.has_unsaved_draft());
 }
 
-/// 把整段跨块删除后再重做应保持后续块范围有效，未受影响块仍能精确动作。
+/// Deleting an entire span across blocks and then redoing must keep subsequent block ranges valid, with unaffected blocks still acting precisely.
 #[test]
 fn cross_block_user_edit_touches_all_overlapping_blocks_and_keeps_later_blocks_usable() {
     let (mut model, _) = sample_model();
@@ -428,7 +428,7 @@ fn cross_block_user_edit_touches_all_overlapping_blocks_and_keeps_later_blocks_u
         .block(1)
         .and_then(|b| b.draft_range.clone())
         .expect("range");
-    // 删除从第一块末尾到第二块开头，跨越 keep 区域并触碰两块边界。
+    // Delete from the end of the first block to the start of the second, spanning the keep region and touching both block boundaries.
     let start = first.end.saturating_sub(2);
     let end = second.start + 2;
     model
@@ -453,13 +453,13 @@ fn cross_block_user_edit_touches_all_overlapping_blocks_and_keeps_later_blocks_u
     assert!(model.can_apply_block(1));
     assert!(model.redo().is_some());
     assert_eq!(model.draft_text(), edited);
-    // 重做后两块仍被手改保护，自动动作不能覆盖已删除后的文本。
+    // After redo, both blocks remain protected by the manual edit; automatic actions cannot overwrite the post-deletion text.
     assert!(model.block(0).is_some_and(|b| b.manually_edited));
     assert!(model.block(1).is_some_and(|b| b.manually_edited));
 }
 
-/// 保存中冻结编辑与二次保存；Failed 保留草稿可重试，Stale 标过期并禁用旧绑定操作，
-/// 重新比较刷新绑定同时保留用户草稿，但块动作因脱离基线而停用。
+/// Edits and repeated saves are frozen while saving; Failed keeps the draft for retry, Stale marks outdated and disables operations bound to the old binding,
+/// re-comparing refreshes the binding while keeping the user draft, but block actions are disabled because they are detached from the baseline.
 #[test]
 fn save_failure_and_stale_recompare_keep_draft_without_crossing_bindings() {
     let (mut model, target) = sample_model();
@@ -482,7 +482,7 @@ fn save_failure_and_stale_recompare_keep_draft_without_crossing_bindings() {
     assert_eq!(model.draft_text(), draft_before);
     assert!(model.has_unsaved_draft());
 
-    // 重新保存遇到 Stale：草稿保留，旧绑定禁用保存与块动作。
+    // Re-saving hits Stale: the draft is kept, and the old binding disables saving and block actions.
     let _ = model.begin_save().expect("retry save");
     model.finish_save_error(ConflictSaveError::Stale {
         message: "磁盘已变化".to_owned(),
@@ -497,7 +497,7 @@ fn save_failure_and_stale_recompare_keep_draft_without_crossing_bindings() {
         Err(ConflictDiffDraftError::StaleComparison)
     );
 
-    // 重新比较返回新绑定与新的本地快照：草稿仍保留，块动作脱离旧坐标。
+    // Re-comparing returns a new binding and a fresh local snapshot: the draft is still kept, with block actions detached from the old coordinates.
     let new_local = "local-one\nkeep\nlocal-two\n";
     let new_disk = "new-disk\nkeep\nlocal-two\n";
     let local_identity = identity(&fixture_path("note.md"), 101, 30, "local-new");

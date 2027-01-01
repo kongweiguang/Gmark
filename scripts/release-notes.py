@@ -16,12 +16,12 @@ import sys
 from pathlib import Path
 
 
-# 分节顺序同时决定公开页面的阅读顺序：先看新增能力，再看改善与修复。
+# Section order also decides the public page reading order: new capabilities first, then improvements and fixes.
 SECTION_ORDER = ("新功能", "改进", "修复")
 
-# 约定式提交类型到分节的映射。chore 和 release 只记录版本准备与仓库杂务，读者关心的
-# 变更在其它类型中；GMark 历史中实际使用过 polish 改善提交，因此显式归入改进，避免
-# 把用户可见的优化误判为未知类型而静默丢弃。
+# Mapping from conventional commit types to sections. chore and release only record version prep and repo chores; reader-relevant
+# changes live in other types. GMark history actually used polish improvement commits, so classify them explicitly as improvements to avoid
+# misjudging user-visible optimizations as unknown types and silently dropping them.
 CATEGORY_BY_TYPE = {
     "feat": "新功能",
     "fix": "修复",
@@ -36,12 +36,12 @@ CATEGORY_BY_TYPE = {
     "polish": "改进",
 }
 
-# 匹配 "type(scope)!: summary"。scope 与破坏性标记对发布页读者没有额外信息，只保留摘要。
+# Matches "type(scope)!: summary". Scope and breaking markers carry no extra information for release page readers, so only the summary is kept.
 SUBJECT_PATTERN = re.compile(
     r"^(?P<type>[a-z]+)(?:\([^)]*\))?!?:\s*(?P<summary>\S.*)$"
 )
 
-# 不符合约定式提交的标题无法判断类型，按改进收录，避免真实变更被静默丢弃。
+# Titles not matching conventional commits cannot be typed; file them as improvements so real changes are not silently dropped.
 FALLBACK_SECTION = "改进"
 
 DOWNLOAD_ITEMS = (
@@ -50,8 +50,8 @@ DOWNLOAD_ITEMS = (
     "Linux x64：使用 AppImage，或安装 DEB。",
 )
 
-# Gmark 的更新器、未签名安装包和许可证限制与 Kerminal 不同，必须保留自己的边界，
-# 不能直接复用相邻项目的下载或数据迁移文案。
+# Gmark's updater, unsigned installers, and license restrictions differ from Kerminal's, so its own boundaries must be kept;
+# the sibling project's download or data-migration copy must not be reused directly.
 STABLE_NOTICE_ITEMS = (
     "Gmark 在开始更新前会校验签名更新清单和安装包哈希。",
     "Windows 安装包当前未签名，可能触发 SmartScreen；macOS 构建未签名，首次打开需在“隐私与安全性”中手动允许。",
@@ -61,7 +61,7 @@ STABLE_NOTICE_ITEMS = (
     "Gmark 以 GPL-3.0-or-later 开源。",
 )
 
-# 预发布包用于验证安装与更新流程，不能套用正式版的自动更新承诺，避免误导用户。
+# Pre-release packages validate install and update flows; the stable version's auto-update promise must not be applied to them, avoiding misleading users.
 PRERELEASE_NOTICE_ITEMS = (
     "这是预发布测试版，仅用于验证安装与更新流程；升级前请备份重要文档。",
     "Gmark 在开始更新前会校验签名更新清单和安装包哈希。",

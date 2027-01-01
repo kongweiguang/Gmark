@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 标签拖拽载荷与悬浮预览视图（供同窗格重排与跨窗格 `PaneTree::move_tab` 共享）。
+//! Pane drag-and-drop load and hover preview view (shared for reflow in the same pane and `PaneTree::move_tab` across panes).
 
 use gmark_ui::{
     theme::{SurfaceKind, ThemeManager},
@@ -10,7 +10,7 @@ use gpui::*;
 
 use crate::pane_tree::{PaneId, TabId};
 
-/// 拖拽标签时传递的源窗格、标签标识与展示标题。
+/// The source pane, tag identifier, and display heading are transferred when dragging the tag.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabDragPayload {
     pub source_pane: PaneId,
@@ -18,7 +18,7 @@ pub struct TabDragPayload {
     pub title: SharedString,
 }
 
-/// 拖拽标签期间跟随光标呈现的极简半透明胶囊预览。
+/// A minimalistic, translucent preview appears along with the caret during the drag-and-drop of labels.
 pub(crate) struct TabDragPreview {
     pub(crate) title: SharedString,
 }

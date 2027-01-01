@@ -54,16 +54,16 @@ impl OpenCancellation {
     }
 }
 
-/// 后台经 `OpenRouter` 完成探测和单飞租约准备后的不可变载荷。
+/// Immutable payload after the background `OpenRouter` completes probing and single-flight lease preparation.
 ///
-/// 保持 `outcome` 及其持有的 `DocumentLease` 存活直至主线程完成 `Workbench` 挂载，
-/// 确保零重复读盘与零重复文件监视器。
+/// Keep `outcome` and its held `DocumentLease` alive until the main thread finishes `Workbench` mounting,
+/// ensuring zero duplicate disk reads and zero duplicate file watchers.
 pub(super) struct PreparedFileOpen {
     pub(super) path: PathBuf,
     pub(super) outcome: OpenRouteOutcome,
 }
 
-/// 在后台线程通过唯一 `OpenRouter` 执行格式解析、64 KiB 探测与单飞租约打开。
+/// Execute format resolution, 64 KiB probing, and single-flight lease opening through the unique `OpenRouter` on a background thread.
 pub(super) fn prepare_file_open(
     router: Arc<OpenRouter>,
     path: PathBuf,
@@ -76,7 +76,7 @@ pub(super) fn prepare_file_open(
     Ok(PreparedFileOpen { path, outcome })
 }
 
-/// 构造 `OpenFailurePluginFactory` 可直接识别的 `plugin_disabled` 恢复请求。
+/// Construct a `plugin_disabled` recovery request that `OpenFailurePluginFactory` can directly recognize.
 pub(super) fn plugin_disabled_request_for_path(
     path: Option<PathBuf>,
     recovery_id: Option<uuid::Uuid>,
@@ -114,7 +114,7 @@ pub(super) fn plugin_disabled_request_for_path(
     }
 }
 
-/// 按最新 `OpenRouter` 运行态策略重校验任意已构造的打开请求，覆盖全部可选插件（Media / PDF / Typst / Structured）。
+/// Re-validate any constructed open request against the latest `OpenRouter` runtime policy, covering all optional plugins (Media / PDF / Typst / Structured).
 pub(super) fn enforce_live_plugin_policy(
     mut request: DocumentOpenRequest,
     router: &OpenRouter,
@@ -154,7 +154,7 @@ fn plugin_id_for_format_hint(format_id: &FormatId) -> &'static str {
     }
 }
 
-/// 构造携带明确失败分类与原因的 `FormatId::OPEN_FAILURE` 请求，统一走插件工厂注册表创建。
+/// Construct a `FormatId::OPEN_FAILURE` request carrying an explicit failure category and reason, uniformly created through the plugin factory registry.
 pub(super) fn build_open_failure_request(
     path: PathBuf,
     kind: OpenFailureKind,
@@ -173,7 +173,7 @@ pub(super) fn build_open_failure_request(
     }
 }
 
-/// 经 `PluginFactoryRegistry` 创建 `OpenFailure` 标签页，杜绝直接构造 `MediaPluginFactory` 绕过注册表。
+/// Create the `OpenFailure` tab through `PluginFactoryRegistry`, preventing direct construction of `MediaPluginFactory` from bypassing the registry.
 pub(super) fn create_open_failure_via_registry(
     factories: &PluginFactoryRegistry,
     path: PathBuf,
@@ -188,7 +188,7 @@ pub(super) fn create_open_failure_via_registry(
     factories.create_item(request, window, cx)
 }
 
-/// 在不消耗 `OpenRouteOutcome`（保留内部 `DocumentLease`）的前提下将其翻译为精确的 `DocumentOpenRequest`。
+/// Translate `OpenRouteOutcome` into an exact `DocumentOpenRequest` without consuming it (preserving its internal `DocumentLease`).
 pub(super) fn request_from_open_route_ref(
     outcome: &OpenRouteOutcome,
     entry_point: OpenEntryPoint,
@@ -301,7 +301,7 @@ pub(super) fn request_from_open_route_ref(
     }
 }
 
-/// 将崩溃恢复日志挂载到任意基于 `SharedSourceDocument` 的视图并注册恢复守卫。
+/// Mount a crash-recovery journal onto any `SharedSourceDocument`-based view and register the recovery guard.
 pub(super) fn attach_resumed_source_journal(
     doc: &SharedSourceDocument,
     recovery_dir: Option<PathBuf>,
@@ -325,10 +325,10 @@ pub(super) fn attach_resumed_source_journal(
     Ok(())
 }
 
-/// 将后台准备完成的单个 `OpenRouteOutcome` 统一经 `PluginFactoryRegistry` 挂载到焦点窗格。
+/// Mount a single background-prepared `OpenRouteOutcome` onto the focused pane uniformly through `PluginFactoryRegistry`.
 ///
-/// 保持 `outcome` 及其持有的 `DocumentLease` 存活直至 `open_document` 完成后再释放，
-/// 同时对可选媒体插件执行启停策略二次校验，杜绝直接构造工厂绕过策略。
+/// Keep `outcome` and its held `DocumentLease` alive until `open_document` completes, then release them,
+/// while re-checking enable/disable policy for optional media plugins, preventing direct factory construction from bypassing policy.
 pub(super) fn mount_prepared_file_outcome(
     wb: &mut Workbench,
     outcome: OpenRouteOutcome,
@@ -340,7 +340,7 @@ pub(super) fn mount_prepared_file_outcome(
     let router = wire_composition.open_router();
     let mut request = request_from_open_route_ref(&outcome, OpenEntryPoint::NewWindow, None, None);
 
-    // 统一按最新策略重校验全部可选插件（Media / PDF / Typst / Structured），消除异步准备与挂载竞态。
+    // Uniformly re-validate all optional plugins (Media / PDF / Typst / Structured) against the latest policy, eliminating async preparation vs. mounting races.
     request = enforce_live_plugin_policy(request, router.as_ref());
 
     let is_failure_request = request.format_id == FormatId::OPEN_FAILURE;
@@ -364,11 +364,11 @@ pub(super) fn mount_prepared_file_outcome(
             eprintln!("failed to mount open-failure tab via registry: {fallback_error:#}");
         }
     }
-    // 保持 `outcome` 在 `open_document` 完成后再释放，确保 `DocumentService` 命中 Reused。
+    // Keep `outcome` alive until `open_document` completes, ensuring `DocumentService` hits Reused.
     drop(outcome);
 }
 
-/// 根据 `OpenRouter` 插件策略构建崩溃恢复视图项，覆盖 Typst / SVG / Markdown / Structured / Source。
+/// Build a crash-recovery view item according to `OpenRouter` plugin policy, covering Typst / SVG / Markdown / Structured / Source.
 pub(super) fn build_recovered_item(
     prepared: super::open::PreparedRecoveredDocument,
     composition: &DesktopComposition,
@@ -389,8 +389,8 @@ pub(super) fn build_recovered_item(
     let text_encoding = shared.text_encoding;
     let lease = shared.lease;
     let handle = lease.handle();
-    // 崩溃恢复统一经 ResidentMarkdownSource 进入运行时，这里按日志真实格式重绑定，
-    // 避免 JSON/CSV/Typst/SVG 恢复后底层 Controller 长期停留在 Markdown profile 与视图集合。
+    // Crash recovery uniformly enters the runtime via ResidentMarkdownSource; rebind here according to the journal's actual format,
+    // avoiding the underlying Controller staying in the Markdown profile and view set long after JSON/CSV/Typst/SVG recovery.
     if handle.is_resident() && format_id != FormatId::MARKDOWN {
         handle
             .rebind_resident_format(format_id.clone())
@@ -563,9 +563,9 @@ pub(super) fn build_recovered_item(
     Ok(SourcePaneItemHandle::new(item_id, format_id, surface, options).into_any())
 }
 
-/// 在 GPUI 主线程消费 `OpenRouteOutcome` 并挂载至新建 `Workbench` 窗口。
+/// Consume `OpenRouteOutcome` on the GPUI main thread and mount it into a newly created `Workbench` window.
 ///
-/// 返回 `Ok(true)` 表示文档正常打开（应记入最近文件），`Ok(false)` 表示以失败占位页打开。
+/// Returns `Ok(true)` when the document opened normally (should be added to recent files), `Ok(false)` when opened as a failure placeholder.
 pub(super) fn install_prepared_file_open(
     cx: &mut App,
     prepared: PreparedFileOpen,

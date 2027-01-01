@@ -1,10 +1,11 @@
 // @author kongweiguang
 
-//! 差异对比的接入场景、宿主桥接与可交互审阅状态。
+//! Diff-comparison entry scenarios, host bridging, and the interactive review state.
 //!
-//! 该层只保存不可变快照引用、块选择与目标/写入门禁状态，不直接触碰 GPUI 或文件系统；
-//! 后台磁盘读取与共享文档事务由宿主通过 `DocumentDiffHost` 完成，确保三种场景复用同一
-//! 套块选择、单事务确认与落盘前二次校验约束。
+//! This layer only holds immutable snapshot references, block choices, and target/write gating state;
+//! it never touches GPUI or the filesystem directly. Background disk reads and shared-document
+//! transactions are performed by the host through `DocumentDiffHost`, ensuring all three scenarios
+//! share the same block-choice, single-transaction confirmation, and pre-write double-check constraints.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,7 +19,7 @@ use super::{
     MergePlan, MergeTarget, TargetObservation,
 };
 
-/// 判断某块当前选择是否会产生最小编辑；用于无需整文预览即可驱动按钮状态。
+/// Determines whether a block's current choice produces a minimal edit; drives button state without needing a full-text preview.
 fn block_choice_has_edit(block: &DiffBlock, choice: BlockChoice, result: &DiffResult) -> bool {
     if choice == BlockChoice::KeepLocal {
         return false;
@@ -50,18 +51,18 @@ fn block_choice_has_edit(block: &DiffBlock, choice: BlockChoice, result: &DiffRe
     }
 }
 
-/// 触发差异对比的业务场景；三者共享同一差异模型与合并确认约束。
+/// Business scenarios that trigger a diff comparison; all three share the same diff model and merge-confirmation constraints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiffScenario {
-    /// 本地共享文档与磁盘外部版本冲突。
+    /// Local shared document conflicts with the external on-disk version.
     ExternalConflict,
-    /// 崩溃恢复内容与原磁盘文件对比。
+    /// Crash-recovery content compared against the original disk file.
     RecoveryComparison,
-    /// 两个普通文本或 Markdown 文件对比。
+    /// Comparison of two ordinary text or Markdown files.
     FileComparison,
 }
 
-/// 宿主对超预算输入的只读摘要；正文只保留首个有界摘录，不把整份超大文本读入内存。
+/// Host's read-only summary of over-budget input; the body keeps only the first bounded excerpt instead of loading the entire oversized text into memory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OversizeSummary {
     pub old_bytes: u64,
@@ -74,7 +75,7 @@ pub struct OversizeSummary {
     pub new_truncated: bool,
 }
 
-/// 宿主捕获的差异上下文；共享场景必须携带同一时刻的文档目标绑定。
+/// Diff context captured by the host; shared scenarios must carry the document target binding from the same instant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiffCapture {
     pub scenario: DiffScenario,
@@ -83,11 +84,11 @@ pub struct DiffCapture {
     pub old: DiffSnapshot,
     pub new: DiffSnapshot,
     pub target: Option<MergeTarget>,
-    /// 输入超过差异字节预算时由宿主给出的有界摘要，存在时跳过全量差异计算。
+    /// Bounded summary provided by the host when input exceeds the diff byte budget; when present, full diff computation is skipped.
     pub oversize: Option<OversizeSummary>,
 }
 
-/// 最终落盘绑定错误：`SourceChanged` 表示磁盘目标身份已变化，必须刷新重新确认。
+/// Final write-to-disk binding error: `SourceChanged` means the disk target identity has changed and must be refreshed and re-confirmed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BoundWriteError {
     SourceChanged,
@@ -95,7 +96,7 @@ pub enum BoundWriteError {
 }
 
 impl std::fmt::Display for BoundWriteError {
-    /// 提供稳定可读的拒绝原因，便于界面区分目标变化与其它写入失败。
+    /// Provides a stable readable rejection reason, letting the UI distinguish target changes from other write failures.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::SourceChanged => formatter.write_str("磁盘目标在写入前已变化"),
@@ -106,7 +107,7 @@ impl std::fmt::Display for BoundWriteError {
 
 impl std::error::Error for BoundWriteError {}
 
-/// 由宿主超限摘要构造只读降级结果；正文为空但保留快照身份与目标元数据。
+/// Builds a read-only degraded outcome from the host's oversize summary; the body is empty but snapshot identity and target metadata are preserved.
 pub fn degraded_oversize_outcome(capture: &DiffCapture) -> Option<DiffOutcome> {
     let oversize = capture.oversize.as_ref()?;
     let summary = DiffSummary {
@@ -139,53 +140,53 @@ pub fn degraded_oversize_outcome(capture: &DiffCapture) -> Option<DiffOutcome> {
 }
 
 impl DiffCapture {
-    /// 共享场景只有同时绑定文档目标时才允许生成写回事务，普通文件对比只读合并。
+    /// Shared scenarios may only produce write-back transactions when a document target is also bound; plain file comparisons merge read-only.
     pub fn is_shared_document(&self) -> bool {
         self.document_id.is_some() && self.target.is_some()
     }
 }
 
-/// 宿主桥接：读取快照/磁盘身份并应用合并事务，使 workbench 不依赖具体后端与插件实现。
+/// Host bridge: reads snapshot/disk identities and applies merge transactions, keeping the workbench independent of concrete backends and plugin implementations.
 pub trait DocumentDiffHost: Send + Sync {
-    /// 捕获本地共享快照与当前磁盘快照；两者必须使用同一路径与读取时刻身份。
+    /// Captures the local shared snapshot and the current disk snapshot; both must use the same path and read-time identity.
     fn capture_external_conflict(
         &self,
         document_id: DocumentId,
         path: &Path,
     ) -> Result<DiffCapture, String>;
 
-    /// 取出待处理的崩溃恢复对比种子；无种子或原文件不可读时返回 `None`。
+    /// Takes the pending crash-recovery comparison seed; returns `None` when no seed exists or the original file is unreadable.
     fn capture_recovery_conflict(
         &self,
         document_id: DocumentId,
     ) -> Result<Option<DiffCapture>, String>;
 
-    /// 读取两个普通文件作为对比快照；无共享目标绑定。
+    /// Reads two ordinary files as comparison snapshots; no shared target binding.
     fn capture_files(&self, left: &Path, right: &Path) -> Result<DiffCapture, String>;
 
-    /// 判断指定文档是否存在待处理的恢复对比种子，避免普通打开触发无谓后台探测。
+    /// Returns whether the given document has a pending recovery comparison seed, avoiding pointless background probing on ordinary opens.
     fn has_recovery_seed(&self, _document_id: DocumentId) -> bool {
         false
     }
 
-    /// 文档已保存、丢弃或关闭后清除恢复对比种子与路由，避免同一 `DocumentId` 重新挂载时重复弹窗。
+    /// Clears the recovery comparison seed and routing after a document is saved, discarded, or closed, avoiding repeated popups when the same `DocumentId` is remounted.
     fn forget_document(&self, _document_id: DocumentId) {}
 
-    /// 重新观察共享文档修订、路径与磁盘身份，用于确认前与落盘前双检。
+    /// Re-observes the shared document revision, path, and disk identity, used for the double-check before confirmation and before writing to disk.
     fn observe_target(
         &self,
         document_id: DocumentId,
         path: &Path,
     ) -> Result<TargetObservation, String>;
 
-    /// 通过共享文档 Controller 应用单个合并事务并返回实际新修订。
+    /// Applies a single merge transaction through the shared document Controller and returns the actual new revision.
     fn apply_merge_transaction(
         &self,
         document_id: DocumentId,
         transaction: &Transaction,
     ) -> Result<DocumentRevision, String>;
 
-    /// 以预期修订和已确认磁盘身份绑定的原子覆盖写入；目标或修订变化时必须拒绝。
+    /// Atomic overwrite write bound to the expected revision and the confirmed disk identity; must reject if the target or revision has changed.
     fn write_bound_overwrite(
         &self,
         document_id: DocumentId,
@@ -195,7 +196,7 @@ pub trait DocumentDiffHost: Send + Sync {
     ) -> Result<(), BoundWriteError>;
 }
 
-/// 可交互差异审阅状态：默认所有块保留本地，任何写入必须显式确认后才生效。
+/// Interactive diff review state: all blocks default to keeping local, and any write takes effect only after explicit confirmation.
 #[derive(Clone, Debug)]
 pub struct DiffReview {
     capture: DiffCapture,
@@ -211,14 +212,14 @@ pub struct DiffReview {
 }
 
 impl DiffReview {
-    /// 以捕获上下文和差异结果初始化审阅；默认 `KeepLocal` 避免初始预览误覆盖本地内容。
+    /// Initializes the review from the capture context and diff outcome; defaults to `KeepLocal` so the initial preview cannot overwrite local content by mistake.
     pub fn new(capture: DiffCapture, outcome: DiffOutcome) -> Self {
         let block_count = outcome.complete().map_or(0, |result| result.blocks().len());
         let choices = vec![BlockChoice::KeepLocal; block_count];
         let active = outcome
             .complete()
             .and_then(|result| result.next_change(None));
-        // 默认全保留本地时不预先生成整文预览，避免打开大文档冲突即复制整份正文。
+        // Do not pre-generate a full-text preview while everything defaults to keep-local, avoiding copying the entire body as soon as a large document conflict opens.
         Self {
             capture,
             outcome,
@@ -233,49 +234,49 @@ impl DiffReview {
         }
     }
 
-    /// 返回捕获上下文（快照、场景与目标绑定）。
+    /// Returns the capture context (snapshots, scenario, and target binding).
     pub fn capture(&self) -> &DiffCapture {
         &self.capture
     }
 
-    /// 返回当前场景。
+    /// Returns the current scenario.
     pub fn scenario(&self) -> DiffScenario {
         self.capture.scenario
     }
 
-    /// 返回完整或降级差异结果。
+    /// Returns the complete or degraded diff outcome.
     pub fn outcome(&self) -> &DiffOutcome {
         &self.outcome
     }
 
-    /// 降级结果只能只读查看，不能选择块或生成事务。
+    /// Degraded outcomes are view-only: blocks cannot be chosen and no transaction can be generated.
     pub fn is_readonly(&self) -> bool {
         self.outcome.is_readonly()
     }
 
-    /// 返回完整结果中的差异块数量；降级或错误结果返回 0。
+    /// Returns the number of diff blocks in a complete outcome; degraded or error outcomes return 0.
     pub fn block_count(&self) -> usize {
         self.blocks().len()
     }
 
-    /// 返回差异块列表；降级结果返回空切片。
+    /// Returns the diff block list; degraded outcomes return an empty slice.
     pub fn blocks(&self) -> &[DiffBlock] {
         self.outcome
             .complete()
             .map_or(&[][..], |result| result.blocks())
     }
 
-    /// 返回当前活动块索引，供导航与高亮。
+    /// Returns the active block index for navigation and highlighting.
     pub fn active_index(&self) -> Option<usize> {
         self.active
     }
 
-    /// 返回当前活动块。
+    /// Returns the current active block.
     pub fn active_block(&self) -> Option<&DiffBlock> {
         self.active.and_then(|index| self.blocks().get(index))
     }
 
-    /// 选中指定差异块；越界或降级结果返回 false。
+    /// Selects the given diff block; out-of-range indexes or degraded outcomes return false.
     pub fn select_block(&mut self, index: usize) -> bool {
         if self.outcome.is_readonly() || index >= self.blocks().len() {
             return false;
@@ -284,7 +285,7 @@ impl DiffReview {
         true
     }
 
-    /// 导航到下一差异块；到末尾返回 None，不隐式回绕。
+    /// Navigates to the next diff block; returns None at the end without implicitly wrapping.
     pub fn next_block(&mut self) -> Option<usize> {
         let result = self.outcome.complete()?;
         let next = result.next_change(self.active)?;
@@ -292,7 +293,7 @@ impl DiffReview {
         Some(next)
     }
 
-    /// 导航到上一差异块；到开头返回 None，不隐式回绕。
+    /// Navigates to the previous diff block; returns None at the start without implicitly wrapping.
     pub fn previous_block(&mut self) -> Option<usize> {
         let result = self.outcome.complete()?;
         let previous = result.previous_change(self.active)?;
@@ -300,17 +301,17 @@ impl DiffReview {
         Some(previous)
     }
 
-    /// 返回指定块的选择；越界返回 None。
+    /// Returns the choice of the given block; out-of-range indexes return None.
     pub fn choice(&self, index: usize) -> Option<BlockChoice> {
         self.choices.get(index).copied()
     }
 
-    /// 返回所有块的当前选择，供界面和预览核对。
+    /// Returns the current choices of all blocks, for the UI and preview cross-checking.
     pub fn choices(&self) -> &[BlockChoice] {
         &self.choices
     }
 
-    /// 修改指定块选择并标记预览待生成；只读、已应用、越界或失效后拒绝修改。
+    /// Changes a block's choice and marks the preview as pending; rejects modification when read-only, already applied, out of range, or invalidated.
     pub fn set_choice(&mut self, index: usize, choice: BlockChoice) -> bool {
         if self.outcome.is_readonly()
             || self.applied.is_some()
@@ -329,19 +330,19 @@ impl DiffReview {
         true
     }
 
-    /// 清除已安装预览及其绑定的选择，下一次安装必须匹配新的选择快照。
+    /// Clears the installed preview and its bound choices; the next installation must match the new choice snapshot.
     fn clear_preview_state(&mut self) {
         self.draft = None;
         self.draft_error = None;
         self.preview_choices = None;
     }
 
-    /// 返回是否有待完成的合并预览；期间应用/另存为必须等待或取消。
+    /// Returns whether a merge preview is pending; apply/save-as must wait or cancel during that time.
     pub fn is_preview_pending(&self) -> bool {
         self.preview_pending
     }
 
-    /// 安装后台预览结果；仅当选择快照与当前选择完全一致时生效，迟到/取消结果不得覆盖。
+    /// Installs a background preview result; takes effect only when the choice snapshot exactly matches the current choices — late or cancelled results must not overwrite.
     pub fn install_preview(
         &mut self,
         choices: &[BlockChoice],
@@ -369,7 +370,7 @@ impl DiffReview {
         true
     }
 
-    /// 修改当前活动块选择，减少界面重复传递索引；预览由调用方在后台生成后安装。
+    /// Changes the active block's choice, saving the UI from repeatedly passing the index; the preview is generated in the background and installed by the caller.
     pub fn set_active_choice(&mut self, choice: BlockChoice) -> bool {
         let Some(index) = self.active else {
             return false;
@@ -377,22 +378,22 @@ impl DiffReview {
         self.set_choice(index, choice)
     }
 
-    /// 返回当前保守合并预览；尚未生成、降级或预览失败时为 None。
+    /// Returns the current conservative merge preview; None when not yet generated, degraded, or the preview failed.
     pub fn draft(&self) -> Option<&MergeDraft> {
         self.draft.as_deref()
     }
 
-    /// 返回当前预览错误（若有）。
+    /// Returns the current preview error (if any).
     pub fn draft_error(&self) -> Option<&MergeError> {
         self.draft_error.as_ref()
     }
 
-    /// 返回待确认合并文本，供界面在应用前展示。
+    /// Returns the merge text pending confirmation, for the UI to display before applying.
     pub fn preview_text(&self) -> Option<&str> {
         self.draft.as_ref().map(|draft| draft.merged_text.as_str())
     }
 
-    /// 是否存在实际待写回差异；不依赖整文预览，选择变化后仍可立即判断。
+    /// Whether there are actual differences pending write-back; does not depend on the full-text preview, so it can be answered immediately after a choice changes.
     pub fn has_changes(&self) -> bool {
         let Some(result) = self.outcome.complete() else {
             return false;
@@ -404,34 +405,34 @@ impl DiffReview {
             .any(|(block, choice)| block_choice_has_edit(block, choice, result))
     }
 
-    /// 返回已经成功应用并绑定修订的落盘门禁状态。
+    /// Returns the write-to-disk gating state of a successfully applied merge bound to its revision.
     pub fn applied(&self) -> Option<&AppliedMerge> {
         self.applied.as_ref()
     }
 
-    /// 是否已应用合并事务；应用后选择被锁定，只允许落盘/另存为/取消。
+    /// Whether the merge transaction has been applied; after applying, choices are locked and only write-to-disk/save-as/cancel remain.
     pub fn is_applied(&self) -> bool {
         self.applied.is_some()
     }
 
-    /// 目标是否曾变化导致旧确认失效；失效后必须由宿主重新捕获快照刷新审阅。
+    /// Whether the target ever changed, invalidating the old confirmation; after invalidation the host must re-capture snapshots to refresh the review.
     pub fn is_invalidated(&self) -> bool {
         self.invalidated
     }
 
-    /// 两份快照是否无差异（用于恢复对比自动打开时静默跳过）。
+    /// Whether the two snapshots are identical (used to silently skip auto-opening recovery comparisons).
     pub fn is_identical(&self) -> bool {
         self.outcome
             .complete()
             .is_some_and(DiffResult::is_identical)
     }
 
-    /// 返回共享文档目标绑定（普通文件对比为 None）。
+    /// Returns the shared document target binding (None for plain file comparisons).
     pub fn target(&self) -> Option<&MergeTarget> {
         self.capture.target.as_ref()
     }
 
-    /// 确认前复核目标并生成唯一事务；目标变化会永久失效当前审阅直到刷新。
+    /// Re-checks the target before confirmation and generates the single transaction; a target change permanently invalidates the current review until refreshed.
     pub fn confirm_merge(
         &mut self,
         observation: &TargetObservation,
@@ -481,7 +482,7 @@ impl DiffReview {
         }
     }
 
-    /// 在共享文档成功应用事务后绑定精确的新修订；无变化选择不接受伪造的“已应用”状态。
+    /// Binds the exact new revision after the transaction is successfully applied to the shared document; a no-change choice must not accept a forged "applied" state.
     pub fn mark_applied(
         &mut self,
         confirmed: ConfirmedMerge,
@@ -504,7 +505,7 @@ impl DiffReview {
         Ok(())
     }
 
-    /// 确认后与落盘前复用同一目标复核；已合并走精确修订门禁，显式覆盖走基线修订门禁。
+    /// Reuses the same target re-check between confirmation and writing to disk; an already-merged state uses the exact-revision gate, an explicit overwrite uses the baseline-revision gate.
     pub fn validate_before_disk_write(
         &mut self,
         observation: &TargetObservation,

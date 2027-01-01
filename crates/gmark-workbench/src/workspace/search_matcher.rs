@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 工作区全文检索与跨文件替换共享的编译匹配器与预览高亮切片器。
+//! Compiled matcher and preview-highlight slicer shared by workspace full-text search and cross-file replace.
 //!
-//! 统一通过 `regex::RegexBuilder` 执行大小写、全词与正则匹配，保证 UTF-8 字节区间与原文 1:1 对齐，
-//! 彻底避免 `to_lowercase()` 在 Unicode 大小写折叠下造成字节/字符偏移漂移。
+//! Matching (case sensitivity, whole word, regex) is uniformly performed through `regex::RegexBuilder`, keeping UTF-8 byte ranges 1:1 aligned with the original text,
+//! and completely avoiding byte/character offset drift caused by `to_lowercase()` under Unicode case folding.
 
 use std::ops::Range;
 
@@ -11,15 +11,15 @@ use regex::{Regex, RegexBuilder};
 
 use super::search::WorkspaceSearchOptions;
 
-/// 二进制文件嗅探窗口大小（前 8 KiB 包含 NUL 字节即视为二进制跳过）。
+/// Binary file sniffing window size (a NUL byte within the first 8 KiB means the file is treated as binary and skipped).
 pub(super) const BINARY_SNIFF_BYTES: usize = 8 * 1024;
-/// Regex 编译体积上限，防止恶意或病态表达式耗尽内存。
+/// Regex compilation size limit, preventing malicious or pathological expressions from exhausting memory.
 const SEARCH_REGEX_SIZE_LIMIT: usize = 4 * 1024 * 1024;
 const PREVIEW_MAX_COLS: usize = 140;
 const PREVIEW_CONTEXT_BEFORE_COLS: usize = 10;
 const PREVIEW_MAX_LEAD_COLS: usize = 14;
 
-/// 检索与跨文件替换共享的编译后匹配器，保证大小写、全词与正则语义严格一致。
+/// Compiled matcher shared by search and cross-file replace, guaranteeing strictly consistent case, whole-word, and regex semantics.
 pub(super) struct CompiledSearchMatcher {
     regex: Regex,
     use_captures: bool,
@@ -27,7 +27,7 @@ pub(super) struct CompiledSearchMatcher {
 }
 
 impl CompiledSearchMatcher {
-    /// 按搜索选项编译匹配器；正则语法错误时返回可读错误文案。
+    /// Compiles the matcher according to the search options; returns a readable error message on regex syntax errors.
     pub(super) fn compile(query: &str, options: &WorkspaceSearchOptions) -> Result<Self, String> {
         if query.is_empty() {
             return Err("search query must not be empty".to_owned());
@@ -65,7 +65,7 @@ impl CompiledSearchMatcher {
         }
     }
 
-    /// 在 UTF-8 文本中流式统计全部非空命中数，避免预分配大规模 `Range` 向量并保证与替换数一致。
+    /// Streams a count of all non-empty hits in UTF-8 text, avoiding pre-allocation of large `Range` vectors and staying consistent with the replace count.
     pub(super) fn count_matches(&self, text: &str) -> usize {
         let mut count = 0usize;
         let mut cursor = 0usize;
@@ -89,7 +89,7 @@ impl CompiledSearchMatcher {
         count
     }
 
-    /// 在 UTF-8 文本中查找全部非空命中字节区间（受 `max_matches` 上限保护）。
+    /// Finds all non-empty hit byte ranges in UTF-8 text (bounded by `max_matches`).
     pub(super) fn find_ranges(&self, text: &str, max_matches: usize) -> Vec<Range<usize>> {
         let mut ranges = Vec::new();
         let mut cursor = 0usize;
@@ -113,7 +113,7 @@ impl CompiledSearchMatcher {
         ranges
     }
 
-    /// 对文本执行全量替换，支持正则捕获组展开（`$1`、`$0` 等）与 CRLF 行尾保持。
+    /// Performs a full replacement over the text, supporting regex capture group expansion (`$1`, `$0`, etc.) and CRLF line-ending preservation.
     pub(super) fn replace_all(
         &self,
         text: &str,
@@ -172,13 +172,13 @@ impl CompiledSearchMatcher {
     }
 }
 
-/// 嗅探字节流前 8 KiB 是否含 NUL 字节，快速跳过二进制文件。
+/// Sniffs the first 8 KiB of a byte stream for NUL bytes to quickly skip binary files.
 pub(super) fn is_likely_binary(bytes: &[u8]) -> bool {
     let sniff_len = bytes.len().min(BINARY_SNIFF_BYTES);
     bytes[..sniff_len].contains(&0)
 }
 
-/// 构造以命中区间为中心的紧凑预览串（按 CJK 双列宽计算），确保窄侧栏内命中词永远可见且 UTF-8 高亮范围严格对齐。
+/// Builds a compact preview string centered on the hit range (CJK characters count as double-width columns), ensuring the hit word is always visible in a narrow sidebar and the UTF-8 highlight range stays strictly aligned.
 pub(super) fn build_preview(
     line: &str,
     match_start: usize,

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 工作区路径规范化、跨平台匹配、隐藏属性检测与稳定节点哈希工具。
+//! Workspace path canonicalization, cross-platform matching, hidden attribute detection, and stable node hash tools.
 
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -8,18 +8,20 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 
-/// 返回用于文件系统 I/O 的规范路径，完整保留 Windows 返回的 `\\?\` / `\\?\UNC\` 前缀。
+/// Returns the standard path used for file system I/O operations. The `\\?\`/`\\?\UNC\` prefix, which is returned by Windows, is retained intact.
 ///
-/// 调用方必须把返回值与 `path_identity_key` 区分：前者可直接交给 `fs::*`，后者只用于比较。
+/// The caller must distinguish between the return value and `path_identity_key`: the former can be directly passed to `fs::*`, while the latter is only used for comparison purposes.
 pub fn canonicalize_path_for_io(path: &Path) -> std::io::Result<PathBuf> {
     fs::canonicalize(path)
 }
 
-/// 剥离 Windows 扩展长路径前缀并尽力规范化；缺失路径仍解析最深的现存祖先，
-/// 保证创建或删除前后的目录别名能够与工作区真实路径对齐。
+/// Strip out the extended path prefixes of Windows and try to canonicalize them. For missing paths,
+/// still resolve to the deepest existing ancestor. Ensure that the directory aliases before and
+/// after creation or deletion are aligned with the actual paths in the workspace.
 ///
-/// 返回值面向展示与身份比较；需要突破 legacy MAX_PATH 的 I/O 不应剥离前缀，
-/// 而应使用 [`canonicalize_path_for_io`]。
+/// The return value is used for display and identity comparison purposes. For I/O operations that
+/// require breaking through the limitations of the legacy MAX_PATH mechanism, it's important not to
+/// remove any prefixes. Instead, use [`canonicalize_path_for_io`] instead.
 #[must_use]
 pub fn normalize_workspace_path(path: &Path) -> PathBuf {
     let resolved = fs::canonicalize(path)
@@ -41,7 +43,7 @@ pub fn normalize_workspace_path(path: &Path) -> PathBuf {
     strip_windows_verbatim_prefix(&resolved)
 }
 
-/// 仅规范化父目录并保留最后一级名称，确保删除/检查前绝不跟随末级符号链接。
+/// Only canonicalize the parent directory and retain the last-level name. Ensure that no symbolic links at the last level are followed during deletion/checking.
 pub fn canonicalize_parent_preserving_leaf(path: &Path) -> Result<PathBuf> {
     let Some(file_name) = path.file_name() else {
         let resolved = fs::canonicalize(path)
@@ -57,7 +59,7 @@ pub fn canonicalize_parent_preserving_leaf(path: &Path) -> Result<PathBuf> {
     Ok(strip_windows_verbatim_prefix(&canonical_parent).join(file_name))
 }
 
-/// 跨平台路径相等判断：规范化后比较（Windows 上忽略路径大小写差异）。
+/// Cross-platform path equality check: Comparison after canonicalization (case-insensitivity is ignored on Windows).
 #[must_use]
 pub fn paths_match(left: &Path, right: &Path) -> bool {
     let a = normalize_workspace_path(left);
@@ -65,7 +67,7 @@ pub fn paths_match(left: &Path, right: &Path) -> bool {
     path_identity_eq(&a, &b)
 }
 
-/// 判断 `path` 是否位于 `prefix` 目录下（含相等），用于重命名/移动/删除子树影响检测。
+/// Determine whether `path` exists in the `prefix` directory (including equality checks). This is used to detect any impacts caused by renaming, moving, or deleting subtrees.
 #[must_use]
 pub fn path_is_within(path: &Path, prefix: &Path) -> bool {
     let a = normalize_workspace_path(path);
@@ -73,13 +75,13 @@ pub fn path_is_within(path: &Path, prefix: &Path) -> bool {
     path_identity_is_within(&a, &b)
 }
 
-/// 返回元数据是否指向符号链接或 NTFS junction（名称代理重解析点），委托给 `gmark-file-platform`。
+/// It depends on whether the metadata refers to symbolic links or NTFS junction points. This task is delegated to `gmark-file-platform` for handling.
 #[must_use]
 pub fn is_symlink_or_junction(meta: &fs::Metadata) -> bool {
     gmark_file_platform::is_symlink_or_junction(meta)
 }
 
-/// 生成工作区节点的稳定字符串 ID。
+/// Generate the stable string ID for the workspace node.
 #[must_use]
 pub fn file_node_id(path: &Path) -> String {
     format!(
@@ -88,7 +90,7 @@ pub fn file_node_id(path: &Path) -> String {
     )
 }
 
-/// 计算节点 ID 的稳定哈希，供 GPUI 列表行元素标识复用。
+/// Stable hash value of the computing node ID, used for identifying elements in the GPUI list.
 #[must_use]
 pub fn stable_node_hash(id: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -96,11 +98,13 @@ pub fn stable_node_hash(id: &str) -> u64 {
     hasher.finish()
 }
 
-/// 按路径组件剥离工作区根前缀，全程不访问文件系统。
+/// Strip the root prefix of the workspace by path components, without accessing the file system throughout the process.
 ///
-/// Windows 下先剥离 verbatim 前缀并做词法清理，再逐段按 Unicode 小写折叠忽略大小写比较，
-/// 既处理斜杠/反斜杠混用，也避免对 UTF-8 路径做字节切片时截断多字节字符；
-/// 非 Windows 下在词法清理后沿用标准 `strip_prefix` 的大小写敏感语义。
+/// In Windows, first remove the "verbatim" prefix and perform lexical cleaning. Then, compare each
+/// segment in lowercase using Unicode. This approach handles mixed use of slashes and backslashes,
+/// and avoids truncation of multi-byte characters when slicing UTF-8 paths. In non-Windows
+/// environments, after lexical cleaning, continue to use the standard `strip_prefix` semantics that
+/// is sensitive to case.
 #[must_use]
 pub fn strip_workspace_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
     let cleaned_root = clean_lexical_path(&strip_windows_verbatim_prefix(root));
@@ -136,7 +140,7 @@ pub fn strip_workspace_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Windows 上元数据目录名按 ASCII 大小写不敏感匹配，其它平台保持精确匹配。
+/// On Windows systems, the names of metadata directories are matched regardless of case sensitivity. On other platforms, exact matches are used instead.
 fn metadata_name_matches(name: &str, target: &str) -> bool {
     if cfg!(windows) {
         name.eq_ignore_ascii_case(target)
@@ -145,7 +149,7 @@ fn metadata_name_matches(name: &str, target: &str) -> bool {
     }
 }
 
-/// 判断相对路径是否落入搜索永久排除的元数据目录（`.git` / `.worktrees`）。
+/// Determine whether the relative path falls within the metadata directory that is permanently excluded from searches (`.git` / `.worktrees`).
 #[must_use]
 pub fn workspace_path_is_excluded_metadata_dir(root: &Path, path: &Path) -> bool {
     strip_workspace_prefix(root, path).is_some_and(|relative| {
@@ -157,7 +161,7 @@ pub fn workspace_path_is_excluded_metadata_dir(root: &Path, path: &Path) -> bool
     })
 }
 
-/// 判断相对路径是否落入 `.git` 元数据目录（现有树扫描语义保持不变）。
+/// Determine whether the relative path falls within the `.git` metadata directory. The semantics of current tree scanning remain unchanged.
 #[must_use]
 pub fn workspace_path_is_git_metadata_dir(root: &Path, path: &Path) -> bool {
     strip_workspace_prefix(root, path).is_some_and(|relative| {
@@ -170,7 +174,7 @@ pub fn workspace_path_is_git_metadata_dir(root: &Path, path: &Path) -> bool {
     })
 }
 
-/// 判断相对路径是否包含以 `.` 开头的隐藏段。
+/// Determine whether the relative path includes a hidden segment starting with `.`.
 #[must_use]
 pub fn workspace_path_has_dot_hidden_component(root: &Path, path: &Path) -> bool {
     strip_workspace_prefix(root, path).is_some_and(|relative| {
@@ -183,10 +187,11 @@ pub fn workspace_path_has_dot_hidden_component(root: &Path, path: &Path) -> bool
     })
 }
 
-/// 仅判断单个目录项自身是否隐藏（点号开头或 Windows `FILE_ATTRIBUTE_HIDDEN`）。
+/// Only determine whether a single directory item is hidden (starting with a dot or containing `FILE_ATTRIBUTE_HIDDEN` in the Windows system).
 ///
-/// 自顶向下遍历目录时祖先目录已在上层过滤，直接复用意图缓存的 `Metadata` 可避免
-/// Windows 上每个文件重复触发 $O(\text{depth})$ 次 `symlink_metadata` 系统调用。
+/// When traversing directories from top to bottom, the ancestor directories have already been
+/// filtered at a higher level. Reusing the `Metadata` from the intention cache can avoid triggering
+/// the $O(\text{depth})$ times of the `symlink_metadata` system call for each file on Windows.
 #[must_use]
 pub fn workspace_entry_is_hidden(path: &Path, metadata: Option<&fs::Metadata>) -> bool {
     let dot_hidden = path
@@ -213,7 +218,7 @@ pub fn workspace_entry_is_hidden(path: &Path, metadata: Option<&fs::Metadata>) -
     }
 }
 
-/// 综合点号与平台隐藏属性判断路径是否隐藏。
+/// Determines whether a path is hidden based on the combination of point numbers and platform-specific hidden attributes.
 #[must_use]
 pub fn workspace_path_is_hidden(root: &Path, path: &Path) -> bool {
     let dot_hidden = workspace_path_has_dot_hidden_component(root, path);
@@ -243,9 +248,9 @@ pub fn workspace_path_is_hidden(root: &Path, path: &Path) -> bool {
     }
 }
 
-/// 返回相对于工作区根的正斜杠路径展示字符串。
+/// Return the string displayed along with the path relative to the root of the workspace.
 ///
-/// 复用组件级 `strip_workspace_prefix` 以兼容 Windows 盘符大小写差异，全程不访问文件系统。
+/// Reuse the component-level `strip_workspace_prefix` to accommodate the difference in case sensitivity between Windows drive letter sizes, without accessing the file system throughout the process.
 #[must_use]
 pub fn relative_display(root: &Path, path: &Path) -> String {
     strip_workspace_prefix(root, path)
@@ -254,7 +259,7 @@ pub fn relative_display(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
-/// 剥离 Windows 扩展长路径前缀（`\\?\` / `\\?\UNC\`）。
+/// Remove the extended path prefixes of Windows (`\\?\` / `\\?\UNC\`).
 #[must_use]
 pub(super) fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
     #[cfg(windows)]
@@ -285,10 +290,12 @@ fn clean_lexical_path(path: &Path) -> PathBuf {
     out
 }
 
-/// 生成仅用于展示、相等判断和目录包含判断的路径身份键。
+/// Generate path identity keys that are used only for display purposes, equality checks, and determining whether a directory contains certain elements.
 ///
-/// Windows 下剥离 verbatim 前缀、统一斜杠并忽略大小写；这些转换绝不能回写到 I/O 路径。
-/// 非 Windows 平台保留反斜杠及大小写，因为它们都是合法文件名字符。
+/// In Windows environments, it's necessary to remove the "verbatim" prefix, convert all slashes to
+/// hyphens, and ignore case differences during the conversion process. These changes must not be
+/// written back to the I/O paths. On non-Windows platforms, trailing slashes and case sensitivity
+/// are retained, as they are valid characters for file names.
 #[must_use]
 pub fn path_identity_key(path: &Path) -> String {
     let normalized = clean_lexical_path(&strip_windows_verbatim_prefix(path));
@@ -300,13 +307,13 @@ pub fn path_identity_key(path: &Path) -> String {
     normalized
 }
 
-/// 仅按路径身份键判断相等，不执行文件系统 I/O，也不修改调用方用于 I/O 的路径。
+/// Only the path identity is used to determine equality. No file system I/O operations are performed, and the path used by the caller for I/O operations also remains unchanged.
 #[must_use]
 pub fn path_identity_eq(left: &Path, right: &Path) -> bool {
     path_identity_key(left) == path_identity_key(right)
 }
 
-/// 按完整路径段判断 `path` 是否与 `prefix` 相同或位于其下，避免 `Foo` 误匹配 `Foobar`。
+/// Determine whether `path` is equal to `prefix` or lies beneath it, based on the full path segment. This helps prevent `Foo` from mistakenly matching `Foobar`.
 #[must_use]
 pub fn path_identity_is_within(path: &Path, prefix: &Path) -> bool {
     let path_key = path_identity_key(path);

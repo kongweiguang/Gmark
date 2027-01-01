@@ -1,11 +1,14 @@
 // @author kongweiguang
 
-//! 可复用文档差异模型与合并前领域校验。
+//! The reusable document difference model and domain validation before merging.
 //!
-//! 本模块只处理不可变 UTF-8 快照、纯差异计算、块选择预览和共享文档事务草案，
-//! 不渲染界面、不执行磁盘 IO、也不直接修改共享文档。所有合并编辑都使用基线
-//! 快照上的 UTF-8 字节范围，并绑定原 revision、文档身份与文件身份；降级结果
-//! 只能只读查看，不能构造合并事务，避免超预算或取消后返回可误用的部分结果。
+//! This module only handles immutable UTF-8 snapshots, pure differential calculations, block
+//! selection previews, and draft shared document transactions. It does not render interfaces,
+//! perform disk I/O, or directly modify shared documents. All merge edits use the UTF-8 byte range
+//! from the baseline snapshot, and bind the original revision, document identity, and file
+//! identity. The results of the degrade operation can only be viewed in read-only mode; merge
+//! transactions cannot be created to avoid returning potentially useful results after exceeding the
+//! budget or canceling the operation.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -38,8 +41,10 @@ pub use tab_view::{
     mark_conflict_diff_stale, open_or_focus_conflict_diff,
 };
 
-/// 默认差异预算：限制输入规模、搜索距离、工作量和输出摘要，避免大文件或无界
-/// 差异搜索拖垮后台线程；需要更大范围时由调用方显式调整并承担相应成本。
+/// Default difference budget: It restricts the input size, search range, workload, and output
+/// summary. This helps prevent large files or unbounded difference searches from overwhelming
+/// background processes. If a wider range of settings is required, the caller must explicitly
+/// adjust these parameters and bear the corresponding costs.
 pub const DEFAULT_DIFF_BUDGET: DiffBudget = DiffBudget {
     max_input_bytes_per_side: 64 * 1024 * 1024,
     max_input_lines_per_side: 500_000,
@@ -51,80 +56,82 @@ pub const DEFAULT_DIFF_BUDGET: DiffBudget = DiffBudget {
     max_summary_excerpt_bytes: 160,
 };
 
-/// Myers 回溯轨迹的硬上限，保证即使调用方放大预算也不会为差异搜索分配无界内存。
+/// Myers sets a hard upper limit on the amount of memory that can be allocated for differential searches. This ensures that even if the caller increases the budget, there will still be no unlimited amount of memory allocated for such searches.
 const MAX_TRACE_EDIT_DISTANCE: usize = 2048;
 
-/// 差异计算预算。字段均使用确定性计数而非墙钟时间，便于测试复现和取消/降级边界验证。
+/// Difference calculation budget. All fields use deterministic counts instead of wall clock time, which facilitates testing and verification of cancel/degrade boundaries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiffBudget {
-    /// 单侧输入最大 UTF-8 字节数；超限直接降级，不复制或切分行。
+    /// The maximum number of UTF-8 bytes for single-sided input; if the limit is exceeded, it will directly degrade without copying or splitting lines.
     pub max_input_bytes_per_side: usize,
-    /// 单侧最大行数；超限直接降级，避免行范围数组无界增长。
+    /// Maximum number of rows on one side; if the limit is exceeded, the system will automatically degrade to prevent the row range array from growing indefinitely.
     pub max_input_lines_per_side: usize,
-    /// 行与词/字符差异共享的工作量预算，按比较和回溯步数计数。
+    /// The total amount of work allocated for handling differences between lines of code/characters is calculated based on the number of comparisons and retracesments performed.
     pub max_work: u64,
-    /// 单次序列差异允许的最大编辑距离；超过后降级为只读摘要。
+    /// The maximum edit distance allowed for single sequence differences; if exceeded, it will be degraded to a read-only summary.
     pub max_edit_distance: usize,
-    /// 完整结果最多保留的差异块数量。
+    /// The maximum number of difference blocks that can be retained for the complete result.
     pub max_blocks: usize,
-    /// 单个修改块内两组词/中文字符 token 的总数量上限。
+    /// The maximum number of tokens containing two sets of words/chinese characters that can be modified within a single block.
     pub max_inline_tokens_per_block: usize,
-    /// 降级摘要最多附带的摘录条数（当前仅取首个差异位置）。
+    /// The maximum number of excerpts that can be attached to a degrade summary (currently, only the first difference location is considered).
     pub max_summary_items: usize,
-    /// 降级摘要每条摘录在单侧文本中最多截取的字节数。
+    /// The degrade summary indicates the maximum number of bytes that can be extracted from each excerpt in a single text.
     pub max_summary_excerpt_bytes: usize,
 }
 
 impl Default for DiffBudget {
-    /// 使用保守默认值，供调用方只覆盖个别测试字段时保留其余安全边界。
+    /// Use the conservative default values to preserve the remaining security boundaries when the caller only wants to overwrite certain test fields.
     fn default() -> Self {
         DEFAULT_DIFF_BUDGET
     }
 }
 
-/// 协作式取消探针。生产环境使用 [`DiffCancellation`]，测试可注入确定性检查次数。
+/// Collaborative cancel probe. In the production environment, use [`DiffCancellation`]. In testing, a fixed number of checks can be injected.
 pub trait CancellationCheck: Send + Sync {
-    /// 返回 true 时计算必须立即放弃并返回取消错误，不能返回部分或降级结果。
+    /// When returning true, the calculation must be abandoned immediately and a cancel error must be returned. Partial or degraded results cannot be returned.
     fn is_cancelled(&self) -> bool;
 }
 
-/// 可克隆的原子取消标记，供后台任务与 UI 取消入口共享。
+/// The atomic elements that can be cloned are marked for cancellation, allowing them to be shared between backend tasks and the UI interface.
 #[derive(Clone, Debug, Default)]
 pub struct DiffCancellation {
     cancelled: Arc<AtomicBool>,
 }
 
 impl DiffCancellation {
-    /// 创建未取消的标记；每次新建独立状态，避免任务间互相取消。
+    /// Create a marker that cannot be canceled. This ensures that each independent state is created separately, preventing tasks from canceling each other out.
     pub fn new() -> Self {
         Self {
             cancelled: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    /// 标记取消；后续所有共享同一标记的计算都会在下一个检查点中止。
+    /// Mark cancel; all subsequent computations sharing the same mark will be aborted at the next checkpoint.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
     }
 
-    /// 读取取消状态；与 [`CancellationCheck`] 使用同一原子值。
+    /// Read the cancel status; uses the same atomic value as [`CancellationCheck`].
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
 }
 
 impl CancellationCheck for DiffCancellation {
-    /// 委托给原子状态，使结构体可直接作为计算取消探针使用。
+    /// Entrust it to the atomic state, allowing the structure to be used directly as a cancel probe for calculations.
     fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
 }
 
-/// 一侧不可变文本快照，连同该快照对应的共享文档修订或文件身份。
+/// A snapshot of immutable text on one side, along with the revisions or file identities of the shared documents corresponding to that snapshot.
 ///
-/// `text` 使用 `Arc<str>` 避免差异结果再次复制整份正文；文本范围都按此快照的
-/// UTF-8 字节偏移解释。共享文档正文必须以 [`DiffSnapshot::shared`] 构造，外部
-/// 磁盘或恢复文本至少附带读取时观察到的文件身份，供合并确认阶段复核。
+/// `text` uses `Arc<str>` to avoid recopying the entire text due to differences in results; the
+/// text range is interpreted according to the UTF-8 byte offset of this snapshot. The shared
+/// document text must be structured in [`DiffSnapshot::shared`] format. External disks or restored
+/// texts must include at least the file identity observed during reading, for review during the
+/// merge confirmation phase.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiffSnapshot {
     pub text: Arc<str>,
@@ -133,11 +140,13 @@ pub struct DiffSnapshot {
     pub identity: Option<FileIdentity>,
 }
 
-/// 统一差异输入为规范 LF 文本：仅剥离首个 UTF-8 BOM，并把 CRLF/CR 换行归一为 LF。
+/// Standardize the input of differences into LF text: Only remove the first UTF-8 BOM, and normalize CRLF/CR line breaks to LF.
 ///
-/// 共享文档正文始终按 LF 与无 BOM 维护，原始 BOM/行尾由源格式快照在落盘时恢复；
-/// 因此宿主在构造磁盘或外部快照前必须调用本函数，避免原始字节格式被误判为整篇差异，
-/// 也避免把 `\r` 或 BOM 字符写入面向共享文档的合并编辑。
+/// The text of shared documents is always maintained in LF format without BOM characters. The
+/// original BOM/line endings are restored from the source snapshot when persisted to disk.
+/// Therefore, the host must call this function before creating disk or external snapshots, to avoid
+/// misjudging the original byte format as a complete difference between versions. It also prevents
+/// the writing of `\r` or BOM characters during the merging and editing of shared documents.
 #[must_use]
 pub fn normalize_diff_text(text: &str) -> Cow<'_, str> {
     let without_bom = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -160,7 +169,7 @@ pub fn normalize_diff_text(text: &str) -> Cow<'_, str> {
 }
 
 impl DiffSnapshot {
-    /// 构造纯文本快照；两个文件或恢复内容比较可在随后补充文件身份。
+    /// Create a snapshot of the plain text; comparisons between two files or restored contents can be supplemented later with information about the files.
     pub fn plain(text: impl Into<Arc<str>>) -> Self {
         Self {
             text: text.into(),
@@ -170,7 +179,7 @@ impl DiffSnapshot {
         }
     }
 
-    /// 构造绑定共享文档身份的本地快照；合并事务必须能回溯到唯一的文档与修订。
+    /// Create a local snapshot of the shared document identity; the merged transaction must be able to trace back to a unique document and revision.
     pub fn shared(
         document_id: DocumentId,
         revision: DocumentRevision,
@@ -185,20 +194,20 @@ impl DiffSnapshot {
         }
     }
 
-    /// 附加读取外部文件时捕获的身份，不改写正文或其他元数据。
+    /// The identity captured during the additional reading of external files. No changes are made to the main text or other metadata.
     pub fn with_identity(mut self, identity: FileIdentity) -> Self {
         self.identity = Some(identity);
         self
     }
 
-    /// 附加外部文本修订，仅用于需要对比两边修订的调用方。
+    /// Additional external text revisions are provided for those calls where it's necessary to compare the changes made on both sides.
     pub fn with_revision(mut self, revision: DocumentRevision) -> Self {
         self.revision = Some(revision);
         self
     }
 }
 
-/// 差异计算错误；取消与内部无效范围必须显式返回，不能降级冒充成功。
+/// Error in difference calculation; cancellations within the invalid internal range must be explicitly returned, and degrades cannot be used to represent success.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DiffError {
     Cancelled,
@@ -206,7 +215,7 @@ pub enum DiffError {
 }
 
 impl fmt::Display for DiffError {
-    /// 提供稳定中文错误文本，调用方可直接记录或提示，不依赖内部调试格式。
+    /// It provides stable Chinese error messages. Users can directly record or receive notifications based on these messages, without relying on any internal debugging formats.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Cancelled => formatter.write_str("差异计算已取消"),
@@ -215,7 +224,7 @@ impl fmt::Display for DiffError {
     }
 }
 
-/// 降级原因。任一资源边界触发后都返回有界摘要与只读查看，而不是部分合并结果。
+/// Reason for degradation. After any resource boundary is triggered, a bounded summary and read-only access are returned, rather than partial merge results.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiffDegradeReason {
     InputTooLarge,
@@ -227,7 +236,7 @@ pub enum DiffDegradeReason {
 }
 
 impl fmt::Display for DiffDegradeReason {
-    /// 输出用户可理解的降级原因说明，便于界面在只读状态中解释限制来源。
+    /// Provide a clear explanation of the degradation reasons in a way that is understandable to users, so that the interface can explain the sources of restrictions during the read-only state.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InputTooLarge => formatter.write_str("输入文本超过字节预算"),
@@ -240,7 +249,7 @@ impl fmt::Display for DiffDegradeReason {
     }
 }
 
-/// 差异摘要。降级时 `change_blocks` 为 `None`，且正文不被假定为完整差异结果。
+/// Summary of differences. During degradation, `change_blocks` becomes `None`, and the main text is not considered to be a complete representation of the differences.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiffSummary {
     pub old_bytes: u64,
@@ -252,7 +261,7 @@ pub struct DiffSummary {
     pub change_blocks: Option<usize>,
 }
 
-/// 降级只读摘要中保留的单条有界上下文；文本截断始终落在 UTF-8 字符边界。
+/// Retain the bounded context preserved in the degraded read-only summary; text truncation always occurs at UTF-8 character boundaries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiffExcerpt {
     pub old_line: u64,
@@ -263,7 +272,7 @@ pub struct DiffExcerpt {
     pub new_truncated: bool,
 }
 
-/// 差异块类型：删除、纯插入或两侧行替换。
+/// Difference block types: deletion, pure insertion, or replacement of both sides of the rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiffBlockKind {
     Deleted,
@@ -271,7 +280,7 @@ pub enum DiffBlockKind {
     Modified,
 }
 
-/// 行内词/中文字符差异片段类型；`Replace` 同时携带两侧范围，便于并排高亮。
+/// Inline character/Chinese character difference segment type; `Replace` can simultaneously highlight the areas on both sides for better parallel highlighting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlineSpanKind {
     Equal,
@@ -280,7 +289,7 @@ pub enum InlineSpanKind {
     Replace,
 }
 
-/// 块内连续的行内差异片段；片段按块顺序覆盖整个块范围，空侧使用空范围表示。
+/// Inline differences within a block; the segments overwrite each other in sequence across the entire block, with empty areas represented by empty ranges.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InlineSpan {
     pub kind: InlineSpanKind,
@@ -288,7 +297,7 @@ pub struct InlineSpan {
     pub new_range: Range<u64>,
 }
 
-/// 一个连续非相等行块；范围均为对应快照的 UTF-8 字节范围，保留原始行尾。
+/// A continuous block of non-equivalent rows; the ranges are within the UTF-8 byte ranges of the corresponding snapshots, while retaining the original row endings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiffBlock {
     pub index: usize,
@@ -300,7 +309,7 @@ pub struct DiffBlock {
     pub inline: Vec<InlineSpan>,
 }
 
-/// 完整差异结果，绑定产生范围时使用的两份不可变快照；复制只克隆 Arc 指针。
+/// The complete difference result includes two immutable snapshots used when binding the generation range. The replication only clones the Arc pointers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiffResult {
     blocks: Vec<DiffBlock>,
@@ -310,32 +319,32 @@ pub struct DiffResult {
 }
 
 impl DiffResult {
-    /// 返回按源顺序排列的差异块，供界面定位与按块选择保留内容。
+    /// Returns the difference blocks in order of their source arrangement. These blocks can be used for interface navigation and selecting which content to keep.
     pub fn blocks(&self) -> &[DiffBlock] {
         &self.blocks
     }
 
-    /// 返回完整差异的统计摘要。
+    /// Returns a statistical summary of the complete differences between the two versions.
     pub fn summary(&self) -> &DiffSummary {
         &self.summary
     }
 
-    /// 返回生成范围时绑定的本地基线快照；合并事务只能引用此快照的坐标。
+    /// Returns the local baseline snapshot bound to the generation range. Merged transactions can only reference the coordinates of this snapshot.
     pub fn old_snapshot(&self) -> &DiffSnapshot {
         &self.old_snapshot
     }
 
-    /// 返回生成范围时绑定的外部/磁盘快照。
+    /// The external/disk snapshot bound to the generated range is returned.
     pub fn new_snapshot(&self) -> &DiffSnapshot {
         &self.new_snapshot
     }
 
-    /// 无差异块即两份快照逐字节一致。
+    /// No difference between the two snapshots means that each byte of the two snapshots is identical.
     pub fn is_identical(&self) -> bool {
         self.blocks.is_empty()
     }
 
-    /// 从当前块索引导航到下一差异块；`None` 表示无更后块，不做隐式回绕。
+    /// Navigate to the next differential block starting from the current key block; `None` indicates that there is no subsequent block, so an implicit backtrack is not performed.
     pub fn next_change(&self, current: Option<usize>) -> Option<usize> {
         let len = self.blocks.len();
         match current {
@@ -344,7 +353,7 @@ impl DiffResult {
         }
     }
 
-    /// 从当前块索引导航到上一差异块；`None` 表示无更前块，不做隐式回绕。
+    /// Navigate from the current index to the previous index with differences; `None` indicates no previous index available, so an implicit backtrack is not performed.
     pub fn previous_change(&self, current: Option<usize>) -> Option<usize> {
         let len = self.blocks.len();
         if len == 0 {
@@ -361,7 +370,7 @@ impl DiffResult {
     }
 }
 
-/// 超预算降级结果：只提供有界摘要、首个差异摘录和原始快照只读查看，禁止合并。
+/// Snapshot degrade results: Only bounded summaries, the first difference extract, and the original snapshot can be viewed in read-only mode. Merging is prohibited.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DegradedDiff {
     reason: DiffDegradeReason,
@@ -372,33 +381,33 @@ pub struct DegradedDiff {
 }
 
 impl DegradedDiff {
-    /// 返回触发降级的确定性资源原因。
+    /// Return the deterministic reason that triggered the degradation.
     pub fn reason(&self) -> DiffDegradeReason {
         self.reason
     }
 
-    /// 返回有界统计摘要；`change_blocks` 恒为 `None`，调用方不得据此构造事务。
+    /// Return a bounded statistical summary; `change_blocks` is always equal to `None`. The caller should not use this information to construct transactions.
     pub fn summary(&self) -> &DiffSummary {
         &self.summary
     }
 
-    /// 返回受 `max_summary_items` 与 `max_summary_excerpt_bytes` 约束的上下文摘录。
+    /// Returning an excerpt from the context that is constrained by `max_summary_items` and `max_summary_excerpt_bytes`.
     pub fn excerpts(&self) -> &[DiffExcerpt] {
         &self.excerpts
     }
 
-    /// 返回只读查看使用的本地快照引用。
+    /// Returns the local snapshot reference used for read-only viewing.
     pub fn old_snapshot(&self) -> &DiffSnapshot {
         &self.old_snapshot
     }
 
-    /// 返回只读查看使用的外部快照引用。
+    /// Returns the external snapshot reference used for read-only viewing.
     pub fn new_snapshot(&self) -> &DiffSnapshot {
         &self.new_snapshot
     }
 }
 
-/// 差异计算输出；降级分支不暴露差异块和事务入口，从类型上保证只读。
+/// The output of the difference calculation; the degrade branch does not expose the difference blocks and transaction entries, ensuring read-only in terms of type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DiffOutcome {
     Complete(DiffResult),
@@ -406,7 +415,7 @@ pub enum DiffOutcome {
 }
 
 impl DiffOutcome {
-    /// 返回完整结果，降级结果返回 `None`，避免调用方误用部分差异。
+    /// Return the complete results. In the case of a degrade result, return `None` to prevent the caller from misusing some of the differences.
     pub fn complete(&self) -> Option<&DiffResult> {
         match self {
             Self::Complete(result) => Some(result),
@@ -414,7 +423,7 @@ impl DiffOutcome {
         }
     }
 
-    /// 返回降级结果，完整结果返回 `None`。
+    /// The degrade result is returned. The complete result is `None`.
     pub fn degraded(&self) -> Option<&DegradedDiff> {
         match self {
             Self::Complete(_) => None,
@@ -422,12 +431,12 @@ impl DiffOutcome {
         }
     }
 
-    /// 判断是否处于只读降级态；界面据此关闭块选择与合并确认入口。
+    /// Determine whether it is in a read-only degrade state; the interface will then close the block selection and merge confirmation entries accordingly.
     pub fn is_readonly(&self) -> bool {
         matches!(self, Self::Degraded(_))
     }
 
-    /// 返回本次计算绑定的本地快照，不论完整或降级均可只读引用。
+    /// Return the local snapshot bound to this calculation. It can be read-only, whether it is complete or degraded.
     pub fn old_snapshot(&self) -> &DiffSnapshot {
         match self {
             Self::Complete(result) => result.old_snapshot(),
@@ -435,7 +444,7 @@ impl DiffOutcome {
         }
     }
 
-    /// 返回本次计算绑定的外部快照，不论完整或降级均可只读引用。
+    /// Return the external snapshot bound to this calculation. It can be read-only, whether it is complete or degraded.
     pub fn new_snapshot(&self) -> &DiffSnapshot {
         match self {
             Self::Complete(result) => result.new_snapshot(),
@@ -443,7 +452,7 @@ impl DiffOutcome {
         }
     }
 
-    /// 返回完整或降级结果的统计摘要。
+    /// Return a statistical summary of the complete or degraded results.
     pub fn summary(&self) -> &DiffSummary {
         match self {
             Self::Complete(result) => result.summary(),
@@ -452,7 +461,7 @@ impl DiffOutcome {
     }
 }
 
-/// 内部中止原因；取消与降级分开处理，保证取消绝不伪装成可查看摘要。
+/// Internal cancellation reasons; cancel and degrade are handled separately to ensure that cancellation is never disguised as something that can be viewed in a summary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Abort {
     Cancelled,
@@ -460,14 +469,14 @@ enum Abort {
     InvalidRange,
 }
 
-/// 确定性工作量与取消检查器；所有循环在消耗预算前检查取消，避免忙等或返回迟到结果。
+/// Deterministic workload and cancel checker; all loops are checked for cancellation before consuming the budget, to avoid delays or late return results.
 struct Progress<'a> {
     remaining_work: u64,
     cancellation: &'a dyn CancellationCheck,
 }
 
 impl<'a> Progress<'a> {
-    /// 绑定预算与取消探针；调用方需先完成一次顶层取消检查。
+    /// Bind the budget and cancel the probe; the caller must first complete a top-level cancel check.
     fn new(max_work: u64, cancellation: &'a dyn CancellationCheck) -> Self {
         Self {
             remaining_work: max_work,
@@ -475,7 +484,7 @@ impl<'a> Progress<'a> {
         }
     }
 
-    /// 消耗工作量并检查取消；超预算统一转为只读降级，不截断为部分差异。
+    /// Consume workload and check for cancellations; exceed the budget, resulting in a unified read-only degradation without any partial differences being truncated.
     fn tick(&mut self, amount: u64) -> Result<(), Abort> {
         if self.cancellation.is_cancelled() {
             return Err(Abort::Cancelled);
@@ -488,26 +497,26 @@ impl<'a> Progress<'a> {
     }
 }
 
-/// 内部行条目同时保存范围和已切片文本；构造时经 `str::get` 校验边界，后续比较不再切片。
+/// Internal row entries are saved both in range and sliced text format; during construction, the boundary is validated by `str::get`, and subsequent comparisons do not involve slicing.
 struct LineEntry<'a> {
     range: Range<usize>,
     text: &'a str,
 }
 
-/// 内部行内 token 条目同样保留已校验的范围与文本，避免比较阶段泛化失败。
+/// The inline token entries also retain the validated range and text, to avoid generalization failures during comparison stages.
 struct TokenEntry<'a> {
     range: Range<usize>,
     text: &'a str,
 }
 
-/// 序列差异结果；prefix/suffix 为可复用的相等元素数，ops 仅覆盖中间部分且索引已还原到原序列。
+/// Sequence difference results; the number of reusable equal elements for prefix/suffix, with ops only covering the middle part and the index being restored to the original sequence.
 struct SequenceDiff {
     prefix: usize,
     suffix: usize,
     ops: Vec<EditStep>,
 }
 
-/// 序列编辑步骤使用连续范围压缩长相等段，避免大文档重复行产生逐行枚举的内存开销。
+/// The sequence editing process utilizes continuous range compression to reduce large segments of text, thereby avoiding the memory overhead associated with enumerating repeated lines in lengthy documents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EditStep {
     Equal { old: usize, new: usize, len: usize },
@@ -515,8 +524,9 @@ enum EditStep {
     Insert { new: usize, len: usize },
 }
 
-/// 计算两份不可变快照的差异。取消返回错误；超预算返回只读降级摘要；只有完整结果
-/// 才能进入合并预览与单事务构造。
+/// Calculate the difference between two immutable snapshots. Canceling will result in an error;
+/// exceeding the budget will cause a read-only degrade summary to be returned. Only with complete
+/// results can you proceed to merge preview and single transaction construction.
 pub fn compute_diff(
     old: &DiffSnapshot,
     new: &DiffSnapshot,
@@ -536,7 +546,7 @@ pub fn compute_diff(
     }
 }
 
-/// 完整差异主流程：先检查输入规模，再切分保留行尾的行，最后计算行差异和块内词/字符差异。
+/// Complete difference processing steps: First, check the input size. Then, identify the rows that need to be retained at the end of the dataset. Finally, calculate the differences between individual rows and between words/characters within each block.
 fn compute_complete(
     old: &DiffSnapshot,
     new: &DiffSnapshot,
@@ -592,7 +602,7 @@ fn compute_complete(
     })
 }
 
-/// 按 CR、LF、CRLF 切分并保留每行原始终止符；末尾换行不额外制造空行，空文本零行。
+/// Separate lines using CR, LF, and CRLF, and retain the original terminators of each line. Do not create additional blank lines at the end of the text; empty text will appear as zero lines.
 fn split_lines<'a>(
     text: &'a str,
     max_lines: usize,
@@ -638,7 +648,7 @@ fn split_lines<'a>(
     Ok(lines)
 }
 
-/// 统计行数而不分配行数组，供降级摘要使用；规则与 `split_lines` 保持一致。
+/// Count the number of rows without allocating row arrays for use in degrade summaries; the rules remain consistent with `split_lines`.
 fn count_lines_cancellable(
     text: &str,
     cancellation: &dyn CancellationCheck,
@@ -671,7 +681,7 @@ fn count_lines_cancellable(
     Ok(lines)
 }
 
-/// 计算不重叠的字节级公共前后缀长度；仅用于摘要，不参与任何源码重建授权。
+/// Calculate the non-overlapping byte-level common prefixes and suffixes; used only for summaries, not involved in any source code reconstruction authorization.
 fn equal_prefix_suffix_bytes(
     old: &str,
     new: &str,

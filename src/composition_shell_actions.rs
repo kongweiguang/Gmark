@@ -1,9 +1,11 @@
 // @author kongweiguang
 
-//! 自绘菜单栏与命令面板发出的 `shell:*` 扩展壳层指令派发与外观极性切换。
+//! The self-drawn menu bar and command panel emit `shell:*` extended shell commands, as well as switching the appearance polarity.
 //!
-//! 所有在 `App::update_window_erased` 帧内触发的当前窗口命令均直接操作 `&mut Window` + `WeakEntity<Workbench>`，
-//! 跨窗口、系统文件对话框或可能调用 `cx.active_window()` 的分支统一走 `cx.defer` 避免窗口借用冲突静默吞错。
+//! All current window commands triggered within the `App::update_window_erased` frame operate
+//! directly on `&mut Window` + `WeakEntity<Workbench>`. Cross-window operations, system file
+//! dialogs, or any branches that may invoke `cx.active_window()` are all handled through `cx.defer`
+//! to avoid silent errors due to window borrowing conflicts.
 
 use gmark_workbench::{NoticeLevel, Workbench};
 use gpui::{App, BorrowAppContext as _, WeakEntity, Window, WindowAppearance};
@@ -12,7 +14,7 @@ use crate::i18n::I18nManager;
 use crate::theme::{ThemeAppearance, ThemeManager};
 use gmark_ui::theme::ThemePalette;
 
-/// 派发自绘菜单栏与命令面板发出的 `shell:*` 扩展壳层指令。
+/// Dispatch the `shell:*` extended shell command sent from the menu bar and command panel.
 pub(super) fn dispatch_custom_shell_action(
     command: &str,
     weak_wb: &WeakEntity<Workbench>,
@@ -130,8 +132,9 @@ fn dispatch_focused_edit(
     window.dispatch_action(action, cx);
 }
 
-/// 在给定 `ThemeManager` 上按目标明暗极性切换外观，优先保留已选自定义/内置包主题家族，
-/// 仅当目标包缺失时安全回退至内置调色板。
+/// On the given `ThemeManager`, switch the appearance based on the target brightness polarity.
+/// Priority will be given to retaining the selected custom/built package theme family. Only when
+/// the target package is missing, will a safe fallback to the built-in palette occur.
 pub(super) fn apply_theme_appearance_to_manager(
     manager: &mut ThemeManager,
     appearance: ThemeAppearance,
@@ -169,8 +172,9 @@ pub(super) fn apply_theme_appearance_to_manager(
     (platform_changed || changed, palette, None)
 }
 
-/// 菜单切浅色/深色/跟随系统时同步更新运行态 `ThemeManager` 并持久化至 `AppPreferences`，
-/// 完整保留 `custom_theme_id` 避免重置用户已选主题族。
+/// The menu should update the running state `ThemeManager` in light/dark colors when the system
+/// changes, and persist it to `AppPreferences`. The `custom_theme_id` should be fully retained to
+/// prevent the user's selected theme family from being reset.
 fn apply_theme_appearance(appearance: ThemeAppearance, window: &Window, cx: &mut App) {
     let fallback_custom = cx
         .try_global::<gmark_ui::extensions::PreferencesStore>()

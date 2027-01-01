@@ -12,7 +12,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# 原因：发布脚本会删除自己的临时 staging，先固定到仓库与输出目录可防止变量错误扩大范围。
+# Rationale: the release script deletes its own temporary staging; pinning it to the repo and output directories first prevents variable errors from widening the deletion scope.
 function Resolve-SafeDirectory {
     param([string]$Path)
 
@@ -23,7 +23,7 @@ function Resolve-SafeDirectory {
     return $resolved
 }
 
-# 原因：CI 与本机共用同一打包入口，工具既可由 workflow 显式传入也可从 PATH 解析。
+# Rationale: CI and local machines share the same packaging entry point; tools can be passed explicitly by the workflow or resolved from PATH.
 function Resolve-VpkExecutable {
     param([string]$ExplicitPath)
 

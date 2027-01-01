@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 命令面板默认内置命令目录（按 `I18nStrings` 本地化标题与说明，并保留中英双语检索关键词）。
+//! The command panel defaults to a built-in command directory (the heading and descriptions can be localized using `I18nStrings`, while retaining both Chinese and English search keywords).
 
 use std::collections::BTreeMap;
 
@@ -79,14 +79,15 @@ fn shortcut_label(overrides: &BTreeMap<String, Vec<String>>, command: SC) -> Opt
         .map(|raw| format_shortcut_for_display(raw))
 }
 
-/// 使用英文默认语言包构造工作台内置命令目录（供无头测试与默认调用保持兼容）。
+/// Use the English default language pack to create a built-in command directory for the workbench (to maintain compatibility with headless testing and default calls).
 #[must_use]
 pub fn default_command_palette_catalog() -> Vec<PaletteCommandDescriptor> {
     default_command_palette_catalog_localized(&I18nStrings::en_us())
 }
 
-/// 按当前 `I18nStrings` 构造本地化内置命令目录，消除中文界面下的英文命令项，
-/// 同时保留中英文双语关键词以便任意输入习惯均可快速检索。
+/// Currently, the localized command directory is constructed based on `I18nStrings`. English
+/// command items in the Chinese interface have been removed. However, key terms in both Chinese and
+/// English are still retained, allowing for quick retrieval regardless of the user's input habits.
 #[must_use]
 pub fn default_command_palette_catalog_localized(
     strings: &I18nStrings,
@@ -94,7 +95,7 @@ pub fn default_command_palette_catalog_localized(
     default_command_palette_catalog_with_shortcuts(strings, &BTreeMap::new())
 }
 
-/// 按当前语言与实时快捷键构造命令目录，中英文说明均保持一致的品牌拼写。
+/// Construct the command directory using the current language and real-time shortcuts. The brand spelling remains consistent in both Chinese and English descriptions.
 #[must_use]
 pub fn default_command_palette_catalog_with_shortcuts(
     strings: &I18nStrings,

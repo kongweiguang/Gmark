@@ -1,13 +1,14 @@
 // @author kongweiguang
 
-//! 窗口级唯一工作台总控 `Workbench`。
+//! The unique workbench at the window level is `Workbench`.
 //!
-//! 聚合单轨 `PaneTree`、窗口级唯一 `OverlayStack`、插件工厂注册表与可插拔
-//! `Chrome` / `Workspace` 插槽，负责：
-//! - 统一将全部 `DocumentCommand` 路由至当前焦点 `PaneItemHandle`（根治 BUG-05）；
-//! - 保持每个窗格项独立视图状态且绝不广播覆盖（根治 BUG-07）；
-//! - 通过 `window.defer` 异步接收子视图回传的 `PaneItemEvent`，彻底消除持锁重入；
-//! - 委托 `close.rs` 执行按 `DocumentId` 去重的关闭工作流闭环（根治 BUG-01/02）。
+//! Aggregated single-track configuration `PaneTree`, unique window-level configuration
+//! `OverlayStack`, plugin factory registry, and pluggable slots `Chrome`/`Workspace`. Responsible
+//! for:
+//! - All `DocumentCommand` routes are directed to the current focus `PaneItemHandle` (completely fixes BUG-05).
+//! - Keep each pane item in a separate view state and never overwrite it (fully resolve BUG-07);
+//! - Through `window.defer`, asynchronously receiving the `PaneItemEvent` returned by the sub-view, completely eliminating lock-reentrancy issues.
+//! - Entrust `close.rs` to perform the end-to-end deduplicate closing workflow (completely resolve BUGs-01/02).
 
 #[cfg(any(target_os = "linux", target_os = "freebsd", test))]
 mod client_window_decoration;
@@ -90,10 +91,10 @@ pub use symbol_nav_model::{
     filter_symbol_candidates, plan_symbol_navigation, symbol_language_badge,
 };
 
-/// `Workbench::closed_tabs` 保留的最大历史条数（超限 FIFO 裁剪）。
+/// `Workbench::closed_tabs` is the maximum number of historical records that can be retained (FIFO clip beyond the limit).
 pub const MAX_CLOSED_TABS_HISTORY: usize = 32;
 
-/// `Workbench` 向宿主窗口或集成测试发出的高层事件。
+/// `Workbench` is a high-level event sent to the host window or integrated testing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorkbenchEvent {
     FocusedPaneChanged(PaneId),
@@ -105,7 +106,7 @@ pub enum WorkbenchEvent {
     },
 }
 
-/// GMark 窗口级唯一工作台视图。
+/// GMark is the unique workbench view at the window level.
 pub struct Workbench {
     window_id: Uuid,
     pub(super) pane_tree: PaneTree,
@@ -130,12 +131,12 @@ pub struct Workbench {
 }
 
 impl Workbench {
-    /// 以单叶子 `PaneTree` 与空工厂注册表创建工作台。
+    /// Create a workbench by registering a single leaf `PaneTree` with an empty factory registry.
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self::with_factories(Arc::new(PluginFactoryRegistry::new()), cx)
     }
 
-    /// 以单叶子 `PaneTree` 与指定插件工厂注册表创建工作台。
+    /// Create a workbench using the single leaf `PaneTree` and the specified plugin factory registry.
     pub fn with_factories(factories: Arc<PluginFactoryRegistry>, cx: &mut Context<Self>) -> Self {
         Self {
             window_id: Uuid::new_v4(),
@@ -161,7 +162,7 @@ impl Workbench {
         }
     }
 
-    /// 从强类型 v10 `WorkspaceSession` 完整恢复单轨 `PaneTree` 工作台。
+    /// Complete restoration of the single-track workbench from the strong-type v10 `WorkspaceSession`.
     pub fn restore_from_session(
         session: &WorkspaceSession,
         factories: Arc<PluginFactoryRegistry>,
@@ -194,7 +195,7 @@ impl Workbench {
         })
     }
 
-    /// 替换插槽时使旧的延迟快照失效，避免其覆盖新来源。
+    /// When replacing a slot, the old delayed snapshot is invalidated to prevent it from overwriting the new source.
     pub fn set_chrome_slot(&mut self, slot: Box<dyn WorkbenchChromeSlot>, cx: &mut Context<Self>) {
         self.chrome_slot = SharedChromeSlot::new(slot);
         self.host_hooks.recent_files_generation =
@@ -202,7 +203,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 注入工作区侧栏插槽。
+    /// Insert a sidebar slot into the workspace.
     pub fn set_workspace_slot(
         &mut self,
         slot: Box<dyn WorkbenchWorkspaceSlot>,
@@ -254,7 +255,7 @@ impl Workbench {
     pub fn closed_tabs(&self) -> &[ClosedTabRecord] {
         &self.closed_tabs
     }
-    /// 弹出最近关闭的一条标签历史，供 `ReopenClosedTab` 沿统一路由恢复。
+    /// The history of recently closed tabs is displayed here, allowing `ReopenClosedTab` to resume operations via the same route.
     pub fn pop_closed_tab(&mut self) -> Option<ClosedTabRecord> {
         self.closed_tabs.pop()
     }
@@ -262,13 +263,13 @@ impl Workbench {
     pub fn last_notice(&self) -> Option<&(NoticeLevel, SharedString)> {
         self.last_notice.as_ref()
     }
-    /// 按 `PaneItemId` 查询所属 `(PaneId, TabId)`，供测试和事件联动定位使用。
+    /// Use `PaneItemId` to search for items belonging to `(PaneId, TabId)`. This can be used for testing and determining the location of related events.
     #[must_use]
     pub fn locate_item(&self, item_id: PaneItemId) -> Option<(PaneId, TabId)> {
         self.pane_tree.find_item(item_id)
     }
 
-    /// 在指定窗格插入 `AnyPaneItem` 并按需激活，返回稳定 `TabId`。
+    /// Insert `AnyPaneItem` in the specified pane and activate it as needed. Return to a stable state at `TabId`.
     pub fn open_item_in_pane(
         &mut self,
         pane_id: PaneId,
@@ -292,7 +293,7 @@ impl Workbench {
         Ok(tab_id)
     }
 
-    /// 在当前焦点窗格打开 `AnyPaneItem` 并激活之。
+    /// The current focus pane has `AnyPaneItem` opened and activated.
     pub fn open_item_in_focused_pane(
         &mut self,
         item: AnyPaneItem,
@@ -302,7 +303,7 @@ impl Workbench {
         self.open_item_in_pane(pane_id, item, true, cx)
     }
 
-    /// 通过 `PluginFactoryRegistry` 按请求创建文档项并打开到目标窗格（若路径已打开则直接复用）。
+    /// Create a document item through `PluginFactoryRegistry` and open it in the target pane (if the path is already open, it will be reused directly).
     pub fn open_document(
         &mut self,
         mut request: DocumentOpenRequest,
@@ -336,10 +337,12 @@ impl Workbench {
         Ok((pane_id, tab_id))
     }
 
-    /// 按用户「默认新建文件类型」偏好创建并激活未命名标签页。
+    /// Create and activate an unnamed tab according to the user's preferences for "default file type creation".
     ///
-    /// 所有新建入口（标签栏 `+`、`Ctrl+N`、菜单、命令面板、空态页与空白窗口）统一收口于此；
-    /// 若精简测试夹具或运行态未注册目标格式工厂，自动安全回退至 `FormatId::MARKDOWN`，保证绝不因配置导致新建失败。
+    /// All newly created entries (tab bar `+`, `Ctrl+N`, menu, command panel, empty state page, and
+    /// blank window) are consolidated here. If the test fixture is simplified or the target format
+    /// factory is not registered during operation, it will automatically fall back to
+    /// `FormatId::MARKDOWN` to ensure that no failures occur due to configuration issues.
     pub fn open_new_untitled_tab(
         &mut self,
         target_pane: Option<PaneId>,
@@ -360,10 +363,11 @@ impl Workbench {
         )
     }
 
-    /// 打开或聚焦由 `PanePersistencePolicy::SingletonTool { key }` 标识的单实例工具标签。
+    /// Open or focus the single-instance tool tag identified by `PanePersistencePolicy::SingletonTool { key }`.
     ///
-    /// 扫描当前 `PaneTree::all_tabs()`：若已存在同 `key` 的工具标签则直接激活该窗格与标签；
-    /// 否则调用 `factory(window, cx)` 在当前焦点窗格新建并聚焦。
+    /// Scan the current `PaneTree::all_tabs()`: If there is already a tool tag with the same `key`,
+    /// directly activate that pane and tag. Otherwise, call `factory(window, cx)` to create a new
+    /// pane in the current focus pane and focus on it.
     pub fn open_or_focus_singleton_item(
         &mut self,
         key: &str,
@@ -395,7 +399,7 @@ impl Workbench {
         Ok((pane_id, tab_id))
     }
 
-    /// 切换指定窗格的活动标签并同步焦点句柄。
+    /// Switch the active tab of the specified pane and synchronize the focus with the handle.
     pub fn set_active_tab(
         &mut self,
         pane_id: PaneId,
@@ -417,7 +421,7 @@ impl Workbench {
         Ok(())
     }
 
-    /// 切换焦点到指定窗格并同步其活动项焦点句柄。
+    /// Switch the focus to the specified pane and synchronize its active items.
     pub fn focus_pane(
         &mut self,
         pane_id: PaneId,
@@ -438,13 +442,15 @@ impl Workbench {
         Ok(())
     }
 
-    /// 按几何方向切换焦点到相邻窗格。
+    /// Switch the focus to the adjacent pane in geometric direction.
     ///
-    /// 优先使用实测 pane 容器尺寸与 `resolve_effective_split_ratio` 解析有效比例，
-    /// 保证方向键导航与 `render_pane_node` 的渲染几何完全一致；
-    /// 若当前存在活动的 `PaneSplit` 拖拽，则使用该拖拽的 `preview_ratio` 作为对应路径的
-    /// 比例覆盖，使方向键焦点与当前渲染的预览几何完全一致；
-    /// 首帧尚未实测时回退到归一化比例投影。
+    /// Prioritize using the measured container size of the fallback pane and the effective ratio
+    /// parsed from `resolve_effective_split_ratio` to ensure that the navigation with the direction
+    /// key is completely consistent with the render geometry of `render_pane_node`; if there is an
+    /// active `PaneSplit` drag at present, then use the `preview_ratio` of that drag as the
+    /// proportional overlay for the corresponding path, so that the focus of the direction key is
+    /// completely consistent with the currently rendered preview geometry; when the first frame has
+    /// not been measured yet, revert to the normalized ratio projection.
     pub fn focus_adjacent(
         &mut self,
         direction: FocusDirection,
@@ -455,8 +461,9 @@ impl Workbench {
         let target = if let Some(bounds) = self.modal_aux.last_pane_tree_bounds.get() {
             let w = f32::from(bounds.size.width);
             let h = f32::from(bounds.size.height);
-            // 若存在活动的 PaneSplit 拖拽，将拖拽路径的比例覆盖为 preview_ratio，
-            // 使方向键焦点与渲染预览使用完全相同的几何数学。
+            // If there is a active PaneSplit drag, set the drag path's proportion to preview_ratio,
+            // ensuring that the focus of the direction keys uses exactly the same geometric
+            // calculations as the render preview.
             let ratio_override = match &self.modal_aux.resize_drag {
                 Some(resize_drag::WorkbenchResizeDrag::PaneSplit {
                     path,
@@ -487,9 +494,9 @@ impl Workbench {
         Ok(target)
     }
 
-    /// 拆分当前焦点窗格：
-    /// - `fork_current == true` 且当前存在焦点项时，调用 `fork_view` 生成共享同一底层文档的独立视图；
-    /// - 否则使用 `new_item_request` 经工厂在新窗格打开文档（若为 `None` 则保留空叶子）。
+    /// Split the current focus pane:
+    /// - When `fork_current == true` is true and there is a focused item currently, call `fork_view` to generate independent views that share the same underlying document.
+    /// - Otherwise, use `new_item_request` to open the document in a new pane via the factory (if it is `None`, leave the empty leaf blank).
     pub fn split_focused(
         &mut self,
         direction: PaneSplitDirection,
@@ -536,7 +543,7 @@ impl Workbench {
         Ok((new_pane, new_tab))
     }
 
-    /// 跨窗格移动标签（受 `can_detach(cx)` 门禁保护）。
+    /// Move the tag across the pane (protected by `can_detach(cx)` gate).
     pub fn move_tab(
         &mut self,
         source: PaneId,
@@ -552,7 +559,7 @@ impl Workbench {
         Ok(())
     }
 
-    /// 在同一窗格内将指定标签拖拽重排至目标下标。
+    /// Drag the specified label to the target pane within the same pane.
     pub fn reorder_tab(
         &mut self,
         pane_id: PaneId,
@@ -567,14 +574,16 @@ impl Workbench {
         Ok(changed)
     }
 
-    /// 平衡整棵 `PaneTree` 的所有拆分比例。
+    /// Balance all the split ratios across the entire `PaneTree`.
     pub fn balance_panes(&mut self, cx: &mut Context<Self>) {
         self.pane_tree.balance();
         cx.notify();
     }
 
-    /// 命令固定绑定当前焦点项，宿主回调在租约结束后执行，避免回写实体时重入。
-    /// 已注册模式回退时 `Handled` 表示异步受理；宿主拒绝会显示原 Unsupported 警告。
+    /// The command is fixedly bound to the current focus item. The host callback is executed after
+    /// the lease ends, to avoid reentrancy when writing the entity. In the registered mode,
+    /// `Handled` indicates async processing; if the host refuses, an original Unsupported warning
+    /// will be displayed.
     pub fn dispatch_document_command(
         &mut self,
         command: DocumentCommand,
@@ -681,8 +690,10 @@ impl Workbench {
             _ => None,
         };
         if matches!(command, DocumentCommand::Save) {
-            // 仅普通手动保存派发到插件：若首次保存才发现磁盘冲突，插件回传事件需凭此资格弹小框；
-            // 自动保存与后台监听不经过本入口，因此不会抢焦点或弹窗。
+            // Only regular manual saves are distributed to plugins: If a disk conflict is detected
+            // during the first save, a small dialog box will appear when the plugin returns events.
+            // Automatic saves and background watching do not go through this entry point, so they
+            // will not interfere with the focus or trigger any pop-ups.
             self.note_manual_save_pending(item.item_id());
         }
         let result = item.dispatch_command(command, window, cx);

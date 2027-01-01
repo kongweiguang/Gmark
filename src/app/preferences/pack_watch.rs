@@ -1,13 +1,14 @@
 // @author kongweiguang
 
-//! 五类用户扩展包目录（`themes/`、`styles/`、`languages/`、`snippets/`、`export-templates/`）
-//! 的非递归防抖文件监听与热重载分发。
+//! Debounce-based non-recursive file watch and hot reload distribution for five types of user
+//! extension package directories (`themes/`, `styles/`, `languages/`, `snippets/`,
+//! `export-templates/`.
 //!
-//! 关键安全与稳定性保证：
-//! - 目录缺失或存在时统一经 `AppDirs::ensure_pack_dir` 安全创建并拒绝符号链接/重解析点；
-//! - 单个目录准备或 OS watcher 失败仅记录警告，绝不阻塞或崩溃启动流程；
-//! - 按扩展包类别过滤允许后缀（`languages` 为 `.json`/`.jsonc`，其余为 `.json`/`.toml`）；
-//! - 250ms 防抖并在主线程消费端合并积压事件，经 [`ReloadGenerationGuard`] 避免过期重载覆盖新状态。
+//! Ensured key security and stability:
+//! - If the directory exists but is missing, it will be safely created using `AppDirs::ensure_pack_dir` mechanism. Any symbolic links or renamespoons will be rejected in this case.
+//! - If the preparation of a single directory or the OS watcher fails, only warnings will be recorded. The startup process will never be blocked or crashed.
+//! - Filter the allowed suffixes based on the type of extension package. Where `languages` represents `.json`/`.jsonc`, and `.json`/`.toml` for the rest.
+//! - Debounce every 250ms, and merge any backlog events on the main thread consumer side. This prevents expiration by [`ReloadGenerationGuard`], ensuring that new states are overwritten accordingly.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -30,8 +31,9 @@ use crate::theme::{ThemeManager, sync_current_gpui_kit_theme};
 
 const PACK_WATCH_DEBOUNCE: Duration = Duration::from_millis(250);
 
-/// 持有五类扩展包目录 debouncer、热重载任务与代际守卫的进程级全局状态；
-/// Drop 时立即取消任务并停止后台监听线程。
+/// It maintains the global state of processes that hold five types of extended package directories:
+/// debouncer, hot reload tasks, and generational guards. When dropping, the tasks are immediately
+/// canceled, and the background watch threads are stopped.
 pub(crate) struct ExtensionPackWatchState {
     _reload_task: Option<Task<()>>,
     debouncer: Option<Debouncer<RecommendedWatcher, RecommendedCache>>,
@@ -41,7 +43,7 @@ pub(crate) struct ExtensionPackWatchState {
 impl Global for ExtensionPackWatchState {}
 
 impl ExtensionPackWatchState {
-    /// 返回共享的热重载代际守卫，供异步重载任务在回主线程提交前校验是否过期。
+    /// Returns the shared hot reload intergenerational guard, which is used by async reload tasks to check whether it has expired before submitting back to the main thread.
     #[must_use]
     pub(crate) fn reload_guard(&self) -> ReloadGenerationGuard {
         self.reload_guard.clone()
@@ -57,13 +59,13 @@ impl Drop for ExtensionPackWatchState {
     }
 }
 
-/// 兼容旧命名的主题包监听状态别名，指向统一的 [`ExtensionPackWatchState`]。
+/// It supports the watch status aliases of theme packages with old names, pointing to the unified [`ExtensionPackWatchState`].
 #[cfg(test)]
 pub(crate) type ThemePackWatchState = ExtensionPackWatchState;
 
-/// 在桌面组合根启动时安装五类扩展包目录监听，并将防抖后的 [`ExtensionWatchEvent`] 分发给 `on_reload`。
+/// When the desktop combination root is started, install the watch for the five types of extension package directories, and distribute the debounced [`ExtensionWatchEvent`] to `on_reload`.
 ///
-/// 监听失败仅打印警告日志，绝不影响主窗口启动。
+/// If the watch fails, only warning logs will be printed, and it will never affect the startup of the main window.
 pub(crate) fn install_extension_pack_watcher<F>(on_reload: F, cx: &mut App)
 where
     F: FnMut(ExtensionWatchEvent, &mut App) + 'static,
@@ -77,7 +79,7 @@ where
     install_extension_pack_watcher_for_dirs(&dirs, on_reload, cx);
 }
 
-/// 绑定显式 [`AppDirs`] 启动五类扩展包目录热重载监听（便于无头集成测试隔离临时目录）。
+/// Bind the explicit [`AppDirs`] to enable hot reload monitoring for the five types of extended package directories (to facilitate isolated temporary directories during headless integration testing).
 pub(crate) fn install_extension_pack_watcher_for_dirs<F>(
     dirs: &AppDirs,
     mut on_reload: F,
@@ -95,7 +97,7 @@ pub(crate) fn install_extension_pack_watcher_for_dirs<F>(
             let reload_guard = guard.reload_guard();
             let reload_task = cx.spawn(async move |cx| {
                 while let Some(mut event) = receiver.next().await {
-                    // 合并主线程调度间隙内已积压的防抖批次，避免无意义地多次触发全量重扫。
+                    // Merge the debounce batches that have accumulated during the main thread scheduling intervals, to avoid unnecessary triggering of full re-scans.
                     while let Ok(pending) = receiver.try_recv() {
                         event.merge(pending);
                     }
@@ -117,13 +119,13 @@ pub(crate) fn install_extension_pack_watcher_for_dirs<F>(
     }
 }
 
-/// 兼容旧测试入口：绑定显式 [`AppDirs`] 启动五类扩展包目录监听并重载 `ThemeManager`。
+/// Compatible with old test entry points: Bind explicit [`AppDirs`] to start listening for the five types of extended package directories and override `ThemeManager`.
 #[cfg(test)]
 pub(crate) fn install_theme_pack_watcher_for_dirs(dirs: &AppDirs, cx: &mut App) {
     install_extension_pack_watcher_for_dirs(dirs, default_theme_style_reload_callback, cx);
 }
 
-/// 为给定 [`AppDirs`] 与目录列表建立非递归 250ms 防抖监听，产出按类别聚合的 [`ExtensionWatchEvent`]。
+/// Establish a non-recursive debounce watch of the given [`AppDirs`] and directory list for 250ms, and generate [`ExtensionWatchEvent`] aggregated by category.
 pub(crate) fn start_extension_pack_watch(
     dirs: &AppDirs,
     directories: &[PathBuf],
@@ -149,9 +151,9 @@ pub(crate) fn start_extension_pack_watch(
     ))
 }
 
-/// 兼容旧测试入口：为给定目录集合建立非递归 250ms 防抖监听。
+/// Compatibility with old test entries: Establish a non-recursive debounce watch for a given set of directories, with a duration of 250 milliseconds.
 ///
-/// 若目录名匹配五类扩展包约定目录名，则按对应类别白名单过滤；否则回退为 `.json`/`.toml`。
+/// If the directory name matches the specified directory names for the five categories of extended packages, it will be filtered according to the corresponding allowlist. Otherwise, it will fall back to `.json`/`.toml`.
 #[cfg(test)]
 pub(crate) fn start_pack_dirs_watch(
     directories: &[PathBuf],
@@ -258,7 +260,7 @@ fn default_theme_style_reload_callback(event: ExtensionWatchEvent, cx: &mut App)
     if changed {
         sync_current_gpui_kit_theme(cx);
     }
-    // 即使当前激活主题未变，新增/修改的非激活主题包也需重绘打开中的设置页卡片。
+    // Even if the currently active theme remains unchanged, the settings page cards for newly added/modified non-active theme packages still need to be repainted.
     cx.refresh_windows();
 }
 

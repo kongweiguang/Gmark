@@ -1,13 +1,15 @@
 // @author kongweiguang
 
-//! 非阻塞更新进度浮层：经 `WorkbenchThemeTokens::material(SurfaceKind::Elevated, ...)` 解析并保持焦点稳定。
+//! Non-blocking update overlay: Parsed by `WorkbenchThemeTokens::material(SurfaceKind::Elevated, ...)` and maintains the focus stable.
 //!
-//! 关键约束：
-//! - 严格经 `WorkbenchThemeTokens::material(SurfaceKind::Elevated, visual_preferences)` 解析表面、
-//!   边框与阴影，高对比度下自动启用 `border_strong` 并关闭阴影；
-//! - 主次操作按钮的 `FocusHandle` 持久驻留在 `UpdatePanelView` 实例上，跨进度刷新与状态切换不重建，
-//!   避免键盘焦点在下载百分比更新期间丢失；
-//! - 仅依赖工作台纯数据状态枚举，不耦合根包或网络更新器实现。
+//! Key constraints:
+//! - The surface, border, and shadows are strictly processed through
+//!   `WorkbenchThemeTokens::material(SurfaceKind::Elevated, visual_preferences)`. In high-contrast
+//!   situations, `border_strong` is automatically enabled, and shadowing is disabled.
+//! - The `FocusHandle` operation button remains permanently active on the `UpdatePanelView`
+//!   instance. Cross-progress updates and state changes do not result in re-establishment of the
+//!   button, thereby preventing the focus from being lost during percentage updates.
+//! - Relying solely on the workbench for data state enumeration, without coupling it with the root package or network updater.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,15 +29,15 @@ use crate::i18n::current_i18n;
 const UPDATE_BUTTON_HEIGHT: f32 = 30.0;
 const UPDATE_BUTTON_RADIUS: f32 = 8.0;
 const UPDATE_CLOSE_ICON: &str = "icon/ui/close.svg";
-/// 纯信息类更新通知（如开发版跳过检查、已是最新版）自动消退延迟。
+/// Purely informational update notifications (such as those related to skipped checks during the development phase, or notifications indicating that the latest version has been released) will automatically expire after a certain period of time.
 pub const UPDATE_PANEL_AUTO_DISMISS_DELAY: Duration = Duration::from_secs(5);
 
-/// 更新浮层按钮动作回调类型。
+/// Update the callback type for the overlay button action.
 pub type UpdateActionCallback = Arc<dyn Fn(UpdatePanelAction, &mut Window, &mut App) + Send + Sync>;
-/// 无动作通知自动消退时同步宿主协调器的回调类型。
+/// The callback type for synchronizing with the host coordinator when no action notifications are triggered automatically.
 pub type UpdateAutoDismissCallback = Arc<dyn Fn(&mut App) + Send + Sync>;
 
-/// 更新浮层解析后的 `SurfaceKind::Elevated` 材质与前景色令牌。
+/// Update the `SurfaceKind::Elevated` material and foreground color token after parsing the overlay.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UpdatePanelSurfaceStyle {
     pub material: MaterialStyle,
@@ -53,7 +55,7 @@ pub struct UpdatePanelSurfaceStyle {
     pub show_shadow: bool,
 }
 
-/// 严格经 `WorkbenchThemeTokens::material(SurfaceKind::Elevated, ...)` 解析更新浮层材质。
+/// The overlay material has been updated strictly according to the parsing results of `WorkbenchThemeTokens::material(SurfaceKind::Elevated, ...)`.
 #[must_use]
 pub fn update_panel_surface_style(
     theme: &Theme,
@@ -78,7 +80,7 @@ pub fn update_panel_surface_style(
     }
 }
 
-/// 具备跨刷新稳定焦点句柄的更新进度浮层 GPUI 视图。
+/// A GPUI view with an overlay that maintains a stable focus during updates.
 pub struct UpdatePanelView {
     state: UpdatePanelState,
     bottom_offset: f32,
@@ -92,7 +94,7 @@ pub struct UpdatePanelView {
 }
 
 impl UpdatePanelView {
-    /// 创建初始隐藏的更新浮层视图，预分配持久化主次按钮 `FocusHandle`。
+    /// Create an initial hidden overlay view, and pre-allocate the primary and secondary buttons for persistence `FocusHandle`.
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             state: UpdatePanelState::Hidden,
@@ -107,28 +109,28 @@ impl UpdatePanelView {
         }
     }
 
-    /// 设置更新浮层底部避让高度（通常为状态栏高度）。
+    /// Set the height at which the overlay should avoid being displayed at the bottom (usually equal to the height of the status bar).
     pub fn set_bottom_offset(&mut self, offset: f32, cx: &mut Context<Self>) {
         self.bottom_offset = offset;
         cx.notify();
     }
 
-    /// 注册按钮动作派发回调。
+    /// The registration button triggers a callback function.
     pub fn set_on_action(&mut self, callback: UpdateActionCallback) {
         self.on_action = Some(callback);
     }
 
-    /// 注册纯信息通知自动消退时同步宿主更新协调器的回调。
+    /// When the pure information notification expires automatically, synchronize with the host to update the coordinator callback.
     pub fn set_on_auto_dismiss(&mut self, callback: UpdateAutoDismissCallback) {
         self.on_auto_dismiss = Some(callback);
     }
 
-    /// 覆盖纯信息通知自动消退时长（主要用于测试加速验证）。
+    /// The duration for which the overwrite notification remains active (mainly used for testing and acceleration verification).
     pub fn set_auto_dismiss_delay(&mut self, delay: Duration) {
         self.auto_dismiss_delay = delay;
     }
 
-    /// 更新进度或阶段状态；绝不重新分配主次 `FocusHandle`，并为无动作信息提示调度自动消退。
+    /// Update the progress or status of the phase. Never reassign priority to `FocusHandle` again. For information without any actions, set a timer for automatic cancellation.
     pub fn set_state(&mut self, state: UpdatePanelState, cx: &mut Context<Self>) {
         if self.state == state {
             return;
@@ -157,7 +159,7 @@ impl UpdatePanelView {
         cx.notify();
     }
 
-    /// 响应窗口级 `Escape` 键立即关闭当前可见的更新浮层。
+    /// Respond to the overlay `Escape` key to immediately close the currently visible update overlay.
     pub fn dismiss_from_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.state.is_visible() {
             return false;
@@ -166,25 +168,25 @@ impl UpdatePanelView {
         true
     }
 
-    /// 返回当前更新状态只读引用。
+    /// Return the current update status as a read-only reference.
     #[must_use]
     pub fn state(&self) -> &UpdatePanelState {
         &self.state
     }
 
-    /// 返回持久化主按钮 `FocusHandle`。
+    /// Return to the persistence main button `FocusHandle`.
     #[must_use]
     pub fn primary_focus_handle(&self) -> FocusHandle {
         self.primary_focus_handle.clone()
     }
 
-    /// 返回持久化次按钮 `FocusHandle`。
+    /// Return to the persistence button `FocusHandle`.
     #[must_use]
     pub fn secondary_focus_handle(&self) -> FocusHandle {
         self.secondary_focus_handle.clone()
     }
 
-    /// 聚焦当前可见的更新浮层主操作按钮（无主按钮时回退至次操作按钮）。
+    /// Focus on the main operation button of the currently visible overlay (if there is no main button, fall back to the secondary operation button).
     pub fn focus_panel(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.state.is_visible() {
             return false;
@@ -201,7 +203,7 @@ impl UpdatePanelView {
         }
     }
 
-    /// 在当前可见的主次按钮槽位之间按 Tab / Shift+Tab 切换焦点。
+    /// Use Tab/Shift+Tab to switch the focus between the currently visible primary and secondary button slots.
     pub fn cycle_focus(&self, backwards: bool, window: &mut Window, cx: &mut App) -> bool {
         if !self.state.is_visible() {
             return false;
@@ -229,7 +231,7 @@ impl UpdatePanelView {
         true
     }
 
-    /// 触发更新浮层动作，供点击、键盘与自动化测试共用。
+    /// Trigger the overlay update action, which is shared for click operations, keyboard interactions, and automated testing.
     pub fn trigger_action(
         &mut self,
         action: UpdatePanelAction,

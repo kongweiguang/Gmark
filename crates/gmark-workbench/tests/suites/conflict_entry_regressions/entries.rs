@@ -27,7 +27,7 @@ fn tab_and_status_entries_are_clickable_and_bound_to_original_document(cx: &mut 
     assert!(visual.debug_bounds("wb-status-conflict").is_some());
     assert!(visual.debug_bounds("ui-tab-conflict-0").is_some());
 
-    // 底栏点击打开原文档比较，不触发保存。
+    // Clicking on the footer to open the original document will not trigger any save operations.
     click_selector(visual, "wb-status-conflict");
     visual.run_until_parked();
     draw(visual);
@@ -49,7 +49,7 @@ fn tab_and_status_entries_are_clickable_and_bound_to_original_document(cx: &mut 
                 .received_commands
                 .contains(&DocumentCommand::Save)
         );
-        // 关闭干净比较标签回到原稿，再点 Tab 琥珀点仍能打开同一比较。
+        // Close the "Clean Comparison" tab, return to the original document, and then click Tab. In this way, the same comparison can still be opened.
         let _ = (pane, entry.tab_id);
     });
     let (diff_pane, diff_tab) = visual.update(|_, cx| {
@@ -94,7 +94,7 @@ fn render_path_never_calls_disk_observe_and_working_modal_blocks_duplicate_and_e
     install_host(cx, Arc::clone(&host));
     let (workbench, visual) = cx.add_window_view(|_, cx| Workbench::new(cx));
     let _ = visual.update(|_, cx| open_doc(&workbench, &doc, cx));
-    // 多帧渲染只允许读内存冲突状态，不得触发磁盘 observe/capture。
+    // Multi-frame rendering only allows reading the memory conflict status and does not trigger disk observation/capture.
     for _ in 0..3 {
         draw(visual);
     }
@@ -106,7 +106,7 @@ fn render_path_never_calls_disk_observe_and_working_modal_blocks_duplicate_and_e
     click_selector(visual, "wb-conflict-chooser-more");
     click_selector(visual, "wb-conflict-chooser-overwrite");
     assert_eq!(host.observe_calls.load(Ordering::Acquire), 0);
-    // 进入 Working 状态（后台写盘尚未完成）：Esc 与取消必须被阻止，按钮不可重复触发。
+    // Enter the Working state (disk writing in the background is not yet completed): Esc and cancel must be prevented from being triggered. The button cannot be pressed again.
     visual.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             if let Some(ModalDialogState::ConflictChooser(chooser)) = wb.overlays().modal().cloned()
@@ -141,7 +141,7 @@ fn render_path_never_calls_disk_observe_and_working_modal_blocks_duplicate_and_e
         ));
         assert_eq!(host.overwrite_calls.load(Ordering::Acquire), 0);
     });
-    // 恢复 Ready 后 Esc 可正常回原稿，不暗中写盘。
+    // After returning to the "Ready" state, pressing Esc will allow normal text input, and no hidden operations related to writing to disk will occur.
     visual.update(|_, cx| {
         workbench.update(cx, |wb, cx| {
             if let Some(ModalDialogState::ConflictChooser(chooser)) = wb.overlays().modal().cloned()

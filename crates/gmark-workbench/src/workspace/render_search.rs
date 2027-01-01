@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! 工作区侧栏全文搜索与跨文件替换面板头部渲染器（Paper & Ink / Zed 极简克制风格）。
+//! The workspace sidebar's full-text search and cross-file replacement panel features renderers in the Paper & Ink / Zed minimalist style.
 //!
-//! 视觉与交互约束：
-//! - 顶部保留极简折叠箭头 + 搜索 `TextInput`（保留 `wb-workspace-search-input` 选择器）；
-//! - 替换输入行与 Include/Exclude/`.gitignore` 过滤区默认收起，按需展开，零常驻视觉噪音；
-//! - 替换写盘前必须展示内联确认条（精确统计匹配数、文件数与跳过的未保存打开文件数）；
-//! - 零裸色：所有表面、文字、边框与高亮统一走 `ThemeColors` / `WorkbenchThemeTokens`，
-//!   每个 `svg()` 均显式设置 `.text_color(...)`。
+//! Visual and interactive constraints:
+//! - Top retains a minimal fold arrow + search for `TextInput` (retain the `wb-workspace-search-input` selector);
+//! - The input rows can be replaced, and the Include/Exclude/`.gitignore` filtering areas can be collapsed by default and expanded as needed. This eliminates any visual noise associated with resident elements.
+//! - Before replacing the existing write operations, it is necessary to display an inline confirmation message, indicating the exact number of matches, the number of files involved, as well as the number of files that were skipped due to being not saved or open at the time of the operation.
+//! - Zero nude colors: All surfaces, text, borders, and highlights follow the `ThemeColors` /
+//!   `WorkbenchThemeTokens` pattern. Every `svg()` is explicitly set to `.text_color(...)`.
 
 use gmark_ui::{controls::ui_tooltip, text::text_input_host, theme::Theme};
 use gpui::{prelude::FluentBuilder, *};
@@ -27,7 +27,7 @@ const REGEX_ICON: &str = "icon/ui/regex.svg";
 const SLIDERS_ICON: &str = "icon/ui/sliders.svg";
 const REPLACE_ALL_ICON: &str = "icon/ui/list-checks.svg";
 
-/// 渲染工作区侧栏全文搜索与跨文件替换面板。
+/// The render workspace sidebar includes full-text search and cross-file replacement panels.
 pub(super) fn render_search_body(
     view: &WorkspaceSidebarView,
     theme: &Theme,

@@ -1,8 +1,8 @@
 // @author kongweiguang
 
-//! 自绘菜单栏壳层命令派发与外观极性切换回归测试：
-//! 1. `shell:new_tab` / `shell:close_tab` / `shell:close_window` / `shell:about` 在窗口帧内直接生效；
-//! 2. `apply_theme_appearance_to_manager` 完整保留 `Solarized` / `Nord` / 自定义包，仅在包缺失时安全回退。
+//! Custom-made menu bar shell commands, appearance polarity switching, regression testing:
+//! 1. `shell:new_tab` / `shell:close_tab` / `shell:close_window` / `shell:about` take effect directly within the window's frame;
+//! 2. `apply_theme_appearance_to_manager` retains `Solarized` / `Nord` / custom packages completely. It serves as a safety fallback option only when the specified packages are missing.
 
 use gmark_document_core::{FormatId, LoadingPolicy};
 use gmark_ui::{
@@ -57,7 +57,7 @@ fn custom_shell_actions_execute_in_frame_without_active_window_reentry(cx: &mut 
         .expect("workbench entity");
     let weak_wb = wb_entity.downgrade();
 
-    // 1. 在窗口更新帧内派发 shell:new_tab：直接新建标签页（1 -> 2）。
+    // 1. In the window update frame, dispatch shell:new_tab: to create a new tab directly (1 -> 2).
     vcx.update(|window, cx| {
         dispatch_custom_shell_action("shell:new_tab", &weak_wb, window, cx);
     });
@@ -67,7 +67,7 @@ fn custom_shell_actions_execute_in_frame_without_active_window_reentry(cx: &mut 
         "shell:new_tab must add an untitled tab in-frame"
     );
 
-    // 2. 在窗口更新帧内派发 shell:about：直接弹出「关于 GMark」信息弹窗。
+    // 2. In the window, during frame updates, the shell:about function will directly pop up a dialog box displaying information about GMark.
     vcx.update(|window, cx| {
         dispatch_custom_shell_action("shell:about", &weak_wb, window, cx);
     });
@@ -85,7 +85,7 @@ fn custom_shell_actions_execute_in_frame_without_active_window_reentry(cx: &mut 
         let _ = weak_wb.update(cx, |wb, cx| wb.dismiss_escape(window, cx));
     });
 
-    // 3. 在窗口更新帧内派发 shell:close_tab：直接关闭活动干净标签页（2 -> 1）。
+    // 3. In the window update frame, dispatch shell:close_tab: to directly close the active tab (2 -> 1).
     vcx.update(|window, cx| {
         dispatch_custom_shell_action("shell:close_tab", &weak_wb, window, cx);
     });
@@ -96,7 +96,7 @@ fn custom_shell_actions_execute_in_frame_without_active_window_reentry(cx: &mut 
         "shell:close_tab must close active tab in-frame"
     );
 
-    // 4. 在窗口更新帧内派发 shell:close_window：干净窗口直接完成关闭并从窗口表移除。
+    // 4. In the window update frame, the command shell:close_window is executed. This command closes the window completely and removes it from the window list.
     vcx.update(|window, cx| {
         dispatch_custom_shell_action("shell:close_window", &weak_wb, window, cx);
     });
@@ -117,7 +117,7 @@ fn apply_theme_appearance_preserves_custom_theme_and_falls_back_when_missing() {
         WindowAppearance::Light,
     );
 
-    // 1. 双极性内置包家族 Solarized：切换深/浅/跟随系统始终保留 custom_theme_id = Some("solarized")。
+    // 1. Bipolar Built-in Theme Family: Solarized. When switching between dark/light/following themes, always keep the custom_theme_id set to "Some('Solarized')".
     manager
         .set_theme_by_id("solarized", ThemeAppearance::Light)
         .expect("select solarized light");
@@ -144,7 +144,7 @@ fn apply_theme_appearance_preserves_custom_theme_and_falls_back_when_missing() {
     assert_eq!(manager.selected_appearance(), ThemeAppearance::System);
     assert_eq!(custom_id.as_deref(), Some("solarized"));
 
-    // 2. 单极性家族 Nord：切浅色不重置回 GMark，仍保持 nord-dark 并记录 Light 偏好。
+    // 2. Unipolar family: Nord – The light-colored version does not reset back to GMark. It remains in the nord-dark state, and its preference for Light is also retained.
     manager
         .set_theme_by_id("nord", ThemeAppearance::Dark)
         .expect("select nord dark");
@@ -159,7 +159,7 @@ fn apply_theme_appearance_preserves_custom_theme_and_falls_back_when_missing() {
     assert_eq!(manager.selected_appearance(), ThemeAppearance::Light);
     assert_eq!(custom_id.as_deref(), Some("nord"));
 
-    // 3. 兼容旧配置具体 ID（如 solarized-light）切深色自动解析同族 solarized-dark。
+    // 3. Compatibility with old configurations. Specific IDs such as solarized-light should automatically parse the related variant solarized-dark when dark colors are used.
     manager.set_theme_preference(
         ThemeAppearance::Light,
         ThemePalette::Paper,
@@ -175,7 +175,7 @@ fn apply_theme_appearance_preserves_custom_theme_and_falls_back_when_missing() {
     assert_eq!(manager.current_theme_id(), "solarized-dark");
     assert_eq!(custom_id.as_deref(), Some("solarized"));
 
-    // 4. 仅当目标主题包确实不存在时，安全回退到当前内置调色板并清空 custom_theme_id。
+    // 4. The fallback will be used only if the target theme package actually does not exist. This will safely revert to the current built-in palette and clear the custom_theme_id setting.
     manager.set_theme_preference(
         ThemeAppearance::Light,
         ThemePalette::Paper,

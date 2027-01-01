@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 桌面组合根的更新浮层（`UpdatePanelView`）与全局 `UpdateCoordinator` 双向状态/动作桥接。
+//! The update overlay of the desktop combination root (`UpdatePanelView`) is connected to the global `UpdateCoordinator` for bidirectional status/action communication.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -27,7 +27,7 @@ use crate::updater::{UpdateCoordinator, UpdateState};
 
 static LIVE_LOADING_POLICY: OnceLock<RwLock<Option<LoadingPolicy>>> = OnceLock::new();
 
-/// 刷新进程内共享的最新大文件分级加载策略，供已打开窗口的各打开路径即时生效。
+/// Refresh the hierarchical loading mechanism for the latest large files that are shared within the process. This ensures that changes take effect immediately in all open windows.
 pub(super) fn update_live_loading_policy(policy: LoadingPolicy) {
     let lock = LIVE_LOADING_POLICY.get_or_init(|| RwLock::new(None));
     if let Ok(mut guard) = lock.write() {
@@ -35,7 +35,7 @@ pub(super) fn update_live_loading_policy(policy: LoadingPolicy) {
     }
 }
 
-/// 读取当前运行态最新 `LoadingPolicy`（优先 GPUI `GlobalLoadingPolicy`，其次偏好缓存，最后默认策略）。
+/// Read the latest `LoadingPolicy` value in the current running state (give priority to GPUI `GlobalLoadingPolicy`, then prefer the cache value, and finally use the default strategy).
 pub(super) fn current_live_loading_policy(cx: &App) -> LoadingPolicy {
     if let Some(policy) = GlobalLoadingPolicy::try_current(cx) {
         return policy;
@@ -43,7 +43,7 @@ pub(super) fn current_live_loading_policy(cx: &App) -> LoadingPolicy {
     cached_live_loading_policy_or_default()
 }
 
-/// 在无 GPUI `App` 上下文的回调中读取最新缓存的 `LoadingPolicy`。
+/// Read the latest cached `LoadingPolicy` in the callback without the GPUI `App` context.
 pub(super) fn cached_live_loading_policy_or_default() -> LoadingPolicy {
     LIVE_LOADING_POLICY
         .get()
@@ -51,7 +51,7 @@ pub(super) fn cached_live_loading_policy_or_default() -> LoadingPolicy {
         .unwrap_or_else(crate::app_menu::default_loading_policy)
 }
 
-/// 构造外部文件夹拖放回调：首个目录直接挂载到当前窗口工作区并展开左侧文件树，其余目录在新窗打开。
+/// Construct an external folder drag-and-drop callback: The first directory is directly mounted to the current window's workspace and the file tree on the left side is expanded. Other directories will be opened in a new window.
 pub(super) fn build_external_folder_drop_handler(
     workbench: WeakEntity<Workbench>,
     workspace_sidebar: WeakEntity<WorkspaceSidebarView>,
@@ -95,7 +95,7 @@ pub(super) fn build_external_folder_drop_handler(
     )
 }
 
-/// 构造窗口级 `UpdatePanelView` 并将其动作回派给全局 `UpdateCoordinator`。
+/// Construct a window-level `UpdatePanelView` component, and assign its actions to the global `UpdateCoordinator`.
 pub(super) fn build_update_panel(cx: &mut App) -> Entity<UpdatePanelView> {
     let initial = cx
         .try_global::<UpdateCoordinator>()
@@ -116,7 +116,7 @@ pub(super) fn build_update_panel(cx: &mut App) -> Entity<UpdatePanelView> {
     })
 }
 
-/// 将全局 `UpdateCoordinator` 状态同步到窗口级 `UpdatePanelView`。
+/// Synchronize the global `UpdateCoordinator` state with the window-level `UpdatePanelView` state.
 pub(super) fn sync_update_panel(panel: &Entity<UpdatePanelView>, cx: &mut App) {
     if cx.try_global::<UpdateCoordinator>().is_none() {
         return;
@@ -248,10 +248,12 @@ fn dispatch_update_panel_action(action: UpdatePanelAction, cx: &mut App) {
     }
 }
 
-/// 构造 `OpenFailureView` 重试回调：按最新 `OpenPolicySnapshot` 重新路由，并原地替换原 `item_id` 所在标签。
+/// Constructed `OpenFailureView` retry callback: Reroute according to the latest `OpenPolicySnapshot`, and replace the original tag where `item_id` was located.
 ///
-/// 由 `OpenFailureView::trigger_retry` 统一负责 `window.defer` 调度；此处直接返回 `Result<()>`
-/// 以便失败原因精准呈现在失败页内联提示区，且在目标标签已关闭时安静终止而不重开新标签。
+/// `OpenFailureView::trigger_retry` is responsible for scheduling `window.defer`. In case of
+/// failure, `Result<()>` will be returned directly, so that the reason for the failure can be
+/// clearly displayed in the inline error message area. Additionally, when the target tag is
+/// disabled, the process will terminate quietly, without requiring the creation of a new tag.
 pub(super) fn build_open_failure_retry_hook(
     workbench: WeakEntity<Workbench>,
     open_router: Arc<OpenRouter>,
@@ -272,7 +274,7 @@ pub(super) fn build_open_failure_retry_hook(
             let mut opened_path_for_recent = None;
             let update_result: anyhow::Result<()> = workbench.update(cx, |this, cx| {
                 let Some((pane_id, tab_id)) = this.pane_tree().find_item(item_id) else {
-                    // 目标失败页已关闭，安静终止重试以免意外重新打开文件。
+                    // The target failure page has been closed. Retry attempts will be terminated quietly to avoid accidentally reopening the file again.
                     return Ok(());
                 };
                 let is_still_failure = this
@@ -320,7 +322,7 @@ fn retry_replace_item_in_place(
     window: &mut Window,
     cx: &mut gpui::Context<Workbench>,
 ) -> anyhow::Result<bool> {
-    // 保持 `outcome`（及共享 `DocumentLease`）存活至工厂创建完成，杜绝重复读盘。
+    // Ensure that `outcome` (and shared `DocumentLease`) remains active until the factory creation is complete, thereby preventing any need for repeated disk reads.
     let outcome = router.prepare_open_for(OpenEntryPoint::WorkspaceTree, path, loading_policy);
     if let OpenRouteOutcome::Unsupported {
         reason: UnsupportedReason::PluginDisabled { plugin_id, .. },
@@ -451,7 +453,7 @@ fn build_retry_request_from_outcome(
     }
 }
 
-/// 构造桌面标题栏回调集合：接通窗口三键、手动检查更新与独占单例「设置」标签页入口。
+/// Construct a tab collection for the desktop heading: connect to the window's three-key function, manually check for updates, and access the exclusive "Settings" tab.
 pub(super) fn build_titlebar_callbacks(
     workbench: WeakEntity<Workbench>,
     update_panel: Entity<UpdatePanelView>,
@@ -486,7 +488,7 @@ pub(super) fn build_titlebar_callbacks(
     }
 }
 
-/// 响应顶栏更新图标点击：仅打开/聚焦现有更新面板（仅在可重试失败态触发 retry），绝不以 `check(Manual)` 覆盖已有 Available/Ready 状态。
+/// Response to the top bar update icon click: Only opens/overwrites existing update panels (triggers retry only in cases where the attempt failed). Never overwrite the existing Available/Ready status with `check(Manual)`.
 pub(super) fn activate_titlebar_update_button(
     update_panel: &Entity<UpdatePanelView>,
     window: &mut Window,
@@ -518,7 +520,7 @@ pub(super) fn activate_titlebar_update_button(
     let _ = update_panel.update(cx, |view, cx| view.focus_panel(window, cx));
 }
 
-/// 构造 SVG 共享租约获取回调，使 `MediaPluginFactory::create_item` 动态读取最新 `LoadingPolicy`。
+/// Construct an SVG-based shared lease mechanism to enable `MediaPluginFactory::create_item` to dynamically retrieve the latest `LoadingPolicy` data.
 pub(super) fn build_svg_lease_acquire_hook(
     open_router: Arc<OpenRouter>,
 ) -> SvgLeaseAcquireCallback {
@@ -531,7 +533,7 @@ pub(super) fn build_svg_lease_acquire_hook(
     })
 }
 
-/// 为 Typst 插件构造经由 `OpenRouter` 获取共享 `DocumentLease` 的回调。
+/// Create a callback for the Typst plugin, which retrieves the shared `DocumentLease` through `OpenRouter`.
 pub(super) fn build_typst_lease_acquire_hook(
     open_router: Arc<OpenRouter>,
 ) -> gmark_plugin_typst::TypstLeaseAcquireCallback {

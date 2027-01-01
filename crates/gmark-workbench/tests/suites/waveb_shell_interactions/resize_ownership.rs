@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 窗口级拖拽所有权、失键取消（`dragging: false`）、释放点坐标直提交与首帧未测量拆分回归测试。
+//! Regression tests for window-level drag ownership, lost-button cancellation (`dragging: false`), direct commit of release-point coordinates, and first-frame unmeasured splits.
 
 use gmark_document_core::{DocumentCapabilities, FormatId};
 use gmark_ui::resize_drag::ResizeDragCoordinator;
@@ -15,7 +15,7 @@ use gpui::{
 
 use super::common::{MockDocData, MockPaneItem, init_test_app};
 
-/// 侧栏拖拽进行中收到无按键 `MouseMoveEvent` 时必须取消拖拽且不覆盖偏好宽度。
+/// When a keyless `MouseMoveEvent` arrives mid sidebar drag, the drag must be canceled without overwriting the preferred width.
 #[gpui::test]
 fn buttonless_mouse_move_cancels_active_workbench_drag_without_commit(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -49,7 +49,7 @@ fn buttonless_mouse_move_cancels_active_workbench_drag_without_commit(cx: &mut T
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(vcx.debug_bounds("wb-resize-drag-backdrop").is_some());
 
-    // 模拟在窗口外松键后再返回窗口产生的无按键移动。
+    // Simulates the keyless movement produced when the user releases the button outside the window and then re-enters it.
     vcx.simulate_event(MouseMoveEvent {
         position: moved,
         pressed_button: None,
@@ -67,7 +67,7 @@ fn buttonless_mouse_move_cancels_active_workbench_drag_without_commit(cx: &mut T
     );
 }
 
-/// 快速拖拽直接收到 `mouse_up`（跳过中间 `mouse_move`）时仍应代入释放点坐标并提交。
+/// When a fast drag receives `mouse_up` directly (skipping intermediate `mouse_move` events), the release-point coordinates must still be applied and committed.
 #[gpui::test]
 fn mouse_up_applies_final_position_without_intermediate_move(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -105,7 +105,7 @@ fn mouse_up_applies_final_position_without_intermediate_move(cx: &mut TestAppCon
     );
 }
 
-/// 同一窗口内有外部缩放事务接管 `ResizeDragCoordinator` 时，工作台活动拖拽必须同步取消。
+/// When an external resize transaction in the same window takes over the `ResizeDragCoordinator`, the workbench's active drag must cancel in sync.
 #[gpui::test]
 fn external_coordinator_owner_cancels_active_workbench_drag(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -144,7 +144,7 @@ fn external_coordinator_owner_cancels_active_workbench_drag(cx: &mut TestAppCont
     );
 }
 
-/// 拆分后首次绘制即发起拖拽时，不得因 `last_pane_tree_bounds` 初态变化而自取消。
+/// When a drag starts on the very first paint after splitting, it must not self-cancel due to the initial-state change of `last_pane_tree_bounds`.
 #[gpui::test]
 fn first_frame_pane_split_drag_succeeds_without_self_cancel(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -169,7 +169,7 @@ fn first_frame_pane_split_drag_succeeds_without_self_cancel(cx: &mut TestAppCont
                 .expect("split right");
         });
     });
-    // 仅绘制一次后立刻发起拖拽。
+    // Start the drag immediately after a single paint.
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
     let split_handle = vcx

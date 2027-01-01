@@ -3,7 +3,7 @@
 use super::*;
 
 impl Workbench {
-    /// 关闭流程的副本已写盘：跳过重复保存，让关闭队列按 SaveAsCopy 语义继续收尾。
+    /// The copies of the process have been written to disk: Skip duplicate saves, allowing the cleanup queue to continue with the semantics of SaveAsCopy.
     pub(super) fn resume_close_after_save_copy(
         &mut self,
         target: &ConflictChooserTarget,
@@ -60,7 +60,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 外删时的安全关闭：不写盘，只对原目标走既有标签关闭与未保存确认。
+    /// Safe shutdown during external deletion: No disk writing is performed. Only the existing tags on the target object are removed, and no data is saved.
     pub(super) fn safe_close_conflicted_document(
         &mut self,
         target: &ConflictChooserTarget,
@@ -111,7 +111,7 @@ impl Workbench {
         let _ = self.request_close_tab(pane_id, tab_id, window, cx);
     }
 
-    /// 入口打开比较：调用 C 的独立 Diff 标签并传入冻结原文档身份；重复打开只聚焦。
+    /// Comparison of opening times: Call the independent Diff tag for C and pass in the frozen original document identity; reopen only focusing on the same items.
     pub(super) fn open_conflict_diff_for_target(
         &mut self,
         target: &ConflictChooserTarget,
@@ -138,7 +138,7 @@ impl Workbench {
         }
     }
 
-    /// Tab 琥珀点点击：按点击的 `(pane, tab)` 用内存冲突快照定位原文档，不在 UI 线程读盘。
+    /// Click on the snapshot: Use the `(pane, tab)` clicked to locate the original document through the memory conflict snapshot. This operation does not involve reading from the disk during the UI thread.
     pub(crate) fn open_conflict_diff_for_tab(
         &mut self,
         pane_id: PaneId,
@@ -178,8 +178,8 @@ impl Workbench {
         self.open_conflict_entry_for_target(target, window, cx)
     }
 
-    /// 状态栏入口点击：使用渲染时携带的原文档标识与内存冲突状态，不取当前焦点、不读盘。
-    // 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
+    /// Clicking the status bar entry: When rendering, it will conflict with the original document identifier stored in memory. The current focus is not taken, and no disk reading is performed.
+    // Reason: The boundary needs to pass the state and context separately when calling it. The parameters are removed once a stable context object is obtained.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn open_conflict_diff_for_indicator(
         &mut self,
@@ -226,7 +226,7 @@ impl Workbench {
         self.open_conflict_entry_for_target(target, window, cx)
     }
 
-    /// 草稿关闭确认后继续原关闭范围：不重复草稿守卫，仍走正常脏文档与附着门禁。
+    /// After confirming the closure of the draft, continue within the originally closed range: Do not duplicate the draft guards; proceed with normal dirty documents and attachments.
     pub(super) fn resume_close_after_conflict_draft(
         &mut self,
         modal: ConflictDraftCloseModal,
@@ -250,9 +250,9 @@ impl Workbench {
         }
     }
 
-    /// 同步打开中的比较标签与原文档状态；原文档修订或冲突观测变化时通知 C 标陈旧。
+    /// Synchronize the status of the comparison label with that of the original document. Notify the target when there are any changes to the original document, such as revisions or conflicts.
     ///
-    /// 只读内存快照，不做磁盘 IO；首次见到某原文档只登记基线，不误报旧操作。
+    /// It is a read-only memory snapshot, without any disk I/O operations. When encountering an original document for the first time, only the baseline is recorded, and old operations are not reported as false positives.
     pub(in super::super) fn sync_conflict_diff_staleness(&mut self, cx: &mut Context<Self>) {
         let mut origins: Vec<DocumentId> = self
             .pane_tree

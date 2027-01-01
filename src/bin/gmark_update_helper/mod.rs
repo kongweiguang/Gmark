@@ -53,7 +53,7 @@ enum InstallCommitState {
     CommittedOrUnknown,
 }
 
-/// 平台安装器必须显式标记错误是否发生在提交边界之后，避免 UI 建议重复执行可能已经生效的安装。
+/// The platform installer must explicitly indicate whether the error occurs after the submission boundary, to avoid the UI suggesting repeated executions of installations that may already have taken place.
 #[derive(Debug)]
 struct PlatformInstallFailure {
     commit_state: InstallCommitState,
@@ -61,7 +61,7 @@ struct PlatformInstallFailure {
 }
 
 impl PlatformInstallFailure {
-    /// 提交前失败可安全创建新事务重试，因为可见安装目标尚未改变。
+    /// If the submission fails before completion, it's still possible to safely create a new transaction and retry the process. This is because the installation target hasn't changed yet.
     fn uncommitted(message: impl Into<String>) -> Self {
         Self {
             commit_state: InstallCommitState::Uncommitted,
@@ -69,7 +69,7 @@ impl PlatformInstallFailure {
         }
     }
 
-    /// 提交后或安装器状态不确定时必须转人工恢复，禁止假设旧版本仍完整存在。
+    /// When submission is completed or the installer's status is uncertain, it is necessary to switch to manual recovery. It is strictly prohibited to assume that the old version still exists intact.
     fn committed_or_unknown(message: impl Into<String>) -> Self {
         Self {
             commit_state: InstallCommitState::CommittedOrUnknown,
@@ -407,7 +407,7 @@ fn execute_v2(plan_path: &Path, plan: &ApplyPlanV2) -> Result<(), V2Failure> {
         return Err(failure);
     }
 
-    // 终态结果是权威事实，必须先于展示用途的 progress 落盘；progress 故障不能把成功安装改写成失败。
+    // The final result is an authoritative fact, which must persist to disk before being used for any purposes. A failure in progress cannot turn a successful installation into a failure.
     let result = ApplyResultV2::succeeded(
         plan.transaction_id,
         plan.current_version.clone(),
@@ -458,7 +458,7 @@ fn post_install_failure(
     )
 }
 
-/// 单次执行声明在任何平台写入前使用 create_new 落盘；即使结果文件随后 I/O 失败，重复 helper 也不能再次运行安装器。
+/// The single execution statement must be persisted to disk before being written to any platform. Even if the resulting file experiences I/O failures later on, the repeated helper process cannot run the installer again.
 fn claim_install_attempt(plan: &ApplyPlanV2) -> Result<PathBuf, String> {
     let transaction_dir = plan
         .transaction_dir()

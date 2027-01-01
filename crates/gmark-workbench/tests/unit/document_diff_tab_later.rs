@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 重新比较后草稿恰等于新本地快照时，重建干净比较并恢复块动作与默认保留当前。
+/// When the draft after re-comparison exactly equals the new local snapshot, rebuild a clean comparison and restore block actions with keep-current as the default.
 #[test]
 fn recompare_equal_to_new_local_snapshot_resets_clean_comparison() {
     let (mut model, target) = sample_model();
@@ -10,7 +10,7 @@ fn recompare_equal_to_new_local_snapshot_resets_clean_comparison() {
         .apply_block_choice(0, BlockChoice::KeepIncoming)
         .expect("choose disk first");
     model.mark_stale(Some("changed".to_owned()));
-    // 新本地快照恰好等于用户当前草稿；新磁盘仍与它有一个块差异。
+    // The new local snapshot exactly equals the user's current draft; the new disk version still differs from it by one block.
     let note_path = fixture_path("note.md");
     let local_identity = identity(&note_path, 90, 30, "local-new");
     let disk_identity = identity(&note_path, 95, 40, "disk-new");
@@ -60,7 +60,7 @@ fn recompare_equal_to_new_local_snapshot_resets_clean_comparison() {
     );
 }
 
-/// 只读降级捕获不生成草稿/保存能力，且已有可编辑比较遇到降级重比较时拒绝替换。
+/// Read-only degraded captures produce no draft/save capability, and an existing editable comparison must refuse replacement when a degraded re-comparison arrives.
 #[test]
 fn degraded_capture_is_readonly_and_cannot_replace_editable_draft() {
     let document_id = DocumentId::new();
@@ -110,7 +110,7 @@ fn degraded_capture_is_readonly_and_cannot_replace_editable_draft() {
     assert!(!model.can_save());
     assert_eq!(model.apply_user_text("x"), None);
 
-    // 已有可编辑模型收到降级重比较必须拒绝并保留原草稿/比较。
+    // An existing editable model receiving a degraded re-comparison must refuse it and keep the original draft/comparison.
     let (mut editable, target) = sample_model();
     let draft_before = editable.draft_text().to_owned();
     let old = DiffSnapshot::shared(
@@ -150,7 +150,7 @@ fn degraded_capture_is_readonly_and_cannot_replace_editable_draft() {
     assert!(!editable.can_save());
 }
 
-/// 绑定校验必须拒绝其他文档、错误磁盘身份或缺失本地身份的捕获，避免迟到任务串文档。
+/// Binding validation must reject captures for other documents, wrong disk identities, or missing local identities, so late tasks cannot cross documents.
 #[test]
 fn comparison_validation_rejects_cross_document_and_unbound_capture() {
     let (_, target) = sample_model();
@@ -173,7 +173,7 @@ fn comparison_validation_rejects_cross_document_and_unbound_capture() {
     };
     assert!(ConflictDiffComparison::new(capture.clone(), degraded_outcome_stub(&capture)).is_err());
 
-    // 把 target 改为其它文档，即使快照自洽也必须拒绝。
+    // Change the target to another document; even a self-consistent snapshot must be rejected.
     let mut mismatched_target = target.clone();
     mismatched_target.document_id = other_id;
     let new = DiffSnapshot::plain("b\n").with_identity(mismatched_target.disk_identity.clone());
@@ -193,7 +193,7 @@ fn comparison_validation_rejects_cross_document_and_unbound_capture() {
     };
     assert!(ConflictDiffComparison::new(capture.clone(), degraded_outcome_stub(&capture)).is_err());
 
-    // 本地快照缺少身份时拒绝建立可写绑定。
+    // When the local snapshot lacks an identity, refuse to establish a writable binding.
     let no_identity = DiffSnapshot::plain("a\n");
     let new = DiffSnapshot::plain("b\n").with_identity(target.disk_identity.clone());
     let capture = DiffCapture {
@@ -208,7 +208,7 @@ fn comparison_validation_rejects_cross_document_and_unbound_capture() {
     assert!(ConflictDiffComparison::new(capture.clone(), degraded_outcome_stub(&capture)).is_err());
 }
 
-/// 测试辅助：为仅验证绑定的捕获生成一个结构匹配的降级输出，避免额外计算大文本差异。
+/// Test helper: generate a structurally matching degraded output for captures that only validate binding, avoiding extra large-text diff computation.
 fn degraded_outcome_stub(capture: &DiffCapture) -> DiffOutcome {
     let mut oversize_capture = capture.clone();
     oversize_capture.oversize = Some(crate::document_diff::OversizeSummary {
@@ -224,7 +224,7 @@ fn degraded_outcome_stub(capture: &DiffCapture) -> DiffOutcome {
     degraded_oversize_outcome(&oversize_capture).expect("stub degraded")
 }
 
-/// 重新比较失败不能丢掉草稿或把当前快照切换成其它文档。
+/// Re-comparison failure must not lose the draft or switch the current snapshot to another document.
 #[test]
 fn failed_recompare_keeps_draft_and_capture_error() {
     let (mut model, _) = sample_model();
@@ -240,11 +240,11 @@ fn failed_recompare_keeps_draft_and_capture_error() {
     assert!(!model.can_save());
 }
 
-/// 块范围内容被外部绕过修改后，自动动作拒绝覆盖并降级标手改，保护用户文本。
+/// When block-range content is modified by an external bypass, automatic actions refuse to overwrite and downgrade to manual-edit marking, protecting user text.
 #[test]
 fn block_action_refuses_to_overwrite_slice_mismatch() {
     let (mut model, _) = sample_model();
-    // 测试内故意破坏草稿文本但不平移块范围，模拟不可预期编辑后的防御路径。
+    // Deliberately corrupt the draft text inside the test without shifting block ranges, simulating the defense path after unexpected edits.
     model.draft.as_mut().expect("draft").text = "tampered-one\nkeep\nlocal-two\n".to_owned();
     let error = model
         .apply_block_choice(0, BlockChoice::KeepIncoming)
@@ -256,7 +256,7 @@ fn block_action_refuses_to_overwrite_slice_mismatch() {
     assert!(model.can_apply_block(1));
 }
 
-/// 确定性 item id 对同一文档稳定、对不同文档区分；行内布局只由实际窗格宽度决定。
+/// Deterministic item ids are stable for the same document and distinct across documents; inline layout depends only on the actual pane width.
 #[test]
 fn deterministic_item_id_and_layout_threshold() {
     let a = DocumentId::new();
@@ -269,7 +269,7 @@ fn deterministic_item_id_and_layout_threshold() {
     assert!(!conflict_diff_uses_inline_layout(0.0));
 }
 
-/// 上下导航不循环，边界不移动活动块；直接选择越界块也不改变现有活动块。
+/// Up/down navigation does not wrap and boundaries do not move the active block; directly selecting an out-of-range block also leaves the active block unchanged.
 #[test]
 fn block_navigation_does_not_wrap_or_select_out_of_range() {
     let (mut model, _) = sample_model();
@@ -282,7 +282,7 @@ fn block_navigation_does_not_wrap_or_select_out_of_range() {
     assert_eq!(model.previous_block(), Some(0));
 }
 
-/// 标题只用文件名；绝不拼接长目录。
+/// Titles use only the file name; never concatenate long directory paths.
 #[test]
 fn title_keeps_only_file_name() {
     let request = ConflictDiffRequest::new(
@@ -296,7 +296,7 @@ fn title_keeps_only_file_name() {
     assert!(!model.title(true).contains("very"));
 }
 
-/// 直接键入、撤销、重做与块范围平移保持一致，块动作不会覆盖已键入内容。
+/// Direct typing, undo, redo, and block-range translation stay consistent; block actions never overwrite typed content.
 #[test]
 fn user_typing_undo_redo_and_block_action_interleave_safely() {
     let (mut model, _) = sample_model();
@@ -306,7 +306,7 @@ fn user_typing_undo_redo_and_block_action_interleave_safely() {
     assert_eq!(model.draft_text(), "ABlocal-one\nkeep\nlocal-two\n");
     assert!(model.block(0).expect("block").manually_edited);
     assert!(model.can_apply_block(1));
-    // 第二块动作按平移后坐标执行，不覆盖开头手写。
+    // The second block action executes at translated coordinates and does not overwrite the handwritten text at the start.
     model
         .apply_block_choice(1, BlockChoice::KeepBoth)
         .expect("second block");
@@ -314,7 +314,7 @@ fn user_typing_undo_redo_and_block_action_interleave_safely() {
         model.draft_text(),
         "ABlocal-one\nkeep\nlocal-two\ndisk-two\n"
     );
-    // 撤销块动作、再分别撤销两次手写；之后撤销栈为空，文本与块状态完全回到原稿。
+    // Undo the block action, then undo the two handwritten edits separately; afterwards the undo stack is empty and both text and block state fully return to the original.
     assert!(model.undo().is_some());
     assert_eq!(model.draft_text(), "ABlocal-one\nkeep\nlocal-two\n");
     assert!(model.undo().is_some());

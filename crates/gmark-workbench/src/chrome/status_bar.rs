@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! 窗口底部状态栏：纯消费当前焦点 `PaneItemHandle::status_bar_contribution(cx)` 与共享状态。
+//! Status bar at the bottom of the window: It shows whether the current focus `PaneItemHandle::status_bar_contribution(cx)` is a pure consumption focus or a shared state.
 //!
-//! 关键约束：
-//! - 严格落位于窗口底部，绝不在 Tab 栏与正文之间新增常驻条；
-//! - 共享文档视图状态（`shared_views_for_focused_document > 1`）唯一落位于底部状态栏；
-//! - 模式切换与行尾选择器统一经 `OverlayStack`（`TransientOverlayState::StatusPicker`）触发，
-//!   不私自维护散落布尔开关；
-//! - 全部表面、边框、图标与文字经 `WorkbenchThemeTokens::material` 解析，零裸色且显式设置 SVG 颜色。
+//! Key constraints:
+//! - The resident must be strictly located at the bottom of the window. No additional residents should be added between the tab bar and the main text.
+//! - The shared document view status (`shared_views_for_focused_document > 1`) is uniquely displayed in the bottom status bar.
+//! - Mode switching and row-end selection are both triggered by `OverlayStack` (or
+//!   `TransientOverlayState::StatusPicker`). Do not maintain individual boolean switches separately.
+//! - All surfaces, borders, icons, and text have been processed using `WorkbenchThemeTokens::material` technology. There are no raw colors used, and SVG colors are explicitly defined.
 
 use std::rc::Rc;
 
@@ -28,7 +28,7 @@ use crate::workbench::Workbench;
 
 pub use crate::chrome::status_bar_render::render_status_bar;
 
-/// 状态栏可见段配置，避免为每个可见性开关创建散落状态。
+/// Configuration of the status bar visible section to avoid creating scattered status for each visibility switch.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatusBarConfig {
     pub enabled: bool,
@@ -58,7 +58,7 @@ impl Default for StatusBarConfig {
     }
 }
 
-/// 状态栏材质与语义前景色解析结果（供渲染与高对比度单测复用）。
+/// Results of analyzing the material and semantic foreground color in the status bar (for reuse in renderings and high-contrast tests).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StatusBarSurfaceStyle {
     pub material: MaterialStyle,
@@ -74,7 +74,7 @@ pub struct StatusBarSurfaceStyle {
     pub danger: Hsla,
 }
 
-/// 经 `WorkbenchThemeTokens::material(SurfaceKind::Navigation, ...)` 解析状态栏表面与对比度。
+/// The status bar has been analyzed by `WorkbenchThemeTokens::material(SurfaceKind::Navigation, ...)` to determine its surface and contrast.
 #[must_use]
 pub fn status_bar_surface_style(
     theme: &Theme,
@@ -97,21 +97,22 @@ pub fn status_bar_surface_style(
     }
 }
 
-/// 状态栏按钮交互回调集合。
+/// Collection of status bar button interactions.
 pub type StatusBarActionCallback = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
-/// 自定义状态栏按钮动作回调，接收偏好中配置的 `action_id`。
+/// Custom status bar button action callback, receiving `action_id` configured in preferences.
 pub type StatusBarCustomActionCallback = Rc<dyn Fn(&str, &mut Window, &mut App) + 'static>;
-/// 状态栏窄屏溢出菜单展开回调，接收当帧被折叠的溢出条目列表。
+/// The status bar displays a callback for the expanded menu overflow in narrow screens, receiving a list of items that were folded in that frame.
 pub type StatusBarOverflowCallback =
     Rc<dyn Fn(Vec<OverlayMenuEntry>, &mut Window, &mut App) + 'static>;
-/// 状态栏冲突入口回调，渲染时冻结原文档指示，避免点击时误用当前焦点标签。
+/// Status bar conflict callback. When rendering, it freezes the original document to prevent accidental use of the current focus label when clicking.
 pub type StatusBarConflictCallback =
     Rc<dyn Fn(&ConflictIndicator, &mut Window, &mut App) + 'static>;
 
-/// 注入到状态栏渲染器的宿主交互回调。
+/// The host interaction callback is injected into the status bar render.
 ///
-/// 模式切换与行尾选择入口回调应调用 [`open_view_mode_picker`] / [`open_line_ending_picker`]，
-/// 由窗口级唯一 `OverlayStack` 管理瞬态互斥与焦点恢复。
+/// For mode switching and row-end selection entry callbacks, [`open_view_mode_picker`] /
+/// [`open_line_ending_picker`] should be called. The transient mutual exclusion and focus
+/// restoration are managed by a unique `OverlayStack` at the window level.
 #[derive(Clone, Default)]
 pub struct StatusBarCallbacks {
     pub on_toggle_workspace_sidebar: Option<StatusBarActionCallback>,
@@ -130,7 +131,7 @@ pub struct StatusBarCallbacks {
     pub document_sidebar_open: bool,
 }
 
-/// 状态栏左右侧栏开关在当前帧的有效激活高亮态。
+/// The switches on the left and right sides of the status bar are currently activated and highlighted in the current frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StatusBarSidebarActiveState {
     pub workspace_sidebar: bool,
@@ -138,10 +139,12 @@ pub struct StatusBarSidebarActiveState {
     pub document_sidebar: bool,
 }
 
-/// 按当前帧响应布局的有效可见态（若已计算）与宿主停靠状态合成状态栏按钮高亮态。
+/// Combine the effective visibility of the layout at the current frame (if calculated) with the host docking state to determine the highlight state of the status bar buttons.
 ///
-/// 在 `<900px` 窄窗按 `Escape` 收起临时抽屉后，持久化停靠偏好仍保持 `true`，
-/// 此处以 `effective_*` 掩码取消按钮蓝色激活高亮，避免视觉状态与真实可见性脱节。
+/// After folding the temporary drawer using `Escape` in the narrow window of `<900px`, the
+/// persistence of the dock preferences remains at `true`. Here, the blue activation highlight of
+/// the cancel button is masked by `effective_*` to avoid discrepancies between the visual state and
+/// the actual visibility.
 #[must_use]
 pub fn resolve_status_bar_sidebar_active(
     snapshot: &ChromeSnapshot,
@@ -156,7 +159,7 @@ pub fn resolve_status_bar_sidebar_active(
     }
 }
 
-/// 从 `ChromeSnapshot` 派生状态栏当前展示的摘要模型，供无头测试断言表现层闭环。
+/// Derive the summary model currently displayed in the status bar from `ChromeSnapshot`, to ensure that the presentation layer is properly asserted in headless testing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StatusBarDisplaySummary {
     pub mode_label: Option<SharedString>,
@@ -174,16 +177,19 @@ pub struct StatusBarDisplaySummary {
     pub custom_segment_labels: Vec<SharedString>,
 }
 
-/// 判断当前 `ChromeSnapshot` 是否对应已打开的焦点文档（空态无文档时返回 `false`）。
+/// Determine whether the current `ChromeSnapshot` corresponds to a focused document that is already open (return `false` when there is no document in the empty state).
 #[must_use]
 pub(crate) fn has_focused_document(snapshot: &ChromeSnapshot) -> bool {
     snapshot.focused_tab.is_some() || snapshot.format_id.is_some()
 }
 
-/// 将当前焦点窗格的 `ChromeSnapshot` 按当前 `I18nStrings` 映射为本地化状态栏展示摘要。
+/// Map the `ChromeSnapshot` in the current focus pane to the localized status bar display summary using the current `I18nStrings`.
 ///
-/// 仅消费焦点项贡献与共享视图计数，确保多窗格切换焦点时状态栏即时反映新焦点项，
-/// 同时消除中文环境下的中英混排；无焦点文档时仅保留通知，隐藏全部文档专属字段。
+/// Only the contributions of the focused items and the shared view count are consumed. This ensures
+/// that the status bar immediately reflects the new focus when switching between panes. At the same
+/// time, any mixed Chinese-English text in the status bar is eliminated. When there are no focused
+/// documents, only notifications are retained, and all exclusive fields of the documents are
+/// hidden.
 #[must_use]
 pub fn summarize_status_bar_localized(
     snapshot: &ChromeSnapshot,
@@ -206,7 +212,7 @@ pub fn summarize_status_bar_localized(
         (Some(line), None) => Some(SharedString::from(format!("Ln {line}"))),
         _ => None,
     };
-    // 选区字符数必须独立于 word_count 呈现，避免源码/JSON/CSV 等无全文词数视图丢弃选区统计。
+    // The number of characters in the selection must be presented independently of the word_count. This prevents the loss of selection statistics when viewing the source code, JSON, or CSV files that may not contain full text counts.
     let word_count_text = match (contrib.word_count, contrib.selection_chars) {
         (Some(total), Some(selected)) if selected > 0 => {
             if chinese {
@@ -302,7 +308,7 @@ pub fn summarize_status_bar_localized(
     }
 }
 
-/// 判断当前快照是否处于超大文件分页源码降级模式（不可切换派生视图与行尾格式）。
+/// Returns whether the current snapshot is in large-file paged-source fallback mode (derived views and EOL switching disabled).
 fn is_paged_source_snapshot(snapshot: &ChromeSnapshot) -> bool {
     snapshot
         .status_bar
@@ -314,7 +320,7 @@ fn is_paged_source_snapshot(snapshot: &ChromeSnapshot) -> bool {
         })
 }
 
-/// 判断当前焦点项是否为真实文档且支持展示右下角统一四模式选择器（排除 Settings/OpenFailure 等工具页）。
+/// Determine whether the current focus item is a real document and supports displaying a unified four-mode selector in the lower right corner (excluding tool pages such as Settings/OpenFailure).
 fn supports_canonical_mode_picker(snapshot: &ChromeSnapshot) -> bool {
     let is_tool_tab = matches!(
         snapshot.format_id.as_ref().map(FormatId::as_str),
@@ -323,7 +329,7 @@ fn supports_canonical_mode_picker(snapshot: &ChromeSnapshot) -> bool {
     !is_tool_tab && !snapshot.available_modes.is_empty()
 }
 
-/// 返回统一四模式选择器在当前语言下的规范显示名称（与文档格式无关，保证右下角菜单一致）。
+/// Return to the standardized display name of the Unified Four Mode Selector in the current language (independent of the document format, ensuring consistency across all menus).
 fn canonical_mode_picker_label(mode: DocumentMode, strings: &I18nStrings) -> &'static str {
     let zh = is_chinese_strings(strings);
     match (mode, zh) {
@@ -338,10 +344,10 @@ fn canonical_mode_picker_label(mode: DocumentMode, strings: &I18nStrings) -> &'s
     }
 }
 
-/// 根据焦点窗格声明的 `available_modes` 与能力构造统一四模式 `StatusPickerOverlay` 载荷。
+/// Construct a unified four-mode load based on the `available_modes` stated in the focus pane and its capabilities.
 ///
-/// 所有真实文档格式固定按 `实时编辑 / 源码 / 分屏 / 预览` 顺序输出 4 项，
-/// 当前文档不支持的模式自动标记 `disabled = true` 置灰不可点；非文档工具页返回空列表。
+/// Always emits 4 entries for real document formats in order `Live / Source / Split / Preview` (localized),
+/// marking unsupported modes `disabled = true`; returns empty for non-document tool pages.
 #[must_use]
 pub fn build_view_mode_picker_overlay_localized(
     snapshot: &ChromeSnapshot,
@@ -383,7 +389,7 @@ pub fn build_view_mode_picker_overlay_localized(
     }
 }
 
-/// 生成四模式选择器禁用项的本地化原因说明，避免置灰项无任何解释。
+/// Provided localized explanations for the reasons behind disabling the four-mode selector options. This ensures that disabled options are not displayed in a confusing or unclear manner.
 fn disabled_mode_reason(
     snapshot: &ChromeSnapshot,
     mode: DocumentMode,
@@ -425,7 +431,7 @@ fn disabled_mode_reason(
     }
 }
 
-/// 根据焦点窗格可编辑能力与 `I18nStrings` 构造行尾归一化 `StatusPickerOverlay` 载荷。
+/// Construct the row-end normalization `StatusPickerOverlay` payload based on the editable capabilities of the focus pane and `I18nStrings`.
 #[must_use]
 pub fn build_line_ending_picker_overlay_localized(
     snapshot: &ChromeSnapshot,
@@ -471,7 +477,7 @@ pub fn build_line_ending_picker_overlay_localized(
     }
 }
 
-/// 经 `Workbench` 唯一 `OverlayStack` 打开视图模式选择器，自动遵守模态互斥与焦点恢复。
+/// The view mode selector is opened uniquely by `Workbench` and `OverlayStack`. It automatically adheres to modal mutual exclusion and focus restoration.
 pub fn open_view_mode_picker(workbench: &mut Workbench, cx: &mut Context<Workbench>) -> bool {
     let snapshot = workbench.chrome_snapshot(cx);
     if !supports_canonical_mode_picker(&snapshot) {
@@ -510,7 +516,7 @@ pub fn open_view_mode_picker(workbench: &mut Workbench, cx: &mut Context<Workben
     opened
 }
 
-/// 经 `Workbench` 唯一 `OverlayStack` 打开行尾格式选择器，自动遵守模态互斥与焦点恢复。
+/// The line-end format selector is opened uniquely by `Workbench` and `OverlayStack`. It automatically adheres to modal mutual exclusion and focus restoration rules.
 pub fn open_line_ending_picker(workbench: &mut Workbench, cx: &mut Context<Workbench>) -> bool {
     let snapshot = workbench.chrome_snapshot(cx);
     let read_only = snapshot.status_bar.read_only || snapshot.capabilities.read_only_forced;

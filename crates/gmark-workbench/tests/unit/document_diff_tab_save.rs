@@ -5,7 +5,7 @@ use crate::document_diff::{DiffScenario, DiffSnapshot};
 use gmark_document_runtime::DocumentId;
 use std::path::Path;
 
-/// 捕获输出走既有预算：完整输入生成完整差异，超限摘要直接只读降级且不再计算全量。
+/// Capture output follows the existing budget: complete inputs produce a full diff, over-limit summaries downgrade directly to read-only and skip the full computation.
 #[test]
 fn compute_conflict_outcome_uses_existing_budget_and_degrade_path() {
     let document_id = DocumentId::new();

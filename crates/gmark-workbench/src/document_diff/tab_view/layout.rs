@@ -3,7 +3,7 @@
 use super::*;
 
 impl ConflictDiffTabView {
-    /// 将无法安全合并的恢复操作放在状态行；默认焦点是取消，失败不丢草稿。
+    /// Places recovery actions for unsafe merges in the status line; the default focus is cancel, and failures never lose the draft.
     pub(super) fn render_status_line(
         &self,
         theme: &Theme,
@@ -176,8 +176,8 @@ impl ConflictDiffTabView {
         Some(row.into_any_element())
     }
 
-    /// 主体渲染分支：加载/失败/只读降级/宽窄对照；主体始终填满剩余高度并保持内容优先。
-    // 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
+    /// Main body rendering branches: loading/failure/read-only degradation/wide-narrow comparison; the body always fills remaining height with content first.
+    // Reason: the call boundary needs state and context passed separately; remove once the parameters converge into a stable context object.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_body(
         &mut self,
@@ -278,8 +278,8 @@ impl ConflictDiffTabView {
         if self.model.draft().is_none() {
             return div().flex_1().min_h(px(0.0)).into_any_element();
         }
-        // 保证编辑器实体已挂载；差异背景由渲染层直接读取模型绘制，
-        // 不在渲染帧内反向通知子实体，避免重绘环。
+        // Ensure the editor entity is mounted; the diff backdrop is drawn by the render layer reading the model
+        // directly, without backwards-notifying child entities inside the render frame, avoiding repaint loops.
         let editor = self.ensure_editor(cx);
         if self.use_inline_layout() {
             self.render_inline_layout(theme, zh, small_size, editor, cx)
@@ -288,8 +288,9 @@ impl ConflictDiffTabView {
         }
     }
 
-    /// 窄窗布局：上方差异区随内容自然收缩并设最大高度，超过后内部滚动，
-    /// 下方结果编辑区占据剩余高度；明确 `- 磁盘` / `+ 当前` 语义，不堆卡片。
+    /// Narrow layout: the upper diff area shrinks naturally with content up to a maximum height, then scrolls
+    /// internally; the lower result editing area takes the remaining height; clear `- Disk` / `+ Current`
+    /// semantics without stacked cards.
     pub(super) fn render_inline_layout(
         &mut self,
         theme: &Theme,
@@ -444,8 +445,8 @@ impl ConflictDiffTabView {
             .into_any_element()
     }
 
-    /// 宽窗左右保留真实磁盘与可编辑结果；对应差异行只在左侧补视觉高度，
-    /// 避免改变编辑器的文本、选区或命中坐标。
+    /// Wide layout keeps the real disk content and the editable result side by side; matching diff lines only
+    /// pad visual height on the left, avoiding changes to the editor's text, selection, or hit coordinates.
     pub(super) fn render_wide_layout(
         &mut self,
         theme: &Theme,
@@ -558,8 +559,9 @@ impl ConflictDiffTabView {
     }
 }
 
-/// 渲染窄窗行内差异块：`-` 磁盘行 Danger 语义色、`+` 当前结果行 Success 语义色，
-/// 行首带行号与符号；活动块只用轻背景和左侧细条，不使用卡片或整块重边框。
+/// Renders a narrow-window inline diff block: `-` disk lines in Danger semantic color, `+` current-result lines
+/// in Success semantic color, each row starting with a line number and marker; the active block uses only a
+/// light background and a thin left bar, never cards or heavy full-block borders.
 pub(super) fn render_inline_block(
     wb: &gmark_ui::theme::workbench::WorkbenchThemeTokens,
     block: &ConflictDiffBlockState,
@@ -653,8 +655,9 @@ pub(super) fn render_inline_block(
         .into_any_element()
 }
 
-/// 宽窄对照共用的固定行高：与主题正文字号解耦的最小 20px 保证左右两列
-/// `SourceLine` 与只读行使用同一基线，避免各行默认行高不同累积成整行错位。
+/// Fixed row height shared by narrow and wide comparison: a 20px floor decoupled from the theme body font size
+/// guarantees both columns' `SourceLine` and read-only rows share the same baseline, avoiding per-row default
+/// line-height differences accumulating into whole-line misalignment.
 pub(super) fn diff_row_height(small_size: f32) -> f32 {
     (small_size.max(11.0) * 1.5).max(20.0)
 }

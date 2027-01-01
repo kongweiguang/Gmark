@@ -2,9 +2,10 @@
 
 use super::*;
 
-/// 构造带稳定焦点环和 Enter/Space 激活的紧凑按钮；统一使用主题 ButtonStyle，
-/// 但保留 1px 透明边框以便 Ghost/Primary 在键盘聚焦时也能显示清晰但不刺眼的焦点环。
-// 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
+/// Builds a compact button with a stable focus ring and Enter/Space activation; uniformly uses the themed
+/// ButtonStyle, but keeps a 1px transparent border so Ghost/Primary variants can still show a clear yet
+/// unobtrusive focus ring when keyboard-focused.
+// Reason: the call boundary needs state and context passed separately; remove once the parameters converge into a stable context object.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn tab_button(
     theme: &Theme,
@@ -38,8 +39,9 @@ pub(super) fn tab_button(
         .clone()
         .or_else(|| tooltip.clone())
         .unwrap_or_else(|| SharedString::from(id));
-    // 只有显式提供 tooltip 的图标按钮才挂悬浮提示；有可见文字的控件不重复弹同文
-    // tooltip，避免悬停提示遮挡选中态或残留到关闭确认弹窗的遮罩上方。
+    // Only icon buttons with an explicitly provided tooltip get a hover hint; controls with visible text do
+    // not repeat the same text in a tooltip, avoiding hover hints covering the selected state or lingering above
+    // the scrim of the close-confirmation dialog.
     let tooltip_label = tooltip;
     let has_label = label.is_some();
     let hover_background = style.hover_background;
@@ -67,8 +69,9 @@ pub(super) fn tab_button(
         .text_size(px(text_size))
         .font_weight(theme.typography.dialog_button_weight.to_font_weight())
         .text_color(style.text)
-        // 即使按钮当前被禁用也保留焦点绑定，用户焦点落在按钮上时 Tab 仍能从其
-        // 所在节点继续循环；禁用态不注册点击、按键激活或可见焦点环。
+        // Keep the focus binding even when the button is disabled, so Tab can still continue cycling from the
+        // node it lives on when focus lands there; the disabled state registers no click, key activation, or
+        // visible focus ring.
         .track_focus(focus_handle)
         .when(!disabled, |this| {
             this.cursor_pointer()
@@ -121,14 +124,15 @@ pub(super) fn tab_button(
     button.into_any_element()
 }
 
-/// 按 `SourceLine` 的硬行语义切分展示文本：保留末尾换行产生的空行，
-/// 使左右两侧行号与行数一致，不再让左侧少一行导致后续行整体错位。
+/// Splits display text by `SourceLine`'s hard-line semantics: keeps the empty trailing line produced by a final
+/// newline, so line numbers and line counts match on both sides and the left side no longer falls one line
+/// short, shifting all following lines out of alignment.
 pub(super) fn display_source_lines(text: &str) -> Vec<&str> {
     text.split('\n').collect()
 }
 
-/// 计算按字节偏移所在的硬行下标；只扫描 UTF-8 字节中的 ASCII 换行，
-/// 与 `SourceLine` 的硬行切分一致，兼容中文与 Emoji 前缀。
+/// Computes the hard-line index containing a byte offset; scans only ASCII newlines in the UTF-8 bytes,
+/// consistent with `SourceLine`'s hard-line splitting and compatible with Chinese and Emoji prefixes.
 pub(super) fn line_index_at_offset(text: &str, offset: usize) -> usize {
     let limit = offset.min(text.len());
     text.as_bytes()[..limit]
@@ -137,7 +141,7 @@ pub(super) fn line_index_at_offset(text: &str, offset: usize) -> usize {
         .count()
 }
 
-/// 记录每个硬行起始字节偏移，供差异背景把块范围映射到真实折行矩形。
+/// Records the starting byte offset of each hard line, letting the diff background map block ranges onto real wrapped-line rectangles.
 pub(super) fn display_line_starts(text: &str) -> Vec<usize> {
     let mut starts = vec![0usize];
     for (index, byte) in text.bytes().enumerate() {
@@ -148,12 +152,12 @@ pub(super) fn display_line_starts(text: &str) -> Vec<usize> {
     starts
 }
 
-/// 按当前语言选择短标签，避免为每个 Diff 控件都往共享 i18n 结构里加键。
+/// Picks a short label by current language, avoiding adding a key to the shared i18n structure for every Diff control.
 pub(super) fn pick(zh: bool, chinese: &str, english: &str) -> SharedString {
     SharedString::from(if zh { chinese } else { english })
 }
 
-/// 将粘贴文本统一为规范 LF，保持与差异快照/草稿坐标系一致；不破坏用户可见内容。
+/// Normalizes pasted text to canonical LF, keeping it consistent with the diff snapshot/draft coordinate system; visible user content is not altered.
 pub(super) fn normalize_pasted_newlines(text: &str) -> String {
     if !text.contains('\r') {
         return text.to_owned();
@@ -173,7 +177,7 @@ pub(super) fn normalize_pasted_newlines(text: &str) -> String {
     output
 }
 
-/// 按 UTF-8 字符边界截断预览文本并返回是否截断，避免多字节中文/Emoji 被切坏。
+/// Truncates preview text at UTF-8 character boundaries and reports whether truncation happened, avoiding cutting multi-byte Chinese/Emoji in half.
 pub(super) fn truncate_preview(text: &str, max_bytes: usize) -> (&str, bool) {
     if text.len() <= max_bytes {
         return (text, false);
@@ -185,7 +189,7 @@ pub(super) fn truncate_preview(text: &str, max_bytes: usize) -> (&str, bool) {
     (text.get(..end).unwrap_or(""), true)
 }
 
-/// 渲染时切行：去掉末尾因换行产生的空哨兵行，但保留中间空行；空文本仍给出一行空行。
+/// Splits lines for rendering: drops the trailing empty sentinel line produced by a final newline but keeps interior blank lines; empty text still yields one empty line.
 pub(super) fn split_render_lines(text: &str) -> Vec<&str> {
     let mut lines: Vec<&str> = text.split('\n').collect();
     if lines.len() > 1 && lines.last() == Some(&"") {
@@ -197,7 +201,7 @@ pub(super) fn split_render_lines(text: &str) -> Vec<&str> {
     lines
 }
 
-/// 把任意偏移夹到合法字符边界，供程序化选区和撤销/重做后光标定位使用。
+/// Clamps an arbitrary offset to a valid character boundary, used for programmatic selections and caret positioning after undo/redo.
 pub(super) fn clamp_caret(text: &str, offset: usize) -> usize {
     let mut offset = offset.min(text.len());
     while offset > 0 && !text.is_char_boundary(offset) {
@@ -206,7 +210,7 @@ pub(super) fn clamp_caret(text: &str, offset: usize) -> usize {
     offset
 }
 
-/// 把选区两端夹到合法 UTF-8 边界并保持顺序，避免把无效范围写入 `SourceLine`。
+/// Clamps both ends of a selection to valid UTF-8 boundaries preserving order, avoiding writing invalid ranges into `SourceLine`.
 pub(super) fn clamp_selection(text: &str, range: Range<usize>) -> Range<usize> {
     let start = clamp_caret(text, range.start);
     let end = clamp_caret(text, range.end).max(start);

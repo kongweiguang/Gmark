@@ -1,11 +1,12 @@
 // @author kongweiguang
 
-//! 桌面窗口 `Entity<Workbench>` 与原生 `AccessibilityBridge` 的双向同步桥接。
+//! Two-way synchronization between desktop windows `Entity<Workbench>` and native interfaces `AccessibilityBridge`.
 //!
-//! - 通过 GPUI 的单一所有者自定义无障碍 API 安装（测试窗口自动禁用）；
-//! - 每次 `Workbench` 或全局更新状态变化时推送有界 `EditorAccessibilitySnapshot`；
-//! - 将平台辅助技术发来的 `ActionRequest` 翻译为 `PaneAccessibilityAction` 或窗口级
-//!   关闭/更新决策并派发给 `Workbench` / `UpdateCoordinator`。
+//! - Install the accessibility API through GPUI's custom settings for a single owner. The test window will be automatically disabled during installation.
+//! - Every time the state of `Workbench` or the global state changes, a bounded update of `EditorAccessibilitySnapshot` is performed.
+//! - Translate the `ActionRequest` value sent by the platform's auxiliary technologies into
+//!   `PaneAccessibilityAction`. Also, determine whether to close/update the window, and send the
+//!   decision to `Workbench` / `UpdateCoordinator`.
 
 use std::rc::Rc;
 
@@ -112,7 +113,7 @@ pub(crate) fn bind_accessibility_bridge(
         .detach();
 }
 
-/// 聚合焦点 `Workbench` 无障碍快照与全局更新状态动作按钮。
+/// The aggregate focus `Workbench` includes buttons for non-disabled snapshots and global update status actions.
 pub(crate) fn build_window_accessibility_snapshot(
     workbench: &Entity<Workbench>,
     cx: &App,
@@ -195,7 +196,7 @@ fn dispatch_accessibility_request(
     }
 }
 
-/// 将模态弹窗的 AccessKit 节点 ID 映射为 `ModalDialogState::accessibility_actions()` 槽位。
+/// Map the AccessKit node ID in the modal window to the `ModalDialogState::accessibility_actions()` slot.
 fn modal_action_slot(target: NodeId) -> Option<usize> {
     if target == CLOSE_CANCEL_ID {
         Some(0)
@@ -282,10 +283,12 @@ fn translate_pane_accessibility_action(
     None
 }
 
-/// 窗口关闭按钮拦截器：将 OS 级关闭请求转发给 `Workbench::request_close_window`。
+/// Window close button interceptor: Forwards the OS-level close request to `Workbench::request_close_window`.
 ///
-/// 始终返回 `false`，将实际窗口销毁统一收口至 `WorkbenchEvent::WindowCloseCompleted` 订阅器单点执行，
-/// 避免 `on_window_should_close` 返回 `true` 与 `window.remove_window()` 重叠触发双重销毁。
+/// It always returns `false`. The actual window destruction is unified and executed through the
+/// `WorkbenchEvent::WindowCloseCompleted` subscriber. This prevents `on_window_should_close` from
+/// returning `true` and `window.remove_window()`, thereby avoiding double destruction due to
+/// overlapping events.
 pub(crate) fn should_close_workbench_window(
     workbench: &Entity<Workbench>,
     window: &mut Window,

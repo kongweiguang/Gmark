@@ -1,9 +1,10 @@
 // @author kongweiguang
 
-//! `PaneTree` 跨窗格脏文档候选收集与共享文档视图检索。
+//! `PaneTree` Cross-pane dirty document candidate collection and shared document view retrieval.
 //!
-//! 独立成纯查询模块，供单标签、窗格与整窗关闭工作流共享同一份按 `DocumentId` 统计租约
-//! 总数的事实来源，根治 BUG-01 与 BUG-02。
+//! It can be used as an independent query module, allowing single tags, panes, and entire windows
+//! to share the same factual source that counts the total number of leases based on `DocumentId`.
+//! This will effectively resolve issues BUG-01 and BUG-02.
 
 use std::collections::HashMap;
 
@@ -18,7 +19,7 @@ use super::leaf::PaneTabEntry;
 use super::tree::PaneTree;
 
 impl PaneTree {
-    /// 列出所有持有指定共享文档 ID 的 `(PaneId, TabId, AnyPaneItem)` 视图。
+    /// List all `(PaneId, TabId, AnyPaneItem)` views that hold the specified shared document ID.
     #[must_use]
     pub fn items_for_document(
         &self,
@@ -32,7 +33,7 @@ impl PaneTree {
             .collect()
     }
 
-    /// 收集指定关闭范围内的全部脏文档候选，自动统计每份 `DocumentId` 在整棵树中的真实租约总数。
+    /// Collect all candidate dirty documents within the specified exclusion range. Automatically calculate the total number of leases each `DocumentId` has across the entire tree.
     #[must_use]
     pub fn collect_dirty_candidates(
         &self,

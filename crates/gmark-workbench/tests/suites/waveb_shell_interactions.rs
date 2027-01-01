@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Wave B 壳层交互、偏好同步、标签栏操作与开发态更新提示回归测试。
+//! Wave B shell interaction, preference sync, tab-bar operations, and dev-mode update-notice regression tests.
 
 use crate::common;
 #[path = "waveb_shell_interactions/resize_geometry.rs"]
@@ -56,7 +56,7 @@ fn status_bar_selection_without_word_count_custom_buttons_overflow_and_global_se
         assert!(read.format_on_save);
     });
 
-    // 1. word_count == None 时只要 selection_chars > 0 仍正确展示选中字符数（中英文）。
+    // 1. When word_count == None, as long as selection_chars > 0 the selected character count is still shown correctly (Chinese and English).
     let snap = ChromeSnapshot {
         format_id: Some(FormatId::PLAIN_TEXT),
         capabilities: DocumentCapabilities::source_text(),
@@ -88,7 +88,7 @@ fn status_bar_selection_without_word_count_custom_buttons_overflow_and_global_se
         Some("已选 7 个字符")
     );
 
-    // 2. 窄屏溢出分段：>=900 不折叠，<900 折叠次要段与自定义按钮，<760 再折叠行列与选区。
+    // 2. Narrow-screen overflow segmentation: no collapse at >=900, secondary segments and custom buttons collapse at <900, line/column and selection collapse further at <760.
     let custom_btn = StatusBarButton {
         id: "fmt".to_owned(),
         label: "Format".to_owned(),
@@ -151,7 +151,7 @@ fn status_bar_selection_without_word_count_custom_buttons_overflow_and_global_se
         );
     });
 
-    // 3. 溢出菜单走 OverlayStack::StatusPicker，触发自定义按钮命令回派给壳层动作钩子。
+    // 3. The overflow menu goes through OverlayStack::StatusPicker, and triggered custom-button commands are dispatched back to the shell action hook.
     let triggered: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let triggered_cb = Arc::clone(&triggered);
     let (wb, vcx) = cx.add_window_view(move |_window, cx| {
@@ -260,7 +260,7 @@ fn tab_middle_click_context_menu_reorder_cross_pane_move_and_last_tab_close(
     });
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // ShowDocumentOutline 真实驱动壳层 ToggleDocumentSidebar。
+    // ShowDocumentOutline genuinely drives the shell's ToggleDocumentSidebar.
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {
             assert_eq!(
@@ -271,7 +271,7 @@ fn tab_middle_click_context_menu_reorder_cross_pane_move_and_last_tab_close(
     });
     assert_eq!(outline_toggles.load(Ordering::SeqCst), 1);
 
-    // 同窗格重排 t3 -> 0。
+    // Reorder t3 -> 0 within the same pane.
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {
             wb.handle_tab_drop(pane_id, t3, pane_id, Some(0), window, cx);
@@ -288,7 +288,7 @@ fn tab_middle_click_context_menu_reorder_cross_pane_move_and_last_tab_close(
     });
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 右键打开标签上下文菜单，包含 6 个标准动作并执行“关闭右侧标签”关掉 t2。
+    // Right-click opens the tab context menu with the 6 standard actions, and executing "Close tabs to the right" closes t2.
     let tab1_bounds = vcx.debug_bounds("ui-tab-1").expect("ui-tab-1");
     vcx.simulate_mouse_down(tab1_bounds.center(), MouseButton::Right, Modifiers::none());
     vcx.update(|window, cx| {
@@ -312,14 +312,14 @@ fn tab_middle_click_context_menu_reorder_cross_pane_move_and_last_tab_close(
     });
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 中键关闭 ui-tab-0 (t3)，剩余 t1。
+    // Middle-click closes ui-tab-0 (t3), leaving t1.
     let tab0_bounds = vcx.debug_bounds("ui-tab-0").expect("ui-tab-0");
     vcx.simulate_mouse_down(tab0_bounds.center(), MouseButton::Middle, Modifiers::none());
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(wb.read_with(vcx, |wb, _| wb.pane_tree().tab(pane_id, t3).is_none()));
     assert!(!closed_window.load(Ordering::SeqCst));
 
-    // 关闭单窗格最后一个标签 t1 时绝不发射 WindowCloseCompleted，而是进入空态欢迎页并隐藏空 Tab 栏。
+    // Closing the last tab t1 of a single pane never emits WindowCloseCompleted; instead it enters the empty-state welcome page and hides the empty tab bar.
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {
             let _ = wb.request_close_tab(pane_id, t1, window, cx);
@@ -388,7 +388,7 @@ fn mode_switch_suppresses_hover_tooltip_while_mode_picker_is_open(cx: &mut TestA
     });
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 1. 模式选择器关闭时：mode_picker_open == false，状态栏模式按钮保留规范本地化 tooltip ("实时编辑")。
+    // 1. When the mode picker is closed: mode_picker_open == false, and the status-bar mode button keeps the canonical localized tooltip (Live Edit).
     let zh = I18nStrings::zh_cn();
     vcx.read(|cx| {
         let snap = wb.read(cx).chrome_snapshot(cx);
@@ -398,7 +398,7 @@ fn mode_switch_suppresses_hover_tooltip_while_mode_picker_is_open(cx: &mut TestA
         assert_eq!(summary.mode_tooltip.as_deref(), Some("实时编辑"));
     });
 
-    // 2. 打开右下角模式选择器：mode_picker_open == true 且 mode_tooltip == None，不再叠挂 hover tooltip。
+    // 2. Open the bottom-right mode picker: mode_picker_open == true and mode_tooltip == None, no longer stacking a hover tooltip.
     vcx.update(|_window, cx| {
         wb.update(cx, |wb, cx| {
             assert!(open_view_mode_picker(wb, cx));
@@ -421,7 +421,7 @@ fn mode_switch_suppresses_hover_tooltip_while_mode_picker_is_open(cx: &mut TestA
         "mode switch button must remain rendered"
     );
 
-    // 3. 按 Escape 关闭模式选择器后：mode_picker_open 恢复 false，mode_tooltip 恢复 "实时编辑"。
+    // 3. After pressing Escape to close the mode picker: mode_picker_open returns to false and mode_tooltip is restored.
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {
             let _ = wb.dismiss_escape(window, cx);

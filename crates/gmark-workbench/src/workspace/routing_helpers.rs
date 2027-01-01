@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `workspace::routing` 的纯辅助函数：失败原因载荷构造、动作目标提取与规范化已开标签查询。
+//! Pure helper functions for `workspace::routing`: failure-reason payload construction, action target extraction, and normalized open-tab lookup.
 
 use std::path::{Path, PathBuf};
 
@@ -16,7 +16,7 @@ use crate::workbench::Workbench;
 use super::routing::WorkspaceAction;
 use super::tree::paths_match;
 
-/// 打开失败降级为 `OPEN_FAILURE` 标签或状态栏提示时的结构化参数。
+/// Structured parameters for falling back to an `OPEN_FAILURE` tab or status-bar notice when opening fails.
 pub(super) struct FailureFallbackArgs {
     pub(super) pane_id: PaneId,
     pub(super) path: PathBuf,
@@ -27,7 +27,7 @@ pub(super) struct FailureFallbackArgs {
     pub(super) replace_tab: Option<(PaneId, TabId)>,
 }
 
-/// 从失败的 `WorkspaceAction` 中提取对应磁盘路径、目标窗格与入口来源。
+/// Extracts the disk path, target pane, and entry point from a failed `WorkspaceAction`.
 pub(super) fn failed_open_target_for_action(
     action: &WorkspaceAction,
 ) -> Option<(PathBuf, Option<PaneId>, OpenEntryPoint)> {
@@ -50,7 +50,7 @@ pub(super) fn failed_open_target_for_action(
     }
 }
 
-/// 将 `OpenRouteOutcome::Unsupported` 转换为人类可读报错与 `gmark.media` 兼容的失败分类载荷。
+/// Converts `OpenRouteOutcome::Unsupported` into a human-readable error plus a `gmark.media`-compatible failure-classification payload.
 pub(super) fn unsupported_failure_payload(
     extension: &str,
     reason: &UnsupportedReason,
@@ -81,7 +81,7 @@ pub(super) fn unsupported_failure_payload(
     (kind, message)
 }
 
-/// 构造携带真实报错分类与原因的 `OPEN_FAILURE` 请求，确保 `OpenFailureView` 展示真实报错而非泛泛兜底文案。
+/// Builds an `OPEN_FAILURE` request carrying the real failure classification and message, so `OpenFailureView` shows the actual error instead of generic fallback copy.
 pub(super) fn build_open_failure_request(
     path: PathBuf,
     entry_point: OpenEntryPoint,
@@ -109,7 +109,7 @@ pub(super) fn build_open_failure_request(
     request
 }
 
-/// 在单轨 `PaneTree` 中按规范化路径查找是否已打开目标文件（优先查找首选窗格）。
+/// Looks up whether the target file is already open by normalized path in the single `PaneTree` (preferred pane first).
 pub(super) fn find_existing_tab_normalized(
     workbench: &Workbench,
     normalized: &Path,

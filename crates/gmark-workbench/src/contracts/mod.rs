@@ -1,9 +1,10 @@
 // @author kongweiguang
 
-//! 插件宿主与防重入 `PaneItemHandle` / `AnyPaneItem` 契约的薄重导出层。
+//! The plugin host and reentrancy guard `PaneItemHandle` / `AnyPaneItem` contract's thin export layer.
 //!
-//! 全部契约真值已抽离至 `gmark-plugin-sdk`，本模块仅做兼容重导出，
-//! 保持 `gmark-workbench` 与外部调用方引用路径平稳且零重复定义。
+//! All contract values have been extracted to `gmark-plugin-sdk`. This module only performs
+//! compatibility re-exporting, ensuring that the reference paths of `gmark-workbench` and external
+//! callers remain stable and with zero duplicate definitions.
 
 pub use gmark_plugin_sdk::{
     AnyPaneItem, CommandContribution, CommandDispatchResult, DetachGuard, DetachedPaneState,

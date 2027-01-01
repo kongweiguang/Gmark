@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 锁定远端 URL 到本地缓存名的最小边界，避免未来放宽解析时重新引入目录穿越。
+/// Lock the minimum boundary of the remote URL to the local cache name, to avoid reintroducing directory traversal when parsing is relaxed in the future.
 #[test]
 fn package_filename_accepts_only_single_nupkg_segment() {
     assert_eq!(
@@ -16,7 +16,7 @@ fn package_filename_accepts_only_single_nupkg_segment() {
     assert!(package_filename("not a url").is_err());
 }
 
-/// 锁定当前编译平台只能消费自己的 Velopack 格式，防止三个 nupkg 变体被误当成通用包。
+/// The currently selected compilation platform can only consume Velopack format files. This ensures that the three different nupkg variants are not mistaken for universal packages.
 #[test]
 fn platform_package_format_is_not_interchangeable() {
     let current = if cfg!(target_os = "windows") {

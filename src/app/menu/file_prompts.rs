@@ -107,8 +107,8 @@ pub(super) fn prompt_and_open_files_with_error_window(
     .detach();
 }
 
-/// 从设置页或其他宿主入口触发语言包导入；传入已打开的 `SettingsView` 弱引用时
-/// 优先经设置视图同步更新内存快照并落盘，避免后续编辑将刚导入的语言静默回滚。
+/// Trigger language-pack import from the settings page or other host entries; when a weak reference to an open `SettingsView` is passed,
+/// prefer syncing the memory snapshot through the settings view and persisting to disk, preventing later edits from silently rolling back the just-imported language.
 pub(crate) fn prompt_and_import_language_config_public(
     weak_view: Option<WeakEntity<gmark_plugin_settings::SettingsView>>,
     cx: &mut App,

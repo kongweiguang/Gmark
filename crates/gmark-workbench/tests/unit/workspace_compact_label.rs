@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 紧凑单子目录链分段省略规划单元测试。
+//! Unit tests for compact single-child directory chain segment ellipsis planning.
 
 use std::path::PathBuf;
 
 use super::{CompactFolderSegment, plan_compact_segment_display};
 
-/// 构造测试用紧凑文件夹段节点。
+/// Build a compact folder segment node for tests.
 fn seg(name: &str) -> CompactFolderSegment {
     CompactFolderSegment {
         id: format!("file:/root/{name}"),

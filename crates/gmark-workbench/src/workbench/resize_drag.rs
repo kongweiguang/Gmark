@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 工作台统一边界拖拽事务与几何推导（左右停靠侧栏与多窗格拆分线共享同一预览/提交状态机）。
+//! Unified workbench boundary-drag transactions and geometry derivation (docked left/right sidebars and multi-pane split lines share the same preview/commit state machine).
 //!
-//! 关键不变量：
-//! - 拖拽期间只更新 `preview_*` 预览值，绝不写入插槽偏好；松手时先代入释放点坐标，再按**净变化阈值**提交；
-//! - 拖拽所有权经 `gmark_ui::ResizeDragCoordinator` 在窗口级互斥管理，Escape、失活、模态、切标签与失键（`!event.dragging()`）一律取消；
-//! - 拖拽侧按 `preview_width` 渲染、对侧冻结在 `opposite_effective_width`；若起点对侧偏好被压缩则提交时同步写回以消除松手跳动；
-//! - 渲染、生命周期校验与拖拽初始化共享同一 `effective_sidebar_geometry` 与 `pane_tree_container_size` 真值。
+//! Key invariants:
+//! - During a drag only `preview_*` values update; slot preferences are never written. On release, the release-point coordinates are substituted first, then the commit is gated by the **net-change threshold**;
+//! - Drag ownership is mutually exclusively managed at window level via `gmark_ui::ResizeDragCoordinator`; Escape, deactivation, modals, tab switches, and key loss (`!event.dragging()`) all cancel the drag;
+//! - The dragged side renders at `preview_width` while the opposite side freezes at `opposite_effective_width`; if the opposite preference was compressed at drag start it is written back on commit to eliminate release jumping;
+//! - Rendering, lifecycle validation, and drag initialization share the same `effective_sidebar_geometry` and `pane_tree_container_size` truths.
 
 use gmark_ui::resize_drag::{ResizeDragCoordinator, ResizeDragToken};
 use gmark_ui::theme::ThemeManager;
@@ -23,14 +23,14 @@ use super::sidebar_layout::{
     resolve_sidebar_drag_width,
 };
 
-/// 预览值变化小于该阈值时跳过通知，避免高频鼠标移动刷爆重绘。
+/// Skip notification when the preview value changes by less than this threshold, avoiding redraw flooding from high-frequency mouse movement.
 pub(super) const PREVIEW_EPSILON: f32 = 0.1;
-/// 窗口内容尺寸变化超过该阈值（px）时取消活动拖拽，避免陈旧几何误提交。
+/// Cancel the active drag when the window content size changes by more than this threshold (px), avoiding stale-geometry mis-commits.
 pub(super) const DRAG_LIFECYCLE_SIZE_EPSILON: f32 = 0.5;
-/// 判断对侧偏好是否被压缩的阈值（px）：偏好超出有效宽度该值以上视为被压缩。
+/// Threshold (px) for deciding whether the opposite preference is compressed: a preference exceeding the effective width by more than this value counts as compressed.
 pub(super) const OPPOSITE_COMPRESSED_EPSILON: f32 = 0.5;
 
-/// 当前正在进行的工作台级边界拖拽会话。
+/// The currently active workbench-level boundary drag session.
 #[derive(Clone, Debug)]
 pub(super) enum WorkbenchResizeDrag {
     Sidebar {
@@ -80,7 +80,7 @@ impl WorkbenchResizeDrag {
     }
 }
 
-/// 沿 `path` 查找目标拆分节点，返回其轴向与两个子树引用；路径无效或目标为叶子时返回 `None`。
+/// Locate the target split node along `path`, returning its axis and both child subtree references; returns `None` for an invalid path or a leaf target.
 pub(super) fn find_split_node_at_path<'a>(
     root: &'a PaneNode,
     path: &[bool],
@@ -105,7 +105,7 @@ pub(super) fn find_split_node_at_path<'a>(
     }
 }
 
-/// 按当前容器可用宽高沿 `path` 推导目标拆分节点的轴向、有效比例与可用像素跨度。
+/// Derive the target split node's axis, effective ratio, and available pixel span along `path` from the container's currently available width/height.
 pub(super) fn split_node_span(
     root: &PaneNode,
     path: &[bool],
@@ -161,7 +161,7 @@ pub(super) fn split_node_span(
 }
 
 impl Workbench {
-    /// 计算本帧侧栏有效几何（单一真值）：若处于侧栏拖拽预览态则按起点绝对几何叠加预览宽度。
+    /// Compute this frame's effective sidebar geometry (single source of truth): during a sidebar drag preview, layer the preview width onto the absolute drag-start geometry.
     pub(super) fn effective_sidebar_geometry(
         &self,
         window: &Window,
@@ -193,7 +193,7 @@ impl Workbench {
         geometry
     }
 
-    /// 返回 `PaneTree` 容器的可用宽高：优先实测边界，首帧回退内容尺寸并统一从 `ThemeManager` 扣除状态栏高度。
+    /// Return the `PaneTree` container's available width/height: prefer measured bounds, fall back to content size on the first frame, and uniformly subtract the status bar height from `ThemeManager`.
     pub(super) fn pane_tree_container_size(&self, window: &Window, cx: &App) -> (f32, f32) {
         let status_bar_height = cx
             .try_global::<ThemeManager>()
@@ -203,7 +203,7 @@ impl Workbench {
         let layout = self.responsive_layout(window);
         let geometry = self.effective_sidebar_geometry(window, layout);
 
-        // 拖拽侧栏预览期间直接使用推导出的编辑区宽度，绝不读取可能已反映上一预览帧的实测 bounds。
+        // During sidebar drag preview use the derived editor width directly; never read measured bounds that may already reflect the previous preview frame.
         if matches!(
             self.modal_aux.resize_drag,
             Some(WorkbenchResizeDrag::Sidebar { .. })
@@ -236,7 +236,7 @@ impl Workbench {
         (width, height.max(1.0))
     }
 
-    /// 检查活动拖拽的生命周期有效性：窗口尺寸、树拓扑、模态、窗口身份或停靠态变化时立即取消。
+    /// Check the active drag's lifecycle validity: cancel immediately when window size, tree topology, modal state, window identity, or dock state changes.
     pub(super) fn validate_resize_drag_lifecycle(
         &mut self,
         window: &Window,
@@ -318,7 +318,7 @@ impl Workbench {
         true
     }
 
-    /// 获取窗口级缩放拖拽令牌并绑定取消回调。
+    /// Acquire the window-level resize drag token and bind the cancellation callback.
     pub(super) fn acquire_resize_drag_owner(
         &mut self,
         window: &Window,
@@ -334,7 +334,7 @@ impl Workbench {
         })
     }
 
-    /// 清除活动拖拽状态并释放协调器令牌：丢弃预览值绝不提交。
+    /// Clear the active drag state and release the coordinator token: the preview values are discarded and never committed.
     pub(super) fn clear_resize_drag_state(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(drag) = self.modal_aux.resize_drag.take() else {
             return false;
@@ -345,12 +345,12 @@ impl Workbench {
         true
     }
 
-    /// 取消当前缩放拖拽（同时清除协调器中可能属于嵌入式插件分屏的活动拖拽）。
+    /// Cancel the current resize drag (also clearing any active drag in the coordinator that may belong to an embedded plugin split view).
     pub fn cancel_resize_drag(&mut self, cx: &mut Context<Self>) -> bool {
         self.clear_resize_drag_state(cx)
     }
 
-    /// 取消指定窗口上的任意活动缩放拖拽（工作台或插件内嵌分屏）。
+    /// Cancel any active resize drag on the given window (workbench or plugin-embedded split).
     pub(super) fn cancel_all_window_resize_drags(
         &mut self,
         window: &Window,
@@ -360,7 +360,7 @@ impl Workbench {
         ResizeDragCoordinator::cancel_window(window.window_handle().window_id(), cx);
     }
 
-    /// 按当前指针坐标更新预览值，返回预览是否发生变化。
+    /// Update the preview value from the current pointer coordinates, returning whether the preview changed.
     fn update_resize_preview_at(&mut self, position: Point<Pixels>, window: &Window) -> bool {
         let Some(drag) = self.modal_aux.resize_drag.clone() else {
             return false;
@@ -439,7 +439,7 @@ impl Workbench {
         false
     }
 
-    /// 处理拖拽移动：失键（`!event.dragging()`）按取消处理，绝不把失焦/丢按键事件误提交。
+    /// Handle drag movement: key loss (`!event.dragging()`) is treated as cancellation; focus-loss/key-drop events are never mis-committed.
     pub(super) fn apply_resize_drag_move(
         &mut self,
         event: &MouseMoveEvent,
@@ -458,7 +458,7 @@ impl Workbench {
         }
     }
 
-    /// 结束拖拽：先把释放点坐标代入预览计算（防止快拖/出窗释放丢失最终位移），再按净变化阈值提交。
+    /// End the drag: first substitute the release-point coordinates into the preview calculation (preventing fast drags/out-of-window releases from losing the final displacement), then commit by the net-change threshold.
     pub(super) fn finish_resize_drag(
         &mut self,
         release_position: Option<Point<Pixels>>,
@@ -519,7 +519,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 双击侧栏手柄时重置对应侧栏偏好宽度并取消活动拖拽。
+    /// Reset the corresponding sidebar's preferred width and cancel the active drag when its handle is double-clicked.
     pub(super) fn reset_sidebar_width_to_default(
         &mut self,
         side: SidebarSide,

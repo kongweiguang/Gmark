@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! Wave B 跨 crate 终局收尾回归测试：
-//! - 偏好初始化与保存同步全量透传 `MarkdownEditorSettings`（含 `image_paste_behavior`）、
-//!   `SourceEditorSettings` 与 `GlobalEditorSettings`；
-//! - `ExportSelection` 在 `SourceSurfaceView` / `StructuredSurfaceView` 上支持纯文本选区导出与无选区提示。
+//! Wave B: Cleanup and final regression testing for the crates.
+//! - Prefer initializing and saving all pass through data for `MarkdownEditorSettings` (including
+//!   `image_paste_behavior`), `SourceEditorSettings`, and `GlobalEditorSettings`.
+//! - `ExportSelection` supports the export of plain-text selections and the export without selection prompts on `SourceSurfaceView` / `StructuredSurfaceView`.
 
 use gmark_application::OpenEntryPoint;
 use gmark_config::{
@@ -156,7 +156,7 @@ async fn export_selection_exports_plain_text_for_source_and_structured_views(
         })
         .expect("open workbench window");
 
-    // 1. StructuredSurfaceView (CSV): 默认选中首个数据单元格时导出纯文本选区，绝不包裹 HTML。
+    // 1. StructuredSurfaceView (CSV): When the first data table cell is selected by default, a plain text selection is exported, without any HTML wrapping.
     cx.update(|cx| {
         window_handle
             .update(cx, |wb, _window, cx| {
@@ -177,7 +177,7 @@ async fn export_selection_exports_plain_text_for_source_and_structured_views(
             .expect("verify csv selection payload");
     });
 
-    // 2. 切回 SourceSurfaceView (TXT)：无选区时返回 EmptySelection 并弹中文提示；选中后导出 UTF-8 纯文本。
+    // 2. Return to SourceSurfaceView (TXT): When there is no selection, return EmptySelection and display a Chinese prompt; after selection, export as UTF-8 plain text.
     let export_out = dir.path().join("notes.selection.txt");
     cx.update(|cx| {
         window_handle
@@ -200,7 +200,7 @@ async fn export_selection_exports_plain_text_for_source_and_structured_views(
                     ExportPayload::EmptySelection
                 ));
 
-                // 无选区触发 ExportSelection 应经 `window.defer` 安全发出本地化警告提示（绝不重入 panic）。
+                // No selection is triggered for ExportSelection, and a localization warning should be safely issued by `window.defer` (never cause a reentrancy panic).
                 let _ = wb.dispatch_document_command(DocumentCommand::ExportSelection, window, cx);
             })
             .expect("dispatch empty selection export");
@@ -221,7 +221,7 @@ async fn export_selection_exports_plain_text_for_source_and_structured_views(
                     Some((NoticeLevel::Warning, expected.into()))
                 );
 
-                // 选中 “你好” 后再提取并落盘纯文本。
+                // After selecting "Hello", extract and persist the plain text to disk.
                 let item = wb.focused_item().expect("focused txt item");
                 let src = item
                     .view()
@@ -432,7 +432,7 @@ fn preferences_init_applies_custom_theme_style_and_html_export_media_display(
         html.contains("<a href=\"./demo.mp4\"") && !html.contains("<video"),
         "video_audio_mode=Link must emit hyperlink instead of video card: {html}"
     );
-    // 默认导出使用纸张浅色主题，即使编辑器在暗色主题下也输出浅色页面。
+    // The default export uses a light-colored theme for the paper. This means that even when the editor is in a dark-themed environment, the output pages will still be in light colors.
     assert!(
         html.contains("color-scheme: light;")
             && html.contains("--vlt-bg: rgba(255,255,255,1.000);"),

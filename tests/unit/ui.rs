@@ -12,7 +12,7 @@ use gmark_ui::{
     visual_preferences::{SystemVisualPreferencesProvider, VisualPreferencesManager},
 };
 
-/// BUG-09 根包集成回归：验证 `dialog_panel` 与 `Switch` 已接入 `material()` 并清零旧 `c.dialog_*`。
+/// BUG-09 Root Package Integration Regression: Verified that `dialog_panel` and `Switch` have been integrated into `material()`, and the old `c.dialog_*` has been cleared.
 #[test]
 fn dialog_and_switch_respect_material_and_workbench_tokens() {
     let dialog_src = include_str!("../../crates/gmark-ui/src/controls/dialog.rs");
@@ -104,7 +104,7 @@ async fn dialog_helper_respects_runtime_high_contrast(cx: &mut TestAppContext) {
     });
 }
 
-/// 根包启动回归：生产启动必须注入 `PlatformSystemVisualPreferencesProvider`，确保真实 OS 无障碍设置生效。
+/// Regression initiation: In production, it is necessary to inject `PlatformSystemVisualPreferencesProvider` to ensure that the real OS settings are properly applied without any issues.
 #[gpui::test]
 async fn startup_wires_platform_visual_preferences_provider(cx: &mut TestAppContext) {
     let startup_src = include_str!("../../src/app/bootstrap/runtime/startup.rs");

@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 未命名可编辑文档的跨插件格式切换事务引擎与底栏类型语义解析。
+//! Transactional engine for cross-plugin format switching of untitled editable documents, plus bottom-bar type semantic resolution.
 //!
-//! 所有本地分屏共享同一份 `DocumentHandle` 时必须原子完成候选视图构建、恢复重绑定、
-//! 运行时格式重绑与批量 `replace_tab_items`，保证任意阶段失败均可回滚且租约计数永不归零。
+//! When all local splits share the same `DocumentHandle`, candidate view construction, recovery rebinding,
+//! runtime format rebinding, and batched `replace_tab_items` must complete atomically, guaranteeing rollback at any failed stage and a lease count that never hits zero.
 
 use gmark_document_core::{FormatId, SourceSelection};
 use gmark_document_runtime::DocumentLease;
@@ -20,11 +20,11 @@ use crate::pane_tree::{PaneId, TabId};
 
 use super::Workbench;
 
-/// 统一解析底部状态栏类型/语言按钮的交互语义。
+/// Uniformly resolve the interaction semantics of the bottom status bar type/language button.
 ///
-/// 持有可重绑 Resident 共享文本句柄且未强制只读或强制另存为的未命名文档，
-/// 即使处于预览模式（如 SVG Preview）也开放统一类型+语言选择器；
-/// 已保存文档仅在 `PLAIN_TEXT` 且插件声明支持选语言时保留源码语言选择器。
+/// Untitled documents holding a rebindable Resident shared text handle without forced read-only or forced save-as
+/// get the unified type+language picker even in preview mode (e.g. SVG Preview);
+/// saved documents keep the source language picker only when they are `PLAIN_TEXT` and the plugin declares language-selection support.
 #[must_use]
 pub(super) fn resolve_language_control(
     item: &AnyPaneItem,
@@ -50,7 +50,7 @@ pub(super) fn resolve_language_control(
     }
 }
 
-/// 依据界面语言返回双语文案。
+/// Return bilingual copy according to the UI language.
 fn localized_notice(cx: &App, chinese: &str, english: &str) -> SharedString {
     if is_chinese_strings(&current_i18n(cx)) {
         SharedString::from(chinese.to_owned())
@@ -59,7 +59,7 @@ fn localized_notice(cx: &App, chinese: &str, english: &str) -> SharedString {
     }
 }
 
-/// 判断状态栏标签或规范语言名是否与目标源码语言载荷语义等价。
+/// Determine whether a status bar label or canonical language name is semantically equivalent to the target source language payload.
 fn language_label_equals_payload(label: &str, payload: &str) -> bool {
     let label = label.trim().to_ascii_lowercase();
     let payload = payload.trim().to_ascii_lowercase();
@@ -77,7 +77,7 @@ fn language_label_equals_payload(label: &str, payload: &str) -> bool {
     )
 }
 
-/// 同步释放候选视图集合持有的共享租约，避免 GPUI 延后回收造成假跨窗口阻塞。
+/// Synchronously release the shared leases held by the candidate view set, avoiding false cross-window blocking caused by GPUI's deferred entity reclamation.
 fn release_candidate_leases(
     candidates: &[(PaneId, TabId, AnyPaneItem, Option<SourceSelection>)],
     cx: &mut App,
@@ -88,10 +88,10 @@ fn release_candidate_leases(
 }
 
 impl Workbench {
-    /// 返回当前窗口可用于未命名文档切换的一等格式列表。
+    /// Return the first-class format list available in the current window for untitled document switching.
     ///
-    /// 同时要求工厂支持共享 `DocumentLease` 接管，且插件未被 `OpenPolicyGlobal` 禁用，
-    /// 使选择器展示集合与事务执行白名单保持单一事实来源。
+    /// Also requiring the factory to support shared `DocumentLease` takeover and the plugin not being disabled by `OpenPolicyGlobal`,
+    /// keeps the picker's display set and the transaction execution whitelist a single source of truth.
     #[must_use]
     pub(crate) fn available_untitled_formats(&self, cx: &App) -> Vec<FormatId> {
         let open_policy = cx.try_global::<gmark_ui::extensions::OpenPolicyGlobal>();
@@ -109,7 +109,7 @@ impl Workbench {
             .collect()
     }
 
-    /// 执行 `DocumentCommand::SetUntitledTarget` 事务，同步更新共享同一未命名文档的全部本地视图。
+    /// Execute the `DocumentCommand::SetUntitledTarget` transaction, synchronously updating all local views sharing the same untitled document.
     pub(super) fn execute_untitled_format_switch(
         &mut self,
         target: UntitledTarget,
@@ -215,7 +215,7 @@ impl Workbench {
             return CommandDispatchResult::Ignored;
         }
 
-        // 同格式快速路径：不销毁和重建视图，仅在 PLAIN_TEXT 下按需更新源码高亮语言与恢复记录。
+        // Same-format fast path: do not destroy and rebuild views; only update the source highlighting language and recovery record as needed under PLAIN_TEXT.
         if focused_item.format_id() == target_fmt {
             return self.execute_same_format_fast_path(
                 &focused_item,
@@ -239,7 +239,7 @@ impl Workbench {
         )
     }
 
-    /// 校验底层共享句柄的保存队列、恢复门禁与跨窗口租约计数是否允许格式切换。
+    /// Validate whether the underlying shared handle's save queue, recovery gate, and cross-window lease count permit a format switch.
     fn check_handle_switch_blockers(
         &self,
         handle: &gmark_document_runtime::DocumentHandle,
@@ -307,10 +307,10 @@ impl Workbench {
         None
     }
 
-    /// 处理目标格式与当前格式相同的快速路径（无视图重建）。
+    /// Handle the fast path where the target format equals the current format (no view rebuild).
     ///
-    /// 事务期内由工作台统一提交唯一一次恢复重绑定；各本地分屏视图均通过无恢复副作用的语言钩子同步，
-    /// 并在任一视图拒收或恢复重绑定失败时按切换前快照全量回滚。
+    /// During the transaction the workbench commits exactly one recovery rebind; each local split view syncs through the side-effect-free language hook,
+    /// and any view rejection or recovery rebind failure triggers a full rollback to the pre-switch snapshot.
     fn execute_same_format_fast_path(
         &mut self,
         focused_item: &AnyPaneItem,
@@ -326,8 +326,8 @@ impl Workbench {
         let plain_text_payload = language_picker_payload(SourceLanguage::PlainText);
         let payload = target_lang.unwrap_or(plain_text_payload);
         let recovery_lang = target_lang.or(Some(plain_text_payload));
-        // 仅当底层确认语言等价且已为手动覆盖时才跳过；避免用户显式选择自动检测语言（如 shebang）
-        // 时误判为无操作而未能锁定 `source_language_manual`（影响另存为建议扩展名）。
+        // Skip only when the underlying layer confirms language equivalence and it is already a manual override; this avoids misjudging as a no-op when the user explicitly picks an auto-detected language (e.g. shebang)
+        // and failing to lock `source_language_manual` (which affects save-as extension suggestions).
         if let Some((current_lang, manual)) = focused_item.source_language_state(cx)
             && manual
             && language_label_equals_payload(&current_lang, payload)
@@ -396,8 +396,8 @@ impl Workbench {
         CommandDispatchResult::Handled
     }
 
-    /// 执行跨插件原子格式切换：预取租约 -> 全量构建候选 -> 提交恢复 -> 重绑格式 -> 批量替换 -> 恢复选区。
-    // 原因: 切换事务需同时持有文档身份、原项、目标格式与 GPUI 上下文；删除条件: 后续抽离事务请求结构体时移除该抑制。
+    /// Execute the cross-plugin atomic format switch: prefetch leases -> build all candidates -> commit recovery -> rebind format -> batch replace -> restore selection.
+    // Reason: the switch transaction must simultaneously hold the document identity, original items, target format, and GPUI context; remove this suppression once a transaction-request struct is extracted.
     #[allow(clippy::too_many_arguments)]
     fn execute_cross_format_switch(
         &mut self,
@@ -418,7 +418,7 @@ impl Workbench {
                 (pane_id, tab_id, item, selection)
             })
             .collect();
-        // 先为每个标签预获取独立租约，确保新旧交替期间底层 DocumentHandle 租约计数永不归零。
+        // Prefetch an independent lease for each tab first, ensuring the underlying DocumentHandle lease count never hits zero during the old/new transition.
         let leases: Vec<DocumentLease> = (0..captured.len()).map(|_| handle.lease()).collect();
         let mut candidates: Vec<(PaneId, TabId, AnyPaneItem, Option<SourceSelection>)> =
             Vec::with_capacity(captured.len());
@@ -474,8 +474,8 @@ impl Workbench {
         };
 
         let plain_text_payload = language_picker_payload(SourceLanguage::PlainText);
-        // 目标为 PLAIN_TEXT 本体时同样统一规范载荷为 `"text"` 并锁定为手动覆盖，
-        // 避免含 shebang 等特征文本在跨格式切回纯文本或恢复回放时被误重新识别为代码语言。
+        // When the target is PLAIN_TEXT itself, also normalize the payload uniformly to `"text"` and lock it as a manual override,
+        // preventing feature text such as shebangs from being mis-reidentified as a code language when switching back to plain text across formats or during recovery replay.
         let recovery_lang =
             target_lang.or((target_fmt == FormatId::PLAIN_TEXT).then_some(plain_text_payload));
         if let Some(payload) = recovery_lang {
@@ -503,8 +503,8 @@ impl Workbench {
             }
         }
 
-        // 先重绑底层格式并保留旧格式/旧语言/旧模式以便恢复提交或视图替换失败时完整回滚；
-        // 随后在丢弃旧视图前提交恢复元数据，使旧视图仅在成功时撤销防抖并写入最新快照。
+        // Rebind the underlying format first while keeping the old format/language/mode for complete rollback if recovery commit or view replacement fails;
+        // then commit recovery metadata before dropping the old views, so old views cancel debounce and write the latest snapshot only on success.
         let old_fmt = focused_old_item.format_id();
         let old_active_mode = focused_old_item
             .active_mode(cx)
@@ -602,8 +602,8 @@ impl Workbench {
         for (new_item, selection) in restore_targets {
             new_item.restore_source_selection(selection, cx);
         }
-        // GPUI 对丢弃的 Entity 采用延后回收；此处同步归还旧视图租约，
-        // 避免同帧/连续切换时误把待回收旧视图算作跨窗口活跃租约。
+        // GPUI reclaims dropped Entities lazily; synchronously return the old view leases here,
+        // avoiding miscounting pending-reclamation old views as active cross-window leases during same-frame or consecutive switches.
         for (_, _, old_item) in &old_items {
             old_item.release_replaced_lease(cx);
         }

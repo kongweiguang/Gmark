@@ -27,9 +27,9 @@ pub(crate) use platform::single_instance;
 pub(crate) use platform::url as file_url;
 pub(crate) use platform::window as window_chrome;
 
-/// 启动 gmark 桌面应用。
+/// Launch the gmark desktop application.
 ///
-/// 该门面保持二进制入口稳定；启动顺序、平台生命周期与窗口恢复由内部组合根负责。
+/// This facade maintains the stability of the binary entry; the startup sequence, platform lifecycle, and window restoration are managed by the internal composite root.
 pub fn run() -> anyhow::Result<()> {
     app::bootstrap::run_app();
     Ok(())

@@ -3,7 +3,7 @@
 use super::*;
 use gpui::{Decorations, Tiling};
 
-/// 阈值附近要扣除实际自由边，避免侧栏在正文空间不足时误判为停靠。
+/// Near the threshold, the actual free edges must be deducted so a sidebar is not misjudged as docked when the body lacks space.
 #[test]
 fn client_frame_width_tracks_free_edges_at_compact_breakpoint() {
     let client = |tiling| Decorations::Client { tiling };
@@ -29,7 +29,7 @@ fn client_frame_width_tracks_free_edges_at_compact_breakpoint() {
     assert!(!layout(900.0, Decorations::Server).is_compact);
 }
 
-/// 不同贴靠状态下的纵向跨度必须排除存在的阴影和边框。
+/// The vertical span under different snap states must exclude any present shadows and borders.
 #[test]
 fn client_frame_height_tracks_free_edges_for_pane_resize() {
     assert_eq!(

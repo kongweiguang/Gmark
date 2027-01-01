@@ -3,10 +3,12 @@
 use super::*;
 
 impl Workbench {
-    /// 在每次编码确认前复核稳定条目、文档 ID、路径、编码与内容修订。
+    /// Before each encoding process is confirmed, it is necessary to recheck the stable entries, document IDs, paths, codes, and any changes made to the content.
     ///
-    /// 修订变化时仅刷新同一目标的确认快照并要求再次确认；身份、路径或关闭流程
-    /// 失效则关闭弹窗（必要时中止关闭），避免将旧确认应用到已变化的目标。
+    /// Only the confirmation snapshot of the same target is refreshed when there are revisions and
+    /// changes, and a reconfirmation is required. If the identity, path, or process closure becomes
+    /// invalid, the pop-up window will close (if necessary, the closure will be aborted) to prevent
+    /// applying old confirmations to the changed targets.
     pub(in super::super) fn check_encoding_confirmation(
         &mut self,
         window: &mut Window,
@@ -109,7 +111,7 @@ impl Workbench {
         EncodingConfirmationCheck::Ready { item, binding }
     }
 
-    /// 拒绝失效的编码确认：普通弹窗关闭清理，关闭流程取消并通知宿主中止退出。
+    /// Reject the invalid code confirmation: Close the regular pop-up window, cancel the process, and notify the host to stop exiting.
     pub(super) fn reject_encoding_confirmation(
         &mut self,
         window: &mut Window,
@@ -130,7 +132,7 @@ impl Workbench {
         EncodingConfirmationCheck::Invalid
     }
 
-    /// 编码确认通过后只对绑定条目执行原地落盘；未命名目标才定向发起另存为。
+    /// After the encoding is confirmed, only the bound entries will be persisted to disk. For targets that have not been named, a save-as operation will be initiated.
     pub(super) fn save_item_in_place_for_item(
         &mut self,
         item: &AnyPaneItem,
@@ -162,7 +164,7 @@ impl Workbench {
         }
     }
 
-    /// 为目标条目定向发起宿主另存为，无宿主对话框时回退到该条目自身命令。
+    /// For the target entry, initiate a fallback option to save the file as a separate file. When there is no host dialog box available, revert to the command of that entry itself.
     pub(super) fn request_save_as_for_item(
         &mut self,
         item: &AnyPaneItem,
@@ -178,7 +180,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 关闭确认弹窗后再异步交付原始目标，允许宿主安全回写工作台。
+    /// After closing the confirmation window, deliver the original target asynchronously, allowing the host to safely write back to the workbench.
     pub fn handle_drop_replace_choice(
         &mut self,
         replace_current: bool,
@@ -213,7 +215,7 @@ impl Workbench {
         }
     }
 
-    /// 调整表格插入弹窗的行列数（钳制在 `1..=20`）。
+    /// Adjust the number of rows and columns for the table insertion dialog box (constrained to `1..=20`).
     pub fn adjust_table_insert_dimensions(
         &mut self,
         row_delta: isize,
@@ -233,7 +235,7 @@ impl Workbench {
         }
     }
 
-    /// 确认插入表格并派发 `markdown:insert_table:{rows}x{cols}`。
+    /// Please confirm the insertion of the table, and then distribute `markdown:insert_table:{rows}x{cols}`.
     pub fn confirm_table_insert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dims = match self.overlays.modal() {
             Some(ModalDialogState::TableInsert(data)) => Some((
@@ -252,7 +254,7 @@ impl Workbench {
         }
     }
 
-    /// 确认合并表格碎片并派发 `markdown:merge_table_fragments`。
+    /// Confirmed merging of table fragments and distribution of `markdown:merge_table_fragments`.
     pub fn confirm_table_fragment_merge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_modal_and_cleanup(window, cx);
         let _ = self.dispatch_document_command(
@@ -262,7 +264,7 @@ impl Workbench {
         );
     }
 
-    /// 确认资源标题并派发 `markdown:insert_resource_with_title:{title}`。
+    /// Confirm the resource title and distribute `markdown:insert_resource_with_title:{title}`.
     pub fn confirm_resource_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let entered = self
             .modal_aux
@@ -283,7 +285,7 @@ impl Workbench {
         );
     }
 
-    /// 按无障碍动作槽位分发当前活动模态弹窗的按钮语义（`0` 固定取消/关闭，`1`/`2` 按视觉顺序对应）。
+    /// Distribute the button semantics of the current active modal window according to the accessible action slots (`0` always indicates cancel/close, while `1`/`2` correspond to the visual order).
     pub fn dispatch_modal_accessibility_action(
         &mut self,
         action_index: usize,

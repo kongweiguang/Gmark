@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 工作区文件树模型、安全目录扫描、增量更新与过滤投影。
+//! Workspace file-tree model, safe directory scanning, incremental updates, and filtered projection.
 //!
-//! 扫描在后台线程执行，始终跳过 `.git`、隐藏项（按选项）与符号链接，UI 线程仅消费快照或
-//! 执行增量树更新。
+//! Scanning runs on a background thread, always skipping `.git`, hidden entries (per options), and symlinks; the UI thread only consumes snapshots or
+//! performs incremental tree updates.
 
 mod scan;
 
@@ -21,15 +21,15 @@ pub use scan::{
     WorkspaceScanOptions, WorkspaceScanResult, scan_single_directory_children, scan_workspace,
 };
 
-/// 默认单次扫描最大条目数上限，防止用户误选巨型目录拖垮 UI。
+/// Default maximum entry count per scan, preventing users from accidentally picking a giant directory and crippling the UI.
 pub const WORKSPACE_SCAN_MAX_ENTRIES: usize = 20_000;
-/// 默认最大目录递归深度上限，防止异常深层路径栈溢出或退化。
+/// Default maximum directory recursion depth, preventing stack overflow or degradation on abnormally deep paths.
 pub const WORKSPACE_SCAN_MAX_DEPTH: usize = 64;
 
-/// 判断单个目录/文件名是否属于工作区始终排除的元数据目录（`.git`）。
+/// Determines whether a single directory/file name is an always-excluded workspace metadata directory (`.git`).
 ///
-/// Windows 上按 ASCII 大小写不敏感匹配，供目录扫描与新建条目增量插入共用，
-/// 确保创建 `.git` 时不会短暂闪现在文件树或被写入固定空目录集合。
+/// Matched ASCII case-insensitively on Windows; shared by directory scanning and incremental insertion of newly created entries,
+/// ensuring a created `.git` never briefly flashes into the file tree or gets written into the pinned empty-directory set.
 #[must_use]
 pub(crate) fn is_always_excluded_dir_name(name: &OsStr) -> bool {
     name.to_str().is_some_and(|text| {
@@ -41,10 +41,10 @@ pub(crate) fn is_always_excluded_dir_name(name: &OsStr) -> bool {
     })
 }
 
-/// 判断目标路径相对工作区根是否落入始终排除的元数据目录（`.git`）。
+/// Determines whether a target path falls inside an always-excluded metadata directory (`.git`) relative to the workspace root.
 ///
-/// 供绕过父级 BFS 过滤的单目录惰性扫描入口复用，防止直接对 `.git` 或其子目录
-/// 执行 `read_dir` 暴露元数据；Windows 上按 ASCII 大小写不敏感匹配，且只检查相对根的组件。
+/// Reused by the single-directory lazy-scan entry point that bypasses parent BFS filtering, preventing direct `read_dir`
+/// on `.git` or its subdirectories from exposing metadata; matched ASCII case-insensitively on Windows, checking only components relative to the root.
 #[must_use]
 pub(crate) fn workspace_path_is_always_excluded(root: &Path, path: &Path) -> bool {
     strip_workspace_prefix(root, path).is_some_and(|relative| {
@@ -54,14 +54,14 @@ pub(crate) fn workspace_path_is_always_excluded(root: &Path, path: &Path) -> boo
     })
 }
 
-/// 树节点类型：目录或常规文件。
+/// Tree node type: directory or regular file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceTreeKind {
     Directory(PathBuf),
     File(PathBuf),
 }
 
-/// 工作区文件树节点。
+/// Workspace file-tree node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceTreeNode {
     pub id: String,
@@ -77,7 +77,7 @@ pub struct WorkspaceTreeNode {
 }
 
 impl WorkspaceTreeNode {
-    /// 返回节点绑定的磁盘路径。
+    /// Returns the disk path bound to this node.
     #[must_use]
     pub fn path(&self) -> &Path {
         match &self.kind {
@@ -85,14 +85,14 @@ impl WorkspaceTreeNode {
         }
     }
 
-    /// 返回节点是否为目录。
+    /// Returns whether this node is a directory.
     #[must_use]
     pub fn is_directory(&self) -> bool {
         matches!(self.kind, WorkspaceTreeKind::Directory(_))
     }
 }
 
-/// 紧凑文件夹链中的单个目录段（按从浅到深排列）。
+/// A single directory segment in a compact folder chain (ordered shallow to deep).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompactFolderSegment {
     pub id: String,
@@ -100,7 +100,7 @@ pub struct CompactFolderSegment {
     pub path: PathBuf,
 }
 
-/// 扁平化后的可见文件树行，供键盘上下导航与列表渲染共用。
+/// Flattened visible file-tree row, shared by keyboard up/down navigation and list rendering.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VisibleTreeRow {
     pub id: String,
@@ -114,12 +114,12 @@ pub struct VisibleTreeRow {
     pub ignored: bool,
     /// True for files and eagerly scanned dirs; false for lazily deferred ignored directories.
     pub children_loaded: bool,
-    /// 非紧凑行保持为空避免额外堆分配；合并后按从浅到深保存 `>= 2` 个目录段。
+    /// Stays empty for non-compact rows to avoid extra heap allocation; after merging holds `>= 2` directory segments ordered shallow to deep.
     pub compact_segments: Vec<CompactFolderSegment>,
 }
 
 impl VisibleTreeRow {
-    /// 返回该行绑定的磁盘路径（紧凑行返回最深层尾节点路径）。
+    /// Returns the disk path bound to this row (compact rows return the deepest tail-node path).
     #[must_use]
     pub fn path(&self) -> &Path {
         match &self.kind {
@@ -127,13 +127,13 @@ impl VisibleTreeRow {
         }
     }
 
-    /// 返回该行是否合并了两个及以上的单子目录节点。
+    /// Returns whether this row merges two or more single-child directory nodes.
     #[must_use]
     pub fn is_compact(&self) -> bool {
         self.compact_segments.len() > 1
     }
 
-    /// 判断目标路径是否命中该行自身或紧凑链中的任意中间目录段。
+    /// Determines whether a target path hits this row itself or any intermediate directory segment in the compact chain.
     #[must_use]
     pub fn contains_path(&self, target: &Path) -> bool {
         path_identity_eq(self.path(), target)
@@ -143,23 +143,23 @@ impl VisibleTreeRow {
                 .any(|seg| path_identity_eq(&seg.path, target))
     }
 
-    /// 判断节点 ID 是否命中该行自身或紧凑链中的任意中间目录段。
+    /// Determines whether a node ID hits this row itself or any intermediate directory segment in the compact chain.
     #[must_use]
     pub fn contains_id(&self, node_id: &str) -> bool {
         self.id == node_id || self.compact_segments.iter().any(|seg| seg.id == node_id)
     }
 }
 
-/// 文件树扁平化投影选项。
+/// File-tree flattening projection options.
 #[derive(Clone, Debug, Default)]
 pub struct FlattenTreeOptions<'a> {
-    /// 是否将单子目录链合并为紧凑单行（根节点始终保持独立以承载工具栏）。
+    /// Whether to merge single-child directory chains into compact single rows (the root node always stays independent to host the toolbar).
     pub compact_folders: bool,
-    /// 自身直接子项被截断的目录 ID 集合；这些目录存在省略兄弟项，禁止向下合并。
+    /// IDs of directories whose direct children were truncated; these directories may have omitted siblings and must not be merged downward.
     pub truncated_dir_ids: Option<&'a HashSet<String>>,
 }
 
-/// 文件树后台扫描的可观察状态机。
+/// Observable state machine for background file-tree scanning.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum WorkspaceScanState {
     #[default]
@@ -176,7 +176,7 @@ pub enum WorkspaceScanState {
     },
 }
 
-/// 对文件树执行不区分大小写的路径/名称过滤，仅保留命中节点及其祖先目录链。
+/// Performs case-insensitive path/name filtering on the file tree, keeping only hit nodes and their ancestor directory chains.
 #[must_use]
 pub fn filter_workspace_tree(root: &WorkspaceTreeNode, query: &str) -> Option<WorkspaceTreeNode> {
     let trimmed = query.trim();
@@ -187,7 +187,7 @@ pub fn filter_workspace_tree(root: &WorkspaceTreeNode, query: &str) -> Option<Wo
     filter_node(root, &needle, true)
 }
 
-/// 按当前展开集合将树扁平化为可见行（不启用紧凑折叠），供既有调用方与兼容测试复用。
+/// Flattens the tree into visible rows according to the current expansion set (no compact folding), reused by existing callers and compatibility tests.
 #[must_use]
 pub fn flatten_visible_rows(
     nodes: &[WorkspaceTreeNode],
@@ -202,10 +202,10 @@ pub fn flatten_visible_rows(
     )
 }
 
-/// 按展开集合与可选紧凑折叠规则将树扁平化为可见行。
+/// Flattens the tree into visible rows according to the expansion set and optional compact-folding rules.
 ///
-/// 紧凑折叠仅合并已加载、未截断且忽略属性一致的连续单子目录链，并始终保留根节点独立；
-/// 行 ID 与 `kind` 指向最深层尾节点，保证直接子行的 `parent_id` 与键盘导航语义稳定一致。
+/// Compact folding only merges consecutive single-child directory chains that are loaded, untruncated, and share the same ignored flag, and always keeps the root node independent;
+/// the row ID and `kind` point to the deepest tail node, keeping direct child rows' `parent_id` and keyboard navigation semantics stable and consistent.
 #[must_use]
 pub fn flatten_visible_rows_with_options(
     nodes: &[WorkspaceTreeNode],
@@ -226,7 +226,7 @@ pub fn flatten_visible_rows_with_options(
     out
 }
 
-/// 向树中增量插入新创建的文件及其缺失的父目录链。
+/// Incrementally inserts a newly created file and its missing parent directory chain into the tree.
 pub fn insert_workspace_file(root: &mut WorkspaceTreeNode, base: &Path, file: &Path) {
     let Some(parent) = file.parent() else {
         return;
@@ -251,7 +251,7 @@ pub fn insert_workspace_file(root: &mut WorkspaceTreeNode, base: &Path, file: &P
     current.has_children = true;
 }
 
-/// 向树中增量插入目录节点，并返回新增目录数量。
+/// Incrementally inserts a directory node into the tree and returns the number of newly added directories.
 pub fn insert_workspace_directory(
     root: &mut WorkspaceTreeNode,
     base: &Path,
@@ -260,7 +260,7 @@ pub fn insert_workspace_directory(
     insert_workspace_directory_bounded(root, base, directory, usize::MAX).0
 }
 
-/// 在剩余条目预算内插入目录链；预算耗尽时保留已经插入的前缀并报告截断。
+/// Inserts a directory chain within the remaining entry budget; when the budget runs out, keeps the already-inserted prefix and reports truncation.
 fn insert_workspace_directory_bounded(
     root: &mut WorkspaceTreeNode,
     base: &Path,
@@ -295,7 +295,7 @@ fn insert_workspace_directory_bounded(
     (added, false)
 }
 
-/// 从树快照中移除目标路径节点（目录或文件），并在已加载目录变空时同步清空 `has_children`。
+/// Removes the target path node (directory or file) from the tree snapshot, clearing `has_children` when a loaded directory becomes empty.
 pub fn remove_workspace_path(node: &mut WorkspaceTreeNode, target: &Path) -> bool {
     let mut removed = false;
     node.children.retain_mut(|child| {
@@ -314,7 +314,7 @@ pub fn remove_workspace_path(node: &mut WorkspaceTreeNode, target: &Path) -> boo
     removed
 }
 
-/// 在树快照中定位目标路径是目录（`Some(true)`）还是文件（`Some(false)`），零磁盘 IO。
+/// Locates whether the target path is a directory (`Some(true)`) or file (`Some(false)`) in the tree snapshot, with zero disk IO.
 #[must_use]
 pub fn snapshot_path_is_directory(node: &WorkspaceTreeNode, target: &Path) -> Option<bool> {
     if path_identity_eq(node.path(), target) {
@@ -325,7 +325,7 @@ pub fn snapshot_path_is_directory(node: &WorkspaceTreeNode, target: &Path) -> Op
         .find_map(|child| snapshot_path_is_directory(child, target))
 }
 
-/// 目录优先、同类型按名称忽略大小写递归排序文件树。
+/// Recursively sorts the file tree: directories first, then case-insensitively by name within the same kind.
 pub fn sort_workspace_tree(node: &mut WorkspaceTreeNode) {
     node.children.sort_by(|left, right| {
         right
@@ -366,10 +366,10 @@ fn filter_node(node: &WorkspaceTreeNode, needle: &str, is_root: bool) -> Option<
     })
 }
 
-/// 判定目录是否满足向下合并到唯一子目录的条件。
+/// Determines whether a directory qualifies for merging downward into its sole child directory.
 ///
-/// 要求父子均已加载（避免展开惰性目录时意外吞并下一层）、父目录未被截断（可能存在省略兄弟项）
-/// 且 `.gitignore` 忽略属性一致（保持视觉降调边界清晰）。
+/// Requires both parent and child to be loaded (avoiding accidentally swallowing the next level when expanding lazy directories), the parent must not be truncated (it may have omitted siblings),
+/// and the `.gitignore` ignored flags must match (keeping the visual dimming boundary clear).
 fn single_compactable_child<'a>(
     node: &'a WorkspaceTreeNode,
     truncated_dir_ids: Option<&HashSet<String>>,
@@ -404,7 +404,7 @@ fn collect_visible_rows(
     for node in nodes {
         let mut tail = node;
         let mut compact_segments = Vec::new();
-        // 根节点承载五按钮工具栏，始终禁止与其他目录合并。
+        // The root node hosts the five-button toolbar and is never allowed to merge with other directories.
         if options.compact_folders && depth > 0 && node.is_directory() {
             while let Some(next) = single_compactable_child(tail, options.truncated_dir_ids) {
                 if compact_segments.is_empty() {
@@ -432,7 +432,7 @@ fn collect_visible_rows(
             tail.label.clone()
         };
         // Directories with deferred lazy children still show a chevron via `has_children`.
-        // 紧凑链要求整条链的所有目录段均处于展开集，避免折叠态祖先因合并/删兄弟/切选项意外弹开。
+        // A compact chain requires every directory segment of the chain to be in the expansion set, preventing a collapsed ancestor from accidentally popping open due to merging/sibling deletion/option changes.
         let has_children = tail.has_children || !tail.children.is_empty();
         let is_expanded = has_children
             && (force_expand_all

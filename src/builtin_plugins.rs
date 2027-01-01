@@ -1,10 +1,11 @@
 // @author kongweiguang
 
-//! 内置文档插件的声明式目录校验、命令贡献聚合与 GPUI 视图工厂装配。
+//! It features declarative directory validation, command contribution aggregation, and GPUI view factory assembly for built-in documentation plugins.
 //!
-//! 严格分离“声明式格式元数据（`DocumentPluginRegistry`）”与“GPUI 视图工厂
-//! （`PluginFactoryRegistry`）”，启动与建窗时统一经 [`validate_content_factories`]
-//! 核对双向 `(plugin_id, format_id)` 集合完全一致，避免运行时静默回退。
+//! Strictly separate "declarative format metadata (`DocumentPluginRegistry`)" from "GPUI view
+//! factory (`PluginFactoryRegistry`)". Ensure that the bidirectional `(plugin_id, format_id)`
+//! collection is completely consistent during startup and window creation, thereby avoiding silent
+//! fallback during runtime.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -27,7 +28,7 @@ use gmark_workbench::{
     PluginFactoryRegistry, PluginFactoryRegistryError,
 };
 
-/// 内置七大文档与恢复兜底插件的规范标识清单，与 `DocumentPluginRegistry::builtin_default()` 一一对应。
+/// A list of standardized identifiers for the seven built-in documents and fallback plugins, corresponding one by one to `DocumentPluginRegistry::builtin_default()`.
 #[cfg(test)]
 pub(crate) const BUILTIN_PLUGIN_IDS: [&str; 7] = [
     "gmark.markdown",
@@ -39,7 +40,7 @@ pub(crate) const BUILTIN_PLUGIN_IDS: [&str; 7] = [
     "gmark.pdf",
 ];
 
-/// 装配内置文档插件工厂所需的共享运行时选项。
+/// Install the shared runtime components required for the documentation plugin factory to function properly.
 #[derive(Clone, Default)]
 pub(crate) struct BuiltinPluginOptions {
     pub(crate) service: Option<DocumentService>,
@@ -51,16 +52,18 @@ pub(crate) struct BuiltinPluginOptions {
     pub(crate) typst_hooks: TypstHostHooks,
 }
 
-/// 返回包含全部七大内置文档与恢复兜底插件族的声明式元数据注册表。
+/// Returns a declarative metadata registry that includes all seven built-in documents and the fallback plugins.
 #[must_use]
 pub(crate) fn builtin_plugin_registry() -> DocumentPluginRegistry {
     DocumentPluginRegistry::builtin_default()
 }
 
-/// 组装设置页「插件与扩展」分区展示的内置插件目录（跳过内部 `gmark.open_failure` 恢复组件）。
+/// On the Assembly Settings page, the "Plugins and Extensions" section displays a list of built-in plugins. The `gmark.open_failure` component is skipped during installation.
 ///
-/// 保持英文规范基线字段供底层标识/回退使用，界面展示与检索由 `gmark-plugin-settings`
-/// 依据当前 `SettingsI18n` 语言动态本地化，切换语言无需重开设置页。
+/// Maintain the English-standardized baseline fields for use in underlying identification/fallback
+/// purposes. The interface display and retrieval are dynamically localized based on the current
+/// `SettingsI18n` language by `gmark-plugin-settings`. Switching languages does not require
+/// reopening the settings page.
 #[must_use]
 pub(crate) fn builtin_settings_plugins(
     registry: &DocumentPluginRegistry,
@@ -79,10 +82,12 @@ pub(crate) fn builtin_settings_plugins(
     plugins
 }
 
-/// 校验工厂注册表覆盖 `DocumentPluginRegistry` 中全部已声明格式且无重复插件身份。
+/// Validate that the factory registry overwrite `DocumentPluginRegistry` contains all declared formats and no duplicate plugin identities.
 ///
-/// 对标组合根防重/防缺门禁：除调用 [`PluginFactoryRegistry::validate_content_factories`]
-/// 外，还显式核对每个已注册工厂的插件 ID 均存在于声明目录中，阻止未声明孤儿工厂混入。
+/// Check whether the plugin IDs of each registered factory exist in the declared directory, to
+/// prevent undeclared orphan factories from being included. In addition to calling
+/// [`PluginFactoryRegistry::validate_content_factories`], this check is also performed to avoid
+/// duplicate or missing plugin IDs.
 pub(crate) fn validate_content_factories(
     descriptors: &DocumentPluginRegistry,
     registry: &PluginFactoryRegistry,
@@ -108,7 +113,7 @@ pub(crate) fn validate_content_factories(
     registry.validate_content_factories(descriptors)
 }
 
-/// 构造、注册并校验全部七大内置文档与恢复兜底插件工厂，返回可用于 `Workbench` 的不可变注册表。
+/// Construct, register, and validate all seven built-in documents and the fallback plugin factory. Return a immutable registry that can be used for `Workbench`.
 pub(crate) fn build_builtin_factory_registry(
     descriptors: &DocumentPluginRegistry,
     options: BuiltinPluginOptions,
@@ -195,7 +200,7 @@ pub(crate) fn build_builtin_factory_registry(
     Ok(registry)
 }
 
-/// 从已校验的插件工厂注册表聚合全部声明式命令贡献。
+/// Collect all declarative command contributions from the validated plugin factory registry.
 pub(crate) fn build_plugin_contributions(
     registry: &PluginFactoryRegistry,
 ) -> Result<PluginContributionRegistry, PluginContributionError> {

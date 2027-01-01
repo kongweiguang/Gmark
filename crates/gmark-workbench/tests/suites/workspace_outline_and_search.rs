@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 文档大纲侧栏容器、文件树扫描/过滤、全文搜索与 `WorkspaceSidebarSlot` 集成测试。
+//! Document-outline sidebar container, file-tree scan/filter, full-text search, and `WorkspaceSidebarSlot` integration tests.
 
 use crate::common;
 
@@ -40,7 +40,7 @@ use tempfile::TempDir;
 
 use common::{MockDocData, MockPaneItem, init_test_app};
 
-/// 极简大纲面板宿主视图：仅为布局回归测试把 `render_outline_sidebar_panel` 挂进真实窗口。
+/// Minimal outline-panel host view: exists only to mount `render_outline_sidebar_panel` into a real window for layout regression tests.
 struct OutlineLayoutTestView {
     contribution: OutlineContribution,
     state: OutlineSidebarState,
@@ -527,15 +527,15 @@ fn tree_filter_search_and_sidebar_slot_session_metadata_work_end_to_end(cx: &mut
     );
 }
 
-/// P1-5 回归：搜索结果文件组头部在 200px 窄侧栏内所有控件完整可见，
-/// 在 700px 宽侧栏下文件名突破 140px 僵硬上限自由扩展。
+/// P1-5 regression: in a 200px narrow sidebar, all controls of the search-result file-group header are fully visible,
+/// and at 700px sidebar width the file name breaks free of the rigid 140px cap and expands freely.
 #[gpui::test]
 fn search_group_header_narrow_and_wide_layout_regression(cx: &mut TestAppContext) {
     init_test_app(cx);
     let temp = TempDir::new().expect("temp dir");
     let root = temp.path();
 
-    // 深目录 + 超长文件名，确保窄宽度下文件名/目录副标题必须压缩而非挤压控件。
+    // Deep directories + extra-long file names ensure that at narrow widths the file name/directory subtitle must compress rather than squeeze the controls.
     let deep_dir = root.join("very_long_directory_name_for_layout_testing");
     fs::create_dir_all(&deep_dir).expect("mkdir");
     fs::write(
@@ -566,7 +566,7 @@ fn search_group_header_narrow_and_wide_layout_regression(cx: &mut TestAppContext
         );
     });
 
-    // === 窄侧栏 200px：所有控件必须严格落在侧栏右边界内 ===
+    // === Narrow sidebar 200px: all controls must land strictly within the sidebar's right edge ===
     visual_cx.update(|_window, cx| {
         sidebar.update(cx, |view, cx| view.set_width(200.0, cx));
     });
@@ -592,7 +592,7 @@ fn search_group_header_narrow_and_wide_layout_regression(cx: &mut TestAppContext
         );
     }
 
-    // 匹配行也不得横向溢出。
+    // Match lines must not overflow horizontally either.
     let hit_bounds = visual_cx
         .debug_bounds("wb-search-hit-row-0")
         .expect("match row bounds");
@@ -601,7 +601,7 @@ fn search_group_header_narrow_and_wide_layout_regression(cx: &mut TestAppContext
         "match row must stay inside 200px sidebar: hit={hit_bounds:?} sidebar={sidebar_bounds:?}"
     );
 
-    // === 宽侧栏 700px：文件名必须突破 140px 僵硬上限 ===
+    // === Wide sidebar 700px: the file name must break past the rigid 140px cap ===
     visual_cx.update(|_window, cx| {
         sidebar.update(cx, |view, cx| view.set_width(700.0, cx));
     });
@@ -627,13 +627,13 @@ fn search_group_header_narrow_and_wide_layout_regression(cx: &mut TestAppContext
     );
 }
 
-/// P1-6 回归：160px 最小宽度下 depth=6 的深层大纲行缩进受限，
-/// 行本身不溢出侧栏右边界且标题标签保留 >= 50px 可读宽度。
+/// P1-6 regression: at the 160px minimum width, depth=6 deep outline rows have bounded indentation,
+/// the row itself does not overflow the sidebar's right edge, and the title label keeps >= 50px of readable width.
 #[gpui::test]
 fn outline_deep_indent_preserves_label_width_at_min_width_regression(cx: &mut TestAppContext) {
     init_test_app(cx);
 
-    // 构造 7 级嵌套标题，最深一层 level=7 对应 flattened depth=6。
+    // Build 7 levels of nested headings; the deepest level=7 corresponds to flattened depth=6.
     let entries: Vec<OutlineEntryContribution> = (1..=7)
         .map(|level| OutlineEntryContribution {
             id: format!("deep-h{level}").into(),
@@ -663,7 +663,7 @@ fn outline_deep_indent_preserves_label_width_at_min_width_regression(cx: &mut Te
         .expect("outline sidebar bounds");
     assert!((f32::from(outline_bounds.size.width) - 160.0).abs() <= 1.0);
 
-    // depth=6 的行（level=7）必须完整落在侧栏内。
+    // The depth=6 row (level=7) must land fully inside the sidebar.
     let deep_row_bounds = visual_cx
         .debug_bounds("wb-outline-row-deep-h7")
         .expect("deep outline row bounds");
@@ -673,7 +673,7 @@ fn outline_deep_indent_preserves_label_width_at_min_width_regression(cx: &mut Te
         "deep outline row must stay inside 160px sidebar: row={deep_row_bounds:?} sidebar={outline_bounds:?}"
     );
 
-    // 标题标签必须保留可读宽度（>= 50px），不得塌陷为 0。
+    // The title label must keep a readable width (>= 50px) and must not collapse to 0.
     let label_bounds = visual_cx
         .debug_bounds("wb-outline-label-deep-h7")
         .expect("deep outline label bounds");

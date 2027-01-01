@@ -50,9 +50,9 @@ struct RawDependency {
     kind: Option<String>,
 }
 
-/// 加载当前工作区的 `cargo metadata --no-deps --format-version=1` 清单视图。
+/// Load the `cargo metadata --no-deps --format-version=1` inventory view of the current workspace.
 ///
-/// 复用 `serde_json` 替代手写 JSON 解析器，避免转义/字段演进边界误差并减少维护成本。
+/// Reuse `serde_json` to replace the handwritten JSON parser, thereby avoiding errors due to escaping/field evolution boundaries and reducing maintenance costs.
 pub(crate) fn load(root: &Path) -> Result<WorkspaceMetadata, String> {
     let manifest_path = root.join("Cargo.toml");
     if !manifest_path.is_file() {

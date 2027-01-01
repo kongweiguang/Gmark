@@ -56,7 +56,7 @@ pub fn install(
         .map_err(PlatformInstallFailure::committed_or_unknown)
 }
 
-/// 执行安装后的真实目标而不是信任 Inno 退出码，防止错误 payload 被当成目标版本并自动启动。
+/// Instead of relying on the Inno exit code, ensure that the actual target version is used during installation. This prevents incorrect payloads from being recognized as the intended version and thus triggering unnecessary actions.
 fn validate_installed_version(target: &Path, expected_version: &str) -> Result<(), String> {
     let output = Command::new(target)
         .arg("--version")
@@ -73,7 +73,7 @@ fn validate_installed_version(target: &Path, expected_version: &str) -> Result<(
     validate_installed_version_output(&stdout, expected_version)
 }
 
-/// 严格比较 CLI 的单行版本输出，避免包含目标版本号的诊断文字被误认为安装成功。
+/// Compare the output of each individual CLI version carefully. Avoid using diagnostic messages that include the target version number, as these may be mistaken for signs of successful installation.
 fn validate_installed_version_output(stdout: &str, expected_version: &str) -> Result<(), String> {
     let expected = format!("Gmark {expected_version}");
     if stdout.trim() != expected {

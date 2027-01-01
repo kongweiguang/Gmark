@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 右侧文档导航侧栏 GPUI 渲染器（36px 顶栏对齐 Tab 栏，按格式展示专属图标/标题与可点击导航或元信息）。
+//! Right-side document navigation bar: GPUI renderer (36px top-bar alignment, tab bar, displays exclusive icons/headings and clickable navigation or metadata according to the format).
 
 use std::rc::Rc;
 
@@ -28,7 +28,7 @@ const CHEVRON_DOWN_ICON: &str = "icon/ui/chevron-down.svg";
 const OUTLINE_ROW_HEIGHT: f32 = 28.0;
 const OUTLINE_INDENT_PX: f32 = 14.0;
 
-/// 按当前焦点文档格式自动解析图标、标题与导航/元信息列表并渲染右侧文档导航侧栏。
+/// Automatically parse icons, headings, and navigation/metainformation lists according to the current focus document format, and render the right-side document navigation sidebar.
 #[must_use]
 pub fn render_document_sidebar_panel(
     snapshot: &ChromeSnapshot,
@@ -49,7 +49,7 @@ pub fn render_document_sidebar_panel(
     render_sidebar_with_header(&snapshot.outline, state, &header, on_jump, on_toggle, cx)
 }
 
-/// 纯渲染文档大纲侧栏面板，仅消费焦点项 `OutlineContribution`。
+/// The pure render document outline sidebar panel only consumes the focus item `OutlineContribution`.
 #[must_use]
 pub fn render_outline_sidebar_panel(
     contribution: &OutlineContribution,
@@ -147,9 +147,11 @@ fn render_sidebar_with_header(
             let toggle_cb = on_toggle.clone();
             let toggle_id = row.entry.id.clone();
 
-            // 缩进上限基于侧栏实际宽度动态计算：为边框(1px)+滚动内边距(16px)+
-            // 行内边距(16px)+chevron(16px)+间隙(4px)共 53px 固定开销预留空间，
-            // 并保证标签至少剩余 72px 可读宽度，深层级在 160px 最小宽度下绝不塌陷。
+            // The maximum indent is dynamically calculated based on the actual width of the
+            // sidebar: 1px for the border, 16px for the scroll margin, 16px for the inline margin,
+            // 16px for the chevron, and 4px for the gap. In total, 53px is reserved as fixed
+            // overhead space. It is also ensured that the label retains at least 72px of readable
+            // width. The deep-level layout will never collapse below a minimum width of 160px.
             let max_indent = (state.width - 125.0).max(0.0);
             let indent_px = (row.depth as f32 * OUTLINE_INDENT_PX).min(max_indent);
             let label_tip: SharedString = row.entry.title.clone();

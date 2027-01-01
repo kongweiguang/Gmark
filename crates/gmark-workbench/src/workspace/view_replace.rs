@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 工作区侧栏跨文件替换的规划确认与后台原子执行控制器。
+//! Planning confirmation and background atomic execution controller for cross-file replace in the workspace sidebar.
 
 use std::path::{Path, PathBuf};
 
@@ -14,7 +14,7 @@ use super::view::WorkspaceSidebarView;
 use super::view_search::WorkspaceReplacePhase;
 
 impl WorkspaceSidebarView {
-    /// 点击替换结果中因脏态跳过的文件，直接跳转到该打开标签以便保存。
+    /// Clicking a file skipped due to dirty state in the replace results jumps directly to that open tab so it can be saved.
     pub fn open_skipped_dirty_path(
         &mut self,
         path: &Path,
@@ -33,7 +33,7 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 针对当前全部搜索命中文件生成替换确认计划（不会直接改盘）。
+    /// Generates a replace confirmation plan for all currently matched search files (does not modify the disk directly).
     pub fn request_replace_all(&mut self, cx: &mut Context<Self>) {
         let files: Vec<PathBuf> = self
             .search_panel
@@ -45,29 +45,29 @@ impl WorkspaceSidebarView {
         self.request_replace_for_files(files, cx);
     }
 
-    /// 针对单个文件生成替换确认计划（不会直接改盘）。
+    /// Generates a replace confirmation plan for a single file (does not modify the disk directly).
     pub fn request_replace_in_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.request_replace_for_files(vec![path], cx);
     }
 
-    /// 取消当前待确认替换计划（若仍在规划中则同步失效在途规划结果）。
+    /// Cancels the current pending replace plan (also invalidating in-flight planning results if still planning).
     pub fn cancel_pending_replace(&mut self, cx: &mut Context<Self>) {
         if self.invalidate_pending_replace_plan() {
             cx.notify();
         }
     }
 
-    /// 关闭最近一次替换结果横幅。
+    /// Dismisses the most recent replace result banner.
     pub fn dismiss_replace_report(&mut self, cx: &mut Context<Self>) {
         if self.search_panel.last_replace_report.take().is_some() {
             cx.notify();
         }
     }
 
-    /// 执行已确认的跨文件替换计划：确认瞬间复检脏标签，写盘完成对账跨切根保持投递。
+    /// Executes the confirmed cross-file replace plan: re-checks dirty tabs at the moment of confirmation, and write-completion reconciliation keeps delivery across root switches.
     ///
-    /// 任务通过 `detach()` 与 `replace_task` 槽位解耦，防止用户写盘中途切换工作区根时丢弃
-    /// `WorkspaceAction::FilesReplaced`，导致已打开的旧工作区干净标签未重载。
+    /// The task is decoupled from the `replace_task` slot via `detach()`, preventing loss of `WorkspaceAction::FilesReplaced`
+    /// when the user switches workspace roots mid-write, which would leave already-open clean tabs of the old workspace unreloaded.
     pub fn confirm_pending_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search_panel.replace_running {
             return;
@@ -77,13 +77,13 @@ impl WorkspaceSidebarView {
             return;
         };
         let plan_policy_rev = self.search_panel.pending_replace_policy_revision.take();
-        // 策略修订号失配说明生成计划后隐藏文件设置已变更，拒绝执行过期替换计划。
+        // A policy revision mismatch means hidden-file settings changed after the plan was generated; refuse to execute the stale replace plan.
         if plan_policy_rev != Some(self.visibility_policy_revision) {
             self.search_panel.pending_replace_needs_focus = false;
             cx.notify();
             return;
         }
-        // 确认瞬间再次采集全 PaneTree 脏态，隔离确认对话框打开期间新产生未保存编辑的文件。
+        // Re-collects PaneTree-wide dirty state at the moment of confirmation, isolating files that gained unsaved edits while the confirmation dialog was open.
         let current_open_tabs = self
             .workbench
             .as_ref()

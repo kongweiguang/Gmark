@@ -22,7 +22,7 @@ pub(crate) fn titlebar_options_for_target_os(
         title: Some(title),
         appears_transparent: matches!(target_os, "macos" | "windows"),
         traffic_light_position: if target_os == "macos" {
-            // 34px 标题栏高度下，12px 红绿灯在 y=11px 处垂直居中（11 + 12 + 11 = 34）。
+            // Below the heading bar at a height of 34px, the traffic lights are vertically centered at y=11px (11 + 12 + 11 = 34).
             Some(point(px(14.0), px(11.0)))
         } else {
             None
@@ -47,8 +47,9 @@ pub(crate) fn gmark_window_options_for_target_os(
     gmark_window_options_with_bounds_for_target_os(target_os, title, WindowBounds::Windowed(bounds))
 }
 
-/// Linux 的 X11 合成需要显式 alpha；Wayland 的客户端装饰也使用透明窗口绘制阴影。
-/// 其他平台保持系统原生不透明窗口，避免改变其窗口材质。
+/// Linux's X11 rendering requires explicit alpha blending; Wayland client decorations also use
+/// transparent windows to create shadows. Other platforms continue to use native opaque windows,
+/// avoiding any changes to their window materials.
 pub(crate) fn gmark_window_options_with_bounds_for_target_os(
     target_os: &str,
     title: SharedString,

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `Workbench` 的防重入子视图事件通道、浮层控制转发与无障碍快照桥接。
+//! The reentrancy guard of `Workbench`, the overlay control forwarding, and the seamless snapshot bridging.
 
 use gmark_ui::accessibility::{EditorAccessibilitySnapshot, PaneAccessibilityAction};
 use gpui::{App, Context, Focusable as _, SharedString, WeakEntity, Window};
@@ -19,7 +19,7 @@ use crate::pane_tree::{PaneError, PaneId, TabId};
 use super::{Workbench, WorkbenchEvent};
 
 impl Workbench {
-    /// 原地替换指定窗格标签持有的视图项（如 SVG 预览 <-> 源码切换），保留 `TabId` 与共享租约连续性。
+    /// Replace the view items held by the specified pane label in place (such as switching between SVG preview and source code), while maintaining the continuity of `TabId` and shared leases.
     pub fn replace_tab_item(
         &mut self,
         pane_id: PaneId,
@@ -44,10 +44,12 @@ impl Workbench {
         Ok(previous)
     }
 
-    /// 批量原子替换多个标签持有的视图项：先取消缩放拖拽，全量校验目标后再原地交换。
+    /// Batch atomic replacement of view items held by multiple tags: First, cancel the zoom and drag operations. Then, perform a full validate on the target before swapping the items in place.
     ///
-    /// 仅当焦点窗格的活动标签被替换时统一恢复一次焦点，并仅触发一次 `cx.notify()`，
-    /// 保证同文档多窗格格式切换时不会出现半切换状态或多余焦点抖动。
+    /// The focus is reset once, and the `cx.notify()` event is triggered only when the active tab
+    /// in the pane changes. This ensures that there is no situation where the focus is switched
+    /// half-way or there are multiple focuses due to switching between multiple panes of the same
+    /// document.
     pub fn replace_tab_items(
         &mut self,
         replacements: Vec<(PaneId, TabId, AnyPaneItem)>,
@@ -74,7 +76,7 @@ impl Workbench {
         Ok(previous)
     }
 
-    /// 汇总窗口级无障碍快照：聚焦项 `PaneAccessibilitySnapshot` + 窗口模态动作列表。
+    /// Summary window-level accessible snapshot: Focused items `PaneAccessibilitySnapshot` + Window modal action list.
     #[must_use]
     pub fn accessibility_snapshot(&self, cx: &App) -> EditorAccessibilitySnapshot {
         let pane_snapshot = self
@@ -90,10 +92,11 @@ impl Workbench {
         pane_snapshot.into_editor_snapshot(Vec::new(), close_actions)
     }
 
-    /// 将无障碍语义动作路由至当前焦点窗格项。
+    /// Route the accessible semantic actions to the current focus pane item.
     ///
-    /// UIA `Save` 必须走与 Ctrl+S/文件菜单相同的壳层命令入口，才能命中已知冲突小框与
-    /// 首次保存事件资格；直接下发给插件会绕过 B 的冲突拦截。
+    /// The UIA `Save` must use the same shell command entry as the Ctrl+S/file menu to trigger the
+    /// known conflict dialog box and the first save event mechanism. Directing it to plugins would
+    /// bypass the conflict detection of point B.
     pub fn dispatch_accessibility_action(
         &mut self,
         action: PaneAccessibilityAction,
@@ -118,22 +121,24 @@ impl Workbench {
         handled
     }
 
-    /// 打开窗口级互斥模态弹窗，自动收起瞬态浮层并保存当前聚焦句柄。
+    /// Open a window-level mutual exclusion modal window, automatically collapse the transient overlay and save the current focused handle.
     pub fn open_modal(&mut self, modal: ModalDialogState, cx: &mut Context<Self>) {
         self.open_modal_bound(modal, None, cx);
     }
 
-    /// 打开模态弹窗并优先按发起请求的稳定条目身份捕获编码确认绑定。
+    /// Open the modal window, and prioritize submitting the request for identity capture and binding confirmation.
     ///
-    /// 旧调用方仍可经 [`Self::open_modal`] 打开弹窗，此时按弹窗内文档 ID/路径反查；
-    /// 事件入口显式传入 item_id，避免焦点切换后把编码确认落到其他窗格。
+    /// The old caller can still open the pop-up through [`Self::open_modal`]. At this time, the
+    /// document ID/path in the pop-up can be used for reverse lookup. The event entry explicitly
+    /// passes in the item_id to prevent the encoding from being set to another pane after the focus
+    /// changes.
     pub(super) fn open_modal_bound(
         &mut self,
         modal: ModalDialogState,
         preferred_encoding_item: Option<PaneItemId>,
         cx: &mut Context<Self>,
     ) {
-        // 模态打开时同步取消任何进行中的缩放拖拽（包含工作台拖拽与同窗口嵌入式插件分屏拖拽）。
+        // When the modal is open, any ongoing zooming and dragging operations will be canceled (including workbench dragging and split pane dragging of embedded plugins in the same window).
         self.cancel_resize_drag(cx);
         if let Some(window_id) = self.modal_aux.last_window_id {
             gmark_ui::resize_drag::ResizeDragCoordinator::cancel_window(window_id, cx);
@@ -144,8 +149,10 @@ impl Workbench {
             }
             _ => None,
         };
-        // 导出进度刷新沿用同一模态焦点句柄，避免后台进度事件把用户焦点反复重置；
-        // 其余弹窗每次打开都重建焦点生命周期并按默认安全操作重新聚焦。
+        // The focus handle used for the export progress refresh remains the same, to avoid
+        // resetting the user's focus repeatedly due to background progress events. For other
+        // pop-ups, the focus lifecycle is re-established each time it opens, and the focus is reset
+        // according to the default security operations.
         let preserve_focus = matches!(&modal, ModalDialogState::ExportProgress(_))
             && self
                 .overlays
@@ -193,7 +200,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 按稳定条目身份或弹窗文档 ID/路径解析编码确认目标，绝不回退到当前焦点项。
+    /// Confirm the target by using the stable entry identity or the pop-up document ID/path parsing code. Never fall back to the current focus item.
     fn resolve_encoding_target_item(
         &self,
         data: &EncodingConversionModal,
@@ -236,7 +243,7 @@ impl Workbench {
         None
     }
 
-    /// 在发起请求/打开确认时冻结目标条目身份、源路径、目标路径、编码与内容修订。
+    /// When initiating a request or confirming an action, it is necessary to freeze the target entry's identity, source path, target path, encoding, and content details.
     fn capture_encoding_binding(
         &self,
         item: &AnyPaneItem,
@@ -260,7 +267,7 @@ impl Workbench {
         }
     }
 
-    /// 打开窗口级互斥瞬态浮层；若当前有模态弹窗打开则返回 `false`。
+    /// Open the window-level overlay temporarily; if there is already a modal pop-up window open, return `false`.
     pub fn open_transient(
         &mut self,
         transient: TransientOverlayState,
@@ -274,13 +281,13 @@ impl Workbench {
         opened
     }
 
-    /// 响应 Escape 收起顶层浮层或可取消模态，并在浮层栈清空时恢复原焦点。
+    /// Respond to Escape to collapse the overlay or cancel the modal, and restore the original focus when the overlay stack is cleared.
     pub fn dismiss_escape(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> OverlayDismissOutcome {
-        // 活动缩放预览优先由 Escape 取消：丢弃预览值绝不提交，且不落入后续浮层处理。
+        // The priority of activity zoom preview is canceled by Escape: The discarded preview values will not be submitted, and they will not be processed in the subsequent overlay step.
         if self.cancel_resize_drag(cx) {
             return OverlayDismissOutcome::DismissedTransient;
         }
@@ -332,7 +339,7 @@ impl Workbench {
         outcome
     }
 
-    /// 失焦时自动收起瞬态浮层（保留模态弹窗）。
+    /// Automatically hides the overlay when there is a blur. (The modal window remains visible.)
     pub fn dismiss_on_blur(&mut self, cx: &mut Context<Self>) -> bool {
         let dismissed = self.overlays.dismiss_on_blur();
         if dismissed {
@@ -342,7 +349,7 @@ impl Workbench {
         dismissed
     }
 
-    /// 供插件子视图投递 `PaneItemEvent` 的防重入入口：强制通过 `window.defer` 延后到下一微任务执行。
+    /// The reentrancy guard for the entry point that delivers `PaneItemEvent` to the plugin sub-view: Forces a delay in execution to the next microtask through `window.defer`.
     pub fn enqueue_item_event(
         workbench: WeakEntity<Self>,
         event: PaneItemEvent,
@@ -356,7 +363,7 @@ impl Workbench {
         });
     }
 
-    /// 消费已由 `window.defer` 解耦的 `PaneItemEvent`。
+    /// The consumption of `PaneItemEvent` has been decoupled from `window.defer`.
     pub fn handle_item_event(
         &mut self,
         event: PaneItemEvent,
@@ -472,8 +479,10 @@ impl Workbench {
                 level,
                 message,
             } => {
-                // 外部冲突期间插件旧警告不再挤占底栏：冲突入口统一由可点击冲突提示表达，
-                // 避免用户同时看到旧“请重新加载/覆盖”通知与新入口两条文案。
+                // During external conflicts, old warnings from plugins no longer occupy the bottom
+                // bar. Conflicts are now indicated by clickable alerts, preventing users from
+                // seeing both old "Please reload/overwrite" notifications and new alerts at the
+                // same time.
                 let item_in_conflict = cx
                     .try_global::<crate::contracts::ConflictHostHandle>()
                     .is_some()
@@ -503,7 +512,7 @@ impl Workbench {
                 anchor_y,
                 items,
             } => {
-                // 优先记录真实焦点句柄，确保补全/菜单取消后返回原输入块而不是仅回退到视图根节点。
+                // Prioritize recording the actual focus handle, ensuring that after completion/menu cancel, the system returns to the original input block instead of only reverting to the root view node.
                 let restore = window
                     .focused(cx)
                     .or_else(|| self.current_restore_focus(cx));
@@ -565,8 +574,10 @@ impl Workbench {
                         .try_global::<crate::contracts::ConflictHostHandle>()
                         .is_some()
                     {
-                        // 新交互禁止回流旧差异模态：手动保存触发的首次冲突开轻量小框，
-                        // 自动保存/后台检测只刷新状态重绘。
+                        // New interactions now prevent the repaint of old discrepancy modes. Manual
+                        // saving for the first conflict will trigger a lightweight notification
+                        // box. Automatic saving/background detection ensures that only the state is
+                        // refreshed during repaint.
                         self.handle_external_conflict_overlay_event(item_id, window, cx);
                         return;
                     }

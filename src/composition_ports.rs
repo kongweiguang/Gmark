@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 桌面组合根使用的原生端口适配器、Chrome 插槽、交互式大纲侧栏与全窗浮层渲染装配。
+//! The desktop combination uses a native port adapter, Chrome slot, interactive outline sidebar, and full window overlay for rendering.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -38,7 +38,7 @@ use crate::net::update_v2::CheckOrigin;
 use crate::preferences::EditorSettings;
 use crate::updater::UpdateCoordinator;
 
-/// 接入原生 `trash` crate 的工作区回收站端口；由侧栏后台任务调用以保持窗口响应。
+/// Connect to the workspace's reclaim port for the native `trash` crate; this is called by the sidebar background task to maintain window responsiveness.
 pub(super) struct SystemTrashPort;
 
 impl WorkspaceTrashPort for SystemTrashPort {
@@ -49,7 +49,7 @@ impl WorkspaceTrashPort for SystemTrashPort {
     }
 }
 
-/// 将根包带性能埋点的探测函数适配为 `OpenRouter` 的 `DocumentProbePort`。
+/// Adapted the performance detection function for root bellows components to use `DocumentProbePort` instead of `OpenRouter`.
 pub(super) struct CompositionProbePort;
 
 impl DocumentProbePort for CompositionProbePort {
@@ -58,7 +58,7 @@ impl DocumentProbePort for CompositionProbePort {
     }
 }
 
-/// 将 `gmark_infrastructure::document_io::LocalDocumentIo` 适配为 `DocumentReaderPort`。
+/// Adapt `gmark_infrastructure::document_io::LocalDocumentIo` to the format of `DocumentReaderPort`.
 pub(super) struct CompositionReaderPort;
 
 impl DocumentReaderPort for CompositionReaderPort {
@@ -88,9 +88,10 @@ impl DocumentReaderPort for CompositionReaderPort {
     }
 }
 
-/// 包装 `StandardChromeSlot`、交互式大纲侧栏与更新浮层；
-/// 全窗 `CommandPaletteView`/`QuickOpenView` 由 `inner.render_transient_overlay` 单点接管，
-/// 彻底避免与 `OverlayStack` 回退层双重绘制。
+/// For `StandardChromeSlot`, the interactive outline sidebar and the updated overlay need to be
+/// handled separately. For all windows `CommandPaletteView`/`QuickOpenView`, they are managed by
+/// `inner.render_transient_overlay` to avoid double rendering with the `OverlayStack` fallback
+/// layer.
 pub(super) struct DesktopChromeSlot {
     pub(super) inner: StandardChromeSlot,
     pub(super) workbench: WeakEntity<Workbench>,
@@ -101,7 +102,7 @@ pub(super) struct DesktopChromeSlot {
 }
 
 impl DesktopChromeSlot {
-    /// 以可选本帧有效宽度渲染交互式大纲；仅覆盖临时快照宽度，绝不回写偏好宽度。
+    /// Render the interactive outline with the effective width of the current frame; only overwrite the width of the temporary snapshot, and never rewrite the preferred width.
     fn render_outline_at_width(
         &self,
         snapshot: &ChromeSnapshot,
@@ -268,9 +269,9 @@ impl WorkbenchChromeSlot for DesktopChromeSlot {
     }
 }
 
-/// 将当前活动窗格项的文件路径同步到侧栏，供「定位当前文件」在首帧前就获得正确状态。
+/// Synchronize the file path of the currently active pane item with the sidebar, so that "Locate the Current File" can obtain the correct state before the first frame.
 ///
-/// 先读取并拥有路径所有权，再更新侧栏，避免更新侧栏时持有 `Workbench` 的实体租约。
+/// First, read the path information and take ownership of it. Then, update the sidebar accordingly. This will prevent issues arising from maintaining an entity lease with `Workbench` during the updating process.
 pub(super) fn sync_active_file_path_to_sidebar(
     workbench: &Entity<Workbench>,
     workspace_sidebar: &WeakEntity<WorkspaceSidebarView>,
@@ -285,7 +286,7 @@ pub(super) fn sync_active_file_path_to_sidebar(
     });
 }
 
-/// 从当前工作区文件树采集 QuickOpen 候选文件，并补充格式标识以便展示。
+/// Collect QuickOpen candidate files from the current workspace file tree and add format identifiers for display.
 pub(super) fn collect_quick_open_candidates(
     sidebar: &WeakEntity<WorkspaceSidebarView>,
     formats: &FormatRegistry,
@@ -326,7 +327,7 @@ fn collect_tree_files(
     }
 }
 
-/// 构造 `MenuBarView` 与 `CommandPaletteView` 共享的窗口级壳层动作回调。
+/// The window-level shell action callbacks that are shared by `MenuBarView` and `CommandPaletteView`
 pub(super) fn build_shell_action_callback(
     weak_wb: WeakEntity<Workbench>,
     weak_sidebar: WeakEntity<WorkspaceSidebarView>,
@@ -385,7 +386,7 @@ pub(super) fn build_shell_action_callback(
                 UpdateCoordinator::check(CheckOrigin::Manual, cx);
             }
         }
-        // `CommandPaletteView` 与 `MenuBarView` 在触发宿主回调前已执行窗格拆分与均衡，这里保持幂等空转避免重复分屏。
+        // `CommandPaletteView` and `MenuBarView` have already performed pane splitting and balancing before triggering the host callback. Keeping the idempotent state here prevents duplicate split pane operations.
         ShellChromeAction::SplitRight
         | ShellChromeAction::SplitDown
         | ShellChromeAction::BalancePanes => {}
@@ -407,7 +408,7 @@ pub(super) fn build_shell_action_callback(
     })
 }
 
-/// 构造窗口级唯一 `QuickOpenView` 并绑定防重入文件打开回调（每次打开动态读取最新 `LoadingPolicy`）。
+/// Construct a window-level unique identifier `QuickOpenView` and bind the reentrancy guard to the file opening callback (reads the latest `LoadingPolicy` each time the file is opened).
 pub(super) fn build_quick_open_view(
     weak_wb: WeakEntity<Workbench>,
     open_router: Arc<OpenRouter>,
@@ -444,7 +445,7 @@ pub(super) fn build_quick_open_view(
 }
 
 #[cfg(not(target_os = "macos"))]
-/// 构造嵌入标题栏的自绘菜单栏视图并绑定共享壳层动作与最近文件数据源。
+/// Construct a custom menu bar with the heading bar embedded in it, and bind the shared shell actions to the most recent file data source.
 pub(super) fn build_menu_bar(
     weak_wb: WeakEntity<Workbench>,
     shell_action: ShellActionCallback,
@@ -461,7 +462,7 @@ pub(super) fn build_menu_bar(
     })
 }
 
-/// 构造共享的桌面最近文件数据源，供空态欢迎页与非 macOS 自绘菜单栏复用。
+/// Construct a shared desktop for recent file data sources, which can be reused in the empty welcome page and non-MacOS custom menu bars.
 fn desktop_recent_files_provider() -> gmark_workbench::chrome::RecentFilesProvider {
     Arc::new(|cx| {
         cx.try_global::<crate::app_menu::AppMenuState>()
@@ -470,7 +471,7 @@ fn desktop_recent_files_provider() -> gmark_workbench::chrome::RecentFilesProvid
     })
 }
 
-/// 构造桌面 Chrome 插槽所需的全部窗口级视图句柄集合。
+/// The entire set of window-level handle values required to construct the desktop Chrome slot.
 pub(super) struct ChromeSlotInputs {
     pub(super) workbench: WeakEntity<Workbench>,
     pub(super) workspace_sidebar: WeakEntity<WorkspaceSidebarView>,
@@ -481,7 +482,7 @@ pub(super) struct ChromeSlotInputs {
     pub(super) quick_open: Entity<QuickOpenView>,
 }
 
-/// 构造桌面 Chrome 插槽，显示名称与工作台词标保持一致，并绑定各窗口实体。
+/// Create a Chrome slot for the workbench, with the display name matching the label of the workbench, and bind it to each window entity.
 pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
     let ChromeSlotInputs {
         workbench: weak_wb,
@@ -571,7 +572,7 @@ pub(super) fn build_chrome_slot(inputs: ChromeSlotInputs) -> DesktopChromeSlot {
     }
 }
 
-/// 判断本地路径是否适合在 GMark 应用内标签打开；对未知扩展名预先经 `OpenRouter` 探测以拦截二进制文件。
+/// Determined whether the local path is suitable for being opened using GMark's internal tags. Files with unknown extensions are checked using `OpenRouter` to prevent any potential threats.
 pub(super) fn classify_local_link_support(
     path: &Path,
     formats: &FormatRegistry,
@@ -598,7 +599,7 @@ pub(super) fn classify_local_link_support(
     }
 }
 
-/// 回退交由系统默认应用打开本地资源；失败时经工作台状态栏展示本地化错误提示。
+/// The fallback mechanism allows the system to open local resources by default. In case of failure, a localized error message will be displayed in the workbench status bar.
 pub(super) fn open_local_resource_with_notice(
     workbench: &WeakEntity<Workbench>,
     path: &Path,

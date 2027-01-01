@@ -12,7 +12,7 @@ use gmark_workbench::workspace::{WorkspaceSidebarView, normalize_workspace_path}
 use gpui::{TestAppContext, px, size};
 use tempfile::TempDir;
 
-/// 初始化侧栏测试所需的全局服务。
+/// Initializes the global services needed by sidebar tests.
 fn init_sidebar_test(cx: &mut TestAppContext) {
     cx.update(|cx| {
         ThemeManager::init(cx);

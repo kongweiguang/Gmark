@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 用真实的偏好同步入口模拟另一个窗口撤权，避免依赖网络速度或保存对话框的时序。
+/// Use real preferences to simulate the process of removing rights from another window, thereby avoiding reliance on network speed or the timing of save dialog boxes.
 #[gpui::test]
 fn typst_export_revocation_keeps_existing_output_and_allows_retry(cx: &mut TestAppContext) {
     use gmark_config::TypstSandboxMode;
@@ -256,7 +256,7 @@ fn workspace_allowed_root_inlines_parent_relative_images_and_paper_size_propagat
     assert!(typ.contains("paper: \"us-letter\""), "typ={typ}");
 }
 
-/// 多页导出在确认覆盖之前不得写入页面，离线测试不授予下载权限。
+/// For multi-page exports, no pages should be written before the overwrite operation is confirmed. Offline testing does not grant download permissions.
 #[test]
 fn overwrite_guards_multipage_svg_fanout_cleanup_and_notice_formatting() {
     use gmark_config::TypstSandboxMode;

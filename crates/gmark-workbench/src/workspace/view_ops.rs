@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! `WorkspaceSidebarView` 的异步文件操作弹窗（新建、重命名、移动、删除确认）执行流。
+//! Asynchronous file-operation dialog (create, rename, move, delete confirmation) execution flow for `WorkspaceSidebarView`.
 //!
-//! 关键不变量：
-//! - 全部弹窗输入统一采用 `gmark-ui::text::TextInput`；
-//! - 新建文件严格零字节落盘并立即发出 `WorkspaceAction::OpenCreatedFile`（保证首帧可编辑）；
-//! - 删除确认经 `cx.background_spawn` 异步调用注入的 `WorkspaceTrashPort`，保持窗口响应，
-//!   完成后发出 `WorkspaceAction::PathDeleted` 同步整棵 `PaneTree`。
+//! Key invariants:
+//! - All dialog inputs uniformly use `gmark-ui::text::TextInput`;
+//! - New files are strictly written to disk as zero bytes and immediately emit `WorkspaceAction::OpenCreatedFile` (guaranteeing first-frame editability);
+//! - Delete confirmation asynchronously calls the injected `WorkspaceTrashPort` via `cx.background_spawn`, keeping the window responsive,
+//!   and emits `WorkspaceAction::PathDeleted` on completion to sync the whole `PaneTree`.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -33,9 +33,9 @@ use super::view::{WorkspaceOperationDialogState, WorkspaceOperationKind, Workspa
 use super::view_lazy::{find_node_by_path, find_node_by_path_mut};
 
 impl WorkspaceSidebarView {
-    /// 打开基于 `gmark-ui::text::TextInput` 的新建/重命名/移动弹窗并聚焦输入框。
+    /// Opens a create/rename/move dialog based on `gmark-ui::text::TextInput` and focuses the input.
     ///
-    /// 若所属 `Workbench` 当前已存在窗口级模态弹窗则拒绝打开，维护全窗口模态互斥。
+    /// Refuses to open if the owning `Workbench` already has a window-level modal dialog, maintaining window-wide modal exclusivity.
     pub fn open_text_operation_dialog(
         &mut self,
         kind: WorkspaceOperationKind,
@@ -97,10 +97,10 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 打开删除确认弹窗并在后台执行边界/符号链接规划校验。
+    /// Opens the delete confirmation dialog and runs boundary/symlink plan validation in the background.
     ///
-    /// 若所属 `Workbench` 当前已存在窗口级模态弹窗则直接忽略；打开后显式将窗口键盘焦点
-    /// 切到侧栏 `focus_handle`，确保即使原焦点在编辑区，按 `Escape`/`Enter` 也能触达弹窗键盘闭环。
+    /// Ignored entirely if the owning `Workbench` already has a window-level modal dialog; after opening, window keyboard focus is explicitly moved
+    /// to the sidebar `focus_handle`, ensuring `Escape`/`Enter` reach the dialog keyboard loop even if focus was in the editor area.
     pub fn open_delete_dialog(
         &mut self,
         target_path: PathBuf,
@@ -170,7 +170,7 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 取消当前文件操作弹窗并恢复侧栏焦点；已提交落盘执行期间拒绝取消以保留完成对账。
+    /// Cancels the current file-operation dialog and restores sidebar focus; cancellation is refused while a committed disk mutation is executing, preserving completion reconciliation.
     pub fn cancel_operation_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .operation_dialog
@@ -186,7 +186,7 @@ impl WorkspaceSidebarView {
         cx.notify();
     }
 
-    /// 点击弹窗确认按钮时读取 `TextInput` 当前文本并提交。
+    /// Reads the current `TextInput` text and submits it when the dialog confirm button is clicked.
     pub fn submit_operation_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self.operation_dialog.as_ref() else {
             return;
@@ -199,7 +199,7 @@ impl WorkspaceSidebarView {
         self.submit_operation_value(&value, window, cx);
     }
 
-    /// 提交新建/重命名/移动表单值：新建执行零字节落盘并打开，重命名/移动落盘后通知全 `PaneTree`。
+    /// Submits create/rename/move form values: create writes zero bytes to disk and opens the file; rename/move notifies the whole `PaneTree` after landing on disk.
     pub fn submit_operation_value(
         &mut self,
         raw_value: &str,
@@ -260,7 +260,7 @@ impl WorkspaceSidebarView {
         }
     }
 
-    /// 确认删除：消费待删计划后异步执行回收站删除，重复 Enter 或并发确认绝不重复触发。
+    /// Confirms deletion: consumes the pending delete plan and asynchronously performs the trash deletion; repeated Enter or concurrent confirms never trigger twice.
     pub fn confirm_delete_operation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self.operation_dialog.as_ref() else {
             return;
@@ -301,7 +301,7 @@ impl WorkspaceSidebarView {
         }
         let trash = Arc::clone(&self.trash_port);
         let worker_plan = plan.clone();
-        // 已提交执行的磁盘删除任务通过 `detach()` 独立完成对账，避免切根丢弃 `PathDeleted`。
+        // The committed disk deletion task reconciles independently via `detach()`, avoiding losing `PathDeleted` on root switch.
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
                 .background_spawn(async move { worker_plan.execute(trash.as_ref()) })
@@ -340,7 +340,7 @@ impl WorkspaceSidebarView {
                 if let Some(dialog) = view.operation_dialog.as_mut() {
                     dialog.running = false;
                     dialog.executing = false;
-                    // 失败时恢复待删计划，允许用户在原对话框直接重试而无需重新打开。
+                    // On failure the pending delete plan is restored, letting the user retry directly in the original dialog without reopening it.
                     dialog.pending_delete = Some(plan);
                     dialog.error = Some(error.to_string());
                 } else {
@@ -369,8 +369,8 @@ impl WorkspaceSidebarView {
         }
         let show_hidden_files = self.show_hidden_files;
         let worker_plan = plan.clone();
-        // 在后台一并计算 `.gitignore` 与隐藏属性，保证 UI 回调零磁盘 I/O；
-        // `detach()` 确保切根后已落盘文件的状态对账不被提前取消。
+        // Computes `.gitignore` and hidden attributes in the background as well, keeping the UI callback free of disk I/O;
+        // `detach()` ensures state reconciliation for already-written files is not cancelled early on root switch.
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
                 .background_spawn(async move {
@@ -455,7 +455,7 @@ impl WorkspaceSidebarView {
             dialog.error = None;
         }
         let worker_plan = plan.clone();
-        // 已提交执行的磁盘移动任务通过 `detach()` 独立完成对账，避免切根丢弃 `PathRenamed`。
+        // The committed disk move task reconciles independently via `detach()`, avoiding losing `PathRenamed` on root switch.
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
                 .background_spawn(async move { worker_plan.execute() })
@@ -511,7 +511,7 @@ impl WorkspaceSidebarView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // 隐藏模式下新建隐藏条目时照常在标签页打开文件，但绝不向树写入不可见的悬空选中或固定空目录。
+        // When creating a hidden entry while hidden files are off, the file is still opened in a tab as usual, but the tree never records an invisible dangling selection or pinned empty directory.
         if is_hidden {
             if plan.kind == WorkspaceCreateKind::File {
                 self.emit_action(

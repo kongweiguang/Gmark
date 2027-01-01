@@ -13,7 +13,7 @@ use gmark_workbench::workspace::{
 };
 use tempfile::TempDir;
 
-/// 提取跳过项的源路径，确保每个安全拒绝都能定位到原始条目。
+/// Extracts the source paths of skipped entries, ensuring every safety rejection can be traced back to the original entry.
 fn skip_source(skip: &ExternalDropSkip) -> &Path {
     match skip {
         ExternalDropSkip::SameOrDescendantTarget { source }
@@ -460,7 +460,7 @@ fn empty_source_list_returns_empty_report() {
     assert_eq!(format_drop_copy_notice(&report, false), None);
 }
 
-/// 成功、重命名、跳过和失败摘要均应保持简洁，并提供中英文可操作的原因。
+/// Success, rename, skip, and failure summaries must all stay concise and provide actionable reasons in both Chinese and English.
 #[test]
 fn format_drop_copy_notice_localizes_success_and_issue_summaries() {
     let success = ExternalDropCopyReport {
@@ -538,7 +538,7 @@ fn format_drop_copy_notice_localizes_success_and_issue_summaries() {
     assert!(english.contains("source does not exist"));
 }
 
-/// Windows 的同目录和后代目录拒绝都必须使用不区分大小写的路径身份。
+/// Both same-directory and descendant-directory rejections on Windows must use case-insensitive path identity.
 #[cfg(windows)]
 #[test]
 fn windows_case_insensitive_same_dir_and_descendant_are_rejected() {
@@ -567,7 +567,7 @@ fn windows_case_insensitive_same_dir_and_descendant_are_rejected() {
     assert_eq!(skip_source(&report.skipped[0]), source.as_path());
 }
 
-/// 不同目录中的 `Foo.txt` 与 `foo.txt` 在 Windows 同批次复制时不能互相覆盖。
+/// `Foo.txt` and `foo.txt` in different directories must not overwrite each other during a same-batch copy on Windows.
 #[cfg(windows)]
 #[test]
 fn windows_case_insensitive_same_batch_collision_is_renamed() {
@@ -596,7 +596,7 @@ fn windows_case_insensitive_same_batch_collision_is_renamed() {
     );
 }
 
-/// 超过 legacy MAX_PATH 的 canonical/verbatim 路径必须原样进入 I/O 和成功报告。
+/// Canonical/verbatim paths beyond the legacy MAX_PATH must flow verbatim into I/O and the success report.
 #[cfg(windows)]
 #[test]
 fn verbatim_long_paths_are_preserved_for_io() {
@@ -632,7 +632,7 @@ fn verbatim_long_paths_are_preserved_for_io() {
     );
 }
 
-/// junction 不依赖 symlink privileges，也必须按 reparse point 拒绝并记录源路径。
+/// Junctions do not depend on symlink privileges and must likewise be rejected as reparse points with the source path recorded.
 #[cfg(windows)]
 #[test]
 fn windows_junction_is_skipped_with_source_path() {
@@ -671,7 +671,7 @@ fn windows_junction_is_skipped_with_source_path() {
     assert!(!target.join("junction/secret.txt").exists());
 }
 
-/// 共享锁提供确定性的读取失败；目录内其他文件仍应复制，失败应携带源路径和原因。
+/// The shared lock provides a deterministic read failure; other files in the directory should still copy, and failures must carry the source path and reason.
 #[cfg(windows)]
 #[test]
 fn windows_locked_source_is_reported_without_aborting_siblings() {

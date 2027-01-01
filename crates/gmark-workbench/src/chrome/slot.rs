@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! 聚合窗口外围 Chrome（标题栏、自绘菜单栏、底部状态栏与右侧文档大纲侧栏）的 `WorkbenchChromeSlot` 实现。
+//! The `WorkbenchChromeSlot` of the Chrome (title bar, custom menu bar, bottom status bar, and right-side document outline sidebar) surrounding the aggregation window is implemented.
 //!
-//! 严格遵守工程约束：
-//! - 共享文档状态唯一落位于底部状态栏，绝不在 Tab 栏与正文之间增加常驻条；
-//! - 模式切换与行尾选择器自动绑定 `Workbench` 唯一 `OverlayStack`；
-//! - 右侧大纲侧栏仅消费 `ChromeSnapshot.outline` 与 `WorkbenchThemeTokens::material`。
+//! Strictly comply with engineering constraints:
+//! - The status of shared documents is uniquely displayed in the bottom status bar. There is no need to add a resident bar between the tab bar and the main text.
+//! - Mode switching is automatically linked to the line-end selector. This connection is unique to `Workbench`, not applicable to `OverlayStack`. `Workbench` and `OverlayStack` must be used together. `Workbench` and `OverlayStack` must be used together. `Workbench` and `OverlayStack` must be used together.
+//! - The outline column on the right only consumes `ChromeSnapshot.outline` and `WorkbenchThemeTokens::material`.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -38,7 +38,7 @@ use crate::workspace::{
     OutlineJumpHandler, OutlineSidebarState, dispatch_outline_jump, render_document_sidebar_panel,
 };
 
-/// 标准窗口级 Chrome 插槽：组合标题栏、菜单栏、底部状态栏、右侧文档大纲侧栏及专用全窗瞬态浮层视图。
+/// Standard window-level Chrome slot: combines the title bar, menu bar, bottom status bar, right-side document outline sidebar, and a dedicated full-window transient overlay view.
 pub struct StandardChromeSlot {
     pub workbench: Option<WeakEntity<Workbench>>,
     pub titlebar_config: TitleBarConfig,
@@ -76,7 +76,7 @@ impl Default for StandardChromeSlot {
 }
 
 impl StandardChromeSlot {
-    /// 创建绑定到指定 `Workbench` 的标准 Chrome 插槽，自动将状态栏模式/行尾选择器接入 `OverlayStack`。
+    /// Create a standard Chrome slot bound to the specified `Workbench`, automatically integrating the status bar mode/line-end selector into `OverlayStack`.
     pub fn for_workbench(workbench: WeakEntity<Workbench>) -> Self {
         let mode_wb = workbench.clone();
         let eol_wb = workbench.clone();
@@ -183,31 +183,31 @@ impl StandardChromeSlot {
         }
     }
 
-    /// 绑定嵌入标题栏左侧的自绘菜单栏实体。
+    /// Bind the custom-made menu bar entity located on the left side of the title bar.
     pub fn with_menu_bar(mut self, menu_bar: Entity<MenuBarView>) -> Self {
         self.menu_bar = Some(menu_bar);
         self
     }
 
-    /// 直接提供最近文件数据源，使 macOS 等不挂载窗口内菜单栏的平台仍能在空态页展示最近文件。
+    /// It directly provides the latest file data source, allowing platforms such as macOS that do not mount the menu bar to still display the latest files on the empty page.
     pub fn with_recent_files_provider(mut self, provider: RecentFilesProvider) -> Self {
         self.recent_files_provider = Some(provider);
         self
     }
 
-    /// 绑定窗口级唯一命令面板视图，使其接管 `TransientOverlayState::CommandPalette` 的单点呈现。
+    /// The window-level unique command panel view is bound to this interface, enabling it to take over the single-point presentation of `TransientOverlayState::CommandPalette`.
     pub fn with_command_palette(mut self, command_palette: Entity<CommandPaletteView>) -> Self {
         self.command_palette = Some(command_palette);
         self
     }
 
-    /// 绑定窗口级唯一 QuickOpen 视图，使其接管 `TransientOverlayState::QuickOpen` 的单点呈现。
+    /// The window-level unique QuickOpen view is bound to `TransientOverlayState::QuickOpen`, enabling it to serve as a single-point of access for presenting `TransientOverlayState::QuickOpen`.
     pub fn with_quick_open(mut self, quick_open: Entity<QuickOpenView>) -> Self {
         self.quick_open = Some(quick_open);
         self
     }
 
-    /// 绑定窗口级更新提示浮层，使其支持窗口级 `Escape` 键立即关闭。
+    /// Bind the overlay to window-level update notifications, so that it supports immediate closure when the `Escape` key is pressed on the window level.
     pub fn with_update_panel(mut self, update_panel: Entity<UpdatePanelView>) -> Self {
         self.update_panel = Some(update_panel);
         self
@@ -237,7 +237,7 @@ impl StandardChromeSlot {
         });
     }
 
-    /// 绑定右侧快捷动作的动态更新状态（按需显隐与语义化提示文案）并渲染标题栏。
+    /// Update the dynamic status of the right-side shortcut actions (display or hide them as needed, along with semantic prompts), and render the title bar.
     pub fn render_titlebar_with_update_state(
         &self,
         snapshot: &ChromeSnapshot,
@@ -268,7 +268,7 @@ impl StandardChromeSlot {
         )
     }
 
-    /// 绑定右侧快捷动作的动态更新红点态并渲染标题栏。
+    /// Bind the dynamic update red dot state of the right-side shortcut actions, and render the title bar.
     pub fn render_titlebar_with_pending_update(
         &self,
         snapshot: &ChromeSnapshot,
@@ -292,7 +292,7 @@ impl StandardChromeSlot {
         )
     }
 
-    /// 配置右侧文档大纲侧栏初始停靠状态与宽度，并按共享规范化去除旧 360px 视觉上限。
+    /// Configure the initial docking state and width of the outline column on the right side of the document. Remove the old 360px visual limit in a canonical manner.
     pub fn with_document_sidebar(mut self, open: bool, width: f32) -> Self {
         self.document_sidebar_open = open;
         self.document_sidebar_width = normalize_preferred_width(
@@ -304,7 +304,7 @@ impl StandardChromeSlot {
         self
     }
 
-    /// 以本帧有效宽度构建临时大纲状态并渲染；绝不修改 `document_sidebar_width` 持久化偏好。
+    /// Build a temporary outline based on the effective width of this frame and render it; never modify the persistence preferences of `document_sidebar_width`.
     fn render_document_sidebar_at_width(
         &self,
         snapshot: &ChromeSnapshot,
@@ -444,7 +444,7 @@ impl WorkbenchChromeSlot for StandardChromeSlot {
     }
 }
 
-/// 通过 `deferred(anchored()...)` 将专用全窗浮层置于所有窗格与侧栏弹出层之上（priority=80）。
+/// Use `deferred(anchored()...)` to place the dedicated full-pane overlay above all pane and sidebar pop-up layers (priority=80).
 fn render_full_window_overlay(viewport: Size<Pixels>, child: AnyElement) -> AnyElement {
     deferred(
         anchored().position(point(px(0.0), px(0.0))).child(

@@ -3,7 +3,7 @@
 use super::*;
 
 impl Workbench {
-    /// 记录手动保存触发的后续冲突事件资格；后台保存不会调用此路径。
+    /// Records the qualifications for handling subsequent conflict events that are triggered manually. This path will not be used for background storage purposes.
     pub(in super::super) fn note_manual_save_pending(&mut self, item_id: PaneItemId) {
         let now = Instant::now();
         self.modal_aux
@@ -12,7 +12,7 @@ impl Workbench {
         self.modal_aux.pending_manual_saves.insert(item_id, now);
     }
 
-    /// 消费一次手动保存冲突资格；非手动保存或超时事件返回 false，不得弹窗。
+    /// Consume the manual save conflict qualification once; for events that are not manually saved or are due to timeout, return false. No pop-up should be displayed.
     pub(super) fn consume_manual_save_pending(&mut self, item_id: PaneItemId) -> bool {
         let now = Instant::now();
         self.modal_aux
@@ -24,12 +24,12 @@ impl Workbench {
             .is_some()
     }
 
-    /// 清除某条目待定手动保存资格（成功保存或事件已处理）。
+    /// Has removed an entry from the list of items that require manual saving. The entry has either been successfully saved or its actions have been completed.
     pub(in super::super) fn clear_manual_save_pending(&mut self, item_id: PaneItemId) {
         self.modal_aux.pending_manual_saves.remove(&item_id);
     }
 
-    /// 打开小框并推进模态代次；旧后台任务完成时代次不匹配即丢弃，避免写回新模态。
+    /// Open the small box and advance to the next generation. If the generation number does not match that of the old background task, it will be discarded to prevent writing back to the new generation.
     pub(super) fn open_conflict_chooser_modal(
         &mut self,
         modal: ConflictChooserModal,
@@ -40,7 +40,7 @@ impl Workbench {
         self.open_modal(ModalDialogState::ConflictChooser(modal), cx);
     }
 
-    /// 打开就绪小框并冻结原文档目标；清掉旧小框错误但保留当前编辑。
+    /// The confirmation box is now open, and the original document has been frozen. The old box contains errors, but the current edits remain intact.
     pub(super) fn open_conflict_chooser(
         &mut self,
         target: ConflictChooserTarget,
@@ -49,7 +49,7 @@ impl Workbench {
         self.open_conflict_chooser_modal(ConflictChooserModal::new(target), cx);
     }
 
-    /// 打开指定活动状态的小框（Checking 用于后台准备，Working 用于写盘/选址）。
+    /// Open the small box indicating the current status of the activity. "Checking" indicates that preparations are in progress, while "Working" indicates that data is being written to disk or the location is being determined.
     pub(super) fn open_conflict_chooser_with_activity(
         &mut self,
         target: ConflictChooserTarget,
@@ -61,12 +61,12 @@ impl Workbench {
         self.open_conflict_chooser_modal(modal, cx);
     }
 
-    /// 当前小框代次；后台任务回调凭此确认自身仍对应当前小框。
+    /// Current generation; the backend task callback confirms that this instance still corresponds to the current generation.
     pub(super) fn conflict_modal_generation(&self) -> u64 {
         self.modal_aux.conflict_modal_generation
     }
 
-    /// 判断后台回调是否仍指向当前未替换的小框。
+    /// Determine whether the background callback still points to that unchanged small box.
     pub(super) fn modal_generation_is_current(&self, generation: u64) -> bool {
         self.modal_aux.conflict_modal_generation == generation
             && matches!(
@@ -75,8 +75,8 @@ impl Workbench {
             )
     }
 
-    /// 在后台准备冲突绑定时打开 Checking 小框：取消可中止观察，不写盘；完成后按代次更新。
-    // 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
+    /// When preparing for the conflict binding in the background, open the "Checking" box: Cancel to stop observing, without writing to disk; after completion, update according to the generation.
+    // Reason: The boundary needs to pass the state and context separately when calling it. The parameters are removed once a stable context object is obtained.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn open_chooser_with_background_prepare(
         &mut self,
@@ -127,8 +127,8 @@ impl Workbench {
         true
     }
 
-    /// 后台准备完成：只更新代次仍匹配且目标一致的小框；冲突解除/错误按安全路径收口。
-    // 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
+    /// Backend preparation completed: Only those small boxes that are updated while still matching the target criteria will be updated. Any conflicts or errors will be resolved through safe channels.
+    // Reason: The boundary needs to pass the state and context separately when calling it. The parameters are removed once a stable context object is obtained.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_conflict_prepare(
         &mut self,
@@ -155,7 +155,7 @@ impl Workbench {
         if let Some(item_id) = item_id
             && self.pane_tree.find_item(item_id).is_none()
         {
-            // 标签/窗口已关闭：收口小框并中止可能存在的关闭流程，不留下悬挂等待。
+            // Tags/windows have been closed: The notification box is dismissed, and any closing processes that might have been ongoing are also terminated. No notifications will be displayed anymore.
             if self.active_close.is_some() {
                 self.cancel_close_workflow(window, cx);
             } else {
@@ -170,7 +170,7 @@ impl Workbench {
                     modal.set_activity(ConflictChooserActivity::Ready);
                     modal.error = None;
                 });
-                // Checking 阶段只有取消可聚焦；恢复 Ready 后回到默认安全“查看差异/另存副本”。
+                // In the checking stage, the only option is to cancel focusing. After returning to the "View Differences/Save Copies" mode, it will revert to the default security setting.
                 self.overlays.request_modal_default_focus();
                 cx.notify();
             }
@@ -186,7 +186,7 @@ impl Workbench {
         }
     }
 
-    /// 入口点击分派：修改冲突打开 C 的比较标签；外删改开安全操作小框，不提供无效入口。
+    /// For entry point allocation: Modify the conflict by enabling the "C" comparison tab; for external deletions, enable a security confirmation dialog box. Invalid entries will not be allowed.
     pub(super) fn open_conflict_entry_for_target(
         &mut self,
         target: ConflictChooserTarget,
@@ -198,13 +198,13 @@ impl Workbench {
             return true;
         }
         if !self.open_conflict_diff_for_target(&target, window, cx) {
-            // C 端口不可用时退回本阶段安全小框，禁止回流旧差异模态。
+            // If port C is unavailable, return to the security interface at this stage. It is not allowed to revert to the previous state with the old difference mode.
             self.open_conflict_chooser(target, cx);
         }
         true
     }
 
-    /// 保存拦截：已知冲突优先用内存绑定直接开小框；缺少磁盘身份时开 Checking 小框后台观察。
+    /// Save and intercept: For known conflicts, use the memory-based approach to display a small warning message directly. When disk information is unavailable, display a small warning message in the background for further observation.
     pub(in super::super) fn intercept_conflicted_save(
         &mut self,
         item: &AnyPaneItem,
@@ -253,7 +253,7 @@ impl Workbench {
         true
     }
 
-    /// 直接另存命令命中冲突时走受保护副本：完整内存绑定直接进入选址；否则先 Checking 补全。
+    /// When the command completion encounters conflicts, it will switch to the protected replica. Otherwise, it will first check for completion.
     pub(in super::super) fn intercept_conflicted_save_as(
         &mut self,
         item: &AnyPaneItem,
@@ -296,7 +296,7 @@ impl Workbench {
         true
     }
 
-    /// 首次保存才发现冲突：仅手动保存触发资格生效；打开 Checking 小框后台补全绑定。
+    /// Only when saving for the first time is a conflict detected: Only manual saving triggers the activation of qualifications. Open the "Checking" box to complete the binding process in the backend.
     pub(crate) fn handle_external_conflict_overlay_event(
         &mut self,
         item_id: Option<PaneItemId>,
@@ -318,7 +318,7 @@ impl Workbench {
         };
         let is_manual = self.consume_manual_save_pending(item_id);
         if !is_manual || self.overlays.has_modal() {
-            // 自动保存/后台检测或已有模态只刷新状态重绘，不弹窗、不覆盖当前交互与焦点。
+            // Automatic saving/background detection, or refreshing the status without pop-up windows or overwriting the current interactions and focus.
             cx.notify();
             return;
         }
@@ -361,7 +361,7 @@ impl Workbench {
         );
     }
 
-    /// 为关闭/退出流程打开绑定原文档的小框；完整内存绑定直接打开，否则后台补全不阻塞 UI。
+    /// Open a small box that binds to the original document for the close/exit process; complete memory binding will open it directly, otherwise the background completion will not block the UI.
     pub(in super::super) fn open_conflict_chooser_for_close(
         &mut self,
         document_id: DocumentId,
@@ -416,7 +416,7 @@ impl Workbench {
         }
     }
 
-    /// 处理小框动作；Working 禁止取消/重入，Checking 只允许取消，Ready 才接受普通动作。
+    /// Handling small frame actions; Working mode prohibits cancel/reentrancy. In Checking mode, only cancel operations are allowed. Only in Ready mode can normal actions be accepted.
     pub(in super::super) fn handle_conflict_chooser_action(
         &mut self,
         action: ConflictChooserAction,
@@ -466,8 +466,10 @@ impl Workbench {
                 if self.open_conflict_diff_for_target(&data.target, window, cx) {
                     self.finish_conflict_chooser(window, cx);
                     if data.target.close_flow && self.active_close.is_some() {
-                        // 比较页保存由 C 独立标签完成，原关闭流程明确中止并通知宿主，
-                        // 避免留下无弹窗推进的悬挂关闭队列。
+                        // The comparison page saving is completed independently by the C tag. The
+                        // original closing process has been clearly terminated, and the host has
+                        // been notified to avoid leaving any hanging closed queues without any
+                        // notifications.
                         self.cancel_close_workflow(window, cx);
                     }
                 }
@@ -502,7 +504,7 @@ impl Workbench {
         }
     }
 
-    /// 返回当前小框载荷副本，避免读取后继续借用浮层栈与执行其它操作冲突。
+    /// Return the current copy of the small box payload, to avoid conflicts with continuing to borrow the overlay stack and performing other operations after reading.
     pub(super) fn conflict_chooser_state(&self) -> Option<ConflictChooserModal> {
         match self.overlays.modal() {
             Some(ModalDialogState::ConflictChooser(modal)) => Some(modal.clone()),
@@ -510,7 +512,7 @@ impl Workbench {
         }
     }
 
-    /// 原地修改小框状态；只更新仍存在的小框，防止迟到回调写回已关闭卡片。
+    /// Modify the status of small boxes in place. Only those small boxes that still exist will be updated, thereby preventing late callbacks from causing the closure of already closed cards.
     pub(super) fn update_conflict_chooser(
         &mut self,
         update: impl FnOnce(&mut ConflictChooserModal),
@@ -520,7 +522,7 @@ impl Workbench {
         }
     }
 
-    /// 取消小框：有活动关闭流程时中止并保留全部文档，否则只关卡片并恢复原焦点。
+    /// Cancel the small box: If there is an active close process, all documents will be terminated and retained. Otherwise, only the card will be closed, and the original focus will be restored.
     pub(super) fn cancel_conflict_chooser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_close.is_some() {
             self.cancel_close_workflow(window, cx);
@@ -529,7 +531,7 @@ impl Workbench {
         }
     }
 
-    /// 关闭小框但不改动关闭流程上下文；调用方负责推进或中止活动关闭流程。
+    /// The small window can be closed, but the context of the closing process remains unchanged. The caller is responsible for initiating or terminating the closing process.
     pub(super) fn finish_conflict_chooser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let _ = self.overlays.close_modal(window, cx);
         cx.notify();

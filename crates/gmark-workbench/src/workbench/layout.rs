@@ -1,12 +1,13 @@
 // @author kongweiguang
 
-//! 工作台响应式三列布局预算（参考 Zed / Kerminal `<900px` 抽屉降级模型）。
+//! Workbench responsive three-column layout for budgeting purposes (refer to Zed/Kerminal `<900px` drawer degradation model).
 //!
-//! 关键不变量：
-//! - 视口宽度 `< 900px` 时，展开的左侧工作区文件树与右侧文档大纲自动降级为覆盖抽屉
-//!   （`SidebarPresentation::Drawer`），不挤占主编辑区宽度；
-//! - 收起抽屉只修改工作台瞬态标志，绝不篡改用户持久化的侧栏停靠偏好；
-//! - 视口拉宽回 `>= 900px` 时自动恢复停靠态（`SidebarPresentation::Docked`）。
+//! Key invariant:
+//! - When the viewport width is `< 900px`, the expanded left-side workspace file tree and
+//!   right-side document outline automatically degrade into overwrite drawers
+//!   (`SidebarPresentation::Drawer`), without occupying the width of the main editing area.
+//! - The drawer only modifies the transient flag of the workbench, and never alters the user's persistent sidebar docking preferences.
+//! - The viewport will automatically return to the docked state when it is widened back to `>= 900px` (`SidebarPresentation::Docked`).
 
 use crate::chrome::WorkbenchChromeSlot;
 
@@ -15,27 +16,27 @@ use super::sidebar_layout::{
     WORKSPACE_SIDEBAR_DEFAULT_WIDTH, resolve_sidebar_geometry,
 };
 
-/// 工作台进入紧凑抽屉降级模式的视口宽度断点（px）。
+/// The viewport width breakpoint (in px) of the workbench in the degrade mode of the compact drawer.
 pub(super) const COMPACT_DRAWER_BORDER_PX: f32 = 1.0;
 pub const WORKBENCH_COMPACT_BREAKPOINT_PX: f32 = 900.0;
 
-/// 客户端窗口的阴影宽度同时用于布局预算和组件配置，避免自由边尺寸漂移。
+/// The shadow width of the client window is used for both layout budgeting and component configuration, to avoid fluctuations in the dimensions of free edges.
 #[cfg(any(target_os = "linux", target_os = "freebsd", test))]
 pub(super) const CLIENT_WINDOW_SHADOW_SIZE: gpui::Pixels = gpui::px(20.0);
 
-/// 响应式布局以可见正文宽度为准；平台窗口边框仅在客户端装饰时占用内容空间。
+/// The responsive layout is based on the visible text width; the platform window borders only occupy content space during client-side decoration.
 #[cfg(any(target_os = "linux", target_os = "freebsd", test))]
 fn client_content_width(viewport: f32, decorations: gpui::Decorations) -> f32 {
     client_content_axis(viewport, decorations, |tiling| (tiling.left, tiling.right))
 }
 
-/// 拖动纵向分隔线时必须以正文高度计算比例，不能将窗口阴影算入分屏空间。
+/// When dragging the vertical split line, it is necessary to calculate the proportion based on the text height. Do not include the window shadow in the split pane space.
 #[cfg(any(target_os = "linux", target_os = "freebsd", test))]
 fn client_content_height(viewport: f32, decorations: gpui::Decorations) -> f32 {
     client_content_axis(viewport, decorations, |tiling| (tiling.top, tiling.bottom))
 }
 
-/// 宽高统一按每条自由边扣除框线，贴靠或服务器装饰不减去不存在的阴影。
+/// The width and height are unified; any frame lines along the free edges are removed. Shadows that do not exist will not be removed, regardless of whether they are related to decorations or other elements on the server.
 #[cfg(any(target_os = "linux", target_os = "freebsd", test))]
 fn client_content_axis(
     viewport: f32,
@@ -48,14 +49,14 @@ fn client_content_axis(
     let gpui::Decorations::Client { tiling } = decorations else {
         return viewport;
     };
-    // gpui-kit 在每条自由边绘制阴影及 1px 边框；贴靠边两者都不占位。
+    // The gpui-kit draws shadows and a 1px border on each free edge; both options do not occupy any space.
     let edge = f32::from(CLIENT_WINDOW_SHADOW_SIZE + gpui::px(1.0));
     let (first_tiled, second_tiled) = tiled_edges(tiling);
     let free_edges = u8::from(!first_tiled) + u8::from(!second_tiled);
     (viewport - edge * f32::from(free_edges)).max(0.0)
 }
 
-/// 非客户端装饰平台沿用原视口尺寸，保证 Windows 和 macOS 的布局和拖拽行为不变。
+/// The non-client decoration platform continues to use the original viewport dimensions, ensuring that the layout and drag behaviors in Windows and macOS remain unchanged.
 pub(super) fn workbench_content_size(window: &gpui::Window) -> (f32, f32) {
     let viewport = window.viewport_size();
     let width = f32::from(viewport.width);
@@ -78,32 +79,32 @@ pub(super) fn workbench_content_size(window: &gpui::Window) -> (f32, f32) {
 #[path = "../../tests/unit/client_window_layout.rs"]
 mod client_window_layout_tests;
 
-/// 单个侧栏在当前帧中的最终呈现方式。
+/// The final appearance of a single sidebar in the current frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SidebarPresentation {
-    /// 不渲染。
+    /// Do not render.
     Hidden,
-    /// 在主水平 flex 行中常规停靠占位。
+    /// In the main horizontal flex row, it is placed in a regular docking position.
     Docked,
-    /// 紧凑视口下以半透明遮罩覆盖抽屉悬浮呈现，不挤占正文宽度。
+    /// The drawer is displayed in a semi-transparent mask within a compact viewport, without occupying the width of the text.
     Drawer,
 }
 
 impl SidebarPresentation {
-    /// 返回是否处于常规停靠占位态。
+    /// Returns whether it is in a regular docking placeholder state.
     #[must_use]
     pub const fn is_docked(self) -> bool {
         matches!(self, Self::Docked)
     }
 
-    /// 返回是否处于悬浮抽屉态。
+    /// Returns whether the drawer is in a floating state.
     #[must_use]
     pub const fn is_drawer(self) -> bool {
         matches!(self, Self::Drawer)
     }
 }
 
-/// 一帧工作台布局的纯计算结果。
+/// The pure calculation result of the workbench layout for one frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResponsiveWorkbenchLayout {
     pub is_compact: bool,
@@ -112,10 +113,12 @@ pub struct ResponsiveWorkbenchLayout {
     pub drawer_scrim_visible: bool,
 }
 
-/// 根据当前视口宽度与用户停靠偏好纯计算左右侧栏的停靠/抽屉/隐藏呈现状态。
+/// Calculate the display states of the left and right sidebars based on the current viewport width and the user's preference for docking.
 ///
-/// 绝不修改调用方传入的持久化偏好：紧凑态临时收起标志仅在 `viewport_width < 900px` 时生效，
-/// 一旦视口恢复至 `>= 900px` 则自动忽略临时收起标志并还原停靠态。
+/// Never modify the persistence preferences provided by the caller: The temporary collapse flag in
+/// compact mode only takes effect when `viewport_width < 900px` is reached. Once the viewport
+/// returns to `>= 900px`, the temporary collapse flag will be automatically ignored, and the docked
+/// state will be restored.
 #[must_use]
 pub fn resolve_workbench_layout(
     viewport_width: f32,
@@ -163,9 +166,9 @@ pub fn resolve_workbench_layout(
 }
 
 impl super::Workbench {
-    /// 从当前窗口内容宽度、布局与双侧偏好宽度解析本帧唯一侧栏几何预算。
+    /// Analyze the unique sidebar geometry budget for this frame based on the current window content width, layout, and preferences for both sides.
     ///
-    /// 偏好宽度只读自插槽，有效宽度绝不回写，确保被动缩放不污染用户持久化的宽度意图。
+    /// Prefer a read-only width from the slot. The effective width will never be overwritten, ensuring that passive scaling does not corrupt the user's persisted width intentions.
     #[must_use]
     pub(super) fn sidebar_geometry_for_layout(
         &self,
@@ -186,7 +189,7 @@ impl super::Workbench {
         resolve_sidebar_geometry(content_width, layout, preferred, self.pane_tree.root())
     }
 
-    /// 以可见工作台宽度计算布局，客户端窗口阴影不得占用侧栏预算。
+    /// The layout should be calculated based on the width of the workbench. The shadow of the client window must not occupy any space allocated for the sidebar.
     #[must_use]
     pub fn responsive_layout(&self, window: &gpui::Window) -> ResponsiveWorkbenchLayout {
         let (width, _) = workbench_content_size(window);
@@ -201,7 +204,7 @@ impl super::Workbench {
         )
     }
 
-    /// 结合当前窗口视口布局生成包含真实侧栏有效可见态的 `ChromeSnapshot`。
+    /// Generate `ChromeSnapshot` that includes the real sidebar in a visible state, based on the current window viewport layout.
     #[must_use]
     pub fn chrome_snapshot_for_window(
         &self,
@@ -217,7 +220,7 @@ impl super::Workbench {
         snapshot
     }
 
-    /// 以正文实际宽度同步抽屉状态，避免阴影区导致抽屉过早恢复停靠。
+    /// Synchronizes the drawer state with the actual width of the text area, preventing the drawer from resuming its stationary position too early due to the shaded area.
     pub(super) fn sync_and_resolve_layout(
         &mut self,
         window: &gpui::Window,
@@ -245,19 +248,19 @@ impl super::Workbench {
         )
     }
 
-    /// 返回左侧工作区侧栏当前是否处于打开状态（供菜单栏实时勾选态消费）。
+    /// Check whether the sidebar on the left side of the workspace is currently open (for real-time selection in the menu bar).
     #[must_use]
     pub fn is_workspace_sidebar_open(&self) -> bool {
         self.workspace_slot.sidebar_open().unwrap_or(false)
     }
 
-    /// 返回右侧文档导航侧栏当前是否处于打开状态（供菜单栏实时勾选态消费）。
+    /// Check whether the document navigation sidebar on the right side is currently open (for real-time selection by the menu bar).
     #[must_use]
     pub fn is_document_sidebar_open(&self) -> bool {
         self.chrome_slot.document_sidebar_open().unwrap_or(false)
     }
 
-    /// 紧凑模式下临时收起覆盖抽屉，绝不修改底层持久化停靠偏好；有抽屉被收起时返回 `true`。
+    /// In compact mode, the overwrite drawer is temporarily hidden, and the underlying persistence docking preferences are not modified at all. When a drawer is hidden, it returns to `true`.
     pub fn dismiss_compact_drawers(&mut self, cx: &mut gpui::Context<Self>) -> bool {
         let ws_open = self.workspace_slot.sidebar_open().unwrap_or(false);
         let doc_open = self.chrome_slot.document_sidebar_open().unwrap_or(false);
@@ -276,7 +279,7 @@ impl super::Workbench {
         changed
     }
 
-    /// 当用户在紧凑模式下主动触发侧栏切换时清除临时抽屉收起标志，使抽屉可立即再次展开。
+    /// When the user actively triggers the sidebar switch in compact mode, the temporary indicator indicating that the drawer is closed is cleared, allowing the drawer to be opened again immediately.
     pub fn clear_compact_drawer_dismissal(&mut self, cx: &mut gpui::Context<Self>) {
         if self.modal_aux.compact_drawer_dismissed_workspace
             || self.modal_aux.compact_drawer_dismissed_document
@@ -287,8 +290,10 @@ impl super::Workbench {
         }
     }
 
-    /// 紧凑模式下若左侧抽屉刚被 `Escape`/遮罩临时收起，再次点击状态栏按钮时直接恢复抽屉并返回 `true`，
-    /// 避免把仍为 `true` 的持久化停靠偏好误切为关闭导致需要点击两次。
+    /// In compact mode, if the left drawer is temporarily hidden by `Escape`/masking, clicking the
+    /// status bar button again will directly restore the drawer and return to `true`. This prevents
+    /// accidentally turning off the persistence docking preference that remains in `true`, which
+    /// would require two clicks.
     pub fn restore_compact_workspace_drawer(&mut self, cx: &mut gpui::Context<Self>) -> bool {
         if self.modal_aux.compact_drawer_dismissed_workspace {
             self.modal_aux.compact_drawer_dismissed_workspace = false;
@@ -299,7 +304,7 @@ impl super::Workbench {
         }
     }
 
-    /// 紧凑模式下若右侧文档抽屉刚被 `Escape`/遮罩临时收起，再次点击状态栏按钮时直接恢复抽屉并返回 `true`。
+    /// In compact mode, if the document drawer on the right is temporarily hidden by `Escape`/mask, clicking the status bar button again will directly restore the drawer and return to `true`.
     pub fn restore_compact_document_drawer(&mut self, cx: &mut gpui::Context<Self>) -> bool {
         if self.modal_aux.compact_drawer_dismissed_document {
             self.modal_aux.compact_drawer_dismissed_document = false;
@@ -310,8 +315,10 @@ impl super::Workbench {
         }
     }
 
-    /// 渲染 `<900px` 紧凑视口下的半透明遮罩与左右悬浮覆盖抽屉层。
-    /// 抽屉宽度以 `SidebarWidths` 成对传入，避免参数列表膨胀触发 clippy::too_many_arguments。
+    /// Render `<900px` the translucent mask in the compact viewport, along with the left and right
+    /// floating overlay drawer layers. The width of the drawers is passed in pairs as
+    /// `SidebarWidths`, to avoid expanding the parameter list and triggering
+    /// clippy::too_many_arguments.
     pub(super) fn render_compact_drawer_layers(
         &self,
         drawer_workspace: Option<gpui::AnyElement>,

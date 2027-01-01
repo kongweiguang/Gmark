@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 菜单栏与命令面板快捷键真值统一（修复 Redo/Replace/ToggleWorkspace/Quit 错标）与 40px/300% 壳层字号解耦测试。
+//! The shortcut keys for the menu bar and command panel are truly unified (fixing issues with Redo/Replace/ToggleWorkspace/Quit being mislabeled). It has also been tested for decoupling from the 40px/300% shell font size.
 
 use crate::common;
 

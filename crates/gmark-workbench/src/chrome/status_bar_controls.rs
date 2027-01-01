@@ -18,12 +18,12 @@ use crate::workbench::Workbench;
 
 /// Internal command used by the narrow overflow row to open a second, language-specific picker.
 pub const OPEN_LANGUAGE_PICKER_COMMAND: &str = "wb:open_language_picker";
-/// 未命名可编辑文本统一文档类型 + 源码语言选择器的稳定类别标识。
+/// Unnamed editable text unified document type + stable category identifier for the source language selector.
 pub const DOCUMENT_FORMAT_PICKER_CATEGORY: &str = "document_format";
-/// 已保存纯文本/旧源码视图语法高亮语言选择器的稳定类别标识。
+/// The stable category identifier for the language selector that highlights the source code/view syntax in plain text/old source code format.
 pub const SOURCE_LANGUAGE_PICKER_CATEGORY: &str = "source_language";
 
-/// 返回未命名可编辑文档支持切换的一等文档格式列表（按常用优先级固定顺序）。
+/// Returns a list of first-level document formats that can be edited and are not named. The order of these formats is fixed, based on common priorities.
 #[must_use]
 pub fn untitled_document_formats() -> [FormatId; 8] {
     [
@@ -48,7 +48,7 @@ pub const fn language_picker_payload(language: SourceLanguage) -> &'static str {
     }
 }
 
-/// 构建带搜索过滤与扩展名徽标的源码语言选择器载荷。
+/// Build a source code language selector with search filtering and extension badge functionality.
 #[must_use]
 pub fn filter_language_picker_overlay(
     snapshot: &ChromeSnapshot,
@@ -115,11 +115,13 @@ pub fn build_language_picker_overlay(
     filter_language_picker_overlay(snapshot, strings, "")
 }
 
-/// 构建未命名可编辑文档的统一「文档类型 + 源码语言」分组选择器载荷。
+/// Construct a unified group selector for unnamed, editable documents, combining "document type" and "source language".
 ///
-/// 第一段列出宿主已注册的一等文档格式；第二段列出其余源码高亮语言，显式排除
-/// 已由第一段承载的 `Markdown / JSON / JSON Lines / Typst / PlainText`，避免重复项
-/// 与命令语义歧义。`query` 按显示名、规范名、格式 ID、别名及扩展名做大小写无关子串过滤。
+/// The first paragraph lists the first-level document formats that have been registered by the
+/// host. The second paragraph lists the remaining source codes with highlighted languages. The
+/// `Markdown / JSON / JSON Lines / Typst / PlainText` has been explicitly excluded to avoid
+/// duplicate entries and semantic ambiguity with commands. `query` is filtered based on its display
+/// name, standard name, format ID, alias, and extension, with case-insensitivity.
 #[must_use]
 pub fn build_untitled_format_picker_overlay(
     snapshot: &ChromeSnapshot,
@@ -131,7 +133,7 @@ pub fn build_untitled_format_picker_overlay(
     let needle = query.trim().to_ascii_lowercase();
     let formats = untitled_document_formats();
 
-    // 以稳定 option ID 计算当前选中项，不受搜索过滤结果影响。
+    // Calculate the current selected item using the stable option ID. This calculation is not affected by the results of the search filtering.
     let active_option_id = if snapshot.format_id.as_ref() == Some(&FormatId::PLAIN_TEXT) {
         snapshot
             .status_bar
@@ -408,7 +410,7 @@ fn format_option_id(format: &FormatId) -> String {
     format!("format-{}", format.as_str())
 }
 
-/// 标记已由「文档类型」分组承载的语言，避免在「源码语言」分组中重复展示。
+/// Mark the languages carried by the "document type" group, to avoid duplicate display in the "source language" group.
 const fn is_format_section_language(language: SourceLanguage) -> bool {
     matches!(
         language,

@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! 单轨 `PaneTree` 几何不变量、Windows Terminal 活动 Tab 连续性、`PluginFactoryRegistry` 校验
-//! 与 `WorkspaceSession` v10 强类型往返测试。
+//! Single-track `PaneTree` geometry invariants, Windows Terminal active-tab continuity, `PluginFactoryRegistry` validation,
+//! and `WorkspaceSession` v10 strongly-typed round-trip tests.
 
 use crate::common;
 
@@ -98,7 +98,7 @@ impl DocumentPluginFactory for MockPluginFactory {
     }
 }
 
-/// 构造共享的模拟 Markdown `PaneItem`；`body_label` 控制视图渲染内容宽度，`title` 控制 Tab 标题。
+/// Builds a shared mock Markdown `PaneItem`; `body_label` controls the rendered content width of the view, `title` controls the tab title.
 fn mock_markdown_item(body_label: &str, title: &str, cx: &mut App) -> AnyPaneItem {
     let doc = MockDocData::new(body_label, body_label, None, false);
     let item = MockPaneItem::create(
@@ -121,7 +121,7 @@ fn single_and_multi_leaf_geometry_and_terminal_tab_continuity(cx: &mut TestAppCo
     let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
 
     visual_cx.update(|window, cx| {
-        // 1. 首帧单叶子几何与 Windows Terminal Tab 栏连续性（3 个标签，激活第 1 个）。
+        // 1. First-frame single-leaf geometry and Windows Terminal tab-bar continuity (3 tabs, first one active).
         let (root_pane, tab_mid) = workbench.update(cx, |wb, cx| {
             assert_eq!(wb.pane_tree().pane_count(), 1);
             let root = wb.focused_pane_id();
@@ -147,17 +147,17 @@ fn single_and_multi_leaf_geometry_and_terminal_tab_continuity(cx: &mut TestAppCo
             assert!(!metrics.has_secondary_chrome_bar);
             assert!(metrics.active_surface_matches_editor);
             assert!(!metrics.active_surface_protrudes_into_body);
-            // 激活中间标签 (index=1) 时，左右两侧紧邻活动标签，均不画竖线。
+            // When the middle tab (index=1) is active, its immediate left and right neighbors do not draw vertical lines.
             assert!(!metrics.separator_indices[0]);
             assert!(!metrics.separator_indices[1]);
             assert!(!metrics.separator_indices[2]);
             assert!(!should_render_inactive_tab_separator(1, 1));
             assert!(!should_render_inactive_tab_separator(2, 1));
-            // 若激活第 0 个，则 index=2 左侧是 index=1（同为非活动），应画短竖分隔线。
+            // If tab 0 is active instead, the left neighbor of index=2 is index=1 (both inactive), so a short vertical separator should be drawn.
             assert!(should_render_inactive_tab_separator(2, 0));
         });
 
-        // 2. 嵌套水平 + 垂直拆分，验证面积守恒 = 1.0 且相邻导航精确。
+        // 2. Nested horizontal + vertical splits: verify area conservation = 1.0 and precise adjacent navigation.
         let (right_top, right_bottom) = workbench.update(cx, |wb, cx| {
             let (right_top, _) = wb
                 .split_focused(PaneSplitDirection::Right, false, None, window, cx)
@@ -309,7 +309,7 @@ fn plugin_factory_registry_validates_duplicates_and_missing_factories() {
     let descriptors = DocumentPluginRegistry::builtin_default();
     let mut registry = PluginFactoryRegistry::new();
 
-    // 缺少工厂时 validate_content_factories 必须显式报错。
+    // validate_content_factories must report an explicit error when a factory is missing.
     let err = registry
         .validate_content_factories(&descriptors)
         .expect_err("missing factory should fail");
@@ -318,7 +318,7 @@ fn plugin_factory_registry_validates_duplicates_and_missing_factories() {
         PluginFactoryRegistryError::MissingFactoryForFormat { .. }
     ));
 
-    // 注册 Markdown 工厂后，重复注册同插件或空格式均返回领域错误。
+    // After registering the Markdown factory, re-registering the same plugin or an empty format both return domain errors.
     let md_desc = descriptors
         .get("gmark.markdown")
         .expect("markdown descriptor")
@@ -341,7 +341,7 @@ fn plugin_factory_registry_validates_duplicates_and_missing_factories() {
         ))
     );
 
-    // 注册剩余全部内置插件后，完整性校验通过。
+    // After registering all remaining built-in plugins, the completeness check passes.
     for desc in descriptors
         .all()
         .iter()
@@ -402,8 +402,8 @@ fn assert_pane_strip_full_width(
     strip
 }
 
-/// 回归验证 `1280×800` 首帧单 Tab（不触发二次 resize）在宽正文下 `wb-pane-tabs-*` 铺满窗格全宽、
-/// 分屏按钮紧贴最右端、Windows Terminal 凹圆肩与非活动分隔线完好，且长标题保持尾部 `…` 省略号。
+/// Regression: at `1280x800` the first-frame single tab (without triggering a second resize) must have `wb-pane-tabs-*` filling the pane's full width with a wide body,
+/// the split button flush against the right edge, intact Windows Terminal concave shoulders and inactive separators, and long titles keeping their trailing `...` ellipsis.
 #[gpui::test]
 async fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut TestAppContext) {
     use std::cell::RefCell;
@@ -427,8 +427,8 @@ async fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut Te
                 let wb = cx.new(Workbench::new);
                 let mut slot = StandardChromeSlot::for_workbench(wb.downgrade());
                 slot.titlebar_config.show_window_controls = true;
-                // 自然宽度 ≥1280px 的正文复现 Taffy 0.9.0 Block 测宽缓存命中条件；
-                // 标题切回真实长文件名同步验证 Tab 尾部省略号截断。
+                // A body with natural width >= 1280px reproduces the Taffy 0.9.0 Block width-measurement cache-hit condition;
+                // switching the title back to a real long file name verifies trailing ellipsis truncation on the tab.
                 let item = mock_markdown_item(&"W".repeat(260), "00-rendering-showcase.md", cx);
                 wb.update(cx, |this, cx| {
                     this.set_chrome_slot(Box::new(slot), cx);
@@ -447,7 +447,7 @@ async fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut Te
         wb_out.borrow_mut().take().expect("workbench"),
     );
     let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
-    vcx.update(|window, cx| window.draw(cx).clear(cx)); // 严格首帧绘制，绝不触发二次 resize。
+    vcx.update(|window, cx| window.draw(cx).clear(cx)); // Strictly first-frame rendering, never triggering a second resize.
 
     let strip = assert_pane_strip_full_width(&mut vcx, pane_id, 1000.0);
     let tab = vcx.debug_bounds("ui-tab-0").expect("tab 0 bounds");
@@ -463,7 +463,7 @@ async fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut Te
         "active tab shoulders ({left_sh:?}, {right_sh:?}) or title ({title_box:?}) invalid"
     );
 
-    // 按实测 `ui-tab-title-0` 宽度验证 GPUI 真实截断结果以 `…` 结尾且严格单行。
+    // Verify against the measured `ui-tab-title-0` width that GPUI's real truncation ends with `...` and stays strictly single-line.
     let text_size = vcx.update(|_, cx| {
         cx.global::<ThemeManager>()
             .current_arc()
@@ -487,7 +487,7 @@ async fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut Te
         layout.text()
     );
 
-    // 扩展验证：相邻非活动 Tab 分隔线与水平分屏后双窗格 Tab 栏均铺满全宽。
+    // Extended verification: separators between adjacent inactive tabs and the tab bars of both panes after a horizontal split all fill the full width.
     let right_pane = vcx.update(|window, cx| {
         wb.update(cx, |this, cx| {
             for name in ["second.md", "third.md"] {

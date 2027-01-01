@@ -89,7 +89,7 @@ impl UpdateState {
         }
     }
 
-    /// 命令准入是状态机的纯决策层；UI 与后台事件都不能绕过同一组幂等边界。
+    /// Admission is the pure decision-making layer of the state machine; neither the UI nor background events can bypass the same set of idempotent boundaries.
     pub(super) fn accepts(&self, command: UpdateCommand) -> bool {
         match command {
             UpdateCommand::Check => !matches!(

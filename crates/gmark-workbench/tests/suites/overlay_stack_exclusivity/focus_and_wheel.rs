@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 禁用步进按钮不进入 Tab 循环；聚焦按钮因状态刷新变为禁用时必须自动回退到安全取消。
+/// Disabled stepper buttons must not enter the Tab cycle; when a focused button becomes disabled due to a state refresh, focus must automatically fall back to the safe Cancel.
 #[gpui::test]
 fn modal_focus_skips_disabled_buttons_and_repairs_after_refresh(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -42,7 +42,7 @@ fn modal_focus_skips_disabled_buttons_and_repairs_after_refresh(cx: &mut TestApp
         window.draw(cx).clear(cx);
     });
     assert_eq!(focused_modal_control(&workbench, visual_cx), Some("cancel"));
-    // 行减、列减在 1 时禁用：Shift+Tab 必须跳过列减落到列增。
+    // Row-decrement and column-decrement are disabled at 1: Shift+Tab must skip column-decrement and land on column-increment.
     visual_cx.simulate_keystrokes("shift-tab");
     assert_eq!(
         focused_modal_control(&workbench, visual_cx),
@@ -63,7 +63,7 @@ fn modal_focus_skips_disabled_buttons_and_repairs_after_refresh(cx: &mut TestApp
     );
     visual_cx.simulate_keystrokes("space");
     draw_modal_frame(visual_cx);
-    // 列减回到 1 后禁用，焦点自动回到安全取消，避免留在不可用控件上。
+    // Once column-decrement becomes disabled again at 1, focus automatically returns to the safe Cancel instead of staying on an unusable control.
     assert_eq!(focused_modal_control(&workbench, visual_cx), Some("cancel"));
     visual_cx.update(|_window, cx| {
         let Some(ModalDialogState::TableInsert(data)) = workbench.read(cx).overlays().modal()
@@ -79,8 +79,8 @@ fn modal_focus_skips_disabled_buttons_and_repairs_after_refresh(cx: &mut TestApp
     });
 }
 
-/// 含输入框的资源标题弹窗保持输入焦点、Tab/Shift+Tab 在输入与按钮间循环，
-/// 输入回车仍提交当前输入内容，Esc 取消并还原编辑器焦点。
+/// The asset-caption dialog containing an input field keeps input focus; Tab/Shift+Tab cycles between the input and the buttons,
+/// Enter in the input still submits the current input content, and Esc cancels and restores editor focus.
 #[gpui::test]
 fn resource_title_modal_keeps_input_focus_and_cycles_tab(cx: &mut TestAppContext) {
     init_test_app(cx);

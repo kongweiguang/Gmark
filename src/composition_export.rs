@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 桌面组合根的另存为（Save As / 关闭 `PromptSaveAs`）与 HTML/PDF/PNG/Typst/Markdown/SVG/选区导出接线。
+//! Save As or close `PromptSaveAs` for the desktop combination root, as well as exporting to HTML/PDF/PNG/Typst/Markdown/SVG/selection.
 
 #[path = "composition_export_task.rs"]
 mod task;
@@ -36,7 +36,7 @@ use task::{
 #[cfg(test)]
 use task::{existing_paths, run_export_task, run_export_task_with_theme, typst_svg_page_paths};
 
-/// 构造桌面宿主另存为回调：支持常规 SaveAs、未命名 Save 与关闭流程 `CloseWorkflowStep::PromptSaveAs`。
+/// Construct the desktop host and save it as a callback: Supports conventional SaveAs, unnamed Save, and close processes `CloseWorkflowStep::PromptSaveAs`.
 pub(super) fn build_save_as_prompt_handler(
     workbench: WeakEntity<Workbench>,
 ) -> SaveAsPromptHandler {
@@ -79,7 +79,7 @@ pub(super) fn build_save_as_prompt_handler(
     )
 }
 
-/// 取消和失败只影响仍属于当前请求的关闭流程。
+/// Canceling and failures only affect the closing process that still belongs to the current request.
 fn finish_save_as_without_path(
     wb: &WeakEntity<Workbench>,
     request: &SaveAsPromptRequest,
@@ -100,10 +100,12 @@ fn finish_save_as_without_path(
     });
 }
 
-/// 固定原始标签和工作流，防止焦点或关闭流程变化后保存到错误的文档。
+/// Fix the original tags and workflows to prevent changes in the focus or workflow from causing incorrect document saves.
 ///
-/// 另存为同样复用插件保存门禁：命中非 UTF-8 确认时把该条目与选定目标交给工作台
-/// 绑定确认，避免直接落盘绕过编码策略或在确认后随焦点写入其他文档。
+/// Persist to disk the gate and workbench with the same reused plugin: When non-UTF-8 confirmation
+/// is encountered, bind this entry with the selected target in the workbench for confirmation. This
+/// prevents direct persistence to disk that bypasses the encoding strategy, or writing it to other
+/// documents after confirmation.
 fn apply_selected_save_as_path(
     wb: &WeakEntity<Workbench>,
     request: &SaveAsPromptRequest,
@@ -130,7 +132,7 @@ fn apply_selected_save_as_path(
                 this.open_encoding_confirmation_for_item(item, target_path, encoding, cx);
                 return false;
             }
-            // 统一经 `execute_save` 获取真实落盘 Result，由宿主单点弹窗并记录最近文件，杜绝失败误报与成功双弹窗。
+            // Persist to disk the real result obtained through `execute_save`, and trigger a single-point pop-up on the host to record the most recent file. This prevents false positives for failures as well as double pop-ups for successful cases.
             match item.execute_save(&path, false, window, cx) {
                 Ok(()) => {
                     let msg = strings
@@ -157,7 +159,7 @@ fn apply_selected_save_as_path(
     }
 }
 
-/// 从当前窗口的工作区侧栏插槽实时读取活动工作区根目录，供导出沙箱与 `../` 资源解析使用。
+/// Real-time reading of the active workspace root directory from the workspace sidebar slot in the current window, for use in exporting sandboxes and parsing `../` resources.
 fn active_workspace_root(window: &Window, cx: &App) -> Option<PathBuf> {
     let window_id = window.window_handle().window_id();
     crate::composition::DesktopComposition::window_slots(window_id, cx)
@@ -165,7 +167,7 @@ fn active_workspace_root(window: &Window, cx: &App) -> Option<PathBuf> {
         .and_then(|sidebar| sidebar.read(cx).workspace_root())
 }
 
-/// 弹出确认对话框询问是否覆盖已存在的导出目标；取消或窗口关闭时返回 `false`，绝不静默覆盖。
+/// A confirmation dialog box will appear to ask whether to overwrite the existing export destination. If you cancel or close the window, `false` will be returned. Overwriting will never occur silently.
 async fn confirm_export_overwrite(
     window_handle: AnyWindowHandle,
     conflicts: &[PathBuf],
@@ -189,7 +191,7 @@ async fn confirm_export_overwrite(
     }
 }
 
-/// 订阅只在本次联网导出期间存活，恢复权限不能重新启动已经取消的任务。
+/// Subscriptions only exist during this online export period. Restoring permissions will not allow the already canceled tasks to be restarted.
 fn observe_typst_export_policy(cx: &mut App, cancel: Arc<AtomicBool>) -> gpui::Subscription {
     use gmark_plugin_typst::{TypstEditorSettings, TypstSandboxPolicy};
 
@@ -203,7 +205,7 @@ fn observe_typst_export_policy(cx: &mut App, cancel: Arc<AtomicBool>) -> gpui::S
     })
 }
 
-/// 解析用户配置的导出模板 ID；缺失或校验失败时返回非阻塞警告并回退内置默认版式，避免阻断导出。
+/// Parse the exported template ID configured by the user; return a non-block warning if it is missing or validation fails, and fall back to the default layout to avoid blocking the export process.
 fn resolve_export_template(
     template_id: Option<&str>,
     locale: ExportLocale,
@@ -221,7 +223,7 @@ fn resolve_export_template(
     (None, Some(format_missing_template_warning(id, locale)))
 }
 
-/// 导出回调保留原始文档目标，并在策略收紧时撤销仍在运行的联网导出。
+/// Export callbacks while retaining the original document target, and undo any ongoing network exports when policies become stricter.
 pub(super) fn build_export_command_handler(
     workbench: WeakEntity<Workbench>,
 ) -> ExportCommandHandler {
@@ -457,7 +459,7 @@ pub(super) fn build_export_command_handler(
                 let start_warning = template_warning.clone();
                 let _ = window_handle.update(cx, |_, _window, cx| {
                     let _ = wb.update(cx, |this, cx| {
-                        // 先提示模板回退，再开启进度浮层，确保取消或慢导出期间用户也能看到状态栏警告。
+                        // First, display the fallback template, then activate the progress overlay. This ensures that users can still see the status bar warnings during the cancel or slow-export process.
                         if let Some(warning) = start_warning {
                             this.show_notice(NoticeLevel::Warning, warning, cx);
                         }
@@ -563,7 +565,7 @@ pub(super) fn build_export_command_handler(
                                 let msg = strings
                                     .export_completed_template
                                     .replace("{path}", &display);
-                                // 状态栏仅保留最近一条通知，模板回退时合并至完成提示以防被成功消息覆盖。
+                                // The status bar only retains the latest notification. When the template is returned to the fallback state, it is merged with the completion message to prevent it from being overwritten by the success message.
                                 if let Some(warning) = template_warning.as_deref() {
                                     this.show_notice(
                                         NoticeLevel::Warning,
@@ -594,7 +596,7 @@ pub(super) fn build_export_command_handler(
     )
 }
 
-/// 导出内容提取结果，严格区分 Markdown 载荷、原生 Typst 载荷、纯文本选区、无选区与不支持导出的文档类型。
+/// Export the content extraction results, with a clear distinction between Markdown payloads, native Typst payloads, plain text selections, no selections, and document types that do not support export.
 enum ExportPayload {
     Markdown(String),
     PlainText(String),
@@ -607,11 +609,11 @@ enum ExportPayload {
     Unsupported,
 }
 
-/// 从活动 `AnyPaneItem` 经统一 `PaneItemHandle::export_payload` 契约读取待导出载荷（零视图 downcast）。
+/// Read the payload to be exported from the contract through the unified `PaneItemHandle::export_payload` process for activity `AnyPaneItem` (zero-view downcast).
 ///
-/// 约束：
-/// - `ExportSelection` 在支持文本选区的视图上无选区时返回 `EmptySelection` 而绝不静默导出全文；
-/// - 非 Markdown 文档的选区作为 UTF-8 纯文本原样导出，绝不误经 Markdown 渲染为 HTML。
+/// Restrictions:
+/// - `ExportSelection` returns `EmptySelection` when there is no selection in the view that supports text selections, and will never silently export the entire text;
+/// - The selection of non-Markdown documents is exported as plain UTF-8 text, and will never be misinterpreted when rendered as HTML using Markdown.
 fn extract_export_payload(item: &AnyPaneItem, selection_only: bool, cx: &App) -> ExportPayload {
     match item.export_payload(selection_only, cx) {
         Some(SdkExportPayload::Markdown(text)) if !text.is_empty() => ExportPayload::Markdown(text),
@@ -654,7 +656,7 @@ fn extract_export_payload(item: &AnyPaneItem, selection_only: bool, cx: &App) ->
 use gmark_config::{AttachmentDisplayMode, ImageDisplayMode, MediaDisplayPreferences};
 pub(crate) use gmark_infrastructure::export::{ExportMediaDisplay, ExportMediaMode, ExportOptions};
 
-/// 将配置域的 `MediaDisplayPreferences` 映射为导出域的 `ExportOptions`，使 HTML/PDF/PNG 导出遵循用户媒体展示偏好。
+/// Map the configuration domain's `MediaDisplayPreferences` to the export domain's `ExportOptions`, so that HTML/PDF/PNG exports follow the user's media display preferences.
 pub(crate) fn export_options_from_media_display(
     preferences: MediaDisplayPreferences,
 ) -> ExportOptions {

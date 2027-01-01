@@ -45,7 +45,7 @@ use crate::window_chrome::{
 
 const PRIVACY_POLICY_URL: &str = "https://github.com/kongweiguang/gmark";
 
-/// 自绘菜单和命令面板只消费语义图标 ID；原生菜单仍完全交给平台绘制。
+/// Self-drawn menus and the command palette consume only semantic icon IDs; native menus are left entirely to platform rendering.
 #[cfg(test)]
 pub(crate) fn menu_action_icon(action: &dyn Action) -> Option<&'static str> {
     command_catalog::action_icon(action)
@@ -57,10 +57,10 @@ pub(crate) struct AppMenuState {
     window_closed_subscription: Option<Subscription>,
     /// Menu rebuilding consumes this snapshot so the UI thread never rereads history storage.
     pub(crate) recent_files: Vec<PathBuf>,
-    /// macOS 动态原生菜单最近一次已安装的指纹，避免无变化的重复 `set_menus`。
+    /// Fingerprint of the most recently installed macOS dynamic native menu, avoiding redundant `set_menus` when nothing changed.
     #[cfg(target_os = "macos")]
     last_sync_fingerprint: Option<String>,
-    /// 单飞防抖标记：同帧多次 `Workbench` 通知合并为一次延迟原生菜单同步。
+    /// Single-flight debounce flag: multiple same-frame `Workbench` notifications merge into one delayed native menu sync.
     #[cfg(target_os = "macos")]
     sync_scheduled: bool,
 }

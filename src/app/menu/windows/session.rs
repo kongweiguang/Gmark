@@ -48,11 +48,11 @@ impl SessionCancellation {
 
 struct PreparedWorkspaceSession {
     session: WorkspaceSession,
-    /// 后台 `OpenRouter` 预计算的精确打开请求（按 `tab.id` 索引），
-    /// 供主线程直接消费，杜绝按扩展名二次推断与绕过插件禁用策略。
+    /// Exact open requests precomputed by background `OpenRouter` (indexed by `tab.id`),
+    /// for direct consumption on the main thread, preventing extension-based re-inference and bypassing plugin-disabled policy.
     requests: BTreeMap<Uuid, DocumentOpenRequest>,
-    /// 后台预热并持有全部文件的 `OpenRouteOutcome`（含共享租约），
-    /// 直至主线程通过 `restore_pane_tree_session` 完成所有窗格重建后再统一释放。
+    /// Background-warmed `OpenRouteOutcome` (including shared leases) held for all files,
+    /// until the main thread finishes rebuilding all panes via `restore_pane_tree_session` before releasing them all together.
     leases: Vec<OpenRouteOutcome>,
 }
 
@@ -67,7 +67,7 @@ fn prepare_workspace_session(
     let mut tabs = Vec::new();
     collect_workspace_session_tabs(&session.root, &session.panes, &mut tabs);
 
-    // 仅在会话真正包含恢复标签时于后台读取恢复日志元数据，避免普通会话产生多余磁盘 IO。
+    // Read recovery journal metadata in the background only when the session actually contains recovery tabs, avoiding redundant disk IO for ordinary sessions.
     let has_recovery = tabs
         .iter()
         .any(|tab| matches!(tab.document, WorkspaceSessionDocumentRef::Recovery(_)));
@@ -112,7 +112,7 @@ fn prepare_workspace_session(
     })
 }
 
-/// 启动后台会话准备并立即返回，让调用方先展示可绘制首帧。
+/// Start background session preparation and return immediately, letting the caller first show a drawable first frame.
 pub(crate) fn open_workspace_session_window(cx: &mut App, session: WorkspaceSession) -> bool {
     open_workspace_session_window_with_suppression(cx, session, None)
 }
@@ -241,7 +241,7 @@ fn infer_recovery_format_from_tab_state(tab: &WorkspaceSessionTab) -> FormatId {
     if tab.state.markdown_fold.is_some() || !tab.state.markdown_folds.is_empty() {
         return FormatId::MARKDOWN;
     }
-    // 元数据与视图状态均无法证明原格式时，安全回退为纯文本而非强行按 Markdown 解析。
+    // When both metadata and view state cannot prove the original format, safely fall back to plain text rather than forcing Markdown parsing.
     FormatId::PLAIN_TEXT
 }
 
@@ -369,7 +369,7 @@ fn install_prepared_workspace_session(
                 eprintln!("failed to restore canonical workspace panes: {error:#}");
                 Workbench::with_factories(factories, cx)
             });
-            // 保持后台预热的共享租约直至整棵 PaneTree 完成挂载。
+            // Keep background-warmed shared leases alive until the entire PaneTree finishes mounting.
             drop(leases);
             restored
         })
@@ -396,7 +396,7 @@ fn install_prepared_workspace_session(
             sidebar.set_open(workspace_open, cx);
         });
     }
-    // 文档侧栏宽度必须等生产 `DesktopChromeSlot` 安装后再写入，避免落到 `NoopChromeSlot` 上丢失。
+    // The document sidebar width must be written only after the production `DesktopChromeSlot` is installed, avoiding loss on a `NoopChromeSlot`.
     let _ = handle.update(cx, |wb, window, cx| {
         if let Some(width) = document_sidebar_width {
             wb.set_document_sidebar_width(width, cx);

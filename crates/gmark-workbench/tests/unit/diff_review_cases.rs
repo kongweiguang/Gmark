@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 从差异结果与目标构造审阅捕获上下文，测试三种场景共用同一审阅状态机。
+/// Builds the review capture context from the diff result and target; the three scenarios share the same review state machine.
 fn capture_for_outcome(
     outcome: &DiffOutcome,
     scenario: DiffScenario,
@@ -28,7 +28,7 @@ fn capture_for_outcome(
     }
 }
 
-/// 无变化选择不能生成已应用修订；显式覆盖门禁仍按基线修订验证并可被二次变化失效。
+/// Unchanged selections must not generate an applied revision; explicit override gating still validates against the baseline revision and can be invalidated by a second change.
 #[test]
 fn noop_selection_rejects_applied_binding_and_guards_explicit_write() {
     let setup = sample_merge_setup();
@@ -98,7 +98,7 @@ fn noop_selection_rejects_applied_binding_and_guards_explicit_write() {
     );
 }
 
-/// 交互审阅默认不覆盖、支持块导航与选择、精确修订绑定并在写入前二次复核。
+/// Interactive review defaults to no-overwrite, supports block navigation and selection, binds revisions precisely, and re-verifies before writing.
 #[test]
 fn diff_review_navigation_apply_and_write_gate_are_shared() {
     let setup = sample_merge_setup();
@@ -180,7 +180,7 @@ fn diff_review_navigation_apply_and_write_gate_are_shared() {
     );
 }
 
-/// 目标再次变化会使确认前审阅失效；刷新前不能凭旧观察重新确认。
+/// A further change to the target invalidates pre-confirmation review; re-confirming from stale observations is not allowed before refreshing.
 #[test]
 fn diff_review_stale_target_requires_refresh_and_file_comparison_has_no_target() {
     let setup = sample_merge_setup();
@@ -224,7 +224,7 @@ fn diff_review_stale_target_requires_refresh_and_file_comparison_has_no_target()
     );
 }
 
-/// 选择只标记预览待生成，错误选择快照不得安装，确认必须等待匹配预览。
+/// Selections only mark previews as pending-generation, wrong-selection snapshots must not install, and confirmation must wait for the matching preview.
 #[test]
 fn preview_install_requires_matching_choices_and_confirmation() {
     let setup = sample_merge_setup();
@@ -264,7 +264,7 @@ fn preview_install_requires_matching_choices_and_confirmation() {
     assert!(review.confirm_merge(&observation).is_ok());
 }
 
-/// 预览取消不产生可应用草稿；目标变化后选择与旧预览一并失效，必须重新确认。
+/// A canceled preview yields no applicable draft; after the target changes, the selection and the stale preview are invalidated together and must be re-confirmed.
 #[test]
 fn preview_cancellation_and_invalidation_lock_choices() {
     let setup = sample_merge_setup();
@@ -314,7 +314,7 @@ fn preview_cancellation_and_invalidation_lock_choices() {
     );
 }
 
-/// 降级审阅只读、禁止块选择且不能生成确认事务。
+/// Degraded review is read-only, forbids block selection, and cannot generate a confirmation transaction.
 #[test]
 fn degraded_review_is_readonly_and_rejects_selection_and_merge() {
     let budget = DiffBudget {
@@ -340,7 +340,7 @@ fn degraded_review_is_readonly_and_rejects_selection_and_merge() {
     );
 }
 
-/// 宿主超限摘要必须转为有界只读降级结果，不尝试全量计算或构造可写事务。
+/// Host over-limit summaries must convert to bounded read-only degraded results without attempting full computation or constructing writable transactions.
 #[test]
 fn oversize_capture_builds_bounded_readonly_summary() {
     let capture = DiffCapture {
@@ -383,7 +383,7 @@ fn oversize_capture_builds_bounded_readonly_summary() {
     assert!(review.preview_text().is_none());
 }
 
-/// 两个普通文本/Markdown 文件无需共享目标也可复用差异与合并预览，并产出基线事务草案。
+/// Two ordinary text/Markdown files can reuse diff and merge preview without a shared target, producing a baseline transaction draft.
 #[test]
 fn plain_two_file_merge_reuses_diff_and_transaction_draft() {
     let old = "# 标题\r\n\r\n旧内容\n";
@@ -439,7 +439,7 @@ fn plain_two_file_merge_reuses_diff_and_transaction_draft() {
     );
 }
 
-/// 空文本、末尾换行与孤立 CR 的切分必须准确，不得丢失或伪造终止符。
+/// Splitting of empty text, trailing newlines, and lone CR must be accurate, never losing or fabricating terminators.
 #[test]
 fn empty_trailing_newline_and_lone_cr_blocks_are_exact() {
     let empty_to_text = complete(run_diff("", "x"));
@@ -498,7 +498,7 @@ fn empty_trailing_newline_and_lone_cr_blocks_are_exact() {
     assert_eq!(cr_result.summary().new_lines, 3);
 }
 
-/// 宿主输入规范化必须只剥离首个 BOM 并把 CRLF/CR 统一为 LF，保留正文其余字符。
+/// Host input normalization must strip only the first BOM and unify CRLF/CR to LF, preserving all other body characters.
 #[test]
 fn normalize_diff_text_strips_bom_and_unifies_line_endings() {
     assert_eq!(&*normalize_diff_text("\u{feff}a\r\nb\rc\n"), "a\nb\nc\n");
@@ -510,7 +510,7 @@ fn normalize_diff_text_strips_bom_and_unifies_line_endings() {
     );
 }
 
-/// 归一后的 CRLF+BOM 磁盘文本不得产生整篇差异，且合并编辑只能写入 LF。
+/// Normalized CRLF+BOM disk text must not produce a whole-document diff, and merge edits may only write LF.
 #[test]
 fn normalized_crlf_bom_disk_snapshot_produces_lf_only_merge_edits() {
     let local = normalize_diff_text("\u{feff}alpha\r\nbeta\r\n").into_owned();

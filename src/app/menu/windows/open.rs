@@ -32,7 +32,7 @@ use super::open_flow::{
 };
 use crate::composition::DesktopComposition;
 
-/// 所有窗口统一生成标题，保证打开入口和空窗口使用一致的品牌拼写。
+/// Generate titles uniformly for all windows, keeping consistent brand spelling across open entries and empty windows.
 pub(super) fn window_title(file_path: Option<&Path>) -> SharedString {
     if let Some(path) = file_path {
         format!(
@@ -77,7 +77,7 @@ pub(super) fn report_mount_error(
     wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
 }
 
-/// 打开一扇带 Markdown 初始内容与可选路径的桌面 `Workbench` 窗口。
+/// Open a desktop `Workbench` window with Markdown initial content and an optional path.
 pub(crate) fn open_editor_window(
     cx: &mut App,
     markdown: String,
@@ -129,7 +129,7 @@ pub(crate) fn open_editor_window(
     Ok(handle)
 }
 
-/// 打开一扇展示文件打开失败面的 `Workbench` 窗口（统一经 `PluginFactoryRegistry` 创建）。
+/// Open a `Workbench` window showing the file-open failure pane (uniformly created through `PluginFactoryRegistry`).
 pub(super) fn open_file_failure_window(
     cx: &mut App,
     path: PathBuf,
@@ -173,18 +173,18 @@ pub(super) fn open_file_failure_window(
     Ok(handle)
 }
 
-/// 后台阶段已准备好共享常驻文档租约的恢复记录。
-/// `force_save_as` 表示原文件编码/身份未获证明，打开后只能另存，禁止静默默认 UTF-8 覆盖原文件。
+/// Restoration record whose shared resident document lease was prepared in the background phase.
+/// `force_save_as` means the original file encoding/identity is unproven: after opening only save-as is allowed, never silently overwriting the original file with default UTF-8.
 pub(crate) struct PreparedRecoveredDocument {
     pub(crate) recovered: crate::recovery::RecoveredDocument,
     pub(crate) shared: SharedResidentOpen,
     pub(crate) force_save_as: bool,
 }
 
-/// 仅在原文件基线指纹仍与恢复日志一致时探测原始编码；
-/// 身份或探测结果任何不一致都返回 None，由调用方降级为另存模式。
-/// 探测成功时以原文件字节中的 BOM 事实修正恢复格式快照，并沿用真实
-/// 文件身份，使恢复保存与普通保存同样经过准确的身份校验。
+/// Probe the original encoding only while the original file baseline fingerprint still matches the recovery journal;
+/// any identity or probe-result mismatch returns None, letting the caller downgrade to save-as mode.
+/// On successful probing, correct the recovery format snapshot with the BOM fact in the original file bytes, and reuse the real
+/// file identity, so recovery saves undergo the same accurate identity validation as normal saves.
 fn resolve_recovered_encoding(
     recovered: &crate::recovery::RecoveredDocument,
 ) -> Option<(
@@ -211,7 +211,7 @@ fn resolve_recovered_encoding(
     Some((probe.encoding, source_format, Some(probe.identity)))
 }
 
-/// 在后台把恢复文本转换为共享 resident controller，避免在 GPUI 线程解析或触碰 journal。
+/// Convert recovery text into a shared resident controller in the background, avoiding parsing or touching the journal on the GPUI thread.
 pub(crate) fn prepare_recovered_document(
     service: DocumentService,
     recovered: crate::recovery::RecoveredDocument,
@@ -244,15 +244,15 @@ pub(crate) fn prepare_recovered_document(
     })
 }
 
-/// 恢复记录的字符串标识在窗口入口统一解析为 `DocumentId`。
+/// Recovery-record string identifiers are uniformly resolved into `DocumentId` at the window entry.
 pub(super) fn recovery_document_id(raw: &str) -> anyhow::Result<DocumentId> {
     let uuid = uuid::Uuid::parse_str(raw)
         .map_err(|error| anyhow::anyhow!("recovery document id '{raw}' is not a UUID: {error}"))?;
     Ok(DocumentId::from_uuid(uuid))
 }
 
-/// 解析崩溃恢复记录对应的规范格式标识：优先日志记录的 `format_id`，次之按原路径扩展名推导，
-/// 老版本无路径日志安全回退至 `FormatId::MARKDOWN`。
+/// Resolve the canonical format identifier of a crash recovery record: prefer the journal-recorded `format_id`, then infer from the original path extension,
+/// with legacy pathless journals falling back safely to `FormatId::MARKDOWN`.
 pub(super) fn resolve_recovered_format_id(
     recovered: &crate::recovery::RecoveredDocument,
     composition: &DesktopComposition,
@@ -270,7 +270,7 @@ pub(super) fn resolve_recovered_format_id(
     FormatId::MARKDOWN
 }
 
-/// 大文件恢复基线变化时的明确告警：日志原样保留，禁止把当前磁盘副本冒充恢复内容。
+/// Explicit warning when a large-file recovery baseline changed: the journal is kept byte-identical, never passing the current disk copy off as recovery content.
 fn recovered_paged_base_changed_notice(path: &Path, journal: &Path, chinese: bool) -> String {
     if chinese {
         format!(
@@ -287,7 +287,7 @@ fn recovered_paged_base_changed_notice(path: &Path, journal: &Path, chinese: boo
     }
 }
 
-/// 恢复编码无法证明时的明确提示文案；保存降级为另存，绝不静默覆盖原文件。
+/// Explicit prompt copy for unprovable recovery encoding; saving downgrades to save-as and never silently overwrites the original file.
 fn recovered_unknown_encoding_notice(path: Option<&Path>, chinese: bool) -> String {
     let display = path
         .map(|path| path.display().to_string())
@@ -309,7 +309,7 @@ fn recovered_unknown_encoding_notice(path: Option<&Path>, chinese: bool) -> Stri
     }
 }
 
-/// 消费后台准备的恢复文档并在一扇 `Workbench` 窗口内按标签页全部安装。
+/// Consume background-prepared recovery documents and install them all as tabs inside one `Workbench` window.
 pub(crate) fn open_prepared_recovered_editor_tabs_window(
     cx: &mut App,
     prepared: Vec<PreparedRecoveredDocument>,
@@ -388,7 +388,7 @@ pub(crate) fn open_prepared_recovered_editor_tabs_window(
     Some(handle)
 }
 
-/// 后台已探测完毕的大文件分页恢复上下文。
+/// Large-file paged recovery context already probed in the background.
 pub(crate) struct PreparedPagedRecovery {
     pub(crate) path: PathBuf,
     probe: OpenProbe,
@@ -396,7 +396,7 @@ pub(crate) struct PreparedPagedRecovery {
     journal_path: PathBuf,
 }
 
-/// 在后台检查大文件 recovery journal 并打开共享 source，避免 GPUI 线程访问慢盘。
+/// Check the large-file recovery journal and open the shared source in the background, avoiding slow-disk access on the GPUI thread.
 pub(crate) fn prepare_paged_recovery(
     journal_path: PathBuf,
 ) -> anyhow::Result<PreparedPagedRecovery> {
@@ -423,8 +423,8 @@ pub(crate) fn prepare_paged_recovery(
     })
 }
 
-/// 仅在 UI 线程消费后台准备结果并在 `Workbench` 中以 `SourceSurfaceView` 挂载大文件恢复视图。
-// 原因：保留完整错误上下文，统一错误类型缩小后移除。
+/// Consume background-prepared results only on the UI thread and mount the large-file recovery view in `Workbench` as `SourceSurfaceView`.
+// Reason: keep full error context; remove this once error types are uniformly narrowed.
 #[allow(clippy::result_large_err)]
 pub(crate) fn open_prepared_paged_recovery_window(
     cx: &mut App,
@@ -440,8 +440,8 @@ pub(crate) fn open_prepared_paged_recovery_window(
     let recovered = match gmark_paged_document::replay_paged_recovery(&journal_path) {
         Ok(recovered) => recovered,
         Err(gmark_paged_document::PagedDocumentError::SourceChanged) => {
-            // 基线已变化时不能把当前磁盘副本冒充恢复内容，也不能删除日志；
-            // 打开明确告警窗口并原样保留 journal，绝不自动覆盖或重放。
+            // When the baseline has changed, the current disk copy must not be passed off as recovery content, nor may the journal be deleted;
+            // open an explicit warning window with the journal intact, never auto-overwriting or replaying.
             let chinese = cx.try_global::<I18nManager>().is_some_and(|manager| {
                 manager
                     .current_language_id()
@@ -559,10 +559,10 @@ pub(crate) fn open_prepared_paged_recovery_window(
     Ok((handle, restored_path))
 }
 
-/// 普通文件打开入口：后台经唯一 `OpenRouter` 探测并颁发共享租约，在 UI 线程挂载至 `Workbench`。
+/// Normal file open entry: probes in the background through the unique `OpenRouter` and issues the shared lease, mounting to `Workbench` on the UI thread.
 ///
-/// 防御性分流：若任意入口（CLI、单实例转发、拖放到 exe 或异常最近列表项）传入目录路径，
-/// 自动转交 `open_folder_in_new_window` 作为工作区打开，绝不当作普通文件报错。
+/// Defensive redirection: if any entry (CLI, single-instance forwarding, drag onto the exe, or abnormal recent-list item) passes a directory path,
+/// automatically hand it to `open_folder_in_new_window` as a workspace open, never reporting an ordinary-file error.
 pub(crate) fn open_file_in_new_window(cx: &mut App, path: &Path) -> anyhow::Result<()> {
     if path.is_dir() {
         return super::open_folder_in_new_window(cx, path);
@@ -570,7 +570,7 @@ pub(crate) fn open_file_in_new_window(cx: &mut App, path: &Path) -> anyhow::Resu
     open_file_in_new_window_with_policy(cx, path, None, None)
 }
 
-/// 安全源码模式打开入口：复用同一 `OpenRouter` 流水线，仅强制 `force_safe_source = true`。
+/// Safe-source-mode open entry: reuses the same `OpenRouter` pipeline, only forcing `force_safe_source = true`.
 pub(crate) fn open_file_in_safe_source_window(cx: &mut App, path: &Path) -> anyhow::Result<()> {
     if path.is_dir() {
         return super::open_folder_in_new_window(cx, path);
@@ -598,7 +598,7 @@ pub(crate) fn default_loading_policy() -> LoadingPolicy {
         .unwrap_or_default()
 }
 
-/// 纯快照谓词：只有单标签、无路径、无修改、无模态且无工作区时才允许退休。
+/// Pure snapshot predicate: retirement is allowed only with a single tab, no path, no modification, no modal, and no workspace.
 pub(crate) fn is_placeholder_snapshot_untouched(
     tab_count: usize,
     single_tab_has_path: bool,
@@ -609,7 +609,7 @@ pub(crate) fn is_placeholder_snapshot_untouched(
     tab_count == 1 && !single_tab_has_path && !single_tab_dirty && !has_modal && !has_workspace
 }
 
-/// 判断临时窗口是否仍保持刚创建时的空白状态，任何可疑状态都保守保留窗口。
+/// Determine whether the transient window still keeps the blank state from creation, conservatively keeping the window on any suspicious state.
 pub(crate) fn is_placeholder_window_untouched(
     wb: &Workbench,
     window_id: gpui::WindowId,
@@ -633,7 +633,7 @@ pub(crate) fn is_placeholder_window_untouched(
     ) {
         return false;
     }
-    // title 是本地化派生值且没有初始基线；revision、行内编辑和 detach 门禁才是可靠的非脏检查。
+    // title is a localization-derived value with no initial baseline; revision, inline edits, and detach gates are the reliable non-dirty checks.
     let item_touched = item.is_dirty(cx)
         || item.has_pending_inline_edit(cx)
         || item
@@ -656,7 +656,7 @@ pub(crate) fn is_placeholder_window_untouched(
     )
 }
 
-/// 只退休仍未被用户触碰的临时窗口；已修改、已打开内容或已打开工作区的窗口绝不关闭。
+/// Only retire transient windows still untouched by the user; windows already modified, with opened content, or with an opened workspace are never closed.
 pub(crate) fn retire_untouched_placeholder_window(
     cx: &mut App,
     handle: Option<WindowHandle<Workbench>>,
@@ -692,7 +692,7 @@ pub(crate) fn retire_placeholder_if_suppressed(
 }
 
 impl DesktopComposition {
-    /// startup 位于 windows 私有模块之外；转发到同一自由函数，避免修改父模块导出或复制守卫。
+    /// startup lives outside the windows private module; forward to the same free function, avoiding modifying parent module exports or copying guards.
     pub(crate) fn retire_untouched_placeholder_window(
         cx: &mut App,
         handle: Option<WindowHandle<Workbench>>,
@@ -713,7 +713,7 @@ impl DesktopComposition {
     }
 }
 
-/// 后台打开完成后只退休仍空白的首帧；用户已编辑或已接管的首帧始终保留。
+/// After background opening completes, only retire still-blank first frames; first frames already edited or taken over by the user are always kept.
 fn open_file_in_new_window_with_policy(
     cx: &mut App,
     path: &Path,

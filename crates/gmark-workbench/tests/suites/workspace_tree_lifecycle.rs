@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 工作区侧栏状态生命周期、根切换隔离、受控删除、可取消揭示与键盘/视觉回归测试。
+//! Workspace sidebar state lifecycle, root-switch isolation, controlled deletion, cancelable reveal, and keyboard/visual regression tests.
 
 #[path = "workspace_tree_lifecycle/keyboard_and_toolbar.rs"]
 mod keyboard_and_toolbar;
@@ -23,7 +23,7 @@ use gmark_workbench::workspace::{
 use gpui::{Focusable, TestAppContext, VisualTestContext};
 use tempfile::TempDir;
 
-/// 初始化侧栏测试所需的全局主题、视觉偏好与动作。
+/// Initializes the global theme, visual preferences, and actions needed by sidebar tests.
 fn init_sidebar_test(cx: &mut TestAppContext) {
     cx.update(|cx| {
         ThemeManager::init(cx);
@@ -32,7 +32,7 @@ fn init_sidebar_test(cx: &mut TestAppContext) {
     });
 }
 
-/// 创建挂载指定工作区根并完成初始同步扫描的真实窗口侧栏。
+/// Creates a real-window sidebar mounted at the given workspace root with the initial synchronous scan completed.
 fn sidebar_for_root<'a>(
     cx: &'a mut TestAppContext,
     root: &Path,
@@ -48,7 +48,7 @@ fn sidebar_for_root<'a>(
     })
 }
 
-/// 读取当前扁平可见文件树行快照。
+/// Reads a snapshot of the currently flattened visible file-tree rows.
 fn visible_rows(
     visual_cx: &mut VisualTestContext,
     sidebar: &gpui::Entity<WorkspaceSidebarView>,
@@ -56,14 +56,14 @@ fn visible_rows(
     visual_cx.update(|_window, cx| sidebar.read_with(cx, |view, cx| view.visible_rows(cx)))
 }
 
-/// 提取可见行对应的磁盘路径。
+/// Extracts the on-disk paths corresponding to the visible rows.
 fn row_path(row: &VisibleTreeRow) -> PathBuf {
     match &row.kind {
         WorkspaceTreeKind::Directory(path) | WorkspaceTreeKind::File(path) => path.clone(),
     }
 }
 
-/// 经公开删除弹窗完成规划并确认，等待异步回收站任务落定。
+/// Plans and confirms through the public delete dialog, waiting for the async recycle-bin task to settle.
 fn delete_via_dialog(
     visual_cx: &mut VisualTestContext,
     sidebar: &gpui::Entity<WorkspaceSidebarView>,
@@ -81,7 +81,7 @@ fn delete_via_dialog(
     visual_cx.run_until_parked();
 }
 
-/// 记录调用次数的隔离回收站端口。
+/// Isolated recycle-bin port that records invocation counts.
 struct CountingTrashPort {
     inner: DirectoryTrashPort,
     calls: Arc<AtomicUsize>,
@@ -94,7 +94,7 @@ impl WorkspaceTrashPort for CountingTrashPort {
     }
 }
 
-/// 刷新进入惰性延迟态后，已展开目录必须自动重载而不能停留在空展开态。
+/// After a refresh enters the lazy deferred state, expanded directories must automatically reload instead of staying in an empty expanded state.
 #[gpui::test]
 fn refresh_into_deferred_state_reconciles_expanded_directory(cx: &mut TestAppContext) {
     init_sidebar_test(cx);
@@ -132,7 +132,7 @@ fn refresh_into_deferred_state_reconciles_expanded_directory(cx: &mut TestAppCon
     );
 }
 
-/// 在未加载的忽略目录中新建文件必须加载兄弟项、标记忽略并排除出索引。
+/// Creating a file inside an unloaded ignored directory must load siblings, mark it ignored, and exclude it from the index.
 #[gpui::test]
 fn create_inside_unloaded_ignored_directory_materializes_siblings(cx: &mut TestAppContext) {
     init_sidebar_test(cx);
@@ -191,7 +191,7 @@ fn create_inside_unloaded_ignored_directory_materializes_siblings(cx: &mut TestA
     });
 }
 
-/// 切换根目录必须同步立即清空旧工作区行、树与文件索引。
+/// Switching the root directory must synchronously and immediately clear the old workspace rows, tree, and file index.
 #[gpui::test]
 fn root_switch_atomically_clears_previous_rows_and_files(cx: &mut TestAppContext) {
     init_sidebar_test(cx);
@@ -228,7 +228,7 @@ fn root_switch_atomically_clears_previous_rows_and_files(cx: &mut TestAppContext
     });
 }
 
-/// 根 A 发起但迟到的拖放/新建任务不得污染已切换到的根 B 侧栏状态。
+/// Late-arriving drop/create tasks initiated under root A must not pollute the sidebar state after switching to root B.
 #[gpui::test]
 fn in_flight_drop_and_create_from_root_a_do_not_mutate_root_b(cx: &mut TestAppContext) {
     init_sidebar_test(cx);
@@ -296,7 +296,7 @@ fn in_flight_drop_and_create_from_root_a_do_not_mutate_root_b(cx: &mut TestAppCo
     });
 }
 
-/// 揭示缺失或隐藏文件必须进入确定终止态，不再保留待揭示目标。
+/// Revealing a missing or hidden file must reach a deterministic terminal state without keeping the pending reveal target.
 #[gpui::test]
 fn reveal_missing_or_hidden_file_reaches_terminal_state(cx: &mut TestAppContext) {
     init_sidebar_test(cx);
@@ -331,7 +331,7 @@ fn reveal_missing_or_hidden_file_reaches_terminal_state(cx: &mut TestAppContext)
     });
 }
 
-/// 无关目录的惰性加载失败不得清除另一个子树中仍在等待的揭示目标。
+/// A lazy-load failure in an unrelated directory must not clear a reveal target still pending in another subtree.
 #[gpui::test]
 fn unrelated_failed_lazy_load_preserves_active_reveal(cx: &mut TestAppContext) {
     init_sidebar_test(cx);
@@ -357,8 +357,8 @@ fn unrelated_failed_lazy_load_preserves_active_reveal(cx: &mut TestAppContext) {
             assert!(view.has_pending_reveal_target());
         });
     });
-    // BUG-038: 扫描在途时删除目标目录，新快照应用后不存在的揭示目标必须进入确定终止态，
-    // 不再永久挂起等待无关惰性加载。
+    // BUG-038: when the target directory is deleted while a scan is in flight, reveal targets that no longer exist after the new snapshot is applied must reach a deterministic terminal state,
+    // instead of hanging forever waiting for unrelated lazy loads.
     fs::remove_dir_all(root.join("target")).expect("remove target");
     visual_cx.run_until_parked();
     visual_cx.update(|_window, cx| {
@@ -370,7 +370,7 @@ fn unrelated_failed_lazy_load_preserves_active_reveal(cx: &mut TestAppContext) {
         });
     });
 
-    // 无关目录 `broken/` 惰性加载失败时，另一棵仍存在的子树 `keep/` 的揭示目标必须继续完成。
+    // When the unrelated directory `broken/` fails to lazy-load, the reveal target in the still-existing `keep/` subtree must continue to completion.
     fs::create_dir_all(root.join("keep/deep")).expect("keep deep");
     fs::write(root.join("keep/deep/file.md"), "# keep").expect("keep file");
     fs::write(root.join(".gitignore"), "keep/\nbroken/\n").expect("gitignore keep");
@@ -411,7 +411,7 @@ fn unrelated_failed_lazy_load_preserves_active_reveal(cx: &mut TestAppContext) {
     });
 }
 
-/// 删除目录必须清理后代展开与截断状态；删除截断父目录唯一可见子项后仍需保留可展开箭头。
+/// Deleting a directory must clean up descendant expansion and truncation state; after deleting the only visible child of a truncated parent directory, the expandable arrow must still be preserved.
 #[gpui::test]
 fn delete_prunes_descendant_state_and_preserves_truncated_parent(cx: &mut TestAppContext) {
     init_sidebar_test(cx);
@@ -516,7 +516,7 @@ fn delete_prunes_descendant_state_and_preserves_truncated_parent(cx: &mut TestAp
     );
 }
 
-/// 重命名目录必须重映射后代展开 ID；折叠隐藏选中项时选中必须回退到折叠祖先或根。
+/// Renaming a directory must remap descendant expansion IDs; when collapsing hides the selection, the selection must fall back to the collapsed ancestor or the root.
 #[gpui::test]
 fn rename_remaps_expanded_descendants_and_collapse_moves_hidden_selection(cx: &mut TestAppContext) {
     init_sidebar_test(cx);
@@ -588,7 +588,7 @@ fn rename_remaps_expanded_descendants_and_collapse_moves_hidden_selection(cx: &m
     });
 }
 
-/// 删除确认必须单飞：重复 Enter 只触发一次回收站，执行中取消被阻止且完成仍对账。
+/// Delete confirmation must be single-flight: repeated Enter triggers the recycle bin only once, cancellation is blocked while executing, and completion still reconciles.
 #[gpui::test]
 fn delete_confirmation_is_single_flight_and_blocks_cancel_while_executing(cx: &mut TestAppContext) {
     init_sidebar_test(cx);

@@ -3,7 +3,7 @@
 use super::*;
 
 impl Workbench {
-    /// 二次确认动作：门禁通过后立即切 Working 并移交后台观察与写盘，防双击重入。
+    /// Second confirmation step: After the gate is passed, it immediately switches to the Working state and is handed over to the backend for observation and disk writing. This prevents double reentrancy.
     pub(super) fn start_confirmed_conflict_action(
         &mut self,
         data: ConflictChooserModal,
@@ -19,8 +19,10 @@ impl Workbench {
         if !data.is_deleted() && confirm == ConflictConfirmKind::Recreate {
             return;
         }
-        // 使用磁盘版本与外删重建都以原始编码/格式恢复目标文件，不要求先走 UTF-8 转换；
-        // 覆盖已修改磁盘仍受未确认编码锁定门禁保护。
+        // When using the disk version and overwriting to restore the target file, the original
+        // encoding/format should be used. There is no requirement for an UTF-8 conversion first.
+        // Disks that have been modified are still protected by the gate system, which locks them
+        // based on the unconfirmed encoding.
         if let Some(blocked) = write_gate_notice(
             self,
             &data.target,
@@ -65,7 +67,7 @@ impl Workbench {
         .detach();
     }
 
-    /// 后台确认动作完成：只回收当前代次写盘模态；成功才清冲突/推进关闭，失败保留可重试。
+    /// Confirming the completion of the action in the background: Only the writing mode for the current generation is reclaimed. Only after success will the conflicts be cleared or the status changed to closed. If it fails, the state can be retained for retrying.
     pub(super) fn finish_confirmed_conflict_background(
         &mut self,
         generation: u64,
@@ -129,7 +131,7 @@ impl Workbench {
         }
     }
 
-    /// 写前观察发现冲突已消失：不自动写盘，中止旧动作/关闭并保留编辑。
+    /// Pre-reading observations indicate that the conflict has been resolved: no automatic writing to disk is performed anymore. The previous actions have been stopped, and the edited files are retained.
     pub(super) fn handle_conflict_disappeared(
         &mut self,
         window: &mut Window,
@@ -145,7 +147,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 端口写成功后关闭小框并推进关闭流程（重载在外层按既有中止语义处理）。
+    /// After the port writing is completed, close the small window and proceed with the shutdown process (the operation will be handled according to the existing termination semantics).
     pub(super) fn finish_confirmed_conflict_action(
         &mut self,
         data: ConflictChooserModal,
@@ -173,7 +175,7 @@ impl Workbench {
             Ok(CloseWorkflowStep::ExecuteSave { document_id, .. })
                 if document_id == data.target.document_id =>
             {
-                // 端口已完成受保护写盘，跳过重复 execute_save，仅推进关闭队列。
+                // The port has completed the protected write operation. The duplicate execute_save operations will be skipped, and only those not already in the queue will be processed.
                 match workflow.state.mark_current_saved() {
                     Ok(next) => {
                         let _ = self.drive_close_step(workflow, next, window, cx);
@@ -203,7 +205,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 另存副本：保持小框 Working 并弹出原生选址；选定后后台复核写入，取消恢复就绪小框。
+    /// Save a copy: Keep the small box indicating "Working" and pop up the original selection interface. After selection, write the data back in the background. Cancel to restore the ready small box.
     pub(super) fn begin_conflict_save_copy(
         &mut self,
         data: ConflictChooserModal,
@@ -284,7 +286,7 @@ impl Workbench {
         .detach();
     }
 
-    /// 原生选址取消：从 Working 恢复就绪小框；直接另存命令取消时直接关闭小框。
+    /// Canceling the original site selection: Restoring from the "Working" state; saving the command directly cancels the small window.
     pub(super) fn finish_save_copy_prompt_cancel(
         &mut self,
         generation: u64,
@@ -306,7 +308,7 @@ impl Workbench {
         }
     }
 
-    /// 原生选址失败：保留小框可重试并显示本地化错误。
+    /// Original site selection failed: The small box can be retained for retrying, and the localization errors will be displayed.
     pub(super) fn finish_save_copy_prompt_error(
         &mut self,
         generation: u64,
@@ -324,7 +326,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 选定路径后在后台复核冻结原文档并执行 save_copy，避免 UI 线程锁等待/大文件复制。
+    /// After selecting the path, the system will review the operation in the background, freeze the original document, and perform the save_copy operation. This helps to avoid delays due to UI thread locks or issues related to large file copying processes.
     pub(super) fn start_conflict_save_copy_task(
         &mut self,
         generation: u64,
@@ -401,8 +403,8 @@ impl Workbench {
         .detach();
     }
 
-    /// 后台副本完成：成功才关闭小框/推进关闭队列；过期刷新绑定、失败保留小框可重试。
-    // 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
+    /// Backend copy completed: The dialog box will be closed only after successful completion. Otherwise, it will be placed in the queue for further processing. Bound data will be refreshed upon expiration, while failed operations will result in the dialog box being retained for retrying.
+    // Reason: The boundary needs to pass the state and context separately when calling it. The parameters are removed once a stable context object is obtained.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_save_copy_background(
         &mut self,

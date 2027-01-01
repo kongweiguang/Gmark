@@ -1,11 +1,13 @@
 // @author kongweiguang
 
-//! 模态弹窗统一键盘焦点生命周期：进入默认安全操作、Tab 循环、禁用/刷新修复与
-//! 焦点环渲染。
+//! Unified keyboard focus lifecycle for modal windows: handling default security operations, tab
+//! cycling, disabling/refreshing, and focus ring rendering.
 //!
-//! 本模块只提供窗口级模态管理的焦点状态与按钮原语，不持有业务动作；所有焦点句柄
-//! 在模态打开时一次性分配并在同一模态生命周期内保持稳定，后台结果刷新只重建控件
-//! 布局快照而不重建句柄，避免焦点在加载态与就绪态之间丢失。
+//! This module only provides focus states and button primitives for window-level modal management.
+//! It does not handle any business actions. All focus handles are allocated once when the modal is
+//! opened and remain stable throughout the same modal lifecycle. The background result refresh only
+//! reconstructs the control layout snapshot, rather than the handle itself, to prevent the focus
+//! from being lost between the loading and ready states.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -19,7 +21,7 @@ use gmark_ui::{
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 
-/// 模态内可聚焦控件的稳定逻辑标识。
+/// The stable logical identifier for focusable controls within the modal context.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ModalFocusControl {
     Container,
@@ -62,7 +64,7 @@ pub(crate) enum ModalFocusControl {
 }
 
 impl ModalFocusControl {
-    /// 返回供焦点审计与回归断言使用的稳定控件标识。
+    /// Returns the stable control identifier used for focus audit and regression assertions.
     #[must_use]
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
@@ -106,7 +108,7 @@ impl ModalFocusControl {
         }
     }
 
-    /// 通过 `cx.focus_handle()` 预分配可复用的焦点句柄所需的全部按钮控件。
+    /// Pre-allocate all button controls required for reusable focus handles through `cx.focus_handle()`.
     fn focusable_controls() -> &'static [Self] {
         &[
             Self::Cancel,
@@ -148,23 +150,23 @@ impl ModalFocusControl {
     }
 }
 
-/// 当前帧渲染到的模态控件顺序与可用性快照。
+/// The order and availability of modal controls rendered in the current frame, as captured by a snapshot.
 #[derive(Debug)]
 struct ModalFocusShared {
     container: FocusHandle,
     handles: HashMap<ModalFocusControl, FocusHandle>,
-    /// 当前模态显式首选默认动作（如冲突小框默认“查看差异”）；缺失时回落安全取消。
+    /// The current modal explicitly defaults to the preferred action (e.g., the default "View Differences" for conflict pop-ups); if it is missing, the security cancel function will be used instead.
     preferred_default: Option<ModalFocusControl>,
-    /// 按视觉顺序记录当前帧控件与是否可用；每帧渲染开始时清空重建。
+    /// Record the current frame's controls and their availability in a visual order; clear the reconstruction when each frame is rendered.
     layout: RefCell<Vec<(ModalFocusControl, bool)>>,
-    /// 新模态首次进入时置位，渲染结束由工作台消费并聚焦默认安全操作。
+    /// It is set when the new mode enters for the first time. After the render is completed, it will be processed by the workbench and the default security operations will be focused.
     pending_initial: Cell<bool>,
-    /// 无窗口上下文（如 ResourceTitle 输入框事件）请求的下一次循环方向。
+    /// It indicates the next iteration direction requested by contexts without windows (such as those related to the ResourceTitle input field events).
     pending_cycle: Cell<Option<bool>>,
 }
 
 impl ModalFocusShared {
-    /// 仅收集当前帧可用控件，Tab 顺序与视觉注册顺序保持一致。
+    /// Only the controls available in the current frame are collected. The order of these controls corresponds to the visual registration order.
     fn enabled_controls(&self) -> Vec<ModalFocusControl> {
         self.layout
             .borrow()
@@ -173,7 +175,7 @@ impl ModalFocusShared {
             .collect()
     }
 
-    /// 优先使用模态指定的默认动作；未指定或该动作不可用时回落取消/关闭等安全操作。
+    /// Prioritize the default action specified in the modal; if no action is specified or the action is not available, revert to safe operations such as canceling or shutting down.
     fn safe_default_control(
         preferred: Option<ModalFocusControl>,
         enabled: &[ModalFocusControl],
@@ -191,20 +193,20 @@ impl ModalFocusShared {
     }
 }
 
-/// 模态焦点状态的共享句柄包装；克隆共享同一句柄表与当帧布局。
+/// A shared handle for the modal focus state; cloning shares the same handle table and frame layout.
 #[derive(Clone, Debug)]
 pub(crate) struct ModalFocusState {
     shared: Rc<ModalFocusShared>,
 }
 
 impl ModalFocusState {
-    /// 为新打开的模态分配持久焦点句柄；`input_handle` 用于含内置输入框的弹窗。
+    /// Assign a persistent focus handle to the newly opened modal window; `input_handle` is used for pop-ups that contain built-in input fields.
     #[must_use]
     pub(crate) fn new(app: &App, input_handle: Option<FocusHandle>) -> Self {
         Self::new_with_default(app, input_handle, None)
     }
 
-    /// 创建模态焦点状态并允许指定默认动作；冲突小框需要默认聚焦“查看差异”。
+    /// Create a focus state and allow specifying a default action; the conflict box should default to "View Differences".
     #[must_use]
     pub(crate) fn new_with_default(
         app: &App,
@@ -230,24 +232,24 @@ impl ModalFocusState {
         }
     }
 
-    /// 返回模态根焦点句柄，供无按钮模态承接键盘事件并阻止焦点落回编辑器。
+    /// Returns the modal root focus handle, which is used to handle keyboard events in a buttonless modal and prevent the focus from returning to the editor.
     #[must_use]
     pub(crate) fn container_handle(&self) -> FocusHandle {
         self.shared.container.clone()
     }
 
-    /// 返回指定控件的稳定焦点句柄。
+    /// Returns the stable focus handle of the specified control.
     #[must_use]
     pub(crate) fn handle(&self, control: ModalFocusControl) -> Option<FocusHandle> {
         self.shared.handles.get(&control).cloned()
     }
 
-    /// 清空上一帧的控件布局；在模态开始渲染时调用，避免残留已移除的按钮。
+    /// Clear the control layout from the previous frame; called when rendering starts in a modal state to avoid retaining removed buttons.
     pub(crate) fn reset_layout(&self) {
         self.shared.layout.borrow_mut().clear();
     }
 
-    /// 当前帧是否存在可用按钮/输入控件；无可用控件时模态根才需要自己承接焦点。
+    /// Does the current frame have any available buttons/input controls? If there are no available controls, the modal root must take over the focus itself.
     #[must_use]
     pub(crate) fn has_enabled_controls(&self) -> bool {
         self.shared
@@ -257,7 +259,7 @@ impl ModalFocusState {
             .any(|(_, enabled)| *enabled)
     }
 
-    /// 记录当前帧渲染的控件及其可用性，供焦点循环与刷新修复使用。
+    /// Record the controls that are rendered in the current frame and their availability, for use in focus cycling and refresh repairs.
     pub(crate) fn register(&self, control: ModalFocusControl, enabled: bool) {
         if control == ModalFocusControl::Container {
             return;
@@ -270,17 +272,17 @@ impl ModalFocusState {
         }
     }
 
-    /// 通过事件无窗口上下文请求下一次渲染执行一次焦点循环。
+    /// Through the event, without a window context, the next render is requested, and a focus cycle is executed.
     pub(crate) fn request_cycle(&self, backwards: bool) {
         self.shared.pending_cycle.set(Some(backwards));
     }
 
-    /// 后台准备完成后请求下一帧重新聚焦模态默认动作，避免停在临时取消焦点。
+    /// After the background preparation is completed, request the next frame to resume focusing. This action prevents the focus from being canceled temporarily.
     pub(crate) fn request_default_focus(&self) {
         self.shared.pending_initial.set(true);
     }
 
-    /// 根据焦点句柄反查逻辑控件标识；容器也视为模态内部焦点。
+    /// Reverse-check the logical control identifier based on the focus handle; containers are also considered as modal internal focuses.
     #[must_use]
     pub(crate) fn control_for_handle(&self, handle: &FocusHandle) -> Option<ModalFocusControl> {
         if handle == &self.shared.container {
@@ -292,14 +294,16 @@ impl ModalFocusState {
             .find_map(|(control, candidate)| (candidate == handle).then_some(*control))
     }
 
-    /// 在可用控件间按 Tab/Shift+Tab 循环；禁用或已卸载控件自动跳过。
+    /// Cycle through available controls using Tab/Shift+Tab; disable or unmounted controls will be skipped automatically.
     pub(crate) fn cycle_focus(&self, backwards: bool, window: &mut Window, cx: &mut App) {
         let enabled = self.shared.enabled_controls();
         self.cycle_with_enabled(backwards, &enabled, window, cx);
     }
 
-    /// 打开或后台刷新后的焦点修正：首次进入默认安全操作，焦点逃逸或当前控件
-    /// 被禁用/移除时回到安全默认，避免 Enter/Space 误触危险操作。
+    /// After opening or refreshing in the background, the focus is corrected. When entering the
+    /// default safe mode for the first time, if the focus escapes or the current control is
+    /// disabled/moved, it will return to the safe default state to prevent accidental risky
+    /// operations due to pressing Enter/Space.
     pub(crate) fn sync(&self, window: &mut Window, cx: &mut App) {
         let enabled = self.shared.enabled_controls();
         if self.shared.pending_initial.replace(false) {
@@ -393,8 +397,10 @@ impl ModalFocusState {
     }
 }
 
-/// 工作台模态按钮元素：复用 `gmark_ui::controls::button_style` 的主题色与语义层级，
-/// 但始终保留固定宽度边框作为焦点环载体，使焦点态只换边框颜色而不改变盒尺寸。
+/// Workbench modal button elements: Reuse the theme color and semantic hierarchy of
+/// `gmark_ui::controls::button_style`, but always retain a fixed-width border as the focus ring
+/// carrier. This ensures that the focus state only changes the border color, without altering the
+/// box size.
 type ModalActivate = Rc<dyn Fn(&mut Window, &mut App)>;
 
 struct ModalActionButton {
@@ -409,9 +415,12 @@ struct ModalActionButton {
     compact_row: bool,
 }
 
-/// 手写 `IntoElement` 而不是派生：工作台在 Windows 非测试目标不直接依赖 `gpui_kit`，
-/// 派生宏会按测试依赖生成该路径并导致库构建失败；这里直接经 GPUI 的 `ViewElement` 适配
-/// `RenderOnce` 组件，保持与派生相同的布局、缓存和预绘制语义，不新增依赖清单变更。
+/// Write `IntoElement` instead of using the derived version: The workbench in non-testing
+/// environments on Windows does not directly rely on `gpui_kit`. The derived macro will generate
+/// the path according to testing dependencies, resulting in library build failures. Here,
+/// `RenderOnce` components are directly adapted through GPUI's `ViewElement`, maintaining the same
+/// layout, cache, and pre-paint semantics as the derived version. No additional dependency lists
+/// need to be changed.
 impl IntoElement for ModalActionButton {
     type Element = ViewElement<Self>;
 
@@ -506,8 +515,9 @@ impl RenderOnce for ModalActionButton {
             .hover(move |style| style.bg(hover_background))
             .active(move |style| style.bg(pressed_background))
             .on_click(move |event, window, cx| {
-                // 原生 KeyUp 也会合成键盘点击；键盘激活统一由 on_key_down 处理，
-                // 避免真实桌面按键一次触发两次动作。
+                // The native KeyUp event is also considered as a keyboard click event. The
+                // activation of the keyboard is handled by on_key_down, thereby avoiding
+                // double-clicking on the same button during actual use.
                 if matches!(event, ClickEvent::Keyboard(_)) {
                     return;
                 }
@@ -533,7 +543,7 @@ impl RenderOnce for ModalActionButton {
     }
 }
 
-/// 构造带统一焦点生命周期与清晰焦点环的模态操作按钮。
+/// Construct modal operation buttons with unified focus lifecycle and clear focus ring.
 pub(crate) fn modal_button(
     id: &'static str,
     label: impl Into<SharedString>,
@@ -548,8 +558,8 @@ pub(crate) fn modal_button(
     )
 }
 
-/// 构造可带尾部 chevron/左对齐菜单行的模态按钮；保持与普通模态按钮同一焦点与键盘激活语义。
-// 原因：调用边界需分别传递状态与上下文；参数收敛为稳定上下文对象后移除。
+/// Construct a modal button that can include chevron/left-aligned menu items at the end; maintain the same focus and keyboard activation semantics as regular modal buttons.
+// Reason: The boundary needs to pass the state and context separately when calling it. The parameters are removed once a stable context object is obtained.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn modal_button_ext(
     id: &'static str,

@@ -3,7 +3,7 @@
 use super::*;
 
 impl ConflictHost for RootConflictHost {
-    /// 别名只使用打开时确认的内存绑定，状态读取不触发磁盘探测。
+    /// Aliases use only memory bindings confirmed at open time; state reads never trigger disk probing.
     fn conflict_state(&self, document_id: DocumentId, path: &Path) -> Option<ConflictObservation> {
         if path.as_os_str().is_empty() {
             return None;
@@ -36,7 +36,7 @@ impl ConflictHost for RootConflictHost {
             None
         } else {
             self.binding_for(document_id).and_then(|binding| {
-                // 渲染路径禁止 canonicalize/磁盘 IO；仅做词法路径与缓存身份读取。
+                // Rendering paths forbid canonicalize/disk IO; only lexical path and cached-identity reads are allowed.
                 lexical_paths_match(&binding.path, &simplified).then_some(binding.identity)
             })
         };
@@ -48,7 +48,7 @@ impl ConflictHost for RootConflictHost {
         })
     }
 
-    /// 重新读取磁盘并与本地实际保存字节比较：缺失判外删、真实字节一致判解除，其余返回最新磁盘身份。
+    /// Re-read the disk and compare with locally actually-saved bytes: missing counts as external deletion, truly identical bytes count as resolved, anything else returns the latest disk identity.
     fn observe(
         &self,
         document_id: DocumentId,
@@ -111,12 +111,12 @@ impl ConflictHost for RootConflictHost {
         }
     }
 
-    /// 复用既有差异宿主捕获外部冲突；目标缺失或读取变化直接返回错误。
+    /// Reuse the existing diff host to capture external conflicts; missing targets or read changes return errors directly.
     fn capture(&self, document_id: DocumentId, path: &Path) -> Result<DiffCapture, String> {
         self.capture_for_request(document_id, path)
     }
 
-    /// B 合并保存入口：与 C 端口共享单次确认写盘/收敛核心与过期分类。
+    /// Branch-B merge save entry: shares the single-confirmation write/convergence core and staleness classification with the C port.
     fn save_resolved(
         &self,
         expected: &ConflictExpected,
@@ -126,19 +126,19 @@ impl ConflictHost for RootConflictHost {
         self.save_resolved_expected(expected, local_identity, draft)
     }
 
-    /// 重载磁盘版本并通知保存完成；任何冻结绑定变化在安装前拒绝且不改本地编辑。
+    /// Reload the disk version and notify save completion; any frozen binding change is rejected before installation and leaves local edits untouched.
     fn reload_disk(&self, expected: &ConflictExpected) -> Result<(), ConflictWriteError> {
         self.reload_disk_inner(expected)
             .map_err(ConflictFailure::into_write_error)
     }
 
-    /// 覆写修改磁盘或按 create_new 语义重建外删文件；成功清冲突/dirty 并同步视图。
+    /// Overwrite the modified disk or rebuild externally-deleted files per create_new semantics; success clears conflict/dirty and syncs views.
     fn overwrite(&self, expected: &ConflictExpected) -> Result<(), ConflictWriteError> {
         self.overwrite_inner(expected)
             .map_err(ConflictFailure::into_write_error)
     }
 
-    /// 另存当前本地内容到用户选定目标；不改变原稿内容、dirty 或冲突状态。
+    /// Save-as current local content to a user-chosen target; does not change original document content, dirty, or conflict state.
     fn save_copy(
         &self,
         expected: &ConflictExpected,
@@ -148,13 +148,13 @@ impl ConflictHost for RootConflictHost {
             .map_err(ConflictFailure::into_write_error)
     }
 
-    /// 关闭冲突标签或保存收敛后清理共享 `DiffHostState` 中的恢复种子与差异路由。
+    /// After closing a conflict tab or converging a save, clean up the recovery seed and diff route in the shared `DiffHostState`.
     fn forget_document(&self, document_id: DocumentId) {
         RootConflictHost::forget_document(self, document_id);
     }
 }
 
-/// 将规范化编辑应用到模拟/真实会话；Paged 映射回原始行尾/BOM 字节坐标，保留未触及格式。
+/// Apply normalized edits to the simulated/real session; Paged is mapped back to raw line-ending/BOM byte coordinates, preserving untouched formatting.
 pub(super) fn compute_resolved_edits(
     session: &DocumentSession,
     base_revision: DocumentRevision,
@@ -202,7 +202,7 @@ pub(super) fn compute_resolved_edits(
     }
 }
 
-/// 读取快照并返回规范化 LF 文本；用于校验模拟/真实控制器收敛内容一致。
+/// Read the snapshot and return normalized LF text; used to verify convergence consistency between simulated and real controllers.
 pub(super) fn read_snapshot_normalized(
     snapshot: &Arc<dyn DocumentSnapshot>,
 ) -> Result<String, String> {
@@ -218,10 +218,10 @@ pub(super) fn read_snapshot_normalized(
     Ok(normalize_external_text(&text))
 }
 
-/// 判断本地会话按当前编码/源格式产出的实际字节是否与磁盘原始字节完全一致。
+/// Determine whether actual bytes produced by the local session with current encoding/source format exactly match the disk's raw bytes.
 ///
-/// 不能只比较归一文本：BOM 或逐行换行被改写时归一文本相同，但磁盘实际内容已变，
-/// 此时应继续保留冲突而不是误判为“已一致”。
+/// Comparing only normalized text is not enough: when BOM or per-line newlines are rewritten the normalized text is identical but actual disk content changed,
+/// so the conflict must be kept rather than falsely judged as already consistent.
 pub(super) fn session_matches_disk_bytes(session: &DocumentSession, disk: &DiskSnapshot) -> bool {
     if matches!(&session.store, DocumentStore::Resident(_)) {
         return match session.serialized_bytes() {
@@ -265,7 +265,7 @@ pub(super) fn session_matches_disk_bytes(session: &DocumentSession, disk: &DiskS
     }
 }
 
-/// 读取磁盘文件身份与原始字节摘要，并保留解码文本/编码供严格等值判断。
+/// Read the disk file identity and raw-byte digest, retaining decoded text/encoding for strict equality judgment.
 pub(super) fn inspect_disk(path: &Path) -> Result<DiskSnapshot, DiskFailure> {
     match std::fs::metadata(path) {
         Ok(metadata) if !metadata.is_file() => {
@@ -292,7 +292,7 @@ pub(super) fn inspect_disk(path: &Path) -> Result<DiskSnapshot, DiskFailure> {
     let identity = FileIdentity::from(&before);
     let len = before.len;
     if len > MAX_DIFF_BYTES {
-        // 大文件也流式哈希原始字节，不能因跳过摘要而使同身份原地改写漏检。
+        // Large files are also stream-hashed byte-wise; skipping the digest must not cause in-place rewrites under the same identity to escape detection.
         let mut hasher = Sha256::new();
         let mut offset = 0_u64;
         while offset < len {
@@ -345,14 +345,14 @@ pub(super) fn inspect_disk(path: &Path) -> Result<DiskSnapshot, DiskFailure> {
     })
 }
 
-/// 复用既有解码器识别 UTF-8/UTF-16/legacy 文本，同时保留原始字节摘要所覆盖的 BOM/行尾事实。
+/// Reuse the existing decoder to recognize UTF-8/UTF-16/legacy text while preserving the BOM/line-ending facts covered by the raw-byte digest.
 pub(super) fn decode_disk_bytes(bytes: &[u8]) -> Result<(String, TextEncoding), String> {
     gmark_infrastructure::document_io::decode_markdown_bytes(bytes)
         .map(|opened| (opened.text, opened.text_encoding))
         .map_err(|error| error.to_string())
 }
 
-/// 将实际磁盘身份与原始字节摘要编码为冻结身份；调用方回传后无需修改 B/C 请求类型。
+/// Encode the actual disk identity and raw-byte digest into a frozen identity; callers pass it back without modifying B/C request types.
 pub(super) fn enrich_disk_identity(actual: &FileIdentity, digest: [u8; 32]) -> FileIdentity {
     let mut token = String::with_capacity(96);
     token.push_str(FROZEN_DIGEST_TAG);
@@ -371,7 +371,7 @@ pub(super) fn enrich_disk_identity(actual: &FileIdentity, digest: [u8; 32]) -> F
     }
 }
 
-/// 解码冻结身份中的真实平台身份与原始字节摘要；缺失标签或格式损坏一律判过期。
+/// Decode the real platform identity and raw-byte digest from a frozen identity; missing labels or corrupted format are always ruled stale.
 pub(super) fn decode_frozen_disk_identity(
     expected: &FileIdentity,
 ) -> Result<(FileIdentity, [u8; 32]), ConflictFailure> {
@@ -412,7 +412,7 @@ pub(super) fn decode_frozen_disk_identity(
     Ok((actual, digest))
 }
 
-/// 按探测结果构造磁盘会话，复用既有编码准备与分页/常驻会话构造规则。
+/// Construct the disk session per probe results, reusing existing encoding preparation and paged/resident session construction rules.
 pub(super) fn build_session_from_probe(
     path: &Path,
     probe: OpenProbe,
@@ -455,8 +455,8 @@ pub(super) fn build_session_from_probe(
         DocumentStore::Paged(Box::new(document))
     } else {
         let source = prepared.source();
-        // `prepare_utf8_source` 对 UTF-8 BOM 文件返回 `slice_from(3)` 的零拷贝视图，
-        // 逻辑长度小于物理 `metadata.len()`，必须按 `logical_len()` 读取。
+        // `prepare_utf8_source` returns a zero-copy view of `slice_from(3)` for UTF-8 BOM files,
+        // whose logical length is smaller than physical `metadata.len()`; reads must use `logical_len()`.
         let len = source.logical_len();
         let bytes = if len == 0 {
             Vec::new()
@@ -477,7 +477,7 @@ pub(super) fn build_session_from_probe(
         .map_err(|error| error.to_string())
 }
 
-/// 磁盘准备失败时再按冻结身份/摘要复核：目标已变归为 Stale，否则才是可重试 Failed。
+/// When disk preparation fails, re-verify against frozen identity/digest: a changed target becomes Stale, otherwise it is retryable Failed.
 pub(super) fn reload_prepare_failure(
     normalized_target: &Path,
     expected_disk_identity: &FileIdentity,
@@ -489,7 +489,7 @@ pub(super) fn reload_prepare_failure(
     }
 }
 
-/// 把不可变快照完整编码到目标目录内的私有阶段目录，避免任何按可见路径写入的抢占窗口。
+/// Fully encode the immutable snapshot into a private staging directory inside the target directory, avoiding any preemption window of writing by visible path.
 pub(super) fn stage_snapshot_for_create_new(
     snapshot: &DocumentSaveSnapshot,
     parent: &Path,
@@ -513,7 +513,7 @@ pub(super) fn stage_snapshot_for_create_new(
     })
 }
 
-/// 发布完整阶段文件到目标：硬链接优先；回退时完整复制到私有临时文件后 persist_noclobber 提交。
+/// Publish the complete staged file to the target: hard-link preferred; on fallback copy fully into a private temp file then commit with persist_noclobber.
 pub(super) fn commit_staged_no_replace(
     staged: &StagedCreateFile,
     target: &Path,
@@ -562,7 +562,7 @@ pub(super) fn commit_staged_no_replace(
     }
 }
 
-/// 按已提交阶段文件解析新身份；目标回读失败时沿用阶段文件平台身份而不是误报提交失败。
+/// Resolve the new identity from the committed staged file; when target re-reading fails, reuse the staged file's platform identity instead of misreporting commit failure.
 pub(super) fn committed_create_identity(
     staged: &StagedCreateFile,
     target: &Path,
@@ -576,7 +576,7 @@ pub(super) fn committed_create_identity(
     (FileIdentity::from(&identity), identity)
 }
 
-/// 后台操作解析当前路径再校验文档身份；链接改指时无法通过原文档绑定校验。
+/// Background operations resolve the current path then re-verify document identity; re-pointed links cannot pass the original document binding validation.
 pub(super) fn normalize_operation_path(path: &Path) -> Result<PathBuf, String> {
     if path.as_os_str().is_empty() {
         return Err("文档路径为空".to_owned());
@@ -595,7 +595,7 @@ pub(super) fn normalize_operation_path(path: &Path) -> Result<PathBuf, String> {
     ))
 }
 
-/// 纯内存路径规范化：不访问磁盘，仅在缺失/未规范化输入上做绝对化与 verbatim 归一。
+/// Pure in-memory path normalization: never touches disk, only absolutizes and verbatim-normalizes missing/unnormalized inputs.
 pub(super) fn lexical_normalize_path(path: &Path) -> PathBuf {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -605,7 +605,7 @@ pub(super) fn lexical_normalize_path(path: &Path) -> PathBuf {
     simplify_verbatim_path(absolute)
 }
 
-/// 由规范化路径构造注册表键占位身份；Windows 大小写折叠由 `DocumentRegistryKey` 负责。
+/// Build the registry key placeholder identity from a normalized path; Windows case-folding is handled by `DocumentRegistryKey`.
 pub(super) fn key_for_path(path: &Path) -> DocumentRegistryKey {
     let placeholder = FileIdentity {
         canonical_path: path.to_path_buf(),
@@ -616,7 +616,7 @@ pub(super) fn key_for_path(path: &Path) -> DocumentRegistryKey {
     DocumentRegistryKey::for_file(&placeholder)
 }
 
-/// 纯内存路径比较：只做词法绝对化/verbatim 与 Windows 大小写折叠，不读文件系统。
+/// Pure in-memory path comparison: only lexical absolutizing/verbatim normalization and Windows case-folding, never touching the filesystem.
 pub(super) fn lexical_paths_match(left: &Path, right: &Path) -> bool {
     let left = lexical_normalize_path(left);
     let right = lexical_normalize_path(right);
@@ -628,7 +628,7 @@ pub(super) fn lexical_paths_match(left: &Path, right: &Path) -> bool {
     }
 }
 
-/// 剥离常规驱动器与 UNC 的 `\\?\` 前缀，保持纯内存比较与现有路径身份语义一致。
+/// Strip the `\?\` prefix of regular drives and UNC, keeping pure in-memory comparison consistent with existing path-identity semantics.
 pub(super) fn simplify_verbatim_path(path: PathBuf) -> PathBuf {
     #[cfg(target_os = "windows")]
     {

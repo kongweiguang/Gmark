@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 导航栏重构与 P0 根治回归测试：
-//! 1. 自绘菜单打开抢焦后，激活 `剪切/复制/粘贴/全选` 前精准恢复焦点并送达焦点文档视图；
-//! 2. `文件/编辑/视图/第4格式菜单/帮助` 精简结构、能力门禁、实时勾选态与无焦点隐藏；
-//! 3. `OpenPreferences` 默认 `Ctrl+,` 与运行态用户自定义快捷键实时同步至菜单栏。
+//! Menu bar redesign and P0 root-cause regression tests:
+//! 1. After the custom-drawn menu steals focus on open, precisely restore focus before activating Cut/Copy/Paste/Select All and deliver to the focused document view;
+//! 2. Streamlined File/Edit/View/4th-format-menu/Help structure, capability gating, live checkmark state, and hiding when unfocused;
+//! 3. `OpenPreferences` defaults to `Ctrl+,` and runtime user-customized shortcuts sync to the menu bar in real time.
 
 use crate::common;
 
@@ -232,7 +232,7 @@ fn self_drawn_menu_restores_focus_before_dispatching_cut_copy_paste_select_all(
             let editor_focus = editor_view.read(cx).focus_handle(cx);
             window.focus(&editor_focus, cx);
             assert!(editor_focus.is_focused(window));
-            // 模拟点击一级「编辑」触发按钮：MenuBarView 抢走焦点，随后点击子项应先恢复焦点再派发。
+            // Simulate clicking the top-level "Edit" trigger button: MenuBarView steals focus, then clicking a submenu item must restore focus before dispatching.
             menu_bar.update(cx, |bar, cx| {
                 bar.toggle_menu_with_focus(1, window, cx);
                 assert!(bar.focus_handle(cx).is_focused(window));
@@ -267,14 +267,14 @@ fn redesigned_menus_hide_empty_format_enforce_single_point_export_and_keep_safe_
             .collect()
     }
 
-    // 1. 无焦点文档、Settings 与 OpenFailure 均隐藏第 4 菜单（绝不伪造「文本」菜单）。
+    // 1. With no focused document, and for Settings and OpenFailure, the 4th menu is hidden (never fake a "Text" menu).
     for fmt in [None, Some(FormatId::SETTINGS), Some(FormatId::OPEN_FAILURE)] {
         let menus = default_top_level_menus_for_format(&zh, &[], fmt, None);
         assert_eq!(menus.len(), 4);
         assert_eq!(menus[3].id.as_ref(), "menu.help");
     }
 
-    // 2. Markdown 第 4 菜单包含专注/打字机、顺序统一的 HTML/PDF/PNG/Typst 导出与导出选区，无重复显示大纲。
+    // 2. The Markdown 4th menu contains Focus/Typewriter modes, consistently ordered HTML/PDF/PNG/Typst export plus Export Selection, with no duplicate outline entry.
     let md_menus = default_top_level_menus_for_format(&zh, &[], Some(FormatId::MARKDOWN), None);
     assert_eq!(md_menus.len(), 5);
     assert_eq!(md_menus[3].id.as_ref(), "menu.format.markdown");
@@ -299,7 +299,7 @@ fn redesigned_menus_hide_empty_format_enforce_single_point_export_and_keep_safe_
     );
     assert!(!action_ids(&md_menus[3].items).contains(&"menu.format.outline"));
 
-    // 3. SVG 与图片菜单提供完整 4 项缩放命令，且 SVG 去除重复保存/切换模式。
+    // 3. SVG and image menus offer all 4 zoom commands, and SVG drops the duplicated save/mode-toggle entries.
     let svg_menus = default_top_level_menus_for_format(&zh, &[], Some(FormatId::SVG), None);
     assert_eq!(
         action_ids(&svg_menus[3].items),
@@ -324,7 +324,7 @@ fn redesigned_menus_hide_empty_format_enforce_single_point_export_and_keep_safe_
         ]
     );
 
-    // 4. 帮助菜单移除了 404 的隐私说明外链；命令面板保留「以安全源码模式打开…」。
+    // 4. The Help menu drops the dead (404) privacy-policy external link; the command palette keeps "Open in Safe Source Mode...".
     assert_eq!(
         action_ids(&md_menus[4].items),
         vec![
@@ -351,7 +351,7 @@ fn menu_bar_reflects_live_checked_states_pane_gates_closed_tabs_and_custom_short
         ThemeManager::init(cx);
     });
 
-    // 自定义 OpenPreferences 快捷键，验证菜单栏读取真实用户覆盖而非空表。
+    // Customize the OpenPreferences shortcut; verify the menu bar reads the real user override rather than an empty table.
     let mut custom = BTreeMap::new();
     custom.insert("open_preferences".to_owned(), vec!["ctrl-alt-p".to_owned()]);
     cx.update(|cx| install_keybindings(cx, &custom));
@@ -383,8 +383,8 @@ fn menu_bar_reflects_live_checked_states_pane_gates_closed_tabs_and_custom_short
     vcx.simulate_resize(size(px(1200.0), px(720.0)));
     vcx.update(|w, cx| w.draw(cx).clear(cx));
 
-    // 单窗格无关闭历史：reopen_closed_tab / close_pane / balance 均禁用；
-    // JSON 下 outline(切换文档导航) 与 export_selection 均启用，且文档导航带 checked=true。
+    // Single pane with no close history: reopen_closed_tab / close_pane / balance are all disabled;
+    // Under JSON, outline (toggle document navigation) and export_selection are both enabled, and document navigation carries checked=true.
     menu_bar.read_with(vcx, |bar, cx| {
         assert_eq!(
             bar.is_item_enabled(0, "menu.file.reopen_closed_tab", cx),
@@ -421,7 +421,7 @@ fn menu_bar_reflects_live_checked_states_pane_gates_closed_tabs_and_custom_short
         assert_eq!(doc_sidebar_checked, Some(true));
     });
 
-    // 拆分出第二个窗格后，close_pane 与 balance 自动变为启用。
+    // After splitting out a second pane, close_pane and balance automatically become enabled.
     vcx.update(|window, cx| {
         wb.update(cx, |wb, cx| {
             let _ = wb.split_focused(PaneSplitDirection::Right, false, None, window, cx);
@@ -436,7 +436,7 @@ fn menu_bar_reflects_live_checked_states_pane_gates_closed_tabs_and_custom_short
         assert_eq!(bar.is_item_enabled(2, "menu.view.balance", cx), Some(true));
     });
 
-    // 检验外观子菜单实时勾选态（System / Light / Dark 互斥唯一勾选）。
+    // Check the live checkmark state of the Appearance submenu (System / Light / Dark are mutually exclusive, exactly one checked).
     let state = MenuBarRuntimeState {
         has_closed_tabs: true,
         pane_count: 2,
@@ -517,7 +517,7 @@ fn menu_bar_focus_restore_handles_multi_switch_cancel_shrink_and_stale_handle(
     vcx.simulate_resize(size(px(1200.0), px(720.0)));
     vcx.update(|w, cx| w.draw(cx).clear(cx));
 
-    // 1. 连续切换多个一级菜单（File -> View -> Edit）后激活 Copy，焦点不得误存为 MenuBarView 自身且送达编辑器 A。
+    // 1. After switching across multiple top-level menus in a row (File -> View -> Edit), activating Copy must not mis-store focus as MenuBarView itself and must reach editor A.
     vcx.update(|window, cx| {
         let focus_a = view_a.read(cx).focus_handle(cx);
         window.focus(&focus_a, cx);
@@ -532,7 +532,7 @@ fn menu_bar_focus_restore_handles_multi_switch_cancel_shrink_and_stale_handle(
     });
     assert_eq!(*received_a.lock().expect("lock"), vec!["copy"]);
 
-    // 2. Escape、遮罩点击与点击 GMark 品牌词标收起均将焦点恢复至编辑器 A。
+    // 2. Escape, backdrop clicks, and clicking the GMark brand wordmark to collapse the menu all restore focus to editor A.
     vcx.update(|window, cx| {
         menu_bar.update(cx, |bar, cx| bar.toggle_menu_with_focus(0, window, cx));
         window.draw(cx).clear(cx);
@@ -558,8 +558,8 @@ fn menu_bar_focus_restore_handles_multi_switch_cancel_shrink_and_stale_handle(
         assert!(view_a.read(cx).focus_handle(cx).is_focused(window));
     });
 
-    // 3. 展开第 5 个菜单（索引 4：帮助）时关闭文档使菜单从 5 项收缩至 4 项（原焦点句柄亦失效）：
-    //    render 自动重置 open_menu_index 与 restore_focus，不 panic；随后打开编辑器 B 并重新开菜单可精准捕获 B 焦点。
+    // 3. With the 5th menu (index 4: Help) expanded, closing a document shrinks the menu from 5 items to 4 (invalidating the original focus handle):
+    //    render automatically resets open_menu_index and restore_focus without panicking; opening editor B and reopening the menu then captures B's focus precisely.
     vcx.update(|window, cx| {
         menu_bar.update(cx, |bar, cx| bar.toggle_menu_with_focus(4, window, cx));
         assert_eq!(menu_bar.read(cx).open_menu_index(), Some(4));
@@ -577,7 +577,7 @@ fn menu_bar_focus_restore_handles_multi_switch_cancel_shrink_and_stale_handle(
         assert_eq!(menu_bar.read(cx).open_menu_index(), None);
     });
 
-    // 关闭状态时原句柄失效，再次取消/恢复不 panic，且新打开编辑器 B 后可正常捕获并派发 Copy 到 B。
+    // In the closed state the original handle is invalid; canceling/restoring again must not panic, and after opening editor B, Copy can be captured and dispatched to B normally.
     let recv_b = Arc::clone(&received_b);
     let view_b = vcx.update(|window, cx| {
         menu_bar.update(cx, |bar, cx| bar.close_menu_with_focus_restore(window, cx));
@@ -631,7 +631,7 @@ fn clicking_hovered_submenu_parent_keeps_flyout_open(cx: &mut TestAppContext) {
     vcx.simulate_resize(size(px(1200.0), px(720.0)));
     vcx.update(|w, cx| w.draw(cx).clear(cx));
 
-    // 打开「视图」(索引 2) 并模拟悬停展开「外观 ▸」子菜单，再点击父行不得反手关闭子菜单。
+    // Open "View" (index 2), simulate hovering to expand the "Appearance" submenu, then clicking the parent row must not in turn close the submenu.
     let appearance_idx = vcx.update(|window, cx| {
         let idx = menu_bar.update(cx, |bar, cx| {
             bar.toggle_menu_with_focus(2, window, cx);

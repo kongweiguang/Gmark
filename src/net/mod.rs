@@ -17,20 +17,20 @@ use reqwest::header::HeaderValue;
 
 pub(crate) use gmark_infrastructure::net::update_v2;
 
-/// 有界后台图片 HTTP 工作线程上限，避免长文档并发大量外链图片时无限创建 OS 线程。
+/// There is a limit on the number of HTTP worker threads for background processing. This prevents infinite creation of OS threads when dealing with large documents containing numerous external links.
 const MAX_IMAGE_HTTP_WORKERS: usize = 8;
-/// 等待队列硬上限：超出后快速失败而非无界堆积请求内存。
+/// Maximum hard limit on waiting queues: Once this limit is reached, requests will fail quickly instead of being stored indefinitely in memory.
 const MAX_PENDING_IMAGE_REQUESTS: usize = 256;
 
 type ImageHttpJob = Box<dyn FnOnce() + Send + 'static>;
 
-/// 固定上限的共享 HTTP 图片工作线程池。
+/// A shared HTTP image processing thread pool with a fixed maximum number of threads.
 struct BoundedHttpPool {
     queue: Arc<(Mutex<VecDeque<ImageHttpJob>>, Condvar)>,
 }
 
 impl BoundedHttpPool {
-    /// 创建共享有界工作线程池，线程按懒启动或固定池方式常驻复用。
+    /// Create a shared bounded worker thread pool, where threads are reused in a lazy startup or fixed-pool manner.
     fn new(workers: usize) -> Self {
         let queue = Arc::new((Mutex::new(VecDeque::<ImageHttpJob>::new()), Condvar::new()));
         for index in 0..workers.max(1) {
@@ -59,7 +59,7 @@ impl BoundedHttpPool {
         Self { queue }
     }
 
-    /// 尝试入队一个 HTTP 请求任务；队列已满时返回 `false` 以便调用方立即报错释放。
+    /// Attempt to add an HTTP request task to the queue. If the queue is already full, return `false` so that the caller can immediately report an error and release the task from the queue.
     fn try_submit(&self, job: ImageHttpJob) -> bool {
         let (lock, cvar) = &*self.queue;
         let mut guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

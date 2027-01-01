@@ -32,7 +32,7 @@ impl UpdateService {
     /// Keeps construction O(1) so the first window can render before cache cleanup or package hashing.
     pub(super) fn new(updates_root: PathBuf, auto_check_enabled: bool) -> Self {
         Self {
-            // 恢复会读取并哈希缓存包，必须由 coordinator 在实体发布后放到后台线程。
+            // The recovery process will read and hash the cache packets. This must be done by the coordinator after the entity is published, and then carried out in the background thread.
             state: UpdateState::Restoring,
             updates_root,
             available: true,
@@ -254,7 +254,7 @@ impl UpdateService {
         self.start_download(release, cx);
     }
 
-    /// 取消当前正在进行的下载控制令牌，避免取消或重试后旧线程与新线程并发写入同一缓存文件。
+    /// Cancel the currently ongoing download control token to prevent old threads from writing to the same cache file simultaneously with new threads after cancellation or retry.
     fn cancel_active_download(&mut self) {
         if let Some(control) = self.download_control.take() {
             control.pause();
@@ -640,7 +640,7 @@ impl UpdateService {
                 self.state = UpdateState::Verifying { release };
             }
             WorkerEvent::Download(DownloadEvent::Finished { path }) => {
-                // 记录已校验安装包来源，后续 staging 失败重试可直接复用而无需重新下载。
+                // The source of the validated installation package has been recorded. In subsequent staging failures, it can be reused without the need for re-downloading.
                 self.ready_source = Some((release.clone(), path.clone()));
                 self.state = UpdateState::Ready {
                     release,

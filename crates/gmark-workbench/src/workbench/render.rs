@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! `Workbench` 的单轨 `PaneTree` 递归渲染与窗口级单点浮层挂载。
+//! `Workbench`'s single-track `PaneTree` recursive rendering and window-level single-point overlay mounting.
 //!
-//! 关键不变量：
-//! - 单叶子与多叶子共用同一 `render_pane_node` 与 `render_pane_tab_strip`，不在 Tab 栏与正文之间增加常驻条；
-//! - 渲染循环绝不向任何子 `PaneItem` 广播或改写 `view_mode`（根治 BUG-07）；
-//! - `render_overlay_stack` 仅在 `Workbench` 根容器挂载一次，子窗格绝不重复渲染弹窗（根治 BUG-08）；
-//! - 全部表面背景与分隔线经 `ThemeManager` + `WorkbenchThemeTokens::material(...)` 解析，零裸色。
+//! Key invariants:
+//! - Single-leaf and multi-leaf panes share the same `render_pane_node` and `render_pane_tab_strip`; no persistent bar is added between the tab strip and the content;
+//! - The render loop never broadcasts or rewrites `view_mode` to any child `PaneItem` (permanent fix for BUG-07);
+//! - `render_overlay_stack` is mounted exactly once on the `Workbench` root container; child panes never re-render popups (permanent fix for BUG-08);
+//! - All surface backgrounds and dividers are resolved through `ThemeManager` + `WorkbenchThemeTokens::material(...)`; zero raw colors.
 
 use std::rc::Rc;
 
@@ -34,13 +34,13 @@ use super::Workbench;
 use super::layout::COMPACT_DRAWER_BORDER_PX;
 
 impl Render for Workbench {
-    /// Linux 客户端装饰复用框架边框以保持贴靠、缩放命中区及平台 inset 一致。
+    /// Linux client-side decorations reuse the frame border to keep snapping, resize hit areas, and platform insets consistent.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // 渲染起点验证拖拽生命周期：窗口尺寸/树拓扑/模态变化时自动取消陈旧拖拽。
+        // Validate the drag lifecycle at the render entry point: stale drags are auto-cancelled when window size, tree topology, or modal state changes.
         self.validate_resize_drag_lifecycle(window, cx);
         self.sync_tab_scroll_handles();
-        // 比较标签的陈旧检测只读内存状态：原文档修订/冲突观测变化时通知 C 保留草稿，
-        // 不在渲染路径做任何磁盘查询或全文摘要。
+        // Staleness detection for comparison tabs reads only in-memory state: notify C to keep the draft when the source document revision/conflict observation changes,
+        // without performing any disk queries or full-text digests on the render path.
         self.sync_conflict_diff_staleness(cx);
         if self.pane_tree.pane_count() == 1 && self.pane_tree.focused_item().is_none() {
             self.refresh_recent_files_after_render(window, cx);
@@ -65,7 +65,7 @@ impl Render for Workbench {
             .chrome_slot
             .render_titlebar(&chrome_snapshot, window, cx);
         self.modal_aux.last_has_titlebar = titlebar.is_some();
-        // 抽屉外层容器自带 1px 边框：内部组件按 effective - border 绘制，保证总占宽严格等于有效预算。
+        // The drawer outer container carries its own 1px border: inner components draw at effective - border so the total width strictly equals the effective budget.
         let workspace_render_width = if layout.workspace_sidebar.is_drawer() {
             (sidebar_geometry.effective.workspace - COMPACT_DRAWER_BORDER_PX).max(0.0)
         } else {
@@ -106,8 +106,8 @@ impl Render for Workbench {
         } else {
             (document_sidebar, None)
         };
-        // 停靠手柄必须作为主行最后挂载的绝对覆盖层：若包裹在侧栏 flex 子项内，
-        // 其跨越边界的右/左 4px 命中区与强调条会被后续的 pane 容器遮挡。
+        // The docked handle must be mounted last as an absolute overlay on the main row: if wrapped inside a sidebar flex child,
+        // its border-crossing right/left 4px hit area and accent bar would be occluded by the subsequent pane container.
         let workspace_resize_handle = (layout.workspace_sidebar.is_docked()
             && docked_workspace.is_some())
         .then(|| {
@@ -141,8 +141,8 @@ impl Render for Workbench {
             cx,
         );
 
-        // 在 `wb-pane-tree-container` 内挂载 canvas 边界探针：每帧同步最新 origin/size，
-        // 仅在非侧栏拖拽期间且尺寸变化 > 0.5px 时请求下一帧重绘，避免拖拽期间双帧冗余。
+        // Mount a canvas bounds probe inside `wb-pane-tree-container`: sync the latest origin/size every frame,
+        // and request a next-frame redraw only outside sidebar drags when the size changes by more than 0.5px, avoiding double-frame redundancy during drags.
         let bounds_slot = Rc::clone(&self.modal_aux.last_pane_tree_bounds);
         let is_sidebar_drag = matches!(
             self.modal_aux.resize_drag,
@@ -170,9 +170,9 @@ impl Render for Workbench {
         .size_full();
 
         self.sync_status_picker_runtime(window, cx);
-        // 窗口级浮层单一真值：模态弹窗由 OverlayStack 统一呈现；瞬态浮层优先交由已挂载的
-        // 专用视图（CommandPaletteView / QuickOpenView）单点呈现，未接管时再回退至 OverlayStack，
-        // 彻底杜绝同一瞬态被绘制两套重影面板。
+        // Single source of truth for window-level overlays: modal popups are uniformly presented by OverlayStack; transient overlays are preferably presented by already-mounted
+        // dedicated views (CommandPaletteView / QuickOpenView) at a single point, falling back to OverlayStack only when they do not take over,
+        // completely preventing the same transient overlay from being drawn as two ghosting panels.
         let overlay_layer = if self.overlays.has_modal() {
             let overlay_callbacks = self.build_overlay_callbacks(&chrome_snapshot, cx);
             render_overlay_stack(&self.overlays, overlay_callbacks, cx)
@@ -186,7 +186,7 @@ impl Render for Workbench {
         } else {
             None
         };
-        // 模态内容已在本帧完成控件布局注册，此时修正焦点可让首帧即绘制正确的焦点环。
+        // Modal content has finished control layout registration this frame; fixing focus now lets the first frame draw the correct focus ring.
         self.overlays.sync_modal_focus(window, cx);
 
         let root = div()
@@ -404,9 +404,9 @@ impl Render for Workbench {
                 if this.overlays.has_modal() {
                     return;
                 }
-                // 活动缩放拖拽优先由 Escape 取消，先于状态选择器等后续按键处理。
-                // 拖拽作用域拦截器（intercept_keystrokes）已兜底；此处保留为焦点在
-                // Workbench 内时的快速路径。
+                // An active resize drag is cancelled by Escape first, ahead of later key handling such as the status picker.
+                // The drag-scope interceptor (intercept_keystrokes) is the fallback; this is kept as a fast path when focus is
+                // inside the Workbench.
                 if event.keystroke.key == "escape" && this.cancel_resize_drag(cx) {
                     cx.stop_propagation();
                     return;
@@ -449,10 +449,10 @@ impl Render for Workbench {
                     .overflow_hidden()
                     .when_some(docked_workspace, |this, element| this.child(element))
                     .child(
-                        // 必须保持 Flex 容器而非默认的 Display::Block：Taffy 0.9.0 在 Block 容器
-                        // 测宽阶段会对子节点执行 `RunMode::PerformLayout`（且 `known_dimensions.width = None`），
-                        // 当正文自然宽度等于视口宽度时会命中 `final_layout_entry` 缓存并跳过终轮重排，
-                        // 导致带 `w_full()` 的同级 Tab 栏被冻结在首轮固有宽度（~257px）。
+                        // Must remain a Flex container instead of the default Display::Block: Taffy 0.9.0 in a Block container
+                        // runs `RunMode::PerformLayout` on children during width measurement (with `known_dimensions.width = None`),
+                        // and when the content's natural width equals the viewport width it hits the `final_layout_entry` cache and skips the final reflow,
+                        // leaving the sibling tab strip with `w_full()` frozen at its first-pass intrinsic width (~257px).
                         div()
                             .id("wb-pane-tree-container")
                             .debug_selector(|| "wb-pane-tree-container".to_owned())
@@ -476,7 +476,7 @@ impl Render for Workbench {
 
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         {
-            // 显式指定尺寸：上游组件在 FreeBSD 的默认阴影为零，无法形成可缩放边缘。
+            // Specify the size explicitly: the upstream component's default shadow on FreeBSD is zero and cannot form a resizable edge.
             gpui_kit::component::window_border()
                 .shadow_size(super::layout::CLIENT_WINDOW_SHADOW_SIZE)
                 .resize_hit_size(super::client_window_decoration::RESIZE_HIT_SIZE)
@@ -491,11 +491,11 @@ impl Render for Workbench {
 }
 
 impl Workbench {
-    /// 递归渲染 `PaneTree`：每一层按像素最小约束解析有效比例，使用 `flex_grow` 均分除 1px 分隔线外的空间。
+    /// Recursively render the `PaneTree`: each level resolves the effective ratio under pixel-minimum constraints and uses `flex_grow` to evenly split space excluding the 1px dividers.
     ///
-    /// 传入当前节点 `node_size: (width, height)` 使渲染几何与拖拽几何共享同一份可用跨度数学，
-    /// 避免 `.w(relative(ratio))` + 1px 产生的比例漂移；活动拖拽节点优先使用 `preview_ratio`。
-    /// 尺寸以元组成对传入，与 `pane_tree_container_size` 的返回值类型一致，避免参数列表膨胀。
+    /// Passing the current node `node_size: (width, height)` lets render geometry and drag geometry share the same available-span math,
+    /// avoiding ratio drift caused by `.w(relative(ratio))` + 1px; actively dragged nodes prefer `preview_ratio`.
+    /// Sizes are passed as a pair tuple matching the return type of `pane_tree_container_size`, avoiding parameter-list bloat.
     fn render_pane_node(
         &self,
         node: &PaneNode,
@@ -561,8 +561,8 @@ impl Workbench {
                     cx,
                 );
                 let divider = self.render_split_divider(*axis, divider_color);
-                // 交互手柄必须挂在分割容器最后：作为绝对覆盖子项压在两块窗格之上，
-                // 否则跨越 1px 分隔线的另一半命中区与强调条会被 second 窗格遮挡。
+                // The interactive handle must be mounted last in the split container: as an absolute overlay child it sits above both panes,
+                // otherwise the other half of the hit area and accent bar crossing the 1px divider would be occluded by the second pane.
                 let split_handle = self.render_split_handle(*axis, path, first_span, cx);
                 match axis {
                     SplitAxis::Horizontal => div()
@@ -727,10 +727,10 @@ impl Workbench {
         let weak_focus = cx.entity().downgrade();
         let leaf_selector = format!("wb-pane-leaf-{}", pane_id.as_uuid());
 
-        // 严格遵守 AGENTS.md：
-        // 1. Tab 栏下方直接衔接正文表面，绝不插入任何常驻状态/提示条；单根空叶子隐藏空 Tab 栏；
-        // 2. 聚焦态不通过改变盒尺寸的整窗格描边表达；
-        // 3. 正文背景与活动 Tab 表面一致（workbench.editor_surface），无缝连接且不下探。
+        // Strictly follow AGENTS.md:
+        // 1. The content surface connects directly below the tab strip; never insert any persistent status/hint bar; a single empty root leaf hides the empty tab strip;
+        // 2. The focused state is never expressed via a full-pane outline that changes box dimensions;
+        // 3. The content background matches the active tab surface (workbench.editor_surface), seamlessly connected without dipping downward.
         div()
             .id(SharedString::from(leaf_selector.clone()))
             .debug_selector(move || leaf_selector.clone())
@@ -739,8 +739,8 @@ impl Workbench {
             .flex_col()
             .overflow_hidden()
             .bg(wb.editor_surface)
-            // 捕获阶段切换多窗格焦点，确保即使子级 SourceLine/TextInput 调用 `cx.stop_propagation()`，
-            // 点击非焦点窗格内任意文本或控件也能 100% 切换 `focused_pane_id`。
+            // Switch multi-pane focus in the capture phase, ensuring that even if a child SourceLine/TextInput calls `cx.stop_propagation()`,
+            // clicking any text or control inside a non-focused pane still switches `focused_pane_id` 100% of the time.
             .capture_any_mouse_down(move |event, window, cx| {
                 if matches!(event.button, MouseButton::Left | MouseButton::Right) {
                     let _ = weak_focus.update(cx, |this, cx| {

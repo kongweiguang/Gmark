@@ -21,10 +21,11 @@ use super::{
     TAB_ID, TAB_LIST_ID, UPDATE_PRIMARY_ID, UPDATE_SECONDARY_ID,
 };
 
-/// 有界语义树构建器：将「发射节点」与「挂载到父节点 children」收口为单一操作并按 `NodeId` 去重。
+/// Bound semantic tree builder: Combines the operations of "emitting nodes" and "mounting to parent node children" into a single operation, and deduplicates data using `NodeId`.
 ///
-/// 通过预占位 `ROOT_ID` 与统一 `attach_child` 护栏，确保绝不出现悬空子 ID、重复 `NodeId`、
-/// 多父节点或无效焦点，避免 `accesskit_consumer::tree::State::update` 在 Windows FFI 边界 panic。
+/// By using placeholder `ROOT_ID` and unified `attach_child` guards, it is ensured that there will
+/// be no empty IDs, duplicate `NodeId`, multiple parent nodes, or invalid focuses. This prevents
+/// `accesskit_consumer::tree::State::update` from panicking at the Windows FFI boundary.
 struct TreeBuilder {
     nodes: Vec<(NodeId, Node)>,
     emitted: HashSet<NodeId>,
@@ -77,7 +78,7 @@ impl TreeBuilder {
     }
 }
 
-/// 将窗口级无障碍快照编译为有界 `accesskit::TreeUpdate`。
+/// Compile the window-level accessibility snapshot into a bounded version `accesskit::TreeUpdate`.
 pub(super) fn build_tree(snapshot: EditorAccessibilitySnapshot) -> TreeUpdate {
     let math_node_count = snapshot.math.as_ref().map_or(0, |math| {
         7 + math.controls.len() + math.grid.as_ref().map_or(0, |grid| grid.cells.len())
@@ -98,7 +99,7 @@ pub(super) fn build_tree(snapshot: EditorAccessibilitySnapshot) -> TreeUpdate {
         focus = MATH_INPUT_ID;
     }
 
-    // `SourceLine` 折叠已在文档行中优先挂入对应段落；其余 `Rendered` 折叠经 `emitted` 去重后挂入根窗口。
+    // `SourceLine` Folded and prioritized to be inserted into the corresponding paragraph within the document line; the remaining `Rendered` folds are deduplicated and then inserted into the root window.
     for fold in snapshot.folds.iter().filter(|fold| {
         matches!(
             fold.target.as_ref(),

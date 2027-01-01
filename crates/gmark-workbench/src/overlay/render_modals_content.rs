@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 内容编辑与大图预览类交互模态渲染器：表格插入、表格碎片合并、资源标题输入与 Mermaid/SVG 大图弹窗。
+//! Content editing and interactive modal renderers for large image previews: table insertion, table fragment merging, resource title input, and Mermaid/SVG large image pop-ups.
 
 use std::path::PathBuf;
 
@@ -22,7 +22,7 @@ use super::render_modals::ModalActionCallback;
 const MIN_TABLE_DIM: usize = 1;
 const MAX_TABLE_DIM: usize = 20;
 
-/// 渲染表格插入模态弹窗（行/列步进调节器，范围 1..=20）。
+/// Render table insertion modal window (row/column stepping regulator, range 1..=20).
 pub(super) fn render_table_insert_modal(
     data: &super::TableInsertModal,
     callbacks: &mut OverlayRenderCallbacks,
@@ -177,7 +177,7 @@ pub(super) fn render_table_insert_modal(
         .into_any_element()
 }
 
-/// 渲染表格碎片合并确认模态弹窗。
+/// Modal window for confirming the merging of rendered table fragments.
 pub(super) fn render_table_merge_modal(
     data: &super::TableFragmentMergeModal,
     callbacks: &mut OverlayRenderCallbacks,
@@ -230,7 +230,7 @@ pub(super) fn render_table_merge_modal(
         .into_any_element()
 }
 
-/// 渲染资源标题输入模态弹窗（嵌入单行 `TextInput`）。
+/// Render resource heading input modal window (embedded single-line `TextInput`).
 pub(super) fn render_resource_title_modal(
     data: &super::ResourceTitleModal,
     callbacks: &mut OverlayRenderCallbacks,
@@ -305,7 +305,7 @@ pub(super) fn render_resource_title_modal(
         .into_any_element()
 }
 
-/// 渲染 Mermaid/SVG 大图预览模态弹窗（真实 GPUI `img()` + 缩放控制 + 保存 SVG）。
+/// Render Mermaid/SVG large image preview modal window (real GPUI `img()` + zoom control + save SVG).
 pub(super) fn render_diagram_modal(
     title: SharedString,
     callbacks: &mut OverlayRenderCallbacks,
@@ -416,8 +416,11 @@ pub(super) fn render_diagram_modal(
             .unwrap_or(((720.0 * zoom).max(1.0), (420.0 * zoom).max(1.0)));
         let pinch_cb = on_zoom_factor.clone();
         let wheel_cb = on_zoom_factor;
-        // 外层负责滚动与手势缩放，内层采用 `min_w_full().min_h_full()` 居中包裹：
-        // 图小时在视口中央对齐，图放大超出视口时从左上角自然展开，彻底避免 flex 居中裁切左/顶部内容。
+        // The outer layer is responsible for scrolling and gesture zooming, while the inner layer
+        // uses `min_w_full().min_h_full()` for centering: when the image is small, it aligns with
+        // the center of the viewport. When the image is enlarged beyond the viewport, it naturally
+        // expands from the upper left corner, completely avoiding the issue of content being cut
+        // off on the left/top side due to flex-centered positioning.
         div()
             .id("wb-diagram-viewport")
             .debug_selector(|| "wb-diagram-viewport".to_owned())
@@ -437,7 +440,7 @@ pub(super) fn render_diagram_modal(
                 cx.stop_propagation();
             })
             .child(
-                // `on_scroll` 挂在内层内容容器，在 GPUI 冒泡阶段早于外层 `overflow_scroll` 拦截 `Ctrl/Cmd`+滚轮。
+                // `on_scroll` is located within the inner content container. During the GPUI bubbling phase, it intercepts `overflow_scroll` and also blocks `Ctrl/Cmd` along with the scroll wheel.
                 div()
                     .min_w_full()
                     .min_h_full()

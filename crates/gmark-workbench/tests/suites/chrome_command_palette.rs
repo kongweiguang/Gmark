@@ -1,7 +1,8 @@
 // @author kongweiguang
 
-//! BUG-06 回归测试：命令面板彻底使用 `TextInput`、实时跟踪焦点 `PaneItemHandle::capabilities`、
-//! 精准派发 `DocumentCommand` 并在关闭/执行后恢复原焦点句柄。
+//! BUG-06 Regression Testing: The command panel uses `TextInput` completely, tracks the focus in
+//! real-time with `PaneItemHandle::capabilities`, precisely distributes `DocumentCommand`, and
+//! restores the original focus handle after closing/execution.
 
 use crate::common;
 
@@ -96,8 +97,9 @@ fn bug06_command_palette_tracks_focused_pane_capabilities_and_restores_focus(
         });
     });
 
-    // 1. 聚焦 Markdown 窗格：已支持的 Markdown 能力命令均启用（格式化尚未支持，保持禁用），
-    // 输入过滤并执行 ShowDocumentOutline 后焦点恢复到 Markdown 窗格。
+    // 1. Focus on the Markdown pane: All supported Markdown commands are enabled (formatting is not
+    // yet supported, remains disabled). After entering filters and executing ShowDocumentOutline,
+    // the focus returns to the Markdown pane.
     visual_cx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.focus_pane(pane_md, window, cx).expect("focus markdown");
@@ -158,7 +160,7 @@ fn bug06_command_palette_tracks_focused_pane_capabilities_and_restores_focus(
             .is_empty()
     );
 
-    // 2. 切换到只读 Image 窗格：所有编辑/查找/保存/格式化/导出/拆分命令动态禁用，禁用项拒绝执行，关闭后焦点恢复到 Image 窗格。
+    // 2. Switch to the read-only Image pane: All editing, searching, saving, formatting, exporting, and splitting commands become disabled dynamically. Disabled items cannot be executed. After switching back, the focus will return to the Image pane.
     visual_cx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.focus_pane(pane_img, window, cx).expect("focus image");
@@ -200,7 +202,7 @@ fn bug06_command_palette_tracks_focused_pane_capabilities_and_restores_focus(
             .is_empty()
     );
 
-    // 3. 切换到 JSON 窗格（structured 能力）：Find/Save/ToggleViewMode 启用，Format/Export/Outline 禁用；执行 Find 与壳层动作均精准生效。
+    // 3. Switch to the JSON pane (structured capabilities enabled): Find/Save/ToggleViewMode are enabled, while Format/Export/Outline are disabled. All Find and shell-related actions work accurately.
     visual_cx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.focus_pane(pane_json, window, cx).expect("focus json");
@@ -227,7 +229,7 @@ fn bug06_command_palette_tracks_focused_pane_capabilities_and_restores_focus(
         );
         assert!(json_focus.is_focused(window));
 
-        // 验证壳层动作派发。
+        // Verify the distribution of shell actions.
         assert!(palette.update(cx, |view, cx| view.open(window, cx)));
         let shell_exec = palette.update(cx, |view, cx| {
             view.execute_by_id("shell.quick_open", window, cx)
@@ -285,16 +287,16 @@ fn command_palette_respects_modal_exclusivity_and_high_contrast_material(cx: &mu
     });
 
     visual_cx.update(|window, cx| {
-        // 模态弹窗打开时命令面板必须拒绝覆盖其上。
+        // When the modal window is open, the command panel must refuse to overwrite it.
         assert!(!palette.update(cx, |view, cx| view.open(window, cx)));
         assert!(!palette.read(cx).is_open());
 
-        // 关闭模态后再打开，挂载到独立测试窗口执行完整渲染帧验证 TextInput 与样式渲染无 panic。
+        // After closing the modal, reopen it and mount it to a separate test window to execute a complete render of the frames. Verify that there is no panic when processing TextInput and style rendering.
         workbench.update(cx, |wb, cx| {
             let _ = wb.dismiss_escape(window, cx);
         });
         assert!(palette.update(cx, |view, cx| view.open(window, cx)));
-        // 校验高对比度与降透明度下的材质解析。
+        // Validate the material analysis under high contrast and transparency reduction conditions.
         let theme = cx.global::<ThemeManager>().current_arc();
         let high_contrast = command_palette_surface_style(
             &theme,
@@ -350,7 +352,7 @@ fn command_palette_and_quick_open_sync_with_overlay_stack_and_never_dismiss_moda
         (palette, quick_open)
     });
 
-    // (a) 命令面板打开期间被 QuickOpen 替换 -> 自动关闭互斥，且再调旧面板 close() 不误关 QuickOpen。
+    // (a) The command panel is replaced by QuickOpen during its opening process. As a result, the mutual exclusion mechanism is automatically disabled. Additionally, attempting to close the panel using close() will no longer close QuickOpen instead.
     visual_cx.update(|window, cx| {
         assert!(palette.update(cx, |view, cx| view.open(window, cx)));
         assert!(palette.read(cx).is_open());
@@ -382,7 +384,7 @@ fn command_palette_and_quick_open_sync_with_overlay_stack_and_never_dismiss_moda
         );
         assert!(quick_open.read(cx).is_open());
 
-        // (b) 打开命令面板后被外部 dismiss_on_blur 收起 -> is_open() 立即变 false。
+        // (b) After opening the command panel, it is dismissed by the external function dismiss_on_blur. As a result, the is_open() method immediately becomes false.
         assert!(palette.update(cx, |view, cx| view.open(window, cx)));
         assert!(palette.read(cx).is_open());
         workbench.update(cx, |wb, cx| {
@@ -398,7 +400,7 @@ fn command_palette_and_quick_open_sync_with_overlay_stack_and_never_dismiss_moda
         );
         assert!(!quick_open.read(cx).is_open());
 
-        // (c) 命令面板打开期间被 wb.open_modal 抢占 -> is_open() 变 false，且调用 close() 不误关活跃模态弹窗。
+        // (c) When the command panel is open, it may be interrupted by wb.open_modal. As a result, the is_open() method becomes false, and calling close() will not close the active modal window properly.
         assert!(palette.update(cx, |view, cx| view.open(window, cx)));
         assert!(palette.read(cx).is_open());
         workbench.update(cx, |wb, cx| {
@@ -427,7 +429,7 @@ fn command_palette_and_quick_open_sync_with_overlay_stack_and_never_dismiss_moda
             "closing CommandPaletteView/QuickOpenView after open_modal must never dismiss active modal"
         );
 
-        // 关闭模态后，对 QuickOpen 同样验证被 open_modal 外部收起时不误关模态。
+        // After the modal is closed, the functionality for QuickOpen is still verified to ensure that it doesn't accidentally close the modal when used outside of the modal context.
         workbench.update(cx, |wb, cx| {
             let _ = wb.dismiss_escape(window, cx);
         });

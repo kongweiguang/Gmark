@@ -5,7 +5,7 @@
 use super::*;
 
 #[cfg(target_os = "macos")]
-/// 判断当前界面语言是否为简体中文，确保 macOS CLI 安装对话框跟随应用语言而非硬编码英文。
+/// Determine whether the current UI language is Simplified Chinese, ensuring the macOS CLI install dialog follows the application language instead of hardcoded English.
 fn is_chinese_ui(cx: &App) -> bool {
     cx.global::<I18nManager>()
         .current_language_id()
@@ -16,8 +16,8 @@ fn is_chinese_ui(cx: &App) -> bool {
 #[cfg(target_os = "macos")]
 /// Install from an app bundle so the command points to the bundled executable.
 ///
-/// 在后台线程执行 `osascript` 提权命令，避免等待管理员密码弹窗期间冻结 GPUI 主线程；
-/// 安装前先确保 `/usr/local/bin` 存在以兼容全新 Apple Silicon macOS 环境。
+/// Execute the `osascript` privileged command on a background thread, avoiding freezing the GPUI main thread while waiting for the administrator password popup;
+/// ensure `/usr/local/bin` exists before installing, for compatibility with fresh Apple Silicon macOS environments.
 pub(crate) fn install_cli_tool(cx: &mut App) {
     use std::process::Command;
 

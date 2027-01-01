@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 工作区文件系统边界回归测试：拖放目标钳制、独占复制、移动防覆盖与跨文件替换根边界。
+//! Workspace filesystem boundary regression tests: drop-target clamping, exclusive copy, move overwrite protection, and cross-file replacement root boundaries.
 
 use std::fs;
 
@@ -25,7 +25,7 @@ fn resolve_drop_target_dir_clamps_out_of_root_directory() {
     let inside_child = root.join("inside");
     fs::create_dir_all(&inside_child).expect("inside child");
 
-    // 根外目录行不能成为复制目标，必须回退到工作区根。
+    // Rows outside the root directory cannot become copy targets and must fall back to the workspace root.
     assert_eq!(
         resolve_drop_target_dir(&root, Some(&outside_child), true),
         root
@@ -58,7 +58,7 @@ fn external_copy_is_exclusive_and_workspace_copy_requires_contained_target() {
         "incoming"
     );
 
-    // 同批次重复同名复制必须继续生成互不冲突的唯一名称。
+    // Duplicate same-name copies within one batch must keep generating mutually non-conflicting unique names.
     let batch =
         copy_external_paths_to_dir(&[source.clone(), source.clone()], &target).expect("batch copy");
     assert_eq!(batch.copied.len(), 2);
@@ -109,7 +109,7 @@ fn move_plan_rejects_escape_and_overwrite_but_allows_valid_moves() {
     let source = root.join("source.md");
     fs::write(&source, "source").expect("source");
 
-    // 绕过规划期校验手工构造越界计划，执行瞬间必须再次被拒绝。
+    // Manually construct an out-of-bounds plan bypassing planning-time validation; execution must reject it again instantly.
     let escaped_destination = outside.path().join("escaped.md");
     let escaped_plan = WorkspaceMovePlan {
         root: root.to_path_buf(),
@@ -120,7 +120,7 @@ fn move_plan_rejects_escape_and_overwrite_but_allows_valid_moves() {
     assert!(!escaped_destination.exists());
     assert!(source.is_file());
 
-    // 规划后目标被并发抢占：执行必须拒绝且不覆盖已有文件。
+    // The target is concurrently taken after planning: execution must refuse and must not overwrite the existing file.
     let blocking_destination = root.join("taken.md");
     let overwrite_plan =
         plan_workspace_move(root, &source, &blocking_destination).expect("plan move");
@@ -135,7 +135,7 @@ fn move_plan_rejects_escape_and_overwrite_but_allows_valid_moves() {
         "occupied"
     );
 
-    // 合法文件移动。
+    // Legitimate file move.
     let renamed = root.join("renamed.md");
     let file_plan = plan_workspace_move(root, &source, &renamed).expect("valid file plan");
     file_plan.execute().expect("valid file move");
@@ -145,7 +145,7 @@ fn move_plan_rejects_escape_and_overwrite_but_allows_valid_moves() {
         "source"
     );
 
-    // 合法目录移动（携带子树）。
+    // Legitimate directory move (carrying its subtree).
     let directory = root.join("folder");
     fs::create_dir_all(directory.join("nested")).expect("directory");
     fs::write(directory.join("nested/child.txt"), "child").expect("child");
@@ -212,7 +212,7 @@ fn replace_plan_ignores_outside_candidates_and_execute_rejects_tampered_target()
     assert!(plan.targets[0].path.ends_with("inside.md"));
     assert_eq!(plan.total_matches, 1);
 
-    // 篡改计划目标到工作区外：执行阶段必须拒绝并保持外部文件原样。
+    // Tamper the plan target outside the workspace: the execution phase must reject it and leave the external file untouched.
     let mut tampered = plan;
     tampered.targets[0].path = outside_file.clone();
     let report = execute_workspace_replace(&tampered);
@@ -251,7 +251,7 @@ fn unix_symlink_target_directory_is_rejected_for_workspace_copy() {
     assert!(!outside_target.join("item.txt").exists());
 }
 
-/// Windows NTFS Junction 指向工作区外时必须被拖放复制边界拒绝，防止逃逸写入。
+/// A Windows NTFS junction pointing outside the workspace must be rejected by the drop-copy boundary to prevent escape writes.
 #[cfg(windows)]
 #[test]
 fn windows_ntfs_junction_target_directory_is_rejected_for_workspace_copy() {
@@ -284,11 +284,11 @@ fn windows_ntfs_junction_target_directory_is_rejected_for_workspace_copy() {
     assert!(matches!(result, Err(ExternalDropCopyError::IoError(_))));
     assert!(!outside_target.join("item.txt").exists());
 
-    // 先解除 junction 避免测试清理误删或异常。
+    // Remove the junction first to avoid the test cleanup accidentally deleting or erroring.
     let _ = fs::remove_dir(&junction);
 }
 
-/// 目标文件在替换规划后被等长改写时，执行阶段必须因内容指纹失配而拒写并保留外部改动。
+/// When the target file is rewritten with equal length after replacement planning, execution must refuse to write due to the content-fingerprint mismatch and preserve the external change.
 #[test]
 fn replace_execute_rejects_same_length_concurrent_modification() {
     let workspace = TempDir::new().expect("workspace");
@@ -307,7 +307,7 @@ fn replace_execute_rejects_same_length_concurrent_modification() {
     .expect("plan");
     assert_eq!(plan.targets.len(), 1);
 
-    // 等长改写：内容字节数完全相同但内容不同，必须被指纹校验拦截。
+    // Equal-length rewrite: exactly the same byte count but different content; must be intercepted by the fingerprint check.
     fs::write(&target, "delta beta").expect("concurrent rewrite");
     let report = execute_workspace_replace(&plan);
     assert!(report.replaced_files.is_empty());
@@ -325,7 +325,7 @@ fn replace_execute_rejects_same_length_concurrent_modification() {
     );
 }
 
-/// 外部拖放复制成功后不得在目标目录残留 `.gmark-copy-*.tmp` 临时文件。
+/// After a successful external drop-copy, no `.gmark-copy-*.tmp` temporary files may remain in the target directory.
 #[test]
 fn external_copy_leaves_no_temp_artifacts() {
     let workspace = TempDir::new().expect("workspace");

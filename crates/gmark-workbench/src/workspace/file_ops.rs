@@ -1,12 +1,13 @@
 // @author kongweiguang
 
-//! 工作区安全文件操作（新建零字节文件/目录、重命名、移动、受控回收站删除）。
+//! Workplace security file operations (creating zero-byte files/directories, renaming, moving, and deleting via controlled reclaim).
 //!
-//! 关键工程约束：
-//! - 严格遵循 `AGENTS.md`：新建文件保持零内容（0 字节）；删除经注入的 `WorkspaceTrashPort`
-//!   在后台任务执行，测试中严禁触碰真实系统回收站；
-//! - 所有操作均在规范化工作区根目录边界内校验并拒绝符号链接逃逸；
-//! - 全 `PaneTree` 同步逻辑位于 `pane_sync.rs` 并由此模块统一重导出。
+//! Key engineering constraints:
+//! - Strictly follow `AGENTS.md`: New files should remain empty (0 bytes); Deleted
+//!   `WorkspaceTrashPort` injected into the system should be processed in background tasks. It is
+//!   strictly prohibited to touch the real system recycle bin during testing.
+//! - All operations are validated within the boundary of the canonical workspace, and symbolic link escapes are rejected.
+//! - The entire `PaneTree` synchronization logic is located at `pane_sync.rs`, and is unified and re-exported through this module.
 
 use std::fs;
 use std::io;
@@ -27,13 +28,13 @@ use super::paths::{
     path_identity_eq, path_identity_is_within, path_is_within, paths_match,
 };
 
-/// 回收站删除端口：生产壳注入平台回收站适配器，无头测试注入隔离目录端口而不触碰用户回收站。
+/// Reclaim port deletion: The production shell injects the platform reclaim adapter. Headless testing injects into the isolation directory port without affecting the user's reclaim station.
 pub trait WorkspaceTrashPort: Send + Sync {
-    /// 将已经过边界与符号链接校验的目标文件或目录移入回收站。
+    /// The target files or directories that have passed the validation and verification of symbolic links will be moved to the recycle bin.
     fn move_to_trash(&self, path: &Path) -> Result<()>;
 }
 
-/// 默认未配置回收站端口：显式报错，防止在缺少平台适配器时静默永久删除用户数据。
+/// No reclamation port is configured by default: an explicit error message will be displayed to prevent the silent permanent deletion of user data in case the platform adapter is missing.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UnconfiguredTrashPort;
 
@@ -46,7 +47,7 @@ impl WorkspaceTrashPort for UnconfiguredTrashPort {
     }
 }
 
-/// 隔离目录回收站端口：将待删除条目原子移动到指定隔离目录中，用于测试或沙箱环境。
+/// Isolated directory reclaim port: Move the entries to be deleted to the specified isolated directory for testing or sandbox environments.
 #[derive(Debug)]
 pub struct DirectoryTrashPort {
     trash_dir: PathBuf,
@@ -54,7 +55,7 @@ pub struct DirectoryTrashPort {
 }
 
 impl DirectoryTrashPort {
-    /// 构造基于指定隔离目录的回收站端口。
+    /// Create a reclamation port based on the specified isolation directory.
     #[must_use]
     pub fn new(trash_dir: PathBuf) -> Self {
         Self {
@@ -63,7 +64,7 @@ impl DirectoryTrashPort {
         }
     }
 
-    /// 返回隔离回收站目录路径。
+    /// Return the path to the isolated reclaim directory.
     #[must_use]
     pub fn trash_dir(&self) -> &Path {
         &self.trash_dir
@@ -94,14 +95,14 @@ impl WorkspaceTrashPort for DirectoryTrashPort {
     }
 }
 
-/// 工作区新建条目类型。
+/// New entry type in the workspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceCreateKind {
     File,
     Directory,
 }
 
-/// 经过边界与重名检查的新建计划；新建文件严格写入零字节。
+/// A new plan created after checking for boundary and duplicate names; the newly created file is strictly filled with zero bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceCreatePlan {
     pub root: PathBuf,
@@ -110,7 +111,7 @@ pub struct WorkspaceCreatePlan {
 }
 
 impl WorkspaceCreatePlan {
-    /// 执行原子新建：文件严格零字节（`create_new(true)`），目录调用 `create_dir`。
+    /// Atomic creation execution: The file is created with zero bytes (`create_new(true)`); directories are created using `create_dir`.
     pub fn execute(&self) -> Result<()> {
         let parent = self
             .path
@@ -123,7 +124,7 @@ impl WorkspaceCreatePlan {
         }
         match self.kind {
             WorkspaceCreateKind::File => {
-                // 严格遵守 AGENTS.md：新建文件保持零内容（0 字节），打开后首帧即可编辑。
+                // Strictly follow the rules defined in AGENTS.md: New files should contain zero bytes of content. Once opened, the first frame can be edited immediately.
                 let file = fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
@@ -140,7 +141,7 @@ impl WorkspaceCreatePlan {
         Ok(())
     }
 
-    /// 撤销新建：仅在文件仍保持零字节或目录仍为空且非符号链接时移除。
+    /// Undo creation: Only removes the file if it still contains zero bytes, or the directory is empty and not a symbolic link.
     pub fn undo(&self) -> Result<()> {
         let metadata = fs::symlink_metadata(&self.path)
             .with_context(|| format!("created path no longer exists: '{}'", self.path.display()))?;
@@ -167,7 +168,7 @@ impl WorkspaceCreatePlan {
     }
 }
 
-/// 规划工作区文件或目录新建操作。
+/// Plan the creation of files or directories in the workspace.
 pub fn plan_workspace_create(
     root: &Path,
     parent: &Path,
@@ -186,7 +187,7 @@ pub fn plan_workspace_create(
     Ok(WorkspaceCreatePlan { root, path, kind })
 }
 
-/// 经过边界检查的重命名或移动计划。
+/// Renaming or moving a plan that requires boundary checking.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceMovePlan {
     pub root: PathBuf,
@@ -195,7 +196,7 @@ pub struct WorkspaceMovePlan {
 }
 
 impl WorkspaceMovePlan {
-    /// 生成撤销用的反向移动计划。
+    /// Generate a reverse movement plan for undoing.
     #[must_use]
     pub fn reversed(&self) -> Self {
         Self {
@@ -205,10 +206,12 @@ impl WorkspaceMovePlan {
         }
     }
 
-    /// 执行磁盘重命名/移动，并在执行瞬间重新校验工作区根边界与目标状态。
+    /// Perform disk renaming/moving, and immediately after the operation, validate the root boundary of the workspace again.
     ///
-    /// 源与目标都要重新解析父目录并保持末级链接身份；普通文件使用硬链接实现绝不覆盖的原子落位，
-    /// Windows 大小写重命名则显式走 `rename`，避免 `path_identity_eq` 误判为目标已存在。
+    /// Both the source and target directories need to re-parse the parent directory and maintain
+    /// the final link status. For ordinary files, hard links are used to achieve an atomic
+    /// placement without overwriting. In Windows, uppercase naming conventions use `rename`
+    /// explicitly to avoid misjudgment that the target already exists.
     pub fn execute(&self) -> Result<()> {
         let canonical_root = fs::canonicalize(&self.root).with_context(|| {
             format!("failed to resolve workspace root '{}'", self.root.display())
@@ -268,8 +271,9 @@ impl WorkspaceMovePlan {
                 )
             });
         }
-        // 使用平台级原子不覆盖原语一次性移动文件或目录，消除 hard_link + remove_file
-        // 双步操作在并发保存下丢失新版本数据的窗口。
+        // Use platform-level atomic overwrite primitives to move files or directories in one step,
+        // eliminating the window where hard links and remove_file operations may cause loss of new
+        // version data during concurrent saving.
         match gmark_file_platform::rename_noreplace(&source, &destination) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -286,7 +290,7 @@ impl WorkspaceMovePlan {
     }
 }
 
-/// 规划同目录重命名操作（仅接受单个文件名组件，拒绝跨目录分隔符）。
+/// Planning and renaming of directories (only allows changes to a single file name component; cross-directory delimiters are not allowed).
 pub fn plan_workspace_rename(
     root: &Path,
     source: &Path,
@@ -301,7 +305,7 @@ pub fn plan_workspace_rename(
     plan_workspace_move(root, &normalized_source, &parent.join(trimmed))
 }
 
-/// 规划工作区范围内的文件/目录移动或重命名操作。
+/// Plan the movement or renaming of files/directories within the workspace.
 pub fn plan_workspace_move(
     root: &Path,
     source: &Path,
@@ -327,7 +331,7 @@ pub fn plan_workspace_move(
         .file_name()
         .ok_or_else(|| anyhow!("destination has no file name"))?;
     let destination = resolved_dest_parent.join(dest_name);
-    // Windows 大小写重命名会命中原目录项，只有路径身份相同且名称确实变化时才放行。
+    // In Windows, renaming a file will create a new entry in the directory. The rename operation is only allowed if both the path and the name of the file remain unchanged.
     let case_only_rename = is_windows_case_only_rename(&source, &destination);
     if destination.exists() && !case_only_rename {
         bail!("destination already exists: '{}'", destination.display());
@@ -342,7 +346,7 @@ pub fn plan_workspace_move(
     })
 }
 
-/// 经过符号链接与根目录边界检查的删除计划。
+/// A deletion plan that involves symbolic links and boundary checks for the root directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceDeletePlan {
     pub root: PathBuf,
@@ -351,7 +355,7 @@ pub struct WorkspaceDeletePlan {
 }
 
 impl WorkspaceDeletePlan {
-    /// 通过注入的 `WorkspaceTrashPort` 执行安全删除，执行前再次校验根目录边界与非符号链接约束。
+    /// Execute the secure deletion by injecting `WorkspaceTrashPort`; before execution, verify again whether the root directory boundary complies with the non-symbolic link constraints.
     pub fn execute(&self, trash: &dyn WorkspaceTrashPort) -> Result<()> {
         let root = normalize_workspace_path(&self.root);
         let path = canonicalize_parent_preserving_leaf(&self.path)?;
@@ -370,7 +374,7 @@ impl WorkspaceDeletePlan {
     }
 }
 
-/// 规划工作区删除操作：保留末级链接身份检测，并在文件消失前固定同步用的真实路径。
+/// Workplace deletion operation: Retains the last-level link identity detection and fixes the real path used for synchronization before the files are deleted.
 pub fn plan_workspace_delete(root: &Path, path: &Path) -> Result<WorkspaceDeletePlan> {
     let root = normalize_workspace_path(root);
     let resolved = canonicalize_parent_preserving_leaf(path)?;
@@ -393,12 +397,12 @@ pub fn plan_workspace_delete(root: &Path, path: &Path) -> Result<WorkspaceDelete
     })
 }
 
-/// 判断是否为 Windows 下仅大小写变化的重命名；完全相同的路径仍按已存在处理。
+/// It determines whether the renaming is a case-sensitive operation in Windows environment. If the path remains identical, it will still be treated as an existing file.
 fn is_windows_case_only_rename(source: &Path, destination: &Path) -> bool {
     cfg!(windows) && source != destination && path_identity_eq(source, destination)
 }
 
-/// 执行移动前的目标校验：目标必须不存在；大小写重命名仅允许指向同一个既有条目。
+/// Validate the target before execution: The target must not exist yet; case-sensitive renaming is only allowed for pointing to the same existing entry.
 fn ensure_move_destination_available(
     destination: &Path,
     source: &Path,

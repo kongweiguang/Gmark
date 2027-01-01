@@ -1,9 +1,10 @@
 // @author kongweiguang
 
-//! 桌面设置标签页（`SettingsView`）的宿主装配与单实例打开路由。
+//! The host of the Tab page (`SettingsView`) is equipped with a single-instance opening route.
 //!
-//! 将 `Ctrl+,`、应用菜单「偏好设置」与命令面板「打开设置」全部收口到
-//! `Workbench::open_or_focus_singleton_item("settings", ...)`，彻底取代旧独立弹窗。
+//! Combine `Ctrl+,`, the "Preferences" option in the application menu, and the "Open Settings"
+//! command panel into `Workbench::open_or_focus_singleton_item("settings", ...)`. This will
+//! completely replace the old separate pop-ups.
 
 use std::fs;
 use std::path::Path;
@@ -26,7 +27,7 @@ use crate::theme::{ThemeManager, sync_current_gpui_kit_theme};
 use crate::updater::UpdateCoordinator;
 use gmark_config::AppDirs;
 
-/// 在指定工作台窗口中打开或聚焦唯一的「设置」单实例标签页，并跳转到「插件与扩展」分组。
+/// Open or focus the only "Settings" tab in the specified workbench window, and navigate to the "Plugins and Extensions" section.
 pub(crate) fn open_plugins_settings_tab_in_workbench(
     wb: &mut Workbench,
     plugin_id: Option<String>,
@@ -62,7 +63,7 @@ pub(crate) fn open_plugins_settings_tab_in_workbench(
     Ok(())
 }
 
-/// 在指定工作台窗口中打开或聚焦唯一的「设置」单实例标签页。
+/// Open or focus the only "Settings" tab in the designated workbench window.
 pub(crate) fn open_settings_tab_in_workbench(
     wb: &mut Workbench,
     window: &mut Window,
@@ -86,7 +87,7 @@ pub(crate) fn open_settings_tab_in_workbench(
     Ok(())
 }
 
-/// 在当前活动工作台窗口（若无任何窗口则先新建空白工作台窗口）中打开或聚焦设置标签页。
+/// Open or focus the settings tab in the currently active workbench window (if there is no window, create a new blank workbench window first).
 pub(crate) fn open_settings_tab(cx: &mut App) -> Result<()> {
     let target = cx
         .active_window()
@@ -112,8 +113,11 @@ pub(crate) fn open_settings_tab(cx: &mut App) -> Result<()> {
         }) {
             Ok(result) => return result,
             Err(_) => {
-                // `Ctrl+,` 从窗口焦点树冒泡到全局 `cx.on_action` 时，当前窗口仍在调用栈借用中；
-                // 经 `cx.defer` 延后至退栈后立即在原工作台打开或聚焦单实例设置标签页。
+                // When `Ctrl+,` bubbles from the window focus tree to the global level, the current
+                // window is still in the state of borrowing resources. After being delayed by
+                // `cx.defer`, it will be opened on the original workbench or the focus will be set
+                // to a single instance, and the tab related to that instance will be displayed
+                // immediately after the stack is popped.
                 cx.defer(move |cx| {
                     let _ = window.update(cx, |wb, window, cx| {
                         window.activate_window();
@@ -137,7 +141,7 @@ pub(crate) fn open_settings_tab(cx: &mut App) -> Result<()> {
     Ok(())
 }
 
-/// 为设置页视图构造完整的桌面宿主回调集合（即时生效、原子落盘、主题/样式导入导出与插件目录）。
+/// To construct a complete set of host callbacks for page view settings (effective immediately, atomic persistence to disk, theme/style import/export, and plugin directories).
 pub(crate) fn build_settings_host_hooks(
     weak_wb: WeakEntity<Workbench>,
     cx: &App,
@@ -247,8 +251,10 @@ fn prompt_import_theme(
                 let result = AppDirs::from_system().and_then(|dirs| {
                     let themes_dir = dirs.themes_dir();
                     dirs.ensure_config_parent(&themes_dir.join(".gmark-themes-root"))?;
-                    // 优先经已打开的 SettingsView 导入，统一更新内存偏好、色板缓存、极性与防抖落盘，
-                    // 防止后续修改其他设置项时用旧快照静默回滚刚导入的主题。
+                    // It prefers to import from already opened SettingsView. This ensures that
+                    // memory preferences, palette cache, polarity, and debounce are updated
+                    // uniformly. This prevents silent rollback of the recently imported theme when
+                    // other settings are modified later.
                     if let Some(view) = weak_view.upgrade() {
                         let summary = view.update(cx, |settings, cx| {
                             settings.import_theme_from_path(&src, &themes_dir, cx)
@@ -364,7 +370,7 @@ fn prompt_import_style(
                 let result = AppDirs::from_system().and_then(|dirs| {
                     let styles_dir = dirs.styles_dir();
                     dirs.ensure_config_parent(&styles_dir.join(".gmark-styles-root"))?;
-                    // 优先回写已打开的 SettingsView，避免与防抖自动落盘快照失步。
+                    // Persist to disk the opened SettingsView first, to avoid missing snapshots due to debounce and automatic persist to disk.
                     if let Some(view) = weak_view.upgrade() {
                         let summary = view.update(cx, |settings, cx| {
                             settings.import_style_from_path(&src, &styles_dir, cx)

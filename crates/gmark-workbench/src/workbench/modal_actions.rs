@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 窗口级模态弹窗交互闭环实现：冲突解决、编码转换、拖放替换、表格插入/合并、资源标题、Mermaid 大图与导出取消。
+//! End-to-end interaction implementation of window-level modal pop-ups: conflict resolution, code conversion, drag-and-drop replacement, table insertion/merging, resource heading management, Mermaid large image display, and export cancellation.
 
 use std::path::PathBuf;
 
@@ -21,7 +21,7 @@ use crate::overlay::{
 use super::Workbench;
 use super::hooks::EncodingConfirmationBinding;
 
-/// 编码确认前复核结果：仅 Ready 允许推进保存，其余分支已刷新或关闭模态。
+/// Review results before encoding confirmation: Only branches that are in the "Ready" state can be saved. All other branches have been refreshed or their modal states have been changed.
 pub(super) enum EncodingConfirmationCheck {
     Ready {
         item: AnyPaneItem,
@@ -31,7 +31,7 @@ pub(super) enum EncodingConfirmationCheck {
     Invalid,
 }
 
-/// 构造中英文一致的目标变化提示，避免编码确认失效时误写其他文档。
+/// It is important to ensure that the prompts for target changes are consistent in both Chinese and English, thereby avoiding the risk of mistakenly modifying other documents during the coding process.
 pub(super) fn encoding_confirmation_notice(cx: &App, chinese: &str, english: &str) -> SharedString {
     if crate::i18n::is_chinese_strings(&current_i18n(cx)) {
         SharedString::from(chinese)
@@ -43,7 +43,7 @@ pub(super) fn encoding_confirmation_notice(cx: &App, chinese: &str, english: &st
 const MIN_TABLE_DIM: usize = 1;
 const MAX_TABLE_DIM: usize = 20;
 
-/// 旧式外部冲突弹窗可触发的动作，用于生成与按钮语义一致的中英文拒绝提示。
+/// In older versions, external conflict pop-ups could trigger certain actions. These pop-ups used both Chinese and English texts to provide feedback that was semantically consistent with the buttons themselves.
 #[derive(Clone, Copy)]
 enum ExternalConflictAction {
     Reload,
@@ -52,7 +52,7 @@ enum ExternalConflictAction {
 }
 
 impl ExternalConflictAction {
-    /// 按动作提供完整双语提示，避免把英文动作名拼进中文句式。
+    /// Provide complete bilingual descriptions for each action, avoiding using English action names in combination with Chinese phrases.
     fn unavailable_message(self, cx: &App) -> SharedString {
         match self {
             Self::Reload => encoding_confirmation_notice(
@@ -75,7 +75,7 @@ impl ExternalConflictAction {
 }
 
 impl Workbench {
-    /// 打开模态弹窗时同步初始化对应交互控件（如资源标题 `TextInput`、Mermaid SVG 预览源）。
+    /// When the modal window is opened, the corresponding interactive controls (such as resource title `TextInput`, Mermaid SVG preview source) are initialized simultaneously.
     pub(super) fn prepare_modal_aux_state(
         &mut self,
         modal: &ModalDialogState,
@@ -106,8 +106,10 @@ impl Workbench {
                 cx.subscribe(&input, move |this, _, event: &TextInputEvent, cx| {
                     match event {
                         TextInputEvent::Changed(_) => cx.notify(),
-                        // 单行输入框会消费 Tab 动作而不会冒泡到模态根键盘监听，
-                        // 这里把遍历意图交回统一模态焦点状态，在下一帧修正焦点。
+                        // The single-line input box will consume the Tab action without triggering
+                        // any modal keyboard notifications. Here, the intention for traversing is
+                        // returned to the unified modal focus state, and the focus is adjusted in
+                        // the next frame.
                         TextInputEvent::HostAction(TextInputHostAction::Tab) => {
                             this.overlays.request_modal_focus_cycle(false);
                             cx.notify();
@@ -148,7 +150,7 @@ impl Workbench {
         }
     }
 
-    /// 规范化插件经 `OverlayRequest::OpenCustomModal` 提交的语义弹窗类别。
+    /// The canonical plugin submits semantic pop-up categories through `OverlayRequest::OpenCustomModal`.
     pub(super) fn normalize_custom_modal(
         &self,
         kind: SharedString,
@@ -211,8 +213,10 @@ impl Workbench {
         }
     }
 
-    /// 解析旧式外部冲突弹窗绑定的稳定目标条目：文档 ID 与目标路径共同约束，
-    /// 找不到、路径与文档冲突或仅路径不唯一时返回 None，绝不回退到当前焦点项。
+    /// Parse the stable target entries bound to the old-style external conflict pop-up: The
+    /// document ID is constrained together with the target path. If it cannot be found, or the path
+    /// conflicts with the document, or the path is not unique, None will be returned. In no case
+    /// will the current focus item be dropped.
     fn resolve_external_conflict_target_item(
         &self,
         modal: &ExternalConflictModal,
@@ -268,7 +272,7 @@ impl Workbench {
         None
     }
 
-    /// 旧式冲突弹窗无法解析稳定目标时的安全拒绝提示，不向焦点项派发操作。
+    /// The old-style conflict pop-up cannot parse the security rejection message when a stable target is not available, and no action is performed on the focus item.
     fn refuse_missing_external_conflict_target(
         &mut self,
         action: ExternalConflictAction,
@@ -278,7 +282,7 @@ impl Workbench {
         self.push_notice(NoticeLevel::Error, message, cx);
     }
 
-    /// 外部文件冲突弹窗：「从磁盘重载」。
+    /// External file conflict message appears: "Load from disk".
     pub fn handle_external_conflict_reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let conflict = match self.overlays.modal() {
             Some(ModalDialogState::ExternalConflict(data)) => Some(data.clone()),
@@ -313,7 +317,7 @@ impl Workbench {
         }
     }
 
-    /// 外部文件冲突弹窗：「强制覆盖磁盘」。
+    /// External file conflict pop-up window: "Force overwriting of the disk".
     pub fn handle_external_conflict_overwrite(
         &mut self,
         window: &mut Window,
@@ -359,7 +363,7 @@ impl Workbench {
         }
     }
 
-    /// 外部文件冲突弹窗：「另存为…」。
+    /// External file conflict message box: "Save as..."
     pub fn handle_external_conflict_save_as(
         &mut self,
         window: &mut Window,
@@ -421,7 +425,7 @@ impl Workbench {
         }
     }
 
-    /// 非 UTF-8 编码转换弹窗：「转为 UTF-8 并保存」。
+    /// A pop-up window appears for non-UTF-8 encoding conversions: "Convert to UTF-8 and save."
     pub fn handle_encoding_convert_utf8(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_close.is_some() {
             let _ = self.confirm_close_encoding_conversion(
@@ -447,7 +451,7 @@ impl Workbench {
         }
     }
 
-    /// 非 UTF-8 编码转换弹窗：「保留原编码」。
+    /// A pop-up window appears for non-UTF-8 encoding conversions: "Keep the original encoding".
     pub fn handle_encoding_keep_original(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_close.is_some() {
             let _ = self.confirm_close_encoding_conversion(
@@ -471,10 +475,12 @@ impl Workbench {
         self.save_item_in_place_for_item(&item, Some(binding.target_path), false, window, cx);
     }
 
-    /// 宿主另存为命中非 UTF-8 门禁时打开编码确认，并将目标绑定到所选条目与新路径。
+    /// When the host saves the file under a gate that does not support UTF-8 encoding, it will prompt for confirmation of the encoding. The target file will then be bound to the selected entry and the new path.
     ///
-    /// 普通另存路径不同于当前文件路径，因此只冻结条目身份、源路径、目标路径与修订，
-    /// 确认后仍按该条目执行写入，不随焦点切换改写到其他窗格。
+    /// The default save path is different from the current file path. Therefore, only the entry ID,
+    /// source path, target path, and revision are frozen. After confirmation, the write operation
+    /// will still be performed on this entry, and the write location will not change when the focus
+    /// switches to another pane.
     pub fn open_encoding_confirmation_for_item(
         &mut self,
         item: AnyPaneItem,

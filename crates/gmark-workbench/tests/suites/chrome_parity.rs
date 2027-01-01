@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 原版 Chrome 100% 还原集成回归测试：
-//! 1. 极简标题栏（无居中标题/格式徽标/多余工具按钮）+ 拖拽策略 + 46px 原生 SVG 三键；
-//! 2. `GMark` 品牌词标展开/收起 + 按文件类型动态顶级菜单（Markdown/JSON/JSONL/CSV/TSV/SVG/Image/Text）+ 中文文案修复；
-//! 3. 左侧工作区无常驻顶栏与过滤框，顶边齐平展开；
-//! 4. 右侧文档导航栏 36px 顶栏对齐 + 按格式专属图标与标题（大纲/结构/列/文档信息）；
-//! 5. 右下角 15px 纯图标正方形模式选择器 + 带图标向上弹层 + 键盘导航；
-//! 6. 5 标签页及溢出多标签下活动 Tab 与关闭按钮完整可见不被裁切。
+//! Full restoration of integrated features in the original Chrome version during regression testing:
+//! 1. Simple heading bar (no centered title/formatting icons/excessively many tool buttons) + drag-and-drop functionality + 46px native SVG three-button interface;
+//! 2. `GMark` Brand terms can be expanded/collapsed. Additionally, dynamic top-level menus are provided based on file type (Markdown/JSON/JSONL/CSV/TSV/SVG/Image/Text). Also includes Chinese text correction efforts.
+//! 3. The workspace on the left side does not have a resident top bar or filter box; it expands with the top edge flush with the rest of the interface.
+//! 4. Right-side document navigation bar, with the top bar aligned at 36px, and icons and headings organized according to specific formats (outline/structure/list/document information).
+//! 5. In the bottom right corner, there is a 15px pure icon square mode selector, an upward popover with an icon, and keyboard navigation;
+//! 6. The 5 tabs and the active tab under the overflow multiple tabs are fully visible, without any cuts or reductions. The close button is also clearly visible.
 
 use crate::common;
 
@@ -31,7 +31,7 @@ use gpui::{AppContext as _, Decorations, Focusable as _, Modifiers, TestAppConte
 
 use common::{MockDocData, MockPaneItem, init_test_app};
 
-/// 应用词标和默认标题必须一致，同时保留各平台原有窗口控制策略。
+/// The applied word marks must be consistent with the default heading. At the same time, the original window control strategies of each platform should be retained.
 #[test]
 fn titlebar_platform_strategies_and_maximize_icons_match_original_main() {
     assert_eq!(gmark_workbench::chrome::titlebar::APP_BRAND_NAME, "Gmark");
@@ -87,7 +87,7 @@ fn titlebar_platform_strategies_and_maximize_icons_match_original_main() {
     );
 }
 
-/// 本地化标题与格式导航一起校验，防止界面语言切换时重新引入旧品牌拼写。
+/// Validate the localization of headings and format navigation together to prevent the reintroduction of old brand spelling when switching between interface languages.
 #[test]
 fn document_sidebar_headers_and_mode_pickers_match_every_format() {
     let zh = I18nStrings::zh_cn();
@@ -236,7 +236,7 @@ fn document_sidebar_headers_and_mode_pickers_match_every_format() {
     assert!(picker_entries(FormatId::OPEN_FAILURE, &all_four).is_empty());
 }
 
-/// 验证词标、动态菜单和工作区共用标题栏时仍保留原交互与布局。
+/// The verification word mark, dynamic menu, and workspace share the title bar, while maintaining the original interaction and layout.
 #[gpui::test]
 fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -268,7 +268,7 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(cx: &mu
     let sidebar = sidebar_out.expect("sidebar");
     vcx.simulate_resize(size(px(1280.0), px(800.0)));
 
-    // 依次打开 Markdown / JSON / JSONL / CSV / TSV / SVG / Image / Text，验证动态顶级菜单与右侧导航栏。
+    // Open Markdown, JSON, JSONL, CSV, TSV, SVG, Image, and Text respectively. Verify that the dynamic top-level menu and right-side navigation bar are functioning properly.
     let format_cases = [
         (
             FormatId::MARKDOWN,
@@ -345,7 +345,7 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(cx: &mu
         );
     }
 
-    // 校验极简标题栏几何：高度 34px、无更新时仅留设置齿轮按钮、46px 窗口三键、中间留白无多余标题/徽标。
+    // Validate the minimalist heading bar geometry: height 34px, only retaining the gear button when not updating, 46px for the three key areas of the window, with space left in the middle to avoid unnecessary headings/logo elements.
     let titlebar_bounds = vcx.debug_bounds("wb-titlebar").expect("titlebar bounds");
     assert_eq!(titlebar_bounds.size.height, px(WORKBENCH_TITLEBAR_HEIGHT));
     assert!(vcx.debug_bounds("wb-titlebar-drag").is_some());
@@ -366,7 +366,7 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(cx: &mu
         assert!(settings_bounds.right() <= close_bounds.left());
     }
 
-    // 校验点击 GMark 品牌词标收起与展开右侧一级菜单项。
+    // Validate by clicking on the GMark brand keyword to collapse or expand the secondary menu items on the right side.
     let brand_bounds = vcx
         .debug_bounds("wb-menubar-brand")
         .expect("brand wordmark bounds");
@@ -380,7 +380,7 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(cx: &mu
     assert!(menu_bar.read_with(vcx, |b, _| b.is_expanded()));
     assert!(vcx.debug_bounds("wb-menubar-trigger-0").is_some());
 
-    // 校验展开一级菜单后遮罩从 34px 标题栏下沿开始，不吞掉同栏其它菜单触发器的直接切换。
+    // The validate function expands the first-level menu, and the mask starts from the lower edge of the 34px title bar. It does not cover up the other menu triggers in the same column during the direct switching.
     let file_trigger = vcx
         .debug_bounds("wb-menubar-trigger-0")
         .expect("file trigger");
@@ -408,7 +408,7 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(cx: &mu
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(menu_bar.read_with(vcx, |b, _| b.open_menu_index()), None);
 
-    // 校验左侧工作区清爽布局：无常驻顶栏、无刷新按钮、无过滤框，直接从顶边齐平开始。
+    // Validate the clean layout of the left-side workspace: no resident top bar, no refresh button, no filter box. It starts with a flush design from the top edge.
     let ws_bounds = vcx
         .debug_bounds("wb-workspace-sidebar")
         .expect("workspace sidebar bounds");
@@ -420,7 +420,7 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(cx: &mu
     assert!(vcx.debug_bounds("wb-workspace-filter-input").is_none());
     assert!((ws_scroll.top() - ws_bounds.top()).abs() <= px(1.0));
 
-    // 切换工作区至搜索模式后直接呈现搜索框。
+    // After switching the workspace to search mode, a search box will be displayed directly.
     vcx.update(|_window, cx| {
         sidebar.update(cx, |s, cx| {
             s.set_active_tab(WorkspaceSidebarTab::Search, cx)
@@ -429,14 +429,14 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(cx: &mu
     vcx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(vcx.debug_bounds("wb-workspace-search-input").is_some());
 
-    // 校验右侧文档导航栏顶栏高度严格对齐 Tab 栏 36px，且信息模式非空。
+    // Ensure that the height of the top bar in the document navigation column on the right is strictly aligned with the Tab bar, which is 36px. Additionally, ensure that the information mode is not empty.
     let doc_header = vcx
         .debug_bounds("wb-outline-header")
         .expect("document sidebar header bounds");
     assert_eq!(doc_header.size.height, px(WORKBENCH_TAB_STRIP_HEIGHT));
     assert!(vcx.debug_bounds("wb-outline-row-info:name").is_some());
 
-    // 校验文件菜单的中文文案无中英混排、已去除冗余项，且关于菜单统一为 GMark。
+    // The Chinese text for the "validate" menu is now consistent in format, with no mixed use of Chinese and English words. Redundant items have been removed, and all menu items are referred to as "GMark".
     let file_items = menu_bar.read_with(vcx, |bar, _| bar.menus()[0].items.clone());
     assert!(file_items.iter().any(|item| matches!(
         item,
@@ -480,7 +480,7 @@ fn minimal_status_mode_button_popover_keyboard_nav_and_five_tabs_never_clip(
     });
     vcx.simulate_resize(size(px(900.0), px(640.0)));
 
-    // 1. 打开 5 个标签页，最后一个为活动标签 sample.json，验证其整体与关闭按钮均在视口内不被裁切。
+    // 1. Open 5 tabs. The last tab is named `sample.json`. Verify that both the entire tab and the close button are visible within the viewport, without any cropping.
     let tab_specs = [
         (
             "01-markdown-basics.md",
@@ -545,7 +545,7 @@ fn minimal_status_mode_button_popover_keyboard_nav_and_five_tabs_never_clip(
         "5th active tab ({active_tab_bounds:?}) and close button ({active_close_bounds:?}) must stay completely inside scroll viewport ({scroll_bounds:?})"
     );
 
-    // 2. 验证右下角模式按钮为正方形纯图标按钮（宽 == 高 == 状态栏高度），不平铺模式文字。
+    // 2. Verify that the mode button in the lower right corner is a square icon (width == height == status bar height), and the text in the non-horizontal mode is not displayed.
     let status_bounds = vcx
         .debug_bounds("wb-status-bar")
         .expect("status bar bounds");
@@ -558,7 +558,7 @@ fn minimal_status_mode_button_popover_keyboard_nav_and_five_tabs_never_clip(
         "mode switch button must be compact square icon button, got {mode_btn_bounds:?} in bar {status_bounds:?}"
     );
 
-    // 3. 打开模式选择浮层并验证带图标弹层与激活蓝勾，再用键盘 ↓ + Enter 切换至源码模式。
+    // 3. Select the overlay as the opening mode and verify that the popover with the icon is activated, along with the blue checkmark. Then, use the ↓ + Enter key to switch to the source mode.
     vcx.update(|window, cx| {
         wb.update(cx, |this, cx| {
             assert!(open_view_mode_picker(this, cx));
@@ -571,7 +571,7 @@ fn minimal_status_mode_button_popover_keyboard_nav_and_five_tabs_never_clip(
     assert!(vcx.debug_bounds("wb-status-picker-item-2").is_some());
     assert!(vcx.debug_bounds("wb-status-picker-check-0").is_some());
 
-    // 即使焦点位于会吞掉按键的子编辑器视图，capture_key_down 仍应先拦截 ↑/↓/Enter/Space/Esc。
+    // Even if the focus is on a sub-editor view that can swallow the key, capture_key_down should still intercept ↑/↓/Enter/Space/Esc first.
     json_item
         .state
         .lock()

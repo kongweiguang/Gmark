@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 窗口内自绘菜单栏：严格消费 `WorkbenchThemeTokens::material` 与当前焦点项能力。
+//! Custom menu bar within the window: strictly consumes `WorkbenchThemeTokens::material` and the current focus item.
 //!
-//! 用于 Windows/Linux 自绘顶栏与无头测试：
-//! - 菜单项可用性按 `CommandCapabilityRequirement` 与窗口运行态实时判定；
-//! - 打开菜单前记录原焦点句柄，关闭或激活菜单项前先恢复焦点再派发 `DocumentCommand` 或壳层动作，
-//!   彻底根治自绘菜单抢焦导致 `剪切/复制/粘贴/全选` 失效的 P0 缺陷；
-//! - 下拉面板采用 `SurfaceKind::Elevated` 不透明表面杜绝下方正文透字，无勾选态菜单不预留左侧勾选槽位。
+//! Used for drawing custom top bars and headless testing on Windows/Linux operating systems.
+//! - The availability of menu items is determined in real time based on `CommandCapabilityRequirement` and the current state of the window.
+//! - Record the previous focus handle before opening a menu, and restore focus before dispatching `DocumentCommand` or shell actions when closing or activating menu items,
+//!   fixing the P0 bug where custom menus stole focus and broke Cut/Copy/Paste/Select All;
+//! - The drop-down panel uses a `SurfaceKind::Elevated` opaque surface to prevent the text below from being visible. In the unselected menu state, no slot is reserved on the left side for selection.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -42,14 +42,14 @@ use crate::chrome::menu_bar_render::{
     render_brand_button, render_open_menu_dropdown, render_top_level_triggers,
 };
 
-/// 菜单栏壳层动作回调类型。
+/// Type of callback for shell menu bar actions.
 pub type MenuShellActionCallback =
     Arc<dyn Fn(ShellChromeAction, &mut Window, &mut App) + Send + Sync>;
 
-/// 为自绘菜单栏提供最近打开文件快照的宿主数据源。
+/// Provide the host data source of the snapshot of the most recently opened file for the custom menu bar.
 pub type RecentFilesProvider = Arc<dyn Fn(&App) -> Vec<PathBuf> + Send + Sync>;
 
-/// 自绘应用菜单栏 GPUI 实体视图。
+/// Custom-designed menu bar for GPUI entities.
 pub struct MenuBarView {
     workbench: WeakEntity<Workbench>,
     menus: Vec<TopLevelMenu>,
@@ -77,9 +77,9 @@ impl Focusable for MenuBarView {
 }
 
 impl MenuBarView {
-    /// 使用默认应用菜单结构（按当前 `I18nStrings` 初始化，并在每次渲染时实时同步运行态与焦点文档专属格式菜单）创建自绘菜单栏视图。
+    /// Create a custom menu bar view using the default application menu structure (initialized based on the current `I18nStrings`, and the state is synchronized with the focus document's exclusive format menu during each render).
     ///
-    /// 注意：构造期可能正处于 `Workbench` 初始化回调内部，严禁在此读取 `workbench.read(cx)` 造成重入。
+    /// Note: The construction phase may be currently within the initialization callback of `Workbench`. It is strictly prohibited to read `workbench.read(cx)` during this period, as it could lead to reentrancy.
     pub fn new(workbench: WeakEntity<Workbench>, cx: &mut Context<Self>) -> Self {
         let strings = current_i18n(cx);
         let menus = default_top_level_menus_localized(&strings);
@@ -88,7 +88,7 @@ impl MenuBarView {
         view
     }
 
-    /// 使用自定义菜单列表创建自绘菜单栏视图。
+    /// Create a custom menu bar view using a custom menu list.
     pub fn with_menus(
         workbench: WeakEntity<Workbench>,
         menus: Vec<TopLevelMenu>,
@@ -116,19 +116,19 @@ impl MenuBarView {
         }
     }
 
-    /// 返回当前菜单结构快照（供无头测试断言本地化、勾选态与能力门禁）。
+    /// Return the current menu structure snapshot (used for headless testing to assert localization, selected states, and gate access capabilities).
     #[must_use]
     pub fn menus(&self) -> &[TopLevelMenu] {
         &self.menus
     }
 
-    /// 返回 `GMark` 品牌词标右侧一级菜单项是否展开（默认展开）。
+    /// Return whether the secondary menu item on the right side of the `GMark` brand term is expanded or not (expanded by default).
     #[must_use]
     pub const fn is_expanded(&self) -> bool {
         self.menu_bar_expanded
     }
 
-    /// 点击 `GMark` 品牌词标切换右侧一级菜单项的展开/收起状态（无窗口上下文版本）。
+    /// Click on the `GMark` brand keyword to toggle the display/ concealment of the secondary menu items on the right side (available only in windowless versions).
     pub fn toggle_expanded(&mut self, cx: &mut Context<Self>) {
         self.menu_bar_expanded = !self.menu_bar_expanded;
         if !self.menu_bar_expanded {
@@ -140,7 +140,7 @@ impl MenuBarView {
         cx.notify();
     }
 
-    /// 点击 `GMark` 品牌词标切换展开/收起；若收起时有展开下拉或菜单栏持焦，则一并将焦点还原给原目标。
+    /// Click the `GMark` brand keyword to switch between expanding and collapsing the menu bar. If the menu bar remains focused when collapsing, the focus will be restored to the original target at the same time.
     pub fn toggle_expanded_with_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu_bar_expanded = !self.menu_bar_expanded;
         if !self.menu_bar_expanded {
@@ -156,24 +156,24 @@ impl MenuBarView {
         cx.notify();
     }
 
-    /// 注册壳层动作回调。
+    /// Register for shell action callbacks.
     pub fn set_on_shell_action(&mut self, callback: MenuShellActionCallback) {
         self.on_shell_action = Some(callback);
     }
 
-    /// 注册最近打开文件快照提供器，渲染默认菜单时自动同步「最近打开」子菜单。
+    /// Register the snapshot of the most recently opened file provider, so that the "Recently Opened" sub-menu is automatically synchronized when the render default menu is displayed.
     pub fn set_recent_files_provider(&mut self, provider: RecentFilesProvider) {
         self.recent_files_provider = Some(provider);
     }
 
-    /// 设置静态禁用插件集合（覆盖此前的动态 provider）并刷新菜单。
+    /// Set the static disabled plugin collection (overwriting the previous dynamic provider) and refresh the menu.
     pub fn set_disabled_plugins(&mut self, disabled: BTreeSet<String>, cx: &mut Context<Self>) {
         self.disabled_plugins = disabled;
         self.disabled_plugins_provider = None;
         cx.notify();
     }
 
-    /// 注册动态禁用插件查询回调，渲染默认菜单时实时抑制已禁用插件的格式菜单。
+    /// Register a callback for dynamic disabled plugin queries. When rendering the default menu, format menus of disabled plugins will be suppressed in real time.
     pub fn set_disabled_plugins_provider(
         &mut self,
         provider: crate::chrome::command_palette::DisabledPluginsProvider,
@@ -181,13 +181,13 @@ impl MenuBarView {
         self.disabled_plugins_provider = Some(provider);
     }
 
-    /// 返回当前挂载的最近文件快照提供器（供工作台空态欢迎页复用）。
+    /// Returns the nearest file snapshot provider that is currently mounted (used for the empty welcome page of the workbench).
     #[must_use]
     pub fn recent_files_provider(&self) -> Option<RecentFilesProvider> {
         self.recent_files_provider.clone()
     }
 
-    /// 读取当前最近打开文件列表快照。
+    /// Read the snapshot of the currently most recently opened files.
     #[must_use]
     pub fn recent_files(&self, cx: &App) -> Vec<PathBuf> {
         self.recent_files_provider
@@ -196,19 +196,19 @@ impl MenuBarView {
             .unwrap_or_default()
     }
 
-    /// 返回当前展开的一级菜单索引。
+    /// Returns the index of the current expanded primary menu.
     #[must_use]
     pub const fn open_menu_index(&self) -> Option<usize> {
         self.open_menu_index
     }
 
-    /// 返回当前展开的一级菜单稳定标识，供运行态菜单列表变动检测与测试断言使用。
+    /// Returns the stable identifier of the current expanded primary menu, which is used for testing and asserting changes in the running menu list.
     #[must_use]
     pub fn open_menu_id(&self) -> Option<&SharedString> {
         self.open_menu_id.as_ref()
     }
 
-    /// 返回当前展开的子菜单父条目索引。
+    /// Returns the index of the parent item in the currently expanded submenu.
     #[must_use]
     pub const fn open_submenu_index(&self) -> Option<usize> {
         self.open_submenu_index
@@ -222,7 +222,7 @@ impl MenuBarView {
         Rc::clone(&self.trigger_bounds)
     }
 
-    /// 在菜单栏接管焦点前记录原窗口焦点句柄：仅在菜单已展开时沿用既有句柄，从关闭态首次打开时始终重新捕获且绝不存入自身句柄。
+    /// Record the handle of the original window's focus before taking over the focus from the menu bar: Only use the existing handle when the menu is expanded. When the menu is first opened from a closed state, the focus will be re-captured and no self-handles will be stored.
     pub(super) fn capture_restore_focus(&mut self, window: &Window, cx: &App) {
         if self.open_menu_index.is_some() && self.restore_focus.is_some() {
             return;
@@ -241,7 +241,7 @@ impl MenuBarView {
         });
     }
 
-    /// 将焦点还原到打开菜单前的编辑器/输入框，若缺失则回退到当前焦点窗格项或工作台根句柄。
+    /// Restore the focus to the editor/input box before the menu was opened. If it is missing, revert to the current focus pane item or the root handle of the workbench.
     pub(super) fn restore_focus_to_target(&mut self, window: &mut Window, cx: &mut App) {
         let target = self.restore_focus.take().or_else(|| {
             self.workbench.upgrade().map(|wb| {
@@ -258,7 +258,7 @@ impl MenuBarView {
         }
     }
 
-    /// 展开或切换指定一级菜单（无窗口上下文版本，供纯状态单测调用）。
+    /// Expand or switch to the specified main menu (available in windowless versions, suitable for pure state-based testing).
     pub fn toggle_menu(&mut self, index: usize, cx: &mut Context<Self>) {
         if index >= self.menus.len() {
             return;
@@ -275,7 +275,7 @@ impl MenuBarView {
         cx.notify();
     }
 
-    /// 带焦点保存/还原的一级菜单切换（供鼠标点击顶栏触发按钮调用）。
+    /// Switch between primary menus with focus preservation/restoration (triggered by clicking the button in the top bar).
     pub fn toggle_menu_with_focus(
         &mut self,
         index: usize,
@@ -297,14 +297,14 @@ impl MenuBarView {
         }
     }
 
-    /// 展开或切换当前一级菜单内的指定子菜单项。
+    /// Expand or switch to the specified submenu item within the current main menu.
     pub fn toggle_submenu(&mut self, item_index: usize, cx: &mut Context<Self>) {
         self.open_submenu_index =
             (self.open_submenu_index != Some(item_index)).then_some(item_index);
         cx.notify();
     }
 
-    /// 悬停进入子菜单行时直接展开对应子菜单。
+    /// When hovering over a sub-menu item, the corresponding sub-menu will be directly displayed.
     pub fn open_submenu(&mut self, item_index: usize, cx: &mut Context<Self>) {
         if self.open_submenu_index != Some(item_index) {
             self.open_submenu_index = Some(item_index);
@@ -312,14 +312,14 @@ impl MenuBarView {
         }
     }
 
-    /// 悬停至普通菜单项时收起已展开的子菜单。
+    /// When hovering over a regular menu item, the expanded sub-menus will be hidden.
     pub fn close_submenu(&mut self, cx: &mut Context<Self>) {
         if self.open_submenu_index.take().is_some() {
             cx.notify();
         }
     }
 
-    /// 悬停切换已展开的一级菜单（仅当已有菜单展开时生效）。
+    /// Hover over the expanded primary menu item (only effective when there is already an expanded menu available).
     pub fn hover_switch_menu(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.open_menu_index.is_some()
             && self.open_menu_index != Some(index)
@@ -332,7 +332,7 @@ impl MenuBarView {
         }
     }
 
-    /// 关闭当前展开的下拉菜单与子菜单（无窗口上下文版本）。
+    /// Close the currently expanded drop-down menu and sub-menus (for windowless versions).
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
         let closed =
             self.open_menu_index.take().is_some() | self.open_submenu_index.take().is_some();
@@ -343,7 +343,7 @@ impl MenuBarView {
         }
     }
 
-    /// 关闭当前展开的下拉菜单与子菜单，并立即将焦点还原到原目标视图。
+    /// Close the currently expanded drop-down menu and sub-menus, and immediately restore the focus to the original target view.
     pub fn close_menu_with_focus_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let closed =
             self.open_menu_index.take().is_some() | self.open_submenu_index.take().is_some();
@@ -354,7 +354,7 @@ impl MenuBarView {
         }
     }
 
-    /// 按条目 ID 查找所在一级菜单内的下标（供测试与无障碍定位）。
+    /// Find the submenu item by its ID (for testing and easy navigation).
     #[must_use]
     pub fn find_item_index(&self, menu_index: usize, item_id: &str) -> Option<usize> {
         self.menus.get(menu_index)?.items.iter().position(|item| {
@@ -362,7 +362,7 @@ impl MenuBarView {
         })
     }
 
-    /// 查询指定菜单项（含子菜单项）在当前焦点窗格能力下是否可用。
+    /// Check whether the specified menu item (including sub-menu items) is available within the current focus pane.
     #[must_use]
     pub fn is_item_enabled(&self, menu_index: usize, item_id: &str, cx: &App) -> Option<bool> {
         let capabilities = self.focused_capabilities(cx);
@@ -370,7 +370,7 @@ impl MenuBarView {
         find_item_enabled_in(&menu.items, item_id, capabilities)
     }
 
-    /// 激活指定菜单项：若当前焦点能力不满足则忽略，否则关闭菜单、恢复焦点并经 `Workbench` 派发动作。
+    /// Activate the specified menu item: If the current focus capability does not meet the requirements, ignore it. Otherwise, close the menu, restore the focus, and perform the action specified by `Workbench`.
     pub fn activate_item(
         &mut self,
         menu_index: usize,
@@ -393,7 +393,7 @@ impl MenuBarView {
         self.execute_action_item(requirement, action, window, cx)
     }
 
-    /// 激活指定子菜单内的命令项。
+    /// Activates the command item within the specified submenu.
     pub fn activate_submenu_item(
         &mut self,
         menu_index: usize,
@@ -494,7 +494,7 @@ impl MenuBarView {
         }
     }
 
-    /// 仅在默认菜单构建输入发生变化时重建菜单树，避免每帧重复克隆配置与分配 5 棵一级菜单。
+    /// The menu tree is only recreated when there are changes to the input values in the default menu configuration. This prevents the need to clone the configuration and allocate 5 primary menus every frame.
     fn sync_default_menus(&mut self, cx: &App) -> bool {
         let i18n_manager = cx.try_global::<I18nManager>();
         let recent = self
@@ -556,9 +556,10 @@ impl MenuBarView {
         true
     }
 
-    /// 菜单树重建后按稳定 menu id 校验当前展开项；
-    /// 若后台格式或插件策略变动导致原菜单消失/移位，关闭下拉并在菜单栏仍持焦时恢复焦点到原目标，
-    /// 避免焦点滞留在已关闭的 MenuBarView 上（BUG-039）。
+    /// After the menu tree is rebuilt, validate the currently expanded items based on the stable
+    /// menu ID. If changes in the backend format or plugin policies cause the original menu to
+    /// disappear/move, close the dropdown and restore the focus to the original target when the
+    /// menu bar still has focus, to avoid keeping the focus on the closed MenuBarView (BUG-039).
     fn validate_open_menu_after_rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open_menu_changed = self.open_menu_index.is_some_and(|idx| {
             self.menus.get(idx).is_none_or(|menu| {

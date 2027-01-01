@@ -1,9 +1,10 @@
 // @author kongweiguang
 
-//! 工作区文件重命名、移动、删除后的全 `PaneTree` 同步器。
+//! After renaming, moving, or deleting files in the workspace, all `PaneTree` synchronizers will be updated accordingly.
 //!
-//! 遍历单轨 `PaneTree::all_tabs()`（不再依赖旧 `tabs.records`），对全部窗格内受影响的
-//! `AnyPaneItem` 精确同步路径变更或安全关闭已删除文件对应的干净标签。
+//! Traverse the single track `PaneTree::all_tabs()` (no longer relying on the old `tabs.records`),
+//! and precisely synchronize the path changes or safely close the clean labels of all affected
+//! `AnyPaneItem`s within the panes, as well as those files that have been deleted.
 
 use std::path::{Path, PathBuf};
 
@@ -21,7 +22,7 @@ pub use gmark_plugin_sdk::{
     build_path_renamed_command, parse_path_deleted_command, parse_path_renamed_command,
 };
 
-/// 跨文件替换落盘后对全 `PaneTree` 已打开标签的重载报告。
+/// Persist to disk the reloading report for all `PaneTree` tags that have been opened after the persist to disk operation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkspaceFilesReloadReport {
     pub reloaded_tabs: Vec<(PaneId, TabId)>,
@@ -29,7 +30,7 @@ pub struct WorkspaceFilesReloadReport {
     pub failed_tabs: Vec<(PaneId, TabId, String)>,
 }
 
-/// 全 `PaneTree` 受路径变更影响的标签记录。
+/// There are `PaneTree` tags whose paths have been changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AffectedPaneTab {
     pub pane_id: PaneId,
@@ -39,7 +40,7 @@ pub struct AffectedPaneTab {
     pub dirty: bool,
 }
 
-/// 路径变更（重命名/移动/删除）后全 `PaneTree` 同步结果。
+/// After the path is changed (renamed/moved/removed), all `PaneTree` synchronization results will be updated accordingly.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkspacePathSyncReport {
     pub affected_tabs: Vec<AffectedPaneTab>,
@@ -48,7 +49,7 @@ pub struct WorkspacePathSyncReport {
     pub blocked_tabs: Vec<(PaneId, TabId)>,
 }
 
-/// 计算路径在重命名/移动后的新磁盘路径（支持单文件或整棵子树）。
+/// The new disk path after the renaming/moving of the calculation path (supporting individual files or entire subtree paths).
 #[must_use]
 pub fn map_moved_path(path: &Path, source: &Path, destination: &Path) -> PathBuf {
     let norm_path = normalize_workspace_path(path);
@@ -71,7 +72,7 @@ pub fn map_moved_path(path: &Path, source: &Path, destination: &Path) -> PathBuf
     norm_path
 }
 
-/// 遍历整棵单轨 `PaneTree`，收集全部受 `target_path`（单文件或目录子树）影响的标签。
+/// Traverse the entire single-track structure `PaneTree`, and collect all tags that are affected by `target_path` (either as individual files or sub-directories).
 #[must_use]
 pub fn collect_affected_pane_tabs(
     pane_tree: &PaneTree,
@@ -94,7 +95,7 @@ pub fn collect_affected_pane_tabs(
         .collect()
 }
 
-/// 检查整棵 `PaneTree` 中是否存在受目标路径影响的脏文档。
+/// Check whether there are any dirty files in the entire `PaneTree` that could be affected by the target path.
 #[must_use]
 pub fn has_dirty_affected_pane_tabs(pane_tree: &PaneTree, target_path: &Path, cx: &App) -> bool {
     collect_affected_pane_tabs(pane_tree, target_path, cx)
@@ -102,7 +103,7 @@ pub fn has_dirty_affected_pane_tabs(pane_tree: &PaneTree, target_path: &Path, cx
         .any(|tab| tab.dirty)
 }
 
-/// 文件/目录重命名或移动后，遍历整棵 `PaneTree` 通知每一个受影响 `PaneItemHandle` 更新路径。
+/// After renaming or moving files/directories, the system will traverse the entire `PaneTree` structure and notify every affected `PaneItemHandle` of the updated paths.
 pub fn sync_pane_tree_path_renamed(
     workbench: &mut Workbench,
     from: &Path,
@@ -140,7 +141,7 @@ pub fn sync_pane_tree_path_renamed(
     report
 }
 
-/// 文件/目录删除后，遍历整棵 `PaneTree` 关闭受影响的干净标签并通知无法立即关闭的标签。
+/// After the files/directories are deleted, the entire `PaneTree` system is searched to identify all affected clean tags. Tags that cannot be closed immediately are notified accordingly.
 pub fn sync_pane_tree_path_deleted(
     workbench: &mut Workbench,
     deleted_path: &Path,
@@ -180,7 +181,7 @@ pub fn sync_pane_tree_path_deleted(
     report
 }
 
-/// 采集整棵 `PaneTree` 中全部绑定了磁盘路径的打开标签及其脏状态，供跨文件替换规划器隔离脏标签。
+/// All open tags associated with disk paths within `PaneTree` have been collected, along with their dirty status. This information can be used by the cross-file replacement planner to isolate dirty tags during the replacement process.
 #[must_use]
 pub fn collect_open_tab_replace_states(pane_tree: &PaneTree, cx: &App) -> Vec<OpenTabReplaceState> {
     pane_tree
@@ -196,9 +197,9 @@ pub fn collect_open_tab_replace_states(pane_tree: &PaneTree, cx: &App) -> Vec<Op
         .collect()
 }
 
-/// 跨文件替换落盘完成后，刷新 `PaneTree` 中所有命中 `paths` 且处于干净状态的打开标签。
+/// After persist to disk is completed, refresh all open tags that hit `paths` and are in a clean state within `PaneTree`.
 ///
-/// 脏标签绝不调用 `reload_from_disk`，防止覆盖用户未保存编辑。
+/// Dirty tags never call `reload_from_disk` to prevent overwriting edits that have not been saved by the user.
 pub fn sync_pane_tree_files_replaced(
     workbench: &mut Workbench,
     paths: &[PathBuf],

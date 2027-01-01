@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 真实内置插件跨格式原地切换与崩溃恢复端到端回归测试（T01–T04、T06、T11–T13、T16）。
+//! Realistic built-in plugins for cross-format switching and crash recovery, end-to-end regression testing (T01–T04, T06, T11–T13, T16).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,7 +29,7 @@ use crate::composition::DesktopComposition;
 use crate::i18n::I18nManager;
 use crate::preferences::EditorSettings;
 
-/// 构造隔离恢复目录与全部 7 个真实内置插件工厂的测试 `Workbench` 窗口，绝不污染系统恢复目录。
+/// The recovery directory is constructed independently, without contaminating the system's recovery directory with any of the 7 built-in plugin factories. `Workbench` windows are also tested in this context.
 fn open_isolated_real_workbench(
     cx: &mut TestAppContext,
 ) -> (
@@ -74,7 +74,7 @@ fn open_isolated_real_workbench(
     (dir, recovery_dir, win, wb)
 }
 
-/// 经临时 `SharedSourceDocument` 向共享文档注入文本，避免依赖插件视图私有编辑入口。
+/// Text has been injected into the shared document through the temporary `SharedSourceDocument` mechanism, thereby avoiding the need for proprietary editing interfaces based on plugins.
 fn replace_doc_text(
     handle: &gmark_document_runtime::DocumentHandle,
     range: std::ops::Range<u64>,
@@ -90,7 +90,7 @@ fn replace_doc_text(
     doc.replace_range(range, text).expect("replace text");
 }
 
-/// 经临时 `SharedSourceDocument` 执行 Undo 并返回是否实际撤销了一步。
+/// After being executed by the temporary `SharedSourceDocument`, the undo operation is performed, and it is determined whether the step has actually been undone.
 fn undo_doc(handle: &gmark_document_runtime::DocumentHandle) -> bool {
     let doc = SharedSourceDocument::from_handle(
         handle.clone(),
@@ -102,7 +102,7 @@ fn undo_doc(handle: &gmark_document_runtime::DocumentHandle) -> bool {
     doc.undo().expect("undo")
 }
 
-/// 轮询等待后台恢复日志落盘满足指定条件，避免固定 sleep 造成脆弱测试。
+/// Wait for the background to restore log persistence to disk and meet specified conditions, to avoid fragile testing caused by constant sleep.
 fn wait_for_recovery_doc(
     recovery_dir: &PathBuf,
     predicate: impl Fn(&gmark_document_runtime::RecoveredResidentDocument) -> bool,
@@ -123,14 +123,14 @@ fn wait_for_recovery_doc(
     }
 }
 
-/// T01/T02/T03/T13：空草稿与含 Unicode 内容跨全部真实插件切换后保持零注入、编码、脏状态与撤销连续。
+/// T01/T02/T03/T13: Empty drafts and content containing Unicode can be switched between all real plugins without any injection, encoding, or dirty states occurring, and the undo operation continues as well.
 #[gpui::test]
 async fn real_plugins_switch_empty_and_dirty_untitled_documents_losslessly(
     cx: &mut TestAppContext,
 ) {
     let (_dir, _recovery_dir, win, wb) = open_isolated_real_workbench(cx);
 
-    // T01: 空 Markdown -> JSON -> SVG -> Typst -> CSV -> TSV -> JSONL -> PlainText -> Markdown。
+    // T01: Empty Markdown format -> JSON format -> SVG format -> Typst format -> CSV format -> TSV format -> JSONL format -> PlainText format -> Markdown format.
     cx.update(|cx| {
         win.update(cx, |_, window, cx| {
             wb.update(cx, |wb, cx| {
@@ -175,7 +175,7 @@ async fn real_plugins_switch_empty_and_dirty_untitled_documents_losslessly(
         .expect("update window");
     });
 
-    // T02/T03/T13: 写入 Unicode + JSON，切换 JSON -> CSV -> SVG (Preview) -> Typst -> Markdown，再 Undo 回到干净态。
+    // T02/T03/T13: Write data in Unicode and JSON format. You can switch between JSON, CSV, SVG formats (with preview functionality). Additionally, you can use Typst and Markdown formats. Finally, revert back to the initial clean state by using the undo function.
     let payload = "{\"name\":\"你好\",\"ok\":true}\n";
     cx.update(|cx| {
         win.update(cx, |_, window, cx| {
@@ -226,7 +226,7 @@ async fn real_plugins_switch_empty_and_dirty_untitled_documents_losslessly(
         .expect("update window");
     });
 
-    // 等 GPUI 清空 dropped_entity_ids 并真正执行旧视图 Drop 后，确认租约数仍为 1 且新视图恢复链路未关闭。
+    // Wait for the GPUI to clear the `dropped_entity_ids` list, and ensure that the old view is actually deleted. Then, confirm that the number of leases remains 1, and that the link to the new view is still active.
     cx.run_until_parked();
     let post_drop_text = "after deferred drop\n";
     cx.update(|cx| {
@@ -254,7 +254,7 @@ async fn real_plugins_switch_empty_and_dirty_untitled_documents_losslessly(
     assert_eq!(post_doc.format_id.as_deref(), Some("json"));
 }
 
-/// T04/T11：三窗格共享同一未命名草稿时同步切换（保留 TabId/固定态/独立选区），并验证 Rust -> YAML 扩展名。
+/// T04/T11: Synchronize switching when three panes share the same unnamed draft (retaining TabId/static state/independent selection), and verify the extension from Rust to YAML.
 #[gpui::test]
 async fn real_plugins_sync_three_split_panes_and_source_language_extensions(
     cx: &mut TestAppContext,
@@ -339,7 +339,7 @@ async fn real_plugins_sync_three_split_panes_and_source_language_extensions(
                     Some(8)
                 );
 
-                // 诊断: 打印每次切换后的 lease_count。
+                // Diagnosis: Print the value of lease_count after each switch.
                 assert_eq!(
                     wb.dispatch_document_command(
                         DocumentCommand::SetUntitledTarget(UntitledTarget::SourceLanguage(
@@ -373,7 +373,7 @@ async fn real_plugins_sync_three_split_panes_and_source_language_extensions(
     });
 }
 
-/// T06/T16：真实 Markdown 编辑后立即切 Rust -> 崩溃恢复日志回放 -> `build_recovered_item` 还原精确格式与手动语言。
+/// T06/T16: After making changes to the Markdown format, immediately switch to the Rust format. Then, replay the crash recovery logs. Finally, restore the precise format and manual language settings using `build_recovered_item`.
 #[gpui::test]
 async fn real_recovery_round_trips_rebound_format_and_source_language(cx: &mut TestAppContext) {
     let (_dir, recovery_dir, win, wb) = open_isolated_real_workbench(cx);
@@ -453,7 +453,7 @@ async fn real_recovery_round_trips_rebound_format_and_source_language(cx: &mut T
     });
 }
 
-/// T12：已落盘复合文档（JSON/Typst/SVG/Markdown）保持静态语言标签并拒绝 `SetSourceLanguage`。
+/// T12: Composite documents (JSON/Typst/SVG/Markdown) that have been persisted to disk will retain static language tags and `SetSourceLanguage` will be rejected.
 #[gpui::test]
 async fn saved_composite_files_keep_static_language_control(cx: &mut TestAppContext) {
     let (dir, _recovery_dir, win, wb) = open_isolated_real_workbench(cx);
@@ -514,7 +514,7 @@ async fn saved_composite_files_keep_static_language_control(cx: &mut TestAppCont
     });
 }
 
-/// 回归：真实插件 `Rust -> Plain Text` 必须切回规范 `"text"`、建议 `.txt` 并在恢复回放后保持纯文本。
+/// Regression: The actual plugin `Rust -> Plain Text` must be returned to the standard state `"text"`. It is recommended to use `.txt`, and keep it in plain text after restoring playback.
 #[gpui::test]
 async fn real_plugins_rust_to_plain_text_save_as_txt_and_recovery_replay(cx: &mut TestAppContext) {
     let (_dir, recovery_dir, win, wb) = open_isolated_real_workbench(cx);
@@ -614,7 +614,7 @@ async fn real_plugins_rust_to_plain_text_save_as_txt_and_recovery_replay(cx: &mu
     });
 }
 
-/// 回归：含 shebang 的纯文本在用户显式选择自动检测出的语言（Python）后必须锁定 `manual = true` 以建议 `.py`。
+/// Regression: Plain text containing shebang must be locked with `manual = true` after the language (Python) is explicitly selected by the user. This is to suggest `.py`.
 #[gpui::test]
 async fn real_plugins_explicit_shebang_language_marks_manual_for_save_as(cx: &mut TestAppContext) {
     let (_dir, _recovery_dir, win, wb) = open_isolated_real_workbench(cx);
@@ -636,7 +636,7 @@ async fn real_plugins_explicit_shebang_language_marks_manual_for_save_as(cx: &mu
                     ),
                     CommandDispatchResult::Handled
                 );
-                // 若要模拟打开时自动检测 Python，再显式选 Python，此处经 apply_source_language_without_recovery(..., false) 还原自动态。
+                // If you want to simulate the process of automatically detecting Python when the application is opened, and then explicitly selecting Python as the language to use, you can restore the automatic mode by using apply_source_language_without_recovery(..., false).
                 let cur = wb.pane_tree().focused_item().unwrap();
                 assert_eq!(
                     cur.apply_source_language_without_recovery("python", false, window, cx),

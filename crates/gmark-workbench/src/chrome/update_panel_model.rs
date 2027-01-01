@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! 更新进度浮层的纯视图状态模型、动作枚举与本地化展示文案构造。
+//! Update the overlay's pure view state model, action enumeration, and localized display text construction.
 
 use gmark_ui::i18n::I18nStrings;
 use gpui::SharedString;
 
-/// 更新浮层用户动作枚举。
+/// Update the enumeration of overlay user actions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdatePanelAction {
     Download,
@@ -19,7 +19,7 @@ pub enum UpdatePanelAction {
     Dismiss,
 }
 
-/// 更新进度浮层的纯视图状态模型。
+/// Update the pure view state model of the overlay.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum UpdatePanelState {
     #[default]
@@ -70,13 +70,13 @@ pub enum UpdatePanelState {
 }
 
 impl UpdatePanelState {
-    /// 返回更新浮层当前是否应当展示。
+    /// Returns whether the overlay should be displayed currently.
     #[must_use]
     pub const fn is_visible(&self) -> bool {
         !matches!(self, Self::Hidden)
     }
 
-    /// 返回当前状态是否为无下载/安装待决动作的纯信息提示，允许在超时后自动柔和消退。
+    /// Returns a pure informational message indicating whether the current state involves no download/installation actions to be performed. This message can automatically fade away after a timeout occurs.
     #[must_use]
     pub const fn is_auto_dismissible(&self) -> bool {
         matches!(
@@ -85,7 +85,7 @@ impl UpdatePanelState {
         )
     }
 
-    /// 返回当前是否存在可用、进行中或待重启安装的更新状态（供顶栏更新图标语义圆点指示）。
+    /// Returns information about whether there are any available updates that are currently being processed or require restarting. This information is used to indicate the status of updates in the top bar, using semantic dots for visualization purposes.
     #[must_use]
     pub const fn has_pending_update(&self) -> bool {
         matches!(
@@ -99,10 +99,12 @@ impl UpdatePanelState {
         )
     }
 
-    /// 返回顶栏右侧是否应按需渲染更新快捷图标。
+    /// Determine whether to render and update the shortcut icons on the right side of the top bar as needed.
     ///
-    /// 仅在存在可用更新、下载/校验/安装阶段或可重试/可手动下载的失败态时显示；
-    /// 空闲、后台检查中、已是最新或不可操作的错误态一律隐藏，避免顶栏常驻噪点。
+    /// It is only displayed when there are available updates, download/validate/install stages, or
+    /// when the process fails and can be retried or downloaded manually. Errors that indicate being
+    /// idle, under background check, already up-to-date, or not operable are hidden to avoid
+    /// clutter in the top bar.
     #[must_use]
     pub const fn shows_titlebar_button(&self) -> bool {
         matches!(
@@ -124,7 +126,7 @@ impl UpdatePanelState {
         )
     }
 
-    /// 返回顶栏更新按钮的语义化悬停提示文案；隐藏态返回 `None`。
+    /// Return the semantically rich hover tooltip for the top-bar update button; in hidden state, return to `None`.
     #[must_use]
     pub fn titlebar_tooltip(&self, strings: &I18nStrings) -> Option<SharedString> {
         let sh = &strings.shell;
@@ -185,7 +187,7 @@ impl UpdatePanelState {
         }
     }
 
-    /// 返回当前状态的按钮槽位可用性 `(has_secondary, has_primary)`。
+    /// The button slot with the current status is available: `(has_secondary, has_primary)`.
     #[must_use]
     pub const fn button_slots(&self) -> (bool, bool) {
         match self {
@@ -216,7 +218,7 @@ pub(super) struct UpdatePresentation {
     pub(super) secondary: Option<(&'static str, SharedString, UpdatePanelAction)>,
 }
 
-/// 按当前 `I18nStrings` 构造更新浮层的本地化标题、详情、进度与主次按钮文案。
+/// Update the localized heading, details, progress, and primary button texts of the overlay according to the current `I18nStrings`.
 pub(super) fn build_presentation(
     state: &UpdatePanelState,
     strings: &I18nStrings,

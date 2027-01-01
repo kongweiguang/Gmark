@@ -30,7 +30,7 @@ fn item(
     MenuItem::action(name, action)
 }
 
-/// 原生菜单与自绘顶栏使用相同的品牌拼写，并保持各平台的命令语义。
+/// Native menus and the self-drawn menu bar use the same brand spelling, keeping per-platform command semantics.
 #[cfg(test)]
 pub(super) fn build_menus(
     theme_manager: &ThemeManager,
@@ -46,8 +46,8 @@ pub(super) fn build_menus(
     )
 }
 
-/// 按当前焦点文档上下文构造原生系统菜单；macOS 在「视图」与「窗口」之间按需插入
-/// 与自绘顶栏共享单一事实源的动态格式专属菜单（Markdown/Typst/PDF/JSON/CSV/SVG 等）。
+/// Build the native system menu per the currently focused document context; on macOS insert, as needed, between View and Window
+/// the dynamic format-specific menu sharing a single source of truth with the self-drawn menu bar (Markdown/Typst/PDF/JSON/CSV/SVG, etc.).
 pub(super) fn build_menus_with_context(
     _theme_manager: &ThemeManager,
     i18n_manager: &I18nManager,
@@ -393,7 +393,7 @@ pub(super) fn build_menus_with_context(
         } else {
             ("Window", "Minimize", "Zoom")
         };
-        // macOS AppKit 会自动注入全屏幕与窗口列表，此处仅保留 Minimize / Zoom。
+        // macOS AppKit automatically injects full-screen and the window list; only Minimize / Zoom are kept here.
         menus.push(Menu {
             name: window_name.into(),
             disabled: false,
@@ -475,7 +475,7 @@ pub(crate) fn install_menus(cx: &mut App) {
     install_menus_with_recent_files(cx, recent_files);
 }
 
-/// 用后台读取完成的历史快照重建菜单，避免菜单动作再次同步访问配置目录。
+/// Rebuild menus from the background-read history snapshot, avoiding menu actions accessing the config directory synchronously again.
 pub(crate) fn install_menus_with_recent_files(cx: &mut App, recent_files: Vec<PathBuf>) {
     if cx.try_global::<AppMenuState>().is_none() {
         cx.set_global(AppMenuState::default());
@@ -496,8 +496,8 @@ pub(crate) fn install_menus_with_recent_files(cx: &mut App, recent_files: Vec<Pa
     }
 }
 
-/// 在 macOS 上单飞防抖地安排原生顶栏菜单同步；同帧多次 `Workbench` 状态通知合并为一次延迟检查，
-/// 非 macOS 平台为空操作。
+/// Schedule native menu-bar syncing on macOS single-flight debounced; multiple `Workbench` state notifications in the same frame merge into one delayed check,
+/// a no-op on non-macOS platforms.
 pub(crate) fn schedule_native_menu_sync(cx: &mut App) {
     #[cfg(target_os = "macos")]
     {
