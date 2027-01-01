@@ -12,7 +12,7 @@
 2. **主角与主动作**：编辑区文档内容是绝对主角，阅读与连续编辑是唯一主动作；侧栏、Tab 栏、状态栏、块操作控件、列表标号和辅助浮层一律降对比、降饱和，退居背景。
 3. **基线与偏离**：沿用桌面编辑器成熟布局（左侧导航 + 顶部连续 Tab + 居中正文 + 底部精简状态栏）与 Apple/Zed 的克制实色层次；偏离“高饱和纯黑/纯白 IDE 默认值”，采用**纸墨低疲劳对比度（11:1–14:1）**与**结构退后、语义精准**的出版物渲染体系。
 4. **方向**：**Paper & Ink（纸墨秩序）**——以极柔和的实色明度阶梯区分空间，以精准且克制的语义色承载链接、行内代码、高亮、Callout 与代码语法，零装饰性卡片和无意义玻璃泛滥。
-5. **字体、色彩、主视觉**：正文采用系统无衬线混排（16px / 行高 1.6），代码与源码采用等宽字体（15px）；默认提供原生的 **Paper & Ink** 调色板（浅色柔纸 `#FAF9F6` + 炭墨 `#24272B` + 钴蓝 `#2563EB` + 暖砖红行内代码 `#B23A1C`；深色柔石墨 `#1E2026` + 月白 `#DCE1EA` + 天蓝链接 `#6CB4FF` + 柔杏行内代码 `#F0B27A`），同时保留并校准 `Xcode`、`Fleet`、`Obsidian`、`Claude` 四套经典调色板；主视觉就是干净、有呼吸感的 Markdown 文档流本身。
+5. **字体、色彩、主视觉**：正文采用系统无衬线混排（16px / 行高 1.6），代码与源码采用等宽字体（15px）；默认提供第一方专属 **Gmark** 调色板（晴雾宣纸浅色 `#FCFCFD` + 深墨 `#18202C` + 钴蓝 `#2B6CE6` + 浅蓝胶囊行内代码 `#EEF2FA`/`#3749B8`；星夜石板深色 `#161A23` + 月霜 `#E2E8F2` + 亮蔚蓝链接 `#5C9DFF` + 主按钮 `#3574F0`），同时保留并校准 `Paper`、`Xcode`、`Fleet`、`Obsidian`、`Claude` 五套经典调色板（共 6 家族 / 12 主题）；主视觉就是干净、有呼吸感的 Markdown 文档流本身。
 6. **动效与状态**：控件反馈即时、克制（遵循 `reduced_motion`、`reduced_transparency`、`high_contrast` 三项无障碍偏好）；清晰区分默认、悬停、键盘焦点、选中、禁用、已完成（任务列表）与错误态，状态变化不抖动、不改盒尺寸。
 
 ---
@@ -64,11 +64,12 @@
 
 ---
 
-## 四、内置调色板规范（5 套 × 深/浅 = 10 主题）
+## 四、内置调色板规范（6 套 × 深/浅 = 12 主题）
 
 | 调色板 | 定位 | 浅色编辑底 / 正文 / 强调 | 深色编辑底 / 正文 / 强调(按钮) / 链接 |
 | :--- | :--- | :--- | :--- |
-| **Paper（默认）** | GMark 原生纸墨出版感，长文最护眼 | `#FAF9F6` / `#24272B` / `#2563EB` | `#1E2026` / `#DCE1EA` / `#2563EB` / `#6CB4FF` |
+| **Gmark（默认）** | GMark 第一方专属调色板（晴雾宣纸 / 星夜石板），品牌钴蓝与高耐看层级 | `#FCFCFD` / `#18202C` / `#2B6CE6` | `#161A23` / `#E2E8F2` / `#3574F0` / `#5C9DFF` |
+| **Paper** | 纸墨出版感（Warm Paper / Soft Graphite），长文最护眼 | `#FAF9F6` / `#24272B` / `#2563EB` | `#1E2026` / `#DCE1EA` / `#2563EB` / `#6CB4FF` |
 | **Xcode** | Apple 生态经典冷灰蓝 | `#FFFFFF` / `#000000` / `#007AFF` | `#292A30` / `#FFFFFF` / `#0A84FF` / `#52A9FF` |
 | **Fleet** | JetBrains 冷靛蓝工程感 | `#FFFFFF` / `#181818` / `#726CF9` | `#18191B` / `#E0E1E4` / `#726CF9` / `#87C3FF` |
 | **Obsidian** | 经典中性灰 + 紫罗兰知识库感 | `#FFFFFF` / `#222222` / `#9873F7` | `#1E1E1E` / `#DADADA` / `#8A5CF5` / `#A68AF9` |
@@ -81,11 +82,11 @@
 1. **WCAG 对比度护栏**：
    * 正文 `text_default` on `editor_background` ≥ `7.0:1`（AAA 级舒适阅读）
    * 链接 `text_link` on `editor_background` ≥ `4.5:1`（AA 级）
-   * 主按钮 `workbench.text_inverse` on `workbench.accent` ≥ `3.8:1`（大字重按钮清晰可读，Paper ≥ `4.5:1`）
+   * 主按钮 `workbench.text_inverse` on `workbench.accent` ≥ `3.8:1`（大字重按钮清晰可读，Gmark / Paper ≥ `4.5:1`）
    * 行内代码 `inline_code_text` on `inline_code_bg` ≥ `4.5:1`
    * 代码语法高亮（除注释外的全部核心语法类）on `code_bg` ≥ `4.0:1`
    * 查找当前活跃命中叠加底色（`find_match_active_bg` over `editor_background`）与正文 `text_default` 对比度 ≥ `4.5:1`，且 `find_match_bg` / `find_match_active_bg` / `selection` 三者互异
    * 深色主题透明媒体棋盘双色块对纯黑描边 ≥ `4.5:1`、对纯白描边 ≥ `3.0:1`
 2. **表面分层护栏**：所有内置深/浅主题均满足 `tab_strip_background != workbench.editor_surface`。
 3. **无障碍闭环护栏**：`reduced_transparency` 与 `high_contrast` 必须作用于所有浮层材质（含 Tooltip、偏好设置、图片缩放工具栏与文档宿主菜单）。
-4. **序列化向后兼容**：新增 Token（`inline_code_bg`, `inline_code_text`, `highlight_bg`, `list_marker`, `task_checked_text`, `active_line_bg`, `find_match_bg`, `find_match_active_bg`, `media_backdrop_light`, `media_backdrop_dark`, `media_backdrop_border`）在旧主题 JSON 反序列化时均提供安全派生默认值，旧用户 TOML 配置中的 `xcode` / `fleet` / `obsidian` / `claude` 100% 保持原选择。
+4. **序列化向后兼容**：新增 Token（`inline_code_bg`, `inline_code_text`, `highlight_bg`, `list_marker`, `task_checked_text`, `active_line_bg`, `find_match_bg`, `find_match_active_bg`, `media_backdrop_light`, `media_backdrop_dark`, `media_backdrop_border`）在旧主题 JSON 反序列化时均提供安全派生默认值，旧用户 TOML 配置中的 `paper` / `xcode` / `fleet` / `obsidian` / `claude` 100% 保持原选择。

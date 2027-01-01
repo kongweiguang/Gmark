@@ -312,11 +312,21 @@ sudo xattr -rd com.apple.quarantine /Applications/gmark.app
 
 ## 从源码构建
 
-准备 Rust 1.98.0 和当前平台的 GPUI 构建依赖，然后运行：
+准备 Rust 1.100.0（由 `rust-toolchain.toml` 锁定）和当前平台的 GPUI 构建依赖，然后运行：
 
 ```text
 cargo build --release --locked
 ```
+
+常用质量与测试命令：
+
+```text
+cargo run -p xtask -- quality
+cargo check --workspace --all-targets --all-features --locked
+cargo test --workspace --all-features --locked -j 2 -- --test-threads=2
+```
+
+本地英文拼写检查默认使用内置的零 ML 精简词典（不编入 `harper-core` / `burn` ML 栈）。如需启用 Harper 后端，可为 `gmark-infrastructure` 显式开启可选 feature `spellcheck-harper`（`-p gmark-infrastructure --features spellcheck-harper`）。
 
 可执行文件默认位于 `target/release`。命令行可接收一个或多个文件或文件夹路径，支持 `--help`、`--version` 和 `--detach`。从源码运行 PDF 阅读器时，可用 `GMARK_PDFIUM_PATH` 指定 PDFium 动态库。平台依赖和打包步骤见 [构建工作流](.github/workflows/build-release.yml)。
 
