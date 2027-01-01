@@ -2,21 +2,43 @@
 
 use super::*;
 
+/// Result of attempting to flush one detached failed recovery context.
+///
+/// Keeping `AlreadyInProgress` distinct from `Failed` ensures a concurrent exit
+/// check never overwrites or replaces a real sticky disk error with a transient
+/// lock-contention message.
+enum DetachedRetryOutcome {
+    Done,
+    AlreadyInProgress,
+    Failed(String),
+}
+
 /// Persist to disk for each task that has been detached from the closed context; use the internal state of the poisoned lock to avoid missing any payloads that haven't been persisted to disk.
-fn try_run_detached_retry(entry: &Mutex<Option<WorkerContext>>) -> Result<(), String> {
+fn try_run_detached_retry(entry: &Mutex<Option<WorkerContext>>) -> DetachedRetryOutcome {
     let mut guard = match entry.try_lock() {
         Ok(guard) => guard,
         Err(std::sync::TryLockError::WouldBlock) => {
-            return Err("detached recovery retry is already in progress".to_owned());
+            return DetachedRetryOutcome::AlreadyInProgress;
         }
         Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
     };
     let Some(context) = guard.as_mut() else {
-        return Ok(());
+        return DetachedRetryOutcome::Done;
     };
-    context.retry_detached_failed()?;
+    if let Err(error) = context.retry_detached_failed() {
+        return DetachedRetryOutcome::Failed(error);
+    }
     *guard = None;
-    Ok(())
+    DetachedRetryOutcome::Done
+}
+
+/// Returns the recorded sticky detached retry error, falling back to the transient contention message only when none exists.
+fn existing_or_in_progress_error() -> String {
+    let (state, _) = detached_shutdown_state();
+    lock_unpoisoned(state)
+        .error
+        .clone()
+        .unwrap_or_else(|| "detached recovery retry is already in progress".to_owned())
 }
 
 /// Perform bounded retries for failed recovery tasks retained for already closed documents. The
@@ -46,14 +68,14 @@ pub(in super::super) fn retry_detached_recovery_shutdowns(timeout: Duration) -> 
         let already_done = match entry.try_lock() {
             Ok(guard) => guard.is_none(),
             Err(std::sync::TryLockError::WouldBlock) => {
-                return Err("detached recovery retry is already in progress".to_owned());
+                return Err(existing_or_in_progress_error());
             }
             Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner().is_none(),
         };
         if already_done {
             continue;
         }
-        let (ack_tx, ack_rx) = mpsc::sync_channel::<Result<(), String>>(1);
+        let (ack_tx, ack_rx) = mpsc::sync_channel::<DetachedRetryOutcome>(1);
         let worker_entry = Arc::clone(entry);
         thread::Builder::new()
             .name("gmark-detached-recovery-retry".to_owned())
@@ -74,9 +96,15 @@ pub(in super::super) fn retry_detached_recovery_shutdowns(timeout: Duration) -> 
                 return Err(error);
             }
         };
-        if let Err(error) = result {
-            mark_detached_retry_error(error.clone());
-            return Err(error);
+        match result {
+            DetachedRetryOutcome::Done => {}
+            DetachedRetryOutcome::AlreadyInProgress => {
+                return Err(existing_or_in_progress_error());
+            }
+            DetachedRetryOutcome::Failed(error) => {
+                mark_detached_retry_error(error.clone());
+                return Err(error);
+            }
         }
     }
     let (state, _) = detached_shutdown_state();

@@ -54,8 +54,11 @@ fn open_disk_as_untitled(
 ) -> TestResult<super::SharedResidentOpen> {
     let policy = LoadingPolicy::default();
     let probe = crate::app::document_service::probe_document_with_policy(path, policy)?;
-    let opened =
-        gmark_session::io::document_io::read_resident_text_from_probe(path, &probe, policy.effective_limits())?;
+    let opened = gmark_session::io::document_io::read_resident_text_from_probe(
+        path,
+        &probe,
+        policy.effective_limits(),
+    )?;
     let resident = ResidentMarkdownSource::from_opened(path, opened);
     Ok(service.open_untitled(Some(DocumentId::new()), resident)?)
 }
