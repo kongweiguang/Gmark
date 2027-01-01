@@ -17,7 +17,7 @@ pub(crate) fn build_structured_menu_contribution(
     cx: &App,
 ) -> DocumentMenuContribution {
     let strings = current_i18n(cx);
-    let zh = strings.menu_file == "文件";
+    let zh = crate::i18n::is_chinese(cx);
     let mode_disabled = !caps.supports_view_modes;
     let export_sel_disabled = !caps.exportable_selection;
 

@@ -5,10 +5,10 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use gmark_config::ResolvedVisualPreferences;
-use gmark_json_graph::{
+use crate::json_graph_model::{
     JsonGraphField, JsonGraphItemId, JsonGraphNode, JsonGraphSnapshot, JsonValueKind,
 };
+use gmark_config::ResolvedVisualPreferences;
 use gmark_plugin_source::SharedSourceDocument;
 use gmark_ui::text::text_input_host;
 use gmark_ui::theme::{SurfaceKind, ThemeColors};

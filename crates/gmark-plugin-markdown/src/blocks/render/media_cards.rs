@@ -104,7 +104,7 @@ impl Block {
     ) -> AnyElement {
         let wb = &theme.colors.workbench;
         let typo = &theme.markdown_style.typography;
-        let ui = crate::i18n_writing::writing_strings(cx);
+        let ui = crate::i18n::writing_strings(cx);
         let label = if runtime.alt.trim().is_empty() {
             image_display_filename(&runtime.src)
         } else {

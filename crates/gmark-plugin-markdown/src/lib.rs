@@ -20,7 +20,6 @@ pub mod assets;
 pub mod blocks;
 pub mod find_replace;
 pub mod i18n;
-pub use i18n as i18n_writing;
 pub mod link_completion;
 pub mod markdown;
 pub mod math_edit;

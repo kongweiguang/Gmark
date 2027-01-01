@@ -33,8 +33,7 @@ pub fn is_chinese_language_id(language_id: &str) -> bool {
 #[must_use]
 pub fn is_chinese(cx: &App) -> bool {
     if let Some(manager) = cx.try_global::<I18nManager>() {
-        return is_chinese_language_id(manager.current_language_id())
-            || manager.strings().menu_file == "文件";
+        return is_chinese_language_id(manager.current_language_id());
     }
     false
 }

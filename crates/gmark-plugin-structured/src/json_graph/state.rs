@@ -9,11 +9,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+use crate::json_graph_model::{JsonGraphItemId, JsonGraphNode, JsonGraphSnapshot};
 use gmark_document_core::{
     DerivedProjectionProvider as _, DerivedProjectionRequest, DocumentSnapshot,
     ProjectionCancellation, ProjectionError,
 };
-use gmark_json_graph::{JsonGraphItemId, JsonGraphNode, JsonGraphSnapshot};
 use gmark_ui::text::{TextInput, TextInputOptions, TextInputSlot};
 use gmark_ui::theme::ThemeManager;
 use gpui::{App, AppContext as _, Bounds, Entity, Pixels, SharedString, prelude::*, px, svg};

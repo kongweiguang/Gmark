@@ -44,7 +44,7 @@ pub(super) fn render_builtin_slash_row(
     command: EditingCommandId,
     style: SlashRowStyle<'_>,
     strings: &I18nStrings,
-    ui: crate::i18n_writing::WritingUiStrings,
+    ui: crate::i18n::WritingUiStrings,
     cx: &mut Context<Block>,
 ) -> AnyElement {
     let SlashRowStyle {

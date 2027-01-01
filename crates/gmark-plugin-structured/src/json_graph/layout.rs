@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use gmark_json_graph::{JsonGraphItemId, JsonGraphProjection};
+use crate::json_graph_model::{JsonGraphItemId, JsonGraphProjection};
 
 pub use super::camera::{
     edge_intersects_viewport, fit_camera, node_intersects_viewport, zoom_camera_around_point,

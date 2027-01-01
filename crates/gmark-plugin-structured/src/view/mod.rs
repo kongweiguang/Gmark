@@ -24,9 +24,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::json_graph_model::DEFAULT_JSON_GRAPH_ITEM_LIMIT;
 use anyhow::Result;
 use gmark_document_core::{DocumentBackendKind, DocumentFormat, FormatId};
-use gmark_json_graph::DEFAULT_JSON_GRAPH_ITEM_LIMIT;
 use gmark_paged_document::{
     FileIdentity, OpenProbe, OpenStrategy, ProbeOptions, SearchCancellation,
 };

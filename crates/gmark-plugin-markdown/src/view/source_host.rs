@@ -83,7 +83,16 @@ pub(super) fn build_embedded_source_surface(
         SharedSourceDocument::new_untitled(FormatId::MARKDOWN, "")
             .map(|(doc, _)| doc)
             .unwrap_or_else(|err| {
-                unreachable!("resident untitled SharedSourceDocument cannot fail: {err}")
+                eprintln!(
+                    "gmark-plugin-markdown: failed to allocate fallback untitled SharedSourceDocument: {err}"
+                );
+                let fallback_lease = document.handle().lease();
+                SharedSourceDocument::detached_from_handle(
+                    document.handle(),
+                    fallback_lease,
+                    DocumentViewInstanceId::new(),
+                    FormatId::MARKDOWN,
+                )
             })
     });
     let source_config = SourceSurfaceConfig {

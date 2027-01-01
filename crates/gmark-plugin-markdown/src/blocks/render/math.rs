@@ -13,15 +13,15 @@ fn preview_key(source: &str, parameters: impl Hash) -> u64 {
     hasher.finish()
 }
 
-pub(super) const MATH_PALETTE_WIDTH: f32 = 440.0;
+pub(super) const MATH_PALETTE_WIDTH: f32 = 520.0;
 pub(super) const MATH_PALETTE_GAP: f32 = 8.0;
 pub(super) const MATH_PALETTE_VIEWPORT_INSET: f32 = 8.0;
 pub(super) const MATH_FORMULA_ANCHOR_HEIGHT: f32 = 56.0;
 pub(super) const MATH_PALETTE_CONTROL_RADIUS: f32 = 6.0;
 
 fn effective_math_palette_width(viewport: Size<Pixels>) -> f32 {
-    let viewport_width = f32::from(viewport.width).max(240.0);
-    MATH_PALETTE_WIDTH.min((viewport_width - 2.0 * MATH_PALETTE_VIEWPORT_INSET).max(240.0))
+    let viewport_width = f32::from(viewport.width).max(320.0);
+    MATH_PALETTE_WIDTH.min((viewport_width - 32.0).max(320.0))
 }
 
 fn math_palette_panel_height(is_inline: bool) -> f32 {
@@ -546,5 +546,30 @@ impl Block {
             ));
         }
         container.child(rendered).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn effective_math_palette_width_expands_to_520_and_clamps() {
+        assert_eq!(
+            effective_math_palette_width(size(px(1280.0), px(800.0))),
+            520.0
+        );
+        assert_eq!(
+            effective_math_palette_width(size(px(552.0), px(800.0))),
+            520.0
+        );
+        assert_eq!(
+            effective_math_palette_width(size(px(480.0), px(800.0))),
+            448.0
+        );
+        assert_eq!(
+            effective_math_palette_width(size(px(300.0), px(800.0))),
+            320.0
+        );
     }
 }

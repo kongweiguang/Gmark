@@ -16,6 +16,7 @@
 
 pub mod i18n;
 pub mod json_graph;
+pub mod json_graph_model;
 pub mod json_lines;
 mod menu;
 pub mod plugin;

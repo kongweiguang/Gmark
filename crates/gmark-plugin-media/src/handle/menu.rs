@@ -19,7 +19,7 @@ pub(super) fn build_media_menu_contribution(
     cx: &App,
 ) -> Option<DocumentMenuContribution> {
     let strings = current_i18n(cx);
-    let zh = strings.menu_file == "文件";
+    let zh = crate::i18n::current_locale(cx).is_zh();
     match kind {
         MediaPaneItemKind::OpenFailure(_) => None,
         MediaPaneItemKind::Svg(_) | MediaPaneItemKind::SvgDocument { .. } => {

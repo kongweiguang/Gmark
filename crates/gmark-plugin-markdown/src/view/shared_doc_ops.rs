@@ -413,7 +413,7 @@ pub fn build_markdown_session_for_path(
     }
     let runtime_identity = FileIdentity::from(&source_identity);
     let utf8_source = prepared.source();
-    let len = utf8_source.identity()?.len;
+    let len = utf8_source.logical_len();
     let bytes = utf8_source.read_range(0, len)?;
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| anyhow::anyhow!("prepared markdown source is not valid UTF-8"))?;

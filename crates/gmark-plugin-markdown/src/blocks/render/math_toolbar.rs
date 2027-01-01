@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 440px 宽幅双模同屏公式浮动面板：顶栏模式标签 + 完成/关闭、4 分类定高符号栏与常驻 LaTeX 源码框。
+//! 520px 宽幅双模同屏公式浮动面板：顶栏模式标签 + 完成/关闭、4 分类定高符号栏与常驻 LaTeX 源码框。
 
 use std::collections::HashMap;
 
@@ -365,7 +365,7 @@ fn palette_items(tab: MathToolbarTab) -> &'static [PaletteEntry] {
 }
 
 impl Block {
-    /// 渲染 440px 宽幅双模同屏公式面板：始终同时保留 2D 图形与 LaTeX 源码输入。
+    /// 渲染 520px 宽幅双模同屏公式面板：始终同时保留 2D 图形与 LaTeX 源码输入。
     pub(super) fn render_math_structure_toolbar(
         &mut self,
         theme: &Theme,

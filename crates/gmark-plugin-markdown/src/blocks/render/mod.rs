@@ -428,8 +428,7 @@ mod html_text_flow;
 mod inline_find;
 mod inline_media;
 mod inline_runs;
-mod inline_runs_readonly;
-pub(crate) use inline_runs_readonly::{
+pub(crate) use inline_runs::{
     ReadonlyInlineRenderContext, render_readonly_inline_tree_runs_with_context,
 };
 mod math;

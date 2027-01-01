@@ -953,3 +953,7 @@ impl Block {
         element.into_any_element()
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/blocks/render/inline_runs.rs"]
+mod tests;

@@ -55,7 +55,7 @@ impl Block {
         let d = &theme.dimensions;
         let typo = &theme.markdown_style.typography;
         let strings = cx.global::<gmark_ui::i18n::I18nManager>().strings();
-        let ui = crate::i18n_writing::writing_strings(cx);
+        let ui = crate::i18n::writing_strings(cx);
         let kind_icon = media_icon_path(media_kind);
         let kind_label = match media_kind {
             StandardMediaKind::Image => ui.media_kind_image.to_owned(),

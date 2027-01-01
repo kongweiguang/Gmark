@@ -2,7 +2,7 @@
 
 //! Locale-aware UI strings for the JSON Graph subdomain and Structured Inspector.
 
-use gmark_json_graph::JsonValueKind;
+use crate::json_graph_model::JsonValueKind;
 use gpui::{App, SharedString};
 
 use super::{current_strings, is_chinese, pick, pick_str};
