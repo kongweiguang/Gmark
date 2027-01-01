@@ -48,92 +48,7 @@ const PRIVACY_POLICY_URL: &str = "https://github.com/kongweiguang/gmark";
 /// 自绘菜单和命令面板只消费语义图标 ID；原生菜单仍完全交给平台绘制。
 #[cfg(test)]
 pub(crate) fn menu_action_icon(action: &dyn Action) -> Option<&'static str> {
-    let action = action.as_any();
-    if action.is::<NewTab>() || action.is::<NewWindow>() {
-        Some("icon/ui/plus.svg")
-    } else if action.is::<ReopenClosedTab>() || action.is::<CheckForUpdates>() {
-        Some("icon/ui/refresh.svg")
-    } else if action.is::<CloseTab>() || action.is::<CloseWindow>() {
-        Some("icon/ui/close.svg")
-    } else if action.is::<OpenFile>()
-        || action.is::<OpenSafeSource>()
-        || action.is::<OpenRecentFile>()
-        || action.is::<NoRecentFiles>()
-    {
-        Some("icon/ui/files.svg")
-    } else if action.is::<OpenFolder>() || action.is::<OpenCrashReports>() {
-        Some("icon/workspace/folder.svg")
-    } else if action.is::<OpenPreferences>() {
-        Some("icon/ui/sliders.svg")
-    } else if action.is::<SaveDocument>() || action.is::<SaveDocumentAs>() {
-        Some("icon/ui/save.svg")
-    } else if action.is::<QuitApplication>() {
-        Some("icon/ui/power.svg")
-    } else if action.is::<Undo>() {
-        Some("icon/ui/undo.svg")
-    } else if action.is::<Redo>() {
-        Some("icon/ui/redo.svg")
-    } else if action.is::<Cut>() {
-        Some("icon/ui/scissors.svg")
-    } else if action.is::<Copy>() || action.is::<CopyAsMarkdown>() || action.is::<DuplicateLine>() {
-        Some("icon/ui/copy.svg")
-    } else if action.is::<DeleteLine>() {
-        Some("icon/ui/trash.svg")
-    } else if action.is::<MoveLineUp>() {
-        Some("icon/ui/arrow-up.svg")
-    } else if action.is::<MoveLineDown>() {
-        Some("icon/ui/arrow-down.svg")
-    } else if action.is::<Paste>() || action.is::<PasteAsPlainText>() {
-        Some("icon/ui/clipboard.svg")
-    } else if action.is::<SelectAll>() {
-        Some("icon/ui/check.svg")
-    } else if action.is::<FindInDocument>()
-        || action.is::<ReplaceInDocument>()
-        || action.is::<FindNext>()
-        || action.is::<FindPrevious>()
-    {
-        Some("icon/ui/search.svg")
-    } else if action.is::<QuickOpen>() {
-        Some("icon/ui/files.svg")
-    } else if action.is::<CommandPalette>() {
-        Some("icon/ui/search.svg")
-    } else if action.is::<PreviousTab>() {
-        Some("icon/ui/arrow-left.svg")
-    } else if action.is::<NextTab>() {
-        Some("icon/ui/arrow-right.svg")
-    } else if action.is::<ToggleViewMode>() {
-        Some("icon/ui/live.svg")
-    } else if action.is::<NormalizeLineEndingsLf>()
-        || action.is::<NormalizeLineEndingsCrLf>()
-        || action.is::<NormalizeLineEndingsCr>()
-    {
-        Some("icon/ui/source.svg")
-    } else if action.is::<ExportHtml>()
-        || action.is::<ExportImage>()
-        || action.is::<ExportMarkdown>()
-        || action.is::<ExportPdf>()
-        || action.is::<ExportSelection>()
-        || action.is::<ExportTypst>()
-        || action.is::<ExportSvg>()
-    {
-        Some("icon/ui/file-output.svg")
-    } else if action.is::<SelectLanguage>()
-        || action.is::<AddLanguageConfig>()
-        || action.is::<InstallCliTool>()
-        || action.is::<UninstallCliTool>()
-    {
-        Some("icon/ui/keyboard.svg")
-    } else if action.is::<ToggleWorkspace>() {
-        Some("icon/ui/panel-left.svg")
-    } else if action.is::<ToggleFocusMode>() || action.is::<ToggleTypewriterMode>() {
-        Some("icon/ui/type.svg")
-    } else if action.is::<OpenPrivacyPolicy>() {
-        Some("icon/ui/shield.svg")
-    } else if action.is::<ShowAbout>() {
-        Some("icon/ui/info.svg")
-    } else {
-        None
-    }
+    command_catalog::action_icon(action)
 }
 
 /// Global app-menu state for platform menu lifecycle hooks.
@@ -154,6 +69,7 @@ impl Global for AppMenuState {}
 
 mod cli_support;
 mod cli_tool;
+mod command_catalog;
 mod command_support;
 mod dispatch;
 mod file_prompts;
@@ -186,10 +102,12 @@ pub(crate) use recent::{
 };
 
 pub(crate) use cli_tool::{install_cli_tool, uninstall_cli_tool};
+#[cfg(test)]
+pub(crate) use dispatch::continue_pending_quit;
 use dispatch::dispatch_global_menu_action;
 pub(crate) use dispatch::request_quit_application;
 pub(crate) use dispatch::{
-    abort_pending_quit, continue_pending_quit, dispatch_menu_action,
+    abort_pending_quit, continue_pending_quit_for_window, dispatch_menu_action,
     reopen_closed_tab_on_workbench, request_update_quit_application,
 };
 #[cfg(test)]

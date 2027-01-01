@@ -538,7 +538,11 @@ impl PaneTree {
     }
 
     /// 关闭指定非根叶子并将剩余标签合并至相邻边界叶子。
+    ///
+    /// - 仅当关闭的是当前焦点窗格时才将焦点迁至相邻目标窗格，避免关闭后台窗格时抢夺焦点（BUG-022）。
+    /// - 合并时通过 [`Self::close_pane_with_cx`] 可额外执行共享文档去重。
     pub fn close_pane(&mut self, pane_id: PaneId) -> Result<PaneId, PaneError> {
+        let was_focused = self.focused_pane == pane_id;
         let path = find_path(&self.root, pane_id).ok_or(PaneError::PaneNotFound(pane_id))?;
         if path.is_empty() {
             return Err(PaneError::CannotCloseLastPane);
@@ -565,9 +569,66 @@ impl PaneTree {
                 target_leaf.active_tab = Some(active);
             }
         }
-        self.focused_pane = target;
+        if was_focused {
+            self.focused_pane = target;
+        }
         self.bump_topology_revision();
         Ok(target)
+    }
+
+    /// 关闭指定非根叶子并合并剩余标签至相邻目标叶子，严格维护“每窗格唯一共享文档”不变量（BUG-022）。
+    ///
+    /// 若目标窗格已持有相同 `shared_document_id` 的视图，跳过重复合并并保留目标窗格现有视图，
+    /// 通过返回的被丢弃条目列表交由调用方释放租约或清理状态；仅关闭焦点窗格时迁移焦点。
+    pub fn close_pane_dedup(
+        &mut self,
+        pane_id: PaneId,
+        cx: &App,
+    ) -> Result<(PaneId, Vec<PaneTabEntry>), PaneError> {
+        let was_focused = self.focused_pane == pane_id;
+        let path = find_path(&self.root, pane_id).ok_or(PaneError::PaneNotFound(pane_id))?;
+        if path.is_empty() {
+            return Err(PaneError::CannotCloseLastPane);
+        }
+        let removed = self
+            .panes
+            .remove(&pane_id)
+            .ok_or(PaneError::PaneNotFound(pane_id))?;
+        let parent_path = &path[..path.len() - 1];
+        let source_is_first = !path[path.len() - 1];
+        let (root, target) = collapse_branch(
+            std::mem::replace(&mut self.root, PaneNode::Leaf(pane_id)),
+            parent_path,
+            source_is_first,
+        );
+        self.root = root;
+        let mut duplicates = Vec::new();
+        if let Some(target_leaf) = self.panes.get_mut(&target) {
+            let mut existing_docs: std::collections::HashSet<_> = target_leaf
+                .tabs()
+                .iter()
+                .filter_map(|entry| entry.item.shared_document_id(cx))
+                .collect();
+            for entry in removed.tabs {
+                if let Some(doc_id) = entry.item.shared_document_id(cx)
+                    && !existing_docs.insert(doc_id)
+                {
+                    duplicates.push(entry);
+                    continue;
+                }
+                target_leaf.push_tab(entry, false);
+            }
+            if let Some(active) = removed.active_tab
+                && target_leaf.tab(active).is_some()
+            {
+                target_leaf.active_tab = Some(active);
+            }
+        }
+        if was_focused {
+            self.focused_pane = target;
+        }
+        self.bump_topology_revision();
+        Ok((target, duplicates))
     }
 
     fn collapse_empty_leaf(&mut self, pane_id: PaneId) -> Option<PaneId> {

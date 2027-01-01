@@ -117,7 +117,7 @@ fn register_window_cleanup(
 }
 
 /// Retains a window observer only until that window's cleanup runs.
-fn register_window_subscription(
+pub(super) fn register_window_subscription(
     window_id: gpui::WindowId,
     subscription: gpui::Subscription,
     cx: &mut App,
@@ -402,14 +402,16 @@ pub(super) fn build_external_drop_handler(
 }
 
 /// 安装基于 `AutoSaveEligibility` 的 `AfterDelay` 静默防抖自动保存调度器。
+///
+/// 使用单槽 `Option<gpui::Task<()>>` 覆盖防抖，避免每次 `cx.notify()`（打字/滚动/悬停）
+/// 都通过 `spawn().detach()` 堆积数百个并发定时器。
 pub(super) fn install_auto_save_observer(
     workbench: &Entity<Workbench>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let generation = Rc::new(RefCell::new(0_u64));
     let weak_wb = workbench.downgrade();
-    let gen_ref = Rc::clone(&generation);
+    let debounce_task: Rc<RefCell<Option<gpui::Task<()>>>> = Rc::new(RefCell::new(None));
 
     window
         .observe(workbench, cx, move |wb, window, cx| {
@@ -430,26 +432,18 @@ pub(super) fn install_auto_save_observer(
                         })
                 });
             if !has_eligible {
+                // 取消已排队的过期防抖定时器，避免干净状态下无谓唤醒。
+                let _ = debounce_task.borrow_mut().take();
                 return;
             }
-            let next_gen = {
-                let mut g = gen_ref.borrow_mut();
-                *g = g.wrapping_add(1);
-                *g
-            };
             let task_wb = weak_wb.clone();
-            let task_gen = Rc::clone(&gen_ref);
-            window
-                .spawn(cx, async move |cx| {
-                    cx.background_executor().timer(AUTO_SAVE_IDLE_DELAY).await;
-                    let _ = cx.update(|window, cx| {
-                        if *task_gen.borrow() != next_gen {
-                            return;
-                        }
-                        run_auto_save_pass(&task_wb, window, cx);
-                    });
-                })
-                .detach();
+            let task = window.spawn(cx, async move |cx| {
+                cx.background_executor().timer(AUTO_SAVE_IDLE_DELAY).await;
+                let _ = cx.update(|window, cx| {
+                    run_auto_save_pass(&task_wb, window, cx);
+                });
+            });
+            *debounce_task.borrow_mut() = Some(task);
         })
         .detach();
 }
@@ -736,7 +730,7 @@ pub(super) fn install_window_observers(
                 window.remove_window();
                 crate::app_menu::schedule_native_menu_sync(cx);
                 if crate::app_menu::QuitCoordinator::is_pending(cx) {
-                    crate::app_menu::continue_pending_quit(cx);
+                    crate::app_menu::continue_pending_quit_for_window(window_id, cx);
                 }
             }
             WorkbenchEvent::WindowCloseAborted => {

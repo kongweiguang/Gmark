@@ -115,6 +115,7 @@ impl AccessibilityBridge {
         let (wake_tx, wake_rx) = futures::channel::mpsc::unbounded();
 
         let activation_state = Arc::clone(&state);
+        let activation_wake = wake_tx.clone();
         let action_queue = Arc::clone(&actions);
         let deactivation_state = Arc::clone(&state);
         let callbacks = gpui::A11yCallbacks {
@@ -137,6 +138,10 @@ impl AccessibilityBridge {
                         }
                     }
                 };
+                if snapshot.is_none() {
+                    // Wake the window thread so it builds the deferred snapshot on demand.
+                    let _ = activation_wake.unbounded_send(());
+                }
                 snapshot.map(build_tree)
             }),
             action: Box::new(move |request| {
@@ -209,6 +214,25 @@ impl AccessibilityBridge {
         }
         drop(guard);
         should_push.then_some(snapshot)
+    }
+
+    /// Returns true only when a screen reader / accessibility client has activated this window.
+    /// Callers short-circuit snapshot construction completely when false to eliminate per-notify overhead.
+    pub(crate) fn is_active(&self) -> bool {
+        let guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.active || guard.pending_initial
+    }
+
+    /// Returns whether an activation arrived before the first snapshot was built.
+    pub(crate) fn needs_initial_snapshot(&self) -> bool {
+        let guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.pending_initial && guard.snapshot.is_none()
     }
 
     /// Publishes a snapshot without holding the state lock across GPUI or AppKit calls.

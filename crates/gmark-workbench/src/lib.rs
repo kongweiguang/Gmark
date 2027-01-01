@@ -1,5 +1,6 @@
 // @author kongweiguang
 
+#![recursion_limit = "256"]
 //! GMark 窗口级单轨工作台壳层（Layer 3）。
 //!
 //! 严格遵循五层架构边界：

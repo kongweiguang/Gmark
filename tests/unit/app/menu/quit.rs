@@ -249,32 +249,88 @@ fn lifecycle_is_idempotent_and_abortable() {
 #[test]
 fn shared_document_is_pending_and_handled_once() {
     let mut coordinator = QuitCoordinator::default();
+    let window_a = WindowId::from(1u64);
     let document_id = DocumentId::new();
+    let empty_dirty = BTreeSet::new();
 
-    assert!(coordinator.mark_pending(document_id));
-    assert!(!coordinator.mark_pending(document_id));
+    assert!(coordinator.mark_pending_in_window(window_a, document_id));
+    assert!(!coordinator.mark_pending_in_window(window_a, document_id));
     assert_eq!(coordinator.pending_document_count(), 1);
     assert_eq!(coordinator.handled_document_count(), 0);
 
     coordinator.intent = Some(QuitIntent::UserQuit);
     coordinator.phase = QuitPhase::AwaitingUser;
-    coordinator.resolve_pending_documents();
+    coordinator.resolve_window_pending_documents(window_a, &empty_dirty);
     assert_eq!(coordinator.pending_document_count(), 0);
     assert_eq!(coordinator.handled_document_count(), 1);
-    assert!(!coordinator.mark_pending(document_id));
+    assert!(!coordinator.mark_pending_in_window(window_a, document_id));
+}
+
+#[test]
+fn closing_window_b_never_marks_window_a_unresolved_dirty_doc_handled() {
+    let mut coordinator = QuitCoordinator::default();
+    let window_a = WindowId::from(1u64);
+    let window_b = WindowId::from(2u64);
+    let doc_a = DocumentId::new();
+    let doc_b = DocumentId::new();
+
+    assert!(coordinator.mark_pending_in_window(window_a, doc_a));
+    assert!(coordinator.mark_pending_in_window(window_b, doc_b));
+    coordinator.intent = Some(QuitIntent::UserQuit);
+    coordinator.phase = QuitPhase::AwaitingUser;
+
+    // BUG-001 regression: closing window B while doc_a is still dirty must NOT resolve doc_a.
+    let mut still_dirty = BTreeSet::new();
+    still_dirty.insert(doc_a);
+    coordinator.resolve_window_pending_documents(window_b, &still_dirty);
+
+    assert!(coordinator.pending_by_window.contains_key(&window_a));
+    assert!(!coordinator.handled_documents.contains(&doc_a));
+    assert!(coordinator.handled_documents.contains(&doc_b));
+    assert_eq!(coordinator.pending_document_count(), 1);
+    assert_eq!(coordinator.handled_document_count(), 1);
+}
+
+#[test]
+fn shared_dirty_doc_still_dirty_in_other_window_is_not_marked_handled() {
+    let mut coordinator = QuitCoordinator::default();
+    let window_a = WindowId::from(1u64);
+    let window_b = WindowId::from(2u64);
+    let shared_doc = DocumentId::new();
+
+    assert!(coordinator.mark_pending_in_window(window_a, shared_doc));
+    coordinator.intent = Some(QuitIntent::UserQuit);
+    coordinator.phase = QuitPhase::AwaitingUser;
+
+    // BUG-026 regression: closing window A while shared_doc remains dirty in window B must NOT mark it handled.
+    let mut still_dirty = BTreeSet::new();
+    still_dirty.insert(shared_doc);
+    coordinator.resolve_window_pending_documents(window_a, &still_dirty);
+    assert!(!coordinator.handled_documents.contains(&shared_doc));
+
+    // Once saved/discarded (no longer dirty anywhere), marking resolves it cleanly.
+    assert!(coordinator.mark_pending_in_window(window_b, shared_doc));
+    let empty_dirty = BTreeSet::new();
+    coordinator.resolve_window_pending_documents(window_b, &empty_dirty);
+    assert!(coordinator.handled_documents.contains(&shared_doc));
 }
 
 #[test]
 fn new_quit_intent_clears_previous_document_tracking() {
     let mut coordinator = QuitCoordinator::default();
+    let window_a = WindowId::from(1u64);
     let document_id = DocumentId::new();
     coordinator.handled_documents.insert(document_id);
-    coordinator.pending_documents.insert(document_id);
+    coordinator
+        .pending_by_window
+        .entry(window_a)
+        .or_default()
+        .insert(document_id);
     coordinator.intent = Some(QuitIntent::UserQuit);
     coordinator.phase = QuitPhase::AwaitingUser;
 
     coordinator.handled_documents.clear();
-    coordinator.pending_documents.clear();
+    coordinator.pending_by_window.clear();
     assert_eq!(coordinator.handled_document_count(), 0);
     assert_eq!(coordinator.pending_document_count(), 0);
 }

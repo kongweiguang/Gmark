@@ -9,13 +9,15 @@ use crate::ui::actions::JumpToTypstPreview;
 /// - 存在待决退出流程时继续推进退出协调器；
 /// - 非 macOS 平台在最后一扇窗口关闭后自动退出进程；
 /// - macOS 遵循 Apple HIG 保持进程常驻 Dock 与原生菜单栏，等待 `on_reopen`、`⌘N` 或 Finder 打开事件。
-fn handle_window_closed(cx: &mut App, _window_id: gpui::WindowId) {
+fn handle_window_closed(cx: &mut App, window_id: gpui::WindowId) {
     if cx.windows().is_empty() {
         if QuitCoordinator::is_pending(cx) {
             // A discard-and-close action can remove the last window before its
             // deferred quit continuation runs. Let the coordinator perform
             // the update handoff (or normal quit) instead of exiting early.
-            cx.defer(crate::app_menu::continue_pending_quit);
+            cx.defer(move |cx| {
+                crate::app_menu::continue_pending_quit_for_window(window_id, cx);
+            });
         } else if cfg!(not(target_os = "macos")) {
             let _ = crate::app_menu::request_quit_application(cx);
         } else {

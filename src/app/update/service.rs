@@ -254,8 +254,16 @@ impl UpdateService {
         self.start_download(release, cx);
     }
 
+    /// 取消当前正在进行的下载控制令牌，避免取消或重试后旧线程与新线程并发写入同一缓存文件。
+    fn cancel_active_download(&mut self) {
+        if let Some(control) = self.download_control.take() {
+            control.pause();
+        }
+    }
+
     /// Keeps the existing resumable download worker off the UI thread and isolates each retry generation.
     pub(super) fn start_download(&mut self, release: UpdateRelease, cx: &mut Context<Self>) {
+        self.cancel_active_download();
         self.worker.take();
         let generation = self.next_generation();
         self.retry_redownload = false;
@@ -274,16 +282,36 @@ impl UpdateService {
 
         let updates_root = self.updates_root.clone();
         let (sender, mut receiver) = mpsc::unbounded::<WorkerEvent>();
+        let thread_control = control.clone();
         std::thread::spawn(move || {
             for attempt in 0..3_u32 {
-                let result =
-                    update_v2::download_release(&release, &updates_root, &control, |event| {
+                if thread_control.is_paused() {
+                    break;
+                }
+                let result = update_v2::download_release(
+                    &release,
+                    &updates_root,
+                    &thread_control,
+                    |event| {
                         let _ = sender.unbounded_send(WorkerEvent::Download(event));
-                    });
+                    },
+                );
+                if thread_control.is_paused() {
+                    break;
+                }
                 match result {
                     Ok(_) => break,
                     Err(error) if error.retryable() && attempt < 2 => {
-                        std::thread::sleep(Duration::from_secs(1_u64 << attempt));
+                        let backoff = Duration::from_secs(1_u64 << attempt);
+                        let step = Duration::from_millis(50);
+                        let mut elapsed = Duration::ZERO;
+                        while elapsed < backoff {
+                            if thread_control.is_paused() {
+                                return;
+                            }
+                            std::thread::sleep(step.min(backoff - elapsed));
+                            elapsed += step;
+                        }
                     }
                     Err(error) => {
                         let _ = sender.unbounded_send(WorkerEvent::Failed {
@@ -405,6 +433,9 @@ impl UpdateService {
         if !self.state.accepts(UpdateCommand::Dismiss) {
             return;
         }
+        self.cancel_active_download();
+        self.worker.take();
+        self.next_generation();
         self.state = UpdateState::Idle;
         self.staged_install = None;
         self.ready_source = None;
@@ -609,6 +640,8 @@ impl UpdateService {
                 self.state = UpdateState::Verifying { release };
             }
             WorkerEvent::Download(DownloadEvent::Finished { path }) => {
+                // 记录已校验安装包来源，后续 staging 失败重试可直接复用而无需重新下载。
+                self.ready_source = Some((release.clone(), path.clone()));
                 self.state = UpdateState::Ready {
                     release,
                     artifact_path: path,

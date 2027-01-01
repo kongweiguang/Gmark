@@ -348,6 +348,25 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CloseRequestOutcome {
+        self.request_close_window_with_mode(false, window, cx)
+    }
+
+    /// 跨窗口退出协调专用：将本窗口内跨多窗共享的脏文档同样视为需审批项（BUG-026），
+    /// 防止窗口 A 与 B 共享脏文档时 A 因 `owned_leases < total_leases` 被提前静默关闭。
+    pub fn request_close_window_for_quit(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseRequestOutcome {
+        self.request_close_window_with_mode(true, window, cx)
+    }
+
+    fn request_close_window_with_mode(
+        &mut self,
+        include_cross_window_shared: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseRequestOutcome {
         if self.close_blocked_by_conflict_modal() {
             return CloseRequestOutcome::PromptingUser { dirty_count: 0 };
         }
@@ -363,12 +382,21 @@ impl Workbench {
         {
             return outcome;
         }
-        self.request_close_window_inner(window, cx)
+        self.request_close_window_inner_with_mode(include_cross_window_shared, window, cx)
     }
 
     /// 草稿确认后继续整窗关闭；独立 Diff 脏候选由草稿确认负责，其余脏文档照常提示。
     pub(super) fn request_close_window_inner(
         &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> CloseRequestOutcome {
+        self.request_close_window_inner_with_mode(false, window, cx)
+    }
+
+    fn request_close_window_inner_with_mode(
+        &mut self,
+        include_cross_window_shared: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> CloseRequestOutcome {
@@ -383,10 +411,18 @@ impl Workbench {
             }
         }
         let scope = CloseTargetScope::Window;
-        let candidates = self.filter_conflict_diff_candidates(
+        let mut candidates = self.filter_conflict_diff_candidates(
             self.pane_tree.collect_dirty_candidates(scope, None, cx),
             cx,
         );
+        if include_cross_window_shared {
+            for candidate in &mut candidates {
+                // Force the quit prompt on shared dirty documents so no window closes early.
+                if candidate.owned_leases < candidate.total_leases {
+                    candidate.owned_leases = candidate.total_leases;
+                }
+            }
+        }
         let workflow = CloseWorkflowState::begin(scope, candidates);
         self.begin_close_workflow(workflow, None, None, window, cx)
     }

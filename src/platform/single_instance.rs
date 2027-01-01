@@ -6,6 +6,15 @@
 //! 107 bytes on Windows/Linux excluding the NUL terminator). Endpoints are placed under
 //! `~/.gmark/runtime` when within budget, and deterministically fall back to
 //! `std::env::temp_dir()` keyed by the installation ID hash when the home path is too long.
+//!
+//! Listener architecture (event-driven, 0 Hz idle):
+//! - Uses a blocking `accept()` loop instead of polling with sleeps;
+//! - Shutdown signals `AtomicBool` and self-connects a wake stream to unblock `accept()` immediately;
+//! - Each accepted client runs on a bounded worker thread so a slow/stalled client cannot cause
+//!   head-of-line blocking for subsequent launches;
+//! - `InstanceGuard::drop` waits up to `DROP_JOIN_TIMEOUT` via a completion channel instead of
+//!   unconditionally blocking the main thread on `JoinHandle::join()`;
+//! - Request IDs mix a monotonic sequence with a random UUID nonce to avoid PID-reuse collisions.
 
 use std::collections::{HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
@@ -14,11 +23,10 @@ use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     mpsc as std_mpsc,
 };
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
@@ -38,6 +46,8 @@ const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(3);
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const RETRY_DELAY: Duration = Duration::from_millis(25);
+const DROP_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
+const MAX_CONCURRENT_CONNECTIONS: usize = 8;
 #[cfg(target_os = "macos")]
 const MAX_AF_UNIX_PATH_BYTES: usize = 103;
 #[cfg(not(target_os = "macos"))]
@@ -79,16 +89,53 @@ pub(crate) struct InstanceGuard {
     _lock_file: File,
     socket_path: PathBuf,
     shutdown: Arc<AtomicBool>,
-    listener_thread: Option<JoinHandle<()>>,
+    listener_done: Option<std_mpsc::Receiver<()>>,
 }
 
 impl Drop for InstanceGuard {
+    /// Signals shutdown, wakes the blocking `accept()` via self-connect, and waits with a bounded
+    /// timeout so exiting cannot deadlock the main thread if an OS call stalls.
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Release);
-        if let Some(thread) = self.listener_thread.take() {
-            let _ = thread.join();
+        // Self-connect wakes the blocking accept() loop immediately without busy-waiting.
+        let _ = UnixStream::connect(&self.socket_path);
+        if let Some(done) = self.listener_done.take() {
+            let _ = done.recv_timeout(DROP_JOIN_TIMEOUT);
         }
         let _ = std::fs::remove_file(&self.socket_path);
+    }
+}
+
+struct CompletedRequests {
+    ids: HashSet<u64>,
+    order: VecDeque<u64>,
+}
+
+impl CompletedRequests {
+    fn new() -> Self {
+        Self {
+            ids: HashSet::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    fn contains(&self, request_id: u64) -> bool {
+        self.ids.contains(&request_id)
+    }
+
+    fn remember(&mut self, request_id: u64) {
+        remember_completed_request(&mut self.ids, &mut self.order, request_id);
+    }
+}
+
+/// RAII guard decrementing the active connection counter even if a worker panics.
+struct ActiveConnectionGuard {
+    active: Arc<AtomicUsize>,
+}
+
+impl Drop for ActiveConnectionGuard {
+    fn drop(&mut self) {
+        let _ = self.active.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -245,6 +292,29 @@ fn remove_stale_socket(socket_path: &Path) -> anyhow::Result<()> {
     }
 }
 
+/// Binds the AF_UNIX listener after clearing any stale endpoint left by an earlier crash.
+/// On Windows, `uds_windows` may also surface `AlreadyExists`/`AddrInUse` for stale sockets, so
+/// both error kinds trigger a single remove-and-rebind recovery attempt.
+fn bind_listener(socket_path: &Path) -> anyhow::Result<UnixListener> {
+    remove_stale_socket(socket_path)?;
+    match UnixListener::bind(socket_path) {
+        Ok(listener) => Ok(listener),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::AddrInUse | std::io::ErrorKind::AlreadyExists
+            ) =>
+        {
+            remove_stale_socket(socket_path)?;
+            UnixListener::bind(socket_path)
+                .with_context(|| format!("failed to bind IPC '{}'", socket_path.display()))
+        }
+        Err(error) => {
+            Err(error).with_context(|| format!("failed to bind IPC '{}'", socket_path.display()))
+        }
+    }
+}
+
 fn start_primary(lock_file: File, socket_path: &Path) -> anyhow::Result<InstanceLaunch> {
     validate_socket_path(socket_path)?;
     if let Some(parent) = socket_path.parent() {
@@ -255,19 +325,7 @@ fn start_primary(lock_file: File, socket_path: &Path) -> anyhow::Result<Instance
             )
         })?;
     }
-    remove_stale_socket(socket_path)?;
-    let listener = match UnixListener::bind(socket_path) {
-        Ok(listener) => listener,
-        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-            remove_stale_socket(socket_path)?;
-            UnixListener::bind(socket_path)
-                .with_context(|| format!("failed to bind IPC '{}'", socket_path.display()))?
-        }
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("failed to bind IPC '{}'", socket_path.display()));
-        }
-    };
+    let listener = bind_listener(socket_path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -275,22 +333,26 @@ fn start_primary(lock_file: File, socket_path: &Path) -> anyhow::Result<Instance
         std::fs::set_permissions(socket_path, permissions)
             .with_context(|| format!("failed to protect IPC socket '{}'", socket_path.display()))?;
     }
-    listener
-        .set_nonblocking(true)
-        .context("failed to configure nonblocking instance IPC")?;
+    // Keep accept() blocking so the idle listener consumes 0 CPU and wakes instantly on connect
+    // or shutdown self-connect.
+    let _ = listener.set_nonblocking(false);
     let (sender, receiver) = mpsc::unbounded();
     let shutdown = Arc::new(AtomicBool::new(false));
-    let thread_shutdown = shutdown.clone();
-    let listener_thread = std::thread::Builder::new()
+    let thread_shutdown = Arc::clone(&shutdown);
+    let (done_tx, done_rx) = std_mpsc::channel();
+    std::thread::Builder::new()
         .name("gmark-instance-ipc".to_owned())
-        .spawn(move || run_listener(listener, sender, thread_shutdown))
+        .spawn(move || {
+            run_listener(listener, sender, thread_shutdown);
+            let _ = done_tx.send(());
+        })
         .context("failed to spawn instance IPC listener")?;
     Ok(InstanceLaunch::Primary {
         guard: InstanceGuard {
             _lock_file: lock_file,
             socket_path: socket_path.to_path_buf(),
             shutdown,
-            listener_thread: Some(listener_thread),
+            listener_done: Some(done_rx),
         },
         receiver,
     })
@@ -301,17 +363,16 @@ fn run_listener(
     sender: mpsc::UnboundedSender<InstanceRequest>,
     shutdown: Arc<AtomicBool>,
 ) {
-    let mut completed_ids = HashSet::new();
-    let mut completed_order = VecDeque::new();
+    let completed = Arc::new(Mutex::new(CompletedRequests::new()));
+    let active = Arc::new(AtomicUsize::new(0));
     while !shutdown.load(Ordering::Acquire) {
-        let mut stream = match listener.accept() {
+        let stream = match listener.accept() {
             Ok((stream, _address)) => stream,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(RETRY_DELAY);
-                continue;
-            }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => {
+                if shutdown.load(Ordering::Acquire) {
+                    break;
+                }
                 std::thread::sleep(RETRY_DELAY);
                 continue;
             }
@@ -319,11 +380,52 @@ fn run_listener(
         if shutdown.load(Ordering::Acquire) {
             break;
         }
-        let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-        let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-        let accepted = match read_message(&mut stream) {
-            Ok(message) if completed_ids.contains(&message.request_id) => true,
-            Ok(message) => {
+        // Bound concurrent connection workers so malformed/stalled clients cannot exhaust threads
+        // or head-of-line block valid launches.
+        if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONCURRENT_CONNECTIONS {
+            let _ = active.fetch_sub(1, Ordering::AcqRel);
+            let mut stream = stream;
+            let _ = stream.write_all(&[NACK]);
+            continue;
+        }
+        let guard = ActiveConnectionGuard {
+            active: Arc::clone(&active),
+        };
+        let sender = sender.clone();
+        let completed = Arc::clone(&completed);
+        let shutdown = Arc::clone(&shutdown);
+        let spawned = std::thread::Builder::new()
+            .name("gmark-instance-conn".to_owned())
+            .spawn(move || {
+                let _guard = guard;
+                handle_connection(stream, sender, completed, shutdown);
+            });
+        if spawned.is_err() {
+            let _ = active.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
+fn handle_connection(
+    mut stream: UnixStream,
+    sender: mpsc::UnboundedSender<InstanceRequest>,
+    completed: Arc<Mutex<CompletedRequests>>,
+    shutdown: Arc<AtomicBool>,
+) {
+    if shutdown.load(Ordering::Acquire) {
+        return;
+    }
+    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+    let accepted = match read_message(&mut stream) {
+        Ok(message) => {
+            let already_completed = completed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .contains(message.request_id);
+            if already_completed {
+                true
+            } else {
                 let request_id = message.request_id;
                 let (acknowledgement, result) = std_mpsc::channel();
                 if sender
@@ -335,24 +437,19 @@ fn run_listener(
                 {
                     false
                 } else if result.recv_timeout(UI_ACCEPT_TIMEOUT).unwrap_or(false) {
-                    remember_completed_request(
-                        &mut completed_ids,
-                        &mut completed_order,
-                        request_id,
-                    );
+                    completed
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .remember(request_id);
                     true
                 } else {
                     false
                 }
             }
-            Err(_) => false,
-        };
-        if accepted {
-            let _ = stream.write_all(&[ACK]);
-        } else {
-            let _ = stream.write_all(&[NACK]);
         }
-    }
+        Err(_) => false,
+    };
+    let _ = stream.write_all(&[if accepted { ACK } else { NACK }]);
 }
 
 fn forward_to_primary(
@@ -457,11 +554,12 @@ fn read_u64(reader: &mut impl Read) -> std::io::Result<u64> {
     Ok(u64::from_le_bytes(bytes))
 }
 
-/// 为每次二次启动生成稳定于重试周期的 ID，避免 ACK 丢失导致重复派发。
-// 原因：同一进程的重试必须复用 ID，而不同进程仍需尽量避免碰撞。
+/// Generates a retry-stable, collision-resistant request ID mixing a random UUID nonce with a
+/// monotonic counter so PID reuse across restarts cannot collide in the primary's dedup cache.
 fn next_request_id() -> u64 {
     let sequence = NEXT_REQUEST_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    (u64::from(std::process::id()) << 32) | (sequence & u64::from(u32::MAX))
+    let nonce = (uuid::Uuid::new_v4().as_u128() as u64) ^ sequence.rotate_left(29);
+    if nonce == 0 { sequence } else { nonce }
 }
 
 /// 只保留最近一小段已接受请求，既能去重重试又不会让常驻进程无界增长。

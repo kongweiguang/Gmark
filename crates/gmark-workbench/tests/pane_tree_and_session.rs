@@ -505,3 +505,83 @@ async fn first_frame_1280x800_single_tab_strip_spans_full_pane_width(cx: &mut Te
     assert_pane_strip_full_width(&mut vcx, pane_id, 500.0);
     assert_pane_strip_full_width(&mut vcx, right_pane, 500.0);
 }
+
+#[gpui::test]
+fn close_pane_preserves_focus_on_other_pane_and_deduplicates_shared_documents(
+    cx: &mut TestAppContext,
+) {
+    let mut tree = gmark_workbench::PaneTree::new();
+    let left_pane = tree.focused_pane();
+    let shared_doc_id = gmark_document_runtime::DocumentId::new();
+
+    cx.update(|cx| {
+        let left_shared = mock_item_with_doc("shared-left.md", shared_doc_id, cx);
+        let left_unique = mock_markdown_item("left-only.md", "left-only.md", cx);
+        tree.insert_tab(
+            left_pane,
+            gmark_workbench::pane_tree::PaneTabEntry::from_item(left_shared),
+            true,
+        )
+        .unwrap();
+        tree.insert_tab(
+            left_pane,
+            gmark_workbench::pane_tree::PaneTabEntry::from_item(left_unique),
+            false,
+        )
+        .unwrap();
+
+        let right_pane = tree
+            .split_pane(left_pane, PaneSplitDirection::Right, 0.5)
+            .unwrap();
+        let right_shared = mock_item_with_doc("shared-right.md", shared_doc_id, cx);
+        let right_unique = mock_markdown_item("right-only.md", "right-only.md", cx);
+        tree.insert_tab(
+            right_pane,
+            gmark_workbench::pane_tree::PaneTabEntry::from_item(right_shared),
+            true,
+        )
+        .unwrap();
+        tree.insert_tab(
+            right_pane,
+            gmark_workbench::pane_tree::PaneTabEntry::from_item(right_unique),
+            false,
+        )
+        .unwrap();
+
+        // Focus right pane, then close left pane (non-focused): focus must stay on right pane,
+        // and duplicate shared_doc_id must be dropped rather than breaking the per-pane invariant.
+        assert_eq!(tree.focused_pane(), right_pane);
+        let (target, duplicates) = tree.close_pane_dedup(left_pane, cx).unwrap();
+        assert_eq!(target, right_pane);
+        assert_eq!(tree.focused_pane(), right_pane);
+        assert_eq!(duplicates.len(), 1);
+        assert_eq!(
+            duplicates[0].item.shared_document_id(cx),
+            Some(shared_doc_id)
+        );
+        let target_tabs = tree.pane(right_pane).unwrap().tabs();
+        let shared_count = target_tabs
+            .iter()
+            .filter(|entry| entry.item.shared_document_id(cx) == Some(shared_doc_id))
+            .count();
+        assert_eq!(shared_count, 1);
+        assert_eq!(target_tabs.len(), 3);
+    });
+}
+
+fn mock_item_with_doc(
+    title: &str,
+    doc_id: gmark_document_runtime::DocumentId,
+    cx: &mut App,
+) -> AnyPaneItem {
+    let doc = MockDocData::new(title, title, None, false);
+    doc.lock().expect("doc lock").document_id = doc_id;
+    AnyPaneItem::new(MockPaneItem::create(
+        FormatId::MARKDOWN,
+        DocumentCapabilities::markdown(),
+        doc,
+        "live",
+        None,
+        cx,
+    ))
+}

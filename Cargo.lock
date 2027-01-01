@@ -4991,6 +4991,8 @@ dependencies = [
  "gmark-ui",
  "gpui",
  "gpui-kit",
+ "notify-debouncer-full",
+ "rayon",
  "regex",
  "serde",
  "serde_json",

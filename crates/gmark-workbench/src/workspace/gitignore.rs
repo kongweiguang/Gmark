@@ -3,16 +3,19 @@
 //! 轻量纯 Rust `.gitignore` 规则栈与逗号分隔 Include/Exclude Glob 过滤器。
 //!
 //! 设计目标：
-//! - 零新增第三方依赖，直接复用 `regex` 编译线性时间匹配的 Glob 规则，杜绝回溯放大；
-//! - 支持嵌套 `.gitignore` 作用域、`#` 注释、`!` 取反、尾部 `/` 仅匹配目录、前导/中间 `/` 锚定，
-//!   以及 `**`、`*`、`?`、`[...]` 字符类；
-//! - 始终无条件忽略 `.git` 元数据目录，并对单个 `.gitignore` 文件体积与规则数设硬上限。
+//! - 直接复用 `regex::RegexSet` 将每帧规则按 `basename` / `anchored` 分组编译为单遍线性自动机，
+//!   普通未忽略路径无需逐条运行数百上千次 `Regex::is_match`；
+//! - 严格保留 Git 最后命中规则、嵌套 `.gitignore` 作用域、`!` 取反、尾部 `/` 仅匹配目录、
+//!   前导/中间 `/` 锚定以及 `**`、`*`、`?`、`[...]` 字符类语义；
+//! - 从内层向外层逆序求值并在首个命中帧短路；单帧 `RegexSet` 编译超限或含单条非法规则时
+//!   自动回退为逐条安全编译，保证与原逐条求值 100% 等价且绝不静默丢失有效规则。
 
+use std::borrow::Cow;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use regex::{Regex, RegexBuilder};
+use regex::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 
 use super::paths::{
     normalize_workspace_path, relative_display, strip_workspace_prefix,
@@ -25,24 +28,78 @@ const MAX_GITIGNORE_BYTES: u64 = 256 * 1024;
 const MAX_RULES_PER_FILE: usize = 2048;
 /// 单条 Glob 编译出的 Regex 体积上限。
 const GLOB_REGEX_SIZE_LIMIT: usize = 256 * 1024;
+/// 单个规则帧 `RegexSet` 编译体积上限（4 MiB），超限时安全回退为逐条匹配。
+const FRAME_REGEX_SET_SIZE_LIMIT: usize = 4 * 1024 * 1024;
 
-#[derive(Clone, Debug)]
-struct GitIgnoreRule {
+#[derive(Clone, Copy, Debug)]
+struct GitIgnoreRuleMeta {
     negated: bool,
     dir_only: bool,
-    anchored: bool,
-    regex: Regex,
 }
 
-impl GitIgnoreRule {
-    fn matches(&self, rel_slash: &str, basename: &str, is_dir: bool) -> bool {
-        if self.dir_only && !is_dir {
-            return false;
+#[derive(Clone, Debug)]
+enum CompiledRuleGroup {
+    /// 快路径：整组规则编译为单遍 `RegexSet`，`indices[set_idx]` 映射回帧内原始规则下标。
+    Set { set: RegexSet, indices: Vec<usize> },
+    /// 兜底路径：仅当整帧 `RegexSet` 超出体积上限或包含非法单条模式时使用，逐条保持完全一致语义。
+    Fallback(Vec<(usize, Regex)>),
+}
+
+impl CompiledRuleGroup {
+    fn compile(items: Vec<(usize, String)>) -> Option<Self> {
+        if items.is_empty() {
+            return None;
         }
-        if self.anchored {
-            self.regex.is_match(rel_slash)
-        } else {
-            self.regex.is_match(basename)
+        let sources: Vec<&str> = items.iter().map(|(_, src)| src.as_str()).collect();
+        if let Ok(set) = RegexSetBuilder::new(&sources)
+            .size_limit(FRAME_REGEX_SET_SIZE_LIMIT)
+            .build()
+        {
+            let indices = items.into_iter().map(|(idx, _)| idx).collect();
+            return Some(Self::Set { set, indices });
+        }
+        let fallback: Vec<(usize, Regex)> = items
+            .into_iter()
+            .filter_map(|(idx, src)| {
+                compile_glob_regex(&src, &src)
+                    .ok()
+                    .map(|regex| (idx, regex))
+            })
+            .collect();
+        (!fallback.is_empty()).then_some(Self::Fallback(fallback))
+    }
+
+    /// 在组内查找命中 `text` 且满足 `dir_only` 约束的最大（即最后定义）规则下标。
+    fn last_match_index(
+        &self,
+        text: &str,
+        is_dir: bool,
+        meta: &[GitIgnoreRuleMeta],
+        has_dir_only: bool,
+    ) -> Option<usize> {
+        match self {
+            Self::Set { set, indices } => {
+                let mut best: Option<usize> = None;
+                for set_idx in set.matches(text) {
+                    let rule_idx = indices[set_idx];
+                    if has_dir_only && !is_dir && meta[rule_idx].dir_only {
+                        continue;
+                    }
+                    best = Some(best.map_or(rule_idx, |prev| prev.max(rule_idx)));
+                }
+                best
+            }
+            Self::Fallback(rules) => {
+                for &(rule_idx, ref regex) in rules.iter().rev() {
+                    if has_dir_only && !is_dir && meta[rule_idx].dir_only {
+                        continue;
+                    }
+                    if regex.is_match(text) {
+                        return Some(rule_idx);
+                    }
+                }
+                None
+            }
         }
     }
 }
@@ -50,17 +107,36 @@ impl GitIgnoreRule {
 #[derive(Clone, Debug)]
 struct GitIgnoreFrame {
     base_dir: PathBuf,
-    rules: Vec<GitIgnoreRule>,
+    rules: Vec<GitIgnoreRuleMeta>,
+    has_dir_only: bool,
+    basename_group: Option<CompiledRuleGroup>,
+    anchored_group: Option<CompiledRuleGroup>,
+}
+
+impl GitIgnoreFrame {
+    /// 返回本帧内最后一条命中规则的忽略决策（`Some(true)` 忽略、`Some(false)` 取反放行、`None` 未命中）。
+    fn evaluate(&self, rel_slash: Option<&str>, basename: &str, is_dir: bool) -> Option<bool> {
+        let mut last_idx = self.basename_group.as_ref().and_then(|group| {
+            group.last_match_index(basename, is_dir, &self.rules, self.has_dir_only)
+        });
+        if let (Some(group), Some(rel)) = (self.anchored_group.as_ref(), rel_slash)
+            && let Some(idx) = group.last_match_index(rel, is_dir, &self.rules, self.has_dir_only)
+        {
+            last_idx = Some(last_idx.map_or(idx, |prev| prev.max(idx)));
+        }
+        last_idx.map(|idx| !self.rules[idx].negated)
+    }
 }
 
 /// 随目录递归压栈/弹栈的 `.gitignore` 求值器。
 ///
-/// 按外层到内层、规则从上到下的顺序求值，最后一条命中的规则决定最终结果；
+/// 按外层到内层、规则从上到下的顺序定义语义，最后一条命中的规则决定最终结果；
+/// 实现上从内层向外层逆序求值，首个命中的帧即可短路返回。
 /// 父目录一旦被忽略，其内部任何取反规则都不会重新放行（与 Git 行为一致）。
 #[derive(Clone, Debug)]
 pub struct GitIgnoreStack {
     root: PathBuf,
-    /// 使用 `Arc` 共享规则帧，使 BFS 跨分支克隆规则栈时保持 O(depth) 指针拷贝而不复制 Regex。
+    /// 使用 `Arc` 共享规则帧，使 BFS 跨分支克隆规则栈时保持 O(depth) 指针拷贝而不复制 RegexSet。
     frames: Vec<Arc<GitIgnoreFrame>>,
 }
 
@@ -95,27 +171,15 @@ impl GitIgnoreStack {
         let Ok(content) = fs::read_to_string(&ignore_file) else {
             return false;
         };
-        let rules = parse_gitignore_rules(&content);
-        if rules.is_empty() {
-            return false;
-        }
-        self.frames.push(Arc::new(GitIgnoreFrame {
-            base_dir: normalize_workspace_path(dir),
-            rules,
-        }));
-        true
+        self.push_rules(dir, &content)
     }
 
     /// 手动向规则栈压入一组针对 `base_dir` 的 `.gitignore` 文本规则（便于测试与无盘构造）。
     pub fn push_rules(&mut self, base_dir: &Path, content: &str) -> bool {
-        let rules = parse_gitignore_rules(content);
-        if rules.is_empty() {
+        let Some(frame) = compile_gitignore_frame(base_dir, content) else {
             return false;
-        }
-        self.frames.push(Arc::new(GitIgnoreFrame {
-            base_dir: normalize_workspace_path(base_dir),
-            rules,
-        }));
+        };
+        self.frames.push(Arc::new(frame));
         true
     }
 
@@ -136,18 +200,14 @@ impl GitIgnoreStack {
         let Some(relative) = strip_workspace_prefix(&self.root, &normalized) else {
             return false;
         };
-        let components: Vec<_> = relative.components().collect();
-        if components.is_empty() {
+        let mut components = relative.components().peekable();
+        if components.peek().is_none() {
             return false;
         }
         let mut cursor = self.root.clone();
-        for (idx, comp) in components.iter().enumerate() {
+        while let Some(comp) = components.next() {
             cursor.push(comp.as_os_str());
-            let current_is_dir = if idx + 1 < components.len() {
-                true
-            } else {
-                is_dir
-            };
+            let current_is_dir = components.peek().is_some() || is_dir;
             if self.is_entry_ignored(&cursor, current_is_dir) {
                 return true;
             }
@@ -156,6 +216,9 @@ impl GitIgnoreStack {
     }
 
     /// 在父目录已确认未被忽略的前提下，快速判定单个直接子项是否被忽略。
+    ///
+    /// 逆序遍历规则帧并在首个命中帧短路返回；跨帧复用单一 `rel_buf` 缓冲，
+    /// 仅包含 `basename` 规则的帧无需拼装相对路径。
     #[must_use]
     pub fn is_entry_ignored(&self, path: &Path, is_dir: bool) -> bool {
         if workspace_path_is_git_metadata_dir(&self.root, path) {
@@ -171,28 +234,142 @@ impl GitIgnoreStack {
         } {
             return true;
         }
-        let mut ignored = false;
-        for frame in &self.frames {
-            let Some(rel_slash) = relative_slash_within(&frame.base_dir, path) else {
-                continue;
+        if self.frames.is_empty() {
+            return false;
+        }
+        let mut rel_buf = String::new();
+        for frame in self.frames.iter().rev() {
+            let need_rel = frame.anchored_group.is_some();
+            let has_entry = match relative_slash_into(&frame.base_dir, path, need_rel, &mut rel_buf)
+            {
+                Some(has_entry) => has_entry,
+                None => continue,
             };
-            if rel_slash.is_empty() {
+            if !has_entry {
                 continue;
             }
-            for rule in &frame.rules {
-                if rule.matches(&rel_slash, basename, is_dir) {
-                    ignored = !rule.negated;
-                }
+            let rel_slash = need_rel.then_some(rel_buf.as_str());
+            if let Some(decision) = frame.evaluate(rel_slash, basename, is_dir) {
+                return decision;
             }
         }
-        ignored
+        false
     }
 }
 
-/// 计算 `path` 相对 `base_dir` 的正斜杠路径，统一复用组件级工作区前缀剥离逻辑。
-fn relative_slash_within(base_dir: &Path, path: &Path) -> Option<String> {
-    strip_workspace_prefix(base_dir, path)
-        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+/// 检查 `path` 是否严格位于已规范化的 `base_dir` 下，并按需把正斜杠相对路径写入复用缓冲 `buf`。
+///
+/// 返回 `Some(true)` 表示位于 `base_dir` 下的非空子路径，`Some(false)` 表示与 `base_dir` 相等，
+/// `None` 表示不在 `base_dir` 内；路径含 `.`/`..` 或 Windows `\\?\UNC\` 前缀时回退 `strip_workspace_prefix`。
+fn relative_slash_into(
+    base_dir: &Path,
+    path: &Path,
+    write_rel: bool,
+    buf: &mut String,
+) -> Option<bool> {
+    if write_rel {
+        buf.clear();
+    }
+    let stripped_path = strip_verbatim_borrowed(path)?;
+    let base_comps = base_dir.components();
+    let mut path_comps = stripped_path.components();
+
+    for base_comp in base_comps {
+        let path_comp = path_comps.next()?;
+        if matches!(path_comp, Component::CurDir | Component::ParentDir)
+            || matches!(base_comp, Component::CurDir | Component::ParentDir)
+        {
+            return relative_slash_fallback(base_dir, path, write_rel, buf);
+        }
+        if !components_match(base_comp, path_comp) {
+            return if !stripped_path.is_absolute() && base_dir.is_absolute() {
+                relative_slash_fallback(base_dir, path, write_rel, buf)
+            } else {
+                None
+            };
+        }
+    }
+
+    let mut wrote_any = false;
+    for comp in path_comps {
+        if matches!(comp, Component::CurDir | Component::ParentDir) {
+            return relative_slash_fallback(base_dir, path, write_rel, buf);
+        }
+        if write_rel {
+            if wrote_any {
+                buf.push('/');
+            }
+            let text = comp.as_os_str().to_string_lossy();
+            if text.contains('\\') {
+                for ch in text.chars() {
+                    buf.push(if ch == '\\' { '/' } else { ch });
+                }
+            } else {
+                buf.push_str(&text);
+            }
+        }
+        wrote_any = true;
+    }
+    Some(wrote_any)
+}
+
+fn relative_slash_fallback(
+    base_dir: &Path,
+    path: &Path,
+    write_rel: bool,
+    buf: &mut String,
+) -> Option<bool> {
+    let normalized_owned;
+    let effective_path = if !path.is_absolute() && base_dir.is_absolute() {
+        normalized_owned = normalize_workspace_path(path);
+        normalized_owned.as_path()
+    } else {
+        path
+    };
+    let relative = strip_workspace_prefix(base_dir, effective_path)?;
+    if relative.as_os_str().is_empty() {
+        return Some(false);
+    }
+    if write_rel {
+        buf.clear();
+        let text = relative.to_string_lossy();
+        for ch in text.chars() {
+            buf.push(if ch == '\\' { '/' } else { ch });
+        }
+    }
+    Some(true)
+}
+
+fn strip_verbatim_borrowed(path: &Path) -> Option<&Path> {
+    #[cfg(windows)]
+    {
+        if let Some(text) = path.to_str() {
+            if text.starts_with(r"\\?\UNC\") {
+                return None;
+            }
+            if let Some(rest) = text.strip_prefix(r"\\?\") {
+                return Some(Path::new(rest));
+            }
+        }
+    }
+    Some(path)
+}
+
+fn components_match(left: Component<'_>, right: Component<'_>) -> bool {
+    #[cfg(windows)]
+    {
+        let a = left.as_os_str().to_string_lossy();
+        let b = right.as_os_str().to_string_lossy();
+        if a.is_ascii() && b.is_ascii() {
+            a.eq_ignore_ascii_case(&b)
+        } else {
+            a.to_lowercase() == b.to_lowercase()
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
 }
 
 /// 工作区搜索使用的逗号分隔 Include / Exclude Glob 过滤集合。
@@ -203,26 +380,35 @@ fn relative_slash_within(base_dir: &Path, path: &Path) -> Option<String> {
 /// - 若 Include 非空，文件必须命中至少一条 Include 且不命中任何 Exclude 才会被检索。
 #[derive(Clone, Debug, Default)]
 pub struct PathFilterSet {
-    includes: Vec<Regex>,
-    excludes: Vec<Regex>,
-    exclude_dirs: Vec<Regex>,
+    includes: Option<RegexSet>,
+    excludes: Option<RegexSet>,
+    exclude_dirs: Option<RegexSet>,
 }
 
 impl PathFilterSet {
     /// 编译逗号分隔的 Include 与 Exclude Glob 字符串。
     pub fn compile(include_glob: &str, exclude_glob: &str) -> Result<Self, String> {
-        let mut includes = Vec::new();
-        for raw in split_glob_list(include_glob) {
-            includes.push(compile_file_filter_glob(&raw)?);
-        }
-        let mut excludes = Vec::new();
-        let mut exclude_dirs = Vec::new();
+        let include_patterns: Vec<(String, String)> = split_glob_list(include_glob)
+            .into_iter()
+            .map(|raw| {
+                let source = file_filter_regex_source(&raw);
+                (raw, source)
+            })
+            .collect();
+        let includes = compile_filter_regex_set(&include_patterns)?;
+
+        let mut exclude_patterns = Vec::new();
+        let mut exclude_dir_patterns = Vec::new();
         for raw in split_glob_list(exclude_glob) {
-            excludes.push(compile_file_filter_glob(&raw)?);
-            if let Some(dir_re) = compile_dir_prune_glob(&raw)? {
-                exclude_dirs.push(dir_re);
+            let source = file_filter_regex_source(&raw);
+            exclude_patterns.push((raw.clone(), source));
+            if let Some(dir_source) = dir_prune_regex_source(&raw) {
+                exclude_dir_patterns.push((raw, dir_source));
             }
         }
+        let excludes = compile_filter_regex_set(&exclude_patterns)?;
+        let exclude_dirs = compile_filter_regex_set(&exclude_dir_patterns)?;
+
         Ok(Self {
             includes,
             excludes,
@@ -233,12 +419,15 @@ impl PathFilterSet {
     /// 返回是否配置了任意 Include 或 Exclude 规则。
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.includes.is_empty() && self.excludes.is_empty()
+        self.includes.is_none() && self.excludes.is_none()
     }
 
     /// 判断相对于工作区根的文件路径是否通过 Include / Exclude 过滤。
     #[must_use]
     pub fn matches_file(&self, root: &Path, path: &Path) -> bool {
+        if self.is_empty() {
+            return true;
+        }
         let rel = relative_display(root, path);
         self.matches_relative_file(&rel)
     }
@@ -246,24 +435,50 @@ impl PathFilterSet {
     /// 判断已转为正斜杠相对路径的文件是否通过 Include / Exclude 过滤。
     #[must_use]
     pub fn matches_relative_file(&self, rel_slash: &str) -> bool {
-        let normalized = rel_slash.replace('\\', "/");
-        if !self.includes.is_empty() && !self.includes.iter().any(|re| re.is_match(&normalized)) {
+        let normalized: Cow<'_, str> = if rel_slash.contains('\\') {
+            Cow::Owned(rel_slash.replace('\\', "/"))
+        } else {
+            Cow::Borrowed(rel_slash)
+        };
+        if let Some(includes) = self.includes.as_ref()
+            && !includes.is_match(&normalized)
+        {
             return false;
         }
-        !self.excludes.iter().any(|re| re.is_match(&normalized))
+        !self
+            .excludes
+            .as_ref()
+            .is_some_and(|excludes| excludes.is_match(&normalized))
     }
 
     /// 判断目录子树是否被 Exclude 规则整棵排除，用于遍历期剪枝提速。
     #[must_use]
     pub fn is_dir_excluded(&self, root: &Path, dir: &Path) -> bool {
-        if self.exclude_dirs.is_empty() {
+        let Some(exclude_dirs) = self.exclude_dirs.as_ref() else {
             return false;
-        }
+        };
         let rel = relative_display(root, dir);
-        if rel.is_empty() {
-            return false;
+        !rel.is_empty() && exclude_dirs.is_match(&rel)
+    }
+}
+
+fn compile_filter_regex_set(patterns: &[(String, String)]) -> Result<Option<RegexSet>, String> {
+    if patterns.is_empty() {
+        return Ok(None);
+    }
+    let sources: Vec<&str> = patterns.iter().map(|(_, src)| src.as_str()).collect();
+    match RegexSetBuilder::new(&sources)
+        .size_limit(FRAME_REGEX_SET_SIZE_LIMIT)
+        .build()
+    {
+        Ok(set) => Ok(Some(set)),
+        Err(set_err) => {
+            // 定位具体非法 Glob，保留精确报错文案。
+            for (original, source) in patterns {
+                compile_glob_regex(source, original)?;
+            }
+            Err(format!("invalid glob filter set: {set_err}"))
         }
-        self.exclude_dirs.iter().any(|re| re.is_match(&rel))
     }
 }
 
@@ -283,50 +498,47 @@ fn split_glob_list(raw: &str) -> Vec<String> {
         .collect()
 }
 
-fn compile_file_filter_glob(pattern: &str) -> Result<Regex, String> {
+fn file_filter_regex_source(pattern: &str) -> String {
     let effective = if let Some(dir_prefix) = pattern.strip_suffix('/') {
         format!("{dir_prefix}/**")
     } else {
         pattern.to_owned()
     };
-    let regex_source = if effective.contains('/') {
+    if effective.contains('/') {
         format!("^{}$", glob_to_regex_body(&effective))
     } else {
         format!("^(?:.+/)?{}$", glob_to_regex_body(&effective))
-    };
-    compile_glob_regex(&regex_source, pattern)
-}
-
-fn compile_dir_prune_glob(pattern: &str) -> Result<Option<Regex>, String> {
-    if let Some(prefix) = pattern
-        .strip_suffix("/**")
-        .or_else(|| pattern.strip_suffix('/'))
-    {
-        if prefix.is_empty() {
-            return Ok(None);
-        }
-        let source = if prefix.contains('/') {
-            format!("^{}$", glob_to_regex_body(prefix))
-        } else {
-            format!("^(?:.+/)?{}$", glob_to_regex_body(prefix))
-        };
-        return Ok(Some(compile_glob_regex(&source, pattern)?));
     }
-    Ok(None)
 }
 
-fn parse_gitignore_rules(content: &str) -> Vec<GitIgnoreRule> {
+fn dir_prune_regex_source(pattern: &str) -> Option<String> {
+    let prefix = pattern
+        .strip_suffix("/**")
+        .or_else(|| pattern.strip_suffix('/'))?;
+    if prefix.is_empty() {
+        return None;
+    }
+    let source = if prefix.contains('/') {
+        format!("^{}$", glob_to_regex_body(prefix))
+    } else {
+        format!("^(?:.+/)?{}$", glob_to_regex_body(prefix))
+    };
+    Some(source)
+}
+
+fn compile_gitignore_frame(base_dir: &Path, content: &str) -> Option<GitIgnoreFrame> {
     let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     let mut rules = Vec::new();
+    let mut basename_items = Vec::new();
+    let mut anchored_items = Vec::new();
+    let mut has_dir_only = false;
+
     for raw_line in content.lines() {
         if rules.len() >= MAX_RULES_PER_FILE {
             break;
         }
         let line = trim_unescaped_trailing_spaces(raw_line.trim_end_matches('\r'));
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('#') {
+        if line.is_empty() || line.starts_with('#') {
             continue;
         }
         let mut pattern = line.as_str();
@@ -356,16 +568,32 @@ fn parse_gitignore_rules(content: &str) -> Vec<GitIgnoreRule> {
             continue;
         }
         let regex_source = format!("^{}$", glob_to_regex_body(pattern));
-        if let Ok(regex) = compile_glob_regex(&regex_source, pattern) {
-            rules.push(GitIgnoreRule {
-                negated,
-                dir_only,
-                anchored,
-                regex,
-            });
+        let rule_idx = rules.len();
+        rules.push(GitIgnoreRuleMeta { negated, dir_only });
+        has_dir_only |= dir_only;
+        if anchored {
+            anchored_items.push((rule_idx, regex_source));
+        } else {
+            basename_items.push((rule_idx, regex_source));
         }
     }
-    rules
+
+    if rules.is_empty() {
+        return None;
+    }
+    let basename_group = CompiledRuleGroup::compile(basename_items);
+    let anchored_group = CompiledRuleGroup::compile(anchored_items);
+    if basename_group.is_none() && anchored_group.is_none() {
+        return None;
+    }
+
+    Some(GitIgnoreFrame {
+        base_dir: normalize_workspace_path(base_dir),
+        rules,
+        has_dir_only,
+        basename_group,
+        anchored_group,
+    })
 }
 
 fn trim_unescaped_trailing_spaces(line: &str) -> String {
@@ -493,3 +721,7 @@ fn push_regex_escaped(out: &mut String, ch: char) {
     }
     out.push(ch);
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/workspace_gitignore_regexset.rs"]
+mod tests;

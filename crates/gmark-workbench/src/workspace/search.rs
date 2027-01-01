@@ -1,17 +1,24 @@
 // @author kongweiguang
 
-//! 工作区全文检索执行器（统一 Regex/Unicode 匹配、`.gitignore`/Glob 过滤、按文件分组与高亮切片）。
+//! 工作区全文检索执行器（统一 Regex/Unicode 匹配、`.gitignore`/Glob 过滤、`rayon` 分块并行与高亮切片）。
 //!
-//! 匹配内核与预览切片位于 `search_matcher.rs`，本模块聚焦目录遍历、过滤剪枝与分组结果装配。
+//! 匹配内核与预览切片位于 `search_matcher.rs`；本模块先按确定性排序收集候选文件，
+//! 再以 `rayon` 分块并行嗅探二进制/体积上限并检索内容，合并时严格保持路径顺序、
+//! `SEARCH_MAX_RESULTS` 上限与精确的 `truncated` 标记。
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read as _;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use rayon::prelude::*;
+
 use super::gitignore::{GitIgnoreStack, PathFilterSet};
 use super::paths::workspace_path_is_excluded_metadata_dir;
-use super::search_matcher::{CompiledSearchMatcher, build_preview, is_likely_binary};
+use super::search_matcher::{
+    BINARY_SNIFF_BYTES, CompiledSearchMatcher, build_preview, is_likely_binary,
+};
 use super::tree::{
     WORKSPACE_SCAN_MAX_DEPTH, WORKSPACE_SCAN_MAX_ENTRIES, normalize_workspace_path,
     relative_display, workspace_path_is_hidden,
@@ -21,6 +28,8 @@ use super::tree::{
 pub const SEARCH_MAX_RESULTS: usize = 500;
 /// 跳过超大单文件的体积阈值（5 MiB），避免侧栏检索占用过多内存。
 pub const SEARCH_MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
+/// 并行检索的分块大小：兼顾多核吞吐与达到命中上限后的早停粒度。
+const SEARCH_PAR_CHUNK_SIZE: usize = 64;
 
 /// 工作区全文搜索开关与过滤选项。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,7 +94,14 @@ pub struct WorkspaceSearchOutcome {
     pub truncated: bool,
 }
 
-/// 在工作区根目录下执行有界全文搜索并返回分组与扁平结果。
+struct FileSearchHits {
+    group: WorkspaceSearchFileGroup,
+}
+
+/// 在工作区根目录下执行有界并行全文搜索并返回分组与扁平结果。
+///
+/// 目录遍历与候选排序保持确定性顺序；文件内容读取前先嗅探大小与前 8 KiB 二进制特征，
+/// 并按有序分块并行执行，确保跨线程命中顺序、`SEARCH_MAX_RESULTS` 与 `truncated` 完全确定。
 pub fn search_workspace_grouped(
     root: &Path,
     query: &str,
@@ -93,7 +109,7 @@ pub fn search_workspace_grouped(
     show_hidden_files: bool,
     cancelled: &AtomicBool,
 ) -> Result<WorkspaceSearchOutcome, String> {
-    if query.is_empty() {
+    if query.is_empty() || cancelled.load(Ordering::Acquire) {
         return Ok(WorkspaceSearchOutcome::default());
     }
     let root = normalize_workspace_path(root);
@@ -108,25 +124,85 @@ pub fn search_workspace_grouped(
     let mut gitignore = options
         .respect_gitignore
         .then(|| GitIgnoreStack::new(&root));
-    let mut ctx = SearchWalkContext {
+    let mut walk = CollectWalkContext {
         root: &root,
         show_hidden_files,
-        matcher: &matcher,
         filter_set: &filter_set,
         gitignore: gitignore.as_mut(),
         cancelled,
         visited: 0,
         truncated: false,
-        groups: Vec::new(),
-        matches: Vec::new(),
+        eligible_files: Vec::new(),
     };
-    search_dir_recursive(&root, 0, &mut ctx);
-    let total_matches = ctx.matches.len();
+    collect_eligible_files(&root, 0, &mut walk);
+    if cancelled.load(Ordering::Acquire) {
+        return Ok(WorkspaceSearchOutcome::default());
+    }
+
+    let mut truncated = walk.truncated;
+    let mut groups = Vec::new();
+    let mut matches = Vec::new();
+
+    for chunk in walk.eligible_files.chunks(SEARCH_PAR_CHUNK_SIZE) {
+        if cancelled.load(Ordering::Acquire) {
+            break;
+        }
+        let remaining = SEARCH_MAX_RESULTS.saturating_sub(matches.len());
+        if remaining == 0 {
+            truncated = true;
+            break;
+        }
+        // 每个分块请求 remaining + 1 条上限，以便准确判断是否触发全局截断。
+        let per_file_limit = remaining.saturating_add(1);
+        let chunk_results: Vec<Option<FileSearchHits>> = if chunk.len() <= 4 {
+            chunk
+                .iter()
+                .map(|path| {
+                    search_single_file_candidate(&root, path, &matcher, per_file_limit, cancelled)
+                })
+                .collect()
+        } else {
+            chunk
+                .par_iter()
+                .map(|path| {
+                    search_single_file_candidate(&root, path, &matcher, per_file_limit, cancelled)
+                })
+                .collect()
+        };
+        if cancelled.load(Ordering::Acquire) {
+            break;
+        }
+        for hits in chunk_results.into_iter().flatten() {
+            let remaining = SEARCH_MAX_RESULTS.saturating_sub(matches.len());
+            if remaining == 0 {
+                truncated = true;
+                break;
+            }
+            let mut file_matches = hits.group.matches;
+            if file_matches.len() > remaining {
+                file_matches.truncate(remaining);
+                truncated = true;
+            }
+            matches.extend(file_matches.iter().cloned());
+            groups.push(WorkspaceSearchFileGroup {
+                path: hits.group.path,
+                relative_path: hits.group.relative_path,
+                file_name: hits.group.file_name,
+                directory: hits.group.directory,
+                matches: file_matches,
+            });
+        }
+        if truncated && matches.len() >= SEARCH_MAX_RESULTS {
+            break;
+        }
+    }
+
+    let total_matches = matches.len();
     Ok(WorkspaceSearchOutcome {
-        groups: ctx.groups,
-        matches: ctx.matches,
+        groups,
+        matches,
         total_matches,
-        truncated: ctx.truncated,
+        truncated,
     })
 }
 
@@ -142,24 +218,19 @@ pub fn search_workspace(
         .map(|outcome| outcome.matches)
 }
 
-struct SearchWalkContext<'a> {
+struct CollectWalkContext<'a> {
     root: &'a Path,
     show_hidden_files: bool,
-    matcher: &'a CompiledSearchMatcher,
     filter_set: &'a PathFilterSet,
     gitignore: Option<&'a mut GitIgnoreStack>,
     cancelled: &'a AtomicBool,
     visited: usize,
     truncated: bool,
-    groups: Vec<WorkspaceSearchFileGroup>,
-    matches: Vec<WorkspaceSearchMatch>,
+    eligible_files: Vec<PathBuf>,
 }
 
-fn search_dir_recursive(dir: &Path, depth: usize, ctx: &mut SearchWalkContext<'_>) {
-    if depth >= WORKSPACE_SCAN_MAX_DEPTH
-        || ctx.matches.len() >= SEARCH_MAX_RESULTS
-        || ctx.cancelled.load(Ordering::Acquire)
-    {
+fn collect_eligible_files(dir: &Path, depth: usize, ctx: &mut CollectWalkContext<'_>) {
+    if depth >= WORKSPACE_SCAN_MAX_DEPTH || ctx.cancelled.load(Ordering::Acquire) {
         return;
     }
     let pushed_ignore = ctx
@@ -212,19 +283,15 @@ fn search_dir_recursive(dir: &Path, depth: usize, ctx: &mut SearchWalkContext<'_
         if ctx.cancelled.load(Ordering::Acquire) {
             break;
         }
-        if ctx.matches.len() >= SEARCH_MAX_RESULTS {
-            ctx.truncated = true;
-            break;
-        }
         ctx.visited = ctx.visited.saturating_add(1);
         if ctx.visited > WORKSPACE_SCAN_MAX_ENTRIES {
             ctx.truncated = true;
             break;
         }
         if is_dir {
-            search_dir_recursive(&path, depth + 1, ctx);
+            collect_eligible_files(&path, depth + 1, ctx);
         } else if is_file && ctx.filter_set.matches_file(ctx.root, &path) {
-            search_single_file(ctx, &path);
+            ctx.eligible_files.push(path);
         }
     }
 
@@ -233,46 +300,76 @@ fn search_dir_recursive(dir: &Path, depth: usize, ctx: &mut SearchWalkContext<'_
     }
 }
 
-fn search_single_file(ctx: &mut SearchWalkContext<'_>, path: &Path) {
-    let Ok(metadata) = fs::metadata(path) else {
-        return;
-    };
-    if metadata.len() == 0 || metadata.len() > SEARCH_MAX_FILE_BYTES {
-        return;
+/// 在完整读取文件内容前先检查体积并嗅探前 8 KiB 是否包含 NUL 字节。
+///
+/// 对小文件一次性返回已读字节避免二次 I/O；对并发增长的文件用 `take(limit + 1)` 防止无界分配。
+fn read_searchable_text_bytes(path: &Path) -> Option<Vec<u8>> {
+    let metadata = fs::metadata(path).ok()?;
+    let meta_len = metadata.len();
+    if !metadata.is_file() || meta_len == 0 || meta_len > SEARCH_MAX_FILE_BYTES {
+        return None;
     }
-    let Ok(bytes) = fs::read(path) else {
-        return;
-    };
-    if is_likely_binary(&bytes) {
-        return;
+    let mut file = File::open(path).ok()?;
+    let mut sniff = [0u8; BINARY_SNIFF_BYTES];
+    let mut filled = 0usize;
+    while filled < BINARY_SNIFF_BYTES {
+        let read = file.read(&mut sniff[filled..]).ok()?;
+        if read == 0 {
+            break;
+        }
+        filled += read;
     }
-    let Ok(full_text) = std::str::from_utf8(&bytes) else {
-        return;
-    };
+    if filled == 0 || is_likely_binary(&sniff[..filled]) {
+        return None;
+    }
+    if filled < BINARY_SNIFF_BYTES {
+        return Some(sniff[..filled].to_vec());
+    }
+    let remaining_cap = SEARCH_MAX_FILE_BYTES.saturating_sub(filled as u64);
+    let mut bytes = Vec::with_capacity(
+        usize::try_from(meta_len)
+            .unwrap_or(filled)
+            .min(usize::try_from(SEARCH_MAX_FILE_BYTES).unwrap_or(usize::MAX)),
+    );
+    bytes.extend_from_slice(&sniff[..filled]);
+    file.take(remaining_cap.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > SEARCH_MAX_FILE_BYTES {
+        return None;
+    }
+    Some(bytes)
+}
+
+fn search_single_file_candidate(
+    root: &Path,
+    path: &Path,
+    matcher: &CompiledSearchMatcher,
+    max_matches: usize,
+    cancelled: &AtomicBool,
+) -> Option<FileSearchHits> {
+    if cancelled.load(Ordering::Acquire) || max_matches == 0 {
+        return None;
+    }
+    let bytes = read_searchable_text_bytes(path)?;
+    if cancelled.load(Ordering::Acquire) {
+        return None;
+    }
+    let full_text = std::str::from_utf8(&bytes).ok()?;
     let bom_len = if bytes.starts_with(b"\xEF\xBB\xBF") {
         3
     } else {
         0
     };
     let content = &full_text[bom_len..];
-    let remaining = SEARCH_MAX_RESULTS.saturating_sub(ctx.matches.len());
-    if remaining == 0 {
-        ctx.truncated = true;
-        return;
-    }
-    // 多取 1 条用于精确判断当前文件是否触发截断上限。
-    let mut ranges = ctx.matcher.find_ranges(content, remaining + 1);
+    let ranges = matcher.find_ranges(content, max_matches);
     if ranges.is_empty() {
-        return;
-    }
-    if ranges.len() > remaining {
-        ranges.truncate(remaining);
-        ctx.truncated = true;
+        return None;
     }
 
     let line_starts = collect_line_starts(content);
     let normalized_path = normalize_workspace_path(path);
-    let relative_path = relative_display(ctx.root, path);
+    let relative_path = relative_display(root, path);
     let (file_name, directory) = split_relative_file_dir(&relative_path);
     let mut group_matches = Vec::with_capacity(ranges.len());
 
@@ -301,7 +398,7 @@ fn search_single_file(ctx: &mut SearchWalkContext<'_>, path: &Path) {
         let column = content[line_start..range.start].chars().count() + 1;
         let (preview, preview_match_range) = build_preview(line_text, local_start, local_end);
 
-        let hit = WorkspaceSearchMatch {
+        group_matches.push(WorkspaceSearchMatch {
             path: normalized_path.clone(),
             relative_path: relative_path.clone(),
             byte_range: (bom_len + range.start)..(bom_len + range.end),
@@ -309,18 +406,18 @@ fn search_single_file(ctx: &mut SearchWalkContext<'_>, path: &Path) {
             column,
             preview,
             preview_match_range,
-        };
-        group_matches.push(hit.clone());
-        ctx.matches.push(hit);
+        });
     }
 
-    ctx.groups.push(WorkspaceSearchFileGroup {
-        path: normalized_path,
-        relative_path,
-        file_name,
-        directory,
-        matches: group_matches,
-    });
+    Some(FileSearchHits {
+        group: WorkspaceSearchFileGroup {
+            path: normalized_path,
+            relative_path,
+            file_name,
+            directory,
+            matches: group_matches,
+        },
+    })
 }
 
 fn collect_line_starts(text: &str) -> Vec<usize> {
@@ -339,3 +436,7 @@ fn split_relative_file_dir(relative_path: &str) -> (String, String) {
         None => (relative_path.to_owned(), String::new()),
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/workspace_search_parallel.rs"]
+mod tests;

@@ -41,37 +41,46 @@ pub(crate) fn bind_accessibility_bridge(
     cx: &mut App,
 ) {
     let bridge = Rc::new(bridge);
-    let initial = build_window_accessibility_snapshot(workbench, cx);
-    // This also covers activation that happened while GPUI was constructing the window.
-    bridge.publish(window, initial);
+    // Avoid constructing an AccessKit snapshot on window open when no screen reader is active.
+    if bridge.is_active() {
+        let initial = build_window_accessibility_snapshot(workbench, cx);
+        bridge.publish(window, initial);
+    }
     let weak_wb = workbench.downgrade();
+    let window_id = window.window_handle().window_id();
 
-    // Observers never hold a borrow or mutex across native tree publication.
+    // Observers never hold a borrow or mutex across native tree publication and completely
+    // short-circuit snapshot construction when no accessibility client is active.
     let sync_bridge = Rc::clone(&bridge);
     window
         .observe(workbench, cx, move |wb, window, cx| {
+            if !sync_bridge.is_active() {
+                return;
+            }
             let snapshot = build_window_accessibility_snapshot(&wb, cx);
             sync_bridge.publish(window, snapshot);
         })
         .detach();
 
     // Update actions are part of the same window-level semantic snapshot.
+    // Tie the observer to the window lifecycle so closed windows never leak closures on the global entity.
     if cx.try_global::<UpdateCoordinator>().is_some() {
         let update_entity = UpdateCoordinator::entity(cx);
-        // The global coordinator must not retain a closed window's semantic snapshot.
         let update_bridge = Rc::downgrade(&bridge);
         let update_wb = weak_wb.clone();
-        window
-            .observe(&update_entity, cx, move |_service, window, cx| {
-                let Some(update_bridge) = update_bridge.upgrade() else {
-                    return;
-                };
-                if let Some(wb) = update_wb.upgrade() {
-                    let snapshot = build_window_accessibility_snapshot(&wb, cx);
-                    update_bridge.publish(window, snapshot);
-                }
-            })
-            .detach();
+        let subscription = window.observe(&update_entity, cx, move |_service, window, cx| {
+            let Some(update_bridge) = update_bridge.upgrade() else {
+                return;
+            };
+            if !update_bridge.is_active() {
+                return;
+            }
+            if let Some(wb) = update_wb.upgrade() {
+                let snapshot = build_window_accessibility_snapshot(&wb, cx);
+                update_bridge.publish(window, snapshot);
+            }
+        });
+        super::lifecycle_wiring::register_window_subscription(window_id, subscription, cx);
     }
 
     // Only the platform-owned action callback owns the sender. Once that callback
@@ -83,14 +92,17 @@ pub(crate) fn bind_accessibility_bridge(
         .spawn(cx, async move |cx| {
             while wake_rx.next().await.is_some() {
                 let requests = AccessibilityBridge::take_actions_from(&actions_queue);
-                if requests.is_empty() {
+                let needs_initial = action_bridge.needs_initial_snapshot();
+                if requests.is_empty() && !needs_initial {
                     continue;
                 }
                 let _ = cx.update(|window, cx| {
                     for request in requests {
                         dispatch_accessibility_request(&action_wb, request, window, cx);
                     }
-                    if let Some(wb) = action_wb.upgrade() {
+                    if action_bridge.is_active()
+                        && let Some(wb) = action_wb.upgrade()
+                    {
                         let snapshot = build_window_accessibility_snapshot(&wb, cx);
                         action_bridge.publish(window, snapshot);
                     }

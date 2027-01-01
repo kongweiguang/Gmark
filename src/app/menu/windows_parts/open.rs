@@ -61,6 +61,22 @@ pub(super) fn window_options_for(
     }
 }
 
+/// Logs an open/mount failure and surfaces a localized error notice in the workbench status bar.
+pub(super) fn report_mount_error(
+    wb: &mut Workbench,
+    context: &str,
+    error: &impl std::fmt::Display,
+    cx: &mut Context<Workbench>,
+) {
+    eprintln!("{context}: {error:#}");
+    let title = cx
+        .global::<I18nManager>()
+        .strings()
+        .open_failed_title
+        .clone();
+    wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+}
+
 /// 打开一扇带 Markdown 初始内容与可选路径的桌面 `Workbench` 窗口。
 pub(crate) fn open_editor_window(
     cx: &mut App,
@@ -77,13 +93,7 @@ pub(crate) fn open_editor_window(
         composition.open_workbench_window(cx, options, policy, move |wb, window, cx| {
             if is_placeholder {
                 if let Err(error) = wb.open_new_untitled_tab(None, window, cx) {
-                    eprintln!("failed to open initial untitled tab: {error:#}");
-                    let title = cx
-                        .global::<I18nManager>()
-                        .strings()
-                        .open_failed_title
-                        .clone();
-                    wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+                    report_mount_error(wb, "failed to open initial untitled tab", &error, cx);
                 }
                 return;
             }
@@ -108,13 +118,7 @@ pub(crate) fn open_editor_window(
                     cx.new(|cx| MarkdownView::new_from_shared(doc, probe, file_path, config, cx));
                 let handle = MarkdownPaneItemHandle::new(item_id, view, open_options).into_any();
                 if let Err(error) = wb.open_item_in_focused_pane(handle, cx) {
-                    eprintln!("failed to mount initial Markdown item: {error:#}");
-                    let title = cx
-                        .global::<I18nManager>()
-                        .strings()
-                        .open_failed_title
-                        .clone();
-                    wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+                    report_mount_error(wb, "failed to mount initial Markdown item", &error, cx);
                 }
             }
         })?;
@@ -152,24 +156,17 @@ pub(super) fn open_file_failure_window(
             ) {
                 Ok(item) => item,
                 Err(error) => {
-                    eprintln!("failed to create open-failure item via registry: {error:#}");
-                    let title = cx
-                        .global::<I18nManager>()
-                        .strings()
-                        .open_failed_title
-                        .clone();
-                    wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+                    report_mount_error(
+                        wb,
+                        "failed to create open-failure item via registry",
+                        &error,
+                        cx,
+                    );
                     return;
                 }
             };
             if let Err(error) = wb.open_item_in_focused_pane(item, cx) {
-                eprintln!("failed to mount open-failure tab: {error:#}");
-                let title = cx
-                    .global::<I18nManager>()
-                    .strings()
-                    .open_failed_title
-                    .clone();
-                wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+                report_mount_error(wb, "failed to mount open-failure tab", &error, cx);
             }
         })?;
     let _ = handle.update(cx, |_wb, window, _cx| window.activate_window());
@@ -376,13 +373,7 @@ pub(crate) fn open_prepared_recovered_editor_tabs_window(
                 };
                 let pane_id = wb.focused_pane_id();
                 if let Err(error) = wb.open_item_in_pane(pane_id, item, index == 0, cx) {
-                    eprintln!("failed to mount recovered Markdown tab: {error:#}");
-                    let title = cx
-                        .global::<I18nManager>()
-                        .strings()
-                        .open_failed_title
-                        .clone();
-                    wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+                    report_mount_error(wb, "failed to mount recovered Markdown tab", &error, cx);
                 } else if force_save_as {
                     let notice =
                         recovered_unknown_encoding_notice(recovered_path.as_deref(), chinese);
@@ -560,13 +551,7 @@ pub(crate) fn open_prepared_paged_recovery_window(
                 SourcePaneItemHandle::new(item_id, FormatId::PLAIN_TEXT, surface, source_options)
                     .into_any();
             if let Err(error) = wb.open_item_in_focused_pane(item, cx) {
-                eprintln!("failed to mount paged recovery tab: {error:#}");
-                let title = cx
-                    .global::<I18nManager>()
-                    .strings()
-                    .open_failed_title
-                    .clone();
-                wb.show_notice(NoticeLevel::Error, format!("{title}: {error}"), cx);
+                report_mount_error(wb, "failed to mount paged recovery tab", &error, cx);
             }
             window.set_window_edited(true);
         })?;

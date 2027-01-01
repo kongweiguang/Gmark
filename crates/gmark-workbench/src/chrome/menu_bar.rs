@@ -16,7 +16,8 @@ use std::sync::Arc;
 
 use gmark_document_core::DocumentCapabilities;
 use gmark_ui::{
-    actions::DismissTransientUi, theme::ThemeManager, visual_preferences::VisualPreferencesManager,
+    actions::DismissTransientUi, i18n::I18nManager, theme::ThemeManager,
+    visual_preferences::VisualPreferencesManager,
 };
 use gpui::{prelude::FluentBuilder, *};
 
@@ -26,14 +27,16 @@ use crate::i18n::current_i18n;
 use crate::pane_tree::PaneSplitDirection;
 use crate::workbench::Workbench;
 
+use crate::chrome::menu_bar_model::{
+    DisabledPluginsUpdate, MenuBarCacheInput, MenuBarCacheKey, MenuBarCacheUpdate,
+    borrow_shortcut_overrides, collect_runtime_scalars, find_item_enabled_in,
+    focused_format_and_menu,
+};
 pub use crate::chrome::menu_bar_model::{
     MenuBarItem, MenuBarRuntimeState, MenuBarSurfaceStyle, TopLevelMenu, default_top_level_menus,
     default_top_level_menus_for_format, default_top_level_menus_localized,
     default_top_level_menus_with_recent, default_top_level_menus_with_state,
     default_top_level_menus_with_state_and_policy, menu_bar_surface_style,
-};
-use crate::chrome::menu_bar_model::{
-    collect_runtime_state, find_item_enabled_in, focused_format_and_menu,
 };
 use crate::chrome::menu_bar_render::{
     render_brand_button, render_open_menu_dropdown, render_top_level_triggers,
@@ -62,6 +65,9 @@ pub struct MenuBarView {
     recent_files_provider: Option<RecentFilesProvider>,
     disabled_plugins: BTreeSet<String>,
     disabled_plugins_provider: Option<crate::chrome::command_palette::DisabledPluginsProvider>,
+    cache_key: Option<MenuBarCacheKey>,
+    #[cfg(test)]
+    menu_rebuild_count: u64,
 }
 
 impl Focusable for MenuBarView {
@@ -104,6 +110,9 @@ impl MenuBarView {
             recent_files_provider: None,
             disabled_plugins: BTreeSet::new(),
             disabled_plugins_provider: None,
+            cache_key: None,
+            #[cfg(test)]
+            menu_rebuild_count: 0,
         }
     }
 
@@ -485,6 +494,91 @@ impl MenuBarView {
         }
     }
 
+    /// 仅在默认菜单构建输入发生变化时重建菜单树，避免每帧重复克隆配置与分配 5 棵一级菜单。
+    fn sync_default_menus(&mut self, cx: &App) -> bool {
+        let i18n_manager = cx.try_global::<I18nManager>();
+        let recent = self
+            .recent_files_provider
+            .as_ref()
+            .map(|provider| provider(cx))
+            .unwrap_or_default();
+        let (format_id, custom_menu) = focused_format_and_menu(&self.workbench, cx);
+        let scalars = collect_runtime_scalars(&self.workbench, cx);
+        let shortcut_overrides = borrow_shortcut_overrides(cx);
+        let dynamic_disabled = self
+            .disabled_plugins_provider
+            .as_ref()
+            .map(|provider| provider(cx));
+        let disabled_ref = dynamic_disabled.as_ref().unwrap_or(&self.disabled_plugins);
+
+        let input = MenuBarCacheInput {
+            i18n_manager,
+            recent_files: &recent,
+            format_id: format_id.as_ref(),
+            custom_menu: custom_menu.as_ref(),
+            scalars,
+            shortcut_overrides,
+            disabled_plugins: disabled_ref,
+        };
+        if self
+            .cache_key
+            .as_ref()
+            .is_some_and(|key| key.matches(&input))
+        {
+            return false;
+        }
+
+        let disabled_update = match dynamic_disabled {
+            Some(set) => DisabledPluginsUpdate::Dynamic(set),
+            None => DisabledPluginsUpdate::Static(&self.disabled_plugins),
+        };
+        let update = MenuBarCacheUpdate {
+            i18n_manager,
+            recent_files: recent,
+            format_id,
+            custom_menu,
+            scalars,
+            shortcut_overrides,
+            disabled: disabled_update,
+        };
+        let cache = match self.cache_key.as_mut() {
+            Some(existing) => {
+                existing.update(update);
+                existing
+            }
+            None => self.cache_key.insert(MenuBarCacheKey::from_update(update)),
+        };
+        self.menus = cache.build_menus();
+        #[cfg(test)]
+        {
+            self.menu_rebuild_count += 1;
+        }
+        true
+    }
+
+    /// 菜单树重建后按稳定 menu id 校验当前展开项；
+    /// 若后台格式或插件策略变动导致原菜单消失/移位，关闭下拉并在菜单栏仍持焦时恢复焦点到原目标，
+    /// 避免焦点滞留在已关闭的 MenuBarView 上（BUG-039）。
+    fn validate_open_menu_after_rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open_menu_changed = self.open_menu_index.is_some_and(|idx| {
+            self.menus.get(idx).is_none_or(|menu| {
+                self.open_menu_id
+                    .as_ref()
+                    .is_some_and(|expected_id| &menu.id != expected_id)
+            })
+        });
+        if open_menu_changed {
+            self.open_menu_index = None;
+            self.open_menu_id = None;
+            self.open_submenu_index = None;
+            if self.focus_handle.is_focused(window) {
+                self.restore_focus_to_target(window, cx);
+            } else {
+                self.restore_focus = None;
+            }
+        }
+    }
+
     fn focused_capabilities(&self, cx: &App) -> DocumentCapabilities {
         self.workbench
             .upgrade()
@@ -495,42 +589,8 @@ impl MenuBarView {
 
 impl Render for MenuBarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.uses_default_menus {
-            let strings = current_i18n(cx);
-            let recent = self
-                .recent_files_provider
-                .as_ref()
-                .map(|provider| provider(cx))
-                .unwrap_or_default();
-            let (format_id, custom_menu) = focused_format_and_menu(&self.workbench, cx);
-            let state = collect_runtime_state(&self.workbench, cx);
-            let disabled = self
-                .disabled_plugins_provider
-                .as_ref()
-                .map(|provider| provider(cx))
-                .unwrap_or_else(|| self.disabled_plugins.clone());
-            self.menus = default_top_level_menus_with_state_and_policy(
-                &strings,
-                &recent,
-                format_id,
-                custom_menu.as_ref(),
-                &state,
-                &disabled,
-            );
-            // 动态禁用插件会导致顶级菜单收缩，按稳定 menu id 校验防止原格式下拉静默变成帮助菜单。
-            let open_menu_changed = self.open_menu_index.is_some_and(|idx| {
-                self.menus.get(idx).is_none_or(|menu| {
-                    self.open_menu_id
-                        .as_ref()
-                        .is_some_and(|expected_id| &menu.id != expected_id)
-                })
-            });
-            if open_menu_changed {
-                self.open_menu_index = None;
-                self.open_menu_id = None;
-                self.open_submenu_index = None;
-                self.restore_focus = None;
-            }
+        if self.uses_default_menus && self.sync_default_menus(cx) {
+            self.validate_open_menu_after_rebuild(window, cx);
         }
         if self.trigger_bounds.borrow().len() != self.menus.len() {
             self.trigger_bounds
@@ -581,3 +641,7 @@ impl Render for MenuBarView {
             .when_some(dropdown, |this, layer| this.child(layer))
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/menu_bar_memo.rs"]
+mod tests;
