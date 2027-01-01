@@ -9,6 +9,23 @@ static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(1);
 const DOMAIN_CRATES: &str = "gmark-config gmark-i18n gmark-markdown gmark-source-tools gmark-export gmark-update-core gmark-document-core gmark-document gmark-document-runtime gmark-paged-document gmark-recovery-codec gmark-math-edit gmark-json-graph gmark-fuzz-support";
 
 #[test]
+fn find_workspace_root_prefers_ancestor_workspace_over_manifest_dir() {
+    let fixture = Fixture::new();
+    let nested = fixture.root.join("crates/demo/src");
+    fs::create_dir_all(&nested).unwrap();
+    assert_eq!(
+        xtask::find_workspace_root(&nested),
+        Some(fixture.root.clone())
+    );
+
+    let non_workspace = std::env::temp_dir().join(format!("gmark-no-ws-{}", std::process::id()));
+    fs::create_dir_all(&non_workspace).unwrap();
+    let result = xtask::find_workspace_root(&non_workspace);
+    let _ = fs::remove_dir_all(&non_workspace);
+    assert_eq!(result, None);
+}
+
+#[test]
 fn source_size_enforces_all_manual_rust_limits() {
     let accepted = Fixture::new();
     for (path, n) in [

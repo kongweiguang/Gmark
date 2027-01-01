@@ -4316,7 +4316,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "log",
  "peniko",
- "png 0.18.1",
+ "png",
  "skrifa 0.42.1",
  "smallvec",
  "vello_common 0.0.9",
@@ -4426,11 +4426,11 @@ dependencies = [
  "gpui_platform",
  "image",
  "notify-debouncer-full",
- "png 0.18.1",
+ "png",
  "pulldown-cmark",
  "regex",
  "reqwest 0.13.4",
- "resvg 0.46.0",
+ "resvg 0.49.0",
  "semver",
  "serde",
  "serde_json",
@@ -4527,7 +4527,6 @@ dependencies = [
  "chromiumoxide",
  "futures",
  "gmark-markdown",
- "gmark-source-tools",
  "gmark-typst",
  "mermaid-rs-renderer",
  "pulldown-cmark",
@@ -4561,7 +4560,6 @@ dependencies = [
 name = "gmark-i18n"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "serde",
  "serde_json",
  "tempfile",
@@ -4654,7 +4652,6 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.19",
- "winsafe",
 ]
 
 [[package]]
@@ -4685,13 +4682,13 @@ dependencies = [
  "image",
  "mermaid-rs-renderer",
  "pinyin",
- "png 0.18.1",
+ "png",
  "ratex-layout",
  "ratex-parser",
  "ratex-svg",
  "rayon",
  "regex",
- "resvg 0.46.0",
+ "resvg 0.49.0",
  "serde",
  "serde_json",
  "smallvec",
@@ -4719,8 +4716,8 @@ dependencies = [
  "gmark-workbench",
  "gpui",
  "image",
- "png 0.18.1",
- "resvg 0.46.0",
+ "png",
+ "resvg 0.49.0",
  "serde",
  "serde_json",
  "smallvec",
@@ -4911,17 +4908,15 @@ dependencies = [
 name = "gmark-typst"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "flate2",
  "gmark-markdown",
- "png 0.18.1",
+ "png",
  "pulldown-cmark",
  "ratex-layout",
  "ratex-parser",
  "ratex-svg",
  "reqwest 0.13.4",
  "serde",
- "sha2 0.10.9",
  "tar",
  "tempfile",
  "thiserror 2.0.19",
@@ -4961,10 +4956,8 @@ dependencies = [
 name = "gmark-update-core"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "base64 0.22.1",
  "ed25519-dalek",
- "reqwest 0.13.4",
  "semver",
  "serde",
  "serde_json",
@@ -5122,7 +5115,7 @@ dependencies = [
  "strum 0.28.0",
  "taffy",
  "thiserror 2.0.19",
- "tiny-skia-path 0.12.0",
+ "tiny-skia-path",
  "ttf-parser",
  "unicode-segmentation",
  "url",
@@ -5291,7 +5284,7 @@ dependencies = [
  "strum 0.28.0",
  "taffy",
  "thiserror 2.0.19",
- "tiny-skia-path 0.12.0",
+ "tiny-skia-path",
  "ttf-parser",
  "unicode-segmentation",
  "url",
@@ -5558,7 +5551,7 @@ dependencies = [
  "skrifa 0.40.0",
  "smallvec",
  "swash",
- "tiny-skia 0.12.0",
+ "tiny-skia",
  "unicode-bidi",
  "unicode-segmentation",
  "web-sys",
@@ -6845,7 +6838,7 @@ dependencies = [
  "image-webp",
  "moxcms",
  "num-traits",
- "png 0.18.1",
+ "png",
  "qoi",
  "ravif",
  "rayon",
@@ -7317,7 +7310,7 @@ dependencies = [
  "imagesize 0.14.0",
  "indexmap",
  "pdf-writer",
- "png 0.18.1",
+ "png",
  "rayon",
  "rustc-hash 2.1.3",
  "rustybuzz",
@@ -7325,7 +7318,7 @@ dependencies = [
  "skrifa 0.42.1",
  "smallvec",
  "subsetter",
- "tiny-skia-path 0.12.0",
+ "tiny-skia-path",
  "xmp-writer",
  "yoke",
  "zune-jpeg",
@@ -7343,7 +7336,7 @@ dependencies = [
  "resvg 0.47.0",
  "skrifa 0.42.1",
  "smallvec",
- "tiny-skia 0.12.0",
+ "tiny-skia",
  "usvg 0.47.0",
 ]
 
@@ -9275,19 +9268,6 @@ dependencies = [
 
 [[package]]
 name = "png"
-version = "0.17.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82151a2fc869e011c153adc57cf2789ccb8d9906ce52c0b39a6b5697749d7526"
-dependencies = [
- "bitflags 1.3.2",
- "crc32fast",
- "fdeflate",
- "flate2",
- "miniz_oxide",
-]
-
-[[package]]
-name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61"
@@ -10250,20 +10230,6 @@ dependencies = [
 
 [[package]]
 name = "resvg"
-version = "0.46.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b563218631706d614e23059436526d005b50ab5f2d506b55a17eb65c5eb83419"
-dependencies = [
- "log",
- "pico-args",
- "rgb",
- "svgtypes",
- "tiny-skia 0.11.4",
- "usvg 0.46.0",
-]
-
-[[package]]
-name = "resvg"
 version = "0.47.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9be183ad6a216aa96f33e4c8033b0988b8b3ea6fd2359d19af5bac4643fd8e81"
@@ -10274,7 +10240,7 @@ dependencies = [
  "pico-args",
  "rgb",
  "svgtypes",
- "tiny-skia 0.12.0",
+ "tiny-skia",
  "usvg 0.47.0",
  "zune-jpeg",
 ]
@@ -10292,7 +10258,7 @@ dependencies = [
  "pico-args",
  "rgb",
  "svgtypes",
- "tiny-skia 0.12.0",
+ "tiny-skia",
  "usvg 0.49.0",
  "zune-jpeg",
 ]
@@ -11883,21 +11849,6 @@ dependencies = [
 
 [[package]]
 name = "tiny-skia"
-version = "0.11.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83d13394d44dae3207b52a326c0c85a8bf87f1541f23b0d143811088497b09ab"
-dependencies = [
- "arrayref",
- "arrayvec",
- "bytemuck",
- "cfg-if",
- "log",
- "png 0.17.16",
- "tiny-skia-path 0.11.4",
-]
-
-[[package]]
-name = "tiny-skia"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47ffee5eaaf5527f630fb0e356b90ebdec84d5d18d937c5e440350f88c5a91ea"
@@ -11907,19 +11858,8 @@ dependencies = [
  "bytemuck",
  "cfg-if",
  "log",
- "png 0.18.1",
- "tiny-skia-path 0.12.0",
-]
-
-[[package]]
-name = "tiny-skia-path"
-version = "0.11.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c9e7fc0c2e86a30b117d0462aa261b72b7a99b7ebd7deb3a14ceda95c5bdc93"
-dependencies = [
- "arrayref",
- "bytemuck",
- "strict-num",
+ "png",
+ "tiny-skia-path",
 ]
 
 [[package]]
@@ -12870,7 +12810,7 @@ dependencies = [
  "palette",
  "percent-encoding",
  "phf 0.13.1",
- "png 0.18.1",
+ "png",
  "rayon",
  "regex",
  "regex-syntax",
@@ -12977,7 +12917,7 @@ dependencies = [
  "libm",
  "pixglyph",
  "resvg 0.47.0",
- "tiny-skia 0.12.0",
+ "tiny-skia",
  "ttf-parser",
  "typst-assets",
  "typst-layout",
@@ -13314,33 +13254,6 @@ checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
 
 [[package]]
 name = "usvg"
-version = "0.46.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e419dff010bb12512b0ae9e3d2f318dfbdf0167fde7eb05465134d4e8756076f"
-dependencies = [
- "base64 0.22.1",
- "data-url",
- "flate2",
- "fontdb 0.23.0",
- "imagesize 0.14.0",
- "kurbo",
- "log",
- "pico-args",
- "roxmltree 0.21.2",
- "rustybuzz",
- "simplecss",
- "siphasher",
- "strict-num",
- "svgtypes",
- "tiny-skia-path 0.11.4",
- "unicode-bidi",
- "unicode-script",
- "unicode-vo",
- "xmlwriter",
-]
-
-[[package]]
-name = "usvg"
 version = "0.47.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d46cf96c5f498d36b7a9693bc6a7075c0bb9303189d61b2249b0dc3d309c07de"
@@ -13359,7 +13272,7 @@ dependencies = [
  "siphasher",
  "strict-num",
  "svgtypes",
- "tiny-skia-path 0.12.0",
+ "tiny-skia-path",
  "ttf-parser",
  "unicode-bidi",
  "unicode-script",
@@ -13388,7 +13301,7 @@ dependencies = [
  "skrifa 0.44.0",
  "strict-num",
  "svgtypes",
- "tiny-skia-path 0.12.0",
+ "tiny-skia-path",
  "unicode-bidi",
  "unicode-script",
  "unicode-vo",
@@ -13583,7 +13496,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "log",
  "peniko",
- "png 0.18.1",
+ "png",
  "smallvec",
  "thiserror 2.0.19",
 ]
@@ -13600,7 +13513,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "log",
  "peniko",
- "png 0.18.1",
+ "png",
  "smallvec",
  "thiserror 2.0.19",
 ]
@@ -13614,7 +13527,7 @@ dependencies = [
  "bytemuck",
  "glifo",
  "hashbrown 0.17.1",
- "png 0.18.1",
+ "png",
  "vello_common 0.0.8",
 ]
 
