@@ -14,8 +14,9 @@ use crate::quality;
 use crate::source;
 
 use scan::{
-    contains_root_path, forbidden_platform_dependency, forbidden_platform_source_path,
-    references_root_module, root_module_path, source_files_for_module,
+    contains_root_path, forbidden_ffi_source_path, forbidden_platform_dependency,
+    forbidden_platform_source_path, references_root_module, root_module_path,
+    source_files_for_module,
 };
 
 const DOMAIN_CRATES: &[&str] = &[
@@ -37,6 +38,8 @@ const DOMAIN_CRATES: &[&str] = &[
 ];
 const EXPORT_ALLOWED_WORKSPACE_DEPENDENCIES: &[&str] =
     &["gmark-markdown", "gmark-source-tools", "gmark-typst"];
+const AUDITED_FFI_CRATE: &str = "gmark-file-platform";
+const AUDITED_FFI_ALLOWED_DEPENDENCIES: &[&str] = &["windows-sys", "rustix"];
 
 const RESTRICTED_ROOT_MODULES: &[&str] = &["net", "ui", "platform", "adapters"];
 const RESTRICTED_MODULE_FORBIDDEN_TARGETS: &[&str] = &["app"];
@@ -58,12 +61,90 @@ pub(crate) fn check(root: &Path) -> Result<(), String> {
     let metadata = metadata::load(root)?;
     let mut violations = Vec::new();
     check_domain_dependencies(root, &metadata, &mut violations)?;
+    check_audited_ffi_layer(root, &metadata, &mut violations)?;
     check_layered_crate_dependencies(root, &metadata, &mut violations)?;
     check_export_dependencies(root, &metadata, &mut violations);
     check_module_boundaries(root, &mut violations)?;
     check_root_forbids_plugin_view_downcasts(root, &mut violations)?;
     quality::check_source_structure(root, &mut violations)?;
     source::finish("architecture", violations)
+}
+
+/// 校验显式注册的受审计 FFI 底层包 `gmark-file-platform`。
+///
+/// 仅允许依赖最小 OS 原语包（`windows-sys` / `rustix`），禁止反向依赖 UI/AccessKit/上层工作区包，
+/// 且 `Cargo.toml` 必须显式声明 `unsafe_code = "deny"`（防止静默漂移为未受控 unsafe）。
+fn check_audited_ffi_layer(
+    root: &Path,
+    metadata: &WorkspaceMetadata,
+    violations: &mut Vec<String>,
+) -> Result<(), String> {
+    let Some(package) = metadata.package(AUDITED_FFI_CRATE) else {
+        return Ok(());
+    };
+    let manifest = source::relative(root, &package.manifest_path);
+    for dependency in &package.dependencies {
+        if AUDITED_FFI_ALLOWED_DEPENDENCIES.contains(&dependency.as_str()) {
+            continue;
+        }
+        if let Some(category) = forbidden_platform_dependency(dependency) {
+            violations.push(format!(
+                "{manifest}: audited FFI crate '{AUDITED_FFI_CRATE}' depends on forbidden {category} package '{dependency}'"
+            ));
+        } else if dependency == "gmark" || metadata.is_workspace_package(dependency) {
+            violations.push(format!(
+                "{manifest}: audited FFI crate '{AUDITED_FFI_CRATE}' must not depend on workspace package '{dependency}'"
+            ));
+        }
+    }
+    let manifest_text = source::read_text(&package.manifest_path)?;
+    if !declares_unsafe_code_deny(&manifest_text) {
+        violations.push(format!(
+            "{manifest}: audited FFI crate '{AUDITED_FFI_CRATE}' must declare unsafe_code = \"deny\" under [lints.rust]"
+        ));
+    }
+    let source_root = package
+        .manifest_path
+        .parent()
+        .map(|directory| directory.join("src"))
+        .ok_or_else(|| format!("package '{}' manifest has no parent", package.name))?;
+    for path in source::walk_files(&source_root)? {
+        if path.extension() != Some(OsStr::new("rs")) {
+            continue;
+        }
+        let tokens = source::rust_tokens(&source::read_text(&path)?);
+        if let Some(forbidden) = forbidden_ffi_source_path(&tokens) {
+            violations.push(format!(
+                "{}: audited FFI crate '{}' references forbidden UI/platform path '{forbidden}'",
+                source::relative(root, &path),
+                package.name
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// 检查 `Cargo.toml` 是否在 `[lints.rust]` 区块下显式声明 `unsafe_code = "deny"`。
+fn declares_unsafe_code_deny(manifest_text: &str) -> bool {
+    let mut in_lints_rust = false;
+    for raw_line in manifest_text.lines() {
+        let line = raw_line.split('#').next().unwrap_or_default().trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_lints_rust = line == "[lints.rust]";
+            continue;
+        }
+        if in_lints_rust
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "unsafe_code"
+            && value.trim() == "\"deny\""
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// 校验全部 14 个纯域 crate 不依赖 GPUI、AccessKit、窗口平台或上层应用壳。
