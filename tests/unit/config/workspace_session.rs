@@ -155,9 +155,11 @@ fn legacy_v1_through_v7_sessions_are_rejected_as_unsupported() {
         let dirs = AppDirs::from_root(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(dirs.workspace_session_file(), payload).unwrap();
-        let error = read_workspace_sessions_with_dirs(&dirs)
-            .expect_err(&format!("legacy v{version} session must be rejected"))
-            .to_string();
+        let error = format!(
+            "{:#}",
+            read_workspace_sessions_with_dirs(&dirs)
+                .expect_err(&format!("legacy v{version} session must be rejected"))
+        );
         assert!(
             error.contains(&format!(
                 "unsupported workspace session registry version {version}"
