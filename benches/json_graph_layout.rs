@@ -6,12 +6,12 @@ mod common;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use gmark_document_core::DocumentRevision;
+use gmark_plugin_structured::json_graph::layout as model;
 use gmark_plugin_structured::json_graph_model::{
     CancellationSignal, DEFAULT_JSON_GRAPH_ITEM_LIMIT, DocumentSnapshot, JsonGraphEdge,
     JsonGraphEdgeKind, JsonGraphItemId, JsonGraphNode, JsonGraphProjection, JsonGraphProvider,
     JsonGraphRequest, JsonValueKind, SnapshotError, SourceLocator,
 };
-use gmark_plugin_structured::json_graph::layout as model;
 use std::collections::{HashMap, HashSet};
 use std::hint::black_box;
 use std::ops::Range;
