@@ -1,77 +1,56 @@
-//! @author kongweiguang
-//! Bench: OsStr::to_string_lossy() double allocation
-//!
-//! Validates the review-feedback refactor at two `app_menu.rs` sites where
-//! `path.to_string_lossy().to_string()` was used to produce an owned
-//! `String`. `OsStr::to_string_lossy` returns `Cow<str>`; calling
-//! `.to_string()` on the Cow allocates a fresh String even when the OS
-//! string is already valid UTF-8 (the common case). Two replacements:
-//!   - `window_title`: borrow the Cow directly into `format!` — its Display
-//!     impl writes the borrowed bytes straight in.
-//!   - recent-files label: `into_owned()` — reuses the Cow's Owned variant
-//!     when the underlying OS string is valid UTF-8.
+// @author kongweiguang
+//! Real production benchmark for `gmark-paged-document` `probe_file`, UTF-8 BOM handling via
+//! `prepare_utf8_source`, and repeated `FileSource::read_range` caching behavior.
 
-use std::ffi::OsStr;
+mod common;
+
+use criterion::{Criterion, Throughput, criterion_group, criterion_main};
+use gmark_paged_document::{FileSource, ProbeOptions, prepare_utf8_source, probe_file};
 use std::hint::black_box;
-use std::path::Path;
 
-use criterion::{Criterion, criterion_group, criterion_main};
+fn bench_paged_bom_and_cache(c: &mut Criterion) {
+    let body = common::markdown_document(2 * 1024 * 1024);
+    let bom_bytes = common::utf8_with_bom(&body);
+    let bom_file = common::write_temp_file(&bom_bytes);
+    let bom_path = bom_file.path().to_path_buf();
+    let len = bom_bytes.len() as u64;
 
-// --- window_title shape: format!("Gmark - {}", lossy().to_string())
-//                        vs format!("Gmark - {}", lossy()) ---
+    let mut group = c.benchmark_group("paged_bom_and_cache");
+    group.sample_size(10);
+    group.throughput(Throughput::Bytes(len));
 
-fn old_format_title(path: &Path) -> String {
-    format!(
-        "Gmark - {}",
-        path.file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| path.to_string_lossy().to_string())
-    )
-}
-
-fn new_format_title(path: &Path) -> String {
-    format!(
-        "Gmark - {}",
-        path.file_name()
-            .map(|n| n.to_string_lossy())
-            .unwrap_or_else(|| path.to_string_lossy())
-    )
-}
-
-// --- recent-files shape: lossy().to_string() vs lossy().into_owned() ---
-
-fn old_label(path: &Path) -> String {
-    path.to_string_lossy().to_string()
-}
-
-fn new_label(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
-}
-
-fn os_string_lossy(c: &mut Criterion) {
-    let path = Path::new("/Users/me/Documents/notes/today.md");
-
-    assert_eq!(old_format_title(path), new_format_title(path));
-    assert_eq!(old_label(path), new_label(path));
-
-    let mut group = c.benchmark_group("OsStr::to_string_lossy");
-    group.bench_function("baseline / format_title (.to_string())", |b| {
-        b.iter(|| black_box(old_format_title(black_box(path))));
+    group.bench_function("probe_utf8_bom_2mb", |b| {
+        b.iter(|| {
+            let probe =
+                probe_file(black_box(&bom_path), ProbeOptions::default()).expect("probe BOM file");
+            black_box(probe.encoding);
+        });
     });
-    group.bench_function("current  / format_title (borrowed Cow)", |b| {
-        b.iter(|| black_box(new_format_title(black_box(path))));
+
+    let probe = probe_file(&bom_path, ProbeOptions::default()).expect("probe BOM file");
+    group.bench_function("prepare_utf8_bom_2mb", |b| {
+        b.iter(|| {
+            let source = FileSource::open(black_box(&bom_path)).expect("open BOM source");
+            let prepared =
+                prepare_utf8_source(source, probe.encoding.clone()).expect("prepare utf8 BOM");
+            black_box(prepared.encoding());
+        });
     });
-    group.bench_function("baseline / label (.to_string())", |b| {
-        b.iter(|| black_box(old_label(black_box(path))));
+
+    let source = FileSource::open(&bom_path).expect("open cached source");
+    // Read the same 64 KiB page repeatedly to expose whether `FileSource` hits LRU or re-hashes.
+    group.throughput(Throughput::Bytes(64 * 1024));
+    group.bench_function("file_source_hot_read_64kb", |b| {
+        b.iter(|| {
+            let bytes = source
+                .read_range(black_box(0), black_box(64 * 1024))
+                .expect("read hot range");
+            black_box(bytes.len());
+        });
     });
-    group.bench_function("current  / label (.into_owned())", |b| {
-        b.iter(|| black_box(new_label(black_box(path))));
-    });
+
     group.finish();
-
-    // OsStr stays alive on its own — silence "unused crate" if it grows.
-    let _: &OsStr = path.as_os_str();
 }
 
-criterion_group!(benches, os_string_lossy);
+criterion_group!(benches, bench_paged_bom_and_cache);
 criterion_main!(benches);

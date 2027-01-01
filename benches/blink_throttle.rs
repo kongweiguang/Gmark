@@ -1,38 +1,58 @@
 // @author kongweiguang
+//! Real production benchmark for `gmark-source-tools::syntax_checkpoint` incremental
+//! lexical line-state checkpoints across realistic source lines.
 
-//! Bench: blink throttle
-//!
-//! Tracks the caret-blink scheduling decision. The original smooth cosine
-//! sampled opacity and notified the editor 30×/sec while idle. The current
-//! two-phase caret only needs one transition every 500ms, reducing sustained
-//! repaint pressure from 30Hz to 2Hz without changing editing semantics.
-//!
-//! The microbench only measures phase calculation. The actual saving is the
-//! 28 avoided editor renders per second and must be verified in a real app.
+mod common;
 
+use criterion::{Criterion, Throughput, criterion_group, criterion_main};
+use gmark_source_tools::{
+    SourceLanguage, SyntaxCheckpointCache, compute_context_window_start, scan_checkpoints_for_lines,
+};
 use std::hint::black_box;
-use std::time::Instant;
 
-use criterion::{Criterion, criterion_group, criterion_main};
+fn bench_syntax_checkpoints(c: &mut Criterion) {
+    let src = common::rust_source(5_000);
+    let lines: Vec<&str> = src.lines().collect();
+    let mut group = c.benchmark_group("syntax_checkpoints_5k");
+    group.sample_size(20);
+    group.throughput(Throughput::Bytes(src.len() as u64));
 
-fn blink_throttle(c: &mut Criterion) {
-    let mut group = c.benchmark_group("blink throttle");
-    let epoch = Instant::now();
-    group.bench_function("baseline (always notify)", |b| {
+    group.bench_function("scan_checkpoints", |b| {
         b.iter(|| {
-            // Pre-commit: unconditional "yes, do the work" decision.
-            let should_notify = true;
-            black_box(should_notify);
+            let mut cache = SyntaxCheckpointCache::default();
+            let snaps = scan_checkpoints_for_lines(
+                SourceLanguage::Rust,
+                black_box(lines.iter().copied()),
+                1,
+                &mut cache,
+            );
+            black_box(snaps.len());
         });
     });
-    group.bench_function("current (500ms phase)", |b| {
+
+    let mut cache = SyntaxCheckpointCache::default();
+    let _ = scan_checkpoints_for_lines(SourceLanguage::Rust, lines.iter().copied(), 1, &mut cache);
+    let targets: Vec<usize> = (0..32).map(|i| (i * lines.len()) / 32).collect();
+    group.throughput(Throughput::Elements(targets.len() as u64));
+    group.bench_function("compute_context_window_start_32", |b| {
         b.iter(|| {
-            let phase = epoch.elapsed().as_millis() / 500;
-            black_box(phase.is_multiple_of(2));
+            let mut acc = 0usize;
+            for &line_idx in &targets {
+                let cp = cache.get_nearest(1, line_idx);
+                let (origin, _) = compute_context_window_start(
+                    SourceLanguage::Rust,
+                    black_box(lines.iter().copied()),
+                    black_box(line_idx),
+                    cp,
+                );
+                acc = acc.wrapping_add(origin);
+            }
+            black_box(acc);
         });
     });
+
     group.finish();
 }
 
-criterion_group!(benches, blink_throttle);
+criterion_group!(benches, bench_syntax_checkpoints);
 criterion_main!(benches);

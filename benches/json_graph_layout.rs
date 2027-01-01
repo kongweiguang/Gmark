@@ -1,14 +1,55 @@
 // @author kongweiguang
+//! Real production benchmark for `gmark-json-graph` JSON parsing (`JsonGraphProvider`)
+//! and `gmark-plugin-structured::json_graph::layout::graph_layout`.
 
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+mod common;
+
+use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+use gmark_document_core::DocumentRevision;
 use gmark_json_graph::{
-    JsonGraphEdge, JsonGraphEdgeKind, JsonGraphItemId, JsonGraphNode, JsonGraphProjection,
-    JsonValueKind, SourceLocator,
+    CancellationSignal, DEFAULT_JSON_GRAPH_ITEM_LIMIT, DocumentSnapshot, JsonGraphEdge,
+    JsonGraphEdgeKind, JsonGraphItemId, JsonGraphNode, JsonGraphProjection, JsonGraphProvider,
+    JsonGraphRequest, JsonValueKind, SnapshotError, SourceLocator,
 };
 use gmark_plugin_structured::json_graph::layout as model;
 use std::collections::{HashMap, HashSet};
 use std::hint::black_box;
+use std::ops::Range;
 use std::sync::Arc;
+
+#[derive(Clone)]
+struct BytesSnapshot(Arc<[u8]>);
+
+impl DocumentSnapshot for BytesSnapshot {
+    fn revision(&self) -> DocumentRevision {
+        DocumentRevision(1)
+    }
+
+    fn len(&self) -> u64 {
+        self.0.len() as u64
+    }
+
+    fn read_range(&self, range: Range<u64>) -> Result<Vec<u8>, SnapshotError> {
+        let start = range.start as usize;
+        let end = range.end as usize;
+        self.0
+            .get(start..end)
+            .map(|slice| slice.to_vec())
+            .ok_or_else(|| SnapshotError::InvalidRange {
+                start: range.start,
+                end: range.end,
+                len: self.0.len() as u64,
+            })
+    }
+}
+
+struct NeverCancel;
+
+impl CancellationSignal for NeverCancel {
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+}
 
 fn fixture(node_count: usize, wide: bool) -> JsonGraphProjection {
     let nodes = (0..node_count)
@@ -43,29 +84,63 @@ fn fixture(node_count: usize, wide: bool) -> JsonGraphProjection {
     JsonGraphProjection {
         nodes: nodes.into(),
         edges: edges.into(),
-        truncated: node_count >= 1_500,
+        truncated: node_count >= DEFAULT_JSON_GRAPH_ITEM_LIMIT,
     }
 }
 
 fn json_graph_layout(c: &mut Criterion) {
     let collapsed = HashSet::<Arc<str>>::new();
-    let mut group = c.benchmark_group("json graph layout");
-    for count in [100, 500, 1_500] {
-        let graph = fixture(count, false);
-        group.bench_with_input(BenchmarkId::new("deep", count), &count, |bench, _| {
+    let mut group = c.benchmark_group("json_graph");
+    group.sample_size(10);
+
+    // Real JSON parse via JsonGraphProvider (both within limit and over limit to capture EOF scan cost).
+    for (label, count) in [("parse_500", 500), ("parse_10000_truncated", 10_000)] {
+        let json = common::json_document(count);
+        let len = json.len() as u64;
+        let snapshot: Arc<dyn DocumentSnapshot> =
+            Arc::new(BytesSnapshot(Arc::from(json.as_bytes())));
+        let request = JsonGraphRequest {
+            document_epoch: 1,
+            revision: 1,
+            generation: 1,
+            root: None,
+            item_limit: DEFAULT_JSON_GRAPH_ITEM_LIMIT,
+        };
+        let cancel = NeverCancel;
+        let provider = JsonGraphProvider;
+        group.throughput(Throughput::Bytes(len));
+        group.bench_function(label, |bench| {
             bench.iter(|| {
-                black_box(model::graph_layout(
-                    black_box(&graph),
-                    black_box(&collapsed),
-                    black_box(&HashMap::new()),
-                ));
+                let snapshot_out = provider
+                    .build(black_box(snapshot.as_ref()), &request, &cancel)
+                    .expect("build json graph projection");
+                black_box(snapshot_out.projection().nodes.len());
             });
         });
+    }
+
+    for count in [100, 500, 1_500] {
+        let graph = fixture(count, false);
+        group.throughput(Throughput::Elements(count as u64));
+        group.bench_with_input(
+            BenchmarkId::new("layout_deep", count),
+            &count,
+            |bench, _| {
+                bench.iter(|| {
+                    black_box(model::graph_layout(
+                        black_box(&graph),
+                        black_box(&collapsed),
+                        black_box(&HashMap::new()),
+                    ));
+                });
+            },
+        );
     }
     let wide = fixture(1_500, true);
     let mut row_limits = HashMap::new();
     row_limits.insert(wide.nodes[0].id.clone(), 1_500);
-    group.bench_function("wide fanout 1500", |bench| {
+    group.throughput(Throughput::Elements(1_500));
+    group.bench_function("layout_wide_fanout_1500", |bench| {
         bench.iter(|| {
             black_box(model::graph_layout(
                 black_box(&wide),
