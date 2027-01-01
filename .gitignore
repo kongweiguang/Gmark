@@ -1,24 +1,16 @@
 # @author kongweiguang
 
 /target
-.DS_Store
 /dist
+.DS_Store
 .idea/
 .vscode/
-.updeng/
-.agents/
 .codegraph/
-.env
+/vendor/pdfium/
 *.log
 *.tmp
 __pycache__/
 *.py[cod]
-
-/.agents
-/.codex
-/docs/*
-/vendor/pdfium/
-AGENTS.md
 
 # BEGIN UPDENG
 # @author kongweiguang
