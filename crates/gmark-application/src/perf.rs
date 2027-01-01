@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! 可选的编辑器性能事件采样（零 GPUI 依赖）。
+//! Optional editor performance event sampling (zero GPUI dependency).
 //!
-//! 默认关闭；设置 `GMARK_PERF_TRACE=1` 后向 stderr 输出一行一个 JSON 记录。
-//! 使用不透明 `PerfTargetId(u64)` 替代 `gpui::EntityId`，使应用层和所有上层壳
-//! 共享同一采样器且不反向依赖 GPUI。
+//! Disabled by default; setting `GMARK_PERF_TRACE=1` emits one JSON record per line to stderr.
+//! Uses opaque `PerfTargetId(u64)` instead of `gpui::EntityId`, so the application layer and all
+//! upper shells share the same sampler without a reverse dependency on GPUI.
 
 use std::cell::RefCell;
 use std::sync::OnceLock;
@@ -19,15 +19,15 @@ static ENABLED: OnceLock<bool> = OnceLock::new();
 static SEQUENCE: AtomicU64 = AtomicU64::new(1);
 static INPUT_PAINT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
-/// 固定输入交互采样槽位数；与 `InputPaintKind` 变体数量严格一致。
+/// Fixed number of input-interaction sampling slots; must strictly match the number of `InputPaintKind` variants.
 pub const INPUT_PAINT_KIND_COUNT: usize = 4;
 
-/// 宿主渲染实体的无框架数值标识（GPUI 侧传入 `EntityId::as_u64()`）。
+/// Framework-agnostic numeric identifier of a host render entity (the GPUI side passes `EntityId::as_u64()`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PerfTargetId(pub u64);
 
 thread_local! {
-    /// 高频鼠标和候选更新每帧每类只保留最近一次，避免无界排队。
+    /// High-frequency mouse and candidate updates keep only the latest sample per kind per frame, avoiding unbounded queuing.
     static INPUT_TO_PAINT: RefCell<[Option<PendingPaintTrace>; INPUT_PAINT_KIND_COUNT]> =
         const { RefCell::new([None; INPUT_PAINT_KIND_COUNT]) };
 }
@@ -55,7 +55,7 @@ struct TraceRecord<'a> {
     value: Option<u64>,
 }
 
-/// 需要追踪到文本 paint 边界的输入交互分类。
+/// Input-interaction categories that need tracing to the text paint boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputPaintKind {
     Typing,
@@ -65,7 +65,7 @@ pub enum InputPaintKind {
 }
 
 impl InputPaintKind {
-    /// 固定槽位避免热路径构造 map；枚举新增值时须同步调整 `INPUT_PAINT_KIND_COUNT`。
+    /// Fixed slots avoid constructing a map on the hot path; when adding enum variants, `INPUT_PAINT_KIND_COUNT` must be updated accordingly.
     pub const fn slot(self) -> usize {
         match self {
             Self::Typing => 0,
@@ -75,7 +75,7 @@ impl InputPaintKind {
         }
     }
 
-    /// 事件名保持低基数，便于离线聚合 p50/p95 且不携带文档内容。
+    /// Event names stay low-cardinality for offline p50/p95 aggregation and carry no document content.
     pub const fn event_name(self) -> &'static str {
         match self {
             Self::Typing => "typing_to_gpui_text_paint",
@@ -86,7 +86,7 @@ impl InputPaintKind {
     }
 }
 
-/// 同一实体内部可独立绘制的文本输入表面。
+/// A text input surface within the same entity that can be painted independently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputPaintSurface {
     BlockText,
@@ -94,7 +94,7 @@ pub enum InputPaintSurface {
     MathSource,
 }
 
-/// 标识一次已渲染输入状态，不持有正文或视图元数据。
+/// Identifies one rendered input state, without holding text or view metadata.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InputPaintSnapshot {
     pub surface: InputPaintSurface,
@@ -106,13 +106,13 @@ pub struct InputPaintSnapshot {
     pub composition_generation: Option<u64>,
 }
 
-/// 在输入处理器修改本地模型前捕获的起始时刻。
+/// Start timestamp captured before the input handler modifies the local model.
 #[derive(Clone, Copy, Debug)]
 pub struct InputPaintStart {
     started: Instant,
 }
 
-/// 等待文本元素 paint 回调认领的采样样本。
+/// A pending sample awaiting claim by the text element's paint callback.
 #[derive(Clone, Copy, Debug)]
 pub struct PendingPaintTrace {
     pub kind: InputPaintKind,
@@ -121,7 +121,7 @@ pub struct PendingPaintTrace {
     pub started: Instant,
 }
 
-/// 解析环境变量字符串是否启用性能跟踪。
+/// Parses an environment variable string to determine whether performance tracing is enabled.
 pub fn env_value_enables_trace(value: &str) -> bool {
     matches!(
         value.trim().to_ascii_lowercase().as_str(),
@@ -137,12 +137,12 @@ fn enabled() -> bool {
     })
 }
 
-/// 开启采样时返回当前单调时钟，否则零开销返回 `None`。
+/// Returns the current monotonic clock when sampling is enabled, otherwise returns `None` with zero overhead.
 pub fn start() -> Option<Instant> {
     enabled().then(Instant::now)
 }
 
-/// 仅在显式采样时记录同步阶段，默认不读取时钟；提前返回也保留耗时，且不携带正文。
+/// Records a synchronous span only when sampling is explicitly enabled; by default no clock is read, early returns still preserve elapsed time, and no text is carried.
 pub fn span(event: &'static str) -> TraceSpan {
     TraceSpan {
         event,
@@ -150,14 +150,14 @@ pub fn span(event: &'static str) -> TraceSpan {
     }
 }
 
-/// RAII 同步阶段计时守卫。
+/// RAII guard for timing a synchronous span.
 pub struct TraceSpan {
     event: &'static str,
     started: Option<Instant>,
 }
 
 impl Drop for TraceSpan {
-    /// 所有退出路径共享计时终点，不为诊断改变输入事务顺序。
+    /// All exit paths share the same timing endpoint, without altering input transaction order for diagnostics.
     fn drop(&mut self) {
         if let Some(started) = self.started {
             emit(self.event, started, None, None, None);
@@ -165,14 +165,14 @@ impl Drop for TraceSpan {
     }
 }
 
-/// 在输入处理器修改状态前记录起始时间。
+/// Records the start time before the input handler modifies state.
 pub fn start_input_to_gpui_paint() -> Option<InputPaintStart> {
     enabled().then(|| InputPaintStart {
         started: Instant::now(),
     })
 }
 
-/// 从真实输入事件开始计时；元素 `paint` 回调负责取出并记录绘制边界。
+/// Starts timing from a real input event; the element's `paint` callback is responsible for taking the sample and recording the paint boundary.
 pub fn begin_input_to_gpui_paint(
     kind: InputPaintKind,
     target: PerfTargetId,
@@ -188,7 +188,7 @@ pub fn begin_input_to_gpui_paint(
     });
 }
 
-/// 用编辑后的新状态身份登记一次计时，避免旧光标误认领新编辑的样本。
+/// Registers a timing with the post-edit state identity, preventing a stale caret from claiming a sample for a newer edit.
 pub fn finish_input_to_gpui_paint(
     started: Option<InputPaintStart>,
     kind: InputPaintKind,
@@ -208,12 +208,12 @@ pub fn finish_input_to_gpui_paint(
     });
 }
 
-/// 仅在开启采样时分配组合输入代次，区分共享同一选区的连续 IME 候选。
+/// Allocates a composition-input generation only when sampling is enabled, distinguishing consecutive IME candidates sharing the same selection.
 pub fn next_input_paint_generation() -> Option<u64> {
     enabled().then(|| INPUT_PAINT_GENERATION.fetch_add(1, Ordering::Relaxed))
 }
 
-/// 在 IME 宿主进入终态时丢弃挂起的组合采样，避免泄漏到后续绘制。
+/// Discards pending composition samples when the IME host reaches a terminal state, avoiding leakage into later paints.
 pub fn invalidate_ime_input_to_gpui_paint(target: PerfTargetId, surface: InputPaintSurface) {
     if !enabled() {
         return;
@@ -226,7 +226,7 @@ pub fn invalidate_ime_input_to_gpui_paint(target: PerfTargetId, surface: InputPa
     });
 }
 
-/// 在真实文本 paint 时取出匹配样本，并顺便清理该表面的过期样本。
+/// Takes the matching sample at real text paint time, and also cleans up stale samples for that surface.
 pub fn take_input_to_gpui_paint(
     target: PerfTargetId,
     snapshot: InputPaintSnapshot,
@@ -242,7 +242,7 @@ pub fn take_input_to_gpui_paint(
     })
 }
 
-/// 在有界槽位数组中按交互类别覆写最新待认领样本。
+/// Overwrites the latest pending sample per interaction category in the bounded slot array.
 pub fn store_input_to_gpui_paint(
     pending: &mut [Option<PendingPaintTrace>; INPUT_PAINT_KIND_COUNT],
     kind: InputPaintKind,
@@ -258,7 +258,7 @@ pub fn store_input_to_gpui_paint(
     });
 }
 
-/// 仅移除指定目标与表面的 IME 组合样本，保留普通输入与拖拽样本。
+/// Removes only IME composition samples for the given target and surface, preserving normal typing and drag samples.
 pub fn invalidate_ime_pending_for_surface(
     pending: &mut [Option<PendingPaintTrace>; INPUT_PAINT_KIND_COUNT],
     target: PerfTargetId,
@@ -274,7 +274,7 @@ pub fn invalidate_ime_pending_for_surface(
     }
 }
 
-/// 保留其他目标和表面的样本，消费当前表面匹配的样本并原地丢弃已过期样本。
+/// Preserves samples for other targets and surfaces, consumes samples matching the current surface, and discards stale samples in place.
 pub fn take_input_to_gpui_paint_for_target(
     pending: &mut [Option<PendingPaintTrace>; INPUT_PAINT_KIND_COUNT],
     target: PerfTargetId,
@@ -299,7 +299,7 @@ pub fn take_input_to_gpui_paint_for_target(
 }
 
 impl InputPaintSnapshot {
-    /// 本地输入允许紧随一次源码提交递增 revision；IME 候选仍要求精确匹配组合代次。
+    /// Local input allows the revision to increment by one immediately following a source commit; IME candidates still require an exact composition-generation match.
     fn matches(self, kind: InputPaintKind, current: Self) -> bool {
         let revision_matches = self.revision == current.revision
             || (matches!(kind, InputPaintKind::Typing | InputPaintKind::ImeCommit)
@@ -320,7 +320,7 @@ impl InputPaintSnapshot {
 }
 
 impl PendingPaintTrace {
-    /// 记录文本元素已进入 GPUI paint；这仍不证明操作系统已呈现该帧。
+    /// Records that the text element has entered GPUI paint; this still does not prove the OS has presented the frame.
     pub fn record_gpui_text_paint(self) {
         emit(
             self.kind.event_name(),
@@ -332,7 +332,7 @@ impl PendingPaintTrace {
     }
 }
 
-/// 发射一条通用性能事件记录。
+/// Emits a general performance event record.
 pub fn emit(
     event: &'static str,
     started: Instant,
@@ -361,8 +361,8 @@ pub fn emit(
     emit_record(&record);
 }
 
-/// 记录文档生命周期边界。字段只接受封闭领域枚举和数值，禁止正文、路径或错误文本
-/// 进入本地诊断；这样即使用户显式开启 trace，也不会泄露文档内容与文件位置。
+/// Records document lifecycle boundaries. Fields accept only closed domain enums and numbers; text, paths, and error messages
+/// are forbidden from entering local diagnostics, so even when the user explicitly enables trace, document content and file locations cannot leak.
 pub fn emit_document(
     event: &'static str,
     started: Instant,
@@ -392,7 +392,7 @@ pub fn emit_document(
     emit_record(&record);
 }
 
-/// 记录有界缓存和取消计数。调用方只在新峰值或离散状态变化时调用，避免每帧刷日志。
+/// Records bounded cache and cancellation counts. Callers should only invoke it on new peaks or discrete state changes, avoiding per-frame log flooding.
 pub fn emit_document_value(
     event: &'static str,
     value: u64,

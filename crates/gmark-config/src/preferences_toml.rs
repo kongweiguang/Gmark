@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 偏好文件 TOML 序列化模型，独立拆分以保持存储边界简洁可读。
+//! TOML serialization model for the preferences file, split out to keep the storage boundary simple and readable.
 
 use serde::Serialize;
 
@@ -152,7 +152,7 @@ struct TypstPreferencesFile {
 }
 
 impl From<&AppPreferences> for PreferencesFile {
-    /// 显式映射磁盘格式，确保新的网络权限可持久化且不改变其他偏好。
+    /// Explicitly maps the on-disk format so the new network permission persists without changing other preferences.
     fn from(value: &AppPreferences) -> Self {
         Self {
             startup: StartupPreferencesFile {
@@ -186,7 +186,7 @@ impl From<&AppPreferences> for PreferencesFile {
                 show_table_headers: value.show_table_headers,
                 sticky_table_headers: value.sticky_table_headers,
                 resource_insert_behavior: value.resource_insert_behavior().as_str().into(),
-                // 一个兼容版本内双写旧键，保障旧版 Gmark 降级时仍读取相同行为。
+                // Dual-write the legacy key within one compatibility version so older Gmark downgrades still read the same behavior.
                 image_paste_behavior: value.image_paste_behavior.as_str().into(),
                 auto_save: value.auto_save.as_str().into(),
                 spell_check: value.spell_check,

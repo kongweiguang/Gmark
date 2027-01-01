@@ -40,7 +40,7 @@ pub fn render_latex_svg_hex(
     render_latex_svg_with_color(source, &color.hex(), font_size)
 }
 
-/// 将单段展示公式文本渲染为受控 HTML 片段；解析成功但渲染失败时输出转义后的错误块。
+/// Render one display-math fragment into controlled HTML; emit an escaped error block when parsing succeeds but rendering fails.
 pub(crate) fn render_display_math_region_html(raw: &str, theme: &ExportTheme) -> Option<String> {
     let source = parse_display_math_source(raw)?;
     match render_latex_to_svg(&source, theme, theme.typography.text_size) {
@@ -52,7 +52,7 @@ pub(crate) fn render_display_math_region_html(raw: &str, theme: &ExportTheme) ->
     }
 }
 
-/// 将单段 Mermaid 围栏代码渲染为内嵌 SVG 图片块；渲染失败时输出转义后的错误块。
+/// Render one Mermaid fenced block into an embedded SVG image block; emit an escaped error block when rendering fails.
 pub(crate) fn render_mermaid_fence_html(raw: &str, theme: &ExportTheme) -> Option<String> {
     let source = parse_mermaid_fence_source(raw)?;
     match render_mermaid_to_svg(&source, theme) {
@@ -69,7 +69,7 @@ pub(crate) fn render_mermaid_fence_html(raw: &str, theme: &ExportTheme) -> Optio
     }
 }
 
-/// 在单遍预扫描中替换行内公式为槽位占位符，保留原始公式文本供标题/TOC 提取使用。
+/// Replace inline math with slot placeholders during the single pre-scan pass, keeping original formula text for heading/TOC extraction.
 pub(crate) fn rewrite_inline_math_line_with_slots<'a>(
     line: &'a str,
     theme: &ExportTheme,
@@ -260,13 +260,13 @@ fn parse_mermaid_fence_source(raw: &str) -> Option<String> {
         .then(|| lines[1..lines.len() - 1].join("\n"))
 }
 
-/// 与编辑器共用统一 Mermaid 渲染管线，使 HTML/PDF/PNG 导出与编辑器内视觉完全一致。
+/// Share the unified Mermaid rendering pipeline with the editor so HTML/PDF/PNG exports match the in-editor visuals exactly.
 fn render_mermaid_to_svg(source: &str, theme: &ExportTheme) -> anyhow::Result<String> {
     let palette = crate::mermaid::MermaidPalette::from_export_theme(theme);
     crate::mermaid::render_mermaid_svg(source, palette)
 }
 
-/// 复用统一 Mermaid 语法识别入口，跳过前置 YAML frontmatter 与注释行。
+/// Reuse the unified Mermaid syntax-recognition entry point, skipping leading YAML frontmatter and comment lines.
 #[cfg(test)]
 fn looks_like_mermaid(source: &str) -> bool {
     crate::mermaid::looks_like_supported_mermaid(source)

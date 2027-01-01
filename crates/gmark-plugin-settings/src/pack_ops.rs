@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 设置页的主题/样式/语言/片段/导出模板扩展包操作、插件启停与全局观察者同步。
+//! Settings page theme/style/language/snippet/export-template pack operations, plugin toggling, and global observer synchronization.
 //!
-//! 从 `state.rs` 拆出以保持单文件精简；色板预览直接读取 `ThemeManager::preview_swatch_for`，
-//! 语言包直接由 `I18nManager` 管理，彻底消除设置页内的重复磁盘注册表与静态缓存。
+//! Split out of `state.rs` to keep files small; swatch previews read `ThemeManager::preview_swatch_for` directly,
+//! and language packs are managed directly by `I18nManager`, completely eliminating duplicate disk registries and static caches inside the settings page.
 
 use std::fs;
 use std::path::Path;
@@ -25,9 +25,9 @@ use crate::i18n::SettingsI18n;
 use crate::state::SettingsView;
 
 impl SettingsView {
-    /// 注册对 `PreferencesStore`、`ThemeManager`、`I18nManager`、`SnippetManager`、
-    /// `ExportTemplateManager` 与 `OpenPolicyGlobal` 的全局监听，确保外部变更、
-    /// 保存错误与热重载立即同步至设置页。
+    /// Registers observers on `PreferencesStore`, `ThemeManager`, `I18nManager`, `SnippetManager`,
+    /// `ExportTemplateManager`, and `OpenPolicyGlobal`, ensuring external changes,
+    /// save errors, and hot reloads sync to the settings page immediately.
     pub(crate) fn register_global_observers(cx: &mut Context<Self>) -> Vec<Subscription> {
         vec![
             cx.observe_global::<PreferencesStore>(|this: &mut Self, cx| {
@@ -43,7 +43,7 @@ impl SettingsView {
                             this.preferences.editor_font_family != next_prefs.editor_font_family;
                         this.preferences = next_prefs;
                         if font_changed {
-                            // 仅在字体配置真正变化时同步输入框，避免输入 trailing 逗号或空格时被无关修订覆写。
+                            // Only sync the input box when the font config actually changed, avoiding overwrites by unrelated revisions while typing trailing commas or spaces.
                             this.sync_font_family_input_silent(cx);
                             this.reset_font_picker_state(cx);
                         }
@@ -107,7 +107,7 @@ impl SettingsView {
         ]
     }
 
-    /// 切换可选内置插件启用状态（核心插件忽略）；先经权威偏好流落盘，再回调宿主刷新策略。
+    /// Toggles an optional built-in plugin's enabled state (core plugins are ignored); persists via the authoritative preferences stream first, then calls back the host to refresh policy.
     pub fn toggle_plugin_enabled(
         &mut self,
         plugin_id: &str,
@@ -138,7 +138,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// 切换五类声明式扩展包分组的展开/折叠状态，折叠时自动清理该类别下的待确认删除态。
+    /// Toggles the expanded/collapsed state of the five declarative extension pack groups; collapsing clears pending delete confirmations in that kind.
     pub fn toggle_pack_kind_expanded(&mut self, kind: PackKind, cx: &mut Context<Self>) {
         if !self.expanded_pack_kinds.remove(&kind) {
             self.expanded_pack_kinds.insert(kind);
@@ -152,20 +152,20 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// 进入指定用户扩展包的行内两步删除确认状态。
+    /// Enters the inline two-step delete confirmation state for the given user extension pack.
     pub fn request_delete_pack(&mut self, key: PackKey, cx: &mut Context<Self>) {
         self.pending_delete_pack = Some(key);
         cx.notify();
     }
 
-    /// 取消行内删除确认状态。
+    /// Cancels the inline delete confirmation state.
     pub fn cancel_delete_pack(&mut self, cx: &mut Context<Self>) {
         if self.pending_delete_pack.take().is_some() {
             cx.notify();
         }
     }
 
-    /// 执行用户确认后的扩展包删除动作（优先委托 `hooks.delete_pack`，缺失时回退至已绑定目录）。
+    /// Executes the user-confirmed extension pack deletion (preferring `hooks.delete_pack`, falling back to the bound directory when missing).
     pub fn confirm_delete_pack(&mut self, key: PackKey, cx: &mut Context<Self>) {
         self.pending_delete_pack = None;
         let outcome = if let Some(cb) = self.hooks.delete_pack.clone() {
@@ -233,13 +233,13 @@ impl SettingsView {
         }
     }
 
-    /// 切换插件页统一诊断横幅的展开/折叠状态。
+    /// Toggles the expanded/collapsed state of the unified diagnostics banner on the plugins page.
     pub fn toggle_plugin_diagnostics(&mut self, cx: &mut Context<Self>) {
         self.plugin_diagnostics_expanded = !self.plugin_diagnostics_expanded;
         cx.notify();
     }
 
-    /// 通过统一宿主回调导入指定类别扩展包；未注入新回调时平滑回退至旧版专用回调。
+    /// Imports an extension pack of the given kind via the unified host callback; smoothly falls back to the legacy dedicated callbacks when not injected.
     pub fn trigger_import_pack(
         &mut self,
         kind: PackKind,
@@ -272,7 +272,7 @@ impl SettingsView {
         }
     }
 
-    /// 通过统一宿主回调导出指定用户扩展包。
+    /// Exports the given user extension pack via the unified host callback.
     pub fn trigger_export_pack(
         &mut self,
         key: PackKey,
@@ -287,7 +287,7 @@ impl SettingsView {
         }
     }
 
-    /// 通过统一宿主回调打开指定类别的扩展包目录；缺失时回退至旧版目录打开回调。
+    /// Opens the extension pack directory of the given kind via the unified host callback; falls back to the legacy directory-open callback when missing.
     pub fn trigger_open_pack_dir(
         &mut self,
         kind: PackKind,
@@ -313,7 +313,7 @@ impl SettingsView {
         }
     }
 
-    /// 重新加载全部五类声明式扩展包目录并展示统一状态提示；若存在诊断告警则显式区分部分成功。
+    /// Reloads all five declarative extension pack directories and shows a unified status notice; explicitly distinguishes partial success when diagnostics warnings exist.
     pub fn trigger_reload_all_packs(&mut self, cx: &mut Context<Self>) {
         let outcome = if let Some(cb) = self.hooks.reload_all_packs.clone() {
             cb(cx)
@@ -360,7 +360,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// 选择主题家族：原生族写入 `theme_palette` 并清空 `custom_theme_id`，包/用户族写入家族 ID。
+    /// Selects a theme family: native families write `theme_palette` and clear `custom_theme_id`; pack/user families write the family ID.
     pub fn select_theme_family(&mut self, family: &ThemeFamily, cx: &mut Context<Self>) {
         let family_id = family.id.clone();
         self.mutate_preferences(
@@ -376,7 +376,7 @@ impl SettingsView {
         );
     }
 
-    /// 选择任意主题（内置调色板或外置主题包 ID）并立即刷新全窗与自动落盘。
+    /// Selects any theme (built-in palette or external theme pack ID) and immediately refreshes the whole window with autosave.
     pub fn select_theme_id(&mut self, summary: &ThemeSummary, cx: &mut Context<Self>) {
         let id = summary.id.clone();
         let summary_appearance = summary.appearance;
@@ -398,7 +398,7 @@ impl SettingsView {
         );
     }
 
-    /// 切换 Markdown 样式预设并立即刷新全窗与自动落盘。
+    /// Switches the Markdown style preset and immediately refreshes the whole window with autosave.
     pub fn select_markdown_style_id(
         &mut self,
         style_id: impl Into<String>,
@@ -408,13 +408,13 @@ impl SettingsView {
         self.mutate_preferences(|prefs| prefs.markdown_style_id = style_id, cx);
     }
 
-    /// 切换界面语言 ID 并同步写入 `SettingsView` 偏好快照、即时刷新运行态与自动落盘。
+    /// Switches the UI language ID, syncs it into the `SettingsView` preferences snapshot, instantly refreshes runtime state, and autosaves.
     pub fn select_language_id(&mut self, language_id: impl Into<String>, cx: &mut Context<Self>) {
         let language_id = language_id.into();
         self.mutate_preferences(|prefs| prefs.default_language_id = language_id, cx);
     }
 
-    /// 编程式导入语言包并经 `SettingsView` 同步选中，防止后续修改其他设置时回滚语言。
+    /// Programmatically imports a language pack and selects it via `SettingsView` sync, preventing later edits of other settings from rolling back the language.
     pub fn import_language_from_path(
         &mut self,
         src: &Path,
@@ -424,7 +424,7 @@ impl SettingsView {
         self.import_language_from_path_with_dirs(src, &dirs, cx)
     }
 
-    /// 使用显式 [`AppDirs`] 导入语言包并同步更新 `SettingsView.preferences`（依赖 `I18nManager` 直接生效）。
+    /// Imports a language pack with explicit [`AppDirs`] and synchronously updates `SettingsView.preferences` (relying on `I18nManager` to take effect directly).
     pub fn import_language_from_path_with_dirs(
         &mut self,
         src: &Path,
@@ -440,7 +440,7 @@ impl SettingsView {
         Ok(imported_id)
     }
 
-    /// 直接从权威 `ThemeManager::preview_swatch_for` 解析主题预览色板，零本地重复缓存。
+    /// Resolves theme preview swatches directly from the authoritative `ThemeManager::preview_swatch_for`; zero duplicated local caches.
     #[must_use]
     pub fn preview_swatch(&self, summary: &ThemeSummary, cx: &App) -> ThemePreviewSwatch {
         if let Some(manager) = cx.try_global::<ThemeManager>() {
@@ -460,7 +460,7 @@ impl SettingsView {
         }
     }
 
-    /// 重新加载用户主题/样式目录。
+    /// Reloads the user themes/styles directories.
     pub fn trigger_reload_packs(&mut self, cx: &mut Context<Self>) {
         if let Some(reload) = self.hooks.reload_packs.clone() {
             match reload(cx) {
@@ -477,7 +477,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// 编程式导入主题文件并立即切换到导入主题。
+    /// Programmatically imports a theme file and immediately switches to the imported theme.
     pub fn import_theme_from_path(
         &mut self,
         src: &Path,
@@ -495,7 +495,7 @@ impl SettingsView {
         Ok(summary)
     }
 
-    /// 编程式将当前激活主题导出为格式化 JSON 文件。
+    /// Programmatically exports the currently active theme as a formatted JSON file.
     pub fn export_active_theme_to_path(&self, dest: &Path, cx: &App) -> Result<()> {
         let json = cx
             .global::<ThemeManager>()
@@ -507,7 +507,7 @@ impl SettingsView {
         fs::write(dest, json).with_context(|| format!("failed to write '{}'", dest.display()))
     }
 
-    /// 编程式导入 Markdown 样式文件并立即切换应用。
+    /// Programmatically imports a Markdown style file and immediately switches to it.
     pub fn import_style_from_path(
         &mut self,
         src: &Path,
@@ -523,7 +523,7 @@ impl SettingsView {
         Ok(summary)
     }
 
-    /// 编程式将当前激活 Markdown 样式导出为格式化 JSON 文件。
+    /// Programmatically exports the currently active Markdown style as a formatted JSON file.
     pub fn export_active_style_to_path(&self, dest: &Path, cx: &App) -> Result<()> {
         let json = cx
             .global::<ThemeManager>()

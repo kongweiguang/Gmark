@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 统一对单条已脱离关闭上下文执行非阻塞重试；已毒化锁沿用内部状态避免遗漏未落盘载荷。
+/// Persist to disk for each task that has been detached from the closed context; use the internal state of the poisoned lock to avoid missing any payloads that haven't been persisted to disk.
 fn try_run_detached_retry(entry: &Mutex<Option<WorkerContext>>) -> Result<(), String> {
     let mut guard = match entry.try_lock() {
         Ok(guard) => guard,
@@ -19,8 +19,10 @@ fn try_run_detached_retry(entry: &Mutex<Option<WorkerContext>>) -> Result<(), St
     Ok(())
 }
 
-/// 对已关闭文档保留的失败恢复载荷做有界重试；后台线程执行实际写盘，等待受 timeout
-/// 限制，避免阻塞 UI 线程或无限驻留。只有所有保留任务实际写入成功才清除粘滞错误。
+/// Perform bounded retries for failed recovery tasks retained for already closed documents. The
+/// actual writing to the disk is executed by background threads, with timeouts to prevent blocking
+/// of the UI thread or infinite retention. Only when all retention tasks are successfully written
+/// can the sticky errors be cleared.
 pub(in super::super) fn retry_detached_recovery_shutdowns(timeout: Duration) -> Result<(), String> {
     let deadline = Instant::now() + timeout;
     let entries = {
@@ -153,7 +155,7 @@ impl SharedRecoveryState {
         !self.close_barrier_queued.swap(true, Ordering::AcqRel)
     }
 
-    /// 统一获取共享恢复状态锁（毒化时沿用内部状态），消除本文件重复的锁样板。
+    /// Unified access to the shared recovery lock mechanism (continues to use the internal state during poisoning situations). This eliminates duplicate locks for this file.
     fn lock_inner(&self) -> MutexGuard<'_, SharedRecoveryInner> {
         lock_unpoisoned(&self.inner)
     }
@@ -238,7 +240,7 @@ impl SharedRecoveryState {
         )
     }
 
-    /// 启动唯一后台恢复线程；journal 在 worker 内懒创建，UI/打开阶段不触碰磁盘。
+    /// Starting a unique background recovery thread; journals are created lazily within the worker process. During the UI/opening phase, no disk operations are performed.
     pub(super) fn spawn_worker_locked(
         self: &Arc<Self>,
         inner: &mut SharedRecoveryInner,
@@ -364,7 +366,7 @@ impl SharedRecoveryState {
         self.checkpoint_and_flush_with_reason(revision, snapshot, None, true, timeout)
     }
 
-    /// 将 checkpoint 与 Flush 屏障依次非阻塞入队，并在调用方给定超时内确认结果。
+    /// Non-blockively enqueue the checkpoint and flush barriers in sequence, and confirm the results within the timeout given by the caller.
     pub(super) fn checkpoint_and_flush_with_reason(
         &self,
         revision: DocumentRevision,
@@ -451,8 +453,9 @@ impl SharedRecoveryState {
     /// Permanently seals this session into `Discarded`, blocks all subsequent writes, deletes
     /// the on-disk journal synchronously on the worker thread, and joins the worker thread.
     pub fn discard_and_flush(&self, timeout: Duration) -> Result<(), String> {
-        // 同一共享文档的多个视图会逐视图调用丢弃清理；进入 Discarded 后
-        // 后续调用必须幂等成功，不能再要求已取走的 worker mailbox。
+        // Multiple views of the same shared document will call the discard cleanup for each view
+        // individually. Once a view is marked as "Discarded", subsequent calls must be idempotent;
+        // no more requests can be made to the already taken worker mailbox.
         if self.is_discarded() {
             return Ok(());
         }
@@ -495,8 +498,11 @@ impl SharedRecoveryState {
                 Ok(())
             }
             Ok(Err(error)) => {
-                // 清理失败不是终态：恢复 worker mailbox/handle 与失败命令上下文，
-                // 允许修复目录后再次 Discard 或 Flush 重试，不能提前标记 Discarded。
+                // Cleanup failure is not an irreversible state: It's possible to restore the worker
+                // mailbox/handle and the context of the failed commands. This allows for retrying
+                // the process by performing Discard or Flush operations again after fixing any
+                // issues in the directory structure. However, it's not recommended to mark a
+                // command as "Discarded" in advance.
                 let mut inner = self
                     .inner
                     .lock()
@@ -508,8 +514,10 @@ impl SharedRecoveryState {
                 Err(error)
             }
             Err(RecvTimeoutError::Timeout) => {
-                // 超时后不能丢弃 mailbox/join handle：关闭邮箱让失败清理上下文随
-                // worker 退出交给 reaper 保留，根退出门禁仍能等待并重试该清理结果。
+                // After the timeout, the mailbox/join handle cannot be discarded: Close the mailbox
+                // so that the failed cleanup process can be terminated along with the worker. The
+                // reaper will retain this information. The root exit gate can still wait and try
+                // again to achieve the same cleanup result.
                 mailbox.close();
                 spawn_detached_recovery_shutdown(mailbox, handle, ack_rx);
                 let msg = format!(
@@ -711,7 +719,7 @@ impl SharedRecoveryState {
         }
     }
 
-    /// 回滚已计入的异步 Flush 计数，避免 enqueue 失败后 pending 状态泄漏。
+    /// Rollback the already counted async Flush counts to prevent pending state leakage after enqueue fails.
     pub(super) fn decrement_pending_flush(&self) {
         let mut inner = self.lock_inner();
         inner.pending_flushes = inner.pending_flushes.saturating_sub(1);

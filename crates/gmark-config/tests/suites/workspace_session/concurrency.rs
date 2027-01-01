@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 会话并发写入、代次守卫与延迟快照拦截回归测试。
+//! Regression tests for concurrent session writes, generation guards, and delayed snapshot interception.
 
 use std::fs;
 use std::sync::{Arc, Barrier};
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::{session, temporary_store};
 
-/// 每轮都在两个工作线程同时起步、同时收尾后核对，任何一轮丢失窗口都会被记录。
+/// Each round is checked after two worker threads start and finish simultaneously; any round that loses the window is recorded.
 #[test]
 fn concurrent_multi_window_upserts_preserve_both_windows() -> Result<()> {
     const ITERATIONS: usize = 32;
@@ -77,7 +77,7 @@ fn concurrent_multi_window_upserts_preserve_both_windows() -> Result<()> {
     Ok(())
 }
 
-/// 过期快照必须在持锁复核处退出；700/500 面板宽度与字节比较共同证明磁盘未被触碰。
+/// A stale snapshot must exit at the locked re-check; the 700/500 pane widths together with byte comparison prove the disk was not touched.
 #[test]
 fn revision_guarded_write_drops_stale_delayed_snapshot() -> Result<()> {
     let (_temporary, store) = temporary_store()?;
@@ -86,7 +86,7 @@ fn revision_guarded_write_drops_stale_delayed_snapshot() -> Result<()> {
     current.window = Some(WorkspaceSessionWindow {
         x: 0.0,
         y: 0.0,
-        // 窗口宽度取 720 归一化下限以上，确保新旧快照可区分。
+        // The window width is set above the 720 normalization lower bound, ensuring old and new snapshots are distinguishable.
         width: 1_000.0,
         height: 800.0,
         state: WorkspaceSessionWindowState::Windowed,
@@ -126,7 +126,7 @@ fn revision_guarded_write_drops_stale_delayed_snapshot() -> Result<()> {
     Ok(())
 }
 
-/// 延迟的保存快照在关闭围栏已推进代次后进入写锁，必须退出且不得复活已关闭窗口。
+/// A delayed save snapshot entering the write lock after the close fence has advanced the generation must exit and must not revive the closed window.
 #[test]
 fn delayed_upsert_loses_to_close_fence_under_barrier() -> Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -170,7 +170,7 @@ fn delayed_upsert_loses_to_close_fence_under_barrier() -> Result<()> {
     Ok(())
 }
 
-/// 延迟的删除事务在更新的保存已推进代次后进入写锁，必须退出且不得抹除新会话。
+/// A delayed delete transaction entering the write lock after a newer save has advanced the generation must exit and must not erase the new session.
 #[test]
 fn delayed_removal_loses_to_newer_upsert_under_barrier() -> Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};

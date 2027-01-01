@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `gmark_typst::fonts` 字体栈展开、字重后缀解析与过滤回归测试。
+//! Regression testing for font stack expansion, font weight suffix parsing, and filtering.
 
 use super::*;
 

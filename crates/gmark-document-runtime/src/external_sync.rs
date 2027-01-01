@@ -1,69 +1,69 @@
 // @author kongweiguang
 
-//! 外部文件变化的纯数据契约：共同基线、保守三方合并与可撤销编辑规划。
+//! Pure-data contract for external file changes: common baseline, conservative three-way merge, and undoable edit planning.
 //!
-//! 设计约束：
-//! - 只处理规范化 LF 文本，输入/输出不持有第二份常驻正文；
-//! - 以“唯一行锚点 + 无锚点整段替换”的保守 diff 生成变更块，重复行歧义进入冲突；
-//! - 两侧变更块互不重叠且不邻接时才自动合并，否则交由上层保留本地与恢复日志。
+//! Design constraints:
+//! - Only canonical LF text is processed; input/output never holds a second resident copy of the body;
+//! - A conservative diff of "unique line anchors + whole-segment replacement where no anchor exists" produces change hunks, and repeated-line ambiguity enters conflict;
+//! - Auto-merge only when hunks from both sides neither overlap nor adjoin; otherwise the upper layer keeps the local copy and recovery log.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use gmark_document_core::SourceEdit;
 
-/// 自动合并允许的单侧最大字节数；超过后保守进入冲突，避免为大文件物化全文基线。
+/// Maximum bytes per side allowed for auto-merge; beyond that conservatively enter conflict instead of materializing full baselines for large files.
 pub const MAX_AUTO_MERGE_BYTES: usize = 4 * 1024 * 1024;
 
-/// 打开/监听自动计算完整内容摘要的字节预算；超过后不在高频路径做无界全量读。
+/// Byte budget for open/watch paths to compute full-content digests automatically; beyond it no unbounded full read happens on high-frequency paths.
 pub const MAX_BASELINE_DIGEST_BYTES: u64 = MAX_AUTO_MERGE_BYTES as u64;
 
-/// 自动合并允许的单侧最大行数，避免病态行数拖慢唯一行锚点计算。
+/// Maximum lines per side allowed for auto-merge, so pathological line counts cannot slow down unique-anchor computation.
 pub const MAX_AUTO_MERGE_LINES: usize = 120_000;
 
-/// 外部变化未能自动消解时的保守原因；只含分类，不携带路径或磁盘正文。
+/// Conservative reason when an external change cannot be resolved automatically; classification only, carrying no path or disk body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ExternalConflictReason {
-    /// 通用磁盘内容变化（旧式显式冲突入口或无法细分）。
+    /// Generic disk content change (legacy explicit conflict entry or not further classifiable).
     DiskChanged,
-    /// 文件被外部删除或当前不可读取。
+    /// The file was externally deleted or is currently unreadable.
     DiskDeleted,
-    /// 磁盘文件暂时无法读取或解码失败。
+    /// The disk file is temporarily unreadable or failed to decode.
     DiskUnavailable,
-    /// 后端没有可用的持久化基线内容或基线不可靠。
+    /// The backend has no usable persisted baseline content, or the baseline is untrusted.
     BaselineUnavailable,
-    /// 两端变更块重叠或邻接。
+    /// Change hunks from both sides overlap or adjoin.
     OverlappingChanges,
-    /// 变更位于存在重复行的无唯一锚点区段，无法证明对齐安全。
+    /// Changes fall in a segment without unique anchors that contains repeated lines, so alignment safety cannot be proven.
     AmbiguousChanges,
-    /// 本地存在非正文/格式类未保存修改（如编码转换），保守不全量覆盖。
+    /// Local unsaved non-body/format metadata modifications exist (e.g. encoding conversion); conservatively refuse full overwrite.
     LocalMetadataChange,
-    /// 文件超过自动合并预算。
+    /// The file exceeds the auto-merge budget.
     TooLarge,
-    /// 当前格式不参与文本自动合并（例如结构化文件）。
+    /// The current format does not participate in text auto-merge (e.g. structured files).
     UnsupportedFormat,
-    /// 当前存储后端不参与自动合并（例如 Paged 大文件）。
+    /// The current storage backend does not participate in auto-merge (e.g. Paged large files).
     UnsupportedBackend,
-    /// 当前编码不参与自动合并，避免跨编码猜测。
+    /// The current encoding does not participate in auto-merge, avoiding cross-encoding guesswork.
     UnsupportedEncoding,
-    /// 读取或提交期间出现异常。
+    /// An error occurred during reading or committing.
     Error,
 }
 
-/// 外部同步自动完成后的事件分类，供视图精确恢复状态与调度恢复日志。
+/// Event classification after external sync completes automatically, so views can restore state precisely and schedule recovery logs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ExternalSyncResolution {
-    /// 磁盘逻辑内容与基线一致（仅时间戳/格式变化），保留本地 dirty 状态。
+    /// The disk logical content matches the baseline (timestamp/format-only change); local dirty state is preserved.
     ContentUnchanged,
-    /// 本地与磁盘内容一致，已解除冲突并回到 clean。
+    /// Local and disk content are identical; the conflict was resolved and the document is back to clean.
     IdenticalContent,
-    /// 无本地修改，已静默安装磁盘内容。
+    /// No local modifications; disk content was installed silently.
     Reloaded,
-    /// 基于共同基线安全三方合并，写入单个可撤销事务且保留恢复副本。
+    /// Safe three-way merge based on the common baseline, written as a single undoable transaction with a recovery copy retained.
     AutoMerged,
 }
 
-/// 三方合并结果。
+/// Result of a three-way merge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ThreeWayMergeOutcome {
     Merged(String),
@@ -78,7 +78,7 @@ struct Hunk {
     ambiguous_scope: Option<Range<usize>>,
 }
 
-/// 规范化外部比较文本：剥离单个 UTF-8 BOM 并把 CRLF/CR 归一为 LF。
+/// Normalize external comparison text: strip a single UTF-8 BOM and normalize CRLF/CR to LF.
 pub fn normalize_external_text(text: &str) -> String {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if !text.as_bytes().contains(&b'\r') {
@@ -108,7 +108,7 @@ pub fn normalize_external_text(text: &str) -> String {
     output
 }
 
-/// 校验并执行文本三方合并；任何预算、歧义或重叠都返回保守冲突。
+/// Validate and perform the text three-way merge; any budget, ambiguity, or overlap returns a conservative conflict.
 pub fn merge_three_way(base: &str, local: &str, disk: &str) -> ThreeWayMergeOutcome {
     if base.len() > MAX_AUTO_MERGE_BYTES
         || local.len() > MAX_AUTO_MERGE_BYTES
@@ -160,9 +160,9 @@ pub fn merge_three_way(base: &str, local: &str, disk: &str) -> ThreeWayMergeOutc
     ThreeWayMergeOutcome::Merged(merged)
 }
 
-/// 将 `old` 到 `new` 的变更转换为 Controller 一次事务可用的非重叠字节编辑。
+/// Convert changes from `old` to `new` into non-overlapping byte edits usable in a single Controller transaction.
 ///
-/// 调用方应只在预算内传入规范化文本；无变化返回空编辑，无法证明边界时返回 `None`。
+/// Callers should only pass normalized text within budget; no change returns empty edits, and `None` is returned when boundaries cannot be proven.
 pub fn diff_to_source_edits(old: &str, new: &str) -> Option<Vec<SourceEdit>> {
     if old.len() > MAX_AUTO_MERGE_BYTES || new.len() > MAX_AUTO_MERGE_BYTES {
         return None;
@@ -205,7 +205,7 @@ pub fn diff_to_source_edits(old: &str, new: &str) -> Option<Vec<SourceEdit>> {
     Some(edits)
 }
 
-/// 校验行数预算；超限返回 None 而不截断，避免把不完整合并结果当作安全结果。
+/// Validate the line-count budget; returns None instead of truncating when exceeded, so an incomplete merge result is never treated as safe.
 fn line_bound(text: &str) -> Option<usize> {
     let mut lines = 0usize;
     for _line in split_lines(text) {
@@ -217,7 +217,7 @@ fn line_bound(text: &str) -> Option<usize> {
     Some(lines)
 }
 
-/// 按行保留原始换行符切片，空文本不制造伪空行，保证 diff 能精确重建文本。
+/// Split by line keeping original newline slices; empty text produces no phantom empty line, so diff can reconstruct the text exactly.
 fn split_lines(text: &str) -> Vec<&str> {
     if text.is_empty() {
         return Vec::new();
@@ -225,11 +225,11 @@ fn split_lines(text: &str) -> Vec<&str> {
     text.split_inclusive('\n').collect()
 }
 
-/// 以唯一公共行锚点递归切分；无锚点区段整段替换并记录重复行歧义范围，
-/// 宁把更多区域当作同一变更块，也不在重复行上做不可证明的细粒度对齐。
+/// Recursively split using unique common line anchors; segments without anchors are replaced wholesale with the repeated-line ambiguity scope recorded,
+/// rather treating more area as one hunk than performing unprovable fine-grained alignment on repeated lines.
 fn diff_hunks(old: &[&str], new: &[&str]) -> Vec<Hunk> {
     let mut hunks = Vec::new();
-    // 限制同一行反复参与锚点扫描，病态重复行链回退为保守整段替换。
+    // Bound how often the same line participates in anchor scanning; pathological repeated-line chains fall back to conservative whole-segment replacement.
     let mut work = vec![(0usize, old.len(), 0usize, new.len(), 0usize)];
     while let Some((old_start, old_end, new_start, new_end, depth)) = work.pop() {
         if old_start == old_end && new_start == new_end {
@@ -313,7 +313,7 @@ fn diff_hunks(old: &[&str], new: &[&str]) -> Vec<Hunk> {
     hunks
 }
 
-/// 仅选择两侧均只出现一次的行并用 LIS 保持顺序，重复行永不充当锚点。
+/// Select only lines appearing exactly once on both sides and use LIS to keep order; repeated lines never serve as anchors.
 fn unique_anchors(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
     let mut old_counts: HashMap<&str, usize> = HashMap::new();
     for line in old {
@@ -361,19 +361,19 @@ fn unique_anchors(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
     anchors
 }
 
-/// 判断无锚点区段是否含重复行，供跨侧变更块重叠时升级为重复行歧义冲突。
+/// Whether an anchorless segment contains repeated lines, used to escalate cross-side hunk overlap into a repeated-line ambiguity conflict.
 fn has_duplicate_lines(lines: &[&str]) -> bool {
     let mut seen = HashSet::with_capacity(lines.len());
     lines.iter().any(|line| !seen.insert(*line))
 }
 
-/// 两侧对同一旧范围做完全相同的替换时只保留一份，避免重复插入。
+/// When both sides apply the exact same replacement to the same old range, keep only one copy to avoid duplicate insertion.
 fn hunks_identical(left: &Hunk, right: &Hunk) -> bool {
     left.start == right.start && left.end == right.end && left.replacement == right.replacement
 }
 
-/// 用双指针线性校验两侧 hunk 与重复行歧义范围的重叠/邻接，避免大文件上
-/// 两侧 hunk 数量相乘导致平方退化；不重叠时保持原顺序并可直接线性归并。
+/// Use a two-pointer linear scan to validate overlap/adjacency of both sides' hunks and repeated-line ambiguity scopes, avoiding
+/// quadratic degradation from multiplying hunk counts on large files; when disjoint, original order is kept and linear merge applies directly.
 fn verify_hunk_disjointness(local: &[Hunk], disk: &[Hunk]) -> Result<(), ThreeWayMergeOutcome> {
     let mut left = 0usize;
     let mut right = 0usize;
@@ -423,7 +423,7 @@ fn verify_hunk_disjointness(local: &[Hunk], disk: &[Hunk]) -> Result<(), ThreeWa
     Ok(())
 }
 
-/// 合并两份已按旧位置排序且互不重叠的 hunk；相同变更只保留一份，整体 O(n+m)。
+/// Merge two hunk lists already sorted by old position and mutually non-overlapping; identical changes are kept once, overall O(n+m).
 fn merge_hunk_lists(local: &[Hunk], disk: &[Hunk]) -> Vec<Hunk> {
     let mut merged = Vec::with_capacity(local.len().saturating_add(disk.len()));
     let mut left = 0usize;

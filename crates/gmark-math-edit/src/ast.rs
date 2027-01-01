@@ -2,12 +2,12 @@
 
 use super::*;
 
-/// 一份公式文档，既可承载可编辑的结构，也可承载完全不透明的源码。
+/// A formula document that can carry either editable structure or fully opaque source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MathDocument {
-    /// 可局部操作的结构化公式。
+    /// A structured formula that supports localized operations.
     Structured(MathAst),
-    /// 调用方明确要求不分析的公式源码。
+    /// Formula source the caller explicitly asked not to analyze.
     Opaque(OpaqueMath),
 }
 
@@ -21,19 +21,19 @@ pub enum MathSupportLevel {
 }
 
 impl MathDocument {
-    /// 以宽容、无损的方式解析 LaTeX。
+    /// Parse LaTeX leniently and losslessly.
     #[must_use]
     pub fn parse(latex: impl Into<String>) -> Self {
         Self::Structured(MathAst::parse(latex))
     }
 
-    /// 建立一个不进行语法解释的文档。
+    /// Build a document without any syntactic interpretation.
     #[must_use]
     pub fn opaque(latex: impl Into<String>) -> Self {
         Self::Opaque(OpaqueMath::new(latex))
     }
 
-    /// 返回原样可写回的 LaTeX。
+    /// Return the LaTeX that can be written back verbatim.
     #[must_use]
     pub fn to_latex(&self) -> String {
         match self {
@@ -42,7 +42,7 @@ impl MathDocument {
         }
     }
 
-    /// 返回结构化 AST；不透明文档没有 AST。
+    /// Return the structured AST; opaque documents have none.
     #[must_use]
     pub const fn ast(&self) -> Option<&MathAst> {
         match self {
@@ -51,7 +51,7 @@ impl MathDocument {
         }
     }
 
-    /// 返回可变结构化 AST；不透明文档没有 AST。
+    /// Return the mutable structured AST; opaque documents have none.
     pub fn ast_mut(&mut self) -> Option<&mut MathAst> {
         match self {
             Self::Structured(ast) => Some(ast),
@@ -73,8 +73,8 @@ impl MathDocument {
         }
     }
 
-    /// 用一个 UTF-8 字节范围替换源码。结构化文档会重新建立保真 AST；不透明
-    /// 文档仍保持不透明，避免一次普通编辑意外改变调用方的呈现策略。
+    /// Replace source over a UTF-8 byte range. Structured documents rebuild a faithful AST; opaque
+    /// documents stay opaque so an ordinary edit never silently changes the caller's presentation policy.
     pub fn replace_latex_range(
         &mut self,
         range: Range<usize>,
@@ -110,20 +110,20 @@ impl MathDocument {
         MathEditor::new(self.clone())
     }
 
-    /// 返回文档源码长度（UTF-8 字节）。
+    /// Return the document source length in UTF-8 bytes.
     #[must_use]
     pub fn len(&self) -> usize {
         self.to_latex().len()
     }
 
-    /// 判断文档是否为空。
+    /// Return whether the document is empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.to_latex().is_empty()
     }
 }
 
-/// 完全不透明的公式源码。
+/// Fully opaque formula source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OpaqueMath {
     source: String,
@@ -148,14 +148,14 @@ impl OpaqueMath {
     }
 }
 
-/// 结构化公式的根节点。
+/// Root node of a structured formula.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MathAst {
     root: MathNode,
 }
 
 impl MathAst {
-    /// 从 LaTeX 解析一个保真 AST。
+    /// Parse a faithful AST from LaTeX.
     #[must_use]
     pub fn parse(latex: impl Into<String>) -> Self {
         let latex = latex.into();
@@ -164,7 +164,7 @@ impl MathAst {
         }
     }
 
-    /// 从调用方已有的根节点建立 AST。
+    /// Build an AST from a root node the caller already holds.
     #[must_use]
     pub fn new(root: MathNode) -> Self {
         Self { root }
@@ -196,7 +196,7 @@ impl MathAst {
         self.root.support_level()
     }
 
-    /// 返回由从根开始的子节点索引组成的路径对应节点。
+    /// Return the node addressed by a path of child indices starting at the root.
     #[must_use]
     pub fn node(&self, path: &MathPath) -> Option<&MathNode> {
         node_at(&self.root, path.indices())
@@ -254,12 +254,12 @@ impl MathAst {
         self.select(path)
     }
 
-    /// 将某个节点完整替换为新节点。
+    /// Replace a node wholesale with a new node.
     pub fn replace(&mut self, path: &MathPath, replacement: MathNode) -> Result<(), MathEditError> {
         replace_node(&mut self.root, path.indices(), replacement)
     }
 
-    /// 从其父序列中移除一个节点。根节点不能删除。
+    /// Remove a node from its parent sequence. The root cannot be removed.
     pub fn remove(&mut self, path: &MathPath) -> Result<MathNode, MathEditError> {
         let Some((&index, parent_path)) = path.indices().split_last() else {
             return Err(MathEditError::RootOperation);
@@ -275,12 +275,12 @@ impl MathAst {
         Ok(children.remove(index))
     }
 
-    /// 在路径节点之前插入一个兄弟节点。
+    /// Insert a sibling node before the node at the path.
     pub fn insert_before(&mut self, path: &MathPath, node: MathNode) -> Result<(), MathEditError> {
         self.insert_sibling(path, node, false)
     }
 
-    /// 在路径节点之后插入一个兄弟节点。
+    /// Insert a sibling node after the node at the path.
     pub fn insert_after(&mut self, path: &MathPath, node: MathNode) -> Result<(), MathEditError> {
         self.insert_sibling(path, node, true)
     }
@@ -414,7 +414,7 @@ impl TryFrom<char> for MathDelimiterPair {
     }
 }
 
-/// AST 节点；每个变体都可无损地重新写成 LaTeX。
+/// AST node; every variant serializes back to LaTeX losslessly.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MathNode {
     Sequence(Vec<MathNode>),
@@ -465,7 +465,7 @@ pub enum MathNode {
         name: String,
         raw: String,
     },
-    /// 无法可靠结构化的完整源码片段，例如未闭合分组。
+    /// A verbatim source fragment that cannot be reliably structured, e.g. an unclosed group.
     Opaque(String),
 }
 
@@ -563,7 +563,7 @@ impl MathNode {
         self.children().is_empty()
     }
 
-    /// 返回精确的 LaTeX 源码。
+    /// Return the exact LaTeX source.
     #[must_use]
     pub fn to_latex(&self) -> String {
         match self {
@@ -673,7 +673,7 @@ fn script_latex(value: &MathNode) -> String {
     }
 }
 
-/// 一个稳定的 AST 节点路径。空路径表示根节点。
+/// A stable AST node path. The empty path denotes the root.
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub struct MathPath(pub(super) Vec<usize>);
 

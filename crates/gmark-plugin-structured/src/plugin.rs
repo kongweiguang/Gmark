@@ -111,7 +111,7 @@ impl PaneItemHandle for StructuredPaneItemHandle {
             .shared_document_id()
     }
 
-    /// 返回底层共享文本控制器句柄，供跨插件格式切换时核对并保留同一 `DocumentId` 与撤销栈。
+    /// Return the underlying shared text controller handle, allowing cross-plugin format switching to verify and preserve the same `DocumentId` and undo stack.
     fn shared_text_handle(&self, cx: &App) -> Option<DocumentHandle> {
         Some(
             self.surface
@@ -123,7 +123,7 @@ impl PaneItemHandle for StructuredPaneItemHandle {
         )
     }
 
-    /// 委派给嵌入的 `SourceSurfaceView` 读取当前源码字节选区。
+    /// Delegate to the embedded `SourceSurfaceView` to read the current source byte selection.
     fn current_source_selection(&self, cx: &App) -> Option<SourceSelection> {
         self.surface
             .read(cx)
@@ -132,7 +132,7 @@ impl PaneItemHandle for StructuredPaneItemHandle {
             .current_source_selection()
     }
 
-    /// 委派给嵌入的 `SourceSurfaceView` 恢复源码字节选区并按文档长度安全钳制。
+    /// Delegate to the embedded `SourceSurfaceView` to restore the source byte selection, safely clamped to the document length.
     fn restore_source_selection(&self, selection: SourceSelection, cx: &mut App) {
         let source_surface = self.surface.read(cx).source_surface().clone();
         source_surface.update(cx, |source, cx| {
@@ -140,7 +140,7 @@ impl PaneItemHandle for StructuredPaneItemHandle {
         });
     }
 
-    /// 委派给嵌入的 `SourceSurfaceView` 原子重绑定崩溃恢复元数据中的格式与视图模式。
+    /// Delegate to the embedded `SourceSurfaceView` to atomically rebind format and view mode in crash restoration metadata.
     fn commit_recovery_format_rebind(
         &self,
         format_id: &FormatId,
@@ -155,12 +155,12 @@ impl PaneItemHandle for StructuredPaneItemHandle {
             .rebind_source_recovery_format(format_id, source_language, view_mode)
     }
 
-    /// 以只读方式探测结构化子域是否存在未提交的行内编辑输入。
+    /// Read-only probe of whether the structured subdomain has uncommitted inline editing input.
     fn has_pending_inline_edit(&self, cx: &App) -> bool {
         self.surface.read(cx).domain().has_pending_inline_edit()
     }
 
-    /// 委派给嵌入的 `SourceSurfaceView` 判断未命名恢复文档是否必须走「另存为」流程。
+    /// Delegate to the embedded `SourceSurfaceView` to determine whether a restored unnamed document must follow the save-as flow.
     fn is_recovery_forced_save_as(&self, cx: &App) -> bool {
         self.surface
             .read(cx)
@@ -169,7 +169,7 @@ impl PaneItemHandle for StructuredPaneItemHandle {
             .is_recovery_forced_save_as()
     }
 
-    /// 跨插件原地替换后同步归还内嵌 `SourceSurfaceView` 持有的共享租约。
+    /// Synchronously return the shared lease held by the embedded `SourceSurfaceView` after in-place cross-plugin replacement.
     fn release_replaced_lease(&self, cx: &mut App) {
         let source_surface = self.surface.read(cx).source_surface().clone();
         source_surface.update(cx, |source, _| source.release_replaced_lease());
@@ -464,8 +464,8 @@ impl StructuredPluginFactory {
         Ok(self.build_handle_from_shared(open, doc, probe, cx))
     }
 
-    /// 复用既有 `SharedSourceDocument` 与 `OpenProbe` 组装结构化句柄，确保正常打开与
-    /// 共享租约接管两条路径对 `initial_view`、`split_ratio` 和 `view_state` 的恢复行为一致。
+    /// Assemble the structured handle using an existing `SharedSourceDocument` and `OpenProbe`, ensuring normal open and
+    /// shared lease takeover have consistent restoration behavior for `initial_view`, `split_ratio`, and `view_state`.
     fn build_handle_from_shared(
         &self,
         open: DocumentOpenRequest,
@@ -539,7 +539,7 @@ impl DocumentPluginFactory for StructuredPluginFactory {
             .map(StructuredPaneItemHandle::into_any)
     }
 
-    /// 仅对本插件承接的结构化格式声明支持零拷贝共享租约接管。
+    /// Declare zero-copy shared lease takeover support only for the structured formats handled by this plugin.
     fn supports_shared_lease(&self, format: &FormatId) -> bool {
         *format == FormatId::JSON
             || *format == FormatId::JSON_LINES
@@ -547,10 +547,10 @@ impl DocumentPluginFactory for StructuredPluginFactory {
             || *format == FormatId::TSV
     }
 
-    /// 基于既有共享租约接管文档并构造结构化视图。
+    /// Take over a document based on an existing shared lease and construct a structured view.
     ///
-    /// 严格保留租约中的原始字节内容，绝不调用 `default_untitled_body` 注入 `"{}\n"`，
-    /// 防止跨插件格式切换时破坏空文档、Undo 栈或字节级内容一致性。
+    /// Strictly preserve the original bytes in the lease and never call `default_untitled_body` to inject `"{}\n"`,
+    /// preventing cross-plugin format switching from breaking empty documents, undo stacks, or byte-level content consistency.
     fn create_item_from_shared_lease(
         &self,
         open: DocumentOpenRequest,

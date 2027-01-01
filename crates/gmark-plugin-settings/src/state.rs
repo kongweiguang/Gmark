@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! 设置页状态机、即时生效调度与 `edit_generation` CAS 防抖单飞自动落盘。
+//! Settings page state machine, instant-apply scheduling, and `edit_generation` CAS debounced single-flight autosave.
 //!
-//! - 任意控件变更后立即同步应用至运行态（主题/样式/语言/编辑器设置/无障碍），实现分屏实时预览；
-//! - 当全局 `PreferencesStore` 已挂载时，统一委托该权威协调器执行防抖单飞 CAS 落盘；
-//! - 独立无头测试未挂载 `PreferencesStore` 时，平滑回退至内置 `AutosaveCoordinator`，
-//!   并在失败与并发编辑竞争时持续追写最新代次、在 `Drop` 时转交后台线程池非阻塞刷盘。
+//! - Every control change immediately syncs into runtime state (theme/style/language/editor settings/accessibility), enabling split-view live preview;
+//! - When the global `PreferencesStore` is mounted, debounced single-flight CAS persistence is uniformly delegated to that authoritative coordinator;
+//! - Standalone headless tests without `PreferencesStore` smoothly fall back to the built-in `AutosaveCoordinator`,
+//!   continuously catching up the latest generation under failure and concurrent-edit races, and handing off non-blocking flushing to a background thread pool on `Drop`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -44,16 +44,16 @@ use crate::i18n::SettingsI18n;
 use crate::model::{SettingsSection, collect_matching_sections};
 use crate::ui_select::SelectMeasurement;
 
-/// 默认防抖自动落盘延迟（250ms），兼顾快速连点合并与及时持久化。
+/// Default debounce autosave delay (250ms), balancing rapid-click coalescing with timely persistence.
 pub const DEFAULT_AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 
-/// 插件深链跳转临时高亮持续时长。
+/// Duration of the temporary highlight for plugin deep-link jumps.
 const PLUGIN_HIGHLIGHT_DURATION: Duration = Duration::from_secs(2);
 
-/// 每个触发器在布局/渲染时记录自身边界和按需测量的文本宽度，供浮层定位与零重复排版。
+/// Each trigger records its own bounds and on-demand measured text width during layout/render, for overlay positioning and zero repeated shaping.
 type SelectMeasurements = BTreeMap<String, SelectMeasurement>;
 
-/// 工作台标签页内设置主视图实体。
+/// The main settings view entity inside the workbench tab.
 pub struct SettingsView {
     item_id: PaneItemId,
     pub(crate) focus_handle: FocusHandle,
@@ -108,7 +108,7 @@ pub struct SettingsView {
 }
 
 impl SettingsView {
-    /// 以初始偏好快照和宿主钩子构建单实例设置页视图。
+    /// Builds the singleton settings page view with an initial preferences snapshot and host hooks.
     pub fn new(
         initial_preferences: AppPreferences,
         hooks: SettingsHostHooks,
@@ -385,12 +385,12 @@ impl SettingsView {
     pub const fn is_plugin_diagnostics_expanded(&self) -> bool {
         self.plugin_diagnostics_expanded
     }
-    /// 返回当前因深链跳转而处于临时高亮状态的插件 ID。
+    /// Returns the plugin ID currently temporarily highlighted due to a deep-link jump.
     #[must_use]
     pub fn highlighted_plugin_id(&self) -> Option<&str> {
         self.highlighted_plugin_id.as_deref()
     }
-    /// 返回尚未消费的深链滚动目标插件 ID（供测试验证滚动请求与消费闭环）。
+    /// Returns the unconsumed deep-link scroll-target plugin ID (for tests verifying the scroll request/consume loop).
     #[must_use]
     pub fn pending_plugin_scroll_id(&self) -> Option<String> {
         self.pending_scroll_to_plugin
@@ -398,7 +398,7 @@ impl SettingsView {
             .as_ref()
             .map(|id| id.to_string())
     }
-    /// 仅供性能回归测试读取下拉框累计文本测量次数 `(active_shapes, option_shapes)`。
+    /// Test-only read of cumulative dropdown text measurement counts `(active_shapes, option_shapes)` for performance regressions.
     #[doc(hidden)]
     #[must_use]
     pub fn select_shape_counts(&self) -> (u64, u64) {
@@ -408,21 +408,21 @@ impl SettingsView {
         )
     }
 
-    /// 仅供测试读取当前是否正在异步枚举系统字体。
+    /// Test-only read of whether async system font enumeration is currently running.
     #[doc(hidden)]
     #[must_use]
     pub const fn is_loading_installed_fonts(&self) -> bool {
         self.installed_fonts_loading
     }
 
-    /// 仅供测试确认异步系统字体枚举已填充缓存。
+    /// Test-only confirmation that async system font enumeration has populated the cache.
     #[doc(hidden)]
     #[must_use]
     pub const fn has_installed_fonts_cache(&self) -> bool {
         self.installed_fonts_cache.is_some()
     }
 
-    /// 切换左侧激活分区并取消未确认的重置、删除提示或插件高亮。
+    /// Switches the active left section and cancels unconfirmed reset/delete prompts or plugin highlights.
     pub fn select_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.open_select_id = None;
         self.reset_font_picker_state(cx);
@@ -433,7 +433,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// 切换至「插件与扩展」分区、清空搜索词，并对匹配的可见插件执行滚动定位与临时高亮。
+    /// Switches to the "Plugins & Extensions" section, clears the search query, and scrolls to plus temporarily highlights the matching visible plugin.
     pub fn focus_plugin_section(&mut self, plugin_id: Option<&str>, cx: &mut Context<Self>) {
         self.open_select_id = None;
         self.reset_font_picker_state(cx);
@@ -476,13 +476,13 @@ impl SettingsView {
         self.highlight_clear_task = None;
     }
 
-    /// 返回当前快捷键速查表预览的目标平台（默认为本机平台）。
+    /// Returns the target platform of the shortcut cheat-sheet preview (defaults to the host platform).
     #[must_use]
     pub const fn shortcut_platform(&self) -> ShortcutPlatform {
         self.shortcut_platform
     }
 
-    /// 切换快捷键速查表的目标平台展示并即时刷新界面与搜索匹配。
+    /// Switches the shortcut cheat-sheet target platform display and immediately refreshes the UI and search matches.
     pub fn set_shortcut_platform(&mut self, platform: ShortcutPlatform, cx: &mut Context<Self>) {
         if self.shortcut_platform != platform {
             self.shortcut_platform = platform;
@@ -490,14 +490,14 @@ impl SettingsView {
         }
     }
 
-    /// 聚焦顶部实时搜索输入框（响应 `Ctrl+F` 或外部快捷定位）。
+    /// Focuses the top live search input (responding to `Ctrl+F` or external quick-locate).
     pub fn focus_search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let handle = self.search_input.focus_handle(cx);
         window.focus(&handle, cx);
         cx.notify();
     }
 
-    /// 以编程方式设置搜索关键词（同时同步输入框内容与分区命中状态）。
+    /// Programmatically sets the search query (syncing both input box content and section hit state).
     pub fn set_search_query(&mut self, query: impl Into<String>, cx: &mut Context<Self>) {
         let query = query.into();
         self.search_input.update(cx, |input, cx| {
@@ -506,7 +506,7 @@ impl SettingsView {
         self.apply_search_query(&query, cx);
     }
 
-    /// 清空搜索框并保留当前激活分区。
+    /// Clears the search box while keeping the current active section.
     pub fn clear_search(&mut self, cx: &mut Context<Self>) {
         if self.search_query.is_empty() {
             return;
@@ -534,7 +534,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// 计算当前搜索词在全部 10 个分区中的命中数量映射。
+    /// Computes the hit-count map of the current query across all 10 sections.
     #[must_use]
     pub fn matching_sections(&self, cx: &App) -> BTreeMap<SettingsSection, usize> {
         let i18n = SettingsI18n::current(cx);
@@ -548,7 +548,7 @@ impl SettingsView {
         )
     }
 
-    /// 获取当前所有可用主题（内置 + 用户目录）。
+    /// Gets all currently available themes (built-in + user directory).
     #[must_use]
     pub fn available_themes(&self, cx: &App) -> Vec<ThemeSummary> {
         cx.try_global::<ThemeManager>()
@@ -556,7 +556,7 @@ impl SettingsView {
             .unwrap_or_default()
     }
 
-    /// 获取按调色板家族合并后的可用主题列表（原生族 → 内置包族 → 用户族）。
+    /// Gets the available theme list merged by palette family (native families -> built-in pack families -> user families).
     #[must_use]
     pub fn available_theme_families(&self, cx: &App) -> Vec<ThemeFamily> {
         cx.try_global::<ThemeManager>()
@@ -564,7 +564,7 @@ impl SettingsView {
             .unwrap_or_default()
     }
 
-    /// 唯一偏好变更入口：立即同步运行态，并经 `PreferencesStore` 或后备协调器防抖落盘。
+    /// Sole preferences mutation entry point: immediately syncs runtime state and persists debounced via `PreferencesStore` or the fallback coordinator.
     pub fn mutate_preferences(
         &mut self,
         mutate: impl FnOnce(&mut AppPreferences),
@@ -602,7 +602,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// 更新新建未命名标签页的默认文档格式（即时生效并触发防抖落盘）。
+    /// Updates the default document format for new untitled tabs (applies instantly and triggers debounced persistence).
     pub fn set_default_new_file_format(
         &mut self,
         format: NewFileFormatPreference,
@@ -611,7 +611,7 @@ impl SettingsView {
         self.mutate_preferences(|prefs| prefs.default_new_file_format = format, cx);
     }
 
-    /// 按开放格式标识更新该格式的默认打开视图模式（自动归一化、即时生效并触发防抖落盘）。
+    /// Updates the default open view mode for the given open-format ID (auto-normalized, applies instantly, triggers debounced persistence).
     pub fn set_format_default_mode(&mut self, format_id: &str, mode: &str, cx: &mut Context<Self>) {
         let mode_owned = mode.to_owned();
         let format_key = format_id.trim().to_ascii_lowercase();
@@ -629,7 +629,7 @@ impl SettingsView {
         );
     }
 
-    /// 立即跳过防抖等待并触发一次单飞落盘（如响应 `Ctrl+S`、重试按钮或测试显式刷新）。
+    /// Immediately skips the debounce wait and triggers one single-flight persist (e.g. responding to `Ctrl+S`, a retry button, or explicit test flush).
     pub fn flush_pending_save_now(&mut self, cx: &mut Context<Self>) {
         if cx.has_global::<PreferencesStore>() {
             match cx.update_global::<PreferencesStore, _>(|store, _| store.retry_flush_now()) {
@@ -650,7 +650,7 @@ impl SettingsView {
         self.schedule_autosave(Duration::ZERO, cx);
     }
 
-    /// 在显式关闭标签页前同步串行刷盘，确保未到期防抖或写盘在途期间的最新编辑永不丢失。
+    /// Synchronously serial-flushes before explicit tab close, ensuring the latest edits inside a pending debounce or in-flight write are never lost.
     pub fn flush_pending_save_on_close(&self) {
         if let Some(handle) = &self.preferences_flush_handle {
             let _ = handle.flush_now();
@@ -659,7 +659,7 @@ impl SettingsView {
         }
     }
 
-    /// 将 `Drop` 收尾刷盘转交给后台执行器，绝不在 UI 线程同步阻塞等待磁盘 I/O 或写锁。
+    /// Hands the `Drop` close-out flush off to a background executor, never synchronously blocking the UI thread on disk I/O or the write lock.
     fn schedule_flush_off_ui_thread(&self) {
         if let Some(handle) = self.preferences_flush_handle.clone() {
             if !handle.has_dirty() {
@@ -727,7 +727,7 @@ impl SettingsView {
                             }
                         }
                         Err(error) => {
-                            // 若失败在途期间又有新编辑或显式重试抵达，绝不搁浅最新代次。
+                            // If a new edit or explicit retry arrives while a failure is in flight, the latest generation is never stranded.
                             if view.autosave.has_unattempted_edit()
                                 || std::mem::take(&mut view.autosave_rerun_requested)
                             {

@@ -153,7 +153,7 @@ fn expand_grapheme_class_run(
     start..end
 }
 
-/// 保留合法边界，将命中或平台提供的内部偏移向选区外侧扩展；局部游标避免扫描整段长文。
+/// Retain the legal boundary, and expand the areas that hit the boundary or have internal offsets provided by the platform towards the outside of the selection; local cursors avoid scanning entire paragraphs of text.
 pub fn clamp_grapheme_boundary(text: &str, offset: usize, toward_end: bool) -> usize {
     let requested = offset.min(text.len());
     let offset = char_boundary_before(text, requested);

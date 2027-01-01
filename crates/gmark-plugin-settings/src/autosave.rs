@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 设置页共享串行自动落盘协调器（`AutosaveCoordinator`）。
+//! Shared serial autosave-to-disk coordinator for the settings page (`AutosaveCoordinator`).
 //!
-//! 将 `edit_generation` / `saved_generation` 与最新 `AppPreferences` 快照收敛到共享互斥状态，
-//! 并使用独立的串行写锁保证：
-//! - 正常防抖后台写盘与关闭/销毁时的刷新永不并发竞态或乱序覆盖磁盘；
-//! - 写盘失败期间若有新编辑抵达，绝不把新代次搁浅（立即以最新快照继续追写重试）；
-//! - 仅在存在尚未尝试的新代次时才执行关闭收尾刷盘，避免无谓的后台任务或 I/O。
+//! Converges `edit_generation` / `saved_generation` and the latest `AppPreferences` snapshot into shared mutex state,
+//! and uses a separate serial write lock to guarantee:
+//! - normal debounced background writes and close/dispose flushes never race concurrently or overwrite disk out of order;
+//! - if a new edit arrives while a write is failing, the newer generation is never stranded (retry continues immediately with the latest snapshot);
+//! - close-out flushing only runs when an untried newer generation exists, avoiding pointless background tasks or I/O.
 
 use std::sync::Mutex;
 
@@ -22,17 +22,17 @@ struct AutosaveSharedState {
     latest_preferences: AppPreferences,
 }
 
-/// 跨异步防抖任务与关闭收尾路径共享的单飞串行落盘协调器。
+/// Single-flight serial persistence coordinator shared across async debounce tasks and the close-out path.
 pub(crate) struct AutosaveCoordinator {
     persist: PersistPreferencesCallback,
-    /// 严格外层锁：仅保护磁盘写盘临界区，绝不在持有 `state` 锁时获取，杜绝死锁。
+    /// Strictly the outer lock: protects only the disk-write critical section; never acquired while holding the `state` lock, preventing deadlock.
     write_lock: Mutex<()>,
-    /// 严格内层锁：仅做短暂内存状态读写，绝不跨越 I/O 持有。
+    /// Strictly the inner lock: performs only brief in-memory state reads/writes; never held across I/O.
     state: Mutex<AutosaveSharedState>,
 }
 
 impl AutosaveCoordinator {
-    /// 以初始偏好快照和持久化回调构造协调器。
+    /// Constructs the coordinator with an initial preferences snapshot and the persistence callback.
     #[must_use]
     pub(crate) fn new(
         initial_preferences: AppPreferences,
@@ -50,7 +50,7 @@ impl AutosaveCoordinator {
         }
     }
 
-    /// 记录一次新的偏好变更，递增 `edit_generation` 并更新待写盘最新快照。
+    /// Records a new preferences change, incrementing `edit_generation` and updating the latest pending snapshot.
     pub(crate) fn record_edit(&self, preferences: AppPreferences) -> u64 {
         let mut state = self.lock_state();
         state.edit_generation = state.edit_generation.wrapping_add(1);
@@ -69,7 +69,7 @@ impl AutosaveCoordinator {
         self.lock_state().saved_generation
     }
 
-    /// 判断当前是否仍存在尚未落盘且未被标记为失败的较新代次。
+    /// Returns whether a newer generation exists that has not been persisted nor marked as failed.
     #[must_use]
     pub(crate) fn has_unattempted_edit(&self) -> bool {
         let state = self.lock_state();
@@ -77,16 +77,16 @@ impl AutosaveCoordinator {
             && state.last_failed_generation != Some(state.edit_generation)
     }
 
-    /// 允许显式重试（如用户按 `Ctrl+S` 强制刷盘）清除上次失败标记。
+    /// Allows an explicit retry (e.g. user pressing `Ctrl+S` to force a flush) to clear the last failure marker.
     pub(crate) fn clear_failed_marker(&self) {
         self.lock_state().last_failed_generation = None;
     }
 
-    /// 串行追写所有待落盘代次，直到 `saved_generation == edit_generation` 或当前最新代次失败。
+    /// Serially writes all pending generations until `saved_generation == edit_generation` or the latest generation fails.
     ///
-    /// 可安全在后台线程或同步收尾路径调用：`write_lock` 保证任意时刻至多一个 `persist` 在执行。
-    /// 若某次失败的写盘在途期间又收到新编辑（`edit_generation != target_generation`），
-    /// 本循环会跳过旧失败标记并立即以最新快照重试，确保较新编辑永不搁浅。
+    /// Safe to call from a background thread or the synchronous close-out path: `write_lock` guarantees at most one `persist` runs at a time.
+    /// If a new edit arrives while a failed write is in flight (`edit_generation != target_generation`),
+    /// this loop skips the stale failure marker and retries immediately with the latest snapshot, ensuring newer edits are never stranded.
     pub(crate) fn drain_pending_writes(&self) -> Result<u64, String> {
         {
             let state = self.lock_state();
@@ -120,7 +120,7 @@ impl AutosaveCoordinator {
                 Err(error) => {
                     let mut state = self.lock_state();
                     if state.edit_generation != target_generation {
-                        // 在途失败期间已有新编辑抵达：丢弃过期错误并立即追写最新代次。
+                        // A newer edit arrived while the failure was in flight: drop the stale error and immediately write the latest generation.
                         continue;
                     }
                     state.last_failed_generation = Some(target_generation);
@@ -130,7 +130,7 @@ impl AutosaveCoordinator {
         }
     }
 
-    /// 在关闭收尾时追写尚未尝试落盘的新编辑；已成功或已失败且无新编辑时快速返回。
+    /// At close-out, writes any untried new edits; returns fast when already saved or failed with no new edits.
     pub(crate) fn flush_on_close(&self) {
         if !self.has_unattempted_edit() {
             return;

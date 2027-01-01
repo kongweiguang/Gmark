@@ -2,11 +2,14 @@
 
 use super::*;
 
-/// 把同目录、已 fsync 的临时文件原子替换为目标文件。
+/// Replace all temporary files in the same directory that have been flushed using fsync with the target files.
 ///
-/// Windows 的通用 rename/persist 在目标仍被另一个编辑快照持有时会返回 AccessDenied；
-/// 已有目标改用安全的 ReplaceFileW 封装，Save As 新目标再回退到 MoveFileExW。取消令牌覆盖
-/// 有界重试等待，放弃前仍由 TempPath 清理未提交的暂存文件。无摘要的调用方保留原有语义。
+/// In Windows, the general rename/persist mechanism may return AccessDenied when the target is
+/// still being edited by another snapshot. Currently, the existing target has been upgraded to a
+/// safer ReplaceFileW encapsulation. When saving as a new target, it reverts back to MoveFileExW.
+/// The cancel token overwrites the bounded retry wait, and before giving up, TempPath will still
+/// clean up any uncommitted temporary files. The caller without an abstract retains the original
+/// semantics.
 #[cfg(windows)]
 pub(crate) fn persist_temporary(
     temporary: tempfile::NamedTempFile,
@@ -16,7 +19,7 @@ pub(crate) fn persist_temporary(
     persist_temporary_with_digest(temporary, path, None, cancellation)
 }
 
-/// 将已在暂存前和提交前校验的摘要传入 Windows 重试，避免退避期间同身份改写被覆盖。
+/// Pass the validated digest to Windows for retrying, to avoid overwriting by the same identity during the retrial period.
 #[cfg(windows)]
 pub(crate) fn persist_temporary_with_digest(
     temporary: tempfile::NamedTempFile,
@@ -34,7 +37,7 @@ pub(crate) fn persist_temporary_with_digest(
     }
 }
 
-/// 保留 ReplaceFile 的不确定错误，并把经私有标记确认的取消与外部改写送入对应领域流程。
+/// Reserve the uncertain errors of ReplaceFile, and send the canceled and externally rewritten data that has been confirmed by private markers to the corresponding process.
 #[cfg(windows)]
 pub(super) fn windows_persist_error(path: &Path, source: std::io::Error) -> PagedDocumentError {
     match source.get_ref() {
@@ -55,8 +58,11 @@ pub(super) fn windows_persist_error(path: &Path, source: std::io::Error) -> Page
     }
 }
 
-/// 已有目标通过 ReplaceFileW 原子替换，并对短暂锁定做有界重试；每次重试前复核原目标、
-/// 暂存文件及可选摘要。新目标或无法传入 winsafe 字符串接口的路径继续使用 Save As 原子回退。
+/// The existing target has been successfully replaced using the ReplaceFileW atomic operation, and
+/// bounded retries are performed for the temporary lock. Before each retry, the original target is
+/// rechecked, the file is saved in a temporary location, and an optional summary is generated. For
+/// paths that cannot be passed through the Winsafe string interface, the Save As atomic fallback
+/// method can still be used.
 #[cfg(windows)]
 pub(super) fn replace_existing_windows(
     source: &Path,
@@ -115,7 +121,7 @@ const WINDOWS_ERROR_LOCK_VIOLATION: i32 = 33;
 #[cfg(windows)]
 const WINDOWS_ERROR_UNABLE_TO_REMOVE_REPLACED: i32 = 1175;
 
-/// identity 查询失败时保留底层 OS 错误，便于区分共享冲突与权限等不可重试原因。
+/// When the identity query fails, the underlying OS error is retained, which helps to distinguish between shared conflicts and other reasons that cannot be resolved through retrying.
 #[cfg(windows)]
 fn windows_file_identity(path: &Path) -> std::io::Result<FileIdentity> {
     FileSource::open(path)
@@ -126,13 +132,13 @@ fn windows_file_identity(path: &Path) -> std::io::Result<FileIdentity> {
         })
 }
 
-/// 读取文件内核变化时间；可用时在重试间 O(1) 判定未发生原位改写，免除重复全文件 SHA-256。
+/// Retrieves the time taken to read the file's kernel structure. If possible, a O(1) check is performed during retries to ensure that no in-place modifications have occurred, thereby avoiding the need for repeated SHA-256 hashing of the entire file.
 #[cfg(windows)]
 fn windows_file_change_marker(path: &Path) -> Option<i128> {
     FileSource::open(path).ok()?.current_change_marker()
 }
 
-/// 兼容原有 7 参测试入口，委托到带 change_marker 的实现（无 marker 时退回摘要复核）。
+/// Compatible with the original 7 test entries. Delegated to implementations that support change_marker (if no marker is used, it will be returned for review in the summary).
 #[cfg(all(test, windows))]
 pub(super) fn replace_existing_windows_with_retry(
     source: &Path,
@@ -155,8 +161,9 @@ pub(super) fn replace_existing_windows_with_retry(
     )
 }
 
-/// 仅对仍可安全再次原子尝试的 Win32 错误重试；次数与退避总时长固定，并在尝试前检查取消。
-/// 当内核变化时间保持不变时跳过重复全量哈希，否则仍执行摘要复核。
+/// Only retry for Win32 errors that can still be attempted safely. The number of retries and the
+/// total delay time are fixed, and cancellation is checked before attempting. Skip full hashing if
+/// the kernel change time remains unchanged; otherwise, perform a summary review.
 #[cfg(windows)]
 pub(super) fn replace_existing_windows_with_retry_marker(
     source: &Path,
@@ -212,7 +219,7 @@ pub(super) fn replace_existing_windows_with_retry_marker(
     }
 }
 
-/// 每次退避后同时核对目标身份、暂存文件和变化时间/摘要，防止同身份改写演变为覆盖。
+/// After each avoidance, it is necessary to verify the target's identity, temporarily store files, and record the time and summary of changes. This helps prevent overwriting from occurring due to the same identity being rewritten.
 #[cfg(windows)]
 fn verify_windows_replace_retry_state(
     source: &Path,
@@ -253,7 +260,7 @@ fn verify_windows_replace_retry_state(
     Ok(())
 }
 
-/// 有基线摘要时才读取目标；内容变化或目标消失进入冲突流程，其他 I/O 错误保持原样。
+/// Only when there is a baseline summary, will the target be read. If there are any changes in the content or the target disappears, a conflict process will be initiated. Other I/O errors remain unchanged.
 #[cfg(windows)]
 fn verify_windows_replace_digest(
     destination: &Path,
@@ -275,7 +282,7 @@ fn verify_windows_replace_digest(
     }
 }
 
-/// 仅将共享/锁定冲突和 ReplaceFile 无法删除旧目标视为可重试；其它错误可能已越过部分替换边界。
+/// Only cases where there is a conflict between sharing/locking operations and the inability to delete the old target using ReplaceFile are considered retryable. Other errors may have exceeded the boundaries of replacement.
 #[cfg(windows)]
 fn is_retryable_windows_replace_error(error: &std::io::Error) -> bool {
     matches!(
@@ -288,7 +295,7 @@ fn is_retryable_windows_replace_error(error: &std::io::Error) -> bool {
     )
 }
 
-/// 隔离真实原子 API，统一复用 `gmark-file-platform` 的 UTF-16 `ReplaceFileW` 封装。
+/// Isolate the real atoms from the API, and reuse the UTF-16 encoding defined by `gmark-file-platform` in `ReplaceFileW`.
 #[cfg(windows)]
 pub(super) fn replace_existing_windows_once(
     source: &Path,
@@ -297,13 +304,13 @@ pub(super) fn replace_existing_windows_once(
     gmark_file_platform::replace_file_atomic_once(source, destination)
 }
 
-/// 用 Interrupted 表示取消的替换尝试；持久化边界再映射为领域取消错误并清理暂存文件。
+/// Use "Interrupted" to represent attempts at canceling replacements; map the persistence boundary back to domain cancellation errors and clean up temporary files.
 #[cfg(windows)]
 fn windows_replace_cancelled() -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::Interrupted, AtomicReplacementCancelled)
 }
 
-/// 用私有原因标记身份变化，使持久化边界返回 SourceChanged 并进入既有冲突恢复流程。
+/// Mark identity changes with private reasons, causing the persistence boundary to return SourceChanged and enter the existing conflict resolution process.
 #[cfg(windows)]
 fn windows_replace_source_changed() -> std::io::Error {
     std::io::Error::other(AtomicReplacementSourceChanged)

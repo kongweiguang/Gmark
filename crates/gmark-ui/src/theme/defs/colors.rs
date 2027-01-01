@@ -157,7 +157,7 @@ impl<'de> Deserialize<'de> for ThemeColors {
         let _legacy_danger_hover = raw.dialog_danger_button_hover;
         let _legacy_danger_text = raw.dialog_danger_button_text;
 
-        // 新 chrome token 对旧主题保持可选；缺省时从既有 surface 派生，避免主题升级后出现黑块。
+        // The new chrome token retains the option to use the old theme; by default, it is derived from the existing surface, preventing black bars from appearing after the theme is upgraded.
         let chrome_background = raw.chrome_background.unwrap_or(legacy_surface);
         let chrome_hover = raw.chrome_hover.unwrap_or(legacy_control_hover);
         let sidebar_background = raw.sidebar_background.unwrap_or(chrome_background);

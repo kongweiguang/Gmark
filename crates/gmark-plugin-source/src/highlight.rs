@@ -73,11 +73,11 @@ pub struct HighlightBatchOutput {
     pub spans: BTreeMap<usize, Arc<CodeHighlightResult>>,
     /// Updated lexical checkpoints; `None` preserves the receiver's existing cache.
     pub checkpoint_cache: Option<SyntaxCheckpointCache>,
-    /// 新计算出的与行号绑定的检查点列表，供视图级增量检查点索引复用。
+    /// The newly calculated checkpoint list associated with the row number, which can be reused for view-level incremental checkpoint indexing.
     pub checkpoint_entries: Vec<(usize, LexicalLineState)>,
 }
 
-/// 视图级增量检查点上限：4096 × 64 行 ≈ 262k 行连续覆盖，仅占用约 64 KiB 内存。
+/// View-level incremental checkpoint limit: 4096 × 64 rows ≈ 262k rows of continuous overwriting, occupying only approximately 64 KiB of memory.
 const MAX_VALID_CHECKPOINTS: usize = 4_096;
 
 /// Bounded prefix and checkpoint inputs for one stateful visible highlight batch.
@@ -249,11 +249,12 @@ fn compute_highlight_batch_inner(
     })
 }
 
-/// 基于有界前缀与已有检查点计算当前可见批高亮，并返回新生成的增量检查点列表。
+/// Based on the bounded prefix and existing checkpoints, calculate the currently visible batches and highlight them. Then return a list of newly generated incremental checkpoints.
 ///
-/// 相比仅维护按 `(revision, line)` 键控的 `SyntaxCheckpointCache`，显式返回
-/// `(line, LexicalLineState)` 列表使编辑后可在 `dirty_line` 之前零成本保留检查点，
-/// 彻底避免 25 万行 Resident 文件每次按键都从第 0 行重新扫描前缀。
+/// Compared to simply maintaining a checkpoint based on the `(revision, line)` key, explicitly
+/// returning a list of `(line, LexicalLineState)` allows for zero-cost retention of checkpoints
+/// before `dirty_line`. This completely avoids the need to scan the prefix from line 0 every time
+/// the button is pressed, as is currently the case with the 250,000-line Resident file.
 #[must_use]
 pub fn compute_highlight_batch_with_checkpoint_entries(
     language: SourceLanguage,
@@ -333,7 +334,7 @@ pub struct SourceHighlightState {
     pub contexts: BTreeMap<usize, SourceSyntaxContext>,
     pub spans: BTreeMap<usize, Arc<CodeHighlightResult>>,
     pub checkpoints: SyntaxCheckpointCache,
-    /// 与修订解耦的有效词法检查点映射；编辑时仅剪枝 `dirty_line` 之后的项。
+    /// A mapping that decouples from the revision, allowing effective lexical checkpoints; only items after `dirty_line` are pruned during editing.
     valid_checkpoints: BTreeMap<usize, LexicalLineState>,
     cancellation: Option<HighlightCancellation>,
     pub task: Task<()>,
@@ -371,7 +372,7 @@ impl SourceHighlightState {
         self.valid_checkpoints.clear();
     }
 
-    /// 仅取消在飞任务并清空当前可见窗口缓存，保留已验证词法检查点（供水平/纵向滚动与同语言保存复用）。
+    /// Only cancel the Flights task and clear the cache of currently visible windows. The verified lexical checkpoints will be retained for horizontal/vertical scrolling and reuse with the same language.
     pub fn invalidate_window(&mut self) {
         self.cancel_in_flight();
         self.cached_revision = None;
@@ -380,10 +381,12 @@ impl SourceHighlightState {
         self.spans.clear();
     }
 
-    /// 仅剪枝 `dirty_line` 之后的词法检查点。
+    /// Only the lexical checkpoints after `dirty_line` are pruned.
     ///
-    /// 进入 `dirty_line` 的词法状态仅取决于 `0..dirty_line`，因此 `line <= dirty_line` 的
-    /// 检查点在单行/向后编辑后仍然 100% 有效，避免大文件按键触发全前缀重扫。
+    /// The lexical state entered by `dirty_line` depends solely on `0..dirty_line`. Therefore, the
+    /// checkpoints defined in `line <= dirty_line` remain 100% effective even after single-line
+    /// editing or backward editing. This prevents large files from triggering unnecessary
+    /// full-prefix scans due to key presses.
     pub fn invalidate_from_line(&mut self, dirty_line: usize) {
         self.invalidate_window();
         self.checkpoints.clear();
@@ -392,7 +395,7 @@ impl SourceHighlightState {
             .split_off(&dirty_line.saturating_add(1));
     }
 
-    /// 查询不大于 `line` 的最近有效检查点（优先增量索引，兼容测试直写 `checkpoints`）。
+    /// Query for the most recent valid checkpoint that is not greater than `line` (prioritize incremental indexes, and perform compatibility tests directly by writing `checkpoints`).
     #[must_use]
     pub fn nearest_valid_checkpoint(
         &self,
@@ -413,7 +416,7 @@ impl SourceHighlightState {
         }
     }
 
-    /// 合并新产生的检查点并按容量裁剪离当前视口最远的条目。
+    /// Merge the newly created checkpoints and clip the entries that are farthest from the current viewport by their capacity.
     fn merge_checkpoints(&mut self, entries: Vec<(usize, LexicalLineState)>, focus_line: usize) {
         for (line, state) in entries {
             self.valid_checkpoints.insert(line, state);

@@ -2,56 +2,56 @@
 
 use super::*;
 
-/// 文档 transaction 校验或执行错误。
+/// Document transaction validation or execution error.
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
 pub enum DocumentError {
-    /// transaction 基础版本已过期。
+    /// The transaction's base revision is stale.
     #[error("transaction 版本过期，当前为 {expected:?}，收到 {actual:?}")]
     StaleRevision {
-        /// 当前文档版本。
+        /// The current document revision.
         expected: Revision,
-        /// transaction 声明的版本。
+        /// The revision declared by the transaction.
         actual: Revision,
     },
-    /// 编辑范围越界或首尾倒置。
+    /// The edit range is out of bounds or inverted.
     #[error("编辑范围 {range:?} 超出文档长度 {len}")]
     InvalidRange {
-        /// 非法范围。
+        /// The invalid range.
         range: Range<usize>,
-        /// 当前文档字节长度。
+        /// The current document byte length.
         len: usize,
     },
-    /// 编辑范围没有落在 UTF-8 字符边界。
+    /// The edit range does not land on a UTF-8 character boundary.
     #[error("字节偏移 {offset} 不是 UTF-8 字符边界")]
     InvalidCharacterBoundary {
-        /// 非法字节偏移。
+        /// The invalid byte offset.
         offset: usize,
     },
-    /// 编辑没有按起始位置升序排列。
+    /// The edits are not ordered ascending by start position.
     #[error("编辑范围顺序错误，前一范围起点 {previous_start}，当前范围起点 {current_start}")]
     UnorderedEdits {
-        /// 前一范围起点。
+        /// The previous range's start.
         previous_start: usize,
-        /// 当前范围起点。
+        /// The current range's start.
         current_start: usize,
     },
-    /// 两个编辑范围发生重叠。
+    /// Two edit ranges overlap.
     #[error("编辑范围重叠，前一范围结束于 {previous_end}，当前范围起始于 {current_start}")]
     OverlappingEdits {
-        /// 前一范围结束位置。
+        /// The previous range's end position.
         previous_end: usize,
-        /// 当前范围起始位置。
+        /// The current range's start position.
         current_start: usize,
     },
-    /// 文档版本号耗尽。
+    /// Document revision numbers are exhausted.
     #[error("文档 revision 已达到上限")]
     RevisionExhausted,
-    /// 编辑后的字节坐标无法表示。
+    /// The post-edit byte coordinates cannot be represented.
     #[error("编辑后的字节坐标溢出")]
     OffsetOverflow,
 }
 
-/// 在读取或修改 Rope 前统一检查范围，避免无效字节边界触发底层 panic。
+/// Uniformly validates ranges before reading or modifying the Rope, so invalid byte boundaries cannot trigger a lower-level panic.
 pub(super) fn validate_range(source: &Rope, range: &Range<usize>) -> Result<(), DocumentError> {
     if range.start > range.end || range.end > source.len() {
         return Err(DocumentError::InvalidRange {
@@ -67,7 +67,7 @@ pub(super) fn validate_range(source: &Rope, range: &Range<usize>) -> Result<(), 
     Ok(())
 }
 
-/// 保证事务编辑按位置排序且不重叠，使逆操作能使用一致的原始坐标。
+/// Ensures transaction edits are position-ordered and non-overlapping, so inverse operations can use consistent original coordinates.
 pub(super) fn validate_edits(source: &Rope, edits: &[TextEdit]) -> Result<(), DocumentError> {
     let mut previous: Option<&Range<usize>> = None;
     for edit in edits {
@@ -91,7 +91,7 @@ pub(super) fn validate_edits(source: &Rope, edits: &[TextEdit]) -> Result<(), Do
     Ok(())
 }
 
-/// 在应用编辑前捕获逆事务，确保撤销使用修改前的正文和修改后的坐标。
+/// Captures the inverse transaction before applying edits, ensuring undo uses pre-edit content with post-edit coordinates.
 pub(super) fn build_inverse_edits(
     source: &Rope,
     edits: &[TextEdit],
@@ -114,18 +114,18 @@ pub(super) fn build_inverse_edits(
     Ok(inverse)
 }
 
-/// 防止多次编辑的累计偏移溢出后生成错误的撤销范围。
+/// Prevents accumulated offset overflow across multiple edits from producing incorrect undo ranges.
 fn shift_offset(offset: usize, delta: i128) -> Result<usize, DocumentError> {
     let shifted = offset as i128 + delta;
     usize::try_from(shifted).map_err(|_| DocumentError::OffsetOverflow)
 }
 
-/// 初始化时一次扫描统计结构符号与字节校验和，供增量事务和快照基线快速排除使用。
+/// One scan at initialization counts structural symbols and the byte checksum, used for fast rejection by incremental transactions and snapshot baselines.
 pub(super) fn initial_metrics(text: &str) -> (u64, u64) {
     fragment_metrics(text.bytes())
 }
 
-/// 按实际增删片段统计结构符号与可加减的轻量字节校验和；不保留第二份正文索引。
+/// Counts structural symbols and an add/subtract-friendly lightweight byte checksum over actual inserted/removed fragments; no second content index is retained.
 pub(super) fn fragment_metrics(bytes: impl Iterator<Item = u8>) -> (u64, u64) {
     let mut structural_units = 0_u64;
     let mut checksum = 0_u64;
@@ -138,13 +138,13 @@ pub(super) fn fragment_metrics(bytes: impl Iterator<Item = u8>) -> (u64, u64) {
     (structural_units, checksum)
 }
 
-/// 结构符号集合与既有统计口径保持一致，避免初始化、增量与参考测试分叉。
+/// The structural symbol set stays consistent with the established counting criteria, avoiding divergence between initialization, incremental counting, and reference tests.
 pub(super) fn is_structural_byte(byte: u8) -> bool {
     matches!(byte, b'|' | b',' | b'\t' | b'{' | b'}' | b'[' | b']')
 }
 
-/// 一次读取待删除片段，同时统计结构符号、轻量校验和并判断字节是否实际变化；
-/// 避免为 no-op 编辑分配新状态令牌，也不重复扫描被替换区间。
+/// Reads the range to be removed in one pass while counting structural symbols, the lightweight checksum, and determining whether bytes actually change;
+/// avoids allocating a new state token for no-op edits and never rescans the replaced range.
 pub(super) fn analyze_removed_range(
     source: &Rope,
     range: &Range<usize>,

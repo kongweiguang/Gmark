@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 跨 rustc 版本稳定的 64 位 FNV-1a 哈希器，避免 `DefaultHasher` 随编译器升级失效磁盘缓存键。
+/// A 64-bit FNV-1a hash function that remains stable across different Rustc versions, preventing disk cache keys from becoming invalid when the compiler is updated.
 pub(crate) struct StableHasher(u64);
 
 impl Default for StableHasher {
@@ -38,8 +38,9 @@ pub(super) fn sidecar_path(
     )))
 }
 
-/// 核验缓存头；当内核 `change_marker` 可用且完全匹配时跳过多 GiB 全文件 SHA-256，
-/// 否则退回完整流式摘要以拒绝恢复 mtime 后的原位改写。
+/// Verify the cache header; skip processing for entire file SHA-256 if the kernel `change_marker`
+/// is available and matches exactly. Otherwise, return to the complete streaming digest to reject
+/// any attempts to restore changes after mtime.
 pub(super) fn parse_sidecar_stream(
     source: &FileSource,
     file: std::fs::File,
@@ -492,7 +493,7 @@ impl LineIndexBuilder {
             file_len,
             line_count: final_line,
             line_start: final_start,
-            // 保留旧上界是安全的；append 后只可能需要进一步放大。
+            // Retaining the old upper bound is safe; after appending, further expansion may be necessary.
             max_line_bytes: index.max_line_bytes,
             prefix: Some((index.pages.clone(), page_count.saturating_sub(1))),
             spool: None,
@@ -536,7 +537,7 @@ impl LineIndexBuilder {
     }
 
     pub(super) fn finish_file(&mut self) -> Result<(), PagedDocumentError> {
-        // 文本编辑坐标必须保留末尾换行后的空行；空文件同样有一个逻辑行。
+        // The editing coordinates must retain the empty lines that appear after line wrapping. An empty file also has a logical line.
         if self.line_start <= self.file_len {
             self.finish_line(self.file_len)?;
         }

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 设置页三平台快捷键切换器、排版快捷档位胶囊、铺满窗口开关与飞书标题字阶回归测试。
+//! Regression tests for the settings page three-platform shortcut switcher, typography quick preset capsules, fill-window toggle, and Feishu heading type scale.
 
 use std::sync::Arc;
 
@@ -58,7 +58,7 @@ async fn shortcuts_platform_switcher_updates_display_and_search_matching(cx: &mu
         .update(cx, |view, _w, cx| {
             assert_eq!(view.shortcut_platform(), ShortcutPlatform::current());
 
-            // 切至 macOS：可按 Apple HIG 符号搜索 ⌘Q 与 ⌥⌘1
+            // Switch to macOS: searchable by Apple HIG symbols ⌘Q and ⌥⌘1
             view.set_shortcut_platform(ShortcutPlatform::Mac, cx);
             view.set_search_query("⌥⌘1", cx);
             let mac_hits = view.matching_sections(cx);
@@ -71,7 +71,7 @@ async fn shortcuts_platform_switcher_updates_display_and_search_matching(cx: &mu
                 "macOS platform must match ⌥⌘1 for ToggleWorkspace"
             );
 
-            // 切至 Linux：可按 Ctrl+Q 搜索 QuitApplication
+            // Switch to Linux: searchable QuitApplication by Ctrl+Q
             view.set_shortcut_platform(ShortcutPlatform::Linux, cx);
             view.set_search_query("Ctrl+Q", cx);
             let linux_hits = view.matching_sections(cx);
@@ -84,7 +84,7 @@ async fn shortcuts_platform_switcher_updates_display_and_search_matching(cx: &mu
                 "Linux platform must match Ctrl+Q for QuitApplication"
             );
 
-            // 切至 Windows：QuitApplication 默认未绑定，Ctrl+Q 不再命中
+            // Switch to Windows: QuitApplication is unbound by default, Ctrl+Q no longer hits
             view.set_shortcut_platform(ShortcutPlatform::Windows, cx);
             let win_hits = view.matching_sections(cx);
             assert_eq!(
@@ -147,13 +147,13 @@ async fn editor_typography_presets_and_unlimited_width_propagate_to_layout(
             assert!((theme.typography.text_line_height - 3.0).abs() < 1e-4);
             assert_eq!(theme.dimensions.centered_max_width, 2400.0);
             assert!(theme.dimensions.content_width_unlimited);
-            // 铺满窗口开启后内容列宽严格等于 viewport - 2 * editor_padding
+            // With fill-window enabled, the content column width strictly equals viewport - 2 * editor_padding
             let full = centered_column_width(2560.0, &theme.dimensions);
             assert!((full - (2560.0 - theme.dimensions.editor_padding * 2.0)).abs() < 0.5);
         })
         .expect("update typography");
 
-    // 验证飞书标杆 H1–H6 默认字阶令牌
+    // Verify the Feishu benchmark H1-H6 default type scale tokens
     let tokens = MarkdownStyleRegistry::with_builtins()
         .resolve_tokens("default")
         .expect("default style");

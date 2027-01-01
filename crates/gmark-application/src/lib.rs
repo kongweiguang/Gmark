@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 纯 Rust 应用编排层与跨层端口定义。
+//! Pure Rust application orchestration layer and cross-layer port definitions.
 //!
-//! 本 crate 严格不依赖 GPUI、AccessKit、窗口平台或 `gmark-infrastructure` 具体实现：
-//! - 通过 `ports` 定义探测、读取、文件监视与拼写检查端口，反转应用层到基础设施层的依赖方向；
-//! - 提供进程级共享文档服务 `DocumentService`、唯一文件打开路由 `OpenRouter`、
-//!   声明式插件元数据注册表 `DocumentPluginRegistry` 与显式闭环工作流状态机；
-//! - 下沉纯数据 `EditorSettingsState` 与无 GPUI 性能埋点 `perf`，供上层 UI 与工作台复用。
+//! This crate strictly does not depend on GPUI, AccessKit, windowing platforms, or concrete `gmark-infrastructure` implementations:
+//! - defines probe, read, file-watch, and spellcheck ports via `ports`, inverting the dependency direction from application to infrastructure;
+//! - provides the process-wide shared document service `DocumentService`, the single file-open router `OpenRouter`,
+//!   the declarative plugin metadata registry `DocumentPluginRegistry`, and explicit closed-loop workflow state machines;
+//! - sinks the pure-data `EditorSettingsState` and the GPUI-free performance instrumentation `perf` for reuse by upper UI and workbench layers.
 
 pub mod document_service;
 pub mod open_router;

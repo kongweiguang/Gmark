@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 进程级监视器控制状态与单飞探测槽位结构。
+//! Process-wide watcher control state and single-flight probe slot structures.
 
 use std::sync::{Arc, Mutex, Weak};
 
@@ -25,7 +25,7 @@ pub(super) struct WatcherControl {
 }
 
 impl WatcherControl {
-    /// 释放保存回调与监视器句柄，确保后台监视线程能够无阻塞退出而不遗留资源。
+    /// Releases the save callback and watcher handle, ensuring the background watcher thread can exit without blocking and without leaking resources.
     pub(super) fn stop(&self) {
         let registration = match self.save_registration.lock() {
             Ok(mut registration) => registration.take(),
@@ -51,7 +51,7 @@ pub(super) enum ProbeSlotState {
     Opening,
     Ready(OpenProbe),
     Failed(String),
-    /// 原 owner 可能仍在收尾，但后续代次不得再复用其过期结果。
+    /// The original owner may still be finishing up, but later generations must not reuse its stale results.
     Abandoned,
 }
 

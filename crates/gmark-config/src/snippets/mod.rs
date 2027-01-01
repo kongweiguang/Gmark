@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! GPUI 无关的声明式片段包（Snippet Pack）域模型、校验、展开与注册表。
+//! GPUI-independent declarative snippet pack domain model, validation, expansion and registry.
 
 mod expand;
 mod io;

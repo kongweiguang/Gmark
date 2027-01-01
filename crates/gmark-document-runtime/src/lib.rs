@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 文档会话运行时：统一 Resident Rope 与 Paged PieceDocument 的权威状态。
+//! Document session runtime: the unified authoritative state over Resident Rope and Paged PieceDocument.
 
 use std::io::{Read, Write};
 use std::ops::Range;
@@ -55,7 +55,7 @@ pub use resident::ResidentDocument;
 pub use save_snapshot::DocumentSaveSnapshot;
 use save_snapshot::paged_identity_for_save;
 
-/// 持久化基线的低拷贝只读视图；外部比较/合并需要时再按预算物化文本。
+/// Low-copy read-only view of the persisted baseline; text is materialized within budget only when external comparison/merge needs it.
 #[derive(Clone)]
 pub enum DocumentBaselineSnapshot {
     Snapshot(gmark_document::DocumentSnapshot),
@@ -63,7 +63,7 @@ pub enum DocumentBaselineSnapshot {
 }
 
 impl DocumentBaselineSnapshot {
-    /// 物化规范化文本供三方合并或等价比较；只应在外部事件触发且预算内调用。
+    /// Materialize normalized text for three-way merge or equivalence comparison; only call when triggered by external events and within budget.
     pub fn to_text(&self) -> String {
         match self {
             Self::Snapshot(snapshot) => snapshot.text(),
@@ -72,7 +72,7 @@ impl DocumentBaselineSnapshot {
     }
 }
 
-/// 打开时校验过的文件身份。后端类型不属于持久身份，每次打开都必须重新规划。
+/// File identity validated at open time. The backend type is not part of the persistent identity and must be re-planned on every open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileIdentity {
     pub canonical_path: PathBuf,
@@ -81,11 +81,11 @@ pub struct FileIdentity {
     pub platform_id: Option<Arc<str>>,
 }
 
-/// 判断保存事件与视图记录的目标路径是否指向同一磁盘位置。
+/// Whether the save event and the target path recorded by the view point to the same disk location.
 ///
-/// Windows 保存身份可能带 canonical `\\?\` 前缀，而视图保留打开时的普通路径；
-/// 这里仅做 canonicalize / absolute 与 verbatim 前缀归一，供保存后置幂等清理使用，
-/// 避免同一保存经宿主确认与迟到 `Saved` 轮询被重复执行 checkpoint。
+/// Windows save identity may carry a canonical `\\?\` prefix while views keep the plain path from open time;
+/// this only performs canonicalize/absolute and verbatim-prefix normalization for idempotent post-save cleanup,
+/// so the same save cannot run checkpoint twice via host confirmation plus a late `Saved` poll.
 pub fn same_saved_target_path(left: &Path, right: &Path) -> bool {
     if left == right {
         return true;
@@ -107,7 +107,7 @@ pub fn same_saved_target_path(left: &Path, right: &Path) -> bool {
 }
 
 #[cfg(windows)]
-/// Windows 长路径与 canonical 身份可能仅在一侧带 `\\?\` 前缀；驱动器与 UNC 均归一。
+/// Windows long paths and canonical identity may carry the `\\?\` prefix on only one side; both drive and UNC forms are normalized.
 fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     let Some(raw) = path.to_str() else {
         return path;
@@ -129,7 +129,7 @@ fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
 }
 
 #[cfg(not(windows))]
-/// 非 Windows 路径无需处理 verbatim 前缀。
+/// Non-Windows paths need no verbatim-prefix handling.
 fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     path
 }
@@ -148,7 +148,7 @@ impl From<&gmark_paged_document::FileIdentity> for FileIdentity {
     }
 }
 
-/// 两个已知后端的显式和类型；格式 Provider 不得据此分支视图能力。
+/// Explicit sum type of the two known backends; format Providers must not branch view capabilities on it.
 #[derive(Clone)]
 pub enum DocumentStore {
     Resident(Box<ResidentDocument>),
@@ -177,7 +177,7 @@ impl DocumentStore {
         }
     }
 
-    /// 普通事务保持单独撤销边界；即使 revision 已过期也先关闭后端输入组。
+    /// Ordinary transactions keep individual undo boundaries; even for a stale revision, close the backend typing group first.
     fn apply_transaction(&mut self, transaction: &Transaction) -> Result<(), SessionEditError> {
         if transaction.base_revision != self.revision() {
             self.break_typing_group();
@@ -194,7 +194,7 @@ impl DocumentStore {
         }
     }
 
-    /// 只让 Controller 明确批准的 transaction 参与连续输入撤销组。
+    /// Only transactions explicitly approved by the Controller may join continuous-typing undo groups.
     fn apply_typing_transaction(
         &mut self,
         transaction: &Transaction,
@@ -217,7 +217,7 @@ impl DocumentStore {
         }
     }
 
-    /// 关闭两类后端的输入合并资格，同时保留已有 undo/redo 项。
+    /// Close typing-merge eligibility in both backends while keeping existing undo/redo entries.
     fn break_typing_group(&mut self) {
         match self {
             Self::Resident(document) => document.source_document_mut().break_typing_group(),
@@ -226,34 +226,34 @@ impl DocumentStore {
     }
 }
 
-/// 共享文档的唯一权威正文状态。视图 active mode、selection 与滚动不属于会话，
-/// 由 DocumentController 按 DocumentViewInstanceId 管理。
+/// The single authoritative body state of a shared document. View active mode, selection, and scrolling are not part of the session;
+/// they are managed by DocumentController keyed by DocumentViewInstanceId.
 #[derive(Clone)]
 pub struct DocumentSession {
     pub profile: DocumentProfile,
-    /// 当前会话绑定的开放格式标识；可独立于 legacy `profile.format` 精确区分 Typst/SVG 等格式。
+    /// Open format identifier bound to the current session; independent of legacy `profile.format` it precisely distinguishes Typst/SVG and other formats.
     format_id: FormatId,
     pub store: DocumentStore,
     pub dirty: bool,
     pub file_identity: FileIdentity,
     pub loading_limits: LoadingLimits,
     persisted_encoding: TextEncoding,
-    /// Resident 持久化基线对应的源格式快照；用于区分仅换行/格式变化的未保存元数据脏态。
+    /// Source format snapshot of the Resident persisted baseline; used to distinguish unsaved metadata dirty state from newline/format-only changes.
     persisted_source_format: Option<SourceFormatSnapshot>,
-    /// 持久化基线的 O(1) 格式摘要，用于高频元数据脏判断，避免反复扫描/复制 endings。
+    /// O(1) format summary of the persisted baseline for high-frequency metadata-dirty checks, avoiding repeated scanning/copying of endings.
     persisted_format_summary: Option<SourceFormatSummary>,
-    /// 显式格式操作（规范化/恢复格式）留下的非正文格式脏标记；普通增删行不设置。
+    /// Non-body format dirty marker left by explicit format operations (normalize/restore format); ordinary line insertion/deletion does not set it.
     format_metadata_dirty: bool,
     resident_growth_reason: Option<OpenReason>,
     allowed_views: Arc<[DocumentViewId]>,
-    /// 持久化基线是否可证明对应上次打开/保存的磁盘内容；崩溃恢复初始脏会话没有该基线。
+    /// Whether the persisted baseline provably corresponds to the disk content of the last open/save; crash-recovery initially dirty sessions lack this baseline.
     baseline_trusted: bool,
-    /// 基线磁盘原始字节 SHA-256；身份元数据相同或仅时间戳变化时仍可证明内容是否一致。
+    /// SHA-256 of the baseline raw disk bytes; proves content identity even when identity metadata is equal or only the timestamp changed.
     baseline_digest: Option<gmark_paged_document::FileDigest>,
 }
 
 impl DocumentSession {
-    /// 以打开时的正文建立保存基线，避免并发写入让摘要绑定到未展示的新内容。
+    /// Establish the save baseline from the body at open time, so concurrent writes cannot bind the digest to newer content that was never displayed.
     pub fn new(
         profile: DocumentProfile,
         store: DocumentStore,
@@ -283,11 +283,11 @@ impl DocumentSession {
         };
         let persisted_format_summary = persisted_source_format.as_ref().map(format_summary);
         let baseline_digest = if let DocumentStore::Resident(document) = &store {
-            // 摘要必须来自构造正文的同一份数据；重开路径可能读到随后写入的另一代文件。
+            // The digest must come from the same data that constructed the body; a reopen path could read a later generation of the file.
             if file_identity.len <= MAX_BASELINE_DIGEST_BYTES {
                 document.encoded_bytes().ok().map(|bytes| {
-                    // 导入时可以预选新的保存编码。原始 UTF-8 输入仍以原有行尾和 BOM
-                    // 计算基线，不能把尚未写出的转换结果当成磁盘内容。
+                    // Import may preselect a new save encoding. Original UTF-8 input still computes the baseline with the original endings and BOM;
+                    // conversion results not yet written must not be treated as disk content.
                     if bytes.len() as u64 != file_identity.len {
                         let original = document.source_document().serialized_bytes();
                         if original.len() as u64 == file_identity.len {
@@ -300,8 +300,8 @@ impl DocumentSession {
                 None
             }
         } else if file_identity.len <= MAX_BASELINE_DIGEST_BYTES {
-            // 小文件基线摘要取实际磁盘旧字节；大文件不在打开时无界全量读，
-            // 由监听/后端保守规则与分页源句柄变更检测兜底。
+            // Small-file baseline digests come from actual old disk bytes; large files are not fully read unbounded at open time,
+            // falling back to watcher/backend conservative rules and paged source-handle change detection.
             file_content_digest_within_budget(
                 &file_identity.canonical_path,
                 MAX_BASELINE_DIGEST_BYTES,
@@ -334,17 +334,17 @@ impl DocumentSession {
         &self.allowed_views
     }
 
-    /// 返回当前会话绑定的规范开放格式标识，供多格式插件与恢复流程精确识别文档类型。
+    /// Return the canonical open format identifier bound to the current session, so multi-format plugins and recovery flows identify the document type precisely.
     pub fn format_id(&self) -> &FormatId {
         &self.format_id
     }
 
-    /// 判断当前会话是否使用 Resident 后端；格式原位重绑仅允许在 Resident 文档上执行。
+    /// Whether the current session uses the Resident backend; in-place format rebinding is only allowed on Resident documents.
     pub fn is_resident(&self) -> bool {
         matches!(self.store, DocumentStore::Resident(_))
     }
 
-    /// 仅在 Resident 后端原位更新格式标识、兼容 profile 与允许视图，保留正文、revision、撤销栈及保存基线。
+    /// Update the format identifier, compatible profile, and allowed views in place only on the Resident backend, preserving body, revision, undo stack, and save baseline.
     pub(crate) fn rebind_resident_format(
         &mut self,
         format_id: FormatId,
@@ -373,21 +373,21 @@ impl DocumentSession {
         Ok(())
     }
 
-    /// 返回持久化基线是否可靠；恢复会话或无基线 Paged 绑定保守拒绝自动三方合并。
+    /// Whether the persisted baseline is trusted; recovery sessions or baseline-less Paged bindings conservatively refuse automatic three-way merge.
     pub fn baseline_trusted(&self) -> bool {
         self.baseline_trusted
     }
 
-    /// 标记当前持久化基线不可用于自动合并；不改变 dirty 或撤销历史，并丢弃无法代表磁盘
-    /// 旧内容的摘要，防止崩溃恢复正文被当成磁盘基线。
+    /// Mark the current persisted baseline as unusable for auto-merge; dirty and undo history are unchanged, and the digest that cannot represent old disk content
+    /// is dropped, so crash-recovered body is never mistaken for the disk baseline.
     pub fn mark_baseline_untrusted(&mut self) {
         self.baseline_trusted = false;
         self.baseline_digest = None;
     }
 
-    /// 判断本地是否存在尚未保存的编码或源格式（换行/BOM）元数据修改；
-    /// 普通增删行只改变 endings 向量长度并沿用邻居/主换行样式，不算格式修改；
-    /// 显式改编码、规范化换行或恢复格式仍必须保留脏态。
+    /// Whether there are unsaved local encoding or source-format (newline/BOM) metadata modifications;
+    /// ordinary line insertion/deletion only changes the length of the endings vector and inherits neighbor/dominant newline style, which is not a format modification;
+    /// explicit encoding change, newline normalization, or format restore must still retain dirty state.
     pub fn metadata_dirty(&self) -> bool {
         if self.profile.encoding != self.persisted_encoding {
             return true;
@@ -408,7 +408,7 @@ impl DocumentSession {
         self.format_metadata_dirty || format_style_mismatch(current, persisted)
     }
 
-    /// 自动合并仅在磁盘格式可证明兼容持久化基线时继续，避免抹去外部格式修改。
+    /// Auto-merge only proceeds when the disk format is provably compatible with the persisted baseline, avoiding erasing external format modifications.
     pub fn external_format_compatible(&self, disk_text: &str) -> bool {
         let Some(baseline) = self.persisted_source_format.as_ref() else {
             return false;
@@ -427,8 +427,8 @@ impl DocumentSession {
         !format_style_mismatch(disk_summary, baseline_summary)
     }
 
-    /// 撤销/重做后按变更前后摘要重算显式格式脏标记；普通撤销保留其它格式状态，
-    /// 撤回规范化/恢复格式时清除已不存在的元数据差异。
+    /// After undo/redo, recompute the explicit format dirty marker from before/after summaries; ordinary undo keeps other format state,
+    /// while undoing a normalize/restore-format clears metadata differences that no longer exist.
     fn refresh_format_metadata_dirty_after_history(
         &mut self,
         before_summary: Option<SourceFormatSummary>,
@@ -453,19 +453,19 @@ impl DocumentSession {
         }
     }
 
-    /// 返回当前会话按保存编码/格式序列化后的内容摘要；用于 Resident 同内容防错清校验。
+    /// Return the content digest of the current session serialized with the save encoding/format; used for the Resident identical-content guard against incorrect clearing.
     pub fn serialized_content_digest(&self) -> Option<gmark_paged_document::FileDigest> {
         self.serialized_bytes()
             .ok()
             .map(|bytes| gmark_paged_document::digest_bytes(&bytes))
     }
 
-    /// 返回当前磁盘原始基线摘要；仅当基线与磁盘内容可证明时存在。
+    /// Return the current raw disk baseline digest; only present when the baseline provably matches disk content.
     pub fn baseline_digest(&self) -> Option<gmark_paged_document::FileDigest> {
         self.baseline_digest
     }
 
-    /// 仅在 Resident 后端返回持久化基线视图；Paged 大文件不保留可物化全文基线。
+    /// Return the persisted baseline view only for the Resident backend; Paged large files keep no materializable full-text baseline.
     pub fn baseline_content(&self) -> Option<DocumentBaselineSnapshot> {
         match &self.store {
             DocumentStore::Resident(document) => Some(document.baseline_content()),
@@ -519,7 +519,7 @@ impl DocumentSession {
     }
 }
 
-/// 将完整源格式快照压缩为 O(1) 元数据摘要；调用只发生在打开/保存等低频谱节点。
+/// Compress a full source-format snapshot into an O(1) metadata summary; only called at low-frequency points like open/save.
 fn format_summary(format: &SourceFormatSnapshot) -> SourceFormatSummary {
     SourceFormatSummary {
         utf8_bom: format.utf8_bom,
@@ -528,8 +528,8 @@ fn format_summary(format: &SourceFormatSnapshot) -> SourceFormatSummary {
     }
 }
 
-/// 正文修改后只按换行风格比较是否发生显式元数据改变；相同 Uniform/None 风格下
-/// 增删行只改变数量，不应触发元数据冲突，Mixed 到 Uniform 的删除由显式脏标记区分。
+/// After body modification, compare only newline style for explicit metadata changes; under the same Uniform/None style,
+/// inserting/deleting lines only changes counts and must not trigger a metadata conflict; Mixed-to-Uniform deletion is distinguished by the explicit dirty marker.
 fn format_style_mismatch(current: SourceFormatSummary, persisted: SourceFormatSummary) -> bool {
     match (persisted.line_endings, current.line_endings) {
         (LineEndingStatus::Uniform(a), LineEndingStatus::Uniform(b)) => a != b,
@@ -561,7 +561,7 @@ fn apply_paged_transaction(
         .map_err(|error| SessionEditError::Paged(error.to_string()))
 }
 
-/// 把 Controller 核准的文字输入组送入 PieceTree 历史，沿用普通 Paged stale 校验。
+/// Feed the Controller-approved typing group into PieceTree history, keeping the ordinary Paged stale validation.
 fn apply_paged_typing_transaction(
     document: &mut PagedDocument,
     transaction: &Transaction,

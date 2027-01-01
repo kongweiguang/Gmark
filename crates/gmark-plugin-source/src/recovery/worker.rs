@@ -44,7 +44,7 @@ pub enum RecoveryJob {
         snapshot: DocumentSaveSnapshot,
         record: RecoveryRecord,
     },
-    /// 在格式或语言重绑时更新恢复元数据与压缩 Base 帧；作为合并屏障绕过同修订去重。
+    /// Update the recovery metadata and compress the Base frames when re-binding in terms of format or language; bypass the deduplication process for the same revision as a merge barrier.
     RebindFormat {
         format_id: String,
         source_language: Option<String>,
@@ -106,7 +106,7 @@ enum RecoveryAdmissionError {
 }
 
 impl fmt::Display for RecoveryAdmissionError {
-    /// 向调用方明确区分“队列满”“Paged 历史缺口”和“worker 关闭”，避免把拒绝伪装成成功。
+    /// It is necessary to clearly distinguish between "queue full", "Paged historical issues", and "worker shutdown" when reporting errors to the caller. This helps prevent errors from being reported as successful results.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::Full => "source recovery queue is full; edit not journaled",
@@ -119,7 +119,7 @@ impl fmt::Display for RecoveryAdmissionError {
     }
 }
 
-/// 判定是否接纳一个恢复任务；独立成纯函数，便于用元数据回归有界、合并与拒绝策略。
+/// Determine whether to accept a recovery task; it can be treated as a separate function, making it easier to apply boundedness, merging, and rejection strategies using metadata.
 fn decide_admission(
     pressure: QueuePressure,
     class: RecoveryJobClass,
@@ -138,8 +138,9 @@ fn decide_admission(
         RecoveryJobClass::ResidentRecord if has_resident_record => {
             AdmissionDecision::ReplaceResident
         }
-        // Checkpoint 是清理恢复日志、重建一致基线的唯一通道；即使失败队列已满或
-        // 没有显式 Paged gap，也必须无条件接纳，避免保存/撤销/关闭跳过清理。
+        // Checkpoint is the only channel for cleaning up recovery logs and rebuilding consistent
+        // baselines. Even if the failed queue is full or there is no explicit Paged gap, it must be
+        // accepted without condition to avoid saving/undoing/closing skipped cleanups.
         RecoveryJobClass::Checkpoint => AdmissionDecision::Accept,
         RecoveryJobClass::PagedRecord if paged_gap => AdmissionDecision::RejectPagedGap,
         _ => {
@@ -207,8 +208,10 @@ fn recovery_job_weight(job: &RecoveryJob) -> usize {
     }
 }
 
-/// 共享文档级有序邮箱：数据任务受容量/字节双上限约束，控制任务走独立小额度；
-/// Resident 快照在原位置合并为最新一条，Paged 记录绝不合并或越过顺序。
+/// Shared document-level ordered mailboxes: Data tasks are constrained by both capacity/byte
+/// limits, while control tasks are processed in a separate, smaller capacity. Resident snapshots
+/// are merged at their original locations to form the latest entry. Paged records are never merged
+/// or disrupted in their order.
 pub(super) struct RecoveryMailbox {
     inner: Mutex<MailboxInner>,
     ready: Condvar,
@@ -222,7 +225,7 @@ struct MailboxInner {
     closed: bool,
 }
 
-/// 获取互斥锁并在毒化后沿用内部状态，消除恢复层重复的 `unwrap_or_else` 样板。
+/// Acquire the mutual exclusion lock, maintain the internal state after poisoning, and eliminate the duplicate `unwrap_or_else` templates found in the recovery layer.
 pub(super) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
@@ -253,8 +256,9 @@ impl RecoveryMailbox {
         inner.pressure.failed_bytes = bytes;
     }
 
-    /// 非阻塞接纳任务；满时立即返回明确错误（Paged 还会锁存缺口直到 checkpoint 重置），
-    /// 从而既不阻塞 UI 线程，也不允许静默丢弃已接纳记录。
+    /// Non-blocking task acceptance; immediate return of clear errors upon timeout (Paged will also
+    /// latch on the gap until the checkpoint is reset), thereby avoiding both blocking the UI
+    /// thread and allowing silent discarding of accepted records.
     fn push(&self, job: RecoveryJob) -> Result<(), RecoveryAdmissionError> {
         let mut inner = self.lock();
         if inner.closed {
@@ -263,8 +267,9 @@ impl RecoveryMailbox {
         let class = classify_recovery_job(&job);
         let weight = recovery_job_weight(&job);
         let resident_position = if class == RecoveryJobClass::ResidentRecord {
-            // RebindFormat 与 Checkpoint 作为合并屏障：避免新 Record 越过屏障合并到旧 Record，
-            // 也保证屏障本身绝不会被后续 Record 覆盖或丢弃。
+            // RebindFormat and Checkpoint act as merge barriers: This prevents new records from
+            // overwriting old records when merging, and ensures that the barriers themselves will
+            // never be overwritten or discarded by subsequent records.
             inner
                 .queue
                 .iter()
@@ -314,7 +319,7 @@ impl RecoveryMailbox {
                     Some(RecoveryJob::Record { revision, .. }) => *revision,
                     _ => return Err(RecoveryAdmissionError::Full),
                 };
-                // 乱序到达的旧 Resident 快照被忽略，避免把待写内容回退到旧正文。
+                // Old Resident snapshots that arrive out of order are ignored, to prevent the content that needs to be written from being returned to the old text.
                 if incoming_revision < existing_revision {
                     return Ok(());
                 }
@@ -440,8 +445,9 @@ impl Drop for SharedRecoveryState {
 struct DetachedShutdownState {
     pending: usize,
     error: Option<String>,
-    /// 已关闭 worker 返回的失败恢复上下文；仅在退出重试实际成功后移除，
-    /// 使最后一次快照/Paged 历史在磁盘修复后仍可准确写入并重放。
+    /// The failed recovery context returned by the worker has been disabled. It will only be
+    /// removed after the actual retry is successful. This ensures that the last snapshot/Paged
+    /// history can still be accurately written and replayed after the disk is repaired.
     retries: Vec<Arc<Mutex<Option<WorkerContext>>>>,
 }
 
@@ -552,7 +558,7 @@ pub(super) fn wait_for_detached_recovery_shutdowns(timeout: Duration) -> Result<
     }
 }
 
-/// 记录最新一次失败重试错误；已有粘滞错误保持不被读取清空，仅成功重试可清理。
+/// Record the last failed retry attempt. Any errors that remain stuck cannot be cleared; only successful retries can actually clear these errors.
 fn mark_detached_retry_error(error: String) {
     let (state, _) = detached_shutdown_state();
     let mut state = lock_unpoisoned(state);
@@ -562,9 +568,11 @@ fn mark_detached_retry_error(error: String) {
 }
 
 impl SharedRecoveryState {
-    /// 将常驻或未命名文档的新格式、可选源码语言与视图模式作为合并屏障提交到恢复线程；
-    /// 干净且无活跃 worker 时按 `recovery_dir` 懒启动线程（不触盘），入队失败必须原样返回错误。
-    // 原因: 与 RecoveryJob::RebindFormat 及 ResidentRecoveryJournal::rebind_format_snapshot 字段一一对应；删除条件: 恢复层统一收敛为 RebindFormatPayload 参数对象。
+    /// Submit the new format of resident or unnamed documents, optional source code languages, and
+    /// view modes as merge barriers to the recovery thread. When there are no active workers, the
+    /// thread can be lazily started using `recovery_dir` (without writing to the disk). If the
+    /// enqueue operation fails, the error must be returned as is.
+    // Reason: corresponds one-to-one with RecoveryJob::RebindFormat and ResidentRecoveryJournal::rebind_format_snapshot fields; remove when the recovery layer converges onto a RebindFormatPayload parameter object.
     #[allow(clippy::too_many_arguments)]
     pub fn rebind_format(
         self: &Arc<Self>,

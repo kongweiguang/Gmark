@@ -91,7 +91,7 @@ fn resident_growth_over_frozen_limit_warns_without_hot_migration() {
     );
     assert_eq!(session.store.kind(), DocumentBackendKind::Resident);
 
-    // 越界提示属于本次 Resident 会话的稳定事实；撤销不会偷偷迁移或抹掉提示。
+    // The over-limit warning is a stable fact of this Resident session; undo must not silently migrate or erase it.
     assert!(session.undo());
     assert_eq!(session.len(), 7);
     assert_eq!(

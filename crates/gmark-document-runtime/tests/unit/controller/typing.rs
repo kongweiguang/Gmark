@@ -6,7 +6,7 @@ use gmark_document_core::{
     TypingGroupId,
 };
 
-/// 通过公开命令验证身份、revision 与前后选区；显式保留契约参数，让失败用例可独立改变各个边界。
+/// Verifies identity, revision, and before/after selections through the public command; contract parameters are kept explicit so failure cases can vary each boundary independently.
 #[allow(clippy::too_many_arguments)]
 fn apply_typing(
     controller: &mut DocumentController,

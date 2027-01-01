@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 设置页 10 分区声明式 Schema 单一事实源。
+//! Declarative schema single source of truth for the settings page's 10 sections.
 //!
-//! 每一行设置描述符同时驱动右侧分组渲染（`sections::render_section`）与左侧双语搜索
-//! （`model::collect_matching_sections`），消除原 `sections/*.rs` 与 `search_index.rs` 双份维护。
+//! Each settings row descriptor drives both the right-side group rendering (`sections::render_section`) and the left-side bilingual search
+//! (`model::collect_matching_sections`), eliminating the former dual maintenance of `sections/*.rs` and `search_index.rs`.
 
 use gmark_config::{AppPreferences, AutoSavePreference};
 
@@ -11,7 +11,7 @@ use crate::model::SettingsSection;
 
 pub(crate) const TYPST_PACKAGE_SEARCH_TERMS: &str = "typst.allow_package_downloads typst download packages external dependency universe online cache 下载 缺失 包 依赖 联网 在线 缓存";
 
-/// 设置页顶层分组 Schema。
+/// Top-level group schema of the settings page.
 #[derive(Clone, Copy)]
 pub(crate) struct SettingGroupSchema {
     pub(crate) section: SettingsSection,
@@ -37,7 +37,7 @@ pub(crate) enum CustomGroupKind {
     DeclarativeExtensions,
 }
 
-/// 单行设置项 Schema（同时用于 UI 渲染与双语搜索索引）。
+/// Single-row settings item schema (used for both UI rendering and the bilingual search index).
 #[derive(Clone, Copy)]
 pub(crate) struct SettingRowSchema {
     pub(crate) item_id: &'static str,
@@ -310,7 +310,7 @@ const EDITOR_TYPOGRAPHY_ROWS: &[SettingRowSchema] = rows! {
     { r "editor.content_width", "settings-row-content-width", Some("icon/ui/expand.svg"), "label_content_width", "desc_content_width", "width max column page unlimited full 宽度 页面宽度 栏宽 铺满", R::Stepper(St::ContentWidth) }
 };
 
-// 保持 code_folding / soft_wrap 显式字段名以兼容既有回归测试断言。
+// Keep explicit code_folding / soft_wrap field names for compatibility with existing regression test assertions.
 const EDITOR_AID_ROWS: &[SettingRowSchema] = &[
     SettingRowSchema {
         item_id: "editor.auto_pair",
@@ -453,7 +453,7 @@ const ABOUT_RESET_ROWS: &[SettingRowSchema] = rows! {
     { r "about.reset", "settings-row-reset-defaults", Some("icon/ui/refresh.svg"), "label_reset_defaults", "desc_reset_defaults", "reset restore default factory 重置 恢复默认", R::Custom(CR::ResetDefaults) }
 };
 
-/// 全部 10 分区的唯一声明式 Schema 定义（渲染与双语搜索共用此表）。
+/// The sole declarative schema definition for all 10 sections (shared by rendering and bilingual search).
 pub(crate) const SCHEMA_GROUPS: &[SettingGroupSchema] = &[
     grp!(Sec::General, "group_language_startup", GENERAL_LANG_ROWS),
     grp!(Sec::General, "group_autosave_updates", GENERAL_SAVE_ROWS),

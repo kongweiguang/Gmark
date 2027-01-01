@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 共享文档监视器安装、Save As 换键迁移与状态查询。
+//! Shared document watcher installation, Save As rekey migration, and state queries.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -26,7 +26,7 @@ impl DocumentService {
         );
     }
 
-    /// 为新插入的共享控制器安装单个防抖监视器；最后一个租约释放后自动退出并回收。
+    /// Installs a single debounced watcher for a newly inserted shared controller; it exits automatically and is reclaimed after the last lease is released.
     pub(super) fn start_watcher(&self, shared: &SharedResidentOpen) {
         self.start_watcher_key(shared.key.clone(), shared.handle(), None);
     }
@@ -141,7 +141,7 @@ impl DocumentService {
         });
     }
 
-    /// Save As 提交成功后停止旧路径监视器，并将共享监视器原子切换到新规范路径键。
+    /// After a successful Save As commit, stops the old-path watcher and atomically switches the shared watcher to the new canonical path key.
     pub(super) fn rekey_watcher_after_save_as(
         &self,
         source_key: &DocumentRegistryKey,
@@ -249,7 +249,7 @@ impl DocumentService {
         });
     }
 
-    /// 返回当前活跃的文件监视器数量，用于可观测性与测试验证租约回收。
+    /// Returns the number of currently active file watchers, for observability and test verification of lease reclamation.
     pub fn watcher_count(&self) -> usize {
         match self.watchers.lock() {
             Ok(watchers) => watchers.len(),
@@ -257,7 +257,7 @@ impl DocumentService {
         }
     }
 
-    /// 返回当前挂起等待保存完成后再重判外部变更的监视器数量。
+    /// Returns the number of watchers currently pending re-evaluation of external changes until a save completes.
     pub fn pending_watcher_count(&self) -> usize {
         match self.watchers.lock() {
             Ok(watchers) => watchers

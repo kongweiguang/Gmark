@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 声明式片段包的纯域数据结构与契约校验。
+//! Pure domain data structures and contract validation for declarative snippet packs.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -11,16 +11,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::pack_id::{PACK_SCHEMA_VERSION, validate_pack_id};
 
-/// 单个片段包允许声明的最大片段数量。
+/// Maximum number of snippets a single pack may declare.
 pub const MAX_SNIPPETS_PER_PACK: usize = 200;
 
-/// 片段本地 ID 最大字节长度。
+/// Maximum byte length of a snippet-local ID.
 pub const MAX_SNIPPET_ID_BYTES: usize = 64;
 
-/// 片段图标键最大字节长度。
+/// Maximum byte length of a snippet icon key.
 pub const MAX_SNIPPET_ICON_BYTES: usize = 64;
 
-/// 片段适用的编辑器作用域。
+/// Editor scopes a snippet applies to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SnippetScope {
@@ -29,7 +29,7 @@ pub enum SnippetScope {
     Source,
 }
 
-/// 单条片段的声明式规范。
+/// Declarative specification of a single snippet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnippetSpec {
     pub id: String,
@@ -47,7 +47,7 @@ pub struct SnippetSpec {
 }
 
 impl SnippetSpec {
-    /// 校验并原地归一化单条片段规范，统一换行符、裁剪空白并去重集合字段。
+    /// Validates and normalizes a single snippet spec in place: unifies newlines, trims whitespace and dedups set fields.
     pub(crate) fn validate_and_normalize(&mut self, pack_id: &str) -> Result<()> {
         self.id = validate_local_snippet_id(&self.id, pack_id)?;
         self.title = validate_non_empty_text(&self.title, "snippet title", pack_id, &self.id)?;
@@ -73,7 +73,7 @@ impl SnippetSpec {
     }
 }
 
-/// 声明式片段包清单（支持 JSON 与 TOML）。
+/// Declarative snippet pack manifest (supports JSON and TOML).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnippetPack {
     pub schema_version: u32,
@@ -87,7 +87,7 @@ pub struct SnippetPack {
 }
 
 impl SnippetPack {
-    /// 校验并原地归一化整个片段包，拒绝版本不匹配、超量或包内重复 ID。
+    /// Validates and normalizes the whole snippet pack in place, rejecting version mismatches, over-limit counts or duplicate IDs within the pack.
     pub(crate) fn validate_and_normalize(&mut self) -> Result<()> {
         if self.schema_version != PACK_SCHEMA_VERSION {
             bail!(
@@ -125,7 +125,7 @@ impl SnippetPack {
         Ok(())
     }
 
-    /// 收集该包内所有片段声明过的作用域（去重且按枚举顺序稳定排序）。
+    /// Collects all scopes declared by snippets in this pack (deduplicated, stably sorted in enum order).
     #[must_use]
     pub fn collected_scopes(&self) -> Vec<SnippetScope> {
         let mut scopes = BTreeSet::new();
@@ -136,7 +136,7 @@ impl SnippetPack {
     }
 }
 
-/// 面向设置界面的片段包摘要信息。
+/// Snippet pack summary information for the settings UI.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnippetPackSummary {
     pub id: String,
@@ -148,14 +148,14 @@ pub struct SnippetPackSummary {
     pub scopes: Vec<SnippetScope>,
 }
 
-/// 单文件或目录级片段包加载诊断信息。
+/// Per-file or directory-level snippet pack loading diagnostics.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnippetLoadDiagnostic {
     pub path: PathBuf,
     pub message: String,
 }
 
-/// 已展开到注册表中的片段运行时条目，通过 `Arc` 共享只读规范避免高频克隆。
+/// Runtime snippet entry expanded into the registry, sharing the read-only spec via `Arc` to avoid frequent cloning.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnippetEntry {
     pub pack_id: String,
@@ -165,10 +165,10 @@ pub struct SnippetEntry {
 }
 
 impl SnippetEntry {
-    /// 判断该片段是否匹配指定作用域与可选源码语言。
+    /// Returns whether the snippet matches the given scope and optional source language.
     ///
-    /// 对于 `Source` 作用域：当 `languages` 为空时匹配所有语言（含 `None`）；
-    /// 当 `languages` 非空时仅匹配指定且大小写不敏感命中的语言。
+    /// For the `Source` scope: an empty `languages` matches all languages (including `None`);
+    /// a non-empty `languages` matches only the specified languages, case-insensitively.
     #[must_use]
     pub fn matches_scope(&self, scope: SnippetScope, language: Option<&str>) -> bool {
         if !self.spec.scopes.contains(&scope) {
@@ -185,13 +185,13 @@ impl SnippetEntry {
     }
 }
 
-/// `reload_from_dir` 的执行结果摘要。
+/// Execution result summary of `reload_from_dir`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnippetReloadReport {
     pub loaded_packs: usize,
     pub loaded_snippets: usize,
     pub diagnostics: Vec<SnippetLoadDiagnostic>,
-    /// 当目录级 IO 失败导致保留旧注册表状态时为 `true`。
+    /// `true` when a directory-level IO failure caused the previous registry state to be preserved.
     pub preserved_previous: bool,
 }
 

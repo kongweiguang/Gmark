@@ -8,9 +8,10 @@ use super::*;
 
 #[test]
 fn release_replaced_lease_is_atomic_with_concurrent_bare_lease_drop() {
-    // 反复竞态：一方持有 SharedSourceDocument 调用 release_replaced_lease，
-    // 另一方模拟跨 crate 持有裸 DocumentLease 并发 drop；任何一轮都必须保留恰好 1 份存活租约，
-    // 绝不能双双归零提前触发 last_lease_callback（BUG-012）。
+    // Race condition: One party holds a SharedSourceDocument and calls release_replaced_lease,
+    // while the other party simulates concurrent access to the bare DocumentLease across crates. In
+    // any round, exactly one surviving lease must be retained; both leases cannot be zero at the
+    // same time, otherwise last_lease_callback will be triggered prematurely (BUG-012).
     for _ in 0..64 {
         let (mut doc, _) =
             SharedSourceDocument::new_untitled(FormatId::PLAIN_TEXT, "hello\n").expect("untitled");
@@ -35,12 +36,12 @@ fn release_replaced_lease_is_atomic_with_concurrent_bare_lease_drop() {
         let released_by_doc = doc.release_replaced_lease();
         t1.join().expect("join bare lease dropper");
 
-        // 无论谁先胜出，另一方都必须保留最后一份租约，回调次数严格为 0。
+        // No matter who wins first, the other party must still retain the final lease agreement. The number of times callback can be performed is strictly 0.
         assert_eq!(last_lease_fires.load(Ordering::SeqCst), 0);
         assert_eq!(handle.lease_count(), 1);
         assert_eq!(doc.owns_lease(), !released_by_doc);
 
-        // 对唯一所有者再次调用 release_replaced_lease 必须拒绝释放并保留所有权。
+        // Calling release_replaced_lease on the sole owner again will result in a refusal to release the lease, and ownership remains retained.
         if doc.owns_lease() {
             assert!(!doc.release_replaced_lease());
             assert!(doc.owns_lease());

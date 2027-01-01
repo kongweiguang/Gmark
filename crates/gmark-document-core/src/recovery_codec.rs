@@ -78,7 +78,7 @@ pub fn encode_record_payload(kind: RecordKind, payload: &[u8]) -> Result<Vec<u8>
     Ok(bytes)
 }
 
-/// 只解析固定头，供调用方以有界缓冲流式读取大型恢复日志。
+/// Parse only the fixed header, allowing callers to stream large recovery logs with a bounded buffer.
 pub fn decode_header(header: &[u8]) -> Result<Option<DecodedHeader>, CodecError> {
     let Some(header) = header.get(..HEADER_LEN) else {
         return Ok(None);

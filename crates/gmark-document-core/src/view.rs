@@ -161,11 +161,11 @@ impl DocumentViewId {
     pub fn source() -> Self {
         Self::new("source")
     }
-    /// 通用分屏视图标识（用于结构化与 SVG 默认打开模式路由）。
+    /// Generic split view identifier (used for structured and SVG default open-mode routing).
     pub fn split() -> Self {
         Self::new("split")
     }
-    /// 通用只读预览视图标识（用于结构化等默认打开模式路由）。
+    /// Generic read-only preview view identifier (used for default open-mode routing of structured documents and others).
     pub fn preview() -> Self {
         Self::new("preview")
     }
@@ -190,23 +190,23 @@ impl DocumentViewId {
     pub fn markdown_tables() -> Self {
         Self::new("markdown-tables")
     }
-    /// 图片只读预览视图标识，供媒体格式与统一打开路由使用。
+    /// Image read-only preview view identifier, used by media formats and unified open routing.
     pub fn image_preview() -> Self {
         Self::new("image-preview")
     }
-    /// PDF 只读阅读预览视图标识，供 PDF 媒体格式与统一打开路由使用。
+    /// PDF read-only reading preview view identifier, used by the PDF media format and unified open routing.
     pub fn pdf_preview() -> Self {
         Self::new("pdf-preview")
     }
-    /// SVG 渲染预览视图标识，与 `source()` 共同构成 SVG 可切换视图集合。
+    /// SVG rendered preview view identifier, which together with `source()` forms the switchable SVG view set.
     pub fn svg_preview() -> Self {
         Self::new("svg-preview")
     }
-    /// Typst 只读编译预览视图标识，与 `source()` / `split()` 共同构成 Typst 三模式视图集合。
+    /// Typst read-only compiled preview view identifier, which together with `source()` / `split()` forms the three-mode Typst view set.
     pub fn typst_preview() -> Self {
         Self::new("typst-preview")
     }
-    /// 文档打开失败占位视图标识，避免失败路径退化为可编辑空正文。
+    /// Document open-failure placeholder view identifier, preventing failure paths from degrading into an editable empty body.
     pub fn open_failure() -> Self {
         Self::new("open-failure")
     }
@@ -266,7 +266,7 @@ impl ViewDescriptor {
         }
     }
 
-    /// 构造只读图片预览视图描述；不绑定旧 `ViewFormat`，避免误匹配文本派生视图注册表。
+    /// Construct the read-only image preview view descriptor; not bound to the legacy `ViewFormat`, avoiding false matches against the text-derived view registry.
     pub fn image_preview() -> Self {
         Self {
             id: DocumentViewId::image_preview(),
@@ -279,7 +279,7 @@ impl ViewDescriptor {
         }
     }
 
-    /// 构造只读 PDF 预览视图描述；不绑定旧 `ViewFormat`，避免误匹配文本派生视图注册表。
+    /// Construct the read-only PDF preview view descriptor; not bound to the legacy `ViewFormat`, avoiding false matches against the text-derived view registry.
     pub fn pdf_preview() -> Self {
         Self {
             id: DocumentViewId::pdf_preview(),
@@ -292,7 +292,7 @@ impl ViewDescriptor {
         }
     }
 
-    /// 构造只读 SVG 预览视图描述；不绑定 `ViewFormat::PlainText`，避免普通文本误暴露 SVG 预览。
+    /// Construct the read-only SVG preview view descriptor; not bound to `ViewFormat::PlainText`, avoiding plain text wrongly exposing the SVG preview.
     pub fn svg_preview() -> Self {
         Self {
             id: DocumentViewId::svg_preview(),
@@ -305,7 +305,7 @@ impl ViewDescriptor {
         }
     }
 
-    /// 构造只读 Typst 预览视图描述；不绑定旧 `ViewFormat`，避免普通文本误暴露 Typst 预览。
+    /// Construct the read-only Typst preview view descriptor; not bound to the legacy `ViewFormat`, avoiding plain text wrongly exposing the Typst preview.
     pub fn typst_preview() -> Self {
         Self {
             id: DocumentViewId::typst_preview(),
@@ -318,7 +318,7 @@ impl ViewDescriptor {
         }
     }
 
-    /// 构造通用分屏视图描述，供 SVG 等支持源码/预览分屏的格式在 `allowed_views` 中声明。
+    /// Construct the generic split view descriptor, declared in `allowed_views` by formats such as SVG that support source/preview split.
     pub fn split() -> Self {
         Self {
             id: DocumentViewId::split(),
@@ -331,7 +331,7 @@ impl ViewDescriptor {
         }
     }
 
-    /// 构造打开失败只读占位视图描述，供统一路由与失败页面共享视图元信息。
+    /// Construct the open-failure read-only placeholder view descriptor, sharing view metadata across unified routing and failure pages.
     pub fn open_failure() -> Self {
         Self {
             id: DocumentViewId::open_failure(),
@@ -449,7 +449,7 @@ impl Default for SourceViewState {
     }
 }
 
-/// 会话级可恢复视图状态。Resident 与 Paged 共用同一结构，后端不得再定义副本。
+/// Session-level restorable view state. Resident and Paged share the same structure; backends must not define their own copies.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DocumentViewState {
     pub source: SourceViewState,

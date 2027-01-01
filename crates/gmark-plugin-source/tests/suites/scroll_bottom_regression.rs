@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Source 模式（非软换行、软换行、>50k 滑动窗口、水平滚动条）底部滚动回归测试。
+//! Perform regression testing at the bottom of the source mode (non-line wrap, line wrap, >50k sliding window, horizontal scroll bar).
 
 use crate::common;
 #[path = "scroll_bottom_regression/reflow_and_wheel.rs"]
@@ -53,8 +53,10 @@ fn draw_frames(vcx: &mut gpui::VisualTestContext, count: usize) {
     }
 }
 
-/// 视口高度非行高整数倍且行数恰好等于 `ceil(h / row_height)` 时：
-/// 纵向滚动条必须出现，拖动至底部能到达精确 `max_scroll_y` 而不截断末行。
+/// When the viewport height is not an integer multiple of the row height and the number of rows
+/// exactly equals `ceil(h / row_height)`, a vertical scroll bar must be displayed. Dragging the
+/// scroll bar to the bottom should allow reaching an exact `max_scroll_y` without cutting off the
+/// last row.
 #[gpui::test]
 fn unwrapped_non_integer_viewport_shows_scrollbar_and_reveals_last_line(cx: &mut TestAppContext) {
     let content = (1..=21)
@@ -72,7 +74,7 @@ fn unwrapped_non_integer_viewport_shows_scrollbar_and_reveals_last_line(cx: &mut
             theme.typography.text_line_height,
         )
     });
-    // 20 行 + 1px：旧 `ceil(h / row_height) = 21` 会把 21 行误判为无需滚动条并截断末行。
+    // 20 lines + 1px: The old `ceil(h / row_height) = 21` would incorrectly identify line 21 as a line that does not require a scroll bar, thereby truncating that line.
     vcx.simulate_resize(size(px(720.0), px(20.0 * row_height + 1.0)));
     draw_frames(vcx, 3);
 
@@ -104,7 +106,7 @@ fn unwrapped_non_integer_viewport_shows_scrollbar_and_reveals_last_line(cx: &mut
     });
 }
 
-/// 软换行模式下拖动滚动条到底端必须触发 `scroll_to_end()` 消除未测长行估算误差。
+/// In soft line wrap mode, dragging the scroll bar to the end must trigger `scroll_to_end()` to eliminate the estimated error of untested long lines.
 #[gpui::test]
 fn soft_wrap_scrollbar_drag_to_bottom_reaches_end(cx: &mut TestAppContext) {
     let content = (1..=80)
@@ -145,7 +147,7 @@ fn soft_wrap_scrollbar_drag_to_bottom_reaches_end(cx: &mut TestAppContext) {
     });
 }
 
-/// 超过 50,000 行大文件滚到底部后经过多帧 `rebalance_source_list_window`，窗口起点不得被拉回。
+/// After processing large files exceeding 50,000 rows, after scrolling to the bottom and after several frames of `rebalance_source_list_window` processing, the starting point of the window cannot be restored.
 #[gpui::test]
 fn large_file_over_50k_lines_stays_at_bottom_after_rebalance(cx: &mut TestAppContext) {
     let mut content = String::with_capacity(60_000 * 12);
@@ -177,7 +179,7 @@ fn large_file_over_50k_lines_stays_at_bottom_after_rebalance(cx: &mut TestAppCon
     });
 }
 
-/// 水平滚动条可见时，`max_scroll_y` 须计入水平轨道高度与底部留白，保证末行不被遮挡。
+/// When the horizontal scroll bar is visible, `max_scroll_y` must be included in the total height of the horizontal scroll bar, along with the space reserved at the bottom, to ensure that the last row is not obscured.
 #[gpui::test]
 fn horizontal_scrollbar_reserves_bottom_clearance(cx: &mut TestAppContext) {
     let long_line = format!("very-long-{}", "x".repeat(260));
@@ -215,7 +217,7 @@ fn horizontal_scrollbar_reserves_bottom_clearance(cx: &mut TestAppContext) {
     );
 }
 
-/// 软换行模式下在长换行行下方单字符输入不得触发整表高度重置，保留已测换行高度与阅读锚点。
+/// In soft line wrap mode, single-character input below a long line wrap row does not trigger the reset of the entire table height. The measured line wrap height and reading anchor are retained.
 #[gpui::test]
 fn soft_wrap_typing_below_tall_rows_preserves_measured_heights_and_anchor(cx: &mut TestAppContext) {
     let mut lines = Vec::new();
@@ -269,7 +271,7 @@ fn soft_wrap_typing_below_tall_rows_preserves_measured_heights_and_anchor(cx: &m
     });
 }
 
-/// 软换行模式下 `sync_to_real_line` 的正 `viewport_offset` 须将目标行放在视口顶部下方。
+/// In soft line wrap mode, the target line for `sync_to_real_line` must be placed below the top of the viewport.
 #[gpui::test]
 fn soft_wrap_sync_to_real_line_positive_offset_places_line_below_viewport_top(
     cx: &mut TestAppContext,

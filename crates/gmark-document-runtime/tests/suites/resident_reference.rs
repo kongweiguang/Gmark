@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Resident 行索引、结构统计、dirty 快路径与历史的参考实现对照回归。
+//! Reference-implementation regression for Resident line indexing, structural statistics, the dirty fast path, and history.
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -10,7 +10,7 @@ use gmark_document_core::{DocumentRevision, SourceEdit, TextEncoding, Transactio
 use gmark_document_runtime::ResidentDocument;
 use gmark_paged_document::{FileIdentity, FileSource};
 
-/// 为不触达磁盘的参考测试构造稳定文件身份。
+/// Builds a stable file identity for reference tests that never touch disk.
 fn source_identity(text: &str) -> FileIdentity {
     FileIdentity {
         path: PathBuf::from("resident-reference.txt"),
@@ -20,7 +20,7 @@ fn source_identity(text: &str) -> FileIdentity {
     }
 }
 
-/// 按源码归一化后的 LF 文本计算参考行范围，保留空文件和末尾换行的哨兵行。
+/// Computes reference line ranges over the LF-normalized source text, keeping the sentinel lines for empty files and trailing newlines.
 fn reference_line_ranges(text: &str) -> Vec<Range<u64>> {
     let mut ranges = Vec::new();
     let mut start = 0_u64;
@@ -34,7 +34,7 @@ fn reference_line_ranges(text: &str) -> Vec<Range<u64>> {
     ranges
 }
 
-/// 偏移之后的行号等于该偏移之前的换行数；文件尾偏移归入最后一行。
+/// The line number after an offset equals the newline count before that offset; the end-of-file offset belongs to the last line.
 fn reference_line_for_offset(text: &str, offset: u64) -> Option<u64> {
     let offset = usize::try_from(offset).ok()?;
     if offset > text.len() {
@@ -48,14 +48,14 @@ fn reference_line_for_offset(text: &str, offset: u64) -> Option<u64> {
     )
 }
 
-/// 参考实现按字节统计七类结构符号，作为增量计数的真值。
+/// The reference implementation counts the seven structural symbol kinds per byte as ground truth for incremental counting.
 fn reference_structural_units(text: &str) -> u64 {
     text.bytes()
         .filter(|byte| matches!(*byte, b'|' | b',' | b'\t' | b'{' | b'}' | b'[' | b']'))
         .count() as u64
 }
 
-/// 统一比较 Resident 的正文、指标、行范围、所有偏移行号与整段读取结果。
+/// Uniformly compares the Resident text, metrics, line ranges, line numbers for all offsets, and whole-range reads.
 fn assert_matches_reference(document: &ResidentDocument, expected: &str) {
     assert_eq!(document.source_document().text(), expected);
     assert_eq!(document.len(), expected.len() as u64);
@@ -89,11 +89,11 @@ fn assert_matches_reference(document: &ResidentDocument, expected: &str) {
     );
 }
 
-/// 确定性 xorshift，避免为测试引入外部随机依赖并保证失败可复现。
+/// Deterministic xorshift, avoiding external randomness dependencies in tests and keeping failures reproducible.
 struct TestRng(u64);
 
 impl TestRng {
-    /// xorshift64 产生确定性伪随机序列，保证随机回归可复现。
+    /// xorshift64 produces a deterministic pseudo-random sequence, keeping randomized regression reproducible.
     fn next(&mut self) -> u64 {
         let mut value = self.0;
         value ^= value << 13;
@@ -103,7 +103,7 @@ impl TestRng {
         value
     }
 
-    /// 将有界随机数映射到 `[0, upper)`，空集合返回 0 避免除零。
+    /// Maps a bounded random number into `[0, upper)`; an empty set returns 0 to avoid division by zero.
     fn index(&mut self, upper: usize) -> usize {
         if upper == 0 {
             0
@@ -113,14 +113,14 @@ impl TestRng {
     }
 }
 
-/// 收集包含文件尾的 UTF-8 字符边界，保证生成的事务范围合法。
+/// Collects UTF-8 character boundaries including the end of file, so generated transaction ranges are valid.
 fn char_boundaries(text: &str) -> Vec<usize> {
     let mut boundaries: Vec<usize> = text.char_indices().map(|(index, _)| index).collect();
     boundaries.push(text.len());
     boundaries
 }
 
-/// 按库的逆序应用规则更新参考文本，并同步参考撤销/重做栈。
+/// Updates the reference text using the library's reverse-order application rule, and syncs the reference undo/redo stacks.
 fn push_reference_edit(
     expected: &mut String,
     undo: &mut Vec<String>,
@@ -136,7 +136,7 @@ fn push_reference_edit(
     }
 }
 
-/// 生成最多三处升序且不重叠的随机 UTF-8 编辑，覆盖空插入与删除。
+/// Generates up to three ascending, non-overlapping random UTF-8 edits, covering empty insertions and deletions.
 fn apply_random_edit(
     rng: &mut TestRng,
     expected: &mut String,
@@ -184,7 +184,7 @@ fn apply_random_edit(
     edits
 }
 
-/// 空文件、末尾换行、CRLF 归一化、中文、组合字符和 Emoji 都需与参考实现一致。
+/// Empty files, trailing newlines, CRLF normalization, Chinese, combining characters, and Emoji must all match the reference implementation.
 #[test]
 fn edge_case_lines_and_offsets_match_reference() {
     let cases = [
@@ -209,7 +209,7 @@ fn edge_case_lines_and_offsets_match_reference() {
     }
 }
 
-/// 固定旧接口边界：UTF-8 字符内部偏移仍按换行计数，末尾换行偏移归入最后空行。
+/// Pins the legacy API boundary: offsets inside UTF-8 characters still count by newline, and the trailing-newline offset belongs to the final empty line.
 #[test]
 fn line_offsets_cover_inside_utf8_chars_and_trailing_empty_line() {
     let mut document = ResidentDocument::new(
@@ -245,7 +245,7 @@ fn line_offsets_cover_inside_utf8_chars_and_trailing_empty_line() {
     assert_eq!(empty.line_for_offset(1), None);
 }
 
-/// 无实际字节变化的替换保留 pristine 语义，撤销重做也不破坏基线状态令牌。
+/// A replacement with no actual byte change preserves pristine semantics, and undo/redo does not corrupt the baseline state token either.
 #[test]
 fn no_op_edit_keeps_dirty_history_and_baseline_consistent() {
     let mut document = ResidentDocument::new(
@@ -289,7 +289,7 @@ fn no_op_edit_keeps_dirty_history_and_baseline_consistent() {
     assert!(document.is_pristine());
 }
 
-/// 超长行与多字节字符编辑后，Rope 行列与结构统计仍保持精确。
+/// After editing very long lines and multi-byte characters, Rope row/column and structural statistics remain exact.
 #[test]
 fn long_line_and_emoji_edits_keep_index_and_statistics_exact() {
     let mut original = "p".repeat(40_000);
@@ -322,7 +322,7 @@ fn long_line_and_emoji_edits_keep_index_and_statistics_exact() {
     assert_matches_reference(&document, &expected);
 }
 
-/// 连续输入组只形成一次撤销，撤销/重做同时恢复行索引与结构计数。
+/// A continuous typing group forms a single undo; undo/redo restores both the line index and structural counts.
 #[test]
 fn typing_group_metrics_and_single_undo_redo() {
     let mut document = ResidentDocument::new(
@@ -351,7 +351,7 @@ fn typing_group_metrics_and_single_undo_redo() {
     assert_matches_reference(&document, "甲🙂|b");
 }
 
-/// 保存快照基线在撤销回干净、重做变脏与分支收敛编辑下保持精确 dirty 语义。
+/// The saved snapshot baseline keeps exact dirty semantics under undo-to-clean, redo-to-dirty, and reconvergent edits.
 #[test]
 fn dirty_fast_path_tracks_snapshot_undo_redo_and_reconvergent_edits() {
     let mut document = ResidentDocument::new(
@@ -407,7 +407,7 @@ fn dirty_fast_path_tracks_snapshot_undo_redo_and_reconvergent_edits() {
     assert!(document.is_pristine());
 }
 
-/// 过期与重叠事务必须原子失败，不得污染指标、脏状态或可撤销历史。
+/// Stale and overlapping transactions must fail atomically without polluting metrics, dirty state, or undoable history.
 #[test]
 fn invalid_and_stale_transactions_leave_metrics_and_history_untouched() {
     let mut document = ResidentDocument::new(
@@ -445,7 +445,7 @@ fn invalid_and_stale_transactions_leave_metrics_and_history_untouched() {
     assert!(!document.undo());
 }
 
-/// 外部追加重载按新权威正文重建指标与基线，且清空旧会话历史。
+/// An external append reload rebuilds metrics and the baseline from the new authoritative text, and clears the old session history.
 #[test]
 fn external_append_rebuilds_from_authoritative_text_and_resets_history() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -477,7 +477,7 @@ fn external_append_rebuilds_from_authoritative_text_and_resets_history() {
     );
 }
 
-/// 随机混合事务、替换、撤销重做与基线切换，逐状态对照参考实现。
+/// Randomly mixes transactions, replacements, undo/redo, and baseline switches, comparing every state against the reference implementation.
 #[test]
 fn randomized_edits_history_lines_and_dirty_match_reference() {
     let initial_cases = ["alpha\nbeta\n", "甲🙂|b\n尾", "", "a|b,c\td\r\n{e}[f]\n"];
@@ -578,7 +578,7 @@ fn randomized_edits_history_lines_and_dirty_match_reference() {
     }
 }
 
-/// 连续段落输入路径验证行数、结构计数与文末行号稳定，不用全量行重建。
+/// The continuous paragraph-input path verifies that line count, structural counts, and end-of-file line numbers stay stable, without a full line rebuild.
 #[test]
 fn rapid_paragraph_input_keeps_small_constant_line_and_unit_deltas() {
     let mut document = ResidentDocument::new(

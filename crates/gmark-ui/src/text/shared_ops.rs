@@ -1,9 +1,10 @@
 // @author kongweiguang
 
-//! `TextInput` 与 `SourceLine` 共享的纯选区计算、删除区间解析、IME 恢复与 preedit run 构建逻辑。
+//! `TextInput` and `SourceLine` share the same logic for calculating pure selection areas, analyzing deletion intervals, restoring IME settings, and constructing preedit runs.
 //!
-//! 集中收敛两边原本各自维护的重复分支，避免两套编辑原语在 UTF-8 边界钳制、反向选区延展与
-//! IME 预编辑下划线样式上再次发生行为漂移。
+//! Concentrate and converge the duplicate branches that were originally maintained separately by
+//! both sides, to avoid further behavioral drift in the handling of UTF-8 boundary constraints,
+//! reverse selection expansion, and IME pre-edited underline styles.
 
 use std::ops::Range;
 
@@ -14,7 +15,7 @@ use crate::text_editing::{
     next_grapheme_boundary, next_word_boundary, previous_grapheme_boundary, previous_word_boundary,
 };
 
-/// 文本删除动作的方向与粒度。
+/// The direction and granularity of the text deletion operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DeleteDirection {
     BackwardGrapheme,
@@ -23,7 +24,7 @@ pub(super) enum DeleteDirection {
     ForwardWord,
 }
 
-/// 根据当前选区与方向计算需要删除的 UTF-8 字节区间（非空选区优先删除选区本身）。
+/// Calculate the range of UTF-8 bytes that need to be deleted based on the current selection and direction (deleting the entire selection is preferred if there is a non-empty selection).
 #[must_use]
 pub(super) fn resolve_delete_range(
     text: &str,
@@ -46,7 +47,7 @@ pub(super) fn resolve_delete_range(
     }
 }
 
-/// 计算光标移动或扩展选区后的 `(normalized_range, reversed)`（始终对齐安全字符/字形簇边界）。
+/// Calculate the `(normalized_range, reversed)` after the caret moves or the selection expands (always aligned with the boundary of the safe character/glyph cluster).
 #[must_use]
 pub(super) fn compute_cursor_move(
     text: &str,
@@ -71,7 +72,7 @@ pub(super) fn compute_cursor_move(
     }
 }
 
-/// 将 IME 取消后保存的原始选区安全钳制回当前文本边界。
+/// After canceling the IME, the originally saved selection is safely constrained back to the current text boundary.
 #[must_use]
 pub(super) fn restore_ime_selection(
     text: &str,
@@ -82,7 +83,7 @@ pub(super) fn restore_ime_selection(
     (range, reversed)
 }
 
-/// 将基础 `TextRun` 按可选的 IME `marked_range` 拆分为带柔和底纹与下划线的 run 列表。
+/// Split the base `TextRun` into a list of items with soft backgrounds and underlines, using the optional IME `marked_range`.
 #[must_use]
 pub(super) fn build_ime_marked_runs(
     display_len: usize,

@@ -1,31 +1,31 @@
 // @author kongweiguang
 
-//! 各文档格式默认打开视图模式偏好（`FormatDefaultModes`）与安全归一化逻辑。
+//! Default open view mode preferences per document format (`FormatDefaultModes`) and safe normalization logic.
 
 use serde::{Deserialize, Serialize};
 
-/// 常规四模式文档（Markdown / JSON / JSONL / CSV·TSV）的默认打开模式。
+/// Default open mode for regular four-mode documents (Markdown / JSON / JSONL / CSV / TSV).
 pub const DEFAULT_FOUR_MODE_OPEN: &str = "live";
-/// SVG 文档的默认打开模式（严禁 `"live"`，非法值安全回退 `"preview"`）。
+/// Default open mode for SVG documents (`"live"` is forbidden; invalid values fall back safely to `"preview"`).
 pub const DEFAULT_SVG_OPEN: &str = "preview";
-/// Typst 文档的默认打开模式（严禁 `"live"`，非法值安全回退 `"split"`）。
+/// Default open mode for Typst documents (`"live"` is forbidden; invalid values fall back safely to `"split"`).
 pub const DEFAULT_TYPST_OPEN: &str = "split";
 
-/// 各类文档首次打开时的默认视图模式配置；缺失或非法字段各自独立回退安全默认值。
+/// Default view mode configuration for each document type on first open; missing or invalid fields fall back independently to safe defaults.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FormatDefaultModes {
-    /// Markdown 默认打开模式（`"live" | "source" | "split" | "preview"`，默认 `"live"`）。
+    /// Markdown default open mode (`"live" | "source" | "split" | "preview"`, default `"live"`).
     pub markdown: String,
-    /// JSON 默认打开模式（`"live" | "source" | "split" | "preview"`，默认 `"live"`）。
+    /// JSON default open mode (`"live" | "source" | "split" | "preview"`, default `"live"`).
     pub json: String,
-    /// JSONL / NDJSON 默认打开模式（`"live" | "source" | "split" | "preview"`，默认 `"live"`）。
+    /// JSONL / NDJSON default open mode (`"live" | "source" | "split" | "preview"`, default `"live"`).
     pub jsonl: String,
-    /// CSV / TSV 默认打开模式（`"live" | "source" | "split" | "preview"`，默认 `"live"`）。
+    /// CSV / TSV default open mode (`"live" | "source" | "split" | "preview"`, default `"live"`).
     pub csv_tsv: String,
-    /// SVG 默认打开模式（`"preview" | "source" | "split"`，默认 `"preview"`，严禁 `"live"`）。
+    /// SVG default open mode (`"preview" | "source" | "split"`, default `"preview"`, `"live"` forbidden).
     pub svg: String,
-    /// Typst 默认打开模式（`"split" | "source" | "preview"`，默认 `"split"`，严禁 `"live"`）。
+    /// Typst default open mode (`"split" | "source" | "preview"`, default `"split"`, `"live"` forbidden).
     pub typst: String,
 }
 
@@ -43,7 +43,7 @@ impl Default for FormatDefaultModes {
 }
 
 impl FormatDefaultModes {
-    /// 归一化四模式格式配置值，非法值回退 `"live"`。
+    /// Normalizes a four-mode format config value; invalid values fall back to `"live"`.
     #[must_use]
     pub fn normalize_four_mode(raw: &str) -> &'static str {
         match raw.trim().to_ascii_lowercase().as_str() {
@@ -55,7 +55,7 @@ impl FormatDefaultModes {
         }
     }
 
-    /// 归一化 SVG 格式配置值：仅允许 `"preview" | "source" | "split"`，拒绝 `"live"` 并安全回退 `"preview"`。
+    /// Normalizes an SVG format config value: only `"preview" | "source" | "split"` allowed, rejecting `"live"` with safe fallback to `"preview"`.
     #[must_use]
     pub fn normalize_svg_mode(raw: &str) -> &'static str {
         match raw.trim().to_ascii_lowercase().as_str() {
@@ -66,7 +66,7 @@ impl FormatDefaultModes {
         }
     }
 
-    /// 归一化 Typst 格式配置值：仅允许 `"split" | "source" | "preview"`，拒绝 `"live"` 并安全回退 `"split"`。
+    /// Normalizes a Typst format config value: only `"split" | "source" | "preview"` allowed, rejecting `"live"` with safe fallback to `"split"`.
     #[must_use]
     pub fn normalize_typst_mode(raw: &str) -> &'static str {
         match raw.trim().to_ascii_lowercase().as_str() {
@@ -77,7 +77,7 @@ impl FormatDefaultModes {
         }
     }
 
-    /// 返回全部字段经独立安全归一化后的新实例（用于序列化落盘与运行态快照）。
+    /// Returns a new instance with all fields independently and safely normalized (used for serialization to disk and runtime snapshots).
     #[must_use]
     pub fn normalized(&self) -> Self {
         Self {
@@ -90,7 +90,7 @@ impl FormatDefaultModes {
         }
     }
 
-    /// 按开放 `FormatId` 字符串返回该格式的规范默认打开模式（含非法字段独立安全回退）。
+    /// Returns the canonical default open mode for an open `FormatId` string (including independent safe fallback for invalid fields).
     #[must_use]
     pub fn default_mode_for_format(&self, format_id: &str) -> &'static str {
         match format_id.trim().to_ascii_lowercase().as_str() {

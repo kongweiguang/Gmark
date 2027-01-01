@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `ThemeManager` 的外置主题/样式包导入导出、开放 ID 切换与热重载扩展实现。
+//! Implementation of external theme/style package import and export, open ID switching, and hot reload extensions for `ThemeManager`.
 
 use std::{path::Path, sync::Arc};
 
@@ -19,7 +19,7 @@ use crate::theme::{
 };
 use gpui::{Hsla, WindowAppearance};
 
-/// 单个主题卡片预览色板（全部取自语义主题令牌，零裸色字面量）。
+/// Preview palette for a single theme card (all colors are derived from semantic theme tokens, with no raw color literals).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThemePreviewSwatch {
     pub background: Hsla,
@@ -29,7 +29,7 @@ pub struct ThemePreviewSwatch {
     pub accent: Hsla,
 }
 
-/// 从 `ThemePackRegistry` 解析指定主题的色板预览色，缺失时按极性安全回退至 Gmark 内置色板。
+/// Parse the palette preview colors of the specified theme from `ThemePackRegistry`. If necessary, revert to the default colors of Gmark's built-in palette based on the polarity setting.
 #[must_use]
 pub fn resolve_theme_swatch(
     registry: &ThemePackRegistry,
@@ -52,43 +52,43 @@ pub fn resolve_theme_swatch(
 }
 
 impl ThemeManager {
-    /// 单调递增的重载代次号；任何影响激活主题、可用包列表、诊断或预览色板的变化都会递增。
+    /// A generation of overloaded generation numbers; any changes that affect the activated theme, available packages, diagnostics, or preview palettes will be incremented.
     #[must_use]
     pub fn reload_generation(&self) -> u64 {
         self.reload_generation
     }
 
-    /// 直接从权威 `ThemePackRegistry` 解析指定主题卡片的预览色板，消除上层重复注册表。
+    /// Directly parse the preview palette of the specified theme card from the authoritative `ThemePackRegistry`, eliminating any duplicate registrations in the registry.
     #[must_use]
     pub fn preview_swatch_for(&self, summary: &ThemeSummary) -> ThemePreviewSwatch {
         resolve_theme_swatch(&self.theme_registry, summary)
     }
 
-    /// 返回当前生效的 Markdown 样式包 ID。
+    /// Returns the ID of the currently effective Markdown style package.
     #[must_use]
     pub fn current_markdown_style_id(&self) -> &str {
         &self.current_markdown_style_id
     }
 
-    /// 返回当前显式选择的开放主题 ID（内置 `ThemePalette` 路径下为 `None`）。
+    /// Returns the ID of the explicitly selected open topic (located under the `ThemePalette` path, which is `None`).
     #[must_use]
     pub fn custom_theme_id(&self) -> Option<&str> {
         self.custom_theme_id.as_deref()
     }
 
-    /// 列出全部可用主题（内置核心 + 内置 JSON 预设 + 用户目录主题包）。
+    /// List all available themes (built-in core themes, built-in JSON preset themes, and user-defined theme packages).
     #[must_use]
     pub fn available_themes(&self) -> Vec<ThemeSummary> {
         self.theme_registry.summaries()
     }
 
-    /// 列出按调色板家族合并后的主题列表（固定顺序：原生族 → 内置包族 → 用户族）。
+    /// List the themes merged according to the palette families (fixed order: native family → built-in package family → user family).
     #[must_use]
     pub fn available_theme_families(&self) -> Vec<ThemeFamily> {
         self.theme_registry.families()
     }
 
-    /// 纯查询：按给定主题请求 ID、明暗模式与平台极性预解析最终生效的具体主题 ID（无副作用）。
+    /// Pure query: Requests for specific topic IDs based on the given topic request ID, brightness mode, and platform polarity, with no side effects.
     #[must_use]
     pub fn preview_resolved_theme_id(
         &self,
@@ -101,25 +101,25 @@ impl ThemeManager {
             .map(|(resolved, _, _)| resolved)
     }
 
-    /// 列出全部可用 Markdown 样式预设（内置预设 + 用户目录样式包）。
+    /// All available Markdown styling options are listed here: both built-in presets and user-created style packages.
     #[must_use]
     pub fn available_markdown_styles(&self) -> Vec<MarkdownStyleSummary> {
         self.style_registry.summaries()
     }
 
-    /// 返回最近一次扫描用户主题目录的诊断错误。
+    /// Return the diagnostic errors from the most recent scan of the user's theme directory.
     #[must_use]
     pub fn theme_diagnostics(&self) -> &[PackLoadDiagnostic] {
         self.theme_registry.diagnostics()
     }
 
-    /// 返回最近一次扫描用户样式目录的诊断错误。
+    /// Returns the diagnostic errors that occurred during the last scan of the user's style directory.
     #[must_use]
     pub fn style_diagnostics(&self) -> &[PackLoadDiagnostic] {
         self.style_registry.diagnostics()
     }
 
-    /// 按开放字符串 ID 切换主题，遵循 `base -> embedded style -> active/user default style -> overrides`。
+    /// Switch themes by using the open string ID, following the `base -> embedded style -> active/user default style -> overrides` format.
     pub fn set_theme_by_id(
         &mut self,
         id: &str,
@@ -145,9 +145,9 @@ impl ThemeManager {
         Ok(changed)
     }
 
-    /// 按样式包 ID 切换 Markdown 排版与块渲染样式，并保留用户显式字号/宽度覆盖。
+    /// Switch between Markdown formatting and block rendering based on the style package ID, while retaining users' explicit font size/width settings.
     ///
-    /// 切回未覆写的内置 `default` 时，重解析当前主题以恢复主题自身内嵌的 `markdown_style`。
+    /// When returning to the unmodified built-in `default`, re-parse the current theme to restore the `markdown_style` embedded within the theme itself.
     pub fn set_markdown_style_by_id(&mut self, id: &str) -> Result<bool, PackError> {
         let trimmed = id.trim();
         let is_builtin_default = trimmed == DEFAULT_MARKDOWN_STYLE_ID
@@ -182,7 +182,7 @@ impl ThemeManager {
         Ok(changed)
     }
 
-    /// 校验并导入外置 JSON/TOML 主题包文件至目标目录，随后立即可供切换。
+    /// Validate and import the external JSON/TOML theme package file to the target directory. It will be ready for use immediately after the process is completed.
     pub fn import_theme_file(
         &mut self,
         src: &Path,
@@ -198,7 +198,7 @@ impl ThemeManager {
         Ok(self.theme_registry.summary(&summary.id).unwrap_or(summary))
     }
 
-    /// 按真实加载路径安全删除用户主题包文件，重载注册表；若删掉的是当前激活主题则回退内置 `gmark`。
+    /// Safely delete the user's theme package file based on the actual loading path, and reload the registry. If the deleted theme is currently active, revert to the built-in `gmark`.
     pub fn delete_theme_pack(&mut self, id: &str, dir: &Path) -> Result<bool, PackError> {
         let trimmed = id.trim();
         validate_pack_id(trimmed)?;
@@ -230,12 +230,12 @@ impl ThemeManager {
         Ok(deleted)
     }
 
-    /// 按精确 ID 将指定主题（内置或用户包）导出为标准 JSON 文本，从不返回原始 TOML 或回退到激活主题。
+    /// Export the specified theme (built-in or user-defined) as a standard JSON file based on the exact ID. The original TOML will never be returned, and the theme that was activated will not be reverted to.
     pub fn export_theme_json_by_id(&self, id: &str) -> Result<String, PackError> {
         self.theme_registry.export_pack_json(id.trim())
     }
 
-    /// 将当前生效的主题（含颜色与样式令牌）导出为人类可读的 Hex JSON 文本。
+    /// Export the currently active theme (including color and style tokens) as a human-readable Hex JSON text.
     pub fn export_active_theme_json(&self) -> Result<String, PackError> {
         let pack = ThemePack::from_theme(
             self.current_theme_id.clone(),
@@ -246,7 +246,7 @@ impl ThemeManager {
         pack.to_json_pretty()
     }
 
-    /// 校验并导入外置 JSON/TOML Markdown 样式包文件至目标目录。
+    /// Validate and import the external JSON/TOML Markdown style package file into the target directory.
     pub fn import_style_file(
         &mut self,
         src: &Path,
@@ -262,7 +262,7 @@ impl ThemeManager {
         Ok(self.style_registry.summary(&summary.id).unwrap_or(summary))
     }
 
-    /// 按真实加载路径安全删除用户 Markdown 样式包文件，重载并在激活包被移除时回退内置 `default`。
+    /// Safely delete the user's Markdown style package file based on the actual loading path. Reload the package and revert to the default `default` when the activated package is removed.
     pub fn delete_style_pack(&mut self, id: &str, dir: &Path) -> Result<bool, PackError> {
         let trimmed = id.trim();
         validate_pack_id(trimmed)?;
@@ -285,12 +285,12 @@ impl ThemeManager {
         Ok(deleted)
     }
 
-    /// 按精确 ID 将指定 Markdown 样式包（内置或用户包）导出为标准 JSON 文本，从不返回原始 TOML 或回退到激活样式。
+    /// Export the specified Markdown style package (built-in or user-defined) as standard JSON text based on the exact ID. The original TOML will never be returned, and the style will not be reverted to the active state.
     pub fn export_style_json_by_id(&self, id: &str) -> Result<String, PackError> {
         self.style_registry.export_pack_json(id.trim())
     }
 
-    /// 将当前生效的 Markdown 样式令牌导出为标准 JSON 文本。
+    /// Export the currently effective Markdown style tokens as standard JSON text.
     pub fn export_active_style_json(&self) -> Result<String, PackError> {
         let name = self
             .style_registry
@@ -306,7 +306,7 @@ impl ThemeManager {
         pack.to_json_pretty()
     }
 
-    /// 热重载用户主题包与样式包目录；任何激活主题、包列表、预览色板或诊断变化都会递增 `reload_generation`。
+    /// The directory for hot reload user theme packages and style packages; any activated themes, package lists, preview palettes, or diagnosed changes will increment `reload_generation`.
     pub fn reload_user_packs(&mut self) -> bool {
         let prev_themes = self.theme_registry.summaries();
         let prev_swatches: Vec<(String, ThemePreviewSwatch)> = prev_themes

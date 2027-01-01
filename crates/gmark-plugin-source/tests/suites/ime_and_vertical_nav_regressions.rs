@@ -218,8 +218,9 @@ async fn source_surface_guards_undo_during_active_ime_composition(cx: &mut TestA
     });
 }
 
-/// 同行 IME 组合期间兄弟视图改写同一行并通过共享同步刷新行窗口时，必须拒绝组合并同步新正文，
-/// 后续提交不得用旧组合文本反向覆盖兄弟修改。
+/// When the IME of the same group overwrites the same line and refreshes the line window through
+/// sharing, it is necessary to reject the combination and synchronize the new text. Subsequent
+/// submissions cannot use the old combined text to overwrite the changes made by the other party.
 #[gpui::test]
 async fn source_ime_conflict_on_same_line_sync_rejects_composition_without_overwrite(
     cx: &mut TestAppContext,
@@ -268,8 +269,10 @@ async fn source_ime_conflict_on_same_line_sync_rejects_composition_without_overw
     });
 }
 
-/// 同行 IME 提交在共享同步补入前到达时，提交前基础修订/原文校验必须拒绝旧行 diff，
-/// 保留兄弟视图的同一行修改并把行实体回读为权威正文。
+/// When the read-back is submitted before the shared synchronization process begins, the basic
+/// revision/original validation must reject the old line diff. Instead, the same line modifications
+/// from the sibling view should be retained, and the line entity should be read-back as the
+/// authoritative text.
 #[gpui::test]
 async fn source_ime_conflict_before_sync_rejects_stale_commit_without_overwrite(
     cx: &mut TestAppContext,
@@ -298,7 +301,7 @@ async fn source_ime_conflict_before_sync_rejects_stale_commit_without_overwrite(
             .document()
             .replace_range(0..4, "sibling")
             .expect("sibling same-line edit");
-        // 不调用 sync_from_shared_document：让提交事件带着旧行窗口与旧基础修订到达。
+        // Do not call sync_from_shared_document: Let the submission event carry the old window and revisions along with it.
         mounted.update(cx, |src, cx| {
             src.replace_text_in_range(None, "中", window, cx);
             src.composition_ended(CompositionEnd::Committed, window, cx);

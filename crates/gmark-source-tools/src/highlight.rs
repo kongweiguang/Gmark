@@ -12,7 +12,7 @@ pub(crate) use crate::highlight_registry::configure_highlights;
 #[cfg(feature = "code-highlight-core")]
 use crate::highlight_registry::{CODE_HIGHLIGHT_REGISTRY, tree_sitter_highlight, typst_highlight};
 
-/// 适配器可映射到主题色的稳定语义 token 类别。
+/// The adapter can be mapped to a stable semantic token category with a theme color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum TokenClass {
     Comment,
@@ -28,29 +28,29 @@ pub enum TokenClass {
     Punctuation,
 }
 
-/// 一个按源码 UTF-8 byte range 定位的语义高亮 token。
+/// A semantic-highlighted token that is positioned based on the UTF-8 byte range of the source code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HighlightSpan {
     pub range: ByteRange,
     pub class: TokenClass,
 }
 
-/// 本次高亮所采用的无副作用引擎路径。
+/// The engine path used for highlighting this time has no side effects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HighlightEngine {
-    /// JSON 使用稳定词法扫描，以支持不完整的可见行片段。
+    /// JSON uses a robust lexical scanning mechanism to handle cases where the visible lines are incomplete.
     JsonFallback,
-    /// 已成功运行对应 grammar 的 Tree-sitter highlights query。
+    /// Tree-sitter has successfully executed the query based on the specified grammar.
     TreeSitter,
-    /// Typst 使用官方 `typst-syntax` 语法分析器高亮。
+    /// Typst uses the official `typst-syntax` syntax analyzer for highlighting purposes.
     TypstSyntax,
-    /// 无 grammar 时使用纯 Rust 词法表高亮，保留注释、字符串和关键字。
+    /// When no grammar rules are applied, the pure Rust syntax is highlighted. Comments, strings, and keywords are also retained as such.
     LexicalFallback,
-    /// 未启用 grammar、解析失败或语言未知时的安全空 token 回退。
+    /// Fallback for security purposes when grammar is not enabled, parsing fails, or the language is unknown.
     PlainTextFallback,
 }
 
-/// 语义高亮结果；UI 主题、TextRun 等转换由适配器负责。
+/// Semantic highlighting results; conversions for UI themes, TextRuns, etc. are handled by the adapter.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HighlightResult {
     pub language: SourceLanguage,
@@ -58,14 +58,14 @@ pub struct HighlightResult {
     pub engine: HighlightEngine,
 }
 
-/// 高亮代码围栏；未知或缺失语言明确退回为 plain text。
+/// Highlighted code sections; languages that are unknown or missing are displayed as plain text.
 pub fn highlight_fenced_code(language_info: Option<&str>, source: &str) -> HighlightResult {
     let language =
         SourceLanguage::from_fence_info(language_info).unwrap_or(SourceLanguage::PlainText);
     highlight_source(language, source)
 }
 
-/// 高亮已识别的源码。所有输入都返回结果，不能使用 grammar 时不会产生错误或副作用。
+/// The identified source code is highlighted. All inputs return results, and no errors or side effects occur when the grammar cannot be used.
 pub fn highlight_source(language: SourceLanguage, source: &str) -> HighlightResult {
     highlight_source_inner(language, source, None).unwrap_or(HighlightResult {
         language,
@@ -74,7 +74,7 @@ pub fn highlight_source(language: SourceLanguage, source: &str) -> HighlightResu
     })
 }
 
-/// 后台源码分析接受调用方取消信号，取消时不发布部分 token 或误报纯文本结果。
+/// The backend source code analysis receives a cancel signal from the caller. When canceling, some tokens may not be released, or pure text results may be reported incorrectly.
 pub fn highlight_source_cancellable(
     language: SourceLanguage,
     source: &str,
@@ -83,7 +83,7 @@ pub fn highlight_source_cancellable(
     highlight_source_inner(language, source, Some(cancellation))
 }
 
-/// 常规与可取消入口共用解析规则，避免后台处理改变着色语义。
+/// Regular and cancelable entries share the same resolution rules, preventing changes in shading semantics during backend processing.
 fn highlight_source_inner(
     language: SourceLanguage,
     source: &str,
@@ -144,7 +144,7 @@ fn highlight_source_inner(
     })
 }
 
-/// JSON 片段的轻量词法扫描：只识别稳定 token，不要求输入是完整文档。
+/// Lightweight lexical scanning of JSON fragments: Only stable tokens are recognized; it is not required that the input be a complete document.
 fn json_highlight_fallback(source: &str) -> Vec<HighlightSpan> {
     let bytes = source.as_bytes();
     let mut spans = Vec::new();

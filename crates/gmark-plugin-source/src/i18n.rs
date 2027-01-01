@@ -242,7 +242,7 @@ pub fn replace_all_button(cx: &App) -> SharedString {
     }
 }
 
-/// Localized Go-To mode toggle label (`"字节"` / `"Byte"` or `"行"` / `"Line"`).
+/// Localized Go-To mode toggle label (`"Byte"` or `"Line"`, or localized equivalents).
 #[must_use]
 pub fn go_to_mode_label(cx: &App, is_byte: bool) -> SharedString {
     let strings = current_strings(cx);

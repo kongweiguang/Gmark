@@ -576,7 +576,7 @@ async fn read_only_and_paged_large_file_cross_line_selection_and_copy(cx: &mut T
     });
 }
 
-/// Source 粘贴必须把剪贴板中的 CRLF 与孤立 CR 统一为文档 LF 真值，并保持单次撤销。
+/// To paste, it is necessary to unify the CRLF in the clipboard with the isolated CR into the document's LF format, while maintaining an undo function for each operation.
 #[gpui::test]
 async fn source_paste_normalizes_isolated_cr_to_lf_with_single_undo(cx: &mut TestAppContext) {
     common::init_test_app(cx);

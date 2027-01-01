@@ -1,9 +1,11 @@
 // @author kongweiguang
 
-//! 主题家族（`ThemeFamily`）聚合与稳定排序逻辑。
+//! Theme family (`ThemeFamily`) integrates and stabilizes sorting logic.
 //!
-//! 将共享同一调色板家族的浅色/深色主题变体合并为单一卡片模型，固定排序为：
-//! 6 原生家族（`GMark / Paper / Xcode / Fleet / Obsidian / Claude`）→ 内置包家族（`Solarized / Nord`）→ 用户家族。
+//! Combine light/dark theme variants that share the same palette family into a single card model,
+//! with the sorting order being: 6 Native Family
+//! (`GMark / Paper / Xcode / Fleet / Obsidian / Claude`) → Built-in Package Family
+//! (`Solarized / Nord`) → User Family.
 
 use std::collections::BTreeMap;
 
@@ -12,7 +14,7 @@ use super::pack::{ThemePackAppearance, ThemeSummary};
 const NATIVE_FAMILY_ORDER: [&str; 6] = ["gmark", "paper", "xcode", "fleet", "obsidian", "claude"];
 const BUILTIN_PACK_FAMILY_ORDER: [&str; 2] = ["solarized", "nord"];
 
-/// 按调色板家族聚合后的主题摘要（同一家族最多包含 `light` 与 `dark` 两个变体）。
+/// Theme summary aggregated by palette family (A same family can contain at most two variants: `light` and `dark`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeFamily {
     pub id: String,
@@ -24,7 +26,7 @@ pub struct ThemeFamily {
 }
 
 impl ThemeFamily {
-    /// 按目标明暗极性解析首选变体；单极性家族安全返回唯一可用变体。
+    /// Analyze the preferred variants based on the target's brightness polarity. For monocular families, only the available variants are considered safe to use.
     #[must_use]
     pub fn resolve_variant(&self, appearance: ThemePackAppearance) -> Option<&ThemeSummary> {
         match appearance {
@@ -33,13 +35,13 @@ impl ThemeFamily {
         }
     }
 
-    /// 返回该家族是否同时提供浅色与深色两个变体。
+    /// Returns whether the family offers both light-colored and dark-colored variants of its products.
     #[must_use]
     pub const fn is_dual_polarity(&self) -> bool {
         self.light.is_some() && self.dark.is_some()
     }
 
-    /// 判断给定主题 ID（家族 ID 或具体变体 ID）是否属于本家族。
+    /// Determine whether the given theme ID (family ID or specific variant ID) belongs to this family.
     #[must_use]
     pub fn contains_theme_id(&self, id: &str) -> bool {
         self.id == id
@@ -48,7 +50,7 @@ impl ThemeFamily {
     }
 }
 
-/// 将注册表条目按 `explicit_family` 或 `-light`/`-dark` 后缀聚合为固定排序的家族清单。
+/// Registry entries can be aggregated into fixed-order lists based on the `explicit_family` or `-light`/`-dark` suffix.
 #[must_use]
 pub(super) fn group_theme_families<'a>(
     items: impl IntoIterator<Item = (&'a ThemeSummary, Option<&'a str>)>,
@@ -104,7 +106,7 @@ fn derive_family_id(id: &str, explicit_family: Option<&str>) -> String {
         .to_owned()
 }
 
-/// 家族显示名可随品牌调整，持久化的 family_id 仍保持稳定。
+/// The display name of the family can be adjusted according to the brand, while the persistent family_id remains stable.
 fn derive_family_name(family_id: &str, summary_name: &str) -> String {
     match family_id {
         "gmark" => return "Gmark".to_owned(),

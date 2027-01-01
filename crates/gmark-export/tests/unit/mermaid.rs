@@ -204,7 +204,7 @@ fn state_diagram_edge_labels_never_bury_arrows_or_collide_with_each_other() {
         mermaid_rs_renderer::compute_layout(&parsed.graph, &options.theme, &options.layout);
     unify_layout_theme(&mut layout, palette, &options.theme, &options.layout);
 
-    // 1. 主干相邻状态间必须留足垂直连线通道（>= 56px），确保边标签不会盖满整段箭头。
+    // 1. Adjacent states on the trunk must keep enough vertical connector lane (>= 56px) so edge labels never blanket whole arrows.
     let node_by_text = |text: &str| {
         layout
             .nodes
@@ -224,7 +224,7 @@ fn state_diagram_edge_labels_never_bury_arrows_or_collide_with_each_other() {
             gap >= 56.0,
             "state vertical gap {upper}->{lower} too small ({gap:.1}px < 56px), label would bury arrow"
         );
-        // 同轴正向边必须保持笔直（无 `└─┐` 绕行自身标签的歪折）且标签严丝合缝居中在连线上。
+        // Coaxial forward edges must stay straight (no `└─┐` skewed detour around their own label) with labels exactly centered on the connector.
         let edge = layout
             .edges
             .iter()
@@ -250,7 +250,7 @@ fn state_diagram_edge_labels_never_bury_arrows_or_collide_with_each_other() {
         );
     }
 
-    // 2. 从渲染后的 SVG 中提取全部边标签矩形，验证两两零重叠且完全位于画布内、不压节点。
+    // 2. Extract all edge-label rectangles from the rendered SVG; verify pairwise zero overlap, fully inside the canvas, and no overlap with nodes.
     let svg = render_mermaid_svg(source, palette).expect("state svg renders");
     let label_rects = extract_edge_label_rects(&svg);
     assert_eq!(label_rects.len(), 4, "expected 4 state transition labels");
@@ -356,7 +356,7 @@ fn er_entities_compact_bottom_whitespace_and_keep_edges_attached() {
         asset.height,
         expected_content + 8.0
     );
-    // 验证 DOCUMENT -> ASSET 连线端点仍然精准贴合各自的新边框。
+    // Verify DOCUMENT -> ASSET connector endpoints still snap precisely to their new borders.
     let rel = layout
         .edges
         .iter()
@@ -372,7 +372,7 @@ fn er_entities_compact_bottom_whitespace_and_keep_edges_attached() {
 fn er_entity_without_attributes_keeps_complete_border_without_overpaint() {
     let source = "erDiagram\nWORKSPACE ||--o{ DOCUMENT : contains\nDOCUMENT {\n  string id\n}";
     let svg = render_mermaid_svg(source, dark_palette()).expect("ER diagram renders");
-    // WORKSPACE 无属性实体不应再出现紧邻的两个完全相同尺寸且第二个无 stroke 的重叠 rect。
+    // The attributeless WORKSPACE entity must no longer show two adjacent identical-size overlapping rects where the second lacks a stroke.
     assert!(
         !svg.contains("/><rect x=\"") || !has_duplicate_unstroked_rect(&svg),
         "ER header rect must not overpaint outer entity border"

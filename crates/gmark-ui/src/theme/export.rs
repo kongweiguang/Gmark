@@ -180,7 +180,7 @@ pub fn resolve_export_theme_with_fonts(
     }
 }
 
-/// 优先读取 `theme.markdown_style` 排版令牌，并在仅修改历史 `theme.typography` 字段时回退兼容。
+/// Prefer to read the `theme.markdown_style` layout token, and fall back to compatibility when only the history `theme.typography` field is modified.
 fn export_typography(
     theme: &Theme,
     font_family: Option<String>,
@@ -234,7 +234,7 @@ fn export_typography(
     }
 }
 
-/// 优先读取 `theme.markdown_style.blocks` 圆角令牌，并在仅修改历史 `theme.dimensions` 字段时回退兼容。
+/// Prefer to read the rounded token of `theme.markdown_style.blocks`, and fall back to compatibility when only the history field of `theme.dimensions` is modified.
 fn export_dimensions(theme: &Theme) -> export_contract::ExportThemeDimensions {
     let blocks = &theme.markdown_style.blocks;
     let defaults = MarkdownBlockTokens::default();
@@ -259,9 +259,9 @@ fn export_dimensions(theme: &Theme) -> export_contract::ExportThemeDimensions {
     }
 }
 
-/// 当用户配置了多字体回退栈时，将回退条目按顺序合并到导出等宽字体栈末尾并按 ASCII 大小写去重。
+/// When the user configures a fallback stack with multiple fonts, the fallback entries are merged into the end of the export uniform font stack in order, and deduplicated based on ASCII case.
 ///
-/// 保持单字体或未配置正文栈时的既有行为不变，避免干扰未设置回退链时的默认导出结果。
+/// Maintain the existing behavior when using a single font or without a configured text stack, to avoid interfering with the default export results when no fallback chain is set.
 fn merge_mono_font_fallbacks(
     font_family: Option<&str>,
     mono_font_family: Option<String>,

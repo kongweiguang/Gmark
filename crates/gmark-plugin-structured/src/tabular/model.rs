@@ -141,7 +141,7 @@ impl TabularModel {
         Ok(())
     }
 
-    /// 在主线程应用已构建完成（包括后台线程预构建）的 `DelimitedIndex` 并收敛列窗与排序状态。
+    /// Apply an already-built `DelimitedIndex` on the main thread (including ones pre-built on a background thread) and converge column window and sort state.
     pub(crate) fn apply_rebuilt_index(&mut self, index: DelimitedIndex, bom_offset: u64) {
         let col_count = index.column_count();
         self.bom_offset = bom_offset;
@@ -414,7 +414,7 @@ impl TabularModel {
     }
 }
 
-/// 可在后台线程中调用的 `DelimitedIndex` 构建函数，处理前导 UTF-8 BOM 并支持取消令牌。
+/// `DelimitedIndex` builder callable from background threads, handling leading UTF-8 BOM and supporting cancellation tokens.
 pub(crate) fn build_delimited_index_cancellable(
     delimiter: u8,
     has_headers: bool,

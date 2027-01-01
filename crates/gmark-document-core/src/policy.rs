@@ -14,7 +14,7 @@ pub enum DocumentFormat {
 }
 
 impl DocumentFormat {
-    /// 将既有格式枚举桥接到开放 `FormatId`，确保未迁移调用方零破坏接入新格式契约。
+    /// Bridge the existing format enum to the open `FormatId`, ensuring unmigrated callers adopt the new format contract without breakage.
     pub const fn format_id(&self) -> FormatId {
         match self {
             Self::PlainText => FormatId::PLAIN_TEXT,
@@ -50,7 +50,7 @@ pub struct LoadingLimits {
 }
 
 impl LoadingLimits {
-    /// Resident 会话沿用打开时冻结的阈值；设置变化只影响下次打开。
+    /// Resident sessions keep the threshold frozen at open time; setting changes only affect the next open.
     pub fn exceeded_reason(self, profile: &DocumentProfile) -> Option<OpenReason> {
         if profile.len > self.max_resident_bytes {
             Some(OpenReason::ByteLimitExceeded)
@@ -79,7 +79,7 @@ impl LoadingPolicy {
         }
     }
 
-    /// 格式只决定视图；只有文件体积越界时才切换到 Paged Source。
+    /// The format only determines the view; the switch to Paged Source happens only when the file size exceeds the limit.
     pub fn resolve(self, profile: &DocumentProfile) -> OpenPlan {
         let limits = self.effective_limits();
         let reason = if self.force_safe_source {
@@ -116,10 +116,10 @@ impl LoadingPolicy {
     }
 }
 
-/// 打开策略的领域名称；保留 `LoadingPolicy` 作为设置层语义，两者是同一份不可变契约。
+/// Domain name of the open policy; `LoadingPolicy` is retained as the settings-layer semantic, and both are the same immutable contract.
 pub type OpenPolicy = LoadingPolicy;
 
-/// 纯打开决策入口。Probe、设置与 UI 都只能把画像和策略交给此 resolver，不能自行分支。
+/// The single open-decision entry point. Probe, settings, and UI may only hand the profile and policy to this resolver; they must not branch on their own.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OpenPolicyResolver;
 
@@ -128,8 +128,8 @@ impl OpenPolicyResolver {
         policy.resolve(profile)
     }
 
-    /// 按开放格式描述解析打开计划：不支持分页降级的格式始终保持 `Resident` 并使用自身默认视图，
-    /// 支持分页降级的格式沿用 `force_safe_source` 与 `max_resident_bytes` 边界切换到 `Paged` 源码视图。
+    /// Resolve the open plan from the open format descriptor: formats that do not support paged degradation always stay `Resident` and use their own default view,
+    /// while formats supporting paged degradation switch to the `Paged` source view along the `force_safe_source` and `max_resident_bytes` boundaries.
     pub fn resolve_for_format(
         self,
         policy: OpenPolicy,
@@ -164,12 +164,12 @@ impl OpenPolicyResolver {
         }
     }
 
-    /// 将用户配置的默认模式字符串（`"live" | "source" | "split" | "preview"`）映射为指定格式的规范视图 ID。
+    /// Map the user-configured default mode string (`"live" | "source" | "split" | "preview"`) to the canonical view ID for the given format.
     ///
-    /// - `FormatId::SVG` 严禁 `"live"`，非法值安全回退 `DocumentViewId::svg_preview()`；
-    /// - `FormatId::TYPST` 严禁 `"live"`，非法值安全回退 `DocumentViewId::split()`；
-    /// - `FormatId::IMAGE` 固定 `image_preview()`，`FormatId::PLAIN_TEXT` 固定 `source()`；
-    /// - 未知格式返回 `None` 以保持格式描述自带默认视图。
+    /// - `FormatId::SVG` strictly forbids `"live"`; invalid values safely fall back to `DocumentViewId::svg_preview()`;
+    /// - `FormatId::TYPST` strictly forbids `"live"`; invalid values safely fall back to `DocumentViewId::split()`;
+    /// - `FormatId::IMAGE` is fixed to `image_preview()` and `FormatId::PLAIN_TEXT` is fixed to `source()`;
+    /// - unknown formats return `None` so the format descriptor's own default view is kept.
     #[must_use]
     pub fn view_id_for_default_mode(
         self,
@@ -219,7 +219,7 @@ impl OpenPolicyResolver {
         }
     }
 
-    /// 在不破坏 `Paged` 安全降级与 `force_safe_source` 的前提下，将用户默认模式偏好写入 `OpenPlan.initial_view`。
+    /// Write the user's default mode preference into `OpenPlan.initial_view` without breaking the `Paged` safe degradation or `force_safe_source`.
     #[must_use]
     pub fn apply_default_mode(
         self,
@@ -258,7 +258,7 @@ pub struct OpenPlan {
     pub initial_view: DocumentViewId,
     pub allowed_views: Vec<ViewDescriptor>,
     pub reason: OpenReason,
-    /// 打开时解析出的有效阈值。会话必须冻结该值，不能被后续设置变更重解释。
+    /// The effective threshold resolved at open time. The session must freeze this value and must not reinterpret it on later setting changes.
     pub limits: LoadingLimits,
 }
 

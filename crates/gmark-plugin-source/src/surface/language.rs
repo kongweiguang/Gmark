@@ -17,10 +17,12 @@ impl SourceSurfaceView {
         self.apply_source_language(language, true, cx);
     }
 
-    /// 在不触发恢复日志重绑定的前提下应用源码语言与手动覆盖标记。
+    /// Apply the source code language and manual overwrite markers without triggering the re-binding of recovery logs.
     ///
-    /// 供未命名文档切换事务初始化候选视图、同步多窗格或失败回滚时调用，避免插件层重复写入
-    /// 恢复元数据并确保事务期只有壳层这一唯一提交点；常规单视图选语言仍走 `SetSourceLanguage`。
+    /// Called when switching between candidate views for transaction initialization, synchronizing
+    /// multiple panes, or performing rollback in case of failures. This prevents duplicate writes
+    /// at the plugin level and ensures that only the shell acts as the single commit point during
+    /// transactions. For regular single-view language selection, `SetSourceLanguage` is still used.
     pub(crate) fn apply_source_language_without_recovery(
         &mut self,
         raw: &str,
@@ -39,7 +41,7 @@ impl SourceSurfaceView {
                 "source plugin does not recognize language '{raw}'"
             ));
         };
-        // 切换语言前先取消进行中的格式化任务，避免旧语言结果在切换后回写覆盖正文。
+        // Before switching languages, cancel the ongoing formatting task to prevent the old language results from overwriting the text after the switch.
         self.cancel_formatting(cx);
         self.apply_source_language(language, manual, cx);
         CommandDispatchResult::Handled

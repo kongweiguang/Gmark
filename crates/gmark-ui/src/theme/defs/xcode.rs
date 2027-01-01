@@ -11,7 +11,7 @@ impl Theme {
             "Xcode Dark",
             WorkbenchThemeTokens::xcode_dark(),
             ThemeColorSeed {
-                // Xcode 27 官方产品图中源码编辑器、导航区和工具区使用稳定实色分层。
+                // In Xcode 27's official product image, the source code editor, navigation area, and tool area use stable solid-color layering.
                 editor_background: 0x292a30ff,
                 source_mode_block_bg: 0x21222eff,
                 active_line_bg: 0x35374288,
@@ -28,7 +28,7 @@ impl Theme {
                 border_h2: 0x5b5c66cc,
                 text_quote: 0xc8c8d0ff,
                 border_quote: 0x7d7e87ff,
-                // 与浅色模式及 GFM/Obsidian 语义保持一致：Note 蓝、Tip 绿、Important 紫、Warning 琥珀、Caution 珊瑚红。
+                // Maintains consistency with the light-colored theme and GFM/Obsidian semantic guidelines: Note = blue, Tip = green, Important = purple, Warning = amber, Caution = coral red.
                 callouts: [
                     (0x52a9ff1f, 0x52a9ffff),
                     (0x34d3991f, 0x34d399ff),

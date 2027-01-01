@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 版本化、多窗口工作区会话的领域类型与文件 store。
+//! Domain types and file store for versioned, multi-window workspace sessions.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -13,31 +13,31 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AppDirs, persistence::atomic_write_private, workspace_codec};
 
-/// 当前写入的工作区 registry 版本。
+/// Workspace registry version written currently.
 pub const WORKSPACE_SESSION_VERSION: u32 = workspace_codec::CURRENT_REGISTRY_VERSION;
 
-/// 选择锚点位于字符边界之前还是之后。
+/// Whether a selection anchor sits before or after a character boundary.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceSessionAffinity {
-    /// 锚点位于边界之前。
+    /// The anchor sits before the boundary.
     #[default]
     Before,
-    /// 锚点位于边界之后。
+    /// The anchor sits after the boundary.
     After,
 }
 
-/// 与文档实现无关的文本锚点。
+/// Text anchor independent of any document implementation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SessionAnchor {
-    /// 字节偏移。
+    /// Byte offset.
     pub byte_offset: u64,
-    /// 相对于该偏移的亲和性。
+    /// Affinity relative to that offset.
     pub affinity: WorkspaceSessionAffinity,
 }
 
 impl SessionAnchor {
-    /// 构造一个文本锚点。
+    /// Constructs a text anchor.
     #[must_use]
     pub const fn new(byte_offset: u64, affinity: WorkspaceSessionAffinity) -> Self {
         Self {
@@ -47,17 +47,17 @@ impl SessionAnchor {
     }
 }
 
-/// 与文档实现无关的文本选择。
+/// Text selection independent of any document implementation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SessionSelection {
-    /// 固定端锚点。
+    /// Fixed-end anchor.
     pub anchor: SessionAnchor,
-    /// 活动端锚点。
+    /// Active-end anchor.
     pub head: SessionAnchor,
 }
 
 impl SessionSelection {
-    /// 构造折叠选择。
+    /// Constructs a collapsed selection.
     #[must_use]
     pub const fn collapsed(byte_offset: u64, affinity: WorkspaceSessionAffinity) -> Self {
         let anchor = SessionAnchor::new(byte_offset, affinity);
@@ -67,7 +67,7 @@ impl SessionSelection {
         }
     }
 
-    /// 根据范围与方向构造选择，并使用既有的方向性亲和性默认值。
+    /// Constructs a selection from a range and direction, using the existing directional affinity defaults.
     #[must_use]
     pub fn from_range(range: std::ops::Range<u64>, reversed: bool) -> Self {
         if range.is_empty() {
@@ -88,33 +88,33 @@ impl SessionSelection {
         }
     }
 
-    /// 返回覆盖的无方向范围。
+    /// Returns the covered directionless range.
     #[must_use]
     pub fn range(self) -> std::ops::Range<u64> {
         self.anchor.byte_offset.min(self.head.byte_offset)
             ..self.anchor.byte_offset.max(self.head.byte_offset)
     }
 
-    /// 返回活动端是否位于固定端之前。
+    /// Returns whether the active end is before the fixed end.
     #[must_use]
     pub fn reversed(self) -> bool {
         self.head.byte_offset < self.anchor.byte_offset
     }
 }
 
-/// 兼容 `workspace-session.json` 的持久化选择。
+/// Persisted selection compatible with `workspace-session.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSessionSelection {
-    /// 所选范围起点。
+    /// Start of the selected range.
     pub start: usize,
-    /// 所选范围终点。
+    /// End of the selected range.
     pub end: usize,
-    /// 是否为反向选择。
+    /// Whether this is a backward selection.
     pub reversed: bool,
-    /// 锚点亲和性；v1-v7 的缺失字段保留为 `None`。
+    /// Anchor affinity; missing fields from v1-v7 are preserved as `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor_affinity: Option<WorkspaceSessionAffinity>,
-    /// 活动端亲和性；v1-v7 的缺失字段保留为 `None`。
+    /// Active-end affinity; missing fields from v1-v7 are preserved as `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_affinity: Option<WorkspaceSessionAffinity>,
 }
@@ -134,7 +134,7 @@ impl WorkspaceSessionSelection {
         }
     }
 
-    /// 从中立选择转换为持久化值。
+    /// Converts a neutral selection into a persisted value.
     #[must_use]
     pub fn from_selection(selection: SessionSelection) -> Self {
         let range = selection.range();
@@ -147,7 +147,7 @@ impl WorkspaceSessionSelection {
         }
     }
 
-    /// 根据已恢复范围生成中立选择。
+    /// Builds a neutral selection from a restored range.
     #[must_use]
     pub fn selection_for_range(&self, range: std::ops::Range<usize>) -> SessionSelection {
         let fallback = SessionSelection::from_range(
@@ -208,39 +208,39 @@ impl From<WorkspaceSessionAffinity> for SourceAffinity {
     }
 }
 
-/// 窗口显示状态。
+/// Window display state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceSessionWindowState {
-    /// 普通窗口。
+    /// Normal window.
     #[default]
     Windowed,
-    /// 最大化窗口。
+    /// Maximized window.
     Maximized,
-    /// 全屏窗口。
+    /// Fullscreen window.
     Fullscreen,
 }
 
-/// 会话中保存的窗口几何信息。
+/// Window geometry saved in the session.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceSessionWindow {
-    /// 屏幕坐标 x。
+    /// Screen coordinate x.
     pub x: f32,
-    /// 屏幕坐标 y。
+    /// Screen coordinate y.
     pub y: f32,
-    /// 窗口宽度。
+    /// Window width.
     pub width: f32,
-    /// 窗口高度。
+    /// Window height.
     pub height: f32,
-    /// 窗口状态。
+    /// Window state.
     #[serde(default)]
     pub state: WorkspaceSessionWindowState,
-    /// 关联显示器 UUID。
+    /// Associated monitor UUID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_uuid: Option<uuid::Uuid>,
 }
 
-/// 稳定的工作区 pane 标识。
+/// Stable workspace pane identifier.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
 )]
@@ -248,13 +248,13 @@ pub struct WorkspaceSessionWindow {
 pub struct WorkspaceSessionPaneId(pub uuid::Uuid);
 
 impl WorkspaceSessionPaneId {
-    /// 生成一个新的 pane 标识。
+    /// Generates a new pane identifier.
     #[must_use]
     pub fn new() -> Self {
         Self(uuid::Uuid::new_v4())
     }
 
-    /// 返回底层 UUID。
+    /// Returns the underlying UUID.
     #[must_use]
     pub const fn as_uuid(self) -> uuid::Uuid {
         self.0
@@ -273,29 +273,29 @@ impl From<WorkspaceSessionPaneId> for uuid::Uuid {
     }
 }
 
-/// pane tree 分割方向。
+/// Pane tree split direction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceSessionSplitAxis {
-    /// 左右分割。
+    /// Left-right split.
     #[default]
     Horizontal,
-    /// 上下分割。
+    /// Top-bottom split.
     Vertical,
 }
 
-/// 工作区文档引用；恢复文档没有文件路径。
+/// Workspace document reference; recovered documents have no file path.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceSessionDocumentRef {
-    /// 文件文档。
+    /// File document.
     File(PathBuf),
-    /// 恢复区文档。
+    /// Recovery-area document.
     Recovery(uuid::Uuid),
 }
 
 impl WorkspaceSessionDocumentRef {
-    /// 返回文件引用的路径。
+    /// Returns the path of a file reference.
     #[must_use]
     pub fn file_path(&self) -> Option<&std::path::Path> {
         match self {
@@ -305,123 +305,123 @@ impl WorkspaceSessionDocumentRef {
     }
 }
 
-/// Markdown 折叠状态的稳定、宿主无关 JSON 值。
+/// Stable, host-independent JSON value of Markdown folding state.
 pub type WorkspaceSessionMarkdownFold = serde_json::Value;
 
-/// 单个视图表面的阅读锚点：源码坐标、块内相对位置与视口位移。
+/// Reading anchor of a single view surface: source coordinates, intra-block relative position and viewport displacement.
 ///
-/// 可选保存上下文片段供外部修改后做有界定位；所有数值在归一化时校验，
-/// 旧会话没有本结构时由宿主回退到 `scroll_x`/`scroll_y` 像素位置。
+/// Optionally stores a context fragment for bounded relocation after external modification; all numbers are validated during normalization,
+/// and legacy sessions without this structure fall back to the `scroll_x`/`scroll_y` pixel positions at the host.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceSessionReadingPosition {
-    /// 当前修订规范化 LF 源码中的 UTF-8 字节偏移。
+    /// UTF-8 byte offset in the current revision's normalized LF source.
     #[serde(default)]
     pub source_offset: u64,
-    /// 稳定块身份（`BlockRecord.id`），新解析无法匹配时仅依赖源码与上下文。
+    /// Stable block identity (`BlockRecord.id`); when a fresh parse cannot match it, only source and context are relied on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block_id: Option<uuid::Uuid>,
-    /// 块内相对源码字节偏移。
+    /// Intra-block relative source byte offset.
     #[serde(default)]
     pub block_offset: u64,
-    /// 块内纵向相对位置（0..=1），用于图片/公式/表格高度或宽度重排后保持块内内容。
+    /// Intra-block vertical relative position (0..=1), keeping in-block content after image/formula/table height or width reflow.
     #[serde(default)]
     pub block_progress: f32,
-    /// 阅读点相对视口顶部的像素位移。
+    /// Pixel displacement of the reading point relative to the viewport top.
     #[serde(default)]
     pub viewport_offset: f32,
-    /// 有界上下文片段，供无变更链的外部修改/重开定位。
+    /// Bounded context fragment for relocation across external modification/reopen without a change chain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
-    /// 锚点在上下文片段中的字节偏移。
+    /// Byte offset of the anchor inside the context fragment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_anchor_offset: Option<u32>,
-    /// 水平滚动偏移（源码表面复用既有像素/分页字节窗口语义）。
+    /// Horizontal scroll offset (source surfaces reuse the existing pixel/paged byte-window semantics).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizontal_offset: Option<f32>,
-    /// 巨型代码切片：0-based 代码内容硬行；旧会话缺失时按源码偏移/首段兼容。
+    /// Giant code slice: 0-based code content hard line; legacy sessions lacking it fall back to source offset/first-segment compatibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_line: Option<u32>,
-    /// 巨型表格切片：0-based 视觉行（0 表头，1+ 表体）；旧会话缺失时兼容首段。
+    /// Giant table slice: 0-based visual row (0 header, 1+ body); legacy sessions lacking it fall back to the first segment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table_row: Option<u32>,
 }
 
-/// 一个窗格的阅读锚点快照；同时记录渲染列与源码列，覆盖 Split 双侧。
+/// Reading anchor snapshot of one pane; records both the rendered column and the source column, covering both sides of Split.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceSessionReadingAnchor {
-    /// 生成锚点时的视图模式（live/source/preview/split）。
+    /// View mode when the anchor was captured (live/source/preview/split).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view_mode: Option<String>,
-    /// 生成锚点时的文档修订号。
+    /// Document revision number when the anchor was captured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<u64>,
-    /// 渲染列（Live / Preview / Split 右侧）阅读位置。
+    /// Reading position of the rendered column (Live / Preview / Split right side).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rendered: Option<WorkspaceSessionReadingPosition>,
-    /// 源码列（Source / Split 左侧）阅读位置。
+    /// Reading position of the source column (Source / Split left side).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<WorkspaceSessionReadingPosition>,
 }
 
-/// 表格布局状态的稳定、宿主无关 JSON 值。
+/// Stable, host-independent JSON value of table layout state.
 pub type WorkspaceSessionTableLayout = serde_json::Value;
 
-/// 历史栈条目的稳定、宿主无关 JSON 值。
+/// Stable, host-independent JSON value of a history stack entry.
 pub type WorkspaceSessionHistoryEntry = serde_json::Value;
 
-/// 一个 pane 中的视图状态；不依赖 GPUI 或具体文档实现。
+/// View state within one pane; independent of GPUI or any concrete document implementation.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceSessionPaneViewState {
-    /// 文本选择。
+    /// Text selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection: Option<WorkspaceSessionSelection>,
-    /// 水平滚动偏移。
+    /// Horizontal scroll offset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll_x: Option<f32>,
-    /// 垂直滚动偏移。
+    /// Vertical scroll offset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll_y: Option<f32>,
-    /// 宿主解释的视图模式。
+    /// Host-interpreted view mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view_mode: Option<String>,
-    /// Split view 在源码/预览两列之间的比例（区别于 pane tree ratio）。
+    /// Ratio of the Split view between source/preview columns (distinct from the pane tree ratio).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_ratio: Option<f32>,
-    /// Markdown 折叠快照。
+    /// Markdown folding snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub markdown_fold: Option<WorkspaceSessionMarkdownFold>,
-    /// 多区域 Markdown 折叠快照；与单值字段兼容不同宿主。
+    /// Multi-region Markdown folding snapshot; compatible with different hosts alongside the single-value field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markdown_folds: Vec<WorkspaceSessionMarkdownFold>,
-    /// 表格列布局快照。
+    /// Table column layout snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table_layout: Option<WorkspaceSessionTableLayout>,
-    /// 前进历史栈，写入时最多保留 32 项。
+    /// Forward history stack, capped at 32 entries when written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forward: Vec<WorkspaceSessionHistoryEntry>,
-    /// 后退历史栈，写入时最多保留 32 项。
+    /// Backward history stack, capped at 32 entries when written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub back: Vec<WorkspaceSessionHistoryEntry>,
-    /// 可选阅读锚点；旧会话无此字段时宿主按像素滚动位置兼容恢复。
+    /// Optional reading anchor; legacy sessions without this field are restored by pixel scroll position at the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading_anchor: Option<WorkspaceSessionReadingAnchor>,
 }
 
 impl WorkspaceSessionPaneViewState {}
 
-/// 会话中保存的一个文档标签。
+/// One document tab saved in the session.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceSessionTab {
-    /// view instance 的稳定标识。
+    /// Stable identifier of the view instance.
     #[serde(default = "uuid::Uuid::new_v4")]
     pub id: uuid::Uuid,
-    /// 文档引用。
+    /// Document reference.
     #[serde(default = "default_document_ref")]
     pub document: WorkspaceSessionDocumentRef,
-    /// 是否固定标签。
+    /// Whether the tab is pinned.
     #[serde(default)]
     pub pinned: bool,
-    /// 中立视图状态。
+    /// Neutral view state.
     #[serde(default)]
     pub state: WorkspaceSessionPaneViewState,
 }
@@ -437,7 +437,7 @@ impl Default for WorkspaceSessionTab {
 }
 
 impl WorkspaceSessionTab {
-    /// 用默认视图状态构造文件标签。
+    /// Constructs a file tab with the default view state.
     #[must_use]
     pub fn new(path: PathBuf, pinned: bool) -> Self {
         Self {
@@ -448,7 +448,7 @@ impl WorkspaceSessionTab {
         }
     }
 
-    /// 用恢复文档引用构造标签。
+    /// Constructs a tab from a recovery document reference.
     #[must_use]
     pub fn recovery(document_id: uuid::Uuid, pinned: bool) -> Self {
         Self {
@@ -459,90 +459,90 @@ impl WorkspaceSessionTab {
         }
     }
 
-    /// 返回文档路径（恢复文档返回 `None`）。
+    /// Returns the document path (`None` for recovery documents).
     #[must_use]
     pub fn document_path(&self) -> Option<&std::path::Path> {
         self.document.file_path()
     }
 }
 
-/// 一个 pane 的标签集合和活动 view instance。
+/// Tab collection and active view instance of one pane.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceSessionPane {
-    /// pane 中的标签。
+    /// Tabs in the pane.
     #[serde(default)]
     pub tabs: Vec<WorkspaceSessionTab>,
-    /// 活动标签的 view instance ID。
+    /// View instance ID of the active tab.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_tab: Option<uuid::Uuid>,
 }
 
 impl WorkspaceSessionPane {
-    /// 构造 pane。
+    /// Constructs a pane.
     #[must_use]
     pub fn new(tabs: Vec<WorkspaceSessionTab>, active_tab: Option<uuid::Uuid>) -> Self {
         Self { tabs, active_tab }
     }
 }
 
-/// 递归 pane 树；叶子通过 `panes` map 查找 pane 内容。
+/// Recursive pane tree; leaf contents are looked up through the `panes` map.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceSessionPaneNode {
-    /// 一个 pane 叶子。
+    /// A pane leaf.
     Leaf(WorkspaceSessionPaneId),
-    /// 两个子树的分割。
+    /// Split of two subtrees.
     Split {
-        /// 分割方向。
+        /// Split direction.
         axis: WorkspaceSessionSplitAxis,
-        /// 第一子树比例，归一化到 `.1..=.9`。
+        /// Ratio of the first subtree, normalized to `.1..=.9`.
         ratio: f32,
-        /// 第一子树。
+        /// First subtree.
         first: Box<Self>,
-        /// 第二子树。
+        /// Second subtree.
         second: Box<Self>,
     },
 }
 
 pub type WorkspaceSessionPaneTree = WorkspaceSessionPaneNode;
 
-/// 一个窗口的可恢复工作区会话。
+/// Restorable workspace session of one window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceSession {
-    /// 稳定窗口 ID。
+    /// Stable window ID.
     pub id: uuid::Uuid,
-    /// pane tree 根节点。
+    /// Pane tree root node.
     pub root: WorkspaceSessionPaneNode,
-    /// pane 内容 map。
+    /// Pane content map.
     #[serde(default)]
     pub panes: BTreeMap<WorkspaceSessionPaneId, WorkspaceSessionPane>,
-    /// 当前聚焦 pane。
+    /// Currently focused pane.
     pub focused_pane: WorkspaceSessionPaneId,
-    /// 工作区根目录。
+    /// Workspace root directory.
     #[serde(default)]
     pub workspace_root: Option<PathBuf>,
-    /// 窗口几何状态。
+    /// Window geometry state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<WorkspaceSessionWindow>,
-    /// 工作区面板宽度。
+    /// Workspace panel width.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_panel_width: Option<f32>,
-    /// 工作区停靠面板是否打开。
+    /// Whether the workspace dock panel is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_docked_open: Option<bool>,
-    /// 文档侧栏宽度。
+    /// Document sidebar width.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub document_sidebar_width: Option<f32>,
-    /// 文档侧栏是否打开。
+    /// Whether the document sidebar is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub document_sidebar_docked_open: Option<bool>,
-    /// 旧版分栏比例字段；v10 tree ratio 才是 pane 布局真值。
+    /// Legacy split ratio field; the v10 tree ratio is the source of truth for pane layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_pane_ratio: Option<f32>,
 }
 
 impl WorkspaceSession {
-    /// 构造一个空单叶 pane。
+    /// Constructs an empty single-leaf pane.
     #[must_use]
     pub fn single_pane(id: uuid::Uuid, workspace_root: Option<PathBuf>) -> Self {
         let pane_id = WorkspaceSessionPaneId::new();
@@ -563,24 +563,24 @@ impl WorkspaceSession {
         }
     }
 
-    /// 返回当前聚焦 pane。
+    /// Returns the currently focused pane.
     #[must_use]
     pub fn focused(&self) -> Option<&WorkspaceSessionPane> {
         self.panes.get(&self.focused_pane)
     }
 
-    /// 返回当前聚焦 pane 的可变引用。
+    /// Returns a mutable reference to the currently focused pane.
     pub fn focused_mut(&mut self) -> Option<&mut WorkspaceSessionPane> {
         self.panes.get_mut(&self.focused_pane)
     }
 
-    /// 返回会话是否包含至少一个标签。
+    /// Returns whether the session contains at least one tab.
     #[must_use]
     pub fn has_tabs(&self) -> bool {
         self.panes.values().any(|pane| !pane.tabs.is_empty())
     }
 
-    /// 移除指定路径；没有可恢复标签时返回 `None`。
+    /// Removes the given path; returns `None` when no recoverable tabs remain.
     #[must_use]
     pub fn without_paths(mut self, excluded: &[PathBuf]) -> Option<Self> {
         let excluded = excluded

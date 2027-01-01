@@ -92,8 +92,10 @@ impl Element for SourceLineElement {
         let cached_key = input.layout_cache_key.clone();
         let cached_lines = input.last_layout.clone();
         let cached_size = input.layout_cache_size;
-        // 共享 Rc<RefCell<...>> 句柄以消除每帧双重 Vec<SourceLayoutMeasurement> 堆克隆，
-        // 即使 GPUI 在极端裁剪路径下跳过 paint 也不会丢失已更新的缓存条目。
+        // By sharing the Rc<RefCell<...>> handle, we can eliminate the need for duplicating the
+        // Vec<SourceLayoutMeasurement> heap each frame. This ensures that even if the GPUI skips
+        // the paint operation during extreme clip paths, the updated cache entries will not be
+        // lost.
         let measurements_ref = Rc::clone(&input.layout_measurements);
         let style = window.text_style();
         let font = style.font();
@@ -353,8 +355,9 @@ impl Element for SourceLineElement {
         }
     }
 
-    /// Paints guides, occurrences, and brackets before selection/find/text so glyphs stay legible.
-    /// 使用与排版相同的字号定位行号，避免滚动、光标和正文各自偏移。
+    /// Use paint guides, offset markers before selecting/finding/text to ensure that glyphs remain
+    /// legible. Use the same font size for line numbers as for the layout, to avoid offsets between
+    /// scrolling, the caret, and the main text.
     fn paint(
         &mut self,
         _id: Option<&GlobalElementId>,

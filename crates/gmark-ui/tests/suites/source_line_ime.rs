@@ -289,8 +289,10 @@ async fn text_input_ime_committed_cancelled_and_finish_failed(cx: &mut TestAppCo
     assert!(recorded.contains(&TextInputEvent::ImeCompositionEnded { committed: true }));
 }
 
-/// 验证 macOS / Wayland `NSTextInputClient` 隐式会话（无 `composition_started`/`composition_ended`）：
-/// 预编辑不污染底层文本，`insertText` 立即提交且不卡死，空预编辑与 `unmarkText` 干净取消并恢复选区。
+/// Verify macOS / Wayland `NSTextInputClient` implicit session (no
+/// `composition_started`/`composition_ended`): Pre-editing does not contaminate the underlying
+/// text. `insertText` is submitted immediately without freezing the system. Empty pre-editing and
+/// `unmarkText` allow for clean cancellation and restoration of the selection.
 #[cfg(not(target_os = "windows"))]
 #[gpui::test]
 async fn implicit_marked_text_ime_commits_and_cancels_without_composition_ended(

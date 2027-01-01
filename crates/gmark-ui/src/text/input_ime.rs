@@ -46,7 +46,7 @@ impl TextInput {
 impl EntityInputHandler for TextInput {
     /// Captures the original selection baseline at native composition start.
     ///
-    /// 强制校验 `focus_handle.is_focused(window)`（`BUG-023`），避免失焦后迟到的系统 IME 回调误改非焦点输入框。
+    /// Force validate `focus_handle.is_focused(window)`(`BUG-023`), to prevent late system IME callbacks after blur, which might accidentally modify non-focus input boxes.
     fn composition_started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.options.read_only || !self.focus_handle.is_focused(window) {
             return;

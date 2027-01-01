@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `gmark_ui::text::font_stack` 字体栈解析与代码块回退链合并回归测试。
+//! `gmark_ui::text::font_stack` Font stack parsing and code block fallback chain merging need to be re-tested.
 
 use gmark_ui::text::{
     ResolvedGpuiFont, resolve_gpui_code_font_stack, resolve_gpui_font_stack,

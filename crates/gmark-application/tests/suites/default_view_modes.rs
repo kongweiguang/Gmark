@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `OpenRouter` 与 `FormatDefaultModes` 默认打开模式解析、安全降级优先及磁盘大小写保留回归测试。
+//! `OpenRouter` and `FormatDefaultModes` default to parsing mode, prioritize security degradation, and retain disk case sensitivity for regression testing.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -125,7 +125,7 @@ fn open_router_resolves_initial_view_from_format_default_modes() -> TestResult {
     };
     assert_eq!(txt_route.plan.initial_view, DocumentViewId::source());
 
-    // 运行期动态更新默认模式立即影响下一次打开，且 SVG 拒绝 live 安全回退 svg-preview。
+    // The default mode of dynamic updates during runtime immediately affects the next opening, and SVG rejects live security fallback svg-preview.
     router.set_default_view_modes(FormatDefaultModes {
         markdown: "preview".into(),
         json: "live".into(),

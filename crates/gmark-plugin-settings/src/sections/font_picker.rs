@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 编辑器字体族与有序回退链管理 UI（chips 排序、异步系统字体选择器、Alias 直匹配与混排实时预览）。
+//! Editor font family and ordered fallback chain management UI (chips ordering, async system font picker, alias direct matching, and mixed-script live preview).
 
 use std::collections::HashSet;
 
@@ -20,7 +20,7 @@ const PICKER_ROW_HEIGHT: f32 = 28.0;
 const PICKER_LIST_MAX_HEIGHT: f32 = 196.0;
 const GENERIC_FONT_FAMILIES: [&str; 3] = ["monospace", "sans-serif", "serif"];
 
-/// 渲染字体族输入行、有序回退链 chips 条、可选系统字体选择器面板与实时混排预览条。
+/// Renders the font family input row, ordered fallback chain chips strip, optional system font picker panel, and live mixed-script preview strip.
 pub(crate) fn render_font_family_section(
     view: &SettingsView,
     label_font: String,

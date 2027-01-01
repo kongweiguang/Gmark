@@ -78,8 +78,8 @@ impl<'a> GraphParser<'a> {
                 }
             };
 
-            // 超出 item_limit 后无法再准入的对象键/数组项直接走零分配 fast-skip，
-            // 仅保留父容器 child_count 统计、语法校验与取消响应。
+            // Object keys/array items that can no longer be admitted beyond item_limit go directly through zero-allocation fast-skip,
+            // keeping only parent container child_count statistics, syntax validation, and cancellation responsiveness.
             match state_kind {
                 (0, allow_end) if !need_key => {
                     self.cursor.skip_whitespace()?;
@@ -149,7 +149,7 @@ impl<'a> GraphParser<'a> {
                     let pos = self.cursor.position();
                     match self.cursor.peek()? {
                         Some(b'{' | b'[') => {
-                            // 同层容器优先级高于标量，仍正常解析该容器。
+                            // Containers at the same depth take priority over scalars, but this container is still parsed normally.
                         }
                         None => return Err(self.invalid(pos, "unexpected end of JSON")),
                         Some(_) => {
@@ -176,7 +176,7 @@ impl<'a> GraphParser<'a> {
                             continue;
                         }
                         Some(b'{' | b'[') => {
-                            // 同层容器优先级高于标量，仍正常解析该容器。
+                            // Containers at the same depth take priority over scalars, but this container is still parsed normally.
                         }
                         None => return Err(self.invalid(pos, "unexpected end of JSON")),
                         Some(_) => {
@@ -400,7 +400,7 @@ impl<'a> GraphParser<'a> {
             self.increment_child_count(&parent.id);
         }
         let depth = parent.as_ref().map_or(0, |parent| parent.depth + 1);
-        // 若当前容器不可能被预算接纳，直接零分配跳过其整棵子树，避免为被丢弃节点构建 Frame 和路径字符串。
+        // If the current container cannot possibly be admitted by the budget, zero-allocation skip its entire subtree, avoiding building Frames and path strings for discarded nodes.
         if !self.can_admit(depth, 0) {
             self.truncated = true;
             return self.skip_container_after_open(kind);
@@ -515,10 +515,10 @@ impl<'a> GraphParser<'a> {
         }
     }
 
-    /// 判断指定 `(depth, kind_rank)` 的候选项目在当前 `item_limit` 预算下是否仍有资格被接纳。
+    /// Determine whether a candidate item of the given `(depth, kind_rank)` still qualifies for admission under the current `item_limit` budget.
     ///
-    /// 因为 `CandidateKey` 按 `(depth, kind_rank, sequence)` 单调递增比较，
-    /// 满额后 `worst_key` 只会单调变小，所以这里返回 `false` 的项目或其子树永无机会进入投影。
+    /// Because `CandidateKey` compares monotonically increasing by `(depth, kind_rank, sequence)`,
+    /// `worst_key` only shrinks monotonically once full, so items returning `false` here or their subtrees never have a chance to enter the projection.
     fn can_admit(&self, depth: usize, kind_rank: u8) -> bool {
         if self.items.len() < self.item_limit {
             return true;
@@ -529,7 +529,7 @@ impl<'a> GraphParser<'a> {
         (depth, kind_rank) < (worst.depth, worst.kind_rank)
     }
 
-    /// 零分配跳过一个完整的 JSON 值并校验语法；返回该值是否为容器（`{` 或 `[`）。
+    /// Zero-allocation skip a complete JSON value while validating syntax; returns whether the value is a container (`{` or `[`).
     fn skip_value_returning_is_container(&mut self) -> Result<Option<bool>, JsonGraphError> {
         self.cursor.skip_whitespace()?;
         let start = self.cursor.position();
@@ -569,7 +569,7 @@ impl<'a> GraphParser<'a> {
         }
     }
 
-    /// 使用迭代状态栈零分配跳过已读取开括号的容器子树，仍完整检查 JSON 语法与取消信号。
+    /// Use an iterative state stack to zero-allocation skip a container subtree whose opening bracket was already read, still fully checking JSON syntax and cancellation signals.
     fn skip_container_after_open(
         &mut self,
         root_kind: ContainerKind,
@@ -673,10 +673,10 @@ impl<'a> GraphParser<'a> {
         Ok(())
     }
 
-    /// 始终只保留预算内最浅、同层最先出现的项目；源码仍完整扫描以验证语法。
+    /// Always keep only the shallowest items within budget that appear first at their depth; the source is still fully scanned to validate syntax.
     fn consider_item(&mut self, depth: usize, item: ProjectedItem) {
-        // 同层优先保留容器卡片，确保被截断图仍有可选择、可聚焦的结构入口；
-        // 标量行随后按源码顺序填充剩余预算。
+        // Prefer keeping container cards at the same depth, ensuring truncated graphs still have selectable, focusable structural entry points;
+        // scalar rows then fill the remaining budget in source order.
         let kind_rank = match &item {
             ProjectedItem::Node(_) => 0,
             ProjectedItem::Field { .. } => 1,

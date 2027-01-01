@@ -4,9 +4,9 @@
 
 use crate::{ScopeHeader, SourceLanguage, extract_scope_headers_for_source, fold_ranges};
 
-/// 为常驻源码文档复用 tree-sitter 语法树与解析器实例的增量会话。
+/// Reuse the incremental session of the tree-sitter syntax tree and parser instance for resident source code documents.
 ///
-/// 该类型只保留领域状态；窗口、任务取消和 UI 投影仍应由调用方管理。
+/// This type only retains the domain state; window management, task cancellation, and UI projection should still be managed by the caller.
 #[derive(Default)]
 pub struct IncrementalFoldParser {
     document_epoch: Option<u64>,
@@ -21,11 +21,11 @@ pub struct IncrementalFoldParser {
     last_parse_incremental: bool,
 }
 
-/// 语义别名：同一棵持久增量 tree-sitter 树同时服务折叠、Sticky Scroll 与符号大纲。
+/// Semantic alias: The same persistent incremental tree-sitter tree can serve functions such as fold, Sticky Scroll, and symbol outline simultaneously.
 pub type IncrementalSyntaxSession = IncrementalFoldParser;
 
 impl IncrementalFoldParser {
-    /// 解析完整文档。相同 epoch 和语言的局部变更会在可用时复用上一棵语法树与解析器。
+    /// Parses the entire document. Local changes made in the same epoch and using the same language can reuse the previous syntax tree and parser when available.
     pub fn parse(
         &mut self,
         document_epoch: u64,
@@ -81,7 +81,7 @@ impl IncrementalFoldParser {
         }
     }
 
-    /// 显式应用字节区间编辑并增量重解析，避免大文档重复扫描公共前后缀。
+    /// Explicitly apply byte-range editing and incremental reparsing to avoid repeated scanning of common prefixes and suffixes in large documents.
     #[cfg(feature = "code-highlight-core")]
     pub fn apply_edit(
         &mut self,
@@ -123,7 +123,7 @@ impl IncrementalFoldParser {
         Some(ranges)
     }
 
-    /// 复用当前已解析的语法树提取符号大纲，避免大文件二次解析。
+    /// Reuse the already parsed syntax tree to extract the symbol outline, avoiding the need for re-parsing large files.
     pub fn extract_symbols(&self, max_symbols: usize) -> Vec<crate::SourceSymbol> {
         let Some(language) = self.language else {
             return Vec::new();
@@ -143,7 +143,7 @@ impl IncrementalFoldParser {
         crate::extract_symbols(language, &self.source, max_symbols)
     }
 
-    /// 解析完整文档并同时投影语义 Sticky Scroll 作用域头，复用同一棵 tree-sitter 语法树。
+    /// Analyze the entire document and simultaneously apply the semantic Sticky Scroll scope header. Reuse the same tree-sitter syntax tree.
     pub fn parse_folds_and_scopes(
         &mut self,
         document_epoch: u64,
@@ -162,13 +162,13 @@ impl IncrementalFoldParser {
         (ranges, headers)
     }
 
-    /// 上一次解析是否实际把旧树作为增量输入传给 tree-sitter。
+    /// Whether the previous parsing actually used the old tree as an incremental input to tree-sitter.
     pub const fn last_parse_was_incremental(&self) -> bool {
         self.last_parse_incremental
     }
 }
 
-/// 复用或重新配置持久 `tree_sitter::Parser`，按字段拆借避免与 `self.source` / `self.tree` 冲突。
+/// Reuse or reconfigure the persistent `tree_sitter::Parser` field. Avoid conflicts with `self.source` / `self.tree` by splitting the fields appropriately.
 #[cfg(feature = "code-highlight-core")]
 fn ensure_parser<'a>(
     parser_slot: &'a mut Option<tree_sitter::Parser>,
@@ -242,7 +242,7 @@ fn point_for_offset(source: &str, offset: usize) -> tree_sitter::Point {
     tree_sitter::Point { row, column }
 }
 
-/// 从起始坐标推进一段替换文本，避免对整份源码重新扫描换行符。
+/// Advance a section of replacement text from the starting coordinate, to avoid re-scans of line wrap in the entire source code.
 #[cfg(feature = "code-highlight-core")]
 fn advance_point(mut point: tree_sitter::Point, text: &str) -> tree_sitter::Point {
     if let Some(last_nl) = text.as_bytes().iter().rposition(|byte| *byte == b'\n') {

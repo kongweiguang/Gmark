@@ -81,7 +81,7 @@ impl FallbackState {
         }
     }
 
-    /// 轻量探测在只读共享期间直接读取样本，不为选择后端提前扫描整个大文件。
+    /// Lightweight detection allows for direct reading of samples during read-only sharing. No pre-scanning of large files is performed in advance.
     fn probe_range(
         &self,
         source: &FileSource,
@@ -125,7 +125,7 @@ impl FileSource {
         Ok(None)
     }
 
-    /// 让可取消的后台扫描先建立安全基线，并在取消时释放临时写入限制。
+    /// Let the cancelable background scanning establish a security baseline, and release any temporary write restrictions when the cancelation occurs.
     pub(crate) fn prepare_verified_read(
         &self,
         cancellation: &crate::SearchCancellation,
@@ -140,7 +140,7 @@ impl FileSource {
         Ok(())
     }
 
-    /// 仅用于持有同一源句柄的有界编码探测，不承诺把样本作为可编辑正文。
+    /// It is used only for bounded encoding detection of sentences that hold the same source handle. It does not promise to treat samples as editable text.
     pub(crate) fn probe_range(&self, start: u64, end: u64) -> Result<Vec<u8>, PagedDocumentError> {
         #[cfg(windows)]
         if let Some(fallback) = &self.fallback {

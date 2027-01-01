@@ -170,12 +170,12 @@ impl DocumentPluginFactory for TypstPluginFactory {
             .map(TypstPaneItemHandle::into_any_item)
     }
 
-    /// 声明本工厂仅支持接管 `FormatId::TYPST` 的共享租约，避免跨格式切换时误建视图。
+    /// It is stated that this factory only supports managing shared leases related to `FormatId::TYPST`. This prevents the creation of unnecessary views during format conversions.
     fn supports_shared_lease(&self, format: &FormatId) -> bool {
         *format == FormatId::TYPST
     }
 
-    /// 基于既有共享 `DocumentLease` 构造 Typst 视图，保留原文档 ID、脏状态与撤销历史。
+    /// Construct a Typst view based on the existing shared `DocumentLease`, while retaining the original document ID, dirty status, and undo history.
     fn create_item_from_shared_lease(
         &self,
         open: DocumentOpenRequest,

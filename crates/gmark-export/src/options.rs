@@ -80,7 +80,7 @@ impl ExportMediaDisplay {
     }
 }
 
-/// Language used for exported resource status badges (`Ready` / `就绪`, etc.).
+/// Language used for exported resource status badges (`Ready`, etc.).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ExportLocale {
     /// Simplified Chinese status badges (historical default).
@@ -146,7 +146,7 @@ pub enum ExportEngine {
 pub struct ExportOptions {
     /// Per-category display policy for standard Markdown media and attachment links.
     pub media_display: ExportMediaDisplay,
-    /// Language used for exported resource status badges (`Ready` / `就绪`, etc.).
+    /// Language used for exported resource status badges (`Ready`, etc.).
     pub locale: ExportLocale,
     /// Optional workspace root bounding safe parent-relative (`..`) local image resolution.
     /// When `None`, all `..` path components are strictly rejected.

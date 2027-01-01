@@ -4,7 +4,7 @@ use super::*;
 use crate::theme::ThemeManager;
 use gpui::TestAppContext;
 
-/// 字号和行数变化时，分隔线两侧都要留出空间，且文本槽不得缩进到数字内。
+/// When the font size and number of lines change, there should be enough space on both sides of the separator line. Additionally, the text slots should not be indented within the numbers.
 #[test]
 fn source_gutter_scales_with_font_and_line_count() {
     use super::super::source_layout::{
@@ -27,7 +27,7 @@ fn source_gutter_scales_with_font_and_line_count() {
     }
 }
 
-/// 分隔线不能挨着正文，否则零间距在各缩进宽度下都会重现。
+/// The separator line cannot be placed next to the main text. Otherwise, zero spacing will occur under all indentation widths.
 #[gpui::test]
 async fn source_separator_leaves_space_before_text(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_global(ThemeManager::default()));

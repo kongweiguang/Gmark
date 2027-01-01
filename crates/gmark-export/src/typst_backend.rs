@@ -167,7 +167,7 @@ pub fn render_typst_doc_pdf_with_shadows(
     render_typst_doc_pdf_with_package_policy(source, root_dir, main_path, shadows, None, cancelled)
 }
 
-/// 导出时显式传递包下载权限，避免绕过桌面设置或修改旧调用的离线默认值。
+/// Explicitly pass package-download permission at export time, never bypassing desktop settings or changing legacy callers' offline default.
 pub fn render_typst_doc_pdf_with_package_policy(
     source: &str,
     root_dir: Option<&Path>,
@@ -207,7 +207,7 @@ pub fn render_typst_doc_png_with_shadows(
     render_typst_doc_png_with_package_policy(source, root_dir, main_path, shadows, None, cancelled)
 }
 
-/// 所有原生图片导出共用预览的包权限和沙箱边界。
+/// All native image exports share the preview's package permission and sandbox boundaries.
 pub fn render_typst_doc_png_with_package_policy(
     source: &str,
     root_dir: Option<&Path>,
@@ -248,7 +248,7 @@ pub fn render_typst_doc_svg_with_shadows(
     render_typst_doc_svg_with_package_policy(source, root_dir, main_path, shadows, None, cancelled)
 }
 
-/// SVG 导出使用同一编译策略，保证与 PDF、PNG 和预览一致。
+/// SVG export uses the same compile strategy, staying consistent with PDF, PNG, and preview.
 pub fn render_typst_doc_svg_with_package_policy(
     source: &str,
     root_dir: Option<&Path>,
@@ -266,7 +266,7 @@ pub fn render_typst_doc_svg_with_package_policy(
         .map_err(|err| anyhow!("failed to export Typst SVG: {err}"))
 }
 
-/// 保持单个编译入口，使所有导出格式共享路径、影子文件和联网策略。
+/// Keep a single compile entry point so all export formats share path, shadow-file, and networking policies.
 fn compile_typst_doc_for_export(
     source: &str,
     root_dir: Option<&Path>,

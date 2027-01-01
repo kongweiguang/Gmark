@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 设置页编辑器字体回退链与系统字体选择器状态操作。
+//! Settings page editor font fallback chain and system font picker state operations.
 //!
-//! 系统字体枚举在后台线程池异步执行，避免阻塞 GPUI 首帧/交互渲染线程；
-//! `has_font_family` 查询按小写字体名记忆化，避免每帧重复穿透 DirectWrite/CoreText。
+//! System font enumeration runs asynchronously on a background thread pool, avoiding blocking the GPUI first-frame/interaction render thread;
+//! `has_font_family` queries are memoized by lowercase font name, avoiding per-frame repeated DirectWrite/CoreText lookups.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -17,8 +17,8 @@ use gpui::{
 use crate::i18n::SettingsI18n;
 use crate::state::SettingsView;
 
-/// 归一化系统已安装字体列表：剔除 Windows 竖排别名（`@` 前缀）、按 ASCII 大小写无关去重
-/// （保留首次出现的大小写写法）并按小写字母序稳定排列，避免选择器出现重复与噪音条目。
+/// Normalizes the system installed font list: strips Windows vertical aliases (`@` prefix), dedupes ASCII case-insensitively
+/// (keeping the first-seen casing) and stably sorts by lowercase name, avoiding duplicate and noisy entries in the picker.
 pub(crate) fn normalize_installed_font_names(names: Vec<String>) -> Vec<SharedString> {
     let mut seen = HashSet::with_capacity(names.len());
     let mut normalized = Vec::with_capacity(names.len());
@@ -35,7 +35,7 @@ pub(crate) fn normalize_installed_font_names(names: Vec<String>) -> Vec<SharedSt
 }
 
 impl SettingsView {
-    /// 异步触发系统已安装字体枚举（单飞），避免在 UI 线程同步阻塞遍历操作系统字体目录。
+    /// Asynchronously triggers system installed font enumeration (single-flight), avoiding synchronously blocking the UI thread walking OS font directories.
     pub(crate) fn ensure_installed_fonts_loaded(&mut self, cx: &mut Context<Self>) {
         if self.installed_fonts_cache.is_some() || self.installed_fonts_loading {
             return;
@@ -59,7 +59,7 @@ impl SettingsView {
         }));
     }
 
-    /// 记忆化查询指定字体族是否存在于系统字体系统中（按 ASCII 小写归一化键缓存）。
+    /// Memoized query of whether the given font family exists in the system font system (cached by ASCII-lowercase normalized key).
     pub(crate) fn has_font_family_cached(
         &self,
         family: &str,
@@ -76,7 +76,7 @@ impl SettingsView {
         exists
     }
 
-    /// 仅供集成测试注入模拟已安装字体列表，避免依赖宿主操作系统字体环境。
+    /// Test-only injection of a mock installed font list for integration tests, avoiding dependence on the host OS font environment.
     #[doc(hidden)]
     pub fn set_installed_fonts_for_test(&mut self, fonts: Vec<SharedString>) {
         self.installed_fonts_loading = false;
@@ -84,7 +84,7 @@ impl SettingsView {
         self.installed_fonts_cache = Some(fonts);
     }
 
-    /// 静默同步字体族输入框文本与当前偏好，防止 `TextInputEvent::Changed` 触发重入写入。
+    /// Silently syncs the font family input text with current preferences, preventing `TextInputEvent::Changed` reentrant writes.
     pub(crate) fn sync_font_family_input_silent(&mut self, cx: &mut Context<Self>) {
         let target = self.preferences.editor_font_family.clone();
         self.font_family_input.update(cx, |input, cx| {
@@ -94,8 +94,8 @@ impl SettingsView {
         });
     }
 
-    /// 将结构化字体栈写回偏好并静默同步输入框；超出 256 字符上限时写入警示提示，
-    /// 值未变化且未发生截断时跳过落盘避免多余修订号递增。
+    /// Writes the structured font stack back to preferences and silently syncs the input; when exceeding the 256-char cap, emits a warning notice,
+    /// and skips persistence when the value is unchanged and no truncation occurred, avoiding needless revision increments.
     pub(crate) fn apply_font_stack(&mut self, stack: EditorFontStack, cx: &mut Context<Self>) {
         let next = stack.to_config_string();
         let truncated = stack.entries().len() > EditorFontStack::parse(&next).entries().len();
@@ -112,7 +112,7 @@ impl SettingsView {
         self.sync_font_family_input_silent(cx);
     }
 
-    /// 向当前字体回退链末尾追加字体族（自动清理引号与控制字符并按大小写无关去重）。
+    /// Appends a font family to the end of the current fallback chain (auto-strips quotes/control characters and dedupes case-insensitively).
     #[cfg(test)]
     pub(crate) fn append_font_to_stack(&mut self, family: &str, cx: &mut Context<Self>) {
         let mut entries = EditorFontStack::parse(&self.preferences.editor_font_family)
@@ -122,9 +122,9 @@ impl SettingsView {
         self.apply_font_stack(EditorFontStack::from_entries(entries), cx);
     }
 
-    /// 切换指定字体在回退链中的选中状态：已存在（大小写无关）则移除，否则追加至末尾。
+    /// Toggles the given font's presence in the fallback chain: removes it if present (case-insensitive), otherwise appends it at the end.
     ///
-    /// 使用 `from_entries` 构造单条目，避免包含逗号的字体族名被误拆分为多段。
+    /// Uses `from_entries` to construct a single entry, avoiding font family names containing commas being wrongly split into segments.
     pub(crate) fn toggle_font_in_stack(&mut self, family: &str, cx: &mut Context<Self>) {
         let normalized_target = EditorFontStack::from_entries([family]);
         let Some(target) = normalized_target.entries().first() else {
@@ -144,7 +144,7 @@ impl SettingsView {
         self.apply_font_stack(EditorFontStack::from_entries(entries), cx);
     }
 
-    /// 按索引移除字体回退链中的指定条目；越界索引直接忽略。
+    /// Removes the fallback chain entry at the given index; out-of-range indices are ignored.
     pub(crate) fn remove_font_from_stack(&mut self, index: usize, cx: &mut Context<Self>) {
         let mut entries = EditorFontStack::parse(&self.preferences.editor_font_family)
             .entries()
@@ -156,7 +156,7 @@ impl SettingsView {
         self.apply_font_stack(EditorFontStack::from_entries(entries), cx);
     }
 
-    /// 按相对偏移移动字体回退链中的指定条目；越界或原地移动直接忽略。
+    /// Moves the fallback chain entry at the given index by a relative offset; out-of-range or no-op moves are ignored.
     pub(crate) fn move_font_in_stack(
         &mut self,
         index: usize,
@@ -179,12 +179,12 @@ impl SettingsView {
         self.apply_font_stack(EditorFontStack::from_entries(entries), cx);
     }
 
-    /// 清空字体回退链，恢复为跟随系统默认字体。
+    /// Clears the font fallback chain, restoring the system default font behavior.
     pub(crate) fn clear_font_stack(&mut self, cx: &mut Context<Self>) {
         self.apply_font_stack(EditorFontStack::default(), cx);
     }
 
-    /// 内部无通知清理字体选择器瞬态状态，供换页、外部同步与互斥浮层复用。
+    /// Internal notification-free cleanup of font picker transient state, reused by page switches, external sync, and mutually exclusive overlays.
     pub(crate) fn reset_font_picker_state(&mut self, cx: &mut Context<Self>) {
         if self.font_picker_open || !self.font_picker_query.is_empty() {
             self.font_picker_open = false;
@@ -195,7 +195,7 @@ impl SettingsView {
         }
     }
 
-    /// 展开或收起系统字体选择器面板；展开时异步触发字体列表加载并互斥关闭下拉浮层。
+    /// Expands or collapses the system font picker panel; expanding asynchronously triggers font list loading and mutually-exclusively closes dropdown overlays.
     pub(crate) fn toggle_font_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.font_picker_open {
             self.close_font_picker(cx);
@@ -215,7 +215,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// 收起系统字体选择器面板并重置搜索词。
+    /// Collapses the system font picker panel and resets the search query.
     pub(crate) fn close_font_picker(&mut self, cx: &mut Context<Self>) {
         if self.font_picker_open {
             self.reset_font_picker_state(cx);

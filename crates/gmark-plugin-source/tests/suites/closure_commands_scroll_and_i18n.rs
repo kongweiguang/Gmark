@@ -417,8 +417,10 @@ fn source_plugin_bilingual_localization_and_language_labels(cx: &mut TestAppCont
     });
 }
 
-/// Source 保存遇到磁盘身份变化时，冲突流程接管后不得保留原始英文错误条，
-/// 必须转入外部冲突状态并保留本地化提示与恢复入口。
+/// When the source file is saved and there is a change in the disk identity, the conflict handling
+/// process will take over. In this case, the original English error messages cannot be retained.
+/// Instead, the system must switch to an external conflict handling state, while retaining the
+/// localized error messages and recovery points.
 #[gpui::test]
 fn source_save_external_conflict_suppresses_raw_error_banner(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -503,8 +505,10 @@ fn source_save_external_conflict_suppresses_raw_error_banner(cx: &mut TestAppCon
     });
 }
 
-/// Source 真实保存命令遇到磁盘身份变化时，外部冲突流程是唯一反馈所有者：
-/// 只产生一条 Warning 提示和一个冲突弹窗，不得再追加重复的 Error 提示。
+/// When the "Source" field indicates that the saving command encountered changes in the disk
+/// identity, the external conflict process will trigger a notification to the owner. This involves
+/// only one warning message and a conflict dialog box. No additional error messages should be
+/// displayed.
 #[gpui::test]
 fn source_save_command_conflict_emits_single_notice_and_modal(cx: &mut TestAppContext) {
     init_test_app(cx);

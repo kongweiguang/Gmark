@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 同目录临时文件的持久化辅助函数。
+//! Persistence helpers based on same-directory temporary files.
 
 use std::{
     fs::{self, OpenOptions},
@@ -10,12 +10,12 @@ use std::{
 
 use anyhow::{Context as _, Result, bail};
 
-/// 将内容写入目标所在文件系统后替换目标，避免暴露半写入的配置文件。
+/// Writes content into the target's file system, then replaces the target, avoiding half-written config files being exposed.
 pub(crate) fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
     atomic_write_with_mode(path, contents, None)
 }
 
-/// 将敏感状态文件原子写入并固定为 Unix `0600`。
+/// Atomically writes a sensitive state file pinned to Unix `0600` permissions.
 pub(crate) fn atomic_write_private(path: &Path, contents: &[u8]) -> Result<()> {
     atomic_write_with_mode(path, contents, Some(0o600))
 }
@@ -30,7 +30,7 @@ fn atomic_write_with_mode(path: &Path, contents: &[u8], mode: Option<u32>) -> Re
         .unwrap_or_else(|| Path::new("."));
     let temporary = temporary_path(parent);
     let permissions = match fs::symlink_metadata(path) {
-        // 使用 FileType::is_symlink() 覆盖符号链接与 NTFS junction，放行 OneDrive/iCloud 云占位文件。
+        // Use FileType::is_symlink() to cover symlinks and NTFS junctions while letting OneDrive/iCloud cloud placeholder files through.
         Ok(metadata) if metadata.file_type().is_symlink() => {
             bail!(
                 "atomic write target '{}' must not be a symbolic link",

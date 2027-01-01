@@ -21,7 +21,7 @@ use crate::fingerprint_resident_file;
 const MAX_EDITS_BEFORE_COMPACTION: usize = 256;
 const COMPACTION_OVERHEAD_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Resident 文本的独立 Base + 最小 UTF-8 patch journal。
+/// Standalone Base + minimal UTF-8 patch journal for Resident text.
 #[derive(Debug)]
 pub struct ResidentRecoveryJournal {
     document_id: String,
@@ -108,7 +108,7 @@ impl ResidentRecoveryJournal {
         }
     }
 
-    /// 绑定规范文档格式标识（如 `"json_lines"`），使未命名及已保存多格式文档崩溃重启后恢复为原插件视图。
+    /// Bind a canonical document format identifier (e.g. `"json_lines"`), so untitled and saved multi-format documents recover into their original plugin view after a crash restart.
     #[must_use]
     pub fn with_format_id(mut self, format_id: impl Into<String>) -> Self {
         let trimmed = format_id.into();
@@ -118,28 +118,28 @@ impl ResidentRecoveryJournal {
         self
     }
 
-    /// 返回当前恢复日志记录的规范文档格式标识（旧日志为 `None`）。
+    /// Return the canonical document format identifier recorded by this recovery journal (`None` for legacy journals).
     #[must_use]
     pub fn format_id(&self) -> Option<&str> {
         self.format_id.as_deref()
     }
 
-    /// 绑定源码语法语言标识，将空白字符串归一为 `None` 避免写出无意义字段。
+    /// Bind the source syntax language identifier, normalizing blank strings to `None` to avoid writing meaningless fields.
     #[must_use]
     pub fn with_source_language(mut self, source_language: Option<String>) -> Self {
         self.source_language = normalize_optional_metadata(source_language);
         self
     }
 
-    /// 返回当前恢复日志记录的源码语法语言标识（未设置或旧日志为 `None`）。
+    /// Return the source syntax language identifier recorded by this recovery journal (`None` if unset or from a legacy journal).
     #[must_use]
     pub fn source_language(&self) -> Option<&str> {
         self.source_language.as_deref()
     }
 
-    /// 在格式/语言重绑时同步恢复元数据：干净且未建档时仅更新内存避免产生空文件；
-    /// 已建档或存在未保存修改时先原子写出新的压缩 Base 帧，再提交内存字段以保证失败可重试。
-    // 原因: 与 record_formatted_with_affinities 保持一致，避免新增一次性参数结构体；删除条件: 恢复快照接口统一重构时收敛为参数对象。
+    /// Sync recovery metadata on format/language rebinding: when clean and not yet journaled, update memory only to avoid an empty file;
+    /// when already journaled or with unsaved changes, atomically write a new compacted Base frame first and then commit in-memory fields so failures remain retryable.
+    // Reason: stay consistent with record_formatted_with_affinities instead of introducing a one-off parameter struct; remove when the recovery snapshot interface is unified into a parameter object.
     #[allow(clippy::too_many_arguments)]
     pub fn rebind_format_snapshot(
         &mut self,
@@ -185,8 +185,8 @@ impl ResidentRecoveryJournal {
         Ok(false)
     }
 
-    /// 立即写出当前 base 帧并标记已初始化，用于在自动合并前保留独立可重放的恢复副本；
-    /// 普通恢复日志仍延后到首次真实变更写入，避免打开即产生空文件。
+    /// Immediately write the current base frame and mark initialized, so an independent replayable recovery copy exists before auto-merge;
+    /// ordinary recovery journals still defer writing until the first real change, avoiding empty files on open.
     pub fn persist_initial_base(&mut self) -> Result<(), ResidentRecoveryError> {
         if !self.initialized {
             self.write_base()?;
@@ -377,7 +377,7 @@ impl ResidentRecoveryJournal {
         )
     }
 
-    /// 统一编码并原子写出 Base 帧，确保常规建档、压缩与格式重绑失败时不会破坏内存基线。
+    /// Encode uniformly and atomically write the Base frame, so failures during initial journaling, compaction, or format rebinding cannot corrupt the in-memory baseline.
     fn write_base_snapshot(
         &self,
         format_id: Option<String>,
@@ -466,7 +466,7 @@ impl RecoveryBackend for ResidentRecoveryJournal {
     }
 }
 
-/// 去除可选恢复元数据首尾空白，并将空白串折叠为 `None` 以维持与旧日志兼容的紧凑 schema。
+/// Trim surrounding whitespace from optional recovery metadata and collapse blank strings to `None`, keeping the compact schema compatible with legacy journals.
 fn normalize_optional_metadata(value: Option<String>) -> Option<String> {
     value.and_then(|raw| {
         let trimmed = raw.trim();

@@ -23,8 +23,9 @@ use super::layout_geometry::{
 
 /// Continuous vertical virtualized layout and scroll state for compiled Typst pages.
 ///
-/// 底层前缀和、总高、对数时间命中测试与可见页裁剪统一委托给 `gmark_ui::paged_canvas::PagedLayout`，
-/// 缩放变化无需重算整表偏移。
+/// The tasks of bottom prefix calculation, total height determination, logarithmic time hit
+/// testing, and visible page clipping are all delegated to `gmark_ui::paged_canvas::PagedLayout`.
+/// There is no need to recalculate the table offset due to scaling changes.
 #[derive(Clone, Debug)]
 pub struct TypstPreviewLayout {
     pages: Vec<TypstPageMeta>,

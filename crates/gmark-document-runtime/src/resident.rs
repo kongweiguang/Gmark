@@ -18,7 +18,7 @@ use regex::RegexBuilder;
 
 const HISTORY_LIMIT: usize = 1_024;
 
-/// 当前保存基线通常共享 Rope；只有后台保存了旧 revision 时才保留独立文本。
+/// The current save baseline usually shares the Rope; only when a background save wrote an older revision is independent text retained.
 #[derive(Clone)]
 enum PersistedContent {
     Snapshot(gmark_document::DocumentSnapshot),
@@ -26,8 +26,8 @@ enum PersistedContent {
 }
 
 impl PersistedContent {
-    /// 快照基线使用 SourceDocument 的状态令牌、结构计数与轻量校验和快速排除，
-    /// 仅轻量指标相等但状态不同才精确比较；独立文本基线直接按长度与字节比较。
+    /// Snapshot baselines use the SourceDocument state token, structure counts, and lightweight checksum for fast rejection,
+    /// falling back to exact comparison only when lightweight metrics are equal but state differs; standalone text baselines compare directly by length and bytes.
     fn matches(&self, document: &SourceDocument) -> bool {
         match self {
             Self::Snapshot(snapshot) => document.content_matches_snapshot(snapshot),
@@ -36,8 +36,8 @@ impl PersistedContent {
     }
 }
 
-/// 普通文件的 Rope 后端。selection 与正文 history 由共享 Controller 协调，
-/// 磁盘身份只用于冲突检测；行索引与结构统计由 SourceDocument 增量维护。
+/// Rope backend for ordinary files. Selection and body history are coordinated by the shared Controller,
+/// disk identity is only used for conflict detection, and line indexing plus structure statistics are incrementally maintained by SourceDocument.
 #[derive(Clone)]
 pub struct ResidentDocument {
     document: SourceDocument,
@@ -55,7 +55,7 @@ impl ResidentDocument {
         )
     }
 
-    /// 接管已构造的 SourceDocument 时不再物化全文，直接把同一快照作为持久化基线。
+    /// Taking over an already-constructed SourceDocument does not materialize the full text again; the same snapshot directly serves as the persisted baseline.
     pub fn from_source_document(
         document: SourceDocument,
         encoding: TextEncoding,
@@ -78,8 +78,8 @@ impl ResidentDocument {
         &mut self.document
     }
 
-    /// 保留 Markdown controller 的兼容入口；SourceDocument 已随每次事务/撤销增量维护指标，
-    /// 因此这里不再重建整份行数组或重扫正文。
+    /// Compatibility entry kept for the Markdown controller; SourceDocument already maintains metrics incrementally with each transaction/undo,
+    /// so this no longer rebuilds the whole line array or rescans the body.
     pub fn refresh_source_state(&mut self) {}
 
     pub fn revision(&self) -> u64 {
@@ -113,7 +113,7 @@ impl ResidentDocument {
         self.document.is_empty()
     }
 
-    /// 判断当前正文是否仍与持久化基线相等；快路径避免为每次撤销/重做扫描全文。
+    /// Whether the current body still equals the persisted baseline; the fast path avoids scanning the full text on every undo/redo.
     pub fn is_pristine(&self) -> bool {
         self.persisted_content.matches(&self.document)
     }
@@ -126,13 +126,13 @@ impl ResidentDocument {
         self.persisted_content = PersistedContent::Snapshot(snapshot);
     }
 
-    /// 外部文本基线沿用既有精确比较，长文只在长度相同时比较字节，不新增第二摘要或公共接口。
+    /// External text baselines keep the existing exact comparison: long texts compare bytes only when lengths match, adding no second digest or public interface.
     pub fn mark_persisted_text(&mut self, text: impl Into<Arc<str>>) {
         self.persisted_content = PersistedContent::Materialized(text.into());
     }
 
-    /// 返回当前持久化基线的低拷贝视图，供外部变化检测在锁外生成差异/合并输入；
-    /// Rope 快照共享底层块，Materialized 只克隆 Arc，避免为每次外部事件复制整文。
+    /// Return a low-copy view of the current persisted baseline so external-change detection can generate diff/merge inputs outside the lock;
+    /// Rope snapshots share underlying chunks and Materialized only clones an Arc, avoiding copying the full text per external event.
     pub fn baseline_content(&self) -> crate::DocumentBaselineSnapshot {
         match &self.persisted_content {
             PersistedContent::Snapshot(snapshot) => {
@@ -144,34 +144,34 @@ impl ResidentDocument {
         }
     }
 
-    /// 仅同步磁盘文件身份基线（时间戳/同内容重写），不改动正文或持久化内容快照；
-    /// 供外部变化忽略路径保持后续保存身份检查与已观测文件一致。
+    /// Sync only the disk file identity baseline (timestamp/same-content rewrite) without touching body or persisted content snapshot;
+    /// used by the external-change-ignored path so later save identity checks stay consistent with the observed file.
     pub fn set_source_identity(&mut self, identity: FileIdentity) {
         self.source_identity = identity;
     }
 
-    /// 返回逻辑行数；由 Rope 行摘要直接计算，不维护额外的整份行数组。
+    /// Return the logical line count; computed directly from the Rope line summary without maintaining a separate whole line array.
     pub fn line_count(&self) -> u64 {
         self.document.line_count()
     }
 
-    /// 返回增量维护的结构符号数，供会话 profile 与统计读取。
+    /// Return the incrementally maintained structural-unit count for the session profile and statistics.
     pub fn structural_units(&self) -> u64 {
         self.document.structural_units()
     }
 
-    /// 通过安全行接口查询逻辑行范围，保留行尾换行与末尾空行哨兵。
+    /// Query a logical line range through the safe line interface, keeping trailing newlines and the end-of-file empty-line sentinel.
     pub fn line_range(&self, line: u64) -> Option<Range<u64>> {
         self.document.line_range(line)
     }
 
-    /// 将合法字节偏移映射到逻辑行，文件尾偏移归入最后一行并与 Paged 语义一致。
+    /// Map a valid byte offset to a logical line; an end-of-file offset belongs to the last line, consistent with Paged semantics.
     pub fn line_for_offset(&self, offset: u64) -> Option<u64> {
         self.document.line_for_offset(offset)
     }
 
-    /// 读取原始字节范围，与 Paged 后端一致允许切在 UTF-8 字符内部；视口与范围导出
-    /// 后续自行裁剪不完整码点。真实编辑边界的字符校验仍由 apply_edits 保留。
+    /// Read a raw byte range; consistent with the Paged backend this may cut inside UTF-8 characters, and viewport/range export
+    /// callers trim incomplete codepoints themselves. Character validation of real edit boundaries remains in apply_edits.
     pub fn read_range(&self, range: Range<u64>) -> Result<Vec<u8>, PagedDocumentError> {
         let len = self.len();
         if range.start > range.end || range.end > len {
@@ -295,7 +295,7 @@ impl ResidentDocument {
             .collect())
     }
 
-    /// 单步替换作为普通事务提交，自动结束任何先前的连续输入分组。
+    /// A single-step replacement commits as an ordinary transaction, automatically ending any prior continuous-typing group.
     pub fn replace_text(
         &mut self,
         range: Range<u64>,
@@ -329,7 +329,7 @@ impl ResidentDocument {
             .map_err(|error| error.to_string())
     }
 
-    /// 应用 Controller 标记的输入组并同步行指标，保持 Resident 与 Paged 撤销边界一致。
+    /// Apply a Controller-marked typing group and sync line metrics, keeping Resident and Paged undo boundaries consistent.
     pub fn apply_typing_transaction(
         &mut self,
         transaction: &Transaction,
@@ -343,12 +343,12 @@ impl ResidentDocument {
         .map_err(|error| error.to_string())
     }
 
-    /// 撤销只需回退 Rope 历史；行与结构统计已由 SourceDocument 同步维护，不再整篇重建。
+    /// Undo only rolls back Rope history; line and structure statistics are maintained in sync by SourceDocument and are no longer rebuilt wholesale.
     pub fn undo(&mut self) -> bool {
         matches!(self.document.undo(), Ok(Some(_)))
     }
 
-    /// 重做沿用与撤销相同的增量指标契约，避免历史操作退化为全文扫描。
+    /// Redo follows the same incremental-metrics contract as undo, so history operations never degrade into full-text scans.
     pub fn redo(&mut self) -> bool {
         matches!(self.document.redo(), Ok(Some(_)))
     }
@@ -381,7 +381,7 @@ impl ResidentDocument {
         Ok(())
     }
 
-    /// 通过统一的流式原子替换入口落盘（含取消检查、写前/替换前身份复核与 Windows ReplaceFileW 重试）。
+    /// Persist through the unified streaming atomic-replacement entry (with cancellation checks, pre-write/pre-replace identity revalidation, and Windows ReplaceFileW retry).
     pub fn save_atomic_cancellable(
         &mut self,
         path: impl AsRef<Path>,
@@ -418,7 +418,7 @@ impl ResidentDocument {
         Ok(())
     }
 
-    /// 原子导出指定字节范围，复用流式原子替换与平台重试策略。
+    /// Atomically export the specified byte range, reusing streaming atomic replacement and platform retry strategy.
     pub fn save_range_atomic_cancellable(
         &self,
         range: Range<u64>,
@@ -444,7 +444,7 @@ impl ResidentDocument {
         Ok(())
     }
 
-    /// 原子保存编码副本并返回落盘身份，不修改当前会话身份与保存基线。
+    /// Atomically save an encoded copy and return the on-disk identity, without modifying the current session identity or save baseline.
     pub fn save_copy_atomic_cancellable(
         &self,
         path: impl AsRef<Path>,
@@ -468,8 +468,8 @@ impl ResidentDocument {
         })
     }
 
-    /// 把源码编辑交给 SourceDocument 统一维护版本、历史、轻量校验和与结构统计；
-    /// Resident 只保留错误映射，不再在每次编辑后重建行数组。
+    /// Hand source edits to SourceDocument, which uniformly maintains versioning, history, lightweight checksums, and structure statistics;
+    /// Resident keeps only error mapping and no longer rebuilds the line array after every edit.
     fn apply_edits(
         &mut self,
         base_revision: u64,
@@ -551,8 +551,8 @@ impl ResidentDocument {
         }))
     }
 
-    /// 以 `TextEncoding` 作为唯一 BOM 权威输出编码字节：先剥离正文前导 UTF-8 BOM，
-    /// 再仅按目标编码追加一次 BOM，避免编码切换后残留 BOM、UTF-16 双 BOM 或 Legacy 转码失败。
+    /// Emit encoded bytes with `TextEncoding` as the single BOM authority: strip the body's leading UTF-8 BOM first,
+    /// then append the BOM exactly once per the target encoding, avoiding leftover BOMs after encoding switches, double UTF-16 BOMs, or Legacy transcoding failures.
     pub fn encoded_bytes(&self) -> Result<Vec<u8>, PagedDocumentError> {
         let utf8 = self.document.serialized_bytes();
         let body = strip_leading_utf8_bom_bytes(&utf8);
@@ -605,7 +605,7 @@ impl ResidentDocument {
     }
 }
 
-/// 剥离前导 UTF-8 BOM 序列，使 `TextEncoding` 成为序列化输出 BOM 的唯一来源。
+/// Strip leading UTF-8 BOM sequences so `TextEncoding` is the single source of serialized output BOMs.
 fn strip_leading_utf8_bom_bytes(mut bytes: &[u8]) -> &[u8] {
     while let Some(rest) = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]) {
         bytes = rest;

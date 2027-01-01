@@ -4,7 +4,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use super::*;
 
-/// 文件系统边界上的工作区会话 store。
+/// Workspace session store on the file system boundary.
 #[derive(Clone, Debug)]
 pub struct WorkspaceSessionStore {
     dirs: AppDirs,
@@ -12,7 +12,7 @@ pub struct WorkspaceSessionStore {
 
 static REGISTRY_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-/// 序列化进程内所有 registry 写事务；中毒后保留锁内数据并继续提供可恢复的互斥。
+/// Serializes all registry write transactions in this process; after poisoning, keeps the locked data and continues providing recoverable mutual exclusion.
 fn registry_io_lock() -> MutexGuard<'static, ()> {
     REGISTRY_IO_LOCK
         .get_or_init(|| Mutex::new(()))
@@ -21,24 +21,24 @@ fn registry_io_lock() -> MutexGuard<'static, ()> {
 }
 
 impl WorkspaceSessionStore {
-    /// 为显式配置目录构造 store。
+    /// Constructs a store for an explicit config directory.
     #[must_use]
     pub fn new(dirs: AppDirs) -> Self {
         Self { dirs }
     }
 
-    /// 为系统配置目录构造 store。
+    /// Constructs a store for the system config directory.
     pub fn from_system() -> Result<Self> {
         Ok(Self::new(AppDirs::from_system()?))
     }
 
-    /// 返回关联的配置目录。
+    /// Returns the associated config directory.
     #[must_use]
     pub fn dirs(&self) -> &AppDirs {
         &self.dirs
     }
 
-    /// 读取并归一化 registry 中的所有会话。
+    /// Reads and normalizes all sessions in the registry.
     pub fn read(&self) -> Result<Vec<WorkspaceSession>> {
         self.dirs.validate_state_root()?;
         let path = self.dirs.workspace_session_file();
@@ -70,15 +70,15 @@ impl WorkspaceSessionStore {
             .map(|registry| registry.windows)
     }
 
-    /// 追加或替换一个窗口会话，并串行化完整的读改写事务。
+    /// Appends or replaces one window session, serializing the full read-modify-write transaction.
     pub fn upsert(&self, session: &WorkspaceSession) -> Result<()> {
         self.upsert_if_current(session, || true)?;
         Ok(())
     }
 
-    /// 持锁复核调用方修订；过期快照在读取磁盘前退出，返回 `Ok(false)`。
+    /// Re-checks the caller's revision under the lock; stale snapshots bail out before touching disk, returning `Ok(false)`.
     ///
-    /// `is_current` 在写锁内执行，且不得重新进入当前 store 的写方法。
+    /// `is_current` runs inside the write lock and must not re-enter this store's write methods.
     pub fn upsert_if_current(
         &self,
         session: &WorkspaceSession,
@@ -92,7 +92,7 @@ impl WorkspaceSessionStore {
         Ok(true)
     }
 
-    /// 执行 upsert 事务；调用方必须已持有 [`REGISTRY_IO_LOCK`]。
+    /// Executes the upsert transaction; the caller must already hold [`REGISTRY_IO_LOCK`].
     fn upsert_locked(&self, session: &WorkspaceSession) -> Result<()> {
         let mut registry = self.load_registry_for_update()?;
         registry.windows.retain(|window| window.id != session.id);
@@ -107,20 +107,20 @@ impl WorkspaceSessionStore {
         self.write_registry(&registry)
     }
 
-    /// 移除一个窗口会话，保留既有调用入口。
+    /// Removes one window session, preserving the existing call entry.
     pub fn remove(&self, id: uuid::Uuid) -> Result<()> {
         self.remove_window(id)
     }
 
-    /// 移除一个窗口会话，并串行化完整的读改写事务。
+    /// Removes one window session, serializing the full read-modify-write transaction.
     pub fn remove_window(&self, id: uuid::Uuid) -> Result<()> {
         self.remove_window_if_current(id, || true)?;
         Ok(())
     }
 
-    /// 持锁复核调用方修订；过期删除在读取磁盘前退出，返回 `Ok(false)`。
+    /// Re-checks the caller's revision under the lock; stale deletions bail out before touching disk, returning `Ok(false)`.
     ///
-    /// `is_current` 在写锁内执行，且不得重新进入当前 store 的写方法。
+    /// `is_current` runs inside the write lock and must not re-enter this store's write methods.
     pub fn remove_window_if_current(
         &self,
         id: uuid::Uuid,
@@ -134,14 +134,14 @@ impl WorkspaceSessionStore {
         Ok(true)
     }
 
-    /// 执行窗口删除事务；调用方必须已持有 [`REGISTRY_IO_LOCK`]。
+    /// Executes the window removal transaction; the caller must already hold [`REGISTRY_IO_LOCK`].
     fn remove_window_locked(&self, id: uuid::Uuid) -> Result<()> {
         let mut registry = self.load_registry_for_update()?;
         registry.windows.retain(|window| window.id != id);
         self.write_registry(&registry)
     }
 
-    /// 从所有窗口会话移除一组文件路径，并在同一写锁内修复活动标签。
+    /// Removes a set of file paths from all window sessions, repairing active tabs under the same write lock.
     pub fn remove_paths(&self, paths: &[PathBuf]) -> Result<()> {
         if paths.is_empty() {
             return Ok(());
@@ -194,22 +194,22 @@ impl WorkspaceSessionStore {
     }
 }
 
-/// 读取系统配置目录中的工作区会话。
+/// Reads the workspace sessions in the system config directory.
 pub fn read_workspace_sessions() -> Result<Vec<WorkspaceSession>> {
     WorkspaceSessionStore::from_system()?.read()
 }
 
-/// 在系统配置目录中追加或替换工作区会话。
+/// Appends or replaces a workspace session in the system config directory.
 pub fn upsert_workspace_session(session: &WorkspaceSession) -> Result<()> {
     WorkspaceSessionStore::from_system()?.upsert(session)
 }
 
-/// 从系统配置目录中移除一个窗口会话。
+/// Removes one window session from the system config directory.
 pub fn remove_workspace_session(id: uuid::Uuid) -> Result<()> {
     WorkspaceSessionStore::from_system()?.remove(id)
 }
 
-/// 从系统配置目录所有会话中移除路径。
+/// Removes paths from all sessions in the system config directory.
 pub fn remove_paths_from_workspace_sessions(paths: &[PathBuf]) -> Result<()> {
     WorkspaceSessionStore::from_system()?.remove_paths(paths)
 }

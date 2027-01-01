@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-/// 与 UI 框架无关的半开源码 byte range `[start, end)`。
+/// Source code that has nothing to do with the UI framework. It is a semi-open-source code, byte range `[start, end)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ByteRange {
     start: u64,
@@ -10,7 +10,7 @@ pub struct ByteRange {
 }
 
 impl ByteRange {
-    /// 创建一个有序 byte range。UTF-8 边界需要通过 [`Self::validate_for`] 验证。
+    /// Create an ordered byte range. The UTF-8 boundary needs to be verified through [`Self::validate_for`].
     pub fn new(start: u64, end: u64) -> Result<Self, ByteRangeError> {
         if start > end {
             return Err(ByteRangeError::Reversed { start, end });
@@ -18,7 +18,7 @@ impl ByteRange {
         Ok(Self { start, end })
     }
 
-    /// 以已知源码的 byte offset 创建并验证 range。
+    /// Create and verify the range using the known source code's byte offset.
     pub fn from_source_offsets(
         source: &str,
         start: usize,
@@ -31,22 +31,22 @@ impl ByteRange {
         Ok(range)
     }
 
-    /// 起始 byte offset。
+    /// The starting byte offset.
     pub const fn start(self) -> u64 {
         self.start
     }
 
-    /// 结束 byte offset（不包含）。
+    /// End byte offset (do not include).
     pub const fn end(self) -> u64 {
         self.end
     }
 
-    /// range 是否为空。
+    /// Check if the range is empty.
     pub const fn is_empty(self) -> bool {
         self.start == self.end
     }
 
-    /// 检查 range 是否落在源码内且两端都处于 UTF-8 字符边界。
+    /// Check whether the range falls within the source code, and that both ends of the range are within the UTF-8 character boundaries.
     pub fn validate_for(self, source: &str) -> Result<(), ByteRangeError> {
         let source_len = u64::try_from(source.len()).map_err(|_| ByteRangeError::PlatformLimit)?;
         if self.end > source_len {
@@ -68,7 +68,7 @@ impl ByteRange {
         Ok(())
     }
 
-    /// 从已验证范围取得源码片段。
+    /// Obtain a segment of the source code from the verified range.
     pub fn slice(self, source: &str) -> Result<&str, ByteRangeError> {
         self.validate_for(source)?;
         let start = usize::try_from(self.start).map_err(|_| ByteRangeError::PlatformLimit)?;
@@ -79,7 +79,7 @@ impl ByteRange {
     }
 }
 
-/// 无法把外部 byte offset 安全投影到 UTF-8 源码时的错误。
+/// An error occurs when it is not possible to safely project the external byte offset into the UTF-8 source code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ByteRangeError {
     Reversed {

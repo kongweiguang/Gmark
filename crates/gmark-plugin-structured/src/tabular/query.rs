@@ -385,9 +385,9 @@ impl TabularModel {
             if candidate_rows.is_empty() {
                 rows = Some(candidate_rows);
             } else {
-                // 单次按列批量顺序读取并预构建 SortKey（Schwartzian 变换），
-                // 将原有的 N 次随机 read_records + O(N log N) 次 to_lowercase/f64 解析
-                // 收敛为 1 次顺序扫描 + 每行最多 1 次预处理。
+                // Batch-read by column sequentially once and pre-build SortKeys (Schwartzian transform),
+                // reducing N random read_records calls plus O(N log N) to_lowercase/f64 parses
+                // to a single sequential scan plus at most one preprocessing step per row.
                 let mut col_values: Vec<String> = index
                     .read_records_columns(0, total_records as usize, column..column + 1)
                     .map(|records| {
@@ -430,13 +430,13 @@ impl TabularModel {
     }
 }
 
-/// 预计算的排序键（Schwartzian 变换），保证与 [`compare_cell_values`] 严格等价的全序语义。
+/// Precomputed sort keys (Schwartzian transform) guaranteeing total-order semantics strictly equivalent to [`compare_cell_values`].
 enum SortKey {
     Number {
         value: f64,
         raw: String,
     },
-    /// 仅当原始文本包含非 ASCII 或大写字母时才物化 `lowered`，避免纯小写 ASCII 额外分配。
+    /// Only materialize `lowered` when the raw text contains non-ASCII or uppercase letters, avoiding extra allocation for pure lowercase ASCII.
     Text {
         lowered: Option<String>,
         raw: String,

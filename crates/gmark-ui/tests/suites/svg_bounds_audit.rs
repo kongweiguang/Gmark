@@ -1,8 +1,9 @@
 // @author kongweiguang
 
-//! 自动化 SVG 图标几何边界审计测试：
-//! 遍历 `assets/icon/**/*.svg`，解析全部矢量图元（`path`/`rect`/`circle`/`ellipse`/`line`/`polyline`/`polygon`）
-//! 及描边半宽，验证所有图元均严格落在 `viewBox` 内且四边安全边距 >= `0.8`（相对 24×24 坐标系）。
+//! Automated SVG icon geometry boundary audit test: Iterates through `assets/icon/**/*.svg`, parses
+//! all vector elements (`path`/`rect`/`circle`/`ellipse`/`line`/`polyline`/`polygon`), and
+//! calculates the stroke width. Verifies that all elements strictly fall within `viewBox`, and that
+//! the safe margins on all four sides are >= `0.8` (relative to a 24×24 coordinate system).
 
 use std::f64::consts::PI;
 use std::fs;
@@ -222,7 +223,7 @@ fn sample_quad(bbox: &mut BBox, p0: (f64, f64), p1: (f64, f64), p2: (f64, f64)) 
     }
 }
 
-/// 按 W3C SVG 1.1 F.6.5/F.6.6 椭圆弧中心参数化精确采样弧段边界。
+/// Sample arc segments with precision according to the boundary parameters defined in W3C SVG 1.1 F.6.5/F.6.6 for elliptical arcs.
 fn sample_arc(bbox: &mut BBox, arc: ArcSpec) {
     let ((x1, y1), (x2, y2)) = (arc.start, arc.end);
     bbox.include_point(x1, y1);

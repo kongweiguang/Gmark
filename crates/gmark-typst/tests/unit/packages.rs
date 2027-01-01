@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 清单入口应按 Typst 虚拟路径规范化，同时缺失入口时保留准确的缓存恢复提示。
+/// The list entry should be canonicalized according to the Typst virtual path. At the same time, when an entry is missing, a clear cache recovery prompt should be retained.
 #[test]
 fn normalized_manifest_entry_is_validated_and_reported() {
     let temp = tempfile::tempdir().expect("temp");
@@ -36,7 +36,7 @@ fn normalized_manifest_entry_is_validated_and_reported() {
         );
     }
 }
-/// 路径规范化不能让包清单穿越根目录或将 Windows 宿主路径当成虚拟路径。
+/// Path canonicalization cannot allow the package list to traverse the root directory or treat the Windows host path as a virtual path.
 #[test]
 fn manifest_entry_rejects_unsafe_paths() {
     let temp = tempfile::tempdir().expect("temp");
@@ -59,7 +59,7 @@ fn manifest_entry_rejects_unsafe_paths() {
         assert!(validate_manifest(&package, &spec).is_err(), "{value}");
     }
 }
-/// 验证关闭下载时仍能读取本机包，数据目录优先于缓存。
+/// Verified that the local package can still be read even when downloading is disabled. The data directory takes precedence over the cache.
 #[test]
 fn local_packages_work_offline_and_data_has_priority() {
     let temp = tempfile::tempdir().expect("temp");
@@ -88,7 +88,7 @@ fn local_packages_work_offline_and_data_has_priority() {
     );
 }
 
-/// 导入链和资源由同一文件系统边界处理，修改包后同一会话应看到新源码。
+/// The import chain and resources are handled by the same file system boundary. After the modification package is applied, the same session should see the new source code.
 #[test]
 fn compiling_cached_package_and_nested_import_observes_changes() {
     use super::super::{GmarkTypstWorld, TypstWorldMode};
@@ -129,7 +129,7 @@ fn compiling_cached_package_and_nested_import_observes_changes() {
     assert!(typst::compile::<PagedDocument>(&world).output.is_err());
 }
 
-/// 不完整的下载不能进入共享缓存，修复后的再次安装仍可成功。
+/// Incomplete downloads cannot be shared in the cache. After fixing this issue, reinstallation will still be successful.
 #[test]
 fn incomplete_package_does_not_poison_cache() {
     let temp = tempfile::tempdir().expect("temp");
@@ -151,7 +151,7 @@ fn incomplete_package_does_not_poison_cache() {
         .expect("retry");
     assert!(cache.obtain(&spec).is_some());
 }
-/// tar 标头和扩展元数据也受限制，不能靠隐藏条目绕过总解压限额。
+/// The tar header and extended metadata are also subject to restrictions. Hidden entries cannot be used to bypass the overall decompression limit.
 #[test]
 fn decompression_limit_counts_tar_headers() {
     use std::io::Write;
@@ -162,7 +162,7 @@ fn decompression_limit_counts_tar_headers() {
     assert!(unpack_with_limit(&bytes, temp.path(), 512).is_err());
 }
 
-/// 共享授权可在编译排队后撤销，并且不会影响现有本地包。
+/// The shared authorization can be undone after it is queued for compilation, and it will not affect existing local packages.
 #[test]
 fn revoked_permission_is_observed() {
     let allow = Arc::new(AtomicBool::new(true));
@@ -175,7 +175,7 @@ fn revoked_permission_is_observed() {
     allow.store(false, Ordering::Release);
     assert!(packages.check_permission().is_err());
 }
-/// 同一个包 ID 切换包根目录时，缓存不能跨目录返回旧文件。
+/// When switching the root directory of packets with the same ID, the cache cannot return old files across directories.
 #[test]
 fn disk_cache_tracks_the_resolved_root() {
     use super::super::{GmarkTypstWorld, TypstWorldMode};
@@ -203,7 +203,7 @@ fn disk_cache_tracks_the_resolved_root() {
     assert_eq!(first_bytes.as_slice(), b"first");
     assert_eq!(second_bytes.as_slice(), b"other");
 }
-/// 缓存缺少源码时提供恢复路径，用户修复后同一会话可立即重试。
+/// When the cache lacks the source code, a recovery path is provided. After the user repairs it, the same session can be retried immediately.
 #[test]
 fn missing_cache_entry_reports_recovery_and_retries() {
     use super::super::{GmarkTypstWorld, TypstWorldMode};
@@ -239,7 +239,7 @@ fn missing_cache_entry_reports_recovery_and_retries() {
     assert!(typst::compile::<PagedDocument>(&world).output.is_ok());
 }
 
-/// 解压包不得包含符号链接，避免安装包穿透临时目录。
+/// The extracted package must not contain symbolic links. This helps prevent the installation package from accessing temporary directories.
 #[test]
 fn archive_symlinks_are_rejected() {
     let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
@@ -258,7 +258,7 @@ fn archive_symlinks_are_rejected() {
     assert!(unpack(&bytes, temp.path()).is_err());
 }
 
-/// 缓存目录的符号链接或联接不能被当作已安装包。
+/// Symbolic links or shortcuts in the cache directory cannot be considered as installed packages.
 #[test]
 fn linked_cache_root_is_rejected() {
     let temp = tempfile::tempdir().expect("temp");
@@ -283,12 +283,12 @@ fn linked_cache_root_is_rejected() {
     assert!(prepare_cache_parent(&link, &spec).is_err());
 }
 
-/// 流处理中撤销授权立即停止接收，重新授权后可以重新读取。
+/// During stream processing, if the authorization is undone, the receiving process will immediately stop. Once the authorization is re-established, the data can be read again.
 #[test]
 fn download_read_observes_revocation_and_retry() {
     struct RevokingReader(Arc<AtomicBool>);
     impl Read for RevokingReader {
-        /// 模拟响应块到达时撤销授权，以覆盖下载中途的竞争窗口。
+        /// When the simulated response block arrives, the authorization is undone to overwrite the competing window during the download process.
         fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
             buffer[0] = 1;
             self.0.store(false, Ordering::Release);
@@ -313,7 +313,7 @@ fn download_read_observes_revocation_and_retry() {
         b"ok"
     );
 }
-/// 导出使用反向取消标志，取消前可下载，取消后各检查点都拒绝联网。
+/// Export with the reverse cancel flag. Downloads can be made before cancellation, but after cancellation, all checkpoints will refuse to connect to the network.
 #[test]
 fn export_cancellation_blocks_and_interrupts_downloads() {
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -349,7 +349,7 @@ fn export_cancellation_blocks_and_interrupts_downloads() {
             .any(|diagnostic| diagnostic.message.contains("cancelled"))
     );
 }
-/// 本地包和缓存包的普通缺失资源应准确报告包名和路径，不能建议移走用户目录。
+/// For ordinary missing resources in local packages and cache packages, the package name and path should be accurately reported. It is not recommended to suggest removing the user directory.
 #[test]
 fn missing_package_resources_do_not_imply_corrupt_cache() {
     use super::super::{GmarkTypstWorld, TypstWorldMode};
@@ -415,7 +415,7 @@ fn missing_package_resources_do_not_imply_corrupt_cache() {
         assert!(message.contains("typst.toml"), "{message}");
     }
 }
-/// 真实网络验证隔离在临时缓存，且离线模式可以复用相同缓存。
+/// Real-time network verification is isolated in a temporary cache, and the same cache can be reused in offline mode.
 #[test]
 #[ignore = "requires network access to Typst Universe"]
 fn official_shadowed_download_and_offline_cache() {
@@ -452,7 +452,7 @@ fn official_shadowed_download_and_offline_cache() {
     assert!(result.output.is_ok(), "{:?}", result.output.err());
 }
 
-/// 不同包必须可以并发持有锁（消除全局 DOWNLOAD_LOCK 阻塞）。
+/// Different packages must be able to hold locks concurrently (to eliminate the global DOWNLOAD_LOCK block).
 #[test]
 fn package_lock_table_allows_distinct_packages_concurrently_and_prunes() {
     let table = Arc::new(PackageLockTable::default());
@@ -481,7 +481,7 @@ fn package_lock_table_allows_distinct_packages_concurrently_and_prunes() {
     assert_eq!(table.active_entry_count(), 0);
 }
 
-/// 同一包并发请求必须串行（singleflight），且发生 panic 后仍清理锁表项。
+/// Concurrency requests within the same package must be processed in a serial manner (singleflight). After a panic occurs, the lock table entries should still be cleared.
 #[test]
 fn package_lock_table_serializes_same_package_and_cleans_up_on_panic() {
     use std::sync::atomic::AtomicUsize;

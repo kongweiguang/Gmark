@@ -10,7 +10,7 @@ use gmark_paged_document::{
 };
 use std::fs;
 
-/// 实时批量输入必须保留组首根；内部逐段替换不能把公开事务拆成多个撤销项。
+/// For real-time batch input, it is necessary to retain the group header; internal segment-by-segment replacement cannot split public transactions into multiple undo items.
 #[test]
 fn paged_live_typing_batch_replaces_selection_and_undoes_once() {
     let directory = tempfile::tempdir().unwrap_or_else(|error| panic!("batch tempdir: {error}"));
@@ -587,7 +587,7 @@ fn paged_recovery_keeps_base_on_disk_and_replays_edits_undo_redo_and_truncated_t
     assert!(!journal_path.exists());
 }
 
-/// 输入组恢复后仍应一次撤销；没有分组字段的旧日志保持独立事务边界。
+/// After the input group is restored, it should still be undone in one go; old logs without grouping fields remain within their own independent transaction boundaries.
 #[test]
 fn paged_recovery_replays_typing_groups_as_one_undo_and_accepts_legacy_records() {
     use gmark_document_core::{

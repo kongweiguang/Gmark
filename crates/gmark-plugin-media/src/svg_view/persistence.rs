@@ -34,8 +34,8 @@ impl SvgPreviewView {
             .unwrap_or(TextEncoding::Utf8 { bom: false })
     }
 
-    /// 返回共享 SVG 文档当前内容修订；独立字节预览没有共享控制器时返回 None，
-    /// 供工作台编码确认复核正文是否在确认前被其他视图修改。
+    /// Return the current content revision of the shared SVG document; `None` for a standalone byte preview with no shared controller,
+    /// so workbench encoding confirmation can check whether another view modified the body before confirmation.
     #[must_use]
     pub fn content_revision(&self) -> Option<DocumentRevision> {
         self.backing.shared_handle().and_then(|(handle, _)| {

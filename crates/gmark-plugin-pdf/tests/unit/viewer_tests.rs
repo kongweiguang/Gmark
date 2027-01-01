@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! PDF 菜单命令跨加载状态的视图行为回归。
+//! View behavior regression for PDF menu commands across loading states.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,7 +23,7 @@ use gpui::{
     ScrollEvent, TestAppContext, TouchPhase, point, px, size,
 };
 
-/// 用同一视图模拟加载完成，防止后台异步加载覆盖用户已经执行的菜单命令。
+/// Simulate load completion with the same view, preventing background async loading from overwriting menu commands the user already executed.
 #[gpui::test]
 fn menu_commands_survive_loading_and_navigate_loaded_outline(cx: &mut TestAppContext) {
     let (_, visual) = cx.add_window_view(|_, _| Empty);
@@ -87,7 +87,7 @@ fn menu_commands_survive_loading_and_navigate_loaded_outline(cx: &mut TestAppCon
     });
 }
 
-/// 加载或失败时搜索框未挂载，菜单与直接调用都不能把焦点交给隐藏输入。
+/// During loading or failure the search box is not mounted; neither the menu nor direct calls may hand focus to the hidden input.
 #[gpui::test]
 fn find_is_disabled_until_a_nonempty_document_is_ready(cx: &mut TestAppContext) {
     let (_, visual) = cx.add_window_view(|_, _| Empty);
@@ -121,7 +121,7 @@ fn find_is_disabled_until_a_nonempty_document_is_ready(cx: &mut TestAppContext) 
     });
 }
 
-/// 用受控引擎事件验证挂载的真实菜单随文档状态变化刷新，而非只重算贡献数据。
+/// Use controlled engine events to verify the mounted real menu refreshes with document state changes, rather than only recomputing contribution data.
 #[gpui::test]
 fn mounted_find_menu_refreshes_when_pdf_becomes_ready(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -156,7 +156,7 @@ fn mounted_find_menu_refreshes_when_pdf_becomes_ready(cx: &mut TestAppContext) {
             PdfViewerView::with_hooks(id, PathBuf::from("controlled.pdf"), None, hooks, cx)
         });
         view.update(cx, |v, cx| {
-            // 测试调度器禁止外部线程唤醒其本地任务；以受控事件替代接收任务。
+            // The test scheduler forbids external threads from waking its local tasks; controlled events replace the receiving task.
             v._event_task = cx.spawn(async move |_, _| {});
         });
         workbench.update(cx, |wb, cx| {
@@ -267,7 +267,7 @@ fn mounted_find_menu_refreshes_when_pdf_becomes_ready(cx: &mut TestAppContext) {
     });
 }
 
-/// 验证触摸板双指捏合手势与 `Ctrl`+像素滚动均可平滑缩放 PDF 视口。
+/// Verify both touchpad two-finger pinch gestures and `Ctrl`+pixel scrolling can smoothly zoom the PDF viewport.
 #[gpui::test]
 fn pinch_and_pixel_wheel_zoom_scale_pdf_viewport(cx: &mut TestAppContext) {
     let (_, visual) = cx.add_window_view(|_, _| Empty);

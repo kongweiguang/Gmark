@@ -11,7 +11,7 @@ fn pressure(data_jobs: usize, failed_jobs: usize, controls: usize) -> QueuePress
     }
 }
 
-/// Resident 快照即使队列计数已满也只合并最新正文，不允许把同一文档的旧快照堆成积压。
+/// Even when the queue count is full, the resident snapshot only merges the latest version of the document. It does not allow the accumulation of old snapshots of the same document into a backlog.
 #[test]
 fn resident_record_coalesces_at_capacity() {
     assert_eq!(
@@ -26,7 +26,7 @@ fn resident_record_coalesces_at_capacity() {
     );
 }
 
-/// Paged 记录按序且不可合并；队列满时必须明确拒绝并锁存缺口直到 checkpoint 重置。
+/// Paginated records are arranged in a sequential manner and cannot be merged together. When the queue becomes full, it's necessary to explicitly reject any pending requests and lock out the remaining resources until the checkpoint is reset.
 #[test]
 fn paged_record_rejects_when_full_and_keeps_gap_until_checkpoint() {
     let full = pressure(RECOVERY_QUEUE_CAPACITY, 0, 0);
@@ -73,7 +73,7 @@ fn paged_record_rejects_when_full_and_keeps_gap_until_checkpoint() {
     );
 }
 
-/// 失败保留也计入容量与字节上限，避免持续写入失败时重试任务和快照堆积。
+/// Failed reservations are also counted towards the capacity and byte limit, to avoid the accumulation of retry tasks and snapshots due to continuous write failures.
 #[test]
 fn failed_jobs_count_toward_capacity_and_bytes() {
     assert_eq!(
@@ -106,7 +106,7 @@ fn failed_jobs_count_toward_capacity_and_bytes() {
     );
 }
 
-/// 控制任务（Flush/Discard/Configure）不占数据容量以保证最终可刷盘，但自身也有独立上限。
+/// Control tasks (Flush/Discard/Configure) do not consume any data capacity, ensuring that disk writing is possible in the end. However, they still have their own limitations.
 #[test]
 fn control_jobs_bypass_data_limit_but_are_bounded() {
     assert_eq!(
@@ -131,8 +131,9 @@ fn control_jobs_bypass_data_limit_but_are_bounded() {
     );
 }
 
-/// RebindFormat 必须作为合并屏障：既不越过前面的 Record 合并，也不允许后面的 Record
-/// 越过它回写前面的 Record 或覆盖掉 RebindFormat 本身。
+/// RebindFormat must act as a merge barrier: it neither allows the previous Record to be
+/// overwritten by the subsequent Record, nor does it allow the subsequent Record to overwrite the
+/// previous Record or override RebindFormat itself.
 #[test]
 fn rebind_format_acts_as_coalescing_barrier_in_mailbox() {
     use gmark_document_core::{DocumentViewId, RecoveryRecord, Transaction};

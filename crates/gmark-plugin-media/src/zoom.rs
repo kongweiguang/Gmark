@@ -49,10 +49,10 @@ pub fn media_zoom_after_wheel(current: f32, delta_y: Pixels) -> f32 {
     media_zoom_after_wheel_with_fit(current, delta_y, 1.0)
 }
 
-/// 计算 `Ctrl`/`Cmd` + 滚轮缩放后的倍率，并受 `fit_scale` 对应上限约束。
+/// Compute the zoom factor for `Ctrl`/`Cmd` + wheel, bounded by the upper limit corresponding to `fit_scale`.
 ///
-/// GPUI 在 Windows 与 macOS 上向上滚动滚轮产生正 `delta_y`（`> 0` 放大、`< 0` 缩小）；
-/// 采用对称指数倍率缩放以与 JSON Graph、PDF 及大图弹窗保持完全一致的方向与步幅。
+/// GPUI produces positive `delta_y` when scrolling up on Windows and macOS (`> 0` zooms in, `< 0` zooms out);
+/// symmetric exponential scaling keeps direction and step size fully consistent with JSON Graph, PDF, and the large-image popup.
 #[must_use]
 pub fn media_zoom_after_wheel_with_fit(current: f32, delta_y: Pixels, fit_scale: f32) -> f32 {
     let Some(factor) = wheel_zoom_factor_from_pixels(delta_y) else {
@@ -62,16 +62,16 @@ pub fn media_zoom_after_wheel_with_fit(current: f32, delta_y: Pixels, fit_scale:
     (current * factor).clamp(MEDIA_MIN_ZOOM, max_zoom)
 }
 
-/// 计算触摸板双指捏合手势后的缩放倍率（按基准 `fit_scale == 1.0` 限制上限）。
+/// Compute the zoom factor after a trackpad pinch gesture (capped against a base `fit_scale == 1.0`).
 #[must_use]
 pub fn media_zoom_after_pinch(current: f32, pinch_delta: f32) -> f32 {
     media_zoom_after_pinch_with_fit(current, pinch_delta, 1.0)
 }
 
-/// 计算触摸板双指捏合手势后的缩放倍率，并受 `fit_scale` 对应的有效上限约束。
+/// Compute the zoom factor after a trackpad pinch gesture, bounded by the effective upper limit from `fit_scale`.
 ///
-/// `PinchEvent.delta` 表示相对倍率增量（`scale_delta - 1.0`），按 `current * (1 + delta)`
-/// 连续缩放可 1:1 跟随精确触摸板与触控板手势比例，同时对单帧倍率做保护性夹紧。
+/// `PinchEvent.delta` is the relative factor delta (`scale_delta - 1.0`); scaling by `current * (1 + delta)`
+/// follows exact trackpad/touchpad gesture ratios 1:1 across successive frames, with a protective clamp on per-frame factor.
 #[must_use]
 pub fn media_zoom_after_pinch_with_fit(current: f32, pinch_delta: f32, fit_scale: f32) -> f32 {
     let Some(factor) = pinch_zoom_factor_from_delta(pinch_delta) else {

@@ -1,34 +1,34 @@
 // @author kongweiguang
 
-//! 媒体展示模式、开放主题偏好与通用 TOML 解析辅助。
+//! Media display modes, open theme preferences and shared TOML parsing helpers.
 
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::preferences::{ThemeAppearance, ThemePalette};
 
-/// 缺失样式配置时使用的内置 Markdown 样式预设标识。
+/// Built-in Markdown style preset ID used when no style is configured.
 pub const DEFAULT_MARKDOWN_STYLE_ID: &str = "default";
 
 const MAX_PACK_ID_CHARS: usize = 64;
 
-/// Markdown 中图片的默认呈现形态。
+/// Default presentation form of images in Markdown.
 ///
-/// 与资源存储策略解耦：插入方式决定文件落盘位置，本枚举仅控制文档内展示形态。
+/// Decoupled from the resource storage policy: the insert behavior decides where files land on disk, while this enum only controls in-document presentation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImageDisplayMode {
-    /// 直接行内渲染图片本体。
+    /// Render the image itself inline.
     #[default]
     Inline,
-    /// 以带元信息的附件卡片形态展示。
+    /// Display as an attachment card with metadata.
     Card,
-    /// 折叠为紧凑文字链接。
+    /// Collapse into a compact text link.
     Link,
 }
 
 impl ImageDisplayMode {
-    /// 返回稳定的 TOML/JSON 字符串表示。
+    /// Returns the stable TOML/JSON string representation.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -38,7 +38,7 @@ impl ImageDisplayMode {
         }
     }
 
-    /// 解析稳定的字符串表示；未知值返回 `None` 以便调用方独立回退。
+    /// Parses the stable string representation; unknown values return `None` so the caller can fall back independently.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim() {
@@ -50,19 +50,19 @@ impl ImageDisplayMode {
     }
 }
 
-/// 视频、音频与通用文件附件的默认呈现形态。
+/// Default presentation form of video, audio and generic file attachments.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentDisplayMode {
-    /// 以结构化媒体/文件卡片形态展示。
+    /// Display as a structured media/file card.
     Card,
-    /// 以紧凑链接形态展示。
+    /// Display as a compact link.
     #[default]
     Link,
 }
 
 impl AttachmentDisplayMode {
-    /// 返回稳定的 TOML/JSON 字符串表示。
+    /// Returns the stable TOML/JSON string representation.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -71,7 +71,7 @@ impl AttachmentDisplayMode {
         }
     }
 
-    /// 解析稳定的字符串表示；未知值返回 `None` 以便调用方独立回退。
+    /// Parses the stable string representation; unknown values return `None` so the caller can fall back independently.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim() {
@@ -90,16 +90,16 @@ const fn default_file_mode() -> AttachmentDisplayMode {
     AttachmentDisplayMode::Link
 }
 
-/// 媒体与附件展示偏好集合。
+/// Media and attachment display preference set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaDisplayPreferences {
-    /// 图片默认展示模式（默认 `Inline`）。
+    /// Default image display mode (default `Inline`).
     #[serde(default)]
     pub image_mode: ImageDisplayMode,
-    /// 音视频附件默认展示模式（默认 `Card`）。
+    /// Default audio/video attachment display mode (default `Card`).
     #[serde(default = "default_video_audio_mode")]
     pub video_audio_mode: AttachmentDisplayMode,
-    /// 普通文件附件默认展示模式（默认 `Link`）。
+    /// Default generic file attachment display mode (default `Link`).
     #[serde(default = "default_file_mode")]
     pub file_mode: AttachmentDisplayMode,
 }
@@ -114,22 +114,22 @@ impl Default for MediaDisplayPreferences {
     }
 }
 
-/// 聚合的主题与 Markdown 样式偏好视图。
+/// Aggregated theme and Markdown style preferences view.
 ///
-/// 保留 `appearance` + `palette` 两个既有维度以兼容旧配置，同时通过
-/// `custom_theme_id` 与 `markdown_style_id` 开放外置主题包和样式预设能力。
+/// Keeps the two existing dimensions `appearance` + `palette` for legacy config compatibility, while opening up
+/// external theme packs and style presets through `custom_theme_id` and `markdown_style_id`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThemePreferences {
-    /// 明暗偏好（`dark` / `light` / `system`）。
+    /// Light/dark preference (`dark` / `light` / `system`).
     #[serde(default)]
     pub appearance: ThemeAppearance,
-    /// 既有内建调色板枚举（向后兼容旧版配置与回退路径）。
+    /// Existing built-in palette enum (backward compatible with legacy configs and fallback paths).
     #[serde(default)]
     pub palette: ThemePalette,
-    /// 可选的开放主题包 ID；设置后覆盖 `palette` 作为优先解析标识。
+    /// Optional open theme pack ID; when set it overrides `palette` as the preferred resolution identifier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_theme_id: Option<String>,
-    /// 当前启用的 Markdown 样式包 ID（默认 `"default"`）。
+    /// Currently enabled Markdown style pack ID (default `"default"`).
     #[serde(default = "default_markdown_style_id")]
     pub markdown_style_id: String,
 }
@@ -146,9 +146,9 @@ impl Default for ThemePreferences {
 }
 
 impl ThemePreferences {
-    /// 返回生效的主题标识：优先使用非空 `custom_theme_id`，否则回退到 `palette.as_str()`。
+    /// Returns the effective theme ID: prefers a non-empty `custom_theme_id`, otherwise falls back to `palette.as_str()`.
     ///
-    /// 该策略保障旧配置（仅含 `palette`）零迁移即可继续工作，并让新 UI 统一按开放字符串 ID 消费。
+    /// This policy lets legacy configs (containing only `palette`) keep working with zero migration, and lets the new UI uniformly consume open string IDs.
     #[must_use]
     pub fn effective_theme_id(&self) -> String {
         self.custom_theme_id
@@ -162,7 +162,7 @@ fn default_markdown_style_id() -> String {
     DEFAULT_MARKDOWN_STYLE_ID.to_owned()
 }
 
-/// 规范化可选主题/样式包标识：去空白与控制字符，空串返回 `None`。
+/// Normalizes an optional theme/style pack ID: strips whitespace and control characters, returning `None` for empty strings.
 #[must_use]
 pub(crate) fn normalize_optional_pack_id(value: &str) -> Option<String> {
     let cleaned: String = value
@@ -174,15 +174,15 @@ pub(crate) fn normalize_optional_pack_id(value: &str) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
-/// 规范化 Markdown 样式标识：空值回退到 `"default"`。
+/// Normalizes a Markdown style ID: empty values fall back to `"default"`.
 #[must_use]
 pub(crate) fn normalize_markdown_style_id(value: &str) -> String {
     normalize_optional_pack_id(value).unwrap_or_else(|| DEFAULT_MARKDOWN_STYLE_ID.to_owned())
 }
 
-/// 使用工作区统一的 `toml` 解析器反序列化 TOML 文本。
+/// Deserializes TOML text using the workspace-unified `toml` parser.
 ///
-/// 供 `gmark-ui` 等上层 crate 解析外置 TOML 主题/样式包时复用，避免重复引入依赖。
+/// Reused by upper crates like `gmark-ui` when parsing external TOML theme/style packs, avoiding duplicate dependencies.
 pub fn parse_toml_str<T: DeserializeOwned>(text: &str) -> Result<T> {
     toml::from_str(text).context("failed to parse TOML document")
 }

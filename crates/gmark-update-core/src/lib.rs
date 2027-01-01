@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! GPUI 无关的更新协议、签名、制品验证与应用计划。
+//! GPUI-independent update protocol, signatures, artifact verification, and apply plans.
 
 #![forbid(unsafe_code)]
 

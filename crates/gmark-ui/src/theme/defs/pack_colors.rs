@@ -1,13 +1,14 @@
 // @author kongweiguang
 
-//! 外置主题包的分层颜色覆写模型（`workbench` / `editor` / `markdown` / `syntax` / `media` / `chrome`）。
+//! Layered color override models for external theme packages (`workbench`, `editor`, `markdown`, `syntax`, `media`, `chrome`.
 
 use serde::{Deserialize, Serialize};
 
 use crate::theme::{ColorValue, ThemeColors, WorkbenchThemeTokens};
 
-/// 单源声明颜色补丁分组结构体及其双向 `ThemeColors`/`WorkbenchThemeTokens` 转换，
-/// 避免每个字段在结构体、导出与回填三处重复抄写。
+/// A data structure for storing single-source declaration colors, with support for bidirectional
+/// `ThemeColors`/`WorkbenchThemeTokens` conversion. This prevents the need to repeat the same
+/// fields multiple times in the structure, during export and backfilling processes.
 macro_rules! define_color_patch {
     (
         $(#[$meta:meta])*
@@ -44,7 +45,7 @@ macro_rules! define_color_patch {
 }
 
 define_color_patch! {
-    /// 工作台壳层、导航、控件与语义状态颜色分组。
+    /// Workbench shell, navigation, controls, and semantic state color grouping.
     WorkbenchColorsPatch (WorkbenchThemeTokens, from_tokens) {
         app_background => app_background,
         editor_surface => editor_surface,
@@ -81,7 +82,7 @@ define_color_patch! {
 }
 
 define_color_patch! {
-    /// 编辑器画布、正文、选区、光标与查找高亮颜色分组。
+    /// Editor canvas, text area, selection, caret, and highlighting colors for searching.
     EditorColorsPatch (ThemeColors, from_colors) {
         #[serde(alias = "editor_background")]
         background => editor_background,
@@ -101,7 +102,7 @@ define_color_patch! {
 }
 
 define_color_patch! {
-    /// Markdown 标题、引用、Callout、脚注、任务列表与原生表格颜色分组。
+    /// Footnote, reference, callout, footnote, task list, and native table colors are grouped together in the heading.
     MarkdownColorsPatch (ThemeColors, from_colors) {
         list_marker => list_marker,
         task_checked_text => task_checked_text,
@@ -148,7 +149,7 @@ define_color_patch! {
 }
 
 define_color_patch! {
-    /// 代码块、行内代码与 Tree-sitter 语法高亮颜色分组。
+    /// The highlighting colors for code blocks, inline code, and Tree-sitter syntax are grouped together.
     SyntaxColorsPatch (ThemeColors, from_colors) {
         code_bg => code_bg,
         code_text => code_text,
@@ -173,7 +174,7 @@ define_color_patch! {
 }
 
 define_color_patch! {
-    /// 图片占位、图注与透明媒体棋盘底纹颜色分组。
+    /// Image placeholder, caption, and transparent media chessboard background color grouping.
     MediaColorsPatch (ThemeColors, from_colors) {
         image_placeholder_bg => image_placeholder_bg,
         image_placeholder_border => image_placeholder_border,
@@ -186,7 +187,7 @@ define_color_patch! {
 }
 
 define_color_patch! {
-    /// 状态栏、标题栏、侧栏与标签栏壳层颜色分组。
+    /// The colors of the status bar, heading bar, side bar, and tab bar are grouped together in the shell.
     ChromeColorsPatch (ThemeColors, from_colors) {
         status_bar_background => status_bar_background,
         status_bar_text => status_bar_text,
@@ -200,7 +201,7 @@ define_color_patch! {
     }
 }
 
-/// 主题包顶层六大语义颜色分组。
+/// The top layer of the theme package consists of six semantic color groups.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThemePackColors {
@@ -213,7 +214,7 @@ pub struct ThemePackColors {
 }
 
 impl ThemePackColors {
-    /// 从运行态 `ThemeColors` 完整导出为标准 Hex 颜色分组。
+    /// The complete export from the running state `ThemeColors` is presented in standard Hex color format.
     #[must_use]
     pub fn from_theme_colors(c: &ThemeColors) -> Self {
         Self {
@@ -226,7 +227,7 @@ impl ThemePackColors {
         }
     }
 
-    /// 将所有非空颜色覆写应用到目标 `ThemeColors`。
+    /// All non-empty color properties are overwritten in the target `ThemeColors`.
     pub fn apply_to(&self, c: &mut ThemeColors) {
         self.workbench.apply_to(&mut c.workbench);
         self.editor.apply_to(c);

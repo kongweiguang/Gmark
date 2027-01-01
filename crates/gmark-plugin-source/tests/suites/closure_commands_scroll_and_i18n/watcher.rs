@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 外部无冲突刷新后保持 Source 光标与滚动位置，且不弹旧式冲突模态。
+/// After refreshing without any external conflicts, the Source caret and scroll position are retained, and the old conflict modal is not displayed.
 #[gpui::test]
 fn watcher_clean_reload_preserves_source_cursor_and_scroll(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -76,7 +76,7 @@ fn watcher_clean_reload_preserves_source_cursor_and_scroll(cx: &mut TestAppConte
     });
 }
 
-/// Source 监听自动合并更新正文与恢复副本，撤销后同盘不立刻重合并。
+/// The source watch automatically merges the updated text with the restored copy. After undoing, the files are not immediately recombined in the same disk.
 #[gpui::test]
 fn watcher_source_auto_merge_keeps_recovery_and_undo_does_not_remerge(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -212,7 +212,7 @@ fn watcher_source_auto_merge_keeps_recovery_and_undo_does_not_remerge(cx: &mut T
         assert!(!view.has_external_conflict());
     });
 
-    // 外部写入与当前原稿一致后，合并前的独立副本不再代表待恢复内容。
+    // After external writes are completed and match the current version of the manuscript, the individual copies that were previously separate will no longer represent content that needs to be restored.
     std::fs::write(&path, "ALPHA\n\nbeta\n\ngamma\n\ndelta\n\nepsilon\n")
         .expect("write identical content");
     process_external_change(&handle, &path, None, &BoundedFileProbePort)
@@ -237,7 +237,7 @@ fn watcher_source_auto_merge_keeps_recovery_and_undo_does_not_remerge(cx: &mut T
     );
 }
 
-/// Source 监听冲突静默保留本地编辑与恢复日志，不弹旧式模态。
+/// For the source watch, conflicts are silently ignored, and local editing and recovery logs are retained. No old-style modal dialogs are displayed.
 #[gpui::test]
 fn watcher_source_conflict_is_silent_and_preserves_recovery(cx: &mut TestAppContext) {
     init_test_app(cx);
@@ -338,7 +338,7 @@ fn watcher_source_conflict_is_silent_and_preserves_recovery(cx: &mut TestAppCont
         .expect("scan recovery");
     assert!(recovered.iter().any(|doc| doc.source.contains("LOCAL")));
 
-    // 磁盘回到基线后冲突解除：本地编辑、dirty 与恢复日志都保留。
+    // After the disk returns to its baseline state, any conflicts are resolved. Local edits, dirty states, and recovery logs are all retained.
     std::fs::write(&path, "one\n\ntwo\n\nthree\n").expect("disk reverted to baseline");
     process_external_change(&handle, &path, None, &BoundedFileProbePort)
         .expect("process reverted external change");
@@ -370,7 +370,7 @@ fn watcher_source_conflict_is_silent_and_preserves_recovery(cx: &mut TestAppCont
     assert!(recovered.iter().any(|doc| doc.source.contains("LOCAL")));
 }
 
-/// Source 普通保存 I/O 错误仍应在编辑器错误条中可见。
+/// Even if there are ordinary save I/O errors, they should still be visible in the editor's error messages.
 #[gpui::test]
 fn source_ordinary_save_io_error_remains_visible(cx: &mut TestAppContext) {
     init_test_app(cx);

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 已关闭文档的恢复 Flush 失败必须在重复退出检查中保持粘滞，不能在首次读取后静默放行。
+//! Recovery of closed documents failed. The flush operation failed. The document must remain stuck during the re-examination process; it cannot be silently allowed after the first read.
 
 use crate::common;
 
@@ -14,8 +14,9 @@ use gmark_workbench::DocumentOpenRequest;
 use gpui::TestAppContext;
 use tempfile::TempDir;
 
-/// 关闭脏文档时 Flush 失败会留下粘滞退出错误；连续两次退出屏障都必须返回失败，
-/// 不能因首次 take() 读取错误而让第二次退出误放行。
+/// When flushing dirty documents, if the attempt fails, a sticky exit error will be retained. Both
+/// attempts to break the barrier must fail. The first attempt's read operation cannot be used as a
+/// reason to allow the second attempt to succeed despite any errors.
 #[gpui::test]
 fn detached_recovery_flush_failure_stays_sticky_across_exit_checks(cx: &mut TestAppContext) {
     common::init_test_app(cx);
@@ -23,7 +24,7 @@ fn detached_recovery_flush_failure_stays_sticky_across_exit_checks(cx: &mut Test
     let path = directory.path().join("detached-failure.txt");
     let recovery_dir = directory.path().join("blocked-recovery");
     fs::write(&path, "base\n").expect("write source");
-    // 普通文件占住恢复目录路径，使 worker 创建日志与重试 Flush 都真实失败。
+    // Normal files occupy the recovery directory path, causing both the worker's attempts to create logs and retries to flush data to fail.
     fs::write(&recovery_dir, "blocker").expect("write blocker");
     let factory = SourcePluginFactory::new(SourceOpenOptions {
         recovery_dir: Some(recovery_dir.clone()),
@@ -50,7 +51,7 @@ fn detached_recovery_flush_failure_stays_sticky_across_exit_checks(cx: &mut Test
     });
     drop(surface);
     drop(handle);
-    // GPUI 延迟到效果刷新才回收最后一个实体句柄并执行 SourceSurfaceView::drop。
+    // The GPUI delays the reclaim of the last entity handle until after the effect is refreshed, and then executes SourceSurfaceView::drop.
     visual.update(|_window, _cx| {});
 
     let first = gmark_plugin_source::flush_recovery_workers(Duration::from_secs(5));

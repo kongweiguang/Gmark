@@ -41,9 +41,11 @@ pub(super) struct LineQuadContext<'a> {
 
 /// Builds paint-only code-reading overlays below selection, find matches, text, and the caret.
 ///
-/// Indent guides reuse the already-panned text origin, while range overlays map source UTF-8
-/// ranges through IME preedit. None of these inputs participates in text shaping or layout keys.
-/// 行号槽独立于水平滚动，保证分隔线与编辑命中坐标稳定。
+/// The indent guides use the already paned text positions as their reference points. Meanwhile, the
+/// range overlay function maps the source UTF-8 character ranges based on the input from the IME.
+/// None of these inputs are involved in any text shaping or layout operations. The line number
+/// slots operate independently of horizontal scrolling, ensuring that the separation lines remain
+/// stable and consistent across different editing scenarios.
 pub(super) fn build_line_quads(
     input: &SourceLine,
     ctx: LineQuadContext<'_>,

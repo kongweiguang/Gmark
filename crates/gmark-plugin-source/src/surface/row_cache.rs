@@ -20,11 +20,13 @@ struct CacheSlot {
     next: Option<usize>,
 }
 
-/// 基于索引双链表的 `O(1)` 定容 LRU 行窗口缓存。
+/// A `O(1)` sized LRU row window cache based on an index-based doubly linked list.
 ///
-/// 旧实现用 `BTreeMap::keys().next()` 淘汰最小行号，向上滚动时每次插入都会踢掉
-/// 刚读取的视口上方行，造成抖动（BUG-041）；本实现零 `unsafe`、命中零堆分配，
-/// 同时保留 `&self` 只读 `get` 供无障碍快照等只读路径使用。
+/// In the old implementation, `BTreeMap::keys().next()` was used to eliminate the smallest line
+/// number. When scrolling up, each insertion would remove the row above the just-read viewport,
+/// causing jitter (BUG-041). In this new implementation, there are zero occurrences of `unsafe` and
+/// zero heap allocations. Additionally, `&self` is kept as a read-only resource for use in snapshot
+/// creation and other read-only operations.
 pub(crate) struct RowWindowCache {
     capacity: usize,
     map: HashMap<usize, usize>,
@@ -34,7 +36,7 @@ pub(crate) struct RowWindowCache {
 }
 
 impl RowWindowCache {
-    /// 创建指定容量的空 LRU 缓存；容量为 0 时安全退化为不缓存。
+    /// Create a cache with the specified capacity; when the capacity is 0, it safely degrades to no caching.
     pub(super) fn new(capacity: usize) -> Self {
         Self {
             capacity,
@@ -45,14 +47,14 @@ impl RowWindowCache {
         }
     }
 
-    /// 只读查询缓存（不改变 LRU 顺序），供 `&self` 调用方使用。
+    /// Read-only query cache (does not change the LRU order), used by the `&self` caller.
     #[inline]
     pub(super) fn get(&self, line: &usize) -> Option<&Arc<BoundedLineWindow>> {
         let &index = self.map.get(line)?;
         self.slots.get(index).map(|slot| &slot.value)
     }
 
-    /// 查询缓存并将命中节点提升到 MRU 队尾（`O(1)`）。
+    /// Query the cache and elevate the hit nodes to the end of the MRU queue (`O(1)`).
     #[inline]
     pub(super) fn get_touch(&mut self, line: usize) -> Option<Arc<BoundedLineWindow>> {
         let &index = self.map.get(&line)?;
@@ -60,7 +62,7 @@ impl RowWindowCache {
         self.slots.get(index).map(|slot| Arc::clone(&slot.value))
     }
 
-    /// 插入或更新 `line` 并置为 MRU；满容时复用 LRU 槽位，避免额外分配与最小行号抖动。
+    /// Insert or update `line` and set it to MRU; reuse LRU slots when they are full, to avoid additional allocation and jitter caused by the smallest row number.
     pub(super) fn insert(&mut self, line: usize, value: Arc<BoundedLineWindow>) {
         if self.capacity == 0 {
             return;
@@ -109,7 +111,7 @@ impl RowWindowCache {
         self.move_to_tail(evict_idx);
     }
 
-    /// 清空全部缓存槽位与索引，保留底层容量以减少后续重填分配。
+    /// Clear all cache slots and indexes, while retaining the underlying capacity to reduce subsequent reallocation efforts.
     pub(super) fn clear(&mut self) {
         self.map.clear();
         self.slots.clear();
@@ -117,13 +119,13 @@ impl RowWindowCache {
         self.tail = None;
     }
 
-    /// 返回当前缓存条目数量。
+    /// Returns the number of current cache entries.
     #[inline]
     pub(super) fn len(&self) -> usize {
         self.map.len()
     }
 
-    /// 返回当前缓存中的最小与最大行号（供水平滚动宽度缓存键使用）。
+    /// Returns the minimum and maximum line numbers in the current cache (used for caching the width of horizontal scrolling).
     pub(super) fn key_bounds(&self) -> (Option<usize>, Option<usize>) {
         let mut min_key: Option<usize> = None;
         let mut max_key: Option<usize> = None;
@@ -134,13 +136,13 @@ impl RowWindowCache {
         (min_key, max_key)
     }
 
-    /// 迭代当前缓存的所有行窗口值。
+    /// Iterate through all the row window values in the current cache.
     #[inline]
     pub(super) fn values(&self) -> impl Iterator<Item = &Arc<BoundedLineWindow>> {
         self.slots.iter().map(|slot| &slot.value)
     }
 
-    /// 将已存在的槽位摘下并挂到 MRU 队尾；已是队尾时直接返回。
+    /// Remove an existing slot and attach it to the end of the MRU queue; return directly if it is already at the end of the queue.
     fn move_to_tail(&mut self, index: usize) {
         if self.tail == Some(index) {
             return;
@@ -282,7 +284,7 @@ impl SourceSurfaceView {
         Some(entity)
     }
 
-    /// 彻底清空行缓存与所有依赖修订/语言/词法状态的派生缓存。
+    /// Completely clear the row cache and all derived caches that depend on revision/language/syntactic states.
     pub(super) fn invalidate_row_cache(&mut self) {
         self.row_cache.clear();
         self.h_width_cache_key = None;
@@ -291,7 +293,7 @@ impl SourceSurfaceView {
         self.invalidate_symbols();
     }
 
-    /// 仅失效 `dirty_line` 之后的词法检查点，避免大文件按键触发全前缀重扫。
+    /// Only the lexical checkpoints after `dirty_line` are disabled, to avoid full prefix scanning for large files.
     pub(super) fn invalidate_row_cache_from_line(&mut self, dirty_line: usize) {
         self.row_cache.clear();
         self.h_width_cache_key = None;
@@ -300,7 +302,7 @@ impl SourceSurfaceView {
         self.invalidate_symbols();
     }
 
-    /// 刷新行窗口与符号缓存但保留词法检查点，供滚动/同语言保存等正文未变路径复用。
+    /// Refresh the row window and symbol cache, but retain the lexical checkpoints for scrolling/language-specific saving purposes. This ensures that the text remains unchanged during path reuse.
     pub(super) fn invalidate_row_cache_keep_checkpoints(&mut self) {
         self.row_cache.clear();
         self.h_width_cache_key = None;
@@ -310,7 +312,7 @@ impl SourceSurfaceView {
     }
 }
 
-/// 构造默认容量的 `RowWindowCache`，避免调用处重复引用常量。
+/// Construct the default capacity of `RowWindowCache`, to avoid repeated reference to the constant at the call site.
 pub(super) fn new_row_window_cache() -> RowWindowCache {
     RowWindowCache::new(MAX_SOURCE_CACHED_ROWS)
 }

@@ -16,10 +16,10 @@ use super::SourceSurfaceView;
 use super::scroll_metrics::{SOURCE_SCROLLBAR_RIGHT_CLEARANCE, UnwrappedVTrack};
 
 pub(super) const HORIZONTAL_SCROLLBAR_HEIGHT: f32 = 12.0;
-/// 源码编辑器底部呼吸留白（px），确保末行不紧贴窗口底部状态栏。
+/// Ensure there is enough whitespace at the bottom of the source code editor (in pixels), so that the last line does not touch the status bar at the bottom of the window.
 pub(super) const SOURCE_BOTTOM_BREATHING_PX: f32 = 16.0;
 
-/// 统一计算源码列表底部内边距：有水平滚动条时叠加轨道高度，消除遮挡与紧贴状态栏。
+/// The padding at the bottom of the source code list for unified computing: When there is a horizontal scroll bar, the height of the track is overlapped to eliminate any obstruction and ensure that the status bar is not obscured.
 #[must_use]
 pub(super) const fn source_list_bottom_padding(has_h_scrollbar: bool) -> f32 {
     if has_h_scrollbar {
@@ -71,8 +71,9 @@ impl SourceSurfaceView {
         };
         let bottom_pad = source_list_bottom_padding(has_h_scrollbar);
         let track_h = (viewport_h - bottom_inset).max(1.0);
-        // 与 GPUI `uniform_list` / `div` 使用同一精确像素公式，杜绝 `ceil(track_h / row_height)`
-        // 导致末行截断或溢出不足一行时隐藏滚动条。
+        // Uses the same precise pixel calculation as used by GPUI `uniform_list` / `div`. This
+        // ensures that `ceil(track_h / row_height)` will not cause truncation at the end of the
+        // text, or hide the scroll bar when the text exceeds one line in length.
         let total_content_h = visible_total as f64 * row_height as f64 + bottom_pad as f64;
         let max_scroll_px = (total_content_h - viewport_h as f64).max(0.0);
         if max_scroll_px <= 0.5 {

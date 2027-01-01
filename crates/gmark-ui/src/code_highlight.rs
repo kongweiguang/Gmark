@@ -40,7 +40,7 @@ pub fn resolve_code_language_key(language: Option<&str>) -> Option<CodeLanguageK
     resolve_fence_language(language)
 }
 
-/// 根据独立源码文件的常见扩展名复用领域语言目录。
+/// Reuse the domain language directory based on the common extensions of independent source files.
 #[must_use]
 pub fn code_language_for_path(path: &Path) -> Option<&'static str> {
     let language = detect_language(path);
@@ -54,7 +54,7 @@ pub fn highlight_code_block(language: Option<&str>, source: &str) -> Option<Code
     Some(project_highlight_result(highlight_source(language, source)))
 }
 
-/// 在源文件视图卸载或内容更新时终止后台语法分析，避免废弃任务继续占用 CPU。
+/// Terminate background syntax analysis when unmounting the source file or updating the content, to prevent deprecated tasks from continuing to occupy CPU resources.
 #[must_use]
 pub fn highlight_code_block_cancellable(
     language: Option<&str>,

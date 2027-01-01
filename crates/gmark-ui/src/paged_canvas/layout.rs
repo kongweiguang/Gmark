@@ -1,13 +1,14 @@
 // @author kongweiguang
 
-//! 分页文档的 O(log N) 纵向连续布局与锚点缩放计算。
+//! The O(log N) vertical continuous layout of paginated documents and the calculation of anchor scaling.
 //!
-//! 统一 PDF 与 Typst 预览的页面坐标换算，以累计前缀和 `page_tops` 支撑任意页数文档的
-//! 对数时间命中测试与可见页区间裁剪。
+//! Unify the conversion of page coordinates for PDF and Typst preview, using cumulative prefixes
+//! and `page_tops` to support logarithmic time hit testing and clip of visible page ranges for
+//! documents of any number of pages.
 
 use std::ops::Range;
 
-/// 单页的未缩放逻辑尺寸（单位：文档 pt / 逻辑像素）。
+/// The unscaled logical size of a single page (unit: document points/logical pixels).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageMetrics {
     pub width: f32,
@@ -15,7 +16,7 @@ pub struct PageMetrics {
 }
 
 impl PageMetrics {
-    /// 构造安全正尺寸页面度量，防护零值与非有限浮点数。
+    /// Constructing measures for secure page dimensions, protecting against zero values and non-finite floating-point numbers.
     #[must_use]
     pub fn new(width: f32, height: f32) -> Self {
         Self {
@@ -25,7 +26,7 @@ impl PageMetrics {
     }
 }
 
-/// 某页在缩放后画布坐标系中的矩形边界。
+/// The rectangular boundary in the canvas coordinate system after scaling a certain page.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageRect {
     pub page_index: usize,
@@ -35,22 +36,22 @@ pub struct PageRect {
     pub height: f32,
 }
 
-/// 连续纵向分页布局索引。
+/// Continuous vertical pagination layout index.
 #[derive(Clone, Debug, Default)]
 pub struct PagedLayout {
     pages: Vec<PageMetrics>,
-    /// 未缩放时每页顶端在画布中的偏移（仅含页面高度累计，不含缩放后固定的 `page_gap`）。
+    /// The offset of the top edge of each page in the canvas when not scaled (only includes the cumulative height of the page, excluding the fixed `page_gap` after scaling).
     unscaled_tops: Vec<f32>,
     unscaled_total_height: f32,
     max_page_width: f32,
-    /// 相邻页面间的屏幕像素间距。
+    /// The pixel spacing between adjacent pages on the screen.
     page_gap: f32,
-    /// 文档首尾的屏幕像素留白。
+    /// The white space at the beginning and end of the document, in terms of screen pixels.
     vertical_padding: f32,
 }
 
 impl PagedLayout {
-    /// 从页面尺寸列表创建连续分页布局。
+    /// Create a continuous pagination layout from the page size list.
     #[must_use]
     pub fn new(pages: Vec<PageMetrics>, page_gap: f32, vertical_padding: f32) -> Self {
         let mut layout = Self {
@@ -65,7 +66,7 @@ impl PagedLayout {
         layout
     }
 
-    /// 替换页面尺寸列表并重建 O(log N) 前缀和索引。
+    /// Replace the page size list and rebuild the O(log N) prefix and index.
     pub fn set_pages(&mut self, pages: Vec<PageMetrics>) {
         self.pages.clear();
         self.pages.reserve(pages.len());
@@ -84,43 +85,43 @@ impl PagedLayout {
         self.max_page_width = max_w;
     }
 
-    /// 返回总页数。
+    /// Return the total number of pages.
     #[must_use]
     pub fn page_count(&self) -> usize {
         self.pages.len()
     }
 
-    /// 返回布局是否为空。
+    /// Returns whether the layout is empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.pages.is_empty()
     }
 
-    /// 返回页面间距（像素）。
+    /// Return page spacing (in pixels).
     #[must_use]
     pub const fn page_gap(&self) -> f32 {
         self.page_gap
     }
 
-    /// 返回上下留白（像素）。
+    /// Return to the blank space above and below (in pixels).
     #[must_use]
     pub const fn vertical_padding(&self) -> f32 {
         self.vertical_padding
     }
 
-    /// 返回未缩放时的最大单页宽度。
+    /// Returns the maximum width of a page when it is not scaled.
     #[must_use]
     pub const fn max_page_width(&self) -> f32 {
         self.max_page_width
     }
 
-    /// 返回指定页的未缩放度量。
+    /// Returns the unscaled metrics for the specified page.
     #[must_use]
     pub fn page_metrics(&self, page_index: usize) -> Option<PageMetrics> {
         self.pages.get(page_index).copied()
     }
 
-    /// 计算给定缩放倍率下的文档总高度（含上下留白与页间距）。
+    /// Calculate the total height of the document at the given scaling ratio, including any margins and page spacing.
     #[must_use]
     pub fn total_height(&self, zoom: f32) -> f32 {
         let z = sanitize_positive(zoom, 1.0);
@@ -131,13 +132,13 @@ impl PagedLayout {
         self.vertical_padding * 2.0 + self.unscaled_total_height * z + gaps
     }
 
-    /// 计算给定缩放倍率下的最宽页面宽度。
+    /// Calculate the widest page width possible at the given scaling factor.
     #[must_use]
     pub fn max_scaled_width(&self, zoom: f32) -> f32 {
         self.max_page_width * sanitize_positive(zoom, 1.0)
     }
 
-    /// 计算指定页在缩放后画布中的顶边 Y 偏移。
+    /// Calculate the top-edge Y offset of the specified page on the scaled canvas.
     #[must_use]
     pub fn page_top(&self, page_index: usize, zoom: f32) -> Option<f32> {
         let z = sanitize_positive(zoom, 1.0);
@@ -145,7 +146,7 @@ impl PagedLayout {
         Some(self.vertical_padding + unscaled * z + self.page_gap * page_index as f32)
     }
 
-    /// 计算指定页在水平居中容器中的完整矩形边界。
+    /// Calculate the full rectangular boundary of the specified page within a horizontally centered container.
     #[must_use]
     pub fn page_rect(
         &self,
@@ -168,7 +169,7 @@ impl PagedLayout {
         })
     }
 
-    /// 使用零分配二分搜索在 O(log N) 时间内定位包含画布坐标 `y` 的页索引（位于间距内时归属前页）。
+    /// Use zero-based binary search to locate the page index containing the canvas coordinates `y` in O(log N) time (the page belonging to the previous page when there is a spacing between them).
     #[must_use]
     pub fn page_at_y(&self, y: f32, zoom: f32) -> Option<usize> {
         if self.pages.is_empty() {
@@ -177,7 +178,7 @@ impl PagedLayout {
         Some(self.find_page_index_at(y, zoom))
     }
 
-    /// 计算在给定视口与预渲染边距（`overscan_px`）下需要准备纹理的可见页范围。
+    /// Calculate the range of visible pages that require texture preparation under the given viewport and pre-rendered margins (`overscan_px`).
     #[must_use]
     pub fn visible_pages(
         &self,
@@ -203,7 +204,7 @@ impl PagedLayout {
         first..last.max(first)
     }
 
-    /// 缩放时保持视口锚点 `anchor_y` 指向同一文档位置，返回新的 `scroll_top`。
+    /// When scaling, ensure that the viewport anchor points `anchor_y` remain pointing to the same document position, and return a new value of `scroll_top`.
     #[must_use]
     pub fn anchor_scroll_for_zoom(
         &self,
@@ -235,7 +236,7 @@ impl PagedLayout {
         (new_canvas_y - anchor_y).max(0.0)
     }
 
-    /// 零分配二分查找最后一个 `page_top(i, zoom) <= y` 的页索引。
+    /// Index of the last page with `page_top(i, zoom) <= y` in zero-based binary search.
     #[must_use]
     pub fn find_page_index_at(&self, y: f32, zoom: f32) -> usize {
         if self.pages.is_empty() {

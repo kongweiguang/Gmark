@@ -1,28 +1,28 @@
 // @author kongweiguang
 
-//! 轻量、UTF-8 安全的声明式片段体展开器。
+//! Lightweight, UTF-8-safe declarative snippet body expander.
 
 use std::fmt;
 use std::ops::Range;
 
 const SELECTION_TOKEN: &str = "SELECTION";
 
-/// 单个声明式片段展开后的最大 UTF-8 字节预算（4 MiB），防止 `$SELECTION` 重复展开导致 OOM。
+/// Maximum UTF-8 byte budget (4 MiB) for expanding a single declarative snippet, preventing OOM from repeated `$SELECTION` expansion.
 pub const MAX_SNIPPET_EXPANDED_BYTES: usize = 4 * 1024 * 1024;
 
-/// 片段体展开结果：展开后的 UTF-8 文本与初始选区或光标字节范围。
+/// Snippet body expansion result: the expanded UTF-8 text and the initial selection or cursor byte range.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnippetExpansion {
     pub text: String,
     pub selection: Range<usize>,
 }
 
-/// 声明式片段体展开失败原因。
+/// Failure reasons for declarative snippet body expansion.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SnippetExpandError {
-    /// 预计展开字节数超过上限 `max`。
+    /// The projected expanded byte count exceeds the cap `max`.
     BudgetExceeded { required: usize, max: usize },
-    /// 展开字节数计算发生算术溢出。
+    /// Arithmetic overflow occurred while computing the expanded byte count.
     Overflow,
 }
 
@@ -47,7 +47,7 @@ enum SnippetToken<'a> {
     Placeholder { tabstop: usize, text: &'a str },
 }
 
-/// 返回片段正文是否包含有效 `$SELECTION` 占位符，供调用方按需读取选区文本。
+/// Returns whether the snippet body contains a valid `$SELECTION` placeholder, so callers can read the selection text on demand.
 #[must_use]
 pub fn snippet_body_uses_selection(body: &str) -> bool {
     let mut found = false;
@@ -60,9 +60,9 @@ pub fn snippet_body_uses_selection(body: &str) -> bool {
     found
 }
 
-/// 在分配输出缓冲区前以 `checked_mul`/`checked_add` 校验预算并安全展开片段正文。
+/// Validates the budget with `checked_mul`/`checked_add` before allocating the output buffer, then safely expands the snippet body.
 ///
-/// 失败时零分配返回 [`SnippetExpandError`]，保证包含重复 `$SELECTION` 的片段不会触发 OOM。
+/// On failure returns [`SnippetExpandError`] with zero allocation, guaranteeing snippets with repeated `$SELECTION` cannot trigger OOM.
 pub fn try_expand_snippet_body(
     body: &str,
     selection: &str,
@@ -129,17 +129,17 @@ pub fn try_expand_snippet_body(
     })
 }
 
-/// 展开片段正文并返回 `(展开后的文本, 初始选区或光标字节范围)`。
+/// Expands the snippet body and returns `(expanded text, initial selection or cursor byte range)`.
 ///
-/// 支持的 v1 语法：
-/// - `$$` -> 字面量 `$`
-/// - `$SELECTION` -> 替换为 `selection`（后面紧跟 ASCII 字母/数字/`_` 时视为普通文本）
-/// - `${N:placeholder}` -> 插入 `placeholder` 并记录 tabstop `N`（`N` 为 ASCII 数字）
-/// - `$0` -> 在无 `${N:placeholder}` 时作为最终零长度光标位置
+/// Supported v1 syntax:
+/// - `$$` -> literal `$`
+/// - `$SELECTION` -> replaced with `selection` (treated as plain text when immediately followed by ASCII letters/digits/`_`)
+/// - `${N:placeholder}` -> inserts `placeholder` and records tabstop `N` (`N` is ASCII digits)
+/// - `$0` -> final zero-length cursor position when no `${N:placeholder}` is present
 ///
-/// 所有切片边界均基于 ASCII 定界符计算，确保包含中文与 Emoji 时返回合法 UTF-8 字符边界。
-/// 若展开结果超过 [`MAX_SNIPPET_EXPANDED_BYTES`]，则降级为忽略 `$SELECTION`（仍超限则返回空文本），
-/// 避免向后兼容入口触发无界分配或 panic；需要明确失败语义时请调用 [`try_expand_snippet_body`]。
+/// All slice boundaries are computed from ASCII delimiters, ensuring valid UTF-8 character boundaries even with Chinese text and Emoji.
+/// If the expansion exceeds [`MAX_SNIPPET_EXPANDED_BYTES`], degrades to ignoring `$SELECTION` (empty text if still over the limit),
+/// avoiding unbounded allocation or panic in the backward-compatible entry; call [`try_expand_snippet_body`] when explicit failure semantics are needed.
 #[must_use]
 pub fn expand_snippet_body(body: &str, selection: &str) -> (String, Range<usize>) {
     if let Ok(expanded) = try_expand_snippet_body(body, selection, MAX_SNIPPET_EXPANDED_BYTES) {
@@ -151,7 +151,7 @@ pub fn expand_snippet_body(body: &str, selection: &str) -> (String, Range<usize>
     (String::new(), 0..0)
 }
 
-/// 统一词法扫描 `body`，使预算预检与实际展开共享同一套 token 边界规则。
+/// Lexically scans `body` uniformly so the budget pre-check and actual expansion share one set of token boundary rules.
 fn for_each_snippet_token<'a>(
     body: &'a str,
     mut visitor: impl FnMut(SnippetToken<'a>) -> Result<(), SnippetExpandError>,
@@ -197,7 +197,7 @@ fn for_each_snippet_token<'a>(
                     pos = end_pos;
                     continue;
                 }
-                // 畸形 `${...` 作为字面量输出并跳过 `${`，避免死循环并保留后续 token 展开。
+                // Malformed `${...` is emitted as a literal and `${` is skipped, avoiding an infinite loop while keeping later tokens expandable.
                 visitor(SnippetToken::Literal("${"))?;
                 pos = dollar + 2;
                 continue;
@@ -221,7 +221,7 @@ fn starts_with_selection_token(rest: &[u8]) -> bool {
     )
 }
 
-/// 解析从 `dollar` 开始的 `${N:text}`，返回 `(N, text 在原 body 中的字节范围, '}' 之后的偏移)`。
+/// Parses `${N:text}` starting at `dollar`, returning `(N, byte range of text in the original body, offset after '}')`.
 fn parse_placeholder(bytes: &[u8], dollar: usize) -> Option<(usize, Range<usize>, usize)> {
     let digits_start = dollar + 2;
     let mut cursor = digits_start;

@@ -10,17 +10,17 @@ use lru::LruCache;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-/// 原始磁盘字节的 SHA-256 摘要，用于在身份元数据相同或时间戳变化时证明内容是否一致。
+/// A SHA-256 hash of the original disk bytes, used to verify that the content remains consistent even when the identity metadata or timestamp changes.
 pub type FileDigest = [u8; 32];
 
-/// 流式计算内存字节摘要，避免为大文件保留第二份正文。
+/// Streaming computation uses memory byte summaries to avoid the need for storing additional copies of large files.
 pub fn digest_bytes(bytes: &[u8]) -> FileDigest {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     hasher.finalize().into()
 }
 
-/// 以固定大小块流式读取磁盘文件并计算摘要，不物化全文常驻内存。
+/// Read disk files in fixed-sized chunks and calculate summaries without materializing the entire content, with all data stored in resident memory.
 pub fn file_content_digest(path: &Path) -> Result<FileDigest, PagedDocumentError> {
     let mut file = File::open(path).map_err(|source| PagedDocumentError::Io {
         path: path.to_path_buf(),
@@ -43,8 +43,10 @@ pub fn file_content_digest(path: &Path) -> Result<FileDigest, PagedDocumentError
     Ok(hasher.finalize().into())
 }
 
-/// 在固定字节预算内流式计算磁盘摘要；大文件直接返回 `None`，供打开/监听避免
-/// 无条件全量读取，同时保留小文件同长度同时间改写的精确摘要保护。
+/// Perform streaming computation of disk summaries within a fixed byte budget. Large files are
+/// directly returned as `None`, allowing for opening/watch operations without unconditional full
+/// reading. At the same time, precise summaries that reflect changes in small files over the same
+/// period of time are preserved.
 pub fn file_content_digest_within_budget(
     path: &Path,
     max_bytes: u64,
@@ -82,7 +84,7 @@ pub fn file_content_digest_within_budget(
     Ok(Some(hasher.finalize().into()))
 }
 
-/// 复核磁盘当前原始字节是否仍等于预期基线摘要；不匹配统一按 SourceChanged 返回。
+/// Check whether the current raw bytes on the disk still match the expected baseline summary. Any discrepancies will be reported as SourceChanged.
 pub fn verify_file_digest(path: &Path, expected: &FileDigest) -> Result<(), PagedDocumentError> {
     if file_content_digest(path)? == *expected {
         Ok(())
@@ -108,8 +110,9 @@ pub struct FileCacheStats {
 
 #[derive(Debug, Error)]
 pub enum PagedDocumentError {
-    // 原因：`#[source]` 已通过 `Error::source()` 暴露底层 `io::Error`，消息模板不再插值 `{source}`，
-    // 避免与 `anyhow` `{:#}` 链式打印叠加导致同一条 OS 错误重复出现两次。
+    // Reason: `#[source]` has been exposed through `Error::source()` to the underlying `io::Error`.
+    // The message template no longer interpolates `{source}`. This prevents the same OS error from
+    // occurring twice due to the chaining of `anyhow` and `{:#}` in the printing process.
     #[error("failed to access '{path}'")]
     Io {
         path: PathBuf,
@@ -168,7 +171,7 @@ impl PagedDocumentError {
     }
 }
 
-/// 私有标记只附加到确认目标与暂存文件仍完整的 ReplaceFile 失败，避免误判其它持久化阶段。
+/// The private marker is only attached to the confirmed target and the temporary file remains intact. This results in a failure of the ReplaceFile operation, preventing misjudgments during other persistence stages.
 #[derive(Debug, Error)]
 #[error("atomic replacement did not commit")]
 struct AtomicReplacementNotCommitted(#[source] std::io::Error);
@@ -185,7 +188,7 @@ struct AtomicReplacementSourceChanged;
 
 const CACHE_PAGE_BYTES: u64 = 256 * 1024;
 const CACHE_PAGE_COUNT: usize = 256;
-/// 预算内小文件使用逐页摘要；大文件使用平台代次凭据，避免打开时全量读盘。
+/// For small files within the budget, use page-by-page summaries. For larger files, use generation credentials to avoid reading the entire file when opening it.
 const SOURCE_FULL_VERIFY_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,21 +203,22 @@ pub struct FileSource {
     path: PathBuf,
     file: Arc<File>,
     opened_len: u64,
-    /// 逻辑视图相对物理文件起点的字节偏移（如 UTF-8 BOM 零拷贝切片为 3，其余为 0）。
+    /// The byte offset of the logical view relative to the physical file start point (for example, the zero-copy slice of the UTF-8 BOM is 3, and the rest are 0).
     base_offset: u64,
     opened_identity: FileIdentity,
-    /// 打开时固定的句柄版本；len/mtime 或内容指纹不一致时返回 SourceChanged，
-    /// 不再清缓存后把外部新字节混入旧 Paged 修订。
+    /// The handle version remains fixed when the cache is opened. When len/mtime or content
+    /// fingerprints are inconsistent, SourceChanged is returned. The cache is no longer cleared,
+    /// allowing new bytes from the outside to be mixed into the old Paged revisions.
     opened_version: SourceVersion,
-    /// 预算内小文件的逐页摘要；每页读取前校验当前句柄字节，拒绝同 mtime 原位替换。
+    /// A detailed summary of each page of small files within the budget; validate the current handle bytes before reading each page, and reject any replacement with the same mtime.
     page_hashes: Option<Arc<[FileDigest]>>,
-    /// Windows 文件时间可能延迟更新，以内核写入通知保护大文件的缓存代次。
+    /// Windows file timestamps can update lazily, so guard large-file cache generations with kernel write notifications.
     #[cfg(windows)]
     change_watch: Option<Arc<gmark_file_platform::FileChangeWatch>>,
-    /// 无 oplock 时延迟建立逐页基线，期间以临时只读共享防止写入。
+    /// When there is no OPLock, the establishment of each page is delayed. During this period, temporary read-only sharing mechanisms are used to prevent any writes from occurring.
     #[cfg(windows)]
     fallback: Option<Arc<fallback::FallbackState>>,
-    /// 索引扫描时顺带计算的全文摘要，供追加前验证旧前缀；未扫描时保持空。
+    /// The full-text summaries calculated during index scanning can be used to verify old prefixes before additional entries are added. When no scanning is performed, these fields remain empty.
     indexed_digest: Arc<Mutex<Option<FileDigest>>>,
     cache: Arc<Mutex<PageCache>>,
 }
@@ -255,9 +259,9 @@ impl PageCache {
 }
 
 impl FileSource {
-    /// 基于同一文件句柄、页哈希与 LRU 缓存创建从 `offset` 开始的零拷贝逻辑视图。
+    /// A zero-copy logical view starting from `offset` is created based on the same file handle, page hashing, and LRU cache.
     ///
-    /// 用于 UTF-8 BOM 大文件直接跳过前 3 字节，避免把数 GiB 文件拷贝到 `%TEMP%` 影子文件。
+    /// For large files using UTF-8 BOM notation, the first 3 bytes can be skipped, thereby avoiding the need to copy files of several GiBs to the `%TEMP%` shadow file.
     pub fn slice_from(&self, offset: u64) -> Result<Self, PagedDocumentError> {
         let next_base = self
             .base_offset
@@ -274,24 +278,26 @@ impl FileSource {
         Ok(sliced)
     }
 
-    /// 返回逻辑视图相对物理文件起点的字节偏移。
+    /// Returns the byte offset of the logical view relative to the starting point of the physical file.
     pub fn base_offset(&self) -> u64 {
         self.base_offset
     }
 
-    /// 返回逻辑视图的字节长度（物理文件长度减去 `base_offset`）。
+    /// Returns the byte length of the logical view (physical file length minus `base_offset`).
     pub fn logical_len(&self) -> u64 {
         self.opened_len.saturating_sub(self.base_offset)
     }
 
-    /// 返回当前句柄的内核变化时间（Windows ChangeTime / Unix ctime）。
+    /// Returns the kernel change time of the current handle (Windows ChangeTime / Unix ctime).
     pub fn current_change_marker(&self) -> Option<i128> {
         let metadata = self.file.metadata().ok()?;
         file_change_marker(&self.file, &metadata)
     }
 
-    /// 仅在调用方已独立证明内容未变时同步句柄版本；内容凭据保持不变。
-    /// 同时清空页缓存，确保后续读取在元数据变更后仍经过内容摘要复核。
+    /// The handle version is synchronized only when the caller has independently proven that the
+    /// content remains unchanged; the content credentials remain unchanged. At the same time, the
+    /// page cache is cleared to ensure that subsequent reads are still reviewed by the content
+    /// summary even after metadata changes.
     pub(crate) fn adopt_current_metadata_version(&mut self) {
         let Ok(metadata) = self.file.metadata() else {
             return;
@@ -311,7 +317,7 @@ impl FileSource {
         }
     }
 
-    /// 检查打开句柄的文件代次；缺少可靠凭据或写入通知时保守拒绝大文件读取。
+    /// Check the generation of files with open handles; large files are rejected due to lack of reliable credentials or when writing notifications.
     fn ensure_metadata_unmodified(&self) -> Result<(), PagedDocumentError> {
         #[cfg(windows)]
         if self.page_hashes.is_none() {
@@ -360,7 +366,7 @@ impl FileSource {
         Ok(())
     }
 
-    /// 核对打开代次；小文件额外逐页核对，避免依赖缺失的系统变化时间。
+    /// Check each generation; for small files, check each page separately to avoid relying on system changes that may occur unexpectedly.
     pub fn ensure_unmodified(&self) -> Result<(), PagedDocumentError> {
         self.ensure_metadata_unmodified()?;
         if let Some(hashes) = self.verified_page_hashes()?.as_deref() {
@@ -382,7 +388,7 @@ impl FileSource {
         self.ensure_metadata_unmodified()
     }
 
-    /// 索引已经顺序读取全文时保存摘要；不在普通打开时额外扫描正文。
+    /// The index saves a summary when the entire text is read sequentially; no additional scanning of the main content is required when the document is opened normally.
     pub(crate) fn record_indexed_digest(
         &self,
         digest: FileDigest,
@@ -396,12 +402,12 @@ impl FileSource {
         Ok(())
     }
 
-    /// 仅在索引扫描过原始代次时提供全文摘要；缺失时调用者必须保守回退。
+    /// The full text summary is only provided when the original generation has been scanned by an index. In the event of a missing index, the caller must fall back conservatively.
     pub(crate) fn indexed_digest(&self) -> Option<FileDigest> {
         self.indexed_digest.lock().ok().and_then(|digest| *digest)
     }
 
-    /// 追加校验按完整旧长度计算摘要，读取期间仍检查当前文件代次。
+    /// Additional validation calculates the digest based on the full old length, and still checks the current generation of the file during reading.
     pub(crate) fn prefix_digest(&self, len: u64) -> Result<FileDigest, PagedDocumentError> {
         if len > self.opened_len {
             return Err(PagedDocumentError::SourceChanged);
@@ -413,7 +419,7 @@ impl FileSource {
         Ok(hasher.finalize().into())
     }
 
-    /// 同一次扫描验证完整旧前缀并计算新代次摘要，连续追加无需丢失可靠基线。
+    /// During the same scan, the complete old prefixes are verified, and a new generation summary is calculated. Continuous additions do not require losing any reliable baselines.
     pub(crate) fn verify_append_prefix(
         &self,
         prefix_len: u64,
@@ -433,7 +439,7 @@ impl FileSource {
         self.record_indexed_digest(hasher.finalize().into())
     }
 
-    /// 在保持代次检查的同时复用增量 SHA-256 状态，避免为追加摘要再读一遍旧前缀。
+    /// While maintaining generation checks, reuse the incremental SHA-256 status to avoid rereading the old prefix for additional summaries.
     fn hash_until(
         &self,
         hasher: &mut Sha256,
@@ -450,7 +456,7 @@ impl FileSource {
         Ok(())
     }
 
-    /// 仅在句柄代次前后均稳定时计算正文摘要，供没有预存摘要的大文件保存复核。
+    /// The summary is calculated only when the handle of each generation is stable, so as to facilitate the review of large files without pre-stored summaries.
     pub fn verified_digest(&self) -> Result<FileDigest, PagedDocumentError> {
         self.prefix_digest(self.opened_len)
     }
@@ -466,8 +472,10 @@ impl FileSource {
             .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|value| value.as_nanos());
         let os_file_id = file_id::get_file_id(&self.path).ok();
-        // sidecar 与保存冲突判断必须把相对路径、符号链接等别名归一到同一文件身份；
-        // 正文路径仍保留用户打开的写法，用于界面和 Save As。
+        // In determining whether there is a conflict between the sidecar and the saved file, it's
+        // necessary to assign relative paths, symbolic links, and other aliases to the same file
+        // identity. The main path remains as it was written by the user during opening, and this
+        // format is used in both the interface and the "Save As" option.
         let canonical_path =
             std::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
         Ok(FileIdentity {
@@ -478,8 +486,10 @@ impl FileSource {
         })
     }
 
-    /// 逐页摘要覆盖的读取始终按打开长度校验原始字节，允许追加及原子替换后的旧句柄。
-    /// 无逐页摘要时严格检查代次，避免缓存与后续写入的字节混合。
+    /// The reading of generation-by-generation overwrite always validates the original bytes based
+    /// on the open length, allowing for additional data and atomic replacement of old handles. When
+    /// there is no generation-by-generation summary, the generation is strictly checked to prevent
+    /// mixing of cache data with subsequent written bytes.
     pub fn read_range(&self, start: u64, end: u64) -> Result<Vec<u8>, PagedDocumentError> {
         let logical_len = self.logical_len();
         if start > end || end > logical_len {
@@ -542,7 +552,7 @@ impl FileSource {
         self.ensure_metadata_unmodified()
     }
 
-    /// 内部页读取在调用方已核对句柄版本后直接 pread，避免同页双重元数据查询。
+    /// For internal page reading, it is directly preloaded after the caller has verified the handle version, thereby avoiding duplicate metadata queries for the same page.
     fn read_exact_at_unchecked(
         &self,
         mut offset: u64,
@@ -585,7 +595,7 @@ impl FileSource {
         }
     }
 
-    /// 对指定历史长度做快速抽样，仅供粗略筛选，不能证明未抽样的前缀内容相等。
+    /// A quick sampling is performed on the specified historical data, but this only serves for a rough selection. It cannot be used to determine whether the prefixes of the unsampled data are indeed equal.
     pub fn sampled_prefix_hash(&self, prefix_len: u64) -> Result<u32, PagedDocumentError> {
         const SAMPLE_BYTES: u64 = 64 * 1024;
         let current_len = self.identity()?.len;
@@ -606,11 +616,15 @@ impl FileSource {
         Ok(hasher.finalize())
     }
 
-    /// 优先命中 LRU 页缓存避免每次视口读取都重复读盘和 SHA-256；仅在未命中或句柄元数据发生变化时读取并校验页摘要。
-    /// 逐页摘要覆盖的小文件与 fallback 源在重命名/纯追加后若原页字节未变仍允许继续读取，
-    /// 原位改写（含同长度同 mtime）则会触发页摘要失配返回 `SourceChanged`。
-    /// 非 Windows 文件系统的 `ctime`/`mtime` 可能存在粗粒度时间片（如 ext4 ~4ms），
-    /// 因此有逐页摘要时在非 Windows 上不单凭元数据跳过内容复核。
+    /// Prioritize accessing LRU page cache to avoid repeated disk reads and SHA-256 calculations
+    /// for each viewport read. Only validate and read the page summary when it is not hit or when
+    /// the handle metadata changes. For small files with overwritten summaries, if the original
+    /// page bytes remain unchanged after renaming/pure addition of the fallback source, continued
+    /// reading is allowed. In-place rewriting (including pages with the same length and mtime) will
+    /// trigger a `SourceChanged` return due to mismatched page summaries. In non-Windows file
+    /// systems, `ctime`/`mtime` may exist due to coarse-grained time slices (e.g., ext4 ~4ms).
+    /// Therefore, when using page summaries, non-Windows systems do not simply skip content
+    /// verification based on metadata.
     fn page(
         &self,
         page_number: u64,
@@ -664,7 +678,7 @@ impl FileSource {
     }
 }
 
-/// 读取固定长度区间并自动补齐短读；仅用于打开/校验阶段的预算内读取。
+/// Read a fixed-length interval and automatically fill in the missing parts; only used for reading within the budget during the opening/validation stage.
 fn read_file_range(
     file: &File,
     path: &Path,
@@ -695,7 +709,7 @@ fn read_file_range(
     Ok(bytes)
 }
 
-/// 按 256 KiB 页建立内容摘要；小文件及不支持 oplock 的存储使用该基线。
+/// The content summary is generated using 256 KiB pages. This baseline is suitable for small files and storage mechanisms that do not support oplocks.
 fn compute_page_hashes(
     file: &File,
     path: &Path,
@@ -730,7 +744,7 @@ use gmark_file_platform::file_change_marker;
 fn open_shared(path: &Path) -> std::io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
 
-    // 允许日志写入方追加、轮转或替换文件；当前句柄仍稳定指向打开时的文件对象。
+    // It allows the log writer to append, rotate, or replace files; the current handle still points to the file object that was opened at the beginning.
     const FILE_SHARE_READ_WRITE_DELETE: u32 = 0x0000_0001 | 0x0000_0002 | 0x0000_0004;
     const FILE_FLAG_POSIX_SEMANTICS: u32 = 0x0100_0000;
     OpenOptions::new()
@@ -757,7 +771,7 @@ pub(crate) fn sync_parent_directory(parent: &Path) -> Result<(), PagedDocumentEr
 
 #[cfg(not(unix))]
 pub(crate) fn sync_parent_directory(_parent: &Path) -> Result<(), PagedDocumentError> {
-    // Windows 没有稳定的目录 fsync 契约；ReplaceFile/rename 与目标句柄 sync 是可用边界。
+    // Windows does not have a stable fsync contract for directories; ReplaceFile/rename can be used with the target handle as a valid boundary.
     Ok(())
 }
 
@@ -783,7 +797,7 @@ mod atomic_stream;
 pub use atomic_stream::{atomic_write_stream, atomic_write_stream_with_digest};
 
 #[cfg(not(windows))]
-/// 调用平台原子持久化前响应取消，避免提交已过期的暂存内容。
+/// Cancel the response before calling the platform's persistence function, to avoid submitting expired cached content.
 pub(crate) fn persist_temporary(
     temporary: tempfile::NamedTempFile,
     path: &Path,
@@ -806,7 +820,7 @@ pub(crate) fn persist_temporary(
         })
 }
 
-/// 非 Windows 路径没有 ReplaceFile 退避重试，忽略摘要以保持原有替换语义和读取成本。
+/// For non-Windows paths, there is no mechanism to retry after a failure to replace the file. The summary is ignored, thereby maintaining the original semantics of the replacement operation and minimizing any additional processing costs.
 #[cfg(not(windows))]
 pub(crate) fn persist_temporary_with_digest(
     temporary: tempfile::NamedTempFile,

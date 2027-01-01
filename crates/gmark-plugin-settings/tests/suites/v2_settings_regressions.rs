@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! v2 设置页根因修复与性能回归测试：
-//! 1. BUG-025: 失败写盘在途期间抵达的新编辑必须继续追写重试、永不搁浅；
-//! 2. BUG-025: `Drop` 收尾刷盘转交后台执行器，绝不在 UI 线程同步阻塞；
-//! 3. BUG-040: `focus_plugin_section(Some(id))` 真实触发滚入可视区与可自动消退的临时高亮；
-//! 4. `ui_select`: 关闭态下拉框不逐帧测量全部选项，展开态按缓存复用避免重复 `shape_line`；
-//! 5. 字体选择器打开时异步枚举系统字体，不阻塞 UI 线程。
+//! v2 settings page root-cause fixes and performance regression tests:
+//! 1. BUG-025: new edits arriving while a failed write is in flight must keep retrying and never be stranded;
+//! 2. BUG-025: the `Drop` close-out flush is handed off to a background executor, never synchronously blocking the UI thread;
+//! 3. BUG-040: `focus_plugin_section(Some(id))` really triggers scroll-into-view and an auto-fading temporary highlight;
+//! 4. `ui_select`: closed dropdowns do not measure all options per frame; expanded dropdowns reuse the cache to avoid repeated `shape_line`;
+//! 5. Opening the font picker enumerates system fonts asynchronously without blocking the UI thread.
 
 use std::sync::{
     Arc, Mutex,
@@ -140,12 +140,12 @@ async fn bug025_drop_does_not_block_ui_thread_synchronously(cx: &mut TestAppCont
     handle
         .update(cx, |view, window, cx| {
             view.mutate_preferences(|p| p.editor_font_size = 25, cx);
-            // Drop 期间即使 persist 阻塞在通道上，UI 线程上的 remove_window 也必须立即返回。
+            // Even if persist blocks on a channel during Drop, remove_window on the UI thread must return immediately.
             window.remove_window();
         })
         .expect("remove_window must not deadlock on sync disk write");
 
-    // 释放后台刷盘回调后，等待后台任务完成并校验落盘成功。
+    // After releasing the background flush callback, wait for the background task to finish and verify persistence succeeded.
     let _ = release_tx.send(());
     let _ = entered_rx.recv_timeout(Duration::from_secs(2));
     cx.run_until_parked();
@@ -209,7 +209,7 @@ async fn bug040_focus_plugin_section_highlights_scrolls_and_clears(cx: &mut Test
         })
         .expect("pending scroll consumed");
 
-    // 临时高亮在 2s 后自动消退。
+    // The temporary highlight auto-fades after 2s.
     visual
         .background_executor
         .advance_clock(Duration::from_secs(3));
@@ -220,7 +220,7 @@ async fn bug040_focus_plugin_section_highlights_scrolls_and_clears(cx: &mut Test
         })
         .expect("highlight auto-cleared");
 
-    // 不存在或内部隐藏插件不得设置高亮。
+    // Nonexistent or internally hidden plugins must not get highlighted.
     handle
         .update(&mut visual, |view, _, cx| {
             view.focus_plugin_section(Some("gmark.open_failure"), cx);
@@ -247,7 +247,7 @@ async fn closed_dropdown_never_shapes_options_and_open_dropdown_memoizes(cx: &mu
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.simulate_resize(size(px(1000.0), px(900.0)));
 
-    // 首帧关闭态：选项排版计数必须为 0。
+    // First frame in closed state: option shaping count must be 0.
     visual.update(|window, cx| window.draw(cx).clear(cx));
     let (active_after_1, option_after_1) = handle
         .update(&mut visual, |view, _, _| view.select_shape_counts())
@@ -258,7 +258,7 @@ async fn closed_dropdown_never_shapes_options_and_open_dropdown_memoizes(cx: &mu
     );
     assert!(active_after_1 > 0);
 
-    // 连续多帧关闭态重绘：零新增 active / option 排版。
+    // Consecutive closed-state repaints across frames: zero new active / option shaping.
     for _ in 0..3 {
         visual.update(|window, cx| window.draw(cx).clear(cx));
     }
@@ -268,7 +268,7 @@ async fn closed_dropdown_never_shapes_options_and_open_dropdown_memoizes(cx: &mu
     assert_eq!(active_after_closed, active_after_1);
     assert_eq!(option_after_closed, 0);
 
-    // 打开一个下拉框：仅首次展开测量其选项，后续帧命中缓存不再重复测量。
+    // Opening a dropdown: only the first expansion measures its options; later frames hit the cache without re-measuring.
     handle
         .update(&mut visual, |view, _, cx| {
             view.toggle_select("settings-format-mode-markdown", cx);

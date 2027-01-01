@@ -16,7 +16,7 @@ impl std::fmt::Debug for FileSource {
 }
 
 impl FileSource {
-    /// 保存门禁必须使用打开时的文件身份，避免把路径替换后的文件当作旧句柄。
+    /// To save the gate, it is necessary to use the file identity when the gate is opened, to avoid using the path of the replaced file as the old handle.
     pub fn opened_identity(&self) -> &super::FileIdentity {
         &self.opened_identity
     }

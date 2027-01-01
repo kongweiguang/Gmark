@@ -149,7 +149,7 @@ impl DiskPageCache {
 struct DiskLinePages {
     file: Mutex<DiskPageFile>,
     first_lines: Vec<u64>,
-    /// 与 `first_lines` 对齐缓存每页起始字节偏移，使偏移到行号只需 1 次磁盘页读取。
+    /// Align the starting byte offset of each page in the cache with `first_lines` so that the offset can be adjusted to the line number with only one disk page read.
     first_offsets: Vec<u64>,
     record_offsets: Vec<u64>,
     cache: Mutex<DiskPageCache>,
@@ -442,7 +442,7 @@ impl LineIndex {
         Self::build_cancellable(source, &SearchCancellation::default())
     }
 
-    /// 分块建立行索引；关闭 Tab、文件换代或新 generation 可在每个 8 MiB 边界停止扫描。
+    /// Create row indexes in blocks; you can stop scanning at every 8 MiB boundary by turning off Tab, file replacement, or new generations.
     pub fn build_cancellable(
         source: &FileSource,
         cancellation: &SearchCancellation,
@@ -475,7 +475,7 @@ impl LineIndex {
         Ok(index)
     }
 
-    /// 对同一文件的纯追加只扫描新增字节；旧换行偏移从压缩页重放，不重新读正文。
+    /// For pure additions to the same file, only the newly added bytes are scanned; the old line wrap offset is restored from the compressed page, and the original text is not read again.
     pub fn extend_for_append(&self, source: &FileSource) -> Result<Self, PagedDocumentError> {
         self.extend_for_append_cancellable(source, &SearchCancellation::default())
     }
@@ -493,8 +493,9 @@ impl LineIndex {
         if new_len < old_len {
             return Err(PagedDocumentError::SourceChanged);
         }
-        // 复用全部旧压缩页，只重开最后一个逻辑行。日志追加不能随着历史总行数
-        // 变成 O(n)；成本只允许与最后一页和新增字节相关。
+        // All previous compressed pages are reused, with only the last logical row being reopened.
+        // Log appending should not become O(n) as the total number of rows increases; costs should
+        // be limited to those related to the last page and any newly added bytes.
         let mut builder = LineIndexBuilder::resume_append(self, new_len)
             .ok_or(PagedDocumentError::SourceChanged)?;
         let mut validator = Utf8StreamValidator::default();
@@ -518,7 +519,7 @@ impl LineIndex {
         builder.build()
     }
 
-    /// 从应用缓存读取内容无关索引；任何过期或损坏都会退化为重建并原子刷新。
+    /// Reading content from the application cache is unrelated to the index; any expiration or corruption will result in a rebuild and atomic refresh.
     pub fn build_cached(
         source: &FileSource,
         cache_dir: impl AsRef<Path>,
@@ -526,7 +527,7 @@ impl LineIndex {
         Self::build_cached_cancellable(source, cache_dir, &SearchCancellation::default())
     }
 
-    /// 缓存命中须核验全文摘要，取消时及时终止而不是继续重建。
+    /// When cache hits are detected, the full text summary must be verified. When canceling, the process should be terminated immediately instead of continuing with the reconstruction.
     pub fn build_cached_cancellable(
         source: &FileSource,
         cache_dir: impl AsRef<Path>,
@@ -542,7 +543,7 @@ impl LineIndex {
             _ => {}
         }
         let index = Self::build_cancellable(source, cancellation)?;
-        // 缓存不可写不应阻断打开；正文路径仍然完全可用。
+        // The cache should not be blocked while it is in use; the main path remains fully accessible.
         let stored = index.store_sidecar(source, &cache_path, cancellation);
         if matches!(stored, Err(PagedDocumentError::Cancelled)) {
             return Err(PagedDocumentError::Cancelled);
@@ -551,8 +552,9 @@ impl LineIndex {
             if let Some(cache_dir) = cache_path.parent() {
                 let _ = cleanup_sidecar_cache(cache_dir, &cache_path, SIDECAR_CACHE_BUDGET_BYTES);
             }
-            // 首次构建也立即切换到磁盘页目录，避免 sidecar 已存在但当前会话仍把
-            // 全部压缩行长常驻到关闭 Tab 为止。
+            // When the system is built for the first time, the disk page directory is also switched
+            // immediately. This prevents the situation where the sidecar exists already, but the
+            // current session still keeps all the compressed data resident until the tab is closed.
             match Self::load_sidecar(source, &cache_path, cancellation) {
                 Ok(Some(disk_index)) => return Ok(disk_index),
                 Err(PagedDocumentError::Cancelled) => return Err(PagedDocumentError::Cancelled),
@@ -624,7 +626,7 @@ impl LineIndex {
         }
     }
 
-    /// 返回包含给定字节偏移的逻辑行；文件尾偏移归入最后一行。
+    /// Returns the logical line containing the given byte offset; the end of the file is considered to be the last line.
     pub fn line_for_offset(&self, offset: u64) -> Option<u64> {
         if self.line_count == 0 {
             return None;
@@ -637,7 +639,7 @@ impl LineIndex {
         self.line_count.saturating_sub(1)
     }
 
-    /// 返回字节范围内完整包含的换行数量；换行位置使用其后一字节偏移表示。
+    /// Returns the number of lines that are completely contained within the specified byte range; the position of each line is indicated by the offset of the next byte after it.
     pub fn newline_count_in(&self, range: std::ops::Range<u64>) -> u64 {
         if range.start >= range.end {
             return 0;
@@ -665,7 +667,7 @@ impl LineIndex {
         self.line_range(index).map(|range| range.end)
     }
 
-    /// 先按缓存的每页 `first_offset` 二分定位唯一目标页，再在页内二分查找换行结束偏移。
+    /// First, use the cache's per-page `first_offset` binary positioning to identify the unique target page. Then, perform a binary search within the page to determine the offset where the line wrap ends.
     fn first_newline_after(&self, offset: u64) -> u64 {
         let newline_count = self.newline_count();
         if newline_count == 0 || self.pages.len() == 0 {
@@ -696,7 +698,7 @@ impl LineIndex {
         page.first_line.saturating_add(within).min(newline_count)
     }
 
-    /// 校验缓存结构与源文件完整摘要后才复用磁盘索引。
+    /// After validating the cache structure and the complete summary of the source file, the disk index can be reused.
     fn load_sidecar(
         source: &FileSource,
         path: &Path,
@@ -718,7 +720,7 @@ impl LineIndex {
         parse_sidecar_stream(source, file, metadata.len(), path, cancellation)
     }
 
-    /// 将完整源摘要与压缩行索引原子写入缓存。
+    /// Write the complete source summary and the compressed row index atomically into the cache.
     fn store_sidecar(
         &self,
         source: &FileSource,

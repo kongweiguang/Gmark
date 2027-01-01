@@ -93,7 +93,7 @@ struct DetailsFrame {
     header_emitted: bool,
 }
 
-/// 追踪打开中的 Markdown 行内标记与内嵌 HTML 栈层，确保未闭合或交叉的 `<code>`/`<kbd>` 绝不破坏 Typst 括号平衡。
+/// Track the inline Markdown markers and embedded HTML stack levels that are active. Ensure that unclosed or overlapping `<code>`/`<kbd>` do not disrupt the parentheses balance in Typst.
 #[derive(Clone, Copy, Debug)]
 enum InlineMarkdownFrame {
     Emitted {

@@ -1,19 +1,19 @@
 // @author kongweiguang
 
-//! 强类型四模式契约（`DocumentMode` / `DocumentModeOption` / `DocumentModeCapabilities`）。
+//! Strongly typed four-mode contract (`DocumentMode` / `DocumentModeOption` / `DocumentModeCapabilities`).
 //!
-//! 统一 Markdown、结构化文档（JSON / JSONL / CSV / TSV）、SVG 与未来外部插件的展示模式语义，
-//! 避免工作台壳层按 `FormatId` 硬编码模式列表或直接依赖字符串字面量。
+//! Unify the display-mode semantics of Markdown, structured documents (JSON / JSONL / CSV / TSV), SVG, and future external plugins,
+//! so the workbench shell does not hard-code mode lists per `FormatId` or depend directly on string literals.
 
 use std::borrow::Cow;
 use std::fmt;
 
-/// 文档视图的标准四模式语义枚举。
+/// Standard four-mode semantic enum for document views.
 ///
-/// - `Live`：实时富交互编辑态（Markdown Live、JSON 图谱、CSV/TSV 表格、JSONL 记录编辑）；
-/// - `Source`：底层纯文本/源码编辑态；
-/// - `Split`：源码与实时/预览双栏同步分屏态；
-/// - `Preview`：独立只读投影/预览态（拦截所有写操作，完整放行浏览、缩放、搜索、筛选、排序与复制）。
+/// - `Live`: real-time rich interactive editing state (Markdown Live, JSON graph, CSV/TSV table, JSONL record editing);
+/// - `Source`: underlying plain-text/source editing state;
+/// - `Split`: synchronized two-pane split state of source and live/preview;
+/// - `Preview`: standalone read-only projection/preview state (blocks all write operations while fully allowing browsing, zooming, searching, filtering, sorting, and copying).
 #[derive(
     Clone,
     Copy,
@@ -37,7 +37,7 @@ pub enum DocumentMode {
 }
 
 impl DocumentMode {
-    /// 返回用于会话持久化与跨层路由的规范小写字符串标识。
+    /// Return the canonical lowercase string identifier used for session persistence and cross-layer routing.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -48,7 +48,7 @@ impl DocumentMode {
         }
     }
 
-    /// 返回该模式对应的标准状态栏选择器条目 ID。
+    /// Return the standard status-bar selector entry ID corresponding to this mode.
     #[must_use]
     pub const fn picker_item_id(self) -> &'static str {
         match self {
@@ -59,7 +59,7 @@ impl DocumentMode {
         }
     }
 
-    /// 返回该模式对应的默认 15px 矢量图标资源路径。
+    /// Return the default 15px vector icon asset path corresponding to this mode.
     #[must_use]
     pub const fn default_icon_path(self) -> &'static str {
         match self {
@@ -70,7 +70,7 @@ impl DocumentMode {
         }
     }
 
-    /// 解析规范与历史兼容字符串（如 `"rendered"`、`"structure"`、`"svg-preview"`、`"typst-preview"`、`"paged source"`）。
+    /// Parse canonical and legacy-compatible strings (e.g. `"rendered"`, `"structure"`, `"svg-preview"`, `"typst-preview"`, `"paged source"`).
     #[must_use]
     pub fn from_str_compat(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
@@ -85,7 +85,7 @@ impl DocumentMode {
         }
     }
 
-    /// 返回该模式是否为只读预览态。
+    /// Return whether this mode is a read-only preview state.
     #[must_use]
     pub const fn is_read_only_preview(self) -> bool {
         matches!(self, Self::Preview)
@@ -98,23 +98,23 @@ impl fmt::Display for DocumentMode {
     }
 }
 
-/// 单个可切换视图模式候选项，供底部状态栏模式选择器与无头测试直接消费。
+/// A single switchable view-mode candidate, consumed directly by the bottom status-bar mode selector and headless tests.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentModeOption {
-    /// 强类型语义模式值。
+    /// Strongly typed semantic mode value.
     pub mode: DocumentMode,
-    /// 选择器条目稳定标识（如 `"mode-live"` / `"mode-source"` / `"mode-split"` / `"mode-preview"`）。
+    /// Stable selector entry identifier (e.g. `"mode-live"` / `"mode-source"` / `"mode-split"` / `"mode-preview"`).
     pub id: Cow<'static, str>,
-    /// 已按当前语言本地化的展示名称。
+    /// Display name localized for the current language.
     pub label: Cow<'static, str>,
-    /// 对应 15px 矢量图标路径。
+    /// Corresponding 15px vector icon path.
     pub icon_path: Cow<'static, str>,
-    /// 是否为只读模式（`Preview` 默认 `true`）。
+    /// Whether this is a read-only mode (`true` by default for `Preview`).
     pub read_only: bool,
 }
 
 impl DocumentModeOption {
-    /// 构造标准模式候选项，自动填充默认条目 ID、图标路径与只读标志。
+    /// Construct a standard mode candidate, automatically filling in the default entry ID, icon path, and read-only flag.
     #[must_use]
     pub fn new(mode: DocumentMode, label: impl Into<Cow<'static, str>>) -> Self {
         Self {
@@ -126,14 +126,14 @@ impl DocumentModeOption {
         }
     }
 
-    /// 覆写自定义图标路径。
+    /// Override with a custom icon path.
     #[must_use]
     pub fn with_icon_path(mut self, icon_path: impl Into<Cow<'static, str>>) -> Self {
         self.icon_path = icon_path.into();
         self
     }
 
-    /// 覆写只读标志（例如分页只读源码或外部只读锁定态）。
+    /// Override the read-only flag (e.g. paged read-only source or an external read-only locked state).
     #[must_use]
     pub const fn with_read_only(mut self, read_only: bool) -> Self {
         self.read_only = read_only;
@@ -141,20 +141,20 @@ impl DocumentModeOption {
     }
 }
 
-/// 声明某格式或文档实例支持的模式集合与默认进入模式。
+/// Declare the set of modes supported by a format or document instance and the default entry mode.
 ///
-/// 对外同时以 [`DocumentModeSet`] 别名导出，满足插件 SDK 强类型模式集契约。
+/// Also exported under the alias [`DocumentModeSet`] to satisfy the plugin SDK strongly typed mode-set contract.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentModeCapabilities {
     pub supported: Vec<DocumentMode>,
     pub default_mode: DocumentMode,
 }
 
-/// [`DocumentModeCapabilities`] 的插件 SDK 语义别名，表示某格式或文档项支持的有序模式集合。
+/// Plugin SDK semantic alias for [`DocumentModeCapabilities`], representing the ordered set of modes supported by a format or document item.
 pub type DocumentModeSet = DocumentModeCapabilities;
 
 impl DocumentModeCapabilities {
-    /// 标准四模式预设（Markdown / 结构化数据）：`Live | Source | Split | Preview`，默认 `Live`。
+    /// Standard four-mode preset (Markdown / structured data): `Live | Source | Split | Preview`, default `Live`.
     #[must_use]
     pub fn four_mode_default_live() -> Self {
         Self {
@@ -168,7 +168,7 @@ impl DocumentModeCapabilities {
         }
     }
 
-    /// SVG 三模式预设：`Source | Split | Preview`，默认 `Preview`。
+    /// SVG three-mode preset: `Source | Split | Preview`, default `Preview`.
     #[must_use]
     pub fn svg_three_mode() -> Self {
         Self {
@@ -181,7 +181,7 @@ impl DocumentModeCapabilities {
         }
     }
 
-    /// Typst 三模式预设：`Source | Split | Preview`，默认 `Split`。
+    /// Typst three-mode preset: `Source | Split | Preview`, default `Split`.
     #[must_use]
     pub fn typst_three_mode() -> Self {
         Self {
@@ -194,7 +194,7 @@ impl DocumentModeCapabilities {
         }
     }
 
-    /// 纯源码单模式预设（Plain Text / 大文件分页源码）。
+    /// Pure-source single-mode preset (Plain Text / large-file paged source).
     #[must_use]
     pub fn source_only() -> Self {
         Self {
@@ -203,7 +203,7 @@ impl DocumentModeCapabilities {
         }
     }
 
-    /// 只读预览单模式预设（位图图片 / 失败占位页）。
+    /// Read-only preview single-mode preset (bitmap images / failure placeholder pages).
     #[must_use]
     pub fn preview_only() -> Self {
         Self {
@@ -212,13 +212,13 @@ impl DocumentModeCapabilities {
         }
     }
 
-    /// 判断是否支持指定模式。
+    /// Determine whether the specified mode is supported.
     #[must_use]
     pub fn supports(&self, mode: DocumentMode) -> bool {
         self.supported.contains(&mode)
     }
 
-    /// 返回是否存在 2 个及以上的切换模式。
+    /// Return whether there are 2 or more switchable modes.
     #[must_use]
     pub fn supports_switching(&self) -> bool {
         self.supported.len() > 1

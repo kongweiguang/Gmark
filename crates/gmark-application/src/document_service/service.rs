@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 进程级共享文档服务核心编排：单飞注册表打开、Save As 目标占位与租约安全丢弃。
+//! Core orchestration of the process-wide shared document service: single-flight registry open, Save As target reservation, and lease-safe discard.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,13 +31,13 @@ use super::types::{
 };
 use super::watcher::{ProbeKey, ProbeSlot, ProbeSlotState, WatcherEntry};
 
-/// 后台探测等待的上限；超过后让调用方恢复控制权，迟到结果由代次隔离丢弃。
+/// Upper bound for waiting on a background probe; after it expires the caller regains control and late results are discarded via generation isolation.
 pub const OPEN_WAIT_DEADLINE: Duration = Duration::from_secs(30);
 
-/// 进程级共享文档服务（纯 Rust，零 GPUI 依赖）。
+/// Process-wide shared document service (pure Rust, zero GPUI dependency).
 ///
-/// 统一编排 `DocumentRegistry` 单飞打开、锁外 IO、`DocumentLease` 原子生命周期清理、
-/// Save As 目标防覆盖占位与外部文件监视器。
+/// Uniformly orchestrates `DocumentRegistry` single-flight open, out-of-lock IO, `DocumentLease`
+/// atomic lifecycle cleanup, Save As anti-overwrite target reservation, and external file watchers.
 #[derive(Clone)]
 pub struct DocumentService {
     pub(super) registry: Arc<DocumentRegistry>,
@@ -55,7 +55,7 @@ impl Default for DocumentService {
 }
 
 impl DocumentService {
-    /// 使用默认的无头监视端口与 64 KiB 有界探测端口构造文档服务。
+    /// Constructs the document service with the default headless watcher port and the 64 KiB bounded probe port.
     pub fn new() -> Self {
         Self::with_ports(
             Arc::new(NoopFileWatcherPort),
@@ -63,7 +63,7 @@ impl DocumentService {
         )
     }
 
-    /// 通过显式端口注入构造文档服务；桌面壳注入真实 OS watcher，测试注入可控桩实现。
+    /// Constructs the document service with explicit port injection; the desktop shell injects a real OS watcher, tests inject controllable stubs.
     pub fn with_ports(
         watcher: Arc<dyn FileWatcherPort>,
         prober: Arc<dyn DocumentProbePort>,
@@ -78,19 +78,19 @@ impl DocumentService {
         }
     }
 
-    /// 返回底层共享 `DocumentRegistry` 的强引用句柄。
+    /// Returns a strong-reference handle to the underlying shared `DocumentRegistry`.
     pub fn registry_arc(&self) -> Arc<DocumentRegistry> {
         Arc::clone(&self.registry)
     }
 
-    /// 返回当前注入的有界探测端口，便于路由层与监视器复用同一实现。
+    /// Returns the currently injected bounded probe port, so the routing layer and watchers can reuse the same implementation.
     pub fn prober(&self) -> Arc<dyn DocumentProbePort> {
         Arc::clone(&self.probe_port)
     }
 
-    /// 为另存为目标路径申请原子占位，同时保留源文档监视器所有权。
+    /// Atomically reserves the save-as target path while retaining ownership of the source document watcher.
     ///
-    /// 若目标路径已由进程内其他文档打开，直接返回携带有效租约的 `Occupied`，防止覆盖冲突。
+    /// If the target path is already opened by another document in this process, returns `Occupied` carrying a valid lease to prevent overwrite conflicts.
     pub fn reserve_save_as_target(
         &self,
         source: &DocumentHandle,
@@ -152,9 +152,9 @@ impl DocumentService {
         }
     }
 
-    /// 仅当调用方拥有的租约总数恰好等于文档全部活跃租约时，才原子丢弃当前未保存修改。
+    /// Atomically discards current unsaved changes only when the caller's owned lease count exactly equals all active leases of the document.
     ///
-    /// 该操作经由底层 `lease_gate` 串行化，防止多窗格共享同一文档时误丢其他窗格的编辑。
+    /// This operation is serialized through the underlying `lease_gate`, preventing accidental loss of edits in other panes when multiple panes share one document.
     pub fn discard_current_changes_for_owned_leases(
         &self,
         handle: &DocumentHandle,
@@ -200,7 +200,7 @@ impl DocumentService {
         }
     }
 
-    /// 复用已就绪探测结果，避免另存为遇到已打开目标时再次执行阻塞磁盘探测。
+    /// Reuses a ready probe result, avoiding another blocking disk probe when save-as hits an already-open target.
     fn cached_probe(&self, key: &DocumentRegistryKey) -> Option<OpenProbe> {
         let probes = match self.probes.lock() {
             Ok(probes) => probes,
@@ -221,7 +221,7 @@ impl DocumentService {
         None
     }
 
-    /// 移除指定路径与加载策略对应的单飞探测缓存（用于 Paged 或打开失败清理）。
+    /// Removes the single-flight probe cache for the given path and loading policy (used for Paged or open-failure cleanup).
     pub fn clear_probe(&self, path: impl AsRef<Path>, policy: LoadingPolicy) {
         let Ok(normalized_path) = normalize_path(path.as_ref()) else {
             return;
@@ -238,8 +238,8 @@ impl DocumentService {
         probes.remove(&key);
     }
 
-    /// 统一收敛对 `DocumentRegistry::open_or_insert_leased` 的调用，把大体积 `ControllerError` 映射限制在一处。
-    // 原因：上游 `DocumentRegistry::open_or_insert_leased` 固定要求闭包返回 `ControllerError`（192 字节）；移除条件：当 `gmark-document-runtime` 将 `ControllerError` 装箱后删除此 allow。
+    /// Centralizes calls to `DocumentRegistry::open_or_insert_leased` so the large `ControllerError` mapping lives in one place.
+    // Reason: upstream `DocumentRegistry::open_or_insert_leased` requires the closure to return `ControllerError` (192 bytes); remove this allow once `gmark-document-runtime` boxes `ControllerError`.
     #[allow(clippy::result_large_err)]
     fn open_or_insert_controller(
         &self,
@@ -251,8 +251,8 @@ impl DocumentService {
             .map_err(map_registry_error)
     }
 
-    /// 通过单一规范键打开常驻 Markdown 文件；所有文件 IO 与解码仅在 `Opening` 所有者的锁外执行。
-    /// 打开成功后记录路径别名，供后续无磁盘访问的冲突状态查询使用。
+    /// Opens a resident Markdown file through a single canonical key; all file IO and decoding run outside the lock only on the `Opening` owner.
+    /// After a successful open, records the path alias for later conflict-state queries that do not touch disk.
     pub fn open_resident_file<F, E>(
         &self,
         path: impl AsRef<Path>,
@@ -270,7 +270,7 @@ impl DocumentService {
             let mut source = loader(&loader_path, policy)
                 .map_err(|error| normalize_open_error_message(&error))?;
             source.loading_limits = policy.effective_limits();
-            // 注册表键折叠 Windows 路径别名，但文件身份必须保留探测器返回的真实 canonical path。
+            // The registry key folds Windows path aliases, but the file identity must keep the real canonical path returned by the probe.
             build_controller(DocumentId::new(), source, false)
         });
         let opened = self.finish_open(key, result)?;
@@ -283,8 +283,8 @@ impl DocumentService {
         Ok(opened)
     }
 
-    /// 通过统一注册表打开结构化、SVG 或分页宿主文档；准备回调仅在 `Opening` 所有者内锁外运行。
-    /// 记录分页与结构化文件的打开路径，确保别名和共享身份一致。
+    /// Opens a structured, SVG, or paged host document through the unified registry; the prepare callback runs outside the lock only on the `Opening` owner.
+    /// Records the open path of paged and structured files so aliases and the shared identity stay consistent.
     pub fn open_document_host<F, E>(
         &self,
         path: impl AsRef<Path>,
@@ -315,10 +315,10 @@ impl DocumentService {
         Ok(opened)
     }
 
-    /// 通过 `DocumentReaderPort` 风格回调以常驻文本打开结构化、SVG 或纯文本宿主文档。
+    /// Opens a structured, SVG, or plain-text host document as resident text through a `DocumentReaderPort`-style callback.
     ///
-    /// 与 `open_document_host` 共享同一注册表键与监视器，避免 `OpenRouter` 重复读盘。
-    /// 记录用户输入路径与规范路径的绑定，以支持内存中的别名查询。
+    /// Shares the same registry key and watcher with `open_document_host`, avoiding duplicate disk reads by `OpenRouter`.
+    /// Records the binding between the user-input path and the canonical path to support in-memory alias queries.
     pub fn open_resident_text_host<F, E>(
         &self,
         path: impl AsRef<Path>,
@@ -355,7 +355,7 @@ impl DocumentService {
         Ok(opened)
     }
 
-    /// 大文件分页宿主专用入口；强制校验 `probe.strategy == OpenStrategy::Paged` 防止误建常驻会话。
+    /// Dedicated entry for large-file paged hosts; enforces `probe.strategy == OpenStrategy::Paged` to prevent accidentally building a resident session.
     pub fn open_paged<F, E>(
         &self,
         path: impl AsRef<Path>,
@@ -375,7 +375,7 @@ impl DocumentService {
         self.open_document_host(path, probe, policy, loader)
     }
 
-    /// 注册或复用未命名 Markdown 文档；传入既有 UUID 时可重连同一进程内共享会话。
+    /// Registers or reuses an untitled Markdown document; passing an existing UUID reconnects to the same in-process shared session.
     pub fn open_untitled(
         &self,
         document_id: Option<DocumentId>,
@@ -389,7 +389,7 @@ impl DocumentService {
         self.finish_open(key, result)
     }
 
-    /// 注册崩溃恢复文档并标记初始脏状态，使其纳入常规保存与关闭保护闭环。
+    /// Registers a crash-recovery document and marks it initially dirty, bringing it into the regular save and close-protection loop.
     pub fn open_recovery(
         &self,
         document_id: DocumentId,
@@ -482,7 +482,7 @@ pub(super) struct OpenPathAlias {
 }
 
 impl DocumentService {
-    /// 只记录已成功打开的别名与身份，弱引用不延长租约，后续打开时回收失效项。
+    /// Records only aliases and identities of successfully opened documents; the weak reference does not extend the lease, and stale entries are reclaimed on later opens.
     pub(super) fn remember_open_path_alias(
         &self,
         requested: &Path,
@@ -517,7 +517,7 @@ impl DocumentService {
         }
     }
 
-    /// 只复用打开时绑定的路径，并复核当前身份与租约，避免关闭或另存后复用陈旧别名。
+    /// Reuses only the path bound at open time, and re-verifies the current identity and lease, avoiding reuse of stale aliases after close or save-as.
     pub fn resolve_open_path_alias(&self, path: &Path, document_id: DocumentId) -> Option<PathBuf> {
         let absolute = simplify_verbatim_path(std::path::absolute(path).ok()?);
         let alias = self
@@ -548,7 +548,7 @@ impl DocumentService {
 // === Single-flight probe coordination ===
 
 impl DocumentService {
-    /// 使用注入的 `DocumentProbePort` 执行单飞探测，避免调用方重复拼接探测回调。
+    /// Performs a single-flight probe using the injected `DocumentProbePort`, avoiding duplicate probe-callback wiring at call sites.
     pub fn probe_file_with_port(
         &self,
         path: impl AsRef<Path>,
@@ -560,7 +560,7 @@ impl DocumentService {
         })
     }
 
-    /// 在常驻正文读取前对同一路径和策略执行单飞探测；IO 只在 `Opening` 所有者锁外运行。
+    /// Performs a single-flight probe for the same path and policy before reading resident text; IO runs outside the lock only on the `Opening` owner.
     pub fn probe_file<F, E>(
         &self,
         path: impl AsRef<Path>,
@@ -574,8 +574,8 @@ impl DocumentService {
         self.probe_file_with_deadline(path, policy, OPEN_WAIT_DEADLINE, loader)
     }
 
-    /// 以有界等待复用同一路径的 probe；等待方超时后将当前代次标记为 `Abandoned` 并移出表项，
-    /// 隔离迟到 owner 的结果，避免污染下一代重试。
+    /// Reuses the probe for the same path with a bounded wait; when a waiter times out the current generation is marked `Abandoned` and removed from the table,
+    /// isolating late owner results so they cannot pollute the next retry generation.
     pub fn probe_file_with_deadline<F, E>(
         &self,
         path: impl AsRef<Path>,
@@ -631,8 +631,8 @@ impl DocumentService {
                     Ok(probe)
                 }
                 Err(error) => {
-                    // 原因：`result` 已经包装为 `DocumentServiceError::OpenFailed`，此处直接复用内层原因，
-                    // 不再调用 `error.to_string()` 后二次套壳导致双层 `"document open failed:"`。
+                    // Reason: `result` is already wrapped as `DocumentServiceError::OpenFailed`; here we directly reuse the inner cause
+                    // instead of calling `error.to_string()` and re-wrapping, which would produce a doubled `"document open failed:"`.
                     let message = match error {
                         DocumentServiceError::OpenFailed(inner) => inner,
                         other => other.to_string(),
@@ -688,7 +688,7 @@ impl DocumentService {
         }
     }
 
-    /// 先标记超时槽位不可复用再移除表项，隔离仍在运行的旧 owner。
+    /// Marks the timed-out slot as non-reusable before removing the entry, isolating the still-running old owner.
     fn abandon_probe_slot(&self, probe_key: &ProbeKey, slot: &Arc<ProbeSlot>) {
         let mut state = match slot.state.lock() {
             Ok(state) => state,
@@ -702,7 +702,7 @@ impl DocumentService {
         self.remove_probe_slot(probe_key, slot);
     }
 
-    /// 仅移除指针完全匹配的探测代次，避免旧 owner 误删同路径的新一代槽位。
+    /// Removes only the probe generation whose pointer matches exactly, preventing an old owner from deleting a newer generation slot for the same path.
     fn remove_probe_slot(&self, probe_key: &ProbeKey, slot: &Arc<ProbeSlot>) {
         let mut probes = match self.probes.lock() {
             Ok(probes) => probes,

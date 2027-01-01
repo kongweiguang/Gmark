@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 唯一文件打开路由的入口枚举、闭环结果 DTO 与二进制容器拦截辅助。
+//! Entry-point enums, closed-loop result DTOs, and binary-container interception helpers of the single file-open router.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -15,9 +15,9 @@ use gmark_document_core::{
 use crate::document_service::{SharedDocumentHostOpen, SharedResidentOpen};
 use crate::plugins::DocumentPluginRegistry;
 
-/// 打开路由策略的原子快照，统一承载修订号、禁用插件集合与默认打开模式。
+/// Atomic snapshot of the open-routing policy, uniformly carrying the revision number, disabled-plugin set, and default open modes.
 ///
-/// 在锁内一次克隆并立即释放锁，避免磁盘探测/读取期间长期持有策略读锁或出现半更新态。
+/// Cloned once inside the lock and released immediately, avoiding holding the policy read lock during disk probe/reads or observing half-updated state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OpenPolicySnapshot {
     pub revision: u64,
@@ -26,7 +26,7 @@ pub struct OpenPolicySnapshot {
 }
 
 impl OpenPolicySnapshot {
-    /// 判断指定插件在此快照下是否启用；核心插件始终锁定为 `true`。
+    /// Determines whether the given plugin is enabled under this snapshot; core plugins are always locked to `true`.
     #[must_use]
     pub fn is_plugin_enabled(&self, plugin_id: &str) -> bool {
         if is_core_plugin(plugin_id) {
@@ -36,7 +36,7 @@ impl OpenPolicySnapshot {
     }
 }
 
-/// 策略状态的线程安全存储，保证每次变更单调递增修订号并规范化输入。
+/// Thread-safe storage of policy state, guaranteeing a monotonically increasing revision on every change and normalized inputs.
 #[derive(Debug, Default)]
 pub(super) struct OpenPolicyStore {
     inner: RwLock<OpenPolicySnapshot>,
@@ -86,7 +86,7 @@ impl OpenPolicyStore {
     }
 }
 
-/// 统一应用插件启停策略到目标格式：启用时原样返回；禁用时源码格式降级为纯文本，只读二进制返回 `None`。
+/// Uniformly applies the plugin enable/disable policy to a target format: returned as-is when enabled; when disabled, source formats degrade to plain text and read-only binaries return `None`.
 pub(super) fn resolve_effective_format_id(
     snapshot: &OpenPolicySnapshot,
     plugin_id: Option<&str>,
@@ -105,13 +105,13 @@ pub(super) fn resolve_effective_format_id(
     }
 }
 
-/// 内部格式解析结果，避免将体积较大的 `OpenRouteOutcome` 直接作为 `Result::Err` 传递。
+/// Internal format resolution result, avoiding passing the bulky `OpenRouteOutcome` directly as `Result::Err`.
 pub(super) enum DescriptorResolution {
     Matched(FormatDescriptor),
     EarlyOutcome(Box<OpenRouteOutcome>),
 }
 
-/// 降级为大文件分页安全源码模式时，关闭派生视图、大纲、导出、拼写与折叠能力以保吞吐。
+/// When degrading to large-file paged safe-source mode, disables derived views, outline, export, spellcheck, and folding capabilities to preserve throughput.
 pub(super) fn paged_capabilities(base: DocumentCapabilities) -> DocumentCapabilities {
     DocumentCapabilities {
         outline: false,
@@ -124,7 +124,7 @@ pub(super) fn paged_capabilities(base: DocumentCapabilities) -> DocumentCapabili
     }
 }
 
-/// 对已解析的格式描述执行插件启停策略校验与纯文本降级。
+/// Performs plugin enable/disable policy validation and plain-text degradation on an already-resolved format descriptor.
 pub(super) fn apply_plugin_policy(
     path: &Path,
     formats: &FormatRegistry,
@@ -160,7 +160,7 @@ pub(super) fn apply_plugin_policy(
     }
 }
 
-/// 内置 `PLAIN_TEXT` 格式描述回退查询，供自定义裁剪注册表在降级路径使用。
+/// Fallback lookup of the builtin `PLAIN_TEXT` format descriptor, used by custom trimmed registries on the degradation path.
 pub(super) fn lookup_descriptor_with_builtin_fallback(
     formats: &FormatRegistry,
     format_id: &FormatId,
@@ -171,7 +171,7 @@ pub(super) fn lookup_descriptor_with_builtin_fallback(
         .or_else(|| FormatRegistry::builtin_default().get(format_id).cloned())
 }
 
-/// 调用唯一打开路由的入口来源标识；所有入口共享同一路由实现，消除分叉漏判。
+/// Identifies the entry source invoking the single open router; all entries share the same routing implementation, eliminating divergent misjudgments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OpenEntryPoint {
     NewWindow,
@@ -181,16 +181,16 @@ pub enum OpenEntryPoint {
     ReopenClosedTab,
 }
 
-/// 不可打开文件的明确拦截原因，用于生成一致的用户提示。
+/// Explicit interception reasons for files that cannot be opened, used to generate consistent user prompts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UnsupportedReason {
-    /// 命中已知非文本二进制容器扩展名，未执行正文读取。
+    /// Hit a known non-text binary container extension; no content reading was performed.
     KnownBinaryContainer,
-    /// 经 64 KiB 有界探测或解码确认包含二进制字节或不受支持的编码。
+    /// Confirmed via 64 KiB bounded probing or decoding to contain binary bytes or an unsupported encoding.
     BinaryContentProbed(String),
-    /// 预留存储形态当前尚无处理器。
+    /// The reserved storage form currently has no handler.
     UnsupportedStorageClass,
-    /// 所属插件已被禁用，且该格式无法降级为纯文本源码打开。
+    /// The owning plugin is disabled and the format cannot degrade to plain-text source opening.
     PluginDisabled {
         plugin_id: String,
         format_id: FormatId,
@@ -198,7 +198,7 @@ pub enum UnsupportedReason {
 }
 
 impl UnsupportedReason {
-    /// 返回稳定机器可读错误码，供日志、埋点或上层错误分类复用。
+    /// Returns a stable machine-readable error code for reuse in logs, telemetry, or upper-layer error classification.
     #[must_use]
     pub fn code(&self) -> &'static str {
         match self {
@@ -209,7 +209,7 @@ impl UnsupportedReason {
         }
     }
 
-    /// 返回适合向用户或调试日志展示的回退消息文案。
+    /// Returns fallback message text suitable for display to users or in debug logs.
     #[must_use]
     pub fn message(&self) -> String {
         match self {
@@ -230,7 +230,7 @@ impl fmt::Display for UnsupportedReason {
     }
 }
 
-/// 常驻 Markdown 路由结果。
+/// Resident Markdown routing result.
 #[derive(Debug)]
 pub struct OpenedMarkdownRoute {
     pub open: SharedResidentOpen,
@@ -239,7 +239,7 @@ pub struct OpenedMarkdownRoute {
     pub capabilities: DocumentCapabilities,
 }
 
-/// 常驻 SVG 路由结果；保留源码真值与共享租约，同时默认进入 `svg-preview`。
+/// Resident SVG routing result; keeps source truth and the shared lease while defaulting into `svg-preview`.
 #[derive(Debug)]
 pub struct OpenedSvgRoute {
     pub open: SharedDocumentHostOpen,
@@ -248,7 +248,7 @@ pub struct OpenedSvgRoute {
     pub capabilities: DocumentCapabilities,
 }
 
-/// 结构化文本、纯文本或大文件分页源码路由结果。
+/// Routing result for structured text, plain text, or large-file paged source.
 #[derive(Debug)]
 pub struct OpenedHostRoute {
     pub open: SharedDocumentHostOpen,
@@ -257,7 +257,7 @@ pub struct OpenedHostRoute {
     pub capabilities: DocumentCapabilities,
 }
 
-/// 只读光栅图片路由结果；跳过文本探测，由上层按路径懒加载渲染。
+/// Read-only raster image routing result; skips text probing and is lazily rendered by path in upper layers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenedImageRoute {
     pub path: PathBuf,
@@ -266,7 +266,7 @@ pub struct OpenedImageRoute {
     pub capabilities: DocumentCapabilities,
 }
 
-/// 只读 PDF 文档路由结果；跳过文本探测，由上层 PDF 插件按路径懒加载渲染。
+/// Read-only PDF document routing result; skips text probing and is lazily rendered by path in the upper PDF plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenedPdfRoute {
     pub path: PathBuf,
@@ -275,7 +275,7 @@ pub struct OpenedPdfRoute {
     pub capabilities: DocumentCapabilities,
 }
 
-/// 唯一文件打开路由的显式闭环结果枚举。
+/// Explicit closed-loop result enum of the single file-open router.
 #[derive(Debug)]
 pub enum OpenRouteOutcome {
     Markdown(OpenedMarkdownRoute),
@@ -303,7 +303,7 @@ const KNOWN_UNSUPPORTED_BINARY_EXTENSIONS: &[&str] = &[
     "tiff", "ttf", "wav", "webm", "webp", "woff", "woff2", "xls", "xlsx", "xz", "zip",
 ];
 
-/// 判断扩展名是否属于已知非文本二进制容器；在未注册为可预览格式时直接拦截，不触发探测。
+/// Determines whether an extension belongs to a known non-text binary container; intercepted directly when not registered as a previewable format, without triggering a probe.
 pub fn is_known_unsupported_binary_extension(path: &Path) -> bool {
     let ext = path_extension_lowercase(path);
     KNOWN_UNSUPPORTED_BINARY_EXTENSIONS.contains(&ext.as_str())
@@ -324,7 +324,7 @@ pub(super) fn error_indicates_binary_or_unsupported(message: &str) -> bool {
         || lower.contains("unsupported control characters")
 }
 
-/// 从插件注册表构建 `FormatId -> plugin_id` 索引，便于打开路由快速反查归属插件。
+/// Builds the `FormatId -> plugin_id` index from the plugin registry, enabling fast reverse lookup of the owning plugin during open routing.
 pub(super) fn build_plugin_format_map(
     plugins: &DocumentPluginRegistry,
 ) -> BTreeMap<FormatId, String> {
@@ -338,7 +338,7 @@ pub(super) fn build_plugin_format_map(
     map
 }
 
-/// 内置插件格式归属回退索引（当 `OpenRouter::new` 未提供显式插件表时使用）。
+/// Fallback ownership index for builtin plugin formats (used when `OpenRouter::new` is not given an explicit plugin table).
 pub(super) fn builtin_plugin_id_for_format(format_id: &FormatId) -> Option<String> {
     static BUILTIN_MAP: OnceLock<BTreeMap<FormatId, String>> = OnceLock::new();
     BUILTIN_MAP

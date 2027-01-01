@@ -1,15 +1,16 @@
 // @author kongweiguang
 
-//! 零外部依赖的 O(1) 有界 LRU 缓存。
+//! A cache with O(1) performance and bounded capacity, requiring zero external dependencies.
 //!
-//! 使用 `HashMap` 定位索引 + `Vec` 双向链表节点（含空闲链表复用）实现，
-//! 避免引入额外依赖即可在高频渲染缓存（源码装饰缓存、分页纹理缓存、字体栈缓存）中消除
-//! 线性查找与 FIFO 抖动。
+//! Using `HashMap` to locate the index and `Vec` as a doubly linked list node (including reuse of
+//! the idle list) achieves this. This approach avoids introducing additional dependencies, thereby
+//! eliminating linear searches and FIFO jitter in high-frequency render cache systems (such as
+//! source code decoration cache, paging texture cache, font stack cache).
 
 use std::collections::HashMap;
 use std::hash::Hash;
 
-/// 双向链表中的单个节点。
+/// A single node in a doubly linked list.
 struct LruNode<K, V> {
     key: Option<K>,
     value: Option<V>,
@@ -17,7 +18,7 @@ struct LruNode<K, V> {
     next: Option<usize>,
 }
 
-/// 固定容量、全操作均摊 O(1) 的有界 LRU 缓存。
+/// A bounded LRU cache with a fixed capacity, where all operations are performed in O(1) time.
 pub struct BoundedLru<K, V> {
     capacity: usize,
     map: HashMap<K, usize>,
@@ -28,7 +29,7 @@ pub struct BoundedLru<K, V> {
 }
 
 impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
-    /// 创建容量为 `capacity` 的空 LRU 缓存（至少保留 1 槽以保证语义一致）。
+    /// Create an empty LRU cache with a capacity of `capacity` (retain at least 1 slot to ensure semantic consistency).
     #[must_use]
     pub fn new(capacity: usize) -> Self {
         let cap = capacity.max(1);
@@ -42,48 +43,48 @@ impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
         }
     }
 
-    /// 返回当前缓存条目数。
+    /// Returns the number of current cache entries.
     #[must_use]
     pub fn len(&self) -> usize {
         self.map.len()
     }
 
-    /// 返回缓存是否为空。
+    /// Check whether the cache is empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
 
-    /// 返回最大容量。
+    /// Return to the maximum capacity.
     #[must_use]
     pub const fn capacity(&self) -> usize {
         self.capacity
     }
 
-    /// 查找 `key` 并将其提升为最近使用（MRU）。
+    /// Find `key`, and elevate it to the position of Most Recently Used item (MRU).
     pub fn get(&mut self, key: &K) -> Option<&V> {
         let index = *self.map.get(key)?;
         self.move_to_front(index);
         self.nodes[index].value.as_ref()
     }
 
-    /// 仅查找 `key`，不修改 LRU 顺序。
+    /// Only `key` is searched for; the LRU order remains unchanged.
     #[must_use]
     pub fn peek(&self, key: &K) -> Option<&V> {
         let index = *self.map.get(key)?;
         self.nodes[index].value.as_ref()
     }
 
-    /// 返回当前最久未使用（LRU）条目的键引用。
+    /// Returns the key references of the LRU entries that have not been used for the longest time.
     #[must_use]
     pub fn lru_key(&self) -> Option<&K> {
         let index = self.tail?;
         self.nodes[index].key.as_ref()
     }
 
-    /// 插入或更新条目，并在超出容量时淘汰最久未使用条目。
+    /// Insert or update entries. Entries that have not been used for a long time will be removed when the capacity is exceeded.
     ///
-    /// 返回被替换的旧值（若键已存在）或被淘汰的 `(old_key, old_value)`。
+    /// The old value that was replaced (if the key already exists) or the `(old_key, old_value)` that was discarded, will be returned.
     pub fn insert(&mut self, key: K, value: V) -> (Option<V>, Option<(K, V)>) {
         if let Some(&index) = self.map.get(&key) {
             let previous = self.nodes[index].value.replace(value);
@@ -126,7 +127,7 @@ impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
         (None, evicted)
     }
 
-    /// 移除指定键并返回其值。
+    /// Removes the specified key and returns its value.
     pub fn remove(&mut self, key: &K) -> Option<V> {
         let index = self.map.remove(key)?;
         self.unlink(index);
@@ -136,7 +137,7 @@ impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
         value
     }
 
-    /// 弹出并移除最久未使用（LRU）条目。
+    /// The most recently used entries (LRU entries) are removed from the system.
     pub fn pop_lru(&mut self) -> Option<(K, V)> {
         let index = self.tail?;
         self.unlink(index);
@@ -147,10 +148,11 @@ impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
         Some((key, value))
     }
 
-    /// 弹出满足 `predicate` 的最久未使用条目。
+    /// The entry that has not been accessed for the longest time and meets the conditions specified in `predicate` is displayed.
     ///
-    /// 用于分页纹理缓存优先淘汰最旧的陈旧缩放层级（stale scale）条目，
-    /// 避免在预算紧张时误驱逐当前视口缩放级别的可见切片。
+    /// The cache for the paging texture prioritizes the elimination of the oldest stale scale
+    /// entries, preventing the accidental removal of visible slices at the current viewport scale
+    /// when budget is limited.
     pub fn pop_lru_matching(
         &mut self,
         mut predicate: impl FnMut(&K, &V) -> bool,
@@ -178,7 +180,7 @@ impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
         None
     }
 
-    /// 按 LRU 顺序从最久未使用到最近使用迭代所有键值对（只读）。
+    /// Iterate through all key-value pairs in LRU order, from those that have not been used for the longest time to those that have been used most recently (read-only).
     pub fn iter_lru(&self) -> impl Iterator<Item = (&K, &V)> {
         LruIter {
             nodes: &self.nodes,
@@ -186,7 +188,7 @@ impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
         }
     }
 
-    /// 清空全部条目并重置链表状态。
+    /// Clear all entries and reset the state of the linked list.
     pub fn clear(&mut self) {
         self.map.clear();
         self.nodes.clear();

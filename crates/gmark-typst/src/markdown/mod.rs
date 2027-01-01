@@ -345,7 +345,7 @@ pub struct ResourceCardInfo {
     pub kind_label: String,
     pub title: String,
     pub subtitle: String,
-    /// Localized availability status (e.g. `"Ready"`, `"就绪"`, `"Missing"`).
+    /// Localized availability status (e.g. `"Ready"`, localized ready label, or `"Missing"`).
     pub status: String,
     /// Optional safe hyperlink target (`http://`, `https://`, `mailto:`).
     pub href: Option<String>,

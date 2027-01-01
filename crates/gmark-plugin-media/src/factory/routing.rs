@@ -44,7 +44,7 @@ pub fn parse_plugin_disabled_payload(
     }
     let info = match map.get("failure_kind")? {
         serde_json::Value::String(tag) if tag == "plugin_disabled" => PluginDisabledInfo {
-            // 仅读取显式 `plugin_id`，严禁回退到信封字段 `plugin`（如 `"gmark.open_failure"`）。
+            // Read only the explicit `plugin_id`; never fall back to the envelope's `plugin` field (e.g. `"gmark.open_failure"`).
             plugin_id: str_field(map, &["plugin_id"]).unwrap_or_default(),
             plugin_name: str_field(map, &["plugin_name", "display_name", "name"]),
         },

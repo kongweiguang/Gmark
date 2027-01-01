@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! `SplitViewHost` 与嵌入式分屏容器的 GPUI 渲染与交互实现。
+//! GPUI rendering and interaction implementation for `SplitViewHost` and embedded split containers.
 //!
-//! 视觉与交互约束：
-//! - 保留 `divider_width`（默认 7px）布局槽位确保与既有契约兼容，内部仅居中绘制克制的 1px 细线，
-//!   悬停/拖拽切换为 2px 强调条，对齐 `Workbench` 统一视觉语言；
-//! - 所有拖拽事务经 `ResizeDragCoordinator` 单一所有权协调，失键（`!event.dragging()`）按取消处理；
-//! - 鼠标松开时先把释放点坐标代入 `update_drag_preview` 再提交，杜绝快拖/边缘释放丢弃最终位移。
+//! Visual and interaction constraints:
+//! - keep the `divider_width` (default 7px) layout slot for compatibility with existing contracts, drawing only a restrained 1px thin line centered inside,
+//!   switching to a 2px accent bar on hover/drag, aligned with the `Workbench` unified visual language;
+//! - all drag transactions are coordinated through the single-ownership `ResizeDragCoordinator`, and key loss (`!event.dragging()`) is treated as cancellation;
+//! - on mouse release, the release point coordinates are first fed into `update_drag_preview` before committing, preventing fast drags/edge releases from dropping the final displacement.
 
 use std::sync::Arc;
 
@@ -21,14 +21,14 @@ use gpui::{
 
 use super::{SPLIT_VIEW_DEFAULT_RATIO, SplitViewState};
 
-/// 传给 [`render_split_container`] 的主题与视觉偏好上下文。
+/// Theme and visual preference context passed to [`render_split_container`].
 #[derive(Clone, Copy)]
 pub struct SplitContainerTheme<'a> {
     pub colors: &'a ThemeColors,
     pub prefs: ResolvedVisualPreferences,
 }
 
-/// 开始拖拽并向窗口级 `ResizeDragCoordinator` 注册独占所有权。
+/// Begin dragging and register exclusive ownership with the window-level `ResizeDragCoordinator`.
 fn begin_split_drag<V: 'static>(
     this: &mut V,
     mouse_x: Pixels,
@@ -50,7 +50,7 @@ fn begin_split_drag<V: 'static>(
     cx.notify();
 }
 
-/// 结束交互式拖拽：先按释放点坐标刷新预览（几何有效时），再提交一次耐久偏好并释放协调器令牌。
+/// End the interactive drag: first refresh the preview from the release point coordinates (when geometry is valid), then commit the durable preference once and release the coordinator token.
 fn finish_split_drag<V: 'static>(
     this: &mut V,
     release_x: Option<Pixels>,
@@ -85,7 +85,7 @@ fn finish_split_drag<V: 'static>(
     }
 }
 
-/// 取消拖拽并释放协调器所有权（用于失键、容器缩放或模式切换）。
+/// Cancel the drag and release coordinator ownership (used on key loss, container rescaling, or mode switching).
 fn cancel_split_drag<V: 'static>(
     this: &mut V,
     cx: &mut Context<V>,
@@ -96,10 +96,10 @@ fn cancel_split_drag<V: 'static>(
     }
 }
 
-/// 将任意左右元素渲染为带可拖拽分隔线的标准水平分屏容器。
+/// Render arbitrary left/right elements as a standard horizontal split container with a draggable divider.
 ///
-/// 边界探针每帧同步最新 `origin`/`size`（仅在宽度变化超过 `0.5px` 时请求重绘）；
-/// 拖拽时挂载优先级 95 的全屏捕获层并由 `ResizeDragCoordinator` 统一接管 Escape 与失活取消。
+/// The boundary probe synchronizes the latest `origin`/`size` each frame (requesting repaint only when width changes by more than `0.5px`);
+/// while dragging, mounts a priority-95 fullscreen capture layer and lets `ResizeDragCoordinator` uniformly take over Escape and deactivation cancellation.
 pub fn render_split_container<V: 'static>(
     id_prefix: &'static str,
     state: &SplitViewState,
@@ -140,7 +140,7 @@ pub fn render_split_container<V: 'static>(
                                 > 0.5
                         }
                     };
-                    // 始终刷新最新 bounds（含 origin），仅在宽度实质变化时请求下一帧重绘。
+                    // Always refresh the latest bounds (including origin), requesting a next-frame repaint only on substantive width changes.
                     *guard = Some(bounds);
                     changed
                 }

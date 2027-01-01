@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 插件宿主共享 DTO：命令、分离保护、保存/丢弃结果、导出载荷、持久化策略、壳层贡献与异步事件。
+//! Shared plugin host DTOs: commands, detachment protection, save/discard results, export payloads, persistence policies, shell contributions, and asynchronous events.
 //!
-//! 所有结构保持与具体插件实现解耦，使 `gmark-workbench` 与全部 `gmark-plugin-*`
-//! 仅通过 `gmark-plugin-sdk` 的冻结值类型和不可变句柄交互，彻底避免循环依赖与 GPUI 重入。
+//! All structures stay decoupled from concrete plugin implementations, so `gmark-workbench` and every `gmark-plugin-*`
+//! interact only through `gmark-plugin-sdk`'s frozen value types and immutable handles, completely avoiding circular dependencies and GPUI re-entrancy.
 
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -18,27 +18,27 @@ use uuid::Uuid;
 
 use crate::ids::{PaneItemId, PaneSplitDirection};
 
-/// 打开或新建文档项时传给 `DocumentPluginFactory::create_item` 的结构化请求。
+/// Structured request passed to `DocumentPluginFactory::create_item` when opening or creating a document item.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocumentOpenRequest {
-    /// 目标文档格式标识。
+    /// Target document format identifier.
     pub format_id: FormatId,
-    /// 可选文件路径；新建未命名文档或纯恢复文档为 `None`。
+    /// Optional file path; `None` for new unnamed documents or pure restoration documents.
     pub path: Option<PathBuf>,
-    /// 可选恢复记录标识。
+    /// Optional restoration record identifier.
     pub recovery_id: Option<Uuid>,
-    /// 可选初始视图（缺省时由插件按格式默认视图决定）。
+    /// Optional initial view (when absent, the plugin decides by the format's default view).
     pub initial_view: Option<DocumentViewId>,
-    /// 可选的强类型持久化视图状态（会话恢复或跨窗格重建时传入）。
+    /// Optional strongly-typed persisted view state (passed during session restoration or cross-pane rebuilds).
     pub view_state: Option<WorkspaceSessionPaneViewState>,
-    /// 触发本次打开的统一入口来源。
+    /// Unified entry source that triggered this open.
     pub entry_point: OpenEntryPoint,
-    /// 可选的既有稳定项 ID（会话恢复时复用原 `TabId`）。
+    /// Optional existing stable item ID (the original `TabId` is reused during session restoration).
     pub item_id: Option<PaneItemId>,
 }
 
 impl DocumentOpenRequest {
-    /// 为新建空白文档构造默认打开请求。
+    /// Construct a default open request for a new blank document.
     #[must_use]
     pub fn new_untitled(format_id: FormatId) -> Self {
         Self {
@@ -52,7 +52,7 @@ impl DocumentOpenRequest {
         }
     }
 
-    /// 为磁盘文件构造打开请求。
+    /// Construct an open request for an on-disk file.
     #[must_use]
     pub fn for_path(format_id: FormatId, path: PathBuf, entry_point: OpenEntryPoint) -> Self {
         Self {
@@ -67,29 +67,29 @@ impl DocumentOpenRequest {
     }
 }
 
-/// 窗格项分离/关闭/跨窗格移动前的显式保护门禁。
+/// Explicit protection gate before detaching/closing/cross-pane moving a pane item.
 ///
-/// 在异步保存、重载或活动 IME 组合期间禁止强行卸载视图，防止丢字或竞态损坏共享文档。
+/// Forbids forcibly unloading the view during async saving, reloading, or active IME composition, preventing character loss or racy corruption of shared documents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DetachGuard {
-    /// 允许安全分离、移动或关闭。
+    /// Safe detachment, moving, or closing is allowed.
     Allowed,
-    /// 当前存在未完成的保存任务。
+    /// There is currently an unfinished save task.
     Saving,
-    /// 当前正在从磁盘重载文档。
+    /// The document is currently being reloaded from disk.
     Reloading,
-    /// 当前处于活动 IME 组合态，必须先结束或取消组合。
+    /// Currently in an active IME composition state; the composition must be ended or cancelled first.
     ActiveIme,
 }
 
 impl DetachGuard {
-    /// 返回是否允许继续分离操作。
+    /// Return whether the detachment operation may proceed.
     #[must_use]
     pub const fn is_allowed(self) -> bool {
         matches!(self, Self::Allowed)
     }
 
-    /// 把分离门禁映射为编辑/合并门禁；`Allowed` 没有阻塞原因。
+    /// Map the detachment gate to an editing/merging gate; `Allowed` has no blocking reason.
     #[must_use]
     pub const fn edit_block(self) -> Option<DocumentEditBlock> {
         match self {
@@ -100,7 +100,7 @@ impl DetachGuard {
         }
     }
 
-    /// 返回面向用户提示的简短阻塞说明。
+    /// Return a short blocking explanation for user-facing hints.
     #[must_use]
     pub const fn reason(self) -> &'static str {
         match self {
@@ -112,25 +112,25 @@ impl DetachGuard {
     }
 }
 
-/// 差异合并或外部绑定写入前的编辑门禁原因。
+/// Editing gate reason before diff merging or external binding writes.
 ///
-/// 与 `DetachGuard` 分开是因为只读投影与非 UTF-8 编码锁定不影响关闭，却必须阻止
-/// 合并事务和未经编码确认的磁盘覆盖；由插件按自身视图状态精确返回，壳层统一拒绝。
+/// Separate from `DetachGuard` because read-only projections and non-UTF-8 encoding locks do not affect closing, yet must block
+/// merge transactions and disk overwrites without encoding confirmation; plugins return precisely per their own view state, and the shell uniformly rejects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DocumentEditBlock {
-    /// 当前视图处于只读模式或只读投影（如 Markdown Preview）。
+    /// The current view is in read-only mode or a read-only projection (e.g., Markdown Preview).
     ReadOnly,
-    /// 非 UTF-8 编码尚需用户确认，不能静默应用合并或覆盖磁盘。
+    /// Non-UTF-8 encoding still requires user confirmation; merging or disk overwriting must not be silently applied.
     EncodingLocked,
-    /// 正在从磁盘重载。
+    /// Reloading from disk.
     Reloading,
-    /// 正在保存。
+    /// Saving.
     Saving,
-    /// 存在活动 IME 组合，必须等待提交或取消。
+    /// An active IME composition exists and must wait for commit or cancellation.
     ActiveIme,
 }
 
-/// 分离或移动标签前采集的最小快照，保留路径、共享文档与视图状态。
+/// Minimal snapshot captured before detaching or moving a tab, preserving path, shared document, and view state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DetachedPaneState {
     pub item_id: PaneItemId,
@@ -141,82 +141,82 @@ pub struct DetachedPaneState {
     pub view_state: WorkspaceSessionPaneViewState,
 }
 
-/// 保存准备模式。
+/// Save preparation mode.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveMode {
-    /// 原路径保存。
+    /// Save to the original path.
     Save,
-    /// 另存为指定路径。
+    /// Save as the given path.
     SaveAs(PathBuf),
-    /// 转换为 UTF-8 后保存到指定路径。
+    /// Convert to UTF-8 and save to the given path.
     SaveAsUtf8(PathBuf),
 }
 
-/// `PaneItemHandle::prepare_save` 的结构化判定结果。
+/// Structured determination result of `PaneItemHandle::prepare_save`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PreparedSave {
-    /// 可立即执行原子写入。
+    /// Atomic writing can be executed immediately.
     Ready {
         target_path: PathBuf,
         encoding: TextEncoding,
         convert_to_utf8: bool,
     },
-    /// 尚未绑定文件路径，需壳层发起另存为对话框。
+    /// No file path is bound yet; the shell needs to initiate a save-as dialog.
     NeedsSaveAs,
-    /// 非 UTF-8 文档需确认编码转换策略。
+    /// Non-UTF-8 documents need confirmation of the encoding conversion policy.
     NeedsEncodingConfirmation {
         target_path: PathBuf,
         encoding: TextEncoding,
     },
-    /// 检测到磁盘外部变更，需用户解决冲突。
+    /// An external on-disk change has been detected; the user needs to resolve the conflict.
     NeedsExternalConflictResolution { target_path: PathBuf },
-    /// 当前无未保存修改。
+    /// There are currently no unsaved modifications.
     NotDirty,
-    /// 该格式或当前只读状态不支持保存。
+    /// This format or the current read-only state does not support saving.
     Unsupported(String),
 }
 
-/// `PaneItemHandle::discard_unsaved` 的结果。
+/// Result of `PaneItemHandle::discard_unsaved`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DiscardOutcome {
-    /// 已安全丢弃未保存修改。
+    /// Unsaved modifications have been safely discarded.
     Discarded {
         document_id: Option<DocumentId>,
         discarded_dirty: bool,
     },
-    /// 调用方预期持有的租约数量与共享文档真实活跃租约不匹配，拒绝丢弃。
+    /// The caller's expected held lease count does not match the shared document's actual active leases; discarding is refused.
     LeaseMismatch {
         expected_owned_leases: usize,
         actual_total_leases: usize,
     },
-    /// 文档本就干净，无需丢弃。
+    /// The document was already clean; nothing to discard.
     NotDirty,
 }
 
-/// 插件向导出管道提供的强类型内容载荷，消除组合根对具体视图实体的 `downcast` 耦合。
+/// Strongly-typed content payload provided by plugins to the export pipeline, eliminating `downcast` coupling of the composition root to concrete view entities.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExportPayload {
-    /// 经 Markdown 管道渲染为 HTML/PDF/PNG/Typst 或直接保存为 `.md` 的内容。
+    /// Content rendered to HTML/PDF/PNG/Typst through the Markdown pipeline or saved directly as `.md`.
     Markdown(String),
-    /// 经 Typst 编译器导出为 PDF/PNG/SVG 或转换为 Markdown 的源码与工作区上下文载荷。
+    /// Source and workspace context payload exported to PDF/PNG/SVG through the Typst compiler or converted to Markdown.
     ///
-    /// - `main_path`：当前 `.typ` 主文件路径；未保存的未命名文档为 `None`。
-    /// - `root_dir`：已保存文件的工作区根目录或父目录（用于解析相对 `#include`/图片）；
-    ///   未保存的未命名文档严格为 `None`，避免意外暴露宿主磁盘路径。
+    /// - `main_path`: path of the current `.typ` main file; `None` for unsaved unnamed documents.
+    /// - `root_dir`: workspace root directory or parent directory of saved files (used to resolve relative `#include`/images);
+    ///   strictly `None` for unsaved unnamed documents, avoiding accidental exposure of host disk paths.
     Typst {
         source: String,
         main_path: Option<PathBuf>,
         root_dir: Option<PathBuf>,
     },
-    /// 保持 UTF-8 原样落盘的纯文本或结构化选区文本。
+    /// Plain text or structured selection text written to disk as-is in UTF-8.
     PlainText(String),
 }
 
-/// 窗格项的会话持久化与单实例策略。
+/// Session persistence and single-instance policy of a pane item.
 ///
-/// - `SessionDocument`：常规文档标签，参与 `WorkspaceSession` 序列化与关闭历史记录；
-/// - `SingletonTool`：窗口级单实例工具标签（如设置页），重复打开时直接聚焦既有标签，不写入会话与关闭历史；
-/// - `Ephemeral`：瞬态展示标签，不写入会话与关闭历史。
+/// - `SessionDocument`: regular document tab, participating in `WorkspaceSession` serialization and closed-history records;
+/// - `SingletonTool`: window-level single-instance tool tab (e.g., settings page); reopening directly focuses the existing tab, written to neither session nor closed history;
+/// - `Ephemeral`: transient display tab, written to neither session nor closed history.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PanePersistencePolicy {
     #[default]
@@ -228,13 +228,13 @@ pub enum PanePersistencePolicy {
 }
 
 impl PanePersistencePolicy {
-    /// 返回该项是否应参与 `WorkspaceSession` 序列化与 `ClosedTabRecord` 历史记录。
+    /// Return whether this item should participate in `WorkspaceSession` serialization and `ClosedTabRecord` history.
     #[must_use]
     pub const fn persists_in_session(&self) -> bool {
         matches!(self, Self::SessionDocument)
     }
 
-    /// 若为单实例工具项，返回其去重键。
+    /// If this is a singleton tool item, return its deduplication key.
     #[must_use]
     pub fn singleton_key(&self) -> Option<&str> {
         match self {
@@ -244,19 +244,19 @@ impl PanePersistencePolicy {
     }
 }
 
-/// 未命名可编辑文档在底栏类型选择器中的目标切换语义。
+/// Target switching semantics of an unnamed editable document in the bottom-bar type selector.
 ///
-/// 显式区分一等文档格式与源码高亮语言，避免宿主仅凭字符串猜测是否需要触发跨插件
-/// 视图重建与运行时格式重绑定，还是收口到 `FormatId::PLAIN_TEXT` 仅切换高亮。
+/// Explicitly distinguishes first-class document formats from source highlight languages, preventing the host from guessing by string alone whether to trigger cross-plugin
+/// view rebuilds and runtime format rebinding, or to collapse to `FormatId::PLAIN_TEXT` switching only the highlight.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UntitledTarget {
-    /// 切换到一等文档格式（可能触发跨插件视图重建与运行时格式重绑定）。
+    /// Switch to a first-class document format (may trigger cross-plugin view rebuild and runtime format rebinding).
     Format(FormatId),
-    /// 切换到源码语法高亮语言（非一等文档类型会收口到 `FormatId::PLAIN_TEXT`）。
+    /// Switch to a source syntax highlight language (non-first-class document types collapse to `FormatId::PLAIN_TEXT`).
     SourceLanguage(SourceLanguage),
 }
 
-/// 由 `Workbench` 统一路由到当前焦点 `PaneItemHandle` 的语义文档命令。
+/// Semantic document commands uniformly routed by the `Workbench` to the currently focused `PaneItemHandle`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocumentCommand {
     Find,
@@ -284,7 +284,7 @@ pub enum DocumentCommand {
     ToggleViewMode,
     SetViewMode(String),
     SetSourceLanguage(String),
-    /// 在底栏类型选择器中切换未命名可编辑文档的目标格式或高亮语言。
+    /// Switch the target format or highlight language of an unnamed editable document in the bottom-bar type selector.
     SetUntitledTarget(UntitledTarget),
     ExportHtml,
     ExportImage,
@@ -304,18 +304,18 @@ pub enum DocumentCommand {
     Custom(String),
 }
 
-/// 命令路由执行反馈。
+/// Command routing execution feedback.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandDispatchResult {
-    /// 当前焦点项已消费该命令。
+    /// The currently focused item consumed this command.
     Handled,
-    /// 当前焦点项接受该类型但当前状态无需动作。
+    /// The currently focused item accepts this type but no action is needed in the current state.
     Ignored,
-    /// 当前焦点项不支持该命令。
+    /// The currently focused item does not support this command.
     Unsupported(String),
 }
 
-/// 状态栏自定义扩展分段。
+/// Custom status bar extension segment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusBarSegment {
     pub id: SharedString,
@@ -323,7 +323,7 @@ pub struct StatusBarSegment {
     pub tooltip: Option<SharedString>,
 }
 
-/// 当前焦点窗格向底部状态栏贡献的声明式元数据。
+/// Declarative metadata contributed by the currently focused pane to the bottom status bar.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StatusBarContribution {
     pub mode_label: Option<SharedString>,
@@ -346,7 +346,7 @@ pub struct StatusBarContribution {
     pub custom_segments: Vec<StatusBarSegment>,
 }
 
-/// 大纲条目描述。
+/// Outline entry description.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutlineEntryContribution {
     pub id: SharedString,
@@ -355,14 +355,14 @@ pub struct OutlineEntryContribution {
     pub source_line: usize,
 }
 
-/// 当前焦点窗格向文档侧栏贡献的大纲数据。
+/// Outline data contributed by the currently focused pane to the document sidebar.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OutlineContribution {
     pub entries: Vec<OutlineEntryContribution>,
     pub active_entry_id: Option<SharedString>,
 }
 
-/// 插件向顶栏专属格式菜单贡献的单条菜单项描述（无 `gmark-plugin-*` 反向依赖）。
+/// Single menu item description contributed by a plugin to the top bar's exclusive format menu (no reverse `gmark-plugin-*` dependency).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocumentMenuEntry {
     Action {
@@ -381,7 +381,7 @@ pub enum DocumentMenuEntry {
     Separator,
 }
 
-/// 插件向顶栏贡献的格式专属顶级菜单载荷（紧贴在「帮助」菜单之前动态插入）。
+/// Format-exclusive top-level menu payload contributed by a plugin to the top bar (dynamically inserted immediately before the "Help" menu).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentMenuContribution {
     pub id: SharedString,
@@ -389,7 +389,7 @@ pub struct DocumentMenuContribution {
     pub items: Vec<DocumentMenuEntry>,
 }
 
-/// 提示级别。
+/// Hint level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoticeLevel {
     Info,
@@ -397,32 +397,32 @@ pub enum NoticeLevel {
     Error,
 }
 
-/// 子视图向壳层请求展示或收起浮层的声明式载荷。
+/// Declarative payload for a subview to request the shell to show or dismiss an overlay.
 #[derive(Clone, Debug, PartialEq)]
 pub enum OverlayRequest {
-    /// 打开指定标题与条目的上下文菜单。
+    /// Open a context menu with the given title and entries.
     OpenContextMenu {
         title: Option<SharedString>,
         anchor_x: f32,
         anchor_y: f32,
         items: Vec<OverlayMenuEntry>,
     },
-    /// 打开通用信息弹窗。
+    /// Open a generic info dialog.
     OpenInfoModal {
         title: SharedString,
         body: SharedString,
     },
-    /// 打开自定义模态载荷。
+    /// Open a custom modal payload.
     OpenCustomModal {
         kind: SharedString,
         title: SharedString,
         detail: SharedString,
     },
-    /// 收起当前瞬态浮层。
+    /// Dismiss the current transient overlay.
     DismissTransient,
 }
 
-/// 上下文菜单条目描述。
+/// Context menu entry description.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OverlayMenuEntry {
     pub id: SharedString,
@@ -462,9 +462,9 @@ pub enum SymbolNavigationRequest {
     },
 }
 
-/// 子视图经 `window.defer` 异步回传给 `Workbench` 的唯一事件通道。
+/// The only event channel through which subviews asynchronously report back to the `Workbench` via `window.defer`.
 ///
-/// 严禁插件在渲染或回调期间持锁同步回写 `Workbench`；全部壳层联动必须通过本枚举解耦。
+/// Plugins are strictly forbidden from synchronously writing back into the `Workbench` while holding locks during rendering or callbacks; all shell coordination must be decoupled through this enum.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PaneItemEvent {
     DirtyChanged {
@@ -493,7 +493,7 @@ pub enum PaneItemEvent {
     RequestClose {
         item_id: PaneItemId,
     },
-    /// 请求工作台在发起窗格打开或复用本地文件路径，并可选在打开后跳转至指定 `#heading` 锚点。
+    /// Request the workbench to initiate a pane open or reuse a local file path, optionally jumping to the given `#heading` anchor after opening.
     RequestOpenLocalLink {
         item_id: PaneItemId,
         path: PathBuf,

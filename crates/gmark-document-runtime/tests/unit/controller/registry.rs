@@ -435,7 +435,7 @@ fn reload_prepared_document_validates_clean_baseline_and_advances_revision() {
     );
 }
 
-/// 验证准备 reload 后若 peer 已提交新 revision，确认重载也不能覆盖该编辑。
+/// Verifies that if a peer commits a new revision after the reload was prepared, confirming the reload must not overwrite that edit.
 #[test]
 fn confirmed_reload_rejects_revision_changed_after_preparation() {
     let handle = DocumentHandle::new(DocumentController::new(DocumentId::new(), session()));

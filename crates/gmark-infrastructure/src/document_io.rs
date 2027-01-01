@@ -44,7 +44,7 @@ pub struct OpenedMarkdown {
     pub encoding: DocumentEncoding,
     pub text_encoding: TextEncoding,
     pub file_identity: Option<FileIdentity>,
-    /// 打开时冻结的有效阈值；已打开会话不跟随后续设置变化。
+    /// Effective thresholds frozen at open time; open sessions do not follow later settings changes.
     pub loading_limits: LoadingLimits,
 }
 
@@ -54,11 +54,11 @@ pub enum OpenedDocument {
     Resident(OpenedMarkdown),
     ResidentFormat(OpenProbe),
     Paged(OpenProbe),
-    /// 图片由 GPUI 按路径懒加载，不进入文本探测或文档状态机。
+    /// Images are lazily loaded by GPUI from their path and never enter text probing or the document state machine.
     Image,
 }
 
-/// 文件打开策略只决定存储与主视图，不把未来的派生视图当作文档真值。
+/// The file-open policy decides only storage and the primary view; future derived views are not document truth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DocumentOpenPolicy {
     ResidentMarkdown,
@@ -123,7 +123,7 @@ pub fn is_svg_path(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
 }
 
-/// 已知非文本容器不进入文件探测；侧边栏会展示所有文件，但编辑器只打开文本正文。
+/// Known non-text containers skip file probing; the sidebar shows every file, but the editor only opens textual bodies.
 pub fn is_known_unsupported_document(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
@@ -200,7 +200,7 @@ pub fn check_file_readable(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// 打开前先做有界探测，禁止大文件进入 `fs::read` 和完整 Markdown 投影链路。
+/// Probe with bounds before opening; large files must never enter `fs::read` or the full Markdown projection pipeline.
 pub fn open_document(path: &Path) -> Result<OpenedDocument> {
     let loading = gmark_config::read_app_preferences()
         .map(|preferences| preferences.document_loading.policy())
@@ -224,8 +224,8 @@ pub fn open_document_with_policy(path: &Path, loading: LoadingPolicy) -> Result<
     }
     let probe = probe_document_with_policy(path, loading)?;
     let limits = loading.effective_limits();
-    // SVG 必须保留 XML 源码真值，Preview/Split 只是派生渲染；仍沿用有界探测，
-    // 超过 resident 阈值时回退 Source host，不能为预览无界读入内存。
+    // SVG must keep the XML source as truth; Preview/Split are only derived renderings. Bounded probing still applies,
+    // and files beyond the resident threshold fall back to the Source host instead of being read into memory unboundedly for preview.
     if is_svg_path(path) && probe.strategy == OpenStrategy::Resident {
         return read_resident_text_from_probe(path, &probe, limits).map(OpenedDocument::Resident);
     }
@@ -238,8 +238,8 @@ pub fn open_document_with_policy(path: &Path, loading: LoadingPolicy) -> Result<
     }
 }
 
-/// 将 `PagedDocumentError` 转为带路径上下文的 `anyhow::Error`，但对已自带路径与底层 `#[source]`
-/// 的 `Io`/`Persist` 错误不再重复套壳，避免界面报错出现双重路径或重复 `os error`。
+/// Convert `PagedDocumentError` into an `anyhow::Error` with path context, but do not re-wrap `Io`/`Persist`
+/// errors that already carry the path and an underlying `#[source]`, so UI errors never show duplicated paths or repeated `os error` chains.
 fn wrap_paged_io_error(
     action: &str,
     path: &Path,

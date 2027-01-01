@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 设置页 3 大分组 × 10 分区导航模型、实时搜索过滤索引与主题色板预览解析。
+//! Settings page navigation model of 3 groups x 10 sections, live search filtering index, and theme swatch preview resolution.
 //!
-//! 静态设置项的搜索匹配直接复用 `search_index::SCHEMA_GROUPS` 单一事实源，
-//! 确保搜索命中结果与界面实际渲染项严格一致、零漂移。
+//! Search matching for static settings items directly reuses the single source of truth `search_index::SCHEMA_GROUPS`,
+//! ensuring search hits strictly match the actually rendered items with zero drift.
 
 use std::collections::BTreeMap;
 
@@ -25,19 +25,19 @@ use crate::hooks::SettingsPluginMetadata;
 use crate::i18n::{SettingsI18n, shortcut_category_label, shortcut_command_label};
 use crate::search_index::{CustomGroupKind, GroupKind, SCHEMA_GROUPS, SettingGroupSchema};
 
-/// 设置页左侧导航栏的 3 大语义分组。
+/// The 3 semantic groups of the settings page left navigation rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SettingsNavGroup {
-    /// 分组 1：基础与外观（通用、外观与主题、工作区与状态栏）
+    /// Group 1: Basics & Appearance (General, Appearance & Theme, Workspace & Status Bar)
     BasicsAndAppearance,
-    /// 分组 2：文档与格式（编辑器、文件与打开方式、Markdown、Typst）
+    /// Group 2: Documents & Formats (Editor, Files & Open Modes, Markdown, Typst)
     DocumentsAndFormats,
-    /// 分组 3（左下方系统分组）：系统与扩展（快捷键、插件、关于与更新）
+    /// Group 3 (lower-left system group): System & Extensions (Shortcuts, Plugins, About & Updates)
     SystemAndExtensions,
 }
 
 impl SettingsNavGroup {
-    /// 返回按导航顺序排列的全部 3 大分组。
+    /// Returns all 3 groups in navigation order.
     #[must_use]
     pub const fn all() -> [Self; 3] {
         [
@@ -47,7 +47,7 @@ impl SettingsNavGroup {
         ]
     }
 
-    /// 返回稳定元素 ID 后缀，供导航分组标题与回归测试定位。
+    /// Returns the stable element ID suffix used by navigation group titles and regression test lookup.
     #[must_use]
     pub const fn id_slug(self) -> &'static str {
         match self {
@@ -57,7 +57,7 @@ impl SettingsNavGroup {
         }
     }
 
-    /// 返回 `settings_tab` 中对应的分组标题翻译键。
+    /// Returns the group title translation key in `settings_tab`.
     #[must_use]
     pub const fn label_key(self) -> &'static str {
         match self {
@@ -67,13 +67,13 @@ impl SettingsNavGroup {
         }
     }
 
-    /// 判断是否属于左侧下方系统收口分组。
+    /// Returns whether this group belongs to the lower-left system cluster.
     #[must_use]
     pub const fn is_bottom_system_group(self) -> bool {
         matches!(self, Self::SystemAndExtensions)
     }
 
-    /// 返回该分组下按展示顺序排列的导航分区列表。
+    /// Returns the navigation sections of this group in display order.
     #[must_use]
     pub const fn sections(self) -> &'static [SettingsSection] {
         match self {
@@ -97,7 +97,7 @@ impl SettingsNavGroup {
     }
 }
 
-/// 设置页左侧导航的 10 个核心分区（归属于 3 大分组）。
+/// The 10 core sections of the settings page left navigation (belonging to the 3 groups).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SettingsSection {
     #[default]
@@ -114,7 +114,7 @@ pub enum SettingsSection {
 }
 
 impl SettingsSection {
-    /// 返回按界面展示顺序排列的全部 10 个分区。
+    /// Returns all 10 sections in UI display order.
     #[must_use]
     pub const fn all() -> [Self; 10] {
         [
@@ -131,7 +131,7 @@ impl SettingsSection {
         ]
     }
 
-    /// 返回分区所属的左侧导航大分组。
+    /// Returns the left navigation group this section belongs to.
     #[must_use]
     pub const fn nav_group(self) -> SettingsNavGroup {
         match self {
@@ -145,7 +145,7 @@ impl SettingsSection {
         }
     }
 
-    /// 返回稳定元素 ID 后缀，供导航按钮和调试选择器复用。
+    /// Returns the stable element ID suffix reused by navigation buttons and debug selectors.
     #[must_use]
     pub const fn id_slug(self) -> &'static str {
         match self {
@@ -162,7 +162,7 @@ impl SettingsSection {
         }
     }
 
-    /// 返回 `settings_tab` 分组中对应的导航标题键。
+    /// Returns the navigation title key in the `settings_tab` group.
     #[must_use]
     pub const fn nav_label_key(self) -> &'static str {
         match self {
@@ -179,7 +179,7 @@ impl SettingsSection {
         }
     }
 
-    /// 返回 `settings_tab` 中对应的右侧页头副标题翻译键。
+    /// Returns the right-side page header subtitle translation key in `settings_tab`.
     #[must_use]
     pub const fn page_desc_key(self) -> &'static str {
         match self {
@@ -196,7 +196,7 @@ impl SettingsSection {
         }
     }
 
-    /// 返回对应分区的语义 SVG 图标路径（全部为已注册内置资产）。
+    /// Returns the semantic SVG icon path for the section (all are registered built-in assets).
     #[must_use]
     pub const fn icon_path(self) -> &'static str {
         match self {
@@ -214,14 +214,14 @@ impl SettingsSection {
     }
 }
 
-/// 单条搜索匹配结果（用于侧栏高亮与测试验证）。
+/// A single search match result (used for sidebar highlighting and test verification).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsSearchMatch {
     pub section: SettingsSection,
     pub item_id: String,
 }
 
-/// 不区分大小写的多词 AND 模糊匹配；空查询恒返回 `true`。
+/// Case-insensitive multi-word AND fuzzy match; an empty query always returns `true`.
 #[must_use]
 pub fn matches_query(query: &str, haystacks: &[&str]) -> bool {
     let trimmed = query.trim();
@@ -238,7 +238,7 @@ pub fn matches_query(query: &str, haystacks: &[&str]) -> bool {
         .all(|token| lowered_haystack.contains(&token.to_ascii_lowercase()))
 }
 
-/// 统计当前搜索词在全部 10 个分区中命中的条目数（直接消费 `SCHEMA_GROUPS` 单一事实源 + 动态扩展项）。
+/// Counts hits of the current query across all 10 sections (directly consuming the `SCHEMA_GROUPS` single source of truth plus dynamic extension items).
 #[must_use]
 pub(crate) fn collect_matching_sections(
     query: &str,
@@ -310,7 +310,7 @@ pub(crate) fn collect_matching_sections(
         }
     }
 
-    // 动态枚举已加载主题与 Markdown 样式（含用户自定义扩展包）。
+    // Dynamically enumerate loaded themes and Markdown styles (including user custom extension packs).
     if let Some(theme_manager) = cx.try_global::<ThemeManager>() {
         let themes: Vec<ThemeSummary> = theme_manager.available_themes();
         for theme in &themes {
@@ -329,7 +329,7 @@ pub(crate) fn collect_matching_sections(
         }
     }
 
-    // 动态匹配已安装的自定义语言包。
+    // Dynamically match installed custom language packs.
     if let Some(i18n_manager) = cx.try_global::<I18nManager>() {
         for lang in i18n_manager.custom_language_summaries() {
             let desc = lang.description.as_deref().unwrap_or("");
@@ -340,7 +340,7 @@ pub(crate) fn collect_matching_sections(
         }
     }
 
-    // 动态匹配已加载的声明式片段包。
+    // Dynamically match loaded declarative snippet packs.
     if let Some(snippet_manager) = cx.try_global::<SnippetManager>() {
         for pack in snippet_manager.summaries() {
             let desc = pack.description.as_deref().unwrap_or("");
@@ -350,7 +350,7 @@ pub(crate) fn collect_matching_sections(
         }
     }
 
-    // 动态匹配已加载的导出模板包。
+    // Dynamically match loaded export template packs.
     if let Some(template_manager) = cx.try_global::<ExportTemplateManager>() {
         for template in template_manager.summaries() {
             let desc = template.description.as_deref().unwrap_or("");
@@ -363,7 +363,7 @@ pub(crate) fn collect_matching_sections(
         }
     }
 
-    // 动态匹配快捷键命令与所选平台键位显示。
+    // Dynamically match shortcut commands with the selected platform key display.
     let ui: &I18nStrings = i18n.ui();
     for def in shortcut_definitions() {
         let label = shortcut_command_label(def.command, ui);
@@ -378,7 +378,7 @@ pub(crate) fn collect_matching_sections(
         }
     }
 
-    // 动态匹配已注册插件元数据（隐藏内部恢复插件 `gmark.open_failure` 与展示列表保持一致）。
+    // Dynamically match registered plugin metadata (hiding the internal recovery plugin `gmark.open_failure`, consistent with the display list).
     for plugin in plugins {
         if plugin.id.as_ref() == OPEN_FAILURE_PLUGIN_ID {
             continue;

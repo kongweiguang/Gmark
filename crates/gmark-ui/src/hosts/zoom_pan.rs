@@ -1,23 +1,25 @@
 // @author kongweiguang
 
-//! 统一的二维缩放与平移状态控制器，供图片、SVG、JSON Graph、PDF 与 Typst 视图共享。
+//! A unified controller for two-dimensional scaling and translation operations, available for sharing among images, SVG files, JSON graphs, PDFs, and Typst visualizations.
 //!
-//! 统一处理缩放边界钳制、锚点不动缩放（光标/捏合中心保持固定）、适应宽度/适应整页模式
-//! 与非有限浮点数防护，避免各插件各写一份容易漂移的缩放几何公式。
+//! Unified handling of scale boundary constraints, keeping the anchor position unchanged during
+//! scaling (the caret/pinch center remains fixed), adaptation to width/adapt to whole page modes,
+//! and non-finite floating-point number protection. This prevents each plugin from writing its own
+//! scale geometry formulas, which could lead to drift.
 
-/// 视图自适应模式。
+/// View Adaptive Mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FitMode {
-    /// 用户手动指定缩放倍率。
+    /// The user manually specifies the scaling factor.
     #[default]
     Custom,
-    /// 等比缩放使内容宽度填满视口。
+    /// Scaling proportionally ensures that the content fills the entire viewport.
     FitWidth,
-    /// 等比缩放使内容整体落入视口。
+    /// Scaling proportionally ensures that the entire content fits within the viewport.
     FitPage,
 }
 
-/// 缩放倍率范围约束。
+/// There are restrictions on the range of zoom ratios.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ZoomLimits {
     pub min: f32,
@@ -31,7 +33,7 @@ impl Default for ZoomLimits {
 }
 
 impl ZoomLimits {
-    /// 构造安全正区间缩放约束，避免 `min > max` 或非有限值造成除零与 NaN。
+    /// Construct a safe positive interval scaling constraint to avoid zero division and NaN values, especially when dealing with `min > max` or non-finite numbers.
     #[must_use]
     pub fn new(min: f32, max: f32) -> Self {
         let safe_min = if min.is_finite() && min > 0.0 {
@@ -50,7 +52,7 @@ impl ZoomLimits {
         }
     }
 
-    /// 将缩放倍率钳制到合法区间。
+    /// Constrain the scaling factor within the valid range.
     #[must_use]
     pub fn clamp(self, zoom: f32) -> f32 {
         if !zoom.is_finite() {
@@ -60,7 +62,7 @@ impl ZoomLimits {
     }
 }
 
-/// 通用二维缩放与平移控制器。
+/// A universal 2D scaling and translation controller.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ZoomPanController {
     limits: ZoomLimits,
@@ -77,7 +79,7 @@ impl Default for ZoomPanController {
 }
 
 impl ZoomPanController {
-    /// 使用指定缩放约束初始化（默认 `1.0x`、零平移、手动模式）。
+    /// Initialize with specified scaling constraints (default: `1.0x`; zero translation, manual mode).
     #[must_use]
     pub fn new(limits: ZoomLimits) -> Self {
         Self {
@@ -89,39 +91,39 @@ impl ZoomPanController {
         }
     }
 
-    /// 返回当前缩放倍率。
+    /// Returns the current zoom level.
     #[must_use]
     pub const fn zoom(&self) -> f32 {
         self.zoom
     }
 
-    /// 返回当前水平平移偏移（像素）。
+    /// Returns the current horizontal translation offset (in pixels).
     #[must_use]
     pub const fn pan_x(&self) -> f32 {
         self.pan_x
     }
 
-    /// 返回当前垂直平移偏移（像素）。
+    /// Returns the current vertical translation offset (in pixels).
     #[must_use]
     pub const fn pan_y(&self) -> f32 {
         self.pan_y
     }
 
-    /// 返回当前自适应模式。
+    /// Return to the current adaptive mode.
     #[must_use]
     pub const fn fit_mode(&self) -> FitMode {
         self.fit_mode
     }
 
-    /// 返回缩放范围约束。
+    /// Return to the constraints regarding the zoom range.
     #[must_use]
     pub const fn limits(&self) -> ZoomLimits {
         self.limits
     }
 
-    /// 按相对倍率绕视口锚点 `(anchor_x, anchor_y)` 缩放，保持锚点对应的内容坐标不动。
+    /// Scale the viewport around the anchor `(anchor_x, anchor_y)` at a relative ratio, while keeping the content coordinates corresponding to the anchor unchanged.
     ///
-    /// 返回缩放倍率是否实际发生变化。
+    /// Returns information on whether the scaling factor has actually changed.
     pub fn zoom_by_factor_at(&mut self, factor: f32, anchor_x: f32, anchor_y: f32) -> bool {
         if !factor.is_finite() || factor <= 0.0 {
             return false;
@@ -129,7 +131,7 @@ impl ZoomPanController {
         self.set_zoom_at(self.zoom * factor, anchor_x, anchor_y)
     }
 
-    /// 设置目标缩放倍率并保持视口锚点 `(anchor_x, anchor_y)` 指向同一内容点。
+    /// Set the target zoom ratio and ensure that the viewport anchor points point to the same content point. `(anchor_x, anchor_y)`
     pub fn set_zoom_at(&mut self, target_zoom: f32, anchor_x: f32, anchor_y: f32) -> bool {
         let next = self.limits.clamp(target_zoom);
         if (next - self.zoom).abs() <= f32::EPSILON {
@@ -145,19 +147,19 @@ impl ZoomPanController {
         true
     }
 
-    /// 叠加平移增量（自动忽略非有限输入）。
+    /// Incremental overlay and translation (automatically ignoring non-finite inputs).
     pub fn pan_by(&mut self, dx: f32, dy: f32) {
         self.pan_x += sanitize_finite(dx);
         self.pan_y += sanitize_finite(dy);
     }
 
-    /// 直接设置平移偏移。
+    /// Set the translation offset directly.
     pub fn set_pan(&mut self, x: f32, y: f32) {
         self.pan_x = sanitize_finite(x);
         self.pan_y = sanitize_finite(y);
     }
 
-    /// 重置为 `1.0x` 且零平移。
+    /// Reset to `1.0x` and perform a zero shift.
     pub fn reset(&mut self) {
         self.zoom = self.limits.clamp(1.0);
         self.pan_x = 0.0;
@@ -165,7 +167,7 @@ impl ZoomPanController {
         self.fit_mode = FitMode::Custom;
     }
 
-    /// 计算并应用「适应宽度」缩放，同时归零平移。
+    /// Calculate and apply the "adaptation width" scaling effect, along with a zero-centered translation.
     pub fn fit_width(&mut self, content_width: f32, viewport_width: f32) -> f32 {
         if content_width.is_finite()
             && viewport_width.is_finite()
@@ -180,7 +182,7 @@ impl ZoomPanController {
         self.zoom
     }
 
-    /// 计算并应用「适应整页」缩放，同时归零平移。
+    /// Calculate and apply the "fit to the full page" scaling effect, along with a zero-centered translation.
     pub fn fit_page(
         &mut self,
         content_width: f32,
@@ -206,7 +208,7 @@ impl ZoomPanController {
         self.zoom
     }
 
-    /// 根据当前缩放后的内容尺寸与视口尺寸钳制平移范围，防止画布完全拖出视口。
+    /// Based on the current scaled content size and the viewport size, the panning range is constrained to prevent the canvas from completely extending out of the viewport.
     pub fn clamp_pan(
         &mut self,
         content_width: f32,

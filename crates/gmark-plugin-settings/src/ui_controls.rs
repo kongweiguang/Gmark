@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 设置页复用的紧凑控件原语（分段单选、四模式/SVG 三模式选择器、步进器与状态提示条）。
+//! Compact control primitives reused across the settings page (segmented radio, four-mode/SVG three-mode selectors, steppers, and status notice bars).
 //!
-//! 从 `ui.rs` 独立拆分以保持单文件精简在 500 行以内；全部色彩经 `ThemeColors` 解析，
-//! 全部 `svg()` 显式设置 `.text_color(...)`。
+//! Split out of `ui.rs` to keep each file under 500 lines; all colors resolve via `ThemeColors`,
+//! and all `svg()` calls set `.text_color(...)` explicitly.
 
 use std::rc::Rc;
 
@@ -14,17 +14,17 @@ use gmark_ui::{
 };
 use gpui::{prelude::FluentBuilder, *};
 
-/// 分段单选按钮条目。
+/// Segmented radio button entry.
 pub(crate) struct SegmentedOption<T: Copy + PartialEq + 'static> {
     pub(crate) value: T,
     pub(crate) label: SharedString,
     pub(crate) slug: &'static str,
 }
 
-/// 分段单选控件变更回调别名。
+/// Type alias for the segmented radio change callback.
 pub(crate) type SegmentedSelectHandler<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 
-/// 渲染紧凑的分段单选控件（支持 2–4 个离散选项，如明暗模式、四视图模式、媒体展示模式）。
+/// Renders a compact segmented radio control (supporting 2-4 discrete options, e.g. light/dark mode, four view modes, media display modes).
 pub(crate) fn segmented_selector<T: Copy + PartialEq + 'static>(
     id_prefix: &'static str,
     options: Vec<SegmentedOption<T>>,
@@ -90,7 +90,7 @@ pub(crate) fn segmented_selector<T: Copy + PartialEq + 'static>(
     group.into_any_element()
 }
 
-/// 步进器值与边界配置。
+/// Stepper value and bounds configuration.
 pub(crate) struct StepperSpec {
     pub(crate) id_prefix: &'static str,
     pub(crate) value_text: SharedString,
@@ -98,10 +98,10 @@ pub(crate) struct StepperSpec {
     pub(crate) can_increase: bool,
 }
 
-/// 快捷档位胶囊点击回调别名。
+/// Type alias for the quick preset capsule click callback.
 pub(crate) type PresetSelectHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// 步进器下方的常用快捷档位胶囊条目。
+/// Quick preset capsule entry displayed below the stepper.
 pub(crate) struct PresetPill {
     pub(crate) label: SharedString,
     pub(crate) slug: &'static str,
@@ -109,7 +109,7 @@ pub(crate) struct PresetPill {
     pub(crate) on_select: PresetSelectHandler,
 }
 
-/// 渲染「步进器 + 常用快捷档位胶囊」复合控件（支持单步/Shift×5 粗步进与一键切档）。
+/// Renders the composite "stepper + quick preset capsules" control (supporting single-step / Shift x5 coarse stepping and one-click preset switching).
 pub(crate) fn stepper_with_presets(
     spec: StepperSpec,
     presets: Vec<PresetPill>,
@@ -177,7 +177,7 @@ pub(crate) fn stepper_with_presets(
         .into_any_element()
 }
 
-/// 渲染带 `-` / 数值显示 / `+` 的紧凑步进器（用于字号、行高、页面宽度）。
+/// Renders a compact stepper with `-` / value display / `+` (used for font size, line height, page width).
 pub(crate) fn stepper_control(
     spec: StepperSpec,
     on_decrease: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -230,7 +230,7 @@ pub(crate) fn stepper_control(
         .into_any_element()
 }
 
-/// 渲染设置页顶部状态/错误提示条（克制语义色，带关闭按钮）。
+/// Renders the settings page top status/error notice bar (restrained semantic colors, with a close button).
 pub(crate) fn notice_banner(
     id: &'static str,
     level: NoticeLevel,

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 插件与工作台共享的稳定标识、窗格拆分方向与关闭标签记录 DTO。
+//! Stable identifiers shared by plugins and the workbench, pane split directions, and closed-tab record DTOs.
 
 use std::borrow::{Borrow, Cow};
 use std::fmt;
@@ -12,7 +12,7 @@ use gmark_config::{
 use gmark_document_core::FormatId;
 use uuid::Uuid;
 
-/// 开放式插件标识；内置插件零分配借用静态字符串，外部动态插件可携带自有字符串。
+/// Open-ended plugin identifier; built-in plugins borrow static strings with zero allocation, while external dynamic plugins may carry their own strings.
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -20,19 +20,19 @@ use uuid::Uuid;
 pub struct PluginId(pub Cow<'static, str>);
 
 impl PluginId {
-    /// 构造内置零分配插件标识。
+    /// Construct a built-in zero-allocation plugin identifier.
     #[must_use]
     pub const fn new(id: &'static str) -> Self {
         Self(Cow::Borrowed(id))
     }
 
-    /// 构造由动态外部插件持有的插件标识。
+    /// Construct a plugin identifier owned by a dynamic external plugin.
     #[must_use]
     pub fn from_owned(id: String) -> Self {
         Self(Cow::Owned(id))
     }
 
-    /// 返回底层稳定字符串标识切片。
+    /// Return the underlying stable string identifier slice.
     #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_ref()
@@ -75,7 +75,7 @@ impl From<Cow<'static, str>> for PluginId {
     }
 }
 
-/// 开放式命令标识；内置命令零分配借用静态字符串，扩展插件可声明动态命令 ID。
+/// Open-ended command identifier; built-in commands borrow static strings with zero allocation, while extension plugins may declare dynamic command IDs.
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -83,19 +83,19 @@ impl From<Cow<'static, str>> for PluginId {
 pub struct CommandId(pub Cow<'static, str>);
 
 impl CommandId {
-    /// 构造内置零分配命令标识。
+    /// Construct a built-in zero-allocation command identifier.
     #[must_use]
     pub const fn new(id: &'static str) -> Self {
         Self(Cow::Borrowed(id))
     }
 
-    /// 构造动态扩展命令标识。
+    /// Construct a dynamic extension command identifier.
     #[must_use]
     pub fn from_owned(id: String) -> Self {
         Self(Cow::Owned(id))
     }
 
-    /// 返回底层稳定命令标识切片。
+    /// Return the underlying stable command identifier slice.
     #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_ref()
@@ -138,24 +138,24 @@ impl From<Cow<'static, str>> for CommandId {
     }
 }
 
-/// 单个 `PaneItem` 实例的稳定进程内/会话标识。
+/// Stable in-process/session identifier of a single `PaneItem` instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PaneItemId(Uuid);
 
 impl PaneItemId {
-    /// 生成新的唯一项标识。
+    /// Generate a new unique item identifier.
     #[must_use]
     pub fn new() -> Self {
         Self(Uuid::new_v4())
     }
 
-    /// 从既有持久化 UUID 构造标识（用于会话恢复对齐 `TabId`）。
+    /// Construct an identifier from an existing persisted UUID (used to align `TabId` during session restoration).
     #[must_use]
     pub const fn from_uuid(uuid: Uuid) -> Self {
         Self(uuid)
     }
 
-    /// 返回底层 UUID。
+    /// Return the underlying UUID.
     #[must_use]
     pub const fn as_uuid(self) -> Uuid {
         self.0
@@ -180,30 +180,30 @@ impl From<PaneItemId> for Uuid {
     }
 }
 
-/// 叶子窗格的稳定标识。
+/// Stable identifier of a leaf pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PaneId(Uuid);
 
 impl PaneId {
-    /// 生成新的唯一窗格标识。
+    /// Generate a new unique pane identifier.
     #[must_use]
     pub fn new() -> Self {
         Self(Uuid::new_v4())
     }
 
-    /// 从既有 UUID 构造窗格标识。
+    /// Construct a pane identifier from an existing UUID.
     #[must_use]
     pub const fn from_uuid(uuid: Uuid) -> Self {
         Self(uuid)
     }
 
-    /// 返回底层 UUID。
+    /// Return the underlying UUID.
     #[must_use]
     pub const fn as_uuid(self) -> Uuid {
         self.0
     }
 
-    /// 折叠为稳定 `u64` 供无 UUID 依赖的关闭状态机范围标识使用。
+    /// Collapse to a stable `u64` for scope identification in close-state machines that have no UUID dependency.
     #[must_use]
     pub const fn short_u64(self) -> u64 {
         let raw = self.0.as_u128();
@@ -241,30 +241,30 @@ impl From<PaneId> for WorkspaceSessionPaneId {
     }
 }
 
-/// 单个标签页实例的稳定标识。
+/// Stable identifier of a single tab instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TabId(Uuid);
 
 impl TabId {
-    /// 生成新的唯一标签标识。
+    /// Generate a new unique tab identifier.
     #[must_use]
     pub fn new() -> Self {
         Self(Uuid::new_v4())
     }
 
-    /// 从既有 UUID 构造标签标识。
+    /// Construct a tab identifier from an existing UUID.
     #[must_use]
     pub const fn from_uuid(uuid: Uuid) -> Self {
         Self(uuid)
     }
 
-    /// 返回底层 UUID。
+    /// Return the underlying UUID.
     #[must_use]
     pub const fn as_uuid(self) -> Uuid {
         self.0
     }
 
-    /// 折叠为稳定 `u64` 供关闭状态机范围标识使用。
+    /// Collapse to a stable `u64` for scope identification in close-state machines.
     #[must_use]
     pub const fn short_u64(self) -> u64 {
         let raw = self.0.as_u128();
@@ -290,9 +290,9 @@ impl From<TabId> for Uuid {
     }
 }
 
-/// 窗格拆分轴向。
+/// Pane split axis.
 ///
-/// `Horizontal` 表示左右排列（竖向分隔条）；`Vertical` 表示上下排列（横向分隔条）。
+/// `Horizontal` means side-by-side arrangement (vertical divider bar); `Vertical` means stacked arrangement (horizontal divider bar).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SplitAxis {
     #[default]
@@ -318,7 +318,7 @@ impl From<SplitAxis> for WorkspaceSessionSplitAxis {
     }
 }
 
-/// 相对目标叶子插入新窗格的方位。
+/// Direction in which a new pane is inserted relative to the target leaf.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PaneSplitDirection {
     Left,
@@ -328,7 +328,7 @@ pub enum PaneSplitDirection {
 }
 
 impl PaneSplitDirection {
-    /// 返回该方位对应的拆分轴向。
+    /// Return the split axis corresponding to this direction.
     #[must_use]
     pub const fn axis(self) -> SplitAxis {
         match self {
@@ -337,14 +337,14 @@ impl PaneSplitDirection {
         }
     }
 
-    /// 返回新窗格是否作为第一子树插入。
+    /// Return whether the new pane is inserted as the first subtree.
     #[must_use]
     pub const fn inserts_before(self) -> bool {
         matches!(self, Self::Left | Self::Up)
     }
 }
 
-/// 关闭标签历史记录，供 `reopen_closed_tab` 与插件路由完整还原格式与独立视图状态。
+/// Closed-tab history record, letting `reopen_closed_tab` and plugin routing fully restore the format and independent view state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClosedTabRecord {
     pub format_id: FormatId,

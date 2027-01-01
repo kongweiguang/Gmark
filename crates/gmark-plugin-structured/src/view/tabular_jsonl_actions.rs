@@ -258,9 +258,9 @@ impl StructuredSurfaceView {
 
     // ---- JSON Lines interactive helpers ----
 
-    /// 在 JSONL 文档末尾追加一条空对象记录（`{}`），并自动选中进入内联编辑态。
+    /// Append an empty object record (`{}`) at the end of a JSONL document and automatically select it into inline editing state.
     ///
-    /// 使新建空白 JSONL 文档在默认 Live 模式下无需切源码即可直接开始录入；只读或 Preview 模式下拒绝写入。
+    /// Lets a newly created blank JSONL document in the default Live mode accept input immediately without switching to Source; writes are refused in read-only or Preview mode.
     pub fn jsonl_append_record(&mut self, cx: &mut Context<Self>) -> bool {
         if self.is_read_only_effective(cx) {
             return false;

@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 五类声明式扩展包的统一标识、校验与安全原子落盘原语。
+//! Unified identifiers, validation and safe atomic write primitives for the five kinds of declarative extension packs.
 //!
-//! 下沉至 Layer 1 `gmark-config`，使 `gmark-i18n`、`gmark-ui` 与桌面组合根共享同一套
-//! ID、路径与目录校验契约，避免不同包类型各自维护分叉规则。
+//! Pushed down into Layer 1 `gmark-config` so `gmark-i18n`, `gmark-ui` and the desktop composition root share one set of
+//! ID, path and directory validation contracts, avoiding divergent per-pack-type rules.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -14,16 +14,16 @@ use serde::{Deserialize, Serialize};
 use crate::AppDirs;
 use crate::persistence::atomic_write;
 
-/// 声明式扩展包 ID 最大字节长度。
+/// Maximum byte length of a declarative extension pack ID.
 pub const MAX_PACK_ID_BYTES: usize = 64;
 
-/// 声明式扩展包文件默认大小上限（256 KiB）。
+/// Default size cap for declarative extension pack files (256 KiB).
 pub const MAX_PACK_BYTES: usize = 256 * 1024;
 
-/// 声明式扩展包清单版本。
+/// Declarative extension pack manifest version.
 pub const PACK_SCHEMA_VERSION: u32 = 1;
 
-/// 五类声明式扩展包的规范分类。
+/// Canonical classification of the five kinds of declarative extension packs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PackKind {
@@ -35,7 +35,7 @@ pub enum PackKind {
 }
 
 impl PackKind {
-    /// 返回按界面固定顺序排列的全部扩展包分类。
+    /// Returns all extension pack categories in fixed UI order.
     #[must_use]
     pub const fn all() -> [Self; 5] {
         [
@@ -47,7 +47,7 @@ impl PackKind {
         ]
     }
 
-    /// 返回稳定的字符串标识。
+    /// Returns the stable string identifier.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -59,7 +59,7 @@ impl PackKind {
         }
     }
 
-    /// 返回对应用户配置子目录名称（位于 `~/.gmark/config/` 下）。
+    /// Returns the corresponding user config subdirectory name (under `~/.gmark/config/`).
     #[must_use]
     pub const fn dir_name(self) -> &'static str {
         match self {
@@ -71,7 +71,7 @@ impl PackKind {
         }
     }
 
-    /// 解析 `AppDirs` 下对应的用户扩展目录路径（不产生文件系统副作用）。
+    /// Resolves the user extension directory path under `AppDirs` for this category (no file system side effects).
     #[must_use]
     pub fn resolve_dir(self, dirs: &AppDirs) -> PathBuf {
         match self {
@@ -83,7 +83,7 @@ impl PackKind {
         }
     }
 
-    /// 返回该类别允许扫描与导入的文件扩展名（小写无点号）。
+    /// Returns the file extensions (lowercase, no dot) this category allows for scanning and importing.
     #[must_use]
     pub const fn allowed_extensions(self) -> &'static [&'static str] {
         match self {
@@ -101,7 +101,7 @@ impl fmt::Display for PackKind {
     }
 }
 
-/// 跨类别唯一扩展包身份：允许不同类别拥有相同 `id`（例如同名主题与导出模板）。
+/// Cross-category unique extension pack identity: different categories may share the same `id` (e.g. a theme and an export template with the same name).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct PackKey {
     pub kind: PackKind,
@@ -109,7 +109,7 @@ pub struct PackKey {
 }
 
 impl PackKey {
-    /// 构造扩展包复合键。
+    /// Constructs an extension pack composite key.
     #[must_use]
     pub fn new(kind: PackKind, id: impl Into<String>) -> Self {
         Self {
@@ -125,9 +125,9 @@ impl fmt::Display for PackKey {
     }
 }
 
-/// 校验扩展包标识：非空、`<= 64` 字节、ASCII 字母或数字开头、仅 `[A-Za-z0-9._-]`、禁止 `..`。
+/// Validates an extension pack ID: non-empty, `<= 64` bytes, starts with an ASCII letter or digit, only `[A-Za-z0-9._-]`, no `..`.
 ///
-/// 严格约束可避免在构造 `<dir>/<id>.<ext>` 文件路径时发生路径穿越或 Windows 保留名问题。
+/// The strict constraints avoid path traversal or Windows reserved-name issues when building `<dir>/<id>.<ext>` file paths.
 pub fn validate_pack_id(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -158,7 +158,7 @@ pub fn validate_pack_id(raw: &str) -> Result<String> {
     Ok(trimmed.to_owned())
 }
 
-/// 判断字符序列是否命中 Windows 保留设备名（不区分大小写，忽略首个 `.` 之后的后缀）。
+/// Returns whether the character sequence hits a Windows reserved device name (case-insensitive, ignoring any suffix after the first `.`).
 #[must_use]
 pub fn is_windows_reserved_stem(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
@@ -186,7 +186,7 @@ pub fn is_windows_reserved_stem(name: &str) -> bool {
         )
 }
 
-/// 将任意候选标识清洗为安全的文件名主干（无路径分隔符、无 `..`、无控制字符、限长 64 字节）。
+/// Sanitizes any candidate identifier into a safe filename stem (no path separators, no `..`, no control characters, capped at 64 bytes).
 #[must_use]
 pub fn sanitize_pack_stem(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len().min(MAX_PACK_ID_BYTES));
@@ -217,7 +217,7 @@ pub fn sanitize_pack_stem(raw: &str) -> String {
     }
 }
 
-/// 判断文件路径扩展名是否属于指定扩展包类别的白名单。
+/// Returns whether a file path's extension is in the whitelist of the given extension pack category.
 #[must_use]
 pub fn has_allowed_pack_extension(kind: PackKind, path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|value| value.to_str()) else {
@@ -228,10 +228,10 @@ pub fn has_allowed_pack_extension(kind: PackKind, path: &Path) -> bool {
         .any(|allowed| ext.eq_ignore_ascii_case(allowed))
 }
 
-/// 将扩展包内容原子写入目标文件，并在需要时经 `AppDirs` 防护父目录符号链接/重解析点。
+/// Atomically writes extension pack content to the target file, guarding parent symlinks/reparse points via `AppDirs` when needed.
 ///
-/// 若 `target` 位于 `AppDirs.config_root` 内会优先走 `ensure_config_parent`；否则针对
-/// 独立传入的临时/测试目录退回本地校验父目录，绝不静默绕过目标自身的 symlink 检测。
+/// If `target` is inside `AppDirs.config_root` it prefers `ensure_config_parent`; otherwise, for independently passed temp/test
+/// directories, it falls back to locally validating the parent, never silently bypassing the target's own symlink check.
 pub fn atomic_write_pack_file(path: &Path, contents: &[u8]) -> Result<()> {
     if let Ok(dirs) = AppDirs::from_system()
         && path.starts_with(dirs.config_root())
@@ -242,7 +242,7 @@ pub fn atomic_write_pack_file(path: &Path, contents: &[u8]) -> Result<()> {
         let meta = std::fs::symlink_metadata(parent);
         match meta {
             Ok(metadata) => {
-                // 使用 FileType::is_symlink() 覆盖符号链接与 NTFS junction，放行 OneDrive/iCloud 云占位文件。
+                // Use FileType::is_symlink() to cover symlinks and NTFS junctions while letting OneDrive/iCloud cloud placeholder files through.
                 if metadata.file_type().is_symlink() {
                     bail!(
                         "pack directory '{}' must not be a symbolic link",

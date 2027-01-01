@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 插件声明式扩展贡献类型与宿主上下文契约。
+//! Declarative extension contribution types and host context contracts for plugins.
 //!
-//! 面向内置插件与未来扩展插件统一暴露命令、菜单、侧栏面板与设置分区的声明式注册接口，
-//! 确保宿主壳层可在不依赖具体插件实现的前提下完成装配与展示。
+//! Exposes a unified declarative registration interface for commands, menus, sidebar panels, and settings sections to built-in and future extension plugins,
+//! ensuring the host shell can assemble and display them without depending on concrete plugin implementations.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -19,7 +19,7 @@ use crate::ids::{CommandId, PluginId};
 use crate::registry::PluginFactoryRegistry;
 use crate::types::{DocumentCommand, DocumentMenuEntry};
 
-/// 宿主注入给文档插件工厂的标准化运行时上下文。
+/// Standardized runtime context injected by the host into document plugin factories.
 #[derive(Clone, Default)]
 pub struct PluginHostContext {
     pub document_service: Option<DocumentService>,
@@ -28,37 +28,37 @@ pub struct PluginHostContext {
     pub event_sink: Option<PaneItemEventSink>,
 }
 
-/// 插件声明式命令贡献的能力前置条件，映射至宿主 `DocumentCapabilities`。
+/// Capability precondition for a plugin's declarative command contribution, mapped to the host's `DocumentCapabilities`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CommandCapability {
-    /// 始终可用。
+    /// Always available.
     #[default]
     Always,
-    /// 需要焦点项支持编辑且未强制只读。
+    /// Requires the focused item to support editing and not be force-read-only.
     Editable,
-    /// 需要焦点项支持保存且未强制只读。
+    /// Requires the focused item to support saving and not be force-read-only.
     Saveable,
-    /// 需要焦点项支持查找。
+    /// Requires the focused item to support find.
     Searchable,
-    /// 需要焦点项支持替换且未强制只读。
+    /// Requires the focused item to support replace and not be force-read-only.
     Replaceable,
-    /// 需要焦点项支持跳转行。
+    /// Requires the focused item to support jump-to-line.
     GoToLine,
-    /// 需要焦点项支持文档大纲。
+    /// Requires the focused item to support a document outline.
     Outline,
-    /// 需要焦点项支持正文复制与全选。
+    /// Requires the focused item to support body copy and select-all.
     SelectableText,
-    /// 需要焦点项支持导出当前选区。
+    /// Requires the focused item to support exporting the current selection.
     ExportableSelection,
-    /// 需要焦点项支持多视图模式切换。
+    /// Requires the focused item to support multi-view mode switching.
     SupportsViewModes,
-    /// 需要焦点项支持文档/选区格式化且未强制只读。
+    /// Requires the focused item to support document/selection formatting and not be force-read-only.
     SupportsFormatting,
-    /// 需要焦点项支持代码/标题折叠。
+    /// Requires the focused item to support code/heading folding.
     SupportsFolding,
 }
 
-/// 插件向命令面板或快捷键系统声明的单条命令贡献。
+/// A single command contribution declared by a plugin to the command palette or shortcut system.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandContribution {
     pub id: CommandId,
@@ -67,13 +67,13 @@ pub struct CommandContribution {
     pub category: Option<SharedString>,
     pub shortcut: Option<SharedString>,
     pub command: DocumentCommand,
-    /// 限定生效的格式列表；为空表示对全部格式可见。
+    /// The list of formats in which this takes effect; empty means visible for all formats.
     pub format_ids: Vec<FormatId>,
-    /// 执行所需的文档能力门禁；默认为 `CommandCapability::Always`。
+    /// Document capability gate required for execution; defaults to `CommandCapability::Always`.
     pub capability: CommandCapability,
 }
 
-/// 插件向顶栏或上下文菜单声明的扩展菜单贡献。
+/// Extension menu contribution declared by a plugin to the top bar or context menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuContribution {
     pub id: Cow<'static, str>,
@@ -83,7 +83,7 @@ pub struct MenuContribution {
     pub items: Vec<DocumentMenuEntry>,
 }
 
-/// 插件向左侧/右侧工作台停靠区声明的侧栏面板贡献。
+/// Sidebar panel contribution declared by a plugin to the left/right workbench dock areas.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SidebarPanelContribution {
     pub id: Cow<'static, str>,
@@ -93,7 +93,7 @@ pub struct SidebarPanelContribution {
     pub default_open: bool,
 }
 
-/// 插件向统一设置页签声明的设置分区贡献。
+/// Settings section contribution declared by a plugin to the unified settings tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsSectionContribution {
     pub id: Cow<'static, str>,
@@ -103,7 +103,7 @@ pub struct SettingsSectionContribution {
     pub order: i32,
 }
 
-/// 声明式扩展贡献注册校验错误，拒绝空 ID 与同类别重复 ID。
+/// Validation error for declarative extension contribution registration, rejecting empty IDs and duplicate IDs within the same category.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum PluginContributionError {
     #[error("{kind} contribution id must not be empty")]
@@ -115,9 +115,9 @@ pub enum PluginContributionError {
     },
 }
 
-/// 声明式插件扩展贡献注册表，集中汇总命令、菜单、侧栏面板与设置分区。
+/// Declarative plugin extension contribution registry, centrally aggregating commands, menus, sidebar panels, and settings sections.
 ///
-/// 保持纯数据与零具体插件耦合，供 `gmark-workbench` 与 `gmark-plugin-settings` 按格式或排序查询。
+/// Kept as pure data with zero coupling to concrete plugins, queried by `gmark-workbench` and `gmark-plugin-settings` by format or ordering.
 #[derive(Clone, Debug, Default)]
 pub struct PluginContributionRegistry {
     commands: Vec<CommandContribution>,
@@ -127,13 +127,13 @@ pub struct PluginContributionRegistry {
 }
 
 impl PluginContributionRegistry {
-    /// 创建空声明式贡献注册表。
+    /// Create an empty declarative contribution registry.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 注册一条命令贡献；拒绝空 ID 与重复 ID。
+    /// Register a command contribution; rejects empty IDs and duplicate IDs.
     pub fn register_command(
         &mut self,
         contribution: CommandContribution,
@@ -155,7 +155,7 @@ impl PluginContributionRegistry {
         Ok(())
     }
 
-    /// 注册一条菜单贡献；拒绝空 ID 与重复 ID。
+    /// Register a menu contribution; rejects empty IDs and duplicate IDs.
     pub fn register_menu(
         &mut self,
         contribution: MenuContribution,
@@ -177,7 +177,7 @@ impl PluginContributionRegistry {
         Ok(())
     }
 
-    /// 注册一个侧栏面板贡献；拒绝空 ID 与重复 ID。
+    /// Register a sidebar panel contribution; rejects empty IDs and duplicate IDs.
     pub fn register_sidebar_panel(
         &mut self,
         contribution: SidebarPanelContribution,
@@ -201,7 +201,7 @@ impl PluginContributionRegistry {
         Ok(())
     }
 
-    /// 注册一个设置分区贡献并按 `order` 升序稳定排序；拒绝空 ID 与重复 ID。
+    /// Register a settings section contribution and stably sort ascending by `order`; rejects empty IDs and duplicate IDs.
     pub fn register_settings_section(
         &mut self,
         contribution: SettingsSectionContribution,
@@ -226,7 +226,7 @@ impl PluginContributionRegistry {
         Ok(())
     }
 
-    /// 按可选 `FormatId` 筛选可见命令（`format_ids` 为空的全局命令始终包含）。
+    /// Filter visible commands by an optional `FormatId` (global commands with empty `format_ids` are always included).
     #[must_use]
     pub fn commands_for_format(&self, format_id: Option<&FormatId>) -> Vec<&CommandContribution> {
         self.commands
@@ -235,10 +235,10 @@ impl PluginContributionRegistry {
             .collect()
     }
 
-    /// 原子汇总所有已注册工厂声明的命令贡献。
+    /// Atomically aggregate all command contributions declared by registered factories.
     ///
-    /// 若命令未显式填写 `plugin_id`，自动补全为所属工厂的 `descriptor().id`；
-    /// 整批先校验后写入，避免中途出现空 ID 或重复 ID 时留下半注册状态。
+    /// If a command does not explicitly fill in `plugin_id`, it is automatically completed with the owning factory's `descriptor().id`;
+    /// the whole batch is validated before writing, avoiding half-registered state when an empty or duplicate ID appears midway.
     pub fn register_all_from_factories(
         &mut self,
         factories: &PluginFactoryRegistry,
@@ -271,10 +271,10 @@ impl PluginContributionRegistry {
         Ok(())
     }
 
-    /// 按可选 `FormatId` 与禁用插件集合筛选可见命令。
+    /// Filter visible commands by an optional `FormatId` and a set of disabled plugins.
     ///
-    /// 保留 `format_ids` 过滤语义，同时剔除 `plugin_id` 落在 `disabled_plugins` 中的命令；
-    /// 未绑定 `plugin_id` 的宿主级命令不受插件禁用策略影响。
+    /// Preserves the `format_ids` filtering semantics while excluding commands whose `plugin_id` falls within `disabled_plugins`;
+    /// host-level commands not bound to a `plugin_id` are unaffected by plugin disable policies.
     #[must_use]
     pub fn commands_for_format_excluding(
         &self,
@@ -290,10 +290,10 @@ impl PluginContributionRegistry {
             .collect()
     }
 
-    /// 判断指定命令当前是否处于启用状态。
+    /// Determine whether the given command is currently enabled.
     ///
-    /// 仅当命令已在注册表中登记且其所属插件不在 `disabled_plugins` 中时返回 `true`；
-    /// 未登记的命令 ID 返回 `false`。
+    /// Returns `true` only when the command is registered in the registry and its owning plugin is not in `disabled_plugins`;
+    /// unregistered command IDs return `false`.
     #[must_use]
     pub fn is_command_enabled(
         &self,
@@ -306,13 +306,13 @@ impl PluginContributionRegistry {
             .is_some_and(|item| !is_plugin_disabled(item.plugin_id.as_ref(), disabled_plugins))
     }
 
-    /// 返回当前已注册的全部命令贡献。
+    /// Return all currently registered command contributions.
     #[must_use]
     pub fn all_commands(&self) -> &[CommandContribution] {
         &self.commands
     }
 
-    /// 按可选 `FormatId` 筛选可见菜单贡献。
+    /// Filter visible menu contributions by an optional `FormatId`.
     #[must_use]
     pub fn menus_for_format(&self, format_id: Option<&FormatId>) -> Vec<&MenuContribution> {
         self.menus
@@ -324,7 +324,7 @@ impl PluginContributionRegistry {
             .collect()
     }
 
-    /// 按可选 `FormatId` 筛选可见侧栏面板贡献。
+    /// Filter visible sidebar panel contributions by an optional `FormatId`.
     #[must_use]
     pub fn sidebar_panels_for_format(
         &self,
@@ -339,7 +339,7 @@ impl PluginContributionRegistry {
             .collect()
     }
 
-    /// 返回按 `order` 升序排列的全部设置分区贡献。
+    /// Return all settings section contributions sorted ascending by `order`.
     #[must_use]
     pub fn settings_sections(&self) -> &[SettingsSectionContribution] {
         &self.settings_sections

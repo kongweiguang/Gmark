@@ -1,8 +1,8 @@
 // @author kongweiguang
 
-//! 导出阶段 `pulldown-cmark` 事件流单遍对齐管线：委托 `gmark_markdown::inline_events` 执行共享的
-//! 转义边界拆分、裸 URL 自动链接、词内上下标与 `==highlight==` 规范化，并在同一次解析中完成
-//! 用户 HTML 清洗、纯文本标题提取（保留公式源码供 TOC/Slug 使用）、槽位还原及本地图片内联。
+//! Single-pass alignment pipeline over the export-phase `pulldown-cmark` event stream: delegates the shared
+//! escape-boundary splitting, bare-URL autolinking, intra-word sub/superscript, and `==highlight==` normalization to `gmark_markdown::inline_events`, while the same parse also performs
+//! user HTML sanitization, plain-text heading extraction (keeping formula source for TOC/Slug), slot restoration, and local image inlining.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -19,8 +19,8 @@ use crate::markup::{rewrite_local_image_event, sanitize_html_event};
 use crate::resources::is_safe_export_url;
 use crate::toc::plain_heading_events_with_slots;
 
-/// 单次导出调用内的无碰撞槽位表：隔离 GMark 自有受控 HTML（数学、Mermaid、缩放图、媒体、注释）
-/// 与用户原始 Markdown/HTML，避免多次全串扫描、重复清洗或 Base64 注释往返。
+/// Per-export collision-free slot table isolating GMark-owned controlled HTML (math, Mermaid, zoomable images, media, comments)
+/// from user-authored Markdown/HTML, avoiding repeated full-string scans, double sanitization, or Base64 comment round-trips.
 #[derive(Debug)]
 pub(crate) struct ExportSlots {
     block_prefix: String,
@@ -30,7 +30,7 @@ pub(crate) struct ExportSlots {
 }
 
 impl ExportSlots {
-    /// 生成在 `markdown` 中不存在的唯一 ASCII 前缀，确保用户文本无法伪造槽位标记。
+    /// Generate a unique ASCII prefix absent from `markdown` so user text cannot forge slot markers.
     pub(crate) fn new(markdown: &str) -> Self {
         let mut nonce = 0usize;
         loop {
@@ -52,21 +52,21 @@ impl ExportSlots {
         self.blocks.is_empty() && self.inlines.is_empty()
     }
 
-    /// 注册一块受控 HTML，返回可打断 CommonMark 段落的独立 Type-2 注释占位行。
+    /// Register a controlled HTML block and return a standalone Type-2 comment placeholder line that interrupts CommonMark paragraphs.
     pub(crate) fn push_block(&mut self, html: String) -> String {
         let index = self.blocks.len();
         self.blocks.push(html);
         format!("<!--{}{}Z-->", self.block_prefix, index)
     }
 
-    /// 注册一段行内受控 HTML 及其纯文本回退（用于标题/TOC Slug 保留 `$E=mc^2$`）。
+    /// Register an inline controlled HTML fragment plus its plain-text fallback (so heading/TOC slugs keep `$E=mc^2$`).
     pub(crate) fn push_inline(&mut self, html: String, plain: String) -> String {
         let index = self.inlines.len();
         self.inlines.push((html, plain));
         format!("{}{}Z", self.inline_prefix, index)
     }
 
-    /// 解析独占一行的块槽位注释标记；保留原文末尾换行以匹配 `pulldown-cmark` HTML 事件边界。
+    /// Parse a block slot comment marker occupying its own line; the trailing newline is kept to match `pulldown-cmark` HTML event boundaries.
     pub(crate) fn resolve_block_comment(&self, raw: &str) -> Option<String> {
         if self.blocks.is_empty() {
             return None;
@@ -84,7 +84,7 @@ impl ExportSlots {
         }
     }
 
-    /// 将文本中的行内槽位替换为纯文本（供 TOC 标题与 `Event::Code` 保护使用）。
+    /// Replace inline slots in text with their plain text (used for TOC headings and `Event::Code` protection).
     pub(crate) fn expand_inline_to_plain<'a>(&self, text: &'a str) -> Cow<'a, str> {
         if self.inlines.is_empty() || !text.contains(&self.inline_prefix) {
             return Cow::Borrowed(text);
@@ -149,7 +149,7 @@ impl ExportSlots {
     }
 }
 
-/// 在单次 `pulldown-cmark` 解析中同时完成事件流构建、HTML 清洗与纯文本标题收集。
+/// Build the event stream, sanitize HTML, and collect plain-text headings in a single `pulldown-cmark` parse.
 pub(crate) fn build_export_events_and_titles<'a>(
     markdown: &'a str,
     options: Options,
@@ -179,7 +179,7 @@ pub(crate) fn build_export_events_and_titles<'a>(
     Ok((tag_standalone_image_paragraphs(expanded), heading_titles))
 }
 
-/// 收集过滤后的基础事件流：剥离 `MetadataBlock`、提取纯文本标题、还原块槽位、清洗用户 HTML 并内联本地图片。
+/// Collect the filtered base event stream: strip `MetadataBlock`, extract plain-text headings, restore block slots, sanitize user HTML, and inline local images.
 fn collect_filtered_events_and_titles<'a>(
     markdown: &'a str,
     options: Options,
@@ -260,7 +260,7 @@ fn expand_inline_slots<'a>(events: Vec<Event<'a>>, slots: &ExportSlots) -> Vec<E
     output
 }
 
-/// 识别仅包含单张图片或单链接包单图的段落并标记为 `<p class="gmark-image-block">`。
+/// Recognize paragraphs containing a single image or a single link wrapping a single image and mark them as `<p class="gmark-image-block">`.
 fn tag_standalone_image_paragraphs<'a>(mut events: Vec<Event<'a>>) -> Vec<Event<'a>> {
     let mut index = 0usize;
     while index < events.len() {

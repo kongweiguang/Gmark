@@ -48,7 +48,7 @@ async fn selection_counts_unicode_characters_and_exports_snapshot(cx: &mut TestA
         assert_eq!(v.selected_text_snapshot(cx), None);
     });
 
-    // Select first two Chinese characters ("你好" == 6 UTF-8 bytes, 2 Unicode chars).
+    // Select first two Chinese characters (6 UTF-8 bytes, 2 Unicode chars).
     let two_hanzi_bytes = "你好".len() as u64;
     assert_eq!(two_hanzi_bytes, 6);
     view.update(visual, |v, cx| {
@@ -59,7 +59,7 @@ async fn selection_counts_unicode_characters_and_exports_snapshot(cx: &mut TestA
         assert_eq!(v.selected_text_snapshot(cx).as_deref(), Some("你好"));
     });
 
-    // Select mixed ASCII + CJK ("hello中" == 8 UTF-8 bytes, 6 chars).
+    // Select mixed ASCII + CJK ("hello" + 1 CJK char == 8 UTF-8 bytes, 6 chars).
     let line2_start = "你好世界\n".len() as u64;
     let total_len = "你好世界\nhello中".len() as u64;
     view.update(visual, |v, cx| {
@@ -342,7 +342,7 @@ async fn svg_source_reports_svg_format_label_while_preserving_html_syntax_highli
 ) {
     common::init_test_app(cx);
 
-    // 1. 纯函数契约：FormatId::SVG 与 `.svg` 扩展名统一返回 "SVG"，而底层语法高亮仍为 "html"。
+    // 1. Pure function contract: The FormatId::SVG extension returns "SVG" for files with the `.svg` extension, while the underlying syntax remains highlighted as "html".
     assert_eq!(
         format_language_label(FormatId::SVG, SourceLanguage::Html),
         "SVG"
@@ -359,7 +359,7 @@ async fn svg_source_reports_svg_format_label_while_preserving_html_syntax_highli
     assert_eq!(resolved, SourceLanguage::Html);
     assert_eq!(highlight_language_key(resolved), Some("html"));
 
-    // 2. 真实打开 `.svg` 文件：状态栏 language_label 与右侧文档信息 `格式:` 均显示 `SVG` 而非 `html`。
+    // 2. Open a real `.svg` file: both status-bar language_label and right-panel Format field show `SVG` rather than `html`.
     let dir = tempfile::tempdir().expect("tempdir");
     let svg_path = dir.path().join("architecture.svg");
     std::fs::write(

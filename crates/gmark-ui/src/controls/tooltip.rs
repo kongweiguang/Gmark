@@ -58,8 +58,9 @@ impl Tooltip {
 }
 
 impl Render for Tooltip {
-    /// 统一通过 `WorkbenchThemeTokens::material` 与 `gpui_kit::base::Tooltip` 渲染，使 Tooltip
-    /// 具备标准 `Role::Tooltip` 无障碍语义并自动响应高对比度与降透明度。
+    /// Rendered uniformly through `WorkbenchThemeTokens::material` and `gpui_kit::base::Tooltip`,
+    /// ensuring that Tooltips have standard `Role::Tooltip` accessibility and automatically respond
+    /// to high contrast and reduced transparency.
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         ensure_gpui_kit_initialized(cx);
         let theme = cx.global::<ThemeManager>().current_arc();

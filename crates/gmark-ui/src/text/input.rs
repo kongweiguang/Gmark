@@ -97,7 +97,7 @@ pub(super) struct TextInputSnapshot {
     pub(super) selection_reversed: bool,
 }
 
-/// 缓存单行 `TextInput` 的 `shape_line` 输入键，避免未变化帧重复调用 DirectWrite / CoreText shaping。
+/// Cache the `shape_line` input key for the `TextInput` row to avoid repeated calls to DirectWrite/CoreText shaping for unchanged frames.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct TextInputLayoutCacheKey {
     pub(super) text: String,

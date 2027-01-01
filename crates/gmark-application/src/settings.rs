@@ -1,9 +1,10 @@
 // @author kongweiguang
 
-//! 编辑器运行态设置的纯数据模型与规范化函数。
+//! Pure data model and normalization functions for editor runtime settings.
 //!
-//! 从根包 `src/app/preferences/mod.rs` 下沉至应用层，使后续 L3/L4 壳层和插件
-//! 无需反向依赖根包即可消费一致的排版边界、字体规整规则与运行态偏好快照。
+//! Sunk from the root package `src/app/preferences/mod.rs` into the application layer, so later
+//! L3/L4 shells and plugins can consume consistent layout bounds, font normalization rules, and
+//! runtime preference snapshots without a reverse dependency on the root package.
 
 use gmark_config::{
     AppPreferences, AutoSavePreference, DEFAULT_MARKDOWN_STYLE_ID, ExportPreferences,
@@ -20,7 +21,7 @@ pub use gmark_config::{
     normalize_editor_font_family, normalize_editor_font_size, normalize_editor_line_height_percent,
 };
 
-/// 清理 Markdown 样式包标识输入，空值安全回退到内置 `"default"` 预设。
+/// Sanitizes the Markdown style-pack identifier input, safely falling back to the builtin `"default"` preset when empty.
 pub fn normalize_markdown_style_id(value: &str) -> String {
     let cleaned: String = value
         .trim()
@@ -35,7 +36,7 @@ pub fn normalize_markdown_style_id(value: &str) -> String {
     }
 }
 
-/// 状态栏运行态设置快照。
+/// Runtime settings snapshot for the status bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusBarSettingsState {
     pub enabled: bool,
@@ -66,7 +67,7 @@ impl From<&StatusBarPreferences> for StatusBarSettingsState {
 }
 
 impl StatusBarSettingsState {
-    /// 转换回配置领域的 `StatusBarPreferences` 供序列化或设置窗口消费。
+    /// Converts back to the config-domain `StatusBarPreferences` for serialization or settings-window consumption.
     pub fn to_preferences(&self) -> StatusBarPreferences {
         StatusBarPreferences {
             enabled: self.enabled,
@@ -79,9 +80,10 @@ impl StatusBarSettingsState {
     }
 }
 
-/// 从 `AppPreferences` 镜像而来的纯运行态编辑器设置。
+/// Pure runtime editor settings mirrored from `AppPreferences`.
 ///
-/// 渲染热路径只读内存快照而不触盘；字段规范化在构造时一次性完成。
+/// The rendering hot path reads an in-memory snapshot without touching disk; field normalization is
+/// performed once at construction time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditorSettingsState {
     pub show_table_headers: bool,
@@ -114,7 +116,7 @@ impl Default for EditorSettingsState {
 }
 
 impl EditorSettingsState {
-    /// 从权威 `AppPreferences` 一次性构建规范化的运行态快照，避免漏字段。
+    /// Builds a normalized runtime snapshot in one pass from authoritative `AppPreferences`, avoiding missed fields.
     pub fn from_preferences(preferences: &AppPreferences) -> Self {
         Self {
             show_table_headers: preferences.show_table_headers,
@@ -141,12 +143,12 @@ impl EditorSettingsState {
         }
     }
 
-    /// 更新状态栏配置快照。
+    /// Updates the status-bar settings snapshot.
     pub fn set_status_bar_preferences(&mut self, preferences: StatusBarPreferences) {
         self.status_bar = StatusBarSettingsState::from(&preferences);
     }
 
-    /// 导出状态栏配置供 UI 消费。
+    /// Exports the status-bar settings for UI consumption.
     pub fn status_bar_preferences(&self) -> StatusBarPreferences {
         self.status_bar.to_preferences()
     }

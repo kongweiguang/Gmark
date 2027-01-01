@@ -3,7 +3,7 @@ use std::cmp::Reverse;
 
 use crate::{ByteRange, ScopeHeader, SourceLanguage};
 
-/// 折叠结构的领域分类，不绑定编辑器图标或可视化策略。
+/// The domain classification of fold structures is not tied to editor icons or visualization strategies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum FoldKind {
     Syntax,
@@ -20,7 +20,7 @@ pub enum FoldKind {
 }
 
 impl FoldKind {
-    /// 为兼容适配器、持久折叠状态和日志提供的稳定分类名。
+    /// A stable classification name provided for compatibility with adapters, persistent fold state, and logs.
     pub const fn stable_name(self) -> &'static str {
         match self {
             Self::Syntax => "syntax",
@@ -38,40 +38,40 @@ impl FoldKind {
     }
 }
 
-/// 一个可折叠源码结构。行号为零基且 `end_line` 包含闭合行。
+/// A foldable source code structure. Line numbers start from zero, and `end_line` includes closed lines.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FoldRange {
-    /// 在同一源码坐标与结构深度下稳定的身份；调用方可保存折叠状态。
+    /// An identity that remains stable at the same source code coordinates and structural depth; the caller can save the fold state.
     pub id: u64,
     pub kind: FoldKind,
     pub byte_range: ByteRange,
     pub start_line: usize,
     pub end_line: usize,
     pub depth: usize,
-    /// 对成对分隔符保留闭合字符，Markdown/缩进等没有该信息。
+    /// Retain closing characters for paired separators; Markdown/indentation etc. do not have this information.
     pub closing: Option<char>,
 }
 
 impl FoldRange {
-    /// 折叠后被隐藏的行数，不包含标题所在的首行。
+    /// The number of rows that are hidden after folding, excluding the first row where the heading is located.
     pub fn hidden_line_count(&self) -> usize {
         self.end_line.saturating_sub(self.start_line)
     }
 }
 
-/// 解析窗口相对于完整文档的坐标原点，避免在辅助函数间传递松散参数。
+/// Parse the coordinates of the window relative to the origin of the entire document. This helps prevent the transmission of loose parameters between different helper functions.
 #[derive(Clone, Copy)]
 pub(crate) struct FoldCoordinates {
     pub(crate) byte_base: u64,
     pub(crate) line_base: usize,
 }
 
-/// 在完整源码中发现可折叠区间。
+/// The foldable regions were found in the complete source code.
 pub fn fold_ranges(language: SourceLanguage, source: &str) -> Vec<FoldRange> {
     fold_ranges_in_window(language, source, 0, 0)
 }
 
-/// 在源码窗口中发现可折叠区间，并投影到调用方提供的真实 byte/行基址。
+/// In the source code window, identify the foldable regions and project them onto the actual byte/line base address provided by the caller.
 pub fn fold_ranges_in_window(
     language: SourceLanguage,
     source: &str,

@@ -29,7 +29,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use tempfile::TempDir;
 use uuid::Uuid;
 
-/// 路径出现只表示日志已创建；等待队列屏障才能读取此前编辑，超时避免工作线程故障挂住测试。
+/// The presence of the path only indicates that the log has been created. It waits for the queue barrier to read the previously edited content. A timeout can prevent work threads from crashing during testing.
 fn flush_resident_edit(
     surface: &Entity<SourceSurfaceView>,
     visual: &VisualTestContext,
@@ -309,7 +309,7 @@ fn paged_save_as_updates_worker_source_path_for_subsequent_lazy_recovery(cx: &mu
     }
 }
 
-/// 两次编辑都等待 worker 屏障，避免仅含 Base 的日志被误判为完整恢复结果。
+/// Both edits wait for the worker barrier to ensure that logs that contain only Base data are not mistakenly identified as complete recovery results.
 #[gpui::test]
 fn resident_retired_journal_resets_worker_slot_so_subsequent_edits_recover(
     cx: &mut TestAppContext,
@@ -425,8 +425,10 @@ fn restore_cleanup_blockers(
     let _ = fs::remove_file(marker);
 }
 
-/// Checkpoint 在删除旧日志与降级抑制都失败时必须保留准确命令且不推进 barrier；
-/// 错误重复读取保持粘滞，目录修复后同修订重试才能清理旧日志而不复活。
+/// When attempts to delete old logs and degrade suppression fail, Checkpoint must retain the
+/// accurate commands without advancing the barrier. Repeated errors during reading remain
+/// persistent until directory repairs are completed, and revisions can be retried to clean up old
+/// logs without causing recurrence.
 #[gpui::test]
 fn checkpoint_cleanup_failure_retains_command_until_same_revision_retry_succeeds(
     cx: &mut TestAppContext,
@@ -514,8 +516,9 @@ fn checkpoint_cleanup_failure_retains_command_until_same_revision_retry_succeeds
     );
 }
 
-/// Discard 删除与抑制都失败时不得提前标记 Discarded 或吞掉命令；修复目录后
-/// 通过既有重试入口成功清理，之后重复 Discard 才幂等成功。
+/// When both deletion and suppression fail, the command should not be marked as "Discarded" or
+/// ignored. After the directory is cleaned up through the existing retry mechanism, a subsequent
+/// Discard operation will successfully complete the idempotence.
 #[gpui::test]
 fn discard_cleanup_failure_keeps_command_retryable_until_repaired(cx: &mut TestAppContext) {
     common::init_test_app(cx);

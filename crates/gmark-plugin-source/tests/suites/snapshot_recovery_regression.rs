@@ -18,8 +18,9 @@ use tempfile::TempDir;
 
 const SNAPSHOT_CHUNK_BYTES: usize = 8 * 1024 * 1024;
 
-/// 构造超过 8 MiB 且跨过固定分块边界的混合文本；保留 BOM、CRLF、中文与 Emoji，
-/// 让恢复日志完整消费该快照的字节而不只验证小文档路径。
+/// Construct a mixed text that exceeds 8 MiB and crosses the fixed block boundaries. Preserve BOM,
+/// CRLF, Chinese characters, and Emoji. Ensure that the recovery log fully consumes the bytes of
+/// this snapshot, rather than only verifying the small document paths.
 fn boundary_crossing_markdown() -> String {
     let count = (SNAPSHOT_CHUNK_BYTES / 9) + 2;
     let mut text = String::with_capacity(3 + count * 10);
@@ -30,7 +31,7 @@ fn boundary_crossing_markdown() -> String {
     text
 }
 
-/// 通过真实 ResidentDocument 构造会话，避免测试绕过快照与编码元数据的实际接线。
+/// Construct a session using the actual ResidentDocument to avoid testing around the actual wiring of snapshots and encoding metadata.
 fn resident_session(path: &std::path::Path, text: &str, encoding: TextEncoding) -> DocumentSession {
     let source = FileSource::open(path).expect("open resident fixture");
     let identity = source.identity().expect("resident identity");

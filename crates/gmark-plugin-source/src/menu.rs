@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 纯文本与源码插件顶栏专属「文本」动态格式菜单贡献（仅实际打开文本/源码文档时挂载）。
+//! Contribution to the exclusive "Text" dynamic format menu at the top of the text and source plugins (only available when the text/source documents are actually opened).
 
 use std::sync::Arc;
 
@@ -9,7 +9,7 @@ use gmark_plugin_sdk::{DocumentCommand, DocumentMenuContribution, DocumentMenuEn
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gpui::App;
 
-/// 为当前源码/纯文本视图构造「文本」顶级菜单，支持真实可用的选区导出与文档信息。
+/// Construct a "Text" top-level menu for the current source/source text view, supporting the export of actual selections and document information.
 #[must_use]
 pub(crate) fn build_source_menu_contribution(
     caps: DocumentCapabilities,

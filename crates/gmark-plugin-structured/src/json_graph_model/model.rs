@@ -108,14 +108,14 @@ pub struct JsonGraphEdge {
     pub id: JsonGraphItemId,
     pub from: JsonGraphItemId,
     pub to: JsonGraphItemId,
-    /// 父卡片中承载该容器字段的稳定端口；UI 用它绑定字段行和连线，不能按边序号猜测。
+    /// The stable port in the parent card carrying this container field; the UI uses it to bind field rows and edges and must not guess by edge index.
     pub parent_port: JsonGraphItemId,
     pub source: SourceLocator,
     pub kind: JsonGraphEdgeKind,
     pub label: Arc<str>,
 }
 
-/// 投影严格受 item_limit 限制；达到预算后仍完成语法验证，但不再保留新图项目。
+/// The projection is strictly limited by item_limit; after the budget is reached, syntax validation still completes but no new graph items are retained.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JsonGraphProjection {
     pub nodes: Arc<[JsonGraphNode]>,

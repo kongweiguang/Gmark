@@ -1,20 +1,20 @@
 // @author kongweiguang
 
-//! 硬字节预算封顶的 LRU 分页纹理缓存（供 PDF 与 Typst 预览共享）。
+//! Cache with a hard byte budget limit for LRU paging textures (shared for PDF and Typst preview purposes).
 //!
-//! 针对 `BUG-008` 的根因设计：
-//! - 严禁跳过陈旧缩放层级（`stale_scales`）导致预算失控；
-//! - 超预算时优先按 LRU 顺序淘汰非当前缩放桶的陈旧纹理，仍超限再淘汰最久未使用的当前纹理；
-//! - 对单帧超过全局硬上限的极端大图直接拒绝入库，确保 `resident_bytes <= budget_bytes` 恒成立。
+//! Designed for the root cause of `BUG-008`:
+//! - It is strictly prohibited to skip outdated scaling levels (`stale_scales`), as this can lead to uncontrolled budget fluctuations.
+//! - When the budget is exceeded, priority will be given to removing outdated textures that are not currently in use, in accordance with the LRU order. If the budget still remains exceeded, then the oldest unused textures will be removed first.
+//! - For extremely large images that exceed the global hard limit in terms of size, they will be directly rejected from being stored in the database. This ensures that `resident_bytes <= budget_bytes` always holds true.
 
 use std::hash::Hash;
 
 use crate::lru::BoundedLru;
 
-/// 分页纹理缓存默认硬 VRAM 上限（128 MiB）。
+/// The default hard VRAM limit for the paging texture cache is 128 MiB.
 pub const DEFAULT_MAX_PAGED_CACHE_BYTES: usize = 128 * 1024 * 1024;
 
-/// 分页纹理缓存键，携带 `scale_bucket` 供预算紧张时优先淘汰过期缩放层级。
+/// The paging texture cache key carries `scale_bucket`, which is used to prioritize the elimination of expired scaling levels when budget is limited.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PagedCacheKey<T> {
     pub page_index: usize,
@@ -23,7 +23,7 @@ pub struct PagedCacheKey<T> {
 }
 
 impl<T> PagedCacheKey<T> {
-    /// 构造带页索引、缩放桶和切片标识的缓存键。
+    /// Construct a cache key that includes the page index, zoom bucket, and slice identifiers.
     #[must_use]
     pub fn new(page_index: usize, scale_bucket: u32, tile: T) -> Self {
         Self {
@@ -34,7 +34,7 @@ impl<T> PagedCacheKey<T> {
     }
 }
 
-/// 缓存命中、淘汰与常驻字节统计快照。
+/// Statistics of cache hit, eviction, and resident bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PagedCacheStats {
     pub entries: usize,
@@ -52,7 +52,7 @@ struct CachedEntry<V> {
     byte_size: usize,
 }
 
-/// 强制遵守 `resident_bytes <= budget_bytes` 的有界 LRU 分页纹理缓存。
+/// Forced to adhere to the bounded LRU paging texture cache defined by `resident_bytes <= budget_bytes`.
 pub struct PagedTextureCache<T, V> {
     lru: BoundedLru<PagedCacheKey<T>, CachedEntry<V>>,
     resident_bytes: usize,
@@ -66,7 +66,7 @@ pub struct PagedTextureCache<T, V> {
 }
 
 impl<T: Eq + Hash + Clone, V> PagedTextureCache<T, V> {
-    /// 创建硬字节预算为 `budget_bytes`、条目容量上限为 `max_entries` 的缓存。
+    /// Create a cache with a hard byte budget of `budget_bytes` and an upper limit on entry capacity of `max_entries`.
     #[must_use]
     pub fn new(budget_bytes: usize, max_entries: usize) -> Self {
         Self {
@@ -82,42 +82,42 @@ impl<T: Eq + Hash + Clone, V> PagedTextureCache<T, V> {
         }
     }
 
-    /// 返回当前常驻字节数（恒满足 `<= budget_bytes`）。
+    /// Returns the current number of resident bytes (always satisfies `<= budget_bytes`).
     #[must_use]
     pub const fn resident_bytes(&self) -> usize {
         self.resident_bytes
     }
 
-    /// 返回当前硬字节预算上限。
+    /// Returns the current upper limit of the hard byte budget.
     #[must_use]
     pub const fn budget_bytes(&self) -> usize {
         self.budget_bytes
     }
 
-    /// 返回当前条目数量。
+    /// Returns the number of entries currently available.
     #[must_use]
     pub fn len(&self) -> usize {
         self.lru.len()
     }
 
-    /// 返回缓存是否为空。
+    /// Check whether the cache is empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.lru.is_empty()
     }
 
-    /// 更新当前视口的活动缩放桶；后续超预算淘汰会优先驱逐其他桶的陈旧纹理。
+    /// Update the active scaling buckets in the current viewport. Subsequent overspending will prioritize the removal of outdated textures from other buckets.
     pub fn set_active_scale_bucket(&mut self, scale_bucket: u32) {
         self.active_scale_bucket = Some(scale_bucket);
     }
 
-    /// 动态调整硬字节预算，并立即收敛 `resident_bytes <= budget_bytes`。
+    /// The hard byte budget is adjusted dynamically, and the deviation becomes smaller immediately `resident_bytes <= budget_bytes`.
     pub fn set_budget_bytes(&mut self, budget_bytes: usize) {
         self.budget_bytes = budget_bytes;
         self.evict_to_budget(0);
     }
 
-    /// 查找并提升纹理条目为最近使用，同时维护命中/未命中计数。
+    /// Find and prioritize those texture entries that have been used most recently. Also, keep track of the number of hits/misses in each case.
     pub fn get(&mut self, key: &PagedCacheKey<T>) -> Option<&V> {
         match self.lru.get(key) {
             Some(entry) => {
@@ -131,15 +131,15 @@ impl<T: Eq + Hash + Clone, V> PagedTextureCache<T, V> {
         }
     }
 
-    /// 只读查找但不更新 LRU 顺序或统计计数（适用于 stale scale 回退渲染）。
+    /// Fallback to render without updating the LRU order or statistics (applicable for stale scale fallback rendering).
     #[must_use]
     pub fn peek(&self, key: &PagedCacheKey<T>) -> Option<&V> {
         self.lru.peek(key).map(|entry| &entry.value)
     }
 
-    /// 在硬字节预算约束下插入纹理条目。
+    /// Insert texture entries within the constraints of the hard byte budget.
     ///
-    /// 若单条目本身大于 `budget_bytes`，直接拒绝入库并返回 `false`，避免预算被单张超大贴图击穿。
+    /// If the size of a single entry exceeds `budget_bytes`, it will be directly rejected from being stored, and `false` will be returned as an error message. This prevents the budget from being exceeded due to too large files.
     pub fn insert(&mut self, key: PagedCacheKey<T>, value: V, byte_size: usize) -> bool {
         if byte_size > self.budget_bytes {
             self.rejected_oversized = self.rejected_oversized.saturating_add(1);
@@ -149,7 +149,7 @@ impl<T: Eq + Hash + Clone, V> PagedTextureCache<T, V> {
             self.resident_bytes = self.resident_bytes.saturating_sub(previous.byte_size);
         }
 
-        // 先按条目数量腾出槽位，再按字节硬上限执行 stale-first 淘汰。
+        // First, allocate slots based on the number of entries. Then, perform stale-first elimination based on the maximum byte limit.
         if self.lru.len() >= self.lru.capacity() {
             self.evict_one();
         }
@@ -165,20 +165,20 @@ impl<T: Eq + Hash + Clone, V> PagedTextureCache<T, V> {
         true
     }
 
-    /// 移除指定键并释放计入预算的字节数。
+    /// Removes the specified key and releases the allocated budgeted bytes.
     pub fn remove(&mut self, key: &PagedCacheKey<T>) -> Option<V> {
         let entry = self.lru.remove(key)?;
         self.resident_bytes = self.resident_bytes.saturating_sub(entry.byte_size);
         Some(entry.value)
     }
 
-    /// 清空全部缓存并归零常驻字节数。
+    /// Clear all caches and reset the number of resident bytes.
     pub fn clear(&mut self) {
         self.lru.clear();
         self.resident_bytes = 0;
     }
 
-    /// 返回统计信息快照。
+    /// Return the statistical information snapshot.
     #[must_use]
     pub fn stats(&self) -> PagedCacheStats {
         PagedCacheStats {

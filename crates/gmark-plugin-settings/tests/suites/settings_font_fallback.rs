@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 设置页字体回退链 chips、实时预览、窄窗响应式换行与搜索关键词集成回归测试。
+//! Regression tests for the settings page font fallback chain chips, live preview, narrow-window responsive wrapping, and search keyword integration.
 
 use std::sync::Arc;
 

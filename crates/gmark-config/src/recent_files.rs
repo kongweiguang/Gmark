@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 最近文件历史及其兼容的文本格式。
+//! Recent-files history and its compatible text format.
 
 use std::fs::File;
 use std::io::Read as _;
@@ -11,10 +11,10 @@ use anyhow::{Context as _, Result, bail};
 
 use crate::{AppDirs, persistence::atomic_write_private};
 
-/// 历史文件中最多保留的路径数。
+/// Maximum number of paths kept in the history file.
 pub const RECENT_FILES_LIMIT: usize = 20;
 
-/// 历史文件属于低信任持久化输入，读取时固定上限以免坏文件放大内存和启动延迟。
+/// The history file is low-trust persisted input; enforce a fixed cap when reading so a bad file cannot amplify memory use or startup latency.
 pub const RECENT_FILES_MAX_BYTES: usize = 64 * 1024;
 
 static RECENT_FILES_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -23,12 +23,12 @@ fn recent_files_write_lock() -> &'static Mutex<()> {
     RECENT_FILES_WRITE_LOCK.get_or_init(|| Mutex::new(()))
 }
 
-/// 从系统配置目录读取最近文件。
+/// Reads recent files from the system config directory.
 pub fn read_recent_files() -> Result<Vec<PathBuf>> {
     read_recent_files_with_dirs(&AppDirs::from_system()?)
 }
 
-/// 从显式配置目录读取最近文件。
+/// Reads recent files from an explicit config directory.
 pub fn read_recent_files_with_dirs(dirs: &AppDirs) -> Result<Vec<PathBuf>> {
     dirs.validate_state_root()?;
     let path = dirs.history_file();
@@ -42,12 +42,12 @@ pub fn read_recent_files_with_dirs(dirs: &AppDirs) -> Result<Vec<PathBuf>> {
     Ok(normalize_recent_files(text.lines().map(PathBuf::from)))
 }
 
-/// 将路径提升到系统配置目录中的历史首位。
+/// Promotes a path to the front of the history in the system config directory.
 pub fn record_recent_file(path: &Path) -> Result<Vec<PathBuf>> {
     record_recent_file_with_dirs(path, &AppDirs::from_system()?)
 }
 
-/// 将路径提升到显式配置目录中的历史首位。
+/// Promotes a path to the front of the history in an explicit config directory.
 pub fn record_recent_file_with_dirs(path: &Path, dirs: &AppDirs) -> Result<Vec<PathBuf>> {
     let _write_guard = recent_files_write_lock()
         .lock()
@@ -67,12 +67,12 @@ pub fn record_recent_file_with_dirs(path: &Path, dirs: &AppDirs) -> Result<Vec<P
     Ok(paths)
 }
 
-/// 从系统配置目录中的历史移除路径。
+/// Removes a path from the history in the system config directory.
 pub fn remove_recent_file(path: &Path) -> Result<Vec<PathBuf>> {
     remove_recent_file_with_dirs(path, &AppDirs::from_system()?)
 }
 
-/// 从显式配置目录中的历史移除路径。
+/// Removes a path from the history in an explicit config directory.
 pub fn remove_recent_file_with_dirs(path: &Path, dirs: &AppDirs) -> Result<Vec<PathBuf>> {
     let _write_guard = recent_files_write_lock()
         .lock()
@@ -83,7 +83,7 @@ pub fn remove_recent_file_with_dirs(path: &Path, dirs: &AppDirs) -> Result<Vec<P
     Ok(paths)
 }
 
-/// 归一化历史中的空路径、测试临时文件、重复项和超限项。
+/// Normalizes empty paths, test temp files, duplicates and over-limit entries in the history.
 #[must_use]
 pub fn normalize_recent_files(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     let mut normalized: Vec<PathBuf> = Vec::new();
@@ -132,7 +132,7 @@ fn write_recent_files_with_dirs(paths: &[PathBuf], dirs: &AppDirs) -> Result<()>
     atomic_write_private(&history_file, content.as_bytes())
 }
 
-/// 先检查元数据再以 `take` 读取，防止并发替换或异常增长绕过历史文件上限。
+/// Checks metadata first, then reads with `take`, preventing concurrent replacement or abnormal growth from bypassing the history file size cap.
 fn read_history_text(path: &Path) -> Result<String, std::io::Error> {
     let metadata = std::fs::symlink_metadata(path)?;
     if metadata.file_type().is_symlink() || metadata.len() > RECENT_FILES_MAX_BYTES as u64 {

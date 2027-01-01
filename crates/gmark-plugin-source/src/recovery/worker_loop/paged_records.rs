@@ -3,10 +3,13 @@
 use super::*;
 
 impl WorkerContext {
-    /// 以 O(1) 增量方式执行 Paged 恢复记录，彻底消除旧实现对整条编辑历史的 `O(N^2)` 克隆。
+    /// Perform Paged recovery records in an incremental manner, which requires O(1) time. This completely eliminates the need for cloning the entire edit history using the old implementation.
     ///
-    /// 写盘期间仅以只读借用读取 `paged_applied` / `paged_undone`；仅在全部写入成功后才
-    /// 原地提交增量，任一步失败都会退役当前日志且保持内存历史不变，便于后续安全重建与重试。
+    /// During the writing process, only read-only borrow operations are performed for
+    /// `paged_applied` / `paged_undone`; the incremental data is only committed to the original
+    /// location after all writes are successful. Any failure at any step will cause the current log
+    /// to be discarded, while the memory history remains unchanged, facilitating subsequent safe
+    /// reconstruction and retrying.
     pub(super) fn execute_paged_record(
         &mut self,
         revision: DocumentRevision,
@@ -55,7 +58,7 @@ impl WorkerContext {
         Ok(())
     }
 
-    /// 按当前日志态写入增量记录或重建全量历史，全程零历史 Vec 克隆。
+    /// Write incremental records based on the current log state, or reconstruct the entire historical data. During this process, the zero-value history Vec is cloned.
     fn write_paged_plan(
         &mut self,
         revision: DocumentRevision,
@@ -107,7 +110,7 @@ impl WorkerContext {
         Ok(())
     }
 
-    /// 写盘全部成功后原地提交单条 Paged 历史变更，返回更新后的 `journal_redo_depth`。
+    /// After all writing operations are completed successfully, submit the individual Paged historical changes immediately. The updated `journal_redo_depth` will be returned as a result.
     fn commit_paged_history_delta(
         &mut self,
         record: &RecoveryRecord,
@@ -206,9 +209,11 @@ impl WorkerContext {
         Ok(())
     }
 
-    /// 在 Resident 恢复日志上原子重写压缩 Base 帧并提交格式与语言元数据；
-    /// 干净未建档时仅更新内存字段避免产生空文件，写入失败时不修改已有格式/语言以便重试。
-    // 原因: 与 RecoveryJob::RebindFormat 及 ResidentRecoveryJournal::rebind_format_snapshot 字段一一对应；删除条件: 恢复层统一收敛为 RebindFormatPayload 参数对象。
+    /// Perform atomic rewriting on the compressed base frame, and submit format and language
+    /// metadata. When the file is clean and uncompressed, only the memory fields need to be updated
+    /// to prevent creating empty files. If the write operation fails, the existing format/language
+    /// settings should remain unchanged so that the operation can be retried.
+    // Reason: corresponds one-to-one with RecoveryJob::RebindFormat and ResidentRecoveryJournal::rebind_format_snapshot fields; remove when the recovery layer converges onto a RebindFormatPayload parameter object.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn execute_rebind_format(
         &mut self,
@@ -329,8 +334,9 @@ impl WorkerContext {
         self.sync_failed_count(shared);
     }
 
-    /// 保留失败任务时 Resident 仅留最新快照，Paged 按序追加；总条数与字节数已由入队准入限制，
-    /// 因此失败重试不会随键入无限堆积。
+    /// When retaining failed tasks, Resident only retains the latest snapshot, while Paged appends
+    /// them in order. The total number of tasks and the total size are limited by the admission
+    /// requirements. Therefore, failed retries will not be accumulated indefinitely.
     pub(super) fn retain_failed_job(&mut self, job: PendingJob) {
         let Some(new_revision) = (match &job.kind {
             PendingKind::Record {
@@ -372,8 +378,9 @@ impl WorkerContext {
         self.failed_jobs.push_back(job);
     }
 
-    /// Attempts one bounded retry pass over retained jobs in order; stops after first failure.
-    /// 返回首个真实写入错误，供脱离 owner 的关闭任务在退出重试时给出可审计原因。
+    /// Attempts to perform bounded retries on the retained jobs, one at a time. Retries are stopped
+    /// after the first failure. The first occurrence of a real write error is returned, allowing
+    /// tasks that have failed to retry to provide an auditable reason for their failure.
     pub(super) fn retry_failed_once(
         &mut self,
         shared: &Weak<SharedRecoveryState>,
@@ -415,8 +422,10 @@ impl WorkerContext {
         first_error
     }
 
-    /// 对已脱离 owner 的失败关闭任务执行一次有界重试：使用保留的完整恢复上下文与
-    /// 失败队列，不依赖已销毁 SharedRecoveryState；仅当全部失败载荷写入成功才返回 Ok。
+    /// Perform a limited number of retries on failed tasks that have been detached from their
+    /// owners. Use the complete recovery context and failure queue retained during the process. Do
+    /// not rely on the destroyed SharedRecoveryState mechanism. Only return an "Ok" response after
+    /// all failed payloads have been successfully written.
     pub(in super::super) fn retry_detached_failed(&mut self) -> Result<(), String> {
         let first_error = self.retry_failed_once(&Weak::new());
         if !self.failed_jobs.is_empty() {
@@ -430,9 +439,11 @@ impl WorkerContext {
         Ok(())
     }
 
-    /// Runs checkpoint cleanup only after stale/fresh revision barriers accepted it.
-    /// Checkpoint 清理失败时保留原日志与传入命令，且不推进 barrier/历史状态，保证同修订
-    /// 可重试且不会把旧日志放回启动扫描范围。
+    /// Only proceeds with checkpoint cleanup after the stale/fresh revision barriers are accepted.
+    /// If the checkpoint cleanup fails, the original logs and executed commands will be retained,
+    /// and neither the barrier nor the historical state will be updated. This ensures that the
+    /// process can be retried with the same revision, while avoiding returning old logs back into
+    /// the scanning range.
     pub(super) fn handle_checkpoint(
         &mut self,
         revision: DocumentRevision,
@@ -598,7 +609,7 @@ pub(in super::super) fn run_recovery_thread(
                 if source_path.is_some() {
                     ctx.source_path = source_path;
                 }
-                // 仅在尚未确定 format_id 时补齐（如兼容旧版无格式头日志），绝不用迟到上下文覆盖已重绑格式。
+                // Only used to fill in when the format_id has not been determined yet (such as for compatibility with older unformatted header logs). Under no circumstances should late context overwrite the re-bound format.
                 if ctx.format_id.is_none() && format_id.is_some() {
                     ctx.format_id = format_id;
                 }

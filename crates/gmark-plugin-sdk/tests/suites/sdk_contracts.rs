@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Phase A 外部契约测试：`gmark-plugin-sdk` 公共类型、开放 ID、声明式贡献注册表与 `SplitViewState`。
+//! Phase A external contract tests: `gmark-plugin-sdk` public types, open IDs, declarative contribution registry, and `SplitViewState`.
 
 use std::borrow::Cow;
 

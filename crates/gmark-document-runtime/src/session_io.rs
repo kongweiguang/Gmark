@@ -1,20 +1,20 @@
 // @author kongweiguang
 
-//! `DocumentSession` 的正文、读写和持久化操作。
+//! Body, read/write, and persistence operations of `DocumentSession`.
 //!
-//! 将这组实现放在私有子模块，是为了让根模块保留公共数据类型和错误契约，
-//! 同时避免单个源文件继续承载所有后端转发逻辑。
+//! This set of implementations lives in a private submodule so the root module keeps the public data types and error contract,
+//! while a single source file no longer carries all backend forwarding logic.
 
 use super::*;
 
 impl DocumentSession {
-    /// 在锁内捕获一次完整保存输入，确保锁外 IO 不会观察到后续 revision。
+    /// Capture one complete save input inside the lock, so lock-free IO cannot observe later revisions.
     pub fn snapshot(&self) -> Arc<dyn DocumentSnapshot> {
         self.store.snapshot()
     }
 
-    /// 在锁内一次性捕获保存所需的正文、revision、编码和身份；返回值可安全
-    /// 交给锁外的慢速 IO。调用方不得在保存完成前把它重新解释为当前正文。
+    /// Capture the body, revision, encoding, and identity needed for saving in one lock acquisition; the result can safely
+    /// be handed to slow IO outside the lock. Callers must not reinterpret it as the current body before the save completes.
     pub fn save_snapshot(&self) -> DocumentSaveSnapshot {
         DocumentSaveSnapshot {
             revision: self.store.revision(),
@@ -44,12 +44,12 @@ impl DocumentSession {
         }
     }
 
-    /// 直接读取会话元数据，保持编码选择与共享 profile 的单一来源。
+    /// Read session metadata directly, keeping encoding choice single-sourced in the shared profile.
     pub fn encoding(&self) -> &TextEncoding {
         &self.profile.encoding
     }
 
-    /// 只推进元数据 revision，避免把编码变更伪装成正文编辑并破坏 undo 历史。
+    /// Advance only the metadata revision, so an encoding change is not disguised as a body edit that would corrupt undo history.
     pub fn set_encoding(&mut self, encoding: TextEncoding) -> Result<bool, SessionEditError> {
         if self.profile.encoding == encoding {
             return Ok(false);
@@ -73,7 +73,7 @@ impl DocumentSession {
         Ok(true)
     }
 
-    /// 通过统一 store 入口应用事务，保证两个后端共享 revision 和 dirty 语义。
+    /// Apply the transaction through the unified store entry, so both backends share revision and dirty semantics.
     pub fn apply_transaction(
         &mut self,
         transaction: &Transaction,
@@ -86,7 +86,7 @@ impl DocumentSession {
         Ok(self.store.revision())
     }
 
-    /// 通过共享 store 应用 Controller 标记的输入组，并统一更新 dirty 与 resident 统计。
+    /// Apply the Controller-marked typing group through the shared store, uniformly updating dirty and resident statistics.
     pub fn apply_typing_transaction(
         &mut self,
         transaction: &Transaction,
@@ -100,12 +100,12 @@ impl DocumentSession {
         Ok(self.store.revision())
     }
 
-    /// 结束 Resident 与 Paged 的输入合并资格而不改动已提交的历史项。
+    /// End typing-merge eligibility in Resident and Paged without touching already-committed history entries.
     pub fn break_typing_group(&mut self) {
         self.store.break_typing_group();
     }
 
-    /// 仅允许 resident 文档规范化行尾，避免 paged 后端丢失原始编码格式信息。
+    /// Only resident documents may normalize line endings, so the paged backend cannot lose original encoding format information.
     pub fn normalize_line_endings(&mut self, ending: LineEnding) -> Result<bool, SessionEditError> {
         let Some(document) = self.resident_source_document_mut() else {
             return Err(SessionEditError::Resident(
@@ -129,7 +129,7 @@ impl DocumentSession {
         Ok(changed)
     }
 
-    /// 通过 resident 的源格式事务恢复行尾等格式，保持源格式快照与正文同步。
+    /// Restore endings and other format through the resident source-format transaction, keeping the source-format snapshot in sync with the body.
     pub fn restore_source_format(
         &mut self,
         format: SourceFormatSnapshot,
@@ -155,7 +155,7 @@ impl DocumentSession {
         Ok(changed)
     }
 
-    /// 只有保存快照仍对应当前 revision 时才确认 dirty 基线，避免旧保存覆盖新编辑。
+    /// Confirm the dirty baseline only when the save snapshot still corresponds to the current revision, so an older save cannot overwrite newer edits.
     pub fn mark_saved_snapshot(&mut self, snapshot: &DocumentSaveSnapshot, identity: FileIdentity) {
         if let (DocumentStore::Resident(document), Some(baseline)) =
             (&mut self.store, snapshot.resident_baseline.clone())
@@ -171,7 +171,7 @@ impl DocumentSession {
         let current_revision = self.store.revision();
         self.file_identity = identity;
         self.baseline_trusted = true;
-        // 保存写流已经计算摘要，大文件也可以安全保留，无需重新读取正文。
+        // The save write stream already computed the digest, so even large files can safely retain it without re-reading the body.
         self.baseline_digest = snapshot
             .written_digest()
             .or_else(|| snapshot.computed_serialized_digest());
@@ -199,14 +199,14 @@ impl DocumentSession {
         }
     }
 
-    /// 统一按正文与编码/格式元数据重算 dirty，避免元数据单独修改在撤销或外部事件后被误清。
+    /// Recompute dirty uniformly from body plus encoding/format metadata, so metadata-only modification is not incorrectly cleared after undo or external events.
     fn recompute_dirty(&mut self) {
         let content_pristine = self.is_pristine();
         let metadata_dirty = self.metadata_dirty();
         self.dirty = !content_pristine || metadata_dirty;
     }
 
-    /// 确认丢弃当前修改时只更新持久化基线，保留 revision、undo 历史和正文不变。
+    /// When confirming the discard of current changes, update only the persisted baseline; revision, undo history, and body are unchanged.
     pub fn discard_changes(&mut self) -> bool {
         if !self.dirty {
             return false;
@@ -228,7 +228,7 @@ impl DocumentSession {
         true
     }
 
-    /// 同步外部头寸身份且不制造 revision/undo 项；只应由已证明内容未变的监听路径调用。
+    /// Sync the external on-disk identity without creating revision/undo entries; only callable by watcher paths that have proven content is unchanged.
     pub(crate) fn adopt_external_baseline_identity(
         &mut self,
         identity: gmark_paged_document::FileIdentity,
@@ -242,7 +242,7 @@ impl DocumentSession {
         self.file_identity = FileIdentity::from(&identity);
     }
 
-    /// 记录外部监听已证明的磁盘基线摘要，供后续时间戳/同身份改写判断复用。
+    /// Record the watcher-proven disk baseline digest for reuse by later timestamp/same-identity rewrite checks.
     pub(crate) fn record_external_baseline_digest(
         &mut self,
         digest: gmark_paged_document::FileDigest,
@@ -250,12 +250,12 @@ impl DocumentSession {
         self.baseline_digest = Some(digest);
     }
 
-    /// 写入路径无法确认新基线摘要时清除旧摘要，避免继续用过期内容证明时间戳变化。
+    /// Clear the old digest when the write path cannot confirm a new baseline digest, avoiding continued use of stale content to prove timestamp changes.
     pub(crate) fn clear_baseline_digest(&mut self) {
         self.baseline_digest = None;
     }
 
-    /// 外部追加/重载替换正文后同步 Resident 持久化源格式基线。
+    /// Sync the Resident persisted source-format baseline after external append/reload replaces the body.
     pub(crate) fn refresh_persisted_source_format(&mut self) {
         let format = self
             .resident_source_document()
@@ -263,15 +263,15 @@ impl DocumentSession {
         self.set_persisted_source_format(format);
     }
 
-    /// 显式更新持久化源格式基线，同时刷新 O(1) 摘要并清除格式脏标记。
+    /// Explicitly update the persisted source-format baseline, refreshing the O(1) summary and clearing the format dirty marker at the same time.
     pub(crate) fn set_persisted_source_format(&mut self, format: Option<SourceFormatSnapshot>) {
         self.persisted_format_summary = format.as_ref().map(format_summary);
         self.persisted_source_format = format;
         self.format_metadata_dirty = false;
     }
 
-    /// Resident 两端实际保存字节一致时把当前快照确认为新持久化基线并清 dirty；
-    /// 调用方已校验元数据干净且写盘摘要相同，正文不重写，保留既有 undo 历史。
+    /// When actual saved bytes on both Resident sides are identical, confirm the current snapshot as the new persisted baseline and clear dirty;
+    /// the caller has verified clean metadata and equal write digests, so the body is not rewritten and existing undo history is kept.
     pub(crate) fn mark_external_identical_clean(
         &mut self,
         disk_digest: gmark_paged_document::FileDigest,
@@ -288,8 +288,8 @@ impl DocumentSession {
         self.dirty = false;
     }
 
-    /// 自动合并后把磁盘规范化文本设为持久化基线（不是当前合并结果），使文档保持 dirty，
-    /// 后续保存把合并结果写回磁盘；只支持 Resident，Paged 由调用方保守走冲突。
+    /// After auto-merge, set the disk normalized text as the persisted baseline (not the current merge result), so the document stays dirty
+    /// and a later save writes the merged result back to disk; Resident only, Paged callers conservatively take the conflict path.
     pub(crate) fn mark_external_merge_baseline(
         &mut self,
         disk_text: Arc<str>,
@@ -308,7 +308,7 @@ impl DocumentSession {
         true
     }
 
-    /// 让控制器在替换准备好的会话时保留已分配的 revision。
+    /// Let the controller keep the already-assigned revision when replacing the prepared session.
     pub(crate) fn set_revision(&mut self, revision: DocumentRevision) {
         match &mut self.store {
             DocumentStore::Resident(document) => document.set_revision(revision),
@@ -316,7 +316,7 @@ impl DocumentSession {
         }
     }
 
-    /// 用已准备的会话替换当前会话，同时把控制器 revision 写回新 store。
+    /// Replace the current session with the prepared one while writing the controller revision back into the new store.
     pub(crate) fn replace_prepared(
         &mut self,
         mut prepared: DocumentSession,
@@ -327,12 +327,12 @@ impl DocumentSession {
         *self = prepared;
     }
 
-    /// 返回共享 store 的 revision，避免调用方依赖具体后端的 revision 类型。
+    /// Return the shared store revision, so callers do not depend on backend-specific revision types.
     pub fn revision(&self) -> u64 {
         self.store.revision().0
     }
 
-    /// 返回逻辑正文长度，统一 resident 与 paged 的长度口径。
+    /// Return the logical body length with a unified measure across resident and paged.
     pub fn len(&self) -> u64 {
         match &self.store {
             DocumentStore::Resident(document) => document.len(),
@@ -340,7 +340,7 @@ impl DocumentSession {
         }
     }
 
-    /// 用后端的空判断减少调用方对存储实现的分支。
+    /// Use the backend's emptiness check to reduce caller branching on storage implementation.
     pub fn is_empty(&self) -> bool {
         match &self.store {
             DocumentStore::Resident(document) => document.is_empty(),
@@ -348,7 +348,7 @@ impl DocumentSession {
         }
     }
 
-    /// 统一暴露持久化基线状态，供保存协调器判断是否仍可清除 dirty。
+    /// Uniformly expose persisted-baseline state so the save coordinator can decide whether dirty may still be cleared.
     pub fn is_pristine(&self) -> bool {
         match &self.store {
             DocumentStore::Resident(document) => document.is_pristine(),
@@ -356,7 +356,7 @@ impl DocumentSession {
         }
     }
 
-    /// 返回正文行数，保持两个后端在编辑器统计中的一致性。
+    /// Return the body line count, keeping the two backends consistent in editor statistics.
     pub fn line_count(&self) -> u64 {
         match &self.store {
             DocumentStore::Resident(document) => document.line_count(),
@@ -364,12 +364,12 @@ impl DocumentSession {
         }
     }
 
-    /// 返回首次触发的 resident 增长原因，避免 undo 过程抹掉会话级提示。
+    /// Return the first triggered resident growth reason, so undo cannot erase the session-level hint.
     pub fn resident_growth_reason(&self) -> Option<OpenReason> {
         self.resident_growth_reason
     }
 
-    /// 编辑后刷新 profile 的派生统计，并锁定本次会话的首次超限原因。
+    /// Refresh the profile's derived statistics after edits and latch the session's first limit-exceeded reason.
     pub(super) fn refresh_resident_profile(&mut self) {
         let DocumentStore::Resident(document) = &self.store else {
             return;
@@ -382,7 +382,7 @@ impl DocumentSession {
         }
     }
 
-    /// 返回指定行的字节范围，保持编辑器定位逻辑与后端索引一致。
+    /// Return the byte range of the given line, keeping editor positioning consistent with backend indexing.
     pub fn line_range(&self, line: u64) -> Option<Range<u64>> {
         match &self.store {
             DocumentStore::Resident(document) => document.line_range(line),
@@ -390,7 +390,7 @@ impl DocumentSession {
         }
     }
 
-    /// 将字节偏移转换成行号，统一 resident 与 paged 的边界行为。
+    /// Convert a byte offset into a line number with unified boundary behavior across resident and paged.
     pub fn line_for_offset(&self, offset: u64) -> Option<u64> {
         match &self.store {
             DocumentStore::Resident(document) => document.line_for_offset(offset),
@@ -398,7 +398,7 @@ impl DocumentSession {
         }
     }
 
-    /// 仅 paged 后端提供可复用行索引，resident 由其内存文档直接计算。
+    /// Only the paged backend exposes a reusable line index; resident computes directly from its in-memory document.
     pub fn line_index(&self) -> Option<LineIndex> {
         match &self.store {
             DocumentStore::Resident(_) => None,
@@ -406,7 +406,7 @@ impl DocumentSession {
         }
     }
 
-    /// 从权威 store 读取范围，避免调用方复制后端分支。
+    /// Read ranges from the authoritative store, so callers do not duplicate backend branching.
     pub fn read_range(&self, range: Range<u64>) -> Result<Vec<u8>, PagedDocumentError> {
         match &self.store {
             DocumentStore::Resident(document) => document.read_range(range),
@@ -414,7 +414,7 @@ impl DocumentSession {
         }
     }
 
-    /// 获取可写入磁盘的完整编码字节，供保存和导出共享同一实现。
+    /// Get the full encoded bytes writable to disk, shared by save and export through one implementation.
     pub fn serialized_bytes(&self) -> Result<Vec<u8>, PagedDocumentError> {
         match &self.store {
             DocumentStore::Resident(document) => document.encoded_bytes(),
@@ -422,7 +422,7 @@ impl DocumentSession {
         }
     }
 
-    /// 在大文档读取期间响应取消信号，避免后台读取阻塞保存或关闭流程。
+    /// Respond to cancellation during large-document reads, so background reads cannot block save or close flows.
     pub fn read_range_cancellable(
         &self,
         range: Range<u64>,
@@ -436,7 +436,7 @@ impl DocumentSession {
         }
     }
 
-    /// 以视口粒度读取正文，保持大文档 UI 只请求可见数据。
+    /// Read the body at viewport granularity, so large-document UI only requests visible data.
     pub fn read_viewport(
         &self,
         request: &ViewportRequest,
@@ -447,7 +447,7 @@ impl DocumentSession {
         }
     }
 
-    /// 为视口读取提供取消边界，避免快速滚动积压旧请求。
+    /// Provide a cancellation boundary for viewport reads, so fast scrolling cannot pile up stale requests.
     pub fn read_viewport_cancellable(
         &self,
         request: &ViewportRequest,
@@ -463,7 +463,7 @@ impl DocumentSession {
         }
     }
 
-    /// 将正文流式写入输出，复用各后端的编码和格式处理能力。
+    /// Stream the body into the output, reusing each backend's encoding and format handling.
     pub fn write_to(&self, output: impl Write) -> Result<(), PagedDocumentError> {
         match &self.store {
             DocumentStore::Resident(document) => document.write_to(output),
@@ -471,7 +471,7 @@ impl DocumentSession {
         }
     }
 
-    /// 写出正文时传播取消信号，确保关闭/保存任务可以及时结束。
+    /// Propagate cancellation while writing out the body, so close/save tasks can finish promptly.
     pub fn write_to_cancellable(
         &self,
         output: impl Write,
@@ -485,7 +485,7 @@ impl DocumentSession {
         }
     }
 
-    /// 统一后端搜索入口，确保取消和匹配选项以相同方式传递。
+    /// Unified backend search entry, so cancellation and match options pass through identically.
     pub fn search(
         &self,
         query: &str,
@@ -498,7 +498,7 @@ impl DocumentSession {
         }
     }
 
-    /// 查询外部文件变化，保留 resident 与 paged 后端各自的检测语义。
+    /// Query external file changes, preserving each backend's own detection semantics for resident and paged.
     pub fn external_change(&self) -> Result<ExternalChange, PagedDocumentError> {
         match &self.store {
             DocumentStore::Resident(document) => document.external_change(),
@@ -506,7 +506,7 @@ impl DocumentSession {
         }
     }
 
-    /// 接受外部追加时把索引只交给需要它的 paged 后端。
+    /// When accepting an external append, hand the index only to the paged backend that needs it.
     pub fn accept_external_append(
         &mut self,
         source: FileSource,
@@ -518,7 +518,7 @@ impl DocumentSession {
         }
     }
 
-    /// 更新正文后立即按当前内容和编码重新计算 dirty，避免假设编辑必然产生变化。
+    /// Recompute dirty from current content and encoding immediately after updating the body, never assuming an edit necessarily changes anything.
     pub fn replace_text(
         &mut self,
         range: Range<u64>,
@@ -535,7 +535,7 @@ impl DocumentSession {
         result
     }
 
-    /// 通过 reader 执行大范围替换，避免先在调用方构造完整字符串。
+    /// Perform large-range replacement through a reader, avoiding constructing the full string at the caller first.
     pub fn replace_text_reader(
         &mut self,
         range: Range<u64>,
@@ -552,7 +552,7 @@ impl DocumentSession {
         result
     }
 
-    /// 将源事务适配为 paged API 错误，保持调用方只需处理一个结果类型。
+    /// Adapt the source transaction into a paged API error, so callers only handle one result type.
     pub fn apply_source_transaction(
         &mut self,
         transaction: &Transaction,
@@ -562,7 +562,7 @@ impl DocumentSession {
             .map_err(|error| PagedDocumentError::InvalidTransaction(error.to_string()))
     }
 
-    /// 撤销后重新计算 dirty 与 resident 派生统计，避免基线状态滞后。
+    /// Recompute dirty and resident derived statistics after undo, so baseline state does not lag behind.
     pub fn undo(&mut self) -> bool {
         let before_summary = self
             .resident_source_document()
@@ -579,7 +579,7 @@ impl DocumentSession {
         changed
     }
 
-    /// 重做后重新计算 dirty 与 resident 派生统计，避免基线状态滞后。
+    /// Recompute dirty and resident derived statistics after redo, so baseline state does not lag behind.
     pub fn redo(&mut self) -> bool {
         let before_summary = self
             .resident_source_document()
@@ -596,8 +596,8 @@ impl DocumentSession {
         changed
     }
 
-    /// 让后端执行原子保存，统一 resident 与 paged 的取消语义；写前同时比对已知
-    /// 原始内容摘要，防止同长度同时间原位改写被元数据身份检查放过。
+    /// Let the backend perform the atomic save with unified cancellation semantics for resident and paged; pre-write also compares the known
+    /// raw content digest, so same-length same-timestamp in-place rewrites cannot slip past metadata identity checks.
     pub fn save_atomic_cancellable(
         &mut self,
         path: impl AsRef<Path>,
@@ -628,7 +628,7 @@ impl DocumentSession {
         result
     }
 
-    /// 原子保存指定范围，避免为局部导出复制整个正文。
+    /// Atomically save the given range, avoiding copying the whole body for a partial export.
     pub fn save_range_atomic_cancellable(
         &self,
         range: Range<u64>,
@@ -645,7 +645,7 @@ impl DocumentSession {
         }
     }
 
-    /// 暴露 paged 的预编码计划，让后台任务可在锁外复用临时文件。
+    /// Expose the paged pre-encoded plan, so background tasks can reuse the temporary file outside the lock.
     pub fn prepared_save_plan(&self) -> Option<EncodedSavePlan> {
         match &self.store {
             DocumentStore::Resident(_) => None,
@@ -653,8 +653,8 @@ impl DocumentSession {
         }
     }
 
-    /// 使用已准备计划执行原子保存，并回读 resident 目标身份作为统一结果；
-    /// 写前同样用基线原始摘要校验旧内容。
+    /// Execute the atomic save with the prepared plan and read back the resident target identity as the unified result;
+    /// pre-write validates old content with the baseline raw digest as well.
     pub fn save_prepared_atomic_cancellable(
         &mut self,
         path: impl AsRef<Path>,
@@ -686,7 +686,7 @@ impl DocumentSession {
         Ok(identity)
     }
 
-    /// 使用已准备计划执行 Save As，保持目标替换和身份回读的一致语义。
+    /// Execute Save As with the prepared plan, keeping consistent semantics for target replacement and identity read-back.
     pub fn save_prepared_atomic_as_cancellable(
         &mut self,
         path: impl AsRef<Path>,
@@ -704,7 +704,7 @@ impl DocumentSession {
         }
     }
 
-    /// 提交 paged 保存后的身份，让后续 save snapshot 能复用原子写入结果。
+    /// Commit the post-save paged identity, so later save snapshots can reuse the atomic write result.
     pub fn mark_paged_saved(&mut self, identity: gmark_paged_document::FileIdentity) {
         if let DocumentStore::Paged(document) = &mut self.store {
             document.mark_prepared_saved(identity);
@@ -713,17 +713,17 @@ impl DocumentSession {
 }
 
 impl DocumentSnapshot for DocumentSession {
-    /// 快照 revision 必须直接来自权威 store，供并发保存比较新旧版本。
+    /// The snapshot revision must come directly from the authoritative store, so concurrent saves can compare generations.
     fn revision(&self) -> DocumentRevision {
         self.store.revision()
     }
 
-    /// 复用会话长度逻辑，确保快照和编辑器观察到同一正文大小。
+    /// Reuse the session length logic, so the snapshot and the editor observe the same body size.
     fn len(&self) -> u64 {
         DocumentSession::len(self)
     }
 
-    /// 将后端读取错误映射为快照契约，避免把具体后端类型泄漏给保存 worker。
+    /// Map backend read errors into the snapshot contract, avoiding leaking concrete backend types to save workers.
     fn read_range(&self, range: Range<u64>) -> Result<Vec<u8>, gmark_document_core::SnapshotError> {
         DocumentSession::read_range(self, range).map_err(|error| match error {
             PagedDocumentError::InvalidRange { start, end, len } => {

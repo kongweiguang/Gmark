@@ -104,10 +104,11 @@ impl SourceSurfaceView {
         cx.notify();
     }
 
-    /// 解析源码渲染、结构化视图与宽度测量共用的主字体及有序回退链。
+    /// Parse the main font used by render, structured view, and width measurement, as well as the ordered fallback chain.
     ///
-    /// 当 `editor_font_family` 留空时将主字体回落到平台默认等宽字体并保持 `fallbacks` 为
-    /// `None`，避免未配置回退字体时额外构造 DirectWrite 回退表。
+    /// When `editor_font_family` is left empty, the main font will fall back to the platform's
+    /// default equal-width font. Additionally, `fallbacks` will be set to `None`, preventing the
+    /// need to manually construct a DirectWrite fallback font when no fallback font is configured.
     #[must_use]
     pub fn resolved_font_spec(&self) -> ResolvedGpuiFont {
         let mut spec = resolve_gpui_font_stack(&self.editor_settings.editor_font_family);

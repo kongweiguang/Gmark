@@ -105,7 +105,7 @@ fn centered_columns_keep_the_existing_viewport_bounds() {
     assert_eq!(centered_column_width(100.0, &dimensions), 52.0);
 }
 
-/// 透明媒体棋盘矩形严格匹配 ObjectFit::Contain 居中尺寸，不溢出留白边距。
+/// The transparent media's rectangular shape strictly matches the centered dimensions specified by ObjectFit::Contain. There is no overflow, and no whitespace is left around the edges.
 #[test]
 fn transparency_backdrop_contain_bounds_and_cell_size() {
     let container = Bounds::new(point(px(10.0), px(20.0)), size(px(400.0), px(200.0)));

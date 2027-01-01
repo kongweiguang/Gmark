@@ -35,48 +35,48 @@ use crate::tabular::state::read_bounded_bytes_from_snapshot;
 
 const MAX_OUTLINE_ENTRIES: usize = 128;
 
-/// 输入防抖窗口：合并连续按键以减少后台重复全量解析，同时保持交互预览即时响应。
+/// Input debounce window: coalesces consecutive keystrokes to reduce duplicate full background parses while keeping interactive preview immediately responsive.
 pub(super) const PROJECTION_DEBOUNCE_DELAY: Duration = Duration::from_millis(120);
 
-/// 三个结构化子域（JSON Graph / CSV·TSV 表格 / JSON Lines）共享的统一交互与贡献契约。
+/// Unified interaction and contribution contract shared by the three structured subdomains (JSON Graph / CSV·TSV table / JSON Lines).
 pub(crate) trait StructuredSubdomain {
-    /// 返回状态栏展示的短格式模式名称。
+    /// Return the short format mode name displayed in the status bar.
     fn structure_label(&self) -> &'static str;
 
-    /// 返回当前子域内任意 `TextInput` 是否处于 IME 组合态。
+    /// Return whether any `TextInput` in the current subdomain is in IME composition state.
     fn has_active_ime_composition(&self, cx: &App) -> bool;
 
-    /// 返回当前是否存在未提交的行内编辑会话。
+    /// Return whether there is currently an uncommitted inline editing session.
     fn has_pending_inline_edit(&self) -> bool;
 
-    /// 返回当前是否存在聚焦的筛选框或行内编辑框。
+    /// Return whether a filter box or inline edit box is currently focused.
     fn is_any_input_focused(&self, window: &Window, cx: &App) -> bool;
 
-    /// 返回当前子域筛选输入框的焦点句柄。
+    /// Return the focus handle of the current subdomain's filter input.
     fn filter_focus_handle(&self, cx: &App) -> FocusHandle;
 
-    /// 取消当前进行中的行内编辑与子域临时浮层（如右键菜单）。
+    /// Cancel current inline editing and transient subdomain overlays (e.g., context menus).
     fn cancel_active_edit(&mut self);
 
-    /// 清除当前子域的选中项；若实际清除了选中状态则返回 `true`。
+    /// Clear the current subdomain's selection; returns `true` if selection was actually cleared.
     fn clear_selection(&mut self) -> bool;
 
-    /// 跳转到下一个搜索命中项。
+    /// Jump to the next search hit.
     fn find_next(&mut self);
 
-    /// 跳转到上一个搜索命中项。
+    /// Jump to the previous search hit.
     fn find_previous(&mut self);
 
-    /// 在全局语言切换时刷新子域输入框的占位文案。
+    /// Refresh placeholder text of subdomain input boxes when the global language changes.
     fn sync_localized_placeholders(&self, cx: &mut App);
 
-    /// 构造底部状态栏的结构化摘要分段。
+    /// Construct the structured summary segment for the bottom status bar.
     fn status_summary_segment(&self, cx: &App) -> StatusBarSegment;
 
-    /// 构造大纲面板条目与当前活动项 ID。
+    /// Construct outline panel entries and the currently active item ID.
     fn outline_contribution(&self, doc: &SharedSourceDocument, cx: &App) -> OutlineContribution;
 
-    /// 返回当前子域需要向无障碍层暴露的错误信息。
+    /// Return the error message the current subdomain needs to expose to the accessibility layer.
     fn error_message(&self) -> Option<String>;
 }
 
@@ -351,7 +351,7 @@ impl StructuredSubdomain for JsonLinesState {
     }
 }
 
-/// 基于原子代次令牌的协作取消信号；任意新编辑或切回 Source 模式都会立即让旧任务失效。
+/// Cooperative cancellation signal based on an atomic generation token; any new edit or switch back to Source mode immediately invalidates old tasks.
 pub(super) struct GenerationCancellation {
     active_generation: Arc<AtomicU64>,
     my_generation: u64,
@@ -376,7 +376,7 @@ impl ProjectionCancellation for GenerationCancellation {
     }
 }
 
-/// 提交至 `cx.background_executor()` 的不可变投影解析任务参数。
+/// Parameters of an immutable projection parse task submitted to `cx.background_executor()`.
 pub(super) enum BackgroundProjectionJob {
     JsonGraph {
         snapshot: Arc<dyn DocumentSnapshot>,
@@ -397,7 +397,7 @@ pub(super) enum BackgroundProjectionJob {
     },
 }
 
-/// 后台解析完成后回传主线程应用的强类型结果。
+/// Strongly-typed result returned to the main thread for application after background parsing completes.
 pub(super) enum BackgroundProjectionResult {
     JsonGraph {
         subdomain_generation: u64,
@@ -410,7 +410,7 @@ pub(super) enum BackgroundProjectionResult {
     },
 }
 
-/// 在后台工作线程执行投影解析，零主线程阻塞。
+/// Execute projection parsing on a background worker thread with zero main-thread blocking.
 pub(super) fn run_background_projection_job(
     job: BackgroundProjectionJob,
     active_generation: Arc<AtomicU64>,

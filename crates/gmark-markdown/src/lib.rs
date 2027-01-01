@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Gmark 的纯 Markdown 值模型、解析、序列化和源码映射基础。
+//! GMark's pure Markdown value model, parsing, serialization, and source-mapping foundations.
 
 #![forbid(unsafe_code)]
 

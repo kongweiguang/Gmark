@@ -1,14 +1,16 @@
 // @author kongweiguang
 
-//! GMark 原生纸墨（Paper & Ink）默认调色板：长文低疲劳对比度与清晰实色层级。
+//! GMark Native Paper & Ink default palette: high contrast for long texts, reducing fatigue, with clear solid color levels.
 
 use super::*;
 
 impl Theme {
-    /// 返回 GMark 原生深色纸墨（Soft Graphite）调色板。
+    /// Return to the GMark native dark paper ink (Soft Graphite) palette.
     ///
-    /// 编辑区采用柔和石墨底 `#1E2026` 配月白正文 `#DCE1EA`（约 12.4:1），
-    /// 避免纯黑配纯白的散光疲劳；按钮强调与正文链接分层，保证两者各自达标。
+    /// The editing area uses a soft graphite background `#1E2026` with white text `#DCE1EA`
+    /// (approximately 12.4:1 ratio). This arrangement prevents the fatigue caused by pure black
+    /// backgrounds paired with pure white text. The buttons are strategically placed to ensure they
+    /// are clearly connected to the text, ensuring both elements meet the required standards.
     pub fn paper_dark() -> Self {
         build_builtin_theme(
             "Paper Dark",
@@ -85,10 +87,12 @@ impl Theme {
         )
     }
 
-    /// 返回 GMark 原生浅色纸墨（Warm Paper）调色板。
+    /// Return to the GMark native warm paper palette.
     ///
-    /// 编辑区采用柔和象牙白纸 `#FAF9F6` 配炭墨正文 `#24272B`，外围工作区以极轻暖灰阶收束，
-    /// 行内代码使用暖砖红 `#B23A1C` 胶囊实现优雅的出版物辨识度。
+    /// The editing area is decorated with a soft ivory white background `#FAF9F6`, accompanied by
+    /// black text `#24272B`. The surrounding workspace is framed in a very light warm gray tone.
+    /// Inline code uses the warm brick red color `#B23A1C` to create an elegant and recognizable
+    /// design for the publication.
     pub fn paper_light() -> Self {
         build_builtin_theme(
             "Paper Light",

@@ -89,7 +89,7 @@ impl SourceSurfaceView {
         cx.notify();
     }
 
-    /// 返回当前列表模式（含底部留白）下的最大纵向滚动距离（像素）。
+    /// Returns the maximum vertical scrolling distance (in pixels) possible in the current list mode, including the whitespace at the bottom of the list.
     #[must_use]
     pub fn max_scroll_y(&self) -> f32 {
         if self.soft_wrap_enabled() {
@@ -117,7 +117,7 @@ impl SourceSurfaceView {
             .max(0.0)
     }
 
-    /// 判断源码表面是否已滚至整份文档的最底端（含 50k 滑动窗口与软换行模式）。
+    /// Determine whether the source code has reached the bottom of the entire document (including a 50k sliding window and line wrap mode).
     #[must_use]
     pub fn is_scrolled_to_end(&self) -> bool {
         if self.soft_wrap_enabled() {
@@ -143,7 +143,7 @@ impl SourceSurfaceView {
         offset_y >= max_scroll - 2.0
     }
 
-    /// 解析实时主题行高，避免源码表面首帧渲染前使用旧兜底值（22px）造成跨视图锚点漂移。
+    /// Parse the row height of real-time themes to avoid using the old fallback value (22px) before the first frame of the source code is rendered, which could cause anchor drift across views.
     fn effective_row_height(&self, cx: &App) -> f32 {
         if let Some(theme) = cx.try_global::<gmark_ui::theme::ThemeManager>() {
             let current = theme.current_arc();
@@ -207,7 +207,7 @@ impl SourceSurfaceView {
             .max(0.0)
     }
 
-    /// 滚动至文档最底端（保留完整底部留白），返回夹取后的真实纵向滚动偏移 `scroll_y`。
+    /// Scroll to the bottom of the document (keep the full blank space at the bottom), and return to the actual vertical scroll offset after picking it up `scroll_y`.
     pub fn scroll_to_end(&mut self, cx: &mut Context<Self>) -> f32 {
         let row_height = self.effective_row_height(cx);
         self.source_row_height = row_height;
@@ -245,8 +245,9 @@ impl SourceSurfaceView {
         applied_y
     }
 
-    /// 供 Split 同步调用：统一处理软换行、>50k 滑动窗口与像素夹取，返回真实生效的 `scroll_y`，
-    /// 避免调用方把未夹取目标写入基线后将 GPUI 帧内夹取误判为用户滚动。
+    /// For Split synchronization calls: Handle soft line wraps, sliding windows larger than 50k,
+    /// and pixel clipping properly. Return a valid `scroll_y` to avoid the caller writing unclipped
+    /// targets into the baseline, thereby misclassifying GPUI in-frame clipping as user scrolling.
     pub fn sync_to_real_line(
         &mut self,
         real_line: usize,

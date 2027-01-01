@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! Phase A 外部测试：`gmark-plugin-media` 原生 SVG 三模式（`Source` / `Split` / `Preview`）、
-//! `SplitViewHost` 比例持久化、单租约不变量与 `export_payload` 路由。
+//! Phase A external tests: `gmark-plugin-media` native SVG three modes (`Source` / `Split` / `Preview`),
+//! `SplitViewHost` ratio persistence, the single-lease invariant, and `export_payload` routing.
 
 #[allow(dead_code)]
 use crate::common;
@@ -153,7 +153,7 @@ fn svg_initial_view_honors_default_mode_and_image_exposes_preview_mode_capabilit
     let (_, visual_cx) = cx.add_window_view(|_window, _cx| gpui::EmptyView);
 
     visual_cx.update(|window, cx| {
-        // 1. SVG 按 initial_view="split" 默认以分屏打开。
+        // 1. SVG opens in split mode by default when initial_view="split".
         let mut split_req = DocumentOpenRequest::for_path(
             FormatId::SVG,
             svg_path.clone(),
@@ -165,7 +165,7 @@ fn svg_initial_view_honors_default_mode_and_image_exposes_preview_mode_capabilit
             .expect("svg split");
         assert_eq!(split_item.active_mode(cx), Some(DocumentMode::Split));
 
-        // 2. 会话恢复显式 view_mode="source" 优先于默认 initial_view="split"。
+        // 2. An explicit view_mode="source" from session restore takes precedence over default initial_view="split".
         let mut session_req = DocumentOpenRequest::for_path(
             FormatId::SVG,
             svg_path.clone(),
@@ -181,9 +181,9 @@ fn svg_initial_view_honors_default_mode_and_image_exposes_preview_mode_capabilit
             .expect("svg restored");
         assert_eq!(restored_item.active_mode(cx), Some(DocumentMode::Source));
 
-        // 3. Image 为单模式预览视图，声明 supports_view_modes=false、has_document_sidebar=true、
+        // 3. Image is a single-mode preview view declaring supports_view_modes=false, has_document_sidebar=true,
         //    selectable_text=false、exportable_selection=false、available_modes=[Preview]、active_mode=Preview，
-        //    且 ToggleViewMode 安全无操作返回 Handled。
+        //    and ToggleViewMode safely no-ops and returns Handled.
         let img_req = DocumentOpenRequest::for_path(
             FormatId::IMAGE,
             img_path.clone(),

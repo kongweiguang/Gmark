@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Tree-sitter 高亮注册表与全量捕获名到语义 `TokenClass` 映射。
+//! Tree-sitter highlights the registry and fully captures names to the semantic `TokenClass` mapping.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -74,7 +74,7 @@ pub(crate) static CODE_HIGHLIGHT_REGISTRY: LazyLock<HighlightRegistry> =
     LazyLock::new(HighlightRegistry::new);
 
 impl HighlightRegistry {
-    /// 首次遇到围栏只登记构造器，避免界面线程同时为所有语言编译查询。
+    /// This is the first time that we have encountered a situation where the fence only registers the constructor. This helps to prevent interface threads from simultaneously processing queries for all languages.
     fn new() -> Self {
         #[cfg(feature = "code-highlight-official")]
         let inline_config: LazyHighlightConfig =
@@ -88,7 +88,7 @@ impl HighlightRegistry {
         }
     }
 
-    /// 同一语言在并发调用下只编译一次，失败也缓存，纯文本不触发任何语法构建。
+    /// The same language is compiled only once under concurrent calls. Any failures are also cached, and pure text does not trigger any syntax construction.
     pub(crate) fn config_for(&self, language: SourceLanguage) -> Option<&HighlightConfiguration> {
         LazyLock::force(self.configs.get(&language)?).as_ref()
     }
@@ -261,7 +261,7 @@ fn build_language_configs() -> HashMap<SourceLanguage, LazyHighlightConfig> {
     feature = "code-highlight-config",
     feature = "code-highlight-extra"
 ))]
-/// 登记轻量函数指针，保留嵌入语言与独立调用共用同一份查询缓存的契约。
+/// Register the lightweight function pointers, ensuring that the embedded language and independent calls share the same query cache contract.
 fn register_config(
     configs: &mut HashMap<SourceLanguage, LazyHighlightConfig>,
     language: SourceLanguage,
@@ -295,11 +295,11 @@ pub(crate) fn configure_highlights(
 }
 
 thread_local! {
-    /// 线程级复用 Highlighter 内部查询缓冲，避免每次视口/围栏高亮重复分配。
+    /// Thread-level reuse of the Highlighter internal query buffer prevents repeated allocation of highlights for each viewport/fence.
     static THREAD_HIGHLIGHTER: RefCell<Highlighter> = RefCell::new(Highlighter::new());
 }
 
-/// 复用线程局部 `Highlighter` 执行 Tree-sitter 高亮；若发生重入则退回临时实例保证零 panic。
+/// Reuse of thread-local `Highlighter` to execute Tree-sitter with highlighting; if reentrancy occurs, return to the temporary instance to ensure zero panics.
 pub(crate) fn tree_sitter_highlight(
     config: &HighlightConfiguration,
     source: &str,
@@ -377,7 +377,7 @@ fn class_for_highlight(highlight: Highlight) -> Option<TokenClass> {
     })
 }
 
-/// 直接使用 `typst-syntax` 生成排序且不重叠的语义高亮区间，避免反向依赖重型 `gmark-typst`。
+/// Use `typst-syntax` directly to generate sorted and non-overlapping semantic highlight regions. This avoids any reverse dependencies involving the complex `gmark-typst`.
 pub(crate) fn typst_highlight(
     source: &str,
     cancellation: Option<&AtomicUsize>,
@@ -436,7 +436,7 @@ fn map_typst_tag(tag: Tag) -> TokenClass {
         Tag::Interpolated => TokenClass::Variable,
         Tag::Operator | Tag::MathOperator => TokenClass::Operator,
         Tag::ListMarker | Tag::Punctuation | Tag::MathGroupingParens => TokenClass::Punctuation,
-        // 保留给 Typst 语法错误，避免在浅深主题下与常规字面量/标点混淆。
+        // Reserve this space for Typst syntax errors, to avoid confusion with conventional literals/punctuation under shallow and deep themes.
         Tag::Error => TokenClass::Constant,
     }
 }

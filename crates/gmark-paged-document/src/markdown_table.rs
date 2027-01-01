@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 超大 GFM pipe table 的行级索引与按需单元格切分。
+//! Row-level indexing and on-demand cell splitting for very large GFM pipe tables.
 
 use std::io::{BufRead, BufReader};
 
@@ -38,7 +38,7 @@ impl MarkdownTableIndex {
         Ok(Self::detect_all(source, lines)?.into_iter().next())
     }
 
-    /// 单次顺序扫描发现文档内全部 GFM 表格；每一行至多读取一次，避免多表格文档反复扫盘。
+    /// During the single sequential scan, all the GFM tables within the document were detected. Each row was read only once, preventing unnecessary scanning of multiple tables in the same document.
     pub fn detect_all(
         source: &FileSource,
         lines: LineIndex,
@@ -46,7 +46,7 @@ impl MarkdownTableIndex {
         Self::detect_all_cancellable(source, lines, &SearchCancellation::default())
     }
 
-    /// 保留已打开的源及取消能力，扫描期间不重新解析文件路径。
+    /// Retain the opened sources and cancel capabilities. During scanning, file paths will not be re-parse.
     pub fn detect_all_cancellable(
         source: &FileSource,
         lines: LineIndex,
@@ -149,7 +149,7 @@ impl MarkdownTableIndex {
         self.header_line
     }
 
-    /// 行偏移与内容使用同一源句柄，避免路径替换后显示另一份文件。
+    /// The row offset and the content use the same source handle, preventing the display of a different file after path replacement.
     pub fn read_rows(
         &self,
         start: u64,
@@ -209,7 +209,7 @@ fn update_fence_state(line: &[u8], fence: &mut Option<MarkdownFence>) -> bool {
     false
 }
 
-/// 复用经过代次校验的缓冲读流，避免跨平台共享 seek 游标。
+/// Reuse the buffer read stream that has been validated by generation to avoid cross-platform sharing of seek cursors.
 fn read_next_line(
     reader: &mut impl BufRead,
     buffer: &mut Vec<u8>,

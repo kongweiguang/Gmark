@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 非阻塞 PDFium 渲染调度内核：对外领域类型、常量与 `PdfEngine` 句柄。
+//! Non-blocking PDFium render scheduling core: public domain types, constants, and the `PdfEngine` handle.
 //!
-//! 本模块与子模块严禁依赖 `gpui`，使光栅化、文本提取、搜索与书签解析
-//! 完全隔离在独立后台线程中运行并可独立单测。
+//! This module and its submodules must not depend on `gpui`, so that rasterization, text extraction, search, and bookmark parsing
+//! run fully isolated on independent background threads and can be unit-tested independently.
 
 pub mod loader;
 pub mod render;
@@ -19,7 +19,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use self::text::{PageText, SearchMatch};
 use self::worker::EngineSession;
 
-/// 后台搜索请求快照，由 `PdfEngine::start_search` 写入共享状态。
+/// Snapshot of a background search request, written into shared state by `PdfEngine::start_search`.
 #[derive(Debug, Clone)]
 pub(crate) struct SearchRequest {
     pub doc: u64,
@@ -28,7 +28,7 @@ pub(crate) struct SearchRequest {
     pub from_page: u32,
 }
 
-/// 前端句柄与后台渲染线程之间共享的受锁调度状态。
+/// Locked scheduling state shared between the frontend handle and the background render thread.
 #[derive(Debug, Default)]
 pub(crate) struct SharedState {
     pub shutdown: bool,
@@ -45,19 +45,19 @@ pub(crate) struct SharedState {
     pub search: Option<SearchRequest>,
 }
 
-/// 大尺寸缩放时单块瓦片的标准物理像素边长（预留 2px 余量对齐常见 512px 纹理页）。
+/// Standard physical pixel side length of a single tile at large zoom levels (2px margin reserved to align with common 512px texture pages).
 pub const TILE_EDGE: u32 = 510;
-/// 缩略图的目标宽度（物理像素），高度按页面原始纵横比等比计算。
+/// Target width of thumbnails in physical pixels; height is computed proportionally from the original page aspect ratio.
 pub const THUMBNAIL_WIDTH: u32 = 320;
-/// 整页一次性光栅化的最大像素面积阈值；超过时回退为按瓦片局部光栅化。
+/// Maximum pixel area threshold for rasterizing a whole page in one pass; beyond this, fall back to tile-based partial rasterization.
 pub const WHOLE_PAGE_RENDER_MAX_PIXELS: u64 = 8_000_000;
-/// 单次全文搜索允许收集的最大命中数上限，防止极端高频词耗尽内存。
+/// Maximum number of hits a single full-text search may collect, preventing extreme high-frequency words from exhausting memory.
 pub const MATCH_LIMIT: usize = 20_000;
 
-/// PDF 点坐标（72 pt/in）到标准逻辑像素（96 lpx/in）的换算比例。
+/// Conversion ratio from PDF point coordinates (72 pt/in) to standard logical pixels (96 lpx/in).
 const PT_TO_PX_AT_1X: f64 = 96.0 / 72.0;
 
-/// 瓦片唯一标识键：由页号、1/1000 量化渲染倍率及页内物理像素原点组成。
+/// Unique tile identifier key composed of page number, render scale quantized to 1/1000, and the in-page physical pixel origin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TileKey {
     pub page: u32,
@@ -67,14 +67,14 @@ pub struct TileKey {
 }
 
 impl TileKey {
-    /// 构造瓦片坐标键；`scale` 使用 `1000 == 1.0x` 的整型量化单位以避免浮点哈希漂移。
+    /// Construct a tile coordinate key; `scale` uses integer quantization units where `1000 == 1.0x` to avoid floating-point hash drift.
     #[must_use]
     pub const fn new(page: u32, scale: u32, x: u32, y: u32) -> Self {
         Self { page, scale, x, y }
     }
 }
 
-/// PDF 页面原始尺寸（单位：PDF point，1/72 英寸）。
+/// Original PDF page size (unit: PDF point, 1/72 inch).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageSize {
     pub width: f32,
@@ -82,17 +82,17 @@ pub struct PageSize {
 }
 
 impl PageSize {
-    /// 构造 PDF 点坐标页面尺寸。
+    /// Construct a page size in PDF point coordinates.
     #[must_use]
     pub const fn new(width: f32, height: f32) -> Self {
         Self { width, height }
     }
 }
 
-/// 根据页面点尺寸与 1/1000 量化渲染倍率计算物理像素宽高。
+/// Compute physical pixel width and height from the page point size and the render scale quantized to 1/1000.
 ///
-/// 当输入尺寸非正/非有限或 `scale == 0` 时返回 `(0, 0)`；
-/// 有效输入至少返回 `1×1` 且钳制在 `i32::MAX` 以满足 PDFium 像素接口约束。
+/// Return `(0, 0)` when the input size is non-positive/non-finite or `scale == 0`;
+/// valid input yields at least `1x1` and is clamped to `i32::MAX` to satisfy PDFium pixel interface constraints.
 #[must_use]
 pub fn page_pixels(size: PageSize, scale: u32) -> (u32, u32) {
     if !size.width.is_finite()
@@ -113,7 +113,7 @@ pub fn page_pixels(size: PageSize, scale: u32) -> (u32, u32) {
     (w, h)
 }
 
-/// 按页面原始纵横比计算目标宽度为 `THUMBNAIL_WIDTH` 的缩略图像素尺寸。
+/// Compute thumbnail pixel dimensions for the target width `THUMBNAIL_WIDTH` from the original page aspect ratio.
 #[must_use]
 pub(crate) fn thumbnail_pixels(size: PageSize) -> (u32, u32) {
     if !size.width.is_finite()
@@ -131,7 +131,7 @@ pub(crate) fn thumbnail_pixels(size: PageSize) -> (u32, u32) {
     (w, h)
 }
 
-/// 获取内部共享状态锁；历史持有者 panic 时安全恢复底层守卫。
+/// Acquire the internal shared-state lock; safely recover the underlying guard when a previous holder panicked.
 pub(crate) fn lock_shared(
     shared: &Arc<(Mutex<SharedState>, Condvar)>,
 ) -> std::sync::MutexGuard<'_, SharedState> {
@@ -143,7 +143,7 @@ pub(crate) fn lock_shared(
 
 const SENT_TILES_CAP: usize = 512;
 
-/// 后台已发资源防重追踪器，维护有界瓦片滑动窗口与文本/缩略图集合。
+/// Anti-redundancy tracker for resources already dispatched to the background, maintaining a bounded sliding window of tiles plus text/thumbnail sets.
 #[derive(Default)]
 pub(crate) struct SentTracker {
     pub tiles: VecDeque<(TileKey, u64)>,
@@ -153,19 +153,19 @@ pub(crate) struct SentTracker {
 }
 
 impl SentTracker {
-    /// 清空全部已发记录（用于打开/关闭文档）。
+    /// Clear all dispatched records (used when opening/closing documents).
     pub(crate) fn clear(&mut self) {
         self.tiles.clear();
         self.texts.clear();
         self.thumbnails.clear();
     }
 
-    /// 判断目标瓦片是否处于已发防重窗口内。
+    /// Determine whether the target tile is inside the dispatched anti-redundancy window.
     pub(crate) fn has_tile(&self, key: TileKey) -> bool {
         self.tiles.iter().any(|(existing, _)| *existing == key)
     }
 
-    /// 记录已发瓦片并按 `SENT_TILES_CAP` 淘汰最旧条目。
+    /// Record a dispatched tile and evict the oldest entries according to `SENT_TILES_CAP`.
     pub(crate) fn record_tile(&mut self, key: TileKey) {
         if self.has_tile(key) {
             return;
@@ -177,7 +177,7 @@ impl SentTracker {
         self.tiles.push_back((key, self.seq));
     }
 
-    /// 按最新 `PdfWanted` 裁剪已发记录：离开当前期望集的条目会被回收，确保缓存淘汰后可重渲。
+    /// Prune dispatched records against the latest `PdfWanted`: entries that leave the current wanted set are reclaimed, ensuring they can be re-rendered after cache eviction.
     pub(crate) fn retain_wanted(&mut self, wanted: &PdfWanted) {
         let tile_set: HashSet<TileKey> = wanted.tiles.iter().copied().collect();
         self.tiles.retain(|(k, _)| tile_set.contains(k));
@@ -188,7 +188,7 @@ impl SentTracker {
     }
 }
 
-/// 紧密排列的 BGRA8 位图缓冲，可直接零拷贝交由 GPUI `RenderImage` 上传。
+/// Tightly packed BGRA8 bitmap buffer that can be handed to GPUI `RenderImage` for zero-copy upload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PdfBitmap {
     pub width: u32,
@@ -196,7 +196,7 @@ pub struct PdfBitmap {
     pub bgra: Vec<u8>,
 }
 
-/// 扁平化后的 PDF 书签目录项。
+/// Flattened PDF bookmark outline entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PdfOutlineItem {
     pub title: String,
@@ -204,7 +204,7 @@ pub struct PdfOutlineItem {
     pub page: Option<u32>,
 }
 
-/// 成功打开 PDF 文档后返回给视图层的元数据快照。
+/// Metadata snapshot returned to the view layer after a PDF document is opened successfully.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PdfDocInfo {
     pub id: u64,
@@ -215,7 +215,7 @@ pub struct PdfDocInfo {
     pub file_size: u64,
 }
 
-/// 打开 PDF 文档失败时的稳定领域错误类型。
+/// Stable domain error type for failures when opening a PDF document.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PdfLoadError {
     #[error("PDFium runtime library is unavailable: {detail}")]
@@ -228,7 +228,7 @@ pub enum PdfLoadError {
     Io { detail: String },
 }
 
-/// 视图层按优先级声明的当前待渲染/待提取资源集合。
+/// The set of resources currently pending render/extraction, declared by the view layer in priority order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PdfWanted {
     pub tiles: Vec<TileKey>,
@@ -236,7 +236,7 @@ pub struct PdfWanted {
     pub thumbnails: Vec<u32>,
 }
 
-/// 后台渲染线程向视图层推送的异步事件。
+/// Asynchronous events pushed from the background render thread to the view layer.
 #[derive(Debug, Clone)]
 pub enum PdfEvent {
     Opened(PdfDocInfo),
@@ -277,10 +277,10 @@ pub enum PdfEvent {
     },
 }
 
-/// 持有共享后台 PDFium 工作池会话的前端调度句柄。
+/// Frontend scheduling handle holding a session of the shared background PDFium worker pool.
 ///
-/// 所有打开的 PDF 标签页复用固定大小的有界工作池，避免按标签页无限创建 OS 线程；
-/// 所有操作仅更新共享状态并唤醒工作池，绝不在调用线程阻塞等待 PDFium。
+/// All open PDF tabs share a fixed-size bounded worker pool, avoiding unbounded OS thread creation per tab;
+/// every operation only updates shared state and wakes the worker pool, never blocking the calling thread on PDFium.
 pub struct PdfEngine {
     shared: Arc<(Mutex<SharedState>, Condvar)>,
     session: Option<Arc<EngineSession>>,
@@ -288,9 +288,9 @@ pub struct PdfEngine {
 }
 
 impl PdfEngine {
-    /// 将新文档会话接入进程级共享 PDFium 工作池，并通过 `emit` 回调向外推送异步事件。
+    /// Attach a new document session to the process-level shared PDFium worker pool, pushing asynchronous events outward through the `emit` callback.
     ///
-    /// 若系统拒绝创建工作池线程，保留原因供视图显示失败及重试。
+    /// If the system refuses to create worker pool threads, preserve the reason so the view can display the failure and offer retry.
     #[must_use]
     pub fn spawn(emit: impl Fn(PdfEvent) + Send + 'static) -> Self {
         let shared = Arc::new((Mutex::new(SharedState::default()), Condvar::new()));
@@ -320,13 +320,13 @@ impl PdfEngine {
         }
     }
 
-    /// 启动失败必须显式暴露，否则打开请求会永远停在加载中。
+    /// Startup failure must be surfaced explicitly, otherwise the open request would remain stuck in loading forever.
     #[must_use]
     pub fn startup_error(&self) -> Option<&str> {
         self.startup_error.as_deref()
     }
 
-    /// 注入确定的线程创建失败，验证视图的可见错误与重试路径。
+    /// Inject a deterministic thread creation failure to verify the view's visible error and retry path.
     #[cfg(test)]
     pub(crate) fn failed_for_test() -> Self {
         let state = SharedState {
@@ -340,7 +340,7 @@ impl PdfEngine {
         }
     }
 
-    /// GPUI 的确定性调度器不允许后台线程唤醒，视图单测通过受控事件驱动此句柄。
+    /// GPUI's deterministic scheduler does not allow background thread wakeups, so view unit tests drive this handle through controlled events.
     #[cfg(test)]
     pub(crate) fn idle_for_test() -> Self {
         Self {
@@ -350,7 +350,7 @@ impl PdfEngine {
         }
     }
 
-    /// 唤醒共享工作池执行本会话的待处理任务；测试/失败句柄无会话时仅通知本地条件变量。
+    /// Wake the shared worker pool to execute this session's pending tasks; test/failure handles without a session only notify the local condition variable.
     fn wake_worker(&self) {
         self.shared.1.notify_all();
         if let Some(session) = &self.session {
@@ -358,7 +358,7 @@ impl PdfEngine {
         }
     }
 
-    /// 请求后台线程打开指定路径的 PDF 文档，返回单调递增的文档会话 ID。
+    /// Request the background thread to open the PDF document at the given path, returning a monotonically increasing document session ID.
     #[must_use]
     pub fn open(&self, path: PathBuf) -> u64 {
         let mut state = self.lock_state();
@@ -376,7 +376,7 @@ impl PdfEngine {
         id
     }
 
-    /// 替换指定文档的期望瓦片、文本与缩略图列表；过期文档 ID 的请求会被静默忽略。
+    /// Replace the wanted tile, text, and thumbnail lists for the given document; requests with stale document IDs are silently ignored.
     pub fn set_wanted(&self, doc: u64, wanted: PdfWanted) {
         let mut state = self.lock_state();
         if doc == 0 || doc != state.active_doc_id {
@@ -389,7 +389,7 @@ impl PdfEngine {
         self.wake_worker();
     }
 
-    /// 切换 LCD 子像素文字渲染模式；变更时会触发后续瓦片重新光栅化。
+    /// Toggle LCD subpixel text rendering mode; changes trigger re-rasterization of subsequent tiles.
     pub fn set_lcd_text(&self, enabled: bool) {
         let mut state = self.lock_state();
         if state.lcd_text == enabled {
@@ -401,7 +401,7 @@ impl PdfEngine {
         self.wake_worker();
     }
 
-    /// 启动新的全文搜索任务（优先从 `from_page` 开始循环扫描），返回搜索任务 ID。
+    /// Start a new full-text search task (scanning cyclically starting from `from_page` first), returning the search task ID.
     #[must_use]
     pub fn start_search(&self, doc: u64, query: String, from_page: u32) -> u64 {
         let mut state = self.lock_state();
@@ -423,7 +423,7 @@ impl PdfEngine {
         search_id
     }
 
-    /// 取消当前进行中的全文搜索任务。
+    /// Cancel the currently running full-text search task.
     pub fn cancel_search(&self) {
         let mut state = self.lock_state();
         let changed = state.search.take().is_some();
@@ -433,7 +433,7 @@ impl PdfEngine {
         }
     }
 
-    /// 关闭当前打开的文档并释放 PDFium 文档与页缓存资源，但不退出共享工作池。
+    /// Close the currently open document and release the PDFium document and page cache resources, without shutting down the shared worker pool.
     pub fn close(&self) {
         let mut state = self.lock_state();
         state.pending_open = None;
@@ -447,14 +447,14 @@ impl PdfEngine {
         self.wake_worker();
     }
 
-    /// 获取内部共享状态锁；即使历史持有者 panic 也安全恢复，避免级联崩溃。
+    /// Acquire the internal shared-state lock; recover safely even if a previous holder panicked, avoiding cascading crashes.
     fn lock_state(&self) -> std::sync::MutexGuard<'_, SharedState> {
         lock_shared(&self.shared)
     }
 }
 
 impl Drop for PdfEngine {
-    /// 通知共享工作池尽快释放该会话持有的 PDFium 资源；不阻塞 `join` 以防拖慢 UI 关闭。
+    /// Notify the shared worker pool to release the PDFium resources held by this session as soon as possible; does not block on `join` to avoid slowing UI shutdown.
     fn drop(&mut self) {
         let mut state = self.lock_state();
         state.shutdown = true;

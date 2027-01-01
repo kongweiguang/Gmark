@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 运行时控制器构造、路径规范化与错误映射辅助函数。
+//! Runtime controller construction, path normalization, and error mapping helper functions.
 
 use std::path::{Path, PathBuf};
 
@@ -29,7 +29,7 @@ pub(super) fn build_host_controller(
     Ok(DocumentController::new(document_id, session))
 }
 
-/// 用通过 `DocumentReaderPort` 解码的常驻文本构造宿主控制器，避免结构化或 SVG 文件被读取两次。
+/// Builds a host controller from resident text decoded via `DocumentReaderPort`, avoiding reading structured or SVG files twice.
 pub(super) fn build_resident_text_host_controller(
     document_id: DocumentId,
     probe: OpenProbe,
@@ -133,8 +133,8 @@ pub(super) fn build_controller(
         .map_err(|error| error.to_string())?;
     session.dirty = initially_dirty;
     if initially_dirty {
-        // 崩溃恢复会话的正文是未保存恢复内容，不代表磁盘持久化基线，
-        // 后续外部变化不能拿它做自动三方合并。
+        // The text of a crash-recovery session is unsaved recovered content, not the on-disk persisted baseline,
+        // so later external changes must not use it for automatic three-way merging.
         session.mark_baseline_untrusted();
     }
     Ok(DocumentController::new(document_id, session))
@@ -146,7 +146,7 @@ pub(super) fn resident_plan(profile: &DocumentProfile, limits: LoadingLimits) ->
         force_safe_source: false,
     }
     .resolve(profile);
-    // 后端固定为 Resident，但冻结的阈值仍随会话保留以支持后续超限提示。
+    // The backend is fixed to Resident, but the frozen thresholds are retained with the session to support later over-limit hints.
     plan.limits = limits;
     plan
 }
@@ -168,8 +168,8 @@ pub(super) fn display_encoding(encoding: &TextEncoding) -> DocumentEncoding {
     DocumentEncoding::from_text_encoding(encoding)
 }
 
-/// 将输入路径规范化为稳定的绝对路径；在 Windows 下安全剥离标准驱动器 `\\?\` 前缀，
-/// 兼顾可读性与单飞注册表键一致性，避免引入额外第三方路径依赖。
+/// Normalizes the input path into a stable absolute path; on Windows safely strips the standard drive `\\?\` prefix,
+/// balancing readability with single-flight registry key consistency, without introducing extra third-party path dependencies.
 pub(super) fn normalize_path(path: &Path) -> Result<PathBuf, DocumentServiceError> {
     if path.as_os_str().is_empty() {
         return Err(DocumentServiceError::PathNormalization(
@@ -190,7 +190,7 @@ pub(super) fn simplify_verbatim_path(path: PathBuf) -> PathBuf {
     let Some(stripped) = raw.strip_prefix(r"\\?\") else {
         return path;
     };
-    // 仅对常规 `<Drive>:\...` 且长度未超 MAX_PATH 的路径剥离前缀，保留 UNC 与长路径。
+    // Only strips the prefix for regular `<Drive>:\...` paths whose length does not exceed MAX_PATH, preserving UNC and long paths.
     let bytes = stripped.as_bytes();
     let is_drive_path =
         bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\';
@@ -223,7 +223,7 @@ pub(super) fn registry_key_path(key: &DocumentRegistryKey) -> PathBuf {
     }
 }
 
-/// 剥离重复的 `"document open failed: "` 前缀，确保任何打开失败只保留单层语义包装。
+/// Strips repeated `"document open failed: "` prefixes, ensuring any open failure keeps only a single layer of semantic wrapping.
 pub(super) fn normalize_open_error_message(error: &impl std::fmt::Display) -> String {
     let formatted = format!("{error:#}");
     let mut trimmed = formatted.as_str();
@@ -233,7 +233,7 @@ pub(super) fn normalize_open_error_message(error: &impl std::fmt::Display) -> St
     trimmed.to_owned()
 }
 
-/// 沿 `std::error::Error::source` 链拼接清晰的单次因果文本，供不经 `anyhow` 的领域错误转文案使用。
+/// Concatenates a clear single-pass causal text along the `std::error::Error::source` chain, for rendering domain errors to text without going through `anyhow`.
 pub(super) fn format_error_chain(error: &dyn std::error::Error) -> String {
     let mut out = error.to_string();
     let mut current = error.source();

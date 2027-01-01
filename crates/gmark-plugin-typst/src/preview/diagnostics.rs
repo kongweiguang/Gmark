@@ -21,7 +21,7 @@ use crate::i18n::TypstStrings;
 /// Collapsed height of the bottom diagnostic bar in logical pixels.
 pub const DIAGNOSTIC_BAR_HEIGHT: f32 = 32.0;
 
-/// 根据诊断和文档路径选择可执行的恢复动作，不推断源文档内容。
+/// Selecting executable recovery actions based on the diagnosis results and document paths, without attempting to infer the content of the source documents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PackageGuidance {
     EnableDownloads,
@@ -29,7 +29,7 @@ pub(crate) enum PackageGuidance {
     WorkspaceSandbox,
 }
 
-/// 仅对项目定义的包错误提供引导，避免覆盖其他诊断。
+/// Provide guidance only for errors related to the package defined in the project, to avoid overwriting other diagnostic information.
 pub(super) fn package_guidance(
     diagnostics: &[TypstDiagnostic],
     saved: bool,
@@ -57,7 +57,7 @@ pub fn count_diagnostics(diagnostics: &[TypstDiagnostic]) -> (usize, usize) {
     (errors, warnings)
 }
 
-/// 摘要使用简短恢复提示，展开后保留编译器原文以便排查。
+/// Summary: Use concise recovery prompts. When expanded, keep the original text of the compiler's output for further troubleshooting purposes.
 pub fn render_diagnostic_bar(
     preview: &TypstPreviewView,
     weak: WeakEntity<TypstPreviewView>,

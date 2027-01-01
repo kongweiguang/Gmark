@@ -75,7 +75,7 @@ pub(super) fn render_json_graph_floating_controls(
     };
 
     let has_query = !state.filter_query.trim().is_empty();
-    // `TextInput` 自身已提供圆角边框与底色，外层容器不再套重复边框（与 CSV/JSONL 筛选框一致）。
+    // `TextInput` already provides its own rounded border and background, so the outer container no longer nests a duplicate border (consistent with CSV/JSONL filter boxes).
     let search_box = div()
         .id("json-graph-search")
         .debug_selector(|| "json-graph-search".to_owned())

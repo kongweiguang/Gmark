@@ -190,8 +190,8 @@ fn render_card(
         .child(
             div()
                 .id(("json-node-header", pos.index))
-                // 外层卡片 `border_1()` 占用顶部 1px；标题高度扣除该 1px，确保后续行与
-                // `geometry::card_row_center_y` 锚点精确对齐且不随 Taffy 像素对齐累积漂移。
+                // The outer card's `border_1()` occupies the top 1px; the title height deducts that 1px, ensuring subsequent rows align
+                // precisely with the `geometry::card_row_center_y` anchor without accumulating drift from Taffy pixel alignment.
                 .h(px((metrics.header_height * zoom - 1.0).max(1.0)))
                 .flex_shrink_0()
                 .px(px(8.0))

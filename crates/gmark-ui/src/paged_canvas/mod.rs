@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 共享分页文档画布原语（连续 O(log N) 布局 + 硬 VRAM 封顶 LRU 纹理缓存），供 PDF 与 Typst 复用。
+//! A shared paging document canvas primitive (continuous O(log N) layout + hard VRAM cap LRU texture cache), for reuse between PDF and Typst.
 
 pub mod cache;
 pub mod layout;

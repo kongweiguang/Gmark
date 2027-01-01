@@ -359,7 +359,7 @@ impl TypstDocumentView {
             DocumentCommand::ShowDocumentInfo => CommandDispatchResult::Unsupported(
                 "Typst document delegates Document Info to workbench modal".to_owned(),
             ),
-            // Typst 文档固定使用 Typst 语义与编译管线，在所有视图模式下均拒绝源码语言覆盖。
+            // The Typst document uses Typst semantics and compilation pipelines exclusively. Overwriting in any view mode is strictly prohibited.
             DocumentCommand::SetSourceLanguage(_) => CommandDispatchResult::Unsupported(
                 "source language override is not supported for Typst documents".to_owned(),
             ),

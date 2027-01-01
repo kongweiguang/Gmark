@@ -1,15 +1,15 @@
 // @author kongweiguang
 
-//! PDF 页面纯文本模型：字形行聚类、选区命中、合并高亮矩形与全文搜索。
+//! PDF page plain-text model: glyph line clustering, selection hit testing, merged highlight rectangles, and full-text search.
 //!
-//! 本模块不依赖 PDFium 或 GPUI，全部坐标使用页面点坐标（左上角为原点，y 轴向下），
-//! 方便引擎后台提取后通过 `Arc<PageText>` 直接共享给视图层并独立单测。
+//! This module depends on neither PDFium nor GPUI; all coordinates use page point coordinates (origin at the top-left, y axis downward),
+//! so the engine's background extraction can share `Arc<PageText>` directly with the view layer and be unit-tested independently.
 
 use std::ops::Range;
 
 use super::MATCH_LIMIT;
 
-/// 页内点坐标矩形（左上角为原点，y 轴向下）。
+/// Rectangle in page point coordinates (origin at the top-left, y axis downward).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageRect {
     pub x0: f32,
@@ -19,27 +19,27 @@ pub struct PageRect {
 }
 
 impl PageRect {
-    /// 构造页内矩形；保持字段原值以便区分有效与空矩形。
+    /// Construct a page rectangle; field values are preserved as-is so valid and empty rectangles remain distinguishable.
     #[must_use]
     pub const fn new(x0: f32, y0: f32, x1: f32, y1: f32) -> Self {
         Self { x0, y0, x1, y1 }
     }
-    /// 返回矩形宽度（非负）。
+    /// Return the rectangle width (non-negative).
     #[must_use]
     pub fn width(&self) -> f32 {
         (self.x1 - self.x0).max(0.0)
     }
-    /// 返回矩形高度（非负）。
+    /// Return the rectangle height (non-negative).
     #[must_use]
     pub fn height(&self) -> f32 {
         (self.y1 - self.y0).max(0.0)
     }
-    /// 当宽或高不大于 0 时视为空矩形。
+    /// Treated as an empty rectangle when width or height is not greater than 0.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.x1 <= self.x0 || self.y1 <= self.y0
     }
-    /// 计算与另一矩形的最小外接矩形；自动忽略空矩形以免拉偏锚点。
+    /// Compute the minimum bounding rectangle with another rectangle; empty rectangles are automatically ignored to avoid skewing the anchor.
     #[must_use]
     pub fn union(&self, other: Self) -> Self {
         if self.is_empty() {
@@ -55,12 +55,12 @@ impl PageRect {
             y1: self.y1.max(other.y1),
         }
     }
-    /// 判断点 `(x, y)` 是否落在矩形闭区间内。
+    /// Determine whether the point `(x, y)` falls within the rectangle's closed interval.
     #[must_use]
     pub fn contains(&self, x: f32, y: f32) -> bool {
         !self.is_empty() && x >= self.x0 && x <= self.x1 && y >= self.y0 && y <= self.y1
     }
-    /// 判断两个非空矩形是否存在正面积相交。
+    /// Determine whether two non-empty rectangles have a positive-area intersection.
     #[must_use]
     pub fn intersects(&self, other: Self) -> bool {
         !self.is_empty()
@@ -72,35 +72,35 @@ impl PageRect {
     }
 }
 
-/// 单个可选择字符及其页内包围盒。
+/// A single selectable character and its bounding box within the page.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PdfGlyph {
     pub ch: char,
     pub rect: PageRect,
 }
 
-/// 聚类后的单行文本范围及整行外接矩形。
+/// A clustered single-line text range plus the whole line's bounding rectangle.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PdfTextLine {
     pub glyphs: Range<u32>,
     pub rect: PageRect,
 }
 
-/// PDF 页面超链接跳转目标。
+/// Jump target of a PDF page hyperlink.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PdfLinkTarget {
     Page(u32),
     Uri(String),
 }
 
-/// PDF 页面可点击链接区域与目标。
+/// Clickable link region of a PDF page and its target.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PdfLink {
     pub rect: PageRect,
     pub target: PdfLinkTarget,
 }
 
-/// 跨页文本选区的起止锚点（页号 + 页内点坐标）。
+/// Start and end anchors of a cross-page text selection (page number + in-page point coordinates).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextAnchor {
     pub page: u32,
@@ -108,7 +108,7 @@ pub struct TextAnchor {
     pub y: f32,
 }
 
-/// 鼠标交互选区粒度：拖拽按字符、双击按词、三击按行。
+/// Mouse interaction selection granularity: drag selects by character, double-click by word, triple-click by line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionGranularity {
     Char,
@@ -116,7 +116,7 @@ pub enum SelectionGranularity {
     Line,
 }
 
-/// 单条全文搜索命中结果。
+/// A single full-text search hit result.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchMatch {
     pub page: u32,
@@ -124,7 +124,7 @@ pub struct SearchMatch {
     pub rects: Vec<PageRect>,
 }
 
-/// 单页文本、行索引与超链接的只读快照。
+/// Read-only snapshot of a single page's text, line index, and hyperlinks.
 #[derive(Debug, Clone, Default)]
 pub struct PageText {
     pub glyphs: Vec<PdfGlyph>,
@@ -140,7 +140,7 @@ enum CharClass {
 }
 
 impl PageText {
-    /// 从按阅读顺序排列的字形和链接构建 `PageText`，并按垂直基线重叠聚合成行。
+    /// Build a `PageText` from glyphs and links arranged in reading order, aggregating into lines by vertical baseline overlap.
     #[must_use]
     pub fn from_glyphs(glyphs: Vec<PdfGlyph>, links: Vec<PdfLink>) -> Self {
         let mut lines = Vec::new();
@@ -192,17 +192,17 @@ impl PageText {
         }
     }
 
-    /// 命中包含 `(x, y)` 的第一个页面超链接。
+    /// Hit test the first page hyperlink containing `(x, y)`.
     #[must_use]
     pub fn hit_link(&self, x: f32, y: f32) -> Option<&PdfLink> {
         self.links.iter().find(|link| link.rect.contains(x, y))
     }
 
-    /// 根据起止页内坐标与选区粒度计算字形半开区间 `start..end`。
+    /// Compute the glyph half-open interval `start..end` from the start/end in-page coordinates and the selection granularity.
     ///
-    /// - `Char`：采用字符中线边界定位，起止重合时返回 `None`；
-    /// - `Word`：命中最近字符后在同行内向两侧扩展同类字符（词/空白/标点）；
-    /// - `Line`：命中起止所在行并选中两行间的全部字符。
+    /// - `Char`: positions using character midline boundaries; returns `None` when start and end coincide;
+    /// - `Word`: after hitting the nearest character, expands to both sides within the same line over same-class characters (word/whitespace/punctuation);
+    /// - `Line`: hits the lines containing start and end and selects all characters between those two lines.
     #[must_use]
     pub fn selection_range(
         &self,
@@ -243,7 +243,7 @@ impl PageText {
         }
     }
 
-    /// 将字形区间按行合并为连续高亮矩形列表，避免逐字符绘制碎片矩形。
+    /// Merge a glyph interval into a list of contiguous highlight rectangles line by line, avoiding per-character fragment rectangles.
     #[must_use]
     pub fn range_rects(&self, range: Range<usize>) -> Vec<PageRect> {
         let len = self.glyphs.len();
@@ -275,7 +275,7 @@ impl PageText {
         rects
     }
 
-    /// 提取字形区间对应的可读文本，并在跨行边界自动补充 `\n`。
+    /// Extract the readable text corresponding to a glyph interval, automatically inserting `\n` at line-break boundaries.
     #[must_use]
     pub fn range_text(&self, range: Range<usize>) -> String {
         let len = self.glyphs.len();
@@ -312,22 +312,22 @@ impl PageText {
         out
     }
 
-    /// 返回整页拼接后的完整可读文本。
+    /// Return the full readable text of the whole page concatenated.
     #[must_use]
     pub fn full_text(&self) -> String {
         self.range_text(0..self.glyphs.len())
     }
 
-    /// 在本页内执行不区分大小写的子串搜索，自动合并每行高亮矩形并受 `MATCH_LIMIT` 保护。
+    /// Perform case-insensitive substring search within this page, automatically merging per-line highlight rectangles, protected by `MATCH_LIMIT`.
     ///
-    /// 行尾与下一行行首均非空白时在匹配缓冲中注入虚拟空格，使跨行折行的词组仍可命中。
+    /// Inject a virtual space into the match buffer when neither the end of a line nor the start of the next is whitespace, so phrases wrapped across lines can still match.
     #[must_use]
     pub fn search(&self, page: u32, query: &str) -> Vec<SearchMatch> {
         let needle = query.to_lowercase();
         self.search_lowercase(page, &needle)
     }
 
-    /// 使用调用方预先小写化的 `needle_lower` 执行页内搜索，避免跨数百页检索时逐页重复分配与转小写。
+    /// Search within the page using the caller's pre-lowercased `needle_lower`, avoiding repeated per-page allocation and lowercasing when searching across hundreds of pages.
     #[must_use]
     pub fn search_lowercase(&self, page: u32, needle_lower: &str) -> Vec<SearchMatch> {
         if needle_lower.is_empty() || self.glyphs.is_empty() {
@@ -363,7 +363,7 @@ impl PageText {
         matches
     }
 
-    /// 构造小写化的搜索文本缓冲以及每个字符起始字节偏移到原字形索引的映射表。
+    /// Construct the lowercased search text buffer plus a mapping table from each character's starting byte offset back to the original glyph index.
     fn build_search_haystack(&self) -> (String, Vec<usize>, Vec<Option<usize>>) {
         let len = self.glyphs.len();
         let mut haystack = String::with_capacity(len);
@@ -406,7 +406,7 @@ impl PageText {
         (haystack, char_bytes, char_glyphs)
     }
 
-    /// 定位距离 `(x, y)` 最近的行索引，优先命中包含 `y` 的行，其次比较纵向与横向距离。
+    /// Locate the line index nearest to `(x, y)`, preferring lines containing `y`, then comparing vertical and horizontal distances.
     fn nearest_line_index(&self, x: f32, y: f32) -> Option<usize> {
         let mut best: Option<(usize, f32, f32)> = None;
         for (idx, line) in self.lines.iter().enumerate() {
@@ -425,7 +425,7 @@ impl PageText {
         best.map(|(idx, _, _)| idx)
     }
 
-    /// 将页内点坐标映射为字符插入边界（`0..=glyphs.len()`），供拖拽选区使用。
+    /// Map in-page point coordinates to a character insertion boundary (`0..=glyphs.len()`), for use by drag selections.
     fn hit_caret(&self, x: f32, y: f32) -> Option<usize> {
         let line_idx = self.nearest_line_index(x, y)?;
         let line = self.lines.get(line_idx)?;
@@ -455,7 +455,7 @@ impl PageText {
         if x < mid { Some(gi) } else { Some(gi + 1) }
     }
 
-    /// 定位 `(x, y)` 命中的最近字形，并在同行内向两侧扩展为完整词（或空白/标点）区间。
+    /// Locate the nearest glyph hit by `(x, y)` and expand it within the same line into a complete word (or whitespace/punctuation) interval.
     fn hit_word_range(&self, x: f32, y: f32) -> Option<Range<usize>> {
         let line_idx = self.nearest_line_index(x, y)?;
         let line = self.lines.get(line_idx)?;
@@ -498,7 +498,7 @@ impl PageText {
     }
 }
 
-/// 判定两个非空字形矩形在垂直方向是否属于同一行（重叠比例 ≥ 35% 或中心落入行带）。
+/// Determine whether two non-empty glyph rectangles belong to the same line vertically (overlap ratio >= 35% or center inside the line band).
 fn same_baseline_band(line: PageRect, glyph: PageRect) -> bool {
     let overlap = line.y1.min(glyph.y1) - line.y0.max(glyph.y0);
     let min_height = line.height().min(glyph.height()).max(1.0);
@@ -509,7 +509,7 @@ fn same_baseline_band(line: PageRect, glyph: PageRect) -> bool {
     glyph_center_y >= line.y0 && glyph_center_y <= line.y1
 }
 
-/// 计算标量 `value` 到闭区间 `[lo, hi]` 的最短距离（落入区间内为 0）。
+/// Compute the shortest distance from scalar `value` to the closed interval `[lo, hi]` (0 when inside the interval).
 fn axis_distance(value: f32, lo: f32, hi: f32) -> f32 {
     if value < lo {
         lo - value
@@ -520,7 +520,7 @@ fn axis_distance(value: f32, lo: f32, hi: f32) -> f32 {
     }
 }
 
-/// 将字符归类为词字符、空白或标点，供双击按词选区边界扩展使用。
+/// Classify a character as word character, whitespace, or punctuation, used for double-click word-selection boundary expansion.
 fn classify_char(ch: char) -> CharClass {
     if ch.is_whitespace() {
         CharClass::Whitespace
@@ -531,7 +531,7 @@ fn classify_char(ch: char) -> CharClass {
     }
 }
 
-/// 将小写化搜索缓冲中的字节区间映射回原 `PageText::glyphs` 的半开字形索引区间。
+/// Map a byte interval in the lowercased search buffer back to the half-open glyph index interval of the original `PageText::glyphs`.
 fn map_byte_range_to_glyphs(
     char_bytes: &[usize],
     char_glyphs: &[Option<usize>],

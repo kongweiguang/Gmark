@@ -243,8 +243,8 @@ impl StructuredSurfaceView {
 
     /// Handles scroll-wheel panning and `Ctrl`/`Cmd`+wheel cursor-anchored zoom on the JSON Graph canvas.
     ///
-    /// 缩放统一复用 `gmark_ui::zoom_gesture::wheel_zoom_factor`，保证离散鼠标滚轮与高频触摸板
-    /// `Ctrl`+双指像素滚动都按对称倍率围绕光标锚点缩放，避免低倍率跳变、高倍率迟钝或往返漂移。
+    /// Zoom uniformly reuses `gmark_ui::zoom_gesture::wheel_zoom_factor`, ensuring both discrete mouse wheels and high-frequency touchpad
+    /// `Ctrl`+two-finger pixel scrolling zoom symmetrically around the cursor anchor, avoiding low-scale jumps, high-scale sluggishness, or round-trip drift.
     pub fn json_graph_handle_scroll_wheel(
         &mut self,
         event: &ScrollEvent,
@@ -291,10 +291,10 @@ impl StructuredSurfaceView {
         true
     }
 
-    /// 处理 JSON Graph 画布上的触摸板双指捏合缩放手势（以手势位置为锚点）。
+    /// Handle touchpad two-finger pinch zoom gestures on the JSON Graph canvas (anchored at the gesture position).
     ///
-    /// Windows 精确触摸板在 GPUI DirectManipulation 接管后会直接发送 `PinchEvent`
-    /// 而非退化为 `Ctrl+WM_MOUSEWHEEL`，必须在画布上单独消费该事件才能支持触摸板缩放。
+    /// Windows precision touchpads, once taken over by GPUI DirectManipulation, send `PinchEvent` directly
+    /// instead of degrading to `Ctrl+WM_MOUSEWHEEL`, so this event must be consumed separately on the canvas to support touchpad zoom.
     pub fn json_graph_handle_pinch(&mut self, event: &PinchEvent, cx: &mut Context<Self>) -> bool {
         let StructuredDomain::JsonGraph(graph) = &mut self.domain else {
             return false;

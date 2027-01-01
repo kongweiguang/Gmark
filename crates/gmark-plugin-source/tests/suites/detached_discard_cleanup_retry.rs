@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 已关闭文档的 Discard 清理失败必须保留可重试命令，目录修复后退出重试成功且旧日志不复活。
+//! The "Discard" operation for documents that have been closed failed. It's necessary to keep those commands that can be retried. After the directory is repaired, exit the process; the retry will succeed, and the old logs will no longer exist.
 
 use crate::common;
 

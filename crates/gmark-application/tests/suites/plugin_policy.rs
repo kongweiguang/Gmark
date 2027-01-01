@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `OpenRouter` 插件启停策略快照、降级路由与 `UnsupportedReason::PluginDisabled` 单元测试。
+//! `OpenRouter` plugin startup/stop policy snapshot, degrade route, and `UnsupportedReason::PluginDisabled` unit testing.
 
 use std::collections::BTreeSet;
 use std::error::Error;

@@ -76,7 +76,7 @@ enum JsonFrame {
     Array(ArrayState),
 }
 
-/// 迭代状态机完整校验 JSON 语法，不构造 DOM，也不缓存字符串或数字正文。
+/// The iterative state machine performs a complete validation of the JSON syntax. It does not construct the DOM, nor does it cache strings or numerical data.
 pub(super) fn validate_json_range(
     source: &FileSource,
     range: std::ops::Range<u64>,

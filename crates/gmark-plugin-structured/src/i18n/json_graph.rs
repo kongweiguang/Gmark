@@ -116,7 +116,7 @@ pub fn json_graph_parse_error(cx: &App, offset: u64, message: &str) -> SharedStr
     .into()
 }
 
-/// Localized overflow row expansion label (`+N more…` / `再显示 N 项`).
+/// Localized overflow row expansion label (English `+N more...`).
 #[must_use]
 pub fn json_graph_more_rows(cx: &App, hidden_count: usize) -> String {
     current_strings(cx)

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 无路径文档跨插件切换到 Typst 的共享租约交接、状态栏语言选择门禁与命令拒绝测试。
+//! No path documents are transferred between plugins to Typst for shared lease handover, status bar language selection, and gate access and command rejection testing.
 
 use gmark_config::VisualAccessibilityPreferences;
 use gmark_document_core::{FormatId, SourceSelection};
@@ -13,7 +13,7 @@ use gmark_ui::{
 };
 use gpui::TestAppContext;
 
-/// 初始化 headless GPUI 测试所需的最小主题、国际化与辅助功能上下文。
+/// Initialize the minimum required theme, internationalization settings, and accessibility context for the headless GPUI testing.
 fn init_test_app(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -50,7 +50,7 @@ fn create_item_from_shared_lease_preserves_id_text_dirty_and_undo(cx: &mut TestA
             .downcast::<TypstDocumentView>()
             .expect("TypstDocumentView");
 
-        // 写入一段 Typst 文本以产生脏状态与可撤销历史。
+        // Write a piece of Typst text to create a dirty state with an undoable history.
         let updated = doc_entity.update(cx, |doc, cx| {
             doc.source_view().update(cx, |src, cx| {
                 let ok = src.replace_document_range(0..0, "= Heading\n\nBody", cx);
@@ -111,7 +111,7 @@ fn create_item_from_shared_lease_preserves_id_text_dirty_and_undo(cx: &mut TestA
         let text_before_undo = read_text(&doc_entity, cx);
         assert_eq!(text_before_undo, "= Heading\n\nBody");
 
-        // 执行撤销后内容应回到初始空文本，证明撤销栈被完整保留。
+        // After the undo operation is performed, the content should return to the initial empty state, indicating that the undo stack is completely preserved.
         let undone = doc_entity.update(cx, |doc, cx| {
             doc.source_view()
                 .update(cx, |src, _cx| src.document().undo())

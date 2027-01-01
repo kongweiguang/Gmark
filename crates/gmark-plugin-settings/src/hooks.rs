@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 设置页与桌面宿主之间的解耦回调契约与插件元数据快照。
+//! Decoupled callback contract between the settings page and the desktop host, plus plugin metadata snapshots.
 //!
-//! 插件自身不触碰平台文件对话框、全局菜单重建或主包状态，而是全部通过 [`SettingsHostHooks`]
-//! 注入；无头测试可直接替换内存回调，确保防抖自动保存、主题导入导出与偏好同步 100% 可测。
+//! The plugin itself never touches platform file dialogs, global menu rebuilds, or main-package state; everything is injected
+//! through [`SettingsHostHooks`]; headless tests can swap in-memory callbacks, keeping debounced autosave, theme import/export, and preferences sync 100% testable.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,44 +25,44 @@ use gpui::{App, BorrowAppContext as _, SharedString, WeakEntity, Window, WindowA
 
 use crate::state::{DEFAULT_AUTOSAVE_DEBOUNCE, SettingsView};
 
-/// 立即将最新偏好应用到内存运行态（主题、语言、编辑器设置、视觉无障碍等）的回调。
+/// Callback that immediately applies the latest preferences to the in-memory runtime (theme, language, editor settings, visual accessibility, etc.).
 pub type ApplyPreferencesCallback = Arc<dyn Fn(&AppPreferences, &mut App) + Send + Sync>;
 
-/// 将偏好快照原子持久化到磁盘的后台落盘回调。
+/// Background persistence callback that atomically writes the preferences snapshot to disk.
 pub type PersistPreferencesCallback = Arc<dyn Fn(AppPreferences) -> Result<()> + Send + Sync>;
 
-/// 触发宿主窗口级交互动作（如打开文件选择器、检查更新）的回调。
+/// Callback that triggers host window-level interactive actions (e.g. opening a file picker, checking for updates).
 pub type WindowHostCallback = Arc<dyn Fn(&mut Window, &mut App) + Send + Sync>;
 
-/// 触发需回写至当前 [`SettingsView`] 的宿主交互动作（如导入主题/样式文件选择器）的回调。
+/// Callback for host interactive actions that must write back to the current [`SettingsView`] (e.g. import theme/style file pickers).
 pub type SettingsViewHostCallback =
     Arc<dyn Fn(WeakEntity<SettingsView>, &mut Window, &mut App) + Send + Sync>;
 
-/// 触发可返回错误的宿主动作（如打开系统目录）的回调。
+/// Callback for host actions that may return an error (e.g. opening a system directory).
 pub type FallibleWindowHostCallback =
     Arc<dyn Fn(&mut Window, &mut App) -> Result<()> + Send + Sync>;
 
-/// 触发重新加载主题/样式包或全部扩展包的回调。
+/// Callback that triggers reloading theme/style packs or all extension packs.
 pub type ReloadPacksCallback = Arc<dyn Fn(&mut App) -> Result<bool> + Send + Sync>;
 
-/// 切换可选内置插件启用/禁用状态时的宿主回调。
+/// Host callback invoked when toggling an optional built-in plugin's enabled/disabled state.
 pub type TogglePluginCallback = Arc<dyn Fn(&str, bool, &mut App) -> Result<()> + Send + Sync>;
 
-/// 导入指定类别声明式扩展包的宿主回调（返回 `Ok(true)` 表示已完成导入）。
+/// Host callback importing a declarative extension pack of the given kind (`Ok(true)` means the import completed).
 pub type ImportPackCallback =
     Arc<dyn Fn(PackKind, &mut Window, &mut App) -> Result<bool> + Send + Sync>;
 
-/// 导出指定扩展包的宿主回调（返回 `Ok(true)` 表示已完成导出）。
+/// Host callback exporting the given extension pack (`Ok(true)` means the export completed).
 pub type ExportPackCallback =
     Arc<dyn Fn(PackKey, &mut Window, &mut App) -> Result<bool> + Send + Sync>;
 
-/// 删除指定用户扩展包的宿主回调（返回 `Ok(true)` 表示已删除）。
+/// Host callback deleting the given user extension pack (`Ok(true)` means it was deleted).
 pub type DeletePackCallback = Arc<dyn Fn(PackKey, &mut App) -> Result<bool> + Send + Sync>;
 
-/// 在系统文件管理器中打开指定类别扩展包目录的宿主回调。
+/// Host callback opening the extension pack directory of the given kind in the system file manager.
 pub type OpenPackDirCallback = Arc<dyn Fn(PackKind, &mut App) -> Result<()> + Send + Sync>;
 
-/// 设置页「插件」分区展示的只读内置插件元数据条目。
+/// Read-only built-in plugin metadata entry displayed in the settings page "Plugins" section.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsPluginMetadata {
     pub id: SharedString,
@@ -73,7 +73,7 @@ pub struct SettingsPluginMetadata {
 }
 
 impl SettingsPluginMetadata {
-    /// 从运行期 `DocumentPluginRegistry` 提取真实已注册内置插件目录，零硬编码假数据。
+    /// Extracts the real registered built-in plugin catalog from the runtime `DocumentPluginRegistry`; zero hard-coded fake data.
     #[must_use]
     pub fn from_registry(registry: &DocumentPluginRegistry) -> Vec<Self> {
         registry
@@ -94,59 +94,59 @@ impl SettingsPluginMetadata {
     }
 }
 
-/// 注入给 [`crate::SettingsView`] 的宿主能力钩子与只读元数据。
+/// Host capability hooks and read-only metadata injected into [`crate::SettingsView`].
 #[derive(Clone)]
 pub struct SettingsHostHooks {
-    /// 每次控件变更后立即同步运行态全局对象的回调。
+    /// Callback syncing runtime globals immediately after every control change.
     pub apply_preferences: ApplyPreferencesCallback,
-    /// 防抖单飞 CAS 落盘回调（在后台线程执行）。
+    /// Debounced single-flight CAS persistence callback (runs on a background thread).
     pub persist_preferences: PersistPreferencesCallback,
-    /// 防抖延迟时长（生产默认 250ms，测试可覆写缩短）。
+    /// Debounce delay (production default 250ms; tests may override with a shorter value).
     pub autosave_debounce: Duration,
-    /// 可选用户主题目录路径，供主题色板预览读取自定义主题颜色。
+    /// Optional user themes directory path, used by theme swatch previews to read custom theme colors.
     pub themes_dir: Option<PathBuf>,
-    /// 导入 JSON/TOML 主题包动作（传入当前 `SettingsView` 弱引用以便导入后同步视图状态）。
+    /// Import JSON/TOML theme pack action (receives a weak ref to the current `SettingsView` so view state syncs after import).
     pub import_theme: Option<SettingsViewHostCallback>,
-    /// 导出当前主题为 JSON 动作。
+    /// Export current theme as JSON action.
     pub export_theme: Option<WindowHostCallback>,
-    /// 在系统文件管理器中打开主题目录动作。
+    /// Open the themes directory in the system file manager action.
     pub open_themes_dir: Option<FallibleWindowHostCallback>,
-    /// 立即重新扫描用户主题与样式包目录。
+    /// Immediately rescan the user themes and style packs directories.
     pub reload_packs: Option<ReloadPacksCallback>,
-    /// 导入 JSON/TOML Markdown 样式包动作（传入当前 `SettingsView` 弱引用以便导入后同步视图状态）。
+    /// Import JSON/TOML Markdown style pack action (receives a weak ref to the current `SettingsView` so view state syncs after import).
     pub import_style: Option<SettingsViewHostCallback>,
-    /// 导出当前 Markdown 样式为 JSON 动作。
+    /// Export current Markdown style as JSON action.
     pub export_style: Option<WindowHostCallback>,
-    /// 在系统文件管理器中打开样式目录动作。
+    /// Open the styles directory in the system file manager action.
     pub open_styles_dir: Option<FallibleWindowHostCallback>,
-    /// 导入自定义语言包动作（传入当前 `SettingsView` 弱引用以便导入后同步视图状态）。
+    /// Import custom language pack action (receives a weak ref to the current `SettingsView` so view state syncs after import).
     pub import_language: Option<SettingsViewHostCallback>,
-    /// 切换可选内置插件启停状态后的宿主回调（如刷新开放策略快照与菜单）。
+    /// Host callback after toggling an optional built-in plugin (e.g. refreshing the open-policy snapshot and menus).
     pub toggle_plugin: Option<TogglePluginCallback>,
-    /// 按类别导入声明式扩展包的统一宿主回调。
+    /// Unified host callback importing declarative extension packs by kind.
     pub import_pack: Option<ImportPackCallback>,
-    /// 按 `(PackKind, id)` 导出声明式扩展包的统一宿主回调。
+    /// Unified host callback exporting declarative extension packs by `(PackKind, id)`.
     pub export_pack: Option<ExportPackCallback>,
-    /// 按 `(PackKind, id)` 安全删除用户声明式扩展包的统一宿主回调。
+    /// Unified host callback safely deleting user declarative extension packs by `(PackKind, id)`.
     pub delete_pack: Option<DeletePackCallback>,
-    /// 按类别在系统文件管理器中打开扩展包目录的统一宿主回调。
+    /// Unified host callback opening extension pack directories by kind in the system file manager.
     pub open_pack_dir: Option<OpenPackDirCallback>,
-    /// 重新扫描全部五类声明式扩展包目录的统一宿主回调。
+    /// Unified host callback rescanning all five declarative extension pack directories.
     pub reload_all_packs: Option<ReloadPacksCallback>,
-    /// 触发手动检查更新动作。
+    /// Trigger the manual check-for-updates action.
     pub check_updates: Option<WindowHostCallback>,
-    /// 在系统文件管理器中打开崩溃日志目录动作。
+    /// Open the crash log directory in the system file manager action.
     pub open_crash_reports: Option<FallibleWindowHostCallback>,
-    /// 宿主展示的应用版本号（如 `0.2.13`）。
+    /// Application version string shown by the host (e.g. `0.2.13`).
     pub app_version: SharedString,
-    /// 由宿主注入的已注册插件元数据列表。
+    /// Registered plugin metadata list injected by the host.
     pub plugins: Vec<SettingsPluginMetadata>,
-    /// 供 `SettingsPaneItemHandle` 向工作台发送标题变更或提示事件的防重入通道。
+    /// Reentrancy-safe channel for `SettingsPaneItemHandle` to send title-change or notice events to the workbench.
     pub event_sink: Option<PaneItemEventSink>,
 }
 
 impl Default for SettingsHostHooks {
-    /// 默认钩子同步 `I18nManager` / `ThemeManager` / `VisualPreferencesManager` 并走 `gmark_config` 落盘。
+    /// Default hooks syncing `I18nManager` / `ThemeManager` / `VisualPreferencesManager` and persisting via `gmark_config`.
     fn default() -> Self {
         Self {
             apply_preferences: Arc::new(default_apply_preferences),
@@ -178,10 +178,10 @@ impl Default for SettingsHostHooks {
     }
 }
 
-/// 判断偏好快照是否与当前运行态 `ThemeManager` 存在主题、样式或排版差异。
+/// Returns whether the preferences snapshot differs from the current runtime `ThemeManager` in theme, style, or typography.
 ///
-/// 避免仅修改非主题偏好（如字体族输入、拼写检查、折叠开关等）时无谓触发
-/// `cx.update_global::<ThemeManager>` 及其全部全局观察者。
+/// Avoids needlessly triggering `cx.update_global::<ThemeManager>` and all its global observers
+/// when only non-theme preferences change (font family input, spell check, folding toggles, etc.).
 #[must_use]
 pub fn theme_manager_needs_update(
     manager: &ThemeManager,
@@ -237,7 +237,7 @@ pub fn theme_manager_needs_update(
     }
 }
 
-/// 在仅加载 `gmark-ui` 的最小环境中即时应用语言、主题、样式、排版与无障碍偏好。
+/// Immediately applies language, theme, style, typography, and accessibility preferences in a minimal environment loading only `gmark-ui`.
 pub fn default_apply_preferences(preferences: &AppPreferences, cx: &mut App) {
     if cx.try_global::<I18nManager>().is_some() {
         cx.update_global::<I18nManager, _>(|manager, _cx| {
@@ -290,7 +290,7 @@ pub fn default_apply_preferences(preferences: &AppPreferences, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// 默认重新加载用户主题与样式包目录并同步 `gpui-kit` 主题。
+/// Default implementation reloading the user themes and style packs directories and syncing the `gpui-kit` theme.
 pub fn default_reload_packs(cx: &mut App) -> Result<bool> {
     if cx.try_global::<ThemeManager>().is_none() {
         return Ok(false);

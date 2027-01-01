@@ -12,8 +12,9 @@ use crate::{FileSource, LineIndex, PagedDocumentError, SourceAffinity, SourceAnc
 
 const ADDITION_MEMORY_LIMIT: u64 = 64 * 1024 * 1024;
 const SEARCH_CHUNK_BYTES: u64 = 256 * 1024;
-// 大文件公开回归要求至少 512 次碎片编辑可完整撤销；1,024 在保留该契约的同时
-// 给持久 PieceTree 根数量提供与会话时长无关的硬上界。
+// For the requirement of regression for large file disclosure, it is necessary that at least 512
+// fragment edits can be undone completely. Additionally, 1,024 provides a hard upper bound on the
+// number of persistent PieceTree roots, which is independent of the session duration.
 pub(crate) const DEFAULT_HISTORY_LIMIT: usize = 1_024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,8 +82,9 @@ impl SearchCancellation {
     }
 }
 
-/// 在完整行索引完成前直接扫描 immutable 磁盘源。临时 PieceTree 只有一个 base piece，
-/// 不读取正文也不承诺行坐标；搜索结果始终使用稳定的 source byte offset。
+/// Scan the immutable disk source directly before completing the full row index. The temporary
+/// PieceTree has only one base piece; it does not read the actual content or provide row
+/// coordinates. Search results always use a stable source byte offset.
 pub fn search_file_source(
     source: &FileSource,
     query: &str,
@@ -98,7 +100,7 @@ pub fn search_file_source(
         pieces: PieceTree::from_iter((len > 0).then_some(Piece {
             source: PieceSource::Base,
             range: 0..len,
-            // 搜索只遍历 piece 字节范围，不依赖换行摘要。
+            // The search only traverses the byte range of the piece, without relying on line wrap summaries.
             newlines: 0,
         })),
         additions: AppendStore::default(),
@@ -217,8 +219,9 @@ impl<'a> Dimension<'a, PieceSummary> for Newlines {
     }
 }
 
-/// PieceTree 的根由 Arc 持有，clone 只复制根指针；编辑只复制 split/concat 路径。
-/// 摘要同时承担字节、换行和碎片计数，避免高碎片文档退回全量线性定位。
+/// The root of PieceTree is held by Arc. The clone only copies the root pointer; editing only
+/// copies the split/concat paths. The summary also keeps track of bytes, line wraps, and fragments,
+/// preventing high-fragmented documents from being returned with full linear positioning.
 #[derive(Clone, Debug)]
 struct PieceTree {
     root: SumTree<Piece>,
@@ -290,8 +293,10 @@ impl PieceTree {
         self.append(Self::from_piece(piece));
     }
 
-    /// 只在物理来源连续时合并边界 Piece；这既限制碎片增长，也不会错误重排
-    /// 追加缓冲中按时间写入、但在逻辑文档中倒序出现的片段。
+    /// Only merge boundaries when the physical source is continuous. This not only limits the
+    /// growth of fragments but also prevents incorrect reflows of segments that are written in
+    /// chronological order during buffering, but appear in reverse order within the logical
+    /// document.
     fn append(&mut self, mut other: Self) {
         if other.is_empty() {
             return;
@@ -458,8 +463,9 @@ impl<'a> PieceCursor<'a> {
         self.offset = offset;
     }
 
-    /// SumTree 在 item 边界共享完整子树；首尾 Piece 若只命中一部分，则仅重建
-    /// 这两个边界 item，绝不复制区间内的全部 Piece。
+    /// SumTree shares the entire subtree within the boundary of an item. If only some of the Pieces
+    /// at the beginning and end of the boundary are hit, then only those two boundary items need to
+    /// be rebuilt. The entire range of Pieces within the boundary will never be copied.
     fn slice(&mut self, end_offset: u64) -> Result<PieceTree, PagedDocumentError> {
         debug_assert!(end_offset >= self.offset);
         debug_assert!(end_offset <= self.document.len);
@@ -528,8 +534,10 @@ impl PieceDocument {
         self.base_identity.clone()
     }
 
-    /// 仅当外部内容已被证明未变（仅时间戳刷新）时替换基础文件身份；不触碰正文、
-    /// 已索引的内容摘要与撤销历史，调用方负责仅在路径相同的基线上使用。
+    /// The base file identity is replaced only when the external content has been proven to remain
+    /// unchanged (only timestamps are refreshed). The text, indexed content summaries, and undo
+    /// history are not affected. The caller is responsible for using it on a baseline with the same
+    /// path.
     pub fn adopt_external_identity(&mut self, identity: crate::FileIdentity) {
         if let Some(source) = self.source.as_mut() {
             source.adopt_current_metadata_version();
@@ -537,8 +545,10 @@ impl PieceDocument {
         self.base_identity = identity;
     }
 
-    /// 是否已经回到当前磁盘基线。追加缓冲可能仍为 undo/redo 保留历史数据，
-    /// 因此只比较逻辑 piece 根，不能用追加缓冲是否为空判断脏状态。
+    /// Has the current disk baseline been restored? The additional buffer may still retain
+    /// historical data for undo/redo operations. Therefore, it's necessary to compare only the
+    /// logical structure of the data. We cannot determine whether the disk is dirty based on the
+    /// presence or absence of the additional buffer.
     pub fn is_pristine(&self) -> bool {
         if let Some((persisted, persisted_len)) = &self.persisted_pieces {
             return self.len == *persisted_len && self.pieces.same_as(persisted);
@@ -571,7 +581,7 @@ impl PieceDocument {
         self.persisted_pieces = Some((self.pieces.clone(), self.len));
     }
 
-    /// 判断逻辑文档是否为空，避免调用方依赖内部长度表示。
+    /// Determine whether the logical document is empty, to prevent the caller from relying on internal length representations.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -580,8 +590,9 @@ impl PieceDocument {
         self.base_index.clone()
     }
 
-    /// 按 `Dimensions<Bytes, Newlines>` 一次下探定位目标 piece（O(log P)），
-    /// 只在该单个 piece 内部统计 `offset` 之前的换行数，避免二分 × 磁盘行页查找的数百倍抖动。
+    /// Press `Dimensions<Bytes, Newlines>` once to determine the position of the target piece
+    /// (O(log P)). Only count the number of line wraps within that single piece, avoiding hundreds
+    /// of times more jitter caused by binary search and disk page lookup.
     pub fn line_for_offset(&self, offset: u64) -> Option<u64> {
         if offset > self.len {
             return None;
@@ -619,7 +630,7 @@ impl PieceDocument {
         Some(newlines_before.saturating_add(within_piece).min(max_line))
     }
 
-    /// 追加必须验证完整旧前缀；无索引摘要时保守标为修改，避免抽样漏判。
+    /// The additional entries must be verified to be complete and original. If there is no index summary, it should be marked as a modification to avoid missed detections due to sampling errors.
     pub fn external_change(&self) -> Result<ExternalChange, PagedDocumentError> {
         let current_source = FileSource::open(&self.base_identity.path)?;
         let current = current_source.identity()?;

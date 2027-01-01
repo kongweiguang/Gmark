@@ -11,18 +11,18 @@ use super::{
 };
 
 impl FileSource {
-    /// 固定源句柄代次；系统不提供写入通知时先在只读共享期间建立逐页内容基线。
+    /// Fixed source handle generation; the system does not provide write notifications, so a page-by-page content baseline is established during read-only sharing.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, PagedDocumentError> {
         Self::open_inner(path.as_ref(), true)
     }
 
-    /// 测试不可用 oplock 的文件系统回退，避免依赖机器上恰好存在网络共享。
+    /// Test the unavailable oplock file system fallback mechanism to avoid relying on network shares that may or may not be available on the machine.
     #[cfg(all(test, windows))]
     pub(super) fn open_without_change_watch(path: &Path) -> Result<Self, PagedDocumentError> {
         Self::open_inner(path, false)
     }
 
-    /// 拒绝无法建立可靠基线的并发写入，基线完成后释放临时共享限制。
+    /// Reject concurrent writes that cannot establish a reliable baseline. Release temporary sharing restrictions after the baseline is completed.
     fn open_inner(path: &Path, _request_watch: bool) -> Result<Self, PagedDocumentError> {
         let path = path.to_path_buf();
         let file = open_shared(&path).map_err(|source| PagedDocumentError::Io {

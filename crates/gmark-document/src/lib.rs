@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! gmark 源码优先文档内核。
+//! gmark source-first document core.
 //!
-//! Markdown 源文本是唯一持久真值。解析树、块树和布局都是可从指定
-//! [`Revision`] 重建的投影，不能反向覆盖用户源码。
+//! The Markdown source text is the only persistent truth. Parse trees, block trees, and layout are
+//! projections rebuildable from a given [`Revision`] and must never overwrite user source in reverse.
 
 #![forbid(unsafe_code)]
 

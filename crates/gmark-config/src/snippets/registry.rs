@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 声明式片段包注册表：负责目录重载、作用域查询与导入导出编排。
+//! Declarative snippet pack registry: directory reload, scoped queries and import/export orchestration.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -15,7 +15,7 @@ use super::types::{
 };
 use crate::pack_id::validate_pack_id;
 
-/// 纯域内存片段注册表。
+/// Pure in-memory domain snippet registry.
 #[derive(Clone, Debug, Default)]
 pub struct SnippetRegistry {
     packs: BTreeMap<String, LoadedSnippetPack>,
@@ -24,16 +24,16 @@ pub struct SnippetRegistry {
 }
 
 impl SnippetRegistry {
-    /// 创建空片段注册表。
+    /// Creates an empty snippet registry.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 从目录全量重载片段包。
+    /// Fully reloads snippet packs from a directory.
     ///
-    /// 目录读取成功（含目录不存在）时执行真正全量替换；若发生其他目录级 IO 错误，
-    /// 保留上一次有效加载的包与条目，仅更新诊断信息。
+    /// When the directory reads successfully (including a missing directory), a true full replacement is performed; on other directory-level IO errors,
+    /// the previously valid packs and entries are preserved and only diagnostics are updated.
     pub fn reload_from_dir(&mut self, dir: &Path) -> SnippetReloadReport {
         let outcome = io::load_dir(dir);
         if outcome.dir_error {
@@ -57,7 +57,7 @@ impl SnippetRegistry {
         }
     }
 
-    /// 按作用域与可选源码语言筛选片段条目（保持确定性排序）。
+    /// Filters snippet entries by scope and optional source language (keeping deterministic ordering).
     #[must_use]
     pub fn entries_for_scope(
         &self,
@@ -71,14 +71,14 @@ impl SnippetRegistry {
             .collect()
     }
 
-    /// 通过完整限定 ID（`<pack_id>/<spec_id>`）查询片段条目；
-    /// 对不含 `/` 的历史 `<pack_id>.<spec_id>` 仅在全局无歧义时回退匹配。
+    /// Looks up a snippet entry by fully qualified ID (`<pack_id>/<spec_id>`);
+    /// legacy `<pack_id>.<spec_id>` without `/` falls back to matching only when globally unambiguous.
     #[must_use]
     pub fn get(&self, qualified_id: &str) -> Option<SnippetEntry> {
         self.find_by_qualified_id(qualified_id)
     }
 
-    /// 按无冲突 `<pack_id>/<spec_id>` 精确匹配片段条目，并在零歧义时兼容旧 `<pack_id>.<spec_id>`。
+    /// Matches a snippet entry exactly by conflict-free `<pack_id>/<spec_id>`, tolerating legacy `<pack_id>.<spec_id>` when unambiguous.
     #[must_use]
     pub fn find_by_qualified_id(&self, qualified_id: &str) -> Option<SnippetEntry> {
         if let Some(exact) = self
@@ -103,7 +103,7 @@ impl SnippetRegistry {
         matched
     }
 
-    /// 返回当前全部已加载片段包的摘要列表（按包 ID 字典序）。
+    /// Returns summary list of all currently loaded snippet packs (sorted lexicographically by pack ID).
     #[must_use]
     pub fn summaries(&self) -> Vec<SnippetPackSummary> {
         self.packs
@@ -120,24 +120,24 @@ impl SnippetRegistry {
             .collect()
     }
 
-    /// 返回最近一次重载记录的全部诊断信息。
+    /// Returns all diagnostics recorded by the most recent reload.
     #[must_use]
     pub fn diagnostics(&self) -> &[SnippetLoadDiagnostic] {
         &self.diagnostics
     }
 
-    /// 返回当前全部已加载的片段条目切片。
+    /// Returns a slice of all currently loaded snippet entries.
     #[must_use]
     pub fn all_entries(&self) -> &[SnippetEntry] {
         &self.entries
     }
 
-    /// 校验单个片段包文件而不修改当前注册表状态。
+    /// Validates a single snippet pack file without modifying the current registry state.
     pub fn validate_pack_file(path: &Path) -> Result<SnippetPack> {
         io::validate_pack_file(path)
     }
 
-    /// 导入外部片段包：预校验、原子写入 `dest_dir`、清理对立扩展名旧文件并全量重载。
+    /// Imports an external snippet pack: pre-validate, write atomically into `dest_dir`, clean up opposing-extension legacy files, then fully reload.
     pub fn import_pack_file(&mut self, src: &Path, dest_dir: &Path) -> Result<SnippetPackSummary> {
         let imported_id = io::import_pack_file(src, dest_dir)?;
         let report = self.reload_from_dir(dest_dir);
@@ -155,7 +155,7 @@ impl SnippetRegistry {
             })
     }
 
-    /// 将指定 ID 的已加载片段包导出为格式化 JSON 字符串。
+    /// Exports the loaded snippet pack of the given ID as a formatted JSON string.
     pub fn export_pack_json(&self, pack_id: &str) -> Result<String> {
         let loaded = self
             .packs
@@ -164,7 +164,7 @@ impl SnippetRegistry {
         io::export_pack_json(&loaded.pack)
     }
 
-    /// 按已加载的真实 `source_path` 安全删除指定 `pack_id` 对应的文件并全量重载。
+    /// Safely deletes the file for the given `pack_id` at its loaded real `source_path`, then fully reloads.
     pub fn delete_pack(&mut self, pack_id: &str, dir: &Path) -> Result<bool> {
         let valid_id = validate_pack_id(pack_id)?;
         let Some(source_path) = self.packs.get(&valid_id).map(|loaded| loaded.path.clone()) else {

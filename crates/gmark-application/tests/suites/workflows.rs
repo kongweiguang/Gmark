@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 关闭工作流（按 `DocumentId` 去重）、持久化状态机与非 UTF-8 编码转换门禁单元测试。
+//! Close the workflow (deduplicate by `DocumentId`), persist the state machine, and perform unit tests for the gate that does not support UTF-8 encoding conversion.
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -25,7 +25,7 @@ fn close_workflow_deduplicates_dirty_documents_across_panes_and_saves_once_each(
     let path_a = PathBuf::from("a.md");
     let path_b = PathBuf::from("b.md");
 
-    // 窗格 1 与窗格 2 均打开了共享脏文档 A，窗格 2 还打开了脏文档 B。
+    // Pane 1 and Pane 2 both have shared dirty document A open, and Pane 2 also has dirty document B open.
     let mut workflow = CloseWorkflowState::begin(
         CloseTargetScope::Window,
         vec![
@@ -133,7 +133,7 @@ fn close_workflow_gates_untitled_external_conflict_and_non_utf8_encoding() -> Te
         }
     );
 
-    // 路径为空必须被拒绝。
+    // The path is empty, so it must be rejected.
     assert_eq!(
         workflow.provide_save_as_path(PathBuf::new()),
         Err(WorkflowTransitionError::EmptyTargetPath)
@@ -148,7 +148,7 @@ fn close_workflow_gates_untitled_external_conflict_and_non_utf8_encoding() -> Te
         }
     );
 
-    // 确认覆盖冲突后仍必须通过非 UTF-8 编码转换门禁。
+    // Even after confirming the overwrite conflict, it is still necessary to perform a non-UTF-8 encoding conversion for the gate.
     assert_eq!(
         workflow.resolve_external_conflict(ExternalConflictDecision::OverwriteDisk)?,
         CloseWorkflowStep::PromptEncodingConversion {
@@ -158,7 +158,7 @@ fn close_workflow_gates_untitled_external_conflict_and_non_utf8_encoding() -> Te
         }
     );
 
-    // 选择保留原编码后保留 encoding 元数据并进入写入。
+    // If you decide to keep the original encoding, please retain the encoding metadata and proceed with the writing process.
     assert_eq!(
         workflow.confirm_encoding_conversion(EncodingConversionDecision::KeepOriginalEncoding)?,
         CloseWorkflowStep::ExecuteSave {
@@ -172,7 +172,7 @@ fn close_workflow_gates_untitled_external_conflict_and_non_utf8_encoding() -> Te
         TextEncoding::Legacy("GBK".to_owned())
     );
 
-    // 若磁盘写入失败，绝不允许关闭窗口。
+    // If the disk write operation fails, do not close the window under any circumstances.
     let failed = workflow.mark_current_failed("disk full")?;
     assert_eq!(
         failed,
@@ -221,7 +221,7 @@ fn encoding_conversion_gate_blocks_non_utf8_until_confirmed() -> TestResult {
             source_encoding: TextEncoding::Legacy("GBK".to_owned()),
         }
     );
-    // 未确认编码转换前不能直接 complete_write。
+    // It is not possible to call complete_write before the encoding conversion is confirmed.
     assert!(matches!(
         state.complete_write(),
         Err(WorkflowTransitionError::InvalidPhase { .. })
@@ -265,7 +265,7 @@ fn persistence_workflow_handles_save_as_conflict_and_external_conflict() -> Test
         }
     );
 
-    // 支持重选路径后正常进入写入。
+    // After the path is re-selected, the system can proceed with writing operations normally.
     assert_eq!(
         state.repick_save_as_path()?,
         &PersistencePhase::AwaitingSaveAsPath
@@ -280,7 +280,7 @@ fn persistence_workflow_handles_save_as_conflict_and_external_conflict() -> Test
     );
     state.complete_write()?;
 
-    // 也支持遇到外部冲突时选择 ReloadFromDisk。
+    // It also supports using ReloadFromDisk when external conflicts occur.
     state.begin_save(Some(free_path), TextEncoding::Utf8 { bom: false }, true)?;
     assert_eq!(
         state.resolve_external_conflict(ExternalConflictDecision::ReloadFromDisk)?,

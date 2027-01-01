@@ -23,7 +23,7 @@ impl DelimitedIndex {
         Self::build_cancellable(source, options, &SearchCancellation::default())
     }
 
-    /// 索引及后续行读取共享打开时的源句柄，避免路径替换后混合代次。
+    /// The index and subsequent row reads share the opened source handle, preventing mixing of generations after path replacement.
     pub fn build_cancellable(
         source: &FileSource,
         options: DelimitedIndexOptions,
@@ -36,7 +36,7 @@ impl DelimitedIndex {
         )
     }
 
-    /// Resident Provider 直接消费不可变文档快照，不创建影子文件或 sidecar。
+    /// The Resident Provider directly consumes immutable document snapshots, without creating shadow files or sidecars.
     pub fn build_snapshot_cancellable(
         bytes: Arc<[u8]>,
         options: DelimitedIndexOptions,
@@ -137,8 +137,10 @@ impl DelimitedIndex {
         self.read_records_columns(start, count, 0..usize::MAX)
     }
 
-    /// 只解码调用方当前可见的列窗口。CSV 解析器仍需越过完整记录以保持引号换行语义，
-    /// 但不会为屏幕外的数千列分配 `String`，因此视口内存只随可见行列增长。
+    /// Only the columns that are currently visible to the caller are decoded. The CSV parser still
+    /// needs to handle complete records to maintain the semantics of line wrapping. However,
+    /// `String` is not assigned to thousands of columns that are not visible on the screen.
+    /// Therefore, the viewport memory only increases as the number of visible columns does.
     pub fn read_records_columns(
         &self,
         start: u64,

@@ -109,7 +109,7 @@ pub struct TypstRuntimePreferences {
     pub compile_cadence: TypstCompileCadence,
     pub default_fit: TypstDefaultFit,
     pub sandbox: TypstSandboxPolicy,
-    /// 缺失包是否允许从官方仓库下载；严格沙箱仍由编译器约束。
+    /// It determines whether missing packages can be downloaded from the official repository. Strict sandboxing is still controlled by the compiler.
     pub allow_package_downloads: bool,
     /// Preview-only paper appearance policy (`FollowTheme` default / `OriginalPaper`).
     /// Never alters PDF/PNG/SVG export output.

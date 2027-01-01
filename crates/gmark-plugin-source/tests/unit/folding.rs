@@ -34,7 +34,7 @@ fn region_starting_binary_search_returns_outermost_and_respects_edits() {
     assert_eq!(index.region_starting(120).map(|r| r.id), Some(4));
     assert_eq!(index.region_starting(199), None);
 
-    // 在第 55 行插入 5 行后，第 60/120 行区间整体后移仍保持二分查找正确。
+    // After inserting 5 lines at line 55, the overall position of the range from line 60 to 120 was shifted backward, yet the binary search algorithm still works correctly.
     index.apply_source_edit(550..550, 55, 55, "a\nb\nc\nd\ne\n");
     assert_eq!(index.region_starting(60), None);
     assert_eq!(index.region_starting(65).map(|r| r.id), Some(3));

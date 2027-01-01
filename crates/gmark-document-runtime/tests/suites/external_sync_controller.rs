@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 外部同步 Controller 层契约：静默重载选区映射、共同基线自动合并的单次撤销与基线保持。
+//! Controller-layer contracts for external sync: silent reload selection mapping, single undo of the shared-baseline auto-merge, and baseline preservation.
 
 use std::error::Error;
 use std::fs;
@@ -208,7 +208,7 @@ fn external_auto_merge_is_single_undo_and_keeps_disk_baseline() -> TestResult {
     let revision = DocumentRevision(controller.session().revision());
     let identity = controller.session().file_identity.clone();
     drop(controller);
-    // 撤销后同盘文件身份仍与基线一致，监听再次观察只同步身份而不会重合并。
+    // After undo the on-disk file identity still matches the baseline, so a watcher re-observation only syncs the identity without re-merging.
     handle
         .adopt_external_baseline_identity(revision, identity, disk_paged)
         .map_err(|error| test_error(error.to_string()))?;

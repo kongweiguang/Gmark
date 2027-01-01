@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! PDF 引擎事件、按需渲染请求与宿主通知。
+//! PDF engine events, on-demand render requests, and host notifications.
 
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use crate::engine::PdfEvent;
 const FIND_DEBOUNCE_MS: u64 = 140;
 
 impl PdfViewerView {
-    /// 引擎结果切换可见页面时同步清理失去挂载位置的搜索焦点。
+    /// When an engine result changes the visible page, synchronously clear search focus that has lost its mount position.
     pub(super) fn apply_engine_events(&mut self, events: Vec<PdfEvent>, cx: &mut Context<Self>) {
         let mut changed = false;
         for event in events {
@@ -100,7 +100,7 @@ impl PdfViewerView {
         }
     }
 
-    /// 页面尚未就绪时不向引擎发送瓦片请求。
+    /// Do not send tile requests to the engine while pages are not yet ready.
     pub(super) fn request_wanted(&mut self) {
         if !matches!(self.load_state, PdfLoadState::Ready(_)) {
             return;
@@ -114,7 +114,7 @@ impl PdfViewerView {
         }
     }
 
-    /// 仅最新查询在防抖结束后启动，避免旧输入覆盖搜索结果。
+    /// Only the latest query starts after debounce ends, preventing stale input from overwriting search results.
     pub(super) fn schedule_search(&mut self, query: String, cx: &mut Context<Self>) {
         self.find.query = query.clone();
         if query.trim().is_empty() {
@@ -143,7 +143,7 @@ impl PdfViewerView {
         }));
     }
 
-    /// 状态相同的渲染帧不重复通知宿主，避免无效重绘。
+    /// Render frames with unchanged state do not re-notify the host, avoiding invalid repaints.
     pub(super) fn notify_status_if_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key = (
             self.layout.current_page(),
@@ -162,7 +162,7 @@ impl PdfViewerView {
             );
         }
     }
-    /// 宿主可能回写实体，通知必须在当前视图租约释放后执行。
+    /// The host may write back into the entity, so notifications must execute after the current view borrow is released.
     pub(super) fn emit_pane_event(
         &self,
         event: PaneItemEvent,
@@ -173,7 +173,7 @@ impl PdfViewerView {
             window.defer(cx, move |w, cx| sink(event, w, cx));
         }
     }
-    /// 提示沿用同一延迟通知通道，保持实体借用边界一致。
+    /// Hints reuse the same deferred notification channel, keeping entity borrow boundaries consistent.
     pub(super) fn emit_notice(
         &self,
         level: NoticeLevel,

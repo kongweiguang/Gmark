@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 共享文档事件订阅在日志回收后的原子重订阅与并发回归。
+//! Atomic resubscription and concurrency regression for shared document event subscriptions after log reclamation.
 
 use std::fs;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use gmark_document_runtime::{
 };
 use gmark_paged_document::FileSource;
 
-/// 建立小型真实 Resident 控制器句柄以驱动订阅/事件路径。
+/// Builds a small real Resident controller handle to drive the subscription/event paths.
 fn resident_handle(text: &str) -> DocumentHandle {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("subscription.txt");
@@ -45,7 +45,7 @@ fn resident_handle(text: &str) -> DocumentHandle {
     DocumentHandle::new(DocumentController::new(DocumentId::new(), session))
 }
 
-/// 通过真实 Controller 命令广播一次外部冲突事件。
+/// Broadcasts one external conflict event through a real Controller command.
 fn dispatch_conflict(handle: &DocumentHandle, identity: &FileIdentity) {
     handle
         .lock()
@@ -56,7 +56,7 @@ fn dispatch_conflict(handle: &DocumentHandle, identity: &FileIdentity) {
         .expect("dispatch conflict");
 }
 
-/// 滞后后重订阅必须在同一锁内获取最新快照并推进游标，旧事件不可再交付。
+/// Resubscribing after lagging must fetch the latest snapshot and advance the cursor within the same lock; old events must not be delivered again.
 #[test]
 fn lagging_subscription_resubscribes_atomically_to_latest_snapshot() {
     let handle = resident_handle("one");
@@ -114,7 +114,7 @@ fn lagging_subscription_resubscribes_atomically_to_latest_snapshot() {
     );
 }
 
-/// 并发写入事件时反复重订阅，任何批次都不能返回早于快照游标的旧事件。
+/// Repeatedly resubscribing while events are written concurrently: no batch may return old events earlier than the snapshot cursor.
 #[test]
 fn concurrent_resubscribe_never_delivers_events_before_snapshot_cursor() {
     let handle = resident_handle("one");
@@ -195,7 +195,7 @@ fn concurrent_resubscribe_never_delivers_events_before_snapshot_cursor() {
     assert!(resubscribed > 0 || last_sequence >= 5_000);
 }
 
-/// 事件订阅不得反向强持文档句柄，否则作为 shared_extension 安装后会形成释放环。
+/// The event subscription must not strongly retain the document handle back, otherwise installing it as a shared_extension would form a release cycle.
 #[test]
 fn subscription_does_not_retain_released_document_handle() {
     let handle = resident_handle("one");

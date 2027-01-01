@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 跨平台快捷键（Windows / macOS / Linux）默认键位无冲突校验与 Apple HIG / Win / Linux 格式化测试。
+//! Cross-platform shortcut keys (Windows / macOS / Linux) are validated for no conflicts by default, in addition to being tested according to Apple HIG standards, as well as for compatibility with Win and Linux formats.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,7 +35,7 @@ fn three_platform_defaults_are_valid_and_conflict_free() {
             );
         }
 
-        // 同一上下文及全局 vs 局部无关键撞键（特别确保 macOS ToggleWorkspace 不与 SetHeading1 撞键）
+        // The same context is used; both global and local settings are considered. There are no key collisions between different settings (special attention was paid to ensuring that macOS's "ToggleWorkspace" function does not conflict with "SetHeading1").
         for (idx, left) in shortcut_definitions().iter().enumerate() {
             let left_keys = left.default_keys.for_platform(platform);
             for right in shortcut_definitions().iter().skip(idx + 1) {
@@ -54,7 +54,7 @@ fn three_platform_defaults_are_valid_and_conflict_free() {
         }
     }
 
-    // 验证三平台差异：QuitApplication (Win=[], Linux=[ctrl-q], Mac=[cmd-q]) 与 ToggleWorkspace
+    // Verifying differences between the three platforms: QuitApplication (Win=[], Linux=[ctrl-q], Mac=[cmd-q]) and ToggleWorkspace.
     let empty = BTreeMap::new();
     assert!(
         resolved_shortcut_keys_for_platform(
@@ -132,7 +132,7 @@ fn three_platform_defaults_are_valid_and_conflict_free() {
 
 #[test]
 fn format_shortcut_for_platform_follows_apple_hig_windows_and_linux_conventions() {
-    // macOS Apple HIG 紧凑符号顺序 ⌃⌥⇧⌘
+    // MacOS Apple HIG Compact Symbol Order: ⌃⌥⇧⌘
     assert_eq!(
         format_shortcut_for_platform("cmd-q", ShortcutPlatform::Mac),
         "⌘Q"
@@ -179,7 +179,7 @@ fn format_shortcut_for_platform_follows_apple_hig_windows_and_linux_conventions(
     );
 }
 
-/// 校验 Typst 跳转到预览全局快捷键在三大桌面平台上均可解析且不与任何默认快捷键冲突。
+/// Validate Typst. The global shortcut for preview can be used on all three desktop platforms and does not conflict with any default shortcuts.
 #[test]
 fn typst_jump_to_preview_defaults_have_no_platform_conflicts() {
     for platform in ShortcutPlatform::all() {
@@ -220,7 +220,7 @@ fn typst_jump_to_preview_defaults_have_no_platform_conflicts() {
     assert_eq!(display, "Ctrl+Alt+J");
 }
 
-/// 校验用户将其他全局或代码阅读命令改绑到跳预览默认键时，`JumpToTypstPreview` 不会覆盖用户自定义绑定。
+/// When the user tries to bind other global or code-reading commands to the default key for previewing, `JumpToTypstPreview` will not overwrite the user-defined bindings.
 #[gpui::test]
 fn typst_jump_to_preview_does_not_hijack_user_custom_shortcuts(cx: &mut TestAppContext) {
     let platform = ShortcutPlatform::current();

@@ -140,7 +140,7 @@ impl PaneItemHandle for SourcePaneItemHandle {
         self.surface.read(cx).is_recovery_forced_save_as()
     }
 
-    /// 返回纯文本视图的规范源码语言载荷及手动覆盖位；非纯文本由格式固定语义，返回 `None`。
+    /// The standard source code for returning the plain text view, including the language payload and manual overwrite bits; non-plain text is represented by a fixed format semantic, returning `None`.
     fn source_language_state(&self, cx: &App) -> Option<(String, bool)> {
         let view = self.surface.read(cx);
         if view.format_id() != FormatId::PLAIN_TEXT {
@@ -155,7 +155,7 @@ impl PaneItemHandle for SourcePaneItemHandle {
         Some((canonical.to_owned(), view.source_language_manually_set()))
     }
 
-    /// 转发无恢复副作用的源码语言切换，确保未命名文档切换事务仅由壳层统一提交恢复重绑定。
+    /// Forwarding of the source code without any side effects requires a shell to uniformly submit and restore the re-binding process for the switching of the unnamed document.
     fn apply_source_language_without_recovery(
         &self,
         language: &str,

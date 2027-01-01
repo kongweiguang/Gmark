@@ -22,7 +22,7 @@ fn merge_protected_spans_drops_overlapping_primary_and_keeps_order() {
     let lexical = vec![
         span(5, 10, TokenClass::Comment),
         span(15, 20, TokenClass::String),
-        span(21, 24, TokenClass::Keyword), // 非受保护类别应忽略
+        span(21, 24, TokenClass::Keyword), // Unprotected categories should be ignored.
     ];
     let merged = merge_protected_spans(primary, &lexical);
     assert_eq!(

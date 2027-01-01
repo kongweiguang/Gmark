@@ -214,8 +214,8 @@ impl Render for ImagePreviewView {
                             )
                             .on_pinch(cx.listener(Self::on_pinch))
                             .child(
-                                // `on_scroll` 必须挂在内部视口子节点上：GPUI 冒泡阶段反向遍历监听器，
-                                // 挂在内层才能早于外层 `overflow_scroll` 拦截 `Ctrl/Cmd`+滚轮并阻止误滚动。
+                                // `on_scroll` must be attached to the inner viewport child: GPUI's bubbling phase walks listeners in reverse order,
+                                // so attaching it inside lets it intercept `Ctrl/Cmd`+wheel before the outer `overflow_scroll` and prevent unintended scrolling.
                                 div()
                                     .id("image-preview-viewport")
                                     .debug_selector(|| "image-preview-viewport".to_owned())

@@ -308,9 +308,9 @@ pub fn format_typst_font_list(families: &[String]) -> String {
     out
 }
 
-/// 解析逗号（英文 `,` 或中文 `，`）分隔的字体栈，过滤空项与 CSS 通用关键字并按序去重。
+/// Parse the font stack separated by commas (in English: `,`, in Chinese: `，`), filter out empty items and common CSS keywords, and remove duplicates in order.
 ///
-/// 保持 `gmark-typst` 与 `gmark-config` 解耦，同时与 `EditorFontStack` 维持一致的清洗口径。
+/// Keep `gmark-typst` and `gmark-config` decoupled from each other, while maintaining consistent criteria for data cleaning with `EditorFontStack`.
 fn parse_font_family_list(raw: &str) -> Vec<String> {
     let mut families = Vec::new();
     for segment in raw.split([',', '，']) {
@@ -355,14 +355,14 @@ fn filter_available_families(
     let preferred_list = preferred.map(parse_font_family_list).unwrap_or_default();
     let mut resolved = Vec::with_capacity(candidates.len());
     let mut any_preferred_installed = false;
-    // 先将用户偏好栈逐项解析为规范 FontBook 名称并去重，避免原始带字重后缀字符串混入结果。
+    // First, parse the user preferences into standardized FontBook names one by one, and deduplicate them to prevent the original strings with duplicate suffixes from being included in the results.
     for pref in &preferred_list {
         if let Some(canonical) = fonts.resolve_family_name(pref) {
             any_preferred_installed = true;
             push_unique(&mut resolved, &canonical);
         }
     }
-    // 没有任何用户指定字体安装在系统中时仍保留首项，延续缺失字体可见的既有契约。
+    // When no user specifies a font to be installed in the system, the first option is still retained, continuing the existing practice of allowing missing fonts to be displayed.
     if !any_preferred_installed && let Some(first_missing) = preferred_list.first() {
         push_unique(&mut resolved, first_missing);
     }

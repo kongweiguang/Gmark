@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 搜索框与设置控件之间的纯键盘焦点回归。
+//! Pure keyboard focus regressions between the search box and settings controls.
 use gmark_config::{AppPreferences, ThemeAppearance, ThemePalette};
 use gmark_plugin_settings::{SettingsHostHooks, SettingsView};
 use gmark_ui::{
@@ -10,7 +10,7 @@ use gmark_ui::{
 };
 use gpui::{TestAppContext, VisualTestContext, px, size};
 
-/// 搜索框转发 Tab 后，用户无需鼠标即可打开控件并返回搜索。
+/// After the search box forwards Tab, the user can open controls and return to search without a mouse.
 #[gpui::test]
 async fn tab_from_search_and_back_reaches_dropdown(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -54,7 +54,7 @@ async fn tab_from_search_and_back_reaches_dropdown(cx: &mut TestAppContext) {
         .expect("back tab reaches search");
 }
 
-/// 禁用状态栏时子项保持原值，恢复后才允许再次编辑。
+/// When the status bar is disabled, child items keep their original values; editing is allowed again only after re-enabling.
 #[gpui::test]
 async fn status_children_preserve_values_while_parent_is_disabled(cx: &mut TestAppContext) {
     cx.update(|cx| {

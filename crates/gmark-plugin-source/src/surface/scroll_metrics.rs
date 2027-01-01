@@ -37,7 +37,7 @@ pub(super) fn compute_soft_wrap_text_width(viewport_width: f32, gutter_width: f3
         .max(0.0)
 }
 
-/// 非软换行纵向滚动条轨道的精确像素几何快照，确保点击/拖动与视口底部留白使用同一坐标系。
+/// An exact pixel-based snapshot of the vertical scroll bar track, ensuring that the coordinate system used for clicking/dragging is the same as that used for the whitespace at the bottom of the viewport.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct UnwrappedVTrack {
     pub(super) track_top: f32,
@@ -250,7 +250,7 @@ impl SourceSurfaceView {
         let sample_str = "8".repeat(digits);
         let font_spec = self.resolved_font_spec();
         let default_font = window.text_style().font();
-        // 与渲染侧 `when_some(fallbacks, ...)` 保持一致：未显式指定回退链时沿用窗口继承值。
+        // Keep consistent with the render side `when_some(fallbacks, ...)`: When the fallback chain is not explicitly specified, use the window inheritance value.
         let mono_font = Font {
             family: font_spec
                 .family
@@ -311,7 +311,7 @@ impl SourceSurfaceView {
         }
         let font_spec = self.resolved_font_spec();
         let default_font = window.text_style().font();
-        // 与渲染侧 `when_some(fallbacks, ...)` 保持一致：未显式指定回退链时沿用窗口继承值。
+        // Keep consistent with the render side `when_some(fallbacks, ...)`: When the fallback chain is not explicitly specified, use the window inheritance value.
         let mono_font = Font {
             family: font_spec
                 .family
@@ -517,7 +517,7 @@ impl SourceSurfaceView {
                 thumb_h,
                 grab,
             );
-            // 软换行下未测长行可能按单行估算；拖至底端时必须切到末尾锚点消除高度误差。
+            // The long lines that are not tested under soft line wrap may be estimated as single-line. When dragged to the bottom, it is necessary to move to the end anchor point to eliminate height errors.
             if ratio >= 0.999 {
                 self.wrapped_list_state.scroll_to_end();
             } else {
@@ -563,8 +563,10 @@ impl SourceSurfaceView {
         }
     }
 
-    /// 直接按全局像素偏移定位非软换行 `uniform_list`，绕过非严格 `scroll_to_item` 死区与
-    /// `ceil(track_h / row_height)` 截断误差；跨越 50k 行滑动窗口时同步重定位窗口起点。
+    /// Directly position based on the global pixel offset for non-soft line wraps `uniform_list`;
+    /// bypass the strict `scroll_to_item` dead zone and `ceil(track_h / row_height)` truncation
+    /// error; synchronize the repositioning of the window start point when sliding the window
+    /// across 50k lines.
     pub(super) fn scroll_unwrapped_to_global_px(
         &mut self,
         target_global_px: f64,

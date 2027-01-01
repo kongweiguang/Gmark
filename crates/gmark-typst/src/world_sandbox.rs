@@ -213,11 +213,14 @@ pub(super) fn read_bounded_regular_file(path: &Path) -> FileResult<Bytes> {
 #[cfg(any(windows, test))]
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 
-/// 判断路径元数据是否指向必须拒绝的符号链接、NTFS junction 或挂载点。
+/// Determine whether the path metadata points to a symbolic link that must be rejected, an NTFS junction point, or a mount point.
 ///
-/// Windows 11 上 OneDrive / iCloud Drive 的云占位文件同样带 `FILE_ATTRIBUTE_REPARSE_POINT`
-/// (`0x0400`)，直接按该属性拒绝会误伤正常云盘文档。优先使用标准库 `FileType::is_symlink()`；
-/// 若仍带有 `0x0400`，仅在 `fs::read_link` 成功解析为链接/联接目标时拒绝，从而放行云占位文件。
+/// In Windows 11, cloud placeholder files in OneDrive/iCloud Drive also contain
+/// `FILE_ATTRIBUTE_REPARSE_POINT` (`0x0400`). Directly rejecting these files based on this
+/// attribute may accidentally harm normal cloud storage documents. It is recommended to use the
+/// standard library `FileType::is_symlink()` instead. If `0x0400` is still present, rejection
+/// should only occur when `fs::read_link` is successfully resolved as a link/join target, thereby
+/// allowing cloud placeholder files to be used.
 pub(crate) fn is_disallowed_reparse_point(path: &Path, metadata: &fs::Metadata) -> bool {
     let is_symlink = metadata.file_type().is_symlink();
     #[cfg(windows)]

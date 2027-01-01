@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! Kerminal 风格设置页 3 大分组 × 10 分区与多格式默认打开模式回归测试：
-//! 1. 验证 3 大左侧分组（基础与外观 / 文档与格式 / 左下系统与扩展）与全部 10 分区渲染及窄高窗口无重叠；
-//! 2. 验证实时搜索可精准命中 JSON / CSV / SVG / 大文件 / 媒体等新增分区；
-//! 3. 验证修改 Markdown / JSON / JSONL / CSV·TSV / SVG 默认打开模式即时生效、防抖落盘且 SVG 严禁 `live`。
+//! Kerminal-style settings page 3 groups x 10 sections and multi-format default open mode regression tests:
+//! 1. Verify the 3 left groups (Basics & Appearance / Documents & Formats / lower-left System & Extensions) and all 10 sections render without overlap in short windows;
+//! 2. Verify live search precisely hits newly added sections such as JSON / CSV / SVG / large files / media;
+//! 3. Verify editing Markdown / JSON / JSONL / CSV·TSV / SVG default open modes applies instantly, persists debounced, and SVG strictly forbids `live`.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -74,7 +74,7 @@ async fn nav_groups_and_all_nine_sections_render_cleanly_including_compact_heigh
         visual.update(|window, cx| window.draw(cx).clear(cx));
         visual.run_until_parked();
 
-        // 三个导航分组标题与左下系统区均应渲染且不重叠
+        // All three navigation group titles and the lower-left system area should render without overlap
         let basics_bounds = visual
             .debug_bounds("settings-nav-group-basics")
             .expect("basics nav group heading should render");
@@ -99,7 +99,7 @@ async fn nav_groups_and_all_nine_sections_render_cleanly_including_compact_heigh
         );
     }
 
-    // 同一文件页只呈现一份 SVG 选择器，大文件阈值同页可用。
+    // The same files page presents only one SVG selector, and the large-file threshold is available on the same page.
     handle
         .update(&mut visual, |view, _, cx| {
             view.select_section(SettingsSection::FilesAndModes, cx);
@@ -130,7 +130,7 @@ async fn nav_groups_and_all_nine_sections_render_cleanly_including_compact_heigh
     visual.update(|window, cx| window.draw(cx).clear(cx));
     assert!(visual.debug_bounds("settings-format-mode-svg").is_none());
 
-    // 窄高窗口（720×380）下验证渲染正常且底部系统区与搜索框不重叠
+    // In a short narrow window (720x380), verify rendering is normal and the bottom system area does not overlap the search box
     visual.simulate_resize(size(px(720.0), px(380.0)));
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
@@ -265,7 +265,7 @@ async fn changing_format_default_modes_applies_immediately_and_persists_with_svg
             view.set_format_default_mode("json", "source", cx);
             view.set_format_default_mode("jsonl", "preview", cx);
             view.set_format_default_mode("csv_tsv", "split", cx);
-            // 先尝试给 SVG 传入合法值 source，再验证非法 live 会安全回退为 preview
+            // First pass the legal value source to SVG, then verify the illegal live safely falls back to preview
             view.set_format_default_mode("svg", "source", cx);
             assert_eq!(view.preferences().default_view_modes.svg, "source");
 
@@ -276,7 +276,7 @@ async fn changing_format_default_modes_applies_immediately_and_persists_with_svg
                 "SVG must reject 'live' and safely normalize to 'preview'"
             );
 
-            // 最终设置为 split 并落盘验证
+            // Finally set to split and verify persistence
             view.set_format_default_mode("svg", "split", cx);
             assert_eq!(view.preferences().default_view_modes.markdown, "split");
             assert_eq!(view.preferences().default_view_modes.json, "source");
@@ -286,7 +286,7 @@ async fn changing_format_default_modes_applies_immediately_and_persists_with_svg
         })
         .expect("settings update should succeed");
 
-    // 每次编辑都应立即通知宿主 apply_preferences（联动 OpenRouter）
+    // Every edit should immediately notify the host apply_preferences (linked with OpenRouter)
     assert_eq!(applied_modes.lock().expect("lock").len(), 7);
 
     cx.background_executor
@@ -344,7 +344,7 @@ async fn default_new_file_format_dropdown_renders_searches_applies_and_persists(
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.simulate_resize(size(px(1080.0), px(720.0)));
 
-    // 1. General 首屏即展示下拉选择器，展开后包含全部 6 种格式选项。
+    // 1. General shows the dropdown selector on first screen; expanding it contains all 6 format options.
     handle
         .update(&mut visual, |view, _, cx| {
             view.select_section(SettingsSection::General, cx);
@@ -375,7 +375,7 @@ async fn default_new_file_format_dropdown_renders_searches_applies_and_persists(
         );
     }
 
-    // 2. 搜索可精准命中 General。
+    // 2. Search precisely hits General.
     handle
         .update(&mut visual, |view, _, cx| {
             view.set_search_query("默认新建", cx);
@@ -386,7 +386,7 @@ async fn default_new_file_format_dropdown_renders_searches_applies_and_persists(
             );
             view.set_search_query("", cx);
 
-            // 3. 切换偏好立即触发 apply_preferences 并在防抖后合并落盘。
+            // 3. Switching the preference immediately triggers apply_preferences and coalesces into persistence after debounce.
             view.set_default_new_file_format(NewFileFormatPreference::Csv, cx);
             view.set_default_new_file_format(NewFileFormatPreference::Json, cx);
             assert_eq!(

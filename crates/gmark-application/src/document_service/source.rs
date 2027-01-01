@@ -1,9 +1,10 @@
 // @author kongweiguang
 
-//! 常驻 Markdown 源码元数据封装。
+//! Resident Markdown source metadata encapsulation.
 //!
-//! 集中管理文件打开、新建未命名与崩溃恢复的 `SourceDocument` 构造，确保所有入口共享
-//! 一致的画像、编码与文件身份语义。
+//! Centralizes the construction of `SourceDocument` for file open, new untitled, and crash
+//! recovery entry points, ensuring all entries share consistent profiling, encoding, and file
+//! identity semantics.
 
 use std::path::{Path, PathBuf};
 
@@ -15,9 +16,9 @@ use crate::ports::{DocumentEncoding, OpenedMarkdown};
 use super::runtime::{display_encoding, markdown_profile};
 use super::types::DocumentServiceError;
 
-/// 由读取或恢复适配器交给文档服务的常驻 Markdown 载荷。
+/// Resident Markdown payload handed to the document service by read or recovery adapters.
 ///
-/// `SourceDocument` 会直接移入权威运行时会话，避免向 UI 复制第二份正文。
+/// The `SourceDocument` moves directly into the authoritative runtime session, avoiding a second copy of the text for the UI.
 pub struct ResidentMarkdownSource {
     pub source: SourceDocument,
     pub profile: DocumentProfile,
@@ -39,7 +40,7 @@ impl std::fmt::Debug for ResidentMarkdownSource {
 }
 
 impl ResidentMarkdownSource {
-    /// 以默认 UTF-8 与默认常驻上限从内存文本构造源码载荷，适用于未命名与单元测试。
+    /// Constructs a source payload from in-memory text with default UTF-8 and default resident limits; suitable for untitled documents and unit tests.
     pub fn new(text: impl AsRef<str>, path: impl Into<PathBuf>) -> Self {
         Self::from_text(
             text.as_ref(),
@@ -49,7 +50,7 @@ impl ResidentMarkdownSource {
         )
     }
 
-    /// 以显式编码与冻结加载上限从文本构造源码载荷。
+    /// Constructs a source payload from text with explicit encoding and frozen loading limits.
     pub fn from_text(
         text: impl AsRef<str>,
         path: impl Into<PathBuf>,
@@ -60,7 +61,7 @@ impl ResidentMarkdownSource {
         Self::from_source(source, path.into(), encoding, loading_limits)
     }
 
-    /// 从既有 `SourceDocument` 构造常驻 Markdown 载荷并生成文件画像。
+    /// Constructs a resident Markdown payload from an existing `SourceDocument` and generates the file profile.
     pub fn from_source(
         source: SourceDocument,
         path: impl Into<PathBuf>,
@@ -86,7 +87,7 @@ impl ResidentMarkdownSource {
         }
     }
 
-    /// 将端口解码结果转为服务载荷，保留探测器冻结的文件身份、编码和阈值。
+    /// Converts the port decoding result into a service payload, preserving the file identity, encoding, and thresholds frozen by the probe.
     pub fn from_opened(path: &Path, opened: OpenedMarkdown) -> Self {
         let OpenedMarkdown {
             text,
@@ -112,7 +113,7 @@ impl ResidentMarkdownSource {
         }
     }
 
-    /// 构造崩溃恢复载荷并在发布控制器前应用换行/格式快照，避免打开阶段额外产生编辑事务。
+    /// Constructs a crash-recovery payload and applies the line-ending/format snapshot before publishing the controller, avoiding extra edit transactions during open.
     pub fn from_recovered(
         text: impl AsRef<str>,
         path: Option<PathBuf>,
@@ -127,8 +128,8 @@ impl ResidentMarkdownSource {
         )
     }
 
-    /// 构造带已证明原始编码的崩溃恢复载荷；调用方只能在原文件基线身份
-    /// 未变化且探测结果一致时传入非 UTF-8 编码，否则应降级为另存流程。
+    /// Constructs a crash-recovery payload with a proven original encoding; the caller may only pass a non-UTF-8
+    /// encoding when the original file baseline identity is unchanged and probe results agree, otherwise it should fall back to a save-as flow.
     pub fn from_recovered_with_encoding(
         text: impl AsRef<str>,
         path: Option<PathBuf>,
@@ -154,7 +155,7 @@ impl ResidentMarkdownSource {
         Ok(payload)
     }
 
-    /// 使用显式画像与文件身份构造源码载荷。
+    /// Constructs a source payload with explicit profile and file identity.
     pub fn with_profile(
         source: SourceDocument,
         profile: DocumentProfile,

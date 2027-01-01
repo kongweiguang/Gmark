@@ -1,23 +1,27 @@
 // @author kongweiguang
 
-//! 全应用统一的缩放手势倍率换算（触摸板双指捏合与 `Ctrl`/`Cmd` + 滚轮/触摸板滚动）。
+//! A unified gesture scaling mechanism for the entire application (both two-finger pinch gestures, and `Ctrl`/`Cmd` + scroll wheel/touchpad operations).
 //!
-//! 将离散滚轮、高精度像素滚动和原生 `PinchEvent` 的倍率换算收敛到单一实现，保证
-//! JSON Graph、图片、SVG、PDF 与 Mermaid 大图弹窗具有一致的缩放方向、对称性与跟手度。
+//! Combining discrete scrolling, high-precision pixel-based scrolling mechanisms, and the native
+//! `PinchEvent` scaling functionality into a single solution. This ensures that JSON graphs,
+//! images, SVG files, PDFs, and large Mermaid diagrams all maintain consistent scaling directions,
+//! symmetry, and responsiveness.
 
 use gpui::{PinchEvent, Pixels, ScrollDelta, ScrollEvent, TouchPhase};
 
-/// 离散鼠标滚轮每档缩放倍率（向上滚 `×1.12`，向下滚 `÷1.12`）。
+/// Discrete mouse wheel zoom levels: scroll up `×1.12` times, scroll down `÷1.12` times.
 pub const DISCRETE_WHEEL_ZOOM_FACTOR: f32 = 1.12;
 const MIN_PINCH_DELTA: f32 = 1e-5;
 const MIN_WHEEL_DELTA_PX: f32 = 0.01;
 const PIXEL_SCROLL_DOUBLING_PX: f32 = 400.0;
 const PIXEL_WHEEL_DOUBLING_PX: f32 = 500.0;
 
-/// 将原始捏合增量 `delta`（`scale_delta - 1.0`）换算为单帧安全缩放倍率。
+/// Convert the original mixing incremental value `delta` (`scale_delta - 1.0`) to a single-frame safe scaling factor.
 ///
-/// DirectManipulation 与 macOS `magnifyWithEvent` 均以相对比例增量上报手势，
-/// 直接使用 `1.0 + delta` 可保持 1:1 跟手度；异常输入（非有限值或极端跳变）在此统一防护。
+/// Both DirectManipulation and macOS `magnifyWithEvent` report gestures in an incremental manner
+/// based on relative proportions. Using `1.0 + delta` directly can maintain a 1:1 ratio between
+/// hand movements. Abnormal inputs (non-finite values or extreme jumps) are protected from being
+/// processed here.
 #[must_use]
 pub fn pinch_zoom_factor_from_delta(delta: f32) -> Option<f32> {
     if !delta.is_finite() || delta.abs() < MIN_PINCH_DELTA {
@@ -26,7 +30,7 @@ pub fn pinch_zoom_factor_from_delta(delta: f32) -> Option<f32> {
     Some((1.0 + delta).clamp(0.25, 4.0))
 }
 
-/// 从 GPUI `PinchEvent` 提取本次手势帧的缩放倍率；非 `Moved` 阶段或零增量返回 `None`。
+/// Extract the scaling factor of this gesture frame from GPUI `PinchEvent`; return `None` for non `Moved` stages or zero increments.
 #[must_use]
 pub fn pinch_zoom_factor(event: &PinchEvent) -> Option<f32> {
     if event.phase != TouchPhase::Moved {
@@ -35,10 +39,11 @@ pub fn pinch_zoom_factor(event: &PinchEvent) -> Option<f32> {
     pinch_zoom_factor_from_delta(event.delta)
 }
 
-/// 将 `Ctrl`/`Cmd` 滚轮纵向像素位移换算为对称指数缩放倍率（`delta_y > 0` 放大，`< 0` 缩小）。
+/// Convert the vertical pixel displacement of the `Ctrl`/`Cmd` scroll bars into a symmetric scaling factor. (`delta_y > 0` means magnification, while `< 0` means reduction.)
 ///
-/// 采用 `2^(dy / 500)` 而非线性加减：向上/向下等量滚动互为精确倒数（不会反复缩放漂移），
-/// 且在低倍率与高倍率下均保持一致的视觉步幅。
+/// Using `2^(dy / 500)` instead of linear scaling: Up/down scrolling operates in a precise
+/// counterbalance manner (without any repeated scaling or drifting). This approach ensures
+/// consistent visual step size regardless of the zoom level.
 #[must_use]
 pub fn wheel_zoom_factor_from_pixels(delta_y: Pixels) -> Option<f32> {
     let dy = f32::from(delta_y);
@@ -49,11 +54,12 @@ pub fn wheel_zoom_factor_from_pixels(delta_y: Pixels) -> Option<f32> {
     Some(2.0_f32.powf(exponent))
 }
 
-/// 从 `ScrollEvent` 提取 `Ctrl`/`Cmd` 缩放倍率。
+/// Extract the scaling factor of `Ctrl`/`Cmd` from `ScrollEvent`.
 ///
-/// - 鼠标滚轮（`ScrollDelta::Lines`）按固定档位倍率 `1.12` / `1/1.12` 缩放；
-/// - 精确触摸板 `Ctrl` + 双指滚动（`ScrollDelta::Pixels`）高频发送小像素增量，
-///   按对称指数 `2^(dy / 400)` 连续缩放，避免瞬间撞到缩放边界或往返漂移。
+/// - Use the mouse wheel to zoom in or out at a fixed ratio of `1.12` / `1/1.12`.
+/// - Precise touchpad `Ctrl` + double-finger scrolling (`ScrollDelta::Pixels`). Send small pixel
+///   increments at high frequencies. Continuously scale up or down according to the symmetric
+///   exponent `2^(dy / 400)`, to avoid hitting the scaling boundary or experiencing erratic movement.
 #[must_use]
 pub fn wheel_zoom_factor(event: &ScrollEvent, line_height: Pixels) -> Option<f32> {
     if !(event.modifiers.control || event.modifiers.platform) {

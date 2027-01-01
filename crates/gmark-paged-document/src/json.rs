@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 不构造 DOM 的 JSON 根级稀疏索引。
+//! A sparse index at the JSON root level that does not construct the DOM.
 
 use std::hash::{Hash, Hasher};
 use std::io::Write;
@@ -49,7 +49,7 @@ pub enum JsonRootKind {
     Scalar,
 }
 
-/// JSON 容器子项的可选对象键范围与值范围，二者均使用原文件 UTF-8 字节坐标。
+/// The range of possible object keys and values for JSON container sub-items should follow the same UTF-8 byte coordinates as used in the original file.
 pub type JsonItemKeyValueRanges = (Option<std::ops::Range<u64>>, std::ops::Range<u64>);
 
 #[derive(Clone, Copy, Debug)]
@@ -83,7 +83,7 @@ pub struct JsonIndex {
 }
 
 impl JsonIndex {
-    /// 根级稀疏索引可跨会话复用；缓存只含身份和偏移，不含 key/value 正文。
+    /// The root-level sparse index can be reused across sessions; the cache only contains identity and offset information, without key/value data.
     pub fn build_cached(
         source: &FileSource,
         options: JsonIndexOptions,
@@ -92,7 +92,7 @@ impl JsonIndex {
         Self::build_cached_cancellable(source, options, cache_dir, &SearchCancellation::default())
     }
 
-    /// 全文摘要匹配时复用缓存，取消时停止校验和重建。
+    /// When full-text summary matching occurs, the cache is reused. When cancellation takes place, the validate process is stopped and re-building is initiated.
     pub fn build_cached_cancellable(
         source: &FileSource,
         options: JsonIndexOptions,
@@ -145,7 +145,7 @@ impl JsonIndex {
         Self::build_cancellable(source, options, &SearchCancellation::default())
     }
 
-    /// 从固定源句柄的打开长度建立 JSON 索引。
+    /// Create a JSON index based on the opening length of the handle from a fixed source.
     pub fn build_cancellable(
         source: &FileSource,
         options: JsonIndexOptions,
@@ -163,7 +163,7 @@ impl JsonIndex {
         Self::build_range_cancellable(source, range, options, &SearchCancellation::default())
     }
 
-    /// 校验范围并绑定源句柄，确保子索引使用同一代次。
+    /// Validate the range and bind the source handle, ensuring that sub-indexes use the same generation.
     pub fn build_range_cancellable(
         source: &FileSource,
         range: std::ops::Range<u64>,
@@ -293,7 +293,7 @@ impl JsonIndex {
         self.checkpoints.len()
     }
 
-    /// 校验完整源摘要后才复用缓存的 JSON 偏移。
+    /// Only reuse the cache JSON after validating the complete source summary.
     fn load_sidecar(
         source: &FileSource,
         options: JsonIndexOptions,
@@ -349,7 +349,7 @@ impl JsonIndex {
         }))
     }
 
-    /// 原子保存 JSON 索引与完整源摘要。
+    /// The atomic storage preserves the JSON index and the complete source summary.
     fn store_sidecar(
         &self,
         source: &FileSource,
@@ -418,7 +418,7 @@ impl JsonIndex {
         Ok(())
     }
 
-    /// 基于建立索引时的源句柄定位子项，避免重开已替换的路径。
+    /// Based on the source handle used during index creation, it avoids reopening paths that have already been replaced.
     pub fn item_range(
         &self,
         item_index: u64,
@@ -455,7 +455,7 @@ impl JsonIndex {
         .map(Some)
     }
 
-    /// 在相同文件代次中解析对象键和值的范围。
+    /// The range of object keys and values is parsed within the same generation.
     pub fn item_key_value_ranges(
         &self,
         item_index: u64,
@@ -481,7 +481,7 @@ impl JsonIndex {
         self.child_index_cancellable(item_index, options, &SearchCancellation::default())
     }
 
-    /// 在父索引的源代次中建立子索引并保留取消能力。
+    /// Create a sub-index within the parent index's generation, while retaining the ability to cancel it.
     pub fn child_index_cancellable(
         &self,
         item_index: u64,
@@ -509,8 +509,9 @@ impl JsonIndex {
     }
 }
 
-/// 按物理行校验 JSON Lines，不构造记录 DOM，也不保留正文。
-/// 空的最终逻辑行来自文件末尾换行，不属于记录；其他空白行按无效记录报告全局字节位置。
+/// Validate JSON lines by physical lines. Do not construct a DOM for records, nor retain the main
+/// text. Empty final lines come from line wraps at the end of the file and are not considered
+/// records. Other blank lines are reported as invalid records with global byte positions.
 pub fn validate_json_lines_cancellable(
     source: &FileSource,
     lines: &LineIndex,
@@ -519,7 +520,7 @@ pub fn validate_json_lines_cancellable(
     validate_json_lines_from_cancellable(source, lines, 0, cancellation)
 }
 
-/// 校验从指定逻辑行开始的 JSONL 后缀；纯追加时从旧末行重验即可，成本只随新增字节增长。
+/// Validate the JSONL suffix starting from the specified logical line. When adding new data, simply validate from the last line of the old file. The cost only increases with the additional bytes added.
 pub fn validate_json_lines_from_cancellable(
     source: &FileSource,
     lines: &LineIndex,

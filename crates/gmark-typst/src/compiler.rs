@@ -140,7 +140,7 @@ pub struct TypstDiagnostic {
     pub span_range: Option<Range<usize>>,
 }
 
-/// 仅表示项目自身可提供明确恢复操作的包诊断。
+/// It indicates that the project itself can provide a clear set of recovery actions for diagnosing problems.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TypstPackageRecovery {
     DownloadsDisabled,
@@ -148,7 +148,7 @@ pub enum TypstPackageRecovery {
 }
 
 impl TypstDiagnostic {
-    /// 严格校验项目定义的完整消息与包标识，避免将普通编译错误误识别为包错误。
+    /// Strictly validate the complete message and package identifier defined in the project, to avoid misidentifying ordinary compilation errors as package errors.
     #[must_use]
     pub fn package_recovery(&self) -> Option<TypstPackageRecovery> {
         if self.severity != TypstDiagnosticSeverity::Error {
@@ -284,13 +284,13 @@ impl std::fmt::Debug for TypstCompilerSession {
 }
 
 impl TypstCompilerSession {
-    /// 旧调用入口默认禁止下载，保持调用方既有的离线语义。
+    /// The old call entry points are disabled by default, ensuring that the existing offline semantics of the calling party remain intact.
     #[must_use]
     pub fn new(initial_source: &str, mode: TypstWorldMode) -> Self {
         Self::new_with_package_downloads(initial_source, mode, false)
     }
 
-    /// 由调用方显式授权下载，既保持旧入口离线，又使预览与导出共用同一策略。
+    /// The download is authorized explicitly by the caller. This ensures that the old entry point remains offline, while also allowing both previewing and exporting to use the same policies.
     #[must_use]
     pub fn new_with_package_downloads(
         initial_source: &str,
@@ -304,7 +304,7 @@ impl TypstCompilerSession {
         )
     }
 
-    /// 使用共享令牌使撤销授权能被正在排队或下载中的编译会话观察。
+    /// Using shared tokens allows undoing authorizations for sessions that are currently queued or being downloaded.
     #[must_use]
     pub fn new_with_package_permission(
         initial_source: &str,
@@ -321,7 +321,7 @@ impl TypstCompilerSession {
         }
     }
 
-    /// 导出已获得联网授权，但取消后不能开始或继续下载并发布新包。
+    /// The export has been authorized to access the network, but if the permission is canceled, downloading and publishing new packages cannot be started or continued.
     #[must_use]
     pub fn new_with_package_cancellation(
         initial_source: &str,
@@ -476,8 +476,10 @@ pub fn render_page_straight_bgra_with_tone(
     })
 }
 
-/// 计算不突破预览光栅化单边（[`MAX_PREVIEW_RENDER_EDGE`]）与总像素（[`MAX_PREVIEW_RENDER_PIXELS`]）
-/// 上限的最大安全渲染比例，避免 `height: auto` 长页或高倍缩放下静默丢弃页面呈现空白。
+/// Calculate the maximum safe render ratio that does not exceed the upper limits of the preview
+/// rasterization single side ([`MAX_PREVIEW_RENDER_EDGE`]) and the total pixels
+/// ([`MAX_PREVIEW_RENDER_PIXELS`]). This prevents blank page rendering due to excessive scaling or
+/// long pages in `height: auto`.
 #[must_use]
 pub fn clamp_preview_render_scale(width_pt: f32, height_pt: f32, requested_scale: f32) -> f32 {
     if !requested_scale.is_finite() || requested_scale <= 0.0 {
@@ -485,7 +487,7 @@ pub fn clamp_preview_render_scale(width_pt: f32, height_pt: f32, requested_scale
     }
     let w = width_pt.max(1.0) as f64;
     let h = height_pt.max(1.0) as f64;
-    // 留出 0.5px 舍入余量，确保 `(scale * dim).round()` 严格 <= MAX_PREVIEW_RENDER_EDGE。
+    // Leave a margin of 0.5px for rounding purposes, ensuring that `(scale * dim).round()` is strictly less than or equal to MAX_PREVIEW_RENDER_EDGE.
     let max_edge = f64::from(MAX_PREVIEW_RENDER_EDGE) - 0.5;
     let edge_cap = (max_edge / w).min(max_edge / h);
     let pixel_cap = ((MAX_PREVIEW_RENDER_PIXELS as f64 * 0.99) / (w * h)).sqrt();

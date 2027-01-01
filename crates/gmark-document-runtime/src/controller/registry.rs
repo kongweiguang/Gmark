@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! Registry key、并发打开和 Save As 临时占用。
+//! Registry keys, concurrent opening, and Save As temporary occupation.
 
 use super::*;
 
 impl DocumentRegistryKey {
-    /// 规范化路径作为共享 key；Windows 不区分大小写，因此统一比较形式。
+    /// The canonical path serves as the shared key; Windows is case-insensitive, so a unified comparison form is used.
     pub fn for_file(identity: &FileIdentity) -> Self {
         #[cfg(target_os = "windows")]
         {
@@ -35,7 +35,7 @@ impl Default for DocumentRegistry {
 }
 
 impl RegistryInner {
-    /// 只在最后租约释放后删除同一 handle 的槽位，避免旧句柄误删新打开的文档。
+    /// Remove the slot only after the last lease is released and only for the same handle, so an old handle cannot delete a newly opened document.
     pub(super) fn remove_if_unleased(
         &self,
         key: &DocumentRegistryKey,
@@ -74,8 +74,8 @@ impl RegistryInner {
     }
 }
 
-/// 保护 `Opening` 槽位生命周期：若 `create` 或发布前发生 panic 展开，
-/// 自动将槽位转为 `Failed` 并唤醒所有等待者，避免等待方卡满默认超时。
+/// Guards the `Opening` slot lifecycle: if a panic unwinds during `create` or before publication,
+/// automatically turn the slot into `Failed` and wake all waiters, so waiters do not stall for the full default timeout.
 struct OpeningSlotGuard {
     slot: Arc<RegistrySlot>,
     key: DocumentRegistryKey,
@@ -106,7 +106,7 @@ impl DocumentRegistry {
     /// indefinitely while tests and specialized callers can still choose a shorter bound.
     pub const DEFAULT_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 
-    /// 默认给共享打开设置有限等待，避免 UI 或后台打开任务永久卡在失联的 owner 上。
+    /// Give shared opening a bounded wait by default, so UI or background open tasks cannot hang forever on a missing owner.
     pub fn open_or_insert_leased(
         &self,
         key: DocumentRegistryKey,
@@ -355,7 +355,7 @@ impl DocumentRegistry {
         Ok(None)
     }
 
-    /// 为 Save As 目标创建暂时占用，提交前其它打开操作只能看到 KeyReserved。
+    /// Create a temporary occupation for the Save As target; before commit, other open operations only see KeyReserved.
     pub fn reserve_save_as(
         &self,
         source: &DocumentHandle,
@@ -390,10 +390,10 @@ impl DocumentRegistry {
         })
     }
 
-    /// 对已有目标返回一个真实 lease；目标空闲时在同一把注册表锁下创建 reservation。
+    /// Return a real lease for an existing target; when the target is free, create the reservation under the same registry lock.
     ///
-    /// 对 `Ready` 槽位复用 [`Self::lease_ready_handle`]，严格维持 `lease_gate -> documents -> slot.state`
-    /// 锁顺序并在并发驱逐时重试，消除僵尸租约与检查到插入之间的 TOCTOU。
+    /// For `Ready` slots reuse [`Self::lease_ready_handle`], strictly maintaining the `lease_gate -> documents -> slot.state`
+    /// lock order and retrying on concurrent eviction, eliminating zombie leases and the TOCTOU between check and insert.
     pub fn reserve_save_as_outcome(
         &self,
         source: &DocumentHandle,
@@ -442,7 +442,7 @@ impl DocumentRegistry {
         }
     }
 
-    /// 兼容旧生命周期调用，仅在句柄没有租约时移除匹配 key。
+    /// Compatibility path for legacy lifecycle callers; remove the matching key only when the handle has no leases.
     pub fn release_if_unused(
         &self,
         key: &DocumentRegistryKey,
@@ -451,9 +451,9 @@ impl DocumentRegistry {
         self.inner.remove_if_unleased(key, handle)
     }
 
-    /// 采集当前已打开、存在未保存修改且扩展名匹配 `ext_lower`（不含 `.`）的常驻文本文档内存快照。
+    /// Collect in-memory snapshots of currently open resident text documents that have unsaved modifications and whose extension matches `ext_lower` (without `.`).
     ///
-    /// 先在注册表锁内克隆句柄列表再释放注册表锁，随后对每个控制器非阻塞 `try_lock`，确保绝不与活跃编辑死锁。
+    /// Clone the handle list inside the registry lock, release it, then use non-blocking `try_lock` on each controller, guaranteeing no deadlock with active editing.
     #[must_use]
     pub fn dirty_resident_sources_with_extension(
         &self,
@@ -495,7 +495,7 @@ impl DocumentRegistry {
 }
 
 impl SaveAsReservation {
-    /// 释放尚未提交的目标占用，令失败的 Save As 可安全重试。
+    /// Release the uncommitted target occupation, so a failed Save As can be safely retried.
     pub fn release(mut self) {
         if self.committed {
             return;
@@ -514,7 +514,7 @@ impl SaveAsReservation {
         self.committed = true;
     }
 
-    /// 将目标槽位转为 source handle，并删除旧路径 key，保证 Save As 后只有新 key 可打开。
+    /// Turn the target slot into the source handle and delete the old path key, so after Save As only the new key can be opened.
     pub fn commit(mut self) -> Result<DocumentHandle, ControllerError> {
         let registry = self
             .registry

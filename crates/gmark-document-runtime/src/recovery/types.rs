@@ -9,17 +9,17 @@ use gmark_document_core::{SourceAffinity, SourceAnchor, SourceSelection};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// Resident recovery 与实时源码使用相同的 selection/affinity 真值。
+/// Resident recovery uses the same selection/affinity values as real-time source code.
 pub type ResidentRecoverySelection = SourceSelection;
 
-/// 成功重放的 journal 是否丢弃了不完整或损坏的末尾帧。
+/// Has the successfully played journal discarded any incomplete or corrupted frames at the end of the recording?
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResidentRecoveryReadStatus {
     Complete,
     TruncatedTail,
 }
 
-/// 创建 journal 时捕获的磁盘基线指纹。
+/// The disk baseline fingerprint captured during the creation of the journal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResidentFileFingerprint {
     pub path: String,
@@ -28,23 +28,25 @@ pub struct ResidentFileFingerprint {
     pub crc32: u32,
 }
 
-/// 已从 resident journal 重放的文档状态。
+/// The status of the documents that have been restored from the resident journal.
 #[derive(Clone, Debug)]
 pub struct RecoveredResidentDocument {
     pub document_id: String,
     pub journal_path: PathBuf,
     pub file_path: Option<PathBuf>,
-    /// 写入恢复日志时的规范文档格式标识（如 `"markdown"` / `"json"` / `"json_lines"` / `"csv"` / `"tsv"` / `"plain_text"`）；
-    /// 老版本日志缺失该字段时为 `None`，由宿主按路径扩展名推导或安全回退至 Markdown。
+    /// The format identifier for writing recovery logs (e.g., `"markdown"` / `"json"` /
+    /// `"json_lines"` / `"csv"` / `"tsv"` / `"plain_text"`). When older log files lack this field,
+    /// it is set to `None`. The host can derive the path extension or revert to Markdown based on
+    /// this identifier.
     pub format_id: Option<String>,
-    /// 写入恢复日志时的源码语法语言标识；老版本日志缺失该字段时为 `None`。
+    /// The identifier of the source code language used during the write-back to the recovery log. If this field is missing in older logs, it will be represented as `None`.
     pub source_language: Option<String>,
     pub source: String,
     pub source_format: SourceFormatSnapshot,
     pub selection: ResidentRecoverySelection,
     pub view_mode: String,
     pub read_status: ResidentRecoveryReadStatus,
-    /// `true` 表示原始磁盘文件与首次写入 journal 时的基线不再相同。
+    /// `true` indicates that the original disk file no longer matches the baseline state when it was first written to the journal.
     pub base_file_changed: bool,
     pub base_fingerprint: Option<ResidentFileFingerprint>,
 }
@@ -60,7 +62,7 @@ pub struct RecoveredResidentJournal {
     pub head_affinity: Option<SourceAffinity>,
 }
 
-/// Resident recovery 的文件、帧和 schema 错误。
+/// File, frame, and schema errors related to Resident Recovery.
 #[derive(Debug, Error)]
 pub enum ResidentRecoveryError {
     #[error("failed to {operation} resident recovery path '{path}': {source}")]

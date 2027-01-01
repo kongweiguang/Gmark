@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! GMark 轻量插件宿主契约层（Layer 3.5 SDK）。
+//! GMark lightweight plugin host contract layer (Layer 3.5 SDK).
 //!
-//! 位于 `gmark-document-core` / `gmark-document-runtime` / `gmark-application` / `gmark-ui` 之上，
-//! 严格禁止依赖 `gmark-workbench` 或任何 `gmark-plugin-*`，作为工作台壳层与所有文档插件之间
-//! 的唯一稳定边界：
-//! - 冻结防重入 `PaneItemHandle` / `AnyPaneItem` / `PaneItemEvent` / `DocumentPluginFactory` 契约；
-//! - 提供声明式扩展贡献类型与工作区命令编解码器；
-//! - 提供跨插件复用的可拖拽分屏组合器 `SplitViewHost`。
+//! Sits above `gmark-document-core` / `gmark-document-runtime` / `gmark-application` / `gmark-ui`,
+//! strictly forbidden from depending on `gmark-workbench` or any `gmark-plugin-*`, serving as the sole stable boundary
+//! between the workbench shell and all document plugins:
+//! - freezes the re-entrancy-proof `PaneItemHandle` / `AnyPaneItem` / `PaneItemEvent` / `DocumentPluginFactory` contracts;
+//! - provides declarative extension contribution types and workspace command codecs;
+//! - provides the draggable split-view compositor `SplitViewHost` reusable across plugins.
 
 #![forbid(unsafe_code)]
 

@@ -213,7 +213,7 @@ impl PdfViewerView {
         }
     }
 
-    /// 启动失败直接进入错误状态，不能向已关闭的 worker 排队打开请求。
+    /// Startup failure enters the error state directly; open requests must not be queued to an already closed worker.
     fn open_engine(engine: &PdfEngine, path: &Path) -> (u64, PdfLoadState) {
         if let Some(detail) = engine.startup_error() {
             return (
@@ -265,7 +265,7 @@ impl PdfViewerView {
     pub const fn is_find_open(&self) -> bool {
         self.find.open
     }
-    /// 搜索框只在非空文档的阅读画布中挂载，其他状态不能接收焦点。
+    /// The search box is only mounted in the reading canvas of a non-empty document; other states must not receive focus.
     #[must_use]
     pub fn can_find(&self) -> bool {
         self.doc_info().is_some_and(|info| !info.pages.is_empty())
@@ -308,7 +308,7 @@ impl PdfViewerView {
             .or_else(|| self.file_meta.map(|(_, len)| len))
     }
 
-    /// 尚未应用的会话快照是位置的真实来源，分屏与保存不得退回空布局。
+    /// The not-yet-applied session snapshot is the source of truth for position; split panes and saving must not fall back to an empty layout.
     #[must_use]
     pub fn serialize_view_state(&self) -> WorkspaceSessionPaneViewState {
         if let Some(state) = &self.pending_restore {
@@ -353,7 +353,7 @@ impl PdfViewerView {
         }
     }
 
-    /// 键盘入口也可能出现在加载或失败画面，不能聚焦尚未挂载的搜索输入。
+    /// Keyboard entry may also appear on loading or failure screens, so the not-yet-mounted search input must not be focused.
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_find() {
             return;
@@ -383,7 +383,7 @@ impl PdfViewerView {
             cx.notify();
         }
     }
-    /// 尚未完成恢复时保留用户请求，避免页面数据到达后旧会话位置覆盖新操作。
+    /// Preserve the user's request while restoration is incomplete, avoiding the old session position overwriting the new operation after page data arrives.
     pub fn go_to_page(&mut self, page: u32, cx: &mut Context<Self>) {
         if let Some(restored) = &mut self.pending_restore {
             restored.page = page;
@@ -394,7 +394,7 @@ impl PdfViewerView {
         self.request_wanted();
         cx.notify();
     }
-    /// 加载期间以待恢复页为基准，使连续翻页不会因页表尚未到达而丢失。
+    /// During loading, use the page pending restoration as the baseline, so continuous page turning is not lost before the page table arrives.
     pub fn prev_page(&mut self, cx: &mut Context<Self>) {
         let page = self
             .pending_restore
@@ -402,7 +402,7 @@ impl PdfViewerView {
             .map_or_else(|| self.layout.current_page(), |restored| restored.page);
         self.go_to_page(page.saturating_sub(1), cx);
     }
-    /// 页数未知时保留目标页，恢复时再由布局按实际页数限制。
+    /// When the page count is unknown, keep the target page and let the layout clamp it to the actual page count during restoration.
     pub fn next_page(&mut self, cx: &mut Context<Self>) {
         let page = self
             .pending_restore
@@ -423,28 +423,28 @@ impl PdfViewerView {
             cx,
         );
     }
-    /// 菜单与工具栏共用缩放状态，并同步尚待应用的会话恢复值。
+    /// Menu and toolbar share zoom state, synchronized with session restoration values that are still pending application.
     pub fn zoom_in(&mut self, cx: &mut Context<Self>) {
         self.layout.step_zoom_in();
         self.remember_pending_zoom();
         self.request_wanted();
         cx.notify();
     }
-    /// 同步待恢复值，避免加载完成时撤销用户的缩小操作。
+    /// Synchronize the pending restoration value, avoiding undoing the user's zoom-out operation when loading completes.
     pub fn zoom_out(&mut self, cx: &mut Context<Self>) {
         self.layout.step_zoom_out();
         self.remember_pending_zoom();
         self.request_wanted();
         cx.notify();
     }
-    /// 原始大小是显式用户选择，应优先于旧会话中的缩放值。
+    /// Actual size is an explicit user choice and should take priority over zoom values from the old session.
     pub fn zoom_reset(&mut self, cx: &mut Context<Self>) {
         self.layout.set_manual_zoom(1.0);
         self.remember_pending_zoom();
         self.request_wanted();
         cx.notify();
     }
-    /// 记录用户选定的适应模式，即使页面尺寸或视口稍后才准备好。
+    /// Record the user-selected fit mode even if the page size or viewport is only ready later.
     pub fn set_fit_mode(&mut self, mode: FitMode, cx: &mut Context<Self>) {
         self.layout.set_fit_mode(mode);
         self.remember_pending_zoom();
@@ -452,7 +452,7 @@ impl PdfViewerView {
         cx.notify();
     }
 
-    /// 仅更新待恢复缩放字段，保留旧会话的页面和滚动位置。
+    /// Only update the pending-restoration zoom field, preserving the old session's page and scroll position.
     fn remember_pending_zoom(&mut self) {
         if let Some(restored) = &mut self.pending_restore {
             restored.fit_mode = self.layout.fit_mode();
@@ -490,7 +490,7 @@ impl PdfViewerView {
             self.emit_notice(NoticeLevel::Error, err.to_string(), window, cx);
         }
     }
-    /// 重试未加载成功的文档时保留用户已排队的视图选择。
+    /// When retrying a document that failed to load, preserve the user's already queued view selections.
     pub fn reload_from_disk(&mut self, cx: &mut Context<Self>) {
         if self.pending_restore.is_none() {
             self.pending_restore = Some(PdfViewState::new(
@@ -514,7 +514,7 @@ impl PdfViewerView {
         cx.notify();
     }
 
-    /// 单测由受控事件驱动视图，生产环境保留独立 PDFium 工作线程。
+    /// Unit tests drive the view through controlled events, while production keeps an independent PDFium worker thread.
     fn create_engine(tx: futures::channel::mpsc::UnboundedSender<PdfEvent>) -> PdfEngine {
         #[cfg(test)]
         {
@@ -529,7 +529,7 @@ impl PdfViewerView {
         }
     }
 
-    /// 等下一帧确认焦点仍属于将消失的控件，避免后台重载抢走其他窗格焦点。
+    /// Wait one frame to confirm focus still belongs to the control about to disappear, avoiding a background reload stealing focus from other panes.
     fn close_loading_inputs(&mut self, cx: &mut Context<Self>) {
         if self.find.open {
             self.pending_focus_from

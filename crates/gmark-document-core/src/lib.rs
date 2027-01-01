@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 文档格式、打开策略、事务与视图的后端无关契约。
+//! Backend-agnostic contracts for document formats, open policies, transactions, and views.
 
 mod errors;
 mod format;

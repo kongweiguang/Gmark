@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 未命名文档跨插件格式切换（Wave 3 Lane 3B）回归测试：
-//! - `supports_shared_lease` 仅对 JSON / JSONL / CSV / TSV 返回 `true`；
-//! - `create_item_from_shared_lease` 保留空文本（不注入 `"{}\n"`）、Unicode/CRLF/BOM、
-//!   `DocumentId` 与撤销栈；
-//! - `status_bar_contribution` 在全部 4 种模式下禁用语言选择器，且在纯投影模式下禁用源码专属控件；
-//! - `SetSourceLanguage` 在全部 4 种模式下显式返回 `Unsupported`；
-//! - `has_pending_inline_edit` 只读准确反映三种结构化子域的行内编辑状态。
+//! Unnamed document switching between plugin formats (Wave 3, Lane 3B) Regression testing:
+//! - `supports_shared_lease` is only used for JSON/JSONL/CSV/TSV formats, and returns `true` in such cases.
+//! - `create_item_from_shared_lease` retains empty text (no `"{}\n"` injection), Unicode/CRLF/BOM,
+//!   `DocumentId`, and undo history;
+//! - `status_bar_contribution` disables the language selector in all four modes, and also disables the source-specific controls in the pure projection mode.
+//! - `SetSourceLanguage` explicitly returns `Unsupported` in all four modes;
+//! - `has_pending_inline_edit` can accurately reflect the inline editing status of the three structured sub-domains.
 
 use crate::common;
 
@@ -109,7 +109,7 @@ fn create_item_from_shared_lease_preserves_empty_bytes_and_rejects_unsupported(
             );
         }
 
-        // 不支持的格式必须显式返回 Err，避免静默丢弃租约。
+        // Formats that are not supported should be explicitly reported as errors, to prevent leases from being silently discarded.
         for unsupported in [FormatId::MARKDOWN, FormatId::PLAIN_TEXT] {
             let (source_doc, _) =
                 SharedSourceDocument::new_untitled(FormatId::PLAIN_TEXT, "hello").expect("doc");
@@ -141,7 +141,7 @@ fn create_item_from_shared_lease_preserves_unicode_crlf_bom_selection_and_undo(
     let updated = "\u{feff}{\"title\":\"已修改\"}\r\n";
 
     visual_cx.update(|window, cx| {
-        // 先以空文档创建再写入含 BOM + Unicode + CRLF 的原始字节，避免构造器归一化影响断言基线。
+        // First, create an empty document and then write the original bytes containing BOM + Unicode + CRLF to avoid the normalization effect of the constructor on the assertion baseline.
         let (source_doc, _) =
             SharedSourceDocument::new_untitled(FormatId::PLAIN_TEXT, "").expect("untitled");
         let original_id = source_doc.document_id().expect("document id");
@@ -169,7 +169,7 @@ fn create_item_from_shared_lease_preserves_unicode_crlf_bom_selection_and_undo(
         assert_eq!(item.shared_document_id(cx), Some(original_id));
         assert_eq!(read_item_bytes(&item, cx), updated.as_bytes());
 
-        // 选区恢复往返验证（含超出文档长度时的钳制安全性）。
+        // Restore round-trip verification for the selection (including clamping security when the document length exceeds the limit).
         let target_selection = SourceSelection {
             anchor: SourceAnchor::new(3, gmark_document_core::SourceAffinity::After),
             head: SourceAnchor::new(10, gmark_document_core::SourceAffinity::After),
@@ -177,7 +177,7 @@ fn create_item_from_shared_lease_preserves_unicode_crlf_bom_selection_and_undo(
         item.restore_source_selection(target_selection, cx);
         assert_eq!(item.current_source_selection(cx), Some(target_selection));
 
-        // 撤销必须回退到交接前的原始 Unicode + CRLF + BOM 文本。
+        // The undo operation must revert to the original Unicode + CRLF + BOM text before the transfer.
         let undo_result = item.dispatch_command(DocumentCommand::Undo, window, cx);
         assert_eq!(undo_result, CommandDispatchResult::Handled);
         assert_eq!(read_item_bytes(&item, cx), after_initial);
@@ -276,7 +276,7 @@ fn has_pending_inline_edit_reflects_each_structured_domain(cx: &mut TestAppConte
             view.begin_json_graph_edit_for(&first_node_id, Some(window), cx);
         });
         assert!(json_any.has_pending_inline_edit(cx));
-        // 再次探测不得自动提交或取消。
+        // The automatic submission or cancellation will not occur upon re-verification.
         assert!(json_any.has_pending_inline_edit(cx));
         json_view.update(cx, |view, cx| {
             view.cancel_json_graph_edit(cx);

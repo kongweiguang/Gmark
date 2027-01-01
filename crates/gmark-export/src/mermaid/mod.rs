@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! GPUI-free 的统一 Mermaid 渲染管线。
+//! The GPUI-free unified Mermaid rendering pipeline.
 //!
-//! 作为编辑器内嵌预览（`gmark-plugin-markdown`）与文档导出（`gmark-export`）的唯一事实来源，
-//! 统一负责语法识别、图表类别探测、全图表配置注入（Mindmap / GitGraph / Flowchart / Requirement / C4）、
-//! 布局级调色板规整与轻量 SVG 视觉抛光。
+//! As the single source of truth for the embedded editor preview (`gmark-plugin-markdown`) and document export (`gmark-export`),
+//! it centrally handles syntax recognition, diagram-type detection, all-diagram config injection (Mindmap / GitGraph / Flowchart / Requirement / C4),
+//! layout-level palette normalization, and lightweight SVG visual polishing.
 
 mod flowchart;
 mod palette;
@@ -49,13 +49,13 @@ const SUPPORTED_MERMAID_PREFIXES: &[(&str, &str)] = &[
     ("graph", "flowchart"),
 ];
 
-/// 跳过前置 YAML frontmatter 与注释行，判断源码是否为受支持的 Mermaid 图表。
+/// Skip leading YAML frontmatter and comment lines, then decide whether the source is a supported Mermaid diagram.
 pub fn looks_like_supported_mermaid(source: &str) -> bool {
     detect_mermaid_diagram_label(source).is_some()
 }
 
-/// 返回规范化的简短图表类型标签（如 `"flowchart"`、`"sequence"`、`"mindmap"`），
-/// 用于工具栏提示与诊断信息展示。
+/// Return a canonical short diagram-type label (e.g. `"flowchart"`, `"sequence"`, `"mindmap"`),
+/// for toolbar hints and diagnostic display.
 pub fn detect_mermaid_diagram_label(source: &str) -> Option<&'static str> {
     let header = first_mermaid_header_line(source)?;
     let lower = header.to_ascii_lowercase();
@@ -64,15 +64,15 @@ pub fn detect_mermaid_diagram_label(source: &str) -> Option<&'static str> {
         .find_map(|(prefix, label)| lower.starts_with(prefix).then_some(*label))
 }
 
-/// 构造覆盖全图表类型的统一 `mermaid_rs_renderer::RenderOptions`。
+/// Build the unified `mermaid_rs_renderer::RenderOptions` covering every diagram type.
 ///
-/// 关键约束：
-/// - Mindmap 必须显式覆写 `section_colors` / `section_line_colors` / `edge_depth_base_width`，
-///   否则渲染器默认使用 100% 饱和度荧光黄绿与 17px 粗线条，造成强烈风格割裂；
-/// - State 图关闭非级联的 `flowchart.objective`，从根因杜绝 `relax_edge_span_constraints`
-///   把带标签上游节点下推撞到下游无标签终态 `[*]`、进而被交叉轴碰撞推挤踹到右侧的拓扑 Bug；
-/// - GitGraph 收敛分支线宽与节点半径，修正分支胶囊留白与提交步距；
-/// - Flowchart 关闭网格路由，消除短分支被挤压成 S 形回折的缺陷。
+/// Key constraints:
+/// - Mindmap must explicitly override `section_colors` / `section_line_colors` / `edge_depth_base_width`,
+///   otherwise the renderer defaults to 100%-saturation neon yellow-green with 17px thick lines, a jarring style clash;
+/// - State diagrams disable the non-cascading `flowchart.objective`, removing the root cause of `relax_edge_span_constraints`
+///   pushing labeled upstream nodes down into unlabeled terminal states `[*]` and knocking them to the right via cross-axis collision;
+/// - GitGraph reins in branch line width and node radius, fixing branch-capsule padding and commit spacing;
+/// - Flowchart disables grid routing, eliminating short branches being squeezed into S-shaped folds.
 pub fn build_mermaid_render_options(
     source: &str,
     palette: MermaidPalette,
@@ -88,11 +88,11 @@ pub fn build_mermaid_render_options(
     }
     options.layout.flowchart.routing.enable_grid_router = false;
 
-    // State 图：
-    // 1. 关闭非级联 `flowchart.objective`，杜绝终态 `[*]` 被推到右侧；
-    // 2. 关闭 `flowchart.auto_spacing`，防止 `policy.rs` 按小节点尺寸把 rank_spacing 压到 ~21px
-    //    且跳过 `flowchart_label_spacing_floor`，导致边标签盖满整段连线箭头并撞在一起；
-    // 3. 补偿渲染器内部 0.85x 缩字，保持跨图表字号一致。
+    // State diagrams:
+    // 1. Disable the non-cascading `flowchart.objective` so terminal states `[*]` are never pushed to the right;
+    // 2. Disable `flowchart.auto_spacing` so `policy.rs` cannot compress rank_spacing to ~21px based on small node sizes
+    //    while skipping `flowchart_label_spacing_floor`, which would let edge labels blanket entire connector arrows and collide;
+    // 3. Compensate for the renderer's internal 0.85x font shrink so font sizes stay consistent across diagrams.
     if diagram_label == Some("state") {
         options.layout.flowchart.objective.enabled = false;
         options.layout.flowchart.auto_spacing.enabled = false;
@@ -101,28 +101,28 @@ pub fn build_mermaid_render_options(
         options.theme.font_size = (MERMAID_BASE_FONT_SIZE / 0.88).clamp(13.5, 16.0);
     }
 
-    // ER 图：`policy.rs` 会把 ER 间距额外乘以 0.80 并触发 `auto_spacing` 压缩，
-    // 关闭 `auto_spacing` 并抬高基础 rank_spacing（86 * 0.80 ≈ 69px），
-    // 确保关系标签与两端鸦脚基数符号（|| / o{）之间都有清晰可见的连线与留白。
+    // ER diagrams: `policy.rs` multiplies ER spacing by an extra 0.80 and triggers `auto_spacing` compression,
+    // so `auto_spacing` is disabled and the base rank_spacing is raised (86 * 0.80 ~= 69px),
+    // guaranteeing visible connectors and whitespace between relationship labels and the crow's-foot cardinality symbols (|| / o{) at both ends.
     if diagram_label == Some("er") {
         options.layout.flowchart.auto_spacing.enabled = false;
         options.layout.rank_spacing = 86.0;
         options.layout.node_spacing = 72.0;
     }
 
-    // Class 图：同样关闭 `auto_spacing` 压缩并给出充足层距，避免关系标签贴紧类框与箭头。
+    // Class diagrams: likewise disable `auto_spacing` compression and give ample layer spacing so relationship labels do not hug class boxes and arrows.
     if diagram_label == Some("class") {
         options.layout.flowchart.auto_spacing.enabled = false;
         options.layout.rank_spacing = 70.0;
         options.layout.node_spacing = 60.0;
     }
 
-    // Pie：给标题与饼图外缘留足呼吸间距，同时适度拉开右侧图例行距。
+    // Pie: leave breathing room between the title and the pie edge, and moderately spread the right-side legend rows.
     options.layout.pie.margin = 48.0;
     options.layout.pie.legend_rect_size = 13.0;
     options.layout.pie.legend_spacing = 6.0;
 
-    // Mindmap：用当前主题的柔和卡片色与精致细树枝取代默认荧光色与粗棒线条。
+    // Mindmap: replace the default neon colors and thick stick lines with the current theme's soft card colors and refined thin branches.
     let root_fill_rgb = blend_rgb(
         palette.accent,
         palette.surface,
@@ -149,7 +149,7 @@ pub fn build_mermaid_render_options(
     options.layout.mindmap.edge_depth_step = -0.9;
     options.layout.mindmap.divider_line_width = 1.5;
 
-    // GitGraph：收敛线宽与圆点尺寸，修正分支胶囊留白与提交步距，消除标签贴边与压线。
+    // GitGraph: rein in line width and dot size, fix branch-capsule padding and commit spacing, and eliminate labels hugging edges or overlapping lines.
     options.layout.gitgraph.arrow_stroke_width = 3.2;
     options.layout.gitgraph.commit_step = 44.0;
     options.layout.gitgraph.commit_radius = 6.0;
@@ -162,7 +162,7 @@ pub fn build_mermaid_render_options(
     options.layout.gitgraph.commit_label_font_size = 11.0;
     options.layout.gitgraph.commit_label_bg_opacity = 0.94;
 
-    // Requirement：消除默认浅紫底与纯黑字，统一融入当前主题。
+    // Requirement: eliminate the default light-purple background and pure-black text so the diagram blends into the current theme.
     options.layout.requirement.fill = rgb_to_hex(palette.surface);
     options.layout.requirement.box_stroke = rgb_to_hex(palette.border_subtle);
     options.layout.requirement.stroke = rgb_to_hex(palette.border);
@@ -172,7 +172,7 @@ pub fn build_mermaid_render_options(
     options.layout.requirement.edge_label_color = text_hex;
     options.layout.requirement.edge_label_background = rgb_to_hex(palette.background);
 
-    // C4：让边界线颜色跟随主题。
+    // C4: let boundary line colors follow the theme.
     options.layout.c4.boundary_stroke = rgb_to_hex(palette.border_subtle);
     options.layout.c4.shape_corner_radius = 6.0;
     options.layout.c4.boundary_corner_radius = 8.0;
@@ -180,7 +180,7 @@ pub fn build_mermaid_render_options(
     options
 }
 
-/// 将 Mermaid 源码渲染为带完整主题实色背景与 1:1 固有尺寸的规范 SVG。
+/// Render Mermaid source into a canonical SVG with a full themed solid background and 1:1 intrinsic dimensions.
 pub fn render_mermaid_svg(source: &str, palette: MermaidPalette) -> anyhow::Result<String> {
     if !looks_like_supported_mermaid(source) {
         return Err(anyhow!("unsupported Mermaid diagram"));

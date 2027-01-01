@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 跨插件复用的左右可拖拽分屏组合器（`SplitViewHost` 与共享状态/渲染原语）。
+//! Cross-plugin reusable draggable split-view compositor (`SplitViewHost` plus shared state/render primitives).
 //!
-//! 关键不变量：
-//! - 分隔线布局槽位默认 7px（保持历史契约兼容），视觉上居中绘制克制的 1px 细线，悬停/拖拽变为 2px 强调条；
-//! - 全局占比钳制在 `[0.1, 0.9]`，并按容器可用宽度与左右最小面板宽度动态收紧；
-//! - 通过 `gmark_ui::ResizeDragCoordinator` 统一管理窗口级唯一拖拽所有权与 Escape 拦截；
-//! - 拖拽期间若容器宽度变化超过 `0.5px` 或收到失活/失键事件（`!event.dragging()`），立即取消而不提交过期比例。
+//! Key invariants:
+//! - the divider layout slot defaults to 7px (kept for historical contract compatibility); visually a restrained 1px thin line is drawn centered, becoming a 2px accent bar on hover/drag;
+//! - the global ratio is clamped to `[0.1, 0.9]` and dynamically tightened according to container available width and the minimum widths of the left/right panels;
+//! - `gmark_ui::ResizeDragCoordinator` uniformly manages window-level unique drag ownership and Escape interception;
+//! - during dragging, if the container width changes by more than `0.5px` or a deactivation/key-loss event arrives (`!event.dragging()`), the drag is cancelled immediately without committing a stale ratio.
 
 mod render;
 
@@ -21,27 +21,27 @@ use gpui::{
 
 pub use render::{SplitContainerTheme, render_split_container};
 
-/// 通用分屏默认左栏占比。
+/// Default left-pane ratio for generic split views.
 pub const SPLIT_VIEW_DEFAULT_RATIO: f32 = 0.5;
-/// 通用分屏左栏最小占比（全局下界，实际区间受分隔线与最小面板宽度约束）。
+/// Minimum left-pane ratio for generic split views (global lower bound; the actual interval is constrained by the divider and minimum panel widths).
 pub const SPLIT_VIEW_MIN_RATIO: f32 = 0.1;
-/// 通用分屏左栏最大占比（全局上界，实际区间受分隔线与最小面板宽度约束）。
+/// Maximum left-pane ratio for generic split views (global upper bound; the actual interval is constrained by the divider and minimum panel widths).
 pub const SPLIT_VIEW_MAX_RATIO: f32 = 0.9;
-/// 交互式可拖拽分隔线像素宽度。
+/// Pixel width of the interactive draggable divider.
 pub const SPLIT_VIEW_DIVIDER_WIDTH: f32 = 7.0;
-/// 可拖拽分隔线允许配置的最小宽度（像素）。
+/// Minimum configurable width of the draggable divider (pixels).
 pub const SPLIT_VIEW_MIN_DIVIDER_WIDTH: f32 = 4.0;
-/// 可拖拽分隔线允许配置的最大宽度（像素）。
+/// Maximum configurable width of the draggable divider (pixels).
 pub const SPLIT_VIEW_MAX_DIVIDER_WIDTH: f32 = 24.0;
-/// 左右面板最小像素宽度保护。
+/// Minimum pixel width protection for the left/right panels.
 pub const SPLIT_VIEW_MIN_PANE_WIDTH: f32 = 160.0;
-/// 拖拽期间允许的容器宽度漂移阈值（px），超出即取消本次拖拽以防提交不可见比例。
+/// Allowed container width drift threshold during dragging (px); exceeding it cancels the drag to prevent committing an invisible ratio.
 pub(super) const SPLIT_DRAG_WIDTH_EPSILON: f32 = 0.5;
 
-/// 分屏比例变更持久化回调类型，供宿主在用户拖拽分隔线或代码调整比例时写回会话或配置。
+/// Persistence callback type for split ratio changes, letting the host write back to session or configuration when the user drags the divider or code adjusts the ratio.
 pub type SplitRatioCallback = Arc<dyn Fn(f32, &mut App) + Send + Sync>;
 
-/// 将任意分屏占比钳制至 `[SPLIT_VIEW_MIN_RATIO, SPLIT_VIEW_MAX_RATIO]`，非有限值回退默认占比。
+/// Clamp any split ratio to `[SPLIT_VIEW_MIN_RATIO, SPLIT_VIEW_MAX_RATIO]`; non-finite values fall back to the default ratio.
 #[must_use]
 pub fn clamp_split_ratio(ratio: f32) -> f32 {
     if !ratio.is_finite() {
@@ -50,7 +50,7 @@ pub fn clamp_split_ratio(ratio: f32) -> f32 {
     ratio.clamp(SPLIT_VIEW_MIN_RATIO, SPLIT_VIEW_MAX_RATIO)
 }
 
-/// 将可拖拽分隔线宽度钳制至 `[SPLIT_VIEW_MIN_DIVIDER_WIDTH, SPLIT_VIEW_MAX_DIVIDER_WIDTH]`。
+/// Clamp the draggable divider width to `[SPLIT_VIEW_MIN_DIVIDER_WIDTH, SPLIT_VIEW_MAX_DIVIDER_WIDTH]`.
 #[must_use]
 pub fn clamp_divider_width(width: f32) -> f32 {
     if !width.is_finite() {
@@ -59,7 +59,7 @@ pub fn clamp_divider_width(width: f32) -> f32 {
     width.clamp(SPLIT_VIEW_MIN_DIVIDER_WIDTH, SPLIT_VIEW_MAX_DIVIDER_WIDTH)
 }
 
-/// 一次分隔线拖拽的瞬态会话；预览值绝不直接写入耐久偏好。
+/// Transient session of a single divider drag; preview values are never written directly into durable preferences.
 #[derive(Clone, Copy, Debug)]
 struct SplitDragSession {
     start_mouse_x: f32,
@@ -69,10 +69,10 @@ struct SplitDragSession {
     owner: Option<(WindowId, ResizeDragToken)>,
 }
 
-/// 可嵌入任意父视图的轻量分屏拖拽状态（供 `SplitViewHost` 与自定义子视图共用）。
+/// Lightweight split drag state embeddable in any parent view (shared by `SplitViewHost` and custom subviews).
 #[derive(Clone, Debug)]
 pub struct SplitViewState {
-    /// 耐久偏好只受全局比例限制，绝不因窄容器或拖拽预览被永久改写。
+    /// Durable preferences are only constrained by the global ratio limits and are never permanently rewritten by narrow containers or drag previews.
     ratio: f32,
     drag_session: Option<SplitDragSession>,
     bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
@@ -88,7 +88,7 @@ impl Default for SplitViewState {
 }
 
 impl SplitViewState {
-    /// 以指定初始占比创建分屏状态（自动钳制在全局 `[0.1, 0.9]`）。
+    /// Create split state with the given initial ratio (automatically clamped to the global `[0.1, 0.9]`).
     #[must_use]
     pub fn new(initial_ratio: f32) -> Self {
         Self {
@@ -101,14 +101,14 @@ impl SplitViewState {
         }
     }
 
-    /// 配置可拖拽分隔线像素宽度（自动钳制在 `[4.0, 24.0]`）。
+    /// Configure the draggable divider pixel width (automatically clamped to `[4.0, 24.0]`).
     #[must_use]
     pub fn with_divider_width(mut self, width: f32) -> Self {
         self.divider_width = clamp_divider_width(width);
         self
     }
 
-    /// 配置左右面板最小宽保护像素值（非有限或负数时回退默认值）。
+    /// Configure the minimum width protection pixels for the left/right panels (falls back to the default for non-finite or negative values).
     #[must_use]
     pub fn with_min_pane_width(mut self, min_pane_width: f32) -> Self {
         if min_pane_width.is_finite() && min_pane_width >= 0.0 {
@@ -117,15 +117,15 @@ impl SplitViewState {
         self
     }
 
-    /// 返回耐久的左栏偏好占比；窄容器不会改写该值。
+    /// Return the durable left-pane preferred ratio; narrow containers never rewrite this value.
     #[must_use]
     pub const fn ratio(&self) -> f32 {
         self.ratio
     }
 
-    /// 返回当前布局与交互使用的有效占比，拖拽时优先读取瞬态预览值。
+    /// Return the effective ratio used by the current layout and interaction, preferring the transient preview value while dragging.
     ///
-    /// 窄容器仅在视觉上回退到均衡比例，绝不修改耐久偏好或拖拽会话。
+    /// Narrow containers only visually fall back to the balanced ratio, never modifying durable preferences or the drag session.
     #[must_use]
     pub fn effective_ratio(&self) -> f32 {
         let active_ratio = self
@@ -137,21 +137,21 @@ impl SplitViewState {
         }
     }
 
-    /// 返回当前可拖拽分隔线像素宽度。
+    /// Return the current draggable divider pixel width.
     #[must_use]
     pub const fn divider_width(&self) -> f32 {
         self.divider_width
     }
 
-    /// 更新分隔线像素宽度。
+    /// Update the divider pixel width.
     pub fn set_divider_width(&mut self, width: f32) {
         self.divider_width = clamp_divider_width(width);
     }
 
-    /// 按指定容器宽度计算分隔线感知的有效占比区间。
+    /// Compute the divider-aware effective ratio interval for the given container width.
     ///
-    /// 可用宽度为容器宽度扣除分隔线；若容器过窄无法同时容纳两侧最小面板
-    /// （`lower > upper`）或可用宽度非正，则返回 `None`，由调用方回退到均衡占比。
+    /// Available width is the container width minus the divider; if the container is too narrow to hold both minimum panels
+    /// (`lower > upper`) or the available width is non-positive, return `None`, letting the caller fall back to the balanced ratio.
     fn effective_ratio_bounds(&self, container_width: f32) -> Option<(f32, f32)> {
         if !container_width.is_finite() {
             return None;
@@ -166,7 +166,7 @@ impl SplitViewState {
         (lower <= upper).then_some((lower, upper))
     }
 
-    /// 将比例钳制到指定容器宽度下的有效区间；窄容器回退 `0.5` 而不写入状态。
+    /// Clamp the ratio to the effective interval at the given container width; narrow containers fall back to `0.5` without writing state.
     #[must_use]
     pub fn clamp_ratio_for_width(&self, ratio: f32, container_width: f32) -> f32 {
         if !ratio.is_finite() {
@@ -178,7 +178,7 @@ impl SplitViewState {
         }
     }
 
-    /// 更新耐久偏好；非有限输入保留原值，所有输入只按全局 `[0.1, 0.9]` 钳制。
+    /// Update durable preferences; non-finite input keeps the original value, and all input is clamped only by the global `[0.1, 0.9]`.
     pub fn set_ratio(&mut self, ratio: f32) -> bool {
         if !ratio.is_finite() {
             return false;
@@ -192,13 +192,13 @@ impl SplitViewState {
         }
     }
 
-    /// 返回当前是否处于拖拽分隔线中。
+    /// Return whether the divider is currently being dragged.
     #[must_use]
     pub const fn is_dragging(&self) -> bool {
         self.drag_session.is_some()
     }
 
-    /// 以当前分隔线中心开始兼容式拖拽会话（无窗口协调器令牌，保留给纯单元调用）。
+    /// Begin a compatibility-style drag session at the current divider center (no window coordinator token; kept for pure unit calls).
     pub fn begin_drag(&mut self) {
         let start_mouse_x = self.bounds().map_or(0.0, |bounds| {
             let available = (f32::from(bounds.size.width) - self.divider_width).max(0.0);
@@ -209,7 +209,7 @@ impl SplitViewState {
         self.begin_drag_at(px(start_mouse_x), None);
     }
 
-    /// 从真实按下位置开始会话，记录起点容器宽度与可选的窗口级协调器令牌。
+    /// Begin a session from the real press position, recording the starting container width and the optional window-level coordinator token.
     pub(super) fn begin_drag_at(
         &mut self,
         mouse_x: Pixels,
@@ -226,7 +226,7 @@ impl SplitViewState {
         });
     }
 
-    /// 检查当前拖拽会话的容器宽度是否仍与起点一致。
+    /// Check whether the current drag session's container width still matches the starting width.
     pub(super) fn is_drag_geometry_valid(&self) -> bool {
         let Some(session) = self.drag_session else {
             return false;
@@ -241,7 +241,7 @@ impl SplitViewState {
         }
     }
 
-    /// 取消拖拽并丢弃预览，同时返回其曾经持有的协调器令牌（若有）以便调用方释放。
+    /// Cancel the drag, discard the preview, and return the coordinator token it held (if any) so the caller can release it.
     pub(super) fn take_drag_owner(&mut self) -> (bool, Option<(WindowId, ResizeDragToken)>) {
         let Some(session) = self.drag_session.take() else {
             return (false, None);
@@ -249,17 +249,17 @@ impl SplitViewState {
         (true, session.owner)
     }
 
-    /// 取消拖拽并丢弃预览；若原本在拖拽中则返回 `true`。
+    /// Cancel the drag and discard the preview; returns `true` if a drag was in progress.
     pub fn end_drag(&mut self) -> bool {
         self.take_drag_owner().0
     }
 
-    /// 显式取消拖拽会话；供宿主在模式切换或失活时调用。
+    /// Explicitly cancel the drag session; called by the host on mode switching or deactivation.
     pub fn cancel_drag(&mut self) -> bool {
         self.end_drag()
     }
 
-    /// 取消拖拽并同步释放窗口级 `ResizeDragCoordinator` 所有权。
+    /// Cancel the drag and synchronously release window-level `ResizeDragCoordinator` ownership.
     pub fn cancel_drag_in(&mut self, cx: &mut App) -> bool {
         let (was_dragging, owner) = self.take_drag_owner();
         if let Some((window_id, token)) = owner {
@@ -268,7 +268,7 @@ impl SplitViewState {
         was_dragging
     }
 
-    /// 仅更新拖拽预览；无有效几何或窄容器锁定期间保持耐久偏好不变。
+    /// Only update the drag preview; durable preferences stay unchanged while geometry is invalid or a narrow container lock is active.
     pub(super) fn update_drag_preview(&mut self, mouse_x: Pixels) -> bool {
         let Some(session) = self.drag_session else {
             return false;
@@ -295,7 +295,7 @@ impl SplitViewState {
         true
     }
 
-    /// 结束交互式拖拽，仅在有效几何、容器未缩放且预览确实移动时提交一次耐久偏好。
+    /// End the interactive drag, committing the durable preference exactly once only when geometry is valid, the container has not scaled, and the preview actually moved.
     pub(super) fn finish_drag(&mut self) -> (Option<f32>, Option<(WindowId, ResizeDragToken)>) {
         let Some(session) = self.drag_session.take() else {
             return (None, None);
@@ -319,32 +319,32 @@ impl SplitViewState {
         )
     }
 
-    /// 返回最近一帧记录的容器几何边界。
+    /// Return the container geometric bounds recorded in the most recent frame.
     #[must_use]
     pub fn bounds(&self) -> Option<Bounds<Pixels>> {
         self.bounds.lock().ok().and_then(|guard| *guard)
     }
 
-    /// 返回底层边界探针槽位句柄。
+    /// Return the underlying boundary probe slot handle.
     #[must_use]
     pub fn bounds_slot(&self) -> Arc<Mutex<Option<Bounds<Pixels>>>> {
         Arc::clone(&self.bounds)
     }
 
-    /// 返回探针最近记录的窗口尺寸，供脱离容器裁剪的全屏拖拽捕获层使用。
+    /// Return the window size most recently recorded by the probe, used by fullscreen drag capture layers that escape container clipping.
     pub(super) fn viewport_size(&self) -> Option<Size<Pixels>> {
         self.viewport.lock().ok().and_then(|guard| *guard)
     }
 
-    /// 返回左右面板最小宽保护像素值。
+    /// Return the minimum width protection pixels for the left/right panels.
     #[must_use]
     pub const fn min_pane_width(&self) -> f32 {
         self.min_pane_width
     }
 
-    /// 保留旧的绝对指针映射入口；交互渲染器改用增量预览与松手提交。
+    /// Kept legacy absolute pointer mapping entry; the interactive renderer instead uses incremental preview with commit on release.
     ///
-    /// 外部调用方仍可立即读取更新后的耐久比例，但窄容器锁定期间始终为 no-op。
+    /// External callers may still read the updated durable ratio immediately, but it is always a no-op while a narrow container lock is active.
     pub fn update_ratio_from_mouse_x(&mut self, mouse_x: Pixels) -> bool {
         if !self.is_dragging() {
             return false;
@@ -370,7 +370,7 @@ impl SplitViewState {
     }
 }
 
-/// 独立 GPUI 实体版通用分屏组合器，承载任意左右 `AnyView`。
+/// Standalone GPUI entity version of the generic split-view compositor, hosting arbitrary left/right `AnyView`s.
 pub struct SplitViewHost {
     id_prefix: &'static str,
     left: AnyView,
@@ -380,7 +380,7 @@ pub struct SplitViewHost {
 }
 
 impl SplitViewHost {
-    /// 构造承载 `left` 与 `right` 两个子视图的可拖拽分屏组合器。
+    /// Construct a draggable split-view compositor hosting the `left` and `right` subviews.
     #[must_use]
     pub fn new(id_prefix: &'static str, left: AnyView, right: AnyView, initial_ratio: f32) -> Self {
         Self {
@@ -392,39 +392,39 @@ impl SplitViewHost {
         }
     }
 
-    /// 配置可拖拽分隔线像素宽度（钳制在 `[4.0, 24.0]`）。
+    /// Configure the draggable divider pixel width (clamped to `[4.0, 24.0]`).
     #[must_use]
     pub fn with_divider_width(mut self, width: f32) -> Self {
         self.state.set_divider_width(width);
         self
     }
 
-    /// 注入分屏比例持久化回调，在拖拽或编程调整比例变化时触发。
+    /// Inject the split ratio persistence callback, triggered when the ratio changes through dragging or programmatic adjustment.
     #[must_use]
     pub fn with_on_ratio_changed(mut self, callback: SplitRatioCallback) -> Self {
         self.on_ratio_changed = Some(callback);
         self
     }
 
-    /// 返回耐久左栏偏好（仅钳制在全局 `[0.1, 0.9]`，窄容器不改写）。
+    /// Return the durable left-pane preference (clamped only to the global `[0.1, 0.9]`; narrow containers never rewrite it).
     #[must_use]
     pub const fn ratio(&self) -> f32 {
         self.state.ratio()
     }
 
-    /// 返回当前可拖拽分隔线像素宽度。
+    /// Return the current draggable divider pixel width.
     #[must_use]
     pub const fn divider_width(&self) -> f32 {
         self.state.divider_width()
     }
 
-    /// 设置可拖拽分隔线像素宽度并通知重绘。
+    /// Set the draggable divider pixel width and request a repaint.
     pub fn set_divider_width(&mut self, width: f32, cx: &mut Context<Self>) {
         self.state.set_divider_width(width);
         cx.notify();
     }
 
-    /// 设置左栏占比，触发持久化回调（若已注册）并通知视图重绘。
+    /// Set the left-pane ratio, triggering the persistence callback (if registered) and notifying the view to repaint.
     pub fn set_ratio(&mut self, ratio: f32, cx: &mut Context<Self>) {
         if self.state.set_ratio(ratio) {
             let next = self.state.ratio();
@@ -435,13 +435,13 @@ impl SplitViewHost {
         }
     }
 
-    /// 返回当前是否正在拖拽分隔线。
+    /// Return whether the divider is currently being dragged.
     #[must_use]
     pub const fn is_dragging(&self) -> bool {
         self.state.is_dragging()
     }
 
-    /// 取消进行中的拖拽会话并释放窗口级 `ResizeDragCoordinator` 所有权。
+    /// Cancel the in-progress drag session and release window-level `ResizeDragCoordinator` ownership.
     pub fn cancel_drag(&mut self, cx: &mut Context<Self>) -> bool {
         let was_dragging = self.state.cancel_drag_in(cx);
         if was_dragging {
@@ -450,19 +450,19 @@ impl SplitViewHost {
         was_dragging
     }
 
-    /// 返回内部状态引用（供宿主/测试读取几何边界）。
+    /// Return the internal state reference (for hosts/tests to read geometric bounds).
     #[must_use]
     pub const fn split_state(&self) -> &SplitViewState {
         &self.state
     }
 
-    /// 替换左侧子视图。
+    /// Replace the left subview.
     pub fn set_left(&mut self, left: AnyView, cx: &mut Context<Self>) {
         self.left = left;
         cx.notify();
     }
 
-    /// 替换右侧子视图。
+    /// Replace the right subview.
     pub fn set_right(&mut self, right: AnyView, cx: &mut Context<Self>) {
         self.right = right;
         cx.notify();

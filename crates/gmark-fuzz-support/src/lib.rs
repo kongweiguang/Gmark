@@ -50,7 +50,7 @@ pub fn run_markdown_parser_program(data: &[u8]) {
 
 /// Walks a bounded recovery-journal byte stream and checks the decoder's progress invariants.
 ///
-/// 解码错误和损坏尾部都是合法 fuzz 结果；panic 只表示 codec 返回了越界、零进度或超限记录。
+/// Decode errors and corrupt tails are legitimate fuzz outcomes; a panic means the codec returned out-of-bounds, zero-progress, or over-limit records.
 pub fn run_recovery_frame_program(bytes: &[u8]) -> RecoveryFrameRun {
     let mut cursor = 0;
     let mut accepted_frames = 0;
@@ -73,8 +73,8 @@ pub fn run_recovery_frame_program(bytes: &[u8]) -> RecoveryFrameRun {
 
 /// Replays a byte program against `SourceDocument` and a plain-String state-machine oracle.
 ///
-/// 输入格式是 fuzz 内部协议，不是稳定文件格式。任何 panic 都表示文档内核与 oracle 分歧，
-/// libFuzzer 会负责最小化输入；稳定 CI 则会报告具体 seed。
+/// The input format is a fuzz-internal protocol, not a stable file format. Any panic means the document kernel diverged from the oracle,
+/// libFuzzer minimizes the input; stable CI reports the exact seed.
 pub fn run_source_document_program(data: &[u8]) {
     let mut cursor = Cursor::new(data);
     let initial_len = usize::from(cursor.next()) % 64;

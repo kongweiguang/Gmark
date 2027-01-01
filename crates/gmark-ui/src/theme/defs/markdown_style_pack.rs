@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Markdown 样式包（`MarkdownStylePack`）与带 `extends` 解析、热重载能力的注册表。
+//! Markdown style package (`MarkdownStylePack`), along with registry support for `extends` parsing and hot reloading capabilities.
 
 use std::{
     collections::BTreeMap,
@@ -27,7 +27,7 @@ const fn default_schema_version() -> u32 {
     PACK_SCHEMA_VERSION
 }
 
-/// 可外置分发、支持 `extends` 继承与 JSON/TOML 双格式的 Markdown 样式包。
+/// It can be distributed externally, supports inheritance through `extends`, and comes with a Markdown format that supports both JSON/TOML formats.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MarkdownStylePack {
     #[serde(default = "default_schema_version")]
@@ -49,7 +49,7 @@ pub struct MarkdownStylePack {
 }
 
 impl MarkdownStylePack {
-    /// 从当前生效的 `MarkdownStyleTokens` 构造可导出的标准样式包。
+    /// Generate a standard package from the current effective `MarkdownStyleTokens` configuration.
     #[must_use]
     pub fn from_tokens(
         id: impl Into<String>,
@@ -71,21 +71,21 @@ impl MarkdownStylePack {
         }
     }
 
-    /// 解析 JSON 格式样式包并执行基础校验。
+    /// Parse the JSON format template and perform basic validation.
     pub fn from_json_str(text: &str) -> Result<Self, PackError> {
         let pack: Self = parse_pack_text(PackFormat::Json, text)?;
         pack.validate()?;
         Ok(pack)
     }
 
-    /// 解析 TOML 格式样式包并执行基础校验。
+    /// Parse the TOML format schema and perform basic validation.
     pub fn from_toml_str(text: &str) -> Result<Self, PackError> {
         let pack: Self = parse_pack_text(PackFormat::Toml, text)?;
         pack.validate()?;
         Ok(pack)
     }
 
-    /// 按路径扩展名自动选择 JSON 或 TOML 解析，并强制校验 256 KiB 体积上限。
+    /// Automatically select JSON or TOML for parsing based on the file extension, and enforce a validation with a maximum size of 256 KiB.
     pub fn from_file(path: &Path) -> Result<(PackFormat, String, Self), PackError> {
         let (format, text) = read_bounded_pack_file(path)?;
         let pack: Self = parse_pack_text(format, &text)?;
@@ -93,14 +93,14 @@ impl MarkdownStylePack {
         Ok((format, text, pack))
     }
 
-    /// 序列化为格式化 JSON。
+    /// Serialize into a formatted JSON format.
     pub fn to_json_pretty(&self) -> Result<String, PackError> {
         serde_json::to_string_pretty(self).map_err(|error| PackError::Parse {
             message: error.to_string(),
         })
     }
 
-    /// 校验版本号、包 ID 与所有浮点样式参数的合法性。
+    /// Validate the version number, package ID, and the validity of all floating-point parameters.
     pub fn validate(&self) -> Result<(), PackError> {
         if self.schema_version != PACK_SCHEMA_VERSION {
             return Err(PackError::UnsupportedSchemaVersion {
@@ -124,7 +124,7 @@ impl MarkdownStylePack {
     }
 }
 
-/// 面向设置 UI 与调用方的样式包摘要信息。
+/// Summary information about the style packages used for UI configuration and customization by callers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkdownStyleSummary {
     pub id: String,
@@ -141,7 +141,7 @@ struct StyleEntry {
     source_path: Option<PathBuf>,
 }
 
-/// 管理内置与用户 Markdown 样式包的注册表，支持 `extends` 继承解析与热重载。
+/// It manages the registry entries related to built-in styles and user-defined Markdown styles. Supports inheritance of `extends` definitions, as well as hot reload functionality.
 #[derive(Debug, Clone)]
 pub struct MarkdownStyleRegistry {
     entries: BTreeMap<String, StyleEntry>,
@@ -155,7 +155,7 @@ impl Default for MarkdownStyleRegistry {
 }
 
 impl MarkdownStyleRegistry {
-    /// 构建仅包含 3 套内置零 IO 样式预设（`default` / `editorial` / `compact`）的注册表。
+    /// The registry is configured to contain only three built-in preset styles with zero IO requirements (`default`, `editorial`, `compact`).
     #[must_use]
     pub fn with_builtins() -> Self {
         let mut registry = Self {
@@ -181,7 +181,7 @@ impl MarkdownStyleRegistry {
         registry
     }
 
-    /// 重新扫描用户样式目录；目录级 IO/符号链接错误会保留上一份已加载快照并仅更新诊断。
+    /// Scan the user style directory again; errors related to directory-level IO/symbolic links will retain the previously loaded snapshot and only update the diagnostics.
     pub fn reload_from_dir(&mut self, dir: Option<&Path>) {
         let Some(dir) = dir else {
             *self = Self::with_builtins();
@@ -268,7 +268,7 @@ impl MarkdownStyleRegistry {
         *self = candidate;
     }
 
-    /// 临时注册单个样式包并校验其继承链，供导入前预检或单测使用。
+    /// Tempally register a single style package and validate its inheritance chain, for pre-checking or unit testing before import.
     pub fn register_user_pack(
         &mut self,
         pack: MarkdownStylePack,
@@ -303,7 +303,7 @@ impl MarkdownStyleRegistry {
         })
     }
 
-    /// 返回指定用户样式包的真实磁盘加载路径（内置或内存注册包返回 `None`）。
+    /// Returns the actual disk path to the specified user's style package (returns `None` for built-in or memory-registered packages).
     #[must_use]
     pub fn source_path(&self, id: &str) -> Option<&Path> {
         self.entries
@@ -311,7 +311,7 @@ impl MarkdownStyleRegistry {
             .and_then(|entry| entry.source_path.as_deref())
     }
 
-    /// 按精确 ID 将指定样式包导出为格式化 JSON 文本（从不回退到激活样式）。
+    /// Export the specified style package as formatted JSON text based on the exact ID (never revert to the active style).
     pub fn export_pack_json(&self, id: &str) -> Result<String, PackError> {
         let entry = self
             .entries
@@ -320,7 +320,7 @@ impl MarkdownStyleRegistry {
         entry.pack.to_json_pretty()
     }
 
-    /// 按 ID 解析最终的 `MarkdownStyleTokens`，自动展开 `extends` 并拦截循环继承。
+    /// Parse the final `MarkdownStyleTokens` based on the ID. Automatically expand `extends` and prevent any circular inheritance.
     pub fn resolve_tokens(&self, id: &str) -> Result<MarkdownStyleTokens, PackError> {
         let mut visiting = Vec::new();
         self.resolve_tokens_inner(id, &mut visiting)
@@ -365,7 +365,7 @@ impl MarkdownStyleRegistry {
         Ok(tokens)
     }
 
-    /// 返回按 ID 稳定排序的所有可用样式包摘要。
+    /// Returns summaries of all available style packages, sorted by ID in a stable order.
     #[must_use]
     pub fn summaries(&self) -> Vec<MarkdownStyleSummary> {
         self.entries
@@ -380,7 +380,7 @@ impl MarkdownStyleRegistry {
             .collect()
     }
 
-    /// 按 ID 查询摘要信息。
+    /// Search for summary information by ID.
     #[must_use]
     pub fn summary(&self, id: &str) -> Option<MarkdownStyleSummary> {
         self.entries.get(id).map(|entry| MarkdownStyleSummary {
@@ -392,13 +392,13 @@ impl MarkdownStyleRegistry {
         })
     }
 
-    /// 判断指定 ID 的样式是否来自用户外置文件覆写（含 `styles/default.{json,toml}`）。
+    /// Determine whether the style with the specified ID was modified by the user using an external file (including `styles/default.{json,toml}`).
     #[must_use]
     pub fn is_user_override(&self, id: &str) -> bool {
         self.entries.get(id).is_some_and(|entry| !entry.is_builtin)
     }
 
-    /// 返回最近一次扫描用户目录时记录的非致命诊断列表。
+    /// Returns the list of non-fatal diagnostics recorded during the last scan of the user directory.
     #[must_use]
     pub fn diagnostics(&self) -> &[PackLoadDiagnostic] {
         &self.diagnostics

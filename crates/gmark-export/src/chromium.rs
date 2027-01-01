@@ -28,7 +28,7 @@ use crate::{
 
 const VIEWPORT_WIDTH: u32 = 1280;
 const VIEWPORT_HEIGHT: u32 = 1600;
-/// PNG 导出默认使用 2.0 HiDPI 缩放比例，与 Typst 渲染输出清晰度对齐（BUG-044）。
+/// PNG export uses a 2.0 HiDPI scale factor by default, matching Typst render output sharpness (BUG-044).
 const DEFAULT_PNG_DEVICE_SCALE_FACTOR: f64 = 2.0;
 const CHROMIUM_TIMEOUT: Duration = Duration::from_secs(45);
 
@@ -143,7 +143,7 @@ pub fn render_png(
     )
 }
 
-/// 取消与超时只中断生成步骤；进程与临时目录收尾完成后再返回，避免 Windows 文件锁残留。
+/// Cancellation and timeouts interrupt only the generation step; process and temp-dir teardown finish before returning, avoiding leftover Windows file locks.
 pub fn render_png_cancellable<C: ExportCancellation + ?Sized>(
     markdown: &str,
     theme: &ExportTheme,
@@ -161,7 +161,7 @@ pub fn render_png_cancellable<C: ExportCancellation + ?Sized>(
     )
 }
 
-/// 携带用户媒体展示与语言选项通过 Chromium 渲染全页 PNG，并对 `base_path` 执行防御性目录归一化。
+/// Render a full-page PNG via Chromium honoring user media-display and language options, with defensive directory normalization of `base_path`.
 pub fn render_png_cancellable_with_options<C: ExportCancellation + ?Sized>(
     markdown: &str,
     theme: &ExportTheme,
@@ -193,7 +193,7 @@ pub fn render_pdf(
     )
 }
 
-/// PDF 与 PNG 共用有界取消与收尾策略，保证打印失败不会遗留浏览器配置目录。
+/// PDF and PNG share the bounded cancellation/teardown policy so failed prints never leave browser profile directories behind.
 pub fn render_pdf_cancellable<C: ExportCancellation + ?Sized>(
     markdown: &str,
     theme: &ExportTheme,
@@ -211,7 +211,7 @@ pub fn render_pdf_cancellable<C: ExportCancellation + ?Sized>(
     )
 }
 
-/// 携带用户媒体展示与语言选项通过 Chromium 打印 PDF，并对 `base_path` 执行防御性目录归一化。
+/// Print a PDF via Chromium honoring user media-display and language options, with defensive directory normalization of `base_path`.
 pub fn render_pdf_cancellable_with_options<C: ExportCancellation + ?Sized>(
     markdown: &str,
     theme: &ExportTheme,
@@ -234,7 +234,7 @@ pub fn png_screenshot_params() -> ScreenshotParams {
         .build()
 }
 
-/// Chromium 截图设备指标参数；默认使用 2.0 HiDPI 缩放避免高分屏导出发糊（BUG-044）。
+/// Chromium screenshot device metrics; a 2.0 HiDPI default scale avoids blurry exports on high-DPI screens (BUG-044).
 pub fn png_device_metrics_params(scale_factor: f64) -> SetDeviceMetricsOverrideParams {
     let safe_scale = if scale_factor.is_finite() {
         scale_factor.clamp(0.5, 4.0)
@@ -272,7 +272,7 @@ pub fn file_url_from_path(path: &Path) -> anyhow::Result<url::Url> {
         .map_err(|_| anyhow!("failed to convert '{}' to a file URL", path.display()))
 }
 
-/// 临时文件先取得所有权以保证浏览器先释放；截图使用最小视口高度，让全页尺寸取自正文而非窗口留白。
+/// Own the temp file first so the browser releases it first; screenshots use a minimal viewport height so full-page size comes from content, not window padding.
 async fn render_png_async(
     request: &ExportRequest<'_>,
     cancelled: &dyn ExportCancellation,
@@ -320,7 +320,7 @@ async fn render_png_async(
     result
 }
 
-/// 打印沿用文档的 CSS 分页，并按浏览器、临时文件的释放顺序保留失败与取消后的清理边界。
+/// Printing follows the document's CSS pagination, and teardown ordering of browser then temp file preserves cleanup boundaries on failure and cancellation.
 async fn render_pdf_async(
     request: &ExportRequest<'_>,
     cancelled: &dyn ExportCancellation,
@@ -365,7 +365,7 @@ async fn render_pdf_async(
     result
 }
 
-/// 只取消可中断的浏览器操作，不丢弃拥有进程与目录的外层任务，保证每种结果都经过收尾。
+/// Cancel only interruptible browser operations; never abandon the outer task owning the process and directories, so every outcome goes through teardown.
 async fn cancellable_browser_work<T, C: ExportCancellation + ?Sized>(
     work: impl Future<Output = anyhow::Result<T>>,
     cancelled: &C,
@@ -379,7 +379,7 @@ async fn cancellable_browser_work<T, C: ExportCancellation + ?Sized>(
     }
 }
 
-/// CDP 关闭不代表进程已退出；有限等待后强制收尾，再结束 handler，避免 Windows 文件锁残留。
+/// CDP shutdown does not mean the process exited; wait a bounded time, force teardown, then finish the handler to avoid leftover Windows file locks.
 async fn shutdown_export_browser(browser: &mut Browser, handler: tokio::task::JoinHandle<()>) {
     let closed = tokio::time::timeout(Duration::from_secs(2), async {
         browser.close().await?;
@@ -394,7 +394,7 @@ async fn shutdown_export_browser(browser: &mut Browser, handler: tokio::task::Jo
     let _ = handler.await;
 }
 
-/// 进程级复用单一 Tokio 运行时，避免每次浏览器导出反复创建和销毁线程池。
+/// Reuse a single process-wide Tokio runtime instead of recreating and destroying thread pools on every browser export.
 fn shared_export_runtime(
     error_context: &'static str,
 ) -> anyhow::Result<&'static tokio::runtime::Runtime> {
@@ -419,7 +419,7 @@ fn export_runtime(
         .context(error_context)
 }
 
-/// 每次启动显式选定可执行文件和独立配置目录，避免重试复用失败进程的用户数据。
+/// Each launch explicitly selects the executable and an isolated profile directory, so retries never reuse a failed process's user data.
 fn browser_config(temp: &ChromiumTempFiles, executable: &Path) -> anyhow::Result<BrowserConfig> {
     BrowserConfig::builder()
         .new_headless_mode()
@@ -430,7 +430,7 @@ fn browser_config(temp: &ChromiumTempFiles, executable: &Path) -> anyhow::Result
         .map_err(|error| anyhow!("failed to build Chromium browser config: {error}"))
 }
 
-/// 保留 CHROME 和 SDK 自动探测结果的优先级；Windows 标准安装位置补充可恢复的备选浏览器。
+/// Keep CHROME and SDK auto-detection priority; standard Windows install locations supply recoverable fallback browsers.
 fn browser_executables() -> anyhow::Result<Vec<PathBuf>> {
     let candidates = default_executable(DetectionOptions::default())
         .ok()
@@ -464,7 +464,7 @@ fn browser_executables() -> anyhow::Result<Vec<PathBuf>> {
     Ok(candidates)
 }
 
-/// 首选浏览器可能在提供调试地址前退出；逐个尝试本地备选，并用全新的临时目录隔离不同浏览器。
+/// The preferred browser may exit before exposing a debug address; try local fallbacks one by one, isolating each browser in a fresh temp directory.
 async fn launch_export_browser<C: ExportCancellation + ?Sized>(
     html: &str,
     export_kind: &str,
@@ -539,7 +539,7 @@ impl ChromiumTempFiles {
         })
     }
 
-    /// 浏览器子进程的文件锁可能稍晚释放；仅重试本次 UUID 目录，失败进入日志且不无限等待。
+    /// Browser child-process file locks may release late; retry only this run's UUID directory, log failures, and never wait indefinitely.
     async fn cleanup(&self) {
         let _ = fs::remove_file(&self.html_path);
         for attempt in 0..10 {

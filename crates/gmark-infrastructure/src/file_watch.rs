@@ -193,7 +193,7 @@ fn global_watch_hub() -> &'static Arc<WatchHub> {
     HUB.get_or_init(|| Arc::new(WatchHub::new()))
 }
 
-/// Drop 时仅移除订阅并在目录引用归零时发送非阻塞 unwatch，不在调用方线程等待 tick。
+/// On Drop, only remove the subscription and send a non-blocking unwatch when the directory refcount hits zero; never wait for a tick on the caller's thread.
 pub struct FileWatchGuard {
     hub: Arc<WatchHub>,
     id: u64,

@@ -1,14 +1,14 @@
 // @author kongweiguang
 
-//! Mermaid 图论类图表（ER / State / Class / Flowchart / GitGraph）布局规整与 SVG 后处理辅助。
+//! Layout normalization and SVG post-processing helpers for Mermaid graph-type diagrams (ER / State / Class / Flowchart / GitGraph).
 
 use std::collections::HashMap;
 
 use mermaid_rs_renderer::layout::DiagramData;
 use mermaid_rs_renderer::{DiagramKind, Layout, LayoutConfig, Theme};
 
-/// 修复 `mermaid-rs-renderer` 的 `render_er_node` 在实体无属性时输出两个同坐标、同尺寸 `<rect>`
-/// 且后一个无 `stroke` 盖住外框描边的缺陷：合并为单个保留表头底色与完整外框描边的 `<rect>`。
+/// Fix `mermaid-rs-renderer`'s `render_er_node` emitting two same-position, same-size `<rect>`s for attributeless entities,
+/// the later one lacking `stroke` and covering the border: merge them into a single `<rect>` keeping the header fill and the full border stroke.
 pub(super) fn fix_er_header_overpaint(svg: &str) -> String {
     let mut out = String::with_capacity(svg.len());
     let mut cursor = 0;
@@ -42,8 +42,8 @@ pub(super) fn fix_er_header_overpaint(svg: &str) -> String {
     out
 }
 
-/// 精确对齐 `render_er_node` 的行高模型，消除 `shape_size` 把 `---` 分隔符和大 `node_padding_y`
-/// 重复计入 ER 实体高度造成的底部大片空白，同时按垂直层级同步收紧下游实体、连线与画布总高度。
+/// Mirror `render_er_node`'s row-height model exactly, eliminating the large bottom whitespace caused by `shape_size` double-counting `---` separators and large `node_padding_y`,
+/// while tightening downstream entities, connectors, and total canvas height per vertical level in sync.
 pub(super) fn normalize_er_entity_heights(
     layout: &mut Layout,
     theme: &Theme,
@@ -232,7 +232,7 @@ pub(super) fn normalize_er_entity_heights(
     layout.height = (new_max_bottom + bottom_margin).max(1.0);
 }
 
-/// 规整图论类图表的边路径与标签锚点。
+/// Normalize edge paths and label anchors of graph-type diagrams.
 pub(super) fn normalize_graph_edge_labels(
     layout: &mut Layout,
     theme: &Theme,
@@ -550,7 +550,7 @@ fn straighten_coaxial_label_detours(layout: &mut Layout) {
     }
 }
 
-/// 修正横向 GitGraph 中分叉点（如 `init`）斜置提交标签直接压在向下垂直分支线上的视觉冲突。
+/// Fix the visual conflict in horizontal GitGraph where an angled commit label at a fork point (e.g. `init`) sits directly on the downward vertical branch line.
 pub(super) fn normalize_gitgraph_commit_labels(
     gitgraph: &mut mermaid_rs_renderer::layout::GitGraphLayout,
 ) {
@@ -595,7 +595,7 @@ pub(super) fn normalize_gitgraph_commit_labels(
     }
 }
 
-/// 抛光边标签底框 `<rect data-edge-id=...>`：统一 4px 圆角、提升可见底框不透明度避免连线透底发脏。
+/// Polish edge-label backing boxes `<rect data-edge-id=...>`: unify 4px corner radius and raise backing opacity so connectors cannot dirty them through.
 pub(super) fn polish_edge_label_rects(svg: &str) -> String {
     let mut out = String::with_capacity(svg.len());
     let mut cursor = 0;

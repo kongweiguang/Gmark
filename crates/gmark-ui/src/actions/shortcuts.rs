@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 返回当前编译目标对应的 GPUI `OperatingSystem`，供动态快捷键解析与格式化使用。
+/// Return to the corresponding GPUI `OperatingSystem` of the current compilation target for dynamic shortcut parsing and formatting purposes.
 pub fn host_operating_system() -> gpui::OperatingSystem {
     ShortcutPlatform::current().operating_system()
 }
@@ -38,8 +38,8 @@ pub fn format_shortcut_for_display(raw: &str) -> String {
     format_shortcut_for_platform(raw, ShortcutPlatform::current())
 }
 
-/// 按指定目标平台规范格式化快捷键展示文案：
-/// - macOS：遵循 Apple HIG 紧凑符号顺序 `⌃⌥⇧⌘` + 键名；
+/// Format the shortcut descriptions according to the specifications of the specified target platform:
+/// - MacOS: Adheres to Apple's HIG guidelines for compact symbol ordering – `⌃⌥⇧⌘` + key name.
 /// - Windows：`Ctrl+Alt+Shift+Win+Key`；
 /// - Linux：`Ctrl+Alt+Shift+Super+Key`。
 #[must_use]
@@ -156,7 +156,7 @@ fn display_shortcut_key(key: &str) -> String {
     }
 }
 
-/// 只实例化当前系统的默认键，避免冲突检测和运行时绑定混入另一平台组合。
+/// Only the default keys of the current system are instantiated, to avoid conflicts and runtime bindings that could be mixed with those from other platforms.
 fn default_keys(definition: ShortcutDefinition) -> Vec<String> {
     definition
         .default_keys
@@ -273,7 +273,7 @@ pub fn resolved_shortcut_keys(
         .unwrap_or_else(|| default_keys(*definition))
 }
 
-/// 按指定目标平台解析命令的快捷键列表：本机平台优先包含用户自定义覆盖，跨平台预览返回该平台内置默认键位。
+/// List of shortcut keys for parsing commands on the specified target platform: The local platform is given priority, including user-defined overwrites. Cross-platform preview uses the default key combinations built into that platform.
 #[must_use]
 pub fn resolved_shortcut_keys_for_platform(
     config: &BTreeMap<String, Vec<String>>,
@@ -318,7 +318,7 @@ pub fn shortcut_conflict_for(
     None
 }
 
-/// 将可配置命令转换为动态 `Box<dyn gpui::Action>`，供 `KeyBinding::load` 绑定用户或默认按键。
+/// Convert the configurable commands into dynamic `Box<dyn gpui::Action>` values, which can be used to bind them to specific users or default keys.
 fn boxed_action_for(command: ShortcutCommand) -> Box<dyn gpui::Action> {
     match command {
         ShortcutCommand::Newline => Box::new(Newline),
@@ -457,19 +457,19 @@ fn key_binding_for(
     .ok()
 }
 
-/// Typst 源码位置同步到预览的全局默认快捷键（独立于 `ShortcutCommand` 以保持穷举匹配稳定）。
+/// The global default shortcut for synchronizing the source code location with the preview is set using Typst (independent of `ShortcutCommand` to maintain stable exhaustive matching).
 const TYPST_JUMP_TO_PREVIEW_DEFAULTS: ShortcutDefaults =
     ShortcutDefaults::platform(&["ctrl-alt-j"], &["cmd-alt-j"]);
 
-/// 返回指定平台上 Typst「跳转到预览」的默认快捷键列表。
+/// Return to the default shortcut list for "Jump to Preview" in Typst on the specified platform.
 #[must_use]
 pub fn typst_jump_to_preview_default_keys(platform: ShortcutPlatform) -> &'static [&'static str] {
     TYPST_JUMP_TO_PREVIEW_DEFAULTS.for_platform(platform)
 }
 
-/// 返回当前平台下 Typst「跳转到预览」快捷键的用户展示文案。
+/// Return to the user display text for the Typst "Jump to Preview" shortcut on the current platform.
 ///
-/// 与 [`resolved_keybindings`] 共享同一默认常量，避免菜单、命令面板与实际绑定出现漂移。
+/// Share the same default constants with [`resolved_keybindings`] to prevent any discrepancies between the menu/command panels and the actual implementations.
 #[must_use]
 pub fn typst_jump_to_preview_shortcut_display() -> String {
     TYPST_JUMP_TO_PREVIEW_DEFAULTS
@@ -534,7 +534,7 @@ pub fn install_keybindings(cx: &mut App, config: &BTreeMap<String, Vec<String>>)
     cx.bind_keys(resolved_keybindings(config, cx));
     #[cfg(target_os = "macos")]
     {
-        // macOS 系统标准应用与窗口快捷键：始终与原生菜单栏保持一致，不挤占跨平台可编辑快捷键表。
+        // Standard application and window shortcuts in the macOS system: Always consistent with the native menu bar, without occupying the cross-platform editable shortcut list.
         cx.bind_keys([
             KeyBinding::new("cmd-h", HideApplication, None),
             KeyBinding::new("cmd-alt-h", HideOtherApplications, None),

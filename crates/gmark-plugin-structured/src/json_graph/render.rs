@@ -264,8 +264,8 @@ fn render_edges_canvas(
                 px(camera_y + edge.to_y * zoom),
             );
             let branch = branch_by_index.get(&edge.to_index).copied().flatten();
-            // 桶 0 表示默认边色，桶 1..=4 对应 JsonGraphPalette::branch_accents[0..4]，
-            // 按色桶合批构建 PathBuilder，避免每条可见边一次 GPU draw call。
+            // Bucket 0 is the default edge color; buckets 1..=4 correspond to JsonGraphPalette::branch_accents[0..4],
+            // building PathBuilders batched by color bucket, avoiding one GPU draw call per visible edge.
             let bucket = match branch {
                 Some(index) => 1 + (index % palette.branch_accents.len()),
                 None => 0,

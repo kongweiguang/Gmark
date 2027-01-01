@@ -1,18 +1,18 @@
 // @author kongweiguang
 
-//! 窗口级唯一缩放拖拽所有权协调器（`ResizeDragCoordinator`）。
+//! Window-level unique scaling, drag-and-drop ownership coordinator (`ResizeDragCoordinator`).
 //!
-//! 设计不变量：
-//! - 每个 `WindowId` 同一时刻最多只有一个活动缩放事务（覆盖工作台侧栏、窗格拆分与插件内嵌分屏）；
-//! - 发起新拖拽时**先移除旧槽位再调用其取消回调**，杜绝 `Global`/实体重入借用 panic；
-//! - Escape 拦截器按 `(WindowId, ResizeDragToken)` 精确作用域限定，跨窗口或过期回调绝不误取消新拖拽；
-//! - 无须宿主预先注册 Global，首次调用自动懒初始化，便于插件视图与无头单测直接使用。
+//! Designing invariantes:
+//! - For each `WindowId`, there can be at most one active scaling transaction at any given time (overwriting the workbench sidebar, pane splitting, and plugin-inlaid split pane).
+//! - When initiating a new drag, **first remove the old slot and then call its cancel callback** to prevent panics due to `Global`/reentrancy issues.
+//! - The Escape interceptor is precisely limited by the `(WindowId, ResizeDragToken)` scope. It will never mistakenly cancel a new drag across windows or after the callback period has expired.
+//! - There is no need for the host to register Global in advance. The initialization is done automatically on the first call, making it easy to use in plugin views and headless unit tests.
 
 use std::collections::HashMap;
 
 use gpui::{App, BorrowAppContext as _, Global, Subscription, Window, WindowId};
 
-/// 单次缩放拖拽事务的全局唯一单调令牌。
+/// A globally unique and monotonous token for each drag-and-drop transaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ResizeDragToken(u64);
 
@@ -22,7 +22,7 @@ struct ActiveWindowResize {
     _escape_subscription: Subscription,
 }
 
-/// 窗口级缩放拖拽所有权表，作为 GPUI `Global` 在进程内唯一存在。
+/// The window-level zoom drag ownership table exists uniquely within the process as GPUI `Global`.
 #[derive(Default)]
 pub struct ResizeDragCoordinator {
     next_token: u64,
@@ -38,9 +38,9 @@ impl ResizeDragCoordinator {
         }
     }
 
-    /// 为 `window` 获取唯一的缩放拖拽所有权并安装仅对该 `(WindowId, token)` 生效的 Escape 拦截器。
+    /// Obtain a unique drag-and-drop ownership for `window` and install an Escape interceptor that is only effective for `(WindowId, token)`.
     ///
-    /// 若同一窗口已有活动拖拽（无论属于工作台还是任意插件分屏），会先释放旧所有权再调用其 `on_cancel`。
+    /// If the same window already has an active drag (whether it belongs to the workbench or any plugin split pane), the old ownership will be released first, and then its `on_cancel` will be called.
     pub fn begin(
         window: &Window,
         cx: &mut App,
@@ -87,15 +87,15 @@ impl ResizeDragCoordinator {
         token
     }
 
-    /// 结束指定的拖拽事务（提交或主动取消）；仅当 `token` 仍是该窗口当前所有者时释放 Escape 拦截器。
+    /// End the specified drag operation (submit or actively cancel); release the Escape interceptor only when `token` is still the current owner of the window.
     pub fn end(window_id: WindowId, token: ResizeDragToken, cx: &mut App) -> bool {
         let entry = Self::take_if_matching(window_id, token, cx);
         entry.is_some()
     }
 
-    /// 取消 `window_id` 上当前的活动缩放拖拽并执行其 `on_cancel` 回调。
+    /// Cancel the current activity scaling drag on `window_id`, and execute its `on_cancel` callback.
     ///
-    /// 用于窗口失活（Alt+Tab）、模态打开、切换/关闭标签等场景。
+    /// Used in scenarios such as window switching (Alt+Tab), modal opening, and switching between tabs on.
     pub fn cancel_window(window_id: WindowId, cx: &mut App) -> bool {
         let entry = cx
             .try_global::<Self>()
@@ -111,7 +111,7 @@ impl ResizeDragCoordinator {
         }
     }
 
-    /// 查询指定 `(window_id, token)` 当前是否仍持有拖拽所有权。
+    /// Query whether the current owner of the drag operation still holds the ownership for `(window_id, token)`.
     #[must_use]
     pub fn is_active(window_id: WindowId, token: ResizeDragToken, cx: &App) -> bool {
         cx.try_global::<Self>()

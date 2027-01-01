@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 3.3 返工回归：Source 插件编辑门禁与绑定写盘后的冲突/恢复清理。
+//! 3.3 Regression: The Source plugin is used to edit conflicts or restore cleanups after gate settings are updated and bound to the disk.
 
 use crate::common;
 
@@ -15,7 +15,7 @@ use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory, SourceSurfaceV
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use tempfile::TempDir;
 
-/// 等待 Source 恢复工作线程真实落盘日志，避免用固定延时掩盖恢复状态。
+/// Wait for the Source to resume working on persisting to disk, to avoid masking the recovery status with a fixed delay.
 fn wait_for_journal(surface: &Entity<SourceSurfaceView>, vcx: &VisualTestContext) -> PathBuf {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
@@ -33,7 +33,7 @@ fn wait_for_journal(surface: &Entity<SourceSurfaceView>, vcx: &VisualTestContext
     }
 }
 
-/// Source 视图必须拒绝只读/编码锁定编辑，并在绑定写盘后清除冲突和恢复日志。
+/// The Source view must refuse any read-only/coding-related locks during editing. After binding to disk writing, any conflicts should be resolved, and logs should be restored.
 #[gpui::test]
 fn source_edit_block_and_bound_save_cleanup(cx: &mut TestAppContext) {
     common::init_test_app(cx);

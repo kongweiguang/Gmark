@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 设置下拉框与文件阈值的真实键鼠交互回归。
+//! Real keyboard/mouse interaction regressions for settings dropdowns and the file threshold.
 
 use gmark_config::{AppPreferences, FormatDefaultModes, ThemeAppearance, ThemePalette};
 use gmark_plugin_settings::{SettingsHostHooks, SettingsSection, SettingsView};
@@ -14,7 +14,7 @@ use gpui::{TestAppContext, VisualTestContext, px, size};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// 使用隔离初始化避免依赖用户当前主题和语言。
+/// Uses isolated initialization to avoid depending on the user's current theme and language.
 fn init_globals(cx: &mut TestAppContext, language_id: &str) {
     cx.update(|cx| {
         I18nManager::init_with_language_id(cx, language_id);
@@ -25,7 +25,7 @@ fn init_globals(cx: &mut TestAppContext, language_id: &str) {
     });
 }
 
-/// 桌面快捷键先转换为动作，必须与无键位表时的按键回退一样关闭下拉框。
+/// Desktop shortcuts convert to actions first and must close the dropdown the same as the key fallback without a keymap.
 #[gpui::test]
 async fn dismiss_action_closes_the_open_dropdown(cx: &mut TestAppContext) {
     init_globals(cx, "zh-CN");
@@ -67,7 +67,7 @@ async fn dismiss_action_closes_the_open_dropdown(cx: &mut TestAppContext) {
     );
 }
 
-/// 短选项应与触发器齐边，且菜单不会穿过设置行所在分组的右边界。
+/// Short options should align with the trigger edge, and the menu must not cross the right boundary of the settings row's group.
 #[gpui::test]
 async fn short_dropdown_stays_inside_the_settings_group(cx: &mut TestAppContext) {
     init_globals(cx, "zh-CN");
@@ -101,7 +101,7 @@ async fn short_dropdown_stays_inside_the_settings_group(cx: &mut TestAppContext)
     assert!((panel.size.width - trigger.size.width).abs() <= px(1.0));
 }
 
-/// 长选项可以向左扩展，但仍需与触发器右缘对齐并受视口宽度约束。
+/// Long options may extend leftward, but must still align with the trigger's right edge and be constrained by viewport width.
 #[gpui::test]
 async fn long_dropdown_expands_left_from_the_trigger(cx: &mut TestAppContext) {
     init_globals(cx, "en-US");
@@ -147,7 +147,7 @@ async fn long_dropdown_expands_left_from_the_trigger(cx: &mut TestAppContext) {
     assert!(panel.left() >= px(8.0));
 }
 
-/// 指针和键盘使用同一个候选游标，悬停后回车应选择指针所在的行。
+/// Pointer and keyboard share one candidate cursor; pressing Enter after hovering must select the row under the pointer.
 #[gpui::test]
 async fn hovering_an_option_moves_the_keyboard_selection(cx: &mut TestAppContext) {
     init_globals(cx, "zh-CN");
@@ -183,7 +183,7 @@ async fn hovering_an_option_moves_the_keyboard_selection(cx: &mut TestAppContext
         .expect("hovered option selected");
 }
 
-/// 视口尺寸变化后旧锚点立即失效，关闭菜单以免留下悬空遮罩。
+/// After a viewport resize the old anchor invalidates immediately; close the menu to avoid a dangling mask.
 #[gpui::test]
 async fn resizing_the_viewport_dismisses_the_open_dropdown(cx: &mut TestAppContext) {
     init_globals(cx, "zh-CN");
@@ -221,7 +221,7 @@ async fn resizing_the_viewport_dismisses_the_open_dropdown(cx: &mut TestAppConte
     assert!(visual.debug_bounds("settings-select-backdrop").is_none());
 }
 
-/// 验证浮层真实鼠标命中与关闭流程，避免只测试设置状态而漏掉遮罩穿透。
+/// Verifies real mouse hit-testing and the close flow of the overlay, avoiding tests of settings state alone that would miss mask click-through.
 #[gpui::test]
 async fn dropdown_clicks_select_close_and_isolate_backdrop(cx: &mut TestAppContext) {
     init_globals(cx, "en-US");
@@ -269,7 +269,7 @@ async fn dropdown_clicks_select_close_and_isolate_backdrop(cx: &mut TestAppConte
             assert_eq!(view.preferences().default_view_modes.json, "source");
         })
         .expect("read selected state");
-    // 键盘从已聚焦的触发器打开并移动到下一项。
+    // Keyboard opens from the focused trigger and moves to the next item.
     visual.simulate_keystrokes("space down enter");
     visual.update(|window, cx| window.draw(cx).clear(cx));
     handle
@@ -332,7 +332,7 @@ async fn dropdown_clicks_select_close_and_isolate_backdrop(cx: &mut TestAppConte
     );
 }
 
-/// 文件模式行在窄内容区仍保持控件同列，避免标签挤出视口。
+/// File mode rows keep controls in the same column even in a narrow content area, avoiding labels being pushed out of the viewport.
 #[gpui::test]
 async fn file_mode_rows_remain_aligned_in_a_narrow_window(cx: &mut TestAppContext) {
     init_globals(cx, "zh-CN");
@@ -392,7 +392,7 @@ async fn file_mode_rows_remain_aligned_in_a_narrow_window(cx: &mut TestAppContex
     }
 }
 
-/// 提交与失焦纠正非法值，预设操作后文本和偏好不能再次相互覆盖。
+/// Commit and focus-loss correct invalid values; after preset operations, text and preferences must not overwrite each other again.
 #[gpui::test]
 async fn resident_threshold_input_clamps_restores_and_tracks_presets(cx: &mut TestAppContext) {
     init_globals(cx, "en-US");
@@ -462,7 +462,7 @@ async fn resident_threshold_input_clamps_restores_and_tracks_presets(cx: &mut Te
         .expect("preset remains after submit");
 }
 
-/// 搜索结果必须同时定位到分区并显示相应设置，防止索引与过滤条件脱节。
+/// Search results must both locate the section and show the corresponding setting, preventing the index from drifting out of sync with filtering.
 #[gpui::test]
 async fn localized_setting_labels_search_to_visible_controls(cx: &mut TestAppContext) {
     init_globals(cx, "zh-CN");
@@ -516,7 +516,7 @@ async fn localized_setting_labels_search_to_visible_controls(cx: &mut TestAppCon
     }
 }
 
-/// 导入语言包超过视口时，方向键移动必须把当前候选滚入可见区域。
+/// When the imported language pack list exceeds the viewport, arrow-key movement must scroll the current candidate into view.
 #[gpui::test]
 async fn keyboard_scrolls_to_language_in_long_catalog(cx: &mut TestAppContext) {
     init_globals(cx, "en-US");

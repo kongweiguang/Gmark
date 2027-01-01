@@ -29,7 +29,7 @@ use crate::shared_doc::build_session_for_path;
 
 use super::{SourceSurfaceEvent, SourceSurfaceView};
 
-/// 区分普通保存、另存为与外部冲突强制覆盖磁盘的持久化模式。
+/// There are different persistence modes: normal saving, saving as, and overwrite, which can handle conflicts with external operations and force disk overwriting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceSaveMode {
     Normal,
@@ -37,14 +37,14 @@ pub enum SourceSaveMode {
     ForceOverwrite,
 }
 
-/// 同步与异步保存共用的预检快照载荷。
+/// Synchronize and async save the shared pre-check snapshot payload.
 struct PreparedSaveFlight {
     snapshot: DocumentSaveSnapshot,
     skip_identity_check: bool,
     formatted_before_save: bool,
 }
 
-/// 异步保存完成后的后置 UI 反馈开关。
+/// The post-processing UI feedback switch after async saving is completed.
 pub(super) struct SaveNoticeOptions {
     pub emit_title_changed: bool,
     pub emit_saved_notice: bool,
@@ -55,7 +55,7 @@ enum SaveBgFailure {
     Controller(String),
 }
 
-/// 在调用线程上执行目录创建与原子写盘；异步保存通过 `background_spawn` 脱离 UI 线程调用。
+/// Execute directory creation and atomic writing to the disk on the calling thread; async saving is performed by calling through `background_spawn` outside of the UI thread.
 fn persist_save_snapshot_blocking(
     snapshot: &DocumentSaveSnapshot,
     target_path: &Path,
@@ -78,10 +78,12 @@ fn persist_save_snapshot_blocking(
     }
 }
 
-/// 保存因磁盘身份变化转入外部冲突流程时向上返回的强类型错误。
+/// A strong-type error is returned when saving data, due to changes in the disk's status, which triggers an external conflict process.
 ///
-/// 冲突警告与恢复弹窗由外部冲突流程唯一排入；保留该类型和原始 `SourceChanged`
-/// 根因，供普通保存命令按类型识别已接管反馈，而不是比较文案或吞掉错误。
+/// Conflict warnings and recovery notifications are only displayed through external conflict
+/// processes. This type of notification, along with the original cause of the `SourceChanged`, is
+/// retained for easy identification by regular save commands. This allows users to identify issues
+/// by type, rather than comparing error messages or ignoring them altogether.
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub(super) struct SourceSaveConflictError {
@@ -91,7 +93,7 @@ pub(super) struct SourceSaveConflictError {
 }
 
 impl SourceSaveConflictError {
-    /// 构造携带本地化提示的冲突错误，并固定保留 `SourceChanged` 作为类型化根因。
+    /// A conflict error is created, carrying localization messages. The value `SourceChanged` is used to represent the root cause of the issue.
     fn source_changed(message: String) -> Self {
         Self {
             message,
@@ -197,7 +199,7 @@ impl SourceSurfaceView {
         self.execute_save_with_mode(target_path, convert_to_utf8, mode, cx)
     }
 
-    /// 执行保存前门禁检查、可选 UTF-8 转换与保存前格式化，并向控制器申请不可变保存快照。
+    /// Before saving, perform a gate check, optionally perform UTF-8 conversion and formatting, and request the controller to create an immutable save snapshot.
     fn prepare_save_flight(
         &mut self,
         target_path: &Path,
@@ -248,7 +250,7 @@ impl SourceSurfaceView {
         })
     }
 
-    /// 统一处理写盘失败状态回收、格式化回滚与外部冲突分类。
+    /// Unify the processing of reclaiming, formatting, rolling back, and dealing with external conflicts in cases where write operations fail.
     fn apply_save_write_failure(
         &mut self,
         revision: DocumentRevision,
@@ -260,8 +262,11 @@ impl SourceSurfaceView {
         self.saving = false;
         self.rollback_format_before_save(formatted_before_save, cx);
         if matches!(&error, PagedDocumentError::SourceChanged) {
-            // 磁盘身份变化由外部冲突流程统一排入 Warning 与恢复弹窗，清除顶部原始英文错误条；
-            // 以强类型错误返回失败，避免命令层再追加重复 Error 提示。
+            // Changes in disk identity are uniformly processed as "Warning" or "Recovery"
+            // notifications due to external conflicts. Any original English errors at the top of
+            // the notification list have been removed. Failed operations are reported as "Strong
+            // Type Errors" to prevent duplicate error messages from being displayed at the command
+            // level.
             self.error = None;
             self.handle_external_conflict_detected(cx);
             let warning = i18n::external_conflict_save_warning(cx).to_string();
@@ -276,8 +281,10 @@ impl SourceSurfaceView {
     /// Atomically persists the shared document using an explicit [`SourceSaveMode`].
     /// `ForceOverwrite` skips stale-baseline identity comparison and refreshes `FileIdentity`.
     ///
-    /// 保留同步签名以兼容 `gmark-plugin-sdk::PaneItemHandle` 与同步测试调用；
-    /// UI 命令入口（保存/另存为/覆盖磁盘）统一走 [`Self::execute_save_with_mode_async`] 脱离 UI 线程写盘。
+    /// Retain the synchronized signature to be compatible with `gmark-plugin-sdk::PaneItemHandle`
+    /// and synchronous test calls. The UI commands (save/save as/overwrite disk) are all processed
+    /// through [`Self::execute_save_with_mode_async`], thereby avoiding writing to disk in the UI
+    /// thread.
     pub fn execute_save_with_mode(
         &mut self,
         target_path: &Path,
@@ -319,10 +326,12 @@ impl SourceSurfaceView {
         Ok(())
     }
 
-    /// 将目录创建与原子写盘放到 GPUI 后台执行器上完成，避免大文件保存阻塞 UI 线程。
+    /// The creation of directories and atomic writing to disk are performed on the GPUI backend executor to avoid blocking the UI thread due to large file saves.
     ///
-    /// 任务使用 `detach()` 运行：即使视图在写盘途中关闭，控制器仍会收到 `complete_save`
-    /// 或 `fail_save` 收尾通知，避免保存队列槽位永久卡死；UI 更新则经 `WeakEntity` 安全跳过。
+    /// The task is executed using `detach()`: Even if the view is closed during the writing
+    /// process, the controller will still receive cleanup notifications with `complete_save` or
+    /// `fail_save`, preventing the slot from being permanently blocked. The UI update is safely
+    /// skipped through `WeakEntity`.
     pub(super) fn execute_save_with_mode_async(
         &mut self,
         target_path: PathBuf,
@@ -442,10 +451,12 @@ impl SourceSurfaceView {
         .detach();
     }
 
-    /// 应用共享保存完成到本视图：同步路径、清除外部冲突并完成恢复检查点后置流程。
+    /// Application sharing has been completed and saved in this view. Now, the synchronization process is in progress; any external conflicts will be resolved, and the recovery checkpoint will be finalized.
     ///
-    /// 宿主绑定写盘、常规保存与事件轮询统一复用此入口；必须使用保存完成事件
-    /// 携带的修订，只有与当前修订一致时才清理恢复日志，避免迟到事件误删新编辑。
+    /// The entry for host-bound writing to disk, conventional saving, and event polling is reused
+    /// uniformly. It is necessary to use the revision carried by the save completion event. Only
+    /// when the current revision matches the previous one, the log will be cleared and restored,
+    /// preventing late events from accidentally deleting newly edited content.
     pub fn apply_save_completion(
         &mut self,
         target_path: &Path,
@@ -455,7 +466,7 @@ impl SourceSurfaceView {
         self.finish_save_completion(target_path, None, true, saved_revision, cx);
     }
 
-    /// 供嵌入式 Markdown 视图同步保存后置状态但不重复广播 `Saved`，避免父视图更新期间重入订阅。
+    /// Saves the post-state synchronously for embedded Markdown views, but avoids reentrancy by not broadcasting it repeatedly `Saved`. This prevents reentrancy during updates of parent views.
     pub fn apply_save_completion_silent(
         &mut self,
         target_path: &Path,
@@ -465,7 +476,7 @@ impl SourceSurfaceView {
         self.finish_save_completion(target_path, None, false, saved_revision, cx);
     }
 
-    /// 执行保存后置状态迁移；`fallback_snapshot` 保留常规保存无法重建快照时的既有基线。
+    /// Perform the post-save migration; `fallback_snapshot` retains the existing baseline when regular saving fails and snapshots cannot be recreated.
     fn finish_save_completion(
         &mut self,
         target_path: &Path,
@@ -565,8 +576,10 @@ impl SourceSurfaceView {
                 }
             }
         } else {
-            // 保存后继续编辑时，恢复 worker 必须保留旧日志并继续记录当前修订；
-            // 此处不能清 recovered 标记，也不能用当前脏快照把保存基线向前推进。
+            // When saving and then continuing to edit, the recovery worker must retain the old logs
+            // and continue to record the current revisions. It is not possible to clear the
+            // "recovered" flag, nor can the current dirty snapshot be used to advance the saved
+            // baseline forward.
             self.document_epoch = self.document_epoch.wrapping_add(1);
         }
         self.last_completed_save = Some(completed_key);
@@ -588,7 +601,7 @@ impl SourceSurfaceView {
         }
     }
 
-    /// 处理 Source 普通保存命令：将磁盘写入派发到后台线程，外部冲突与错误通过事件队列统一反馈。
+    /// For the "Source" general save command: Disk writes are distributed to background threads. Any external conflicts or errors are reported through the event queue.
     pub(super) fn handle_save_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.prepare_save(SaveMode::Save) {
             Ok(PreparedSave::Ready {

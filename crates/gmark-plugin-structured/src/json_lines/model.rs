@@ -169,7 +169,7 @@ impl JsonLinesState {
         }
     }
 
-    /// 应用同步或后台解析完成的 JSONL 快照并收窄选中索引。
+    /// Apply a JSONL snapshot produced synchronously or in the background and narrow the selected index.
     pub(crate) fn apply_rebuilt_snapshot(
         &mut self,
         generation: u64,
@@ -189,7 +189,7 @@ impl JsonLinesState {
         }
     }
 
-    /// 应用同步或后台解析产生的 JSONL 错误信息。
+    /// Apply JSONL error information produced synchronously or in the background.
     pub(crate) fn apply_rebuild_error(&mut self, generation: u64, err: String) {
         self.generation = generation;
         self.error = Some(err.into());
@@ -422,10 +422,10 @@ impl JsonLinesState {
         self.edit_session = None;
     }
 
-    /// 构造在文档末尾追加一条空 JSON 对象记录（`{}`）的字节替换事务。
+    /// Construct a byte-replacement transaction that appends an empty JSON object record (`{}`) at the end of the document.
     ///
-    /// 自动处理空文档与末行缺少换行符的边界：末字节非 `\n` 时先补 `\n`，
-    /// 避免新记录与前一行粘连成非法 JSON，保障新建空 JSONL 在 Live 模式下立即可编辑。
+    /// Automatically handles empty documents and missing trailing newlines: if the last byte is not `\n`, inserts `\n` first,
+    /// preventing the new record from merging with the previous line into invalid JSON, so a newly created empty JSONL is immediately editable in Live mode.
     #[must_use]
     pub fn prepare_append_record(document: &SharedSourceDocument) -> PreparedJsonLinesEdit {
         let len = document.len();

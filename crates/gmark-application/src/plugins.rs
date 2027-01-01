@@ -1,9 +1,10 @@
 // @author kongweiguang
 
-//! 声明式文档插件元数据注册表。
+//! Declarative document plugin metadata registry.
 //!
-//! 负责内置与扩展文件类型插件的元数据登记、格式与视图完整性校验以及冲突检测；
-//! 校验失败返回领域错误并保持注册表原子不变。
+//! Handles metadata registration for built-in and extension file-type plugins, format and view
+//! integrity checks, and conflict detection; validation failures return a domain error and leave
+//! the registry atomically unchanged.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -15,9 +16,10 @@ use gmark_document_core::{
 };
 use thiserror::Error;
 
-/// 单个文档插件的声明式元数据契约。
+/// Declarative metadata contract for a single document plugin.
 ///
-/// 文本字段采用 `Cow<'static, str>`，兼顾内置插件零分配与未来外部动态插件运行时注册。
+/// Text fields use `Cow<'static, str>`, balancing zero allocation for built-in plugins with future
+/// runtime registration of external dynamic plugins.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentPluginDescriptor {
     pub id: Cow<'static, str>,
@@ -31,7 +33,7 @@ pub struct DocumentPluginDescriptor {
     pub supports_external_watch: bool,
 }
 
-/// 插件注册表校验错误；覆盖空字段、重复 ID、缺格式/视图声明与格式冲突。
+/// Plugin registry validation errors; covers empty fields, duplicate IDs, missing format/view declarations, and format conflicts.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum PluginRegistryError {
     #[error("plugin id must not be empty")]
@@ -60,7 +62,7 @@ pub enum PluginRegistryError {
     },
 }
 
-/// 声明式文档插件注册表，统一维护插件清单与组合后的 `FormatRegistry`。
+/// Declarative document plugin registry, uniformly maintaining the plugin manifest and the aggregated `FormatRegistry`.
 #[derive(Clone, Debug, Default)]
 pub struct DocumentPluginRegistry {
     plugins: Vec<DocumentPluginDescriptor>,
@@ -68,22 +70,22 @@ pub struct DocumentPluginRegistry {
 }
 
 impl DocumentPluginRegistry {
-    /// 创建空插件注册表，供测试或定制宿主按需装配。
+    /// Creates an empty plugin registry for tests or custom hosts to assemble as needed.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 创建包含 GMark 七大内置文档插件族（Markdown / Typst / Structured / Media / PDF / Source / OpenFailure）的默认注册表。
+    /// Creates the default registry containing GMark's seven built-in document plugin families (Markdown / Typst / Structured / Media / PDF / Source / OpenFailure).
     pub fn builtin_default() -> Self {
         let mut registry = Self::new();
         for descriptor in builtin_plugin_descriptors() {
-            // 内置声明由编译期静态表构造并受单元测试覆盖；即使异常也通过静默跳过以外的显式处理避免 panic。
+            // Built-in declarations come from a compile-time static table covered by unit tests; even on anomalies, handle explicitly rather than silently skipping to avoid panics.
             let _ = registry.register(descriptor);
         }
         registry
     }
 
-    /// 原子校验并注册一个文档插件；任一声明缺失或 ID 冲突都会拒绝本次注册，不留下半成品状态。
+    /// Atomically validates and registers a document plugin; any missing declaration or ID conflict rejects the registration without leaving half-finished state.
     pub fn register(
         &mut self,
         descriptor: DocumentPluginDescriptor,
@@ -134,19 +136,19 @@ impl DocumentPluginRegistry {
         Ok(())
     }
 
-    /// 按插件 ID 查询已注册插件元数据。
+    /// Looks up registered plugin metadata by plugin ID.
     pub fn get(&self, plugin_id: &str) -> Option<&DocumentPluginDescriptor> {
         self.plugins
             .iter()
             .find(|plugin| plugin.id.as_ref() == plugin_id)
     }
 
-    /// 按注册顺序返回全部已注册插件元数据。
+    /// Returns all registered plugin metadata in registration order.
     pub fn all(&self) -> &[DocumentPluginDescriptor] {
         &self.plugins
     }
 
-    /// 查找声明了指定 `FormatId` 的所属插件。
+    /// Finds the plugin declaring the given `FormatId`.
     pub fn plugin_for_format(
         &self,
         format_id: impl AsRef<str>,
@@ -160,7 +162,7 @@ impl DocumentPluginRegistry {
         })
     }
 
-    /// 按文件路径解析高优先级格式描述及其所属插件。
+    /// Resolves the highest-priority format descriptor and its owning plugin from a file path.
     pub fn resolve_by_path(
         &self,
         path: &Path,
@@ -170,7 +172,7 @@ impl DocumentPluginRegistry {
         Some((plugin, format))
     }
 
-    /// 返回由已注册插件聚合生成的 `FormatRegistry`，可直接传入 `OpenRouter`。
+    /// Returns the `FormatRegistry` aggregated from registered plugins, which can be passed directly to `OpenRouter`.
     pub fn format_registry(&self) -> &FormatRegistry {
         &self.formats
     }

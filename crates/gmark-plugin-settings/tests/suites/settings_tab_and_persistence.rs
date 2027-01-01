@@ -1,8 +1,8 @@
 // @author kongweiguang
 
-//! `gmark-plugin-settings` 外部集成与回归测试：
-//! 覆盖单实例复用与会话隔离、8 分区实时搜索、即改即生效 + CAS 防抖单飞自动落盘、
-//! 主题/样式导入导出、恢复默认以及真实 GPUI 渲染不塌陷。
+//! `gmark-plugin-settings` external integration and regression tests:
+//! Covers singleton reuse and session isolation, 8-section live search, instant-apply + CAS debounced single-flight autosave,
+//! theme/style import-export, restore defaults, and real GPUI rendering without collapse.
 
 use std::sync::{
     Arc, Mutex,
@@ -68,7 +68,7 @@ async fn singleton_settings_tab_reuses_instance_and_skips_session_and_split(
         })
         .expect("window should update");
 
-    // 再次触发打开同一 singleton key，必须复用同一标签且不重复新建
+    // Triggering open with the same singleton key again must reuse the same tab without creating a duplicate
     let (second_pane, second_tab) = window
         .update(cx, |wb, window, cx| {
             wb.open_or_focus_singleton_item(
@@ -102,21 +102,21 @@ async fn singleton_settings_tab_reuses_instance_and_skips_session_and_split(
                 CommandDispatchResult::Handled
             );
 
-            // 单实例工具标签禁止拆分复制
+            // Singleton tool tabs forbid split duplication
             assert!(
                 wb.split_focused(PaneSplitDirection::Right, true, None, window, cx)
                     .is_err(),
                 "singleton settings tab must reject split fork"
             );
 
-            // 会话持久化自动跳过 SingletonTool
+            // Session persistence automatically skips SingletonTool
             let session = wb.serialize_session(cx);
             assert!(
                 session.panes.values().all(|pane| pane.tabs.is_empty()),
                 "settings tab must not be persisted into workspace session"
             );
 
-            // 关闭后自动跳过最近关闭标签栈
+            // After closing, it is automatically skipped from the recently-closed tab stack
             let _ = wb.request_close_tab(first_pane, first_tab, window, cx);
             assert!(
                 wb.closed_tabs().is_empty(),
@@ -142,7 +142,7 @@ async fn real_time_search_highlights_matching_sections_across_languages(cx: &mut
 
     window
         .update(cx, |view, _window, cx| {
-            // 搜索动态主题包名称（Nord Dark）应命中 Appearance 分区并自动切换
+            // Searching a dynamic theme pack name (Nord Dark) should hit the Appearance section and auto-switch
             view.set_search_query("nord", cx);
             let counts = view.matching_sections(cx);
             assert!(
@@ -155,7 +155,7 @@ async fn real_time_search_highlights_matching_sections_across_languages(cx: &mut
             );
             assert_eq!(view.active_section(), SettingsSection::Appearance);
 
-            // 搜索媒体中文关键词应命中 MarkdownMedia 分区
+            // Searching media Chinese keywords should hit the MarkdownMedia section
             view.set_search_query("视频", cx);
             let counts = view.matching_sections(cx);
             assert!(
@@ -168,7 +168,7 @@ async fn real_time_search_highlights_matching_sections_across_languages(cx: &mut
             );
             assert_eq!(view.active_section(), SettingsSection::MarkdownMedia);
 
-            // 搜索已注册插件名称应命中 Plugins 分区
+            // Searching a registered plugin name should hit the Plugins section
             view.set_search_query("Structured", cx);
             let counts = view.matching_sections(cx);
             assert!(
@@ -176,7 +176,7 @@ async fn real_time_search_highlights_matching_sections_across_languages(cx: &mut
                 "searching 'Structured' should match Plugins section"
             );
 
-            // 搜索快捷键应命中 Shortcuts 分区
+            // Searching a shortcut should hit the Shortcuts section
             view.set_search_query("save_document", cx);
             let counts = view.matching_sections(cx);
             assert!(
@@ -188,11 +188,11 @@ async fn real_time_search_highlights_matching_sections_across_languages(cx: &mut
                 "searching 'save_document' should match Shortcuts section"
             );
 
-            // 无匹配查询返回空映射
+            // A no-match query returns an empty map
             view.set_search_query("definitely-nonexistent-setting-xyz", cx);
             assert!(view.matching_sections(cx).is_empty());
 
-            // 清除搜索后恢复空白查询
+            // After clearing search, the query returns to blank
             view.clear_search(cx);
             assert!(view.search_query().is_empty());
         })
@@ -229,7 +229,7 @@ async fn immediate_apply_and_cas_debounced_single_flight_persistence(cx: &mut Te
         cx.add_window(|window, cx| SettingsView::new(AppPreferences::default(), hooks, window, cx));
     cx.run_until_parked();
 
-    // 快速连续三次修改：每次立即应用到运行态 ThemeManager，防抖后只落盘最后状态
+    // Three rapid consecutive edits: each applies immediately to the runtime ThemeManager; after debounce only the final state persists
     window
         .update(cx, |view, _window, cx| {
             view.mutate_preferences(|p| p.editor_font_size = 18, cx);
@@ -276,7 +276,7 @@ async fn immediate_apply_and_cas_debounced_single_flight_persistence(cx: &mut Te
         );
     }
 
-    // 模拟落盘失败：应在 save_error 中暴露错误，随后一次新编辑成功后自动清除
+    // Simulate a persist failure: the error should surface in save_error, then auto-clear after a subsequent new edit succeeds
     fail_next.store(true, Ordering::SeqCst);
     window
         .update(cx, |view, _window, cx| {
@@ -371,7 +371,7 @@ async fn theme_and_style_import_export_and_reset_defaults_roundtrip(cx: &mut Tes
 
     window
         .update(cx, |view, _window, cx| {
-            // 导出当前主题与样式
+            // Export the current theme and style
             view.export_active_theme_to_path(&exported_theme, cx)
                 .expect("export theme should succeed");
             view.export_active_style_to_path(&exported_style, cx)
@@ -379,7 +379,7 @@ async fn theme_and_style_import_export_and_reset_defaults_roundtrip(cx: &mut Tes
             assert!(exported_theme.is_file());
             assert!(exported_style.is_file());
 
-            // 导入自定义主题与样式并立即切换生效
+            // Import custom theme and style, switching to them immediately
             let theme_summary = view
                 .import_theme_from_path(&custom_theme_src, &themes_dir, cx)
                 .expect("import theme should succeed");
@@ -400,7 +400,7 @@ async fn theme_and_style_import_export_and_reset_defaults_roundtrip(cx: &mut Tes
             );
             assert_eq!(view.preferences().markdown_style_id, "zen-style");
 
-            // 恢复默认设置应重置全部字段并同步运行态
+            // Restoring default settings should reset all fields and sync runtime state
             view.reset_to_defaults(cx);
             assert_eq!(*view.preferences(), AppPreferences::default());
             assert_eq!(
@@ -448,7 +448,7 @@ async fn settings_view_renders_all_eight_sections_without_input_collapse(cx: &mu
         assert!(root_bounds.size.width >= px(900.0));
     }
 
-    // 验证空窗口不崩：切回深色主题再渲染一次
+    // Verify empty window does not crash: switch back to the dark theme and render once more
     visual.update(|_window, cx| {
         cx.update_global::<ThemeManager, _>(|m, _cx| {
             let _ = m.set_theme_by_id("nord-dark", ThemeAppearance::Dark);

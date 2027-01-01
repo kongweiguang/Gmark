@@ -3,7 +3,7 @@
 use super::*;
 use gmark_typst::{TypstWorldMode, compile_document};
 
-/// 真实编译的隔离与缺包诊断必须分流，普通语法错误不能误判。
+/// The isolation mechanisms and package detection functions provided by the real-time compilation process must be handled separately. Regular syntax errors should not be misdiagnosed.
 #[::core::prelude::v1::test]
 fn recognizes_actual_package_failures_and_ignores_syntax_errors() {
     let dir = tempfile::tempdir().unwrap();

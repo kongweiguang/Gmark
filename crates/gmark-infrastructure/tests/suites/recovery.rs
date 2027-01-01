@@ -142,7 +142,7 @@ fn forced_process_termination_recovers_last_synced_record() {
             .record("one two", selection(7), "rendered")
             .expect("sync last complete recovery record");
 
-        // 模拟进程在下一帧只写入一半时被系统强制终止；析构和清理不会运行。
+        // Simulate the process being force-killed after writing only half of the next frame; destructors and cleanup never run.
         let partial = encode_record(
             RecordKind::Edit,
             &EditRecord {
@@ -245,7 +245,7 @@ fn fingerprint_marks_external_base_change_without_losing_recovery() {
     fs::write(&file, "base").unwrap();
     let mut journal =
         RecoveryJournal::create(temp.path(), Some(file.clone()), "base".to_owned()).unwrap();
-    // 外部改动发生在 2 秒 debounce 的首次 journal 写入前，基线仍必须是打开时版本。
+    // The external change lands before the first journal write of the 2s debounce, so the baseline must still be the at-open version.
     fs::write(&file, "external").unwrap();
     journal.record("edited", selection(6), "rendered").unwrap();
 
@@ -436,7 +436,7 @@ fn recovered_document_round_trips_format_id_and_source_language() {
     assert_eq!(scanned[0].format_id.as_deref(), Some("plain_text"));
     assert_eq!(scanned[0].source_language.as_deref(), Some("rust"));
 
-    // resume -> record -> replay 保持 format_id 与 source_language。
+    // resume -> record -> replay preserves format_id and source_language.
     let mut resumed = RecoveryJournal::resume(&replayed);
     resumed
         .record("fn main() { let x = 1; }", selection(24), "source")
@@ -445,7 +445,7 @@ fn recovered_document_round_trips_format_id_and_source_language() {
     assert_eq!(replayed_after.format_id.as_deref(), Some("plain_text"));
     assert_eq!(replayed_after.source_language.as_deref(), Some("rust"));
 
-    // 老格式 BaseRecord（无 source_language）应反序列化为 None。
+    // Legacy-format BaseRecord (no source_language) must deserialize to None.
     let legacy_path = temp.path().join("legacy_no_lang.journal");
     let legacy_base = BaseRecord {
         document_id: "legacy".to_owned(),

@@ -52,7 +52,7 @@ fn all_builtin_themes() -> [Theme; 10] {
     ]
 }
 
-/// 验证全部 10 套内置主题在常态与高对比度/降透明/降动效下均精准单向同步到 `gpui_kit::component::Theme`。
+/// Verified that all 10 built-in themes can be accurately synchronized in one-way mode to `gpui_kit::component::Theme` under normal conditions as well as when the contrast is high, transparency is reduced, or motion effects are disabled.
 #[gpui::test]
 async fn all_ten_builtin_themes_sync_semantics_and_high_contrast_to_gpui_kit(
     cx: &mut TestAppContext,
@@ -121,7 +121,7 @@ async fn all_ten_builtin_themes_sync_semantics_and_high_contrast_to_gpui_kit(
     });
 }
 
-/// 验证 `init_gpui_kit` 幂等初始化以及 `sync_current_gpui_kit_theme` 跟踪主题和无障碍偏好变更。
+/// Verify that `init_gpui_kit` is an idempotent operation, and that `sync_current_gpui_kit_theme` is used to track theme and accessibility preference changes.
 #[gpui::test]
 async fn init_gpui_kit_is_idempotent_and_tracks_runtime_changes(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -264,7 +264,7 @@ impl Render for KitControlsHarness {
     }
 }
 
-/// 验证 `Button`/`Switch`/`Tooltip`/`PopupMenuSeparator` 在真实 GPUI 窗口下正常布局、点击交互与主题切换。
+/// Verify that `Button`/`Switch`/`Tooltip`/`PopupMenuSeparator` can be laid out properly, interact with the interface, and switch themes in a real GPUI window.
 #[gpui::test]
 async fn kit_backed_controls_render_and_interact_in_real_gpui_window(cx: &mut TestAppContext) {
     let button_clicks = Arc::new(AtomicUsize::new(0));

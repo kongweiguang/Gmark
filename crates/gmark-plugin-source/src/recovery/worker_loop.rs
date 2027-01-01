@@ -42,7 +42,7 @@ enum PendingKind {
         replacement: Option<SourceRecoveryJournal>,
         is_clean_undo: bool,
     },
-    /// 终态丢弃清理；失败时保留命令本身，供修复目录后的再次丢弃或退出重试执行。
+    /// Final states are discarded for cleanup purposes. If there are any failures, the command itself will be retained, allowing for re-disposal or retrying after corrections have been made.
     Discard,
 }
 
@@ -66,8 +66,8 @@ impl PendingJob {
         }
     }
 
-    /// 构造格式/语言重绑任务，在失败重试与队列屏障中保持严格顺序。
-    // 原因: 与 RecoveryJob::RebindFormat 字段一一对应；删除条件: 恢复层统一收敛为 RebindFormatPayload 参数对象。
+    /// The task of re-binding the construction format/language is executed in strict order, alongside any retry mechanisms and queue barriers that may be involved.
+    // Reason: corresponds one-to-one with RecoveryJob::RebindFormat fields; remove when the recovery layer converges onto a RebindFormatPayload parameter object.
     #[allow(clippy::too_many_arguments)]
     fn rebind_format(
         format_id: String,
@@ -297,7 +297,7 @@ impl WorkerContext {
             .map_err(|error| PagedDocumentError::Recovery(error.to_string()))
     }
 
-    /// 判断共享状态是否已进入丢弃终态，用于阻止失败命令越过终态重试。
+    /// Determine whether the shared state has reached the discard phase. This is necessary to prevent failed commands from continuing to retry after reaching this phase.
     fn is_discarded(shared: &Weak<SharedRecoveryState>) -> bool {
         shared.upgrade().is_some_and(|state| state.is_discarded())
     }
@@ -332,7 +332,7 @@ impl WorkerContext {
                 .is_some_and(|highest| revision < highest)
     }
 
-    /// 统一判定失败队列中的任务是否已被弃用终态或更新的清理屏障覆盖。
+    /// Check whether the tasks in the unified judgment failure queue have been abandoned or overwritten by updated cleanup barriers.
     fn is_pending_job_stale(
         kind: &PendingKind,
         discarded: bool,
@@ -352,7 +352,7 @@ impl WorkerContext {
         }
     }
 
-    /// 推进最高接收修订并按顺序执行或排队（失败期间不再逐键放大磁盘 IO）。
+    /// Proceed with the highest priority revisions and execute them in order. If there are failures, the process will wait in a queue until it can continue. (During failure periods, disk I/O operations will not be processed one by one.)
     fn submit_ordered_job(
         &mut self,
         revision: DocumentRevision,

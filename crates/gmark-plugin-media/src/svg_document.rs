@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 原生 SVG 三模式复合视图（`SvgDocumentView`：`Source` / `Split` / `Preview`）。
+//! Native three-mode composite SVG view (`SvgDocumentView`: `Source` / `Split` / `Preview`).
 //!
-//! 关键不变量：
-//! - 单一实体通过内部的 `SourceSurfaceView` 持有唯一一份 `DocumentLease`，右侧实时
-//!   `SvgPreviewView` 通过 `from_borrowed_handle` 共享只读句柄，零额外租约，避免关闭流程租约计数失配；
-//! - `Split` 模式直接复用 `gmark_plugin_sdk::SplitViewHost`（可拖拽分隔线、`[0.1, 0.9]` 全局钳制与分隔线感知最小宽保护）；
-//! - `Source` / `Split` / `Preview` 三态全部在实体内部原地无损切换，无需组合根 `replace_tab_item` 胶水。
+//! Key invariants:
+//! - A single entity holds the one `DocumentLease` via its inner `SourceSurfaceView`; the live
+//!   `SvgPreviewView` on the right shares a read-only handle via `from_borrowed_handle` with zero extra leases, avoiding lease-count mismatch on close;
+//! - `Split` mode directly reuses `gmark_plugin_sdk::SplitViewHost` (draggable divider, global `[0.1, 0.9]` clamp, and divider-aware minimum-width protection);
+//! - All three states (`Source` / `Split` / `Preview`) switch losslessly in place inside the entity, with no composite-root `replace_tab_item` glue.
 
 mod commands;
 mod render;
@@ -32,7 +32,7 @@ use gpui::{
 use crate::actions::MediaHostHooks;
 use crate::svg_view::SvgPreviewView;
 
-/// SVG 文档原生支持的三类视图模式。
+/// The three view modes natively supported by SVG documents.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SvgViewMode {
     Source,
@@ -42,7 +42,7 @@ pub enum SvgViewMode {
 }
 
 impl SvgViewMode {
-    /// 返回用于会话持久化与命令匹配的规范模式字符串。
+    /// Return the canonical mode string used for session persistence and command matching.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -52,7 +52,7 @@ impl SvgViewMode {
         }
     }
 
-    /// 转换为统一跨插件 `DocumentMode`。
+    /// Convert to the unified cross-plugin `DocumentMode`.
     #[must_use]
     pub const fn to_document_mode(self) -> DocumentMode {
         match self {
@@ -62,7 +62,7 @@ impl SvgViewMode {
         }
     }
 
-    /// 从统一 `DocumentMode` 映射为 SVG 模式（`Live` 视为 `Preview`）。
+    /// Map a unified `DocumentMode` to an SVG mode (`Live` is treated as `Preview`).
     #[must_use]
     pub const fn from_document_mode(mode: DocumentMode) -> Self {
         match mode {
@@ -72,7 +72,7 @@ impl SvgViewMode {
         }
     }
 
-    /// 解析来自会话、状态栏或命令的模式字符串（兼容 `"svg-preview"` / `"rendered"`，显式拒绝 `"live"`）。
+    /// Parse a mode string from sessions, status bar, or commands (accepts `"svg-preview"` / `"rendered"`, explicitly rejects `"live"`).
     #[must_use]
     pub fn from_mode_str(raw: &str) -> Option<Self> {
         let trimmed = raw.trim();
@@ -87,7 +87,7 @@ impl SvgViewMode {
         }
     }
 
-    /// 从核心 `DocumentViewId` 推导初始 SVG 视图模式（严禁 `live`，非法值安全回退 `Preview`）。
+    /// Derive the initial SVG view mode from a core `DocumentViewId` (never `live`; unsafe values fall back to `Preview`).
     #[must_use]
     pub fn from_document_view_id(view_id: &DocumentViewId) -> Self {
         match view_id.as_str().trim().to_ascii_lowercase().as_str() {
@@ -97,7 +97,7 @@ impl SvgViewMode {
         }
     }
 
-    /// 返回 `ToggleViewMode` 顺时针切换的下一个模式（`Preview -> Source -> Split -> Preview`）。
+    /// Return the next mode in `ToggleViewMode`'s clockwise cycle (`Preview -> Source -> Split -> Preview`).
     #[must_use]
     pub const fn next_cycle(self) -> Self {
         match self {
@@ -108,7 +108,7 @@ impl SvgViewMode {
     }
 }
 
-/// 持有共享单租约源码编辑器与实时 SVG 预览的三模式复合视图。
+/// Three-mode composite view holding a shared single-lease source editor and a live SVG preview.
 pub struct SvgDocumentView {
     pub(super) item_id: PaneItemId,
     pub(super) mode: SvgViewMode,
@@ -134,7 +134,7 @@ impl SvgDocumentView {
         }
     }
 
-    /// 基于外部已获取的共享 `DocumentLease` 构造三模式 SVG 视图实体（仅持有这一份租约）。
+    /// Build a three-mode SVG view entity from an already-acquired shared `DocumentLease` (holding only that one lease).
     pub fn create_from_shared_lease(
         item_id: PaneItemId,
         path: Option<PathBuf>,
@@ -150,7 +150,7 @@ impl SvgDocumentView {
         Ok(cx.new(|cx| Self::from_source_entity(item_id, source, state.as_ref(), hooks, cx)))
     }
 
-    /// 从磁盘路径打开 SVG 文件并构造三模式复合视图实体（优先通过 `on_acquire_svg_lease` 或 `DocumentService` 复用共享租约）。
+    /// Open an SVG file from a disk path and build the three-mode composite view entity (preferring shared-lease reuse via `on_acquire_svg_lease` or `DocumentService`).
     pub fn create_from_path(
         item_id: PaneItemId,
         path: PathBuf,
@@ -185,7 +185,7 @@ impl SvgDocumentView {
         Ok(cx.new(|cx| Self::from_source_entity(item_id, source, state.as_ref(), hooks, cx)))
     }
 
-    /// 创建未命名的三模式 SVG 文档视图：通过独立 `DocumentController` 承接编辑、撤销与实时预览。
+    /// Create an untitled three-mode SVG document view, using a standalone `DocumentController` for editing, undo, and live preview.
     pub fn create_untitled(
         item_id: PaneItemId,
         initial_text: &str,
@@ -302,49 +302,49 @@ impl SvgDocumentView {
         }
     }
 
-    /// 返回当前激活的 SVG 视图模式。
+    /// Return the currently active SVG view mode.
     #[must_use]
     pub const fn mode(&self) -> SvgViewMode {
         self.mode
     }
 
-    /// 返回当前是否允许预览/分屏（超限分页大文件退化为纯源码模式）。
+    /// Return whether preview/split is allowed (oversized paged files degrade to source-only mode).
     #[must_use]
     pub fn can_preview(&self, cx: &App) -> bool {
         !self.source.read(cx).is_paged()
     }
 
-    /// 返回内部共享源码视图实体。
+    /// Return the inner shared source-view entity.
     #[must_use]
     pub fn source_view(&self) -> &Entity<SourceSurfaceView> {
         &self.source
     }
 
-    /// 返回内部实时 SVG 预览视图实体。
+    /// Return the inner live SVG-preview entity.
     #[must_use]
     pub fn preview_view(&self) -> &Entity<SvgPreviewView> {
         &self.preview
     }
 
-    /// 返回内部通用可拖拽分屏组合器实体。
+    /// Return the inner generic draggable split-view host entity.
     #[must_use]
     pub fn split_host(&self) -> &Entity<SplitViewHost> {
         &self.split_host
     }
 
-    /// 返回当前分屏左栏占比。
+    /// Return the current left-pane ratio of the split view.
     #[must_use]
     pub fn split_ratio(&self, cx: &App) -> f32 {
         self.split_host.read(cx).ratio()
     }
 
-    /// 调整分屏左栏占比（全局钳制在 `[0.1, 0.9]`，窄容器按分隔线感知最小宽收紧）。
+    /// Adjust the split view's left-pane ratio (globally clamped to `[0.1, 0.9]`, tightened by divider-aware minimum width in narrow containers).
     pub fn set_split_ratio(&mut self, ratio: f32, cx: &mut Context<Self>) {
         self.split_host
             .update(cx, |host, cx| host.set_ratio(ratio, cx));
     }
 
-    /// 原地切换 SVG 视图模式（无需替换 Tab 或重建租约）。
+    /// Switch the SVG view mode in place (no tab replacement or lease recreation).
     pub fn set_mode(
         &mut self,
         target: SvgViewMode,
@@ -390,7 +390,7 @@ impl SvgDocumentView {
         changed
     }
 
-    /// 返回当前 SVG 文档支持的统一模式选项（供底部状态栏模式选择器动态消费）。
+    /// Return the unified mode options supported by this SVG document (for dynamic consumption by the bottom status-bar mode picker).
     #[must_use]
     pub fn available_modes(&self, cx: &App) -> Vec<DocumentModeOption> {
         let i18n = current_i18n(cx);
@@ -411,7 +411,7 @@ impl SvgDocumentView {
         ]
     }
 
-    /// 返回当前文档能力，随 `Preview` 与 `Source`/`Split` 态动态反映编辑与导出能力。
+    /// Return current document capabilities, reflecting editing and export abilities dynamically across `Preview` and `Source`/`Split` states.
     #[must_use]
     pub fn capabilities(&self, cx: &App) -> DocumentCapabilities {
         let multi_mode = self.can_preview(cx);
@@ -439,7 +439,7 @@ impl SvgDocumentView {
         }
     }
 
-    /// 返回导出载荷：仅在 `Source`/`Split` 下的选区导出返回纯文本选区。
+    /// Return the export payload: selection export under `Source`/`Split` returns plain-text selection only.
     #[must_use]
     pub fn export_payload(&self, selection_only: bool, cx: &App) -> Option<ExportPayload> {
         if !selection_only || self.mode == SvgViewMode::Preview {
@@ -452,7 +452,7 @@ impl SvgDocumentView {
             .map(ExportPayload::PlainText)
     }
 
-    /// 序列化视图状态，同时保留 `view_mode`、`split_ratio` 与预览缩放/滚动状态。
+    /// Serialize view state, preserving `view_mode`, `split_ratio`, and preview zoom/scroll state.
     #[must_use]
     pub fn serialize_view_state(&self, cx: &App) -> WorkspaceSessionPaneViewState {
         let mut state = self.preview.read(cx).serialize_view_state();

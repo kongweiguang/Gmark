@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `OpenRouter` 唯一文件打开路由与 `FormatRegistry` 优先级单元测试。
+//! `OpenRouter` represents the unique file opening route, while `FormatRegistry` represents the priority-based testing mechanism. Both are tested for their functionality.
 
 use std::error::Error;
 use std::fs::File;

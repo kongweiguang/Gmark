@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 与 UI runtime 无关的语言目录、翻译回退与外部语言包加载。
+//! UI-runtime-independent language catalogs, translation fallback, and external language pack loading.
 
 #![forbid(unsafe_code)]
 

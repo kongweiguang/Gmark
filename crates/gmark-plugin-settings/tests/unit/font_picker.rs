@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 设置页字体回退链状态操作、去重、开关切换与搜索命中单元测试。
+//! Unit tests for settings page font fallback chain state operations, dedup, toggle switching, and search hits.
 
 use std::sync::Arc;
 
@@ -38,7 +38,7 @@ async fn font_stack_helpers_update_preferences_and_input_silently(cx: &mut TestA
 
     handle
         .update(cx, |view, _w, cx| {
-            // 追加主字体、回退字体与通用关键字，重复项大小写无关去重。
+            // Append primary font, fallback fonts, and generic keywords; duplicates dedupe case-insensitively.
             view.append_font_to_stack("Liga SFMono Nerd Font", cx);
             view.append_font_to_stack("'LXGW WenKai Mono Medium'", cx);
             view.append_font_to_stack("monospace", cx);
@@ -47,7 +47,7 @@ async fn font_stack_helpers_update_preferences_and_input_silently(cx: &mut TestA
             assert_eq!(view.preferences().editor_font_family, expected);
             assert_eq!(view.font_family_input.read(cx).text(), expected);
 
-            // 左移/右移交换顺序，越界移动保持幂等。
+            // Move-left/move-right swap ordering; out-of-range moves stay idempotent.
             let gen_before_noop = view.edit_generation();
             view.move_font_in_stack(0, -1, cx);
             view.move_font_in_stack(2, 1, cx);
@@ -58,19 +58,19 @@ async fn font_stack_helpers_update_preferences_and_input_silently(cx: &mut TestA
             assert_eq!(view.preferences().editor_font_family, swapped);
             assert_eq!(view.font_family_input.read(cx).text(), swapped);
 
-            // 移除中间项并校验同步；越界移除忽略。
+            // Remove a middle entry and verify sync; out-of-range removal is ignored.
             view.remove_font_from_stack(9, cx);
             view.remove_font_from_stack(1, cx);
             let removed = "LXGW WenKai Mono Medium, monospace";
             assert_eq!(view.preferences().editor_font_family, removed);
             assert_eq!(view.font_family_input.read(cx).text(), removed);
 
-            // 清空恢复系统默认。
+            // Clearing restores the system default.
             view.clear_font_stack(cx);
             assert_eq!(view.preferences().editor_font_family, "");
             assert_eq!(view.font_family_input.read(cx).text(), "");
 
-            // toggle_font_in_stack: 添加 -> 大小写无关再次点击移除 -> 重新添加。
+            // toggle_font_in_stack: add -> clicking again removes case-insensitively -> re-add.
             view.toggle_font_in_stack("Fira Code", cx);
             assert_eq!(view.preferences().editor_font_family, "Fira Code");
             view.toggle_font_in_stack("fira code", cx);
@@ -78,7 +78,7 @@ async fn font_stack_helpers_update_preferences_and_input_silently(cx: &mut TestA
             view.toggle_font_in_stack("Fira Code", cx);
             assert_eq!(view.preferences().editor_font_family, "Fira Code");
 
-            // font_family_input 必须与配置层 MAX_EDITOR_FONT_FAMILY_CHARS 上限一致。
+            // font_family_input must match the config layer's MAX_EDITOR_FONT_FAMILY_CHARS cap.
             let max_len = gmark_application::settings::MAX_EDITOR_FONT_FAMILY_CHARS;
             let oversized = "a".repeat(max_len + 32);
             view.font_family_input.update(cx, |input, cx| {
@@ -171,12 +171,12 @@ async fn toggle_font_preserves_comma_name_and_apply_warns_on_max_length(cx: &mut
 
     handle
         .update(cx, |view, _w, cx| {
-            // 含逗号的字体名经 from_entries 保持为单一目标，不得被误拆为两段或丢弃后半段。
+            // Comma-containing font names stay a single target via from_entries; they must not be wrongly split or lose the latter half.
             view.toggle_font_in_stack("Acme, Sans", cx);
             assert_eq!(view.preferences().editor_font_family, "Acme, Sans");
             assert!(view.status_notice.is_none());
 
-            // 超过 256 字符上限时应触发 Warning 提示而非静默吞掉多余条目。
+            // Exceeding the 256-char cap should trigger a Warning notice instead of silently swallowing extra entries.
             let entries: Vec<String> = (0..12)
                 .map(|idx| format!("VeryLongFontFamilyName_{idx:02}_Extra"))
                 .collect();
@@ -193,7 +193,7 @@ async fn toggle_font_preserves_comma_name_and_apply_warns_on_max_length(cx: &mut
             assert_eq!(*level, NoticeLevel::Warning);
             assert!(message.contains("256"), "unexpected notice: {message}");
 
-            // 值未变化但仍超限时也必须保持警示通知（不因 changed == false 被静默跳过）。
+            // When the value is unchanged but still over the cap, the warning notice must persist (not silently skipped due to changed == false).
             view.status_notice = None;
             let current = view.preferences().editor_font_family.clone();
             let mut next_entries = EditorFontStack::parse(&current).entries().to_vec();

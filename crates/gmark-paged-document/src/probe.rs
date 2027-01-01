@@ -41,7 +41,7 @@ pub struct OpenProbe {
     pub format: DocumentFormat,
     pub encoding: TextEncoding,
     pub strategy: OpenStrategy,
-    /// 单次“安全 Source”打开只属于本次 Probe，不写回全局偏好。
+    /// The "safe source" setting is only applicable to this specific probe, and will not be reflected in global preferences.
     pub force_safe_source: bool,
     pub estimated_lines: u64,
     pub estimated_structural_units: u64,
@@ -59,7 +59,7 @@ impl OpenProbe {
     }
 }
 
-/// 只读取首尾样本以控制大文件打开成本；首样本边界可能切断字符，因此将其是否到达 EOF 传给编码判断。
+/// Only the first and last samples are read to control the cost of opening large files. The boundary of the first sample may cut off characters, so whether it reaches the EOF is passed to the encoding judgment.
 pub fn probe_file(
     path: impl AsRef<Path>,
     options: ProbeOptions,
@@ -139,7 +139,7 @@ fn detect_format(path: &Path) -> DocumentFormat {
     }
 }
 
-/// 仅忽略非 EOF head 样本末尾的不完整 UTF-8 序列，避免把采样器截断误认成文件编码；样本内错误仍回退。
+/// Only those incomplete UTF-8 sequences at the end of non-EOF head samples will be ignored, to avoid misidentifying truncated samples as file encoding. Errors within the samples will still be returned as a fallback.
 fn detect_encoding(
     head: &[u8],
     tail: &[u8],
@@ -176,8 +176,10 @@ fn detect_encoding(
     Ok(TextEncoding::Legacy(encoding.name().to_owned()))
 }
 
-/// BOM 已在调用方处理；剩余文本不应包含 NUL。其它 C0/DEL 控制字允许极少量，
-/// 兼容日志中的偶发控制符，同时拒绝压缩包、图片和可执行文件常见的控制字密度。
+/// The BOM has been processed by the caller; the remaining text should not contain NUL. Other
+/// C0/DEL control words are allowed in very small quantities. They are compatible with the
+/// occasional control characters found in logs. However, they cannot handle the high density of
+/// control words commonly used in compressed files, images, and executable files.
 fn looks_like_text_sample(head: &[u8], tail: &[u8]) -> bool {
     let mut sampled = 0usize;
     let mut controls = 0usize;

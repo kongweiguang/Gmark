@@ -19,25 +19,25 @@ use crate::{LineEnding, SourceFormatSnapshot, SourceFormatSummary};
 
 static NEXT_CONTENT_STATE: AtomicU64 = AtomicU64::new(1);
 
-/// 每次真实正文变化分配进程内唯一令牌，使同一状态快照可 O(1) 证明未修改。
+/// Allocates a process-wide unique token on every real content change, so an identical state snapshot proves O(1) that content is unmodified.
 fn next_content_state() -> u64 {
     NEXT_CONTENT_STATE.fetch_add(1, Ordering::Relaxed)
 }
 
-/// 单调递增的文档版本号。
+/// Monotonically increasing document version number.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Revision(u64);
 
 impl Revision {
-    /// 初始文档版本。
+    /// Initial document version.
     pub const INITIAL: Self = Self(0);
 
-    /// 从持久值恢复版本号。
+    /// Restore the version number from a persisted value.
     pub const fn from_u64(value: u64) -> Self {
         Self(value)
     }
 
-    /// 返回可序列化的版本值。
+    /// Returns the serializable version value.
     pub const fn get(self) -> u64 {
         self.0
     }
@@ -50,7 +50,7 @@ impl Revision {
     }
 }
 
-/// 基于 transaction 起始版本的 UTF-8 字节范围替换。
+/// A UTF-8 byte-range replacement relative to the transaction's starting version.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TextEdit {
     range: Range<usize>,
@@ -58,7 +58,7 @@ pub struct TextEdit {
 }
 
 impl TextEdit {
-    /// 创建一个字节范围替换。
+    /// Creates a byte-range replacement.
     pub fn new(range: Range<usize>, replacement: impl Into<Arc<str>>) -> Self {
         Self {
             range,
@@ -66,18 +66,18 @@ impl TextEdit {
         }
     }
 
-    /// 返回 transaction 起始版本中的替换范围。
+    /// Returns the replacement range in the transaction's starting version.
     pub fn range(&self) -> &Range<usize> {
         &self.range
     }
 
-    /// 返回替换文本。
+    /// Returns the replacement text.
     pub fn replacement(&self) -> &str {
         &self.replacement
     }
 }
 
-/// 一组针对同一基础版本、按起始位置升序排列的文本编辑。
+/// A group of text edits against the same base version, ordered ascending by start position.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Transaction {
     base_revision: Revision,
@@ -85,7 +85,7 @@ pub struct Transaction {
 }
 
 impl Transaction {
-    /// 创建 transaction。编辑范围在应用时统一校验，避免构造后文档已变化。
+    /// Creates a transaction. Edit ranges are validated uniformly at apply time, in case the document has changed since construction.
     pub fn new(base_revision: Revision, edits: Vec<TextEdit>) -> Self {
         Self {
             base_revision,
@@ -93,18 +93,18 @@ impl Transaction {
         }
     }
 
-    /// 返回 transaction 基础版本。
+    /// Returns the transaction's base version.
     pub fn base_revision(&self) -> Revision {
         self.base_revision
     }
 
-    /// 返回有序编辑列表。
+    /// Returns the ordered edit list.
     pub fn edits(&self) -> &[TextEdit] {
         &self.edits
     }
 }
 
-/// 不可变文档快照，可安全保留给后台解析和导出任务。
+/// Immutable document snapshot, safe to retain for background parsing and export tasks.
 #[derive(Clone)]
 pub struct DocumentSnapshot {
     revision: Revision,
@@ -125,30 +125,30 @@ impl fmt::Debug for DocumentSnapshot {
 }
 
 impl DocumentSnapshot {
-    /// 返回快照版本。
+    /// Returns the snapshot version.
     pub fn revision(&self) -> Revision {
         self.revision
     }
 
-    /// 返回 UTF-8 字节长度。
+    /// Returns the UTF-8 byte length.
     pub fn len(&self) -> usize {
         self.source.len()
     }
 
-    /// 判断快照是否为空。
+    /// Returns whether the snapshot is empty.
     pub fn is_empty(&self) -> bool {
         self.source.is_empty()
     }
 
-    /// 复制指定范围文本；编辑/文本提取必须落在 UTF-8 字符边界，不能借此放宽真实事务校验。
+    /// Copies text for the given range; edits/text extraction must land on UTF-8 character boundaries and this must not weaken real transaction validation.
     pub fn text_for_range(&self, range: Range<usize>) -> Result<String, DocumentError> {
         validate_range(&self.source, &range)?;
         Ok(self.source.slice(range).to_string())
     }
 
-    /// 读取原始字节范围，允许在 UTF-8 多字节字符内部切块，供流式保存、编码转换与
-    /// 范围导出使用。Rope 的 bytes_in_range 按块复制而不物化整文；字符边界校验仍由
-    /// text_for_range 与事务写入路径负责，避免把原始字节读取误当成文本编辑授权。
+    /// Reads a raw byte range, allowing chunks to split inside UTF-8 multi-byte characters, for streaming saves, encoding conversion, and
+    /// range export. The Rope's bytes_in_range copies by chunk without materializing the whole text; character boundary validation remains
+    /// the responsibility of text_for_range and the transaction write path, so raw byte reads are never mistaken for text editing authorization.
     pub fn bytes_for_range(&self, range: Range<usize>) -> Result<Vec<u8>, DocumentError> {
         if range.start > range.end || range.end > self.source.len() {
             return Err(DocumentError::InvalidRange {
@@ -163,12 +163,12 @@ impl DocumentSnapshot {
         Ok(bytes)
     }
 
-    /// 返回完整源文本。
+    /// Returns the full source text.
     pub fn text(&self) -> String {
         self.source.to_string()
     }
 
-    /// 在不物化第二份完整正文的前提下比较规范化源码内容。
+    /// Compares normalized source content without materializing a second full copy of the text.
     pub fn matches_text(&self, text: &str) -> bool {
         self.source.len() == text.len()
             && self.source.chunks().flat_map(str::bytes).eq(text.bytes())
@@ -211,8 +211,8 @@ impl gmark_document_core::DocumentSnapshot for DocumentSnapshot {
             .map_err(|_| gmark_document_core::SnapshotError::RangeTooLarge)?;
         let end = usize::try_from(range.end)
             .map_err(|_| gmark_document_core::SnapshotError::RangeTooLarge)?;
-        // 快照契约提供原始字节，固定分块流式读取可切在 UTF-8 字符内部；这里不调用
-        // text_for_range，避免把文档文本边界误施加到保存/编码的字节流分块上。
+        // The snapshot contract provides raw bytes; fixed-chunk streaming reads may split inside UTF-8 characters. text_for_range
+        // is intentionally not used here, to avoid misapplying document text boundaries to byte-stream chunking for save/encoding.
         self.bytes_for_range(start..end)
             .map_err(|error| gmark_document_core::SnapshotError::Read(error.to_string()))
     }
@@ -235,7 +235,7 @@ struct TypingHistorySpan {
     can_continue: bool,
 }
 
-/// 源码优先文档，负责 revision、transaction 和 undo/redo 历史。
+/// Source-first document, owning revisions, transactions, and undo/redo history.
 #[derive(Clone)]
 pub struct SourceDocument {
     revision: Revision,
@@ -251,15 +251,15 @@ pub struct SourceDocument {
 }
 
 impl SourceDocument {
-    /// 默认保留的 transaction 组数。
+    /// Default number of transaction groups retained.
     pub const DEFAULT_HISTORY_LIMIT: usize = 200;
 
-    /// 从 UTF-8 文本创建文档。
+    /// Creates a document from UTF-8 text.
     pub fn new(text: &str) -> Self {
         Self::with_history_limit(text, Self::DEFAULT_HISTORY_LIMIT)
     }
 
-    /// 从 UTF-8 文本创建文档，并指定最大撤销组数。
+    /// Creates a document from UTF-8 text with a specified maximum number of undo groups.
     pub fn with_history_limit(text: &str, history_limit: usize) -> Self {
         let (text, source_format) = SourceFormat::parse(text);
         let (structural_units, checksum) = initial_metrics(&text);
@@ -277,7 +277,7 @@ impl SourceDocument {
         }
     }
 
-    /// 从已规范化为 LF 的源码和格式快照恢复文档。
+    /// Restores a document from LF-normalized source and a format snapshot.
     pub fn from_normalized(
         text: &str,
         format: SourceFormatSnapshot,
@@ -299,12 +299,12 @@ impl SourceDocument {
         })
     }
 
-    /// 返回当前版本。
+    /// Returns the current version.
     pub fn revision(&self) -> Revision {
         self.revision
     }
 
-    /// 安装外部协调版本时同时清空历史与输入组，禁止旧正文的分组跨会话边界。
+    /// Installing an externally coordinated revision also clears history and typing groups, forbidding old-content groups from crossing the session boundary.
     pub fn set_revision(&mut self, revision: Revision) {
         self.revision = revision;
         self.undo.clear();
@@ -312,7 +312,7 @@ impl SourceDocument {
         self.break_typing_group();
     }
 
-    /// 元数据 revision 保留正文撤销项，但关闭输入组以免编码等命令夹入连续按键。
+    /// A metadata revision keeps content undo entries but closes typing groups, so commands like encoding changes cannot interleave consecutive keystrokes.
     pub fn advance_revision(&mut self) -> Result<Revision, DocumentError> {
         self.break_typing_group();
         let next_revision = self.revision.next()?;
@@ -320,7 +320,7 @@ impl SourceDocument {
         Ok(next_revision)
     }
 
-    /// 返回当前不可变快照。
+    /// Returns the current immutable snapshot.
     pub fn snapshot(&self) -> DocumentSnapshot {
         DocumentSnapshot {
             revision: self.revision,
@@ -331,9 +331,9 @@ impl SourceDocument {
         }
     }
 
-    /// 比较当前 Rope 与不可变快照的正文；相同状态令牌直接证明相等，长度、结构计数或
-    /// 轻量校验和不同直接排除，仅在轻量指标全部相同但状态令牌不同（分支重收敛或校验碰撞）
-    /// 时退回逐块精确比较。
+    /// Compares the current Rope content with an immutable snapshot; identical state tokens directly prove equality, differing length, structural counts, or
+    /// lightweight checksums directly rule it out, and only when all lightweight metrics match but the state tokens differ (branch reconvergence or checksum collision)
+    /// does it fall back to chunk-by-chunk exact comparison.
     pub fn content_matches_snapshot(&self, snapshot: &DocumentSnapshot) -> bool {
         if self.content_state == snapshot.content_state {
             return true;
@@ -350,26 +350,26 @@ impl SourceDocument {
             .eq(snapshot.source.chunks().flat_map(str::bytes))
     }
 
-    /// 比较当前 Rope 与调用方已有文本，避免为了 dirty 检查复制整篇正文。
+    /// Compares the current Rope with text the caller already has, avoiding copying the entire document for a dirty check.
     pub fn content_matches_text(&self, text: &str) -> bool {
         self.source.len() == text.len()
             && self.source.chunks().flat_map(str::bytes).eq(text.bytes())
     }
 
-    /// 返回完整源文本。
+    /// Returns the full source text.
     pub fn text(&self) -> String {
         self.source.to_string()
     }
 
-    /// 返回带原 BOM 和逐行换行样式的实际保存字节。
+    /// Returns the actual bytes to save, with the original BOM and per-line ending styles.
     pub fn serialized_bytes(&self) -> Vec<u8> {
         self.source_format
             .serialized_bytes(&self.source.to_string())
     }
 
-    /// 使用调用方已物化的当前规范化源码生成保存字节，避免长文档重复复制 Rope。
+    /// Generates save bytes from caller-materialized current normalized source, avoiding repeated Rope copies for long documents.
     ///
-    /// 必须校验字节内容与当前 Rope 完全一致，仅比对长度与换行数可能放过同长度改写导致行尾错配。
+    /// The byte content must be verified identical to the current Rope; comparing only length and newline counts could miss same-length rewrites that mismatch line endings.
     pub fn serialized_bytes_for_text(&self, normalized: &str) -> Option<Vec<u8>> {
         if normalized.len() != self.source.len()
             || normalized.bytes().filter(|byte| *byte == b'\n').count()
@@ -381,18 +381,18 @@ impl SourceDocument {
         Some(self.source_format.serialized_bytes(normalized))
     }
 
-    /// 返回恢复日志可持久化的源码格式快照。
+    /// Returns the source format snapshot that the recovery log can persist.
     pub fn source_format(&self) -> SourceFormatSnapshot {
         self.source_format.snapshot()
     }
 
-    /// 返回不复制逐行换行映射的格式摘要，适用于状态栏等每帧读取路径。
+    /// Returns a format summary that does not copy the per-line ending map, suitable for per-frame read paths like the status bar.
     pub fn source_format_summary(&self) -> SourceFormatSummary {
         self.source_format.summary()
     }
 
-    /// 用恢复日志或编辑器历史中的格式快照替换当前格式。
-    /// 复用 Rope 的 O(1) 行摘要校验换行数，避免为了格式校验复制整篇正文。
+    /// Replaces the current format with a format snapshot from the recovery log or editor history.
+    /// Reuses the Rope's O(1) line summary to validate the newline count, avoiding copying the whole document just for format validation.
     pub fn restore_source_format(&mut self, format: SourceFormatSnapshot) -> bool {
         let newline_count = self.source.max_point().row as usize;
         let Some(format) = SourceFormat::from_normalized_with_newlines(format, newline_count)
@@ -403,8 +403,8 @@ impl SourceDocument {
         true
     }
 
-    /// 恢复格式并作为可撤销 revision 提交。恢复日志回放仍使用
-    /// [`restore_source_format`] 的无 revision 入口，避免打开阶段改变正文代次。
+    /// Restores the format and commits it as an undoable revision. Recovery-log replay still uses
+    /// the revision-free entry point [`restore_source_format`], so the open phase does not change the content generation.
     pub fn restore_source_format_transaction(
         &mut self,
         format: SourceFormatSnapshot,
@@ -444,7 +444,7 @@ impl SourceDocument {
         Ok(Some(self.snapshot()))
     }
 
-    /// 显式把所有换行规范化为目标样式，并作为可撤销的格式事务分配新 revision。
+    /// Explicitly normalizes all line endings to the target style and allocates a new revision as an undoable format transaction.
     pub fn normalize_line_endings(
         &mut self,
         ending: LineEnding,
@@ -469,22 +469,22 @@ impl SourceDocument {
         Ok(Some(self.snapshot()))
     }
 
-    /// 返回当前 UTF-8 字节长度，不物化 Rope 文本。
+    /// Returns the current UTF-8 byte length without materializing the Rope text.
     pub fn len(&self) -> usize {
         self.source.len()
     }
 
-    /// 判断当前文档是否为空。
+    /// Returns whether the current document is empty.
     pub fn is_empty(&self) -> bool {
         self.source.is_empty()
     }
 
-    /// 复用 zed_rope 的 max_point 行摘要，避免为普通编辑维护整份行范围数组。
+    /// Reuses zed_rope's max_point line summary, avoiding maintaining a full line-range array for ordinary editing.
     pub fn line_count(&self) -> u64 {
         u64::from(self.source.max_point().row).saturating_add(1)
     }
 
-    /// 通过 Rope 的行起点偏移安全形成逻辑行范围，包含行尾换行并保留末尾空行。
+    /// Safely derives logical line ranges from the Rope's line-start offsets, including trailing newlines and preserving a trailing empty line.
     pub fn line_range(&self, line: u64) -> Option<Range<u64>> {
         let max_row = self.source.max_point().row;
         let row = u32::try_from(line).ok()?;
@@ -504,7 +504,7 @@ impl SourceDocument {
         Some(start..end)
     }
 
-    /// 使用 Rope 的 UTF-8 字节偏移到行列映射，行号等于偏移之前的换行数量。
+    /// Uses the Rope's UTF-8 byte offset to row/column mapping; the line number equals the number of newlines before the offset.
     pub fn line_for_offset(&self, offset: u64) -> Option<u64> {
         let offset = usize::try_from(offset).ok()?;
         if offset > self.source.len() {
@@ -513,22 +513,22 @@ impl SourceDocument {
         Some(u64::from(self.source.offset_to_point(offset).row))
     }
 
-    /// 返回按实际增删片段增量维护的结构符号数，避免每次读取都重扫整篇正文。
+    /// Returns the structural symbol count maintained incrementally by actual inserted/removed fragments, avoiding a full rescan on every read.
     pub fn structural_units(&self) -> u64 {
         self.structural_units
     }
 
-    /// 判断当前是否可以撤销。
+    /// Returns whether undo is currently possible.
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
 
-    /// 判断当前是否可以重做。
+    /// Returns whether redo is currently possible.
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
     }
 
-    /// 普通 transaction 总是结束 typing group；坐标校验和原子应用契约保持不变。
+    /// A normal transaction always ends the typing group; the coordinate validation and atomic apply contract remain unchanged.
     pub fn apply_transaction(
         &mut self,
         transaction: Transaction,
@@ -536,7 +536,7 @@ impl SourceDocument {
         self.apply_transaction_with_group(transaction, None)
     }
 
-    /// 仅把 Controller 明确标记的连续输入组入同一撤销项，普通调用仍保持独立历史。
+    /// Only merges consecutive input explicitly marked by the Controller into the same undo entry; normal calls keep independent history.
     pub fn apply_typing_transaction(
         &mut self,
         transaction: Transaction,
@@ -545,9 +545,9 @@ impl SourceDocument {
         self.apply_transaction_with_group(transaction, Some(group_id))
     }
 
-    /// 组内仅合并单一替换后的相邻插入，避免通用事务组合改变格式与坐标语义。
-    /// 正文变化时更新轻量校验和与结构计数并分配新状态令牌；无实际字节变化的编辑
-    /// 保留原令牌，让 dirty 快路径无需全文比较即可识别未修改状态。
+    /// Within a group only adjacent insertions after a single replacement are merged, so generic transaction composition cannot alter format and coordinate semantics.
+    /// When content changes, the lightweight checksum and structural counts are updated and a new state token allocated; edits with no actual byte change
+    /// keep the original token, letting the dirty fast path recognize the unmodified state without a full-text comparison.
     fn apply_transaction_with_group(
         &mut self,
         transaction: Transaction,
@@ -633,8 +633,8 @@ impl SourceDocument {
         Ok(self.snapshot())
     }
 
-    /// 撤销前关闭输入组，确保后续复用旧 ID 不能改写已撤销的历史边界。
-    /// 逆编辑同时驱动轻量校验和与结构计数，并恢复历史记录的状态令牌，使撤销回基线可 O(1) 判净。
+    /// Closes typing groups before undo, ensuring reused old IDs cannot rewrite undone history boundaries.
+    /// Inverse edits also drive the lightweight checksum and structural counts, and restore the history entry's state token, so undoing back to the baseline is O(1) to prove clean.
     pub fn undo(&mut self) -> Result<Option<DocumentSnapshot>, DocumentError> {
         self.break_typing_group();
         let Some(entry) = self.undo.back().cloned() else {
@@ -651,8 +651,8 @@ impl SourceDocument {
         Ok(Some(self.snapshot()))
     }
 
-    /// 重做保留合并后的单条事务，但关闭输入组以免新按键接回旧历史。
-    /// 重做恢复该历史项的提交后状态令牌，避免重复全文比较历史正文。
+    /// Redo preserves the merged single transaction but closes typing groups so new keystrokes cannot rejoin old history.
+    /// Redo restores that history entry's post-commit state token, avoiding repeated full-text comparisons of historical content.
     pub fn redo(&mut self) -> Result<Option<DocumentSnapshot>, DocumentError> {
         self.break_typing_group();
         let Some(entry) = self.redo.last().cloned() else {
@@ -669,9 +669,9 @@ impl SourceDocument {
         Ok(Some(self.snapshot()))
     }
 
-    /// 按源码坐标逆序应用编辑，并同步维护结构符号数、轻量字节校验和与 Rope。
-    /// 只读取被替换片段，不扫描未编辑正文；返回值表示字节内容是否实际变化，
-    /// 供调用方决定是否分配新的内容状态令牌。
+    /// Applies edits in reverse source-coordinate order while maintaining the structural symbol count, lightweight byte checksum, and Rope.
+    /// Only reads replaced fragments, never scanning unedited content; the return value reports whether byte content actually changed,
+    /// letting the caller decide whether to allocate a new content state token.
     fn apply_edits(&mut self, edits: &[TextEdit]) -> bool {
         let mut content_changed = false;
         for edit in edits.iter().rev() {
@@ -693,7 +693,7 @@ impl SourceDocument {
         content_changed
     }
 
-    /// 只关闭 typing 合并窗口，不清除可撤销内容。
+    /// Only closes the typing merge window without clearing undoable content.
     pub fn break_typing_group(&mut self) {
         self.active_typing_group = None;
     }
@@ -709,7 +709,7 @@ impl SourceDocument {
     }
 }
 
-/// 仅允许一处单行替换后继续合并，避免多编辑事务或换行格式变化跨输入组传播。
+/// Only allows continued merging after a single single-line replacement, preventing multi-edit transactions or newline format changes from propagating across typing groups.
 fn typing_span_for_edits(group_id: TypingGroupId, edits: &[TextEdit]) -> Option<TypingHistorySpan> {
     let [edit] = edits else {
         return None;
@@ -723,7 +723,7 @@ fn typing_span_for_edits(group_id: TypingGroupId, edits: &[TextEdit]) -> Option<
     })
 }
 
-/// 合并组首替换和后续尾部插入，保留组首逆文、格式补丁与首尾内容状态令牌供一次撤销恢复。
+/// Merges the group-head replacement with subsequent tail insertions, keeping the group-head inverse text, format patch, and first/last content state tokens for a single undo restore.
 fn merge_adjacent_typing_entry(
     previous: &HistoryEntry,
     next: &HistoryEntry,

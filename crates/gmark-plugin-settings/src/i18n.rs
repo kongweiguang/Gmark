@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! 设置页双语文案读取与快捷键命令名称本地化映射。
+//! Bilingual settings-page string lookup and localized mapping of shortcut command names.
 //!
-//! 统一直接消费 `I18nManager::settings_tab_strings()` 的 O(1) 快照，不再维护独立静态语言缓存，
-//! 确保自定义语言包热重载或同 ID 原地修改后次帧立即生效；仅在独立测试未安装 `I18nManager`
-//! 或旧语言包缺少新增键时回退至内置 `zh-CN`/`en-US` 文案与 Wave 3 安全默认值。
+//! Uniformly consumes the O(1) snapshot from `I18nManager::settings_tab_strings()` instead of maintaining a separate static language cache,
+//! ensuring custom language pack hot reloads or in-place same-ID edits take effect on the next frame; only when standalone tests have no `I18nManager` installed
+//! or an old language pack lacks newly added keys does it fall back to the built-in `zh-CN`/`en-US` strings and Wave 3 safe defaults.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -19,7 +19,7 @@ use gmark_ui::{
 };
 use gpui::App;
 
-/// 设置页当前语言环境的文案访问器。
+/// String accessor for the settings page's current locale.
 #[derive(Clone)]
 pub(crate) struct SettingsI18n {
     is_zh: bool,
@@ -29,7 +29,7 @@ pub(crate) struct SettingsI18n {
 }
 
 impl SettingsI18n {
-    /// 从 GPUI 全局 `I18nManager` 解析当前激活语言的设置页文案快照；缺省回退至内置英文。
+    /// Resolves the settings-page string snapshot for the active language from the GPUI global `I18nManager`; falls back to built-in English when absent.
     #[must_use]
     pub(crate) fn current(cx: &App) -> Self {
         if let Some(manager) = cx.try_global::<I18nManager>() {
@@ -57,7 +57,7 @@ impl SettingsI18n {
         }
     }
 
-    /// 读取 `settings_tab.<key>` 分组内的本地化文案，确保绝不暴露原始未翻译键名。
+    /// Reads the localized string inside the `settings_tab.<key>` group, guaranteeing raw untranslated key names are never exposed.
     #[must_use]
     pub(crate) fn text(&self, key: &str) -> String {
         if let Some(value) = self
@@ -83,7 +83,7 @@ impl SettingsI18n {
         self.fallback_bundle.translate_group("settings_tab", key)
     }
 
-    /// 返回底层通用 UI `I18nStrings` 引用，供快捷键与公共标签复用。
+    /// Returns the underlying shared UI `I18nStrings` reference, reused by shortcuts and common labels.
     #[must_use]
     pub(crate) fn ui(&self) -> &I18nStrings {
         &self.ui
@@ -108,7 +108,7 @@ fn builtin_bundle(language_id: &str) -> Arc<TranslationBundle> {
     }
 }
 
-/// Wave 3 新增键的内联中英兜底表，确保在语言包同步前或旧版自定义语言包下不显示原始键名。
+/// Inline zh/en fallback table for keys added in Wave 3, ensuring raw key names are never shown before language packs sync or under old custom packs.
 fn gradient_fallback(key: &str, is_zh: bool) -> Option<&'static str> {
     let (zh, en) = match key {
         "nav_plugins" => ("插件与扩展", "Plugins & Extensions"),
@@ -190,7 +190,7 @@ fn gradient_fallback(key: &str, is_zh: bool) -> Option<&'static str> {
     Some(if is_zh { zh } else { en })
 }
 
-/// 将快捷键分组枚举映射为当前语言的本地化标题。
+/// Maps a shortcut group enum to its localized title in the current language.
 #[must_use]
 pub(crate) fn shortcut_category_label(category: ShortcutCategory, strings: &I18nStrings) -> String {
     match category {
@@ -223,7 +223,7 @@ macro_rules! map_shortcut_labels {
     };
 }
 
-/// 将快捷键命令枚举映射为当前语言的本地化展示名。
+/// Maps a shortcut command enum to its localized display name in the current language.
 #[must_use]
 pub(crate) fn shortcut_command_label(command: ShortcutCommand, strings: &I18nStrings) -> String {
     map_shortcut_labels!(

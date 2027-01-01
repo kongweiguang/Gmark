@@ -16,7 +16,7 @@ use crate::zoom::MEDIA_PREVIEW_PADDING;
 /// Deliberately does NOT call `cx.remove_asset` during `render`, because two split panes viewing
 /// the same image share tile cache entries; eviction happens deterministically through reference
 /// counting when views reload or drop.
-// 原因: 画布渲染需接收资产、几何尺寸、滚动窗口、底纹模式与主题；移除条件: 聚合为 CanvasRenderProps。
+// reason: canvas rendering takes asset, geometry, scroll viewport, checkerboard mode, and theme; remove when: consolidated into CanvasRenderProps.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_tiled_image_canvas(
     asset: &ImagePreviewAsset,

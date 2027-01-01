@@ -16,8 +16,8 @@ use gmark_paged_document::{
 
 const SNAPSHOT_CHUNK_BYTES: usize = 8 * 1024 * 1024;
 
-/// 生成超过固定 8 MiB 快照分块边界的原文本；测试用行模板保证规范化正文的字节
-/// 8388608 落在多字节 UTF-8 字符内部，以真实复现分块读取与字符边界校验冲突。
+/// Generates source text that exceeds the fixed 8 MiB snapshot chunk boundary; the test line template
+/// guarantees byte 8388608 of the normalized text lands inside a multi-byte UTF-8 character, truly reproducing the conflict between chunked reads and character-boundary validation.
 fn boundary_crossing_fixture(line_with_crlf: &str, count: usize, bom: bool) -> String {
     let mut text =
         String::with_capacity(line_with_crlf.len().saturating_mul(count) + usize::from(bom) * 3);
@@ -30,8 +30,8 @@ fn boundary_crossing_fixture(line_with_crlf: &str, count: usize, bom: bool) -> S
     text
 }
 
-/// 模拟 SourceDocument 的 BOM 剥离与行尾规范化，便于测试先证明固定分块偏移确实
-/// 落在多字节字符内部，而不是只检查文件长度。
+/// Mirrors the BOM stripping and line-ending normalization of SourceDocument, so the test can first prove the fixed chunk offset
+/// really lands inside a multi-byte character instead of merely checking file length.
 fn normalized_fixture(text: &str) -> String {
     text.strip_prefix('\u{feff}')
         .unwrap_or(text)

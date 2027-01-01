@@ -9,21 +9,21 @@ use uuid::Uuid;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DocumentRevision(pub u64);
 
-/// 一个由调用方维护边界的连续 Source 文字输入组。
+/// A continuous Source text input group whose boundaries are maintained by the caller.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub struct TypingGroupId(Uuid);
 
 impl TypingGroupId {
-    /// 使用随机身份避免撤销或断组后复用旧标识并合并到历史记录。
+    /// Use a random identity so that undoing or breaking a group does not reuse an old identifier and merge into the history.
     pub fn new() -> Self {
         Self(Uuid::new_v4())
     }
 }
 
 impl Default for TypingGroupId {
-    /// 默认值同样创建新身份，避免独立输入组共享固定标识而被误合并。
+    /// The default also creates a new identity, preventing independent input groups from sharing a fixed identifier and being merged by mistake.
     fn default() -> Self {
         Self::new()
     }
@@ -57,10 +57,10 @@ pub struct SourceSelection {
     pub head: SourceAnchor,
 }
 
-/// 将一个源码 transaction 的旧坐标映射到新坐标。
+/// Map a source transaction's old coordinates to the new coordinates.
 ///
-/// 编辑范围始终使用 transaction 基线 revision 的字节坐标；映射表只保存
-/// 范围和替换长度，不持有正文，因此可以由所有视图共享而不会产生第二份正文。
+/// Edit ranges always use the byte coordinates of the transaction's baseline revision; the mapping table only stores
+/// ranges and replacement lengths without holding the body, so it can be shared by all views without creating a second copy of the body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentMutationMap {
     edits: Arc<[MutationEdit]>,
@@ -126,7 +126,7 @@ impl DocumentMutationMap {
         })
     }
 
-    /// 合并一个紧接在单一替换尾部的插入，以便整组 Source 输入仍只有一个净坐标映射。
+    /// Merge an insertion immediately following the tail of a single replacement, so that a whole group of Source input still has only one net coordinate mapping.
     pub fn append_adjacent_insertion(&self, next: &Self) -> Option<Self> {
         let [previous_edit] = self.edits.as_ref() else {
             return None;
@@ -236,8 +236,8 @@ fn shift_u64(value: u64, delta: i128) -> u64 {
     }
 }
 
-/// 可持久化的视图实例身份。`DocumentViewId` 表示视图类型，实例 ID 表示
-/// 同一文档中打开的具体窗口/标签；selection 与 undo 恢复必须按实例隔离。
+/// Persistable view instance identity. `DocumentViewId` denotes the view type, while the instance ID denotes
+/// the concrete window/tab opened within the same document; selection and undo restoration must be isolated per instance.
 #[derive(
     Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
 )]

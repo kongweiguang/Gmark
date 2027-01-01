@@ -1,9 +1,10 @@
 // @author kongweiguang
 
-//! Markdown 排版与块渲染样式令牌体系。
+//! A token system for Markdown formatting and block rendering styles.
 //!
-//! 将字体族、字号、行高、标题层级与各类块元素的间距/圆角从硬编码常量中抽离，
-//! 使内置预设（`default` / `editorial` / `compact`）与用户外置样式包可统一驱动渲染。
+//! Extract the font families, font sizes, row heights, heading levels, and the spacing/corners of
+//! various block elements from hard-coded constants. This allows the built-in presets (`default`,
+//! `editorial`, `compact`) to be uniformly driven by user-defined style packages.
 
 use serde::{Deserialize, Serialize};
 
@@ -24,67 +25,67 @@ const fn default_heading_line_height() -> f32 {
     1.4
 }
 
-/// 单级标题（H1–H6）的排版与间距令牌。
+/// The formatting and spacing for H1-H6 headings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HeadingStyleToken {
-    /// 标题字号（px）。
+    /// Heading font size (px).
     pub size: f32,
-    /// 标题行高倍率（缺省回退至 1.4）。
+    /// Heading row height ratio (default fallback to 1.4).
     #[serde(default = "default_heading_line_height")]
     pub line_height: f32,
-    /// 标题字重。
+    /// Heading font weight.
     pub weight: FontWeightDef,
-    /// 标题上外边距（px）。
+    /// Heading margin (px).
     pub margin_top: f32,
-    /// 标题下外边距（px）。
+    /// The margin outside the heading (in pixels).
     pub margin_bottom: f32,
-    /// 是否绘制底部细分隔线。
+    /// Whether to draw the bottom subdivision lines.
     pub bottom_border: bool,
 }
 
-/// Markdown 正文、标题、代码与上下标排版令牌。
+/// Token for formatting markdown text, headings, code, and superscripts/subscriptions.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MarkdownTypographyTokens {
-    /// 正文字体族覆盖（空值沿用宿主默认）。
+    /// The font family of the main text is overwritten (default settings of the host will be used if there is no value).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body_font_family: Option<String>,
-    /// 标题字体族覆盖（空值沿用正文字体）。
+    /// Overwrite the heading font family (empty values will use the text font).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub heading_font_family: Option<String>,
-    /// 代码字体族覆盖（空值沿用等宽默认）。
+    /// Code font family overwrite (default: using equal-width characters if empty).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code_font_family: Option<String>,
-    /// Mermaid 图表字体族覆盖。
+    /// Overwrite the Mermaid chart font family.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mermaid_font_family: Option<String>,
-    /// 正文字号（px）。
+    /// Actual font size in pixels.
     pub text_size: f32,
-    /// 正文行高倍率。
+    /// Text row height ratio.
     pub text_line_height: f32,
-    /// 标题行高倍率。
+    /// Heading row height ratio.
     pub heading_line_height: f32,
-    /// 代码块字号（px）。
+    /// Code block font size (px).
     pub code_size: f32,
-    /// 一级标题样式。
+    /// Heading style.
     pub h1: HeadingStyleToken,
-    /// 二级标题样式。
+    /// Secondary heading style.
     pub h2: HeadingStyleToken,
-    /// 三级标题样式。
+    /// Third-level heading style.
     pub h3: HeadingStyleToken,
-    /// 四级标题样式。
+    /// Level-4 heading style.
     pub h4: HeadingStyleToken,
-    /// 五级标题样式。
+    /// Level 5 heading style.
     pub h5: HeadingStyleToken,
-    /// 六级标题样式。
+    /// Level 6 heading style.
     pub h6: HeadingStyleToken,
-    /// 表格表头字重。
+    /// Table header text repetition.
     pub table_header_weight: FontWeightDef,
-    /// Callout 标题字重。
+    /// Heading font weight.
     pub callout_title_weight: FontWeightDef,
-    /// 上标/下标缩放比例。
+    /// Superscript/subscript scaling ratio.
     pub script_scale: f32,
-    /// 上标/下标基线偏移比例。
+    /// The ratio of the baseline offset for superscripts/subscripts.
     pub script_offset: f32,
 }
 
@@ -155,17 +156,17 @@ impl Default for MarkdownTypographyTokens {
     }
 }
 
-/// Markdown 页面布局与块级节奏令牌。
+/// Markdown page layout and block-level rhythm tokens.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MarkdownLayoutTokens {
-    /// 正文列最大宽度（px）。
+    /// The maximum width of the text area (in px).
     pub content_max_width: f32,
-    /// 编辑区外缘内边距（px）。
+    /// Border padding around the edit area (in pixels).
     pub editor_padding: f32,
-    /// 相邻文档块垂直间距（px）。
+    /// The vertical spacing between adjacent document blocks (in pixels).
     pub block_gap: f32,
-    /// 列表与引用每层嵌套缩进（px）。
+    /// The list and reference layers are nested with an indent of (px).
     pub nested_block_indent: f32,
 }
 
@@ -180,7 +181,7 @@ impl Default for MarkdownLayoutTokens {
     }
 }
 
-/// Markdown 语义块（引用、Callout、代码块、行内代码、表格、公式、图片）渲染参数令牌。
+/// Markdown semantic block (reference, callout, code block, inline code, table, formula, image) render parameters token.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MarkdownBlockTokens {
@@ -253,7 +254,7 @@ impl Default for MarkdownBlockTokens {
     }
 }
 
-/// 完整的 Markdown 样式令牌集合，挂载于 `Theme.markdown_style`。
+/// A complete set of Markdown-style tokens, mounted at `Theme.markdown_style`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MarkdownStyleTokens {
@@ -263,7 +264,7 @@ pub struct MarkdownStyleTokens {
 }
 
 impl MarkdownStyleTokens {
-    /// 将样式令牌同步应用至 `Theme`，同时更新兼容的 `typography` 与 `dimensions` 镜像字段。
+    /// Apply the style token to `Theme` simultaneously, and update the compatible `typography` and `dimensions` image fields.
     pub fn apply_to_theme(&self, theme: &mut Theme) {
         theme.markdown_style = self.clone();
 

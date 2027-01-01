@@ -16,7 +16,7 @@ pub(super) enum DelimitedSource {
 }
 
 impl DelimitedSource {
-    /// 对可取消扫描先建立文件基线，快照仅检查取消状态。
+    /// For snapshots that can be canceled, a file baseline is created first. The snapshot only checks the cancel status.
     pub(super) fn prepare_verified_read(
         &self,
         cancellation: &crate::SearchCancellation,
@@ -37,7 +37,7 @@ impl DelimitedSource {
         Ok(if prefix == [0xef, 0xbb, 0xbf] { 3 } else { 0 })
     }
 
-    /// 从固定源句柄创建可定位读流，防止路径替换改变索引对应内容。
+    /// Create a locatable read stream from a fixed source handle, to prevent path substitutions from changing the content corresponding to the index.
     pub(super) fn reader(
         &self,
         options: DelimitedIndexOptions,
@@ -69,7 +69,7 @@ impl DelimitedSource {
         Ok(reader)
     }
 
-    /// 使用打开时长度，使记录边界与索引属于同一文件代次。
+    /// Use the length at the time of opening to ensure that the record boundary and the index belong to the same generation of the file.
     pub(super) fn len(&self) -> Result<u64, PagedDocumentError> {
         match self {
             Self::File(source) => Ok(source.opened_identity().len),
@@ -77,7 +77,7 @@ impl DelimitedSource {
         }
     }
 
-    /// 从索引所绑定的源或不可变快照读取范围。
+    /// The range of data read from the source bound to the index or immutable snapshot.
     pub(super) fn read_range(&self, start: u64, end: u64) -> Result<Vec<u8>, PagedDocumentError> {
         match self {
             Self::File(source) => source.read_range(start, end),
@@ -94,7 +94,7 @@ impl DelimitedSource {
         }
     }
 
-    /// 保留原路径供诊断，读取仍使用已打开的源。
+    /// The original path is retained for diagnostic purposes. Data reading continues to use the already opened source files.
     fn display_path(&self) -> PathBuf {
         match self {
             Self::File(source) => source.path().to_path_buf(),
@@ -153,7 +153,7 @@ impl Seek for DelimitedReader {
     }
 }
 
-/// 按源句柄的原始长度检测 BOM，避免使用替换后的路径长度。
+/// Detect the BOM based on the original length of the source handle, to avoid using the path length after replacement.
 pub(super) fn file_utf8_bom_len(source: &FileSource) -> Result<u64, PagedDocumentError> {
     let len = source.opened_identity().len;
     if len < 3 {
@@ -163,7 +163,7 @@ pub(super) fn file_utf8_bom_len(source: &FileSource) -> Result<u64, PagedDocumen
     Ok(if prefix == [0xef, 0xbb, 0xbf] { 3 } else { 0 })
 }
 
-/// 复用源代次创建 CSV 读流并跳过 UTF-8 BOM。
+/// Create a CSV read stream using the same generation, and skip the UTF-8 BOM.
 pub(super) fn reader(
     source: &FileSource,
     options: DelimitedIndexOptions,

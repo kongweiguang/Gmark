@@ -134,9 +134,11 @@ impl PieceDocument {
         self.search_streaming_regex(&expression, options, cancellation)
     }
 
-    /// 保持 lazy DFA 状态跨越磁盘块，匹配长度不受读取窗口限制。正向 DFA 只给出
-    /// 结束位置，因此每次命中后再以 anchored 反向 DFA 流式定位开始位置；两次扫描
-    /// 都只持有一个固定大小块，避免超长匹配迫使内存随匹配长度增长。
+    /// Maintaining the lazy DFA state across disk blocks means that the matching length is not
+    /// limited by the reading window. The forward DFA only provides the end position, so after each
+    /// hit, the starting position is determined using the anchored reverse DFA method. Both scans
+    /// use blocks of a fixed size, preventing overly long matches from requiring excessive memory
+    /// resources as the matching length increases.
     fn search_streaming_regex(
         &self,
         expression: &StreamingRegex,
@@ -171,9 +173,11 @@ impl PieceDocument {
             )?;
             let range = start..end;
 
-            // 与通用 regex 迭代器一致：空匹配若与上一命中的结束位置重叠，丢弃它并
-            // 前进到下一个 UTF-8 边界。流式 start state 只拿到一个 look-behind 字节，
-            // 不能像完整 Input 那样自行识别“搜索起点位于码点内部”。
+            // It is consistent with the general regex iterator: if an empty match overlaps with the
+            // end position of the previous hit, it is discarded and the process moves to the next
+            // UTF-8 boundary. The streaming start state only receives one look-behind byte, and
+            // cannot determine the "search starting point within the code point" like a complete
+            // input would.
             if range.is_empty() && last_match_end == Some(range.end) {
                 if search_start == self.len {
                     break;
@@ -223,7 +227,7 @@ impl PieceDocument {
                 let position = offset + relative as u64;
                 state = dfa.next_state(cache, state, byte).map_err(search_failure)?;
                 if state.is_match() {
-                    // lazy DFA 的匹配状态延迟一个字节，因此当前位置就是 exclusive end。
+                    // The lazy DFA's matching state is delayed by one byte, so the current position is considered to be at the "exclusive end".
                     last_end = Some(position);
                 } else if state.is_dead() {
                     return Ok(last_end);
@@ -278,7 +282,7 @@ impl PieceDocument {
                 let position = chunk_start + relative as u64;
                 state = dfa.next_state(cache, state, byte).map_err(search_failure)?;
                 if state.is_match() {
-                    // 反向 DFA 的匹配状态同样延迟一个字节，开始位置因此是 position + 1。
+                    // The matching state of the reverse DFA also delays by one byte. Therefore, the starting position is actually position + 1.
                     last_start = Some(position + 1);
                 } else if state.is_dead() {
                     return last_start.ok_or_else(missing_regex_start);

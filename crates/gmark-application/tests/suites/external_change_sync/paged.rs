@@ -12,7 +12,7 @@ fn paged_dirty_identical_text_never_clears_from_mutable_source() -> TestResult {
     apply_edit(&handle, 0..5, "ALPHA")?;
     write_disk(&path, "ALPHA\nbeta\ngamma\n")?;
     assert!(!process(&handle, &path)?);
-    // 外部原位改写后旧 Paged 基础句柄必须拒绝读取，不能用可变源污染旧修订。
+    // After the external in-place rewrite, the old Paged basic handle must be refused for reading, and the variable source should not contaminate the old revisions.
     assert!(matches!(
         handle
             .lock()
@@ -59,7 +59,7 @@ fn paged_in_place_rewrite_fails_instead_of_mixing_pages() -> TestResult {
         Err(PagedDocumentError::SourceChanged)
     ));
 
-    // 同长度同 mtime 原位改写也必须被页级摘要拒绝，不返回旧页/新页混合内容。
+    // In-place modifications with the same length and mtime must also be rejected by the page-level summary mechanism. No mixed content between old and new pages will be returned.
     let path2 = dir.path().join("same-meta-pages.txt");
     fs::write(&path2, &first)?;
     let source2 = FileSource::open(&path2).map_err(|e| test_error(e.to_string()))?;
@@ -204,7 +204,7 @@ fn normal_newline_edits_merge_identically_resolve_and_keep_metadata_clean() -> T
     let dir = tempfile::tempdir()?;
     let baseline = "alpha\nbeta\ngamma\n";
 
-    // 本地真实新增换行 + 磁盘另一处修改：不能误判为元数据脏，应安全合并。
+    // Local real new line wrap + modification in another part of the disk: It cannot be misjudged as dirty metadata; it should be safely merged.
     let path = dir.path().join("newline-insert.md");
     write_disk(&path, baseline)?;
     let handle = make_handle(&path, baseline, DocumentFormat::Markdown)?;
@@ -228,7 +228,7 @@ fn normal_newline_edits_merge_identically_resolve_and_keep_metadata_clean() -> T
             .metadata_dirty()
     );
 
-    // 本地删除整行 + 磁盘另一处修改：同样安全合并。
+    // Deleting an entire row locally, along with modifications to another part of the disk-still a safe way to merge the data.
     let path2 = dir.path().join("newline-delete.md");
     let delete_baseline = "alpha\nbeta\ngamma\ndelta\n";
     write_disk(&path2, delete_baseline)?;
@@ -246,7 +246,7 @@ fn normal_newline_edits_merge_identically_resolve_and_keep_metadata_clean() -> T
     assert_eq!(document_text(&handle2)?, "ALPHA\nbeta\ngamma\n");
     assert!(document_dirty(&handle2)?);
 
-    // 两端内容一致（含本地新增换行）：自动解除冲突并回到 clean。
+    // Both ends of the text are consistent (including any newly added line wraps): The conflict is automatically resolved, and the state returns to "clean".
     let path3 = dir.path().join("newline-identical.md");
     write_disk(&path3, baseline)?;
     let handle3 = make_handle(&path3, baseline, DocumentFormat::Markdown)?;
@@ -299,7 +299,7 @@ fn crlf_newline_edit_merges_and_identical_keeps_exact_original_bytes() -> TestRe
         "\u{feff}NEW\r\nalpha\r\nbeta\r\ngamma\r\nDELTA\r\n".as_bytes()
     );
 
-    // 两端逻辑相同且 CRLF/BOM 完全一致时自动解除，保留精确原字节。
+    // The rule is automatically disabled when both ends have the same logic and the CRLF/BOM characters are exactly identical. The original byte sequence is retained intact.
     let path2 = dir.path().join("crlf-newline-identical.md");
     fs::write(&path2, baseline.as_bytes())?;
     let handle2 = make_handle(&path2, baseline, DocumentFormat::Markdown)?;
@@ -393,7 +393,7 @@ fn large_paged_open_and_timestamp_event_stay_bounded_without_false_clean() -> Te
     Ok(())
 }
 
-/// 改写固定抽样以外的字节并恢复 mtime，模拟保留常规身份信息的外部原位修改。
+/// Rewrite the bytes outside of the fixed sampling range, and restore the mtime value. This simulates the effect of external modifications that retain conventional information.
 fn rewrite_unsampled_byte(path: &Path, offset: u64) -> TestResult {
     use std::io::{Seek, SeekFrom, Write};
 
@@ -406,7 +406,7 @@ fn rewrite_unsampled_byte(path: &Path, offset: u64) -> TestResult {
     Ok(())
 }
 
-/// 缓存页与未缓存页都必须属于同一文件代次，不能用固定抽样证明其余字节未变。
+/// Both cached pages and uncached pages must belong to the same generation. It is not possible to use fixed sampling to prove that the remaining bytes remain unchanged.
 #[test]
 fn paged_unsampled_rewrite_rejects_cached_and_uncached_reads() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -426,7 +426,7 @@ fn paged_unsampled_rewrite_rejects_cached_and_uncached_reads() -> TestResult {
     Ok(())
 }
 
-/// 外部写句柄仍打开时也不能返回混合代次，写入是否关闭不应决定读取安全。
+/// Even when the external handle is still open, it cannot return mixed generations. Whether the write operation is closed should not determine the security of reading.
 #[cfg(windows)]
 #[test]
 fn paged_unsampled_write_with_open_writer_rejects_reads() -> TestResult {
@@ -449,7 +449,7 @@ fn paged_unsampled_write_with_open_writer_rejects_reads() -> TestResult {
     Ok(())
 }
 
-/// 整文都变为追加缓冲后，普通保存仍必须保护打开时的磁盘基线。
+/// After the entire text is processed and added to the buffer, regular saving still requires maintaining the original disk state when the file is opened.
 #[test]
 fn paged_unsampled_rewrite_after_full_replacement_rejects_save() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -475,7 +475,7 @@ fn paged_unsampled_rewrite_after_full_replacement_rejects_save() -> TestResult {
     Ok(())
 }
 
-/// 未变化的大文件整文替换可以正常保存，门禁不能仅按大小一律拒绝。
+/// The replacement of large files without any changes can be saved normally. Gate systems should not reject requests based solely on size.
 #[test]
 fn paged_full_replacement_of_unchanged_large_file_saves() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -496,7 +496,7 @@ fn paged_full_replacement_of_unchanged_large_file_saves() -> TestResult {
     Ok(())
 }
 
-/// 已确认的同身份冲突使用冻结的磁盘摘要，允许写入所选正文并保留原始换行字节。
+/// The frozen disk summary for the same identity conflict has been confirmed. Writing to the selected text is allowed, while the original line wrap bytes are retained.
 #[test]
 fn paged_confirmed_same_identity_rewrite_can_save() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -519,7 +519,7 @@ fn paged_confirmed_same_identity_rewrite_can_save() -> TestResult {
     Ok(())
 }
 
-/// 改写未抽样旧前缀后再追加，不能只凭增长和固定抽样把它认作纯追加。
+/// Rewrite the old prefixes that have not been sampled, and then add them back. It cannot be simply considered as a mere addition due to the increase in size and fixed sampling rates.
 #[test]
 fn paged_append_with_unsampled_prefix_rewrite_is_rejected() -> TestResult {
     use std::io::Write;
@@ -545,7 +545,7 @@ fn paged_append_with_unsampled_prefix_rewrite_is_rejected() -> TestResult {
     Ok(())
 }
 
-/// 纯追加有完整旧前缀凭据时仍能继续接收，不把严格代次校验变成无条件拒绝。
+/// It can still continue to receive credentials with complete old prefixes, without turning strict generation validation into unconditional rejection.
 #[test]
 fn paged_large_clean_append_is_accepted() -> TestResult {
     use std::io::Write;

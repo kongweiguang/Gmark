@@ -108,7 +108,7 @@ impl<'a> GraphParser<'a> {
         })
     }
 
-    /// 以零堆分配方式跳过任意 JSON 字符串，仍完整校验转义序列与未闭合控制字符。
+    /// Skip any JSON string with zero heap allocation while still fully validating escape sequences and unterminated control characters.
     pub(super) fn skip_string(&mut self, start: u64) -> Result<(), JsonGraphError> {
         loop {
             self.cursor.skip_plain_string_bytes()?;
@@ -152,7 +152,7 @@ impl<'a> GraphParser<'a> {
         Ok(())
     }
 
-    /// 以零堆分配方式跳过字面量（`true`/`false`/`null`），保留精确错误偏移。
+    /// Skip literals (`true`/`false`/`null`) with zero heap allocation, preserving exact error offsets.
     pub(super) fn skip_literal(&mut self, tail: &[u8]) -> Result<(), JsonGraphError> {
         for expected in tail {
             if self.cursor.bump()? != Some(*expected) {
@@ -162,7 +162,7 @@ impl<'a> GraphParser<'a> {
         Ok(())
     }
 
-    /// 以零堆分配方式跳过 JSON 数字，完整校验 RFC 8259 语法但不物化文本缓冲。
+    /// Skip JSON numbers with zero heap allocation, fully validating RFC 8259 syntax without materializing a text buffer.
     pub(super) fn skip_number(&mut self, start: u64, first: u8) -> Result<(), JsonGraphError> {
         let first_digit = if first == b'-' {
             let Some(digit) = self.cursor.bump()? else {
@@ -341,8 +341,8 @@ fn truncate_display(mut value: String) -> String {
     value
 }
 
-/// 长字符串不物化完整值；未截断时单次调用 `serde_json` 完整校验代理对，
-/// 截断时使用单遍字节扫描解码前缀并停在完整 UTF-8/转义/代理对边界，消除逐字节回退重试循环。
+/// Long strings are not materialized in full; when not truncated, a single `serde_json` call fully validates surrogate pairs,
+/// and when truncated, a single-pass byte scan decodes the prefix and stops at a complete UTF-8/escape/surrogate-pair boundary, eliminating per-byte fallback retry loops.
 fn decode_bounded_string_prefix(raw: Vec<u8>, truncated: bool) -> Option<String> {
     if !truncated {
         return serde_json::from_slice::<String>(&raw)
@@ -427,7 +427,7 @@ fn decode_truncated_json_string(content: &[u8]) -> String {
             i += run_end;
             continue;
         }
-        // 多字节 UTF-8：仅解码至下一个转义或完整字符边界；遇到缓冲区尾部半截序列即停止。
+        // Multi-byte UTF-8: decode only up to the next escape or complete character boundary; stop immediately at a half sequence at the buffer tail.
         let rest = &content[i..];
         let end = rest.iter().position(|&b| b == b'\\').unwrap_or(rest.len());
         let chunk = &rest[..end];

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! GPUI 无关的偏好领域模型。
+//! GPUI-independent preference domain model.
 
 use std::collections::BTreeMap;
 
@@ -11,21 +11,21 @@ use crate::media_and_theme::{
     DEFAULT_MARKDOWN_STYLE_ID, MediaDisplayPreferences, ThemePreferences,
 };
 
-/// 缺失语言配置时使用的既有默认语言标识。
+/// Existing default language ID used when no language is configured.
 pub const DEFAULT_LANGUAGE_ID: &str = "en-US";
 
-/// 启动时打开新文件还是最近文件。
+/// Whether to open a new file or the most recent file at startup.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StartupOpenPreference {
-    /// 新建未命名文档。
+    /// Create a new untitled document.
     #[default]
     NewFile,
-    /// 打开最近的现存文档。
+    /// Open the most recent existing document.
     LastOpenedFile,
 }
 
 impl StartupOpenPreference {
-    /// 返回稳定的 TOML 表示。
+    /// Returns the stable TOML representation.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -42,32 +42,32 @@ impl StartupOpenPreference {
     }
 }
 
-/// 新建未命名标签页（`+`、`Ctrl+N` 及空白启动窗口）默认创建的文档格式偏好。
+/// Preference for the document format created by default for new untitled tabs (`+`, `Ctrl+N` and blank startup windows).
 ///
-/// 使用封闭的强类型枚举而非自由字符串，确保仅允许内置可编辑文本与结构化格式，
-/// 并在读取老配置或非法值时安全回退至 `Markdown`，杜绝运行时无效格式报错。
+/// Uses a closed strongly-typed enum instead of free-form strings so only built-in editable text and structured formats are allowed,
+/// and falls back safely to `Markdown` when reading legacy configs or invalid values, eliminating runtime invalid-format errors.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NewFileFormatPreference {
-    /// Markdown 文档（`.md`，默认）。
+    /// Markdown document (`.md`, default).
     #[default]
     Markdown,
-    /// 纯文本源码文档（`.txt`）。
+    /// Plain-text source document (`.txt`).
     PlainText,
-    /// JSON 结构化文档（`.json`）。
+    /// JSON structured document (`.json`).
     Json,
-    /// JSON Lines / NDJSON 流式文档（`.jsonl`）。
+    /// JSON Lines / NDJSON streaming document (`.jsonl`).
     JsonLines,
-    /// 逗号分隔表格文档（`.csv`）。
+    /// Comma-separated tabular document (`.csv`).
     Csv,
-    /// 制表符分隔表格文档（`.tsv`）。
+    /// Tab-separated tabular document (`.tsv`).
     Tsv,
-    /// Typst 排版文档（`.typ`）。
+    /// Typst typesetting document (`.typ`).
     Typst,
 }
 
 impl NewFileFormatPreference {
-    /// 返回按界面展示顺序排列的全部支持格式。
+    /// Returns all supported formats in UI display order.
     #[must_use]
     pub const fn all() -> [Self; 7] {
         [
@@ -81,7 +81,7 @@ impl NewFileFormatPreference {
         ]
     }
 
-    /// 返回与 `FormatId::as_str()` 一致的稳定 TOML / UI 选项值。
+    /// Returns the stable TOML / UI option value consistent with `FormatId::as_str()`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -95,7 +95,7 @@ impl NewFileFormatPreference {
         }
     }
 
-    /// 宽容解析配置值与常见扩展名别名；未知或非法值安全回退为 `Markdown`。
+    /// Leniently parses config values and common extension aliases; unknown or invalid values fall back safely to `Markdown`.
     #[must_use]
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
@@ -110,7 +110,7 @@ impl NewFileFormatPreference {
         }
     }
 
-    /// 转换为核心文档路由使用的规范 `FormatId`。
+    /// Converts to the canonical `FormatId` used by core document routing.
     #[must_use]
     pub const fn to_format_id(self) -> gmark_document_core::FormatId {
         match self {
@@ -133,18 +133,18 @@ pub use typst_export::{
     TypstPreviewAppearance, TypstPreviewFitPreference, TypstSandboxMode,
 };
 
-/// 自动保存策略；崩溃恢复与其独立。
+/// Auto-save policy; crash recovery is independent of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AutoSavePreference {
-    /// 仅显式保存时写入 Markdown 文件。
+    /// Write Markdown files only on explicit save.
     #[default]
     Off,
-    /// 停止编辑一秒后保存无冲突的既有文件。
+    /// Save conflict-free existing files one second after editing stops.
     AfterDelay,
 }
 
 impl AutoSavePreference {
-    /// 返回稳定的 TOML 表示。
+    /// Returns the stable TOML representation.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -161,22 +161,22 @@ impl AutoSavePreference {
     }
 }
 
-/// 图片、附件和视频共用的插入资源存储策略。
+/// Inserted-resource storage policy shared by images, attachments and videos.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ResourceInsertBehavior {
-    /// 不复制资源。
+    /// Do not copy resources.
     #[default]
     None,
-    /// 复制到 Markdown 文档目录。
+    /// Copy into the Markdown document's folder.
     CopyToDocumentFolder,
-    /// 复制到 `assets` 目录。
+    /// Copy into the `assets` folder.
     CopyToAssetsFolder,
-    /// 复制到以 Markdown 文档命名的资源目录。
+    /// Copy into an assets folder named after the Markdown document.
     CopyToNamedAssetsFolder,
 }
 
 impl ResourceInsertBehavior {
-    /// 返回稳定的 TOML 表示。
+    /// Returns the stable TOML representation.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -197,24 +197,24 @@ impl ResourceInsertBehavior {
     }
 }
 
-/// 降级兼容使用的旧偏好类型名。
+/// Legacy preference type name kept for downgrade compatibility.
 pub type ImagePasteBehavior = ResourceInsertBehavior;
 
-/// 平台无关的主题明暗偏好。
+/// Platform-independent light/dark theme preference.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeAppearance {
-    /// 深色主题。
+    /// Dark theme.
     Dark,
-    /// 浅色主题。
+    /// Light theme.
     Light,
-    /// 由宿主平台决定。
+    /// Decided by the host platform.
     #[default]
     System,
 }
 
 impl ThemeAppearance {
-    /// 返回稳定的 TOML 表示。
+    /// Returns the stable TOML representation.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -224,7 +224,7 @@ impl ThemeAppearance {
         }
     }
 
-    /// 解析稳定的 TOML 表示。
+    /// Parses the stable TOML representation.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim() {
@@ -236,27 +236,27 @@ impl ThemeAppearance {
     }
 }
 
-/// 内建主题调色板。
+/// Built-in theme palette.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemePalette {
-    /// GMark 第一方专属调色板（晴雾宣纸 Light / 星夜石板 Dark），品牌钴蓝与高耐看层级。
+    /// GMark first-party palette (sunny-mist rice-paper Light / starry-night slate Dark), brand cobalt blue with highly legible hierarchy.
     #[default]
     GMark,
-    /// 纸墨（Paper & Ink）调色板，兼顾长文护眼与清晰层级。
+    /// Paper & Ink palette, balancing long-form eye comfort with clear hierarchy.
     Paper,
-    /// Xcode 风格调色板。
+    /// Xcode-style palette.
     Xcode,
-    /// Fleet 风格调色板。
+    /// Fleet-style palette.
     Fleet,
-    /// Obsidian 风格调色板。
+    /// Obsidian-style palette.
     Obsidian,
-    /// Claude 风格调色板。
+    /// Claude-style palette.
     Claude,
 }
 
 impl ThemePalette {
-    /// 返回稳定的 TOML 表示。
+    /// Returns the stable TOML representation.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -269,7 +269,7 @@ impl ThemePalette {
         }
     }
 
-    /// 解析稳定的 TOML 表示。
+    /// Parses the stable TOML representation.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim() {
@@ -284,20 +284,20 @@ impl ThemePalette {
     }
 }
 
-/// 用户对系统视觉无障碍设置的覆盖方式。
+/// How the user overrides system visual accessibility settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AccessibilityOverride {
-    /// 跟随操作系统；平台无法可靠读取时使用安全默认值。
+    /// Follow the operating system; use safe defaults when the platform cannot be read reliably.
     #[default]
     System,
-    /// 无论系统值如何都启用该能力。
+    /// Enable the capability regardless of the system value.
     Enabled,
-    /// 无论系统值如何都禁用该能力。
+    /// Disable the capability regardless of the system value.
     Disabled,
 }
 
 impl AccessibilityOverride {
-    /// 返回稳定的 TOML 表示。
+    /// Returns the stable TOML representation.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -307,7 +307,7 @@ impl AccessibilityOverride {
         }
     }
 
-    /// 解析稳定的 TOML 表示；非法值由调用方独立回退。
+    /// Parses the stable TOML representation; invalid values fall back independently at the caller.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim() {
@@ -327,19 +327,19 @@ impl AccessibilityOverride {
     }
 }
 
-/// 持久化的视觉无障碍偏好。
+/// Persisted visual accessibility preferences.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VisualAccessibilityPreferences {
-    /// 减少非必要位移、缩放和惯性动画。
+    /// Reduce non-essential motion, zoom and inertia animations.
     pub reduced_motion: AccessibilityOverride,
-    /// 使用稳定实色替代半透明材质。
+    /// Use stable solid colors instead of translucent materials.
     pub reduced_transparency: AccessibilityOverride,
-    /// 增强文字、边界和焦点环的区分度。
+    /// Increase the distinction of text, borders and focus rings.
     pub high_contrast: AccessibilityOverride,
 }
 
 impl VisualAccessibilityPreferences {
-    /// 以显式覆盖优先、系统设置次之的顺序解析最终值。
+    /// Resolves final values with explicit overrides taking priority over system settings.
     #[must_use]
     pub const fn resolve(self, system: SystemVisualPreferences) -> ResolvedVisualPreferences {
         ResolvedVisualPreferences {
@@ -352,7 +352,7 @@ impl VisualAccessibilityPreferences {
     }
 }
 
-/// 平台 adapter 读取到的视觉无障碍状态。
+/// Visual accessibility state read by the platform adapter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SystemVisualPreferences {
     pub reduced_motion: bool,
@@ -360,7 +360,7 @@ pub struct SystemVisualPreferences {
     pub high_contrast: bool,
 }
 
-/// 渲染层消费的最终视觉无障碍状态。
+/// Final visual accessibility state consumed by the rendering layer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ResolvedVisualPreferences {
     pub reduced_motion: bool,
@@ -368,31 +368,31 @@ pub struct ResolvedVisualPreferences {
     pub high_contrast: bool,
 }
 
-/// 状态栏中的自定义按钮。
+/// Custom button in the status bar.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatusBarButton {
-    /// 宿主使用的稳定按钮 ID。
+    /// Stable button ID used by the host.
     pub id: String,
-    /// 用户可见标签。
+    /// User-visible label.
     pub label: String,
-    /// 交由宿主解析的操作 ID。
+    /// Action ID resolved by the host.
     pub action_id: String,
 }
 
-/// 状态栏可见性与组件开关。
+/// Status bar visibility and component toggles.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusBarPreferences {
-    /// 是否显示状态栏。
+    /// Whether to show the status bar.
     pub enabled: bool,
-    /// 是否显示字数。
+    /// Whether to show the word count.
     pub show_word_count: bool,
-    /// 是否显示光标位置。
+    /// Whether to show the cursor position.
     pub show_cursor_position: bool,
-    /// 是否显示侧栏开关。
+    /// Whether to show the sidebar toggle.
     pub show_sidebar_toggle: bool,
-    /// 是否显示模式切换开关。
+    /// Whether to show the mode switch toggle.
     pub show_mode_switch: bool,
-    /// 自定义状态栏按钮。
+    /// Custom status bar buttons.
     pub custom_buttons: Vec<StatusBarButton>,
 }
 
@@ -409,17 +409,17 @@ impl Default for StatusBarPreferences {
     }
 }
 
-/// 文档加载策略的用户覆盖值。
+/// User override values for the document loading policy.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DocumentLoadingPreferences {
-    /// 驻留文档上限（MiB）；非法值保留供用户修正。
+    /// Resident document limit (MiB); invalid values are kept for the user to correct.
     pub max_resident_mib: Option<u64>,
 }
 
 impl DocumentLoadingPreferences {
     const MIB_RANGE: std::ops::RangeInclusive<u64> = 1..=1_024;
 
-    /// 转换为文档核心可直接使用的加载策略。
+    /// Converts to a loading policy directly usable by the document core.
     #[must_use]
     pub fn policy(&self) -> gmark_document_core::LoadingPolicy {
         gmark_document_core::LoadingPolicy {
@@ -431,7 +431,7 @@ impl DocumentLoadingPreferences {
         }
     }
 
-    /// 返回有效上限，非法覆盖值回退为核心默认值。
+    /// Returns the effective limit; invalid overrides fall back to the core default.
     #[must_use]
     pub fn effective_max_resident_mib(&self) -> u64 {
         self.max_resident_mib
@@ -441,7 +441,7 @@ impl DocumentLoadingPreferences {
             )
     }
 
-    /// 判断配置是否包含可保留但不可生效的覆盖值。
+    /// Returns whether the config contains an override value that can be preserved but not take effect.
     #[must_use]
     pub fn has_invalid_override(&self) -> bool {
         self.max_resident_mib
@@ -449,87 +449,87 @@ impl DocumentLoadingPreferences {
     }
 }
 
-/// 持久化的快捷键覆盖；字符串由 Wave 2 的 UI adapter 解释。
+/// Persisted keybinding overrides; the strings are interpreted by the Wave 2 UI adapter.
 pub type ShortcutConfig = BTreeMap<String, Vec<String>>;
 
-/// 用户偏好领域模型。
+/// User preference domain model.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppPreferences {
-    /// 启动打开行为。
+    /// Startup open behavior.
     pub startup_open: StartupOpenPreference,
-    /// 新建未命名标签页时的默认文档格式。
+    /// Default document format for new untitled tabs.
     pub default_new_file_format: NewFileFormatPreference,
-    /// 是否自动检查更新。
+    /// Whether to check for updates automatically.
     pub auto_check_updates: bool,
-    /// 默认界面语言 ID。
+    /// Default UI language ID.
     pub default_language_id: String,
-    /// 主题明暗偏好。
+    /// Light/dark theme preference.
     pub theme_appearance: ThemeAppearance,
-    /// 主题调色板偏好。
+    /// Theme palette preference.
     pub theme_palette: ThemePalette,
-    /// 可选的开放主题包 ID；为空时回退到 `theme_palette`。
+    /// Optional open theme pack ID; falls back to `theme_palette` when empty.
     pub custom_theme_id: Option<String>,
-    /// 当前启用的 Markdown 样式包 ID（默认 `"default"`）。
+    /// Currently enabled Markdown style pack ID (default `"default"`).
     pub markdown_style_id: String,
-    /// 视觉无障碍覆盖偏好。
+    /// Visual accessibility override preferences.
     pub visual_accessibility: VisualAccessibilityPreferences,
-    /// 是否显示表格标题行。
+    /// Whether to show table header rows.
     pub show_table_headers: bool,
-    /// 滚动长 Markdown 表格时是否将表头行固定在视口顶部。
+    /// Whether to pin the header row to the top of the viewport when scrolling long Markdown tables.
     pub sticky_table_headers: bool,
-    /// 工作区是否加载隐藏文件和隐藏目录。
+    /// Whether the workspace loads hidden files and hidden directories.
     pub show_hidden_files: bool,
-    /// 工作区是否将单子目录链合并为紧凑单行（默认开启）。
+    /// Whether the workspace collapses single-child directory chains into compact single rows (on by default).
     pub compact_folders: bool,
-    /// 插入资源时的存储策略。
+    /// Storage policy when inserting resources.
     pub image_paste_behavior: ImagePasteBehavior,
-    /// 媒体与附件默认展示偏好。
+    /// Default display preferences for media and attachments.
     pub media_display: MediaDisplayPreferences,
-    /// 自动保存策略。
+    /// Auto-save policy.
     pub auto_save: AutoSavePreference,
-    /// 是否开启拼写检查。
+    /// Whether spell checking is enabled.
     pub spell_check: bool,
-    /// 是否自动补全括号。
+    /// Whether brackets are auto-paired.
     pub auto_pair_brackets: bool,
-    /// 是否自动补全 Markdown 标记。
+    /// Whether Markdown markers are auto-paired.
     pub auto_pair_markdown: bool,
-    /// 是否开启代码折叠。
+    /// Whether code folding is enabled.
     pub code_folding: bool,
-    /// 源码与分屏编辑器是否默认自动折行显示超长行。
+    /// Whether source and split editors soft-wrap long lines by default.
     pub soft_wrap: bool,
-    /// 是否在保存时格式化。
+    /// Whether to format on save.
     pub format_on_save: bool,
-    /// 编辑器字体大小。
+    /// Editor font size.
     pub editor_font_size: u8,
-    /// 编辑器行高百分比。
+    /// Editor line height percentage.
     pub editor_line_height_percent: u16,
-    /// 编辑器内容宽度。
+    /// Editor content width.
     pub editor_content_width: u16,
-    /// 是否取消最大列宽限制，使正文随窗口宽度铺满。
+    /// Whether to remove the max column-width limit so the body fills the window width.
     pub editor_content_width_unlimited: bool,
-    /// 编辑器字体族。
+    /// Editor font family.
     pub editor_font_family: String,
-    /// 是否显示标签栏操作。
+    /// Whether to show tab bar actions.
     pub show_tab_bar_actions: bool,
-    /// 最近使用的编辑命令。
+    /// Recently used editing commands.
     pub recent_editing_commands: Vec<String>,
-    /// 用户快捷键覆盖。
+    /// User keybinding overrides.
     pub keybindings: ShortcutConfig,
-    /// 状态栏偏好。
+    /// Status bar preferences.
     pub status_bar: StatusBarPreferences,
-    /// 文档加载偏好。
+    /// Document loading preferences.
     pub document_loading: DocumentLoadingPreferences,
-    /// 各文档格式首次打开时的默认视图模式偏好。
+    /// Default view mode preferences for each document format on first open.
     pub default_view_modes: FormatDefaultModes,
-    /// 文档导出偏好（主题配色与导出引擎）。
+    /// Document export preferences (theme colors and export engine).
     pub export: ExportPreferences,
-    /// Typst 排版、预览、编译与安全沙箱偏好。
+    /// Typst typesetting, preview, compile and security sandbox preferences.
     pub typst: TypstPreferences,
-    /// 可选内置插件启用/禁用偏好。
+    /// Optional built-in plugin enable/disable preferences.
     pub plugins: crate::PluginPreferences,
 }
 
-/// Wave 2 adapter 可使用的简短领域别名。
+/// Short domain alias usable by the Wave 2 adapter.
 pub type Preferences = AppPreferences;
 
 impl Default for AppPreferences {
@@ -576,13 +576,13 @@ impl Default for AppPreferences {
 }
 
 impl AppPreferences {
-    /// 返回资源插入策略的现代名称。
+    /// Returns the modern name of the resource insert policy.
     #[must_use]
     pub const fn resource_insert_behavior(&self) -> ResourceInsertBehavior {
         self.image_paste_behavior
     }
 
-    /// 返回聚合的主题与样式偏好视图。
+    /// Returns the aggregated theme and style preferences view.
     #[must_use]
     pub fn theme_preferences(&self) -> ThemePreferences {
         ThemePreferences {
@@ -593,7 +593,7 @@ impl AppPreferences {
         }
     }
 
-    /// 将聚合主题偏好写回 `AppPreferences` 的兼容平铺字段。
+    /// Writes the aggregated theme preferences back into the flat compatibility fields of `AppPreferences`.
     pub fn apply_theme_preferences(&mut self, theme: ThemePreferences) {
         self.theme_appearance = theme.appearance;
         self.theme_palette = theme.palette;
@@ -601,7 +601,7 @@ impl AppPreferences {
         self.markdown_style_id = theme.markdown_style_id;
     }
 
-    /// 返回当前生效的主题标识（优先 `custom_theme_id`，否则回退到 `theme_palette`）。
+    /// Returns the effective theme ID (prefers `custom_theme_id`, otherwise falls back to `theme_palette`).
     #[must_use]
     pub fn effective_theme_id(&self) -> String {
         self.theme_preferences().effective_theme_id()

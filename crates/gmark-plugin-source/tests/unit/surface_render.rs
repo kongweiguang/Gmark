@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 无行号时不产生空槽，折叠箭头与大字号分隔线始终各自保有空间。
+/// When there are no line numbers, empty slots are not generated. The fold arrow and the large font separator always maintain their own spaces.
 #[test]
 fn source_gutter_expands_only_when_content_requires_it() {
     assert_eq!(source_gutter_extra_gap(20.0, 0.0, 0.0), 0.0);

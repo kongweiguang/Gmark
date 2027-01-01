@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! SourceDocument 的行列查询、结构统计、dirty 快路径与历史参考等价回归。
+//! Regression of SourceDocument's row/column queries, structural statistics, dirty fast path, and historical reference equivalence.
 
 use std::ops::Range;
 
 use gmark_document::{DocumentSnapshot, Revision, SourceDocument, TextEdit, Transaction};
 
-/// 按 LF 源码构造参考行范围，末尾恒有哨兵行以覆盖空文件与末尾换行。
+/// Builds reference line ranges from LF source, always with a sentinel final line to cover empty files and trailing newlines.
 fn reference_line_ranges(text: &str) -> Vec<Range<u64>> {
     let mut ranges = Vec::new();
     let mut start = 0_u64;
@@ -20,7 +20,7 @@ fn reference_line_ranges(text: &str) -> Vec<Range<u64>> {
     ranges
 }
 
-/// 偏移的行号等于该偏移之前的换行数量，文件尾偏移落在最后一行。
+/// An offset's line number equals the number of newlines before it; an end-of-file offset lands on the last line.
 fn reference_line_for_offset(text: &str, offset: u64) -> Option<u64> {
     let offset = usize::try_from(offset).ok()?;
     if offset > text.len() {
@@ -34,14 +34,14 @@ fn reference_line_for_offset(text: &str, offset: u64) -> Option<u64> {
     )
 }
 
-/// 参考实现直接扫描字节统计七类结构符号，作为增量计数的真值。
+/// The reference implementation directly scans bytes to count the seven structural symbol kinds, serving as ground truth for incremental counting.
 fn reference_structural_units(text: &str) -> u64 {
     text.bytes()
         .filter(|byte| matches!(*byte, b'|' | b',' | b'\t' | b'{' | b'}' | b'[' | b']'))
         .count() as u64
 }
 
-/// 逐项核对正文、结构统计、行范围与全部字节偏移的行号映射。
+/// Verifies item by item the content, structural statistics, line ranges, and the offset-to-line mapping for every byte offset.
 fn assert_document_matches_reference(document: &SourceDocument, expected: &str) {
     assert_eq!(document.text(), expected);
     assert_eq!(
@@ -63,7 +63,7 @@ fn assert_document_matches_reference(document: &SourceDocument, expected: &str) 
     }
 }
 
-/// 多编辑事务必须增删结构计数与行范围，撤销重做恢复同一快照令牌与内容。
+/// Multi-edit transactions must add/remove structural counts and line ranges, and undo/redo must restore the same snapshot token and content.
 #[test]
 fn line_index_and_structural_units_follow_multi_edit_history() {
     let mut document = SourceDocument::new("甲🙂|,{}\t[]\r\na\n");
@@ -95,7 +95,7 @@ fn line_index_and_structural_units_follow_multi_edit_history() {
     assert!(document.content_matches_snapshot(&edited));
 }
 
-/// 编辑分叉后重新收敛到基线内容时，状态令牌不同但轻量指标相同仍需精确比较。
+/// When edits diverge and then reconverge to baseline content, the state tokens differ but the lightweight metrics match, so exact comparison is still required.
 #[test]
 fn convergent_edit_matches_snapshot_through_exact_fallback() {
     let mut document = SourceDocument::new("alpha beta");
@@ -117,7 +117,7 @@ fn convergent_edit_matches_snapshot_through_exact_fallback() {
     assert!(document.content_matches_snapshot(&initial));
 }
 
-/// 状态令牌不同但长度、结构计数与轻量校验和碰巧相同时，仍必须逐字节确认不相等。
+/// When state tokens differ but length, structural counts, and the lightweight checksum happen to match, byte-by-byte confirmation of inequality is still required.
 #[test]
 fn lightweight_metrics_collision_falls_back_to_exact_comparison() {
     let mut document = SourceDocument::new("ab");
@@ -139,7 +139,7 @@ fn lightweight_metrics_collision_falls_back_to_exact_comparison() {
     assert!(document.content_matches_snapshot(&initial));
 }
 
-/// 格式事务只改变换行映射，不应改变行范围、结构计数或正文快照相等性。
+/// Format transactions only change the line-ending map; they must not change line ranges, structural counts, or content snapshot equality.
 #[test]
 fn format_transactions_preserve_line_metrics_and_content_snapshot() {
     let mut document = SourceDocument::new("\u{feff}a\r\nb\r\n");
@@ -169,7 +169,7 @@ fn format_transactions_preserve_line_metrics_and_content_snapshot() {
     assert_eq!(document.serialized_bytes(), b"\xef\xbb\xbfa\nb\n");
 }
 
-/// 确定性随机编辑对照独立字符串模型，同时覆盖历史分支与指标重算。
+/// Deterministic random edits checked against an independent string model, covering history branching and metric recomputation.
 #[test]
 fn randomized_source_edits_match_reference_line_and_metrics_model() {
     const ALPHABET: &[&str] = &[

@@ -11,7 +11,7 @@ impl Theme {
             "Obsidian Dark",
             WorkbenchThemeTokens::obsidian_dark(),
             ThemeColorSeed {
-                // 直接映射官方 app.css 的 base、accent 与 code token，避免混入第三方主题色。
+                // Directly map the base, accent, and code tokens from the official app.css file to avoid mixing in third-party theme colors.
                 editor_background: 0x1e1e1eff,
                 source_mode_block_bg: 0x242424ff,
                 active_line_bg: 0x2b2b2e88,
@@ -128,7 +128,7 @@ impl Theme {
                 code_input_bg: 0xffffffff,
                 code_input_border: 0xe0e0e0ff,
                 syntax: [
-                    // 保留 Obsidian Light 色相家族并压沉浅色明度，确保在浅底上达标可读。
+                    // Retain the Obsidian Light color palette, while reducing the lightness of lighter colors. This ensures that text remains readable on light backgrounds.
                     0x6e6e6eff, 0xd53984ff, 0x0b7a38ff, 0x6741d9ff, 0x007b78ff, 0x946200ff,
                     0xb84f00ff, 0x007b78ff, 0x5c5c5cff,
                 ],

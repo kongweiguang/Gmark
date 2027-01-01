@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 目录修复后，已关闭文档保留的失败恢复载荷必须能在退出时有界重试成功并恢复日志重放。
+//! After the directory has been repaired, the failed recovery payloads that were retained during document closure must be able to successfully complete their tasks upon exit, and the log playback should also be restored properly.
 
 use crate::common;
 
@@ -14,8 +14,10 @@ use gmark_workbench::DocumentOpenRequest;
 use gpui::TestAppContext;
 use tempfile::TempDir;
 
-/// 首次关闭 Flush 失败后错误保持粘滞且保留最终恢复载荷；修复恢复目录后下一次退出
-/// 重试实际写盘成功，才放行退出且恢复日志可重放出最后一次正文。
+/// After attempting to close Flush for the first time, an error occurred, and the corrupted data
+/// remained intact. This issue was resolved by restoring the directory. When exiting again, the
+/// write operation succeeds, allowing for a smooth exit. The recovery logs can now be cleared, and
+/// the last set of data is restored properly.
 #[gpui::test]
 fn detached_recovery_retries_after_directory_repair_and_replays_final_snapshot(
     cx: &mut TestAppContext,
@@ -25,7 +27,7 @@ fn detached_recovery_retries_after_directory_repair_and_replays_final_snapshot(
     let path = directory.path().join("detached-retry.txt");
     let recovery_dir = directory.path().join("blocked-recovery");
     fs::write(&path, "base\n").expect("write source");
-    // 普通文件占住恢复目录路径，使关闭 Flush 真实失败并保留恢复上下文。
+    // Normal files occupy the recovery directory path, causing the "Flush" operation to fail, while retaining the previous recovery context.
     fs::write(&recovery_dir, "blocker").expect("write blocker");
     let factory = SourcePluginFactory::new(SourceOpenOptions {
         recovery_dir: Some(recovery_dir.clone()),

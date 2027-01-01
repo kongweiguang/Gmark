@@ -244,7 +244,7 @@ pub fn read_bounded_svg_bytes(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// 获取进程级共享的 SVG 系统字体库，与 `gmark-plugin-markdown` 复用同一份 `fontdb::Database` 扫描结果。
+/// Get the process-wide shared SVG system font database, reusing the same `fontdb::Database` scan result as `gmark-plugin-markdown`.
 fn shared_svg_font_db() -> Arc<resvg::usvg::fontdb::Database> {
     gmark_ui::fonts::shared_font_database_or_init(|| {
         let mut database = resvg::usvg::fontdb::Database::new();

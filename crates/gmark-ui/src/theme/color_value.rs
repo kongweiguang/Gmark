@@ -1,17 +1,18 @@
 // @author kongweiguang
 
-//! 人类可读颜色值编解码层：支持 Hex / `rgba(...)` 字符串与旧 `{h,s,l,a}` 对象。
+//! Human-readable color value encoding/decoding layer: Supports Hex/\`rgba(...)` strings and old `{h,s,l,a}` objects.
 //!
-//! 外置主题包以 `#RRGGBB` / `#RRGGBBAA` 为规范序列化格式，反序列化同时兼容
-//! `#RGB`、`#RGBA`、`rgb(r,g,b)`、`rgba(r,g,b,a)` 与历史 GPUI `Hsla` 对象结构，
-//! 并与 `gpui::Hsla` 双向无损（8-bit sRGB 精度内）转换。
+//! The external theme package uses the `#RRGGBB` / `#RRGGBBAA` format for serialization. During
+//! deserialization, it is also compatible with the object structures of `#RGB`, `#RGBA`,
+//! `rgb(r,g,b)`, `rgba(r,g,b,a)`, and the historical GPUI `Hsla` format. It can also perform
+//! bidirectional lossless conversion with `gpui::Hsla` (within 8-bit sRGB accuracy).
 
 use std::fmt;
 
 use gpui::{Hsla, Rgba};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// 解析颜色字面量失败时的领域错误。
+/// Error occurred during the parsing of color literals.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColorParseError {
     input: String,
@@ -26,7 +27,7 @@ impl ColorParseError {
         }
     }
 
-    /// 返回出错原因的稳定描述。
+    /// Return a stable description of the error cause.
     #[must_use]
     pub const fn reason(&self) -> &'static str {
         self.reason
@@ -41,18 +42,18 @@ impl fmt::Display for ColorParseError {
 
 impl std::error::Error for ColorParseError {}
 
-/// 可序列化颜色令牌，封装 `gpui::Hsla` 并以 Hex 字符串格式输出。
+/// The serializable color token is encapsulated as `gpui::Hsla` and output in hexadecimal string format.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ColorValue(Hsla);
 
 impl ColorValue {
-    /// 从 `gpui::Hsla` 构造颜色令牌。
+    /// Construct a color token from `gpui::Hsla`.
     #[must_use]
     pub const fn from_hsla(hsla: Hsla) -> Self {
         Self(hsla)
     }
 
-    /// 从 8-bit RGBA 通道构造颜色令牌。
+    /// Construct a color token from the 8-bit RGBA channel.
     #[must_use]
     pub fn from_rgba8(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self(Hsla::from(Rgba {
@@ -63,13 +64,13 @@ impl ColorValue {
         }))
     }
 
-    /// 转换为 `gpui::Hsla`。
+    /// Transformed into `gpui::Hsla`.
     #[must_use]
     pub const fn to_hsla(self) -> Hsla {
         self.0
     }
 
-    /// 转换为 8-bit `(r, g, b, a)` 通道值。
+    /// Convert to 8-bit `(r, g, b, a)` channel values.
     #[must_use]
     pub fn to_rgba8(self) -> (u8, u8, u8, u8) {
         let rgb = Rgba::from(self.0);
@@ -81,7 +82,7 @@ impl ColorValue {
         )
     }
 
-    /// 输出规范的 `#RRGGBB`（不透明）或 `#RRGGBBAA`（半透明）十六进制字符串。
+    /// Output a hexadecimal string representing `#RRGGBB` (transparent) or `#RRGGBBAA` (semi-transparent).
     #[must_use]
     pub fn to_hex_string(self) -> String {
         let (r, g, b, a) = self.to_rgba8();
@@ -92,7 +93,7 @@ impl ColorValue {
         }
     }
 
-    /// 解析 `#RGB`、`#RGBA`、`#RRGGBB`、`#RRGGBBAA`、`rgb(...)` 或 `rgba(...)`。
+    /// Parsing `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`, `rgb(...)`, or `rgba(...)`.
     pub fn parse(input: &str) -> Result<Self, ColorParseError> {
         let trimmed = input.trim();
         if let Some(hex) = trimmed.strip_prefix('#') {

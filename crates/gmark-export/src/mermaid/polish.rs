@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! Mermaid 布局级风格规整与轻量 SVG 抛光。
+//! Mermaid layout-level style normalization and lightweight SVG polishing.
 //!
-//! 优先在 `mermaid_rs_renderer::Layout` 结构层直接改写各图表的配色与样式（零字符串脆弱性），
-//! 仅对 `render_svg` 内部写死无法通过 `Theme`/`LayoutConfig` 覆盖的少量属性（如硬编码浅灰网格线、
-//! 硬编码亮色象限/时间轴背景、生硬 3px 圆角、以及 ER 无属性实体的表头遮挡描边缺陷）做精准后处理。
+//! Prefer rewriting each diagram's colors and styles directly at the `mermaid_rs_renderer::Layout` structural layer (zero string fragility),
+//! and post-process only the few properties hardcoded inside `render_svg` that `Theme`/`LayoutConfig` cannot override (hardcoded light-grey grid lines,
+//! hardcoded bright quadrant/timeline backgrounds, blunt 3px corner radii, and the ER attributeless-entity header occluding the border defect) with precise post-processing.
 
 #[path = "polish_graph.rs"]
 mod graph;
@@ -18,7 +18,7 @@ use self::graph::{
 };
 use super::palette::{MermaidPalette, blend_rgb, rgb_to_hex};
 
-/// 甘特图网格线裁齐所需的动态几何参数，避免任何字号或无分组场景下的硬编码坐标偏移。
+/// Dynamic geometry parameters for trimming Gantt grid lines, avoiding hardcoded coordinate offsets under any font size or group-less scenario.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GanttTrimBounds {
     pub(crate) old_full_w: f32,
@@ -26,14 +26,14 @@ pub(crate) struct GanttTrimBounds {
     pub(crate) left_accent_w: f32,
 }
 
-/// 在 `compute_layout` 之后、`render_svg` 之前，把各图表的布局颜色与几何异常收口到统一规范。
+/// Between `compute_layout` and `render_svg`, converge each diagram's layout colors and geometry anomalies into unified rules.
 pub(crate) fn unify_layout_theme(
     layout: &mut Layout,
     palette: MermaidPalette,
     theme: &Theme,
     config: &LayoutConfig,
 ) {
-    // ER 实体：统一实色卡片底色，并修正 `shape_size` 与 `render_er_node` 行高估算不一致导致的底部大空白。
+    // ER entities: unify solid card base colors and fix the large bottom whitespace caused by `shape_size` disagreeing with `render_er_node` row-height estimation.
     if layout.kind == DiagramKind::Er {
         let surface_hex = rgb_to_hex(palette.surface);
         for node in layout.nodes.values_mut() {
@@ -44,8 +44,8 @@ pub(crate) fn unify_layout_theme(
         normalize_er_entity_heights(layout, theme, config);
     }
 
-    // 图论类图表（State / Class / ER / Flowchart）：确保外侧回折边（如状态回退边）的通道与标签
-    // 不因画布左边界钳制而压进主干边标签或节点边框，且画布左右留白同步扩展不裁切。
+    // Graph-type diagrams (State / Class / ER / Flowchart): ensure the lanes and labels of outer folding edges (e.g. state fallback edges)
+    // are never squeezed into trunk edge labels or node borders by left-canvas clamping, and the left/right canvas margins expand in sync without clipping.
     if matches!(
         layout.kind,
         DiagramKind::State | DiagramKind::Class | DiagramKind::Er | DiagramKind::Flowchart
@@ -59,7 +59,7 @@ pub(crate) fn unify_layout_theme(
 
     match &mut layout.diagram {
         DiagramData::Gantt(gantt) => {
-            // 甘特图分组采用克制斑马纹与主题色条，摒弃随机 180° 色相旋转与亮白膏药。
+            // Gantt groups use restrained zebra striping and theme-colored stripes, rejecting random 180-degree hue rotation and glaring white patches.
             let band_even = rgb_to_hex(palette.surface_subtle);
             let band_odd = rgb_to_hex(palette.surface);
             for (idx, section) in gantt.sections.iter_mut().enumerate() {
@@ -71,7 +71,7 @@ pub(crate) fn unify_layout_theme(
                 };
             }
             for task in &mut gantt.tasks {
-                // 使用任务行中心 Y 匹配分组区间，避免首行上边界与上一分组下边界重合导致错配。
+                // Match group ranges by task-row center Y, avoiding mismatch when a first row's top edge coincides with the previous group's bottom edge.
                 let task_mid_y = task.y + gantt.row_height * 0.5;
                 let section_idx = gantt
                     .sections
@@ -93,7 +93,7 @@ pub(crate) fn unify_layout_theme(
             }
             for task in &mut journey.tasks {
                 if let Some(score) = task.score {
-                    // 按分值区间映射主题语义色，并控制底色明度使 `primary_text_color` 分值数字始终清晰可读。
+                    // Map score ranges to theme semantic colors and control base luminance so `primary_text_color` score numbers stay clearly readable.
                     let semantic = if score >= 4.5 {
                         palette.series[1] // tip / positive
                     } else if score >= 3.0 {
@@ -151,10 +151,10 @@ pub(crate) fn unify_layout_theme(
     }
 }
 
-/// 规整甘特图时间轴与左侧分组列宽度：
-/// - 若适度放宽时间轴（≤ 1.65x 且总宽 ≤ 640px）即可让短任务条把文字完整居中放进进度条内，
-///   则统一把任务文字收入条内，并把左侧多余的空任务列收紧到仅贴合分组名称，彻底消除“上面空两行、下面挤最左”的割裂感；
-/// - 始终给最右侧日期刻度（如 `2026-08-08`）留足安全右边距，避免贴边或裁切。
+/// Normalize Gantt timeline and left group-column width:
+/// - If moderately widening the timeline (<= 1.65x with total width <= 640px) lets short task bars center their text fully inside the bar,
+///   pull all task text inside bars and tighten the surplus empty task columns on the left to just fit group names, eliminating the disjointed look of empty rows up top and crowding at bottom-left;
+/// - Always leave a safe right margin for the rightmost date tick (e.g. `2026-08-08`) so it neither hugs the edge nor gets clipped.
 fn normalize_gantt_layout(
     gantt: &mut mermaid_rs_renderer::layout::GanttLayout,
     theme: &Theme,
@@ -167,7 +167,7 @@ fn normalize_gantt_layout(
     let label_font = theme.font_size * 0.85 * 0.95;
     let pad = (label_font * 0.6).max(6.0);
 
-    // 估算每个非里程碑任务要想把文字完整放进进度条内所需的最小缩放比例。
+    // Estimate the minimum scale factor each non-milestone task needs to fit its text fully inside the progress bar.
     let mut required_scale = 1.0f32;
     let mut all_fit_reasonably = true;
     for task in &gantt.tasks {
@@ -239,15 +239,15 @@ fn normalize_gantt_layout(
         tick.x = new_chart_x + (tick.x - old_chart_x) * scale;
     }
 
-    // 为最右侧居中绘制的日期标签（约 60px 宽的一半 + 余量）确保充足右边距。
+    // Ensure ample right margin for the rightmost center-drawn date label (about half of its ~60px width plus slack).
     let right_tick_pad = (theme.font_size * 2.8).max(38.0);
     Some(gantt.chart_x + gantt.chart_width + right_tick_pad)
 }
 
-/// 将用户旅程图拉平为标准的单行水平旅程带：
-/// - 消除上游把不同 `section` 堆成对角线楼梯造成的右上/左下大面积空白黑洞；
-/// - 让每个 `section` 胶囊严格对齐所属首尾任务卡片，相邻分组保持清晰间隔；
-/// - 重算底部时间轴箭头严丝合缝包裹最左到最右卡片/分组，杜绝右端胶囊伸出箭头之外。
+/// Flatten user journey diagrams into a standard single-row horizontal journey band:
+/// - eliminate the large top-right/bottom-left whitespace holes caused by upstream stacking different `section`s into a diagonal staircase;
+/// - align each `section` capsule strictly to the outer edges of its first and last task cards, keeping adjacent groups clearly separated;
+/// - recompute the bottom timeline arrow to wrap exactly from the leftmost to the rightmost card/group, so no right-end capsule sticks out past the arrow.
 fn normalize_journey_layout(
     journey: &mut mermaid_rs_renderer::layout::JourneyLayout,
     theme: &Theme,
@@ -289,7 +289,7 @@ fn normalize_journey_layout(
         max_task_right = max_task_right.max(task.x + task.width);
     }
 
-    // 所有分组标题条置于同一水平带，且左右严格对齐该分组内首尾任务卡片的外缘。
+    // All group header bars sit on the same horizontal band, aligned exactly to the outer edges of the group's first and last task cards.
     for (sec_idx, section) in journey.sections.iter_mut().enumerate() {
         section.y = top_y;
         let mut sec_min_x = f32::MAX;
@@ -314,7 +314,7 @@ fn normalize_journey_layout(
     }
 }
 
-/// 为饼图右侧图例文字预留安全右边距，避免长英文/中文图例贴近 SVG 右边缘。
+/// Reserve a safe right margin for pie-chart legend text so long English/Chinese legends never hug the SVG's right edge.
 fn normalize_pie_width(
     pie: &mermaid_rs_renderer::layout::PieData,
     current_width: f32,
@@ -330,7 +330,7 @@ fn normalize_pie_width(
     max_right
 }
 
-/// 轻量 CJK/ASCII 混合宽度估算（全角字符 ~1.05em，半角字符 ~0.60em），用于布局留白安全下界。
+/// Lightweight CJK/ASCII mixed-width estimation (full-width chars ~1.05em, half-width ~0.60em) as a safe lower bound for layout padding.
 fn estimate_text_width_px(text: &str, font_size: f32) -> f32 {
     let units: f32 = text
         .chars()
@@ -339,8 +339,8 @@ fn estimate_text_width_px(text: &str, font_size: f32) -> f32 {
     units * font_size
 }
 
-/// 轻量 SVG 视觉抛光：统一节点圆角、替换渲染器内写死的亮色辅助色、裁齐甘特图右边缘网格毛刺、
-/// 并修复 ER 实体描边遮挡问题。
+/// Lightweight SVG visual polishing: unify node corner radii, replace hardcoded bright auxiliary colors inside the renderer, trim Gantt right-edge grid burrs,
+/// and fix the ER entity stroke occlusion issue.
 pub(crate) fn polish_rendered_svg(
     svg: &str,
     kind: DiagramKind,
@@ -349,9 +349,9 @@ pub(crate) fn polish_rendered_svg(
 ) -> String {
     let mut out = svg.to_string();
 
-    // 1. 统一节点卡片的现代柔和圆角（3px -> 6px，Gantt 条 3px -> 4px），
-    //    并抛光边标签底框（更柔和的 4px 圆角、高不透明度防止连线透底发脏、克制描边），
-    //    让流程图、时序图、类图、状态图与 ER 图具备同一套 Apple/Linear 几何质感。
+    // 1. Unify modern soft corner radii on node cards (3px -> 6px, Gantt bars 3px -> 4px),
+    //    and polish edge-label backing boxes (softer 4px radius, high opacity so connectors cannot dirty them through, restrained stroke),
+    //    giving flowchart, sequence, class, state, and ER diagrams one consistent Apple/Linear geometric feel.
     out = out.replace("rx=\"3\" ry=\"3\"", "rx=\"6\" ry=\"6\"");
     if kind == DiagramKind::Gantt {
         out = out.replace("rx=\"3\" fill=\"", "rx=\"4\" fill=\"");
@@ -363,7 +363,7 @@ pub(crate) fn polish_rendered_svg(
         out = polish_edge_label_rects(&out);
     }
 
-    // 2. 替换 `mermaid-rs-renderer` 中硬编码且无法通过 Theme 覆盖的亮色辅助色。
+    // 2. Replace bright auxiliary colors hardcoded in `mermaid-rs-renderer` that Theme cannot override.
     let grid_hex = rgb_to_hex(palette.border_subtle);
     let text_hex = rgb_to_hex(palette.text);
     let surface_hex = rgb_to_hex(palette.surface);
@@ -371,10 +371,10 @@ pub(crate) fn polish_rendered_svg(
 
     match kind {
         DiagramKind::Gantt => {
-            // 根治深色模式下甘特图刺眼白网格线 `#E2E8F0`
+            // Fix the glaring white Gantt grid line `#E2E8F0` in dark mode at the root
             out = out.replace("stroke=\"#E2E8F0\"", &format!("stroke=\"{grid_hex}\""));
-            // 裁齐水平网格线右端（消除 `full_width = chart_right + label_x` 伸出时间轴外的毛刺）
-            // 且起点按实际分组竖条宽度避让（无分组时保持 0.00 不留缺口）。
+            // Trim horizontal grid-line right ends (eliminating the burr where `full_width = chart_right + label_x` extends past the timeline)
+            // and offset starts by the actual group stripe width (keep 0.00 with no groups so no gap appears).
             if let Some(bounds) = gantt_trim_bounds {
                 let old_x2 = format!("x2=\"{:.2}\"", bounds.old_full_w);
                 let new_x2 = format!("x2=\"{:.2}\"", bounds.chart_right);
@@ -386,7 +386,7 @@ pub(crate) fn polish_rendered_svg(
                     );
                 }
             }
-            // 柔和化任务条边框，避免高对比边框与网格线缠绕
+            // Soften task-bar borders so high-contrast borders do not tangle with grid lines
             let primary_border = rgb_to_hex(palette.border);
             out = out.replace(
                 &format!("stroke=\"{primary_border}\" stroke-width=\"1\"/>"),
@@ -394,9 +394,9 @@ pub(crate) fn polish_rendered_svg(
             );
         }
         DiagramKind::Er => {
-            // 修复无属性 ER 实体（如 WORKSPACE）被同尺寸无描边表头矩形盖住外框描边的缺陷。
+            // Fix attributeless ER entities (e.g. WORKSPACE) having their outer border stroke covered by a same-size strokeless header rect.
             out = fix_er_header_overpaint(&out);
-            // 将 PK/FK/UK 硬编码徽章色收口为当前主题柔和语义色。
+            // Converge the hardcoded PK/FK/UK badge colors into the current theme's soft semantic colors.
             let pk_hex = rgb_to_hex(blend_rgb(
                 palette.series[0],
                 palette.background,

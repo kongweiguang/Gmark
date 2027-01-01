@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 不可变保存快照及流式原子写盘逻辑。
+//! Immutable save snapshots and streaming atomic disk-write logic.
 
 use std::io::Write;
 use std::ops::Range;
@@ -16,14 +16,14 @@ use crate::FileIdentity;
 
 const SNAPSHOT_STREAM_BYTES: u64 = 8 * 1024 * 1024;
 
-/// 后台保存任务使用的不可变输入。快照与 revision 在创建时绑定；保存完成后
-/// Controller 只有在当前 revision 仍相同的情况下才会提交 dirty 基线。
+/// Immutable input for background save tasks. Snapshot and revision are bound at creation time; after the save completes,
+/// the Controller only commits the dirty baseline when the current revision is still the same.
 #[derive(Clone)]
 pub struct DocumentSaveSnapshot {
     pub revision: DocumentRevision,
     pub identity: FileIdentity,
-    /// 捕获快照时的原始磁盘身份；与 `identity` 不同说明调用方已显式确认新磁盘基线，
-    /// 普通写前检查由此决定是否继续比对原始内容摘要。
+    /// Original disk identity captured with the snapshot; differing from `identity` means the caller explicitly acknowledged a new disk baseline,
+    /// and ordinary pre-write checks use this to decide whether to keep comparing the raw content digest.
     pub baseline_identity: FileIdentity,
     pub baseline_digest: Option<gmark_paged_document::FileDigest>,
     pub encoding: TextEncoding,
@@ -34,7 +34,7 @@ pub struct DocumentSaveSnapshot {
     /// Paged backend plan retained by the shared document. It keeps any
     /// UTF-8 shadow tempfile alive until the save worker has finished.
     pub paged_save_plan: Option<EncodedSavePlan>,
-    /// 原始磁盘句柄与快照同代捕获；无全文摘要时用于保存前证明基线。
+    /// Raw disk handle captured in the same generation as the snapshot; proves the baseline before saving when no full-text digest exists.
     pub(crate) paged_disk_source: Option<FileSource>,
     pub(crate) is_paged: bool,
     pub snapshot: Arc<dyn DocumentSnapshot>,
@@ -72,20 +72,20 @@ impl DocumentSaveSnapshot {
             .and_then(|identity| identity.clone())
     }
 
-    /// 返回实际写出字节的摘要；未通过受保护保存路径完成写入时为 `None`。
+    /// Return the digest of the actually written bytes; `None` when the write did not complete through the protected save path.
     pub(crate) fn written_digest(&self) -> Option<gmark_paged_document::FileDigest> {
         self.written_digest.lock().ok().and_then(|digest| *digest)
     }
 
-    /// 记录写出内容摘要，供同一快照共享给 Controller 的队列副本在完成后更新基线。
+    /// Record the written-content digest, so the queue copy of the same snapshot shared with the Controller can update the baseline after completion.
     fn remember_written_digest(&self, digest: gmark_paged_document::FileDigest) {
         if let Ok(mut remembered) = self.written_digest.lock() {
             *remembered = Some(digest);
         }
     }
 
-    /// 对未经本快照写盘器落盘（例如绑定写盘/测试直接写字节）的内容流式重算摘要，
-    /// 仅支持可完整序列化的 Resident 与 UTF-8 Paged 形状，避免遗留错误的旧基线摘要。
+    /// Streaming-recompute the digest for content written without this snapshot's writer (e.g. bound writes/tests writing bytes directly);
+    /// supports only fully serializable Resident and UTF-8 Paged shapes, avoiding stale incorrect baseline digests.
     pub(crate) fn computed_serialized_digest(&self) -> Option<gmark_paged_document::FileDigest> {
         let cancellation = SearchCancellation::default();
         let mut writer = DigestWriter::new();
@@ -112,7 +112,7 @@ impl DocumentSaveSnapshot {
         Some(writer.finalize())
     }
 
-    /// 宿主受保护保存完成时回填已落盘文件的真实平台身份，避免 Paged 基线丢失文件 ID。
+    /// Backfill the real platform identity of the written file when the host's protected save completes, so the Paged baseline does not lose the file ID.
     pub fn record_written_paged_identity(&self, identity: gmark_paged_document::FileIdentity) {
         self.remember_paged_identity(identity);
     }
@@ -153,7 +153,7 @@ impl DocumentSaveSnapshot {
             None
         };
         if self.is_paged && self.identity == self.baseline_identity && expected_digest.is_none() {
-            // 全文替换后快照可能完全不读取旧 piece，因此必须独立保护原始磁盘代次。
+            // After a full-text replacement the snapshot may never read old pieces, so the original disk generation must be protected independently.
             let source = self
                 .paged_disk_source
                 .as_ref()
@@ -306,20 +306,20 @@ fn runtime_identity_matches(expected: &FileIdentity, current: &FileIdentity) -> 
             .is_none_or(|platform_id| current.platform_id.as_ref() == Some(platform_id))
 }
 
-/// 将序列化字节流同步送入 SHA-256，用于无需二次读盘的基线摘要计算。
+/// Feed the serialized byte stream into SHA-256 in one pass, computing the baseline digest without a second disk read.
 struct DigestWriter {
     hasher: Sha256,
 }
 
 impl DigestWriter {
-    /// 创建空摘要写入器。
+    /// Create an empty digest writer.
     fn new() -> Self {
         Self {
             hasher: Sha256::new(),
         }
     }
 
-    /// 返回完整写入流的摘要。
+    /// Return the digest of the complete written stream.
     fn finalize(self) -> gmark_paged_document::FileDigest {
         self.hasher.finalize().into()
     }
@@ -336,7 +336,7 @@ impl Write for DigestWriter {
     }
 }
 
-/// 分页快照读取遇到基础源句柄变更时保留 SourceChanged 语义，供冲突/保存门禁区分陈旧失败。
+/// Preserve the SourceChanged semantics when a paged snapshot read hits an underlying source-handle change, so conflict/save gates can distinguish staleness failures.
 fn map_snapshot_read_error(error: gmark_document_core::SnapshotError) -> PagedDocumentError {
     let message = error.to_string();
     if message.contains("the source file changed on disk") {
@@ -393,8 +393,8 @@ fn write_raw_snapshot(
     Ok(())
 }
 
-/// 流式写出 Resident 快照；以 `TextEncoding` 为唯一 BOM 权威，先剥离快照开头的
-/// UTF-8 BOM（`\u{feff}`），再按目标编码写出一次 BOM，与 `ResidentDocument::encoded_bytes` 保持一致。
+/// Stream-write a Resident snapshot; `TextEncoding` is the single BOM authority: strip the leading
+/// UTF-8 BOM (`\u{feff}`) at the snapshot start first, then write the BOM once per the target encoding, consistent with `ResidentDocument::encoded_bytes`.
 fn write_resident_snapshot(
     snapshot: &dyn DocumentSnapshot,
     format: &SourceFormatSnapshot,
@@ -473,8 +473,8 @@ fn write_resident_snapshot(
     Ok(())
 }
 
-/// 跨分块剥离流首的前导 `\u{feff}`，保留正文内部出现的字符；
-/// 在最后一块仍为空时返回 `Some("")` 以便 Legacy 编码器完成 flush。
+/// Strip leading `\u{feff}` at the stream head across chunks while keeping occurrences inside the body;
+/// returns `Some("")` when the final chunk is still empty so the Legacy encoder can finish flushing.
 fn strip_leading_bom_from_chunk<'a>(
     text: &'a str,
     at_leading_bom: &mut bool,

@@ -81,7 +81,7 @@ impl PaneItemHandle for PdfPaneItemHandle {
     fn is_dirty(&self, _cx: &App) -> bool {
         false
     }
-    /// 搜索框不可见时同步撤销搜索能力，令命令面板与菜单保持一致。
+    /// Synchronously revoke the search capability when the search box is invisible, keeping the command palette consistent with the menu.
     fn capabilities(&self, cx: &App) -> DocumentCapabilities {
         DocumentCapabilities {
             searchable: self.view.read(cx).can_find(),
@@ -116,7 +116,7 @@ impl PaneItemHandle for PdfPaneItemHandle {
         PanePersistencePolicy::SessionDocument
     }
 
-    /// 把不由 PDF 自身展示的文档信息交回宿主，避免吞掉通用弹窗的回退路径。
+    /// Hand document information not displayed by the PDF itself back to the host, avoiding swallowing the fallback path of the generic dialog.
     fn dispatch_command(
         &self,
         cmd: DocumentCommand,
@@ -299,7 +299,7 @@ impl PaneItemHandle for PdfPaneItemHandle {
         }
     }
 
-    /// 无目标书签保留层级但不伪造页码，避免点击时意外跳回首页。
+    /// Bookmarks without targets keep their hierarchy but never fabricate page numbers, avoiding accidental jumps back to the first page when clicked.
     fn outline_contribution(&self, cx: &App) -> OutlineContribution {
         let strings = PdfStrings::for_app(cx);
         let v = self.view.read(cx);
@@ -381,7 +381,7 @@ impl PaneItemHandle for PdfPaneItemHandle {
         .bounded()
     }
 
-    /// 不让辅助功能把焦点转到加载中或错误态未挂载的搜索输入框。
+    /// Do not let accessibility move focus to a search input that is not mounted in the loading or error states.
     fn dispatch_accessibility_action(
         &self,
         action: PaneAccessibilityAction,
@@ -418,7 +418,7 @@ impl PaneItemHandle for PdfPaneItemHandle {
         Some("icon/ui/file.svg".into())
     }
 
-    /// 搜索栏仅在有页面时渲染，菜单应提前禁用不可见的输入目标。
+    /// The search bar is only rendered when there are pages, so the menu should disable invisible input targets in advance.
     fn document_menu_contribution(&self, cx: &App) -> Option<DocumentMenuContribution> {
         let strings = PdfStrings::for_app(cx);
         let base = strings.base();

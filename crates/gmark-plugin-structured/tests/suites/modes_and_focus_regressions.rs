@@ -1,8 +1,8 @@
 // @author kongweiguang
 
 //! Regression tests for `gmark-plugin-structured`:
-//! - Canonical four-mode naming (`实时编辑`/`源码`/`分屏`/`预览` and `Live`/`Source`/`Split`/`Preview`)
-//!   with zero format-specific labels (`JSON 图谱`/`JSON Graph`/`表格`/`Table`/`JSONL`) leaked as view modes;
+//! - Canonical four-mode naming (`Live`/`Source`/`Split`/`Preview` and localized equivalents)
+//!   with zero format-specific labels (`JSON Graph`/`Table`/`JSONL` or localized equivalents) leaked as view modes;
 //! - Seamless keyboard focus transfer on mode switches (`Source`/`Split` -> `source_surface`,
 //!   `Live`/`Preview` -> structured surface root).
 

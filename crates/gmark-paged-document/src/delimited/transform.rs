@@ -8,7 +8,7 @@ use super::model::{DelimitedEdit, DelimitedIndexOptions};
 use super::source::{csv_error, decode_fields, ensure_file_record_size, reader, record_terminator};
 use crate::{FileSource, PagedDocumentError, PieceDocument, SearchCancellation};
 
-/// 以字段值生成一条 RFC 4180 兼容记录；终止符由调用方传入以保留源文档格式。
+/// Generate an RFC 4180-compatible record based on the field values; the terminator is provided by the caller to maintain the original document format.
 pub fn serialize_delimited_record(fields: &[String], delimiter: u8, terminator: &str) -> String {
     let delimiter = delimiter as char;
     let mut output = String::new();
@@ -38,7 +38,7 @@ pub fn serialize_delimited_record(fields: &[String], delimiter: u8, terminator: 
     output
 }
 
-/// 列变换必须扫描全部记录；结果先写临时文件，再以一个 PieceDocument 撤销事务安装。
+/// The column transformation requires scanning all records. The results are first written to a temporary file, and then the transaction is undone using a PieceDocument.
 pub fn apply_delimited_column_edit(
     document: &PieceDocument,
     options: DelimitedIndexOptions,

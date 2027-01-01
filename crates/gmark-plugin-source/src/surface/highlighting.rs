@@ -17,11 +17,12 @@ const HIGHLIGHT_PREFIX_SCAN_LINES: usize = 8_192;
 const MAX_HIGHLIGHT_PREFIX_BYTES: u64 = 4 * 1024 * 1024;
 
 impl SourceSurfaceView {
-    /// 为当前可见行调度可取消的后台词法连续语法高亮。
+    /// Highlight the subsequent lines that can be canceled for the currently visible row.
     ///
-    /// 无论 Resident 还是 Paged，前缀扫描均严格受限于最近有效检查点或
-    /// `HIGHLIGHT_PREFIX_SCAN_LINES` / `MAX_HIGHLIGHT_PREFIX_BYTES` 有界窗口，
-    /// 彻底杜绝 25 万行文档按键或冷跳转时从第 0 行全量重扫。
+    /// Whether it's Resident mode or Paged mode, prefix scanning is strictly limited by the most
+    /// recent valid checkpoint or the bounded window defined by `HIGHLIGHT_PREFIX_SCAN_LINES` /
+    /// `MAX_HIGHLIGHT_PREFIX_BYTES`. This ensures that even for a document of 250,000 lines, full
+    /// re-scans from line 0 are completely avoided.
     pub(super) fn schedule_highlight_for_visible(
         &mut self,
         visible: Range<usize>,
@@ -85,7 +86,7 @@ impl SourceSurfaceView {
                 .map(|range| range.start)
                 .unwrap_or(bounded)
                 .max(prefix_byte_start);
-            // 若字节上限裁掉了原检查点，不能把旧检查点状态误用到更靠后的起点。
+            // If the maximum number of bytes is reduced, the previous checkpoints will no longer be available. It's important to avoid using the state of these old checkpoints for later stages of the process.
             if initial_checkpoint.is_some_and(|(cp_line, _)| cp_line < prefix_start) {
                 initial_checkpoint = None;
             }

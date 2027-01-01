@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 外置主题包与样式包共用的体积上限、格式识别、ID 校验与安全读盘边界。
+//! The upper limit of the volume shared by the external theme package and style package, format recognition, ID validation, and security read-write boundary.
 
 use std::{
     fmt,
@@ -17,16 +17,16 @@ struct PackIdOnly {
     id: String,
 }
 
-/// 单个外置主题包或样式包文件的最大允许字节数（256 KiB）。
+/// The maximum allowed size for a single external theme package or style package file is 256 KiB.
 pub const MAX_PACK_BYTES: usize = 256 * 1024;
 
-/// 当前主题包与样式包的模式版本号。
+/// The mode version number of the current theme package and style package.
 pub const PACK_SCHEMA_VERSION: u32 = 1;
 
-/// `extends` 继承链最大深度，防止恶意超长链消耗栈空间。
+/// `extends` represents the maximum depth of the inheritance chain, preventing maliciously long chains from consuming too much stack space.
 pub const MAX_EXTENDS_DEPTH: usize = 16;
 
-/// 外置包文本格式。
+/// The external package is in text format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackFormat {
     Json,
@@ -34,7 +34,7 @@ pub enum PackFormat {
 }
 
 impl PackFormat {
-    /// 根据文件扩展名识别受支持的包格式（不区分大小写）。
+    /// Identify supported package formats based on the file extension (case-insensitive).
     #[must_use]
     pub fn from_path(path: &Path) -> Option<Self> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -45,7 +45,7 @@ impl PackFormat {
         }
     }
 
-    /// 返回规范的小写文件扩展名。
+    /// Returns the specified lowercase file extension.
     #[must_use]
     pub const fn extension(self) -> &'static str {
         match self {
@@ -54,7 +54,7 @@ impl PackFormat {
         }
     }
 
-    /// 返回另一种受支持格式，用于导入同 `id` 异扩展名文件后清理陈旧副本。
+    /// Return to another supported format, used for cleaning up outdated copies after importing files with different extensions like `id`.
     #[must_use]
     pub const fn alternate(self) -> Self {
         match self {
@@ -64,35 +64,35 @@ impl PackFormat {
     }
 }
 
-/// 扫描用户包目录时记录的非致命诊断条目。
+/// Non-fatal diagnostic entries recorded during the scan of the user's package directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackLoadDiagnostic {
     pub path: PathBuf,
     pub message: String,
 }
 
-/// 主题包与样式包加载、解析、继承和导入的领域错误。
+/// Domain errors occurred during the loading, parsing, inheritance, and import of theme packages and style packages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackError {
-    /// 文件或文本超过 256 KiB 上限。
+    /// The file or text exceeds the maximum size of 256 KiB.
     SizeLimitExceeded { bytes: usize, limit: usize },
-    /// 文件扩展名既不是 `.json` 也不是 `.toml`。
+    /// The file extension is neither `.json` nor `.toml`.
     UnsupportedFormat { path: PathBuf },
-    /// 包标识为空、过长或包含非法路径字符。
+    /// The package identifier is empty, too long, or contains invalid characters.
     InvalidId { id: String, reason: &'static str },
-    /// 不受支持的 `schema_version`。
+    /// Unsupported `schema_version`.
     UnsupportedSchemaVersion { version: u32 },
-    /// 检测到循环 `extends` 继承。
+    /// Circular inheritance of `extends` was detected.
     CyclicInheritance { chain: Vec<String> },
-    /// 继承深度超过上限。
+    /// The inheritance depth has exceeded the maximum limit.
     InheritanceTooDeep { id: String, limit: usize },
-    /// 引用的基类包不存在。
+    /// The referenced base class package does not exist.
     MissingBase { id: String, extends: String },
-    /// 请求切换的目标包不存在。
+    /// The target packet for the switch request does not exist.
     NotFound { id: String },
-    /// JSON/TOML 语法或字段反序列化错误。
+    /// Error occurred during deserialize of JSON/TOML syntax or fields.
     Parse { message: String },
-    /// 文件系统读取或写入失败。
+    /// Failed to read or write from the file system.
     Io { path: PathBuf, message: String },
 }
 
@@ -145,7 +145,7 @@ impl fmt::Display for PackError {
 
 impl std::error::Error for PackError {}
 
-/// 校验包标识，委托 `gmark_config::validate_pack_id` 统一约束（含路径穿越与 Windows 保留名）。
+/// Validate the package identifier. It should be uniformly constrained by `gmark_config::validate_pack_id` (including path traversal and Windows reserved names).
 pub fn validate_pack_id(id: &str) -> Result<(), PackError> {
     if id != id.trim() {
         return Err(PackError::InvalidId {
@@ -177,7 +177,7 @@ pub fn validate_pack_id(id: &str) -> Result<(), PackError> {
         })
 }
 
-/// 校验内存文本体积不超过 256 KiB。
+/// Validate that the memory text volume does not exceed 256 KiB.
 pub fn ensure_within_size_limit(bytes_len: usize) -> Result<(), PackError> {
     if bytes_len > MAX_PACK_BYTES {
         return Err(PackError::SizeLimitExceeded {
@@ -188,7 +188,7 @@ pub fn ensure_within_size_limit(bytes_len: usize) -> Result<(), PackError> {
     Ok(())
 }
 
-/// 在解析前先检查磁盘文件元数据与实际字节长度，拒绝符号链接/重解析点并防止超大文件耗尽内存。
+/// Check on-disk file metadata and actual byte length before parsing, rejecting symlinks/reparse points and preventing huge files from exhausting memory.
 pub fn read_bounded_pack_file(path: &Path) -> Result<(PackFormat, String), PackError> {
     let format = PackFormat::from_path(path).ok_or_else(|| PackError::UnsupportedFormat {
         path: path.to_path_buf(),
@@ -234,7 +234,7 @@ pub fn read_bounded_pack_file(path: &Path) -> Result<(PackFormat, String), PackE
     Ok((format, text))
 }
 
-/// 按指定格式反序列化包文本，并先执行 256 KiB 体积上限检查。
+/// Deserialize the packet text in the specified format, and perform a check for the maximum size of 256 KiB first.
 pub fn parse_pack_text<T: DeserializeOwned>(
     format: PackFormat,
     text: &str,
@@ -250,7 +250,7 @@ pub fn parse_pack_text<T: DeserializeOwned>(
     }
 }
 
-/// 枚举目录内所有普通 `.json` / `.toml` 文件（跳过符号链接/重解析点）并按路径字典序稳定排序。
+/// List all `.json` / `.toml` files in the directory, excluding symbolic links and reroutes. The results are sorted alphabetically by path.
 pub fn list_pack_files(dir: &Path) -> Result<Vec<PathBuf>, PackError> {
     match fs::symlink_metadata(dir) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -294,7 +294,7 @@ pub fn list_pack_files(dir: &Path) -> Result<Vec<PathBuf>, PackError> {
     Ok(files)
 }
 
-/// 将已校验的包文本经 `gmark_config::atomic_write_pack_file` 安全原子写入目标目录（含 symlink/reparse 校验）。
+/// Write the validated package text to the target directory using the `gmark_config::atomic_write_pack_file` security mechanism (including symlink/reparse validation).
 pub fn write_pack_file(
     dest_dir: &Path,
     id: &str,
@@ -311,7 +311,7 @@ pub fn write_pack_file(
     Ok(target)
 }
 
-/// 从磁盘诊断错误中提取简短原因，避免在 `PackLoadDiagnostic { path, message }` 中重复完整路径。
+/// Extract brief causes from disk diagnostic errors, to avoid repeating the full path in `PackLoadDiagnostic { path, message }`.
 pub(crate) fn pack_error_diagnostic_message(error: &PackError, path: &Path) -> String {
     match error {
         PackError::Io {
@@ -322,14 +322,14 @@ pub(crate) fn pack_error_diagnostic_message(error: &PackError, path: &Path) -> S
     }
 }
 
-/// 读取并返回磁盘包文件声明的 `id` 字段（经体积上限与符号链接/重解析点检查）。
+/// Read and return the `id` field specified in the disk package file (after checking for any issues related to size limits or symbolic links/resolutions points).
 pub fn read_declared_pack_id(path: &Path) -> Result<String, PackError> {
     let (format, text) = read_bounded_pack_file(path)?;
     let parsed: PackIdOnly = parse_pack_text(format, &text)?;
     Ok(parsed.id.trim().to_owned())
 }
 
-/// 按真实加载路径安全删除包文件，校验目录容器边界、非符号链接/重解析点与文件声明 `id`。
+/// Safe delete the package file according to the actual loading path. Verify that the directory container boundary is correct, and that it is not a symbolic link or re-parse point. Also, confirm that the file declares `id` correctly.
 pub fn delete_loaded_pack_file(
     dest_dir: &Path,
     expected_id: &str,
@@ -374,7 +374,7 @@ pub fn delete_loaded_pack_file(
     Ok(true)
 }
 
-/// 清理目标目录中同 `id` 但扩展名不同的旧包文件，仅在校验容器边界且声明 `id` 一致时删除。
+/// Clean up old package files in the target directory that have the same `id` but different extensions. These files will be deleted only when the container boundary is validated and `id` is declared to be consistent.
 pub fn remove_alternate_pack_file(
     dest_dir: &Path,
     id: &str,
@@ -465,10 +465,11 @@ fn ensure_safe_dir(dir: &Path) -> Result<(), PackError> {
     Ok(())
 }
 
-/// 判断元数据是否指向符号链接或 NTFS junction（放行 OneDrive/iCloud 云占位重解析点）。
+/// Determine whether the metadata points to symbolic links or NTFS junction points (allow OneDrive/iCloud cloud placeholder redirection).
 ///
-/// Windows 11 下直接检测 `FILE_ATTRIBUTE_REPARSE_POINT`（`0x0400`）会误伤云同步文件；
-/// Rust 标准库的 `FileType::is_symlink()` 已准确区分链接与云占位符。
+/// In Windows 11, directly detecting `FILE_ATTRIBUTE_REPARSE_POINT` or `0x0400` may accidentally
+/// affect cloud-synchronized files. The `FileType::is_symlink()` in the Rust standard library can
+/// accurately distinguish between links and placeholders in the cloud.
 fn is_symlink_or_reparse_point(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }

@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! Controller 命令分发；每个命令只在这一层串联会话、视图映射和事件。
+//! Controller command dispatch; each command wires together the session, view mapping, and events only at this layer.
 
 use super::*;
 
 impl DocumentController {
-    /// 将所有正文和元数据命令串行化，确保 selection、undo 与保存 revision 同步更新。
+    /// Serialize all body and metadata commands so selection, undo, and save revision update in sync.
     pub fn dispatch(&mut self, command: DocumentCommand) -> Result<(), ControllerError> {
         if matches!(
             &command,
@@ -197,7 +197,7 @@ impl DocumentController {
         }
     }
 
-    /// 先基于不可变快照建立逆映射，再应用编辑，避免读取被修改正文而失去 undo 定位。
+    /// Build the inverse map from the immutable snapshot before applying edits, so undo positioning is not lost by reading the mutated body.
     fn apply_transaction_command(
         &mut self,
         view_id: DocumentViewInstanceId,
@@ -248,7 +248,7 @@ impl DocumentController {
         Ok(())
     }
 
-    /// 仅合并同 view、连续 revision/selection 且坐标相邻的单行尾部输入。
+    /// Only merge same-view, consecutive revision/selection, coordinate-adjacent single-line trailing typing input.
     fn apply_typing_transaction_command(
         &mut self,
         view_id: DocumentViewInstanceId,
@@ -361,7 +361,7 @@ impl DocumentController {
         Ok(())
     }
 
-    /// 将行尾规范化视为无正文坐标映射的共享事务，防止各视图自行推断格式变化。
+    /// Treat line-ending normalization as a shared transaction without body coordinate mapping, preventing views from inferring format changes on their own.
     fn normalize_line_endings_command(
         &mut self,
         view_id: DocumentViewInstanceId,
@@ -406,7 +406,7 @@ impl DocumentController {
         Ok(())
     }
 
-    /// 格式恢复同样只影响共享正文 revision，不伪造一组具体 byte edits。
+    /// Format restore likewise only affects the shared body revision and does not fabricate a concrete set of byte edits.
     fn restore_source_format_command(
         &mut self,
         view_id: DocumentViewInstanceId,
@@ -451,7 +451,7 @@ impl DocumentController {
         Ok(())
     }
 
-    /// Undo 使用逆映射移动其它视图，并仅恢复原事务所属 view 的 selection。
+    /// Undo moves other views with the inverse map and restores the selection only of the view that owned the original transaction.
     fn undo_command(
         &mut self,
         view_id: DocumentViewInstanceId,
@@ -539,7 +539,7 @@ impl DocumentController {
         Ok(())
     }
 
-    /// 映射所有非 origin view 的 selection；origin 由命令携带的精确 selection 覆盖。
+    /// Map the selection of every non-origin view; the origin is overwritten by the exact selection carried in the command.
     fn set_all_selections(
         &mut self,
         origin_view: DocumentViewInstanceId,
@@ -555,7 +555,7 @@ impl DocumentController {
         }
     }
 
-    /// Undo/redo 的命令 view 也必须先随逆映射移动，关闭 origin view 后仍能保留其它视图位置。
+    /// The undo/redo command view must also move with the inverse map first, so other view positions survive closing the origin view.
     fn map_all_selections(&mut self, mutation: &DocumentMutationMap) {
         for view in self.views.values_mut() {
             view.selection = mutation.map_selection(view.selection);
@@ -563,7 +563,7 @@ impl DocumentController {
     }
 }
 
-/// 允许组首替换 selection，但后续可合并输入必须是非空单行文本。
+/// Allow the group-leading edit to replace a selection, but subsequent mergeable input must be non-empty single-line text.
 fn is_continuable_typing_transaction(transaction: &Transaction) -> bool {
     let [edit] = transaction.edits.as_slice() else {
         return false;

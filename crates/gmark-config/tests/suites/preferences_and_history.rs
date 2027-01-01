@@ -55,7 +55,7 @@ fn config_paths_preserve_the_existing_contract() -> Result<()> {
     Ok(())
 }
 
-/// 保证新旧偏好使用稳定磁盘字段往返，避免升级时丢失用户选择。
+/// Ensure new and old preferences round-trip through stable on-disk fields, avoiding loss of user choices during upgrades.
 #[test]
 fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
     let (_temporary, dirs) = temporary_dirs()?;
@@ -167,7 +167,7 @@ fn preferences_round_trip_with_stable_toml_keys() -> Result<()> {
 fn media_display_and_open_theme_preferences_preserve_backward_compatibility() -> Result<()> {
     let (_temporary, dirs) = temporary_dirs()?;
     fs::create_dir_all(dirs.config_root())?;
-    // 旧版配置缺少 custom_theme_id、markdown_style_id 与 [media_display] 时安全回退默认值。
+    // Legacy configs missing custom_theme_id, markdown_style_id, and [media_display] safely fall back to default values.
     fs::write(
         dirs.app_config_file(),
         r#"
@@ -191,7 +191,7 @@ palette = "claude"
         }
     );
 
-    // 校验 ThemePreferences::effective_theme_id 优先使用非空 custom_theme_id。
+    // Verify that ThemePreferences::effective_theme_id prefers a non-empty custom_theme_id.
     let mut theme_prefs = ThemePreferences {
         appearance: ThemeAppearance::Dark,
         palette: ThemePalette::Fleet,
@@ -202,7 +202,7 @@ palette = "claude"
     theme_prefs.custom_theme_id = Some("   ".into());
     assert_eq!(theme_prefs.effective_theme_id(), "fleet");
 
-    // 校验 [media_display] 字段非法值独立回退，不连带破坏同节合法字段。
+    // Verify that invalid values in [media_display] fields fall back independently without corrupting valid fields in the same section.
     fs::write(
         dirs.app_config_file(),
         r#"
@@ -389,7 +389,7 @@ fn format_default_modes_toml_roundtrip_legacy_compat_and_svg_guard() -> Result<(
 
     let (_temporary, dirs) = temporary_dirs()?;
 
-    // 1. 默认值符合规范：Markdown/JSON/JSONL/CSV·TSV 为 live，SVG 为 preview，Typst 为 split。
+    // 1. Default values conform to the spec: Markdown/JSON/JSONL/CSV/TSV are live, SVG is preview, and Typst is split.
     let defaults = FormatDefaultModes::default();
     assert_eq!(defaults.default_mode_for_format("markdown"), "live");
     assert_eq!(defaults.default_mode_for_format("json"), "live");
@@ -402,7 +402,7 @@ fn format_default_modes_toml_roundtrip_legacy_compat_and_svg_guard() -> Result<(
     assert_eq!(defaults.default_mode_for_format("image"), "preview");
     assert_eq!(defaults.default_mode_for_format("plain_text"), "source");
 
-    // 2. 老配置文件缺少 [default_view_modes] 节时完全向后兼容并回退默认。
+    // 2. Legacy config files missing the [default_view_modes] section are fully backward compatible and fall back to defaults.
     let legacy_toml = "[startup]\nopen = \"new_file\"\n[editor]\nfont_size = 18\n";
     fs::write(dirs.app_config_file(), legacy_toml)?;
     let loaded_legacy = read_app_preferences_with_dirs(&dirs)?;
@@ -412,7 +412,7 @@ fn format_default_modes_toml_roundtrip_legacy_compat_and_svg_guard() -> Result<(
         FormatDefaultModes::default()
     );
 
-    // 3. 合法配置 TOML 序列化/反序列化往返精确保持。
+    // 3. Valid config TOML serialization/deserialization round-trips exactly.
     let custom = AppPreferences {
         default_view_modes: FormatDefaultModes {
             markdown: "split".into(),
@@ -428,7 +428,7 @@ fn format_default_modes_toml_roundtrip_legacy_compat_and_svg_guard() -> Result<(
     let loaded_custom = read_app_preferences_with_dirs(&dirs)?;
     assert_eq!(loaded_custom.default_view_modes, custom.default_view_modes);
 
-    // 4. 非法字段独立安全回退，尤其是 SVG/Typst 严禁 live 必须分别回退 preview / split。
+    // 4. Invalid fields fall back independently and safely; in particular SVG/Typst strictly forbid live and must fall back to preview / split respectively.
     let invalid_toml = r#"
 [default_view_modes]
 markdown = "SOURCE"
@@ -459,7 +459,7 @@ typst = "live"
         "split"
     );
 
-    // 直接构造含非法字段的内存结构时查询方法同样安全回退。
+    // When directly constructing in-memory structures with invalid fields, the query methods fall back safely as well.
     let raw_struct = FormatDefaultModes {
         markdown: "bogus".into(),
         json: "split".into(),
@@ -485,7 +485,7 @@ fn default_new_file_format_defaults_round_trip_aliases_and_fallback() -> Result<
 
     let (_temporary, dirs) = temporary_dirs()?;
 
-    // 1. 默认值必须为 Markdown。
+    // 1. The default value must be Markdown.
     let defaults = AppPreferences::default();
     assert_eq!(
         defaults.default_new_file_format,
@@ -496,7 +496,7 @@ fn default_new_file_format_defaults_round_trip_aliases_and_fallback() -> Result<
         FormatId::MARKDOWN
     );
 
-    // 2. 老配置文件缺失 [documents].default_new_format 时安全回退为 Markdown。
+    // 2. Legacy config files missing [documents].default_new_format safely fall back to Markdown.
     let legacy_toml =
         "[startup]\nopen = \"new_file\"\n[documents.loading]\nmax_resident_mib = 32\n";
     fs::write(dirs.app_config_file(), legacy_toml)?;
@@ -507,7 +507,7 @@ fn default_new_file_format_defaults_round_trip_aliases_and_fallback() -> Result<
     );
     assert_eq!(loaded_legacy.document_loading.max_resident_mib, Some(32));
 
-    // 3. 全部 7 种内置格式持久化往返与 FormatId 映射严格一致。
+    // 3. All 7 built-in formats round-trip persistently and map strictly consistently with FormatId.
     assert_eq!(NewFileFormatPreference::all().len(), 7);
     let expected = [
         (NewFileFormatPreference::Markdown, FormatId::MARKDOWN),
@@ -529,7 +529,7 @@ fn default_new_file_format_defaults_round_trip_aliases_and_fallback() -> Result<
         assert_eq!(loaded.default_new_file_format, pref);
     }
 
-    // 4. 宽容别名解析与非法值安全回退 Markdown。
+    // 4. Lenient alias resolution and safe fallback of invalid values to Markdown.
     assert_eq!(
         NewFileFormatPreference::parse("MD"),
         NewFileFormatPreference::Markdown
@@ -601,17 +601,17 @@ fn export_preferences_defaults_legacy_compat_and_independent_fallback() -> Resul
     let (_temporary, dirs) = temporary_dirs()?;
     fs::create_dir_all(dirs.config_root())?;
 
-    // 1. 默认关闭跟随主题配色，引擎默认为 Typst。
+    // 1. Follow-theme coloring is off by default, and the engine defaults to Typst.
     let defaults = AppPreferences::default();
     assert!(!defaults.export.follow_editor_theme);
     assert_eq!(defaults.export.engine, ExportEnginePreference::Typst);
 
-    // 2. 老配置文件无 [export] 节时安全回退默认。
+    // 2. Legacy config files without an [export] section safely fall back to defaults.
     fs::write(dirs.app_config_file(), "[startup]\nopen = \"new_file\"\n")?;
     let legacy = read_app_preferences_with_dirs(&dirs)?;
     assert_eq!(legacy.export, ExportPreferences::default());
 
-    // 3. [export] 内部字段各自独立回退，互不连带破坏。
+    // 3. Fields inside [export] fall back independently without corrupting one another.
     fs::write(
         dirs.app_config_file(),
         "[export]\nfollow_editor_theme = true\nengine = \"unknown_engine\"\n",
@@ -630,13 +630,13 @@ fn export_preferences_defaults_legacy_compat_and_independent_fallback() -> Resul
     Ok(())
 }
 
-/// 确保旧版及损坏配置不会意外开启网络，并验证选择可持久化。
+/// Ensure legacy and corrupted configs do not accidentally enable the network, and verify that the choice persists.
 #[test]
 fn typst_preferences_defaults_legacy_compat_and_independent_fallback() -> Result<()> {
     let (_temporary, dirs) = temporary_dirs()?;
     fs::create_dir_all(dirs.config_root())?;
 
-    // 1. 默认值与枚举元信息符合契约。
+    // 1. Default values and enum metadata conform to the contract.
     let defaults = AppPreferences::default().typst;
     assert!(!defaults.allow_package_downloads);
     assert_eq!(defaults.paper_size, TypstPaperSize::A4);
@@ -653,12 +653,12 @@ fn typst_preferences_defaults_legacy_compat_and_independent_fallback() -> Result
     assert_eq!(TypstCompileMode::Balanced.debounce_ms(), Some(350));
     assert_eq!(TypstCompileMode::OnSave.debounce_ms(), None);
 
-    // 2. 老配置文件缺少 [typst] 节时完全向后兼容并回退默认。
+    // 2. Legacy config files missing the [typst] section are fully backward compatible and fall back to defaults.
     fs::write(dirs.app_config_file(), "[startup]\nopen = \"new_file\"\n")?;
     let legacy = read_app_preferences_with_dirs(&dirs)?;
     assert_eq!(legacy.typst, TypstPreferences::default());
 
-    // 3. [typst] 内部字段各自独立回退，非法字段不连带破坏其他合法字段。
+    // 3. Fields inside [typst] fall back independently; invalid fields do not corrupt other valid fields.
     fs::write(
         dirs.app_config_file(),
         r#"
@@ -685,7 +685,7 @@ allow_package_downloads = "true"
         TypstPreviewAppearance::FollowTheme
     );
 
-    // 4. 全枚举往返序列化一致。
+    // 4. All enum variants round-trip serialization consistently.
     let custom = AppPreferences {
         typst: TypstPreferences {
             paper_size: TypstPaperSize::A5,
@@ -703,7 +703,7 @@ allow_package_downloads = "true"
     Ok(())
 }
 
-/// 验证吸顶表头偏好默认开启、支持布尔值往返且旧配置缺键时向后兼容为开启。
+/// Verify that the sticky header preference is on by default, supports boolean round-trips, and is backward compatible as enabled when legacy configs lack the key.
 #[test]
 fn sticky_table_headers_round_trips_and_defaults_for_legacy_toml() -> Result<()> {
     let (_temporary, dirs) = temporary_dirs()?;
@@ -732,7 +732,7 @@ fn sticky_table_headers_round_trips_and_defaults_for_legacy_toml() -> Result<()>
     Ok(())
 }
 
-/// 验证默认自动换行偏好默认关闭、支持布尔值往返且旧配置缺键时安全回退为关闭。
+/// Verify that the default word-wrap preference is off by default, supports boolean round-trips, and safely falls back to disabled when legacy configs lack the key.
 #[test]
 fn soft_wrap_round_trips_and_defaults_for_legacy_toml() -> Result<()> {
     let (_temporary, dirs) = temporary_dirs()?;

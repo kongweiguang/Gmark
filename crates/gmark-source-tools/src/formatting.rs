@@ -4,7 +4,7 @@ use std::fmt;
 
 use crate::SourceLanguage;
 
-/// 纯领域格式化入口的结果；调用方据此决定是否创建编辑事务。
+/// This is the result of the pure domain formatting process. The caller can use this information to decide whether to create or edit transactions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FormatResult {
     pub language: SourceLanguage,
@@ -12,7 +12,7 @@ pub struct FormatResult {
     pub changed: bool,
 }
 
-/// 格式化失败时不返回候选正文，因此调用方可以安全保留当前 revision。
+/// If the formatting fails, no candidate text is returned. Therefore, the caller can safely keep the current revision.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FormatterError {
     InvalidJson {
@@ -57,7 +57,7 @@ impl fmt::Display for FormatterError {
 
 impl std::error::Error for FormatterError {}
 
-/// 运行内置格式化器。外部命令、文件配置与进程生命周期由 Wave 2 适配器负责。
+/// Run the built-in formatter. External commands, file configurations, and process lifecycle are handled by the Wave 2 adapter.
 pub fn format_source(
     language: SourceLanguage,
     source: &str,
@@ -77,14 +77,14 @@ pub fn format_source(
 
 const MAX_JSON_NESTING_DEPTH: usize = 1_024;
 
-/// 格式化完整 JSON，但保持 key 顺序、数字文本和字符串转义的原始词法。
+/// The entire JSON structure is formatted correctly, but the order of keys, numerical texts, and escaped strings remain unchanged.
 pub fn format_json(source: &str) -> Result<String, FormatterError> {
     let body = source.strip_prefix('\u{feff}').unwrap_or(source);
     let tokens = parse_json(body).map_err(|error| json_error(body, error))?;
     Ok(render_tokens(body, &tokens, false))
 }
 
-/// 格式化 JSON Lines：每条非空记录保持一行，保留原行尾（CRLF/LF）且不吞末尾空行。
+/// Formatting JSON Lines: Each non-empty record is stored on a separate line. The original line endings (CRLF/LF) are retained, and any trailing empty lines are also preserved.
 pub fn format_json_lines(source: &str) -> Result<String, FormatterError> {
     let body = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut output = String::with_capacity(body.len());

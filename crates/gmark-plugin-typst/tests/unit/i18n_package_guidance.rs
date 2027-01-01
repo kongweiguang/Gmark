@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 两种语言均提供可执行且相互区分的恢复说明。
+/// Both languages provide clear and executable instructions for restoration. These instructions are also clearly distinguished from one another.
 #[test]
 fn package_guidance_is_localized() {
     let zh = TypstStrings {

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 加载、焦点和混合页面尺寸的回归。
+//! Regressions for loading, focus, and mixed page sizes.
 
 use super::{FitMode, PdfDocInfo, PdfEvent, PdfViewerView};
 use crate::engine::PageSize;
@@ -8,7 +8,7 @@ use crate::viewer::state_codec::{PdfViewState, decode_view_state, encode_view_st
 use gpui::{Bounds, Focusable as _, TestAppContext, point, px, size};
 use std::path::PathBuf;
 
-/// 提供可控的已加载状态，避免依赖 PDFium 后台线程的执行时序。
+/// Provide a controllable loaded state, avoiding dependence on PDFium background thread execution timing.
 fn opened(view: &mut PdfViewerView, pages: Vec<PageSize>, cx: &mut gpui::Context<PdfViewerView>) {
     view.apply_engine_events(
         vec![PdfEvent::Opened(PdfDocInfo {
@@ -23,7 +23,7 @@ fn opened(view: &mut PdfViewerView, pages: Vec<PageSize>, cx: &mut gpui::Context
     );
 }
 
-/// 重载尚未得到新页数时不能用旧文件末页限制用户排队的页码。
+/// Before reload yields a new page count, the user-queued page number must not be clamped by the old file's last page.
 #[gpui::test]
 fn reload_queues_navigation_against_new_document(cx: &mut TestAppContext) {
     let (view, visual) =
@@ -45,7 +45,7 @@ fn reload_queues_navigation_against_new_document(cx: &mut TestAppContext) {
     });
 }
 
-/// 恢复未落位前的序列化必须保留旧会话和随后排队的交互选择。
+/// Serialization before restoration settles must preserve the old session plus subsequently queued interaction choices.
 #[gpui::test]
 fn pending_restore_survives_serialization_before_first_frame(cx: &mut TestAppContext) {
     let initial = encode_view_state(&PdfViewState::new(5, 1.5, FitMode::Manual, 0., 0.));
@@ -63,7 +63,7 @@ fn pending_restore_survives_serialization_before_first_frame(cx: &mut TestAppCon
     });
 }
 
-/// 跨不同纸张尺寸的显式跳页应适配目标页而非上一页。
+/// Explicit page jumps across different paper sizes should fit the target page rather than the previous page.
 #[gpui::test]
 fn fit_page_recomputes_for_target_and_restored_page(cx: &mut TestAppContext) {
     use crate::viewer::layout::{PAGE_MARGIN, PT_TO_LPX, PdfLayout};
@@ -95,7 +95,7 @@ fn fit_page_recomputes_for_target_and_restored_page(cx: &mut TestAppContext) {
     });
 }
 
-/// 重载只回收消失的搜索焦点，不得夺走另一窗格或浮层的焦点。
+/// Reload only reclaims vanished search focus; it must not steal focus from another pane or overlay.
 #[gpui::test]
 fn reload_does_not_steal_other_focus_or_open_hidden_page_jump(cx: &mut TestAppContext) {
     let (view, visual) =
@@ -119,7 +119,7 @@ fn reload_does_not_steal_other_focus_or_open_hidden_page_jump(cx: &mut TestAppCo
     });
 }
 
-/// 模拟系统拒绝创建线程，并验证视图显示错误与重新启动引擎的重试路径。
+/// Simulate the system refusing to create threads, verifying the view displays an error plus the retry path that restarts the engine.
 #[gpui::test]
 fn failed_worker_start_shows_error_and_retry_restarts_worker(cx: &mut TestAppContext) {
     use crate::engine::PdfEngine;
@@ -138,7 +138,7 @@ fn failed_worker_start_shows_error_and_retry_restarts_worker(cx: &mut TestAppCon
     });
 }
 
-/// 正在消失的搜索输入持有焦点时归还画布，其他焦点不受影响。
+/// When a disappearing search input holds focus, focus returns to the canvas; other focus is unaffected.
 #[gpui::test]
 fn reload_returns_focus_only_from_removed_input(cx: &mut TestAppContext) {
     let (view, visual) =

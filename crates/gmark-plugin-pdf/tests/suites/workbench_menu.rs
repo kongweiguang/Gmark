@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 使用真实 PDF 项与工作台验证格式菜单的文档信息闭环。
+//! Verify the format menu's document info loop using a real PDF item and the workbench.
 
 use std::path::PathBuf;
 
@@ -17,7 +17,7 @@ use gmark_workbench::{
 };
 use gpui::{AppContext as _, TestAppContext};
 
-/// 等待真实 PDF 引擎完成加载后再检查菜单，以覆盖插件实际贡献的页码和文件大小。
+/// Wait for the real PDF engine to finish loading before checking the menu, covering the page count and file size actually contributed by the plugin.
 async fn assert_pdf_document_info(
     cx: &mut TestAppContext,
     language: &str,
@@ -118,13 +118,13 @@ async fn assert_pdf_document_info(
     });
 }
 
-/// 英文菜单必须展示文件事实且不重复格式标签。
+/// The English menu must present file facts without repeating format labels.
 #[gpui::test]
 async fn pdf_menu_document_info_opens_workbench_modal(cx: &mut TestAppContext) {
     assert_pdf_document_info(cx, "en-US", "Format: PDF", "File size", "Page 1 / 3").await;
 }
 
-/// 中文弹窗使用插件与工作台同一语言的标签。
+/// The Chinese dialog uses labels in the same language as both plugin and workbench.
 #[gpui::test]
 async fn pdf_menu_document_info_uses_chinese_metadata_labels(cx: &mut TestAppContext) {
     assert_pdf_document_info(cx, "zh-CN", "格式: PDF", "文件大小", "第 1 / 3 页").await;

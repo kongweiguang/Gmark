@@ -86,10 +86,12 @@ pub(crate) fn build_json_config() -> Option<HighlightConfiguration> {
 
 #[cfg(feature = "code-highlight-official")]
 pub(crate) fn build_markdown_config() -> Option<HighlightConfiguration> {
-    // tree-sitter-md 还会把整个围栏块标成 literal；该外层颜色会盖住已经
-    // 注入的 Rust/JSON 等语义 token，因此仅保留围栏标点并让内容语言接管正文。
-    // 块级结构标记需要比普通标点更醒目：标题、列表、引用、分隔线和围栏
-    // 使用主题高亮色；链接括号与强调定界符仍由 inline query 保持低干扰。
+    // The tree-sitter-md also marks the entire fence block as literal; the outer color will cover
+    // the semantic tokens such as Rust/JSON that have been injected. Therefore, only the fence
+    // punctuation is retained, and the content language takes over the rest of the text.
+    // Block-level structure markers need to be more prominent than regular punctuation: headings,
+    // lists, references, separators, and fences should use the theme's highlighter colors. Link
+    // brackets and emphasis delimiters are still kept with low interference by inline query.
     let highlights_query = tree_sitter_md::HIGHLIGHT_QUERY_BLOCK
         .replace("  (fenced_code_block)\n", "")
         .replace("@punctuation.special", "@markup.marker")

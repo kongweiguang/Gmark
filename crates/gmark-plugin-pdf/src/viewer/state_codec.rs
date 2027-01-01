@@ -487,7 +487,7 @@ pub fn pdf_file_title(path: &Path) -> SharedString {
         .into()
 }
 
-/// 先适配记录的目标页，再恢复绝对滚动偏移，避免混合尺寸文档沿用首页比例。
+/// First fit the recorded target page, then restore the absolute scroll offset, avoiding mixed-size documents reusing the first page's ratio.
 pub fn apply_restored_layout(layout: &mut PdfLayout, restored: &PdfViewState) {
     layout.apply_initial_zoom(restored.fit_mode, restored.zoom);
     if restored.fit_mode == FitMode::Page {

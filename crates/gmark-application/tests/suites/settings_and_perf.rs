@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 纯数据 `EditorSettingsState` 规范化与无 GPUI `perf` 埋点单元测试。
+//! Pure data `EditorSettingsState` can be normalized, and there are no GPUI `perf` for event tracking unit testing.
 
 use std::time::{Duration, Instant};
 
@@ -153,7 +153,7 @@ fn editor_settings_propagate_media_display_style_id_and_resource_insert_behavior
     assert_eq!(fallback_state.typst, TypstPreferences::default());
 }
 
-/// 确保应用设置镜像包含默认自动换行、网络授权，并保持既有格式默认值回退。
+/// Ensure that the application's configuration includes default line wrapping and network authorization, and maintain the existing format defaults as a fallback.
 #[test]
 fn editor_settings_mirror_export_preferences_and_normalize_typst_default_mode() {
     let prefs = AppPreferences {

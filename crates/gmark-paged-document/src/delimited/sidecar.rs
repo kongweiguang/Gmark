@@ -18,7 +18,7 @@ use super::source::{
 use crate::{FileSource, PagedDocumentError, SearchCancellation};
 
 impl DelimitedIndex {
-    /// 跨会话缓存只保存文件身份与稀疏位置；表头仍从源文件读取，sidecar 不含正文。
+    /// The cross-session cache only stores the file identity and sparse locations; the table headers are still retrieved from the source files, and the sidecar does not contain the main content.
     pub fn build_cached(
         source: &FileSource,
         options: DelimitedIndexOptions,
@@ -27,7 +27,7 @@ impl DelimitedIndex {
         Self::build_cached_cancellable(source, options, cache_dir, &SearchCancellation::default())
     }
 
-    /// 仅在源全文一致时复用缓存，取消请求需向调用方传播。
+    /// The cache will be reused only when the source text is consistent. Cancel requests must be communicated to the caller.
     pub fn build_cached_cancellable(
         source: &FileSource,
         options: DelimitedIndexOptions,
@@ -74,7 +74,7 @@ impl DelimitedIndex {
         )))
     }
 
-    /// 结合源全文摘要校验缓存偏移，避免未抽样改写留下旧记录。
+    /// Combine the source full-text summary with the validate result to determine the cache offset. This helps prevent the retention of old records due to unsampled modifications.
     fn load_sidecar(
         source: &FileSource,
         options: DelimitedIndexOptions,
@@ -147,7 +147,7 @@ impl DelimitedIndex {
         }))
     }
 
-    /// 原子保存索引和完整源摘要，供下次会话校验。
+    /// Atomicly saves the index and complete source summary for validation in subsequent sessions.
     fn store_sidecar(
         &self,
         source: &FileSource,

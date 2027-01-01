@@ -109,9 +109,9 @@ pub struct RecoveredDocument {
     pub document_id: String,
     pub journal_path: PathBuf,
     pub file_path: Option<PathBuf>,
-    /// 写入恢复日志时的规范文档格式标识；旧日志缺失时为 `None`。
+    /// Canonical document format identifier written into recovery journals; `None` for legacy journals missing it.
     pub format_id: Option<String>,
-    /// 写入恢复日志时的源码语法语言标识；旧日志缺失时为 `None`。
+    /// Source syntax language identifier written into recovery journals; `None` for legacy journals missing it.
     pub source_language: Option<String>,
     pub source: String,
     pub source_format: SourceFormatSnapshot,
@@ -175,7 +175,7 @@ impl RecoveryJournal {
         }
     }
 
-    /// 拆出底层 `ResidentRecoveryJournal`，供源码/结构化插件回绑崩溃恢复会话而不重复建文件。
+    /// Expose the underlying `ResidentRecoveryJournal` so source/structured plugins can rebind crash-recovery sessions without recreating files.
     #[must_use]
     pub fn into_resident_journal(self) -> ResidentRecoveryJournal {
         self.inner

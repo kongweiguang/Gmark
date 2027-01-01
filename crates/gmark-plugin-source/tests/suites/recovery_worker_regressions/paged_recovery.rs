@@ -2,8 +2,9 @@
 
 use super::*;
 
-/// 已成功写入的 Paged 历史在后续追加失败后必须随新日志重建，不能因半帧尾或
-/// 只重放最后一条记录而丢失前序事务。
+/// The successfully written Paged history records must be recreated with the new log data after any
+/// subsequent attempts at adding more records fail. It's important to avoid losing previous
+/// transactions due to incomplete recording or simply replaying only the last record in the chain.
 #[gpui::test]
 fn paged_write_failure_retry_rebuilds_durable_history(cx: &mut TestAppContext) {
     common::init_test_app(cx);
@@ -88,7 +89,7 @@ fn paged_write_failure_retry_rebuilds_durable_history(cx: &mut TestAppContext) {
     assert_eq!(text, "TWO beta\n");
 }
 
-/// 行尾规范化必须进入恢复队列，不能用旧正文/旧换行生成幽灵恢复内容。
+/// Line wrap canonicals must be placed in the recovery queue. It is not allowed to use old text/old line wrap to generate ghost recovery content.
 #[gpui::test]
 fn resident_line_ending_change_is_recovered_with_new_format(cx: &mut TestAppContext) {
     common::init_test_app(cx);
@@ -133,7 +134,7 @@ fn resident_line_ending_change_is_recovered_with_new_format(cx: &mut TestAppCont
     );
 }
 
-/// Paged 写失败重试只重放未写记录，不重复应用历史；撤销重做后日志仍可重放。
+/// The undo operation only replays the records that were not written, without reapplying historical data. After undoing and redoing, the logs can still be replayed.
 #[gpui::test]
 fn paged_worker_retry_keeps_history_single_and_replays_after_undo_redo(cx: &mut TestAppContext) {
     common::init_test_app(cx);
@@ -232,8 +233,9 @@ fn paged_worker_retry_keeps_history_single_and_replays_after_undo_redo(cx: &mut 
     assert_eq!(text, "ONE beta\n");
 }
 
-/// 失败队列恰好满且未记录 Paged gap 时，Save/撤销/关闭的 Checkpoint 仍必须被接纳并清理旧日志，
-/// 不能被容量准入挡住后让 Flush 重试重建陈旧历史。
+/// When the failure queue is fully occupied and no Paged gap has been recorded, the Save/undo/close
+/// Checkpoints must still be accepted, and old logs must be cleared. The system should not prevent
+/// flush attempts from rebuilding the outdated history due to capacity limitations.
 #[gpui::test]
 fn full_failed_paged_queue_still_accepts_cleanup_checkpoint(cx: &mut TestAppContext) {
     common::init_test_app(cx);
@@ -351,7 +353,7 @@ fn full_failed_paged_queue_still_accepts_cleanup_checkpoint(cx: &mut TestAppCont
     flush_worker(&surface, visual).expect("flush after cleanup checkpoint stays clean");
 }
 
-/// 脏文档最后关闭必须 Flush 确认在途编辑，而不是直接丢弃/放行未确认写入。
+/// For dirty documents, it is essential to ensure that any ongoing edits are completed by flushing the document before discarding or allowing unverified changes to proceed.
 #[gpui::test]
 fn dirty_close_confirms_pending_recovery_flush_before_drop(cx: &mut TestAppContext) {
     common::init_test_app(cx);
@@ -388,7 +390,7 @@ fn dirty_close_confirms_pending_recovery_flush_before_drop(cx: &mut TestAppConte
     // remains queryable for confirmation of pending edits.
     drop(surface);
     drop(handle);
-    // GPUI 在下一帧效果刷新时才释放最后一个实体句柄并执行 SourceSurfaceView::drop。
+    // The GPUI will only release the last entity handle and execute SourceSurfaceView::drop when the effect is refreshed in the next frame.
     visual.update(|_window, _cx| {});
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
@@ -408,7 +410,7 @@ fn dirty_close_confirms_pending_recovery_flush_before_drop(cx: &mut TestAppConte
     assert_eq!(recovered[0].source, "LAST\n");
 }
 
-/// Source 订阅滞后时自动原子重订阅并同步正文，后续编辑事件继续正常到达。
+/// When the source subscription is delayed, the system automatically performs a re-subscription process, ensuring that the text content is synchronized properly. Subsequent editing events will continue to be processed normally.
 #[gpui::test]
 fn source_lag_auto_resubscribes_and_keeps_syncing_latest_body(cx: &mut TestAppContext) {
     common::init_test_app(cx);

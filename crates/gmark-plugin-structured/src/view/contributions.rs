@@ -126,9 +126,9 @@ impl StructuredSurfaceView {
             &self.format_id,
         )));
         status.read_only = status.read_only || self.mode.is_read_only_projection();
-        // 结构化文档格式固定，绝不允许在任何模式下从底栏弹出源码语言选择器。
+        // Structured document formats are fixed; the source language selector must never appear in the bottom bar in any mode.
         status.can_pick_language = false;
-        // 非 Source / Split 的纯投影模式隐藏软换行与只读切换等源码专属控件，避免误暴露无效入口。
+        // Pure projection modes other than Source / Split hide source-only controls such as soft wrap and read-only toggling, avoiding exposure of invalid entries.
         if !matches!(
             self.mode,
             StructuredViewMode::Source | StructuredViewMode::Split

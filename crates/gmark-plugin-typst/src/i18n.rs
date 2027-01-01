@@ -89,7 +89,7 @@ impl TypstStrings {
         if self.zh { zh } else { en }
     }
 
-    /// 保持恢复步骤简短，让窄预览也能展示完整操作路径。
+    /// Keep the recovery steps concise, so that even in a narrow preview, the entire operation path can be displayed clearly.
     pub(crate) fn package_guidance(&self, guidance: PackageGuidance) -> SharedString {
         match guidance {
             PackageGuidance::EnableDownloads => self.pick(
@@ -104,7 +104,7 @@ impl TypstStrings {
         }
     }
 
-    /// 将缺包与访问受限区分开，并复用于空态标题和底部摘要。
+    /// Separate missing packages from restricted access, and reuse them in the empty heading and bottom summary.
     pub(crate) fn package_error_title(&self, guidance: PackageGuidance) -> SharedString {
         match guidance {
             PackageGuidance::EnableDownloads => self.pick("缺少 Typst 包", "Missing Typst package"),
@@ -168,7 +168,7 @@ impl TypstStrings {
         menu_insert_submenu => ("插入", "Insert"),
         /// Localized label for the Typst zoom, fit, and page-navigation submenu.
         ///
-        /// Kept distinct from [`Self::mode_preview_label`] (`"Preview"` / `"预览"`) so the top-level
+        /// Kept distinct from [`Self::mode_preview_label`] (`"Preview"` and its localized label) so the top-level
         /// Typst menu never shows two identically named entries.
         menu_preview_submenu => ("缩放与翻页", "Zoom & Page"),
         menu_insert_heading => ("标题 (= )", "Heading (= )"),

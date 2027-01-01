@@ -1,18 +1,19 @@
 // @author kongweiguang
 
-//! 数据驱动的内置主题构造器：用紧凑种子结构替代 6×95 行重复字段赋值，
-//! 同时 100% 精确保持 `DESIGN.md` 与各官方调色板的每一个 RGBA 色值。
+//! A data-driven built-in theme constructor: Replaces the 6×95 row repeated field assignment with a
+//! compact seed structure. Additionally, it ensures 100% accuracy in maintaining the RGBA color
+//! values of `DESIGN.md` and all official palettes.
 
 use super::*;
 
-/// 深色主题共用的中性雾灰透明媒体棋盘（兼顾纯黑描边 >=5.5:1 与纯白描边 >=3.0:1）。
+/// The neutral fog gray transparent background pattern used in dark themes (ensuring that the ratio of pure black outlines is >=5.5:1, and that the ratio of pure white outlines is >=3.0:1).
 pub(super) const DARK_MEDIA_BACKDROP: [u32; 3] = [0x90949cff, 0x80848cff, 0xffffff24];
-/// 深色主题默认查找高亮（琥珀黄系）。
+/// The dark theme defaults to searching for highlighted colors (amber yellow).
 pub(super) const DARK_FIND_MATCH: [u32; 2] = [0xeab30838, 0xf59e0b66];
-/// 浅色主题默认查找高亮（暖琥珀橙系）。
+/// The light-colored theme defaults to highlighting (warm amber-orange tones).
 pub(super) const LIGHT_FIND_MATCH: [u32; 2] = [0xf59e0b36, 0xf9731666];
 
-/// 单套内置主题的紧凑语义种子定义。
+/// A compact semantic seed definition for a single set of built-in themes.
 pub(super) struct ThemeColorSeed {
     pub(super) editor_background: u32,
     pub(super) source_mode_block_bg: u32,
@@ -28,7 +29,7 @@ pub(super) struct ThemeColorSeed {
     pub(super) border_h2: u32,
     pub(super) text_quote: u32,
     pub(super) border_quote: u32,
-    /// `[Note, Tip, Important, Warning, Caution]` 的 `(bg, border)` 对。
+    /// `[Note, Tip, Important, Warning, Caution]` and `(bg, border)` are paired together.
     pub(super) callouts: [(u32, u32); 5],
     pub(super) footnote_bg: u32,
     pub(super) footnote_border: u32,
@@ -81,7 +82,7 @@ fn c(hex: u32) -> Hsla {
     Hsla::from(rgba(hex))
 }
 
-/// 根据紧凑种子和已构造的工作台色板生成完整 `ThemeColors`。
+/// Generate the complete `ThemeColors` based on the compact seeds and the constructed workbench palette.
 pub(super) fn build_theme_colors(
     workbench: WorkbenchThemeTokens,
     s: ThemeColorSeed,
@@ -180,7 +181,7 @@ pub(super) fn build_theme_colors(
     }
 }
 
-/// 组装带共享尺寸与排版基线的内置 `Theme`。
+/// Assemble the `Theme` with shared dimensions and layout baseline.
 pub(super) fn build_builtin_theme(
     name: &'static str,
     workbench: WorkbenchThemeTokens,

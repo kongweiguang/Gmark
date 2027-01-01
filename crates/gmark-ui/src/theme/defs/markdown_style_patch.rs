@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Markdown 样式局部补丁结构，供 `MarkdownStylePack` 与内嵌于 `ThemePack` 的样式覆写复用。
+//! The Markdown style provides a local patch structure, allowing `MarkdownStylePack` to override and reuse the styles embedded in `ThemePack`.
 
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +10,7 @@ use super::{
 };
 use crate::theme::{FontWeightDef, pack_io::PackError};
 
-/// 单源生成标量样式补丁结构、`from_tokens`、`apply_to` 与有限正/非负浮点校验。
+/// Single-source generation of scalar-style patch structures, `from_tokens`, `apply_to`, and finite positive/negative floating-point validation.
 macro_rules! define_scalar_patch {
     (
         $(#[$meta:meta])*
@@ -49,7 +49,7 @@ macro_rules! define_scalar_patch {
     };
 }
 
-/// 校验必须严格大于 0 且有限的排版/尺寸浮点参数，拦截 TOML `nan` / `inf` / 负值流入布局。
+/// The validate parameter must be strictly greater than 0 and should be a finite floating-point value representing the layout/size. Any input that does not meet these conditions will be intercepted, preventing it from reaching the layout section.
 fn validate_positive_f32(field: &str, value: Option<f32>) -> Result<(), PackError> {
     if let Some(v) = value
         && (!v.is_finite() || v <= 0.0)
@@ -61,7 +61,7 @@ fn validate_positive_f32(field: &str, value: Option<f32>) -> Result<(), PackErro
     Ok(())
 }
 
-/// 校验必须非负且有限的间距/圆角/描边浮点参数，允许显式 0 边距或直角，拦截 `nan` / `inf` / 负值。
+/// The validate function must ensure that the floating-point parameters have non-negative and finite spacing/corners/trimming. Explicit 0 values for margins or right angles are allowed. Values such as `nan`, `inf`, or negative values will be intercepted.
 fn validate_non_negative_f32(field: &str, value: Option<f32>) -> Result<(), PackError> {
     if let Some(v) = value
         && (!v.is_finite() || v < 0.0)
@@ -81,7 +81,7 @@ macro_rules! copy_some_fields {
     };
 }
 
-/// 单级标题的可选覆写补丁。
+/// Optional override patches for single-level headings.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HeadingStylePatch {
@@ -131,7 +131,7 @@ impl HeadingStylePatch {
     }
 }
 
-/// 排版令牌的可选覆写补丁。
+/// Optional override patch for the layout token.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MarkdownTypographyPatch {
@@ -235,7 +235,7 @@ impl MarkdownTypographyPatch {
         }
     }
 
-    /// 校验排版补丁中的所有浮点字号、行高与标题间距均为有限合法值。
+    /// All floating-point font sizes, row heights, and heading spacing in the validation patch must be within valid ranges.
     pub(super) fn validate(&self) -> Result<(), PackError> {
         for (name, val) in [
             ("typography.text_size", self.text_size),
@@ -264,7 +264,7 @@ impl MarkdownTypographyPatch {
 }
 
 define_scalar_patch! {
-    /// 布局令牌的可选覆写补丁。
+    /// Optional override patches for the layout token.
     MarkdownLayoutPatch (MarkdownLayoutTokens, "layout.") {
         positive: [content_max_width],
         non_neg: [editor_padding, block_gap, nested_block_indent],
@@ -272,7 +272,7 @@ define_scalar_patch! {
 }
 
 define_scalar_patch! {
-    /// 块级参数的可选覆写补丁。
+    /// Optional overrides for block-level parameters.
     MarkdownBlockPatch (MarkdownBlockTokens, "blocks.") {
         positive: [
             code_block_line_height,
@@ -311,7 +311,7 @@ define_scalar_patch! {
     }
 }
 
-/// 可内嵌于 `ThemePack` 或独立于 `MarkdownStylePack` 的局部样式补丁。
+/// It can be embedded within `ThemePack`, or used as a separate local style patch independent of `MarkdownStylePack`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MarkdownStylePatch {
@@ -321,7 +321,7 @@ pub struct MarkdownStylePatch {
 }
 
 impl MarkdownStylePatch {
-    /// 从完整令牌构造全量补丁，供标准导出使用。
+    /// Construct a full patch from the complete token for standard export purposes.
     #[must_use]
     pub fn from_tokens(tokens: &MarkdownStyleTokens) -> Self {
         Self {
@@ -331,14 +331,14 @@ impl MarkdownStylePatch {
         }
     }
 
-    /// 将当前非空覆写字段合并到目标令牌。
+    /// Merge the current non-empty overwriting field into the target token.
     pub fn apply_to(&self, target: &mut MarkdownStyleTokens) {
         self.typography.apply_to(&mut target.typography);
         self.layout.apply_to(&mut target.layout);
         self.blocks.apply_to(&mut target.blocks);
     }
 
-    /// 校验整个样式补丁的数值合法性（拦截 `NaN`、`±Inf` 与非法负值/零值）。
+    /// Validate the validity of the entire style patch (intercept `NaN`, `±Inf`, and illegal negative/zero values).
     pub fn validate(&self) -> Result<(), PackError> {
         self.typography.validate()?;
         self.layout.validate()?;

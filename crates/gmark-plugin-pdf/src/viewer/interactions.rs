@@ -18,7 +18,7 @@ const WHEEL_LINE_HEIGHT_PX: f32 = 42.0;
 
 impl PdfViewerView {
     /// Opens the inline page-jump input in the floating toolbar and selects the current 1-based page number.
-    /// 页表可能来自上一次加载，只有当前文档就绪后才能聚焦实际挂载的输入框。
+    /// The page table may come from a previous load; only after the current document is ready can the actually mounted input be focused.
     pub fn open_page_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_find() {
             return;
@@ -63,10 +63,10 @@ impl PdfViewerView {
         cx.notify();
     }
 
-    /// 处理滚轮平移以及 `Ctrl`/`Cmd` + 滚轮缩放。
+    /// Handle wheel panning and `Ctrl`/`Cmd` + wheel zooming.
     ///
-    /// 统一通过 `gmark_ui::zoom_gesture::wheel_zoom_factor` 计算缩放倍率，
-    /// 保证离散鼠标滚轮与高精度触摸板 `Ctrl` + 双指像素滚动均可平滑、对称地围绕锚点缩放。
+    /// Uniformly compute the zoom factor through `gmark_ui::zoom_gesture::wheel_zoom_factor`,
+    /// ensuring both discrete mouse wheels and high-precision touchpad `Ctrl` + two-finger pixel scrolling zoom smoothly and symmetrically around the anchor.
     pub(super) fn on_scroll(
         &mut self,
         event: &ScrollEvent,
@@ -96,7 +96,7 @@ impl PdfViewerView {
         cx.stop_propagation();
     }
 
-    /// 处理触摸板双指捏合手势，围绕手势锚点按比例缩放 PDF 视口。
+    /// Handle touchpad two-finger pinch gestures, scaling the PDF viewport proportionally around the gesture anchor.
     pub(super) fn on_pinch(&mut self, event: &PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(factor) = pinch_zoom_factor(event) {
             self.layout.zoom_at(

@@ -12,7 +12,7 @@ use crate::{
     TextEncoding,
 };
 
-/// 单次视口读取的硬上限，调用方不能通过异常窗口把整条超长行物化进内存。
+/// The maximum hard limit for reading data from a single viewport. The caller cannot use an exception window to materialize the entire long-line of data into memory.
 pub const DEFAULT_VIEWPORT_COLUMN_BYTES: u64 = 64 * 1024;
 pub const MAX_VIEWPORT_ROWS: usize = 4_096;
 pub const MAX_VIEWPORT_OVERSCAN_ROWS: usize = 512;
@@ -80,7 +80,7 @@ pub struct ViewportSnapshot {
     pub lines: Vec<ViewportLine>,
 }
 
-/// 磁盘后备文档的纯数据层。GPUI 只能把它克隆到后台 worker，并消费不可变快照。
+/// It is the pure data layer of the disk backup document. GPUI can only clone it to the background worker and consume immutable snapshots.
 #[derive(Clone)]
 pub struct PagedDocumentBackend {
     document: PieceDocument,
@@ -148,8 +148,9 @@ impl PagedDocumentBackend {
     }
 }
 
-/// 普通 Editor 面向大文档的契约层：编辑 history 与 viewport 共用源码字节坐标；
-/// selection 由共享 Controller 按视图实例维护。
+/// The ordinary Editor deals with the contract level of large documents: the editing history and
+/// viewport share the same source code byte coordinates; the selection is maintained by the shared
+/// Controller based on the view instance.
 #[derive(Clone)]
 pub struct PagedDocument {
     backend: PagedDocumentBackend,
@@ -251,7 +252,7 @@ impl PagedDocument {
         self.backend.document.base_source()
     }
 
-    /// 当前 Source 内容代次。后台任务只能在代次仍一致时提交会修改正文的结果。
+    /// The current generation of the source content. Background tasks can only be submitted when the generations are consistent, otherwise the result will be modified.
     pub fn revision(&self) -> u64 {
         self.backend.generation()
     }
@@ -314,8 +315,10 @@ impl PagedDocument {
         }
     }
 
-    /// 外部内容未变但磁盘身份刷新时同步基线身份；只有基础源路径一致时才更新 PieceDocument
-    /// 的 base_identity，避免 Save As 后把不同路径的原文件基线误认为同一文件。
+    /// The external content remains unchanged, but the disk identity is updated when the disk
+    /// identity is refreshed. The base_identity of a PieceDocument is only updated if the basic
+    /// source path is consistent. This prevents confusion between different original files with the
+    /// same path after they are saved as separate files.
     pub fn adopt_external_baseline_identity(&mut self, identity: FileIdentity) {
         if self.backend.document.base_identity().path == identity.path {
             self.backend
@@ -563,8 +566,9 @@ impl PagedDocument {
         Ok(())
     }
 
-    /// 派生视图不得直接修改自己的 projection；只能提交带 base revision 的
-    /// Source transaction。陈旧 revision 和重叠 range 在触碰正文前即被拒绝。
+    /// Derived views cannot directly modify their own projections; they can only submit Source
+    /// transactions with a base revision. Obsolete revisions and overlapping ranges are rejected
+    /// before they can affect the main text.
     pub fn apply_transaction(
         &mut self,
         transaction: &gmark_document_core::Transaction,
@@ -572,7 +576,7 @@ impl PagedDocument {
         self.apply_transaction_with_group(transaction, None)
     }
 
-    /// 将 Controller 明确分组的 Source 文字输入映射为一份 Paged 撤销根。
+    /// Map the Source text that is clearly grouped by the Controller to a Paged undo root.
     pub fn apply_typing_transaction(
         &mut self,
         transaction: &gmark_document_core::Transaction,
@@ -581,7 +585,7 @@ impl PagedDocument {
         self.apply_transaction_with_group(transaction, Some(group_id))
     }
 
-    /// 共享 stale 检查与 revision 推进，避免分组入口绕开普通事务契约。
+    /// Share the stale checks and revision advancement to avoid bypassing regular transaction contracts at the group entry point.
     fn apply_transaction_with_group(
         &mut self,
         transaction: &gmark_document_core::Transaction,
@@ -609,7 +613,7 @@ impl PagedDocument {
         Ok(())
     }
 
-    /// 结束跨按键合并资格，但保留既有撤销与重做内容。
+    /// Ends the ability to combine multiple actions, but retains any undo and redo operations that have been performed.
     pub fn break_typing_group(&mut self) {
         self.backend.document.break_typing_group();
     }

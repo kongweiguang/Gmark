@@ -12,30 +12,30 @@ use thiserror::Error;
 #[cfg(unix)]
 use std::fs::File;
 
-/// 原子写入失败时所处的稳定阶段，供 UI 映射可操作错误。
+/// The stable stage at which an atomic write failed, for UI mapping to actionable errors.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AtomicWriteStage {
-    /// 校验目标路径。
+    /// Validate the target path.
     ValidateTarget,
-    /// 读取既有文件元数据。
+    /// Read existing file metadata.
     InspectTarget,
-    /// 在目标目录创建临时文件。
+    /// Create a temporary file in the target directory.
     CreateTemporary,
-    /// 继承既有文件权限。
+    /// Inherit existing file permissions.
     ApplyPermissions,
-    /// 写入全部内容。
+    /// Write all contents.
     WriteContents,
-    /// 刷新用户态缓冲。
+    /// Flush user-space buffers.
     FlushContents,
-    /// 把临时文件内容同步到存储设备。
+    /// Sync temporary file contents to the storage device.
     SyncTemporary,
-    /// 原子替换目标目录项。
+    /// Atomically replace the target directory entry.
     PersistTemporary,
-    /// 同步替换后的目标文件。
+    /// Sync the replaced target file.
     SyncPersisted,
-    /// 同步父目录元数据。
+    /// Sync parent directory metadata.
     SyncDirectory,
-    /// 保存完成后重新读取目标并核对全部字节。
+    /// Re-read the target after the save completes and verify all bytes.
     VerifyPersisted,
 }
 
@@ -59,7 +59,7 @@ impl fmt::Display for AtomicWriteStage {
 }
 
 impl AtomicWriteStage {
-    /// 原子替换完成后再失败时，目标文件可能已经包含新内容。
+    /// When a failure occurs after the atomic replacement completes, the target file may already contain the new content.
     pub fn target_may_have_changed(self) -> bool {
         matches!(
             self,
@@ -68,7 +68,7 @@ impl AtomicWriteStage {
     }
 }
 
-/// 原子写入错误，保留失败阶段、目标路径和底层错误链。
+/// Atomic write error, preserving the failed stage, target path, and underlying error chain.
 #[derive(Debug, Error)]
 #[error("原子写入 {path:?} 在 {stage} 阶段失败: {source}")]
 pub struct AtomicWriteError {
@@ -87,33 +87,34 @@ impl AtomicWriteError {
         }
     }
 
-    /// 返回失败阶段。
+    /// Returns the failed stage.
     pub fn stage(&self) -> AtomicWriteStage {
         self.stage
     }
 
-    /// 返回原始目标路径。
+    /// Returns the original target path.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// 返回失败发生时原子替换是否已经完成。
+    /// Returns whether the atomic replacement had already completed when the failure occurred.
     pub fn target_may_have_changed(&self) -> bool {
         self.stage.target_may_have_changed()
     }
 }
 
-/// 在目标文件所在目录完成写入、同步和原子替换。
+/// Performs write, sync, and atomic replacement in the target file's directory.
 ///
-/// 临时文件与目标文件位于同一文件系统。`PersistTemporary` 之前失败时既有
-/// 目标保持不变；替换后的持久化同步仍可能失败，调用方必须通过
-/// [`AtomicWriteError::target_may_have_changed`] 区分并刷新磁盘基线。目标存在时
-/// 继承其权限。
+/// The temporary file and the target file are on the same file system. Failures before
+/// `PersistTemporary` leave the existing target unchanged; post-replacement durable sync
+/// can still fail, so callers must distinguish via
+/// [`AtomicWriteError::target_may_have_changed`] and refresh the on-disk baseline. When the
+/// target exists, its permissions are inherited.
 pub fn atomic_write(path: impl AsRef<Path>, contents: &[u8]) -> Result<(), AtomicWriteError> {
     atomic_write_with_stage_hook(path.as_ref(), contents, |_| Ok(()))
 }
 
-/// 原子替换后重新打开目标并逐字节验证；只有回读一致才可提交新的文档基线。
+/// Reopens the target after atomic replacement and verifies byte by byte; only a matching read-back may commit the new document baseline.
 pub fn atomic_write_verified(
     path: impl AsRef<Path>,
     contents: &[u8],

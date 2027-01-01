@@ -277,16 +277,16 @@ fn merge_protected_spans(
     while p_idx < primary.len() || prot_idx < protected.len() {
         match (primary.get(p_idx), protected.get(prot_idx)) {
             (Some(cand), Some(region)) => {
-                // 受保护区间完全在候选之前：直接输出受保护区间并推进。
+                // The protected area is already within the candidate range: proceed directly to the protected area.
                 if region.range.end() <= cand.range.start() {
                     push_dedup(&mut merged, region.clone());
                     prot_idx += 1;
                 } else if cand.range.end() <= region.range.start() {
-                    // 候选完全在受保护区间之前，与后续受保护区间均不可能重叠。
+                    // The candidate lies entirely within the protected interval, and it cannot overlap with any subsequent protected intervals.
                     push_dedup(&mut merged, cand.clone());
                     p_idx += 1;
                 } else {
-                    // 存在重叠：丢弃候选，保留受保护区间作为权威。
+                    // There is overlap between the two regions. Discard the candidate regions, and keep the protected areas as authoritative regions.
                     p_idx += 1;
                 }
             }
@@ -320,7 +320,7 @@ fn push_dedup(out: &mut Vec<HighlightSpan>, span: HighlightSpan) {
     out.push(span);
 }
 
-/// 使用二分查找将整窗高亮结果按 O(log N + K) 裁剪到单行字节区间。
+/// Use binary search to clip the results of the entire window into single-line byte ranges, with a complexity of O(log N + K).
 fn slice_highlight(highlight: &HighlightResult, range: Range<usize>) -> HighlightResult {
     let Ok(range_start) = u64::try_from(range.start) else {
         return HighlightResult {

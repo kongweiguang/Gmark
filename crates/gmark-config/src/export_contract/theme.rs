@@ -89,9 +89,9 @@ pub struct ExportThemeColors {
 }
 
 impl ExportThemeColors {
-    /// 返回与 Live 编辑器浅/深色主题语义对齐的默认高亮胶囊背景色。
+    /// Returns the default highlight capsule background color aligned with the Live editor light/dark theme semantics.
     ///
-    /// 浅色主题使用柔和暖黄半透明胶囊以保持深色正文高对比度；深色主题降低不透明度防止刺眼。
+    /// Light theme uses a soft warm-yellow translucent capsule to keep dark body text high-contrast; dark theme lowers opacity to avoid glare.
     #[must_use]
     pub const fn default_highlight_background(scheme: ExportColorScheme) -> ExportColor {
         match scheme {

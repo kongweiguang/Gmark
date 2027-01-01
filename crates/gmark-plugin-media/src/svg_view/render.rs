@@ -49,7 +49,7 @@ impl SvgPreviewView {
         }
     }
 
-    /// 围绕指定指针锚点应用新的缩放倍率，并修正滚动偏移以保持锚点位置稳定。
+    /// Apply a new zoom factor around a pointer anchor and adjust scroll offset to keep the anchor stable.
     fn apply_anchored_zoom(
         &mut self,
         next_zoom: f32,
@@ -116,7 +116,7 @@ impl SvgPreviewView {
         cx.stop_propagation();
     }
 
-    /// 处理触摸板双指捏合手势，围绕手势位置连续缩放 SVG 预览。
+    /// Handle trackpad pinch gestures, continuously zooming the SVG preview around the gesture location.
     pub(super) fn on_pinch(
         &mut self,
         event: &gpui::PinchEvent,
@@ -496,7 +496,7 @@ impl Render for SvgPreviewView {
                                 )
                                 .on_pinch(cx.listener(Self::on_pinch))
                                 .child(
-                                    // `on_scroll` 挂在内部视口子节点上，早于外层 `overflow_scroll` 拦截 `Ctrl/Cmd`+滚轮。
+                                    // `on_scroll` is attached to the inner viewport child so it intercepts `Ctrl/Cmd`+wheel before the outer `overflow_scroll`.
                                     div()
                                         .id("svg-preview-viewport")
                                         .debug_selector(|| "svg-preview-viewport".to_owned())

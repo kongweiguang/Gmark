@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! 设置页根因修复与视觉精修专项回归测试：
-//! 1. `import_language_from_path_with_dirs` 同步回写 `SettingsView.preferences`，
-//!    后续修改任意其他设置项不静默回滚，且自定义语言包的 `settings_tab` 文案即时生效；
-//! 2. `search_index` 中 `label_code_folding` 正确指向 `desc_code_folding`，不再错指向 `desc_format_on_save`；
-//! 3. 修改字体族、开关、字号等非主题目录变更不触发无谓 `themes_dir` 磁盘扫盘，
-//!    且 `theme_manager_needs_update` 对非主题/排版变更返回 `false`；
-//! 4. 「关于与更新」页使用高清位图渲染应用 Logo，绝不再用单色 `svg().text_color(...)`；
-//! 5. 内置插件全中文化后在中文环境下支持中文关键词检索。
+//! Settings page root-cause fixes and visual polish targeted regression tests:
+//! 1. `import_language_from_path_with_dirs` synchronously writes back `SettingsView.preferences`,
+//!    so editing any other setting afterwards does not silently roll back, and the custom language pack's `settings_tab` strings take effect immediately;
+//! 2. In `search_index`, `label_code_folding` correctly points to `desc_code_folding`, no longer mistakenly to `desc_format_on_save`;
+//! 3. Editing non-theme-directory preferences like font family, switches, and font size does not trigger pointless `themes_dir` disk scans,
+//!    and `theme_manager_needs_update` returns `false` for non-theme/typography changes;
+//! 4. The "About & Updates" page renders the app logo with a high-resolution bitmap, never monochrome `svg().text_color(...)`;
+//! 5. After full localization of built-in plugins, Chinese keyword search works under the Chinese locale.
 
 use std::sync::{
     Arc, Mutex,
@@ -90,7 +90,7 @@ async fn importing_language_via_settings_view_syncs_preferences_and_does_not_rol
                 "ja-custom"
             );
 
-            // 紧接着修改任意其他设置项：严禁把刚导入的语言回滚为旧值
+            // Immediately editing any other setting afterwards: must never roll back the just-imported language to the old value
             view.mutate_preferences(|p| p.spell_check = false, cx);
             assert_eq!(view.preferences().default_language_id, "ja-custom");
             assert_eq!(
@@ -98,7 +98,7 @@ async fn importing_language_via_settings_view_syncs_preferences_and_does_not_rol
                 "ja-custom"
             );
 
-            // 自定义语言包的 settings_tab 翻译应立即参与搜索索引
+            // The custom language pack's settings_tab translations should immediately participate in the search index
             view.set_search_query("一般設定", cx);
             let counts = view.matching_sections(cx);
             assert!(
@@ -146,7 +146,7 @@ async fn search_index_maps_code_folding_to_desc_code_folding_and_keeps_format_on
 
     handle
         .update(cx, |view, _window, cx| {
-            // 搜索仅存在于 desc_code_folding 的词组应命中编辑器分区
+            // Searching a phrase existing only in desc_code_folding should hit the Editor section
             view.set_search_query("结构节点折叠", cx);
             let fold_hits = view.matching_sections(cx);
             assert!(
@@ -158,7 +158,7 @@ async fn search_index_maps_code_folding_to_desc_code_folding_and_keeps_format_on
                 "searching desc_code_folding copy must hit Editor section"
             );
 
-            // 搜索仅存在于 desc_format_on_save 的词组应命中编辑器分区
+            // Searching a phrase existing only in desc_format_on_save should hit the Editor section
             view.set_search_query("JSONL", cx);
             let fmt_hits = view.matching_sections(cx);
             assert!(
@@ -179,7 +179,7 @@ async fn non_theme_edits_skip_theme_manager_updates_and_avoid_disk_swatch_rescan
     std::fs::create_dir_all(&themes_dir).expect("create themes_dir");
 
     let initial_prefs = AppPreferences::default();
-    // 先将 ThemeManager 与初始偏好同步一次，确保基线一致
+    // First sync ThemeManager with the initial preferences once, ensuring a consistent baseline
     cx.update(|cx| {
         gmark_plugin_settings::SettingsHostHooks::default()
             .apply_preferences
@@ -206,7 +206,7 @@ async fn non_theme_edits_skip_theme_manager_updates_and_avoid_disk_swatch_rescan
         .update(cx, |view, _window, cx| {
             let initial_gen = cx.global::<ThemeManager>().reload_generation();
 
-            // 1. 连续修改字体族、拼写检查、隐藏文件等非主题偏好：不触发 ThemeManager 更新与重载
+            // 1. Consecutively editing non-theme preferences like font family, spell check, hidden files: does not trigger ThemeManager update or reload
             for font in ["Inter", "JetBrains Mono", "PingFang SC", "Cascadia Code"] {
                 let font_owned = font.to_owned();
                 view.mutate_preferences(|p| p.editor_font_family = font_owned, cx);
@@ -225,14 +225,14 @@ async fn non_theme_edits_skip_theme_manager_updates_and_avoid_disk_swatch_rescan
                 "non-theme preference edits must not bump ThemeManager reload_generation"
             );
 
-            // 2. 断言纯函数 theme_manager_needs_update 对当前一致快照返回 false
+            // 2. Assert the pure function theme_manager_needs_update returns false for the current consistent snapshot
             assert!(!theme_manager_needs_update(
                 cx.global::<ThemeManager>(),
                 view.preferences(),
                 WindowAppearance::Light
             ));
 
-            // 3. 修改字号确实需要更新 ThemeManager（active theme 变化会推进 reload_generation，但无本地磁盘扫盘）
+            // 3. Editing font size does require updating ThemeManager (active theme changes advance reload_generation, but without local disk scans)
             view.mutate_preferences(|p| p.editor_font_size = 19, cx);
             assert!(
                 cx.global::<ThemeManager>().reload_generation() > initial_gen,
@@ -351,7 +351,7 @@ async fn settings_handle_focus_handle_is_reentrant_during_toggle_plugin_callback
     let hooks = SettingsHostHooks {
         persist_preferences: Arc::new(|_| Ok(())),
         apply_preferences: Arc::new(move |_prefs, cx| {
-            // 复现真实崩溃场景：SettingsView 正处于 update 写锁内，回调读取其 PaneItemHandle::focus_handle。
+            // Reproduce the real crash scenario: SettingsView is inside an update write lock while a callback reads its PaneItemHandle::focus_handle.
             let handle = slot_for_hook
                 .lock()
                 .expect("lock handle slot")
@@ -379,7 +379,7 @@ async fn settings_handle_focus_handle_is_reentrant_during_toggle_plugin_callback
     assert_eq!(observed_callback.load(Ordering::SeqCst), 1);
 }
 
-/// 验证默认自动换行双语文案对称存在，且搜索 `"自动分行"` / `"soft wrap"` 命中 `editor.soft_wrap` 并渲染开关。
+/// Verifies the default soft-wrap bilingual strings exist symmetrically, and searching the Chinese alias or `"soft wrap"` hits `editor.soft_wrap` and renders the switch.
 #[gpui::test]
 async fn soft_wrap_setting_has_bilingual_copy_and_matches_search_queries(cx: &mut TestAppContext) {
     use gmark_i18n::{BUILTIN_LANGUAGE_EN_US_ID, BUILTIN_LANGUAGE_ZH_CN_ID, I18nCatalog};

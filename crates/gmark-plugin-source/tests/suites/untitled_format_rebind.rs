@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 未命名格式切换、纯文本手动语言覆盖与 `RebindFormat` 恢复屏障回归测试。
+//! Regression testing for the switch between unnamed formats, manual text-based language overwriting, and the restoration of the `RebindFormat` recovery barrier.
 
 use crate::common;
 
@@ -20,7 +20,7 @@ use gmark_source_tools::SourceLanguage;
 use gpui::{AppContext as _, TestAppContext};
 use tempfile::TempDir;
 
-/// T07/T08：`RebindFormat` 绕过同修订去重，覆盖已建档日志、脏未建档日志，且在干净未建档时不写空文件。
+/// T07/T08: `RebindFormat` bypasses deduplication for the same revision, overwrites already archived logs and dirty unarchived logs, and does not create empty files when there are clean unarchived logs.
 #[gpui::test]
 fn rebind_format_persists_metadata_and_skips_clean_uninitialized_journal(cx: &mut TestAppContext) {
     common::init_test_app(cx);
@@ -32,7 +32,7 @@ fn rebind_format_persists_metadata_and_skips_clean_uninitialized_journal(cx: &mu
     });
     let (_, visual) = cx.add_window_view(|_, _| gpui::EmptyView);
 
-    // 1. 干净未建档文档调用 RebindFormat：不落盘，但后续首次脏编辑必须继承新 format_id 与 source_language。
+    // 1. For clean, unorganizedated documents, use RebindFormat: these documents will not be persisted to disk. However, any subsequent dirty edits must inherit the new format_id and source_language.
     let clean_handle = visual.update(|_window, cx| {
         factory
             .create_source_handle(DocumentOpenRequest::new_untitled(FormatId::PLAIN_TEXT), cx)
@@ -52,7 +52,7 @@ fn rebind_format_persists_metadata_and_skips_clean_uninitialized_journal(cx: &mu
             .is_empty(),
         "clean uninitialized rebind must not create a journal file on disk"
     );
-    // 迟到的旧 Configure 不能覆盖已经重绑好的 format_id。
+    // The outdated Configure that is overdue cannot overwrite the already re-bound format_id.
     clean_handle.surface().read_with(visual, |view, _| {
         view.document()
             .recovery_state()
@@ -80,7 +80,7 @@ fn rebind_format_persists_metadata_and_skips_clean_uninitialized_journal(cx: &mu
     assert_eq!(docs[0].source_language.as_deref(), Some("rust"));
     assert_eq!(docs[0].source, "fn main() {}");
 
-    // 2. 已建档日志在同修订执行 RebindFormat：必须绕过同修订去重并原子更新 Base 帧。
+    // 2. Deduplicated logs are being rebind during the RebindFormat process. It is necessary to bypass the deduplication for the same revision and perform atomic updates to the Base frames.
     let rev_before = clean_handle
         .surface()
         .read_with(visual, |view, _| view.document().revision());
@@ -102,7 +102,7 @@ fn rebind_format_persists_metadata_and_skips_clean_uninitialized_journal(cx: &mu
     assert_eq!(docs[0].source_language.as_deref(), Some("json"));
     assert_eq!(docs[0].view_mode, "split");
 
-    // 3. 脏但尚未创建磁盘日志的文档直接调用 RebindFormat：必须创建包含准确元数据与选区的 Base 帧。
+    // 3. For documents that are dirty but have not yet created a disk log, it is necessary to directly call RebindFormat: A Base frame containing accurate metadata and a selection must be created first.
     let dirty_dir = dir.path().join("dirty-recovery");
     let (dirty_doc, dirty_probe) =
         gmark_plugin_source::SharedSourceDocument::new_untitled(FormatId::PLAIN_TEXT, "abcde")
@@ -146,8 +146,9 @@ fn rebind_format_persists_metadata_and_skips_clean_uninitialized_journal(cx: &mu
     drop(dirty_probe);
 }
 
-/// T09：磁盘写入失败时 `RebindFormat` 必须保留失败并在 Flush 中报错，不可伪报成功；
-/// 已进入 Discarded 终态后必须拒绝新的重绑定请求。
+/// T09: When disk writing fails, `RebindFormat` must be reported as a failure. No false success
+/// reports are allowed. Once the device enters the "Discarded" state, any new re-binding requests
+/// must be rejected.
 #[gpui::test]
 fn rebind_format_surfaces_disk_failure_and_discarded_rejection(cx: &mut TestAppContext) {
     common::init_test_app(cx);
@@ -229,7 +230,7 @@ fn rebind_format_surfaces_disk_failure_and_discarded_rejection(cx: &mut TestAppC
     );
 }
 
-/// 非纯文本表面禁止语言选择器与 `SetSourceLanguage`；纯文本手动切换取消格式化、更新恢复语言与建议扩展名。
+/// Non-textual language selectors are prohibited for `SetSourceLanguage`; text-based manual switching can be used to cancel formatting, update the supported languages, and suggest appropriate file extensions.
 #[gpui::test]
 fn language_picker_restricted_to_plain_text_and_syncs_recovery_and_extension(
     cx: &mut TestAppContext,
@@ -239,7 +240,7 @@ fn language_picker_restricted_to_plain_text_and_syncs_recovery_and_extension(
     let recovery_dir = dir.path().join("recovery");
     let (_, visual) = cx.add_window_view(|_, _| gpui::EmptyView);
 
-    // 非纯文本（JSON/Typst/SVG）：can_pick_language == false，SetSourceLanguage == Unsupported。
+    // Not plain text (JSON/Typst/SVG format): can_pick_language == false, SetSourceLanguage == unsupported.
     for format_id in [FormatId::JSON, FormatId::TYPST, FormatId::SVG] {
         let surface = visual.update(|_window, cx| {
             cx.new(|cx| {
@@ -267,7 +268,7 @@ fn language_picker_restricted_to_plain_text_and_syncs_recovery_and_extension(
         });
     }
 
-    // 纯文本未命名：支持语言切换、取消格式化、建议扩展名、恢复元数据持久化及分屏克隆保留。
+    // Untitled plain text: Supports language switching, cancellation of formatting, recommended file extension, persistence of metadata restoration, and split pane cloning for retention.
     let factory = SourcePluginFactory::new(SourceOpenOptions {
         recovery_dir: Some(recovery_dir.clone()),
         ..SourceOpenOptions::default()
@@ -340,7 +341,7 @@ fn language_picker_restricted_to_plain_text_and_syncs_recovery_and_extension(
     assert_eq!(docs.len(), 1);
     assert_eq!(docs[0].source_language.as_deref(), Some("jsonlines"));
 
-    // 验证 fork_view 保留手动语言标记，以及 restore_manual_source_language 能还原 JsonLines。
+    // It has been verified that `fork_view` retains manual language markers, and that `restore_manual_source_language` can restore the JSON format data.
     let forked_any = visual.update(|window, cx| handle.fork_view(window, cx).expect("fork"));
     visual.update(|_window, cx| {
         assert_eq!(
@@ -364,7 +365,7 @@ fn language_picker_restricted_to_plain_text_and_syncs_recovery_and_extension(
     });
 }
 
-/// 验证 `SourcePluginFactory` 共享租约创建及 `SourcePaneItemHandle` 新增选区/句柄/强制另存为接口。
+/// Verify the creation of shared leases for `SourcePluginFactory` and the addition of new selections/handlements/forced save-as interfaces for `SourcePaneItemHandle`.
 #[gpui::test]
 fn factory_shared_lease_and_pane_item_handle_helpers_work(cx: &mut TestAppContext) {
     common::init_test_app(cx);

@@ -16,8 +16,11 @@ pub fn atomic_write_stream(
         .map(|(identity, _)| identity)
 }
 
-/// 统一个流式原子写入入口：同时校验预期磁盘身份与原始内容摘要，返回新身份与实际写入字节摘要。
-/// 摘要在写入暂存文件时同步流式计算，不额外读取暂存内容，也不保留整份编码输出；Windows 重试沿用预期摘要。
+/// A unified streaming atomic write entry: It validates the expected disk identity with the
+/// original content summary, and returns the new identity along with the actual written bytes.
+/// Streaming calculations are synchronized during the writing of the temporary file; no additional
+/// data is read from the temporary file, nor is the entire encoded output retained. In Windows,
+/// retries use the expected summary.
 pub fn atomic_write_stream_with_digest(
     path: impl AsRef<Path>,
     expected_identity: Option<&FileIdentity>,
@@ -83,7 +86,7 @@ pub fn atomic_write_stream_with_digest(
         marker_stable = staged_change_marker.is_some()
             && opened.current_change_marker() == staged_change_marker;
     }
-    // 仅在内核变化时间不可用或发生变动时才重复全量 SHA-256，避免大文件保存三遍读盘哈希。
+    // The full SHA-256 hash is only recalculated when there are any changes to the kernel configuration. This prevents the need to save large files three times, thereby avoiding unnecessary disk read operations.
     if let Some(expected) = expected_digest
         && !marker_stable
     {
@@ -100,14 +103,14 @@ pub fn atomic_write_stream_with_digest(
     Ok((identity, digest))
 }
 
-/// 写入时同步累计 SHA-256，避免为获取落盘内容摘要再次读取整份文件。
+/// Write-once synchronization is used for cumulative SHA-256 calculations, avoiding the need to read the entire file again to obtain the persistent disk content summary.
 struct HashingWriter<'a> {
     inner: &'a mut dyn Write,
     hasher: Sha256,
 }
 
 impl<'a> HashingWriter<'a> {
-    /// 绑定临时文件输出流并初始化摘要器。
+    /// Bind the temporary file output stream and initialize the summarizer.
     fn new(inner: &'a mut dyn Write) -> Self {
         Self {
             inner,
@@ -115,14 +118,14 @@ impl<'a> HashingWriter<'a> {
         }
     }
 
-    /// 返回已写入字节的摘要，调用方只能在 writer 完整结束后读取。
+    /// Returns a summary of the bytes that have been written. The caller can read this information only after the writer has completed its operation.
     fn finalize(self) -> FileDigest {
         self.hasher.finalize().into()
     }
 }
 
 impl Write for HashingWriter<'_> {
-    /// 仅摘要实际写入的字节片段，短写也保持与落盘内容一致。
+    /// Only the actual bytes written are preserved in the summary, and the short write remains consistent with the content stored on the disk.
     fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
         let written = self.inner.write(buffer)?;
         self.hasher.update(&buffer[..written]);

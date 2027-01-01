@@ -197,14 +197,14 @@ pub struct OpenRecentFile {
     pub path: String,
 }
 
-/// 承载动态格式原生菜单中参数化或插件自定义文档命令的通用动作（`set_view_mode` / `normalize_line_endings` / `custom`）。
+/// These are the general actions for handling parameterized or custom document commands in dynamic format menus (`set_view_mode`, `normalize_line_endings`, `custom`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, gpui::Action)]
 #[action(namespace = gmark)]
 #[serde(deny_unknown_fields)]
 pub struct DispatchFormatDocumentCommand {
-    /// 命令类别：`set_view_mode`、`normalize_line_endings` 或 `custom`。
+    /// Command category: `set_view_mode`, `normalize_line_endings`, or `custom`.
     pub kind: String,
-    /// 具体命令参数或插件自定义命令标识。
+    /// Specific command parameters or custom command identifiers for plugins.
     pub arg: String,
 }
 
@@ -342,7 +342,7 @@ pub struct ShortcutDefinition {
     pub context: Option<&'static str>,
 }
 
-/// 支持独立键位映射与平台风格展示的三大桌面平台。
+/// Supports three desktop platforms that allow independent key mapping and platform-style display.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ShortcutPlatform {
     Windows,
@@ -351,7 +351,7 @@ pub enum ShortcutPlatform {
 }
 
 impl ShortcutPlatform {
-    /// 返回当前编译目标对应的桌面平台。
+    /// Return to the desktop platform corresponding to the currently compiled target.
     #[must_use]
     pub const fn current() -> Self {
         #[cfg(target_os = "macos")]
@@ -368,13 +368,13 @@ impl ShortcutPlatform {
         }
     }
 
-    /// 返回按界面分段切换顺序排列的全部三大平台。
+    /// Return to the list of all three platforms, arranged in the order of segmentation and switching as indicated on the interface.
     #[must_use]
     pub const fn all() -> [Self; 3] {
         [Self::Windows, Self::Mac, Self::Linux]
     }
 
-    /// 映射为 GPUI `OperatingSystem`，供跨平台键位解析与格式化复用。
+    /// The mapping is set to GPUI `OperatingSystem`, enabling cross-platform key analysis and formatting reuse.
     #[must_use]
     pub const fn operating_system(self) -> gpui::OperatingSystem {
         match self {
@@ -384,7 +384,7 @@ impl ShortcutPlatform {
         }
     }
 
-    /// 返回面向用户界面展示的规范平台名称。
+    /// Returns the standardized name of the platform, which is displayed to the user interface.
     #[must_use]
     pub const fn display_name(self) -> &'static str {
         match self {
@@ -394,7 +394,7 @@ impl ShortcutPlatform {
         }
     }
 
-    /// 返回稳定选择器后缀。
+    /// Returns the stable selector suffix.
     #[must_use]
     pub const fn slug(self) -> &'static str {
         match self {
@@ -414,7 +414,7 @@ pub struct ShortcutDefaults {
 }
 
 impl ShortcutDefaults {
-    /// 复用无平台差异的键位，避免把相同数组在三套默认映射中重复维护。
+    /// Reuse the key positions without platform differences, to avoid duplicating the same array in three different default mappings.
     #[must_use]
     pub const fn shared(keys: &'static [&'static str]) -> Self {
         Self {
@@ -425,7 +425,7 @@ impl ShortcutDefaults {
         }
     }
 
-    /// 显式保存 Windows/Linux 共享键位与 macOS 键位。
+    /// Explicitly saves the key mappings for Windows/Linux systems, as well as those for macOS.
     #[must_use]
     pub const fn platform(
         windows_linux: &'static [&'static str],
@@ -439,7 +439,7 @@ impl ShortcutDefaults {
         }
     }
 
-    /// 显式为 Windows、macOS、Linux 三平台分别配置默认键位。
+    /// The default key mappings are configured for Windows, macOS, and Linux operating systems.
     #[must_use]
     pub const fn three_platforms(
         windows: &'static [&'static str],
@@ -454,7 +454,7 @@ impl ShortcutDefaults {
         }
     }
 
-    /// 按指定目标平台返回默认键位切片。
+    /// Return to the default key layout on the specified target platform.
     #[must_use]
     pub const fn for_platform(self, platform: ShortcutPlatform) -> &'static [&'static str] {
         match platform {
@@ -464,7 +464,7 @@ impl ShortcutDefaults {
         }
     }
 
-    /// 只暴露当前构建目标的默认键，配置覆盖与冲突检测因此使用同一套平台事实。
+    /// Only the default keys of the current build target are exposed. Therefore, both overwrite and conflict detection use the same platform facts.
     #[must_use]
     pub const fn current(self) -> &'static [&'static str] {
         self.for_platform(ShortcutPlatform::current())

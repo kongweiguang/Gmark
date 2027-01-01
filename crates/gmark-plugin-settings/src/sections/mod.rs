@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 设置页 10 分区声明式 Schema 渲染引擎与页级操作栏。
+//! Declarative schema rendering engine for the settings page's 10 sections, plus page-level action bar.
 
 mod about;
 mod cards;
@@ -46,7 +46,7 @@ const SHORTCUT_CATEGORIES: [ShortcutCategory; 6] = [
     ShortcutCategory::Other,
 ];
 
-/// 渲染可选的页头右侧操作按钮组（外观主题包、Markdown 样式包、快捷键平台切换器）。
+/// Renders the optional page-header right-side action buttons (appearance theme packs, Markdown style packs, shortcut platform switcher).
 pub(crate) fn render_page_actions(
     view: &SettingsView,
     section: SettingsSection,
@@ -182,7 +182,7 @@ pub(super) fn page_btn(
         .on_click(on_click)
 }
 
-/// 根据当前激活分区与搜索关键词从 `SCHEMA_GROUPS` 渲染全部可见区块。
+/// Renders all visible blocks from `SCHEMA_GROUPS` based on the active section and search query.
 pub(crate) fn render_section(
     view: &SettingsView,
     section: SettingsSection,

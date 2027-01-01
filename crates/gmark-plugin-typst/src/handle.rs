@@ -84,7 +84,7 @@ impl PaneItemHandle for TypstPaneItemHandle {
             .shared_document_id()
     }
 
-    /// 暴露底层共享文档句柄，供跨插件格式切换时在不重载磁盘的情况下接管同一租约。
+    /// Expose the underlying shared document handle, allowing for seamless switching between plugin formats without reloading the disk. This enables the same lease to be maintained during format changes.
     fn shared_text_handle(&self, cx: &App) -> Option<DocumentHandle> {
         Some(
             self.document
@@ -96,7 +96,7 @@ impl PaneItemHandle for TypstPaneItemHandle {
         )
     }
 
-    /// 委托源码表面读取字节级选区，用于跨插件重建视图后无损恢复光标。
+    /// The source code allows for reading the byte-level selection, enabling lossless restoration of the caret after reconstructing the view across plugins.
     fn current_source_selection(&self, cx: &App) -> Option<SourceSelection> {
         self.document
             .read(cx)
@@ -105,13 +105,13 @@ impl PaneItemHandle for TypstPaneItemHandle {
             .current_source_selection()
     }
 
-    /// 委托源码表面恢复字节级选区，并由其按当前文档长度安全钳制。
+    /// The source code allows for the restoration of byte-level selections, and these selections are securely constrained by the current document length.
     fn restore_source_selection(&self, selection: SourceSelection, cx: &mut App) {
         let source = self.document.read(cx).source_view().clone();
         source.update(cx, |s, cx| s.restore_source_selection(selection, cx));
     }
 
-    /// 委托源码表面将新格式与视图模式写入恢复元数据，确保崩溃重启后按 Typst 还原。
+    /// The source code appears to write the new format and view mode into the recovery metadata, ensuring that it can be restored to its original state after a crash restart using Typst.
     fn commit_recovery_format_rebind(
         &self,
         format_id: &FormatId,
@@ -126,7 +126,7 @@ impl PaneItemHandle for TypstPaneItemHandle {
             .rebind_source_recovery_format(format_id, source_language, view_mode)
     }
 
-    /// 委托源码表面判断当前无路径恢复文档是否必须走「另存为」路径。
+    /// Based on the source code, it is determined that there is no path available to restore the document. Therefore, it is necessary to choose the "Save As" option.
     fn is_recovery_forced_save_as(&self, cx: &App) -> bool {
         self.document
             .read(cx)
@@ -135,7 +135,7 @@ impl PaneItemHandle for TypstPaneItemHandle {
             .is_recovery_forced_save_as()
     }
 
-    /// 跨插件原地替换后同步归还内嵌 `SourceSurfaceView` 持有的共享租约。
+    /// After replacing the plugin in place, the shared lease held by `SourceSurfaceView` will be returned to its original owner.
     fn release_replaced_lease(&self, cx: &mut App) {
         let source = self.document.read(cx).source_view().clone();
         source.update(cx, |view, _| view.release_replaced_lease());
@@ -337,7 +337,7 @@ impl PaneItemHandle for TypstPaneItemHandle {
                 let mut contrib = src_contrib;
                 contrib.mode_label = Some(mode_label);
                 contrib.language_label = Some("Typst".into());
-                // Typst 格式固定使用 Typst 语义与编译管线，显式禁用状态栏语言选择器。
+                // The Typst format strictly uses Typst semantics and compilation pipeline, explicitly disabling the status bar language selector.
                 contrib.can_pick_language = false;
                 contrib.custom_segments.extend(custom_segments);
                 contrib

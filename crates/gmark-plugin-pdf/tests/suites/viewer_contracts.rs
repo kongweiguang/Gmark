@@ -289,7 +289,7 @@ fn pdf_plugin_descriptor_registers_cleanly_in_factory_registry() {
         .expect("validate PDF factory coverage");
 }
 
-/// 确保 PDF 把不负责的文档信息命令交回宿主，让宿主显示通用信息弹窗。
+/// Ensure PDF hands document info commands it does not own back to the host, letting the host display the generic info dialog.
 #[gpui::test]
 fn factory_and_handle_contracts_cover_commands_chrome_and_fork(cx: &mut TestAppContext) {
     let recorder = Arc::new(RecordingSystemActions::default());

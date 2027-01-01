@@ -59,7 +59,7 @@ fn probe_keeps_control_free_legacy_text_source_backed() {
     assert_eq!(probe.format, DocumentFormat::PlainText);
 }
 
-/// 区分探测样本截断与文件本身的 EOF 截断，仅前者可按 UTF-8 前缀处理。
+/// It's important to distinguish between the truncation caused by detection samples and the EOF truncation of the files themselves. Only the former can be processed using the UTF-8 prefix method.
 #[test]
 fn probe_recognizes_utf8_when_head_sample_cuts_a_multibyte_scalar() {
     let dir = tempfile::tempdir().unwrap();
@@ -91,7 +91,7 @@ fn probe_recognizes_utf8_when_head_sample_cuts_a_multibyte_scalar() {
     }
 }
 
-/// 文件真实 EOF 的不完整 UTF-8 仍须走编码回退，不能误判为完整 UTF-8。
+/// The incomplete UTF-8 representation of the file's actual EOF still requires encoding fallback, and should not be mistakenly considered as a complete UTF-8.
 #[test]
 fn probe_does_not_accept_incomplete_utf8_at_eof_as_utf8() {
     let dir = tempfile::tempdir().unwrap();
@@ -105,7 +105,7 @@ fn probe_does_not_accept_incomplete_utf8_at_eof_as_utf8() {
     assert!(matches!(probe.encoding, TextEncoding::Legacy(_)));
 }
 
-/// 样本内部的非法 UTF-8 字节仍须走现有编码回退，容忍范围仅限样本末尾。
+/// Illegal UTF-8 bytes within the sample still need to be handled using the existing encoding mechanism. The tolerance applies only at the end of the sample.
 #[test]
 fn probe_does_not_accept_an_invalid_utf8_byte_inside_the_head_sample() {
     let dir = tempfile::tempdir().unwrap();
@@ -236,7 +236,7 @@ fn immutable_selection_snapshot_is_stable_while_the_live_document_keeps_editing(
     let mut live = PagedDocument::new(PieceDocument::open(source, index).unwrap());
     let command_range = 6..12;
 
-    // Copy 在命令触发时克隆持久 PieceTree 根；后续编辑只能生成新根，不能改变本次结果。
+    // When the command is executed, "Copy" will clone the persistent PieceTree root. Any subsequent edits will only create new roots; the original structure cannot be changed.
     let command_snapshot = live.clone();
     live.replace_text(command_range.clone(), "updated").unwrap();
 
@@ -261,8 +261,9 @@ fn opened_file_source_keeps_the_command_generation_after_external_replacement() 
     let command_source = FileSource::open(&path).unwrap();
     let opened_identity = command_source.identity().unwrap();
 
-    // 模拟编辑器/同步工具的原子替换。稳定打开句柄必须继续指向命令触发时的文件对象，
-    // 而 identity 查询仍应看到路径现在代表另一代文件。
+    // Atomic replacement of the simulation editor/synchronization tool. The stable opening of the
+    // handle must continue to point to the file object at the time of command execution, while the
+    // identity query should still see that the path now refers to another generation of files.
     fs::write(&replacement, "replacement content").unwrap();
     fs::remove_file(&path).unwrap();
     fs::rename(&replacement, &path).unwrap();

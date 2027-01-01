@@ -138,12 +138,12 @@ pub(crate) struct GmarkTypstWorld {
 }
 
 impl GmarkTypstWorld {
-    /// 保留旧调用方的离线默认值，避免隐式引入网络访问。
+    /// Retain the old caller's offline default values, to avoid implicit exposure of network access details.
     pub(crate) fn new(source_text: &str, mode: TypstWorldMode) -> Self {
         Self::new_with_package_downloads(source_text, mode, false)
     }
 
-    /// 已保存工作区才允许访问标准包目录，避免扩大隔离文档的权限。
+    /// Only the workspace that has been saved can access the standard package directory, to avoid expanding the permissions of isolated documents.
     pub(crate) fn new_with_package_downloads(
         source_text: &str,
         mode: TypstWorldMode,
@@ -156,7 +156,7 @@ impl GmarkTypstWorld {
         )
     }
 
-    /// 共享授权令牌，禁止异步编译使用已经撤回的下载许可。
+    /// Shared authorization tokens are used to prohibit the async compilation of downloaded licenses that have been revoked.
     pub(crate) fn new_with_package_permission(
         source_text: &str,
         mode: TypstWorldMode,
@@ -169,7 +169,7 @@ impl GmarkTypstWorld {
         )
     }
 
-    /// 将取消信号传入同一下载门禁，避免导出取消后继续提交新包。
+    /// Send the cancel signal to the same download gate to prevent continuing to submit new packages after the export is canceled.
     pub(crate) fn new_with_package_cancellation(
         source_text: &str,
         mode: TypstWorldMode,
@@ -182,7 +182,7 @@ impl GmarkTypstWorld {
         )
     }
 
-    /// 只有工作区内的已保存文档可启用标准包位置，授权策略独立于文件沙箱。
+    /// Only the saved documents within the workspace can have their standard package locations enabled. The authorization policy is independent of the file sandbox.
     fn new_with_package_policy(
         source_text: &str,
         mode: TypstWorldMode,
@@ -437,7 +437,7 @@ impl GmarkTypstWorld {
         format_relative_display_path(id, self.main_id, &self.main_display_path)
     }
 
-    /// 包和工作区文件共用有界读取与时间戳缓存，避免重复解析扩大权限。
+    /// The package and workspace files share bounded read and timestamp caches to avoid duplicate parsing and excessive permissions.
     fn load_file_with_origin(&self, id: FileId) -> FileResult<(CacheOrigin, Bytes)> {
         if id == self.main_id {
             let guard = self
@@ -495,7 +495,7 @@ impl GmarkTypstWorld {
         }
     }
 
-    /// 把已验证的完整路径纳入缓存身份，防止包优先级变化时复用其他根目录的内容。
+    /// Include the verified full path in the cache identity to prevent reusing content from other root directories when the package priority changes.
     fn load_disk_file(&self, id: FileId, root: &Path) -> FileResult<(CacheOrigin, Bytes)> {
         let (path, stamp) = resolve_sandboxed_workspace_path_with_meta(root, id.vpath())?;
         let origin = CacheOrigin::Disk(stamp, path.clone());

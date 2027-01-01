@@ -186,7 +186,7 @@ fn truncate_bounded_delimited_bytes_respects_lf_cr_and_utf8_char_boundaries() {
 
     // 3. No newline: trims split 3-byte CJK character after a 4-byte emoji cleanly.
     let mut utf8_buf = "😀中".as_bytes().to_vec();
-    utf8_buf.pop(); // leave 2 of 3 bytes of '中'
+    utf8_buf.pop(); // leave 2 of 3 bytes of a CJK char
     truncate_bounded_delimited_bytes(&mut utf8_buf);
     assert_eq!(std::str::from_utf8(&utf8_buf).expect("valid utf8"), "😀");
 
@@ -371,7 +371,7 @@ async fn untitled_jsonl_append_record_and_save_dirty_sync_closure(cx: &mut TestA
         ..StructuredOpenOptions::default()
     };
 
-    // 先验证工厂可正常构造未命名 JSONL 且返回列表图标。
+    // First, verify that the factory can successfully generate unnamed JSONL files, and return a list of such files.
     let factory = StructuredPluginFactory::new(options.clone());
     let factory_handle = cx.update(|cx| {
         factory
@@ -394,7 +394,7 @@ async fn untitled_jsonl_append_record_and_save_dirty_sync_closure(cx: &mut TestA
         );
     });
 
-    // 1. 构造窗口内的未命名 JSONL 视图，验证 Live 模式直接追加并进入内联编辑。
+    // 1. The unnamed JSONL view within the window is constructed. It can be verified that in the Live mode, the data can be directly added and edited inline.
     let item_id = PaneItemId::new();
     let (doc, probe) =
         SharedSourceDocument::new_untitled(FormatId::JSON_LINES, "").expect("untitled jsonl");
@@ -416,20 +416,20 @@ async fn untitled_jsonl_append_record_and_save_dirty_sync_closure(cx: &mut TestA
         StructuredPaneItemHandle::new(item_id, FormatId::JSON_LINES, surface.clone(), options);
 
     visual.update(|window, cx| {
-        // 只读 Preview 模式必须拒绝追加记录。
+        // The read-only Preview mode must prevent the addition of any new records.
         surface.update(cx, |v, cx| {
             v.set_view_mode(StructuredViewMode::Preview, cx);
             assert!(!v.jsonl_append_record(cx));
             assert_eq!(read_text(v.source_surface().read(cx).document()), "");
             v.set_view_mode(StructuredViewMode::Live, cx);
 
-            // Live 模式下从空文档直接追加首条记录，自动选中并进入编辑态。
+            // In live mode, the first record is added directly to an empty document. The system automatically selects this record and enters editing mode.
             assert!(v.jsonl_append_record(cx));
             assert_eq!(read_text(v.source_surface().read(cx).document()), "{}\n");
             assert_eq!(v.json_lines_state().unwrap().records().len(), 1);
             assert_eq!(v.json_lines_state().unwrap().editing_record, Some(0));
 
-            // 修改该条记录并提交。
+            // Modify this record and submit it.
             v.json_lines_state()
                 .unwrap()
                 .edit_input
@@ -446,8 +446,9 @@ async fn untitled_jsonl_append_record_and_save_dirty_sync_closure(cx: &mut TestA
     });
     visual.run_until_parked();
 
-    // 2. 经宿主 execute_save 另存为磁盘文件后，必须同步清脏并重置 StructuredSurfaceView.last_reported_dirty，
-    // 使得后续再次编辑仍能正确触发 DirtyChanged(true)。
+    // 2. After the host executes and saves the file to a disk, it is necessary to clear the dirty
+    // state and reset StructuredSurfaceView.last_reported_dirty. This ensures that subsequent edits
+    // can correctly trigger DirtyChanged(true).
     let temp = TempDir::new().expect("tempdir");
     let target_path = temp.path().join("records.jsonl");
     visual.update(|window, cx| {
@@ -470,7 +471,7 @@ async fn untitled_jsonl_append_record_and_save_dirty_sync_closure(cx: &mut TestA
     );
 
     events.lock().expect("lock").clear();
-    // 去掉末尾换行后追加第二条记录，验证自动补换行不粘连且再次上报 DirtyChanged(true)。
+    // After removing the line wrap at the end, add a second record. Verify that the automatic line wrap is not sticky, and report DirtyChanged(true) again.
     visual.update(|window, cx| {
         surface.update(cx, |v, cx| {
             let doc_len = v.source_surface().read(cx).document().len();
@@ -526,7 +527,7 @@ async fn empty_csv_and_jsonl_show_center_add_cta_in_live_and_hide_in_preview(
         "empty CSV in Live mode must render center + Add Row button"
     );
 
-    // 切到 Preview 只读模式后，中央引导按钮必须隐藏。
+    // After switching to the Preview read-only mode, the central navigation button must be hidden.
     csv_visual.update(|window, cx| {
         csv_view.update(cx, |v, cx| v.set_view_mode(StructuredViewMode::Preview, cx));
         window.draw(cx).clear(cx);
@@ -539,7 +540,7 @@ async fn empty_csv_and_jsonl_show_center_add_cta_in_live_and_hide_in_preview(
         "empty CSV in read-only Preview mode must not render add button"
     );
 
-    // 切回 Live 并插入首行，验证生成表头与数据行且自动选中第 0 行第 0 列。
+    // Switch back to Live mode, insert the first row, verify that the generated table header and data rows are correct, and automatically select the 0th row and 0th column.
     csv_visual.update(|window, cx| {
         csv_view.update(cx, |v, cx| {
             v.set_view_mode(StructuredViewMode::Live, cx);

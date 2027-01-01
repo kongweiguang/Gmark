@@ -23,8 +23,8 @@ fn atomic_write_creates_and_replaces_target_without_leaking_temp_files() {
 }
 
 #[test]
-/// 父路径是普通文件时，平台可能在查询元数据或创建临时文件时报告错误；
-/// 两条路径都必须保留底层错误并在替换前终止。
+/// When the parent path is a regular file, the platform may report the error either at metadata query or at temporary file creation;
+/// both paths must preserve the underlying error and terminate before replacement.
 fn failed_atomic_write_preserves_existing_file() {
     let directory = tempdir().expect("应能创建测试目录");
     let target = directory.path().join("document.md");

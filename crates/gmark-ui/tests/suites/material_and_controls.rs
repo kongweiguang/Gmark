@@ -30,7 +30,7 @@ impl SystemVisualPreferencesProvider for StaticSystemProvider {
     }
 }
 
-/// BUG-09 回归：高对比度与降透明下 dialog_panel、dropdown_list、Switch 及全部壳层控件统一走 material() 且清除旧 dialog_*。
+/// BUG-09 Regression: For high contrast and reduced transparency, the dialog_panel, dropdown_list, Switch, and all shell controls should use material(), and the old dialog_* elements should be removed.
 #[test]
 fn dialog_dropdown_and_switch_respect_material_and_workbench_tokens() {
     let theme = Theme::paper_dark();
@@ -129,7 +129,7 @@ fn dialog_dropdown_and_switch_respect_material_and_workbench_tokens() {
     );
 }
 
-/// 守卫 Windows Terminal 活动 Tab 连续表面、凹肩与非活动分隔线契约：分隔线仅出现在相邻非活动 Tab 之间。
+/// The contract for the active Tab in Windows Terminal includes continuous surfaces, concave shoulders, and inactive separators. The separator appears only between adjacent inactive Tabs.
 #[test]
 fn tabs_windows_terminal_shoulders_and_separators_follow_invariants() {
     let theme = Theme::paper_light();

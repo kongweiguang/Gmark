@@ -1,7 +1,8 @@
 // @author kongweiguang
 
-//! GPUI 字体回退链适配层：将领域值对象 [`EditorFontStack`] 解析为可直接应用于
-//! GPUI `Styled` 与 `Font` 的 `family` 与 `fallbacks` 组合。
+//! GPUI font fallback chain adaptation layer: Parses the domain value object [`EditorFontStack`]
+//! into a combination of `family` and `fallbacks`, which can be directly applied to GPUI `Styled`
+//! and `Font`.
 
 use std::sync::{Mutex, OnceLock};
 
@@ -26,14 +27,14 @@ fn code_font_stack_cache() -> &'static CodeFontStackCache {
     CACHE.get_or_init(|| Mutex::new(BoundedLru::new(FONT_STACK_CACHE_CAPACITY)))
 }
 
-/// 解析后的 GPUI 字体族与回退链组合。
+/// The parsed GPUI font family is combined with the fallback chain.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ResolvedGpuiFont {
     pub family: Option<SharedString>,
     pub fallbacks: Option<FontFallbacks>,
 }
 
-/// 返回当前平台的默认衬线字体族名称，用于映射 CSS `serif` / `ui-serif`。
+/// Returns the default serif font family name of the current platform, used for mapping to CSS `serif` / `ui-serif`.
 #[must_use]
 pub const fn system_serif_font_family() -> &'static str {
     #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -46,10 +47,11 @@ pub const fn system_serif_font_family() -> &'static str {
     }
 }
 
-/// 将原始字体配置字符串解析为 GPUI 可消费的主字体族与回退链（带进程级 LRU 记忆化）。
+/// Parse the original font configuration string into a main font family and a fallback chain that can be consumed by GPUI (with process-level LRU caching).
 ///
-/// 留空时返回 `ResolvedGpuiFont::default()`，让调用方沿用主题或系统默认字体且不产生额外
-/// DirectWrite 回退表构造开销；单字体时 `fallbacks` 为 `None`。
+/// When left empty, `ResolvedGpuiFont::default()` is returned. This allows the caller to use the
+/// theme or system default font without incurring additional DirectWrite fallback table
+/// construction overhead. When using a single font, `fallbacks` is equivalent to `None`.
 #[must_use]
 pub fn resolve_gpui_font_stack(raw: &str) -> ResolvedGpuiFont {
     if raw.trim().is_empty() {
@@ -85,11 +87,14 @@ pub fn resolve_gpui_font_stack(raw: &str) -> ResolvedGpuiFont {
     resolved
 }
 
-/// 解析代码块与行内代码使用的 GPUI 字体族及回退链（带进程级 LRU 记忆化）。
+/// Parse the GPUI font families and fallback chains used in the code block and inline code (with process-level LRU caching).
 ///
-/// 主字体优先取样式包的 `code_raw` 首项，否则回落平台默认等宽字体；回退链按顺序合并
-/// `code_raw` 自身回退项与用户 `user_editor_raw` 中的全部字体（去重且排除主字体），
-/// 确保代码注释中的中文等字符也能复用用户配置的回退字体。
+/// For the primary font, prioritize using the first item in the `code_raw` style package.
+/// Otherwise, fall back to the platform's default uniform-width font. For the fallback chain, merge
+/// the `code_raw` own fallback items with all the fonts in the user's `user_editor_raw`
+/// (deduplicate and exclude the primary font). This ensures that Chinese characters and other
+/// characters mentioned in the code comments can also be reused from the user-configured fallback
+/// fonts.
 #[must_use]
 pub fn resolve_gpui_code_font_stack(
     code_raw: Option<&str>,

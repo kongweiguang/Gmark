@@ -6,9 +6,12 @@
 //! - P0-3: unified `SourceSurfaceView::replace_document_range` writes emitting `DirtyChanged`;
 //! - P0-4: UTF-8 BOM compatibility across CSV/JSONL/JSON;
 //! - P0-5: Live Undo focus retention, filter Escape clearing, blur auto-commit, CSV override filter;
-//! - P1/P2: JSON empty doc, arbitrary JSON type edit, pan/zoom, `sample.jsonl` full search + blank
-//!   line tolerance, CSV `has_headers` + multiline `jump_line`, Preview read-only jump boundary,
-//!   10–40px / 100–300% typography scaling, and localized i18n without legacy "图谱" labels.
+//! - P1/P2: JSON format, with the ability to edit JSON data of any structure. Supports pan/zoom
+//!   functionality. Includes full search functionality, along with support for blank lines in the
+//!   search results. CSV format is also supported, along with multi-line data formats. Preview mode
+//!   allows for read-only navigation between pages. Typography scaling is available in ranges of
+//!   10–40px and 100–300%. Additionally, localizable text content is supported, without the use of
+//!   traditional "chart-based" labels.
 
 use crate::common;
 

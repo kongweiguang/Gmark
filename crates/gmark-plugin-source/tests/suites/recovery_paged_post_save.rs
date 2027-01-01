@@ -1,9 +1,10 @@
 // @author kongweiguang
 
-//! Paged 源码文档崩溃恢复回归测试：
-//! 1) 首次保存（`checkpoint`）删除旧 `.large-journal` 后必须按新磁盘基线重建替换日志，
-//!    保证保存后的继续编辑仍可完整重放且恢复线程零错误；
-//! 2) Paged 文档 `replace_all` 多 edit 事务完整写入恢复日志并可准确崩溃重放。
+//! Paged source document crash recovery regression testing: 1) After saving for the first time
+//! (`checkpoint`), if the old `.large-journal` is deleted, the log must be rebuilt using the new
+//! disk baseline to ensure that continued editing after saving can still be fully replayed, and no
+//! errors occur during recovery. 2) In the case of Paged documents with `replace_all` multiple edit
+//! transactions, the log can be fully written back, allowing accurate crash replay.
 
 use crate::common;
 
@@ -74,7 +75,7 @@ fn paged_save_recreates_replacement_journal_for_subsequent_edits(cx: &mut TestAp
     });
     let surface = handle.surface().clone();
 
-    // 1. 首次编辑：生成首个 .large-journal。
+    // 1. First edit: Creates the first.large-journal file.
     visual.update(|_window, cx| {
         surface.update(cx, |view, cx| {
             assert!(view.is_paged());
@@ -83,7 +84,7 @@ fn paged_save_recreates_replacement_journal_for_subsequent_edits(cx: &mut TestAp
     });
     let first_journal = wait_for_recovery_path_with_edits(&surface, visual, 1);
 
-    // 2. 首次保存：旧 .large-journal 应被清理，且不立即落 0-edit 空日志（由后续首次脏编辑惰性创建）。
+    // 2. First save: The old.large-journal file should be cleared, and no 0-edited logs should be created immediately (these logs will be generated as a result of subsequent dirty edits).
     visual.update(|_window, cx| {
         surface.update(cx, |view, cx| {
             view.execute_save(&path, false, cx)
@@ -103,7 +104,7 @@ fn paged_save_recreates_replacement_journal_for_subsequent_edits(cx: &mut TestAp
         "old journal must be removed on checkpoint"
     );
 
-    // 3. 保存后继续编辑：首次脏编辑惰性创建新 .large-journal 且可完整崩溃重放。
+    // 3. After saving, continue editing: This time, a new.large-journal will be created, and the process can be fully crashed and replayed.
     visual.update(|_window, cx| {
         surface.update(cx, |view, cx| {
             assert!(view.replace_document_range(7..15, "POSTSAVE", cx));

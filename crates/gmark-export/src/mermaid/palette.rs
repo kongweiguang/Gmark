@@ -1,57 +1,57 @@
 // @author kongweiguang
 
-//! 统一的 Mermaid 语义调色板与颜色推导工具。
+//! Unified Mermaid semantic palette and color derivation utilities.
 //!
-//! 编辑器预览（`gmark-plugin-markdown`）与文档导出（`gmark-export`）共用同一份调色板定义，
-//! 确保流程图、时序图、状态图、类图、ER 图、甘特图、饼图、Git 图、思维导图、用户旅程图等
-//! 在亮/暗模式与不同主题下呈现一致的视觉语言与可读对比度。
+//! The editor preview (`gmark-plugin-markdown`) and document export (`gmark-export`) share one palette definition,
+//! so flowcharts, sequence, state, class, ER, Gantt, pie, Git, mindmap, user-journey diagrams, and others
+//! share a consistent visual language and readable contrast across light/dark modes and themes.
 
 use crate::ExportColor;
 use crate::ExportColorScheme;
 use crate::ExportTheme;
 
-/// 跨图表共用的字体族：优先现代无衬线字体并覆盖中文字体回退。
+/// Font family shared across diagrams: modern sans-serif first with CJK font fallback coverage.
 pub const MERMAID_FONT_FAMILY: &str = "Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", \"DejaVu Sans\", sans-serif";
 
-/// 统一基准字号，与文档正文字阶协调，避免图表文字忽大忽小。
+/// Unified base font size coordinated with the document body scale, so diagram text never jumps in size.
 pub const MERMAID_BASE_FONT_SIZE: f32 = 13.5;
 
-/// 全值类型、可哈希的 Mermaid 语义色板快照，可直接作为缓存键与渲染输入。
+/// A plain-value, hashable snapshot of the Mermaid semantic palette, usable directly as a cache key and render input.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct MermaidPalette {
-    /// 当前是否处于暗色外观。
+    /// Whether the current appearance is dark.
     pub is_dark: bool,
-    /// 图表画布底色（编辑器内嵌显示会将其透明化，独立导出时保留）。
+    /// Diagram canvas base color (made transparent for embedded editor display, kept for standalone export).
     pub background: u32,
-    /// 一级节点、卡片与实体正文实色表面。
+    /// Solid surface for primary nodes, cards, and entity bodies.
     pub surface: u32,
-    /// 二级容器底色（子图、ER 表头、甘特图斑马纹）。
+    /// Secondary container base color (subgraphs, ER headers, Gantt zebra striping).
     pub surface_subtle: u32,
-    /// 次级强调填充（时序图激活条、次级状态）。
+    /// Secondary accent fill (sequence activation bars, secondary states).
     pub surface_accent: u32,
-    /// 节点与主要容器的柔和描边。
+    /// Soft stroke for nodes and major containers.
     pub border: u32,
-    /// 网格线、子图框、表格内部分隔线等低对比结构线。
+    /// Low-contrast structural lines: grid lines, subgraph frames, inner table separators.
     pub border_subtle: u32,
-    /// 连线、箭头与生命线颜色。
+    /// Connector, arrow, and lifeline color.
     pub line: u32,
-    /// 主文本色。
+    /// Primary text color.
     pub text: u32,
-    /// 次级文本、坐标轴与类型标注色。
+    /// Secondary text, axis, and type-annotation color.
     pub text_muted: u32,
-    /// 备注块填充色。
+    /// Note block fill color.
     pub note_fill: u32,
-    /// 备注块描边色。
+    /// Note block stroke color.
     pub note_border: u32,
-    /// 主题强调色（根节点、活动甘特任务等锚点）。
+    /// Theme accent color (anchors for root nodes, active Gantt tasks, etc.).
     pub accent: u32,
-    /// 6 组来自当前主题的语义系列色，用于统一派生多色图表。
+    /// 6 theme-derived semantic series colors for consistently deriving multi-color diagrams.
     pub series: [u32; 6],
 }
 
 impl MermaidPalette {
-    /// 从原始主题锚点色构建完整语义色板，保证编辑器与导出采用完全一致的混合比例。
-    // 原因: 主题语义色板由完整锚点集一次性派生；移除条件: 抽离为 ThemePaletteAnchors 输入结构体。
+    /// Build the full semantic palette from raw theme anchor colors, guaranteeing identical blend ratios in editor and export.
+    // reason: the theme semantic palette is derived in one shot from the full anchor set; remove when: extracted into a ThemePaletteAnchors input struct.
     #[allow(clippy::too_many_arguments)]
     pub fn from_anchors(
         is_dark: bool,
@@ -102,7 +102,7 @@ impl MermaidPalette {
         }
     }
 
-    /// 从导出主题派生统一色板，避免导出侧重复维护一套易漂移的配色公式。
+    /// Derive the unified palette from the export theme so the export side need not maintain a drift-prone duplicate color formula.
     pub fn from_export_theme(theme: &ExportTheme) -> Self {
         let is_dark = theme.color_scheme == ExportColorScheme::Dark;
         let c = &theme.colors;
@@ -140,10 +140,10 @@ impl MermaidPalette {
         )
     }
 
-    /// 构造注入当前统一语义色板的 `mermaid_rs_renderer::Theme`。
+    /// Build a `mermaid_rs_renderer::Theme` with the current unified semantic palette injected.
     ///
-    /// 除常规节点与时序图颜色外，还将饼图字号收敛到与其它图表协调的层级，
-    /// 并柔和化 Git 分支色与切片文字对比度，消除不同图表间的视觉断层。
+    /// Beyond regular node and sequence colors, it also reins pie font sizes into a tier harmonious with other diagrams,
+    /// and softens Git branch colors and slice-text contrast, eliminating visual discontinuities between diagram types.
     pub fn to_renderer_theme(self) -> mermaid_rs_renderer::Theme {
         let mut out = if self.is_dark {
             mermaid_rs_renderer::Theme::dark()
@@ -189,8 +189,8 @@ impl MermaidPalette {
         out.sequence_activation_fill = accent_fill_hex;
         out.sequence_activation_border = border_hex.clone();
 
-        // 饼图：统一柔和 12 色序列 + 收敛字号 + 去除外围硬描边，
-        // 切片文字按暗/亮底精确保证对比度，避免深蓝切片印黑字难以辨认。
+        // Pie: unified soft 12-color sequence + restrained font size + removal of the harsh outer stroke,
+        // with slice text contrast precisely guaranteed per dark/light base, so dark-blue slices never carry illegible black text.
         let pie_rgbs = self.pie_slice_rgbs();
         out.pie_colors = pie_rgbs.map(rgb_to_hex);
         out.pie_title_text_size = 15.5;
@@ -205,7 +205,7 @@ impl MermaidPalette {
         out.pie_outer_stroke_width = 0.0;
         out.pie_opacity = 0.94;
 
-        // GitGraph：收敛后的 8 色分支与自动对比度标签，避免荧光原色发飘。
+        // GitGraph: restrained 8-color branches with auto-contrast labels, avoiding floaty fluorescent primaries.
         let git_rgbs = self.soft_series_8();
         out.git_colors = git_rgbs.map(rgb_to_hex);
         out.git_inv_colors = git_rgbs.map(|rgb| rgb_to_hex(contrast_text_rgb(rgb)));
@@ -219,7 +219,7 @@ impl MermaidPalette {
         out
     }
 
-    /// 派生 8 组经过柔和收敛的分类强调色（供 GitGraph、Journey、XYChart、Quadrant 等复用）。
+    /// Derive 8 softened categorical accent colors (reused by GitGraph, Journey, XYChart, Quadrant, etc.).
     pub fn soft_series_8(self) -> [u32; 8] {
         let mix = if self.is_dark { 0.72 } else { 0.82 };
         let base = [
@@ -235,19 +235,19 @@ impl MermaidPalette {
         base.map(|rgb| blend_rgb(rgb, self.background, mix))
     }
 
-    /// 派生 6 组低饱和柔和卡片色（供 Mindmap 分支节点与 Timeline 卡片，确保主文字色可读）。
+    /// Derive 6 low-saturation soft card colors (for Mindmap branch nodes and Timeline cards, keeping primary text readable).
     pub fn soft_card_series_6(self) -> [u32; 6] {
         let mix = if self.is_dark { 0.22 } else { 0.14 };
         self.series.map(|rgb| blend_rgb(rgb, self.surface, mix))
     }
 
-    /// 派生 6 组柔和连线/色条色（供 Mindmap 树枝与 Gantt 分组色条）。
+    /// Derive 6 soft connector/stripe colors (for Mindmap branches and Gantt group stripes).
     pub fn soft_accent_line_series_6(self) -> [u32; 6] {
         let mix = if self.is_dark { 0.62 } else { 0.66 };
         self.series.map(|rgb| blend_rgb(rgb, self.line, mix))
     }
 
-    /// 派生 12 色饼图切片色板：暗色下控制明度确保亮字清晰，亮色下保持清透确保深字清晰。
+    /// Derive the 12-color pie slice palette: controlled brightness for legible light text in dark mode, crisp translucency for legible dark text in light mode.
     fn pie_slice_rgbs(self) -> [u32; 12] {
         let primary_mix = if self.is_dark { 0.58 } else { 0.50 };
         let secondary_mix = if self.is_dark { 0.42 } else { 0.34 };
@@ -267,7 +267,7 @@ impl MermaidPalette {
         ]
     }
 
-    /// 按前 6 个主要切片的平均相对亮度选择高对比度百分比文字色。
+    /// Pick a high-contrast percentage text color based on the average relative luminance of the first 6 major slices.
     fn pie_section_text_rgb(self, slices: &[u32; 12]) -> u32 {
         let avg_lum: f32 = slices[..6]
             .iter()
@@ -277,13 +277,13 @@ impl MermaidPalette {
         if avg_lum > 0.38 { 0x14171a } else { 0xf4f6fa }
     }
 
-    /// 按当前外观为给定语义色生成可读性达标的徽章背景（保证 `self.text` 印在上面清晰可读）。
+    /// Generate a readability-safe badge background for a given semantic color per the current appearance (guaranteeing `self.text` stays legible on top).
     pub fn readable_badge_fill(self, semantic_rgb: u32) -> u32 {
         let mix = if self.is_dark { 0.36 } else { 0.24 };
         blend_rgb(semantic_rgb, self.background, mix)
     }
 
-    /// 供甘特图任务条使用的状态色，兼顾暗/亮模式与 `mermaid-rs-renderer` 自动文字色阈值。
+    /// Status colors for Gantt task bars, balancing dark/light modes against `mermaid-rs-renderer` automatic text-color thresholds.
     pub fn gantt_task_rgb(
         self,
         status: Option<mermaid_rs_renderer::ir::GanttStatus>,
@@ -291,7 +291,7 @@ impl MermaidPalette {
     ) -> u32 {
         match status {
             Some(mermaid_rs_renderer::ir::GanttStatus::Done) => {
-                // 已完成任务采用安静低饱和灰蓝，深色不发白、浅色不沉重。
+                // Completed tasks use a quiet low-saturation grey-blue: not washed-out in dark mode, not heavy in light mode.
                 if self.is_dark {
                     blend_rgb(self.border, self.surface, 0.42)
                 } else {
@@ -299,8 +299,8 @@ impl MermaidPalette {
                 }
             }
             Some(mermaid_rs_renderer::ir::GanttStatus::Active) => {
-                // 暗色下保持醒目强调蓝配白字；浅色下收敛到清透柔和天蓝（L > 65%），
-                // 确保渲染器自动深字 `#0F172A` 具备高可读对比度且与浅色其它图表气质统一。
+                // In dark mode keep a vivid accent blue with white text; in light mode converge to a clear, soft sky blue (L > 65%),
+                // ensuring the renderer's automatic dark text `#0F172A` stays highly readable and consistent with other light-mode diagrams.
                 blend_rgb(
                     self.accent,
                     self.background,
@@ -333,7 +333,7 @@ fn export_color_to_rgb(col: ExportColor) -> u32 {
     (u32::from(col.red) << 16) | (u32::from(col.green) << 8) | u32::from(col.blue)
 }
 
-/// 线性混合前景与背景 RGB（`alpha = 1.0` 为纯前景，`0.0` 为纯背景）。
+/// Linearly blend foreground and background RGB (`alpha = 1.0` is pure foreground, `0.0` pure background).
 pub fn blend_rgb(fg: u32, bg: u32, alpha: f32) -> u32 {
     let a = alpha.clamp(0.0, 1.0);
     let mix = |fc: u32, bc: u32| -> u32 {
@@ -347,7 +347,7 @@ pub fn blend_rgb(fg: u32, bg: u32, alpha: f32) -> u32 {
     (r << 16) | (g << 8) | b
 }
 
-/// 计算 sRGB 颜色的 WCAG 相对亮度（0.0..=1.0）。
+/// Compute the WCAG relative luminance of an sRGB color (0.0..=1.0).
 pub fn relative_luminance(rgb: u32) -> f32 {
     let chan = |c: u32| {
         let s = c as f32 / 255.0;
@@ -360,7 +360,7 @@ pub fn relative_luminance(rgb: u32) -> f32 {
     0.2126 * chan((rgb >> 16) & 0xff) + 0.7152 * chan((rgb >> 8) & 0xff) + 0.0722 * chan(rgb & 0xff)
 }
 
-/// 为实心底色选择高对比度的前景色（深炭灰或纯白）。
+/// Choose a high-contrast foreground color (dark charcoal or pure white) for a solid base color.
 pub fn contrast_text_rgb(bg: u32) -> u32 {
     if relative_luminance(bg) > 0.36 {
         0x14171a
@@ -369,7 +369,7 @@ pub fn contrast_text_rgb(bg: u32) -> u32 {
     }
 }
 
-/// 将 24-bit RGB 格式化为小写 6 位十六进制颜色字符串。
+/// Format 24-bit RGB as a lowercase 6-digit hex color string.
 pub fn rgb_to_hex(rgb: u32) -> String {
     format!("#{:06x}", rgb & 0x00ff_ffff)
 }

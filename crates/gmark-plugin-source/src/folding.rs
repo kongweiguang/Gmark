@@ -136,10 +136,12 @@ impl FoldProjectionIndex {
         &self.regions
     }
 
-    /// 返回从 `line` 开始的最外层折叠区间（`O(log F)` 二分查找）。
+    /// Return the outermost fold interval starting from `line` (`O(log F)` binary search).
     ///
-    /// 依赖 `self.regions` 始终按 `(start_line, Reverse(end_line))` 升序维护的不变量；
-    /// `apply_source_edit` 仅移除重叠区间并对后续区间施加统一偏移，不破坏该排序。
+    /// The invariant is maintained in ascending order by `self.regions`, always following
+    /// `(start_line, Reverse(end_line))`. In the case of `apply_source_edit`, only the overlapping
+    /// intervals are removed, and a uniform offset is applied to the subsequent intervals, without
+    /// compromising the sorting order.
     #[must_use]
     pub fn region_starting(&self, line: usize) -> Option<&FoldRegion> {
         let index = self
@@ -150,10 +152,11 @@ impl FoldProjectionIndex {
             .filter(|region| region.start_line == line)
     }
 
-    /// 返回包含 `line`（或自 `line` 开始）的最内层折叠区间。
+    /// Returns the innermost fold section that contains `line` (or starting from `line`).
     ///
-    /// 先以 `O(log F)` 复用 [`Self::region_starting`]，未命中时仅扫描 `start_line <= line`
-    /// 的前缀区间，避免遍历光标之后的全部折叠节点。
+    /// First, reuse [`Self::region_starting`] with `O(log F)`. If it does not hit, only the prefix
+    /// range of `start_line <= line` will be scanned to avoid traversing all fold nodes after the
+    /// caret.
     #[must_use]
     pub fn region_at_or_enclosing(&self, line: usize) -> Option<&FoldRegion> {
         self.region_starting(line).or_else(|| {

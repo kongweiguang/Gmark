@@ -1,10 +1,11 @@
 // @author kongweiguang
 
-//! 按 `DocumentId` 去重的关闭工作流显式状态机（夯实 BUG-02 底座）。
+//! Close the workflow explicit state machine for deduplicate by `DocumentId` (consolidate BUG-02 base).
 //!
-//! 多分屏/多标签场景下同一共享文档可能同时出现在多个窗格；本状态机在收集脏文档时
-//! 按 `DocumentId` 合并关联窗格、标签与持有租约计数，确保“保存并关闭”对每份脏文档只
-//! 执行一次落盘且绝不会遗漏任何窗格中的脏标签。
+//! In scenarios with multiple split pane/multiple tabs, the same shared document may appear in
+//! multiple panes. This state machine combines related panes, tabs, and lease counts when
+//! collecting dirty documents. This ensures that the "Save and Close" operation is performed only
+//! once for each dirty document, and no dirty tabs in any pane are missed.
 
 use std::path::PathBuf;
 
@@ -16,7 +17,7 @@ use super::persistence::{
     WorkflowTransitionError,
 };
 
-/// 关闭工作流覆盖的目标范围。
+/// Close the target range of the workflow overwrite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseTargetScope {
     SingleTab { pane_id: u64, tab_id: u64 },
@@ -24,7 +25,7 @@ pub enum CloseTargetScope {
     Window,
 }
 
-/// 由各窗格/标签上报的原始脏文档候选记录（允许同 `DocumentId` 多次出现）。
+/// Raw dirty document candidate records reported by each pane/label (allowed to appear multiple times under `DocumentId`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirtyDocumentCandidate {
     pub document_id: DocumentId,
@@ -38,7 +39,7 @@ pub struct DirtyDocumentCandidate {
     pub has_external_conflict: bool,
 }
 
-/// 按 `DocumentId` 去重合并后的待处理脏文档任务项。
+/// Deduplicate the merged pending dirty document tasks based on `DocumentId`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirtyDocumentTask {
     pub document_id: DocumentId,
@@ -56,23 +57,23 @@ pub struct DirtyDocumentTask {
 }
 
 impl DirtyDocumentTask {
-    /// 未命名文档保存前必须先进入另存为路径选择。
+    /// Before saving an unnamed document, it is necessary to select the save path first.
     pub fn requires_save_as(&self) -> bool {
         self.file_path.is_none()
     }
 
-    /// 非 UTF-8 文档在用户确认转换策略前禁止静默覆写原编码。
+    /// For non-UTF-8 documents, silent overwriting of the original encoding is prohibited until the user confirms the conversion strategy.
     pub fn requires_encoding_confirmation(&self) -> bool {
         !self.encoding_confirmed && EncodingConversionGate::requires_confirmation(&self.encoding)
     }
 
-    /// 只有本次关闭范围持有该文档全部活跃租约时，才允许安全丢弃共享文档修改。
+    /// Only when the document is held by all active leases within the specified scope, can secure deletion of the shared document be performed.
     pub fn can_discard_safely(&self) -> bool {
         self.owned_leases >= self.total_leases
     }
 }
 
-/// 关闭工作流的离散阶段。
+/// Disables the discrete stages of the workflow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseWorkflowPhase {
     Idle,
@@ -85,7 +86,7 @@ pub enum CloseWorkflowPhase {
     Cancelled,
 }
 
-/// 状态机每次推进后指示宿主执行的下一步动作。
+/// The state machine indicates the next action to be taken by the host after each advancement.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CloseWorkflowStep {
     PromptUser {
@@ -118,7 +119,7 @@ pub enum CloseWorkflowStep {
     },
 }
 
-/// 显式闭环关闭状态机。
+/// An end-to-end closed state machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CloseWorkflowState {
     scope: CloseTargetScope,
@@ -128,7 +129,7 @@ pub struct CloseWorkflowState {
 }
 
 impl CloseWorkflowState {
-    /// 收集候选脏文档并按 `DocumentId` 稳定去重；若无脏文档则直接进入可关闭终态。
+    /// Collect candidate dirty documents and deduplicate them according to `DocumentId`; if there are no dirty documents, proceed directly to the closed state.
     pub fn begin(
         scope: CloseTargetScope,
         candidates: impl IntoIterator<Item = DirtyDocumentCandidate>,
@@ -184,27 +185,27 @@ impl CloseWorkflowState {
         }
     }
 
-    /// 返回当前关闭范围。
+    /// Returns the currently closed range.
     pub fn scope(&self) -> CloseTargetScope {
         self.scope
     }
 
-    /// 返回当前阶段。
+    /// Return to the current stage.
     pub fn phase(&self) -> CloseWorkflowPhase {
         self.phase
     }
 
-    /// 返回按 `DocumentId` 去重后的脏文档清单。
+    /// Return a list of dirty documents deduplicated by `DocumentId`.
     pub fn dirty_documents(&self) -> &[DirtyDocumentTask] {
         &self.tasks
     }
 
-    /// 返回已完成落盘保存的 `DocumentId` 序列。
+    /// Return the `DocumentId` sequence that has been persisted to disk.
     pub fn saved_documents(&self) -> &[DocumentId] {
         &self.saved_documents
     }
 
-    /// 返回当前正在处理的脏文档任务项。
+    /// Returns the task item related to the currently processing dirty document.
     pub fn current_document(&self) -> Option<&DirtyDocumentTask> {
         match self.phase {
             CloseWorkflowPhase::Saving { current_index }
@@ -217,7 +218,7 @@ impl CloseWorkflowState {
         }
     }
 
-    /// 返回初始提示步骤，驱动宿主展示确认框或直接关闭。
+    /// Return to the initial prompt step, have the host display a confirmation box or directly close it.
     pub fn initial_step(&self) -> CloseWorkflowStep {
         match self.phase {
             CloseWorkflowPhase::Completed { should_close: true } => CloseWorkflowStep::CloseReady,
@@ -230,7 +231,7 @@ impl CloseWorkflowState {
         }
     }
 
-    /// 用户选择“保存并关闭”，从第 0 个去重文档开始推进保存队列。
+    /// When the user selects "Save and Close", the saving process will start from the 0th deduplicated document.
     pub fn choose_save_all(&mut self) -> Result<CloseWorkflowStep, WorkflowTransitionError> {
         if self.phase != CloseWorkflowPhase::AwaitingDecision {
             return Err(WorkflowTransitionError::InvalidPhase {
@@ -241,7 +242,7 @@ impl CloseWorkflowState {
         Ok(self.advance_to_index(0))
     }
 
-    /// 用户选择“不保存直接关闭”，返回需要按租约计数安全丢弃的文档清单。
+    /// If the user chooses to "close directly without saving", they will be presented with a list of documents that need to be discarded according to the lease terms.
     pub fn choose_discard_all(&mut self) -> Result<CloseWorkflowStep, WorkflowTransitionError> {
         if self.phase != CloseWorkflowPhase::AwaitingDecision {
             return Err(WorkflowTransitionError::InvalidPhase {
@@ -255,7 +256,7 @@ impl CloseWorkflowState {
         })
     }
 
-    /// 用户在任意等待阶段取消关闭，保持全部文档与窗口打开。
+    /// If the user cancels during any waiting phase, all documents and windows will remain open.
     pub fn choose_cancel(&mut self) -> CloseWorkflowStep {
         self.phase = CloseWorkflowPhase::Cancelled;
         CloseWorkflowStep::Aborted {
@@ -263,7 +264,7 @@ impl CloseWorkflowState {
         }
     }
 
-    /// 为当前未命名文档提供另存为目标路径并继续校验编码/冲突门禁。
+    /// Provide the current unnamed document with a target path for saving, and continue to validate the encoding/conflicting gate.
     pub fn provide_save_as_path(
         &mut self,
         path: PathBuf,
@@ -283,7 +284,7 @@ impl CloseWorkflowState {
         Ok(self.advance_to_index(current_index))
     }
 
-    /// 处理当前文档的非 UTF-8 编码转换确认结果。
+    /// Confirmed the results of non-UTF-8 encoding conversion for the current document.
     pub fn confirm_encoding_conversion(
         &mut self,
         decision: EncodingConversionDecision,
@@ -313,7 +314,7 @@ impl CloseWorkflowState {
         }
     }
 
-    /// 处理当前文档的外部磁盘冲突决策。
+    /// Processing the decision regarding external disks that may cause conflicts when working with the current document.
     pub fn resolve_external_conflict(
         &mut self,
         decision: ExternalConflictDecision,
@@ -346,7 +347,7 @@ impl CloseWorkflowState {
         }
     }
 
-    /// 当前文档落盘成功后推进到下一份去重脏文档；全部落盘后输出 `CloseReady`。
+    /// After the current document is successfully persisted to disk, it proceeds to the next step of deduplicating the dirty documents. After all documents are persisted to disk, `CloseReady` will be output.
     pub fn mark_current_saved(&mut self) -> Result<CloseWorkflowStep, WorkflowTransitionError> {
         let CloseWorkflowPhase::Saving { current_index } = self.phase else {
             return Err(WorkflowTransitionError::InvalidPhase {
@@ -360,7 +361,7 @@ impl CloseWorkflowState {
         Ok(self.advance_to_index(current_index + 1))
     }
 
-    /// 当前文档落盘失败时立即中止关闭流程，防止静默丢失未保存数据。
+    /// The process will be immediately terminated and closed when the persistence of the current document fails, to prevent silent loss of unsaved data.
     pub fn mark_current_failed(
         &mut self,
         reason: impl Into<String>,

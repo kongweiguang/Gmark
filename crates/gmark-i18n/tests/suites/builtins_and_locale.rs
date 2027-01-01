@@ -7,7 +7,7 @@ use gmark_i18n::{
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-/// 提取模板占位符并去重排序，用于核对中英文文案的插值参数契约；只处理 `{name}` 形式，避免引入额外正则依赖。
+/// Extract template placeholders, deduplicated and sorted, to check the interpolation contract across zh/en copy; only the `{name}` form is handled to avoid an extra regex dependency.
 fn template_placeholders(template: &str) -> BTreeSet<&str> {
     template
         .split('{')
@@ -16,7 +16,7 @@ fn template_placeholders(template: &str) -> BTreeSet<&str> {
         .collect()
 }
 
-/// 固定完整语言键集合及关键文案；新增导出阶段与恢复提示时，中英文必须同步扩展。
+/// Pin the full language key set and key copy; new export stages and recovery hints must extend both languages in lockstep.
 #[test]
 fn builtins_preserve_the_complete_ui_key_set() {
     let english = I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_EN_US_ID).strings_clone();

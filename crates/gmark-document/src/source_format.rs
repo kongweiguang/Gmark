@@ -3,26 +3,26 @@
 use crate::TextEdit;
 use zed_rope::Rope;
 
-/// 源文件中单个换行的字节表示。
+/// Byte representation of a single line ending in a source file.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum LineEnding {
-    /// Unix 换行。
+    /// Unix line ending.
     #[default]
     Lf,
-    /// Windows 换行。
+    /// Windows line ending.
     CrLf,
-    /// 旧式 Mac 换行。
+    /// Classic Mac line ending.
     Cr,
 }
 
-/// 当前文档换行样式摘要。
+/// Summary of the current document's line-ending styles.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineEndingStatus {
-    /// 文档没有换行符。
+    /// The document has no line breaks.
     None,
-    /// 所有换行使用同一种样式。
+    /// All line endings use the same style.
     Uniform(LineEnding),
-    /// 文档包含两种或以上换行样式。
+    /// The document contains two or more line-ending styles.
     Mixed,
 }
 
@@ -36,30 +36,30 @@ impl LineEnding {
     }
 }
 
-/// 可持久化的源码字节格式快照。
+/// Persistable snapshot of the source byte format.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceFormatSnapshot {
-    /// 原文件是否带 UTF-8 BOM。
+    /// Whether the original file has a UTF-8 BOM.
     pub utf8_bom: bool,
-    /// 与规范化源码中每个 `\n` 一一对应的原始换行样式。
+    /// Original line-ending style corresponding one-to-one with each `\n` in the normalized source.
     pub endings: Vec<LineEnding>,
-    /// 新插入换行没有邻居时使用的样式。
+    /// Style used for newly inserted line endings that have no neighbors.
     pub dominant: LineEnding,
 }
 
-/// 不复制逐行换行映射的 O(1) 源码格式摘要，供高频 UI 路径读取。
+/// O(1) source format summary that does not copy the per-line ending map, for high-frequency UI read paths.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SourceFormatSummary {
-    /// 原文件是否带 UTF-8 BOM。
+    /// Whether the original file has a UTF-8 BOM.
     pub utf8_bom: bool,
-    /// 新插入换行没有邻居时使用的样式。
+    /// Style used for newly inserted line endings that have no neighbors.
     pub dominant: LineEnding,
-    /// 当前逐行换行分布。
+    /// Current per-line ending distribution.
     pub line_endings: LineEndingStatus,
 }
 
 impl SourceFormatSnapshot {
-    /// 返回供状态栏和命令判定使用的换行摘要。
+    /// Returns the line-ending summary used by the status bar and command decisions.
     pub fn line_ending_status(&self) -> LineEndingStatus {
         let Some(first) = self.endings.first().copied() else {
             return LineEndingStatus::None;
@@ -76,7 +76,7 @@ impl SourceFormatSnapshot {
 pub(crate) struct SourceFormat {
     utf8_bom: bool,
     endings: Vec<LineEnding>,
-    /// 与 `endings` 同步维护，避免每次按键为主换行符重扫整篇长文档。
+    /// Maintained in sync with `endings`, avoiding a full rescan of long documents for the dominant ending on every keystroke.
     ending_counts: [usize; 3],
     dominant: LineEnding,
 }
@@ -135,13 +135,13 @@ impl SourceFormat {
         )
     }
 
-    /// 从已归一化文本校验格式并恢复；构造与恢复边界仍需一次扫描确认换行数量。
+    /// Validates the format against normalized text and restores it; construction and restore boundaries still need one scan to confirm the newline count.
     pub(crate) fn from_normalized(text: &str, snapshot: SourceFormatSnapshot) -> Option<Self> {
         let newline_count = text.bytes().filter(|byte| *byte == b'\n').count();
         Self::from_normalized_with_newlines(snapshot, newline_count)
     }
 
-    /// 仅按已知换行数校验格式，避免格式事务在 Rope 上重复物化整篇正文。
+    /// Validates the format by known newline count only, avoiding repeated materialization of the whole document on the Rope for format transactions.
     pub(crate) fn from_normalized_with_newlines(
         snapshot: SourceFormatSnapshot,
         newline_count: usize,
@@ -285,7 +285,7 @@ impl SourceFormat {
     }
 
     pub(crate) fn apply_inverse(&mut self, patch: &FormatPatch) {
-        // 正向按源码坐标从后向前执行；逆向从前向后才能恢复后续操作的原坐标。
+        // Forward application runs back-to-front in source coordinates; the inverse must run front-to-back to restore later operations' original coordinates.
         for operation in &patch.operations {
             apply_ending_count_delta(
                 &mut self.ending_counts,
@@ -336,7 +336,7 @@ fn apply_ending_count_delta(
     }
 }
 
-/// 在原地修改换行样式数组时避开无谓的整段搬移：等长原地覆写，尾部直接截断/追加。
+/// Avoids needless wholesale moves when modifying the ending-style array in place: equal-length overwrite in place, tail truncation/append at the end.
 fn replace_endings(
     endings: &mut Vec<LineEnding>,
     index: usize,

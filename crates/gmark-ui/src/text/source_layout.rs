@@ -16,10 +16,10 @@ use crate::code_highlight::{CodeHighlightResult, code_highlight_color};
 use crate::lru::BoundedLru;
 use crate::theme::Theme;
 
-/// 源码行装饰缓存默认容量（覆盖高分辨率大屏可见行并保留上下滚动缓冲，避免 >16 行 FIFO 抖动）。
+/// The default capacity of the source code line decoration cache is such that it overwrites the lines visible on high-resolution large screens and retains buffering for scrolling up and down, thereby avoiding jitter in FIFO when there are more than 16 lines.
 pub const DEFAULT_DECORATION_CACHE_CAPACITY: usize = 512;
 
-/// 合并 `scale_factor` 与 `rem_size` 为统一的 32 位缓存键位，确保 `request_layout` 与 `paint` 口径一致（`BUG-046`）。
+/// Merge `scale_factor` and `rem_size` into a unified 32-bit cache key, ensuring that the dimensions of `request_layout` and `paint` are consistent (`BUG-046`).
 #[must_use]
 pub fn compute_scale_bits(scale_factor: f32, rem_size: Pixels) -> u32 {
     let mut hasher = DefaultHasher::new();
@@ -33,13 +33,13 @@ const SOURCE_LINE_NUMBER_MIN_DIGITS: usize = 2;
 const SOURCE_LINE_NUMBER_GAP: f32 = 12.0;
 const SOURCE_LINE_NUMBER_DIGIT_WIDTH_RATIO: f32 = 0.62;
 
-/// 用预留数字宽度的一半作为正文留白，使间距随代码字号自然放大。
+/// Use half of the reserved space for numbers as padding for the text. This ensures that the spacing automatically increases as the size of the code characters changes.
 #[must_use]
 pub fn source_line_separator_text_gap(font_size: Pixels) -> Pixels {
     font_size * (SOURCE_LINE_NUMBER_DIGIT_WIDTH_RATIO / 2.0)
 }
 
-/// 槽位被极窄窗口压缩时不画分隔线，避免线条侵入正文或行号。
+/// When the slot is compressed by a very narrow window, a separator line is not drawn to prevent lines from encroaching on the text or row numbers.
 #[must_use]
 pub fn source_line_separator_x(
     gutter_left: Pixels,
@@ -190,8 +190,10 @@ pub struct SourceDecorationCacheKey {
     pub soft_wrap: bool,
 }
 
-/// 短文本直接按值比较，避免 `SharedString`（基于 `SmolStr`）对 `<= 23` 字节内联字符串每次 `clone()`
-/// 改变栈地址而导致 `std::ptr::eq` 永远 miss；长堆文本保留指针身份实现 O(1) 零字节扫描比对。
+/// For short texts, comparisons are performed directly based on the values involved. This avoids
+/// the issue where changes in the stack address caused by __CODE3 cause __CODE4 to always miss
+/// certain characters within the `SmolStr`-based `<= 23` string. For long texts, pointers are
+/// retained, enabling O(1) zero-byte scanning comparisons.
 const INLINE_DECORATION_TEXT_MAX_BYTES: usize = 64;
 
 fn decoration_text_matches(left: &SharedString, right: &SharedString) -> bool {
@@ -225,9 +227,9 @@ impl SourceDecorationCacheKey {
     }
 }
 
-/// 仅以值语义与文本指针身份参与哈希的查找键，供 O(1) LRU 缓存检索使用。
+/// Keys that participate in hash operations only based on value semantics and text pointers, for use in O(1) LRU cache retrieval.
 ///
-/// 文本缓存键：短文本（含 `SmolStr` 内联 `<= 23B` 行）按内容哈希，长堆文本按指针哈希。
+/// Cache key: Short texts containing `SmolStr` and `<= 23B` inline lines are hashed based on their content, while long text files are hashed based on their pointers.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum DecorationTextKey {
     Content(SharedString),
@@ -247,10 +249,12 @@ impl DecorationTextKey {
     }
 }
 
-/// 仅以值语义与文本身份参与哈希的查找键，供 O(1) LRU 缓存检索使用。
+/// The keys used for hash lookup, based solely on value semantics and document identity, are utilized for O(1) LRU cache retrieval.
 ///
-/// 实际 `SourceDecorationCacheKey` 仍随缓存值一同保留 `SharedString` 强引用，
-/// 确保堆文本条目常驻期间指针不会被释放复用，从而保证指针相等等价于内容相等。
+/// In reality, the `SourceDecorationCacheKey` remains retained along with the cache value under the
+/// `SharedString` strong reference. This ensures that the pointer is not reclaimed during the
+/// period when the heap text entry is still in existence, thereby guaranteeing that equality of
+/// pointers implies equality of content.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct DecorationLookupKey {
     text: DecorationTextKey,
@@ -395,7 +399,7 @@ pub fn source_line_number_gutter_width(line_count: usize, font_size: Pixels) -> 
     source_line_number_digits_width(line_count, font_size) + source_line_number_gap(font_size)
 }
 
-/// 保留原有最小行号间距，大字号时再扩展以容纳正文留白及分隔线。
+/// Maintain the original spacing between line numbers. When using larger font sizes, increase the spacing to accommodate any necessary whitespace or separators between paragraphs.
 #[must_use]
 pub fn source_line_number_gap(font_size: Pixels) -> Pixels {
     px(SOURCE_LINE_NUMBER_GAP).max(source_line_separator_text_gap(font_size) + px(5.0))

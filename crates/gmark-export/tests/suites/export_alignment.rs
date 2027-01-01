@@ -1,14 +1,14 @@
 // @author kongweiguang
 
-//! 导出层（HTML/PDF/PNG）与 Live 编辑器扩展语法对齐回归测试：
-//! - `ExportThemeColors.highlight_background` 与 `--vlt-highlight-bg` / `mark` / `sup` / `sub` 样式
-//! - 全局 `img` CSS 行内友好与独占段落图/缩放容器居中区分
-//! - 文档首部 YAML Frontmatter 统一剥离与 `Tag::MetadataBlock` 过滤
-//! - 事件级 `==highlight==` -> `<mark>`（避开代码块、行内代码、HTML、公式、URL 参数、`===`、`\==`）
-//! - `^sup^` / `~sub~` 上下标导出
-//! - GFM 裸 URL 自动链接（`https://`、`www.`、Wikipedia 配平括号、中文标点边界、前边界校验）
-//! - `toc.rs` 复用 `gmark_markdown::slugify` 消除锚点漂移
-//! - 链接内嵌套本地相对图片（`[![alt](./badge.svg)](url)`）与表格内相对图片内联
+//! Regression tests aligning the export layer (HTML/PDF/PNG) with Live-editor extended syntax:
+//! - `ExportThemeColors.highlight_background` and `--vlt-highlight-bg` / `mark` / `sup` / `sub` styles
+//! - Global `img` CSS inline-friendliness versus centering of sole-paragraph images/zoom containers
+//! - Uniform stripping of leading YAML frontmatter and `Tag::MetadataBlock` filtering
+//! - Event-level `==highlight==` -> `<mark>` (avoiding code blocks, inline code, HTML, math, URL params, `===`, `\==`)
+//! - `^sup^` / `~sub~` sub/superscript export
+//! - GFM bare-URL autolinking (`https://`, `www.`, Wikipedia balanced parens, CJK punctuation boundaries, leading-boundary checks)
+//! - `toc.rs` reusing `gmark_markdown::slugify` to eliminate anchor drift
+//! - Local relative images nested inside links (`[![alt](./badge.svg)](url)`) and relative images inlined inside tables
 
 use std::fs;
 use std::path::{Path, PathBuf};

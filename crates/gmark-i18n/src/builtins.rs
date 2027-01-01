@@ -32,7 +32,7 @@ impl BuiltinCatalog {
         self.bundles.get(language_id).cloned()
     }
 
-    /// 返回指定语言回退包；若内置目录不可用则返回空 bundle 而非 panic。
+    /// Return the fallback bundle for a language; yield an empty bundle instead of panicking when built-in catalogs are unavailable.
     pub(crate) fn fallback_bundle(&self, language_id: &str) -> TranslationBundle {
         self.bundle(language_id)
             .or_else(|| self.bundle(DEFAULT_LANGUAGE_ID))
@@ -66,7 +66,7 @@ impl BuiltinCatalog {
     }
 }
 
-/// 返回嵌入式内置翻译目录；若解析意外失败则退化为空目录而不是在库层 panic。
+/// Return the embedded built-in translation catalog; degrade to an empty catalog instead of panicking at the library layer if parsing unexpectedly fails.
 pub(crate) fn builtin_catalog() -> &'static BuiltinCatalog {
     static CATALOG: OnceLock<BuiltinCatalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
@@ -140,7 +140,7 @@ fn load_builtin_catalog() -> Result<BuiltinCatalog> {
     };
     Ok(BuiltinCatalog {
         bundles,
-        // 保持原有菜单顺序：中文在前，英语在后。
+        // Keep the original menu order: Chinese first, English second.
         entries: vec![
             LanguageCatalogEntry {
                 id: BUILTIN_LANGUAGE_ZH_CN_ID.to_owned(),

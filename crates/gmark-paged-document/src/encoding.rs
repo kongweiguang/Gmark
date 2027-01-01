@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 非 UTF-8（及 UTF-8 BOM）大文本的流式 UTF-8 影子与原编码原子保存。
+//! Store large texts in UTF-8 format, along with their UTF-8 BOM markers, as streamed data. The original encoding details should also be preserved.
 
 use std::io::Write;
 use std::ops::Range;
@@ -30,7 +30,7 @@ pub struct EncodedSavePlan {
 }
 
 impl std::fmt::Debug for EncodedSavePlan {
-    /// 避免打印文件句柄，同时让诊断信息保留编码与原始身份。
+    /// Avoid printing file handles, while keeping diagnostic information encoded and intact.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("EncodedSavePlan")
@@ -93,7 +93,7 @@ impl EncodedSavePlan {
         }
     }
 
-    /// 转码源保留原始磁盘句柄，不能把 UTF-8 影子误认为磁盘内容基线。
+    /// The transcoding source retains the original disk handle, preventing the UTF-8 shadow from being mistaken for the disk content baseline.
     pub fn original_source(&self) -> Option<FileSource> {
         self.original_source.clone()
     }
@@ -164,7 +164,7 @@ impl EncodedSavePlan {
         .map(|(identity, _)| identity)
     }
 
-    /// 同时校验确认身份与原始基线摘要，并回传实际写出的内容摘要供会话更新基线。
+    /// At the same time, validate the identity and the original baseline summary. Also, return the actual content summary for updating the session's baseline.
     pub fn save_snapshot_atomic_cancellable_with_identity_and_digest(
         &self,
         snapshot: &dyn DocumentSnapshot,
@@ -194,7 +194,7 @@ impl EncodedSavePlan {
             .map(|(identity, _)| identity)
     }
 
-    /// Save As 同时返回实际写出内容的摘要，供会话把新文件作为下一轮基线。
+    /// The "Save As" option also returns a summary of the actual content to be written, so that the session can use the new file as the next baseline.
     pub fn save_snapshot_atomic_as_cancellable_and_digest(
         &self,
         snapshot: &dyn DocumentSnapshot,
@@ -227,7 +227,7 @@ impl EncodedSavePlan {
         self.save_atomic_inner(document, path.as_ref(), None, cancellation)
     }
 
-    /// 将取消令牌传入最终替换阶段，避免 Windows 锁等待后提交过期的范围导出。
+    /// Pass the cancel token to the final replacement stage to avoid submitting expired range exports after Windows locks up.
     pub fn save_range_atomic_as_cancellable(
         &self,
         document: &PieceDocument,
@@ -267,7 +267,7 @@ impl EncodedSavePlan {
         FileSource::open(path)?.identity()
     }
 
-    /// 同一取消令牌覆盖原子替换退避，因为锁等待仍属于本次保存事务。
+    /// The same cancel token overwrites the atomic replacement backoff, as the lock wait still belongs to this save transaction.
     fn save_atomic_inner(
         &self,
         document: &PieceDocument,
@@ -421,8 +421,11 @@ pub fn prepare_utf8_source(
         });
     }
     let identity = original.identity()?;
-    // UTF-8 BOM 文件直接以 3..len 零拷贝切片作为逻辑源，彻底消除大文件复制到 %TEMP% 的开销。
-    // UTF-8 合法性由后续 `LineIndex::build` 流式验证；保存计划保留物理 `original_source` 以重新写出 BOM。
+    // UTF-8 BOM files are directly processed using zero-copy slicing from position 3 to len,
+    // thereby completely eliminating the overhead of copying large files to the %TEMP%. The
+    // validity of the UTF-8 encoding is verified in a streaming manner by the `LineIndex::build`
+    // mechanism. Physical `original_source` buffers are reserved for re-writing the BOM character
+    // at later stages.
     if matches!(&encoding, TextEncoding::Utf8 { bom: true })
         && identity.len >= 3
         && original.probe_range(0, 3)? == [0xef, 0xbb, 0xbf]

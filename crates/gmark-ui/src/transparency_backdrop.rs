@@ -10,9 +10,9 @@ const CHECKER_CELL_LARGE_PX: f32 = 24.0;
 const CHECKER_MEDIUM_AREA_THRESHOLD: f32 = 260_000.0;
 const CHECKER_LARGE_AREA_THRESHOLD: f32 = 700_000.0;
 
-/// 按图片总展示面积选择稳定的棋盘格步长，既保证常规插图细腻，又避免超大图缩放时产生过多图元。
+/// Choose a stable grid size based on the total area of the image. This ensures that both regular illustrations remain detailed, and at the same time, prevents excessive rendering issues when scaling up very large images.
 ///
-/// 步长仅取决于图片目标矩形 `target` 而非滚动裁剪区，确保滚动过程中棋盘格不会跳变。
+/// The clipping depends only on the rectangular area of the image target `target`, rather than the scrolling clipping area. This ensures that the grid cells do not change during the scrolling process.
 pub fn checker_cell_size(target: Bounds<Pixels>) -> f32 {
     let area = f32::from(target.size.width).max(0.0) * f32::from(target.size.height).max(0.0);
     if area > CHECKER_LARGE_AREA_THRESHOLD {
@@ -24,7 +24,7 @@ pub fn checker_cell_size(target: Bounds<Pixels>) -> f32 {
     }
 }
 
-/// 计算 `ObjectFit::Contain` 在容器内的实际图片矩形，使底纹与细边框紧贴图片而非铺满留白。
+/// Calculated the actual rectangular area of the image within the container. This ensures that the background color overlaps slightly with the image, rather than filling the entire space with blank areas.
 pub fn contain_bounds(container: Bounds<Pixels>, image_size: (u32, u32)) -> Bounds<Pixels> {
     let container_w = f32::from(container.size.width);
     let container_h = f32::from(container.size.height);
@@ -47,10 +47,12 @@ pub fn contain_bounds(container: Bounds<Pixels>, image_size: (u32, u32)) -> Boun
     )
 }
 
-/// 渲染置于透明 PNG/SVG 下方的无缝棋盘底纹与细描边。
+/// Render a seamless chessboard background and fine border below the transparent PNG/SVG.
 ///
-/// 直接用裁剪后的实色 `PaintQuad` 绘制（浅色整底 + 可见交错深色方格），从根源避免
-/// GPUI sprite atlas 在 HiDPI 缩放下平铺纹理边界产生 1px 暗缝，且零纹理显存占用。
+/// Simply use the clipped solid color `PaintQuad` for rendering (light-colored background with
+/// visible dark-colored squares). This approach prevents the GPUI sprite atlas from creating 1px
+/// seams at the texture boundary during HiDPI scaling, and also eliminates the need for any texture
+/// memory usage.
 pub fn transparency_backdrop_canvas(
     light: Hsla,
     dark: Hsla,

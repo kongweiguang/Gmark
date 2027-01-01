@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `rename_noreplace` 原子不覆盖重命名契约测试。
+//! Contract tests for the atomic no-overwrite rename `rename_noreplace`.
 
 use std::fs;
 use std::io::ErrorKind;

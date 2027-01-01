@@ -198,7 +198,7 @@ fn split_numeric_suffix(base: &str) -> (&str, usize) {
     (stem, next)
 }
 
-/// 复用导出行内事件规范化流程提取标题纯文本，并将行内公式槽位还原为源码文本（如 `$E=mc^2$`）。
+/// Reuse the export inline-event normalization to extract heading plain text, restoring inline-math slots to source text (e.g. `$E=mc^2$`).
 pub(crate) fn plain_heading_events_with_slots(
     events: Vec<AnnotatedEvent<'_>>,
     slots: &ExportSlots,
@@ -231,10 +231,10 @@ fn heading_level_number(level: HeadingLevel) -> u8 {
     }
 }
 
-/// 判定文档首部是否包含合法的 YAML Frontmatter，若存在则返回闭合围栏之后的行索引。
+/// Decide whether the document head contains valid YAML frontmatter, returning the line index after the closing fence when present.
 ///
-/// 与编辑器投影扫描器保持一致：要求首行（允许前置 UTF-8 BOM）顶格为 `---`，
-/// 且闭合标记必须顶格为 `---` 或 `...`，避免缩进多行标量内的 `---` 提前闭合。
+/// Consistent with the editor projection scanner: the first line (allowing a leading UTF-8 BOM) must be exactly `---`,
+/// and the closing marker must be exactly `---` or `...`, so `---` inside an indented multi-line scalar cannot close early.
 pub(crate) fn frontmatter_end(lines: &[&str]) -> Option<usize> {
     let opening = lines.first()?.strip_prefix('\u{feff}').unwrap_or(lines[0]);
     if opening.trim_end() != "---" {
@@ -247,10 +247,10 @@ pub(crate) fn frontmatter_end(lines: &[&str]) -> Option<usize> {
         .find_map(|(index, line)| matches!(line.trim_end(), "---" | "...").then_some(index + 1))
 }
 
-/// 在导出管线最前端统一剥离文档首部合法的 YAML Frontmatter，返回剩余正文切片。
+/// Strip valid leading YAML frontmatter uniformly at the very front of the export pipeline, returning the remaining body slice.
 ///
-/// 复用 [`frontmatter_end`] 判定，避免 HTML/PDF/PNG 导出与 TOC 提取对 Frontmatter 边界产生分歧，
-/// 并阻止后续按行执行的 HTML 清洗、公式与资源改写误伤元数据块。
+/// Reuse the [`frontmatter_end`] decision so HTML/PDF/PNG export and TOC extraction never disagree on frontmatter boundaries,
+/// and so later line-wise HTML sanitization, math, and resource rewriting cannot damage the metadata block.
 pub(crate) fn strip_yaml_frontmatter(markdown: &str) -> &str {
     let raw_lines: Vec<&str> = markdown.split_inclusive('\n').collect();
     let normalized: Vec<&str> = raw_lines

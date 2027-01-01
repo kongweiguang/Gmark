@@ -124,7 +124,7 @@ pub struct TypstPreviewView {
 }
 
 impl TypstPreviewView {
-    /// 收紧沙箱时移除旧预览，避免继续展示已禁止读取的内容。
+    /// When the sandbox is tightened, any old previews are removed to prevent the continued display of content that has been marked as inaccessible.
     pub(crate) fn clear_previous_document(&mut self, cx: &mut Context<Self>) {
         self.compiled_doc = None;
         self.last_compiled_doc_revision = None;
@@ -139,7 +139,7 @@ impl TypstPreviewView {
         self.worker.set_wanted_pages(Vec::new());
         cx.notify();
     }
-    /// 下载权限随任务传递，切换设置后不复用旧编译会话。
+    /// The download permissions are transferred along with the task. After changing the settings, the old compilation session will not be reused.
     pub fn set_allow_package_downloads(&self, allow: bool) {
         self.worker.set_allow_package_downloads(allow);
     }

@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 插件视图工厂 trait 与完整性校验注册表（对标 `validate_content_factories`）。
+//! Plugin view factory trait and integrity-validating registry (mirroring `validate_content_factories`).
 //!
-//! 将“声明式格式元数据”与“GPUI 视图构造器”解耦，并在启动阶段强制校验所有已声明格式均
-//! 有唯一工厂承接、无重复冲突、无声明孤儿。
+//! Decouples "declarative format metadata" from "GPUI view constructors", and enforces at startup that every declared format
+//! has a unique factory backing it, with no duplicate conflicts and no declared orphans.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,15 +20,15 @@ use crate::contributions::CommandContribution;
 use crate::handle::AnyPaneItem;
 use crate::types::DocumentOpenRequest;
 
-/// 某类文档插件在 GPUI 层的视图工厂契约。
+/// View factory contract of a document plugin category at the GPUI layer.
 pub trait DocumentPluginFactory: Send + Sync {
-    /// 声明本工厂承接的格式标识集合（必须非空且与 `descriptor().formats` 一致）。
+    /// Declare the set of format identifiers this factory handles (must be non-empty and consistent with `descriptor().formats`).
     fn format_ids(&self) -> &[FormatId];
 
-    /// 返回对应的声明式插件元数据。
+    /// Return the corresponding declarative plugin metadata.
     fn descriptor(&self) -> &DocumentPluginDescriptor;
 
-    /// 根据打开请求创建独立 `AnyPaneItem` 实例。
+    /// Create an independent `AnyPaneItem` instance from an open request.
     fn create_item(
         &self,
         open: DocumentOpenRequest,
@@ -36,23 +36,23 @@ pub trait DocumentPluginFactory: Send + Sync {
         cx: &mut App,
     ) -> Result<AnyPaneItem>;
 
-    /// 返回本插件向命令面板与动作系统声明的扩展命令列表；默认为空。
+    /// Return the list of extension commands this plugin declares to the command palette and action system; empty by default.
     ///
-    /// 通过默认空实现保持既有工厂向后兼容，新增插件可按需覆盖声明命令。
+    /// The default empty implementation keeps existing factories backward compatible; new plugins may override to declare commands as needed.
     fn command_contributions(&self) -> Vec<CommandContribution> {
         Vec::new()
     }
 
-    /// 声明本工厂是否支持直接接管既有共享 `DocumentLease` 为指定格式创建视图。
+    /// Declare whether this factory supports directly taking over an existing shared `DocumentLease` to create a view for the given format.
     ///
-    /// 默认返回 `false`，避免未适配格式切换的旧插件误称支持零拷贝会话重绑定。
+    /// Defaults to `false`, preventing legacy plugins not adapted for format switching from falsely claiming support for zero-copy session rebinding.
     fn supports_shared_lease(&self, _format: &FormatId) -> bool {
         false
     }
 
-    /// 基于既有共享 `DocumentLease` 创建目标格式视图，用于跨插件切换未命名文档时保留撤销栈与脏状态。
+    /// Create a target-format view based on an existing shared `DocumentLease`, used to preserve the undo stack and dirty state when switching unnamed documents across plugins.
     ///
-    /// 默认显式返回 `Err`，防止不支持的格式静默丢弃共享会话或退化为空白文档。
+    /// Defaults to explicitly returning `Err`, preventing unsupported formats from silently dropping the shared session or degrading to a blank document.
     fn create_item_from_shared_lease(
         &self,
         open: DocumentOpenRequest,
@@ -67,7 +67,7 @@ pub trait DocumentPluginFactory: Send + Sync {
     }
 }
 
-/// 工厂注册与完整性校验错误。
+/// Factory registration and integrity validation errors.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum PluginFactoryRegistryError {
     #[error("plugin factory '{0}' must declare at least one format id")]
@@ -110,7 +110,7 @@ pub enum PluginFactoryRegistryError {
     },
 }
 
-/// 窗口壳层持有的插件工厂注册表；按 `FormatId` 路由到对应 `DocumentPluginFactory`。
+/// Plugin factory registry held by the window shell; routes to the corresponding `DocumentPluginFactory` by `FormatId`.
 #[derive(Clone, Default)]
 pub struct PluginFactoryRegistry {
     factories: Vec<Arc<dyn DocumentPluginFactory>>,
@@ -132,13 +132,13 @@ impl std::fmt::Debug for PluginFactoryRegistry {
 }
 
 impl PluginFactoryRegistry {
-    /// 创建空工厂注册表。
+    /// Create an empty factory registry.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 原子校验并注册一个文档插件工厂；任一格式重复或声明不一致都会拒绝注册且不破坏既有状态。
+    /// Atomically validate and register a document plugin factory; any duplicate format or inconsistent declaration rejects registration without corrupting existing state.
     pub fn register(
         &mut self,
         factory: Arc<dyn DocumentPluginFactory>,
@@ -192,10 +192,10 @@ impl PluginFactoryRegistry {
         Ok(())
     }
 
-    /// 对照 `DocumentPluginRegistry` 做 `(plugin_id, format_id)` 双向集合一致性校验。
+    /// Perform bidirectional `(plugin_id, format_id)` set-consistency validation against `DocumentPluginRegistry`.
     ///
-    /// 先排查已注册工厂中的未声明插件、格式归属错位与多余格式，再排查声明缺失工厂，
-    /// 确保启动期两表精确相等，杜绝静默回退或越权接管格式。
+    /// First check registered factories for undeclared plugins, misplaced format ownership, and extra formats, then check for declarations missing factories,
+    /// ensuring both tables are exactly equal at startup, eliminating silent fallback or unauthorized format takeover.
     pub fn validate_content_factories(
         &self,
         descriptors: &DocumentPluginRegistry,
@@ -250,7 +250,7 @@ impl PluginFactoryRegistry {
         Ok(())
     }
 
-    /// 查询承接指定格式的工厂。
+    /// Query the factory handling the given format.
     #[must_use]
     pub fn factory_for(
         &self,
@@ -260,13 +260,13 @@ impl PluginFactoryRegistry {
         self.factories.get(index).cloned()
     }
 
-    /// 返回当前已注册的工厂列表。
+    /// Return the list of currently registered factories.
     #[must_use]
     pub fn all(&self) -> &[Arc<dyn DocumentPluginFactory>] {
         &self.factories
     }
 
-    /// 根据打开请求中的 `format_id` 查找工厂并创建 `AnyPaneItem`。
+    /// Look up the factory by the `format_id` in the open request and create an `AnyPaneItem`.
     pub fn create_item(
         &self,
         open: DocumentOpenRequest,
@@ -280,14 +280,14 @@ impl PluginFactoryRegistry {
         factory.create_item(open, window, cx)
     }
 
-    /// 查询指定格式是否已注册工厂且支持直接接管既有共享 `DocumentLease`。
+    /// Query whether the given format has a registered factory that supports directly taking over an existing shared `DocumentLease`.
     #[must_use]
     pub fn supports_shared_lease(&self, format_id: &FormatId) -> bool {
         self.factory_for(format_id)
             .is_some_and(|factory| factory.supports_shared_lease(format_id))
     }
 
-    /// 查找目标格式工厂并通过共享 `DocumentLease` 创建新视图，避免跨插件切换时丢失共享会话状态。
+    /// Find the target format factory and create a new view through the shared `DocumentLease`, avoiding loss of shared session state during cross-plugin switching.
     pub fn create_item_from_shared_lease(
         &self,
         open: DocumentOpenRequest,

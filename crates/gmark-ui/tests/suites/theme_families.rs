@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 主题家族（`ThemeFamily`）合并排序、明暗极性解析、单极性安全停留与旧 `-light`/`-dark` 兼容测试。
+//! The theme family (`ThemeFamily`) has undergone merging sorting, brightness polarity analysis, single-polarity safe stopping, and compatibility testing with the old `-light`/`-dark`.
 
 use anyhow::Result;
 use gmark_ui::theme::{
@@ -8,7 +8,7 @@ use gmark_ui::theme::{
 };
 use gpui::WindowAppearance;
 
-/// 家族顺序按稳定 ID 决定，展示名应与浅深两种内置主题一致。
+/// The order of the family members is determined by their stable IDs. The displayed names should match both the light and dark built-in themes.
 #[test]
 fn registry_families_merge_variants_in_fixed_order_and_support_explicit_family() -> Result<()> {
     let mut registry = ThemePackRegistry::with_builtins();
@@ -39,7 +39,7 @@ fn registry_families_merge_variants_in_fixed_order_and_support_explicit_family()
         Some("Gmark Dark")
     );
 
-    // 双极性家族包含 light & dark；单极性 Nord 仅有 dark
+    // The bipolar family includes light & dark. The unipolar Nord only has the dark variant.
     for id in [
         "gmark",
         "paper",
@@ -63,7 +63,7 @@ fn registry_families_merge_variants_in_fixed_order_and_support_explicit_family()
         Some("nord-dark")
     );
 
-    // 显式 `family` 字段可将不带 -light/-dark 后缀的用户主题聚合至同一家族，排在内置族之后
+    // The explicit `family` field allows user themes without the -light/-dark suffix to be grouped into the same family, placed after the built-in families.
     registry.register_user_pack(ThemePack::from_json_str(
         r#"{
             "schema_version": 1,
@@ -103,7 +103,7 @@ fn registry_families_merge_variants_in_fixed_order_and_support_explicit_family()
     Ok(())
 }
 
-/// 显示名称与持久化 ID 分别校验，确保改名不影响旧配置解析。
+/// The display name and persistence ID are validated separately to ensure that changing the name does not affect the parsing of old configurations.
 #[test]
 fn theme_manager_resolves_families_single_polarity_and_legacy_ids() -> Result<()> {
     let mut manager = ThemeManager::default();
@@ -112,7 +112,7 @@ fn theme_manager_resolves_families_single_polarity_and_legacy_ids() -> Result<()
     assert_eq!(manager.available_theme_families()[0].id, "gmark");
     assert_eq!(manager.available_theme_families()[0].name, "Gmark");
 
-    // 单极性家族 nord 在 Light 与 System(Light) 下均安全停留在 nord-dark，不回退为 Paper Light
+    // The single-polarity family, nord, remains safe in both Light and System(Light) environments, without falling back to Paper Light.
     assert!(manager.set_theme_by_id("nord", ThemeAppearance::Light)?);
     assert_eq!(manager.current_theme_id(), "nord-dark");
     assert_eq!(manager.custom_theme_id(), Some("nord"));
@@ -123,13 +123,13 @@ fn theme_manager_resolves_families_single_polarity_and_legacy_ids() -> Result<()
     assert_eq!(manager.current_theme_id(), "nord-dark");
     assert_eq!(manager.resolved_appearance(), ThemePackAppearance::Light);
 
-    // 双极性家族 solarized 跟随明暗极性自动切换
+    // Bipolar family: Solarized mode, automatically switching between light and dark polarities.
     assert!(manager.set_theme_by_id("solarized", ThemeAppearance::Light)?);
     assert_eq!(manager.current_theme_id(), "solarized-light");
     assert!(manager.set_theme_by_id("solarized", ThemeAppearance::Dark)?);
     assert_eq!(manager.current_theme_id(), "solarized-dark");
 
-    // 兼容旧配置具体 ID（-light/-dark）
+    // Compatibility with old configurations (specific IDs: -light/-dark)
     assert!(manager.set_theme_by_id("solarized-light", ThemeAppearance::Light)?);
     assert_eq!(manager.current_theme_id(), "solarized-light");
     assert!(manager.set_theme_by_id("xcode-dark", ThemeAppearance::Dark)?);

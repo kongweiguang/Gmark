@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 会话注册表 v10-only 策略：显式拒绝 v1–v9 与旧版单窗口格式。
+//! Session registry v10-only policy: explicitly reject v1-v9 and the legacy single-window format.
 
 use anyhow::Result;
 use uuid::Uuid;

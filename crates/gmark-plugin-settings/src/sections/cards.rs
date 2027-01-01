@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 主题色板家族卡片网格、主题/样式诊断折叠条与 Markdown 样式预设卡片网格。
+//! Theme palette family card grid, theme/style diagnostics collapsible strip, and Markdown style preset card grid.
 
 use gmark_config::ThemeAppearance;
 use gmark_ui::{

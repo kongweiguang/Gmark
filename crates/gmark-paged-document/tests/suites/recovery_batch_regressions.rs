@@ -1,9 +1,11 @@
 // @author kongweiguang
 
-//! Paged 崩溃恢复多 edit 原子批次回归测试：
-//! - 验证 `RecoveryBackend::record` 记录多 edit `Transaction`（如巨型文件 `replace_all`）后，
-//!   后续单点编辑在崩溃重放时偏移 100% 一致，且 `replace_all` 维持单步 Undo；
-//! - 验证中途截断的 `BatchReplaceItem` 日志以 `TruncatedTail` 安全收尾而不半量损坏文档。
+//! Paged Regression Recovery Multiple Edits Atomic Batch Regression Testing:
+//! - After verifying that the `RecoveryBackend::record` record supports multiple edits of
+//!   `Transaction` (such as for large files like `replace_all`), subsequent single-edits show an
+//!   offset of 100% during crash replay. Additionally, `replace_all` maintains single-step undo
+//!   functionality.
+//! - Verify the `BatchReplaceItem` logs that were truncated during processing, and ensure they are safely cleaned up with `TruncatedTail`, without damaging any documents in the process.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -32,7 +34,7 @@ fn paged_recovery_replays_multi_edit_batch_with_subsequent_edits_and_single_undo
     )
     .expect("create journal");
 
-    // 1. 同一基线下的 3 处不相交替换（长度变化：3 -> 5 字节），模拟巨型文件 replace_all。
+    // 1. Three non-intersecting replacements at the same baseline (length varies from 3 to 5 bytes). This simulates the behavior of giant files in the replace_all operation.
     let batch = Transaction::new(
         DocumentRevision(0),
         vec![
@@ -51,7 +53,7 @@ fn paged_recovery_replays_multi_edit_batch_with_subsequent_edits_and_single_undo
     )
     .expect("record multi-edit batch");
 
-    // 2. 在替换后的新偏移（末尾 delta -> OMEGA）再写入一次单点编辑，检验偏移完全同步。
+    // 2. After replacing the old offset with the new one (ending at OMEGA), perform another single-point edit to ensure that the offset is fully synchronized.
     let after_batch = "alpha BAR11 beta BAR22 gamma BAR33 delta\n";
     let delta_start = after_batch.find("delta").expect("delta offset") as u64;
     let follow_up = Transaction::new(
@@ -75,14 +77,14 @@ fn paged_recovery_replays_multi_edit_batch_with_subsequent_edits_and_single_undo
         String::from_utf8(recovered.document.read_range(0..len).expect("read")).expect("utf8");
     assert_eq!(final_text, "alpha BAR11 beta BAR22 gamma BAR33 OMEGA\n");
 
-    // 第一次 Undo 撤销后续单点编辑。
+    // The first undo operation cancels any subsequent single-point edits.
     assert!(recovered.document.undo());
     let len = recovered.document.len();
     let after_first_undo =
         String::from_utf8(recovered.document.read_range(0..len).expect("read")).expect("utf8");
     assert_eq!(after_first_undo, after_batch);
 
-    // 第二次 Undo 一次性撤销整批 3 处替换（单步原子 Undo）。
+    // The second undo operation undoes all three replacements in one go (single-step atomic undo).
     assert!(recovered.document.undo());
     let len = recovered.document.len();
     let after_second_undo =
@@ -105,7 +107,7 @@ fn paged_recovery_drops_truncated_multi_edit_batch_atomically() {
     )
     .expect("create journal");
 
-    // 先写入一个完整单点编辑，再写入一个多 edit 批次并截断尾部 8 字节。
+    // First, write a single edit operation. Then, write multiple edit operations together, and truncate the last 8 bytes of the data.
     RecoveryBackend::record(
         &mut journal,
         &RecoveryRecord {
@@ -145,7 +147,7 @@ fn paged_recovery_drops_truncated_multi_edit_batch_atomically() {
     file.sync_all().expect("sync truncated journal");
     drop(file);
 
-    // 也验证追加零碎垃圾字节仍被归类为 TruncatedTail。
+    // It was also verified that even when additional fragmented bytes are added, they still remain classified as "TruncatedTail".
     let mut append = OpenOptions::new()
         .append(true)
         .open(journal.path())
@@ -182,7 +184,7 @@ fn paged_recovery_auto_chunks_oversized_batch_edits_with_utf8_boundaries() {
     )
     .expect("create journal");
 
-    // 替换文本超过单块 256 KiB 且使用 3 字节中文字符，验证分块严格对齐 UTF-8 边界。
+    // The replacement text exceeds 256 KiB per block and uses 3-byte Chinese characters. Ensure that the verification is strictly aligned with the UTF-8 boundaries of each block.
     let big_cjk = "中".repeat(120_000);
     assert!(big_cjk.len() > 256 * 1024);
     let batch = Transaction::new(

@@ -114,7 +114,7 @@ fn external_conflict_clears_on_identical_disk_and_on_reverted_baseline() -> Test
     Ok(())
 }
 
-/// 外部只变换行或 BOM 时保留磁盘原字节，不能将旧格式标为新基线。
+/// When only the lines or BOM are changed externally, the original disk bytes should be retained. The old format cannot be used as the new baseline.
 #[test]
 fn external_format_changes_keep_dirty_document_conflicted() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -143,7 +143,7 @@ fn external_format_changes_keep_dirty_document_conflicted() -> TestResult {
     Ok(())
 }
 
-/// 干净文档换编码后必须重新探测编码，避免使用旧解码器拒绝重载。
+/// After converting clean documents to the new encoding format, it is necessary to re-determine the encoding method. This helps prevent issues where old decoders may refuse to process the updated files.
 #[test]
 fn clean_external_encoding_change_reprobes() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -167,7 +167,7 @@ fn clean_external_encoding_change_reprobes() -> TestResult {
     Ok(())
 }
 
-/// 构造会话时正文与路径已分叉，摘要必须绑定正文而不能盲信新磁盘。
+/// When constructing a session, the text and path are already split. The summary must be associated with the text instead of being blindly trusted on the new disk.
 #[test]
 fn resident_session_baseline_digest_binds_loaded_text() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -190,7 +190,7 @@ fn resident_session_baseline_digest_binds_loaded_text() -> TestResult {
     Ok(())
 }
 
-/// 实际完成保存后再注入监听事件，避免大文件因自己的原子替换而阻断下一次保存。
+/// After the actual saving is completed, inject the watch event to prevent large files from being blocked during the next save due to atomic replacement.
 #[test]
 fn large_save_notifications_preserve_subsequent_edits() -> TestResult {
     let dir = tempfile::tempdir()?;

@@ -14,7 +14,7 @@ use gmark_export::{
 use gmark_markdown::parse_markdown;
 use uuid::Uuid;
 
-/// 导出语言元数据必须跟随正文文字，避免中文文件被读屏当作英文朗读。
+/// Export language metadata must follow the body text, so Chinese documents are not read aloud as English by screen readers.
 #[test]
 fn html_export_labels_chinese_content_language() {
     let html = render_html(

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 声明式片段包的文件校验、目录扫描、导入、导出与安全删除原语。
+//! File validation, directory scanning, import, export and safe deletion primitives for declarative snippet packs.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -33,10 +33,10 @@ pub(crate) struct DirLoadOutcome {
     pub(crate) dir_error: bool,
 }
 
-/// 校验并解析单个 `.json` 或 `.toml` 片段包文件。
+/// Validates and parses a single `.json` or `.toml` snippet pack file.
 ///
-/// 在读取前拒绝符号链接/重解析点、非普通文件与超过 `MAX_PACK_BYTES` 的文件，
-/// 读取时再次通过 `take` 限制字节数以防校验与读取间文件膨胀。
+/// Rejects symlinks/reparse points, non-regular files and files over `MAX_PACK_BYTES` before reading,
+/// and re-limits bytes via `take` while reading to guard against file growth between validation and reading.
 pub(crate) fn validate_pack_file(path: &Path) -> Result<SnippetPack> {
     let ext = normalized_pack_extension(path)?;
     let text = read_bounded_regular_text(path)?;
@@ -51,7 +51,7 @@ pub(crate) fn validate_pack_file(path: &Path) -> Result<SnippetPack> {
 
 fn read_bounded_regular_text(path: &Path) -> Result<String> {
     let metadata = fs::symlink_metadata(path).context("failed to inspect snippet pack")?;
-    // 使用 FileType::is_symlink() 覆盖符号链接与 NTFS junction，放行 OneDrive/iCloud 云占位文件。
+    // Use FileType::is_symlink() to cover symlinks and NTFS junctions while letting OneDrive/iCloud cloud placeholder files through.
     if metadata.file_type().is_symlink() {
         bail!("snippet pack must not be a symbolic link or reparse point");
     }
@@ -84,10 +84,10 @@ fn read_declared_pack_id(path: &Path) -> Result<String> {
     Ok(parsed.id.trim().to_owned())
 }
 
-/// 按字典序确定性地扫描目录中的所有 `.json`/`.toml` 片段包。
+/// Deterministically scans all `.json`/`.toml` snippet packs in a directory in lexicographic order.
 ///
-/// 目录不存在视为合法空状态；符号链接/重解析点目录及其他目录级 IO 错误通过
-/// `dir_error = true` 显式区分，便于上层保留此前有效的注册表状态。
+/// A missing directory is treated as a valid empty state; symlink/reparse-point directories and other directory-level IO errors are
+/// distinguished explicitly via `dir_error = true`, letting upper layers preserve the previously valid registry state.
 pub(crate) fn load_dir(dir: &Path) -> DirLoadOutcome {
     if let Err(err) = ensure_safe_dir_or_missing(dir) {
         return DirLoadOutcome {
@@ -171,7 +171,7 @@ pub(crate) fn load_dir(dir: &Path) -> DirLoadOutcome {
     }
 }
 
-/// 预校验源片段包，原子写入目标目录并清理同一包 ID 的旧格式副文件。
+/// Pre-validates the source snippet pack, writes it atomically into the target directory and cleans up old-format sibling files of the same pack ID.
 pub(crate) fn import_pack_file(src: &Path, dest_dir: &Path) -> Result<String> {
     let ext = normalized_pack_extension(src)?;
     let pack = validate_pack_file(src)?;
@@ -201,15 +201,15 @@ pub(crate) fn import_pack_file(src: &Path, dest_dir: &Path) -> Result<String> {
     Ok(pack.id)
 }
 
-/// 将已加载的片段包导出为格式化 JSON 字符串。
+/// Exports a loaded snippet pack as a formatted JSON string.
 pub(crate) fn export_pack_json(pack: &SnippetPack) -> Result<String> {
     serde_json::to_string_pretty(pack).context("failed to export snippet pack as JSON")
 }
 
-/// 按真实加载路径安全删除指定 `pack_id` 的文件。
+/// Safely deletes the file of the given `pack_id` at its real loaded path.
 ///
-/// 删除前校验目录非符号链接/重解析点、`source_path` 严格位于 `dir` 内且无 `..`，
-/// 并重读文件确认声明的 `id` 仍等于 `pack_id`，防止外部改名或互换导致误删。
+/// Before deletion, validates the directory is not a symlink/reparse point, that `source_path` lies strictly inside `dir` without `..`,
+/// and re-reads the file to confirm the declared `id` still equals `pack_id`, preventing mis-deletion from external renames or swaps.
 pub(crate) fn delete_loaded_pack_file(
     pack_id: &str,
     source_path: &Path,

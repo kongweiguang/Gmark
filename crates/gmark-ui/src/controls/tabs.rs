@@ -2,10 +2,13 @@
 
 //! Windows Terminal-style continuous active tab strip primitives.
 //!
-//! 活动 Tab 直接采用与编辑器正文连续一致的 `workbench.editor_surface`，顶部保留圆角，
-//! 下沿两侧只在 Tab 栏内部形成向栏底凹入的圆肩；非活动 Tab 与剩余栏统一使用
-//! `tab_strip_background`，仅在两个相邻非活动 Tab 之间绘制不参与布局的短竖分隔线，
-//! 活动 Tab 相邻边界严禁出现直线或向正文下探。
+//! For active Tabs, they directly follow the consistent `workbench.editor_surface` style as used in
+//! the editor's main text. The top of the Tab retains a rounded corner, while the sides of the
+//! lower edge form rounded edges that curve towards the bottom of the tab bar. For inactive Tabs,
+//! they are styled using `tab_strip_background` along with the remaining bars. Only a short
+//! vertical separator line is drawn between two adjacent inactive Tabs, as these Tabs do not
+//! participate in the layout. Inactive Tabs must not have straight lines or edges that extend
+//! downward towards the main text.
 
 use gpui::*;
 
@@ -57,13 +60,13 @@ pub fn tab_strip_style(
 
 /// Returns `true` strictly when tab `index` and its immediate left neighbor are both inactive.
 ///
-/// 活动 Tab 左右两侧永远不出现直线分隔符，避免破坏凹肩向栏底的连续过渡。
+/// There are no straight line separators on either side of the tab during the activity. This prevents any disruption in the smooth transition from the concave edge to the bottom of the panel.
 #[must_use]
 pub const fn should_render_inactive_tab_separator(index: usize, active_index: usize) -> bool {
     index > 0 && index != active_index && index - 1 != active_index
 }
 
-/// 使用纯绘制外扩层生成凹圆肩，复刻 Windows Terminal 轮廓而不改变 Tab 布局盒、命中区或向正文下探。
+/// Use a pure drawing outer expansion layer to create a concave rounded shoulder, replicating the outline of Windows Terminal without changing the Tab layout box, hit area, or moving the text downward.
 pub fn terminal_tab_shoulder_cutout(
     active_surface: Hsla,
     strip_background: Hsla,
@@ -95,7 +98,7 @@ pub fn terminal_tab_shoulder_cutout(
     cutout
 }
 
-/// 相邻非活动 Tab 之间的短竖分隔线，纯绝对定位绘制，不参与布局宽高与命中计算。
+/// The short vertical separator line between adjacent inactive tabs. It is drawn using absolute positioning and does not participate in the calculation of layout width, height, or hit counts.
 pub fn terminal_inactive_tab_separator(
     color: Hsla,
     left_offset: f32,

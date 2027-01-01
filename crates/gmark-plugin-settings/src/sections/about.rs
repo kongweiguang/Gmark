@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 「关于与更新」定制行：高清 PNG 应用图标、版本与更新操作，以及内联二次确认恢复默认。
+//! Custom rows for "About & Updates": high-resolution PNG app icon, version and update actions, and inline two-step confirm for restoring defaults.
 
 use std::sync::{Arc, OnceLock};
 
@@ -15,7 +15,7 @@ use crate::i18n::SettingsI18n;
 use crate::state::SettingsView;
 use crate::ui::settings_row;
 
-/// 进程级缓存高清 PNG 应用图标，避免单色 `svg().text_color(...)` 破坏多色 Logo。
+/// Process-level cache of the high-resolution PNG app icon, avoiding monochrome `svg().text_color(...)` destroying the multi-color logo.
 fn app_logo_image() -> Arc<Image> {
     static LOGO: OnceLock<Arc<Image>> = OnceLock::new();
     Arc::clone(LOGO.get_or_init(|| {

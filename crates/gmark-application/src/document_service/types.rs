@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 进程级共享文档服务的返回载荷与领域错误类型。
+//! Return payloads and domain error types of the process-wide shared document service.
 //!
-//! 所有打开结果均显式持有 `DocumentLease`，确保调用方无法仅靠克隆 `DocumentHandle`
-//! 延长注册表槽位寿命。
+//! Every open result explicitly holds a `DocumentLease`, ensuring callers cannot extend the
+//! registry slot lifetime merely by cloning the `DocumentHandle`.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -19,14 +19,14 @@ use crate::ports::DocumentEncoding;
 use super::runtime::map_registry_error;
 use super::service::DocumentService;
 
-/// 通过共享文档服务打开常驻 Markdown 文档后的结果与租约。
+/// Result and lease after opening a resident Markdown document through the shared document service.
 pub struct SharedResidentOpen {
     pub lease: DocumentLease,
     pub open: RegistryOpen,
     pub document_id: DocumentId,
-    /// 面向 UI 展示的编码标签。
+    /// Encoding label for UI display.
     pub encoding: DocumentEncoding,
-    /// 权威常驻会话使用的运行时编码。
+    /// Runtime encoding used by the authoritative resident session.
     pub text_encoding: TextEncoding,
     pub loading_limits: LoadingLimits,
     pub key: DocumentRegistryKey,
@@ -48,18 +48,18 @@ impl fmt::Debug for SharedResidentOpen {
 }
 
 impl SharedResidentOpen {
-    /// 返回底层共享文档控制器句柄。
+    /// Returns the underlying shared document controller handle.
     pub fn handle(&self) -> DocumentHandle {
         self.lease.handle()
     }
 
-    /// 返回当前共享控制器上活跃租约总数。
+    /// Returns the total number of active leases on the current shared controller.
     pub fn lease_count(&self) -> usize {
         self.handle().lease_count()
     }
 }
 
-/// 通过共享文档服务打开结构化、SVG 或分页源码文档后的结果与租约。
+/// Result and lease after opening a structured, SVG, or paged source document through the shared document service.
 pub struct SharedDocumentHostOpen {
     pub lease: DocumentLease,
     pub open: RegistryOpen,
@@ -88,19 +88,19 @@ impl fmt::Debug for SharedDocumentHostOpen {
 }
 
 impl SharedDocumentHostOpen {
-    /// 返回底层共享文档控制器句柄。
+    /// Returns the underlying shared document controller handle.
     pub fn handle(&self) -> DocumentHandle {
         self.lease.handle()
     }
 
-    /// 返回当前共享控制器上活跃租约总数。
+    /// Returns the total number of active leases on the current shared controller.
     pub fn lease_count(&self) -> usize {
         self.handle().lease_count()
     }
 }
 
-/// 另存为目标占位句柄；Drop 时自动释放目标占位而不改变原监视器，
-/// `commit` 成功后原子迁移共享监视器到新规范路径。
+/// Save-as target reservation handle; dropping it automatically releases the target reservation without changing the original watcher,
+/// while a successful `commit` atomically migrates the shared watcher to the new canonical path.
 pub struct DocumentSaveAsReservation {
     pub(super) service: DocumentService,
     pub(super) reservation: Option<gmark_document_runtime::SaveAsReservation>,
@@ -121,17 +121,17 @@ impl fmt::Debug for DocumentSaveAsReservation {
 }
 
 impl DocumentSaveAsReservation {
-    /// 返回已占位的目标规范注册表键。
+    /// Returns the reserved target canonical registry key.
     pub fn target(&self) -> &DocumentRegistryKey {
         &self.target_key
     }
 
-    /// 返回已占位的目标规范路径。
+    /// Returns the reserved target canonical path.
     pub fn target_path(&self) -> &std::path::Path {
         &self.target_path
     }
 
-    /// 提交另存为占位并将共享监视器切换至新路径键。
+    /// Commits the save-as reservation and switches the shared watcher to the new path key.
     pub fn commit(mut self) -> Result<DocumentHandle, DocumentServiceError> {
         let reservation = self.reservation.take().ok_or_else(|| {
             DocumentServiceError::Registry("Save As reservation was already consumed".to_owned())
@@ -146,13 +146,13 @@ impl DocumentSaveAsReservation {
         Ok(handle)
     }
 
-    /// 显式放弃目标占位，恢复目标路径可被其他操作使用。
+    /// Explicitly releases the target reservation, making the target path available to other operations again.
     pub fn release(mut self) {
         self.reservation.take();
     }
 }
 
-/// 另存为目标已被进程内现有文档占用时返回的共享租约与元数据。
+/// Shared lease and metadata returned when the save-as target is already occupied by an existing in-process document.
 pub struct SharedSaveAsTarget {
     pub lease: DocumentLease,
     pub document_id: DocumentId,
@@ -180,17 +180,17 @@ impl fmt::Debug for SharedSaveAsTarget {
 }
 
 impl SharedSaveAsTarget {
-    /// 返回已占用目标文档的共享句柄。
+    /// Returns the shared handle of the occupying target document.
     pub fn handle(&self) -> DocumentHandle {
         self.lease.handle()
     }
 
-    /// 返回已占用目标文档当前的租约总数。
+    /// Returns the current total lease count of the occupying target document.
     pub fn lease_count(&self) -> usize {
         self.handle().lease_count()
     }
 
-    /// 消耗被占用目标的租约并直接转为现有打开结果，无需二次探测或读取磁盘正文。
+    /// Consumes the occupying target's lease and converts directly into an existing-open result, without a second probe or disk read of the text.
     pub fn into_existing_open(self) -> Result<SharedExistingOpen, DocumentServiceError> {
         let Self {
             lease,
@@ -228,7 +228,7 @@ impl SharedSaveAsTarget {
     }
 }
 
-/// 切换到已被进程打开的另存为目标时的分类打开结果。
+/// Classified open result when switching to a save-as target already opened by the process.
 pub enum SharedExistingOpen {
     Resident(SharedResidentOpen),
     Host(SharedDocumentHostOpen),
@@ -243,7 +243,7 @@ impl fmt::Debug for SharedExistingOpen {
     }
 }
 
-/// 另存为目标原子占位结果；若目标已被打开则返回 `Occupied` 防止静默覆盖。
+/// Atomic reservation result for a save-as target; returns `Occupied` if the target is already open, preventing silent overwrite.
 pub enum SaveAsTargetReservation {
     Reserved(DocumentSaveAsReservation),
     Occupied(SharedSaveAsTarget),
@@ -261,7 +261,7 @@ impl fmt::Debug for SaveAsTargetReservation {
     }
 }
 
-/// 文档服务领域错误。
+/// Document service domain errors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocumentServiceError {
     PathNormalization(String),

@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! PDF 页面区域光栅化、BGRA 像素切片与盒式滤波降采样。
+//! PDF page region rasterization, BGRA pixel slicing, and box-filter downsampling.
 //!
-//! 直接输出紧密排列的 BGRA8 缓冲以匹配 GPUI `RenderImage` 原生通道顺序，
-//! 渲染线程与视图线程之间零通道重排、零额外拷贝。
+//! Outputs tightly packed BGRA8 buffers directly to match GPUI `RenderImage`'s native channel order,
+//! so there is zero channel reordering and zero extra copying between the render thread and the view thread.
 
 use pdfium_render::prelude::{
     PdfBitmap as PdfiumBitmap, PdfBitmapFormat, PdfPage, PdfRenderConfig, Pixels,
@@ -11,7 +11,7 @@ use pdfium_render::prelude::{
 
 use super::PdfBitmap;
 
-/// 页面局部或整页光栅化请求（像素坐标系，原点位于页面左上角）。
+/// Rasterization request for a partial or whole page (in pixel coordinates, origin at the page's top-left corner).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RenderRegion {
     pub page_width: u32,
@@ -22,10 +22,10 @@ pub(crate) struct RenderRegion {
     pub height: u32,
 }
 
-/// 将指定 `PdfPage` 的目标像素区域直接渲染为预填充纯白底色的 BGRA8 缓冲。
+/// Render the target pixel region of the given `PdfPage` directly into a BGRA8 buffer pre-filled with a solid white background.
 ///
-/// 通过 `clear_before_rendering(false)` 与 `set_reverse_byte_order(false)`，
-/// 避免 PDFium 对负原点区域重复填底或做多余的 BGRA/RGBA 字节翻转。
+/// By using `clear_before_rendering(false)` and `set_reverse_byte_order(false)`,
+/// PDFium is prevented from repeatedly filling negative-origin regions or performing redundant BGRA/RGBA byte flipping.
 pub(crate) fn render_region(
     page: &PdfPage<'_>,
     region: RenderRegion,
@@ -78,9 +78,9 @@ pub(crate) fn render_region(
     })
 }
 
-/// 按行 `copy_from_slice` 从整页 BGRA 位图中裁切子矩形瓦片。
+/// Crop a sub-rectangle tile from the full-page BGRA bitmap via per-row `copy_from_slice`.
 ///
-/// 若请求区域越过源图边界会自动钳制到有效范围，绝不产生越界 panic。
+/// If the requested region crosses the source image boundary it is automatically clamped to the valid range, never producing an out-of-bounds panic.
 #[must_use]
 pub fn slice_bitmap(src: &PdfBitmap, x: u32, y: u32, width: u32, height: u32) -> PdfBitmap {
     if src.width == 0 || src.height == 0 || width == 0 || height == 0 {
@@ -139,9 +139,9 @@ pub fn slice_bitmap(src: &PdfBitmap, x: u32, y: u32, width: u32, height: u32) ->
     }
 }
 
-/// 使用面积平均盒式滤波将 BGRA 位图降采样到目标尺寸（用于缩略图顺带生成）。
+/// Downsample a BGRA bitmap to the target size using area-averaging box filtering (used for incidental thumbnail generation).
 ///
-/// 相比最近邻采样能有效抑制文字与细线在缩略图上的摩尔纹与闪烁。
+/// Compared with nearest-neighbor sampling, this effectively suppresses moire and flickering of text and thin lines in thumbnails.
 #[must_use]
 pub fn downsample_bitmap(src: &PdfBitmap, dst_w: u32, dst_h: u32) -> PdfBitmap {
     if src.width == 0 || src.height == 0 || dst_w == 0 || dst_h == 0 {

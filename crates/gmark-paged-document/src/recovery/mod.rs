@@ -31,7 +31,7 @@ pub enum PagedRecoveryReadStatus {
     TruncatedTail,
 }
 
-/// Recovery 与实时 Source 共用同一个 anchor/affinity 真值，不能在落盘时退化为 Range。
+/// Recovery shares the same anchor/affinity value with real-time Sources. It cannot be reduced to a Range during persistence to disk.
 pub type PagedRecoverySelection = SourceSelection;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

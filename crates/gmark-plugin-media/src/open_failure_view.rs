@@ -372,7 +372,7 @@ impl Render for OpenFailureView {
             } else {
                 format!("The '{plugin_label}' plugin is disabled")
             };
-            // 禁用插件场景始终展示本地化引导文案，避免原始英文路由错误覆盖用户提示。
+            // The disabled-plugin scenario always shows localized guidance so a raw English routing error cannot override the user-facing hint.
             let subtitle = if locale.is_zh() {
                 format!("需要启用“{plugin_label}”插件才能打开此文件。")
             } else {

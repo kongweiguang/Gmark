@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `workspace-session.json` 的 v10 解码、严格校验与安全归一化。
+//! v10 decoding, strict validation and safe normalization of `workspace-session.json`.
 
 use std::{collections::HashSet, path::Path};
 
@@ -23,7 +23,7 @@ const SESSION_OPAQUE_MAX_BYTES: usize = 64 * 1024;
 const SESSION_OPAQUE_MAX_ITEMS: usize = 128;
 const SESSION_OPAQUE_MAX_STRING: usize = 4096;
 
-/// 仅解码并校验 v10 `workspace-session.json` registry；拒绝一切旧版本或未知版本。
+/// Decodes and validates only v10 `workspace-session.json` registries; rejects all older or unknown versions.
 pub(crate) fn decode_registry(bytes: &[u8]) -> Result<WorkspaceSessionRegistry> {
     let value: serde_json::Value = serde_json::from_slice(bytes)?;
     let version = value
@@ -39,7 +39,7 @@ pub(crate) fn decode_registry(bytes: &[u8]) -> Result<WorkspaceSessionRegistry> 
     Ok(registry)
 }
 
-/// 归一化并校验 registry 的 pane 引用关系。
+/// Normalizes and validates pane reference relations of the registry.
 pub(crate) fn normalize_registry(
     mut registry: WorkspaceSessionRegistry,
 ) -> Result<WorkspaceSessionRegistry> {
@@ -55,7 +55,7 @@ pub(crate) fn normalize_registry(
 
     let mut seen_windows = HashSet::new();
     let mut windows = Vec::with_capacity(registry.windows.len());
-    // 保持旧行为：后写窗口拥有重复窗口 ID。
+    // Preserve legacy behavior: the later-written window owns the duplicate window ID.
     for session in registry.windows.into_iter().rev() {
         if !seen_windows.insert(session.id) {
             continue;
@@ -70,7 +70,7 @@ pub(crate) fn normalize_registry(
     Ok(registry)
 }
 
-/// 归一化一个 v10 session。
+/// Normalizes one v10 session.
 pub(crate) fn normalize_session(mut session: WorkspaceSession) -> Result<WorkspaceSession> {
     if session.panes.is_empty() {
         bail!("workspace session has no panes");
@@ -255,8 +255,8 @@ fn normalize_view_state(state: &mut WorkspaceSessionPaneViewState) -> Result<()>
 
 const MAX_READING_CONTEXT_BYTES: usize = 256;
 
-/// 归一化可选的阅读锚点：裁剪上下文、清掉非有限值并把进度/位移夹到安全范围。
-/// 损坏的可选锚点被折叠为 `None`，不会阻止旧会话恢复正文和像素滚动位置。
+/// Normalizes the optional reading anchor: trims context, clears non-finite values and clamps progress/offsets into safe ranges.
+/// Corrupted optional anchors collapse to `None` and never block legacy sessions from restoring body text and pixel scroll positions.
 fn normalize_reading_anchor(state: &mut WorkspaceSessionPaneViewState) {
     let Some(anchor) = state.reading_anchor.as_mut() else {
         return;
@@ -305,12 +305,12 @@ fn normalize_reading_anchor(state: &mut WorkspaceSessionPaneViewState) {
     }
 }
 
-/// 会话边界不接收 NaN/Inf；非法浮点按 0 继续归一化，不阻断旧文件恢复。
+/// The session boundary never accepts NaN/Inf; invalid floats are normalized as 0 without blocking legacy file recovery.
 fn finite_or_zero(value: f32) -> f32 {
     if value.is_finite() { value } else { 0.0 }
 }
 
-/// 按字节上限截断上下文且保留 UTF-8 字符边界，避免重定位片段被截成非法编码。
+/// Truncates context to the byte cap while preserving UTF-8 character boundaries, avoiding relocation fragments cut into invalid encodings.
 fn truncate_utf8(value: &str, max_bytes: usize) -> String {
     if value.len() <= max_bytes {
         return value.to_owned();
@@ -322,7 +322,7 @@ fn truncate_utf8(value: &str, max_bytes: usize) -> String {
     value[..end].to_owned()
 }
 
-/// 把外部上下文锚点偏移回退到最近字符边界，保证后续字节切片安全。
+/// Rounds external-context anchor offsets back to the nearest character boundary, keeping later byte slicing safe.
 fn floor_char_boundary(value: &str, offset: usize) -> usize {
     let mut offset = offset.min(value.len());
     while offset > 0 && !value.is_char_boundary(offset) {
@@ -338,7 +338,7 @@ fn clamp_history(history: &mut Vec<serde_json::Value>) {
     }
 }
 
-/// 零分配计数 Writer：在序列化字节数超过上限时立即中止，避免为大 JSON 分配缓冲。
+/// Zero-allocation counting Writer: aborts immediately once serialized bytes exceed the cap, avoiding buffering for large JSON.
 struct CountingWriter {
     bytes: usize,
     limit: usize,
@@ -370,8 +370,8 @@ impl std::io::Write for CountingWriter {
     }
 }
 
-/// 校验不透明会话状态：先做单遍 O(N) 结构校验与最小字节预算剪枝，再用零分配
-/// `CountingWriter` 校验精确 JSON 字节数，彻底消除原实现逐节点 `to_vec` 的 O(N²) 开销。
+/// Validates opaque session state: first a single-pass O(N) structural check with minimum-byte-budget pruning, then exact JSON byte
+/// counting with the zero-allocation `CountingWriter`, fully eliminating the original implementation's per-node `to_vec` O(N^2) cost.
 fn validate_opaque(value: &serde_json::Value, field: &str) -> Result<()> {
     let mut min_bytes_budget = SESSION_OPAQUE_MAX_BYTES;
     validate_opaque_node(value, 0, field, &mut min_bytes_budget)?;
@@ -447,7 +447,7 @@ fn validate_opaque_node(
     Ok(())
 }
 
-/// 侧栏宽度仅做存储边界校验：非有限或非正数丢弃，其余保留用户意图并封顶到 32768。
+/// Sidebar width gets storage-boundary validation only: non-finite or non-positive values are dropped, the rest keep user intent capped at 32768.
 fn normalize_width(width: Option<f32>) -> Option<f32> {
     width
         .filter(|width| width.is_finite() && *width > 0.0)
@@ -464,7 +464,7 @@ fn normalize_window(mut window: WorkspaceSessionWindow) -> Option<WorkspaceSessi
     {
         return None;
     }
-    // 会话文件来自崩溃恢复边界，先限制异常坐标与尺寸，显示器级裁剪由宿主完成。
+    // The session file comes from the crash recovery boundary; clamp abnormal coordinates and sizes first, monitor-level clamping is done by the host.
     window.x = window.x.clamp(-1_000_000.0, 1_000_000.0);
     window.y = window.y.clamp(-1_000_000.0, 1_000_000.0);
     window.width = window.width.clamp(720.0, 32_768.0);
@@ -476,7 +476,7 @@ fn path_is_empty(path: &Path) -> bool {
     path.as_os_str().is_empty() || path.to_string_lossy().trim().is_empty()
 }
 
-/// 用统一词法身份匹配会话排除路径，避免在启动恢复边界触发文件系统查询。
+/// Matches session-excluded paths by uniform lexical identity, avoiding file system queries at the startup recovery boundary.
 pub(crate) fn path_identity(path: &Path) -> String {
     let value = path.to_string_lossy();
     if cfg!(windows) {
@@ -486,7 +486,7 @@ pub(crate) fn path_identity(path: &Path) -> String {
     }
 }
 
-/// 只在词法层归一 Windows 路径，避免会话过滤为识别同一路径而访问慢盘。
+/// Normalizes Windows paths purely lexically, so session filtering never hits slow disks just to recognize identical paths.
 fn normalize_windows_path_identity(path: &str) -> String {
     let normalized = path.replace('/', "\\").to_lowercase();
     if let Some(unc_path) = normalized.strip_prefix("\\\\?\\unc\\") {

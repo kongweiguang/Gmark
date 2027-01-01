@@ -85,7 +85,7 @@ impl<'a> SnapshotCursor<'a> {
         Ok(())
     }
 
-    /// 跳过连续的 ASCII 数字字节，按 chunk 切片批量推进以避免逐字节调用开销。
+    /// Skip consecutive ASCII digit bytes, advancing in chunk slices in bulk to avoid per-byte call overhead.
     pub(super) fn skip_ascii_digits(&mut self) -> Result<usize, JsonGraphError> {
         let mut skipped = 0usize;
         while self.position < self.range.end {
@@ -104,7 +104,7 @@ impl<'a> SnapshotCursor<'a> {
         Ok(skipped)
     }
 
-    /// 在当前 chunk 切片内快速跳过普通字符串内容，仅在遇到 `"`、`\` 或控制字符时停下交回词法器处理。
+    /// Quickly skip ordinary string content within the current chunk slice, stopping only at `"`, `\`, or control characters to hand back to the lexer.
     pub(super) fn skip_plain_string_bytes(&mut self) -> Result<(), JsonGraphError> {
         while self.position < self.range.end {
             self.ensure_chunk()?;

@@ -7,7 +7,7 @@ use gmark_ui::theme::{
 };
 use gpui::{WindowAppearance, rgba};
 
-/// 显示名称可调整，但浅深主题仍必须保持各自的画布对比度。
+/// The display name can be adjusted, but the lightness and darkness of the themes must still maintain their respective canvas contrasts.
 #[test]
 fn built_in_themes_have_stable_names_and_distinct_surfaces() {
     let gmark_dark = Theme::gmark_dark();
@@ -113,7 +113,7 @@ fn built_in_themes_keep_the_official_default_palette_anchors() {
     let claude_dark = Theme::claude_dark();
     let claude_light = Theme::claude_light();
 
-    // Xcode 27 官方深浅色产品图与默认源码主题。
+    // Xcode 27 official color scheme diagram and default source code theme.
     assert_eq!(xcode_dark.colors.editor_background, rgba(0x292a30ff).into());
     assert_eq!(
         xcode_dark.colors.code_syntax_keyword,
@@ -128,7 +128,7 @@ fn built_in_themes_keep_the_official_default_palette_anchors() {
         rgba(0xad3da4ff).into()
     );
 
-    // Fleet 1.48 官方产品图及主题编辑器中 Fleet Dark/Light 的稳定锚点。
+    // Fleet 1.48 official product diagram and the stable anchor points for Fleet Dark/Light in the theme editor.
     assert_eq!(fleet_dark.colors.editor_background, rgba(0x18191bff).into());
     assert_eq!(fleet_dark.colors.chrome_background, rgba(0x090909ff).into());
     assert_eq!(
@@ -148,7 +148,7 @@ fn built_in_themes_keep_the_official_default_palette_anchors() {
         rgba(0x07805fff).into()
     );
 
-    // Obsidian 1.12.7 官方 app.css 的 base 与 code token。
+    // Obsidian 1.12.7 official app.css file, including the base and code sections.
     assert_eq!(
         obsidian_dark.colors.editor_background,
         rgba(0x1e1e1eff).into()
@@ -168,7 +168,7 @@ fn built_in_themes_keep_the_official_default_palette_anchors() {
         rgba(0xd53984ff).into()
     );
 
-    // claude.com 当前官网 CSS 的 theme-main/theme-dark 与 clay 品牌变量。
+    // Claude.com's current official website uses the CSS variables "theme-main" and "theme-dark" along with the Clay brand-related variables.
     assert_eq!(
         claude_dark.colors.editor_background,
         rgba(0x141413ff).into()

@@ -93,13 +93,13 @@ pub fn status_bar_mode_label(
 }
 
 structured_pick_fns! {
-    /// Localized canonical label for Live presentation mode (`实时编辑` / `Live`).
+    /// Localized canonical label for Live presentation mode (English `Live`).
     mode_live => ("实时编辑", "Live"),
-    /// Localized canonical label for Source presentation mode (`源码` / `Source`).
+    /// Localized canonical label for Source presentation mode (English `Source`).
     mode_source => ("源码", "Source"),
-    /// Localized canonical label for Split presentation mode (`分屏` / `Split`).
+    /// Localized canonical label for Split presentation mode (English `Split`).
     mode_split => ("分屏", "Split"),
-    /// Localized canonical label for read-only Preview presentation mode (`预览` / `Preview`).
+    /// Localized canonical label for read-only Preview presentation mode (English `Preview`).
     mode_preview => ("预览", "Preview"),
     // ---- Tabular (CSV / TSV) ----
     /// Localized placeholder for the CSV/TSV row filter input.

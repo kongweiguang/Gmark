@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! 设置页共享下拉框：独占弹层、视口定位、外部点击隔离与按需文本测量缓存。
+//! Shared settings page dropdown: exclusive overlay, viewport positioning, outside-click isolation, and on-demand text measurement caching.
 //!
-//! 关键性能约束：
-//! - 关闭态绝不对所有选项执行 `shape_line`，仅在当前选中项变化时测量单个标签；
-//! - 展开态按 `(font_hash, font_size_bits, options_hash)` 记忆化 `max_label_width`，
-//!   并在展开首帧于渲染阶段完成计算，兼顾零重复排版与首帧精准对齐。
+//! Key performance constraints:
+//! - In the closed state, never `shape_line` all options; only measure the single label when the current selection changes;
+//! - In the expanded state, memoize `max_label_width` by `(font_hash, font_size_bits, options_hash)`,
+//!   computed during the render phase on the first expanded frame, balancing zero repeated shaping with first-frame precise alignment.
 
 use crate::state::SettingsView;
 use gmark_ui::theme::{SurfaceKind, Theme, workbench::ResolvedVisualPreferences};
@@ -14,7 +14,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-/// 单个下拉框的触发器边界及按需文本测量缓存。
+/// Trigger bounds and on-demand text measurement cache for a single dropdown.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SelectMeasurement {
     pub(crate) bounds: Bounds<Pixels>,
@@ -23,7 +23,7 @@ pub(crate) struct SelectMeasurement {
     pub(crate) active_key: Option<(u64, u32)>,
 }
 
-/// 选项保留稳定 slug，避免翻译变化破坏测试与定位。
+/// Options keep a stable slug so translation changes do not break tests and targeting.
 #[derive(Clone)]
 pub(crate) struct SelectOption<T> {
     pub value: T,
@@ -33,7 +33,7 @@ pub(crate) struct SelectOption<T> {
 
 type OnSelect<T> = Rc<dyn Fn(T, &mut SettingsView, &mut Context<SettingsView>)>;
 
-/// 触发器与浮层共用同一帧的主题、窗口上下文与材质偏好。
+/// Trigger and overlay share the same frame's theme, window context, and material preferences.
 pub(crate) struct SelectAppearance<'a> {
     pub theme: &'a Theme,
     pub visual_prefs: ResolvedVisualPreferences,
@@ -77,7 +77,7 @@ fn hash_font_and_labels<T: Hash>(font: &Font, labels: impl Iterator<Item = T>) -
     h.finish()
 }
 
-/// 将触发器测量与浮层分开，避免滚动容器裁剪菜单或点击穿透。
+/// Separates trigger measurement from the overlay, avoiding scroll-container clipping of the menu or click-through.
 pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
     view: &SettingsView,
     id: &'static str,
@@ -418,12 +418,12 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
 }
 
 impl SettingsView {
-    /// 单实例状态避免多个浮层竞争输入与焦点。
+    /// Single-instance state prevents multiple overlays from competing for input and focus.
     pub fn open_select_id(&self) -> Option<&str> {
         self.open_select_id.as_deref()
     }
 
-    /// 相同触发器再次点击时关闭，其余触发器替换当前面板并互斥关闭字体选择器。
+    /// Clicking the same trigger again closes it; other triggers replace the current panel and mutually-exclusively close the font picker.
     pub fn toggle_select(&mut self, id: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.reset_font_picker_state(cx);
         let id = id.into();
@@ -435,7 +435,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// 统一清理瞬态状态，避免换页与取消留下不可见遮罩。
+    /// Unified cleanup of transient state, avoiding invisible leftover masks after page switches or cancellation.
     pub fn close_select(&mut self, cx: &mut Context<Self>) {
         if self.open_select_id.take().is_some() {
             cx.notify();

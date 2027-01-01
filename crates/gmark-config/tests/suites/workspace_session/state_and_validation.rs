@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 会话状态归一化、原子更新、路径身份、v10 递归窗格与损坏数据拒收测试。
+//! Tests for session state normalization, atomic updates, path identity, v10 recursive panes, and corrupted-data rejection.
 
 use std::fs;
 use std::path::PathBuf;
@@ -205,7 +205,7 @@ fn updates_windows_atomically_and_removes_paths_with_active_index_repair() -> Re
     Ok(())
 }
 
-/// 会话过滤必须把 Windows 盘符、设备前缀和 UNC 的同一路径视为同一排除目标。
+/// Session filtering must treat the same path expressed via Windows drive letters, device prefixes, and UNC as the same exclusion target.
 #[cfg(windows)]
 #[test]
 fn without_paths_matches_drive_and_unc_aliases_in_both_directions() {
@@ -233,7 +233,7 @@ fn without_paths_matches_drive_and_unc_aliases_in_both_directions() {
     }
 }
 
-/// Registry 清理使用与会话过滤相同的 Windows 路径身份规则，但保留其它窗口记录。
+/// Registry cleanup uses the same Windows path identity rules as session filtering, but preserves other window records.
 #[cfg(windows)]
 #[test]
 fn remove_paths_matches_drive_and_unc_aliases_in_both_directions() -> Result<()> {
@@ -557,7 +557,7 @@ fn reading_anchor_is_optional_normalized_and_legacy_sessions_keep_pixel_scroll()
     assert_eq!(rendered.code_line, Some(12));
     assert_eq!(rendered.table_row, None);
 
-    // 删除可选字段后模拟旧会话：解码仍成功，像素滚动位置作为回退保留。
+    // Simulate a legacy session with optional fields removed: decoding still succeeds, and the pixel scroll position is preserved as a fallback.
     let file = store.dirs().workspace_session_file();
     let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&file)?)?;
     assert!(remove_key_recursive(&mut json, "reading_anchor"));

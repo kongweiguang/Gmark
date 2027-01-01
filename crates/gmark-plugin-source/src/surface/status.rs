@@ -14,13 +14,13 @@ use super::SourceSurfaceView;
 use super::selection::SourceTextRange;
 
 impl SourceSurfaceView {
-    /// 返回当前视图在共享控制器中的源码字节选区。
+    /// Return the source code byte selection in the shared controller of the current view.
     #[must_use]
     pub fn current_source_selection(&self) -> Option<SourceSelection> {
         Some(self.document.selection())
     }
 
-    /// 将跨插件重建后传入的源码字节选区按当前文档长度安全钳制并同步到视图行状态。
+    /// The source code bytes from the cross-plugin reconstruction are safely constrained according to the current document length and synchronized to the view line status.
     pub fn restore_source_selection(&mut self, selection: SourceSelection, cx: &mut Context<Self>) {
         let doc_len = self.document.len();
         let anchor_offset = selection.anchor.byte_offset.min(doc_len);
@@ -40,7 +40,7 @@ impl SourceSurfaceView {
         cx.notify();
     }
 
-    /// 返回手动指定语言的纯文本未命名文档建议扩展名；自动检测或非纯文本格式返回 `None`。
+    /// It is recommended to use a custom extension for plain-text documents in languages specified manually. For documents with automatic detection or non-plain-text formats, use `None` as the extension.
     #[must_use]
     pub fn suggested_save_extension(&self) -> Option<String> {
         if self.format_id == FormatId::PLAIN_TEXT && self.source_language_manual {
@@ -50,13 +50,13 @@ impl SourceSurfaceView {
         }
     }
 
-    /// 返回崩溃恢复且未绑定磁盘路径的文档是否必须走「另存为」路径。
+    /// Documents that have been restored from a crash state and do not contain any bound disk paths must be saved using the "Save As" option.
     #[must_use]
     pub fn is_recovery_forced_save_as(&self) -> bool {
         self.is_recovered_from_crash() && self.file_path.is_none()
     }
 
-    /// 在崩溃恢复重建时恢复显式指定的源码语法语言；仅对纯文本表面生效，未知名称安全忽略。
+    /// During the crash recovery and reconstruction process, the explicitly specified source code syntax language is restored. This applies only to plain text surfaces; unknown names are ignored for security reasons.
     pub fn restore_manual_source_language(
         &mut self,
         language_name: &str,
@@ -74,12 +74,12 @@ impl SourceSurfaceView {
         true
     }
 
-    /// 在视图被跨插件替换后同步释放所持有租约，避免 GPUI 延后回收期间虚高 `lease_count`。
+    /// After the view is replaced by another plugin, the leased resources will be released accordingly, preventing GPUI from delaying the reclaim process during the `lease_count` period.
     pub fn release_replaced_lease(&mut self) {
         self.document.release_replaced_lease();
     }
 
-    /// 在分屏克隆等内部场景保留源视图的语法语言及手动覆盖标记。
+    /// In internal scenarios such as split pane cloning, the syntax language of the source view and manual overwrite markers should be retained.
     pub(crate) fn copy_source_language_state(
         &mut self,
         language: SourceLanguage,

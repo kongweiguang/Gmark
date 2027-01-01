@@ -101,9 +101,9 @@ impl StructuredDomain {
         self.as_subdomain().has_active_ime_composition(cx)
     }
 
-    /// 返回当前结构化子域是否存在尚未提交到共享文档的行内编辑会话。
+    /// Return whether the current structured subdomain has an inline editing session not yet committed to the shared document.
     ///
-    /// 仅做只读状态探测，不触发自动提交或取消，避免壳层在跨插件切换前误改用户输入。
+    /// Read-only state probe only; does not trigger auto-commit or cancel, avoiding accidental changes to user input before cross-plugin switching.
     #[must_use]
     pub fn has_pending_inline_edit(&self) -> bool {
         self.as_subdomain().has_pending_inline_edit()
@@ -369,8 +369,8 @@ impl StructuredSurfaceView {
             return;
         }
         let previous = self.mode;
-        // 离开 Split 模式时必须取消进行中的分隔线拖拽并注销 Escape 拦截器，
-        // 避免拖拽会话或全局键盘订阅跨模式残留。
+        // When leaving Split mode, cancel any in-progress divider drag and unregister the Escape interceptor,
+        // preventing drag sessions or global keyboard subscriptions from leaking across modes.
         if previous == StructuredViewMode::Split && mode != StructuredViewMode::Split {
             self.split_state.cancel_drag_in(cx);
         }
@@ -491,7 +491,7 @@ impl StructuredSurfaceView {
         }
     }
 
-    /// 取消当前进行中的后台防抖与解析任务，递增原子代次令牌以丢弃过期结果。
+    /// Cancel in-progress background debounce and parse tasks, incrementing the atomic generation token to discard stale results.
     pub(crate) fn cancel_pending_projection(&mut self) {
         self.projection_generation.fetch_add(1, Ordering::AcqRel);
         if let Some(cancel) = self.tabular_cancel.take() {
@@ -501,13 +501,13 @@ impl StructuredSurfaceView {
         self.pending_projection_revision = None;
     }
 
-    /// 标记结构化投影已过期（Source 模式下跳过解析，待切回 Live/Split/Preview 时按需重建）。
+    /// Mark structured projections stale (parsing is skipped in Source mode and rebuilt on demand when switching back to Live/Split/Preview).
     pub(crate) fn mark_projection_dirty(&mut self) {
         self.projection_dirty = true;
         self.cancel_pending_projection();
     }
 
-    /// 在 Live/Split/Preview 模式下安排带防抖的后台解析任务，避免每次按键阻塞 UI 线程。
+    /// Schedule a debounced background parse task in Live/Split/Preview mode, avoiding blocking the UI thread on every keystroke.
     pub(crate) fn schedule_background_projection_rebuild(&mut self, cx: &mut Context<Self>) {
         if self.mode == StructuredViewMode::Source {
             self.mark_projection_dirty();

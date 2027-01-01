@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 设置页外观主题家族合并、点击不改写 `theme_appearance` 与单极性/旧配置兼容回归测试。
+//! Regression tests for settings page appearance theme family merging, clicks not rewriting `theme_appearance`, and single-polarity/legacy config compatibility.
 
 use std::sync::Arc;
 
@@ -48,7 +48,7 @@ async fn selecting_theme_family_preserves_appearance_and_renders_one_card_per_fa
     vcx.simulate_resize(size(px(1100.0), px(760.0)));
     vcx.update(|w, cx| w.draw(cx).clear(cx));
 
-    // 每个内置家族仅渲染 1 张卡片，GMark 排绝对第 1 位并带有默认轻徽标
+    // Each built-in family renders exactly 1 card, with GMark absolutely first and carrying a default light badge
     for fam in [
         "gmark",
         "paper",
@@ -97,7 +97,7 @@ async fn selecting_theme_family_preserves_appearance_and_renders_one_card_per_fa
         "GMark card must sit first on row 1 ahead of Paper"
     );
 
-    // 在 Light 模式下选择单极性 Nord 家族：绝不改写 theme_appearance，且安全停留在 nord-dark
+    // Selecting the single-polarity Nord family in Light mode: never rewrites theme_appearance, and safely stays on nord-dark
     handle
         .update(cx, |view, _w, cx| {
             let nord = view
@@ -119,7 +119,7 @@ async fn selecting_theme_family_preserves_appearance_and_renders_one_card_per_fa
                 WindowAppearance::Light
             ));
 
-            // 切至双极性 Solarized 家族：仍保持 Light，解析到 solarized-light
+            // Switching to the dual-polarity Solarized family: still keeps Light, resolving to solarized-light
             let solarized = view
                 .available_theme_families(cx)
                 .into_iter()
@@ -132,14 +132,14 @@ async fn selecting_theme_family_preserves_appearance_and_renders_one_card_per_fa
                 "solarized-light"
             );
 
-            // 仅切换明暗极性为 Dark：Solarized 自动切换到 solarized-dark
+            // Only switching polarity to Dark: Solarized automatically switches to solarized-dark
             view.mutate_preferences(|p| p.theme_appearance = ThemeAppearance::Dark, cx);
             assert_eq!(
                 cx.global::<ThemeManager>().current_theme_id(),
                 "solarized-dark"
             );
 
-            // 切回原生 GMark 家族（位于第 1 位）：仍保持 Dark，解析到 gmark-dark
+            // Switching back to the native GMark family (in position 1): still keeps Dark, resolving to gmark-dark
             let families = view.available_theme_families(cx);
             assert_eq!(families[0].id, "gmark");
             view.select_theme_family(&families[0], cx);
@@ -148,7 +148,7 @@ async fn selecting_theme_family_preserves_appearance_and_renders_one_card_per_fa
             assert_eq!(view.preferences().custom_theme_id, None);
             assert_eq!(cx.global::<ThemeManager>().current_theme_id(), "gmark-dark");
 
-            // 切回原生 Xcode 家族：仍保持 Dark，清空 custom_theme_id
+            // Switching back to the native Xcode family: still keeps Dark, clearing custom_theme_id
             let xcode = families
                 .into_iter()
                 .find(|f| f.id == "xcode")
@@ -194,7 +194,7 @@ async fn external_theme_manager_switch_syncs_settings_view_and_prevents_rollback
     vcx.simulate_resize(size(px(1100.0), px(760.0)));
     vcx.update(|w, cx| w.draw(cx).clear(cx));
 
-    // 模拟顶栏菜单「视图 → 外观 ▸ 深色」直接更新全局 ThemeManager（同时保留 Solarized 族）。
+    // Simulate the top-bar menu "View -> Appearance > Dark" directly updating the global ThemeManager (while keeping the Solarized family).
     vcx.update(|_w, cx| {
         cx.update_global::<ThemeManager, _>(|manager, _| {
             manager
@@ -204,7 +204,7 @@ async fn external_theme_manager_switch_syncs_settings_view_and_prevents_rollback
     });
     vcx.update(|w, cx| w.draw(cx).clear(cx));
 
-    // 已打开的设置页必须即时同步 theme_appearance 与 custom_theme_id，且修改其他设置不会回滚全窗主题。
+    // The already-open settings page must sync theme_appearance and custom_theme_id instantly, and editing other settings must not roll back the whole-window theme.
     handle
         .update(cx, |view, _w, cx| {
             assert_eq!(view.preferences().theme_appearance, ThemeAppearance::Dark);

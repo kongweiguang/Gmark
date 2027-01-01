@@ -1,14 +1,14 @@
 // @author kongweiguang
 
-//! GMark v2 UI 基础原语回归与行为测试：
-//! - `BoundedLru` O(1) 淘汰与条件弹出
-//! - `SourceLineDecorationCache` >= 512 容量 LRU（消除 >16 行 FIFO 抖动）
-//! - `compute_scale_bits` 复合键一致性（`BUG-046`）
-//! - `TextInput` 失焦 IME 回调拦截（`BUG-023`）与 shaping 缓存命中
-//! - `PagedLayout` O(log N) 命中与锚点缩放
-//! - `PagedTextureCache` 硬字节上限与 stale-first 淘汰（`BUG-008` 设计原语）
-//! - `ZoomPanController` 锚点缩放与边界钳制
-//! - `shared_font_database_or_init` / `shared_system_font_families` 单例缓存
+//! GMark v2 UI basic primitives regression and behavior testing:
+//! - `BoundedLru` O(1) Elimination and Conditional Population
+//! - `SourceLineDecorationCache` >= 512 capacity LRU (eliminates jitter in FIFO exceeding >16 rows)
+//! - `compute_scale_bits` Composite key consistency (`BUG-046`)
+//! - `TextInput` Blur IME callback interception (`BUG-023`) and shaping cache hit
+//! - `PagedLayout` O(log N) hit rate and anchor scaling
+//! - `PagedTextureCache` represents the maximum number of hard bytes allowed, along with the concept of "stale-first elimination" (`BUG-008` is the original design principle).
+//! - `ZoomPanController` Anchor scaling and boundary clamping
+//! - `shared_font_database_or_init` / `shared_system_font_families` Singleton Cache
 
 use gmark_config::VisualAccessibilityPreferences;
 use gmark_ui::{

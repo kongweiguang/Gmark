@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! Controller 的共享状态、保存队列和外部状态迁移。
+//! Shared Controller state, the save queue, and external state transitions.
 
 use super::*;
 
 impl SaveQueue {
-    /// 将新的不可变快照放入唯一的串行保存通道，避免后台保存读取到后续 revision。
+    /// Place a new immutable snapshot into the single serial save channel, so a background save never reads a later revision.
     fn request(&mut self, snapshot: DocumentSaveSnapshot) -> Option<DocumentSaveSnapshot> {
         match self.in_flight.as_ref() {
             Some(in_flight) if in_flight.revision == snapshot.revision => None,
@@ -20,7 +20,7 @@ impl SaveQueue {
         }
     }
 
-    /// 只有当前在途快照完成后才提升 pending，保证错误的完成通知不会改变队列状态。
+    /// Promote pending only after the current in-flight snapshot completes, so a wrong completion notification cannot change queue state.
     fn complete(
         &mut self,
         revision: DocumentRevision,
@@ -42,7 +42,7 @@ impl SaveQueue {
         Ok(next)
     }
 
-    /// 失败只结束当前在途快照；pending 必须由调用方显式重试以避免隐式写盘。
+    /// Failure only ends the current in-flight snapshot; pending must be retried explicitly by the caller to avoid implicit disk writes.
     fn fail(&mut self, revision: DocumentRevision) -> Result<(), ControllerError> {
         if self.in_flight.as_ref().map(|snapshot| snapshot.revision) != Some(revision) {
             return Err(ControllerError::UnexpectedSaveCompletion {
@@ -56,7 +56,7 @@ impl SaveQueue {
 }
 
 impl DocumentController {
-    /// 创建共享 Controller，并把所有跨视图状态初始化为同一正文基线。
+    /// Create the shared Controller and initialize all cross-view state from the same body baseline.
     pub fn new(document_id: DocumentId, session: DocumentSession) -> Self {
         Self {
             document_id,
@@ -101,23 +101,23 @@ impl DocumentController {
             .map(|snapshot| snapshot.revision)
     }
 
-    /// 返回共享文档当前未解外部冲突分类；供状态栏、保存门禁与后续 UI 接线使用。
+    /// Return the shared document's current unresolved external conflict classification; used by the status bar, save gate, and later UI wiring.
     pub fn external_conflict_reason(&self) -> Option<ExternalConflictReason> {
         self.external_conflict
     }
 
-    /// 取出最近一次自动合并前的本地快照；仅首个消费它的视图负责落盘恢复副本。
+    /// Take the local snapshot from before the most recent auto-merge; only the first view consuming it writes the recovery copy to disk.
     pub fn take_external_merge_backup(&mut self) -> Option<DocumentSaveSnapshot> {
         self.external_merge_backup.take()
     }
 
-    /// 捕获同一把 Controller 锁内的正文和保存元数据，使慢速 IO 不依赖可变会话。
+    /// Capture the body and save metadata inside the same Controller lock, so slow IO does not depend on the mutable session.
     pub fn save_snapshot(&self) -> DocumentSaveSnapshot {
         self.session.save_snapshot()
     }
 
-    /// 请求保存最新 revision，并在队列空闲时把快照交给调用方执行 IO。
-    /// 门禁位于共享控制器而非单一视图，任何嵌入入口（Source/命令路由）都不能绕过。
+    /// Request a save of the latest revision and hand the snapshot to the caller for IO when the queue is idle.
+    /// The gate lives in the shared controller rather than a single view, so no embedding entry point (Source/command routing) can bypass it.
     pub fn request_save_snapshot(
         &mut self,
     ) -> Result<Option<DocumentSaveSnapshot>, ControllerError> {
@@ -127,7 +127,7 @@ impl DocumentController {
         Ok(self.save_queue.request(self.session.save_snapshot()))
     }
 
-    /// 登记或解除文档级待恢复输入保存门禁；由共享 Live 恢复注册表保持唯一真值。
+    /// Register or clear the document-level pending-recovery-input save gate; the shared Live recovery registry keeps the single source of truth.
     pub fn set_save_blocked_reason(&mut self, reason: Option<String>) {
         self.save_blocked_reason = reason;
     }
@@ -137,7 +137,7 @@ impl DocumentController {
         self.save_blocked_reason.as_deref()
     }
 
-    /// 原位重绑 Resident 文档格式并结束当前输入组，确保切换前后的撤销步骤不会误合并且保留正文与保存基线。
+    /// Rebind the Resident document format in place and end the current typing group, so undo steps before and after the switch cannot merge incorrectly while body and save baseline are preserved.
     pub fn rebind_resident_format(
         &mut self,
         format_id: gmark_document_core::FormatId,
@@ -147,7 +147,7 @@ impl DocumentController {
         Ok(())
     }
 
-    /// 提交保存结果并更新 dirty/identity 事件；返回已排队的下一份快照供调用方继续写入。
+    /// Commit the save result and update dirty/identity events; return the next queued snapshot so the caller can continue writing.
     pub fn complete_save(
         &mut self,
         revision: DocumentRevision,
@@ -195,7 +195,7 @@ impl DocumentController {
         Ok(promoted)
     }
 
-    /// 结束失败保存并清除在途状态；错误码只由上层状态机消费，不伪造成功事件。
+    /// End the failed save and clear the in-flight state; the error code is consumed only by the upper state machine and no success event is fabricated.
     pub fn fail_save(
         &mut self,
         revision: DocumentRevision,
@@ -205,7 +205,7 @@ impl DocumentController {
         Ok(None)
     }
 
-    /// 在锁内验证外部观察基线，防止无锁 IO 结果覆盖本地新编辑。
+    /// Validate the externally observed baseline inside the lock, so lock-free IO results cannot overwrite newer local edits.
     pub fn validate_external_transition(
         &mut self,
         expected_revision: DocumentRevision,
@@ -219,7 +219,7 @@ impl DocumentController {
         Ok(())
     }
 
-    /// 监听异步结果只校验版本与身份且不广播旧式模态事件；失配时由监听层重试或保守冲突。
+    /// Validate only revision and identity for watcher async results without broadcasting the legacy modal event; on mismatch the watcher layer retries or conservatively conflicts.
     fn validate_watcher_baseline(
         &self,
         expected_revision: DocumentRevision,
@@ -241,7 +241,7 @@ impl DocumentController {
         Ok(())
     }
 
-    /// 重载只绕过 dirty 检查；revision 与身份仍必须和 IO 前观察值一致。
+    /// Reload only bypasses the dirty check; revision and identity must still match the pre-IO observed values.
     fn validate_external_reload_baseline(
         &mut self,
         expected_revision: DocumentRevision,
@@ -264,7 +264,7 @@ impl DocumentController {
         Ok(())
     }
 
-    /// 把已经由 watcher 准备好的 append 原子提交为一个新的干净 revision。
+    /// Atomically commit the append already prepared by the watcher as a new clean revision.
     pub fn accept_external_append(
         &mut self,
         expected_revision: DocumentRevision,
@@ -310,7 +310,7 @@ impl DocumentController {
         Ok(())
     }
 
-    /// 安装已解析的新会话并清理旧视图的 undo/redo 关系，避免跨正文恢复历史。
+    /// Install the resolved new session and clear old views' undo/redo relationships, avoiding history recovery across bodies.
     pub fn reload_prepared_document(
         &mut self,
         expected_revision: DocumentRevision,
@@ -322,7 +322,7 @@ impl DocumentController {
         self.install_prepared_document(prepared, None)
     }
 
-    /// 监听层确认无本地修改后的静默刷新：校验版本/身份并保留选区映射与状态清理事件。
+    /// Silent refresh after the watcher layer confirms no local modifications: validate revision/identity and keep selection mapping and state-cleanup events.
     pub fn install_external_reload(
         &mut self,
         expected_revision: DocumentRevision,
@@ -337,7 +337,7 @@ impl DocumentController {
         self.install_prepared_document(prepared, Some(ExternalSyncResolution::Reloaded))
     }
 
-    /// 仅时间戳或等价内容变化：同步磁盘身份基线，不推进 revision，不清本地 dirty。
+    /// Timestamp-only or equivalent-content change: sync the on-disk identity baseline without advancing revision or clearing local dirty.
     pub fn adopt_external_baseline_identity(
         &mut self,
         expected_revision: DocumentRevision,
@@ -352,7 +352,7 @@ impl DocumentController {
         )
     }
 
-    /// 原子校验监听基线并同步磁盘身份与可选内容摘要，确保两者在同一锁临界区内提交。
+    /// Atomically validate the watcher baseline and sync the disk identity plus optional content digest, committing both within the same lock critical section.
     pub fn adopt_external_baseline_identity_and_digest(
         &mut self,
         expected_revision: DocumentRevision,
@@ -372,8 +372,8 @@ impl DocumentController {
         Ok(())
     }
 
-    /// 本地与磁盘实际字节一致时去除 dirty 与冲突，正文不重写、既有撤销历史保持可用。
-    /// Paged 不支持（避免用可变同源快照消冲突），元数据脏或摘要不一致也拒绝误清。
+    /// When local and disk actual bytes are identical, clear dirty and the conflict without rewriting the body, keeping existing undo history usable.
+    /// Paged is unsupported (to avoid resolving conflicts with a mutable same-source snapshot); metadata dirty or digest mismatch also refuses the incorrect clearing.
     pub fn resolve_external_identical_content(
         &mut self,
         expected_revision: DocumentRevision,
@@ -433,9 +433,9 @@ impl DocumentController {
         Ok(())
     }
 
-    /// 安装安全三方合并结果：编辑永远按当前实际快照的规范 LF 坐标生成并校验，
-    /// 正文变更作为单个可撤销事务，持久化基线改为磁盘文本与原始摘要，使本地保持 dirty
-    /// 且撤销后仍以磁盘为基线而不会立即再次合并。
+    /// Install the safe three-way merge result: edits are always generated and validated against the canonical LF coordinates of the current actual snapshot,
+    /// the body change is a single undoable transaction, and the persisted baseline becomes the disk text and raw digest, so the document stays dirty
+    /// and even after undo remains based on disk without immediately merging again.
     pub fn apply_external_auto_merge(
         &mut self,
         expected_revision: DocumentRevision,
@@ -477,8 +477,8 @@ impl DocumentController {
         })?;
         let normalized_snapshot = normalize_external_text(&raw_text);
         if normalized_snapshot != raw_text {
-            // Resident 快照应为无 BOM 的规范 LF；若不成立则拒绝按归一坐标写入，
-            // 避免把 CRLF/BOM 原始字节与归一偏移混用。
+            // A Resident snapshot should be canonical LF without BOM; if that does not hold, refuse writing in normalized coordinates
+            // to avoid mixing CRLF/BOM raw bytes with normalized offsets.
             return Err(ControllerError::Mutation(
                 "resident snapshot coordinates are not canonical LF".to_owned(),
             ));
@@ -492,7 +492,7 @@ impl DocumentController {
         let transaction = Transaction::new(expected_revision, edits);
         let mutation = build_mutation_map(&transaction, snapshot.as_ref())?;
         let merge_backup = self.session.save_snapshot();
-        // 先在克隆会话上完成全部可失败步骤，确保基线更新失败时不会污染 session、views 或撤销/事件状态。
+        // Perform all fallible steps on a cloned session first, so a baseline update failure cannot pollute session, views, or undo/event state.
         let mut next_session = self.session.clone();
         next_session.break_typing_group();
         let revision = next_session.apply_transaction(&transaction)?;
@@ -555,7 +555,7 @@ impl DocumentController {
         Ok(())
     }
 
-    /// 监听已证明新磁盘内容后更新基线原始摘要；不改变正文/revision/dirty。
+    /// Update the baseline raw digest after the watcher proves the new disk content; body/revision/dirty are unchanged.
     pub fn record_external_baseline_digest(
         &mut self,
         expected_revision: DocumentRevision,
@@ -567,7 +567,7 @@ impl DocumentController {
         Ok(())
     }
 
-    /// 广播监听冲突状态；同一分类重复上报只更新一次，避免监听抖动刷事件。
+    /// Broadcast the watcher conflict state; repeated reports of the same classification only update once, avoiding event spam from watcher jitter.
     pub fn report_external_conflict(&mut self, reason: ExternalConflictReason) -> bool {
         if self.external_conflict == Some(reason) {
             return false;
@@ -594,7 +594,7 @@ impl DocumentController {
         });
     }
 
-    /// 仅供显式确认丢弃本地修改后的重载使用，并继续拒绝读取期间发生的并发变化。
+    /// Only for reloads after explicitly confirming the discard of local modifications; still rejects concurrent changes that happened during the read.
     pub fn reload_prepared_document_after_confirmation(
         &mut self,
         expected_revision: DocumentRevision,
@@ -606,8 +606,8 @@ impl DocumentController {
         self.install_prepared_document(prepared, None)
     }
 
-    /// 统一安装 prepared session，确保所有 view 的选择、历史和事件一起切换；
-    /// 在预算内用行差异把旧选区映射到新正文，其余情况夹取到合法字符边界。
+    /// Install the prepared session uniformly, so all views switch selection, history, and events together;
+    /// within budget, map old selections to the new body via line diff, otherwise clamp them to valid character boundaries.
     fn install_prepared_document(
         &mut self,
         prepared: DocumentSession,
@@ -697,7 +697,7 @@ impl DocumentController {
 }
 
 impl DocumentController {
-    /// 修改共享编码元数据但不制造正文 undo 项，保持保存 revision 与事件可追踪。
+    /// Change shared encoding metadata without creating body undo entries, keeping save revision and events traceable.
     pub fn set_encoding(
         &mut self,
         view_id: DocumentViewInstanceId,
@@ -731,7 +731,7 @@ impl DocumentController {
         Ok(DocumentRevision(self.session.revision()))
     }
 
-    /// 仅在 revision 仍是调用方观察值时确认 discard，避免清掉另一视图刚产生的编辑。
+    /// Confirm discard only when the revision still matches the caller's observed value, avoiding discarding edits just produced by another view.
     pub fn discard_changes(
         &mut self,
         expected_revision: DocumentRevision,
@@ -746,8 +746,8 @@ impl DocumentController {
         }
         let changed = self.session.discard_changes();
         if self.external_conflict.is_some() {
-            // 用户在磁盘已变时丢弃本地修改，本地内容不再可信地代表磁盘基线；
-            // 后续新编辑遇到再次外变时保守进入冲突而不是自动合并。
+            // The user discards local modifications after the disk has changed, so local content no longer reliably represents the disk baseline;
+            // subsequent edits hitting another external change conservatively enter conflict instead of auto-merging.
             self.session.mark_baseline_untrusted();
         }
         if changed {
@@ -773,14 +773,14 @@ impl DocumentController {
         self.views.get(&view_id).map(|view| view.selection)
     }
 
-    /// 注册视图状态，使 selection 与共享正文生命周期解耦。
+    /// Register view state, decoupling selection from the shared body lifecycle.
     pub fn register_view(&mut self, view_id: DocumentViewInstanceId) {
         self.views.entry(view_id).or_insert(ViewRuntimeState {
             selection: SourceSelection::default(),
         });
     }
 
-    /// 关闭输入组所属 view 时清除合并资格，再释放该视图状态。
+    /// When closing the view that owns the typing group, clear merge eligibility before releasing that view's state.
     pub fn close_view(&mut self, view_id: DocumentViewInstanceId) {
         if self
             .active_typing_group
@@ -792,7 +792,7 @@ impl DocumentController {
         self.views.remove(&view_id);
     }
 
-    /// 只有真实 selection 变化才断开输入组，避免无效同步信号切碎撤销历史。
+    /// Only a real selection change breaks the typing group, so no-op sync signals cannot fragment undo history.
     pub fn set_view_selection(
         &mut self,
         view_id: DocumentViewInstanceId,
@@ -817,12 +817,12 @@ impl DocumentController {
         id
     }
 
-    /// 从有限事件日志中取出事件；订阅者使用 sequence 游标而不是 drain 读取。
+    /// Take events from the bounded event log; subscribers read with a sequence cursor instead of drain.
     pub fn drain_events(&mut self) -> impl Iterator<Item = DocumentEvent> + '_ {
         self.events.drain(..)
     }
 
-    /// 为新事件分配唯一序号并限制日志长度，防止长期订阅者拖垮共享文档。
+    /// Assign a unique sequence to each new event and bound the log length, so long-lived subscribers cannot drag down the shared document.
     pub(super) fn emit(&mut self, event: DocumentEvent) {
         self.event_sequence = self.event_sequence.saturating_add(1);
         self.events
@@ -832,7 +832,7 @@ impl DocumentController {
         }
     }
 
-    /// 统一构造外部变更事件，避免外部 watcher 伪造某个 view 的事务身份。
+    /// Construct external change events uniformly, so an external watcher cannot impersonate some view's transaction identity.
     pub(super) fn emit_external_revision(&mut self, revision: DocumentRevision) {
         self.emit(DocumentEvent::RevisionChanged {
             sequence: 0,
@@ -846,7 +846,7 @@ impl DocumentController {
         });
     }
 
-    /// 外部基线失配也进入事件日志，让 UI 和恢复层能统一显示冲突。
+    /// External baseline mismatches also enter the event log, so the UI and recovery layers can surface conflicts uniformly.
     pub(super) fn emit_external_conflict(&mut self, identity: FileIdentity) {
         self.emit(DocumentEvent::ExternalConflict {
             sequence: 0,
@@ -857,8 +857,8 @@ impl DocumentController {
     }
 }
 
-/// 将映射或夹取后的 byte offset 对齐到新快照的 UTF-8 字符边界，避免旧坐标落点
-/// 恰好处于新文本多字节字符内部时导致后续读取/事务拒绝。
+/// Align the mapped or clamped byte offset to a UTF-8 character boundary in the new snapshot, so a legacy coordinate
+/// landing exactly inside a multi-byte character of the new text does not cause later read/transaction rejection.
 pub(super) fn clamp_selection_to_snapshot(
     selection: SourceSelection,
     snapshot: &Arc<dyn gmark_document_core::DocumentSnapshot>,

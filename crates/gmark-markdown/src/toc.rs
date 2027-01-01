@@ -100,7 +100,7 @@ pub fn slugify(title: &str) -> String {
     }
 }
 
-/// 对链接路径片段或 `#锚点` 执行 UTF-8 安全的百分号解码；非法或非 UTF-8 的 `%` 转义原样保留，绝不 panic。
+/// Percent-decode link path fragments or `#anchors` in a UTF-8-safe way; invalid or non-UTF-8 `%` escapes are preserved verbatim and never panic.
 #[must_use]
 pub fn percent_decode_link_component(input: &str) -> Cow<'_, str> {
     if !input.contains('%') {

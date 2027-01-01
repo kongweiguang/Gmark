@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! GPUI 无关的语言识别、折叠、格式化与语义代码高亮。
+//! GPUI handles unrelated language recognition, folding, formatting, and highlighting of semantic code.
 
 #![forbid(unsafe_code)]
 
@@ -80,5 +80,5 @@ pub use syntax_window::{
     build_source_syntax_contexts_with_state,
 };
 
-/// 与旧源码工具层一致的语言标识名称，方便 Wave 2 适配器平滑迁移。
+/// The language identifier remains the same as that of the old source code tools, facilitating a smooth migration for the Wave 2 adapter.
 pub type SourceLanguageId = SourceLanguage;

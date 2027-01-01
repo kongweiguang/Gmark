@@ -98,7 +98,7 @@ impl TypstPreviewView {
         self.worker.set_wanted_pages(wanted);
     }
 
-    /// 无预览时展示明确恢复步骤，并在窄窗保持居中换行。
+    /// When there is no preview, clear steps for restoration are displayed, and the text remains centered on a narrow window with line wrap.
     fn render_empty_state(&self, theme: &Theme, strings: &TypstStrings) -> AnyElement {
         let wb = &theme.colors.workbench;
         let is_error = !self.compiling && !self.diagnostics.is_empty();
@@ -200,7 +200,7 @@ impl TypstPreviewView {
 
 impl Render for TypstPreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // 失焦时自动释放 Space 拖拽态，避免 Alt+Tab 或切到其它窗格/浮层后光标卡死在抓手模式。
+        // When there is a blur, the Space key is automatically released in the drag state, preventing the caret from freezing in the grab mode after switching to other panes/overlays using Alt+Tab.
         if self.pointer.space_held && !self.focus_handle.is_focused(window) {
             self.pointer.space_held = false;
         }

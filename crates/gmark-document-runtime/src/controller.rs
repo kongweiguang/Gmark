@@ -1,11 +1,13 @@
 // @author kongweiguang
 
-//! 共享文档 Controller 与 Registry 的公共契约和共享状态。
+//! Public contract and shared state of the shared-document Controller and Registry.
 //!
-//! 文件、Watcher、Recovery 等 adapter 由应用层提供；本模块只串行化文档命令、保存
-//! 请求和代次校验。因此跨窗口可以共享正文、撤销和保存队列，而每个 DocumentTab 仍
-//! 独占 selection、滚动和活动 ViewMode。具体实现按生命周期、命令、租约和 Registry
-//! 拆到 [`controller`]，避免单个入口文件承载无关的实现细节。
+//! File, Watcher, Recovery and other adapters are provided by the application layer; this module
+//! only serializes document commands, save requests, and generation validation. As a result,
+//! windows can share the body, undo history, and save queue, while each DocumentTab still
+//! exclusively owns selection, scrolling, and the active ViewMode. The concrete implementation is
+//! split by lifecycle, commands, leases, and Registry into [`controller`], so a single entry file
+//! does not carry unrelated implementation details.
 
 // Reason: typed identity/path errors preserve recovery details across lock and transition boundaries; remove when the public error contract is boxed without losing those details.
 #![allow(clippy::result_large_err)]
@@ -34,7 +36,7 @@ use crate::{
     diff_to_source_edits, normalize_external_text,
 };
 
-/// 可写入恢复记录的文档身份。与文件路径解耦，Save As 不会重建正文身份。
+/// Document identity writable into recovery records. Decoupled from the file path, so Save As does not rebuild the body identity.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -62,11 +64,11 @@ impl Default for DocumentId {
 
 pub use gmark_document_core::DocumentViewInstanceId;
 
-/// 调用方生成的事务身份，用于把状态变化事件与原始命令对应起来。
+/// Caller-generated transaction identity, used to correlate state-change events with the original command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TransactionId(pub u64);
 
-/// Controller 的唯一窄写入口。UI/Provider 不直接拿后端实体或写磁盘。
+/// The single narrow write entry point of the Controller. UI/Provider never touch backend entities or write to disk directly.
 #[derive(Clone)]
 pub enum DocumentCommand {
     ApplyTransaction {
@@ -126,27 +128,27 @@ pub enum DocumentCommand {
         expected_identity: FileIdentity,
         prepared: DocumentSession,
     },
-    /// 外部监听确认仅时间戳/同内容重写后同步磁盘身份基线，不推进 revision 或 dirty。
+    /// Sync the on-disk identity baseline after the external watcher confirms a timestamp-only or same-content rewrite, without advancing revision or dirty.
     AdoptExternalBaselineIdentity {
         expected_revision: DocumentRevision,
         expected_identity: FileIdentity,
         backend_identity: gmark_paged_document::FileIdentity,
     },
-    /// 本地未保存内容与磁盘文本一致时解除冲突并回到 clean，保留正文与既有撤销历史。
+    /// Resolve the conflict and return to clean when the unsaved local content matches the disk text, keeping the body and existing undo history.
     ResolveIdenticalExternalContent {
         expected_revision: DocumentRevision,
         expected_identity: FileIdentity,
         backend_identity: gmark_paged_document::FileIdentity,
         disk_digest: gmark_paged_document::FileDigest,
     },
-    /// 无本地修改的外部刷新；校验版本/身份后安装磁盘新会话并尽量映射视图选区。
+    /// External refresh with no local modifications; after validating revision/identity, install the new disk session and map view selections as well as possible.
     InstallExternalReload {
         expected_revision: DocumentRevision,
         expected_identity: FileIdentity,
         prepared: DocumentSession,
     },
-    /// 基于可靠共同基线安全合并：控制器按当前快照坐标自行生成编辑，单个可撤销事务，
-    /// 基线改为磁盘文本与磁盘原始摘要并保留本地 dirty。
+    /// Safe merge based on a reliable common baseline: the controller generates edits itself against current snapshot coordinates as a single undoable transaction,
+    /// the baseline becomes the disk text and raw disk digest, and local dirty is preserved.
     ApplyExternalAutoMerge {
         expected_revision: DocumentRevision,
         expected_identity: FileIdentity,
@@ -155,13 +157,13 @@ pub enum DocumentCommand {
         disk_digest: gmark_paged_document::FileDigest,
         merged_text: String,
     },
-    /// 外部监听已通过身份/内容验证后更新基线原始摘要（追加或格式等价刷新）。
+    /// Update the baseline raw digest after the external watcher passes identity/content validation (append or format-equivalent refresh).
     RecordExternalBaselineDigest {
         expected_revision: DocumentRevision,
         expected_identity: FileIdentity,
         digest: gmark_paged_document::FileDigest,
     },
-    /// 外部监听发现无法自动消解的变更；只设置文档级冲突状态，不弹旧式模态。
+    /// The external watcher found a change that cannot be resolved automatically; only set the document-level conflict state without showing the legacy modal.
     ReportExternalConflict {
         reason: ExternalConflictReason,
     },
@@ -179,7 +181,7 @@ pub enum DocumentCommand {
     DiscardChanges {
         expected_revision: DocumentRevision,
     },
-    /// 合并为“保存最新 revision”；实际 IO 由 Save adapter 在收到事件后执行。
+    /// Coalesced into "save the latest revision"; the actual IO is executed by the Save adapter after receiving the event.
     RequestSave,
     SaveSucceeded {
         revision: DocumentRevision,
@@ -204,7 +206,7 @@ pub enum SaveFailureCode {
     Other,
 }
 
-/// Controller 事件不含正文、路径或外部错误字符串，适合状态栏、恢复和安全诊断订阅。
+/// Controller events carry no body text, paths, or external error strings, making them suitable for status-bar, recovery, and security-diagnostic subscriptions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocumentEvent {
     RevisionChanged {
@@ -242,7 +244,7 @@ pub enum DocumentEvent {
         revision: DocumentRevision,
         identity: FileIdentity,
     },
-    /// 监听层发现的未解冲突：视图只更新状态与停自动保存，不请求弹窗。
+    /// Unresolved conflict detected by the watcher layer: views only update state and stop auto-save, without requesting a modal.
     ExternalSyncConflict {
         sequence: u64,
         document_id: DocumentId,
@@ -250,7 +252,7 @@ pub enum DocumentEvent {
         identity: FileIdentity,
         reason: ExternalConflictReason,
     },
-    /// 外部同步已结束（忽略/同内容解除/静默刷新/自动合并），视图据此清理冲突标志恢复状态。
+    /// External sync has finished (ignored / identical-content resolution / silent refresh / auto-merge); views use this to clear conflict flags and restore state.
     ExternalSyncResolved {
         sequence: u64,
         document_id: DocumentId,
@@ -275,14 +277,14 @@ impl DocumentEvent {
     }
 }
 
-/// 写入器的串行队列。一次在途保存只允许有一个“最新”待保存 revision。
+/// Serial queue for the writer. At most one "latest" pending revision may wait behind the in-flight save.
 #[derive(Clone, Debug, Default)]
 struct SaveQueue {
     in_flight: Option<DocumentSaveSnapshot>,
     pending: Option<DocumentSaveSnapshot>,
 }
 
-/// DocumentSession 的副作用协调器；自身不保存 selection、滚动或投影状态。
+/// Side-effect coordinator of DocumentSession; it does not itself hold selection, scrolling, or projection state.
 pub struct DocumentController {
     document_id: DocumentId,
     session: DocumentSession,
@@ -296,9 +298,9 @@ pub struct DocumentController {
     next_transaction_id: u64,
     /// Document-wide recovery gate shared by Markdown, Source, and controller save requests.
     save_blocked_reason: Option<String>,
-    /// 文档级外部冲突状态由共享 Controller 持有，避免多视图各自丢失/弹窗。
+    /// The document-level external conflict state is held by the shared Controller, so multiple views do not lose it or each raise their own modal.
     external_conflict: Option<ExternalConflictReason>,
-    /// 自动合并前本地快照，供视图写入独立恢复副本以找回合并前版本。
+    /// Local snapshot taken before the auto-merge, so views can write an independent recovery copy of the pre-merge version.
     external_merge_backup: Option<DocumentSaveSnapshot>,
 }
 
@@ -330,13 +332,13 @@ struct ActiveTypingGroup {
 }
 
 impl DocumentController {
-    /// 清除 Controller 与后端的分组资格，确保旧 ID 不能在边界后重接历史。
+    /// Clear grouping eligibility in both the Controller and backend, so old IDs cannot rejoin history after a boundary.
     fn break_typing_group(&mut self) {
         self.active_typing_group = None;
         self.session.break_typing_group();
     }
 
-    /// 压入撤销元数据并维持与后端历史深度一致的有界环，超出时丢弃最旧记录。
+    /// Push undo metadata while maintaining a bounded ring consistent with backend history depth, discarding the oldest record when exceeded.
     fn push_undo_transaction(&mut self, record: TransactionRuntimeRecord) {
         if self.undo_transactions.len() >= MAX_UNDO_TRANSACTIONS {
             let excess = self.undo_transactions.len() - MAX_UNDO_TRANSACTIONS + 1;
@@ -346,7 +348,7 @@ impl DocumentController {
     }
 }
 
-/// 跨窗口共享的文档句柄。锁只覆盖 Controller 状态转换，慢速 IO 由 adapter 在锁外执行。
+/// Document handle shared across windows. The lock covers only Controller state transitions; slow IO is executed by adapters outside the lock.
 #[derive(Clone)]
 pub struct DocumentHandle(Arc<DocumentHandleInner>);
 
@@ -381,14 +383,14 @@ struct DocumentHandleInner {
     shared_extensions: Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
 }
 
-/// 明确表示一个打开视图对共享文档的生命周期租约。句柄 clone 不会延长租约；
-/// 最后一个租约释放时 Registry 才允许移除条目。
+/// Explicitly represents one open view's lifecycle lease on the shared document. Cloning the handle does not extend the lease;
+/// the Registry may only remove the entry when the last lease is released.
 pub struct DocumentLease {
     handle: DocumentHandle,
     released: AtomicBool,
 }
 
-/// 同一规范路径共享；硬链接的不同规范路径不共享，因为原子替换会断开其链接关系。
+/// The same canonical path is shared; distinct canonical paths of hard links are not shared, because atomic replacement breaks their link relationship.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DocumentRegistryKey {
     Untitled(DocumentId),
@@ -409,7 +411,7 @@ pub enum SaveAsReserveOutcome {
     },
 }
 
-/// 应用级 Registry；打开同一文件时返回同一 Handle，而 Tab 仍从自身 ViewState 开始。
+/// Application-level Registry; opening the same file returns the same Handle, while each Tab still starts from its own ViewState.
 pub struct DocumentRegistry {
     inner: Arc<RegistryInner>,
 }
@@ -430,8 +432,8 @@ enum RegistrySlotState {
     Failed(ControllerError),
 }
 
-/// Save As 的目标 key 暂时占用。原子保存失败或 reservation 被丢弃时，目标
-/// key 会自动释放；成功提交后它指向原共享 handle。
+/// Temporary occupation of the Save As target key. If the atomic save fails or the reservation is dropped, the target
+/// key is released automatically; once committed successfully it points to the original shared handle.
 pub struct SaveAsReservation {
     registry: Weak<RegistryInner>,
     target: DocumentRegistryKey,
@@ -452,10 +454,10 @@ pub struct DocumentStateSnapshot {
     pub external_conflict: Option<ExternalConflictReason>,
 }
 
-/// 订阅游标只会读取创建时序号之后的事件；Controller 的 event log 不在
-/// 订阅者之间 drain，因此 snapshot 与首个事件在同一把 mutex 下无丢失窗口。
+/// The subscription cursor only reads events after the sequence at creation; the Controller event log is not
+/// drained among subscribers, so the snapshot and the first event have no loss window under the same mutex.
 pub struct DocumentEventSubscription {
-    /// 弱持文档句柄：订阅可作为 shared_extension 挂回 handle 而不形成强环。
+    /// Weakly held document handle: the subscription can be attached back to the handle as a shared_extension without forming a strong cycle.
     handle: WeakDocumentHandle,
     next_sequence: u64,
 }

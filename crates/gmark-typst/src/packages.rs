@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Typst 标准包目录解析与受限的官方包下载。
+//! Typst standard package directory structure and restricted access to official packages.
 
 use std::collections::HashMap;
 use std::fs;
@@ -107,14 +107,14 @@ fn with_package_lock<T>(spec: &PackageSpec, f: impl FnOnce() -> T) -> T {
         .with_lock(spec, f)
 }
 
-/// 预览使用允许标志，导出使用取消标志；两者共享相同下载检查路径。
+/// The preview mode uses the allow flag, while the export mode uses the cancel flag. Both modes share the same download check path.
 pub(crate) enum PackagePermission {
     Allowed(Arc<AtomicBool>),
     UntilCancelled(Arc<AtomicBool>),
 }
 
 impl PackagePermission {
-    /// 在每个下载阶段读取当前状态，使取消和授权撤回都及时生效。
+    /// Read the current status at each download stage, ensuring that cancellations and authorization revocations take effect promptly.
     fn check(&self) -> PackageResult<()> {
         match self {
             Self::Allowed(value) if !value.load(Ordering::Acquire) => {
@@ -136,7 +136,7 @@ pub(super) struct Packages {
 }
 
 impl Packages {
-    /// 使用与 Typst CLI 一致的目录，以便复用已有包和缓存。
+    /// Use directories that are consistent with the Typst CLI, to reuse existing packages and cache data.
     pub(super) fn system(allow_download: PackagePermission) -> Self {
         Self {
             data: FsPackages::system_data(),
@@ -145,7 +145,7 @@ impl Packages {
         }
     }
 
-    /// 本地包优先；仅显式授权时下载官方 preview 包，失败不写入最终目录。
+    /// Local packages are given priority; only the official preview packages will be downloaded when explicit authorization is required. If the download fails, the package will not be saved in the final directory.
     pub(super) fn obtain(&self, spec: &PackageSpec) -> PackageResult<PathBuf> {
         if let Some(path) = self.find_local(spec)? {
             return Ok(path);
@@ -186,7 +186,7 @@ impl Packages {
         })
     }
 
-    /// 仅在缓存清单或声明的入口缺失时给出移走缓存的恢复建议，普通资源和手工包只报告实际缺失。
+    /// Provide recovery suggestions for removing caches only when the cache list or declared entries are missing. For ordinary resources and manual packages, only actual missing items should be reported.
     pub(super) fn missing_file_message(
         &self,
         spec: &PackageSpec,
@@ -218,11 +218,11 @@ impl Packages {
             format!("Package {spec} file not found: {relative}")
         }
     }
-    /// 排队、下载与发布之间再次检查，撤销设置后不提交新的下载结果。
+    /// Check again between queuing, downloading, and publishing. After undoing the settings, no new download results will be submitted.
     fn check_permission(&self) -> PackageResult<()> {
         self.allow_download.check()
     }
-    /// 相同名称优先使用手工安装包，缓存不会覆盖用户维护的数据目录。
+    /// For packages with the same name, manual installation packages will be used first. The cache will not overwrite the data directories maintained by users.
     fn find_local(&self, spec: &PackageSpec) -> PackageResult<Option<PathBuf>> {
         for packages in [&self.data, &self.cache].into_iter().flatten() {
             if let Some(root) = checked_package_root(packages.path(), spec)? {
@@ -233,7 +233,7 @@ impl Packages {
     }
 }
 
-/// 所有路径都由经过校验的单段组件组成，防止手工构造的包名穿越目录。
+/// All paths are composed of validated individual components, preventing manually constructed package names from traversing the directory.
 fn package_parent(base: &Path, spec: &PackageSpec) -> PackageResult<PathBuf> {
     for value in [spec.namespace.as_str(), spec.name.as_str()] {
         let mut components = Path::new(value).components();
@@ -252,7 +252,7 @@ fn package_parent(base: &Path, spec: &PackageSpec) -> PackageResult<PathBuf> {
     Ok(base.join(spec.namespace.as_str()).join(spec.name.as_str()))
 }
 
-/// 逐层确认目录后再创建子目录，避免跟随已存在的链接写入缓存边界以外。
+/// After confirming the directory structure layer by layer, create sub-directories to avoid writing data beyond the cache boundary along existing links.
 fn prepare_cache_parent(base: &Path, spec: &PackageSpec) -> PackageResult<()> {
     package_parent(base, spec)?;
     fs::create_dir_all(base).map_err(package_io)?;
@@ -280,7 +280,7 @@ fn prepare_cache_parent(base: &Path, spec: &PackageSpec) -> PackageResult<()> {
     }
     Ok(())
 }
-/// 不跟随重解析点检查每级目录，避免 exists 在校验前越过包边界。
+/// Do not follow the re-resolution points to check each level of the directory, to prevent "exists" from crossing the packet boundary before validation.
 fn checked_package_root(base: &Path, spec: &PackageSpec) -> PackageResult<Option<PathBuf>> {
     let parent = package_parent(base, spec)?;
     let paths = [
@@ -304,7 +304,7 @@ fn checked_package_root(base: &Path, spec: &PackageSpec) -> PackageResult<Option
     }
     fs::canonicalize(&paths[3]).map(Some).map_err(package_io)
 }
-/// 统一按 Typst 虚拟路径解析入口，避免安装校验和缓存恢复提示产生分歧。
+/// It is recommended to parse the entry using the Typst virtual path, to avoid conflicts when installing validation and cache restoration processes.
 fn manifest_entry(root: &Path, spec: &PackageSpec) -> PackageResult<typst::syntax::VirtualPath> {
     let path = typst::syntax::VirtualPath::new("typst.toml").map_err(archive_error)?;
     let (path, _) =
@@ -328,7 +328,7 @@ fn manifest_entry(root: &Path, spec: &PackageSpec) -> PackageResult<typst::synta
     entry.realize(root).map_err(archive_error)?;
     Ok(entry)
 }
-/// 安装前验证清单及入口，拒绝残缺包进入永久缓存。
+/// Before installation, verify the list and entry points. Block incomplete packages from entering the permanent cache.
 fn validate_manifest(directory: &Path, spec: &PackageSpec) -> PackageResult<()> {
     let canonical_directory = fs::canonicalize(directory).map_err(archive_error)?;
     let directory = canonical_directory.as_path();
@@ -336,7 +336,7 @@ fn validate_manifest(directory: &Path, spec: &PackageSpec) -> PackageResult<()> 
     resolve_sandboxed_workspace_path_with_meta(directory, &entry).map_err(archive_error)?;
     Ok(())
 }
-/// 控制连接、总耗时与传输大小，避免坏网络长时间占用预览工作线程。
+/// Control the connection, total processing time, and data transfer size. Avoid having poor-quality networks occupy the preview thread for too long.
 fn download(spec: &PackageSpec, allowed: &PackagePermission) -> PackageResult<Vec<u8>> {
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(5))
@@ -370,7 +370,7 @@ fn download(spec: &PackageSpec, allowed: &PackagePermission) -> PackageResult<Ve
     read_download(response, allowed)
 }
 
-/// 读取数据时观察撤销令牌，避免继续接收不再允许的下载。
+/// When reading data, observe the undo token to avoid continuing to receive downloads that are no longer allowed.
 fn read_download(mut response: impl Read, allowed: &PackagePermission) -> PackageResult<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut buffer = [0u8; 16384];
@@ -390,12 +390,12 @@ fn read_download(mut response: impl Read, allowed: &PackagePermission) -> Packag
     }
 }
 
-/// 限制解压总量和条目数，并拒绝链接及异常路径后才发布临时包目录。
+/// Limit the total amount of compressed files and the number of entries. Only after verifying that the links are valid and all paths are normal, should the temporary package directory be published.
 fn unpack(bytes: &[u8], directory: &Path) -> PackageResult<()> {
     unpack_with_limit(bytes, directory, MAX_UNPACKED_BYTES)
 }
 
-/// 包含 tar 扩展头在内的全部解压数据共享总限额。
+/// The total limit for sharing all extracted data, including those with the tar extension header.
 fn unpack_with_limit(bytes: &[u8], directory: &Path, limit: u64) -> PackageResult<()> {
     let decoder = GzDecoder::new(Cursor::new(bytes)).take(limit.saturating_add(1));
     let mut archive = tar::Archive::new(decoder);
@@ -447,15 +447,15 @@ fn unpack_with_limit(bytes: &[u8], directory: &Path, limit: u64) -> PackageResul
     Ok(())
 }
 
-/// 保留底层原因，方便用户修正磁盘或缓存权限。
+/// Retain the underlying reasons, making it easier for users to correct disk or cache permissions.
 fn package_io(error: impl std::fmt::Display) -> PackageError {
     PackageError::Other(Some(eco_format!("package cache: {error}")))
 }
-/// 网络错误与离线设置区分，便于用户恢复后重新编译。
+/// Network errors should be distinguished from offline settings, so that users can recompile the application after restoration.
 fn network_error(error: impl std::fmt::Display) -> PackageError {
     PackageError::NetworkFailed(Some(eco_format!("{error}")))
 }
-/// 归档错误不暴露为成功缓存，重试时可以重新获取。
+/// If an archive error occurs, it will not be marked as a successful cache. It can be reacquired during retrying.
 fn archive_error(error: impl std::fmt::Display) -> PackageError {
     PackageError::MalformedArchive(Some(eco_format!("{error}")))
 }

@@ -147,9 +147,9 @@ impl SourceSurfaceView {
             })
     }
 
-    /// Returns the localized display title derived from the file name or locale-aware `"未命名.<ext>"` / `"Untitled.<ext>"`.
+    /// Returns the localized display title derived from the file name or locale-aware `"Untitled.<ext>"`.
     ///
-    /// 与 `MarkdownView::localized_title` 保持一致附带规范扩展名，使同屏打开多个不同格式的未命名标签（如 CSV 与 TSV）时可直接辨识。
+    /// Keep the file extension consistent with `MarkdownView::localized_title`. This ensures that multiple unnamed files in different formats, such as CSV and TSV, can be recognized easily when displayed on the same screen.
     #[must_use]
     pub fn localized_title(&self, cx: &App) -> SharedString {
         self.file_path
@@ -201,8 +201,9 @@ impl SourceSurfaceView {
         self.explicit_read_only || self.encoding_read_only_locked || self.reloading
     }
 
-    /// Returns the precise reason diff merge must be refused for this view.
-    /// 编码锁定优先于普通只读，壳层据此提示用户先确认编码策略；保存/重载与 IME 也单独区分。
+    /// It returns the exact reason why diff merge must be refused for this view. Code lock is
+    /// prioritized over regular read-only modes. The shell prompts users to confirm the coding
+    /// strategy first. Saving/overloading operations are also distinguished from IME operations.
     #[must_use]
     pub fn edit_block(&self, cx: &App) -> Option<DocumentEditBlock> {
         if self.encoding_read_only_locked {
@@ -215,8 +216,10 @@ impl SourceSurfaceView {
             return Some(DocumentEditBlock::ReadOnly);
         }
         if self.saving || self.document.save_blocked_reason().is_some() {
-            // 与 Markdown 的待恢复门禁保持一致：共享文档存在尚未备份的 Live 输入时
-            // 复用 Saving 拒绝差异合并/覆盖，避免绕过控制器保存门禁改写正文或磁盘。
+            // Keep consistent with the gate that will be restored in Markdown: When there are Live
+            // inputs in shared documents that have not been backed up, reuse the Saving function to
+            // avoid merging/covering differences, thereby preventing the gate from being
+            // overwritten by bypassing the controller. Do not modify the text or the disk.
             return Some(DocumentEditBlock::Saving);
         }
         if self.has_active_ime_composition(cx) {
@@ -247,7 +250,7 @@ impl SourceSurfaceView {
         self.has_external_conflict
     }
 
-    /// 返回当前未解冲突的保守分类，供状态栏/提示与保存门禁区分外删、重叠等。
+    /// Return to the currently unconflicted conservative categories, for use in the status bar/prompts, to distinguish between external deletion, overlap, etc., from saved gate controls.
     #[must_use]
     pub fn external_conflict_reason(
         &self,
@@ -263,7 +266,7 @@ impl SourceSurfaceView {
         cx.notify();
     }
 
-    /// 设置静默监听冲突分类（供共享事件轮询与兄弟视图复制状态）。
+    /// Set the silent watch for conflict classification (used for shared event polling and sibling view replication status).
     pub fn set_external_conflict_reason(
         &mut self,
         reason: Option<gmark_document_runtime::ExternalConflictReason>,
@@ -302,7 +305,7 @@ impl SourceSurfaceView {
     #[must_use]
     pub fn can_detach(&self, cx: &App) -> DetachGuard {
         if self.saving || self.document.save_blocked_reason().is_some() {
-            // 共享文档待恢复输入未清理前禁止关闭/分离，与 Markdown 的关闭门禁一致。
+            // The shared document needs to be restored. It cannot be closed/disolated until the cleanup is completed. This is consistent with the "close gate" function in Markdown.
             return DetachGuard::Saving;
         }
         if self.reloading {
@@ -545,7 +548,7 @@ impl SourceSurfaceView {
     }
 }
 
-/// 返回未命名文档对应的规范文件扩展名，与 `Workbench::default_filename_for_format` 保持一致。
+/// Return the file extension corresponding to the unnamed document. This should be consistent with `Workbench::default_filename_for_format`.
 fn default_extension_for_format(format_id: &FormatId) -> &'static str {
     match format_id.as_str() {
         "markdown" => "md",

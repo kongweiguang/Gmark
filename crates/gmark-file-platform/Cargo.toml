@@ -20,12 +20,12 @@ rustix = { version = "1.1.4", default-features = false, features = ["fs"] }
 tempfile.workspace = true
 
 [lints.rust]
-# 文件系统平台桥需要经审计的原生系统调用，显式声明 unsafe_code = "deny"（而非 workspace 的 forbid）。
+# The file-system platform bridge requires audited native syscalls, so unsafe_code = "deny" is declared explicitly (rather than the workspace's forbid).
 unsafe_code = "deny"
 unused_must_use = "deny"
 
 [lints.clippy]
-# 与根 Cargo.toml 的 [workspace.lints.clippy] 保持一致（Cargo 禁止部分继承 workspace lints）。
+# Kept in sync with [workspace.lints.clippy] in the root Cargo.toml (Cargo forbids partially inheriting workspace lints).
 dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"

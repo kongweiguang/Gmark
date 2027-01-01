@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 偏好的兼容 TOML 编解码与文件边界。
+//! Compatible TOML codec and file boundary for preferences.
 
 use anyhow::{Context as _, Result};
 
@@ -28,12 +28,12 @@ use crate::{
     },
 };
 
-/// 从系统配置目录读取偏好；损坏 TOML 按既有语义回退默认值。
+/// Reads preferences from the system config directory; corrupted TOML falls back to defaults per existing semantics.
 pub fn read_app_preferences() -> Result<AppPreferences> {
     read_app_preferences_with_dirs(&AppDirs::from_system()?)
 }
 
-/// 从显式配置目录读取偏好；损坏 TOML 按既有语义回退默认值。
+/// Reads preferences from an explicit config directory; corrupted TOML falls back to defaults per existing semantics.
 pub fn read_app_preferences_with_dirs(dirs: &AppDirs) -> Result<AppPreferences> {
     dirs.validate_config_root()?;
     let path = dirs.app_config_file();
@@ -52,16 +52,16 @@ pub fn read_app_preferences_with_dirs(dirs: &AppDirs) -> Result<AppPreferences> 
     Ok(preferences_from_toml(&value, DEFAULT_LANGUAGE_ID))
 }
 
-/// 读取或创建系统配置目录中的偏好，使用既有默认语言。
+/// Reads or creates preferences in the system config directory, using the existing default language.
 pub fn load_or_create_app_preferences() -> Result<AppPreferences> {
     let dirs = AppDirs::from_system()?;
     load_or_create_app_preferences_with_dirs(&dirs, DEFAULT_LANGUAGE_ID)
 }
 
-/// 读取或创建显式目录中的偏好，并由宿主提供语言检测后的回退 ID。
+/// Reads or creates preferences in an explicit directory, with the host supplying the detected fallback language ID.
 ///
-/// 遵守 `user-data-storage.md` 契约：当已有 `config.toml` 解析损坏时，仅回退内存默认值，
-/// 绝不回写覆盖用户的损坏原文件，避免丢失用户手工配置。
+/// Honors the `user-data-storage.md` contract: when the existing `config.toml` fails to parse, only fall back to in-memory defaults;
+/// never write back over the user's corrupted original file, to avoid losing hand-written user configuration.
 pub fn load_or_create_app_preferences_with_dirs(
     dirs: &AppDirs,
     fallback_language_id: &str,
@@ -93,12 +93,12 @@ pub fn load_or_create_app_preferences_with_dirs(
     }
 }
 
-/// 将偏好写入系统配置目录。
+/// Writes preferences into the system config directory.
 pub fn save_app_preferences(preferences: &AppPreferences) -> Result<()> {
     save_app_preferences_with_dirs(preferences, &AppDirs::from_system()?)
 }
 
-/// 将偏好原子写入显式配置目录。
+/// Atomically writes preferences into an explicit config directory.
 pub fn save_app_preferences_with_dirs(preferences: &AppPreferences, dirs: &AppDirs) -> Result<()> {
     let path = dirs.app_config_file();
     dirs.ensure_config_parent(&path)?;
@@ -256,7 +256,7 @@ fn preferences_from_toml(value: &toml::Value, fallback_language_id: &str) -> App
     }
 }
 
-/// 独立回退非法或缺失字段，确保旧配置不会意外启用网络访问。
+/// Independently falls back invalid or missing fields, ensuring legacy configs never accidentally enable network access.
 fn typst_from_toml(value: &toml::Value) -> TypstPreferences {
     let defaults = TypstPreferences::default();
     TypstPreferences {
@@ -280,7 +280,7 @@ fn typst_from_toml(value: &toml::Value) -> TypstPreferences {
     }
 }
 
-/// 读取 `[export]` 节，缺失或非法字段各自独立回退默认值以兼容老版本 `config.toml`。
+/// Reads the `[export]` section; missing or invalid fields fall back independently to defaults for compatibility with older `config.toml`.
 fn export_from_toml(value: &toml::Value) -> ExportPreferences {
     let defaults = ExportPreferences::default();
     ExportPreferences {
@@ -294,7 +294,7 @@ fn export_from_toml(value: &toml::Value) -> ExportPreferences {
     }
 }
 
-/// 读取 `[plugins]` 节，仅保留已知可选内置插件的禁用标识，确保核心插件永不被误禁用。
+/// Reads the `[plugins]` section, keeping only disable flags of known optional built-in plugins so core plugins can never be disabled by mistake.
 fn plugins_from_toml(value: &toml::Value) -> crate::PluginPreferences {
     let disabled = value
         .get("plugins")
@@ -312,7 +312,7 @@ fn plugins_from_toml(value: &toml::Value) -> crate::PluginPreferences {
     }
 }
 
-/// 读取 `[default_view_modes]` 节，缺失或非法字段各自独立安全回退以兼容历史配置文件。
+/// Reads the `[default_view_modes]` section; missing or invalid fields fall back independently and safely for compatibility with historical config files.
 fn default_view_modes_from_toml(value: &toml::Value) -> FormatDefaultModes {
     let defaults = FormatDefaultModes::default();
     FormatDefaultModes {
@@ -337,7 +337,7 @@ fn default_view_modes_from_toml(value: &toml::Value) -> FormatDefaultModes {
     }
 }
 
-/// 读取 `[media_display]` 节，缺失或非法字段各自独立回退默认值以保证旧配置兼容。
+/// Reads the `[media_display]` section; missing or invalid fields fall back independently to defaults for legacy config compatibility.
 fn media_display_from_toml(value: &toml::Value) -> MediaDisplayPreferences {
     let defaults = MediaDisplayPreferences::default();
     MediaDisplayPreferences {

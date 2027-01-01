@@ -421,7 +421,7 @@ impl SourceSurfaceView {
             return false;
         };
         let transaction = Transaction::new(DocumentRevision(base_revision), edits);
-        // 在应用事务前按旧坐标计算最小受影响行，避免多段编辑偏移后失效。
+        // Calculate the minimum number of affected rows based on the old coordinates before applying the transaction, to avoid issues caused by multiple segment edits with offset.
         let min_edit_line = transaction
             .edits
             .iter()

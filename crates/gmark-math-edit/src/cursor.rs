@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 源码中的光标。offset 始终是 UTF-8 字符边界。
+/// A cursor in the source. `offset` is always a UTF-8 char boundary.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct MathCursor {
     offset: usize,
@@ -33,7 +33,7 @@ impl MathCursor {
         MathCursor2D::at(document, slot, offset)
     }
 
-    /// 向前移动一个 Unicode 标量值，不跨越源码边界。
+    /// Move forward one Unicode scalar value without crossing source bounds.
     pub fn move_left(&mut self, document: &MathDocument) {
         let source = document.to_latex();
         self.offset = source[..self.offset.min(source.len())]
@@ -42,7 +42,7 @@ impl MathCursor {
             .map_or(0, |(index, _)| index);
     }
 
-    /// 向后移动一个 Unicode 标量值，不跨越源码边界。
+    /// Move backward one Unicode scalar value without crossing source bounds.
     pub fn move_right(&mut self, document: &MathDocument) {
         let source = document.to_latex();
         self.offset = source[self.offset.min(source.len())..]
@@ -51,14 +51,14 @@ impl MathCursor {
             .map_or(source.len(), |character| self.offset + character.len_utf8());
     }
 
-    /// 在光标处插入文本，并将光标放到新文本之后。
+    /// Insert text at the cursor and place the cursor after the new text.
     pub fn insert(&mut self, document: &mut MathDocument, text: &str) -> Result<(), MathEditError> {
         document.replace_latex_range(self.offset..self.offset, text)?;
         self.offset += text.len();
         Ok(())
     }
 
-    /// 删除光标前的一个 Unicode 标量值。
+    /// Delete one Unicode scalar value before the cursor.
     pub fn delete_backward(&mut self, document: &mut MathDocument) -> Result<bool, MathEditError> {
         let source = document.to_latex();
         validate_cursor_offset(&source, self.offset)?;
@@ -70,7 +70,7 @@ impl MathCursor {
         Ok(true)
     }
 
-    /// 删除光标后的一个 Unicode 标量值。
+    /// Delete one Unicode scalar value after the cursor.
     pub fn delete_forward(&mut self, document: &mut MathDocument) -> Result<bool, MathEditError> {
         let source = document.to_latex();
         validate_cursor_offset(&source, self.offset)?;

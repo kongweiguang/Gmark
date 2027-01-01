@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 设置页的 `PaneItemHandle` 宿主契约实现（`SingletonTool { key: "settings" }`）。
+//! `PaneItemHandle` host contract implementation for the settings page (`SingletonTool { key: "settings" }`).
 //!
-//! 关键不变量：
-//! - `format_id() -> FormatId::SETTINGS`，使顶栏文档专属菜单自动隐藏；
-//! - `persistence_policy() -> SingletonTool { key: "settings" }`，自动跳过会话持久化、
-//!   跳过最近关闭标签栈、禁止 Tab 右键拆分；
-//! - `is_dirty() -> false`，即改即生效+防抖自动保存，标签无脏点、可随时关闭。
+//! Key invariants:
+//! - `format_id() -> FormatId::SETTINGS`, so document-specific menus in the top bar are hidden automatically;
+//! - `persistence_policy() -> SingletonTool { key: "settings" }`, automatically skipping session persistence,
+//!   skipping the recently-closed tab stack and forbidding Tab context-menu splitting;
+//! - `is_dirty() -> false`: changes apply instantly plus debounced autosave, so the tab has no dirty dot and can close anytime.
 
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -29,10 +29,10 @@ use crate::hooks::SettingsHostHooks;
 use crate::i18n::SettingsI18n;
 use crate::state::SettingsView;
 
-/// 工作台单实例设置标签页的稳定去重键。
+/// Stable dedup key for the workbench singleton settings tab.
 pub const SETTINGS_SINGLETON_KEY: &str = "settings";
 
-/// `SettingsView` 的防重入 `PaneItemHandle` 封装。
+/// Reentrancy-safe `PaneItemHandle` wrapper for `SettingsView`.
 #[derive(Clone)]
 pub struct SettingsPaneItemHandle {
     item_id: PaneItemId,
@@ -41,7 +41,7 @@ pub struct SettingsPaneItemHandle {
 }
 
 impl SettingsPaneItemHandle {
-    /// 从已创建的 `Entity<SettingsView>` 构造句柄，并缓存 `focus_handle` 以避免在更新期间重入读取实体。
+    /// Builds the handle from an existing `Entity<SettingsView>`, caching `focus_handle` to avoid reentrant entity reads during updates.
     #[must_use]
     pub fn new(view: Entity<SettingsView>, cx: &App) -> Self {
         let (item_id, focus_handle) = {
@@ -55,14 +55,14 @@ impl SettingsPaneItemHandle {
         }
     }
 
-    /// 返回底层 `Entity<SettingsView>`，供测试或宿主同步外部变更（如目录热重载）。
+    /// Returns the underlying `Entity<SettingsView>` for tests or host synchronization of external changes (e.g. directory hot reload).
     #[must_use]
     pub fn view_entity(&self) -> &Entity<SettingsView> {
         &self.view
     }
 }
 
-/// 一步创建 `SettingsView` 并封装为可直接交给 `Workbench::open_or_focus_singleton_item` 的 `AnyPaneItem`。
+/// Creates `SettingsView` in one step and wraps it as an `AnyPaneItem` ready for `Workbench::open_or_focus_singleton_item`.
 pub fn create_settings_pane_item(
     initial_preferences: AppPreferences,
     hooks: SettingsHostHooks,
@@ -147,13 +147,13 @@ impl PaneItemHandle for SettingsPaneItemHandle {
     }
 
     fn can_detach(&self, cx: &App) -> DetachGuard {
-        // 关闭标签/窗格/窗口或跨窗格搬移前先同步刷盘，避免等待实体延后 GC 才落盘。
+        // Synchronously flush before closing the tab/pane/window or moving across panes, avoiding reliance on delayed entity GC for persistence.
         self.view.read(cx).flush_pending_save_on_close();
         DetachGuard::Allowed
     }
 
     fn detach_state(&self, cx: &App) -> DetachedPaneState {
-        // 关闭或卸载设置标签页前同步刷盘，确保 250ms 防抖窗口内或写盘在途期间的最新编辑永不丢失。
+        // Synchronously flush before closing or unloading the settings tab, ensuring the latest edits inside the 250ms debounce window or in-flight writes are never lost.
         self.view.read(cx).flush_pending_save_on_close();
         DetachedPaneState {
             item_id: self.item_id,

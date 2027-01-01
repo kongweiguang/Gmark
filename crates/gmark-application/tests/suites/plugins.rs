@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `DocumentPluginRegistry` 声明式注册、冲突校验与原子回滚单元测试。
+//! `DocumentPluginRegistry` declarative registration, validate, and atomic rollback unit testing.
 
 use std::borrow::Cow;
 use std::error::Error;
@@ -228,7 +228,7 @@ fn rejects_empty_fields_duplicate_ids_and_missing_declarations_atomically() -> T
         })
     );
 
-    // 部分格式合法、第二个格式与内置 MARKDOWN ID 冲突时，整个注册必须原子回滚。
+    // When some formats are valid, but the second format conflicts with the built-in MARKDOWN ID, the entire registration must be rolled back atomically.
     let conflicting_second_format = DocumentPluginDescriptor {
         id: Cow::Borrowed("ext.partial_conflict"),
         display_name: Cow::Borrowed("Partial Conflict"),

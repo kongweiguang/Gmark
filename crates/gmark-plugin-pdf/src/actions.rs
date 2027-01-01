@@ -75,7 +75,7 @@ impl PdfSystemActionPort for StdPdfSystemActionPort {
             if path.is_dir() {
                 command.arg(normalized);
             } else {
-                // `explorer.exe /select,"<path>"` 必须以单一参数传入且不能包含 `\\?\` 前缀或正斜杠。
+                // `explorer.exe /select,"<path>"` must be passed as a single argument and must not contain the `\\?\` prefix or forward slashes.
                 command.raw_arg(format_windows_explorer_select_arg(path));
             }
             command

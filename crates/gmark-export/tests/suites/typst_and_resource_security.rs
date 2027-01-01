@@ -15,7 +15,7 @@ use gmark_export::{
 };
 use uuid::Uuid;
 
-/// 即使启用了下载，未保存和严格沙箱文档也不能因导出而触发包访问。
+/// Even with downloads enabled, unsaved and strictly sandboxed documents must not trigger package access because of export.
 #[test]
 fn typst_export_download_permission_does_not_relax_isolated_documents() {
     let source = "#import \"@preview/gmark-isolation-test:0.0.1\": *";

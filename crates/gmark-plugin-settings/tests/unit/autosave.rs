@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `AutosaveCoordinator` 并发写盘失败重试回归单元测试。
+//! `AutosaveCoordinator` concurrent write-failure retry regression unit tests.
 
 use std::sync::{
     Arc, Mutex,

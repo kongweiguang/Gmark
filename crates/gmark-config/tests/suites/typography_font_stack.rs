@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `EditorFontStack` 与 `ResolvedFontSpec` 的解析、去重、边界截断及通用关键字映射测试。
+//! Tests for `EditorFontStack` and `ResolvedFontSpec` parsing, deduplication, boundary truncation, and generic keyword mapping.
 
 use gmark_config::{EditorFontStack, MAX_EDITOR_FONT_FAMILY_CHARS, ResolvedFontSpec};
 
@@ -70,7 +70,7 @@ fn to_config_string_round_trips_and_clamps() {
         clamped.chars().count() <= MAX_EDITOR_FONT_FAMILY_CHARS,
         "config string must clamp to MAX_EDITOR_FONT_FAMILY_CHARS"
     );
-    // 超出上限的末尾字体必须整项丢弃，不能被从名称中间截断。
+    // Trailing fonts beyond the limit must be dropped as whole entries, never truncated mid-name.
     let parsed_clamped = EditorFontStack::parse(&clamped);
     assert!(parsed_clamped.len() < long_entries.len());
     assert_eq!(
@@ -78,7 +78,7 @@ fn to_config_string_round_trips_and_clamps() {
         &long_entries[..parsed_clamped.len()]
     );
 
-    // 首项本身超过上限时仍须安全截断至 MAX_EDITOR_FONT_FAMILY_CHARS。
+    // When the first entry itself exceeds the limit, it must still be truncated safely to MAX_EDITOR_FONT_FAMILY_CHARS.
     let single_oversized =
         EditorFontStack::from_entries(["X".repeat(MAX_EDITOR_FONT_FAMILY_CHARS + 20)]);
     assert_eq!(

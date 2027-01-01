@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 工作区会话存储集成测试入口，按迁移、状态归一化与并发一致性拆分。
+//! Integration test entry point for workspace session storage, split into migration, state normalization, and concurrency consistency.
 
 #[path = "workspace_session/concurrency.rs"]
 mod concurrency;

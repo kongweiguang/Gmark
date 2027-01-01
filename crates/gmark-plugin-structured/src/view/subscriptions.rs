@@ -26,7 +26,7 @@ pub(super) fn wire_subscriptions(
                     this.document_epoch = this.document_epoch.wrapping_add(1);
                     this.notify_dirty_if_changed(cx);
                     if this.mode == StructuredViewMode::Source {
-                        // Source 模式零解析开销：仅标记投影过期，切回结构化视图时按需构建。
+                        // Source mode incurs zero parse cost: only mark the projection stale, building it on demand when switching back to a structured view.
                         this.mark_projection_dirty();
                     } else if this.last_projected_revision != Some(*revision) {
                         this.schedule_background_projection_rebuild(cx);
@@ -42,8 +42,8 @@ pub(super) fn wire_subscriptions(
                     } else {
                         this.rebuild_projection(cx);
                     }
-                    // 同步 `last_reported_dirty` 与底层文档真实脏状态，避免宿主 `execute_save` 清脏后
-                    // 结构化视图缓存仍停留在 `true` 而吞掉后续编辑的 `DirtyChanged` 通知。
+                    // Synchronize `last_reported_dirty` with the underlying document's real dirty state, avoiding the host's `execute_save` clearing dirtiness while
+                    // the structured view's cached flag stays `true` and swallows `DirtyChanged` notifications for subsequent edits.
                     this.notify_dirty_if_changed(cx);
                     cx.notify();
                 }

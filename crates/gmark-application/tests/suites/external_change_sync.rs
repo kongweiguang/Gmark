@@ -1,8 +1,10 @@
 // @author kongweiguang
 
-//! 外部文件变化重设计第一步的监听层回归：
-//! 无本地修改静默刷新、仅时间戳忽略、两端一致解除冲突、可靠基线三方合并与一次撤销、
-//! 重叠/重复行/外删/结构化保守处理、监听不弹旧式冲突弹窗。
+//! For the first step of redesigning changes in external files, the watch layer needs to be
+//! reverted: no local modifications, silent refresh, timestamp-based ignoring, consistency across
+//! both ends to resolve conflicts, reliable baseline for third-party merges and one-time undo
+//! operations. Overlapping/duplicate rows, deleted data, and structured conservative handling are
+//! also considered. The watch mechanism should not trigger old-style conflict pop-ups.
 
 use std::error::Error;
 use std::fs;
@@ -316,7 +318,7 @@ fn non_overlapping_changes_auto_merge_and_undo_does_not_remerge() -> TestResult 
         }
     )));
 
-    // 一次撤销回到合并前本地内容；再次观察同盘文件不得立刻重合并。
+    // Undoing can return the local content to its original state before merging. However, when observing files in the same directory again, they should not be merged immediately.
     let undo_tx = handle
         .lock()
         .map_err(|error| test_error(error.to_string()))?

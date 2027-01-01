@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 开放文档格式标识、能力模型与可扩展格式注册表。
+//! Open document format identifiers, capability model, and extensible format registry.
 
 use std::borrow::{Borrow, Cow};
 use std::fmt;
@@ -10,7 +10,7 @@ use thiserror::Error;
 
 use crate::{DocumentFormat, DocumentViewId, ViewDescriptor};
 
-/// 开放的文档格式标识；内置格式零分配借用静态字符串，未来动态外部插件可携带自有字符串。
+/// Open document format identifier; built-in formats borrow static strings with zero allocation, while future dynamic external plugins may carry owned strings.
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -31,24 +31,24 @@ impl FormatId {
     pub const OPEN_FAILURE: Self = Self::new("open_failure");
     pub const SETTINGS: Self = Self::new("settings");
 
-    /// 构造内置零分配格式标识；调用方应使用稳定小写蛇形命名以便跨会话持久化。
+    /// Construct a built-in zero-allocation format identifier; callers should use stable lowercase snake_case names for cross-session persistence.
     pub const fn new(id: &'static str) -> Self {
         Self(Cow::Borrowed(id))
     }
 
-    /// 构造由动态外部插件持有的开放格式标识。
+    /// Construct an open format identifier owned by a dynamic external plugin.
     #[must_use]
     pub fn from_owned(id: String) -> Self {
         Self(Cow::Owned(id))
     }
 
-    /// 返回底层稳定字符串标识切片。
+    /// Return the underlying stable string identifier slice.
     #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_ref()
     }
 
-    /// 桥接回既有 `DocumentFormat`；非文本媒体、失败占位、设置工具与未来扩展格式返回 `None`。
+    /// Bridge back to the existing `DocumentFormat`; non-text media, failure placeholders, settings tools, and future extension formats return `None`.
     #[must_use]
     pub fn to_legacy_document_format(&self) -> Option<DocumentFormat> {
         match self.as_str() {
@@ -99,18 +99,18 @@ impl From<String> for FormatId {
     }
 }
 
-/// 文档底层存储形态分类；决定打开路由、分页降级资格与未来容器格式扩展边界。
+/// Classification of the document's underlying storage form; determines open routing, paged-degradation eligibility, and the extension boundary for future container formats.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StorageClass {
-    /// 以文本源码为真值，支持文本解码与大文件分页源码降级。
+    /// Text source is the source of truth; supports text decoding and paged source degradation for large files.
     SourceBacked,
-    /// 只读二进制媒体，不进入文本探测或分页源码后端。
+    /// Read-only binary media; never enters text probing or the paged source backend.
     BinaryReadOnly,
-    /// 预留给未来多部件/归档结构化文档包，不假设单一纯文本流。
+    /// Reserved for future multi-part/archive structured document packages; does not assume a single plain-text stream.
     StructuredBundle,
 }
 
-/// 整文档导出目标能力集合；将 Markdown 与 Typst 等格式的导出目标解耦，避免命令/菜单碰撞。
+/// Capability set of whole-document export targets; decouples export targets across formats such as Markdown and Typst to avoid command/menu collisions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ExportTargetSet {
     pub html: bool,
@@ -122,7 +122,7 @@ pub struct ExportTargetSet {
 }
 
 impl ExportTargetSet {
-    /// 无整文档导出目标。
+    /// No whole-document export targets.
     #[must_use]
     pub const fn none() -> Self {
         Self {
@@ -135,7 +135,7 @@ impl ExportTargetSet {
         }
     }
 
-    /// Markdown 整文档导出目标：HTML / PDF / PNG 图片 / Typst (.typ)。
+    /// Markdown whole-document export targets: HTML / PDF / PNG image / Typst (.typ).
     #[must_use]
     pub const fn markdown() -> Self {
         Self {
@@ -148,7 +148,7 @@ impl ExportTargetSet {
         }
     }
 
-    /// Typst 整文档导出目标：PDF / PNG 图片 / SVG / Markdown (.md)。
+    /// Typst whole-document export targets: PDF / PNG image / SVG / Markdown (.md).
     #[must_use]
     pub const fn typst() -> Self {
         Self {
@@ -161,14 +161,14 @@ impl ExportTargetSet {
         }
     }
 
-    /// 返回是否启用了至少一个整文档导出目标。
+    /// Return whether at least one whole-document export target is enabled.
     #[must_use]
     pub const fn any(self) -> bool {
         self.html || self.pdf || self.image || self.typst || self.svg || self.markdown
     }
 }
 
-/// 声明某文档格式或活动窗格默认暴露的编辑、查询、大纲、导出与分屏能力。
+/// Declare the editing, query, outline, export, and split capabilities exposed by default for a document format or active pane.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DocumentCapabilities {
     pub editable: bool,
@@ -177,15 +177,15 @@ pub struct DocumentCapabilities {
     pub replaceable: bool,
     pub go_to_line: bool,
     pub outline: bool,
-    /// 支持整文档导出总门禁（Markdown 与 Typst 为 `true`，分页降级等场景统一置 `false`）。
+    /// Master gate for whole-document export support (`true` for Markdown and Typst; uniformly `false` in scenarios such as paged degradation).
     pub exportable: bool,
-    /// 格式级整文档导出目标细粒度集合（与 `exportable` 联合判定，区分 Markdown 与 Typst 导出项）。
+    /// Fine-grained per-format set of whole-document export targets (evaluated together with `exportable` to distinguish Markdown and Typst export items).
     pub export_targets: ExportTargetSet,
-    /// 支持导出当前选区（Markdown 全模式、Typst、JSON/JSONL/CSV/TSV、纯文本/源码、SVG Source/Split 为 `true`）。
+    /// Support exporting the current selection (`true` for Markdown in all modes, Typst, JSON/JSONL/CSV/TSV, plain text/source, and SVG Source/Split).
     pub exportable_selection: bool,
-    /// 支持右侧文档导航/检查器/文档信息侧栏（真实文档均为 `true`，设置页与空态/失败页为 `false`）。
+    /// Support the right-side document navigation/inspector/document-info sidebar (`true` for real documents; `false` for settings pages and empty/failure pages).
     pub has_document_sidebar: bool,
-    /// 支持正文复制与全选（文本/Markdown/Typst/结构化/SVG 源码为 `true`，图片/打开失败页/设置页为 `false`）。
+    /// Support body copy and select-all (`true` for text/Markdown/Typst/structured/SVG source; `false` for images/open-failure pages/settings pages).
     pub selectable_text: bool,
     pub can_split_same_document: bool,
     pub supports_view_modes: bool,
@@ -196,43 +196,43 @@ pub struct DocumentCapabilities {
 }
 
 impl DocumentCapabilities {
-    /// 判断是否允许导出为 HTML（需同时满足总门禁与目标集合）。
+    /// Determine whether exporting to HTML is allowed (both the master gate and the target set must permit it).
     #[must_use]
     pub const fn can_export_html(&self) -> bool {
         self.exportable && self.export_targets.html
     }
 
-    /// 判断是否允许导出为 PDF（需同时满足总门禁与目标集合）。
+    /// Determine whether exporting to PDF is allowed (both the master gate and the target set must permit it).
     #[must_use]
     pub const fn can_export_pdf(&self) -> bool {
         self.exportable && self.export_targets.pdf
     }
 
-    /// 判断是否允许导出为 PNG 图片（需同时满足总门禁与目标集合）。
+    /// Determine whether exporting to a PNG image is allowed (both the master gate and the target set must permit it).
     #[must_use]
     pub const fn can_export_image(&self) -> bool {
         self.exportable && self.export_targets.image
     }
 
-    /// 判断是否允许导出为 Typst `.typ` 源码（需同时满足总门禁与目标集合）。
+    /// Determine whether exporting to Typst `.typ` source is allowed (both the master gate and the target set must permit it).
     #[must_use]
     pub const fn can_export_typst(&self) -> bool {
         self.exportable && self.export_targets.typst
     }
 
-    /// 判断是否允许导出为 SVG（需同时满足总门禁与目标集合）。
+    /// Determine whether exporting to SVG is allowed (both the master gate and the target set must permit it).
     #[must_use]
     pub const fn can_export_svg(&self) -> bool {
         self.exportable && self.export_targets.svg
     }
 
-    /// 判断是否允许导出为 Markdown `.md`（需同时满足总门禁与目标集合）。
+    /// Determine whether exporting to Markdown `.md` is allowed (both the master gate and the target set must permit it).
     #[must_use]
     pub const fn can_export_markdown(&self) -> bool {
         self.exportable && self.export_targets.markdown
     }
 
-    /// 只读媒体预设：禁用所有文本编辑与跳转能力，并标记强制只读。
+    /// Read-only media preset: disable all text editing and navigation capabilities and mark as enforced read-only.
     pub const fn read_only_media() -> Self {
         Self {
             editable: false,
@@ -255,7 +255,7 @@ impl DocumentCapabilities {
         }
     }
 
-    /// 只读 PDF 预设：在只读媒体基线上开启查找、大纲、选区导出、文档侧栏、文本选择与同文档分屏。
+    /// Read-only PDF preset: on top of the read-only media baseline, enable find, outline, selection export, document sidebar, text selection, and same-document split.
     pub const fn read_only_pdf() -> Self {
         Self {
             searchable: true,
@@ -268,7 +268,7 @@ impl DocumentCapabilities {
         }
     }
 
-    /// 纯文本源码预设：提供完整源码编辑、查找替换、行跳转、选区导出与同文档分屏。
+    /// Plain text source preset: provide full source editing, find-and-replace, line jumping, selection export, and same-document split.
     pub const fn source_text() -> Self {
         Self {
             editable: true,
@@ -291,9 +291,9 @@ impl DocumentCapabilities {
         }
     }
 
-    /// Markdown 预设：在源码能力基础上开启大纲、整文档与选区导出、多视图模式、拼写检查与折叠。
+    /// Markdown preset: on top of source capabilities, enable outline, whole-document and selection export, multiple view modes, spell checking, and folding.
     ///
-    /// 当前尚未实现 Markdown 文档自动格式化，`supports_formatting` 保持 `false` 避免出现死按钮。
+    /// Automatic formatting for Markdown documents is not yet implemented, so `supports_formatting` stays `false` to avoid dead buttons.
     pub const fn markdown() -> Self {
         Self {
             editable: true,
@@ -316,7 +316,7 @@ impl DocumentCapabilities {
         }
     }
 
-    /// Typst 文档预设：提供源码编辑、大纲、三模式切换与 PDF/PNG/SVG/Markdown 导出能力（不包含 HTML/Typst 导出）。
+    /// Typst document preset: provide source editing, outline, three-mode switching, and PDF/PNG/SVG/Markdown export capabilities (HTML/Typst export not included).
     pub const fn typst_document() -> Self {
         Self {
             editable: true,
@@ -339,7 +339,7 @@ impl DocumentCapabilities {
         }
     }
 
-    /// 结构化文本预设：保留源码编辑、跳转、文档侧栏与选区导出，并开放四模式视图切换。
+    /// Structured text preset: keep source editing, navigation, document sidebar, and selection export, and open four-mode view switching.
     pub const fn structured() -> Self {
         Self {
             editable: true,
@@ -363,17 +363,17 @@ impl DocumentCapabilities {
     }
 }
 
-/// 单个已注册文档格式的完整元数据契约。
+/// Complete metadata contract for a single registered document format.
 ///
-/// `label` 与 `extensions` 统一采用 `Cow<'static, ...>`，既保持内置格式零分配，
-/// 又支持未来动态外部插件在运行时注册自定义格式。
+/// `label` and `extensions` uniformly use `Cow<'static, ...>`, keeping built-in formats zero-allocation
+/// while also supporting future dynamic external plugins registering custom formats at runtime.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FormatDescriptor {
     pub id: FormatId,
     pub label: Cow<'static, str>,
-    /// 全小写且不含前导点号的扩展名集合。
+    /// Set of extensions in all lowercase without leading dots.
     pub extensions: Cow<'static, [Cow<'static, str>]>,
-    /// 同扩展名冲突时的解析优先级，数值高者优先。
+    /// Resolution priority when extensions conflict; higher values win.
     pub priority: i32,
     pub storage_class: StorageClass,
     pub supports_paged_fallback: bool,
@@ -383,7 +383,7 @@ pub struct FormatDescriptor {
     pub legacy_document_format: Option<DocumentFormat>,
 }
 
-/// 格式注册表校验错误；采用领域错误替代静默覆盖或 panic。
+/// Format registry validation error; uses a domain error instead of silent overwriting or panic.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum FormatRegistryError {
     #[error("format id must not be empty")]
@@ -392,26 +392,26 @@ pub enum FormatRegistryError {
     DuplicateId(Cow<'static, str>),
 }
 
-/// 开放文档格式注册表；按格式标识索引并按扩展名优先级解析路径。
+/// Open document format registry; indexed by format identifier and resolves paths by extension priority.
 #[derive(Clone, Debug, Default)]
 pub struct FormatRegistry {
     descriptors: Vec<FormatDescriptor>,
 }
 
 impl FormatRegistry {
-    /// 创建空格式注册表，供测试或定制宿主按需注册格式。
+    /// Create an empty format registry for tests or custom hosts to register formats as needed.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 创建包含 GMark 全量内置格式的默认注册表，涵盖文本、结构化、SVG、只读图片与只读 PDF。
+    /// Create the default registry containing all GMark built-in formats, covering text, structured, SVG, read-only images, and read-only PDF.
     pub fn builtin_default() -> Self {
         Self {
             descriptors: builtin_format_descriptors(),
         }
     }
 
-    /// 注册一个文档格式；拒绝空白标识与重复标识，不静默覆盖既有定义。
+    /// Register a document format; reject blank or duplicate identifiers instead of silently overwriting existing definitions.
     pub fn register(&mut self, descriptor: FormatDescriptor) -> Result<(), FormatRegistryError> {
         if descriptor.id.as_str().trim().is_empty() {
             return Err(FormatRegistryError::EmptyId);
@@ -427,7 +427,7 @@ impl FormatRegistry {
         Ok(())
     }
 
-    /// 按精确 `FormatId`（或字符串切片）查询已注册格式描述。
+    /// Query a registered format descriptor by exact `FormatId` (or string slice).
     pub fn get(&self, id: impl AsRef<str>) -> Option<&FormatDescriptor> {
         let needle = id.as_ref();
         self.descriptors
@@ -435,7 +435,7 @@ impl FormatRegistry {
             .find(|descriptor| descriptor.id.as_str() == needle)
     }
 
-    /// 按扩展名忽略大小写与单个可选前导点号解析格式；多匹配时高 `priority` 胜出，同级保持先注册者。
+    /// Resolve a format by extension, ignoring case and a single optional leading dot; with multiple matches the higher `priority` wins, and ties keep the earlier registration.
     pub fn resolve_by_extension(&self, ext: &str) -> Option<&FormatDescriptor> {
         let trimmed = ext.trim();
         let normalized = trimmed.strip_prefix('.').unwrap_or(trimmed);
@@ -455,13 +455,13 @@ impl FormatRegistry {
         best
     }
 
-    /// 从文件路径提取扩展名并委托 `resolve_by_extension` 解析；无扩展名或非 UTF-8 扩展名返回 `None`。
+    /// Extract the extension from a file path and delegate to `resolve_by_extension`; returns `None` when there is no extension or a non-UTF-8 extension.
     pub fn resolve_by_path(&self, path: &Path) -> Option<&FormatDescriptor> {
         let ext = path.extension()?.to_str()?;
         self.resolve_by_extension(ext)
     }
 
-    /// 按注册顺序返回全部已注册格式描述切片。
+    /// Return a slice of all registered format descriptors in registration order.
     pub fn all(&self) -> &[FormatDescriptor] {
         &self.descriptors
     }
@@ -486,7 +486,7 @@ const IMAGE_EXTS: &[Cow<'static, str>] = &[
 const PDF_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("pdf")];
 const TXT_EXTS: &[Cow<'static, str>] = &[Cow::Borrowed("txt")];
 
-/// 构造 GMark 内置格式描述集合；专业格式统一使用高优先级，纯文本使用低优先级便于扩展覆写。
+/// Construct the GMark built-in format descriptor set; specialized formats uniformly use high priority, while plain text uses low priority so extensions can override it.
 fn builtin_format_descriptors() -> Vec<FormatDescriptor> {
     const BUILTIN_PRIORITY: i32 = 100;
     const FALLBACK_TEXT_PRIORITY: i32 = 0;

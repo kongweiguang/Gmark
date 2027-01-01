@@ -1,14 +1,14 @@
 // @author kongweiguang
 
-//! Kerminal 风格设置页共享排版原语。
+//! Kerminal-style shared layout primitives for the settings page.
 //!
-//! 严格遵循极简扁平原则：
-//! - `settings_page_header`：大标题 + 克制副标题 + 可选右侧页级操作；
-//! - `settings_section_heading`：位于扁平容器上方的分组小标题 + 可选右侧操作；
-//! - `settings_group`：单层圆角 `1px` 细边实色容器，内部行以 `divider` 控制 `1px` 顶部分隔线，
-//!   绝不出现卡片套卡片；
-//! - `settings_row`：可选左侧图标 + 标题 + 说明（`flex_1().min_w(px(0.0))` 防溢出）+ 右侧对齐控件；
-//! - 全部色彩经 `ThemeColors` 与 `WorkbenchThemeTokens::material` 解析，全部 `svg()` 显式 `.text_color(...)`。
+//! Strictly follows the minimal flat principle:
+//! - `settings_page_header`: large title + restrained subtitle + optional right-side page-level actions;
+//! - `settings_section_heading`: small group heading above the flat container + optional right-side actions;
+//! - `settings_group`: single-layer rounded `1px` thin-bordered solid container; inner rows use `divider` for `1px` top separators,
+//!   never cards nested inside cards;
+//! - `settings_row`: optional left icon + title + description (`flex_1().min_w(px(0.0))` to prevent overflow) + right-aligned control;
+//! - All colors resolve via `ThemeColors` and `WorkbenchThemeTokens::material`; all `svg()` calls set `.text_color(...)` explicitly.
 
 use gmark_ui::{
     controls::Switch,
@@ -21,12 +21,12 @@ pub(crate) use crate::ui_controls::{
     stepper_with_presets,
 };
 
-/// 左侧全高导航栏宽度（兼顾中文多文件类型分组标题与紧凑搜索框不裁切）。
+/// Width of the full-height left navigation rail (accommodating multi-file-type group titles and the compact search box without clipping).
 pub(crate) const SETTINGS_NAV_WIDTH: f32 = 224.0;
-/// 右侧表单内容画布最大可读宽度，避免超宽显示器横向拉成稀疏长条。
+/// Maximum readable width of the right-side form content canvas, avoiding sparse stretched rows on ultra-wide displays.
 pub(crate) const SETTINGS_CONTENT_MAX_WIDTH: f32 = 760.0;
 
-/// 统一设置页页头：左侧大标题与一行克制副标题，右侧可选页级操作按钮组。
+/// Unified settings page header: large title with one restrained subtitle line on the left, optional page-level action buttons on the right.
 pub(crate) fn settings_page_header(
     title: impl Into<SharedString>,
     description: Option<SharedString>,
@@ -75,7 +75,7 @@ pub(crate) fn settings_page_header(
         .into_any_element()
 }
 
-/// 分组区块标题行（位于扁平容器或平铺网格上方），清晰切分同页职责块，避免双层卡片。
+/// Group section heading row (above the flat container or tile grid), clearly separating same-page responsibility blocks and avoiding double-layer cards.
 pub(crate) fn settings_section_heading(
     title: impl Into<SharedString>,
     trailing: Option<AnyElement>,
@@ -105,7 +105,7 @@ pub(crate) fn settings_section_heading(
         .into_any_element()
 }
 
-/// 单层圆角 `1px` 细边实色扁平容器，自动在相邻行之间绘制 `1px` 顶部分隔线，绝无卡片套卡片。
+/// Single-layer rounded `1px` thin-bordered solid flat container; automatically draws `1px` top separators between adjacent rows; never cards-in-cards.
 pub(crate) fn settings_group(
     rows: Vec<AnyElement>,
     theme: &Theme,
@@ -138,7 +138,7 @@ pub(crate) fn settings_group(
     container.into_any_element()
 }
 
-/// 标准分组块：`settings_section_heading` + 单层 `settings_group` 组合。
+/// Standard group block: `settings_section_heading` + single-layer `settings_group` combination.
 pub(crate) fn settings_block(
     title: impl Into<SharedString>,
     trailing: Option<AnyElement>,
@@ -157,10 +157,10 @@ pub(crate) fn settings_block(
         .into_any_element()
 }
 
-/// 单层扁平容器内的标准左右设置行。
+/// Standard left-right settings row inside the single-layer flat container.
 ///
-/// - `icon`：可选语义图标，显式应用 `wb.icon`；
-/// - 左侧文本列固定 `flex_1().min_w(px(0.0))` 防止窄窗溢出，右侧控件紧凑对齐。
+/// - `icon`: optional semantic icon, explicitly tinted with `wb.icon`;
+/// - The left text column is fixed at `flex_1().min_w(px(0.0))` to prevent narrow-window overflow; right-side controls align compactly.
 pub(crate) fn settings_row(
     id: impl Into<SharedString>,
     icon: Option<&'static str>,
@@ -230,7 +230,7 @@ pub(crate) fn settings_row(
         .into_any_element()
 }
 
-/// 渲染开关类型的标准设置行（复用 `gmark-ui` 的 `Switch`）。
+/// Renders a switch-type standard settings row (reusing `gmark-ui`'s `Switch`).
 pub(crate) fn settings_switch_row(
     id: &'static str,
     icon: Option<&'static str>,
@@ -260,7 +260,7 @@ pub(crate) struct ChildSwitchState {
     pub disabled: bool,
 }
 
-/// 禁用子开关保留原值，父项恢复后用户仍能找回原来的配置。
+/// A disabled child switch keeps its original value, so users recover their previous configuration once the parent is re-enabled.
 pub(crate) fn settings_child_switch_row(
     id: &'static str,
     icon: Option<&'static str>,
@@ -290,7 +290,7 @@ pub(crate) fn settings_child_switch_row(
         .into_any_element()
 }
 
-/// 渲染克制的无描边浅底纯文字只读信息胶囊（用于固定模式与只读策略说明，避免误以为可点击按钮）。
+/// Renders a restrained borderless light-background text-only read-only info capsule (for fixed-mode and read-only policy notes, avoiding the impression of a clickable button).
 pub(crate) fn settings_readonly_badge(label: impl Into<SharedString>, theme: &Theme) -> AnyElement {
     let wb = &theme.colors.workbench;
     div()

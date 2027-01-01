@@ -215,7 +215,7 @@ impl TabularState {
         }
     }
 
-    /// 应用在后台线程中预构建完成的 `DelimitedIndex` 并重置过期的行内编辑与拖拽会话。
+    /// Apply a `DelimitedIndex` pre-built on a background thread and reset stale inline editing and drag sessions.
     pub(crate) fn apply_rebuilt_index(
         &mut self,
         index: DelimitedIndex,
@@ -232,7 +232,7 @@ impl TabularState {
         self.clamp_selection_to_bounds();
     }
 
-    /// 应用同步或后台重建表格索引时产生的错误信息。
+    /// Apply error information produced during synchronous or background table index rebuilds.
     pub(crate) fn apply_rebuild_error(&mut self, err: String) {
         self.error = Some(err.into());
     }
@@ -482,7 +482,7 @@ pub fn truncate_bounded_delimited_bytes(bytes: &mut Vec<u8>) {
     }
 }
 
-/// 从不可变文档快照按块读取有界 CSV/TSV 字节前缀（可安全运行于后台线程并响应取消）。
+/// Read a bounded CSV/TSV byte prefix in chunks from an immutable document snapshot (safe on background threads, responsive to cancellation).
 pub(crate) fn read_bounded_bytes_from_snapshot(
     snapshot: &dyn DocumentSnapshot,
     cancel: &SearchCancellation,

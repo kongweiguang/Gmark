@@ -46,7 +46,7 @@ impl Render for StructuredSurfaceView {
                 source.flush_pending_pane_events(window, cx);
             });
         }
-        // Source 模式完全跳过投影解析；当后台防抖解析任务已在飞行中时也不在渲染帧里抢跑同步重解析。
+        // Source mode completely skips projection parsing; even when a background debounced parse is in flight, a render frame does not jump ahead with a synchronous reparse.
         if self.mode != StructuredViewMode::Source {
             let current_rev = self.source_surface.read(cx).document().revision();
             let pending_same_rev = self.pending_projection_revision == Some(current_rev)

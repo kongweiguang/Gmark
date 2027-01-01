@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! Phase E 返工专项回归测试：
-//! 1. 直接关闭承载 `SettingsView` 的窗口（`Drop` 路径）在防抖等待窗口内刷盘不丢数据；
-//! 2. 经 `SettingsView` 导入主题/样式后继续修改其他设置不静默回滚，且同步极性；
-//! 3. 外部 `ThemeManager::reload_user_packs()` 热重载后自动刷新 `SettingsView` 色板缓存并反映样式回退。
+//! Phase E rework targeted regression tests:
+//! 1. Directly closing the window hosting `SettingsView` (the `Drop` path) flushes without data loss inside the debounce wait window;
+//! 2. After importing a theme/style via `SettingsView`, further edits of other settings do not silently roll back, and polarity stays in sync;
+//! 3. After an external `ThemeManager::reload_user_packs()` hot reload, `SettingsView` swatch caches refresh automatically and reflect style fallback.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -51,7 +51,7 @@ async fn dropping_settings_window_within_debounce_window_flushes_on_drop(cx: &mu
         .update(cx, |view, window, cx| {
             view.mutate_preferences(|p| p.editor_font_size = 24, cx);
             assert_eq!(view.saved_generation(), 0);
-            // 直接关闭窗口触发 SettingsView::drop，不经过 Workbench::detach_state
+            // Closing the window directly triggers SettingsView::drop, bypassing Workbench::detach_state
             window.remove_window();
         })
         .expect("window should update");
@@ -127,7 +127,7 @@ async fn importing_packs_via_settings_view_does_not_roll_back_on_subsequent_edit
                 .expect("import theme");
             view.import_style_from_path(&style_src, &styles_dir, cx)
                 .expect("import style");
-            // 紧接着修改其他偏好项：不得回滚刚导入的主题、外观极性与样式
+            // Immediately editing other preferences afterwards: must not roll back the just-imported theme, appearance polarity, and style
             view.mutate_preferences(|p| p.editor_font_size = 19, cx);
             assert_eq!(
                 view.preferences().custom_theme_id.as_deref(),
@@ -194,7 +194,7 @@ async fn external_pack_hot_reload_syncs_swatches_and_deleted_style_fallback(
     let handle = cx.add_window(|window, cx| SettingsView::new(initial_prefs, hooks, window, cx));
     cx.run_until_parked();
 
-    // 模拟外部 file_watch 拖入新主题包 + 删除当前外置样式包，并仅调用 ThemeManager::reload_user_packs()
+    // Simulate external file_watch dropping in a new theme pack + deleting the current external style pack, calling only ThemeManager::reload_user_packs()
     let dropped_theme = themes_dir.join("emerald-dark.json");
     std::fs::write(
         &dropped_theme,
@@ -221,7 +221,7 @@ async fn external_pack_hot_reload_syncs_swatches_and_deleted_style_fallback(
     });
     cx.run_until_parked();
 
-    // 1. 新主题色板应自动热刷新，不再退回 Paper Dark 默认强调色
+    // 1. The new theme swatch should hot-refresh automatically, no longer falling back to the Paper Dark default accent
     handle
         .update(cx, |view, _window, cx| {
             let emerald = view
@@ -243,7 +243,7 @@ async fn external_pack_hot_reload_syncs_swatches_and_deleted_style_fallback(
         })
         .expect("window should update");
 
-    // 2. 渲染 Markdown 样式分区，确认回退后的 default 卡片可正常渲染不崩溃
+    // 2. Render the Markdown style section, confirming the fallback default card renders normally without crashing
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.simulate_resize(size(px(960.0), px(680.0)));
     visual.update(|window, cx| window.draw(cx).clear(cx));

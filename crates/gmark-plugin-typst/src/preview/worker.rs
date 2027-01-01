@@ -95,7 +95,7 @@ pub struct TypstWorker {
 }
 
 impl TypstWorker {
-    /// 记录新任务的联网权限；已入队任务保留原始快照。
+    /// Record the network access permissions for new tasks; tasks that have been enqueued will retain their original snapshots.
     pub fn set_allow_package_downloads(&self, allow: bool) {
         self.allow_package_downloads.store(allow, Ordering::Relaxed);
         if !allow {
@@ -118,7 +118,7 @@ impl TypstWorker {
         Self::spawn_with_tagged_events(debounce, move |_, event| emit(event))
     }
 
-    /// 将工作代次附在内部事件上，使 UI 能丢弃队列中同修订号的旧结果。
+    /// Attaching the generation to internal events allows the UI to discard old results with the same revision number in the queue.
     pub(crate) fn spawn_with_tagged_events(
         debounce: Duration,
         emit: impl Fn(u64, TypstWorkerEvent) + Send + 'static,
@@ -153,7 +153,7 @@ impl TypstWorker {
         Duration::from_millis(self.debounce_ms.load(Ordering::Relaxed))
     }
 
-    /// 撤销旧任务的联网权限，避免清空文档后后台编译继续发起请求。
+    /// Undo the network access permissions for the old task, to prevent continuous requests from being initiated after the document is cleared and recompiled in the background.
     pub fn cancel_pending_compile(&self) {
         let mut guard = lock_shared(&self.shared);
         guard.pending_compile = None;
@@ -302,7 +302,7 @@ impl TypstWorker {
         false
     }
 
-    /// 为每次提交分配代次，防止旧网络编译覆盖同一修订号的新策略。
+    /// Assign a generation to each submission to prevent the overwrite of new strategies with the same revision number by previous network compilations.
     fn enqueue_compile(&self, mut job: PendingCompile) {
         let mut guard = lock_shared(&self.shared);
         if guard.shutdown {
@@ -333,7 +333,7 @@ impl TypstWorker {
         self.shared.1.notify_one();
     }
 
-    /// 返回最近任务代次，供异步事件队列过滤过期结果。
+    /// Return the latest generation for filtering expired results in the async event queue.
     pub(crate) fn generation(&self) -> u64 {
         lock_shared(&self.shared).generation
     }
@@ -449,7 +449,7 @@ fn run_worker_loop(
     }
 }
 
-/// 按权限重建会话，并丢弃已被新任务替代或已关闭工作线程的编译结果。
+/// Rebuild the session according to the permissions, and discard the compilation results of work threads that have been replaced by new tasks or have been closed.
 fn execute_compile(
     shared: &Arc<(Mutex<WorkerShared>, Condvar)>,
     shutdown_flag: &AtomicBool,

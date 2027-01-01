@@ -486,7 +486,7 @@ fn recovery_journal_persists_format_id_across_compaction_and_resume() {
         .with_format_id("json_lines");
     assert_eq!(journal.format_id(), Some("json_lines"));
 
-    // 触发超过 256 次编辑以覆盖 write_compacted_base 路径，确认压缩后仍保留 format_id。
+    // Trigger more than 256 edits to cover the write_compacted_base path, confirming format_id survives compaction.
     let mut source = String::new();
     for i in 0..260 {
         source.push_str(&format!("{{\"i\":{i}}}\n"));
@@ -499,7 +499,7 @@ fn recovery_journal_persists_format_id_across_compaction_and_resume() {
     assert_eq!(recovered.format_id.as_deref(), Some("json_lines"));
     assert_eq!(recovered.source, source);
 
-    // resume 后继续写入新编辑，重放依然保留原 format_id。
+    // After resume, new edits are still written and replay keeps the original format_id.
     let mut resumed = ResidentRecoveryJournal::resume(&recovered);
     assert_eq!(resumed.format_id(), Some("json_lines"));
     source.push_str("{\"resumed\":true}\n");
@@ -521,7 +521,7 @@ fn rebind_format_snapshot_handles_clean_dirty_initialized_and_legacy_journals() 
     assert_eq!(journal.format_id(), Some("plain_text"));
     assert_eq!(journal.source_language(), Some("rust"));
 
-    // 1. 干净未初始化 journal：仅更新内存元数据，不在磁盘创建文件。
+    // 1. Clean uninitialized journal: only update in-memory metadata; do not create a file on disk.
     let doc_format = SourceDocument::new("hello").source_format();
     let wrote = journal
         .rebind_format_snapshot(
@@ -541,7 +541,7 @@ fn rebind_format_snapshot_handles_clean_dirty_initialized_and_legacy_journals() 
     assert_eq!(journal.format_id(), Some("typst"));
     assert_eq!(journal.source_language(), None);
 
-    // 2. 脏且未初始化 journal：立刻写出包含新 format_id / source_language 与全量文本的 Base 帧。
+    // 2. Dirty and uninitialized journal: immediately write a Base frame with the new format_id / source_language and full text.
     let wrote_dirty = journal
         .rebind_format_snapshot(
             Some("plain_text".to_owned()),
@@ -566,7 +566,7 @@ fn rebind_format_snapshot_handles_clean_dirty_initialized_and_legacy_journals() 
     assert_eq!(replayed.head_affinity, Some(SourceAffinity::After));
     assert_eq!(frame_counts(journal.path()), (1, 0));
 
-    // 3. 已初始化 journal 且文本未变：原子重写单个 Base 帧，保留选区、affinity 与 view_mode。
+    // 3. Initialized journal with unchanged text: atomically rewrite a single Base frame, preserving selection, affinity, and view_mode.
     let replayed_selection = SourceSelection {
         anchor: SourceAnchor::new(4, SourceAffinity::After),
         head: SourceAnchor::new(1, SourceAffinity::Before),
@@ -598,7 +598,7 @@ fn rebind_format_snapshot_handles_clean_dirty_initialized_and_legacy_journals() 
     assert_eq!(replayed_after.document.selection.range(), 1..4);
     assert!(replayed_after.document.selection.reversed());
 
-    // 4. 写入失败必须保持内存元数据不变且可重试。
+    // 4. A failed write must leave in-memory metadata unchanged and stay retryable.
     let path = journal.path().to_path_buf();
     let valid_bytes = fs::read(&path).unwrap();
     fs::remove_file(&path).unwrap();
@@ -642,7 +642,7 @@ fn rebind_format_snapshot_handles_clean_dirty_initialized_and_legacy_journals() 
     assert_eq!(retried.format_id.as_deref(), Some("json"));
     assert_eq!(retried.source_language.as_deref(), Some("jsonc"));
 
-    // 5. 不含 source_language 的历史 Base 帧反序列化为 None。
+    // 5. A legacy Base frame without source_language deserializes it as None.
     let legacy_path = temporary.path().join("legacy_no_lang.journal");
     fs::write(&legacy_path, legacy_base_frame()).unwrap();
     let legacy = replay_resident_recovery_journal(&legacy_path).unwrap();

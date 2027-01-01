@@ -61,8 +61,11 @@ impl SourceSurfaceView {
             .retain(|line, _| self.row_lines.contains_key(line));
     }
 
-    /// 校验行窗口仍对应当前文档的同一行与原文；修订漂移但原文未变时需由调用方
-    /// 先确认行范围未移动，内容或边界失配则拒绝把本地 diff 写回共享正文。
+    /// The validate window still corresponds to the same line of the current document as the
+    /// original text. When there is a revision drift but the original text remains unchanged, it is
+    /// necessary for the caller to confirm that the line range has not changed. If there is a
+    /// mismatch in content or boundary, the local diff will be rejected from being written back to
+    /// the shared text.
     pub(super) fn row_window_matches_document(
         &self,
         line: usize,
@@ -188,7 +191,7 @@ impl SourceSurfaceView {
         false
     }
 
-    /// 监听层上报静默冲突：保留编辑/焦点/恢复日志，只停该文档自动写盘，不弹旧式模态。
+    /// Watch the layer to report silent conflicts: Keep the edit/focus/resume logs. Only stop automatic writing of this document, without displaying the old-style modal dialog.
     pub fn apply_external_sync_conflict(
         &mut self,
         reason: ExternalConflictReason,
@@ -198,7 +201,7 @@ impl SourceSurfaceView {
         cx.notify();
     }
 
-    /// 监听层完成静默刷新/合并/冲突解除后清理状态并在磁盘已接纳正文时清理旧副本，按类型同步内容与恢复副本。
+    /// After the watch layer completes silent refreshing/merging/resolving conflicts, it clears the status. When the disk has accepted the main content, it deletes the old copies. The content is synchronized according to the type, and the restored copies are also updated accordingly.
     pub fn apply_external_sync_resolution(
         &mut self,
         _revision: DocumentRevision,
@@ -230,10 +233,12 @@ impl SourceSurfaceView {
         cx.notify();
     }
 
-    /// 将自动合并前本地快照异步写成独立可重放恢复日志，避免在 GPUI UI 线程执行创建/fsync。
+    /// Automatically convert the local snapshot before merging into an independent, replayable recovery log. This avoids performing creation/fsync operations on the GPUI UI thread.
     ///
-    /// 使用 `merge_backup_generation` 防护过期写入：若写入完成前备份已被清理或被新备份替代，
-    /// 后台任务立即删除自身生成的孤儿日志文件，不污染 `self.merge_backup_journal`。
+    /// Using `merge_backup_generation` to prevent expired writes: If the backup is deleted or
+    /// replaced by a new backup before the write operation is completed, the background task will
+    /// immediately delete the orphan log files it generated, preventing any contamination of
+    /// `self.merge_backup_journal`.
     fn write_merge_backup_journal(&mut self, cx: &mut Context<Self>) {
         self.clear_merge_backup_journal_async(cx);
         let Some(recovery_dir) = self.recovery_dir.clone() else {
@@ -310,7 +315,7 @@ impl SourceSurfaceView {
         .detach();
     }
 
-    /// 异步清理已保存/丢弃/重载不再需要的合并前恢复副本，避免 UI 线程删文件阻塞。
+    /// Asyncronously clean up the saved/discarded/reloaded recovery copies of merged files that are no longer needed, to avoid blocking the UI thread while deleting files.
     pub(super) fn clear_merge_backup_journal_async(&mut self, cx: &mut Context<Self>) {
         self.merge_backup_generation = self.merge_backup_generation.wrapping_add(1);
         if let Some(path) = self.merge_backup_journal.take() {
@@ -320,7 +325,7 @@ impl SourceSurfaceView {
         }
     }
 
-    /// 同步清理合并前恢复副本（仅用于无 `Context` 的丢弃检查点路径）；同样递增代际以作废在飞写入。
+    /// Sync the cleanup process and restore the copies before merging (only applicable to discard checkpoint paths that do not contain `Context`). Similarly, increment the generation number to invalidate any writes that occurred after the merge.
     pub(super) fn clear_merge_backup_journal(&mut self) {
         self.merge_backup_generation = self.merge_backup_generation.wrapping_add(1);
         if let Some(path) = self.merge_backup_journal.take() {
@@ -328,7 +333,7 @@ impl SourceSurfaceView {
         }
     }
 
-    /// 外部同步后保留/刷新共享恢复副本：脏文档立即入队最新快照，回到干净态则清理日志。
+    /// After external synchronization, retain/refresh the shared recovery copy: dirty documents are immediately added to the latest snapshot. When returning to a clean state, the logs will be cleared.
     fn sync_recovery_after_external_change(&mut self, cx: &mut Context<Self>) {
         if self.recovery_dir.is_none() || self.document.recovery_state().is_discarded() {
             return;
@@ -508,8 +513,10 @@ impl SourceSurfaceView {
         {
             return false;
         }
-        // `deferred_scroll_to_item` 尚未由 `UniformList::prepaint` 消费前，`offset.y` 仍停留在旧位置，
-        // 若此刻触发重平衡会把刚跳到文末的 `source_list_origin` 错误拉回顶部方向。
+        // `deferred_scroll_to_item` has not been consumed by `UniformList::prepaint` yet.
+        // `offset.y` remains in its original position. If a rebalancing occurs now, the error that
+        // was previously moved to the end of the text will be brought back to the top. This will
+        // affect `source_list_origin`, which is currently at the end of the text.
         if self
             .scroll_handle
             .0
@@ -633,7 +640,7 @@ impl SourceSurfaceView {
     }
 }
 
-/// 删除合并前恢复备份文件；已不存在视为幂等成功。
+/// Restore the backup file before merging; if it no longer exists, it is considered an idempotent success.
 fn remove_merge_backup_file(path: &std::path::Path) {
     if let Err(error) = std::fs::remove_file(path)
         && error.kind() != std::io::ErrorKind::NotFound

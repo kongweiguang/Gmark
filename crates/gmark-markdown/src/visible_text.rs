@@ -485,8 +485,8 @@ impl<'a> ProjectionBuilder<'a> {
         self.append(value, source, kind, replaceability);
     }
 
-    /// 使用预计算的 `blocked_html_spans` 做 O(log B) 二分查询（空表时 O(1) 返回 `false`），
-    /// 取代旧实现对每个行内文本节点都复制并小写化整篇文档前缀的 O(N²) 扫描。
+    /// Use the precomputed `blocked_html_spans` for O(log B) binary lookups (O(1) `false` when empty),
+    /// replacing the old O(N^2) scan that copied and lowercased the whole document prefix for every inline text node.
     fn is_inside_blocked_html(&self, source: SourceRange) -> bool {
         if self.blocked_html_spans.is_empty() || source.slice(&self.document.source).is_err() {
             return false;
@@ -551,8 +551,8 @@ const BLOCKED_HTML_TAGS: [&[u8]; 12] = [
     b"style", b"svg", b"video",
 ];
 
-/// 单遍 O(N + E log E) 预计算被禁止 HTML 标签（如 `<script>`、`<style>`）覆盖的字节区间。
-/// 忽略位于代码事件区间内的伪标签，避免代码示例中的 `<script>` 误伤后续正文。
+/// Precompute byte ranges covered by forbidden HTML tags (e.g. `<script>`, `<style>`) in a single O(N + E log E) pass.
+/// Ignore pseudo-tags inside code event ranges so `<script>` in code samples does not poison later body text.
 fn compute_blocked_html_spans(source: &str, events: &[crate::MarkdownEvent]) -> Vec<Range<usize>> {
     let bytes = source.as_bytes();
     if !bytes.contains(&b'<') {

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gmark_export::{ExportTheme, render_pdf, render_pdf_cancellable, render_png};
 
-/// 只比较本次测试新增的配置目录，不清理可能属于其他应用或并行任务的临时数据。
+/// Compare only profile directories added by this test; never clean temp data that may belong to other applications or parallel tasks.
 fn browser_profiles() -> anyhow::Result<HashSet<std::path::PathBuf>> {
     std::fs::read_dir(std::env::temp_dir())?
         .filter_map(Result::ok)
@@ -19,7 +19,7 @@ fn browser_profiles() -> anyhow::Result<HashSet<std::path::PathBuf>> {
         .collect()
 }
 
-/// 真实浏览器加载本机图片后触发取消，覆盖已启动进程的收尾；测试串行运行以隔离目录观察。
+/// Trigger cancellation after a real browser loads a local image, covering teardown of a started process; tests run serially to isolate directory observation.
 #[test]
 #[ignore = "requires an installed browser; run with --test-threads=1"]
 fn installed_browser_cancellation_cleans_profile() -> anyhow::Result<()> {
@@ -63,7 +63,7 @@ fn installed_browser_cancellation_cleans_profile() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 子进程单独设置 CHROME，避免并行测试修改全局环境，并覆盖首选浏览器提前退出后的导出恢复。
+/// Set CHROME per child process so parallel tests never mutate the global environment, and cover export recovery after the preferred browser exits early.
 #[cfg(windows)]
 #[test]
 #[ignore = "requires an installed Chromium-compatible browser"]
@@ -95,7 +95,7 @@ fn installed_browser_recovers_from_early_exit() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 浏览器属于外部依赖，显式运行此测试时必须真正生成 PDF，不能把启动失败视为通过。
+/// The browser is an external dependency: when explicitly run, this test must actually produce a PDF; launch failure cannot count as a pass.
 #[test]
 #[ignore = "requires an installed Chromium-compatible browser"]
 fn installed_browser_exports_pdf() -> anyhow::Result<()> {
@@ -115,7 +115,7 @@ fn installed_browser_exports_pdf() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 短文档不应被固定视口补成长图；长文档仍须完整截取，避免裁白修复截断正文。
+/// Short documents must not be padded into tall images by a fixed viewport; long documents must still be fully captured, so whitespace-trimming fixes cannot truncate body content.
 #[test]
 #[ignore = "requires an installed Chromium-compatible browser"]
 fn installed_browser_exports_png() -> anyhow::Result<()> {

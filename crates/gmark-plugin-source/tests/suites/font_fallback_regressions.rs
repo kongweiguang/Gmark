@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `gmark-plugin-source` 字体回退链解析、布局缓存失效与 `SourceLine` 宿主继承回归测试。
+//! `gmark-plugin-source` font fallback chain parsing, layout cache invalidation, and `SourceLine` host inheritance regression testing.
 
 use crate::common;
 

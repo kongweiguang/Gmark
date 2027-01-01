@@ -11,7 +11,7 @@ impl Theme {
             "Claude Dark",
             WorkbenchThemeTokens::claude_dark(),
             ThemeColorSeed {
-                // 直接映射 claude.com 的 theme-dark 与品牌色变量，锚点为 gray-950/050 和 clay-dark。
+                // The direct mapping of claude.com's theme-dark to the brand color variables involves using gray-950/050 and clay-dark as the anchor points.
                 editor_background: 0x141413ff,
                 source_mode_block_bg: 0x1a1918ff,
                 active_line_bg: 0x26252288,
@@ -70,7 +70,7 @@ impl Theme {
                 scrollbar_thumb: 0x5e5d59b8,
                 cursor: 0xfaf9f5ff,
                 selection: 0xc468494d,
-                // Claude 选区偏陶土红，查找高亮保持金黄色系以形成清晰色相区分。
+                // Claude's selection tends towards a clay red color. It is important to highlight the golden yellow tones to create clear color distinctions.
                 find_match: [0xeab30836, 0xf59e0b66],
                 status_bar_bg: 0x1a1918ff,
                 status_bar_text: 0xb0aea5ff,
@@ -129,7 +129,7 @@ impl Theme {
                 code_input_bg: 0xffffffff,
                 code_input_border: 0xd1cfc5ff,
                 syntax: [
-                    // 压沉浅色羊皮纸上的陶土/鼠尾草语法色，保证对比度达标。
+                    // The pottery/sage-colored ink was applied over the light-colored parchment, ensuring that the contrast levels meet the required standards.
                     0x5e5d59ff, 0xa63a62ff, 0x4f6b34ff, 0xa84424ff, 0x3a618aff, 0x8c4d32ff,
                     0xa63a62ff, 0x476f98ff, 0x30302eff,
                 ],

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 搜索别名与窄窗口视口的真实渲染回归。
+//! Real rendering regressions for search aliases and narrow window viewports.
 use gmark_config::{AppPreferences, ThemeAppearance, ThemePalette};
 use gmark_plugin_settings::{SettingsHostHooks, SettingsSection, SettingsView};
 use gmark_ui::{
@@ -11,7 +11,7 @@ use gmark_ui::{
 use gpui::{TestAppContext, VisualTestContext, px, size};
 use std::sync::Arc;
 
-/// 测试使用固定语言和主题，避免依赖用户当前设置。
+/// Tests use a fixed language and theme, avoiding dependence on the user's current settings.
 fn init_globals(cx: &mut TestAppContext, language_id: &str) {
     cx.update(|cx| {
         I18nManager::init_with_language_id(cx, language_id);
@@ -22,7 +22,7 @@ fn init_globals(cx: &mut TestAppContext, language_id: &str) {
     });
 }
 
-/// 搜索的格式别名与导航标题必须能在命中页面看到真实设置行。
+/// Searched format aliases and navigation titles must show real settings rows on the hit page.
 #[gpui::test]
 async fn search_aliases_and_section_titles_show_matching_rows(cx: &mut TestAppContext) {
     init_globals(cx, "zh-CN");
@@ -91,7 +91,7 @@ async fn search_aliases_and_section_titles_show_matching_rows(cx: &mut TestAppCo
     }
 }
 
-/// 真实宿主提供导入按钮时，窄窗整行仍须被内容视口完整包含。
+/// When the real host provides import buttons, the full row must still be completely contained by the content viewport in narrow windows.
 #[gpui::test]
 async fn general_controls_stay_inside_compact_viewport(cx: &mut TestAppContext) {
     init_globals(cx, "zh-CN");

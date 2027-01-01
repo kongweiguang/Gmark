@@ -27,7 +27,7 @@ fn mature_lru_keeps_recent_hits_and_evicts_the_oldest_page() {
 
 #[cfg(windows)]
 #[test]
-/// 已打开且允许 delete sharing 的 reader 仍必须走原子替换路径，不能因重试改变保存语义。
+/// Readers who have already opened the file and are allowed to delete it still need to follow the atomic replacement path. The saving semantics cannot be changed due to repeated attempts.
 fn shared_source_allows_atomic_replacement_while_open() {
     use std::io::Write;
 
@@ -53,7 +53,7 @@ fn shared_source_allows_atomic_replacement_while_open() {
 
 #[cfg(windows)]
 #[test]
-/// 退避期间释放禁止 delete sharing 的句柄后，摘要未变应允许下一次原子尝试。
+/// After releasing the handle that is prohibited from being shared during the retreat period, the summary remains unchanged, allowing for the next atomic attempt.
 fn windows_replace_retries_after_sharing_lock_is_released() {
     use std::fs::OpenOptions;
     use std::io::Write;
@@ -103,7 +103,7 @@ fn windows_replace_retries_after_sharing_lock_is_released() {
 
 #[cfg(windows)]
 #[test]
-/// 持续禁止 delete sharing 时必须保留原文，并由 TempPath 清理未提交的暂存文件。
+/// When the deletion and sharing of files are permanently prohibited, it is necessary to keep the original file names. The TempPath will then be used to clean up any unsubmitted temporary files.
 fn windows_persist_gives_up_on_permanent_sharing_lock() {
     use std::fs::OpenOptions;
     use std::io::Write;
@@ -147,7 +147,7 @@ fn windows_persist_gives_up_on_permanent_sharing_lock() {
 
 #[cfg(windows)]
 #[test]
-/// 首次瞬态错误后若目标身份变化，必须在下一次 ReplaceFile 前停止，保留外部内容。
+/// If the target identity changes after a first transient error, it is necessary to stop the process before attempting to perform another ReplaceFile operation. The external content should be retained in its original state.
 fn windows_replace_retry_refuses_a_changed_destination() {
     use std::io::Write;
 
@@ -196,7 +196,7 @@ fn windows_replace_retry_refuses_a_changed_destination() {
 
 #[cfg(windows)]
 #[test]
-/// 替换系统调用返回不确定错误时，即使取消同时到达也必须保留冲突刷新信号。
+/// When replacing the system call returns an uncertain error, even if cancellation occurs simultaneously, the conflict refresh signal must be retained.
 fn windows_replace_preserves_uncertain_error_after_cancellation() {
     use std::io::Write;
 
@@ -243,7 +243,7 @@ fn windows_replace_preserves_uncertain_error_after_cancellation() {
 
 #[cfg(windows)]
 #[test]
-/// 即使 1175 持续出现，也只能执行初次尝试加三次有界重试。
+/// Even if 1175 continues to appear, only the first attempt and three bounded retries will be performed.
 fn windows_replace_retry_has_a_fixed_attempt_budget() {
     use std::io::Write;
 
@@ -299,7 +299,7 @@ fn windows_replace_retry_has_a_fixed_attempt_budget() {
 
 #[cfg(windows)]
 #[test]
-/// 退避中取消必须阻止第二次替换，保留原目标并让暂存路径正常清理。
+/// During the retreat, the cancel operation must prevent the second replacement. The original target should be retained, and the temporary storage path should be cleaned up properly.
 fn windows_replace_cancellation_keeps_original_and_cleans_temporary() {
     use std::io::Write;
 
@@ -345,7 +345,7 @@ fn windows_replace_cancellation_keeps_original_and_cleans_temporary() {
 
 #[cfg(windows)]
 #[test]
-/// 替换前已取消时应返回领域取消结果，且不得让暂存文件遗留在磁盘。
+/// When the cancel operation is performed before replacement, the cancel result of the domain should be returned. Additionally, no temporary files should remain on the disk.
 fn windows_persist_cancelled_before_replace_keeps_original_and_cleans_temporary() {
     use std::io::Write;
 
@@ -371,11 +371,11 @@ fn windows_persist_cancelled_before_replace_keeps_original_and_cleans_temporary(
 
 #[cfg(windows)]
 #[test]
-/// 每次退避及预算耗尽时都要识别同长度、同 mtime、同 FileId 的原位改写，避免覆盖外部内容。
+/// On every backoff step and when the retry budget is exhausted, detect in-place rewrites with the same length, mtime, and FileId to avoid overwriting external content.
 fn windows_replace_retry_refuses_same_identity_content_rewrite() {
     use std::io::Write;
 
-    // 在每次失败后分别触发改写，覆盖三次退避复核及最后的预算耗尽复核。
+    // Each time it fails, an overwrite is triggered. There are three retries, followed by a review when the budget runs out.
     for rewrite_on_attempt in 1..=4 {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("source.txt");

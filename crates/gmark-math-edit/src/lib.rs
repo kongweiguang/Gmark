@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 无 UI 依赖的、保真 LaTeX 公式编辑领域模型。
+//! A UI-free, faithful domain model for LaTeX formula editing.
 //!
-//! 这里的 AST 不是 LaTeX 合法性的裁决器。它仅在语义可以确定时提升节点；其余
-//! 输入保留为 [`MathNode::Opaque`]，因此编辑器可在用户尚未完成输入时安全往返源码。
+//! The AST here is not an arbiter of LaTeX validity. It promotes nodes only when semantics are certain; everything
+//! else stays as [`MathNode::Opaque`], so the editor can round-trip source safely while the user is still mid-input.
 
 use std::{error::Error, fmt, ops::Range};
 
@@ -70,7 +70,7 @@ pub const MATH_SYMBOL_PALETTE_KEYS: [&str; 40] = [
 /// Compatibility alias for hosts that call the stateful runner a session.
 pub type MathEditSession = MathEditor;
 
-/// 领域编辑错误。
+/// Domain editing errors.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MathEditError {
     InvalidRange { range: Range<usize>, len: usize },

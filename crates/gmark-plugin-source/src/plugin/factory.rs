@@ -142,7 +142,7 @@ impl DocumentPluginFactory for SourcePluginFactory {
         *format == FormatId::PLAIN_TEXT
     }
 
-    /// 跨插件切换至纯文本表面时直接复用既有共享租约，保留撤销栈、脏状态与恢复线程。
+    /// When switching between plugins to a plain text interface, the existing shared leases can be directly reused. The undo stack, dirty states, and recovery threads are retained.
     fn create_item_from_shared_lease(
         &self,
         open: DocumentOpenRequest,

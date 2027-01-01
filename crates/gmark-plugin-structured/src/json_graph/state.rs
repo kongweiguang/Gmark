@@ -56,14 +56,14 @@ impl ProjectionCancellation for NeverCancelled {
     }
 }
 
-/// 后台或同步构建 JSON Graph 投影的统一结果，避免主线程与工作线程重复维护状态转换逻辑。
+/// Unified result of building a JSON Graph projection in the background or synchronously, avoiding duplicated state-transition logic between main and worker threads.
 pub(crate) enum JsonGraphBuildOutcome {
     Empty,
     Ready(Arc<JsonGraphSnapshot>),
     Error(ProjectionError),
 }
 
-/// 基于不可变快照构建 JSON Graph 投影，可安全在后台线程池中执行并响应取消信号。
+/// Build a JSON Graph projection from an immutable snapshot; safe to execute in background thread pools and responsive to cancellation signals.
 pub(crate) fn build_json_graph_outcome(
     document: &dyn DocumentSnapshot,
     focused_roots: &JsonFocusedRoots,
@@ -262,7 +262,7 @@ impl JsonGraphState {
         self.apply_build_outcome(generation, outcome);
     }
 
-    /// 应用同步或后台解析产生的投影结果；被取消的错误不覆盖现有视图状态。
+    /// Apply a projection result produced synchronously or in the background; cancellation errors do not overwrite existing view state.
     pub(crate) fn apply_build_outcome(&mut self, generation: u64, outcome: JsonGraphBuildOutcome) {
         self.generation = generation;
         match outcome {
@@ -391,10 +391,10 @@ impl JsonGraphState {
         self.apply_anchored_zoom(next_zoom, anchor_x, anchor_y);
     }
 
-    /// 按给定倍率围绕视口内锚点 `(anchor_x, anchor_y)` 缩放画布，用于触摸板双指捏合等连续缩放手势。
+    /// Scale the canvas by the given factor around the in-viewport anchor `(anchor_x, anchor_y)`, for continuous zoom gestures such as touchpad two-finger pinch.
     ///
-    /// 按倍率缩放与 DirectManipulation / macOS `PinchEvent.delta` 的比例语义 1:1 对应，
-    /// 在不同缩放层级下都能保持稳定的手势跟手度，避免固定步长加减在高倍率过慢或低倍率跳变。
+    /// Factor scaling corresponds 1:1 with the ratio semantics of DirectManipulation / macOS `PinchEvent.delta`,
+    /// maintaining stable gesture tracking at every zoom level, avoiding fixed-step addition being too slow at high magnification or jumping at low magnification.
     pub fn zoom_by_factor_around_point(
         &mut self,
         factor: f32,
@@ -490,7 +490,7 @@ impl JsonGraphState {
             || self.edit_input.read(cx).has_ime_composition()
     }
 
-    /// 使用 `HashSet` 在 O(1) 时间内判断 `item_id` 是否命中当前筛选词（并返回是否为激活项）。
+    /// Use a `HashSet` to determine in O(1) whether `item_id` matches the current filter term (also returning whether it is the active item).
     #[must_use]
     pub fn match_highlight(&self, item_id: &JsonGraphItemId) -> Option<bool> {
         if !self.match_ids.contains(item_id) {

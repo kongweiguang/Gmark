@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 导出偏好设置、Typst 默认视图模式与 Typst 插件本地化回归测试。
+//! Regression tests for export preferences, Typst default view mode, and Typst plugin localization.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -88,7 +88,7 @@ async fn export_settings_render_search_apply_and_persist(cx: &mut TestAppContext
         );
     }
 
-    // 搜索关键词命中 MarkdownMedia 且对应控件实际渲染出来。
+    // The search keyword hits MarkdownMedia and the corresponding control actually renders.
     for (query, expected_selector) in [
         ("导出配色", "row-settings-export-follow-theme"),
         ("export theme", "row-settings-export-follow-theme"),
@@ -116,7 +116,7 @@ async fn export_settings_render_search_apply_and_persist(cx: &mut TestAppContext
         );
     }
 
-    // 修改导出偏好后立即同步并合并防抖落盘。
+    // Editing export preferences syncs immediately and coalesces into the debounced persist.
     handle
         .update(&mut visual, |view, _, cx| {
             view.clear_search(cx);
@@ -185,7 +185,7 @@ async fn typst_default_mode_and_plugin_display_render_and_search_cleanly(cx: &mu
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.simulate_resize(size(px(1100.0), px(900.0)));
 
-    // 1. FilesAndModes 中的 Typst 默认模式下拉仅包含 split / source / preview，不包含 live。
+    // 1. The Typst default mode dropdown in FilesAndModes contains only split / source / preview, never live.
     handle
         .update(&mut visual, |view, _, cx| {
             view.select_section(SettingsSection::FilesAndModes, cx);
@@ -212,7 +212,7 @@ async fn typst_default_mode_and_plugin_display_render_and_search_cleanly(cx: &mu
         "Typst dropdown must not offer 'live' mode"
     );
 
-    // 验证 set_format_default_mode 支持 "typst" / "typ" 并对 "live" 安全回退至 "split"。
+    // Verify set_format_default_mode supports "typst" / "typ" and safely falls back to "split" for "live".
     handle
         .update(&mut visual, |view, _, cx| {
             view.set_format_default_mode("typst", "preview", cx);
@@ -222,7 +222,7 @@ async fn typst_default_mode_and_plugin_display_render_and_search_cleanly(cx: &mu
         })
         .expect("verify set_format_default_mode for typst");
 
-    // 2. 搜索 Typst 同时命中 FilesAndModes、Plugins 与 MarkdownMedia（导出引擎）。
+    // 2. Searching Typst hits FilesAndModes, Plugins, and MarkdownMedia (export engine) simultaneously.
     handle
         .update(&mut visual, |view, _, cx| {
             view.set_search_query("Typst", cx);
@@ -241,7 +241,7 @@ async fn typst_default_mode_and_plugin_display_render_and_search_cleanly(cx: &mu
             );
             assert!(hits.get(&SettingsSection::Plugins).copied().unwrap_or(0) > 0);
 
-            // 验证中文插件名“Typst 排版”可被搜索命中。
+            // Verify the localized Chinese plugin display name can be hit by search.
             view.set_search_query("Typst 排版", cx);
             let zh_hits = view.matching_sections(cx);
             assert!(zh_hits.get(&SettingsSection::Plugins).copied().unwrap_or(0) > 0);
@@ -253,7 +253,7 @@ async fn typst_default_mode_and_plugin_display_render_and_search_cleanly(cx: &mu
     visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
 
-    // 3. 切换英文后同样可渲染插件分区且搜索英文描述命中。
+    // 3. After switching to English, the plugins section still renders and English description search hits.
     visual.update(|_window, cx| {
         I18nManager::init_with_language_id(cx, "en-US");
     });
@@ -269,7 +269,7 @@ async fn typst_default_mode_and_plugin_display_render_and_search_cleanly(cx: &mu
         .expect("verify English typst plugin description");
 }
 
-/// 包下载授权必须通过设置行即时生效并能通过搜索找到，避免用户误以为设置未保存。
+/// Pack download authorization must apply instantly via the settings row and be findable through search, avoiding the impression that the setting was not saved.
 #[gpui::test]
 async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut TestAppContext) {
     init_globals(cx, "zh-CN");
@@ -312,8 +312,8 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.simulate_resize(size(px(1100.0), px(1000.0)));
 
-    // 1. 切换到 Typst 独立设置分区：默认打开方式统一收口在「文件与打开方式」，
-    //    Typst 分区仅渲染 5 项专属设置行（纸张/预览缩放/纸面外观/编译频率/沙箱），绝不重复渲染打开方式。
+    // 1. Switching to the dedicated Typst settings section: the default open mode is consolidated in "Files & Open Modes",
+    //    and the Typst section renders only its 5 dedicated rows (paper/preview zoom/paper appearance/compile frequency/sandbox), never duplicating the open mode.
     handle
         .update(&mut visual, |view, _, cx| {
             view.select_section(SettingsSection::Typst, cx);
@@ -357,8 +357,8 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         );
     }
 
-    // 回归：搜索「默认打开方式」「默认打开模式」「default open mode」只命中 FilesAndModes 并实际渲染 Typst 打开方式行，
-    // 绝不在 Typst 分区重复命中，也绝不出现命中分组但内容空白。
+    // Regression: searching the two Chinese aliases and "default open mode" hits only FilesAndModes and actually renders the Typst open-mode row,
+    // never duplicating hits in the Typst section, and never showing a hit group with blank content.
     for query in ["默认打开方式", "默认打开模式", "default open mode"] {
         handle
             .update(&mut visual, |view, _, cx| {
@@ -394,7 +394,7 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         })
         .expect("restore Typst section after single-entry search check");
 
-    // 2. 验证中英文关键词搜索命中 Typst 分区并渲染对应设置行。
+    // 2. Verify Chinese and English keyword searches hit the Typst section and render the corresponding rows.
     for (query, expected_selector) in [
         ("纸张", "settings-row-typst-paper-size"),
         ("A5", "settings-typst-paper-size-a5"),
@@ -442,7 +442,7 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         })
         .expect("package toggle applied");
 
-    // 3. 验证修改默认打开方式与 TypstPreferences 即时应用、与 FilesAndModes 同步并防抖落盘。
+    // 3. Verify editing the default open mode and TypstPreferences applies instantly, stays in sync with FilesAndModes, and persists debounced.
     handle
         .update(&mut visual, |view, _, cx| {
             view.clear_search(cx);
@@ -485,7 +485,7 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         vec![(expected_typst, "source".to_owned())]
     );
 
-    // 4. 验证 Wave 2 typst_export i18n 文案在中英文下对称存在。
+    // 4. Verify Wave 2 typst_export i18n strings exist symmetrically in Chinese and English.
     let en = I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_EN_US_ID).strings_clone();
     let zh = I18nCatalog::new_with_language_id(BUILTIN_LANGUAGE_ZH_CN_ID).strings_clone();
     assert_eq!(
@@ -521,7 +521,7 @@ async fn typst_section_renders_searches_syncs_default_mode_and_persists(cx: &mut
         Some("定位到 Typst 预览位置")
     );
 
-    // 5. 回归：搜索 "typst" 命中「通用」分区后切换到该分区必须渲染默认新建文件格式行，绝不空白。
+    // 5. Regression: after search "typst" hits the "General" section, switching to it must render the default new-file-format row, never blank.
     handle
         .update(&mut visual, |view, _, cx| {
             view.set_search_query("typst", cx);

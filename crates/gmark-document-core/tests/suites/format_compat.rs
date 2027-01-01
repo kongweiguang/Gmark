@@ -68,7 +68,7 @@ fn legacy_document_format_bridge_and_open_policy_resolution_stay_compatible() {
         }
     }
 
-    // 非制表符的自定义分隔符统一桥接到 CSV，避免丢弃兼容路径。
+    // Custom delimiters other than tab are uniformly bridged to CSV, avoiding dropped compatibility paths.
     assert_eq!(
         DocumentFormat::Delimited { delimiter: b';' }.format_id(),
         FormatId::CSV
@@ -84,7 +84,7 @@ fn legacy_document_format_bridge_and_open_policy_resolution_stay_compatible() {
         None
     );
 
-    // 校验新增视图标识与介质/SVG/PDF 策略分支。
+    // Verify the newly added view identifiers and the media/SVG/PDF policy branches.
     assert_eq!(DocumentViewId::image_preview().as_str(), "image-preview");
     assert_eq!(DocumentViewId::pdf_preview().as_str(), "pdf-preview");
     assert_eq!(DocumentViewId::svg_preview().as_str(), "svg-preview");

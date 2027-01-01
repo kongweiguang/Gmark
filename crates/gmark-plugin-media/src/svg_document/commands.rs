@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `SvgDocumentView` 的命令分发、保存、重载、派生与辅助操作实现。
+//! Command dispatch, save, reload, derive, and helper operations for `SvgDocumentView`.
 
 use std::path::Path;
 
@@ -23,7 +23,7 @@ use crate::svg_view::SvgPreviewView;
 use crate::zoom::MediaZoomAction;
 
 impl SvgDocumentView {
-    /// 为分窗/复制视图派生共享同一底层 `DocumentController` 的新 `SvgDocumentView` 实例。
+    /// Derive a new `SvgDocumentView` instance for a split/cloned view that shares the same underlying `DocumentController`.
     pub fn fork_document_view(
         entity: &Entity<Self>,
         next_id: PaneItemId,
@@ -45,7 +45,7 @@ impl SvgDocumentView {
         Ok((doc, preview))
     }
 
-    /// 分发 `DocumentCommand`：统一处理模式切换、缩放、另存为、工作区重命名/删除与源码编辑命令。
+    /// Dispatch `DocumentCommand`: handle mode switching, zoom, Save As, workspace rename/delete, and source-editing commands uniformly.
     pub fn dispatch_document_command(
         &mut self,
         cmd: DocumentCommand,
@@ -62,7 +62,7 @@ impl SvgDocumentView {
             return CommandDispatchResult::Handled;
         }
         if let Some(deleted_path) = parse_path_deleted_command(&cmd) {
-            // 仅由 `preview.handle_path_deleted` 发出唯一一条本地化删除告警，`source` 静默同步外部冲突态防重复弹窗。
+            // Only `preview.handle_path_deleted` emits the single localized deletion alert; `source` silently syncs the external conflict state to avoid duplicate dialogs.
             self.source
                 .update(cx, |src, cx| src.set_external_conflict(true, cx));
             self.preview.update(cx, |prev, cx| {
@@ -156,7 +156,7 @@ impl SvgDocumentView {
                 cx.notify();
                 res
             }
-            // SVG 文档语法固定，所有视图模式下均拒绝手动语言覆盖以防状态栏与高亮语义错位。
+            // SVG documents have fixed syntax, so manual language overrides are rejected in every view mode to keep status-bar and highlighting semantics aligned.
             DocumentCommand::SetSourceLanguage(_) => CommandDispatchResult::Unsupported(
                 "source language override is not supported for SVG documents".to_owned(),
             ),
@@ -174,12 +174,12 @@ impl SvgDocumentView {
         }
     }
 
-    /// 预检保存策略，委托内部共享源码控制器。
+    /// Pre-check the save policy, delegating to the inner shared source controller.
     pub fn prepare_save(&self, mode: SaveMode, cx: &App) -> Result<PreparedSave> {
         self.source.read(cx).prepare_save(mode)
     }
 
-    /// 执行保存并同步更新内部预览路径与缓存，同时经防重入事件通道上报 `DirtyChanged`/`TitleChanged`。
+    /// Perform the save and synchronously update inner preview path/cache, reporting `DirtyChanged`/`TitleChanged` through a reentrancy-safe event channel.
     pub fn execute_save(
         &mut self,
         target_path: &Path,
@@ -221,19 +221,19 @@ impl SvgDocumentView {
         Ok(())
     }
 
-    /// 返回当前文本编码。
+    /// Return the current text encoding.
     #[must_use]
     pub fn encoding(&self, cx: &App) -> TextEncoding {
         self.source.read(cx).encoding()
     }
 
-    /// 返回是否存在外部磁盘冲突。
+    /// Return whether an external on-disk conflict exists.
     #[must_use]
     pub fn has_external_conflict(&self, cx: &App) -> bool {
         self.source.read(cx).has_external_conflict()
     }
 
-    /// 丢弃未保存修改并通知预览刷新。
+    /// Discard unsaved changes and notify the preview to refresh.
     pub fn discard_unsaved(
         &mut self,
         expected_owned_leases: usize,
@@ -249,13 +249,13 @@ impl SvgDocumentView {
         Ok(outcome)
     }
 
-    /// 清理废弃恢复文件。
+    /// Clean up abandoned recovery files.
     pub fn checkpoint_discarded_recovery(&mut self, cx: &mut Context<Self>) -> Result<()> {
         self.source
             .update(cx, |src, _| src.checkpoint_discarded_recovery())
     }
 
-    /// 从磁盘重新加载内容并刷新实时 SVG 预览。
+    /// Reload content from disk and refresh the live SVG preview.
     pub fn reload_from_disk(&mut self, cx: &mut Context<Self>) -> Result<()> {
         self.source.update(cx, |src, cx| src.reload_from_disk(cx))?;
         self.last_observed_revision = Some(self.source.read(cx).document().revision());

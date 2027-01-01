@@ -29,7 +29,7 @@ pub(crate) fn extract_tree_symbols(
     extract_tree_symbols_from_tree(language, source, &tree, max_symbols, cancellation)
 }
 
-/// 复用调用方持有的语法树提取符号，供增量会话避免二次解析。
+/// Reuse the syntax tree extracted by the caller to avoid secondary parsing in incremental sessions.
 pub(crate) fn extract_tree_symbols_from_tree(
     language: SourceLanguage,
     source: &str,

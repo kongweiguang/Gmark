@@ -15,7 +15,7 @@ fn open_document(contents: &[u8]) -> (tempfile::TempDir, PieceDocument) {
 }
 
 #[test]
-/// 历史项增加输入组元数据后仍必须复用精确的持久根，不能为了分组复制整棵树。
+/// Even after adding the input group metadata to the historical items, it is still necessary to use the exact persistent root structure. It's not possible to copy the entire tree just for the purposes of grouping.
 fn undo_and_redo_keep_exact_persistent_root_snapshots() {
     let (_dir, mut document) = open_document(b"alpha\nbeta\ngamma");
     let pristine_root = root_identity(&document.pieces);
@@ -63,7 +63,7 @@ fn fragmented_edit_clones_only_boundary_paths() {
         cloned_pieces < 256,
         "path-copy edit cloned {cloned_pieces} of 16,384 pieces"
     );
-    // split 两端会各与相邻的连续 base piece 合并，再加入一个 Add piece。
+    // At both ends of the split, adjacent consecutive base pieces will be merged together. Additionally, an "Add piece" will be added to the resulting structure.
     assert_eq!(document.pieces.piece_count(), 16_383);
 }
 

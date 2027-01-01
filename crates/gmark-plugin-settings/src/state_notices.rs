@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 重置和状态提示独立于持久化调度，避免设置状态文件持续膨胀。
+//! Reset and status notices are kept independent of persistence scheduling, preventing the settings state file from growing continuously.
 use crate::i18n::SettingsI18n;
 use crate::state::SettingsView;
 use gmark_config::AppPreferences;
@@ -8,7 +8,7 @@ use gmark_plugin_sdk::NoticeLevel;
 use gpui::{Context, SharedString};
 
 impl SettingsView {
-    /// 恢复全部出厂默认偏好，同步刷新文本输入控件并立即落盘。
+    /// Restores all factory default preferences, synchronously refreshing text input controls and persisting immediately.
     pub fn reset_to_defaults(&mut self, cx: &mut Context<Self>) {
         let defaults = AppPreferences::default();
         self.reset_font_picker_state(cx);
@@ -34,7 +34,7 @@ impl SettingsView {
         );
     }
 
-    /// 设置顶部轻提示状态（如导入/导出成功或目录打开失败）。
+    /// Sets the top lightweight notice state (e.g. import/export success or directory-open failure).
     pub fn set_status_notice(
         &mut self,
         level: NoticeLevel,

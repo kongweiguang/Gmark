@@ -182,7 +182,7 @@ impl Default for ThemeManager {
 }
 
 impl ThemeManager {
-    /// 构造绑定到显式用户包目录的主题管理器并立即扫描用户主题与样式包。
+    /// Construct a theme manager that is bound to the explicit user package directory, and immediately scan the user themes and style packages.
     #[must_use]
     pub fn with_pack_dirs(themes_dir: Option<PathBuf>, styles_dir: Option<PathBuf>) -> Self {
         let mut manager = Self {
@@ -194,7 +194,7 @@ impl ThemeManager {
         manager
     }
 
-    /// 配置用户主题包与样式包目录并立即触发一次热重载。
+    /// Configure the user theme package and style package directories, and trigger a hot reload immediately.
     pub fn set_pack_dirs(&mut self, themes_dir: Option<PathBuf>, styles_dir: Option<PathBuf>) {
         self.themes_dir = themes_dir;
         self.styles_dir = styles_dir;
@@ -270,7 +270,7 @@ impl ThemeManager {
         self.selected_preference.palette
     }
 
-    /// 返回当前生效的明暗极性（将 `System` 解析为具体 `Light` 或 `Dark`）。
+    /// Returns the currently effective brightness polarity. `System` will be resolved to either `Light` or `Dark`.
     #[must_use]
     pub fn resolved_appearance(&self) -> ThemePackAppearance {
         match resolve_theme_appearance(

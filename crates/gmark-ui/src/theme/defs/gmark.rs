@@ -1,16 +1,18 @@
 // @author kongweiguang
 
-//! GMark 第一方专属调色板家族：晴雾宣纸（GMark Light）与星夜石板（GMark Dark）。
+//! GMark is a proprietary palette family: GMark Light and GMark Dark.
 //!
-//! 以钴蓝品牌印记贯穿浅深双极，强调长文耐看度、清透层级阶梯与高对比可读性。
+//! The cobalt-blue brand mark is embedded throughout both the light and dark sections of the design, highlighting the readability of long texts, as well as the clear hierarchical structure and high contrast levels of readability.
 
 use super::*;
 
 impl Theme {
-    /// 返回 Gmark 第一方专属深色调色板——星夜石板（Gmark Dark）。
+    /// Return to Gmark's exclusive dark palette-Starry Night Stone (Gmark Dark).
     ///
-    /// 编辑画布采用沉静午夜蓝灰石板 `#161A23` 配月霜正文 `#E2E8F2`（>13.5:1），
-    /// 亮蔚蓝 `#5C9DFF` 用于链接与聚焦环，主按钮填充 `#3574F0` 配纯白文字。
+    /// The editing canvas features a calm midnight blue-gray stone surface `#161A23`, paired with
+    /// moonlight text `#E2E8F2` (>13.5:1). The bright sky-blue color `#5C9DFF` is used for
+    /// connecting elements and focusing the ring. The main button is filled with `#3574F0`,
+    /// accompanied by pure white text.
     pub fn gmark_dark() -> Self {
         build_builtin_theme(
             "Gmark Dark",
@@ -87,10 +89,12 @@ impl Theme {
         )
     }
 
-    /// 返回 Gmark 第一方专属浅色调色板——晴雾宣纸（Gmark Light）。
+    /// Return to Gmark's exclusive light-colored palette-Qing Wu Xuan Paper (Gmark Light).
     ///
-    /// 编辑画布采用清爽微冷宣白 `#FCFCFD` 配深墨正文 `#18202C`（>15:1），
-    /// 钴蓝 `#2B6CE6` 品牌主色贯穿控件与链接，行内代码采用浅蓝胶囊 `#EEF2FA` 配深靛蓝 `#3749B8`。
+    /// The editing canvas uses a fresh and slightly cool Xuanbai `#FCFCFD` color paired with dark
+    /// ink `#18202C` (>15:1). The brand's main color, Cobalt Blue `#2B6CE6`, is used throughout the
+    /// controls and links. Inline code is presented in a light blue capsule `#EEF2FA` color,
+    /// complemented by dark indigo `#3749B8`.
     pub fn gmark_light() -> Self {
         build_builtin_theme(
             "Gmark Light",

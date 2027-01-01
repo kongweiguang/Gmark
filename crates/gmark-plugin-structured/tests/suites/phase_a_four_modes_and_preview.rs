@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Phase A 外部测试：结构化插件（JSON / JSONL / CSV / TSV）完整 4 模式与只读 `Preview` 闭环。
+//! Phase A External Testing: The structured plugins (JSON / JSONL / CSV / TSV) are fully functional in all 4 modes, and the `Preview` end-to-end system is in a read-only state.
 
 use crate::common;
 

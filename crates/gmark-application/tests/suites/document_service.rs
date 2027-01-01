@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 纯 Rust `DocumentService` 单飞、Save As 目标冲突占位、租约安全丢弃与监视器端口测试。
+//! placeholder
 
 use std::error::Error;
 use std::io;
@@ -182,7 +182,7 @@ fn save_as_reservation_blocks_occupied_target_and_rekeys_reserved_target() -> Te
     })?;
     assert_eq!(service.watcher_count(), 2);
 
-    // 1) 目标已被打开时必须返回 Occupied 并附带有效租约，防止覆盖冲突。
+    // 1) When the target is already open, it must return "Occupied" along with a valid lease agreement to prevent overwriting conflicts.
     let SaveAsTargetReservation::Occupied(target) =
         service.reserve_save_as_target(&src.handle(), &occupied_path)?
     else {
@@ -200,7 +200,7 @@ fn save_as_reservation_blocks_occupied_target_and_rekeys_reserved_target() -> Te
     drop(existing);
     assert_eq!(occ.lease_count(), 1);
 
-    // 2) 未被占用的目标可原子占位并提交迁移监视器。
+    // 2) The unoccupied target can be set as a placeholder and the migration monitor can be submitted.
     let SaveAsTargetReservation::Reserved(reservation) =
         service.reserve_save_as_target(&src.handle(), &fresh_path)?
     else {
@@ -244,14 +244,14 @@ fn discard_changes_guards_shared_leases_via_lease_gate() -> TestResult {
             selection_after: SourceSelection::default(),
         })?;
 
-    // 仅持有 1 份租约但总租约为 2 时禁止丢弃，防止误清兄弟窗格修改。
+    // It is prohibited to discard only one copy of a lease contract when the total number of leases is 2. This prevents accidental deletion and modification of the brother pane.
     let blocked = service.discard_current_changes_for_owned_leases(&handle, 1);
     assert_eq!(
         blocked,
         Err(DocumentServiceError::SharedDocumentStillLeased)
     );
 
-    // 释放兄弟租约后，持有全部租约（1 == 1）即可原子丢弃修改。
+    // After releasing the brother lease, it is possible to atomically discard the modifications by holding all of the leases (1 == 1).
     drop(second);
     let discarded = service.discard_current_changes_for_owned_leases(&handle, 1)?;
     assert!(discarded);

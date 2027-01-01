@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 磁盘后备的大文本探测、索引、编辑和搜索内核。
+//! The kernel for disk-based large text detection, indexing, editing, and searching.
 
 mod backend;
 mod delimited;

@@ -452,7 +452,7 @@ async fn svg_document_rejects_live_hides_split_switch_and_keeps_encoding_parity(
             CommandDispatchResult::Handled
         );
 
-        // Split mode localizes mode label ("分屏" in zh-CN) and hides redundant switch button on preview.
+        // Split mode localizes the mode label and hides the redundant switch button on preview.
         assert_eq!(
             item.dispatch_command(DocumentCommand::SetViewMode("split".to_owned()), window, cx),
             CommandDispatchResult::Handled
@@ -465,7 +465,7 @@ async fn svg_document_rejects_live_hides_split_switch_and_keeps_encoding_parity(
             .expect("SvgDocumentView");
         assert!(doc.read(cx).preview_view().read(cx).is_embedded_in_split());
 
-        // 共享 SVG 句柄必须上报底层控制器修订，其他视图编辑后编码确认才能复核失效。
+        // Shared SVG handles must report the underlying controller revision so encoding confirmation detects invalidation after edits in another view.
         let before_revision = item
             .content_revision(cx)
             .expect("shared SVG handle content revision");

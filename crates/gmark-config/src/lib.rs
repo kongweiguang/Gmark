@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! GPUI 无关的 Gmark 配置、偏好与工作区会话持久化契约。
+//! GPUI-independent contracts for Gmark configuration, preferences and workspace session persistence.
 
 #![forbid(unsafe_code)]
 

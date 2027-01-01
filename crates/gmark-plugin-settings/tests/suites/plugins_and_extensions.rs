@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! Gradient 1 插件与声明式扩展回归测试：
-//! 1. 隐藏 `gmark.open_failure`；核心插件显示只读 Core 徽章；可选插件 `gmark.pdf` 实时切换更新 `prefs.plugins.disabled`；
-//! 2. 5 类声明式扩展行默认折叠，展开后支持行内两步删除确认与取消；
-//! 3. 统一诊断横幅聚合全部 5 类管理器的加载诊断并在零错误时隐藏；
-//! 4. `ThemeManager` 原地修改自定义主题配色后，`preview_swatch` 直接返回最新色板（无陈旧本地缓存）；
-//! 5. `I18nManager` 热重载同 ID 自定义语言包后，`SettingsView` 即时刷新（无静态语言缓存）；
-//! 6. `SettingsView` 自动同步 `ThemeManager::current_markdown_style_id` 与 `I18nManager::current_language_id`；
-//! 7. 动态搜索可命中自定义片段包与导出模板，且导出模板下拉写入 `prefs.export.template_id`。
+//! Gradient 1 plugin and declarative extension regression tests:
+//! 1. Hide `gmark.open_failure`; core plugins show a read-only Core badge; the optional plugin `gmark.pdf` live-toggles `prefs.plugins.disabled`;
+//! 2. The 5 kinds of declarative extension rows are collapsed by default; when expanded they support inline two-step delete confirmation and cancel;
+//! 3. The unified diagnostics banner aggregates load diagnostics of all 5 managers and hides when there are zero errors;
+//! 4. After `ThemeManager` in-place edits a custom theme palette, `preview_swatch` returns the latest swatch directly (no stale local cache);
+//! 5. After `I18nManager` hot-reloads a same-ID custom language pack, `SettingsView` refreshes immediately (no static language cache);
+//! 6. `SettingsView` automatically syncs `ThemeManager::current_markdown_style_id` and `I18nManager::current_language_id`;
+//! 7. Dynamic search can hit custom snippet packs and export templates, and the export template dropdown writes `prefs.export.template_id`.
 
 use std::sync::{Arc, Mutex};
 

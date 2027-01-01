@@ -5,7 +5,7 @@ use super::{
     launch_export_browser, png_device_metrics_params, shared_export_runtime,
 };
 
-/// BUG-044：PNG 导出默认 2.0 HiDPI 缩放并拦截非有限或越界值，同时复用共享 Tokio 运行时。
+/// BUG-044: PNG export defaults to 2.0 HiDPI scaling, rejects non-finite or out-of-range values, and reuses the shared Tokio runtime.
 #[test]
 fn png_metrics_default_to_hidpi_and_runtime_is_reused() -> anyhow::Result<()> {
     let default_metrics = png_device_metrics_params(DEFAULT_PNG_DEVICE_SCALE_FACTOR);
@@ -20,7 +20,7 @@ fn png_metrics_default_to_hidpi_and_runtime_is_reused() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 有界等待使用同一截止时间，挂起的浏览器操作必须返回格式可识别的超时原因。
+/// Bounded waits share one deadline; a hung browser operation must return a timeout reason in a recognizable format.
 #[test]
 fn stalled_browser_work_times_out() -> anyhow::Result<()> {
     let runtime = export_runtime("gmark-timeout-test", "create timeout test runtime")?;
@@ -40,7 +40,7 @@ fn stalled_browser_work_times_out() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 启动失败需要保留每个候选的路径和原因，避免把已找到但不可用的浏览器误报为未安装。
+/// Launch failure must preserve each candidate's path and reason, so a found-but-unusable browser is not misreported as uninstalled.
 #[test]
 fn failed_launch_reports_every_browser() -> anyhow::Result<()> {
     let root =

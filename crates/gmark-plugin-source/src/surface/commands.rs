@@ -204,7 +204,7 @@ impl SourceSurfaceView {
                 CommandDispatchResult::Handled
             }
             DocumentCommand::SetSourceLanguage(raw) => {
-                // 非纯文本宿主（Structured/Typst/SVG）由目标格式固定语义，拒绝局部语法覆盖以免状态栏与内容格式错位。
+                // Non-textual hosts (Structured/Typst/SVG) have their semantics fixed by the target format. Overwriting local syntax is prohibited to avoid discrepancies between the status bar and the content format.
                 if self.format_id != FormatId::PLAIN_TEXT {
                     return CommandDispatchResult::Unsupported(
                         "source language override is only supported for plain text documents"
@@ -214,7 +214,7 @@ impl SourceSurfaceView {
                 let language = SourceLanguage::from_canonical_name(&raw)
                     .or_else(|| SourceLanguage::from_alias(&raw));
                 if let Some(language) = language {
-                    // 切换语言前先取消进行中的格式化任务，避免旧语言的格式化结果回写覆盖正文。
+                    // Before switching languages, cancel the ongoing formatting task to prevent the formatting results of the old language from overwriting the text.
                     self.cancel_formatting(cx);
                     self.set_source_language(language, cx);
                     if self.file_path.is_none()

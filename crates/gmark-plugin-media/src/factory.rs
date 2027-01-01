@@ -501,12 +501,12 @@ impl DocumentPluginFactory for MediaPluginFactory {
         ]
     }
 
-    /// 仅 SVG 支持直接接管既有共享 `DocumentLease`；位图图片与打开失败页拒绝零拷贝重绑定。
+    /// Only SVG supports taking over an existing shared `DocumentLease`; bitmap images and open-failure pages reject zero-copy rebinding.
     fn supports_shared_lease(&self, format: &FormatId) -> bool {
         *format == FormatId::SVG
     }
 
-    /// 接管既有共享 `DocumentLease` 创建三模式 SVG 文档视图，保留 `DocumentId`、脏状态与撤销栈。
+    /// Create a three-mode SVG document view by taking over an existing shared `DocumentLease`, preserving `DocumentId`, dirty state, and undo stack.
     fn create_item_from_shared_lease(
         &self,
         open: DocumentOpenRequest,
@@ -535,7 +535,7 @@ impl DocumentPluginFactory for MediaPluginFactory {
     }
 }
 
-/// 合并 `initial_view` 至 SVG 初始视图状态：会话恢复的显式 `view_mode` 始终优先于默认打开模式。
+/// Merge `initial_view` into the SVG initial view state: an explicit `view_mode` from session restore always wins over the default open mode.
 fn merge_svg_initial_view(
     view_state: Option<&WorkspaceSessionPaneViewState>,
     initial_view: Option<&DocumentViewId>,

@@ -157,7 +157,7 @@ fn paged_recovery_rebind_and_discard_removes_original_journal_without_resurrecti
     // Drop while dirty schedules the async close Flush barrier without blocking Drop;
     // wait on the queryable exit-gate state before replaying the journal.
     drop(handle);
-    // GPUI 在效果刷新时回收最后一个实体槽并执行 SourceSurfaceView::drop。
+    // When the effect is refreshed, GPUI reclaims the last entity slot and calls SourceSurfaceView::drop.
     visual.update(|_window, _cx| {});
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {

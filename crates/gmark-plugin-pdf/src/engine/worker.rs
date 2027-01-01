@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 后台 PDFium 渲染、文本提取、书签解析与增量搜索执行器。
+//! Background PDFium rasterization, text extraction, bookmark parsing, and incremental search executor.
 //!
-//! 全部 PDFium FFI 调用均在 `loader::lock_pdfium()` 进程级互斥锁内串行执行；
-//! 事件推送与纯 CPU 切片、降采样、子串搜索均在锁外执行，避免死锁或阻塞 UI。
+//! All PDFium FFI calls execute serially inside the `loader::lock_pdfium()` process-level mutex;
+//! event pushing and pure CPU slicing, downsampling, and substring search all execute outside the lock, avoiding deadlocks or UI blocking.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -71,7 +71,7 @@ enum RecycleOutcome {
     FileChanged,
 }
 
-/// 打开中的 PDFium 文档与 LRU 页缓存；`page_cache` 先于 `doc` 声明以保证释放顺序安全。
+/// The opening PDFium document and LRU page cache; `page_cache` is declared before `doc` to guarantee a safe drop order.
 struct OpenDoc {
     page_cache: VecDeque<(u32, PdfPage<'static>)>,
     doc: PdfDocument<'static>,
@@ -83,7 +83,7 @@ struct OpenDoc {
 }
 
 impl OpenDoc {
-    /// 获取或加载指定页并提升至 LRU 头部，超出 `PAGE_CACHE` 时驱逐最久未用页。
+    /// Get or load the given page and promote it to the LRU head, evicting the least-recently-used page when exceeding `PAGE_CACHE`.
     fn page_mut(&mut self, page: u32) -> Option<&PdfPage<'static>> {
         if let Some(pos) = self.page_cache.iter().position(|(p, _)| *p == page) {
             if pos > 0
@@ -106,15 +106,15 @@ impl OpenDoc {
         self.page_cache.front().map(|(_, p)| p)
     }
 
-    /// 在 PDFium 进程互斥锁内渲染指定页面区域。
+    /// Render the given page region inside the PDFium process mutex.
     fn render_locked(&mut self, page: u32, region: RenderRegion, lcd: bool) -> Option<PdfBitmap> {
         let _guard = lock_pdfium();
         render_region(self.page_mut(page)?, region, lcd)
     }
 
-    /// 空闲整理：核对磁盘文件身份后再清空页缓存并重建 PDFium 文档句柄。
+    /// Idle housekeeping: after verifying the on-disk file identity, clear the page cache and rebuild the PDFium document handle.
     ///
-    /// 若文件已在外部被修改，返回 `FileChanged` 避免静默替换句柄导致旧 `pages` 与新内容错位。
+    /// If the file has been externally modified, return `FileChanged` to avoid silently replacing the handle, which would misalign old `pages` with new content.
     fn recycle_locked(&mut self, pdfium: &'static Pdfium) -> RecycleOutcome {
         let before = read_file_stamp(&self.path);
         if file_stamp_changed(self.file_stamp, before) {
@@ -162,7 +162,7 @@ struct WorkerLocal {
 }
 
 impl WorkerLocal {
-    /// 同步最新期望集合与 LCD 设置；离开当前期望集的旧已发记录会被回收以支持淘汰后重渲。
+    /// Synchronize the latest wanted set and LCD settings; old dispatched records that leave the current wanted set are reclaimed to support re-rendering after eviction.
     fn sync_from_shared(&mut self, state: &SharedState) {
         if state.lcd_version != self.lcd_version {
             self.lcd_version = state.lcd_version;
@@ -186,7 +186,7 @@ impl WorkerLocal {
         }
     }
 
-    /// 同步搜索状态：取消过期任务或按新请求初始化增量搜索游标；返回 `true` 表示请求已被即时完结应清空共享槽。
+    /// Synchronize search state: cancel stale tasks or initialize the incremental search cursor for new requests; returning `true` means the request finished immediately and the shared slot should be cleared.
     fn sync_search(&mut self, req: Option<&SearchRequest>, emit: &impl Fn(PdfEvent)) -> bool {
         let Some(req) = req else {
             drop_locked(&mut self.active_search);
@@ -231,7 +231,7 @@ impl WorkerLocal {
         false
     }
 
-    /// 按“瓦片 > 文本 > 缩略图 > 增量搜索 > 空闲整理”的优先级推进单个工作单元。
+    /// Advance a single unit of work in priority order: tiles > text > thumbnails > incremental search > idle housekeeping.
     fn step_work(
         &mut self,
         shared: &Arc<(Mutex<SharedState>, Condvar)>,
@@ -600,7 +600,7 @@ fn run_session_step(
     }
 }
 
-/// 打开 PDF 文档并解析页面尺寸、文档标题与书签目录，推送 `Opened` 或 `OpenFailed`。
+/// Open the PDF document and parse page sizes, document title, and the bookmark outline, pushing `Opened` or `OpenFailed`.
 fn open_document(local: &mut WorkerLocal, doc_id: u64, path: PathBuf, emit: &impl Fn(PdfEvent)) {
     drop_locked(&mut local.active_search);
     drop_locked(&mut local.open_doc);
@@ -672,7 +672,7 @@ fn open_document(local: &mut WorkerLocal, doc_id: u64, path: PathBuf, emit: &imp
     }
 }
 
-/// 批量渲染同 `(page, scale)` 瓦片；像素面积可控时整页一次光栅化并切片/顺带生成缩略图。
+/// Batch-render tiles of the same `(page, scale)`; when the pixel area is manageable, rasterize the whole page in one pass and slice tiles / generate thumbnails incidentally.
 fn render_tile_batch(
     shared: &Arc<(Mutex<SharedState>, Condvar)>,
     local: &mut WorkerLocal,
@@ -799,7 +799,7 @@ fn render_tile_batch(
     }
 }
 
-/// 增量推进全文搜索一页：复用独立 `scratch` 句柄并在 `SEARCH_STRIDE` 步后重建回收内存。
+/// Incrementally advance full-text search by one page: reuse the independent `scratch` handle and rebuild it after `SEARCH_STRIDE` steps to reclaim memory.
 fn step_search(
     shared: &Arc<(Mutex<SharedState>, Condvar)>,
     local: &mut WorkerLocal,
@@ -871,7 +871,7 @@ fn step_search(
     }
 }
 
-/// 递归收集书签目录，限制深度 ≤ 32、条目 ≤ 20_000 以防畸形文档栈溢出。
+/// Recursively collect the bookmark outline, limiting depth to <= 32 and entries to <= 20,000 to prevent stack overflow from malformed documents.
 fn collect_outline(doc: &PdfDocument<'_>, page_count: u32) -> Vec<PdfOutlineItem> {
     fn walk(
         mut node: Option<PdfBookmark<'_>>,
@@ -914,7 +914,7 @@ fn collect_outline(doc: &PdfDocument<'_>, page_count: u32) -> Vec<PdfOutlineItem
     out
 }
 
-/// 从 `PdfPage` 提取字符字形与可选超链接，并把 PDFium 左下原点翻转到页面左上原点。
+/// Extract character glyphs and optional hyperlinks from a `PdfPage`, flipping PDFium's bottom-left origin to the page's top-left origin.
 fn extract_page_text(page: &PdfPage<'_>, page_count: u32, include_links: bool) -> PageText {
     let page_h = page.height().value;
     let mut glyphs = Vec::new();
@@ -971,7 +971,7 @@ fn flip_rect(rect: PdfRect, page_height: f32) -> PageRect {
     PageRect::new(x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1))
 }
 
-/// 在 PDFium 进程互斥锁内安全释放任意持有 PDFium 句柄的状态对象。
+/// Safely release any state object holding PDFium handles inside the PDFium process mutex.
 fn drop_locked<T>(slot: &mut Option<T>) {
     if let Some(value) = slot.take() {
         let _guard = lock_pdfium();

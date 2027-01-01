@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 稳定、匿名的本地安装标识。
+//! Stable, anonymous local installation identifier.
 
 use std::{fs::OpenOptions, io::Write as _, path::Path};
 
@@ -8,12 +8,12 @@ use anyhow::{Context as _, Result};
 
 use crate::AppDirs;
 
-/// 从系统配置目录读取或创建安装 ID。
+/// Reads or creates the installation ID in the system config directory.
 pub fn load_or_create_installation_id() -> Result<uuid::Uuid> {
     load_or_create_installation_id_with_dirs(&AppDirs::from_system()?)
 }
 
-/// 从显式配置目录读取或创建安装 ID。
+/// Reads or creates the installation ID in an explicit config directory.
 pub fn load_or_create_installation_id_with_dirs(dirs: &AppDirs) -> Result<uuid::Uuid> {
     dirs.validate_state_root()?;
     let path = dirs.installation_id_file();
@@ -38,7 +38,7 @@ pub fn load_or_create_installation_id_with_dirs(dirs: &AppDirs) -> Result<uuid::
             set_private_file_permissions(&file, &path)?;
             if let Err(error) = writeln!(file, "{id}").and_then(|_| file.sync_all()) {
                 drop(file);
-                // 仅清理由本次 create_new 所有的半成品，不能替换并发实例的已有值。
+                // Only clean up the half-written artifact owned by this `create_new`; never replace a concurrent instance's existing value.
                 let _ = std::fs::remove_file(&path);
                 return Err(error)
                     .with_context(|| format!("failed to persist '{}'", path.display()));

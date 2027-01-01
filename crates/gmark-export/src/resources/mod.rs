@@ -322,16 +322,16 @@ pub fn count_local_export_resources(
         .count()
 }
 
-/// 独立媒体行改写结果：区分 GMark 受控 HTML 块（跳过二次 HTML 清洗）与标准 Markdown 链接。
+/// Standalone media-line rewrite outcome: distinguishes GMark controlled HTML blocks (skipping a second HTML sanitization) from standard Markdown links.
 pub(crate) enum StandaloneMediaRewrite {
     Html { prefix: String, html: String },
     Markdown(String),
 }
 
-/// 尝试将单行独立媒体/文件链接改写为受控 HTML 卡片/媒体标签或标准 Markdown 链接。
+/// Try rewriting a single-line standalone media/file link into a controlled HTML card/media tag or a standard Markdown link.
 ///
-/// 在用户原始 HTML 清洗之后执行，确保 GMark 自有的 `<video>`/`<audio>` 保留完整功能，
-/// 同时不会误伤普通正文或代码块。
+/// Runs after user-authored HTML sanitization so GMark-owned `<video>`/`<audio>` keep full functionality,
+/// without harming ordinary body text or code blocks.
 pub(crate) fn rewrite_standalone_media_line(
     line: &str,
     base_dir: Option<&Path>,

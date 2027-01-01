@@ -20,7 +20,7 @@ use crate::i18n;
 
 use super::SourceSurfaceView;
 
-/// 从 `gmark-ui` 唯一快捷键真值派生源码右键菜单展示文案，根治平台差异与错标。
+/// The unique shortcut value derived from `gmark-ui` is displayed in the right-click menu of the source code, eliminating platform differences and mislabeling.
 fn shortcut_label(command: ShortcutCommand) -> Option<SharedString> {
     resolved_shortcut_keys(&BTreeMap::new(), command)
         .first()

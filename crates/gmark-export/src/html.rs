@@ -197,7 +197,7 @@ pub fn contains_tibetan_text(text: &str) -> bool {
         .any(|character| ('\u{0f00}'..='\u{0fff}').contains(&character))
 }
 
-/// 标注正文采用的文字语言，让中文与藏文导出使用合适的读屏语言和字体回退。
+/// Annotate the body's text language so Chinese and Tibetan exports get proper screen-reader language and font fallback.
 fn render_html_document_cancellable(
     request: &ExportRequest<'_>,
     css: &str,
@@ -276,11 +276,11 @@ fn render_html_document_cancellable(
     ))
 }
 
-/// 将 Markdown 源码渲染为浏览器导出正文 HTML 片段。
+/// Render Markdown source into the body HTML fragment for browser export.
 ///
-/// 采用“单遍预扫描 + 单次 `pulldown-cmark` 解析”管线：预扫描一次完成围栏追踪、用户块级 HTML
-/// 清洗、缩放图片、可见注释、独立媒体、展示公式、Mermaid 与行内公式槽位隔离；随后单次解析同步
-/// 完成行内 HTML 清洗、纯文本标题提取（保留公式源码）、本地图片内联、槽位还原与 `[TOC]` 展开。
+/// Use a "single pre-scan pass + one `pulldown-cmark` parse" pipeline: the pre-scan handles fence tracking, user block-level HTML
+/// sanitization, zoomable images, visible comments, standalone media, display math, Mermaid, and inline-math slot isolation; the single parse then
+/// simultaneously performs inline HTML sanitization, plain-text heading extraction (keeping formula source), local image inlining, slot restoration, and `[TOC]` expansion.
 fn render_browser_html_body_cancellable(
     markdown: &str,
     theme: &ExportTheme,
@@ -323,7 +323,7 @@ fn render_browser_html_body_cancellable(
     Ok(body)
 }
 
-/// 单遍扫描根级块构造与行内公式，直接写入单个缓冲并将受控 HTML 存入无碰撞槽位。
+/// Scan root-level block structure and inline math in one pass, writing into a single buffer and storing controlled HTML in collision-free slots.
 fn rewrite_blocks_and_inline_math_single_pass(
     markdown: &str,
     theme: &ExportTheme,
@@ -452,7 +452,7 @@ fn rewrite_blocks_and_inline_math_single_pass(
     Ok(output)
 }
 
-/// 导出解析器启用的 Markdown 扩展集，与 Live 编辑器上下标、删除线、表格、脚注及 YAML 元数据块对齐。
+/// Markdown extension set enabled for the export parser, aligned with the Live editor's sub/superscript, strikethrough, tables, footnotes, and YAML metadata blocks.
 fn markdown_options() -> Options {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);

@@ -1,9 +1,10 @@
 // @author kongweiguang
 
-//! 进程级共享文档服务与单飞租约编排（零 GPUI 依赖）。
+//! Process-wide shared document service and single-flight lease orchestration (zero GPUI dependency).
 //!
-//! 通过 `FileWatcherPort` 与 `DocumentProbePort` 注入外部监视和有界探测能力，
-//! 彻底隔离应用编排层与具体 OS 监视器或文件系统实现。
+//! Injects external watching and bounded probing capabilities through `FileWatcherPort` and
+//! `DocumentProbePort`, fully isolating the application orchestration layer from concrete OS
+//! watcher or file system implementations.
 
 mod runtime;
 mod service;

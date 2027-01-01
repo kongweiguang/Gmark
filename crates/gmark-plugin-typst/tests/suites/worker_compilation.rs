@@ -46,7 +46,7 @@ fn recv_compiled(rx: &mpsc::Receiver<TypstWorkerEvent>, timeout: Duration) -> Co
     }
 }
 
-/// 编译失败后同一页面请求也须重新绘制，避免旧代次结果被丢弃后预览空白。
+/// If the compilation fails, the same page must be redrawn to prevent the preview from being blank after the results of the previous generation are discarded.
 #[test]
 fn worker_compiles_renders_straight_bgra_and_keeps_doc_on_syntax_error() {
     let (tx, rx) = mpsc::channel();

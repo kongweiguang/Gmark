@@ -1,14 +1,14 @@
 // @author kongweiguang
 
-//! 设置页 Kerminal 风格全高双栏渲染（左侧 224px 分组导航 + 右侧限宽居中滚动内容画布）。
+//! Kerminal-style full-height dual-column rendering for the settings page (left 224px grouped navigation + right width-limited centered scrolling content canvas).
 //!
-//! 关键布局设计：
-//! - 左侧导航栏顶部为紧凑搜索框（`search.svg` 前缀 + `flex_1().min_w(px(0.0))` + 非空清除 `×`）；
-//! - 非搜索态展示 3 大清晰分组：上方可滚动区呈现「基础与外观」+「文档与格式」，
-//!   左下方以 1px 细分隔线收口呈现「系统与扩展」，窄高窗口下上方独立滚动不重叠；
-//! - 搜索态自动折叠分组，仅精准列出匹配分区及命中计数徽章；
-//! - 右侧滚动条紧贴视口右边缘，内部限宽居中（`760px`），采用统一 `settings_page_header`；
-//! - 全部 `svg()` 显式 `.text_color(...)`，全部 `.overflow_y_scrollbar()` 具备唯一 `.id(...)`。
+//! Key layout design:
+//! - Top of the left navigation rail is a compact search box (`search.svg` prefix + `flex_1().min_w(px(0.0))` + clear `×` when non-empty);
+//! - In non-search mode, 3 clear groups are shown: the upper scrollable area presents "Basics & Appearance" + "Documents & Formats",
+//!   and the lower-left anchors "System & Extensions" with a 1px thin divider; in short windows the upper area scrolls independently without overlap;
+//! - In search mode groups collapse automatically, precisely listing only matching sections with hit-count badges;
+//! - The right scrollbar hugs the viewport's right edge; inner content is width-limited and centered (`760px`) with the unified `settings_page_header`;
+//! - All `svg()` calls set `.text_color(...)` explicitly; all `.overflow_y_scrollbar()` have unique `.id(...)`.
 
 use std::collections::BTreeMap;
 
@@ -30,7 +30,7 @@ use crate::ui::{
 };
 
 impl Render for SettingsView {
-    /// 视口改变会使上一帧的触发器坐标失效，先撤销浮层再布局新尺寸。
+    /// A viewport change invalidates the previous frame's trigger coordinates, so dismiss the overlay before laying out the new size.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let next_viewport = window.viewport_size();
         if self.select_viewport != Size::default()
@@ -189,7 +189,7 @@ impl SettingsView {
 
             rail = rail.child(results_scroll);
         } else {
-            // 上方主体滚动区：基础与外观 + 文档与格式（紧凑垂直节奏确保常规 1080×720 / 1280×840 HiDPI 窗口完整可见全部 10 分区含 Typst）
+            // Upper main scroll area: Basics & Appearance + Documents & Formats (compact vertical rhythm ensures all 10 sections including Typst are fully visible in typical 1080x720 / 1280x840 HiDPI windows)
             let mut main_scroll = div()
                 .id("settings-nav-scroll")
                 .flex_1()
@@ -219,7 +219,7 @@ impl SettingsView {
                 }
             }
 
-            // 左下方系统分组收口区：系统与扩展（细分隔线锚定左下角，窄高窗口下上方独立滚动不重叠）
+            // Lower-left system group anchor area: System & Extensions (thin divider anchored at the bottom-left; in short windows the upper area scrolls independently without overlap)
             let bottom_group = SettingsNavGroup::SystemAndExtensions;
             let mut bottom_box = div()
                 .id("settings-nav-bottom-group")
@@ -540,7 +540,7 @@ impl SettingsView {
                     .child(i18n.text("search_no_results")),
             );
         } else {
-            // 索引将标题和设置内容合并匹配；正文只过滤尚未被标题解释的词。
+            // The index matches title and setting content together; the body only filters words not already explained by the title.
             let nav = i18n.text(self.active_section.nav_label_key());
             let group = i18n.text(self.active_section.nav_group().label_key());
             let row_query = query

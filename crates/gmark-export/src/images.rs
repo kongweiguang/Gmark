@@ -95,15 +95,15 @@ fn resolve_local_image_path_raw(
             if base_dir_is_within_allowed_root(base_dir, root) {
                 resolve_within_allowed_root(source, base_dir, root)
             } else {
-                // 外部文件不在当前工作区根目录内时，退回到严格文档目录沙箱（禁 `..` 与符号链接），
-                // 防止仅因侧栏打开了其它工作区就导致外部文档的同目录本地图片全部失效。
+                // When the external file is outside the current workspace root, fall back to a strict document-directory sandbox (no `..`, no symlinks),
+                // so external documents' same-directory local images do not all break just because the sidebar opened another workspace.
                 resolve_within_base_dir_strict(source, base_dir)
             }
         }
     }
 }
 
-/// 判断 `base_dir` 是否位于合法常规目录 `allowed_root` 内部（且中间路径不含符号链接/重解析点）。
+/// Return whether `base_dir` lies inside the legitimate regular directory `allowed_root` (with no symlinks/reparse points in between).
 fn base_dir_is_within_allowed_root(base_dir: &Path, allowed_root: &Path) -> bool {
     let Ok(root_meta) = fs::symlink_metadata(allowed_root) else {
         return false;
@@ -294,11 +294,11 @@ fn is_regular_directory(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_dir() && !is_reparse_or_symlink(metadata)
 }
 
-/// 判断元数据是否指向符号链接或 NTFS junction（名称代理重解析点）。
+/// Return whether the metadata points at a symlink or NTFS junction (name-surrogate reparse point).
 ///
-/// 在 Windows 11 上直接检查 `FILE_ATTRIBUTE_REPARSE_POINT`（`0x0400`）会误伤
-/// OneDrive / iCloud Drive 的云占位文件（`IO_REPARSE_TAG_CLOUD_*`）。Rust 标准库的
-/// `FileType::is_symlink()` 已精确覆盖符号链接与 junction，同时放行云文件。
+/// On Windows 11, checking `FILE_ATTRIBUTE_REPARSE_POINT` (`0x0400`) directly would falsely reject
+/// OneDrive / iCloud Drive cloud placeholder files (`IO_REPARSE_TAG_CLOUD_*`). The Rust standard library's
+/// `FileType::is_symlink()` precisely covers symlinks and junctions while letting cloud files through.
 pub(crate) fn is_reparse_or_symlink(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
@@ -379,7 +379,7 @@ pub(crate) fn rewrite_local_image_event<'a>(
     }
 }
 
-/// 仅在全文包含 `{width=` 时懒扫描引用式图片定义，避免单遍管线对普通文档做无谓遍历。
+/// Lazily scan reference-style image definitions only when the text contains `{width=`, so the single-pass pipeline avoids pointless traversals of ordinary documents.
 pub(crate) fn maybe_image_reference_definitions(
     markdown: &str,
 ) -> HashMap<String, (String, Option<String>)> {
@@ -390,7 +390,7 @@ pub(crate) fn maybe_image_reference_definitions(
     }
 }
 
-/// 尝试将单行缩放独立图片改写为受控 HTML 块；不匹配时返回 `None` 交给后续分支处理。
+/// Try rewriting a single-line standalone zoomed image into a controlled HTML block; return `None` when it does not match so later branches handle it.
 pub(crate) fn rewrite_scaled_standalone_image_line(
     line: &str,
     definitions: &HashMap<String, (String, Option<String>)>,

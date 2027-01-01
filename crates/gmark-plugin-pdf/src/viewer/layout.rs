@@ -102,8 +102,8 @@ pub struct LayoutRect {
 
 /// Continuous vertical layout and scroll state for a multi-page PDF document.
 ///
-/// 底层前缀和、总高、对数时间命中测试与可见页裁剪统一委托给 `gmark_ui::paged_canvas::PagedLayout`，
-/// 缩放变化无需重算整表偏移。
+/// The underlying prefix sums, total height, logarithmic hit testing, and visible-page clipping are uniformly delegated to `gmark_ui::paged_canvas::PagedLayout`,
+/// so zoom changes do not require recomputing offsets for the whole table.
 #[derive(Clone, Debug)]
 pub struct PdfLayout {
     pages: Vec<PageSize>,
@@ -342,7 +342,7 @@ impl PdfLayout {
         self.clamp_scroll();
     }
 
-    /// 跨页滚动时重新适应新当前页，同时保持阅读锚点。
+    /// Re-fit the new current page when scrolling across pages while preserving the reading anchor.
     pub fn scroll_by(&mut self, dx: f32, dy: f64) {
         let previous_page = self.current_page();
         if dx.is_finite() {
@@ -432,7 +432,7 @@ impl PdfLayout {
     }
 
     /// Scrolls smoothly to the top of `page` (0-based).
-    /// 适应页面时先以目标页尺寸计算缩放，再定位，避免沿用上一页比例。
+    /// When fitting a page, compute the zoom from the target page size first and then position, avoiding reusing the previous page's ratio.
     pub fn scroll_to_page(&mut self, page: u32) {
         if self.pages.is_empty() {
             return;
@@ -447,7 +447,7 @@ impl PdfLayout {
         }
     }
 
-    /// 指定页面避免布局变更前仍按旧的当前页计算适应比例。
+    /// The specified page avoids computing the fit ratio from the old current page before the layout changes.
     fn recompute_page_fit_zoom(&mut self, page: u32) {
         if self.viewport_w <= 2.0 * PAGE_MARGIN || self.viewport_h <= 2.0 * PAGE_MARGIN {
             return;

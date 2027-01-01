@@ -1,20 +1,20 @@
 // @author kongweiguang
 
-//! DocumentHandle、租约和保存状态回调的生命周期实现。
+//! Lifecycle implementation of DocumentHandle, leases, and save-state callbacks.
 
 use super::*;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
 
 impl WeakDocumentHandle {
-    /// 将弱引用升级为句柄，避免回调或后台任务延长文档生命周期。
+    /// Upgrade the weak reference into a handle, so callbacks or background tasks cannot extend the document lifecycle.
     pub fn upgrade(&self) -> Option<DocumentHandle> {
         self.0.upgrade().map(DocumentHandle)
     }
 }
 
 impl SaveStateCallbackRegistration {
-    /// 只移除本注册项一次，让 watcher 可以安全地显式结束监听。
+    /// Remove only this registration exactly once, so a watcher can safely end its subscription explicitly.
     pub fn unregister(&self) -> Result<bool, ControllerError> {
         if self.active.swap(false, Ordering::AcqRel) {
             let Some(inner) = self.handle.upgrade() else {
@@ -38,7 +38,7 @@ impl Drop for SaveStateCallbackRegistration {
 }
 
 impl DocumentHandle {
-    /// 把 Controller 放入共享内层，使 clone 只复制能力而不复制正文状态。
+    /// Put the Controller into the shared inner layer, so clone copies only the capability and not the body state.
     pub fn new(controller: DocumentController) -> Self {
         Self(Arc::new(DocumentHandleInner {
             controller: Mutex::new(controller),
@@ -106,7 +106,7 @@ impl DocumentHandle {
         self.0.leases.load(Ordering::Acquire)
     }
 
-    /// 新建租约必须和最后租约判定共享同一 gate，避免 discard 与打开窗口交错。
+    /// Creating a new lease must share the same gate as the last-lease decision, so discard and window opening cannot interleave.
     pub fn lease(&self) -> DocumentLease {
         let _gate = self.lock_lease_gate();
         self.lease_locked()
@@ -133,7 +133,7 @@ impl DocumentHandle {
         }
     }
 
-    /// 捕获当前保存队列状态供 watcher 进行代次判定。
+    /// Capture the current save queue state so the watcher can perform generation checks.
     pub fn save_state(&self) -> Result<SaveStateNotification, ControllerError> {
         let controller = self.lock()?;
         Ok(SaveStateNotification {
@@ -150,7 +150,7 @@ impl DocumentHandle {
         Ok(self.lock()?.save_pending_revision())
     }
 
-    /// 注册保存状态观察者；回调只接收不可变通知，避免把 Controller 锁交给外部代码。
+    /// Register a save-state observer; callbacks receive only immutable notifications, so the Controller lock is never handed to external code.
     pub fn register_save_state_callback(
         &self,
         callback: Arc<dyn Fn(SaveStateNotification) + Send + Sync>,
@@ -168,7 +168,7 @@ impl DocumentHandle {
         })
     }
 
-    /// 通知回调时释放内部 map 锁，并吞掉外部 panic，避免破坏文档主锁。
+    /// Release the internal map lock before invoking callbacks and swallow external panics, so the document main lock cannot be corrupted.
     fn notify_save_state(&self) {
         let callbacks = match self.0.save_state_callbacks.lock() {
             Ok(callbacks) => callbacks.values().cloned().collect::<Vec<_>>(),
@@ -183,30 +183,30 @@ impl DocumentHandle {
         }
     }
 
-    /// 请求保存只修改队列；完成/失败之后再广播，避免 watcher 将入队误判为落盘。
+    /// Requesting a save only mutates the queue; broadcast after completion/failure, so a watcher cannot mistake enqueueing for a disk write.
     pub fn request_save_snapshot(&self) -> Result<Option<DocumentSaveSnapshot>, ControllerError> {
         self.lock()?.request_save_snapshot()
     }
 
-    /// 更新共享保存门禁，供 Markdown 共享文档向所有 Source/Save 入口同步待恢复状态。
+    /// Update the shared save gate, so the Markdown shared document syncs pending-recovery state to all Source/Save entry points.
     pub fn set_save_blocked_reason(&self, reason: Option<String>) -> Result<(), ControllerError> {
         self.lock()?.set_save_blocked_reason(reason);
         Ok(())
     }
 
-    /// 读取文档级保存门禁原因，供 Source 在 prepare 阶段先返回可见拒绝。
+    /// Read the document-level save gate reason, so Source can return a visible refusal already at the prepare stage.
     pub fn save_blocked_reason(&self) -> Result<Option<String>, ControllerError> {
         Ok(self.lock()?.save_blocked_reason().map(str::to_owned))
     }
 
-    /// 判断共享会话当前是否运行在 Resident 后端；锁中毒时保守返回 `false`。
+    /// Whether the shared session currently runs on the Resident backend; conservatively returns `false` when the lock is poisoned.
     pub fn is_resident(&self) -> bool {
         self.lock()
             .ok()
             .is_some_and(|controller| controller.session().is_resident())
     }
 
-    /// 在同一把 Controller 锁内校验保存队列与恢复门禁，再原位重绑 Resident 文档格式，避免并发保存竞态。
+    /// Validate the save queue and recovery gate inside the same Controller lock before rebinding the Resident document format in place, avoiding concurrent save races.
     pub fn rebind_resident_format(
         &self,
         format_id: gmark_document_core::FormatId,
@@ -276,21 +276,21 @@ impl DocumentHandle {
             .reload_prepared_document(expected_revision, expected_identity, prepared)
     }
 
-    /// 取出自动合并前本地快照供视图写入恢复副本。
+    /// Take the pre-auto-merge local snapshot so views can write the recovery copy.
     pub fn take_external_merge_backup(&self) -> Option<DocumentSaveSnapshot> {
         self.lock()
             .ok()
             .and_then(|mut controller| controller.take_external_merge_backup())
     }
 
-    /// 返回当前共享文档外部冲突分类，供状态栏、保存门禁与后续 UI 接线只读查询。
+    /// Return the shared document's current external conflict classification for read-only queries by the status bar, save gate, and later UI wiring.
     pub fn external_conflict_reason(&self) -> Option<ExternalConflictReason> {
         self.lock()
             .ok()
             .and_then(|controller| controller.external_conflict_reason())
     }
 
-    /// 饱和递减租约计数，防止无锁读取方在边界竞态下观测到 `usize::MAX` 瞬时下溢。
+    /// Saturating-decrement the lease count, so lock-free readers cannot observe a transient `usize::MAX` underflow in a boundary race.
     pub(super) fn decrement_lease_saturating(&self) -> usize {
         let mut current = self.0.leases.load(Ordering::Acquire);
         loop {
@@ -309,7 +309,7 @@ impl DocumentHandle {
         }
     }
 
-    /// 仅时间戳/等价内容变化时同步磁盘身份基线，不推进 revision；监听线程使用。
+    /// Sync the on-disk identity baseline for timestamp-only/equivalent-content changes without advancing revision; used by the watcher thread.
     pub fn adopt_external_baseline_identity(
         &self,
         expected_revision: DocumentRevision,
@@ -324,7 +324,7 @@ impl DocumentHandle {
         )
     }
 
-    /// 在单次 Controller 加锁内同时更新磁盘身份基线与可选内容摘要，防止并发编辑导致两者撕裂。
+    /// Update the on-disk identity baseline and optional content digest in a single Controller lock acquisition, so concurrent edits cannot tear them apart.
     pub fn adopt_external_baseline_identity_and_digest(
         &self,
         expected_revision: DocumentRevision,
@@ -340,7 +340,7 @@ impl DocumentHandle {
         )
     }
 
-    /// 两端实际字节一致时解除冲突与 dirty，同步新磁盘身份与基线摘要。
+    /// When actual bytes on both sides are identical, clear the conflict and dirty while syncing the new disk identity and baseline digest.
     pub fn resolve_external_identical_content(
         &self,
         expected_revision: DocumentRevision,
@@ -356,14 +356,14 @@ impl DocumentHandle {
         )
     }
 
-    /// 返回当前 Resident 会话按保存编码/格式序列化后的摘要，供 watcher 校验同内容条件。
+    /// Return the digest of the current Resident session serialized with the save encoding/format, so the watcher can verify the identical-content condition.
     pub fn serialized_content_digest(
         &self,
     ) -> Result<Option<gmark_paged_document::FileDigest>, ControllerError> {
         Ok(self.lock()?.session().serialized_content_digest())
     }
 
-    /// 安装无本地修改的静默外部刷新会话。
+    /// Install a silent external refresh session when there are no local modifications.
     pub fn install_external_reload(
         &self,
         expected_revision: DocumentRevision,
@@ -374,7 +374,7 @@ impl DocumentHandle {
             .install_external_reload(expected_revision, expected_identity, prepared)
     }
 
-    /// 提交可靠共同基线下的安全自动合并结果。
+    /// Commit the safe auto-merge result based on a reliable common baseline.
     pub fn apply_external_auto_merge(
         &self,
         expected_revision: DocumentRevision,
@@ -394,7 +394,7 @@ impl DocumentHandle {
         )
     }
 
-    /// 更新外部监听已验证的磁盘基线摘要（追加/等价内容刷新）。
+    /// Update the watcher-verified disk baseline digest (append / equivalent-content refresh).
     pub fn record_external_baseline_digest(
         &self,
         expected_revision: DocumentRevision,
@@ -405,7 +405,7 @@ impl DocumentHandle {
             .record_external_baseline_digest(expected_revision, &expected_identity, digest)
     }
 
-    /// 上报监听层发现的外部冲突（不弹旧式模态）。
+    /// Report an external conflict found by the watcher layer (no legacy modal).
     pub fn report_external_conflict(
         &self,
         reason: ExternalConflictReason,
@@ -422,7 +422,7 @@ impl DocumentHandle {
         self.lock()?.set_encoding(view_id, transaction_id, encoding)
     }
 
-    /// 只有调用方持有的租约正好等于当前总数时才允许 discard，避免清空其它窗口的编辑。
+    /// Allow discard only when the caller's owned leases exactly equal the current total, avoiding wiping edits from other windows.
     pub fn discard_current_changes(&self) -> Result<bool, ControllerError> {
         self.discard_current_changes_for_owned_leases(1)
     }
@@ -464,7 +464,7 @@ impl DocumentHandle {
         Ok(())
     }
 
-    /// Registry 绑定与句柄本身分离，确保 clone handle 不会延长 registry key 生命周期。
+    /// The registry binding is separate from the handle itself, so cloning the handle cannot extend the registry key lifecycle.
     pub(super) fn attach_registry(
         &self,
         registry: Weak<RegistryInner>,
@@ -517,13 +517,13 @@ impl DocumentLease {
         self.handle.lease_count()
     }
 
-    /// 复制租约代表一个新的真实视图所有者，而不是普通句柄 clone。
+    /// Cloning a lease represents a new real view owner, not an ordinary handle clone.
     pub fn clone_lease(&self) -> DocumentLease {
         self.handle.lease()
     }
 
-    /// 在 `lease_gate` 内原子地仅当不是最后一个租约时释放本租约；若本租约已是最后一个所有者，
-    /// 原样归还 `Err(self)`，彻底消除跨 crate 释放替换租约时的 TOCTOU 归零竞态。
+    /// Atomically release this lease inside `lease_gate` only when it is not the last lease; if it already is the last owner,
+    /// return `Err(self)` unchanged, completely eliminating the TOCTOU zero-count race when releasing replacement leases across crates.
     pub fn try_release_if_not_last(self) -> Result<(), Self> {
         if self.released.load(Ordering::Acquire) {
             return Ok(());
@@ -583,7 +583,7 @@ impl Drop for DocumentLease {
 // === Event subscription & snapshot ===
 
 impl DocumentController {
-    /// 在同一把 Controller 锁下捕获正文和 event sequence，避免订阅首事件丢失。
+    /// Capture the body and event sequence under the same Controller lock, so the subscription's first event cannot be lost.
     fn state_snapshot(&self) -> DocumentStateSnapshot {
         DocumentStateSnapshot {
             document_id: self.document_id,
@@ -600,7 +600,7 @@ impl DocumentController {
 }
 
 impl DocumentHandle {
-    /// 返回快照与游标，使后续 poll 只观察创建之后的事件。
+    /// Return the snapshot and cursor, so later polls only observe events created afterwards.
     pub fn subscribe_with_snapshot(
         &self,
     ) -> Result<(DocumentStateSnapshot, DocumentEventSubscription), ControllerError> {
@@ -618,15 +618,15 @@ impl DocumentHandle {
 }
 
 impl DocumentEventSubscription {
-    /// 把弱句柄升级为当前文档句柄；文档已释放时返回 typed error 而非让订阅延长生命周期。
+    /// Upgrade the weak handle to the current document handle; returns a typed error when the document is released rather than letting the subscription extend its lifecycle.
     fn handle(&self) -> Result<DocumentHandle, ControllerError> {
         self.handle
             .upgrade()
             .ok_or(ControllerError::DocumentReleased)
     }
 
-    /// 日志已回收或订阅者需要重新建立一致性时，在同一把 Controller 锁内同时捕获最新
-    /// 不可变快照并把游标推进到该快照之后；这样旧事件不会被误标为最新修订。
+    /// When the log has been recycled or the subscriber needs to re-establish consistency, capture the latest
+    /// immutable snapshot inside the same Controller lock and advance the cursor past that snapshot, so old events cannot be mislabeled as the newest revision.
     pub fn resubscribe(&mut self) -> Result<DocumentStateSnapshot, ControllerError> {
         let handle = self.handle()?;
         let controller = handle.lock()?;
@@ -635,7 +635,7 @@ impl DocumentEventSubscription {
         Ok(snapshot)
     }
 
-    /// 按 sequence 读取保留事件；日志已回收时返回 typed lag，调用方需重新订阅。
+    /// Read retained events by sequence; returns a typed lag when the log has been recycled and the caller must resubscribe.
     pub fn poll(&mut self) -> Result<Vec<DocumentEvent>, ControllerError> {
         let handle = self.handle()?;
         let controller = handle.lock()?;
@@ -660,7 +660,7 @@ impl DocumentEventSubscription {
         Ok(events)
     }
 
-    /// 只探测游标后是否已有事件，不推进游标，避免空闲视图被无效重绘。
+    /// Only probe whether events exist after the cursor without advancing it, so idle views are not redrawn in vain.
     pub fn has_pending(&self) -> Result<bool, ControllerError> {
         let handle = self.handle()?;
         let controller = handle.lock()?;

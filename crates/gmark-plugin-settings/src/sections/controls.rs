@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 声明式 Schema 行控件渲染器：分段单选、下拉框、步进器预设与大文件常驻阈值行。
+//! Declarative schema row control renderers: segmented radio, dropdowns, stepper presets, and the large-file resident threshold row.
 
 use std::rc::Rc;
 
@@ -90,7 +90,7 @@ type SegSpec = (
     fn(&mut AppPreferences, usize),
 );
 
-/// 数据驱动渲染 14 组离散分段单选控件，消除每项重复的 `SegmentedOption` 构造样板。
+/// Data-driven rendering of 14 discrete segmented radio controls, eliminating repeated `SegmentedOption` construction boilerplate per item.
 pub(super) fn render_segmented(
     view: &SettingsView,
     kind: SegmentedKind,
@@ -327,7 +327,7 @@ pub(super) fn render_segmented(
     )
 }
 
-/// 渲染所有下拉选择器控件，并返回可选的所属插件已禁用提示徽章文案。
+/// Renders all dropdown selector controls and returns the optional owning-plugin-disabled hint badge text.
 pub(super) fn render_dropdown(
     view: &SettingsView,
     kind: DropdownKind,
@@ -582,7 +582,7 @@ type StepperTuple = (
     fn(&mut AppPreferences, u16),
 );
 
-/// 渲染带 Shift×5 粗步进与常用档位胶囊的排版数值步进器。
+/// Renders typography numeric steppers with Shift x5 coarse stepping and common preset capsules.
 pub(super) fn render_stepper(
     view: &SettingsView,
     kind: StepperKind,
@@ -733,7 +733,7 @@ pub(super) fn render_stepper(
     )
 }
 
-/// 渲染大文件常驻内存阈值输入与快捷预设档位。
+/// Renders the large-file resident memory threshold input with quick preset steps.
 pub(super) fn render_max_resident_row(
     view: &SettingsView,
     row: &SettingRowSchema,
@@ -819,7 +819,7 @@ pub(super) fn render_max_resident_row(
     )
 }
 
-/// 默认打开方式行保持严格单行对齐，避免窄窗中下拉控件错列。
+/// The default open-mode row keeps strict single-line alignment, avoiding dropdown misalignment in narrow windows.
 pub(super) fn single_line_mode_row(
     id: &'static str,
     label: String,

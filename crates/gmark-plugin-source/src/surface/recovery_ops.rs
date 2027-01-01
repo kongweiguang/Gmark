@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 源码表面崩溃恢复检查点与编辑日志入队辅助。
+//! Support for restoring checkpoint and enqueueing edit logs after the source code crashes.
 
 use std::ops::Range;
 use std::time::Duration;
@@ -27,8 +27,9 @@ impl SourceSurfaceView {
         self.document.recovery_state().is_recovered_from_crash()
     }
 
-    /// 将当前源码表面关联的恢复日志格式、可选源码语言与视图模式原子重绑定，
-    /// 供 `SourcePaneItemHandle` 与 Structured/Typst/SVG 等嵌入宿主复用同一入口。
+    /// Rebind the recovery log format, optional source language, and view mode associated with the
+    /// current source code surface, so that `SourcePaneItemHandle` and Structured/Typst/SVG can
+    /// reuse the same entry point.
     pub fn rebind_source_recovery_format(
         &self,
         format_id: &FormatId,
@@ -85,8 +86,9 @@ impl SourceSurfaceView {
         }
     }
 
-    /// Seals the recovery worker into `Discarded` and synchronously deletes the journal on disk.
-    /// 多视图关闭会按文档逐视图调用；进入终态后其余视图必须幂等成功。
+    /// It seals the recovery worker into `Discarded` and synchronously deletes the journal on disk.
+    /// The multi-view closure will be executed per view according to the document; once the final
+    /// state is reached, all other views must be idempotently successful.
     pub fn checkpoint_discarded_recovery(&mut self) -> Result<()> {
         let recovery = self.document.recovery_state();
         if recovery.is_discarded()
@@ -101,8 +103,9 @@ impl SourceSurfaceView {
             .map_err(|error| anyhow::anyhow!(error))
     }
 
-    /// 最后一个持有者关闭脏 Source 时补交不可变最终快照（Resident），再排入 Flush ACK；
-    /// Paged 已按事务顺序入队，不能把快照伪装成命令。
+    /// The last holder closes the dirty source and completes the immutable final snapshot
+    /// (Resident), then enqueues it into Flush ACK. The paged data has been enqueued in transaction
+    /// order, and snapshots cannot be disguised as commands.
     pub(super) fn enqueue_close_snapshot_and_flush(&mut self) -> Result<()> {
         let recovery = self.document.recovery_state();
         if !recovery.has_active_journal() {
@@ -129,8 +132,10 @@ impl SourceSurfaceView {
             .map_err(|error| anyhow::anyhow!(error))
     }
 
-    /// 将格式/行尾等非事务正文变更作为最新不可变快照排入同一恢复队列；
-    /// 若撤销回到 clean 则由 `enqueue_recovery_action` 转为 clean checkpoint。
+    /// Treat non-transactional changes such as format/line end adjustments as the latest immutable
+    /// snapshot and queue them together in the same recovery queue. If the undo operation returns
+    /// to the "clean" state, then it will be converted from the `enqueue_recovery_action` state to
+    /// a clean checkpoint.
     pub(super) fn enqueue_recovery_snapshot(
         &mut self,
         selection: Option<SourceSelection>,
@@ -178,7 +183,7 @@ impl SourceSurfaceView {
         let Ok(snapshot) = self.document.save_snapshot() else {
             return;
         };
-        // 撤销或删空使文档回到干净态时，立即同步清理磁盘恢复日志，绝不残留僵尸草稿。
+        // When the undo operation is performed, or when the document is emptied to return it to a clean state, the disk cleanup and log restoration will be carried out immediately. No zombie drafts will be left behind.
         if !self.document.is_dirty() {
             self.document.recovery_state().clear_recovered_from_crash();
             if self.document.recovery_state().has_active_journal() {
@@ -210,7 +215,7 @@ impl SourceSurfaceView {
             }
             return;
         }
-        // Paged 文档延迟至首次脏编辑才初始化 `.large-journal`，避免只读打开产生垃圾文件。
+        // Paged documents are initialized only after the first dirty edit occurs `.large-journal`, to avoid creating unnecessary large files due to read-only operations.
         self.ensure_recovery_started();
         let record = RecoveryRecord {
             action,

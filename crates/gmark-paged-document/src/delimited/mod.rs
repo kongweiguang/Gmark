@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! CSV/TSV 稀疏记录索引；只在请求视口时物化字段。
+//! CSV/TSV sparse record index; materialized fields only when the viewport is requested.
 
 mod index;
 mod model;

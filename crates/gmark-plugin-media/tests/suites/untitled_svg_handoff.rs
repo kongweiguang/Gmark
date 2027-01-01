@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 未命名 SVG 创建、共享租约接管（跨插件无损切换）、状态栏语言选择门禁与命令拒绝回归测试。
+//! Regression tests for untitled SVG creation, shared-lease handoff (lossless cross-plugin switching), status-bar language-picker gating, and command rejection.
 
 #[allow(dead_code)]
 use crate::common;
@@ -90,7 +90,7 @@ async fn untitled_svg_creation_exposes_localized_title_and_shared_text_handle(
         item.restore_source_selection(selection, cx);
         assert_eq!(item.current_source_selection(cx), Some(selection));
 
-        // 切换中文语言后标题与源码模式标签应同步本地化。
+        // Switching to the Chinese locale localizes both the title and source-mode label.
         I18nManager::init_with_language_id(cx, "zh-CN");
         assert_eq!(item.title(cx).as_ref(), "未命名.svg");
         assert_eq!(
@@ -121,7 +121,7 @@ async fn create_item_from_shared_lease_preserves_identity_text_dirty_and_undo(
         .take_detached_parts()
         .expect("detach shared lease");
 
-    // 非 SVG 格式必须显式拒绝共享租约接管。
+    // Non-SVG formats must explicitly reject shared-lease takeover.
     let reject_lease = _handle.lease();
     visual.update(|window, cx| {
         let img_req = DocumentOpenRequest::new_untitled(FormatId::IMAGE);
@@ -153,7 +153,7 @@ async fn create_item_from_shared_lease_preserves_identity_text_dirty_and_undo(
             .expect("SvgDocumentView");
         assert_eq!(doc.read(cx).mode(), SvgViewMode::Split);
 
-        // 验证撤销栈完整保留：撤销一次应回到初始文本并恢复干净态。
+        // Verify the undo stack is fully preserved: one undo returns to the initial text and restores a clean state.
         let undone = doc
             .read(cx)
             .source_view()

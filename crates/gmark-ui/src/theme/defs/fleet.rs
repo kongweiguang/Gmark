@@ -80,7 +80,7 @@ impl Theme {
                 chrome_bg: 0x090909ff,
                 chrome_hover: 0x28292bff,
                 sidebar_bg: 0x18191bff,
-                // 深色标签栏比编辑区深一档，确保活动 Tab 与正文表面连续分层而不融成一片。
+                // The dark tab bar is one level darker than the editing area, ensuring that the active tab and the text surface are separated by a clear layer without blending together.
                 tab_strip_bg: 0x111214ff,
             },
         )
@@ -131,7 +131,7 @@ impl Theme {
                 code_input_bg: 0xffffffff,
                 code_input_border: 0xe2e2e2ff,
                 syntax: [
-                    // 原亮黄 #f8ab17 在浅灰底 #f2f2f2 上对比度不足 2:1，加深为琥珀棕以保证可读性。
+                    // The color "Yuan Liang Huang" (#f8ab17) appears too light against the light gray background (#f2f2f2). To achieve a contrast ratio of at least 2:1, the color has been darkened to an amber-brown tone, thereby improving readability.
                     0x666b70ff, 0x07805fff, 0xa842ebff, 0xb45309ff, 0x1565c8ff, 0x07805fff,
                     0xa842ebff, 0x07805fff, 0x4f4f4fff,
                 ],

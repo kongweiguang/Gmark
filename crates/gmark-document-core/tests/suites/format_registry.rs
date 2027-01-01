@@ -59,7 +59,7 @@ fn builtin_default_registers_all_expected_formats_and_extensions() {
     let registry = FormatRegistry::builtin_default();
     assert_eq!(registry.all().len(), 10);
 
-    // 核对内置集合无重复或空标识，可逐条重新注册到空注册表。
+    // Verify the built-in set has no duplicate or empty identifiers and that each can be re-registered into an empty registry one by one.
     let mut rebuilt = FormatRegistry::new();
     for descriptor in registry.all() {
         assert_eq!(rebuilt.register(descriptor.clone()), Ok(()));
@@ -208,7 +208,7 @@ fn registry_rejects_empty_and_duplicate_format_ids_without_overwriting() {
         Err(FormatRegistryError::DuplicateId(Cow::Borrowed("markdown")))
     );
 
-    // 被拒绝的重复注册不得覆盖已有内置描述。
+    // A rejected duplicate registration must not overwrite the existing built-in descriptor.
     let markdown = registry.get(FormatId::MARKDOWN).expect("builtin markdown");
     assert_eq!(markdown.storage_class, StorageClass::SourceBacked);
     assert_eq!(markdown.default_view, DocumentViewId::markdown_live());
@@ -245,7 +245,7 @@ fn extension_resolution_prefers_higher_priority_and_keeps_first_on_tie() {
         Some(high_id)
     );
 
-    // 自定义高优先级格式可显式覆盖内置扩展名解析，低优先级则保持内置格式。
+    // A custom high-priority format can explicitly override built-in extension resolution, while low priority keeps the built-in format.
     let mut builtin = FormatRegistry::builtin_default();
     let custom_md = FormatId::new("mdx_override");
     assert_eq!(

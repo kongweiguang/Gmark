@@ -186,7 +186,7 @@ impl PaneItemHandle for MediaPaneItemHandle {
         }
     }
 
-    /// 仅三模式 SVG 文档暴露底层共享文本句柄，供跨插件格式切换无损复用同一会话。
+    /// Only three-mode SVG documents expose the underlying shared text handle, allowing lossless reuse of the same session across plugin format switches.
     fn shared_text_handle(&self, cx: &App) -> Option<DocumentHandle> {
         match &self.kind {
             MediaPaneItemKind::SvgDocument { document, .. } => {
@@ -198,7 +198,7 @@ impl PaneItemHandle for MediaPaneItemHandle {
         }
     }
 
-    /// 返回 SVG 源码视图当前的字节选区，用于跨插件重建后恢复光标。
+    /// Return the current byte selection of the SVG source view, used to restore the cursor after cross-plugin recreation.
     fn current_source_selection(&self, cx: &App) -> Option<SourceSelection> {
         match &self.kind {
             MediaPaneItemKind::SvgDocument { document, .. } => document
@@ -212,7 +212,7 @@ impl PaneItemHandle for MediaPaneItemHandle {
         }
     }
 
-    /// 在跨插件接管共享租约后将字节选区同步回 SVG 源码视图（先克隆实体避免借用重入）。
+    /// Sync the byte selection back into the SVG source view after taking over a shared lease across plugins (clone the entity first to avoid borrow reentrancy).
     fn restore_source_selection(&self, selection: SourceSelection, cx: &mut App) {
         if let MediaPaneItemKind::SvgDocument { document, .. } = &self.kind {
             let source = document.read(cx).source_view().clone();
@@ -220,7 +220,7 @@ impl PaneItemHandle for MediaPaneItemHandle {
         }
     }
 
-    /// 将格式切换后的恢复元数据提交给 SVG 源码视图底层恢复器。
+    /// Commit post-format-switch recovery metadata to the SVG source view's underlying restorer.
     fn commit_recovery_format_rebind(
         &self,
         format_id: &FormatId,
@@ -240,7 +240,7 @@ impl PaneItemHandle for MediaPaneItemHandle {
         }
     }
 
-    /// 在跨插件原地替换后同步归还 `SvgDocument` 内嵌源码视图持有的共享租约。
+    /// Synchronously release the shared lease held by `SvgDocument`'s embedded source view after an in-place cross-plugin replacement.
     fn release_replaced_lease(&self, cx: &mut App) {
         if let MediaPaneItemKind::SvgDocument { document, .. } = &self.kind {
             let source = document.read(cx).source_view().clone();
@@ -248,7 +248,7 @@ impl PaneItemHandle for MediaPaneItemHandle {
         }
     }
 
-    /// 转发崩溃恢复未命名 SVG 文档是否必须走另存为的判定。
+    /// Forward the decision of whether a crash-recovered untitled SVG document must go through Save As.
     fn is_recovery_forced_save_as(&self, cx: &App) -> bool {
         match &self.kind {
             MediaPaneItemKind::SvgDocument { document, .. } => document
@@ -262,7 +262,7 @@ impl PaneItemHandle for MediaPaneItemHandle {
         }
     }
 
-    /// 委托 `SvgDocument` 源码视图提供本地化标题（未命名时带 `.svg` 扩展名），避免回退硬编码 `"SVG"`。
+    /// Delegate to `SvgDocument`'s source view for a localized title (with `.svg` extension when untitled), avoiding a fallback to hardcoded `"SVG"`.
     fn title(&self, cx: &App) -> SharedString {
         match &self.kind {
             MediaPaneItemKind::Image(view) => view.read(cx).title(),
@@ -452,8 +452,8 @@ impl PaneItemHandle for MediaPaneItemHandle {
         }
     }
 
-    /// 共享 SVG 文档与文本插件一样暴露底层控制器内容修订，使编码确认在另一视图
-    /// 修改正文后能刷新重确认，绝不按默认 None 跳过修订校验直接落盘。
+    /// Like text plugins, shared SVG documents expose the underlying controller's content revision, so encoding confirmation can refresh and re-validate
+    /// when another view edited the body, never skipping revision checks via a default `None` and writing straight to disk.
     fn content_revision(&self, cx: &App) -> Option<DocumentRevision> {
         match &self.kind {
             MediaPaneItemKind::Svg(view) => view.read(cx).content_revision(),

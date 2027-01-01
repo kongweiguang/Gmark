@@ -5,7 +5,7 @@
 use super::SourceSurfaceView;
 
 impl Drop for SourceSurfaceView {
-    /// 最后一个租约关闭时只异步投递 Flush/Checkpoint 屏障，不在 Drop 中等待或 join 阻塞 UI。
+    /// When the last lease is closed, only the Flush/Checkpoint barriers are processed asynchronously. There is no need to wait or join the blocked UI during the Drop process.
     fn drop(&mut self) {
         self.stop_drag_autoscroll();
         self.jump_flash_generation = self.jump_flash_generation.wrapping_add(1);

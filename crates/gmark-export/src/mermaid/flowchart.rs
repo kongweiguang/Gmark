@@ -1,14 +1,14 @@
 // @author kongweiguang
 
-//! Flowchart 方向识别、决策分支几何归一化与前向边平滑。
+//! Flowchart direction detection, decision-branch geometry normalization, and forward-edge smoothing.
 //!
-//! 统一在 `gmark-export` 维护，使编辑器预览与 HTML/PDF 导出获得完全一致的连线质量；
-//! 同时修复了旧实现未跳过前置 YAML frontmatter 导致带 frontmatter 的流程图跳过归一化的问题。
+//! Maintained centrally in `gmark-export` so editor previews and HTML/PDF exports get identical connector quality;
+//! it also fixes the old implementation not skipping leading YAML frontmatter, which made frontmatter-bearing flowcharts miss normalization.
 
 pub(crate) const MERMAID_FLOWCHART_SPACING: f32 = 56.0;
 pub(crate) const MERMAID_ARROW_TIP_EXTENSION: f32 = 5.0;
 
-/// 流程图主方向。
+/// Flowchart main direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FlowchartDirection {
     TopDown,
@@ -17,7 +17,7 @@ pub(crate) enum FlowchartDirection {
     RightLeft,
 }
 
-/// 跳过前置 YAML frontmatter 与 `%%` 注释行后，返回首条有效 Mermaid 声明行。
+/// Return the first meaningful Mermaid declaration line after skipping leading YAML frontmatter and `%%` comment lines.
 pub(crate) fn first_mermaid_header_line(source: &str) -> Option<&str> {
     let mut in_frontmatter = false;
     for line in source.lines() {
@@ -37,7 +37,7 @@ pub(crate) fn first_mermaid_header_line(source: &str) -> Option<&str> {
     None
 }
 
-/// 识别流程图方向；跳过 frontmatter 与注释行，避免配置头导致识别失效。
+/// Detect the flowchart direction; skip frontmatter and comment lines so config headers cannot break detection.
 pub(crate) fn flowchart_direction(source: &str) -> Option<FlowchartDirection> {
     let header = first_mermaid_header_line(source)?;
     let mut parts = header.split_whitespace();
@@ -55,7 +55,7 @@ pub(crate) fn flowchart_direction(source: &str) -> Option<FlowchartDirection> {
     )
 }
 
-/// 将菱形判断节点出发的分支端点与标签锚点规范到对称展开的位置，避免分支回折挤叠。
+/// Normalize branch endpoints and label anchors leaving diamond decision nodes into symmetric, fanned-out positions so branches do not fold back and crowd together.
 pub(crate) fn normalize_flowchart_decision_branches(
     layout: &mut mermaid_rs_renderer::Layout,
     direction: FlowchartDirection,
@@ -155,7 +155,7 @@ fn branch_side(delta: f32, edge_index: usize) -> f32 {
     }
 }
 
-/// 将流程图前向折线边平滑为连续三次贝塞尔曲线，末端切线保持与箭头方向一致。
+/// Smooth flowchart forward polyline edges into continuous cubic Bezier curves whose end tangents stay aligned with the arrow direction.
 pub(crate) fn smooth_forward_flowchart_edges(source: &str, svg: &str) -> String {
     let Some(direction) = flowchart_direction(source) else {
         return svg.to_string();

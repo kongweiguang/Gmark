@@ -7,7 +7,7 @@ use gmark_source_tools::{
     highlight_source_cancellable,
 };
 
-/// 取消不能伪装成成功的空高亮；正常快照与原有同步接口语义一致。
+/// Cancel cannot be disguised as a successful highlight; normal snapshots are consistent with the semantics of the original synchronization interface.
 #[test]
 fn cancellable_highlight_preserves_result_and_rejects_cancelled_work() {
     let source = "# 中文 heading\n\n`code`\n";
@@ -48,7 +48,7 @@ fn unknown_fences_fall_back_to_plain_text_and_json_keeps_lexical_spans() {
     );
 }
 
-/// 纯文本和 Mermaid 围栏由各自的显示路径处理，按需加载语法时也不能误走代码着色。
+/// Plain text and Mermaid fences are processed using their respective display paths. The syntax is loaded as needed, ensuring that code coloring does not occur accidentally during this process.
 #[test]
 fn registered_non_code_fences_keep_plain_text_spans() {
     for (info, language) in [

@@ -149,8 +149,10 @@ impl SourceRecoveryJournal {
         )
     }
 
-    /// 基于不可变快照创建恢复日志，同时写入可选的规范 `format_id` 与 `source_language` 元数据，
-    /// 确保未命名多格式或手动指定语法语言的纯文本文档在崩溃恢复后保持原类型与高亮语言。
+    /// Create a recovery log based on a immutable snapshot, and simultaneously write the optional
+    /// specifications `format_id` and `source_language` metadata. This ensures that plain text
+    /// documents in multiple formats or those with manually specified syntax remain in their
+    /// original format and highlighted language after recovery from a crash.
     pub fn create_from_snapshot_with_metadata(
         recovery_dir: &Path,
         source_path: Option<&Path>,
@@ -191,7 +193,7 @@ impl SourceRecoveryJournal {
             .map(Self::Paged)
     }
 
-    /// 返回常驻恢复日志记录的规范文档格式标识（分页日志或旧日志返回 `None`）。
+    /// Return the format identifier of the resident recovery log record (Paginated logs or old logs return `None`).
     #[must_use]
     pub fn format_id(&self) -> Option<&str> {
         match self {
@@ -200,7 +202,7 @@ impl SourceRecoveryJournal {
         }
     }
 
-    /// 返回常驻恢复日志记录的源码语法语言标识（分页日志或旧日志返回 `None`）。
+    /// Returns the syntax language identifier of the resident recovery log record (Paginated logs or old logs return `None`).
     #[must_use]
     pub fn source_language(&self) -> Option<&str> {
         match self {

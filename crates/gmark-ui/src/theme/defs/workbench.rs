@@ -367,10 +367,11 @@ impl WorkbenchThemeTokens {
     }
 }
 
-/// 构造深色工作台语义色板。
+/// Construct a dark-colored workbench with a semantic palette.
 ///
-/// 显式传递 `is_dark = true` 控制遮罩强度，不再借 `text_inverse` 推断明暗；
-/// 主操作与危险操作按钮在深色主题下统一使用纯白反色文字以保证高对比可读性。
+/// The `is_dark = true` is explicitly used to control the intensity of the mask, eliminating the
+/// need for `text_inverse` to determine brightness and darkness. The main operation and danger
+/// operation buttons use pure white text in a dark theme to ensure high contrast readability.
 fn dark_palette(seed: PaletteSeed) -> WorkbenchThemeTokens {
     build_palette(
         seed,
@@ -385,7 +386,7 @@ fn dark_palette(seed: PaletteSeed) -> WorkbenchThemeTokens {
     )
 }
 
-/// 构造浅色工作台语义色板。
+/// Construct a light-colored workbench with a semantic palette.
 fn light_palette(seed: PaletteSeed) -> WorkbenchThemeTokens {
     build_palette(
         seed,

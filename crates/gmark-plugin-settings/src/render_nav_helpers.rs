@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 导航分组标题与颜色计算独立于主画布布局，保持渲染文件可维护。
+//! Navigation group titles and color computation are kept independent of the main canvas layout, keeping the render file maintainable.
 use crate::i18n::SettingsI18n;
 use crate::model::SettingsNavGroup;
 use gmark_ui::theme::Theme;
 use gpui::*;
 
-/// 浅色模式下左侧导航栏沿用编辑画布底色，使活动「设置」标签底边无缝衔接内容区。
+/// In light mode the left navigation rail reuses the editor canvas background so the active "Settings" tab's bottom edge seamlessly joins the content area.
 pub(crate) fn nav_rail_background(theme: &Theme) -> Hsla {
     let wb = &theme.colors.workbench;
     if wb.editor_surface.l > 0.5 {
@@ -16,7 +16,7 @@ pub(crate) fn nav_rail_background(theme: &Theme) -> Hsla {
     }
 }
 
-/// 渲染 `11px` 弱化导航分组标题（参考 Kerminal 侧栏分组视觉规范）。
+/// Renders the `11px` de-emphasized navigation group title (following Kerminal sidebar group visual guidelines).
 pub(crate) fn render_nav_group_heading(
     group: SettingsNavGroup,
     is_first: bool,

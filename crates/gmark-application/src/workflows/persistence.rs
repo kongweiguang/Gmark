@@ -1,8 +1,8 @@
 // @author kongweiguang
 
-//! 单文档 Save / SaveAs / ExternalConflict / EncodingConversion 显式闭环状态机。
+//! Single document save/SaveAs/ExternalConflict/EncodingConversion, with an explicit end-to-end state machine.
 //!
-//! 明确拦截非法状态跳转、非 UTF-8 静默转码与外部冲突盲覆写，为 UI 层提供清晰可控的状态流转。
+//! It effectively blocks illegal state transitions, non-UTF-8 encoding practices, and external conflicts during the encoding process. This ensures a clear and controlled state transition mechanism at the UI level.
 
 use std::path::PathBuf;
 
@@ -10,7 +10,7 @@ use gmark_document_core::TextEncoding;
 use gmark_document_runtime::DocumentId;
 use thiserror::Error;
 
-/// 工作流非法状态跳转领域错误。
+/// There was an error in the workflow's transition to the illegal state.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum WorkflowTransitionError {
     #[error("action '{action}' is not valid in workflow phase {current}")]
@@ -22,18 +22,18 @@ pub enum WorkflowTransitionError {
     EmptyTargetPath,
 }
 
-/// 非 UTF-8 编码转换门禁；确保只有经过用户确认后才允许将旧编码转为 UTF-8 或保留原编码写入。
+/// Non-UTF-8 encoding conversion of gate settings; ensure that only those who have been confirmed by the user can convert old encodings to UTF-8 or keep the original encodings unchanged.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EncodingConversionGate;
 
 impl EncodingConversionGate {
-    /// 非 UTF-8 编码（UTF-16LE/BE 或 GBK/Shift-JIS 等传统编码）必须先过用户确认门禁。
+    /// Gate systems that use non-UTF-8 encoding (such as UTF-16LE/BE, GBK, Shift-JIS, etc.) must first be approved by users.
     pub fn requires_confirmation(encoding: &TextEncoding) -> bool {
         !matches!(encoding, TextEncoding::Utf8 { .. })
     }
 }
 
-/// 用户对非 UTF-8 文档保存编码的显式决策。
+/// Users make explicit decisions regarding the encoding used to save non-UTF-8 documents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EncodingConversionDecision {
     ConvertToUtf8,
@@ -41,7 +41,7 @@ pub enum EncodingConversionDecision {
     Cancel,
 }
 
-/// 用户对外部文件修改冲突的显式决策。
+/// The user makes an explicit decision regarding conflicts arising from modifications to external files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExternalConflictDecision {
     OverwriteDisk,
@@ -50,7 +50,7 @@ pub enum ExternalConflictDecision {
     Cancel,
 }
 
-/// 单文档持久化工作流的离散状态。
+/// The discrete states of a single document persistence workflow.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PersistencePhase {
     Idle,
@@ -85,7 +85,7 @@ pub enum PersistencePhase {
     },
 }
 
-/// 单文档 Save / SaveAs / ExternalConflict / EncodingConversion 闭环状态机。
+/// End-to-end state machine for Single Document Save/SaveAs/ExternalConflict/EncodingConversion.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PersistenceWorkflowState {
     phase: PersistencePhase,
@@ -100,7 +100,7 @@ impl Default for PersistenceWorkflowState {
 }
 
 impl PersistenceWorkflowState {
-    /// 构造处于 `Idle` 初始态的持久化工作流。
+    /// Construct a persistence workflow in the initial state of `Idle`.
     pub fn idle(source_encoding: TextEncoding) -> Self {
         Self {
             phase: PersistencePhase::Idle,
@@ -109,12 +109,12 @@ impl PersistenceWorkflowState {
         }
     }
 
-    /// 返回当前持久化阶段。
+    /// Returns the current persistence stage.
     pub fn phase(&self) -> &PersistencePhase {
         &self.phase
     }
 
-    /// 启动常规 Save：无路径转 SaveAs、有外部冲突先拦截、非 UTF-8 先过编码门禁。
+    /// Enable regular Save: If there is no path, use SaveAs; if there is an external conflict, intercept it first; if the file format is not UTF-8, encode it first before proceeding with the gate operation.
     pub fn begin_save(
         &mut self,
         target_path: Option<PathBuf>,
@@ -141,7 +141,7 @@ impl PersistenceWorkflowState {
         Ok(&self.phase)
     }
 
-    /// 启动显式 Save As 流程，等待用户选择目标路径。
+    /// The explicit "Save As" process is initiated, and users are asked to select a destination path.
     pub fn begin_save_as(
         &mut self,
         source_encoding: TextEncoding,
@@ -153,7 +153,7 @@ impl PersistenceWorkflowState {
         Ok(&self.phase)
     }
 
-    /// 提交 Save As 目标路径及 `DocumentService::reserve_save_as_target` 的占用检测结果。
+    /// Submit the target path for saving, along with the detection results regarding the usage of `DocumentService::reserve_save_as_target`.
     pub fn submit_save_as_target(
         &mut self,
         target_path: PathBuf,
@@ -179,7 +179,7 @@ impl PersistenceWorkflowState {
         Ok(&self.phase)
     }
 
-    /// 遇到目标路径已被进程内其他标签打开时，选择切换到已打开文档。
+    /// When the target path is already opened by another tag within the process, choose "Switch to Open Documents".
     pub fn switch_to_occupied_target(
         &mut self,
     ) -> Result<&PersistencePhase, WorkflowTransitionError> {
@@ -200,7 +200,7 @@ impl PersistenceWorkflowState {
         Ok(&self.phase)
     }
 
-    /// 遇到目标占用冲突后重新选择其他另存路径。
+    /// After encountering a conflict due to overlapping target paths, please choose another save location.
     pub fn repick_save_as_path(&mut self) -> Result<&PersistencePhase, WorkflowTransitionError> {
         if !matches!(self.phase, PersistencePhase::AwaitingSaveAsConflict { .. }) {
             return Err(WorkflowTransitionError::InvalidPhase {
@@ -212,7 +212,7 @@ impl PersistenceWorkflowState {
         Ok(&self.phase)
     }
 
-    /// 处理外部修改冲突决策：覆盖、另存副本、重载或取消。
+    /// Handle conflicts caused by external modifications: overwrite, save a copy, reload, or cancel.
     pub fn resolve_external_conflict(
         &mut self,
         decision: ExternalConflictDecision,
@@ -243,7 +243,7 @@ impl PersistenceWorkflowState {
         Ok(&self.phase)
     }
 
-    /// 处理非 UTF-8 编码转换门禁决策，只有明确确认后才进入 `Writing`。
+    /// Handle gate decisions for non-UTF-8 encoding conversions. Only proceed to `Writing` after clear confirmation.
     pub fn resolve_encoding_conversion(
         &mut self,
         decision: EncodingConversionDecision,
@@ -279,7 +279,7 @@ impl PersistenceWorkflowState {
         Ok(&self.phase)
     }
 
-    /// 磁盘原子写入完成后收敛为 `Completed`。
+    /// After the disk atomic write is completed, the status becomes `Completed`.
     pub fn complete_write(&mut self) -> Result<&PersistencePhase, WorkflowTransitionError> {
         let PersistencePhase::Writing {
             target_path,
@@ -302,7 +302,7 @@ impl PersistenceWorkflowState {
         Ok(&self.phase)
     }
 
-    /// 磁盘写入失败时显式进入 `Aborted`，保留失败原因。
+    /// When disk writing fails, the system explicitly enters `Aborted`, and the reason for the failure is retained.
     pub fn fail_write(
         &mut self,
         reason: impl Into<String>,
@@ -319,7 +319,7 @@ impl PersistenceWorkflowState {
         Ok(&self.phase)
     }
 
-    /// 在任意可取消等待态中止持久化工作流。
+    /// Abruptly terminate the persistence workflow in any cancelable state.
     pub fn cancel(&mut self, reason: impl Into<String>) -> &PersistencePhase {
         self.phase = PersistencePhase::Aborted {
             reason: reason.into(),
@@ -327,7 +327,7 @@ impl PersistenceWorkflowState {
         &self.phase
     }
 
-    /// 重置回 `Idle` 以便开启下一轮保存流程。
+    /// Reset to `Idle` to initiate the next round of saving processes.
     pub fn reset(&mut self) {
         self.phase = PersistencePhase::Idle;
         self.is_save_as = false;

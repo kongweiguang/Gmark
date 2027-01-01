@@ -324,10 +324,10 @@ impl ImagePreviewView {
         }
     }
 
-    /// 围绕指定指针锚点应用新的缩放倍率，并同步修正滚动偏移保持锚点像素不动。
+    /// Apply a new zoom factor around a pointer anchor and adjust scroll offset so the anchored pixel stays put.
     ///
-    /// 使用渲染阶段已缓存的 `self.last_dimensions` 而非 `window.use_asset`：GPUI 的 `use_asset`
-    /// 只能在 `prepaint`/`paint` 期间调用，在输入事件回调中调用会触发 `current_view` panic。
+    /// Use `self.last_dimensions` cached during rendering instead of `window.use_asset`: GPUI's `use_asset`
+    /// may only be called during `prepaint`/`paint`; calling it in an input event handler triggers a `current_view` panic.
     fn apply_anchored_zoom(
         &mut self,
         next_zoom: f32,
@@ -394,7 +394,7 @@ impl ImagePreviewView {
         cx.stop_propagation();
     }
 
-    /// 处理触摸板双指捏合手势，围绕手势位置连续缩放图片预览。
+    /// Handle trackpad pinch gestures, continuously zooming the image preview around the gesture location.
     fn on_pinch(&mut self, event: &gpui::PinchEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if let Some(factor) = pinch_zoom_factor(event) {
             let max_zoom = media_max_zoom_for_fit_scale(self.last_fit_scale);

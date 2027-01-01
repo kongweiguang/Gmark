@@ -120,7 +120,7 @@ fn rebind_resident_format_preserves_state_and_updates_profile_and_views() {
     assert!(expected_dirty);
     assert_eq!(expected_revision, 1);
 
-    // 切换为 Typst：legacy profile 回退 PlainText，但 format_id 与 allowed_views 精确更新。
+    // Switch to Typst: the legacy profile falls back to PlainText, but format_id and allowed_views update exactly.
     controller.rebind_resident_format(FormatId::TYPST).unwrap();
     assert_eq!(controller.session().format_id(), &FormatId::TYPST);
     assert_eq!(
@@ -156,7 +156,7 @@ fn rebind_resident_format_preserves_state_and_updates_profile_and_views() {
         expected_bytes
     );
 
-    // 切换为 SVG：legacy profile 同样回退 PlainText，allowed_views 使用 SVG 定义。
+    // Switch to SVG: the legacy profile likewise falls back to PlainText, and allowed_views uses the SVG definition.
     controller.rebind_resident_format(FormatId::SVG).unwrap();
     assert_eq!(controller.session().format_id(), &FormatId::SVG);
     assert_eq!(
@@ -172,7 +172,7 @@ fn rebind_resident_format_preserves_state_and_updates_profile_and_views() {
         ]
     );
 
-    // 切换为未知自定义格式：legacy profile 回退 PlainText，allowed_views 安全收敛到 source。
+    // Switch to an unknown custom format: the legacy profile falls back to PlainText, and allowed_views safely converges to source.
     let custom = FormatId::from_owned("custom_dsl".to_owned());
     controller.rebind_resident_format(custom.clone()).unwrap();
     assert_eq!(controller.session().format_id(), &custom);
@@ -185,7 +185,7 @@ fn rebind_resident_format_preserves_state_and_updates_profile_and_views() {
         &[DocumentViewId::source()]
     );
 
-    // 切换为有 legacy 映射的 JSON 格式。
+    // Switch to the JSON format, which has a legacy mapping.
     controller.rebind_resident_format(FormatId::JSON).unwrap();
     assert_eq!(controller.session().format_id(), &FormatId::JSON);
     assert_eq!(controller.session().profile.format, DocumentFormat::Json);
@@ -196,7 +196,7 @@ fn rebind_resident_format_preserves_state_and_updates_profile_and_views() {
             .contains(&DocumentViewId::json_graph())
     );
 
-    // 撤销可回到 clean，且重做仍保留原始编辑与 CRLF/BOM。
+    // Undo returns to clean, and redo still preserves the original edit along with CRLF/BOM.
     let undo_tx = controller.next_transaction_id();
     controller
         .dispatch(DocumentCommand::Undo {
@@ -310,7 +310,7 @@ fn rebind_resident_format_rejects_paged_and_active_save_states() {
     let handle = DocumentHandle::new(DocumentController::new(DocumentId::new(), resident));
     assert!(handle.is_resident());
 
-    // save blocked 门禁拒绝格式重绑。
+    // The save-blocked gate rejects a format rebind.
     handle
         .set_save_blocked_reason(Some("pending recovery".to_owned()))
         .unwrap();
@@ -318,12 +318,12 @@ fn rebind_resident_format_rejects_paged_and_active_save_states() {
     assert!(matches!(blocked_err, ControllerError::SaveBlocked(_)));
     handle.set_save_blocked_reason(None).unwrap();
 
-    // 在途保存与 pending 保存均拒绝格式重绑。
+    // Both in-flight and pending saves reject a format rebind.
     let in_flight = handle.request_save_snapshot().unwrap().unwrap();
     let in_flight_err = handle.rebind_resident_format(FormatId::JSON).unwrap_err();
     assert!(in_flight_err.to_string().contains("in flight"));
 
-    // 推进 revision 后再入队产生 pending。
+    // Advancing the revision and re-queueing produces a pending save.
     {
         let mut controller = handle.lock().unwrap();
         let view_id = DocumentViewInstanceId::new();
@@ -346,7 +346,7 @@ fn rebind_resident_format_rejects_paged_and_active_save_states() {
     let pending_err = handle.rebind_resident_format(FormatId::JSON).unwrap_err();
     assert!(pending_err.to_string().contains("in flight"));
 
-    // 失败结束在途保存但保留 pending，依然必须拒绝。
+    // Failing ends the in-flight save but keeps the pending one, which must still be rejected.
     handle
         .fail_save(in_flight.revision, SaveFailureCode::Other)
         .unwrap();
@@ -355,7 +355,7 @@ fn rebind_resident_format_rejects_paged_and_active_save_states() {
     let pending_only_err = handle.rebind_resident_format(FormatId::JSON).unwrap_err();
     assert!(pending_only_err.to_string().contains("pending"));
 
-    // 完成重试保存后清空 pending，恢复允许重绑。
+    // Completing the retried save clears pending, restoring permission to rebind.
     let pending = handle.request_save_snapshot().unwrap().unwrap();
     let identity = pending.identity.clone();
     assert!(

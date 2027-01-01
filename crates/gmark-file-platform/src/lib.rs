@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 文件系统平台差异适配，避免调用方自行持有系统句柄。
+//! Adapts file-system platform differences so callers never have to hold system handles themselves.
 
 use std::fs::{File, Metadata};
 use std::io;
@@ -12,20 +12,20 @@ mod change_watch;
 #[cfg(windows)]
 pub use change_watch::FileChangeWatch;
 
-/// 判断元数据是否指向符号链接或 NTFS junction，同时放行 Windows 11 云占位文件。
+/// Determines whether metadata points to a symlink or NTFS junction, while letting Windows 11 cloud placeholder files through.
 ///
-/// 直接检查 `FILE_ATTRIBUTE_REPARSE_POINT`（`0x0400`）会误伤 OneDrive / iCloud Drive 的
-/// `IO_REPARSE_TAG_CLOUD_*` 占位文件；标准库 `FileType::is_symlink()` 已准确区分名称代理
-/// 重解析点与云占位属性，全仓安全路径检查统一复用该入口。
+/// Directly checking `FILE_ATTRIBUTE_REPARSE_POINT` (`0x0400`) would falsely flag OneDrive / iCloud Drive
+/// `IO_REPARSE_TAG_CLOUD_*` placeholder files; the standard library's `FileType::is_symlink()` accurately distinguishes name-surrogate
+/// reparse points from cloud placeholder attributes, and all repo-wide safe-path checks reuse this single entry point.
 #[must_use]
 pub fn is_symlink_or_junction(metadata: &Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
-/// 剥离 Windows 扩展长度前缀（`\\?\` 与 `\\?\UNC\`）以便路径比较和展示。
+/// Strips the Windows extended-length prefix (`\\?\` and `\\?\UNC\`) for path comparison and display.
 ///
-/// 调用方应仅在身份比较或 UI 展示场景剥离前缀；需要突破 legacy MAX_PATH 的底层 I/O
-/// 仍应保留原始 canonicalize 结果。
+/// Callers should strip the prefix only for identity comparison or UI display; low-level I/O that needs to exceed legacy MAX_PATH
+/// should keep the original canonicalize result.
 #[must_use]
 pub fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
     #[cfg(windows)]
@@ -48,7 +48,7 @@ pub fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Windows 路径转 UTF-16 NUL 结尾缓冲区，显式拒绝嵌入式 NUL。
+/// Converts a Windows path to a UTF-16 NUL-terminated buffer, explicitly rejecting embedded NULs.
 #[cfg(windows)]
 fn to_wide_nul(path: &Path) -> io::Result<Vec<u16>> {
     use std::os::windows::ffi::OsStrExt;
@@ -67,10 +67,10 @@ fn to_wide_nul(path: &Path) -> io::Result<Vec<u16>> {
     Ok(wide)
 }
 
-/// 原子移动文件或目录且绝不覆盖已存在的目标路径。
+/// Atomically moves a file or directory and never overwrites an existing destination path.
 ///
-/// Windows 调用 `MoveFileExW(..., 0)`（不传 `MOVEFILE_REPLACE_EXISTING`），避免先删后移或
-/// 硬链接双步带来的并发保存丢失；嵌入式 NUL 会在调用前显式拒绝。
+/// On Windows calls `MoveFileExW(..., 0)` (without `MOVEFILE_REPLACE_EXISTING`), avoiding the concurrent-save loss
+/// inherent in delete-then-move or hard-link two-step approaches; embedded NULs are explicitly rejected before the call.
 #[cfg(windows)]
 // Reason: MoveFileExW requires an audited Win32 FFI call; remove when std exposes atomic noreplace rename.
 #[allow(unsafe_code)]
@@ -79,7 +79,7 @@ pub fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
 
     let src = to_wide_nul(source)?;
     let dst = to_wide_nul(destination)?;
-    // SAFETY: `src` 与 `dst` 均是以 NUL 结尾的不可变 UTF-16 切片，且在调用期间保持有效。
+    // SAFETY: Both `src` and `dst` are NUL-terminated immutable UTF-16 slices that remain valid for the duration of the call.
     let ok = unsafe { MoveFileExW(src.as_ptr(), dst.as_ptr(), 0) };
     if ok != 0 {
         Ok(())
@@ -88,10 +88,10 @@ pub fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     }
 }
 
-/// 在目标已存在时调用 Windows `ReplaceFileW(..., REPLACEFILE_WRITE_THROUGH)` 执行单次原子替换。
+/// Performs a single atomic replacement via Windows `ReplaceFileW(..., REPLACEFILE_WRITE_THROUGH)` when the target already exists.
 ///
-/// 相比 `winsafe::ReplaceFile` 的 `&str` 接口，直接使用 UTF-16 `to_wide_nul` 可完整保留
-/// 非 UTF-8 文件名与长路径语义，供 paged 和 resident 保存路径共享同一 FFI 边界。
+/// Compared with `winsafe::ReplaceFile`'s `&str` interface, using the UTF-16 `to_wide_nul` directly fully preserves
+/// non-UTF-8 file names and long-path semantics, letting paged and resident save paths share the same FFI boundary.
 #[cfg(windows)]
 // Reason: ReplaceFileW requires an audited Win32 FFI call; remove when std exposes write-through atomic file replacement.
 #[allow(unsafe_code)]
@@ -100,7 +100,7 @@ pub fn replace_file_atomic_once(source: &Path, destination: &Path) -> io::Result
 
     let dst = to_wide_nul(destination)?;
     let src = to_wide_nul(source)?;
-    // SAFETY: `dst` 与 `src` 均为 NUL 结尾的不可变 UTF-16 缓冲区，备份路径参数为空指针。
+    // SAFETY: Both `dst` and `src` are NUL-terminated immutable UTF-16 buffers, and the backup-path argument is a null pointer.
     let ok = unsafe {
         ReplaceFileW(
             dst.as_ptr(),
@@ -118,10 +118,10 @@ pub fn replace_file_atomic_once(source: &Path, destination: &Path) -> io::Result
     }
 }
 
-/// 在目标不存在或可原子覆盖时完成跨平台原子替换，Windows 对瞬时共享/锁定冲突做有界重试。
+/// Completes a cross-platform atomic replacement when the target does not exist or can be atomically overwritten; on Windows performs bounded retries for transient sharing/locking conflicts.
 ///
-/// 杀毒软件与索引器会在保存窗口短暂持有目标句柄；重试退避固定且有界（20/40/80ms），
-/// 既避免无谓失败，也不掩盖权限拒绝或跨卷等不可恢复错误。
+/// Antivirus software and indexers briefly hold target handles during the save window; retry backoff is fixed and bounded (20/40/80ms),
+/// avoiding pointless failures without masking unrecoverable errors such as permission denial or cross-volume moves.
 #[cfg(windows)]
 // Reason: MoveFileExW requires an audited Win32 FFI call for write-through creation; remove when std exposes MOVEFILE_WRITE_THROUGH semantics.
 #[allow(unsafe_code)]
@@ -147,7 +147,7 @@ pub fn replace_file_atomic_with_retry(source: &Path, destination: &Path) -> io::
     if !destination_exists {
         let src = to_wide_nul(source)?;
         let dst = to_wide_nul(destination)?;
-        // SAFETY: `src` 与 `dst` 均为有效的 NUL 结尾 UTF-16 缓冲区。
+        // SAFETY: Both `src` and `dst` are valid NUL-terminated UTF-16 buffers.
         let ok = unsafe {
             MoveFileExW(
                 src.as_ptr(),
@@ -185,17 +185,17 @@ pub fn replace_file_atomic_with_retry(source: &Path, destination: &Path) -> io::
     }
 }
 
-/// 非 Windows 平台直接使用 POSIX 原子 `rename`。
+/// Non-Windows platforms use the POSIX atomic `rename` directly.
 #[cfg(not(windows))]
 pub fn replace_file_atomic_with_retry(source: &Path, destination: &Path) -> io::Result<()> {
     let _ = Duration::ZERO;
     std::fs::rename(source, destination)
 }
 
-/// 原子移动文件或目录且绝不覆盖已存在的目标路径。
+/// Atomically moves a file or directory and never overwrites an existing destination path.
 ///
-/// Linux 与 macOS 经 `rustix::fs::renameat_with(..., RenameFlags::NOREPLACE)` 直接请求内核互斥语义，
-/// 底层不支持或跨设备时返回明确 `io::Error`，绝不退化为可覆盖目标的普通 `rename`。
+/// On Linux and macOS, `rustix::fs::renameat_with(..., RenameFlags::NOREPLACE)` requests the kernel's mutual-exclusion semantics directly;
+/// when unsupported by the kernel or across devices it returns a clear `io::Error`, never degrading to a plain `rename` that can overwrite the target.
 #[cfg(unix)]
 pub fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
@@ -204,7 +204,7 @@ pub fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
         .map_err(|errno| io::Error::from_raw_os_error(errno.raw_os_error()))
 }
 
-/// 缺少原子不覆盖重命名原语的平台显式失败，避免静默覆盖用户文件。
+/// Platforms lacking an atomic no-replace rename primitive fail explicitly, avoiding silent overwrite of user files.
 #[cfg(not(any(windows, unix)))]
 pub fn rename_noreplace(_source: &Path, _destination: &Path) -> io::Result<()> {
     Err(io::Error::new(
@@ -213,8 +213,8 @@ pub fn rename_noreplace(_source: &Path, _destination: &Path) -> io::Result<()> {
     ))
 }
 
-/// 获取系统维护的变化时间，用于发现恢复修改时间后的原位改写。
-/// 查询失败返回 None，让调用方保持保守的变更判断。
+/// Returns the system-maintained change time, used to detect in-place rewrites after the modification time is restored.
+/// Returns None when the query fails, letting the caller keep a conservative change judgement.
 #[cfg(windows)]
 // Reason: Windows ChangeTime requires GetFileInformationByHandleEx FFI; remove when std exposes ChangeTime.
 #[allow(unsafe_code)]
@@ -225,7 +225,7 @@ pub fn file_change_marker(file: &File, _metadata: &Metadata) -> Option<i128> {
     };
 
     let mut info = FILE_BASIC_INFO::default();
-    // SAFETY: 借用的 File 在调用期间持有有效句柄，缓冲区类型与请求类别匹配。
+    // SAFETY: The borrowed File holds a valid handle for the duration of the call, and the buffer type matches the requested information class.
     let ok = unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle() as _,
@@ -237,14 +237,14 @@ pub fn file_change_marker(file: &File, _metadata: &Metadata) -> Option<i128> {
     (ok != 0 && info.ChangeTime > 0).then_some(info.ChangeTime as i128)
 }
 
-/// Unix ctime 独立于可单独恢复的 mtime，可检测文件内容或元数据变化。
+/// Unix ctime is independent of the separately restorable mtime and can detect file content or metadata changes.
 #[cfg(unix)]
 pub fn file_change_marker(_file: &File, metadata: &Metadata) -> Option<i128> {
     use std::os::unix::fs::MetadataExt;
     Some(i128::from(metadata.ctime()) * 1_000_000_000 + i128::from(metadata.ctime_nsec()))
 }
 
-/// 缺少系统变化时间时返回 None，由调用方采取保守处理。
+/// Returns None when no system change time exists, leaving conservative handling to the caller.
 #[cfg(not(any(windows, unix)))]
 pub fn file_change_marker(_file: &File, _metadata: &Metadata) -> Option<i128> {
     None

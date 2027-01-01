@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 结构化数据插件（JSON / JSONL / CSV / TSV）顶栏专属动态格式菜单贡献。
+//! Top-bar exclusive dynamic format menu contribution for the structured data plugin (JSON / JSONL / CSV / TSV).
 
 use std::sync::Arc;
 
@@ -9,7 +9,7 @@ use gmark_plugin_sdk::{DocumentCommand, DocumentMenuContribution, DocumentMenuEn
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gpui::App;
 
-/// 按结构化文档格式与实时能力构造第 4 顶级格式菜单，使「导出选区」由 `exportable_selection` 真实门禁。
+/// Construct the fourth top-level format menu based on structured document format and live capabilities, gating "Export Selection" by `exportable_selection`.
 #[must_use]
 pub(crate) fn build_structured_menu_contribution(
     format_id: &FormatId,

@@ -1,41 +1,41 @@
 // @author kongweiguang
 
-//! 编辑器排版（字号、行高、正文最大宽度与字体族）唯一边界常量与归一化真值。
+//! Sole boundary constants and normalization truth for editor typography (font size, line height, max body width and font family).
 //!
-//! 由 `gmark-config` 统一导出，`gmark-application`、`gmark-ui` 与 `gmark-plugin-settings`
-//! 全部直接复用本模块，消除多处重复硬编码区间导致的漂移。
+//! Exported centrally by `gmark-config`; `gmark-application`, `gmark-ui` and `gmark-plugin-settings`
+//! all reuse this module directly, eliminating drift caused by duplicated hardcoded ranges.
 
-/// 默认正文字号（px）。
+/// Default body font size (px).
 pub const DEFAULT_EDITOR_FONT_SIZE: u8 = 16;
-/// 最小正文字号（px）。
+/// Minimum body font size (px).
 pub const MIN_EDITOR_FONT_SIZE: u8 = 10;
-/// 最大正文字号（px）。
+/// Maximum body font size (px).
 pub const MAX_EDITOR_FONT_SIZE: u8 = 40;
-/// 正文字号微调步进（px）。
+/// Body font size adjustment step (px).
 pub const EDITOR_FONT_SIZE_STEP: u8 = 1;
 
-/// 默认正文行高百分比（%）。
+/// Default body line height percentage (%).
 pub const DEFAULT_EDITOR_LINE_HEIGHT_PERCENT: u16 = 160;
-/// 最小正文行高百分比（%）。
+/// Minimum body line height percentage (%).
 pub const MIN_EDITOR_LINE_HEIGHT_PERCENT: u16 = 100;
-/// 最大正文行高百分比（%）。
+/// Maximum body line height percentage (%).
 pub const MAX_EDITOR_LINE_HEIGHT_PERCENT: u16 = 300;
-/// 正文行高微调步进（%）。
+/// Body line height adjustment step (%).
 pub const EDITOR_LINE_HEIGHT_STEP: u16 = 5;
 
-/// 默认正文最大列宽（px）。
+/// Default body max column width (px).
 pub const DEFAULT_EDITOR_CONTENT_WIDTH: u16 = 1200;
-/// 最小正文最大列宽（px）。
+/// Minimum body max column width (px).
 pub const MIN_EDITOR_CONTENT_WIDTH: u16 = 480;
-/// 最大正文最大列宽（px）。
+/// Maximum body max column width (px).
 pub const MAX_EDITOR_CONTENT_WIDTH: u16 = 2400;
-/// 正文最大列宽微调步进（px）。
+/// Body max column width adjustment step (px).
 pub const EDITOR_CONTENT_WIDTH_STEP: u16 = 40;
 
-/// 字体族或字体回退栈字符串允许保留的最大字符数。
+/// Maximum number of characters kept in a font family or font fallback stack string.
 pub const MAX_EDITOR_FONT_FAMILY_CHARS: usize = 256;
 
-/// 将正文字号钳制在合法可读区间 `[10, 40]` 内。
+/// Clamps the body font size into the legible range `[10, 40]`.
 #[must_use]
 pub const fn normalize_editor_font_size(value: u8) -> u8 {
     if value < MIN_EDITOR_FONT_SIZE {
@@ -47,7 +47,7 @@ pub const fn normalize_editor_font_size(value: u8) -> u8 {
     }
 }
 
-/// 将行高百分比按 `5%` 步进四舍五入并钳制在 `[100, 300]` 区间内。
+/// Rounds the line height percentage to `5%` steps and clamps it into `[100, 300]`.
 #[must_use]
 pub fn normalize_editor_line_height_percent(value: u16) -> u16 {
     let clamped = value.clamp(
@@ -61,7 +61,7 @@ pub fn normalize_editor_line_height_percent(value: u16) -> u16 {
         )
 }
 
-/// 将正文最大列宽按 `40px` 步进对齐并钳制在 `[480, 2400]` 区间内。
+/// Aligns the body max column width to `40px` steps and clamps it into `[480, 2400]`.
 #[must_use]
 pub fn normalize_editor_content_width(value: u16) -> u16 {
     let clamped = value.clamp(MIN_EDITOR_CONTENT_WIDTH, MAX_EDITOR_CONTENT_WIDTH);
@@ -70,7 +70,7 @@ pub fn normalize_editor_content_width(value: u16) -> u16 {
         .clamp(MIN_EDITOR_CONTENT_WIDTH, MAX_EDITOR_CONTENT_WIDTH)
 }
 
-/// 清理字体族输入中的首尾空白与控制字符并限制最大字符数。
+/// Trims leading/trailing whitespace and control characters from font family input and caps its length.
 #[must_use]
 pub fn normalize_editor_font_family(value: &str) -> String {
     value
@@ -81,24 +81,24 @@ pub fn normalize_editor_font_family(value: &str) -> String {
         .collect()
 }
 
-/// 按平台默认字体解析后的主字体与有序回退链。
+/// Primary font and ordered fallback chain after resolving platform default fonts.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ResolvedFontSpec {
     pub primary: Option<String>,
     pub fallbacks: Vec<String>,
 }
 
-/// 编辑器字体回退栈值对象。
+/// Editor font fallback stack value object.
 ///
-/// 统一处理 VS Code 风格的英文/中文逗号分隔列表、引号包裹、控制字符及大小写无关去重，
-/// 让 GPUI 渲染、设置持久化与导出链路共享同一套字体栈语义。
+/// Uniformly handles VS Code style comma-separated lists (English/Chinese commas), quote wrapping, control characters and case-insensitive dedup,
+/// letting GPUI rendering, settings persistence and the export pipeline share one font-stack semantics.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct EditorFontStack {
     entries: Vec<String>,
 }
 
 impl EditorFontStack {
-    /// 解析逗号（英文 `,` 或中文 `，`）分隔的字体栈字符串并按出现顺序去重。
+    /// Parses a comma-separated font stack string (English `,` or Chinese `,`) and dedups in order of appearance.
     #[must_use]
     pub fn parse(raw: &str) -> Self {
         let mut entries = Vec::new();
@@ -110,7 +110,7 @@ impl EditorFontStack {
         Self { entries }
     }
 
-    /// 由独立字体族条目构造字体栈，逐项清理引号与控制字符并去重（不做逗号拆分）。
+    /// Builds a font stack from individual font family entries, cleaning quotes and control characters per entry and deduping (no comma splitting).
     #[must_use]
     pub fn from_entries(entries: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
         let mut cleaned = Vec::new();
@@ -122,27 +122,27 @@ impl EditorFontStack {
         Self { entries: cleaned }
     }
 
-    /// 返回按优先级排序且已去重的字体族列表。
+    /// Returns the deduplicated font family list ordered by priority.
     #[must_use]
     pub fn entries(&self) -> &[String] {
         &self.entries
     }
 
-    /// 判断字体栈是否为空。
+    /// Returns whether the font stack is empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    /// 返回字体栈条目数量。
+    /// Returns the number of entries in the font stack.
     #[must_use]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    /// 序列化为配置字符串，按完整字体名边界连接并受 `MAX_EDITOR_FONT_FAMILY_CHARS` 上限约束。
+    /// Serializes to a config string, joining at whole font-name boundaries subject to the `MAX_EDITOR_FONT_FAMILY_CHARS` cap.
     ///
-    /// 避免在字符上限处将末尾字体名截断成半截无效名称；仅当首项自身超过上限时才对其截断。
+    /// Avoids truncating the trailing font name into an invalid half-name at the character cap; only truncates the first entry when it alone exceeds the cap.
     #[must_use]
     pub fn to_config_string(&self) -> String {
         let mut out = String::new();
@@ -170,16 +170,16 @@ impl EditorFontStack {
         out
     }
 
-    /// 判断名称是否为可映射至平台具体默认字体的 CSS 通用关键字（ASCII 大小写无关，忽略首尾空白）。
+    /// Returns whether the name is a CSS generic keyword mappable to a concrete platform default font (ASCII case-insensitive, ignoring surrounding whitespace).
     ///
-    /// 仅覆盖 `resolve_for_platform` 实际映射的 7 个关键字；`cursive` 与 `fantasy` 无统一跨平台映射，
-    /// 因此不在本集合内，避免 UI 错误跳过缺失字体提示。
+    /// Covers only the 7 keywords actually mapped by `resolve_for_platform`; `cursive` and `fantasy` have no unified cross-platform mapping,
+    /// so they are excluded from this set to avoid the UI wrongly skipping missing-font hints.
     #[must_use]
     pub fn is_mapped_generic_keyword(name: &str) -> bool {
         classify_mapped_generic_keyword(name).is_some()
     }
 
-    /// 判断名称是否为 CSS 通用字体族关键字（ASCII 大小写无关，供 Typst 等引擎剔除全部 CSS 关键字）。
+    /// Returns whether the name is a CSS generic font family keyword (ASCII case-insensitive, for engines like Typst to strip all CSS keywords).
     #[must_use]
     pub fn is_generic_keyword(name: &str) -> bool {
         if Self::is_mapped_generic_keyword(name) {
@@ -189,9 +189,9 @@ impl EditorFontStack {
         trimmed.eq_ignore_ascii_case("cursive") || trimmed.eq_ignore_ascii_case("fantasy")
     }
 
-    /// 将 CSS 通用关键字映射为当前平台具体字体并再次去重，拆分出主字体与回退链。
+    /// Maps CSS generic keywords to concrete fonts for the current platform, dedups again, and splits into primary font and fallback chain.
     ///
-    /// 与 [`Self::is_mapped_generic_keyword`] 共享 `classify_mapped_generic_keyword` 分类逻辑，防止两处集合漂移。
+    /// Shares the `classify_mapped_generic_keyword` classification logic with [`Self::is_mapped_generic_keyword`] to prevent the two sets from drifting.
     #[must_use]
     pub fn resolve_for_platform(&self, mono: &str, sans: &str, serif: &str) -> ResolvedFontSpec {
         let mut resolved = Vec::with_capacity(self.entries.len());
@@ -213,7 +213,7 @@ impl EditorFontStack {
         }
     }
 
-    /// 返回剔除 CSS 通用关键字后的具体字体族列表，供 Typst 等不识别 CSS 关键字的引擎使用。
+    /// Returns the concrete font family list with CSS generic keywords stripped, for engines like Typst that do not understand CSS keywords.
     #[must_use]
     pub fn typst_families(&self) -> Vec<String> {
         self.entries
@@ -224,14 +224,14 @@ impl EditorFontStack {
     }
 }
 
-/// 可映射为平台默认字体槽位的 CSS 通用字体族分类。
+/// Classification of CSS generic font families mappable to platform default font slots.
 enum MappedGenericFamily {
     Monospace,
     SansSerif,
     Serif,
 }
 
-/// 统一分类可映射的 CSS 通用字体族关键字，供缺失检测与平台解析共用唯一真值。
+/// Uniformly classifies mappable CSS generic font family keywords, serving as the single truth for missing-font detection and platform resolution.
 fn classify_mapped_generic_keyword(name: &str) -> Option<MappedGenericFamily> {
     let trimmed = name.trim();
     if trimmed.eq_ignore_ascii_case("monospace") || trimmed.eq_ignore_ascii_case("ui-monospace") {
@@ -248,14 +248,14 @@ fn classify_mapped_generic_keyword(name: &str) -> Option<MappedGenericFamily> {
     }
 }
 
-/// 清理单个字体族条目：移除控制字符，并剥离外层空白与成对/残留引号。
+/// Cleans a single font family entry: removes control characters and strips outer whitespace and paired/stray quotes.
 fn sanitize_font_entry(raw: &str) -> Option<String> {
     let cleaned: String = raw.chars().filter(|ch| !ch.is_control()).collect();
     let trimmed = cleaned.trim_matches(|ch: char| ch.is_whitespace() || ch == '"' || ch == '\'');
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-/// 仅当列表中尚无 ASCII 大小写等价项时追加元素，保持首次出现顺序。
+/// Appends an element only when no ASCII case-equivalent entry exists yet, preserving first-appearance order.
 fn push_unique_ascii(target: &mut Vec<String>, candidate: String) {
     if !target
         .iter()

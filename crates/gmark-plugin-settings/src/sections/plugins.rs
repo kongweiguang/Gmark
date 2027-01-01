@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 插件与扩展分区：内置插件列表（含深链滚动定位与临时高亮）、五类声明式扩展包与统一诊断横幅。
+//! Plugins & Extensions section: built-in plugin list (with deep-link scroll positioning and temporary highlight), five kinds of declarative extension packs, and the unified diagnostics banner.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -34,7 +34,7 @@ struct DiagnosticItem {
     message: String,
 }
 
-/// 按当前设置页语言本地化内置插件的名称、说明与格式标签，未知插件回退宿主原始信息。
+/// Localizes built-in plugin names, descriptions, and format labels per the current settings page language; unknown plugins fall back to raw host info.
 #[must_use]
 pub(crate) fn localized_plugin_display(
     plugin: &SettingsPluginMetadata,
@@ -85,7 +85,7 @@ pub(crate) fn localized_plugin_display(
     (name, desc, formats)
 }
 
-/// 将导出模板目标范围本地化为简短标签，供下拉选项与扩展包徽章共用。
+/// Localizes the export template target scope into a short label, shared by dropdown options and extension pack badges.
 pub(crate) fn export_template_target_label(
     target: &impl std::fmt::Debug,
     i18n: &SettingsI18n,

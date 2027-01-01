@@ -20,7 +20,7 @@ pub struct RecoveryRecord {
     pub view_id: DocumentViewId,
 }
 
-/// 两类日志可以采用不同编码，但 Controller 只提交源码 transaction 与统一视图状态。
+/// The two kinds of logs may use different encodings, but the Controller only commits source transactions and unified view state.
 pub trait RecoveryBackend {
     fn record(&mut self, record: &RecoveryRecord) -> Result<(), PersistenceError>;
 }

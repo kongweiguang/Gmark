@@ -57,7 +57,7 @@ fn composite_over(fg: gpui::Hsla, bg: gpui::Hsla) -> gpui::Hsla {
     })
 }
 
-/// 所有内置深浅主题都必须把标签栏底与编辑器表面分层，避免未选中区域和活动内容融合后失去边界。
+/// All built-in light and dark themes must separate the tab bar from the editor's surface, to prevent the unselected areas from blending with the active content and losing their boundaries.
 #[test]
 fn all_builtin_theme_tab_strip_and_editor_surfaces_remain_distinct() {
     for theme in all_builtin_themes() {
@@ -69,7 +69,7 @@ fn all_builtin_theme_tab_strip_and_editor_surfaces_remain_distinct() {
     }
 }
 
-/// 守卫全部 12 套内置主题的核心对比度、主按钮反色文字和行内代码辨识度，从源头防止低对比回退。
+/// The fallback feature ensures that the core contrast of all 12 built-in themes, as well as the main button's inverted text and the readability of inline code, are maintained. This prevents issues caused by low contrast during fallback situations.
 #[test]
 fn all_built_in_themes_meet_wcag_contrast_and_semantic_invariants() {
     for theme in all_builtin_themes() {
@@ -83,7 +83,7 @@ fn all_built_in_themes_meet_wcag_contrast_and_semantic_invariants() {
             body_ratio
         );
 
-        // Claude Light 与 Xcode Light 保留官网/导出契约链接锚点，其余主题链接须达 AA 4.5:1。
+        // Claude Light and Xcode Light retain the anchor links for the official website/export contract links. All other theme links must maintain a ratio of AA 4.5:1.
         let min_link_ratio = match theme.name.as_str() {
             "Claude Light" => 2.9,
             "Xcode Light" => 4.0,
@@ -145,7 +145,7 @@ fn all_built_in_themes_meet_wcag_contrast_and_semantic_invariants() {
             );
         }
 
-        // 5 类 Callout 强调边互不撞色。
+        // There are five types of callouts, all of which are designed to avoid overlapping colors.
         let callout_borders = [
             c.callout_note_border,
             c.callout_tip_border,
@@ -163,7 +163,7 @@ fn all_built_in_themes_meet_wcag_contrast_and_semantic_invariants() {
             }
         }
 
-        // 查找普通命中、活跃命中与普通文本选区必须各自区分，且活跃命中叠加底色后正文对比度须达 WCAG AA。
+        // It is necessary to distinguish between regular hits, active hits, and ordinary text selections. Additionally, the contrast of the main text after adding the background color of active hits must meet the WCAG AA standard.
         assert_ne!(
             c.find_match_bg, c.find_match_active_bg,
             "{}: find_match_bg and find_match_active_bg must be distinct",
@@ -188,7 +188,7 @@ fn all_built_in_themes_meet_wcag_contrast_and_semantic_invariants() {
             active_find_ratio
         );
 
-        // 透明 PNG/SVG 棋盘底纹双色块须可分辨；深色模式下必须同时兼顾纯黑描边与纯白描边可读性。
+        // The transparent PNG/SVG background pattern should have two color blocks that are still distinguishable. In dark mode, both pure black and pure white outlines must remain readable.
         assert_ne!(
             c.media_backdrop_light, c.media_backdrop_dark,
             "{}: media backdrop checkerboard tiles must be distinct",

@@ -25,13 +25,13 @@ use gmark_paged_document::{
 use super::SharedSourceDocument;
 
 impl SharedSourceDocument {
-    /// 返回文档级保存门禁原因；所有 Source Save 入口在准备/落盘前共享同一判定。
+    /// Return the reasons for persistence to disk and gate. All Source Save entries share the same determination before preparation/persist to disk.
     #[must_use]
     pub fn save_blocked_reason(&self) -> Option<String> {
         self.handle.save_blocked_reason().ok().flatten()
     }
 
-    /// 共享保存门禁也应冻结与保存/恢复语义耦合的写入口，避免绕过 Markdown 待恢复状态。
+    /// The shared save gate should also freeze the write entries that are coupled with the save/restoration mechanism, to avoid bypassing the Markdown state during restoration.
     fn ensure_not_save_blocked(&self) -> Result<()> {
         if let Some(reason) = self.save_blocked_reason() {
             bail!("pending live recovery input blocks this operation until resolved: {reason}");
@@ -326,11 +326,13 @@ pub fn events_include_external_conflict(events: &[DocumentEvent], document_id: D
     })
 }
 
-/// 取目标文档最近一次保存完成携带的修订、文件身份与事件序号。
+/// Retrieve the revisions, document identity, and event numbers from the last saved version of the target document.
 ///
-/// 只匹配 `Saved` 而不匹配单独 `IdentityChanged`：后者也会由重载/外部接受产生。
-/// 保存后置清理必须同时拿到 `revision`，否则迟到事件会按当前更新的修订误清
-/// 保存期间继续输入产生的新恢复日志。
+/// Only `Saved` is matched, while `IdentityChanged` is not considered. The latter can still be
+/// processed through overload/external mechanisms. During saving and post-cleanup operations,
+/// `revision` must also be obtained; otherwise, late events may be incorrectly cleared due to the
+/// current updated version. New recovery logs generated during the saving process will continue to
+/// be stored.
 #[must_use]
 pub fn events_saved_identity(
     events: &[DocumentEvent],
@@ -348,7 +350,7 @@ pub fn events_saved_identity(
     })
 }
 
-/// 取目标文档最近一次外部冲突事件的序号，供轮询器与同批 `Saved` 比较先后。
+/// Extract the serial number of the last external conflict event involving the target document. This number will be used by the polling mechanism to compare with those of other documents within the same batch of `Saved`.
 #[must_use]
 pub fn events_latest_external_conflict_sequence(
     events: &[DocumentEvent],
@@ -367,7 +369,7 @@ pub fn events_latest_external_conflict_sequence(
         .max()
 }
 
-/// 取目标文档最近一次监听层静默冲突的序号与分类。
+/// Extract the serial number and category of the last silent conflict at the watch layer of the target document.
 #[must_use]
 pub fn events_latest_external_sync_conflict(
     events: &[DocumentEvent],
@@ -387,7 +389,7 @@ pub fn events_latest_external_sync_conflict(
         .max_by_key(|(sequence, _)| *sequence)
 }
 
-/// 取目标文档最近一次外部同步解除/刷新/自动合并事件的关键信息。
+/// Extract the key information related to the last synchronization, refresh, or automatic merging event of the target document.
 #[must_use]
 pub fn events_latest_external_sync_resolution(
     events: &[DocumentEvent],

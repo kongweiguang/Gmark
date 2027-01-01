@@ -44,7 +44,7 @@ pub fn copy_export_asset_cancellable<C: ExportCancellation + ?Sized>(
     let result = (|| {
         let source_file = File::open(source)
             .with_context(|| format!("failed to open resource '{}'", source.display()))?;
-        // exists 仅做确定命名，create_new 才是禁止竞态覆盖的最终防线。
+        // `exists` is only for deterministic naming; `create_new` is the final line of defense against racy overwrites.
         let target_file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -134,7 +134,7 @@ pub(crate) fn select_export_asset_target(
     let preferred = asset_directory.canonical_path.join(file_name);
     match fs::symlink_metadata(&preferred) {
         Ok(metadata) if is_regular_asset_file(&metadata) => {
-            // 附件可能很大，相同内容比较不能同时整文件读入内存。
+            // Attachments can be large; content equality comparison must not load both whole files into memory.
             if files_have_same_contents(source, &preferred)
                 .with_context(|| format!("failed to compare resource '{}'", preferred.display()))?
             {
@@ -288,7 +288,7 @@ fn is_regular_asset_file(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_file() && !is_link_or_reparse_point(metadata)
 }
 
-/// 复用 `images::is_reparse_or_symlink`，避免 Windows 11 上将 OneDrive/iCloud 云文件误判为重定向。
+/// Reuse `images::is_reparse_or_symlink` so OneDrive/iCloud cloud files are not misclassified as redirects on Windows 11.
 fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
     is_reparse_or_symlink(metadata)
 }

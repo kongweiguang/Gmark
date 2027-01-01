@@ -25,7 +25,7 @@ use gmark_plugin_source::{
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use tempfile::TempDir;
 
-/// 未启动 worker 的 Flush 必须显式失败，不能在退出/保存屏障中返回假成功。
+/// Flushes that are not initiated by the worker must fail explicitly; false successes cannot be returned during exit/save operations.
 #[test]
 fn unstarted_recovery_worker_reports_flush_failure() {
     let state = gmark_plugin_source::SharedRecoveryState::new();
@@ -33,7 +33,7 @@ fn unstarted_recovery_worker_reports_flush_failure() {
     assert!(state.flush_and_confirm(Duration::from_millis(10)).is_err());
 }
 
-/// 向共享恢复线程发送 Flush 屏障并等待确认，统一测试用的顺序规则。
+/// Send a Flush barrier to the shared recovery thread and wait for confirmation. This serves as a unified testing mechanism for maintaining the correct order of operations.
 fn flush_worker(
     surface: &Entity<SourceSurfaceView>,
     visual: &VisualTestContext,
@@ -49,7 +49,7 @@ fn flush_worker(
         .map_err(|error| format!("timed out waiting for recovery flush: {error}"))?
 }
 
-/// 初始日志创建失败必须在 worker 上可见并保留命令，修复路径后允许显式重试。
+/// The failure to create initial logs must be visible on the worker, and the command should be retained. After the issue is resolved, explicit retries are allowed.
 #[gpui::test]
 fn resident_worker_creation_failure_is_visible_and_retryable(cx: &mut TestAppContext) {
     common::init_test_app(cx);
@@ -144,7 +144,7 @@ fn resident_worker_creation_failure_is_visible_and_retryable(cx: &mut TestAppCon
     assert_eq!(recovered[0].source, "NEXT\n");
 }
 
-/// 保存屏障后的陈旧 Paged 记录不可重建日志，陈旧检查点不可删除新日志。
+/// The old Paged records saved as barriers cannot be restored to their original state. Additionally, old checkpoints cannot be used to overwrite new logs.
 #[gpui::test]
 fn paged_stale_record_and_checkpoint_respect_barrier_without_losing_history(
     cx: &mut TestAppContext,
@@ -278,8 +278,9 @@ fn paged_stale_record_and_checkpoint_respect_barrier_without_losing_history(
     assert_eq!(text, "TWO beta\n");
 }
 
-/// Resident 连续编辑必须合并为最新快照而不是撑大共享邮箱；队列有界、零拒绝，
-/// Flush 后恢复出的正文必须等于最后一次编辑。
+/// Continuous editing of snapshots must be merged into the latest snapshot, rather than expanding
+/// the shared mailbox. The queue is bounded, with zero rejections. The text recovered after
+/// flushing must be equal to the last edited version.
 #[gpui::test]
 fn resident_recovery_queue_coalesces_burst_and_recovers_latest_snapshot(cx: &mut TestAppContext) {
     common::init_test_app(cx);
@@ -330,8 +331,10 @@ fn resident_recovery_queue_coalesces_burst_and_recovers_latest_snapshot(cx: &mut
     assert_eq!(recovered[0].source, "line-299\n");
 }
 
-/// Paged 队列满时必须明确拒绝新记录并锁存缺口，避免半截历史被后续事务污染；
-/// 既有失败任务可重试，保存 checkpoint 重建基线后恢复正常接纳。
+/// When the paged queue becomes full, it is necessary to explicitly reject any new records and lock
+/// out the remaining data to prevent incomplete historical information from being corrupted by
+/// subsequent transactions. Existing failed tasks can be retried, and after restoring the baseline
+/// through a checkpoint, normal processing can resume.
 #[gpui::test]
 fn paged_recovery_rejects_new_records_when_bounded_and_resets_on_save(cx: &mut TestAppContext) {
     common::init_test_app(cx);

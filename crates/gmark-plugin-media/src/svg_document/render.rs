@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `SvgDocumentView` 的 GPUI `Render` 实现（`Preview` / `Source` / `Split` 三态渲染）。
+//! GPUI `Render` implementation for `SvgDocumentView` (`Preview` / `Source` / `Split` three-state rendering).
 
 use std::sync::Arc;
 
@@ -40,7 +40,7 @@ impl Render for SvgDocumentView {
 }
 
 impl SvgDocumentView {
-    /// 渲染 `Source` 模式并在允许预览时叠加右上角玻璃态“切换到预览”悬浮按钮。
+    /// Render `Source` mode and overlay a glassy "Switch to Preview" floating button at the top right when preview is allowed.
     fn render_source_mode(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = current_theme(cx);
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);

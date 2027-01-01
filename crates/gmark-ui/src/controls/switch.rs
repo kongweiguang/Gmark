@@ -34,8 +34,10 @@ pub struct SwitchStyle {
 
 /// Resolves all [`Switch`] visual tokens through `WorkbenchThemeTokens::material(SurfaceKind::Solid, ...)`.
 ///
-/// 彻底脱离旧 `ThemeColors.dialog_*` 双轨字段：滑块统一消费 `workbench.text_inverse`（禁用态为
-/// `workbench.text_secondary` 柔化），轨道边框通过 `Solid` 材质自动响应高对比度增强。
+/// Completely separated from the old `ThemeColors.dialog_*` dual-track system: Sliders are
+/// uniformly consumed by `workbench.text_inverse` (disabled state is `workbench.text_secondary`
+/// softening). The track borders automatically respond to high-contrast enhancements using the
+/// `Solid` material.
 #[must_use]
 pub fn switch_style(
     theme: &Theme,
@@ -49,7 +51,7 @@ pub fn switch_style(
     let thumb = if disabled {
         workbench.text_secondary.opacity(0.6)
     } else {
-        // 无论开启或关闭，开关滑块都保持高对比反色表面，避免浅色主题下出现黑球白轨反差。
+        // Whether the switch slider is turned on or off, it maintains a high-contrast surface, preventing the appearance of black balls against white tracks in light-colored themes.
         workbench.text_inverse
     };
     let track = if disabled {

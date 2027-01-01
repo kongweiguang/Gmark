@@ -1,10 +1,12 @@
 // @author kongweiguang
 
-//! 外置 JSON/TOML 主题包（`ThemePack`）与可热重载注册表（`ThemePackRegistry`）。
+//! External JSON/TOML theme packages (`ThemePack`) and hot reloadable registry (`ThemePackRegistry`).
 //!
-//! 内置 5 套核心调色板（浅/深共 10 套）与精选 JSON 主题预设零 IO 加载，
-//! 同时支持从用户 `themes_dir` 扫描 `.json`/`.toml` 主题包、`extends` 局部覆写、
-//! 循环继承拦截与 256 KiB 体积上限保护。
+//! It comes with 5 built-in core palettes (10 in total, including light and dark versions), along
+//! with carefully selected JSON-based theme presets. It requires zero IO operations. Additionally,
+//! it supports loading themes from user `themes_dir`'s scanned `.json`/`.toml` theme packages,
+//! local overwriting by `extends`, cyclic inheritance and interception, as well as protection
+//! against a maximum size of 256 KiB.
 
 use std::{
     collections::BTreeMap,
@@ -43,7 +45,7 @@ const fn default_schema_version() -> u32 {
     PACK_SCHEMA_VERSION
 }
 
-/// 主题包自身的明暗极性（仅允许具体的 `light` 或 `dark`）。
+/// The light and dark polarity of the theme package itself (only specific `light` or `dark` are allowed).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemePackAppearance {
@@ -52,7 +54,7 @@ pub enum ThemePackAppearance {
 }
 
 impl ThemePackAppearance {
-    /// 返回稳定字符串后缀（`"light"` / `"dark"`），用于组合调色板族标识。
+    /// Return a stable string suffix (`"light"` / `"dark"`), used to combine the palette family identifier.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -61,7 +63,7 @@ impl ThemePackAppearance {
         }
     }
 
-    /// 根据编辑器背景明度推断 `Theme` 所属极性。
+    /// Determine the polarity of `Theme` based on the brightness of its background.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
         if theme.colors.editor_background.l < 0.5 {
@@ -72,7 +74,7 @@ impl ThemePackAppearance {
     }
 }
 
-/// 可序列化、可导入导出的外置主题包定义。
+/// A serialized, exportable external theme package definition.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThemePack {
     #[serde(default = "default_schema_version")]
@@ -93,7 +95,7 @@ pub struct ThemePack {
 }
 
 impl ThemePack {
-    /// 从运行态 `Theme` 导出为人类可读的标准 Hex 主题包（无 `extends` 依赖，开箱即用）。
+    /// Export the theme in standard Hex format that is readable by humans from the running state `Theme` (no dependencies on `extends`, ready to use immediately).
     #[must_use]
     pub fn from_theme(
         id: impl Into<String>,
@@ -114,21 +116,21 @@ impl ThemePack {
         }
     }
 
-    /// 解析 JSON 主题包并校验版本号与 ID 合法性。
+    /// Parse the JSON theme package and verify the validity of the version number and ID.
     pub fn from_json_str(text: &str) -> Result<Self, PackError> {
         let pack: Self = parse_pack_text(PackFormat::Json, text)?;
         pack.validate()?;
         Ok(pack)
     }
 
-    /// 解析 TOML 主题包并校验版本号与 ID 合法性。
+    /// Parse the TOML theme package and verify the validity of the version number and ID.
     pub fn from_toml_str(text: &str) -> Result<Self, PackError> {
         let pack: Self = parse_pack_text(PackFormat::Toml, text)?;
         pack.validate()?;
         Ok(pack)
     }
 
-    /// 从磁盘文件解析主题包（按扩展名自动识别 JSON/TOML，强制 256 KiB 体积上限）。
+    /// Parse the theme package from disk files (automatically identify JSON/TOML based on file extensions, with a mandatory size limit of 256 KiB).
     pub fn from_file(path: &Path) -> Result<(PackFormat, String, Self), PackError> {
         let (format, text) = read_bounded_pack_file(path)?;
         let pack: Self = parse_pack_text(format, &text)?;
@@ -136,14 +138,14 @@ impl ThemePack {
         Ok((format, text, pack))
     }
 
-    /// 导出为格式化 Hex JSON 字符串。
+    /// Export as a formatted HexJSON string.
     pub fn to_json_pretty(&self) -> Result<String, PackError> {
         serde_json::to_string_pretty(self).map_err(|error| PackError::Parse {
             message: error.to_string(),
         })
     }
 
-    /// 校验主题包元数据合法性。
+    /// Validate the legitimacy of the theme package metadata.
     pub fn validate(&self) -> Result<(), PackError> {
         if self.schema_version != PACK_SCHEMA_VERSION {
             return Err(PackError::UnsupportedSchemaVersion {
@@ -174,7 +176,7 @@ impl ThemePack {
     }
 }
 
-/// 面向 UI 列表展示的主题包摘要。
+/// Summary of theme packages displayed in the UI list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeSummary {
     pub id: String,
@@ -204,7 +206,7 @@ struct ThemeEntry {
     source_path: Option<PathBuf>,
 }
 
-/// 管理全部内置主题与用户外置主题包的注册表，支持 `extends` 继承链展开与热重载。
+/// Manage the registry of all built-in themes and user-defined theme packages. Supports `extends` inheritance chain expansion and hot reload.
 #[derive(Debug, Clone)]
 pub struct ThemePackRegistry {
     entries: BTreeMap<String, ThemeEntry>,
@@ -218,7 +220,7 @@ impl Default for ThemePackRegistry {
 }
 
 impl ThemePackRegistry {
-    /// 构建包含 10 套核心内置调色板及精选内置 JSON 主题预设的注册表。
+    /// Build a registry that includes 10 sets of core built-in palettes and selected built-in JSON theme presets.
     #[must_use]
     pub fn with_builtins() -> Self {
         let mut registry = Self {
@@ -229,7 +231,7 @@ impl ThemePackRegistry {
         registry
     }
 
-    /// 显示名称可统一品牌拼写，条目 ID 必须保留以兼容已有主题设置。
+    /// The display name can be standardized for a unified brand spelling. However, the entry ID must be retained to ensure compatibility with existing theme settings.
     fn insert_builtin_entries(&mut self) {
         let natives: [BuiltinNativeSpec; 12] = [
             (
@@ -347,7 +349,7 @@ impl ThemePackRegistry {
         }
     }
 
-    /// 重新扫描用户主题目录并刷新注册表；目录级 IO/符号链接错误会保留上一份已加载快照。
+    /// Scan the user theme directory again and refresh the registry; errors related to directory-level IO/symbolic links will retain the previously loaded snapshot.
     pub fn reload_from_dir(&mut self, dir: Option<&Path>) {
         let Some(dir) = dir else {
             *self = Self::with_builtins();
@@ -422,7 +424,7 @@ impl ThemePackRegistry {
         for id in invalid_ids {
             candidate.entries.remove(&id);
         }
-        // 恢复可能被无效用户包遮蔽的内置主题。
+        // Restore the built-in theme that may be obscured by invalid user packages.
         let builtins = Self::with_builtins();
         for (id, entry) in builtins.entries {
             candidate.entries.entry(id).or_insert(entry);
@@ -430,7 +432,7 @@ impl ThemePackRegistry {
         *self = candidate;
     }
 
-    /// 注册单个用户主题包并立刻校验 `extends` 链完整性；失败时回滚不污染注册表。
+    /// Register a theme package for a single user and immediately validate the integrity of the `extends` chain. If it fails, perform a rollback without contaminating the registry.
     pub fn register_user_pack(&mut self, pack: ThemePack) -> Result<ThemeSummary, PackError> {
         pack.validate()?;
         let id = pack.id.clone();
@@ -463,7 +465,7 @@ impl ThemePackRegistry {
         Ok(summary)
     }
 
-    /// 返回指定用户主题包的真实磁盘加载路径（内置或内存注册包返回 `None`）。
+    /// Returns the actual disk loading path of the specified user's theme package (`None` for built-in or memory-registered packages).
     #[must_use]
     pub fn source_path(&self, id: &str) -> Option<&Path> {
         self.entries
@@ -471,7 +473,7 @@ impl ThemePackRegistry {
             .and_then(|entry| entry.source_path.as_deref())
     }
 
-    /// 按精确 ID 将指定主题导出为格式化 Hex JSON 文本（从不回退到激活主题）。
+    /// Export the specified theme as a formatted Hex JSON text based on the exact ID (never revert to the active theme).
     pub fn export_pack_json(&self, id: &str) -> Result<String, PackError> {
         let entry = self
             .entries
@@ -492,7 +494,7 @@ impl ThemePackRegistry {
         }
     }
 
-    /// 按主题 ID 解析最终 `Theme` 实例，展开任意深度的 `extends` 继承并检测循环。
+    /// Parse the final `Theme` instance by theme ID, and expand `extends` inheritance to detect loops at any depth.
     pub fn resolve_theme(&self, id: &str) -> Result<Theme, PackError> {
         let mut visiting = Vec::new();
         self.resolve_theme_inner(id, &mut visiting)
@@ -545,7 +547,7 @@ impl ThemePackRegistry {
         }
     }
 
-    /// 返回按 ID 稳定排序的所有可用主题摘要。
+    /// Returns all available topic summaries sorted by ID in a stable order.
     #[must_use]
     pub fn summaries(&self) -> Vec<ThemeSummary> {
         self.entries
@@ -554,7 +556,7 @@ impl ThemePackRegistry {
             .collect()
     }
 
-    /// 返回按固定顺序聚合后的主题家族清单（5 原生族 → 内置包族 → 用户族）。
+    /// Return the list of theme families aggregated in a fixed order (5 native families → built-in packages → user families).
     #[must_use]
     pub fn families(&self) -> Vec<ThemeFamily> {
         super::pack_families::group_theme_families(self.entries.values().map(|entry| {
@@ -566,7 +568,7 @@ impl ThemePackRegistry {
         }))
     }
 
-    /// 按家族 ID（或任一属于该家族的具体变体 ID）查找对应 `ThemeFamily`。
+    /// Search for the corresponding `ThemeFamily` by using the family ID (or any of its variant IDs).
     #[must_use]
     pub fn family(&self, id: &str) -> Option<ThemeFamily> {
         let normalized = id.trim();
@@ -575,19 +577,19 @@ impl ThemePackRegistry {
             .find(|family| family.contains_theme_id(normalized))
     }
 
-    /// 按 ID 查询摘要信息。
+    /// Search for summary information by ID.
     #[must_use]
     pub fn summary(&self, id: &str) -> Option<ThemeSummary> {
         self.entries.get(id).map(|entry| entry.summary.clone())
     }
 
-    /// 判断注册表中是否存在指定 ID 的主题。
+    /// Determine whether the theme with the specified ID exists in the registry.
     #[must_use]
     pub fn contains(&self, id: &str) -> bool {
         self.entries.contains_key(id)
     }
 
-    /// 返回最近一次扫描用户目录时记录的非致命诊断列表。
+    /// Returns the list of non-fatal diagnostics recorded during the last scan of the user directory.
     #[must_use]
     pub fn diagnostics(&self) -> &[PackLoadDiagnostic] {
         &self.diagnostics

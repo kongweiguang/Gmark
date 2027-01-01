@@ -4,7 +4,7 @@
 
 use crate::theme::ThemeDimensions;
 
-/// 根据视口宽度在全宽与聚焦阅读宽度之间线性插值。
+/// Linear interpolation between the full width of the viewport and the focused reading width based on the viewport width.
 #[must_use]
 pub fn centered_column_ratio(viewport_width: f32, dimensions: &ThemeDimensions) -> f32 {
     if viewport_width <= dimensions.centered_shrink_start {
@@ -16,7 +16,7 @@ pub fn centered_column_ratio(viewport_width: f32, dimensions: &ThemeDimensions) 
     1.0 - progress * (1.0 - dimensions.centered_min_ratio)
 }
 
-/// 计算编辑器、块内容与大文件源码面共享的内容列宽度。
+/// Calculate the column width of the content shared between the editor, block content, and large source files.
 #[must_use]
 pub fn centered_column_width(viewport_width: f32, dimensions: &ThemeDimensions) -> f32 {
     let available_content_width = (viewport_width - dimensions.editor_padding * 2.0).max(1.0);

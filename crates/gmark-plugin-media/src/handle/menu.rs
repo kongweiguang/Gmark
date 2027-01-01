@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 媒体插件（SVG / 位图图片 / 打开失败页）顶栏专属动态格式菜单贡献。
+//! Top-bar dynamic format menu contributions specific to media items (SVG / bitmap images / open-failure pages).
 
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use gpui::App;
 
 use super::MediaPaneItemKind;
 
-/// 按媒体项类型与实时能力构造第 4 顶级格式菜单；打开失败页返回 `None` 不伪造格式菜单。
+/// Build the fourth top-level format menu from media item type and live capabilities; open-failure pages return `None` instead of faking a format menu.
 #[must_use]
 pub(super) fn build_media_menu_contribution(
     kind: &MediaPaneItemKind,

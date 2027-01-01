@@ -36,10 +36,11 @@ fn accept_native_clipboard_write(cx: &App, text: &str) -> bool {
         .is_ok()
 }
 
-/// 将剪贴板文本中的 CRLF 与孤立 CR 统一为文档 LF 真值。
+/// Converts the CRLF characters in the clipboard text, along with any isolated CR characters, into the standard LF format required for documents.
 ///
-/// 与 Markdown 剪贴板入口共享同一边界：仅替换 CRLF 会让孤立 CR 直接进入
-/// Resident 正文，导致行索引与重开解析结果不一致；LF 输入保持零分配。
+/// Shares the same boundary with the Markdown clipboard entry: Simply replacing CRLF will cause
+/// isolated CR characters to directly enter the Resident text, resulting in inconsistent line
+/// indexing and reanalysis results; LF input remains unallocated.
 fn normalize_clipboard_line_endings(text: String) -> String {
     if text.contains('\r') {
         text.replace("\r\n", "\n").replace('\r', "\n")
@@ -568,8 +569,11 @@ impl SourceSurfaceView {
                 let base_matches = base_revision == Some(self.document.revision())
                     && self.row_window_matches_document(line, &row_win);
                 if !base_matches {
-                    // 行基线修订或原文已被兄弟视图改变：拒绝按旧行窗口计算的 diff，
-                    // 中止 IME 组合并把行实体重新同步到当前权威正文，绝不覆盖兄弟改动。
+                    // The line has been overwritten or changed by the brother view. Therefore, the
+                    // diff calculated based on the old line window will be rejected. The IME
+                    // combination will be aborted, and the line entities will be re-synchronized
+                    // with the current authoritative text. Any changes made by the brother will not
+                    // be overwritten.
                     if let Some(entity) = line_entity {
                         entity.update(cx, |source_line, cx| source_line.reject_ime_conflict(cx));
                     }

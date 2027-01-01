@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `SplitViewHost` 拖拽交互、窄容器自适应、点击重置序列与跨窗口 Escape 隔离回归测试。
+//! Regression tests for `SplitViewHost` drag interactions, narrow-container adaptation, click reset sequences, and cross-window Escape isolation.
 
 use std::sync::{Arc, Mutex};
 
@@ -16,7 +16,7 @@ use gpui::{
     Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 
-/// 将 SplitViewHost 限制在 800px 容器中，验证全屏捕获层确能接收容器外事件。
+/// Constrain SplitViewHost inside an 800px container, verifying the fullscreen capture layer indeed receives events outside the container.
 struct ConstrainedSplitHost {
     host: Entity<SplitViewHost>,
 }
@@ -29,7 +29,7 @@ impl Render for ConstrainedSplitHost {
     }
 }
 
-/// 连续绘制并排空任务，让首次测量、宽度刷新及拖拽浮层都收敛到稳定帧。
+/// Draw continuously and drain tasks so first measurement, width refresh, and drag overlays all converge to a stable frame.
 fn draw_split_frames(visual_cx: &mut VisualTestContext) {
     for _ in 0..3 {
         visual_cx.update(|window, cx| {
@@ -39,7 +39,7 @@ fn draw_split_frames(visual_cx: &mut VisualTestContext) {
     }
 }
 
-/// 构造指定点击数的左键按下事件。
+/// Construct a left-button press event with the given click count.
 fn mouse_down_event(position: Point<Pixels>, click_count: usize) -> MouseDownEvent {
     MouseDownEvent {
         button: MouseButton::Left,
@@ -50,7 +50,7 @@ fn mouse_down_event(position: Point<Pixels>, click_count: usize) -> MouseDownEve
     }
 }
 
-/// 构造左键拖拽或悬停移动事件。
+/// Construct a left-button drag or hover move event.
 fn mouse_move_event(position: Point<Pixels>, dragging: bool) -> MouseMoveEvent {
     MouseMoveEvent {
         position,
@@ -59,7 +59,7 @@ fn mouse_move_event(position: Point<Pixels>, dragging: bool) -> MouseMoveEvent {
     }
 }
 
-/// 构造指定点击数的左键释放事件。
+/// Construct a left-button release event with the given click count.
 fn mouse_up_event(position: Point<Pixels>, click_count: usize) -> MouseUpEvent {
     MouseUpEvent {
         button: MouseButton::Left,
@@ -69,7 +69,7 @@ fn mouse_up_event(position: Point<Pixels>, click_count: usize) -> MouseUpEvent {
     }
 }
 
-/// 断言窄容器中的双面板均衡且完整位于内容边界内。
+/// Assert both panels in a narrow container are balanced and fully within the content bounds.
 fn assert_balanced_without_overflow(
     container: Bounds<Pixels>,
     left: Bounds<Pixels>,
@@ -485,8 +485,8 @@ fn split_view_host_escape_cancels_preview_without_callback(cx: &mut TestAppConte
     );
 }
 
-/// P0-6B 回归：边界探针必须通过 `request_animation_frame()` 调度 corrective redraw，
-/// 而非在绘制阶段被忽略的 `Window::refresh()`。
+/// P0-6B regression: the boundary probe must schedule corrective redraws through `request_animation_frame()`,
+/// rather than `Window::refresh()`, which is ignored during the paint phase.
 #[gpui::test]
 fn split_view_host_bounds_probe_schedules_next_frame_redraw(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -500,14 +500,14 @@ fn split_view_host_bounds_probe_schedules_next_frame_redraw(cx: &mut TestAppCont
         SplitViewHost::new("raf-split", left, right, 0.5).with_divider_width(7.0)
     });
 
-    // 首次绘制触发 `None -> Some`测量，探针应调度下一帧回调。
+    // The first paint triggers the `None -> Some` measurement; the probe should schedule a next-frame callback.
     visual_cx.simulate_resize(size(px(1200.0), px(600.0)));
     visual_cx.update(|window, cx| {
         window.draw(cx).clear(cx);
     });
 
-    // `request_animation_frame()` 将回调推入 `next_frame_callbacks`；
-    // `simulate_next_frame` 模拟平台帧循环投递这些回调。
+    // `request_animation_frame()` pushes callbacks into `next_frame_callbacks`;
+    // `simulate_next_frame` simulates the platform frame loop delivering these callbacks.
     let callbacks_run = visual_cx.update(|window, cx| window.simulate_next_frame(cx));
     assert!(
         callbacks_run > 0,
@@ -515,7 +515,7 @@ fn split_view_host_bounds_probe_schedules_next_frame_redraw(cx: &mut TestAppCont
     );
     visual_cx.run_until_parked();
 
-    // 投递后重新绘制，测量槽位应已更新且布局稳定。
+    // After delivery and repainting, the measurement slot should be updated and the layout stable.
     visual_cx.update(|window, cx| {
         window.draw(cx).clear(cx);
     });
@@ -526,7 +526,7 @@ fn split_view_host_bounds_probe_schedules_next_frame_redraw(cx: &mut TestAppCont
         "bounds slot must be populated after probe"
     );
 
-    // 宽度变化超过 0.5px 时再次触发，应再次调度下一帧。
+    // When width changes by more than 0.5px triggering again, another next frame should be scheduled.
     visual_cx.simulate_resize(size(px(800.0), px(600.0)));
     visual_cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -538,7 +538,7 @@ fn split_view_host_bounds_probe_schedules_next_frame_redraw(cx: &mut TestAppCont
     );
     visual_cx.run_until_parked();
 
-    // 未发生真实尺寸变化时不应重复调度（守卫条件限制每尺寸变化最多一次）。
+    // No repeat scheduling should occur without real size changes (guard condition limits at most once per size change).
     visual_cx.update(|window, cx| {
         window.draw(cx).clear(cx);
     });
@@ -549,8 +549,8 @@ fn split_view_host_bounds_probe_schedules_next_frame_redraw(cx: &mut TestAppCont
     );
 }
 
-/// P1 回归：Escape 拦截器必须按发起拖拽的 `WindowId` 作用域限定。
-/// 在窗口 2 按 Escape 不得取消窗口 1 的拖拽；在窗口 1 按 Escape 才能干净取消。
+/// P1 regression: the Escape interceptor must be scoped by the `WindowId` that initiated the drag.
+/// Pressing Escape in window 2 must not cancel window 1's drag; only pressing Escape in window 1 cleanly cancels.
 #[gpui::test]
 fn split_view_host_escape_interceptor_is_scoped_to_originating_window(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -558,7 +558,7 @@ fn split_view_host_escape_interceptor_is_scoped_to_originating_window(cx: &mut T
         VisualPreferencesManager::init(cx, VisualAccessibilityPreferences::default());
     });
 
-    // 窗口 1：承载 SplitViewHost 并发起拖拽。
+    // Window 1: hosts the SplitViewHost and initiates the drag.
     let window1 = cx.add_window(|_window, cx| {
         let left = cx.new(|_| EmptyView).into();
         let right = cx.new(|_| EmptyView).into();
@@ -569,7 +569,7 @@ fn split_view_host_escape_interceptor_is_scoped_to_originating_window(cx: &mut T
     visual_cx1.simulate_resize(size(px(1200.0), px(600.0)));
     draw_split_frames(&mut visual_cx1);
 
-    // 窗口 2：无关窗口，用于验证跨窗口 Escape 不会误取消。
+    // Window 2: unrelated window, used to verify cross-window Escape does not wrongly cancel.
     let window2 = cx.add_window(|_window, _cx| EmptyView);
     let mut visual_cx2 = VisualTestContext::from_window(window2.into(), cx);
     visual_cx2.simulate_resize(size(px(800.0), px(600.0)));
@@ -578,7 +578,7 @@ fn split_view_host_escape_interceptor_is_scoped_to_originating_window(cx: &mut T
     });
     visual_cx2.run_until_parked();
 
-    // 在窗口 1 上开始拖拽。
+    // Start dragging in window 1.
     let divider = visual_cx1
         .debug_bounds("scoped-escape-split-divider")
         .expect("scoped divider bounds");
@@ -590,14 +590,14 @@ fn split_view_host_escape_interceptor_is_scoped_to_originating_window(cx: &mut T
     );
     draw_split_frames(&mut visual_cx1);
 
-    // 在窗口 2 按 Escape：窗口 1 的拖拽必须保持活跃。
+    // Press Escape in window 2: window 1's drag must stay active.
     visual_cx2.simulate_keystrokes("escape");
     assert!(
         host.read_with(&visual_cx1, |host, _| host.is_dragging()),
         "Escape in window 2 must NOT cancel window 1 drag (WindowId-scoped interceptor)"
     );
 
-    // 在窗口 1 按 Escape：拖拽必须干净取消且不持久化。
+    // Press Escape in window 1: the drag must cleanly cancel without persisting.
     visual_cx1.simulate_keystrokes("escape");
     assert!(
         !host.read_with(&visual_cx1, |host, _| host.is_dragging()),
@@ -616,7 +616,7 @@ fn split_view_host_escape_interceptor_is_scoped_to_originating_window(cx: &mut T
     );
 }
 
-/// 拖拽期间收到无按键移动事件（`dragging: false`）必须取消活动拖拽而非忽略或误提交。
+/// Receiving a keyless move event (`dragging: false`) during dragging must cancel the active drag rather than ignore or wrongly commit it.
 #[gpui::test]
 fn split_view_host_buttonless_mouse_move_cancels_active_drag(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -648,7 +648,7 @@ fn split_view_host_buttonless_mouse_move_cancels_active_drag(cx: &mut TestAppCon
     visual_cx.simulate_event(mouse_move_event(moved, true));
     assert!(host.read_with(visual_cx, |h, _| h.is_dragging()));
 
-    // 模拟在窗口外松键后再返回窗口产生的无按键移动。
+    // Simulates the keyless move produced when releasing the button outside the window and then re-entering it.
     visual_cx.simulate_event(mouse_move_event(moved, false));
     assert!(
         !host.read_with(visual_cx, |h, _| h.is_dragging()),
@@ -665,7 +665,7 @@ fn split_view_host_buttonless_mouse_move_cancels_active_drag(cx: &mut TestAppCon
     assert!(persisted.lock().expect("lock persisted").is_empty());
 }
 
-/// 快速拖拽直接收到 `mouse_up`（跳过中间 `mouse_move`）时仍应代入释放点坐标并提交一次。
+/// When a fast drag directly receives `mouse_up` (skipping intermediate `mouse_move`s), the release point coordinates should still be fed in and committed once.
 #[gpui::test]
 fn split_view_host_mouse_up_applies_final_position_before_commit(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -703,7 +703,7 @@ fn split_view_host_mouse_up_applies_final_position_before_commit(cx: &mut TestAp
     assert_eq!(persisted.lock().expect("lock persisted").len(), 1);
 }
 
-/// 同一窗口内有新的缩放所有者接管 `ResizeDragCoordinator` 时，旧的 `SplitViewHost` 拖拽必须被取消。
+/// When a new resize owner in the same window takes over `ResizeDragCoordinator`, the old `SplitViewHost` drag must be cancelled.
 #[gpui::test]
 fn split_view_host_yields_single_owner_via_coordinator(cx: &mut TestAppContext) {
     use gmark_ui::resize_drag::ResizeDragCoordinator;

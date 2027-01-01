@@ -19,7 +19,7 @@ fn upward_scroll_does_not_evict_recently_used_low_lines() {
     cache.insert(10, row_window(10));
     cache.insert(11, row_window(11));
     cache.insert(12, row_window(12));
-    // 向上滚入第 9 行并命中第 10 行，应淘汰最久未用的 11 或 12，而不是刚读入的 9。
+    // It rolls up to line 9, and hits line 10. Therefore, the oldest unused element, either 11 or 12, should be removed instead of 9, which was just read into the array.
     cache.insert(9, row_window(9));
     assert_eq!(cache.len(), 3);
     assert!(cache.get(&9).is_some());

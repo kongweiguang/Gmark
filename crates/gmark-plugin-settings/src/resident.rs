@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! 大文件阈值的输入、预设和持久化保持同一数值来源。
+//! Input, presets, and persistence of the large-file threshold share the same numeric source of truth.
 use crate::state::SettingsView;
 use gpui::Context;
 
 impl SettingsView {
-    /// 只在值实际变化时落盘，避免预设和输入相互通知造成重复写入。
+    /// Only persists when the value actually changed, avoiding duplicate writes from preset/input cross-notification.
     pub(crate) fn apply_resident_value(&mut self, value: u64, cx: &mut Context<Self>) {
         let value = value.clamp(1, 1024);
         if self
@@ -21,7 +21,7 @@ impl SettingsView {
         }
     }
 
-    /// 提交或失焦时把非法输入恢复成当前值，越界数字则显式修正为边界。
+    /// On commit or focus loss, restores invalid input to the current value; out-of-range numbers are explicitly clamped to the boundary.
     pub(crate) fn commit_resident_input(&mut self, text: &str, cx: &mut Context<Self>) {
         let value = text
             .trim()
@@ -37,7 +37,7 @@ impl SettingsView {
             .update(cx, |input, cx| input.set_text(value.to_string(), cx));
     }
 
-    /// 预设与文本框同步，后续提交不会把旧文本重新写回。
+    /// Presets sync with the text box so later commits never write stale text back.
     pub(crate) fn choose_resident_preset(&mut self, value: u64, cx: &mut Context<Self>) {
         self.apply_resident_value(value, cx);
         self.max_resident_input

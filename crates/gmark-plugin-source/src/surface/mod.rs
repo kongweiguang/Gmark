@@ -113,7 +113,7 @@ pub struct SourceSurfaceView {
     pub(super) source_row_height: f32,
     pub(super) document_epoch: u64,
     pub(super) last_observed_revision: u64,
-    /// 最近一次已完成后置清理的 `(revision, target_path)`；轮询 `Saved` 时据此幂等跳过。
+    /// The `(revision, target_path)` has recently completed the post-processing cleanup; when polling for `Saved`, it will be idempotently skipped accordingly.
     pub(super) last_completed_save: Option<(u64, PathBuf)>,
     pub(super) row_cache: row_cache::RowWindowCache,
     pub(super) row_lines: BTreeMap<usize, Entity<SourceLine>>,
@@ -194,7 +194,7 @@ pub struct SourceSurfaceView {
     pub(super) _input_subscriptions: Vec<Subscription>,
     pub(crate) encoding_read_only_locked: bool,
     pub(super) saving: bool,
-    /// 异步保存代际序号，防止并发/过期回调覆盖最新保存状态。
+    /// Overwrite the generation serial number asynchronously to prevent concurrent operations or expiration callbacks from overwriting the most recent save state.
     pub(super) save_generation: u64,
     pub(super) reloading: bool,
     pub(crate) has_external_conflict: bool,
@@ -202,9 +202,9 @@ pub struct SourceSurfaceView {
     pub(super) status_message: Option<SharedString>,
     pub(super) error: Option<SharedString>,
     pub(super) recovery_dir: Option<PathBuf>,
-    /// 自动合并前本地版本写入的独立恢复副本；在保存/丢弃/重载后清理。
+    /// Automatically merges the locally stored version copies into the recovery replicas. These replicas are cleared after saving, discarding, or reloading the data.
     pub(super) merge_backup_journal: Option<PathBuf>,
-    /// 合并备份异步写入代际序号；清理或新写入会递增，确保迟到任务自行删掉孤儿文件。
+    /// Merge backup data with async writing of generation numbers; clean up or new writes will increment the number, ensuring that late tasks can delete orphan files on their own.
     pub(super) merge_backup_generation: u64,
     pub(super) controller_events: Option<DocumentEventSubscription>,
     pub(super) controller_event_task: Task<()>,
@@ -212,7 +212,7 @@ pub struct SourceSurfaceView {
     pub(super) pending_pane_events: Vec<PaneItemEvent>,
     pub(super) last_visible_lines: Range<usize>,
     pub(super) suppress_line_edit_sync: bool,
-    /// 粘贴请求等待活动 IME 终态后再提交，避免在组合中直接改写共享正文。
+    /// Wait for the paste request to reach the final state before submitting it, to avoid directly modifying the shared text during the combination process.
     pub(super) pending_paste_after_ime: bool,
     /// Last viewport signature for which `ViewportInvalidated` was queued.
     /// `(visible_top_line, horizontal_scroll_bits, document_revision)`; used to

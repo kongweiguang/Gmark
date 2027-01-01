@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! PDFium 动态库定位、进程单例初始化与串行化锁封装。
+//! PDFium dynamic library location, process-singleton initialization, and serialized lock encapsulation.
 //!
-//! PDFium C++ 内核在进程内存在全局共享状态且不保证并发重入安全，
-//! 因此这里统一提供进程级 `OnceLock` 初始化与 `EXCLUSIVE` 互斥锁，
-//! 供后台 worker 串行调用全部 PDFium API。
+//! The PDFium C++ core keeps globally shared state within the process and does not guarantee safe concurrent re-entry,
+//! so this module uniformly provides a process-level `OnceLock` initialization plus an `EXCLUSIVE` mutex
+//! for the background worker to serialize every PDFium API call.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -19,16 +19,16 @@ const ENV_PDFIUM_PATH: &str = "GMARK_PDFIUM_PATH";
 static PDFIUM: OnceLock<Result<Pdfium, PdfLoadError>> = OnceLock::new();
 static EXCLUSIVE: Mutex<()> = Mutex::new(());
 
-/// 获取进程级 PDFium 全局互斥锁，串行化所有 PDFium C++ FFI 调用。
+/// Acquire the process-level PDFium global mutex, serializing all PDFium C++ FFI calls.
 ///
-/// 若其他线程持有锁时发生 panic，仍恢复底层守卫以避免级联崩溃。
+/// If another thread panics while holding the lock, still recover the underlying guard to avoid cascading crashes.
 pub(crate) fn lock_pdfium() -> MutexGuard<'static, ()> {
     EXCLUSIVE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// 懒加载并缓存进程唯一的 `Pdfium` 实例；所有路径均失败时返回领域错误而不 panic。
+/// Lazily load and cache the process-unique `Pdfium` instance; return a domain error instead of panicking when every path fails.
 pub(crate) fn load_pdfium() -> Result<&'static Pdfium, PdfLoadError> {
     PDFIUM
         .get_or_init(|| {
@@ -39,7 +39,7 @@ pub(crate) fn load_pdfium() -> Result<&'static Pdfium, PdfLoadError> {
         .map_err(Clone::clone)
 }
 
-/// 将 `pdfium-render` 打开文档时的底层错误映射为稳定的 `PdfLoadError` 领域变体。
+/// Map the low-level error from `pdfium-render` when opening a document into a stable `PdfLoadError` domain variant.
 pub(crate) fn map_open_error(error: PdfiumError) -> PdfLoadError {
     match error {
         PdfiumError::IoError(io) => PdfLoadError::Io {
@@ -73,14 +73,14 @@ pub(crate) fn map_open_error(error: PdfiumError) -> PdfLoadError {
     }
 }
 
-/// 按既定优先级依次探测 PDFium 动态库，全部失败时汇总探测轨迹返回诊断详情。
+/// Probe the PDFium dynamic library in the defined priority order; when all probes fail, aggregate the probe trace into diagnostic details.
 ///
-/// 探测顺序：
-/// 1. 环境变量 `GMARK_PDFIUM_PATH`（支持指向库文件或包含库文件的目录）；
-/// 2. 当前可执行文件同目录；
-/// 3. 相对可执行文件目录的平台库目录（macOS `../Frameworks`、Linux `../lib`）；
-/// 4. 开发期工作区 `vendor/pdfium/<arch_dir>`；
-/// 5. 系统默认动态库搜索路径。
+/// Probe order:
+/// 1. The `GMARK_PDFIUM_PATH` environment variable (may point to the library file or to a directory containing it);
+/// 2. The directory containing the current executable;
+/// 3. The platform library directory relative to the executable directory (macOS `../Frameworks`, Linux `../lib`);
+/// 4. The development workspace `vendor/pdfium/<arch_dir>`;
+/// 5. The system default dynamic library search paths.
 fn init_pdfium() -> Result<Pdfium, PdfLoadError> {
     let lib_name = Pdfium::pdfium_platform_library_name();
     let mut attempts = Vec::new();
@@ -114,7 +114,7 @@ fn init_pdfium() -> Result<Pdfium, PdfLoadError> {
     }
 }
 
-/// 解析 `GMARK_PDFIUM_PATH` 环境变量：若指向目录则自动拼接平台库文件名。
+/// Resolve the `GMARK_PDFIUM_PATH` environment variable: if it points to a directory, automatically append the platform library file name.
 fn env_library_candidate(lib_name: &OsString) -> Option<PathBuf> {
     let raw = std::env::var_os(ENV_PDFIUM_PATH)?;
     if raw.is_empty() {
@@ -128,7 +128,7 @@ fn env_library_candidate(lib_name: &OsString) -> Option<PathBuf> {
     }
 }
 
-/// 枚举可执行文件相邻目录、平台相对目录与开发期 `vendor/pdfium` 候选库路径。
+/// Enumerate candidate library paths adjacent to the executable, in platform-relative directories, and in the development `vendor/pdfium` tree.
 fn local_library_candidates(lib_name: &OsString) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
 
@@ -155,7 +155,7 @@ fn local_library_candidates(lib_name: &OsString) -> Vec<PathBuf> {
     candidates
 }
 
-/// 返回相对可执行文件目录的平台附属动态库目录（供 macOS `.app` 与 Linux AppImage/DEB 打包布局使用）。
+/// Return the platform auxiliary dynamic library directory relative to the executable directory (used by macOS `.app` and Linux AppImage/DEB packaging layouts).
 fn platform_relative_lib_dirs() -> &'static [&'static str] {
     #[cfg(target_os = "macos")]
     {
@@ -163,8 +163,8 @@ fn platform_relative_lib_dirs() -> &'static [&'static str] {
     }
     #[cfg(target_os = "linux")]
     {
-        // AppImage 将 libpdfium.so 放在可执行文件同级的 lib/，DEB 放在 /usr/lib/gmark/，
-        // 同时保留 ../lib 兼容标准 FHS 布局。
+        // AppImage places libpdfium.so in lib/ next to the executable, while DEB places it in /usr/lib/gmark/,
+        // and ../lib is also kept for compatibility with the standard FHS layout.
         &["lib", "../lib/gmark", "../lib"]
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -173,7 +173,7 @@ fn platform_relative_lib_dirs() -> &'static [&'static str] {
     }
 }
 
-/// 将当前编译目标映射到 `vendor/pdfium/<arch_dir>` 约定的目标三元组目录名。
+/// Map the current compilation target to the target triple directory name used by the `vendor/pdfium/<arch_dir>` convention.
 fn vendor_arch_dir() -> Option<&'static str> {
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     {
@@ -212,7 +212,7 @@ fn vendor_arch_dir() -> Option<&'static str> {
     }
 }
 
-/// 保持候选顺序的前提下做简单路径去重，避免重复触发无效动态库加载。
+/// Perform simple path deduplication while preserving candidate order, avoiding repeated invalid dynamic library load attempts.
 fn push_unique(candidates: &mut Vec<PathBuf>, candidate: PathBuf) {
     if !candidates.iter().any(|existing| existing == &candidate) {
         candidates.push(candidate);
