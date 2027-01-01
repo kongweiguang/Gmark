@@ -11,8 +11,9 @@ fn recompare_equal_to_new_local_snapshot_resets_clean_comparison() {
         .expect("choose disk first");
     model.mark_stale(Some("changed".to_owned()));
     // 新本地快照恰好等于用户当前草稿；新磁盘仍与它有一个块差异。
-    let local_identity = identity("C:\\docs\\note.md", 90, 30, "local-new");
-    let disk_identity = identity("C:\\docs\\note.md", 95, 40, "disk-new");
+    let note_path = fixture_path("note.md");
+    let local_identity = identity(&note_path, 90, 30, "local-new");
+    let disk_identity = identity(&note_path, 95, 40, "disk-new");
     let new_revision = DocumentRevision(8);
     let old = DiffSnapshot::shared(
         target.document_id,
@@ -65,14 +66,14 @@ fn degraded_capture_is_readonly_and_cannot_replace_editable_draft() {
     let document_id = DocumentId::new();
     let target = MergeTarget {
         document_id,
-        target_path: PathBuf::from("C:\\docs\\big.md"),
+        target_path: fixture_path("big.md"),
         base_revision: DocumentRevision(1),
-        disk_identity: identity("C:\\docs\\big.md", 90, 2, "disk"),
+        disk_identity: identity(&fixture_path("big.md"), 90, 2, "disk"),
     };
     let old = DiffSnapshot::shared(
         document_id,
         target.base_revision,
-        identity("C:\\docs\\big.md", 10, 1, "local"),
+        identity(&fixture_path("big.md"), 10, 1, "local"),
         "",
     );
     let new = DiffSnapshot::plain("").with_identity(target.disk_identity.clone());
@@ -115,7 +116,7 @@ fn degraded_capture_is_readonly_and_cannot_replace_editable_draft() {
     let old = DiffSnapshot::shared(
         target.document_id,
         target.base_revision,
-        identity("C:\\docs\\note.md", 10, 1, "local"),
+        identity(&fixture_path("note.md"), 10, 1, "local"),
         "",
     );
     let new = DiffSnapshot::plain("").with_identity(target.disk_identity.clone());
@@ -157,7 +158,7 @@ fn comparison_validation_rejects_cross_document_and_unbound_capture() {
     let old = DiffSnapshot::shared(
         other_id,
         target.base_revision,
-        identity("C:\\docs\\note.md", 10, 1, "local"),
+        identity(&fixture_path("note.md"), 10, 1, "local"),
         "a\n",
     );
     let new = DiffSnapshot::plain("b\n").with_identity(target.disk_identity.clone());
@@ -183,7 +184,7 @@ fn comparison_validation_rejects_cross_document_and_unbound_capture() {
         old: DiffSnapshot::shared(
             target.document_id,
             target.base_revision,
-            identity("C:\\docs\\note.md", 10, 1, "local"),
+            identity(&fixture_path("note.md"), 10, 1, "local"),
             "a\n",
         ),
         new,
@@ -286,7 +287,9 @@ fn block_navigation_does_not_wrap_or_select_out_of_range() {
 fn title_keeps_only_file_name() {
     let request = ConflictDiffRequest::new(
         DocumentId::new(),
-        PathBuf::from("C:\\very\\long\\path\\to\\draft.md"),
+        ["very", "long", "path", "to", "draft.md"]
+            .into_iter()
+            .collect::<PathBuf>(),
     );
     let model = ConflictDiffModel::new(request);
     assert_eq!(model.title(true), "比较 · draft.md");
