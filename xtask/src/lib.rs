@@ -70,10 +70,34 @@ fn check_all(root: &Path) -> Result<(), String> {
     }
 }
 
+/// 解析当前工作区根目录，确保共享 `CARGO_TARGET_DIR` 时仍扫描调用方所在 worktree。
+///
+/// 优先从 `current_dir` 向上查找包含 `[workspace]` 的 `Cargo.toml`；在非工作区目录运行时
+/// 回退到编译期 `CARGO_MANIFEST_DIR` 的父目录。
 fn repository_root() -> Result<PathBuf, String> {
+    if let Ok(cwd) = std::env::current_dir()
+        && let Some(root) = find_workspace_root(&cwd)
+    {
+        return Ok(root);
+    }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     manifest
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| "xtask manifest has no repository parent".to_owned())
+}
+
+/// 从 `start` 向上查找首个声明 `[workspace]` 的仓库根目录。
+pub fn find_workspace_root(start: &Path) -> Option<PathBuf> {
+    for ancestor in start.ancestors() {
+        let manifest = ancestor.join("Cargo.toml");
+        if manifest.is_file()
+            && std::fs::read_to_string(&manifest)
+                .ok()
+                .is_some_and(|text| text.contains("[workspace]"))
+        {
+            return Some(ancestor.to_path_buf());
+        }
+    }
+    None
 }

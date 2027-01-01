@@ -91,7 +91,7 @@ ratex-svg = { version = "0.1.9", features = ["embed-fonts", "standalone"] }
 rayon = "1"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "default-tls"] }
-resvg = { version = "=0.46.0", default-features = false, features = ["text", "system-fonts"] }
+resvg = { version = "=0.49.0", default-features = false, features = ["text", "system-fonts"] }
 schemars = "1"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
@@ -434,8 +434,11 @@ gpui_platform_macos = { path = "vendor/gpui_platform_macos" }
 accesskit_macos = { path = "vendor/accesskit_macos" }
 
 [profile.bench]
-# Keep DWARF for samply / perf / cargo flamegraph; doesn't disable opts.
-debug = true
+# Override release LTO/single-CGU/debuginfo inheritance so Criterion benches
+# compile quickly without 22+ GB LLVM memory spikes on Windows.
+codegen-units = 16
+debug = false
+lto = false
 
 [profile.release]
 codegen-units = 1

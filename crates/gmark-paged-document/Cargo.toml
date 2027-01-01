@@ -35,4 +35,3 @@ thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 atomicwrites = "0.4.4"
-winsafe = { version = "0.0.19", features = ["kernel"] }
