@@ -17,6 +17,20 @@ fn frame_round_trips_and_advances_exactly() {
 }
 
 #[test]
+fn frame_header_uses_explicit_little_endian_layout() {
+    let payload = b"abc";
+    let frame = encode_record_payload(RecordKind::Edit, payload).unwrap();
+    assert_eq!(&frame[0..4], b"GMRJ");
+    assert_eq!(&frame[4..6], &1_u16.to_le_bytes());
+    assert_eq!(frame[6], RecordKind::Edit as u8);
+    assert_eq!(frame[7], 0);
+    assert_eq!(&frame[8..16], &(payload.len() as u64).to_le_bytes());
+    let expected_crc = crc32fast::hash(payload);
+    assert_eq!(&frame[16..20], &expected_crc.to_le_bytes());
+    assert_eq!(&frame[20..], payload);
+}
+
+#[test]
 fn every_truncated_prefix_is_recoverable_as_an_incomplete_tail() {
     let frame = encode_record_payload(RecordKind::Base, b"payload").unwrap();
     for end in 0..frame.len() {
@@ -35,6 +49,12 @@ fn crc_corruption_is_an_incomplete_tail() {
 #[test]
 fn rejects_unknown_versions_kinds_flags_and_oversized_declarations() {
     let frame = encode_record_payload(RecordKind::Base, b"").unwrap();
+    let mut version_zero = frame.clone();
+    version_zero[4..6].copy_from_slice(&0_u16.to_le_bytes());
+    assert_eq!(
+        decode_record(&version_zero, 0),
+        Err(CodecError::UnsupportedVersion(0))
+    );
     let mut version = frame.clone();
     version[4..6].copy_from_slice(&2_u16.to_le_bytes());
     assert_eq!(
@@ -59,4 +79,11 @@ fn rejects_unknown_versions_kinds_flags_and_oversized_declarations() {
         decode_record(&oversized, 0),
         Err(CodecError::PayloadTooLarge)
     );
+}
+
+#[test]
+fn cursor_overflow_and_short_header_return_none() {
+    let frame = encode_record_payload(RecordKind::Base, b"x").unwrap();
+    assert_eq!(decode_record(&frame, usize::MAX), Ok(None));
+    assert_eq!(decode_header(&frame[..HEADER_LEN - 1]), Ok(None));
 }

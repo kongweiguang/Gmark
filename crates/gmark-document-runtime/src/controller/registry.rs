@@ -248,51 +248,57 @@ impl DocumentRegistry {
                 }
                 RegistrySlotState::Opening => {
                     let started = std::time::Instant::now();
-                    while matches!(&*state, RegistrySlotState::Opening) {
-                        let remaining = timeout.saturating_sub(started.elapsed());
-                        if remaining.is_zero() {
-                            let error = ControllerError::OpenTimedOut {
-                                key: key.clone(),
-                                timeout_ms: timeout.as_millis().min(u64::MAX as u128) as u64,
-                            };
-                            *state = RegistrySlotState::Failed(error.clone());
-                            slot.ready.notify_all();
-                            drop(state);
-                            self.remove_slot_if_matches(&key, &slot)?;
-                            return Err(error);
-                        }
-                        let (next_state, wait_result) = slot
-                            .ready
-                            .wait_timeout(state, remaining)
-                            .map_err(|_| ControllerError::Poisoned)?;
-                        state = next_state;
-                        if wait_result.timed_out() && matches!(&*state, RegistrySlotState::Opening)
-                        {
-                            let error = ControllerError::OpenTimedOut {
-                                key: key.clone(),
-                                timeout_ms: timeout.as_millis().min(u64::MAX as u128) as u64,
-                            };
-                            *state = RegistrySlotState::Failed(error.clone());
-                            slot.ready.notify_all();
-                            drop(state);
-                            self.remove_slot_if_matches(&key, &slot)?;
-                            return Err(error);
-                        }
-                    }
-                    match &*state {
-                        RegistrySlotState::Ready(handle) => {
-                            let handle = handle.clone();
-                            drop(state);
-                            if let Some(lease) = self.lease_ready_handle(&key, &slot, &handle)? {
-                                return Ok((handle, lease, RegistryOpen::Existing));
+                    loop {
+                        match &*state {
+                            RegistrySlotState::Ready(handle) => {
+                                let handle = handle.clone();
+                                drop(state);
+                                if let Some(lease) =
+                                    self.lease_ready_handle(&key, &slot, &handle)?
+                                {
+                                    return Ok((handle, lease, RegistryOpen::Existing));
+                                }
+                                break;
                             }
-                            continue;
+                            RegistrySlotState::Failed(error) => return Err(error.clone()),
+                            RegistrySlotState::Reserved(_) => {
+                                return Err(ControllerError::KeyReserved(key.clone()));
+                            }
+                            RegistrySlotState::Opening => {
+                                let remaining = timeout.saturating_sub(started.elapsed());
+                                if remaining.is_zero() {
+                                    let error = ControllerError::OpenTimedOut {
+                                        key: key.clone(),
+                                        timeout_ms: timeout.as_millis().min(u64::MAX as u128)
+                                            as u64,
+                                    };
+                                    *state = RegistrySlotState::Failed(error.clone());
+                                    slot.ready.notify_all();
+                                    drop(state);
+                                    self.remove_slot_if_matches(&key, &slot)?;
+                                    return Err(error);
+                                }
+                                let (next_state, wait_result) = slot
+                                    .ready
+                                    .wait_timeout(state, remaining)
+                                    .map_err(|_| ControllerError::Poisoned)?;
+                                state = next_state;
+                                if wait_result.timed_out()
+                                    && matches!(&*state, RegistrySlotState::Opening)
+                                {
+                                    let error = ControllerError::OpenTimedOut {
+                                        key: key.clone(),
+                                        timeout_ms: timeout.as_millis().min(u64::MAX as u128)
+                                            as u64,
+                                    };
+                                    *state = RegistrySlotState::Failed(error.clone());
+                                    slot.ready.notify_all();
+                                    drop(state);
+                                    self.remove_slot_if_matches(&key, &slot)?;
+                                    return Err(error);
+                                }
+                            }
                         }
-                        RegistrySlotState::Failed(error) => return Err(error.clone()),
-                        RegistrySlotState::Reserved(_) => {
-                            return Err(ControllerError::KeyReserved(key.clone()));
-                        }
-                        RegistrySlotState::Opening => unreachable!(),
                     }
                 }
             }

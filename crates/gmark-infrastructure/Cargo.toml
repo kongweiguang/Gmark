@@ -63,6 +63,5 @@ uuid.workspace = true
 [dev-dependencies]
 base64.workspace = true
 chromiumoxide.workspace = true
-gmark-recovery-codec = { path = "../gmark-recovery-codec" }
 serde_json.workspace = true
 sha2.workspace = true

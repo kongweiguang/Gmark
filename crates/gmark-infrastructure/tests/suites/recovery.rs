@@ -1,15 +1,16 @@
 // @author kongweiguang
 
+#[path = "recovery_common/mod.rs"]
 mod recovery_common;
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 
+use gmark_document_core::recovery_codec::RecordKind;
 use gmark_infrastructure::recovery::{
     RecoveryJournal, RecoveryReadStatus, RecoverySelection, load_recovery_documents, replay_journal,
 };
-use gmark_recovery_codec::RecordKind;
 use recovery_common::{
     BaseRecord, EditRecord, RecoveryFormatPatch, RecoveryLineEnding, append_record,
     crc_valid_frame_counts, default_source_format, encode_record, selection,
@@ -167,7 +168,7 @@ fn forced_process_termination_recovers_last_synced_record() {
     let temp = tempfile::tempdir().expect("create parent recovery directory");
     let current_test = std::env::current_exe().expect("resolve current test executable");
     let status = std::process::Command::new(current_test)
-        .arg("forced_process_termination_recovers_last_synced_record")
+        .arg("recovery::forced_process_termination_recovers_last_synced_record")
         .arg("--nocapture")
         .env(CHILD_DIR_ENV, temp.path())
         .status()

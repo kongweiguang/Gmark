@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gmark_document::{SourceDocument, SourceFormatSnapshot, TextEdit, Transaction};
+use gmark_document_core::recovery_codec::{RecordKind, encode_record_payload};
 use gmark_document_core::{
     PersistenceError, RecoveryAction, RecoveryBackend, RecoveryRecord, SourceAffinity,
 };
-use gmark_recovery_codec::{RecordKind, encode_record_payload};
 use serde::Serialize;
 
 use super::format::{build_format_patch, minimal_edit, stored_format, validate_source_format};

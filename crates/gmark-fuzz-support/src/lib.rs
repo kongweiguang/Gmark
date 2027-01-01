@@ -9,8 +9,8 @@ use std::collections::VecDeque;
 use gmark_document::{
     DocumentError, DocumentSnapshot, Revision, SourceDocument, TextEdit, Transaction,
 };
+use gmark_document_core::recovery_codec::{MAX_RECORD_BYTES, decode_record};
 use gmark_markdown::{parse_markdown, serialize_canonical_markdown, serialize_markdown};
-use gmark_recovery_codec::{MAX_RECORD_BYTES, decode_record};
 
 const HISTORY_LIMIT: usize = 64;
 const MAX_ACTIONS: usize = 256;

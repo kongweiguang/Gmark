@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
-use gmark_recovery_codec::RecordKind;
+use gmark_document_core::recovery_codec::RecordKind;
 
 use super::frame::{FrameRead, read_frame, verify_base};
 use super::housekeeping::{cap_live_paged_journals, sweep_paged_recovery_dir};

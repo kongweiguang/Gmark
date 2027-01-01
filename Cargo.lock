@@ -4493,6 +4493,7 @@ dependencies = [
 name = "gmark-document-core"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "serde",
  "thiserror 2.0.19",
  "uuid",
@@ -4508,7 +4509,6 @@ dependencies = [
  "gmark-document",
  "gmark-document-core",
  "gmark-paged-document",
- "gmark-recovery-codec",
  "regex",
  "serde",
  "serde_json",
@@ -4552,8 +4552,8 @@ name = "gmark-fuzz-support"
 version = "0.1.0"
 dependencies = [
  "gmark-document",
+ "gmark-document-core",
  "gmark-markdown",
- "gmark-recovery-codec",
 ]
 
 [[package]]
@@ -4583,7 +4583,6 @@ dependencies = [
  "gmark-export",
  "gmark-markdown",
  "gmark-paged-document",
- "gmark-recovery-codec",
  "gmark-update-core",
  "harper-core",
  "notify-debouncer-full",
@@ -4637,7 +4636,6 @@ dependencies = [
  "file-id",
  "gmark-document-core",
  "gmark-file-platform",
- "gmark-recovery-codec",
  "gpui_sum_tree",
  "lru",
  "memchr",
@@ -4855,14 +4853,6 @@ dependencies = [
  "serde_json",
  "smallvec",
  "tempfile",
-]
-
-[[package]]
-name = "gmark-recovery-codec"
-version = "0.1.0"
-dependencies = [
- "crc32fast",
- "thiserror 2.0.19",
 ]
 
 [[package]]

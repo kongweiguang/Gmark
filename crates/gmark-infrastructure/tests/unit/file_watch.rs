@@ -6,9 +6,11 @@ use std::time::Instant;
 
 use notify_debouncer_full::notify::{Event, EventKind};
 
+#[cfg(target_os = "windows")]
+use super::same_watch_path;
 use super::{
     DebouncedEvent, FileWatchSignal, MAX_WATCH_ERROR_BYTES, WatchHub, dispatch_debounced_errors,
-    dispatch_debounced_events, normalize_windows_watch_path, same_watch_path, truncate_utf8,
+    dispatch_debounced_events, normalize_windows_watch_path, truncate_utf8,
 };
 
 #[test]

@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::Path;
 
 use gmark_document::{SourceDocument, TextEdit, Transaction as DocumentTransaction};
+use gmark_document_core::recovery_codec::{RecordKind, decode_record, encode_record_payload};
 use gmark_document_core::{
     DocumentRevision, DocumentViewId, RecoveryAction, RecoveryBackend, RecoveryRecord,
     SourceAffinity, SourceAnchor, SourceEdit, SourceSelection, Transaction,
@@ -14,7 +15,6 @@ use gmark_document_runtime::{
     load_resident_recovery_documents, load_resident_recovery_journals,
     replay_resident_recovery_journal, replay_resident_recovery_journal_with_metadata,
 };
-use gmark_recovery_codec::{RecordKind, decode_record, encode_record_payload};
 use serde_json::json;
 
 fn selection(offset: u64) -> SourceSelection {

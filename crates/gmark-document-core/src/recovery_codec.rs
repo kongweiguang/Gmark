@@ -57,6 +57,7 @@ pub enum CodecError {
     PayloadTooLarge,
 }
 
+/// Encodes one length-prefixed, CRC32-protected little-endian journal frame.
 pub fn encode_record_payload(kind: RecordKind, payload: &[u8]) -> Result<Vec<u8>, CodecError> {
     if payload.len() > MAX_RECORD_BYTES {
         return Err(CodecError::PayloadTooLarge);
@@ -144,5 +145,5 @@ pub fn decode_record(bytes: &[u8], cursor: usize) -> Result<Option<DecodedRecord
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/tests.rs"]
+#[path = "../tests/unit/recovery_codec.rs"]
 mod tests;

@@ -1,10 +1,12 @@
 // @author kongweiguang
 
 use std::fs::{File, OpenOptions};
-use std::io::{BufReader, Read, Write};
+use std::io::{BufReader, Read, Seek, Write};
 use std::path::Path;
 
-use gmark_recovery_codec::{HEADER_LEN, RecordKind, decode_header, encode_record_payload};
+use gmark_document_core::recovery_codec::{
+    HEADER_LEN, RecordKind, decode_header, encode_record_payload,
+};
 use serde::Serialize;
 
 use super::{PagedRecoveryBase, RECOVERY_CHUNK_BYTES, SAMPLE_BYTES};
@@ -37,7 +39,25 @@ pub(super) fn read_frame(reader: &mut BufReader<File>) -> Result<FrameRead, Page
     else {
         return Ok(FrameRead::Truncated);
     };
-    let mut payload = vec![0u8; decoded.payload_len];
+    let current_offset = reader
+        .stream_position()
+        .map_err(|error| PagedDocumentError::Recovery(error.to_string()))?;
+    let file_len = reader
+        .get_ref()
+        .metadata()
+        .map_err(|error| PagedDocumentError::Recovery(error.to_string()))?
+        .len();
+    let remaining = file_len.saturating_sub(current_offset);
+    if decoded.payload_len as u64 > remaining {
+        return Ok(FrameRead::Truncated);
+    }
+    let mut payload = Vec::new();
+    payload
+        .try_reserve_exact(decoded.payload_len)
+        .map_err(|_| {
+            PagedDocumentError::Recovery("recovery frame payload allocation failed".to_owned())
+        })?;
+    payload.resize(decoded.payload_len, 0);
     if let Err(error) = reader.read_exact(&mut payload) {
         if error.kind() == std::io::ErrorKind::UnexpectedEof {
             return Ok(FrameRead::Truncated);
@@ -168,3 +188,7 @@ pub(super) fn monotonic_timestamp() -> u128 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos())
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/recovery_frame.rs"]
+mod tests;

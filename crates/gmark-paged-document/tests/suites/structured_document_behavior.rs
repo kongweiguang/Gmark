@@ -729,7 +729,7 @@ fn paged_recovery_listing_skips_a_suppressed_stale_journal_and_keeps_the_active_
 fn paged_recovery_rejects_unbounded_chunk_count_without_allocating() {
     use std::io::Write as _;
 
-    use gmark_recovery_codec::{RecordKind, encode_record_payload};
+    use gmark_document_core::recovery_codec::{RecordKind, encode_record_payload};
 
     let dir = tempfile::tempdir().unwrap();
     let source_path = dir.path().join("bounded-recovery-source.txt");
