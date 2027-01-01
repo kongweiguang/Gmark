@@ -4,8 +4,8 @@
 //! GMark 窗口级单轨工作台壳层（Layer 3）。
 //!
 //! 严格遵循五层架构边界：
-//! - 仅依赖 `gmark-ui`、`gmark-application` 与下层纯域 crate；
-//! - 严禁依赖 `gmark`、`gmark-plugin-*`、`gmark-infrastructure` 或任何平台窗口包；
+//! - 仅依赖 `gmark-ui`、`gmark-session` 与下层纯域 crate；
+//! - 严禁依赖 `gmark`、`gmark-plugin-*` 或任何平台窗口包；
 //! - 冻结插件宿主契约（`contracts`）、单轨 `PaneTree`（`pane_tree`）、窗口级唯一浮层栈
 //!   （`overlay`）、统一 Windows Terminal 标签栏（`tabs`）以及 `chrome`/`workspace` 插槽。
 

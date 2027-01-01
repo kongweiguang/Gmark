@@ -5,8 +5,7 @@
 //! The Markdown/resource domain types live in `gmark-markdown`. This module owns
 //! the filesystem copy work needed to materialize a selected local file without
 //! overwriting existing targets and to produce a portable Markdown link for it.
-//! OS reveal/open helpers stay in `gmark-infrastructure::resource_io` until they
-//! move to the session layer.
+//! OS reveal/open helpers live in `gmark-session::io::resource_io`.
 
 use std::fs::{self, File};
 use std::io;

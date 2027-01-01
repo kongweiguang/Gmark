@@ -70,7 +70,6 @@ gmark-ui = { path = "../gmark-ui", default-features = false }
 gpui = { workspace = true }
 harper-core = { workspace = true, optional = true }
 image.workspace = true
-mermaid-rs-renderer.workspace = true
 pinyin = { version = "0.11", default-features = false, features = ["plain", "heteronym"] }
 png.workspace = true
 ratex-layout.workspace = true

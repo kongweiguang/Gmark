@@ -2,7 +2,7 @@
 
 //! GMark 轻量插件宿主契约层（Layer 3.5 SDK）。
 //!
-//! 位于 `gmark-document-core` / `gmark-document-runtime` / `gmark-application` / `gmark-ui` 之上，
+//! 位于 `gmark-document` / `gmark-session` / `gmark-ui` 之上，
 //! 严格禁止依赖 `gmark-workbench` 或任何 `gmark-plugin-*`，作为工作台壳层与所有文档插件之间
 //! 的唯一稳定边界：
 //! - 冻结防重入 `PaneItemHandle` / `AnyPaneItem` / `PaneItemEvent` / `DocumentPluginFactory` 契约；

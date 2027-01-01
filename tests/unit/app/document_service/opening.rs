@@ -15,7 +15,7 @@ fn resident_disk_open_keeps_runtime_identity_for_first_save() -> TestResult {
         crate::app::document_service::probe_document_with_policy(normalized, loading)
     })?;
     let opened = service.open_resident_file(&path, policy, |normalized, _| {
-        crate::document_io::read_resident_text_from_probe(
+        gmark_session::io::document_io::read_resident_text_from_probe(
             normalized,
             &probe,
             policy.effective_limits(),

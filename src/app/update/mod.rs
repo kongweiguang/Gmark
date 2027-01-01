@@ -18,7 +18,7 @@ use futures::channel::{mpsc, oneshot};
 use gmark_updater::{ApplyPlanV1, parse_apply_result};
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Task};
 
-use crate::net::update_v2::{
+use gmark_updater::transport::{
     self, CheckOrigin, CheckOutcome, DownloadControl, DownloadEvent, UpdateRelease,
 };
 

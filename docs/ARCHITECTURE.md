@@ -51,7 +51,7 @@ Layer 3: UI foundation (1 crate, decoupled from `gmark-session`, `gmark-paged-do
   gmark-ui                (Theme/WorkbenchThemeTokens::material, gpui-kit 1.2.0 bridge, i18n, actions, controls, TextInput/SourceLine, accessibility DTOs)
    ↓
 Session layer (1 crate, strictly UI/platform-free)
-  gmark-session           (Unified `gmark-document-runtime` + `gmark-application` + remaining `gmark-infrastructure` document IO/watch/recovery/`resource_io`; single `DocumentEncoding`/`OpenedMarkdown`/`FileWatchSignal`, direct `DocumentReaderPort` impl on `LocalDocumentIo`)
+  gmark-session           (Unified `gmark-document-runtime` + `gmark-application` + remaining `gmark-infrastructure` document IO/watch/recovery/`resource_io`; single `DocumentEncoding`/`OpenedMarkdown`/`FileWatchSignal`, direct `DocumentReaderPort` impl on `LocalDocumentIo` & `FileWatcherPort` impl on `LocalFileWatcherPort`)
    ↓
 Pure domain & engine crates (10 crates, strictly UI/platform-free)
   gmark-config (incl. `export_contract`, `EditorSettingsState`/`StatusBarSettingsState`, v10-only workspace session codec),
@@ -84,11 +84,11 @@ Total workspace members: **25** (root `gmark` + 23 crates under `crates/` + `xta
 | Layer 4 | `gmark-workbench` | `crates/gmark-workbench/src/` | Window-scoped `Workbench`, single-track `PaneTree`, single `OverlayStack`, Windows Terminal concave-shoulder tab bar, `StandardChromeSlot`, `WorkspaceSidebarSlot`, and conflict/diff tabs consuming `gmark-plugin-sdk` contracts. |
 | Layer 3.5 | `gmark-plugin-sdk` | `crates/gmark-plugin-sdk/src/` | Frozen contract boundary between `gmark-workbench` and all plugins: `PaneItemHandle`, `AnyPaneItem`, `PaneItemEvent`, `DocumentPluginFactory`, `PluginFactoryRegistry`, declarative contributions, workspace command codecs, `SplitViewHost`, and `OpenPolicyGlobal`. |
 | Layer 3 | `gmark-ui` | `crates/gmark-ui/src/` | Semantic `ThemeColors`/`WorkbenchThemeTokens::material` (6 families / 12 themes), unidirectional `gpui-kit 1.2.0` theme bridge (`theme/kit.rs`), localization globals (`i18n/core/`), GPUI actions/keybindings, `gpui-kit`-backed shell controls plus custom tabs, `TextInput`/`SourceLine`, and accessibility DTOs. Decoupled from `gmark-session`, `gmark-paged-document`, and `gmark-export`. |
-| Session | `gmark-session` | `crates/gmark-session/src/` | Unified UI-free document session layer merging former `gmark-document-runtime`, `gmark-application`, and remaining `gmark-infrastructure` document IO/watch/recovery/`resource_io`: `DocumentSession`, `DocumentController`, `DocumentService`, `OpenRouter`, `DocumentPluginRegistry`, close/persistence/auto-save workflows, `perf`, single `DocumentEncoding`/`OpenedMarkdown`/`FileWatchSignal`, direct `DocumentReaderPort` impl on `LocalDocumentIo`, and multiplexed parent-directory debounced `file_watch`. |
+| Session | `gmark-session` | `crates/gmark-session/src/` | Unified UI-free document session layer merging former `gmark-document-runtime`, `gmark-application`, and remaining `gmark-infrastructure` document IO/watch/recovery/`resource_io`: `DocumentSession`, `DocumentController`, `DocumentService`, `OpenRouter`, `DocumentPluginRegistry`, close/persistence/auto-save workflows, `perf`, single `DocumentEncoding`/`OpenedMarkdown`/`FileWatchSignal`, direct `DocumentReaderPort` impl on `LocalDocumentIo`, direct `FileWatcherPort` impl on `LocalFileWatcherPort`, and multiplexed parent-directory debounced `file_watch`. |
 | Domain | `gmark-config` | `crates/gmark-config/src/` | Configuration directories (`AppDirs`), preferences (default `Gmark` palette), recent files, pure `export_contract` (`ExportTheme`, `ExportTemplateRegistry`), `EditorSettingsState`/`StatusBarSettingsState`, and **v10-only** workspace session codec. |
 | Domain | `gmark-document` | `crates/gmark-document/src/` | Unified source-first document core merging former `gmark-document-core` and resident Rope buffer: `FormatRegistry`, `FormatId`/`FormatDescriptor`, storage/view policies, `DocumentSnapshot` trait vs `ResidentSnapshot`, `Transaction` vs `ResidentTransaction`, undo/redo, source format helpers, atomic saves, and folded binary crash-recovery log codec (`recovery_codec`). |
 | Domain | `gmark-paged-document` | `crates/gmark-paged-document/src/` | Disk-backed PieceTree/SumTree paged document, encoding detection, delimited tables, and atomic saves. |
-| Domain | `gmark-export` | `crates/gmark-export/src/` | HTML, Typst PDF/PNG (default offline backend), and optional Chromium/Edge export pipeline, resources, math, `ExportFormat`, `mermaid_palette_from_export_theme`, and export theme re-exports from `gmark-config::export_contract`. |
+| Domain | `gmark-export` | `crates/gmark-export/src/` | HTML, Typst PDF/PNG (default offline backend), and optional Chromium/Edge export pipeline, resources, math, `ExportFormat`, `mermaid_palette_from_export_theme`, and export theme re-exports from `gmark-config::export_contract`. Exposes only `default = ["html-native"]` and `html-native = ["gmark-markdown/html-native"]`. |
 | Domain | `gmark-i18n` | `crates/gmark-i18n/src/` | Locale metadata, catalogs, JSONC packs, built-ins, and translation fallback. |
 | Domain | `gmark-markdown` | `crates/gmark-markdown/src/` | Zero-internal-dependency Markdown blocks, inline content, parsing, serialization, resources, HTML safety IR, tables, TOC, `is_remote_image_source`, and optional `mermaid` renderer feature. |
 | Domain | `gmark-math-edit` | `crates/gmark-math-edit/src/` | GPUI-independent lossless LaTeX structure model, cursor operations, geometry, and opaque fallback. |
@@ -111,7 +111,8 @@ in root `[workspace.dependencies]`; member manifests inherit them via
   - **Wave 3** unified `gmark-document-runtime`, `gmark-application`, and remaining `gmark-infrastructure` document IO/watch/recovery/`resource_io` into a single UI-free `gmark-session` crate.
 - **Duplicate abstractions and indirection eliminated**:
   - Removed duplicate `auto_save.rs`, `DocumentEncoding`, `OpenedMarkdown`, and `FileWatchSignal` definitions — `gmark-session::io::ports` is the single definition site reused by `document_io` and `file_watch`.
-  - `LocalDocumentIo` now implements `DocumentReaderPort` directly without field-by-field adapter structs.
+  - `LocalDocumentIo` implements `DocumentReaderPort` and `LocalFileWatcherPort` implements `FileWatcherPort` directly inside `gmark-session`, without field-by-field adapter structs or root-level wrapper types.
+  - Transitional root wrappers and forwarding aliases are eliminated: `src/app/document_service_types.rs` wrappers, `InfraFileWatcherPort`, `CompositionReaderPort`, and the `crate::net::update_v2` alias are gone, and root code calls `gmark_session` and `gmark_updater::transport` directly.
   - Eliminated the `export/` pass-through layer (`gmark-plugin-markdown` and `src/` call `gmark-export` directly or keep zero export edge for plugins).
   - Replaced per-file watcher relay threads with a single multiplexed parent-directory debouncer in `gmark-session::io::file_watch`.
 - **Zero-ML default spellcheck**: `gmark-plugin-markdown::spellcheck` defaults to a lock-free curated English dictionary so normal builds omit the `harper-core` / `burn` ML stack. Optional feature `gmark-plugin-markdown/spellcheck-harper` re-enables Harper when explicitly requested.
@@ -131,7 +132,7 @@ src/
 ├── composition*.rs                DesktopComposition global assembling DocumentService, OpenRouter, Workbench, Chrome, export, extensions, update & AccessKit wiring
 ├── app/                           bootstrap (`runtime/`), diagnostics (`crash_report.rs`), document_service (`conflict_host`, `conflict_diff_port`), menu (`windows/`), preferences, update
 ├── platform/                      native window chrome, AF_UNIX single-instance IPC, macOS URLs, OS visual preferences, AccessKit bridge
-├── net/                           HTTP transport & update-download facade (`http.rs`, `mod.rs`)
+├── net/                           HTTP transport & update-download helpers (`http.rs`, `mod.rs`); root calls `gmark_updater::transport` directly (no `update_v2` alias)
 ├── update_agent/                  standalone update feedback window & AccessKit bridge
 ├── lib.rs                         crate facade (`#![recursion_limit = "256"]`, direct re-exports to `gmark-session` and `gmark-ui`)
 ├── main.rs                        Velopack bootstrap + `gmark::run()`
@@ -214,7 +215,7 @@ forwarding has been removed):
 | Feature | Crate | Purpose & forwarding |
 | --- | --- | --- |
 | `updater-e2e` | `gmark` | Enables updater E2E test hooks (`gmark-updater/updater-e2e`). Not in `default`. |
-| `code-highlight-core` | `gmark` | Core tree-sitter + highlight engine forwarded to `gmark-export` (no-op compat), `gmark-plugin-{markdown,media,source,structured}`, `gmark-source-tools`, and `gmark-ui`. |
+| `code-highlight-core` | `gmark` | Core tree-sitter + highlight engine forwarded to `gmark-plugin-{markdown,media,source,structured}`, `gmark-source-tools`, and `gmark-ui`. |
 | `code-highlight-official` | `gmark` | Enables `code-highlight-core` + 16 official grammars across highlight-aware crates. |
 | `code-highlight-config` | `gmark` | Enables `code-highlight-core` + YAML/TOML grammars across highlight-aware crates. |
 | `code-highlight-extra` | `gmark` | Enables `code-highlight-core` + extra grammars across highlight-aware crates. |
@@ -227,6 +228,10 @@ forwarding has been removed):
 Every crate depending on a feature-gated workspace crate declares
 `default-features = false` and forwards features explicitly (except
 `gmark-fuzz-support`, which keeps full Markdown/HTML parsing enabled for fuzzing).
+`gmark-export` keeps only `default = ["html-native"]` and
+`html-native = ["gmark-markdown/html-native"]`; former no-op `code-highlight-*`
+compatibility features have been removed from both `gmark-export` and root
+`Cargo.toml` forwarding.
 
 ## Quality contract & zero legacy raw-color allowlist
 

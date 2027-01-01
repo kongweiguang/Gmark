@@ -120,11 +120,6 @@ impl MermaidThemePalette {
             series: self.series,
         }
     }
-
-    /// 构造注入当前调色板的 `mermaid_rs_renderer::Theme`。
-    pub fn to_renderer_theme(self) -> mermaid_rs_renderer::Theme {
-        self.to_core_palette().to_renderer_theme()
-    }
 }
 
 fn hsla_to_rgb(color: Hsla) -> u32 {

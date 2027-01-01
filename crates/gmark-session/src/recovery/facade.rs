@@ -4,8 +4,8 @@
 //!
 //! Durable journal framing, schema evolution, source-format patches, `.suppressed`
 //! filtering, and replay live in the sibling runtime recovery submodules. This module
-//! exposes the stable `RecoveryJournal` / `RecoveredDocument` shapes formerly hosted
-//! in `gmark-infrastructure::recovery`.
+//! exposes the stable `RecoveryJournal` / `RecoveredDocument` adapter shapes for
+//! session callers and hosts.
 
 use std::fs;
 use std::path::{Path, PathBuf};

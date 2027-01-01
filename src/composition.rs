@@ -37,6 +37,7 @@ use gmark_plugin_media::{MediaHostHooks, StdSystemActionPort};
 use gmark_plugin_source::SourceOpenOptions;
 use gmark_plugin_structured::StructuredOpenOptions;
 use gmark_plugin_typst::{TypstHostHooks, TypstRuntimePreferences, TypstWorkspaceRootProvider};
+use gmark_session::io::document_io::LocalDocumentIo;
 use gmark_session::{DocumentPluginRegistry, OpenEntryPoint, OpenRouter};
 use gmark_workbench::chrome::{CommandPaletteView, QuickOpenView};
 use gmark_workbench::workspace::{
@@ -63,9 +64,9 @@ use lifecycle_wiring::{
 #[cfg(not(target_os = "macos"))]
 use ports::build_menu_bar;
 use ports::{
-    ChromeSlotInputs, CompositionProbePort, CompositionReaderPort, SystemTrashPort,
-    build_chrome_slot, build_quick_open_view, build_shell_action_callback,
-    classify_local_link_support, collect_quick_open_candidates, open_local_resource_with_notice,
+    ChromeSlotInputs, CompositionProbePort, SystemTrashPort, build_chrome_slot,
+    build_quick_open_view, build_shell_action_callback, classify_local_link_support,
+    collect_quick_open_candidates, open_local_resource_with_notice,
     sync_active_file_path_to_sidebar,
 };
 use update_wiring::{
@@ -139,7 +140,7 @@ impl DesktopComposition {
                 &plugins,
                 document_service.inner().clone(),
                 Arc::new(CompositionProbePort),
-                Arc::new(CompositionReaderPort),
+                Arc::new(LocalDocumentIo),
             )
             .with_default_view_modes(default_modes),
         );

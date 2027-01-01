@@ -4,8 +4,8 @@
 //!
 //! Durable journal framing, schema evolution, source-format patches, `.suppressed`
 //! filtering, and replay live in the runtime submodules; [`facade`] exposes the
-//! stable `RecoveryJournal` / `RecoveredDocument` adapter shapes formerly provided
-//! by `gmark-infrastructure::recovery`.
+//! stable `RecoveryJournal` / `RecoveredDocument` adapter shapes for session
+//! callers and hosts.
 
 mod facade;
 mod format;

@@ -4,7 +4,7 @@
 //!
 //! 关键架构不变量：
 //! - 每个 `MarkdownView` 实例独立持有自身的 [`MarkdownViewMode`]、`split_ratio`、选区、滚动、折叠与查找状态；
-//! - 基于 `gmark-document-runtime` 的 [`SharedMarkdownDocument`] 支持同文档多窗格实时同步编辑与 `fork_view`；
+//! - 基于 `gmark-session` 的 [`SharedMarkdownDocument`] 支持同文档多窗格实时同步编辑与 `fork_view`；
 //! - 所有模态弹窗与瞬态浮层全部经 `PaneItemEvent::RequestOverlay` 交由 `Workbench` 唯一 `OverlayStack` 承载（根治 BUG-08）。
 
 mod asset_sync;

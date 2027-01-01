@@ -239,7 +239,7 @@ impl DocumentService {
     }
 
     /// 统一收敛对 `DocumentRegistry::open_or_insert_leased` 的调用，把大体积 `ControllerError` 映射限制在一处。
-    // 原因：上游 `DocumentRegistry::open_or_insert_leased` 固定要求闭包返回 `ControllerError`（192 字节）；移除条件：当 `gmark-document-runtime` 将 `ControllerError` 装箱后删除此 allow。
+    // 原因：上游 `DocumentRegistry::open_or_insert_leased` 固定要求闭包返回 `ControllerError`（192 字节）；移除条件：当 `gmark-session` 内部将 `ControllerError` 装箱后删除此 allow。
     #[allow(clippy::result_large_err)]
     fn open_or_insert_controller(
         &self,

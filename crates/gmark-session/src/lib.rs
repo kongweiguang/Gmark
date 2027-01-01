@@ -54,10 +54,11 @@ pub use external_sync::{
     MAX_BASELINE_DIGEST_BYTES, ThreeWayMergeOutcome, diff_to_source_edits, merge_three_way,
     normalize_external_text,
 };
+pub use io::file_watch::LocalFileWatcherPort;
 pub use io::ports::{
     BoundedFileProbePort, DocumentEncoding, DocumentProbePort, DocumentReaderPort, FileWatchHandle,
     FileWatchSignal, FileWatcherPort, NoopFileWatcherPort, OpenedMarkdown, PagedSourcePort,
-    SpellcheckPort, SpellingDiagnostic, StdPagedSourcePort,
+    StdPagedSourcePort,
 };
 pub use open_router::{
     OpenEntryPoint, OpenPolicySnapshot, OpenRouteOutcome, OpenRouter, OpenedHostRoute,

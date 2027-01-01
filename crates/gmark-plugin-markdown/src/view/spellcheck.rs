@@ -7,8 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::spellcheck::check_spelling;
-use gmark_session::SpellingDiagnostic as AppSpellingDiagnostic;
+use crate::spellcheck::{SpellingDiagnostic, check_spelling};
 use gpui::{Context, Entity, EntityId, WeakEntity};
 
 use crate::blocks::Block;
@@ -19,25 +18,12 @@ use super::{MarkdownView, MarkdownViewMode};
 const SPELLCHECK_IDLE_DELAY: Duration = Duration::from_millis(200);
 const MAX_VISIBLE_SPELLCHECK_BLOCKS: usize = 64;
 
-fn convert_diagnostics(
-    raw: Vec<crate::spellcheck::SpellingDiagnostic>,
-) -> Vec<AppSpellingDiagnostic> {
-    raw.into_iter()
-        .map(|item| AppSpellingDiagnostic {
-            range: item.range,
-            original: item.original,
-            message: item.message,
-            replacements: item.replacements,
-        })
-        .collect()
-}
-
 /// 过滤掉与行内代码、图片、公式、脚注、自动链接及展开语法定界符/链接目标重叠的诊断，
 /// 避免路径、URL、LaTeX 与代码标识符被误标红波浪线或被右键纠错破坏。
 pub(crate) fn filter_spelling_diagnostics(
     block: &Block,
-    diagnostics: Vec<AppSpellingDiagnostic>,
-) -> Arc<[AppSpellingDiagnostic]> {
+    diagnostics: Vec<SpellingDiagnostic>,
+) -> Arc<[SpellingDiagnostic]> {
     if !is_block_spellcheck_eligible(block) || diagnostics.is_empty() {
         return Arc::default();
     }
@@ -213,7 +199,7 @@ impl MarkdownView {
                 .spawn(async move {
                     payloads
                         .into_iter()
-                        .map(|text| convert_diagnostics(check_spelling(&text)))
+                        .map(|text| check_spelling(&text))
                         .collect::<Vec<_>>()
                 })
                 .await;

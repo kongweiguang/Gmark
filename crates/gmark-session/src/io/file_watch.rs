@@ -204,6 +204,26 @@ impl Drop for FileWatchGuard {
     }
 }
 
+impl crate::io::ports::FileWatchHandle for FileWatchGuard {}
+
+/// Default local OS file watcher port backed by the multiplexed parent-directory debouncer.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LocalFileWatcherPort;
+
+impl crate::io::ports::FileWatcherPort for LocalFileWatcherPort {
+    /// Starts a multiplexed parent-directory watch and erases its guard into a port handle.
+    fn start_watch(
+        &self,
+        path: PathBuf,
+    ) -> anyhow::Result<(
+        Box<dyn crate::io::ports::FileWatchHandle>,
+        UnboundedReceiver<FileWatchSignal>,
+    )> {
+        let (guard, receiver) = start_file_watch(path)?;
+        Ok((Box::new(guard), receiver))
+    }
+}
+
 /// Starts a debounced non-recursive parent-directory watch filtered to `path`.
 pub fn start_file_watch(
     path: PathBuf,

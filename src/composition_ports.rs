@@ -11,12 +11,11 @@ use std::sync::{
 };
 
 use anyhow::Result;
-use gmark_document::{FormatRegistry, LoadingLimits, LoadingPolicy, StorageClass};
+use gmark_document::{FormatRegistry, LoadingPolicy, StorageClass};
 use gmark_paged_document::OpenProbe;
-use gmark_session::io::document_io::LocalDocumentIo;
 use gmark_session::{
-    DocumentProbePort, DocumentReaderPort, OpenEntryPoint, OpenRouteOutcome, OpenRouter,
-    OpenedMarkdown, is_known_unsupported_binary_extension,
+    DocumentProbePort, OpenEntryPoint, OpenRouteOutcome, OpenRouter,
+    is_known_unsupported_binary_extension,
 };
 use gmark_workbench::chrome::{
     CommandPaletteView, MenuBarView, QuickOpenCandidate, QuickOpenView, ShellActionCallback,
@@ -34,9 +33,9 @@ use gpui::{
     Styled as _, WeakEntity, Window, div,
 };
 
-use crate::net::update_v2::CheckOrigin;
 use crate::preferences::EditorSettings;
 use crate::updater::UpdateCoordinator;
+use gmark_updater::transport::CheckOrigin;
 
 /// 接入原生 `trash` crate 的工作区回收站端口；由侧栏后台任务调用以保持窗口响应。
 pub(super) struct SystemTrashPort;
@@ -55,24 +54,6 @@ pub(super) struct CompositionProbePort;
 impl DocumentProbePort for CompositionProbePort {
     fn probe_with_policy(&self, path: &Path, policy: LoadingPolicy) -> Result<OpenProbe> {
         crate::app::document_service::probe_document_with_policy(path, policy)
-    }
-}
-
-/// 将 `gmark_session::io::document_io::LocalDocumentIo` 适配为 `DocumentReaderPort`。
-pub(super) struct CompositionReaderPort;
-
-impl DocumentReaderPort for CompositionReaderPort {
-    fn read_resident_from_probe(
-        &self,
-        path: &Path,
-        probe: &OpenProbe,
-        limits: LoadingLimits,
-    ) -> Result<OpenedMarkdown> {
-        LocalDocumentIo.read_resident_from_probe(path, probe, limits)
-    }
-
-    fn check_file_readable(&self, path: &Path) -> Result<()> {
-        LocalDocumentIo.check_file_readable(path)
     }
 }
 

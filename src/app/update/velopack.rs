@@ -8,7 +8,7 @@ use std::sync::mpsc::Sender;
 use velopack::sources::UpdateSource;
 use velopack::{UpdateInfo, UpdateManager, VelopackAsset, VelopackAssetFeed};
 
-use crate::net::update_v2::{ArtifactFormat, UpdateRelease};
+use gmark_updater::transport::{ArtifactFormat, UpdateRelease};
 
 const VELOPACK_PACKAGE_ID: &str = "GMark";
 

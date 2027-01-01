@@ -17,7 +17,6 @@ mod platform;
 pub(crate) use app::bootstrap::cli;
 pub(crate) use app::diagnostics::crash_report;
 pub(crate) use app::{app_menu, preferences, updater};
-pub(crate) use gmark_session::io::document_io;
 pub(crate) use gmark_session::{perf, recovery};
 pub(crate) use gmark_ui::{actions, i18n, theme};
 pub(crate) use platform::accessibility;

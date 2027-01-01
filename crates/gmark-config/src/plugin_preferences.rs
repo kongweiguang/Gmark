@@ -2,7 +2,7 @@
 
 //! 内置插件启用/禁用偏好与核心/可选分类权威常量。
 //!
-//! 统一在 Layer 1 维护核心插件与可选插件清单，避免 `gmark-application`、
+//! 统一在 Layer 1 维护核心插件与可选插件清单，避免 `gmark-session`、
 //! `gmark-workbench`、`gmark-plugin-settings` 与桌面组合根各自硬编码分叉列表。
 
 use std::collections::BTreeSet;

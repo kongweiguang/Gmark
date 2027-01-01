@@ -198,7 +198,6 @@ default = [
     "native-html-render",
 ]
 code-highlight-core = [
-    "gmark-export/code-highlight-core",
     "gmark-plugin-markdown/code-highlight-core",
     "gmark-plugin-media/code-highlight-core",
     "gmark-plugin-source/code-highlight-core",
@@ -215,7 +214,6 @@ html-native = [
 native-html-render = ["gmark-plugin-markdown/native-html-render"]
 code-highlight-official = [
     "code-highlight-core",
-    "gmark-export/code-highlight-official",
     "gmark-plugin-markdown/code-highlight-official",
     "gmark-plugin-media/code-highlight-official",
     "gmark-plugin-source/code-highlight-official",
@@ -225,7 +223,6 @@ code-highlight-official = [
 ]
 code-highlight-config = [
     "code-highlight-core",
-    "gmark-export/code-highlight-config",
     "gmark-plugin-markdown/code-highlight-config",
     "gmark-plugin-media/code-highlight-config",
     "gmark-plugin-source/code-highlight-config",
@@ -235,7 +232,6 @@ code-highlight-config = [
 ]
 code-highlight-extra = [
     "code-highlight-core",
-    "gmark-export/code-highlight-extra",
     "gmark-plugin-markdown/code-highlight-extra",
     "gmark-plugin-media/code-highlight-extra",
     "gmark-plugin-source/code-highlight-extra",

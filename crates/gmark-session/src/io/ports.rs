@@ -5,7 +5,6 @@
 //! 本模块不引入任何 OS watcher、HTTP 客户端、拼写引擎或窗口框架依赖，确保应用用例可完全离线单测。
 //! `DocumentEncoding`、`OpenedMarkdown` 与 `FileWatchSignal` 在此唯一定义并由 `document_io` / `file_watch` 复用。
 
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
@@ -108,21 +107,6 @@ pub trait FileWatcherPort: Send + Sync {
         &self,
         path: PathBuf,
     ) -> Result<(Box<dyn FileWatchHandle>, UnboundedReceiver<FileWatchSignal>)>;
-}
-
-/// UTF-8 字节范围拼写诊断记录。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SpellingDiagnostic {
-    pub range: Range<usize>,
-    pub original: String,
-    pub message: String,
-    pub replacements: Vec<String>,
-}
-
-/// 离线拼写检查端口。
-pub trait SpellcheckPort: Send + Sync {
-    /// 对给定纯文本执行拼写检查，返回 UTF-8 字节偏移诊断列表。
-    fn check_spelling(&self, text: &str) -> Vec<SpellingDiagnostic>;
 }
 
 /// 基于领域 crate `gmark-paged-document` 的默认有界探测端口实现。

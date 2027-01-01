@@ -44,7 +44,7 @@ fn save_as_commit_rekeys_the_process_watcher() -> TestResult {
             normalized,
             LoadingPolicy::default(),
         )?;
-        let opened = crate::document_io::read_resident_text_from_probe(
+        let opened = gmark_session::io::document_io::read_resident_text_from_probe(
             normalized,
             &probe,
             LoadingPolicy::default().effective_limits(),

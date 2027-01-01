@@ -194,13 +194,13 @@ pub(super) fn release_fixture() -> UpdateRelease {
         artifact_size: 100,
         artifact_sha256: "00".repeat(32),
         artifact_format: if cfg!(target_os = "windows") {
-            update_v2::ArtifactFormat::WindowsSetupExe
+            gmark_updater::transport::ArtifactFormat::WindowsSetupExe
         } else if cfg!(target_os = "macos") {
-            update_v2::ArtifactFormat::MacosAppTarGz
+            gmark_updater::transport::ArtifactFormat::MacosAppTarGz
         } else {
-            update_v2::ArtifactFormat::LinuxAppImage
+            gmark_updater::transport::ArtifactFormat::LinuxAppImage
         },
-        system_trust: update_v2::SystemTrust::Unsigned,
+        system_trust: gmark_updater::transport::SystemTrust::Unsigned,
         signed_envelope: std::sync::Arc::from(&b"{}"[..]),
     }
 }

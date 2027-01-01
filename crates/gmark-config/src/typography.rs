@@ -2,7 +2,7 @@
 
 //! 编辑器排版（字号、行高、正文最大宽度与字体族）唯一边界常量与归一化真值。
 //!
-//! 由 `gmark-config` 统一导出，`gmark-application`、`gmark-ui` 与 `gmark-plugin-settings`
+//! 由 `gmark-config` 统一导出，`gmark-session`、`gmark-ui` 与 `gmark-plugin-settings`
 //! 全部直接复用本模块，消除多处重复硬编码区间导致的漂移。
 
 /// 默认正文字号（px）。

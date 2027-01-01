@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 根包 GPUI `Global` 薄门面：组合 `gmark_session::DocumentService` 与本地 IO / 监视端口。
+//! 根包 GPUI `Global` 薄门面：组合 `gmark_session::DocumentService` 与本地探测/监视端口。
 //!
 //! 全部单飞注册表编排、30 秒探测单飞、Save As 防覆盖占位与监视器生命周期均已下沉至
-//! `gmark-session`；本模块仅提供 GPUI `Global` 绑定与本地监视/探测端口桥接。
+//! `gmark-session`；本模块仅提供 GPUI `Global` 绑定与带性能埋点的本地探测端口桥接。
 
 #[cfg(test)]
 use std::fmt;
@@ -12,7 +12,6 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::time::Duration;
 
-use futures::channel::mpsc::UnboundedReceiver;
 use gmark_document::LoadingPolicy;
 use gmark_paged_document::OpenProbe;
 #[cfg(test)]
@@ -21,38 +20,17 @@ use gmark_paged_document::PreparedUtf8Source;
 pub(crate) use gmark_session::DocumentServiceError;
 #[cfg(test)]
 use gmark_session::{DocumentHandle, DocumentRegistry};
-use gmark_session::{
-    DocumentId, DocumentProbePort, FileWatchHandle, FileWatchSignal, FileWatcherPort,
-};
+use gmark_session::{DocumentId, DocumentProbePort};
 use gpui::{App, Global};
 
 mod conflict_diff_port;
 mod conflict_host;
-#[path = "document_service_types.rs"]
-mod types;
 
-pub(crate) use types::{ResidentMarkdownSource, SharedResidentOpen};
+pub(crate) use gmark_session::{ResidentMarkdownSource, SharedResidentOpen};
 #[cfg(test)]
-pub(crate) use types::{SaveAsTargetReservation, SharedDocumentHostOpen, SharedExistingOpen};
-
-struct InfraFileWatchHandle {
-    _guard: gmark_session::io::file_watch::FileWatchGuard,
-}
-
-impl FileWatchHandle for InfraFileWatchHandle {}
-
-/// 将 `gmark-session` 防抖文件监视器适配为纯 `FileWatcherPort`。
-struct InfraFileWatcherPort;
-
-impl FileWatcherPort for InfraFileWatcherPort {
-    fn start_watch(
-        &self,
-        path: PathBuf,
-    ) -> anyhow::Result<(Box<dyn FileWatchHandle>, UnboundedReceiver<FileWatchSignal>)> {
-        let (guard, receiver) = gmark_session::io::file_watch::start_file_watch(path)?;
-        Ok((Box::new(InfraFileWatchHandle { _guard: guard }), receiver))
-    }
-}
+pub(crate) use gmark_session::{
+    SaveAsTargetReservation, SharedDocumentHostOpen, SharedExistingOpen,
+};
 
 /// 将根包带性能埋点的 `probe_document_with_policy` 适配为 `DocumentProbePort`。
 struct InfraDocumentProbePort;
@@ -83,7 +61,7 @@ impl DocumentService {
     pub(crate) fn new() -> Self {
         Self {
             inner: gmark_session::DocumentService::with_ports(
-                Arc::new(InfraFileWatcherPort),
+                Arc::new(gmark_session::LocalFileWatcherPort),
                 Arc::new(InfraDocumentProbePort),
             ),
             diff_state: Arc::new(conflict_host::DiffHostState::default()),
@@ -133,9 +111,7 @@ impl DocumentService {
         source: &DocumentHandle,
         path: impl AsRef<Path>,
     ) -> Result<SaveAsTargetReservation, gmark_session::DocumentServiceError> {
-        self.inner
-            .reserve_save_as_target(source, path)
-            .map(SaveAsTargetReservation::from_app)
+        self.inner.reserve_save_as_target(source, path)
     }
 
     /// 委托纯应用层服务执行单飞探测。
@@ -181,11 +157,7 @@ impl DocumentService {
         F: FnOnce(&Path, LoadingPolicy) -> Result<ResidentMarkdownSource, E>,
         E: fmt::Display,
     {
-        self.inner
-            .open_resident_file(path, policy, |normalized, loading| {
-                loader(normalized, loading).map(|source| source.inner)
-            })
-            .map(SharedResidentOpen::from_app)
+        self.inner.open_resident_file(path, policy, loader)
     }
 
     /// 委托纯应用层服务打开结构化或分页宿主文档。
@@ -201,9 +173,7 @@ impl DocumentService {
         F: FnOnce(&Path, &OpenProbe, LoadingPolicy) -> Result<PreparedUtf8Source, E>,
         E: fmt::Display,
     {
-        self.inner
-            .open_document_host(path, probe, policy, loader)
-            .map(SharedDocumentHostOpen::from_app)
+        self.inner.open_document_host(path, probe, policy, loader)
     }
 
     /// 委托纯应用层服务打开大文件分页宿主文档。
@@ -219,9 +189,7 @@ impl DocumentService {
         F: FnOnce(&Path, &OpenProbe, LoadingPolicy) -> Result<PreparedUtf8Source, E>,
         E: fmt::Display,
     {
-        self.inner
-            .open_paged(path, probe, policy, loader)
-            .map(SharedDocumentHostOpen::from_app)
+        self.inner.open_paged(path, probe, policy, loader)
     }
 
     /// 委托纯应用层服务注册或复用未命名 Markdown 文档。
@@ -231,9 +199,7 @@ impl DocumentService {
         document_id: Option<DocumentId>,
         source: ResidentMarkdownSource,
     ) -> Result<SharedResidentOpen, gmark_session::DocumentServiceError> {
-        self.inner
-            .open_untitled(document_id, source.inner)
-            .map(SharedResidentOpen::from_app)
+        self.inner.open_untitled(document_id, source)
     }
 
     /// 委托纯应用层服务注册崩溃恢复文档，并记录原文件路径供恢复对比 UI 捕获。
@@ -242,11 +208,8 @@ impl DocumentService {
         document_id: DocumentId,
         source: ResidentMarkdownSource,
     ) -> Result<SharedResidentOpen, gmark_session::DocumentServiceError> {
-        let recovery_path = source.inner.file_identity.path.clone();
-        let opened = self
-            .inner
-            .open_recovery(document_id, source.inner)
-            .map(SharedResidentOpen::from_app)?;
+        let recovery_path = source.file_identity.path.clone();
+        let opened = self.inner.open_recovery(document_id, source)?;
         self.record_recovery_seed(document_id, recovery_path);
         Ok(opened)
     }

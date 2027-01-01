@@ -22,8 +22,8 @@ use gmark_workbench::{
 use gpui::{App, AppContext as _, ClipboardItem, Entity, WeakEntity, Window};
 
 use crate::i18n::I18nManager;
-use crate::net::update_v2::SystemTrust;
 use crate::updater::{UpdateCoordinator, UpdateState};
+use gmark_updater::transport::SystemTrust;
 
 static LIVE_LOADING_POLICY: OnceLock<RwLock<Option<LoadingPolicy>>> = OnceLock::new();
 

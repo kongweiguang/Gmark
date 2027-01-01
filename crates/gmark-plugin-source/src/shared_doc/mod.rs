@@ -262,7 +262,7 @@ impl SharedSourceDocument {
 
     /// 在视图已被新视图原地替换后同步归还租约，防止 GPUI 延后 `Drop` 造成虚假跨窗口租约计数。
     ///
-    /// 直接委派给 `gmark-document-runtime` 的 `DocumentLease::try_release_if_not_last`，
+    /// 直接委派给 `gmark-session` 的 `DocumentLease::try_release_if_not_last`，
     /// 在 `handle.lock_lease_gate()` 下原子完成“检查是否最后一份租约并释放”，彻底消除跨 crate TOCTOU（BUG-012）。
     pub fn release_replaced_lease(&mut self) -> bool {
         let Some(lease) = self.lease.take() else {

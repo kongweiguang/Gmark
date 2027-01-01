@@ -60,7 +60,7 @@ fn open_markdown_file(
 ) -> TestResult<super::super::SharedResidentOpen> {
     let opened = service.open_resident_file(path, policy, |normalized, policy| {
         let probe = crate::app::document_service::probe_document_with_policy(normalized, policy)?;
-        let opened = crate::document_io::read_resident_text_from_probe(
+        let opened = gmark_session::io::document_io::read_resident_text_from_probe(
             normalized,
             &probe,
             policy.effective_limits(),

@@ -5,7 +5,7 @@ use std::ops::Range;
 use super::build_text_runs;
 use crate::blocks::{Block, BlockKind, BlockRecord};
 use crate::markdown::inline::InlineTextTree;
-use gmark_session::SpellingDiagnostic;
+use crate::spellcheck::SpellingDiagnostic;
 use gmark_ui::theme::Theme;
 use gpui::{AppContext, TestAppContext, TextRun, px};
 

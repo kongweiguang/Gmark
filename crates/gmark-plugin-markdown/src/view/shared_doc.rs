@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 基于 `gmark-document-runtime` 的共享 Markdown 文档句柄、租约管理与只读查询。
+//! 基于 `gmark-session` 的共享 Markdown 文档句柄、租约管理与只读查询。
 //!
 //! 关键不变量：
 //! - 严禁克隆多份 `DocumentLease`：仅 `fork_view_instance` 申请新租约与新 `DocumentViewInstanceId`；

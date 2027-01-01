@@ -11,8 +11,8 @@ use futures::future::{Either, select};
 use gmark_workbench::DocumentCommand;
 
 use crate::composition::DesktopComposition;
-use crate::net::update_v2::CheckOrigin;
 use crate::updater::UpdateCoordinator;
+use gmark_updater::transport::CheckOrigin;
 
 pub(super) fn show_window_prompt(
     window: Option<AnyWindowHandle>,

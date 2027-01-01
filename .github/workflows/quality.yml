@@ -83,7 +83,7 @@ jobs:
           cargo test -p xtask --locked
       - name: Run headless cross-platform unit and integration tests
         run: |
-          cargo test --locked -p gmark-config -p gmark-document-core -p gmark-document -p gmark-document-runtime -p gmark-export -p gmark-file-platform -p gmark-i18n -p gmark-markdown -p gmark-math-edit -p gmark-paged-document -p gmark-source-tools -p gmark-typst -p gmark-update-core -p gmark-application -p gmark-infrastructure
+          cargo test --locked -p gmark-config -p gmark-document -p gmark-export -p gmark-file-platform -p gmark-i18n -p gmark-markdown -p gmark-math-edit -p gmark-paged-document -p gmark-session -p gmark-source-tools -p gmark-typst -p gmark-updater
           cargo test --lib -p gmark --locked single_instance
           cargo test --lib -p gmark --locked visual_preferences
       - name: Run macOS AccessKit KVO regression test

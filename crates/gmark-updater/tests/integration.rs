@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Consolidated integration test suite for `gmark-update-core`.
+//! Consolidated integration test suite for `gmark-updater`.
 
 #[path = "suites/manifest_contract.rs"]
 mod manifest_contract;
