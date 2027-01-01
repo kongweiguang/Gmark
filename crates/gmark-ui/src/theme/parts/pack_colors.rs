@@ -6,13 +6,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::theme::{ColorValue, ThemeColors, WorkbenchThemeTokens};
 
-macro_rules! color_patch_struct {
+/// 单源声明颜色补丁分组结构体及其双向 `ThemeColors`/`WorkbenchThemeTokens` 转换，
+/// 避免每个字段在结构体、导出与回填三处重复抄写。
+macro_rules! define_color_patch {
     (
         $(#[$meta:meta])*
-        pub struct $name:ident {
+        $name:ident ($target:ty, $ctor:ident) {
             $(
                 $(#[$field_meta:meta])*
-                $field:ident
+                $field:ident => $dst_field:ident
             ),+ $(,)?
         }
     ) => {
@@ -26,177 +28,175 @@ macro_rules! color_patch_struct {
                 pub $field: Option<ColorValue>,
             )+
         }
-    };
-}
 
-macro_rules! apply_color_fields {
-    ($src:expr, $dst:expr, [$($field:ident),+ $(,)?]) => {
-        $(if let Some(color) = $src.$field { $dst.$field = color.to_hsla(); })+
-    };
-}
+        impl $name {
+            fn $ctor(src: &$target) -> Self {
+                Self {
+                    $($field: Some(ColorValue::from_hsla(src.$dst_field)),)+
+                }
+            }
 
-macro_rules! build_color_patch {
-    ($patch:ident, $src:expr, [$($field:ident),+ $(,)?]) => {
-        $patch {
-            $($field: Some(ColorValue::from_hsla($src.$field)),)+
+            fn apply_to(&self, dst: &mut $target) {
+                $(if let Some(color) = self.$field { dst.$dst_field = color.to_hsla(); })+
+            }
         }
     };
 }
 
-color_patch_struct! {
+define_color_patch! {
     /// 工作台壳层、导航、控件与语义状态颜色分组。
-    pub struct WorkbenchColorsPatch {
-        app_background,
-        editor_surface,
-        solid_surface,
-        navigation_surface,
-        elevated_surface,
-        glass_surface,
-        glass_strong_surface,
-        overlay_scrim,
-        text_primary,
-        text_secondary,
-        text_tertiary,
-        text_inverse,
-        icon,
-        accent,
-        accent_hover,
-        accent_pressed,
-        accent_soft,
-        focus_ring,
-        selection,
-        caret,
-        control_surface,
-        control_hover,
-        control_pressed,
-        input_surface,
-        border_subtle,
-        border_strong,
-        danger,
-        warning,
-        success,
-        info,
-        shadow,
+    WorkbenchColorsPatch (WorkbenchThemeTokens, from_tokens) {
+        app_background => app_background,
+        editor_surface => editor_surface,
+        solid_surface => solid_surface,
+        navigation_surface => navigation_surface,
+        elevated_surface => elevated_surface,
+        glass_surface => glass_surface,
+        glass_strong_surface => glass_strong_surface,
+        overlay_scrim => overlay_scrim,
+        text_primary => text_primary,
+        text_secondary => text_secondary,
+        text_tertiary => text_tertiary,
+        text_inverse => text_inverse,
+        icon => icon,
+        accent => accent,
+        accent_hover => accent_hover,
+        accent_pressed => accent_pressed,
+        accent_soft => accent_soft,
+        focus_ring => focus_ring,
+        selection => selection,
+        caret => caret,
+        control_surface => control_surface,
+        control_hover => control_hover,
+        control_pressed => control_pressed,
+        input_surface => input_surface,
+        border_subtle => border_subtle,
+        border_strong => border_strong,
+        danger => danger,
+        warning => warning,
+        success => success,
+        info => info,
+        shadow => shadow,
     }
 }
 
-color_patch_struct! {
+define_color_patch! {
     /// 编辑器画布、正文、选区、光标与查找高亮颜色分组。
-    pub struct EditorColorsPatch {
+    EditorColorsPatch (ThemeColors, from_colors) {
         #[serde(alias = "editor_background")]
-        background,
-        source_mode_block_bg,
-        active_line_bg,
-        comment_bg,
-        highlight_bg,
-        text_default,
-        text_link,
-        text_placeholder,
-        scrollbar_thumb,
-        cursor,
-        selection,
-        find_match_bg,
-        find_match_active_bg,
+        background => editor_background,
+        source_mode_block_bg => source_mode_block_bg,
+        active_line_bg => active_line_bg,
+        comment_bg => comment_bg,
+        highlight_bg => highlight_bg,
+        text_default => text_default,
+        text_link => text_link,
+        text_placeholder => text_placeholder,
+        scrollbar_thumb => scrollbar_thumb,
+        cursor => cursor,
+        selection => selection,
+        find_match_bg => find_match_bg,
+        find_match_active_bg => find_match_active_bg,
     }
 }
 
-color_patch_struct! {
+define_color_patch! {
     /// Markdown 标题、引用、Callout、脚注、任务列表与原生表格颜色分组。
-    pub struct MarkdownColorsPatch {
-        list_marker,
-        task_checked_text,
-        text_h1,
-        text_h2,
-        text_h3,
-        text_h4,
-        text_h5,
-        text_h6,
-        border_h1,
-        border_h2,
-        text_quote,
-        border_quote,
-        callout_note_bg,
-        callout_note_border,
-        callout_tip_bg,
-        callout_tip_border,
-        callout_important_bg,
-        callout_important_border,
-        callout_warning_bg,
-        callout_warning_border,
-        callout_caution_bg,
-        callout_caution_border,
-        footnote_bg,
-        footnote_border,
-        footnote_badge_bg,
-        footnote_badge_text,
-        footnote_backref,
-        task_checkbox_border,
-        task_checkbox_bg,
-        task_checkbox_checked_bg,
-        task_checkbox_check,
-        separator_color,
-        table_border,
-        table_header_bg,
-        table_cell_bg,
-        table_cell_active_outline,
-        table_axis_preview_bg,
-        table_axis_selected_bg,
-        table_append_button_bg,
-        table_append_button_hover,
-        table_append_button_text,
+    MarkdownColorsPatch (ThemeColors, from_colors) {
+        list_marker => list_marker,
+        task_checked_text => task_checked_text,
+        text_h1 => text_h1,
+        text_h2 => text_h2,
+        text_h3 => text_h3,
+        text_h4 => text_h4,
+        text_h5 => text_h5,
+        text_h6 => text_h6,
+        border_h1 => border_h1,
+        border_h2 => border_h2,
+        text_quote => text_quote,
+        border_quote => border_quote,
+        callout_note_bg => callout_note_bg,
+        callout_note_border => callout_note_border,
+        callout_tip_bg => callout_tip_bg,
+        callout_tip_border => callout_tip_border,
+        callout_important_bg => callout_important_bg,
+        callout_important_border => callout_important_border,
+        callout_warning_bg => callout_warning_bg,
+        callout_warning_border => callout_warning_border,
+        callout_caution_bg => callout_caution_bg,
+        callout_caution_border => callout_caution_border,
+        footnote_bg => footnote_bg,
+        footnote_border => footnote_border,
+        footnote_badge_bg => footnote_badge_bg,
+        footnote_badge_text => footnote_badge_text,
+        footnote_backref => footnote_backref,
+        task_checkbox_border => task_checkbox_border,
+        task_checkbox_bg => task_checkbox_bg,
+        task_checkbox_checked_bg => task_checkbox_checked_bg,
+        task_checkbox_check => task_checkbox_check,
+        separator_color => separator_color,
+        table_border => table_border,
+        table_header_bg => table_header_bg,
+        table_cell_bg => table_cell_bg,
+        table_cell_active_outline => table_cell_active_outline,
+        table_axis_preview_bg => table_axis_preview_bg,
+        table_axis_selected_bg => table_axis_selected_bg,
+        table_append_button_bg => table_append_button_bg,
+        table_append_button_hover => table_append_button_hover,
+        table_append_button_text => table_append_button_text,
     }
 }
 
-color_patch_struct! {
+define_color_patch! {
     /// 代码块、行内代码与 Tree-sitter 语法高亮颜色分组。
-    pub struct SyntaxColorsPatch {
-        code_bg,
-        code_text,
-        inline_code_bg,
-        inline_code_text,
-        code_language_input_bg,
-        code_language_input_border,
-        code_language_input_text,
-        code_language_input_placeholder,
-        code_syntax_comment,
-        code_syntax_keyword,
-        code_syntax_string,
-        code_syntax_number,
-        code_syntax_type,
-        code_syntax_function,
-        code_syntax_constant,
-        code_syntax_variable,
-        code_syntax_property,
-        code_syntax_operator,
-        code_syntax_punctuation,
+    SyntaxColorsPatch (ThemeColors, from_colors) {
+        code_bg => code_bg,
+        code_text => code_text,
+        inline_code_bg => inline_code_bg,
+        inline_code_text => inline_code_text,
+        code_language_input_bg => code_language_input_bg,
+        code_language_input_border => code_language_input_border,
+        code_language_input_text => code_language_input_text,
+        code_language_input_placeholder => code_language_input_placeholder,
+        code_syntax_comment => code_syntax_comment,
+        code_syntax_keyword => code_syntax_keyword,
+        code_syntax_string => code_syntax_string,
+        code_syntax_number => code_syntax_number,
+        code_syntax_type => code_syntax_type,
+        code_syntax_function => code_syntax_function,
+        code_syntax_constant => code_syntax_constant,
+        code_syntax_variable => code_syntax_variable,
+        code_syntax_property => code_syntax_property,
+        code_syntax_operator => code_syntax_operator,
+        code_syntax_punctuation => code_syntax_punctuation,
     }
 }
 
-color_patch_struct! {
+define_color_patch! {
     /// 图片占位、图注与透明媒体棋盘底纹颜色分组。
-    pub struct MediaColorsPatch {
-        image_placeholder_bg,
-        image_placeholder_border,
-        image_placeholder_text,
-        image_caption_text,
-        media_backdrop_light,
-        media_backdrop_dark,
-        media_backdrop_border,
+    MediaColorsPatch (ThemeColors, from_colors) {
+        image_placeholder_bg => image_placeholder_bg,
+        image_placeholder_border => image_placeholder_border,
+        image_placeholder_text => image_placeholder_text,
+        image_caption_text => image_caption_text,
+        media_backdrop_light => media_backdrop_light,
+        media_backdrop_dark => media_backdrop_dark,
+        media_backdrop_border => media_backdrop_border,
     }
 }
 
-color_patch_struct! {
+define_color_patch! {
     /// 状态栏、标题栏、侧栏与标签栏壳层颜色分组。
-    pub struct ChromeColorsPatch {
-        status_bar_background,
-        status_bar_text,
-        status_bar_text_dim,
-        status_bar_button_hover,
-        chrome_background,
-        chrome_hover,
-        sidebar_background,
-        tab_strip_background,
-        tab_active_background,
+    ChromeColorsPatch (ThemeColors, from_colors) {
+        status_bar_background => status_bar_background,
+        status_bar_text => status_bar_text,
+        status_bar_text_dim => status_bar_text_dim,
+        status_bar_button_hover => status_bar_button_hover,
+        chrome_background => chrome_background,
+        chrome_hover => chrome_hover,
+        sidebar_background => sidebar_background,
+        tab_strip_background => tab_strip_background,
+        tab_active_background => tab_active_background,
     }
 }
 
@@ -218,236 +218,21 @@ impl ThemePackColors {
     pub fn from_theme_colors(c: &ThemeColors) -> Self {
         Self {
             workbench: WorkbenchColorsPatch::from_tokens(&c.workbench),
-            editor: EditorColorsPatch {
-                background: Some(ColorValue::from_hsla(c.editor_background)),
-                source_mode_block_bg: Some(ColorValue::from_hsla(c.source_mode_block_bg)),
-                active_line_bg: Some(ColorValue::from_hsla(c.active_line_bg)),
-                comment_bg: Some(ColorValue::from_hsla(c.comment_bg)),
-                highlight_bg: Some(ColorValue::from_hsla(c.highlight_bg)),
-                text_default: Some(ColorValue::from_hsla(c.text_default)),
-                text_link: Some(ColorValue::from_hsla(c.text_link)),
-                text_placeholder: Some(ColorValue::from_hsla(c.text_placeholder)),
-                scrollbar_thumb: Some(ColorValue::from_hsla(c.scrollbar_thumb)),
-                cursor: Some(ColorValue::from_hsla(c.cursor)),
-                selection: Some(ColorValue::from_hsla(c.selection)),
-                find_match_bg: Some(ColorValue::from_hsla(c.find_match_bg)),
-                find_match_active_bg: Some(ColorValue::from_hsla(c.find_match_active_bg)),
-            },
+            editor: EditorColorsPatch::from_colors(c),
             markdown: MarkdownColorsPatch::from_colors(c),
             syntax: SyntaxColorsPatch::from_colors(c),
-            media: build_color_patch!(
-                MediaColorsPatch,
-                c,
-                [
-                    image_placeholder_bg,
-                    image_placeholder_border,
-                    image_placeholder_text,
-                    image_caption_text,
-                    media_backdrop_light,
-                    media_backdrop_dark,
-                    media_backdrop_border,
-                ]
-            ),
-            chrome: build_color_patch!(
-                ChromeColorsPatch,
-                c,
-                [
-                    status_bar_background,
-                    status_bar_text,
-                    status_bar_text_dim,
-                    status_bar_button_hover,
-                    chrome_background,
-                    chrome_hover,
-                    sidebar_background,
-                    tab_strip_background,
-                    tab_active_background,
-                ]
-            ),
+            media: MediaColorsPatch::from_colors(c),
+            chrome: ChromeColorsPatch::from_colors(c),
         }
     }
 
     /// 将所有非空颜色覆写应用到目标 `ThemeColors`。
     pub fn apply_to(&self, c: &mut ThemeColors) {
         self.workbench.apply_to(&mut c.workbench);
-        if let Some(color) = self.editor.background {
-            c.editor_background = color.to_hsla();
-        }
-        apply_color_fields!(
-            self.editor,
-            c,
-            [
-                source_mode_block_bg,
-                active_line_bg,
-                comment_bg,
-                highlight_bg,
-                text_default,
-                text_link,
-                text_placeholder,
-                scrollbar_thumb,
-                cursor,
-                selection,
-                find_match_bg,
-                find_match_active_bg,
-            ]
-        );
+        self.editor.apply_to(c);
         self.markdown.apply_to(c);
         self.syntax.apply_to(c);
-        apply_color_fields!(
-            self.media,
-            c,
-            [
-                image_placeholder_bg,
-                image_placeholder_border,
-                image_placeholder_text,
-                image_caption_text,
-                media_backdrop_light,
-                media_backdrop_dark,
-                media_backdrop_border,
-            ]
-        );
-        apply_color_fields!(
-            self.chrome,
-            c,
-            [
-                status_bar_background,
-                status_bar_text,
-                status_bar_text_dim,
-                status_bar_button_hover,
-                chrome_background,
-                chrome_hover,
-                sidebar_background,
-                tab_strip_background,
-                tab_active_background,
-            ]
-        );
+        self.media.apply_to(c);
+        self.chrome.apply_to(c);
     }
 }
-
-macro_rules! impl_patch_group {
-    ($patch:ident, $target:ty, $ctor:ident, [$($field:ident),+ $(,)?]) => {
-        impl $patch {
-            fn $ctor(src: &$target) -> Self {
-                build_color_patch!($patch, src, [$($field),+])
-            }
-
-            fn apply_to(&self, dst: &mut $target) {
-                apply_color_fields!(self, dst, [$($field),+]);
-            }
-        }
-    };
-}
-
-impl_patch_group!(
-    WorkbenchColorsPatch,
-    WorkbenchThemeTokens,
-    from_tokens,
-    [
-        app_background,
-        editor_surface,
-        solid_surface,
-        navigation_surface,
-        elevated_surface,
-        glass_surface,
-        glass_strong_surface,
-        overlay_scrim,
-        text_primary,
-        text_secondary,
-        text_tertiary,
-        text_inverse,
-        icon,
-        accent,
-        accent_hover,
-        accent_pressed,
-        accent_soft,
-        focus_ring,
-        selection,
-        caret,
-        control_surface,
-        control_hover,
-        control_pressed,
-        input_surface,
-        border_subtle,
-        border_strong,
-        danger,
-        warning,
-        success,
-        info,
-        shadow,
-    ]
-);
-
-impl_patch_group!(
-    MarkdownColorsPatch,
-    ThemeColors,
-    from_colors,
-    [
-        list_marker,
-        task_checked_text,
-        text_h1,
-        text_h2,
-        text_h3,
-        text_h4,
-        text_h5,
-        text_h6,
-        border_h1,
-        border_h2,
-        text_quote,
-        border_quote,
-        callout_note_bg,
-        callout_note_border,
-        callout_tip_bg,
-        callout_tip_border,
-        callout_important_bg,
-        callout_important_border,
-        callout_warning_bg,
-        callout_warning_border,
-        callout_caution_bg,
-        callout_caution_border,
-        footnote_bg,
-        footnote_border,
-        footnote_badge_bg,
-        footnote_badge_text,
-        footnote_backref,
-        task_checkbox_border,
-        task_checkbox_bg,
-        task_checkbox_checked_bg,
-        task_checkbox_check,
-        separator_color,
-        table_border,
-        table_header_bg,
-        table_cell_bg,
-        table_cell_active_outline,
-        table_axis_preview_bg,
-        table_axis_selected_bg,
-        table_append_button_bg,
-        table_append_button_hover,
-        table_append_button_text,
-    ]
-);
-
-impl_patch_group!(
-    SyntaxColorsPatch,
-    ThemeColors,
-    from_colors,
-    [
-        code_bg,
-        code_text,
-        inline_code_bg,
-        inline_code_text,
-        code_language_input_bg,
-        code_language_input_border,
-        code_language_input_text,
-        code_language_input_placeholder,
-        code_syntax_comment,
-        code_syntax_keyword,
-        code_syntax_string,
-        code_syntax_number,
-        code_syntax_type,
-        code_syntax_function,
-        code_syntax_constant,
-        code_syntax_variable,
-        code_syntax_property,
-        code_syntax_operator,
-        code_syntax_punctuation,
-    ]
-);

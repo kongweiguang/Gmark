@@ -33,8 +33,10 @@ impl SettingsI18n {
     #[must_use]
     pub(crate) fn current(cx: &App) -> Self {
         if let Some(manager) = cx.try_global::<I18nManager>() {
-            let language_id = manager.current_language_id();
-            let is_zh = language_id.to_ascii_lowercase().starts_with("zh");
+            let is_zh = manager
+                .current_language_id()
+                .to_ascii_lowercase()
+                .starts_with("zh");
             let fallback_bundle = builtin_bundle(if is_zh {
                 BUILTIN_LANGUAGE_ZH_CN_ID
             } else {
@@ -47,9 +49,8 @@ impl SettingsI18n {
                 ui: manager.strings_arc(),
             };
         }
-        let is_zh = DEFAULT_LANGUAGE_ID.to_ascii_lowercase().starts_with("zh");
         Self {
-            is_zh,
+            is_zh: DEFAULT_LANGUAGE_ID.to_ascii_lowercase().starts_with("zh"),
             resolved_settings_tab: None,
             fallback_bundle: builtin_bundle(BUILTIN_LANGUAGE_EN_US_ID),
             ui: default_en_us_ui(),
@@ -59,9 +60,11 @@ impl SettingsI18n {
     /// 读取 `settings_tab.<key>` 分组内的本地化文案，确保绝不暴露原始未翻译键名。
     #[must_use]
     pub(crate) fn text(&self, key: &str) -> String {
-        if let Some(map) = self.resolved_settings_tab.as_deref()
-            && let Some(value) = map.get(key)
-            && !value.is_empty()
+        if let Some(value) = self
+            .resolved_settings_tab
+            .as_deref()
+            .and_then(|map| map.get(key))
+            .filter(|v| !v.is_empty())
         {
             return value.clone();
         }
@@ -70,7 +73,7 @@ impl SettingsI18n {
             .groups()
             .get("settings_tab")
             .and_then(|group| group.get(key))
-            && !value.is_empty()
+            .filter(|v| !v.is_empty())
         {
             return value.clone();
         }
@@ -107,7 +110,7 @@ fn builtin_bundle(language_id: &str) -> Arc<TranslationBundle> {
 
 /// Wave 3 新增键的内联中英兜底表，确保在语言包同步前或旧版自定义语言包下不显示原始键名。
 fn gradient_fallback(key: &str, is_zh: bool) -> Option<&'static str> {
-    let pair = match key {
+    let (zh, en) = match key {
         "nav_plugins" => ("插件与扩展", "Plugins & Extensions"),
         "page_desc_plugins" => (
             "管理内置功能插件与五类用户声明式扩展包",
@@ -184,172 +187,162 @@ fn gradient_fallback(key: &str, is_zh: bool) -> Option<&'static str> {
         ),
         _ => return None,
     };
-    Some(if is_zh { pair.0 } else { pair.1 })
+    Some(if is_zh { zh } else { en })
 }
 
 /// 将快捷键分组枚举映射为当前语言的本地化标题。
 #[must_use]
 pub(crate) fn shortcut_category_label(category: ShortcutCategory, strings: &I18nStrings) -> String {
     match category {
-        ShortcutCategory::File => strings.preferences_shortcuts_group_file.clone(),
-        ShortcutCategory::Edit => strings.preferences_shortcuts_group_edit.clone(),
-        ShortcutCategory::Navigation => strings.preferences_shortcuts_group_navigation.clone(),
-        ShortcutCategory::Formatting => strings.preferences_shortcuts_group_formatting.clone(),
-        ShortcutCategory::Block => strings.preferences_shortcuts_group_block.clone(),
-        ShortcutCategory::Other => strings.preferences_shortcuts_group_other.clone(),
+        ShortcutCategory::File => &strings.preferences_shortcuts_group_file,
+        ShortcutCategory::Edit => &strings.preferences_shortcuts_group_edit,
+        ShortcutCategory::Navigation => &strings.preferences_shortcuts_group_navigation,
+        ShortcutCategory::Formatting => &strings.preferences_shortcuts_group_formatting,
+        ShortcutCategory::Block => &strings.preferences_shortcuts_group_block,
+        ShortcutCategory::Other => &strings.preferences_shortcuts_group_other,
     }
+    .clone()
+}
+
+macro_rules! map_shortcut_labels {
+    (
+        $command:expr, $strings:expr,
+        direct: [$($d_var:ident => $d_field:ident),* $(,)?],
+        shell: [$($sh_var:ident => $sh_field:ident),* $(,)?],
+        slash: [$($sl_var:ident => ($sl_key:literal, $sl_fallback:literal)),* $(,)?]
+    ) => {
+        match $command {
+            $(ShortcutCommand::$d_var => $strings.$d_field.clone(),)*
+            $(ShortcutCommand::$sh_var => $strings.shell.$sh_field.clone(),)*
+            $(ShortcutCommand::$sl_var => $strings
+                .slash_commands
+                .get($sl_key)
+                .cloned()
+                .unwrap_or_else(|| $sl_fallback.to_owned()),)*
+        }
+    };
 }
 
 /// 将快捷键命令枚举映射为当前语言的本地化展示名。
 #[must_use]
 pub(crate) fn shortcut_command_label(command: ShortcutCommand, strings: &I18nStrings) -> String {
-    let slash = |key: &str, fallback: &str| {
-        strings
-            .slash_commands
-            .get(key)
-            .cloned()
-            .unwrap_or_else(|| fallback.to_owned())
-    };
-    match command {
-        ShortcutCommand::Newline => strings.preferences_shortcut_newline.clone(),
-        ShortcutCommand::DeleteBack => strings.preferences_shortcut_delete_back.clone(),
-        ShortcutCommand::Delete => strings.preferences_shortcut_delete.clone(),
-        ShortcutCommand::WordDeleteBack => strings.preferences_shortcut_word_delete_back.clone(),
-        ShortcutCommand::WordDeleteForward => {
-            strings.preferences_shortcut_word_delete_forward.clone()
-        }
-        ShortcutCommand::FocusPrev => strings.preferences_shortcut_focus_prev.clone(),
-        ShortcutCommand::FocusNext => strings.preferences_shortcut_focus_next.clone(),
-        ShortcutCommand::MoveLeft => strings.preferences_shortcut_move_left.clone(),
-        ShortcutCommand::MoveRight => strings.preferences_shortcut_move_right.clone(),
-        ShortcutCommand::WordMoveLeft => strings.preferences_shortcut_word_move_left.clone(),
-        ShortcutCommand::WordMoveRight => strings.preferences_shortcut_word_move_right.clone(),
-        ShortcutCommand::Home => strings.preferences_shortcut_home.clone(),
-        ShortcutCommand::End => strings.preferences_shortcut_end.clone(),
-        ShortcutCommand::MoveToDocumentStart => {
-            strings.preferences_shortcut_move_to_document_start.clone()
-        }
-        ShortcutCommand::MoveToDocumentEnd => {
-            strings.preferences_shortcut_move_to_document_end.clone()
-        }
-        ShortcutCommand::BlockUp => strings.preferences_shortcut_block_up.clone(),
-        ShortcutCommand::BlockDown => strings.preferences_shortcut_block_down.clone(),
-        ShortcutCommand::PageUp => strings.preferences_shortcut_page_up.clone(),
-        ShortcutCommand::PageDown => strings.preferences_shortcut_page_down.clone(),
-        ShortcutCommand::JumpToTop => strings.preferences_shortcut_jump_to_top.clone(),
-        ShortcutCommand::JumpToBottom => strings.preferences_shortcut_jump_to_bottom.clone(),
-        ShortcutCommand::SelectLeft => strings.preferences_shortcut_select_left.clone(),
-        ShortcutCommand::SelectRight => strings.preferences_shortcut_select_right.clone(),
-        ShortcutCommand::SelectUp => strings.preferences_shortcut_select_up.clone(),
-        ShortcutCommand::SelectDown => strings.preferences_shortcut_select_down.clone(),
-        ShortcutCommand::SelectPageUp => strings.preferences_shortcut_select_page_up.clone(),
-        ShortcutCommand::SelectPageDown => strings.preferences_shortcut_select_page_down.clone(),
-        ShortcutCommand::WordSelectLeft => strings.preferences_shortcut_word_select_left.clone(),
-        ShortcutCommand::WordSelectRight => strings.preferences_shortcut_word_select_right.clone(),
-        ShortcutCommand::SelectHome => strings.preferences_shortcut_select_home.clone(),
-        ShortcutCommand::SelectEnd => strings.preferences_shortcut_select_end.clone(),
-        ShortcutCommand::SelectToDocumentStart => strings
-            .preferences_shortcut_select_to_document_start
-            .clone(),
-        ShortcutCommand::SelectToDocumentEnd => {
-            strings.preferences_shortcut_select_to_document_end.clone()
-        }
-        ShortcutCommand::SelectAll => strings.preferences_shortcut_select_all.clone(),
-        ShortcutCommand::DuplicateLine => strings.preferences_shortcut_duplicate_line.clone(),
-        ShortcutCommand::DeleteLine => strings.preferences_shortcut_delete_line.clone(),
-        ShortcutCommand::MoveLineUp => strings.preferences_shortcut_move_line_up.clone(),
-        ShortcutCommand::MoveLineDown => strings.preferences_shortcut_move_line_down.clone(),
-        ShortcutCommand::Copy => strings.preferences_shortcut_copy.clone(),
-        ShortcutCommand::CopyAsMarkdown => strings.preferences_shortcut_copy_as_markdown.clone(),
-        ShortcutCommand::Cut => strings.preferences_shortcut_cut.clone(),
-        ShortcutCommand::Paste => strings.preferences_shortcut_paste.clone(),
-        ShortcutCommand::PasteAsPlainText => {
-            strings.preferences_shortcut_paste_as_plain_text.clone()
-        }
-        ShortcutCommand::Undo => strings.preferences_shortcut_undo.clone(),
-        ShortcutCommand::Redo => strings.preferences_shortcut_redo.clone(),
-        ShortcutCommand::BoldSelection => strings.preferences_shortcut_bold_selection.clone(),
-        ShortcutCommand::ItalicSelection => strings.preferences_shortcut_italic_selection.clone(),
-        ShortcutCommand::UnderlineSelection => {
-            strings.preferences_shortcut_underline_selection.clone()
-        }
-        ShortcutCommand::StrikethroughSelection => {
-            strings.preferences_shortcut_strikethrough_selection.clone()
-        }
-        ShortcutCommand::CodeSelection => strings.preferences_shortcut_code_selection.clone(),
-        ShortcutCommand::LinkSelection => strings.preferences_shortcut_link_selection.clone(),
-        ShortcutCommand::HighlightSelection => slash("highlight", "Highlight"),
-        ShortcutCommand::SuperscriptSelection => slash("superscript", "Superscript"),
-        ShortcutCommand::SubscriptSelection => slash("subscript", "Subscript"),
-        ShortcutCommand::InlineMathSelection => slash("inline_math", "Inline Math"),
-        ShortcutCommand::SetParagraph => slash("paragraph", "Paragraph"),
-        ShortcutCommand::SetHeading1 => slash("heading_1", "Heading 1"),
-        ShortcutCommand::SetHeading2 => slash("heading_2", "Heading 2"),
-        ShortcutCommand::SetHeading3 => slash("heading_3", "Heading 3"),
-        ShortcutCommand::SetHeading4 => slash("heading_4", "Heading 4"),
-        ShortcutCommand::SetHeading5 => slash("heading_5", "Heading 5"),
-        ShortcutCommand::SetHeading6 => slash("heading_6", "Heading 6"),
-        ShortcutCommand::IndentBlock => strings.preferences_shortcut_indent_block.clone(),
-        ShortcutCommand::OutdentBlock => strings.preferences_shortcut_outdent_block.clone(),
-        ShortcutCommand::ExitCodeBlock => strings.preferences_shortcut_exit_code_block.clone(),
-        ShortcutCommand::SaveDocument => strings.preferences_shortcut_save_document.clone(),
-        ShortcutCommand::SaveDocumentAs => strings.preferences_shortcut_save_document_as.clone(),
-        ShortcutCommand::CollapseFold => strings.shell.menu_collapse_fold.clone(),
-        ShortcutCommand::ExpandFold => strings.shell.menu_expand_fold.clone(),
-        ShortcutCommand::CollapseAllFolds => strings.shell.menu_collapse_all_folds.clone(),
-        ShortcutCommand::ExpandAllFolds => strings.shell.menu_expand_all_folds.clone(),
-        ShortcutCommand::FormatDocument => strings.shell.menu_format_document.clone(),
-        ShortcutCommand::FormatSelection => strings.shell.menu_format_selection.clone(),
-        ShortcutCommand::CancelFormatting => strings.shell.menu_cancel_formatting.clone(),
-        ShortcutCommand::NewWindow => strings.preferences_shortcut_new_window.clone(),
-        ShortcutCommand::NewTab => strings.preferences_shortcut_new_tab.clone(),
-        ShortcutCommand::OpenFile => strings.preferences_shortcut_open_file.clone(),
-        ShortcutCommand::OpenFolder => strings.preferences_shortcut_open_folder.clone(),
-        ShortcutCommand::OpenPreferences => strings.menu_preferences.clone(),
-        ShortcutCommand::QuitApplication => strings.preferences_shortcut_quit_application.clone(),
-        ShortcutCommand::CloseWindow => strings.preferences_shortcut_close_window.clone(),
-        ShortcutCommand::CloseTab => strings.preferences_shortcut_close_tab.clone(),
-        ShortcutCommand::ReopenClosedTab => strings.preferences_shortcut_reopen_closed_tab.clone(),
-        ShortcutCommand::PreviousTab => strings.preferences_shortcut_previous_tab.clone(),
-        ShortcutCommand::NextTab => strings.preferences_shortcut_next_tab.clone(),
-        ShortcutCommand::DismissTransientUi => {
-            strings.preferences_shortcut_dismiss_transient_ui.clone()
-        }
-        ShortcutCommand::ToggleViewMode => strings.preferences_shortcut_toggle_view_mode.clone(),
-        ShortcutCommand::ToggleWorkspace => strings.preferences_shortcut_toggle_workspace.clone(),
-        ShortcutCommand::ToggleDocumentSidebar => strings.menu_toggle_document_sidebar.clone(),
-        ShortcutCommand::SplitRight => strings.preferences_shortcut_split_right.clone(),
-        ShortcutCommand::SplitDown => strings.preferences_shortcut_split_down.clone(),
-        ShortcutCommand::ClosePane => strings.preferences_shortcut_close_pane.clone(),
-        ShortcutCommand::FocusPaneLeft => strings.preferences_shortcut_focus_pane_left.clone(),
-        ShortcutCommand::FocusPaneRight => strings.preferences_shortcut_focus_pane_right.clone(),
-        ShortcutCommand::FocusPaneUp => strings.preferences_shortcut_focus_pane_up.clone(),
-        ShortcutCommand::FocusPaneDown => strings.preferences_shortcut_focus_pane_down.clone(),
-        ShortcutCommand::MoveTabToPaneLeft => {
-            strings.preferences_shortcut_move_tab_to_pane_left.clone()
-        }
-        ShortcutCommand::MoveTabToPaneRight => {
-            strings.preferences_shortcut_move_tab_to_pane_right.clone()
-        }
-        ShortcutCommand::MoveTabToPaneUp => {
-            strings.preferences_shortcut_move_tab_to_pane_up.clone()
-        }
-        ShortcutCommand::MoveTabToPaneDown => {
-            strings.preferences_shortcut_move_tab_to_pane_down.clone()
-        }
-        ShortcutCommand::BalancePanes => strings.preferences_shortcut_balance_panes.clone(),
-        ShortcutCommand::QuickOpen => strings.preferences_shortcut_quick_open.clone(),
-        ShortcutCommand::CommandPalette => strings.preferences_shortcut_command_palette.clone(),
-        ShortcutCommand::GoToLine => strings.preferences_shortcut_go_to_line.clone(),
-        ShortcutCommand::FindInDocument => strings.preferences_shortcut_find_in_document.clone(),
-        ShortcutCommand::ReplaceInDocument => {
-            strings.preferences_shortcut_replace_in_document.clone()
-        }
-        ShortcutCommand::FindNext => strings.preferences_shortcut_find_next.clone(),
-        ShortcutCommand::FindPrevious => strings.preferences_shortcut_find_previous.clone(),
-        ShortcutCommand::ToggleFocusMode => strings.preferences_shortcut_toggle_focus_mode.clone(),
-        ShortcutCommand::ToggleTypewriterMode => {
-            strings.preferences_shortcut_toggle_typewriter_mode.clone()
-        }
-    }
+    map_shortcut_labels!(
+        command, strings,
+        direct: [
+            Newline => preferences_shortcut_newline,
+            DeleteBack => preferences_shortcut_delete_back,
+            Delete => preferences_shortcut_delete,
+            WordDeleteBack => preferences_shortcut_word_delete_back,
+            WordDeleteForward => preferences_shortcut_word_delete_forward,
+            FocusPrev => preferences_shortcut_focus_prev,
+            FocusNext => preferences_shortcut_focus_next,
+            MoveLeft => preferences_shortcut_move_left,
+            MoveRight => preferences_shortcut_move_right,
+            WordMoveLeft => preferences_shortcut_word_move_left,
+            WordMoveRight => preferences_shortcut_word_move_right,
+            Home => preferences_shortcut_home,
+            End => preferences_shortcut_end,
+            MoveToDocumentStart => preferences_shortcut_move_to_document_start,
+            MoveToDocumentEnd => preferences_shortcut_move_to_document_end,
+            BlockUp => preferences_shortcut_block_up,
+            BlockDown => preferences_shortcut_block_down,
+            PageUp => preferences_shortcut_page_up,
+            PageDown => preferences_shortcut_page_down,
+            JumpToTop => preferences_shortcut_jump_to_top,
+            JumpToBottom => preferences_shortcut_jump_to_bottom,
+            SelectLeft => preferences_shortcut_select_left,
+            SelectRight => preferences_shortcut_select_right,
+            SelectUp => preferences_shortcut_select_up,
+            SelectDown => preferences_shortcut_select_down,
+            SelectPageUp => preferences_shortcut_select_page_up,
+            SelectPageDown => preferences_shortcut_select_page_down,
+            WordSelectLeft => preferences_shortcut_word_select_left,
+            WordSelectRight => preferences_shortcut_word_select_right,
+            SelectHome => preferences_shortcut_select_home,
+            SelectEnd => preferences_shortcut_select_end,
+            SelectToDocumentStart => preferences_shortcut_select_to_document_start,
+            SelectToDocumentEnd => preferences_shortcut_select_to_document_end,
+            SelectAll => preferences_shortcut_select_all,
+            DuplicateLine => preferences_shortcut_duplicate_line,
+            DeleteLine => preferences_shortcut_delete_line,
+            MoveLineUp => preferences_shortcut_move_line_up,
+            MoveLineDown => preferences_shortcut_move_line_down,
+            Copy => preferences_shortcut_copy,
+            CopyAsMarkdown => preferences_shortcut_copy_as_markdown,
+            Cut => preferences_shortcut_cut,
+            Paste => preferences_shortcut_paste,
+            PasteAsPlainText => preferences_shortcut_paste_as_plain_text,
+            Undo => preferences_shortcut_undo,
+            Redo => preferences_shortcut_redo,
+            BoldSelection => preferences_shortcut_bold_selection,
+            ItalicSelection => preferences_shortcut_italic_selection,
+            UnderlineSelection => preferences_shortcut_underline_selection,
+            StrikethroughSelection => preferences_shortcut_strikethrough_selection,
+            CodeSelection => preferences_shortcut_code_selection,
+            LinkSelection => preferences_shortcut_link_selection,
+            IndentBlock => preferences_shortcut_indent_block,
+            OutdentBlock => preferences_shortcut_outdent_block,
+            ExitCodeBlock => preferences_shortcut_exit_code_block,
+            SaveDocument => preferences_shortcut_save_document,
+            SaveDocumentAs => preferences_shortcut_save_document_as,
+            NewWindow => preferences_shortcut_new_window,
+            NewTab => preferences_shortcut_new_tab,
+            OpenFile => preferences_shortcut_open_file,
+            OpenFolder => preferences_shortcut_open_folder,
+            OpenPreferences => menu_preferences,
+            QuitApplication => preferences_shortcut_quit_application,
+            CloseWindow => preferences_shortcut_close_window,
+            CloseTab => preferences_shortcut_close_tab,
+            ReopenClosedTab => preferences_shortcut_reopen_closed_tab,
+            PreviousTab => preferences_shortcut_previous_tab,
+            NextTab => preferences_shortcut_next_tab,
+            DismissTransientUi => preferences_shortcut_dismiss_transient_ui,
+            ToggleViewMode => preferences_shortcut_toggle_view_mode,
+            ToggleWorkspace => preferences_shortcut_toggle_workspace,
+            ToggleDocumentSidebar => menu_toggle_document_sidebar,
+            SplitRight => preferences_shortcut_split_right,
+            SplitDown => preferences_shortcut_split_down,
+            ClosePane => preferences_shortcut_close_pane,
+            FocusPaneLeft => preferences_shortcut_focus_pane_left,
+            FocusPaneRight => preferences_shortcut_focus_pane_right,
+            FocusPaneUp => preferences_shortcut_focus_pane_up,
+            FocusPaneDown => preferences_shortcut_focus_pane_down,
+            MoveTabToPaneLeft => preferences_shortcut_move_tab_to_pane_left,
+            MoveTabToPaneRight => preferences_shortcut_move_tab_to_pane_right,
+            MoveTabToPaneUp => preferences_shortcut_move_tab_to_pane_up,
+            MoveTabToPaneDown => preferences_shortcut_move_tab_to_pane_down,
+            BalancePanes => preferences_shortcut_balance_panes,
+            QuickOpen => preferences_shortcut_quick_open,
+            CommandPalette => preferences_shortcut_command_palette,
+            GoToLine => preferences_shortcut_go_to_line,
+            FindInDocument => preferences_shortcut_find_in_document,
+            ReplaceInDocument => preferences_shortcut_replace_in_document,
+            FindNext => preferences_shortcut_find_next,
+            FindPrevious => preferences_shortcut_find_previous,
+            ToggleFocusMode => preferences_shortcut_toggle_focus_mode,
+            ToggleTypewriterMode => preferences_shortcut_toggle_typewriter_mode,
+        ],
+        shell: [
+            CollapseFold => menu_collapse_fold,
+            ExpandFold => menu_expand_fold,
+            CollapseAllFolds => menu_collapse_all_folds,
+            ExpandAllFolds => menu_expand_all_folds,
+            FormatDocument => menu_format_document,
+            FormatSelection => menu_format_selection,
+            CancelFormatting => menu_cancel_formatting,
+        ],
+        slash: [
+            HighlightSelection => ("highlight", "Highlight"),
+            SuperscriptSelection => ("superscript", "Superscript"),
+            SubscriptSelection => ("subscript", "Subscript"),
+            InlineMathSelection => ("inline_math", "Inline Math"),
+            SetParagraph => ("paragraph", "Paragraph"),
+            SetHeading1 => ("heading_1", "Heading 1"),
+            SetHeading2 => ("heading_2", "Heading 2"),
+            SetHeading3 => ("heading_3", "Heading 3"),
+            SetHeading4 => ("heading_4", "Heading 4"),
+            SetHeading5 => ("heading_5", "Heading 5"),
+            SetHeading6 => ("heading_6", "Heading 6"),
+        ]
+    )
 }

@@ -21,8 +21,7 @@ pub fn current_i18n(cx: &App) -> Arc<I18nStrings> {
 /// without comparing against translated UI display text.
 #[must_use]
 fn is_chinese_language_id(language_id: &str) -> bool {
-    let trimmed = language_id.trim();
-    let bytes = trimmed.as_bytes();
+    let bytes = language_id.trim().as_bytes();
     if bytes.len() == 2 {
         return bytes[0].eq_ignore_ascii_case(&b'z') && bytes[1].eq_ignore_ascii_case(&b'h');
     }
@@ -39,34 +38,19 @@ pub struct TypstStrings {
     zh: bool,
 }
 
-impl TypstStrings {
-    /// 保持恢复步骤简短，让窄预览也能展示完整操作路径。
-    pub(crate) fn package_guidance(&self, guidance: PackageGuidance) -> SharedString {
-        match (self.zh, guidance) {
-            (true, PackageGuidance::EnableDownloads) => "在设置 → Typst 中打开“下载缺失的包”",
-            (false, PackageGuidance::EnableDownloads) => {
-                "Enable “Download Missing Packages” in Settings → Typst"
+macro_rules! typst_pick_methods {
+    ($( $(#[$meta:meta])* $name:ident => ($zh:literal, $en:literal) ),+ $(,)?) => {
+        $(
+            $(#[$meta])*
+            #[must_use]
+            pub fn $name(&self) -> SharedString {
+                self.pick($zh, $en)
             }
-            (true, PackageGuidance::SaveDocument) => "请先保存文档",
-            (false, PackageGuidance::SaveDocument) => "Save the document first",
-            (true, PackageGuidance::WorkspaceSandbox) => "在设置 → Typst 中选择“工作区目录”",
-            (false, PackageGuidance::WorkspaceSandbox) => {
-                "Select “Workspace Folder” in Settings → Typst"
-            }
-        }
-        .into()
-    }
+        )+
+    };
+}
 
-    /// 将缺包与访问受限区分开，并复用于空态标题和底部摘要。
-    pub(crate) fn package_error_title(&self, guidance: PackageGuidance) -> SharedString {
-        match (self.zh, guidance) {
-            (true, PackageGuidance::EnableDownloads) => "缺少 Typst 包",
-            (false, PackageGuidance::EnableDownloads) => "Missing Typst package",
-            (true, _) => "无法加载 Typst 包",
-            (false, _) => "Typst package unavailable",
-        }
-        .into()
-    }
+impl TypstStrings {
     /// Resolves localized Typst strings from the current GPUI `App` locale identifier
     /// instead of matching translated menu text.
     #[must_use]
@@ -95,14 +79,42 @@ impl TypstStrings {
         self.zh
     }
 
-    #[must_use]
-    pub fn mode_source_label(&self) -> SharedString {
-        self.base.status_bar_mode_source.clone().into()
+    #[inline]
+    fn pick(&self, zh: &'static str, en: &'static str) -> SharedString {
+        if self.zh { zh } else { en }.into()
+    }
+
+    #[inline]
+    fn pick_str(&self, zh: &'static str, en: &'static str) -> &'static str {
+        if self.zh { zh } else { en }
+    }
+
+    /// 保持恢复步骤简短，让窄预览也能展示完整操作路径。
+    pub(crate) fn package_guidance(&self, guidance: PackageGuidance) -> SharedString {
+        match guidance {
+            PackageGuidance::EnableDownloads => self.pick(
+                "在设置 → Typst 中打开“下载缺失的包”",
+                "Enable “Download Missing Packages” in Settings → Typst",
+            ),
+            PackageGuidance::SaveDocument => self.pick("请先保存文档", "Save the document first"),
+            PackageGuidance::WorkspaceSandbox => self.pick(
+                "在设置 → Typst 中选择“工作区目录”",
+                "Select “Workspace Folder” in Settings → Typst",
+            ),
+        }
+    }
+
+    /// 将缺包与访问受限区分开，并复用于空态标题和底部摘要。
+    pub(crate) fn package_error_title(&self, guidance: PackageGuidance) -> SharedString {
+        match guidance {
+            PackageGuidance::EnableDownloads => self.pick("缺少 Typst 包", "Missing Typst package"),
+            _ => self.pick("无法加载 Typst 包", "Typst package unavailable"),
+        }
     }
 
     #[must_use]
-    pub fn mode_split_label(&self) -> SharedString {
-        if self.zh { "分屏" } else { "Split" }.into()
+    pub fn mode_source_label(&self) -> SharedString {
+        self.base.status_bar_mode_source.clone().into()
     }
 
     #[must_use]
@@ -111,18 +123,68 @@ impl TypstStrings {
     }
 
     #[must_use]
-    pub fn prev_page_label(&self) -> SharedString {
-        if self.zh {
-            "上一页"
-        } else {
-            "Previous Page"
-        }
-        .into()
+    pub fn menu_export_selection(&self) -> SharedString {
+        self.base.shell.menu_export_selection.clone().into()
     }
 
-    #[must_use]
-    pub fn next_page_label(&self) -> SharedString {
-        if self.zh { "下一页" } else { "Next Page" }.into()
+    typst_pick_methods! {
+        mode_split_label => ("分屏", "Split"),
+        prev_page_label => ("上一页", "Previous Page"),
+        next_page_label => ("下一页", "Next Page"),
+        page_status_tooltip => ("Typst 当前页 / 总页数", "Current Typst page / total pages"),
+        zoom_out_label => ("缩小", "Zoom Out"),
+        zoom_in_label => ("放大", "Zoom In"),
+        actual_size_label => ("实际大小 (100%)", "Actual Size (100%)"),
+        fit_width_label => ("适应宽度", "Fit Width"),
+        fit_page_label => ("适应页面", "Fit Page"),
+        fit_width_short => ("适宽", "Width"),
+        fit_page_short => ("整页", "Page"),
+        compiling_label => ("编译中…", "Compiling…"),
+        recompile_label => ("重新编译", "Recompile"),
+        jump_to_preview_label => ("定位到预览位置", "Jump to Preview"),
+        next_error_label => ("下一个错误", "Next Error"),
+        empty_preview_label => ("开始输入 Typst 源码以实时预览", "Start typing Typst source to preview"),
+        empty_preview_subtitle => (
+            "支持实时排版、数学公式与源码/预览双向跳转",
+            "Live typesetting, math equations, and bidirectional source-preview sync"
+        ),
+        compile_error_empty_label => (
+            "存在编译错误，请查看下方诊断信息",
+            "Compilation failed — check diagnostics below"
+        ),
+        diagnostics_tooltip => (
+            "点击展开或收起 Typst 编译诊断",
+            "Click to expand or collapse Typst diagnostics"
+        ),
+        diagnostics_jump_tooltip => (
+            "点击跳转到对应源码位置",
+            "Click to jump to source location"
+        ),
+        switch_to_split_tooltip => ("切换到分屏预览", "Switch to Split Preview"),
+        source_error_pill_tooltip => (
+            "存在 Typst 诊断，点击在分屏中查看",
+            "Typst diagnostics present — click to inspect in Split view"
+        ),
+        menu_insert_submenu => ("插入", "Insert"),
+        /// Localized label for the Typst zoom, fit, and page-navigation submenu.
+        ///
+        /// Kept distinct from [`Self::mode_preview_label`] (`"Preview"` / `"预览"`) so the top-level
+        /// Typst menu never shows two identically named entries.
+        menu_preview_submenu => ("缩放与翻页", "Zoom & Page"),
+        menu_insert_heading => ("标题 (= )", "Heading (= )"),
+        menu_insert_bold => ("加粗 (*…*)", "Bold (*…*)"),
+        menu_insert_italic => ("斜体 (_…_)", "Italic (_…_)"),
+        menu_insert_inline_math => ("行内公式 ($…$)", "Inline Math ($…$)"),
+        menu_insert_display_math => ("块级公式 ($ … $)", "Display Math ($ … $)"),
+        menu_insert_code_block => ("代码块", "Code Block"),
+        menu_insert_table => ("表格 (#table)", "Table (#table)"),
+        menu_insert_image => ("图片 (#image)", "Image (#image)"),
+        menu_insert_outline => ("目录 (#outline)", "Table of Contents (#outline)"),
+        menu_insert_pagebreak => ("分页符 (#pagebreak)", "Page Break (#pagebreak)"),
+        menu_export_markdown => ("导出为 Markdown (.md)…", "Export Markdown (.md)…"),
+        menu_export_pdf => ("导出为 PDF…", "Export PDF…"),
+        menu_export_png => ("导出为 PNG…", "Export PNG…"),
+        menu_export_svg => ("导出为 SVG…", "Export SVG…"),
     }
 
     #[must_use]
@@ -153,121 +215,6 @@ impl TypstStrings {
     }
 
     #[must_use]
-    pub fn page_status_tooltip(&self) -> SharedString {
-        if self.zh {
-            "Typst 当前页 / 总页数"
-        } else {
-            "Current Typst page / total pages"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn zoom_out_label(&self) -> SharedString {
-        if self.zh { "缩小" } else { "Zoom Out" }.into()
-    }
-
-    #[must_use]
-    pub fn zoom_in_label(&self) -> SharedString {
-        if self.zh { "放大" } else { "Zoom In" }.into()
-    }
-
-    #[must_use]
-    pub fn actual_size_label(&self) -> SharedString {
-        if self.zh {
-            "实际大小 (100%)"
-        } else {
-            "Actual Size (100%)"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn fit_width_label(&self) -> SharedString {
-        if self.zh { "适应宽度" } else { "Fit Width" }.into()
-    }
-
-    #[must_use]
-    pub fn fit_page_label(&self) -> SharedString {
-        if self.zh { "适应页面" } else { "Fit Page" }.into()
-    }
-
-    #[must_use]
-    pub fn fit_width_short(&self) -> SharedString {
-        if self.zh { "适宽" } else { "Width" }.into()
-    }
-
-    #[must_use]
-    pub fn fit_page_short(&self) -> SharedString {
-        if self.zh { "整页" } else { "Page" }.into()
-    }
-
-    #[must_use]
-    pub fn compiling_label(&self) -> SharedString {
-        if self.zh {
-            "编译中…"
-        } else {
-            "Compiling…"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn recompile_label(&self) -> SharedString {
-        if self.zh { "重新编译" } else { "Recompile" }.into()
-    }
-
-    #[must_use]
-    pub fn jump_to_preview_label(&self) -> SharedString {
-        if self.zh {
-            "定位到预览位置"
-        } else {
-            "Jump to Preview"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn next_error_label(&self) -> SharedString {
-        if self.zh {
-            "下一个错误"
-        } else {
-            "Next Error"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn empty_preview_label(&self) -> SharedString {
-        if self.zh {
-            "开始输入 Typst 源码以实时预览"
-        } else {
-            "Start typing Typst source to preview"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn empty_preview_subtitle(&self) -> SharedString {
-        if self.zh {
-            "支持实时排版、数学公式与源码/预览双向跳转"
-        } else {
-            "Live typesetting, math equations, and bidirectional source-preview sync"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn compile_error_empty_label(&self) -> SharedString {
-        if self.zh {
-            "存在编译错误，请查看下方诊断信息"
-        } else {
-            "Compilation failed — check diagnostics below"
-        }
-        .into()
-    }
-
-    #[must_use]
     pub fn error_count_badge(&self, errors: usize, warnings: usize) -> SharedString {
         if self.zh {
             match (errors, warnings) {
@@ -288,251 +235,42 @@ impl TypstStrings {
     }
 
     #[must_use]
-    pub fn diagnostics_tooltip(&self) -> SharedString {
-        if self.zh {
-            "点击展开或收起 Typst 编译诊断"
-        } else {
-            "Click to expand or collapse Typst diagnostics"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn diagnostics_jump_tooltip(&self) -> SharedString {
-        if self.zh {
-            "点击跳转到对应源码位置"
-        } else {
-            "Click to jump to source location"
-        }
-        .into()
-    }
-
-    #[must_use]
     pub fn diagnostics_external_file_tooltip(&self, path: &str) -> SharedString {
-        if self.zh {
-            format!("来自引用文件：{path}")
-        } else {
-            format!("From included file: {path}")
-        }
+        format!(
+            "{}{path}",
+            self.pick_str("来自引用文件：", "From included file: ")
+        )
         .into()
-    }
-
-    #[must_use]
-    pub fn switch_to_split_tooltip(&self) -> SharedString {
-        if self.zh {
-            "切换到分屏预览"
-        } else {
-            "Switch to Split Preview"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn source_error_pill_tooltip(&self) -> SharedString {
-        if self.zh {
-            "存在 Typst 诊断，点击在分屏中查看"
-        } else {
-            "Typst diagnostics present — click to inspect in Split view"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn menu_insert_submenu(&self) -> SharedString {
-        if self.zh { "插入" } else { "Insert" }.into()
-    }
-
-    /// Localized label for the Typst zoom, fit, and page-navigation submenu.
-    ///
-    /// Kept distinct from [`Self::mode_preview_label`] (`"Preview"` / `"预览"`) so the top-level
-    /// Typst menu never shows two identically named entries.
-    #[must_use]
-    pub fn menu_preview_submenu(&self) -> SharedString {
-        if self.zh {
-            "缩放与翻页"
-        } else {
-            "Zoom & Page"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn menu_insert_heading(&self) -> SharedString {
-        if self.zh {
-            "标题 (= )"
-        } else {
-            "Heading (= )"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn menu_insert_bold(&self) -> SharedString {
-        if self.zh {
-            "加粗 (*…*)"
-        } else {
-            "Bold (*…*)"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn menu_insert_italic(&self) -> SharedString {
-        if self.zh {
-            "斜体 (_…_)"
-        } else {
-            "Italic (_…_)"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn menu_insert_inline_math(&self) -> SharedString {
-        if self.zh {
-            "行内公式 ($…$)"
-        } else {
-            "Inline Math ($…$)"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn menu_insert_display_math(&self) -> SharedString {
-        if self.zh {
-            "块级公式 ($ … $)"
-        } else {
-            "Display Math ($ … $)"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn menu_insert_code_block(&self) -> SharedString {
-        if self.zh { "代码块" } else { "Code Block" }.into()
-    }
-
-    #[must_use]
-    pub fn menu_insert_table(&self) -> SharedString {
-        if self.zh {
-            "表格 (#table)"
-        } else {
-            "Table (#table)"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn menu_insert_image(&self) -> SharedString {
-        if self.zh {
-            "图片 (#image)"
-        } else {
-            "Image (#image)"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn menu_insert_outline(&self) -> SharedString {
-        if self.zh {
-            "目录 (#outline)"
-        } else {
-            "Table of Contents (#outline)"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn menu_insert_pagebreak(&self) -> SharedString {
-        if self.zh {
-            "分页符 (#pagebreak)"
-        } else {
-            "Page Break (#pagebreak)"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn menu_export_markdown(&self) -> SharedString {
-        if self.zh {
-            "导出为 Markdown (.md)…"
-        } else {
-            "Export Markdown (.md)…"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn menu_export_pdf(&self) -> SharedString {
-        if self.zh {
-            "导出为 PDF…"
-        } else {
-            "Export PDF…"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn menu_export_png(&self) -> SharedString {
-        if self.zh {
-            "导出为 PNG…"
-        } else {
-            "Export PNG…"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn menu_export_svg(&self) -> SharedString {
-        if self.zh {
-            "导出为 SVG…"
-        } else {
-            "Export SVG…"
-        }
-        .into()
-    }
-
-    #[must_use]
-    pub fn menu_export_selection(&self) -> SharedString {
-        self.base.shell.menu_export_selection.clone().into()
     }
 
     #[must_use]
     pub fn saved_as_notice(&self, path: &Path) -> SharedString {
-        if self.zh {
-            format!("已保存至 {}", path.display())
-        } else {
-            format!("Saved as {}", path.display())
-        }
+        format!(
+            "{}{}",
+            self.pick_str("已保存至 ", "Saved as "),
+            path.display()
+        )
         .into()
     }
 
     #[must_use]
     pub fn save_failed_notice(&self, err: &str) -> SharedString {
-        if self.zh {
-            format!("保存失败：{err}")
-        } else {
-            format!("Save failed: {err}")
-        }
-        .into()
+        format!("{}{err}", self.pick_str("保存失败：", "Save failed: ")).into()
     }
 
     #[must_use]
     pub fn file_deleted_notice(&self, path: &Path) -> SharedString {
-        if self.zh {
-            format!("磁盘上的文件已被删除：{}", path.display())
-        } else {
-            format!("File was deleted from disk: {}", path.display())
-        }
+        format!(
+            "{}{}",
+            self.pick_str("磁盘上的文件已被删除：", "File was deleted from disk: "),
+            path.display()
+        )
         .into()
     }
 
     #[must_use]
     pub fn info_pages_label(&self, count: usize) -> String {
-        if self.zh {
-            format!("页数: {count}")
-        } else {
-            format!("Pages: {count}")
-        }
+        format!("{}{count}", self.pick_str("页数: ", "Pages: "))
     }
 }
 

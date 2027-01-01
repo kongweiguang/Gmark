@@ -23,8 +23,7 @@ impl PdfLocale {
     /// Resolves [`PdfLocale`] from a BCP-47 language tag (e.g. `"zh-CN"`, `"en-US"`).
     #[must_use]
     pub fn from_language_id(language_id: &str) -> Self {
-        let lower = language_id.trim().to_ascii_lowercase();
-        if lower.starts_with("zh") {
+        if language_id.trim().to_ascii_lowercase().starts_with("zh") {
             Self::ZhCn
         } else {
             Self::EnUs
@@ -46,17 +45,12 @@ pub fn current_strings(cx: &App) -> Arc<I18nStrings> {
         .unwrap_or_else(|| Arc::new(I18nStrings::en_us()))
 }
 
-/// Resolves the active [`PdfLocale`] from `I18nManager`.
+/// Resolves the active [`PdfLocale`] strictly from `I18nManager::current_language_id()` (BUG-040).
 #[must_use]
 pub fn current_locale(cx: &App) -> PdfLocale {
-    if let Some(manager) = cx.try_global::<I18nManager>() {
-        let locale = PdfLocale::from_language_id(manager.current_language_id());
-        if locale.is_zh() || manager.strings().menu_file == "文件" {
-            return PdfLocale::ZhCn;
-        }
-        return PdfLocale::EnUs;
-    }
-    PdfLocale::EnUs
+    cx.try_global::<I18nManager>()
+        .map(|manager| PdfLocale::from_language_id(manager.current_language_id()))
+        .unwrap_or(PdfLocale::EnUs)
 }
 
 /// Locale-aware copy facade combining shared `I18nStrings` with PDF reader strings.
@@ -64,6 +58,30 @@ pub fn current_locale(cx: &App) -> PdfLocale {
 pub struct PdfStrings {
     locale: PdfLocale,
     base: Arc<I18nStrings>,
+}
+
+macro_rules! pdf_pick_methods {
+    ($( $(#[$meta:meta])* $name:ident => ($zh:literal, $en:literal) ),+ $(,)?) => {
+        $(
+            $(#[$meta])*
+            #[must_use]
+            pub fn $name(&self) -> SharedString {
+                self.pick($zh, $en)
+            }
+        )+
+    };
+}
+
+macro_rules! pdf_base_methods {
+    ($( $(#[$meta:meta])* $name:ident => $field:ident ),+ $(,)?) => {
+        $(
+            $(#[$meta])*
+            #[must_use]
+            pub fn $name(&self) -> SharedString {
+                self.base.$field.clone().into()
+            }
+        )+
+    };
 }
 
 impl PdfStrings {
@@ -94,13 +112,14 @@ impl PdfStrings {
         &self.base
     }
 
-    #[must_use]
+    #[inline]
     fn pick(&self, zh: &'static str, en: &'static str) -> SharedString {
-        if self.locale.is_zh() {
-            zh.into()
-        } else {
-            en.into()
-        }
+        if self.locale.is_zh() { zh } else { en }.into()
+    }
+
+    #[inline]
+    fn pick_str(&self, zh: &'static str, en: &'static str) -> &'static str {
+        if self.locale.is_zh() { zh } else { en }
     }
 
     /// Status bar mode label for PDF reader tabs.
@@ -109,150 +128,98 @@ impl PdfStrings {
         "PDF".into()
     }
 
+    pdf_base_methods! {
+        /// Context menu item: open with system default application.
+        open_with_system_label => file_open_with_system,
+        /// Context menu item: reveal in OS file manager.
+        reveal_in_manager_label => file_reveal_in_manager,
+        /// Retry button label on failure view.
+        retry_label => export_retry,
+    }
+
+    pdf_pick_methods! {
+        /// Status bar tooltip for page indicator.
+        page_status_tooltip => ("当前页码", "Current page"),
+        /// Status bar tooltip for zoom percentage.
+        zoom_tooltip => ("缩放比例", "Zoom"),
+        /// Status bar tooltip for file size.
+        file_size_tooltip => ("文件大小", "File size"),
+        /// Status bar badge when the backing PDF was deleted on disk.
+        file_deleted_badge => ("文件已删除", "Deleted"),
+        /// Status bar tooltip for the deleted file badge.
+        file_deleted_tooltip => ("磁盘上的原文件已被删除", "The file was deleted on disk"),
+        /// Previous page action label and tooltip.
+        prev_page_label => ("上一页", "Previous Page"),
+        /// Next page action label and tooltip.
+        next_page_label => ("下一页", "Next Page"),
+        /// Zoom in action label.
+        zoom_in_label => ("放大", "Zoom In"),
+        /// Zoom out action label.
+        zoom_out_label => ("缩小", "Zoom Out"),
+        /// Actual size (100%) action label.
+        actual_size_label => ("实际大小 (100%)", "Actual Size (100%)"),
+        /// Fit width action label.
+        fit_width_label => ("适配宽度", "Fit Width"),
+        /// Fit page action label.
+        fit_page_label => ("适配整页", "Fit Page"),
+        /// Short compact toolbar button text for Fit Width.
+        fit_width_short => ("适宽", "Width"),
+        /// Short compact toolbar button text for Fit Page.
+        fit_page_short => ("整页", "Page"),
+        /// Find bar input placeholder.
+        find_placeholder => ("在 PDF 中查找...", "Find in PDF..."),
+        /// Find bar previous match tooltip.
+        find_prev_tooltip => ("上一个匹配 (Shift+F3)", "Previous match (Shift+F3)"),
+        /// Find bar next match tooltip.
+        find_next_tooltip => ("下一个匹配 (F3)", "Next match (F3)"),
+        /// Context menu item: copy selected PDF text.
+        copy_selection_label => ("复制选中文本", "Copy Selection"),
+        /// Loading state prompt while PDFium opens the document.
+        loading_message => ("正在加载 PDF 文档...", "Loading PDF document..."),
+        /// Empty PDF document (0 pages) notice.
+        empty_document_message => ("该 PDF 文档不包含任何页面。", "This PDF document contains no pages."),
+        /// Title shown on the PDF load failure card.
+        load_failed_title => ("无法打开 PDF 文档", "Unable to open PDF document"),
+        /// Localized explanation when the PDF requires a password.
+        error_password_protected => (
+            "该 PDF 受密码保护，暂不支持在内置阅读器中解锁；可使用系统应用打开。",
+            "This PDF is password-protected and cannot be unlocked here; try opening it with the system app."
+        ),
+    }
+
+    fn shortcut_tooltip(&self, action: &str, zh: &'static str, en: &'static str) -> SharedString {
+        let key = gmark_ui::actions::format_shortcut_for_display(action);
+        format!("{} ({key})", self.pick_str(zh, en)).into()
+    }
+
     /// Status bar page progress label (1-based display).
     #[must_use]
     pub fn page_status_label(&self, page_index: u32, page_count: u32) -> SharedString {
         let current = page_index.saturating_add(1).min(page_count.max(1));
         if self.locale.is_zh() {
-            format!("第 {current} / {page_count} 页").into()
+            format!("第 {current} / {page_count} 页")
         } else {
-            format!("Page {current} / {page_count}").into()
+            format!("Page {current} / {page_count}")
         }
-    }
-
-    /// Status bar tooltip for page indicator.
-    #[must_use]
-    pub fn page_status_tooltip(&self) -> SharedString {
-        self.pick("当前页码", "Current page")
+        .into()
     }
 
     /// Floating toolbar tooltip for the interactive page-jump indicator.
     #[must_use]
     pub fn go_to_page_tooltip(&self) -> SharedString {
-        let key = gmark_ui::actions::format_shortcut_for_display("secondary-g");
-        if self.locale.is_zh() {
-            format!("跳转到页码 ({key})").into()
-        } else {
-            format!("Go to page ({key})").into()
-        }
-    }
-
-    /// Status bar tooltip for zoom percentage.
-    #[must_use]
-    pub fn zoom_tooltip(&self) -> SharedString {
-        self.pick("缩放比例", "Zoom")
-    }
-
-    /// Status bar tooltip for file size.
-    #[must_use]
-    pub fn file_size_tooltip(&self) -> SharedString {
-        self.pick("文件大小", "File size")
-    }
-
-    /// Status bar badge when the backing PDF was deleted on disk.
-    #[must_use]
-    pub fn file_deleted_badge(&self) -> SharedString {
-        self.pick("文件已删除", "Deleted")
-    }
-
-    /// Status bar tooltip for the deleted file badge.
-    #[must_use]
-    pub fn file_deleted_tooltip(&self) -> SharedString {
-        self.pick("磁盘上的原文件已被删除", "The file was deleted on disk")
-    }
-
-    /// Previous page action label and tooltip.
-    #[must_use]
-    pub fn prev_page_label(&self) -> SharedString {
-        self.pick("上一页", "Previous Page")
-    }
-
-    /// Next page action label and tooltip.
-    #[must_use]
-    pub fn next_page_label(&self) -> SharedString {
-        self.pick("下一页", "Next Page")
-    }
-
-    /// Zoom in action label.
-    #[must_use]
-    pub fn zoom_in_label(&self) -> SharedString {
-        self.pick("放大", "Zoom In")
-    }
-
-    /// Zoom out action label.
-    #[must_use]
-    pub fn zoom_out_label(&self) -> SharedString {
-        self.pick("缩小", "Zoom Out")
-    }
-
-    /// Actual size (100%) action label.
-    #[must_use]
-    pub fn actual_size_label(&self) -> SharedString {
-        self.pick("实际大小 (100%)", "Actual Size (100%)")
-    }
-
-    /// Fit width action label.
-    #[must_use]
-    pub fn fit_width_label(&self) -> SharedString {
-        self.pick("适配宽度", "Fit Width")
-    }
-
-    /// Fit page action label.
-    #[must_use]
-    pub fn fit_page_label(&self) -> SharedString {
-        self.pick("适配整页", "Fit Page")
-    }
-
-    /// Short compact toolbar button text for Fit Width.
-    #[must_use]
-    pub fn fit_width_short(&self) -> SharedString {
-        self.pick("适宽", "Width")
-    }
-
-    /// Short compact toolbar button text for Fit Page.
-    #[must_use]
-    pub fn fit_page_short(&self) -> SharedString {
-        self.pick("整页", "Page")
+        self.shortcut_tooltip("secondary-g", "跳转到页码", "Go to page")
     }
 
     /// Find button tooltip.
     #[must_use]
     pub fn find_label(&self) -> SharedString {
-        let key = gmark_ui::actions::format_shortcut_for_display("secondary-f");
-        if self.locale.is_zh() {
-            format!("查找 ({key})").into()
-        } else {
-            format!("Find ({key})").into()
-        }
-    }
-
-    /// Find bar input placeholder.
-    #[must_use]
-    pub fn find_placeholder(&self) -> SharedString {
-        self.pick("在 PDF 中查找...", "Find in PDF...")
-    }
-
-    /// Find bar previous match tooltip.
-    #[must_use]
-    pub fn find_prev_tooltip(&self) -> SharedString {
-        self.pick("上一个匹配 (Shift+F3)", "Previous match (Shift+F3)")
-    }
-
-    /// Find bar next match tooltip.
-    #[must_use]
-    pub fn find_next_tooltip(&self) -> SharedString {
-        self.pick("下一个匹配 (F3)", "Next match (F3)")
+        self.shortcut_tooltip("secondary-f", "查找", "Find")
     }
 
     /// Find bar close tooltip.
     #[must_use]
     pub fn close_find_tooltip(&self) -> SharedString {
-        let key = gmark_ui::actions::format_shortcut_for_display("escape");
-        if self.locale.is_zh() {
-            format!("关闭查找 ({key})").into()
-        } else {
-            format!("Close find ({key})").into()
-        }
+        self.shortcut_tooltip("escape", "关闭查找", "Close find")
     }
 
     /// Find bar status counter label.
@@ -269,151 +236,92 @@ impl PdfStrings {
             return SharedString::default();
         }
         if total == 0 {
-            if searching {
-                return self.pick("查找中...", "Searching...");
-            }
-            return self.pick("无结果", "No results");
+            return if searching {
+                self.pick("查找中...", "Searching...")
+            } else {
+                self.pick("无结果", "No results")
+            };
         }
         let current = active_index.map_or(1, |idx| idx.saturating_add(1).min(total));
         let suffix = if truncated { "+" } else { "" };
         format!("{current} / {total}{suffix}").into()
     }
 
-    /// Context menu item: copy selected PDF text.
-    #[must_use]
-    pub fn copy_selection_label(&self) -> SharedString {
-        self.pick("复制选中文本", "Copy Selection")
-    }
-
-    /// Context menu item: open with system default application.
-    #[must_use]
-    pub fn open_with_system_label(&self) -> SharedString {
-        self.base.file_open_with_system.clone().into()
-    }
-
-    /// Context menu item: reveal in OS file manager.
-    #[must_use]
-    pub fn reveal_in_manager_label(&self) -> SharedString {
-        self.base.file_reveal_in_manager.clone().into()
-    }
-
-    /// Retry button label on failure view.
-    #[must_use]
-    pub fn retry_label(&self) -> SharedString {
-        self.base.export_retry.clone().into()
-    }
-
-    /// Loading state prompt while PDFium opens the document.
-    #[must_use]
-    pub fn loading_message(&self) -> SharedString {
-        self.pick("正在加载 PDF 文档...", "Loading PDF document...")
-    }
-
-    /// Empty PDF document (0 pages) notice.
-    #[must_use]
-    pub fn empty_document_message(&self) -> SharedString {
-        self.pick(
-            "该 PDF 文档不包含任何页面。",
-            "This PDF document contains no pages.",
-        )
-    }
-
-    /// Title shown on the PDF load failure card.
-    #[must_use]
-    pub fn load_failed_title(&self) -> SharedString {
-        self.pick("无法打开 PDF 文档", "Unable to open PDF document")
-    }
-
     /// Localized explanation when the PDFium runtime library cannot be loaded.
     #[must_use]
     pub fn error_missing_library(&self, detail: &str) -> SharedString {
-        if self.locale.is_zh() {
-            format!("未找到 PDF 渲染引擎（pdfium）：{detail}").into()
-        } else {
-            format!("PDF rendering runtime (pdfium) was not found: {detail}").into()
-        }
-    }
-
-    /// Localized explanation when the PDF requires a password.
-    #[must_use]
-    pub fn error_password_protected(&self) -> SharedString {
-        self.pick(
-            "该 PDF 受密码保护，暂不支持在内置阅读器中解锁；可使用系统应用打开。",
-            "This PDF is password-protected and cannot be unlocked here; try opening it with the system app.",
+        format!(
+            "{}{detail}",
+            self.pick_str(
+                "未找到 PDF 渲染引擎（pdfium）：",
+                "PDF rendering runtime (pdfium) was not found: "
+            )
         )
+        .into()
     }
 
     /// Localized explanation when the PDF file is invalid or corrupted.
     #[must_use]
     pub fn error_corrupted(&self, detail: &str) -> SharedString {
-        if self.locale.is_zh() {
-            format!("PDF 文件格式无效或已损坏：{detail}").into()
-        } else {
-            format!("The PDF file appears invalid or corrupted: {detail}").into()
-        }
+        format!(
+            "{}{detail}",
+            self.pick_str(
+                "PDF 文件格式无效或已损坏：",
+                "The PDF file appears invalid or corrupted: "
+            )
+        )
+        .into()
     }
 
     /// Localized explanation for filesystem/IO errors while opening the PDF.
     #[must_use]
     pub fn error_io(&self, detail: &str) -> SharedString {
-        if self.locale.is_zh() {
-            format!("读取 PDF 文件失败：{detail}").into()
-        } else {
-            format!("Failed to read PDF file: {detail}").into()
-        }
+        format!(
+            "{}{detail}",
+            self.pick_str("读取 PDF 文件失败：", "Failed to read PDF file: ")
+        )
+        .into()
     }
 
     /// Document info fallback labels when the PDF has no bookmarks.
     #[must_use]
     pub fn info_pages_label(&self, count: u32) -> SharedString {
-        if self.locale.is_zh() {
-            format!("页数：{count}").into()
-        } else {
-            format!("Pages: {count}").into()
-        }
+        format!("{}{count}", self.pick_str("页数：", "Pages: ")).into()
     }
 
     /// Document info first-page dimensions label in points.
     #[must_use]
     pub fn info_page_size_label(&self, width_pt: f32, height_pt: f32) -> SharedString {
-        let w = width_pt.round() as i32;
-        let h = height_pt.round() as i32;
-        if self.locale.is_zh() {
-            format!("首页尺寸：{w} × {h} pt").into()
-        } else {
-            format!("Page size: {w} × {h} pt").into()
-        }
+        let (w, h) = (width_pt.round() as i32, height_pt.round() as i32);
+        format!("{}{w} × {h} pt", self.pick_str("首页尺寸：", "Page size: ")).into()
     }
 
     /// Document info file size entry.
     #[must_use]
     pub fn info_file_size_label(&self, bytes: u64) -> SharedString {
         let formatted = format_file_size(bytes);
-        if self.locale.is_zh() {
-            format!("文件大小：{formatted}").into()
-        } else {
-            format!("File size: {formatted}").into()
-        }
+        format!("{}{formatted}", self.pick_str("文件大小：", "File size: ")).into()
     }
 
     /// Notice shown when backing file was deleted from disk.
     #[must_use]
     pub fn file_deleted_notice(&self, path: &Path) -> SharedString {
-        if self.locale.is_zh() {
-            format!("文件已从磁盘删除：{}", path.display()).into()
-        } else {
-            format!("File was deleted on disk: {}", path.display()).into()
-        }
+        format!(
+            "{}{}",
+            self.pick_str("文件已从磁盘删除：", "File was deleted on disk: "),
+            path.display()
+        )
+        .into()
     }
 
     /// Notice shown when opening an external URL fails.
     #[must_use]
     pub fn open_url_failed_notice(&self, detail: &str) -> SharedString {
-        if self.locale.is_zh() {
-            format!("无法打开链接：{detail}").into()
-        } else {
-            format!("Failed to open link: {detail}").into()
-        }
+        format!(
+            "{}{detail}",
+            self.pick_str("无法打开链接：", "Failed to open link: ")
+        )
+        .into()
     }
 
     /// Accessibility status summary for the PDF reader pane.
@@ -447,7 +355,6 @@ pub fn format_file_size(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = 1024.0 * 1024.0;
     const GB: f64 = 1024.0 * 1024.0 * 1024.0;
-
     let value = bytes as f64;
     if value >= GB {
         format!("{:.2} GB", value / GB)
