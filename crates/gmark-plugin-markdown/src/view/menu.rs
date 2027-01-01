@@ -18,7 +18,7 @@ impl MarkdownView {
     #[must_use]
     pub fn document_menu_contribution(&self, cx: &App) -> DocumentMenuContribution {
         let strings = current_i18n(cx);
-        let zh = is_chinese(&strings);
+        let zh = crate::i18n::is_chinese(cx);
         let caps = self.capabilities();
         let editable = caps.editable && !caps.read_only_forced;
 
@@ -147,8 +147,4 @@ fn current_i18n(cx: &App) -> Arc<I18nStrings> {
     cx.try_global::<I18nManager>()
         .map(I18nManager::strings_arc)
         .unwrap_or_else(|| Arc::new(I18nStrings::en_us()))
-}
-
-fn is_chinese(strings: &I18nStrings) -> bool {
-    strings.menu_file == "文件"
 }

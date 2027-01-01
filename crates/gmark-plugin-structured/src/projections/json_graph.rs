@@ -1,18 +1,18 @@
 // @author kongweiguang
 
-//! JSON Graph `DerivedProjectionProvider` backed by `gmark_json_graph::JsonGraphProvider`.
+//! JSON Graph `DerivedProjectionProvider` backed by `crate::json_graph_model::JsonGraphProvider`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use crate::json_graph_model::{
+    DEFAULT_JSON_GRAPH_ITEM_LIMIT, JsonGraphError, JsonGraphProvider, JsonGraphRequest,
+    JsonGraphRoot, SourceLocator as JsonSourceLocator,
+};
 use gmark_document_core::{
     DerivedProjectionProvider, DerivedProjectionRequest, DerivedProjectionSnapshot,
     DocumentSnapshot, DocumentViewId, ProjectionCancellation, ProjectionError, ViewDescriptor,
     ViewFormat,
-};
-use gmark_json_graph::{
-    DEFAULT_JSON_GRAPH_ITEM_LIMIT, JsonGraphError, JsonGraphProvider, JsonGraphRequest,
-    JsonGraphRoot, SourceLocator as JsonSourceLocator,
 };
 
 /// Shared per-(epoch, generation) focus-root override map for subgraph zooming.

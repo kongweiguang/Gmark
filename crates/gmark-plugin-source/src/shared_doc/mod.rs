@@ -86,6 +86,25 @@ impl SharedSourceDocument {
         })
     }
 
+    /// Wraps an existing `DocumentHandle` + `DocumentLease` without registering or installing
+    /// shared extensions, used as a panic-free fallback when handle registration fails.
+    #[must_use]
+    pub fn detached_from_handle(
+        handle: DocumentHandle,
+        lease: DocumentLease,
+        view_id: DocumentViewInstanceId,
+        format_id: FormatId,
+    ) -> Self {
+        Self {
+            handle,
+            lease: Some(lease),
+            view_id,
+            registered: Arc::new(AtomicBool::new(false)),
+            recovery: Arc::new(SharedRecoveryState::new()),
+            format_id,
+        }
+    }
+
     /// Wraps an existing `DocumentLease` (e.g. from `OpenRouter`) without acquiring an extra lease,
     /// synthesizing a matching [`OpenProbe`] from the active session.
     pub fn from_existing_lease(

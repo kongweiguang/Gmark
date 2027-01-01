@@ -3,7 +3,7 @@
 //! Right-click context menu builders, overlay emission, and command handlers for
 //! CSV/TSV Tabular and JSONL subdomains inside [`StructuredSurfaceView`].
 
-use gmark_json_graph::JsonGraphItemId;
+use crate::json_graph_model::JsonGraphItemId;
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, OverlayMenuEntry, OverlayRequest, PaneItemEvent,
 };

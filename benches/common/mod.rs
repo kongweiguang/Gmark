@@ -132,7 +132,7 @@ pub fn csv_document(rows: usize, cols: usize) -> String {
 }
 
 /// Generates a valid JSON document with `node_count` nested entries for
-/// `gmark_json_graph` parsing and layout benchmarks.
+/// `gmark_plugin_structured::json_graph_model` parsing and layout benchmarks.
 pub fn json_document(node_count: usize) -> String {
     let mut out = String::with_capacity(node_count * 120 + 64);
     out.push_str("{\"root\":{\"items\":[");

@@ -63,7 +63,7 @@ impl SlashMenuGroup {
         }
     }
 
-    pub(super) fn label(self, ui: crate::i18n_writing::WritingUiStrings, zh: bool) -> &'static str {
+    pub(super) fn label(self, ui: crate::i18n::WritingUiStrings, zh: bool) -> &'static str {
         match self {
             Self::Basic => ui.slash_group_basic,
             Self::Lists => ui.slash_group_lists,
@@ -83,7 +83,7 @@ impl SlashMenuGroup {
 
 pub(super) fn slash_command_hint(
     command: EditingCommandId,
-    ui: crate::i18n_writing::WritingUiStrings,
+    ui: crate::i18n::WritingUiStrings,
 ) -> &'static str {
     use EditingCommandId::*;
     match command {

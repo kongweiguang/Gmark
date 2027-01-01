@@ -5,8 +5,8 @@
 //! Derives every color strictly from `ThemeColors` and `WorkbenchThemeTokens::material(...)`
 //! so `xtask ui-colors` stays clean across light, dark, and high-contrast themes.
 
+use crate::json_graph_model::JsonValueKind;
 use gmark_config::ResolvedVisualPreferences;
-use gmark_json_graph::JsonValueKind;
 use gmark_ui::theme::{SurfaceKind, ThemeColors};
 use gpui::Hsla;
 

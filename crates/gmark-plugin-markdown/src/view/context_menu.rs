@@ -212,9 +212,7 @@ impl MarkdownView {
                 0,
                 OverlayMenuEntry {
                     id: SharedString::from("markdown-ctx-open-link"),
-                    label: SharedString::from(
-                        crate::i18n_writing::writing_strings(cx).media_open_link,
-                    ),
+                    label: SharedString::from(crate::i18n::writing_strings(cx).media_open_link),
                     shortcut: None,
                     disabled: false,
                     danger: false,

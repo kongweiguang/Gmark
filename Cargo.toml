@@ -22,7 +22,6 @@ members = [
     "crates/gmark-fuzz-support",
     "crates/gmark-i18n",
     "crates/gmark-infrastructure",
-    "crates/gmark-json-graph",
     "crates/gmark-markdown",
     "crates/gmark-math-edit",
     "crates/gmark-paged-document",
@@ -311,7 +310,6 @@ windows = { version = "=0.62.0", features = ["UI_ViewManagement", "Win32_Foundat
 [dev-dependencies]
 base64.workspace = true
 chromiumoxide.workspace = true
-gmark-json-graph = { path = "crates/gmark-json-graph" }
 gpui = { workspace = true, features = ["test-support"] }
 pulldown-cmark.workspace = true
 resvg.workspace = true

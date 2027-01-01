@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use gmark_json_graph::{JsonGraphItemId, JsonGraphProjection};
+use crate::json_graph_model::{JsonGraphItemId, JsonGraphProjection};
 use gmark_plugin_source::source_row_height_px;
 
 pub const CARD_MIN_WIDTH: f32 = 224.0;

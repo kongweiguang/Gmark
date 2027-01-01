@@ -37,38 +37,46 @@ pub(super) fn dispatch_media_command(
     window: &mut Window,
     cx: &mut App,
 ) -> CommandDispatchResult {
-    if let MediaPaneItemKind::SvgDocument { document, .. } = kind {
-        return document.update(cx, |doc, cx| doc.dispatch_document_command(cmd, window, cx));
+    enum NonSvgMedia<'a> {
+        Image(&'a gpui::Entity<ImagePreviewView>),
+        Svg(&'a gpui::Entity<SvgPreviewView>),
+        OpenFailure(&'a gpui::Entity<OpenFailureView>),
     }
+    let non_svg = match kind {
+        MediaPaneItemKind::SvgDocument { document, .. } => {
+            return document.update(cx, |doc, cx| doc.dispatch_document_command(cmd, window, cx));
+        }
+        MediaPaneItemKind::Image(view) => NonSvgMedia::Image(view),
+        MediaPaneItemKind::Svg(view) => NonSvgMedia::Svg(view),
+        MediaPaneItemKind::OpenFailure(view) => NonSvgMedia::OpenFailure(view),
+    };
 
     if let Some((_old_path, new_path)) = parse_path_renamed_command(&cmd) {
-        match kind {
-            MediaPaneItemKind::Image(view) => {
+        match non_svg {
+            NonSvgMedia::Image(view) => {
                 view.update(cx, |v, cx| v.handle_path_renamed(new_path, window, cx));
             }
-            MediaPaneItemKind::Svg(view) => {
+            NonSvgMedia::Svg(view) => {
                 view.update(cx, |v, cx| v.handle_path_renamed(new_path, window, cx));
             }
-            MediaPaneItemKind::OpenFailure(view) => {
+            NonSvgMedia::OpenFailure(view) => {
                 view.update(cx, |v, cx| v.handle_path_renamed(new_path, window, cx));
             }
-            MediaPaneItemKind::SvgDocument { .. } => unreachable!("handled above"),
         }
         return CommandDispatchResult::Handled;
     }
 
     if let Some(deleted_path) = parse_path_deleted_command(&cmd) {
-        match kind {
-            MediaPaneItemKind::Image(view) => {
+        match non_svg {
+            NonSvgMedia::Image(view) => {
                 view.update(cx, |v, cx| v.handle_path_deleted(&deleted_path, window, cx));
             }
-            MediaPaneItemKind::Svg(view) => {
+            NonSvgMedia::Svg(view) => {
                 view.update(cx, |v, cx| v.handle_path_deleted(&deleted_path, window, cx));
             }
-            MediaPaneItemKind::OpenFailure(view) => {
+            NonSvgMedia::OpenFailure(view) => {
                 view.update(cx, |v, cx| v.handle_path_deleted(&deleted_path, window, cx));
             }
-            MediaPaneItemKind::SvgDocument { .. } => unreachable!("handled above"),
         }
         return CommandDispatchResult::Handled;
     }

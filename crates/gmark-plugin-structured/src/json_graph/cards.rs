@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use gmark_json_graph::{
+use crate::json_graph_model::{
     JsonGraphEdge, JsonGraphField, JsonGraphNode, JsonGraphProjection, JsonValueKind,
 };
 use gmark_ui::text::ResolvedGpuiFont;
@@ -460,7 +460,7 @@ fn render_empty_row(
 
 fn render_overflow_row(
     node_index: usize,
-    node_id: &gmark_json_graph::JsonGraphItemId,
+    node_id: &crate::json_graph_model::JsonGraphItemId,
     hidden_count: usize,
     metrics: CardTypographyMetrics,
     zoom: f32,

@@ -1,12 +1,12 @@
 // @author kongweiguang
-//! Real production benchmark for `gmark-json-graph` JSON parsing (`JsonGraphProvider`)
+//! Real production benchmark for `gmark_plugin_structured::json_graph_model` JSON parsing (`JsonGraphProvider`)
 //! and `gmark-plugin-structured::json_graph::layout::graph_layout`.
 
 mod common;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use gmark_document_core::DocumentRevision;
-use gmark_json_graph::{
+use gmark_plugin_structured::json_graph_model::{
     CancellationSignal, DEFAULT_JSON_GRAPH_ITEM_LIMIT, DocumentSnapshot, JsonGraphEdge,
     JsonGraphEdgeKind, JsonGraphItemId, JsonGraphNode, JsonGraphProjection, JsonGraphProvider,
     JsonGraphRequest, JsonValueKind, SnapshotError, SourceLocator,

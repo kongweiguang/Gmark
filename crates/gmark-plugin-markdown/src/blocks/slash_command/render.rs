@@ -40,7 +40,7 @@ impl Block {
         let d = &theme.dimensions;
         let ms_typo = &theme.markdown_style.typography;
         let ms_blocks = &theme.markdown_style.blocks;
-        let ui = crate::i18n_writing::writing_strings(cx);
+        let ui = crate::i18n::writing_strings(cx);
         let rendered_inset = crate::blocks::render::rendered_content_inset(d);
         let container_inset = block_gutter_container_inset(
             self.callout_anchor.is_some(),
@@ -271,7 +271,7 @@ impl Block {
             .unwrap_or_default();
         let palette = &c.workbench;
         let material = palette.material(SurfaceKind::Elevated, visual_preferences);
-        let ui = crate::i18n_writing::writing_strings(cx);
+        let ui = crate::i18n::writing_strings(cx);
         let d = &theme.dimensions;
         let panel = div()
             .id("slash-command-menu")

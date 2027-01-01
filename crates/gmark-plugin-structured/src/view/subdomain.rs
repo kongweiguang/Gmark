@@ -10,11 +10,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use crate::json_graph_model::DEFAULT_JSON_GRAPH_ITEM_LIMIT;
 use gmark_document_core::{
     DerivedProjectionProvider as _, DerivedProjectionRequest, DocumentSnapshot,
     ProjectionCancellation,
 };
-use gmark_json_graph::DEFAULT_JSON_GRAPH_ITEM_LIMIT;
 use gmark_paged_document::{DelimitedIndex, SearchCancellation};
 use gmark_plugin_sdk::{OutlineContribution, OutlineEntryContribution, StatusBarSegment};
 use gmark_plugin_source::SharedSourceDocument;

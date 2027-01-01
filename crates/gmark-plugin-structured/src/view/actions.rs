@@ -2,7 +2,7 @@
 
 //! Shared and JSON Graph interactive action helpers for [`StructuredSurfaceView`].
 
-use gmark_json_graph::JsonGraphItemId;
+use crate::json_graph_model::JsonGraphItemId;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::zoom_gesture::{pinch_zoom_factor, wheel_zoom_factor};
 use gpui::{Context, MouseButton, PinchEvent, Pixels, Point, ScrollEvent, Window, px};
