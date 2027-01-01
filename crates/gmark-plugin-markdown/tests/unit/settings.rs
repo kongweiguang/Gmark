@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `MarkdownEditorSettings` 生效字体与代码字体回退链回归测试。
+//! Regression tests for `MarkdownEditorSettings` effective font and code-font fallback chains.
 
 use super::*;
 use gpui::TestAppContext;

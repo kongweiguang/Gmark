@@ -13,7 +13,7 @@ use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{App, Task, TestAppContext};
 
-/// 初始化 `MarkdownView` 单元测试所需的最小全局状态集合。
+/// Initializes the minimal set of global state required by `MarkdownView` unit tests.
 fn init_globals(cx: &mut App) {
     cx.set_global(ThemeManager::default());
     cx.set_global(I18nManager::default());
@@ -23,7 +23,7 @@ fn init_globals(cx: &mut App) {
     cx.set_global(SharedMarkdownViewState::default());
 }
 
-/// 恢复状态已丢弃导致格式重绑被拒时，必须保留既有的防抖保存任务，避免丢失待持久化状态。
+/// When a format rebind is rejected because the recovery state was discarded, the existing debounced save task must be preserved so the state awaiting persistence is not lost.
 #[gpui::test]
 fn pending_debounce_survives_rejected_recovery_rebind(cx: &mut TestAppContext) {
     cx.update(init_globals);
@@ -61,8 +61,9 @@ fn pending_debounce_survives_rejected_recovery_rebind(cx: &mut TestAppContext) {
     });
 }
 
-/// 软换行状态与切换命令仅在包含源码列的 `Source` / `Split` 模式暴露与生效；
-/// `Live` / `Preview` 必须返回 `Unsupported` 并隐藏状态栏入口，避免修改隐藏的源码表面。
+/// Soft-wrap state and the toggle command are only exposed and effective in `Source` / `Split`
+/// modes that contain a source column; `Live` / `Preview` must return `Unsupported` and hide the
+/// status bar entry, avoiding modification of the hidden source surface.
 #[gpui::test]
 fn soft_wrap_parity_across_markdown_view_modes(cx: &mut TestAppContext) {
     cx.update(init_globals);

@@ -76,7 +76,7 @@ fn geometry_generation_marks_stale_and_prunes_in_batches_without_deleting_new_en
     let stale = cache.advance_generation();
     assert_eq!(stale, vec![1, 2]);
     assert!(matches!(cache.lookup(&a, 1), LayoutLookup::Miss));
-    // 同块在新代次重排后，按批清理旧代次不得误删新条目。
+    // After the same block relayouts in a new generation, batch cleanup of old generations must not delete the new entries.
     cache.store_layout(a, 2, Arc::new("a2".into()), 10);
     assert_eq!(cache.prune_stale_blocks(stale), 1);
     assert!(matches!(cache.lookup(&a, 2), LayoutLookup::Hit { .. }));

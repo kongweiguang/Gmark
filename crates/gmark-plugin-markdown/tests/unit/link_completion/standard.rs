@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 标准 Markdown 链接补全独立模型的行为回归测试。
+//! Behavior regression tests for the standalone standard Markdown link completion model.
 //!
-//! 测试只依赖标准库与 `gmark-markdown` 的纯函数，覆盖触发器、工作区/目录索引、
-//! 中文/拼音/模糊/相对路径排序、路径与锚点转义解析、有界标题读取和确认回写校验。
+//! Tests depend only on the standard library and pure functions of `gmark-markdown`, covering triggers, workspace/directory indexing,
+//! CJK/pinyin/fuzzy/relative-path ranking, path and anchor escape parsing, bounded heading reads, and confirmation write-back validation.
 
 use std::fs;
 use std::io::{self, Read};
@@ -16,7 +16,7 @@ use gmark_markdown::percent_decode_link_component;
 struct TempDir(PathBuf);
 
 impl TempDir {
-    /// 在隔离临时目录创建夹具，避免测试写入工作区或依赖真实用户目录。
+    /// Creates fixtures in an isolated temporary directory, avoiding writes into the workspace or dependence on the real user directory.
     fn new(label: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -28,14 +28,14 @@ impl TempDir {
         Self(path)
     }
 
-    /// 返回夹具根目录引用，供索引与路径解析测试复用。
+    /// Returns a reference to the fixture root for reuse by indexing and path-resolution tests.
     fn path(&self) -> &Path {
         &self.0
     }
 }
 
 impl Drop for TempDir {
-    /// 清理夹具目录；失败不覆盖测试主断言，避免 Windows 文件句柄延迟释放导致假失败。
+    /// Cleans up the fixture directory; failures do not override the test's main assertions, avoiding false failures from delayed Windows file-handle release.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
@@ -48,7 +48,7 @@ struct CountingReader<'a> {
 }
 
 impl<'a> CountingReader<'a> {
-    /// 包装内存字节串并清零读取计数，避免测试依赖真实大文件。
+    /// Wraps in-memory bytes and zeroes the read counter, avoiding test dependence on real large files.
     fn new(data: &'a [u8]) -> Self {
         Self {
             data,
@@ -59,7 +59,7 @@ impl<'a> CountingReader<'a> {
 }
 
 impl Read for CountingReader<'_> {
-    /// 按调用方缓冲区长度读取，并记录真实读取字节数，验证标题索引不会越过上限。
+    /// Reads according to the caller's buffer length and records the real bytes read, verifying the heading index never crosses the cap.
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let remaining = &self.data[self.offset..];
         let count = remaining.len().min(buf.len());
@@ -70,12 +70,12 @@ impl Read for CountingReader<'_> {
     }
 }
 
-/// 构造光标位于文本末尾的标准链接测试触发器。
+/// Constructs a standard-link test trigger with the cursor at the end of the text.
 fn trigger_at_end(text: &str) -> StandardLinkTrigger {
     detect_standard_link_trigger(text, text.len()).expect("standard link trigger")
 }
 
-/// 创建包含 Markdown、中文、重名、图片与目标文档夹具的临时工作区。
+/// Creates a temporary workspace containing Markdown, CJK, duplicate-name, image, and target-document fixtures.
 fn index_fixture() -> (TempDir, PathBuf) {
     let dir = TempDir::new("index");
     let root = dir.path().to_path_buf();
@@ -103,7 +103,7 @@ fn index_fixture() -> (TempDir, PathBuf) {
     (dir, root)
 }
 
-/// 列出 `index_fixture` 中全部需要进入工作区索引的绝对文件路径。
+/// Lists all absolute file paths in `index_fixture` that need to enter the workspace index.
 fn workspace_files(root: &Path) -> Vec<PathBuf> {
     [
         "index.md",
@@ -125,7 +125,7 @@ fn workspace_files(root: &Path) -> Vec<PathBuf> {
     .collect()
 }
 
-/// 覆盖计划表中的全部标准触发输入，并核对替换范围只落在目标或锚点查询上。
+/// Covers every standard trigger input in the schedule and checks the replacement range lands only on the target or anchor query.
 #[test]
 fn standard_trigger_matrix_covers_plan_inputs_and_ranges() {
     let text = "[文字](";
@@ -241,7 +241,7 @@ fn standard_trigger_matrix_covers_plan_inputs_and_ranges() {
     assert_eq!(trigger.query, "gu");
 }
 
-/// 转义、行内代码、闭合链接、非字符边界与长前缀都必须按边界规则处理。
+/// Escapes, inline code, closed links, non-character boundaries, and long prefixes must all be handled per the boundary rules.
 #[test]
 fn standard_trigger_rejects_escaped_code_closed_and_multiline_forms() {
     for text in [
@@ -301,7 +301,7 @@ fn standard_trigger_rejects_escaped_code_closed_and_multiline_forms() {
     assert_eq!(&long[trigger.replace_range.clone()], "zh");
 }
 
-/// 路径与锚点转义必须能解析回原始文件名，并覆盖空格、括号、`#`、`%` 与中文。
+/// Path and anchor escaping must round-trip back to the original file names, covering spaces, parentheses, `#`, `%`, and CJK.
 #[test]
 fn path_escaping_and_parsing_roundtrip_special_names() {
     assert_eq!(
@@ -407,7 +407,7 @@ fn path_escaping_and_parsing_roundtrip_special_names() {
     assert_eq!(escaped_link, "![a \\[b\\]\\\\](./a%20b.png)");
 }
 
-/// 工作区索引需要覆盖中文、拼音、首字母、模糊匹配、相对路径与重名文件消歧。
+/// The workspace index must cover CJK, pinyin, initials, fuzzy matching, relative paths, and duplicate-name file disambiguation.
 #[test]
 fn workspace_index_ranking_covers_chinese_pinyin_fuzzy_path_and_duplicates() {
     let (_dir, root) = index_fixture();

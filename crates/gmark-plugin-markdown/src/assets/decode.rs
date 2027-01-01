@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 本地光栅图与受限 SVG 的有界解码实现。
+//! Implementation of bounded decoding for local raster images and restricted SVG formats.
 
 use std::io::{Cursor, Read};
 use std::path::Path;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::{AssetError, AssetValue, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE};
 
-/// 保留系统权限边界的 IO 错误映射：权限拒绝独立暴露，不能伪装成可无限重试的解码失败。
+/// IO error mapping that retains the system permission boundary: Permission denial should be exposed independently, and cannot be disguised as a decoding failure that can be retried indefinitely.
 fn io_decode_error(error: std::io::Error) -> AssetError {
     if error.kind() == std::io::ErrorKind::PermissionDenied {
         AssetError::PermissionDenied(error.to_string())
@@ -165,7 +165,7 @@ pub fn decode_local_svg(path: &Path, target_pixels: (u32, u32)) -> Result<AssetV
         .write_to(&mut encoded, image::ImageFormat::Png)
         .map_err(|error| AssetError::Decode(error.to_string()))?;
     let mut value = AssetValue::from_png(Arc::<[u8]>::from(encoded.into_inner()))?;
-    // SVG 在 HiDPI 下可能以 1.5x/2x 光栅化，自然逻辑尺寸仍取 viewBox 尺寸而非光栅像素。
+    // Under HiDPI settings, SVG elements may be rasterized at 1.5x or 2x resolutions. However, the logical dimensions of the elements remain determined by the viewBox coordinates, rather than the actual pixel sizes on the screen.
     value.intrinsic_logical_size = Some((
         svg_width.round().max(1.0) as u32,
         svg_height.round().max(1.0) as u32,

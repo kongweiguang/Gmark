@@ -1,12 +1,13 @@
 // @author kongweiguang
 
-//! Markdown 大纲跳转与 Go-To-Line 真实视口滚动回归测试。
+//! Regression testing for Markdown outline navigation and Go-To-Line real viewport scrolling.
 //!
-//! 覆盖 `Live` / `Preview` / `Split` / `Source` 四种模式下的 `outline:jump:`、
-//! `workspace:outline_jump:` 与 `workspace:jump_line:` 跳转路径，直接断言：
-//! - 渲染列 `rendered_scroll_handle.offset().y` 真实下滚且目标标题落入可见视口；
-//! - Callout 分组与空段落折叠不影响可见渲染行索引定位；
-//! - 源码列 `source_scroll_handle.logical_scroll_top_index()` 同步滚动到目标源码行。
+//! Overwrite the jump paths of `outline:jump:`, `workspace:outline_jump:` and
+//! `workspace:jump_line:` in the four modes: `Live` / `Preview` / `Split` / `Source`. Assert
+//! directly:
+//! - The render column `rendered_scroll_handle.offset().y` actually scrolls down, and the target heading appears in the visible viewport;
+//! - The fold and empty paragraphs of the callout group do not affect the positioning of the visible render index.
+//! - Source line `source_scroll_handle.logical_scroll_top_index()` is synchronously scrolled to the target source line.
 
 use std::sync::Arc;
 
@@ -145,7 +146,7 @@ fn outline_jump_and_jump_line_scroll_viewport_across_live_preview_split_and_sour
     let (_dir, workbench, md_view, mut vcx) = open_long_markdown(cx);
     let vcx = &mut vcx;
 
-    // 确认初始位于文档顶部，且渲染滚动容器直接追踪全部顶层文档行（而非单个包装 div）。
+    // Confirm that the initial position is at the top of the document, and that the rendered scroll container directly tracks all top-level document rows (rather than individual wrapper divs).
     let (first_entry, target_entry) = vcx.read(|cx| {
         let view = md_view.read(cx);
         assert!(
@@ -171,7 +172,7 @@ fn outline_jump_and_jump_line_scroll_viewport_across_live_preview_split_and_sour
         (first, target)
     });
 
-    // 1. Live 模式：通过标准 outline:jump 命令跳到第 6 节，断言 rendered_scroll_handle 真实滚动且标题进入视口。
+    // 1. In Live mode: Use the standard outline:jump command to jump to section 6. Ensure that rendered_scroll_handle indicates real scrolling, and the heading appears in the viewport.
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             assert_eq!(
@@ -206,7 +207,7 @@ fn outline_jump_and_jump_line_scroll_viewport_across_live_preview_split_and_sour
         );
     });
 
-    // 跳回第一个标题应干净回到顶部（保留顶部 padding，offset.y == 0）。
+    // Jump back to the first heading and return to the top (keep the top padding, offset.y == 0).
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             assert_eq!(
@@ -224,7 +225,7 @@ fn outline_jump_and_jump_line_scroll_viewport_across_live_preview_split_and_sour
         );
     });
 
-    // 2. Preview 模式：通过 workspace:outline_jump:<line>:<id> 跳转并验证真实滚动。
+    // 2. Preview mode: You can use the syntax "workspace:outline_jump:<line>::<id) " to navigate to the desired location and verify that the actual scrolling behavior is as expected.
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             assert_eq!(
@@ -261,7 +262,7 @@ fn outline_jump_and_jump_line_scroll_viewport_across_live_preview_split_and_sour
         );
     });
 
-    // 3. Split 模式：先复位到首行，再跳转第 6 节，断言右侧渲染列与左侧源码列同步滚动。
+    // 3. Split mode: First, reset to the first line, then jump to section 6. Assert that the rendering column on the right side scrolls synchronously with the source code column on the left side.
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             assert_eq!(
@@ -303,7 +304,7 @@ fn outline_jump_and_jump_line_scroll_viewport_across_live_preview_split_and_sour
         );
     });
 
-    // 4. Source 模式 + workspace:jump_line: 跳转：源码列立即滚入，且切回 Live 时渲染列同步到位。
+    // 4. In the Source mode, when working in the workspace: jump_line: mode, the source code column will immediately scroll into view. When switching back to the Live mode, the rendering column will also be synchronized to the correct position.
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             assert_eq!(

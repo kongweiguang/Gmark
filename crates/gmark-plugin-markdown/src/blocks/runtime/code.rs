@@ -7,7 +7,7 @@ use std::hash::{Hash, Hasher};
 
 use super::*;
 
-/// 生成语言与正文的双哈希指纹；仅在内容/语言变化时调用，避免每帧重算大代码块。
+/// Generate dual hash fingerprints for both the language and the text content; only call this function when there are changes in the content/language, to avoid re-calculating large code blocks for each frame.
 fn code_highlight_fingerprint(
     language: Option<&str>,
     source: &str,
@@ -15,7 +15,7 @@ fn code_highlight_fingerprint(
     let language = language
         .map(str::trim)
         .filter(|language| !language.is_empty())?;
-    // 未知语言或纯文本别名不需要后台高亮，保持无高亮渲染即可。
+    // For aliases that are neither in any language nor pure text, no highlighting is required in the backend. They can be rendered without any highlighting.
     crate::markdown::code_highlight::resolve_code_language_key(Some(language))?;
     let mut hi = DefaultHasher::new();
     "gmark-code-hi".hash(&mut hi);
@@ -41,8 +41,9 @@ fn normalize_code_language_input(text: &str) -> String {
 }
 
 impl Block {
-    /// 只为可编辑 Live 块打开语言菜单；Split/Preview 的实体是投影副本，允许它们
-    /// 改语言会制造不写回 SourceDocument 的局部高亮状态。
+    /// The language menu is only available for the editable Live blocks. The entities of
+    /// Split/Preview are projection copies, and changing their language will create local
+    /// highlights that are not written back to the SourceDocument.
     pub fn open_code_language_menu(&mut self, cx: &mut Context<Self>) {
         if self.is_read_only() {
             self.code_state_mut().language_menu_open = false;
@@ -57,7 +58,7 @@ impl Block {
         cx.notify();
     }
 
-    /// 切换可编辑代码块的语言菜单；只读投影保留相同代码表面但不创建编辑入口。
+    /// Switch the language menu of the editable code block; the projection mode only retains the same code surface but does not create an editing interface.
     pub fn toggle_code_language_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_read_only() || !self.kind().is_code_block() {
             self.code_state_mut().language_menu_open = false;
@@ -73,8 +74,9 @@ impl Block {
         }
     }
 
-    /// 从菜单提交语言变更；在核心命令层再次拒绝只读实体，避免鼠标、键盘或测试
-    /// 绕过渲染层后让 Split 预览与 Live/Source 真值分叉。
+    /// Submit the language change from the menu; reject read-only entities again at the core
+    /// command level to prevent the rendering layer from being bypassed by mice, keyboards, or
+    /// tests. This will ensure that the Split preview and Live/Source values do not diverge.
     pub fn select_code_language_menu_item(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.is_read_only() {
             self.code_state_mut().language_menu_open = false;
@@ -105,8 +107,9 @@ impl Block {
         cx.notify();
     }
 
-    /// 只在可编辑语言输入持有焦点且菜单打开时消费导航键；只读预览必须把按键
-    /// 留给文档级滚动和导航。
+    /// The navigation key is only used when the focus is on an editable language input and the menu
+    /// is open. In read-only preview mode, the key must be reserved for document-level scrolling
+    /// and navigation.
     pub fn handle_code_language_menu_key(
         &mut self,
         event: &KeyDownEvent,
@@ -176,8 +179,10 @@ impl Block {
         self.code_state().and_then(|c| c.highlight.as_ref())
     }
 
-    /// 同步围栏代码块的高亮指纹；高亮计算交给视图资源调度器后台执行，
-    /// 这里只做 O(1) 比较并在语言/正文变化时清掉索引已失效的旧 spans。
+    /// Highlight the fingerprint of the code block used for synchronization. The highlighting
+    /// process is performed by the view resource scheduler backend. Here, only an O(1) comparison
+    /// is carried out, and when there are changes in the language/content, the old spans that have
+    /// become invalid are cleared.
     pub(super) fn sync_code_highlight(&mut self) {
         let next = match &self.record.kind {
             BlockKind::CodeBlock { language } => {
@@ -191,18 +196,18 @@ impl Block {
         }
     }
 
-    /// 视图调度器读取当前代码高亮请求指纹；无语言/未知语言时返回 `None`。
+    /// The view scheduler reads the current highlighted request fingerprint. If there is no language information or the language is unknown, `None` will be returned.
     pub(crate) fn code_highlight_fingerprint(&self) -> Option<&CodeHighlightFingerprint> {
         self.code_state()
             .and_then(|c| c.highlight_fingerprint.as_ref())
     }
 
-    /// 仅在提交后台任务前克隆正文，避免每帧复制大代码块。
+    /// Only clone the main content before submitting the background task, to avoid copying large code blocks for each frame.
     pub(crate) fn code_highlight_source(&self) -> String {
         self.render_cache.visible_text().to_owned()
     }
 
-    /// 后台高亮结果回写；只有语言与正文指纹未变时才接受，防止迟到覆盖新编辑。
+    /// The backend highlights the overwritten results; only when the language and text fingerprints remain unchanged will it be accepted, to prevent late overwriting of newly edited content.
     pub(crate) fn apply_scheduled_code_highlight(
         &mut self,
         expected: &CodeHighlightFingerprint,
@@ -218,7 +223,7 @@ impl Block {
         true
     }
 
-    /// 失败、取消、超时或离屏释放时清理目标占位高亮，保持文本可读且不保留失效结果。
+    /// When the operation fails, is canceled, times out, or releases from the screen, clear the highlighted placeholder to keep the text readable and avoid retaining invalid results.
     pub(crate) fn clear_scheduled_code_highlight(
         &mut self,
         expected: &CodeHighlightFingerprint,
@@ -304,9 +309,10 @@ impl Block {
         cx.notify();
     }
 
-    /// 替换 Live 代码块语言文本；只读投影没有事务所有权，因此任何输入路径都必须
-    /// 在这里停止，而不能依赖上层控件是否恰好禁用。
-    /// Preserves existing keyboard behavior by classifying direct language edits as coalescible.
+    /// Replace the text in the Live code block; a read-only projection does not have transaction
+    /// ownership. Therefore, any input path must stop here, and cannot depend on whether the
+    /// upper-level controls are disabled or not. Existing keyboard behavior is preserved by
+    /// classifying direct text edits as coalescable.
     pub fn replace_code_language_text_in_range(
         &mut self,
         range: Range<usize>,

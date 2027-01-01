@@ -2,9 +2,9 @@
 
 use super::*;
 
-/// 先按旧快照坐标验证编辑范围有序、无重叠且不越界，避免后续偏移计算溢出。
+/// First, verify that the editing range is ordered, without any overlaps or out-of-bounds situations, based on the coordinates of the old snapshot. This helps prevent overflow during subsequent offset calculations.
 ///
-/// 这里只做不读取正文的坐标校验；字符边界、字节长度与换行差值在预算内读取时核对。
+/// Here, only the validation of coordinates that do not read the main text is performed. The differences in character boundaries, byte lengths, and line wraps are checked when they are within the budget.
 pub(super) fn normalize_raw_edits(
     request: ProjectionUpdateRequest<'_>,
     old_len: usize,
@@ -57,10 +57,12 @@ pub(super) fn normalize_raw_edits(
     Ok(edits)
 }
 
-/// 在预算内读取快照范围；调用方变更边界错误与内部计算错误的语义不同。
+/// Read the snapshot within the budget limit; the semantics of calling the boundary change error and internal calculation error are different.
 ///
-/// `boundary_is_mutation` 为真时把非 UTF-8 边界归为调用方变更映射错误；
-/// 否则视为投影内部范围计算/快照读取失败，不静默吞掉。
+/// When `boundary_is_mutation` is true, non-UTF-8 boundaries are considered to be changes in the
+/// mapping by the caller, resulting in a mapping error. Otherwise, it is regarded as a failure in
+/// the calculation of the projection's internal range or the reading of the snapshot, and no
+/// silence will be applied.
 pub(super) fn read_snapshot_range(
     snapshot: &DocumentSnapshot,
     range: Range<usize>,
@@ -95,10 +97,11 @@ pub(super) fn read_snapshot_range(
     }
 }
 
-/// 将旧快照 UTF-8 偏移定位到所属（或紧邻换行前）顶层区域。
+/// Move the UTF-8 offset of the old snapshot to the top-level area that it belongs to (or immediately before the line wrap).
 ///
-/// 插入点与换行边界都向包含该字节的位置取整，宁可把变更归到前一个区域，
-/// 也不跳过可能受影响的边界解析。
+/// Both the insertion point and the line wrap boundary are rounded to the position that contains
+/// the byte. It is better to apply the changes to the previous area, rather than skipping the
+/// potentially affected boundary resolution.
 pub(super) fn region_index_for_probe(previous: &PreparedProjection, probe: usize) -> usize {
     let region_count = previous.region_count();
     if region_count == 0 {
@@ -112,10 +115,12 @@ pub(super) fn region_index_for_probe(previous: &PreparedProjection, probe: usize
         .map_or(region_count - 1, |entry| entry.index)
 }
 
-/// 判断当前新游标是否正好落在编辑之后的旧区域边界映射位置。
+/// Determine whether the current new cursor exactly falls on the boundary mapping of the old area after editing.
 ///
-/// 只有旧区域起点字节与行号都能通过总偏移一一对应，且不位于任何编辑范围
-/// 之前时才允许复用后缀；否则继续局部重扫直到真正收敛或到达 EOF。
+/// Only when the starting byte of the old region and the line number can be uniquely identified
+/// through the total offset, and they do not lie before any editing range, is it allowed to reuse
+/// the suffix. Otherwise, the process will continue with a local re-scroll until convergence is
+/// achieved or EOF is reached.
 pub(super) fn find_suffix_candidate(
     previous: &PreparedProjection,
     new_line: usize,
@@ -153,7 +158,7 @@ pub(super) fn find_suffix_candidate(
     }
 }
 
-/// 按需加载窗口直到目标本地行可用或确认到达真实 EOF，不预读整篇文档。
+/// The window will be loaded only when it is necessary, until the desired line becomes available or it is confirmed that the actual EOF has been reached. The entire document will not be read in advance.
 pub(super) fn ensure_loaded(
     window: &mut LineWindow<'_>,
     target_local_line: usize,
@@ -165,8 +170,9 @@ pub(super) fn ensure_loaded(
     Ok(window.lines.len() > target_local_line)
 }
 
-/// 扫描窗口中的下一个区域；若结果可能因窗口截断改变，则继续读取直到稳定、
-/// 到达真实 EOF 或预算耗尽，避免把截断结果误当成完整解析状态。
+/// Scan the next area within the window. If the results may change due to window limitations,
+/// continue scanning until a stable result is obtained, or until all resources are exhausted. Avoid
+/// interpreting truncated results as complete parsing outcomes.
 pub(super) fn scan_next_bounded_region(
     window: &mut LineWindow<'_>,
     local_start: usize,
@@ -254,8 +260,9 @@ pub(super) fn scan_next_bounded_region(
     }
 }
 
-/// 判断区域结果是否依赖其后的文本（未闭合围栏/HTML/注释、未闭合行内代码或
-/// 文档首行潜在 frontmatter）；这类区域不能作为增量复用的安全前缀屏障。
+/// Determine whether the region result depends on subsequent text (unclosed fences/HTML/comments,
+/// unclosed inline code, or potential frontmatter at the first line of the document); such regions
+/// cannot serve as safe prefixes for incremental reuse.
 pub(super) fn region_has_forward_dependency(
     kind: ProjectionRegionKind,
     region_lines: &[String],
@@ -286,8 +293,9 @@ pub(super) fn region_has_forward_dependency(
     }
 }
 
-/// 对已扫描出的 HTML 区域独立重算标签闭合状态，区分真正闭合与扫描回退片段，
-/// 避免把仍等待后续关闭标签的片段当成可复用前缀。
+/// Independently recalculate the tag closure status for the scanned HTML regions. Distinguish
+/// between truly closed tags and scanned fallback segments, to avoid treating segments that still
+/// require subsequent closing tags as reusable prefixes.
 pub(super) fn html_region_is_unclosed(region_lines: &[String]) -> bool {
     let Some(first) = region_lines.first() else {
         return false;
@@ -330,10 +338,12 @@ pub(super) fn html_region_is_unclosed(region_lines: &[String]) -> bool {
     }
 }
 
-/// 提取脚注定义头的 id 与首行正文，供增量前后对比跨块脚注依赖。
+/// Extract the ID of the footnote definition header and the first line of text, for comparison with the incremental changes before and after to determine the dependency of cross-block footnotes.
 ///
-/// 允许引用容器前缀是因为投影把引用内嵌脚注定义视为文档级脚注来源；
-/// 保守多报会触发完整回退，漏报才会导致跨块绑定错误。
+/// The allowance of container prefixes in references is because the projection considers the
+/// embedded footnote definitions within references as a source of document-level footnotes.
+/// Overreporting will trigger a complete fallback, while underreporting may lead to cross-block
+/// binding errors.
 pub(super) fn collect_footnote_definition_heads(markdown: &str) -> Vec<(String, String)> {
     markdown
         .split('\n')
@@ -344,7 +354,7 @@ pub(super) fn collect_footnote_definition_heads(markdown: &str) -> Vec<(String, 
         .collect()
 }
 
-/// 剥掉最多三层缩进内的多层引用前缀，同时保留普通正文与超过三格的代码缩进。
+/// Remove the reference prefixes that are indented within three layers at most, while retaining the normal text and code indentation that exceeds three spaces.
 pub(super) fn strip_quote_prefixes(mut line: &str) -> &str {
     loop {
         let trimmed = line.trim_start_matches(' ');

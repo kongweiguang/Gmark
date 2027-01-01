@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Mermaid 渲染缓存键、目录解析、宽度量化与统一阅读比例缩放计算。
+//! Mermaid: Render cache keys, directory parsing, width quantization, and unified reading ratio scaling calculations.
 
 use std::fs;
 use std::hash::Hash;
@@ -15,8 +15,10 @@ use super::svg::{
     svg_root_size, svg_root_tag_range,
 };
 
-/// 保持不同类型图表的视觉字号统一：小图不再被强行拉大成 1.75x 大字报，
-/// 仅在宽裕空间内做极克制微调（上限 1.08x），宽图平滑缩放到可用列宽。
+/// Maintain consistent visual font sizes for different types of charts: Small charts will no longer
+/// be forced to become large 1.75x versions of the same chart. Only minor adjustments will be made
+/// when there is ample space available (up to a maximum of 1.08x). Large charts will be smoothly
+/// scaled to the available column width.
 const MERMAID_MAX_NATURAL_UPSCALE: f32 = 1.08;
 const MERMAID_FIT_MARGIN_RATIO: f32 = 0.96;
 const MERMAID_WIDTH_QUANTIZE_STEP: f32 = 16.0;
@@ -44,12 +46,12 @@ pub(super) fn mermaid_themed_cache_key<T: Hash>(source: &str, theme_identity: T)
 pub fn mermaid_display_cache_key<T: Hash>(source: &str, scale: f32, theme_identity: T) -> String {
     let mut hasher = StableHasher::new();
     mermaid_themed_cache_key(source, theme_identity).hash(&mut hasher);
-    // 缩放比例量化到 0.01 精度，避免浮点尾差导致重复生成 display 缓存文件。
+    // The scaling ratio is quantized to an accuracy of 0.01, to avoid repeated generation of display cache files due to floating-point errors.
     ((scale.max(0.01) * 100.0).round() as u32).hash(&mut hasher);
     hasher.finish_hex()
 }
 
-/// 将可用宽度按固定步长量化，避免窗口平滑拖拽时逐像素重算并写满临时 display 缓存。
+/// Quantify the available width in fixed steps to avoid recalculating each pixel when the window is dragged smoothly and filling the temporary display cache with new data.
 pub fn quantize_mermaid_display_width(width: f32) -> f32 {
     let clamped = width.max(MERMAID_WIDTH_QUANTIZE_STEP);
     (clamped / MERMAID_WIDTH_QUANTIZE_STEP).floor() * MERMAID_WIDTH_QUANTIZE_STEP
@@ -74,11 +76,14 @@ pub fn semantic_mermaid_line_count(source: &str) -> usize {
         .count()
 }
 
-/// 计算编辑器内嵌 Mermaid 显示缩放比例。
+/// The calculation editor supports displaying Mermaid with appropriate zoom levels.
 ///
-/// 设计取舍：所有图表共享 13.5px 基准字号，内嵌显示坚持“宁可贴近 1:1 自然比例、不暴力放大”，
-/// 使同一文档中流程图、时序图、甘特图、饼图与思维导图的视觉字号高度统一；
-/// 当图表宽于列宽时按 `available_width * 0.96` 平滑收拢，既保留留白又避免截断。
+/// Design considerations: All charts use a common font size of 13.5px. The embedded display adheres
+/// to the principle of "preferring close approximation to 1:1 natural proportions rather than
+/// forced enlargement." This ensures that flowcharts, timeline diagrams, Gantt charts, pie charts,
+/// and mind maps all have consistent visual font sizes within the same document. When the chart
+/// width exceeds the column width, it will be smoothly shrunk to `available_width * 0.96` without
+/// sacrificing any whitespace or causing any truncation.
 pub fn mermaid_display_scale(
     _source: &str,
     intrinsic_width: f32,
@@ -92,7 +97,7 @@ pub fn mermaid_display_scale(
     if fit_scale < 1.0 {
         return fit_scale.max(0.01);
     }
-    // 较小的图表仅做极轻微放大以增加清晰度，绝不突破 1.08x 破坏跨图表字号一致性。
+    // The smaller charts are enlarged only to a very small extent, purely for clarity purposes. The magnification never exceeds 1.08x, ensuring consistency in font size across all charts.
     let gentle_scale = (1.0 + (fit_scale - 1.0) * 0.15).clamp(1.0, MERMAID_MAX_NATURAL_UPSCALE);
     gentle_scale.min(fit_scale).max(0.01)
 }

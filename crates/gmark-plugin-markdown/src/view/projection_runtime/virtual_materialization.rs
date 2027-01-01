@@ -3,10 +3,10 @@
 use super::*;
 
 impl MarkdownView {
-    /// 按可见逻辑根范围物化视口及有限缓冲实体，并释放窗口外未固定根。
+    /// Materialize viewport and bounded buffer entities by visible logical root range, and release unpinned roots outside the window.
     ///
-    /// 主线程虚拟列表在行计划确定后调用；活动根、IME 组合根、活动表格与待恢复
-    /// 输入全部保活，离屏未加载区仍由不可变投影与权威快照作为唯一真相。
+    /// Called by the main-thread virtual list after the row plan is determined; active roots, IME composition roots, active tables, and pending-recovery
+    /// input are all kept alive, while off-screen unloaded regions still treat the immutable projection and authoritative snapshot as the single source of truth.
     pub fn update_virtual_materialization_window(
         &mut self,
         visible_roots: Range<usize>,
@@ -65,7 +65,7 @@ impl MarkdownView {
                     && !removed_set.contains(cell_id)
             });
             self.live_observed_table_cell_count = self.table_cells.len();
-            // 离屏窗口释放只剪枝订阅，不把逻辑行计划/折叠缓存标脏，避免滚动逐根重建全量索引。
+            // Off-screen window release only prunes subscriptions without dirtying the logical row plan/fold cache, avoiding per-root full index rebuilds during scrolling.
             let keep_ids: HashSet<EntityId> = self
                 .tree
                 .visible_blocks()
@@ -88,7 +88,7 @@ impl MarkdownView {
         self.tree.virtual_materialized_entries().len()
     }
 
-    /// 收集必须保活的活动根、IME 根与导航目标根，防止离屏释放打断输入或焦点。
+    /// Collect active roots, IME roots, and navigation target roots that must stay alive, preventing off-screen release from interrupting input or focus.
     pub(super) fn pinned_virtual_root_indices(&self, cx: &App) -> HashSet<usize> {
         let mut pinned = HashSet::new();
         let push_entity = |pinned: &mut HashSet<usize>, entity_id: EntityId| {
@@ -144,7 +144,7 @@ impl MarkdownView {
         pinned
     }
 
-    /// 仅从不可变投影创建单个逻辑根实体但不立即挂树；调用方批量挂载避免 O(N²) 快照重建。
+    /// Create a single logical root entity from the immutable projection without immediately attaching it to the tree; the caller mounts in batch to avoid O(N^2) snapshot rebuilds.
     pub(super) fn create_virtual_root_entity(
         &mut self,
         ordinal: usize,
@@ -166,7 +166,7 @@ impl MarkdownView {
         self.create_virtual_root_entity_from_node(node, ordinal, cx)
     }
 
-    /// 从已有轻量节点创建实体并刷新逻辑基线，不改变窗口快照。
+    /// Create an entity from an existing lightweight node and refresh the logical baseline without changing the window snapshot.
     pub(super) fn create_virtual_root_entity_from_node(
         &mut self,
         node: PreparedBlockNode,
@@ -183,7 +183,7 @@ impl MarkdownView {
         Some(entity)
     }
 
-    /// 按需物化单个逻辑根并立即刷新窗口快照与订阅，供跳转或目标访问入口使用。
+    /// Materialize a single logical root on demand and immediately refresh the window snapshot and subscriptions, for jump or targeted-access entry points.
     pub(in super::super) fn materialize_virtual_root_now(
         &mut self,
         ordinal: usize,
@@ -199,7 +199,7 @@ impl MarkdownView {
         Some(entity)
     }
 
-    /// 将源码行解析到所属逻辑根序号；只读投影前缀索引与根范围，不创建实体。
+    /// Resolve a source line to its logical root ordinal; read-only over projection prefix index and root ranges, creating no entities.
     pub(super) fn virtual_root_index_for_line(&self, zero_based_line: usize) -> Option<usize> {
         if !self.tree.is_virtual() {
             return None;
@@ -240,7 +240,7 @@ impl MarkdownView {
         (ordinal < self.tree.virtual_logical_root_count()).then_some(ordinal)
     }
 
-    /// 将单个源码行所属逻辑根按需物化；供 GoToLine、查找跳转与大纲/预览跳转共用。
+    /// Materialize on demand the logical root containing a single source line; shared by GoToLine, find jumps, and outline/preview jumps.
     pub(in super::super) fn ensure_virtual_root_for_source_line(
         &mut self,
         zero_based_line: usize,
@@ -255,7 +255,7 @@ impl MarkdownView {
         self.materialize_virtual_root_now(ordinal, cx).is_some()
     }
 
-    /// 解析尚未应用的程序化滚动目标所在虚拟行；供物化窗口与表格切片在同一帧提前覆盖目标。
+    /// Resolve the virtual row of a programmatic scroll target not yet applied; lets the materialization window and table slices cover the target ahead of time in the same frame.
     pub(super) fn pending_virtual_scroll_row(
         &self,
         plan: &super::super::virtual_rows::VirtualRowPlan,
@@ -278,7 +278,7 @@ impl MarkdownView {
             .filter(|row| *row < plan_len)
     }
 
-    /// 渲染帧前按 ListState 视口/已渲染行与当前计划定位所需根范围，仅物化视口及有限缓冲。
+    /// Before a render frame, locate the required root range from ListState viewport/rendered rows and the current plan, materializing only the viewport plus a bounded buffer.
     pub(in super::super) fn sync_virtual_materialization_for_render(
         &mut self,
         cx: &mut Context<Self>,
@@ -292,14 +292,14 @@ impl MarkdownView {
             return false;
         }
         let mut viewport = self.rendered_virtual.viewport_row_range(cx);
-        // 程序化跳转目标在渲染后段才写入 ListState；提前按目标行展开物化窗口，
-        // 避免首帧按旧视口物化后 ListState 反向填充时穿过未加载行并把滚动锚点拉回顶部。
+        // Programmatic jump targets are written into ListState only late in rendering; expand the materialization window by target rows ahead of time,
+        // avoiding ListState backfill crossing unloaded rows after first-frame materialization against the old viewport and pulling the scroll anchor back to the top.
         if let Some(row) = self.pending_virtual_scroll_row(plan, plan_len, cx) {
             viewport = row..row.saturating_add(1);
         }
         let mut row_indices: Vec<usize> = Vec::new();
-        // 可见行上下扩展固定行数缓冲区，保证 ListState 向上/向下填充视口时
-        // 附近行已有实体，不会因未加载占位行把滚动锚点拉回文档开头。
+        // Extend the visible rows up/down by a fixed-row buffer, ensuring nearby rows already have entities when ListState
+        // fills the viewport upward/downward, so unloaded placeholder rows never pull the scroll anchor back to the document start.
         const VIEWPORT_ROW_BUFFER: usize = 32;
         if viewport.start < viewport.end {
             let start = viewport
@@ -312,11 +312,11 @@ impl MarkdownView {
                 .min(plan_len);
             row_indices.extend(start..end);
         } else {
-            // 首帧尚未完成 ListState 布局：只预热有界头部行。
+            // ListState layout has not completed on the first frame: only preheat bounded head rows.
             row_indices.extend(0..plan_len.min(VIEWPORT_ROW_BUFFER));
         }
-        // 仅按真实视口行计算连续窗口；聚焦/跳转/IME/选区等远端根只走 pinned 单点保活，
-        // 不能把离屏已渲染行纳入 min/max，否则编辑首段后滚到文末会退化为 0..N 全量物化。
+        // Compute the continuous window strictly from real viewport rows; remote roots for focus/jump/IME/selection only stay alive via pinned single points,
+        // and off-screen rendered rows must not be included in min/max, otherwise scrolling to the end after editing the first section degenerates into full 0..N materialization.
         row_indices.retain(|row| *row < plan_len);
         row_indices.sort_unstable();
         row_indices.dedup();
@@ -349,7 +349,7 @@ impl MarkdownView {
         true
     }
 
-    /// 结构命令触发时显式按需物化全部逻辑根并转回完整现有树，随后交由原结构事务执行。
+    /// When a structural command fires, explicitly materialize all logical roots on demand and switch back to the complete existing tree, then hand off to the original structural transaction.
     pub(in super::super) fn ensure_full_tree_for_structural_command(
         &mut self,
         cx: &mut Context<Self>,
@@ -410,7 +410,7 @@ impl MarkdownView {
         true
     }
 
-    /// 为新物化根刷新运行时上下文与有限窗口订阅，保持只读/修订/表格单元格一致。
+    /// Refresh runtime context and bounded-window subscriptions for newly materialized roots, keeping read-only/revision/table cells consistent.
     pub(super) fn configure_virtual_roots_after_materialize(
         &mut self,
         created: &[Entity<Block>],
@@ -472,21 +472,21 @@ impl MarkdownView {
                 .first()
                 .map(|visible| visible.entity.entity_id());
         }
-        // 先按旧键迁移折叠状态，再运行完整展示同步；避免新物化/替换的标题块
-        // 在完整同步中按新键查到默认未折叠而丢失原有折叠选择。
+        // Migrate fold state by old keys first, then run the full display sync; prevents newly materialized/replaced heading blocks
+        // from hitting the default unfolded state under new keys during the full sync and losing their original fold selection.
         let _ = self.refresh_visible_heading_presentation(cx);
         self.apply_presentation_state_to_blocks(cx);
-        // 仅实体窗口水合不改变逻辑结构/折叠；恢复帧前脏位避免滚动触发全量行缓存重建。
+        // Entity-window hydration alone does not change logical structure/folding; restore the frame-ahead dirty flag to avoid scrolling triggering full row cache rebuilds.
         if self.tree.is_virtual() {
             self.rendered_plan_dirty = saved_plan_dirty;
             self.visible_render_cache_dirty = saved_cache_dirty;
         }
     }
 
-    /// 判断活动块身份是否仍对应可交互实体：表格单元格由 `table_cells` 反向索引持有，
-    /// 不在根/子块树中；只查 `tree.block_entity_by_id` 会把虚拟安装后仍有效的单元格
-    /// 误判为失效并改回首个可见根，破坏后续光标/选区与快捷键归属。同时要求所属表格
-    /// 仍在当前树中，避免保留已被替换表格遗留的悬空单元格身份。
+    /// Determine whether the active block identity still corresponds to an interactive entity: table cells are held by the `table_cells` reverse index and are
+    /// not in the root/child block tree; querying only `tree.block_entity_by_id` would misjudge cells still valid after virtual installation
+    /// as invalid and revert to the first visible root, breaking subsequent caret/selection and shortcut ownership. It also requires the owning table
+    /// to still be in the current tree, avoiding dangling cell identities left behind by replaced tables.
     pub(super) fn active_block_identity_is_live(&self) -> bool {
         let Some(active_id) = self.active_block_id else {
             return false;
@@ -499,7 +499,7 @@ impl MarkdownView {
             })
     }
 
-    /// 递增视图代次并取消本视图任务/分帧安装，释放自己持有的文档级执行槽。
+    /// Increment the view generation and cancel this view tasks/frame-batch installation, releasing the document-level execution slot it holds.
     pub(in super::super) fn cancel_projection_tasks(&mut self) {
         let had_task = self.projection_runtime.task.take().is_some()
             || self.projection_runtime.owned_job_generation.is_some()
@@ -518,7 +518,7 @@ impl MarkdownView {
         }
     }
 
-    /// 本地事务提交后同步推进 PreparedProjection；仅更新投影元数据，不重建已更新的块树。
+    /// After a local transaction commits, synchronously advance the PreparedProjection; only updates projection metadata without rebuilding the already-updated block tree.
     pub(in super::super) fn update_prepared_projection_after_local_commit(
         &mut self,
         cx: &mut Context<Self>,
@@ -533,8 +533,8 @@ impl MarkdownView {
             return;
         };
         let target_revision = snapshot.revision().get();
-        // 分帧安装尚未完成时发生本地编辑：旧树尚未包含外部变更，必须丢弃旧待办并在
-        // 本次提交后以 apply_tree=true 重新安装，避免 prepared 元数据与树半新半旧。
+        // When a local edit occurs while frame-batch installation is unfinished: the old tree does not yet contain external changes, so the old pending task must be dropped and
+        // reinstalled with apply_tree=true after this commit, avoiding prepared metadata and tree being half-new half-old.
         let had_pending_install = self.projection_runtime.pending_install.take().is_some();
         let previous = self.prepared_projection.clone();
         if previous
@@ -604,7 +604,7 @@ impl MarkdownView {
             self.projection_runtime.fallback_full_parses += 1;
         }
 
-        // 超过实际 4ms 估算预算的大成本局部更新不在 UI 重试整文解析，直接交后台执行。
+        // High-cost partial updates exceeding the actual estimated 4ms budget do not retry whole-document parsing on the UI thread; they are handed directly to the background.
         if !incremental_denied && snapshot.len() <= SYNC_FULL_PARSE_MAX_BYTES {
             let started = Instant::now();
             let projection = PreparedProjection::from_snapshot(document_id, snapshot);

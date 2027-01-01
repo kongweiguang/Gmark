@@ -11,8 +11,10 @@ use smallvec::SmallVec;
 use super::{Block, BlockImeCompositionOwner, code_highlight_color};
 use gmark_ui::theme::{ThemeColors, ThemeManager};
 
-/// 将代码虚拟切片的干净字节区间映射到当前 IME 候选可见坐标，并安全提取对应窗口文本。
-/// `request_layout` 与 `prepaint` 共用此入口，确保 IME 组合期间布局、高亮与光标坐标严格一致。
+/// Map the clean byte range of the code virtual slice to the current IME candidate visible
+/// coordinates, and safely extract the corresponding window text. `request_layout` and `prepaint`
+/// share this entry, ensuring that the layout, highlighting, and caret coordinates are strictly
+/// consistent during IME combination.
 pub(super) fn ime_visible_slice(
     input: &Block,
     full_text: &SharedString,
@@ -39,12 +41,12 @@ pub(super) fn source_line_count(text: &str) -> usize {
     text.split('\n').count().max(1)
 }
 
-/// 按全文件最大行号预留数字宽度，边距由各源码表面独立决定。
+/// The number of digits reserved for the maximum line number of the entire file is determined by this value. The margins are determined independently for each piece of source code.
 pub fn source_line_number_digits_width(line_count: usize, font_size: Pixels) -> Pixels {
     gmark_ui::text::source_line_number_digits_width(line_count, font_size)
 }
 
-/// Block 内的正文测量与绘制共用同一行号槽位和文本间距。
+/// The text measurement within the block is calculated and displayed using the same slot number and text spacing.
 pub(super) fn source_line_number_gutter_width(line_count: usize, font_size: Pixels) -> Pixels {
     gmark_ui::text::source_line_number_gutter_width(line_count, font_size)
 }
@@ -71,7 +73,7 @@ pub(super) struct VisibleHardLine {
     number_visible: bool,
 }
 
-/// 按真实裁剪范围保留相交硬行；软换行续行露出时不重复显示行号。
+/// Retain intersecting hard lines according to the actual clip range; when the line wrap is extended, do not repeat the line numbers.
 pub(super) fn visible_hard_lines(
     lines: &[WrappedLine],
     line_height: Pixels,

@@ -274,7 +274,7 @@ fn editor_font_family_and_spell_check_preferences_apply_and_clear_cleanly(cx: &m
         cx,
     );
 
-    // 1. 字体族配置读取与默认回落。
+    // 1. Font family configuration reading and default fallback.
     vcx.update(|_window, cx| {
         assert_eq!(MarkdownEditorSettings::editor_font_family(cx), None);
         let next = EditorSettingsState {
@@ -290,7 +290,7 @@ fn editor_font_family_and_spell_check_preferences_apply_and_clear_cleanly(cx: &m
     });
     vcx.run_until_parked();
 
-    // 2. spell_check = false 时拼写诊断保持为空。
+    // 2. With spell_check = false, spell diagnostics stay empty.
     vcx.background_executor
         .advance_clock(Duration::from_millis(300));
     vcx.run_until_parked();
@@ -302,7 +302,7 @@ fn editor_font_family_and_spell_check_preferences_apply_and_clear_cleanly(cx: &m
         );
     });
 
-    // 3. 开启 spell_check = true 并刷新，经防抖后写入拼写错误区间。
+    // 3. Enable spell_check = true and refresh; after the debounce, the misspelled ranges are written.
     vcx.update(|_window, cx| {
         let mut next = MarkdownEditorSettings::current(cx);
         next.spell_check = true;
@@ -325,7 +325,7 @@ fn editor_font_family_and_spell_check_preferences_apply_and_clear_cleanly(cx: &m
         }
     });
 
-    // 4. 关闭 spell_check = false 并在渲染帧生效后立即清空全部拼写标记。
+    // 4. Set spell_check = false; immediately after the rendered frame takes effect, all spelling markers are cleared.
     vcx.update(|window, cx| {
         let mut next = MarkdownEditorSettings::current(cx);
         next.spell_check = false;
@@ -418,7 +418,7 @@ fn live_markdown_view_observes_editor_font_changes_and_remeasures_rows(cx: &mut 
         &["SimSun".to_owned()]
     );
 
-    // 不手动调用 cx.notify() 或 window.refresh()，验证 observe_global 订阅自动触发重绘与全量重测。
+    // Do not manually call cx.notify() or window.refresh(); verify the observe_global subscription automatically triggers redraw and full re-measurement.
     vcx.update(|_window, cx| {
         MarkdownEditorSettings::set(
             EditorSettingsState {
@@ -467,7 +467,7 @@ fn live_markdown_view_observes_editor_font_changes_and_remeasures_rows(cx: &mut 
         "font stack change must trigger rendered_virtual.remeasure_all ({before_remeasures} -> {after_remeasures})"
     );
 
-    // 仅变更回退字体也应再次触发排版缓存失效与行高重测。
+    // Changing only the fallback font should also trigger typesetting-cache invalidation and line-height re-measurement again.
     vcx.update(|_window, cx| {
         MarkdownEditorSettings::set(
             EditorSettingsState {
@@ -510,7 +510,7 @@ fn selection_toolbar_receives_rendered_column_viewport_and_body_context_menu_exe
         cx,
     );
 
-    // 1. 渲染两帧使 rendered_scroll_handle.bounds() 注入全部可见块。
+    // 1. Render two frames so rendered_scroll_handle.bounds() is injected into all visible blocks.
     vcx.run_until_parked();
     vcx.update(|window, cx| {
         md_view.update(cx, |_, cx| cx.notify());
@@ -528,7 +528,7 @@ fn selection_toolbar_receives_rendered_column_viewport_and_body_context_menu_exe
     assert!(f32::from(live_bounds.size.width) > 100.0);
     assert!(f32::from(live_bounds.size.height) > 100.0);
 
-    // 2. 切到 Split 模式：右侧渲染列视口窄于整窗且起点右移。
+    // 2. Switch to Split mode: the right rendered column viewport is narrower than the full window and its origin shifts right.
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             let _ = wb.dispatch_document_command(
@@ -556,7 +556,7 @@ fn selection_toolbar_receives_rendered_column_viewport_and_body_context_menu_exe
         );
     });
 
-    // 3. 切回 Live 模式并验证本地化正文右键菜单项、右键触发及命令执行闭环。
+    // 3. Switch back to Live mode and verify the localized body context-menu items, right-click triggering, and command execution loop closure.
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             let _ = wb.dispatch_document_command(
@@ -591,7 +591,7 @@ fn selection_toolbar_receives_rendered_column_viewport_and_body_context_menu_exe
             .any(|e| e.label.as_ref() == "Copy" && e.disabled)
     );
 
-    // 右键点击渲染区触发 OverlayStack ContextMenu。
+    // Right-clicking the rendered area triggers the OverlayStack ContextMenu.
     let click_pos = point(
         live_bounds.origin.x + px(80.0),
         live_bounds.origin.y + px(80.0),
@@ -618,11 +618,11 @@ fn selection_toolbar_receives_rendered_column_viewport_and_body_context_menu_exe
         other => panic!("expected body context menu in OverlayStack, got: {other:?}"),
     });
 
-    // 选中 "BoldWord" 并执行 "复制为 Markdown" -> 剪贴板应保留 **BoldWord**。
+    // Select "BoldWord" and execute "Copy as Markdown" -> the clipboard should keep **BoldWord**.
     let para_block = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[1].entity.clone());
     vcx.update(|_window, cx| {
         para_block.update(cx, |blk, cx| {
-            // "Hello BoldWord world" 中 "BoldWord" 位于 6..14。
+            // In "Hello BoldWord world", "BoldWord" is at 6..14.
             blk.selected_range = 6..14;
             blk.selection_reversed = false;
             cx.emit(BlockEvent::SelectionChanged);
@@ -648,7 +648,7 @@ fn selection_toolbar_receives_rendered_column_viewport_and_body_context_menu_exe
         assert_eq!(clip, "**BoldWord**");
     });
 
-    // 执行上下文剪切与粘贴。
+    // Execute context cut and paste.
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             assert_eq!(
@@ -680,7 +680,7 @@ fn selection_toolbar_receives_rendered_column_viewport_and_body_context_menu_exe
         );
     });
 
-    // 表格轴右键仍走独立表格轴菜单，与正文右键互不冲突。
+    // Table-axis right-click still uses the independent table-axis menu, conflicting with neither body right-click.
     let table_block = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[2].entity.clone());
     vcx.update(|_window, cx| {
         table_block.update(cx, |_, cx| {

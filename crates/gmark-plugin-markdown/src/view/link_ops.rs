@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! `MarkdownView` 的 Wiki 与标准 Markdown 链接补全触发、候选索引/排序、浮层投影与确认回写。
+//! `MarkdownView` Wiki and standard Markdown link completion triggering, candidate indexing/sorting, overlay projection, and confirmation write-back.
 //!
-//! Wiki (`[[`) 保持既有 Markdown 文档排名与接受语义；标准链接复用 `link_completion` 独立模型，
-//! 在确认前复核共享文档 revision、DocumentId、文件身份、当前块/光标/选区、触发文本与索引代次。
+//! Wiki (`[[`) keeps the existing Markdown document ranking and acceptance semantics; standard links reuse the independent `link_completion` model,
+//! re-validating before confirmation the shared document revision, DocumentId, file identity, current block/caret/selection, trigger text, and index generation.
 
 use std::cell::RefCell;
 use std::fs;
@@ -34,7 +34,7 @@ const COMPLETION_MENU_WIDTH_ESTIMATE: f32 = 240.0;
 const COMPLETION_MENU_GAP: f32 = 4.0;
 
 impl MarkdownView {
-    /// 检测活动块中的 Wiki 或标准链接触发，自动刷新候选并入队 `OverlayStack` 展示或收起请求。
+    /// Detect Wiki or standard link triggers in the active block, automatically refreshing candidates and queueing `OverlayStack` show or collapse requests.
     pub fn refresh_workspace_link_completion(
         &mut self,
         block: &Entity<Block>,
@@ -56,7 +56,7 @@ impl MarkdownView {
         }
     }
 
-    /// 从活动块生成 Wiki 或标准补全会话；仅 Live、非只读、非 IME 组合且无选区时触发。
+    /// Build a Wiki or standard completion session from the active block; only triggered in Live, non-read-only, non-IME composition, and selection-free states.
     fn compute_link_completion(
         &self,
         block: &Entity<Block>,
@@ -200,8 +200,8 @@ impl MarkdownView {
         Some((state, anchor_x, anchor_y))
     }
 
-    /// 从当前块树可见（虚拟模式含全部逻辑根）标题生成与真实跳转一致的去重锚点快照，
-    /// 避免整篇 Markdown 重解析，同时确保大文档离屏标题也参与补全。
+    /// Build a deduplicated anchor snapshot consistent with real jumps from headings visible in the current block tree (including all logical roots in virtual mode),
+    /// avoiding whole-document Markdown re-parsing while ensuring off-screen headings of large documents also participate in completion.
     fn current_document_headings(&self, cx: &Context<Self>) -> Vec<MarkdownHeading> {
         let headings = if self.tree.is_virtual() {
             self.tree
@@ -229,7 +229,7 @@ impl MarkdownView {
         compute_heading_anchors(headings)
     }
 
-    /// 接受指定索引的补全候选；标准会话复核全部快照条件后仅替换触发范围并提交共享文档。
+    /// Accept the completion candidate at the given index; standard sessions re-validate all snapshot conditions, then only replace the trigger range and commit to the shared document.
     pub fn accept_workspace_link_completion(
         &mut self,
         index: usize,
@@ -293,7 +293,7 @@ impl MarkdownView {
         true
     }
 
-    /// 标准补全确认前的完整复核：文档修订/身份、工作区索引代次、目标标题、块光标与触发文本。
+    /// Full re-validation before standard completion confirmation: document revision/identity, workspace index generation, target heading, block caret, and trigger text.
     fn prepare_standard_link_completion(
         &self,
         state: &WorkspaceLinkCompletionState,
@@ -372,7 +372,7 @@ impl MarkdownView {
         Some((block.clone(), edit))
     }
 
-    /// 处理补全浮层的方向键/Enter/Tab/Esc；IME 组合期间不消费按键以保留候选窗优先。
+    /// Handle arrow keys/Enter/Tab/Esc for the completion overlay; during IME composition do not consume keys, preserving candidate window priority.
     pub(super) fn handle_workspace_link_completion_key(
         &mut self,
         key: &str,
@@ -420,7 +420,7 @@ impl MarkdownView {
         }
     }
 
-    /// 在候选列表内循环移动键盘选中项，并通过既有 OverlayStack 菜单重新呈现选中标记。
+    /// Cycle the keyboard-selected item within the candidate list, re-rendering the selection marker through the existing OverlayStack menu.
     fn move_workspace_link_completion_selection(
         &mut self,
         delta: isize,
@@ -460,7 +460,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 清理当前补全会话并请求收起瞬态浮层；取消、IME 开始和 Escape 共用此唯一出口。
+    /// Clear the current completion session and request collapsing the transient overlay; cancellation, IME start, and Escape share this single exit.
     pub(super) fn cancel_workspace_link_completion(&mut self, cx: &mut Context<Self>) -> bool {
         if self.link_completion.take().is_none() {
             return false;
@@ -470,7 +470,7 @@ impl MarkdownView {
         true
     }
 
-    /// 拒绝过期/失效标准补全时清理会话并收起浮层，绝不改写正文或共享历史。
+    /// When rejecting a stale/invalid standard completion, clear the session and collapse the overlay, never rewriting body text or shared history.
     fn reject_standard_link_completion(&mut self, cx: &mut Context<Self>) -> bool {
         self.link_completion = None;
         self.queue_overlay_request(OverlayRequest::DismissTransient);
@@ -479,7 +479,7 @@ impl MarkdownView {
     }
 }
 
-/// 计算贴靠光标的补全浮层锚点；下方空间不足且上方更宽裕时向上展开并夹取到视口。
+/// Compute the completion overlay anchor hugging the caret; expand upward when space below is insufficient and above is roomier, clamping to the viewport.
 fn completion_overlay_anchor(
     cursor_bounds: Option<Bounds<Pixels>>,
     block_bounds: Option<Bounds<Pixels>>,
@@ -532,7 +532,7 @@ thread_local! {
     static TARGET_CACHE: RefCell<Option<CachedTargetHeadings>> = const { RefCell::new(None) };
 }
 
-/// 按当前工作区快照代次复用只读索引；快照变化时重建并淘汰旧快照。
+/// Reuse the read-only index per current workspace snapshot generation; rebuild and evict the old snapshot when it changes.
 fn workspace_index(root: &Path, files: &[PathBuf]) -> Arc<WorkspaceLinkIndex> {
     let generation = WorkspaceLinkIndex::snapshot_generation(root, files);
     WORKSPACE_CACHE.with(|cell| {
@@ -557,12 +557,12 @@ fn workspace_index(root: &Path, files: &[PathBuf]) -> Arc<WorkspaceLinkIndex> {
     })
 }
 
-/// 计算当前工作区快照索引代次，供确认前与补全会话记录的代次比对。
+/// Compute the current workspace snapshot index generation, compared against the generation recorded in the completion session before confirmation.
 fn workspace_generation(root: &Path, files: &[PathBuf]) -> u64 {
     WorkspaceLinkIndex::snapshot_generation(root, files)
 }
 
-/// 读取明确目标文档标题：补全输入过程复用元数据相同的缓存，确认时强制重读校验锚点。
+/// Read the explicit target document title: reuse the cache with identical metadata during completion input, force re-reading to validate anchors on confirmation.
 fn target_headings(path: &Path, force_refresh: bool) -> Option<Vec<MarkdownHeading>> {
     let fingerprint = target_fingerprint(path)?;
     if !force_refresh {
@@ -598,7 +598,7 @@ fn target_headings(path: &Path, force_refresh: bool) -> Option<Vec<MarkdownHeadi
     Some(headings)
 }
 
-/// 由路径、长度与修改时间生成目标文件指纹；元数据不可读时返回 `None`，不缓存失败读取。
+/// Build the target file fingerprint from path, length, and modification time; return `None` when metadata is unreadable, never caching failed reads.
 fn target_fingerprint(path: &Path) -> Option<u64> {
     let metadata = fs::metadata(path).ok()?;
     let modified = metadata

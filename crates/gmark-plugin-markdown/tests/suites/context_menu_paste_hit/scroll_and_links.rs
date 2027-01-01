@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 验证滚动后右键按当前帧可见块几何命中与偏移粘贴，不写首块或离屏旧目标。
+/// After verification, right-click on the current frame to check if the block geometry is hit and whether the offset is pasteable. Do not write the first block or the old target that is out of screen.
 #[gpui::test]
 fn right_click_after_scroll_hits_current_visible_block(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -74,7 +74,7 @@ fn right_click_after_scroll_hits_current_visible_block(cx: &mut TestAppContext) 
     });
 }
 
-/// 验证空文档首块右键仍可粘贴，保留空文档兜底能力而无需盲写其它块。
+/// It is verified that the first block of an empty document can still be pasted, allowing the ability to handle empty documents without having to blindly paste other blocks.
 #[gpui::test]
 fn right_click_empty_document_pastes_at_first_block(cx: &mut TestAppContext) {
     let (_dir, workbench, view, vcx) = open_markdown_in_workbench("context-empty.md", "", cx);
@@ -95,7 +95,7 @@ fn right_click_empty_document_pastes_at_first_block(cx: &mut TestAppContext) {
     });
 }
 
-/// 验证原键盘 Ctrl+V 聚焦块粘贴与无右键直派菜单命令的活动块兜底不回归。
+/// Verify that the original keyboard's Ctrl+V function, the focus block paste operation, and the menu commands without a right-click option can be used without regression.
 #[gpui::test]
 fn keyboard_paste_and_direct_context_menu_regression(cx: &mut TestAppContext) {
     let (_dir, workbench, view, vcx) =
@@ -141,7 +141,7 @@ fn keyboard_paste_and_direct_context_menu_regression(cx: &mut TestAppContext) {
     });
 }
 
-/// 验证跨块选区内右键保留整段选区并整体替换，区外右键清除跨块选区后按命中落点粘贴。
+/// Verify that right-clicking within the selection area preserves the entire selection and replaces it entirely. After right-clicking outside the selection area to remove the cross-block selection, paste the content at the hit point.
 #[gpui::test]
 fn right_click_preserves_and_replaces_cross_block_selection(cx: &mut TestAppContext) {
     let (_dir, workbench, view, vcx) =
@@ -234,7 +234,7 @@ fn right_click_preserves_and_replaces_cross_block_selection(cx: &mut TestAppCont
     });
 }
 
-/// 验证右键仅在实际链接命中时增加本地化“打开链接”项，普通右键项目数与基线一致。
+/// It has been verified that the "Open Link" option is only added when the actual link is valid. The number of right-click options remains the same as in the baseline scenario.
 #[gpui::test]
 fn right_click_open_link_item_is_localized_and_requires_real_link_hit(cx: &mut TestAppContext) {
     let (_dir, workbench, view, vcx, _captured) = open_markdown_in_workbench_capturing_events(
@@ -287,7 +287,7 @@ fn right_click_open_link_item_is_localized_and_requires_real_link_hit(cx: &mut T
     assert!(!disabled);
 }
 
-/// 验证右键链接复用同一命中目标与解析目标打开流程，跨块选区保留，取消/过期/旧目标不误开。
+/// Verify the process of reusing the same hit target and resolving targets with right-clicking. Keep the cross-block selection intact. Cancel/expire/old targets should not be opened incorrectly.
 #[gpui::test]
 fn right_click_open_link_preserves_cross_selection_and_rejects_stale_or_cancelled_target(
     cx: &mut TestAppContext,
@@ -368,7 +368,7 @@ fn right_click_open_link_preserves_cross_selection_and_rejects_stale_or_cancelle
         );
     });
 
-    // 普通单块右键目标同样复用解析目标打开流程，不依赖跨块选区。
+    // The process of opening targets by right-clicking on ordinary single blocks is also reusable, and it does not depend on cross-block selections.
     vcx.update(|_window, cx| {
         view.update(cx, |view, cx| {
             view.set_cross_block_selection(None, cx);
@@ -459,7 +459,7 @@ fn right_click_open_link_preserves_cross_selection_and_rejects_stale_or_cancelle
     assert!(take_open_local_links(&captured).is_empty());
 }
 
-/// 验证选中文本后在右缘外/左缘外紧邻处右键会折叠选区，粘贴按命中偏移插入而不是覆盖原选区。
+/// After verifying the selected text, right-clicking on the edge outside the selected area will fold the selection. When pasting, it will insert based on the offset instead of overwriting the original selection.
 #[gpui::test]
 fn right_click_just_outside_selection_edges_inserts_instead_of_replacing(cx: &mut TestAppContext) {
     let (_dir, workbench, view, vcx) =
@@ -484,7 +484,7 @@ fn right_click_just_outside_selection_edges_inserts_instead_of_replacing(cx: &mu
         Some("lp".to_owned())
     );
 
-    // 右缘外 0.5px 仍命中 end=3，必须按选区外折叠并插入。
+    // The area outside the right edge by 0.5px still falls within the range of end=3. It must be folded out of the selection and inserted accordingly.
     let hit_right = point_at_clean_offset_with_dx(&blocks[0], 3, px(0.5), &view, vcx);
     right_click_at(vcx, &view, hit_right);
     assert_context_menu_open(vcx, &workbench, false);
@@ -506,7 +506,7 @@ fn right_click_just_outside_selection_edges_inserts_instead_of_replacing(cx: &mu
     });
     dismiss_context_menu(vcx, &view);
 
-    // 左缘外 0.5px 仍命中 start=1，同样必须折叠并原位插入。
+    // The area outside the left edge by 0.5px still hits the condition of start=1. It must also be folded and inserted back into its original position.
     let blocks = visible_blocks(vcx, &view);
     select_block(&blocks, vcx);
     render_frames(vcx, &view, 2);

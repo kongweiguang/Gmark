@@ -77,7 +77,7 @@ pub(super) fn bulleted_list_marker(depth: usize, color: Hsla) -> Div {
     bulleted_list_marker_scaled(depth, color, 1.0)
 }
 
-/// 按标题字号温和缩放的列表圆点，保留实心 / 空心 / 方形层级区分。
+/// List dots that are scaled according to the heading size, with solid/hollow/square levels still distinguished.
 pub(super) fn bulleted_list_marker_scaled(depth: usize, color: Hsla, scale: f32) -> Div {
     let scale = scale.clamp(0.8, 1.5);
     let selector = bulleted_list_marker_selector(depth);
@@ -108,7 +108,7 @@ pub(super) fn bulleted_list_marker_scaled(depth: usize, color: Hsla, scale: f32)
     }
 }
 
-/// 标题内有序标记字号（随 H1–H6 字号谱系缩放，不回退到正文小字号）。
+/// The heading contains ordered tags, whose font size scales with the H1-H6 font size spectrum, but does not revert back to the smaller font size of the main text.
 pub(super) fn heading_marker_font_size(theme: &Theme, level: u8) -> f32 {
     let typo = &theme.markdown_style.typography;
     let heading_size = match level.clamp(1, 6) {
@@ -122,14 +122,16 @@ pub(super) fn heading_marker_font_size(theme: &Theme, level: u8) -> f32 {
     (heading_size * 0.78).max(typo.text_size * 0.72)
 }
 
-/// 有序列表标记列宽：单字符保持主题基础列宽，多位数随数字位数扩张，
-/// 同一函数同时用于渲染列宽与嵌套子内容缩进，保证标题与子段落严格对齐。
+/// The column width for ordered lists is determined as follows: single characters maintain the base
+/// column width of the theme, while multiple digits expand accordingly. The same function is used
+/// both to determine the column width and to set the indent for nested sub-content, ensuring that
+/// headings and sub-paragraphs are strictly aligned.
 pub(super) fn ordered_marker_column_width(base_width: f32, ordinal: usize, font_size: f32) -> f32 {
     let digits = ordinal.max(1).to_string().len() as f32;
     base_width.max((digits * 0.68 + 0.34) * font_size)
 }
 
-/// 列表标记列的共享像素宽度（正常列表项与标题列表项共用）。
+/// The shared pixel width of the list marker column (shared between regular list items and heading list items).
 pub(super) fn list_marker_column_width(marker: ListIndentMarker, theme: &Theme) -> f32 {
     let d = &theme.dimensions;
     let typo = &theme.markdown_style.typography;
@@ -148,7 +150,7 @@ pub(super) fn list_marker_column_width(marker: ListIndentMarker, theme: &Theme) 
     }
 }
 
-/// 嵌套内容的共享视觉缩进：逐层累加祖先标记列宽与标记间距。
+/// Shared visual indent of nested content: The column width and spacing of ancestor markers are accumulated layer by layer.
 pub(super) fn visual_list_content_indent(block: &Block, theme: &Theme) -> f32 {
     let gap = theme.dimensions.list_marker_gap;
     block
@@ -269,8 +271,10 @@ pub(super) fn render_mermaid_svg_content(
     let canvas_height =
         mermaid_preview_canvas_height(display_height, vertical_padding, content_height);
     let image = img(rendered.path.clone())
-        // 失败态会保留上一次成功的 SVG；使用父级宽度并以缓存宽度为上限，
-        // 让旧视口生成的图片收缩而不反向撑宽当前工作台。
+        // In the failed state, the last successfully generated SVG will be retained. The width of
+        // the parent element will be used as the upper limit for the cache width. This ensures that
+        // the images generated in the old viewport are shrunk, without causing the current
+        // workbench to expand outward.
         .w_full()
         .max_w(px(display_width))
         .h(px(display_height))
@@ -296,14 +300,16 @@ pub(super) fn mermaid_preview_canvas_height(
     vertical_padding: f32,
     viewport_height: f32,
 ) -> f32 {
-    // 竖向长图必须保留可阅读尺寸，由外层预览窗滚动；不能为了塞进一屏再次缩成缩略图。
+    // The vertical banner must maintain readable dimensions, and can be scrolled using the outer preview window. It should not be shrunk back to its thumbnail size just to fit onto one screen.
     (display_height.max(1.0) + 2.0 * vertical_padding.max(0.0)).max(viewport_height.max(1.0))
 }
 
 pub(super) const MERMAID_NARROW_BREAKPOINT: f32 = 640.0;
 
-/// 渲染器与资源调度器共用的 Mermaid 预览宽度：Split 宽窗取半宽、窄窗与预览取完整列宽。
-/// 两侧必须使用同一公式，否则预览键会在调度器与渲染器之间反复翻转并重复启动任务。
+/// The Mermaid preview width shared by the renderer and resource scheduler: For split-width
+/// windows, half of the column width is used; for narrow-width windows, the full column width is
+/// used. The same formula must be applied on both sides. Otherwise, the preview function will
+/// repeatedly start and stop between the scheduler and the renderer.
 pub(crate) fn mermaid_preview_available_width(
     block: &Block,
     viewport_width: f32,
@@ -324,7 +330,7 @@ pub(crate) fn mermaid_preview_available_width(
         _ => available_width,
     }
 }
-/// 预览与源码模式的紧凑下限：避免横向子图、Git 图或旅程图被撑出大面积空白黑框。
+/// The minimum size for previewing and source code mode: To avoid leaving large blank boxes around horizontal sub-diagrams, Git diagrams, or journey diagrams.
 pub(super) const MERMAID_CONTENT_MIN_HEIGHT: f32 = 120.0;
 pub(super) const MERMAID_SPLIT_WIDE_MIN_HEIGHT: f32 = 260.0;
 pub(super) const MERMAID_SPLIT_NARROW_MIN_HEIGHT: f32 = 200.0;
@@ -353,8 +359,11 @@ pub(super) fn mermaid_workbench_body_height(
     source_line_count: usize,
     source_line_height: f32,
 ) -> MermaidWorkbenchHeights {
-    // 工作台不再凭模式固定高度：短内容维持紧凑，长图/长源码仅扩展到窗口可读上限，
-    // 再交给各自面板滚动。成功 SVG 即使正在重渲染或本次失败也会继续参与计算，避免闪烁。
+    // The workbench no longer maintains a fixed height based on the mode. Short content remains
+    // compact, while long images/source code is only displayed up to the maximum width of the
+    // window. After that, they are scrolled by their respective panels. Successful SVG calculations
+    // continue to be processed even if re-rendering is in progress or this attempt fails, to avoid
+    // flickering.
     let max_height = (viewport_height.max(1.0) * 0.70).clamp(
         MERMAID_WORKBENCH_MIN_MAX_HEIGHT,
         MERMAID_WORKBENCH_MAX_HEIGHT,
@@ -449,14 +458,14 @@ mod task;
 mod view;
 mod view_content;
 
-/// 块级渲染方法共享的主题与本地化环境。
+/// The block-level rendering method shares the same theme as the localized environment.
 #[derive(Clone, Copy)]
 pub(super) struct BlockRenderEnv<'a> {
     pub(super) theme: &'a Theme,
     pub(super) strings: &'a I18nStrings,
 }
 
-/// 虚拟列表切片在完整外壳中的首尾边界；只影响圆角、上下内边距与外边框，不改变内容列。
+/// The starting and ending boundaries of the virtual list slices within the complete shell; this only affects rounded corners, top and bottom padding, and the outer border, without changing the content columns.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SliceEdges {
     pub(crate) first: bool,
@@ -479,7 +488,7 @@ impl VirtualBlockSlice {
         }
     }
 
-    /// 同一稳定块的多段切片必须使用不同 ElementId，避免同一父级下状态元素冲突。
+    /// Multiple slices of the same stable block must use different ElementIds to prevent conflicts between elements with the same parent level.
     pub(crate) fn element_id_suffix(&self) -> String {
         match self {
             Self::Table { body_rows, .. } => {
@@ -490,7 +499,7 @@ impl VirtualBlockSlice {
     }
 }
 
-/// 2.2 行计划传给 `Block::render_virtual_slice` 的有界切片；同一实体可分多段渲染但模型/选区/IME 保持完整。
+/// 2.2 The row plan is transmitted to `Block::render_virtual_slice` in a bounded slice format; the same entity can be rendered in multiple segments, but the model/selection/IME remains intact.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum VirtualBlockSlice {
     Table {
@@ -506,7 +515,7 @@ pub(crate) enum VirtualBlockSlice {
     },
 }
 
-/// 行内视觉分段共享的基础字色、字号与字重。
+/// The basic font color, size, and weight are used for sharing inline visual segments.
 #[derive(Clone, Copy)]
 pub(crate) struct InlineTextStyle {
     pub(crate) base_color: Hsla,
@@ -514,7 +523,7 @@ pub(crate) struct InlineTextStyle {
     pub(crate) font_weight: FontWeight,
 }
 
-/// 独立/列表项内图片的尺寸与缩放布局参数。
+/// The size and scaling parameters of images within the layout.
 #[derive(Clone, Copy)]
 pub(super) struct ImageBoxLayout {
     pub(super) max_width: Length,

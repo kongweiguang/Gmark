@@ -4,7 +4,7 @@ use super::should_paint_inline_transparency_backdrop;
 
 #[test]
 fn inline_transparency_backdrop_applies_only_to_larger_table_cell_images() {
-    // 正文流（段落/标题/列表/引用）内图标与徽章无论尺寸都不铺重棋盘底纹。
+    // Icons and badges inside the body flow (paragraphs/headings/lists/quotes) never get the checkerboard backing regardless of size.
     assert!(!should_paint_inline_transparency_backdrop(
         false,
         Some((24.0, 24.0)),
@@ -15,7 +15,7 @@ fn inline_transparency_backdrop_applies_only_to_larger_table_cell_images() {
         Some((40.0, 40.0)),
         40.0
     ));
-    // 表格单元格内 <= 28px 小图标不铺重棋盘；> 28px 透明图保留棋盘底纹。
+    // Small icons <= 28px inside table cells get no checkerboard backing; transparent images > 28px keep the checkerboard backing.
     assert!(!should_paint_inline_transparency_backdrop(
         true,
         Some((24.0, 24.0)),

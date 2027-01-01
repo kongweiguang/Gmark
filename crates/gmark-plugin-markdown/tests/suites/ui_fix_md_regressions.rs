@@ -1,15 +1,15 @@
 // @author kongweiguang
 
-//! 真实桌面验收缺陷 #2、#5、#6 与 #8（图片自然宽度）根因修复回归测试。
+//! Regression tests for root-cause fixes of real desktop acceptance defects #2, #5, #6, and #8 (image natural width).
 //!
-//! 覆盖：
-//! - 缺陷 #2：多段普通引用（`>` 空行分隔）、嵌套引用（`>>`）与混合 Callout（含列表+表格）
-//!   在投影与真实 GPUI 视图中零内容丢失且绘制连续左边框；
-//! - 缺陷 #5：`~~删除线~~` 在混合行内视觉段落（含上下标/公式）与已完成任务项中的删除线渲染；
-//! - 缺陷 #6：5 类 Callout 背景/左边框容器与脚注定义容器严格与普通段落内容列左锚点对齐，
-//!   同时 `MarkdownView` 构建真实 `FootnoteRegistry` 将 `[^gmark]` 解析为上标并支持双向跳转；
-//! - 缺陷 #8：无显式 `{width=N%}` 的 256px PNG 图标按 `min(固有逻辑宽, 列宽)` 渲染且保留透明棋盘底纹，
-//!   显式 `{width=60%}` SVG 按显式比例渲染并保留透明棋盘底纹。
+//! Covers:
+//! - Defect #2: multi-paragraph plain quotes (`>` separated by blank lines), nested quotes (`>>`), and mixed Callouts (with lists+tables)
+//!   with zero content loss in projection and real GPUI views, painting continuous left borders;
+//! - Defect #5: `~~strikethrough~~` rendering in mixed inline visual paragraphs (with super/subscripts/formulas) and completed task items;
+//! - Defect #6: the 5 kinds of Callout background/left-border containers and footnote-definition containers align strictly with the plain-paragraph content column left anchor,
+//!   while `MarkdownView` builds a real `FootnoteRegistry` that resolves `[^gmark]` as a superscript with bidirectional jumping;
+//! - Defect #8: a 256px PNG icon without explicit `{width=N%}` renders at `min(intrinsic logical width, column width)` and keeps the transparent checkerboard backing,
+//!   and an explicit `{width=60%}` SVG renders at the explicit ratio and keeps the transparent checkerboard backing.
 
 use std::path::PathBuf;
 
@@ -96,8 +96,8 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// 缺陷 #2：多段普通引用、嵌套引用与含列表/表格的混合 Callout 在投影与真实渲染中零丢失，
-/// 且引用左引导线与普通段落左锚点严格对齐。
+/// Defect #2: multi-paragraph plain quotes, nested quotes, and mixed Callouts with lists/tables have zero loss in projection and real rendering,
+/// and the quote left guide line aligns strictly with the plain-paragraph left anchor.
 #[gpui::test]
 async fn defect02_multiline_and_nested_quotes_plus_mixed_callout_render_without_loss(
     cx: &mut TestAppContext,
@@ -202,7 +202,7 @@ async fn defect02_multiline_and_nested_quotes_plus_mixed_callout_render_without_
     );
 }
 
-/// 缺陷 #5：`~~删除线~~` 在混合行内视觉段落（含上下标/公式）与已完成任务项中均绘制删除线。
+/// Defect #5: `~~strikethrough~~` paints the strike line in both mixed inline visual paragraphs (with super/subscripts/formulas) and completed task items.
 #[gpui::test]
 async fn defect05_strikethrough_renders_in_mixed_inline_paragraphs_and_checked_tasks(
     cx: &mut TestAppContext,
@@ -241,7 +241,7 @@ async fn defect05_strikethrough_renders_in_mixed_inline_paragraphs_and_checked_t
         strike_bounds
     );
 
-    // 验证源码往返仍保留 `~~删除线~~` 与 `- [x]`。
+    // Verifies the source round-trip still preserves `~~strikethrough~~` and `- [x]`.
     vcx.read(|cx| {
         let serialized = view.read(cx).tree().markdown_text(cx);
         assert!(serialized.contains("~~删除线~~"));
@@ -249,8 +249,8 @@ async fn defect05_strikethrough_renders_in_mixed_inline_paragraphs_and_checked_t
     });
 }
 
-/// 缺陷 #6：Callout 外壳与脚注定义外壳均严格与普通段落左锚点对齐，且 `FootnoteRegistry`
-/// 将行内 `[^gmark]` 绑定到定义序号并支持双向跳转。
+/// Defect #6: Callout shells and footnote-definition shells align strictly with the plain-paragraph left anchor, and `FootnoteRegistry`
+/// binds inline `[^gmark]` to the definition ordinal with bidirectional jumping.
 #[gpui::test]
 async fn defect06_callout_and_footnote_surfaces_align_and_bind_registry(cx: &mut TestAppContext) {
     let source = concat!(
@@ -330,7 +330,7 @@ async fn defect06_callout_and_footnote_surfaces_align_and_bind_registry(cx: &mut
         )
     });
 
-    // Callout 外壳与脚注外壳左边界必须与普通段落左锚点完全对齐（不向左突出）。
+    // Callout shell and footnote shell left edges must align exactly with the plain-paragraph left anchor (not protruding left).
     assert!(
         (f32::from(callout_bounds.left()) - f32::from(paragraph_left)).abs() < 1.0,
         "callout-surface left ({:?}) must align with paragraph left ({:?})",
@@ -344,7 +344,7 @@ async fn defect06_callout_and_footnote_surfaces_align_and_bind_registry(cx: &mut
         paragraph_left
     );
 
-    // 验证行内脚注引用 -> 定义块 & 定义块返回按钮 -> 首个引用块的双向跳转。
+    // Verifies bidirectional jumping: inline footnote reference -> definition block, and definition block back button -> first reference block.
     ref_entity.update(vcx, |_block, cx| {
         cx.emit(BlockEvent::RequestJumpToFootnoteDefinition {
             id: "gmark".to_owned(),
@@ -370,8 +370,8 @@ async fn defect06_callout_and_footnote_surfaces_align_and_bind_registry(cx: &mut
     );
 }
 
-/// 缺陷 #8：无显式 width 的 256px 透明 PNG 图标保持 ≤256px 自然宽度并保留 12px 透明棋盘底纹，
-/// 显式 `{width=60%}` SVG 按显式比例展示并保留透明棋盘底纹。
+/// Defect #8: a 256px transparent PNG icon without explicit width keeps a natural width of <= 256px and keeps the 12px transparent checkerboard backing;
+/// an explicit `{width=60%}` SVG displays at the explicit ratio and keeps the transparent checkerboard backing.
 #[gpui::test]
 async fn defect08_unscaled_image_uses_natural_width_and_preserves_transparency_checkerboard(
     cx: &mut TestAppContext,
@@ -388,7 +388,7 @@ async fn defect08_unscaled_image_uses_natural_width_and_preserves_transparency_c
         .join("markdown")
         .join("00-rendering-showcase.md");
 
-    // 1) 语法层区分无显式 width 与显式 {width=60%}。
+    // 1) The syntax layer distinguishes no explicit width from explicit {width=60%}.
     let unscaled = parse_standalone_image(
         "![Gmark 图标](../../assets/icon/gmark-icon-256.png \"Gmark icon\")",
     )
@@ -401,7 +401,7 @@ async fn defect08_unscaled_image_uses_natural_width_and_preserves_transparency_c
     assert!(scaled.has_explicit_width);
     assert_eq!(scaled.width_percent, 60);
 
-    // 2) 解码层保留固有逻辑尺寸（PNG 256x256；SVG HiDPI 光栅化仍保留 viewBox 逻辑尺寸）与透明标记。
+    // 2) The decode layer preserves intrinsic logical size (PNG 256x256; SVG HiDPI rasterization still keeps viewBox logical size) and the transparency flag.
     let decoded_icon = decode_local_image(&icon_path, (1024, 1024)).expect("decode icon png");
     assert_eq!(decoded_icon.intrinsic_logical_size(), Some((256, 256)));
     assert!(decoded_icon.has_transparency());
@@ -418,7 +418,7 @@ async fn defect08_unscaled_image_uses_natural_width_and_preserves_transparency_c
     assert_eq!(decoded_svg.intrinsic_logical_size(), Some((720, 280)));
     assert!(decoded_svg.has_transparency());
 
-    // 3) 真实 GPUI 视图中：无 width 的 256px 图标宽度严格保持 256px（不拉满列宽），且垫透明棋盘底纹。
+    // 3) In the real GPUI view: the widthless 256px icon stays strictly at 256px (not stretched to column width) with the transparent checkerboard backing.
     let icon_abs = icon_path.to_string_lossy().replace('\\', "/");
     let icon_md = format!("![Gmark 图标]({icon_abs} \"Gmark icon\")\n");
     let (_dir, _view, vcx) = open_markdown_view_in_window(&icon_md, MarkdownViewMode::Live, cx);
@@ -438,7 +438,7 @@ async fn defect08_unscaled_image_uses_natural_width_and_preserves_transparency_c
         "transparent PNG icon must keep 12px checkerboard backdrop"
     );
 
-    // 3b) 显式 `{width=60%}` 的 SVG 必须按显式列宽比例渲染（而非忽略 width），且保留透明棋盘底纹。
+    // 3b) An explicit `{width=60%}` SVG must render at the explicit column-width ratio (rather than ignoring width), and keeps the transparent checkerboard backing.
     let svg_abs = svg_path.to_string_lossy().replace('\\', "/");
     let svg_md = format!("![Gmark SVG]({svg_abs} \"本地 SVG 图片\"){{width=60%}}\n");
     let (_svg_dir, _svg_view, svg_vcx) =
@@ -465,7 +465,7 @@ async fn defect08_unscaled_image_uses_natural_width_and_preserves_transparency_c
         "transparent SVG must keep 12px checkerboard backdrop"
     );
 
-    // 4) 真实渲染总览样板 `00-rendering-showcase.md` 全文投影不得丢失任何引用、Callout 或脚注。
+    // 4) Projecting the full text of the real rendering showcase `00-rendering-showcase.md` must not lose any quote, Callout, or footnote.
     let (showcase_view, showcase_vcx) =
         open_markdown_path_in_window(showcase_path, MarkdownViewMode::Live, cx);
     showcase_vcx.run_until_parked();

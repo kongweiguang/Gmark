@@ -133,7 +133,7 @@ fn stable_identity_and_line_contract_survive_projection_reconcile(cx: &mut TestA
     });
 }
 
-/// 活动段前插入同文段时，旧实体必须跟随经偏移链映射后的原源码区间，不能配给插入块。
+/// When an identical paragraph is inserted before the active paragraph, the old entity must follow the original source range mapped through the offset chain and must not be assigned to the inserted block.
 #[gpui::test]
 fn duplicate_insert_before_active_block_keeps_original_entity(cx: &mut TestAppContext) {
     let (_dir, view, vcx) = open_view("Same\n\nTail\n", cx);
@@ -167,7 +167,7 @@ fn duplicate_insert_before_active_block_keeps_original_entity(cx: &mut TestAppCo
     });
 }
 
-/// 分帧安装期间编辑旧树必须安全提交且不进入待恢复；随后新提交不得让元数据与树半新半旧。
+/// Editing the old tree during frame-by-frame installation must commit safely without entering pending recovery; subsequent new commits must not leave metadata and tree half-new half-old.
 #[gpui::test]
 fn staged_install_allows_safe_edit_and_reconciles_to_latest_tree(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -254,7 +254,7 @@ fn staged_install_allows_safe_edit_and_reconciles_to_latest_tree(cx: &mut TestAp
     });
 }
 
-/// 虚拟按需实体：首帧/窗口只创建有界根、离屏不丢字且可释放重建，编辑与无障碍不退化。
+/// Virtual on-demand entities: the first frame/window creates only bounded roots, offscreen content loses no text and can be released and rebuilt, and editing and accessibility do not degrade.
 #[gpui::test]
 fn virtual_materialization_bounds_entities_and_preserves_unloaded_content(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -372,7 +372,7 @@ fn virtual_materialization_bounds_entities_and_preserves_unloaded_content(cx: &m
     });
 }
 
-/// 常见拆分/合并编辑保持虚拟模式，只按权威源码范围局部提交并保留远端逻辑根。
+/// Common split/merge edits keep virtual mode, committing locally by authoritative source ranges only and preserving remote logical roots.
 #[gpui::test]
 fn virtual_newline_and_merge_keep_virtual_and_preserve_remote_roots(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -437,7 +437,7 @@ fn virtual_newline_and_merge_keep_virtual_and_preserve_remote_roots(cx: &mut Tes
     });
 }
 
-/// 虚拟脚注从投影语义资料构建编号/回跳，跳转只物化目标根而不回退完整树。
+/// Virtual footnotes build numbering/back-references from projection semantic data; jumps materialize only the target root without falling back to a complete tree.
 #[gpui::test]
 fn virtual_footnotes_use_projection_semantics_without_full_upgrade(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -493,7 +493,7 @@ fn virtual_footnotes_use_projection_semantics_without_full_upgrade(cx: &mut Test
     });
 }
 
-/// 跨屏全选/复制按逻辑计划顺序读取未物化中间块文本，不丢内容也不全量创建实体。
+/// Cross-screen select-all/copy reads unmaterialized intermediate block text in logical plan order, losing no content and not creating entities wholesale.
 #[gpui::test]
 fn virtual_select_all_copy_and_navigation_cover_unloaded_middle_blocks(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -533,7 +533,7 @@ fn virtual_select_all_copy_and_navigation_cover_unloaded_middle_blocks(cx: &mut 
     });
 }
 
-/// 复杂嵌套复制必须按投影绝对行范围读取原文，不能手工近似格式化丢子块或标记。
+/// Complex nested copies must read the original text by absolute projection line ranges, and must not drop child blocks or markers through manual approximate formatting.
 #[gpui::test]
 fn virtual_complex_nested_copy_markdown_returns_exact_source_ranges(cx: &mut TestAppContext) {
     let mut source = String::new();

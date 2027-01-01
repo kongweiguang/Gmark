@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 本地图片资源生命周期回归：失败终态、离屏回收后可见绑定、恢复文件后的目标重试。
+//! Local image resource lifecycle regression: failure terminal states, visible bindings after off-screen recycling, and target retries after restoring files.
 
 use std::path::Path;
 
@@ -46,7 +46,7 @@ fn open_markdown<'a>(
     open_markdown_inner(content, None, |_| {}, cx)
 }
 
-/// 首帧前设置图片呈现形态，避免远端图在默认 Inline 首帧先触发 GPUI 加载器。
+/// Sets the image presentation shape before the first frame so remote images in default Inline form do not trigger the GPUI loader on the first frame.
 fn open_markdown_with_image_mode<'a>(
     content: &str,
     image_mode: ImageDisplayMode,
@@ -55,7 +55,7 @@ fn open_markdown_with_image_mode<'a>(
     open_markdown_inner(content, Some(image_mode), |_| {}, cx)
 }
 
-/// 统一夹具构造：同时供既有默认 Inline 回归和指定首帧呈现模式的图片资源回归复用。
+/// Unified fixture construction shared by the existing default-Inline regression and the image-resource regressions with a specified first-frame presentation.
 fn open_markdown_inner<'a>(
     content: &str,
     image_mode: Option<ImageDisplayMode>,
@@ -155,7 +155,7 @@ fn image_state(vcx: &VisualTestContext, block: &Entity<Block>) -> AssetState {
     })
 }
 
-/// 缺失图片必须在有限渲染帧内进入非加载的明确失败，而不是只在截图等待时间上碰运气。
+/// A missing image must reach a definite non-loading failure within a bounded number of rendered frames, rather than relying on luck in screenshot wait times.
 #[gpui::test]
 fn missing_image_visible_reports_explicit_failure(cx: &mut TestAppContext) {
     let (_dir, view, vcx) = open_markdown("![missing image](assets/does-not-exist.png)\n", cx);
@@ -171,7 +171,7 @@ fn missing_image_visible_reports_explicit_failure(cx: &mut TestAppContext) {
     );
 }
 
-/// 离屏回收后滚入视口：同一帧的可见块绑定必须立即投影调度账本里的终态，不能停在“正在加载”。
+/// Scrolled back into the viewport after off-screen recycling: visible block bindings in the same frame must immediately project the terminal state from the scheduling ledger, not stay stuck in "loading".
 #[gpui::test]
 fn missing_image_fails_explicitly_when_scrolled_into_viewport(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -208,7 +208,7 @@ fn missing_image_fails_explicitly_when_scrolled_into_viewport(cx: &mut TestAppCo
         "newly visible missing image must end loading with explicit failure, got {state:?}"
     );
 
-    // 恢复文件后显式重试只重跑目标，成功后替换为可用图片；再次渲染不得反复回退。
+    // After restoring the file, an explicit retry reruns only the target and replaces it with a usable image on success; re-rendering must not repeatedly fall back.
     std::fs::create_dir_all(dir.path().join("assets")).expect("create assets dir");
     write_png(&dir.path().join("assets").join("does-not-exist.png"));
     vcx.update(|_window, cx| {
@@ -222,7 +222,7 @@ fn missing_image_fails_explicitly_when_scrolled_into_viewport(cx: &mut TestAppCo
     );
 }
 
-/// 同一块内的失败图片：重试只重排目标，另一失败目标保持终态；恢复文件后显式重试成功且不自动循环。
+/// For failed images within the same block: retry reschedules only the target while the other failed target stays terminal; after restoring the file, the explicit retry succeeds without auto-looping.
 #[gpui::test]
 fn inline_image_retry_is_scoped_to_target_and_does_not_loop(cx: &mut TestAppContext) {
     let (dir, view, vcx) = open_markdown(
@@ -283,7 +283,7 @@ fn inline_image_retry_is_scoped_to_target_and_does_not_loop(cx: &mut TestAppCont
             block.request_inline_image_retry(first_path.clone(), cx);
         });
     });
-    // 先只绘制一帧而不等待后台完成：旧的全块重试会把第二个失败目标立刻投影成 Loading。
+    // Draw only one frame first without waiting for background completion: the old whole-block retry would immediately project the second failed target as Loading.
     vcx.update(|window, cx| {
         view.update(cx, |_, cx| cx.notify());
         window.refresh();
@@ -328,7 +328,7 @@ fn inline_image_retry_is_scoped_to_target_and_does_not_loop(cx: &mut TestAppCont
         "untouched target must remain failed: {:?}",
         states.1
     );
-    // 多帧保持稳定：失败目标不会自动循环重排，成功目标也不会反复失效。
+    // Stable across multiple frames: failed targets do not auto-loop rescheduling and successful targets do not repeatedly invalidate.
     render_frames(vcx, &view, 4);
     let stable = vcx.read(|cx| {
         let block = block.read(cx);
@@ -362,7 +362,7 @@ fn inline_image_retry_is_scoped_to_target_and_does_not_loop(cx: &mut TestAppCont
     );
 }
 
-/// 离屏回收释放块持有的 payload；重新滚入视口时同一帧必须从调度缓存恢复呈现。
+/// Off-screen recycling releases the payload held by the block; when scrolled back into the viewport, the same frame must restore the presentation from the scheduling cache.
 #[gpui::test]
 fn offscreen_ready_image_releases_payload_and_rebinds_when_visible(cx: &mut TestAppContext) {
     let mut source = String::from("![top image](assets/top.png)\n\n");
@@ -415,8 +415,8 @@ fn offscreen_ready_image_releases_payload_and_rebinds_when_visible(cx: &mut Test
     );
 }
 
-/// Card/Link 形态的本地缺图在文件恢复后必须能从界面点击重试成功，且不能改变原有
-/// 打开/定位按钮的点击入口或增加装饰控件；成功后重试入口消失，呈现回到原形态。
+/// A local missing image in Card/Link form must be retryable successfully by clicking in the UI after the file is restored, without changing the existing
+/// click entries of the open/locate buttons or adding decorative controls; after success the retry entry disappears and the presentation returns to its original form.
 fn assert_missing_image_mode_retry(
     cx: &mut TestAppContext,
     mode: ImageDisplayMode,
@@ -478,7 +478,7 @@ fn assert_missing_image_mode_retry(
     }
 }
 
-/// Card 形态回归：缺图恢复后点击缩略图重试成功，并保留打开/定位按钮。
+/// Card-form regression: after the missing image is restored, clicking the thumbnail retries successfully and the open/locate buttons are preserved.
 #[gpui::test]
 fn card_missing_image_retry_after_restore_keeps_open_controls(cx: &mut TestAppContext) {
     assert_missing_image_mode_retry(
@@ -489,7 +489,7 @@ fn card_missing_image_retry_after_restore_keeps_open_controls(cx: &mut TestAppCo
     );
 }
 
-/// Link 形态回归：缺图恢复后点击图标重试成功，链接呈现保持不变。
+/// Link-form regression: after the missing image is restored, clicking the icon retries successfully and the link presentation stays unchanged.
 #[gpui::test]
 fn link_missing_image_retry_after_restore_keeps_link_presentation(cx: &mut TestAppContext) {
     assert_missing_image_mode_retry(
@@ -500,8 +500,8 @@ fn link_missing_image_retry_after_restore_keeps_link_presentation(cx: &mut TestA
     );
 }
 
-/// 远端占位属于 GPUI 加载器范围，没有本地路径；Card/Link 形态不得暴露或触发本地
-/// 空路径重试入口，避免恢复流程把远端图片误送进本地 AssetManager。
+/// Remote placeholders belong to the GPUI loader and have no local path; Card/Link forms must not expose or trigger a local
+/// empty-path retry entry, preventing the recovery flow from mistakenly feeding remote images into the local AssetManager.
 fn assert_remote_image_has_no_local_retry(
     cx: &mut TestAppContext,
     mode: ImageDisplayMode,
@@ -530,13 +530,13 @@ fn assert_remote_image_has_no_local_retry(
     );
 }
 
-/// Card 形态远端图片不得出现本地路径重试入口。
+/// Card-form remote images must not expose a local-path retry entry.
 #[gpui::test]
 fn remote_card_placeholder_does_not_expose_local_path_retry(cx: &mut TestAppContext) {
     assert_remote_image_has_no_local_retry(cx, ImageDisplayMode::Card, "media-image-card-retry");
 }
 
-/// Link 形态远端图片不得出现本地路径重试入口。
+/// Link-form remote images must not expose a local-path retry entry.
 #[gpui::test]
 fn remote_link_placeholder_does_not_expose_local_path_retry(cx: &mut TestAppContext) {
     assert_remote_image_has_no_local_retry(cx, ImageDisplayMode::Link, "media-image-link-retry");

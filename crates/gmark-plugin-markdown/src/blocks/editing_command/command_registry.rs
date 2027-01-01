@@ -2,8 +2,9 @@
 
 use super::*;
 
-/// 单一命令注册表视图。旧数组暂作为无分配的兼容入口，所有消费者所需的
-/// 元数据与 surface 声明都从这里聚合，后续新增命令必须首先进入 `ALL_COMMANDS`。
+/// Single command registry view. The old array is temporarily used as an unallocated compatibility
+/// entry. All metadata and surface declarations required by consumers are aggregated here. Any new
+/// commands must first enter `ALL_COMMANDS`.
 pub fn editing_command_specs() -> Vec<EditingCommandSpec> {
     const ALL_COMMANDS: &[EditingCommandId] = &[
         EditingCommandId::Paragraph,
@@ -64,7 +65,7 @@ pub fn editing_command_specs() -> Vec<EditingCommandSpec> {
         .collect()
 }
 
-/// 最近使用命令历史持久化回调（由宿主在 Wave 3 接入 `PreferencesStore`）。
+/// Recently used command history is persisted through a callback mechanism (implemented by the host in Wave 3 with `PreferencesStore`).
 pub type EditingHistorySink = std::sync::Arc<dyn Fn(Vec<String>, &mut App) + Send + Sync>;
 
 pub struct EditingCommandHistory {
@@ -100,12 +101,12 @@ pub fn record_recent_command(
 }
 
 impl EditingCommandHistory {
-    /// 初始化空的命令历史容器（不再直接读取 `config.toml`，避免绕过 `PreferencesStore`）。
+    /// Initialized the command history container to an empty state. No longer reading `config.toml` directly, thereby avoiding any attempts to bypass `PreferencesStore`.
     pub fn init(cx: &mut App) {
         Self::init_with_recent(Vec::new(), cx);
     }
 
-    /// 使用宿主从 `PreferencesStore` 加载的历史 ID 列表初始化最近使用命令；保留已注入的持久化回调。
+    /// Initialize the most recently used commands using the historical ID list loaded from `PreferencesStore` by the host; retain the injected persistence callbacks.
     pub fn init_with_recent(recent: Vec<String>, cx: &mut App) {
         let normalized = normalized_recent_commands(&recent);
         let persist_sink = cx
@@ -117,7 +118,7 @@ impl EditingCommandHistory {
         });
     }
 
-    /// 注册最近使用命令持久化回调，由宿主统一通过 `PreferencesStore` 写盘。
+    /// Register the persistence callback for the most recently used commands, which is written to disk by the host through `PreferencesStore`.
     pub fn set_persist_callback(sink: EditingHistorySink, cx: &mut App) {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self {
@@ -129,14 +130,14 @@ impl EditingCommandHistory {
         cx.global_mut::<Self>().persist_sink = Some(sink);
     }
 
-    /// 返回当前内存中的最近使用命令列表（最多 5 条）。
+    /// Returns the list of the most recently used commands in memory (up to 5 items).
     pub fn recent(cx: &App) -> Vec<EditingCommandId> {
         cx.try_global::<Self>()
             .map(|history| history.recent.clone())
             .unwrap_or_default()
     }
 
-    /// 记录一条已执行的编辑命令并在变更时通过已注册回调通知宿主持久化；绝不直接读写磁盘。
+    /// Record an executed editing command and notify the host via the registered callback when changes occur; never read or write data to the disk directly.
     pub fn record(command: EditingCommandId, cx: &mut App) {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self {

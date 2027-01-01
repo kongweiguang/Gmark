@@ -1,8 +1,10 @@
 // @author kongweiguang
 
-//! 真实 GPUI 右键交互回归：从块/单元格/代码切片命中与事件传播，到 `OverlayStack`
-//! 菜单与粘贴目标校验，覆盖选区内保留、区外按命中偏移、空白/过期/只读/IME 拒绝，
-//! 以及表格、代码、跨块、滚动后命中、空文档和键盘/菜单直派路径。
+//! Real GPUI right-click interaction regression: from block/table cell/code slice hits and event
+//! propagation, to `OverlayStack` menu and paste target validate. Overwrite within the selected
+//! area, offset outside the area based on hits, rejection for blank/ expired/readonly/IME
+//! conditions, as well as table, code, cross-block hits, empty documents, and direct keyboard/menu
+//! paths.
 
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
@@ -31,7 +33,7 @@ use gpui::{
 };
 use tempfile::TempDir;
 
-/// 初始化真实快捷键绑定与工作台依赖的全局状态，让右键菜单与 Ctrl+V 都走应用同一路径。
+/// Initialize the real shortcut binding and the global state dependent on the workbench, so that both the right-click menu and Ctrl+V follow the same path.
 fn init_globals(cx: &mut App) {
     install_keybindings(cx, &Default::default());
     cx.set_global(ThemeManager::default());
@@ -50,8 +52,10 @@ type OpenedMarkdownCapturing<'a> = (
     Arc<Mutex<Vec<PaneItemEvent>>>,
 );
 
-/// 在隔离临时目录打开工作台 Markdown 窗口，并收集视图发出的声明式事件，
-/// 避免接触真实用户资料与系统剪贴板，同时便于核对右键链接打开与 Ctrl+单击一致。
+/// Open the workbench's Markdown window in the isolated temporary directory. Collect the
+/// declarative events sent by the view. This prevents exposure of real user data and system
+/// clipboard content. It also makes it easier to verify that the links opened by right-clicking are
+/// consistent with those opened by Ctrl+click.
 fn open_markdown_in_workbench_capturing_events<'a>(
     file_name: &str,
     content: &str,
@@ -107,7 +111,7 @@ fn open_markdown_in_workbench_capturing_events<'a>(
     (dir, workbench, md_view, vcx, captured)
 }
 
-/// 在隔离临时目录打开工作台 Markdown 窗口，复用捕获事件的同一打开路径。
+/// Open the workbench's Markdown window in the isolated temporary directory, using the same path as when capturing events.
 fn open_markdown_in_workbench<'a>(
     file_name: &str,
     content: &str,
@@ -123,7 +127,7 @@ fn open_markdown_in_workbench<'a>(
     (dir, workbench, md_view, vcx)
 }
 
-/// 连续绘制若干帧，消费右键队列、延后聚焦与布局探测的 GPUI 帧效果。
+/// Continuously draw several frames, consuming right-click queue resources, delaying the rendering of GPUI frames related to focus and layout detection.
 fn render_frames(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>, count: usize) {
     for _ in 0..count {
         vcx.update(|window, cx| {
@@ -135,7 +139,7 @@ fn render_frames(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>, count
     }
 }
 
-/// 读取当前可见块实体快照，供按真实渲染顺序和命中坐标构造右键输入。
+/// Read the snapshot of the currently visible block entities, so that right-click input can be constructed according to the actual render order and hit coordinates.
 fn visible_blocks(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>) -> Vec<Entity<Block>> {
     vcx.read(|cx| {
         view.read(cx)
@@ -147,7 +151,7 @@ fn visible_blocks(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>) -> V
     })
 }
 
-/// 将焦点与折叠光标放到指定块的 clean 偏移，模拟右键前已有其它焦点块的场景。
+/// Move the focus and fold caret to the specified block's offset, simulating the scenario where there are other focus blocks before the right-click operation.
 fn focus_and_caret(vcx: &mut VisualTestContext, block: &Entity<Block>, clean_offset: usize) {
     vcx.update(|window, cx| {
         block.update(cx, |blk, cx| {
@@ -158,8 +162,10 @@ fn focus_and_caret(vcx: &mut VisualTestContext, block: &Entity<Block>, clean_off
     });
 }
 
-/// 根据同帧排版几何把 clean 偏移换成窗口坐标，并允许水平偏移探针落在指定字形边缘外；
-/// 无几何时退到块或视口可见位置。
+/// According to the layout geometry of the same frame, replace the clean offset with window
+/// coordinates. Also, allow the horizontal offset of the probe to fall outside the edge of the
+/// specified glyph. In the absence of geometry, revert to the position visible in the block or
+/// viewport.
 fn point_at_clean_offset_with_dx(
     block: &Entity<Block>,
     clean_offset: usize,
@@ -187,8 +193,10 @@ fn point_at_clean_offset_with_dx(
     })
 }
 
-/// 根据同帧排版几何把 clean 偏移换成窗口坐标；横向落在偏移字素边界左侧 0.5px，
-/// 避开浮点边界抖动及 GPUI `closest_index_for_x` 在最后一个字形内部回退到文本末尾。
+/// According to the geometric layout of the same frame, replace the clean offset with window
+/// coordinates; horizontally, it should fall within 0.5px to the left of the offset character
+/// boundary, avoiding floating-point boundary jitter and ensuring that GPUI`closest_index_for_x`
+/// retreats to the end of the text within the last character.
 fn point_at_clean_offset(
     block: &Entity<Block>,
     clean_offset: usize,
@@ -198,14 +206,14 @@ fn point_at_clean_offset(
     point_at_clean_offset_with_dx(block, clean_offset, px(-0.5), view, vcx)
 }
 
-/// 只写入 GPUI 测试平台的模拟剪贴板，绝不触碰宿主真实剪贴板。
+/// It only writes to the simulated clipboard of the GPUI testing platform, and never touches the host's actual clipboard.
 fn write_test_clipboard(vcx: &mut VisualTestContext, text: &str) {
     vcx.update(|_window, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
     });
 }
 
-/// 发送真实 GPUI 右键按下事件并绘制一帧，触发命中块/空白的事件传播与浮层投递。
+/// Send the real GPUI right-click event and draw one frame, triggering the event propagation for hit blocks/empty areas, as well as the overlay delivery.
 fn right_click_at(
     vcx: &mut VisualTestContext,
     view: &Entity<MarkdownView>,
@@ -215,7 +223,7 @@ fn right_click_at(
     render_frames(vcx, view, 1);
 }
 
-/// 断言窗口唯一 `OverlayStack` 已展示正文菜单，并核对粘贴项禁用态。
+/// The assertion window uniquely `OverlayStack` has displayed the main menu, and checked that the paste items are disabled.
 fn assert_context_menu_open(
     vcx: &mut VisualTestContext,
     workbench: &Entity<Workbench>,
@@ -238,7 +246,7 @@ fn assert_context_menu_open(
     });
 }
 
-/// 模拟点击 `OverlayStack` 菜单项后的命令路由，保持与真实菜单执行同一分派链。
+/// Simulated command routing after clicking on the `OverlayStack` menu item. This ensures that the same routing chain is used as in the actual menu execution.
 fn dispatch_context_command(
     vcx: &mut VisualTestContext,
     workbench: &Entity<Workbench>,
@@ -252,7 +260,7 @@ fn dispatch_context_command(
     })
 }
 
-/// 模拟点击 `OverlayStack` 粘贴项后的命令路由，复用统一命令分派助手。
+/// Simulate the command routing after pasting `OverlayStack`, and reuse the unified command distribution assistant.
 fn dispatch_context_paste(
     vcx: &mut VisualTestContext,
     workbench: &Entity<Workbench>,
@@ -260,7 +268,7 @@ fn dispatch_context_paste(
     dispatch_context_command(vcx, workbench, "paste")
 }
 
-/// 读取当前上下文菜单条目快照，供验证普通右键无新增项与链接项本地化/命令。
+/// Read the snapshot of the current context menu items to verify that there are no new items or linked items added by right-clicking, as well as to check the localization of commands.
 fn context_menu_item(
     vcx: &mut VisualTestContext,
     workbench: &Entity<Workbench>,
@@ -276,7 +284,7 @@ fn context_menu_item(
     })
 }
 
-/// 返回当前上下文菜单项数，用于确认普通右键没有额外增加菜单项目。
+/// Returns the number of menu items in the current context menu. This is useful to ensure that there are no additional menu items added due to right-click operations.
 fn context_menu_item_count(vcx: &mut VisualTestContext, workbench: &Entity<Workbench>) -> usize {
     vcx.read(|cx| match workbench.read(cx).overlays().transient() {
         Some(TransientOverlayState::ContextMenu(menu)) => menu.items.len(),
@@ -284,7 +292,7 @@ fn context_menu_item_count(vcx: &mut VisualTestContext, workbench: &Entity<Workb
     })
 }
 
-/// 记录并取出视图发出的本地链接打开事件，验证路径与锚点复用既有解析结果。
+/// Record and retrieve the local link generated by the view, and verify that the path and anchor reuse the existing parsing results.
 fn take_open_local_links(
     captured: &Arc<Mutex<Vec<PaneItemEvent>>>,
 ) -> Vec<(std::path::PathBuf, Option<String>)> {
@@ -301,12 +309,12 @@ fn take_open_local_links(
         .collect()
 }
 
-/// 清理事件快照，避免上一次打开链接或取消操作干扰后续断言。
+/// Clean up the snapshot to prevent interference from previous operations when opening or canceling links, which could affect subsequent assertions.
 fn clear_captured_events(captured: &Arc<Mutex<Vec<PaneItemEvent>>>) {
     captured.lock().expect("lock captured events").clear();
 }
 
-/// 经视图浮层协议关闭当前瞬态菜单，避免全屏浮层拦截下一次右键命中。
+/// Close the current transient menu through the overlay protocol, to prevent the overlay from blocking the next right-click event when it is in full screen mode.
 fn dismiss_context_menu(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>) {
     vcx.update(|window, cx| {
         view.update(cx, |view, cx| view.dismiss_transient_overlay(window, cx));
@@ -318,7 +326,7 @@ fn dismiss_context_menu(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>
     vcx.run_until_parked();
 }
 
-/// 验证非活动块右键按真实偏移写入、选区内保留原选区、选区外清除并折叠到命中位置。
+/// Verify that non-active blocks are written with real offset when right-clicked, retain the original selection within the selection area, clear those outside the selection area, and fold them into the hit position.
 #[gpui::test]
 fn right_click_targets_hit_block_offset_and_preserves_selection(cx: &mut TestAppContext) {
     let (_dir, workbench, view, vcx) =
@@ -354,7 +362,7 @@ fn right_click_targets_hit_block_offset_and_preserves_selection(cx: &mut TestApp
     });
     dismiss_context_menu(vcx, &view);
 
-    // 选区内右键保留原选区，粘贴仍替换原选中文字。
+    // Right-click on the selection to keep the original selection intact. The paste operation will still replace the selected text.
     let blocks = visible_blocks(vcx, &view);
     vcx.update(|window, cx| {
         blocks[0].update(cx, |blk, cx| {
@@ -390,7 +398,7 @@ fn right_click_targets_hit_block_offset_and_preserves_selection(cx: &mut TestApp
     });
     dismiss_context_menu(vcx, &view);
 
-    // 选区外右键按命中块与偏移折叠光标，旧选区被清除。
+    // When right-clicking outside the selection, the block and offset are folded together. The old selection is cleared.
     let blocks = visible_blocks(vcx, &view);
     let hit = point_at_clean_offset(&blocks[2], 2, &view, vcx);
     right_click_at(vcx, &view, hit);
@@ -413,7 +421,7 @@ fn right_click_targets_hit_block_offset_and_preserves_selection(cx: &mut TestApp
     });
 }
 
-/// 验证空白区右键与菜单打开后修订变化的目标都被拒绝，绝不回退写入活动块或首块。
+/// After verifying that the changes made to the blank area are rejected by right-clicking on the menu, there will be no fallback to the active block or the first block.
 #[gpui::test]
 fn right_click_blank_and_stale_target_never_paste(cx: &mut TestAppContext) {
     let (_dir, workbench, view, vcx) =
@@ -479,7 +487,7 @@ fn right_click_blank_and_stale_target_never_paste(cx: &mut TestAppContext) {
     });
 }
 
-/// 验证 Preview 只读与 IME 组合中的右键不改选区、不打断输入，粘贴明确拒绝。
+/// Verify that in the combination of "Preview" and "Read-Only" mode, right-clicking does not change the selection, nor does it interrupt the input process. Paste clearly refuses to be used in this scenario.
 #[gpui::test]
 fn right_click_read_only_and_ime_are_safe(cx: &mut TestAppContext) {
     let (_dir, workbench, view, vcx) =
@@ -562,7 +570,7 @@ fn right_click_read_only_and_ime_are_safe(cx: &mut TestAppContext) {
     });
 }
 
-/// 验证表格单元格与代码块右键各自命中真实实体和偏移，不会串写到相邻段落。
+/// Verify that the table cells and code blocks right-clicked each hit the actual entities and offsets correctly, and that there is no overlapping between adjacent paragraphs.
 #[gpui::test]
 fn right_click_targets_table_cells_and_code_blocks(cx: &mut TestAppContext) {
     let source =

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! GFM 表格语法解析、粘贴片段解析与规范化 Markdown 序列化。
+//! GFM table syntax parsing, paste-fragment parsing, and normalized Markdown serialization.
 
 use gmark_markdown::{
     BlockKind as MarkdownBlockKind, TableAlignment as TableColumnAlignment, parse_markdown,

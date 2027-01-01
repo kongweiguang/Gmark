@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 轻量逻辑根记录与按需实体物化。
+//! Lightweight logical root records with on-demand entity materialization.
 //!
-//! 设计约束：
-//! - 虚拟模式只保留不可变投影与稳定范围作为逻辑真相，重型 `Entity<Block>`、表格单元格与
-//!   事件订阅只在视口及有限缓冲内创建；离屏根释放后仍可凭投影与源码范围无损重建；
-//! - 所有访问逻辑根的 API 都按持久区域树 O(log 区域数) 定位，不复制未加载区正文；
-//! - 未加载区不能参与覆盖写入：整文序列化只从权威快照切片或已编辑实体按原规则拼接。
+//! Design constraints:
+//! - Virtual mode keeps only the immutable projection and stable ranges as the logical truth; heavy `Entity<Block>`, table cells, and
+//!   event subscriptions are created only inside the viewport plus a bounded buffer; released off-screen roots can still be losslessly rebuilt from projection and source ranges;
+//! - All APIs accessing logical roots locate through the persistent region tree in O(log region count) without copying unloaded-region text;
+//! - Unloaded regions must not participate in overwrite writes: whole-document serialization only slices the authoritative snapshot or concatenates already-edited entities per the original rules.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -20,14 +20,14 @@ use crate::projection::{PreparedBlockNode, PreparedProjection};
 
 use super::DocumentTree;
 
-/// 将稳定块 UUID 映射为虚拟行计划内的稳定 u64 键；不依赖临时 GPUI EntityId。
+/// Maps a stable block UUID to a stable u64 key inside the virtual line plan; does not depend on transient GPUI EntityIds.
 pub(crate) fn virtual_row_key(record_id: u128) -> u64 {
     let low = record_id as u64;
     let high = (record_id >> 64) as u64;
     (low ^ high.rotate_left(29)).max(1)
 }
 
-/// 由父块稳定身份与子序号确定派生子块身份；重复物化/局部重扫后保持同一逻辑块身份。
+/// Derives a child block identity from the parent block's stable identity and child ordinal; repeated materialization or partial rescan keeps the same logical block identity.
 pub(crate) fn derived_child_block_id(parent: Uuid, ordinal: usize) -> Uuid {
     let mixed = parent.as_u128().rotate_left(17)
         ^ (ordinal as u128)
@@ -36,7 +36,7 @@ pub(crate) fn derived_child_block_id(parent: Uuid, ordinal: usize) -> Uuid {
     Uuid::from_u128(mixed.max(1))
 }
 
-/// 递归把确定性稳定身份写入根块及子节点，使按需物化与逻辑元数据始终一一对应。
+/// Recursively writes deterministic stable identities into the root block and its descendants, so on-demand materialization and logical metadata always correspond one-to-one.
 pub(crate) fn assign_virtual_node_ids(node: &mut PreparedBlockNode, root_id: Uuid) {
     node.record.id = root_id;
     assign_child_node_ids(node);
@@ -50,8 +50,8 @@ fn assign_child_node_ids(parent: &mut PreparedBlockNode) {
     }
 }
 
-/// 为虚拟表格单元格派生稳定记录身份；预约物化、脚注引用与编辑回写必须使用同一身份，
-/// 避免表格切片延迟创建后脚注发生位置或跳转目标漂移。
+/// Derives stable record identities for virtual table cells; reservation materialization, footnote references, and edit write-back must use the same identity,
+/// otherwise footnote positions or jump targets drift once the table slice is lazily created.
 pub(crate) fn virtual_table_cell_id(
     table_id: Uuid,
     position: crate::markdown::table::TableCellPosition,
@@ -64,7 +64,7 @@ pub(crate) fn virtual_table_cell_id(
     derived_child_block_id(table_id, ordinal)
 }
 
-/// 逻辑根块参与虚拟行计划的轻量元数据；不持有 GPUI 实体或源码文本。
+/// Lightweight metadata for a logical root block participating in the virtual line plan; holds no GPUI entity or source text.
 #[derive(Clone, Debug)]
 pub struct VirtualBlockMeta {
     pub record_id: Uuid,
@@ -81,9 +81,9 @@ pub struct VirtualBlockMeta {
     pub visible_quote_group_anchor: Option<Uuid>,
     pub table_body_rows: usize,
     pub code_line_count: usize,
-    /// 仅标题与 Callout 携带的折叠键文本，避免为普通块分配正文副本。
+    /// Folding key text carried only by headings and Callouts, avoiding body text copies for ordinary blocks.
     pub fold_text: Option<String>,
-    /// 根块所属区域起始行号；供行计划在重排后按源码位置映射。
+    /// Start line number of the region owning this root block; lets the line plan map by source position after reflow.
     pub source_line: u64,
     pub source_byte_start: u64,
     pub root_entity_id: Option<EntityId>,
@@ -109,7 +109,7 @@ pub(crate) struct VirtualTreeState {
 }
 
 impl VirtualTreeState {
-    /// 建立逻辑视图只保存不可变投影；首帧是否物化由调用方窗口控制。
+    /// Building the logical view stores only the immutable projection; whether the first frame materializes is controlled by the caller's window.
     pub(crate) fn new(projection: Arc<PreparedProjection>) -> Self {
         let synthetic_empty = projection.root_count() == 0;
         Self {
@@ -120,7 +120,7 @@ impl VirtualTreeState {
         }
     }
 
-    /// 空文档保留一个可编辑空段落代理，与完整安装路径语义一致。
+    /// An empty document keeps one editable empty paragraph proxy, consistent with the semantics of the full install path.
     pub(crate) fn logical_root_count(&self) -> usize {
         if self.synthetic_empty {
             1
@@ -131,7 +131,7 @@ impl VirtualTreeState {
 }
 
 impl DocumentTree {
-    /// 进入虚拟模式：清空旧实体/订阅引用与源码绑定，仅保存逻辑投影，等待按窗口物化。
+    /// Entering virtual mode: clears old entity/subscription references and source bindings, keeps only the logical projection, and waits for window-based materialization.
     pub(crate) fn begin_virtual_projection(&mut self, projection: Arc<PreparedProjection>) {
         self.roots.clear();
         self.snapshot.clear();
@@ -141,7 +141,7 @@ impl DocumentTree {
         self.live_metadata_rebuilt = false;
     }
 
-    /// 本地增量提交只替换投影指针，不重建已物化窗口；后续释放后重建从最新投影读取。
+    /// Local incremental commits only swap the projection pointer without rebuilding the materialized window; later release-and-rebuild reads from the latest projection.
     pub(crate) fn set_virtual_projection(&mut self, projection: Arc<PreparedProjection>) {
         if let Some(state) = self.virtual_state.as_mut() {
             state.synthetic_empty = projection.root_count() == 0;
@@ -149,7 +149,7 @@ impl DocumentTree {
         }
     }
 
-    /// 返回当前树是否处于轻量逻辑根按需物化模式。
+    /// Returns whether the tree is currently in lightweight logical-root on-demand materialization mode.
     pub fn is_virtual(&self) -> bool {
         self.virtual_state.is_some()
     }
@@ -166,7 +166,7 @@ impl DocumentTree {
             .map_or(self.roots.len(), VirtualTreeState::logical_root_count)
     }
 
-    /// 返回逻辑根稳定 UUID：已物化根读取快照身份，未加载根读取投影节点，避免为了定位创建实体。
+    /// Returns the logical root's stable UUID: materialized roots read the snapshot identity, unloaded roots read the projection node, avoiding entity creation just for location.
     pub(crate) fn logical_root_record_id(&self, ordinal: usize) -> Option<Uuid> {
         let state = self.virtual_state.as_ref()?;
         if let Some(entity) = state.materialized.get(&ordinal) {
@@ -215,12 +215,12 @@ impl DocumentTree {
             .unwrap_or_default()
     }
 
-    /// 供视图与回归测试核对已物化逻辑根集合，避免测试为了计数触发实体创建。
+    /// Lets views and regression tests verify the materialized logical root set without triggering entity creation just for counting.
     pub fn virtual_materialized_root_indices(&self) -> Vec<usize> {
         self.virtual_materialized_ordinals()
     }
 
-    /// 挂载一个按需物化的根实体并重建有限窗口的可见快照，不触碰全量逻辑根。
+    /// Mounts one on-demand materialized root entity and rebuilds the bounded-window visible snapshot without touching the full logical roots.
     pub(crate) fn install_virtual_materialized_entity(
         &mut self,
         ordinal: usize,
@@ -234,8 +234,8 @@ impl DocumentTree {
         self.refresh_virtual_materialized_snapshot(cx);
     }
 
-    /// 释放窗口外且未固定的根实体，返回被释放的根实体 ID 供调用方清理订阅与表格单元格。
-    /// 批量挂载实体后只重建一次有限窗口快照，供结构命令触发时的显式完整转树避免 O(N²)。
+    /// Releases root entities outside the window that are not pinned, returning the released root entity IDs so the caller can clean up subscriptions and table cells.
+    /// Rebuilds the bounded-window snapshot only once after batch mounting, so the explicit full-tree conversion triggered by structural commands avoids O(N²).
     pub(crate) fn install_virtual_materialized_entities_batch(
         &mut self,
         entries: Vec<(usize, Entity<Block>)>,
@@ -250,7 +250,7 @@ impl DocumentTree {
         self.refresh_virtual_materialized_snapshot(cx);
     }
 
-    /// 全部逻辑根已物化后退出虚拟模式，恢复完整现有树供原有结构命令继续执行。
+    /// Once all logical roots are materialized, exits virtual mode and restores the complete existing tree so original structural commands keep working.
     pub(crate) fn exit_virtual_to_legacy_full(&mut self, cx: &mut App) -> bool {
         let Some(state) = self.virtual_state.as_ref() else {
             return true;
@@ -305,7 +305,7 @@ impl DocumentTree {
         self.rebuild_materialized_snapshot_preserving_live(roots, cx);
     }
 
-    /// 按逻辑根与节点轻量记录生成行计划元数据，不创建实体、不复制正文。
+    /// Generates line plan metadata from logical roots and lightweight node records without creating entities or copying body text.
     pub fn virtual_visible_block_metas(&self, limit: Option<usize>) -> Vec<VirtualBlockMeta> {
         let Some(state) = self.virtual_state.as_ref() else {
             return Vec::new();
@@ -466,7 +466,7 @@ impl DocumentTree {
                 } else {
                     parent_ctx.list_heading_anchor
                 };
-                // 仅遍历行内片段统计空文本与代码行数，避免为每个逻辑块分配可见文本副本。
+                // Only walks inline fragments to count empty text and code lines, avoiding a visible text copy per logical block.
                 let is_empty_paragraph = kind == BlockKind::Paragraph
                     && node.children.is_empty()
                     && inline_tree_is_empty(&record.title);
@@ -516,7 +516,7 @@ impl DocumentTree {
                     callout_depth,
                     quote_depth,
                 };
-                // 栈后进先出，逆序压入子块以保持文档顺序。
+                // The stack is LIFO, so children are pushed in reverse order to preserve document order.
                 for (child_index, child) in node.children.iter().enumerate().rev() {
                     stack.push((
                         child,
@@ -532,7 +532,7 @@ impl DocumentTree {
         out
     }
 
-    /// 在指定逻辑根内按稳定记录身份定位轻量节点；子块身份沿用同一派生规则。
+    /// Locates a lightweight node by stable record identity inside the given logical root; child block identities follow the same derivation rule.
     fn virtual_node_for_record(
         &self,
         ordinal: usize,
@@ -561,7 +561,7 @@ impl DocumentTree {
         find(&node, record_id).cloned()
     }
 
-    /// 返回未物化逻辑块的纯文本（与 `Block::selectable_clean_text` 对齐），供跨屏选择复制。
+    /// Returns the plain text of an unmaterialized logical block (aligned with `Block::selectable_clean_text`), for cross-screen selection copying.
     pub(crate) fn virtual_block_visible_text(
         &self,
         ordinal: usize,
@@ -571,8 +571,8 @@ impl DocumentTree {
             .map(|node| node.record.title.visible_text())
     }
 
-    /// 返回未物化逻辑块的权威 Markdown 片段：根级直接读不可变快照范围，子块按语义序列化，
-    /// 避免复制/导出为了未加载区创建整棵实体。
+    /// Returns the authoritative Markdown fragment of an unmaterialized logical block: root level reads the immutable snapshot range directly, child blocks serialize semantically,
+    /// so copying/exporting does not create the entire entity tree for unloaded regions.
     pub(crate) fn virtual_block_markdown(&self, ordinal: usize, record_id: Uuid) -> Option<String> {
         let state = self.virtual_state.as_ref()?;
         let root_id = self
@@ -587,8 +587,8 @@ impl DocumentTree {
             return Some(text);
         }
         let node = self.virtual_node_for_record(ordinal, record_id)?;
-        // 解析节点携带原文档绝对行范围：复杂嵌套子块优先按范围读快照原文，
-        // 避免手工格式化丢失子节点、标记或原始缩进。
+        // Parsed nodes carry absolute line ranges in the original document: complex nested child blocks prefer reading the snapshot text by range,
+        // avoiding manual formatting that loses child nodes, markers, or original indentation.
         if let Some(lines) = state.projection.node_absolute_source_lines(ordinal, &node)
             && let Some(source) = state.projection.source_text_for_lines(ordinal, lines)
         {
@@ -619,8 +619,8 @@ impl DocumentTree {
         })
     }
 
-    /// 为无障碍快照按文档顺序提取最多 `limit` 个逻辑块的种类与可见文本，
-    /// 不创建离屏实体，也不复制整篇正文；折叠键与序号由调用方按原规则补齐。
+    /// Extracts the kind and visible text of at most `limit` logical blocks in document order for the accessibility snapshot,
+    /// without creating off-screen entities or copying the whole document; folding keys and ordinals are filled in by the caller per the original rules.
     pub(crate) fn virtual_accessible_blocks(&self, limit: usize) -> Vec<(BlockKind, String)> {
         let Some(state) = self.virtual_state.as_ref() else {
             return Vec::new();
@@ -666,8 +666,8 @@ impl DocumentTree {
         out
     }
 
-    /// 虚拟模式下按逻辑根顺序重建整文：已物化根序列化实体，未加载根从不可变快照按范围读取；
-    /// 根与根之间以及文首/文尾的空白严格取快照原始字节，保证末尾空行、空白分隔和 Unicode 多行不丢字节。
+    /// Rebuilds the full document in logical root order under virtual mode: materialized roots serialize their entities, unloaded roots read from the immutable snapshot by range;
+    /// whitespace between roots and at document start/end strictly takes the snapshot's original bytes, so trailing blank lines, blank separators, and Unicode multi-line text lose no bytes.
     pub(crate) fn virtual_markdown_text(state: &VirtualTreeState, cx: &App) -> String {
         let snapshot = state.projection.snapshot();
         if state.synthetic_empty {
@@ -719,7 +719,7 @@ impl DocumentTree {
                     );
                     serialized = lines.join("\n");
                 }
-                // 多根列表的末尾项范围可能吞入尾部空行；未编辑物化根仍要保留这些原始字节。
+                // The end item of a multi-root list may have a range that swallows trailing blank lines; unedited materialized roots must still preserve those original bytes.
                 if let Ok(source) =
                     snapshot.text_for_range(range.start as usize..range.end as usize)
                 {
@@ -748,21 +748,21 @@ impl DocumentTree {
     }
 }
 
-/// 提取根块范围尾部以换行结尾的空白分隔后缀，防止物化根的规范化序列化吞掉末尾空行。
+/// Extracts the trailing newline-terminated blank separator suffix of a root block range, preventing canonical serialization of materialized roots from swallowing trailing blank lines.
 fn trailing_blank_line_suffix(source: &str) -> Option<&str> {
     let trimmed = source.trim_end_matches(['\r', '\n', ' ', '\t']);
     let suffix = source.get(trimmed.len()..)?;
     (!suffix.is_empty() && suffix.contains('\n')).then_some(suffix)
 }
 
-/// 只读遍历行内片段判断是否无可见文本，避免为整树元数据构造临时 String。
+/// Read-only walk of inline fragments to decide whether there is no visible text, avoiding temporary String construction for whole-tree metadata.
 fn inline_tree_is_empty(tree: &crate::markdown::inline::InlineTextTree) -> bool {
     tree.fragments
         .iter()
         .all(|fragment| fragment.text.is_empty())
 }
 
-/// 统计代码块可见硬行数而不创建整段文本副本；空代码块按 1 行计入切片规划。
+/// Counts visible hard lines of a code block without creating a copy of the whole text; empty code blocks count as 1 line in slice planning.
 fn inline_tree_line_count(tree: &crate::markdown::inline::InlineTextTree) -> usize {
     let mut total_len = 0usize;
     let mut newlines = 0usize;

@@ -1,9 +1,11 @@
 // @author kongweiguang
 
-//! 持久分块区域树：只保存每区域的累计行数与字节步长，避免编辑后逐项平移后缀。
+//! Persistent block-based tree structure: Only stores the total number of rows and the byte step size for each region. This prevents the need to edit each item individually and move the suffix accordingly.
 //!
-//! 叶子块最多 64 个区域，内部使用 AVL 平衡二叉树；替换局部区间只复制树路径与
-//! 边界块，未变前缀/后缀共用旧 `Arc` 节点。区域绝对范围在遍历时按累计和还原。
+//! There are a maximum of 64 regions in each leaf block. AVL balanced binary trees are used
+//! internally. When replacing a local interval, only the tree path and the boundary block are
+//! copied. The unchanged prefixes/suffixes share the old `Arc` nodes. The absolute range of each
+//! region is restored based on the cumulative sum during traversal.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -12,19 +14,19 @@ use super::{PreparedBlockNode, ProjectionRegion, ProjectionRegionKind};
 
 pub(crate) const LEAF_CAPACITY: usize = 64;
 
-/// 单个顶层区域的持久摘要；字节步长包含该区域之后的换行，便于直接做前缀和。
+/// A persistent summary of a single top-level region; the byte step includes the line wrap after this region, making it convenient for direct prefixing.
 #[derive(Clone)]
 pub(crate) struct RegionEntry {
     pub(crate) kind: ProjectionRegionKind,
     pub(crate) line_count: usize,
     pub(crate) bytes_len: usize,
-    /// 本区域产生的顶层根块数；用于 O(log 区域数) 按根序号定位而不物化全部根。
+    /// The number of top-level root blocks generated in this region; used for locating by root sequence number in O(log number of regions), without materializing all roots.
     pub(crate) root_count: usize,
     pub(crate) forward_dependency: bool,
     pub(crate) node: Option<Arc<[PreparedBlockNode]>>,
 }
 
-/// 单个区域产生的根块数量：空区域为 0，否则按节点数或回退单根计算。
+/// Number of root blocks generated in a single region: 0 for empty regions; otherwise, calculated based on the number of nodes or the number of fallback roots.
 fn produced_roots(kind: ProjectionRegionKind, node: Option<&Arc<[PreparedBlockNode]>>) -> usize {
     match node {
         Some(nodes) => nodes.len(),
@@ -33,7 +35,7 @@ fn produced_roots(kind: ProjectionRegionKind, node: Option<&Arc<[PreparedBlockNo
 }
 
 impl RegionEntry {
-    /// 从绝对区域范围折叠出与位置无关的步长摘要，并保留可共享的节点切片。
+    /// Extract the step size summary that is independent of position from the absolute region range, while retaining the shared node slices.
     pub(crate) fn from_region(
         region: &ProjectionRegion,
         node: Option<Arc<[PreparedBlockNode]>>,
@@ -66,8 +68,10 @@ impl RegionEntry {
         self.bytes_len.saturating_add(1)
     }
 
-    /// 判断区域是否可能产出大纲标题节点；仅标题区域与少数需解析子块的容器保守计入，
-    /// 让大纲按需构建时可跳过纯段落/空白子树而不遍历整篇逻辑根。
+    /// Determine whether the area can produce an outline heading node; only headings and a few
+    /// containers requiring parsing are conservatively included. This allows the outline to be
+    /// constructed as needed, skipping pure paragraphs/blank subtrees without traversing the entire
+    /// logical root.
     pub(crate) fn is_outline_candidate(&self) -> bool {
         matches!(
             self.kind,
@@ -183,7 +187,7 @@ fn make_branch(left: Arc<TreeNode>, right: Arc<TreeNode>, work: &mut TreeWork) -
     }))
 }
 
-/// 维持 AVL 高度约束的分支重平衡；只重建路径上的节点。
+/// Rebalancing of branches that still adhere to the AVL height constraint; only the nodes along the path are rebuilt.
 fn balance(left: Arc<TreeNode>, right: Arc<TreeNode>, work: &mut TreeWork) -> Arc<TreeNode> {
     let left_height = left.height();
     let right_height = right.height();
@@ -223,7 +227,7 @@ fn balance(left: Arc<TreeNode>, right: Arc<TreeNode>, work: &mut TreeWork) -> Ar
     make_branch(left, right, work)
 }
 
-/// 连接两棵树；高度差较大时沿较长一侧下降，保证结果仍为 AVL 树。
+/// Connect the two trees together. When there is a significant height difference between them, descend along the side with the greater length, ensuring that the resulting structure remains an AVL tree.
 fn join(
     left: Option<Arc<TreeNode>>,
     right: Option<Arc<TreeNode>>,
@@ -358,7 +362,7 @@ fn pop_leftmost_leaf(
     }
 }
 
-/// 用局部的 `replacements` 替换 `start..end` 区域区间，前缀/后缀子树保持共享。
+/// The `start..end` area has been replaced with a local `replacements` one. The prefix/suffix subtrees remain shared between both versions.
 pub(crate) fn replace_range(
     root: Option<&Arc<TreeNode>>,
     start: usize,
@@ -389,7 +393,7 @@ pub(crate) fn replace_range(
     join(merged, suffix_rest, work)
 }
 
-/// 空文档仍保留一个 Blank 区域的退化树，保证所有访问路径都有至少一个区域。
+/// The empty document still retains a degenerate tree with a "Blank" region, ensuring that there is at least one region for every access path.
 pub(crate) fn blank_tree() -> Arc<TreeNode> {
     let entries = vec![RegionEntry {
         kind: ProjectionRegionKind::Blank,
@@ -403,12 +407,12 @@ pub(crate) fn blank_tree() -> Arc<TreeNode> {
     Arc::new(TreeNode::Leaf(TreeLeaf { entries, metrics }))
 }
 
-/// 从完整区域序列构造持久树；只在完整解析回退时使用。
+/// Construct a persistent tree from the complete region sequence; used only when performing fallback for complete parsing.
 pub(crate) fn from_entries(entries: Vec<RegionEntry>, work: &mut TreeWork) -> Arc<TreeNode> {
     build_chunks(entries, work).unwrap_or_else(blank_tree)
 }
 
-/// 按区域序号前缀和定位起点，供局部迭代器从中间直接开始。
+/// Based on the region number prefix, it determines the starting point for local iterators to begin their operations directly from that location.
 pub(crate) fn position_for_index(root: &TreeNode, index: usize) -> (usize, usize) {
     let mut node = root;
     let mut remaining = index;
@@ -444,7 +448,7 @@ pub(crate) struct EntryLookup<'a> {
     pub(crate) entry: &'a RegionEntry,
 }
 
-/// 按顶层根块序号定位的结果；包含区域与区域内的局部根序号，不复制正文。
+/// The result of locating based on the serial number of the top-level root block. It includes the region ID and the local root serial numbers within that region. The text itself is not copied.
 pub(crate) struct RootLookup<'a> {
     pub(crate) index: usize,
     pub(crate) region: ProjectionRegion,
@@ -452,7 +456,7 @@ pub(crate) struct RootLookup<'a> {
     pub(crate) local_ordinal: usize,
 }
 
-/// 按累计根块数定位顶层根，复杂度随持久树高度 O(log 区域数)。
+/// Locate the top-level root block based on the total number of root blocks. The complexity increases with the height of the persistent tree: O(log number of regions).
 pub(crate) fn lookup_root<'a>(
     node: &'a TreeNode,
     base_index: usize,
@@ -505,7 +509,7 @@ pub(crate) fn lookup_root<'a>(
     }
 }
 
-/// 按区域序号访问。
+/// Access by region number.
 pub(crate) fn lookup_index<'a>(
     node: &'a TreeNode,
     base_index: usize,
@@ -555,7 +559,7 @@ pub(crate) fn lookup_index<'a>(
     }
 }
 
-/// 按 0-based 行号定位所属区域。
+/// Use the zero-based line numbers to locate the desired area.
 pub(crate) fn lookup_line<'a>(
     node: &'a TreeNode,
     base_index: usize,
@@ -605,7 +609,7 @@ pub(crate) fn lookup_line<'a>(
     }
 }
 
-/// 按 UTF-8 字节偏移定位第一个满足 `bytes.end >= offset` 的区域。
+/// Locate the first region that satisfies `bytes.end >= offset` based on the UTF-8 byte offset.
 pub(crate) fn lookup_byte<'a>(
     node: &'a TreeNode,
     base_index: usize,
@@ -657,8 +661,10 @@ pub(crate) fn lookup_byte<'a>(
     }
 }
 
-/// 按文档顺序访问可能产出大纲标题的区域条目，并按持久树累计量带出首个根序号。
-/// 只下钻 `outline_candidates > 0` 的分支，纯段落十万行文档可在根节点 O(1) 跳过。
+/// Access the entries corresponding to the headings in the outline according to the document order,
+/// and retrieve the first root index based on the cumulative quantity of the persistent tree. Only
+/// branches under `outline_candidates > 0` are drilled down into; documents with tens of thousands
+/// of paragraphs can be skipped at the root node O(1).
 pub(crate) fn visit_outline_candidates<'a>(
     node: &'a TreeNode,
     base_index: usize,
@@ -711,7 +717,7 @@ pub(crate) fn visit_outline_candidates<'a>(
     }
 }
 
-/// 查找首个带前向依赖的区域序号，用于在增量更新前判断旧前缀是否仍安全。
+/// Find the serial number of the first region with forward dependencies, which is used to determine whether the old prefix is still safe before incremental updates.
 pub(crate) fn first_forward_dependency(node: &TreeNode) -> Option<usize> {
     let metrics = node.metrics();
     if !metrics.has_forward_dependency {
@@ -733,7 +739,7 @@ pub(crate) fn first_forward_dependency(node: &TreeNode) -> Option<usize> {
     }
 }
 
-/// 引用迭代器框架；仅按需展开当前目标子树，支持局部范围停止。
+/// Reference the iterator framework; only expand the current target subtree when necessary, with support for local range stopping.
 enum IterFrame<'a> {
     Node(&'a TreeNode),
     Leaf(&'a TreeLeaf, usize),

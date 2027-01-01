@@ -340,7 +340,7 @@ pub(crate) fn dedent_lines(lines: &[String], columns: usize) -> Vec<String> {
         .collect()
 }
 
-/// 保留有序标记的数值供新列表段使用，避免代码块或空行之后一律从 1 开始。
+/// Retain the values of the ordered markers for use in new list segments, to avoid starting from 1 after code blocks or empty lines.
 pub(crate) fn parse_list_marker(line: &str) -> Option<ListMarker> {
     let (indent_columns, indent_bytes) = leading_indent_columns_and_bytes(line);
     let rest = &line[indent_bytes..];

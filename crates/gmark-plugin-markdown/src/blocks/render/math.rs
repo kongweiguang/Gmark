@@ -25,7 +25,7 @@ fn effective_math_palette_width(viewport: Size<Pixels>) -> f32 {
 }
 
 fn math_palette_panel_height(is_inline: bool) -> f32 {
-    // 4 分类 Tab 固定 2 行符号网格，切换 Tab 高度严格恒定零跳动；行内浮层额外包含放大版 2D 舞台。
+    // The 4th tab fixes a 2-row symbol grid. When switching tabs, the height must remain strictly constant without any fluctuations. The inline overlay additionally includes an enlarged 2D stage.
     if is_inline { 296.0 } else { 212.0 }
 }
 
@@ -423,7 +423,7 @@ impl Block {
         }
     }
 
-    /// 渲染混合行内段落中的行内公式片段，同步记录几何边界并在选中时绘制选区高亮。
+    /// Render the inline formula segments in the inline paragraphs, simultaneously record the geometric boundaries, and highlight the selection when it is selected.
     pub(super) fn render_inline_math_segment(
         &self,
         math: &crate::markdown::inline::InlineMath,

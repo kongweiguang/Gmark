@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 块标题行内属性继承、标题替换事务与可见范围编辑入口。
+//! Inline heading properties inheritance, heading replacement transactions, and editing interfaces for visible range.
 
 use std::ops::Range;
 
@@ -10,7 +10,7 @@ use super::*;
 use crate::blocks::state::{BlockEvent, BlockKind};
 use crate::markdown::inline::{InlineFragment, InlineInsertionAttributes, InlineTextTree};
 
-/// 块标题替换事务携带的选区、IME 预编辑标记与闭合亲和度选项。
+/// The block heading replacement process carries over the selection, IME pre-editing markers, and closure affinity options.
 #[derive(Clone, Debug, Default)]
 pub struct TitleEditOptions {
     pub marked_range_clean: Option<Range<usize>>,
@@ -18,8 +18,9 @@ pub struct TitleEditOptions {
     pub selected_range_reversed: Option<bool>,
     pub caret_may_have_closed_span: bool,
     pub caret_before_existing_closer: bool,
-    /// 本次编辑是否在正文前缀（偏移 0）实际插入了文本；仅用于标题列表化快捷转换，
-    /// 避免无关位置编辑或既有字面量被重新解释。
+    /// Does this edit actually insert text at the heading prefix (offset 0)? It is used only for
+    /// quick conversion of heading lists, to avoid editing in irrelevant positions or
+    /// reinterpreting existing literals.
     pub prefix_edit_at_start: bool,
 }
 
@@ -193,11 +194,13 @@ impl Block {
                 .code
     }
 
-    /// Apply a new title to the block, running shortcut detection and
-    /// updating the render cache, cursor, and selection state.  Emits
-    /// [`BlockEvent::Changed`] if the kind or title actually changed.
-    /// 标记被解析吸收时需要重建投影，但原有闭合符仍在光标右侧时必须留在样式内。
-    /// 只读在真正改动 title 前再次校验，阻止迟到浮层提交先污染投影再被上层拒绝。
+    /// Apply a new title to the block, perform shortcut detection, and update the render cache,
+    /// caret, and selection state. Emits [`BlockEvent::Changed`] if the kind or title actually
+    /// changes. Marked items need to be re-projected when parsing is completed, but they must
+    /// remain within the style if the original stop symbol still appears to the right of the caret.
+    /// Only read-only validation is performed before any actual changes to the title, to prevent
+    /// the overlay from being submitted prematurely, which could lead to it being rejected by the
+    /// upper layer.
     pub fn apply_title_edit(
         &mut self,
         next_title: InlineTextTree,
@@ -291,10 +294,11 @@ impl Block {
     /// When `mark_inserted_text` is true the inserted text becomes the IME
     /// marked range.
     ///
-    /// When the block is in editing-expansion mode (code spans show `` ` ``
-    /// delimiters), the `visible_range` is first mapped back to the original
-    /// tree's offset space.
-    /// 通过归一化映射识别光标右侧被吸收的已有标记，区分输入正文与输入闭合符。
+    /// When the block is in editing-expansion mode, the code spans show `` `
+    /// `` delimiters), the `visible_range` is first mapped back to the original tree's offset
+    /// space. By using normalized mapping, the existing markers absorbed on the right side of the
+    /// caret can be identified, allowing for a distinction between the input text and the input
+    /// closing symbol.
     pub fn replace_text_in_visible_range(
         &mut self,
         visible_range: Range<usize>,
@@ -390,9 +394,9 @@ impl Block {
             }
             literal.replace_range(visible_range.clone(), new_text);
             if BlockKind::parse_code_fence_opening(&literal).is_some() {
-                // 段首围栏在输入语言首字母时不能进入行内代码投影；否则 ```j
-                // 会被折叠为 `j`，Enter 再也无法识别代码块。这里保持字面文本，
-                // 直到 on_newline 原子地把整个前缀转换为 CodeBlock。
+                // Leading fences must not enter inline-code projection while typing the first language character; otherwise ```j
+                // collapses into `j` and Enter can no longer recognize a code block. Keep literal text here
+                // until on_newline atomically converts the prefix into a CodeBlock.
                 let inserted = visible_range.start..visible_range.start + new_text.len();
                 let selected_range = selected_range_relative.as_ref().map(|relative| {
                     visible_range.start + relative.start..visible_range.start + relative.end

@@ -1,15 +1,15 @@
 // @author kongweiguang
 
-//! 四模式底部滚动与 GPUI `List` 垂直内边距回归测试。
+//! Regression tests for bottom scrolling in all four modes and GPUI `List` vertical padding.
 //!
-//! 覆盖：
-//! - Live / Preview 模式下聚焦靠前块后滚至底部，离屏聚焦块不得绘入底部留白且末块完整可见；
-//! - GPUI `List` 在 `padding.top > 0` 且 `offset_in_item < padding.top` 时补齐前置项、无顶部断层，
-//!   且 `bounds_for_item` 与真实绘制坐标一致；
-//! - 矮窗口开启打字机模式（`padding.top + padding.bottom >= height`）时列表不白屏；
-//! - 虚拟化大文档（>= 256 根）滚至文末可达且未物化占位行不塌缩为 0px；
-//! - 非打字机模式小文档在末块按 Enter 新建块时自动揭示新末行；
-//! - Split 模式下任一侧滚至底部均收敛于底部且不发生回弹乒乓。
+//! Covers:
+//! - In Live / Preview mode, after focusing an early block and scrolling to the bottom, the off-screen focused block must not paint into the bottom padding and the last block must be fully visible;
+//! - GPUI `List` backfills preceding items with no top gap when `padding.top > 0` and `offset_in_item < padding.top`,
+//!   and `bounds_for_item` matches the real painted coordinates;
+//! - The list does not blank out in a short window with typewriter mode on (`padding.top + padding.bottom >= height`);
+//! - In a virtualized large document (>= 256 roots) the end of the document is reachable and unmaterialized placeholder rows do not collapse to 0px;
+//! - In a small non-typewriter document, pressing Enter in the last block auto-reveals the new last line;
+//! - In Split mode, scrolling either side to the bottom converges at the bottom without bounce ping-pong.
 
 use gmark_application::OpenEntryPoint;
 use gmark_document_core::FormatId;
@@ -33,7 +33,7 @@ mod gpui_list_contract;
 #[path = "scroll_bottom_all_modes/split_and_virtual.rs"]
 mod split_and_virtual;
 
-/// 初始化集成测试所需的最小全局状态。
+/// Initializes the minimal global state required by the integration tests.
 fn init_globals(cx: &mut App) {
     cx.set_global(ThemeManager::default());
     cx.set_global(I18nManager::default());
@@ -74,7 +74,7 @@ impl gpui::Render for RawListHost {
     }
 }
 
-/// 打开临时 Markdown 文档并切换到指定视图模式，供各回归子模块复用。
+/// Opens a temporary Markdown document and switches to the given view mode, shared by the regression submodules.
 fn open_markdown<'a>(
     content: &str,
     mode: MarkdownViewMode,
@@ -110,7 +110,7 @@ fn open_markdown<'a>(
     (dir, view, vcx)
 }
 
-/// 驱动指定数量的完整通知+绘制+后台任务收敛帧。
+/// Drives the given number of complete notify + draw + background-task convergence frames.
 fn render_frames(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>, frames: usize) {
     for _ in 0..frames {
         vcx.update(|window, cx| {
@@ -122,7 +122,7 @@ fn render_frames(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>, frame
     }
 }
 
-/// 精确复现 Live 模式截图：聚焦文档靠前块后滚至底部，离屏聚焦块不得侵入底部留白且末块完整可见。
+/// Precisely reproduces the Live-mode screenshot: after focusing an early block and scrolling to the bottom, the off-screen focused block must not intrude into the bottom padding and the last block must be fully visible.
 #[gpui::test]
 fn live_mode_offscreen_focused_block_does_not_paint_into_bottom_padding(cx: &mut TestAppContext) {
     let source = (0..40)
@@ -176,7 +176,7 @@ fn live_mode_offscreen_focused_block_does_not_paint_into_bottom_padding(cx: &mut
     });
 }
 
-/// Preview 模式聚焦某块后滚至底部，末块完整可见且离屏聚焦块不占用底部留白。
+/// In Preview mode, after focusing a block and scrolling to the bottom, the last block is fully visible and the off-screen focused block does not occupy the bottom padding.
 #[gpui::test]
 fn preview_mode_focused_block_scrolled_to_bottom_shows_last_block_cleanly(cx: &mut TestAppContext) {
     let source = (0..40)
@@ -236,7 +236,7 @@ fn preview_mode_focused_block_scrolled_to_bottom_shows_last_block_cleanly(cx: &m
     });
 }
 
-/// 虚拟化大文档（>= 256 根）滚至文末时未物化占位行不塌缩为 0px，末行可完整到达。
+/// In a virtualized large document (>= 256 roots) scrolled to the end, unmaterialized placeholder rows must not collapse to 0px and the last line is fully reachable.
 #[gpui::test]
 fn live_mode_virtualized_large_doc_tail_is_reachable(cx: &mut TestAppContext) {
     let source = (0..300)
@@ -287,7 +287,7 @@ fn live_mode_virtualized_large_doc_tail_is_reachable(cx: &mut TestAppContext) {
     });
 }
 
-/// 非打字机模式小文档在末块按 Enter 新建块时自动揭示新末行。
+/// In a small non-typewriter document, pressing Enter in the last block auto-reveals the new last line.
 #[gpui::test]
 fn live_mode_enter_at_bottom_reveals_new_block_without_typewriter(cx: &mut TestAppContext) {
     let source = (0..30)
@@ -341,7 +341,7 @@ fn live_mode_enter_at_bottom_reveals_new_block_without_typewriter(cx: &mut TestA
     });
 }
 
-/// P1-N1 回归：300 行围栏代码块在第 200 行编辑与 IME 组合时，不得跳回切片 0。
+/// P1-N1 regression: editing a 300-line fenced code block at line 200 and IME composition must not jump back to slice 0.
 #[gpui::test]
 fn live_mode_code_slice_edit_at_line_200_stays_on_later_slice(cx: &mut TestAppContext) {
     let mut source = String::from("```rust\n");
@@ -368,7 +368,7 @@ fn live_mode_code_slice_edit_at_line_200_stays_on_later_slice(cx: &mut TestAppCo
         );
     });
 
-    // 滚动到第 200 行所在切片（slice 1，覆盖 120..240）并将光标聚焦到第 200 行。
+    // Scroll to the slice containing line 200 (slice 1, covering 120..240) and focus the cursor on line 200.
     vcx.update(|window, cx| {
         window.activate_window();
         let slice_row = 1usize;
@@ -394,7 +394,7 @@ fn live_mode_code_slice_edit_at_line_200_stays_on_later_slice(cx: &mut TestAppCo
         "test must start scrolled into slice 1 (past slice 0): scroll_before={scroll_before}"
     );
 
-    // 1. 直接编辑第 200 行
+    // 1. Edit line 200 directly
     vcx.update(|_window, cx| {
         code_entity.update(cx, |b, cx| {
             let pos = b.cursor_offset();
@@ -423,7 +423,7 @@ fn live_mode_code_slice_edit_at_line_200_stays_on_later_slice(cx: &mut TestAppCo
         "editing line 200 must reveal the actual caret inside viewport: caret={caret_after_edit:?}, viewport={viewport_after_edit:?}"
     );
 
-    // 2. 在第 200 行进行 IME 组合更新与提交（此时光标已在视口内，不得再大幅跳动或回跳首切片）
+    // 2. Perform IME composition updates and commit on line 200 (the cursor is already in the viewport and must not jump far or bounce back to the first slice)
     vcx.update(|window, cx| {
         code_entity.update(cx, |b, cx| {
             b.replace_and_mark_text_compat(None, "注释", Some(0..2), window, cx);
@@ -451,8 +451,8 @@ fn live_mode_code_slice_edit_at_line_200_stays_on_later_slice(cx: &mut TestAppCo
     );
 }
 
-/// P1-W3-02 回归：Live 模式（非打字机）滚轮停在 `10..22` 后聚焦段落 11，
-/// 再经滚动条拖动至逻辑顶行 16 并输入，必须基于权威 `ListState::rendered_range()` 揭示段落 11。
+/// P1-W3-02 regression: in Live mode (non-typewriter), after the wheel rests at `10..22` and paragraph 11 is focused,
+/// dragging the scrollbar to logical top line 16 and typing must reveal paragraph 11 based on the authoritative `ListState::rendered_range()`.
 #[gpui::test]
 fn live_mode_scrollbar_drag_reveals_focused_paragraph_after_typing(cx: &mut TestAppContext) {
     let source = (0..40)
@@ -464,7 +464,7 @@ fn live_mode_scrollbar_drag_reveals_focused_paragraph_after_typing(cx: &mut Test
 
     let viewport = vcx.read(|cx| view.read(cx).rendered_viewport_bounds());
     let wheel_pos = gpui::point(viewport.center().x, viewport.center().y);
-    // 用真实滚轮把视口滚动至约第 10 行附近，触发 `ListState::scroll_handler`。
+    // Use the real wheel to scroll the viewport to around line 10, triggering `ListState::scroll_handler`.
     for _ in 0..40 {
         let top = vcx.read(|cx| {
             view.read(cx)
@@ -503,7 +503,7 @@ fn live_mode_scrollbar_drag_reveals_focused_paragraph_after_typing(cx: &mut Test
     });
     render_frames(vcx, &view, 2);
 
-    // 通过滚动条 API（不触发滚轮 `scroll_handler`）将逻辑顶行推至原聚焦行之后。
+    // Push the logical top line past the originally focused line through the scrollbar API (which does not trigger the wheel `scroll_handler`).
     let target_top = focus_ix + 5;
     vcx.update(|_, cx| {
         let state = view.read(cx).rendered_list_state().clone();
@@ -528,7 +528,7 @@ fn live_mode_scrollbar_drag_reveals_focused_paragraph_after_typing(cx: &mut Test
         "scrollbar drag must move rendered range past focused paragraph: focus_ix={focus_ix}, range_after_drag={range_after_drag:?}"
     );
 
-    // 在已离屏的聚焦段落中输入，必须将其揭示回视口。
+    // Typing in the off-screen focused paragraph must reveal it back into the viewport.
     vcx.update(|_, cx| {
         focused_entity.update(cx, |blk, cx| {
             let pos = blk.display_text().len();
@@ -551,8 +551,8 @@ fn live_mode_scrollbar_drag_reveals_focused_paragraph_after_typing(cx: &mut Test
     });
 }
 
-/// P1-N1 回归：300 行围栏代码块（非打字机）聚焦第 250 行后滚至文首（line 0），
-/// 输入与 IME 组合都必须把真实光标边界揭示回视口内部。
+/// P1-N1 regression: in a 300-line fenced code block (non-typewriter), after focusing line 250 and scrolling to the document start (line 0),
+/// both typing and IME composition must reveal the real cursor bounds back inside the viewport.
 #[gpui::test]
 fn live_mode_code_slice_line_250_edit_and_ime_reveal_caret_from_top(cx: &mut TestAppContext) {
     let mut source = String::from("```rust\n");
@@ -584,7 +584,7 @@ fn live_mode_code_slice_line_250_edit_and_ime_reveal_caret_from_top(cx: &mut Tes
     });
     render_frames(vcx, &view, 3);
 
-    // 1. 滚到文首，再在第 250 行输入文本
+    // 1. Scroll to the document start, then type text on line 250
     vcx.update(|_, cx| {
         view.read(cx)
             .rendered_list_state()
@@ -615,7 +615,7 @@ fn live_mode_code_slice_line_250_edit_and_ime_reveal_caret_from_top(cx: &mut Tes
         );
     });
 
-    // 2. 再次滚回文首，在第 250 行触发 IME 组合
+    // 2. Scroll back to the document start again and trigger IME composition on line 250
     vcx.update(|_, cx| {
         view.read(cx)
             .rendered_list_state()

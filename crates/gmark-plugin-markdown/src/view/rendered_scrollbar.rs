@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 渲染列的滚动条直接消费虚拟列表的测量结果，避免维护第二套文档高度。
+//! The rendered column's scrollbar consumes the virtual list's measurements directly, avoiding a second document-height model.
 
 use gmark_ui::theme::ThemeManager;
 use gpui::{
@@ -11,7 +11,7 @@ use gpui::{
 
 use super::MarkdownView;
 
-/// 列表测量可能在当前帧变化，统一从同一状态求出轨道和滑块几何。
+/// List measurements may change within the current frame; derive track and thumb geometry uniformly from the same state.
 fn scrollbar_geometry(state: &ListState) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
     let viewport = state.viewport_bounds();
     let height = f32::from(viewport.size.height);
@@ -35,7 +35,7 @@ fn scrollbar_geometry(state: &ListState) -> Option<(Bounds<Pixels>, Bounds<Pixel
 }
 
 impl MarkdownView {
-    /// 列表完成当前帧测量后再布局真实轨道，滚动条与内容无需额外重绘即可同步。
+    /// Lay out the real track after the list finishes this frame's measurement, keeping scrollbar and content in sync without extra repaints.
     pub(super) fn render_rendered_scrollbar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.rendered_virtual.list_state().clone();
         let color = cx
@@ -173,7 +173,7 @@ impl MarkdownView {
         )
     }
 
-    /// 拖动使用冻结高度；到达轨道底端时用末尾锚点消除估算误差。
+    /// Dragging uses the frozen height; reaching the track end uses the end anchor to eliminate estimation error.
     pub(super) fn update_rendered_scrollbar_drag(
         &mut self,
         pointer_y: Pixels,
@@ -207,7 +207,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 结束拖动释放冻结高度与失焦监听，后续测量才能正常更新范围。
+    /// Ending a drag releases the frozen height and the blur listener so subsequent measurements can update the range normally.
     pub(super) fn end_rendered_scrollbar_drag(&mut self) {
         if self.rendered_virtual.scrollbar_drag_offset.take().is_some() {
             self.rendered_virtual.list_state().scrollbar_drag_ended();

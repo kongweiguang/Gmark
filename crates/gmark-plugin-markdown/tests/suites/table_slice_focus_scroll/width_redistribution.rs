@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 宽度变化的单格编辑必须重分配列比例，并重测对应表格切片而非只更新目标行。
+/// A single-cell edit that changes width must redistribute column ratios and re-measure the corresponding table slice instead of only updating the target row.
 #[gpui::test]
 fn width_changing_table_cell_edit_remeasures_table_slices(cx: &mut TestAppContext) {
     let (source, _) = table_source(12, 120);
@@ -39,13 +39,13 @@ fn width_changing_table_cell_edit_remeasures_table_slices(cx: &mut TestAppContex
     );
 }
 
-/// 宽表超出行宽时，Tab 进入右侧离屏列必须做横向揭示使焦点列回到表格视口内，
-/// 同时保持纵向滚动位置与未变行重测计数不变。
+/// When a wide table exceeds the row width, Tab into a right off-screen column must reveal it horizontally so the focused column returns inside the table viewport,
+/// while keeping the vertical scroll position and unchanged-row re-measure counts constant.
 #[gpui::test]
 fn tab_to_offscreen_table_column_reveals_target_horizontally_without_vertical_jump(
     cx: &mut TestAppContext,
 ) {
-    // 使用真实多列表格触发横向溢出（单列长词现在自动折行贴合视口）。
+    // Uses a real multi-column table to trigger horizontal overflow (single-column long words now wrap automatically to fit the viewport).
     const COLS: usize = 18;
     let header: String = (0..COLS).map(|c| format!(" C{c} |")).collect();
     let sep: String = (0..COLS).map(|_| " --- |").collect();
@@ -78,7 +78,7 @@ fn tab_to_offscreen_table_column_reveals_target_horizontally_without_vertical_ju
     let before_vertical = vcx.read(|cx| view.read(cx).rendered_scroll_offset_y());
     let _ = click_cell(vcx, &view, &cell0);
     assert_cell_focused(vcx, &cell0, "wide table first column");
-    // 逐步 Tab 到最右侧离屏列，确保每次聚焦投递与横向揭示都平稳完成。
+    // Tab step by step to the rightmost off-screen column, ensuring each focus dispatch and horizontal reveal completes smoothly.
     for _ in 0..(COLS - 1) {
         vcx.simulate_keystrokes("tab");
         render_frames(vcx, &view, 3);

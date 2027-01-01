@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 1.5 投影调度/预算/订阅恢复与 2.1 稳定实体复用回归测试。
+//! 1.5 projection scheduling/budget/subscription recovery and 2.1 stable entity reuse regression tests.
 
 use crate::{
     BlockEvent, BlockKind, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
@@ -88,7 +88,7 @@ fn emit_block_text_change(
     });
 }
 
-/// 连续块标题修改默认可能合并进同一撤销组；逐次撤销回归前显式切开非合并组。
+/// Consecutive block heading edits may be merged into the same undo group by default; explicitly split non-merging groups before the step-by-step undo regression.
 fn prepare_non_coalescible_undo(block: &Entity<crate::Block>, vcx: &mut VisualTestContext) {
     vcx.update(|_window, cx| {
         block.update(cx, |block, cx| {
@@ -97,7 +97,7 @@ fn prepare_non_coalescible_undo(block: &Entity<crate::Block>, vcx: &mut VisualTe
     });
 }
 
-/// 真实输入处理器在标题块末尾追加字符，固定空范围插入在文末无换行边界时的坐标路径。
+/// The real input handler appends a character at the end of the heading block, pinning the coordinate path of an empty-range insertion at the no-trailing-newline end-of-document boundary.
 fn type_at_block_end(block: &Entity<crate::Block>, text: &str, vcx: &mut VisualTestContext) {
     let text = text.to_owned();
     vcx.update(|window, cx| {
@@ -308,7 +308,7 @@ fn large_change_schedules_one_running_one_latest_and_discards_stale_result(
     let source = format!("{}\n", "A".repeat(70 * 1024));
     let (_dir, view, vcx) = open_view(&source, cx);
 
-    // 第一次大范围改动触发后台投影任务。
+    // The first large-scale change triggers a background projection task.
     let large_replacement = "B".repeat(65 * 1024);
     replace_document_range(&view, 0..65 * 1024, &large_replacement, vcx);
     assert!(
@@ -323,7 +323,7 @@ fn large_change_schedules_one_running_one_latest_and_discards_stale_result(
         assert_eq!(view_ref.projection_pending_jobs(), 0);
     });
 
-    // 后续连续两次改动只保留一个最新待办，不启动第二个并行执行项。
+    // The next two consecutive changes keep only one latest pending item and do not start a second parallel execution.
     replace_document_range(&view, 0..1, "C", vcx);
     assert!(
         vcx.update(|_window, cx| {
@@ -465,7 +465,7 @@ fn duplicate_paragraphs_and_moved_list_items_do_not_swap_identities(cx: &mut Tes
             b,
         )
     });
-    // 仅修改第一个重复段落：第二个重复段落必须保留自己的实体。
+    // Only the first duplicate paragraph is modified: the second duplicate paragraph must keep its own entity.
     replace_document_range(&view, 4..4, "X", vcx);
     assert!(
         vcx.update(|_window, cx| {
@@ -492,7 +492,7 @@ fn duplicate_paragraphs_and_moved_list_items_do_not_swap_identities(cx: &mut Tes
         assert_eq!(second, "Same");
     });
 
-    // 交换列表项源码：不得因相同行范围或内容哈希把 A/B 实体错误互换。
+    // Swapping list item sources: identical line ranges or content hashes must not wrongly swap the A/B entities.
     let list_start = vcx.read(|cx| {
         view.read(cx)
             .document()
@@ -594,7 +594,7 @@ fn document_level_scheduler_shares_single_job_and_result_across_views(cx: &mut T
         assert_eq!(second.projection_pending_jobs(), 0);
     });
     vcx.run_until_parked();
-    // 另一个视图在任务完成后从共享不可变结果安装，不启动第二次解析。
+    // The other view installs from the shared immutable result after the task completes, without starting a second parse.
     let _ =
         vcx.update(|_window, cx| second.update(cx, |view, cx| view.sync_from_shared_document(cx)));
     for _ in 0..8 {

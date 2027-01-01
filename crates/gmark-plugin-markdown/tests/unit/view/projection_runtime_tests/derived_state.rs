@@ -2,8 +2,10 @@
 
 use super::*;
 
-/// 混排文档中普通段落输入只做增量字数/大纲位移，不提前构建未请求的大纲；
-/// 真正读取大纲、新增脚注引用与修改标题时才按依赖更新，且正文/脚注/大纲保持一致。
+/// Ordinary paragraph input in a mixed document only performs incremental character count/outline
+/// shifts and does not eagerly build an unrequested outline; the dependency-driven update happens
+/// only when the outline is actually read, a footnote reference is added, or a heading is modified,
+/// keeping body/footnotes/outline consistent.
 #[gpui::test]
 fn mixed_document_derived_caches_stay_consistent_with_lazy_outline(cx: &mut TestAppContext) {
     let source = "# Heading One\n\nAlpha paragraph.\n\n## Heading Two\n\nBeta paragraph.\n\n[^n]: note body.\n";
@@ -177,8 +179,10 @@ fn mixed_document_derived_caches_stay_consistent_with_lazy_outline(cx: &mut Test
     });
 }
 
-/// 标题纯文字变化在已初始化大纲、重复标题与折叠状态下只更新该标题及必要重复编号，
-/// 保留折叠键/折叠态与导航枚举；Undo/Redo 与层级变化仍走正确的增量/结构路径。
+/// A pure-text heading change with an initialized outline, duplicate headings, and collapsed state
+/// updates only that heading and the necessary duplicate numbering, preserving collapse
+/// keys/collapse state and the navigation enumeration; Undo/Redo and level changes still follow the
+/// correct incremental/structural paths.
 #[gpui::test]
 fn heading_title_edits_preserve_outline_fold_keys_duplicates_and_history(cx: &mut TestAppContext) {
     let source = "# Top\n\n## Same\n\nChild A\n\n## Same\n\nChild B\n\n## Same\n\nChild C\n";

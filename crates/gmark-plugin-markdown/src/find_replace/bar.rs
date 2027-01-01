@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! Markdown 浮动查找与替换栏 UI 渲染器。
+//! Markdown floating search and replace bar UI renderer.
 //!
-//! 约束：
-//! - 查询框与替换框全部使用 `gmark_ui::text::TextInput` + `text_input_host`（零 `Entity<Block>` 借壳）；
-//! - 全部面板与输入表面经 `WorkbenchThemeTokens::material(...)` 解析，零裸色；
-//! - 全部 `svg()` 显式调用 `.text_color(...)`。
+//! Restrictions:
+//! - Both the query box and the replacement box use `gmark_ui::text::TextInput` + `text_input_host` (with zero `Entity<Block>` used for encapsulation);
+//! - All panels and input surfaces have been processed using `WorkbenchThemeTokens::material(...)` technology. There are no visible defects in the materials used.
+//! - All `svg()` explicitly invoke `.text_color(...)`.
 
 use std::rc::Rc;
 
@@ -23,10 +23,10 @@ const CHEVRON_UP_ICON: &str = "icon/ui/chevron-up.svg";
 const CHEVRON_DOWN_ICON: &str = "icon/ui/chevron-down.svg";
 const CLOSE_ICON: &str = "icon/ui/close.svg";
 
-/// 查找替换栏按钮动作的共享回调签名。
+/// The signature for the shared callback function that is triggered by the Find and Replace button.
 pub type FindBarCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// 查找替换栏按钮动作回调表，使渲染层与具体视图实体解耦。
+/// The action callback table for the Find and Replace button allows for decoupling the render layer from specific view entities.
 pub struct FindReplaceBarCallbacks {
     pub on_toggle_case: FindBarCallback,
     pub on_toggle_word: FindBarCallback,
@@ -38,7 +38,7 @@ pub struct FindReplaceBarCallbacks {
     pub on_close: FindBarCallback,
 }
 
-/// 渲染浮动查找与替换栏；未打开时返回 `None`。
+/// Render the floating search and replace bar; return `None` when not enabled.
 #[must_use]
 pub fn render_find_replace_bar(
     state: &MarkdownFindState,
@@ -127,7 +127,7 @@ pub fn render_find_replace_bar(
                 .items_center()
                 .gap(px(4.0))
                 .child(
-                    // `TextInput` 自身已绘制统一边框与背景，外层仅保留 flex 占位，避免双层重影边框。
+                    // `TextInput` has already been painted with a unified border and background. Only the flex placeholder remains on the outer layer to avoid double borders.
                     div()
                         .id("markdown-find-input-shell")
                         .flex_1()

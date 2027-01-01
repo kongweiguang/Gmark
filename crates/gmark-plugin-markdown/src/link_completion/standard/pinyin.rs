@@ -1,23 +1,23 @@
 // @author kongweiguang
 
-//! 基于维护中的 `pinyin` crate 生成拼音检索键。
+//! Generates pinyin search keys based on the maintained `pinyin` crate.
 //!
-//! 不再内嵌自制词表或外部数据；直接消费依赖提供的无调全拼与多音字表，
-//! 并为每个文本生成有界的全拼/首字母组合变体，兼顾检索覆盖与内存/排序成本。
+//! No longer embeds a homemade word list or external data; directly consumes the tone-less full pinyin and
+//! polyphonic-character tables provided by the dependency, generating bounded full-pinyin/initials combination variants per text to balance search coverage against memory/sorting cost.
 
 use pinyin::ToPinyinMulti;
 
-/// 单个文本最多展开的拼音组合数；避免多音字标题组合爆炸拖慢索引与每次查询。
+/// Maximum pinyin combinations expanded per text; prevents polyphonic headings from exploding combinations and slowing indexing and every query.
 const MAX_PINYIN_VARIANTS: usize = 8;
 
-/// 单个文本的拼音检索键：`full` 为连续全拼，`initials` 为音节首字母。
+/// Pinyin search keys for a single text: `full` is the continuous full pinyin, `initials` the syllable initials.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinyinSearchKey {
     pub full: String,
     pub initials: String,
 }
 
-/// 生成不区分大小写的拼音全拼与首字母候选组合，多音字按依赖读音表展开并去重。
+/// Generates case-insensitive full-pinyin and initials candidate combinations; polyphonic characters are expanded per the dependency reading table and deduplicated.
 #[must_use]
 pub fn pinyin_search_keys(text: &str) -> Vec<PinyinSearchKey> {
     let mut variants = vec![(String::new(), String::new())];
@@ -64,7 +64,7 @@ pub fn pinyin_search_keys(text: &str) -> Vec<PinyinSearchKey> {
     keys
 }
 
-/// 将单个字符或 ASCII 词的读音候选展开进已有组合，并在上限处截断防止组合爆炸。
+/// Expands the pronunciation candidates of a single character or ASCII word into existing combinations, truncating at the cap to prevent combination explosion.
 fn expand_variants(variants: &mut Vec<(String, String)>, alternatives: &[String]) {
     if alternatives.is_empty() {
         return;
@@ -95,7 +95,7 @@ fn expand_variants(variants: &mut Vec<(String, String)>, alternatives: &[String]
     *variants = next;
 }
 
-/// 归一化依赖返回的无调拼音：`ü` 映射为键盘可输入的 `v`，只保留 ASCII 小写字母。
+/// Normalizes tone-less pinyin returned by the dependency: `ü` maps to the keyboard-typeable `v`, keeping only ASCII lowercase letters.
 fn sanitize_reading(plain: &str) -> String {
     plain
         .chars()

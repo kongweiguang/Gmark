@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! GPUI 运行期全局 Markdown 编辑器设置镜像，包装无 GPUI 的 [`gmark_application::EditorSettingsState`]。
+//! GPUI provides a global Markdown editor interface during operation, allowing users to work with [`gmark_application::EditorSettingsState`] that do not support GPUI.
 
 use std::borrow::Cow;
 
@@ -10,7 +10,7 @@ use gmark_ui::text::{ResolvedGpuiFont, resolve_gpui_code_font_stack, resolve_gpu
 use gmark_ui::theme::Theme;
 use gpui::{App, BorrowAppContext as _, Global, SharedString};
 
-/// 挂在 GPUI `App` 全局槽中的 Markdown 编辑器设置快照。
+/// The snapshot of the Markdown editor settings stored in the GPUI `App` global slot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MarkdownEditorSettings {
     pub state: EditorSettingsState,
@@ -19,7 +19,7 @@ pub struct MarkdownEditorSettings {
 }
 
 impl Default for MarkdownEditorSettings {
-    /// 默认采用 `CopyToAssetsFolder` 以与既定资源落盘回归契约保持一致；显式偏好可覆盖全部 4 种策略。
+    /// By default, `CopyToAssetsFolder` is used to ensure consistency with the established resource persistence and regression contract. Explicit preferences can override all four strategies.
     fn default() -> Self {
         Self {
             state: EditorSettingsState::default(),
@@ -32,7 +32,7 @@ impl Default for MarkdownEditorSettings {
 impl Global for MarkdownEditorSettings {}
 
 impl MarkdownEditorSettings {
-    /// 从权威应用层状态构建全局快照。
+    /// Construct a global snapshot based on the state of authoritative application layers.
     #[must_use]
     pub const fn new(state: EditorSettingsState) -> Self {
         Self {
@@ -42,7 +42,7 @@ impl MarkdownEditorSettings {
         }
     }
 
-    /// 携带图片/资源粘贴落盘策略构建全局快照。
+    /// Paste images/resources into the persist to disk strategy to create a global snapshot.
     #[must_use]
     pub const fn with_image_paste_behavior(
         state: EditorSettingsState,
@@ -55,7 +55,7 @@ impl MarkdownEditorSettings {
         }
     }
 
-    /// 写入当前 GPUI 全局快照（保留已同步的图片粘贴策略与表格斑马纹偏好）。
+    /// Write the current GPUI global snapshot (retain the paste strategy for synchronized images and the zebra pattern preferences for tables).
     pub fn set(state: EditorSettingsState, cx: &mut App) {
         let (preserved_behavior, preserved_stripe) = cx
             .try_global::<Self>()
@@ -66,7 +66,7 @@ impl MarkdownEditorSettings {
         cx.set_global(next);
     }
 
-    /// 一次性同步运行态设置快照与图片粘贴落盘策略。
+    /// Set the policy of pasting snapshots and images persist to disk for one-time synchronous operation.
     pub fn set_with_image_paste_behavior(
         state: EditorSettingsState,
         behavior: ResourceInsertBehavior,
@@ -81,7 +81,7 @@ impl MarkdownEditorSettings {
         cx.set_global(next);
     }
 
-    /// 更新表格斑马纹开关偏好。
+    /// Updated the preferences for the zebra pattern switch in the table.
     pub fn set_table_stripe_enabled(enabled: bool, cx: &mut App) {
         if cx.try_global::<Self>().is_some() {
             cx.update_global::<Self, _>(|settings, _| {
@@ -95,7 +95,7 @@ impl MarkdownEditorSettings {
         }
     }
 
-    /// 更新当前 GPUI 全局的图片/资源粘贴落盘策略。
+    /// Update the current GPUI global paste-to-disk policy.
     pub fn set_image_paste_behavior(behavior: ResourceInsertBehavior, cx: &mut App) {
         if cx.try_global::<Self>().is_some() {
             cx.update_global::<Self, _>(|settings, _| {
@@ -109,7 +109,7 @@ impl MarkdownEditorSettings {
         }
     }
 
-    /// 读取当前快照（未显式初始化时返回安全默认值，不触盘）。
+    /// Read the current snapshot. If it has not been explicitly initialized, the safe default value will be returned, and no disk operation is required.
     #[must_use]
     pub fn current(cx: &App) -> EditorSettingsState {
         cx.try_global::<Self>()
@@ -117,7 +117,7 @@ impl MarkdownEditorSettings {
             .unwrap_or_default()
     }
 
-    /// 读取当前生效的图片/资源粘贴落盘策略（未初始化时回落默认值）。
+    /// Read the currently valid images/resources and paste them into the disk for persistence (default value will be restored if not initialized).
     #[must_use]
     pub fn image_paste_behavior(cx: &App) -> ResourceInsertBehavior {
         cx.try_global::<Self>()
@@ -125,14 +125,16 @@ impl MarkdownEditorSettings {
             .unwrap_or(ResourceInsertBehavior::CopyToAssetsFolder)
     }
 
-    /// 读取未经拆分的原始编辑器字体配置串，供代码块与只读链路合并回退链使用。
+    /// Read the original editor font configuration string without being split, for use in merging code blocks with the fallback link.
     #[must_use]
     pub fn raw_editor_font_family(cx: &App) -> String {
         Self::current(cx).editor_font_family
     }
 
-    /// 返回当前生效的原始编辑器字体配置串：用户设置非空（经 `trim()`）时优先采用，
-    /// 否则借用主题正文 `body_font_family`，避免未自定义字体时各渲染入口丢失主题回退链。
+    /// Return the currently effective original editor font configuration string: If the user's
+    /// settings are not empty (as determined by `trim()`), it will be used preferentially.
+    /// Otherwise, the theme text of `body_font_family` will be borrowed to avoid losing the theme
+    /// fallback chain during renderings when custom fonts are not defined.
     #[must_use]
     pub(crate) fn effective_editor_font_raw<'a>(theme: &'a Theme, cx: &App) -> Cow<'a, str> {
         let raw = Self::raw_editor_font_family(cx);
@@ -150,8 +152,10 @@ impl MarkdownEditorSettings {
         }
     }
 
-    /// 统一解析代码块与行内代码字体规格：合并样式包 `code_font_family` 与生效的编辑器回退链，
-    /// 保证用户未配置字体时仍保留主题正文回退字体，消除各渲染分支的重复拼接与行为漂移。
+    /// Unify the font specifications for code blocks and inline code: Merge the `code_font_family`
+    /// style package with the effective editor fallback chain. This ensures that the theme's body
+    /// fallback font is retained even when users do not configure fonts. This eliminates duplicate
+    /// concatenation in different render branches and prevents behavior drift.
     #[must_use]
     pub(crate) fn effective_code_font_spec(theme: &Theme, cx: &App) -> ResolvedGpuiFont {
         resolve_gpui_code_font_stack(
@@ -160,19 +164,19 @@ impl MarkdownEditorSettings {
         )
     }
 
-    /// 将当前编辑器字体配置解析为 GPUI 主字体族与回退链组合。
+    /// Parse the current editor font configuration into a combination of GPUI primary font family and fallback chain.
     #[must_use]
     pub fn editor_font_spec(cx: &App) -> ResolvedGpuiFont {
         resolve_gpui_font_stack(&Self::current(cx).editor_font_family)
     }
 
-    /// 读取规范化后的编辑器主字体族；为空字符串时返回 `None` 以沿用主题默认字体。
+    /// Read the canonical font family used by the editor. If it is an empty string, return `None` to use the default font of the theme.
     #[must_use]
     pub fn editor_font_family(cx: &App) -> Option<SharedString> {
         Self::editor_font_spec(cx).family
     }
 
-    /// 是否开启本地离线拼写检查。
+    /// Whether to enable local offline spellcheck.
     #[must_use]
     pub fn spell_check(cx: &App) -> bool {
         cx.try_global::<Self>()
@@ -180,7 +184,7 @@ impl MarkdownEditorSettings {
             .unwrap_or_else(|| EditorSettingsState::default().spell_check)
     }
 
-    /// 是否在渲染表格时显示表头样式。
+    /// Whether to display the table header style during the rendering of the table.
     #[must_use]
     pub fn show_table_headers(cx: &App) -> bool {
         cx.try_global::<Self>()
@@ -188,7 +192,7 @@ impl MarkdownEditorSettings {
             .unwrap_or_else(|| EditorSettingsState::default().show_table_headers)
     }
 
-    /// 滚动长 Markdown 表格时是否将表头行固定在视口顶部（默认开启）。
+    /// Whether to fix the table header rows at the top of the viewport when scrolling through long Markdown tables (default: enabled).
     #[must_use]
     pub fn sticky_table_headers(cx: &App) -> bool {
         cx.try_global::<Self>()
@@ -196,7 +200,7 @@ impl MarkdownEditorSettings {
             .unwrap_or_else(|| EditorSettingsState::default().sticky_table_headers)
     }
 
-    /// 是否在渲染表格正文行时启用极柔和斑马纹。
+    /// Whether to enable extremely soft zebra stripes when rendering the table body rows.
     #[must_use]
     pub fn table_stripe_enabled(cx: &App) -> bool {
         cx.try_global::<Self>()
@@ -204,7 +208,7 @@ impl MarkdownEditorSettings {
             .unwrap_or(true)
     }
 
-    /// 是否允许折叠 Markdown 标题与 Callout 区块（默认开启）。
+    /// Whether to allow folding Markdown headings and callout blocks (default: enabled).
     #[must_use]
     pub fn code_folding(cx: &App) -> bool {
         cx.try_global::<Self>()
@@ -212,7 +216,7 @@ impl MarkdownEditorSettings {
             .unwrap_or_else(|| EditorSettingsState::default().code_folding)
     }
 
-    /// 是否自动补全括号。
+    /// Whether to automatically complete parentheses.
     #[must_use]
     pub fn auto_pair_brackets(cx: &App) -> bool {
         cx.try_global::<Self>()
@@ -220,7 +224,7 @@ impl MarkdownEditorSettings {
             .unwrap_or_else(|| EditorSettingsState::default().auto_pair_brackets)
     }
 
-    /// 是否自动补全 Markdown 行内成对标记。
+    /// Whether to automatically complete the paired tags in inline Markdown.
     #[must_use]
     pub fn auto_pair_markdown(cx: &App) -> bool {
         cx.try_global::<Self>()
@@ -228,7 +232,7 @@ impl MarkdownEditorSettings {
             .unwrap_or_else(|| EditorSettingsState::default().auto_pair_markdown)
     }
 
-    /// 读取当前生效的标准 CommonMark 媒体与附件呈现偏好（图片 / 音视频 / 文件）。
+    /// Read the current standard preferences for media and attachment rendering (images, audio/videos, files) that are in effect.
     #[must_use]
     pub fn media_display(cx: &App) -> MediaDisplayPreferences {
         cx.try_global::<Self>()

@@ -3,8 +3,8 @@
 use super::*;
 
 impl MarkdownView {
-    /// 只为 H 已物化/保活视口块与可见表格切片单元格发现资源需求，按计划行顺序排队，
-    /// 并把完成结果只回写到反向索引中的实际目标；不扫描整棵树或回写整树。
+    /// Discovers resource requirements only for H materialized/kept-alive viewport blocks and cells of visible table slices, queues them in planned row order,
+    /// and writes results back only to the actual targets in the reverse index; never scans or writes back the whole tree.
     pub(in super::super) fn sync_render_asset_lifecycle(
         &mut self,
         window: &Window,
@@ -12,8 +12,8 @@ impl MarkdownView {
     ) {
         let theme = cx.global::<ThemeManager>().current_arc();
         let scale_factor = window.scale_factor();
-        // 与 `render_mermaid_workbench` 使用同一窗口视口宽度：右侧渲染列在 Split 下
-        // 宽度不同于窗格，若调度与渲染各算一套键会每帧互相覆盖并重复起任务。
+        // Uses the same viewport width as `render_mermaid_workbench`: the right-hand render column under Split
+        // has a different width from the pane, so if scheduling and rendering computed separate key sets they would overwrite each other and spawn duplicate tasks every frame.
         let viewport_width = f32::from(window.viewport_size().width.max(gpui::px(1.0)));
         let manager = cx
             .try_global::<SharedRenderAssetManager>()
@@ -37,8 +37,8 @@ impl MarkdownView {
         self.asset_sync_state.scheduler.begin_frame();
         self.asset_sync_state.scheduler.expire_timeouts(now_ms);
 
-        // 先收集需求，再统一绑定调度器；仅遍历 H 视口实际物化/保活的块与可见表格切片单元格，
-        // 不再扫描完整树或回写整树。
+        // Collect requirements first, then bind to the scheduler in one pass; only walks H viewport materialized/kept-alive blocks and visible table slice cells,
+        // never scanning or writing back the full tree.
         let mut prepared = Vec::new();
         let mut logical_row = 0usize;
         let mut visible_rank = 0u32;
@@ -104,7 +104,7 @@ impl MarkdownView {
         }
     }
 
-    /// 进入 Source 等不渲染 Block 的模式时挂起后台资源任务与视图缓存。
+    /// Suspends background resource tasks and view caches when entering modes that do not render Blocks, such as Source.
     pub(in super::super) fn suspend_render_assets(&mut self, cx: &mut Context<Self>) {
         if self.asset_sync_state.tasks.is_empty()
             && self.asset_sync_state.targets.is_empty()
@@ -121,7 +121,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 后台任务完成入口：按令牌/版本写入调度缓存，再只回写反向索引命中的目标。
+    /// Background task completion entry: writes into the scheduling cache by token/version, then writes back only the targets matched by the reverse index.
     pub(super) fn finish_resource_task(
         &mut self,
         key: ResourceKey,
@@ -214,9 +214,9 @@ impl MarkdownView {
     }
 }
 
-/// 为一个块及其图片槽位、公式、Mermaid、代码高亮生成需求；不在此处修改块状态。
-/// 参数覆盖视图作用域、视口排序、主题与窗口环境，保留集中收集避免逐类分支重复遍历。
-// 原因：渲染或编辑回调分别借用输入和上下文，参数归入共享请求类型后移除。
+/// Generates requirements for one block and its image slots, math, Mermaid, and code highlighting; does not modify block state here.
+/// Takes the view scope, viewport ordering, theme, and window environment as parameters, keeping centralized collection to avoid repeated per-kind traversal.
+// Reason: render or edit callbacks borrow input and context separately; remove once parameters are consolidated into a shared request type.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect_block_demands(
     prepared: &mut Vec<PreparedDemand>,
@@ -347,8 +347,8 @@ pub(super) struct ImageDemandRequest {
 }
 
 impl ImageDemandRequest {
-    /// 从已缓存的路径元数据和目标像素桶生成去重键；块内槽位只用于反向索引回写。
-    // 原因：资源需求组装需同时借用块、作用域、排序、重试标志与已缓存元数据，归入共享上下文结构体后移除。
+    /// Generates a deduplication key from cached path metadata and the target pixel bucket; intra-block slots are used only for reverse-index write-back.
+    // Reason: assembling resource requirements needs simultaneous borrows of block, scope, ordering, retry flag, and cached metadata; remove once grouped into a shared context struct.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn into_demand(
         self,
@@ -399,7 +399,7 @@ impl ImageDemandRequest {
     }
 }
 
-/// 收集独立图、安全 HTML 图与行内图；远程 URL 不进入本地调度，沿用原加载器权限。
+/// Collects standalone images, safe-HTML images, and inline images; remote URLs do not enter local scheduling and keep the original loader permissions.
 pub(super) fn collect_image_requests(
     block: &Block,
     scale_factor: f32,
@@ -457,7 +457,7 @@ pub(super) fn collect_image_requests(
     requests
 }
 
-/// 公式键包含源码、文字色与字号；主题或缩放变化必须产生新任务而不是复用旧 SVG。
+/// Math keys include source text, text color, and font size; theme or zoom changes must spawn a new task rather than reusing the old SVG.
 pub(super) fn math_request(block: &Block, theme: &Theme) -> (ResourceKey, u64) {
     let raw = math_raw_for_block(block);
     let text_color = theme.colors.text_default;
@@ -477,7 +477,7 @@ pub(super) fn math_request(block: &Block, theme: &Theme) -> (ResourceKey, u64) {
     (key, preview_key)
 }
 
-/// Mermaid 键包含量化后的可用宽度与主题色板，宽度步进才重算，避免拖拽写满缓存。
+/// Mermaid keys include the quantized available width and theme palette; recomputation happens only on width steps so dragging does not fill the cache.
 pub(super) fn mermaid_request(
     block: &Block,
     theme: &Theme,
@@ -503,7 +503,7 @@ pub(super) fn mermaid_request(
     (key, preview_key)
 }
 
-/// 代码高亮按语言/正文指纹共享结果；同一内容在多个块中只执行一次。
+/// Code highlighting shares results by language/body fingerprint; identical content in multiple blocks is processed only once.
 pub(super) fn code_request(
     fingerprint: &CodeHighlightFingerprint,
 ) -> (ResourceKey, CodeHighlightFingerprint) {

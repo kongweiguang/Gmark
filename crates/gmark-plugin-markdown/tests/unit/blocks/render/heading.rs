@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 标题字体回退链合并回归测试：覆盖单字体与多字体 `heading_font_family` 场景。
+//! Regression tests for heading font fallback-chain merging: covers single-font and multi-font `heading_font_family` scenarios.
 
 use super::*;
 

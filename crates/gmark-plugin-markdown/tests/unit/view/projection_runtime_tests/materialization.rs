@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 虚拟整文重建必须严格保留末尾连续空行、Unicode 多行段落与根间空白字节，不得 trim。
+/// Virtual full-text reconstruction must strictly preserve trailing consecutive blank lines, Unicode multi-line paragraphs, and inter-root whitespace bytes; no trimming allowed.
 #[gpui::test]
 fn virtual_markdown_text_preserves_trailing_blank_lines_unicode_and_gaps(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -54,7 +54,7 @@ fn virtual_markdown_text_preserves_trailing_blank_lines_unicode_and_gaps(cx: &mu
     });
 }
 
-/// 跨屏选择跨过未物化段落与巨型表格切片时文本、计数和投影高亮保持一致，表格仍只建可见切片。
+/// When a cross-screen selection spans unmaterialized paragraphs and giant table slices, text, counts, and projection highlights stay consistent, and the table still builds only visible slices.
 #[gpui::test]
 fn virtual_cross_screen_selection_and_table_slices_stay_consistent(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -87,7 +87,7 @@ fn virtual_cross_screen_selection_and_table_slices_stay_consistent(cx: &mut Test
             assert!(view.tree().virtual_materialized_root_indices().len() < 80);
         });
     });
-    // 跳转至表格中后段源码行，只物化目标表格切片单元格，跨块选择计数仍按逻辑块一致。
+    // Jumping to a mid/late source line of the table materializes only the target table slice cells, while cross-block selection counts remain consistent by logical block.
     let table_start_line = 360;
     let target_line = table_start_line + 2 + 200;
     vcx.update(|_window, cx| {
@@ -112,7 +112,7 @@ fn virtual_cross_screen_selection_and_table_slices_stay_consistent(cx: &mut Test
     });
 }
 
-/// 对端编辑前插根位后，虚拟窗格仍保留活动/IME 根实体、选区与焦点且窗口保持有界。
+/// After a peer edit inserts a root ahead, the virtual pane still keeps the active/IME root entity, selection, and focus, and the window remains bounded.
 #[gpui::test]
 fn virtual_external_sync_preserves_pinned_ime_and_shifts_identity(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -171,7 +171,7 @@ fn virtual_external_sync_preserves_pinned_ime_and_shifts_identity(cx: &mut TestA
     });
 }
 
-/// 字节阈值优先于根数：少量根的大文档也进入虚拟路径，不回落首帧全量实体。
+/// The byte threshold takes precedence over root count: large documents with few roots also take the virtual path and do not fall back to full first-frame entities.
 #[gpui::test]
 fn byte_threshold_virtualizes_few_root_large_document(cx: &mut TestAppContext) {
     let block = format!("{}\n\n", "x".repeat(20_000));
@@ -185,8 +185,10 @@ fn byte_threshold_virtualizes_few_root_large_document(cx: &mut TestAppContext) {
     });
 }
 
-/// 混排文档中普通输入不应因附近标题/脚注重建；同行已有脚注引用被普通文字改写也不应刷新注册表，
-/// 真正新增脚注引用时按依赖刷新，标题纯文字修改保留大纲/折叠状态而不触发全量重建。
+/// Ordinary input in a mixed document must not rebuild because of nearby headings/footnotes;
+/// overwriting an existing footnote reference on the same line with ordinary text must not refresh
+/// the registry either; adding a genuine new footnote reference refreshes by dependency, and a
+/// pure-text heading modification preserves outline/collapse state without triggering a full rebuild.
 #[gpui::test]
 fn mixed_local_typing_skips_unrelated_derived_rebuilds_and_tracks_real_changes(
     cx: &mut TestAppContext,
@@ -292,8 +294,9 @@ fn mixed_local_typing_skips_unrelated_derived_rebuilds_and_tracks_real_changes(
     });
 }
 
-/// 历史慢解析耗时不能永久锁死增量；慢增量历史仍按跨度估算 4ms 预算，
-/// 小编辑继续同步，大成本局部更新转后台且不增加 UI 回退。
+/// Historical slow-parse timing must not permanently lock out incremental updates; slow incremental
+/// history is still estimated against the 4ms budget by span: small edits stay synchronous, while
+/// costly local updates go to the background without adding UI fallbacks.
 #[gpui::test]
 fn slow_parse_history_keeps_small_edits_incremental_and_defers_large_local_cost(
     cx: &mut TestAppContext,
@@ -377,7 +380,7 @@ fn slow_parse_history_keeps_small_edits_incremental_and_defers_large_local_cost(
     });
 }
 
-/// 共享 mutation 日志 lag 后必须原子重订阅并继续同步外部编辑，后续本地输入不再永久进入待恢复。
+/// After the shared mutation log lags, the view must atomically resubscribe and keep syncing external edits, so subsequent local input no longer permanently enters pending recovery.
 #[gpui::test]
 fn live_mutation_log_resubscribes_after_lag_and_accepts_followup_edit(cx: &mut TestAppContext) {
     use std::time::Duration;
@@ -425,9 +428,11 @@ fn live_mutation_log_resubscribes_after_lag_and_accepts_followup_edit(cx: &mut T
     });
 }
 
-/// 虚拟投影安装与窗口物化都必须保留仍有效的表格单元格活动身份：单元格由
-/// `table_cells` 反向索引持有而不在根/子块树中，若按树查不到就改回首个可见根，
-/// 同窗格的外部同步或后台投影完成会丢焦点、选区锚点与后续快捷键归属。
+/// Both virtual projection installation and window materialization must preserve a still-valid
+/// table cell active identity: cells are held by the `table_cells` reverse index rather than the
+/// root/child-block tree, so falling back to the first visible root when the tree lookup misses
+/// would make external sync or background projection completion in the same pane lose focus,
+/// selection anchors, and subsequent shortcut routing.
 #[gpui::test]
 fn virtual_projection_install_preserves_active_table_cell_identity(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -505,9 +510,11 @@ fn virtual_projection_install_preserves_active_table_cell_identity(cx: &mut Test
     });
 }
 
-/// 首键普通段落编辑不得在尚未请求大纲时初始化/重建大纲缓存：无标题虚拟文档的
-/// 全量大纲收集曾占去十万行首键绝大部分时间；只有真正读取大纲时才允许构建一次，
-/// 其余派生计数仍走增量，避免把昂贵扫描挪到首帧或测量区外。
+/// The first ordinary-paragraph keystroke must not initialize/rebuild the outline cache when the
+/// outline has not been requested: full outline collection for a headingless virtual document once
+/// consumed most of the hundred-thousand-line first-key time. Only an actual outline read may build
+/// it once; all other derived counts remain incremental, avoiding moving the expensive scan into
+/// the first frame or outside the measured region.
 #[gpui::test]
 fn first_ordinary_edit_defers_uninitialized_outline_until_requested(cx: &mut TestAppContext) {
     let mut source = String::new();

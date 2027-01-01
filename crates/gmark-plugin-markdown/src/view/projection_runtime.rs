@@ -1,15 +1,15 @@
 // @author kongweiguang
 
-//! 投影同步调度、4ms 主线程预算、文档级一执行一待办共享结果、迟到结果拒绝与稳定块实体复用。
+//! Projection sync scheduling, 4ms main-thread budget, document-level one-execution-one-pending shared results, late-result rejection, and stable block entity reuse.
 //!
-//! 设计约束：
-//! - 普通本地提交只推进 `PreparedProjection` 元数据，不重建树、不克隆整篇正文；
-//! - 外部修订优先消费 `DocumentMutationMap` 做局部增量更新，超预算/回退/断链时转后台；
-//! - 文档级协调器保证同一共享文档全局单执行、单最新待办，结果以不可变 Arc 共享，
-//!   各视图安装前独立校验文档身份、当前权威快照修订、视图代次与待恢复门禁；
-//! - 后台大结果按视口优先分批创建/对齐实体，每帧有界工作，避免一次建完整树；
-//! - 安装投影时按稳定身份/源码范围对齐旧块实体，未变块保留实体、订阅、折叠、
-//!   选区、IME 状态与表格运行态，重复段与移动块不靠哈希乱配。
+//! Design constraints:
+//! - Normal local commits only advance `PreparedProjection` metadata, never rebuilding the tree or cloning the whole body;
+//! - External revisions prefer consuming the `DocumentMutationMap` for partial incremental updates, falling to background on budget overflow/fallback/broken chains;
+//! - The document-level coordinator guarantees global single execution and single latest pending task per shared document, results shared as immutable Arc,
+//!   and each view independently validates document identity, current authoritative snapshot revision, view generation, and the pending-recovery gate before installation;
+//! - Large background results create/align entities in viewport-first batches with bounded work per frame, avoiding building the complete tree at once;
+//! - When installing projections, old block entities are aligned by stable identity/source range; unchanged blocks keep entities, subscriptions, folding,
+//!   selection, IME state, and table runtime state, and duplicate segments or moved blocks are never paired by hash coincidence.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -40,25 +40,25 @@ use super::projection_coordinator::CachedProjectionOutcome;
 use super::table_runtime::TableCellRuntimeContext;
 use super::{MarkdownView, MarkdownViewEvent};
 
-/// 主线程局部解析软预算（4 ms）与同步路径的工作量上限。
+/// Main-thread partial parse soft budget (4 ms) and the workload ceiling of the synchronous path.
 pub const PROJECTION_SYNC_BUDGET_MS: u64 = 4;
 const PROJECTION_SYNC_BUDGET_US: u64 = 4_000;
 const SYNC_INCREMENTAL_MAX_SPAN_BYTES: usize = 64 * 1024;
-/// 单字符/极小编辑在慢样本后仍保留的探测跨度上限，避免预算估算把快速路径永久锁死。
+/// Probe span ceiling retained for single-character/minimal edits after a slow sample, avoiding budget estimation permanently locking out the fast path.
 const SYNC_INCREMENTAL_PROBE_MAX_SPAN_BYTES: usize = 64;
 const SYNC_FULL_PARSE_MAX_BYTES: usize = 64 * 1024;
 const STAGED_INSTALL_REGION_THRESHOLD: usize = 64;
 const STAGED_INSTALL_BYTES_THRESHOLD: usize = 64 * 1024;
 const STAGED_INSTALL_ROOTS_PER_BATCH: usize = 32;
-/// 虚拟实体窗口在可见根范围外保留的有限缓冲根数；与文件阈值无关。
+/// Bounded number of buffer roots the virtual entity window keeps beyond the visible root range; unrelated to file thresholds.
 const VIRTUAL_ROOT_OVERDRAW_ROOTS: usize = 12;
-/// 虚拟模式首次安装时只物化的头部根上限，避免首帧退回全量实体创建。
+/// Upper bound of head roots materialized on first virtual-mode installation, avoiding first frames falling back to full entity creation.
 const VIRTUAL_INITIAL_ROOTS: usize = 8;
-/// 生产自适应策略：多根块文档才进入按需实体模式，避免小文档改变旧行为。
+/// Production adaptive policy: only multi-root documents enter on-demand entity mode, avoiding behavior changes for small documents.
 pub(crate) const VIRTUAL_ADAPTIVE_ROOT_THRESHOLD: usize = 256;
 pub(crate) const VIRTUAL_ADAPTIVE_BYTES_THRESHOLD: usize = 512 * 1024;
 
-/// 缓存的单投影代次逻辑表格顺序索引，避免每次虚拟切片物化都重扫整篇文档。
+/// Cached logical-table order index of a single projection generation, avoiding rescanning the entire document on every virtual slice materialization.
 #[derive(Clone, Debug)]
 pub(super) struct VirtualTableIndexEntry {
     pub(super) record_id: uuid::Uuid,
@@ -72,14 +72,14 @@ pub(super) struct VirtualTableIndexEntry {
 pub(super) struct CachedVirtualTableIndex {
     pub(super) projection_revision: u64,
     pub(super) entries: Vec<VirtualTableIndexEntry>,
-    /// 按稳定 `record_id` 预计算的展示键与列数；普通虚拟切片物化直接 O(1) 查表。
+    /// Display keys and column counts precomputed per stable `record_id`; normal virtual slice materialization looks them up in O(1).
     pub(super) resolved_keys: HashMap<uuid::Uuid, (String, usize)>,
     entry_indices_by_record_id: HashMap<uuid::Uuid, usize>,
     entry_indices_by_header_sig: HashMap<String, Vec<usize>>,
 }
 
 impl CachedVirtualTableIndex {
-    /// 按投影 DFS 顺序一次建立身份、签名分组和展示键索引。
+    /// Build the identity, signature grouping, and display key indexes in one pass following projection DFS order.
     pub(super) fn new(projection_revision: u64, entries: Vec<VirtualTableIndexEntry>) -> Self {
         let mut resolved_keys = HashMap::with_capacity(entries.len());
         let mut entry_indices_by_record_id = HashMap::with_capacity(entries.len());
@@ -117,7 +117,7 @@ impl CachedVirtualTableIndex {
         }
     }
 
-    /// 按稳定身份比较物化表头，避免普通切片路径重扫逻辑表格索引。
+    /// Compare materialized headers by stable identity, avoiding rescans of the logical table index on normal slice paths.
     pub(super) fn header_cells_differ(
         &self,
         record_id: uuid::Uuid,
@@ -129,7 +129,7 @@ impl CachedVirtualTableIndex {
             .is_some_and(|entry| entry.header_cells.as_slice() != header_cells)
     }
 
-    /// 更新一个物化表头，并返回旧/新签名组中所有发生变化的展示键。
+    /// Update one materialized header and return all display keys that changed in the old/new signature groups.
     pub(super) fn update_table_header_and_collect_migrations(
         &mut self,
         record_id: uuid::Uuid,
@@ -248,18 +248,18 @@ impl CachedVirtualTableIndex {
     }
 }
 
-/// 单视图投影运行态；文档级执行/待办/共享结果由共享协调器统一管理。
+/// Per-view projection runtime state; document-level execution/pending/shared results are managed uniformly by the shared coordinator.
 pub struct ProjectionRuntime {
     pub(super) task: Option<Task<()>>,
     pub(super) owned_job_generation: Option<u64>,
     pub(super) view_generation: u64,
-    /// 最近一次同步/后台解析耗时（诊断）；不再作为永久增量门锁。
+    /// Duration of the most recent synchronous/background parse (diagnostics); no longer used as a permanent incremental gate.
     pub(super) last_parse_duration_us: u64,
-    /// 最近一次主线程增量解析的实际耗时与 mutation 跨度，用于 4ms 软预算估算。
+    /// Actual duration and mutation span of the most recent main-thread incremental parse, used for 4ms soft-budget estimation.
     pub(super) last_sync_incremental_duration_us: u64,
     pub(super) last_sync_incremental_span_bytes: usize,
-    /// 慢增量样本消耗探测机会后，由后台结果完成恢复一次极小编辑的增量探测；
-    /// 大成本局部更新始终按 4ms 估算转后台，单字符不会因一次慢解析永久全量。
+    /// After a slow incremental sample consumes probe chances, background result completion restores one incremental probe for minimal edits;
+    /// high-cost partial updates always go background per the 4ms estimate, so single characters never permanently fall back to full parsing because of one slow parse.
     pub(super) sync_incremental_probe_ready: bool,
     pub(super) tasks_cancelled: u64,
     pub(super) results_rejected: u64,
@@ -270,17 +270,17 @@ pub struct ProjectionRuntime {
     pub(super) last_dependencies: ProjectionDependencyImpact,
     pub(super) pending_install: Option<PendingProjectionInstall>,
     pub(super) staged_install_batches: u64,
-    /// 当前已安装投影的区域根块前缀索引：`entry_root_starts[i]` 为区域 i 的首个根块序号。
+    /// Prefix index of region root blocks for the currently installed projection: `entry_root_starts[i]` is the first root block ordinal of region i.
     pub(super) entry_root_starts: Vec<usize>,
-    /// 当前投影代次按 DFS 排列的逻辑表格索引，保留未物化表格的表头签名。
+    /// DFS-ordered logical table index of the current projection generation, retaining header signatures of unmaterialized tables.
     pub(super) virtual_table_index: Option<CachedVirtualTableIndex>,
-    /// 投影替换前的展示键快照，供新修订按稳定记录身份迁移所有表格列宽。
+    /// Display-key snapshot from before projection replacement, letting the new revision migrate all table column widths by stable record identity.
     pub(super) previous_virtual_table_keys: Option<HashMap<uuid::Uuid, (String, usize)>>,
-    /// 是否允许轻量逻辑根 + 视口按需实体虚拟模式（生产默认自适应启用）。
+    /// Whether the lightweight logical root + viewport on-demand entity virtual mode is allowed (production default: adaptively enabled).
     pub(super) virtual_materialization: bool,
-    /// 显式测试/反馈开关：强制当前视图使用虚拟模式，不受自适应阈值影响。
+    /// Explicit test/feedback switch: forces this view into virtual mode regardless of adaptive thresholds.
     pub(super) force_virtual: bool,
-    /// 最近一次材质化窗口（逻辑根序号半开范围），供滚动回收与回归核对。
+    /// Most recent materialization window (half-open range of logical root ordinals), for scroll reclamation and regression checks.
     pub(super) virtual_window: Option<Range<usize>>,
     pub(super) virtual_entity_creations: u64,
     pub(super) virtual_entity_releases: u64,
@@ -288,14 +288,14 @@ pub struct ProjectionRuntime {
 }
 
 impl ProjectionRuntime {
-    /// 清除当前代次索引时保留展示键，供新投影建立后迁移列宽状态。
+    /// Keep display keys when clearing the current generation index, so column width state can be migrated after the new projection is established.
     pub(super) fn clear_virtual_table_index(&mut self) {
         if let Some(old_index) = self.virtual_table_index.take() {
             self.previous_virtual_table_keys = Some(old_index.resolved_keys);
         }
     }
 
-    /// 新建视图默认允许生产自适应虚拟策略；小文档仍走完整现有树保持兼容。
+    /// New views allow the production adaptive virtual policy by default; small documents still use the complete existing tree for compatibility.
     pub(super) fn new_for_view() -> Self {
         Self {
             virtual_materialization: true,
@@ -303,8 +303,8 @@ impl ProjectionRuntime {
         }
     }
 
-    /// 按最近一次实际增量耗时与跨度线性估算本次同步成本；首次或仅经历整文解析时
-    /// 不做历史锁定，避免一次慢解析永久挡住后续单字符编辑的增量路径。
+    /// Linearly estimate this synchronous cost from the most recent actual incremental duration and span; on first use or after only whole-document
+    /// parses, no history lockout is applied, avoiding one slow parse permanently blocking the incremental path of subsequent single-character edits.
     fn estimated_sync_incremental_us(&self, span_bytes: usize) -> u64 {
         let previous_span = self.last_sync_incremental_span_bytes;
         if previous_span == 0 {
@@ -317,8 +317,8 @@ impl ProjectionRuntime {
         u64::try_from(scaled).unwrap_or(u64::MAX)
     }
 
-    /// 同步增量快速路径的实际 4ms 软预算：跨度上限内且按历史成本估算不超时；
-    /// 极小单字符编辑可在一次慢样本或后台完成后获得有限探测，避免永久退回全量解析。
+    /// The actual 4ms soft budget of the synchronous incremental fast path: within the span ceiling and estimated not to time out by historical cost;
+    /// minimal single-character edits can earn limited probes after a slow sample or background completion, avoiding permanent fallback to full parsing.
     fn can_run_sync_incremental(&self, span_bytes: usize) -> bool {
         span_bytes <= SYNC_INCREMENTAL_MAX_SPAN_BYTES
             && (self.estimated_sync_incremental_us(span_bytes) <= PROJECTION_SYNC_BUDGET_US
@@ -326,8 +326,8 @@ impl ProjectionRuntime {
                     && span_bytes <= SYNC_INCREMENTAL_PROBE_MAX_SPAN_BYTES))
     }
 
-    /// 只记录已完成的主线程增量尝试，供下一次超预算时退回后台；整文回退不计入。
-    /// 超过 4ms 的慢样本消耗探测机会，正常快样本保持探测可用。
+    /// Only record completed main-thread incremental attempts, used to fall back to background next time the budget overflows; whole-document fallbacks are not counted.
+    /// Slow samples over 4ms consume probe chances; normal fast samples keep probes available.
     fn record_sync_incremental(&mut self, duration_us: u64, span_bytes: usize) {
         self.last_parse_duration_us = duration_us;
         self.last_sync_incremental_duration_us = duration_us.max(1);
@@ -337,7 +337,7 @@ impl ProjectionRuntime {
 }
 
 impl Default for ProjectionRuntime {
-    /// 每个视图从独立代次 1 开始，避免关闭重开后旧任务代次碰撞。
+    /// Each view starts from its own generation 1, avoiding collisions with stale task generations after close and reopen.
     fn default() -> Self {
         Self {
             task: None,
@@ -387,7 +387,7 @@ struct ProjectionJobRequest {
     force_full: bool,
 }
 
-/// 后台大结果分帧安装状态；每个 tick 在时间预算内创建/对齐有限根块，旧树保持可用。
+/// Frame-batch installation state for large background results; each tick creates/aligns a bounded number of root blocks within the time budget while the old tree stays usable.
 pub(super) struct PendingProjectionInstall {
     document_id: DocumentId,
     target_revision: u64,
@@ -426,49 +426,49 @@ impl PreparedRootRef {
 }
 
 impl MarkdownView {
-    /// 返回共享文档累计启动的后台投影任务数（文档级单执行，诊断与回归）。
+    /// Return the cumulative count of background projection tasks started for the shared document (document-level single execution; diagnostics and regression).
     #[must_use]
     pub fn projection_tasks_started(&self) -> u64 {
         self.document.projection_coordinator.tasks_started()
     }
 
-    /// 返回因代数/修订/文档身份失效而拒绝的迟到投影结果数。
+    /// Return the number of late projection results rejected due to generation/revision/document identity invalidation.
     #[must_use]
     pub fn projection_results_rejected(&self) -> u64 {
         self.projection_runtime.results_rejected
     }
 
-    /// 返回已安装投影次数（含同步增量与后台完整解析）。
+    /// Return the number of installed projections (including synchronous increments and background full parses).
     #[must_use]
     pub fn projection_installs(&self) -> u64 {
         self.projection_runtime.installs
     }
 
-    /// 返回因关闭/重建/订阅 lag 取消的后台投影任务计数。
+    /// Return the count of background projection tasks cancelled due to close/rebuild/subscription lag.
     #[must_use]
     pub fn projection_tasks_cancelled(&self) -> u64 {
         self.projection_runtime.tasks_cancelled
     }
 
-    /// 返回同步增量更新次数。
+    /// Return the number of synchronous incremental updates.
     #[must_use]
     pub fn projection_sync_updates(&self) -> u64 {
         self.projection_runtime.sync_updates
     }
 
-    /// 返回完整解析回退次数。
+    /// Return the number of full-parse fallbacks.
     #[must_use]
     pub fn projection_fallbacks(&self) -> u64 {
         self.projection_runtime.fallback_full_parses
     }
 
-    /// 返回最近一次投影更新的工作量统计。
+    /// Return the workload statistics of the most recent projection update.
     #[must_use]
     pub fn projection_last_stats(&self) -> Option<ProjectionUpdateStats> {
         self.projection_runtime.last_stats
     }
 
-    /// 返回最近一次增量更新标记的跨块依赖触达（脚注标记、引用语法）。
+    /// Return the cross-block dependency touches flagged by the most recent incremental update (footnote markers, reference syntax).
     #[must_use]
     pub fn projection_last_dependencies(&self) -> (bool, bool) {
         (
@@ -481,13 +481,13 @@ impl MarkdownView {
         )
     }
 
-    /// 返回文档级最新待办投影任务数（0 或 1，跨视图共享）。
+    /// Return the number of document-level latest pending projection tasks (0 or 1, shared across views).
     #[must_use]
     pub fn projection_pending_jobs(&self) -> usize {
         self.document.projection_coordinator.pending_job_count()
     }
 
-    /// 返回文档级最新待办投影任务对应的目标修订号。
+    /// Return the target revision of the document-level latest pending projection task.
     #[must_use]
     pub fn projection_pending_revision(&self) -> Option<u64> {
         let document_id = self.document.document_id()?;
@@ -496,25 +496,25 @@ impl MarkdownView {
             .pending_revision(document_id)
     }
 
-    /// 返回文档级当前正在执行的后台投影任务数（0 或 1，跨视图共享）。
+    /// Return the number of document-level background projection tasks currently executing (0 or 1, shared across views).
     #[must_use]
     pub fn projection_active_jobs(&self) -> usize {
         self.document.projection_coordinator.active_job_count()
     }
 
-    /// 返回后台大结果分帧安装已执行的批次数（诊断）。
+    /// Return the number of frame batches executed for large background result installation (diagnostics).
     #[must_use]
     pub fn projection_staged_install_batches(&self) -> u64 {
         self.projection_runtime.staged_install_batches
     }
 
-    /// 返回后台大结果是否仍在分帧安装中（诊断）。
+    /// Return whether a large background result is still being installed in frame batches (diagnostics).
     #[must_use]
     pub fn projection_staged_install_pending(&self) -> bool {
         self.projection_runtime.pending_install.is_some()
     }
 
-    /// 返回最近一次安装的 PreparedProjection 修订。
+    /// Return the revision of the most recently installed PreparedProjection.
     #[must_use]
     pub fn prepared_projection_revision(&self) -> Option<u64> {
         self.prepared_projection
@@ -522,13 +522,13 @@ impl MarkdownView {
             .map(|projection| projection.revision().get())
     }
 
-    /// 返回当前视图是否实际运行在虚拟按需实体模式。
+    /// Return whether the current view actually runs in virtual on-demand entity mode.
     #[must_use]
     pub fn virtual_materialization_enabled(&self) -> bool {
         self.tree.is_virtual()
     }
 
-    /// 自适应策略：大根量或大正文多根文档进入虚拟模式，单块巨型内容不触发实体膨胀。
+    /// Adaptive policy: documents with large root counts or large multi-root bodies enter virtual mode; single-block giant content does not trigger entity inflation.
     pub(crate) fn should_virtualize_projection(&self, projection: &PreparedProjection) -> bool {
         if !self.projection_runtime.virtual_materialization {
             return false;
@@ -536,55 +536,55 @@ impl MarkdownView {
         if self.projection_runtime.force_virtual || self.tree.is_virtual() {
             return true;
         }
-        // 按字节阈值启用：少量根但巨型代码/表格同样按切片/逻辑根虚拟化，不再因根数少回落全量实体。
+        // Enable by byte threshold: few roots but giant code/tables are also virtualized by slices/logical roots, no longer falling back to full entities because of low root counts.
         let roots = projection.root_count();
         roots > VIRTUAL_ADAPTIVE_ROOT_THRESHOLD
             || projection.snapshot().len() > VIRTUAL_ADAPTIVE_BYTES_THRESHOLD
     }
 
-    /// 返回虚拟模式累计创建的根实体数（工作量回归用）。
+    /// Return the cumulative number of root entities created in virtual mode (workload regression).
     #[must_use]
     pub fn virtual_entity_creations(&self) -> u64 {
         self.projection_runtime.virtual_entity_creations
     }
 
-    /// 返回虚拟模式累计释放的根实体数（工作量回归用）。
+    /// Return the cumulative number of root entities released in virtual mode (workload regression).
     #[must_use]
     pub fn virtual_entity_releases(&self) -> u64 {
         self.projection_runtime.virtual_entity_releases
     }
 
-    /// 返回虚拟窗口更新次数（工作量回归用）。
+    /// Return the number of virtual window updates (workload regression).
     #[must_use]
     pub fn virtual_window_updates(&self) -> u64 {
         self.projection_runtime.virtual_window_updates
     }
 
-    /// 当前已创建的表格单元格实体数；虚拟表格按切片延迟创建时保持有界。
+    /// Number of table cell entities currently created; stays bounded when virtual tables are created lazily by slice.
     #[must_use]
     pub fn virtual_table_cell_count(&self) -> usize {
         self.table_cells.len()
     }
 
-    /// 返回虚拟模式已物化的逻辑根序号，用于核对窗口有界且离屏回收生效。
+    /// Return the logical root ordinals materialized in virtual mode, for verifying bounded windows and effective off-screen reclamation.
     #[must_use]
     pub fn virtual_materialized_root_indices(&self) -> Vec<usize> {
         self.tree.virtual_materialized_ordinals()
     }
 
-    /// 返回当前活动根块事件订阅数，供虚拟窗口无泄漏回归在集成测试中核对。
+    /// Return the current active root block event subscription count, for leak-free virtual-window regression checks in integration tests.
     #[must_use]
     pub fn block_subscription_count(&self) -> usize {
         self.block_subscriptions.len()
     }
 
-    /// 返回当前逻辑根总数（虚拟模式包含未物化离屏根）。
+    /// Return the current total logical root count (virtual mode includes unmaterialized off-screen roots).
     #[must_use]
     pub fn logical_root_count(&self) -> usize {
         self.tree.logical_root_count()
     }
 
-    /// 不创建实体地返回逻辑可见块元数据，供虚拟行计划构建。
+    /// Return logical visible block metadata without creating entities, for virtual row plan construction.
     #[must_use]
     pub fn virtual_visible_block_metas(
         &self,
@@ -593,7 +593,7 @@ impl MarkdownView {
         self.tree.virtual_visible_block_metas(limit)
     }
 
-    /// 启用虚拟按需实体模式并按当前投影重建逻辑窗口；不改变文档内容与 Live 模式。
+    /// Enable virtual on-demand entity mode and rebuild the logical window from the current projection; does not change document content or Live mode.
     pub fn enable_virtual_materialization(&mut self, cx: &mut Context<Self>) {
         self.projection_runtime.virtual_materialization = true;
         self.projection_runtime.force_virtual = true;

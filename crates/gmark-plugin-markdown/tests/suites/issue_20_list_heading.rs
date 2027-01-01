@@ -1,7 +1,8 @@
 // @author kongweiguang
 
-//! GitHub Issue #20 回归：列表项标题语义、懒续行边界、规范列表缩进、
-//! 大纲/折叠/增量同步与列表项标题的编辑命令闭环。
+//! GitHub Issue #20 Regression: Semantic titles of list items, boundary for lazy continuation of
+//! lines, standard indentation for lists, synchronization between outline/fold/incremental changes
+//! and editing commands for list item headings. End-to-end.
 
 use gmark_application::OpenEntryPoint;
 use gmark_document::{SourceDocument, Transaction};

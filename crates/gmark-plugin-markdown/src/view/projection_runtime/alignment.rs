@@ -43,8 +43,8 @@ pub(super) fn compute_projection_job(request: ProjectionJobRequest) -> CachedPro
     }
 }
 
-/// 将投影根块范围写入引用；单根区域直接复用整段投影 span，避免逐根扫描正文。
-/// 同步小结果安装时预先推导根块范围；大结果分帧路径不调用此函数，避免主线程整文复制。
+/// Write projection root block ranges into references; single-root regions directly reuse the entire projection span, avoiding scanning the body root by root.
+/// Synchronous small-result installation derives root block ranges in advance; the large-result frame-batch path does not call this function, avoiding full-document copies on the main thread.
 pub(super) fn apply_projection_root_spans(
     projection: &PreparedProjection,
     refs: &mut [PreparedRootRef],
@@ -150,7 +150,7 @@ pub(super) fn align_entity_roots(
     )
 }
 
-/// 分帧路径只持有轻量范围，不预读文本；等价复用必须同时满足源码范围与偏移链。
+/// The frame-batch path only holds lightweight ranges and does not pre-read text; equivalent reuse must satisfy both source range and offset chain.
 pub(super) fn align_entity_roots_without_spans(
     old_entities: &[Entity<Block>],
     new_roots: &[PreparedRootRef],
@@ -205,7 +205,7 @@ pub(super) fn align_entity_children(
     )
 }
 
-/// 使用前后缀 + 有界 LCS 对齐完全等价块，再仅在同一缺口位置按兼容性配对变更块。
+/// Use prefix/suffix plus bounded LCS to align completely equivalent blocks, then pair changed blocks by compatibility only at the same gap positions.
 pub(super) fn align_indices(
     old_len: usize,
     new_len: usize,
@@ -341,8 +341,8 @@ pub(super) fn map_old_root_range(
     Some(mapped)
 }
 
-/// 当变更恰好覆盖旧根块首尾时，常规锚点映射会出现 start > end；
-/// 兼容配对改用 Before/After 外扩到替换后的源码区间，仍要求与目标根块真实重叠。
+/// When a change exactly covers the start and end of an old root block, normal anchor mapping yields start > end;
+/// compatible pairing instead expands outward via Before/After to the post-replacement source range, still requiring true overlap with the target root block.
 pub(super) fn map_old_root_range_expanded(
     old_range: &Range<u64>,
     mutations: &[DocumentMutationMap],
@@ -388,8 +388,8 @@ pub(super) fn root_ranges_compatible(
     let (Some(old_range), Some(new_range)) = (old_range, new_range) else {
         return false;
     };
-    // 缺少偏移链时无法证明相同字节区间不是插入/移动后的新块，禁止仅按范围复用；
-    // 调用方仍允许同稳定 record id 的显式匹配。
+    // Without an offset chain it cannot be proven that identical byte ranges are not new blocks after insertion/movement, so reuse by range alone is forbidden;
+    // the caller may still explicitly match by stable record id.
     let Some(mutations) = mutations else {
         return false;
     };
@@ -429,8 +429,8 @@ pub(super) fn record_update_compatible(old: &BlockRecord, new: &BlockRecord) -> 
             && old.table == new.table
             && old.raw_fallback == new.raw_fallback;
     }
-    // 同层级标题文本替换继续复用稳定块实体，供折叠键/折叠态迁移；调用方仍受稳定 ID
-    // 或可映射源码范围约束，因此不会把无关结构位置误配成同一标题。
+    // Replaced heading text at the same level keeps reusing the stable block entity for fold-key/fold-state migration; the caller is still constrained by stable IDs
+    // or mappable source ranges, so unrelated structural positions are never mispaired as the same heading.
     if old.kind.heading_level().is_some() && old.kind.heading_level() == new.kind.heading_level() {
         return true;
     }
@@ -462,7 +462,7 @@ pub(super) fn record_update_compatible(old: &BlockRecord, new: &BlockRecord) -> 
     prefix.saturating_add(suffix) >= min_len.div_ceil(2)
 }
 
-/// 判断单个块是否含脚注定义/引用；供增量安装仅在依赖触达时重建脚注注册表。
+/// Determine whether a single block contains footnote definitions/references; lets incremental installation rebuild the footnote registry only when dependencies are touched.
 pub(super) fn block_touches_footnote(block: &Block) -> bool {
     block.kind() == BlockKind::FootnoteDefinition
         || block.record.title.visible_text().contains("[^")
@@ -479,7 +479,7 @@ pub(super) fn block_touches_footnote(block: &Block) -> bool {
             .is_some_and(|raw| raw.contains("[^"))
 }
 
-/// 判断投影节点子树是否触及脚注语义，避免无脚注编辑触发全树注册表重建。
+/// Determine whether a projection node subtree touches footnote semantics, avoiding full-tree registry rebuilds for footnote-free edits.
 pub(super) fn node_touches_footnote(node: &PreparedBlockNode) -> bool {
     node.record.kind == BlockKind::FootnoteDefinition
         || node.record.title.visible_text().contains("[^")
@@ -497,7 +497,7 @@ pub(super) fn node_touches_footnote(node: &PreparedBlockNode) -> bool {
         || node.children.iter().any(node_touches_footnote)
 }
 
-/// 判断块类型是否需要折叠键 / 表格列宽等展示态初始化。
+/// Determine whether a block type requires display-state initialization such as fold keys / table column widths.
 pub(super) fn kind_has_presentation_state(kind: &BlockKind) -> bool {
     matches!(
         kind,
@@ -508,8 +508,8 @@ pub(super) fn kind_has_presentation_state(kind: &BlockKind) -> bool {
     )
 }
 
-/// 判断投影节点子树内是否存在需要展示态初始化的后代；避免根块为普通列表项时
-/// 嵌套标题 / Callout / 表格首次安装漏掉折叠键与列宽状态。
+/// Determine whether a projection node subtree has descendants needing display-state initialization; prevents nested
+/// headings / Callouts / tables inside plain list item root blocks from missing fold keys and column width state on first installation.
 pub(super) fn node_touches_presentation_descendants(node: &PreparedBlockNode) -> bool {
     node.children.iter().any(|child| {
         kind_has_presentation_state(&child.record.kind)
@@ -517,7 +517,7 @@ pub(super) fn node_touches_presentation_descendants(node: &PreparedBlockNode) ->
     })
 }
 
-/// 判断已物化块子树内是否存在需要展示态初始化的后代。
+/// Determine whether a materialized block subtree has descendants needing display-state initialization.
 pub(super) fn block_touches_presentation_descendants(block: &Block, cx: &App) -> bool {
     block.children.iter().any(|child| {
         let child = child.read(cx);

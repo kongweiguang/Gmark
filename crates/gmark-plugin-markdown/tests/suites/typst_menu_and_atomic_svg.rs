@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Markdown 导出菜单 Typst 条目与 Mermaid SVG 原子落盘回归测试。
+//! Regression tests for the Markdown export menu Typst entries and atomic Mermaid SVG write-to-disk.
 
 use std::sync::Arc;
 

@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! 纯标准 CommonMark 媒体与附件（图片 / 视频 / 音频 / 本地文件）Card 与 Link 渲染器。
+//! Pure standard CommonMark media and attachments (images/videos/audios/local files) Card and Link renderers.
 //!
-//! 依据 `MarkdownEditorSettings::media_display` 实时决定呈现形态：
-//! - 图片：`Inline`（由 `html_media.rs` 渲染）/ `Card` / `Link`；
-//! - 视频与音频：`Card` / `Link`；
-//! - 本地文件附件：`Card` / `Link`。
+//! Based on `MarkdownEditorSettings::media_display`, the presentation format is determined in real time:
+//! - Image: `Inline` (rendered by `html_media.rs`)/`Card`/`Link`;
+//! - Video and Audio: `Card` / `Link`;
+//! - Local file attachments: `Card` / `Link`.
 //!
-//! 全部图标显式设置 `.text_color(...)`，零裸色，稳定实色表面。
+//! All icons are explicitly configured with `.text_color(...)`. There are no raw colors used; instead, stable solid colors are utilized for the surfaces.
 
 use std::path::Path;
 
@@ -24,7 +24,7 @@ pub(super) const MEDIA_AUDIO_ICON: &str = "icon/ui/sliders.svg";
 pub(super) const MEDIA_FILE_ICON: &str = "icon/ui/file.svg";
 pub(super) const MEDIA_REVEAL_ICON: &str = "icon/workspace/folder.svg";
 
-/// 给定标准媒体链接与当前偏好后解析出的具体呈现形态。
+/// The specific format of the media content after parsing, based on the given standards and current preferences.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResolvedMediaPresentation {
     InlineImage,
@@ -34,7 +34,7 @@ pub enum ResolvedMediaPresentation {
     AttachmentLink(StandardMediaKind),
 }
 
-/// 纯函数解析标准 CommonMark 媒体链接在当前配置下应采用的呈现形态。
+/// For the pure function parsing standard CommonMark, media links should be presented in the format specified by the current configuration.
 #[must_use]
 pub fn resolve_media_presentation(
     link: &StandardMediaLink,
@@ -63,7 +63,7 @@ pub fn resolve_media_presentation(
     }
 }
 
-/// 返回媒体分类对应的已注册 UI SVG 图标路径（全部位于 `src/app/bootstrap/assets.rs` 注册表内）。
+/// Returns the path to the registered UI SVG icons corresponding to the media categories. These icons are all located within the `src/app/bootstrap/assets.rs` registry.
 #[must_use]
 pub const fn media_icon_path(kind: StandardMediaKind) -> &'static str {
     match kind {
@@ -74,7 +74,7 @@ pub const fn media_icon_path(kind: StandardMediaKind) -> &'static str {
     }
 }
 
-/// 从目标路径或 URL 提取大写扩展名徽标（如 `MP4`/`MP3`/`PDF`/`PNG`），缺省回退类别标签。
+/// Extract the uppercase extension logo from the target path or URL (e.g., `MP4`/`MP3`/`PDF`/`PNG`), with the fallback category label being set to default.
 #[must_use]
 pub fn media_extension_badge(destination: &str, kind: StandardMediaKind) -> String {
     let stripped = destination
@@ -93,8 +93,10 @@ pub fn media_extension_badge(destination: &str, kind: StandardMediaKind) -> Stri
 }
 
 impl Block {
-    /// 当 `ImageDisplayMode::Card` 生效时，将独立图片渲染为精致紧凑的横向媒体卡片；
-    /// 本地图片失败且无 last-good 时只让缩略图占位承接目标重试，打开/定位入口与布局不变。
+    /// When `ImageDisplayMode::Card` is active, independent images will be rendered as delicate and
+    /// compact horizontal media cards. If local images fail and there is no last-good option, only
+    /// thumbnails will be used to replace the target, while the opening/positioning interface and
+    /// layout remain unchanged.
     pub(super) fn render_image_card(
         &self,
         runtime: &ImageRuntime,
@@ -306,8 +308,10 @@ impl Block {
             .into_any_element()
     }
 
-    /// 当 `ImageDisplayMode::Link` 生效时，将独立图片渲染为带细微图片图标的克制行内链接；
-    /// 本地缺图仅让图标承接重试点击并阻断冒泡，链接文字/徽章的打开语义保持不变。
+    /// When `ImageDisplayMode::Link` is active, the standalone images are rendered as inline links
+    /// with subtle image icons. If there are no local images available, only the icons will be used
+    /// to handle retry clicks and prevent bubbling. The semantics of the link text/badges remain
+    /// unchanged.
     pub(super) fn render_image_link(
         &self,
         runtime: &ImageRuntime,
@@ -411,7 +415,7 @@ impl Block {
             .into_any_element()
     }
 
-    /// 当音视频或本地文件附件偏好为 `AttachmentDisplayMode::Link` 时，渲染克制行内链接样式。
+    /// When the preference for audio/video or local file attachments is set to `AttachmentDisplayMode::Link`, the render will override the inline link style.
     pub(super) fn render_attachment_link(
         &self,
         record: &ResourceRecord,
@@ -510,7 +514,7 @@ impl Block {
     }
 }
 
-/// 渲染紧凑格式徽标胶囊（如 `MP4` / `MP3` / `PDF` / `PNG`），全量消费主题语义令牌。
+/// Render compact format logo capsules (such as `MP4` / `MP3` / `PDF` / `PNG`), fully consume theme semantic tokens.
 pub(super) fn render_media_badge(badge: &str, theme: &Theme) -> AnyElement {
     let wb = &theme.colors.workbench;
     div()

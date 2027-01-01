@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Markdown 闭环回归测试（二）：核心 `BlockEvent` 接线（合并、导航、缩进/反缩进/降级、拖拽重排、多行/图片粘贴、跨块选区替换、链接锚点）。
+//! End-to-end regression testing for Markdown (Part 2): Core `BlockEvent` wiring (merging, navigation, indent/undo indent/degrade, drag and reflow, multi-line/picture pasting, cross-block selection replacement, link anchor points).
 
 use std::sync::Arc;
 
@@ -84,13 +84,13 @@ fn open_md_in_workbench<'a>(
     (dir, workbench, md_view, vcx)
 }
 
-/// 核心 `BlockEvent` 接线：合并、上下导航、列表缩进/反缩进/降级、拖拽重排、多行/图片粘贴、斜杠与编辑命令、跨块选区替换与锚点链接。
+/// Core `BlockEvent` features: merging, navigating up and down, adjusting the indent of selections, reflowing, dragging and reflowing, pasting multiple lines/pictures, editing commands for slashes, and replacing selections with anchors.
 #[gpui::test]
 fn core_block_events_are_wired_end_to_end(cx: &mut TestAppContext) {
     let (dir, _wb, md_view, vcx) =
         open_md_in_workbench("# Intro\n\n- Item A\n- Item B\n\nAlpha\n\nBeta\n", cx);
 
-    // 1. 列表缩进 -> 降级子段落 -> 反缩进。
+    // 1. Indentation -> Degrade sub-paragraphs -> Reverse indentation.
     let item_b = vcx.read(|cx| {
         md_view
             .read(cx)
@@ -270,7 +270,7 @@ fn core_block_events_are_wired_end_to_end(cx: &mut TestAppContext) {
     });
     vcx.read(|cx| assert!(md_view.read(cx).document().text().contains("ReplacedAll")));
 
-    // 4. RequestEditingCommand (DuplicateBlock / CalloutNote) 与 Callout/Quote break。
+    // 4. RequestEditingCommand (DuplicateBlock / CalloutNote) affects the behavior of Callout/Quote elements. This also impacts any breaks that are applied to these elements.
     let (blk, before_count) = vcx.read(|cx| {
         let vis = md_view.read(cx).tree().visible_blocks();
         (vis[0].entity.clone(), vis.len())
@@ -310,7 +310,7 @@ fn dropped_image_custom_command_inserts_relative_markdown_and_respects_preview_r
     let external_img = external_dir.path().join("diagram.png");
     std::fs::write(&external_img, b"fake-png-bytes").expect("write external image");
 
-    // 1. 端到端通过 Workbench::handle_external_drop 派发 markdown:insert_dropped_image:<path>。
+    // 1. For end-to-end processing, use Workbench::handle_external_drop to dispatch the command markdown:insert_dropped_image:<path>.
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.handle_external_drop(vec![external_img.clone()], window, cx);
@@ -328,7 +328,7 @@ fn dropped_image_custom_command_inserts_relative_markdown_and_respects_preview_r
         );
     });
 
-    // 2. 已在 assets 目录且含空格的图片路径：直接复用并按 CommonMark 尖括号转义目标。
+    // 2. Image paths that are located in the assets directory and contain spaces: Simply reuse these paths, and use the CommonMark style for escaping any spaces in the path.
     let spaced_img = dir.path().join("assets").join("my shot.png");
     std::fs::write(&spaced_img, b"fake-spaced-png").expect("write spaced image");
     let spaced_result = vcx.update(|window, cx| {
@@ -352,7 +352,7 @@ fn dropped_image_custom_command_inserts_relative_markdown_and_respects_preview_r
         );
     });
 
-    // 3. 只读 Preview 模式下拒绝插入并返回 Ignored，不改动源码。
+    // 3. In read-only Preview mode, insertion is rejected and the item is marked as "Ignored". The source code remains unchanged.
     let before_readonly = vcx.read(|cx| md_view.read(cx).markdown_source_snapshot(cx));
     let preview_result = vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {

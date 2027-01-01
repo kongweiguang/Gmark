@@ -1,19 +1,21 @@
 // @author kongweiguang
 
-//! GMark Markdown 富文本语义块与渲染内核插件底座。
+//! GMark Markdown: a rich text semantic block and a render kernel plugin base.
 //!
-//! 本 crate 严格遵循五层架构单向依赖约束（不依赖主应用 `gmark` 或其他兄弟插件），
-//! 为上层 `S3-MD-View` 视图层暴露干净、稳定的公开契约：
-//! - [`blocks`]：纯 Markdown 语义块（`Block`、`BlockKind`、`BlockRecord`、`BlockEvent`）、
-//!   标题左侧 gutter、Live 公式双编辑、Callout、代码块、表格、安全 HTML、Slash 菜单与选中浮动栏；
-//! - [`markdown`]：行内富文本树、GFM 表格、图片/链接引用、脚注、安全 HTML 解析、资源与目录；
-//! - [`render`]：LaTeX（RaTeX）与 Mermaid（按当前主题派生 [`MermaidThemePalette`]）渲染器；
-//! - [`tree`]：[`DocumentTree`] 可见树快照、规范化序列化与常驻源码区域增量规划；
-//! - [`projection`]：后台线程安全的 [`PreparedSplitProjection`] 与 [`PreparedBlockNode`]；
-//! - [`table`]：表格选区矩形、TSV 矩阵解析与单元格运行时绑定；
-//! - [`source_mapping`]：块与规范化源码偏移的双向映射、最小投影差分与拼写导航映射；
-//! - [`view_state`]：进程级共享 [`MarkdownViewStateManager`]（折叠/列宽绝不回写 Markdown）；
-//! - [`assets`]：受限图像/SVG 解码与按 `(editor_scope, document_epoch, revision)` 隔离的 [`RenderAssetManager`]。
+//! This crate strictly adheres to the one-way dependency constraints of the five-layer architecture
+//! (does not depend on the main application `gmark` or other related plugins). It provides a clean
+//! and stable public contract for the upper-level `S3-MD-View` view layer.
+//! - [`blocks`]: Pure Markdown semantic blocks (`Block`, `BlockKind`, `BlockRecord`, `BlockEvent`),
+//!   gutter on the left side of headings, dual editing for live formulas, callouts, code blocks,
+//!   tables, secure HTML, slash menus, and selected floating panels;
+//! - [`markdown`]: Inline rich text trees, GFM tables, references to images/links, footnotes, secure HTML parsing, resources and directories;
+//! - [`render`]: LaTeX (RaTeX) and Mermaid (derived from the current theme [`MermaidThemePalette`]) renderers;
+//! - [`tree`]: [`DocumentTree`] Visible tree snapshot, canonical serialize, and incremental planning for resident source code areas;
+//! - [`projection`]: [`PreparedSplitProjection`] and [`PreparedBlockNode`] are thread-safe in the background.
+//! - [`table`]: The table selection rectangle, TSV matrix parsing, and table cell operations are bound together during runtime.
+//! - [`source_mapping`]: A bidirectional mapping between blocks and the canonical source code offset, as well as a mapping between the minimum projection diff and spelling navigation.
+//! - [`view_state`]: Process-level sharing of [`MarkdownViewStateManager`] (fold/column width never writes back to Markdown);
+//! - [`assets`]: Restricted images/SVG decoding, separated from `(editor_scope, document_epoch, revision)` by [`RenderAssetManager`].
 
 pub mod accessibility;
 pub mod assets;

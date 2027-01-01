@@ -54,7 +54,7 @@ fn table_slice_plan_keeps_every_visual_row_covered() {
         },
     );
     let state = RenderedVirtualState::new();
-    // 直接断言纯计划本身已覆盖，不依赖 GPUI 绘制；列表状态在真实应用中由 render 入口填充。
+    // Assert directly that the pure plan itself is covered, independent of GPUI painting; in the real app the list state is populated by the render entry.
     let mut covered = 0usize;
     for row in plan.rows() {
         let crate::view::virtual_rows::RowBody::TableSlice { body_rows, .. } = &row.body else {

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! [DocumentTree] 块树到规范化 Markdown 行序列；行缩进由共享 [ListLayout] 决定。
+//! Serializes the [DocumentTree] block tree into canonical Markdown lines; line indentation is decided by the shared [ListLayout].
 
 use super::*;
 use crate::blocks::ListLayout;

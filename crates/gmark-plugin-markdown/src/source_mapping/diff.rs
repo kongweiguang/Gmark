@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 投影最小连续替换编辑计算与块级前缀/代码块源码映射构建。
+//! Minimal contiguous replacement edit computation for projections, plus block-level prefix and code-block source mapping construction.
 
 use gmark_document::TextEdit;
 use gpui::SharedString;
 
 use crate::blocks::{Block, BlockKind};
-/// 将旧投影和新投影压缩为一个 UTF-8 安全的最小连续替换范围。
+/// Compresses the old and new projections into a single UTF-8-safe minimal contiguous replacement range.
 pub fn minimal_projection_edit(previous: &str, current: &str) -> Option<TextEdit> {
     if previous == current {
         return None;

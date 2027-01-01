@@ -131,7 +131,7 @@ fn giant_callout_is_chunked_with_continuous_shell_parts_and_stable_parts() {
         Some(plan.len() - 1),
         "last chunk block must map to its own chunk"
     );
-    // 组内字体间距仍由首块与后续块携带，不因切段丢失。
+    // In-group font spacing is still carried by the first and subsequent blocks and is not lost to chunking.
     let RowBody::Callout { items, .. } = &plan.rows()[0].body else {
         unreachable!();
     };
@@ -254,7 +254,7 @@ fn giant_table_slices_bound_rows_and_locate_cell() {
         Some(2)
     );
     assert_eq!(plan.row_indices_for_block(table.id).len(), 3);
-    // 所有切片无缝覆盖全部表体行。
+    // All slices seamlessly cover every table body row.
     let mut next = 0usize;
     for row in plan.rows() {
         let RowBody::TableSlice { body_rows, .. } = &row.body else {
@@ -294,7 +294,7 @@ fn giant_code_slices_unless_expanded_and_keep_offsets_contiguous() {
         },
         gap_config(),
     );
-    // 编辑态也不再整块展开：始终保留有界切片行。
+    // The editing state no longer expands the block as a whole either: bounded slice rows are always kept.
     assert_eq!(expanded.len(), 3);
     for row in expanded.rows() {
         assert!(matches!(row.body, RowBody::CodeSlice { .. }));

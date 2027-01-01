@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! GPUI `List` 垂直内边距、底部对齐与滚轮契约回归测试。
+//! Regression tests for the GPUI `List` vertical padding, bottom alignment, and wheel contracts.
 
 use gpui::{ListAlignment, ListState, TestAppContext, px, size};
 
 use super::RawListHost;
 
-/// 底层 GPUI `List`：`padding.top > 0` 且 `offset_in_item < padding.top` 时补齐前置项，
-/// 且 `bounds_for_item` 与真实绘制位置（含 `padding.top`）严格一致。
+/// Low-level GPUI `List`: backfills preceding items when `padding.top > 0` and `offset_in_item < padding.top`,
+/// and `bounds_for_item` strictly matches the real painted position (including `padding.top`).
 #[gpui::test]
 fn list_padding_top_fills_leading_item_and_bounds_for_item_matches_paint(cx: &mut TestAppContext) {
     let state = ListState::new(20, ListAlignment::Top, px(0.0));
@@ -47,7 +47,7 @@ fn list_padding_top_fills_leading_item_and_bounds_for_item_matches_paint(cx: &mu
         Some(false),
         "filled leading item 5 must not be reported as above viewport"
     );
-    // `ListState::scroll_handler` 仅在滚动事件路径触发；末尾再派发一次零位移滚轮事件以校验 `visible_range`。
+    // `ListState::scroll_handler` only fires on the scroll-event path; dispatch one final zero-delta wheel event at the end to verify `visible_range`.
     vcx.simulate_event(gpui::ScrollEvent {
         position: gpui::point(px(100.0), px(100.0)),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-1.0))),
@@ -74,7 +74,7 @@ fn list_padding_top_fills_leading_item_and_bounds_for_item_matches_paint(cx: &mu
     );
 }
 
-/// 矮窗口开启打字机模式（`padding.top + padding.bottom >= height`）时列表不得白屏清空。
+/// In a short window with typewriter mode on (`padding.top + padding.bottom >= height`), the list must not blank out.
 #[gpui::test]
 fn typewriter_mode_short_window_keeps_items_rendered(cx: &mut TestAppContext) {
     let state = ListState::new(30, ListAlignment::Top, px(0.0));
@@ -96,7 +96,7 @@ fn typewriter_mode_short_window_keeps_items_rendered(cx: &mut TestAppContext) {
         !rendered.borrow().is_empty(),
         "items must remain rendered even when padding.top + padding.bottom > viewport height"
     );
-    // 矮窗口打字机模式滚至末尾：30 * 36 + 180 + 224 - 400 = 1084px，且末项在底部留白上方可见。
+    // Short-window typewriter mode scrolled to the end: 30 * 36 + 180 + 224 - 400 = 1084px, and the last item is visible above the bottom padding.
     state.scroll_to_end();
     vcx.update(|window, cx| {
         let _ = window.draw(cx);
@@ -124,7 +124,7 @@ fn typewriter_mode_short_window_keeps_items_rendered(cx: &mut TestAppContext) {
     );
 }
 
-/// P1-R1 回归：矮窗口打字机模式处于 EOF 时，连续小幅向上滚轮（2px × 3）必须稳定离开 EOF。
+/// P1-R1 regression: in short-window typewriter mode at EOF, consecutive small upward wheel ticks (2px x 3) must leave EOF stably.
 #[gpui::test]
 fn typewriter_mode_short_window_small_upward_wheel_leaves_eof(cx: &mut TestAppContext) {
     let state = ListState::new(30, ListAlignment::Top, px(0.0));
@@ -177,8 +177,8 @@ fn typewriter_mode_short_window_small_upward_wheel_leaves_eof(cx: &mut TestAppCo
     );
 }
 
-/// P1-R2 回归：`ListAlignment::Bottom` 且 `scroll_anchor == None` 带垂直内边距时，
-/// `bounds_for_item` 与 `scroll_px_offset_for_scrollbar` 必须保持一致。
+/// P1-R2 regression: with `ListAlignment::Bottom` and `scroll_anchor == None` plus vertical padding,
+/// `bounds_for_item` and `scroll_px_offset_for_scrollbar` must stay consistent.
 #[gpui::test]
 fn list_bottom_alignment_with_padding_agrees_between_bounds_and_scrollbar(cx: &mut TestAppContext) {
     let item_count = 20usize;
@@ -232,8 +232,8 @@ fn list_bottom_alignment_with_padding_agrees_between_bounds_and_scrollbar(cx: &m
     );
 }
 
-/// P1-R2 回归：底部对齐列表滚轮撞底时，`ListScrollEvent::visible_range` 不得为空（如 `20..20`），
-/// 必须报告实际可见末尾项范围（如 `13..20` / `16..20`）。
+/// P1-R2 regression: when the wheel hits bottom in a bottom-aligned list, `ListScrollEvent::visible_range` must not be empty (e.g. `20..20`);
+/// it must report the actually visible trailing item range (e.g. `13..20` / `16..20`).
 #[gpui::test]
 fn list_bottom_alignment_wheel_at_bottom_reports_non_empty_visible_range(cx: &mut TestAppContext) {
     let state = ListState::new(20, ListAlignment::Bottom, px(0.0));

@@ -3,7 +3,7 @@
 use super::conflicts::install_pending_image;
 use super::*;
 
-/// 复制备份清空待恢复时必须保留备份文本仍链接的图片，只清理真正无引用的新建文件。
+/// Copying the backup must keep images still linked by the backup text when clearing pending recovery, cleaning only newly created files that are truly unreferenced.
 #[gpui::test]
 fn pending_recovery_backup_keeps_linked_image_and_cleans_unreferenced(cx: &mut TestAppContext) {
     let (dir, view, vcx) = open_view("Target\n", cx);
@@ -59,7 +59,7 @@ fn pending_recovery_backup_keeps_linked_image_and_cleans_unreferenced(cx: &mut T
     );
 }
 
-/// 放弃待恢复时只清理任务新建且未被权威正文引用的未修改文件，保留用户改动和有效引用。
+/// Abandoning pending recovery cleans only unmodified files created by the task and not referenced by the authoritative text, preserving user changes and valid references.
 #[gpui::test]
 fn pending_recovery_abandon_cleans_only_safe_unreferenced_images(cx: &mut TestAppContext) {
     let (dir, view, vcx) = open_view("Target\n", cx);
@@ -137,8 +137,9 @@ fn pending_recovery_abandon_cleans_only_safe_unreferenced_images(cx: &mut TestAp
     );
 }
 
-/// 公式二维结构面板 Ctrl+V 必须与源码/正文共用归一入口：孤立 CR 先转 LF，
-/// 不把原始 CR 写入公式标题后提交到权威文档，并保持公式内容可继续提交。
+/// Ctrl+V in the math 2D structure palette must share the same normalization entry as source/body:
+/// isolated CR is converted to LF first, raw CR is never written into the formula title and then
+/// committed to the authoritative document, and the formula content remains committable.
 #[gpui::test]
 fn math_palette_paste_normalizes_isolated_cr_before_live_commit(cx: &mut TestAppContext) {
     let (_dir, view, vcx) = open_view("$$\n\\frac{a}{b}\n$$\n", cx);
@@ -187,8 +188,9 @@ fn math_palette_paste_normalizes_isolated_cr_before_live_commit(cx: &mut TestApp
     });
 }
 
-/// 待恢复期间防抖到期不写日志，复制备份后已有权威脏编辑必须重新调度恢复日志写入，
-/// 且恢复日志只包含权威正文，不写入未提交的待恢复可见内容。
+/// A debounce expiring during pending recovery writes no journal; after copying the backup, an
+/// existing authoritative dirty edit must be rescheduled for recovery journal writing, and the
+/// recovery journal contains only the authoritative text, never uncommitted pending visible content.
 #[gpui::test]
 fn backup_pending_recovery_reschedules_authoritative_dirty_edit(cx: &mut TestAppContext) {
     let (_dir, recovery_dir, view, vcx) = open_view_with_recovery("First\n\nSecond\n", cx);
@@ -213,7 +215,7 @@ fn backup_pending_recovery_reschedules_authoritative_dirty_edit(cx: &mut TestApp
         assert_eq!(view_ref.document().text(), "First2\n\nSecondX\n");
     });
 
-    // 待恢复期间让已有防抖自然到期；此时不得把待恢复可见内容写入恢复日志。
+    // Let the existing debounce expire naturally during pending recovery; at this point the pending visible content must not be written into the recovery journal.
     advance_recovery_debounce(vcx);
     assert!(
         load_resident_recovery_documents(&recovery_dir)
@@ -248,7 +250,7 @@ fn backup_pending_recovery_reschedules_authoritative_dirty_edit(cx: &mut TestApp
     );
 }
 
-/// 干净权威文档复制备份只恢复权威投影，不得为待恢复可见文字创建恢复日志或复活内容。
+/// Copying the backup of a clean authoritative document only restores the authoritative projection; it must not create a recovery journal or resurrect content for pending visible text.
 #[gpui::test]
 fn backup_pending_recovery_on_clean_document_writes_no_journal(cx: &mut TestAppContext) {
     let (_dir, recovery_dir, view, vcx) = open_view_with_recovery("Clean\n", cx);
@@ -283,7 +285,7 @@ fn backup_pending_recovery_on_clean_document_writes_no_journal(cx: &mut TestAppC
     }));
 }
 
-/// 备份补调度的旧修订日志已落盘后再立即丢弃，必须删除已写日志且旧任务不得复活文档。
+/// Discarding immediately after the backup-rescheduled old-revision journal has landed must delete the written journal, and the old task must not resurrect the document.
 #[gpui::test]
 fn backup_pending_recovery_then_discard_never_resurrects_journal(cx: &mut TestAppContext) {
     let (_dir, recovery_dir, view, vcx) = open_view_with_recovery("First\n\nSecond\n", cx);
@@ -296,7 +298,7 @@ fn backup_pending_recovery_then_discard_never_resurrects_journal(cx: &mut TestAp
     });
     replace_block_text(&view, "Second", "Second2", vcx);
     vcx.read(|cx| assert!(view.read(cx).has_pending_recovery_input()));
-    // 消费待恢复前旧防抖任务，确保旧日志只能由备份后的补调度产生。
+    // Consume the pre-pending old debounce task, ensuring the old journal can only be produced by the backup-triggered reschedule.
     advance_recovery_debounce(vcx);
     assert!(
         load_resident_recovery_documents(&recovery_dir)
@@ -306,7 +308,7 @@ fn backup_pending_recovery_then_discard_never_resurrects_journal(cx: &mut TestAp
     );
     assert!(backup_pending_recovery(&view, vcx));
 
-    // 先确认旧修订 Record 已经落盘，再立即触发丢弃。
+    // Confirm the old-revision record has landed first, then trigger the discard immediately.
     advance_recovery_debounce(vcx);
     let old_sources = flushed_recovery_sources(&view, vcx, &recovery_dir);
     assert_eq!(
@@ -353,7 +355,7 @@ fn backup_pending_recovery_then_discard_never_resurrects_journal(cx: &mut TestAp
     });
 }
 
-/// 重试清空待恢复但整树无差异时，已有权威脏编辑仍须重新安排恢复日志写入。
+/// When retrying clears pending recovery but the whole tree has no diff, an existing authoritative dirty edit must still be rescheduled for recovery journal writing.
 #[gpui::test]
 fn retry_pending_recovery_noop_reschedules_dirty_authority_journal(cx: &mut TestAppContext) {
     let (_dir, recovery_dir, view, vcx) = open_view_with_recovery("Original\n", cx);
@@ -365,7 +367,7 @@ fn retry_pending_recovery_noop_reschedules_dirty_authority_journal(cx: &mut Test
         assert_eq!(view_ref.document().revision(), 1);
     });
     mark_noop_pending_recovery(&view, vcx, "test no-op pending retry", "Dirty\n");
-    // 消费待恢复前旧防抖任务，确保后续日志只能由重试后的补调度产生。
+    // Consume the pre-pending old debounce task, ensuring subsequent journals can only be produced by the retry-triggered reschedule.
     advance_recovery_debounce(vcx);
     assert!(
         load_resident_recovery_documents(&recovery_dir)
@@ -388,13 +390,13 @@ fn retry_pending_recovery_noop_reschedules_dirty_authority_journal(cx: &mut Test
     assert_eq!(recovered, vec!["Dirty\n".to_owned()]);
 }
 
-/// 待恢复载荷无差异被放弃时，已有权威脏编辑仍须重新调度恢复日志而非留空。
+/// When a no-diff pending recovery payload is abandoned, an existing authoritative dirty edit must still be rescheduled for recovery journal writing rather than left empty.
 #[gpui::test]
 fn abandoned_noop_pending_recovery_reschedules_dirty_authority_journal(cx: &mut TestAppContext) {
     let (_dir, recovery_dir, view, vcx) = open_view_with_recovery("Original\n", cx);
     replace_block_text(&view, "Original", "Dirty", vcx);
     mark_noop_pending_recovery(&view, vcx, "test no-op pending abandon", "Dirty\n");
-    // 消费待恢复前旧防抖任务，确保后续日志只能由放弃载荷后的补调度产生。
+    // Consume the pre-pending old debounce task, ensuring subsequent journals can only be produced by the abandon-triggered reschedule.
     advance_recovery_debounce(vcx);
     assert!(
         load_resident_recovery_documents(&recovery_dir)
@@ -417,7 +419,7 @@ fn abandoned_noop_pending_recovery_reschedules_dirty_authority_journal(cx: &mut 
     assert_eq!(recovered, vec!["Dirty\n".to_owned()]);
 }
 
-/// 备份补调度的旧修订日志已落盘后立即引入新编辑，最终日志必须只保留新修订正文。
+/// Introducing a new edit immediately after the backup-rescheduled old-revision journal has landed must leave only the new revision text in the final journal.
 #[gpui::test]
 fn backup_rescheduled_recovery_old_task_cannot_overwrite_newer_edit(cx: &mut TestAppContext) {
     let (_dir, recovery_dir, view, vcx) = open_view_with_recovery("First\n\nSecond\n", cx);
@@ -429,7 +431,7 @@ fn backup_rescheduled_recovery_old_task_cannot_overwrite_newer_edit(cx: &mut Tes
             .expect("sibling edit");
     });
     replace_block_text(&view, "Second", "Second2", vcx);
-    // 消费待恢复前旧防抖任务，确保首条日志只能由备份后的补调度产生。
+    // Consume the pre-pending old debounce task, ensuring the first journal can only be produced by the backup-triggered reschedule.
     advance_recovery_debounce(vcx);
     assert!(
         load_resident_recovery_documents(&recovery_dir)
@@ -439,7 +441,7 @@ fn backup_rescheduled_recovery_old_task_cannot_overwrite_newer_edit(cx: &mut Tes
     );
     assert!(backup_pending_recovery(&view, vcx));
 
-    // 确认旧修订已落盘，再立即引入新权威编辑。
+    // Confirm the old revision has landed, then immediately introduce a new authoritative edit.
     advance_recovery_debounce(vcx);
     let old_sources = flushed_recovery_sources(&view, vcx, &recovery_dir);
     assert_eq!(
@@ -457,7 +459,7 @@ fn backup_rescheduled_recovery_old_task_cannot_overwrite_newer_edit(cx: &mut Tes
     );
 }
 
-/// 已保存或重载后的合并前副本必须清理，内容未变且仍有未保存编辑时必须保留。
+/// The pre-merge backup copy must be cleaned after a save or reload; it must be retained when the content is unchanged and unsaved edits remain.
 #[gpui::test]
 fn external_resolution_cleans_obsolete_merge_backup(cx: &mut TestAppContext) {
     use gmark_document_core::DocumentRevision;

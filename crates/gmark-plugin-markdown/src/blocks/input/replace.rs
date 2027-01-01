@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! [Block] 原生输入替换、预编辑标记、组合结束与光标几何查询实现。
+//! `[Block]` Native input replacement, pre-editing markers, combination termination, and caret-based geometric queries are implemented.
 
 use std::ops::Range;
 
@@ -9,7 +9,7 @@ use gpui::{Bounds, CompositionEnd, Context, Pixels, Point, Window};
 use super::*;
 
 impl Block {
-    /// 普通 Source 文字先核对 Host 实际焦点；已暂存的 IME 结果仍由原组合 owner 收尾。
+    /// For regular Source text, first check the actual focus of the Host; the results of the already saved IME are still handled by the original combination owner.
     pub(super) fn handle_replace_text_in_range(
         &mut self,
         range_utf16: Option<Range<usize>>,
@@ -185,7 +185,7 @@ impl Block {
         }
     }
 
-    /// 新组合只从仍聚焦的 Host 输入桥启动，已开始的组合继续由原 owner 接收候选终态。
+    /// The new combination only starts from the host that is still in focus. The combinations that have already begun will continue to be received by the original owner for the candidate final state.
     pub(super) fn handle_replace_and_mark_text_in_range(
         &mut self,
         range_utf16: Option<Range<usize>>,

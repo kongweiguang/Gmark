@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 行内安全 HTML 标签定位与强调/代码分隔符匹配。
+//! Inline security HTML tags are positioned to match the emphasis/code separator.
 
 use super::*;
 
@@ -226,8 +226,10 @@ pub(super) fn apply_extra_style_to_fragments(
     }
 }
 
-/// 按稳定优先级识别当前位置的开放分隔符，并把标记种类传给边界策略。
-/// 下划线需要区别于星号应用 CommonMark 词内约束，不能只按字符序列判定。
+/// Identify the open delimiter at the current location based on the stability priority, and pass
+/// the type of marker to the boundary policy. The underscore needs to be distinguished from the
+/// asterisk for applying CommonMark internal constraints; it cannot be determined solely based on
+/// the character sequence.
 pub(super) fn match_open_delimiter(tokens: &[CharToken], index: usize) -> Option<Delimiter> {
     if matches_sequence(tokens, index, "<strong>") {
         Some(Delimiter::BoldHtml)
@@ -281,8 +283,10 @@ pub(super) fn backtick_run_len(tokens: &[CharToken], index: usize) -> usize {
     len
 }
 
-/// 预判开放分隔符是否存在合法闭合点，必须复用实际解析阶段的边界规则。
-/// 这样可避免预判接受、递归解析拒绝后把后续文本错误吞入当前样式范围。
+/// It is necessary to reuse the boundary rules from the actual parsing phase to predict whether
+/// there is a valid closing point for the delimiter. This can prevent the subsequent text from
+/// being incorrectly included within the current style range after acceptance or recursive parsing
+/// fails.
 pub(super) fn has_closing_delimiter(
     tokens: &[CharToken],
     index: usize,

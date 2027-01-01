@@ -1,14 +1,14 @@
 // @author kongweiguang
 
-//! [InlineTextTree] 与渲染无关的 `gmark_markdown::Inline` 值模型之间的直接双向转换。
+//! A direct bidirectional conversion between the `gmark_markdown::Inline` value model that has nothing to do with rendering and `[InlineTextTree]`.
 //!
-//! 常规行内节点直接构造或遍历 [InlineFragment]，消除序列化成 Markdown 字符串后再重解析的
-//! 往返开销；仅在遇到编辑器独有扩展语法（如 HTML 容器、`==高亮==`、裸 URL 或下划线样式）时回退。
+//! Regular inline nodes build or traverse `[InlineFragment]` directly, avoiding the round-trip cost of serializing to Markdown
+//! and re-parsing; falls back only on editor-specific extensions (e.g. HTML containers, `==highlight==`, bare URLs, or underline style).
 
 use super::*;
 
-/// 快速字节扫描判断纯文本节点是否包含 `gmark-markdown` 留作原文的 GMark 扩展语法
-/// （裸 URL、`==高亮==`、内联 HTML 标签、`\(...\)` 公式、未解析脚注或图片标记）。
+/// Fast byte scan checking whether a plain-text node contains GMark extensions preserved verbatim by `gmark-markdown`
+/// (bare URLs, `==highlight==`, inline HTML tags, `\(...\)` math, unresolved footnotes, or image syntax).
 fn text_needs_inline_reparse(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -43,7 +43,7 @@ fn text_needs_inline_reparse(text: &str) -> bool {
     false
 }
 
-/// 标准化行内代码片段内容，与 [InlineTextTree::normalize_code_spans] 规则保持一致。
+/// Standardize the content of inline code snippets, ensuring it is consistent with the `[InlineTextTree::normalize_code_spans]` rule.
 fn normalize_code_span_text(raw: &str) -> String {
     let mut s = raw.replace("\r\n", "\n").replace('\r', "\n");
     let all_space = s.chars().all(|c| c == ' ');
@@ -54,8 +54,9 @@ fn normalize_code_span_text(raw: &str) -> String {
     s
 }
 
-/// 尝试将 `gmark_markdown::Inline` AST 直接投影为 [InlineFragment]，
-/// 遇到仅编辑器语法层支持的结构时返回 `false` 以便回退。
+/// Attempt to directly project `gmark_markdown::Inline` AST as `[InlineFragment]`. If encountering
+/// structures that are only supported at the editor syntax level, return `false` for fallback
+/// purposes.
 fn try_project_markdown_inlines(
     values: &[gmark_markdown::Inline],
     style: InlineStyle,
@@ -287,7 +288,7 @@ fn try_project_markdown_inlines(
     true
 }
 
-/// 将单个 [InlineFragment] 转换为纯 `gmark_markdown::Inline` 节点序列（无序列化/重解析）。
+/// Convert a single `[InlineFragment]` into a pure `gmark_markdown::Inline` node sequence (no serialization/reparsing required).
 fn fragment_to_markdown_inlines(fragment: &InlineFragment) -> Vec<gmark_markdown::Inline> {
     if let Some(footnote) = fragment.footnote.as_ref() {
         return vec![gmark_markdown::Inline::synthetic(

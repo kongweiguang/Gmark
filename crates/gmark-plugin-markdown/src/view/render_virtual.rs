@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 2.2 虚拟行元素构建：只为当前渲染行创建 GPUI 元素，分组/表格/代码切片共用同一稳定 `Block` 实体。
+//! 2.2 Virtual row element construction: create GPUI elements only for currently rendered rows; grouped/table/code slices share the same stable `Block` entity.
 //!
-//! 设计约束：
-//! - 本模块不读取整棵树，也不计算间距；所有间距、分组切片与稳定身份来自 `virtual_rows` 计划；
-//! - 巨型 Callout / 脚注按 `GroupPart` 只对首尾段施加圆角、上下内边距与外边框，拼接处无断缝；
-//! - 表格/代码切片通过 `Block::render_virtual_slice` 复用原实体，选区、IME、焦点、表格单元格与资源状态不重建；
-//! - 内容列宽度与标题 gutter 沿用原 `max_width` / `rendered_content_inset` 约束，虚拟化不改变正文对齐锚点。
+//! Design constraints:
+//! - This module neither reads the whole tree nor computes spacing; all spacing, group slicing, and stable identities come from the `virtual_rows` plan;
+//! - Giant Callouts / footnotes apply rounded corners, vertical padding, and outer borders only to first/last segments per `GroupPart`, with seamless joints;
+//! - Table/code slices reuse the original entity via `Block::render_virtual_slice` — selection, IME, focus, table cells, and resource state are never rebuilt;
+//! - Content-column width and heading gutter keep the original `max_width` / `rendered_content_inset` constraints; virtualization never changes the body alignment anchor.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -24,29 +24,29 @@ use super::virtual_rows::{
     GroupPart, RowBlockEntry, RowBlockSlice, RowBody, RowCalloutItem, VirtualRow,
 };
 
-/// 未物化行的占位估算高度（px），与 `RenderedVirtualState::new` 的均匀行高提示保持一致。
+/// Estimated placeholder height (px) for unmaterialized rows, consistent with the uniform row-height hint of `RenderedVirtualState::new`.
 pub(super) const VIRTUAL_UNMATERIALIZED_ROW_HEIGHT_PX: f32 = 32.0;
 
-/// 单帧虚拟行渲染上下文；全部为不可变快照，列表闭包可安全按行重复使用。
+/// Single-frame virtual-row rendering context; all immutable snapshots, safely reusable per row by the list closure.
 pub(super) struct VirtualRowRenderContext {
     pub(super) theme: Arc<Theme>,
     pub(super) max_width: Option<f32>,
     pub(super) focus_mode: bool,
     pub(super) active_entity_id: Option<u64>,
     pub(super) toolbar_viewport: Option<Bounds<gpui::Pixels>>,
-    /// 当前窗格真实视图；用于块排版缓存键，避免多窗格/切模式复用错误几何。
+    /// The current pane's real view; used as the block typesetting cache key, preventing wrong geometry reuse across panes/mode switches.
     pub(super) layout_view: crate::render::layout_cache::LayoutView,
     pub(super) entities: Rc<HashMap<u64, Entity<Block>>>,
-    /// 当前帧渲染的表格分块登记集合（按块实体身份隔离视图）；供帧首清理旧行探针几何。
+    /// Registry of table fragments rendered this frame (isolated per block-entity identity); used to clean stale row-probe geometry at frame start.
     pub(super) active_table_chunks: Rc<RefCell<HashMap<gpui::EntityId, HashSet<usize>>>>,
-    /// 当前帧 `List` 之前的视口宽度提示（像素），供首帧/缩放帧表格无滞后解析宽度预算。
+    /// Viewport width hint (px) before this frame's `List`, letting tables resolve width budgets without lag on first-frame/zoom frames.
     pub(super) pane_width_hint: Rc<std::cell::Cell<Option<f32>>>,
-    /// 当前窗格表格帧状态；表面几何与重测请求不得跨窗格共享。
+    /// The current pane's table frame state; surface geometry and remeasure requests must never be shared across panes.
     pub(super) table_frame_state: SharedTableFrameState,
 }
 
 impl VirtualRowRenderContext {
-    /// 登记本帧实际渲染的表格分块，帧首据此清理离屏旧行几何。
+    /// Register the table fragments actually rendered this frame; frame start uses this to clean offscreen stale row geometry.
     fn register_table_chunk(&self, entity_id: gpui::EntityId, chunk_key: usize) {
         self.active_table_chunks
             .borrow_mut()
@@ -55,8 +55,8 @@ impl VirtualRowRenderContext {
             .insert(chunk_key);
     }
 
-    /// 将当前外层内容列宽与窗格帧状态注入表格，嵌套留白由块的列表/引用/分组元数据统一扣除。
-    /// `list` 的 `.px(px(40.0))` 水平内距已在预算中扣除，避免 `table.rs` 二次扣减。
+    /// Inject the current outer content-column width and pane frame state into tables; nested indentation is uniformly deducted from block list/quote/group metadata.
+    /// The list's `.px(px(40.0))` horizontal padding is already deducted in the budget, avoiding a second deduction in `table.rs`.
     fn attach_table_frame_context(&self, entity: &Entity<Block>, row_index: usize, cx: &mut App) {
         let content_budget = self.pane_width_hint.get().map(|pane_w| {
             let inner = (pane_w - 80.0).max(1.0);
@@ -74,7 +74,7 @@ impl VirtualRowRenderContext {
     }
 }
 
-/// 将一条轻量行计划转换为真实 GPUI 元素；只有列表实际渲染的行才会解析实体并构建子树。
+/// Convert one lightweight row plan into a real GPUI element; entities are resolved and subtrees built only for rows the list actually renders.
 pub(super) fn render_virtual_row(
     row_index: usize,
     row: &VirtualRow,
@@ -294,7 +294,7 @@ fn to_slice_edges(part: GroupPart) -> SliceEdges {
     }
 }
 
-/// 行计划只保存紧凑 tag，渲染时映射回语义变体；未知 tag 回退 Note，避免旧会话/异常投影中断整行。
+/// Row plans store only compact tags mapped back to semantic variants at render time; unknown tags fall back to Note, preventing stale sessions/abnormal projections from breaking the whole row.
 fn callout_variant_from_tag(tag: u8) -> CalloutVariant {
     match tag {
         1 => CalloutVariant::Tip,
@@ -305,7 +305,7 @@ fn callout_variant_from_tag(tag: u8) -> CalloutVariant {
     }
 }
 
-/// 单块条目只解析一次实体；渲染入口已按折叠顺序提供实体映射，不做树/正文扫描。
+/// Each single-block entry resolves its entity only once; the render entry already provides the entity mapping in folding order — no tree/body scanning.
 fn render_entry(
     row_index: usize,
     entry: &RowBlockEntry,
@@ -395,7 +395,7 @@ fn wrap_any_gap(inner: AnyElement, top_gap: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// 行外框保持原内容列对齐：外层占满列表宽度并居中，内层承接 `max_width` 与专注模式透明度。
+/// Row framing keeps the original content-column alignment: the outer layer fills the list width and centers, the inner layer carries `max_width` and focus-mode opacity.
 fn wrap_content_column(
     inner: AnyElement,
     max_width: Option<f32>,
@@ -419,7 +419,7 @@ fn wrap_content_column(
         .into_any_element()
 }
 
-/// 生成脚注表面；嵌套在 Callout 内时外层内容 inset 已由 Callout 提供。
+/// Produce the footnote surface; when nested inside a Callout, the outer content inset is already provided by the Callout.
 fn footnote_surface(
     children: Vec<AnyElement>,
     part: GroupPart,
@@ -463,7 +463,7 @@ fn footnote_surface(
         .into_any_element()
 }
 
-/// 统一消费 `ThemeColors` 的 5 类 Callout 语义强调色与底色，不跨界借用 `workbench.accent`。
+/// Uniformly consume `ThemeColors` for the 5 Callout semantic accent/background colors, never borrowing `workbench.accent` across domains.
 pub(super) fn markdown_callout_colors(
     variant: crate::blocks::CalloutVariant,
     theme: &gmark_ui::theme::Theme,

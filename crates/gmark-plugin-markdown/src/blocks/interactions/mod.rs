@@ -166,8 +166,10 @@ impl Block {
             return None;
         }
 
-        // 这里只做无副作用的路径语法分类；文件存在性、metadata 与大小限制在
-        // Editor 的后台 materialize 阶段验证，避免剪贴板回调被 UNC 或慢盘阻塞。
+        // Here, only path syntax classification without side effects is performed. The existence of
+        // files, metadata, and size limitations are verified during the Editor's background
+        // materialization phase, to prevent clipboard callbacks from being blocked by UNC or slow
+        // disks.
         let path = Self::pasted_local_path_from_text_item(trimmed)?;
         if Self::is_supported_local_image_path(&path) {
             Some(PastedImageSource::LocalPath(path))

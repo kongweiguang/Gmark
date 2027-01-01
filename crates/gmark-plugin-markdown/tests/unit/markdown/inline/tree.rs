@@ -46,14 +46,14 @@ fn bug_003_multibyte_footnote_offset_map_never_splits_utf8() {
     assert_eq!(map.markdown(), "前文[^注1]与[^注释α]后文");
     assert_eq!(tree.serialize_markdown(), map.markdown());
 
-    // 选区覆盖完整上标时应精准映射到完整 `[^注1]` 源码范围。
+    // When the selection covers the full superscript, it should map precisely to the full footnote-reference source range.
     let vis = tree.visible_text();
     let sup_start = vis.find('¹').unwrap_or(0);
     let sup_end = sup_start + '¹'.len_utf8();
     let md_range = map.visible_to_markdown_range(sup_start..sup_end);
     assert_eq!(&map.markdown()[md_range], "[^注1]");
 
-    // 未解析的多字节脚注（可见文本等于源码）保持 1:1 合法边界映射。
+    // Unparsed multi-byte footnotes (visible text equals the source) keep a 1:1 valid boundary mapping.
     let unresolved = InlineTextTree::from_markdown("中文[^未定义注]结尾");
     assert_offset_map_utf8_safe(&unresolved);
     assert_eq!(unresolved.serialize_markdown(), "中文[^未定义注]结尾");

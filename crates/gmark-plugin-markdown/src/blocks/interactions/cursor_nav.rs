@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 块内方向导航、选区扩展、复制与代码语言输入基础键控。
+//! Block-based direction navigation, selection expansion, copying, and basic key controls for code language input.
 
 use super::*;
 
@@ -191,13 +191,13 @@ impl Block {
         self.select_to(self.visible_len(), cx);
     }
 
-    /// 文档全选等待原候选结束；独立输入字段仍只选择本地文字。
+    /// All documents are selected for processing, pending completion of the original selection process. For individual input fields, only local text is selected.
     pub fn on_select_all(&mut self, _: &SelectAll, _window: &mut Window, cx: &mut Context<Self>) {
         if self.guard_input_command(crate::blocks::BlockInputCommand::SelectAll, _window, cx) {
             return;
         }
         if self.is_read_only() {
-            // 只读表面仍允许选择；事件一次升级为所属文档的全文选区。
+            // The read-only surface still allows selection; an event is upgraded to the full selection of the document it belongs to.
             self.select_all_text(cx);
             cx.emit(BlockEvent::RequestRenderedSelectAll);
             return;
@@ -229,7 +229,7 @@ impl Block {
     }
 
     pub fn on_copy(&mut self, _: &Copy, _window: &mut Window, cx: &mut Context<Self>) {
-        // 跨块选区存在时交由上层 MarkdownView 统一复制完整跨块内容（GPUI on_action 需显式 propagate）。
+        // When cross-block selections exist, the entire content of these selections is copied by the upper-level MarkdownView (GPUI on_action must be explicitly propagated).
         if self.editor_selection_range.is_some() {
             cx.propagate();
             return;

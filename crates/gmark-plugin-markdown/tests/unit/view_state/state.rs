@@ -2,8 +2,9 @@
 
 use super::*;
 
-/// 固定归一化分组与单层键生成工具同公共 `heading_view_key` 的格式完全一致，
-/// 防止调用点各自计数时再次出现大小写/空白标题键碰撞。
+/// Pins the normalization grouping and single-level key helpers to exactly match the public
+/// `heading_view_key` format, preventing case/whitespace heading key collisions from reappearing
+/// when call sites count on their own.
 #[test]
 fn normalized_heading_helpers_match_public_key_format() {
     assert_eq!(

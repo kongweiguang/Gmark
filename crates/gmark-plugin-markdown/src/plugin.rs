@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! `MarkdownPluginFactory`（实现 `DocumentPluginFactory`）与防重入 `MarkdownPaneItemHandle`（实现 `PaneItemHandle`）。
+//! `MarkdownPluginFactory` (implemented as `DocumentPluginFactory`) and reentrancy guard `MarkdownPaneItemHandle` (implemented as `PaneItemHandle`).
 //!
-//! 覆盖 `FormatId::MARKDOWN`（>16 MiB 超大 Markdown 由 `OpenRouter` 自动降级至 `gmark-plugin-source` Paged Source）；
-//! 全部 `PaneItemHandle` 方法严格接收 `&self` 防止壳层持锁重入，完整支持 v1–v10 强类型会话往返。
+//! Covers `FormatId::MARKDOWN` (large Markdown >16 MiB is automatically downgraded by `OpenRouter` to `gmark-plugin-source` Paged Source);
+//! all `PaneItemHandle` methods strictly take `&self` to prevent reentrancy while the shell holds locks, with full v1-v10 typed session round-tripping.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -34,18 +34,18 @@ use crate::view::{
     DEFAULT_SPLIT_RATIO, MarkdownView, MarkdownViewConfig, MarkdownViewMode, SharedMarkdownDocument,
 };
 
-/// 构造 `MarkdownPluginFactory` 的可注入运行时选项。
+/// Constructing the injectable runtime options for `MarkdownPluginFactory`.
 #[derive(Clone, Default)]
 pub struct MarkdownOpenOptions {
     pub service: Option<DocumentService>,
     pub loading_policy: LoadingPolicy,
     pub recovery_dir: Option<PathBuf>,
     pub event_sink: Option<PaneItemEventSink>,
-    /// 工作区文件快照；Wiki 过滤 Markdown，标准链接覆盖文件/图片与标题目标。
+    /// Workplace files and snapshots; Wiki filters support Markdown, with standard links overwriting files/pictures and heading targets.
     pub workspace_markdown_provider: Option<WorkspaceMarkdownProvider>,
 }
 
-/// 严格防重入的 Markdown `PaneItemHandle`，内部委托给 `Entity<MarkdownView>`。
+/// A strictly reentrancy guard for Markdown `PaneItemHandle` is delegated internally to `Entity<MarkdownView>`."
 #[derive(Clone)]
 pub struct MarkdownPaneItemHandle {
     item_id: PaneItemId,
@@ -54,7 +54,7 @@ pub struct MarkdownPaneItemHandle {
 }
 
 impl MarkdownPaneItemHandle {
-    /// 将已有 `Entity<MarkdownView>` 包装为防重入句柄。
+    /// Wrap the existing `Entity<MarkdownView>` as a reentrancy guard.
     #[must_use]
     pub fn new(
         item_id: PaneItemId,
@@ -68,13 +68,13 @@ impl MarkdownPaneItemHandle {
         }
     }
 
-    /// 返回底层 `Entity<MarkdownView>`，便于集成测试或宿主直接观测。
+    /// Return to the underlying level `Entity<MarkdownView>` for integration testing or direct observation by the host.
     #[must_use]
     pub fn markdown_view(&self) -> &Entity<MarkdownView> {
         &self.view
     }
 
-    /// 转换为类型擦除的 `AnyPaneItem`。
+    /// Converted to the `AnyPaneItem` type, which represents deletion.
     #[must_use]
     pub fn into_any(self) -> AnyPaneItem {
         AnyPaneItem::new(self)
@@ -322,8 +322,10 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
         self.view.read(cx).focus_handle(cx)
     }
 
-    /// 模态/浮层关闭后优先恢复到实际聚焦块，避免只返回视图根导致 Ctrl+V 与输入失效；
-    /// 常规标签打开与模式切换仍使用 `focus_handle` 以保持既有焦点策略。
+    /// After the focus mode/overlay is turned off, the actual focused block will be restored first,
+    /// to avoid returning only to the root view, which could cause Ctrl+V and other input
+    /// operations to fail. For regular tags, `focus_handle` is still used when switching between
+    /// modes, to maintain the existing focus strategy.
     fn restore_focus_handle(&self, cx: &App) -> FocusHandle {
         self.view.read(cx).restore_focus_handle(cx)
     }
@@ -344,7 +346,7 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
     }
 }
 
-/// 承接 `FormatId::MARKDOWN` 的内置文档插件视图工厂。
+/// This module serves as a factory for handling embedded document plugins related to `FormatId::MARKDOWN`.
 pub struct MarkdownPluginFactory {
     descriptor: DocumentPluginDescriptor,
     format_ids: Vec<FormatId>,
@@ -352,7 +354,7 @@ pub struct MarkdownPluginFactory {
 }
 
 impl MarkdownPluginFactory {
-    /// 构造与内置 `"gmark.markdown"` 描述符完全对齐的插件工厂。
+    /// A plugin factory that is perfectly aligned with the `"gmark.markdown"` descriptor.
     #[must_use]
     pub fn new(options: MarkdownOpenOptions) -> Self {
         let descriptor = builtin_markdown_descriptor();
@@ -368,13 +370,13 @@ impl MarkdownPluginFactory {
         }
     }
 
-    /// 包装为 `Arc<Self>` 以便注册至 `PluginFactoryRegistry`。
+    /// The package is labeled as `Arc<Self>` in order to be registered with `PluginFactoryRegistry`.
     #[must_use]
     pub fn into_arc(self) -> Arc<Self> {
         Arc::new(self)
     }
 
-    /// 根据打开请求与工厂选项统一解析视图配置，供磁盘打开与共享租约接管共用。
+    /// Based on the configuration of the "Open Request" and "Factory Options" views, it allows for the unified processing of disk opening and sharing lease management.
     fn build_view_config(&self, open: &DocumentOpenRequest) -> (PaneItemId, MarkdownViewConfig) {
         let item_id = open.item_id.unwrap_or_default();
         let initial_mode = open
@@ -405,7 +407,7 @@ impl MarkdownPluginFactory {
         (item_id, config)
     }
 
-    /// 按 `DocumentOpenRequest` 打开磁盘文档或创建空白未命名 Markdown 句柄。
+    /// Press `DocumentOpenRequest` to open a disk document or create an empty, unnamed Markdown handle.
     pub fn create_markdown_handle(
         &self,
         open: DocumentOpenRequest,
@@ -462,10 +464,12 @@ impl DocumentPluginFactory for MarkdownPluginFactory {
         *format == FormatId::MARKDOWN
     }
 
-    /// 跨插件切换至 Markdown 时直接复用既有共享租约，不触盘且不在候选构造期覆盖恢复格式。
+    /// When switching between plugins to Markdown, the existing shared leases are directly reused. This does not trigger any disk operations and the recovery format is not overwritten during the candidate construction period.
     ///
-    /// 构造后强制核验 `MarkdownView` 与内嵌 `SourceSurfaceView` 均绑定预期 `DocumentId`，
-    /// 防止底层共享构造失败回退为空白文档时静默丢失正文与撤销历史。
+    /// After construction, it is necessary to verify that `MarkdownView` and the embedded
+    /// `SourceSurfaceView` are both bound to the expected `DocumentId`. This prevents the
+    /// underlying shared construction from failing, and ensures that the text and undo history are
+    /// not silently lost when returning to a blank document.
     fn create_item_from_shared_lease(
         &self,
         open: DocumentOpenRequest,
@@ -512,8 +516,10 @@ impl DocumentPluginFactory for MarkdownPluginFactory {
         };
 
         let (item_id, mut config) = self.build_view_config(&open);
-        // 候选构造期间暂扣 recovery_dir，避免 new_from_shared 提前启动 worker 或发送旧 Configure；
-        // 格式提交统一由事务成功后的 commit_recovery_format_rebind 执行。
+        // During the candidate construction period, recovery_dir is temporarily suspended to
+        // prevent workers from starting up prematurely or sending outdated configuration data. The
+        // formatting of submitted data is handled by commit_recovery_format_rebind after the
+        // transaction is successfully completed.
         let recovery_dir = config.recovery_dir.take();
         let document =
             SharedMarkdownDocument::from_handle(handle, lease, DocumentViewInstanceId::new())?;
@@ -580,7 +586,7 @@ impl DocumentPluginFactory for MarkdownPluginFactory {
     }
 }
 
-/// 返回规范内置 `"gmark.markdown"` 插件描述符，确保与 `DocumentPluginRegistry::builtin_default()` 一致。
+/// Returns the plugin descriptor `"gmark.markdown"`, ensuring it is consistent with `DocumentPluginRegistry::builtin_default()`.
 #[must_use]
 pub fn builtin_markdown_descriptor() -> DocumentPluginDescriptor {
     let registry = DocumentPluginRegistry::builtin_default();

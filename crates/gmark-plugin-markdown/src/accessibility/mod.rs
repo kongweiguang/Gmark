@@ -1,9 +1,11 @@
 // @author kongweiguang
 
-//! Markdown 无障碍快照构建与公式/折叠语义动作派发。
+//! Snapshot construction with accessibility features and semantic actions for folding.
 //!
-//! 保持平台无关，直接消费 `gmark_ui::accessibility` DTO 与 `gmark_math_edit` 命令集，
-//! 使 Live/Source/Preview/Split 模式切换、标题/Callout 折叠和二维公式面板均具备完整无障碍投影。
+//! Maintain platform independence, directly consume the `gmark_ui::accessibility` DTO and
+//! `gmark_math_edit` command set. This ensures that switching between Live/Source/Preview/Split
+//! modes, folding headings/callouts, and using the two-dimensional formula panel all occur with
+//! complete and seamless projection capabilities.
 
 use gmark_math_edit::{
     MATH_SYMBOL_PALETTE_KEYS, MathCursor2D, MathDelimiterPair, MathDocument, MathEditCommand,
@@ -21,7 +23,7 @@ use crate::blocks::{Block, MathPalettePage};
 use crate::tree::DocumentTree;
 use crate::view::MarkdownViewMode;
 
-/// 构建 `PaneAccessibilitySnapshot` 所需的不可变投影上下文。
+/// Constructing the immutable projection context required for `PaneAccessibilitySnapshot`.
 pub struct MarkdownAccessibilityContext<'a> {
     pub title: String,
     pub mode: MarkdownViewMode,
@@ -32,7 +34,7 @@ pub struct MarkdownAccessibilityContext<'a> {
     pub search_visible: bool,
     pub navigation_visible: bool,
     pub caret: Option<(u64, usize)>,
-    /// 仅 Source 模式携带按上行/字节预算截断的源码片段；渲染模式为 `None`，避免整篇拷贝。
+    /// The Source mode only carries the source code segments truncated according to the upper-level/bytes budget. The render mode is `None`, which avoids copying the entire text.
     pub raw_source_text: Option<&'a str>,
     pub tree: &'a DocumentTree,
     pub active_block: Option<&'a Entity<Block>>,
@@ -40,7 +42,7 @@ pub struct MarkdownAccessibilityContext<'a> {
     pub collapsed_callouts: &'a std::collections::HashMap<String, bool>,
 }
 
-/// 根据当前 Markdown 视图模式、可见块树、折叠状态与活动公式会话构建有界无障碍快照。
+/// Build a bounded and accessible snapshot based on the current Markdown view mode, visible block tree, fold status, and active formula sessions.
 #[must_use]
 pub fn build_markdown_accessibility_snapshot(
     ctx: MarkdownAccessibilityContext<'_>,
@@ -83,7 +85,7 @@ pub fn build_markdown_accessibility_snapshot(
     .bounded()
 }
 
-/// 根据无障碍公式动作键解析对应的 `MathEditCommand`。
+/// Based on the analysis of the action keys related to accessibility functions, the corresponding `MathEditCommand` values can be determined.
 #[must_use]
 pub fn accessibility_math_command(key: &str) -> Option<MathEditCommand> {
     Some(match key {
@@ -142,7 +144,7 @@ pub fn accessibility_math_command(key: &str) -> Option<MathEditCommand> {
     })
 }
 
-/// 将无障碍公式页签枚举转换为块内 `MathPalettePage`。
+/// Convert the enumeration of the accessibility formula tab into `MathPalettePage` within the block.
 #[must_use]
 pub const fn to_block_math_page(page: AccessibilityMathPage) -> MathPalettePage {
     match page {
@@ -151,7 +153,7 @@ pub const fn to_block_math_page(page: AccessibilityMathPage) -> MathPalettePage 
     }
 }
 
-/// 将块内 `MathPalettePage` 转换为无障碍公式页签枚举。
+/// Convert the `MathPalettePage` within the block to a tabular format for easier accessibility.
 #[must_use]
 pub const fn from_block_math_page(page: MathPalettePage) -> AccessibilityMathPage {
     match page {
@@ -160,7 +162,7 @@ pub const fn from_block_math_page(page: MathPalettePage) -> AccessibilityMathPag
     }
 }
 
-/// 尝试将公式二维光标移动到矩阵/对齐环境的 `(row, column)` 单元格。
+/// Try to move the caret to the `(row, column)` table cell in the matrix/alignment environment.
 pub fn focus_math_grid_cell(block: &mut Block, row: usize, column: usize) -> bool {
     let Some(session) = block.math_state_mut().edit_session.as_mut() else {
         return false;
@@ -173,7 +175,7 @@ pub fn focus_math_grid_cell(block: &mut Block, row: usize, column: usize) -> boo
     session.editor_mut().set_cursor(cursor).is_ok()
 }
 
-/// 将已按预算截断的源码切成最多 `MAX_EXPOSED_LINES` 行；单行超长内容仍交统一 `bounded()` 裁剪。
+/// The source code that has been truncated according to the budget will be cut into at most `MAX_EXPOSED_LINES` lines; any single-line content that is too long will still need to be uniformly `bounded()` clipped.
 fn collect_source_lines(raw: &str) -> Vec<(u64, String)> {
     raw.split('\n')
         .take(MAX_EXPOSED_LINES)
@@ -228,7 +230,7 @@ fn collect_rendered_lines_and_folds(
     (lines, folds)
 }
 
-/// 虚拟模式下只读取有界逻辑记录生成无障碍行与折叠元数据，避免整树实体遍历。
+/// In virtual mode, only bounded logical records are read to generate non-obstructed lines and fold metadata, avoiding the need for full tree traversal.
 fn collect_virtual_rendered_lines_and_folds(
     tree: &DocumentTree,
     collapsed_headings: &std::collections::HashMap<String, bool>,

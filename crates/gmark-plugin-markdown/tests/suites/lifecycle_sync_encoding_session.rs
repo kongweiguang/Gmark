@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 共享文档生命周期、分离门禁、非 UTF-8 编码只读门禁、无障碍投影与 `WorkspaceSession` v10 往返回归测试。
+//! Sharing the lifecycle of documents, separating the gate, non-UTF-8 encoded read-only gate, accessible projection, and testing the regression with `WorkspaceSession` v10.
 
 use std::time::Duration;
 
@@ -33,7 +33,7 @@ fn init_test_globals(cx: &mut App) {
     cx.set_global(SharedMarkdownViewState::default());
 }
 
-/// `fork_view` 共享文档实时同步、租约去重保护与 `checkpoint_discarded_recovery`。
+/// `fork_view` provides real-time synchronization of shared documents, deduplicate protection for tenants, and `checkpoint_discarded_recovery` features.
 #[gpui::test]
 fn fork_view_live_sync_and_discard_lease_guard_with_recovery_checkpoint(cx: &mut TestAppContext) {
     cx.update(init_test_globals);
@@ -66,7 +66,7 @@ fn fork_view_live_sync_and_discard_lease_guard_with_recovery_checkpoint(cx: &mut
         .downcast::<MarkdownView>()
         .expect("downcast pane_b");
 
-    // A 窗格编辑后，B 窗格同步到最新文本；且 2 租约存在时传入 expected=1 必须拒绝丢弃。
+    // After the pane A is edited, the pane B will be synchronized with the latest text. Moreover, when lease 2 exists, the request with expected=1 must be rejected and not discarded.
     vcx.update(|_window, cx| {
         pane_a.markdown_view().update(cx, |view, cx| {
             let len = view.document().len();
@@ -117,7 +117,7 @@ fn fork_view_live_sync_and_discard_lease_guard_with_recovery_checkpoint(cx: &mut
     });
 }
 
-/// `can_detach` 严格拦截 `Saving`、`Reloading` 与活动 `ActiveIme`（无论在 `Block` 还是查找 `TextInput`）。
+/// `can_detach` strictly blocks `Saving`, `Reloading`, and active `ActiveIme`s, whether they are located in `Block` or during the search for `TextInput`.
 #[gpui::test]
 fn can_detach_blocks_saving_reloading_and_active_ime_on_block_or_find_input(
     cx: &mut TestAppContext,
@@ -148,7 +148,7 @@ fn can_detach_blocks_saving_reloading_and_active_ime_on_block_or_find_input(
             .update(cx, |view, cx| view.set_reloading(false, cx));
         assert_eq!(handle.can_detach(cx), DetachGuard::Allowed);
 
-        // 在正文 Block 上激活 IME 预编辑状态 -> can_detach 返回 ActiveIme。
+        // Activate the IME preview editing mode in the main text block. After that, set can_detach back to ActiveIme.
         let first_block = handle
             .markdown_view()
             .read(cx)
@@ -188,7 +188,7 @@ fn can_detach_blocks_saving_reloading_and_active_ime_on_block_or_find_input(
         });
         assert_eq!(handle.can_detach(cx), DetachGuard::Allowed);
 
-        // 在查找框 `TextInput` 上激活 IME 预编辑态 -> can_detach 也必须返回 ActiveIme。
+        // Activate the IME preview mode in the search box `TextInput`. The value of can_detach must also be set to ActiveIme.
         let query_input = handle
             .markdown_view()
             .read(cx)
@@ -210,7 +210,7 @@ fn can_detach_blocks_saving_reloading_and_active_ime_on_block_or_find_input(
     });
 }
 
-/// 非 UTF-8（GBK）只读门禁、显式转码 UTF-8 保存以及磁盘外部变更检测与重载。
+/// Non-UTF-8 (GBK) read-only gate, explicit encoding to UTF-8 for storage, and detection and reloading of changes outside the disk.
 #[gpui::test]
 fn non_utf8_read_only_gate_explicit_convert_save_and_external_reload(cx: &mut TestAppContext) {
     cx.update(init_test_globals);
@@ -243,7 +243,7 @@ fn non_utf8_read_only_gate_explicit_convert_save_and_external_reload(cx: &mut Te
         assert!(!handle.capabilities(cx).editable);
         assert!(matches!(handle.encoding(cx), TextEncoding::Legacy(_)));
 
-        // SaveAs 不显式转 UTF-8 时必须返回 NeedsEncodingConfirmation。
+        // When SaveAs does not explicitly convert to UTF-8, it must return NeedsEncodingConfirmation as a confirmation that encoding is required.
         let prep = handle
             .prepare_save(SaveMode::SaveAs(gbk_path.clone()), window, cx)
             .expect("prepare save");
@@ -252,7 +252,7 @@ fn non_utf8_read_only_gate_explicit_convert_save_and_external_reload(cx: &mut Te
             PreparedSave::NeedsEncodingConfirmation { .. }
         ));
 
-        // 显式转码为 UTF-8 解锁编辑并落盘。
+        // Explicitly transcoded to UTF-8 to unlock the editing process and persist it to disk.
         assert_eq!(
             handle.dispatch_command(
                 DocumentCommand::Custom("markdown:convert_utf8".to_owned()),
@@ -275,7 +275,7 @@ fn non_utf8_read_only_gate_explicit_convert_save_and_external_reload(cx: &mut Te
             .expect("save converted utf8");
         assert!(!handle.is_dirty(cx));
 
-        // 模拟外部进程改写磁盘文件 -> 检测到外部冲突 -> 执行 reload_from_disk 同步内容。
+        // Simulated modification of disk files by external processes → An external conflict was detected → " reload_from_disk" is executed to synchronize the content.
         std::thread::sleep(Duration::from_millis(20));
         std::fs::write(&gbk_path, "# 外部更新标题\n\n新磁盘内容。\n").expect("external write");
         handle.markdown_view().update(cx, |view, cx| {
@@ -296,7 +296,7 @@ fn non_utf8_read_only_gate_explicit_convert_save_and_external_reload(cx: &mut Te
     });
 }
 
-/// `WorkspaceSession` v10 持久化与恢复完整往返（模式、分屏比例、选区、折叠、表格列宽、导航历史）。
+/// `WorkspaceSession` v10 Persistence and restoration of complete round-trip operations (mode, split pane ratio, selection, fold, table column width, navigation history).
 #[gpui::test]
 fn workspace_session_v10_roundtrip_preserves_view_mode_ratio_folds_tables_and_history(
     cx: &mut TestAppContext,
@@ -345,7 +345,7 @@ fn workspace_session_v10_roundtrip_preserves_view_mode_ratio_folds_tables_and_hi
     assert!(!serialized.markdown_folds.is_empty());
     assert!(!serialized.back.is_empty());
 
-    // 经真实 WorkspaceSessionStore v10 归一化写盘再读回。
+    // Written to disk after normalization using the real WorkspaceSessionStore v10 interface, and then read back from the disk.
     let store = WorkspaceSessionStore::new(AppDirs::from_ui_check_root(&state_root));
     let mut session = WorkspaceSession::single_pane(Uuid::new_v4(), Some(dir.path().to_path_buf()));
     let mut tab = WorkspaceSessionTab::new(md_path.clone(), false);
@@ -381,7 +381,7 @@ fn workspace_session_v10_roundtrip_preserves_view_mode_ratio_folds_tables_and_hi
     });
 }
 
-/// 无障碍快照与动作派发完整覆盖视图模式、折叠切换与 Live 公式面板交互。
+/// The snapshot and action distribution fully cover the view mode, with fold functionality allowing interaction with the Live formula panel.
 #[gpui::test]
 fn accessibility_snapshot_and_actions_cover_modes_folds_and_math_palette(cx: &mut TestAppContext) {
     cx.update(init_test_globals);
@@ -409,7 +409,7 @@ fn accessibility_snapshot_and_actions_cover_modes_folds_and_math_palette(cx: &mu
         assert!(!snap_live.folds.is_empty());
         assert!(!snap_live.folds[0].collapsed);
 
-        // 1. 通过无障碍动作折叠标题。
+        // 1. Fold the heading using accessible actions.
         let fold_target = snap_live.folds[0].target.clone();
         assert!(handle.dispatch_accessibility_action(
             PaneAccessibilityAction::ToggleFold {
@@ -421,7 +421,7 @@ fn accessibility_snapshot_and_actions_cover_modes_folds_and_math_palette(cx: &mu
         ));
         assert!(handle.accessibility_snapshot(cx).folds[0].collapsed);
 
-        // 2. 聚焦公式块并激活二维公式会话，验证无障碍快照暴露 AccessibilityMath 与翻页动作。
+        // 2. Focus on the formula block and activate the two-dimensional formula session. Verify that there are no obstacles in accessing the snapshot, including AccessibilityMath and page-turning actions.
         let math_block = handle
             .markdown_view()
             .read(cx)
@@ -464,7 +464,7 @@ fn accessibility_snapshot_and_actions_cover_modes_folds_and_math_palette(cx: &mu
     });
 }
 
-/// 超过 Resident 上限（默认 16 MiB）的超大 Markdown 由 `MarkdownPluginFactory` 明确拒绝并交由 `OpenRouter` 降级 Paged Source。
+/// Markdowns that exceed the maximum size of Resident (default: 16 MiB) will be explicitly rejected by `MarkdownPluginFactory` and handed over to `OpenRouter` for degradation into Paged Source.
 #[gpui::test]
 fn oversized_markdown_respects_resident_limit_for_paged_fallback(cx: &mut TestAppContext) {
     cx.update(init_test_globals);

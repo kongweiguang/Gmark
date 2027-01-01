@@ -35,7 +35,7 @@ fn longest_marker_run(content: &str, marker: char) -> usize {
     longest
 }
 
-/// 为指定代码块正文选择一个不与内容冲突的安全围栏（反引号或波浪线）。
+/// Chooses a safe fence (backticks or tildes) for the given code block body that does not conflict with its content.
 #[must_use]
 pub fn safe_code_fence(content: &str) -> String {
     let longest_backticks = longest_marker_run(content, '`');
@@ -46,7 +46,7 @@ pub fn safe_code_fence(content: &str) -> String {
     "~".repeat(longest_tildes.max(2) + 1)
 }
 
-/// 综合考虑 info 字符串中的反引号，选择安全围栏。
+/// Chooses a safe fence also accounting for backticks in the info string.
 #[must_use]
 pub fn safe_code_fence_with_info(content: &str, info: Option<&str>) -> String {
     if info.is_some_and(|info| info.contains('`')) {

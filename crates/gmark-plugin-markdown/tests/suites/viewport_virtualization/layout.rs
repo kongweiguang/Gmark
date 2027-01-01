@@ -82,7 +82,7 @@ fn local_image_has_pending_asset_key_before_first_render(cx: &mut TestAppContext
     );
 }
 
-/// 生产自适应策略：大根量文档首开自动只物化视口窗口，滚动/远跳按需水合且不丢全文。
+/// Production adaptive strategy: large-root-count documents materialize only the viewport window on first open; scrolling/far jumps hydrate on demand without losing the full document.
 #[gpui::test]
 fn adaptive_virtual_materialization_bounds_entities_and_keeps_far_jump(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -134,7 +134,7 @@ fn adaptive_virtual_materialization_bounds_entities_and_keeps_far_jump(cx: &mut 
     });
 }
 
-/// 生产自适应虚拟模式下 I3 预览与巨型表格跳转仍定位到目标表格切片，不强制 Source。
+/// Under production adaptive virtual mode, I3 preview and giant-table jumps still locate the target table slice without forcing Source.
 #[gpui::test]
 fn adaptive_virtual_preview_and_table_jump_materializes_target_slice(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -165,7 +165,7 @@ fn adaptive_virtual_preview_and_table_jump_materializes_target_slice(cx: &mut Te
             })
             .expect("logical table meta")
     });
-    // 300 个段落共 600 行；表格表头在 600，行 200 位于 602+200。
+    // 300 paragraphs total 600 lines; the table header is at line 600, and row 200 is at 602+200.
     vcx.update(|_window, cx| {
         view.update(cx, |view, cx| {
             view.jump_to_source_line(802, None, cx);
@@ -210,7 +210,7 @@ fn adaptive_virtual_preview_and_table_jump_materializes_target_slice(cx: &mut Te
     });
 }
 
-/// 100k 行混合文档首开仅物化有界视口实体与表格切片，全文仍可无损读取且远跳不升级全量。
+/// A 100k-line mixed document on first open materializes only a bounded viewport of entities and table slices; the full text remains losslessly readable and far jumps do not upgrade to full materialization.
 #[gpui::test]
 fn hundred_thousand_line_mixed_document_first_open_materializes_bounded_window(
     cx: &mut TestAppContext,
@@ -274,7 +274,7 @@ fn hundred_thousand_line_mixed_document_first_open_materializes_bounded_window(
         }
         assert!(actual.as_bytes() == source.as_bytes());
     });
-    // 远跳到巨型表格尾部：仅物化目标根及其切片单元格，不把全文升级为完整实体树。
+    // Far jump to the giant table tail: materialize only the target root and its slice cells, without upgrading the full text into a complete entity tree.
     let target_line = source.lines().count().saturating_sub(3);
     vcx.update(|_window, cx| {
         view.update(cx, |view, cx| {
@@ -294,7 +294,7 @@ fn hundred_thousand_line_mixed_document_first_open_materializes_bounded_window(
     });
 }
 
-/// 首段活动根保持 pinned 与真实视口窗口相互独立；远滚后不物化中间区间。
+/// The first paragraph's active root staying pinned is independent of the real viewport window; after far scrolling, intermediate ranges are not materialized.
 #[gpui::test]
 fn virtual_scroll_with_pinned_head_keeps_intermediate_roots_unloaded(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -386,7 +386,7 @@ fn callout_variant_menu_change_rebuilds_plan_without_focus_change(cx: &mut TestA
     });
 }
 
-/// 巨型 6 列虚拟表格跨切片边界连续滚动时，未物化切片不得塌缩并把后续切片批量拉入物化集合。
+/// When scrolling continuously across slice boundaries of a giant 6-column virtual table, unmaterialized slices must not collapse and must not batch-pull later slices into the materialization set.
 #[gpui::test]
 fn scrolling_across_giant_table_slice_boundary_keeps_cells_bounded(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -395,7 +395,7 @@ fn scrolling_across_giant_table_slice_boundary_keeps_cells_bounded(cx: &mut Test
     }
     source.push_str("| C0 | C1 | C2 | C3 | C4 | C5 |\n| --- | --- | --- | --- | --- | --- |\n");
     for row in 0..2_500 {
-        // 每行填充至 > 220 字节，使 2,500×6 表格超过 512 KiB 字节阈值并按生产策略自动启用虚拟化。
+        // Pad each row to > 220 bytes so the 2,500x6 table exceeds the 512 KiB byte threshold and virtualization is enabled automatically per the production policy.
         source.push_str(&format!(
             "| r{row:04}c0 payload value alpha beta | r{row:04}c1 payload value gamma delta | r{row:04}c2 payload value epsilon zeta | r{row:04}c3 payload value eta theta | r{row:04}c4 payload value iota kappa | r{row:04}c5 payload value lambda mu |\n"
         ));
@@ -414,7 +414,7 @@ fn scrolling_across_giant_table_slice_boundary_keeps_cells_bounded(cx: &mut Test
         );
     });
 
-    // 4 个前导段落共 8 行，表格表头位于第 8 行；先定位到表格切片 0。
+    // 4 leading paragraphs total 8 lines, with the table header at line 8; first locate table slice 0.
     vcx.update(|_window, cx| {
         view.update(cx, |view, cx| {
             view.jump_to_source_line(8, None, cx);
@@ -453,7 +453,7 @@ fn scrolling_across_giant_table_slice_boundary_keeps_cells_bounded(cx: &mut Test
         max_cells = max_cells.max(cells);
         if top_ix > start_slice_ix {
             crossed_boundary = true;
-            // 跨入下一切片后再渲染数帧，确认新切片已物化且仍受限于有界窗口。
+            // After crossing into the next slice, render a few more frames and confirm the new slice is materialized and still bounded by the window.
             render_frames(vcx, &view, 2);
             let after_cells = vcx.read(|cx| {
                 let cells = view.read(cx).virtual_table_cell_count();

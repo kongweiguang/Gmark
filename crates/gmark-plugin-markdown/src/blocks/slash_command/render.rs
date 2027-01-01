@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 块左侧 gutter 操作按钮与 Slash 命令菜单浮层渲染。
+//! The operation button on the left side of the block and the Slash command menu are part of the overlay render.
 
 use gpui::prelude::FluentBuilder;
 
@@ -25,8 +25,9 @@ impl Block {
     ) -> Vec<AnyElement> {
         if self.is_read_only()
             || self.is_table_cell()
-            // Callout/脚注虽由多个内部 Block 承担编辑，但对用户是一个语义块；
-            // 只有容器头部拥有操作入口，正文子块不得重复暴露。
+            // While the footnote/callout is edited by multiple internal blocks, it remains a
+            // semantic block for users. Only the header of the container has an operation entry
+            // point, and the main text sub-blocks should not be exposed repeatedly.
             || !block_gutter_represents_semantic_block(
                 &self.kind(),
                 self.callout_anchor.is_some(),
@@ -60,8 +61,9 @@ impl Block {
         } else {
             d.block_padding_y
         };
-        // 与标题共享同一首行度量（含顶部外边距、块内边距与行高），
-        // 保证 `H2 :::` 胶囊、折叠按钮与标题首行处于同一垂直中心。
+        // Share the same line metrics with the heading (including top margin, inner margin, and row
+        // height), ensuring that the `H2 :::` capsule, fold button, and the first line of the
+        // heading are all at the same vertical center.
         let (first_line_margin_top, first_line_height_px) =
             match crate::blocks::render::heading::heading_first_line_metrics(self, theme) {
                 Some(metrics) => (metrics.margin_top, metrics.line_height_px),
@@ -70,7 +72,7 @@ impl Block {
         let gutter_top = block_padding_y
             + first_line_margin_top
             + (first_line_height_px - BLOCK_GUTTER_CAPSULE_HEIGHT) / 2.0;
-        // 统一块胶囊紧贴标题折叠三角（content_left - 20px）左侧 2px 处，严格位于左侧 gutter，不侵占正文宽度。
+        // The unified block capsule is placed 2px to the left of the fold at the edge of the heading (content_left - 20px). It strictly adheres to the left gutter, without encroaching on the width of the main text.
         let capsule_left =
             -container_inset + rendered_inset - BLOCK_GUTTER_CAPSULE_OUTSET_FROM_CONTENT;
         let block_id = self.record.id;

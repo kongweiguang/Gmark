@@ -25,7 +25,7 @@ impl Block {
         Some(BlockImeCompositionOwner::BlockText)
     }
 
-    /// 跨平台候选回调即使在焦点移动后到达，也必须投递给已固定的输入所有者。
+    /// Even if the cross-platform candidate callback arrives after the focus has changed, it must still be delivered to the fixed input owner.
     pub(super) fn current_ime_owner(&self, window: &Window) -> Option<BlockImeCompositionOwner> {
         self.ime_composition_owner()
             .or_else(|| self.focused_ime_owner(window))

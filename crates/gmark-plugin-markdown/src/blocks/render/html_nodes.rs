@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 安全 HTML 语义节点到 GPUI 原生块/行内元素的递归映射。
+//! A recursive mapping from secure HTML semantic nodes to native block/inline elements in GPUI.
 
 use super::*;
 use crate::markdown::html::{HtmlNode, HtmlNodeKind, attr_value};
@@ -345,7 +345,7 @@ impl Block {
         }
     }
 
-    /// 将安全 HTML 表格按列数下限与节点样式渲染为原生表格，并由带事件归属声明的横向滚动容器承载溢出。
+    /// Render the secure HTML table as a native table based on the minimum number of columns and node styles. The overflow is handled by a horizontal scrolling container that includes an event attribution statement.
     pub(super) fn render_html_table(
         &self,
         node: &HtmlNode,

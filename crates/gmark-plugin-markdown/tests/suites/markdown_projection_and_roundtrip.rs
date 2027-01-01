@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Markdown 块解析、投影往返、视图状态隔离与行编辑契约测试。
+//! Contract testing for Markdown block parsing, projection round-trip, view state isolation, and line editing.
 
 use gmark_document::{SourceDocument, Transaction};
 use gmark_plugin_markdown::{
@@ -154,7 +154,7 @@ async fn markdown_document_tree_roundtrip_preserves_rich_block_kinds(cx: &mut Te
         assert!(serialized.contains("| 列A | 列B |"));
         assert!(serialized.contains("[^1]: 脚注定义内容"));
 
-        // 二次解析往返必须保持稳定幂等。
+        // The round-trip operations of quadratic analysis must remain idempotent.
         let tree_again = build_tree_from_markdown(&serialized, cx);
         assert_eq!(tree_again.markdown_text(cx), serialized);
 
@@ -221,19 +221,19 @@ fn view_state_manager_isolates_fold_and_table_widths_from_markdown_source() {
         Some(&vec![0.4, 0.6])
     );
 
-    // 不同标签页彼此隔离。
+    // Different tabs are isolated from each other.
     let state_b = manager.state_for_tab(tab_b_id).expect("tab B state");
     assert!(!state_b.collapsed_headings.contains_key(&h_key));
     assert!(!state_b.table_column_widths.contains_key(&t_key));
 
-    // 视图状态绝不影响 BlockRecord / Markdown 序列化内容。
+    // The view state has no impact on the serialization of BlockRecord / Markdown.
     let heading_record = BlockRecord::new(
         BlockKind::Heading { level: 1 },
         InlineTextTree::plain("架构设计"),
     );
     assert_eq!(heading_record.title.serialize_markdown(), "架构设计");
 
-    // 恢复展开与清除列宽后状态一致。
+    // The column width will be restored to the state it was in before the columns were expanded or cleared.
     manager.set_heading_collapsed(tab_a_id, h_key.clone(), false);
     manager.remove_table_layout(tab_a_id, &t_key);
     let state_a = manager.state_for_tab(tab_a_id).expect("tab A state");
@@ -259,7 +259,7 @@ fn inline_text_tree_formatting_links_math_and_line_edit_roundtrip() {
         Some("https://gmark.dev")
     );
 
-    // 验证直接复用 gmark-ui 的行编辑原语。
+    // The verification involves directly reusing the line editing primitive provided by gmark-ui.
     let edit = plan_line_operation("first\nsecond\nthird", 7..7, false, LineOperation::MoveDown)
         .expect("moving middle line down should produce an edit");
     let mut text = "first\nsecond\nthird".to_owned();

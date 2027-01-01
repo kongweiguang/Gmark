@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! `MarkdownView` 向 `Workbench` 唯一 `OverlayStack` 投递浮层与异步事件的唯一出口。
+//! The sole exit through which `MarkdownView` delivers overlays and asynchronous events to the single `Workbench` `OverlayStack`.
 //!
-//! 严格遵循防重入契约：所有 `PaneItemEvent` 均经 `window.defer` 投递给 `event_sink`，
-//! `MarkdownView` 自身严禁渲染任何全屏模态遮罩或独立上下文菜单（根治 BUG-08）。
+//! Strictly follows the anti-reentrancy contract: all `PaneItemEvent`s are delivered to `event_sink` via `window.defer`,
+//! and `MarkdownView` itself must never render any full-screen modal mask or independent context menu (root fix for BUG-08).
 
 use std::path::Path;
 
@@ -19,8 +19,8 @@ use super::MarkdownView;
 use super::mode::overlay_kind;
 
 impl MarkdownView {
-    /// 将待投递的浮层请求排入视图队列，在下一渲染帧经 `window.defer` 安全转发至 `Workbench` `OverlayStack`。
-    /// 收起瞬态浮层时同步清理本次右键目标，防止取消后的旧目标被后续命令误用。
+    /// Queue pending overlay requests into the view queue, safely forwarded to the `Workbench` `OverlayStack` on the next render frame via `window.defer`.
+    /// When collapsing a transient overlay, also clear this right-click target, preventing a stale target after cancellation from being misused by later commands.
     pub(super) fn queue_overlay_request(&mut self, request: OverlayRequest) {
         if matches!(request, OverlayRequest::DismissTransient) {
             self.pending_context_paste_target = None;
@@ -28,7 +28,7 @@ impl MarkdownView {
         self.pending_overlay_requests.push(request);
     }
 
-    /// 将无 `Window` 回调中产生的可见通知排入队列，在下一渲染帧经 `window.defer` 投递。
+    /// Queue visible notifications produced in callbacks without a `Window`, delivered on the next render frame via `window.defer`.
     pub(super) fn queue_notice(
         &mut self,
         level: NoticeLevel,
@@ -39,7 +39,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 在渲染入口刷新待投递浮层、通知、延迟聚焦与 IME 交互队列。
+    /// Flush pending overlays, notifications, deferred focus, and IME interaction queues at the render entry.
     pub(super) fn flush_pending_overlay_requests(
         &mut self,
         window: &mut Window,
@@ -65,7 +65,7 @@ impl MarkdownView {
             }
         }
         if self.pending_focus_block.is_some() {
-            // 显式导航/命令已登记新焦点目标时，旧的延迟重载恢复不得反盖它。
+            // When explicit navigation/commands have already registered a new focus target, the old deferred reload restoration must not override it.
             self.pending_reload_focus = None;
         } else {
             self.flush_pending_reload_focus(window, cx);
@@ -110,9 +110,9 @@ impl MarkdownView {
         }
     }
 
-    /// 在投影安装完成后校验重载焦点意图并恢复 Live 编辑块：
-    /// 仅当文档身份未变、仍为 Live 且窗口焦点仍停在旧块/视图根（或尚未聚焦）时执行，
-    /// 防止切换窗格、打开新模态或视图模式变化后的陈旧恢复抢走用户焦点。
+    /// After projection installation completes, validate the reload focus intent and restore the Live editing block:
+    /// only executed when the document identity is unchanged, the mode is still Live, and window focus still rests on the old block/view root (or not yet focused),
+    /// preventing stale restoration after pane switching, new modal opening, or view mode changes from stealing user focus.
     fn flush_pending_reload_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(intent) = self.pending_reload_focus.as_ref() else {
             return;
@@ -166,7 +166,7 @@ impl MarkdownView {
         });
     }
 
-    /// 经 `window.defer` 安全投递一条 `PaneItemEvent` 给宿主 `Workbench`。
+    /// Safely deliver one `PaneItemEvent` to the host `Workbench` via `window.defer`.
     pub(super) fn emit_pane_event(
         &self,
         event: PaneItemEvent,
@@ -181,7 +181,7 @@ impl MarkdownView {
         });
     }
 
-    /// 经 `window.defer` 向 `Workbench` 投递状态通知。
+    /// Deliver a status notification to `Workbench` via `window.defer`.
     pub(super) fn emit_notice_deferred(
         &self,
         level: NoticeLevel,
@@ -200,7 +200,7 @@ impl MarkdownView {
         );
     }
 
-    /// 经 `window.defer` 通知 `Workbench` 当前窗格无障碍快照已修订。
+    /// Notify `Workbench` via `window.defer` that the accessibility snapshot of the current pane has been revised.
     pub(super) fn emit_accessibility_changed_deferred(
         &self,
         window: &mut Window,
@@ -215,7 +215,7 @@ impl MarkdownView {
         );
     }
 
-    /// 请求 `Workbench` 的 `OverlayStack` 打开“插入表格”模态弹窗。
+    /// Request the `Workbench` `OverlayStack` to open the "Insert Table" modal dialog.
     pub fn request_table_insert_overlay(
         &self,
         rows: usize,
@@ -240,7 +240,7 @@ impl MarkdownView {
         );
     }
 
-    /// 请求 `Workbench` 的 `OverlayStack` 打开“表格碎片合并确认”模态弹窗。
+    /// Request the `Workbench` `OverlayStack` to open the "Table Fragment Merge Confirmation" modal dialog.
     pub fn request_table_fragment_merge_overlay(
         &self,
         fragment_count: usize,
@@ -264,7 +264,7 @@ impl MarkdownView {
         );
     }
 
-    /// 请求 `Workbench` 的 `OverlayStack` 打开“Mermaid / 图表大图查看”模态弹窗。
+    /// Request the `Workbench` `OverlayStack` to open the "Mermaid / Diagram Large-Image Viewing" modal dialog.
     pub fn request_diagram_overlay(
         &self,
         title: impl Into<SharedString>,
@@ -282,7 +282,7 @@ impl MarkdownView {
         );
     }
 
-    /// 请求 `Workbench` 的 `OverlayStack` 打开“资源标题编辑”模态弹窗。
+    /// Request the `Workbench` `OverlayStack` to open the "Asset Alt-Text Editing" modal dialog.
     pub fn request_resource_title_overlay(
         &mut self,
         source_path: &Path,
@@ -311,7 +311,7 @@ impl MarkdownView {
         );
     }
 
-    /// 请求 `Workbench` 的 `OverlayStack` 打开上下文菜单瞬态浮层。
+    /// Request the `Workbench` `OverlayStack` to open a context menu transient overlay.
     pub fn request_context_menu_overlay(
         &self,
         title: Option<SharedString>,
@@ -336,7 +336,7 @@ impl MarkdownView {
         );
     }
 
-    /// 将当前活动的 `[[` 工作区链接补全候选提交给 `Workbench` 的 `OverlayStack` 展示。
+    /// Submit the currently active `[[` workspace link completion candidates to the `Workbench` `OverlayStack` for display.
     pub fn request_workspace_link_completion_overlay(
         &self,
         anchor_x: f32,
@@ -362,7 +362,7 @@ impl MarkdownView {
         true
     }
 
-    /// 通知 `Workbench` 收起当前瞬态浮层，并清理右键目标避免取消后误开旧链接或旧粘贴目标。
+    /// Notify `Workbench` to collapse the current transient overlay and clear the right-click target, avoiding mistakenly opening stale links or stale paste targets after cancellation.
     pub fn dismiss_transient_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pending_context_paste_target = None;
         self.emit_pane_event(
@@ -376,7 +376,7 @@ impl MarkdownView {
     }
 }
 
-/// 构造通用图表模态载荷（兼容既有调用点）。
+/// Build the generic diagram modal payload (compatible with existing call sites).
 #[must_use]
 pub(super) fn build_diagram_overlay_request(
     title: impl Into<SharedString>,
@@ -389,7 +389,7 @@ pub(super) fn build_diagram_overlay_request(
     }
 }
 
-/// 构造携带真实 SVG 文件路径或 `<svg>` 源码的 Mermaid 大图模态载荷。
+/// Build the Mermaid large-image modal payload carrying a real SVG file path or `<svg>` source.
 #[must_use]
 pub(super) fn build_mermaid_svg_overlay_request(
     title: impl Into<SharedString>,
@@ -402,7 +402,7 @@ pub(super) fn build_mermaid_svg_overlay_request(
     }
 }
 
-/// 构造外部磁盘冲突确认模态载荷。
+/// Build the external disk conflict confirmation modal payload.
 #[must_use]
 pub(super) fn build_external_conflict_overlay_request(
     path: Option<&Path>,
@@ -420,7 +420,7 @@ pub(super) fn build_external_conflict_overlay_request(
     }
 }
 
-/// 构造非 UTF-8 编码转换确认模态载荷（对齐 `Workbench` 编码转换模态协议）。
+/// Build the non-UTF-8 encoding conversion confirmation modal payload (aligned with the `Workbench` encoding conversion modal protocol).
 #[must_use]
 pub(super) fn build_encoding_conversion_overlay_request(
     path: Option<&Path>,
@@ -440,7 +440,7 @@ pub(super) fn build_encoding_conversion_overlay_request(
     }
 }
 
-/// 构造完整的本地化表格行/列轴上下文菜单载荷（含插入、对齐勾选态、复制、清空、移动、删除行/列与删除整表）。
+/// Build the complete localized table row/column axis context menu payload (including insert, alignment check states, copy, clear, move, delete row/column, and delete whole table).
 #[must_use]
 pub fn build_table_axis_context_menu_request_with_strings(
     kind: TableAxisKind,
@@ -461,7 +461,7 @@ pub fn build_table_axis_context_menu_request_with_strings(
     )
 }
 
-/// 构造带当前列对齐勾选态的表格行/列轴上下文菜单载荷。
+/// Build the table row/column axis context menu payload with current column alignment check states.
 #[must_use]
 pub(super) fn build_table_axis_context_menu_request_with_alignment(
     kind: TableAxisKind,
@@ -666,7 +666,7 @@ pub(super) fn build_table_axis_context_menu_request_with_alignment(
     }
 }
 
-/// 构造表格行/列轴上下文菜单载荷，自动读取当前 GPUI 激活语种。
+/// Build the table row/column axis context menu payload, automatically reading the currently active GPUI language.
 #[must_use]
 pub(super) fn build_table_axis_context_menu_request(
     kind: TableAxisKind,

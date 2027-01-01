@@ -141,7 +141,7 @@ impl Block {
         self.cut_code_language_selection(cx);
     }
 
-    /// 剪切仅在原生剪贴板预检成功后删除；IME 中的请求由队列在终态后重放。
+    /// The cut operation is only performed after the native clipboard is successfully checked; requests in IME are replayed by the queue after reaching the final state.
     fn cut_code_language_selection(&mut self, cx: &mut Context<Self>) {
         if self.is_read_only() || self.has_ime_composition() {
             return;
@@ -166,7 +166,7 @@ impl Block {
         self.replace_code_language_text_in_range(range, "", None, false, cx);
     }
 
-    /// 子字段粘贴与智能粘贴共用一次有界快照，并在 IME 组合终态后提交。
+    /// The paste of sub-fields and intelligent paste share the same bounded snapshot, and are submitted after the final state of the IME combination.
     pub(crate) fn replay_code_language_cut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_code_language_focused(window) && !self.has_ime_composition() {
             self.cut_code_language_selection(cx);
@@ -275,7 +275,7 @@ impl Block {
         }
     }
 
-    /// 代码块语言输入框鼠标按下：支持 Shift 扩选、双击按词选中与三击全选（RC4）。
+    /// When the mouse presses down on the code block language input box: Supports Shift-select, double-click for word selection, and triple-click for full selection (RC4).
     pub fn on_code_language_mouse_down(
         &mut self,
         event: &MouseDownEvent,

@@ -78,7 +78,7 @@ impl Block {
                 .is_some_and(|m| m.marked_range.is_some() || m.source_marked_range.is_some())
     }
 
-    /// 为块内全部可编辑焦点句柄注册失焦收敛，避免切出块或 OS 丢失终态时残留未结束的原生 IME 组合。
+    /// Register a blur convergence for all editable focus handles within a block, to avoid leaving the block or the OS with uncompleted native IME combinations after exiting.
     pub(super) fn ensure_ime_blur_subscriptions(
         &mut self,
         window: &mut Window,
@@ -180,9 +180,9 @@ impl Block {
         cx.notify();
     }
 
-    /// 将未确认的 IME 预编辑暂存于虚拟视图而不写入正文或污染撤销栈：
-    /// - 显式会话（Windows IMM / `composition_started`）等待 `composition_ended` 终态；
-    /// - 隐式会话（macOS `NSTextInputClient`）在空预编辑时立即回滚并恢复选区。
+    /// Save the unconfirmed IME pre-edits in a virtual view without writing them into the main text or contaminating the undo stack:
+    /// - Explicit session (Windows IMM / `composition_started`) waits for the final state of `composition_ended`;
+    /// - Implicit sessions (macOS `NSTextInputClient`) immediately roll back and restore the selection when the pre-editing is completed.
     pub(super) fn stage_ime_preedit(
         &mut self,
         range_utf16: Option<Range<usize>>,

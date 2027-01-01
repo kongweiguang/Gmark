@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! 文档级投影调度协调器：同一共享文档全局单执行、单最新待办与可共享不可变结果缓存。
+//! Document-level projection scheduling coordinator: global single execution, single latest pending task, and shareable immutable result cache per shared document.
 //!
-//! 视图数量不再放大解析与后台任务数量：首个请求者启动后台任务，其余视图等待复用
-//! 同一份 `Arc<PreparedProjection>` 结果；每个视图安装前仍独立校验文档身份、当前
-//! 权威快照修订、视图代次与待恢复门禁，保证迟到结果绝不覆盖当前编辑。
+//! View count no longer multiplies parsing and background task counts: the first requester starts the background task while other views wait to reuse
+//! the same `Arc<PreparedProjection>` result; before installation each view still independently validates document identity, current
+//! authoritative snapshot revision, view generation, and the pending-recovery gate, guaranteeing late results never overwrite current editing.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -16,7 +16,7 @@ use crate::projection::{PreparedProjection, ProjectionDependencyImpact, Projecti
 
 const MAX_CACHED_PROJECTION_OUTCOMES: usize = 8;
 
-/// 共享文档可复用的不可变投影结果；正文解析结果与统计跨视图共享。
+/// Immutable projection result reusable for a shared document; body parse results and statistics are shared across views.
 #[derive(Clone)]
 pub(super) struct CachedProjectionOutcome {
     pub document_id: DocumentId,
@@ -26,7 +26,7 @@ pub(super) struct CachedProjectionOutcome {
     pub full_parse: bool,
 }
 
-/// 文档级最新待办请求；只保留目标修订与回退策略，实际执行时重新捕获最新快照。
+/// Document-level latest pending request; only keeps the target revision and fallback strategy, recapturing the latest snapshot at execution time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PendingDocumentProjectionJob {
     pub document_id: DocumentId,
@@ -50,14 +50,14 @@ struct CoordinatorState {
     tasks_started: u64,
 }
 
-/// 一次文档级投影请求的处理结果。
+/// The processing result of one document-level projection request.
 pub(super) enum CoordinatorRequest {
     Cached(Arc<CachedProjectionOutcome>),
     Waiting,
     Start(u64),
 }
 
-/// 挂在共享 `DocumentHandle` 上的投影协调器。
+/// Projection coordinator attached to the shared `DocumentHandle`.
 #[derive(Default)]
 pub(super) struct DocumentProjectionCoordinator {
     state: Mutex<CoordinatorState>,
@@ -70,7 +70,7 @@ impl DocumentProjectionCoordinator {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// 请求指定修订的投影：命中缓存直接复用；已有执行项只登记最新待办；否则原子认领启动权。
+    /// Request projection for the given revision: reuse cache on hit; if a task is already executing only register the latest pending task; otherwise atomically claim the start right.
     pub(super) fn request_job(
         &self,
         document_id: DocumentId,
@@ -103,7 +103,7 @@ impl DocumentProjectionCoordinator {
         CoordinatorRequest::Start(generation)
     }
 
-    /// 发布后台任务结果；仅仍为当前执行代次的结果写入缓存并释放执行槽。
+    /// Publish a background task result; only results still belonging to the current execution generation are written to the cache and release the execution slot.
     pub(super) fn complete_job(
         &self,
         generation: u64,
@@ -127,7 +127,7 @@ impl DocumentProjectionCoordinator {
         true
     }
 
-    /// 本视图主动取消/关闭时释放自己持有的执行槽，允许其它视图重新认领待办或最新修订。
+    /// When this view actively cancels/closes, release the execution slot it holds, allowing other views to reclaim the pending task or the latest revision.
     pub(super) fn abandon_job(&self, generation: u64) {
         let mut state = self.lock_state();
         if state
@@ -139,7 +139,7 @@ impl DocumentProjectionCoordinator {
         }
     }
 
-    /// 发布主线程同步增量/完整解析结果，供其它视图直接共享，不再重复解析。
+    /// Publish main-thread synchronous incremental/full parse results for other views to share directly, without repeated parsing.
     pub(super) fn publish_result(&self, outcome: Arc<CachedProjectionOutcome>) {
         let mut state = self.lock_state();
         let document_id = outcome.document_id;
@@ -189,7 +189,7 @@ impl DocumentProjectionCoordinator {
         self.lock_state().tasks_started
     }
 
-    /// 最后一个视图关闭时释放缓存投影与待办，避免共享文档句柄延寿整篇快照。
+    /// When the last view closes, release cached projections and pending tasks, avoiding that the shared document handle extends the lifetime of whole-document snapshots.
     pub(super) fn clear_all(&self) {
         let mut state = self.lock_state();
         state.active = None;
@@ -198,7 +198,7 @@ impl DocumentProjectionCoordinator {
     }
 }
 
-/// 按文档身份与精确修订命中缓存；查不到或修订不同都视为未命中，禁止旧结果冒充最新。
+/// Cache hit requires matching document identity and exact revision; misses or differing revisions count as misses, forbidding stale results from posing as the latest.
 fn find_cached(
     state: &CoordinatorState,
     document_id: DocumentId,
@@ -214,14 +214,14 @@ fn find_cached(
         .cloned()
 }
 
-/// 写入不可变结果并限制缓存条数；同修订优先保留增量解析结果以减少后续依赖图丢失。
+/// Write immutable results and bound the cache entry count; for the same revision prefer keeping incremental parse results to reduce later dependency graph loss.
 fn insert_cached(state: &mut CoordinatorState, outcome: Arc<CachedProjectionOutcome>) {
     let revision = outcome.projection.revision().get();
     if let Some(existing) = state.results.iter_mut().find(|existing| {
         existing.document_id == outcome.document_id
             && existing.projection.revision().get() == revision
     }) {
-        // 同一修订优先保留增量解析结果，避免全量解析覆盖更精确的依赖信息。
+        // For the same revision prefer keeping the incremental parse result, avoiding full parses overwriting more precise dependency information.
         if existing.full_parse && !outcome.full_parse {
             *existing = outcome;
         }
@@ -233,7 +233,7 @@ fn insert_cached(state: &mut CoordinatorState, outcome: Arc<CachedProjectionOutc
     }
 }
 
-/// 每文档唯一安装共享投影协调器，使所有视图与来源共享同一执行/待办/结果。
+/// Install the unique shared projection coordinator per document so all views and sources share the same execution/pending/result.
 pub(super) fn shared_projection_coordinator(
     handle: &DocumentHandle,
 ) -> AnyResult<Arc<DocumentProjectionCoordinator>> {

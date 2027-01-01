@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Split 双向同步、软换行锚点、横向滚动与远距离滚动条拖拽物化回归测试。
+//! Regression tests for Split bidirectional sync, soft-wrap anchors, horizontal scrolling, and long-distance scrollbar-drag materialization.
 
 use gmark_plugin_markdown::MarkdownViewMode;
 use gmark_plugin_sdk::DocumentCommand;
@@ -8,7 +8,7 @@ use gpui::{TestAppContext, px, size};
 
 use super::{open_markdown, render_frames};
 
-/// Split 模式下渲染列或源码列任一侧滚至底部后，多帧稳定不发生回弹乒乓。
+/// In Split mode, after scrolling either the rendered or source column to the bottom, multiple frames stay stable with no bounce ping-pong.
 #[gpui::test]
 fn split_mode_scrolling_either_side_to_bottom_converges_without_ping_pong(cx: &mut TestAppContext) {
     let source = (0..60)
@@ -17,7 +17,7 @@ fn split_mode_scrolling_either_side_to_bottom_converges_without_ping_pong(cx: &m
     let (_dir, view, vcx) = open_markdown(&source, MarkdownViewMode::Split, cx);
     render_frames(vcx, &view, 4);
 
-    // 1. Rendered 滚到底 -> 多帧稳定后两侧均停在底部
+    // 1. Scroll Rendered to the bottom -> after frames stabilize, both sides rest at the bottom
     vcx.update(|_, cx| {
         view.read(cx).rendered_list_state().scroll_to_end();
     });
@@ -36,7 +36,7 @@ fn split_mode_scrolling_either_side_to_bottom_converges_without_ping_pong(cx: &m
         );
     });
 
-    // 2. 回到顶部后，Source 滚到底 -> 多帧稳定后 Rendered 也停在底部
+    // 2. Back at the top, scroll Source to the bottom -> after frames stabilize, Rendered also rests at the bottom
     vcx.update(|_, cx| {
         view.read(cx)
             .rendered_list_state()
@@ -69,7 +69,7 @@ fn split_mode_scrolling_either_side_to_bottom_converges_without_ping_pong(cx: &m
     });
 }
 
-/// Split 模式下渲染列折叠后一屏可容纳、源码列仍长于一屏时，源码列滚至底部不得被反向弹回首行。
+/// In Split mode, when the collapsed rendered column fits in one screen while the source column is still taller than one screen, scrolling the source column to the bottom must not bounce back to the first line.
 #[gpui::test]
 fn split_mode_short_rendered_pane_keeps_tall_source_at_bottom(cx: &mut TestAppContext) {
     let mut source = String::from("# Folded Section\n\n");
@@ -127,7 +127,7 @@ fn split_mode_short_rendered_pane_keeps_tall_source_at_bottom(cx: &mut TestAppCo
     });
 }
 
-/// Split + 打字机模式下任一侧滚至底部后，多帧稳定不回弹。
+/// In Split + typewriter mode, after scrolling either side to the bottom, multiple frames stay stable without bouncing back.
 #[gpui::test]
 fn split_mode_typewriter_eof_remains_stable(cx: &mut TestAppContext) {
     let source = (0..60)
@@ -201,7 +201,7 @@ fn split_mode_typewriter_eof_remains_stable(cx: &mut TestAppContext) {
     });
 }
 
-/// Split 模式下 >50k 行文档跨滑动窗口原点跳转（局部 `scroll_y` 不变）时，仍能检测全局偏移变化并同步渲染列。
+/// In Split mode, when a >50k-line document jumps across sliding-window origins (local `scroll_y` unchanged), the global offset change must still be detected and the rendered column synchronized.
 #[gpui::test]
 fn split_mode_source_jump_across_50k_origin_syncs_rendered(cx: &mut TestAppContext) {
     let mut source = String::with_capacity(60_000 * 12 + 16);
@@ -213,8 +213,8 @@ fn split_mode_source_jump_across_50k_origin_syncs_rendered(cx: &mut TestAppConte
     let (_dir, view, vcx) = open_markdown(&source, MarkdownViewMode::Split, cx);
     render_frames(vcx, &view, 3);
 
-    // 跳转到行 30_000 与行 34_000：在 50k 滑动窗口中两者对应的窗口内局部行号均为 25_000，
-    // 若仍用局部 `scroll_y` 追踪则会完全漏检；全局偏移必须检测到跳变并同步渲染列。
+    // Jumping to line 30_000 vs line 34_000: in a 50k sliding window both correspond to local line 25_000 inside the window,
+    // so tracking local `scroll_y` would miss the jump entirely; the global offset must detect the jump and sync the rendered column.
     vcx.update(|_, cx| {
         let source_entity = view.read(cx).source_surface().clone();
         source_entity.update(cx, |s, cx| {
@@ -265,13 +265,13 @@ fn split_mode_source_jump_across_50k_origin_syncs_rendered(cx: &mut TestAppConte
     );
 }
 
-/// P1-N5 回归：软换行开启时 `capture_source_reading_anchor` 与模式切换/恢复链路须保留段落内偏移。
+/// P1-N5 regression: with soft wrap on, `capture_source_reading_anchor` and the mode-switch/restore chain must preserve intra-paragraph offsets.
 ///
-/// 注：`Split -> Source` 若同时改变源码列宽度，`gmark-plugin-source/src/surface/render.rs`
-/// 会因旧换行高度失效主动将 `offset_in_item` 归零仅保留逻辑行；因此本测试同时断言：
-/// 1. `Split` 状态下 `serialize_view_state` 捕获的 `source.viewport_offset` 为真实负偏移（而非硬编码 `0.0`）；
-/// 2. `Split -> Source` 切换保留顶行号；
-/// 3. 同宽度的 `Source` 视图通过 `restore_view_state` 恢复该锚点时完整还原段落内负偏移。
+/// Note: if `Split -> Source` also changes the source column width, `gmark-plugin-source/src/surface/render.rs`
+/// proactively zeroes `offset_in_item` (keeping only the logical line) because the old wrap heights are invalid; therefore this test also asserts:
+/// 1. In `Split` state, `serialize_view_state` captures a real negative `source.viewport_offset` (not hardcoded `0.0`);
+/// 2. The `Split -> Source` switch preserves the top line number;
+/// 3. A same-width `Source` view restoring this anchor via `restore_view_state` fully reproduces the intra-paragraph negative offset.
 #[gpui::test]
 fn soft_wrap_split_to_source_mode_switch_preserves_intra_paragraph_offset(cx: &mut TestAppContext) {
     let long_para = "Soft-wrap regression paragraph text repeating cleanly to force multiple visual rows in a narrow Split source pane. ".repeat(14);
@@ -290,7 +290,7 @@ fn soft_wrap_split_to_source_mode_switch_preserves_intra_paragraph_offset(cx: &m
     });
     render_frames(vcx, &view, 4);
 
-    // 滚动到第 2 行软换行段落的内部偏移（-40px），确保不是行顶 0.0。
+    // Scroll to an internal offset of the soft-wrapped paragraph on line 2 (-40px), making sure it is not at the line-top 0.0.
     vcx.update(|_, cx| {
         let source_entity = view.read(cx).source_surface().clone();
         source_entity.update(cx, |s, cx| {
@@ -338,8 +338,8 @@ fn soft_wrap_split_to_source_mode_switch_preserves_intra_paragraph_offset(cx: &m
         "Split -> Source switch under soft-wrap must preserve top logical line"
     );
 
-    // 同宽度 Source 视图恢复该捕获锚点时，段落内负偏移必须完整还原。
-    // `captured_state` 源自 Split，保留当前 Source 模式避免回切分屏触发宽度变化重置换行偏移。
+    // When a same-width Source view restores this captured anchor, the intra-paragraph negative offset must be fully reproduced.
+    // `captured_state` came from Split; keeping the current Source mode avoids a switch back to split triggering a width change that resets the wrap offset.
     let mut source_state = captured_state.clone();
     source_state.view_mode = Some("source".to_owned());
     vcx.update(|_, cx| {
@@ -365,8 +365,8 @@ fn soft_wrap_split_to_source_mode_switch_preserves_intra_paragraph_offset(cx: &m
     );
 }
 
-/// P1-W3-01 回归：Split 模式下源码列未软换行且存在横向滚动条、渲染列纵向滚至中段时，
-/// 拖动源码列横向滚动条（及触发无纵向位移的 `user_scroll_generation` 递增）不得拉动渲染列纵向偏移。
+/// P1-W3-01 regression: in Split mode, when the source column has no soft wrap and a horizontal scrollbar exists while the rendered column is scrolled vertically to mid-document,
+/// dragging the source column's horizontal scrollbar (and the `user_scroll_generation` increments it triggers without vertical movement) must not pull the rendered column's vertical offset.
 #[gpui::test]
 fn split_mode_horizontal_source_scroll_preserves_rendered_vertical_offset(cx: &mut TestAppContext) {
     let long_tail = "x".repeat(260);
@@ -377,7 +377,7 @@ fn split_mode_horizontal_source_scroll_preserves_rendered_vertical_offset(cx: &m
     vcx.simulate_resize(size(px(900.0), px(420.0)));
     render_frames(vcx, &view, 4);
 
-    // 先将渲染列滚至中段并等待 Split 稳定。
+    // First scroll the rendered column to mid-document and wait for Split to stabilize.
     vcx.update(|_, cx| {
         let source_entity = view.read(cx).source_surface().clone();
         source_entity.update(cx, |s, cx| {
@@ -402,7 +402,7 @@ fn split_mode_horizontal_source_scroll_preserves_rendered_vertical_offset(cx: &m
         "rendered pane must start scrolled down: rendered_before={rendered_before}"
     );
 
-    // 1. 若横向滚动条已渲染，模拟真实鼠标拖拽横向滚动条轨道。
+    // 1. If the horizontal scrollbar is rendered, simulate a real mouse drag on the horizontal scrollbar track.
     if let Some(track) = vcx.debug_bounds("source-horizontal-scrollbar") {
         let start = gpui::point(track.left() + px(20.0), track.center().y);
         let end = gpui::point(track.right() - px(20.0), track.center().y);
@@ -412,7 +412,7 @@ fn split_mode_horizontal_source_scroll_preserves_rendered_vertical_offset(cx: &m
         render_frames(vcx, &view, 4);
     }
 
-    // 2. 向 Split Source 窗格发送纯横向滚轮与 Shift+滚轮事件，双方纵向偏移都不得漂移。
+    // 2. Send pure horizontal wheel and Shift+wheel events to the Split Source pane; neither side's vertical offset may drift.
     let source_bounds = vcx
         .debug_bounds("markdown-source-surface")
         .or_else(|| {
@@ -455,7 +455,7 @@ fn split_mode_horizontal_source_scroll_preserves_rendered_vertical_offset(cx: &m
         "horizontal/Shift+wheel over Split Source must preserve rendered vertical offset: before={rendered_before}, after={rendered_after_wheel}"
     );
 
-    // 3. 通过 `set_horizontal_scroll_px`（会递增 `user_scroll_generation` 但不改纵向偏移）复验守卫。
+    // 3. Re-verify the guard via `set_horizontal_scroll_px` (which increments `user_scroll_generation` without changing the vertical offset).
     vcx.update(|_, cx| {
         let source_entity = view.read(cx).source_surface().clone();
         source_entity.update(cx, |s, cx| {
@@ -479,8 +479,8 @@ fn split_mode_horizontal_source_scroll_preserves_rendered_vertical_offset(cx: &m
     );
 }
 
-/// P1-F02 回归：2,000+ 段虚拟化文档从文首远距离拖动滚动条至 ~80% 位置时，
-/// 跳转后的**首帧**即须按新锚点物化并渲染目标段落，而非呈现空白占位。
+/// P1-F02 regression: when dragging the scrollbar in a 2,000+ paragraph virtualized document from the top to ~80%,
+/// the **first frame** after the jump must materialize and render the target paragraph at the new anchor instead of showing a blank placeholder.
 #[gpui::test]
 fn virtualized_distant_scrollbar_drag_materializes_destination_on_first_frame(
     cx: &mut TestAppContext,
@@ -504,7 +504,7 @@ fn virtualized_distant_scrollbar_drag_materializes_destination_on_first_frame(
         );
     });
 
-    // 从顶部直接远跳至约 80% 偏移位置，然后仅渲染 1 帧。
+    // Jump directly from the top to ~80% offset, then render only 1 frame.
     vcx.update(|_, cx| {
         let state = view.read(cx).rendered_list_state().clone();
         let max_offset = f32::from(state.max_offset_for_scrollbar().y);
@@ -543,8 +543,8 @@ fn virtualized_distant_scrollbar_drag_materializes_destination_on_first_frame(
     });
 }
 
-/// P1-N5 回归：单个多屏长软换行段落在真实宽度变化的 `Split -> Source` 切换时，
-/// 无需额外的同宽 `restore_view_state`，即可保留段内比例位置与 EOF 状态。
+/// P1-N5 regression: for a single multi-screen soft-wrapped paragraph, a `Split -> Source` switch with a real width change
+/// must preserve the intra-paragraph proportional position and EOF state without an extra same-width `restore_view_state`.
 #[gpui::test]
 fn soft_wrap_split_to_source_single_paragraph_preserves_progress_and_eof(cx: &mut TestAppContext) {
     let source =
@@ -562,7 +562,7 @@ fn soft_wrap_split_to_source_single_paragraph_preserves_progress_and_eof(cx: &mu
     });
     render_frames(vcx, &view, 4);
 
-    // 1. 段内中段（约 50%）切换 Split -> Source
+    // 1. Switch Split -> Source at mid-paragraph (about 50%)
     vcx.update(|_, cx| {
         let source_entity = view.read(cx).source_surface().clone();
         source_entity.update(cx, |s, cx| {
@@ -603,7 +603,7 @@ fn soft_wrap_split_to_source_single_paragraph_preserves_progress_and_eof(cx: &mu
         "width-changing Split -> Source must preserve proportional intra-paragraph position: before={ratio_before} ({offset_before}/{max_before}), after={ratio_after} ({offset_after}/{max_after})"
     );
 
-    // 2. 切回 Split 并滚到 EOF，再切 Split -> Source，必须保持贴底。
+    // 2. Switch back to Split, scroll to EOF, then Split -> Source again: must stay pinned to the bottom.
     vcx.update(|_, cx| {
         view.update(cx, |v, cx| v.set_view_mode(MarkdownViewMode::Split, cx));
     });

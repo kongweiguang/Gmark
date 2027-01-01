@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 行内触发符转义往返、裸 URL 边界、链接目标预填与语法级拼写过滤回归测试。
+//! Inline triggers for escaping round-trips, bare URL boundaries, pre-filling link targets, and syntax-level spelling filtering. Regression testing is also conducted.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -30,10 +30,10 @@ impl Render for InlineTestHost {
     }
 }
 
-/// 且不对单个 `=`、`===`、`!`、`[TOC]`、`$5` 等无害字面量过度转义。
+/// Also, there is no need to escape individual literals such as `=`, `===`, `!`, `[TOC]`, `$5`, etc. unnecessarily.
 #[test]
 fn escaped_inline_triggers_roundtrip_idempotently_without_over_escaping() {
-    // 1) 真实复现句（00-rendering-showcase.md 第 18 行）：二次同步链接引用后不得触发高亮。
+    // 1) Realistic rendering example (line 18 of 00-rendering-showcase.md): Highlights should not be triggered after referencing the secondary synchronization link.
     let showcase = "行内代码 `==not highlight==` 与转义 \\==literal== 不会误触发高亮。";
     let t1 = InlineTextTree::from_markdown(showcase);
     assert!(t1.fragments.iter().all(|f| !f.style.highlight));
@@ -49,7 +49,7 @@ fn escaped_inline_triggers_roundtrip_idempotently_without_over_escaping() {
     );
     assert_eq!(t2.serialize_markdown(), md1);
 
-    // 2) 全量行内触发符多轮往返幂等性（数学、图片、链接、脚注、上下标、删除线）。
+    // 2) Idempotence of inline triggers across multiple rounds (mathematics, images, links, footnotes, superscripts/subscriptions, strikeouts).
     for (source, expected_visible) in [
         ("公式转义 \\$x^2\\$ 保持原样", "公式转义 $x^2$ 保持原样"),
         (
@@ -90,7 +90,7 @@ fn escaped_inline_triggers_roundtrip_idempotently_without_over_escaping() {
         );
     }
 
-    // 3) 不对单个 `=`、`===`、`!`、`[TOC]`、货币 `$5` 过度转义。
+    // 3) Do not escape individual `=`, `===`, `!`, `[TOC]`, and currency `$5` too often.
     for plain in [
         "a = b + 1",
         "a === b",
@@ -107,10 +107,10 @@ fn escaped_inline_triggers_roundtrip_idempotently_without_over_escaping() {
     }
 }
 
-/// 回归验证：GFM 裸 URL 支持 `http(s)://localhost`（含端口）、`}` 花括号配平与末尾孤立 `;` 剥离。
+/// Regression validation: GFM bare URLs support `http(s)://localhost` (including ports), `}` balanced curly braces, and the removal of the isolated `;` at the end.
 #[test]
 fn bare_autolinks_support_localhost_brace_balancing_and_trailing_semicolons() {
-    // 1) `http://` 与 `https://` 允许 localhost（大小写不敏感、含端口与路径），但 `www.localhost` 仍拒绝。
+    // 1) `http://` and `https://` allow access from the local host (case-insensitive, includes ports and paths). However, `www.localhost` still refuses such requests.
     let local =
         "本地接口 http://localhost:3000/api 与 https://localhost 与 HTTP://LOCALHOST:8080/health。";
     let tree = InlineTextTree::from_markdown(local);
@@ -130,7 +130,7 @@ fn bare_autolinks_support_localhost_brace_balancing_and_trailing_semicolons() {
         ]
     );
 
-    // 2) `{https://example.com}` 剥离未配平 `}`，而 `https://api.example.com/users/{id}` 保留配平 `{id}`。
+    // 2) `{https://example.com}` removes the unbalanced components of `}`, while `https://api.example.com/users/{id}` retains those components that are balanced in `{id}`.
     let wrapped = "配置 {https://example.com} 与模板 https://api.example.com/users/{id} 详情";
     let wrapped_tree = InlineTextTree::from_markdown(wrapped);
     assert_eq!(wrapped_tree.serialize_markdown(), wrapped);
@@ -145,7 +145,7 @@ fn bare_autolinks_support_localhost_brace_balancing_and_trailing_semicolons() {
         vec!["https://example.com", "https://api.example.com/users/{id}",]
     );
 
-    // 3) 末尾孤立 `;` 统一剥离，且 `&entity;` 后再跟 `;` 时依次剥离干净。
+    // 3) The isolated `;` at the end is removed uniformly. Similarly, when `&entity;` is followed by `;`, they are also removed one by one.
     let semicolons = "见 https://example.com/docs; 以及 https://example.com/a?x=1&amp;; 后续";
     let semi_tree = InlineTextTree::from_markdown(semicolons);
     assert_eq!(semi_tree.serialize_markdown(), semicolons);
@@ -161,7 +161,7 @@ fn bare_autolinks_support_localhost_brace_balancing_and_trailing_semicolons() {
     );
 }
 
-/// 回归验证：`selection_link_destination` 支持裸 URL 与尖括号自动链接，为选区链接编辑器自动预填目标 URL。
+/// Regression verification: `selection_link_destination` supports automatic linking of raw URLs and brackets, automatically filling in the target URL for the selection link editor.
 #[test]
 fn selection_link_destination_prefills_autolink_open_target() {
     let bare = InlineTextTree::from_markdown("访问 www.example.com/guide 详情");
@@ -171,7 +171,7 @@ fn selection_link_destination_prefills_autolink_open_target() {
         bare.selection_link_destination(start..end).as_deref(),
         Some("https://www.example.com/guide")
     );
-    // 跨普通文本与自动链接的混合选区返回 None。
+    // Returns None for mixed selections that combine regular text with automatic links.
     assert_eq!(bare.selection_link_destination(0..end), None);
 
     let local = InlineTextTree::from_markdown("http://localhost:3000/api");
@@ -196,8 +196,8 @@ fn selection_link_destination_prefills_autolink_open_target() {
     );
 }
 
-/// 回归验证：拼写检查语义过滤丢弃行内代码、图片路径、公式、脚注、自动链接及展开链接目标上的误报，
-/// 同时保留普通正文与 `[文字](url)` 链接可读文本的拼写诊断。
+/// Regression: spellcheck semantic filtering drops false positives on inline code, image paths, math, footnotes, autolinks, and expanded link targets,
+/// while preserving spellcheck diagnostics on ordinary prose and readable `[text](url)` link labels.
 #[gpui::test]
 async fn spellcheck_filters_inline_syntax_spans_and_keeps_natural_link_labels(
     cx: &mut TestAppContext,
@@ -249,7 +249,7 @@ async fn spellcheck_filters_inline_syntax_spans_and_keeps_natural_link_labels(
         .advance_clock(Duration::from_millis(300));
     vcx.run_until_parked();
 
-    // 1) 非展开态：仅普通正文与普通链接标签命中拼写诊断；代码/图片/公式/脚注/自动链接与独立图均被过滤。
+    // 1) Not expanded state: Only regular text and link tags are subject to spelling checks; code/images/formulas/footnotes/automatic links as well as independent images are filtered out.
     let para_entity = vcx.read(|cx| {
         let visible = view.read(cx).tree().visible_blocks();
         let para = visible[0].entity.read(cx);
@@ -282,7 +282,7 @@ async fn spellcheck_filters_inline_syntax_spans_and_keeps_natural_link_labels(
         visible[0].entity.clone()
     });
 
-    // 2) 聚焦展开 `[mispelled link](https://example.com/mispelled_slug)`：URL 目标与定界符绝不标红。
+    // 2) Focus on `[mispelled link](https://example.com/mispelled_slug)`: The URL target and delimiters are not marked in red.
     vcx.update(|window, cx| {
         para_entity.update(cx, |block, cx| {
             let link_pos = block
@@ -330,7 +330,7 @@ async fn spellcheck_filters_inline_syntax_spans_and_keeps_natural_link_labels(
     });
 }
 
-/// 回归验证：正文段落内的透明 SVG 徽章不再套用灰白棋盘底纹，干净融入正文背景。
+/// Regression verification: The transparent SVG badges within the text paragraphs no longer use the gray-and-white chessboard background, allowing them to blend seamlessly into the text background.
 #[gpui::test]
 async fn paragraph_inline_transparent_svg_omits_checkerboard_backdrop(cx: &mut TestAppContext) {
     let icon_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/icon");

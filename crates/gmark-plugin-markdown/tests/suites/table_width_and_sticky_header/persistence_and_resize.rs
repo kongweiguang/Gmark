@@ -4,7 +4,7 @@ use super::sticky_overlay::ResizableDualHost;
 use super::*;
 
 impl Render for ResizableDualHost {
-    /// 按指定的 Pane A 宽度布置两个独立 Markdown 视图。
+    /// Lays out two independent Markdown views with the given Pane A width.
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
@@ -27,7 +27,7 @@ impl Render for ResizableDualHost {
     }
 }
 
-/// Pane B 随后渲染时，Pane A 的宽度变化仍须更新各自表格布局与可见单元格几何。
+/// When Pane B renders afterwards, Pane A's width change must still update each table layout and visible cell geometry.
 #[gpui::test]
 fn p0_01_multi_pane_width_remeasure_isolation(cx: &mut TestAppContext) {
     let source = "| ID | Description | Notes |\n| --- | --- | --- |\n| 1 | A longer description that needs more width than the identifier column. | short |\n";
@@ -85,7 +85,7 @@ fn p0_01_multi_pane_width_remeasure_isolation(cx: &mut TestAppContext) {
         (read_layout(&table_a), read_layout(&table_b))
     });
 
-    // 先改变 Pane A 的宽度，再让同一帧中的 Pane B 正常渲染。
+    // Change Pane A's width first, then let Pane B render normally within the same frame.
     host.update(vcx, |host, cx| {
         host.first_width = 780.0;
         cx.notify();
@@ -146,7 +146,7 @@ fn p0_01_multi_pane_width_remeasure_isolation(cx: &mut TestAppContext) {
     }
 }
 
-/// 固定宿主宽度下的自动列宽变化必须形成新宽度签名，并更新先前离屏的表格行高度。
+/// Automatic column-width changes at a fixed host width must form a new width signature and update the heights of previously off-screen table rows.
 #[gpui::test]
 fn p0_03_auto_redistribution_triggers_width_remeasure_key_change(cx: &mut TestAppContext) {
     let mut source = String::from("| ID | Description | Notes |\n| --- | --- | --- |\n");
@@ -281,7 +281,7 @@ fn p0_03_auto_redistribution_triggers_width_remeasure_key_change(cx: &mut TestAp
     assert!((host_width_after - host_width).abs() < 0.5);
 }
 
-/// 归一化表头重复项必须获得独立序号，改名时两张表的列宽偏好仍各自迁移。
+/// Normalized duplicate headers must receive independent ordinals, and when renamed, both tables' column-width preferences still migrate individually.
 
 #[gpui::test]
 fn p1_06_duplicate_normalized_header_keys_do_not_collide(cx: &mut TestAppContext) {
@@ -388,7 +388,7 @@ fn p1_06_duplicate_normalized_header_keys_do_not_collide(cx: &mut TestAppContext
     );
 }
 
-/// 在 Live 编辑与 Split 源码编辑中验证离屏重复表格键迁移和列宽恢复。
+/// Verifies off-screen duplicate-table key migration and column-width restoration in both Live editing and Split source editing.
 fn assert_unmounted_duplicate_table_migrates_custom_widths(
     mode: MarkdownViewMode,
     edit_from_source: bool,
@@ -632,7 +632,7 @@ fn assert_unmounted_duplicate_table_migrates_custom_widths(
     );
 }
 
-/// 两种投影替换路径都要迁移真正离屏的重复表格列宽。
+/// Both projection replacement paths must migrate the column widths of truly off-screen duplicate tables.
 #[gpui::test]
 fn p1_06_unmounted_duplicate_table_migrates_custom_widths_on_first_rename(cx: &mut TestAppContext) {
     for (mode, edit_from_source) in [

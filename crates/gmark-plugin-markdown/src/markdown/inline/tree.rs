@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! [InlineTextTree] 核心构造、查询、渲染缓存生成与 Markdown 往返序列化。
+//! `[InlineTextTree]` Core construction, querying, render cache generation, and Markdown serialization.
 
 use std::ops::Range;
 
@@ -357,11 +357,11 @@ impl InlineTextTree {
     }
 }
 
-/// 为脚注、公式等保真原子片段写入严格对齐 UTF-8 字符边界的双向偏移映射。
+/// Write the atomic segments for footnotes, formulas, etc., with a strict alignment of UTF-8 character boundaries and bidirectional offset mapping.
 ///
-/// 可见文本与源码相同时按字符边界 1:1 映射；不同时（如已解析脚注显示为上标 `¹` 而源码为 `[^注1]`），
-/// 严禁做字节比例插值（会落入多字节 UTF-8 字符内部引发切片 panic），改为将整个片段视为原子令牌：
-/// 起点与内部偏移映射到起点，终点映射到终点，保持单调且不拆裂源码语法。
+/// Maps 1:1 on char boundaries when visible text matches source; when they differ (e.g. a resolved footnote shown as superscript `1` for a multibyte `[^note1]` source ID),
+/// never interpolate proportionally by byte length (which can slice inside a multibyte UTF-8 char and panic). Instead treat the entire fragment as an atomic token:
+/// start and interior offsets map to start, and end maps to end, keeping mapping monotonic without splitting source syntax.
 fn write_source_preserving_offset_map(
     visible_text: &str,
     raw_markdown: &str,

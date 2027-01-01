@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! `MarkdownView` 视图模式、配置、导航历史与事件 DTO。
+//! `MarkdownView` view modes, configuration, navigation history, and event DTOs.
 //!
-//! 每个 `MarkdownView` 实例独立持有自身的 [`MarkdownViewMode`] 与 `split_ratio`，
-//! 绝不在渲染或焦点切换期间向兄弟窗格广播覆盖（根治 BUG-07）。
+//! Each `MarkdownView` instance independently holds its own [`MarkdownViewMode`] and `split_ratio`,
+//! and never broadcasts overrides to sibling panes during rendering or focus switches (root fix for BUG-07).
 
 use std::path::PathBuf;
 
@@ -17,14 +17,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::link_completion::WorkspaceMarkdownProvider;
 
-/// Split 模式默认源码/预览列比例（与 `SplitViewHost` 保持一致）。
+/// Default source/preview column ratio in Split mode (consistent with `SplitViewHost`).
 pub const DEFAULT_SPLIT_RATIO: f32 = SPLIT_VIEW_DEFAULT_RATIO;
-/// Split 比例允许的最小下限（与 `SplitViewHost` 一致，防止窄分栏塌陷）。
+/// Minimum allowed lower bound of the Split ratio (consistent with `SplitViewHost`, preventing narrow-column collapse).
 pub const MIN_SPLIT_RATIO: f32 = SPLIT_VIEW_MIN_RATIO;
-/// Split 比例允许的最大上限（与 `SplitViewHost` 一致）。
+/// Maximum allowed upper bound of the Split ratio (consistent with `SplitViewHost`).
 pub const MAX_SPLIT_RATIO: f32 = SPLIT_VIEW_MAX_RATIO;
 
-/// 通过 `OverlayRequest::OpenCustomModal` 提交给 `Workbench` `OverlayStack` 的模态类别常量。
+/// Modal category constants submitted to the `Workbench` `OverlayStack` via `OverlayRequest::OpenCustomModal`.
 pub mod overlay_kind {
     pub const TABLE_INSERT: &str = "table_insert";
     pub const TABLE_FRAGMENT_MERGE: &str = "table_fragment_merge";
@@ -35,22 +35,22 @@ pub mod overlay_kind {
     pub const ENCODING_CONVERSION: &str = "encoding_conversion";
 }
 
-/// 单个 Markdown 窗格实例的独立视图模式。
+/// Independent view mode of a single Markdown pane instance.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MarkdownViewMode {
-    /// 可直接编辑的富文本实时渲染态。
+    /// Directly editable rich-text live rendering state.
     #[default]
     Live,
-    /// 纯 Markdown 源码编辑态（带行号与语法高亮）。
+    /// Plain Markdown source editing state (with line numbers and syntax highlighting).
     Source,
-    /// 只读富文本预览态。
+    /// Read-only rich-text preview state.
     Preview,
-    /// 左源码、右渲染的分屏联动编辑态。
+    /// Linked split editing state with source on the left and rendering on the right.
     Split,
 }
 
 impl MarkdownViewMode {
-    /// 从 `WorkspaceSession` v1–v10 或 `DocumentCommand::SetViewMode` 文本解析视图模式。
+    /// Parse the view mode from `WorkspaceSession` v1-v10 or `DocumentCommand::SetViewMode` text.
     #[must_use]
     pub fn from_mode_str(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
@@ -62,13 +62,13 @@ impl MarkdownViewMode {
         }
     }
 
-    /// 从核心 `DocumentViewId` 推导初始 Markdown 视图模式（兼容 `markdown-split` / `markdown-preview` 等规范 ID）。
+    /// Derive the initial Markdown view mode from the core `DocumentViewId` (compatible with canonical IDs such as `markdown-split` / `markdown-preview`).
     #[must_use]
     pub fn from_document_view_id(view_id: &DocumentViewId) -> Self {
         Self::from_mode_str(view_id.as_str()).unwrap_or(Self::Live)
     }
 
-    /// 序列化为 `WorkspaceSession` v10 `normalize_view_state` 认可的规范字符串。
+    /// Serialize to the canonical string accepted by `WorkspaceSession` v10 `normalize_view_state`.
     #[must_use]
     pub const fn as_session_str(self) -> &'static str {
         match self {
@@ -79,7 +79,7 @@ impl MarkdownViewMode {
         }
     }
 
-    /// 转换为统一跨插件 `DocumentMode`。
+    /// Convert to the unified cross-plugin `DocumentMode`.
     #[must_use]
     pub const fn to_document_mode(self) -> DocumentMode {
         match self {
@@ -90,7 +90,7 @@ impl MarkdownViewMode {
         }
     }
 
-    /// 返回用于状态栏与工具栏展示的简短英文规范模式标签。
+    /// Return the short canonical English mode label used for status bar and toolbar display.
     #[must_use]
     pub const fn status_label(self) -> &'static str {
         match self {
@@ -101,7 +101,7 @@ impl MarkdownViewMode {
         }
     }
 
-    /// 返回按当前界面语种解析的规范四模式名称（中文：`实时编辑`/`源码`/`分屏`/`预览`；英文：`Live`/`Source`/`Split`/`Preview`）。
+    /// Return the canonical four-mode names localized for the current UI language (Chinese: Live/Source/Split/Preview equivalents; English: `Live`/`Source`/`Split`/`Preview`).
     #[must_use]
     pub fn localized_label(self, cx: &gpui::App) -> String {
         let ui = crate::i18n::markdown_strings(cx);
@@ -113,7 +113,7 @@ impl MarkdownViewMode {
         }
     }
 
-    /// 返回 `ToggleViewMode` 的下一个循环模式。
+    /// Return the next cycling mode for `ToggleViewMode`.
     #[must_use]
     pub const fn next_toggle(self) -> Self {
         match self {
@@ -124,19 +124,19 @@ impl MarkdownViewMode {
         }
     }
 
-    /// 返回该模式是否处于只读预览投影。
+    /// Return whether this mode is a read-only preview projection.
     #[must_use]
     pub const fn is_read_only_projection(self) -> bool {
         matches!(self, Self::Preview)
     }
 
-    /// 返回该模式是否包含源码编辑列。
+    /// Return whether this mode includes a source editing column.
     #[must_use]
     pub const fn shows_source(self) -> bool {
         matches!(self, Self::Source | Self::Split)
     }
 
-    /// 返回该模式是否包含富文本块树列。
+    /// Return whether this mode includes a rich-text block tree column.
     #[must_use]
     pub const fn shows_rendered(self) -> bool {
         matches!(self, Self::Live | Self::Preview | Self::Split)
@@ -154,7 +154,7 @@ impl From<MarkdownViewMode> for AccessibilityMode {
     }
 }
 
-/// 窗格内单条导航历史记录（大纲跳转、脚注跳转、Go-To-Line），支持 v10 会话持久化。
+/// A single navigation history record within a pane (outline jumps, footnote jumps, Go-To-Line), supporting v10 session persistence.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarkdownNavigationEntry {
     pub line: usize,
@@ -163,7 +163,7 @@ pub struct MarkdownNavigationEntry {
     pub heading_id: Option<String>,
 }
 
-/// 构造 `MarkdownView` 的配置载荷，严禁携带任何窗口壳字段。
+/// Configuration payload for constructing a `MarkdownView`; strictly forbidden from carrying any window shell fields.
 #[derive(Clone)]
 pub struct MarkdownViewConfig {
     pub item_id: PaneItemId,
@@ -171,7 +171,7 @@ pub struct MarkdownViewConfig {
     pub split_ratio: f32,
     pub recovery_dir: Option<PathBuf>,
     pub event_sink: Option<PaneItemEventSink>,
-    /// 工作区文件快照；Wiki 过滤 Markdown，标准链接覆盖文件/图片与标题目标。
+    /// Workspace file snapshot; Wiki filters Markdown, standard links cover file/image and heading targets.
     pub workspace_markdown_provider: Option<WorkspaceMarkdownProvider>,
 }
 
@@ -188,7 +188,7 @@ impl Default for MarkdownViewConfig {
     }
 }
 
-/// `MarkdownView` 向上层观测者发射的细粒度内部事件。
+/// Fine-grained internal events emitted by `MarkdownView` to upper-layer observers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MarkdownViewEvent {
     ContentChanged { revision: u64, dirty: bool },
@@ -197,7 +197,7 @@ pub enum MarkdownViewEvent {
     EncodingChanged(TextEncoding),
 }
 
-/// 将外部传入的分屏比例归一化到合法显示范围。
+/// Normalize an externally provided split ratio into the legal display range.
 #[must_use]
 pub fn clamp_split_ratio(ratio: f32) -> f32 {
     if ratio.is_finite() {

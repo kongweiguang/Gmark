@@ -3,7 +3,7 @@
 use super::*;
 use gpui::{point, px, size};
 
-/// 锚点优先贴靠光标而非块底部；底部空间不足时翻到光标上方。
+/// The anchor preferentially hugs the cursor rather than the block bottom; when bottom space is insufficient, flip above the cursor.
 #[test]
 fn completion_overlay_anchor_tracks_caret_and_flips_up_near_viewport_bottom() {
     let viewport = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)));
@@ -17,7 +17,7 @@ fn completion_overlay_anchor_tracks_caret_and_flips_up_near_viewport_bottom() {
     assert!(y > 100.0, "menu should open below caret, got y={y}");
 }
 
-/// 无光标几何时回退到块边界，缺少视口时不越界计算并保持可观测默认锚点。
+/// Falls back to block bounds when cursor geometry is missing, and avoids out-of-range computation while keeping an observable default anchor when the viewport is missing.
 #[test]
 fn completion_overlay_anchor_falls_back_without_cursor_or_viewport() {
     assert_eq!(

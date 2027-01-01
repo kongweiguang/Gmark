@@ -3,10 +3,12 @@
 use super::*;
 
 impl PreparedProjection {
-    /// 消费同一文档快照上的 UTF-8 变更范围，尝试局部重扫并复用未变前后缀。
+    /// Consume the UTF-8 changes on the same document snapshot, and attempt to re-scan locally while reusing the unchanged prefixes and suffixes.
     ///
-    /// 身份/修订/变更映射不一致属于调用方契约错误；预算耗尽、未闭合的前向
-    /// 依赖或跨块引用/脚注定义变化返回 `Fallback`，绝不改写未编辑源码。
+    /// Inconsistent mapping of identities/modifications/changes is considered a contract error by
+    /// the caller; if the budget runs out, forward dependencies are not closed, or there are
+    /// changes in cross-block references/footnote definitions, return `Fallback`. Do not rewrite
+    /// the unedited source code under any circumstances.
     pub fn try_update_incremental(
         previous: &Self,
         request: ProjectionUpdateRequest<'_>,
@@ -103,7 +105,7 @@ pub(super) struct ScanBudget {
 }
 
 impl ScanBudget {
-    /// 初始化本次更新的总读取预算，统一约束新旧快照的局部读取量。
+    /// Initialize the total read budget for this update, and uniformly constrain the local read volume of both old and new snapshots.
     pub(super) fn new(budget: ProjectionBudget) -> Self {
         Self {
             max_bytes: budget.max_scan_bytes,
@@ -113,12 +115,12 @@ impl ScanBudget {
         }
     }
 
-    /// 返回尚未消耗的字节预算，供窗口读取提前限幅而不先分配超预算范围。
+    /// Returns the remaining byte budget, allowing the window to read data without allocating more resources than necessary.
     pub(super) fn remaining_bytes(&self) -> usize {
         self.max_bytes.saturating_sub(self.bytes_scanned)
     }
 
-    /// 记录从快照实际读取的字节数；超限转为可恢复预算回退。
+    /// Record the number of bytes actually read from the snapshot; if the limit is exceeded, it will be converted into a recoverable budget fallback.
     pub(super) fn consume_bytes(&mut self, bytes: usize) -> Result<(), IncrementalFailure> {
         let next = self
             .bytes_scanned
@@ -131,7 +133,7 @@ impl ScanBudget {
         Ok(())
     }
 
-    /// 记录加载行数；行数预算防止超短行文档把字节上限放大成无界循环。
+    /// Record the number of rows loaded; a budget for the number of rows prevents excessive short documents from exceeding the byte limit, thus avoiding infinite loops.
     pub(super) fn consume_line(&mut self) -> Result<(), IncrementalFailure> {
         let next = self
             .lines_scanned
@@ -145,7 +147,7 @@ impl ScanBudget {
     }
 }
 
-/// 读取增量窗口，仅按快照范围搬运行片段，不构造整篇正文。
+/// Read the incremental window, only process segments within the snapshot range, without constructing the entire text.
 pub(super) struct LineWindow<'a> {
     pub(super) snapshot: &'a DocumentSnapshot,
     pub(super) start_line: usize,
@@ -158,7 +160,7 @@ pub(super) struct LineWindow<'a> {
 }
 
 impl<'a> LineWindow<'a> {
-    /// 从已知行首字节开始建立窗口；调用方保证该偏移是旧区域边界。
+    /// Create a window starting from the first byte of the known row; the caller ensures that this offset represents the boundary of the old area.
     pub(super) fn new(
         snapshot: &'a DocumentSnapshot,
         start_line: usize,
@@ -182,12 +184,12 @@ impl<'a> LineWindow<'a> {
         })
     }
 
-    /// 返回窗口内指定行的绝对字节起点；缺失表示该行尚未加载。
+    /// Returns the absolute byte offset of the specified row within the window. If this value is missing, it means that the row has not been loaded yet.
     pub(super) fn line_offset(&self, index: usize) -> Option<usize> {
         self.line_offsets.get(index).copied()
     }
 
-    /// 推入一个完整行并计入行预算；行内容只属于重扫窗口生命周期。
+    /// Push an entire row into the system and include it in the row budget; the content of the row only belongs to the re-scroll window lifecycle.
     pub(super) fn push_line(
         &mut self,
         line: String,
@@ -200,7 +202,7 @@ impl<'a> LineWindow<'a> {
         Ok(())
     }
 
-    /// 按块读取下一批文本并切出完整行，保留未换行尾片段供下一次拼接。
+    /// Read the next batch of text by block and extract complete lines, retaining the unline-wrapped segments for concatenation in the next step.
     pub(super) fn load_more(
         &mut self,
         budget: &mut ScanBudget,
@@ -282,10 +284,11 @@ pub(super) struct AppliedIncrementalParts {
     pub(super) dependencies: ProjectionDependencyImpact,
 }
 
-/// 执行局部重扫、前后缀复用与跨块依赖校验；失败统一映射为内部错误/回退。
+/// Perform local re-scans, prefix and suffix reuse, and cross-block dependency validation; any failures will be uniformly mapped as internal errors/fallbacks.
 ///
-/// 只有变更邻域和实际重扫区域会从新旧快照按范围读取，后缀通过累计字节/行
-/// 偏移整体平移，节点仍共享旧的 `Arc` 切片。
+/// Only the changed neighboring areas and the actual re-scanned regions will be read from the old
+/// to the new snapshot by range. The suffix is shifted overall based on the cumulative byte/row
+/// offset. The nodes still share the old `Arc` slice.
 pub(super) fn apply_incremental(
     previous: &PreparedProjection,
     request: ProjectionUpdateRequest<'_>,
@@ -432,8 +435,9 @@ pub(super) fn apply_incremental(
         .into());
     }
     let mut start_region = min_affected_region.saturating_sub(1);
-    // 列表项的尾部空行检查会越过单独成区的 Blank 区域；只回退一个 Blank
-    // 会漏掉前一个 List 跨空行吸收或让出后续正文的边界变化。
+    // The check at the end of list items will bypass the Blank areas that are separated from other
+    // areas. If only one Blank area is retreated, it may result in missing the boundary changes
+    // that the previous list absorbed or made room for in the subsequent text.
     while start_region > 0 {
         let Some(current) = previous.region(start_region) else {
             break;

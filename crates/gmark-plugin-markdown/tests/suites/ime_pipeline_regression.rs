@@ -107,7 +107,7 @@ async fn inline_projection_blur_during_ime_does_not_drop_chinese_commit(cx: &mut
         window.activate_window();
         block.update(cx, |blk, cx| {
             blk.focus_handle.focus(window, cx);
-            // Place caret inside **粗体词** and expand inline projection.
+            // Enter the caret symbol inside the **bold words**, then expand the inline projection.
             let inside = "前置 ".len() + "粗".len();
             blk.selected_range = inside..inside;
             blk.sync_inline_projection_for_focus(true);
@@ -400,7 +400,7 @@ fn block_shortcuts_support_full_width_ideographic_space() {
     );
 }
 
-/// 验证 macOS `NSTextInputClient` 隐式 IME 会话在 Markdown 块中不污染撤销栈且提交后立即退出组合态。
+/// Verified that the macOS `NSTextInputClient` implicit IME session does not contaminate the undo stack within a Markdown block, and exits the combined state immediately after submission.
 #[cfg(not(target_os = "windows"))]
 #[gpui::test]
 async fn macos_implicit_ime_session_commits_cleanly_and_cancel_preserves_undo(

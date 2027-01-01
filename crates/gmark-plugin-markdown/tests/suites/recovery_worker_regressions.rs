@@ -29,8 +29,8 @@ fn init_test_globals(cx: &mut App) {
     cx.set_global(SharedMarkdownViewState::default());
 }
 
-/// Markdown 写入失败必须进入共享 worker 可见状态；修复路径后可经同一 worker 重试，
-/// 且 Markdown checkpoint 应真实推进内嵌 Source surface 共用的 `SharedRecoveryState`。
+/// A failed Markdown write must become visible to the shared worker; after fixing the path it can be retried through the same worker,
+/// and the Markdown checkpoint should genuinely advance the `SharedRecoveryState` shared with the embedded Source surface.
 #[gpui::test]
 fn markdown_worker_failure_is_visible_retryable_and_shared_with_source(cx: &mut TestAppContext) {
     cx.update(init_test_globals);
@@ -117,7 +117,7 @@ fn markdown_worker_failure_is_visible_retryable_and_shared_with_source(cx: &mut 
     });
 }
 
-/// Markdown 恢复快照必须保留 controller 的真实 BOM/CRLF 格式；保存后不得改写行尾。
+/// Markdown recovery snapshots must preserve the controller's real BOM/CRLF format; saving must not rewrite line endings.
 #[gpui::test]
 fn markdown_recovery_preserves_bom_and_crlf(cx: &mut TestAppContext) {
     cx.update(init_test_globals);
@@ -176,7 +176,7 @@ fn markdown_recovery_preserves_bom_and_crlf(cx: &mut TestAppContext) {
     assert_eq!(body, "# EDIT\r\n\r\nBody\r\n");
 }
 
-/// 最后视图关闭只异步投递终态快照与 Flush 屏障，不阻塞 Drop；退出门禁确认后能恢复最新正文。
+/// Closing the last view only posts the final snapshot and a Flush barrier asynchronously without blocking Drop; after exit gating is confirmed, the latest body can be recovered.
 #[gpui::test]
 fn markdown_last_close_enqueues_async_barrier_and_recovers_latest_edit(cx: &mut TestAppContext) {
     cx.update(init_test_globals);
@@ -206,7 +206,7 @@ fn markdown_last_close_enqueues_async_barrier_and_recovers_latest_edit(cx: &mut 
 
     // Drop the last view/handle without calling flush; Drop must enqueue a background barrier.
     drop(handle);
-    // GPUI 将最后一个句柄释放后的实体槽回收推迟到下一次效果刷新；泵出该帧才会执行视图 Drop。
+    // GPUI defers entity-slot reclamation after the last handle is released until the next effect flush; pumping that frame is what runs the view Drop.
     vcx.update(|_window, _cx| {});
 
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -231,7 +231,7 @@ fn markdown_last_close_enqueues_async_barrier_and_recovers_latest_edit(cx: &mut 
     );
 }
 
-/// 保存清理旧日志后再编辑关闭，不允许旧异步任务复活日志或覆盖新内容恢复结果。
+/// After saving clears old journals and further edits close, no stale async task may resurrect journals or overwrite the new content's recovery result.
 #[gpui::test]
 fn markdown_save_order_prevents_stale_recovery_resurrection(cx: &mut TestAppContext) {
     cx.update(init_test_globals);
@@ -316,7 +316,7 @@ fn markdown_save_order_prevents_stale_recovery_resurrection(cx: &mut TestAppCont
     assert_eq!(recovered[0].journal_path, old_journal);
 }
 
-/// Markdown 标准化换行命令必须广播共享修订并把新行尾格式写入恢复队列，而非只改编辑视图。
+/// The Markdown normalize-line-endings command must broadcast the shared revision and write the new line-ending format into the recovery queue, not just change the editing view.
 #[gpui::test]
 fn markdown_normalize_line_endings_updates_recovery_format(cx: &mut TestAppContext) {
     cx.update(init_test_globals);
@@ -369,8 +369,8 @@ fn markdown_normalize_line_endings_updates_recovery_format(cx: &mut TestAppConte
     );
 }
 
-/// shared_extensions 中的恢复包装器、Live 登记表与 mutation 订阅均不得强持 DocumentHandle；
-/// 关闭最后一个视图后弱引用必须全部释放，复开同文件只产生一份恢复日志。
+/// The recovery wrapper, Live registration table, and mutation subscription in shared_extensions must not hold a strong DocumentHandle;
+/// after the last view closes all weak references must be released, and reopening the same file must produce only one recovery journal.
 #[gpui::test]
 fn markdown_shared_extensions_release_handle_and_worker_on_last_close(cx: &mut TestAppContext) {
     cx.update(init_test_globals);

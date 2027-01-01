@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `MarkdownView` 链接打开、多行/图片粘贴与 Mermaid SVG 导出/大图载荷辅助。
+//! Link opening, multiline/image paste, and Mermaid SVG export / large-image payload helpers for `MarkdownView`.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
@@ -29,9 +29,9 @@ use super::overlays::build_mermaid_svg_overlay_request;
 use super::table_runtime::TableCellRuntimeContext;
 
 impl MarkdownView {
-    /// 打开行内链接或资源链接：外链交系统浏览器、当前文档 `#锚点` 本地跳标题、其他本地文件经工作台事件应用内路由打开。
-    /// 入参 `open_target` 已由行内解析器完成 ASCII 标点反转义，这里只做归一化目标的 `#` 拆分与单次百分号解码，
-    /// 不得再次调用 raw 目标的 `parse_link_destination` 或重复反转义，以免含反斜杠的合法路径改指其它文件。
+    /// Opens an inline link or resource link: external links go to the system browser, current-document `#anchor` jumps locally to a heading, and other local files are routed in-app via workbench events.
+    /// `open_target` has already had ASCII punctuation unescaped by the inline parser; here only `#` splitting and a single percent-decode are performed on the normalized target,
+    /// `parse_link_destination` must not be called again on the raw target and unescaping must not be repeated, or valid paths containing backslashes could resolve to different files.
     pub(super) fn open_rendered_link_target(
         &mut self,
         prompt_target: &str,
@@ -126,7 +126,7 @@ impl MarkdownView {
         }
     }
 
-    /// 将真实 Mermaid 1:1 规范 SVG 直接提交给工作台大图弹窗（由工作台托管单份临时文件并在关闭/释放时自动清理）。
+    /// Submits the real Mermaid 1:1 canonical SVG directly to the workbench's large-image popup (the workbench hosts one temporary file and cleans it up automatically on close/release).
     pub(super) fn open_mermaid_overlay(
         &mut self,
         _preview_key: u64,
@@ -142,7 +142,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 处理 Mermaid 块发起的导出 SVG 请求：缓存 SVG 并打开带保存入口的 `mermaid_svg` 模态。
+    /// Handles an export-SVG request from a Mermaid block: caches the SVG and opens a `mermaid_svg` modal with a save entry.
     pub(super) fn handle_export_mermaid_svg(
         &mut self,
         request: &MermaidSvgExportRequest,
@@ -157,7 +157,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 将缓存的 Mermaid SVG 原子落盘到指定路径（供 `document:export_mermaid_svg:<path>` 命令调用）。
+    /// Atomically writes the cached Mermaid SVG to a specified path (called by `document:export_mermaid_svg:<path>`).
     pub(super) fn write_last_mermaid_svg_to_path(&self, target: &Path) -> anyhow::Result<()> {
         let Some(svg) = self.last_mermaid_svg.as_deref() else {
             anyhow::bail!("no rendered Mermaid SVG available to export");
@@ -168,7 +168,7 @@ impl MarkdownView {
         write_bytes_atomically(target, svg.as_bytes())
     }
 
-    /// 多行粘贴：将多行文本拆分为块并保留前后文本衔接，然后提交共享文档。
+    /// Multiline paste: splits multiline text into blocks while preserving the surrounding text, then commits to the shared document.
     pub(super) fn paste_multiline_into_block(
         &mut self,
         entity_id: EntityId,
@@ -186,8 +186,8 @@ impl MarkdownView {
             && trailing.visible_text().is_empty()
             && looks_like_structured_pasted_markdown(lines)
             && (!split_physical_lines || lines.iter().any(|line| line.trim().is_empty()));
-        // 结构化粘贴需要按根路径重建元数据，虚拟树先显式完整物化，避免可见局部树
-        // 覆盖或丢失未物化的逻辑根；普通多行粘贴仍走下面的局部根事务。
+        // Structured paste needs metadata rebuilt along the root path, so the virtual tree first explicitly materializes all roots to prevent the visible partial tree
+        // from overwriting or losing unmaterialized logical roots; ordinary multiline paste still uses the local root transaction below.
         if structured_paste_candidate
             && self.tree.is_virtual()
             && !self.ensure_full_tree_for_structural_command(cx)
@@ -356,7 +356,7 @@ impl MarkdownView {
         self.commit_paste_tree(cx);
     }
 
-    /// 粘贴剪贴板图片或本地资源：后台原子落盘，校验目标修订/身份后一次提交。
+    /// Pastes a clipboard image or local resource: writes to disk asynchronously in an atomic fashion, then commits once after validating target revision/identity.
     pub(super) fn paste_image_into_block(
         &mut self,
         entity_id: EntityId,
@@ -368,8 +368,8 @@ impl MarkdownView {
         self.paste_image_into_block_async(entity_id, leading, source, trailing, cx);
     }
 
-    /// 把转换后的多行 Markdown 转交统一的结构化粘贴路径，保证空前缀/带前后缀
-    /// 选区都由同一事务实现处理。
+    /// Hands the converted multiline Markdown to the unified structured-paste path so empty-prefix selections and selections with before/after text
+    /// are handled by the same transaction implementation.
     pub(super) fn paste_structured_markdown_lines(
         &mut self,
         entity_id: EntityId,
@@ -387,9 +387,9 @@ impl MarkdownView {
         )
     }
 
-    /// 从当前文档已验证的投影按需复用引用定义索引，避免粘贴收尾时再次物化并扫描全文；
-    /// 仅接受同 `DocumentId` 的投影，后台投影尚未安装到新修订时沿用上一版索引，
-    /// 安装完成后由投影安装路径继续刷新到最新定义。
+    /// Reuses the reference-definition index from the current document's validated projection on demand, avoiding a full-document rematerialization and scan at paste cleanup;
+    /// only projections with the same `DocumentId` are accepted, and when the background projection has not yet installed the new revision the previous index is used,
+    /// with the projection install path refreshing to the latest definitions once it finishes.
     fn pasted_reference_definitions(
         &self,
     ) -> Option<(
@@ -407,8 +407,8 @@ impl MarkdownView {
         ))
     }
 
-    /// 为结构化粘贴新建的块与表格单元格补齐资源目录、引用定义和脚注上下文，
-    /// 避免新块在后续整视图同步前丢失相对图片/链接解析；只更新当前视图树，不重建全文。
+    /// Fills resource directories, reference definitions, and footnote context for blocks and table cells newly created by structured paste,
+    /// so new blocks do not lose relative image/link resolution before the next whole-view sync; updates only the current view tree, no full-document rebuild.
     pub(super) fn sync_pasted_block_runtime_contexts(&mut self, cx: &mut Context<Self>) {
         let (image_defs, link_defs) = self.pasted_reference_definitions().unwrap_or_else(|| {
             (
@@ -450,7 +450,7 @@ impl MarkdownView {
         );
     }
 
-    /// 递归物化投影节点为带只读与修订信息的块实体。
+    /// Recursively materializes projection nodes into block entities carrying read-only and revision context.
     pub(super) fn materialize_pasted_node(
         &mut self,
         node: &PreparedBlockNode,
@@ -473,7 +473,7 @@ impl MarkdownView {
         })
     }
 
-    /// 解析文档内相对或绝对链接路径：优先尝试 UTF-8 安全的百分号解码路径，存在则采用，否则回退原路径以兼容字面 `%`。
+    /// Resolves a relative or absolute link path in the document: tries the UTF-8-safe percent-decoded path first and uses it if it exists, otherwise falls back to the original path for literal `%`.
     fn resolve_relative_link_path(&self, raw_path: &str) -> PathBuf {
         let trimmed = raw_path.trim();
         let resolve = |candidate_str: &str| -> PathBuf {
@@ -497,8 +497,8 @@ impl MarkdownView {
         raw_resolved
     }
 
-    /// 按 `gmark_markdown::slugify` + `percent_decode_link_component` + 共享唯一 slug 分配规则
-    /// 精准定位目标标题块并委托 `jump_to_heading_block` 执行统一跳转。
+    /// Locates the target heading block precisely via `gmark_markdown::slugify` + `percent_decode_link_component` + the shared unique-slug allocation rules
+    /// and delegates the actual jump to `jump_to_heading_block`.
     pub(super) fn jump_to_heading_anchor(&mut self, anchor: &str, cx: &mut Context<Self>) -> bool {
         let raw_anchor = anchor.trim().trim_start_matches('#');
         if raw_anchor.is_empty() {
@@ -555,9 +555,9 @@ impl MarkdownView {
         self.jump_to_heading_block(target_id, cx)
     }
 
-    /// 统一标题块跳转入口（供 `#anchor`、`[TOC]` 与跨文档锚点命令共用）：
-    /// 祖先展开集中在共享的 `jump_to_source_line` 路径内完成，确保历史记录、四视图
-    /// 滚动与 Live 聚焦在展开后的真实行号上计算。
+    /// Unified heading-block jump entry (shared by `#anchor`, `[TOC]`, and cross-document anchor commands):
+    /// ancestor expansion is centralized in the shared `jump_to_source_line` path, ensuring history, four-view
+    /// scrolling, and Live focus are computed on the real line numbers after expansion.
     pub(super) fn jump_to_heading_block(
         &mut self,
         target_id: EntityId,
@@ -595,7 +595,7 @@ impl MarkdownView {
         true
     }
 
-    /// 展开会隐藏目标块的已折叠祖先标题并同步至 `SharedMarkdownViewState`。
+    /// Expands folded ancestor headings that would hide the target block and syncs to `SharedMarkdownViewState`.
     pub(super) fn expand_collapsed_heading_ancestors(
         &mut self,
         target_id: EntityId,
@@ -605,8 +605,8 @@ impl MarkdownView {
     }
 }
 
-/// 判断多行粘贴是否包含需要投影级解析的 Markdown 结构，避免普通多行文本
-/// 改变既有逐行拆块语义。
+/// Decides whether a multiline paste contains Markdown structures requiring projection-level parsing, so ordinary multiline text
+/// keeps its existing line-by-line block splitting semantics.
 pub(super) fn looks_like_structured_pasted_markdown(lines: &[String]) -> bool {
     lines.iter().enumerate().any(|(index, line)| {
         let trimmed = line.trim_start();
@@ -633,7 +633,7 @@ pub(super) fn looks_like_structured_pasted_markdown(lines: &[String]) -> bool {
     })
 }
 
-/// 在目标父目录创建临时文件并 `sync_all` 后原子替换目标路径，避免半写文件或孤立临时文件残留。
+/// Creates a temporary file in the target parent directory, calls `sync_all`, then atomically replaces the target path, avoiding half-written files or leftover orphan temp files.
 fn write_bytes_atomically(target: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let parent = match target.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => {
@@ -694,7 +694,7 @@ fn parse_single_pasted_line(line: &str) -> BlockRecord {
     }
 }
 
-/// 规范化比较两个本地路径是否指向同一文件（兼容 `./`、`../`、符号链接与 Windows 大小写/前缀差异）。
+/// Canonically compares whether two local paths point to the same file (handling `./`, `../`, symlinks, and Windows case/prefix differences).
 fn paths_refer_to_same_file(lhs: &Path, rhs: &Path) -> bool {
     let norm_lhs = dunce::canonicalize(lhs).unwrap_or_else(|_| normalize_lexical_path(lhs));
     let norm_rhs = dunce::canonicalize(rhs).unwrap_or_else(|_| normalize_lexical_path(rhs));
@@ -710,7 +710,7 @@ fn paths_refer_to_same_file(lhs: &Path, rhs: &Path) -> bool {
     }
 }
 
-/// 在无法访问磁盘或路径尚不存在时，对 `.` 与 `..` 做纯词法归一化以便稳定比对路径。
+/// Performs purely lexical normalization of `.` and `..` when the disk is inaccessible or the path does not exist yet, enabling stable comparison.
 fn normalize_lexical_path(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
@@ -727,12 +727,12 @@ fn normalize_lexical_path(path: &Path) -> PathBuf {
     normalized
 }
 
-/// 展开会隐藏目标块的已折叠祖先标题并同步至 `SharedMarkdownViewState`。
+/// Expands folded ancestor headings that would hide the target block and syncs to `SharedMarkdownViewState`.
 ///
-/// 两条路径合并：
-/// 1. 实际父链与 `list_heading_anchor` 链，覆盖任意层级的列表/列表标题祖先；
-/// 2. 共享折叠状态机的遮盖键，覆盖文档章节标题与列表作用域正文标题，
-///    即使祖先位于虚拟列表未物化根或目标被多层折叠同时遮盖。
+/// Merges two paths:
+/// 1. The actual parent chain and `list_heading_anchor` chain, covering list/list-heading ancestors at any depth;
+/// 2. The shared folding state machine's shadowing keys, covering document section headings and list-scope body headings,
+///    even if an ancestor lies in an unmaterialized virtual list root or the target is shadowed by multiple folds at once.
 fn expand_collapsed_heading_ancestors(
     view: &mut MarkdownView,
     target_id: EntityId,
@@ -781,7 +781,7 @@ fn push_key(
     }
 }
 
-/// 沿实际父块链与列表标题锚点向上收集已折叠标题（不依赖标题级别顺序）。
+/// Walks up the actual parent block chain and list heading anchors to collect folded headings (without relying on heading level order).
 fn collect_structural_ancestor_keys(
     view: &MarkdownView,
     target_id: EntityId,
@@ -847,18 +847,18 @@ fn collect_structural_ancestor_keys(
     }
 }
 
-/// 普通文档章节标题候选；按文档顺序与折叠状态记录，用于回溯真正包围目标的章节链。
+/// Candidate ordinary document section headings, recorded in document order and folding state to backtrack the section chain truly enclosing the target.
 struct SectionAncestorCandidate {
     level: u8,
     collapsed: bool,
     fold_key: Option<String>,
 }
 
-/// 从目标向前回溯嵌套章节标题祖先。
+/// Backtracks nested section heading ancestors from the target forward.
 ///
-/// 与折叠状态机不同，这里只看文档结构与标题级别，不因祖先当前被外层折叠隐藏就忽略
-/// 其自身的折叠状态，因此 `H1 > H2 > H3` 全折叠时能一次展开完整祖先链，同时同级
-/// 后续标题会截断更早的同级兄弟（保持无关折叠兄弟不变）。
+/// Unlike the folding state machine, this looks only at document structure and heading levels, and does not ignore an ancestor's own folding state
+/// just because an outer fold currently hides it; thus `H1 > H2 > H3` all folded can expand the complete ancestor chain at once, while sibling
+/// subsequent headings truncate earlier same-level siblings (leaving unrelated folded siblings untouched).
 fn collect_section_ancestor_keys(
     candidates: &[Option<SectionAncestorCandidate>],
     target_index: usize,
@@ -885,7 +885,7 @@ fn collect_section_ancestor_keys(
     }
 }
 
-/// 用共享折叠状态机找出实际遮盖目标的折叠键（含未物化的虚拟祖先）。
+/// Uses the shared folding state machine to find the folding keys actually shadowing the target (including unmaterialized virtual ancestors).
 fn collect_hidden_by_keys(
     view: &MarkdownView,
     target_id: EntityId,

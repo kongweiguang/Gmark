@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 520px 宽幅双模同屏公式浮动面板：顶栏模式标签 + 完成/关闭、4 分类定高符号栏与常驻 LaTeX 源码框。
+//! A 520px wide dual-mode simultaneous display panel: top-bar mode tabs, completion/close options, a symbol bar with 4 categories, and a resident LaTeX source code box.
 
 use std::collections::HashMap;
 
@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 const CLOSE_ICON: &str = "icon/ui/close.svg";
 
-/// 4 分类紧凑符号栏页签（固定 2 行 × 8 列，切换页签面板高度恒定零跳动）。
+/// 4. Classification and compact symbol column tab (fixed at 2 rows by 8 columns; the height of the tab panel remains constant, without any jumps).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum MathToolbarTab {
     #[default]
@@ -365,7 +365,7 @@ fn palette_items(tab: MathToolbarTab) -> &'static [PaletteEntry] {
 }
 
 impl Block {
-    /// 渲染 520px 宽幅双模同屏公式面板：始终同时保留 2D 图形与 LaTeX 源码输入。
+    /// Render a 520px wide dual-mode panel with both 2D graphics and LaTeX source code displayed simultaneously.
     pub(super) fn render_math_structure_toolbar(
         &mut self,
         theme: &Theme,

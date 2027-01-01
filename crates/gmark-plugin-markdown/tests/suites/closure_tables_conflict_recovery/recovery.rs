@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 监听冲突只设置状态、保留编辑/焦点/恢复日志，不弹旧式模态。
+/// For watching conflicts, only the status is set, editing/ focusing/ restoring logs are retained, and no old-style modal dialogs are displayed.
 #[gpui::test]
 fn watcher_conflict_is_silent_and_preserves_edit_focus_and_recovery(cx: &mut TestAppContext) {
     let (_dir, md_path, recovery_dir, workbench, md_view, vcx) =
@@ -57,7 +57,7 @@ fn watcher_conflict_is_silent_and_preserves_edit_focus_and_recovery(cx: &mut Tes
         assert!(recovered.iter().any(|doc| doc.source.contains("LOCAL")));
     });
 
-    // 磁盘回到基线后冲突解除：保留本地编辑与恢复日志，不误清 dirty。
+    // After the disk returns to its baseline state, any conflicts are resolved. Local edits and recovery logs are retained, ensuring that any "dirty" files are not accidentally deleted.
     std::fs::write(&md_path, "one\n\ntwo\n\nthree\n").expect("disk reverted to baseline");
     process_external_change(&handle, &md_path, None, &BoundedFileProbePort)
         .expect("process reverted external change");
@@ -84,13 +84,13 @@ fn watcher_conflict_is_silent_and_preserves_edit_focus_and_recovery(cx: &mut Tes
     });
 }
 
-/// 回归验证：`workspace:outline_jump:` 双前缀兼容，以及外部冲突 / 非 UTF-8 编码保存门禁触发确认弹窗。
+/// Regression verification: `workspace:outline_jump:` supports dual prefixes, and triggers a confirmation pop-up when there is an external conflict or the file is saved in a non-UTF-8 encoding.
 #[gpui::test]
 fn workspace_outline_jump_and_save_gate_modals_trigger_overlays(cx: &mut TestAppContext) {
     let content = "# Intro\n\nBody A\n\n## Section B\n\nBody B\n";
     let (_dir, _path, _rec, workbench, md_view, vcx) = open_md_in_workbench(content, false, cx);
 
-    // 1. workspace:outline_jump:<line>:<id> 与 workspace:outline_jump:<line> 均能跳转定位。
+    // 1. Workspace:outline_jump:<line>:<id> and Workspace:outline_jump:<line> both allow navigation to the specified location.
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             assert_eq!(
@@ -123,7 +123,7 @@ fn workspace_outline_jump_and_save_gate_modals_trigger_overlays(cx: &mut TestApp
         assert_eq!(md_view.read(cx).cursor_line_and_column().0, 1);
     });
 
-    // 2. 外部冲突时按 Ctrl+S（DocumentCommand::Save）重新请求 external_conflict 模态弹窗。
+    // 2. When an external conflict occurs, press Ctrl+S (DocumentCommand::Save) to reopen the external_conflict modal window.
     vcx.update(|_window, cx| {
         md_view.update(cx, |view, cx| {
             let _ = view
@@ -156,10 +156,10 @@ fn workspace_outline_jump_and_save_gate_modals_trigger_overlays(cx: &mut TestApp
         ));
     });
 
-    // 3. 非 UTF-8 文档在脏态按 Save 时请求 encoding_conversion 模态弹窗。
+    // 3. For non-UTF-8 documents, when in a dirty state, a modal window for encoding_conversion will be displayed upon clicking "Save".
     let dir_enc = TempDir::new().expect("tempdir");
     let gbk_path = dir_enc.path().join("gbk.md");
-    // GB18030 编码的 "# 标题\n\n中文内容\n"，避免依赖外部 crate。
+    // GB18030 encoded "# heading\n\nChinese content\n", avoiding reliance on external crates.
     let gbk_bytes: &[u8] = &[
         b'#', b' ', 0xB1, 0xEA, 0xCC, 0xE2, b'\n', b'\n', 0xD6, 0xD0, 0xCE, 0xC4, 0xC4, 0xDA, 0xC8,
         0xDD, b'\n',
@@ -211,8 +211,9 @@ fn workspace_outline_jump_and_save_gate_modals_trigger_overlays(cx: &mut TestApp
     });
 }
 
-/// 外部冲突弹窗键盘触发 Reload 后，重建/替换块实体仍应把焦点交还有效可编辑块，
-/// 立即可输入且不改写重载后的其它段落。
+/// After the external conflict pop-up window triggers the Reload, the reconstructed/replaced block
+/// entities should still return the focus to the valid and editable blocks. Users can input
+/// immediately without overwriting any other paragraphs after the reload.
 #[gpui::test]
 fn conflict_modal_keyboard_reload_restores_new_block_focus_and_typing(cx: &mut TestAppContext) {
     let (_dir, md_path, _rec, workbench, md_view, vcx) =
@@ -327,8 +328,9 @@ fn conflict_modal_keyboard_reload_restores_new_block_focus_and_typing(cx: &mut T
     });
 }
 
-/// 重载后安装新实体期间若用户已把焦点移到另一有效块，延迟恢复必须丢弃，
-/// 不得把焦点抢回旧活动块或视图根。
+/// During the installation of a new entity after overloading, if the user has already moved the
+/// focus to another valid block, the delayed restoration must be discarded. The focus should not be
+/// reclaimed for the previous active block or the view root.
 #[gpui::test]
 fn reload_focus_restore_does_not_steal_newer_block_focus(cx: &mut TestAppContext) {
     let (_dir, md_path, _rec, _workbench, md_view, vcx) =
@@ -395,8 +397,9 @@ fn reload_focus_restore_does_not_steal_newer_block_focus(cx: &mut TestAppContext
     });
 }
 
-/// 大文档重载走分帧投影安装、在后续帧替换根实体时，
-/// 焦点应等新实体安装完成后恢复到有效可编辑块。
+/// For the installation of projection-based segmentation technology in large documents, when
+/// replacing the root entity in subsequent frames, the focus should be set back to an editable
+/// block after the new entity is fully installed.
 #[gpui::test]
 fn reload_focus_restore_survives_staged_projection_install(cx: &mut TestAppContext) {
     let make_doc = |prefix: &str| {
@@ -479,8 +482,10 @@ fn reload_focus_restore_survives_staged_projection_install(cx: &mut TestAppConte
     });
 }
 
-/// 保存遇到磁盘身份变化时，冲突流程接管后不得在编辑器顶部显示原始英文错误条，
-/// 同时保留本地化状态/提示与可恢复的冲突弹窗入口。
+/// When saving files, if there is any change in the disk identity, the conflict handling process
+/// will take over. In this case, the original English error messages will no longer be displayed at
+/// the top of the editor. Meanwhile, the localized status messages and the accessible interface for
+/// resolving conflicts will remain intact.
 #[gpui::test]
 fn save_external_conflict_suppresses_raw_banner_but_keeps_recovery_flow(cx: &mut TestAppContext) {
     let (_dir, md_path, _rec, workbench, md_view, vcx) =
@@ -540,7 +545,7 @@ fn save_external_conflict_suppresses_raw_banner_but_keeps_recovery_flow(cx: &mut
     });
 }
 
-/// 普通落盘 I/O 错误（非外部冲突）仍必须在编辑器顶部错误条中可见。
+/// Normal persist to disk I/O errors (not due to external conflicts) still need to be visible in the error bar at the top of the editor.
 #[gpui::test]
 fn ordinary_save_io_error_remains_visible(cx: &mut TestAppContext) {
     let (dir, _md_path, _rec, _workbench, md_view, vcx) =

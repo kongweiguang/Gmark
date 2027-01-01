@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 行内投影的光标亲和度、指针命中与左右步进导航计算。
+//! Inline projection of caret affinity, pointer hit, and left-right step navigation calculations.
 
 use std::ops::Range;
 

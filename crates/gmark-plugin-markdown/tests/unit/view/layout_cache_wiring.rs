@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `layout_cache_wiring` 字体度量哈希对回退链变化的敏感性测试。
+//! Sensitivity tests of the `layout_cache_wiring` font-metrics hash to fallback-chain changes.
 
 use super::*;
 

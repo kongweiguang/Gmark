@@ -280,7 +280,7 @@ pub(super) fn flatten_tokens(fragments: &[InlineFragment]) -> Vec<CharToken> {
     tokens
 }
 
-/// 行内递归下降解析器携带的继承样式、代码态与链接引用定义上下文。
+/// The inline recursive parser carries the inheritance style, code state, and reference definition context.
 #[derive(Clone, Copy)]
 pub(super) struct InlineParseContext<'a> {
     pub(super) extra_style: InlineStyle,

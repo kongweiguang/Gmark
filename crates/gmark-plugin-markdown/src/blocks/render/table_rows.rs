@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 表格表头行与表体行的零抖动 GPUI 元素构建（无流式轴控行、无表头热区遮挡）。
+//! The construction of zero-jitter GPUI elements in the table header row and table body row (without streaming axis control rows, and without table header hot zone occlusion).
 
 use super::table_controls::{
     SharedTableFrameState, TableChunkSurfaceMetrics, TableUiOverlayStore,
@@ -9,35 +9,42 @@ use super::table_controls::{
 use super::*;
 use crate::markdown::table::{TableColumnLayout, TableRuntime};
 
-/// 未物化表格表体行的临时占位高度（px），与 `view::virtual_list::estimate_virtual_row_height_px`
-/// 的单行估算高度保持一致，避免空行塌缩为 ~2px 探针后把后续未物化切片批量拉入 `rendered_range()`。
+/// The temporary placeholder height of the table body row that has not been materialized is
+/// consistent with the estimated single-line height of
+/// `view::virtual_list::estimate_virtual_row_height_px`. This ensures that empty lines do not
+/// collapse to ~2px~, allowing subsequent unmaterialized slices to be batch-loaded into
+/// `rendered_range()` without any issues.
 pub(crate) const UNMATERIALIZED_TABLE_ROW_HEIGHT_PX: f32 = 30.0;
 
-/// 表头行与表体行渲染参数。
+/// Render parameters for table header rows and table body rows.
 pub(super) struct TableRowsRenderSpec<'a> {
     pub(super) weak_table_block: &'a WeakEntity<Block>,
     pub(super) table_entity_id: uuid::Uuid,
-    /// 虚拟切片键：行探针把该段顶边写入控件存储，胶囊只在本段内相对定位。
+    /// Virtual slice key: The row probe writes the top edge of this segment into the control storage. The capsule is only positioned relative to this segment.
     pub(super) chunk_key: usize,
-    /// 当前段覆盖的表体行（0-based，不含表头）。
+    /// The table body row overwritten by the current segment (0-based, excluding the table header).
     pub(super) body_rows: std::ops::Range<usize>,
-    /// 全表表体行数，用于网格线是否延续到下一段。
+    /// Number of rows in the entire table. This determines whether the grid lines continue to the next section.
     pub(super) body_row_count: usize,
-    /// 表头只随首段渲染，后续段只承载表体行。
+    /// The table header is rendered only at the beginning of each segment, while subsequent segments only contain the data rows.
     pub(super) include_header: bool,
-    /// 当前视图焦点所在的表格视觉行/列；仅该格挂载轻量探针记录外边界，
-    /// 供键盘导航后的横向揭示按真实列宽做最小滚动。
+    /// The visual row/column where the focus of the current view is located; only this cell mounts
+    /// lightweight probe records. The boundary serves as a reference for horizontal revelation
+    /// after keyboard navigation, with the minimum scroll being performed according to the actual
+    /// column width.
     pub(super) focused_cell: Option<(usize, usize)>,
-    /// 本帧表头高度缓存的完整签名；与列宽、字体/主题及表头代次绑定。
+    /// The complete signature of the cache for this table header generation; it is bound to the column width, font/theme, and table header generation.
     pub(super) header_signature: crate::markdown::table::layout::TableHeaderHeightSignature,
-    /// 窗格本帧的表面快照，供 `row_probe(0)` 合并表头真实顶边与高度。
+    /// The snapshot of the surface of this pane is used by `row_probe(0)` to merge the actual top edge and height of the table header.
     pub(super) table_frame_state: Option<SharedTableFrameState>,
-    /// 本切片的默认表面元数据（仅在需要记录表头高度时传入）。
+    /// Default surface metadata of this slice (only required when recording the table header height).
     pub(super) header_surface_template: Option<TableChunkSurfaceMetrics>,
 }
 
-/// 按归一化列宽比例与确定像素总宽计算每列的稳定像素宽度，避免 `overflow_x_scroll` 内
-/// 百分比宽度在 Taffy 中退化为 `MinContent (1px)` 或越界溢出居中正文列。
+/// Calculate the stable pixel width for each column based on the normalized column width ratio and
+/// the total pixel width. This prevents the percentage width within `overflow_x_scroll` from
+/// deteriorating to `MinContent (1px)` or exceeding the boundary, thereby avoiding overflow in the
+/// main text columns.
 pub(super) fn column_pixel_widths(
     column_layout: &TableColumnLayout,
     column_count: usize,
@@ -61,7 +68,7 @@ pub(super) fn column_pixel_widths(
 }
 
 impl Block {
-    /// 内部网格线由单元格包装覆盖绘制，表头下沿沿用整行网格边；外框由表面独占，避免改变行列和编辑命中尺寸。
+    /// The internal grid lines are drawn using table cell wrappings and overwriting. The bottom edge of the table header follows the entire row grid line. The outer frame is exclusive to the surface, avoiding changes to rows and columns and ensuring consistent editing dimensions.
     pub(super) fn render_table_header_and_body_rows(
         &self,
         runtime: &TableRuntime,
@@ -211,8 +218,10 @@ impl Block {
                 .w(px(col_width))
                 .h_full()
                 .min_w(px(0.0))
-                // 单一裁切边界放在单元格包装层，防止超长不可断内容撑破列宽或覆盖相邻单元格，
-                // 同时避免与内层 cell_base 双重裁切焦点环。
+                // The single cutting boundary is placed within the table cell packaging layer,
+                // preventing overly long and indivisible content from exceeding the column width or
+                // overwriting adjacent cells. At the same time, it avoids double cutting of the
+                // focus ring with the inner cell_base.
                 .overflow_hidden()
                 .on_hover(move |hovered, _window, cx| {
                     if *hovered
@@ -232,7 +241,7 @@ impl Block {
                         .absolute()
                         .top_0()
                         .right_0()
-                        // 水平线独占交点，避免两条半透明网格线重复混色。
+                        // The horizontal line occupies the entire intersection point, preventing any overlapping of colors between the two semi-transparent grid lines.
                         .bottom(if visual_row + 1 < row_count {
                             border_width_px
                         } else {
@@ -252,7 +261,7 @@ impl Block {
                 }))
         };
 
-        // 表头格内不再叠放顶部热区遮挡，首击表头即可直接进入文本编辑。
+        // In the table header cells, there is no longer an overlap with the top hot zone. You can directly enter the text editing area by clicking on the table header.
         let header_row = include_header.then(|| {
             div()
                 .relative()
@@ -267,7 +276,7 @@ impl Block {
                         .enumerate()
                         .map(|(column, cell)| wrap_cell(0, column, cell)),
                 )
-                // 与吸顶镜像共用整行底边；表头单元格不再各自叠一条 1px 底线。
+                // The table header and the table cell share the same bottom border; there is no longer a separate 1px border between the table header cell and other table cells.
                 .when(row_count > 1, |row| {
                     row.border_b(px(border_width.max(1.0)))
                         .border_color(theme.colors.table_border)

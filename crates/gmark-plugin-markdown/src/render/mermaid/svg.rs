@@ -1,14 +1,17 @@
 // @author kongweiguang
 
-//! Mermaid SVG 尺寸解析与内嵌画布背景透明化工具。
+//! Mermaid SVG size analysis tool, as well as a utility for making the background transparent when embedded in other graphics.
 
 use super::*;
 
-/// 透明化位于根 `<svg>` 下、尚未进入任何图形节点（`<g`/`<path`/`<circle`/`<polygon`/`<text`）
-/// 之前的画布全尺寸背景 `<rect x="0" y="0" ...>`。
+/// Transparency is located at the root level, under `<svg>`. It still hasn't reached any graphical
+/// nodes yet (`<g`/`<path`/`<circle`/`<polygon`/`<text`). It covers the entire background of the
+/// canvas `<rect x="0" y="0" ...>`.
 ///
-/// 允许 `<style>` 与 `<defs>` 出现在背景矩形之前，修复此前 `<defs>` 在前导致背景无法透明化的缺陷；
-/// 仅影响编辑器内嵌显示用的 display 缓存，独立导出保留带主题底色的 base SVG。
+/// Allow `<style>` and `<defs>` to appear before the background rectangle. Fix the issue where
+/// `<defs>` came before, causing the background to not be transparent. This only affects the
+/// display cache used for internal editing purposes. The base SVG with the theme background will
+/// remain intact when exported separately.
 pub(super) fn make_mermaid_display_background_transparent(svg: &str) -> anyhow::Result<String> {
     let (_, root_end) = svg_root_tag_range(svg)?;
     let tail = &svg[root_end..];
@@ -43,7 +46,7 @@ pub(super) fn make_mermaid_display_background_transparent(svg: &str) -> anyhow::
                 return Ok(svg.to_string());
             };
             let rect = &rest[..rect_len];
-            // 仅透明化原点为 (0, 0) 的画布背景矩形，避免误伤首个业务节点矩形。
+            // Only the background rectangle at the origin (0, 0) is made transparent. This prevents accidental damage to the first business node's rectangle.
             let is_origin_x = svg_tag_attr_equals_zero(rect, "x");
             let is_origin_y = svg_tag_attr_equals_zero(rect, "y");
             if !(is_origin_x && is_origin_y) {
@@ -59,7 +62,7 @@ pub(super) fn make_mermaid_display_background_transparent(svg: &str) -> anyhow::
             let fill_end = fill_start + fill_len;
             return Ok(format!("{}none{}", &svg[..fill_start], &svg[fill_end..]));
         }
-        // 已遇到非元数据、非背景矩形的实际图形元素，停止探测。
+        // Encountered actual graphical elements that are not metadata or background rectangles. Detection will be stopped here.
         return Ok(svg.to_string());
     }
 
@@ -69,7 +72,7 @@ pub(super) fn make_mermaid_display_background_transparent(svg: &str) -> anyhow::
 fn svg_tag_attr_equals_zero(tag: &str, name: &str) -> bool {
     let needle = format!(" {name}=\"");
     let Some(start) = tag.find(&needle).map(|index| index + needle.len()) else {
-        // 未显式写 x/y 时 SVG 规范默认为 0
+        // When x/y is not explicitly specified, the SVG specification defaults to 0.
         return true;
     };
     let Some(len) = tag[start..].find('"') else {

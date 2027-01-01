@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 复杂列表区域（含空行、嵌套引用/表格/代码/公式/HTML 与续行）的纯数据 [PreparedBlockNode] 构建器。
+//! A builder for pure data `[PreparedBlockNode]` in a complex list area (including empty lines, nested references/tables/code/formulas/HTML, and continuation lines).
 
 use super::PreparedBlockNode;
 use super::block_rules::*;
@@ -19,7 +19,7 @@ use crate::markdown::table::{
     collect_root_table_candidate_region, is_root_table_candidate_line, parse_root_table_region,
 };
 
-/// 以所属区域相对行偏移解析复杂列表，使嵌套子块保留精确源码行范围。
+/// Analyze complex lists based on the relative row offset of each region, ensuring that nested sub-blocks retain the exact source code line range.
 pub(super) fn collect_list_nodes_at(
     lines: &[String],
     start: usize,

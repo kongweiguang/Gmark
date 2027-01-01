@@ -1,8 +1,8 @@
 // @author kongweiguang
 
-//! 既有 `[[` 工作区链接补全的兼容回归测试。
+//! Compatibility regression tests for the existing `[[` workspace link completion.
 //!
-//! 标准链接补全只能在独立模型中扩展，不得改变旧触发、排名、相对路径和命令解析契约。
+//! Standard link completion may only extend the standalone model and must not change the legacy trigger, ranking, relative-path, or command-parsing contracts.
 
 use std::path::{Path, PathBuf};
 
@@ -21,7 +21,7 @@ use super::{
     relative_markdown_path, split_normalized_link_target, workspace_link_block_kind,
 };
 
-/// 旧 `[[query` 触发、转义与行内代码排除行为保持原样。
+/// The legacy `[[query` trigger, escaping, and inline-code exclusion behavior stays unchanged.
 #[test]
 fn wiki_trigger_contract_is_unchanged() {
     let text = "see [[gui";
@@ -53,7 +53,7 @@ fn wiki_trigger_contract_is_unchanged() {
     assert_eq!(detect_workspace_link_trigger("[[文", 4), None);
 }
 
-/// 旧 Wiki 候选排名、排除当前文件、工作区外过滤、重名消歧与截断前缀保持不变。
+/// Legacy Wiki candidate ranking, current-file exclusion, outside-workspace filtering, duplicate disambiguation, and prefix truncation stay unchanged.
 #[test]
 fn wiki_ranking_and_disambiguation_are_unchanged() {
     let root = Path::new("/workspace");
@@ -91,7 +91,7 @@ fn wiki_ranking_and_disambiguation_are_unchanged() {
     );
 }
 
-/// 旧 Wiki 完整链接格式、相对路径与命令索引解析保持兼容。
+/// The legacy Wiki full-link format, relative paths, and command-index parsing stay compatible.
 #[test]
 fn wiki_link_format_relative_path_and_command_parsing_are_unchanged() {
     let current = Path::new("/workspace/sub/index.md");
@@ -147,8 +147,8 @@ fn wiki_link_format_relative_path_and_command_parsing_are_unchanged() {
     ));
 }
 
-/// Wiki 补全链接在中文、括号、空格、`#`、`%` 与字面 `%23` 文件名上只编码一次，
-/// 并能经真实行内解析器与导航归一化拆分还原到原目标文件。
+/// Wiki completion links encode exactly once over CJK, parentheses, spaces, `#`, `%`, and literal `%23` file names,
+/// and can be restored to the original target file through the real inline parser and navigation normalization splitting.
 #[test]
 fn wiki_link_path_escaping_roundtrips_special_names_without_double_escaping() {
     let current = Path::new("/workspace/sub/index.md");
@@ -234,7 +234,7 @@ fn wiki_link_path_escaping_roundtrips_special_names_without_double_escaping() {
     }
 }
 
-/// raw Markdown 目标由 raw 解析器反转义一次；导航归一化拆分不得再次反转义或二次百分号解码。
+/// A raw Markdown target is unescaped once by the raw parser; navigation normalization splitting must not unescape again or percent-decode twice.
 #[test]
 fn normalized_link_target_does_not_unescape_or_decode_twice() {
     let raw = parse_link_destination(r"a\\(1).md");
@@ -249,7 +249,7 @@ fn normalized_link_target_does_not_unescape_or_decode_twice() {
     assert_eq!(percent_decode_link_component(path), "a%23b.md");
 }
 
-/// 标准补全状态复用唯一 OverlayStack 请求通道，但展示标准结果标签与类别标题。
+/// The standard completion state reuses the single OverlayStack request channel but displays standard result labels and category titles.
 #[test]
 fn standard_completion_overlay_uses_standard_labels_and_commands() {
     let text = "[指南](gu";
@@ -326,7 +326,7 @@ fn standard_completion_overlay_uses_standard_labels_and_commands() {
     );
 }
 
-/// 新的统一触发入口继续优先返回 Wiki 形态，不改变旧 `[[` 语义。
+/// The new unified trigger entry continues to prefer the Wiki form, without changing the legacy `[[` semantics.
 #[test]
 fn unified_trigger_prefers_existing_wiki_behaviour() {
     let text = "[[gui";

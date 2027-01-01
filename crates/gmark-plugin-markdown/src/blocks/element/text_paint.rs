@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! [BlockTextElement] 绘制阶段：输入处理器注册、高亮色块、行号、文本与输入到绘制延迟闭环埋点。
+//! `[BlockTextElement]` paint phase: input-handler registration, highlight quads, line numbers, text, and input-to-paint latency instrumentation.
 
 use super::text::PrepaintState;
 use super::*;
-/// 行号使用与布局阶段一致的字号间距，确保正文定位和绘制不分叉。
+/// Use the same font spacing as in the layout stage to ensure that the text is positioned and drawn without any branching.
 pub(super) fn paint_block_text(
     element: &mut BlockTextElement,
     prepaint: &mut PrepaintState,
@@ -146,8 +146,10 @@ pub(super) fn paint_block_text(
         window.paint_quad(cursor);
     }
 
-    // 静态代码切片只为点击几何服务，不能覆盖完整 Block 的 last_layout/last_bounds；
-    // 否则同一实体多段渲染时，最后一次切片会污染下一次全量光标与选区定位。
+    // Static code slicing is only applicable to clicked geometry services. It cannot overwrite the
+    // last_layout/last_bounds of a complete Block. Otherwise, when multiple segments of the same
+    // entity are rendered, the last slice will contaminate the positioning of the caret and
+    // selection in subsequent renders.
     if element.line_slice.is_none() {
         element.input.update(cx, |input, _cx| {
             input.last_layout = Some(lines);
@@ -159,8 +161,10 @@ pub(super) fn paint_block_text(
             input.last_line_height = line_height;
         });
     } else {
-        // 代码切片只记录当前可见段的阅读边界，优先保留视口内更靠上的段；
-        // 不触碰完整布局，保证下一次聚焦全量渲染的光标/选区坐标准确。
+        // Code slicing only records the reading boundaries of the currently visible segments,
+        // prioritizing the preservation of segments that are higher in the viewport. It does not
+        // affect the entire layout, ensuring that the cursor/selection positions during the next
+        // full render are accurate.
         let viewport = window.content_mask().bounds;
         if viewport.size.width > px(0.0)
             && viewport.size.height > px(0.0)

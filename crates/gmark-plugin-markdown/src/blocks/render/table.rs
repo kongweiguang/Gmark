@@ -12,8 +12,10 @@ use gmark_ui::actions::{End, Home, MoveLeft, MoveRight};
 use std::sync::Arc;
 
 impl Block {
-    /// 渲染零抖动原生表格：外容器恒定 `py(14px)`，表格本体宽高在悬停/聚焦/开菜单时严格不变，
-    /// 行列 `⋯` 胶囊与右侧/底部 `+` 细条均渲染于 `horizontal_scroll` 之外的非裁切外挂层。
+    /// Render zero-jitter native tables: The outer container remains constant at `py(14px)`. The
+    /// width and height of the table body remain unchanged when hovered over, focused, or a menu is
+    /// opened. The rows and columns `⋯` are rendered on a non-cropped overlay layer outside of
+    /// `horizontal_scroll` along with the thin strips on the right/ bottom `+`.
     pub(super) fn render_table_content(
         &mut self,
         focused_base: Stateful<Div>,
@@ -129,7 +131,7 @@ impl Block {
         let measured_host_budget_matches = self
             .measured_table_host_parent_budget
             .is_some_and(|budget| (budget - max_column_budget).abs() <= 0.5);
-        // 预算变化会使上一帧的 host 实测失效；窗口变宽时立即用本帧预算解除窄宽滞后。
+        // Changes in the budget can render the measurements from the previous frame ineffective. When the window width increases, use the current budget to eliminate the narrow-width lag immediately.
         let host_width = if let Some(measured_width) = measured_host_width {
             if measured_host_budget_matches {
                 measured_width.min(max_column_budget)
@@ -149,7 +151,7 @@ impl Block {
         .max(1.0);
         let min_table_width = metrics.min_table_width(column_count);
         let table_width = host_width.max(min_table_width);
-        // 表面边框占用两侧宽度；行、列与拖拽都基于同一内部宽度，避免末格被裁切。
+        // The surface border occupies the width on both sides; rows and columns are based on the same internal width, preventing any cells from being cut off.
         let content_width = (table_width - 2.0 * metrics.border_width).max(1.0);
         let context_key = crate::markdown::table::layout::measure_context_key(
             window,
@@ -203,7 +205,7 @@ impl Block {
                 self.table_preferred_widths_cache.semantic_generation =
                     self.table_semantic_generation;
             }
-            // 自动模式只写入有效布局，绝不污染用户手动拖拽列宽。
+            // In automatic mode, only valid layouts are written, and manual adjustments of column widths by users are never affected.
             let auto_layout = TableColumnLayout::from_preferred_widths(
                 &self.table_preferred_widths_cache.preferred_widths,
                 content_width,
@@ -362,7 +364,7 @@ impl Block {
                         });
                         cx.stop_propagation();
                     })
-                    // 子节点消费导航动作，即使列宽触及下限也不能交给父编辑器移动光标。
+                    // The child node consumes the navigation action. Even if the column width reaches the minimum limit, it cannot be moved by the parent editor.
                     .on_action(move |_: &MoveLeft, _, cx| {
                         cx.stop_propagation();
                         let _ = left_block.update(cx, |block, cx| {
@@ -387,7 +389,7 @@ impl Block {
                             block.resize_table_column_by_delta(boundary, content_width, 32.0, cx);
                         });
                     })
-                    // macOS 默认将 Home/End 动作绑定到 Cmd+Left/Right，同时保留物理 Home/End 键（及 Fn+左右）的大步幅列宽调整。
+                    // In macOS, the Home/End key is defaulted to be associated with Cmd+Left/Right. However, the large-scale column width adjustment capabilities of the physical Home/End keys (as well as Fn+Left/Right) are still retained.
                     .on_key_down(move |event, _, cx| {
                         if event.keystroke.modifiers.modified() {
                             return;
@@ -552,7 +554,7 @@ impl Block {
                 clamped_bounds.size.width = px(measured_width);
                 let host_width_changed = bounds_probe_block
                     .update(cx, |block, _cx| {
-                        // 任意可见切片均可更新真实 host 宽度，但 first-slice last_bounds 严禁被续段覆盖。
+                        // Any visible slice can update the width of the actual host, but the first-slice last_bounds must not be overwritten by any subsequent segments.
                         let width_changed = block
                             .measured_table_host_width
                             .is_none_or(|prev| (prev - measured_width).abs() > 1.0);
@@ -620,8 +622,11 @@ impl Block {
         };
 
         let leave_block = weak_table_block;
-        // 统一外扩绝对定位悬停热区，无缝覆盖左侧行 `⋯` 句柄（-18..-4px + 4px 桥接）与右侧 `+` 细条，
-        // 零布局占位变动，避免鼠标左移至行句柄时触发离焦卸载或残留行高亮。
+        // Unify the absolute positioning and hover hot zones for the placeholder, seamlessly
+        // covering the left-hand handle `⋯` (-18..-4px + 4px bridging) with the right-hand thin
+        // strip `+`. There are no changes to the layout placeholders, ensuring that moving the
+        // mouse to the left-hand handle does not trigger unfocused unmounts or residual row
+        // highlights.
         let hover_zone = div()
             .id(SharedString::from(format!(
                 "table-hover-zone-{table_entity_id}{slice_suffix}"
@@ -710,9 +715,10 @@ fn focused_table_cell_position(
     None
 }
 
-/// 计算当前表格在渲染正文列内允许占用的最大内容宽度；
-/// 扣除与实际嵌套容器（列表缩进、引用引导线、Callout、脚注）一致的水平留白，
-/// 避免局部重绘与全量重绘之间出现宽度振荡。
+/// Calculate the maximum content width that the current table can occupy within the rendered text
+/// column. Subtract the horizontal whitespace required for actual nested containers (such as list
+/// indentations, reference guides, Callouts, footnotes), to avoid width oscillations between
+/// repaints and full repaints.
 fn max_table_column_budget(
     block: &Block,
     pane_width: f32,
@@ -757,7 +763,7 @@ fn max_table_column_budget(
         .max(1.0)
 }
 
-/// 仅当表格块尚未完成首帧测量时，用于估算窗口内被工作区侧栏占用的默认宽度。
+/// It is used to estimate the default width of the area occupied by the workspace sidebar within the window, only when the table block has not yet completed the initial measurement.
 fn fallback_docked_workspace_width(viewport_width: f32) -> f32 {
     const WORKSPACE_COMPACT_BREAKPOINT: f32 = 960.0;
     const WORKSPACE_PANEL_TARGET_RATIO: f32 = 0.22;

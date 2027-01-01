@@ -1,7 +1,8 @@
 // @author kongweiguang
 
-//! `BlockTextElement` 的排版缓存接入：按稳定块身份与几何键复用 `WrappedLine`，
-//! 纯配色变化只重映射装饰，不重新调用文字排版。
+//! The caching of `BlockTextElement` layout is integrated: The identity and geometric keys of
+//! stable blocks are reused with `WrappedLine`. Only changes in color scheme are reflected through
+//! mapping decorations, without reverting the text layout.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -54,7 +55,7 @@ fn hsla_bits(color: Hsla) -> [u32; 4] {
     ]
 }
 
-/// 缓存代码块行号 `ShapedLine`，避免每帧重复对可见行号调用文字排版。
+/// Cache the line number of the code block `ShapedLine`, to avoid repeating the call of the text layout for the visible line numbers at each frame.
 pub(crate) fn shape_line_number_cached(
     line_number: usize,
     font: Font,
@@ -95,9 +96,10 @@ pub(crate) fn shape_line_number_cached(
     shaped
 }
 
-/// 为 `SelectablePlainTextElement` 与 `HtmlTextFlowElement` 提供有界排版缓存，
-/// 在文本、样式、字号、行高与宽度未变化时直接复用 `Arc<Vec<WrappedLine>>`。
-// 原因：排版缓存键覆盖文本、样式、字号、行高、宽度与窗口借用，后续收敛为 SharedTextShapeRequest 后移除。
+/// Provide bounded layout caching for `SelectablePlainTextElement` and `HtmlTextFlowElement`. When
+/// text, styles, font sizes, row heights, and widths remain unchanged, `Arc<Vec<WrappedLine>>` can
+/// be reused directly.
+// Reason: The layout cache key overwrites the text, style, font size, row height, width, and window borrowing. This will be resolved in the future when it is merged into SharedTextShapeRequest, and then removed.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn shape_shared_text_cached(
     text: &SharedString,
@@ -152,8 +154,9 @@ use crate::render::layout_cache::{
     slice_run_pieces_by_hard_line,
 };
 
-/// 全局文字排版缓存；所有窗格共享预算，但键内包含视图/宽度/字体/缩放/资源尺寸，
-/// 因而不同窗格只在几何完全一致时复用同一份排版结果。
+/// Global text layout cache; all panes share the same budget, but the keys include
+/// view/width/font/scaling/resource size. Therefore, different panes reuse the same layout only
+/// when their geometries are exactly the same.
 pub(crate) struct TextLayoutCacheStore {
     cache: LayoutCache<Vec<WrappedLine>>,
 }
@@ -172,7 +175,7 @@ impl Default for TextLayoutCacheStore {
 impl Global for TextLayoutCacheStore {}
 
 impl TextLayoutCacheStore {
-    /// 仅在首次接入时创建全局缓存，避免初始空帧登记额外全局状态。
+    /// The global cache is only created during the first access to avoid additional global state for initial empty frame registration.
     fn ensure(cx: &mut App) -> &mut Self {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
@@ -180,7 +183,7 @@ impl TextLayoutCacheStore {
         cx.global_mut::<Self>()
     }
 
-    /// 一帧一次登记全部块的资源引用，避免逐块 `global_mut` 产生重复通知。
+    /// Reference all blocks' resource references in one frame, avoiding repeated notifications for each block.
     pub(crate) fn register_frame_blocks(
         entries: impl IntoIterator<Item = (BlockLayoutId, Vec<u64>)>,
         cx: &mut App,
@@ -191,14 +194,14 @@ impl TextLayoutCacheStore {
         }
     }
 
-    /// 块实体释放时清理其排版条目与资源反查，避免反复打开关闭后缓存残留。
+    /// When a block entity is released, its formatting entries and resources are cleared to prevent cache residue after repeated opening and closing.
     pub(crate) fn remove_block(block_id: BlockLayoutId, cx: &mut App) {
         if cx.try_global::<Self>().is_some() {
             cx.global_mut::<Self>().cache.invalidate_block(block_id);
         }
     }
 
-    /// 视图级宽度/字体/缩放变化时批量移除旧几何键，避免旧键继续占预算。
+    /// When the width, font size, or zoom level changes at the view level, old geometry objects are removed in batches to prevent them from continuing to consume resources.
     pub(crate) fn invalidate_blocks(ids: &[BlockLayoutId], cx: &mut App) {
         if cx.try_global::<Self>().is_none() {
             return;
@@ -207,7 +210,7 @@ impl TextLayoutCacheStore {
         store.cache.invalidate_blocks(ids.iter().copied());
     }
 
-    /// 整体几何变化：仅推进缓存代次并将旧键置旧，返回需要分帧清理的稳定块 ID。
+    /// Overall geometric changes: Only advance the cache generation and replace old keys with new ones. Return the stable block IDs that need to be cleaned up in frames.
     pub(crate) fn advance_layout_generation(cx: &mut App) -> Vec<BlockLayoutId> {
         if cx.try_global::<Self>().is_none() {
             return Vec::new();
@@ -215,7 +218,7 @@ impl TextLayoutCacheStore {
         cx.global_mut::<Self>().cache.advance_generation()
     }
 
-    /// 分帧清理指定块的旧代次条目；不会误删同块新代次结果。
+    /// Clean up the old generation entries of the specified block in frames; ensure that new generation results of the same block are not accidentally deleted.
     pub(crate) fn prune_stale_layout_blocks(ids: &[BlockLayoutId], cx: &mut App) -> usize {
         if cx.try_global::<Self>().is_none() {
             return 0;
@@ -225,7 +228,7 @@ impl TextLayoutCacheStore {
             .prune_stale_blocks(ids.iter().copied())
     }
 
-    /// 按资源键只失效引用者；返回实际移除条目的稳定块 ID。
+    /// The reference to the resource key is only invalidated for the referenceer; the stable block ID of the actually removed entry is returned.
     pub(crate) fn invalidate_resource(resource_id: u64, cx: &mut App) -> Vec<BlockLayoutId> {
         if cx.try_global::<Self>().is_none() {
             return Vec::new();
@@ -235,14 +238,14 @@ impl TextLayoutCacheStore {
             .invalidate_resource(resource_id)
     }
 
-    /// 读取全局排版缓存计数；无缓存时返回零值，便于首次渲染诊断。
+    /// Read the global layout cache count; return zero if there is no cache, which facilitates initial rendering diagnostics.
     pub(crate) fn stats(cx: &App) -> LayoutCacheStats {
         cx.try_global::<Self>()
             .map(|store| store.cache.stats())
             .unwrap_or_default()
     }
 
-    /// 读取当前硬预算；视图诊断/测试可据此核对缓存不再无界增长。
+    /// Read the current hard budget; view diagnostics/tests can be used to verify that the cache is no longer growing uncontrollably.
     pub(crate) fn budget(cx: &App) -> LayoutCacheBudget {
         cx.try_global::<Self>()
             .map(|store| store.cache.budget())
@@ -289,8 +292,9 @@ pub(crate) fn remove_block_layout_cache(block_id: BlockLayoutId, cx: &mut App) {
     TextLayoutCacheStore::remove_block(block_id, cx);
 }
 
-/// 几何键中的内容版本：普通帧使用块维护的 O(1) 内容指纹与 run 字节边界；
-/// 只有 IME 组合/占位文本可能改变尚未提交的显示文本时才哈希当前显示文本。
+/// The content version in the geometric key: In normal frames, O(1) content fingerprints and run
+/// byte boundaries are maintained using blocks. Only when the IME combination/placeholder text
+/// changes the unsubmitted display text, the current displayed text is hashed.
 pub(crate) fn content_version(
     content_fingerprint: u64,
     ime_or_placeholder: bool,
@@ -309,7 +313,7 @@ pub(crate) fn content_version(
     hasher.finish()
 }
 
-/// 字体度量指纹覆盖基础字体、各 run 的字体与 rem 基准；字号/行高/缩放单独进键。
+/// The font metric fingerprint overwrites the base font, the fonts of each row, and the rem baseline; font size/row height/scaling are adjusted separately.
 fn font_metrics_fingerprint(base_font: &Font, runs: &[TextRun], rem_size: Pixels) -> u64 {
     let mut hasher = DefaultHasher::new();
     base_font.hash(&mut hasher);
@@ -320,7 +324,7 @@ fn font_metrics_fingerprint(base_font: &Font, runs: &[TextRun], rem_size: Pixels
     hasher.finish()
 }
 
-/// 颜色只进入绘制指纹，不进入几何键。
+/// The color is only used for drawing the fingerprint, and does not affect the geometric shapes.
 fn hash_hsla(hasher: &mut DefaultHasher, color: Hsla) {
     color.h.to_bits().hash(hasher);
     color.s.to_bits().hash(hasher);
@@ -328,7 +332,7 @@ fn hash_hsla(hasher: &mut DefaultHasher, color: Hsla) {
     color.a.to_bits().hash(hasher);
 }
 
-/// 下划线颜色/线宽/波浪属于装饰绘制，不应使文字重排。
+/// Underlined color/line width/waves are decorative elements and should not cause the text to reflow.
 fn hash_underline(hasher: &mut DefaultHasher, underline: &Option<UnderlineStyle>) {
     match underline {
         Some(style) => {
@@ -347,7 +351,7 @@ fn hash_underline(hasher: &mut DefaultHasher, underline: &Option<UnderlineStyle>
     }
 }
 
-/// 删除线同样只影响绘制装饰；保留完整字段以区分状态色。
+/// The deletion lines only affect the rendering of decorations. It's important to keep all fields intact in order to distinguish between different status colors.
 fn hash_strikethrough(hasher: &mut DefaultHasher, strikethrough: &Option<StrikethroughStyle>) {
     match strikethrough {
         Some(style) => {
@@ -365,7 +369,7 @@ fn hash_strikethrough(hasher: &mut DefaultHasher, strikethrough: &Option<Striket
     }
 }
 
-/// 绘制指纹只覆盖颜色、下划线/删除线与背景，供几何命中后判断是否需要重映射装饰。
+/// The drawing of fingerprints only overwrites the color, underline/deletion lines, and background. This is used to determine whether re-mapping of decorations is necessary after geometric matching occurs.
 fn paint_fingerprint(runs: &[TextRun]) -> u64 {
     let mut hasher = DefaultHasher::new();
     for run in runs {
@@ -384,7 +388,7 @@ fn paint_fingerprint(runs: &[TextRun]) -> u64 {
     hasher.finish()
 }
 
-/// 保守估算驻留字节（结构体 + 文本 + 字形索引），供硬预算淘汰。
+/// A conservative estimate of the number of bytes occupied (including structures, text, and glyph indexes), for hard budget elimination purposes.
 fn estimated_wrapped_lines_bytes(lines: &[WrappedLine]) -> usize {
     lines
         .iter()
@@ -397,7 +401,7 @@ fn estimated_wrapped_lines_bytes(lines: &[WrappedLine]) -> usize {
         .max(64)
 }
 
-/// 按 GPUI 的硬行切分把新 run 装饰映射到已排版行；长度溢出时拒绝复用。
+/// According to the strict segmentation of GPUI, the decoration for the new run is mapped to the already typeset lines; reuse is rejected when the length exceeds the limit.
 fn decoration_runs_for_line(
     runs: &[TextRun],
     line_pieces: &[(usize, usize)],
@@ -427,7 +431,7 @@ fn decoration_runs_for_line(
     Some(decorations)
 }
 
-/// 仅替换 `WrappedLine` 的装饰，保留内部字形布局与断行结果。
+/// Only the decoration of `WrappedLine` is replaced, while the internal character layout and line breaks remain unchanged.
 fn recolor_wrapped_lines(
     cached: &[WrappedLine],
     display_text: &str,
@@ -446,7 +450,7 @@ fn recolor_wrapped_lines(
     Some(lines)
 }
 
-/// 调用 GPUI 文字系统完成一次真实排版；错误保持为空布局与旧行为一致。
+/// Call the GPUI text system to perform a real-time layout; any errors will remain as empty layouts, consistent with the old behavior.
 fn shape_wrapped_lines(
     window: &mut Window,
     display_text: &SharedString,
@@ -461,9 +465,10 @@ fn shape_wrapped_lines(
         .unwrap_or_default()
 }
 
-/// 真正的文字排版入口：几何命中复用 `WrappedLine`；仅装饰变化时沿用内部字形布局
-/// 重新映射颜色/下划线；未命中才调用 GPUI 文字系统并写入有界缓存。
-// 原因：缓存身份、字体与排版上下文来自不同调用边界；当这些输入有稳定的共同类型时移除此例外。
+/// The real text layout entry: geometric hit is reused `WrappedLine`; only when the decoration
+/// changes, the internal font layout is used to remap colors/styluses. Only when there is no hit,
+/// the GPUI text system is called and the data is written into the bounded cache.
+// Reason: The cache of identities, fonts, and layout contexts comes from different call boundaries. This exception applies when these inputs have a stable common type.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn shape_block_text_cached(
     block_id: BlockLayoutId,
@@ -531,22 +536,22 @@ pub(crate) fn shape_block_text_cached(
     }
 }
 
-/// 供视图接线查询实际排版次数/绘制刷新次数，验证光标/选区/配色变化不重排。
+/// To query the actual number of layout adjustments/card drawing refreshes, and to verify that changes in the caret/selection/color scheme do not result in reflow.
 pub(crate) fn text_layout_cache_stats(cx: &App) -> LayoutCacheStats {
     TextLayoutCacheStore::stats(cx)
 }
 
-/// 供视图接线读取当前预算。
+/// Provide a view for reading the current budget.
 pub(crate) fn text_layout_cache_budget(cx: &App) -> LayoutCacheBudget {
     TextLayoutCacheStore::budget(cx)
 }
 
-/// 供视图接线调整预算；降低预算立即淘汰最久未用条目。
+/// Provide a budget for adjustments to the layout of the views; eliminate those items that have not been used for a long time from the budget.
 pub(crate) fn set_text_layout_cache_budget(budget: LayoutCacheBudget, cx: &mut App) {
     TextLayoutCacheStore::set_budget(budget, cx);
 }
 
-/// 视图层登记整体几何刷新计划；转发到全局缓存，保持无缓存时零副作用。
+/// The view layer registers the overall geometric refresh plan; it is forwarded to the global cache to ensure no side effects when there is no cache.
 pub(crate) fn record_layout_refresh_plan(
     plan: &crate::render::layout_cache::LayoutRefreshPlan,
     cx: &mut App,
@@ -554,18 +559,19 @@ pub(crate) fn record_layout_refresh_plan(
     TextLayoutCacheStore::record_refresh_plan(plan, cx);
 }
 
-/// 推进全局缓存代次并返回需要分帧清理旧条目的稳定块 ID；
-/// 仅在缓存已创建时推进，避免首次空帧注册额外全局状态。
+/// Advance the global cache generation and return the stable block ID that requires cleaning of old
+/// entries in frames. This operation is only performed when the cache has been created, to avoid
+/// additional global state during the initial frame registration.
 pub(crate) fn advance_layout_generation(cx: &mut App) -> Vec<BlockLayoutId> {
     TextLayoutCacheStore::advance_layout_generation(cx)
 }
 
-/// 按批清理旧代次块条目，保留同块在新代次产生的缓存结果。
+/// Clear the entries of old generations in batches, while retaining the cache results generated in the same block in the new generation.
 pub(crate) fn prune_stale_layout_blocks(ids: &[BlockLayoutId], cx: &mut App) -> usize {
     TextLayoutCacheStore::prune_stale_layout_blocks(ids, cx)
 }
 
-/// 记录本帧实际处理的离屏刷新数量，供预算与诊断核对分帧进度。
+/// Records the actual number of off-screen refreshes per frame, which is useful for comparing progress with budgets and diagnostic reports.
 pub(crate) fn record_layout_deferred_processed(count: usize, cx: &mut App) {
     TextLayoutCacheStore::record_deferred_processed(count, cx);
 }

@@ -2,9 +2,9 @@
 
 use super::*;
 
-/// 半开相交判断：块边界恰好贴住视口边缘时仍算可见，避免滚动边缘闪烁。
+/// Half-open intersection check: a block boundary exactly touching the viewport edge still counts as visible, avoiding flicker at scroll edges.
 impl AssetSyncState {
-    /// 为调度器放行的任务创建后台工作；只读取当前已绑定的块，不复制整树。
+    /// Creates background work for tasks released by the scheduler; reads only currently bound blocks without copying the whole tree.
     pub(super) fn start_scheduled_tasks(
         &mut self,
         theme: &Theme,
@@ -43,7 +43,7 @@ impl AssetSyncState {
                     pixel_height,
                 } => {
                     let asset_token = manager.begin_load(asset_key.clone());
-                    // 启动真实任务后同步一次管理器 Loading 状态，保留 last-good 画面。
+                    // Syncs the manager's Loading state once after launching the real task, keeping the last-good frame visible.
                     let loading_state = manager.state(&asset_key);
                     let task_entity = binding.entity.entity_id();
                     let task_changed = entity.update(cx, |block, cx| {
@@ -217,7 +217,7 @@ impl AssetSyncState {
         changed
     }
 
-    /// 统一消费调度事件并只在真正改变块状态时返回 `true`，减少无关重绘。
+    /// Uniformly consumes scheduler events and returns `true` only when block state actually changed, reducing unrelated repaints.
     pub(super) fn drain_and_apply_events(
         &mut self,
         manager: &SharedRenderAssetManager,
@@ -227,7 +227,7 @@ impl AssetSyncState {
         self.apply_events(events, manager, cx)
     }
 
-    /// 事件先按资源键清理任务/payload，再按反向索引目标逐块回写；不扫描整棵树。
+    /// Events first clear tasks/payloads by resource key, then write back per target via the reverse index; never scans the whole tree.
     pub(super) fn apply_events(
         &mut self,
         events: Vec<ResourceEvent>,
@@ -272,7 +272,7 @@ impl AssetSyncState {
         changed
     }
 
-    /// 取消/超时/淘汰都必须释放任务句柄与缓存引用；失败保留管理器 last-good 供视觉回退。
+    /// Cancellation/timeout/eviction must release task handles and cache references; failures keep the manager's last-good payload for visual fallback.
     pub(super) fn cleanup_event(
         &mut self,
         event: &ResourceEvent,
@@ -320,7 +320,7 @@ impl AssetSyncState {
     }
 }
 
-/// 把绑定结果投影到目标块；只返回是否真实改变，避免每帧无意义重绘。
+/// Projects the binding result onto the target block; returns only whether it truly changed, avoiding pointless repaints every frame.
 pub(super) fn apply_outcome_to_entity(
     entity: &gpui::Entity<Block>,
     slot: &AssetTargetSlot,
@@ -337,8 +337,8 @@ pub(super) fn apply_outcome_to_entity(
             let next_state = match outcome {
                 DemandOutcome::Cached { .. } => manager.state(asset_key),
                 DemandOutcome::Loading { .. } => {
-                    // 运行中的任务使用管理器里的真实代次，避免每帧用 generation 0
-                    // 覆盖同一 Loading 状态而触发无意义重绘。
+                    // Running tasks use the real generation from the manager, avoiding overwriting the same Loading state every frame with generation 0
+                    // and triggering meaningless repaints.
                     let current = manager.state(asset_key);
                     if matches!(&current, AssetState::Loading { .. }) {
                         current
@@ -389,7 +389,7 @@ pub(super) fn apply_outcome_to_entity(
                 _ => None,
             };
             entity.update(cx, |block, cx| {
-                // 统一失效同块在途的聚焦态渲染代次，避免异步竞态覆盖调度器结果（BUG-033）。
+                // Invalidate any in-flight focus-state rendering generations for the same block, preventing async races from overwriting scheduler results (BUG-033).
                 crate::render::latex::invalidate_math_render_target(
                     ResourceTargetId::new(*block.record.id.as_bytes(), 0),
                     Some(*preview_key),
@@ -486,7 +486,7 @@ pub(super) fn apply_outcome_to_entity(
     }
 }
 
-/// 成功事件只按目标绑定的键守卫回写；图片用 setter 防止迟到结果覆盖已改图块。
+/// Success events write back guarded only by the key bound to the target; images use a setter so late results cannot overwrite a block whose image was changed.
 pub(super) fn apply_completed_to_entity(
     binding: &AssetTargetBinding,
     manager: &SharedRenderAssetManager,
@@ -539,7 +539,7 @@ pub(super) fn apply_completed_to_entity(
     }
 }
 
-/// 失败/取消/超时统一结束占位；图片保留 last-good，公式与图表显示可重试错误。
+/// Failure/cancellation/timeout uniformly ends the placeholder; images keep last-good, while math and diagrams show a retryable error.
 pub(super) fn apply_failure_to_entity(
     binding: &AssetTargetBinding,
     error: &str,
@@ -576,7 +576,7 @@ pub(super) fn apply_failure_to_entity(
     )
 }
 
-/// 离屏/淘汰时清空目标持有的 payload 句柄，真正释放解码或 SVG 字符串内存。
+/// Clears the payload handle held by the target on off-screen/eviction, actually freeing decoded or SVG string memory.
 pub(super) fn clear_target_state(
     binding: &AssetTargetBinding,
     cx: &mut Context<MarkdownView>,
@@ -599,8 +599,8 @@ pub(super) fn clear_target_state(
             let changed = block.math_state_mut().preview_key == Some(*preview_key)
                 && (block.math_state_mut().last_successful_render.is_some()
                     || block.math_state_mut().render_error.is_some());
-            // 保留当前键而只释放渲染结果：离屏块仍可能被基础渲染树挂载，
-            // 键为空会把生成任务重新推回 Block 内部，绕过统一调度。
+            // Keep the current key and release only the rendered result: off-screen blocks may still be mounted by the base render tree,
+            // and an empty key would push generation tasks back inside Block, bypassing unified scheduling.
             block.math_state_mut().preview_key = Some(*preview_key);
             block.math_state_mut().last_successful_render = None;
             block.math_state_mut().render_error = None;
@@ -614,7 +614,7 @@ pub(super) fn clear_target_state(
             let state = block.mermaid_state_mut();
             let changed = state.preview_key == Some(*preview_key)
                 && (state.last_successful_render.is_some() || state.render_error.is_some());
-            // 同上：离屏释放只清 payload，保留预览键以抑制 Block 内部重复 spawn。
+            // Same as above: off-screen release clears only the payload and keeps the preview key to suppress duplicate spawn inside Block.
             state.preview_key = Some(*preview_key);
             state.successful_preview_key = None;
             state.last_successful_render = None;

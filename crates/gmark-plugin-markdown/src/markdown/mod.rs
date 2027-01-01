@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Markdown 行内树、表格、图片、链接、脚注、安全 HTML、粘贴与目录语义层。
+//! Semantic layer for Markdown inline trees, tables, images, links, footnotes, safe HTML, paste, and table of contents.
 
 pub mod code_highlight;
 pub mod fence;

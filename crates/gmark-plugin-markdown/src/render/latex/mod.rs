@@ -137,10 +137,10 @@ pub fn display_math_font_size(base_font_size: f32) -> f32 {
     base_font_size * DISPLAY_MATH_SCALE
 }
 
-/// `MarkdownBlockTokens::default().math_font_scale` 的基准缩放值。
+/// The baseline scaling value for `MarkdownBlockTokens::default().math_font_scale`.
 const DEFAULT_TOKEN_MATH_FONT_SCALE: f32 = 1.05;
 
-/// 按 `Theme.markdown_style.blocks.math_font_scale` 相对基准值缩放的块级公式字号。
+/// The block-level formula font size is scaled according to `Theme.markdown_style.blocks.math_font_scale` relative to the reference value.
 #[must_use]
 pub fn display_math_font_size_scaled(base_font_size: f32, math_font_scale: f32) -> f32 {
     let relative_scale = (math_font_scale / DEFAULT_TOKEN_MATH_FONT_SCALE).clamp(0.6, 2.0);
@@ -152,18 +152,21 @@ pub fn inline_math_font_size(base_font_size: f32) -> f32 {
     base_font_size * INLINE_MATH_SCALE
 }
 
-/// 按 `Theme.markdown_style.blocks.math_font_scale` 相对基准值缩放的行内公式字号。
+/// Scale the font size of inline formulas according to the `Theme.markdown_style.blocks.math_font_scale` relative to the reference value.
 #[must_use]
 pub fn inline_math_font_size_scaled(base_font_size: f32, math_font_scale: f32) -> f32 {
     let relative_scale = (math_font_scale / DEFAULT_TOKEN_MATH_FONT_SCALE).clamp(0.6, 2.0);
     inline_math_font_size(base_font_size) * relative_scale
 }
 
-/// 解析 RaTeX SVG 根节点声明的逻辑像素尺寸（按 CSS 96 DPI 将 `pt` 换算为 `4/3 px`）。
+/// Parsing the logical pixel size declared in the RaTeX SVG root node (converted from `pt` to `4/3 px` based on CSS 96 DPI standards).
 ///
-/// 原因：Taffy 0.15.1（`gpui-pre 0.3.14`）下若仅对 `img` 设置 `max_h` 而省略确定宽高，
-/// `img` 会把 `style.size.width` 固定为未按 `max_h` 缩放的自然宽，导致 `ObjectFit::Contain`
-/// 在公式右侧留下与宽度成正比的空白；显式给出等比逻辑宽高即可在 1.0x/1.5x/2.0x 下严格贴合。
+/// Reason: In Taffy 0.15.1 (`gpui-pre 0.3.14`), if `max_h` is set for only `img`, and the exact
+/// width and height are not specified, then `img` will fix `style.size.width` to a natural width
+/// that isn't scaled according to `max_h`. As a result, `ObjectFit::Contain` will leave blank
+/// spaces on the right side of the formula, corresponding to the width of the element. By
+/// explicitly specifying a proportional width and height, the element can remain tightly aligned
+/// even when scaled by factors like 1.0x, 1.5x, or 2.0x.
 #[must_use]
 pub fn parse_svg_logical_size(svg: &str) -> Option<(f32, f32)> {
     let open_end = svg.find('>')?;
@@ -189,7 +192,7 @@ pub fn parse_svg_logical_size(svg: &str) -> Option<(f32, f32)> {
     (w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0).then_some((w, h))
 }
 
-/// 按最大高度与可选最大宽度等比缩放行内公式 SVG，保持原始宽高比。
+/// Scale the inline SVG formulas proportionally to the maximum height and optional maximum width, while maintaining the original aspect ratio.
 #[must_use]
 pub fn fit_inline_math_display_size_within(
     svg: &str,
@@ -208,7 +211,7 @@ pub fn fit_inline_math_display_size_within(
     Some((natural_w * scale, natural_h * scale))
 }
 
-/// 按最大高度等比缩放行内公式，保留原有调用的尺寸语义。
+/// Scale the inline formulas proportionally to the maximum height, while maintaining the original dimension semantics of the calls.
 #[must_use]
 pub fn fit_inline_math_display_size(svg: &str, max_height: f32) -> Option<(f32, f32)> {
     fit_inline_math_display_size_within(svg, None, max_height)
@@ -489,7 +492,7 @@ pub(crate) fn invalidate_math_render_target(
 }
 
 /// Removes tracking state when a math block is destroyed.
-// 原因：预留按目标释放 MathRenderGate 条目（当前由 2048 上限自动淘汰，单测已调用），接入 Block::on_release 后移除。
+// Reason: The reserved resources are released based on the target requirements. Currently, these resources are automatically evicted when reaching the maximum limit of 2048. After integrating this functionality with Block::on_release, these resources are no longer retained.
 #[allow(dead_code)]
 pub(crate) fn release_math_render_target(target: crate::assets::ResourceTargetId) {
     lock_math_render_gate().release(target);

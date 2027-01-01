@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Live 范围事务、DocumentMutationMap 重定位、原始源码保护、待恢复输入、恢复 UI 与 IME 提交回归测试。
+//! Regression tests for Live range transactions, DocumentMutationMap relocation, original-source protection, pending-recovery input, recovery UI, and IME commits.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -76,7 +76,7 @@ fn open_view<'a>(
     (dir, view, vcx)
 }
 
-/// 打开带隔离恢复目录的测试视图，供验证待恢复清理后的恢复日志队列顺序。
+/// Opens a test view with an isolated recovery directory, used to verify the recovery journal queue order after pending-recovery cleanup.
 fn open_view_with_recovery<'a>(
     content: &str,
     cx: &'a mut TestAppContext,
@@ -114,13 +114,13 @@ fn open_view_with_recovery<'a>(
     (dir, recovery_dir, view, vcx)
 }
 
-/// 推进测试执行器时钟并运行待处理前景任务，确定性触发 250ms 恢复防抖而无需 sleep。
+/// Advances the test executor clock and runs pending foreground tasks, deterministically triggering the 250ms recovery debounce without sleeping.
 fn advance_recovery_debounce(vcx: &VisualTestContext) {
     vcx.executor().advance_clock(Duration::from_millis(300));
     vcx.run_until_parked();
 }
 
-/// 通过共享恢复 worker 的 Flush 屏障确认已入队任务处理完成，再返回落盘日志正文。
+/// Confirms queued tasks are processed via the shared recovery worker's Flush barrier, then returns the on-disk journal body.
 fn flushed_recovery_sources(
     view: &Entity<MarkdownView>,
     vcx: &VisualTestContext,
@@ -137,14 +137,14 @@ fn flushed_recovery_sources(
         .collect()
 }
 
-/// 通过视图公开备份入口复制恢复载荷，返回是否回读一致并清理待恢复状态。
+/// Copies the recovery payload through the view's public backup entry, returns whether read-back matches, and cleans up pending-recovery state.
 fn backup_pending_recovery(view: &Entity<MarkdownView>, vcx: &mut VisualTestContext) -> bool {
     vcx.update(|_window, cx| {
         view.update(cx, |view, cx| view.backup_pending_recovery_to_clipboard(cx))
     })
 }
 
-/// 为无差异待恢复载荷测试登记视图待恢复状态，避免依赖真实提交失败构造空编辑载荷。
+/// Registers pending-recovery view state for the no-diff payload test, avoiding dependence on real commit failure to construct an empty-edit payload.
 fn mark_noop_pending_recovery(
     view: &Entity<MarkdownView>,
     vcx: &mut VisualTestContext,
@@ -286,7 +286,7 @@ fn stale_live_commit_keeps_pending_input_blocks_save_and_backup_restores_authori
 ) {
     let (dir, view, vcx) = open_view("First\n\nSecond\n", cx);
 
-    // 兄弟视图在同一根块尾部继续输入：mutation map 与受保护根块交叠，拒绝覆盖。
+    // A sibling view continues typing at the end of the same root block: the mutation map overlaps the protected root block, so the overwrite is rejected.
     vcx.update(|_window, cx| {
         view.read(cx)
             .document()
@@ -433,7 +433,7 @@ fn pending_live_recovery_retry_rejects_overlapping_chain_and_keeps_pending(
     replace_block_text(&view, "Second", "Second2", vcx);
     vcx.read(|cx| assert!(view.read(cx).has_pending_recovery_input()));
 
-    // 即使之后把权威正文改回原文本，mutation 链仍证明目标根块被交叠改写，重试必须继续拒绝。
+    // Even if the authoritative body is later changed back to the original text, the mutation chain still proves the target root block was overwritten by overlap, and the retry must keep rejecting.
     vcx.update(|_window, cx| {
         let doc = view.read(cx).document();
         let len = doc.len();

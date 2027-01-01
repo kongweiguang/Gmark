@@ -3,7 +3,7 @@
 use super::*;
 
 impl MarkdownView {
-    /// 从内嵌 `SourceSurfaceView` 的可见行/滚动偏移捕获源码列锚点；未渲染出可见行时返回 `None`。
+    /// Capture a source-column anchor from the embedded `SourceSurfaceView` visible rows / scroll offset; returns `None` when no visible row has been rendered.
     pub(in super::super) fn capture_source_reading_anchor(
         &self,
         cx: &App,
@@ -12,7 +12,7 @@ impl MarkdownView {
             return None;
         }
         let row_height = self.source_row_height_px(cx);
-        // Split 模式下若源码处于软换行模式，直接消费 ListState 逻辑顶行而非按固定行高反算。
+        // In Split mode with soft wrap enabled, consume the ListState logical top row directly instead of back-computing from a fixed line height.
         let (first_line, viewport_offset, scroll_x) = {
             let source = self.source_surface.read(cx);
             let state = source.serialize_view_state(cx);
@@ -24,8 +24,8 @@ impl MarkdownView {
                 let scroll_y = state.scroll_y.unwrap_or(0.0);
                 let origin = source.source_list_origin();
                 let fold_projection = source.fold_projection();
-                // 可见行窗口可能包含上下 buffer；按真实滚动偏移筛出第一个仍与视口相交的行，
-                // 避免把 buffer 首行当成阅读点导致恢复后向上偏移。
+                // The visible-row window may include buffer rows above and below; pick the first row still intersecting the viewport by real scroll offset,
+                // avoiding treating a buffer row as the reading point, which would shift restoration upward.
                 let visible_top = snapshot
                     .lines
                     .iter()
@@ -68,8 +68,8 @@ impl MarkdownView {
                     .map(|range| range.start)
                     .unwrap_or(0);
                 let block_offset = source_offset.saturating_sub(block_start_byte);
-                // Source 行可能落在 Callout/列表根容器内部；用根块覆盖的源码行跨度估算
-                // 块内比例，不能只看根标题自身的显示行数，否则会错误地贴到容器底部。
+                // A source line may fall inside a Callout/list root container; estimate the intra-block fraction using the root block's covered source-line span —
+                // looking only at the root heading's own display-line count would wrongly snap to the container bottom.
                 let root_index = self.tree.root_index_for_entity(entity_id);
                 let block_end_line = root_index
                     .and_then(|index| {
@@ -145,7 +145,7 @@ impl MarkdownView {
         if is_rendered(entity_id) {
             return Some((entity, false));
         }
-        // 锚点所在块被折叠隐藏时退回最近的可渲染块，避免把视口留在空白或原点。
+        // When the anchor's block is hidden by folding, fall back to the nearest renderable block instead of leaving the viewport in blank space or at the origin.
         let position = self.tree.visible_index_for_entity_id(entity_id)?;
         let rendered_blocks = self.rendered_reading_blocks(cx);
         let mut previous: Option<(usize, Entity<Block>)> = None;
@@ -168,7 +168,7 @@ impl MarkdownView {
         previous.or(next).map(|(_, block)| (block, true))
     }
 
-    /// 求锚点当前在窗口中的纵坐标；返回 `(实体, 当前锚点纵坐标)`，供恢复与保持位置统一换算。
+    /// Compute the anchor's current vertical coordinate in the window; returns `(entity, current anchor Y)` for unified conversion by restore and position-keeping.
     pub(super) fn rendered_anchor_point(
         &mut self,
         anchor: &ReadingAnchor,
@@ -224,14 +224,14 @@ impl MarkdownView {
             let progress = 0.0;
             anchor_y_in_block(block_top, block_height, progress)
         };
-        // 折叠回退实体不是稳定身份对应的实体；不能写入缓存，展开折叠后仍需重新解析原块。
+        // The fold-fallback entity does not correspond to the stable identity; it must not enter the cache, since the original block must be re-resolved after unfolding.
         if used_fallback {
             self.cache_rendered_entity_if_stable(anchor, entity_id, false);
         }
         Some((entity_id, anchor_y))
     }
 
-    /// 返回当前活动表格单元格所在行的窗口纵向范围；仅当单元格仍绑定且行探针几何存在时有效。
+    /// Return the window vertical range of the row containing the active table cell; valid only while the cell is still bound and row-probe geometry exists.
     pub(super) fn active_table_cell_row_window_bounds(&self, cx: &App) -> Option<(f32, f32)> {
         let active_id = self.active_block_id?;
         let binding = self.table_cells.get(&active_id)?;
@@ -246,7 +246,7 @@ impl MarkdownView {
         )
     }
 
-    /// 仅在稳定块身份命中时更新渲染实体缓存；折叠回退结果不得污染稳定 UUID 映射。
+    /// Update the render-entity cache only on a stable block-identity hit; fold-fallback results must not pollute the stable UUID mapping.
     pub(super) fn cache_rendered_entity_if_stable(
         &mut self,
         anchor: &ReadingAnchor,
@@ -258,7 +258,7 @@ impl MarkdownView {
         }
     }
 
-    /// 切片锚点几何是否已就位：只有目标代码行/表格行完成真实绘制后才能校正段内进度。
+    /// Whether slice-anchor geometry is ready: intra-slice progress can only be corrected after the target code/table row has been actually painted.
     pub(super) fn anchor_slice_geometry_ready(&self, anchor: &ReadingAnchor, cx: &App) -> bool {
         let Some(record_id) = anchor.block_id else {
             return true;
@@ -290,8 +290,8 @@ impl MarkdownView {
         }
     }
 
-    /// 解析锚点当前应绑定的块实体：已有稳定身份仍命中当前行计划时直接用 UUID，
-    /// 跨重开/投影替换导致 UUID 变化时以源码偏移所在行重绑，避免依赖随机块 UUID。
+    /// Resolve the block entity the anchor should now bind to: when the existing stable identity still matches the current row plan, use the UUID directly;
+    /// when UUIDs change across reopens/projection replacement, rebind by the source line containing the anchor offset instead of depending on random block UUIDs.
     pub(super) fn resolved_anchor_entity(
         &self,
         anchor: &ReadingAnchor,
@@ -310,7 +310,7 @@ impl MarkdownView {
         self.tree.block_entity_by_id(entity_id)
     }
 
-    /// 以源码偏移映射出的实体刷新锚点稳定身份，返回重绑后的实体供切片推导。
+    /// Refresh the anchor's stable identity with the entity mapped from the source offset, returning the rebound entity for slice derivation.
     pub(super) fn rebind_anchor_identity(
         &self,
         anchor: &mut ReadingAnchor,
@@ -321,8 +321,8 @@ impl MarkdownView {
         Some(entity)
     }
 
-    /// 无切片旧锚点或跨视图源码锚点：按源码行反推出代码行/表格视觉行，
-    /// 先定位真实目标切片再按行几何恢复，避免回退到首段。
+    /// Slice-less legacy anchors or cross-view source anchors: reverse-derive the code line / table visual row from the source line,
+    /// locate the real target slice first, then restore via line geometry — avoiding fallback to the first segment.
     pub(super) fn rendered_slice_from_source_offset(
         &self,
         anchor: &ReadingAnchor,
@@ -368,7 +368,7 @@ impl MarkdownView {
         }
     }
 
-    /// 锚点带切片时按代码行/表格视觉行定位目标虚拟行；普通块返回 None 沿用原回退。
+    /// For anchors carrying a slice, locate the target virtual row by code line / table visual row; plain blocks return None and keep the original fallback.
     pub(super) fn pending_anchor_target_row(
         &self,
         anchor: &ReadingAnchor,
@@ -424,7 +424,7 @@ impl MarkdownView {
         })
     }
 
-    /// 生成会话可选阅读锚点；布局未就绪时退回已保存的锚点，旧字段 `scroll_x/y` 保持兼容。
+    /// Produce the optional session reading anchor; fall back to the saved anchor when layout is not ready, keeping the legacy `scroll_x/y` fields compatible.
     pub(in super::super) fn serialize_reading_anchor(
         &self,
         cx: &App,
@@ -454,7 +454,7 @@ impl MarkdownView {
         })
     }
 
-    /// 返回等待恢复的渲染阅读锚点源码偏移，供虚拟窗口保活目标根。
+    /// Return the source offset of the pending rendered reading anchor, used as the virtual window's keep-alive target root.
     pub(in super::super) fn pending_reading_anchor_source_offset(&self) -> Option<u64> {
         self.reading
             .pending_rendered
@@ -462,13 +462,13 @@ impl MarkdownView {
             .map(|pending| pending.anchor.source_offset)
     }
 
-    /// 恢复会话阅读状态：新锚点延迟到首轮布局/折叠稳定后应用，旧会话按像素位置兼容恢复。
+    /// Restore session reading state: new anchors are deferred until the first layout/folding stabilizes; legacy sessions restore compatibly by pixel position.
     pub(in super::super) fn apply_restored_reading_state(
         &mut self,
         state: &WorkspaceSessionPaneViewState,
         cx: &mut Context<Self>,
     ) {
-        // 虚拟模式下先把会话锚点所在行物化成有限窗口，再交给首轮真实布局定位。
+        // In virtual mode, first materialize the session anchor's row into a bounded window, then hand off to the first real layout pass for positioning.
         if self.tree.is_virtual() {
             let source_offset = state.reading_anchor.as_ref().and_then(|anchor| {
                 anchor
@@ -496,7 +496,7 @@ impl MarkdownView {
         self.reading.source_recapture_after_layout = false;
         self.reading.last_layout_offset_y = None;
         self.reading.last_source_offset_y = None;
-        // 会话恢复以锚点定位为准，清掉之前残留的单元格键盘揭示目标，避免反向覆盖恢复位置。
+        // Session restore is governed by anchor positioning; clear any leftover cell keyboard-reveal target to prevent it from overwriting the restored position in reverse.
         self.pending_table_cell_reveal = None;
         self.reading.rendered = None;
         self.reading.source = None;
@@ -547,7 +547,7 @@ impl MarkdownView {
                         sync_to_end: false,
                         preserve_horizontal: is_cross_surface,
                     });
-                    // 记录应用前基线（全局像素坐标，跨 50k 窗口原点连续）：用户在首帧恢复前主动滚动时立即取消待恢复。
+                    // Record the pre-application baseline (global pixel coordinates, continuous across 50k window origins): cancel pending restore immediately if the user scrolls before the first restore frame.
                     self.reading.last_source_offset_y =
                         Some(self.source_surface.read(cx).global_scroll_offset_y());
                 } else if let Some((x, y)) = fallback {
@@ -555,7 +555,7 @@ impl MarkdownView {
                 }
             }
         } else if let Some((x, y)) = fallback {
-            // 旧会话只有像素偏移：保留原有渲染列行为，并在纯 Source 模式同步到源码表面。
+            // Legacy sessions only have pixel offsets: keep the original rendered-column behavior and sync to the source surface in pure Source mode.
             self.rendered_scroll_handle.set_offset(point(px(x), px(y)));
             if mode == MarkdownViewMode::Source {
                 self.restore_source_pixel_scroll(x, y, cx);
@@ -563,7 +563,7 @@ impl MarkdownView {
         }
     }
 
-    /// 旧会话只保存像素偏移时复用源码表面既有恢复入口；selection 传 None 避免移动用户选区。
+    /// Reuse the source surface's existing restore entry when a legacy session only saved pixel offsets; pass None for selection to avoid moving the user's selection.
     pub(super) fn restore_source_pixel_scroll(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
         let legacy = WorkspaceSessionPaneViewState {
             selection: None,
@@ -578,7 +578,7 @@ impl MarkdownView {
             Some(self.source_surface.read(cx).global_scroll_offset_y());
     }
 
-    /// 进程内同路径重开时继承上次阅读位置；显式会话状态随后可覆盖或清空它。
+    /// Inherit the last reading position when reopening the same path within the process; explicit session state can later overwrite or clear it.
     pub(in super::super) fn seed_initial_reading_anchor(
         &mut self,
         anchor: Option<WorkspaceSessionReadingAnchor>,

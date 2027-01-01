@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! Live 文档级事务校验、DocumentMutationMap 连续链重定位与待恢复输入门禁。
+//! Live document-level transaction validation, `DocumentMutationMap` continuous-chain relocation, and pending-recovery input gating.
 //!
-//! 共享文档继续保持唯一权威正文与历史：范围事务在控制器锁内校验产生范围时的快照；
-//! 当前修订前进时只允许沿连续 revision 且与受保护根块无交叠的 `DocumentMutationMap`
-//! 链重定位，再核对根块身份/原文字节与行边界。缺少完整链或任一交叠编辑即拒绝写入，
-//! 由视图保留待恢复输入，文档层暂停保存、丢弃、重载、编码/换行修改与撤销。
+//! The shared document remains the single authoritative body and history: ranged transactions validate, inside the controller lock, the snapshot they were produced against;
+//! when the current revision has advanced, relocation is only allowed along a `DocumentMutationMap` chain of contiguous revisions
+//! with no overlap against the protected root block, followed by re-verification of root-block identity/original bytes and line boundaries.
+//! A missing chain or any overlapping edit rejects the write: the view keeps the pending-recovery input while the document layer pauses save, discard, reload, encoding/line-ending changes, and undo.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -32,18 +32,18 @@ use super::shared_doc_ops::{
     TYPING_COALESCE_WINDOW, TypingGroupState, is_single_char_typing_insertion,
 };
 
-/// 保留的最近变更链上限，防止长时间运行积累无界历史；旧基线超出即拒绝重定位。
+/// Cap on the retained recent mutation chain, preventing unbounded history growth in long-running sessions; a base revision beyond it rejects relocation.
 const MAX_MUTATION_CHAIN_REVISIONS: usize = 512;
 
-/// 挂在共享 `DocumentHandle` 上的待恢复视图登记表；任一视图未备份输入时共享保存必须拒绝。
+/// Pending-recovery view registry hanging off the shared `DocumentHandle`; shared save must reject while any view has unbacked-up input.
 pub(super) struct LiveRecoveryRegistry {
-    /// 弱持共享句柄：该登记表挂在 handle.shared_extensions 上，强持会形成释放环。
+    /// Weakly holds the shared handle: this registry hangs on handle.shared_extensions, so a strong reference would form a release cycle.
     handle: WeakDocumentHandle,
     pending: Mutex<HashMap<DocumentViewInstanceId, String>>,
 }
 
 impl LiveRecoveryRegistry {
-    /// 绑定共享句柄弱引用，使登记变化同时写入控制器保存门禁，覆盖嵌入 Source 等旁路入口。
+    /// Bind the shared handle weak reference so registry changes also write into the controller save gate, covering bypass entries like embedded Source.
     pub(super) fn new(handle: WeakDocumentHandle) -> Self {
         Self {
             handle,
@@ -51,7 +51,7 @@ impl LiveRecoveryRegistry {
         }
     }
 
-    /// 把首条待恢复原因同步到控制器；锁毒化时保留保守阻塞原因。
+    /// Sync the first pending-recovery reason into the controller; on lock poisoning, keep a conservative blocking reason.
     fn sync_controller_gate(&self) {
         let reason = match self.pending.lock() {
             Ok(pending) => pending.values().next().cloned(),
@@ -65,7 +65,7 @@ impl LiveRecoveryRegistry {
         }
     }
 
-    /// 登记某个视图进入待恢复状态及原因，供其它视图与保存入口统一门禁。
+    /// Register a view entering the pending-recovery state with its reason, unifying gating across other views and save entries.
     pub(super) fn mark(&self, view_id: DocumentViewInstanceId, reason: String) {
         if let Ok(mut pending) = self.pending.lock() {
             pending.insert(view_id, reason);
@@ -76,7 +76,7 @@ impl LiveRecoveryRegistry {
         }
     }
 
-    /// 复制备份成功或重试成功后移除该视图的待恢复登记；仅最后一个视图解除门禁。
+    /// Remove the view's pending-recovery registration after backup copy or retry success; only the last view lifts the gate.
     pub(super) fn clear(&self, view_id: DocumentViewInstanceId) {
         if let Ok(mut pending) = self.pending.lock() {
             pending.remove(&view_id);
@@ -85,7 +85,7 @@ impl LiveRecoveryRegistry {
         self.sync_controller_gate();
     }
 
-    /// 锁中毒时按“仍有待恢复输入”处理，避免保存门禁因内部错误静默放开。
+    /// On lock poisoning, treat it as "pending-recovery input still exists", preventing the save gate from silently opening on internal errors.
     #[must_use]
     pub(super) fn has_pending(&self) -> bool {
         self.pending
@@ -126,17 +126,17 @@ impl LiveRecoveryRegistry {
     }
 }
 
-/// 单个 revision 的权威变更映射。
+/// Authoritative mutation map of a single revision.
 #[derive(Clone)]
 struct MutationRevision {
     revision: u64,
     mutation: DocumentMutationMap,
 }
 
-/// 共享文档上的唯一事件订阅与有界 mutation map 历史。
+/// The single event subscription on the shared document plus bounded mutation-map history.
 ///
-/// 订阅只消费 `RevisionChanged.mutation`，不复制正文；poll 在控制器锁外进入，
-/// 因此可在提交前刷新链而不会重入同一把锁。
+/// The subscription only consumes `RevisionChanged.mutation` without copying the body; poll enters outside the controller lock,
+/// so the chain can be refreshed before commit without re-entering the same lock.
 pub(super) struct SharedMutationLog {
     subscription: Mutex<Option<DocumentEventSubscription>>,
     history: Mutex<VecDeque<MutationRevision>>,
@@ -152,8 +152,8 @@ impl SharedMutationLog {
         }
     }
 
-    /// 读取控制器中尚未消费的 revision 事件并写入有界历史；订阅落后时在同一控制器锁内
-    /// 原子重订阅、清空旧链并推进 epoch，让各视图重同步而不是永久失联。
+    /// Read the controller's unconsumed revision events into bounded history; when the subscription lags, atomically resubscribe within the same controller lock,
+    /// clear the stale chain, and advance the epoch so views resynchronize instead of losing contact permanently.
     fn poll_new_events(&self) -> bool {
         let events = {
             let Ok(mut guard) = self.subscription.lock() else {
@@ -191,7 +191,7 @@ impl SharedMutationLog {
         true
     }
 
-    /// 记录由本 crate 事务派发产生的新 revision 映射，避免普通输入为了维持链游标而额外锁控制器。
+    /// Record new revision mappings produced by this crate's transaction dispatch, avoiding extra controller locks for ordinary input just to maintain chain cursors.
     fn record_local_mutation(&self, revision: u64, mutation: DocumentMutationMap) {
         if let Ok(mut history) = self.history.lock() {
             record_mutation_locked(&mut history, revision, mutation);
@@ -203,7 +203,7 @@ impl SharedMutationLog {
         self.resync_epoch.load(Ordering::Acquire)
     }
 
-    /// 取出从 `base_revision` 到 `actual_revision` 的连续 revision 变更映射链。
+    /// Take the contiguous per-revision mutation-map chain from `base_revision` to `actual_revision`.
     fn chain_from(
         &self,
         base_revision: u64,
@@ -275,7 +275,7 @@ fn record_mutation_locked(
     }
 }
 
-/// 共享文档安装 mutation 链日志；多个视图共享同一订阅，避免后续视图错过历史。
+/// Install the mutation-chain log on the shared document; multiple views share one subscription so later views never miss history.
 pub(super) fn shared_mutation_log(handle: &DocumentHandle) -> AnyResult<Arc<SharedMutationLog>> {
     if let Some(existing) = handle
         .shared_extension::<SharedMutationLog>()
@@ -292,7 +292,7 @@ pub(super) fn shared_mutation_log(handle: &DocumentHandle) -> AnyResult<Arc<Shar
         .map_err(|error| anyhow::anyhow!(error.to_string()))
 }
 
-/// Live 范围事务被拒绝的原因；调用方据此保留待恢复输入并阻止后续保存。
+/// Reason a Live ranged transaction was rejected; the caller keeps pending-recovery input and blocks subsequent saves accordingly.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LiveCommitError {
     StaleRevision { expected: u64, actual: u64 },
@@ -344,13 +344,13 @@ impl fmt::Display for LiveCommitError {
 }
 
 impl SharedMarkdownDocument {
-    /// 返回当前共享文档是否存在尚未备份的 Live 待恢复输入。
+    /// Whether the shared document currently has unbacked-up Live pending-recovery input.
     #[must_use]
     pub fn has_pending_recovery_input(&self) -> bool {
         self.live_recovery.has_pending()
     }
 
-    /// 返回登记了待恢复输入的视图数量。
+    /// Return the number of views with registered pending-recovery input.
     #[must_use]
     pub fn pending_recovery_view_count(&self) -> usize {
         self.live_recovery.pending_count()
@@ -364,7 +364,7 @@ impl SharedMarkdownDocument {
         self.live_recovery.clear(self.view_id);
     }
 
-    /// 测试辅助：先消费当前事件游标再清空 mutation 历史，模拟无法取得连续变更链。
+    /// Test helper: consume the current event cursor then clear mutation history, simulating an unavailable contiguous mutation chain.
     #[cfg(test)]
     pub(super) fn forget_live_mutation_chain_for_test(&self) {
         let _ = self.live_mutations.poll_new_events();
@@ -386,10 +386,10 @@ impl SharedMarkdownDocument {
         Ok(())
     }
 
-    /// 取出指定 revision 对应的权威 `DocumentMutationMap`，供 PreparedProjection 增量更新消费。
+    /// Take the authoritative `DocumentMutationMap` for the given revision, consumed by PreparedProjection incremental updates.
     ///
-    /// 读取前刷新共享事件订阅，将尚未记录的控制器事件并入有界历史；无链时返回 `None`，
-    /// 由投影调度器保守回退到后台完整解析。
+    /// Refresh the shared event subscription before reading, merging unrecorded controller events into bounded history; returns `None` when the chain is missing,
+    /// letting the projection scheduler conservatively fall back to a full background parse.
     pub(super) fn mutation_for_revision(&self, revision: u64) -> Option<DocumentMutationMap> {
         let _ = self.live_mutations.poll_new_events();
         let history = self.live_mutations.history.lock().ok()?;
@@ -400,12 +400,12 @@ impl SharedMarkdownDocument {
             .map(|entry| entry.mutation.clone())
     }
 
-    /// 返回共享 mutation 日志的 lag 重同步代次；视图用它触发一次完整投影重同步。
+    /// Return the shared mutation log's lag-resync epoch; views use it to trigger one full projection resynchronization.
     pub(super) fn mutation_resync_epoch(&self) -> u64 {
         self.live_mutations.resync_epoch()
     }
 
-    /// 取出 base→target 的连续 mutation 链；缺链返回 None，供实体对齐保守拒绝复用。
+    /// Take the contiguous base→target mutation chain; returns None when links are missing, letting entity alignment conservatively reject reuse.
     pub(super) fn mutation_chain_for_revisions(
         &self,
         base: u64,
@@ -439,11 +439,11 @@ impl SharedMarkdownDocument {
 }
 
 impl SharedMarkdownDocument {
-    /// 提交一组基于旧快照/范围产生的 Live 编辑。
+    /// Commit a batch of Live edits produced against an old snapshot/range.
     ///
-    /// 同修订时逐字节校验根块与编辑源码；修订已前进时必须取得连续 revision 的
-    /// `DocumentMutationMap` 链，确认链上的每个编辑都不与受保护根块交叠后再映射范围，
-    /// 并重新验证身份原文字节与行边界；缺链、交叠或验证失败一律拒绝写入。
+    /// On the same revision, verify root block and edited source byte-by-byte; when the revision has advanced, a contiguous per-revision
+    /// `DocumentMutationMap` chain is required — every edit in the chain must not overlap the protected root block before ranges are remapped,
+    /// and identity/original bytes and line boundaries are re-verified; missing chains, overlaps, or failed verification all reject the write.
     pub(super) fn commit_live_edits(
         &self,
         base_revision: u64,
@@ -507,7 +507,7 @@ impl SharedMarkdownDocument {
         }
     }
 
-    /// 在已取得的不可变快照上校验并映射范围编辑，保证映射后的变更有序且无交叠。
+    /// Validate and map ranged edits on the already-obtained immutable snapshot, guaranteeing the mapped mutations are ordered and non-overlapping.
     fn resolve_live_edits(
         &self,
         snapshot: &ResidentDocumentSnapshot,
@@ -618,7 +618,7 @@ impl SharedMarkdownDocument {
         Ok(resolved)
     }
 
-    /// 在同一把控制器锁内读取权威快照并提交整树最小差分，避免旧文本覆盖并发编辑。
+    /// Read the authoritative snapshot and commit the minimal whole-tree diff within the same controller lock, preventing stale text from overwriting concurrent edits.
     pub(super) fn commit_minimal_text_change_internal(
         &self,
         expected_revision: Option<u64>,
@@ -652,7 +652,7 @@ impl SharedMarkdownDocument {
         Ok(Some((revision, selection)))
     }
 
-    /// 统一派发已经过校验的源码编辑，保留连续单字符输入的撤销合并与方向选区语义。
+    /// Uniformly dispatch already-validated source edits, preserving undo coalescing for continuous single-character input and directional selection semantics.
     fn dispatch_resolved_edits(
         &self,
         controller: &mut DocumentController,
@@ -783,7 +783,7 @@ fn selection_after_for_edits(resolved: &[SourceEdit]) -> Result<SourceSelection,
     Ok(SourceSelection::collapsed(caret, SourceAffinity::After))
 }
 
-/// 沿连续 mutation 链映射受保护根块范围；链内编辑若交叠根块内容或边界即拒绝。
+/// Map the protected root-block range along the contiguous mutation chain; any chain edit overlapping root content or its boundaries rejects.
 fn map_range_through_chain(
     range: &Range<u64>,
     chain: &[DocumentMutationMap],
@@ -839,7 +839,7 @@ fn map_range_through_chain(
     Ok(mapped)
 }
 
-/// 重定位后要求根块仍落在行边界上，避免删除/插入后把范围贴到相邻根块行内。
+/// After relocation, require the root block to still land on line boundaries, preventing deletions/insertions from snapping the range into a neighboring root block's line.
 fn root_has_line_boundaries(snapshot: &ResidentDocumentSnapshot, range: &Range<u64>) -> bool {
     let len = snapshot.len() as u64;
     if range.start > range.end || range.end > len {

@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 2.5 阅读锚点行为回归：会话往返、旧会话像素回退、编辑映射、内容重排与四视图切换。
+//! 2.5 Reading-anchor behavior regression: session round-trips, legacy-session pixel fallback, edit mapping, content reflow, and four-view switching.
 //!
-//! 测试直接读取真实 `rendered_scroll_handle` 偏移、块 `last_bounds` 与源码表面可见行，
-//! 不依赖私有实现顺序；所有文档、会话均在临时目录隔离。
+//! Tests read the real `rendered_scroll_handle` offset, block `last_bounds`, and visible lines of the source surface directly,
+//! without depending on private implementation order; all documents and sessions are isolated in temporary directories.
 
 use std::sync::Arc;
 
@@ -149,7 +149,7 @@ fn scroll_rendered_to(vcx: &mut VisualTestContext, md_view: &Entity<MarkdownView
     render_frames(vcx, md_view, 4);
 }
 
-/// 同一渲染列在三种宿主中都必须能从静止状态直接定位，滚动条不能抢走列表滚轮。
+/// The same rendered column must be directly locatable from a resting state in all three hosts, and the scrollbar must not steal the list's wheel input.
 #[gpui::test]
 fn rendered_scrollbar_follows_the_active_column(cx: &mut TestAppContext) {
     let (_dir, _workbench, view, vcx) =
@@ -210,7 +210,7 @@ fn rendered_scrollbar_follows_the_active_column(cx: &mut TestAppContext) {
     }
 }
 
-/// 标签页隐藏期间可能错过抬起事件，恢复后的普通鼠标移动必须结束拖动且保留阅读位置。
+/// The release event may be missed while a tab is hidden; ordinary mouse movement after restoration must end the drag and preserve the reading position.
 #[gpui::test]
 fn rendered_scrollbar_recovers_from_missing_mouse_up(cx: &mut TestAppContext) {
     let (_dir, _workbench, view, vcx) =
@@ -230,7 +230,7 @@ fn rendered_scrollbar_recovers_from_missing_mouse_up(cx: &mut TestAppContext) {
     });
 }
 
-/// 按住滑块切换到源码时渲染列会卸载，不能依赖原有命中区继续收到鼠标抬起。
+/// Switching to source while holding the thumb unloads the rendered column, so the original hit region cannot be relied upon to receive the mouse release.
 #[gpui::test]
 fn rendered_scrollbar_releases_drag_on_mode_change(cx: &mut TestAppContext) {
     let (_dir, _workbench, view, vcx) =
@@ -270,7 +270,7 @@ fn reading_anchor_round_trip_and_legacy_pixel_fallback(cx: &mut TestAppContext) 
         (saved, anchor)
     });
 
-    // 同一内容的新路径模拟标签关闭后重开：新会话字段应恢复同一源码锚点，而不是回到顶部。
+    // A new path with the same content simulates closing and reopening a tab: the new session fields should restore the same source anchor instead of jumping back to the top.
     let restored_path = dir.path().join("reading-restored.md");
     std::fs::write(&restored_path, long_markdown_fixture()).expect("write restored fixture");
     let restored = open_with_view_state(&workbench, vcx, &restored_path, saved);
@@ -296,7 +296,7 @@ fn reading_anchor_round_trip_and_legacy_pixel_fallback(cx: &mut TestAppContext) 
         );
     });
 
-    // 旧会话没有可选锚点时仍按像素 scroll_y 恢复。
+    // When a legacy session has no usable anchor, restore by pixel scroll_y.
     let legacy_path = dir.path().join("reading-legacy.md");
     std::fs::write(&legacy_path, long_markdown_fixture()).expect("write legacy fixture");
     let legacy_state = WorkspaceSessionPaneViewState {
@@ -407,7 +407,7 @@ fn resize_and_four_view_switch_keep_reading_content(cx: &mut TestAppContext) {
             .unwrap_or(0) as usize
     });
 
-    // Live -> Source：源码列应在目标行附近，而不是顶部。
+    // Live -> Source: the source column should be near the target line, not at the top.
     vcx.update(|_window, cx| {
         md_view.update(cx, |view, cx| {
             view.set_view_mode(MarkdownViewMode::Source, cx)
@@ -437,7 +437,7 @@ fn resize_and_four_view_switch_keep_reading_content(cx: &mut TestAppContext) {
         assert!(view.source_scroll_offset_y(cx) < -100.0);
     });
 
-    // Source -> Preview：渲染列恢复同一源码锚点，而非旧滚动位置。
+    // Source -> Preview: the rendered column restores the same source anchor rather than the old scroll position.
     vcx.update(|_window, cx| {
         md_view.update(cx, |view, cx| {
             view.set_view_mode(MarkdownViewMode::Preview, cx)
@@ -456,7 +456,7 @@ fn resize_and_four_view_switch_keep_reading_content(cx: &mut TestAppContext) {
         assert!(f32::from(view.rendered_scroll_handle().offset().y) < -150.0);
     });
 
-    // Preview -> Split：两侧都应在同一源码内容附近。
+    // Preview -> Split: both sides should be near the same source content.
     vcx.update(|_window, cx| {
         md_view.update(cx, |view, cx| {
             view.set_view_mode(MarkdownViewMode::Split, cx)
@@ -476,7 +476,7 @@ fn resize_and_four_view_switch_keep_reading_content(cx: &mut TestAppContext) {
         assert!(anchor.source.is_some());
     });
 
-    // Split -> Live：回到渲染列继续同一段内容。
+    // Split -> Live: return to the rendered column and continue the same passage.
     vcx.update(|_window, cx| {
         md_view.update(cx, |view, cx| {
             view.set_view_mode(MarkdownViewMode::Live, cx)

@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! 供 HTML 流块、YAML Frontmatter、混合行内与 MathBlock 复用的轻量选区绘制与几何探针元素。
+//! Lightweight selection drawing and geometric probe elements that can be reused for HTML stream blocks, YAML Frontmatter, inline content, and MathBlocks.
 //!
-//! 设计约束：
-//! - `SelectablePlainTextElement` 用于只读/失焦 Frontmatter 展示，回报真实 `WrappedLine` 几何并绘制选区高亮；
-//! - `compute_flow_selection_quads` 统一生成多行选区背景矩形，供 `SelectablePlainTextElement` 与 `HtmlTextFlowElement` 共享；
-//! - `bounds_probe_canvas` 与 `segment_bounds_probe_canvas` 仅记录布局几何，不拦截任何鼠标事件。
+//! Design constraints:
+//! - `SelectablePlainTextElement` is used for the display of read-only/blur Frontmatter, providing accurate `WrappedLine` geometry and highlighting the selection;
+//! - `compute_flow_selection_quads` generates a multi-line selection background rectangle, which is shared by `SelectablePlainTextElement` and `HtmlTextFlowElement`.
+//! - `bounds_probe_canvas` and `segment_bounds_probe_canvas` only record the geometry of the layout, without intercepting any mouse events.
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -23,7 +23,7 @@ use gpui::{
 use super::rich_selection::{HtmlFlowHitSegment, clamp_utf8_boundary};
 use crate::blocks::element::range_segment_bounds;
 
-/// 计算只读流式文本在给定全局选区下需要绘制的高亮矩形列表（消费 `ThemeColors::workbench.selection`）。
+/// Calculate the list of highlighter rectangles that need to be drawn for read-only streaming text within a given global selection (consuming `ThemeColors::workbench.selection`).
 #[must_use]
 pub fn compute_flow_selection_quads(
     text: &str,
@@ -65,7 +65,7 @@ pub fn compute_flow_selection_quads(
     .collect()
 }
 
-/// 生成覆盖父容器的透明几何探针，将真实渲染 `Bounds<Pixels>` 写入目标槽位。
+/// Generate a transparent geometric probe that overwrites the parent container, and write the actual rendered `Bounds<Pixels>` into the target slot.
 pub fn bounds_probe_canvas(slot: Arc<Mutex<Option<Bounds<Pixels>>>>) -> AnyElement {
     canvas(
         move |bounds, _, _| {
@@ -80,7 +80,7 @@ pub fn bounds_probe_canvas(slot: Arc<Mutex<Option<Bounds<Pixels>>>>) -> AnyEleme
     .into_any_element()
 }
 
-/// 生成双槽位几何探针，同时更新混合行内容器与块级回退边界。
+/// Generate a probe with dual slots, and update the inline content of the hybrid container as well as the block-level fallback boundary.
 pub fn dual_bounds_probe_canvas(
     primary: Arc<Mutex<Option<Bounds<Pixels>>>>,
     fallback: Arc<Mutex<Option<Bounds<Pixels>>>>,
@@ -101,10 +101,10 @@ pub fn dual_bounds_probe_canvas(
     .into_any_element()
 }
 
-/// 混合行内各文本/公式片段的共享几何命中列表类型。
+/// A list type that combines shared geometric hits from various text/formula segments within an inline.
 pub type MixedInlineSegmentBounds = Arc<Mutex<Vec<(Range<usize>, Bounds<Pixels>)>>>;
 
-/// 生成片段级透明几何探针，将 `(clean_byte_range, bounds)` 追加至混合行内命中表。
+/// Generate probe for segment-level transparent geometry, and append `(clean_byte_range, bounds)` to the inline hit table.
 pub fn segment_bounds_probe_canvas(
     range: Range<usize>,
     sink: MixedInlineSegmentBounds,
@@ -122,10 +122,12 @@ pub fn segment_bounds_probe_canvas(
     .into_any_element()
 }
 
-/// 供 YAML Frontmatter 只读/失焦展示复用的轻量可选中纯文本元素。
+/// Provides YAML Frontmatter for read-only/blur display of reusable lightweight elements in plain text format.
 ///
-/// 保持失焦 Frontmatter 仅显示纯净元数据正文（隐藏 `---` 分隔行），同时向宿主块回报
-/// 真实 `WrappedLine` 几何并按需绘制选区高亮，确保点击、双击选词、跨块拖拽与 `Ctrl+C` 全链路可用。
+/// Keep the blur Frontmatter, displaying only the pure metadata text (hiding the `---` separator
+/// lines). At the same time, report the actual `WrappedLine` geometry to the host block, and draw
+/// highlights for the selection as needed. Ensure that clicking, double-clicking on words, dragging
+/// across blocks, and all other functions related to `Ctrl+C` are available.
 pub struct SelectablePlainTextElement {
     text: SharedString,
     text_offset: usize,
@@ -137,7 +139,7 @@ pub struct SelectablePlainTextElement {
     bounds_sink: Arc<Mutex<Option<Bounds<Pixels>>>>,
 }
 
-/// 构造 [`SelectablePlainTextElement`] 的样式与选区追踪参数。
+/// Construct the style and selection tracking parameters for [`SelectablePlainTextElement`].
 pub struct SelectablePlainTextSpec {
     pub text: SharedString,
     pub text_offset: usize,

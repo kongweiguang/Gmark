@@ -115,8 +115,11 @@ impl Block {
                 UndoCaptureKind::CoalescibleText,
                 cx,
             ),
-            // 公式二维面板粘贴复用受限剪贴板快照入口，确保 CRLF/孤立 CR 先归一为 LF
-            // 并沿用 64 MiB 上限与 IME 门控，避免原始 CR 进入公式源码后提交到权威正文。
+            // The paste function for the two-dimensional formula panel has limited capabilities.
+            // The clipboard snapshot entry ensures that CRLF/isolated CR characters are first
+            // normalized to LF. It also maintains the upper limit of 64 MiB and the IME gate
+            // control. This prevents raw CR characters from being pasted into the source code and
+            // then submitted as part of the authoritative text.
             "v" if modifiers.platform || modifiers.control => {
                 match crate::blocks::interactions::deletion_clipboard::read_bounded_plain_text_clipboard(cx) {
                     crate::blocks::interactions::deletion_clipboard::BoundedPlainTextClipboard::Text(text) => {

@@ -48,7 +48,7 @@ async fn keyboard_folding_targets_active_or_nearest_ancestor_and_syncs_shared_st
             .to_string()
     });
 
-    // 激活列表项子段落：键盘折叠应向上命中最近的 Parent，而不是文档首个 Header。
+    // Activate list item subparagraphs: The keyboard fold should hit the nearest parent element upwards, rather than the first header of the document.
     vcx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.jump_to_source_line(3, None, cx);
@@ -79,7 +79,7 @@ async fn keyboard_folding_targets_active_or_nearest_ancestor_and_syncs_shared_st
         );
     });
 
-    // 共享状态同步：同一路径新开视图应从 SharedMarkdownViewState 默认快照继承折叠。
+    // Shared state synchronization: New views on the same path should inherit the fold from the default snapshot of SharedMarkdownViewState.
     let path = dir.path().join("issue-20-rendered.md");
     let factory = MarkdownPluginFactory::new(MarkdownOpenOptions::default());
     let shared_view = vcx.update(|_window, cx| {
@@ -105,7 +105,7 @@ async fn keyboard_folding_targets_active_or_nearest_ancestor_and_syncs_shared_st
         );
     });
 
-    // 激活无折叠祖先的普通段落：命令必须返回不可用，绝不回退折叠文档其它标题。
+    // Activate regular paragraphs without fold ancestors: The command must return unavailable; never fall back to fold documents for other headings.
     let (_dir2, view2, vcx2) = open_rendered_view("# Unrelated\n\nplain paragraph\n", cx);
     let unrelated = block_by_text(&view2, vcx2, "Unrelated");
     vcx2.update(|window, cx| {
@@ -159,7 +159,7 @@ async fn list_commands_preserve_heading_level_and_menu_dual_active_state(cx: &mu
         EditingCommandId::BulletedList
     ));
 
-    // 重复选择同一列表标记保持幂等，不得剥离 `##`。
+    // Repeating selection of the same list marker remains idempotent; `##` must not be removed.
     send(EditingCommandId::NumberedList, vcx);
     assert_eq!(
         kind(vcx),
@@ -187,7 +187,7 @@ async fn list_commands_preserve_heading_level_and_menu_dual_active_state(cx: &mu
     );
     assert!(doc_text(vcx).contains("1. ## Title"));
 
-    // 显式段落转换同时移除标题与列表语义。
+    // Explicit paragraph conversion also removes the semantics of headings and lists.
     send(EditingCommandId::Paragraph, vcx);
     assert_eq!(kind(vcx), BlockKind::Paragraph);
     assert!(!doc_text(vcx).contains("##"));
@@ -315,7 +315,7 @@ async fn typing_list_prefix_at_start_of_heading_promotes_to_heading_list_item(
         });
     }
 
-    // 保留原有行内格式。
+    // Keep the original inline format.
     let (_dir, view, vcx) = open_view("## **Bold** Title\n", cx);
     let formatted = find_block_by_kind(&view, vcx, |kind| {
         matches!(kind, BlockKind::Heading { level: 2 })
@@ -351,7 +351,7 @@ async fn typing_list_prefix_at_start_of_heading_promotes_to_heading_list_item(
         );
     });
 
-    // 无关位置/非前缀编辑不得重新解释既有字面量。
+    // Positions that are not related to prefixes cannot be redefined. Existing literals should not be altered in this way.
     let (_dir, view, vcx) = open_view("## - Literal\n", cx);
     let literal = find_block_by_kind(&view, vcx, |kind| {
         matches!(kind, BlockKind::Heading { level: 2 })

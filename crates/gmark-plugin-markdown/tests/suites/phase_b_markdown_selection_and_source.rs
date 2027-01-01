@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! Wave 2b Phase B（RC2–RC7）Markdown 统一源码层与选区回归测试。
+//! Wave 2b Phase B (RC2–RC7) Markdown: Unified source code layer and selection regression testing.
 //!
-//! 覆盖：
-//! - RC2：Markdown `Source` / `Split` 复用 `SourceSurfaceView` + `SplitViewHost`，单租约且与 `Live`/`Preview` 无损同步；
-//! - RC5：Live 模式未聚焦双击（含 `**加粗词**` / `[链接文本](url)`）展开语法后仍精准选中目标词；
-//! - RC7：Preview 模式隐藏可编辑闪烁光标，完整保留选区高亮/双击选词/跨块选中/`Ctrl+C`，拦截全部写入；
-//! - RC3 & RC4：混合行内 / HTML 流块 / Frontmatter / MathBlock 选区与复制，以及代码语言框/公式源码框双三击选词与全选；
-//! - RC6：渲染列鼠标跨块双向拖拽、`Ctrl+A` 全选实时投影到每块 `editor_selection_range`、`Ctrl+C` 完整复制与 `Escape`/单击清除。
+//! Covering:
+//! - RC2: Markdown `Source` / `Split` are reused with `SourceSurfaceView` + `SplitViewHost`. It operates under a single lease agreement, and supports lossless synchronization with `Live`/`Preview`.
+//! - RC5: In Live mode, double-clicking without focusing does not cause misalignment of the selected word after expanding the syntax; the target word is still accurately selected.
+//! - RC7: In Preview mode, the editable blinking caret is hidden. The highlighting of the selection, the ability to double-click on words, the ability to select across blocks, and `Ctrl+C` are fully preserved. All write operations are intercepted.
+//! - RC3 & RC4: Combine inline/HTML stream blocks/frontmatter/MathBlock selections with copy functionality. Also, enable double-clicking for word selection and full selection in code language boxes/formula source code boxes.
+//! - RC6: Drag and drop between render columns. `Ctrl+A` allows selecting all items and real-time projection onto each block. `editor_selection_range` and `Ctrl+C` enable complete copying. `Escape` allows clicking to clear the selection.
 
 use std::sync::Arc;
 
@@ -439,7 +439,7 @@ fn rc3_and_rc4_mixed_inline_html_frontmatter_math_and_inputs_selection(cx: &mut 
             .is_some_and(|s| s.contains("E = mc^2"))
     );
 
-    // RC4：切回 Live 模式验证代码语言框与公式 LaTeX 源码框双三击选词/全选。
+    // RC4: Return to the Live mode to verify the code language box and the LaTeX source code box. Select items with two or three clicks, or select all.
     vcx.update(|_window, cx| {
         view.update(cx, |md, cx| md.set_view_mode(MarkdownViewMode::Live, cx))
     });

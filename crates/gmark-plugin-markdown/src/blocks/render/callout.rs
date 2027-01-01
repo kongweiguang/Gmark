@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Callout 头部渲染：支持点击图标切换 5 种变体（Note/Tip/Important/Warning/Caution）及折叠按钮悬停淡显。
+//! Header render: Supports clicking on icons to switch between 5 variants (Note/Tip/Important/Warning/Caution), and the fold button can be displayed when hovered over.
 
 use gmark_ui::theme::workbench::SurfaceKind;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
@@ -59,7 +59,7 @@ impl CalloutVariantPickerStore {
 }
 
 impl Block {
-    /// 渲染 callout 标题、图标变体选择器与折叠状态，全面消费 `Theme.markdown_style` 与语义 `ThemeColors`。
+    /// Render callouts, icon variants, and fold states, fully utilizing `Theme.markdown_style` and semantic `ThemeColors`.
     pub(super) fn render_callout_content(
         &mut self,
         focused_base: Stateful<Div>,
@@ -121,7 +121,7 @@ impl Block {
         let header_group: SharedString = format!("callout-header-{block_id}").into();
         let collapsed = self.presentation_collapsed;
         let first_line_height = typo.text_size * typo.text_line_height;
-        // 未折叠时折叠按钮悬停淡显，已折叠时常显以便一键展开。
+        // When not folded, the fold button appears faintly when hovered over it. When folded, it becomes visible for easy one-click unfolding.
         let fold_button = self.render_fold_button(theme, false, cx).map(|button| {
             div()
                 .h(px(first_line_height))
@@ -274,7 +274,7 @@ impl Block {
             )
             .children(variant_menu);
 
-        // 折叠按钮置于标题栏最右侧，使 Callout 图标与标题同下方正文严格左对齐，消除左侧空白缩进。
+        // The fold button is located at the very right side of the title bar, ensuring that the Callout icon is perfectly aligned with the text below the title. This eliminates any indentation on the left side.
         focused_base
             .group(header_group)
             .w_full()

@@ -512,7 +512,7 @@ async fn heading_fold_button_and_gutter_capsule_hit_targets_do_not_collide(
     });
     let block_id = vcx.read(|cx| heading.read(cx).record.id);
 
-    // 1. 未悬停/未聚焦（inactive）直接点击折叠按钮中心：折叠且不打开块菜单。
+    // 1. If not hovering/focused, clicking directly on the center of the fold button will fold the block menu without opening it.
     let fold_center = vcx
         .debug_bounds("heading-fold-slot")
         .expect("fold slot")
@@ -529,7 +529,7 @@ async fn heading_fold_button_and_gutter_capsule_hit_targets_do_not_collide(
         "fold click must not open block menu"
     );
 
-    // 2. 折叠态悬停折叠按钮点击中心：展开且仍不打开块菜单。
+    // 2. In the fold state, hover over the fold button and click it in the center: The block menu will expand, but it will not be opened yet.
     click_at(vcx, fold_center);
     assert!(
         !heading_is_collapsed(vcx, &heading),
@@ -540,7 +540,7 @@ async fn heading_fold_button_and_gutter_capsule_hit_targets_do_not_collide(
         "expand click must not open block menu"
     );
 
-    // 3. 悬停态点击折叠按钮：折叠，菜单保持关闭。
+    // 3. Hover over the fold button: The menu will remain closed.
     click_at(vcx, fold_center);
     assert!(
         heading_is_collapsed(vcx, &heading),
@@ -548,7 +548,7 @@ async fn heading_fold_button_and_gutter_capsule_hit_targets_do_not_collide(
     );
     assert!(!block_menu_is_open(vcx, block_id));
 
-    // 4. 聚焦态点击折叠按钮：展开，菜单保持关闭。
+    // 4. Focused state: Click the fold button. The menu remains closed.
     vcx.update(|window, cx| {
         heading.update(cx, |block, _cx| {
             block.focus_handle.focus(window, _cx);
@@ -562,7 +562,7 @@ async fn heading_fold_button_and_gutter_capsule_hit_targets_do_not_collide(
     );
     assert!(!block_menu_is_open(vcx, block_id));
 
-    // 5. 折叠态点击 `H2 :::` 胶囊中心：打开块菜单且不改变折叠状态。
+    // 5. Click on `H2 :::` at the center of the fold: This will open the block menu without changing the fold state.
     click_at(vcx, fold_center);
     assert!(heading_is_collapsed(vcx, &heading));
     let capsule_center = capsule_bounds(vcx).center();
@@ -577,7 +577,7 @@ async fn heading_fold_button_and_gutter_capsule_hit_targets_do_not_collide(
     );
     close_block_menu(&view, vcx);
 
-    // 6. 聚焦态点击胶囊中心：同样只开菜单，不折叠/展开。
+    // 6. Focus on the center of the capsule: Similarly, only the menu is displayed, without folding or unfolding.
     let capsule_center = capsule_bounds(vcx).center();
     click_at(vcx, capsule_center);
     assert!(
@@ -590,7 +590,7 @@ async fn heading_fold_button_and_gutter_capsule_hit_targets_do_not_collide(
     );
     close_block_menu(&view, vcx);
 
-    // 7. 展开后再次点击胶囊：菜单打开且仍保持展开。
+    // 7. After expanding, click on the capsule again: The menu will open, and it will remain expanded.
     let fold_center = vcx
         .debug_bounds("heading-fold-slot")
         .expect("fold slot after menu close")

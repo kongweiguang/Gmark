@@ -17,7 +17,7 @@ fn issue_21_repro_doc_over_64k() -> String {
     s
 }
 
-/// Issue #21 原始两列表格在 >64 KiB 虚拟化文档的 Live / Preview / Split 下必须完整贴合容器宽度且自动折行。
+/// Issue #21: the original two-column table in a >64 KiB virtualized document must fully fit the container width and wrap automatically in Live / Preview / Split.
 #[gpui::test]
 fn issue_21_two_column_table_fits_width_across_modes(cx: &mut TestAppContext) {
     let source = issue_21_repro_doc_over_64k();
@@ -64,7 +64,7 @@ fn issue_21_two_column_table_fits_width_across_modes(cx: &mut TestAppContext) {
     }
 }
 
-/// 连续长中文（>32 UTF-8 字节）与长 ASCII URL/标识符在窄窗内也必须折行适应容器，不得触发整表横滚膨胀。
+/// Continuous long CJK text (>32 UTF-8 bytes) and long ASCII URLs/identifiers must also wrap to fit the container in narrow windows, without triggering whole-table horizontal scroll inflation.
 #[gpui::test]
 fn cjk_and_long_url_tables_wrap_instead_of_overflowing(cx: &mut TestAppContext) {
     let long_cjk = "这是一段没有任何空格的非常长连续中文描述用于验证表格不再因为字节长度大于三十二而被错误撑宽到四千像素";
@@ -107,7 +107,7 @@ fn cjk_and_long_url_tables_wrap_instead_of_overflowing(cx: &mut TestAppContext) 
     );
 }
 
-/// 动态缩放窗口时自动列宽应随宽度连续重分配，而用户拖拽后的自定义比例应保持且可双击/重置恢复。
+/// When the window is dynamically resized, automatic column widths should redistribute continuously with the width, while user-dragged custom ratios persist and can be restored by double-click/reset.
 #[gpui::test]
 fn resize_redistributes_auto_layout_while_preserving_user_layout(cx: &mut TestAppContext) {
     let source = "| ID | Description |\n| --- | --- |\n| 1 | A long description sentence that wants much more room than the short ID column in wider and narrower panes. |\n";
@@ -143,7 +143,7 @@ fn resize_redistributes_auto_layout_while_preserving_user_layout(cx: &mut TestAp
         "auto measurement must not freeze into user_table_column_layout"
     );
 
-    // 写入用户自定义比例并缩放，用户意图必须保持。
+    // Write user custom ratios and resize; user intent must be preserved.
     table.update(vcx, |block, cx| {
         block.set_table_column_layout(TableColumnLayout::from_fractions(&[0.35, 0.65]));
         cx.notify();
@@ -164,7 +164,7 @@ fn resize_redistributes_auto_layout_while_preserving_user_layout(cx: &mut TestAp
         "user column fraction must survive pane resize: got {user_f0}"
     );
 
-    // 重置恢复自动布局。
+    // Reset restores the automatic layout.
     table.update(vcx, |block, cx| block.reset_table_column_layout(cx));
     render_frames(vcx, &view, 4);
     assert!(vcx.read(|cx| table.read(cx).user_table_column_layout.is_none()));
@@ -182,7 +182,7 @@ fn resize_redistributes_auto_layout_while_preserving_user_layout(cx: &mut TestAp
     );
 }
 
-/// Callout、引用、列表与脚注组合中的宽表都要留在真实内容列宽度预算内。
+/// Wide tables inside combinations of Callout, quote, list, and footnotes must all stay within the real content-column width budget.
 #[gpui::test]
 fn p1_05_nested_callout_footnote_table_does_not_clip(cx: &mut TestAppContext) {
     let table = "| ID | Description | State |\n| --- | --- | --- |\n| 1 | A nested table cell with enough readable text to exercise width measurement. | Ready |\n";
@@ -258,7 +258,7 @@ fn p1_05_nested_callout_footnote_table_does_not_clip(cx: &mut TestAppContext) {
     }
 }
 
-/// 修改表头后保留自定义比例，并把已保存布局从旧表格键迁移到新键。
+/// After modifying the header, custom ratios are preserved and the saved layout migrates from the old table key to the new key.
 #[gpui::test]
 fn p1_06_header_edit_preserves_custom_column_layout(cx: &mut TestAppContext) {
     let source = "| Old header | Description |\n| --- | --- |\n| 1 | A long enough body value for a two-column table. |\n";
@@ -334,7 +334,7 @@ fn p1_06_header_edit_preserves_custom_column_layout(cx: &mut TestAppContext) {
     );
 }
 
-/// 自动与自定义布局都要在拖动回起点时恢复精确初始状态及 None/Some 意图。
+/// Both automatic and custom layouts must restore the exact initial state and None/Some intent when dragged back to the start.
 fn assert_divider_drag_round_trip(
     vcx: &mut VisualTestContext,
     table: &Entity<Block>,
@@ -400,7 +400,7 @@ fn p1_10_divider_drag_back_to_start_restores_layout(cx: &mut TestAppContext) {
     assert_divider_drag_round_trip(vcx, &tables[1], true);
 }
 
-/// 行内公式 SVG 被宽度上限真正缩小时只能等比缩放，不能拉伸形状。
+/// When an inline formula SVG is truly shrunk by the width cap it must scale proportionally, never stretching the shape.
 #[test]
 fn p1_07_inline_math_width_cap_preserves_aspect_ratio() {
     let svg = r#"<svg width="1200" height="100" viewBox="0 0 1200 100"></svg>"#;
@@ -416,7 +416,7 @@ fn p1_07_inline_math_width_cap_preserves_aspect_ratio() {
     assert!((width / height - 12.0).abs() < 0.001);
 }
 
-/// 48px 最小列宽的窄窗投影往返后必须保留原始自定义比例，放宽时仍恢复原意图。
+/// After a narrow-window projection round-trip at 48px minimum column width, the original custom ratios must be preserved, and relaxing the width restores the original intent.
 #[gpui::test]
 fn p1_10_projected_customized_resize_reversal_preserves_raw_fractions(cx: &mut TestAppContext) {
     let source = "| ID | Description |\n| --- | --- |\n| 1 | A body value for the customized narrow table. |\n";

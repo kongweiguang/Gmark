@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 规范化 Markdown 源码偏移映射、最小投影差分与拼写导航映射。
+//! Canonical Markdown source offset mapping, minimal projection diffing, and spelling navigation mapping.
 
 use std::ops::Range;
 
@@ -30,7 +30,7 @@ pub use mapper::{
 };
 pub use spelling::SourceSpellingMap;
 
-/// 单个可见块文本偏移与规范化 Markdown 源码字节偏移之间的双向映射。
+/// Bidirectional mapping between a single visible block's text offsets and canonical Markdown source byte offsets.
 #[derive(Clone)]
 pub struct SourceTargetMapping {
     pub entity: Entity<Block>,
@@ -39,14 +39,14 @@ pub struct SourceTargetMapping {
     pub source_to_content: Vec<usize>,
 }
 
-/// 撤销历史与源码拼写导航共用的源码选区快照。
+/// Source selection snapshot shared by undo history and source spelling navigation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UndoSelectionSnapshot {
     selection: SourceSelection,
 }
 
 impl UndoSelectionSnapshot {
-    /// 从 UTF-8 字节范围与方向构造源码选区快照。
+    /// Constructs a source selection snapshot from a UTF-8 byte range and direction.
     #[must_use]
     pub fn from_range(range: Range<usize>, reversed: bool) -> Self {
         let start = range.start.min(range.end);
@@ -56,7 +56,7 @@ impl UndoSelectionSnapshot {
         }
     }
 
-    /// 构造折叠光标快照。
+    /// Constructs a collapsed cursor snapshot.
     #[must_use]
     pub fn collapsed(byte_offset: usize, affinity: SourceAffinity) -> Self {
         Self {
@@ -64,19 +64,19 @@ impl UndoSelectionSnapshot {
         }
     }
 
-    /// 从领域层 [SourceSelection] 构造快照。
+    /// Constructs a snapshot from the domain-level [SourceSelection].
     #[must_use]
     pub const fn from_source_selection(selection: SourceSelection) -> Self {
         Self { selection }
     }
 
-    /// 读取底层 [SourceSelection]。
+    /// Reads the underlying [SourceSelection].
     #[must_use]
     pub const fn source_selection(self) -> SourceSelection {
         self.selection
     }
 
-    /// 转为宿主内存偏移范围。
+    /// Converts to the host memory offset range.
     #[must_use]
     pub fn range(self) -> Range<usize> {
         let range = self.selection.range();
@@ -85,7 +85,7 @@ impl UndoSelectionSnapshot {
         start..end
     }
 
-    /// 是否反向选区。
+    /// Whether this is a backward selection.
     #[must_use]
     pub fn reversed(self) -> bool {
         self.selection.reversed()

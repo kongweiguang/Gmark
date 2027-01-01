@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! [Block] 基础状态查询、模式切换、宿主回调配置与坐标换算访问器。
+//! `[Block]` Basic status query, mode switching, host callback configuration, and coordinate conversion accessors.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -22,8 +22,10 @@ impl Block {
         self.edit_mode == EditMode::SourceRaw
     }
 
-    /// 判定标题是否真正拥有可折叠内容：列表项标题要求存在实际子块，
-    /// 列表作用域正文标题要求同父级后续兄弟，顶层普通标题保持原有折叠入口。
+    /// Determine whether the heading actually contains foldable content: The heading of a list item
+    /// must contain actual sub-blocks. The heading of the list scope body must have subsequent
+    /// siblings of the same parent level. The top-level ordinary heading retains its original fold
+    /// entry.
     pub fn is_foldable_heading(&self) -> bool {
         match self.record.kind {
             BlockKind::Heading { .. } => {
@@ -42,8 +44,9 @@ impl Block {
         self.read_only
     }
 
-    /// 切换投影可编辑性，并同步清理所有可能跨模式残留的瞬态编辑状态；尤其是
-    /// 代码语言菜单和独立链接输入不能在 Live 实体转为 Preview 后继续接受局部修改。
+    /// Switch the projection editability, and simultaneously clear any transient edit states that
+    /// may remain across modes. In particular, the code language menu and independent link inputs
+    /// cannot continue to be modified after the Live entity is converted to Preview.
     pub fn set_read_only(&mut self, read_only: bool) {
         if self.read_only == read_only {
             return;
@@ -60,7 +63,7 @@ impl Block {
             math.marked_range = None;
         }
         if read_only {
-            // 只读期间可能错过释放事件，解锁后不能恢复旧手势。
+            // During the read-only period, it's possible that some events might be missed. After unlocking, the old gestures will no longer be available.
             self.table_column_resize_session = None;
             self.selection_toolbar_link_input = None;
             self.selection_toolbar_link_focus = None;
@@ -138,7 +141,7 @@ impl Block {
         self.edit_mode.uses_raw_text_editing()
     }
 
-    /// 返回当前块原生文本输入绑定的焦点句柄。
+    /// Returns the handle of the focus that is associated with the native text input of the current block.
     pub fn text_input_focus_handle(&self) -> &FocusHandle {
         &self.focus_handle
     }
@@ -160,7 +163,7 @@ impl Block {
         self.current_cache().visible_text()
     }
 
-    /// 返回最接近窗口纵坐标的源码字节偏移，用于 Split 滚动锚点。
+    /// Return the source code byte offset that is closest to the window's vertical coordinate, used for Split scrolling anchors.
     pub fn text_offset_for_window_y(&self, window_y: Pixels) -> Option<usize> {
         let bounds = self.last_bounds?;
         let lines = self.last_layout.as_ref()?;
@@ -172,7 +175,7 @@ impl Block {
             .map(|range| range.start)
     }
 
-    /// 返回源码字节偏移所在硬行的窗口纵坐标。
+    /// Returns the vertical coordinate of the hard line where the source code byte offset is located.
     pub fn window_y_for_text_offset(&self, offset: usize) -> Option<Pixels> {
         let bounds = self.last_bounds?;
         let lines = self.last_layout.as_ref()?;
@@ -192,8 +195,10 @@ impl Block {
         self.cached_display_text.clone()
     }
 
-    /// 大文件活动行仍是普通 Block 输入面，但窗口级命令必须回到宿主文档处理，
-    /// 否则聚焦行编辑后 Ctrl+F/Ctrl+G/保存/历史与翻页都会失去路由。
+    /// The active line for large files still uses the standard Block input interface. However,
+    /// window-level commands must be processed within the host document. Otherwise, after editing
+    /// the focused line, functions such as Ctrl+F, Ctrl+G, saving, history management, and page
+    /// navigation will lose their functionality.
     pub fn set_host_action_handler(
         &mut self,
         handler: impl Fn(BlockHostAction, &mut Window, &mut App) + 'static,
@@ -209,7 +214,7 @@ impl Block {
         self.host_action_handler.clone()
     }
 
-    /// 重新缓存可见文本并在实际变化时重算排版内容指纹；选区/光标本身不改变指纹。
+    /// Re-cache the visible text and recalculate the layout content fingerprint when there are actual changes; the selection/caret itself does not change the fingerprint.
     pub(crate) fn refresh_cached_display_text(&mut self) {
         let current = self.current_cache().visible_text();
         if self.cached_display_text.as_ref() != current {
@@ -222,13 +227,15 @@ impl Block {
         }
     }
 
-    /// 返回排版内容指纹；正文未变化时保持稳定，供几何缓存键 O(1) 复用。
+    /// Return the layout content fingerprint; it remains stable when there are no changes to the text, allowing for O(1) reuse of the geometric cache key.
     pub(crate) fn layout_content_fingerprint(&self) -> u64 {
         self.layout_content_fingerprint
     }
 
-    /// 阅读锚点优先使用代码切片的当前可见边界，再回退完整实体边界；
-    /// 使巨型代码在虚拟化后仍能持久化块内位置，而不改动光标命中的完整布局。
+    /// When reading an anchor, prioritize using the current visible boundary of the code slice, and
+    /// then revert to the full entity boundary. This ensures that the giant code can remain
+    /// persistent within its block after virtualization, without changing the entire layout where
+    /// the caret lands.
     pub(crate) fn reading_bounds(&self) -> Option<Bounds<Pixels>> {
         if self.virtual_slice_active {
             return self.virtual_slice_bounds;
@@ -236,8 +243,9 @@ impl Block {
         self.virtual_slice_bounds.or(self.last_bounds)
     }
 
-    /// 读取代码块窗口纵坐标对应的全局硬行与行内比例；切片优先用可见切片几何，
-    /// 展开编辑时回退完整布局。
+    /// Read the global hard line and inline ratio corresponding to the vertical coordinate of the
+    /// code block window. For slicing, visible slice geometry is used preferentially. When editing
+    /// in expanded mode, the entire layout is restored.
     pub(crate) fn reading_code_position_at_y(&self, window_y: Pixels) -> Option<(usize, f32)> {
         if let Some(position) = self
             .virtual_visible_text_slices
@@ -274,7 +282,7 @@ impl Block {
         Some((line_index, (f32::from(y_in_line) / height).clamp(0.0, 1.0)))
     }
 
-    /// 将代码硬行号与行内比例换算为当前窗口纵坐标，供阅读恢复和定向跳转。
+    /// Convert the hard line numbers into the current window's vertical coordinate, for easy reading and directed navigation.
     pub(crate) fn reading_code_line_y(&self, code_line: usize, progress: f32) -> Option<f32> {
         if let Some(y) = self
             .virtual_visible_text_slices
@@ -303,8 +311,9 @@ impl Block {
         Some(f32::from(bounds.top() + top) + f32::from(height) * progress.clamp(0.0, 1.0))
     }
 
-    /// 将完整正文 UTF-8 字节偏移换算为 0-based 代码硬行号；用于聚焦行
-    /// 跟随真实光标所在切片，同时保证输入/IME 始终使用全局字节坐标。
+    /// Convert the complete text to 0-based code hard lines, based on the UTF-8 byte offsets. This
+    /// is used to align the focus line with the actual caret position, while ensuring that the
+    /// input/IME always uses global byte coordinates.
     pub(crate) fn code_line_for_byte_offset(&self, offset: usize) -> usize {
         let text = self.display_text();
         let mut clamped = offset.min(text.len());
@@ -322,14 +331,14 @@ impl Block {
             .count()
     }
 
-    /// 优先使用 IME 预编辑选区、否则块选区的光标全局字节位置。
+    /// Prefer using the IME to pre-edit the selection; otherwise, use the global byte position of the caret for the block selection.
     pub(crate) fn input_cursor_byte_offset(&self) -> usize {
         self.ime_render_selection(&crate::blocks::BlockImeCompositionOwner::BlockText)
             .map(|(range, reversed)| if reversed { range.start } else { range.end })
             .unwrap_or_else(|| self.cursor_offset())
     }
 
-    /// 返回代码块每个硬行起始字节；只在正文变化后首次切片时扫描一次，避免每个可见切片重复 O(N)。
+    /// Return the starting byte of each hard constraint in the code block. This is only performed once when slicing occurs for the first time after changes to the main text, to avoid repeating the same visible slice O(N) times.
     pub(crate) fn ensure_line_offsets(&mut self) -> Arc<Vec<usize>> {
         if let Some(cached) = &self.cached_line_offsets {
             return Arc::clone(cached);
@@ -345,12 +354,12 @@ impl Block {
         offsets
     }
 
-    /// 行计划只读取行数决定是否切片，不复制正文。
+    /// The row plan only determines whether to split the data into multiple pieces, without copying the actual content of the rows.
     pub(crate) fn code_line_count(&mut self) -> usize {
         self.ensure_line_offsets().len()
     }
 
-    /// 返回硬行半开区间对应的源码字节范围；末尾换行不计入切片正文，避免切片多排一个空行。
+    /// Return the source code byte range corresponding to the hard-line half-open interval. The line wrap at the end is not included in the sliced text, to avoid adding an extra blank line in the sliced text.
     pub(crate) fn code_line_byte_range(
         &mut self,
         lines: std::ops::Range<usize>,
@@ -369,71 +378,71 @@ impl Block {
         start..end.max(start)
     }
 
-    /// 记录所属视图实体 ID，确保 `QuoteGroupEdgeStore` 按窗格隔离读取。
+    /// Record the entity ID of the view being used, ensuring that `QuoteGroupEdgeStore` is read in a pane-based manner.
     pub(crate) fn set_quote_edge_owner(&mut self, owner: EntityId) {
         self.quote_edge_owner = Some(owner);
     }
 
-    /// 只读访问代码块稀疏运行态（非代码块返回 `None`）。
+    /// Read-only access to the code block is available during sparse runtime (non-code block returns `None`).
     pub(crate) fn code_state(&self) -> Option<&CodeBlockState> {
         self.code.as_deref()
     }
 
-    /// 按需初始化并返回代码块稀疏运行态的可变引用。
+    /// Initialize and return a variable reference of the code block in a sparse running state as needed.
     pub(crate) fn code_state_mut(&mut self) -> &mut CodeBlockState {
         self.code.get_or_insert_with(Box::default)
     }
 
-    /// 只读访问公式稀疏运行态（普通文本块返回 `None`）。
+    /// Read-only access formula operates in a sparse mode (normal text blocks are returned with `None`).
     pub(crate) fn math_state(&self) -> Option<&MathBlockState> {
         self.math.as_deref()
     }
 
-    /// 只读返回当前结构化公式编辑会话（供无障碍与集成测试查询）。
+    /// The read-only function returns information related to the current structured formula editing session (used for accessibility and integration testing purposes).
     pub fn math_edit_session(&self) -> Option<&crate::math_edit::MathEditSession> {
         self.math_state().and_then(|m| m.edit_session.as_ref())
     }
 
-    /// 只读返回当前行内公式编辑范围（供集成测试核验）。
+    /// The read-only function returns the editing range of the formula within the current line (for integration testing verification).
     pub fn math_edit_inline_range(&self) -> Option<&Range<usize>> {
         self.math_state().and_then(|m| m.edit_inline_range.as_ref())
     }
 
-    /// 只读返回紧凑 LaTeX 源码输入框最近一次排版边界。
+    /// Return the last layout boundary of the compact LaTeX source code input box in read-only mode.
     pub fn math_source_last_bounds(&self) -> Option<Bounds<Pixels>> {
         self.math_state().and_then(|m| m.source_last_bounds)
     }
 
-    /// 只读返回紧凑 LaTeX 源码输入框当前选区范围。
+    /// Returns the current selection range of the compact LaTeX source code input box, with the result being read-only.
     pub fn math_source_selected_range(&self) -> Range<usize> {
         self.math_state()
             .map_or(0..0, |m| m.source_selected_range.clone())
     }
 
-    /// 只读返回代码块语言输入框最近一次排版边界。
+    /// Read-only return the last layout boundary of the code block language input box.
     pub fn code_language_last_bounds(&self) -> Option<Bounds<Pixels>> {
         self.code_state().and_then(|c| c.language_last_bounds)
     }
 
-    /// 只读返回代码块语言输入框当前选区范围。
+    /// Returns the current selection range in the code block language input box, with the value being read-only.
     pub fn code_language_selected_range(&self) -> Range<usize> {
         self.code_state()
             .map_or(0..0, |c| c.language_selected_range.clone())
     }
 
-    /// 按需初始化并返回公式稀疏运行态的可变引用。
+    /// Initialize and return a variable reference of the formula in a sparse operating state as needed.
     pub(crate) fn math_state_mut(&mut self) -> &mut MathBlockState {
         self.math.get_or_insert_with(Box::default)
     }
 
-    /// 判断代码块语言输入框是否持有焦点；未分配句柄时直接返回 `false`。
+    /// Determine whether the input field for the code block language has focus. If no handle is assigned, directly return `false`.
     pub(crate) fn is_code_language_focused(&self, window: &Window) -> bool {
         self.code_state()
             .and_then(|code| code.language_focus_handle.as_ref())
             .is_some_and(|handle| handle.is_focused(window))
     }
 
-    /// 按需分配代码块语言输入框焦点句柄，避免普通段落/列表实体承担额外分配开销。
+    /// Assign the focus of the code block input box to the appropriate handle, thereby avoiding additional allocation costs for regular paragraphs/list entities.
     pub(crate) fn ensure_code_language_focus_handle(
         &mut self,
         cx: &mut Context<Self>,
@@ -444,7 +453,7 @@ impl Block {
             .clone()
     }
 
-    /// 按需分配代码块复制按钮焦点句柄。
+    /// Copy the code block with the focus of the handle, as needed.
     pub(crate) fn ensure_code_copy_focus_handle(&mut self, cx: &mut Context<Self>) -> FocusHandle {
         self.code_state_mut()
             .copy_focus_handle
@@ -452,7 +461,7 @@ impl Block {
             .clone()
     }
 
-    /// 按需分配代码块水平滚动句柄。
+    /// Distribute the code block horizontally according to needs, while keeping the handle intact.
     pub(crate) fn ensure_code_horizontal_scroll_handle(&mut self) -> ScrollHandle {
         self.code_state_mut()
             .horizontal_scroll_handle
@@ -460,27 +469,27 @@ impl Block {
             .clone()
     }
 
-    /// 判断二维公式结构表面是否持有焦点；未分配句柄时直接返回 `false`。
+    /// Determine whether the two-dimensional formula structure surface has a focus; return `false` directly if no handle is assigned.
     pub fn is_math_structure_focused(&self, window: &Window) -> bool {
         self.math_state()
             .and_then(|math| math.structure_focus_handle.as_ref())
             .is_some_and(|handle| handle.is_focused(window))
     }
 
-    /// 判断紧凑 LaTeX 源码表面是否持有焦点；未分配句柄时直接返回 `false`。
+    /// Determine whether the compact LaTeX source code surface has a focus; return `false` directly if no handle is assigned.
     pub fn is_math_source_focused(&self, window: &Window) -> bool {
         self.math_state()
             .and_then(|math| math.source_focus_handle.as_ref())
             .is_some_and(|handle| handle.is_focused(window))
     }
 
-    /// 只读返回已分配的紧凑 LaTeX 源码焦点句柄（供集成测试检查焦点状态）。
+    /// The handle of the allocated compact LaTeX source code focus is returned for integration testing to check the focus status.
     pub fn math_source_focus_handle(&self) -> Option<FocusHandle> {
         self.math_state()
             .and_then(|math| math.source_focus_handle.clone())
     }
 
-    /// 按需分配二维公式结构焦点句柄，避免普通文本块承担 GPUI 句柄分配开销。
+    /// Assign the handle of the two-dimensional formula structure to the focus as needed, so that ordinary text blocks do not have to bear the overhead of GPUI handle assignment.
     pub(crate) fn ensure_math_structure_focus_handle(
         &mut self,
         cx: &mut Context<Self>,
@@ -491,7 +500,7 @@ impl Block {
             .clone()
     }
 
-    /// 按需分配紧凑 LaTeX 源码焦点句柄。
+    /// Assign compact LaTeX source code to the focus as needed.
     pub(crate) fn ensure_math_source_focus_handle(
         &mut self,
         cx: &mut Context<Self>,
@@ -502,7 +511,7 @@ impl Block {
             .clone()
     }
 
-    /// 按需分配二维公式舞台滚动句柄。
+    /// Assign the handle for the two-dimensional formula stage scrolling as needed.
     pub(crate) fn ensure_math_visual_scroll_handle(&mut self) -> ScrollHandle {
         self.math_state_mut()
             .visual_scroll_handle
@@ -510,7 +519,7 @@ impl Block {
             .clone()
     }
 
-    /// 按需分配 Mermaid 预览滚动句柄。
+    /// Assign the handle for Mermaid preview scrolling as needed.
     pub(crate) fn ensure_mermaid_preview_scroll_handle(&mut self) -> ScrollHandle {
         self.mermaid_state_mut()
             .preview_scroll_handle
@@ -518,14 +527,14 @@ impl Block {
             .clone()
     }
 
-    /// 按需分配标题折叠按钮焦点句柄。
+    /// Assign the focus to the heading fold button according to needs.
     pub(crate) fn ensure_fold_focus_handle(&mut self, cx: &mut Context<Self>) -> FocusHandle {
         self.fold_focus_handle
             .get_or_insert_with(|| cx.focus_handle())
             .clone()
     }
 
-    /// 按需分配 Slash 菜单滚动句柄。
+    /// Assign resources as needed. Scroll the menu with the handle.
     pub(crate) fn ensure_slash_menu_scroll_handle(&mut self) -> ScrollHandle {
         self.slash_menu_scroll_handle
             .get_or_insert_with(ScrollHandle::new)

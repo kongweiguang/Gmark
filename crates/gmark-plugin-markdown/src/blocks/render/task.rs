@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 任务列表项渲染状态标记。
+/// Marking of the render status of task list items.
 #[derive(Clone, Copy)]
 pub(super) struct TaskListRenderFlags {
     pub(super) focused: bool,
@@ -11,7 +11,7 @@ pub(super) struct TaskListRenderFlags {
     pub(super) showing_rendered_image: bool,
 }
 
-/// 列表项与任务项共享的内容列渲染参数。
+/// Render parameters for the content shared between list items and task items.
 #[derive(Clone, Copy)]
 pub(super) struct ListItemBodySpec {
     pub(super) focused: bool,
@@ -22,7 +22,7 @@ pub(super) struct ListItemBodySpec {
     pub(super) image_max_height: f32,
 }
 
-/// 列表项与任务项共享的「左标记列 + 右内容列」行外壳参数。
+/// The list items share the same row structure with tasks, consisting of a "left marker column" and a "right content column".
 pub(super) struct ListItemRowSpec {
     pub(super) marker_width: f32,
     pub(super) marker_slot: Div,
@@ -30,8 +30,9 @@ pub(super) struct ListItemRowSpec {
 }
 
 impl Block {
-    /// 统一组装无序列表、有序列表与任务列表项的标记列与正文列，确保三类列表的首行基线、
-    /// 间距与文本排版令牌完全一致。
+    /// Unify the formatting of unordered lists, ordered lists, and task list items, ensuring that
+    /// the baseline, spacing, and text layout of the first line of each type of list are exactly
+    /// the same as those of the token.
     pub(super) fn render_list_item_row(
         &self,
         focused_base: Stateful<Div>,
@@ -63,8 +64,10 @@ impl Block {
             .into_any_element()
     }
 
-    /// 统一渲染无序列表、有序列表与任务列表项的内容列（资源卡片 / 独立图片 / 文本或混排），
-    /// 消除三处重复分支并保留已完成任务项的透明度与删除线语义。
+    /// Unify the content columns of unordered lists, ordered lists, and task lists (including
+    /// resource cards, independent images, text, or a combination of these). Eliminate duplicate
+    /// branches in three locations, while maintaining the transparency of completed task items and
+    /// the semantic meaning of deletion lines.
     pub(super) fn render_list_item_body(
         &self,
         spec: ListItemBodySpec,
@@ -122,7 +125,7 @@ impl Block {
             ))
     }
 
-    /// 渲染任务项复选框与正文。
+    /// Render task item checkbox and text.
     pub(super) fn render_task_list_content(
         &mut self,
         focused_base: Stateful<Div>,

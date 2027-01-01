@@ -4,7 +4,7 @@ use super::*;
 use crate::blocks::BlockInputCommand;
 
 impl Block {
-    /// 普通编辑动作不能走 IME RESULT 通道；等待原 owner 终态后仍执行同一个意图。
+    /// Normal editing actions cannot use the IME RESULT channel; the same intention will still be executed after the original owner reaches a final state.
     pub fn guard_input_command(
         &mut self,
         command: BlockInputCommand,
@@ -23,7 +23,7 @@ impl Block {
         true
     }
 
-    /// 仅原实体回放本地动作；文档跨块与表格选区由 Editor 在此前先行处理。
+    /// Only the original entities can replay local actions; document cross-blocks and table selections are processed by the Editor in advance.
     pub fn replay_input_command(
         &mut self,
         command: BlockInputCommand,

@@ -27,8 +27,10 @@ pub(in super::super) fn code_language_cursor_bounds(
     font_size: Pixels,
     cursor_width: Pixels,
 ) -> Bounds<Pixels> {
-    // 语言输入是紧凑控件；光标跟随字面高度并垂直居中，不能把编辑器行距
-    // 当成光标高度，否则大行距主题会让光标越过控件的视觉边界。
+    // Language input is a compact control; the caret follows the literal height and is centered
+    // vertically. Do not consider the editor line spacing as the caret's height, otherwise, the
+    // large line spacing of the theme may cause the caret to cross the visual boundary of the
+    // control.
     let cursor_height = font_size.min(bounds.size.height);
     let cursor_top = bounds.top() + (bounds.size.height - cursor_height) / 2.0;
     Bounds::new(

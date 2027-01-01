@@ -1,17 +1,19 @@
 // @author kongweiguang
 
-//! 混合行内视觉块、HTML 流块、YAML Frontmatter 与 MathBlock 的选区命中与高亮辅助（RC3 & RC7）。
+//! Support for highlighting matching selections of inline visual blocks, HTML flow blocks, YAML Frontmatter, and MathBlocks in RC3 & RC7 versions.
 //!
-//! 设计约束：
-//! - 统一采用 GPUI 真实排版坐标（`WrappedLine` / 段几何 `Bounds<Pixels>`）映射字节偏移，
-//!   解决绕过 `BlockTextElement` 时 `last_layout`/`last_bounds == None` 导致无法选中或双击选词的缺陷；
-//! - 所有高亮色消费 `ThemeColors::workbench.selection`，零裸色，且绝不在只读 `Preview` 绘制可编辑闪烁光标。
+//! Design constraints:
+//! - It uniformly uses the GPUI real layout coordinates (`WrappedLine` / segment geometry
+//!   `Bounds<Pixels>`) to map byte offsets. This solution addresses the issue where
+//!   `last_layout`/`last_bounds == None` causes words to be unselectable or unclickable when
+//!   bypassing `BlockTextElement`.
+//! - All highlighted colors are consumed `ThemeColors::workbench.selection`, with no solid colors available. Additionally, no read-only `Preview` is used to create editable blinking carves.
 
 use std::ops::Range;
 
 use gpui::{Bounds, Pixels, Point, WrappedLine, point, px};
 
-/// 单个已排版只读文本流（HTML 流或 Frontmatter 正文）的命中几何快照。
+/// A snapshot of the hit distribution for individual, formatted read-only text streams (HTML streams or Frontmatter).
 #[derive(Clone)]
 pub struct HtmlFlowHitSegment {
     pub text_range: Range<usize>,
@@ -20,7 +22,7 @@ pub struct HtmlFlowHitSegment {
     pub line_height: Pixels,
 }
 
-/// 将任意字节偏移向下对齐到合法 UTF-8 字符边界。
+/// Align any byte offset downward to the valid UTF-8 character boundary.
 #[must_use]
 pub fn clamp_utf8_boundary(text: &str, byte_offset: usize) -> usize {
     let mut idx = byte_offset.min(text.len());
@@ -30,7 +32,7 @@ pub fn clamp_utf8_boundary(text: &str, byte_offset: usize) -> usize {
     idx
 }
 
-/// 解析 YAML Frontmatter 正文在完整源码中的起始字节偏移与正文切片。
+/// Parse the YAML Frontmatter, and identify the starting byte offset of the main text in the complete source code, as well as the slice of the main text.
 #[must_use]
 pub fn frontmatter_body_byte_span(source: &str) -> Option<(usize, &str)> {
     let bom_len = if source.starts_with('\u{feff}') {
@@ -53,7 +55,7 @@ pub fn frontmatter_body_byte_span(source: &str) -> Option<(usize, &str)> {
     matches!(closing, "---" | "...").then_some((body_start, &remainder[..closing_start]))
 }
 
-/// 将单个文本片段按活动选区切分为普通/选中子片段，供混合行内路径绘制精确选区高亮。
+/// Divide a single text segment into normal/sub-selected segments according to the active selection, allowing for precise selection highlighting during the drawing of inline paths.
 #[must_use]
 pub fn split_inline_piece_for_selection<'a>(
     text: &'a str,
@@ -93,7 +95,7 @@ pub fn split_inline_piece_for_selection<'a>(
     out
 }
 
-/// 根据混合行内块记录的各片段几何边界，将窗口坐标反推为稳定 clean-text 字节偏移。
+/// Based on the geometric boundaries of the various segments recorded in the inline blocks, the window coordinates are deduced to a stable clean-text byte offset.
 #[must_use]
 pub fn mixed_inline_index_for_position(
     text: &str,
@@ -107,7 +109,7 @@ pub fn mixed_inline_index_for_position(
         return Some(0);
     }
 
-    // 1. 直接命中某个片段边界内：按片段 X 比例反推字符位置。
+    // 1. Directly hitting within a certain segment boundary: Derive the character position based on the proportion of segment X.
     for (range, bounds) in segments {
         if position.x >= bounds.left()
             && position.x <= bounds.right()
@@ -120,7 +122,7 @@ pub fn mixed_inline_index_for_position(
         }
     }
 
-    // 2. 落在本块上方或下方时钳制到块首或块尾。
+    // 2. When falling above or below this block, it will be constrained at the beginning or end of the block.
     let min_top = segments
         .iter()
         .map(|(_, b)| b.top())
@@ -136,7 +138,7 @@ pub fn mixed_inline_index_for_position(
         return Some(text.len());
     }
 
-    // 3. 落在同一视觉行的片段间隙或行尾空白：优先按纵向距离再按横向距离找最近片段。
+    // 3. Spaces between segments that fall on the same visual line, or empty spaces at the end of lines: Prioritize finding the nearest segment based on vertical distance, and then horizontal distance if necessary.
     let mut best: Option<(f32, f32, Range<usize>, Bounds<Pixels>)> = None;
     for (range, bounds) in segments {
         let dy = if position.y < bounds.top() {
@@ -205,7 +207,7 @@ fn interpolate_offset_in_segment(
     clamp_utf8_boundary(text, start.saturating_add(chosen))
 }
 
-/// 根据 HTML 流或 Frontmatter 记录的真实 `WrappedLine` 快照计算精确字节偏移。
+/// Calculate the precise byte offset based on the actual `WrappedLine` snapshot recorded in the HTML stream or Frontmatter.
 #[must_use]
 pub fn html_flow_index_for_position(
     text: &str,

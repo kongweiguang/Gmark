@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! GFM 裸 URL 自动链接解析（`http://`、`https://`、`www.`）与尾标点/括号配平裁剪。
+//! GFM bare URL automatic link parsing (`http://`, `https://`, `www.`) and proper matching of end punctuation marks/brackets in clip.
 
 use super::*;
 
-/// 解析 GFM 裸 URL 自动链接（`http://`、`https://`、`www.`），遵循前边界校验与尾标点剥离规则。
+/// Parse the automatic links of GFM raw URLs (`http://`, `https://`, `www.`), following the rules for boundary validation and removing trailing punctuation marks.
 ///
-/// 裸 URL 不消耗任何包裹定界符，可见文本与原始源码字节保持 1:1 映射，
-/// 从而支持无损往返序列化与原地编辑。
+/// A raw URL does not consume any package delimiters. The visible text is mapped 1:1 to the
+/// original source code bytes, thereby supporting lossless serialization and in-place editing.
 pub(super) fn parse_bare_autolink(
     tokens: &[CharToken],
     index: usize,
@@ -48,7 +48,7 @@ pub(super) fn parse_bare_autolink(
     Some(end_index)
 }
 
-/// 定位从 `index` 开始的合法 GFM 裸 URL 结束下标（开区间）。
+/// The valid GFM raw URL starting from `index` is located at the end of this range (open interval).
 fn locate_bare_autolink(
     tokens: &[CharToken],
     index: usize,
@@ -81,7 +81,7 @@ fn locate_bare_autolink(
     is_valid_bare_autolink_target(&candidate, is_www).then_some(trimmed_end)
 }
 
-/// 判断游标位置是否命中当前外层行内定界符的可闭合标记，避免裸 URL 吞掉 `**==`、`~~` 等闭合定界符。
+/// Determine whether the cursor position matches the closed markers of the inline delimiters in the current outer row, to prevent raw URLs from capturing closed delimiters such as `**==` and `~~`.
 fn matches_closing_delimiter_for_autolink(
     tokens: &[CharToken],
     cursor: usize,
@@ -105,7 +105,7 @@ fn matches_closing_delimiter_for_autolink(
     }
 }
 
-/// 校验裸 URL 前边界，禁止匹配词内或路径拼接片段（如 `foohttps://...`、`a/www.b.com`）。
+/// Validate the boundary of the raw URL, and prevent matching fragments within the path or concatenation (such as `foohttps://...` and `a/www.b.com`).
 fn has_valid_bare_autolink_prefix(tokens: &[CharToken], index: usize) -> bool {
     let Some(prev) = index.checked_sub(1).and_then(|i| tokens.get(i)) else {
         return true;
@@ -198,7 +198,7 @@ fn is_bare_autolink_stop_char(ch: char) -> bool {
         )
 }
 
-/// 按 GFM 6.9 规范迭代剥离裸 URL 尾标点、非配平右括号及末尾 HTML 实体分号。
+/// According to the GFM 6.9 specification, it is necessary to remove trailing punctuation marks, unbalanced right parentheses, and HTML entity semicolons from raw URLs during the iteration process.
 fn trim_bare_autolink_end(tokens: &[CharToken], start: usize, mut end: usize) -> usize {
     while end > start {
         let last = tokens[end - 1].ch;
@@ -274,8 +274,8 @@ fn trailing_html_entity_start(tokens: &[CharToken], start: usize, end: usize) ->
     (cursor < end - 1 && cursor > start && tokens[cursor - 1].ch == '&').then_some(cursor - 1)
 }
 
-/// 校验裸 URL 主机名是否构成含 `.` 的合法 GFM 域名（末尾两段不允许下划线），
-/// 或 `http://` / `https://` 下的 `localhost`。
+/// Validate the bare URL hostname to ensure it constitutes a valid GFM domain name containing `.`
+/// (no underscores in the last two segments), or `localhost` under `http://` / `https://`.
 fn is_valid_bare_autolink_target(candidate: &str, is_www: bool) -> bool {
     let after_prefix = if is_www {
         candidate.get(4..).unwrap_or_default()

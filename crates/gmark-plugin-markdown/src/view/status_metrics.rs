@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! 状态栏字符计数（Unicode 字素簇 + 按 `document.revision()` 缓存）、选区字符数与 Live 光标行列映射。
+//! Status-bar character counting (Unicode grapheme clusters + caching by `document.revision()`), selection character counts, and Live cursor line/column mapping.
 //!
-//! 设计约束：
-//! - 对齐原版 `main` `status_bar_parts/view.rs`：`count_characters` 采用 `UnicodeSegmentation::graphemes(true).count()`，
-//!   避免中文无空格被 `split_whitespace()` 误算为 `1`；
-//! - 稳态帧按 `document.revision()` 原子缓存字符总数，命中缓存时零文本克隆、零堆分配；
-//! - 选区字符数统一按字素簇计数，不再使用 UTF-8 字节差；
-//! - Live 模式从当前活跃 `Block` 实时映射文档 1-based `(line, column)` 与选区字符数；Preview 只读模式隐藏行列。
+//! Design constraints:
+//! - Aligned with the original `main` `status_bar_parts/view.rs`: `count_characters` uses `UnicodeSegmentation::graphemes(true).count()`,
+//!   preventing spaceless Chinese text from being miscounted as `1` by `split_whitespace()`;
+//! - Steady-state frames cache the total character count atomically by `document.revision()` — zero text clones, zero heap allocation on cache hits;
+//! - Selection character counts uniformly use grapheme clusters instead of UTF-8 byte differences;
+//! - Live mode maps the document 1-based `(line, column)` and selection character count in real time from the active `Block`; read-only Preview mode hides line/column.
 
 use std::sync::atomic::Ordering;
 
@@ -20,13 +20,13 @@ use crate::blocks::Block;
 
 use super::{CrossBlockSelection, MarkdownView, MarkdownViewMode};
 
-/// 统计用户感知字符（字素簇）：中文、CRLF、组合音标与 ZWJ emoji 均精确计为 1 字符。
+/// Count user-perceived characters (grapheme clusters): Chinese, CRLF, combining diacritics, and ZWJ emoji all count exactly as 1 character.
 #[must_use]
 pub fn count_characters(text: &str) -> usize {
     text.graphemes(true).count()
 }
 
-/// 将任意字节偏移向下对齐到合法 UTF-8 字符边界。
+/// Align any byte offset downward to a valid UTF-8 character boundary.
 #[must_use]
 pub(super) fn clamp_char_boundary(text: &str, byte_offset: usize) -> usize {
     let mut idx = byte_offset.min(text.len());
@@ -37,8 +37,8 @@ pub(super) fn clamp_char_boundary(text: &str, byte_offset: usize) -> usize {
 }
 
 impl MarkdownView {
-    /// 按 `document.revision()` 返回缓存的全文 Unicode 字符总数；修订未命中时也不在 UI
-    /// 线程物化全文，等待增量/后台任务校验修订后推进缓存，避免跨修订编辑触发全文读取。
+    /// Return the cached whole-document Unicode character count by `document.revision()`; on revision miss, the UI thread does not
+    /// materialize the full text either — incremental/background tasks advance the cache after validating the revision, avoiding full-text reads across cross-revision edits.
     #[must_use]
     pub fn cached_character_count(&self) -> usize {
         let rev = self.document.revision();
@@ -48,13 +48,13 @@ impl MarkdownView {
         self.cached_char_count_value.load(Ordering::Relaxed)
     }
 
-    /// 返回累计字符数重算次数（供回归测试验证同 revision 稳态帧零重复克隆）。
+    /// Return the cumulative character-count recomputation count (letting regression tests verify zero redundant clones on same-revision steady-state frames).
     #[must_use]
     pub fn char_count_recompute_count(&self) -> u64 {
         self.cached_char_count_recomputes.load(Ordering::Relaxed)
     }
 
-    /// 将当前活跃 `Block`（含表格单元格与跨块选区）的光标行列与选区字符数同步至状态栏缓存及共享选区。
+    /// Sync the active `Block`'s (including table cells and cross-block selections) cursor line/column and selection character count into the status-bar cache and shared selection.
     pub(super) fn sync_live_cursor_and_selection(&mut self, cx: &App) {
         if self.view_mode == MarkdownViewMode::Source {
             self.live_cursor_position = None;
@@ -217,7 +217,7 @@ impl MarkdownView {
         self.emit_live_cursor_jumped(pointer_origin, cx);
     }
 
-    /// 计算共享文档选区文本的 Unicode 字素簇数量（按局部范围读取，绝不使用 UTF-8 字节差）。
+    /// Count Unicode grapheme clusters in the shared document's selection text (read by local range; never uses UTF-8 byte differences).
     #[must_use]
     pub(super) fn source_selection_character_count(&self) -> Option<usize> {
         let range = self.document.selection().range();
@@ -236,7 +236,7 @@ impl MarkdownView {
         Some(count_characters(&text[start..end]))
     }
 
-    /// 计算源码/共享文档选区头部的 1-based `(line, grapheme_column)`（仅读取当前行，避免全量克隆全文）。
+    /// Compute the 1-based `(line, grapheme_column)` at the head of the source/shared-document selection (reads only the current line, avoiding full-text clones).
     #[must_use]
     pub(super) fn source_cursor_line_and_column(&self) -> (usize, usize) {
         let head = self.document.selection().head.byte_offset;
@@ -257,7 +257,7 @@ impl MarkdownView {
         )
     }
 
-    /// 返回当前选区（单块、跨块或源码）的纯文本快照，供右键菜单与外部工具复用。
+    /// Return the plain-text snapshot of the current selection (single-block, cross-block, or source) for reuse by context menus and external tools.
     #[must_use]
     pub fn selected_text_snapshot(&self, cx: &App) -> Option<String> {
         if let Some(cross) = self.cross_block_selection.as_ref() {
@@ -309,7 +309,7 @@ impl MarkdownView {
         None
     }
 
-    /// 返回当前活跃的可编辑 `Block` 实体（优先表格单元格，其次文档块树）。
+    /// Return the currently active editable `Block` entity (table cells first, then the document block tree).
     #[must_use]
     pub(super) fn active_editable_block(&self, cx: &App) -> Option<Entity<Block>> {
         let _ = cx;

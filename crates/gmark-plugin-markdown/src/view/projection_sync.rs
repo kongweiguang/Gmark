@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `SharedMarkdownDocument` 与 `DocumentTree` / `SourceSurfaceView` 之间的双向同步、折叠可见性与查找高亮投影。
+//! Bidirectional synchronization between `SharedMarkdownDocument` and `DocumentTree` / `SourceSurfaceView`, fold visibility, and find-highlight projection.
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,8 +22,8 @@ use super::projection_runtime::{
     CachedVirtualTableIndex, ProjectionRuntime, VirtualTableIndexEntry,
 };
 
-/// 原子迁移一组标题键在折叠表里的状态：先快照所有旧键值，再统一移除旧/新键并写回，
-/// 避免重复标题序号前移或互换时后标题读到已被前标题删除/覆盖的折叠选择。
+/// Atomically migrate the fold-table state of a group of heading keys: snapshot all old key values first, then uniformly remove old/new keys and write back,
+/// avoiding that when duplicate heading ordinals shift forward or swap, later headings read fold selections already deleted/overwritten by earlier headings.
 fn migrate_heading_collapse_map(
     collapsed: &mut HashMap<String, bool>,
     migrations: &[(String, String)],
@@ -54,7 +54,7 @@ pub(in crate::view) struct TablePresentationKey {
     column_count: usize,
 }
 
-/// 读取表格当前可见文本表头，统一投影计数与展示键的输入。
+/// Read the table currently visible text header, unifying the input for projection counting and display keys.
 fn table_header_cells(table: Option<&TableData>) -> Vec<String> {
     table
         .map(|table| {
@@ -67,7 +67,7 @@ fn table_header_cells(table: Option<&TableData>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// 按实际表头生成键并计数；序号分组与 `table_view_key` 的可见文本输入保持一致。
+/// Generate keys and counts from the actual header; ordinal grouping stays consistent with the visible-text input of `table_view_key`.
 fn push_table_presentation_key(
     record_id: uuid::Uuid,
     table: Option<&TableData>,
@@ -89,7 +89,7 @@ fn push_table_presentation_key(
     );
 }
 
-/// 按当前可见块生成非虚拟表格展示键，键序号按归一化表头签名分别累计。
+/// Generate non-virtual table display keys from currently visible blocks; key ordinals accumulate separately per normalized header signature.
 pub(in crate::view) fn visible_table_presentation_keys(
     visible: &[VisibleBlock],
     cx: &App,
@@ -110,7 +110,7 @@ pub(in crate::view) fn visible_table_presentation_keys(
     keys
 }
 
-/// 递归按投影 DFS 顺序缓存逻辑表格，含当前虚拟窗口外的表。
+/// Recursively cache logical tables in projection DFS order, including tables outside the current virtual window.
 fn collect_prepared_virtual_table_index_entries(
     node: &PreparedBlockNode,
     record_id: uuid::Uuid,
@@ -127,7 +127,7 @@ fn collect_prepared_virtual_table_index_entries(
     );
 }
 
-/// 递归收集表格时保留所属顶层根块类型，供投影替换校验身份迁移。
+/// When recursively collecting tables, keep the owning top-level root block type for identity-migration validation during projection replacement.
 fn collect_prepared_virtual_table_index_entries_for_root(
     node: &PreparedBlockNode,
     record_id: uuid::Uuid,
@@ -159,7 +159,7 @@ fn collect_prepared_virtual_table_index_entries_for_root(
     }
 }
 
-/// 虚拟树按新投影的完整表格索引迁移兼容键，并按稳定身份更新已物化表头。
+/// For virtual trees, migrate compatible keys by the complete table index of the new projection, and update materialized headers by stable identity.
 pub(in crate::view) fn virtual_table_presentation_keys(
     tree: &DocumentTree,
     projection: &PreparedProjection,
@@ -261,9 +261,9 @@ pub(in crate::view) fn virtual_table_presentation_keys(
 }
 
 impl MarkdownView {
-    /// 从当前共享文档强制同步重建投影与块树（初始打开、重载及显式恢复路径）。
+    /// Force synchronous rebuild of projection and block tree from the current shared document (initial open, reload, and explicit recovery paths).
     ///
-    /// 安装阶段按旧实体对齐复用未变块；待恢复输入未备份前冻结权威投影重建。
+    /// During installation, unchanged blocks are reused by old entity alignment; authoritative projection rebuild is frozen until pending-recovery input is backed up.
     pub(super) fn rebuild_projection_from_document(&mut self, cx: &mut Context<Self>) {
         self.projection_runtime.clear_virtual_table_index();
         self.cancel_pending_sticky_header_jump();
@@ -296,7 +296,7 @@ impl MarkdownView {
         self.install_projection_result(projection, None, None, true, cx);
     }
 
-    /// 将进程局部 `MarkdownViewState`（标题/Callout 折叠与表格列宽）同步应用到所有块。
+    /// Synchronously apply the process-local `MarkdownViewState` (heading/Callout folding and table column widths) to all blocks.
     pub(super) fn apply_presentation_state_to_blocks(&mut self, cx: &mut Context<Self>) {
         self.rendered_plan_dirty = true;
         self.visible_render_cache_dirty = true;
@@ -479,8 +479,8 @@ impl MarkdownView {
         }
     }
 
-    /// 批量迁移标题折叠键并更新已物化块；先整体迁移折叠状态再写块，
-    /// 避免重复标题编号前移/互换时后处理标题继承前一个标题的折叠选择。
+    /// Batch-migrate heading fold keys and update materialized blocks; migrate fold state as a whole first, then write blocks,
+    /// avoiding later-processed headings inheriting the fold selection of an earlier heading when duplicate heading ordinals shift forward/swap.
     pub(super) fn apply_heading_key_updates(
         &mut self,
         updates: &[HeadingKeyUpdate],
@@ -507,7 +507,7 @@ impl MarkdownView {
                     block_ref.presentation_collapsed,
                 )
             };
-            // 同一标题身份变更折叠键时沿用自身折叠态；首次获得折叠键的块才读取视图状态。
+            // When the same heading identity changes its fold key, keep its own fold state; only blocks receiving a fold key for the first time read the view state.
             let collapsed = if old_heading {
                 old_collapsed
             } else {
@@ -557,7 +557,7 @@ impl MarkdownView {
         visibility_changed
     }
 
-    /// 同步迁移兼容表格的列宽键；本地标签与进程共享快照使用同一原子映射。
+    /// Synchronously migrate column width keys of compatible tables; the local tab and the process-shared snapshot use the same atomic mapping.
     pub(super) fn migrate_table_column_width_keys(
         &mut self,
         migrations: &[(String, String)],
@@ -574,8 +574,8 @@ impl MarkdownView {
         }
     }
 
-    /// 将旧标题键的折叠选择迁移到新键；先读取快照再统一移除旧/新键最后写回，
-    /// 使重复标题编号前移或互换时每个标题仍保留自身折叠状态。
+    /// Migrate fold selections from old heading keys to new keys; read the snapshot first, then uniformly remove old/new keys, and write back last,
+    /// so each heading keeps its own fold state even when duplicate heading ordinals shift forward or swap.
     fn migrate_collapsed_heading_keys(
         &mut self,
         updates: &[HeadingKeyUpdate],
@@ -587,7 +587,7 @@ impl MarkdownView {
                 if update.old_key.is_empty() || update.old_key == update.new_key {
                     return false;
                 }
-                // 投影安装阶段可能已刷新块键并迁移过折叠状态，避免二次迁移误删新键。
+                // The projection installation phase may already have refreshed block keys and migrated fold state; avoid a second migration mistakenly deleting new keys.
                 if let Some(block) = self
                     .tree
                     .block_entity_by_record_id(uuid::Uuid::from_u128(update.record_id))
@@ -614,8 +614,8 @@ impl MarkdownView {
         }
     }
 
-    /// 未初始化大纲或无法唯一定位缓存项时，仅重算当前已物化标题的折叠键与折叠态；
-    /// 重复标题出现序号仍按当前可见块顺序确定，折叠状态按标题身份迁移而非全量重建。
+    /// When the outline is uninitialized or cache entries cannot be uniquely located, only recompute fold keys and fold states of currently materialized headings;
+    /// duplicate heading occurrence ordinals are still determined by current visible block order, and fold state migrates by heading identity rather than full rebuild.
     pub(super) fn refresh_visible_heading_presentation(&mut self, cx: &mut Context<Self>) -> bool {
         let mut heading_counts: HashMap<(u8, String), usize> = HashMap::new();
         let mut updates = Vec::new();
@@ -652,7 +652,7 @@ impl MarkdownView {
         self.apply_heading_key_updates(&updates, cx)
     }
 
-    /// 返回考虑标题折叠与 Callout 折叠后的当前可见块列表；若用户关闭了 `code_folding` 偏好，则始终展开全部块。
+    /// Return the current visible block list considering heading folding and Callout folding; if the user disabled the `code_folding` preference, all blocks are always expanded.
     #[must_use]
     pub fn visible_blocks_after_folds(&self, cx: &App) -> Vec<VisibleBlock> {
         if !crate::settings::MarkdownEditorSettings::code_folding(cx) {
@@ -682,13 +682,13 @@ impl MarkdownView {
             .collect()
     }
 
-    /// 将块树中发生的编辑提交回 `SharedMarkdownDocument`；普通输入走范围事务，失败保留待恢复输入。
+    /// Commit edits occurring in the block tree back to the `SharedMarkdownDocument`; normal input goes through range transactions, failures preserve pending-recovery input.
     pub(super) fn commit_tree_to_shared_document(&mut self, cx: &mut Context<Self>) {
         self.commit_live_tree_change(cx);
     }
 
-    /// 重新计算查找命中并投影到全部可见 `Block::find_match_ranges` 与内嵌 `SourceSurfaceView`。
-    /// 查找关闭时直接返回，避免为无效高亮物化全文或触发复杂正则计算。
+    /// Recompute find matches and project them onto all visible `Block::find_match_ranges` and the embedded `SourceSurfaceView`.
+    /// Return immediately when find is closed, avoiding whole-document materialization or complex regex computation for ineffective highlighting.
     pub(super) fn recompute_find_highlights(&mut self, cx: &mut Context<Self>) {
         if !self.find_state.visible {
             return;
@@ -706,7 +706,7 @@ impl MarkdownView {
         self.sync_find_highlights_to_surfaces(cx);
     }
 
-    /// 清空全部块（含表格单元格）与源码表面上的查找高亮区间。
+    /// Clear find highlight ranges on all blocks (including table cells) and on the source surface.
     pub(super) fn clear_find_highlights(&mut self, cx: &mut Context<Self>) {
         for visible in self.tree.visible_blocks() {
             visible.entity.update(cx, |block, cx| {
@@ -722,7 +722,7 @@ impl MarkdownView {
         });
     }
 
-    /// 将当前 `find_state` 的命中投影到全部 `Block`（消费 `find_match_bg`/`find_match_active_bg`）和 `SourceSurfaceView`。
+    /// Project the hits of the current `find_state` onto all `Block`s (consuming `find_match_bg`/`find_match_active_bg`) and the `SourceSurfaceView`.
     pub(super) fn sync_find_highlights_to_surfaces(&mut self, cx: &mut Context<Self>) {
         if !self.find_state.visible || self.find_state.matches.is_empty() {
             self.clear_find_highlights(cx);
@@ -766,13 +766,13 @@ impl MarkdownView {
         }
     }
 
-    /// 返回当前视图投影是否允许富文本块树被编辑。
+    /// Return whether the current view projection allows the rich-text block tree to be edited.
     #[must_use]
     pub(super) fn is_rendered_read_only(&self) -> bool {
         self.is_read_only() || self.view_mode.is_read_only_projection()
     }
 
-    /// 依据共享文档目标 `SourceSelection` 经 `source_mapping` 定位目标 Live 块并恢复块内光标/选区。
+    /// Locate the target Live block via `source_mapping` from the shared document target `SourceSelection` and restore the in-block caret/selection.
     pub(super) fn restore_live_selection_from_document(
         &mut self,
         selection: SourceSelection,

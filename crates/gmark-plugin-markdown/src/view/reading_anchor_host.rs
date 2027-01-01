@@ -1,16 +1,16 @@
 // @author kongweiguang
 
-//! 2.5 阅读锚点宿主接线：从真实块几何/源码表面捕获位置，按 `DocumentMutationMap`
-//! 与有限上下文重定位，并在首个稳定布局后恢复滚动。
+//! 2.5 Reading-anchor host wiring: capture position from real block geometry / the source surface, relocate via `DocumentMutationMap`
+//! and bounded context, and restore scrolling after the first stable layout.
 //!
-//! 约束与取舍：
-//! - 渲染列几何来自现有分组行内 `Block::last_bounds`；2.2 虚拟化通过
-//!   `rendered_reading_blocks` / `rendered_reading_row_map` 传入已物化/保活行，
-//!   远端恢复先按稳定块 UUID 定位虚拟行再按块内进度校正，不扫描整棵树；
-//! - 用户滚动/跳转优先：滚动偏移在非本模块写入下发生变化即取消待恢复并改为捕获新位置；
-//! - 锚点偏移使用控制器 `RevisionChanged.mutation` 的 `map_anchor` 逐步映射，缺失或订阅落后时
-//!   退回有界上下文搜索，无法匹配才夹取到有效字符边界；
-//! - 不持有整篇正文；上下文与搜索窗口均有固定字节上限。
+//! Constraints and trade-offs:
+//! - Rendered-column geometry comes from `Block::last_bounds` inside existing grouped rows; 2.2 virtualization passes
+//!   materialized/kept-alive rows via `rendered_reading_blocks` / `rendered_reading_row_map`,
+//!   and remote restoration first locates the virtual row by stable block UUID then corrects by intra-block progress, without scanning the whole tree;
+//! - User scrolling/jumping wins: if the scroll offset changes without this module writing it, pending restore is cancelled and a new position is captured instead;
+//! - Anchor offsets are mapped stepwise with `map_anchor` from the controller's `RevisionChanged.mutation`; when the chain is missing or the subscription lags,
+//!   fall back to bounded context search, and only clamp to a valid character boundary when no match exists;
+//! - Never hold the entire body text; both context and search window have fixed byte caps.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -56,49 +56,49 @@ struct PendingSourceRestore {
     anchor: ReadingAnchor,
     external: bool,
     sync_to_end: bool,
-    /// 跨视图同步（Rendered -> Source）时保留源码列现有横向位置；
-    /// 同侧恢复则显式应用锚点记录的 `horizontal_offset`（包括 `0.0`）。
+    /// Keep the source column's current horizontal position when syncing across views (Rendered -> Source);
+    /// same-surface restoration explicitly applies the anchor's recorded `horizontal_offset` (including `0.0`).
     preserve_horizontal: bool,
 }
 
-/// 每个 `MarkdownView` 私有的阅读状态；会话持久化与进程内重开共享同一锚点语义。
+/// Per-`MarkdownView` reading state; session persistence and in-process reopening share the same anchor semantics.
 #[derive(Default)]
 pub(crate) struct ReadingState {
     subscription: Option<DocumentEventSubscription>,
     subscription_document: Option<DocumentId>,
-    /// 上次轮询时视图已观察到的修订提示；同一修订不重复锁控制器拉取事件。
+    /// Revision hint the view observed at the last poll; the same revision never re-locks the controller to pull events.
     polled_revision_hint: Option<u64>,
     mutations: VecDeque<MutationRecord>,
     rendered: Option<ReadingAnchor>,
     source: Option<ReadingAnchor>,
     pending_rendered: Option<PendingRenderedRestore>,
     pending_source: Option<PendingSourceRestore>,
-    /// 当前 `Block::last_bounds` 对应的渲染列滚动偏移；偏移突变代表用户/外部滚动或跳转。
+    /// Rendered-column scroll offset corresponding to the current `Block::last_bounds`; an abrupt offset change means user/external scrolling or a jump.
     last_layout_offset_y: Option<f32>,
-    /// 最近一次布局观察到的渲染列视口宽度；列宽变化引起的换行重排偏移突变不属于用户滚动。
+    /// Rendered-column viewport width observed at the last layout; offset jumps caused by width-driven rewrapping are not user scrolling.
     last_layout_viewport_width: Option<f32>,
-    /// 远端锚点先按行号定位后，ListState 需要至多两帧测量相邻缓冲行；期间偏移跳变
-    /// 来自程序化定位而非用户滚动，不能取消待恢复锚点。
+    /// After remote anchors first locate by row number, ListState needs up to two frames to measure adjacent buffer rows; offset jumps during that window
+    /// come from programmatic positioning rather than user scrolling and must not cancel the pending anchor restore.
     pending_rendered_scroll_frames: u8,
-    /// 程序化同步源码列后允许布局夹取收敛的帧数，避免把 GPUI 夹取误判为用户滚动引发乒乓。
+    /// Frames allowed for layout clamping to converge after programmatically syncing the source column, avoiding ping-pong from misreading GPUI clamping as user scrolling.
     pending_source_sync_frames: u8,
-    /// 已观察到的外部兼容滚动代次；变化代表用户/外部显式滚动，应取消待恢复。
+    /// Observed external-compat scroll generation; a change means user/external explicit scrolling and should cancel the pending restore.
     last_external_scroll_generation: u64,
-    /// 已观察到的源码表面用户输入滚动代次；变化代表用户主动滚动，立即失效程序化同步宽限帧。
+    /// Observed source-surface user-input scroll generation; a change means active user scrolling and immediately voids the programmatic-sync grace frames.
     last_source_user_scroll_generation: u64,
-    /// 源码表面全局纵向滚动基线（非负像素，跨 >50k 滑动窗口原点连续）。
+    /// Global vertical scroll baseline of the source surface (non-negative pixels, continuous across >50k sliding-window origins).
     last_source_offset_y: Option<f64>,
-    /// 切模式前记录源码表面是否已滚至文档末尾，避免跨模式切换时退化为段顶定位。
+    /// Before switching modes, record whether the source surface is already scrolled to end-of-document, avoiding degradation to segment-top positioning across mode switches.
     source_at_end: bool,
     last_mode: Option<MarkdownViewMode>,
     rendered_entity_cache: Option<(u128, EntityId)>,
     recapture_after_layout: bool,
-    /// 源码表面滚动后需等其完成一帧可见行更新，再捕获锚点，避免旧行号配新偏移。
+    /// After the source surface scrolls, wait for one frame of visible-row updates before capturing the anchor, avoiding pairing stale row numbers with new offsets.
     source_recapture_after_layout: bool,
 }
 
 impl ReadingState {
-    /// 按共享文档身份维护独立事件游标；订阅失败时保留 None，下一次修订变化再重试。
+    /// Maintain an independent event cursor keyed by shared-document identity; keep None on subscription failure and retry on the next revision change.
     fn ensure_subscription(&mut self, document: &super::shared_doc::SharedMarkdownDocument) {
         let document_id = document.document_id();
         if self.subscription.is_some() && self.subscription_document == document_id {
@@ -112,7 +112,7 @@ impl ReadingState {
         }
     }
 
-    /// 只保留单调递增的修订映射，避免重复事件链把同一编辑映射两次。
+    /// Keep only monotonically increasing revision mappings, preventing duplicate event chains from mapping the same edit twice.
     fn record_mutation(&mut self, revision: u64, mutation: DocumentMutationMap) {
         if self
             .mutations
@@ -129,7 +129,7 @@ impl ReadingState {
     }
 }
 
-/// 把会话 DTO 还原为内存锚点；外部输入先经过同一份数值规范化。
+/// Rehydrate a session DTO into an in-memory anchor; external input passes through the same numeric normalization first.
 fn position_from_session(
     position: &WorkspaceSessionReadingPosition,
     revision: u64,
@@ -157,7 +157,7 @@ fn position_from_session(
     anchor
 }
 
-/// 把内存锚点降为会话 DTO；空上下文不写入，减少旧版本会话文件体积。
+/// Reduce an in-memory anchor to a session DTO; empty context is not written, keeping legacy session files smaller.
 fn position_to_session(anchor: &ReadingAnchor) -> WorkspaceSessionReadingPosition {
     let has_context = !anchor.context.is_empty();
     let (code_line, table_row) = match anchor.slice {
@@ -179,7 +179,7 @@ fn position_to_session(anchor: &ReadingAnchor) -> WorkspaceSessionReadingPositio
     }
 }
 
-/// 另一视图表面恢复时复用同一源码位置，但丢弃像素行高差异导致的视口位移。
+/// When restoring onto another view surface, reuse the same source position but drop the viewport displacement caused by pixel line-height differences.
 fn cross_surface_anchor(anchor: &ReadingAnchor) -> ReadingAnchor {
     let mut converted = anchor.clone();
     converted.viewport_offset = 0.0;
@@ -189,7 +189,7 @@ fn cross_surface_anchor(anchor: &ReadingAnchor) -> ReadingAnchor {
 }
 
 impl MarkdownView {
-    /// 建立阅读锚点的独立文档事件订阅；事件只在主线程轮询，不阻塞控制器锁。
+    /// Establish the reading anchor's independent document event subscription; events are only polled on the main thread and never block the controller lock.
     pub(super) fn init_reading_state(&mut self) {
         self.reading.ensure_subscription(&self.document);
     }
@@ -217,7 +217,7 @@ impl MarkdownView {
                 }
             }
             Err(_) => {
-                // 订阅落后意味着事件链出现缺口；停用旧链并等待重订阅，锚点自动退回上下文定位。
+                // Subscription lag means a gap in the event chain; retire the stale chain and wait for resubscription — the anchor automatically falls back to context relocation.
                 self.reading.subscription = None;
                 self.reading.subscription_document = None;
                 self.reading.mutations.clear();
@@ -225,7 +225,7 @@ impl MarkdownView {
         }
     }
 
-    /// 读取文档指定范围的合法 UTF-8 文本窗口（最多向两侧各扩 3 字节以落到字符边界）。
+    /// Read a valid UTF-8 text window for the given document range (expanded up to 3 bytes on each side to land on character boundaries).
     fn read_document_window(&self, start: u64, end: u64) -> Option<(String, u64, u64)> {
         let document_len = self.document.len();
         let start = start.min(document_len);
@@ -266,7 +266,7 @@ impl MarkdownView {
         anchor.context_anchor_offset = context_anchor_offset;
     }
 
-    /// 按控制器连续 `DocumentMutationMap` 链映射源码锚点；链缺失或外部修改走上下文定位。
+    /// Map the source anchor along the controller's continuous `DocumentMutationMap` chain; a missing chain or external edit goes through context relocation.
     fn map_anchor_for_current_revision(
         &self,
         anchor: &mut ReadingAnchor,
@@ -307,7 +307,7 @@ impl MarkdownView {
         true
     }
 
-    /// 无可用变更链时，在旧位置附近的有限窗口内匹配上下文；失败则夹取到有效字符边界。
+    /// Without a usable mutation chain, match the context in a bounded window near the old position; on failure, clamp to a valid character boundary.
     fn relocate_anchor_externally(
         &self,
         anchor: &mut ReadingAnchor,
@@ -336,14 +336,14 @@ impl MarkdownView {
         anchor.source_offset = outcome.offset;
         anchor.revision = current_revision;
         if !outcome.matched_context {
-            // 上下文未命中说明旧块归属无法证明；清掉稳定块身份，改用新源码行重新绑定。
+            // A missed context match proves nothing about the old block's ownership; drop the stable block identity and rebind via the new source line.
             anchor.block_id = None;
         }
         self.refresh_anchor_context(anchor);
         true
     }
 
-    /// 从现有分组行几何中选出视口顶部的实际块；边界缺失说明布局尚未就绪。
+    /// Pick the actual block at the viewport top from existing grouped-row geometry; missing bounds mean layout is not ready yet.
     fn rendered_anchor_block<'a>(
         &self,
         visible_blocks: &'a [VisibleBlock],
@@ -373,7 +373,7 @@ impl MarkdownView {
             chosen = Some((probe, bounds));
         }
         if chosen.is_none() {
-            // 视口顶部落在行间空白时取下一可见行；只探测有限邻居，避免大文档逐块扫描。
+            // When the viewport top lands in inter-row whitespace, take the next visible row; probe only a bounded neighborhood instead of scanning every block in large documents.
             for index in probe..visible_blocks.len().min(probe.saturating_add(8)) {
                 if let Some(bounds) = bounds_at(index)
                     && f32::from(bounds.bottom()) > viewport_top
@@ -397,7 +397,7 @@ impl MarkdownView {
         Some((&visible_blocks[index].entity, bounds))
     }
 
-    /// 从当前渲染列几何捕获阅读锚点（只读，供渲染钩子与序列化共用）。
+    /// Capture the reading anchor from current rendered-column geometry (read-only, shared by render hooks and serialization).
     pub(super) fn capture_rendered_reading_anchor(
         &self,
         visible_blocks: &[VisibleBlock],
@@ -407,7 +407,7 @@ impl MarkdownView {
             .map(|(anchor, _)| anchor)
     }
 
-    /// 同时返回实体身份，供调用方写入 O(1) 的稳定块到实体缓存，避免每次滚动后整树扫描。
+    /// Also return the entity identity so callers can populate the O(1) stable-block-to-entity cache, avoiding a whole-tree scan after every scroll.
     fn capture_rendered_anchor_with_entity(
         &self,
         visible_blocks: &[VisibleBlock],
@@ -520,7 +520,7 @@ impl MarkdownView {
         self.capture_rendered_anchor_with_entity(&visible_blocks, cx)
     }
 
-    /// 源码行列高与 `SourceSurfaceView` 渲染使用同一主题计算，恢复像素偏移才能对齐行顶。
+    /// Source line/row heights use the same theme computation as `SourceSurfaceView` rendering, so restored pixel offsets align with row tops.
     fn source_row_height_px(&self, cx: &App) -> f32 {
         cx.try_global::<ThemeManager>()
             .map(|manager| {

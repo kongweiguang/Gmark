@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 将连续同链接片段直接序列化为 Markdown 文本，跳过偏移表分配以降低保存和大表序列化开销。
+/// Serialize consecutive linked segments directly into Markdown text, skipping the offset table allocation to reduce storage and large table serialization overhead.
 pub(super) fn serialize_fragment_run_markdown_into(
     fragments: &[InlineFragment],
     output: &mut String,
@@ -303,7 +303,7 @@ impl InlineTextTree {
 
             // Typing at a delimited-fragment, autolink, or inline-image boundary
             // should produce plain text, not extend the span past its visible
-            // boundary (e.g. typing ` 你好` after `https://a.com` or a linked badge).
+            // boundary (e.g. typing CJK text after `https://a.com` or a linked badge).
             let blocks_boundary_inherit = fragment.style.code
                 || fragment.style.strikethrough
                 || matches!(fragment.link, Some(InlineLink::Autolink { .. }))
@@ -374,10 +374,11 @@ impl InlineTextTree {
         self.toggle_style(range, StyleFlag::Code)
     }
 
-    /// 以调用方统一决定的目标状态设置样式，用于跨块原子格式化。
+    /// It uses a target state configuration format determined by the caller, which is used for cross-block atomic formatting.
     ///
-    /// 跨块命令必须先检查所有片段，再一次性选择添加或移除；若逐块调用 toggle，
-    /// 混合样式选区会在不同块上得到相反结果。
+    /// The cross-block command must first check all segments before selecting to add or remove
+    /// elements. If the toggle function is called block by block, the blending style of the
+    /// selection will result in opposite effects on different blocks.
     pub fn set_text_style(&mut self, range: Range<usize>, flag: StyleFlag, enabled: bool) -> bool {
         if range.is_empty() {
             return false;
@@ -407,7 +408,7 @@ impl InlineTextTree {
         true
     }
 
-    /// 清除选区内的文字样式，但保留链接、脚注与数学语义，避免“清除格式”破坏内容关系。
+    /// Clear the text styles within the selection, but retain links, footnotes, and mathematical semantics. This prevents "formatting cleanup" from disrupting the relationships between the content elements.
     pub fn clear_text_formatting(&mut self, range: Range<usize>) -> bool {
         if range.is_empty() {
             return false;

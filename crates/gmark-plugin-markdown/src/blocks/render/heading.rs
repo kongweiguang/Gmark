@@ -4,9 +4,9 @@ use super::*;
 use crate::blocks::HeadingListMarker;
 use crate::blocks::runtime::ListIndentMarker;
 
-/// 标题折叠按钮的点击热区；20px 提供舒适命中面积，图标本身保持 12px 克制视觉。
+/// The click area for the fold button; a height of 20px provides comfortable hit area, while the icon itself remains at 12px to avoid visual clutter.
 const FOLD_BUTTON_SIZE: f32 = 20.0;
-/// 标题折叠槽位于内容列左侧 gutter：`capsule.right + 2px <= fold.left` 且 `fold.right + 2px <= title.left`。
+/// The fold of the heading is located on the left side of the content column, in the gutter: `capsule.right + 2px <= fold.left` and `fold.right + 2px <= title.left`.
 const HEADING_FOLD_SLOT_SIZE: f32 = 20.0;
 const HEADING_FOLD_GUTTER_OFFSET: f32 = 24.0;
 
@@ -17,7 +17,7 @@ pub(super) struct HeadingListRenderSpec {
     pub(super) marker: HeadingListMarker,
 }
 
-/// 解析后的标题排版与首行度量；普通标题、列表项标题与 slash 胶囊共同消费。
+/// The formatted heading after parsing includes the first-line measurement; regular headings, list item headings, and slash capsules are all consumed together.
 struct HeadingTypography {
     text_color: Hsla,
     text_size: f32,
@@ -31,15 +31,17 @@ struct HeadingTypography {
     marker_color: Hsla,
 }
 
-/// 标题首行相对块根的纵向度量（含块内边距外的顶部外边距与行高），
-/// 供 `slash_command/render.rs` 对齐 `H2 :::` 胶囊与折叠按钮、正文首行中心。
+/// The vertical measurement of the first line of the heading relative to the block root (including
+/// the top margin outside the inner margin and the row height), used to align
+/// `slash_command/render.rs` with `H2 :::` capsules and fold buttons, as well as centering the
+/// first line of the text.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HeadingFirstLineMetrics {
     pub(crate) margin_top: f32,
     pub(crate) line_height_px: f32,
 }
 
-/// 解析任意标题块的首行度量；非标题返回 `None`。
+/// Parse the metrics of the first line of any heading block; for non-headings, return `None`.
 pub(crate) fn heading_first_line_metrics(
     block: &Block,
     theme: &Theme,
@@ -151,8 +153,10 @@ impl Block {
         )
     }
 
-    /// 标题排版与首行度量唯一解析器：H1–H6 字号 / 字重 / 字体族 / 行高 / 上下留白 /
-    /// 底线开关以及列表项标题的紧凑节奏均在此集中决定。
+    /// The layout of headings and the metrics for the first line are determined solely by the
+    /// parser. The font sizes, font weights, font families, row heights, margins, bottom line
+    /// settings, as well as the compact rhythm of list item headings, are all decided in this
+    /// section.
     fn resolve_heading_typography(
         &self,
         level: u8,
@@ -175,7 +179,7 @@ impl Block {
         let font_spec = gmark_ui::text::resolve_gpui_font_stack(
             ms_typo.heading_font_family.as_deref().unwrap_or(""),
         );
-        // 顶层第一块为标题时 margin_top 归零，消除文档顶部多余空白；其余保持 H1/H2 充沛段前留白。
+        // When the first block at the top level is a heading, the margin_top is reset to zero, eliminating any extra blank space at the top of the document. For the rest of the elements, keep the same amount of whitespace before each H1/H2 section.
         let is_first_top_level_block = self.render_depth == 0
             && self.structural_sibling_index == 0
             && self.callout_depth == 0
@@ -187,7 +191,7 @@ impl Block {
             _ => 0.0,
         };
         let base_margin_top = token.margin_top + top_boost;
-        // 列表项标题沿用紧凑节奏，避免列表项之间被章节留白割裂。
+        // The heading of each list item should follow a compact rhythm, to avoid being separated by the white space between chapters.
         let (margin_top, margin_bottom) = if compact_list_heading {
             let margin_top = token.margin_top.min(12.0);
             (
@@ -222,8 +226,10 @@ impl Block {
         }
     }
 
-    /// 渲染标题列表项的有序 / 无序标记列：有序标记按标题字号缩放并右对齐，
-    /// 行高与标题首行一致以保持基线一致；无序标记按标题字号温和缩放。
+    /// The column for ordered/unordered markers of the render heading list items: Ordered markers
+    /// are scaled according to the heading font size and aligned to the right. The row height is
+    /// consistent with the first line of the heading to maintain baseline consistency. Unordered
+    /// markers are scaled more gently according to the heading font size.
     fn render_heading_list_marker(
         &self,
         level: u8,
@@ -278,8 +284,10 @@ impl Block {
         }
     }
 
-    /// 统一标题渲染：解析一次排版度量后，在同一内容列内的共享定位标题行挂载折叠槽、
-    /// 标记列与标题列，确保所有标题变体的 gutter 坐标与垂直中心零漂移。
+    /// Unified heading rendering: After parsing the layout metrics once, mount the fold slots,
+    /// marker columns, and heading columns within the same content column for shared heading lines.
+    /// This ensures that the gutter coordinates of all heading variants are zero drift-free in
+    /// terms of vertical center.
     fn render_heading_surface(
         &mut self,
         focused_base: Stateful<Div>,
@@ -397,8 +405,10 @@ impl Block {
         };
 
         let ms_typo = &theme.markdown_style.typography;
-        // 只要标题设置了主字体族（无论单字体还是多字体），都必须合并用户编辑器字体及其回退链；
-        // 否则 GPUI/DirectWrite 只会按标题主字体匹配，吞掉外层编辑器的 CJK 回退链。
+        // As long as the heading is set with a primary font family (whether it's a single font or
+        // multiple fonts), it is necessary to merge the user editor's font and its fallback chain.
+        // Otherwise, GPUI/DirectWrite will only match the heading's primary font, ignoring the CJK
+        // fallback chain of the outer editor.
         let heading_fallbacks = if typography.font_spec.family.is_some() {
             let editor_font_spec = resolve_heading_editor_font_spec(theme, cx);
             merge_heading_font_fallbacks(
@@ -433,7 +443,7 @@ impl Block {
             .into_any_element()
     }
 
-    /// 渲染普通标题块（`BlockKind::Heading`）。
+    /// Render the ordinary heading block (`BlockKind::Heading`).
     pub(super) fn render_heading_content(
         &mut self,
         focused_base: Stateful<Div>,
@@ -456,7 +466,7 @@ impl Block {
         )
     }
 
-    /// 渲染列表项首行标题（`BlockKind::HeadingListItem`），与普通标题共用同一内层行。
+    /// The first line heading of the render list item (`BlockKind::HeadingListItem`), shares the same inner row with regular headings.
     pub(super) fn render_heading_list_item_content(
         &mut self,
         focused_base: Stateful<Div>,
@@ -484,7 +494,7 @@ impl Block {
     }
 }
 
-/// 解析供标题合并的用户编辑器字体规格（复用统一入口，非空但无法解析时仍回落主题正文字体）。
+/// Parsing the font specifications of the user editor used for merging headings (reusing a unified entry; if it is not empty but still cannot be parsed, then falling back to the theme's text font).
 fn resolve_heading_editor_font_spec(theme: &Theme, cx: &App) -> gmark_ui::text::ResolvedGpuiFont {
     let effective = crate::settings::MarkdownEditorSettings::effective_editor_font_raw(theme, cx);
     let spec = gmark_ui::text::resolve_gpui_font_stack(&effective);
@@ -501,8 +511,10 @@ fn resolve_heading_editor_font_spec(theme: &Theme, cx: &App) -> gmark_ui::text::
     )
 }
 
-/// 在标题样式包自身的回退链后追加用户编辑器主字体与回退链（去重且排除标题主字体），
-/// 确保单字体与多字体标题都不会覆盖用户的 CJK 回退字体；仅合并结果为空时返回 `None`。
+/// After adding the user editor's main font and the fallback chain (deduplicate and excluding the
+/// heading's main font) to the fallback chain of the heading style package itself, ensure that
+/// single- and multi-font headings will not overwrite the user's CJK fallback font. Only return
+/// `None` when the merge result is empty.
 fn merge_heading_font_fallbacks(
     heading_primary: Option<&str>,
     heading_fallbacks: Option<&FontFallbacks>,

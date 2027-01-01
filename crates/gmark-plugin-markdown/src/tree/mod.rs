@@ -55,25 +55,25 @@ impl VisibleTreeSnapshot {
 pub struct DocumentTree {
     roots: Vec<Entity<Block>>,
     snapshot: VisibleTreeSnapshot,
-    /// 根块级 Markdown 缓存；普通输入只重建所属根块，结构事务才全量重建。
+    /// Root-block-level Markdown cache; ordinary input rebuilds only the owning root block, while structural transactions rebuild everything.
     root_markdown_cache: Vec<RootMarkdownCache>,
-    /// 顶层根块在权威快照中的源码归属，用于范围事务校验与提交后原地重定位。
+    /// Source attribution of top-level root blocks in the authoritative snapshot, used for range-transaction validation and in-place relocation after commit.
     live_root_bindings: Vec<live_range::LiveRootBaseline>,
-    /// 源码归属对应的基础修订号。
+    /// Base revision number corresponding to the source attribution.
     live_baseline_revision: Option<u64>,
-    /// 元数据是否在最近一次基线安装后重建过，用于结构命令后一次性定位受影响根块。
+    /// Whether metadata was rebuilt after the most recent baseline installation, used to locate affected root blocks once after a structural command.
     live_metadata_rebuilt: bool,
-    /// 根块长度增量的 Fenwick 树：普通输入只更新所属根块 O(log N)，不扫描后续全部根。
+    /// Fenwick tree of root block length deltas: ordinary input updates only the owning root block in O(log N) without scanning all subsequent roots.
     live_root_deltas: Vec<i64>,
-    /// 结构/根序列重建代次；仅可见实体顺序真正变化时递增，供视图缓存 O(1) 比较。
+    /// Structure/root-sequence rebuild generation; increments only when the visible entity order truly changes, so view caches can compare in O(1).
     structure_generation: u64,
-    /// 上次重建后的可见实体顺序哈希；用于避免仅正文修改却刷新整树可见缓存。
+    /// Hash of the visible entity order after the last rebuild; avoids invalidating the whole-tree visible cache for text-only edits.
     structure_hash: u64,
-    /// 虚拟模式下的逻辑投影与有限窗口物化映射；`None` 保持原有全量实体行为。
+    /// Logical projection and bounded-window materialization mapping in virtual mode; `None` keeps the original full-entity behavior.
     virtual_state: Option<VirtualTreeState>,
 }
 
-/// 根块轻量元数据缓存；不再常驻逐行 Markdown 副本，序列化仅针对受影响的根块或显式整文回退。
+/// Lightweight root block metadata cache; no longer keeps a resident line-by-line Markdown copy, and serialization targets only affected root blocks or an explicit whole-document fallback.
 pub(crate) struct RootMarkdownCache {
     is_empty_paragraph: bool,
     is_list_item: bool,
@@ -84,7 +84,7 @@ pub(crate) struct RootMarkdownCache {
 }
 
 impl DocumentTree {
-    /// 新树从空快照与空根块缓存开始，避免身份跨文档复用。
+    /// A new tree starts from an empty snapshot and empty root block cache so identities are never reused across documents.
     pub fn new(roots: Vec<Entity<Block>>) -> Self {
         Self {
             roots,
@@ -100,7 +100,7 @@ impl DocumentTree {
         }
     }
 
-    /// 当前可见快照的结构代次；可见实体顺序真实变化时递增，供视图缓存 O(1) 比较。
+    /// Structure generation of the current visible snapshot; increments when the visible entity order truly changes, so view caches can compare in O(1).
     pub fn structure_generation(&self) -> u64 {
         self.structure_generation
     }
@@ -109,12 +109,12 @@ impl DocumentTree {
         &self.roots
     }
 
-    /// 返回逻辑根数；虚拟模式下包含尚未物化的离屏根，普通模式等于实体数。
+    /// Returns the logical root count; virtual mode includes off-screen roots not yet materialized, while normal mode equals the entity count.
     pub fn root_count(&self) -> usize {
         self.virtual_logical_root_count()
     }
 
-    /// 返回逻辑根总数，供虚拟列表与外部窗口计算使用。
+    /// Returns the total logical root count for virtual list and external window calculations.
     pub fn logical_root_count(&self) -> usize {
         self.virtual_logical_root_count()
     }
@@ -136,8 +136,8 @@ impl DocumentTree {
             .map(|visible| visible.entity.clone())
     }
 
-    /// 2.1-2.5 稳定块身份契约：`BlockRecord.id` 是语义块 UUID，跨实体复用保持；
-    /// `EntityId` 是 GPUI 实体生命周期身份。二者均在实体复用更新时保持，禁止用根序号或内容哈希替代。
+    /// 2.1-2.5 stable block identity contract: `BlockRecord.id` is the semantic block UUID and is preserved across entity reuse;
+    /// `EntityId` is the GPUI entity lifecycle identity. Both are preserved on entity-reuse updates; replacing them with root ordinals or content hashes is forbidden.
     pub fn stable_block_record_id(&self, entity_id: EntityId) -> Option<uuid::Uuid> {
         self.snapshot
             .stable_record_id_by_entity
@@ -145,7 +145,7 @@ impl DocumentTree {
             .copied()
     }
 
-    /// 按稳定块 UUID 直接反查当前可见实体，供阅读锚点/资源映射/排版缓存键 O(1) 重绑定。
+    /// Reverse-lookup of the current visible entity by stable block UUID, for O(1) re-binding of reading anchors, resource mappings, and layout cache keys.
     pub fn block_entity_by_record_id(&self, record_id: uuid::Uuid) -> Option<Entity<Block>> {
         let entity_id = self.snapshot.entity_by_stable_record_id.get(&record_id)?;
         self.block_entity_by_id(*entity_id)
@@ -166,7 +166,7 @@ impl DocumentTree {
         }
     }
 
-    /// 根序列替换后同步重建可见快照与根块元数据；旧源码归属立即失效，等待投影安装新基线。
+    /// After the root sequence is replaced, synchronously rebuild the visible snapshot and root block metadata; old source attribution is invalidated immediately until the projection installs a new baseline.
     pub fn replace_roots(&mut self, roots: Vec<Entity<Block>>, cx: &mut App) {
         self.roots = roots;
         self.virtual_state = None;

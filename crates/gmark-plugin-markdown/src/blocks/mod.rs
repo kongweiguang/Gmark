@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 纯 Markdown 语义块内核：块模型、渲染、交互、IME、Slash 菜单与选中浮动栏。
+//! Pure Markdown semantic block kernel: block model, render, interaction, IME, Slash menu, and floating toolbar for selection.
 
 pub mod editing_command;
 pub mod element;
@@ -35,7 +35,7 @@ pub use runtime::*;
 pub use slash_command::*;
 pub use state::*;
 
-/// 统一关闭块操作菜单、表格行/列 `⋯` 菜单与 Callout 变体选择器；若任一菜单已打开则返回 `true`。
+/// Close the Block Operation Menu, Table Row/Column `⋯` Menu, and Callout Variant Selector simultaneously. If either menu is already open, return `true`.
 pub fn dismiss_all_transient_block_menus(cx: &mut gpui::App) -> bool {
     let closed_block = slash_command::BlockActionMenuStore::close_menu(cx);
     let closed_table = render::TableUiOverlayStore::close_all(cx);

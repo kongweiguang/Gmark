@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 块级渲染辅助元素。
+//! Block-level render helper elements.
 
 pub mod link_follow_cursor;
 

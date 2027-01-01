@@ -7,9 +7,9 @@ use super::super::pointer_selection::PointerSelectionSession;
 use super::*;
 use crate::blocks::BlockImeInteraction;
 
-/// 未聚焦块双击防抖窗口（毫秒）：首击展开行内标记导致 X 偏移时，复用首击稳定字节偏移。
+/// Inline inline marking double-click debounce window (milliseconds): When the first click expands the inline marking, causing an X offset, the first click is reused to stabilize the byte offset.
 const UNFOCUSED_DOUBLE_CLICK_MAX_MS: u128 = 400;
-/// 未聚焦块双击允许的最大指针抖动距离（像素）。
+/// The maximum pointer jitter distance (in pixels) allowed when double-clicking on unfocused blocks.
 const UNFOCUSED_DOUBLE_CLICK_MAX_DISTANCE_PX: f32 = 4.0;
 
 impl Block {
@@ -44,7 +44,7 @@ impl Block {
         );
     }
 
-    /// 当双击在 400ms 且 ≤ 4px 内紧随未聚焦首击到达时，返回首击稳定的 `clean_byte_offset`。
+    /// When a double click occurs within 400ms and ≤ 4px after the first unfocused click, it returns to the stable `clean_byte_offset` state of the first click.
     fn take_matching_unfocused_click_clean_offset(
         &mut self,
         event: &MouseDownEvent,
@@ -162,8 +162,10 @@ impl Block {
         true
     }
 
-    /// 右键由真实命中的块/单元格解析 clean 偏移并上送视图；表格容器让空白冒泡，
-    /// 避免把整张表格误当可写目标或在焦点外回退到其它块。
+    /// Right-click on the block/table cell that was actually hit, then select "Clean" to adjust the
+    /// offset and send the information to the view. The table container will make the blank areas
+    /// visible, preventing the entire table from being mistaken for a writable target or being
+    /// moved out of focus to other blocks.
     pub fn on_context_menu_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -196,8 +198,10 @@ impl Block {
         if crate::blocks::dismiss_all_transient_block_menus(cx) {
             cx.refresh_windows();
         }
-        // 原生表格容器包裹着独立的单元格编辑器；容器不得重复处理从单元格冒泡的点击，
-        // 否则会在单元格请求聚焦后立即把焦点抢回表格块。
+        // The native table container wraps around independent table cell editors. The container
+        // should not repeatedly handle clicks that originate from the table cells. Otherwise, the
+        // focus will be reclaimed by the table block immediately after the table cell requests
+        // focus.
         if self.kind() == BlockKind::Table && self.table_runtime.is_some() {
             self.is_selecting = false;
             self.pointer_selection = None;
@@ -301,10 +305,11 @@ impl Block {
         }
     }
 
-    /// 代码切片命中：用切片同帧几何把窗口坐标还原为完整正文偏移，再复用正常聚焦/选区路径。
+    /// Code slicing hit: Use the same-frame geometry to restore the window coordinates to the full text offset, and then reuse the normal focus/selection path.
     ///
-    /// 编辑态巨型代码仍保持切片；光标、IME 与选区始终使用全局字节坐标，
-    /// 当前切片只负责把全局范围投影到本段窗口。
+    /// In the editing mode, the giant code still maintains its sliced structure; the caret, IME,
+    /// and selection always use global byte coordinates. The current slice is only responsible for
+    /// projecting the global range into this section of the window.
     pub fn on_virtual_code_slice_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -330,8 +335,10 @@ impl Block {
         }
     }
 
-    /// 切片内拖拽选区：指针所在切片把坐标还原为全局字节偏移后复用同一选区状态机，
-    /// 跨切片拖拽也能连续扩展并保持完整正文偏移。
+    /// Drag the selection within a slice: After the coordinates of the slice where the pointer is
+    /// located are restored to the global byte offset, the same selection state machine is reused.
+    /// Drag across slices also allows for continuous expansion while maintaining the integrity of
+    /// the text offset.
     pub fn on_virtual_code_slice_mouse_move(
         &mut self,
         event: &MouseMoveEvent,
@@ -356,7 +363,7 @@ impl Block {
         cx.notify();
     }
 
-    /// 结束切片指针拖拽；释放或跨出切片时清除会话并仅请求重绘。
+    /// End the slice pointer drag; clear the session when releasing or stepping out of the slice, and only request a repaint.
     pub fn finish_virtual_code_slice_selection(&mut self, cx: &mut Context<Self>) {
         if !self.is_selecting && self.pointer_selection.is_none() {
             return;
@@ -366,7 +373,7 @@ impl Block {
         cx.notify();
     }
 
-    /// 只读选择沿用文字粒度；原生表格容器必须让独立 cell 保持焦点，不能冒泡后抢回空父块。
+    /// The read-only selection continues to use the same text granularity; the native table container must ensure that individual cells retain their focus, and cannot reclaimed the empty parent block after bubbling.
     pub fn on_read_only_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -422,8 +429,10 @@ impl Block {
         }
     }
 
-    /// 右键命中链接判定：普通文本复用既有排版几何命中；未聚焦的混合行内视觉块按同帧
-    /// 片段边界核对，只有指针确实落在链接片段内且解析目标非空时返回与 Ctrl+单击一致的目标。
+    /// Right-click to determine link matching: Ordinary text uses existing layout geometry for
+    /// matching; inline visual blocks that are not focused are checked against the boundary of the
+    /// same frame. Only when the pointer indeed lands within the link segment and the target is not
+    /// empty, will the result be consistent with what happens when pressing Ctrl+Click.
     pub fn context_link_hit_at(
         &self,
         position: Point<Pixels>,
@@ -454,9 +463,12 @@ impl Block {
         (!link.open_target.trim().is_empty()).then_some(link)
     }
 
-    /// 判断指针是否落在给定 clean 选区的可视高亮几何内。
-    /// 右键命中偏移落在选区 start/end 时仅凭字节偏移无法区分选区内与边缘外，
-    /// 必须复用真实排版/混合片段/HTML 流几何复核，避免边缘外右键误保留选区导致粘贴覆盖。
+    /// Determine whether the pointer falls within the visible highlight geometry of the given clean
+    /// selection. When the right-click offset lies within the start/end of the selection, it is
+    /// impossible to distinguish between the inside of the selection and the outside based solely
+    /// on the byte offset. It is necessary to recheck the real layout/mixed segments/HTML stream
+    /// geometry to avoid accidentally retaining the selection outside the edge due to
+    /// right-clicking, which could lead to paste overwriting.
     pub fn pointer_in_clean_selection(
         &self,
         position: Point<Pixels>,

@@ -1,55 +1,55 @@
 // @author kongweiguang
 
-//! 2.5 阅读锚点纯逻辑：源码坐标、上下文定位与视口滚动换算。
+//! 2.5 Reading-anchor pure logic: source coordinates, context relocation, and viewport scroll conversion.
 //!
-//! 本模块不依赖 GPUI 或文档后端，便于单独用 `rustc --test` 验证边界条件；
-//! 宿主接线负责从真实布局读取几何、消费 `DocumentMutationMap` 并写入滚动句柄。
-//! 上下文片段始终有界且在 UTF-8 字符边界裁剪，外部修改后只在宿主提供的有限窗口内定位，
-//! 找不到时夹取到有效位置，绝不把旧坐标直接写入新内容。
+//! This module depends on neither GPUI nor any document backend, so boundary conditions can be verified standalone with `rustc --test`;
+//! host wiring is responsible for reading geometry from the real layout, consuming `DocumentMutationMap`, and writing scroll handles.
+//! Context fragments are always bounded and clipped at UTF-8 character boundaries; after external edits, relocation only searches the bounded window provided by the host,
+//! and falls back to clamping at a valid position when no match is found — stale coordinates are never written directly into new content.
 
-/// 持久化/内存上下文片段的硬上限，避免滚动锚点持有大段正文。
+/// Hard cap for persisted/in-memory context fragments, preventing scroll anchors from holding large spans of body text.
 pub(crate) const MAX_CONTEXT_BYTES: usize = 192;
-/// 上下文锚点之前保留的字节数，用于区分相邻相似段落。
+/// Number of context bytes kept before the anchor, used to distinguish adjacent similar paragraphs.
 pub(crate) const CONTEXT_BEFORE_BYTES: usize = 64;
-/// 外部修改后有限上下文搜索的单侧窗口预算（字节）。
+/// One-sided window budget (bytes) for bounded context search after external edits.
 pub(crate) const RELOCATE_BUDGET_BYTES: u64 = 256 * 1024;
-/// 上下文太短时命中概率过高，不用于外部重定位。
+/// Context that is too short matches too often, so it is not used for external relocation.
 const MIN_RELOCATE_CONTEXT_BYTES: usize = 4;
 
-/// 虚拟切片身份：代码硬行或表格视觉行（0 为表头）；用于跨切片/重开恢复精确位置。
+/// Virtual-slice identity: a hard code line or a table visual row (0 is the header); used to restore the exact position across slices/reopens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReadingSlice {
     CodeLine(u32),
     TableRow(u32),
 }
 
-/// 单视图表面的阅读锚点；所有坐标均以当前规范化 LF 源码和字节偏移表达。
+/// Reading anchor for a single view surface; all coordinates are expressed in the current normalized LF source as byte offsets.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ReadingAnchor {
-    /// 阅读点所在硬行起点的源码 UTF-8 字节偏移。
+    /// Source UTF-8 byte offset of the start of the hard line containing the reading point.
     pub(crate) source_offset: u64,
-    /// 稳定块身份（`BlockRecord.id`）；重新解析后通常无法匹配，仅依赖上下文与偏移。
+    /// Stable block identity (`BlockRecord.id`); usually unmatchable after a reparse, so relocation relies on context plus offset.
     pub(crate) block_id: Option<u128>,
-    /// 块内相对源码字节偏移。
+    /// Source byte offset relative to the block.
     pub(crate) block_offset: u64,
-    /// 阅读点在块几何内的纵向比例（0..=1），抵抗图片/公式/宽度重排。
+    /// Vertical fraction (0..=1) of the reading point within the block geometry, resilient to image/formula/width reflow.
     pub(crate) block_progress: f32,
-    /// 阅读点相对视口顶部的像素位移。
+    /// Pixel displacement of the reading point relative to the viewport top.
     pub(crate) viewport_offset: f32,
-    /// 捕获时的文档修订号。
+    /// Document revision at capture time.
     pub(crate) revision: u64,
-    /// 有界上下文片段，用于无变更链的外部重定位。
+    /// Bounded context fragment for external relocation when no mutation chain exists.
     pub(crate) context: String,
-    /// 锚点在 `context` 内的字节偏移。
+    /// Byte offset of the anchor within `context`.
     pub(crate) context_anchor_offset: u16,
-    /// 源码表面的水平滚动偏移（像素或分页字节窗口起点）。
+    /// Horizontal scroll offset of the source surface (pixels or the start of the paged byte window).
     pub(crate) horizontal_offset: f32,
-    /// 巨型代码/表格切片锚点；`block_progress` 此时表示该行/行内比例。
+    /// Anchor inside a giant code/table slice; `block_progress` then means that line / intra-line fraction.
     pub(crate) slice: Option<ReadingSlice>,
 }
 
 impl ReadingAnchor {
-    /// 规范化外部输入：清除非有限浮点并夹取块内进度，避免坏数据驱动异常滚动。
+    /// Normalize external input: drop non-finite floats and clamp in-block progress, preventing bad data from driving erratic scrolling.
     pub(crate) fn sanitize(&mut self) {
         self.block_progress = if self.block_progress.is_finite() {
             self.block_progress.clamp(0.0, 1.0)
@@ -69,14 +69,14 @@ impl ReadingAnchor {
     }
 }
 
-/// 有限上下文定位结果；`matched_context` 区分精确命中与夹取回退。
+/// Bounded-context relocation result; `matched_context` distinguishes an exact hit from a clamped fallback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RelocationOutcome {
     pub(crate) offset: u64,
     pub(crate) matched_context: bool,
 }
 
-/// 取得不超过 `offset` 的最近 UTF-8 字符边界。
+/// Nearest UTF-8 character boundary at or before `offset`.
 pub(crate) fn floor_char_boundary(text: &str, offset: usize) -> usize {
     let mut offset = offset.min(text.len());
     while offset > 0 && !text.is_char_boundary(offset) {
@@ -85,7 +85,7 @@ pub(crate) fn floor_char_boundary(text: &str, offset: usize) -> usize {
     offset
 }
 
-/// 取得不小于 `offset` 的最近 UTF-8 字符边界。
+/// Nearest UTF-8 character boundary at or after `offset`.
 pub(crate) fn ceil_char_boundary(text: &str, offset: usize) -> usize {
     let mut offset = offset.min(text.len());
     while offset < text.len() && !text.is_char_boundary(offset) {
@@ -94,8 +94,8 @@ pub(crate) fn ceil_char_boundary(text: &str, offset: usize) -> usize {
     offset
 }
 
-/// 从正文切片中截取锚点附近的有界上下文，并返回锚点在片段内的偏移。
-/// 前后扩展都在字符边界截断，防止多字节字符被切断或上下文超过上限。
+/// Extract a bounded context fragment around the anchor from a body slice, returning the anchor's offset within the fragment.
+/// Both directions are extended and truncated at character boundaries, preventing multibyte characters from being split or the context exceeding the cap.
 pub(crate) fn capture_context(text: &str, offset: usize) -> (String, u16) {
     let offset = floor_char_boundary(text, offset);
     let mut before_start = offset.saturating_sub(CONTEXT_BEFORE_BYTES);
@@ -110,8 +110,8 @@ pub(crate) fn capture_context(text: &str, offset: usize) -> (String, u16) {
     (context, anchor_in_context)
 }
 
-/// 在宿主读取的有限窗口内搜索上下文并重定位；多处命中取离旧偏移最近者。
-/// 上下文缺失、过短或未命中时夹取到窗口内有效字符边界，避免越界或猜测。
+/// Search the context within the bounded host-read window and relocate; on multiple hits, pick the one nearest the old offset.
+/// When the context is missing, too short, or unmatched, clamp to a valid character boundary within the window — never go out of range or guess.
 pub(crate) fn relocate_reading_offset(
     reference_offset: u64,
     context: &str,
@@ -163,7 +163,7 @@ pub(crate) fn relocate_reading_offset(
     }
 }
 
-/// 将锚点纵坐标映射为块内纵向比例；块高非法时退回 0，避免 NaN 进入会话。
+/// Map the anchor's vertical coordinate to an intra-block fraction; fall back to 0 on invalid block height to keep NaN out of the session.
 pub(crate) fn capture_block_progress(anchor_y: f32, block_top: f32, block_height: f32) -> f32 {
     if !anchor_y.is_finite() || !block_top.is_finite() || !block_height.is_finite() {
         return 0.0;
@@ -174,7 +174,7 @@ pub(crate) fn capture_block_progress(anchor_y: f32, block_top: f32, block_height
     ((anchor_y - block_top) / block_height).clamp(0.0, 1.0)
 }
 
-/// 计算阅读点相对视口顶部的位移，保留视口上方留白或块顶间隙。
+/// Compute the reading point's displacement relative to the viewport top, preserving whitespace above the viewport or a gap at the block top.
 pub(crate) fn capture_viewport_offset(anchor_y: f32, viewport_top: f32) -> f32 {
     if anchor_y.is_finite() && viewport_top.is_finite() {
         anchor_y - viewport_top
@@ -183,8 +183,8 @@ pub(crate) fn capture_viewport_offset(anchor_y: f32, viewport_top: f32) -> f32 {
     }
 }
 
-/// 根据锚点当前位置与期望位置调整滚动偏移，并夹取到可滚动范围。
-/// 保留当前偏移而不是直接替换为目标值，便于在不改动内容的帧上只修正差值。
+/// Adjust the scroll offset from the anchor's current and desired positions, clamped to the scrollable range.
+/// Keep the current offset instead of replacing it outright with the target, so frames without content changes only correct the delta.
 pub(crate) fn adjusted_scroll_offset(
     current_offset_y: f32,
     max_scroll_y: f32,
@@ -202,7 +202,7 @@ pub(crate) fn adjusted_scroll_offset(
     (current_offset_y + desired_anchor_y - current_anchor_y).clamp(-max_scroll, 0.0)
 }
 
-/// 由块顶、块高和块内比例计算阅读点纵坐标；用于恢复被宽度或资源加载改变的块布局。
+/// Compute the reading point's vertical coordinate from block top, block height, and intra-block fraction; used to restore a block layout altered by width or resource loading.
 pub(crate) fn anchor_y_in_block(block_top: f32, block_height: f32, progress: f32) -> f32 {
     if !block_top.is_finite() || !block_height.is_finite() {
         return 0.0;

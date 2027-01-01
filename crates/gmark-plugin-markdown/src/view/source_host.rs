@@ -1,16 +1,16 @@
 // @author kongweiguang
 
-//! `MarkdownView` 复用 `gmark-plugin-source::SourceSurfaceView` 与 `gmark-plugin-sdk::SplitViewHost`
-//! 的单租约桥接层。
+//! Single-lease bridging layer where `MarkdownView` reuses `gmark-plugin-source::SourceSurfaceView`
+//! and `gmark-plugin-sdk::SplitViewHost`.
 //!
-//! 设计约束：
-//! - 单一事实源、零双租约：`MarkdownView` 把唯一一份 `DocumentLease` 移交给内嵌
-//!   `SourceSurfaceView`，自身保留共享 `DocumentHandle` 与独立 `DocumentViewInstanceId`，
-//!   保证 `lease_count()` 精确不失配；
-//! - `Split` 模式通过 `SplitViewHost` 组合左栏 `SourceSurfaceView` 与右栏轻量代理
-//!   [`MarkdownRenderedPane`]，提供统一 7px 可拖拽分隔线与最小宽保护；
-//! - 源码编辑通过 `SourceSurfaceEvent` 零延迟回流到右侧 Live/Preview 渲染树，
-//!   渲染树编辑也即时同步回 `SourceSurfaceView`。
+//! Design constraints:
+//! - Single source of truth, zero double leases: `MarkdownView` hands its single `DocumentLease` to the embedded
+//!   `SourceSurfaceView`, keeping the shared `DocumentHandle` and its own `DocumentViewInstanceId`,
+//!   so `lease_count()` stays exactly correct;
+//! - `Split` mode composes the left `SourceSurfaceView` with the lightweight right-side proxy
+//!   [`MarkdownRenderedPane`] via `SplitViewHost`, providing a uniform 7px draggable divider with minimum-width protection;
+//! - Source edits flow back into the right Live/Preview render tree with zero latency via `SourceSurfaceEvent`,
+//!   and render-tree edits sync back into `SourceSurfaceView` instantly.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -32,7 +32,7 @@ use super::MarkdownView;
 use super::mode::MarkdownViewConfig;
 use super::shared_doc::SharedMarkdownDocument;
 
-/// 供 `SplitViewHost` 右栏承载的轻量渲染代理视图，将绘制委托回所属 `MarkdownView`。
+/// Lightweight render-proxy view hosted in the `SplitViewHost` right column, delegating painting back to its owning `MarkdownView`.
 pub(super) struct MarkdownRenderedPane {
     owner: WeakEntity<MarkdownView>,
 }
@@ -54,10 +54,10 @@ impl Render for MarkdownRenderedPane {
     }
 }
 
-/// 基于 `MarkdownView` 唯一租约构造共享的 `SourceSurfaceView` 实体（零额外 `DocumentLease`）。
+/// Build a shared `SourceSurfaceView` entity from the `MarkdownView`'s single lease (zero extra `DocumentLease`).
 ///
-/// `soft_wrap_override` 用于 `fork_from_existing` 继承源窗格的手动软换行覆盖，
-/// 避免分屏/克隆窗格时意外回退到全局默认设置。
+/// `soft_wrap_override` lets `fork_from_existing` inherit the source pane's manual soft-wrap override,
+/// avoiding accidental fallback to the global default when splitting/cloning panes.
 pub(super) fn build_embedded_source_surface(
     document: &mut SharedMarkdownDocument,
     probe: OpenProbe,
@@ -97,7 +97,7 @@ pub(super) fn build_embedded_source_surface(
     });
     let source_config = SourceSurfaceConfig {
         item_id: config.item_id,
-        // 崩溃恢复日志由 `MarkdownView` 独占维护，避免同一文件写出双份 recovery journal。
+        // The crash recovery journal is maintained exclusively by `MarkdownView`, avoiding double recovery journals written for the same file.
         recovery_dir: None,
         soft_wrap: soft_wrap_override,
         embedded_in_split: true,
@@ -116,7 +116,7 @@ pub(super) fn build_embedded_source_surface(
     })
 }
 
-/// 构造挂载左栏 `SourceSurfaceView` 与右栏 `MarkdownRenderedPane` 的共享 `SplitViewHost`。
+/// Build the shared `SplitViewHost` mounting the left `SourceSurfaceView` and the right `MarkdownRenderedPane`.
 pub(super) fn build_markdown_split_host(
     source_surface: &Entity<SourceSurfaceView>,
     initial_ratio: f32,
@@ -145,7 +145,7 @@ pub(super) fn build_markdown_split_host(
     })
 }
 
-/// 订阅内嵌 `SourceSurfaceView` 的内容、选区、保存、重载与编码事件，保持双侧实时无损同步。
+/// Subscribe to the embedded `SourceSurfaceView`'s content, selection, save, reload, and encoding events, keeping both sides in real-time lossless sync.
 pub(super) fn subscribe_embedded_source_surface(
     source_surface: &Entity<SourceSurfaceView>,
     cx: &mut Context<MarkdownView>,
@@ -195,19 +195,19 @@ pub(super) fn subscribe_embedded_source_surface(
 }
 
 impl MarkdownView {
-    /// 返回内嵌的统一源码编辑器实体（供 `Source` / `Split` 模式与集成测试直接访问）。
+    /// Return the embedded unified source editor entity (for direct access by `Source` / `Split` modes and integration tests).
     #[must_use]
     pub fn source_surface(&self) -> &Entity<SourceSurfaceView> {
         &self.source_surface
     }
 
-    /// 返回 `Split` 模式复用的通用可拖拽分屏组合器实体。
+    /// Return the generic draggable split combinator entity reused by `Split` mode.
     #[must_use]
     pub fn split_host(&self) -> &Entity<SplitViewHost> {
         &self.split_host
     }
 
-    /// 返回源码列当前垂直滚动偏移（像素），供大纲与行号跳转回归测试核验真实滚动。
+    /// Return the source column's current vertical scroll offset (pixels), letting outline/line-jump regression tests verify real scrolling.
     #[must_use]
     pub fn source_scroll_offset_y(&self, cx: &App) -> f32 {
         self.source_surface
@@ -217,27 +217,27 @@ impl MarkdownView {
             .unwrap_or(0.0)
     }
 
-    /// 返回源码列当前横向滚动偏移（像素）。
+    /// Return the source column's current horizontal scroll offset (pixels).
     #[must_use]
     pub fn source_horizontal_scroll_px(&self, cx: &App) -> f32 {
         self.source_surface.read(cx).horizontal_scroll_px()
     }
 
-    /// 设置源码列横向滚动偏移（像素）。
+    /// Set the source column's horizontal scroll offset (pixels).
     pub fn set_source_horizontal_scroll_px(&self, offset: f32, cx: &mut Context<Self>) {
         self.source_surface.update(cx, |source, cx| {
             source.set_horizontal_scroll_px(offset, cx);
         });
     }
 
-    /// 将 `MarkdownView` 侧写入共享文档的最新修订立即同步到内嵌 `SourceSurfaceView`。
+    /// Immediately sync the latest revision written to the shared document by the `MarkdownView` side into the embedded `SourceSurfaceView`.
     pub(super) fn sync_source_surface_from_shared(&self, cx: &mut Context<Self>) {
         self.source_surface.update(cx, |source, cx| {
             source.sync_from_shared_document(cx);
         });
     }
 
-    /// 当处于 `Source` / `Split` 模式时，把 Markdown 查找状态同步到源码列高亮（不改变 Live 光标）。
+    /// In `Source` / `Split` mode, sync Markdown find state into source-column highlights (without changing the Live cursor).
     pub(super) fn sync_source_surface_search_highlights(&self, cx: &mut Context<Self>) {
         if !self.view_mode.shows_source() {
             return;

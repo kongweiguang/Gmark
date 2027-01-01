@@ -11,11 +11,12 @@ pub(crate) use clipboard_snapshot::{
 
 impl gpui::EventEmitter<smart_paste::PasteIntent> for Block {}
 
-/// 测试 App 使用 GPUI 的隔离剪贴板；生产路径先确认原生写入成功，
-/// 调用方才能删除选区，避免剪贴板被占用时静默丢失文本。
+/// Test the use of GPUI in the app for an isolated clipboard. Ensure that native writing is
+/// successful before the calling party can delete the selection, to prevent text from being
+/// silently lost when the clipboard is occupied.
 ///
-/// 用 `cx.is_test()` 而不是 `cfg(test)`，让独立集成测试里的真实
-/// GPUI 测试窗口同样走隔离剪贴板，不接触宿主系统剪贴板。
+/// Use `cx.is_test()` instead of `cfg(test)` so that the actual GPUI test window in the independent
+/// integration test also uses an isolated clipboard, without touching the host system's clipboard.
 pub(crate) fn accept_native_cut_clipboard(cx: &App, text: &str) -> bool {
     if cx.is_test() {
         return true;
@@ -58,7 +59,7 @@ impl Block {
         cx.stop_propagation();
     }
 
-    /// 键盘与菜单粘贴统一由视图读取一次剪贴板快照并分派，块只校验输入门禁。
+    /// The keyboard and menu paste are both read from the snapshot once by the view, and then distributed. The block only validates the input of the gate.
     pub fn on_paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if self.guard_input_command(crate::blocks::BlockInputCommand::Paste, window, cx) {
             return;
@@ -69,7 +70,7 @@ impl Block {
         cx.emit(smart_paste::PasteIntent::Smart);
     }
 
-    /// 显式纯文本粘贴与普通粘贴共用同一次视图快照读取，只改变分派意图。
+    /// Explicit plain text paste and regular paste share the same view snapshot reading, with only the assignment intention being changed.
     pub fn on_paste_as_plain_text(
         &mut self,
         _: &PasteAsPlainText,
@@ -89,7 +90,7 @@ impl Block {
         cx.emit(smart_paste::PasteIntent::PlainText);
     }
 
-    /// 应用已经由视图识别并限长的纯文本/行内 Markdown，避免块内再次读取剪贴板。
+    /// The application has recognized and limited the inline Markdown text, preventing the clipboard from being read again within the block.
     pub(crate) fn apply_pasted_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.is_read_only() || self.has_ime_composition() {
             return;
@@ -103,7 +104,7 @@ impl Block {
             return;
         }
         if !self.uses_raw_text_editing() && normalized.contains('\n') {
-            // 视图已处理普通多行块拆分；引号内保留现有换行语义。
+            // The view has processed the normal multi-line block splitting; the existing line wrap semantics are retained within the quotes.
             self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
             let range = self.selected_range.clone();
             self.replace_text_in_visible_range(range, &normalized, None, false, cx);
@@ -114,7 +115,7 @@ impl Block {
         self.replace_text_in_visible_range(range, &normalized, None, false, cx);
     }
 
-    /// 把已转换的单行 Markdown 链接/图片解析为行内片段并替换当前选区。
+    /// Parse the converted inline Markdown links/pictures into inline segments and replace the current selection.
     pub(crate) fn paste_inline_markdown(&mut self, markdown: &str, cx: &mut Context<Self>) {
         if self.is_read_only() || self.has_ime_composition() {
             return;
@@ -148,7 +149,7 @@ impl Block {
         );
     }
 
-    /// 把块类型映射为纯识别模型的输入语义场景，表格单元格优先于原始模式。
+    /// Map block types to the input semantic scenarios of the pure recognition model, with table cells taking precedence over the original pattern.
     pub(crate) fn smart_paste_surface(&self) -> smart_paste::PasteSurface {
         if self.is_table_cell() {
             return smart_paste::PasteSurface::TableCell;

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 只读行内 `TextRun` 回退链保留回归测试。
+//! Regression tests for fallback-chain preservation in read-only inline `TextRun`.
 
 use super::*;
 use gmark_ui::text::resolve_gpui_code_font_stack;

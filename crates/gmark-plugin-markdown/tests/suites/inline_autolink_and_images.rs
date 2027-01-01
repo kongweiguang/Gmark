@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! GFM 裸 URL 自动链接与统一行内图片/链接包图徽章回归测试。
+//! Regression testing for inline URL auto-linking and unified inline image/link pack badge functionality.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -25,7 +25,7 @@ use gpui::{
 };
 use tempfile::TempDir;
 
-/// 验证 `http://`、`https://`、`www.` 裸 URL 解析、`www.` 自动补全协议头及原文无损往返。
+/// Verify the completion of `http://`, `https://`, `www.` for raw URL parsing, and the completion of `www.` for automatic protocol headers, along with lossless round-trip processing of the original text.
 #[test]
 fn bare_autolinks_parse_and_roundtrip_losslessly() {
     let source =
@@ -76,7 +76,7 @@ fn bare_autolinks_parse_and_roundtrip_losslessly() {
         Some("https://www.example.com/guide?a=1&b=2")
     );
 
-    // 尖括号自动链接保持 `bracketed == true` 与 `<...>` 往返。
+    // The angle brackets automatically create links between `bracketed == true` and `<...>`.
     let bracketed = InlineTextTree::from_markdown("见 <https://example.com> 详情");
     assert_eq!(
         bracketed.serialize_markdown(),
@@ -94,7 +94,7 @@ fn bare_autolinks_parse_and_roundtrip_losslessly() {
     assert!(has_bracketed);
 }
 
-/// 验证裸 URL 前边界校验，拒绝 `foohttps://...`、`a/www.b.com` 及非法域名或行内代码内的 URL。
+/// Validate the inline boundary before validating the bare URL. Reject `foohttps://...`, `a/www.b.com`, invalid domain names, and URLs contained within inline code.
 #[test]
 fn bare_autolinks_reject_invalid_prefix_domain_and_code() {
     for source in [
@@ -117,10 +117,10 @@ fn bare_autolinks_reject_invalid_prefix_domain_and_code() {
     }
 }
 
-/// 验证 GFM 尾标点剥离、Wiki 成对括号保留、中文标点边界与末尾实体分号剥离。
+/// Verify the separation of trailing punctuation marks in GFM, the retention of paired parentheses in Wiki, and the separation of Chinese punctuation boundaries from entity semicolons at the end.
 #[test]
 fn bare_autolinks_trim_trailing_punctuation_and_balance_parens() {
-    // 成对括号保留，外层非配平括号与句点剥离；URL 中的下划线不被转义。
+    // Paired brackets are retained. Outer brackets that are not balanced are separated from the period. Stricты in URLs are not escaped.
     let wiki = "参考 (https://en.wikipedia.org/wiki/Rust_(lang)).";
     let tree = InlineTextTree::from_markdown(wiki);
     assert_eq!(tree.serialize_markdown(), wiki);
@@ -132,7 +132,7 @@ fn bare_autolinks_trim_trailing_punctuation_and_balance_parens() {
         .collect();
     assert_eq!(links, vec!["https://en.wikipedia.org/wiki/Rust_(lang)"]);
 
-    // 末尾实体 `&amp;` 剥离。
+    // The end entity `&amp;` has been removed.
     let entity = "见 https://example.com/a?x=1&amp; 后续";
     let tree = InlineTextTree::from_markdown(entity);
     assert_eq!(tree.serialize_markdown(), entity);
@@ -144,7 +144,7 @@ fn bare_autolinks_trim_trailing_punctuation_and_balance_parens() {
         .collect();
     assert_eq!(links, vec!["https://example.com/a?x=1"]);
 
-    // 紧跟中文句号、括号与强调标记。
+    // Follow the Chinese punctuation marks, parentheses, and emphasis markers closely.
     let zh = "（详见 **https://example.com/rust_guide**！）";
     let tree = InlineTextTree::from_markdown(zh);
     assert_eq!(tree.serialize_markdown(), zh);
@@ -157,7 +157,7 @@ fn bare_autolinks_trim_trailing_punctuation_and_balance_parens() {
     assert_eq!(links, vec![("https://example.com/rust_guide", true)]);
 }
 
-/// 验证在自动链接开头或末尾输入正文时，新文本不会被错误吸附进自动链接。
+/// It has been verified that when entering text at the beginning or end of an automatic link, the new text will not be incorrectly incorporated into the automatic link.
 #[test]
 fn typing_at_autolink_boundaries_does_not_absorb_following_text() {
     let tree = InlineTextTree::from_markdown("https://a.com");
@@ -184,7 +184,7 @@ fn typing_at_autolink_boundaries_does_not_absorb_following_text() {
     assert!(prefixed.fragments[1].link.is_some());
 }
 
-/// 验证块聚焦投影跳过裸 URL 空定界符，并在末尾输入正文时不污染链接语义。
+/// Verify that the block of projection skips empty delimiters in the URL, and ensures that the text entered at the end does not contaminate the semantic meaning of the link.
 #[gpui::test]
 async fn bare_autolink_skips_empty_projection_delimiters_and_edits_cleanly(
     cx: &mut TestAppContext,
@@ -244,7 +244,7 @@ async fn bare_autolink_skips_empty_projection_delimiters_and_edits_cleanly(
     });
 }
 
-/// 验证行内图片（直链与参考式）是一等公民、不合并相邻图片片段、不误伤转义与行内代码，并完整保留独立图片 `{width=N%}`。
+/// Verify that inline images (directly linked and referenced) are treated as primary elements, that adjacent image segments are not merged, that any errors in escaping or inline code are corrected, and that independent images like `{width=N%}` are fully preserved.
 #[test]
 fn inline_image_first_class_parsing_normalization_and_roundtrip() {
     let source = "前缀 ![icon](./my_icon.svg) 中间 ![logo][brand] 后缀";
@@ -277,14 +277,14 @@ fn inline_image_first_class_parsing_normalization_and_roundtrip() {
         })
     );
 
-    // 相邻行内图片不得在 normalize_fragments 中被合并。
+    // Images within the same inline cannot be merged in normalize_fragments.
     let adjacent = InlineTextTree::from_markdown("![a](a.svg)![b](b.svg)");
     assert_eq!(adjacent.fragments.len(), 2);
     assert!(adjacent.fragments[0].image.is_some());
     assert!(adjacent.fragments[1].image.is_some());
     assert_eq!(adjacent.serialize_markdown(), "![a](a.svg)![b](b.svg)");
 
-    // 行内代码与转义形式不得被解析为行内图片。
+    // Inline code and escaped forms must not be interpreted as inline images.
     let literal = InlineTextTree::from_markdown("`![a](a.svg)` 与 \\![b](b.svg)");
     assert!(
         literal
@@ -293,7 +293,7 @@ fn inline_image_first_class_parsing_normalization_and_roundtrip() {
             .all(|fragment| fragment.image.is_none())
     );
 
-    // 独立成行图片及 `{width=50%}` 仍保持无损往返与 StandaloneImage 识别。
+    // Images that are independent and form separate rows, along with `{width=50%}`, continue to be recognized as having lossless properties, just like StandaloneImage.
     let standalone = "![封面](./cover_img.png){width=50%}";
     let standalone_tree = InlineTextTree::from_markdown(standalone);
     assert_eq!(standalone_tree.serialize_markdown(), standalone);
@@ -302,7 +302,7 @@ fn inline_image_first_class_parsing_normalization_and_roundtrip() {
     assert_eq!(parsed_standalone.map(|s| s.width_percent), Some(50));
 }
 
-/// 验证 `[![alt](img)](url)` 链接包图徽章让 `InlineImage` 与 `InlineLink` 正交共存且偏移映射精确。
+/// Verify that the mapping of the `[![alt](img)](url)` link package badge ensures that `InlineImage` and `InlineLink` can coexist orthogonally, with precise offset mapping.
 #[test]
 fn linked_image_badge_coexists_orthogonally_with_exact_offset_map() {
     let badge = "[![CI](https://example.com/ci_badge.svg)](https://github.com/kongweiguang/gmark)";
@@ -329,7 +329,7 @@ fn linked_image_badge_coexists_orthogonally_with_exact_offset_map() {
     assert_eq!(map.markdown_to_visible_offset(0), 0);
     assert_eq!(map.markdown_to_visible_offset(badge.len()), visible_len);
 
-    // 同一链接内混合正文与图片徽章，完整往返。
+    // The same link combines text and image badges together, providing a complete experience from start to finish.
     let mixed = "[版本 ![v1](./v1_badge.svg) 说明](https://example.com/releases)";
     let mixed_tree = InlineTextTree::from_markdown(mixed);
     assert_eq!(mixed_tree.serialize_markdown(), mixed);
@@ -339,7 +339,7 @@ fn linked_image_badge_coexists_orthogonally_with_exact_offset_map() {
     assert!(mixed_tree.fragments[1].image.is_some());
     assert!(mixed_tree.fragments[2].image.is_none());
 
-    // 参考式链接包裹参考式图片。
+    // Reference-based links refer to reference images.
     let mut link_refs: LinkReferenceDefinitions = HashMap::new();
     link_refs.insert(
         "repo".to_owned(),
@@ -362,7 +362,7 @@ fn linked_image_badge_coexists_orthogonally_with_exact_offset_map() {
     );
 }
 
-/// 验证段落与标题内行内本地图片/徽章的请求收集、独立图去重及世代安全资产状态更新。
+/// Verify the collection of requests for inline local images/badges within headings, deduplicate duplicate images, and update the status of security assets across generations.
 #[gpui::test]
 async fn inline_image_asset_requests_and_generation_safe_state_updates(cx: &mut TestAppContext) {
     let base_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/icon");
@@ -434,7 +434,7 @@ async fn inline_image_asset_requests_and_generation_safe_state_updates(cx: &mut 
                     last_good: None,
                 },
             ));
-            // 旧世代 key 不得污染当前状态。
+            // The keys from the old generation must not contaminate the current state.
             assert!(!block.set_inline_image_asset_state(
                 &stale_key,
                 AssetState::Failed {
@@ -481,8 +481,9 @@ impl Render for InlineTestHost {
     }
 }
 
-/// 端到端验证普通段落与表格单元格内的本地行内图片及链接包图徽章统一走 `AssetManager` 解码、
-/// 克制行高渲染并保留透明棋盘底纹。
+/// For inline images and link packs within table cells in regular paragraphs, end-to-end validation
+/// ensures that they are decoded using `AssetManager`. This approach prevents row height rendering
+/// issues and preserves the transparent chessboard background.
 #[gpui::test]
 async fn markdown_view_decodes_and_renders_inline_images_and_linked_badges_uniformly(
     cx: &mut TestAppContext,
@@ -539,7 +540,7 @@ async fn markdown_view_decodes_and_renders_inline_images_and_linked_badges_unifo
     vcx.run_until_parked();
     vcx.run_until_parked();
 
-    // 段落链接包图徽章与表格单元格行内图片均应由 AssetManager 解码就绪。
+    // The paragraph link package logo badge and the image within the table cell should be decoded by AssetManager.
     vcx.read(|cx| {
         let view_ref = view.read(cx);
         let visible = view_ref.tree().visible_blocks();
@@ -584,7 +585,7 @@ async fn markdown_view_decodes_and_renders_inline_images_and_linked_badges_unifo
         );
     });
 
-    // 验证链接包图徽章渲染了统一选择器且行高保持克制，同时保留透明棋盘底纹。
+    // Verified that the link pack badge renders with a unified selector, while maintaining a controlled row height. Additionally, a transparent chessboard background is retained.
     let linked_bounds = vcx
         .debug_bounds("inline-linked-image-run")
         .expect("linked inline badge must render");
@@ -599,8 +600,10 @@ async fn markdown_view_decodes_and_renders_inline_images_and_linked_badges_unifo
     );
 }
 
-/// 回归验证：行内图片失败重试请求在 `sync_image_focus_state` 与 `sync_image_runtime` 后不得被清零，
-/// 且同一块/窗口内重复引用同一缺失路径时重试占位胶囊拥有唯一 `ElementId`、可安全渲染。
+/// Regression verification: Retry requests for inline image failures cannot be cleared after
+/// `sync_image_focus_state` and `sync_image_runtime`. Additionally, when the same missing path is
+/// referenced repeatedly within the same block/window, the placeholder capsule can be safely
+/// rendered with a unique `ElementId`.
 #[gpui::test]
 async fn inline_image_retry_request_survives_focus_sync_and_duplicate_missing_paths_render_safely(
     cx: &mut TestAppContext,
@@ -608,7 +611,7 @@ async fn inline_image_retry_request_survives_focus_sync_and_duplicate_missing_pa
     let dir = TempDir::new().expect("tempdir");
     let missing_path = dir.path().join("missing-badge.png");
 
-    // 1) 块级状态回归：行内图片失败后请求重试，经历失焦/聚焦同步与运行时同步后仍保留给调度器消费。
+    // 1) Inline image regression: After the inline image fails, the request is retried. Even after synchronization between blur/focus and runtime synchronization, it remains available for scheduling.
     let block = cx.update(|cx| {
         cx.new(|cx| {
             let mut block = Block::with_record(
@@ -659,7 +662,7 @@ async fn inline_image_retry_request_survives_focus_sync_and_duplicate_missing_pa
             assert!(block.take_image_retry_request());
             assert!(!block.image_retry_requested);
 
-            // 移除所有行内图片后，残留重试标记会被清理。
+            // After all inline images are removed, any remaining retry markers will be cleared.
             block.request_image_retry(cx);
             block.record.set_title(InlineTextTree::plain("纯文本"));
             block.sync_render_cache();
@@ -667,7 +670,7 @@ async fn inline_image_retry_request_survives_focus_sync_and_duplicate_missing_pa
         });
     });
 
-    // 2) 真实 GPUI 视图回归：同段出现两次相同缺失路径时不因重复 ElementId 冲突。
+    // 2) Regression of the actual GPUI view: When the same missing path appears twice in the same segment, there will be no conflict due to duplicate ElementId.
     let md_path = dir.path().join("duplicate_missing.md");
     std::fs::write(
         &md_path,

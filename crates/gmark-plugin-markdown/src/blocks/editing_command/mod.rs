@@ -182,7 +182,7 @@ pub enum EditingCommandPlan {
 }
 
 pub const SLASH_COMMANDS: [EditingCommandId; 29] = [
-    // 基础文本与标题
+    // Basic text and heading
     EditingCommandId::Paragraph,
     EditingCommandId::Heading1,
     EditingCommandId::Heading2,
@@ -190,11 +190,11 @@ pub const SLASH_COMMANDS: [EditingCommandId; 29] = [
     EditingCommandId::Heading4,
     EditingCommandId::Heading5,
     EditingCommandId::Heading6,
-    // 列表与任务
+    // Lists and tasks
     EditingCommandId::BulletedList,
     EditingCommandId::NumberedList,
     EditingCommandId::TaskList,
-    // 丰富块与代码
+    // Rich blocks and code
     EditingCommandId::Quote,
     EditingCommandId::CalloutNote,
     EditingCommandId::CalloutTip,
@@ -206,12 +206,12 @@ pub const SLASH_COMMANDS: [EditingCommandId; 29] = [
     EditingCommandId::HorizontalRule,
     EditingCommandId::FootnoteDefinition,
     EditingCommandId::FootnoteReference,
-    // 媒体与公式
+    // Media and formulas
     EditingCommandId::Image,
     EditingCommandId::Resource,
     EditingCommandId::Math,
     EditingCommandId::Mermaid,
-    // 块操作
+    // Block operations
     EditingCommandId::DuplicateBlock,
     EditingCommandId::MoveBlockUp,
     EditingCommandId::MoveBlockDown,
@@ -233,7 +233,7 @@ pub const TRANSFORM_COMMANDS: [EditingCommandId; 12] = [
     EditingCommandId::CodeBlock,
 ];
 
-/// 插入入口共用这一份清单，避免块操作、右键菜单和斜杠菜单的能力漂移。
+/// Insert the list at the entry point, to avoid any drift in functionality due to block operations, right-click menus, or slash-based menus.
 pub const INSERT_COMMANDS: [EditingCommandId; 7] = [
     EditingCommandId::Table,
     EditingCommandId::Image,
@@ -245,7 +245,7 @@ pub const INSERT_COMMANDS: [EditingCommandId; 7] = [
 ];
 
 pub const BLOCK_MENU_COMMANDS: [EditingCommandId; 29] = [
-    // 飞书风格 `⋮⋮` 块操作菜单：高频块动作置顶，紧接「转换为」与丰富块插入。
+    // Feishu Style `⋮⋮` Block Operations Menu: High-frequency block actions can be pinned to the top, followed by options like "Convert" and various block insertion methods.
     EditingCommandId::DuplicateBlock,
     EditingCommandId::MoveBlockUp,
     EditingCommandId::MoveBlockDown,

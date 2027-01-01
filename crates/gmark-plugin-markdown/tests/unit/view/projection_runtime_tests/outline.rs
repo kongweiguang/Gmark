@@ -2,8 +2,9 @@
 
 use super::*;
 
-/// 未初始化大纲时标题纯文字变化也必须保持按需构建：只迁移折叠键/重复编号与折叠态，
-/// 之后真正请求大纲时再一次性构建并暴露更新后的标题。
+/// Pure-text heading changes with an uninitialized outline must also keep construction on demand:
+/// only collapse keys/duplicate numbering and collapse state are migrated, and when the outline is
+/// actually requested later it is built once, exposing the updated headings.
 #[gpui::test]
 fn uninitialized_outline_heading_title_edit_preserves_fold_state_until_demand(
     cx: &mut TestAppContext,
@@ -137,8 +138,10 @@ fn uninitialized_outline_heading_title_edit_preserves_fold_state_until_demand(
     });
 }
 
-/// 文末标题行没有尾随换行时，末尾字符插入仍是文末零长度范围；大纲已初始化时
-/// 必须命中原缓存项并连续增量更新标题/键，不能因空范围边界判定回退整棵大纲重建。
+/// When the end-of-document heading line has no trailing newline, a trailing character insertion
+/// is still a zero-length range at end of document; with the outline initialized, it must hit the
+/// original cache entry and update the heading/keys incrementally, rather than falling back to a
+/// full outline rebuild because of the empty-range boundary decision.
 #[gpui::test]
 fn last_line_heading_without_newline_typing_keeps_incremental_outline(cx: &mut TestAppContext) {
     let source = "# Top\n\n## Last Heading";
@@ -201,8 +204,9 @@ fn last_line_heading_without_newline_typing_keeps_incremental_outline(cx: &mut T
     }
 }
 
-/// 同级重复标题经大小写/空白归一后仍必须有不同序号键；连续改标题、折叠迁移、
-/// 大纲跳转与 Undo/Redo 都必须保持块键与大纲 id 一致，且不触发整棵大纲重建。
+/// Same-level duplicate headings must still have distinct ordinal keys after case/whitespace
+/// normalization; consecutive heading edits, collapse migration, outline jumps, and Undo/Redo must
+/// all keep block keys and outline ids consistent without triggering a full outline rebuild.
 #[gpui::test]
 fn duplicate_headings_case_and_whitespace_keep_distinct_keys_folds_and_jump(
     cx: &mut TestAppContext,
@@ -385,7 +389,7 @@ fn duplicate_headings_case_and_whitespace_keep_distinct_keys_folds_and_jump(
         );
     });
 
-    // 仅改大小写/空白归一后的文字不改变标题键与折叠选择。
+    // Changing only the case/whitespace of the normalized text does not change heading keys or collapse selection.
     let before_case = vcx.read(|cx| view.read(cx).derived_info_metrics());
     prepare_non_coalescible_undo(&first, vcx);
     emit_block_text_change(&first, "other", vcx);
@@ -414,7 +418,7 @@ fn duplicate_headings_case_and_whitespace_keep_distinct_keys_folds_and_jump(
         assert!(second.read(cx).presentation_collapsed);
     });
 
-    // 连续改回与重复标题归一同组时，两条标题键与折叠态仍需一一对应。
+    // When consecutive edits return headings to the same normalization group as duplicates, the two heading keys and collapse states must still correspond one-to-one.
     let before_merge = vcx.read(|cx| view.read(cx).derived_info_metrics());
     prepare_non_coalescible_undo(&first, vcx);
     emit_block_text_change(&first, "same title", vcx);

@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// 对一个 fixture 的文首/文中/文末执行真实输入处理器单字符输入，并核对内容、修订、
-/// 投影一致性与稳定实体复用不变量；耗时只打印为观测值，不参与断言。
+/// Performs real input-handler single-character input at the start/middle/end of a fixture, verifying content, revision,
+/// projection consistency, and stable entity reuse invariants; timing prints only as observations and is not asserted.
 pub(super) fn run_fixture_probe(
     cx: &mut TestAppContext,
     fixture: &str,
@@ -322,8 +322,8 @@ pub(super) fn run_fixture_probe(
     );
 }
 
-/// 独立旧结果拒绝场景：用真实共享文档先触发后台投影，在首个结果完成前继续修订，
-/// 验证只保留一个最新待办、旧结果被拒绝且迟到结果不覆盖最新正文。
+/// Independent stale-result rejection scenario: trigger background projection with a real shared document, keep revising before the first result completes,
+/// verify only one latest pending is kept, stale results are rejected, and late results do not overwrite the latest body.
 pub(super) fn run_stale_rejection_probe(cx: &mut TestAppContext) {
     let source = format!("{}\n", "A".repeat(70 * 1024));
     let (_dir, view, vcx) = open_probe_view("stale-rejection.md", &source, cx);
@@ -424,7 +424,7 @@ pub(super) fn run_stale_rejection_probe(cx: &mut TestAppContext) {
     );
 }
 
-/// 内部探针日志使用的块类型标签，避免为同一目标重复传入文本参数。
+/// Block-type labels used by internal probe logs, avoiding repeated text parameters for the same target.
 fn probe_kind_label(kind: &BlockKind) -> &'static str {
     match kind {
         BlockKind::Heading { .. } => "heading",
@@ -433,8 +433,8 @@ fn probe_kind_label(kind: &BlockKind) -> &'static str {
     }
 }
 
-/// 在混排文首第 3 行 H2 标题与第 5 行普通段落上执行真实输入处理器单字符输入，
-/// 分别覆盖大纲未初始化/已初始化两种状态；耗时与计数只打印，不变量失败延后统一报告。
+/// Performs real input-handler single-character input on the H2 heading at line 3 and the plain paragraph at line 5 at the mixed-document start,
+/// covering both outline-uninitialized and outline-initialized states; timing and counters print only, invariant failures are reported together at the end.
 pub(super) fn run_m13_probe_edit(
     view: &Entity<MarkdownView>,
     vcx: &mut VisualTestContext,

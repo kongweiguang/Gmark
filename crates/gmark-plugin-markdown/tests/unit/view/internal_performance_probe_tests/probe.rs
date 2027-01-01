@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// 新增 M13 混排文首对比探针：真实 mixed 文档第 3 行 H2 标题与第 5 行普通段落，
-/// 在大纲未初始化与已初始化状态下各按一键，核对按需大纲、折叠键、重复编号和展示缓存不变量。
+/// New M13 mixed-document-start comparison probe: real mixed document line-3 H2 heading and line-5 plain paragraph,
+/// one keystroke each in outline-uninitialized and outline-initialized states, verifying on-demand outline, folding keys, duplicate numbering, and display-cache invariants.
 #[gpui::test]
 fn internal_performance_probe_mixed_heading_vs_paragraph_typing(cx: &mut TestAppContext) {
     cx.update(init_probe_globals);
@@ -135,8 +135,8 @@ fn internal_performance_probe_mixed_heading_vs_paragraph_typing(cx: &mut TestApp
     }
 }
 
-/// 非虚拟文档（根数≤256、大小≤512KB）在大纲未初始化时于标题末尾连续键入，
-/// 观测标题键刷新是否退化为每键复制所有非标题块文本；耗时只打印，不设阈值。
+/// In a non-virtual document (<=256 roots, <=512KB), typing continuously at the end of a heading while the outline is uninitialized,
+/// observe whether heading-key refresh degenerates into copying all non-heading block text per keystroke; timing prints only, no thresholds.
 #[gpui::test]
 fn internal_performance_probe_nonvirtual_uninitialized_heading_typing(cx: &mut TestAppContext) {
     cx.update(init_probe_globals);
@@ -204,8 +204,8 @@ fn internal_performance_probe_nonvirtual_uninitialized_heading_typing(cx: &mut T
     );
 }
 
-/// 内部性能探针入口：覆盖 1k 行与 100k 行长短混排普通段落的文首/文中/文末单字符输入，
-/// 并附加旧结果拒绝场景；所有断言只针对稳定不变量，耗时字段仅打印供人工与证据文档引用。
+/// Internal performance probe entry: covers single-character input at the start/middle/end of long/short mixed plain paragraphs in 1k-line and 100k-line documents,
+/// plus the stale-result rejection scenario; all assertions target stable invariants only, time fields print for human and evidence-document reference.
 #[gpui::test]
 fn internal_performance_probe_paragraph_typing_reports_existing_counters(cx: &mut TestAppContext) {
     cx.update(init_probe_globals);

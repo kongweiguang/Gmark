@@ -1,14 +1,15 @@
 // @author kongweiguang
 
-//! 本地相对链接路由与统一标题锚点导航端到端回归测试。
+//! End-to-end regression testing for local relative link routing and unified heading anchor navigation.
 //!
-//! 覆盖：
-//! - `gmark_markdown::slugify` + `percent_decode_link_component` + 同名标题消歧（`base` / `base-1` / `base-2`）；
-//! - 折叠祖先标题链自动展开并同步 `SharedMarkdownViewState`（不误展无关兄弟章节）；
-//! - `[TOC]` 点击与 `#anchor` 跳转在 Live / Preview 长文档中真实滚动、记录导航历史并同步 Source/Split；
-//! - 相对路径 `%20`/中文解码与字面 `%` 回退、同文档自指 `#anchor` 本地跳转、缺失目标本地化告警、
-//!   跨文档发出 `PaneItemEvent::RequestOpenLocalLink`；
-//! - `custom_commands.rs` 消费 `build_jump_heading_anchor_command`，缺失锚点发温和警告并保留已打开文档。
+//! Covering:
+//! - `gmark_markdown::slugify` + `percent_decode_link_component` + Disambiguation for titles with the same name (`base` / `base-1` / `base-2`);
+//! - The fold heading chain automatically expands and synchronizes `SharedMarkdownViewState` (not related to brother chapters);
+//! - `[TOC]` Click to navigate to `#anchor`; enable real-time scrolling in the Live/Preview section, keep track of navigation history, and synchronize changes between Source and Split modes.
+//! - Relative path `%20`/Chinese decoding and literal `%` fallback. The same document refers to
+//!   itself as `#anchor` for local navigation. Missing target localization alerts will be reported,
+//!   and `PaneItemEvent::RequestOpenLocalLink` will be triggered across documents.
+//! - `custom_commands.rs` consumes `build_jump_heading_anchor_command`. If an anchor is missing, a gentle warning is issued, and the opened documents are retained.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -111,7 +112,7 @@ fn heading_entity_ids(view: &Entity<MarkdownView>, cx: &App) -> Vec<(EntityId, u
         .collect()
 }
 
-/// 同名标题计数消歧（`base` / `base-1` / `base-2`）、百分号解码中文锚点、保留下划线与拒绝纯标点伪命中。
+/// Anchor counting for headings with the same name (`base` / `base-1` / `base-2`), percent decoding of Chinese anchors, retention of underscores, and rejection of pseudo-matches that consist solely of punctuation marks.
 #[gpui::test]
 fn heading_anchor_disambiguation_unicode_percent_decode_and_slugify_contract(
     cx: &mut TestAppContext,
@@ -203,7 +204,7 @@ fn heading_anchor_disambiguation_unicode_percent_decode_and_slugify_contract(
     );
     assert_eq!(vcx.read(|cx| view.read(cx).active_block_id()), Some(api_id));
 
-    // 纯标点锚点 `!!!` 绝不能通过 slugify 兜底 `"section"` 误命中 `# Section`，而应发温和缺失警告并保留原活跃块。
+    // The anchor `!!!` should never be handled through the slugify mechanism. If it encounters errors at `"section"`, it should issue a gentle warning and retain the original active block.
     captured.lock().expect("lock").clear();
     assert_eq!(dispatch_anchor("!!!", vcx), CommandDispatchResult::Handled);
     vcx.run_until_parked();
@@ -227,8 +228,10 @@ fn heading_anchor_disambiguation_unicode_percent_decode_and_slugify_contract(
     );
 }
 
-/// 跳转到折叠祖先标题链下的目标标题时，必须自动展开祖先链并同步 `SharedMarkdownViewState`，且不误展无关兄弟分支；
-/// `[TOC]` 点击与 `#anchor` 跳转共用同一路径。
+/// When navigating to the target heading under the fold ancestor heading chain, the ancestor chain
+/// must be automatically expanded, and `SharedMarkdownViewState` should be synchronized
+/// accordingly. No unrelated branches should be expanded accidentally. `[TOC]` clicks and `#anchor`
+/// jumps share the same path.
 #[gpui::test]
 fn anchor_and_toc_jump_auto_expand_collapsed_ancestor_chain_and_sync_shared_state(
     cx: &mut TestAppContext,
@@ -287,7 +290,7 @@ fn anchor_and_toc_jump_auto_expand_collapsed_ancestor_chain_and_sync_shared_stat
         (chapter_key, sibling_key, ancestor_key, target_id)
     });
 
-    // 先将 Chapter 1、Sibling Collapsed、Ancestor Section 全部折叠。
+    // First, fold together Chapter 1, Sibling Collapsed, and Ancestor Section.
     vcx.update(|_window, cx| {
         view.update(cx, |this, cx| {
             assert!(this.toggle_rendered_collapse(&chapter_key, true, cx));
@@ -296,7 +299,7 @@ fn anchor_and_toc_jump_auto_expand_collapsed_ancestor_chain_and_sync_shared_stat
         });
     });
 
-    // 通过 #anchor 跳转至 Deep Target。
+    // Use #anchor to navigate to the Deep Target.
     vcx.update(|window, cx| {
         view.update(cx, |this, cx| {
             assert_eq!(
@@ -327,7 +330,7 @@ fn anchor_and_toc_jump_auto_expand_collapsed_ancestor_chain_and_sync_shared_stat
         assert_eq!(view.read(cx).active_block_id(), Some(target_id));
         assert!(!view.read(cx).back_history().is_empty());
 
-        // 核验 SharedMarkdownViewState 已同步更新。
+        // Verified that SharedMarkdownViewState has been successfully updated.
         let shared = cx.global::<SharedMarkdownViewState>();
         let state = shared
             .state_for_tab(tab_state_id)
@@ -337,7 +340,7 @@ fn anchor_and_toc_jump_auto_expand_collapsed_ancestor_chain_and_sync_shared_stat
         assert_eq!(state.collapsed_headings.get(&ancestor_key), Some(&false));
     });
 
-    // 重新折叠祖先，再验证 `[TOC]` 点击（BlockEvent::RequestJumpToTocHeading）走同一展开与跳转闭环。
+    // Fold the ancestor again, and then verify `[TOC]`. Click (BlockEvent::RequestJumpToTocHeading) to proceed with the same unfold and jump end-to-end process.
     vcx.update(|_window, cx| {
         view.update(cx, |this, cx| {
             assert!(this.toggle_rendered_collapse(&chapter_key, true, cx));
@@ -359,7 +362,7 @@ fn anchor_and_toc_jump_auto_expand_collapsed_ancestor_chain_and_sync_shared_stat
     });
 }
 
-/// 长文档下 `#anchor` 与 `[TOC]` 跳转必须在 Live 与 Preview 模式均驱动渲染列真实滚动，且 Live 模式下同步聚焦目标标题。
+/// Under the long document, the jumps between `#anchor` and `[TOC]` must ensure that the rendering column scrolls smoothly in both Live and Preview modes. Additionally, the focusing of the target heading should be synchronized in the Live mode.
 #[gpui::test]
 fn long_document_anchor_and_toc_jump_scroll_in_live_and_preview_modes(cx: &mut TestAppContext) {
     let dir = TempDir::new().expect("tempdir");
@@ -395,7 +398,7 @@ fn long_document_anchor_and_toc_jump_scroll_in_live_and_preview_modes(cx: &mut T
     });
     let target_id = target_entity.entity_id();
 
-    // 1. Live 模式通过 #anchor 跳转：记录后退历史、真实滚动且聚焦目标标题。
+    // 1. In the live mode, it jumps to the #anchor: it records the previous history, actual scrolling, and focuses on the target heading.
     vcx.update(|window, cx| {
         view.update(cx, |this, cx| {
             assert_eq!(this.view_mode(), MarkdownViewMode::Live);
@@ -425,7 +428,7 @@ fn long_document_anchor_and_toc_jump_scroll_in_live_and_preview_modes(cx: &mut T
         assert!(!view.read(cx).back_history().is_empty());
     });
 
-    // 2. Preview 只读模式通过 `[TOC]` 点击跳转：回到顶部后跳转，必须真实滚动（不依赖块聚焦）。
+    // 2. Preview in read-only mode can be accessed by clicking `[TOC]`: After returning to the top, it will redirect to the desired location. Real scrolling is required (not dependent on block focusing).
     vcx.update(|_window, cx| {
         view.update(cx, |this, cx| {
             this.set_view_mode(MarkdownViewMode::Preview, cx);
@@ -457,7 +460,7 @@ fn long_document_anchor_and_toc_jump_scroll_in_live_and_preview_modes(cx: &mut T
         assert!(view.read(cx).back_history().len() > history_before);
     });
 
-    // 3. Source 模式通过 #anchor 跳转：源码光标行同步至目标标题所在行。
+    // 3. In Source mode, the caret can be moved to the target heading by using #anchor. The source caret will be synchronized to the line where the target heading is located.
     vcx.update(|window, cx| {
         view.update(cx, |this, cx| {
             this.set_view_mode(MarkdownViewMode::Source, cx);
@@ -478,7 +481,7 @@ fn long_document_anchor_and_toc_jump_scroll_in_live_and_preview_modes(cx: &mut T
     });
 }
 
-/// 相对路径 `%20`/中文解码与字面 `%` 回退、自指 `#anchor` 本地跳转、缺失目标警告与跨文档 `RequestOpenLocalLink`。
+/// Relative paths: `%20`/Chinese decoding and literal `%` fallback, self-referential `#anchor` local jumps, missing target warnings, and cross-doc `RequestOpenLocalLink`.
 #[gpui::test]
 fn relative_link_decoding_self_anchor_missing_warning_and_cross_doc_event(cx: &mut TestAppContext) {
     let dir = TempDir::new().expect("tempdir");
@@ -504,7 +507,7 @@ fn relative_link_decoding_self_anchor_missing_warning_and_cross_doc_event(cx: &m
     let repeat_second = vcx.read(|cx| heading_entity_ids(&view, cx)[2].0);
     let first_block = vcx.read(|cx| view.read(cx).tree().visible_blocks()[0].entity.clone());
 
-    // 1. 指向当前文档自身的相对链接 `./index.md#repeat-1`：原地跳锚点，不发出 RequestOpenLocalLink。
+    // 1. A relative link pointing to the current document itself `./index.md#repeat-1`: Jump to the anchor point in place, without issuing a RequestOpenLocalLink.
     captured.lock().expect("lock").clear();
     vcx.update(|_window, cx| {
         first_block.update(cx, |_blk, cx| {
@@ -528,7 +531,7 @@ fn relative_link_decoding_self_anchor_missing_warning_and_cross_doc_event(cx: &m
         "self-document link with anchor must stay local without RequestOpenLocalLink"
     );
 
-    // 2. 不存在的目标文件：发出本地化 Warning 通知，不发 RequestOpenLocalLink。
+    // 2. No such target file exists: A localization warning message will be generated, but no RequestOpenLocalLink operation will be performed.
     captured.lock().expect("lock").clear();
     vcx.update(|_window, cx| {
         first_block.update(cx, |_blk, cx| {
@@ -558,7 +561,7 @@ fn relative_link_decoding_self_anchor_missing_warning_and_cross_doc_event(cx: &m
     );
     drop(events);
 
-    // 3. 含 `%20` 与百分号编码中文路径及中文锚点的跨文档相对链接：解码命中真实文件并携带锚点发出 RequestOpenLocalLink。
+    // 3. Cross-document relative links containing `%20` and Chinese paths as well as Chinese anchors, which decode to the actual file and send a RequestOpenLocalLink along with the anchor.
     captured.lock().expect("lock").clear();
     let encoded_link = "./sub%20dir/%E6%96%87%E6%A1%A3%20%E6%8C%87%E5%8D%97.md#%E8%AF%A6%E7%BB%86-%E8%AF%B4%E6%98%8E";
     vcx.update(|_window, cx| {
@@ -589,7 +592,7 @@ fn relative_link_decoding_self_anchor_missing_warning_and_cross_doc_event(cx: &m
         ))
     );
 
-    // 4. 磁盘上字面名为 `literal%20name.md` 的文件：解码路径不存在时自动回退原始字面路径命中！
+    // 4. The file with the name `literal%20name.md` on the disk: When the decoding path does not exist, the original literal path is automatically used instead!
     captured.lock().expect("lock").clear();
     vcx.update(|_window, cx| {
         first_block.update(cx, |_blk, cx| {
@@ -614,8 +617,11 @@ fn relative_link_decoding_self_anchor_missing_warning_and_cross_doc_event(cx: &m
     assert_eq!(literal_event, Some((expected_literal, None)));
 }
 
-/// Wiki 补全生成的转义链接经真实行内解析与链接打开路由后，中文、括号、空格、`#`、`%` 与
-/// 字面 `%23` 目标都解析回原文件；覆盖单次编码与单次解码，避免 `#` 被误拆为锚点或 `%23` 撞名。
+/// After the completion-generated escaped link is parsed and redirected to the corresponding route
+/// within the inline code, targets such as Chinese characters, parentheses, spaces, `#`, `%`, and
+/// the literal `%23` are all resolved back to their original files. This prevents any single
+/// encoding or decoding from causing errors, such as `#` being misinterpreted as an anchor point or
+/// `%23` colliding with other names.
 #[gpui::test]
 fn wiki_completed_special_path_links_open_original_files(cx: &mut TestAppContext) {
     let dir = TempDir::new().expect("tempdir");
@@ -690,8 +696,10 @@ fn wiki_completed_special_path_links_open_original_files(cx: &mut TestAppContext
     }
 }
 
-/// 行内解析器把 `a\\(1).md` 反转义为仅含单个反斜杠的 `open_target` 后，导航入口不得再次反转义；
-/// 当旧路径目标与二次反转义候选文件同时存在时，仍打开解析器给定的原路径。
+/// After the inline parser reverses the `a\\(1).md` to `open_target` which contains only a single
+/// backslash, the navigation entry must not be reversed again. When both the old path target and
+/// the candidate file with the secondary reversal exist, the original path specified by the parser
+/// will still be used.
 #[gpui::test]
 fn normalized_open_target_with_backslash_opens_parser_target_when_both_files_exist(
     cx: &mut TestAppContext,

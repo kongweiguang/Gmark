@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 飞书风格 Markdown 体验、切模式焦点恢复、四模式规范命名与智能编辑闭环回归测试。
+//! End-to-end Markdown experience in Feishu, focus restoration after mode switching, standardized naming and intelligent editing for four modes. Regression testing is completed.
 
 use std::sync::Arc;
 
@@ -89,7 +89,7 @@ fn open_doc<'a>(
     (dir, workbench, md_view, vcx)
 }
 
-/// 1. 切模式焦点恢复：`Source -> Live / Preview / Split` 后焦点立即可用，不再残留于卸载的源码表面。
+/// 1. When the focus mode is restored: After `Source -> Live / Preview / Split`, the focus becomes available immediately, without any residual on the surface of the unmounted source.
 #[gpui::test]
 async fn mode_switch_from_source_restores_focus_to_live_preview_and_split(cx: &mut TestAppContext) {
     let (_dir, workbench, md_view, vcx) = open_doc("zh-CN", "# 标题\n\n正文段落\n", cx);
@@ -109,7 +109,7 @@ async fn mode_switch_from_source_restores_focus_to_live_preview_and_split(cx: &m
         vcx.run_until_parked();
     };
 
-    // 先切至 Source，焦点落入内嵌 SourceSurfaceView。
+    // First, switch to the Source, and the focus falls onto the embedded SourceSurfaceView.
     set_mode(vcx, "source");
     vcx.update(|window, cx| {
         let view = md_view.read(cx);
@@ -122,7 +122,7 @@ async fn mode_switch_from_source_restores_focus_to_live_preview_and_split(cx: &m
         );
     });
 
-    // Source -> Live：焦点立即恢复至活动块。
+    // Source -> Live: The focus is immediately restored to the active block.
     set_mode(vcx, "live");
     vcx.update(|window, cx| {
         let view = md_view.read(cx);
@@ -139,7 +139,7 @@ async fn mode_switch_from_source_restores_focus_to_live_preview_and_split(cx: &m
         );
     });
 
-    // Source -> Preview：焦点恢复至渲染容器主焦点句柄，且 Ctrl+F（Find）立即可用。
+    // Source -> Preview: The focus is restored to the main handle of the render container, and Ctrl+F (Find) becomes available immediately.
     set_mode(vcx, "source");
     set_mode(vcx, "preview");
     vcx.update(|window, cx| {
@@ -164,7 +164,7 @@ async fn mode_switch_from_source_restores_focus_to_live_preview_and_split(cx: &m
     });
     assert!(vcx.read(|cx| md_view.read(cx).find_state().visible));
 
-    // Source -> Split：焦点恢复至渲染容器主焦点句柄。
+    // Source -> Split: The focus is restored to the main handle of the render container.
     set_mode(vcx, "source");
     set_mode(vcx, "split");
     vcx.update(|window, cx| {
@@ -174,7 +174,7 @@ async fn mode_switch_from_source_restores_focus_to_live_preview_and_split(cx: &m
     });
 }
 
-/// 2. 四模式规范命名（中/英严格统一）与 `code_folding` 偏好闭环。
+/// 2. Four-mode naming conventions (strictly unified between Chinese and English) are preferred over `code_folding` for end-to-end connections.
 #[gpui::test]
 async fn canonical_four_mode_names_and_code_folding_preference(cx: &mut TestAppContext) {
     let zh = markdown_strings_for_locale("zh-CN");
@@ -210,7 +210,7 @@ async fn canonical_four_mode_names_and_code_folding_preference(cx: &mut TestAppC
         );
     });
 
-    // 默认开启 code_folding：标题折叠三角可见且折叠生效。
+    // Code_folding is enabled by default: the fold icon for the heading is visible, and folding takes effect.
     assert!(vcx.debug_bounds("heading-fold-slot").is_some());
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
@@ -223,7 +223,7 @@ async fn canonical_four_mode_names_and_code_folding_preference(cx: &mut TestAppC
     });
     vcx.run_until_parked();
 
-    // 关闭 code_folding：折叠三角隐藏，原先被折叠的正文立即恢复显示，且折叠命令返回 Ignored。
+    // Disable code_folding: The folded sections are hidden. The originally folded text will be displayed again, and the fold command will be set to Ignored.
     vcx.update(|window, cx| {
         let state = EditorSettingsState {
             code_folding: false,
@@ -244,7 +244,7 @@ async fn canonical_four_mode_names_and_code_folding_preference(cx: &mut TestAppC
     );
 }
 
-/// 3. 已勾选任务项删除线/淡化视觉状态 + 浮动选区格式栏实时高亮已激活格式。
+/// 3. Selected tasks with deletion lines/dimmed visual states can be highlighted in real-time using a floating format bar.
 #[gpui::test]
 async fn checked_task_styling_and_selection_toolbar_active_highlight(cx: &mut TestAppContext) {
     let doc = "- [x] 已完成任务\n- [ ] 待办任务\n\n普通 **加粗词** 与 *斜体词* 与 ==高亮词== 以及 [文档](https://example.com)\n";
@@ -254,7 +254,7 @@ async fn checked_task_styling_and_selection_toolbar_active_highlight(cx: &mut Te
     assert!(vcx.debug_bounds("task-checkbox-check").is_some());
     assert!(vcx.debug_bounds("task-item-unchecked").is_some());
 
-    // 选中粗体词时浮动格式栏激活状态精确为 Bold=true, Italic=false，并渲染激活态按钮选择器。
+    // When the bolded word is selected, the floating format bar becomes active with the exact values Bold=true and Italic=false. The button selector in the active state is also rendered accordingly.
     let para = vcx.read(|cx| {
         md_view
             .read(cx)
@@ -285,7 +285,7 @@ async fn checked_task_styling_and_selection_toolbar_active_highlight(cx: &mut Te
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("selection-toolbar-active-bold").is_some());
 
-    // 切换选区到链接文本，验证链接激活态。
+    // Switch the selection to the linked text, and verify that the link is activated.
     vcx.update(|_window, cx| {
         para.update(cx, |blk, cx| {
             blk.clear_inline_projection();
@@ -300,7 +300,7 @@ async fn checked_task_styling_and_selection_toolbar_active_highlight(cx: &mut Te
     });
 }
 
-/// 4. 斜杠菜单中英文、拼音与 Markdown 语法符号多关键词模糊过滤。
+/// 4. In the slash-separated menu, key words in Chinese, Pinyin, and Markdown syntax are filtered based on their similarity.
 #[test]
 fn slash_menu_multilingual_pinyin_and_syntax_fuzzy_filter() {
     let cases: &[(&str, EditingCommandId)] = &[
@@ -328,10 +328,10 @@ fn slash_menu_multilingual_pinyin_and_syntax_fuzzy_filter() {
     }
 }
 
-/// 5. 智能写作闭环：快捷前缀转块、空列表/空任务/空引用回车优雅退出、Tab/Shift+Tab 缩进与 Preview 严格拦截。
+/// 5. Intelligent writing end-to-end: quick prefix conversion to blocks, graceful exit with empty lists/empty tasks/empty references, strict interception of Tab/Shift+Tab indentations and Preview.
 #[gpui::test]
 async fn smart_editing_shortcuts_list_quote_exit_and_preview_guards(cx: &mut TestAppContext) {
-    // 5a. 快捷前缀矩阵（含直接输入 `[] ` / `[ ] ` / `--- `）。
+    // 5a. Quick prefix matrix (allows direct input of `[] `, `[ ] `, `--- `).
     assert_eq!(
         BlockKind::detect_markdown_shortcut("# "),
         Some((BlockKind::Heading { level: 1 }, 2))
@@ -374,14 +374,14 @@ async fn smart_editing_shortcuts_list_quote_exit_and_preview_guards(cx: &mut Tes
     );
     assert_eq!(BlockKind::detect_markdown_shortcut("[link](url)"), None);
 
-    // 5b. 空列表项/空任务项二次回车退出恢复为普通段落 + Tab / Shift+Tab 缩进。
+    // 5b. Empty list items/empty task items can be entered again by pressing Enter twice, then the text will revert to normal paragraph format. Alternatively, use Tab or Shift+Tab to indent the text.
     let (_dir, workbench, md_view, vcx) = open_doc(
         "zh-CN",
         "- 第一项\n- 第二项\n\n- [ ] 待办\n\n> 引用正文\n",
         cx,
     );
 
-    // Tab 缩进第二项，Shift+Tab 反缩进回顶层。
+    // Tab indent the second item, Shift+Tab retract it back to the top level.
     let second_item = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[1].entity.clone());
     vcx.update(|window, cx| {
         second_item.update(cx, |blk, cx| {
@@ -400,7 +400,7 @@ async fn smart_editing_shortcuts_list_quote_exit_and_preview_guards(cx: &mut Tes
     vcx.run_until_parked();
     assert_eq!(vcx.read(|cx| second_item.read(cx).render_depth), 0);
 
-    // 在非空任务项末尾按 Enter 续写空任务项，再按 Enter 优雅退出恢复为普通段落。
+    // Press Enter at the end of the empty task item to continue creating more items. Then, press Enter again to gracefully exit and return to normal paragraph formatting.
     let task_block = vcx.read(|cx| {
         md_view
             .read(cx)
@@ -436,7 +436,7 @@ async fn smart_editing_shortcuts_list_quote_exit_and_preview_guards(cx: &mut Tes
         );
         assert!(new_empty_task.read(cx).is_empty());
     });
-    // 空任务项再按 Enter -> 恢复为普通段落。
+    // Press Enter after clicking on an empty task item -> the item will revert to being a normal paragraph.
     vcx.update(|window, cx| {
         new_empty_task.update(cx, |blk, cx| {
             blk.on_newline(&Newline, window, cx);
@@ -448,7 +448,7 @@ async fn smart_editing_shortcuts_list_quote_exit_and_preview_guards(cx: &mut Tes
         BlockKind::Paragraph
     );
 
-    // 引用块末尾按一次 Enter 续写空引用行，再按一次 Enter 剥离尾换行并跳出为新普通段落。
+    // Press Enter at the end of the reference block to continue with the empty reference line. Press Enter again to break the line wrap and start a new paragraph.
     let quote_block = vcx.read(|cx| {
         md_view
             .read(cx)
@@ -482,7 +482,7 @@ async fn smart_editing_shortcuts_list_quote_exit_and_preview_guards(cx: &mut Tes
         assert_eq!(after.read(cx).kind(), BlockKind::Paragraph);
     });
 
-    // 5c. Preview 模式严格拦截 Enter / Tab / Shift+Tab / 转块，零越权写入。
+    // 5c. In the preview mode, actions like Enter, Tab, Shift+Tab, or navigating between blocks are strictly blocked. No unauthorized writes are allowed.
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             let _ = wb.dispatch_document_command(
@@ -508,7 +508,7 @@ async fn smart_editing_shortcuts_list_quote_exit_and_preview_guards(cx: &mut Tes
         vcx.read(|cx| md_view.read(cx).document().text()),
         before_snapshot
     );
-    // 确认单独的 `---` 段落按 Enter 可在 Live 中立即转为 Separator。
+    // It has been confirmed that pressing Enter on the `---` paragraph will immediately convert it into a Separator format in Live.
     let sep_block = vcx.update(|_window, cx| {
         cx.new(|cx| {
             Block::with_record(

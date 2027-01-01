@@ -1,18 +1,20 @@
 // @author kongweiguang
 
-//! 连续引用块首尾圆角边界缓存与 YAML Frontmatter 紧凑属性栏折叠态存储。
+//! The cache of the rounded corners at the beginning and end of consecutive reference blocks is stored in a compact format, along with the YAML Frontmatter and the folded state of the property columns.
 
 use std::collections::{HashMap, HashSet};
 
 use gpui::{App, EntityId, Global};
 use uuid::Uuid;
 
-/// 记录连续同组引用块中每个块是否为组首/组尾，用于仅首块 `rounded_tr`、末块 `rounded_br`。
-/// 按视图 `EntityId` 隔离存储，避免分屏窗格调用更新时相互清空兄弟窗格的引用边界。
+/// Record whether each block in a continuous reference group is the first/last block of the group.
+/// This is used to ensure that only the first block `rounded_tr` and the last block `rounded_br`
+/// are updated. Store data separately according to the view `EntityId`, to prevent the reference
+/// boundaries of sibling panes from being cleared when updating data in split pane pane.
 #[derive(Default)]
 pub(crate) struct QuoteGroupEdgeStore {
     by_owner: HashMap<EntityId, HashMap<Uuid, (bool, bool)>>,
-    /// 兼容尚未迁移到 `replace_for_owner` 的旧调用入口；与 `by_owner` 完全隔离。
+    /// It is compatible with old call entries that have not yet been migrated to `replace_for_owner`; it is completely isolated from `by_owner`.
     fallback: HashMap<Uuid, (bool, bool)>,
 }
 
@@ -26,7 +28,7 @@ impl QuoteGroupEdgeStore {
         cx.global_mut::<Self>()
     }
 
-    /// 仅替换指定视图拥有的引用边界表，绝不影响兄弟窗格。
+    /// Only the reference boundary table owned by the specified view will be replaced, and it will not affect the sibling panes at all.
     pub(crate) fn replace_for_owner(
         owner: EntityId,
         edges: HashMap<Uuid, (bool, bool)>,
@@ -40,14 +42,14 @@ impl QuoteGroupEdgeStore {
         }
     }
 
-    /// 视图销毁时清理其引用边界表，防止关闭标签页后内存泄漏。
+    /// When a tab is destroyed, its reference boundary tables are cleared to prevent memory leaks after the tab is closed.
     pub(crate) fn remove_owner(owner: EntityId, cx: &mut App) {
         if cx.try_global::<Self>().is_some() {
             cx.global_mut::<Self>().by_owner.remove(&owner);
         }
     }
 
-    /// 按所属视图读取引用边界；若未找到则回退到 `fallback`，最终默认 `(true, true)`。
+    /// Read the reference boundary according to the associated view; if it is not found, fall back to `fallback`, and ultimately default to `(true, true)`.
     pub(crate) fn edges_for_owner(owner: EntityId, block_id: Uuid, cx: &App) -> (bool, bool) {
         cx.try_global::<Self>()
             .and_then(|store| {
@@ -60,7 +62,7 @@ impl QuoteGroupEdgeStore {
             .unwrap_or((true, true))
     }
 
-    /// 读取引用边界（优先 `fallback`，其次任意活跃视图中的条目），默认 `(true, true)`。
+    /// Read the reference boundary (preferred `fallback`; if unavailable, use entries in any active view). Default value: `(true, true)`.
     pub(crate) fn edges_for(block_id: Uuid, cx: &App) -> (bool, bool) {
         cx.try_global::<Self>()
             .and_then(|store| {
@@ -75,7 +77,7 @@ impl QuoteGroupEdgeStore {
     }
 }
 
-/// 记录每个 YAML Frontmatter 块的紧凑属性栏折叠状态。
+/// Record the fold status of the compact property column for each YAML Frontmatter block.
 #[derive(Default)]
 pub(crate) struct FrontmatterCollapseStore {
     collapsed: HashSet<Uuid>,
@@ -99,7 +101,7 @@ impl FrontmatterCollapseStore {
         }
     }
 
-    /// 块实体释放时移除折叠状态，避免长期会话无限累积 UUID。
+    /// When the block entity is released, the fold state is removed to prevent UUIDs from accumulating indefinitely during long sessions.
     pub(crate) fn remove_block(block_id: Uuid, cx: &mut App) {
         if cx.try_global::<Self>().is_some() {
             cx.global_mut::<Self>().collapsed.remove(&block_id);

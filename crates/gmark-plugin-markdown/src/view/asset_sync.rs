@@ -1,20 +1,20 @@
 // @author kongweiguang
 
-//! `MarkdownView` 本地资源的有界调度、反向索引与按目标回写。
+//! Bounded scheduling, reverse indexing, and per-target write-back for `MarkdownView` local resources.
 //!
-//! 设计约束：
-//! - 图片/SVG 解码、显示公式、Mermaid 生成与代码高亮共享 [`ResourceScheduler`]：
-//!   相同键去重、可见行优先、并发/排队与缓存字节有界、离屏按 LRU 释放；
-//! - 目标身份来自稳定块 UUID 与块内槽位，完成/失败/取消/超时只通过反向索引回写
-//!   实际绑定目标，不再在完成回调里遍历整棵树；
-//! - 资源身份不使用文档修订号，避免普通输入让所有图片缓存失效；内容版本由本地文件
-//!   mtime/长度、公式参数、Mermaid 主题/宽度或代码语言/正文指纹提供；
-//! - 远程图片继续交由既有 GPUI URL 加载器，调度器默认不主动联网；本地文件解码沿用
-//!   原有权限边界，权限拒绝作为可见失败而不是可无限重试的占位。
+//! Design constraints:
+//! - Image/SVG decoding, display math, Mermaid generation, and code highlighting share the [`ResourceScheduler`]:
+//!   identical keys deduplicate, visible rows go first, concurrency/queueing and cached bytes are bounded, and off-screen entries are evicted by LRU;
+//! - Target identity comes from the stable block UUID plus the intra-block slot; completion/failure/cancellation/timeout write back only
+//!   the actually bound target through the reverse index, never traversing the whole tree in completion callbacks;
+//! - Resource identity does not use the document revision, so ordinary input does not invalidate all image caches; content versions come from local file
+//!   mtime/length, math parameters, Mermaid theme/width, or code language/body fingerprints;
+//! - Remote images stay with the existing GPUI URL loader and the scheduler does not actively hit the network by default; local file decoding keeps the
+//!   original permission boundary, and permission denial surfaces as a visible failure rather than an infinitely retryable placeholder.
 //!
-//! 2.2 虚拟化契约：消费 H 已物化/保活行及可见表格切片单元格；完成事件只通过
-//! 反向索引回写目标并以稳定块重测行，不遍历整棵树。进入 Source 等不渲染 Block
-//! 的模式时由视图挂起路径取消任务、清理目标与缓存，避免迟到写回。
+//! 2.2 virtualization contract: consumes rows materialized/kept alive by H and cells of visible table slices; completion events write back targets only
+//! through the reverse index and re-measure rows by stable block, never traversing the whole tree. When entering modes that do not render Blocks,
+//! such as Source, the view's suspend path cancels tasks, clears targets and caches, avoiding late write-backs.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -49,7 +49,7 @@ const INLINE_IMAGE_ASSET_SUFFIX: &str = "#inline-image";
 const INLINE_IMAGE_DECODE_LOGICAL_WIDTH: f32 = 384.0;
 const INLINE_IMAGE_DECODE_LOGICAL_HEIGHT: f32 = 128.0;
 
-/// 槽位固定值保证同一稳定块内不同资源不会互相覆盖回写。
+/// Fixed slot values guarantee that different resources within the same stable block never overwrite each other's write-backs.
 const SLOT_STANDALONE_IMAGE: u64 = 0;
 const SLOT_HTML_IMAGE_BASE: u64 = 1 << 32;
 const SLOT_INLINE_IMAGE_BASE: u64 = 2 << 32;
@@ -60,15 +60,15 @@ const SLOT_CODE_HIGHLIGHT: u64 = 5 << 32;
 const LOCAL_ASSET_META_TTL: Duration = Duration::from_millis(1500);
 const LOCAL_ASSET_META_MAX_ENTRIES: usize = 512;
 
-/// 缓存本地图片路径的规范化结果与 mtime/长度版本，避免每帧在 UI 线程重复调用
-/// `dunce::canonicalize` 与 `fs::metadata` 系统调用。
+/// Caches the canonicalized result and mtime/length version of local image paths, avoiding repeated
+/// `dunce::canonicalize` and `fs::metadata` syscalls on the UI thread every frame.
 struct CachedLocalAssetMeta {
     canonical: PathBuf,
     version: String,
     checked_at: Instant,
 }
 
-/// 单次视图同步持有的调度/缓存状态；关闭视图时随 `MarkdownView` 一起释放。
+/// Scheduling/cache state held by a single view sync; released together with `MarkdownView` when the view closes.
 #[derive(Default)]
 pub(crate) struct AssetSyncState {
     scheduler: ResourceScheduler,
@@ -78,7 +78,7 @@ pub(crate) struct AssetSyncState {
     cached_renders: HashMap<ResourceKey, CachedRenderValue>,
     local_meta_cache: HashMap<PathBuf, CachedLocalAssetMeta>,
     started_at: Option<Instant>,
-    /// 资源结果改变了这些实体，视图同步后据此只重测目标所在行。
+    /// Resource results changed these entities; after view sync, only the rows containing the targets are re-measured.
     pending_remeasure: Vec<gpui::EntityId>,
 }
 
@@ -157,7 +157,7 @@ enum ResourcePayload {
     Code(Option<CodeHighlightResult>),
 }
 
-/// 块内图片资源槽位分类；与完成回写按同一枚举分派，避免误用其他图片状态。
+/// Classification of intra-block image resource slots; completion write-back dispatches on the same enum so other image states are never misused.
 #[derive(Clone)]
 enum BlockImageAssetTarget {
     Standalone,
@@ -166,7 +166,7 @@ enum BlockImageAssetTarget {
 }
 
 impl BlockImageAssetTarget {
-    /// 重试请求只匹配同一槽位；同一块内其他失败图片保持原终态，不被一次点击连带重排。
+    /// Retry requests match only the same slot; other failed images in the same block keep their terminal state and are not rescheduled by one click.
     fn matches_retry_target(&self, target: &ImageRetryTarget) -> bool {
         match (self, target) {
             (Self::Standalone, ImageRetryTarget::Standalone) => true,
@@ -177,14 +177,14 @@ impl BlockImageAssetTarget {
     }
 }
 
-/// 扩展名只决定解码器分支，资源身份仍由内容版本与像素桶决定。
+/// The extension only decides the decoder branch; resource identity is still determined by content version and pixel bucket.
 fn is_svg_path(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
 }
 
-/// 按目标类型把资产键与状态绑定到块对应的运行态槽位。
+/// Binds the asset key and state to the runtime slot of the corresponding block by target type.
 fn bind_block_asset_state(
     block: &mut Block,
     target: &BlockImageAssetTarget,
@@ -202,7 +202,7 @@ fn bind_block_asset_state(
     }
 }
 
-/// 异步事件回写必须按资产键守卫；块在任务运行期间改图/改源码后，旧结果不能覆盖新目标。
+/// Async event write-backs must be guarded by asset key; after a block changes its image or source while a task runs, stale results must not overwrite the new target.
 fn apply_event_asset_state(
     block: &mut Block,
     target: &BlockImageAssetTarget,
@@ -218,12 +218,12 @@ fn apply_event_asset_state(
     }
 }
 
-/// 目标身份只取稳定块 UUID 与块内槽位，不复用可见行号或实体生命周期序号。
+/// Target identity takes only the stable block UUID plus intra-block slot, never reusing visible row numbers or entity lifecycle ordinals.
 fn block_target_id(block: &Block, slot: u64) -> ResourceTargetId {
     ResourceTargetId::new(*block.record.id.as_bytes(), slot)
 }
 
-/// 淘汰事件只携带资源键；图片/SVG 需要还原同字段的 `AssetKey` 才能从共享管理器移除 payload。
+/// Eviction events carry only the resource key; images/SVGs need the same-field `AssetKey` reconstructed to remove the payload from the shared manager.
 fn asset_key_from_resource(key: &ResourceKey) -> AssetKey {
     AssetKey::new(
         key.identity.clone(),
@@ -233,7 +233,7 @@ fn asset_key_from_resource(key: &ResourceKey) -> AssetKey {
     )
 }
 
-/// 视图代次取窗格实例与共享文档身份；同一文档内普通编辑不会让作用域失效。
+/// The view generation takes the pane instance plus the shared document identity; ordinary edits within the same document do not invalidate the scope.
 fn resource_scope_for_view(view: &MarkdownView) -> ResourceScope {
     let editor_scope = view.item_id.as_uuid().as_u128() as u64;
     let document_epoch = view
@@ -244,7 +244,7 @@ fn resource_scope_for_view(view: &MarkdownView) -> ResourceScope {
     ResourceScope::new(editor_scope, document_epoch)
 }
 
-/// 本地内容版本使用 mtime 纳秒与长度；权限/缺失错误仍由真正解码步骤暴露。
+/// Local content version uses mtime nanoseconds plus length; permission/missing errors are still surfaced by the real decoding step.
 fn local_asset_version(path: &Path) -> String {
     std::fs::metadata(path)
         .ok()
@@ -259,8 +259,8 @@ fn local_asset_version(path: &Path) -> String {
         .unwrap_or_else(|| "missing".to_owned())
 }
 
-/// 图片缓存身份不再包含文档 revision：普通输入不会让所有图片重解码；
-/// 目标槽位后缀只在同一路径的不同呈现方式间隔离状态。
+/// Image cache identity no longer includes the document revision: ordinary input does not re-decode all images;
+/// the target slot suffix only isolates state between different presentations of the same path.
 fn image_asset_key(
     scope_id: u64,
     canonical: &Path,
@@ -277,7 +277,7 @@ fn image_asset_key(
     )
 }
 
-/// 把管理器键提升为调度键，保留类型、版本与像素桶供迟到结果校验。
+/// Promotes the manager key to a scheduling key, preserving type, version, and pixel bucket for late-result validation.
 fn image_resource_key(asset_key: &AssetKey, is_svg: bool) -> ResourceKey {
     ResourceKey::new(
         if is_svg {
@@ -292,7 +292,7 @@ fn image_resource_key(asset_key: &AssetKey, is_svg: bool) -> ResourceKey {
     )
 }
 
-/// 与块渲染器保持相同的稳定 128-bit FNV-1a 哈希顺序；键不一致会让渲染器绕开调度器另起任务。
+/// Keeps the same stable 128-bit FNV-1a hash order as the block renderer; inconsistent keys would make the renderer bypass the scheduler and spawn its own tasks.
 fn preview_key(source: &str, parameters: impl std::hash::Hash) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = crate::render::StableHasher::new();
@@ -301,7 +301,7 @@ fn preview_key(source: &str, parameters: impl std::hash::Hash) -> u64 {
     hasher.finish()
 }
 
-/// 与 `blocks/render/math.rs` 相同的可见源选择：IME/二维会话只影响预览，不写正文。
+/// Same visible-source selection as `blocks/render/math.rs`: IME/two-dimensional sessions affect only the preview and never write the document.
 fn math_raw_for_block(block: &Block) -> String {
     let ime_preview = block.math_ime_preview_session();
     let visible_session = ime_preview.as_ref().or_else(|| {
@@ -314,7 +314,7 @@ fn math_raw_for_block(block: &Block) -> String {
         .unwrap_or_else(|| block.current_math_raw())
 }
 
-/// Mermaid 唯一真值是围栏原文；缺失时回退到可见文本以保持旧块可预览。
+/// The single source of truth for Mermaid is the fence original text; when missing, fall back to visible text so old blocks remain previewable.
 fn mermaid_raw_for_block(block: &Block) -> String {
     block
         .record
@@ -324,21 +324,21 @@ fn mermaid_raw_for_block(block: &Block) -> String {
         .to_string()
 }
 
-/// 半开相交判断：块边界恰好贴住视口边缘时仍算可见，避免滚动边缘闪烁。
+/// Half-open intersection check: a block boundary exactly touching the viewport edge still counts as visible, avoiding flicker at scroll edges.
 impl AssetSyncState {
-    /// 记录改变的目标实体；同一帧只保留一次，避免同一个块重复重测。
+    /// Records the changed target entities; each entity is kept only once per frame to avoid re-measuring the same block repeatedly.
     fn record_remeasure(&mut self, entity_id: gpui::EntityId) {
         if !self.pending_remeasure.contains(&entity_id) {
             self.pending_remeasure.push(entity_id);
         }
     }
 
-    /// 视图安全结束调度账本借用后取出本帧需要重测的目标实体。
+    /// After the view safely ends the scheduler ledger borrow, takes out the target entities that need re-measuring this frame.
     fn take_pending_remeasure(&mut self) -> Vec<gpui::EntityId> {
         std::mem::take(&mut self.pending_remeasure)
     }
 
-    /// Source 等不渲染 Block 的模式挂起任务与缓存；令牌取消避免迟到结果写回隐藏视图。
+    /// Modes that do not render Blocks, such as Source, suspend tasks and caches; token cancellation prevents late results writing back into a hidden view.
     pub(crate) fn suspend(&mut self, manager: &SharedRenderAssetManager) {
         let tasks = std::mem::take(&mut self.tasks);
         for (_, entry) in tasks {
@@ -353,8 +353,8 @@ impl AssetSyncState {
         self.pending_remeasure.clear();
     }
 
-    /// 复用 TTL 内的规范化路径与文件版本，消除每帧 UI 线程 `canonicalize` + `metadata` 抖动。
-    /// 显式重试时跳过缓存并立即刷新，保证断图重试能立刻观测到最新文件状态。
+    /// Reuses canonicalized paths and file versions within the TTL, eliminating per-frame UI-thread `canonicalize` + `metadata` jitter.
+    /// Explicit retries skip the cache and refresh immediately, so retrying a broken image observes the latest file state right away.
     pub(super) fn resolve_local_asset_meta(
         &mut self,
         path: &Path,
@@ -389,18 +389,18 @@ impl AssetSyncState {
         (canonical, version)
     }
 
-    /// 所有调度时间只来自本视图单调时钟，避免系统时间回拨影响超时判断。
+    /// All scheduling times come from this view's monotonic clock, so system clock rollback cannot affect timeout decisions.
     fn now_ms(&mut self) -> u64 {
         let started = *self.started_at.get_or_insert_with(Instant::now);
         u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    /// 后台回调使用最近一次同步确定的管理器；未同步时退回视图自有管理器。
+    /// Background callbacks use the manager determined by the most recent sync; when unsynced, they fall back to the view's own manager.
     fn manager_or(&self, fallback: &SharedRenderAssetManager) -> SharedRenderAssetManager {
         self.manager.clone().unwrap_or_else(|| fallback.clone())
     }
 
-    /// 视图销毁时释放任务句柄、调度账本与共享管理器中的文档缓存，避免反复开关累积。
+    /// On view destruction, releases task handles, the scheduling ledger, and this document's caches in the shared manager, avoiding accumulation across repeated open/close.
     pub(crate) fn shutdown(&mut self, fallback: &SharedRenderAssetManager, scope_id: u64) {
         self.tasks.clear();
         self.targets.clear();
@@ -414,7 +414,7 @@ impl AssetSyncState {
         fallback.close_document(&prefix);
     }
 
-    /// 只移除匹配代次的任务句柄；旧任务迟到回调不能误删同键的新任务。
+    /// Removes only task handles matching the generation; late callbacks from old tasks must not delete newer tasks under the same key.
     fn remove_task(
         &mut self,
         key: &ResourceKey,
@@ -432,7 +432,7 @@ impl AssetSyncState {
         }
     }
 
-    /// 区分“调度账本 Ready”和“payload 仍在”：共享管理器或本视图缓存可能先淘汰。
+    /// Distinguishes "scheduler ledger Ready" from "payload still present": the shared manager or this view's cache may have evicted it first.
     fn cached_payload_available(
         &self,
         slot: &AssetTargetSlot,
@@ -449,8 +449,8 @@ impl AssetSyncState {
         }
     }
 
-    /// 绑定一帧需求并把状态投影回目标块；若共享管理器已淘汰该 payload，
-    /// 立即静默撤销调度缓存并重新排队，而不是让目标永久停在 Ready 占位。
+    /// Binds one frame of requirements and projects state back onto target blocks; if the shared manager has already evicted the payload,
+    /// silently revoke the scheduling cache and requeue immediately instead of leaving the target stuck on a Ready placeholder forever.
     fn bind_prepared(
         &mut self,
         prepared: PreparedDemand,

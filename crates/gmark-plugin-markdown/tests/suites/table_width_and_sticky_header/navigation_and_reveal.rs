@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 冷跳转进入长表格续段时，多行表头必须预先遮让目标行，不能让目标落在吸顶层下方。
+/// When cold-jumping into a continuation row of a long table, multi-row headers must be offset in advance so the target row does not land under the sticky layer.
 #[gpui::test]
 fn p0_04_cold_jump_to_multiline_sticky_header_clears_occlusion(cx: &mut TestAppContext) {
     let long_header = "A wrapping header with enough words to occupy three or four lines in this narrow column while remaining eligible for sticky display";
@@ -19,7 +19,7 @@ fn p0_04_cold_jump_to_multiline_sticky_header_clears_occlusion(cx: &mut TestAppC
     let (_dir, view, vcx) = open_markdown_in_mode(&source, MarkdownViewMode::Preview, cx);
     vcx.simulate_resize(size(px(560.0), px(680.0)));
 
-    // 直接跳到深行，首段和 chunk 0 在此之前都没有绘制。
+    // Jump directly to a deep row; the leading paragraphs and chunk 0 have not been drawn before this.
     vcx.update(|_window, cx| {
         view.update(cx, |view, cx| {
             view.jump_to_source_line(target_line, None, cx)
@@ -68,7 +68,7 @@ fn p0_04_cold_jump_to_multiline_sticky_header_clears_occlusion(cx: &mut TestAppC
     );
 }
 
-/// 超高折行单元格把光标移到末端后，吸顶表头下的有界校验应跟随光标而非行顶。
+/// After moving the cursor to the end of an extra-tall wrapped cell, the bounded check under the sticky header should follow the cursor rather than the row top.
 #[gpui::test]
 fn p1_02_tall_wrapped_cell_caret_not_yanked_to_row_top(cx: &mut TestAppContext) {
     let long_cell =
@@ -168,7 +168,7 @@ fn p1_02_tall_wrapped_cell_caret_not_yanked_to_row_top(cx: &mut TestAppContext) 
     );
 }
 
-/// 用户在吸顶点击待完成时发出的纯水平滚轮输入必须取消旧的 X 恢复请求。
+/// Pure horizontal wheel input issued by the user while a sticky click is pending must cancel the old X restoration request.
 #[gpui::test]
 fn p1_01_horizontal_wheel_cancels_pending_sticky_jump(cx: &mut TestAppContext) {
     let source = wide_long_table_doc(120, 20);
@@ -231,7 +231,7 @@ fn p1_01_horizontal_wheel_cancels_pending_sticky_jump(cx: &mut TestAppContext) {
     );
 }
 
-/// 两种键盘路径跨越第 80/81 行切片边界时，都必须把目标行揭示在活动吸顶表头下方。
+/// When both keyboard paths cross the slice boundary at lines 80/81, the target row must be revealed below the active sticky header.
 #[gpui::test]
 fn p0_04_arrow_up_and_shift_tab_across_slice_boundary_clear_sticky(cx: &mut TestAppContext) {
     for keystroke in ["up", "shift-tab"] {
@@ -305,7 +305,7 @@ fn p0_04_arrow_up_and_shift_tab_across_slice_boundary_clear_sticky(cx: &mut Test
     }
 }
 
-/// 表格末端 push-up 状态下点击尾随段落的首个可见像素必须命中并激活段落。
+/// In the push-up state at the table end, clicking the first visible pixel of the trailing paragraph must hit and activate the paragraph.
 #[gpui::test]
 fn p1_08_pushup_trailing_paragraph_click_hits_paragraph(cx: &mut TestAppContext) {
     let source = format!(
@@ -384,7 +384,7 @@ fn p1_08_pushup_trailing_paragraph_click_hits_paragraph(cx: &mut TestAppContext)
     );
 }
 
-/// 推起时吸顶占用高度必须按可见部分收缩，离开表格底边后清空覆盖状态。
+/// During push-up, the sticky occupied height must shrink with the visible portion, and the overlay state must be cleared after leaving the table bottom edge.
 #[gpui::test]
 fn p1_08_pushup_shadow_and_hscroll_indicator_bounded(cx: &mut TestAppContext) {
     let source = format!(

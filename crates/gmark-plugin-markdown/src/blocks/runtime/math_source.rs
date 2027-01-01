@@ -14,8 +14,9 @@ use gmark_ui::actions::{Copy, Cut, End, Home, Paste, SelectAll};
 use gmark_ui::theme::ThemeManager;
 
 fn compact_math_source_display_text(source: &str) -> String {
-    // 紧凑源码输入始终按单行塑形；逐个替换 CR/LF 而不折叠 CRLF，保证显示文本与
-    // 原始 LaTeX 的 UTF-8 字节偏移一致，光标、选区和文档编辑仍可共享同一套范围。
+    // Compact source code input is always shaped in a single line; CR/LF are replaced one by one
+    // without folding CRLF. This ensures that the displayed text matches the original LaTeX's UTF-8
+    // byte offsets. The caret, selection, and document editing can still share the same range.
     source
         .chars()
         .map(|character| match character {
@@ -401,7 +402,7 @@ impl Block {
         cx.stop_propagation();
     }
 
-    /// 剪切仅在原生剪贴板预检成功后删除；IME 中的请求由队列在终态后重放。
+    /// The cut operation is only performed after the native clipboard is successfully checked; requests in IME are replayed by the queue after reaching the final state.
     fn cut_math_source_selection(&mut self, cx: &mut Context<Self>) {
         if self.is_read_only() || self.has_ime_composition() {
             return;

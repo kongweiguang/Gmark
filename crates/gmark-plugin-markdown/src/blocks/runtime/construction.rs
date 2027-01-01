@@ -3,7 +3,7 @@
 use super::*;
 
 impl Block {
-    /// 每个投影实体独立持有选择与候选会话；这些状态不得随持久 record 共享。
+    /// Each projection entity independently holds its own selected and candidate sessions; these states cannot be shared with persistent records.
     pub fn with_record(cx: &mut Context<Self>, record: BlockRecord) -> Self {
         let block_entity_id = cx.entity_id();
         let edit_mode = EditMode::for_kind(&record.kind);
@@ -155,7 +155,7 @@ impl Block {
         };
         block.sync_code_highlight();
         block.refresh_cached_display_text();
-        // 块实体释放时同步清理全局瞬态 UI Store 中的对应条目，防止长期会话反复重载累积。
+        // When the block entity is released, the corresponding entries in the global transient UI Store are cleared simultaneously to prevent long-term sessions from being repeatedly reloaded and accumulated.
         cx.on_release(move |block, cx| {
             let block_id = block.record.id;
             crate::blocks::element::remove_block_layout_cache(block_id.as_u128(), cx);

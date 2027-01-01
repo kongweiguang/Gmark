@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 零抖动表格外挂控件层（顶部列 `⋯`、左侧行 `⋯`、右侧与底部 `+` 细条）。
+//! Jitter-free table cheat control layer (top column `⋯`, left row `⋯`, right and bottom `+` bars).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -16,14 +16,16 @@ use crate::markdown::table::TableColumnAlignment;
 pub use crate::markdown::table::layout::TableHeaderHeightCache;
 use crate::markdown::table::layout::TableHeaderHeightSignature;
 
-/// 单帧内实际 prepaint 的表格切片表面几何；按当前视图独立收集，
-/// 防止跨帧过期坐标或 GPUI 自动滚动回滚的离屏探针伪装为当前可见几何。
+/// The actual prepainted table slice surface geometry within a single frame; collected
+/// independently according to the current view, to prevent expired coordinates across frames or
+/// GPUI automatic scrolling from causing false probes that appear to be the currently visible
+/// geometry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableChunkSurfaceMetrics {
     pub entity_id: EntityId,
     pub record_id: Uuid,
     pub chunk_key: usize,
-    /// 用于与 `list_state.rendered_range()` 对照，过滤当前未绘制的离屏切片。
+    /// Used to filter out those off-screen slices that have not been rendered yet, for comparison with `list_state.rendered_range()`.
     pub row_index: Option<usize>,
     pub surface_top: f32,
     pub surface_bottom: f32,
@@ -39,8 +41,9 @@ pub struct TableChunkSurfaceMetrics {
     pub body_row_count: usize,
 }
 
-/// 单窗格单帧的表格渲染状态：隔离多窗格的表面几何与宽度重测请求，
-/// 避免在 `List::prepaint` 期间写入全局存储导致跨窗格吞请求或跨帧脏数据。
+/// Pane-based single-frame table rendering state: isolates the surface geometry of multiple panes
+/// from width recheck requests. This prevents writing to global storage during `List::prepaint` and
+/// avoiding cross-pane requests or dirty data across frames.
 #[derive(Debug, Default)]
 pub struct TableFrameState {
     pub surfaces: Vec<TableChunkSurfaceMetrics>,
@@ -48,14 +51,14 @@ pub struct TableFrameState {
 }
 
 impl TableFrameState {
-    /// 帧开始时清空本窗格上一帧的表面几何与待重测请求。
+    /// When the frame starts, the surface geometry of the previous frame in this pane is cleared, along with any requests that need to be rechecked.
     pub fn clear(&mut self) {
         self.surfaces.clear();
         self.pending_remeasure.clear();
     }
 }
 
-/// 由单个 `MarkdownView` 持有的帧级表格状态共享句柄。
+/// A shared handle for the frame-level table state held by a single `MarkdownView`.
 pub type SharedTableFrameState = Rc<RefCell<TableFrameState>>;
 
 pub(super) const TABLE_SAFE_MARGIN_Y: f32 = 14.0;
@@ -63,10 +66,14 @@ pub(super) const TABLE_HOVER_BLEED_LEFT: f32 = 22.0;
 pub(super) const TABLE_HOVER_BLEED_RIGHT: f32 = 20.0;
 const MORE_HORIZONTAL_ICON: &str = "icon/ui/more-horizontal.svg";
 
-/// 表格横向容器声明纯横向事件归属：同元素上自定义 `on_scroll` 先注册、内置滚动处理器后注册，
-/// 冒泡反序使内置先按 restrict 轴应用偏移，随后本监听停止纯横向事件继续冒泡，
-/// 避免祖先容器把 x 再映射为 y；普通纵滚与双轴触控板事件仍继续冒泡。
-/// 判定只按事件轴，不依赖速度、步长或平台来源。
+/// The table declares that horizontal events are attributed to elements with a custom `on_scroll`
+/// defined on them. Registration is done first using the built-in scrolling processor, followed by
+/// registering the event. The events bubble in reverse order, so the built-in scrolling mechanism
+/// applies the offset along the restrict axis first. After that, the watch stops, and the
+/// horizontal events continue to bubble. This prevents the ancestor container from mapping x to y
+/// again. Regular vertical scrolling and dual-axis touchpad events continue to bubble. The
+/// determination is based solely on the axis of the event, without relying on speed, step size, or
+/// platform origin.
 #[cfg(feature = "native-html-render")]
 pub(super) fn claim_table_horizontal_scroll_event(
     event: &ScrollEvent,
@@ -76,7 +83,7 @@ pub(super) fn claim_table_horizontal_scroll_event(
     claim_table_horizontal_scroll_event_for_entity(None, event, window, cx);
 }
 
-/// 按实际滚动表格记录用户纯横向输入，隔离兄弟窗格与其他表格。
+/// Allow users to input data horizontally by scrolling the pane, separating the brother pane from other tables.
 pub(super) fn claim_table_horizontal_scroll_event_for_entity(
     table_entity_id: Option<EntityId>,
     event: &ScrollEvent,
@@ -102,23 +109,26 @@ pub(super) struct TableUiEntry {
     pub(super) open_menu: Option<(TableAxisKind, usize)>,
 }
 
-/// 单视图内的表格行/分块窗口坐标；按块实体身份隔离，避免同文档多窗格互相覆盖。
+/// The coordinates of the table rows/block windows within a single view; isolated by block entities to prevent overlapping across multiple panes of the same document.
 #[derive(Clone, Default)]
 struct TableGeometryEntry {
     table_top_y: Option<f32>,
     chunk_tops: HashMap<usize, f32>,
     row_metrics: HashMap<usize, (f32, f32)>,
-    /// 各切片 host 的窗口横向可见边界；多切片共用同一块实体时必须按目标段自身比较，
-    /// 不能复用首段离屏后的旧坐标，否则横向揭示会把目标列滚到错误位置。
+    /// The window boundaries of each slice on the host are visible horizontally. When multiple
+    /// slices share the same physical space, it is necessary to compare the coordinates of the
+    /// target segments themselves. The old coordinates after the first segment leaves the screen
+    /// cannot be reused. Otherwise, the horizontal display will cause the target segments to be
+    /// displayed in the wrong positions.
     chunk_viewports: HashMap<usize, (f32, f32)>,
-    /// 上一帧实际绘制的焦点单元格包装层横向边界；仅保存一个单元格，随切片有界。
+    /// The horizontal boundary of the table cell that was actually drawn in the previous frame; only one table cell is saved, and it is bounded by the slice boundaries.
     focused_cell_horizontal: Option<(usize, usize, f32, f32)>,
-    /// 最近一次测得的有效表头高度；chunk 0 滚出视口时故意保留，仅随整实体释放或签名变更刷新。
+    /// The last measured effective table header height; intentionally retained when chunk 0 is rolled out of the viewport, and only refreshed when the entire entity is released or the signature changes.
     last_header_height: Option<TableHeaderHeightCache>,
 }
 
 impl TableGeometryEntry {
-    /// 读取指定切片顶边；仅首段允许回退到 `table_top_y`，避免非首段借用错误基准。
+    /// Read the top edge of the specified slice; only the first segment is allowed to fall back to `table_top_y` to avoid borrowing errors in non-first segments.
     fn chunk_top(&self, chunk_key: usize) -> Option<f32> {
         self.chunk_tops
             .get(&chunk_key)
@@ -129,19 +139,21 @@ impl TableGeometryEntry {
 
 #[derive(Default)]
 pub struct TableUiOverlayStore {
-    /// 按块实体身份隔离的表格外挂 UI 态（悬停单元格、热区悬停、打开的轴菜单），避免同文档多窗格串扰。
+    /// Table external UI states that are isolated based on the entity's block identity (hovering over table cells, hovering over hot zones, open axis menus) to avoid interference with multiple panes in the same document.
     entity_entries: HashMap<EntityId, TableUiEntry>,
-    /// 表格探针几何按实体身份（每个视图独立实体）保存；读锚点与控件层只读取
-    /// 当前视图上次绘制的行坐标，不能用稳定 UUID 共享不同窗格的绝对坐标。
+    /// The geometry of the probe is saved based on the entity identity (each view is an independent
+    /// entity). The read anchor points and control layers only retrieve the row coordinates drawn
+    /// in the current view last time. It is not possible to share absolute coordinates across
+    /// different panes using a stable UUID.
     geometry: HashMap<EntityId, TableGeometryEntry>,
-    /// 按块实体隔离的水平滚动句柄；分块表格在同一窗格内共享偏移，多窗格彼此独立。
+    /// The horizontal scroll handle is isolated by block entities; the segmented tables share an offset within the same pane, and multiple panes are independent of each other.
     entity_horizontal_scroll: HashMap<EntityId, ScrollHandle>,
-    /// 按表格实体隔离的用户纯横向滚动输入序号。
+    /// For users who are isolated based on table entities, simply scroll horizontally to enter the sequence numbers.
     entity_horizontal_scroll_seq: HashMap<EntityId, u64>,
 }
 
 impl TableUiOverlayStore {
-    /// 懒初始化并返回全局存储可变引用，集中消除重复初始化样板。
+    /// Lazy initialization and returning global storage references eliminate duplicate initialization patterns.
     fn ensure_mut(cx: &mut App) -> &mut Self {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
@@ -149,7 +161,7 @@ impl TableUiOverlayStore {
         cx.global_mut::<Self>()
     }
 
-    /// 读取指定表格实体的用户纯横向滚动输入序号。
+    /// Users can simply scroll horizontally to enter the serial numbers of the specified table entities they want to read.
     pub(crate) fn user_horizontal_scroll_seq_for_entity(entity_id: EntityId, cx: &App) -> u64 {
         cx.try_global::<Self>()
             .and_then(|store| store.entity_horizontal_scroll_seq.get(&entity_id))
@@ -157,7 +169,7 @@ impl TableUiOverlayStore {
             .unwrap_or_default()
     }
 
-    /// 记录指定表格实体的一次用户纯横向滚动输入。
+    /// Records a single horizontal scrolling input by a user into a specified table entity.
     pub(crate) fn record_user_horizontal_scroll_input_for_entity(
         entity_id: EntityId,
         cx: &mut App,
@@ -169,7 +181,7 @@ impl TableUiOverlayStore {
         *sequence = sequence.wrapping_add(1);
     }
 
-    /// 读取指定表格块实体的外挂 UI 态（多窗格隔离）。
+    /// Read the external UI state of the specified table block entity (isolated in multiple panes).
     pub(super) fn entry_for_entity(table_entity_id: EntityId, cx: &App) -> TableUiEntry {
         cx.try_global::<Self>()
             .and_then(|store| store.entity_entries.get(&table_entity_id))
@@ -177,7 +189,7 @@ impl TableUiOverlayStore {
             .unwrap_or_default()
     }
 
-    /// 查询指定表格块实体当前打开的轴菜单（多窗格隔离）。
+    /// Query the currently open axis menu for the specified table block entity (multi-pane isolation).
     pub fn open_menu_for_entity(
         table_entity_id: EntityId,
         cx: &App,
@@ -196,8 +208,9 @@ impl TableUiOverlayStore {
         })
     }
 
-    /// 按视图同步表格几何：保留上一帧实际渲染的实体/分块，清理该视图上一轮遗留的
-    /// 离屏实体与分块；只操作当前视图记录的实体键，不触碰其他窗格的几何。
+    /// Synchronize table geometry based on the view: Retain the entities/blobs rendered in the
+    /// previous frame, and clear any remaining entities and blobs from that view. Only operate on
+    /// the entity keys recorded in the current view; do not affect the geometry in other panes.
     pub(crate) fn sync_active_table_geometry(
         previously_retained: &HashMap<EntityId, HashSet<usize>>,
         active: &HashMap<EntityId, HashSet<usize>>,
@@ -226,8 +239,10 @@ impl TableUiOverlayStore {
         }
     }
 
-    /// 行/分块探针按当前可见切片键裁剪，避免滚动后旧切片坐标仍参与锚点命中。
-    /// `last_header_height` 必须跨越 chunk 0 离屏保留，供吸顶表头在深滚时维持稳定高度。
+    /// The probe is cliped according to the currently visible slice key, to avoid the situation
+    /// where old slice coordinates still affect anchor hit after scrolling. `last_header_height`
+    /// must be retained beyond chunk 0, so that the table header can maintain a stable height
+    /// during deep scrolling.
     fn prune_geometry_chunks(entry: &mut TableGeometryEntry, chunks: &HashSet<usize>) {
         if !chunks.contains(&0) {
             entry.table_top_y = None;
@@ -246,7 +261,7 @@ impl TableUiOverlayStore {
         }
     }
 
-    /// 清除单个块实体的几何、外挂 UI 态与水平滚动句柄；块实体释放时调用，防止反复重开累积。
+    /// Clear the geometry, external UI state, and horizontal scroll handle of a single block entity. Called when the block entity is released, to prevent repeated reopening and accumulation.
     pub(crate) fn remove_block_geometry(entity_id: EntityId, cx: &mut App) {
         if cx.try_global::<Self>().is_some() {
             let store = cx.global_mut::<Self>();
@@ -257,7 +272,7 @@ impl TableUiOverlayStore {
         }
     }
 
-    /// 记录指定表格实体的最新有效表头高度缓存，供 chunk 0 离屏后吸顶表头继续使用。
+    /// Record the latest valid cache of the table header for the specified table entity, so that the table header can be continued to be displayed after chunk 0 is removed from the screen.
     pub(crate) fn record_header_height(
         table_entity_id: EntityId,
         signature: TableHeaderHeightSignature,
@@ -277,7 +292,7 @@ impl TableUiOverlayStore {
         });
     }
 
-    /// 读取指定表格实体持久保存的表头高度缓存（不受 chunk 0 裁剪影响）。
+    /// Read the cached table header height stored in the specified table entity (not affected by the clip of chunk 0).
     pub(crate) fn last_header_height(
         table_entity_id: EntityId,
         cx: &App,
@@ -288,8 +303,9 @@ impl TableUiOverlayStore {
             .last_header_height
     }
 
-    /// 表格切片按 `MAX_TABLE_BODY_ROWS_PER_ROW` 分段；由视觉行推导所属段键，
-    /// 使阅读锚点/跳转无需扫描全表即可查行几何与目标段。
+    /// The table slices are divided into segments based on `MAX_TABLE_BODY_ROWS_PER_ROW`; the
+    /// segment keys are derived from the visual rows, allowing for quick access to the geometry and
+    /// target segments without scanning the entire table.
     pub(crate) fn table_chunk_key_for_visual_row(visual_row: usize) -> usize {
         if visual_row == 0 {
             0
@@ -300,8 +316,10 @@ impl TableUiOverlayStore {
         }
     }
 
-    /// 查询已绘制表格视觉行相对窗口的顶边与行高；仅返回本状态表上次绘制可见切片行，
-    /// 不遍历整张表运行时；调用方传入当前块实体身份以隔离多窗格坐标。
+    /// Query the relative position of the drawn table rows to the top edge of the window and the
+    /// row height. Only the visible slice rows from the last drawing are returned. The operation
+    /// does not involve traversing the entire table during execution. The caller provides the
+    /// current block entity ID to isolate the coordinates of multiple panes.
     pub(crate) fn table_visual_row_window_bounds(
         table_entity_id: EntityId,
         visual_row: usize,
@@ -314,7 +332,7 @@ impl TableUiOverlayStore {
         Some((chunk_top + relative_top, height))
     }
 
-    /// 由真实表格行探针几何反查视口顶部落入的视觉行；仅遍历当前视图已绘制行探针。
+    /// The visual row that falls from the top of the viewport, calculated based on the geometry of the probe's real table row; only the rows that have been drawn in the current view are considered.
     pub(crate) fn table_visual_row_at_window_y(
         table_entity_id: EntityId,
         window_y: f32,
@@ -331,7 +349,7 @@ impl TableUiOverlayStore {
             let top = chunk_top + relative_top;
             let bottom = top + height;
             if top <= window_y + 0.5 && bottom > window_y {
-                // 同键多探针重叠时取顶边最接近视口顶的行，避免 HashMap 顺序决定锚点行。
+                // When multiple probes with the same key overlap, the row closest to the top edge of the viewport is selected to avoid the anchor row being determined by the order of the HashMap.
                 if covering.is_none_or(|(_, best_top, _)| top > best_top) {
                     covering = Some((visual_row, top, height));
                 }
@@ -358,7 +376,7 @@ impl TableUiOverlayStore {
             .min_by(|left, right| left.1.total_cmp(&right.1))
     }
 
-    /// 读取目标视觉行在当前视图已绘制切片中的相对度量；无几何时由调用方给保守回退。
+    /// Read the relative metric of the target visual line within the sliced area currently displayed in the view. In the absence of geometry, the conservative fallback value is provided by the caller.
     pub(super) fn row_metric(
         table_entity_id: EntityId,
         visual_row: usize,
@@ -372,7 +390,7 @@ impl TableUiOverlayStore {
             .copied()
     }
 
-    /// 设置指定表格块实体的悬停单元格（多窗格隔离）。
+    /// Set the hover table cell for the specified table block entity (multi-pane isolation).
     pub(super) fn set_hovered_cell_for_entity(
         table_entity_id: EntityId,
         cell: Option<(usize, usize)>,
@@ -389,8 +407,10 @@ impl TableUiOverlayStore {
         true
     }
 
-    /// 记录当前切片 host 的窗口横向可见区间；host 探针不含水平滚动位移，
-    /// 供目标单元格横向揭示把 cell 边界与该切片真实视口比较。
+    /// Record the horizontally visible range of the window of the current slice host. The host
+    /// probe does not include horizontal scrolling displacement, allowing the target table cell to
+    /// be displayed horizontally by comparing the cell boundary with the actual viewport of the
+    /// slice.
     pub(crate) fn record_chunk_viewport_horizontal(
         table_entity_id: EntityId,
         chunk_key: usize,
@@ -406,7 +426,7 @@ impl TableUiOverlayStore {
             .insert(chunk_key, (left, right));
     }
 
-    /// 读取指定切片 host 的横向可见区间；离屏段已被裁剪时返回 None 由揭示逻辑等待。
+    /// Read the horizontally visible range of the specified slice host; return None if the off-screen section has been clipped and is waiting for revelation logic to process it.
     pub(crate) fn table_chunk_viewport_horizontal(
         table_entity_id: EntityId,
         chunk_key: usize,
@@ -420,8 +440,9 @@ impl TableUiOverlayStore {
             .copied()
     }
 
-    /// 记录焦点单元格包装层的窗口横向边界；每帧由当前焦点格覆盖，
-    /// 使横向揭示能按列的真实外边界做最小滚动而不依赖文本宽度猜测。
+    /// Record the horizontal boundary of the table cell wrapper for the focus; each frame is
+    /// overwritten by the current focus cell, allowing the horizontal reveal to scroll to the true
+    /// outer boundary of the column without relying on guessing the text width.
     pub(crate) fn record_focused_cell_horizontal(
         table_entity_id: EntityId,
         visual_row: usize,
@@ -437,7 +458,7 @@ impl TableUiOverlayStore {
             .focused_cell_horizontal = Some((visual_row, column, left, right));
     }
 
-    /// 读取指定焦点单元格包装层的横向边界；行列不匹配时返回 None，避免复用上一焦点的陈旧几何。
+    /// Read the horizontal boundary of the specified focus table cell wrapper; return None if the rows and columns do not match, to avoid reusing the outdated geometry of the previous focus.
     pub(crate) fn focused_cell_horizontal_bounds(
         table_entity_id: EntityId,
         visual_row: usize,
@@ -452,7 +473,7 @@ impl TableUiOverlayStore {
         (row == visual_row && col == column).then_some((left, right))
     }
 
-    /// 记录某一表格切片顶边；按块实体身份隔离视图坐标并在段内使用相对定位。
+    /// Record the top edge of a certain table slice. Isolate the view coordinates based on the entity identity of each block, and use relative positioning within each segment.
     pub(super) fn record_chunk_top(
         table_entity_id: EntityId,
         chunk_key: usize,
@@ -469,7 +490,7 @@ impl TableUiOverlayStore {
         }
     }
 
-    /// 返回按块实体隔离的表格共享水平滚动句柄；同窗格分块表格共享列偏移，多窗格互不干扰。
+    /// Returns the handle for horizontal scrolling in a table shared with isolated block entities. The same applies to pane-based tables sharing column offsets, with multiple panes not interfering with each other.
     pub(crate) fn horizontal_scroll_handle_for_entity(
         table_entity_id: EntityId,
         cx: &mut App,
@@ -481,9 +502,11 @@ impl TableUiOverlayStore {
             .clone()
     }
 
-    /// 记录视觉行相对所属切片顶边的位置与高度。
-    /// 非首段切片必须等自己的切片顶边写入后再换算，不能借用另一段的 `table_top_y`，
-    /// 否则混用两段坐标会产生错误的行几何并误导揭示或阅读锚点。
+    /// Record the position and height of the visual line relative to the top edge of the
+    /// corresponding slice. Non-first-slide slices must wait until their top edges are written
+    /// before being converted. They cannot borrow the coordinates of another segment's
+    /// `table_top_y`, otherwise mixing the coordinates of two segments could result in incorrect
+    /// line geometry, leading to misleading display or reading of the anchor points.
     pub(super) fn record_row_bounds(
         table_entity_id: EntityId,
         chunk_key: usize,
@@ -509,7 +532,7 @@ impl TableUiOverlayStore {
         changed
     }
 
-    /// 切换指定表格块实体的轴操作菜单，同时关闭其他窗格上的已开菜单。
+    /// Switch the axis operation menu for the specified table block entity, while closing the open menus on other panes.
     pub fn toggle_menu_for_entity(
         table_entity_id: EntityId,
         kind: TableAxisKind,
@@ -533,7 +556,7 @@ impl TableUiOverlayStore {
         }
     }
 
-    /// 设置指定表格块实体的外扩热区悬停态（多窗格隔离）。
+    /// Set the hover state of the specified table block entity's extended thermal area (multi-pane isolation).
     pub(super) fn set_zone_hovered_for_entity(
         table_entity_id: EntityId,
         hovered: bool,
@@ -550,7 +573,7 @@ impl TableUiOverlayStore {
         true
     }
 
-    /// 仅关闭指定表格块实体的轴操作菜单（多窗格隔离）。
+    /// Only the axis operation menu of the specified table block entity is disabled (multi-pane isolation).
     pub fn close_menu_for_entity(table_entity_id: EntityId, cx: &mut App) {
         if cx.try_global::<Self>().is_some()
             && let Some(entry) = cx
@@ -582,7 +605,7 @@ impl TableUiOverlayStore {
 
 impl Global for TableUiOverlayStore {}
 
-/// 将同一切片的表面、host 与表头探针合并到窗格本帧的表面快照。
+/// Combine the surfaces of all slices, hosts, and table headers with the probe in the pane into a single snapshot.
 pub(super) fn upsert_frame_table_surface(
     state: &SharedTableFrameState,
     default: TableChunkSurfaceMetrics,
@@ -602,17 +625,17 @@ pub(super) fn upsert_frame_table_surface(
     }
 }
 
-/// 将重测请求写入所属窗格的帧状态，避免多窗格共享全局待办集合。
+/// Write the retest request into the frame status of the corresponding pane, to avoid multiple panes sharing the global to-do collection.
 pub(crate) fn request_frame_table_remeasure(state: &SharedTableFrameState, entity_id: EntityId) {
     state.borrow_mut().pending_remeasure.insert(entity_id);
 }
 
-/// 宽表横向滚动时外挂 `+` 条与列胶囊的可见右边界，绝不超出视口容器 `host_width`。
+/// When the viewport scrolls horizontally, the visible right boundary of the `+` rows and columns of the plugin `+` will never exceed the viewport container `host_width`.
 pub fn table_visible_right_edge(table_width: f32, host_width: f32) -> f32 {
     table_width.min(host_width).max(0.0)
 }
 
-/// 将列 `⋯` 胶囊 X 坐标约束在 `[0.0, (visible_right_edge - pill_width).max(0.0)]` 内。
+/// Constrain the X-coordinate of the `⋯` column to within `[0.0, (visible_right_edge - pill_width).max(0.0)]`.
 pub fn clamped_table_column_pill_left(
     col_left: f32,
     col_width: f32,
@@ -634,7 +657,7 @@ pub(super) struct TableExternalControlsArgs<'a> {
     pub(super) host_width: f32,
     pub(super) weak_table: WeakEntity<Block>,
     pub(super) env: BlockRenderEnv<'a>,
-    /// 当前虚拟切片的视觉行范围与首尾边界：只在本段渲染所属轴控件，避免同表多段重复元素。
+    /// The visual row range of the current virtual slice and the boundary at both ends: This is only applicable to the axis control associated with this render section, to avoid duplicate elements in the same table.
     pub(super) rendered_visual_rows: std::ops::Range<usize>,
     pub(super) edges: SliceEdges,
 }
@@ -654,7 +677,7 @@ struct AxisCapsuleSpec<'a> {
     theme: &'a Theme,
 }
 
-/// 统一渲染顶部列与左侧行的 `⋯` 轴操作胶囊，确保交互路由、悬停高亮与菜单互斥一致。
+/// Unify the `⋯` axis operations for the top column and left row in the render, ensuring that interaction routing, hover highlighting, and menu functionality are mutually exclusive.
 fn render_axis_capsule(spec: AxisCapsuleSpec<'_>) -> AnyElement {
     let wb = &spec.theme.colors.workbench;
     let (id_prefix, debug_selector) = match spec.kind {
@@ -740,7 +763,7 @@ fn render_axis_capsule(spec: AxisCapsuleSpec<'_>) -> AnyElement {
         .into_any_element()
 }
 
-/// 统一渲染右侧追加列与底部追加行 `+` 细条。
+/// Add additional columns on the right side and rows at the bottom of the render `+` bars.
 fn render_append_axis_button(
     table_id: Uuid,
     kind: TableAxisKind,
@@ -801,7 +824,7 @@ fn render_append_axis_button(
         .into_any_element()
 }
 
-/// 控件位于表面外层，列定位采用表面边框与内部列宽共同确定的坐标。
+/// The control is located on the outer surface of the display. The column positioning is determined by the coordinates set by both the surface border and the column width inside the display.
 pub(super) fn render_table_external_controls(
     args: TableExternalControlsArgs<'_>,
     cx: &mut Context<Block>,
@@ -850,7 +873,7 @@ pub(super) fn render_table_external_controls(
             (col, col_start, col_end, is_open)
         });
 
-    // 已关闭菜单只显示在当前可见列上，避免把横向滚出视口的胶囊钳到 host 边缘。
+    // The menu is disabled, and it only displays on the currently visible columns. This prevents the capsule from rolling out horizontally and hitting the edge of the host.
     if edges.first
         && let Some((col, col_start, col_end, is_open)) = column_pill
         && (is_open
@@ -910,7 +933,7 @@ pub(super) fn render_table_external_controls(
     {
         let pill_w = 14.0f32;
         let pill_h = 22.0f32;
-        // 续段切片无顶部安全留白，仅首段叠加 `TABLE_SAFE_MARGIN_Y`，防止行 `⋯` 胶囊整体下偏。
+        // The subsequent segments do not have any top-level safety margins. Only the first segment is overlapped with `TABLE_SAFE_MARGIN_Y` to prevent the capsule at the `⋯` position from being too far down.
         let top_margin = if edges.first {
             TABLE_SAFE_MARGIN_Y
         } else {
@@ -952,7 +975,7 @@ pub(super) fn render_table_external_controls(
         }
     }
 
-    // 分块表格只在首段渲染列控件、末段渲染底部追加行，避免同一元素 ID 在相邻行重复。
+    // The block table only renders additional rows at the end of each section, preventing duplicate IDs for the same element in adjacent rows.
     if (ui_entry.zone_hovered || active_cell.is_some() || open_menu.is_some())
         && (edges.first || edges.last)
     {

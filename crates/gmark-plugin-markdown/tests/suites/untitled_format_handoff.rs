@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 未命名 Markdown 文档跨插件共享租约接管、防抖取消与格式往返重绑回归测试。
+//! Regression tests for untitled Markdown document cross-plugin shared-lease takeover, debounce cancellation, and format round-trip rebinding.
 
 use std::fs;
 use std::time::Duration;
@@ -157,8 +157,8 @@ fn supports_shared_lease_and_preserves_document_identity_history_encoding_and_se
     });
 }
 
-/// T06：编辑 Markdown 后在 250ms 防抖触发前立即重绑 JSON，
-/// 必须取消旧防抖并写入最新正文与 `format_id = Some("json")`。
+/// T06: editing Markdown then immediately rebinding to JSON before the 250ms debounce fires
+/// must cancel the old debounce and write the latest body with `format_id = Some("json")`.
 #[gpui::test]
 fn t06_rebind_before_debounce_persists_latest_text_and_target_format(cx: &mut TestAppContext) {
     cx.update(init_test_globals);
@@ -216,8 +216,8 @@ fn t06_rebind_before_debounce_persists_latest_text_and_target_format(cx: &mut Te
     assert_eq!(docs[0].selection, selection);
 }
 
-/// T07：`Markdown -> JSON -> Markdown` 在同一修订号往返，
-/// 必须复用唯一 worker 与唯一 `.journal`，且候选构建中止不会污染当前格式。
+/// T07: `Markdown -> JSON -> Markdown` round-trips on the same revision number,
+/// must reuse the single worker and single `.journal`, and aborted candidate construction must not pollute the current format.
 #[gpui::test]
 fn t07_markdown_json_markdown_same_revision_reuses_single_worker_and_journal(
     cx: &mut TestAppContext,
@@ -345,7 +345,7 @@ fn t07_markdown_json_markdown_same_revision_reuses_single_worker_and_journal(
     });
 }
 
-/// 已废弃的恢复会话拒绝 `commit_recovery_format_rebind` 时必须显式返回错误，不得静默吞没。
+/// When an obsolete recovery session rejects `commit_recovery_format_rebind` it must return an explicit error, never swallowing it silently.
 #[gpui::test]
 fn rejected_rebind_returns_error_when_recovery_session_is_discarded(cx: &mut TestAppContext) {
     cx.update(init_test_globals);

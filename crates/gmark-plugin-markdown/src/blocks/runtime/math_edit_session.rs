@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Live 公式双编辑会话生命周期（二维图形编辑器与 LaTeX 源码同步）。
+//! Session-based lifecycle for dual-editing in Live formula editor (synchronizes 2D graphic editor with LaTeX source code).
 
 use gpui::{Context, Window};
 
@@ -119,8 +119,9 @@ impl Block {
         }
     }
 
-    /// 退出公式编辑态：块级公式（`BlockKind::MathBlock`）主动失焦避免下一帧 `sync_math_edit_focus` 重入编辑态，
-    /// 仅行内公式回焦当前正文块 `self.focus_handle`。
+    /// Exiting the formula editing state: The block-level formula (`BlockKind::MathBlock`) actively
+    /// blurs to avoid reentrancy in the next frame by `sync_math_edit_focus`. Only the inline
+    /// formula reappears in the current text block by `self.focus_handle`.
     pub fn exit_math_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_math_edit(cx);
         if self.kind() == BlockKind::MathBlock {
@@ -178,8 +179,9 @@ impl Block {
                 if session.reload_authoritative(&current, revision).is_ok() {
                     let _ = session.editor_mut().set_cursor(recent_cursor);
                 } else {
-                    // 未闭合 LaTeX（如 `\frac{`）仅临时降级 2D 会话，绝不清空 `math_edit_inline_range`，
-                    // 闭合后自动恢复 2D 编辑会话。
+                    // Unclosed LaTeX documents (such as `\frac{`) only degrade the 2D session
+                    // temporarily. They will never clear `math_edit_inline_range`. Once closed, the
+                    // 2D editing session will be restored automatically.
                     self.math_state_mut().edit_session = None;
                 }
             }
@@ -192,7 +194,7 @@ impl Block {
         self.document_revision = revision;
     }
 
-    /// 尝试在源码修复（例如补齐闭合花括号）后自动恢复 2D 结构化会话。
+    /// Attempt to automatically restore the 2D structured session after fixing the source code (e.g., completing the closing curly braces).
     pub fn try_recover_math_edit_session(&mut self) {
         if self.math_state_mut().edit_session.is_some() {
             return;
@@ -209,7 +211,7 @@ impl Block {
         }
     }
 
-    /// 源码态或降级态下向光标处插入 LaTeX 模板，并自动将光标落于首个 `{}` 内。
+    /// In the source or degrade state, a LaTeX template is inserted at the caret position, and the cursor automatically lands within the first `{}`.
     pub fn insert_math_source_template(&mut self, template: &str, cx: &mut Context<Self>) -> bool {
         if self.is_read_only() {
             return false;

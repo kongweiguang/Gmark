@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Markdown 图片引用定义扫描与规范化。
+//! Scanning and normalization of Markdown image reference definitions.
 
 use std::str::FromStr;
 

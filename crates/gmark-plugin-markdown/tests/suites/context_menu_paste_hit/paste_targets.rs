@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 验证跨块选区末端右缘外右键不保留跨块选区，粘贴只按命中位置插入而不覆盖选区内容。
+/// Verify that the right-side outer button at the end of the selection does not retain the selection. The paste operation only inserts the content at the hit positions, without overwriting the selection contents.
 #[gpui::test]
 fn right_click_just_outside_cross_selection_edge_inserts_instead_of_replacing(
     cx: &mut TestAppContext,
@@ -51,7 +51,7 @@ fn right_click_just_outside_cross_selection_edge_inserts_instead_of_replacing(
     });
 }
 
-/// 验证模态弹窗取消后焦点回到实际聚焦块而非视图根，Ctrl+V 与输入仍作用于原块。
+/// After the verification modal window is canceled, the focus returns to the actual focused block instead of the view root. Ctrl+V and other actions still apply to the original block.
 #[gpui::test]
 fn modal_cancel_restores_focused_block_and_keyboard_paste(cx: &mut TestAppContext) {
     let (_dir, workbench, view, vcx) =
@@ -97,7 +97,7 @@ fn modal_cancel_restores_focused_block_and_keyboard_paste(cx: &mut TestAppContex
     });
 }
 
-/// 按正文目标段重新定位块实体，使三个入口和撤销后的再次粘贴都基于当前块树。
+/// Reposition the block entities according to the target paragraphs of the text, so that all three entries and the subsequent paste operation are based on the current block tree.
 fn target_block(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>) -> Entity<Block> {
     let blocks = visible_blocks(vcx, view);
     vcx.read(|cx| {
@@ -108,7 +108,7 @@ fn target_block(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>) -> Ent
     })
 }
 
-/// 统一三个入口的焦点与选区前提，按 clean 偏移换算投影选区并通知块事件。
+/// Unify the focus and selection criteria for the three entries. Calculate the projection selection based on the offset of 'clean' and notify the block event accordingly.
 fn select_clean_range(vcx: &mut VisualTestContext, block: &Entity<Block>, range: Range<usize>) {
     vcx.update(|window, cx| {
         block.update(cx, |blk, cx| {
@@ -120,8 +120,10 @@ fn select_clean_range(vcx: &mut VisualTestContext, block: &Entity<Block>, range:
     });
 }
 
-/// 挂载真实自绘菜单栏并把 `shell:paste` 接到桌面组合根同款 `Paste` 动作派发，
-/// 让菜单回归实际经过抢焦恢复、壳层指令和焦点块动作路由而非直接调用视图内部方法。
+/// Mount a real custom menu bar and connect `shell:paste` to the desktop combination root of the
+/// same `Paste` action. This allows the menu to return to its original state, with focus
+/// restoration, shell commands, and focus block actions being used for routing instead of directly
+/// calling internal view methods.
 fn attach_shell_paste_menu(
     vcx: &mut VisualTestContext,
     workbench: &Entity<Workbench>,
@@ -151,7 +153,7 @@ fn attach_shell_paste_menu(
     })
 }
 
-/// 点击真实“编辑 > 粘贴”菜单项触发 `shell:paste`，保留自绘菜单的焦点保存/恢复流程。
+/// Clicking the "Edit > Paste" menu item triggers `shell:paste`, preserving the focus of the self-painted menu during the save/recovery process.
 fn activate_shell_paste_menu(vcx: &mut VisualTestContext, menu_bar: &Entity<MenuBarView>) {
     vcx.update(|window, cx| {
         menu_bar.update(cx, |bar, cx| {
@@ -170,7 +172,7 @@ fn activate_shell_paste_menu(vcx: &mut VisualTestContext, menu_bar: &Entity<Menu
     vcx.run_until_parked();
 }
 
-/// 通过工作台撤销命令执行一次撤销并绘制一帧，核对粘贴只生成一个不可拆分的撤销步骤。
+/// Through the workbench, perform an undo operation once and draw one frame. Verify that the paste operation only generates an indivisible undo step.
 fn undo_once(
     vcx: &mut VisualTestContext,
     workbench: &Entity<Workbench>,
@@ -188,8 +190,10 @@ fn undo_once(
     render_frames(vcx, view, 1);
 }
 
-/// 同一窗口和 TestAppContext 剪贴板依次经真实 Ctrl+V、自绘 shell:paste 菜单与右键命中执行，
-/// 断言三入口得到同一正文且每次只占一个撤销步骤，其它段落始终不变。
+/// In the same window, and through the TestAppContext clipboard, actions such as real Ctrl+V and
+/// the self-drawn shell:paste menu are performed sequentially. The assertion confirms that the same
+/// text is obtained from all three entry points, with each action only requiring one undo step.
+/// Other paragraphs remain unchanged throughout.
 fn assert_three_smart_entry_paths(
     cx: &mut TestAppContext,
     file_name: &str,
@@ -247,7 +251,7 @@ fn assert_three_smart_entry_paths(
     }
 }
 
-/// TSV 矩阵经键盘、shell:paste 菜单和右键三入口都必须生成同一原生表格，保留前后段落并单次撤销。
+/// The TSV matrix must generate the same native table through keyboard input, the shell:paste menu, and right-clicking. It is also necessary to preserve the previous and subsequent paragraphs, with all changes undone in one operation.
 #[gpui::test]
 fn smart_paste_tsv_matrix_matches_three_entries_and_single_undo(cx: &mut TestAppContext) {
     assert_three_smart_entry_paths(
@@ -258,7 +262,7 @@ fn smart_paste_tsv_matrix_matches_three_entries_and_single_undo(cx: &mut TestApp
     );
 }
 
-/// URL 粘贴在选中文字上经三个真实入口都必须生成同一 Markdown 链接，保留其它段落并单次撤销。
+/// Paste the URL onto the selected text. The same Markdown link must be generated for all three real entries. Keep the other paragraphs intact, and undo the operation once.
 #[gpui::test]
 fn smart_paste_url_selection_matches_three_entries_and_single_undo(cx: &mut TestAppContext) {
     assert_three_smart_entry_paths(
@@ -269,7 +273,7 @@ fn smart_paste_url_selection_matches_three_entries_and_single_undo(cx: &mut Test
     );
 }
 
-/// 真实 Alt 组合快捷键必须绕过 TSV 与 URL 转换，按纯文本覆盖选区且每次仅占一次撤销。
+/// The real Alt shortcut must bypass the TSV and URL conversion process. It overwrites the selection as plain text, and each operation only allows one undo action.
 #[gpui::test]
 fn plain_text_shortcut_bypasses_tsv_and_url_with_single_undo(cx: &mut TestAppContext) {
     let original = "Lead\n\nTarget\n\nEnd";

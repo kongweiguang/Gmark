@@ -149,8 +149,8 @@ fn mutation_analysis_gates_heading_footnote_and_reference_dependencies() {
     assert!(analysis.references);
 }
 
-/// 实际混排文档的 16 KiB/256 KiB 上下文窗口可能在中文/emoji 码点内部截断；
-/// 派生分析与增量字素计数必须按原始字节寻找换行边界，不能把合法 UTF-8 编辑误回退到后台。
+/// The 16 KiB/256 KiB context windows of real mixed documents may truncate inside CJK/emoji code points;
+/// derived analysis and incremental grapheme counting must find line boundaries by raw bytes and must not spuriously fall back legal UTF-8 edits to the background.
 #[test]
 fn unicode_context_windows_do_not_fall_back_inside_multibyte_characters() {
     let mut source = String::new();
@@ -175,8 +175,8 @@ fn unicode_context_windows_do_not_fall_back_inside_multibyte_characters() {
     assert!(!analysis.footnotes);
 }
 
-/// 普通同行输入不应因既有脚注引用/邻近标题与分隔线重建；真实标题、Setext、
-/// 脚注定义/引用变化与代码围栏/跨行不确定边界必须触发保守刷新。
+/// Ordinary same-line input must not rebuild due to existing footnote references/adjacent headings or rules; real headings, Setext,
+/// footnote definition/reference changes, and code fences/uncertain cross-line boundaries must trigger a conservative refresh.
 #[test]
 fn local_line_edits_only_refresh_changed_semantics() {
     let cases = [
@@ -305,8 +305,8 @@ fn outline_shift_moves_only_suffix_and_rejects_overlapping_heading() {
     assert!(!state.apply_outline_shift(&overlap));
 }
 
-/// 跨两个连续修订的 mutation 链必须逆向映射到旧基线折叠为一次局部计数，
-/// 覆盖前序长度变化导致后续编辑坐标漂移的情况，并与完整字素计数一致。
+/// A mutation chain spanning two consecutive revisions must map inversely onto the old baseline, collapsing into one local count,
+/// covering cases where an earlier length change drifts later edit coordinates, and matching the full grapheme count.
 #[test]
 fn incremental_chain_folds_multi_revision_edits_without_full_text() {
     let old_text = "alpha\nbeta\ngamma\n";

@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! 真实 GPUI 表格切片键鼠回归：滚动编辑、IME/选区、跨切片 Tab 与宽表列揭示，
-//! 验证焦点目标始终留在视口内、焦点切换不重置切片内滚动锚点且未变切片不重测。
+//! Real GPUI table-slice keyboard/mouse regression: scroll editing, IME/selection, cross-slice Tab, and wide-table column reveal,
+//! verifying the focus target always stays in the viewport, focus switches do not reset the in-slice scroll anchor, and unchanged slices are not re-measured.
 
 use gmark_application::OpenEntryPoint;
 use gmark_document_core::FormatId;
@@ -21,7 +21,7 @@ use gpui::{
 };
 use tempfile::TempDir;
 
-/// 初始化真实快捷键绑定与共享全局，确保 `tab` 走应用相同的 IndentBlock/表格步进动作。
+/// Initializes real key bindings and shared globals so `tab` takes the same IndentBlock/table-step actions as the application.
 fn init_globals(cx: &mut App) {
     install_keybindings(cx, &Default::default());
     cx.set_global(ThemeManager::default());
@@ -35,13 +35,13 @@ fn init_globals(cx: &mut App) {
 struct Host(Entity<MarkdownView>);
 
 impl Render for Host {
-    /// 仅承载 MarkdownView 提供真实窗口绘制与事件分发，不引入额外滚动容器。
+    /// Carries only the MarkdownView to provide real window painting and event dispatch, introducing no extra scroll containers.
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div().size_full().child(self.0.clone())
     }
 }
 
-/// 经统一插件工厂打开临时 Markdown 并挂入真实 GPUI 测试窗口。
+/// Opens a temporary Markdown through the unified plugin factory and mounts it into a real GPUI test window.
 fn open_markdown<'a>(
     content: &str,
     cx: &'a mut TestAppContext,
@@ -71,7 +71,7 @@ fn open_markdown<'a>(
     (dir, view, vcx)
 }
 
-/// 连续绘制若干帧并消费延后聚焦/几何探针，模拟真实应用帧循环。
+/// Draws several consecutive frames and consumes deferred focus/geometry probes, simulating the real application frame loop.
 fn render_frames(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>, frames: usize) {
     for _ in 0..frames {
         vcx.update(|window, cx| {
@@ -83,7 +83,7 @@ fn render_frames(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>, frame
     }
 }
 
-/// 构造可选前导段落的表格；返回源码与表头所在 0-based 行号，供精确 GoToLine 定位。
+/// Builds a table with optional leading paragraphs; returns the source and the 0-based line number of the header for precise GoToLine positioning.
 fn table_source(prefix_paragraphs: usize, rows: usize) -> (String, usize) {
     let mut source = String::new();
     for index in 0..prefix_paragraphs {
@@ -101,7 +101,7 @@ fn table_source(prefix_paragraphs: usize, rows: usize) -> (String, usize) {
     (source, header_line)
 }
 
-/// 找到当前已物化的表格块，确保测试针对真实原生表格实体而非独立模拟块。
+/// Finds the currently materialized table block, ensuring tests target the real native table entity rather than a standalone mock block.
 fn table_block(view: &MarkdownView, cx: &App) -> Entity<Block> {
     view.tree()
         .visible_blocks()
@@ -112,7 +112,7 @@ fn table_block(view: &MarkdownView, cx: &App) -> Entity<Block> {
         .clone()
 }
 
-/// 返回当前表格的列比例，用来区分内容改动是否确实改变了自动列宽。
+/// Returns the current table's column ratios, used to tell whether a content change actually altered the automatic column widths.
 fn table_column_fractions(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>) -> Vec<f32> {
     vcx.read(|cx| {
         table_block(view.read(cx), cx)
@@ -124,7 +124,7 @@ fn table_column_fractions(vcx: &mut VisualTestContext, view: &Entity<MarkdownVie
     })
 }
 
-/// 读取目标视觉行/列已物化单元格；表头为视觉行 0，表体从 1 开始。
+/// Reads the materialized cell at the target visual row/column; the header is visual row 0 and body rows start at 1.
 fn table_cell(view: &MarkdownView, row: usize, column: usize, cx: &App) -> Entity<Block> {
     let table = table_block(view, cx);
     let table_ref = table.read(cx);
@@ -136,7 +136,7 @@ fn table_cell(view: &MarkdownView, row: usize, column: usize, cx: &App) -> Entit
     }
 }
 
-/// 通过真实滚轮事件把目标单元格滚入视口舒适区，避免用私有滚动状态直达结果。
+/// Scrolls the target cell into the viewport comfort zone through real wheel events, avoiding reaching the result directly via private scroll state.
 fn scroll_cell_into_view(
     vcx: &mut VisualTestContext,
     view: &Entity<MarkdownView>,
@@ -168,7 +168,7 @@ fn scroll_cell_into_view(
     panic!("target table cell did not enter the viewport via wheel scrolling");
 }
 
-/// 把已渲染单元格放到视口底部附近，保留下一行在折线下以复现跨切片 Tab 揭示场景。
+/// Places the rendered cell near the viewport bottom with the next row below the fold, reproducing the cross-slice Tab reveal scenario.
 fn place_cell_near_bottom(
     vcx: &mut VisualTestContext,
     view: &Entity<MarkdownView>,
@@ -192,7 +192,7 @@ fn place_cell_near_bottom(
     render_frames(vcx, view, 4);
 }
 
-/// 检查单元格完整落在当前渲染列视口内，作为“目标可见”而非仅焦点保留的判据。
+/// Checks the cell fully lands inside the current rendered-column viewport, as the criterion for "target visible" rather than mere focus retention.
 fn assert_cell_visible_in_viewport(
     vcx: &VisualTestContext,
     view: &Entity<MarkdownView>,
@@ -213,7 +213,7 @@ fn assert_cell_visible_in_viewport(
     );
 }
 
-/// 明确替换整格文本，避免折叠光标下的 `None` 选区把回归标记插入旧文本并改变列宽。
+/// Explicitly replaces the whole cell text, avoiding a `None` selection under a collapsed cursor inserting the regression marker into old text and changing column widths.
 fn replace_cell_text(vcx: &mut VisualTestContext, cell: &Entity<Block>, text: &'static str) {
     vcx.update(|_window, cx| {
         cell.update(cx, |block, cx| {
@@ -223,7 +223,7 @@ fn replace_cell_text(vcx: &mut VisualTestContext, cell: &Entity<Block>, text: &'
     });
 }
 
-/// 真实鼠标点击单元格文本中心，触发指针选区、聚焦事件与列表焦点行保活更新。
+/// Real mouse click on the cell text center, triggering pointer selection, focus events, and the list focus-row keep-alive update.
 fn click_cell(
     vcx: &mut VisualTestContext,
     view: &Entity<MarkdownView>,
@@ -237,14 +237,14 @@ fn click_cell(
     bounds
 }
 
-/// 检查单元格文本输入焦点确实落入目标单元格，确认 Tab/鼠标未把焦点留在旧格。
+/// Checks the cell text input focus really lands in the target cell, confirming Tab/mouse did not leave focus in the old cell.
 fn assert_cell_focused(vcx: &mut VisualTestContext, cell: &Entity<Block>, context: &str) {
     let focused = vcx.update(|window, cx| cell.read(cx).focus_handle.is_focused(window));
     assert!(focused, "{context}: target cell must own keyboard focus");
 }
 
-/// 滚轮滚入表格切片后，真实点击/输入/选区与 IME 提交都必须保持目标单元格可见、
-/// 切片内滚动锚点不被聚焦替换重置，并只重测目标切片行。
+/// After wheel-scrolling into a table slice, real click/input/selection and IME commits must keep the target cell visible,
+/// the in-slice scroll anchor must not be reset by focus replacement, and only the target slice rows are re-measured.
 #[gpui::test]
 fn clicking_editing_ime_and_selection_in_scrolled_table_slice_keep_cell_visible(
     cx: &mut TestAppContext,
@@ -379,8 +379,8 @@ fn clicking_editing_ime_and_selection_in_scrolled_table_slice_keep_cell_visible(
     );
 }
 
-/// 滚动到第 80 行并编辑后，真实 Tab 跨切片进入第 81 行首列：目标必须物化聚焦、
-/// 视口滚入第二切片且不回到顶部，阅读锚点停留在目标行附近。
+/// After scrolling to line 80 and editing, a real Tab crossing slices into the first column of line 81: the target must materialize with focus,
+/// the viewport scrolls into the second slice without jumping back to the top, and the reading anchor stays near the target row.
 #[gpui::test]
 fn tab_across_table_slice_boundary_reveals_target_row_and_keeps_reading_anchor(
     cx: &mut TestAppContext,
@@ -495,7 +495,7 @@ fn tab_across_table_slice_boundary_reveals_target_row_and_keeps_reading_anchor(
     );
 }
 
-/// 构造与实机同量级的大表格夹具（超过 64 KiB 分帧安装阈值，360 行 6 列并带代码块与长行）。
+/// Builds a large-table fixture at production-machine scale (exceeding the 64 KiB chunked-install threshold, 360 rows x 6 columns with code spans and long lines).
 fn boundary_table_source() -> (String, usize) {
     let mut source = String::from(
         "<!-- @author kongweiguang -->\n# Giant table and blocks\n\nTop paragraph before gigantic content: GIANT_TOP_MARKER.\n\n| ID | Name | Value | Flag | Note | Extra |\n| --- | --- | --- | --- | --- | --- |\n",
@@ -521,7 +521,7 @@ fn boundary_table_source() -> (String, usize) {
     (source, row80_line)
 }
 
-/// 逐字符模拟真实输入并在每次提交后绘制多帧，覆盖后台投影完成与表格行高重测期间的多帧稳定性。
+/// Simulates real input character by character, drawing multiple frames after each commit, covering multi-frame stability during background projection completion and table row-height re-measurement.
 fn insert_cell_text_in_frames(
     vcx: &mut VisualTestContext,
     view: &Entity<MarkdownView>,
@@ -540,8 +540,8 @@ fn insert_cell_text_in_frames(
     }
 }
 
-/// 实机 D11 时序回归：GoToLine 后仅绘制一帧，行级 settle 尚未完成时立即点击并编辑
-/// 第 80 行末格；聚焦句柄替换不得让收缩后的 ListState 高度夹取滚动而跳到后续切片。
+/// Production-machine D11 timing regression: after GoToLine, draw only one frame, then immediately click and edit the last cell of line 80
+/// before row-level settle completes; focus-handle replacement must not let the shrunken ListState height clamp the scroll and jump to a later slice.
 #[gpui::test]
 fn boundary_row80_click_while_line_settle_pending_keeps_viewport(cx: &mut TestAppContext) {
     let (source, row80_line) = boundary_table_source();
@@ -556,7 +556,7 @@ fn boundary_row80_click_while_line_settle_pending_keeps_viewport(cx: &mut TestAp
             view.jump_to_source_line(row80_line, None, cx);
         });
     });
-    // 只绘制一帧，刻意保留尚未完成的行级 settle，再模拟真实用户立即点击边界行。
+    // Draw only one frame, deliberately keeping the unfinished row-level settle, then simulate a real user immediately clicking the boundary row.
     render_frames(vcx, &view, 1);
     let cell80 = vcx.read(|cx| table_cell(view.read(cx), 80, 5, cx));
     let click_bounds = vcx
@@ -593,8 +593,8 @@ fn boundary_row80_click_while_line_settle_pending_keeps_viewport(cx: &mut TestAp
     );
 }
 
-/// 实机 D9 同构回归：跳转第 87 行（第 80 行尾切片末格）后点击输入多帧，
-/// 视口在 Tab 前不得跳到后续切片，Tab 到第 81 行后目标仍须可见且数据正确。
+/// Production-machine D9 isomorphic regression: after jumping to line 87 (the last cell of the tail slice at line 80) and clicking to type across frames,
+/// the viewport must not jump to later slices before Tab; after Tab reaches line 81 the target must still be visible with correct data.
 #[gpui::test]
 fn boundary_row80_typing_across_frames_keeps_viewport_before_and_after_tab(
     cx: &mut TestAppContext,
@@ -636,7 +636,7 @@ fn boundary_row80_typing_across_frames_keeps_viewport_before_and_after_tab(
         text80.contains("D8TAB80"),
         "row 80 marker must land in the edited cell: {text80:?}"
     );
-    // 多帧等待后台投影安装与布局稳定，复现实机输入后 350ms/1800ms 的观察。
+    // Wait multiple frames for background projection installation and layout to stabilize, reproducing the 350ms/1800ms observations after typing on the production machine.
     for round in 0..3 {
         render_frames(vcx, &view, 4);
         assert_cell_visible_in_viewport(

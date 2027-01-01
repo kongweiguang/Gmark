@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! LaTeX 源码常驻编辑框（带 `$`/`$$` 徽标与紧凑提示条）及行内公式双模放大舞台。
+//! The LaTeX source code resident editor panel (with `$`/`$$` logos and compact prompt bars) supports both inline formula magnification modes.
 
 use super::math_visual::{render_math_editing_svg_content, scaled_display_math_font_size};
 use super::*;

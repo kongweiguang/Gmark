@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! `MarkdownView` 文档级脚注注册表构建与双向跳转支持。
+//! Document-level footnote registry construction and bidirectional jump support for `MarkdownView`.
 //!
-//! 扫描当前 `DocumentTree` 的全部脚注定义块（顶层或引用容器内）与全部行内 `[^id]` 引用
-//! （含普通块及原生表格单元格），分配文档顺序序号与首个引用回跳位置，确保行内上标与
-//! 脚注定义编号、返回按钮实时一致。
+//! Scans all footnote definition blocks (top-level or inside quote containers) and all inline `[^id]`
+//! references in the current `DocumentTree` (including normal blocks and native table cells), assigning
+//! document-order numbers and first-reference jump-back positions so inline superscripts, definition numbering, and return buttons stay consistent in real time.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -23,7 +23,7 @@ use crate::tree::DocumentTree;
 
 use super::MarkdownView;
 
-/// 从已构建的 `DocumentTree` 构造完整的文档级 [`FootnoteRegistry`]。
+/// Build the complete document-level [`FootnoteRegistry`] from the already constructed `DocumentTree`.
 pub(super) fn build_footnote_registry(tree: &DocumentTree, cx: &App) -> Arc<FootnoteRegistry> {
     let visible = tree.visible_blocks();
     let mut definitions: HashMap<String, EntityId> = HashMap::new();
@@ -158,7 +158,7 @@ fn collect_block_footnote_occurrences(
     }
 }
 
-/// 按前序遍历投影节点（只读借用、不克隆节点）；定义仅允许位于根层或引用容器直接子层。
+/// Pre-order traversal of projection nodes (read-only borrow, no node cloning); definitions are only allowed at the root level or as direct children of quote containers.
 fn walk_prepared_node_ref(
     node: &PreparedBlockNode,
     node_id: Uuid,
@@ -174,8 +174,8 @@ fn walk_prepared_node_ref(
     }
 }
 
-/// 从投影节点/区域索引构建完整脚注语义注册表：不创建任何根实体、不复制全文；
-/// 未物化目标记录稳定 ID 与投影行号，跳转时再按需物化单个根。
+/// Build the complete footnote semantic registry from the projection node/region index: creates no root entities and copies no full text;
+/// immaterialized targets record stable IDs and projection line numbers, and individual roots are materialized on demand only when jumping.
 fn build_virtual_footnote_registry_view(view: &MarkdownView, _cx: &App) -> Arc<FootnoteRegistry> {
     let Some(projection) = view.tree.virtual_projection_arc() else {
         return Arc::new(FootnoteRegistry::default());
@@ -346,17 +346,17 @@ fn build_virtual_footnote_registry_view(view: &MarkdownView, _cx: &App) -> Arc<F
 }
 
 impl MarkdownView {
-    /// 虚拟模式脚注注册表入口；调用方无需升级完整树。
+    /// Virtual-mode footnote registry entry point; callers do not need to upgrade to the full tree.
     pub(super) fn build_virtual_footnote_registry(&self, cx: &App) -> Arc<FootnoteRegistry> {
         build_virtual_footnote_registry_view(self, cx)
     }
 
-    /// 本地提交前的预刷新入口只登记依赖待检，由提交后的派生同步按 `[^` 触达决定是否重建。
+    /// The pre-refresh entry point before local commits only registers a dependency pending check; post-commit derived sync decides whether to rebuild based on `[^` reach.
     pub(super) fn refresh_footnote_registry(&mut self, _cx: &mut Context<Self>) {
         self.derived.request_footnote_refresh();
     }
 
-    /// 依赖触达或完整回退时重建脚注注册表并把最新序号与回跳元数据同步到所有块。
+    /// Rebuild the footnote registry when dependencies are touched or on full fallback, and sync the latest numbering and jump-back metadata to all blocks.
     pub(super) fn rebuild_footnote_registry_now(&mut self, cx: &mut Context<Self>) {
         let next_registry = if self.tree.is_virtual() {
             self.build_virtual_footnote_registry(cx)
@@ -382,7 +382,7 @@ impl MarkdownView {
         }
     }
 
-    /// 跳转到指定脚注标识对应的定义块；若定义存在则返回 `true`。
+    /// Jump to the definition block for the given footnote identifier; returns `true` if the definition exists.
     pub(super) fn jump_to_footnote_definition(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         self.sync_derived_state(cx);
         let Some(binding) = self.footnote_registry.binding(id).cloned() else {
@@ -399,7 +399,7 @@ impl MarkdownView {
         self.focus_rendered_block_target(binding.definition_entity_id, None, cx)
     }
 
-    /// 从脚注定义块跳回其在文档中的首个引用位置；若引用存在则返回 `true`。
+    /// Jump back from a footnote definition block to its first reference position in the document; returns `true` if the reference exists.
     pub(super) fn jump_to_footnote_backref(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         self.sync_derived_state(cx);
         let Some((record_id, source_line, entity_id)) = self
@@ -422,7 +422,7 @@ impl MarkdownView {
         self.focus_rendered_block_target(entity_id, None, cx)
     }
 
-    /// 虚拟脚注跳转：先按记录 ID 复用已物化实体，否则按投影源码行物化目标根并定位稳定子块。
+    /// Virtual footnote jump: first reuse a materialized entity by record ID, otherwise materialize the target root by projection source line and locate the stable sub-block.
     fn focus_virtual_footnote_target(
         &mut self,
         record_id: Option<Uuid>,
@@ -458,7 +458,7 @@ impl MarkdownView {
         self.focus_rendered_block_target(target, scroll_line, cx)
     }
 
-    /// 解析目标块在权威快照中的起点；用于无显式行号的脚注/导航跳转滚动。
+    /// Resolve the start position of the target block in the authoritative snapshot; used for footnote/navigation jump scrolling without explicit line numbers.
     fn block_start_byte(&self, record_id: Option<Uuid>, target: EntityId, cx: &App) -> u64 {
         if let Some(record_id) = record_id
             && let Some(ordinal) = self
@@ -489,7 +489,7 @@ impl MarkdownView {
             return false;
         }
         self.active_block_id = Some(target);
-        // 虚拟列表以行计划定位；统一交给渲染入口滚动，避免旧块 bounds 在滚动后过期。
+        // Virtual lists position by row plan; scrolling is uniformly handed to the render entry so stale block bounds are not used after scrolling.
         self.pending_rendered_scroll_target = Some(target);
         self.pending_rendered_scroll_source_line = source_line;
         self.bump_accessibility_revision();
@@ -497,7 +497,7 @@ impl MarkdownView {
         true
     }
 
-    /// 公开只读访问当前文档级脚注注册表，供测试与外部检验引用关联结果。
+    /// Public read-only access to the current document-level footnote registry, for tests and external verification of reference linkage results.
     #[must_use]
     pub fn footnote_registry(&self) -> &FootnoteRegistry {
         &self.footnote_registry

@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! [BlockTextElement] 预绘制阶段：选区、查找命中、拼写波浪线、代码高亮与光标几何计算。
+//! `[BlockTextElement]` Pre-paint phase: selection, matching results, spelling underline, code highlighting, and caret geometry calculation.
 
 use super::text::{BlockTextRequestLayoutState, PrepaintState};
 use super::*;
-/// 槽位与文本绘制使用同一几何边界，避免分隔线挤占正文或影响命中坐标。
+/// The slot and the text are drawn using the same geometric boundary, ensuring that the separator lines do not overlap the text or affect the hit coordinates.
 pub(super) fn prepaint_block_text(
     element: &mut BlockTextElement,
     _id: Option<&GlobalElementId>,
@@ -20,7 +20,7 @@ pub(super) fn prepaint_block_text(
     let full_text = input.display_text_with_ime();
     let line_slice = element.line_slice.clone();
     let owner = super::BlockImeCompositionOwner::BlockText;
-    // 与 request_layout 共用 ime_visible_slice，确保 IME 组合期间切片窗口坐标完全一致。
+    // Share ime_visible_slice with request_layout so slice window coordinates stay identical during IME composition.
     let (visible_slice_range, window_text) =
         super::ime_visible_slice(input, &full_text, line_slice.as_ref());
     let window_start = visible_slice_range
@@ -67,7 +67,7 @@ pub(super) fn prepaint_block_text(
                 cursor
             }
         });
-    // 编辑态切片只让包含光标的段注册输入处理器/绘制光标；其他可见段仍可绘制选区交集。
+    // In the editing mode, only the segment containing the caret is registered with the input processor/caret rendering mechanism. Other visible segments can still render the intersection of the selection.
     let cursor_in_slice =
         line_slice.is_none() || (full_cursor >= window_start && full_cursor <= window_end);
     let ime_selection = ime_selection_full
@@ -176,7 +176,7 @@ pub(super) fn prepaint_block_text(
             })
             .flatten();
 
-    // 如果当前选区与活跃查找命中完全一致，优先展示清晰的查找命中高亮，避免蓝橙半透明叠加发灰。
+    // If the current selection matches the active search results exactly, it is recommended to display the high-lights of the matching results clearly, to avoid the blue-orange translucent highlights blending into a grayish color.
     let selection_matches_active_find = !selected_range.is_empty()
         && input.find_match_ranges.iter().any(|(range, is_active)| {
             *is_active && to_local(range.clone()).as_ref() == Some(&selected_range)
@@ -186,7 +186,7 @@ pub(super) fn prepaint_block_text(
         focused || editor_selection_range.is_some() || (read_only && !selected_range.is_empty());
     let (selection_quads, cursor_quad) = if show_selection_or_caret && !lines.is_empty() {
         if is_placeholder {
-            // 只读 Preview 严禁绘制可编辑闪烁光标（RC7）。
+            // Read-only Preview. It is strictly prohibited to draw editable blinking carves (RC7).
             let caret = (!read_only && focused && cursor_in_slice).then(|| {
                 let layout = &lines[0];
                 let origin_x = aligned_line_left(layout, text_bounds, text_align);
@@ -203,7 +203,7 @@ pub(super) fn prepaint_block_text(
             });
             (vec![], caret)
         } else if selected_range.is_empty() {
-            // 无选区时：可编辑态画光标，只读 Preview 态保持零闪烁光标。
+            // When there is no selection: The caret can be edited in the editable state, while in the read-only Preview state, it remains a zero-flickering caret.
             let caret = (!read_only && focused && cursor_in_slice)
                 .then(|| caret_bounds.map(|bounds| fill(bounds, cursor_color)))
                 .flatten();

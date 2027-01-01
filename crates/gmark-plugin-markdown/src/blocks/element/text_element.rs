@@ -18,8 +18,9 @@ impl Element for BlockTextElement {
         None
     }
 
-    /// Shapes the owning block's virtual IME text so paint and native range queries share offsets.
-    /// 布局在绘制和输入命中间共享，避免长文档每帧复制整份逐行布局。
+    /// It shapes the virtual IME text of the owning block, so that painting and native range
+    /// queries share offsets. The layout is shared between drawing and input operations, avoiding
+    /// the need to copy the entire layout of long documents per frame.
     fn request_layout(
         &mut self,
         _id: Option<&GlobalElementId>,
@@ -166,8 +167,10 @@ impl Element for BlockTextElement {
                     display_text.as_ref(),
                     &runs,
                 );
-                // 代码虚拟切片共享同一稳定块 UUID；把切片字节范围混入内容版本，
-                // 避免不同硬行区间拥有相同 run 长度时误命中彼此的排版缓存。
+                // The cached virtual slices share the same stable block UUID. By mixing the byte
+                // ranges of the slices with the content versions, it is possible to avoid false
+                // hits to each other's layout caches when different hard-range intervals have the
+                // same length.
                 if let Some(visible_range) = &visible_slice_range {
                     let mut hasher = DefaultHasher::new();
                     content_version.hash(&mut hasher);
@@ -204,8 +207,10 @@ impl Element for BlockTextElement {
         )
     }
 
-    /// Computes selection and caret geometry against the visible candidate text rather than source.
-    /// 源码平移在排版完成后计算；所有选区、光标与平台候选框使用同一帧的实际文字坐标。
+    /// Calculates the geometry of the selection and caret relative to the visible candidate text,
+    /// rather than the source text. The translation of the source is calculated after the layout is
+    /// completed; all selections, carves, and platform candidate boxes use the actual text
+    /// coordinates from the same frame.
     fn prepaint(
         &mut self,
         id: Option<&GlobalElementId>,

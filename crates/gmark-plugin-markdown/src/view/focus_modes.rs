@@ -1,24 +1,24 @@
 // @author kongweiguang
 
-//! 专注模式（`focus_mode`）与打字机模式（`typewriter_mode`）的纯展示与滚动辅助。
+//! Pure display and scrolling helpers for focus mode (`focus_mode`) and typewriter mode (`typewriter_mode`).
 //!
-//! 设计约束：
-//! - 只改变渲染不透明度、视口上下留白与滚动位置，绝不改写共享文档正文或触发脏状态；
-//! - 专注模式柔和淡化非活动块（标题保持略高于正文的不透明度以维持结构锚点），当前活动块始终保持 `1.0`；
-//! - 打字机模式在 Live / Split 渲染列计算居中上下留白，并在光标或活动块切换时将当前行滚动至视口 45% 舒适区。
+//! Design constraints:
+//! - Only change render opacity, viewport vertical padding, and scroll position; never rewrite the shared document body or trigger dirty state;
+//! - Focus mode softly fades non-active blocks (headings keep slightly higher opacity than body text to maintain structural anchors), and the active block always stays at `1.0`;
+//! - Typewriter mode computes centering vertical padding in the Live / Split render column and scrolls the current line to the comfortable 45% viewport zone on caret or active block switches.
 
 use gpui::{App, Context, EntityId, Window, px};
 
 use super::{MarkdownView, MarkdownViewMode};
 
-/// 打字机模式目标垂直位置占视口高度的比例（与原版 `main` `focus_modes.rs` 一致）。
+/// Target vertical position of typewriter mode as a fraction of viewport height (consistent with the original `main` `focus_modes.rs`).
 pub const TYPEWRITER_VIEWPORT_RATIO: f32 = 0.45;
-/// 打字机模式最小顶部留白，确保首行仍可停留在舒适视觉区。
+/// Minimum top padding in typewriter mode, ensuring the first line can still rest in the comfortable visual zone.
 pub const TYPEWRITER_MIN_TOP_PADDING: f32 = 120.0;
 const FOCUS_HEADING_OPACITY: f32 = 0.68;
 const FOCUS_BODY_OPACITY: f32 = 0.48;
 
-/// 计算专注模式下单行或分组外壳的不透明度。
+/// Compute the opacity of a single line or grouped shell in focus mode.
 #[must_use]
 pub fn focus_row_opacity(focus_mode: bool, active: bool, heading: bool) -> f32 {
     if !focus_mode || active {
@@ -30,7 +30,7 @@ pub fn focus_row_opacity(focus_mode: bool, active: bool, heading: bool) -> f32 {
     }
 }
 
-/// 计算渲染列顶部留白：仅在 Live / Split 且开启打字机模式时放大顶部留白以允许首行居中。
+/// Compute the render column top padding: only enlarged in Live / Split with typewriter mode enabled to allow centering the first line.
 #[must_use]
 pub fn editor_top_padding(
     mode: MarkdownViewMode,
@@ -45,7 +45,7 @@ pub fn editor_top_padding(
     }
 }
 
-/// 计算渲染列底部留白：开启打字机模式时补充半屏底部空间，使末行也能滚动到居中舒适区。
+/// Compute the render column bottom padding: when typewriter mode is enabled, add half a screen of bottom space so the last line can also scroll to the comfortable center zone.
 #[must_use]
 pub fn editor_bottom_padding(
     typewriter_mode: bool,
@@ -59,14 +59,14 @@ pub fn editor_bottom_padding(
     }
 }
 
-/// 计算打字机模式的目标光标纵坐标（视口顶边向下 `45%`）。
+/// Compute the target caret vertical coordinate in typewriter mode (45% down from the viewport top edge).
 #[must_use]
 pub fn typewriter_target_y(viewport_top: f32, viewport_height: f32) -> f32 {
     viewport_top + viewport_height.max(0.0) * TYPEWRITER_VIEWPORT_RATIO
 }
 
 impl MarkdownView {
-    /// 查询指定块在当前 `focus_mode` 与活跃块状态下应呈现的不透明度。
+    /// Query the opacity a given block should render with under the current `focus_mode` and active block state.
     #[must_use]
     pub fn rendered_row_opacity_for_block(&self, entity_id: EntityId, cx: &App) -> f32 {
         let is_active = self.active_block_id == Some(entity_id);
@@ -77,7 +77,7 @@ impl MarkdownView {
         focus_row_opacity(self.focus_mode, is_active, is_heading)
     }
 
-    /// 返回当前视图模式与打字机开关下的 `(top_padding, bottom_padding)` 像素值。
+    /// Return the `(top_padding, bottom_padding)` pixel values for the current view mode and typewriter switch.
     #[must_use]
     pub fn rendered_vertical_padding_px(
         &self,
@@ -95,16 +95,16 @@ impl MarkdownView {
         )
     }
 
-    /// 标记下一帧需要将活动光标/活动块居中至打字机舒适区。
+    /// Mark that the next frame needs to center the active caret/active block into the typewriter comfort zone.
     pub(super) fn request_typewriter_scroll(&mut self) {
         if self.typewriter_mode {
             self.pending_typewriter_scroll = true;
         }
     }
 
-    /// 解析实体当前应使用的虚拟行号；超长代码块按光标所在硬行定位对应 `CodeSlice`，
-    /// 若编辑刚追加新行导致旧计划尚未包含该行号则退回该块末切片而非首切片 0，
-    /// 避免编辑或 IME 触发的离屏检查/揭示误跳回切片 0。
+    /// Resolve the virtual row number the entity should currently use; for very long code blocks, locate the `CodeSlice` corresponding to the hard line of the caret,
+    /// and if editing just appended new lines so the old plan does not contain that line number yet, fall back to the block last slice instead of first slice 0,
+    /// avoiding edit- or IME-triggered off-screen checks/reveals jumping back to slice 0.
     pub(super) fn cursor_aware_virtual_row_for_entity(
         &self,
         entity_id: EntityId,
@@ -130,7 +130,7 @@ impl MarkdownView {
                 if let Some(row) = plan.row_for_code_line(id, line) {
                     return Some(row);
                 }
-                // 新追加硬行尚未重建行计划时，优先落回末切片而非首切片，避免跳回代码顶部。
+                // When newly appended hard lines have not yet rebuilt the row plan, prefer the last slice over the first slice, avoiding jumping back to the code top.
                 if let Some(old_count) = plan.code_line_count(id)
                     && line >= old_count
                     && let Some(&last_row) = plan.row_indices_for_block(id).last()
@@ -142,8 +142,8 @@ impl MarkdownView {
         self.rendered_row_index_for_entity(entity_id)
     }
 
-    /// 在打字机模式下根据当前焦点/活动块几何边界平滑调整渲染列滚动偏移。
-    /// 若目标行不在当前视口内，先将列表滚动到该行并保留待居中标志，避免使用离屏焦点保活的合成坐标计算增量。
+    /// In typewriter mode, smoothly adjust the render column scroll offset based on the geometric bounds of the current focus/active block.
+    /// If the target row is outside the current viewport, first scroll the list to that row and keep the pending-centering flag, avoiding delta computation from synthetic coordinates of off-screen focus keep-alive.
     pub(super) fn ensure_typewriter_caret_centered(
         &mut self,
         window: &Window,
@@ -194,7 +194,7 @@ impl MarkdownView {
                 self.rendered_virtual.scroll_to_row(row_index);
                 self.sync_rendered_scroll_after_programmatic_scroll(cx);
                 let after_offset = self.rendered_virtual.scroll_offset_y();
-                // 未测量行需要等下一帧真实布局后再居中；已测量但在极限矮窗口中无法再移动时停止重试以免空转。
+                // Unmeasured rows must wait for real layout on the next frame before centering; stop retrying when already measured but unable to move further in an extremely short window, avoiding idle spinning.
                 let keep_pending =
                     row_bounds.is_none() || (after_offset - before_offset).abs() > 0.5;
                 self.pending_typewriter_scroll = keep_pending;
@@ -215,7 +215,7 @@ impl MarkdownView {
             }
         });
         let Some(active_bounds) = active_bounds else {
-            // 仅在可编辑且已聚焦的代码切片暂缺光标几何时保留待居中标志，避免只读/失焦态空转重绘。
+            // Only keep the pending-centering flag for editable focused code slices temporarily missing caret geometry, avoiding idle repaints in read-only/unfocused states.
             if is_code_block && is_focused && !is_read_only {
                 self.pending_typewriter_scroll = true;
                 cx.notify();
@@ -242,8 +242,8 @@ impl MarkdownView {
         self.rendered_virtual
             .scroll_by_px(current_offset - next_offset);
         if is_code_block {
-            // 光标仍未落入视口且本帧确实还能滚动时保留 pending，等待下一帧真实布局复验；
-            // 已到达 0 或 max_scroll 无法继续移动时停止重试避免空转。
+            // When the caret is still outside the viewport and this frame can indeed still scroll, keep pending and re-verify against real layout next frame;
+            // stop retrying when already at 0 or max_scroll and unable to move further, avoiding idle spinning.
             let expected_bottom = active_bounds.bottom() + px(next_offset - current_offset);
             let expected_top = active_bounds.top() + px(next_offset - current_offset);
             let settles_in_viewport =

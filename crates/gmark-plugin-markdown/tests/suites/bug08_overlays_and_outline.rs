@@ -1,11 +1,12 @@
 // @author kongweiguang
 
-//! BUG-08 唯一 `OverlayStack` 浮层路由与大纲跳转端到端集成测试。
+//! BUG-08: End-to-end integration testing for the overlay routing and outline navigation.
 //!
-//! 覆盖：
-//! - `TableInsert` / `TableFragmentMerge` / `DiagramOverlay` / `ResourceTitle` / `WorkspaceLinkCompletion`
-//!   全部经 `PaneItemEvent::RequestOverlay` 进入 `Workbench` 唯一 `OverlayStack` 并严格遵守模态/瞬态互斥；
-//! - `outline_contribution` 由 `DocumentTree` 标题投影生成，支持 `JumpToOutline` 与导航历史记录。
+//! Covering:
+//! - `TableInsert` / `TableFragmentMerge` / `DiagramOverlay` / `ResourceTitle` /
+//!   `WorkspaceLinkCompletion` All enter `PaneItemEvent::RequestOverlay`, and only `OverlayStack` is
+//!   allowed. Strictly follow modal/temporary mutual exclusion rules.
+//! - `outline_contribution` is generated from the projection of `DocumentTree`'s heading. It supports `JumpToOutline` and navigation history records.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -60,8 +61,9 @@ fn build_workbench_with_markdown(
     })
 }
 
-/// BUG-08：TableInsert / TableFragmentMerge / DiagramOverlay / ResourceTitle / WorkspaceLinkCompletion
-/// 全部经 `PaneItemEvent::RequestOverlay` 路由至 `Workbench` 唯一 `OverlayStack` 并满足互斥约束。
+/// BUG-08: TableInsert, TableFragmentMerge, DiagramOverlay, ResourceTitle, and
+/// WorkspaceLinkCompletion all go through `PaneItemEvent::RequestOverlay` and are routed to
+/// `Workbench` using the unique `OverlayStack`. They also satisfy the mutual exclusion constraints.
 #[gpui::test]
 fn bug08_markdown_modals_and_link_completion_route_exclusively_through_workbench_overlay_stack(
     cx: &mut TestAppContext,
@@ -104,7 +106,7 @@ fn bug08_markdown_modals_and_link_completion_route_exclusively_through_workbench
         })
     });
 
-    // 1. 触发 `[[gui` 工作区链接补全，由 refresh_workspace_link_completion 自动入队并在渲染帧进入 OverlayStack。
+    // 1. Trigger the completion of the workspace link for `[[gui`, which is automatically enqueued by refresh_workspace_link_completion and enters the OverlayStack during the render frame.
     vcx.update(|window, cx| {
         let first_block = md_view
             .read(cx)
@@ -141,7 +143,7 @@ fn bug08_markdown_modals_and_link_completion_route_exclusively_through_workbench
         );
     });
 
-    // 2. 打开 TableInsert 模态：自动收起瞬态浮层并占据唯一 modal 槽（BUG-08 互斥不变量）。
+    // 2. Open the TableInsert modal: Automatically collapse the transient overlay and occupy the unique modal slot (BUG-08 mutual exclusion invariant).
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             assert_eq!(
@@ -168,7 +170,7 @@ fn bug08_markdown_modals_and_link_completion_route_exclusively_through_workbench
         );
     });
 
-    // 3. 依次触发 TableFragmentMerge、DiagramOverlay 与 ResourceTitle，并验证 Escape 收起。
+    // 3. Trigger TableFragmentMerge, DiagramOverlay, and ResourceTitle in sequence. Also, verify that Escape is disabled after the processes are completed.
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             assert_eq!(
@@ -221,7 +223,7 @@ fn bug08_markdown_modals_and_link_completion_route_exclusively_through_workbench
         assert!(workbench.read(cx).overlays().is_empty());
     });
 
-    // 4. 派发链接补全选中命令：将 `[[gui` 替换为 `[guide](guide.md)`。
+    // 4. Complete the distribution link by selecting the command: Replace `[[gui` with `[guide](guide.md)`.
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             assert_eq!(
@@ -247,7 +249,7 @@ fn bug08_markdown_modals_and_link_completion_route_exclusively_through_workbench
     });
 }
 
-/// 真实 `Block` 发射的 `RequestOpenMermaidOverlay` 与 `RequestOpenTableAxisMenu` 经渲染帧自动路由到 `Workbench` `OverlayStack`。
+/// The `RequestOpenMermaidOverlay` emitted by the real `Block` and the `RequestOpenTableAxisMenu` are automatically routed to `Workbench` `OverlayStack` during the render process.
 #[gpui::test]
 fn block_events_mermaid_and_table_axis_route_through_render_frame_to_workbench_overlay_stack(
     cx: &mut TestAppContext,
@@ -278,7 +280,7 @@ fn block_events_mermaid_and_table_axis_route_through_render_frame_to_workbench_o
         })
     });
 
-    // 1. 块发射 RequestOpenTableAxisMenu -> 渲染帧刷新 -> OverlayStack 收到 ContextMenu。
+    // 1. Block emission: RequestOpenTableAxisMenu -> Render frame refresh -> OverlayStack receives the ContextMenu.
     vcx.update(|_window, cx| {
         let block = md_view
             .read(cx)
@@ -314,7 +316,7 @@ fn block_events_mermaid_and_table_axis_route_through_render_frame_to_workbench_o
         );
     });
 
-    // 2. 块发射 RequestOpenMermaidOverlay -> 渲染帧刷新 -> OverlayStack 自动收起瞬态并展示 DIAGRAM_OVERLAY 模态。
+    // 2. Block-based rendering: RequestOpenMermaidOverlay -> Refresh the rendered frame -> The OverlayStack automatically collapses the transient state and displays the DIAGRAM_OVERLAY modal.
     vcx.update(|_window, cx| {
         let block = md_view
             .read(cx)
@@ -361,7 +363,7 @@ fn block_events_mermaid_and_table_axis_route_through_render_frame_to_workbench_o
     });
 }
 
-/// 大纲由 `DocumentTree` 标题投影生成，支持经 `build_outline_jump_command` 跳转并记录导航历史。
+/// The outline is generated by `DocumentTree` heading projection. It supports navigation through `build_outline_jump_command` and records the navigation history.
 #[gpui::test]
 fn outline_contribution_and_jump_to_outline_sync_navigation_history(cx: &mut TestAppContext) {
     let dir = TempDir::new().expect("tempdir");

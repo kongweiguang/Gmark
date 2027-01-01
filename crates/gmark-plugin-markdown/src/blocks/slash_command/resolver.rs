@@ -8,8 +8,10 @@ pub(super) fn slash_menu_surface_bounds(
     text_bounds: Option<Bounds<Pixels>>,
     visual_bounds: Option<Bounds<Pixels>>,
 ) -> Option<(Bounds<Pixels>, bool)> {
-    // Mermaid 的 Source/Split 曾经生成过文本布局后，Preview 仍可能保留 last_bounds。
-    // 块操作属于整个工作台，必须优先锚定稳定的视觉外壳，不能跟随旧光标漂到块底部。
+    // In Mermaid's Source/Split, after generating a text layout, the Preview may still retain the
+    // lastBounds. Block operations are performed on the entire workbench, and it is essential to
+    // anchor the visual shell firmly in place. The cursor cannot drift to the bottom of the block
+    // along with the old caret.
     if kind == &BlockKind::MermaidBlock
         && let Some(bounds) = visual_bounds
     {
@@ -330,12 +332,12 @@ impl Block {
         self.open_programmatic_command_menu(&BLOCK_MENU_COMMANDS, false, true, false, cx);
     }
 
-    /// 显式打开 `/` 插入与转换命令菜单（由左 Gutter `+` 按钮及测试复用）。
+    /// Explicitly activate the `/` menu for insertion and conversion commands (accessible via the left Gutter `+` button, as well as through test mode).
     pub fn open_insert_command_menu(&mut self, cx: &App) {
         self.open_programmatic_command_menu(&SLASH_COMMANDS, true, false, true, cx);
     }
 
-    /// 返回当前 `/` 菜单过滤后的内置候选命令列表（向后兼容只读接口）。
+    /// Returns the list of built-in candidate commands after filtering by the current `/` menu (backward compatible with the read-only interface).
     #[must_use]
     pub fn slash_menu_filtered_commands(&self) -> &[SlashCommand] {
         self.slash_menu
@@ -344,7 +346,7 @@ impl Block {
             .unwrap_or(&[])
     }
 
-    /// 返回当前 `/` 菜单过滤后的全部候选条目（内置命令 + 声明式片段）。
+    /// Return all candidate items filtered by the current `/` menu (including built-in commands and declarative fragments).
     #[must_use]
     pub fn slash_menu_filtered_entries(&self) -> &[SlashMenuEntry] {
         self.slash_menu
@@ -388,7 +390,7 @@ impl Block {
                 true
             }
             "enter" | "tab" => {
-                // IME 组合期屏蔽 Enter 提交，避免抢占候选上屏确认。
+                // During the IME combination period, pressing Enter will trigger submission, thereby avoiding any attempts to preempt the process of selecting a candidate for confirmation.
                 if event.keystroke.key == "enter" && composing {
                     return false;
                 }
@@ -402,7 +404,7 @@ impl Block {
                     self.choose_slash_entry(entry, trigger_range, cx);
                     return true;
                 }
-                // 无可用候选时立即收起菜单并放行 Enter/Tab，绝不吞掉正常换行或缩进。
+                // If no candidates are available, the menu will be immediately dismissed and the user will be allowed to proceed. Enter/Tab keys will not be ignored, and normal line wraps or indentations will not be discarded.
                 self.slash_menu_dismissed_query = Some(state.query.clone());
                 self.slash_menu = None;
                 cx.notify();

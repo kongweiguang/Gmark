@@ -1,9 +1,11 @@
 // @author kongweiguang
 
-//! 工作区 Markdown 链接补全（`[[query` 触发）与 `OverlayStack` 菜单投影。
+//! The workspace supports completion for Markdown links (`[[query` triggers) and `OverlayStack` menu projections.
 //!
-//! 补全候选项绝不在视图内部自绘全屏/绝对遮罩，而是转换为 `OverlayRequest::OpenContextMenu`
-//! 交由 `Workbench` 唯一 `OverlayStack` 承载，回选通过 `DocumentCommand::Custom` 路由回本视图。
+//! The completion options are never drawn entirely on the screen within the view, nor are they used
+//! for absolute masking. Instead, they are converted into `OverlayRequest::OpenContextMenu`, and
+//! sent to `Workbench` for processing by the unique `OverlayStack`. The selection process is routed
+//! through `DocumentCommand::Custom` back to the original view.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -19,14 +21,14 @@ use crate::blocks::BlockKind;
 pub mod standard;
 pub use standard::*;
 
-/// 统一链接补全触发结果：优先保留既有 `[[` Wiki 形态，其余交给标准 Markdown 模型。
+/// Unified link completion trigger results: Prioritize retaining the existing `[[` Wiki format; for the rest, use the standard Markdown model.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MarkdownLinkTrigger {
     WorkspaceWiki { range: Range<usize>, query: String },
     Standard(StandardLinkTrigger),
 }
 
-/// 检测当前光标处的链接补全触发；`[[` 始终遵循既有 Wiki 语义，标准语法在独立模型中扩展。
+/// The completion of links at the current caret position is detected; `[[` always follows the semantics of the existing Wiki, while standard syntax is extended in the independent model.
 #[must_use]
 pub fn detect_markdown_link_trigger(text: &str, caret: usize) -> Option<MarkdownLinkTrigger> {
     if let Some((range, query)) = detect_workspace_link_trigger(text, caret) {
@@ -35,18 +37,18 @@ pub fn detect_markdown_link_trigger(text: &str, caret: usize) -> Option<Markdown
     detect_standard_link_trigger(text, caret).map(MarkdownLinkTrigger::Standard)
 }
 
-/// 链接补全选中后通过 `DocumentCommand::Custom` 回调本视图的命令前缀。
+/// After the link completion is selected, the command prefix of this view will be called back through `DocumentCommand::Custom`.
 pub const LINK_COMPLETE_COMMAND_PREFIX: &str = "markdown:link_complete:";
 
-/// 当前键盘选中候选的菜单前缀，插件自身使用既有 OverlayStack 呈现选中态。
+/// The menu prefix currently selected on the keyboard is displayed in a selected state, with the plugin using its own OverlayStack to indicate this state.
 const LINK_COMPLETION_SELECTED_MARKER: &str = "▸ ";
 
 const WORKSPACE_LINK_MAX_RESULTS: usize = 50;
 
-/// 为 `MarkdownView` 提供当前工作区文件快照的可插拔数据源；Wiki 补全按 Markdown 扩展名过滤。
+/// Provide a pluggable data source for the snapshot of the current workspace file for `MarkdownView`; Wiki completion is filtered by Markdown extension.
 pub type WorkspaceMarkdownProvider = Arc<dyn Fn() -> Option<(PathBuf, Vec<PathBuf>)> + Send + Sync>;
 
-/// 单条工作区 Markdown 链接补全候选。
+/// Single workspace Markdown link completion candidates.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceLinkCandidate {
     pub title: String,
@@ -55,7 +57,7 @@ pub struct WorkspaceLinkCandidate {
     pub disambiguate: bool,
 }
 
-/// 标准链接补全会话快照：绑定触发文本、候选、索引代次与共享文档身份，供确认前逐项复核。
+/// Standard link completion session snapshot: Bind the trigger text, candidates, index generation, and shared document identity for item-by-item review before confirmation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StandardLinkCompletionSession {
     pub trigger: StandardLinkTrigger,
@@ -68,7 +70,7 @@ pub struct StandardLinkCompletionSession {
     pub target_document: Option<PathBuf>,
 }
 
-/// 绑定到具体块与文档修订号的活动链接补全会话；`standard` 为 `None` 时保留既有 Wiki 语义。
+/// The session is bound to the specific block and the activity link completion; when `standard` is equal to `None`, the existing Wiki semantics are retained.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceLinkCompletionState {
     pub block_id: EntityId,
@@ -80,7 +82,7 @@ pub struct WorkspaceLinkCompletionState {
 }
 
 impl WorkspaceLinkCompletionState {
-    /// 标准补全浮层按输入类别生成中英文标题；Wiki 仍使用既有“工作区链接”标题。
+    /// The standard completion overlay generates Chinese and English headings based on the input category; Wiki still uses the existing "workarea link" heading.
     pub(crate) fn standard_overlay_title(
         kind: &StandardLinkCompletionKind,
         is_image: bool,
@@ -105,13 +107,13 @@ impl WorkspaceLinkCompletionState {
         }
     }
 
-    /// 将当前补全会话转换为 `OverlayRequest::OpenContextMenu`，由 `Workbench` 唯一 `OverlayStack` 展示。
+    /// Convert the current completion session to `OverlayRequest::OpenContextMenu`, which is uniquely represented by `Workbench` and `OverlayStack`.
     #[must_use]
     pub fn to_overlay_request(&self, anchor_x: f32, anchor_y: f32) -> OverlayRequest {
         self.to_localized_overlay_request(anchor_x, anchor_y, false)
     }
 
-    /// 按当前界面语言生成补全菜单载荷；标准会话输出标准候选标签，Wiki 保持旧标题与条目 ID。
+    /// Generate the completion menu according to the current interface language; standard sessions output standard candidate tags, while Wiki retains the old heading and entry IDs.
     #[must_use]
     pub fn to_localized_overlay_request(
         &self,
@@ -202,7 +204,7 @@ impl WorkspaceLinkCompletionState {
     }
 }
 
-/// 从 `DocumentCommand::Custom` 解析工作区链接补全候选索引。
+/// Parse the workspace link completion candidates from `DocumentCommand::Custom`.
 #[must_use]
 pub fn parse_link_complete_command(command: &DocumentCommand) -> Option<usize> {
     let DocumentCommand::Custom(raw) = command else {
@@ -213,7 +215,7 @@ pub fn parse_link_complete_command(command: &DocumentCommand) -> Option<usize> {
         .ok()
 }
 
-/// 判定给定块类型是否允许触发 `[[` 工作区链接补全。
+/// Determine whether the given block type allows triggering the `[[` workspace link completion.
 #[must_use]
 pub fn workspace_link_block_kind(kind: &BlockKind) -> bool {
     matches!(
@@ -230,7 +232,7 @@ pub fn workspace_link_block_kind(kind: &BlockKind) -> bool {
     )
 }
 
-/// 检测光标前是否存在未转义且不在行内代码内的 `[[query` 触发前缀。
+/// Check whether there is any unescaped `[[query` that is not within the inline code before the caret.
 #[must_use]
 pub fn detect_workspace_link_trigger(text: &str, caret: usize) -> Option<(Range<usize>, String)> {
     if caret > text.len() || !text.is_char_boundary(caret) {
@@ -253,7 +255,7 @@ pub fn detect_workspace_link_trigger(text: &str, caret: usize) -> Option<(Range<
     Some((start..caret, query.to_owned()))
 }
 
-/// 按前缀/子序列相关度对工作区 Markdown 候选排序并标记重名消歧。
+/// Sort the Markdown candidates in the workspace based on the relevance of prefixes/subsequences, and mark duplicates for deduplication.
 #[must_use]
 pub fn rank_workspace_link_candidates(
     root: &Path,
@@ -305,7 +307,7 @@ pub fn rank_workspace_link_candidates(
         .collect()
 }
 
-/// 计算从当前文件目录到目标 Markdown 文件的 POSIX 相对路径。
+/// Calculate the POSIX relative path from the current file directory to the target Markdown file.
 #[must_use]
 pub fn relative_markdown_path(from_dir: &Path, target: &Path) -> Option<String> {
     let from = from_dir.components().collect::<Vec<_>>();
@@ -325,11 +327,12 @@ pub fn relative_markdown_path(from_dir: &Path, target: &Path) -> Option<String> 
     Some(parts.join("/"))
 }
 
-/// 拆分已经过行内解析器 ASCII 标点反转义的 `open_target`，只按首个 `#` 分离路径与锚点。
+/// The `open_target` that has been parsed inline is reversed in terms of ASCII punctuation. Only the first `#` is used to separate the path from the anchor.
 ///
-/// 与处理 raw Markdown 目标的 `parse_link_destination` 不同，本函数绝不再次反转义 ASCII 标点；
-/// 路径和锚点的百分号解码分别由导航解析路径与锚点时各执行一次，避免 `a\\(1).md`
-/// 这类已保留的反斜杠被二次解码成 `a(1).md`。
+/// Unlike the `parse_link_destination` function for processing raw Markdown targets, this function
+/// never reverses the meaning of ASCII punctuation marks. The decoding of paths and anchors is
+/// performed separately by the navigation parser and the anchor processor, thereby avoiding the
+/// situation where reserved backslashes like `a\\(1).md` are decoded twice into `a(1).md`.
 #[must_use]
 pub fn split_normalized_link_target(target: &str) -> (&str, Option<&str>) {
     target
@@ -337,9 +340,11 @@ pub fn split_normalized_link_target(target: &str) -> (&str, Option<&str>) {
         .map_or((target, None), |(path, anchor)| (path, Some(anchor)))
 }
 
-/// 将候选项格式化为标准 Markdown 链接文本：保留旧 Wiki 的相对路径形态，
-/// 但目标统一经共享 `escape_link_path` 做且仅做一次百分号编码，再交 `format_standard_link` 序列化，
-/// 使中文、空格、括号、`#`、`%` 及字面 `%23` 与跳转解析契约一致且不会重复转义已编码内容。
+/// Format the candidate options as standard Markdown link texts. Maintain the relative path
+/// structure of the old Wiki, but encode them once through `escape_link_path` and serialize them
+/// using `format_standard_link`. This ensures that Chinese characters, spaces, parentheses, `#`,
+/// `%`, and literals like `%23` are encoded consistently with the jump resolution contract, and no
+/// encoded content is repeated.
 #[must_use]
 pub fn format_completed_markdown_link(
     current_file: &Path,
@@ -347,8 +352,10 @@ pub fn format_completed_markdown_link(
 ) -> Option<String> {
     let current_dir = current_file.parent()?;
     let target = relative_markdown_path(current_dir, &candidate.path)?;
-    // `escape_link_path` 负责唯一一次百分号编码；`format_standard_link` 只做标签与目标定界，
-    // 不再二次编码 `%`，避免把 `%23` 变成 `%2523` 或对已编码目标重复转义。
+    // `escape_link_path` is responsible for the one-time percent encoding. `format_standard_link`
+    // only serves as a delimiter between tags; it does not perform further encoding of `%`. This
+    // prevents `%23` from being converted to `%2523`, or preventing duplicate escaping of already
+    // encoded targets.
     let destination = escape_link_path(&target);
     Some(format_standard_link(&candidate.title, &destination, false))
 }

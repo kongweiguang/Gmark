@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 标题、列表、表格、围栏、公式、Callout 和 HTML 边界变化不得套用旧区域。
+/// Boundary changes in headings, lists, tables, fences, formulas, Callouts, and HTML must not reuse stale regions.
 #[test]
 fn special_block_boundaries_are_locally_reparsed_or_explicitly_fallback() {
     let cases = [
@@ -62,7 +62,7 @@ fn special_block_boundaries_are_locally_reparsed_or_explicitly_fallback() {
             }
             ProjectionUpdate::Fallback(reason) => {
                 assert_fallback_reason(reason);
-                // 保守回退必须只读同一权威快照，不得改写任何未编辑源码。
+                // A conservative fallback must only read the same authoritative snapshot and must not rewrite any unedited source.
                 assert_eq!(
                     document.text(),
                     source,
@@ -73,7 +73,7 @@ fn special_block_boundaries_are_locally_reparsed_or_explicitly_fallback() {
     }
 }
 
-/// 列表项跨空行的延续判定需要回看前一个 List，而不是只重扫 Blank。
+/// Deciding whether a list item continues across blank lines requires looking back at the previous List, not just rescanning the Blank.
 #[test]
 fn list_lookahead_across_blank_region_keeps_boundaries_equivalent() {
     let document_id = DocumentId::new();
@@ -109,7 +109,7 @@ fn list_lookahead_across_blank_region_keeps_boundaries_equivalent() {
     assert_eq!(projection_first.lines, expected_first.lines);
 }
 
-/// 先前未闭合围栏可能被后续编辑关闭，必须回退而不是复用旧前缀。
+/// A previously unclosed fence may be closed by a later edit and must fall back instead of reusing the old prefix.
 #[test]
 fn unclosed_forward_construct_forces_fallback_when_later_edit_closes_it() {
     let document_id = DocumentId::new();
@@ -141,7 +141,7 @@ fn unclosed_forward_construct_forces_fallback_when_later_edit_closes_it() {
     assert_eq!(document.text(), next_text);
 }
 
-/// 链接/图片引用定义与脚注定义变化必须触发跨块依赖回退。
+/// Changes to link/image reference definitions and footnote definitions must trigger a cross-block dependency fallback.
 #[test]
 fn reference_and_footnote_definition_changes_require_fallback() {
     let mutations = [
@@ -202,7 +202,7 @@ fn reference_and_footnote_definition_changes_require_fallback() {
     }
 }
 
-/// 文档身份、原修订与非法 UTF-8 变更必须明确报错而不是静默回退。
+/// Document identity, original revision, and invalid UTF-8 changes must report explicit errors instead of silently falling back.
 #[test]
 fn document_identity_revision_and_mutation_contract_failures_are_explicit() {
     let document_id = DocumentId::new();
@@ -276,7 +276,7 @@ fn document_identity_revision_and_mutation_contract_failures_are_explicit() {
     ));
 }
 
-/// 一个 mutation map 内的多段编辑要按累计偏移同时重扫并保持等价。
+/// Multiple edits within one mutation map must be rescanned together with cumulative offsets while staying equivalent.
 #[test]
 fn multiple_edits_in_one_mutation_map_preserve_equivalence() {
     let document_id = DocumentId::new();
@@ -339,7 +339,7 @@ fn multiple_edits_in_one_mutation_map_preserve_equivalence() {
     }
 }
 
-/// 预算耗尽返回显式回退原因，权威快照与文档正文保持不变。
+/// Budget exhaustion returns an explicit fallback reason; the authoritative snapshot and document body remain unchanged.
 #[test]
 fn budget_exhaustion_returns_explicit_fallback_without_touching_source() {
     let document_id = DocumentId::new();
@@ -376,7 +376,7 @@ fn budget_exhaustion_returns_explicit_fallback_without_touching_source() {
     );
 }
 
-/// 同修订无变更直接复用旧投影，不产生任何重扫工作。
+/// Same revision with no changes reuses the old projection directly, producing no rescan work.
 #[test]
 fn unchanged_revision_without_edits_reuses_projection() {
     let document_id = DocumentId::new();
@@ -406,7 +406,7 @@ fn unchanged_revision_without_edits_reuses_projection() {
     assert_projection_equivalent(&projection, &previous, RICH_DOCUMENT);
 }
 
-/// 构造精确 100,000 行、50,000 个段落区域的稳定语料。
+/// Builds a stable corpus of exactly 100,000 lines and 50,000 paragraph regions.
 fn hundred_thousand_line_source() -> String {
     let mut source = String::with_capacity(2 * 1024 * 1024);
     for index in 0..50_000usize {
@@ -419,7 +419,7 @@ fn hundred_thousand_line_source() -> String {
     source
 }
 
-/// 10 万行文首/文中/文末编辑必须保持本地工作量，并与完整解析逐项语义对照。
+/// Edits at the start, middle, and end of a 100k-line document must keep the work local and match a full parse semantically item by item.
 #[test]
 fn hundred_thousand_line_edits_at_begin_middle_end_stay_local() {
     let source = hundred_thousand_line_source();
@@ -536,7 +536,7 @@ fn hundred_thousand_line_edits_at_begin_middle_end_stay_local() {
     }
 }
 
-/// 固定种子随机编辑允许快路径或显式回退，但绝不与完整解析分叉。
+/// Fixed-seed random edits may take the fast path or an explicit fallback, but must never diverge from a full parse.
 #[test]
 fn seeded_random_edits_never_diverge_from_full_parse() {
     let document_id = DocumentId::new();
@@ -614,7 +614,7 @@ fn seeded_random_edits_never_diverge_from_full_parse() {
             ProjectionUpdate::Fallback(reason) => {
                 fallback += 1;
                 assert_fallback_reason(reason);
-                // 回退后由权威快照完整重建，再继续下一轮随机编辑。
+                // After a fallback, rebuild fully from the authoritative snapshot before continuing the next round of random edits.
                 previous = PreparedProjection::from_snapshot(document_id, snapshot.clone());
                 assert_projection_equivalent(&previous, &previous, &next);
             }
@@ -628,8 +628,8 @@ fn seeded_random_edits_never_diverge_from_full_parse() {
     );
 }
 
-/// 混排文档中标题/Setext/脚注附近的普通改写与真正引用变化，增量结果必须逐项等价于
-/// 完整解析；脚注定义变化仍显式回退，避免把局部行门控与投影全量语义割裂。
+/// For plain edits near headings/Setext/footnotes and real reference changes in a mixed document, incremental results must be item-by-item equivalent to
+/// a full parse; footnote definition changes still fall back explicitly, avoiding a split between local line gating and full projection semantics.
 #[test]
 fn mixed_heading_setext_footnote_edits_match_full_parse() {
     let source = "# Heading One\n\nSetext Title\n---\n\nPlain paragraph with [^note] reference.\n\n---\n\n[^note]: footnote body\n";

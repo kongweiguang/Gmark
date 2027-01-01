@@ -230,7 +230,7 @@ pub enum AssetError {
     },
     /// The adapter returned an empty error message.
     EmptyFailure,
-    /// 本地文件存在但当前进程没有读取权限；不得用缓存或重试绕过系统权限。
+    /// The local file exists, but the current process does not have permission to read it. Do not use the cache or attempt to bypass system permissions through retries.
     PermissionDenied(String),
     /// Local image bytes could not be decoded or encoded safely.
     Decode(String),

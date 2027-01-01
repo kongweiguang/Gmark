@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `MarkdownView` 语义文档命令路由、折叠命令与自定义浮层命令分发。
+//! `MarkdownView` semantic documentation for command routing, fold commands, and distribution of custom overlay commands.
 
 use gmark_document::LineEnding;
 use gmark_document_core::SourceSelection;
@@ -13,7 +13,7 @@ use crate::view_state::SharedMarkdownViewState;
 use super::{MarkdownView, MarkdownViewMode};
 
 impl MarkdownView {
-    /// 消费由 `Workbench` 精准路由至当前焦点 Markdown 窗格的语义文档命令（根治 BUG-05）。
+    /// The consumption is precisely routed to the semantic document command in the current focus Markdown pane by `Workbench` (fixing BUG-05).
     pub fn dispatch_document_command(
         &mut self,
         cmd: DocumentCommand,
@@ -79,7 +79,7 @@ impl MarkdownView {
                             self.pending_history_restore = None;
                             self.restore_focus_after_history_change(restored_selection, window, cx);
                         } else {
-                            // 大文档投影异步安装期间挂起焦点恢复，避免在旧树上定位错误块（BUG-031）。
+                            // During the async installation of the large document projection, the focus should be restored to prevent incorrect block positioning in the old tree (BUG-031).
                             self.pending_history_restore =
                                 Some((target_revision, restored_selection));
                         }
@@ -118,7 +118,7 @@ impl MarkdownView {
                             self.pending_history_restore = None;
                             self.restore_focus_after_history_change(restored_selection, window, cx);
                         } else {
-                            // 大文档投影异步安装期间挂起焦点恢复，避免在旧树上定位错误块（BUG-031）。
+                            // During the async installation of the large document projection, the focus should be restored to prevent incorrect block positioning in the old tree (BUG-031).
                             self.pending_history_restore =
                                 Some((target_revision, restored_selection));
                         }
@@ -260,7 +260,7 @@ impl MarkdownView {
                 match self.document.normalize_line_endings(ending) {
                     Ok(changed) => {
                         if changed {
-                            // 从共享事件与快照重同步投影/派生/恢复，避免只改会话格式留下旧恢复日志。
+                            // Re-synchronize the projection/derived/data from shared events and snapshots, to avoid keeping old recovery logs only by changing the session format.
                             let _ = self.sync_from_shared_document(cx);
                             self.sync_source_surface_from_shared(cx);
                             self.schedule_recovery_persist(cx);
@@ -352,10 +352,10 @@ impl MarkdownView {
         }
     }
 
-    /// 切换视图模式后立即恢复键盘焦点：
-    /// - `Source` 聚焦内嵌源码编辑表面；
-    /// - `Live` 聚焦当前活动块（缺省首个可见块），确保方向键、`Ctrl+F`、`Ctrl+C` 与输入立即可用；
-    /// - `Preview` / `Split` 聚焦渲染容器主焦点句柄，避免焦点遗留在未挂载的源码表面上。
+    /// Restores the keyboard focus immediately after switching view modes:
+    /// - `Source` Focus on the embedded source code editing interface;
+    /// - `Live` focuses on the currently active block (by default, the first visible block), ensuring that the direction keys, `Ctrl+F`, and `Ctrl+C` are immediately available for use.
+    /// - `Preview` / `Split` Focus on the main handle of the render container, to prevent the focus from remaining on the unmounted source surface.
     fn restore_focus_for_view_mode(
         &mut self,
         mode: MarkdownViewMode,
@@ -397,8 +397,9 @@ impl MarkdownView {
         }
     }
 
-    /// 统一折叠状态写入口：同时更新本地 `MarkdownViewState`、共享 `SharedMarkdownViewState`
-    /// 并刷新块展示态；鼠标折叠、键盘折叠与菜单折叠共用该路径，避免双状态漂移。
+    /// Unified fold state writing path: Updates local `MarkdownViewState` and shared
+    /// `SharedMarkdownViewState` simultaneously, and refreshes the block display state. Mouse fold,
+    /// keyboard fold, and menu fold use the same path to avoid double-state drift.
     pub(crate) fn apply_fold_updates(
         &mut self,
         updates: impl IntoIterator<Item = (String, bool, bool)>,
@@ -432,8 +433,10 @@ impl MarkdownView {
         changed
     }
 
-    /// 从当前激活块沿实际父链与列表标题锚点向上查找最近的可用折叠对象。
-    /// 只接受实际存在的可折叠标题或 Callout；找不到时返回 `None`，绝不回退到文档首块。
+    /// Search for the nearest available fold object along the actual parent chain and at the anchor
+    /// of the list heading, starting from the currently active block. Only actual foldable headings
+    /// or Callouts are accepted; if none is found, return `None` and never fall back to the first
+    /// block of the document.
     fn active_fold_target(&self, cx: &App) -> Option<(String, bool)> {
         let active = self.active_block_id?;
         let mut pending = vec![active];
@@ -493,8 +496,10 @@ impl MarkdownView {
         self.apply_fold_updates(updates, cx);
     }
 
-    /// 调起系统文件选择器选取待插入的本地资源文件，选中后再携带真实路径打开资源标题编辑弹窗。
-    /// 用户取消选择时保持零副作用退出，绝不将当前 `.md` 文档自身作为资源目标。
+    /// Open the system file selector to select the local resource file to be inserted. After
+    /// selection, open the resource heading editing window with the actual path. When the user
+    /// cancels the selection, exit without any side effects, and never use the current `.md`
+    /// document itself as the target of the resource.
     pub(super) fn prompt_insert_resource(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_editing_blocked() {
             return;

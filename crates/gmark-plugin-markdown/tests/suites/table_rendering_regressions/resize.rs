@@ -2,10 +2,10 @@
 
 use super::*;
 
-/// 超宽表格的键盘和鼠标步长都应以渲染后的内容宽度计算，不受可视区域宽度影响。
+/// For extra-wide tables, both keyboard and mouse step sizes must be computed from the rendered content width, independent of the visible area width.
 #[gpui::test]
 async fn wide_table_keyboard_and_mouse_resize_share_rendered_width(cx: &mut TestAppContext) {
-    // 使用真实多列表格触发横向溢出（单列长词现在会按列宽自动折行，不再把整表撑出视口）。
+    // Uses a real multi-column table to trigger horizontal overflow (single-column long words now wrap per column width instead of pushing the whole table out of the viewport).
     const COLS: usize = 24;
     let header: String = (0..COLS).map(|c| format!(" C{c} |")).collect();
     let sep: String = (0..COLS).map(|_| " --- |").collect();
@@ -103,7 +103,7 @@ async fn wide_table_keyboard_and_mouse_resize_share_rendered_width(cx: &mut Test
     );
 }
 
-/// 每条分隔线必须保有独立焦点，否则第一列按键会落到最后一列的监听器。
+/// Each divider must keep independent focus, otherwise keys pressed on the first column would land on the last column's listener.
 #[gpui::test]
 async fn three_column_keyboard_resize_follows_clicked_divider(cx: &mut TestAppContext) {
     let source = "| one | two | three |\n| --- | --- | --- |\n| a | b | c |\n";
@@ -224,7 +224,7 @@ async fn three_column_keyboard_resize_follows_clicked_divider(cx: &mut TestAppCo
     });
 }
 
-/// 只读切换可能发生在拖拽中，残留鼠标、键盘或双击复位均不得继续修改布局。
+/// A read-only switch may happen mid-drag; leftover mouse, keyboard, or double-click reset must not continue modifying the layout.
 #[gpui::test]
 async fn table_resize_stops_when_read_only_during_drag(cx: &mut TestAppContext) {
     let source = "| one | two |\n| --- | --- |\n| a | b |\n";
@@ -305,7 +305,7 @@ async fn table_resize_stops_when_read_only_during_drag(cx: &mut TestAppContext) 
     );
 }
 
-/// 源码模式隐藏表格时可能错过鼠标释放，返回后普通拖选不能复活旧的列宽手势。
+/// Source mode hiding the table may miss the mouse release; after returning, an ordinary drag-select must not resurrect the old column-width gesture.
 #[gpui::test]
 async fn table_resize_is_cancelled_across_source_mode(cx: &mut TestAppContext) {
     let source = "| one | two |\n| --- | --- |\n| a | b |\n";
@@ -378,7 +378,7 @@ async fn table_resize_is_cancelled_across_source_mode(cx: &mut TestAppContext) {
     });
 }
 
-/// 系统丢失释放事件时，无按键移动应终止会话，防止下一次拖选继续调整列宽。
+/// If the system loses the release event, moving without buttons should end the session, preventing the next drag-select from continuing to resize columns.
 #[gpui::test]
 async fn table_resize_is_cancelled_on_unpressed_mouse_move(cx: &mut TestAppContext) {
     let source = "| one | two |\n| --- | --- |\n| a | b |\n";

@@ -2,8 +2,9 @@
 
 use super::*;
 
-/// 跨窗格共享文档中，一窗格打开大纲、另一窗格未请求大纲时连续编辑重复标题，
-/// 两侧折叠键/折叠态/大纲 id 必须收敛一致；并按跨窗格撤销核对历史同步。
+/// In a cross-pane shared document, when one pane has the outline open and the other has not
+/// requested it, consecutive edits of duplicate headings must converge the collapse keys/collapse
+/// state/outline ids on both sides; history synchronization is also verified via cross-pane undo.
 #[gpui::test]
 fn duplicate_heading_title_edits_sync_across_forked_views_with_outline_open_or_closed(
     cx: &mut TestAppContext,
@@ -81,7 +82,7 @@ fn duplicate_heading_title_edits_sync_across_forked_views_with_outline_open_or_c
         assert!(second_b.read(cx).presentation_collapsed);
     });
 
-    // 当前为小型非虚拟文档：A 已打开大纲，B 尚未请求大纲，但两侧标题键与折叠态一致。
+    // Currently a small non-virtual document: A has the outline open, B has not requested it, yet the heading keys and collapse state are consistent on both sides.
     let before_a = vcx.read(|cx| view_a.read(cx).derived_info_metrics());
     let first_a = block_entity_by_text(&view_a, "Same", vcx);
     emit_block_text_change(&first_a, "Other", vcx);
@@ -141,7 +142,7 @@ fn duplicate_heading_title_edits_sync_across_forked_views_with_outline_open_or_c
         assert!(visible.contains(&"End".to_owned()));
     });
 
-    // 反向：B 做仅大小写变化并同步 A，两侧标题键与折叠态保持；随后跨窗格撤销。
+    // Reverse direction: B makes a case-only change and syncs A, keeping the heading keys and collapse state on both sides; then a cross-pane undo.
     let second_b = block_entity_by_text(&view_b, "same", vcx);
     let before_b = vcx.read(|cx| view_b.read(cx).derived_info_metrics());
     emit_block_text_change(&second_b, "SAME", vcx);
@@ -218,8 +219,10 @@ fn duplicate_heading_title_edits_sync_across_forked_views_with_outline_open_or_c
     });
 }
 
-/// 虚拟混排文档的大纲按需构建必须走持久区域树候选剪枝，并覆盖普通段落位移与
-/// 普通段变标题后的候选集合增量更新，确保不回到全量逻辑根元数据扫描。
+/// On-demand outline construction for a virtual mixed document must use persistent region-tree
+/// candidate pruning, covering ordinary paragraph shifts and incremental candidate-set updates
+/// after a paragraph becomes a heading, ensuring it never falls back to a full logical-root
+/// metadata scan.
 #[gpui::test]
 fn virtual_mixed_document_lazy_outline_tracks_edits_and_new_headings(cx: &mut TestAppContext) {
     let mut source = String::new();
@@ -311,8 +314,9 @@ fn virtual_mixed_document_lazy_outline_tracks_edits_and_new_headings(cx: &mut Te
     });
 }
 
-/// 单字符慢样本仍按 4ms 预算先转后台，但后台完成后必须恢复极小编辑的增量探测，
-/// 不能把后续任意单字符永久推入整文解析。
+/// A slow single-character sample still goes to the background first under the 4ms budget, but
+/// after the background completes, incremental probing of tiny edits must resume; subsequent
+/// single characters must not be permanently pushed into full-text parsing.
 #[gpui::test]
 fn slow_single_char_history_recovers_incremental_probe_without_breaking_budget(
     cx: &mut TestAppContext,
@@ -322,7 +326,7 @@ fn slow_single_char_history_recovers_incremental_probe_without_breaking_budget(
         source.push_str(&format!("Paragraph {index} {}\n\n", "x".repeat(1800)));
     }
     let (_dir, view, vcx) = open_view(&source, cx);
-    // 模拟一次超过 4ms 的单字符增量历史，且该慢样本已消耗探测机会。
+    // Simulate a single-character incremental history exceeding 4ms, where this slow sample has already consumed its probe opportunity.
     vcx.update(|_window, cx| {
         view.update(cx, |view, _| {
             view.projection_runtime.last_sync_incremental_duration_us = 20_000;

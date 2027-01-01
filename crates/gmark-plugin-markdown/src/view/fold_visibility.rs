@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! 标题 / 列表项标题 / 列表内正文标题与 Callout 折叠可见性纯状态机。
+//! Pure state machine for fold visibility of headings / list item headings / in-list body headings and Callouts.
 //!
-//! 设计原因：
-//! - 物化块树与虚拟行计划必须使用同一套折叠判定，否则大纲、折叠与虚拟滚动会漂移；
-//! - 结构折叠（列表项标题 / 列表项祖先）先于文档章节折叠，被隐藏的后代不得改写外层
-//!   章节折叠状态；
-//! - 列表项内正文标题只在所属列表项作用域内折叠，不能吞掉兄弟列表项或外部正文；
-//! - 每个隐藏结果携带隐藏它的折叠键，供导航入口统一展开祖先并同步共享视图状态。
+//! Design rationale:
+//! - The materialized block tree and the virtual row plan must use the same fold determination, otherwise outline, folding, and virtual scrolling drift apart;
+//! - Structural folding (list item headings / list item ancestors) precedes document section folding, and hidden descendants must not rewrite the outer
+//!   section fold state;
+//! - Body headings inside a list item fold only within their owning list item scope, never swallowing sibling list items or outside body content;
+//! - Every hidden result carries the fold key hiding it, so navigation entries can uniformly expand ancestors and sync shared view state.
 
 use std::collections::HashMap;
 
@@ -19,7 +19,7 @@ use crate::view_state::{
     MarkdownViewState, callout_view_key, heading_key_from_normalized, normalized_heading_title,
 };
 
-/// 单个块参与折叠可见性判定所需的最小元数据；借用调用方字段以避免复制正文。
+/// Minimal metadata a single block needs to participate in fold visibility determination; borrows caller fields to avoid copying body text.
 pub(super) struct FoldVisibilityEntry<'a> {
     pub(super) record_id: Uuid,
     pub(super) kind: &'a BlockKind,
@@ -29,7 +29,7 @@ pub(super) struct FoldVisibilityEntry<'a> {
     pub(super) callout_anchor: Option<Uuid>,
 }
 
-/// 单个块的折叠判定结果；`hidden_by` 为空表示可见，否则列出遮盖它的折叠键。
+/// Fold determination result of a single block; empty `hidden_by` means visible, otherwise it lists the fold keys covering it.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct FoldVisibilityOutcome {
     pub(super) hidden_by: Vec<String>,
@@ -43,13 +43,13 @@ impl FoldVisibilityOutcome {
 
 #[derive(Default)]
 struct FoldState {
-    /// 顶层普通标题章节折叠：`(level, fold_key)`。
+    /// Top-level plain heading section folding: `(level, fold_key)`.
     doc_heading: Option<(u8, String)>,
-    /// 已折叠 Callout 锚点 -> 遮盖它的折叠键集合。
+    /// Folded Callout anchors -> the set of fold keys covering them.
     hidden_callouts: HashMap<Uuid, Vec<String>>,
-    /// 已折叠结构列表项（含标题列表项）的子树锚点 -> 遮盖它的折叠键集合。
+    /// Subtree anchors of folded structural list items (including heading list items) -> the set of fold keys covering them.
     hidden_lists: HashMap<Uuid, Vec<String>>,
-    /// 列表项作用域内正文标题折叠：`anchor -> (level, fold_key)`。
+    /// Body heading folding within list item scope: `anchor -> (level, fold_key)`.
     scoped_headings: HashMap<Uuid, (u8, String)>,
 }
 
@@ -68,8 +68,8 @@ impl FoldState {
         }
     }
 
-    /// 被折叠的容器需要把自身作用域锚点继续传播给后代，并沿用同一组遮盖键，
-    /// 保证嵌套列表 / Callout 的孙代不会因只检查直接父锚点而重新露出。
+    /// A folded container must propagate its own scope anchor to descendants along with the same set of covering keys,
+    /// ensuring grandchildren of nested lists / Callouts do not resurface merely because only direct parent anchors are checked.
     fn propagate_hidden(
         &mut self,
         entry: &FoldVisibilityEntry<'_>,
@@ -95,10 +95,10 @@ impl FoldState {
     }
 }
 
-/// 计算每个块是否被折叠隐藏及隐藏它的折叠键。
+/// Compute whether each block is hidden by folding and the fold keys hiding it.
 ///
-/// 判定顺序固定为：结构化列表祖先 -> Callout -> 文档章节折叠 -> 列表作用域章节折叠。
-/// 任何结构/Callout 隐藏都会跳过章节状态读写，避免隐藏后代污染外层章节折叠。
+/// The determination order is fixed: structural list ancestors -> Callout -> document section folding -> list-scope section folding.
+/// Any structural/Callout hiding skips section state reads and writes, avoiding hidden descendants polluting outer section folding.
 pub(super) fn evaluate_fold_visibility(
     entries: &[FoldVisibilityEntry<'_>],
 ) -> Vec<FoldVisibilityOutcome> {
@@ -128,7 +128,7 @@ pub(super) fn evaluate_fold_visibility(
         let heading_level = kind.heading_level();
 
         if !hidden_by.is_empty() {
-            // 结构/Callout 已隐藏：绝不改写章节折叠状态，只补充仍生效的章节祖先键供导航展开。
+            // Hidden by structure/Callout: never rewrite section fold state, only supplement still-effective section ancestor keys for navigation expansion.
             if let Some((active_level, key)) = &state.doc_heading {
                 let would_hide =
                     !is_doc_heading || heading_level.is_some_and(|level| level > *active_level);
@@ -226,7 +226,7 @@ pub(super) fn evaluate_fold_visibility(
     outcomes
 }
 
-/// 为虚拟逻辑元数据计算与物化路径一致的标题 / Callout 折叠键与折叠态。
+/// Compute for virtual logical metadata the same heading / Callout fold keys and fold states as the materialized path.
 pub(super) fn virtual_fold_states(
     metas: &[VirtualBlockMeta],
     view_state: &MarkdownViewState,

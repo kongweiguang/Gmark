@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! Lane C 飞书级 Markdown Live 编辑体验回归测试：
-//! 1) 零抖动表格模型、轴菜单与键盘导航；
-//! 2) 双模同屏公式编辑、未闭合源码不误退与 2D 命中测试；
-//! 3) 飞书左 Gutter 统一胶囊、块级菜单与真实快捷键文案；
-//! 4) Mini 块精修与跨块富文本替换/删除/导航手感。
+//! Regression testing for the Lane C Feishu-level Markdown Live editing experience: 1) Zero-jittery
+//! table models, axis menus, and keyboard navigation; 2) Dual-mode simultaneous formula editing, no
+//! false exit for unclosed source codes, and 2D hit tests; 3) Unified capsule design on Feishu's
+//! left gutter, block-level menus, and real shortcut descriptions; 4) Fine-tuning of Mini blocks
+//! and seamless replacement/ deletion of rich text within blocks, along with intuitive navigation.
 
 use std::sync::Arc;
 
@@ -208,7 +208,7 @@ fn table_tab_advance_axis_actions_and_overlay_menu_entries(cx: &mut TestAppConte
         }
     });
 
-    // 末格 Tab 自动新增行并聚焦新行首格。
+    // The tab key automatically adds a new row, and focuses on the first cell of the new row.
     let last_cell = vcx.read(|cx| {
         let table = view.read(cx).tree().visible_blocks()[1].entity.clone();
         let rt = table.read(cx).table_runtime.clone().expect("table runtime");
@@ -235,7 +235,7 @@ fn table_tab_advance_axis_actions_and_overlay_menu_entries(cx: &mut TestAppConte
         );
     });
 
-    // 表格轴动作（复制列）经 BlockEvent 执行。
+    // The table axis operations (including column copying) are executed through BlockEvent.
     let table_block = vcx.read(|cx| view.read(cx).tree().visible_blocks()[1].entity.clone());
     vcx.update(|_window, cx| {
         table_block.update(cx, |_blk, cx| {

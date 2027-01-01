@@ -8,12 +8,12 @@ use super::{Block, BlockEvent, BlockKind, MermaidViewMode};
 use crate::blocks::MermaidSvgExportRequest;
 
 impl Block {
-    /// 只读访问 Mermaid 稀疏运行态（非 Mermaid 块返回 `None`）。
+    /// Read-only access to Mermaid's sparse operation mode (values are not returned by Mermaid blocks; `None` is displayed instead).
     pub(crate) fn mermaid_state(&self) -> Option<&super::MermaidBlockState> {
         self.mermaid.as_deref()
     }
 
-    /// 按需初始化并返回 Mermaid 稀疏运行态的可变引用。
+    /// Initialize and return the variable reference of Mermaid in a sparse running state as needed.
     pub(crate) fn mermaid_state_mut(&mut self) -> &mut super::MermaidBlockState {
         self.mermaid.get_or_insert_with(Box::default)
     }
@@ -23,8 +23,9 @@ impl Block {
             .map_or(MermaidViewMode::default(), |state| state.view_mode)
     }
 
-    /// 切换工作台视图不触发文档编辑；预览同样接管焦点，使块菜单、删除和键盘导航
-    /// 在没有文本输入面的情况下仍可用。
+    /// Switching the workbench view does not trigger document editing; previewing also takes over
+    /// the focus, allowing block menus, deletion, and keyboard navigation to remain available even
+    /// without text input.
     pub fn set_mermaid_view_mode(
         &mut self,
         mode: MermaidViewMode,

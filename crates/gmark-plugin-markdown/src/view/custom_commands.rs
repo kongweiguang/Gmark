@@ -1,8 +1,9 @@
 // @author kongweiguang
 
-//! `MarkdownView` 扩展命令（`DocumentCommand::Custom`）分发器：
-//! 覆盖外部冲突解决、SaveAs、工作区路径/行号/大纲联动、块类型转换、专注/打字机模式、
-//! 表格轴增删改对齐、表格碎片合并、资源标题插入与 Mermaid SVG 落盘。
+//! `MarkdownView` extended commands (`DocumentCommand::Custom`) distributor: overwrites external
+//! conflict resolution, SaveAs, workspace path/line number/outline synchronization, block type
+//! conversion, focus/typist mode, table axis insertion and deletion/modification alignment, table
+//! fragment merging, resource heading insertion, and persistence to disk of Mermaid SVG.
 
 use std::path::PathBuf;
 
@@ -40,7 +41,7 @@ const MARKDOWN_MERMAID_SVG_PREFIX: &str = "markdown:mermaid_export_svg:";
 const WORKSPACE_OUTLINE_JUMP_PREFIX: &str = "workspace:outline_jump:";
 
 impl MarkdownView {
-    /// 解析 `outline:jump:<line>:<id>` 与 `workspace:outline_jump:<line>[:<id>]|<id>` 双前缀大纲跳转目标。
+    /// Analyze the target of the double-prefix outline jump between `outline:jump:<line>:<id>` and `workspace:outline_jump:<line>[:<id>]|<id>`.
     fn resolve_outline_jump_target(
         &self,
         custom: &str,
@@ -70,7 +71,7 @@ impl MarkdownView {
             .map(|entry| (entry.source_line, Some(entry.id.to_string())))
     }
 
-    /// 分发全部 `DocumentCommand::Custom` 协议命令，保证与 `Workbench` / 原生菜单 / 浮层弹窗零断链。
+    /// Distribute all `DocumentCommand::Custom` protocol commands to ensure no interruption in communication with `Workbench` / native menu / overlay pop-ups.
     pub(super) fn dispatch_custom_command(
         &mut self,
         custom: &str,
@@ -212,7 +213,7 @@ impl MarkdownView {
         CommandDispatchResult::Unsupported(format!("unknown markdown custom command: {custom}"))
     }
 
-    /// 统一路由命令面板发来的 `source:insert_snippet:*` / `typst:insert_snippet:*` 命令。
+    /// Unify the `source:insert_snippet:*` / `typst:insert_snippet:*` commands sent from the routing command panel.
     fn dispatch_insert_snippet_command(
         &mut self,
         custom: &str,

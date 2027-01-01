@@ -10,18 +10,18 @@ use gpui::{Font, FontFallbacks, FontStyle, FontWeight, Pixels, SharedString, Tex
 use super::layout::TableLayoutMetrics;
 use super::{InlineTextTree, TableData};
 
-/// 小表全量精确测量阈值；行数不超过该值时每个单元格均执行真实字体整形，保持像素级一致。
+/// The full-precision measurement threshold for small tables; when the number of rows does not exceed this value, each table cell will be adjusted to the correct font size, maintaining pixel-level consistency.
 const EXACT_FULL_TABLE_MAX_ROWS: usize = 24;
-/// 大表默认精确测量的前部行数（通常覆盖初始视口可见区）。
+/// The number of rows at the front of the large table that are measured precisely by default (usually covering the initial viewport visible area).
 const EXACT_HEAD_ROWS: usize = 12;
-/// 大表每列额外精确测量的启发式最宽候选行数。
+/// The heuristic method for determining the maximum number of rows per column in the large table that require additional precision measurements.
 const EXACT_TOP_WIDE_CANDIDATES: usize = 6;
-/// 大表每列额外精确测量的等距采样行数，用于捕获混合字体或特殊字形的宽度偏差。
+/// For each column in the large table, the number of evenly spaced samples is increased to capture deviations in the width of mixed fonts or special characters.
 const EXACT_STRIDE_SAMPLES: usize = 6;
-/// 视口感知测量时最多额外精确测量的当前可见行数。
+/// The maximum number of visible rows that can be accurately measured when using viewport perception for measurement.
 const EXACT_VIEWPORT_MAX_ROWS: usize = 24;
 
-/// 解析行内代码测量字体族与回退链，优先使用主题配置并回退到平台等宽字体。
+/// Parse the inline code to determine the font family and fallback chain. Prioritize using theme settings and fall back to platform-based even-width fonts.
 pub(super) fn resolve_code_font_spec(theme: &Theme) -> ResolvedGpuiFont {
     resolve_gpui_code_font_stack(
         theme.markdown_style.typography.code_font_family.as_deref(),
@@ -29,7 +29,7 @@ pub(super) fn resolve_code_font_spec(theme: &Theme) -> ResolvedGpuiFont {
     )
 }
 
-/// 合并代码样式包自身的回退链与基准字体的主字体及回退链（去重且排除代码主字体）。
+/// Merge the fallback chain of the code style package with the main font and its fallback chain of the reference font (deduplicate and exclude the main font of the code).
 fn merge_code_font_fallbacks(
     code_fallbacks: Option<&FontFallbacks>,
     base_font: &Font,
@@ -52,7 +52,7 @@ fn merge_code_font_fallbacks(
             push_unique(font);
         }
     }
-    // 单字体编辑器栈的回退字体位于 family 而非 fallbacks，需一并纳入以匹配实际渲染。
+    // The fallback font in the single font editor stack is located in the family, not in the fallbacks. It needs to be included together to match the actual renderings.
     push_unique(base_font.family.as_ref());
     if let Some(list) = base_font.fallbacks.as_ref() {
         for font in list.fallback_list() {
@@ -62,9 +62,9 @@ fn merge_code_font_fallbacks(
     (!merged.is_empty()).then(|| FontFallbacks::from_fonts(merged))
 }
 
-/// 按零分配字符宽度启发式估算单个单元格无软换行时的首选像素宽度（含水平 chrome）。
+/// Heuristic estimation of the preferred pixel width for a single table cell without soft line wrap, considering the character width allocated to zero (including horizontal chrome).
 ///
-/// 用于大表（>24 行）单遍快速筛选每列最宽候选行，避免对数万单元格同步调用 DirectWrite `shape_text`。
+/// Used for quick filtering of the widest candidate rows in each column for large tables (>24 rows), avoiding synchronous invocation of DirectWrite `shape_text` for tens of thousands of table cells.
 pub(super) fn estimate_cell_preferred_width(
     cell: &InlineTextTree,
     is_header: bool,
@@ -133,7 +133,7 @@ fn estimated_char_width_em(ch: char, is_code: bool) -> f32 {
     }
 }
 
-/// 维护固定容量 Top-K 最宽候选行 `(row_index, estimated_width)`，按宽度降序排列。
+/// Maintain the top K rows with fixed capacities. These rows are sorted in descending order based on their widths. `(row_index, estimated_width)`
 fn insert_top_wide_candidate(
     candidates: &mut Vec<(usize, f32)>,
     row_index: usize,
@@ -160,7 +160,7 @@ fn insert_top_wide_candidate(
     }
 }
 
-/// 将前部行、可选视口行、启发式最宽候选行与等距采样行合并为有界去重索引列表。
+/// Combine the front row, optional viewport row, heuristic widest candidate row, and equidistant sampling row into a bounded deduplicate index list.
 fn finalize_sample_indices(
     row_count: usize,
     viewport_rows: Option<&Range<usize>>,
@@ -201,7 +201,7 @@ fn finalize_sample_indices(
     indices
 }
 
-/// 计算全部列的大表代表性采样行索引（单遍扫描，缓存友好）。
+/// Calculate the index of representative sampled rows for all columns in large tables (single-pass scanning, friendly to cache).
 pub(super) fn select_table_sample_row_indices(
     table: &TableData,
     column_count: usize,
@@ -233,7 +233,7 @@ pub(super) fn select_table_sample_row_indices(
         .collect()
 }
 
-/// 计算单个列的大表代表性采样行索引。
+/// Calculate the index of representative sample rows in a large table for a single column.
 pub(super) fn select_column_sample_row_indices(
     table: &TableData,
     column: usize,
@@ -256,10 +256,13 @@ pub(super) fn select_column_sample_row_indices(
     finalize_sample_indices(row_count, viewport_rows, &top_wide)
 }
 
-/// 按统一排版度量测量每一列在无软换行时的首选像素宽度（含单元格水平 chrome）。
+/// Measure the preferred pixel width of each column without line wrap, considering the horizontal size of the table cells.
 ///
-/// 小表（<=24 行）全量精确整形；大表采用“表头精确测量 + 单遍字符宽度启发式筛选 + 有界代表性样本精确整形”，
-/// 将 5000x8 表格的同步 DirectWrite `shape_text` 调用从 ~40,000 次降至 <=200 次。
+/// For small tables (<=24 rows), full precision formatting is required. For large tables, a
+/// combination of "table header precise measurement", "single-pass character width heuristic
+/// filtering", and "bounded representative sample precise formatting" is used. This approach
+/// reduces the number of synchronous DirectWrite `shape_text` calls for a 5000x8-sized table from
+/// approximately 40,000 to <=200 calls.
 pub fn measure_preferred_column_widths_with_metrics(
     table: &TableData,
     metrics: TableLayoutMetrics,
@@ -269,9 +272,11 @@ pub fn measure_preferred_column_widths_with_metrics(
     measure_preferred_column_widths_inner(table, metrics, None, window, theme)
 }
 
-/// 视口感知列宽测量入口：除表头、前部行、启发式最宽候选行与等距样本外，
-/// 额外精确测量当前可见行范围，确保大表深滚后当前屏幕内容列宽精准。
-// 原因：预留供巨型表格深滚视口按可见行补测列宽使用，接入 blocks/render/table.rs 后移除。
+/// Viewport-aware column width measurement entry: In addition to table headers, front rows,
+/// heuristic widest candidate rows, and equidistant samples, it precisely measures the range of
+/// currently visible rows, ensuring accurate column widths for the screen content after scrolling
+/// through large tables.
+// Reason: Reserved for use by giant tables when scrolling in the viewport, to adjust the column width according to the visible rows. Removed after integrating with blocks/render/table.rs.
 #[allow(dead_code)]
 pub fn measure_preferred_column_widths_with_viewport(
     table: &TableData,
@@ -326,9 +331,9 @@ fn measure_preferred_column_widths_inner(
     preferred_widths
 }
 
-/// 增量测量单个列的首选像素宽度（含单元格水平 chrome），用于单列内容编辑后的局部刷新。
+/// Incremental measurement of the preferred pixel width of a single column (including the horizontal chrome of the table cell), used for local refreshing after editing content in a single column.
 ///
-/// 复用有界启发式采样策略，避免大表编辑单格时对整列数千行同步调用 `shape_text`。
+/// By using a bounded heuristic sampling strategy, it is possible to avoid synchronizing thousands of rows for individual edits to large tables. `shape_text`
 pub fn measure_single_column_preferred_width(
     table: &TableData,
     column: usize,

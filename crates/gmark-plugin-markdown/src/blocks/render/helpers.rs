@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 块级渲染共享样式、占位符、引用引导线、宽度预算、序号格式与 HTML 计算样式辅助。
+//! Block-level rendering shares styles, placeholders, reference guide lines, width budgets, numbering formats, and HTML calculation styles assistance.
 
 use gmark_ui::i18n::I18nStrings;
 use gmark_ui::theme::{Theme, ThemeDimensions};
@@ -58,11 +58,13 @@ pub(super) fn render_image_placeholder_with_retry(
         .into_any_element()
 }
 
-/// 判断独立/HTML 图片是否处于可由本地调度器显式重试的终态失败。
-/// 远端图片由 GPUI 加载器管理且没有本地路径，不能复用本地重试入口，否则会
-/// 误生成空路径目标或空转；加载中的本地图片也不得提前显示重试。
+/// Determine whether an independent/HTML image has reached a state where explicit retrying by the
+/// local scheduler is possible. Remote images are managed by the GPUI loader, and do not have a
+/// local path, so they cannot use local retry mechanisms. Otherwise, empty path targets or infinite
+/// loops may occur. Similarly, local images during loading should not be shown with retry options
+/// either.
 ///
-/// 预览卡片、链接与内联占位统一用此条件决定是否绑定重试点击。
+/// For placeholders related to preview cards, links, and inline elements, this condition is used to determine whether to bind retry clicks.
 pub(super) fn local_image_failure_retryable(runtime: &ImageRuntime) -> bool {
     matches!(&runtime.resolved_source, ImageResolvedSource::Local(_))
         && runtime.asset_key.is_some()
@@ -107,8 +109,9 @@ pub(super) fn render_loading_placeholder(
         .into_any_element()
 }
 
-/// 为引用块及其子块包裹飞书式 3px 圆角左色条与柔和浅衬底；连续同组引用块仅首块 `rounded_tr`、
-/// 末块 `rounded_br`，消除拼接断缝。
+/// Reference blocks and their sub-blocks are wrapped with a 3px rounded rectangle border on the
+/// left side and a soft light background. Continuous reference blocks only include the first block
+/// `rounded_tr` and the last block `rounded_br`, eliminating any gaps between the blocks.
 pub(super) fn wrap_with_quote_guides(
     content: AnyElement,
     quote_depth: usize,
@@ -164,7 +167,7 @@ pub(super) fn wrap_with_quote_guides(
                 .absolute()
                 .top_0()
                 .bottom_0()
-                // 引用线从统一内容列左锚点开始，与普通段落严格对齐且上下贯通平整。
+                // The reference line starts from the left anchor point of the unified content column, aligning precisely with the regular paragraphs and maintaining a smooth connection between them.
                 .left(px(gutter_inset + guide_offset * level as f32))
                 .w(px(guide_width))
                 .when(is_first, |this| this.rounded_t(px(guide_width / 2.0)))
@@ -174,8 +177,10 @@ pub(super) fn wrap_with_quote_guides(
         .into_any_element()
 }
 
-/// 统一从 `ThemeColors` 的 Callout 语义令牌读取强调色与底色，与导出及壳层分组保持单一事实源，
-/// 避免 `Note` / `Important` 在蓝强调主题下因复用 `workbench.accent` 而撞色。
+/// Unify the emphasis color and background of the Callout semantic tokens from `ThemeColors`,
+/// maintaining a single source of truth for exported and shell groups. This prevents conflicts in
+/// `Note`/`Important` themes under blue emphasis colors, as they may reuse `workbench.accent` for
+/// different purposes.
 pub(super) fn callout_accent_and_background(
     variant: crate::blocks::CalloutVariant,
     theme: &Theme,
@@ -196,8 +201,10 @@ pub(super) fn visible_quote_guides(block: &Block) -> usize {
     block.visible_quote_depth
 }
 
-/// 根级可见 surface 的统一左右 inset：交互 gutter 属于 shell，不得改变表格、
-/// 代码、引用线等内容实体的边界。
+/// The reference to the "boundary" and "reference" should be translated as follows: The reference
+/// to the "boundary" refers to the boundaries of the visible surfaces at the root level. The
+/// "interactive gutter" belongs to the "shell" category, and it is not allowed to change the
+/// boundaries of entities such as tables, code, and reference lines.
 pub fn rendered_content_inset(d: &ThemeDimensions) -> f32 {
     d.block_padding_x + crate::blocks::slash_command::BLOCK_GUTTER_TEXT_RESERVE
 }
@@ -207,7 +214,7 @@ pub(super) fn block_content_insets(
     nested_indent_total: f32,
     grouped_surface: bool,
 ) -> (f32, f32) {
-    // Callout/脚注外壳已经提供水平留白，内部块只保留语义层级缩进，避免双重 padding。
+    // The footnote container already provides horizontal spacing, and the inner blocks only maintain semantic indentation to avoid double padding.
     let surface_inset = if grouped_surface { 0.0 } else { rendered_inset };
     (surface_inset + nested_indent_total, surface_inset)
 }

@@ -3,10 +3,10 @@
 use super::*;
 
 impl MarkdownView {
-    /// 虚拟模式投影安装：仅重建逻辑根基线并在有限窗口内复用/创建实体。
+    /// Virtual-mode projection installation: only rebuild the logical root baseline and reuse/create entities within a bounded window.
     ///
-    /// 非窗口根不创建 `Entity<Block>`、表格单元格或订阅，仍可通过投影范围按需物化；
-    /// 旧窗口实体在同一逻辑根且记录身份一致时保留订阅、焦点、选区与 IME 状态。
+    /// Non-window roots create no `Entity<Block>`, table cells, or subscriptions, but can still be materialized on demand via projection ranges;
+    /// old window entities keep subscriptions, focus, selection, and IME state when they are the same logical root with matching record identity.
     pub(super) fn install_virtual_projection_outcome(
         &mut self,
         outcome: Arc<CachedProjectionOutcome>,
@@ -28,7 +28,7 @@ impl MarkdownView {
         let old_ranges: Vec<Option<Range<u64>>> = (0..old_total)
             .map(|ordinal| self.tree.live_root_range_at(ordinal))
             .collect();
-        // 表格索引也覆盖离屏根；先保存旧绑定身份和根类型，避免新投影清空绑定后丢失。
+        // The table index also covers off-screen roots; save old binding identities and root types first, avoiding loss when the new projection clears bindings.
         let old_virtual_table_roots = self
             .projection_runtime
             .virtual_table_index
@@ -87,8 +87,8 @@ impl MarkdownView {
             let Some(new_node) = outcome.projection.root_node(new_index) else {
                 return false;
             };
-            // 组合中的根若被对端修改/移位到无法等价验证的新节点，必须先拒绝整次安装，
-            // 保留旧实体、IME preedit、焦点与未提交选区，等组合结束再同步。
+            // If the composing root is modified/moved by the remote end into a new node that cannot be equivalence-verified, the entire installation must be rejected first,
+            // keeping old entities, IME preedit, focus, and uncommitted selection, resyncing after composition ends.
             if !entity_equivalent_to_node(old_root, &new_node, cx) {
                 return false;
             }
@@ -107,7 +107,7 @@ impl MarkdownView {
             }
             None => 0..total.min(VIRTUAL_INITIAL_ROOTS),
         };
-        // 首个虚拟安装丢弃旧实体树引用；窗口内等价根在下方复用，重用订阅重建仅覆盖有限窗口。
+        // The first virtual installation drops the old entity tree reference; equivalent roots within the window are reused below, and reuse-subscription rebuilding only covers the bounded window.
         let old_table_cells = std::mem::take(&mut self.table_cells);
         self.block_subscriptions.clear();
         self.live_observed_table_cell_count = 0;
@@ -119,15 +119,15 @@ impl MarkdownView {
         {
             self.tree.clear_live_root_bindings();
         }
-        // 先发布元数据，确保新物化根解析图片/链接引用定义时使用本次投影而非旧修订。
+        // Publish metadata first, ensuring newly materialized roots resolve image/link reference definitions using this projection rather than the old revision.
         self.finish_outcome_metadata(Arc::clone(&outcome));
         self.projection_runtime.entry_root_starts =
             projection_entry_root_starts(outcome.projection.as_ref());
         self.virtual_record_root_index.clear();
         self.rendered_plan_dirty = true;
         self.visible_render_cache_dirty = true;
-        // 从投影语义索引重建脚注注册表，虚拟模式保持不创建离屏根实体；
-        // 必须在 configure 之前发布，确保新物化块首帧即拿到完整编号/回跳元数据。
+        // Rebuild the footnote registry from the projection semantic index, keeping virtual mode free of off-screen root entities;
+        // it must be published before configure, ensuring newly materialized blocks get complete numbering/jump-back metadata in their first frame.
         self.footnote_registry = self.build_virtual_footnote_registry(cx);
         let mut old_targets: Vec<usize> = old_entries.keys().copied().collect();
         old_targets.extend(old_pinned.iter().copied());
@@ -148,8 +148,8 @@ impl MarkdownView {
             targets.push(new_ordinal);
         }
         if !had_old_materialized {
-            // 从完整旧树首次切入虚拟或空文档首开：固定预热头部有界窗口，不因仅有一个 pinned 根
-            // 把首帧缩成单根，也不回落全量；旧的远端活动根仍通过 pinned 单点加入。
+            // First switching from the complete old tree into virtual mode or opening an empty document: always preheat a bounded head window, never shrinking the first frame to a single root
+            // merely because there is only one pinned root, nor falling back to full materialization; old remote active roots still join via pinned single points.
             for ordinal in 0..total.min(VIRTUAL_INITIAL_ROOTS) {
                 if used_new.insert(ordinal) {
                     targets.push(ordinal);
@@ -161,7 +161,7 @@ impl MarkdownView {
         }
         targets.sort_unstable();
         targets.dedup();
-        // 物化目标之外的旧表格根也继承身份，使嵌套表格的派生记录 ID 保持稳定。
+        // Old table roots outside the materialization targets also inherit identity, keeping derived record IDs of nested tables stable.
         for (old_root_ordinal, old_root_block_id, old_root_kind) in old_virtual_table_roots {
             let Some(new_ordinal) = map_old_ordinal(old_root_ordinal) else {
                 continue;
@@ -217,7 +217,7 @@ impl MarkdownView {
             }
             if let Some(old) = old_entity {
                 if entity_equivalent_to_node(&old, &node, cx) {
-                    // 等价根保留原 GPUI 实体/选区/焦点/IME/订阅；不改写旧记录身份。
+                    // Equivalent roots keep their original GPUI entity/selection/focus/IME/subscriptions; old record identity is not rewritten.
                     self.tree
                         .install_virtual_materialized_entity(ordinal, old.clone(), cx);
                     self.tree
@@ -306,7 +306,7 @@ impl MarkdownView {
         true
     }
 
-    /// 兼容同步重建/集中投影入口：先发布共享结果再按当前修订校验安装。
+    /// Compatibility entry for synchronous rebuild/centralized projection: publish the shared result first, then validate installation against the current revision.
     pub(in super::super) fn install_projection_result(
         &mut self,
         projection: PreparedProjection,
@@ -330,14 +330,14 @@ impl MarkdownView {
         self.install_cached_projection_outcome(outcome, apply_tree, cx)
     }
 
-    /// 判断是否把安装拆成有界分帧批次：仅已有旧树且结果较大时启用，首开保持同步可用。
+    /// Determine whether to split installation into bounded frame batches: enabled only when an old tree exists and the result is large; first opening stays synchronous and usable.
     pub(super) fn should_stage_projection_install(&self, projection: &PreparedProjection) -> bool {
         !self.tree.root_blocks().is_empty()
             && (projection.region_count() > STAGED_INSTALL_REGION_THRESHOLD
                 || projection.snapshot().len() > STAGED_INSTALL_BYTES_THRESHOLD)
     }
 
-    /// 启动后台大结果分帧安装：先立即处理一批，其余由下一帧 defer 推进，旧树期间保持可用。
+    /// Start frame-batch installation of a large background result: process one batch immediately, advance the rest via defer on following frames, keeping the old tree usable in the meantime.
     pub(super) fn start_staged_projection_install(
         &mut self,
         outcome: Arc<CachedProjectionOutcome>,
@@ -363,8 +363,8 @@ impl MarkdownView {
                 *last = refs.len();
             }
         }
-        // 分帧安装只推导轻量源码范围，不复制根块文本；变化块在影子实体中构建，
-        // 未变块按源码范围与偏移链对齐，禁止跨插入缺口复用旧实体。
+        // Frame-batch installation only derives lightweight source ranges and does not copy root block text; changed blocks are built in shadow entities,
+        // unchanged blocks are aligned by source range and offset chain, forbidding reuse of old entities across insertion gaps.
         let old_roots = self.tree.root_blocks().to_vec();
         let old_ranges = self.tree.live_root_ranges_at_current();
         let target_revision_for_alignment = outcome.projection.revision().get();
@@ -446,7 +446,7 @@ impl MarkdownView {
         true
     }
 
-    /// 通过 `defer` 在下一帧/效果轮次推进下一批，避免一次建整树并保证有界主线程占用。
+    /// Advance the next batch via `defer` on the next frame/effect round, avoiding building the whole tree at once and keeping main-thread usage bounded.
     pub(super) fn schedule_next_staged_projection_batch(&mut self, cx: &mut Context<Self>) {
         let weak = cx.entity().downgrade();
         cx.defer(move |cx| {
@@ -481,7 +481,7 @@ impl MarkdownView {
         });
     }
 
-    /// 在 4ms/最多 32 根块预算内推进一批分帧安装；完成时原子替换树并写入投影元数据。
+    /// Advance one frame-batch within the 4ms/maximum-32-root-block budget; on completion atomically replace the tree and write projection metadata.
     pub(super) fn advance_staged_projection_install(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(mut pending) = self.projection_runtime.pending_install.take() else {
             return false;
@@ -531,7 +531,7 @@ impl MarkdownView {
                     pending.preserve_cache_ids.insert(old_entity.entity_id());
                     old_entity
                 } else {
-                    // 分帧阶段绝不修改旧树实体：先建影子实体，最后一批再原子换树。
+                    // The frame-batch phase never modifies old tree entities: shadow entities are built first and the tree is atomically swapped on the final batch.
                     let shadow = self.create_shadow_replacement(&old_entity, &node, cx);
                     pending
                         .replaced_entities
@@ -593,8 +593,8 @@ impl MarkdownView {
             if self.pending_rendered_scroll_target == Some(*old_id) {
                 self.pending_rendered_scroll_target = Some(*new_id);
             }
-            // 分帧影子替换会更换实体 ID；settle 标记仍挂旧实体时下一次行级校正
-            // 会找不到目标而静默退回普通行定位，这里与跳转目标同步重映射。
+            // Frame-batch shadow replacement changes entity IDs; if the settle marker still points at an old entity, the next row-level correction
+            // would fail to find the target and silently fall back to plain row positioning, so it is remapped here in sync with the jump target.
             if let Some((settle_id, _, _)) = self.pending_rendered_scroll_line_settle.as_mut()
                 && *settle_id == *old_id
             {
@@ -621,7 +621,7 @@ impl MarkdownView {
         false
     }
 
-    /// 将 PreparedProjection 安装到块树：对齐复用旧实体、增量维护表格运行态并保持视图状态。
+    /// Install the PreparedProjection into the block tree: align and reuse old entities, incrementally maintain table runtime state, and preserve view state.
     pub(super) fn install_prepared_projection_into_tree(
         &mut self,
         projection: &PreparedProjection,
@@ -666,7 +666,7 @@ impl MarkdownView {
             .unwrap_or(0);
         let mut order: Vec<usize> = (0..refs.len()).collect();
         if refs.len() > 1 {
-            // 视口/活动根块优先对齐安装，远离视口的根块随后完成，降低首帧可见延迟。
+            // Viewport/active root blocks are aligned and installed first, roots far from the viewport complete afterwards, reducing first-frame visible latency.
             order.sort_by_key(|index| index.abs_diff(anchor));
         }
         let mut slots: Vec<Option<Entity<Block>>> = vec![None; refs.len()];

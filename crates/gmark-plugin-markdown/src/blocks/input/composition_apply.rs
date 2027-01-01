@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 块级 IME 组合范围钳制、选区恢复与已确认结果发布（复用 gmark_ui::text::ime 编解码与钳制）。
+//! Block-level IME combines range restriction, selection restoration, and confirmed result publishing (reusing the gmark_ui::text::ime encoding/decoding and restriction mechanisms).
 
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -11,8 +11,9 @@ use super::{Block, BlockImeComposition, BlockImeCompositionOwner, BlockImeOrigin
 use crate::blocks::state::{BlockEvent, UndoCaptureKind};
 use gmark_math_edit::MathEditCommand;
 
-/// Windows IMM 可能在系统切走输入法或丢弃会话时不发送 `composition_ended`；
-/// 拒绝锁超过该窗口后自动自愈，避免块永久拒绝后续键盘与 IME 输入。
+/// In Windows IMM, when the input method is switched off or the session is terminated,
+/// `composition_ended` may not be sent. If the lock is refused for too long, the system will
+/// automatically recover to prevent permanent refusal of subsequent keyboard and IME inputs.
 pub(super) const IME_REJECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl Block {
@@ -29,7 +30,7 @@ impl Block {
         }
     }
 
-    /// 跨平台候选预编辑复用共享的字素边界钳制，避免反向选区丢失方向。
+    /// A cross-platform candidate pre-editing and reuse mechanism is used to share the pixel boundaries, preventing the loss of direction in reverse selection.
     pub(super) fn clamp_ime_range_preserving_direction(
         text: &str,
         range: Range<usize>,
@@ -37,7 +38,7 @@ impl Block {
         gmark_ui::text::ime::clamp_ime_range_preserving_direction(text, range)
     }
 
-    /// 复用 `gmark_ui::text::ime` 将平台传入的替换区间规范到合法字素边界。
+    /// Reuse `gmark_ui::text::ime` to standardize the replacement interval provided by the platform within the valid character boundaries.
     pub(super) fn clamp_ime_range(text: &str, range: Range<usize>) -> Range<usize> {
         gmark_ui::text::ime::clamp_ime_range(text, range)
     }
@@ -70,7 +71,7 @@ impl Block {
         })
     }
 
-    /// 清除拒绝锁与残留会话标记，确保被 OS 丢弃的组合不会永久阻塞输入。
+    /// Clear the rejected locks and residual session markers to ensure that combinations discarded by the OS do not block input permanently.
     pub(super) fn reset_ime_lock_fields(&mut self) {
         self.ime_composition = None;
         self.ime_interaction_rebase = None;
@@ -81,7 +82,7 @@ impl Block {
         self.ime_explicit_session = false;
     }
 
-    /// 只读判断拒绝锁是否仍在超时窗口内，供 `has_ime_composition` 与 `marked_text_range` 使用。
+    /// Use the read-only judgment to determine whether the lock is still within the timeout window, for use by `has_ime_composition` and `marked_text_range`.
     pub(super) fn is_ime_reject_active(&self) -> bool {
         self.ime_reject_until_end
             && self
@@ -89,7 +90,7 @@ impl Block {
                 .is_some_and(|since| since.elapsed() < IME_REJECT_TIMEOUT)
     }
 
-    /// 检查当前 `ime_reject_until_end` 是否已超时或缺少时间戳；若已失效则立即自愈并返回 `true`。
+    /// Check whether the current `ime_reject_until_end` has timed out or lacks a timestamp. If it has expired, automatically recover it and return `true`.
     pub(super) fn heal_expired_ime_reject(&mut self) -> bool {
         if !self.ime_reject_until_end {
             return false;
@@ -104,7 +105,7 @@ impl Block {
         false
     }
 
-    /// 供外部在显式退出编辑态、失焦或切换 IME 时清除陈旧拒绝锁，避免块永久无响应。
+    /// To clear outdated rejection locks when the external system explicitly exits the editing state, or when there is a blur or switch to IME, thereby preventing permanent blockage of the system.
     pub fn clear_stale_ime_lock(&mut self, cx: &mut Context<Self>) {
         if self.ime_reject_until_end || self.ime_awaiting_end || self.ime_composition.is_some() {
             if let Some(composition) = self.ime_composition.take() {

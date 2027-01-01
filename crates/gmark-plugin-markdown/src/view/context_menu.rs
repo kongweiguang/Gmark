@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! Markdown 正文右键上下文菜单构建与命令执行（经 `Workbench` `OverlayStack` 展示）。
+//! Right-click on the Markdown text to access the context menu for building structures and executing commands (shown via `Workbench` `OverlayStack`).
 //!
-//! 设计约束：
-//! - 严格复用 `MarkdownView::request_context_menu_overlay` 向 `Workbench` 唯一 `OverlayStack` 投递菜单；
-//! - 不与表格行/列轴右键冲突（表格轴在子元素 `on_mouse_down(Right)` 中已调用 `cx.stop_propagation()`）；
-//! - 全部菜单项完整本地化（简体中文 / 英文），只读态或无选区时准确禁用对应项。
+//! Design constraints:
+//! - Strictly reuse `MarkdownView::request_context_menu_overlay` to deliver menus uniquely to `Workbench`, using `OverlayStack` as the identifier.
+//! - Does not conflict with right-click operations on table rows/columns (Table axes have been processed using `cx.stop_propagation()` within the child element `on_mouse_down(Right)`).
+//! - All menu items have been fully localized into Simplified Chinese/English. The corresponding items are disabled in read-only mode or when no selection is made.
 
 #[path = "clipboard_paste.rs"]
 pub(super) mod clipboard_paste;
@@ -27,7 +27,7 @@ use super::{CrossBlockSelection, MarkdownView, MarkdownViewMode};
 
 const CONTEXT_CMD_PREFIX: &str = "markdown:context:";
 
-/// 右键命中可打开链接时的已解析目标快照，沿用 Ctrl+单击使用的 prompt/open 目标语义。
+/// Right-click on the link to open the parsed target snapshot. The prompt/open semantics used for Ctrl+click will also be applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ContextLinkTarget {
     prompt_target: String,
@@ -35,7 +35,7 @@ pub(crate) struct ContextLinkTarget {
 }
 
 impl ContextLinkTarget {
-    /// 只接受非空解析目标，避免为不可打开的空目的地显示菜单项或误走打开流程。
+    /// Only non-empty target addresses are accepted. This prevents the display of menu items for empty destinations, thereby avoiding unnecessary processes to be performed on such cases.
     fn from_hit(hit: crate::markdown::inline::InlineLinkHit) -> Option<Self> {
         (!hit.open_target.trim().is_empty()).then_some(Self {
             prompt_target: hit.prompt_target,
@@ -44,11 +44,13 @@ impl ContextLinkTarget {
     }
 }
 
-/// 右键菜单打开时捕获的粘贴/链接目标快照；区分不可用、跨块选区与单块精确位置。
-/// 菜单命令执行前按修订、块身份与选区复核，过期或空白目标直接拒绝而不是回退到其它块。
+/// The snapshot of the paste/link target is captured when the right-click menu is opened. It
+/// differentiates between unavailable, cross-block selections, and single-block precise positions.
+/// Before executing the menu command, review the revision, block identity, and selection. If the
+/// target becomes expired or blank, it will be rejected instead of falling back to another block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ContextPasteTarget {
-    /// 空白区、表格外框或 IME 组合中：不得写入正文或打开旧链接。
+    /// In the blank areas, outside the table borders, or within the IME interface: no text should be entered, and no old links should be clicked.
     Unavailable,
     CrossBlock {
         revision: u64,
@@ -66,7 +68,7 @@ pub(crate) enum ContextPasteTarget {
 }
 
 impl ContextPasteTarget {
-    /// 返回本次右键命中链接的解析快照；非链接目标或空白目标始终为 `None`。
+    /// Returns the parsing snapshot of the link that was right-clicked. Non-link targets or empty targets always return `None`.
     fn link_target(&self) -> Option<&ContextLinkTarget> {
         match self {
             Self::Unavailable => None,
@@ -75,21 +77,21 @@ impl ContextPasteTarget {
     }
 }
 
-/// 通过复核后的右键目标类型：跨块选区仍走跨块替换，单块返回精确实体用于粘贴或打开链接。
+/// After review, the right-click target type is as follows: For cross-block selections, cross-block replacement is still applied; for single-blocks, precise copies are returned for paste or linking.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ResolvedContextTarget {
     CrossBlock,
     Block(EntityId),
 }
 
-/// 从 `gmark-ui` 唯一快捷键真值派生 Markdown 右键菜单展示文案，保持跨平台与绑定一致。
+/// Derive the Markdown right-click menu text from the unique shortcut in `gmark-ui`, maintaining consistency across platforms and with other bindings.
 fn shortcut_label(command: ShortcutCommand) -> Option<SharedString> {
     resolved_shortcut_keys(&BTreeMap::new(), command)
         .first()
         .map(|raw| SharedString::from(format_shortcut_for_display(raw)))
 }
 
-/// 构造本地化的 Markdown 正文右键上下文菜单条目列表。
+/// Right-click on the list of items in the context menu to create a localized Markdown text body.
 #[must_use]
 pub fn build_editor_context_menu_items(
     editing_blocked: bool,
@@ -195,8 +197,9 @@ pub fn build_editor_context_menu_items(
 }
 
 impl MarkdownView {
-    /// 组装正文右键菜单；普通右键保持原项目，空白或 IME 状态只禁用粘贴，
-    /// 只有捕获到可打开链接命中时才在首位插入本地化“打开链接”项。
+    /// For the assembly text, the right-click menu allows you to keep the original item in normal
+    /// right-click mode. In the blank or IME state, only paste is disabled. The localized "Open
+    /// Link" option is only inserted at the beginning when a link that can be opened is detected.
     fn editor_context_menu_items(
         &self,
         disable_paste: bool,
@@ -232,7 +235,7 @@ impl MarkdownView {
         items
     }
 
-    /// 复核本次右键目标仍指向同一修订、块身份与选区；过期或空白目标统一拒绝。
+    /// The target selected by right-clicking still points to the same revision, block identity, and selection. Expired or empty targets will be uniformly rejected.
     pub(super) fn validate_context_target(
         &self,
         target: &ContextPasteTarget,
@@ -273,7 +276,7 @@ impl MarkdownView {
         }
     }
 
-    /// 直接经宿主 `OverlayStack` 打开正文右键菜单，供已经持有 `Window` 的入口复用。
+    /// Directly open the right-click menu of the main text through the host `OverlayStack`, for reuse by entrances that already hold `Window`.
     fn request_editor_context_menu_overlay(
         &self,
         anchor_x: f32,
@@ -287,7 +290,7 @@ impl MarkdownView {
         self.request_context_menu_overlay(None, anchor_x, anchor_y, items, window, cx);
     }
 
-    /// 块事件不持有 `Window`，先把菜单排入视图队列，由下一帧统一交给 `OverlayStack`。
+    /// The block event does not hold `Window` information. Therefore, the menu is temporarily placed in the view queue, and will be processed by `OverlayStack` in the next frame.
     fn queue_editor_context_menu_overlay(
         &mut self,
         anchor_x: f32,
@@ -306,7 +309,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 在指定窗口坐标打开 Markdown 正文右键上下文菜单（委托给 `Workbench` `OverlayStack`）。
+    /// Open the Markdown text in the specified window coordinates. Right-click on the text and select the context menu option (delegate this action to `Workbench` `OverlayStack`).
     pub fn open_editor_context_menu(
         &self,
         anchor_x: f32,
@@ -317,7 +320,7 @@ impl MarkdownView {
         self.request_editor_context_menu_overlay(anchor_x, anchor_y, false, None, window, cx);
     }
 
-    /// 右键落在正文空白或表格外框时记录不可用目标：不移动选区，菜单禁用粘贴并拒绝写入。
+    /// When the right-click button is placed on empty areas of the text or outside the table borders, the target cannot be used: the selection does not move, the paste function is disabled, and writing is refused.
     pub(super) fn open_blank_editor_context_menu(
         &mut self,
         anchor_x: f32,
@@ -330,8 +333,11 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 处理真实命中的块/单元格右键：选区内保留原选区，区外按命中 clean 偏移折叠光标并聚焦；
-    /// 捕获带修订、块身份与选区快照的粘贴目标，过期时由粘贴入口拒绝而非回退到首块。
+    /// For the blocks/table cells that actually hit: Keep the original selection within the
+    /// selection area. Outside the area, paste the snapshot with the fallback offset and fold the
+    /// caret. Capture the target for pasting that includes revisions, block identity, and selection
+    /// snapshots. If it expires, reject it at the paste entry instead of falling back to the first
+    /// block.
     pub(super) fn handle_rendered_block_context_menu(
         &mut self,
         entity_id: EntityId,
@@ -343,7 +349,7 @@ impl MarkdownView {
         let anchor_x = f32::from(position.x);
         let anchor_y = f32::from(position.y);
         if self.has_active_ime_composition(cx) {
-            // IME 预编辑期间不得改写选区/焦点或让随后粘贴绕过组合终态。
+            // During IME pre-editing, it is not allowed to modify the selection/focus, or to allow the paste operation to bypass the final state of the combination.
             self.pending_context_paste_target = Some(ContextPasteTarget::Unavailable);
             self.queue_editor_context_menu_overlay(anchor_x, anchor_y, true, None, cx);
             return;
@@ -418,7 +424,7 @@ impl MarkdownView {
         self.queue_editor_context_menu_overlay(anchor_x, anchor_y, false, link_target.as_ref(), cx);
     }
 
-    /// 响应正文右键菜单触发的 `markdown:context:*` 扩展命令；非粘贴命令消费后清除本次右键目标。
+    /// The `markdown:context:*` extension command triggered by the right-click menu of the response text; non-paste commands will clear the target after consumption.
     pub(super) fn dispatch_context_menu_custom(
         &mut self,
         custom: &str,
@@ -533,7 +539,7 @@ impl MarkdownView {
         CommandDispatchResult::Ignored
     }
 
-    /// 右键剪切在原生剪贴板拒绝写入时立即提示并保留选区，绝不先删正文。
+    /// When the right-click cut operation is refused to be written to the native clipboard, it will immediately prompt and retain the selection, never deleting the text first.
     fn report_context_clipboard_failure(&mut self, cx: &mut Context<Self>) {
         let msg = if crate::i18n::is_chinese(cx) {
             "访问系统剪贴板失败，请重试。"
@@ -563,7 +569,7 @@ impl MarkdownView {
         CommandDispatchResult::Handled
     }
 
-    /// 右键粘贴复用统一智能识别/快照分派，并把本次右键捕获的目标交给入口复核。
+    /// Right-click to paste and reuse the unified intelligent recognition/snap distribution. Also, assign the target captured by this right-click action to the entry review process.
     pub(super) fn execute_context_paste(
         &mut self,
         window: &mut Window,
@@ -573,8 +579,10 @@ impl MarkdownView {
         self.execute_smart_context_paste(target, window, cx)
     }
 
-    /// 执行右键菜单“打开链接”：必须先通过同一次右键目标与链接快照复核，
-    /// 再复用原有已解析目标打开流程，避免旧菜单/旧目标误开或绕过路径安全。
+    /// Execute the right-click menu "Open Link": It is necessary to first review the linked
+    /// snapshot using the same right-click target, and then use the already resolved target to open
+    /// the process. This prevents accidental opening of old menus/objects or bypassing path
+    /// security.
     pub(super) fn execute_context_open_link(
         &mut self,
         cx: &mut Context<Self>,

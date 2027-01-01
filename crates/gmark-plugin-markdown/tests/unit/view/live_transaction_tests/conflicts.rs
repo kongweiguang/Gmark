@@ -87,8 +87,9 @@ fn interleaved_edits_across_two_views_map_through_mutation_chain(cx: &mut TestAp
     });
 }
 
-/// 双窗格交错提交使 view_a 的派生修订一次跳过两级：字数必须按共享 mutation 链折叠增量，
-/// 不在 UI 线程全文读取或回退同步全文计数。
+/// Interleaved commits across two panes make view_a's derived revision skip two levels at once:
+/// the character count must fold increments along the shared mutation chain, without full-text
+/// reads or a synchronous full-text recount fallback on the UI thread.
 #[gpui::test]
 fn cross_revision_derived_count_folds_mutation_chain_without_ui_full_read(cx: &mut TestAppContext) {
     let (_dir, view_a, vcx) = open_view("Alpha\n\nBeta\n\nGamma\n", cx);
@@ -126,8 +127,9 @@ fn cross_revision_derived_count_folds_mutation_chain_without_ui_full_read(cx: &m
     });
 }
 
-/// 跨修订 mutation 链不可用时，字数计数必须转到后台并按最新修订校验安装；
-/// UI 线程读取旧缓存且全程不进行同步全文重算。
+/// When the cross-revision mutation chain is unavailable, the character count must move to the
+/// background and be validated against the latest revision before installation; the UI thread
+/// reads the stale cache and never performs a synchronous full-text recompute.
 #[gpui::test]
 fn missing_cross_revision_chain_counts_in_background_and_validates_revision(
     cx: &mut TestAppContext,
@@ -185,7 +187,7 @@ fn secondary_input_during_recovery_is_preserved_in_backup_payload(cx: &mut TestA
     });
     replace_block_text(&view, "Two", "Two2", vcx);
     vcx.read(|cx| assert!(view.read(cx).has_pending_recovery_input()));
-    // 恢复期间继续编辑另一根块：不得写入权威正文，但必须并入待恢复载荷与备份。
+    // Editing another root block during recovery: it must not be written into the authoritative text, but must be merged into the pending recovery payload and backup.
     replace_block_text(&view, "One", "One2", vcx);
     vcx.read(|cx| {
         let view_ref = view.read(cx);
@@ -312,7 +314,7 @@ fn ime_preedit_does_not_write_document_until_final_commit(cx: &mut TestAppContex
     });
 }
 
-/// 退格合段按局部根块与邻接分隔符生成编辑，未触及前缀保持原字节且后续输入仍走可信偏移。
+/// Backspace paragraph merging generates edits scoped to the local root block and the adjacent separator; untouched prefixes keep their original bytes and subsequent input still uses trusted offsets.
 #[gpui::test]
 fn local_structural_merge_preserves_untouched_source_and_rebinds_suffix(cx: &mut TestAppContext) {
     let (_dir, view, vcx) = open_view("Keep\n\nAlpha\n\nBeta\n", cx);
@@ -338,7 +340,7 @@ fn local_structural_merge_preserves_untouched_source_and_rebinds_suffix(cx: &mut
     });
 }
 
-/// 显式纯文本与 Live 智能粘贴都必须把孤立 CR 归一为 LF，且整次粘贴只占一条撤销记录。
+/// Both explicit plain-text paste and Live smart paste must normalize isolated CR to LF, and the whole paste occupies a single undo record.
 #[gpui::test]
 fn isolated_cr_paste_normalizes_in_live_and_explicit_plain_text(cx: &mut TestAppContext) {
     let (_dir, view, vcx) = open_view("Start\n", cx);
@@ -414,7 +416,7 @@ fn isolated_cr_paste_normalizes_in_live_and_explicit_plain_text(cx: &mut TestApp
     vcx.read(|cx| assert_eq!(view.read(cx).document().text(), "Start\n"));
 }
 
-/// 跨块粘贴在进入共享文档前归一孤立 CR，并保持单次撤销。
+/// Cross-block paste normalizes isolated CR before entering the shared document and remains a single undo.
 #[gpui::test]
 fn isolated_cr_paste_normalizes_in_cross_block(cx: &mut TestAppContext) {
     let source = "First\n\nSecond\n";
@@ -462,7 +464,7 @@ fn isolated_cr_paste_normalizes_in_cross_block(cx: &mut TestAppContext) {
     vcx.read(|cx| assert_eq!(view.read(cx).document().text(), source));
 }
 
-/// Markdown Source 路径同样在进入共享文档前归一孤立 CR 并保持单次撤销。
+/// The Markdown Source path likewise normalizes isolated CR before entering the shared document and remains a single undo.
 #[gpui::test]
 fn isolated_cr_paste_normalizes_in_markdown_source_context(cx: &mut TestAppContext) {
     let (_dir, view, vcx) = open_view("Start\n", cx);
@@ -501,7 +503,7 @@ fn isolated_cr_paste_normalizes_in_markdown_source_context(cx: &mut TestAppConte
     });
 }
 
-/// 把新建图片守卫装入待恢复状态，用于验证重试/备份/放弃三条解析路径。
+/// Installs a newly created image guard into the pending recovery state, used to verify the retry/backup/abandon resolution paths.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn install_pending_image(
     view: &Entity<MarkdownView>,
@@ -532,7 +534,7 @@ pub(super) fn install_pending_image(
     });
 }
 
-/// 图片提交失败进入待恢复后，重试成功必须保留文档引用与新建文件。
+/// After an image commit failure enters pending recovery, a successful retry must preserve the document reference and the newly created file.
 #[gpui::test]
 fn pending_recovery_image_retry_keeps_reference_and_file(cx: &mut TestAppContext) {
     let (dir, view, vcx) = open_view("Target\n", cx);

@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! Wave B Markdown 回归测试（第二组）：
-//! - 4 种 `image_paste_behavior` 落盘策略（本地路径与剪贴板图片）；
-//! - `editor_font_family` 与 `spell_check` 偏好实时消费与关闭清理；
-//! - 选区浮动工具栏视口边界注入（Live 与 Split 分屏）；
-//! - 正文右键上下文菜单（本地化、只读/无选区禁用态、命令闭环与表格轴右键零冲突）。
+//! Wave B Markdown regression tests (group 2):
+//! - 4 `image_paste_behavior` write-to-disk strategies (local paths and clipboard images);
+//! - live consumption and close-down cleanup of the `editor_font_family` and `spell_check` preferences;
+//! - selection floating toolbar viewport-boundary injection (Live and Split);
+//! - body right-click context menu (localization, read-only/no-selection disabled states, command loop closure, and zero conflict with table-axis right-click).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -127,7 +127,7 @@ fn image_paste_behavior_honors_all_four_strategies_for_local_and_clipboard_image
             vcx.run_until_parked();
         };
 
-    // 1. None：不复制文件到文档目录。
+    // 1. None: do not copy files into the document directory.
     emit_local_paste(ResourceInsertBehavior::None, &src_none, vcx);
     assert!(!dir.path().join("none.png").exists());
     assert!(!dir.path().join("assets").join("none.png").exists());
@@ -140,7 +140,7 @@ fn image_paste_behavior_honors_all_four_strategies_for_local_and_clipboard_image
         assert!(!md.contains("./assets/none.png"));
     });
 
-    // 2. CopyToDocumentFolder：复制到文档同级目录。
+    // 2. CopyToDocumentFolder: copy into the document's sibling directory.
     emit_local_paste(ResourceInsertBehavior::CopyToDocumentFolder, &src_doc, vcx);
     assert!(dir.path().join("doc.png").is_file());
     vcx.read(|cx| {
@@ -151,7 +151,7 @@ fn image_paste_behavior_honors_all_four_strategies_for_local_and_clipboard_image
         );
     });
 
-    // 3. CopyToAssetsFolder：复制到 assets/ 目录。
+    // 3. CopyToAssetsFolder: copy into the assets/ directory.
     emit_local_paste(ResourceInsertBehavior::CopyToAssetsFolder, &src_assets, vcx);
     assert!(dir.path().join("assets").join("assets.png").is_file());
     vcx.read(|cx| {
@@ -162,7 +162,7 @@ fn image_paste_behavior_honors_all_four_strategies_for_local_and_clipboard_image
         );
     });
 
-    // 4. CopyToNamedAssetsFolder：复制到 notes.assets/ 目录（含剪贴板图片验证）。
+    // 4. CopyToNamedAssetsFolder: copy into the notes.assets/ directory (including clipboard image verification).
     emit_local_paste(
         ResourceInsertBehavior::CopyToNamedAssetsFolder,
         &src_named,
@@ -239,7 +239,7 @@ fn async_image_paste_rejects_stale_focus_selection_and_ime_without_refocusing(
     let first = blocks[0].clone();
     let second = blocks[1].clone();
 
-    // 焦点切到另一块后完成：旧图片任务不得改写首块，也不得抢回焦点。
+    // Completion after focus moved to another block: the stale image task must not rewrite the first block nor steal focus back.
     vcx.update(|window, cx| {
         let first_focus = first.read(cx).focus_handle.clone();
         first_focus.focus(window, cx);
@@ -280,7 +280,7 @@ fn async_image_paste_rejects_stale_focus_selection_and_ime_without_refocusing(
     });
     assert!(!dir.path().join("stale-focus.png").exists());
 
-    // 目标选区在等待期间变化：拒绝旧内容并清理临时文件。
+    // Target selection changed during the wait: reject the stale content and clean up the temporary file.
     vcx.update(|window, cx| {
         let first_focus = first.read(cx).focus_handle.clone();
         first_focus.focus(window, cx);
@@ -313,7 +313,7 @@ fn async_image_paste_rejects_stale_focus_selection_and_ime_without_refocusing(
     });
     assert!(!dir.path().join("stale-selection.png").exists());
 
-    // 活动 IME 组合期间完成：不得写入旧块，组合状态保持不变。
+    // Completion during an active IME composition: must not write into the old block, and composition state stays unchanged.
     vcx.update(|window, cx| {
         first.update(cx, |blk, _| {
             blk.selected_range = 0..0;
@@ -385,7 +385,7 @@ fn consecutive_image_pastes_do_not_drop_second_request_or_mutate_old_block(
                 trailing: InlineTextTree::plain(""),
             });
         });
-        // 首张尚在后台保存时切到第二块并发出第二次粘贴请求。
+        // While the first image is still being saved in the background, switch to the second block and issue a second paste request.
         second.update(cx, |_, cx| cx.emit(BlockEvent::SelectionChanged));
         let second_focus = second.read(cx).focus_handle.clone();
         second_focus.focus(window, cx);

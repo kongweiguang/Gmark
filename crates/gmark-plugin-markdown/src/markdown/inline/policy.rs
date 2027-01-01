@@ -115,7 +115,7 @@ pub(super) fn escaped_sequence_token_len(tokens: &[CharToken], index: usize) -> 
     }
 }
 
-/// 判断字节位置 `index` 是否为独立的双等号 `==`（前后均非 `=`），避免误转义单等号或 `===`。
+/// Determine whether the byte position `index` represents a separate double equal sign, `==` (neither `=` before nor after). This prevents incorrect interpretation of single equal signs or `===`.
 fn is_double_equals_at(text: &str, index: usize) -> bool {
     let bytes = text.as_bytes();
     bytes.get(index..index + 2) == Some(b"==")
@@ -123,7 +123,7 @@ fn is_double_equals_at(text: &str, index: usize) -> bool {
         && bytes.get(index + 2) != Some(&b'=')
 }
 
-/// 判断字面量 `$` 是否会在二次解析时被 `parse_inline_math` 识别为行内公式。
+/// Determine whether the literal `$` will be recognized as an inline formula by `parse_inline_math` during secondary parsing.
 fn literal_dollar_needs_escape(text: &str, index: usize) -> bool {
     let bytes = text.as_bytes();
     if bytes.get(index) != Some(&b'$')
@@ -164,8 +164,9 @@ fn literal_dollar_needs_escape(text: &str, index: usize) -> bool {
     false
 }
 
-/// 判断字面量 `[` 是否会触发脚注 `[^id]` 或链接 `[label](url)` / `[label][ref]`，
-/// 保留普通 `[TOC]`、`[1]` 等无害方括号不做过度转义。
+/// Determine whether the literal value `[` will trigger the footnote `[^id]` or link to
+/// `[label](url)` / `[label][ref]`. Keep normal values like `[TOC]` and `[1]` without excessive
+/// escaping.
 fn literal_bracket_needs_escape(text: &str, index: usize) -> bool {
     let Some(rest) = text.get(index..) else {
         return false;
@@ -226,8 +227,9 @@ const LITERAL_PREFIX_ESCAPES: &[(&str, &str)] = &[
     ("`", "\\`"),
 ];
 
-/// 按与 [escape_literal_text_with_offset_map] 完全一致的规则将字面量正文追加到输出缓冲，
-/// 避免仅需序列化文本时分配双向偏移表。
+/// Append the literal text to the output buffer according to the rules exactly matching those of
+/// `[escape_literal_text_with_offset_map]`, to avoid allocating a bidirectional offset table when
+/// only serializing text.
 pub(super) fn escape_literal_text_into(text: &str, output: &mut String) {
     output.reserve(text.len());
     let mut index = 0;
@@ -276,7 +278,7 @@ pub(super) fn escape_literal_text_into(text: &str, output: &mut String) {
     }
 }
 
-/// 将行内代码正文按 CommonMark 规则追加到输出缓冲，不分配偏移表。
+/// Append the inline code text to the output buffer according to CommonMark rules, without allocating an offset table.
 pub(super) fn escape_code_span_text_into(text: &str, output: &mut String) {
     let needs_padding = !text.is_empty()
         && !text.chars().all(|ch| ch == ' ')
@@ -290,10 +292,12 @@ pub(super) fn escape_code_span_text_into(text: &str, output: &mut String) {
     }
 }
 
-/// 将字面量正文转义为可无损往返的 Markdown，并同步维护可见偏移与源码偏移的双向映射。
+/// Convert the literal text into a lossless Markdown format, while maintaining a bidirectional mapping between the visible offset and the source code offset.
 ///
-/// 与 `parse_until` / `escaped_sequence_token_len` 严格对称：仅转义会再次触发行内语法的字符或序列
-/// （包括独立 `==`、`\![...]`、`\[^...]`、`\[...](...)` 与成对 `\$...$`），不对单个 `=`、`!` 或 `[TOC]` 过度转义。
+/// Strictly symmetric with `parse_until` / `escaped_sequence_token_len`: Only escaping will trigger
+/// characters or sequences that violate the inline syntax again (including individual `==`,
+/// `\![...]`, `\[^...]`, `\[...](...)`, and paired `\$...$`). No excessive escaping is required for
+/// individual `=`, `!`, or `[TOC]`.
 pub(super) fn escape_literal_text_with_offset_map(text: &str) -> InlineMarkdownOffsetMap {
     let mut escaped = String::new();
     let mut visible_to_markdown = vec![0; text.len() + 1];

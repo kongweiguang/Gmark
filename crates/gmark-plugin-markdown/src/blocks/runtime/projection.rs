@@ -190,7 +190,7 @@ fn marker_style_for_projection(mut style: InlineStyle, kind: ExpandedInlineKind)
 /// `kinds`. Shared by standalone and link-label fragments so anchor text reveals
 /// its bold/italic/code markers like ordinary text. `force_styled` keeps a
 /// marker-less fragment styled (link labels while a link run is expanded).
-// reason: 热路径参数保持借用并避免临时上下文分配；remove when projection inputs share one stable context.
+// Reason: The hot path parameters are kept in a borrowed state to avoid the need for temporary context allocation; they are removed when the projection inputs share the same stable context.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_projected_fragment(
     fragment: &InlineFragment,

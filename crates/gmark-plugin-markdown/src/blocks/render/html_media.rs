@@ -12,11 +12,11 @@ fn preview_key(source: &str, parameters: impl Hash) -> u64 {
     hasher.finish()
 }
 
-/// 计算未显式声明宽度的图片在内容列中的自然展示宽度（像素）。
+/// Calculate the natural display width of images whose width is not explicitly specified in the content column (in pixels).
 ///
-/// 显式声明 `{width=N%}` 或正在拖拽缩放时返回 `None`（交由外层按显式比例铺宽）；
-/// 未声明宽度时返回受 `max_height_px` 等比约束后的固有逻辑宽，再配合外层 `max_w(100%)`
-/// 实现 `min(固有逻辑宽, 内容列可用宽)`，避免 256px 图标被拉大模糊铺满整列。
+/// Returns `None` when `{width=N%}` is explicitly set or while drag-resizing (outer container spans explicit ratio);
+/// otherwise returns the intrinsic logical width constrained proportionally by `max_height_px`, paired with outer `max_w(100%)`
+/// to achieve `min(intrinsic_logical_width, available_column_width)` and avoid stretching 256px icons blurry across the column.
 #[must_use]
 pub fn natural_image_frame_width_px(
     explicit_width: bool,
@@ -73,8 +73,10 @@ impl Block {
         }
     }
 
-    /// 按当前图片呈现偏好分派渲染；Card/Link 提前返回时仍携带原槽位重试目标，
-    /// 远端图片只走既有 GPUI 回退占位，不接入本地 AssetManager 重试。
+    /// Render is assigned according to the current image preference; when Card/Link is returned in
+    /// advance, it still carries the original slot as a retry target. Remote images only use the
+    /// existing GPUI for fallback placement, without integrating with the local AssetManager for
+    /// retries.
     pub(super) fn render_image_content(
         &self,
         runtime: ImageRuntime,
@@ -135,7 +137,7 @@ impl Block {
                     .max_h(max_height)
                     .object_fit(ObjectFit::Contain);
                 if asset.has_transparency() {
-                    // 仅对存在透明通道的本地 PNG/SVG 垫棋盘底纹，且按图片实际等比矩形绘制。
+                    // Only applies to local PNG/SVG backgrounds with transparent channels, and is drawn according to the actual proportional rectangles of the images.
                     div()
                         .relative()
                         .when(frame_width.is_some(), |el| el.w_full())
@@ -182,7 +184,7 @@ impl Block {
                 .max_h(max_height)
                 .object_fit(ObjectFit::Contain)
                 .with_fallback(move || {
-                    // 远端占位沿用既有 GPUI 加载回退，不绑定本地调度器重试，避免以空路径目标空转。
+                    // The placeholder continues to use the existing GPUI fallback loading mechanism. It is not bound to the local scheduler for retries, thereby avoiding unnecessary processing of empty path targets.
                     render_image_placeholder(
                         &runtime_for_fallback,
                         Length::Definite(relative(1.0)),
@@ -203,7 +205,7 @@ impl Block {
                 })
                 .into_any_element()
         } else {
-            // 本地图片即便尚未绑定资产也禁止裸 `img(path)` 绕过尺寸/缓存/并发限制。
+            // Even if local images have not been associated with any assets, they still cannot bypass size/cache/concurrency restrictions. `img(path)`
             render_loading_placeholder(
                 &runtime,
                 Length::Definite(relative(1.0)),
@@ -303,7 +305,7 @@ impl Block {
             .to_string();
 
         let viewport_width = f32::from(window.viewport_size().width.max(px(1.0)));
-        // 按 16px 量化可用宽度，避免窗口连续拖拽时逐像素重算并写出大量废弃 display 缓存。
+        // Quantify the available width to 16px to avoid recalculating pixels individually when the window is dragged continuously, thereby avoiding the need to write a large amount of cache data that is no longer useful.
         let quantized_width = quantize_mermaid_display_width(available_width.max(1.0));
         let palette = MermaidThemePalette::from_theme(theme);
         let key = preview_key(&raw, (quantized_width.to_bits(), palette));
@@ -376,8 +378,10 @@ impl Block {
                 .child(render_mermaid_svg_content(
                     rendered,
                     d.block_padding_y,
-                    // 渲染失败时必须为告警条预留空间，避免固定高度工作台把恢复入口
-                    // 推到可视区域之外；成功 SVG 仍保持并继续作为可滚动预览显示。
+                    // When the render fails, space must be reserved for the alert bar to prevent
+                    // the fixed-height workbench from pushing the recovery interface out of the
+                    // visible area. If the render is successful, the SVG will remain displayed as a
+                    // scrollable preview.
                     (content_height - 26.0).max(1.0),
                 ))
                 .child(render_complex_warning(

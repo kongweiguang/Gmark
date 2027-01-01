@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 编辑命令元数据描述符映射表。
+//! Edit the mapping table of command metadata descriptors.
 
 use super::command_registry::descriptor;
 use super::{EditingCommandCategory, EditingCommandDescriptor, EditingCommandId};

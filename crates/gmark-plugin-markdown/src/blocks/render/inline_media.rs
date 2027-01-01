@@ -8,8 +8,10 @@ use crate::render::block::LinkFollowCursor;
 
 const INLINE_IMAGE_TRANSPARENCY_BACKDROP_MIN_HEIGHT_PX: f32 = 28.0;
 
-/// 仅对表格单元格内较大尺寸（> 28px）的透明图片绘制棋盘格底纹；
-/// 正文流内的行内图标、徽章及小尺寸贴图直接透明融入背景，避免重对比度棋盘外框喧宾夺主。
+/// Only transparent images with a size of >28px within the table cells are used to create the grid
+/// background. Icons, badges, and small-sized textures within the text flow are seamlessly
+/// integrated into the background, avoiding the risk of the overly contrasting grid borders
+/// overshadowing the main elements.
 pub(super) fn should_paint_inline_transparency_backdrop(
     is_table_cell: bool,
     fitted_size: Option<(f32, f32)>,
@@ -22,7 +24,7 @@ pub(super) fn should_paint_inline_transparency_backdrop(
     display_height > INLINE_IMAGE_TRANSPARENCY_BACKDROP_MIN_HEIGHT_PX
 }
 
-/// 计算行内图片在克制行高约束下的逻辑展示尺寸，兼顾等比缩放与窄屏不溢出。
+/// Calculate the logical display size of inline images under the constraint of row height, taking into account proportional scaling and ensuring that the images do not overflow on narrow screens.
 pub(super) fn inline_image_display_size(
     intrinsic_logical_size: Option<(u32, u32)>,
     max_height_px: f32,
@@ -40,8 +42,10 @@ pub(super) fn inline_image_display_size(
     Some(((width * scale).max(1.0), (height * scale).max(1.0)))
 }
 
-/// 渲染紧凑行内图片加载/失败重试占位胶囊，避免在正文行内撑裂行高。
-/// 重试胶囊使用 `block_id + span_start + src` 组合 ID，避免同块/同窗多次引用同一缺失路径冲突。
+/// For render placeholder inline images with loading/failure, retry placement of capsules to avoid
+/// breaking the row height within the main text. The retry capsules use
+/// `block_id + span_start + src` combination IDs to prevent conflicts when the same block/screen
+/// references the same missing path multiple times.
 fn render_compact_inline_image_placeholder(
     runtime: &ImageRuntime,
     height_px: f32,
@@ -122,7 +126,7 @@ fn render_compact_inline_image_placeholder(
 }
 
 impl Block {
-    /// 统一渲染普通段落、列表、标题、引用与表格单元格中的行内图片及链接包图徽章。
+    /// Unify the rendering of inline images and reference badge images in ordinary paragraphs, lists, headings, references, and table cells.
     pub(super) fn render_inline_image_segment(
         &self,
         image: &crate::markdown::inline::InlineImage,
@@ -137,7 +141,7 @@ impl Block {
             .as_ref()
             .is_some_and(|sel| sel.start < span.range.end && sel.end > span.range.start);
         let Some(runtime) = self.inline_image_runtime_for_syntax(&image.syntax) else {
-            // 未定义参考式图片回退为普通文本渲染，不制造空占位符。
+            // The placeholder is rendered as plain text instead of creating empty placeholders when no reference image is defined.
             return self.render_inline_text_segment(
                 span_text,
                 span,
@@ -230,8 +234,10 @@ impl Block {
         container.into_any_element()
     }
 
-    /// 渲染单个行内图片内容：按字号自适应克制行高（表格单元格保留 `image_cell_placeholder_height` 上限），
-    /// 本地图片/SVG 复用 `AssetManager` 解码结果与裁剪透明棋盘底纹，远端图片沿用 GPUI 加载与回退。
+    /// Render individual inline image content: Adjust the row height according to the font size
+    /// (table cells retain an upper limit of `image_cell_placeholder_height`). Local images/SVGs
+    /// reuse the `AssetManager` decoding result and clip the transparent chessboard background.
+    /// Remote images are loaded using GPUI with fallback options.
     pub(super) fn render_inline_image_content(
         &self,
         runtime: &ImageRuntime,
@@ -379,7 +385,7 @@ impl Block {
                 })
                 .into_any_element()
         } else {
-            // 本地图片未绑定调度器前只显示占位，避免首帧走无限制路径加载器。
+            // The local images will only be displayed as placeholders until they are bound to a scheduler. This prevents the first frame from being loaded using an unlimited path loader.
             render_compact_inline_image_placeholder(
                 runtime,
                 placeholder_height_px,
@@ -402,9 +408,11 @@ impl Block {
             .into_any_element()
     }
 
-    /// 渲染块交互外壳；参数覆盖布局、只读、交互与焦点路由多类契约，保留显式参数
-    /// 便于所有块渲染路径共用同一外壳而不隐式依赖上下文状态。
-    // 原因：各参数分别控制布局和输入路由；当外壳使用稳定的配置类型时移除此例外。
+    /// The render block interacts with an outer shell; parameters overwrite the layout, read-only,
+    /// interactive, and focus routing of various types of contracts. Explicit parameters are
+    /// retained so that all block rendering paths can share the same outer shell without implicitly
+    /// relying on context states.
+    // Reason: Each parameter controls the layout and input routing separately; this exception applies when the shell uses a stable configuration type.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_shell(
         &self,
@@ -429,13 +437,13 @@ impl Block {
             .cursor(cursor_style);
 
         if !interactive {
-            // 巨型代码的非活动切片只负责视觉/选区绘制，避免多个切片同时注册焦点与键盘动作。
+            // The inactive slices of the giant code are only responsible for visual/selection rendering, preventing multiple slices from registering focus and keyboard actions at the same time.
             return base;
         }
 
         if self.is_read_only() {
             return base
-                // Preview 只禁止正文变更，不应同时失去文本焦点、选择和复制能力。
+                // The preview only prohibits changes to the main text. It should not also disallow the ability to select, copy, or focus on the text.
                 .key_context(BLOCK_EDITOR_CONTEXT)
                 .track_focus(&self.focus_handle)
                 .on_action(cx.listener(Self::on_select_all))

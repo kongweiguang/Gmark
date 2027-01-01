@@ -1,8 +1,8 @@
 // @author kongweiguang
 
-//! Markdown 查找匹配引擎、安全替换算法与按行/块范围投影。
+//! The Markdown search matching engine, secure replacement algorithm, and projection based on line/block ranges.
 //!
-//! 纯函数设计使其不依赖 GPUI 上下文，可在任意模式（Live/Preview/Source/Split）及单元测试中复用。
+//! Pure functions are designed in such a way that they do not rely on any specific GPUI context. Therefore, they can be reused in any mode (Live/Preview/Source/Split) as well as during unit testing.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -15,7 +15,7 @@ const MAX_FIND_MATCHES: usize = 50_000;
 const COMPLEX_REGEX_TEXT_BYTES: usize = 16 * 1024;
 const COMPLEX_REGEX_QUERY_BYTES: usize = 64;
 
-/// 判断是否需要把正则检索转交后台：长文本或含多重量词/交替的复杂模式走限流后台。
+/// Determine whether it is necessary to transfer regular expression searches to the backend. Long texts or complex patterns with multiple keywords/alternating terms should be processed by the backend with rate-limiting mechanisms.
 #[must_use]
 pub fn is_complex_regex_search(query: &str, options: MarkdownFindOptions, text_len: usize) -> bool {
     if !options.regex || query.is_empty() {
@@ -28,7 +28,7 @@ pub fn is_complex_regex_search(query: &str, options: MarkdownFindOptions, text_l
         || pattern.matches('|').count() >= 4
 }
 
-/// 在派发后台检索前同步校验正则语法，保证非法模式立即显示本地化错误。
+/// Perform pre-synchronization validation of the regular expression syntax before distributing the data in the backend, ensuring that illegal patterns are immediately displayed with localized errors.
 pub fn validate_regex_pattern(query: &str, options: MarkdownFindOptions) -> Result<(), String> {
     if !options.regex {
         return Ok(());
@@ -53,9 +53,9 @@ fn build_regex(query: &str, options: MarkdownFindOptions) -> Result<Regex, Strin
         .map_err(|err| err.to_string())
 }
 
-/// 在规范 LF 文本 `text` 中执行查找并返回按字节偏移升序排列的命中集合。
+/// Execute the search in the standardized LF text `text` and return a hit collection sorted in ascending order by byte offset.
 ///
-/// 当正则语法非法时返回明确错误文本，防止 panic 或阻塞渲染线程。
+/// When the regular expression syntax is invalid, a clear error message is returned to prevent panic or block the rendering thread.
 pub fn compute_find_matches(
     text: &str,
     query: &str,
@@ -101,7 +101,7 @@ pub fn compute_find_matches(
     Ok(matches)
 }
 
-/// 将查找命中按行号投影为每行的局部字节区间列表及激活索引，供 `SourceLine` 直接消费。
+/// The found hits are projected as a list of local byte ranges for each row, along with the active index, so that `SourceLine` can consume them directly.
 #[must_use]
 pub fn project_matches_to_lines(
     matches: &[MarkdownFindMatch],
@@ -123,9 +123,9 @@ pub fn project_matches_to_lines(
     by_line
 }
 
-/// 替换当前激活命中，返回替换后的完整文本及新光标字节偏移。
+/// Replace the currently active hit, and return the fully replaced text along with the new caret byte offset.
 ///
-/// 若当前索引越界或命中区间不在字符边界上，返回 `None` 且不修改原文。
+/// If the current index exceeds the boundary or the hit range is not within the character boundary, return `None` without modifying the original text.
 #[must_use]
 pub fn apply_replace_single(
     text: &str,
@@ -146,7 +146,7 @@ pub fn apply_replace_single(
     Some((updated, start.saturating_add(replacement.len())))
 }
 
-/// 一次性替换全部不重叠命中，返回替换后的完整文本与实际替换次数。
+/// It replaces all non-overlapping matches at once, returning the complete text after the replacement, along with the number of replacements made.
 #[must_use]
 pub fn apply_replace_all(
     text: &str,
@@ -222,7 +222,7 @@ fn find_literal_ranges(text: &str, query: &str, options: MarkdownFindOptions) ->
         return ranges;
     }
 
-    // 不区分大小写时走转义后的 Regex，天然保证 Unicode 大小写折叠下字节偏移严格对齐原文本。
+    // When case-insensitive, the escaped Regex naturally ensures that the byte offset of Unicode uppercase and lowercase characters is strictly aligned with the original text.
     let escaped = regex::escape(query);
     let pattern = if options.whole_word {
         format!(r"\b{escaped}\b")

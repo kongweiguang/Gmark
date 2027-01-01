@@ -2,9 +2,10 @@
 
 //! Mermaid fenced-block parsing and SVG rendering helpers.
 //!
-//! 实际图表渲染、主题派生与布局抛光委托给 `gmark_infrastructure::export::mermaid`，
-//! 确保编辑器内嵌预览、大图查看器与 HTML/PDF/PNG 导出完全同源；
-//! 本模块仅负责围栏解析、磁盘缓存与编辑器显示尺寸缩放。
+//! The actual chart rendering, theme derivation, and layout optimization are delegated to
+//! `gmark_infrastructure::export::mermaid`. This ensures that the editor's in-built preview, large
+//! image viewer, and HTML/PDF/PNG export functions operate on the same origin. This module is only
+//! responsible for fence parsing, disk caching, and scaling of the editor's display size.
 
 use std::fs;
 use std::hash::Hash;
@@ -32,7 +33,7 @@ use cache::{
 };
 use svg::{mermaid_svg_display_size, mermaid_svg_intrinsic_size};
 
-/// Mermaid 的颜色模式必须进入缓存身份，避免切换应用主题后复用旧主题 SVG。
+/// The color mode of Mermaid must be cached to avoid reusing the old SVG when switching between application themes.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum MermaidThemeMode {
     Light,
@@ -40,7 +41,7 @@ pub enum MermaidThemeMode {
 }
 
 impl MermaidThemeMode {
-    /// 编辑器与导出必须共享同一明暗判定，避免同一主题生成两套不同配色的 SVG。
+    /// The editor and the export process must share the same lighting settings to avoid generating two sets of SVG files with different color schemes for the same theme.
     pub fn from_theme(theme: &Theme) -> Self {
         if theme.colors.editor_background.l < 0.5 {
             Self::Dark
@@ -262,8 +263,9 @@ where
                 display_path.display()
             )
         })?;
-        // display 缓存保留原始 viewBox，但根 width/height 才是 GPUI 实际布局尺寸；
-        // 返回给导出与大图查看器的 `svg` 则始终使用带主题底色的 1:1 `base_svg`。
+        // The display cache retains the original viewBox, but the actual layout dimensions of GPUI
+        // are determined by the root width/height. The `svg` returned to the exporter and large
+        // image viewer always uses a 1:1 scale with the theme background of `base_svg`.
         let size = mermaid_svg_display_size(&display_svg)?;
         return Ok(MermaidSvgRender {
             path: display_path,

@@ -36,7 +36,7 @@ fn update(id: u128, serialized: &str, list: bool) -> LiveRootUpdate {
     update_with_epoch(id, serialized, list, 1)
 }
 
-/// 仅内容代次与基线一致才代表未编辑根块；测试用此 helper 保留“仅聚焦”语义。
+/// Only a content generation matching the baseline represents an unedited root block; tests use this helper to preserve "focus-only" semantics.
 fn update_same(id: u128, serialized: &str, list: bool) -> LiveRootUpdate {
     update_with_epoch(id, serialized, list, 0)
 }

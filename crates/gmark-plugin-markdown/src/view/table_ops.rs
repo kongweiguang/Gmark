@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! GFM 表格轴操作（上方/下方插行、删除行、左/右侧插列、删除列、列对齐）、表格碎片合并与资源标题插入。
+//! GFM table axis operations (inserting rows above/below, deleting rows, inserting columns on the left/right, deleting columns, column alignment), merging table fragments, and inserting resource titles.
 
 use std::path::Path;
 
@@ -19,7 +19,7 @@ use super::{
 };
 
 impl MarkdownView {
-    /// 表格单元格水平导航（Tab / Shift+Tab / 边界左右键），在表头与表体单元格间线性步进。
+    /// Table cell horizontal navigation (Tab / Shift+Tab / left/right arrow keys), stepping linearly between the table header and table cells.
     pub(super) fn move_table_cell_horizontal(
         &mut self,
         cell_id: EntityId,
@@ -51,7 +51,7 @@ impl MarkdownView {
             column: (next_linear as usize) % cols,
         };
         if self.tree.is_virtual() && next_pos.row > 0 {
-            // TableCellPosition.row 是含表头的视觉行，而运行时 rows 从 0 对应首条表体行。
+            // TableCellPosition.row refers to the visual row containing the table header, while at runtime, rows start from 0, corresponding to the first table body row.
             let body_row = next_pos.row.saturating_sub(1);
             self.ensure_virtual_table_rows_materialized(
                 &binding.table_block,
@@ -79,7 +79,7 @@ impl MarkdownView {
         }
     }
 
-    /// Tab 步进表格单元格：若已在末行末列则自动新增一行并聚焦 `(new_row, 0)`。
+    /// Tab steps through the table cells: If it reaches the last row and column, a new row will be automatically added and focus will be set on `(new_row, 0)`.
     pub(super) fn tab_advance_table_cell(&mut self, cell_id: EntityId, cx: &mut Context<Self>) {
         let Some(binding) = self.table_cells.get(&cell_id).cloned() else {
             return;
@@ -101,7 +101,7 @@ impl MarkdownView {
         }
     }
 
-    /// 追加一行空表体并自动将光标聚焦到新行首格 `(new_row, 0)`。
+    /// Add a new empty row and automatically focus the caret at the beginning of the new row `(new_row, 0)`.
     pub(super) fn append_table_row_and_focus(
         &mut self,
         table_block: &Entity<Block>,
@@ -132,7 +132,7 @@ impl MarkdownView {
         }
     }
 
-    /// 表格单元格垂直导航：首行按 Up 自然跳出至上一块，末行按 Down 自然跳出至下一块。
+    /// Vertical navigation of table cells: The first row can be naturally jumped to the previous block by pressing Up, and the last row can be naturally jumped to the next block by pressing Down.
     pub(super) fn move_table_cell_vertical(
         &mut self,
         cell_id: EntityId,
@@ -186,7 +186,7 @@ impl MarkdownView {
         }
     }
 
-    /// 解析当前轴操作目标表格块（优先 `table_axis_selection`，回落当前活动块所属表格或文档首个表格）。
+    /// Parsing the target table block for current axis operations (prioritizing `table_axis_selection`; if necessary, switching to the first table or document belonging to the currently active block).
     fn target_table_block(&self, cx: &Context<Self>) -> Option<Entity<Block>> {
         if let Some(axis) = self.table_axis_selection
             && let Some(entity) = self.tree.block_entity_by_id(axis.table_block_id)
@@ -211,17 +211,17 @@ impl MarkdownView {
             .map(|visible| visible.entity.clone())
     }
 
-    /// 在指定视觉行上方插入空行（`visual_row == 0` 表示表头）。
+    /// Insert an empty line above the specified visual row (`visual_row == 0` indicates the table header).
     pub fn insert_table_row_above(&mut self, visual_row: usize, cx: &mut Context<Self>) -> bool {
         self.mutate_target_table(cx, |table| table.insert_empty_visual_row(visual_row))
     }
 
-    /// 在指定视觉行下方插入空行（`visual_row == 0` 表示表头，插在首行表体处）。
+    /// Insert an empty line below the specified visual row (`visual_row == 0` indicates the table header, which should be inserted at the beginning of the table body).
     pub fn insert_table_row_below(&mut self, visual_row: usize, cx: &mut Context<Self>) -> bool {
         self.mutate_target_table(cx, |table| table.insert_empty_visual_row(visual_row + 1))
     }
 
-    /// 删除指定视觉行：表头行通过提升首表体行移除；仅剩表头行时保持结构合法不损坏表格。
+    /// Delete the specified visual row: The table header row is removed by elevating the first table body row. When only the table header row remains, the structure remains intact without damaging the table.
     pub fn delete_table_row(&mut self, visual_row: usize, cx: &mut Context<Self>) -> bool {
         self.mutate_target_table(cx, |table| {
             if visual_row == 0 {
@@ -237,7 +237,7 @@ impl MarkdownView {
         })
     }
 
-    /// 在指定列左侧插入空列（继承相邻列对齐）。
+    /// Insert an empty column to the left of the specified column (the column will align with the adjacent column).
     pub fn insert_table_column_left(&mut self, column: usize, cx: &mut Context<Self>) -> bool {
         self.mutate_target_table(cx, |table| {
             let align = table
@@ -249,7 +249,7 @@ impl MarkdownView {
         })
     }
 
-    /// 在指定列右侧插入空列（继承当前列对齐）。
+    /// Insert an empty column to the right of the specified column (the contents of this column will be aligned with those of the current column).
     pub fn insert_table_column_right(&mut self, column: usize, cx: &mut Context<Self>) -> bool {
         self.mutate_target_table(cx, |table| {
             let align = table
@@ -262,7 +262,7 @@ impl MarkdownView {
         })
     }
 
-    /// 删除指定列（保证至少保留 1 列，避免非法空表）。
+    /// Delete the specified columns. Make sure to keep at least one column, to prevent creating an empty table.
     pub fn delete_table_column(&mut self, column: usize, cx: &mut Context<Self>) -> bool {
         self.mutate_target_table(cx, |table| {
             if table.column_count() <= 1 || column >= table.column_count() {
@@ -273,7 +273,7 @@ impl MarkdownView {
         })
     }
 
-    /// 设置指定列的水平对齐方式（左/中/右）。
+    /// Set the horizontal alignment of the specified column (left/middle/right).
     pub fn align_table_column(
         &mut self,
         column: usize,
@@ -289,17 +289,17 @@ impl MarkdownView {
         })
     }
 
-    /// 复制指定视觉行。
+    /// Copy the specified visual rows.
     pub fn duplicate_table_row(&mut self, visual_row: usize, cx: &mut Context<Self>) -> bool {
         self.mutate_target_table(cx, |table| table.duplicate_row(visual_row))
     }
 
-    /// 清空指定视觉行所有单元格。
+    /// Clear all table cells in the specified visual row.
     pub fn clear_table_row(&mut self, visual_row: usize, cx: &mut Context<Self>) -> bool {
         self.mutate_target_table(cx, |table| table.clear_row(visual_row))
     }
 
-    /// 上下移动指定视觉行（`delta < 0` 上移，`delta > 0` 下移）。
+    /// Move the specified visual row up or down (`delta < 0` for moving up, `delta > 0` for moving down).
     pub fn move_table_row(
         &mut self,
         visual_row: usize,
@@ -309,22 +309,22 @@ impl MarkdownView {
         self.mutate_target_table(cx, |table| table.move_row(visual_row, delta))
     }
 
-    /// 复制指定列。
+    /// Copy the specified columns.
     pub fn duplicate_table_column(&mut self, column: usize, cx: &mut Context<Self>) -> bool {
         self.mutate_target_table(cx, |table| table.duplicate_column(column))
     }
 
-    /// 清空指定列所有单元格。
+    /// Clear all cells in the specified column.
     pub fn clear_table_column(&mut self, column: usize, cx: &mut Context<Self>) -> bool {
         self.mutate_target_table(cx, |table| table.clear_column(column))
     }
 
-    /// 左右移动指定列（`delta < 0` 左移，`delta > 0` 右移）。
+    /// Move the specified column to the left or right (`delta < 0` for left shift, `delta > 0` for right shift).
     pub fn move_table_column(&mut self, column: usize, delta: i32, cx: &mut Context<Self>) -> bool {
         self.mutate_target_table(cx, |table| table.move_column(column, delta))
     }
 
-    /// 删除目标整张表格块（若为文档唯一块则降级为空段落）。
+    /// Delete the entire table block. If it is a unique block in the document, it will be degraded to an empty paragraph.
     pub fn delete_target_table(&mut self, cx: &mut Context<Self>) -> bool {
         if self.is_rendered_read_only() {
             return false;
@@ -368,7 +368,7 @@ impl MarkdownView {
         true
     }
 
-    /// 响应外挂 `⋯` 菜单的完整表格轴操作。
+    /// Respond to the actions related to the `⋯` menu in the add-on.
     pub(super) fn execute_table_axis_action(
         &mut self,
         table_id: EntityId,
@@ -429,7 +429,7 @@ impl MarkdownView {
         true
     }
 
-    /// 将当前表格后方紧邻的孤立管道表格碎片行（如被空行拆散的 `| a | b |` 段落）合并入标准 GFM 表格。
+    /// Merge the isolated pipe table rows located immediately behind the current table into the standard GFM table. For example, sections like `| a | b |` that are separated by empty lines will be combined appropriately.
     pub fn merge_adjacent_table_fragments(&mut self, cx: &mut Context<Self>) -> bool {
         if self.is_editing_blocked() {
             return false;
@@ -443,7 +443,7 @@ impl MarkdownView {
         self.commit_replaced_text_at(revision, &merged, merged.len(), cx)
     }
 
-    /// 插入带指定标题的资源 Markdown 链接（对应模态确认命令 `markdown:insert_resource_with_title:<title>`）。
+    /// Insert a Markdown link to the resource with the specified heading (corresponding to the modal confirmation command `markdown:insert_resource_with_title:<title>`).
     pub fn insert_resource_with_title(&mut self, title: &str, cx: &mut Context<Self>) -> bool {
         if self.is_editing_blocked() {
             return false;
@@ -495,8 +495,8 @@ impl MarkdownView {
         self.commit_replaced_text_at(revision, &next, next.len(), cx)
     }
 
-    /// 响应窗口级外部图片拖放命令（`markdown:insert_dropped_image:<path>`）：
-    /// 按 `MarkdownEditorSettings::image_paste_behavior` 复用 `resource_markdown_for_path` 落盘，失败时清理临时副本并报错。
+    /// Responding to external image drag-and-drop commands at the window level
+    /// (`markdown:insert_dropped_image:<path>`): If `MarkdownEditorSettings::image_paste_behavior` is used to reuse `resource_markdown_for_path` for persistence to disk, a temporary copy will be cleaned up in case of failure, and an error will be reported.
     pub fn insert_dropped_image(&mut self, image_path: &Path, cx: &mut Context<Self>) -> bool {
         if self.is_editing_blocked() {
             return false;
@@ -544,14 +544,14 @@ fn append_markdown_snippet(current: &str, snippet: &str) -> String {
     }
 }
 
-/// 单元格揭示最多等待的渲染帧数；跨切片滚动后需下一帧采到行与焦点格探针，
-/// 有界重试既覆盖这段布局延迟，也避免目标已删除或未物化时逐帧空转。
+/// The table cell reveals the maximum number of render frames that are waiting to be processed.
+/// After scrolling across slices, the next frame must capture the row and the focus cell probe. This bounded retry not only overcomes layout delays but also prevents unnecessary rendering of empty frames when the target has been deleted or not materialized yet.
 const TABLE_CELL_REVEAL_RETRY_LIMIT: u8 = 6;
 const STICKY_HEADER_JUMP_RETRY_LIMIT: u8 = 6;
 const TABLE_NAVIGATION_OCCLUSION_MARGIN_PX: f32 = 10.0;
 
-/// 计算表格导航/揭示/恢复共用的纵向目标区间。
-/// 超高折行优先追踪目标单元格的活动光标或选区端点，避免后置校验将视口拉回行顶。
+/// Calculate the vertically shared target range for table navigation/display/restoration.
+/// Prioritize tracking the active caret or selection endpoint of the target table cell to avoid revalidating the viewport and bringing it back to the top of the row.
 pub(in crate::view) fn table_target_vertical_bounds(
     row_top: f32,
     row_height: f32,
@@ -578,8 +578,8 @@ pub(in crate::view) fn table_target_vertical_bounds(
 }
 
 impl MarkdownView {
-    /// 登记表格目标单元格的聚焦与视口揭示；键盘导航只登记目标，
-    /// 由渲染列在目标切片与单元格真实几何可用后做最小滚动，避免在布局未就绪时抖动。
+    /// Register the focus and viewport display of the target table cell; keyboard navigation only
+    /// registers the target. The render process performs minimal scrolling after the target slice and the actual geometry of the table cell are available, to avoid jitter when the layout is not ready.
     pub(in crate::view) fn arm_table_cell_reveal(
         &mut self,
         table_block: &Entity<Block>,
@@ -599,7 +599,7 @@ impl MarkdownView {
         );
     }
 
-    /// 登记表体行的真实吸顶遮挡校验；同一行保留重试预算并刷新目标单元格身份。
+    /// Validate the true top-cover protection of each table cell in the registration form; retain the retry budget for the same row and refresh the identity of the target cell.
     pub(in crate::view) fn arm_pending_table_navigation_verify(
         &mut self,
         table_entity_id: EntityId,
@@ -608,7 +608,7 @@ impl MarkdownView {
         self.arm_pending_table_navigation_verify_with_cell(table_entity_id, visual_row, None);
     }
 
-    /// 登记带单元格目标的校验，供源码行跳转继续使用无单元格入口。
+    /// The validate for registering table cell-targets is used for continued use without table cell entries in the source code.
     fn arm_pending_table_navigation_verify_with_cell(
         &mut self,
         table_entity_id: EntityId,
@@ -633,8 +633,8 @@ impl MarkdownView {
         }
     }
 
-    /// 聚焦表格单元格并登记揭示；Tab、方向键、回车与末格追加行共用同一入口，
-    /// 使目标行/列始终留在视口内且不依赖 ListState 的离屏保活渲染。
+    /// Focus the table cells and register them for rendering. The Tab key, arrow keys, Enter key,
+    /// and adding new rows at the end all share the same entry point. This ensures that the target rows/columns remain in the viewport and do not depend on the off-screen preservation of rendering in ListState.
     fn focus_table_cell_and_reveal(
         &mut self,
         table_block: &Entity<Block>,
@@ -646,10 +646,10 @@ impl MarkdownView {
         self.arm_table_cell_reveal(table_block, cell_id, position);
     }
 
-    /// 返回指定表格表体行在当前视口顶部需要避让的吸顶表头高度（物理像素）。
+    /// Returns the height of the table header that needs to be moved above the current viewport, in physical pixels.
     ///
-    /// 复用 `MarkdownView::sticky_header_occlusion_for_table` 单一契约：
-    /// 仅取当前实际遮挡高度 `visible_height`（含 push-up 裁剪），避免在未遮挡时误留空白。
+    /// Reuse `MarkdownView::sticky_header_occlusion_for_table` single contract: Only take the
+    /// current actual occlusion height `visible_height` (including the push-up clip), to avoid leaving blank spaces when there is no occlusion.
     pub(in crate::view) fn sticky_header_top_inset_for_table(
         &self,
         table_entity_id: EntityId,
@@ -660,8 +660,8 @@ impl MarkdownView {
             .unwrap_or(0.0)
     }
 
-    /// 跳转到指定表格的表头行并保留横向位置；异步行探针就绪后再统一对齐和聚焦。
-    /// 不走普通单元格揭示，避免点击部分可见列时被横向自动平移。
+    /// Jump to the table header row of the specified table and maintain its horizontal position;
+    /// align and focus the elements asynchronously. Avoid using regular cell reveal, as it may cause the table to automatically scroll horizontally when clicking on partially visible columns.
     pub(in crate::view) fn jump_to_table_header_cell(
         &mut self,
         table_entity_id: EntityId,
@@ -724,7 +724,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 在表头行真实测量后精确贴顶、恢复横向位置并按需聚焦；未就绪时最多等待六帧。
+    /// After accurately positioning the object at the top of the table header row, restore its horizontal position and focus it as needed. If not ready, wait up to six frames before proceeding.
     pub(in crate::view) fn settle_pending_sticky_header_jump(
         &mut self,
         window: &mut Window,
@@ -842,12 +842,12 @@ impl MarkdownView {
         false
     }
 
-    /// 取消用户新输入覆盖前尚未完成的吸顶表头点击跳转。
+    /// Cancel the click to jump to the table header that was not completed before the user entered new information and overwrote it.
     pub(in crate::view) fn cancel_pending_sticky_header_jump(&mut self) {
         self.pending_sticky_header_jump = None;
     }
 
-    /// 有界校验冷跳转/跨切片表体行是否被真实吸顶表头遮挡，并按最小增量修正。
+    /// Validate whether the incremental cold redirect/transslice table body rows are actually blocked by the table header, and correct them according to the minimum incremental value.
     pub(in crate::view) fn settle_pending_table_navigation_verify(
         &mut self,
         cx: &mut Context<Self>,
@@ -918,7 +918,7 @@ impl MarkdownView {
         self.retry_pending_table_navigation_verify(pending, cx)
     }
 
-    /// 仅在遮挡校验尚未完成时消耗一次布局重试，并请求下一帧重新读取真实几何。
+    /// The layout is only consumed once when the validation process is not yet completed, and a request is made to read the real geometry from the next frame.
     fn retry_pending_table_navigation_verify(
         &mut self,
         mut pending: PendingTableNavigationVerify,
@@ -933,14 +933,14 @@ impl MarkdownView {
         true
     }
 
-    /// 新用户操作或跳转开始时取消旧表体遮挡校验。
+    /// When new users start operating or navigating, the validation for blocking the old table body is canceled.
     pub(in crate::view) fn cancel_pending_table_navigation_verify(&mut self) {
         self.pending_table_navigation_verify = None;
     }
 
-    /// 处理待定单元格揭示：先确保目标切片行挂载/可见，再按上一次真实绘制的行几何做纵向
-    /// 最小滚动，并用焦点格包装层与切片 host 的横向边界调整表格共享水平滚动；
-    /// 返回是否发生了程序化滚动或仍在等待几何，供阅读锚点避免在重排/滚动帧反向拉回。
+    /// Handle the pending table cell revelation: First, ensure that the target slice row is
+    /// mounted/visible. Then, perform a vertical minimum reflow based on the row geometry drawn
+    /// last time. Use the focus table cell to adjust the horizontal boundary of the slice host, thereby enabling horizontal scrolling for table sharing. Check whether there has been programmed scrolling or if it is still waiting for the geometry, so that the reading anchor can avoid being pulled back in reverse during reflow/scrolling frames.
     pub(in crate::view) fn reveal_pending_table_cell(&mut self, cx: &mut Context<Self>) -> bool {
         if self.pending_sticky_header_jump.is_some() {
             return false;
@@ -1003,7 +1003,7 @@ impl MarkdownView {
         if f32::from(viewport.size.height) > 1.0 {
             let margin = 18.0;
             let top_inset = if pending.position.row == 0 {
-                // 表头行贴视口顶部揭示，使真实表头接管并收起吸顶浮层。
+                // The table header row sticks to the top of the viewport, allowing the actual table header to take over and hide the overlay.
                 0.0
             } else {
                 self.sticky_header_top_inset_for_table(table_geometry_id, cx)
@@ -1016,7 +1016,7 @@ impl MarkdownView {
                 table_target_vertical_bounds(row_top, row_height, Some(cell_block), usable_h);
             let row_top_is_fallback_target =
                 row_height.max(1.0) > usable_h && target_top == row_top;
-            // 没有可用光标几何时只跟踪行顶，避免合成下边界把视口带过目标行。
+            // When no cursor geometry is available, only the top of the line is tracked to avoid bringing the viewport past the target line by synthesizing the lower boundary.
             let desired_y = if row_top_is_fallback_target {
                 if row_top < safe_top || row_top > viewport_bottom - margin {
                     Some(actual_y + (safe_top + margin - row_top))
@@ -1039,9 +1039,9 @@ impl MarkdownView {
             };
             if let Some(desired_y) = desired_y {
                 let max_scroll = self.rendered_virtual.max_scroll_offset_y().max(0.0);
-                // 聚焦行切换会经 `ListState::splice_focusable` 临时清空该行高度，
-                // 此时 max_scroll 小于当前滚动偏移；若直接夹取会把视口错误推进到后续切片，
-                // 保留揭示请求等待下一次布局测量出真实行高后再最小滚动。
+                // When focusing and switching rows, the row height will be temporarily cleared by
+                // `ListState::splice_focusable`. In this case, max_scroll is less than the current
+                // scroll offset. If the rows are selected directly, the viewport will be incorrectly advanced to the next slice. The request for revelation will be retained until the next layout measurement determines the actual row height, at which point the scrolling will be adjusted to the minimum possible value.
                 if actual_y < -max_scroll - 0.5 {
                     if pending.attempts < TABLE_CELL_REVEAL_RETRY_LIMIT {
                         pending.attempts = pending.attempts.saturating_add(1);
@@ -1100,7 +1100,7 @@ impl MarkdownView {
         changed
     }
 
-    /// 处理非代码块的离屏揭示，集中表格遮挡与虚拟行可见性判断。
+    /// Handle non-code block off-screen display, focusing on table occlusion and virtual row visibility determination.
     pub(in crate::view) fn queue_non_code_reveal_if_offscreen(
         &mut self,
         entity_id: EntityId,
@@ -1109,8 +1109,8 @@ impl MarkdownView {
     ) {
         let viewport = self.rendered_virtual.viewport_bounds();
         if let Some(binding) = self.table_cells.get(&entity_id).cloned() {
-            // 吸顶表头遮挡期间，表体行仅凭 `bounds.bottom() > viewport.top()` 会被误判为可见，
-            // 导致用户在被吸顶表头盖住的单元格内盲打；先于通用早退按 `safe_top` 校验并走切片级揭示。
+            // During the period when the table header covers the table body, the table body row may
+            // be misjudged as visible based solely on `bounds.bottom() > viewport.top()`, resulting in users typing blindly in the table cells covered by the table header. This issue is validated using `safe_top` and addressed at the slice level.
             let top_inset = if binding.position.row == 0 {
                 0.0
             } else {
@@ -1158,8 +1158,8 @@ impl MarkdownView {
                 bounds.bottom() > viewport.top() + px(0.5)
                     && bounds.top() < viewport.bottom() - px(0.5)
             }
-            // 同帧先前的 `remeasure_rendered_entity` 会把目标行暂时标为未测量；
-            // 若该行仍在上一帧实际绘制范围内，禁止误触发 reveal 把视口甩到超长切片底部。
+            // In the same frame, the previous `remeasure_rendered_entity` will temporarily mark the
+            // target line as unmeasured. If this line is still within the actual rendering range of the previous frame, it prevents accidental triggering of the reveal function, and the viewport will be shifted to the bottom of the oversized slice.
             None => self
                 .rendered_virtual
                 .painted_row_range()

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 遍历块树收集完整 [SourceTargetMapping] 与顶层块字节区间。
+//! Walks the block tree to collect the complete [SourceTargetMapping] and the byte ranges of top-level blocks.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -389,7 +389,7 @@ pub fn build_source_target_mappings(tree: &DocumentTree, cx: &App) -> Vec<Source
     build_source_target_mappings_with_block_ranges(tree, cx).0
 }
 
-/// 只构建目标所在根子树的映射。普通输入的光标快照因此不再扫描整份长文档。
+/// Builds the mapping only for the root subtree containing the target, so cursor snapshots for ordinary input no longer scan the entire long document.
 pub fn build_source_target_mapping_for_entity(
     tree: &DocumentTree,
     table_cells: &HashMap<EntityId, TableCellBinding>,
@@ -399,7 +399,7 @@ pub fn build_source_target_mapping_for_entity(
     build_source_target_mapping_and_range_for_entity(tree, table_cells, entity_id, cx)?.0
 }
 
-/// 只扫描目标所属根子树；独立 table cell 先定位所属表格，避免把它误当作树外输入。
+/// Scans only the root subtree owning the target; standalone table cells first locate their parent table so they are not mistaken for out-of-tree input.
 pub fn build_source_target_mapping_and_range_for_entity(
     tree: &DocumentTree,
     table_cells: &HashMap<EntityId, TableCellBinding>,

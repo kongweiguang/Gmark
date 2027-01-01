@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `MarkdownView` 顶栏专属「Markdown」动态格式菜单贡献（含实时专注/打字机勾选态与单点导出）。
+//! The "Markdown" top-bar dynamic format menu contribution exclusive to `MarkdownView` (including live focus/typewriter check states and single-point export).
 
 use std::sync::Arc;
 
@@ -14,7 +14,7 @@ use gpui::{App, SharedString};
 use super::MarkdownView;
 
 impl MarkdownView {
-    /// 构造当前 Markdown 视图的顶栏专属菜单，反映实时编辑能力、导出门禁与专注/打字机勾选态。
+    /// Build the top-bar menu exclusive to the current Markdown view, reflecting live editing capability, export gating, and focus/typewriter check states.
     #[must_use]
     pub fn document_menu_contribution(&self, cx: &App) -> DocumentMenuContribution {
         let strings = current_i18n(cx);

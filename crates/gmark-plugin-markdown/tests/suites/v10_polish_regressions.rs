@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! 终审清零回归测试：
-//! 1) 未聚焦段落单击行内公式 `$E = mc^2$` 直接弹出 440px 双模公式面板；
-//! 2) 表格左侧行 `⋯` 句柄悬停移入不闪烁不消失、点击可打开行菜单且表格 Y 严格 0 跳动；
-//!    同时验证表格静止态隐藏 `+` 细条、悬停态淡显；
-//! 3) `BlockActionMenu` 右开时下移至首行下方不遮挡标题正文；
-//! 4) Callout 标题图标与正文严格左对齐且折叠按钮位于右侧；
-//! 5) Markdown 右键菜单快捷键由 `ShortcutCommand` 动态派生（行内代码不为 `"Ctrl+E"`）；
-//! 6) `Block` 释放时自动清理全局瞬态 Store 条目。
+//! Final-review zero-defect regression tests:
+//! 1) Single-clicking the inline formula `$E = mc^2$` in an unfocused paragraph directly pops the 440px dual-mode formula panel;
+//! 2) The table left-row `...` handle does not flicker or disappear when hovered into, clicking opens the row menu, and table Y jumps by strictly 0;
+//!    also verifies the table hides the `+` strip at rest and fades it in on hover;
+//! 3) `BlockActionMenu` opening to the right moves below the first line so it does not cover heading text;
+//! 4) The Callout title icon aligns strictly left with the body and the collapse button sits on the right;
+//! 5) Markdown context-menu shortcuts derive dynamically from `ShortcutCommand` (inline code is not `"Ctrl+E"`);
+//! 6) Releasing a `Block` automatically cleans up its global transient Store entries.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -102,7 +102,7 @@ fn unfocused_paragraph_click_inline_math_opens_dual_mode_panel(cx: &mut TestAppC
     vcx.run_until_parked();
     vcx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 确保含行内公式的段落初始处于未聚焦态。
+    // Ensure the paragraph containing the inline formula starts in the unfocused state.
     let para_block = vcx.read(|cx| {
         md_view
             .read(cx)
@@ -119,7 +119,7 @@ fn unfocused_paragraph_click_inline_math_opens_dual_mode_panel(cx: &mut TestAppC
         .expect("inline math target must render in unfocused paragraph");
     let center = target_bounds.center();
 
-    // 真实模拟鼠标左键按下 + 抬起：不得因冒泡切源码而吞掉 click。
+    // Real simulation of mouse left-button press + release: the click must not be swallowed because bubbling switches to source.
     vcx.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
     vcx.run_until_parked();
     vcx.simulate_mouse_up(center, MouseButton::Left, Modifiers::none());
@@ -180,7 +180,7 @@ fn table_hover_reaches_left_row_capsule_opens_menu_and_hides_append_bars_when_id
             .entity_id()
     });
 
-    // 静止态：表格 `+` 细条隐藏，记录初始表格表面 Y 坐标。
+    // At rest: the table `+` strip is hidden; record the initial table surface Y coordinate.
     assert!(
         vcx.debug_bounds("table-append-column-button").is_none(),
         "append column bar must stay hidden while table is idle"
@@ -193,7 +193,7 @@ fn table_hover_reaches_left_row_capsule_opens_menu_and_hides_append_bars_when_id
         .debug_bounds("table-surface")
         .expect("table-surface bounds");
 
-    // 1. 悬停表格首体行单元格：行/列句柄与 `+` 细条显现，表格 Y 坐标严格 0 跳动。
+    // 1. Hover the first body-row cell of the table: row/column handles and the `+` strip appear, with table Y jumping by strictly 0.
     let cell_pt = point(
         surface_before.origin.x + px(40.0),
         surface_before.origin.y + px(50.0),
@@ -208,7 +208,7 @@ fn table_hover_reaches_left_row_capsule_opens_menu_and_hides_append_bars_when_id
         .debug_bounds("table-row-axis-capsule")
         .expect("left row capsule must appear on cell hover");
 
-    // 2. 平滑向左穿过 4px 间隙移至左侧行 `⋯` 句柄：句柄绝不消失！
+    // 2. Slide smoothly left across the 4px gap onto the left row `...` handle: the handle must never disappear!
     let gap_pt = point(surface_before.origin.x - px(2.0), row_capsule.center().y);
     vcx.simulate_mouse_move(gap_pt, None, Modifiers::none());
     vcx.run_until_parked();
@@ -225,7 +225,7 @@ fn table_hover_reaches_left_row_capsule_opens_menu_and_hides_append_bars_when_id
         .debug_bounds("table-row-axis-capsule")
         .expect("row capsule must remain mounted when hovered");
 
-    // 3. 点击左侧行 `⋯` 句柄：成功打开行菜单且表格 Y 严格 0 跳动。
+    // 3. Click the left row `...` handle: the row menu opens successfully and table Y jumps by strictly 0.
     vcx.simulate_mouse_down(
         row_capsule_hovered.center(),
         MouseButton::Left,
@@ -271,7 +271,7 @@ fn callout_icon_aligns_left_with_callout_body_and_fold_button_sits_on_right(
     let icon = vcx
         .debug_bounds("callout-icon-note")
         .expect("callout-icon-note");
-    // 图标左缘紧贴 Callout 内边距（不再因前置折叠按钮右偏 ~24-40px）。
+    // The icon left edge hugs the Callout inner padding (no longer offset ~24-40px right by a leading collapse button).
     let left_offset = f32::from(icon.left()) - f32::from(surface.left());
     assert!(
         left_offset <= 22.0,

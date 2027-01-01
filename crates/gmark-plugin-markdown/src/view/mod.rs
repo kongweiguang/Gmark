@@ -1,16 +1,16 @@
 // @author kongweiguang
 
-//! 纯净的 `MarkdownView` 文档视图（彻底移除 `pane_canvas`、`pane_canvas_focus_enabled` 及一切窗口壳字段）。
+//! Pure `MarkdownView` document view (with `pane_canvas`, `pane_canvas_focus_enabled`, and all window shell fields completely removed).
 //!
-//! 关键架构不变量：
-//! - 每个 `MarkdownView` 实例独立持有自身的 [`MarkdownViewMode`]、`split_ratio`、选区、滚动、折叠与查找状态；
-//! - 基于 `gmark-document-runtime` 的 [`SharedMarkdownDocument`] 支持同文档多窗格实时同步编辑与 `fork_view`；
-//! - 所有模态弹窗与瞬态浮层全部经 `PaneItemEvent::RequestOverlay` 交由 `Workbench` 唯一 `OverlayStack` 承载（根治 BUG-08）。
+//! Key architectural invariants:
+//! - Each `MarkdownView` instance independently holds its own [`MarkdownViewMode`], `split_ratio`, selection, scroll, folding, and find state;
+//! - [`SharedMarkdownDocument`] from `gmark-document-runtime` supports real-time synchronized editing of multiple panes on the same document and `fork_view`;
+//! - All modal dialogs and transient overlays are carried by the single `Workbench` `OverlayStack` via `PaneItemEvent::RequestOverlay` (root fix for BUG-08).
 
 mod asset_sync;
 mod block_actions;
 mod block_commands;
-// 原因：保留块级编辑契约供不同视图与测试共享，所有入口接入后移除。
+// Reason: keep the block-level editing contract shared by different views and tests; remove once all entries are wired.
 #[allow(dead_code)]
 mod block_contract;
 mod block_events;
@@ -62,7 +62,7 @@ mod table_runtime;
 mod virtual_list;
 mod virtual_rows;
 
-// 原因：保留按构建配置使用的视图导出，统一调用入口后移除。
+// Reason: keep view exports used by build configurations; remove once call entries are unified.
 #[allow(unused_imports)]
 pub(crate) use block_contract::{SourceLineDescriptor, StableBlockIdentity};
 
@@ -123,20 +123,20 @@ pub(crate) use virtual_rows::MAX_TABLE_BODY_ROWS_PER_ROW;
 const SHARED_SYNC_ACTIVE_POLL_MS: u64 = 16;
 const SHARED_SYNC_IDLE_BACKOFF_STEPS_MS: &[u64] = &[64, 128, 250, 500, 1000];
 
-/// 表格目标单元格的视口揭示请求；只由键盘跨格/结构追加或显式聚焦登记，
-/// 在目标切片与单元格真实几何就绪后做最小滚动，避免用户主动滚动被每帧强制拉回。
+/// Viewport reveal request for a target table cell; registered only by keyboard cross-cell/structural append or explicit focus,
+/// performing minimal scrolling once target slice and real cell geometry are ready, avoiding forced per-frame pullback of user-initiated scrolling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PendingTableCellReveal {
     pub(super) cell_id: EntityId,
     pub(super) table_id: EntityId,
     pub(super) position: TableCellPosition,
-    /// 已等待几何/切片挂载的帧数；有界重试防止目标已删除或未物化时逐帧空转。
+    /// Number of frames waited for geometry/slice mounting; bounded retries prevent per-frame idle spinning when the target is deleted or never materialized.
     pub(super) attempts: u8,
 }
 
-/// 点击吸顶表头单元格后的待完成跳转状态。
-/// 独立于普通 `PendingTableCellReveal`，确保在异步挂载/测量完成后
-/// 才对齐表头行并恢复水平滚动位置 `preserved_x`，避免被普通横向揭示覆盖。
+/// Pending jump state after clicking a sticky header cell.
+/// Independent of normal `PendingTableCellReveal`, ensuring header row alignment and horizontal scroll position `preserved_x` are restored
+/// only after async mounting/measurement completes, avoiding override by normal horizontal reveal.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PendingStickyHeaderJump {
     pub(super) table_entity_id: EntityId,
@@ -147,8 +147,8 @@ pub(super) struct PendingStickyHeaderJump {
     pub(super) attempts: u8,
 }
 
-/// 冷跳转或跨切片导航到表体行后的有界遮挡校验状态；
-/// 在目标行真实测量并确认位于实际吸顶表头下方后才结束，取代裸帧数抑制。
+/// Bounded occlusion validation state after a cold jump or cross-slice navigation to a table body row;
+/// ends only after the target row is truly measured and confirmed below the actual sticky header, replacing bare frame-count suppression.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PendingTableNavigationVerify {
     pub(super) table_entity_id: EntityId,
@@ -157,7 +157,7 @@ pub(super) struct PendingTableNavigationVerify {
     pub(super) attempts_remaining: u8,
 }
 
-/// 跨块选区范围（按可见块顺序表达起点与终点）。
+/// Cross-block selection range (start and end expressed in visible block order).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CrossBlockSelection {
     pub anchor_block: EntityId,
@@ -166,8 +166,8 @@ pub struct CrossBlockSelection {
     pub head_offset: usize,
 }
 
-/// 跨虚拟驱逐稳定的跨块选区镜像：以块稳定 UUID 与可选文档字节范围锚定起止端点，
-/// 当瞬时 `EntityId` 因视口滚动被回收后重新物化时仍可精确还原。
+/// Cross-block selection mirror stable across virtual eviction: endpoints anchored by stable block UUID and optional document byte range,
+/// allowing exact restoration even after transient `EntityId`s are reclaimed by viewport scrolling and later re-materialized.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct StableCrossBlockSelection {
     pub(super) anchor_record_id: uuid::Uuid,
@@ -177,15 +177,15 @@ pub(super) struct StableCrossBlockSelection {
     pub(super) doc_byte_range: Option<std::ops::Range<usize>>,
 }
 
-/// 重载后待恢复的 Live 编辑焦点意图：记录重载时的文档身份与原有效焦点句柄，
-/// 仅在实体安装完成且窗口焦点仍属于本视图旧块/根节点时恢复，避免陈旧或切换后抢焦点。
+/// Live editing focus intent to restore after reload: records the document identity and original valid focus handle at reload time,
+/// restoring only once entity installation completes and window focus still belongs to this view old block/root node, avoiding stale or post-switch focus stealing.
 #[derive(Clone)]
 pub(super) struct PendingReloadFocusRestore {
     pub(super) document_id: Option<DocumentId>,
     pub(super) previous_focus: Option<FocusHandle>,
 }
 
-/// 纯净的 Markdown 文档视图实体，直接挂载于 `Workbench` 窗格正文容器内。
+/// Pure Markdown document view entity, mounted directly in the `Workbench` pane body container.
 pub struct MarkdownView {
     pub(super) item_id: PaneItemId,
     pub(super) tab_state_id: Uuid,
@@ -197,14 +197,14 @@ pub struct MarkdownView {
     pub(super) view_mode: MarkdownViewMode,
     pub(super) split_ratio: f32,
     pub(super) pending_overlay_requests: Vec<OverlayRequest>,
-    /// 本次右键菜单打开时捕获的粘贴目标；菜单命令消费后即清除，过期时拒绝而非回退。
+    /// Paste target captured when this right-click menu opened; cleared once consumed by a menu command, rejected rather than falling back when stale.
     pub(super) pending_context_paste_target: Option<context_menu::ContextPasteTarget>,
     pub(super) pending_notices: Vec<(NoticeLevel, SharedString)>,
     pub(super) pending_focus_block: Option<EntityId>,
-    /// 大文档 Undo/Redo 调度异步投影期间挂起的焦点与选区恢复意图，
-    /// 仅在目标 revision 投影安装完成后应用，避免在旧 `DocumentTree` 上定位失配。
+    /// Pending focus and selection restoration intent during async projection scheduling for large-document Undo/Redo,
+    /// applied only after projection installation for the target revision completes, avoiding mismatched positioning on the old `DocumentTree`.
     pub(super) pending_history_restore: Option<(u64, gmark_document_core::SourceSelection)>,
-    /// 模态关闭后触发重载时，待新实体安装完成再校验恢复的编辑焦点意图。
+    /// Editing focus intent to validate and restore after new entities install when reload is triggered by modal close.
     pub(super) pending_reload_focus: Option<PendingReloadFocusRestore>,
     pub(super) pending_open_slash_menu_block: Option<EntityId>,
     pub(super) pending_ime_interactions: Vec<(Entity<Block>, BlockImeInteraction)>,
@@ -215,40 +215,40 @@ pub struct MarkdownView {
     pub(super) typewriter_mode: bool,
     pub(super) pending_typewriter_scroll: bool,
     pub(super) pending_rendered_scroll_target: Option<EntityId>,
-    /// 方向键/回车新建块后的最小揭示目标，区别于会贴顶对齐的显式跳转目标。
+    /// Minimal reveal target after arrow-key/Enter block creation, distinct from explicit jump targets that snap to the top.
     pub(super) pending_rendered_reveal_target: Option<EntityId>,
-    /// `pending_rendered_scroll_target` 对应的精确源码行；用于定位巨型表/代码目标切片。
+    /// Exact source line corresponding to `pending_rendered_scroll_target`; used to locate target slices of giant tables/code.
     pub(super) pending_rendered_scroll_source_line: Option<usize>,
-    /// 选中切片行后按真实行几何校正视口内位置的剩余等待帧。
+    /// Remaining waiting frames for correcting in-viewport position by real row geometry after selecting a slice row.
     pub(super) pending_rendered_scroll_line_settle: Option<(EntityId, usize, u8)>,
-    /// 表格 Tab/方向键/追加行与显式聚焦后的目标单元格揭示请求；与读取位置恢复互不覆盖。
+    /// Target cell reveal request after table Tab/arrow/append-row and explicit focus; does not overwrite reading-position restoration.
     pub(super) pending_table_cell_reveal: Option<PendingTableCellReveal>,
-    /// 吸顶表头点击跳转待真实表格几何就绪后完成对齐。
+    /// Sticky header click jump waits for real table geometry before completing alignment.
     pub(super) pending_sticky_header_jump: Option<PendingStickyHeaderJump>,
-    /// 表体行导航待真实吸顶遮挡几何复核。
+    /// Table body row navigation awaits real sticky occlusion geometry re-verification.
     pub(super) pending_table_navigation_verify: Option<PendingTableNavigationVerify>,
-    /// 当前帧活跃的吸顶表头状态，由 post-`List` `canvas` 更新供导航/光标揭示消费。
+    /// Active sticky header state of the current frame, updated by post-`List` `canvas` for navigation/caret reveal consumption.
     pub(super) active_sticky_table:
         std::rc::Rc<std::cell::Cell<sticky_table_header::ActiveStickyTableState>>,
-    /// 当前帧 `List` 之前的视口容器宽度，供同一帧 `List` prepaint 期间表格解析真实宽度预算。
+    /// Viewport container width before the current frame `List`, letting table parsing during `List` prepaint use the true width budget.
     pub(super) rendered_pane_width: std::rc::Rc<std::cell::Cell<Option<f32>>>,
-    /// 当前窗格本帧表格几何与重测请求，隔离并发渲染的兄弟窗格。
+    /// Table geometry and re-measurement requests for this pane in this frame, isolating sibling panes with concurrent rendering.
     pub(super) table_frame_state: crate::blocks::render::SharedTableFrameState,
     pub(super) focus_handle: FocusHandle,
     pub(super) rendered_scroll_handle: ScrollHandle,
-    /// 2.5 阅读锚点宿主状态；与虚拟列表共享稳定块行映射和真实滚动视口。
+    /// 2.5 reading-anchor host state; shares stable block row mapping and real scroll viewport with the virtual list.
     pub(super) reading: reading_anchor_host::ReadingState,
-    /// 2.2 虚拟列表：真实滚动、行计划与视口保活由它持有，`rendered_scroll_handle` 仅作兼容镜像。
+    /// 2.2 virtual list: exclusively holds real scrolling, row plan, and viewport keep-alive; `rendered_scroll_handle` is only a compatibility mirror.
     pub(super) rendered_virtual: virtual_list::RenderedVirtualState,
-    /// 树、折叠、模式或分组切片规则变化时置位；普通光标移动与文本输入只重测所属行。
+    /// Set when tree, folding, mode, or grouped slice rules change; ordinary caret moves and text input only re-measure the affected row.
     pub(super) rendered_plan_dirty: bool,
-    /// 折叠可见块/实体索引缓存与对应树结构代次；仅脏或代次变化时重建。
+    /// Folded visible block/entity index cache and corresponding tree structure generation; rebuilt only when dirty or generation changes.
     pub(super) visible_render_cache: Option<(u64, std::rc::Rc<virtual_list::VisibleRenderCache>)>,
-    /// 折叠/可见成员变化脏位；仅正文输入或切片计划变化不重建整树缓存。
+    /// Fold/visible membership dirty flag; plain body input or slice-plan changes do not rebuild the entire tree cache.
     pub(super) visible_render_cache_dirty: bool,
-    /// 折叠/实体缓存实际重建次数；供回归确认普通帧不重建全量索引。
+    /// Actual rebuild count of fold/entity caches; used in regression checks that normal frames do not rebuild full indexes.
     pub(super) visible_render_cache_rebuilds: u64,
-    /// 虚拟模式逻辑块 record_id 到顶层根序号的映射，供从行计划定位需物化根。
+    /// Mapping from virtual-mode logical block record_id to top-level root ordinal, for locating roots to materialize from the row plan.
     pub(super) virtual_record_root_index: HashMap<u128, usize>,
     pub(super) tree: DocumentTree,
     pub(super) footnote_registry: Arc<FootnoteRegistry>,
@@ -290,13 +290,13 @@ pub struct MarkdownView {
     pub(super) saving: bool,
     pub(super) reloading: bool,
     pub(super) last_observed_revision: u64,
-    /// 最近一次已完成后置清理的 `(revision, target_path)`；轮询 `Saved` 时据此幂等跳过。
+    /// Most recent `(revision, target_path)` with completed post-cleanup; used to skip idempotently when polling `Saved`.
     pub(super) last_completed_save: Option<(u64, PathBuf)>,
     pub(super) accessibility_revision: u64,
     pub(super) status_message: Option<SharedString>,
     pub(super) error: Option<SharedString>,
     pub(super) recovery_dir: Option<PathBuf>,
-    /// 自动合并前本地版本写入的独立恢复副本；在保存/丢弃/重载后清理。
+    /// Independent recovery copy of the pre-auto-merge local version; cleaned up after save/discard/reload.
     pub(super) merge_backup_journal: Option<PathBuf>,
     pub(super) pending_live_recovery: Option<live_transaction::PendingLiveRecovery>,
     pub(super) live_observed_table_cell_count: usize,
@@ -309,14 +309,14 @@ pub struct MarkdownView {
     pub(super) _find_subscriptions: Vec<Subscription>,
     pub(super) _subscriptions: Vec<Subscription>,
     pub(super) _shared_sync_task: Option<Task<()>>,
-    /// 持有进程级视图状态句柄以便在 `Drop`（无 `App` 上下文）时释放本标签条目（BUG-030）。
+    /// Holds a process-level view state handle so this tab entry can be released in `Drop` (without `App` context) (BUG-030).
     pub(super) shared_view_state: Option<SharedMarkdownViewState>,
-    /// 共享文档事件同步活动标志：由本视图本地变更/投影调度置位，避免空闲时高频唤醒 UI 线程。
+    /// Shared document event sync active flag: set by this view local changes/projection scheduling, avoiding high-frequency UI thread wakeups while idle.
     pub(super) shared_sync_needs_poll: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Focusable for MarkdownView {
-    /// 返回本 Markdown 视图的主焦点句柄，在 `Source` 模式下直接转发至统一 `SourceSurfaceView`。
+    /// Return the primary focus handle of this Markdown view, forwarding directly to the unified `SourceSurfaceView` in `Source` mode.
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         if self.view_mode == MarkdownViewMode::Source {
             self.source_surface.read(cx).focus_handle(cx)
@@ -327,9 +327,9 @@ impl Focusable for MarkdownView {
 }
 
 impl MarkdownView {
-    /// 返回模态/浮层关闭后应恢复的键盘焦点句柄：Live 模式优先保留实际活动块，
-    /// 因为粘贴与输入 action 绑定在块实体上，只恢复视图根会丢失 Ctrl+V 与原块输入；
-    /// 其他模式仍沿用 `Focusable::focus_handle`（Source 源码表面、Preview/Split 视图根）。
+    /// Return the keyboard focus handle to restore after modal/overlay close: Live mode prefers keeping the actual active block,
+    /// because paste and input actions are bound to block entities, and restoring only the view root would lose Ctrl+V and original-block input;
+    /// other modes still use `Focusable::focus_handle` (Source source surface, Preview/Split view root).
     pub fn restore_focus_handle(&self, cx: &App) -> FocusHandle {
         if self.view_mode == MarkdownViewMode::Live
             && let Some(block) = self
@@ -343,14 +343,14 @@ impl MarkdownView {
 }
 
 impl Render for MarkdownView {
-    /// 渲染纯净的 Markdown 内容区（不含任何窗口壳或全屏模态遮罩）。
+    /// Render the pure Markdown content area (with no window shell or full-screen modal mask).
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.render_markdown_surface(window, cx)
     }
 }
 
 impl MarkdownView {
-    /// 从共享 [`SharedMarkdownDocument`] 构造全新 `MarkdownView` 并建立投影与后台事件同步。
+    /// Construct a brand-new `MarkdownView` from a shared [`SharedMarkdownDocument`] and establish projection and background event synchronization.
     pub fn new_from_shared(
         document: SharedMarkdownDocument,
         probe: OpenProbe,
@@ -361,7 +361,7 @@ impl MarkdownView {
         Self::new_from_shared_with_soft_wrap(document, probe, file_path, config, None, cx)
     }
 
-    /// 内部构造方法：额外接受可选的手动软换行覆盖值，供 `fork_from_existing` 在不破坏公开签名的前提下继承窗格覆盖。
+    /// Internal constructor: additionally accepts an optional manual soft-wrap override, so `fork_from_existing` can inherit pane overrides without breaking the public signature.
     fn new_from_shared_with_soft_wrap(
         mut document: SharedMarkdownDocument,
         probe: OpenProbe,
@@ -521,17 +521,17 @@ impl MarkdownView {
             shared_sync_needs_poll: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         };
 
-        // 监听全局编辑器设置变更（如字体族与回退链），实时触发重绘以同步排版缓存与行高重测。
+        // Listen for global editor setting changes (e.g., font family and fallback chain), triggering real-time repaints to sync layout cache and row height re-measurement.
         view._subscriptions.push(
             cx.observe_global::<crate::settings::MarkdownEditorSettings>(|_this, cx| cx.notify()),
         );
         view.subscribe_find_and_goto_inputs(cx);
         view.init_reading_state();
         view.rebuild_projection_from_document(cx);
-        // 进程内同路径重开继承上次阅读位置；随后显式恢复会话可覆盖或清空该待恢复锚点。
+        // Reopening the same path within the process inherits the last reading position; a subsequent explicit session restore can override or clear that pending anchor.
         let initial_reading_anchor = view.view_state.reading_anchor.clone();
         view.seed_initial_reading_anchor(initial_reading_anchor, cx);
-        // 视图实体释放时回收其隔离的引用边界表，防止关闭标签后泄漏（BUG-021 / BUG-030）。
+        // Reclaim the isolated reference-boundary table when the view entity is dropped, preventing leaks after closing tabs (BUG-021 / BUG-030).
         let owner_id = cx.entity_id();
         view._subscriptions.push(cx.on_release(move |_, cx| {
             crate::blocks::render::quote_edges::QuoteGroupEdgeStore::remove_owner(owner_id, cx);
@@ -540,8 +540,8 @@ impl MarkdownView {
         view
     }
 
-    /// 基于既有 `Entity<MarkdownView>` 拆分同文档独立视图，保持各自 `ViewMode`、选区与滚动互不干扰，
-    /// 同时继承源窗格显式设置的手动软换行覆盖。
+    /// Split an independent view of the same document from an existing `Entity<MarkdownView>`, keeping `ViewMode`, selection, and scroll mutually independent,
+    /// while inheriting the manual soft-wrap override explicitly set on the source pane.
     pub fn fork_from_existing(
         source: &Entity<Self>,
         config: MarkdownViewConfig,
@@ -589,7 +589,7 @@ impl MarkdownView {
         Ok(forked)
     }
 
-    /// 返回目标表格当前在视口顶部的实际吸顶表头遮挡信息；未吸顶或已关闭设置时返回 `None`。
+    /// Return actual sticky header occlusion info at the top of the viewport for the target table; returns `None` if not sticky or setting is disabled.
     pub(super) fn sticky_header_occlusion_for_table(
         &self,
         table_entity_id: EntityId,
@@ -604,7 +604,7 @@ impl MarkdownView {
             .filter(|occ| occ.table_entity_id == table_entity_id)
     }
 
-    /// 按完整表头布局签名估算冷跳转的吸顶表头高度；列宽未知时回退单行估算。
+    /// Estimate the sticky header height of a cold jump from the full header layout signature; fall back to a single-row estimate when column widths are unknown.
     pub(super) fn predicted_sticky_header_height_for_table(
         &self,
         table_entity_id: EntityId,
@@ -680,13 +680,13 @@ impl MarkdownView {
         }
     }
 
-    /// 返回当前视图是否由崩溃恢复打开且尚未显式保存。
+    /// Return whether the current view was opened via crash recovery and has not yet been explicitly saved.
     #[must_use]
     pub fn is_recovered_from_crash(&self) -> bool {
         self.document.recovery_state().is_recovered_from_crash()
     }
 
-    /// 同步共享文档最新修订到当前视图：小改动同步增量安装，大改动/预算回退后台执行。
+    /// Sync the latest revision of the shared document to this view: small changes install incrementally synchronously, large changes/budget fallbacks run in background.
     pub fn sync_from_shared_document(&mut self, cx: &mut Context<Self>) -> bool {
         if self.pending_live_recovery.is_some() {
             return false;
@@ -723,15 +723,15 @@ impl MarkdownView {
         if self.prepared_projection_revision() == Some(current_rev) {
             self.finish_projection_sync_ui(cx);
         } else {
-            // 投影仍需后台/分帧安装时，先恢复共享恢复日志的防抖调度，
-            // 避免大文档外部修改在安装完成前没有恢复快照。
+            // While projection still requires background/frame-batch installation, first resume debounced scheduling of the shared recovery journal,
+            // avoiding having no recovery snapshot for external modifications of large documents before installation completes.
             self.schedule_recovery_persist(cx);
             cx.notify();
         }
         true
     }
 
-    /// 主线程局部投影同步软预算（毫秒），供回归与外围诊断共享真值。
+    /// Main-thread local projection sync soft budget (milliseconds), shared as the single source of truth for regression and peripheral diagnostics.
     pub const PROJECTION_SYNC_BUDGET_MS: u64 = projection_runtime::PROJECTION_SYNC_BUDGET_MS;
 
     fn register_process_view_state(

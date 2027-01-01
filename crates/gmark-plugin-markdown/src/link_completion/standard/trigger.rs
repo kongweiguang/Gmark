@@ -1,16 +1,16 @@
 // @author kongweiguang
 
-//! 标准 Markdown 链接补全触发器识别。
+//! Standard Markdown link completion trigger recognition.
 //!
-//! 只在光标前有界窗口内扫描活动链接目标，避免每次输入扫描整段长文本；同时显式处理
-//! 反斜杠转义、行内代码、嵌套标签、图片与目标文档 `#` 边界，不从闭合链接或代码内误触发。
+//! Scans the active link target only within a bounded window before the cursor, avoiding scanning whole long passages
+//! on every keystroke; explicitly handles backslash escapes, inline code, nested labels, images and target-document `#` boundaries, never triggering from closed links or inside code.
 
 use std::path::Path;
 
 use super::path::decode_link_destination_query;
 use super::{StandardLinkCompletionKind, StandardLinkTrigger};
 
-/// 光标前最多回看的 UTF-8 字节数；超过该窗口的标签不参与补全，保证单次触发检测有界。
+/// Maximum UTF-8 bytes looked back before the cursor; labels beyond this window do not participate in completion, keeping single trigger detection bounded.
 pub const MAX_TRIGGER_LOOKBACK_BYTES: usize = 8 * 1024;
 
 #[derive(Clone, Debug)]
@@ -32,7 +32,7 @@ struct ActiveDestination {
     paren_depth: usize,
 }
 
-/// 检测光标前的活动标准 Markdown 链接，并返回请求类型与精确替换范围。
+/// Detects an active standard Markdown link before the cursor, returning the request kind and exact replacement range.
 #[must_use]
 pub fn detect_standard_link_trigger(text: &str, caret: usize) -> Option<StandardLinkTrigger> {
     if caret > text.len() || !text.is_char_boundary(caret) {
@@ -79,7 +79,7 @@ pub fn detect_standard_link_trigger(text: &str, caret: usize) -> Option<Standard
             }
             '`' => {
                 let Some(next) = skip_inline_code(window, index) else {
-                    // 与旧 Wiki 触发器一致：窗口内未闭合的反引号保守视为行内代码，不触发。
+                    // Consistent with the legacy Wiki trigger: an unclosed backtick within the window is conservatively treated as inline code and does not trigger.
                     return None;
                 };
                 index = next;
@@ -142,7 +142,7 @@ pub fn detect_standard_link_trigger(text: &str, caret: usize) -> Option<Standard
     )
 }
 
-/// 将活动目标切分为计划表中的补全类型，并确定只替换查询片段的安全范围。
+/// Classifies the active target into the completion kinds of the plan table and determines the safe range replacing only the query fragment.
 fn build_trigger(
     text: &str,
     syntax_start: usize,
@@ -221,12 +221,12 @@ fn build_trigger(
     })
 }
 
-/// 判断查询是否显式进入当前目录或上级目录，以区分目录列表补全与全工作区文件补全。
+/// Whether the query explicitly enters the current or parent directory, distinguishing directory-listing completion from whole-workspace file completion.
 fn starts_relative_query(raw_query: &str) -> bool {
     raw_query.starts_with("./") || raw_query.starts_with("../")
 }
 
-/// 仅对明确目标路径检查 Markdown 扩展名；非 Markdown 文件不按标题补全，避免无意义读取。
+/// Checks the Markdown extension only for explicit target paths; non-Markdown files are not heading-completed, avoiding pointless reads.
 fn is_markdown_target_query(raw_target: &str) -> bool {
     let decoded = decode_link_destination_query(raw_target);
     Path::new(decoded.trim())
@@ -237,7 +237,7 @@ fn is_markdown_target_query(raw_target: &str) -> bool {
         })
 }
 
-/// 跳过反斜杠与其后的一个 Unicode 字符；反斜杠位于末尾时只消耗自身。
+/// Skips a backslash and the one Unicode character after it; a trailing backslash consumes only itself.
 fn skip_escaped_char(text: &str, index: usize, escaped: char) -> usize {
     let slash_end = index + escaped.len_utf8();
     let Some(next) = text[slash_end..].chars().next() else {
@@ -246,7 +246,7 @@ fn skip_escaped_char(text: &str, index: usize, escaped: char) -> usize {
     slash_end + next.len_utf8()
 }
 
-/// 查找与当前反引号 run 等长的闭合 run；找不到表示光标仍位于未闭合行内代码中。
+/// Finds the closing run of equal length to the current backtick run; absence means the cursor is still inside unclosed inline code.
 fn skip_inline_code(text: &str, index: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     let run = bytes[index..]
@@ -271,7 +271,7 @@ fn skip_inline_code(text: &str, index: usize) -> Option<usize> {
     None
 }
 
-/// 统计字符前的连续反斜杠奇偶性，用于区分 `\![` 转义与 `\\![` 正常图片语法。
+/// Counts the parity of consecutive backslashes before a character, distinguishing the `\![` escape from `\\![` normal image syntax.
 fn is_escaped_at(text: &str, index: usize) -> bool {
     if index == 0 || !text.is_char_boundary(index) {
         return false;

@@ -12,9 +12,9 @@ pub struct BlockTextElement {
     pub(super) is_placeholder: bool,
     pub(super) placeholder_text: Option<SharedString>,
     pub(super) placeholder_color: Option<Hsla>,
-    /// 代码块虚拟切片：只排版指定硬行，模型与选区仍使用完整文本坐标。
+    /// Code block virtual slicing: Only the specified hard lines are arranged, while the model and selection still use full text coordinates.
     pub(super) line_slice: Option<TextLineSlice>,
-    /// 静态切片点击所需的同帧排版几何；由 prepaint 写入，切片外层鼠标处理器读取。
+    /// For static slicing, it involves selecting the appropriate frame for rendering the geometry. This data is written to the prepaint buffer, and then read by the mouse processor located on the outer layer of the slice.
     pub(super) slice_hit_geometry: Option<Rc<RefCell<Option<TextSliceHitGeometry>>>>,
 }
 
@@ -46,7 +46,7 @@ impl BlockTextElement {
         }
     }
 
-    /// 以硬行切片渲染静态代码段；切片只限制排版/绘制范围，不改变完整正文或历史。
+    /// Render static code segments using rigid slicing. Slicing only limits the layout/rendering area, without altering the entire text or history of the content.
     pub(crate) fn with_code_slice(
         mut self,
         byte_range: std::ops::Range<usize>,
@@ -64,7 +64,7 @@ impl BlockTextElement {
     }
 }
 
-/// 代码块虚拟切片：字节范围用于从完整正文取窗口，`line_start/total_lines` 用于行号与点击回映射。
+/// Code block virtual slicing: The byte range is used to extract windows from the complete text. `line_start/total_lines` is used to map line numbers and clicks back to the mapping.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TextLineSlice {
     pub(crate) byte_range: std::ops::Range<usize>,
@@ -72,7 +72,7 @@ pub(crate) struct TextLineSlice {
     pub(crate) total_lines: usize,
 }
 
-/// 一帧代码切片的真实排版几何；点击时用同一份坐标把窗口偏移还原为完整正文偏移。
+/// The real layout geometry of a frame of code slices; when clicking, the window offset is restored to the full text offset using the same coordinates.
 #[derive(Clone, Debug)]
 pub(crate) struct TextSliceHitGeometry {
     pub(crate) text_bounds: Bounds<Pixels>,
@@ -85,7 +85,7 @@ pub(crate) struct TextSliceHitGeometry {
 }
 
 impl TextSliceHitGeometry {
-    /// 将窗口坐标换算为完整正文字节偏移；越界按切片首/尾钳制，绝不返回其他切片坐标。
+    /// Convert the window coordinates to the offset of complete positive characters. If out of bounds, clamp at the start/end of the slice; never return coordinates from other slices.
     pub(crate) fn offset_for_position(&self, position: Point<Pixels>) -> Option<usize> {
         let text = self.text.as_ref();
         if position.y < self.text_bounds.top() {
@@ -111,7 +111,7 @@ impl TextSliceHitGeometry {
             .map(|offset| self.byte_start.saturating_add(offset))
     }
 
-    /// 将窗口纵坐标映射为切片内全局代码硬行与行内比例；阅读锚点据此持久化真实行号。
+    /// Map the window's vertical coordinates to the global code hardline and inline ratio within the slice; the anchor points are used to persistently store the actual line numbers.
     pub(crate) fn position_at_window_y(&self, window_y: Pixels) -> Option<(usize, f32)> {
         if window_y < self.text_bounds.top() || window_y > self.text_bounds.bottom() {
             return None;
@@ -125,7 +125,7 @@ impl TextSliceHitGeometry {
         Some((self.line_start.saturating_add(line_index), progress))
     }
 
-    /// 将全局代码硬行号与行内比例换算回当前切片的窗口纵坐标。
+    /// Convert the hard-line numbers of the global code into the vertical coordinates of the current slice window, based on the inline ratio.
     pub(crate) fn window_y_for_code_line(&self, code_line: usize, progress: f32) -> Option<f32> {
         let local_line = code_line.checked_sub(self.line_start)?;
         let line = self.lines.get(local_line)?;
@@ -149,7 +149,7 @@ pub struct PrepaintState {
     pub(super) code_backgrounds: Vec<PaintQuad>,
     pub(super) line_height: Pixels,
     pub(super) hitbox: Hitbox,
-    /// 当前切片包含焦点光标/IME 光标，只有该段注册原生输入处理器与绘制光标。
+    /// The current slice contains the focus caret/IME caret. Only this segment is registered with a native input processor and responsible for rendering the caret.
     pub(super) handles_input: bool,
 }
 

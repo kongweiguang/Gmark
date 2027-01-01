@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 行内聚焦投影同步、光标亲和度维护与 clean/current 偏移互转。
+//! Inline focus projection synchronization, caret affinity maintenance, and the mutual conversion between clean/current offsets.
 
 use std::ops::Range;
 
@@ -17,7 +17,7 @@ impl Block {
     }
 
     pub fn sync_inline_projection_for_focus(&mut self, focused: bool) {
-        // IME 组合输入进行中保持当前投影锚点稳定，避免短暂失焦或候选态反复拆装定界符引起提交丢弃。
+        // During IME combined input, it is necessary to maintain the stability of the current projection anchor to avoid temporary blur or repeated disassembly and reassembly of boundary markers, which could lead to submission and discard.
         if self.has_ime_composition() {
             return;
         }
@@ -142,13 +142,13 @@ impl Block {
         self.refresh_cached_display_text();
     }
 
-    /// 返回当前块是否正处于 Obsidian 式局部行内定界符展开态。
+    /// Returns whether the current block is in the Obsidian-style inline delimiter expansion state.
     #[must_use]
     pub fn has_active_inline_projection(&self) -> bool {
         self.projection.is_some()
     }
 
-    /// 返回当前展开投影中全部 Markdown 语法定界符的显示字节范围（供柔和淡色渲染与回归校验）。
+    /// Return the display byte range of all Markdown syntax markers in the currently expanded projection (for gentle color shading rendering and regression validation).
     #[must_use]
     pub fn projected_delimiter_ranges(&self) -> Vec<Range<usize>> {
         self.projection_segments()
@@ -165,10 +165,10 @@ impl Block {
             .collect()
     }
 
-    /// 返回当前显示文本坐标下不应参与拼写检查的非自然语言/语法字节区间：
-    /// 包括行内代码、行内图片、行内公式、脚注引用、自动链接（裸 URL / `<url>`），
-    /// 以及展开态下的所有 Markdown 定界符、链接目标 `(url)` / `[ref]` 与脚注 ID。
-    /// 普通 `[文字](url)` 链接的可读标签文本保持可检查。
+    /// Returns non-prose / syntax byte ranges in display-text coordinates that should be excluded from spellchecking:
+    /// inline code, inline images, inline math, footnote refs, autolinks (bare URL / `<url>`),
+    /// and in expanded mode all Markdown delimiters, link targets `(url)` / `[ref]`, and footnote IDs.
+    /// Readable label text of ordinary `[text](url)` links remains spellcheckable.
     #[must_use]
     pub(crate) fn spellcheck_excluded_ranges(&self) -> Vec<Range<usize>> {
         let mut ranges = Vec::new();
@@ -200,7 +200,7 @@ impl Block {
                 ranges.push(segment.display_range.clone());
             }
         }
-        // 未解析序号的脚注在非展开态不会生成 `InlineSpan.footnote`，需补充排除避免标红。
+        // Footnotes without corresponding serial numbers will not generate `InlineSpan.footnote` in the collapsed state. It is necessary to add additional checks to avoid red highlighting.
         if self.projection.is_none() {
             let mut offset = 0usize;
             for fragment in &self.record.title.fragments {
@@ -415,9 +415,9 @@ impl Block {
                 }
                 idx
             };
-            // 与 `markdown_offset_map` 对齐（BUG-003）：源文等价时按 UTF-8 字符边界 1:1 映射，
-            // 已解析为上标等不同长度文本时按原子节点映射（起点/内部 -> 0，终点 -> raw_len），
-            // 杜绝多字节脚注 ID（如 `[^注1]`）被线性插值切在字符中间导致 panic。
+            // Align with `markdown_offset_map` (BUG-003): map 1:1 on UTF-8 char boundaries when source matches display text,
+            // and map atomically when resolved to a different length such as superscript (start/inside -> 0, end -> raw_len),
+            // preventing linear interpolation from slicing multibyte footnote IDs (e.g. non-ASCII `[^note1]`) mid-char and panicking.
             let (mapped_start, mapped_end) = if raw_len == display_len {
                 let s = floor_char(&raw, local_start);
                 let e = floor_char(&raw, local_end).max(s);

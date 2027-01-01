@@ -69,7 +69,7 @@ fn deduplicates_same_request_and_keeps_reverse_index_targets() {
         Some(ResourceEventKind::Completed)
     );
 
-    // 新目标命中同一键时直接复用缓存，不创建第二个任务。
+    // When a new target hits the same key, reuse the cache directly without creating a second task.
     let t3 = target(3, 0);
     assert_eq!(
         scheduler.bind_demand(demand(k.clone(), t3, 3, Some(3)), 6),
@@ -87,7 +87,7 @@ fn prioritizes_visible_rows_and_bounds_queue_and_concurrency() {
         ..ResourcePolicy::default()
     };
     let mut scheduler = scheduler_with(policy);
-    // 占住唯一并发槽位。
+    // Occupy the single concurrency slot.
     let running_key = key(ResourceKind::Image, "busy", "v1");
     scheduler.bind_demand(demand(running_key.clone(), target(9, 0), 0, Some(0)), 0);
     let first = scheduler.start_ready(0);
@@ -99,7 +99,7 @@ fn prioritizes_visible_rows_and_bounds_queue_and_concurrency() {
     scheduler.bind_demand(demand(offscreen.clone(), target(1, 0), 20, None), 1);
     scheduler.bind_demand(demand(visible_far.clone(), target(2, 0), 10, Some(5)), 1);
     scheduler.bind_demand(demand(visible_near.clone(), target(3, 0), 11, Some(2)), 1);
-    // 队列已满，新的离屏请求被拒绝且不会挤掉可视项。
+    // The queue is full; new off-screen requests are rejected and must not evict visible items.
     let extra = key(ResourceKind::Image, "extra", "v1");
     assert_eq!(
         scheduler.bind_demand(demand(extra.clone(), target(4, 0), 30, None), 1),
@@ -184,7 +184,7 @@ fn cancelled_offscreen_request_auto_retries_when_target_becomes_visible() {
     assert_eq!(scheduler.complete(&running, busy_token, "v1", 8, 1), Ok(()));
     assert_eq!(scheduler.start_ready(1).len(), 1);
 
-    // 离屏目标重新进入视口时，队列淘汰产生的取消不是用户取消，应自动重试该目标。
+    // When an off-screen target re-enters the viewport, a cancellation caused by queue eviction is not a user cancellation and the target should be retried automatically.
     assert_eq!(
         scheduler.bind_demand(demand(offscreen.clone(), offscreen_target, 20, Some(1)), 2),
         DemandOutcome::Queued { newly_queued: true }
@@ -256,7 +256,7 @@ fn failure_cancel_timeout_end_placeholders_and_retry_only_target() {
         })
     );
 
-    // 超时结束另一个占位并释放并发槽位。
+    // Timeout ends the other occupant and releases the concurrency slot.
     assert_eq!(scheduler.expire_timeouts(10), 1);
     let timed_out = scheduler
         .drain_events()
@@ -266,7 +266,7 @@ fn failure_cancel_timeout_end_placeholders_and_retry_only_target() {
     assert_eq!(timed_out.targets, vec![t2]);
     assert_eq!(scheduler.running_len(), 0);
 
-    // 重试只作用于 t1 的键；k2 保持超时失败，不会一起重新排队。
+    // Retry only affects t1's key; k2 stays timed-out-failed and is not re-queued along with it.
     assert!(scheduler.retry_target(t1, 11));
     assert!(scheduler.is_queued(&k1));
     assert!(!scheduler.is_queued(&k2));
@@ -309,7 +309,7 @@ fn enforces_cache_budget_lru_and_releases_offscreen_payloads() {
             scheduler.complete(&a, started[0].token, "v1", 60, 1),
             Ok(())
         );
-        // 触摸 a 使其比 b 新，然后完成 b 时淘汰旧的 a。
+        // Touch a so it is newer than b, then completing b evicts the older a.
         scheduler.bind_demand(demand(a.clone(), target(1, 0), 0, Some(0)), 2);
         assert_eq!(
             scheduler.complete(&b, started[1].token, "v1", 60, 3),
@@ -329,14 +329,14 @@ fn enforces_cache_budget_lru_and_releases_offscreen_payloads() {
     let (a, b) = setup(&mut scheduler);
     assert!(scheduler.visible_state(&a).is_none());
 
-    // 离屏预算：两个目标离开视口后释放未再绑定的缓存，通知淘汰事件。
+    // Off-screen budget: after both targets leave the viewport, release the no-longer-bound cache and notify the eviction event.
     scheduler.begin_frame();
     scheduler.finish_frame(4);
     assert!(scheduler.release_offscreen(5) >= 1);
     assert!(scheduler.visible_state(&b).is_none());
     assert_eq!(scheduler.resident_bytes(), 0);
 
-    // 可见目标绑定存在时，离屏释放不会淘汰可见键。
+    // While visible-target bindings exist, the off-screen release must not evict visible keys.
     scheduler.begin_frame();
     scheduler.bind_demand(demand(b.clone(), target(2, 0), 1, Some(1)), 6);
     let started = scheduler.start_ready(6);
@@ -362,8 +362,8 @@ fn external_payload_eviction_rebinds_without_stale_target_event() {
     );
     scheduler.drain_events();
 
-    // 共享管理器可能在其他窗口/预算压力下淘汰 payload；调度账本静默撤销后
-    // 同一帧的重新绑定应重新排队，而不是复用不存在的 Ready 缓存。
+    // The shared manager may evict the payload under other-window/budget pressure; after the scheduling ledger silently revokes,
+    // re-binding in the same frame should re-queue instead of reusing a nonexistent Ready cache.
     assert!(scheduler.invalidate_cached_key(&k));
     assert!(scheduler.drain_events().is_empty());
     assert_eq!(

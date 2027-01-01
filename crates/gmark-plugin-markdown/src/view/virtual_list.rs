@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! 2.2 `ListState` 虚拟列表状态与轻量行计划接线。
+//! 2.2 `ListState` Virtual list status and details of lightweight row planning.
 //!
-//! 设计约束：
-//! - 行计划只保存稳定块身份与轻量分组/切片元数据，实际 GPUI 元素仅在 `ListState` 渲染视口附近时创建；
-//! - 结构变化才重建 `ListState` 行，内容变化只对目标块所在行调用 `remeasure_items`，保留滚动锚点与未变行高度；
-//! - 旧 `ScrollHandle` 仅作为会话/测试兼容镜像，真实滚动、最大偏移与视口边界以 `ListState` 为准；
-//! - 聚焦块只给所在行挂一个 `FocusHandle`，让视口外输入/组合输入实体继续被渲染，避免全表扫描焦点。
+//! Design constraints:
+//! - The row plan only preserves the identity of stable blocks and lightweight grouping/slice metadata. The actual GPUI elements are created only near the `ListState` render viewport.
+//! - Only the structure changes require reconstruction at the `ListState` row. Content changes only affect the row where the target block is located, and `remeasure_items` is called for that row. The scrolling anchor points and the row heights that remain unchanged are preserved.
+//! - The old `ScrollHandle` is only used as a compatible image for sessions/tests. Real scrolling, maximum offset, and viewport boundaries shall be determined by `ListState`;
+//! - The focus block only assigns a `FocusHandle` to the row it belongs to, allowing input entities entered outside the viewport or combined inputs to continue being rendered. This prevents the need for a full table scan for focus.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -28,8 +28,10 @@ use super::virtual_rows::{
 };
 use viewport::{VirtualReadinessSnapshot, is_row_materialized};
 
-/// 判断新旧两行是否为同一有效表格切片：范围、总行数、段位置和源码行必须一致。
-/// 仅在已有映射可能把表格锚点配到错误切片时作为 O(1) 证据，不参与其他块类型决策。
+/// Determine whether the two rows, one old and one new, represent the same valid table slice: The
+/// range, total number of rows, segment position, and source code lines must be consistent. This
+/// check is performed as an O(1) guarantee only when there is a possibility that the table anchor
+/// will be assigned to the wrong slice. It does not affect decisions regarding other block types.
 fn table_slice_anchor_matches(old_row: &VirtualRow, new_row: &VirtualRow) -> bool {
     match (&old_row.body, &new_row.body) {
         (
@@ -55,7 +57,7 @@ fn table_slice_anchor_matches(old_row: &VirtualRow, new_row: &VirtualRow) -> boo
     }
 }
 
-/// 按稳定实体去重加入物化块；独立函数而非闭包，避免与表格切片收集同时借用输出集合。
+/// Deduplicate by using stable entities; use materialization blocks. Independent functions rather than closures, to avoid borrowing the output collection simultaneously with table slicing and collection operations.
 fn push_plain_block(
     entity: Entity<Block>,
     out: &mut Vec<VisibleBlock>,
@@ -66,8 +68,9 @@ fn push_plain_block(
     }
 }
 
-/// 收集表格实体及当前可见切片的单元格实体；不克隆整张表的运行时行表，
-/// 避免超大表格在每帧 J/K 同步中退化为全表遍历。
+/// Collect the table entities and the cell entities of the currently visible slices. Do not clone
+/// the entire table's runtime row tables to avoid large tables becoming full-table traversals
+/// during each frame's J/K synchronization.
 fn push_table_visible_cells(
     table: &Entity<Block>,
     cx: &gpui::App,
@@ -119,37 +122,38 @@ fn push_table_visible_cells(
     }
 }
 
-/// 折叠后可见块与实体索引缓存；仅在树结构/折叠/块种类脏时重建，渲染帧只借用快照。
+/// The block and entity indexes that are visible after folding are cached. They are only recreated when the tree structure, folds, or block types become dirty. The snapshot is only borrowed during rendering frames.
 pub(crate) struct VisibleRenderCache {
     pub(super) blocks: Vec<VisibleBlock>,
     pub(super) entities: Rc<HashMap<u64, Entity<Block>>>,
     pub(super) visible_order: Vec<u64>,
-    /// 虚拟模式全量逻辑行元数据；只保存轻量记录，不持有离屏实体或正文。
+    /// In virtual mode, all logical row metadata is preserved. Only lightweight records are stored; no physical or actual content is kept.
     pub(super) logical_metas: Option<Rc<Vec<RowBlockMeta>>>,
     pub(super) logical_block_count: usize,
 }
 
-/// 当前虚拟列表的行计划、滚动锚点与焦点保活状态。
+/// The row plan of the current virtual list, the scrolling anchor, and the focus are kept active.
 pub(crate) struct RenderedVirtualState {
     list_state: ListState,
     plan: Rc<VirtualRowPlan>,
-    /// 上一帧同步到兼容 `ScrollHandle` 的偏移，用于区分内部滚动与外部显式 `set_offset`。
+    /// The previous frame is synchronized to the offset of compatibility `ScrollHandle`, which is used to distinguish between internal scrolling and external explicit `set_offset`.
     last_synced_mirror_y: f32,
-    /// 外部像素偏移在 ListState 尚未测量前暂存，等首轮真实布局后再换算为滚动锚点。
+    /// The external pixel offset is temporarily stored before the ListState is measured. It will be converted into a scrolling anchor after the initial layout is completed.
     pending_mirror_target_y: Option<f32>,
     pending_mirror_attempts: u8,
-    /// 旧 `ScrollHandle` 外部写入或列表滚轮输入代次；阅读锚点据此在布局跳变帧中
-    /// 区分用户滚动与程序化行定位，保证用户滚动优先。
+    /// The old `ScrollHandle` is written externally or entered via the list scroll wheel. The
+    /// reading anchor determines whether the user is scrolling or navigating programmatically in
+    /// the layout transition frames, ensuring that user scrolling takes precedence.
     external_scroll_generation: Rc<Cell<u64>>,
-    /// 最近一次实际渲染的行（含视口上下有限缓冲区），供选择/命中测试过滤陈旧 bounds。
+    /// The last actual renderings, including the limited buffer zones above and below the viewport, are used for selection/match testing to filter out outdated bounds.
     rendered_rows: Rc<RefCell<HashSet<usize>>>,
-    /// 当前帧实际渲染的表格分块集合；用于清理上一帧遗留的行探针几何。
+    /// The set of table blocks that are actually rendered in the current frame; used to clean up the row probe geometries remaining from the previous frame.
     active_table_chunks: Rc<RefCell<HashMap<gpui::EntityId, HashSet<usize>>>>,
-    /// 上一帧已保留的表格几何集合；清理时只移除本视图已离屏的实体/分块。
+    /// The table geometry from the previous frame has been preserved. During cleanup, only those entities/blobs that have no longer been visible on the screen will be removed.
     retained_table_geometry: RefCell<HashMap<gpui::EntityId, HashSet<usize>>>,
-    /// 行级重测诊断计数；只统计实际调用 remeasure_items 的行数。
+    /// Row-level re-measurement diagnostic counts; only the number of rows where the remeasure_items function is actually called is counted.
     remeasure_row_requests: Rc<Cell<u64>>,
-    /// 虚拟化模式下用于按需 O(1) 判断行测量是否就绪的快照；`None` 表示非虚拟模式全部就绪。
+    /// In the virtualization mode, snapshots are used to determine whether the O(1) judgment row measurement is ready on demand. `None` indicates that everything is ready in the non-virtualized mode.
     virtual_readiness: Rc<RefCell<Option<VirtualReadinessSnapshot>>>,
     focused_row: Option<(usize, u64)>,
     pub(super) scrollbar_drag_offset: Option<f32>,
@@ -164,7 +168,7 @@ impl Default for RenderedVirtualState {
 }
 
 impl RenderedVirtualState {
-    /// 列表状态只初始化一次；行数由首次 `reconcile` 写入，避免初始占位行参与布局。
+    /// The list state is initialized only once; the number of rows is determined by the first `reconcile` write, to avoid the initial placeholder rows being included in the layout.
     pub(super) fn new() -> Self {
         let list_state = ListState::new(0, ListAlignment::Top, px(VIRTUAL_VIEWPORT_OVERDRAW_PX))
             .with_uniform_item_height(px(32.0));
@@ -174,9 +178,12 @@ impl RenderedVirtualState {
         let virtual_readiness: Rc<RefCell<Option<VirtualReadinessSnapshot>>> =
             Rc::new(RefCell::new(None));
         let readiness_for_list = Rc::clone(&virtual_readiness);
-        // 虚拟大文档下未物化的 overdraw 行只返回占位高度，标记为未就绪可防止 List 将其永久
-        // 锁死为 `Measured`，确保滚动至文末时真实高度能替换估算高度；按需查询避免每帧 O(N) 扫描，
-        // 且分组行要求全部子块已物化后才锁定高度。
+        // The overdrawn rows that are not yet materialized under the virtual large document only
+        // return a placeholder height. Marking them as not ready prevents the List from permanently
+        // locking them at `Measured`. This ensures that the actual height can be replaced with the
+        // estimated height when scrolling to the end of the document. Querying on demand avoids
+        // O(N) scanning per frame. Additionally, grouping rows requires all sub-blocks to be
+        // materialized before the height can be locked.
         list_state.set_item_measurement_readiness(move |row_index, cx| {
             let borrow = readiness_for_list.borrow();
             let Some(snapshot) = borrow.as_ref() else {
@@ -190,8 +197,10 @@ impl RenderedVirtualState {
         });
         let external_scroll_generation = Rc::new(Cell::new(0u64));
         let external_scroll_gen_for_handler = Rc::clone(&external_scroll_generation);
-        // `ListState::scroll_handler` 仅在真实滚轮/触控板滚动事件路径触发，递增代次以立即失效
-        // 阅读锚点恢复宽限帧，防止小幅用户滚动被程序化定位宽限吞掉。
+        // `ListState::scroll_handler` Only triggers when a real scroll event occurs on the mouse
+        // wheel/touchpad. The generation is incremented to ensure immediate invalidation. Read the
+        // anchor's recovery grace period to prevent minor user scrolling from being lost due to
+        // programmed positioning delays.
         list_state.set_scroll_handler(move |_event, _, _| {
             external_scroll_gen_for_handler
                 .set(external_scroll_gen_for_handler.get().wrapping_add(1));
@@ -223,12 +232,12 @@ impl RenderedVirtualState {
         self.plan.as_ref()
     }
 
-    /// 渲染闭包持有计划快照需要 `'static`；计划本身按结构变化替换，克隆引用而非整份行数据。
+    /// Rendering a closure that holds a planned snapshot requires `'static`; the plan itself is replaced according to structural changes. Only references are cloned, not the entire row of data.
     pub(super) fn plan_arc(&self) -> Rc<VirtualRowPlan> {
         Rc::clone(&self.plan)
     }
 
-    /// 每帧绘制前清空已渲染行集合，由列表 render_item 在真实绘制时回填。
+    /// Clear the rendered row collection before each frame rendering, and the list render_item will refill it during actual rendering.
     pub(super) fn begin_frame(&self) -> Rc<RefCell<HashSet<usize>>> {
         self.rendered_rows.borrow_mut().clear();
         Rc::clone(&self.rendered_rows)
@@ -240,8 +249,10 @@ impl RenderedVirtualState {
         Rc::clone(&self.active_table_chunks)
     }
 
-    /// 清理本视图上一轮已离屏的表格几何并重置本帧活跃集合；
-    /// 只保留/裁剪当前视图自己的实体键，避免多窗格共享表 UUID 时互相覆盖坐标。
+    /// Clean up the table geometries that have been removed from the current view during the
+    /// previous round, and reset the active collection for this frame. Only keep/clip the entity
+    /// keys that belong to the current view, to avoid overlapping coordinates when multiple panes
+    /// share the same table UUID.
     pub(super) fn prune_table_reading_metrics(&self, cx: &mut gpui::App) {
         let active = std::mem::take(&mut *self.active_table_chunks.borrow_mut());
         let mut retained = self.retained_table_geometry.borrow_mut();
@@ -270,9 +281,11 @@ impl RenderedVirtualState {
         self.focused_row
     }
 
-    /// 替换单行焦点句柄时保留滚动锚点内偏移：`ListState::splice_focusable` 在替换区间
-    /// 覆盖当前锚点行时会把 `offset_in_item` 归零；巨型表格整段是一个列表行，聚焦/跨格
-    /// 导航会因此直接跳回切片顶部。这里记住旧锚点，仅在拼接改写后恢复同一位置。
+    /// When replacing the focus handle of a single line, keep the offset within the scrolling
+    /// anchor: `ListState::splice_focusable` will be overwritten when covering the current anchor
+    /// row; in the case of a giant table, an entire section acts as a list row. Therefore,
+    /// focus/transparent navigation will directly return to the top of the slice. Remember the old
+    /// anchor here, and only restore the same position after the concatenation is rewritten.
     fn splice_row_focus_preserving_scroll(
         &self,
         range: Range<usize>,
@@ -285,7 +298,7 @@ impl RenderedVirtualState {
         }
     }
 
-    /// 只更新聚焦行焦点句柄，不触碰行计划与滚动锚点；用于光标在视口内移动而计划未变的情况。
+    /// Only the handle of the focused line is updated, without affecting the line plan or scroll anchors; this is used when the cursor moves within the viewport while the plan remains unchanged.
     pub(super) fn update_focused_row(
         &mut self,
         focused: Option<(usize, u64)>,
@@ -297,10 +310,14 @@ impl RenderedVirtualState {
         let old_row = self.focused_row.map(|(row, _)| row);
         let new_row = focused.map(|(row, _)| row);
         if old_row != new_row {
-            // 不把旧行 splice 成无尺寸句柄：`ListState::splice_focusable` 会把该行替换为
-            // 未测量且 size_hint 为空的项，跨切片后旧切片已离屏不会再重测，其高度会永久塌成 0，
-            // 导致内容总高/滚动上限失真并把目标行夹回错误位置。旧行保留的焦点句柄已失去焦点，
-            // 不会触发保活渲染；新行只替换一次即可。
+            // Do not convert the old row into a handle with no dimensions:
+            // `ListState::splice_focusable` will replace this row with an item that has no measured
+            // size and no sizehint. After slicing across, the old slice is no longer visible on the
+            // screen, and its height becomes permanently zero. This causes the total content
+            // height/scrolling limit to become distorted, and the target row may be clipped back to
+            // the wrong position. The handle of the old row that was previously focused on is lost,
+            // so it won't trigger any preservation rendering. The new row only needs to be replaced
+            // once.
             if let Some(new_row) = new_row
                 && new_row < self.list_state.item_count()
             {
@@ -310,31 +327,33 @@ impl RenderedVirtualState {
         } else if let Some(row) = new_row
             && row < self.list_state.item_count()
         {
-            // 同一表格切片内切换单元格时只替换一次句柄，避免先移除再加回导致重复重测锚点行。
+            // When switching between table cells within the same table slice, only the handle is replaced once to avoid duplicate testing of anchor rows caused by removing and reinserting the handle.
             let handle = focus_handle_for_row(row);
             self.splice_row_focus_preserving_scroll(row..row + 1, [handle]);
         }
         self.focused_row = focused;
     }
 
-    /// 视图自身已把真实 ListState 滚到目标偏移时登记镜像基线，避免兼容桥重复应用。
+    /// The view itself has already registered the mirror baseline when the actual ListState is rolled to the target offset, thereby avoiding duplicate applications by the compatibility bridge.
     pub(super) fn note_internal_scroll(&mut self, offset_y: f32) {
         self.last_synced_mirror_y = offset_y;
         self.pending_mirror_target_y = None;
         self.pending_mirror_attempts = 0;
     }
 
-    /// 显式用户操作或外部行跳转必须压过尚未完成的阅读锚点恢复和旧跳转。
+    /// Explicit user actions or external row jumps must override the unfinished reading anchor restoration and previous jumps.
     pub(super) fn note_user_scroll(&self) {
         self.external_scroll_generation
             .set(self.external_scroll_generation.get().wrapping_add(1));
     }
 
-    /// 同步兼容滚动句柄并识别外部显式滚动请求。
+    /// Synchronize compatibility with scroll handles and recognize external explicit scrolling requests.
     ///
-    /// `ScrollHandle::set_offset` 仍被会话恢复、脚注跳转和旧集成测试直接调用；
-    /// ListState 首次布局前高度未测量，先保留目标像素，待真实视口就绪后再换算为滚动锚点，
-    /// 避免未测量项高度为 0 时把目标偏移误夹到错误位置。
+    /// `ScrollHandle::set_offset` is still called by the session, footnote jumps, and old
+    /// integration tests directly. The height of ListState before the first layout is not measured.
+    /// First, the target pixels are retained. Once the actual viewport is ready, they can be
+    /// converted into scrolling anchors. This prevents the target offset from being incorrectly
+    /// placed when the unmeasured items have a height of 0.
     pub(super) fn sync_scroll_mirror(&mut self, mirror: &ScrollHandle) {
         let actual = self.list_state.scroll_px_offset_for_scrollbar().y;
         let actual_y = f32::from(actual);
@@ -402,7 +421,7 @@ impl RenderedVirtualState {
         }
     }
 
-    /// 滚动到指定行顶部；行不存在时由 `ListState` 钳制到末尾。
+    /// Scroll to the top of the specified row. If the row does not exist, it will be clamped at the end by `ListState`.
     pub(super) fn scroll_to_row(&self, row_index: usize) {
         self.list_state.scroll_to(ListOffset {
             item_ix: row_index,
@@ -410,7 +429,7 @@ impl RenderedVirtualState {
         });
     }
 
-    /// 最小幅度揭示目标行；若目标为末行且未完整位于底部留白之上，则走末尾锚点以完整暴露底部留白。
+    /// Reveal the target row with the smallest amplitude. If the target is the last row and does not completely fit within the bottom margin, then use the end anchor point to fully expose the bottom margin.
     pub(super) fn reveal_row(&self, row_index: usize, bottom_pad: f32) {
         let count = self.list_state.item_count();
         if count == 0 {
@@ -431,18 +450,18 @@ impl RenderedVirtualState {
         }
     }
 
-    /// 判断渲染列是否已滚至文档最底部（保留 2px 浮点收敛容差）。
+    /// Determine whether the render column has rolled to the bottom of the document (with a 2px floating tolerance).
     pub(super) fn is_at_bottom(&self) -> bool {
         let max_scroll = self.max_scroll_offset_y();
         max_scroll > 0.5 && (-self.scroll_offset_y()) >= max_scroll - 2.0
     }
 
-    /// 外部镜像滚动代次，供阅读锚点识别用户在待恢复期间主动滚动。
+    /// External image scrolling generation, used to identify users' active scrolling during the pending recovery period through anchor recognition.
     pub(super) fn external_scroll_generation(&self) -> u64 {
         self.external_scroll_generation.get()
     }
 
-    /// 只重测指定行；表格单元格输入只触发所在视觉行的单片重测，不扫描整张表切片。
+    /// Only the specified rows are rechecked; input in the table cells only triggers a single recheck for the corresponding visual row, without scanning the entire table slice.
     pub(super) fn remeasure_row(&self, row_index: usize) {
         if row_index < self.list_state.item_count() {
             self.list_state.remeasure_items(row_index..row_index + 1);
@@ -455,7 +474,7 @@ impl RenderedVirtualState {
         self.remeasure_row_requests.get()
     }
 
-    /// 按连续区间批量重测虚拟行，减少大表多个相邻切片对 `ListState` 的重复调用。
+    /// Re-test virtual rows in batches based on continuous intervals, thereby reducing redundant calls to `ListState` for multiple adjacent slices of large tables.
     pub(super) fn remeasure_rows(&self, row_indices: &[usize]) {
         if row_indices.is_empty() {
             return;
@@ -492,13 +511,15 @@ impl RenderedVirtualState {
         );
     }
 
-    /// 只重测某稳定块涉及的行；局部变化不重置整个列表。
+    /// Only the rows related to a specific stable block are rechecked; local changes do not reset the entire list.
     pub(super) fn remeasure_entity(&self, entity_id: u64) {
         self.remeasure_rows(self.plan.row_indices_for_entity(entity_id));
     }
 
-    /// 字体、缩放或宽度预算变化时一次性重测全部行；调用 `ListState::remeasure()` 按比例保留
-    /// 滚动锚点，避免字体或行高变化造成视口跳变；宽度变化另有 ListState 自身失效保护。
+    /// When there are changes in font, scaling, or width budgets, re-test all rows at once. Call
+    /// `ListState::remeasure()` to retain the scroll anchor proportionally, so as to avoid visual
+    /// jumps caused by changes in font or row height. There is also an independent protection
+    /// mechanism in the ListState for handling width changes.
     pub(super) fn remeasure_all(&self) {
         let count = self.list_state.item_count();
         if count > 0 {
@@ -511,7 +532,7 @@ impl RenderedVirtualState {
         }
     }
 
-    /// 用新计划原子更新列表；仅结构变化才重建行，并尽可能保持原滚动锚点与聚焦行。
+    /// Update the list using the new plan atoms; only rows will be recreated if there are structural changes, and try to maintain the original scrolling anchor points and focused rows as much as possible.
     pub(super) fn reconcile(
         &mut self,
         plan: VirtualRowPlan,
@@ -547,7 +568,7 @@ impl RenderedVirtualState {
                     .bounds_for_item(top.item_ix)
                     .map(|bounds| f32::from(bounds.size.height))
             });
-            // 先清掉旧的聚焦行句柄；结构变化后再按新行号重新挂载，避免重复 track 旧实体。
+            // First, clear the old focus handle; after the structure changes, re-mount with new line numbers to avoid repeatedly tracking the old entities.
             if let Some((old_focused_row, _)) = self.focused_row
                 && old_focused_row < old_count
             {
@@ -597,8 +618,10 @@ impl RenderedVirtualState {
                             f32::from(old_scroll_top.offset_in_item),
                         )
                     });
-                // 已有映射优先；仅当旧锚点本行是表格切片且映射结果不是同一有效切片时，
-                // 才用旧序号新行做一次 O(1) 复核，防止表格切片段内偏移落到后续切片。
+                // Priority is given to existing mappings. Only when the old anchor point is part of
+                // a table slice and the mapping result is not the same valid slice, will an O(1)
+                // review be performed on the new row with the old serial number to prevent offsets
+                // within the table slice from affecting subsequent slices.
                 if let Some(old_row) = old_plan.rows().get(old_scroll_top.item_ix) {
                     let target_matches = self
                         .plan
@@ -620,7 +643,7 @@ impl RenderedVirtualState {
                     offset_in_item: px(remapped.1.max(0.0)),
                 });
             }
-            // 聚焦行若不在替换区间，拼接时其旧 item 已被清空；重新只给新行挂一个句柄。
+            // If the focused row is not within the replacement range, the old item will be cleared during concatenation; only a new handle will be assigned to the new row.
             if let Some((focused_row, _)) = focused
                 && focused_row < self.list_state.item_count()
                 && !(prefix..prefix + new_mid_len).contains(&focused_row)
@@ -634,7 +657,7 @@ impl RenderedVirtualState {
             return;
         }
 
-        // 行身份不变但某行内容/切片元数据变化：只重测该行，保留其余行高度与滚动锚点。
+        // The row identity remains unchanged, but the content/metadata of a certain row changes: Only this row needs to be rechecked. Keep the row heights and scroll anchors of the remaining rows unchanged.
         for (row_index, (old_row, new_row)) in old_plan
             .rows()
             .iter()

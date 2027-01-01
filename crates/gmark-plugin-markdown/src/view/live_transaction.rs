@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! Live 块树提交编排：普通输入走根块范围事务，结构变化走分组替换，失败进入待恢复输入。
+//! Live block tree commit orchestration: normal input goes through root-block range transactions, structural changes go through grouped replacement, failures enter pending-recovery input.
 //!
-//! 视图只序列化受影响的顶层根块；根块源码范围与修订号来自完整投影安装的基线。
-//! 旧修订或无法证明归属时不改写权威正文，保留可见树与待恢复载荷，直到重试成功或
-//! 复制备份回读一致后才恢复权威投影。
+//! Views only serialize affected top-level root blocks; root block source ranges and revision numbers come from the baseline of the complete projection installation.
+//! Stale revisions or unprovable ownership never rewrite the authoritative body; the visible tree and pending payload are preserved until retry succeeds or
+//! the copy-backup readback verifies consistent, after which the authoritative projection is restored.
 
 use std::ops::Range;
 
@@ -26,7 +26,7 @@ use crate::tree::live_range::{
 use super::context_menu::clipboard_paste::PastedImageFile;
 use super::{MarkdownView, MarkdownViewEvent};
 
-/// 旧修订内容提交时把基线范围沿连续 mutation 链映射到当前快照读取原文。
+/// When committing content on a stale revision, map the baseline range along the continuous mutation chain to the current snapshot to read the original text.
 struct RelocatedLiveSource<'a> {
     snapshot: &'a ResidentDocumentSnapshot,
     chain: &'a [DocumentMutationMap],
@@ -41,46 +41,46 @@ impl LiveSourceText for RelocatedLiveSource<'_> {
     }
 }
 
-/// 单个视图尚未进入权威正文的待恢复输入。
+/// Pending-recovery input of a single view that has not yet entered the authoritative body.
 pub(crate) struct PendingLiveRecovery {
     pub base_revision: u64,
     pub reason: String,
     pub edits: Vec<LiveEditPlan>,
     pub visible_markdown: String,
-    /// 本次图片粘贴提交失败后由待恢复状态代持的新建文件守卫；重试成功保留引用，
-    /// 取消或复制恢复时按权威正文/备份文本的实际引用或指纹边界安全清理。
+    /// Guard for newly created files held by the pending-recovery state after this image paste commit fails; successful retry keeps references,
+    /// cancellation or copy recovery cleans up safely within the boundaries of actual references or fingerprints in the authoritative body/backup text.
     pub owned_images: Vec<PastedImageFile>,
 }
 
 impl PendingLiveRecovery {
-    /// 提交成功后可见树已成为权威正文，资源引用应保留，因此解除全部图片清理守卫。
+    /// After a successful commit the visible tree has become the authoritative body, so asset references must be kept: disarm all image cleanup guards.
     fn release_owned_images(&mut self) {
         for file in &mut self.owned_images {
             file.disarm();
         }
     }
 
-    /// 仅解除仍被给定文本引用的图片守卫；未引用者保持 armed，由 Drop 在确认
-    /// “本任务新建且字节未变”后删除，避免误删备份链接或用户修改的文件。
+    /// Only disarm image guards still referenced by the given text; unreferenced ones stay armed and are deleted by Drop after confirming
+    /// "created by this task with unchanged bytes", avoiding deleting backup links or user-modified files.
     fn retain_referenced_images(&mut self, text: &str) {
         for file in &mut self.owned_images {
             file.retain_if_referenced_by(text);
         }
     }
 
-    /// 整树回退重试前暂存图片守卫，避免清空待恢复字段时过早清理仍可能提交的文件。
+    /// Stash image guards before the whole-tree fallback retry, avoiding premature cleanup of files that may still be committed when clearing pending-recovery fields.
     fn take_owned_images(&mut self) -> Vec<PastedImageFile> {
         std::mem::take(&mut self.owned_images)
     }
 
-    /// 整树回退重试再次失败时把原图片守卫挂回新的待恢复输入。
+    /// When the whole-tree fallback retry fails again, reattach the original image guards to the new pending-recovery input.
     fn restore_owned_images(&mut self, images: Vec<PastedImageFile>) {
         self.owned_images = images;
     }
 }
 
 impl MarkdownView {
-    /// 返回当前视图是否存在尚未提交或备份的 Live 待恢复输入。
+    /// Return whether the current view has Live pending-recovery input not yet committed or backed up.
     #[must_use]
     pub fn has_pending_recovery_input(&self) -> bool {
         self.pending_live_recovery.is_some()
@@ -90,7 +90,7 @@ impl MarkdownView {
                 .view_is_pending(self.document.view_id())
     }
 
-    /// 返回待恢复原因（共享文档范围内任意视图待恢复时同样可见）。
+    /// Return the pending-recovery reason (also visible when any view within the shared document scope has pending recovery).
     #[must_use]
     pub fn pending_recovery_error(&self) -> Option<String> {
         self.pending_live_recovery
@@ -104,10 +104,10 @@ impl MarkdownView {
             .or_else(|| self.document.live_recovery.any_reason())
     }
 
-    /// 生成恢复复制载荷：权威全文在前，未提交的可见 Live 内容与待应用编辑在后。
+    /// Generate the recovery copy payload: authoritative full text first, uncommitted visible Live content and pending edits after.
     ///
-    /// 先完整保留权威正文，避免用户只拿到局部片段而无法人工核对；载荷只用于剪贴板备份，
-    /// 不写回共享历史，也不作为派生投影的输入。
+    /// Preserve the authoritative body in full first, avoiding users receiving only partial fragments they cannot manually reconcile; the payload is only used for clipboard backup,
+    /// is never written back to shared history, and never serves as input for derived projections.
     #[must_use]
     pub fn pending_recovery_backup_text(&self) -> Option<String> {
         let pending = self.pending_live_recovery.as_ref()?;
@@ -133,10 +133,10 @@ impl MarkdownView {
         ))
     }
 
-    /// 同一动作内复制备份到剪贴板并回读校验；只有回读一致才清理待恢复状态并恢复权威投影。
+    /// Copy the backup to clipboard and verify by readback in the same action; only a consistent readback clears pending-recovery state and restores the authoritative projection.
     ///
-    /// 回读失败时保留待恢复状态，避免用户失去尚未进入共享历史的文字；清理成功后按当前
-    /// 权威正文重新安排恢复日志写入，避免待恢复期间被取消防抖的既有脏编辑漏写日志。
+    /// On readback failure keep the pending-recovery state, avoiding users losing text not yet in shared history; after successful cleanup, reschedule recovery log writes
+    /// against the current authoritative body, avoiding missing log entries for existing dirty edits whose debounce was cancelled during pending recovery.
     pub fn backup_pending_recovery_to_clipboard(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(backup) = self.pending_recovery_backup_text() else {
             return false;
@@ -159,21 +159,21 @@ impl MarkdownView {
         self.rebuild_projection_from_document(cx);
         self.refresh_footnote_registry(cx);
         self.sync_derived_after_tree_ready(cx);
-        // 备份恢复的是权威投影而不是待恢复可见内容；调度会按当前 dirty/discarded 状态
-        // 决定重新写日志、清理干净日志或直接忽略已丢弃文档，不复活已清理内容。
+        // Backup restores the authoritative projection rather than the pending visible content; scheduling decides by current dirty/discarded state
+        // whether to rewrite logs, clean up stale logs, or ignore already-discarded documents, never resurrecting cleaned content.
         self.schedule_recovery_persist(cx);
         self.bump_accessibility_revision();
         cx.notify();
         true
     }
 
-    /// 兼容入口：与 [`Self::backup_pending_recovery_to_clipboard`] 相同的复制备份语义。
+    /// Compatibility entry: same copy-backup semantics as [`Self::backup_pending_recovery_to_clipboard`].
     pub fn copy_pending_recovery_backup(&mut self, cx: &mut Context<Self>) -> bool {
         self.backup_pending_recovery_to_clipboard(cx)
     }
 
-    /// 重试尚未提交的 Live 载荷；只有当前快照可验证或可唯一重定位时才写入权威正文与历史。
-    /// 成功清除待恢复状态后，若整树提交未产生新修订而权威正文仍脏，也要重新调度恢复日志。
+    /// Retry the uncommitted Live payload; writes to the authoritative body and history only when the current snapshot is verifiable or uniquely relocatable.
+    /// After successfully clearing pending-recovery state, if the whole-tree commit produced no new revision yet the authoritative body is still dirty, recovery logging must also be rescheduled.
     pub fn retry_pending_recovery_commit(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(pending) = self.pending_live_recovery.as_ref() else {
             return false;
@@ -190,7 +190,7 @@ impl MarkdownView {
                 .as_mut()
                 .map(PendingLiveRecovery::take_owned_images)
                 .unwrap_or_default();
-            // 先清空待恢复字段让整树回退可以重建并提交；图片守卫暂存本地，失败时挂回。
+            // Clear pending-recovery fields first so the whole-tree fallback can rebuild and commit; image guards are stashed locally and reattached on failure.
             self.reset_pending_live_recovery_state();
             self.commit_live_tree_change(cx);
             if let Some(pending) = self.pending_live_recovery.as_mut() {
@@ -201,8 +201,8 @@ impl MarkdownView {
                 file.disarm();
             }
             if self.document.revision() == revision_before_commit {
-                // 整树提交没有产生实际差异时不会走提交收尾；若权威正文仍为脏，
-                // 必须在此重新安排恢复日志，避免清除待恢复状态时漏写既有权威编辑。
+                // A whole-tree commit producing no actual diff does not go through commit finalization; if the authoritative body is still dirty,
+                // recovery logging must be rescheduled here, avoiding missing log entries for existing authoritative edits when clearing pending-recovery state.
                 self.schedule_recovery_persist(cx);
             }
             return true;
@@ -221,7 +221,7 @@ impl MarkdownView {
         }
     }
 
-    /// 将当前块树变更提交到共享文档；普通内容编辑只处理受影响的根块范围。
+    /// Commit current block tree changes to the shared document; normal content edits only handle the affected root block range.
     pub(super) fn commit_live_tree_change(&mut self, cx: &mut Context<Self>) {
         if self.is_read_only() {
             return;
@@ -238,8 +238,8 @@ impl MarkdownView {
         }
         let metadata_dirty = self.tree.metadata_rebuilt_since_binding();
         if self.tree.is_virtual() && metadata_dirty {
-            // 结构命令改变了虚拟窗口根序列；在接入方按最新投影重构完整根序前冻结提交，
-            // 用权威全文 + 当前窗口可恢复内容进入待恢复门禁，绝不拿局部窗口覆盖正文。
+            // Structural commands changed the virtual window root sequence; freeze commits until the integrating side reconstructs the full root order from the latest projection,
+            // entering the pending-recovery gate with authoritative full text + current window recoverable content, never overwriting the body with a partial window.
             let reason = "virtual structural live edit requires rematerialized root window";
             self.cancel_projection_tasks();
             let visible_markdown =
@@ -262,7 +262,7 @@ impl MarkdownView {
             return;
         }
         let identities_match = if self.tree.is_virtual() {
-            // 虚拟模式只物化窗口实体，逻辑根身份由轻量绑定维护；普通编辑直接走活动根范围事务。
+            // Virtual mode only materializes window entities, and logical root identity is maintained by lightweight bindings; normal edits go directly through the active root range transaction.
             !metadata_dirty && baseline_len == root_count
         } else if !metadata_dirty && baseline_len == root_count {
             true
@@ -282,8 +282,8 @@ impl MarkdownView {
         }
     }
 
-    /// 虚拟模式局部结构事务：只把目标逻辑根区间替换为局部实体序列化结果写回权威快照，
-    /// 随后用增量投影重建有限窗口，避免为回车/合并/多行粘贴升级整棵实体树。
+    /// Virtual-mode partial structural transaction: only replace the target logical root range in the authoritative snapshot with the serialized result of local entities,
+    /// then rebuild the bounded window with incremental projection, avoiding upgrading the whole entity tree for Enter/merge/multi-line paste.
     pub(super) fn commit_virtual_local_root_replacement(
         &mut self,
         old_ordinals: Range<usize>,
@@ -418,13 +418,13 @@ impl MarkdownView {
 }
 
 impl MarkdownView {
-    /// 根身份序列未变时只刷新并序列化活动根块；不克隆基线列表也不扫描全部根文本。
-    /// 待恢复期间若规划为空则放弃载荷，但仍为已有权威脏编辑保留恢复日志调度。
+    /// When the root identity sequence is unchanged, only refresh and serialize the active root block; neither clones the baseline list nor scans all root text.
+    /// During pending recovery, if the plan is empty the payload is abandoned, but recovery log scheduling is still preserved for existing authoritative dirty edits.
     fn commit_selected_root_changes(&mut self, base_revision: u64, cx: &mut Context<Self>) {
         let pending = self.pending_live_recovery.is_some();
         let mut indices = Vec::new();
         if pending {
-            // 已处于待恢复状态时以完整可见树为准刷新确认载荷，恢复路径允许全根扫描。
+            // When already in pending-recovery state, refresh the confirmed payload against the complete visible tree; recovery paths may scan all roots.
             indices.extend(0..self.tree.root_count());
         } else if let Some(index) = self.active_root_index(cx) {
             indices.push(index);
@@ -503,8 +503,8 @@ impl MarkdownView {
                 return;
             }
         };
-        // 结构命令可能不更新 active_block_id；只在元数据重建或表格单元数变化时，
-        // 用 O(1) 元数据指纹筛选候选根块，普通输入不扫描全部根文本。
+        // Structural commands may not update active_block_id; candidate root blocks are filtered with an O(1) metadata fingerprint
+        // only when metadata is rebuilt or table cell counts change; normal input never scans all root text.
         if edits.is_empty() && self.pending_live_recovery.is_none() {
             let metadata_probe = self.tree.metadata_rebuilt_since_binding()
                 || self.table_cells.len() != self.live_observed_table_cell_count;
@@ -561,8 +561,8 @@ impl MarkdownView {
         if edits.is_empty() {
             if pending {
                 self.clear_pending_live_recovery_after_abandon();
-                // 无差异载荷被放弃后，已有权威脏编辑仍须回到恢复日志调度，
-                // 否则清除待恢复门禁会同时取消防抖任务而漏写日志。
+                // After a diffless payload is abandoned, existing authoritative dirty edits must still return to recovery log scheduling,
+                // otherwise clearing the pending-recovery gate also cancels the debounce task and misses log writes.
                 self.schedule_recovery_persist(cx);
                 cx.notify();
             }
@@ -573,8 +573,8 @@ impl MarkdownView {
                 let relocated = revision.0 != base_revision.saturating_add(1);
                 self.clear_pending_live_recovery_fields();
                 if relocated {
-                    // 旧修订重定位成功后权威正文可能包含兄弟视图的其他编辑，必须重建投影校正
-                    // 所有根块归属，不能继续沿用旧基线平移后的范围。
+                    // After successful stale-revision relocation, the authoritative body may contain other edits from sibling views, so the projection must be rebuilt to correct
+                    // ownership of all root blocks; the shifted ranges of the old baseline must not be reused.
                     self.finish_live_commit_rebuilt(revision.0, cx);
                 } else {
                     if !self
@@ -593,8 +593,8 @@ impl MarkdownView {
         }
     }
 
-    /// 根身份序列变化时只为本地区间构造合成快照规划编辑；未变根块不克隆、不序列化，
-    /// 提交成功后原位替换绑定并用总字节偏移平移后续范围。
+    /// When the root identity sequence changed, only build a synthetic snapshot plan edit for the local range; unchanged root blocks are neither cloned nor serialized,
+    /// and after successful commit bindings are replaced in place while subsequent ranges are shifted by the total byte offset.
     fn commit_structural_root_changes(&mut self, base_revision: u64, cx: &mut Context<Self>) {
         let Some(snapshot) = self.document.resident_snapshot() else {
             self.enter_pending_live_recovery(
@@ -651,8 +651,8 @@ impl MarkdownView {
         let mut new_end = new_len - suffix;
         let mut left_update: Option<LiveRootUpdate> = None;
         let mut right_update: Option<LiveRootUpdate> = None;
-        // 邻接根可能随结构操作改内容（如回车拆分/退格合并），将其纳入局部区间，
-        // 两侧保持真正未变锚点，保证分隔符编辑只落在极小区间。
+        // Adjacent roots may change content with structural operations (e.g., Enter splitting/Backspace merging); include them in the local range,
+        // keeping genuinely unchanged anchors on both sides so separator edits only land within the minimal range.
         while old_start > 0 && new_start > 0 {
             let update = DocumentTree::live_root_update_for_entity(&new_roots[new_start - 1], cx);
             let old = self.tree.live_root_bindings().get(old_start - 1);
@@ -745,7 +745,7 @@ impl MarkdownView {
             };
             synthetic_updates.push(update);
         }
-        // 仅为局部区间生成规划；若锚点区间以外有根块变化则保守回退完整规划。
+        // Only generate the plan for the local range; if root blocks outside the anchor range changed, conservatively fall back to a full plan.
         let Some(mut plan) =
             plan_structural_edits(&old_slice, &synthetic_baseline, &synthetic_updates)
         else {
@@ -828,7 +828,7 @@ impl MarkdownView {
         }
     }
 
-    /// 源码归属缺失或结构无法规划时回退整树最小差分；失败同样进入待恢复门禁，绝不丢字。
+    /// When source ownership is missing or the structure cannot be planned, fall back to whole-tree minimal diff; failures likewise enter the pending-recovery gate, never losing characters.
     fn commit_live_tree_full_fallback(&mut self, cx: &mut Context<Self>) {
         if self.pending_live_recovery.is_some() {
             let visible_markdown = self.tree.markdown_text(cx);
@@ -844,8 +844,8 @@ impl MarkdownView {
         match self.document.commit_minimal_text_change(&serialized) {
             Ok(Some((revision, _))) => {
                 self.clear_pending_live_recovery_fields();
-                // 完整回退后同步安装新投影与源码绑定，避免下一次普通输入再次落入整树回退；
-                // 保留旧基线供对齐复用实体，仅在新绑定安装失败时保守清空。
+                // After a full fallback, synchronously install the new projection and source bindings, avoiding the next normal input falling into whole-tree fallback again;
+                // the old baseline is kept for alignment-based entity reuse, and is only conservatively cleared when the new binding installation fails.
                 self.rebuild_projection_from_document_synchronously(cx);
                 if self.tree.live_baseline_revision() != Some(revision.0) {
                     self.tree.clear_live_root_bindings();
@@ -859,8 +859,8 @@ impl MarkdownView {
         }
     }
 
-    /// 权威正文可能含其它视图编辑时同步重建投影与根块归属，避免留下新的分帧待办
-    /// 让连续输入继续落到旧树基线而进入待恢复；随后仍走统一提交收尾。
+    /// When the authoritative body may contain other-view edits, synchronously rebuild the projection and root block ownership, avoiding leaving a new frame-batch pending task
+    /// that keeps continuous input landing on the old tree baseline and entering pending recovery; unified commit finalization still follows.
     fn finish_live_commit_rebuilt(&mut self, revision: u64, cx: &mut Context<Self>) {
         self.last_observed_revision = revision;
         self.live_observed_table_cell_count = self.table_cells.len();
@@ -877,7 +877,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 成功提交后的统一收尾：选区/查找/恢复/事件与无障碍修订保持既有契约。
+    /// Unified finalization after successful commits: selection/find/recovery/events and accessibility revision keep existing contracts.
     fn finish_live_commit_success(&mut self, revision: u64, cx: &mut Context<Self>) {
         self.last_observed_revision = revision;
         self.live_observed_table_cell_count = self.table_cells.len();
@@ -896,7 +896,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 记录待恢复输入并登记到共享文档门禁；保留最新可见树供复制与重试。
+    /// Record pending-recovery input and register it in the shared document gate; the latest visible tree is preserved for copying and retry.
     fn enter_pending_live_recovery(
         &mut self,
         base_revision: u64,
@@ -939,8 +939,8 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 待恢复图片提交失败后把守卫移交给当前待恢复状态代持；若未进入待恢复则保守保留
-    /// 文件，避免破坏仍留在可见树中的图片引用。
+    /// After a pending-recovery image commit fails, hand the guard over to the current pending-recovery state; if pending recovery is not entered, conservatively keep the
+    /// file, avoiding breaking image references still present in the visible tree.
     pub(super) fn retain_pending_recovery_image(&mut self, mut file: PastedImageFile) {
         if let Some(pending) = self.pending_live_recovery.as_mut() {
             pending.owned_images.push(file);
@@ -949,9 +949,9 @@ impl MarkdownView {
         }
     }
 
-    /// 复制备份已回读一致时清理待恢复状态：仍被备份文本（包含权威全文、可见全文与
-    /// 待应用编辑）引用的新建图片保留，确保用户之后粘贴备份时图片链接仍有效；
-    /// 未引用者保持 armed，随状态释放按新建且字节未变的指纹边界清理。
+    /// When the copy backup readback verifies consistent, clear pending-recovery state: newly created images still referenced by the backup text (including authoritative full text,
+    /// visible full text, and pending edits) are kept, ensuring image links remain valid when the user pastes the backup later;
+    /// unreferenced ones stay armed and are cleaned up on state release within the fingerprint boundary of task-created, byte-unchanged files.
     fn clear_pending_live_recovery_after_backup(&mut self, backup: &str) {
         if let Some(pending) = self.pending_live_recovery.as_mut() {
             pending.retain_referenced_images(backup);
@@ -959,8 +959,8 @@ impl MarkdownView {
         self.reset_pending_live_recovery_state();
     }
 
-    /// 视图关闭或待恢复载荷被放弃时清理：仅保留权威正文仍引用的新建图片，
-    /// 其余交给守卫按任务新建、字节未变边界自动删除，不触碰用户文件或有效引用。
+    /// Cleanup when the view closes or the pending-recovery payload is abandoned: only keep newly created images still referenced by the authoritative body,
+    /// handing the rest to guards for automatic deletion within the task-created, byte-unchanged boundary, never touching user files or valid references.
     pub(super) fn clear_pending_live_recovery_after_abandon(&mut self) {
         let has_owned_images = self
             .pending_live_recovery
@@ -988,7 +988,7 @@ impl MarkdownView {
         self.error = None;
     }
 
-    /// 原子捕获当前常驻正文快照文本与 revision，供整树命令提交前校验基础修订。
+    /// Atomically capture the current resident body snapshot text and revision, used to validate the base revision before whole-tree command commits.
     pub(super) fn text_snapshot_with_revision(&self) -> Option<(String, u64)> {
         let snapshot = self.document.resident_snapshot()?;
         let revision = snapshot.revision().get();

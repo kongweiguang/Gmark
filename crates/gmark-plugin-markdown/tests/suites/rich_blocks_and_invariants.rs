@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! 富文本块关键不变量测试：标题左侧 gutter 对齐、Live 公式二维+源码双编辑、
-//! 选中浮动栏 `gmark-ui::TextInput` 链接编辑与安全 HTML 渲染/降级回退。
+//! Key invariant tests for rich text blocks: heading left-gutter alignment, Live formula 2D + source dual editing,
+//! selection floating-bar `gmark-ui::TextInput` link editing, and safe HTML rendering/degraded fallback.
 
 use std::sync::{
     Arc,
@@ -44,7 +44,7 @@ fn init_markdown_test_globals(cx: &mut App) {
     cx.set_global(SharedRenderAssetManager::default());
 }
 
-/// 标题折叠控件必须占用内容列左侧 gutter，不参与标题宽度计算、不改变标题/正文对齐锚点、不另占文档行。
+/// The heading collapse control must occupy the gutter left of the content column, must not participate in heading width calculation, must not change the heading/body alignment anchor, and must not occupy a document line of its own.
 #[gpui::test]
 async fn heading_fold_control_stays_in_left_gutter_and_preserves_alignment(
     cx: &mut TestAppContext,
@@ -91,14 +91,14 @@ async fn heading_fold_control_stays_in_left_gutter_and_preserves_alignment(
         (heading_bounds.left(), paragraph_bounds.left())
     });
 
-    // 1) 折叠控件严格落在标题左侧 gutter，不侵占标题宽度。
+    // 1) The collapse control sits strictly in the heading's left gutter and does not encroach on heading width.
     assert!(
         slot_with_fold.right() <= title_with_fold.left(),
         "fold slot right ({:?}) must stay left of title ({:?})",
         slot_with_fold.right(),
         title_with_fold.left()
     );
-    // 2) 折叠控件与标题处于同一行区间，不另占文档行。
+    // 2) The collapse control shares the same line range as the heading and does not occupy a document line of its own.
     assert!(
         slot_with_fold.top() >= title_with_fold.top() - px(1.0)
             && slot_with_fold.bottom() <= title_with_fold.bottom() + px(1.0),
@@ -108,7 +108,7 @@ async fn heading_fold_control_stays_in_left_gutter_and_preserves_alignment(
         title_with_fold.top(),
         title_with_fold.bottom()
     );
-    // 3) 标题文本与正文左对齐锚点完全一致。
+    // 3) The heading text and the body share exactly the same left alignment anchor.
     assert!(
         (f32::from(heading_text_left) - f32::from(paragraph_text_left)).abs() < 0.5,
         "heading left ({:?}) must align with paragraph left ({:?})",
@@ -116,7 +116,7 @@ async fn heading_fold_control_stays_in_left_gutter_and_preserves_alignment(
         paragraph_text_left
     );
 
-    // 移除折叠控件后，标题左锚点与宽度不得发生漂移。
+    // After removing the collapse control, the heading left anchor and width must not drift.
     heading.update(vcx, |block, cx| {
         block.presentation_fold_key = None;
         cx.notify();
@@ -139,7 +139,7 @@ async fn heading_fold_control_stays_in_left_gutter_and_preserves_alignment(
     );
 }
 
-/// Live 公式编辑必须同时保留位于公式浮动面板内的二维图形输入与 LaTeX 源码输入，并保持双向同步。
+/// Live formula editing must keep both the 2D graphical input and the LaTeX source input inside the formula floating panel, bidirectionally synchronized.
 #[gpui::test]
 async fn live_math_editor_keeps_2d_structure_and_latex_source_inputs_together(
     cx: &mut TestAppContext,
@@ -186,7 +186,7 @@ async fn live_math_editor_keeps_2d_structure_and_latex_source_inputs_together(
         "\\frac{a}{b}"
     );
 
-    // 1) 通过 LaTeX 源码输入框编辑，块源码保持 `$$...$$` 边界并同步更新。
+    // 1) Editing through the LaTeX source input keeps the block source within `$$...$$` boundaries and updates it in sync.
     math_block.update(vcx, |block, cx| {
         let len = block.math_source_text().len();
         assert!(block.replace_math_source_text_in_range(
@@ -202,7 +202,7 @@ async fn live_math_editor_keeps_2d_structure_and_latex_source_inputs_together(
         assert!(block.display_text().ends_with("$$"));
     });
 
-    // 2) 通过二维结构会话（gmark-math-edit）直接插入结构，生成合法源码替换并保留 `$$...$$` 分隔符。
+    // 2) Inserting structures directly through the 2D structure session (gmark-math-edit) produces a valid source replacement and preserves the `$$...$$` delimiters.
     let rev = Revision::from_u64(1);
     let raw_before = "$$\n\\frac{x+1}{y}\n$$";
     let mut session =
@@ -219,7 +219,7 @@ async fn live_math_editor_keeps_2d_structure_and_latex_source_inputs_together(
     assert!(updated_raw.starts_with("$$"));
     assert!(updated_raw.ends_with("$$"));
 
-    // 3) 不支持的 LaTeX 结构不可被二维编辑器破坏性改写，必须返回错误并回退源码输入。
+    // 3) Unsupported LaTeX structures must not be destructively rewritten by the 2D editor; it must return an error and revert the source input.
     let unsupported = MathEditSession::begin(
         "$$\n\\begin{tikzcd} A \\arrow[r] & B \\end{tikzcd}\n$$",
         rev,
@@ -227,7 +227,7 @@ async fn live_math_editor_keeps_2d_structure_and_latex_source_inputs_together(
     assert!(unsupported.is_err());
 }
 
-/// 选中浮动栏链接 URL 输入复用 `gmark-ui::TextInput`，支持提交、清除与只读保护。
+/// The selection floating-bar link URL input reuses `gmark-ui::TextInput` and supports submit, clear, and read-only protection.
 #[gpui::test]
 async fn selection_toolbar_link_input_uses_gmark_ui_text_input_and_respects_read_only(
     cx: &mut TestAppContext,
@@ -272,7 +272,7 @@ async fn selection_toolbar_link_input_uses_gmark_ui_text_input_and_respects_read
         assert!(block_ref.selection_toolbar_link_input().is_none());
     });
 
-    // 清除链接。
+    // Clear the link.
     cx.update(|window, cx| {
         block.update(cx, |block, cx| {
             block.selected_range = 0..5;
@@ -285,7 +285,7 @@ async fn selection_toolbar_link_input_uses_gmark_ui_text_input_and_respects_read
         );
     });
 
-    // 只读态禁止创建链接输入框，也不得触发任何修改事件。
+    // Read-only mode forbids creating the link input and must not trigger any modification event.
     let changes = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&changes);
     let _sub = cx.update(|_, cx| {
@@ -306,7 +306,7 @@ async fn selection_toolbar_link_input_uses_gmark_ui_text_input_and_respects_read
     assert_eq!(changes.load(Ordering::Relaxed), 0);
 }
 
-/// 安全 HTML 块在启用 `native-html-render` 时走原生语义树投影，关闭特性（`--no-default-features`）时干净回退源码显示。
+/// Safe HTML blocks use the native semantic-tree projection when `native-html-render` is enabled, and fall back cleanly to source display when the feature is off (`--no-default-features`).
 #[gpui::test]
 async fn safe_html_block_renders_native_surface_or_falls_back_to_source(cx: &mut TestAppContext) {
     cx.update(init_markdown_test_globals);
@@ -343,8 +343,8 @@ async fn safe_html_block_renders_native_surface_or_falls_back_to_source(cx: &mut
     }
 }
 
-/// 回归验证 `gpui-pre 0.3.14` / Taffy 0.15.1 与 1.0x/1.5x/2.0x HiDPI 下，行内数学公式
-/// 按 `max_height` 等比计算逻辑宽高后布局框紧贴绘制图元，不再在公式右侧出现多余空白。
+/// Regression: with `gpui-pre 0.3.14` / Taffy 0.15.1 at 1.0x/1.5x/2.0x HiDPI, inline math formulas
+/// compute logical width/height proportionally from `max_height` so the layout box hugs the painted primitives, leaving no extra blank space to the right of the formula.
 #[gpui::test]
 async fn inline_math_logical_width_matches_painted_bounds_across_hidpi_scales(
     cx: &mut TestAppContext,
@@ -380,7 +380,7 @@ async fn inline_math_logical_width_matches_painted_bounds_across_hidpi_scales(
             ((fit_w / fit_h) - (nat_w / nat_h)).abs() < 0.01,
             "aspect ratio must stay exact for {formula}: fit=({fit_w},{fit_h}) nat=({nat_w},{nat_h})"
         );
-        // 在 1.0x / 1.5x / 2.0x 缩放系数下，ObjectFit::Contain 绘入 fit 逻辑框不得留下任何水平死区。
+        // At 1.0x / 1.5x / 2.0x scale factors, ObjectFit::Contain painted into the fitted logical box must not leave any horizontal dead zone.
         let layout_box = gpui::Bounds::new(
             gpui::point(gpui::px(0.0), gpui::px(0.0)),
             gpui::size(gpui::px(fit_w), gpui::px(fit_h)),
@@ -400,7 +400,7 @@ async fn inline_math_logical_width_matches_painted_bounds_across_hidpi_scales(
         }
     }
 
-    // 真实 GPUI 渲染：长行内公式布局宽必须等于等比限幅宽（绝不退化为未缩放的 ~190px 自然宽）。
+    // Real GPUI rendering: a long inline formula's layout width must equal the proportionally clamped width (never degenerating to the unscaled ~190px natural width).
     let long_formula = r"y = \beta_0 + \beta_1 x + \varepsilon";
     let rendered =
         gmark_plugin_markdown::render_inline_math_svg(long_formula, gpui::black(), math_size)

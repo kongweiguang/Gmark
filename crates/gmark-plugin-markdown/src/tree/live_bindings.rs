@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 顶层根块源码范围推导与基线装配，供 Live 范围事务校验原修订归属。
+//! Derivation of top-level root block source ranges and baseline assembly, so Live range transactions can validate original revision attribution.
 //!
-//! 范围来自投影区域的真实 UTF-8 字节区间，并在安装时与投影源码逐字节核对；
-//! 规范化序列化缓存仅用于判断根块内容是否变化，不作为直接改写全文的授权。
+//! Ranges come from the projection region's real UTF-8 byte intervals and are verified byte-for-byte against the projection source at install time;
+//! the canonical serialization cache only decides whether root block content changed, and does not authorize rewriting the whole document directly.
 
 use std::ops::Range;
 
@@ -17,16 +17,16 @@ use super::DocumentTree;
 use super::live_range::{LiveEditPlan, LiveRootBaseline, LiveRootUpdate, hash_source_text};
 use crate::blocks::{Block, BlockKind, BlockRecord, CalloutVariant};
 
-/// 单个根块在权威快照中的真实源码区间。
+/// The real source range of a single root block in the authoritative snapshot.
 ///
-/// 安装与对齐只需要范围，不再为每根复制一份源码文本；真实源码由不可变快照按范围读取。
+/// Installation and alignment need only ranges; no per-root copy of source text is made anymore — the real source is read by range from the immutable snapshot.
 #[derive(Clone, Debug)]
 pub(crate) struct DerivedRootSpan {
     pub range: Range<u64>,
     pub source_hash: u64,
 }
 
-/// 从快照区间计算根块指纹，供无源码副本的基线校验使用。
+/// Computes the root block fingerprint from the snapshot range, for baseline validation without a source copy.
 fn derived_span_with_hash(
     projection: &PreparedProjection,
     range: Range<u64>,
@@ -40,7 +40,7 @@ fn derived_span_with_hash(
     })
 }
 
-/// 从不可变 PreparedProjection 推导每个顶层根块的源码区间；无法无歧义拆分时返回 `None`。
+/// Derives each top-level root block's source range from the immutable PreparedProjection; returns `None` when the split cannot be made unambiguous.
 pub(crate) fn derive_projection_root_spans(
     projection: &PreparedProjection,
 ) -> Option<Vec<DerivedRootSpan>> {
@@ -125,7 +125,7 @@ pub(crate) fn derive_projection_root_spans(
     Some(spans)
 }
 
-/// 仅推导根块在投影快照中的字节范围，不复制文本；供分帧对齐在启动时做偏移链校验。
+/// Derives only the root blocks' byte ranges in the projection snapshot without copying text; used by frame-split alignment for startup offset-chain validation.
 pub(crate) fn derive_projection_root_range_at(
     projection: &PreparedProjection,
     entry_index: Option<usize>,
@@ -186,7 +186,7 @@ pub(crate) fn derive_projection_root_range_at(
     Some((region_start + start) as u64..(region_start + end) as u64)
 }
 
-/// 按需推导单个顶层根块的源码区间；大结果分帧安装时每次只读取当前根块或其区域。
+/// Derives a single top-level root block's source range on demand; frame-split installation of large results reads only the current root block or its region at a time.
 pub(crate) fn derive_projection_root_span_at(
     projection: &PreparedProjection,
     entry_index: usize,
@@ -254,7 +254,7 @@ pub(crate) fn derive_projection_root_span_at(
 }
 
 impl DocumentTree {
-    /// 安装与当前根块一一对齐的源码基线与修订号；数量或顺序不符时清空以触发保守路径。
+    /// Installs source baselines and revision number aligned one-to-one with current root blocks; clears them on count or order mismatch to trigger the conservative path.
     pub(crate) fn install_live_root_bindings(
         &mut self,
         revision: u64,
@@ -289,10 +289,10 @@ impl DocumentTree {
         true
     }
 
-    /// 为虚拟模式的全部逻辑根安装轻量源码基线：只保存范围/长度/代次与元数据指纹，
-    /// 不创建实体也不复制根块文本；空文档与完整路径一致保留一个可编辑空段落根。
+    /// Installs lightweight source baselines for all logical roots in virtual mode: only ranges/lengths/generations and metadata fingerprints are kept,
+    /// no entities are created and no root text is copied; empty documents keep one editable empty paragraph root, consistent with the full path.
     ///
-    /// 按区域批量推导范围，多根列表/表格只为该区域复制一次行文本，避免逐根重读造成平方级成本。
+    /// Derives ranges in batches per region; multi-root lists/tables copy line text only once per region, avoiding quadratic cost from per-root re-reads.
     pub(crate) fn install_virtual_live_root_bindings(
         &mut self,
         projection: &PreparedProjection,
@@ -447,7 +447,7 @@ impl DocumentTree {
         true
     }
 
-    /// 复用旧实体时把其当前内容代次与指纹写回逻辑基线，保留投影范围与源码长度。
+    /// When reusing an old entity, writes its current content generation and fingerprint back into the logical baseline, preserving the projection range and source length.
     pub(crate) fn refresh_virtual_live_binding_from_entity(
         &mut self,
         index: usize,
@@ -469,7 +469,7 @@ impl DocumentTree {
         true
     }
 
-    /// 虚拟投影重装复用旧实体时继承其稳定根身份，保证局部重扫/重启后行计划身份不漂移。
+    /// When a virtual projection reinstall reuses old entities, they inherit their stable root identities so line plan identities do not drift after partial rescans or restarts.
     pub(crate) fn adopt_virtual_root_identity(&mut self, index: usize, block_id: u128) -> bool {
         let Some(binding) = self.live_root_bindings.get_mut(index) else {
             return false;
@@ -495,7 +495,7 @@ impl DocumentTree {
         self.live_baseline_revision
     }
 
-    // 原因：保留块级编辑契约供不同视图与测试共享，所有入口接入后移除。
+    // Reason: the block-level editing contract is kept shared across views and tests; remove once all entry points are wired in.
     #[allow(dead_code)]
     pub(crate) fn replace_live_root_bindings(
         &mut self,
@@ -509,7 +509,7 @@ impl DocumentTree {
         self.live_root_deltas = vec![0; binding_count + 1];
     }
 
-    /// 返回指定根块在当前权威坐标中的范围；只读 Fenwick 前缀，不克隆根块文本。
+    /// Returns the given root block's range in current authoritative coordinates; reads only the Fenwick prefix without cloning root text.
     pub(crate) fn live_root_range_at(&self, index: usize) -> Option<Range<u64>> {
         let binding = self.live_root_bindings.get(index)?;
         let shift = fenwick_prefix(&self.live_root_deltas, index);
@@ -518,14 +518,14 @@ impl DocumentTree {
         Some(start..end)
     }
 
-    /// 批量读取当前根块范围（仅 u64 运算，不复制源文本），供投影实体对齐使用。
+    /// Batch-reads current root block ranges (u64 arithmetic only, no source text copying) for projection entity alignment.
     pub(crate) fn live_root_ranges_at_current(&self) -> Vec<Range<u64>> {
         (0..self.live_root_bindings.len())
             .filter_map(|index| self.live_root_range_at(index))
             .collect()
     }
 
-    /// 返回指定根块在当前权威坐标中的基线与当前范围（只克隆该根块文本）。
+    /// Returns the given root block's baseline and current range in current authoritative coordinates (clones only that root block's text).
     pub(crate) fn live_root_baseline_at_current(&self, index: usize) -> Option<LiveRootBaseline> {
         let range = self.live_root_range_at(index)?;
         let mut current = self.live_root_bindings.get(index)?.clone();
@@ -533,7 +533,7 @@ impl DocumentTree {
         Some(current)
     }
 
-    /// 从单个根实体生成更新描述，不修改既有树缓存；供局部结构事务只序列化受影响根块。
+    /// Generates an update description from a single root entity without modifying existing tree caches; lets local structural transactions serialize only affected root blocks.
     pub(crate) fn live_root_update_for_entity(
         entity: &gpui::Entity<Block>,
         cx: &App,
@@ -564,8 +564,8 @@ impl DocumentTree {
             .map(|binding| binding.meta_tag)
     }
 
-    /// 结构/恢复路径才物化全部根块当前范围；普通输入不调用，避免复制全根文本。
-    // 原因：保留块级编辑契约供不同视图与测试共享，所有入口接入后移除。
+    /// Only structural/recovery paths materialize all root blocks' current ranges; ordinary input does not call this, avoiding copying all root text.
+    // Reason: the block-level editing contract is kept shared across views and tests; remove once all entry points are wired in.
     #[allow(dead_code)]
     pub(crate) fn materialize_live_root_bindings(&self) -> Option<Vec<LiveRootBaseline>> {
         let mut bindings = Vec::with_capacity(self.live_root_bindings.len());
@@ -575,7 +575,7 @@ impl DocumentTree {
         Some(bindings)
     }
 
-    /// 将已提交的单批内容编辑原地合入根块基线与 Fenwick 偏移，不克隆未编辑根文本。
+    /// Merges a committed single-batch content edit in place into root block baselines and Fenwick offsets, without cloning unedited root text.
     pub(crate) fn apply_live_root_edits_incremental(
         &mut self,
         indices: &[usize],
@@ -662,8 +662,8 @@ impl DocumentTree {
         true
     }
 
-    /// 将旧根块基线整体转换到当前坐标后移交给局部结构事务；调用后旧 Fenwick 偏移归零。
-    // 原因：保留块级编辑契约供不同视图与测试共享，所有入口接入后移除。
+    /// Converts old root block baselines wholesale into current coordinates and hands them to the local structural transaction; after the call the old Fenwick offsets are zeroed.
+    // Reason: the block-level editing contract is kept shared across views and tests; remove once all entry points are wired in.
     #[allow(dead_code)]
     pub(crate) fn take_live_root_bindings_at_current(&mut self) -> Vec<LiveRootBaseline> {
         let mut bindings = std::mem::take(&mut self.live_root_bindings);
@@ -683,7 +683,7 @@ impl DocumentTree {
         bindings
     }
 
-    /// 局部结构编辑提交成功后原位替换受影响根块并平移后继范围，未变根文本保持 Arc/String 所有权。
+    /// After a local structural edit commits, replaces affected root blocks in place and shifts subsequent ranges; unchanged root text keeps its Arc/String ownership.
     pub(crate) fn apply_local_structural_root_plan(
         &mut self,
         old_start: usize,
@@ -740,7 +740,7 @@ impl DocumentTree {
 
     pub(crate) fn root_meta_tag_at(&self, index: usize, cx: &App) -> Option<u64> {
         if let Some(state) = self.virtual_state.as_ref() {
-            // 未物化的离屏根没有本地编辑，沿用基线指纹；已物化根读取当前块实体。
+            // Unmaterialized off-screen roots have no local edits and keep the baseline fingerprint; materialized roots read the current block entity.
             return match state.materialized.get(&index) {
                 Some(root) => Some(block_meta_tag(root.read(cx), cx)),
                 None => self
@@ -753,7 +753,7 @@ impl DocumentTree {
         Some(block_meta_tag(root.read(cx), cx))
     }
 
-    /// 仅刷新单个根块的规范化缓存并返回当前更新描述，避免普通输入序列化整棵树。
+    /// Refreshes only a single root block's canonical cache and returns the current update description, avoiding whole-tree serialization for ordinary input.
     pub(crate) fn refresh_root_update_at(
         &mut self,
         index: usize,
@@ -768,8 +768,8 @@ impl DocumentTree {
         let cache = Self::build_root_markdown_cache(block, cx);
         let meta_tag = block_meta_tag(block, cx);
         let subtree_epoch = block_subtree_epoch(block, cx);
-        // 仅聚焦或未编辑根块：包含全部后代的内容指纹与元数据指纹均未变时
-        // 才无需序列化，返回与基线一致的轻量更新。
+        // Focus-only or unedited root blocks: only when the content fingerprint (including all descendants) and the metadata fingerprint are both unchanged
+        // can serialization be skipped, returning a lightweight update consistent with the baseline.
         let unchanged = self.live_root_bindings.get(index).is_some_and(|binding| {
             binding.block_id == block.record.id.as_u128()
                 && binding.baseline_epoch == subtree_epoch
@@ -805,8 +805,8 @@ impl DocumentTree {
         Some(update)
     }
 
-    /// 结构事务路径需要全部根块的更新描述；仅在根身份序列发生变化时调用。
-    // 原因：保留块级编辑契约供不同视图与测试共享，所有入口接入后移除。
+    /// The structural transaction path needs update descriptions for all root blocks; called only when the root identity sequence changes.
+    // Reason: the block-level editing contract is kept shared across views and tests; remove once all entry points are wired in.
     #[allow(dead_code)]
     pub(crate) fn refresh_all_root_updates(&mut self, cx: &App) -> Option<Vec<LiveRootUpdate>> {
         let mut updates = Vec::with_capacity(self.roots.len());
@@ -843,7 +843,7 @@ fn shift_offset_i128(offset: u64, delta: i128) -> Option<u64> {
     u64::try_from(shifted).ok()
 }
 
-/// 从投影快照读取单根原文并计算指纹；仅投影安装时按根读取，不常驻源码副本。
+/// Reads a single root's original text from the projection snapshot and computes its fingerprint; read per root only during projection installation, no resident source copy.
 fn source_hash_for_range(projection: &PreparedProjection, range: &Range<u64>) -> Option<u64> {
     let start = usize::try_from(range.start).ok()?;
     let end = usize::try_from(range.end).ok()?;
@@ -851,7 +851,7 @@ fn source_hash_for_range(projection: &PreparedProjection, range: &Range<u64>) ->
     Some(hash_source_text(&text))
 }
 
-/// 追加一条轻量根源码基线；节点存在时读取记录元数据，未解析区域使用稳定回退 ID。
+/// Appends one lightweight root source baseline; reads record metadata when the node exists, uses a stable fallback ID for unparsed regions.
 fn push_virtual_binding(
     bindings: &mut Vec<LiveRootBaseline>,
     entry_index: usize,
@@ -895,14 +895,14 @@ fn push_virtual_binding(
     }
 }
 
-/// 为未解析区域生成跨重装稳定的回退根 ID，避免逻辑根身份随加载窗口抖动。
+/// Generates a reinstall-stable fallback root ID for unparsed regions, so logical root identity does not jitter with the loading window.
 fn fallback_root_block_id(entry_index: usize, local_ordinal: usize) -> uuid::Uuid {
     let mut value = (entry_index as u128) << 64 | local_ordinal as u128;
     value ^= 0x9e3779b97f4a7c15u128;
     uuid::Uuid::from_u128(value.max(1))
 }
 
-/// 从轻量节点记录生成与实体路径同构的元数据指纹（含递归子块，避免嵌套编辑漏检）。
+/// Generates from lightweight node records a metadata fingerprint isomorphic to the entity path (including recursive child blocks, so nested edits are not missed).
 fn prepared_node_meta_tag(node: &PreparedBlockNode) -> u64 {
     let mut hash = record_meta_tag(&node.record, node.children.len());
     for child in &node.children {
@@ -911,7 +911,7 @@ fn prepared_node_meta_tag(node: &PreparedBlockNode) -> u64 {
     hash
 }
 
-/// 摘要根块及其子树元数据；嵌套格式/类型变化也会改变根指纹，触发局部根提交。
+/// Digests the root block and its subtree metadata; nested format/type changes also change the root fingerprint, triggering a local root commit.
 fn block_meta_tag(block: &Block, cx: &App) -> u64 {
     let mut hash = record_meta_tag(&block.record, block.children.len());
     for child in &block.children {
@@ -937,7 +937,7 @@ fn mix_meta(hash: &mut u64, value: u64) {
     *hash = hash.wrapping_mul(0x100000001b3);
 }
 
-/// 基于持久记录计算内容指纹；表格单元格内容也纳入，防止绕过 `sync_render_cache` 的表格改写漏检。
+/// Computes the content fingerprint from persistent records; table cell content is included so table rewrites bypassing `sync_render_cache` are not missed.
 fn record_meta_tag(record: &BlockRecord, child_count: usize) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;
     let kind_tag = match &record.kind {
@@ -998,8 +998,8 @@ fn record_meta_tag(record: &BlockRecord, child_count: usize) -> u64 {
         for alignment in &table.alignments {
             mix_meta(&mut hash, *alignment as u64);
         }
-        // 表格单元格直接改写 `record.table` 时不一定经过 `sync_render_cache`，
-        // 把单元格可见内容纳入轻量指纹，避免漏掉表格编辑导致跳过序列化。
+        // Table cells rewritten directly through `record.table` do not necessarily go through `sync_render_cache`,
+        // so cell visible content is included in the lightweight fingerprint to avoid missing table edits that would skip serialization.
         for cell in &table.header {
             mix_cell(&mut hash, cell);
         }

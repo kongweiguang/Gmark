@@ -86,7 +86,7 @@ impl Block {
                 text,
                 selected_range_relative,
             } => {
-                // 配对字符与选择包裹必须共用一个历史边界，后续正文输入才能独立撤销。
+                // The paired characters and the selected package must share the same historical boundary, otherwise, subsequent text input cannot be undone independently.
                 self.prepare_undo_capture(undo_kind, cx);
                 self.replace_text_in_visible_range(
                     range,
@@ -187,7 +187,7 @@ fn is_ime_safe_auto_pair_punctuation(input: &str) -> bool {
     )
 }
 
-/// 反引号按字面输入，避免自动闭合和跳过规则干扰手写代码及任意长度围栏。
+/// Use backticks exactly as written, to avoid being affected by automatic closing or skipping rules. This ensures that handwritten code and texts of any length can be properly rendered.
 fn auto_pair_edit(
     source: &str,
     selection: Range<usize>,
@@ -322,7 +322,7 @@ fn closing_normal_marker(input: &str) -> Option<char> {
     }
 }
 
-/// 仅自动配对的标记允许跳过闭合符；手写反引号不得吞掉按键。
+/// Only markers that are automatically paired allow skipping of the closing character; handwritten backticks should not be omitted along with the key presses.
 fn markdown_closing_marker(input: &str) -> Option<char> {
     match input {
         "*" => Some('*'),
@@ -332,7 +332,7 @@ fn markdown_closing_marker(input: &str) -> Option<char> {
     }
 }
 
-/// 手写反引号逐个删除，不再被当作自动生成的空字符对。
+/// Handwritten backticks will be deleted one by one, and no longer treated as automatically generated empty characters.
 fn empty_pair_range(
     source: &str,
     cursor: usize,

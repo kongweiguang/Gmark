@@ -26,11 +26,13 @@ pub(crate) const MAX_PASTE_INPUT_BYTES: usize = 64 * 1024 * 1024;
 /// Maximum cells accepted for one TSV paste before rejecting with a notice.
 pub(crate) const MAX_TSV_CELLS: usize = 10_000;
 
-/// 将剪贴板文本中的 CRLF 与孤立 CR 统一为文档 LF 真值。
+/// Converts the CRLF characters in the clipboard text, along with any isolated CR characters, into the standard LF format required for documents.
 ///
-/// Resident 文档以 LF 为正文真值，仅在保存时按原格式还原行尾；若粘贴只归并 CRLF
-/// 而保留孤立 CR，会让行索引与重开解析不一致，并破坏智能识别对物理行的判断。
-/// 接收拥有所有权的文本，普通 LF 输入不做额外分配。
+/// In resident documents, LF is considered the true value of the text. Only when saving, the line
+/// endings are restored to the original format. If paste only merges CRLF while retaining isolated
+/// CR, it will cause inconsistencies between line indexes and reopening parsing, and disrupt the
+/// intelligent recognition of physical lines. Text that has ownership will not be allocated any
+/// additional space when entered in LF format.
 pub(crate) fn normalize_pasted_line_endings(text: String) -> String {
     if text.contains('\r') {
         text.replace("\r\n", "\n").replace('\r', "\n")

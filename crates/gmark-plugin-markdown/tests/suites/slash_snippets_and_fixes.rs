@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Wave 2B 回归测试：斜杠菜单 4 个根因 Bug 修复、声明式 Markdown 片段展开/单步撤销与插件命令贡献。
+//! Wave 2B regression tests: 4 root-cause slash-menu bug fixes, declarative Markdown snippet expansion/single-step undo, and plugin command contributions.
 
 use std::sync::{Arc, Mutex};
 
@@ -134,7 +134,7 @@ async fn editing_command_history_uses_callback_and_updates_recent(cx: &mut TestA
         );
 
         EditingCommandHistory::record(EditingCommandId::Heading2, cx);
-        // 非斜杠命令不应污染 Recent 历史或触发回调。
+        // Non-slash commands must not pollute the Recent history or trigger the callback.
         EditingCommandHistory::record(EditingCommandId::Bold, cx);
         assert_eq!(
             EditingCommandHistory::recent(cx),
@@ -148,7 +148,7 @@ async fn editing_command_history_uses_callback_and_updates_recent(cx: &mut TestA
         vec![vec!["heading_2".to_owned(), "quote".to_owned()]]
     );
 
-    // 通过真实 MarkdownView 执行斜杠命令应自动写入 Recent 并触发回调。
+    // Executing a slash command through the real MarkdownView should automatically write to Recent and trigger the callback.
     let (_dir, _wb, md_view, vcx) = open_markdown_in_workbench("初始正文", cx);
     let block = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[0].entity.clone());
     vcx.update(|_window, cx| {
@@ -207,7 +207,7 @@ async fn empty_slash_menu_enter_and_tab_dismiss_without_swallowing(cx: &mut Test
         });
     }
 
-    // commit_slash_menu 同样必须在无候选时收起菜单并返回 false。
+    // commit_slash_menu must likewise collapse the menu and return false when there are no candidates.
     cx.update(|cx| {
         block.update(cx, |blk, cx| {
             let end = blk.visible_len();
@@ -318,7 +318,7 @@ async fn slash_snippet_filtering_and_single_undo_for_single_and_multiblock(
         "#box[hi]",
     );
 
-    // 1. 过滤按 title / description / aliases / id 命中且排除非 Markdown 作用域。
+    // 1. Filtering matches by title / description / aliases / id and excludes non-Markdown scopes.
     let (_dir, _wb, md_view, vcx) = open_markdown_in_workbench("前缀 /hi 后缀", cx);
     vcx.update(|_window, cx| {
         set_markdown_snippets_provider(
@@ -348,7 +348,7 @@ async fn slash_snippet_filtering_and_single_undo_for_single_and_multiblock(
         });
     });
 
-    // 2. 单行中文 + Emoji 片段替换 trigger_range 并一次 Undo 完整还原。
+    // 2. A single-line CJK + Emoji snippet replaces trigger_range and one Undo fully restores it.
     let before_inline = vcx.read(|cx| md_view.read(cx).markdown_source_snapshot(cx));
     let inline_range = {
         let text = vcx.read(|cx| first_block.read(cx).display_text().to_owned());
@@ -387,7 +387,7 @@ async fn slash_snippet_filtering_and_single_undo_for_single_and_multiblock(
         "single-line snippet insertion must revert in ONE Undo"
     );
 
-    // 3. 多块 Markdown 片段物化为真实 Heading + Callout，保留前后缀并一次 Undo 还原。
+    // 3. A multi-block Markdown snippet materializes into a real Heading + Callout, preserves prefix/suffix, and one Undo restores it.
     let (_dir2, _wb2, md_view2, vcx2) = open_markdown_in_workbench("前导 /meeting 尾随", cx);
     let block2 = vcx2.read(|cx| md_view2.read(cx).tree().visible_blocks()[0].entity.clone());
     let before_multi = vcx2.read(|cx| md_view2.read(cx).markdown_source_snapshot(cx));

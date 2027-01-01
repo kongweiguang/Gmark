@@ -28,8 +28,9 @@ impl ImageRuntime {
     }
 }
 
-/// 本地图片构造即生成占位资产键，保证首帧不走 GPUI 无限制路径加载器；
-/// 视图调度器绑定真实作用域键后替换该占位键并进入受控解码。
+/// The local image construction generates a placeholder asset key, ensuring that the first frame is
+/// loaded without any restrictions using the GPUI path loader. After the view scheduler binds to
+/// the actual scope key, the placeholder key is replaced and enters controlled decoding mode.
 pub(crate) fn pending_local_image_asset_key(path: &Path) -> AssetKey {
     AssetKey::new(
         format!("pending-local:{}", path.to_string_lossy()),
@@ -48,13 +49,13 @@ pub struct HtmlImageAssetRequest {
     pub path: PathBuf,
 }
 
-/// 块内行内本地图片（含链接包图徽章与表格单元格行内图）的资产解码请求。
+/// Asset decoding requests for inline local images within tables cells, including link packages, emblems, and inline images in table cells.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InlineImageAssetRequest {
     pub path: PathBuf,
 }
 
-/// 具体到图片槽位的失败重试目标；避免块内一个失败图的重试把同块其他独立资源一起重跑。
+/// Specifically, it refers to the retry target for failures in the image slots. This helps prevent the rerun of other independent resources within the same block due to a failure in one image.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ImageRetryTarget {
     Standalone,
@@ -63,8 +64,9 @@ pub(crate) enum ImageRetryTarget {
 }
 
 impl Block {
-    /// 收集当前块内所有需要通过 `AssetManager` 解码的行内本地图片/SVG 路径（已去重）。
-    /// 独立成行图片由 `image_runtime` 独占调度，此处跳过以避免同一资源被重复解码。
+    /// Collect all inline local image/SVG paths within the current block that need to be decoded
+    /// using `AssetManager` (already deduplicated). Independent images are scheduled exclusively by
+    /// `image_runtime`; this step is skipped to prevent duplicate decoding of the same resources.
     pub fn local_inline_image_requests(&self) -> Vec<InlineImageAssetRequest> {
         if self.image_runtime.is_some() {
             return Vec::new();
@@ -90,14 +92,14 @@ impl Block {
         requests
     }
 
-    /// 查询指定本地行内图片路径当前绑定的资产键与世代安全解码状态。
+    /// Query the asset key currently bound to the specified inline image path and its generation security decoding status.
     pub fn inline_image_asset_state(&self, path: &Path) -> Option<(&AssetKey, &AssetState)> {
         self.inline_image_asset_states
             .get(path)
             .map(|(key, state)| (key, state))
     }
 
-    /// 绑定或更新指定行内本地图片路径对应的资产键与状态。
+    /// Bind or update the asset key and status corresponding to the local image path in the specified inline.
     pub fn bind_inline_image_asset_state(
         &mut self,
         path: PathBuf,
@@ -113,7 +115,7 @@ impl Block {
         changed
     }
 
-    /// 按资产键回写异步解码结果，确保旧世代/旧路径回调不会污染最新文档状态。
+    /// Press the asset key to write back the async decoding results, ensuring that callbacks for older generations/older paths do not contaminate the latest document state.
     pub fn set_inline_image_asset_state(&mut self, key: &AssetKey, state: AssetState) -> bool {
         let mut changed = false;
         for (current_key, current_state) in self.inline_image_asset_states.values_mut() {
@@ -125,7 +127,7 @@ impl Block {
         changed
     }
 
-    /// 为任意行内支持块解析行内图片运行时并注入已绑定的本地 `AssetManager` 状态。
+    /// For any inline support, parse the inline image during runtime and inject the bound local `AssetManager` state.
     pub fn inline_image_runtime_for_syntax(&self, syntax: &ImageSyntax) -> Option<ImageRuntime> {
         let resolved_target = syntax.resolve_target(&self.image_reference_definitions)?;
         let resolved_source =
@@ -262,7 +264,7 @@ impl Block {
         self.image_runtime.as_ref()
     }
 
-    /// 判断当前块类型是否支持以独立图片控件呈现。
+    /// Determine whether the current block type can be displayed using a standalone image control.
     pub(super) fn can_present_as_image(&self) -> bool {
         self.is_table_cell()
             || matches!(
@@ -309,7 +311,7 @@ impl Block {
         self.image_base_dir.as_deref()
     }
 
-    /// 当前块是否持有任一由 `AssetManager` 托管的图片资产（独立图、行内图或安全 HTML 图）。
+    /// Does the current block contain any image assets hosted by `AssetManager` (either standalone images, inline images, or secure HTML images)?
     fn has_managed_image_assets(&self) -> bool {
         self.image_runtime.is_some()
             || !self.inline_image_asset_states.is_empty()
@@ -347,7 +349,7 @@ impl Block {
         }
     }
 
-    /// 记录本地图片失败后的重试意图，并发射 `BlockEvent::RequestImageRetry` 立即唤醒视图层 `AssetManager` 调度器。
+    /// Records the retry intention after failing to store local images. Simultaneously send `BlockEvent::RequestImageRetry` to immediately wake up the view layer `AssetManager` scheduler.
     pub fn request_image_retry(&mut self, cx: &mut Context<Self>) {
         if self.has_managed_image_assets() {
             self.image_retry_requested = true;
@@ -356,12 +358,12 @@ impl Block {
         }
     }
 
-    /// 公开的独立图片重试入口：只重新排队目标槽位，不连带块内其他图片。
+    /// Public independent image retry entry: Only requeues the target slot, without affecting other images within the block.
     pub fn request_standalone_image_retry(&mut self, cx: &mut Context<Self>) {
         self.request_targeted_image_retry(ImageRetryTarget::Standalone, cx);
     }
 
-    /// 公开的安全 HTML 图片重试入口：按稳定节点 ID 定位目标槽位。
+    /// Public secure HTML image retry entry: Locate the target slot by stable node ID.
     pub fn request_html_image_retry(
         &mut self,
         node_id: gmark_markdown::HtmlNodeId,
@@ -370,12 +372,12 @@ impl Block {
         self.request_targeted_image_retry(ImageRetryTarget::HtmlNode(node_id), cx);
     }
 
-    /// 公开的行内图片重试入口：同一块重复路径共享同一资源键，按解析后的路径锁定目标。
+    /// Public inline image retry entry: The same duplicate path shares the same resource key, and the target is locked according to the resolved path.
     pub fn request_inline_image_retry(&mut self, path: impl Into<PathBuf>, cx: &mut Context<Self>) {
         self.request_targeted_image_retry(ImageRetryTarget::InlineImage(path.into()), cx);
     }
 
-    /// 目标请求去重并立即通知视图；异常/权限失败同样只由用户显式触发，不在这里自动循环。
+    /// The target requests are deduplicated and notified to the view immediately; exceptions/permission failures are also only triggered explicitly by the user, and do not automatically cycle here.
     pub(crate) fn request_targeted_image_retry(
         &mut self,
         target: ImageRetryTarget,
@@ -403,7 +405,7 @@ impl Block {
         self.image_retry_requested || !self.image_retry_targets.is_empty()
     }
 
-    /// 当解码并发槽位已满导致本帧延迟调度时恢复重试标志，确保下次同步继续执行重试。
+    /// When the concurrency slots are full, causing this frame to be delayed in scheduling, the retry flag is reset to ensure that the synchronization process continues with retries next time.
     pub fn restore_image_retry_request(&mut self) {
         if self.has_managed_image_assets() {
             self.image_retry_requested = true;
@@ -445,7 +447,7 @@ impl Block {
         false
     }
 
-    /// 同步独立图片焦点态；若块内仍有行内/HTML 图片资产，不得提前清空 `image_retry_requested`。
+    /// Synchronize the focus state of inline images; if there are still inline/HTML image assets within the block, do not clear `image_retry_requested` in advance.
     pub fn sync_image_focus_state(&mut self, focused: bool) -> bool {
         if self.image_runtime.is_none() {
             let clear_retry = self.has_pending_image_retry() && !self.has_managed_image_assets();
@@ -512,7 +514,7 @@ impl Block {
             .clamp(10, 100)
     }
 
-    /// 返回当前图片是否具有显式缩放宽度（源码 `{width=N%}` 或正在拖拽缩放）。
+    /// Return whether the current image has an explicitly scaled width (source `{width=N%}` or being dragged for scaling).
     pub fn has_explicit_image_width(&self) -> bool {
         self.image_preview_width_percent.is_some()
             || self

@@ -1,7 +1,8 @@
 // @author kongweiguang
 
-//! Markdown 闭环回归测试（三）：表格行列增删对齐、单元格跨格导航、碎片合并、
-//! 外部冲突、SaveAs、崩溃恢复真实落盘、块命令与工作区联动。
+//! Markdown End-to-end Regression Testing (III): Table row and column alignment, table cell
+//! cross-grid navigation, fragment merging, external conflicts, SaveAs, crash recovery, real
+//! persistence to disk, block commands and workspace integration.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -96,7 +97,7 @@ fn open_md_in_workbench<'a>(
     (dir, md_path, recovery_dir, workbench, md_view, vcx)
 }
 
-/// 表格行列增删对齐、单元格跨格导航、表格碎片合并与 `markdown:insert_table` / `insert_resource_with_title`。
+/// Table row and column alignment, table cell cross-grid navigation, table fragment merging and `markdown:insert_table` / `insert_resource_with_title`.
 #[gpui::test]
 fn table_axis_operations_and_cell_navigation_and_fragment_merge(cx: &mut TestAppContext) {
     let (_dir, _, _, workbench, md_view, vcx) = open_md_in_workbench(
@@ -189,7 +190,7 @@ fn table_axis_operations_and_cell_navigation_and_fragment_merge(cx: &mut TestApp
     });
 }
 
-/// 外部冲突、SaveAs、崩溃恢复真实落盘与清理、块命令/专注/打字机/大纲、Mermaid SVG 导出与工作区联动命令。
+/// External conflicts, SaveAs, crash recovery, actual persistence to disk and cleanup, block commands/focus/typewriter/outline, Mermaid SVG export and workspace-linked commands.
 #[gpui::test]
 fn external_conflict_save_as_recovery_journal_and_workspace_commands(cx: &mut TestAppContext) {
     let (dir, md_path, recovery_dir, workbench, md_view, vcx) =
@@ -360,7 +361,7 @@ fn external_conflict_save_as_recovery_journal_and_workspace_commands(cx: &mut Te
     });
 }
 
-/// 监听触发的自动合并保留共享恢复副本，一次撤销后再次观察同盘文件不会立刻重合并。
+/// The automatically merged shared recovery copies are watched for changes. After an undo operation, observing the same files in the same disk will not immediately cause them to be recombined again.
 #[gpui::test]
 fn watcher_auto_merge_keeps_recovery_and_undo_does_not_remerge(cx: &mut TestAppContext) {
     let (dir, md_path, recovery_dir, workbench, md_view, vcx) =

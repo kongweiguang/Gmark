@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `MarkdownView` 查找替换操作、Go-To-Line 跳转、大纲导航历史与 GFM 表格插入。
+//! `MarkdownView` find/replace operations, Go-To-Line jumps, outline navigation history, and GFM table insertion.
 
 use gmark_document_core::{SourceAffinity, SourceSelection};
 use gpui::{App, Context, EntityId, Focusable as _, SharedString, Window};
@@ -16,7 +16,7 @@ use super::{CrossBlockSelection, MarkdownView, MarkdownViewEvent};
 const MAX_NAVIGATION_HISTORY: usize = 32;
 
 impl MarkdownView {
-    /// 打开查找栏（可选展开替换行，只读态下自动抑制替换行）并将焦点置于查找 `TextInput`。
+    /// Open the find bar (optionally expanding the replace row, automatically suppressed in read-only state) and focus the find `TextInput`.
     pub fn open_find(&mut self, with_replace: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.go_to_visible = false;
         self.find_state.sync_localized_placeholders(cx);
@@ -32,7 +32,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 关闭查找与替换栏，清理高亮并将焦点还给主文档视图。
+    /// Close the find and replace bar, clear highlights, and return focus to the main document view.
     pub fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find_state.close();
         self.clear_find_highlights(cx);
@@ -41,7 +41,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 切换查找选项（大小写 / 全词 / 正则）并即时重算高亮。
+    /// Toggle find options (case / whole word / regex) and immediately recompute highlights.
     pub fn toggle_find_option(
         &mut self,
         mutate: impl FnOnce(&mut MarkdownFindOptions),
@@ -52,7 +52,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 重新计算查找：关闭时跳过；普通查询同步完成，复杂正则只保留单飞后台任务。
+    /// Recompute find: skipped when closed; plain queries complete synchronously, complex regexes only keep a single-flight background task.
     pub(super) fn refresh_find_matches_async(&mut self, cx: &mut Context<Self>) {
         if !self.find_state.visible {
             self.find_state.cancel_background_search();
@@ -112,7 +112,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 派生状态确认修订变化后，仅在复杂正则查询可见时启动/替换单飞后台任务。
+    /// After derived state confirms a revision change, start/replace the single-flight background task only when the complex regex query is visible.
     pub(super) fn schedule_pending_find_background(&mut self, cx: &mut Context<Self>) {
         if !self.find_state.visible {
             return;
@@ -131,7 +131,7 @@ impl MarkdownView {
         }
     }
 
-    /// 文档变化后的查找刷新：关闭时不做全文物化，复杂正则交给单飞后台任务。
+    /// Find refresh after document changes: no whole-document materialization when closed; complex regexes are handed to the single-flight background task.
     pub(super) fn refresh_find_after_document_change(&mut self, cx: &mut Context<Self>) {
         if !self.find_state.visible {
             return;
@@ -144,7 +144,7 @@ impl MarkdownView {
         self.schedule_pending_find_background(cx);
     }
 
-    /// 跳转到下一条或上一条查找命中，同步更新共享文档选区与高亮。
+    /// Jump to the next or previous find hit, synchronously updating the shared document selection and highlights.
     pub fn step_find(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
         let Some(hit) = self.find_state.step(forward).cloned() else {
             return false;
@@ -173,7 +173,7 @@ impl MarkdownView {
         true
     }
 
-    /// 替换当前激活查找命中并同步共享文档与兄弟窗格。
+    /// Replace the currently active find hit and sync the shared document with sibling panes.
     pub fn replace_current_match(&mut self, cx: &mut Context<Self>) -> bool {
         if self.is_editing_blocked() || self.has_pending_recovery_input() {
             return false;
@@ -201,7 +201,7 @@ impl MarkdownView {
         self.commit_replaced_text_at(revision, &updated, caret, cx)
     }
 
-    /// 一次性替换全部查找命中，返回替换次数。
+    /// Replace all find hits at once, returning the number of replacements.
     pub fn replace_all_matches(&mut self, cx: &mut Context<Self>) -> usize {
         if self.is_editing_blocked() || self.has_pending_recovery_input() {
             return 0;
@@ -230,7 +230,7 @@ impl MarkdownView {
         }
     }
 
-    /// 打开 Go-To-Line 浮动输入栏并聚焦其 `TextInput`。
+    /// Open the Go-To-Line floating input bar and focus its `TextInput`.
     pub fn open_go_to_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find_state.close();
         self.go_to_visible = true;
@@ -247,10 +247,10 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 跳转到指定 0-based 源码行并记录导航历史（供大纲跳转与 Go-To-Line 共用）。
+    /// Jump to the given 0-based source line and record navigation history (shared by outline jumps and Go-To-Line).
     ///
-    /// 同时驱动源码列（`source_scroll_handle`）按源码行号居中滚动与渲染列（`rendered_scroll_handle`）
-    /// 按目标块对应的可见渲染行索引滚入视野，确保 `Live` / `Preview` / `Split` / `Source` 四种模式均真实滚动。
+    /// Simultaneously drive the source column (`source_scroll_handle`) to center-scroll by source line number and the render column (`rendered_scroll_handle`)
+    /// to scroll into view by the visible rendered row index of the target block, ensuring `Live` / `Preview` / `Split` / `Source` modes all truly scroll.
     pub fn jump_to_source_line(
         &mut self,
         zero_based_line: usize,
@@ -289,20 +289,20 @@ impl MarkdownView {
         let target_entity =
             heading_entity.or_else(|| self.block_entity_for_source_line(clamped_line, cx));
         if let Some(entity_id) = target_entity {
-            // 任何导航入口（大纲点击、标题锚点、虚拟跳转与 Go-To-Line）在解析/物化目标后、
-            // 计算渲染滚动偏移前统一展开折叠祖先，避免目标仍隐藏或被包含在内。
+            // Every navigation entry (outline clicks, heading anchors, virtual jumps, and Go-To-Line) uniformly expands folded ancestors
+            // after resolving/materializing the target but before computing render scroll offsets, avoiding targets staying hidden or contained.
             self.expand_collapsed_heading_ancestors(entity_id, cx);
             self.active_block_id = Some(entity_id);
             if heading_entity.is_some() {
                 self.sync_live_cursor_and_selection(cx);
             } else {
-                // GoToLine / 行号跳转允许落到多行块内部，保留共享文档精确行号而非回退到块首行。
+                // GoToLine / line-number jumps may land inside multi-line blocks; keep the shared document exact line number instead of falling back to the block first line.
                 self.live_cursor_position = None;
                 self.live_selection_chars = None;
             }
             self.pending_rendered_scroll_target = Some(entity_id);
             self.pending_rendered_scroll_source_line = Some(clamped_line);
-            // 显式 GoToLine 请求取代旧的行级 settle，防止旧目标残留到下一次渲染。
+            // An explicit GoToLine request replaces the old row-level settle, preventing stale targets from lingering into the next render.
             self.pending_rendered_scroll_line_settle = None;
         } else {
             self.live_cursor_position = None;
@@ -319,8 +319,8 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 将 0-based 源码行号解析到所属 `DocumentTree` 块实体，优先用当前修订 `PreparedProjection`
-    /// 的按行定位接口，缺失或过期时回退至块首行扫描。
+    /// Resolve a 0-based source line number to its owning `DocumentTree` block entity, preferring the current-revision `PreparedProjection`
+    /// line-positioning interface, falling back to scanning block first lines when missing or stale.
     pub(super) fn block_entity_for_source_line(
         &self,
         zero_based_line: usize,
@@ -350,7 +350,7 @@ impl MarkdownView {
         best.or_else(|| visible.first().map(|item| item.entity.entity_id()))
     }
 
-    /// 在文档末尾插入指定行列数的 GFM 表格并提交到共享文档。
+    /// Insert a GFM table with the given row/column counts at the end of the document and commit it to the shared document.
     pub fn insert_gfm_table(
         &mut self,
         rows: usize,
@@ -391,7 +391,7 @@ impl MarkdownView {
         self.commit_replaced_text_at(revision, &next, next.len(), cx)
     }
 
-    /// 测试辅助：以当前修订提交整文替换，保留待恢复拒绝与查找命中刷新语义。
+    /// Test helper: commit a whole-document replacement at the current revision, preserving pending-recovery rejection and find-hit refresh semantics.
     #[cfg(test)]
     pub(super) fn commit_replaced_text(
         &mut self,
@@ -403,7 +403,7 @@ impl MarkdownView {
         self.commit_replaced_text_at(revision, updated, caret, cx)
     }
 
-    /// 以调用方读取正文时的 revision 提交整树替换；修订前进或待恢复时拒绝写入并刷新查找命中。
+    /// Commit the whole-tree replacement at the revision read by the caller; rejects the write and refreshes find hits when the revision advanced or recovery is pending.
     pub(super) fn commit_replaced_text_at(
         &mut self,
         expected_revision: u64,
@@ -440,13 +440,13 @@ impl MarkdownView {
         true
     }
 
-    /// 返回完整 Markdown 规范源码快照，供桌面宿主导出 HTML / PDF / PNG 直接读取。
+    /// Return the complete Markdown canonical source snapshot for the desktop host to read directly when exporting HTML / PDF / PNG.
     #[must_use]
     pub fn markdown_source_snapshot(&self, _cx: &App) -> String {
         self.document.text()
     }
 
-    /// 返回当前选中范围对应的 Markdown 片段（支持单块选区、跨块选区与源码选区），供导出选区使用。
+    /// Return the Markdown fragment corresponding to the current selection (supporting single-block, cross-block, and source selections), for selection export.
     #[must_use]
     pub fn selected_markdown_snapshot(&self, cx: &App) -> Option<String> {
         if let Some(cross) = &self.cross_block_selection {

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 表格列宽自适应测量与拖拽缩放布局。
+//! A layout that adapts the column width based on measurement and drag scaling.
 
 use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
@@ -16,12 +16,12 @@ pub use super::layout_measure::{
     measure_preferred_column_widths_with_metrics, measure_single_column_preferred_width,
 };
 
-/// 吸顶表头最高占视口比例；更高的表头会压缩表体可读区域。
+/// The table header that occupies the largest proportion of the viewport will be displayed at the top of the viewport. Higher table headers will compress the readable area of the table body.
 pub const STICKY_HEADER_MAX_VIEWPORT_RATIO: f32 = 0.40;
-/// 只有表体至少保留两行时才启用吸顶，避免短表重复占据视口顶部。
+/// The top-dragging feature is only enabled when there are at least two rows in the table body, to prevent short tables from occupying the top of the viewport repeatedly.
 pub const STICKY_HEADER_MIN_BODY_ROWS: usize = 2;
 
-/// 统一的表格排版度量与自动最小列宽契约，保证渲染、测量缓存和吸顶表头共享同一套像素规则。
+/// A unified table layout metric and automatic minimum column width contract ensure that rendering, measurement cache, and table header sharing use the same pixel rules.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TableLayoutMetrics {
     pub padding_x: f32,
@@ -33,7 +33,7 @@ pub struct TableLayoutMetrics {
 }
 
 impl TableLayoutMetrics {
-    /// 从当前主题与表头强调开关解析表格有效度量。
+    /// Analyze effective metrics from the current theme and table headers.
     pub fn from_theme(theme: &Theme, show_table_headers: bool) -> Self {
         let ms = &theme.markdown_style;
         let padding_x = ms.blocks.table_cell_padding_x.max(12.0);
@@ -51,29 +51,30 @@ impl TableLayoutMetrics {
         }
     }
 
-    /// 自动布局时的可读最小列宽（像素）。
-    /// 手动拖拽/键盘调整列宽仍保留独立的 48px 交互下限，避免破坏既有缩放契约。
+    /// The minimum readable column width during automatic layout (in pixels). Manual drag/drag
+    /// operations or adjustments via the keyboard still retain a separate 48px interaction
+    /// threshold to avoid disrupting existing zoom contracts.
     pub fn min_column_width(&self) -> f32 {
         2.0 * self.padding_x + self.border_width + (3.0 * self.text_size).max(48.0)
     }
 
-    /// 给定列数时表格内容区（不含外框左右边框）的最小像素宽度。
+    /// The minimum pixel width of the table content area, excluding the left and right borders, when the number of columns is specified.
     pub fn min_content_width(&self, column_count: usize) -> f32 {
         self.min_column_width() * column_count.max(1) as f32
     }
 
-    /// 给定列数时表格表面（含外框左右边框）的最小像素宽度。
+    /// The minimum pixel width of the table surface, including both the left and right borders, when the number of columns is specified.
     pub fn min_table_width(&self, column_count: usize) -> f32 {
         self.min_content_width(column_count) + 2.0 * self.border_width
     }
 
-    /// 单单元格水平 chrome 宽度（左右内距 + 内部分隔线宽）。
+    /// Single table cell horizontal Chrome width (left and right padding + line width).
     pub fn cell_chrome_width(&self) -> f32 {
         2.0 * self.padding_x + self.border_width
     }
 }
 
-/// 单帧解析后的表格几何宽度契约，供表体切片、外挂控件与吸顶表头共同消费。
+/// The geometric width of the table after single-frame parsing is defined in the contract. This width is used for slicing the table body, as well as for consumption by external controls and table headers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedTableLayout {
     pub host_width: f32,
@@ -81,12 +82,12 @@ pub struct ResolvedTableLayout {
     pub content_width: f32,
     pub column_widths: Vec<f32>,
     pub fractions: Vec<f32>,
-    /// 内容宽与列宽变化键，供宽度变化时合并触发重测。
+    /// Content width and column width change key, used to trigger re-testing when the width changes.
     pub width_remeasure_key: u64,
 }
 
 impl ResolvedTableLayout {
-    /// 创建共享布局快照，并根据内容区与各列宽生成稳定的重测键。
+    /// Create a shared layout snapshot and generate stable re-test keys based on the content areas and column widths.
     pub fn new(
         host_width: f32,
         table_width: f32,
@@ -105,7 +106,7 @@ impl ResolvedTableLayout {
         }
     }
 
-    /// 对宽度按十分之一像素量化，忽略亚像素抖动并统一非有限值。
+    /// Quantize the width to one-tenth of a pixel, ignore sub-pixel jitter, and unify non-finite values.
     pub fn compute_width_remeasure_key(content_width: f32, column_widths: &[f32]) -> u64 {
         let mut hasher = DefaultHasher::new();
         quantized_width(content_width).hash(&mut hasher);
@@ -114,8 +115,10 @@ impl ResolvedTableLayout {
     }
 }
 
-/// 吸顶表头自然高度缓存的完整签名；覆盖列宽、表头内容代次、排版度量与缩放因子，
-/// 确保任一影响换行的因素变化都会失效，同时不受表体编辑与滚出视口影响。
+/// The complete signature of the cache for the natural height of the table header; it overwrites
+/// the column width, the generation of the table header content, and the layout metrics and scaling
+/// factors. This ensures that any changes in factors that affect line wrapping will be ineffective,
+/// and it is not affected by table body editing or viewport scrolling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TableHeaderHeightSignature {
     pub column_widths_hash: u64,
@@ -132,7 +135,7 @@ pub struct TableHeaderHeightSignature {
 }
 
 impl TableHeaderHeightSignature {
-    /// 汇总影响表头换行与自然高度的输入，列宽按十分之一像素量化。
+    /// The summary table header line wrap and natural height input are considered, with the column width quantified to one-tenth of a pixel.
     pub fn from_inputs(
         column_widths: &[f32],
         header_generation: u64,
@@ -157,15 +160,16 @@ impl TableHeaderHeightSignature {
         }
     }
 
-    /// 将完整签名压缩为便于兼容旧存储结构的哈希键。
+    /// Compress the complete signature into a hash key that is compatible with older storage structures.
     pub fn to_u64(self) -> u64 {
         let mut hasher = DefaultHasher::new();
         self.hash(&mut hasher);
         hasher.finish()
     }
 
-    /// 汇总生效的编辑器字体栈、主题代码字体、根字号与缩放因子，
-    /// 覆盖表头和行内代码字体变化并避免依赖窗口环境字体。
+    /// Summarize the effective editor font stack, theme code fonts, root font sizes, and scaling
+    /// factors. Overwrite changes to the table header and inline code fonts, and avoid relying on
+    /// window environment fonts.
     pub fn compute_font_hash(
         editor_font: &ResolvedGpuiFont,
         theme: &Theme,
@@ -180,8 +184,9 @@ impl TableHeaderHeightSignature {
     }
 }
 
-/// 解析当前生效的编辑器字体族与回退链（用户设置优先，其次主题正文字体），
-/// 供吸顶表头高度签名与表格渲染共享同一字体来源。
+/// Parse the currently effective editor font family and fallback chain (user settings take
+/// precedence, followed by the theme body text font). This ensures that the same font source is
+/// used for signature headers and table rendering.
 pub(crate) fn effective_editor_font_spec(theme: &Theme, cx: &App) -> ResolvedGpuiFont {
     let raw = crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx);
     if !raw.trim().is_empty() {
@@ -200,7 +205,7 @@ pub(crate) fn effective_editor_font_spec(theme: &Theme, cx: &App) -> ResolvedGpu
     )
 }
 
-/// 表头自然高度缓存（跨 chunk 0 离屏保留，仅随完整签名失效）。
+/// Table header natural height is cached (retained on the screen when it crosses chunk 0, and becomes invalid with the complete signature).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TableHeaderHeightCache {
     pub signature: TableHeaderHeightSignature,
@@ -208,14 +213,16 @@ pub struct TableHeaderHeightCache {
 }
 
 impl TableHeaderHeightCache {
-    /// 仅在缓存签名仍匹配时返回自然高度。
+    /// Only returns the natural height when the cached signature still matches.
     pub fn get_if_matching(&self, signature: TableHeaderHeightSignature) -> Option<f32> {
         (self.signature == signature).then_some(self.height_px)
     }
 }
 
-/// 判断表格在当前视口与设置下是否具备吸顶表头资格。
-/// 约束：`show_table_headers` 仅控制表头视觉强调与字重（表头行仍存在），不禁用吸顶。
+/// Determine whether the table qualifies for having table headers at the top in the current
+/// viewport and under the set conditions. Constraint: `show_table_headers` only controls the visual
+/// emphasis of table headers and font weight (the table header rows still exist), without disabling
+/// the ability to have table headers at the top.
 pub fn is_sticky_header_eligible(
     sticky_enabled: bool,
     body_row_count: usize,
@@ -231,7 +238,7 @@ pub fn is_sticky_header_eligible(
         && header_height <= viewport_height * STICKY_HEADER_MAX_VIEWPORT_RATIO
 }
 
-/// 估算单行表头自然高度，沿用表格当前的行高、内距、边框与最小高度规则。
+/// Estimate the natural height of a single table header, following the current row height, interline spacing, border style, and minimum height rules of the table.
 pub fn estimate_single_line_header_height(theme: &Theme) -> f32 {
     let typography = &theme.markdown_style.typography;
     let blocks = &theme.markdown_style.blocks;
@@ -240,7 +247,7 @@ pub fn estimate_single_line_header_height(theme: &Theme) -> f32 {
     (line_h + padding_y * 2.0 + blocks.table_border_width).max(blocks.table_cell_min_height)
 }
 
-/// 将有限宽度量化到十分之一像素；非有限输入统一映射为零。
+/// Quantize the finite width to one-tenth of a pixel; non-finite inputs are uniformly mapped to zero.
 fn quantized_width(value: f32) -> i64 {
     let scaled = value * 10.0;
     if scaled.is_finite() {
@@ -250,7 +257,7 @@ fn quantized_width(value: f32) -> i64 {
     }
 }
 
-/// 将列数和量化后的每列宽度依次写入哈希，供布局键与表头签名共用。
+/// Write the number of columns and the quantized column widths into the hash in sequence, for sharing with the table header signature during layout preparation.
 fn hash_quantized_column_widths(column_widths: &[f32], hasher: &mut DefaultHasher) {
     column_widths.len().hash(hasher);
     for &width in column_widths {
@@ -258,14 +265,14 @@ fn hash_quantized_column_widths(column_widths: &[f32], hasher: &mut DefaultHashe
     }
 }
 
-/// 计算不含内容宽度的量化列宽哈希，作为表头高度签名的一部分。
+/// Calculate the hash of the column width without the content width, which serves as part of the table header height signature.
 fn hash_quantized_column_widths_value(column_widths: &[f32]) -> u64 {
     let mut hasher = DefaultHasher::new();
     hash_quantized_column_widths(column_widths, &mut hasher);
     hasher.finish()
 }
 
-/// 统一 `f32` 的 `-0.0` 与 `+0.0` 位模式，避免缓存产生伪失效。
+/// Unify the `-0.0` and `+0.0` bit patterns for `f32`, to avoid false invalidations in the cache.
 fn f32_canonical_bits(value: f32) -> u32 {
     if value == 0.0 {
         0.0_f32.to_bits()
@@ -274,8 +281,9 @@ fn f32_canonical_bits(value: f32) -> u32 {
     }
 }
 
-/// 语义级列宽测量缓存：只随单元格内容、列数或字体/度量签名失效，
-/// 不受 `host_width`、滚动、焦点、悬停或懒物化切片影响。
+/// Semantic-level column width measurement cache: It only invalidates based on the content of the
+/// table cells, the number of columns, or the font/metric signatures. It is not affected by
+/// `host_width`, scrolling, focus, hover, or lazy materialization slicing.
 #[derive(Debug, Clone, Default)]
 pub struct TablePreferredWidthsCache {
     pub context_key: u64,
@@ -286,8 +294,10 @@ pub struct TablePreferredWidthsCache {
 }
 
 impl TablePreferredWidthsCache {
-    /// 上下文、列数变化时重置；无目标脏列的语义代次变化也视为整表替换。
-    /// 存在目标脏列时保留其他列，以便单列编辑只重测对应列。
+    /// The generation is reset when the context or number of columns changes. Any semantic changes
+    /// in the target dirty column are also considered as a full table replacement. When there is a
+    /// target dirty column, other columns are retained so that single-column editing only requires
+    /// re-testing the corresponding column.
     pub fn needs_full_reset(
         &self,
         context_key: u64,
@@ -300,14 +310,14 @@ impl TablePreferredWidthsCache {
             || (self.dirty_columns.is_empty() && self.semantic_generation != semantic_generation)
     }
 
-    /// 标记单个列需要重新测量，保留其他列的语义测量结果。
+    /// Marking a single column requires recalculation of its measurements. The semantic measurement results of the other columns should be retained.
     pub fn mark_column_dirty(&mut self, column: usize) {
         if self.has_full_measure && column < self.preferred_widths.len() {
             self.dirty_columns.insert(column);
         }
     }
 
-    /// 标记整表测量失效（仅在语义结构/字体/样式变化时调用）。
+    /// Mark the entire table as invalid for measurement purposes (Called only when there are changes in semantic structure, font, or style).
     pub fn clear(&mut self) {
         self.has_full_measure = false;
         self.preferred_widths.clear();
@@ -385,7 +395,7 @@ impl TableColumnLayout {
         true
     }
 
-    /// 使用显式排版度量测量整表并计算连续自适应列宽比例。
+    /// Use explicit layout metrics to measure the entire table and calculate the proportion of continuous adaptive column widths.
     pub fn measure_with_metrics(
         table: &TableData,
         table_width: f32,
@@ -398,7 +408,7 @@ impl TableColumnLayout {
         Self::from_preferred_widths(&preferred_widths, table_width, metrics.min_column_width())
     }
 
-    /// 兼容入口：按主题默认且显示表头加粗的度量执行测量。
+    /// Compatible entry: Measures are performed according to the default theme, with table headers bolded for easy identification.
     pub fn measure(
         table: &TableData,
         table_width: f32,
@@ -409,11 +419,14 @@ impl TableColumnLayout {
         Self::measure_with_metrics(table, table_width, metrics, window, theme)
     }
 
-    /// 按线性时间连续公式将首选列宽映射到目标表宽。
+    /// Map the preferred column width to the target table width using a linear time continuous formula.
     ///
-    /// 先以均分线 `q = safe_w / n` 将需求拆成保底部分 `b_i = min(p_i, q)` 与超出部分
-    /// `d_i = max(p_i - q, 0)`；宽度紧张时仅按比例压缩超出部分 `lambda`，宽裕时将
-    /// 剩余空间均分到各列，避免短列被长列挤压或出现阶跃跳变。
+    /// First, use the equalization line `q = safe_w / n` to divide the requirements into two parts:
+    /// a minimum requirement `b_i = min(p_i, q)`, and an excess amount `d_i = max(p_i - q, 0)`.
+    /// When space is limited, only the excess amount `lambda` is compressed proportionally. When
+    /// there is more space available, the remaining space is distributed evenly among all columns,
+    /// ensuring that shorter columns aren't squeezed by longer ones, and avoiding sudden changes in
+    /// column widths.
     pub fn from_preferred_widths(
         preferred_widths: &[f32],
         table_width: f32,
@@ -438,7 +451,7 @@ impl TableColumnLayout {
         };
         let m = sanitized_min.min(q);
 
-        // 在 f64 中累积以避免极端输入（如 f32::MAX）引发求和溢出或精度损失。
+        // Cumulative storage in f64 helps prevent sum overflow or precision loss caused by extreme inputs such as f32::MAX.
         let mut clamped_preferred = Vec::with_capacity(column_count);
         let mut b_sum = 0.0_f64;
         let mut d_sum = 0.0_f64;
@@ -488,10 +501,12 @@ impl TableColumnLayout {
         Self { fractions }
     }
 
-    /// 将已保存的用户列宽比例投影到当前表宽与最小列宽约束下的可行比例副本。
+    /// Project the saved user column width ratios onto the feasible ratio copies under the constraints of current table width and minimum column width.
     ///
-    /// 采用迭代水位线（water-fill）钳制下限：被钳制列固定在 `m`，其余列保持原有相对比例。
-    /// 返回新副本而不改写 `self`，以便窗口变宽后仍可恢复用户原始拖拽意图。
+    /// Adopt an iterative water-fill method to set the lower limit of constraints: The column that
+    /// is constrained will be fixed at `m`, while the other columns will maintain their original
+    /// relative proportions. A new copy will be returned without modifying `self`, so that the
+    /// user's original drag intentions can still be restored when the window becomes wider.
     pub fn project_to_width(&self, table_width: f32, min_column_width: f32) -> Self {
         if self.fractions.is_empty() {
             return Self::equal(1);
@@ -604,7 +619,7 @@ impl TableColumnLayout {
     }
 }
 
-/// 统一 `f32` 的 `-0.0` 与 `+0.0` 位模式，避免伪失效。
+/// Unify the `-0.0` and `+0.0` bit patterns for `f32`, to avoid false negatives.
 fn hash_f32(hasher: &mut DefaultHasher, value: f32) {
     if value == 0.0 {
         0_f32.to_bits().hash(hasher);
@@ -613,10 +628,12 @@ fn hash_f32(hasher: &mut DefaultHasher, value: f32) {
     }
 }
 
-/// 计算语义列宽测量的上下文签名。
+/// The context signature for calculating the semantic column width measurement.
 ///
-/// 仅包含会影响字形宽度或单元格内距的缩放、字体、字重与度量字段，不包含宿主宽度、滚动或配色，
-/// 使缩放窗口与切主题颜色时能安全复用测量缓存。
+/// It only includes scale, font, font weight, and measurement fields that affect the width of
+/// characters or the spacing between table cells. It does not include host width, scrolling, or
+/// color settings. This allows for the safe reuse of measurement caches when adjusting the zoom
+/// level or theme colors.
 pub fn measure_context_key(window: &Window, theme: &Theme, show_table_headers: bool) -> u64 {
     let mut hasher = DefaultHasher::new();
     let ms = &theme.markdown_style;

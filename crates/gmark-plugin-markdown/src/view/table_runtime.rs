@@ -1,14 +1,18 @@
 // @author kongweiguang
 
-//! 原生 GFM 表格的 `TableRuntime` 装配、单元格绑定、编辑回写、行列追加与轴高亮同步。
+//! The `TableRuntime` of the native GFM table features assembly, table cell binding, editing and overwriting, row and column addition, as well as axis highlighting synchronization.
 //!
-//! 设计要点：
-//! - `Block::with_record` 不在构造期持有表格单元格实体，统一由本模块在 `DocumentTree` 挂载后
-//!   为每个 `BlockKind::Table` 构建表头与表体 `Entity<Block>` 并注册到 `MarkdownView::table_cells`；
-//! - 装配必须在 `build_footnote_registry` 与 `set_runtime_context_with_probe` 之前执行，确保
-//!   单元格内的脚注引用、链接参考定义与相对路径图片在首帧即可解析；
-//! - 单元格编辑或行列结构变更先回写 `table_block.record.table`，再通过统一路径提交共享文档，
-//!   保证 Live / Preview / Split 与兄弟窗格同步且不丢列宽会话态。
+//! Key design considerations:
+//! - `Block::with_record` does not hold table cell entities during the construction period. This
+//!   module is responsible for creating table headers and table bodies for each `BlockKind::Table`
+//!   after the `DocumentTree` is mounted, and registering them in `MarkdownView::table_cells`.
+//! - The assembly must be performed before `build_footnote_registry` and
+//!   `set_runtime_context_with_probe`. Ensure that the reference citations, linked references, and
+//!   relative path images within the table cells are present in the first frame for proper parsing.
+//! - When editing a table cell or changing the structure of rows and columns, first write back
+//!   `table_block.record.table`, and then submit the shared document through the unified path. This
+//!   ensures that the Live / Preview / Split functions are synchronized with the sibling panes, and
+//!   the column width session state is not lost.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -31,7 +35,7 @@ use crate::table::TableCellBinding;
 
 use super::MarkdownView;
 
-/// 单个表格行或列轴的悬停预览 / 选中状态标识。
+/// Indicates the hover preview/selection status of individual table rows or columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TableAxisSelection {
     pub(super) table_block_id: EntityId,
@@ -55,7 +59,7 @@ impl TableAxisSelection {
     }
 }
 
-/// 同步表格单元格运行时环境所需的只读上下文快照。
+/// Synchronize the read-only context snapshot required for running the table cell environment.
 pub(super) struct TableCellRuntimeContext<'a> {
     pub(super) base_dir: Option<&'a PathBuf>,
     pub(super) image_defs: &'a Arc<HashMap<String, ImageReferenceDefinition>>,
@@ -73,7 +77,7 @@ struct TableRuntimeSpec {
 }
 
 impl TableRuntimeSpec {
-    /// 仅复制创建单元格实体需要的字段，避免先深拷贝整张表再逐格复制。
+    /// Only copy the fields required to create the table cell, avoiding deep copying of the entire table and then copying each cell individually.
     fn from_table(table: &TableData) -> Self {
         let alignment_at = |column| {
             table
@@ -103,8 +107,9 @@ impl TableRuntimeSpec {
 }
 
 impl MarkdownView {
-    /// 扫描当前 `DocumentTree` 中所有 `BlockKind::Table`（含引用/Callout 内嵌表格），
-    /// 只复制逐格建运行时所需内容，避免额外深拷贝整张 `TableData`。
+    /// Scan all `BlockKind::Table`s within the current `DocumentTree` (including those with
+    /// reference/Callout embedded tables). Only copy the content required for each cell during
+    /// runtime to avoid unnecessary deep copying of the entire `TableData`.
     pub(super) fn rebuild_table_runtimes(&mut self, cx: &mut Context<Self>) {
         self.table_cells.clear();
         self.table_axis_preview = None;
@@ -142,7 +147,7 @@ impl MarkdownView {
         self.sync_table_axis_visuals(cx);
     }
 
-    /// 为单个表格块实例化表头与表体 `Entity<Block>`，绑定对齐与位置并注入 `TableRuntime`。
+    /// Instantiate the table header and table body for a single table block, bind the alignment and position, and inject `TableRuntime` into them.
     fn install_table_runtime_for_block(
         &mut self,
         table_block: &Entity<Block>,
@@ -206,7 +211,7 @@ impl MarkdownView {
         });
     }
 
-    /// 将当前文档的相对资源目录、参考链接/图片定义与脚注注册表统一同步到所有表格单元格。
+    /// Synchronize the relative resource directory, reference links/pictures defined in the current document with the footnote registry across all table cells.
     pub(super) fn sync_table_cell_runtime_contexts(
         &self,
         context: TableCellRuntimeContext<'_>,
@@ -227,7 +232,7 @@ impl MarkdownView {
         }
     }
 
-    /// 同步所有可见块与全部表格单元格的只读标记（用于切换 Live/Preview、恢复会话与解锁编码）。
+    /// Synchronize the read-only markers of all visible blocks and all table cells (used to switch between Live/Preview mode, restore the session, and unlock the code).
     pub(super) fn set_all_blocks_read_only(&self, read_only: bool, cx: &mut Context<Self>) {
         for visible in self.tree.visible_blocks() {
             visible.entity.update(cx, |block, cx| {
@@ -243,7 +248,7 @@ impl MarkdownView {
         }
     }
 
-    /// 将指定表格块的 `TableRuntime` 单元格内容回写至 `record.table`；表头变化时同步迁移展示键。
+    /// Write the content of the `TableRuntime` table cell of the specified table block back to `record.table`; synchronize the display of keys during changes in the table header.
     pub(super) fn sync_table_record_from_runtime(
         &mut self,
         table_block: &Entity<Block>,
@@ -342,7 +347,7 @@ impl MarkdownView {
                 .map(|cell| cell.read(cx).record.title.clone())
                 .collect::<Vec<_>>()
         };
-        // 虚拟表格未渲染行保持空占位；回写时从原记录保留未创建区，避免编辑可见格抹掉离屏表体。
+        // The placeholder rows of the virtual table remain empty during rendering. When overwriting, the uncreated areas from the original records are retained to avoid erasing the table body when editing visible cells.
         let row_count = runtime.rows.len().max(
             original_table
                 .as_ref()
@@ -398,7 +403,7 @@ impl MarkdownView {
         }
     }
 
-    /// 在可编辑状态下为指定表格块追加一行空数据并同步重建运行时与共享文档。
+    /// In the editable state, add one empty row of data to the specified table block. This will also synchronize the changes made in the runtime with those in the shared document.
     pub(super) fn append_table_row(&mut self, table_block: &Entity<Block>, cx: &mut Context<Self>) {
         if self.is_rendered_read_only() {
             return;
@@ -411,7 +416,7 @@ impl MarkdownView {
         self.apply_table_structure_mutation(table_block, table, cx);
     }
 
-    /// 在可编辑状态下为指定表格块追加一列（继承末列对齐）并同步重建运行时与共享文档。
+    /// In the editable state, add one more column to the specified table block (the last column will inherit the previous alignment setting). Also, rebuild the runtime configuration and the shared document accordingly.
     pub(super) fn append_table_column(
         &mut self,
         table_block: &Entity<Block>,
@@ -469,7 +474,7 @@ impl MarkdownView {
         self.commit_tree_to_shared_document(cx);
     }
 
-    /// 更新表格行/列轴悬停预览并同步高亮至表格块与对应单元格。
+    /// Update the preview of the table row/column axis when hovering over it, and highlight it synchronously with the corresponding table block and table cell.
     pub(super) fn preview_table_axis(
         &mut self,
         table_block_id: EntityId,
@@ -492,7 +497,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 选中表格行/列轴并同步视觉强调状态。
+    /// Select the table row/column axis and synchronize the visual emphasis settings.
     pub(super) fn select_table_axis(
         &mut self,
         table_block_id: EntityId,
@@ -511,7 +516,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 将当前轴悬停/选中状态投影到每个 `BlockKind::Table` 及其单元格高亮。
+    /// Hold the current axis in a highlighted state and project it onto each `BlockKind::Table` and its corresponding table cell.
     pub(super) fn sync_table_axis_visuals(&self, cx: &mut Context<Self>) {
         let preview = self.table_axis_preview;
         let selection = self.table_axis_selection;
@@ -561,7 +566,7 @@ impl MarkdownView {
         }
     }
 
-    /// 清空全部表格单元格上的查找高亮区间。
+    /// Clear the highlighted search areas from all table cells.
     pub(super) fn clear_table_cell_find_highlights(&self, cx: &mut Context<Self>) {
         for binding in self.table_cells.values() {
             binding.cell.update(cx, |block, cx| {
@@ -573,7 +578,7 @@ impl MarkdownView {
         }
     }
 
-    /// 将当前查找命中按行列顺序投影至指定表格块的单元格。
+    /// Project the currently found results in the order of rows and columns to the specified table cell.
     pub(super) fn sync_table_find_highlights_for_block(
         &self,
         table_block: &Entity<Block>,
@@ -634,8 +639,9 @@ enum TableMeasureInvalidation {
     Full,
 }
 
-/// 对比回写前后的 `TableData`，区分单列单元格编辑与结构/对齐变更，
-/// 避免编辑单个单元格时清空其余列的语义偏好宽度缓存。
+/// Compare the `TableData` before and after writing to distinguish between single-cell edits and
+/// structural/alignment changes. This helps prevent clearing the semantic preference width cache
+/// for other columns when editing a single cell.
 fn diff_table_measure_invalidation(
     old: Option<&TableData>,
     new: &TableData,

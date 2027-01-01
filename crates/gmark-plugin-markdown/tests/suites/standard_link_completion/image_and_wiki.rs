@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 图片与相对目录候选遵守类型过滤，并在接受后写入可解析的转义目标。
+/// Image and relative-directory candidates obey type filtering, and after acceptance write a parseable escaped target.
 #[gpui::test]
 fn standard_image_and_relative_directory_completion_escape_targets(cx: &mut TestAppContext) {
     let dir = TempDir::new().expect("tempdir");
@@ -82,7 +82,7 @@ fn standard_image_and_relative_directory_completion_escape_targets(cx: &mut Test
     assert!(source.contains("[文件](./guide.md)"), "source={source}");
 }
 
-/// 真实键盘方向键循环选择候选、OverlayStack 显示选中标记，Tab 确认且不触发缩进。
+/// Real keyboard arrow keys cycle through candidates, OverlayStack shows the selection marker, and Tab confirms without triggering indent.
 #[gpui::test]
 fn standard_completion_keyboard_navigation_and_tab_use_real_key_dispatch(cx: &mut TestAppContext) {
     let dir = TempDir::new().expect("tempdir");
@@ -150,8 +150,8 @@ fn standard_completion_keyboard_navigation_and_tab_use_real_key_dispatch(cx: &mu
     assert!(vcx.read(|cx| workbench.read(cx).overlays().transient().is_none()));
 }
 
-/// 真实文本输入触发 `Changed` 后按 Enter 确认：补全会话必须绑定提交后的新 revision，
-/// 标准链接与 Wiki 两条真实入口都不能因旧 revision 被拒绝。
+/// Confirming with Enter after real text input triggers `Changed`: the completion session must bind to the new post-commit revision,
+/// and neither the standard-link nor the Wiki real entry may be rejected for a stale revision.
 #[gpui::test]
 fn standard_and_wiki_completion_accept_after_real_typed_input(cx: &mut TestAppContext) {
     let dir = TempDir::new().expect("tempdir");
@@ -166,7 +166,7 @@ fn standard_and_wiki_completion_accept_after_real_typed_input(cx: &mut TestAppCo
     ]));
     let (workbench, vcx) = build_workbench(root, Arc::clone(&snapshot), cx);
 
-    // 标准链接：通过 Block 的 EntityInputHandler 入口输入字符，再发送真实 Enter 键。
+    // Standard link: type characters through the Block's EntityInputHandler entry, then send a real Enter key.
     let view = open_view(&workbench, index_path, vcx);
     let block = first_block(&view, vcx);
     set_caret_end(&block, vcx);
@@ -196,7 +196,7 @@ fn standard_and_wiki_completion_accept_after_real_typed_input(cx: &mut TestAppCo
     );
     assert!(vcx.read(|cx| view.read(cx).link_completion().is_none()));
 
-    // Wiki：同样通过真实文本输入产生 Changed，再以真实 Enter 确认。
+    // Wiki: likewise produce Changed through real text input, then confirm with a real Enter.
     let wiki_view = open_view(&workbench, wiki_path, vcx);
     let wiki_block = first_block(&wiki_view, vcx);
     set_caret_end(&wiki_block, vcx);
@@ -231,7 +231,7 @@ fn standard_and_wiki_completion_accept_after_real_typed_input(cx: &mut TestAppCo
     assert!(vcx.read(|cx| wiki_view.read(cx).link_completion().is_none()));
 }
 
-/// 光标位于展开样式片段内时，标准与 Wiki 补全都必须先把 clean 范围映回显示坐标再替换。
+/// When the cursor sits inside an expanded style fragment, both standard and Wiki completion must first map the clean range back into display coordinates before replacing.
 #[gpui::test]
 fn standard_and_wiki_completion_replace_clean_ranges_inside_expanded_style(
     cx: &mut TestAppContext,
@@ -313,7 +313,7 @@ fn standard_and_wiki_completion_replace_clean_ranges_inside_expanded_style(
     assert!(wiki_source.contains("# Current"));
 }
 
-/// 真实 Enter 键确认候选而非插入换行；真实 Escape 取消并收起浮层且不改写正文。
+/// A real Enter key confirms the candidate instead of inserting a newline; a real Escape cancels and collapses the overlay without rewriting the body.
 #[gpui::test]
 fn standard_completion_keyboard_enter_accepts_and_escape_cancels_without_mouse(
     cx: &mut TestAppContext,
@@ -358,7 +358,7 @@ fn standard_completion_keyboard_enter_accepts_and_escape_cancels_without_mouse(
     assert!(vcx.read(|cx| workbench.read(cx).overlays().transient().is_none()));
 }
 
-/// 焦点切换、模式切换或外部浮层消失后的重绘会清理过期补全且不改写正文。
+/// Redraws after focus switches, mode switches, or external overlay dismissal clean up stale completion without rewriting the body.
 #[gpui::test]
 fn standard_completion_focus_and_mode_switch_cancel_stale_session(cx: &mut TestAppContext) {
     let dir = TempDir::new().expect("tempdir");
@@ -387,7 +387,7 @@ fn standard_completion_focus_and_mode_switch_cancel_stale_session(cx: &mut TestA
     flush_render(vcx);
     assert!(vcx.read(|cx| view.read(cx).link_completion().is_some()));
 
-    // 焦点移到另一块后重绘：旧补全立即取消，正文保持未编辑。
+    // Redraw after moving focus to another block: the old completion is cancelled immediately and the body stays unedited.
     vcx.update(|window, cx| {
         let handle = blocks[1].read(cx).focus_handle.clone();
         handle.focus(window, cx);
@@ -397,7 +397,7 @@ fn standard_completion_focus_and_mode_switch_cancel_stale_session(cx: &mut TestA
     assert!(document_text(&view, vcx).starts_with("[链接](gu\n\nSecond block"));
     assert!(vcx.read(|cx| workbench.read(cx).overlays().transient().is_none()));
 
-    // 重新聚焦并切到 Preview 模式：不得保留补全或写回正文。
+    // Refocus and switch to Preview mode: no completion may survive or be written back into the body.
     focus_block_and_render(&trigger_block, vcx);
     refresh(&view, &trigger_block, vcx);
     flush_render(vcx);
@@ -413,7 +413,7 @@ fn standard_completion_focus_and_mode_switch_cancel_stale_session(cx: &mut TestA
     assert!(vcx.read(|cx| workbench.read(cx).overlays().transient().is_none()));
 }
 
-/// 真实 IME 组合开始事件收起补全，组合结束后重新评估触发文本；组合期键盘不消费。
+/// A real IME composition-start event collapses completion; after composition ends, the trigger text is re-evaluated; keys are not consumed during composition.
 #[gpui::test]
 fn standard_completion_ime_lifecycle_cancels_overlay_and_keyboard_defers_to_ime(
     cx: &mut TestAppContext,
@@ -471,7 +471,7 @@ fn standard_completion_ime_lifecycle_cancels_overlay_and_keyboard_defers_to_ime(
     );
 }
 
-/// IME 组合期（marked range）不弹出新补全，已有补全被收起，且确认被拒绝。
+/// During IME composition (marked range) no new completion pops up, any existing completion is collapsed, and confirmation is rejected.
 #[gpui::test]
 fn standard_completion_respects_ime_composition_state(cx: &mut TestAppContext) {
     let dir = TempDir::new().expect("tempdir");

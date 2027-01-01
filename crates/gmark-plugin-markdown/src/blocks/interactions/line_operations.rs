@@ -3,7 +3,7 @@
 use super::*;
 
 impl Block {
-    /// Source 交给所属输入目标；表格单元格从权威源码捕获撤销，避免行操作规范化无关 Markdown。
+    /// Source is assigned to the input target; table cells are captured from authoritative source code and undone, to avoid any irregularities in row operations that are not related to Markdown.
     pub fn apply_raw_line_operation(
         &mut self,
         operation: gmark_ui::text::line_edit::LineOperation,
@@ -37,7 +37,7 @@ impl Block {
             return true;
         };
         if self.is_table_cell() {
-            // GFM 单元格以一个逻辑行保存；衔接文字时保持即时显示与保存、撤销结果一致。
+            // The GFM table cell is saved in a logical row; when concatenating text, it maintains immediate display while keeping the undo results consistent.
             edit.replacement = edit.replacement.replace('\n', " ");
         }
         if text.get(edit.range.clone()) == Some(edit.replacement.as_str())

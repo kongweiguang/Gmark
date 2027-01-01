@@ -82,7 +82,7 @@ impl Block {
         cx.notify();
     }
 
-    /// 将直接输入的 Mermaid 围栏升级为原生工作台，并把光标放在围栏正文中。
+    /// Upgrade the directly inputted Mermaid fence to the native workbench, and place the caret inside the fence text.
     pub fn enter_mermaid_block(&mut self, fence: CodeFenceOpening, cx: &mut Context<Self>) {
         if self.is_read_only() {
             return;
@@ -192,7 +192,7 @@ impl Block {
         );
     }
 
-    /// 显式格式命令保留选区方向，不套用键入闭合符时的光标逃逸规则。
+    /// The explicit format command retains the direction of the selection, without applying the cursor escape rules when using the closing symbol for typing.
     pub fn clear_inline_formatting(&mut self, cx: &mut Context<Self>) {
         if self.is_read_only()
             || self.defer_inline_command_if_composing(EditingCommandId::ClearFormatting, cx)
@@ -228,7 +228,7 @@ impl Block {
         );
     }
 
-    /// 插入或取消包裹行内数学公式：若当前选区本身或紧邻两侧已由 `$...$` 包裹则解包，否则包裹为 `$...$`。
+    /// Insert or cancel inline mathematical formulas: If the current selection itself or its surrounding areas are already enclosed by `$...$`, then unenclose them. Otherwise, the selection will be enclosed by `$...$`.
     pub fn insert_inline_math(&mut self, cx: &mut Context<Self>) {
         if self.is_read_only()
             || self.defer_inline_command_if_composing(EditingCommandId::InlineMath, cx)
@@ -267,7 +267,7 @@ impl Block {
         self.replace_text_in_visible_range(replace_range, &text, Some(selected), false, cx);
     }
 
-    /// 链接切换沿用选区事务，避免使用字符输入的闭合符亲和性。
+    /// Link switching follows the same rules as selection operations, avoiding the use of closing symbols that are entered manually.
     pub fn toggle_inline_link(&mut self, cx: &mut Context<Self>) {
         if self.is_read_only() {
             return;

@@ -1,12 +1,14 @@
 // @author kongweiguang
 
-//! Markdown 渲染列（Live / Preview）完整鼠标跨块拖拽选区与视觉高亮投影（RC6）。
+//! Enable the Markdown render column (Live/Preview) feature. Allow full mouse drag across the selection area, with visual highlights for the projection (RC6).
 //!
-//! 设计约束：
-//! - 跨块选区统一以各块稳定 `selectable_clean_text()` 字节偏移建模，避免聚焦块展开 `**`/`[]()` 时偏移漂移；
-//! - 每次跨块选区变化（鼠标跨块拖拽或 `Ctrl+A`）都会实时投影到各可见块的 `editor_selection_range`，
-//!   保证视觉高亮、状态栏字符统计与 `Ctrl+C`/`CopyAsMarkdown` 复制内容严格一致；
-//! - 单击新位置或按 `Escape` 时干净清空跨块选区与全部块级投影。
+//! Design constraints:
+//! - The selection is uniformly modeled using the stable `selectable_clean_text()` bytes per block, to avoid offset drift when focusing blocks expands by `**`/`[]()`.
+//! - Every time the selection changes across blocks (due to mouse drag or `Ctrl+A`), the projection
+//!   is updated in real-time to the `editor_selection_range` of each visible block. This ensures
+//!   consistent visual highlighting, and the character statistics in the status bar are strictly
+//!   consistent with the content copied by `Ctrl+C`/`CopyAsMarkdown`.
+//! - When clicking on a new location or pressing `Escape`, the cross-block selection and all block-level projections will be cleared.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -18,7 +20,7 @@ use crate::blocks::{Block, BlockKind, PointerSelectionGranularity};
 use super::status_metrics::clamp_char_boundary;
 use super::{CrossBlockSelection, MarkdownView};
 
-/// 渲染列跨块拖拽的粒度模式（单击按字符、双击按词、三击按块）。
+/// The granularity mode for dragging render columns: click by character, double-click by word, triple-click by block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PointerDragGranularity {
     Char,
@@ -26,7 +28,7 @@ pub(crate) enum PointerDragGranularity {
     Block,
 }
 
-/// 渲染列鼠标跨块拖拽会话状态。
+/// Drag the mouse across the render column to change the session state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PointerBlockDragSession {
     pub(crate) anchor_block: EntityId,
@@ -37,7 +39,7 @@ pub(crate) struct PointerBlockDragSession {
 }
 
 impl MarkdownView {
-    /// 按虚拟行计划的逻辑顺序返回可见块稳定记录身份与所属根序号；不创建离屏实体。
+    /// Returns the identities of visible blocks and their corresponding root serial numbers, in the logical order specified by the virtual row plan. No off-screen entities are created.
     pub(super) fn virtual_logical_block_records(&self) -> Vec<(uuid::Uuid, usize)> {
         let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -62,7 +64,7 @@ impl MarkdownView {
         out
     }
 
-    /// 获取逻辑块纯文本：已物化读实体，未物化直接读投影轻量节点；不触发整树升级。
+    /// Obtain the pure text of the logical block: Read the materialized entities directly; read the projection lightweight nodes if they are not yet materialized. No tree-level upgrade is triggered.
     pub(super) fn virtual_logical_block_text(
         &self,
         record_id: uuid::Uuid,
@@ -77,7 +79,7 @@ impl MarkdownView {
             .unwrap_or_default()
     }
 
-    /// 获取逻辑块 Markdown：根级读权威快照范围，子块读投影节点语义，保证跨屏复制不漏内容。
+    /// Snapshot-based Markdown: Read the root-level authoritative snapshot range. Read the projection nodes for sub-blocks to ensure that content is not lost during screen-to-screen copying.
     pub(super) fn virtual_logical_block_markdown(
         &self,
         record_id: uuid::Uuid,
@@ -95,7 +97,7 @@ impl MarkdownView {
             .unwrap_or_default()
     }
 
-    /// 虚拟跨块选区按逻辑顺序读取文本与 Markdown，未加载中间块不丢失；返回有序片段列表。
+    /// The virtual cross-block selection reads text and Markdown in logical order. Intermediate blocks that have not been loaded will not be lost; an ordered list of segments is returned.
     pub(super) fn virtual_selected_logical_blocks(
         &self,
         selection: &CrossBlockSelection,
@@ -140,7 +142,7 @@ impl MarkdownView {
         }
     }
 
-    /// 虚拟跨块选区文本抽取；与 legacy 按 "\n" 拼接保持一致，中间未物化块按范围读取。
+    /// Virtual concatenate of selection text extraction; consistent with the legacy method that concatenates by "\n". Unmaterialized blocks are read based on their ranges.
     pub(super) fn extract_virtual_cross_block_selection_text(
         &self,
         selection: &CrossBlockSelection,
@@ -201,7 +203,7 @@ impl MarkdownView {
         (!out.is_empty()).then_some(out)
     }
 
-    /// 虚拟跨块选区 Markdown 片段列表；供 CopyAsMarkdown 与选区导出按原分隔拼接。
+    /// Virtual cross-block selection Markdown segment list; used for CopyAsMarkdown and exporting selections in their original separated format.
     pub(super) fn virtual_cross_block_selected_markdowns(
         &self,
         selection: &CrossBlockSelection,
@@ -213,7 +215,7 @@ impl MarkdownView {
             .collect()
     }
 
-    /// 将当前 `cross_block_selection` 实时投影到全部块的 `editor_selection_range` 以驱动视觉高亮。
+    /// Project the current `cross_block_selection` onto all blocks with `editor_selection_range` in real time to enhance visual highlights.
     pub(super) fn sync_cross_block_selection_projection(&mut self, cx: &mut Context<Self>) {
         let mut projected: HashMap<EntityId, Range<usize>> = HashMap::new();
         if let Some(selection) = self.cross_block_selection.as_ref()
@@ -366,7 +368,7 @@ impl MarkdownView {
         }
     }
 
-    /// 同步 `cross_block_selection` 到稳定 UUID 镜像，保证虚拟视口驱逐后仍可定位端点。
+    /// Synchronize `cross_block_selection` with the stable UUID image to ensure that the endpoint can still be located after the virtual viewport is evicted.
     pub(super) fn sync_stable_cross_block_selection(&mut self, cx: &App) {
         let Some(selection) = self.cross_block_selection.as_ref() else {
             self.stable_cross_block_selection = None;
@@ -405,7 +407,7 @@ impl MarkdownView {
         });
     }
 
-    /// 虚拟块重新物化或实体映射变化后，按稳定 UUID 镜像恢复瞬时 `EntityId`。
+    /// After the virtual block is re-materialized or the entity mapping changes, restore the instantaneous `EntityId` by using the stable UUID image.
     pub(super) fn rebind_cross_block_selection_from_stable(&mut self, cx: &App) {
         let Some(stable) = self.stable_cross_block_selection.clone() else {
             return;
@@ -422,7 +424,7 @@ impl MarkdownView {
         let _ = cx;
     }
 
-    /// 清空跨块选区、拖拽会话及所有块的投影选区高亮。
+    /// Clear the highlights of the selection across blocks, the dragged session, and the projection selection of all blocks.
     pub fn clear_cross_block_selection(&mut self, cx: &mut Context<Self>) {
         let had_cross = self.cross_block_selection.take().is_some();
         self.stable_cross_block_selection = None;
@@ -434,7 +436,7 @@ impl MarkdownView {
         }
     }
 
-    /// 全选当前可见渲染列中的所有块并立即投影视觉高亮（供 `Ctrl+A` 与右键全选复用）。
+    /// Select all blocks in the currently visible render column and immediately highlight them visually (for reuse by `Ctrl+A` and the full selection option).
     pub(super) fn select_all_rendered_blocks(&mut self, cx: &mut Context<Self>) -> bool {
         if self.tree.is_virtual() {
             let records = self.virtual_logical_block_records();
@@ -492,7 +494,7 @@ impl MarkdownView {
         true
     }
 
-    /// 渲染列左键按下：清除旧跨块选区，确保点击块获得焦点并在非表格文本块上记录跨块拖拽锚点。
+    /// When the left mouse button is pressed during rendering: Clear the old cross-block selection. Ensure that the block is focused when clicked, and record the drag anchor points on non-table text blocks.
     pub(super) fn handle_rendered_pointer_down(
         &mut self,
         event: &MouseDownEvent,
@@ -548,7 +550,7 @@ impl MarkdownView {
         });
     }
 
-    /// 渲染列鼠标拖拽移动：一旦指针越出锚点块，即实时生成并投影双向跨块选区。
+    /// Drag the render column: Once the pointer leaves the anchor block, a bidirectional cross-block selection is generated and projected in real time.
     pub(super) fn handle_rendered_pointer_move(
         &mut self,
         event: &MouseMoveEvent,
@@ -564,7 +566,7 @@ impl MarkdownView {
         self.update_cross_block_drag_at(event.position, cx);
     }
 
-    /// 根据当前窗口坐标更新跨块拖拽选区（同时暴露给集成测试验证几何跨块选区链路）。
+    /// Update the cross-block drag selection based on the current window coordinates (while exposing it to integrated testing to verify the geometric cross-block selection mechanism).
     pub fn update_cross_block_drag_at(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(mut session) = self.pointer_block_drag.clone() else {
             return;
@@ -636,12 +638,12 @@ impl MarkdownView {
         );
     }
 
-    /// 结束渲染列跨块鼠标拖拽会话。
+    /// End the render session by dragging the column across the blocks.
     pub(super) fn handle_rendered_pointer_up(&mut self) {
         self.pointer_block_drag = None;
     }
 
-    /// 清除非当前点击块的局部单块选区，同时覆盖表格单元格，避免 Preview 或右键换块后残留多个高亮块。
+    /// Clear the partial table cell selection that is not currently clicked, and at the same time overwrite the table cells. This prevents multiple highlighted areas remaining after clicking or right-clicking to change the selection.
     pub(super) fn clear_other_blocks_local_selection(
         &self,
         keep_block: EntityId,
@@ -673,8 +675,11 @@ impl MarkdownView {
         }
     }
 
-    /// 判断右键命中的块、偏移与指针几何是否仍落在既有跨块选区内；边界偏移必须由块内
-    /// 选区高亮几何复核，避免选区左右缘外紧邻右键误保留选区导致粘贴覆盖。
+    /// Determine whether the block, offset, and pointer geometry affected by the right-click
+    /// operation still fall within the existing cross-block selection area. The boundary offset
+    /// must be reviewed in conjunction with the highlighted geometry within the block to avoid
+    /// accidentally retaining the selection area near the left and right edges, which could lead to
+    /// paste overwriting issues.
     pub(super) fn cross_block_selection_contains_hit(
         &self,
         selection: &CrossBlockSelection,
@@ -783,7 +788,7 @@ impl MarkdownView {
         true
     }
 
-    /// 将窗口鼠标坐标命中到渲染列中的最近可见块及其稳定 clean 字节偏移。
+    /// Match the window mouse coordinates to the nearest visible block in the render column, along with its stable clean byte offset.
     fn resolve_rendered_pointer_target(
         &self,
         position: Point<Pixels>,
@@ -837,7 +842,7 @@ impl MarkdownView {
             return Some((*idx, entity.clone(), clean_off));
         }
 
-        // 落在两个相邻块之间的纵向间距内：按垂直距离就近归属至上方块尾或下方块首。
+        // Fall within the vertical spacing between two adjacent blocks: Determine the closest classification based on the vertical distance, either towards the end of the upper block or the beginning of the lower block.
         let nearest = bounded.iter().min_by(|a, b| {
             let da = vertical_distance(position.y, a.2.top(), a.2.bottom());
             let db = vertical_distance(position.y, b.2.top(), b.2.bottom());

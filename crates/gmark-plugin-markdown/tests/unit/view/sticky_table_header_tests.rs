@@ -7,7 +7,7 @@ fn test_entity_id(id: u64) -> EntityId {
     EntityId::from(id)
 }
 
-/// 构造不依赖解析布局的吸顶几何夹具。
+/// Builds a sticky-header geometry fixture that does not depend on a resolved layout.
 fn make_chunk(
     entity_id: u64,
     top: f32,

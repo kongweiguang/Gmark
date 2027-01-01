@@ -3,8 +3,8 @@
 use super::*;
 
 impl MarkdownView {
-    /// 解析目标源码行所属的代码/表格块：GoToLine 可能先落到外层 Callout 根，
-    /// 这里在跳转路径中向下定位到真实切片子块；返回 `(实体, 块内行偏移)`。
+    /// Resolves the code/table block owning a target source line: GoToLine may land on an outer Callout root first,
+    /// so traverse down to the actual sliced child block and return `(entity, line_offset_in_block)`.
     pub(super) fn resolved_slice_target_block(
         &self,
         entity_id: gpui::EntityId,
@@ -44,7 +44,7 @@ impl MarkdownView {
         })
     }
 
-    /// GoToLine 目标解析到实际切片子块后的稳定实体 ID；普通块保持原实体。
+    /// GoToLine: The stable entity ID after the target is resolved to a specific slice sub-block. Regular blocks remain as they were before.
     pub(in super::super) fn rendered_slice_target_entity(
         &self,
         entity_id: gpui::EntityId,
@@ -56,8 +56,10 @@ impl MarkdownView {
             .unwrap_or(entity_id)
     }
 
-    /// 以源码行定位巨型代码/表格的精确目标切片行；普通块返回 None 由调用方回退。
-    /// 行号相对块起始行：代码首行为围栏行，表格含表头与分隔行。
+    /// Use the source code line to locate the exact target slice row of the giant code/table;
+    /// return None for ordinary blocks, and let the caller handle the fallback situation. The line
+    /// number is relative to the starting line of the block: the first line of the code serves as a
+    /// fence line, while the table includes table headers and separator lines.
     pub(in super::super) fn rendered_slice_row_for_source_line(
         &self,
         entity_id: gpui::EntityId,
@@ -80,7 +82,7 @@ impl MarkdownView {
         }
     }
 
-    /// 为显式源码行跳转登记表体行遮挡校验；表头、代码和普通块会取消旧表格校验。
+    /// To explicitly validate the blocking of table body rows for each source line; table headers, code, and ordinary blocks will no longer be subject to the old table validation rules.
     pub(in super::super) fn arm_table_navigation_verify_for_source_line(
         &mut self,
         entity_id: gpui::EntityId,
@@ -106,10 +108,11 @@ impl MarkdownView {
         }
     }
 
-    /// 解析源码行在目标切片内的物理窗口纵坐标及表格视觉行元数据（不做吸顶偏移）。
+    /// Parse the physical window coordinates of each source line within the target slice, as well as the visual row metadata in the table (without considering the top-of-page offset).
     ///
-    /// 保持返回坐标为纯物理位置，供行跳转收敛按 `is_header_row` 区分表头/分隔行
-    /// （`top_inset = 0.0`）与表体行（可按需施加吸顶表头避让）。
+    /// The returned coordinates should be purely physical positions. For row jumps, use
+    /// `is_header_row` to distinguish between table headers/delimiters (`top_inset = 0.0`) and
+    /// table rows (top-of-page table headers can be adjusted as needed).
     pub(in super::super) fn rendered_slice_target_for_source_line(
         &self,
         entity_id: gpui::EntityId,
@@ -161,12 +164,12 @@ impl MarkdownView {
         }
     }
 
-    /// 当前上一帧已物化渲染行集合是否包含目标行（含缓冲区与焦点保活行）。
+    /// Whether the set of rendered rows from the previous frame includes the target row (including buffer and focus preservation rows).
     pub(in super::super) fn rendered_row_is_materialized(&self, row_index: usize) -> bool {
         self.rendered_virtual.is_row_rendered(row_index)
     }
 
-    /// 为虚拟渲染构建稳定行键到当前已物化实体的映射；只遍历有限窗口实体，不扫描全量逻辑块。
+    /// Build a stable mapping from the virtual render to the currently materialized entities; only traverse limited window entities, without scanning the entire logical block.
     pub(in super::super) fn virtual_row_entities_for_render(
         &self,
         cx: &gpui::App,
@@ -179,8 +182,10 @@ impl MarkdownView {
         map
     }
 
-    /// 当前实际构建/保活行的块实体（含渲染中表格切片的可见单元格），
-    /// 供 J 排版缓存与 K 资源调度只遍历视口有界集合，避免回退整棵树。
+    /// The currently actually constructed/active table cells (including the visible cells of the
+    /// rendered table slices) are used by the J layout cache and K resource scheduling. These cells
+    /// are only traversed within the bounded set of viewports, thereby avoiding the need to revert
+    /// the entire tree structure.
     pub(in super::super) fn rendered_materialized_blocks(
         &self,
         cx: &gpui::App,
@@ -304,11 +309,15 @@ impl MarkdownView {
         out
     }
 
-    /// 阅读锚点只关心分组顶层行成员，不包含表格单元格。
+    /// The anchor only concerns the members of the top-level row in the group, and does not include the table cells.
     ///
-    /// `List::layout_items` 会为上下 overdraw 行调用 `render_item` 仅做高度测量而不绘制，
-    /// 这些未绘制行保留旧帧 `last_bounds` 会破坏 `rendered_anchor_block` 二分查找的单调性；
-    /// 因此已有真实绘制范围时优先使用 `painted_row_range()`，仅在首帧或重置前退回物化集合。
+    /// `List::layout_items` will be called for the rows that are partially drawn above or below the
+    /// current frame. `render_item` only performs height measurement without rendering any pixels.
+    /// These unrendered rows retain the values from the previous frame. `last_bounds` can break the
+    /// monotonicity of `rendered_anchor_block`'s binary search method. Therefore,
+    /// `rendered_anchor_block` should be used when there is already a valid rendered area.
+    /// `painted_row_range()` is only used during the first frame or before resetting, and it
+    /// returns the materialized set only then.
     pub(in super::super) fn rendered_reading_blocks(&self, cx: &gpui::App) -> Vec<VisibleBlock> {
         let plan = self.rendered_virtual.plan();
         let painted = self.rendered_virtual.painted_row_range();
@@ -334,14 +343,15 @@ impl MarkdownView {
         out
     }
 
-    /// 实际绘制实体到虚拟行号的映射；阅读锚点据此判断目标块是否已有本帧有效几何。
+    /// The mapping of actual entities to virtual line numbers; the anchor determines whether the target block already has valid geometry for this frame.
     ///
-    /// 与 `rendered_reading_blocks` 同源：排除仅被 overdraw 测量但未绘制的行，
-    /// 避免恢复路径误用旧滚动位置的陈旧 `reading_bounds()`。
+    /// Same origin as `rendered_reading_blocks`: Excludes rows that are only partially drawn but
+    /// not actually painted. This prevents the use of outdated `reading_bounds()` information,
+    /// which could lead to incorrect restoration of the scroll position.
     pub(in super::super) fn rendered_reading_row_map(&self) -> HashMap<EntityId, usize> {
         let plan = self.rendered_virtual.plan();
         let painted = self.rendered_virtual.painted_row_range();
-        // `render/controls.rs` 调用点暂未传入 `cx`，未绘制首帧时走仅几何塌缩的兼容路径。
+        // `render/controls.rs`: The call point has not been passed in `cx`. When the first frame is not drawn, a compatibility path with only geometric collapse is used.
         let row_indices: Vec<usize> = if !painted.is_empty() {
             painted.collect()
         } else {
@@ -362,7 +372,7 @@ impl MarkdownView {
         map
     }
 
-    /// 资源需求：只收集实际物化/保活行实体（含可见表格切片单元格），避免完整树遍历。
+    /// Resource requirements: Only collect the actual materialized/activated row entities (including visible table slice cells), to avoid traversing the entire tree.
     pub(in super::super) fn rendered_asset_entities(&self, cx: &gpui::App) -> Vec<Entity<Block>> {
         self.rendered_materialized_blocks(cx)
             .into_iter()
@@ -370,7 +380,7 @@ impl MarkdownView {
             .collect()
     }
 
-    /// 通过稳定块 UUID 在当前虚拟行计划内 O(1) 反查实体；不扫描整棵树。
+    /// Using the stable block UUID allows for an O(1) time complexity lookup of specific entities within the current virtual row plan. The entire tree is not scanned during this process.
     pub(in super::super) fn rendered_entity_for_record_id(
         &self,
         record_id: u128,
@@ -383,22 +393,22 @@ impl MarkdownView {
             .block_entity_by_record_id(uuid::Uuid::from_u128(record_id))
     }
 
-    /// 最近一帧渲染行数；供测试确认虚拟列表没有退化为全量构建。
+    /// The number of lines rendered in the latest frame; used to test and ensure that the virtual list does not degrade to full build status.
     pub fn rendered_virtual_row_count(&self) -> usize {
         self.rendered_virtual.plan().len()
     }
 
-    /// 实际行重测请求计数；供回归确认表格单元格变化仅重测目标切片、选区变化不重测。
+    /// Actual number of retest requests; used for regression confirmation that changes in table cells only affect the target slice, while changes in selections do not require retesting.
     pub fn rendered_remeasure_row_count(&self) -> u64 {
         self.rendered_virtual.remeasure_row_request_count()
     }
 
-    /// 折叠可见块/实体索引缓存重建次数；普通滚动/输入帧应保持不变。
+    /// The number of times the cache for visible blocks/entities is recreated during folding; normal scrolling/input frames should remain unchanged.
     pub fn visible_render_cache_rebuild_count(&self) -> u64 {
         self.visible_render_cache_rebuilds
     }
 
-    /// 当前计划中 Callout 分组行的变体 tag；供菜单切换后校验计划已同步重建。
+    /// The variant tag of the Callout group row in the current plan; used to ensure that the plan is recreated after menu switching.
     pub fn rendered_callout_variant_tag(&self, record_id: uuid::Uuid) -> Option<u8> {
         self.rendered_virtual
             .plan()
@@ -412,7 +422,7 @@ impl MarkdownView {
             })
     }
 
-    /// 稳定实体当前所在虚拟行；表格/代码切段后返回首段，供 J/K/L 建立行级重测契约。
+    /// Stabilize the virtual row where the entity is currently located; after the table/code is segmented, the first segment is returned for establishing row-level re-test contracts by J/K/L.
     pub fn rendered_row_index_for_entity(&self, entity_id: gpui::EntityId) -> Option<usize> {
         if self.tree.is_virtual() {
             let record_id = self.tree.stable_block_record_id(entity_id)?;
@@ -427,32 +437,32 @@ impl MarkdownView {
             .row_index_for_entity(entity_id.as_u64())
     }
 
-    /// 真实虚拟列表状态；J/K/L 接入重测与阅读锚点时只读消费该句柄。
+    /// Real and virtual list states; J/K/L access requires re-testing and reading anchors, during which the handle is read-only.
     pub fn rendered_list_state(&self) -> &ListState {
         self.rendered_virtual.list_state()
     }
 
-    /// 当前渲染列真实滚动偏移（负值向上）；兼容旧像素会话与诊断。
+    /// The real scroll offset of the current render session (negative values indicate upward direction); compatible with old pixel sessions and for debugging purposes.
     pub fn rendered_scroll_offset_y(&self) -> f32 {
         self.rendered_virtual.scroll_offset_y()
     }
 
-    /// 当前渲染列最大滚动距离（正值）。
+    /// The maximum scroll distance of the current render column (positive value).
     pub fn rendered_max_scroll_offset_y(&self) -> f32 {
         self.rendered_virtual.max_scroll_offset_y()
     }
 
-    /// 当前渲染列视口边界；旧 `ScrollHandle::bounds` 不再由 List 更新，调用方改用此接口。
+    /// The current render is displayed within the viewport boundary; the old `ScrollHandle::bounds` is no longer updated by List, and the caller has switched to this interface.
     pub fn rendered_viewport_bounds(&self) -> Bounds<Pixels> {
         self.rendered_virtual.viewport_bounds()
     }
 
-    /// 按像素滚动渲染列（正值向下），供阅读锚点与排版缓存局部调整复用。
+    /// Render the columns by pixel count (downward direction), allowing for local adjustments and reuse of anchor points and layout cache.
     pub fn rendered_scroll_by_px(&self, delta_y: f32) {
         self.rendered_virtual.scroll_by_px(delta_y);
     }
 
-    /// 当前源码锚点：稳定根 UUID、实体、源码字节/行与像素偏移，供会话 v10 之外的可选字段使用。
+    /// Current source anchor point: stable root UUID, entity, source code bytes/line, and pixel offset. These fields can be used as optional fields beyond session v10.
     pub fn rendered_source_anchor(&self, cx: &gpui::App) -> RenderedSourceAnchor {
         let active = self.active_block_id;
         let (entity, record_id) = active
@@ -490,7 +500,7 @@ impl MarkdownView {
     }
 }
 
-/// 当前渲染列的源码阅读锚点；`record_id` 为稳定块 UUID，`entity_id` 为当前 GPUI 实体。
+/// The anchor point for reading the source code of the current render column; `record_id` is the UUID of the stable block, while `entity_id` represents the current GPUI entity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderedSourceAnchor {
     pub record_id: Option<uuid::Uuid>,
@@ -500,7 +510,7 @@ pub struct RenderedSourceAnchor {
     pub viewport_offset_y: f32,
 }
 
-/// 源码行解析到表格切片后的视觉行元数据；`visual_row == 0` 同时覆盖表头行与分隔行。
+/// The visual row metadata after parsing the source code into table slices; `visual_row == 0` overwrites both the table header rows and the separator rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) struct TableSliceRowTarget {
     pub(in super::super) table_entity_id: gpui::EntityId,
@@ -508,16 +518,20 @@ pub(in super::super) struct TableSliceRowTarget {
     pub(in super::super) is_header_row: bool,
 }
 
-/// 源码行定位到切片目标后的物理窗口纵坐标与可选表格视觉行元数据；
-/// 坐标保持纯物理窗口坐标，由调用方按表头/表体决定是否施加吸顶表头避让。
+/// The physical window's vertical coordinate after locating the source code line to the target
+/// slice, along with the optional table visual row metadata. The coordinates remain purely physical
+/// window coordinates, and whether to apply top-avoiding table headers is determined by the caller
+/// based on the table header/table body settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in super::super) struct SliceTargetGeometry {
     pub(in super::super) window_y: f32,
     pub(in super::super) table: Option<TableSliceRowTarget>,
 }
 
-/// 表格块内源码行偏移映射到视觉行：`0`（表头）与 `1`（分隔行）均归入表头视觉行 `0`，
-/// 表体行减 1 并按计划行数上限夹取，保证切片定位与物理行探针口径一致。
+/// The offset of the source code lines within the table block is mapped to the visual row: `0`
+/// (table header) and `1` (separating line) are both assigned to the table header visual row `0`.
+/// The table body rows are reduced by 1, and are clamped according to the planned maximum number of
+/// rows. This ensures that the slicing location is consistent with the physical row probe diameter.
 fn table_visual_row_for_line(line_in_block: usize, max_visual: usize) -> usize {
     let raw = if line_in_block == 0 {
         0

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 各类语义块（行内、原始、代码块、脚注、表格、引用包装）的源码映射生成器。
+//! Source mapping generators for each semantic block kind (inline, raw, code blocks, footnotes, tables, quote wrapping).
 
 use gpui::{App, Entity};
 
@@ -11,7 +11,7 @@ use super::diff::{
 };
 use crate::blocks::{Block, BlockKind, ListLayout};
 use crate::markdown::table::serialize_table_cell_markdown;
-/// 行内块续行映射前缀：规范输出前缀、首行原文后缀与逐行源码前缀分开保存以保持偏移一致。
+/// Continuation-line mapping prefixes for inline blocks: the canonical output prefix, the original-text suffix of the first line, and per-line source prefixes are stored separately to keep offsets consistent.
 pub(crate) struct InlineSourceContinuation<'a> {
     pub canonical_prefix: String,
     pub source_prefixes: &'a [String],

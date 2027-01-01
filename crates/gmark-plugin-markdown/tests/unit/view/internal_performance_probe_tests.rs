@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! 内部验收探针：在真实 `MarkdownView` / 共享文档上覆盖普通长短混排段落的文首、
-//! 文中、文末单字符输入，读取已有内部计数与上限，不对耗时设置断言阈值。
+//! Internal acceptance probes: on a real `MarkdownView` / shared document, cover single-character input at the start,
+//! middle, and end of ordinary long/short mixed paragraphs, reading existing internal counters and caps without asserting time thresholds.
 //!
-//! 选择放在 `view` 的 `#[cfg(test)]` 模块，是因为解析耗时计时与投影运行态字段
-//! 目前只在 `MarkdownView` 内部保存，尚无公开只读 getter；这里仅读取现有字段，
-//! 不改变生产逻辑，也不为了计数在生产热路径增加扫描或埋点。
+//! The `#[cfg(test)]` module under `view` is chosen because parse timing and projection runtime fields
+//! are currently kept only inside `MarkdownView` with no public read-only getter; this only reads existing fields
+//! without changing production logic or adding scans/instrumentation to production hot paths for counting.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -37,19 +37,19 @@ use crate::{
     SharedMarkdownViewState, SharedRenderAssetManager,
 };
 
-/// 测试宿主：GPUI 只在真实窗口视图中执行 `MarkdownView::render`，用于同步行计划、
-/// 视口物化与排版缓存统计；不启动系统桌面窗口。
+/// Test host: GPUI executes `MarkdownView::render` only in real window views, used to sync row planning,
+/// viewport materialization, and typesetting-cache statistics; no system desktop window is started.
 struct ProbeHost(Entity<MarkdownView>);
 
 impl Render for ProbeHost {
-    /// 与视口虚拟化回归保持同一最小窗口子树，避免外层壳层影响行数与布局输入。
+    /// Keeps the same minimal window subtree as the viewport virtualization regression, avoiding outer shells affecting row counts and layout input.
     fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
         div().size_full().child(self.0.clone())
     }
 }
 
-/// 一次编辑前后读取到的内部计数快照；全部来自现有公开 getter 或 `MarkdownView`
-/// 现有内部字段，缺失指标不会在此伪造。
+/// Snapshot of internal counters read before and after one edit; all come from existing public getters or existing internal
+/// fields of `MarkdownView`; missing metrics are not fabricated here.
 #[derive(Clone, Debug)]
 struct ProbeSnapshot {
     revision: u64,
@@ -90,8 +90,8 @@ struct ProbeSnapshot {
     cache_rebuilds: u64,
 }
 
-/// 初始化 GPUI 测试全局；与现有 Markdown 集成测试一致，避免默认主题/偏好缺失导致
-/// 视图构造或渲染输入漂移。
+/// Initializes GPUI test globals; consistent with existing Markdown integration tests, avoiding missing default theme/prefs causing
+/// view construction or rendering input drift.
 fn init_probe_globals(cx: &mut App) {
     cx.set_global(ThemeManager::default());
     cx.set_global(I18nManager::default());
@@ -101,8 +101,8 @@ fn init_probe_globals(cx: &mut App) {
     cx.set_global(SharedMarkdownViewState::default());
 }
 
-/// 生成普通段落长短混排文档：短段与长段交替，每段一行、段间空一行，文件以换行结尾。
-/// 行数固定为 `paragraph_count * 2`（含末尾换行切分），便于稳定定位文首/文中/文末。
+/// Generates a plain-paragraph long/short mixed document: short and long paragraphs alternate, one line per paragraph with a blank line between, file ends with a newline.
+/// The line count is fixed at `paragraph_count * 2` (including the trailing newline split) for stable start/middle/end positioning.
 fn build_mixed_paragraph_fixture(paragraph_count: usize) -> String {
     let mut source = String::with_capacity(paragraph_count * 96);
     for index in 0..paragraph_count {
@@ -122,8 +122,8 @@ fn build_mixed_paragraph_fixture(paragraph_count: usize) -> String {
     source
 }
 
-/// 生成实际混排文档（标题、长短段落、嵌套列表、引用、表格、公式、代码、任务与脚注）：
-/// 周期块保证标题/脚注稳定分布，返回普通段落目标行与期望大纲条目数供同口径复验。
+/// Generates a realistic mixed document (headings, long/short paragraphs, nested lists, quotes, tables, formulas, code, tasks, and footnotes):
+/// periodic blocks keep headings/footnotes evenly distributed, returning the plain-paragraph target lines and expected outline entry count for same-criteria re-verification.
 fn build_mixed_rich_fixture(target_lines: usize) -> (String, Vec<usize>, usize) {
     fn cycle_lines(cycle: usize) -> Vec<String> {
         let long_line = "这是一段用于测量长行折行与局部重排的基准文字，包含中文、English words、数字 0123456789 与标点符号；".repeat(4);
@@ -192,7 +192,7 @@ fn build_mixed_rich_fixture(target_lines: usize) -> (String, Vec<usize>, usize) 
     (source, paragraph_lines, outline_entries)
 }
 
-/// 打开真实磁盘 Markdown 视图并挂载最小窗口宿主；TempDir 随返回值保活直到本场景结束。
+/// Opens a real on-disk Markdown view and mounts the minimal window host; the TempDir stays alive with the return value until this scenario ends.
 fn open_probe_view<'a>(
     file_name: &str,
     content: &str,
@@ -222,8 +222,8 @@ fn open_probe_view<'a>(
     (dir, view, vcx)
 }
 
-/// 驱动真实渲染帧并等待 GPUI 任务队列清空，让行计划、视口物化、排版缓存与资源绑定
-/// 按真实应用路径推进；不加入固定延时。
+/// Drives real render frames and waits for the GPUI task queue to drain, letting row planning, viewport materialization, typesetting cache, and resource binding
+/// advance along the real application path; no fixed delays are added.
 fn render_frames(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>, frames: usize) {
     for _ in 0..frames {
         vcx.update(|window, cx| {
@@ -235,8 +235,8 @@ fn render_frames(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>, frame
     }
 }
 
-/// 有界推进后台投影/分帧安装直到当前修订就绪；每一步都让出并执行 GPUI 任务，
-/// 不使用时间阈值判断完成，超界返回 false 由调用方断言并定位卡点。
+/// Advances background projection/chunked installation in a bounded loop until the current revision is ready; each step yields and runs GPUI tasks,
+/// never using time thresholds to judge completion; exceeding the bound returns false for the caller to assert and locate the stall.
 fn settle_projection(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>) -> bool {
     for _ in 0..96 {
         vcx.run_until_parked();
@@ -259,7 +259,7 @@ fn settle_projection(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>) -
     false
 }
 
-/// 采集当前视图内部计数；使用现有 getter 与内部字段，保持只读，不触发重算或全量扫描。
+/// Collects the current view's internal counters; uses existing getters and internal fields, staying read-only without triggering recomputation or full scans.
 fn collect_snapshot(view: &MarkdownView, cx: &App) -> ProbeSnapshot {
     ProbeSnapshot {
         revision: view.document().revision(),
@@ -301,8 +301,8 @@ fn collect_snapshot(view: &MarkdownView, cx: &App) -> ProbeSnapshot {
     }
 }
 
-/// 记录当前已物化可见根的 `record_id -> EntityId` 映射，用于按稳定身份核对普通输入
-/// 是否真正复用实体，而非只比较数量。
+/// Records the `record_id -> EntityId` mapping of currently materialized visible roots, used to verify by stable identity whether plain input
+/// truly reuses entities rather than only comparing counts.
 fn visible_entity_identity_map(view: &MarkdownView, cx: &App) -> HashMap<u128, EntityId> {
     view.tree()
         .visible_blocks()
@@ -316,7 +316,7 @@ fn visible_entity_identity_map(view: &MarkdownView, cx: &App) -> HashMap<u128, E
         .collect()
 }
 
-/// 读取指定源码行的当前文本文本（去掉行尾换行）用于逐行核对，不扫描整篇正文。
+/// Reads the current text of a given source line (without the trailing newline) for per-line verification, without scanning the whole body.
 fn document_line_text(view: &MarkdownView, line: usize) -> String {
     let range = view
         .document()
@@ -329,8 +329,8 @@ fn document_line_text(view: &MarkdownView, line: usize) -> String {
         .to_owned()
 }
 
-/// 一次普通段落按键的报告载荷；集中字段避免报告函数参数继续膨胀，也便于后续复用
-/// 到其他真实视图场景。
+/// Report payload for one plain-paragraph keystroke; fields are grouped to avoid further parameter bloat in the report function and to ease reuse
+/// in other real-view scenarios.
 struct PositionReport<'a> {
     fixture: &'a str,
     position: &'a str,
@@ -346,8 +346,8 @@ struct PositionReport<'a> {
     visible_after: usize,
 }
 
-/// 输出一次普通段落按键前后的全部已有计数与差值；耗时字段只作为观测值打印，
-/// 测试不断言任何耗时阈值。
+/// Outputs all existing counters and their deltas before/after one plain-paragraph keystroke; time fields print only as observations,
+/// and the test asserts no time thresholds.
 fn print_position_report(report: &PositionReport<'_>) {
     let PositionReport {
         fixture,

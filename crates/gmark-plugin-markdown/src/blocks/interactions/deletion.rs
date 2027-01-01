@@ -4,7 +4,7 @@ use super::*;
 
 const MAX_PASTE_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 
-/// 用 checked 减加估算替换选区后的粘贴结果，防止异常范围或长度绕过 64 MiB 门禁。
+/// Use the result of paste after replacing the selection with estimated values calculated using "checked minus addition" to prevent abnormal ranges or lengths from bypassing the 64 MiB gate.
 pub(crate) fn checked_paste_output_len(
     source_len: usize,
     selected_range: &std::ops::Range<usize>,
@@ -18,13 +18,13 @@ pub(crate) fn checked_paste_output_len(
 }
 
 impl Block {
-    /// 用 checked 算术估算当前块替换选区后的大小，使粘贴上限同时约束输入和结果。
+    /// Use the checked arithmetic to estimate the size of the current block after replacing the selection, thereby constraining both the paste limit and the input value.
     pub(crate) fn paste_output_exceeds_limit(&self, text: &str) -> bool {
         checked_paste_output_len(self.display_text().len(), &self.selected_range, text.len())
             .is_none_or(|output| output > MAX_PASTE_OUTPUT_BYTES)
     }
 
-    /// 先完成原输入法会话并再次校验只读状态，避免普通删除被解释为候选结果。
+    /// First complete the session of the original input method and then validate the read-only status again. This prevents normal deletion from being interpreted as a candidate result.
     pub fn on_delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
         if self.guard_input_command(crate::blocks::BlockInputCommand::Delete, window, cx) {
             return;
@@ -73,7 +73,7 @@ impl Block {
         self.replace_text_in_range(None, "", window, cx);
     }
 
-    /// 先完成原输入法会话并再次校验只读状态，避免普通删除被解释为候选结果。
+    /// First complete the session of the original input method and then validate the read-only status again. This prevents normal deletion from being interpreted as a candidate result.
     pub fn on_word_delete_back(
         &mut self,
         _: &WordDeleteBack,
@@ -95,7 +95,7 @@ impl Block {
         self.replace_text_in_range(None, "", window, cx);
     }
 
-    /// 先完成原输入法会话并再次校验只读状态，避免普通删除被解释为候选结果。
+    /// First complete the session of the original input method and then validate the read-only status again. This prevents normal deletion from being interpreted as a candidate result.
     pub fn on_word_delete_forward(
         &mut self,
         _: &WordDeleteForward,
@@ -223,7 +223,7 @@ impl Block {
                 return;
             }
         }
-        // 表格单元格内 Shift+Enter 插入软换行 `<br>`。
+        // Press Shift+Enter within a table cell to insert a soft line wrap `<br>`.
         if self.is_table_cell()
             && !self.is_read_only()
             && event.keystroke.key == "enter"
@@ -236,7 +236,7 @@ impl Block {
             cx.stop_propagation();
             return;
         }
-        // 任务列表项支持 Ctrl/Cmd+Enter 快捷切换勾选状态。
+        // Task list items can be quickly checked or unchecked using Ctrl/Cmd+Enter.
         if self.kind().is_task_list_item()
             && !self.is_read_only()
             && event.keystroke.key == "enter"

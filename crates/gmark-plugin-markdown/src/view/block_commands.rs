@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `MarkdownView` 斜杠命令、选区/块级编辑命令与 `markdown:set_block:*` 类型转换执行器。
+//! Slash commands, selection/block editing commands, and `markdown:set_block:*` type conversion executor for `MarkdownView`.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -25,7 +25,7 @@ use crate::markdown::table::TableData;
 use super::MarkdownView;
 
 impl MarkdownView {
-    /// 执行斜杠命令：先清除 `/query` 触发文本，再走统一 `execute_editing_command`。
+    /// Executes a slash command: clears the `/query` trigger text first, then goes through the unified `execute_editing_command`.
     pub(super) fn execute_slash_command(
         &mut self,
         entity_id: EntityId,
@@ -45,8 +45,8 @@ impl MarkdownView {
         self.execute_editing_command(entity_id, block, command, cx);
     }
 
-    /// 原子执行声明式 Markdown 片段：校验作用域与展开预算，传入活跃块选区，单行原位替换，
-    /// 多行复用结构化粘贴并将光标/占位符选区精确投影到目标块（单次 Undo 可完整回退）。
+    /// Atomically executes a declarative Markdown snippet: validates scope and expansion budget, takes the active block selection, replaces a single line in place,
+    /// and for multiple lines reuses structured paste while projecting the cursor/placeholder selection precisely onto the target block (fully undoable in one step).
     pub(super) fn execute_slash_snippet(
         &mut self,
         entity_id: EntityId,
@@ -62,7 +62,7 @@ impl MarkdownView {
         }
     }
 
-    /// 可失败版本的声明式 Markdown 片段执行器，供 Slash 与命令面板共享统一校验和单步撤销语义。
+    /// Fallible version of the declarative Markdown snippet executor, shared by Slash and the command palette for unified validation and single-step undo semantics.
     pub(super) fn execute_slash_snippet_checked(
         &mut self,
         entity_id: EntityId,
@@ -125,7 +125,7 @@ impl MarkdownView {
             self.commit_tree_to_shared_document(cx);
             return Ok(());
         }
-        // 多行/多块片段复用结构化粘贴事务，避免先删 trigger_range 再插块导致拆成两条 Undo 记录。
+        // Multi-line/multi-block snippets reuse the structured-paste transaction, avoiding two undo records from deleting `trigger_range` before inserting blocks.
         block.update(cx, |blk, _cx| {
             blk.selected_range = clamped.clone();
             blk.selection_reversed = false;
@@ -188,7 +188,7 @@ impl MarkdownView {
         ))
     }
 
-    /// 将多块片段展开结果中的字节选区精确投影到新物化的目标块与可见字节范围。
+    /// Precisely projects byte selections from a multi-block snippet expansion onto newly materialized target blocks and visible byte ranges.
     fn project_multiblock_snippet_selection(
         &mut self,
         expanded: &str,
@@ -280,7 +280,7 @@ impl MarkdownView {
         self.focus_block_on_next_frame(target_id, cx);
     }
 
-    /// 执行全部块级/行内/插入编辑命令（供斜杠菜单、浮动选区栏与原生菜单共用）。
+    /// Executes all block-level/inline/insert editing commands (shared by the slash menu, floating selection bar, and native menus).
     pub(super) fn execute_editing_command(
         &mut self,
         entity_id: EntityId,
@@ -527,7 +527,7 @@ impl MarkdownView {
         EditingCommandHistory::record(command, cx);
     }
 
-    /// 扫描完整文档（常驻源码快照、全部已物化块与表格单元格及脚注注册表）分配最小未占用数字脚注引用。
+    /// Scans the full document (resident source snapshot, all materialized blocks and table cells, and the footnote registry) to allocate the smallest unused numeric footnote reference.
     fn next_unused_numeric_footnote_ref(&self, cx: &gpui::App) -> String {
         let mut used = BTreeSet::new();
         collect_numeric_footnote_ids_from_text(&self.document.text(), &mut used);
@@ -564,7 +564,7 @@ impl MarkdownView {
         format_next_unused_footnote_ref(&used)
     }
 
-    /// 响应 `markdown:set_block:<tag>` 原生菜单与扩展表格轴命令。
+    /// Handles `markdown:set_block:<tag>` native menu and extended table-axis commands.
     pub(super) fn set_active_block_kind_by_tag(
         &mut self,
         tag: &str,
@@ -646,7 +646,7 @@ impl MarkdownView {
         self.commit_tree_to_shared_document(cx);
     }
 
-    /// 在当前块下方插入指定类型的块并自动聚焦（供飞书块菜单「在下方添加」二级面板调用）。
+    /// Inserts a block of the specified type below the current block and focuses it (called by the Feishu-style block menu's "Add below" submenu).
     pub(super) fn insert_block_below_with_command(
         &mut self,
         entity_id: EntityId,
@@ -699,7 +699,7 @@ impl MarkdownView {
         self.focus_block_on_next_frame(new_id, cx);
     }
 
-    /// 执行块菜单中的剪切 / 复制 / 复制为 Markdown 动作。
+    /// Executes cut / copy / copy-as-Markdown actions from the block menu.
     pub(super) fn execute_block_clipboard_action(
         &mut self,
         entity_id: EntityId,
@@ -735,7 +735,7 @@ impl MarkdownView {
         }
     }
 
-    /// 原地切换 Callout 变体（Note / Tip / Important / Warning / Caution）并刷新整组外观。
+    /// Toggles the Callout variant in place (Note / Tip / Important / Warning / Caution) and refreshes the whole group's appearance.
     pub(super) fn change_callout_variant(
         &mut self,
         block: &Entity<Block>,
@@ -784,7 +784,7 @@ impl MarkdownView {
         });
         self.tree.rebuild_metadata_and_snapshot(cx);
         if self.tree.is_virtual() {
-            // 块类型转换只改当前根语义，不改变根身份/数量；清理结构脏位以走局部根事务。
+            // Block type conversion changes only the current root's semantics, not root identity/count; clears the structural dirty flag to use the local root transaction.
             self.tree.clear_live_metadata_rebuilt();
         }
         self.rendered_plan_dirty = true;

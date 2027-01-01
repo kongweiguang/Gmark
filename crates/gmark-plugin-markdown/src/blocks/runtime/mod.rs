@@ -89,7 +89,7 @@ pub enum EditMode {
     CodeBlockRaw,
 }
 
-/// Mermaid 块的局部工作台视图；它只影响当前运行期的呈现，不参与 Markdown 序列化。
+/// The local workbench view of the Mermaid block; it only affects the rendering during the current runtime and does not participate in Markdown serialization.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MermaidViewMode {
     Source,
@@ -153,10 +153,11 @@ pub enum MathPalettePage {
     Structures,
 }
 
-/// 代码块当前语言与正文的内容指纹，用于去重、异步回写校验与离屏释放。
+/// The code block's language and content fingerprint are used for deduplicate, async write validation, and off-screen release.
 ///
-/// 这里故意不在每次渲染时重算：指纹只在 `Block` 内容缓存变化时由
-/// `sync_code_highlight` 更新，避免大代码块在每帧做全文哈希。
+/// It is deliberately not recalculated during each render: the fingerprint is only updated by
+/// `sync_code_highlight` when the content in `Block` cache changes, to avoid performing a full hash
+/// of the large code block for each frame.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CodeHighlightFingerprint {
     pub(crate) language: Option<String>,
@@ -166,7 +167,7 @@ pub(crate) struct CodeHighlightFingerprint {
 }
 
 impl CodeHighlightFingerprint {
-    /// 作为资源键版本和同内容块去重键；包含语言、长度与双哈希。
+    /// As a resource key version and deduplicate key for the same content block; includes language, length, and dual hashing.
     pub(crate) fn key_version(&self) -> String {
         format!(
             "{:016x}{:016x}:{}:{}",
@@ -178,7 +179,7 @@ impl CodeHighlightFingerprint {
     }
 }
 
-/// 祖先列表项的渲染标记类型；仅用于计算嵌套内容与标题列对齐的视觉缩进。
+/// The type of render mark for ancestor list items; used only to calculate the visual indent when nested content is aligned with the heading column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ListIndentMarker {
     Bulleted,
@@ -222,14 +223,14 @@ impl ListIndentMarker {
 /// the parent editor via `BlockEvent` emissions.
 pub struct Block {
     pub record: BlockRecord,
-    /// 每次内容缓存同步递增；供树结构重建时 O(1) 判断根块 Markdown 缓存是否可复用。
+    /// The cache content is updated incrementally each time. This allows an O(1) check to determine whether the root block's Markdown cache can be reused during tree structure reconstruction.
     pub content_epoch: u64,
     pub render_cache: InlineRenderCache,
-    /// 代码块稀疏运行态载荷；非代码块保持 `None`（零堆分配）。
+    /// The code block is in a sparse running state; the non-code block remains at `None` (zero heap allocation).
     pub(crate) code: Option<Box<CodeBlockState>>,
-    /// 公式块/行内公式编辑稀疏运行态载荷；普通文本块保持 `None`（零堆分配且省去 3 个 GPUI 句柄）。
+    /// The formula block/inline formula edits the sparse running state load; the regular text block remains `None` (zero heap allocation and 3 GPUI handles are omitted).
     pub(crate) math: Option<Box<MathBlockState>>,
-    /// Mermaid 块稀疏运行态载荷；非 Mermaid 块保持 `None`（零堆分配）。
+    /// Mermaid blocks operate in a sparse mode; non-Mermaid blocks remain in a `None` state (with zero heap allocation).
     pub(crate) mermaid: Option<Box<MermaidBlockState>>,
     pub children: Vec<Entity<Block>>,
     pub focus_handle: FocusHandle,
@@ -240,19 +241,21 @@ pub struct Block {
     /// Lookup highlight ranges in block display-text coordinates: `(range, is_active)`.
     pub find_match_ranges: Vec<(Range<usize>, bool)>,
     pub marked_range: Option<Range<usize>>,
-    /// 预编辑属于当前输入目标，不能进入正文记录或共享撤销历史。
+    /// Pre-editing is limited to the current input target. It cannot be used to access the main text records or share undo history.
     pub ime_composition: Option<super::input::BlockImeComposition>,
-    /// 并发冲突取消后，原平台会话的迟到结果必须丢弃到终态为止。
+    /// After the concurrency conflict is canceled, the late results of the original platform session must be discarded until a final state is reached.
     pub ime_reject_until_end: bool,
-    /// 记录进入 `ime_reject_until_end` 的时刻，用于在 OS 丢失 `composition_ended` 时超时自愈。
+    /// Record the moment of entering `ime_reject_until_end`, which is used for timeout recovery when the OS loses `composition_ended`.
     pub(super) ime_reject_since: Option<Instant>,
-    /// 所属视图实体 ID，用于按窗格隔离 `QuoteGroupEdgeStore`，避免分屏互相覆盖。
+    /// The ID of the view entity used to isolate `QuoteGroupEdgeStore` by pane, preventing overlap between split panes.
     pub(crate) quote_edge_owner: Option<EntityId>,
-    /// 平台已收到预编辑后，即使结果文本先到，也要等终态再允许宿主卸载输入目标。
+    /// After the platform has received the pre-edited data, even if the result text arrives first, it is still necessary to wait for the final state before allowing the host to unmount the input target.
     pub ime_awaiting_end: bool,
-    /// `true` 表示当前 IME 会话由 `composition_started` 显式开启（Windows IMM 或测试生命周期），
-    /// 须严格等待 `composition_ended` 才落盘或取消；`false` 表示 macOS `NSTextInputClient` 等
-    /// 仅发送 `setMarkedText` / `insertText` / `unmarkText` 的隐式会话。
+    /// `true` indicates that the current IME session is explicitly enabled by `composition_started`
+    /// (Windows IMM or test lifecycle). It must wait strictly for `composition_ended` before
+    /// persisting to disk or canceling. `false` indicates that in macOS `NSTextInputClient` and
+    /// other platforms, only implicit sessions with `setMarkedText` / `insertText` / `unmarkText`
+    /// are sent.
     pub ime_explicit_session: bool,
     /// Retains one IME rebase map until every queued input command has replayed.
     pub ime_input_command_pending: usize,
@@ -263,37 +266,42 @@ pub struct Block {
     pub spelling_diagnostics: Arc<[gmark_application::SpellingDiagnostic]>,
     pub last_layout: Option<Arc<Vec<WrappedLine>>>,
     pub last_bounds: Option<Bounds<Pixels>>,
-    /// 静态虚拟切片（代码硬行窗口）当前可见部分的绘制边界；仅服务阅读锚点定位，
-    /// 不覆盖完整实体的 `last_bounds`，避免污染光标/选区几何。
+    /// The drawing boundary of the currently visible portion of the static virtual slice (code-hard
+    /// window); it serves only for the positioning of reading anchors and does not overwrite the
+    /// entire entity `last_bounds`, to avoid contaminating the caret/selection geometry.
     pub(crate) virtual_slice_bounds: Option<Bounds<Pixels>>,
-    /// 排版内容指纹：只在可见文本实际变化时重算，避免每帧哈希整段正文；
-    /// 内容相同的不同视图可安全复用同一几何键，内容不同则不会仅因版本号相同误命中。
+    /// Layout content fingerprint: Calculated only when the visible text changes, preventing the
+    /// need to compute hashes of entire paragraphs at each frame. Different views with identical
+    /// content can safely reuse the same geometric key; those with different content will not be
+    /// incorrectly identified simply because their version numbers match.
     pub(crate) layout_content_fingerprint: u64,
-    /// 本实体所属窗格的真实视图模式；由视图帧写入，避免共享投影的多窗格用同一全局视图。
+    /// The true view mode of the pane to which this entity belongs; written from the view frame to avoid using the same global view for multiple panes with shared projections.
     pub(crate) layout_view: LayoutView,
-    /// 代码块硬行起始字节缓存；正文变化时清空，虚拟切片按需只读复用。
+    /// The code block stores the starting bytes in cache; when the text changes, it is cleared, and the virtual slices can be read-only and reused as needed.
     pub(crate) cached_line_offsets: Option<Arc<Vec<usize>>>,
-    /// 2.2 虚拟列表临时切片；仅在一次渲染调用内生效，不进入持久文档或撤销历史。
+    /// 2.2 Virtual list temporary slicing; only effective within a single render call, and does not affect the persistent document or undo history.
     pub(crate) virtual_slice: Option<crate::blocks::render::VirtualBlockSlice>,
-    /// 当前可见代码切片的排版几何；供阅读锚点按代码行捕获/恢复，不污染完整布局。
+    /// The geometric layout of the currently visible code segments; allows reading anchors to capture/restore data per line of code, without contaminating the overall layout.
     pub(crate) virtual_text_slice: Option<crate::blocks::element::TextSliceHitGeometry>,
-    /// 本帧所有可见绘制的代码切片几何；避免前置切片仅占顶部留白时遮蔽目标切片的行号反查。
+    /// All visible graphical elements in this frame are represented as code slices. This prevents the issue where pre-existing slices cover up the line numbers of the target slices, thereby causing confusion during reverse lookup.
     pub(crate) virtual_visible_text_slices: Vec<crate::blocks::element::TextSliceHitGeometry>,
-    /// 当前实体正以代码虚拟切片渲染；为真时阅读定位只读切片几何，
-    /// 不回退到聚焦展开时遗留的完整 last_layout/last_bounds。
+    /// The current entity is being rendered using virtual slices in code; when this is true, the
+    /// reading will target the read-only slices' geometry, without falling back to the complete
+    /// last_layout/last_bounds that remained after the focus expansion.
     pub(crate) virtual_slice_active: bool,
-    /// 当前焦点代码切片（含光标/IME 的光标所在段）的排版几何，供原生输入处理器
-    /// 将全局 UTF-16 范围/坐标映射到当前段窗口；不覆盖完整布局字段。
+    /// The layout geometry of the current focus code slice (including the segment where the
+    /// caret/IME caret is located), used by the native input processor to map the global UTF-16
+    /// range/coordinates to the current segment window; does not overwrite the entire layout field.
     pub(crate) input_slice_geometry: Option<crate::blocks::element::TextSliceHitGeometry>,
-    /// 块内浮层所属的真实滚动视口，坐标包含当前窗格的原点。
+    /// The actual scrolling viewport to which the overlay belongs within the block, with coordinates including the origin of the current pane.
     pub selection_toolbar_viewport: Option<Bounds<Pixels>>,
-    /// 最近一次同步到表格 cell 的视口，避免大表格每帧更新所有实体。
+    /// The viewport that was synced to the table cell most recently, to avoid updating all entities in a large table every frame.
     pub table_cells_toolbar_viewport: Option<Bounds<Pixels>>,
-    /// 视口缓存相同时仍需同步新建或替换的表格 cell。
+    /// Even when the viewport cache is the same, it is still necessary to create or replace the table cells synchronously.
     pub table_cells_toolbar_viewport_dirty: bool,
     pub last_line_height: Pixels,
     pub render_depth: usize,
-    /// 祖先列表项标记链；由树同步写入，渲染时据此计算与标题列一致的内容缩进。
+    /// The ancestor list item marking chain; written in sync with the tree structure. The indent of the content is calculated based on this during rendering, ensuring it matches the indent in the heading column.
     pub(crate) list_indent_chain: Vec<ListIndentMarker>,
     /// Position inside the direct sibling list. This is projection metadata,
     /// refreshed by `DocumentTree` after every structural mutation.
@@ -314,9 +322,9 @@ pub struct Block {
     pub list_ordinal: Option<usize>,
     pub is_selecting: bool,
     pub pointer_selection: Option<super::pointer_selection::PointerSelectionSession>,
-    /// 未聚焦块首击缓存 `(时间戳, 窗口坐标, clean_byte_offset)`，防止 Live 展开行内语法导致双击偏移错位（RC5）。
+    /// Caches `(timestamp, window_position, clean_byte_offset)` on first click of an unfocused block to prevent Live inline expansion from shifting double-click offsets (RC5).
     pub last_unfocused_click: Option<(Instant, Point<Pixels>, usize)>,
-    /// 混合行内块与非 `BlockTextElement` 块的几何及文本命中缓存（RC3）。
+    /// Geometric and text hit caches for inline blocks and non`BlockTextElement` blocks (RC3).
     pub mixed_inline_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
     pub mixed_inline_segment_bounds:
         crate::blocks::render::selectable_elements::MixedInlineSegmentBounds,
@@ -344,12 +352,13 @@ pub struct Block {
     /// When true, block-level shortcuts and inline formatting are
     /// suppressed; the block stores raw text for source-mode editing.
     pub edit_mode: EditMode,
-    /// 只读投影禁止输入、选择和结构编辑，但仍允许链接与脚注导航。
+    /// Footnote projection is prohibited for input, selection, and structure editing. However, linking and navigating through footnotes are still allowed.
     read_only: bool,
-    /// 主目录第一阶段投影安装/测试消费的按值表格运行时；保持该类型契约不变。
+    /// During the installation/testing phase of the main directory's projection, the values used for consumption are displayed. This type of contract remains unchanged during this process.
     pub table_runtime: Option<TableRuntime>,
-    /// 第二阶段虚拟表格切片共享句柄，避免每个可见切片逐帧克隆整张表实体列表；
-    /// 由 `set_table_runtime`/`clear_table_runtime` 与 `table_runtime` 同步维护。
+    /// In the second stage, virtual table slices share handles, avoiding the need to clone the
+    /// entire table entity list for each visible slice per frame. This is synchronized by
+    /// `set_table_runtime`/`clear_table_runtime` and `table_runtime`.
     pub(crate) table_runtime_shared: Option<std::sync::Arc<TableRuntime>>,
     pub table_cell_position: Option<TableCellPosition>,
     pub table_cell_alignment: Option<TableColumnAlignment>,
@@ -357,7 +366,7 @@ pub struct Block {
     pub table_axis_preview: Option<TableAxisMarker>,
     pub table_axis_selection: Option<TableAxisMarker>,
     pub table_axis_highlight: TableAxisHighlight,
-    /// 表格块行列追加悬停与定时关闭运行态；非表格块保持 `None`（零堆分配）。
+    /// Table blocks allow for hovering and timed closure during operation; non-table blocks remain in a state where `None` is assigned (zero heap allocation).
     pub(crate) table_state: Option<Box<TableBlockState>>,
     /// Render-only fold metadata. Refreshed by Editor from process-local view
     /// state and never serialized into Markdown.
@@ -374,28 +383,29 @@ pub struct Block {
     /// resize, `set_table_column_layout`, or restored presentation state — never
     /// populated by automatic column measurement.
     pub user_table_column_layout: Option<TableColumnLayout>,
-    /// 语义级列宽测量缓存；与 `host_width`、滚动、焦点、悬停及懒物化切片解耦，
-    /// 仅随语义内容、列数或字体度量签名失效。
+    /// Semantic-level column width measurement of cache; decoupled from `host_width`, scrolling,
+    /// focus, hover, and lazy materialization slicing. Only invalidated when the semantic content,
+    /// number of columns, or font metrics change.
     pub(crate) table_preferred_widths_cache: crate::markdown::table::TablePreferredWidthsCache,
-    /// 表格语义世代号：仅在 `TableData` 内容/结构/对齐实际变更时递增。
+    /// Table semantic generation number: Only increases when there are actual changes to the content, structure, or alignment of `TableData`.
     pub(crate) table_semantic_generation: u64,
-    /// 表头布局世代号；只在表头、对齐或列数变化时递增。
+    /// Table header layout generation number; only increases when the table header, alignment, or number of columns changes.
     pub(crate) table_header_generation: u64,
-    /// 任一可见切片测得的宿主宽度，避免覆盖首切片 `last_bounds`。
+    /// The width of the host measured for any visible slice should be sufficient to avoid overwriting the first slice `last_bounds`.
     pub(crate) measured_table_host_width: Option<f32>,
-    /// 记录宿主宽度的父级预算，避免预算变化时复用旧测量值。
+    /// Record the parent budget of the host width to avoid reusing old measurement values when the budget changes.
     pub(crate) measured_table_host_parent_budget: Option<f32>,
-    /// 当前帧由 `render_virtual.rs` 注入的窗格宽度预算提示。
+    /// The current frame indicates a budget for the pane width injected by `render_virtual.rs`.
     pub(crate) table_width_budget_hint: Option<f32>,
-    /// 当前窗格共享的帧级表面几何与待重测请求。
+    /// The surface geometry at the frame level shared in the current pane, along with the requests that need to be rechecked.
     pub(crate) table_frame_state: Option<crate::blocks::render::SharedTableFrameState>,
-    /// 当前正在渲染的表格切片虚拟行索引，由 `render_virtual.rs` 在渲染前注入。
+    /// The index of the virtual row being rendered currently is injected by `render_virtual.rs` before rendering.
     pub(crate) table_frame_row_index: Option<usize>,
-    /// 持久化表头高度缓存，不随 chunk 0 滚出视口被清空。
+    /// The height of the table header is cached persistently, and it will not be cleared when the viewport is rolled out with chunk 0.
     pub(crate) table_header_height_cache: Option<TableHeaderHeightCache>,
-    /// 上次有效内容宽与列宽签名，用于合并全表切片重测请求。
+    /// The signature of the last valid content width and column width is used to merge full table slicing re-test requests.
     pub(crate) table_last_width_remeasure_key: Option<u64>,
-    /// 真正执行全表单元格测量（自动列宽/固有宽度）的次数，供回归校验复用。
+    /// The number of times the full table cell measurement is actually performed (automated column width/static width), for reuse in regression validation.
     pub(crate) table_full_measure_count: u64,
     pub table_view_key: Option<SharedString>,
     pub table_column_resize_session: Option<TableColumnResizeSession>,
@@ -411,7 +421,7 @@ pub struct Block {
     /// Set by a failed-image placeholder's Retry action and consumed by the
     /// editor-level asset scheduler on the next render pass.
     pub image_retry_requested: bool,
-    /// 按槽位记录的失败重试请求；与上面的全块兼容标志分开，保证重试只作用于目标图片。
+    /// Failed retry requests recorded by slot; separate from the above full block compatibility flag, ensuring that retries only apply to the target image.
     pub(crate) image_retry_targets: Vec<ImageRetryTarget>,
     pub image_selected: bool,
     pub image_resize_session: Option<ImageResizeSession>,
@@ -425,14 +435,14 @@ pub struct Block {
     /// their stable domain node id rather than by block title text.
     pub html_image_asset_states:
         HashMap<gmark_markdown::HtmlNodeId, (crate::assets::AssetKey, crate::assets::AssetState)>,
-    /// 行内本地图片与 SVG 的世代安全解码状态，按解析后的本地路径去重索引。
+    /// The inline local images and SVG files are deduplicated based on the resolved local path, and indexed accordingly.
     pub inline_image_asset_states:
         HashMap<PathBuf, (crate::assets::AssetKey, crate::assets::AssetState)>,
     image_base_dir: Option<PathBuf>,
     image_reference_definitions: Arc<ImageReferenceDefinitions>,
     link_reference_definitions: Arc<LinkReferenceDefinitions>,
     footnote_registry: Arc<FootnoteRegistry>,
-    /// 文档目录是可重建投影；不属于 Markdown 源码或 undo 状态。
+    /// The document directory is a reconstructible projection; it does not belong to the Markdown source code or undo state.
     pub toc_entries: Arc<[TocRuntimeEntry]>,
     pub list_group_separator_candidate: bool,
     numbered_list_restart_requested: bool,
@@ -447,7 +457,7 @@ pub struct Block {
     pub selection_toolbar_overflow_open: bool,
     pub selection_toolbar_type_menu_open: bool,
     pub selection_toolbar_link_input: Option<Entity<gmark_ui::TextInput>>,
-    /// 父 Block 缓存浮层焦点句柄，提交回调期间不能再次借用正在更新的输入实体。
+    /// The parent Block caches the overlay, focus, and handle. During the submission callback period, it is not allowed to borrow the input entity that is being updated again.
     pub selection_toolbar_link_focus: Option<FocusHandle>,
     pub selection_toolbar_link_range: Option<Range<usize>>,
     pub selection_toolbar_link_had_target: bool,
@@ -467,8 +477,10 @@ pub struct TableColumnResizeSession {
     pub start_x: Pixels,
     pub start_layout: TableColumnLayout,
     pub table_width: f32,
-    /// 拖拽开始前的未投影用户自定义列宽；拖回起点时据此无损还原原始比例（如 `[0.05, 0.95]`），
-    /// 避免在窄屏下把钳制后的投影比例误存为用户偏好。
+    /// The column width of the user-defined columns before the drag start; when dragged back to the
+    /// starting point, the original proportion is restored without loss (such as `[0.05, 0.95]`),
+    /// to avoid accidentally saving the constrained projection proportion as a user preference on
+    /// narrow screens.
     pub(crate) start_user_layout: Option<TableColumnLayout>,
 }
 

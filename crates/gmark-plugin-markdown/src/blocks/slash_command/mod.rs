@@ -18,9 +18,9 @@ const SLASH_MENU_WIDTH: f32 = 316.0;
 const SLASH_MENU_MAX_HEIGHT: f32 = 340.0;
 const SLASH_MENU_GAP: f32 = 4.0;
 const SLASH_MENU_VIEWPORT_INSET: f32 = 8.0;
-// 单一块入口固定占用内容列内部的左侧预留区，因此普通块、引用和窄窗口共享同一 X 轴。
+// A single entry occupies a reserved area on the left side within the content column. Therefore, regular blocks, references, and narrow windows share the same X-axis.
 pub(super) const BLOCK_GUTTER_TEXT_RESERVE: f32 = 20.0;
-// 飞书实测左 Gutter：标题折叠三角 16×16 紧贴 content_left - 20px，其左侧 2px 处紧接 40×24 统一块类型胶囊。
+// FlyNote's test results show that the "Gutter" heading has a fold shape with dimensions of 16×16. It is positioned closely next to the "content-left" element, at a distance of 20px. Additionally, there is a small block of text with dimensions of 40×24 located directly to the left of this element.
 pub(super) const BLOCK_GUTTER_CAPSULE_WIDTH: f32 = 40.0;
 pub(super) const BLOCK_GUTTER_CAPSULE_HEIGHT: f32 = 24.0;
 pub(super) const BLOCK_GUTTER_CAPSULE_OUTSET_FROM_CONTENT: f32 = 66.0;
@@ -28,7 +28,7 @@ const BLOCK_GRIP_ICON_SIZE: f32 = 12.0;
 const BLOCK_GRIP_DOT_SIZE: f32 = 2.0;
 const BLOCK_GRIP_DOT_GAP: f32 = 2.0;
 
-/// 飞书风格 `/` 斜杠菜单与块操作菜单的语义分组。
+/// Feishu Style `/`: Semantic grouping of slash menus and block operation menus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SlashMenuGroup {
     Basic,
@@ -106,7 +106,7 @@ pub(super) fn slash_command_hint(
     }
 }
 
-/// 将命令描述符中的回退快捷键（如 `"Mod-0"`）按当前平台规范格式化，避免向用户暴露原始 `Mod-` 前缀。
+/// Format the shortcut for the fallback command descriptor (such as `"Mod-0"`) according to the current platform specifications, to avoid exposing the original `Mod-` prefix to users.
 pub(super) fn format_slash_shortcut_hint(raw: &str) -> SharedString {
     let normalized = raw
         .replace("Mod-", "secondary-")
@@ -115,7 +115,7 @@ pub(super) fn format_slash_shortcut_hint(raw: &str) -> SharedString {
     SharedString::from(gmark_ui::actions::format_shortcut_for_display(&normalized))
 }
 
-/// 返回飞书风格 `/` 菜单右侧展示的极淡 Markdown 快捷符号提示（如 `#`、`##`、`>`、`[]`、` ``` `、`---`）。
+/// Return to the Feishu-style menu. On the right side of the menu, you can see a list of lightweight Markdown shortcuts, such as `#`, `##`, `>`, `[]`, ` `, ` `, `---`.
 pub(super) fn markdown_syntax_hint(command: EditingCommandId) -> Option<&'static str> {
     use EditingCommandId::*;
     match command {
@@ -146,7 +146,7 @@ pub(super) fn markdown_syntax_hint(command: EditingCommandId) -> Option<&'static
     }
 }
 
-/// 渲染飞书风格 `⋮⋮` 六点拖拽与块菜单图标（2 列 × 3 行），不引入未注册图标路径。
+/// Render in Feishu style `⋮⋮` with six drag points and block menu icons (2 columns × 3 rows). Do not introduce unregistered icon paths.
 fn block_grip_icon(color: Hsla) -> Div {
     div()
         .debug_selector(|| "block-context-actions-icon".to_owned())

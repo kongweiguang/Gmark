@@ -134,8 +134,8 @@ fn clipboard_image_materialization_is_atomic_and_bounded() {
     assert!(existing.exists());
 }
 
-/// 备份或权威正文仍包含图片链接时清理守卫必须保留文件；未引用但已被用户
-/// 修改的文件也必须由指纹校验保留，避免误删用户数据。
+/// The cleanup guard must keep files while the backup or authoritative body still contains image links; unreferenced files already modified
+/// by the user must also be preserved via fingerprint validation, avoiding accidental deletion of user data.
 #[test]
 fn clipboard_image_cleanup_respects_references_and_user_edits() {
     let dir = tempfile::TempDir::new().expect("tempdir");

@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 为一条旧/新快照范围生成门控结果；跨行改动与围栏代码边界保守刷新依赖。
+/// Generate gating results for an old/new snapshot range; cross-row changes and fence code boundaries are refreshed conservatively.
 pub(super) fn analyze_edit_pair(
     old_snapshot: &DocumentSnapshot,
     new_snapshot: &DocumentSnapshot,
@@ -98,7 +98,7 @@ pub(super) fn analyze_edit_pair(
     ))
 }
 
-/// 为一段旧/新快照范围生成保守 MutationAnalysis，供链式跨修订改动复用同一依赖门控。
+/// Generate a conservative MutationAnalysis for a certain old/new snapshot range, so that the same dependency gating can be reused across chained revisions.
 pub(super) fn analyze_span(
     old_snapshot: &DocumentSnapshot,
     new_snapshot: &DocumentSnapshot,
@@ -116,8 +116,9 @@ pub(super) fn analyze_span(
     })
 }
 
-/// 仅用正向 mutation 元数据的范围与替换长度，把新坐标锚点逆向映射回旧坐标；
-/// 不依赖可选 inverse 字段，因此本地提交记录的轻量 mutation map 也可折叠。
+/// Only using the range of forward mutation metadata and the replacement length to reverse map the
+/// new coordinate anchor back to the old coordinate; it does not rely on the optional inverse
+/// field, so the lightweight mutation map for local submission records can also be folded.
 pub(super) fn map_offset_through_mutation_inverse(
     mutation: &DocumentMutationMap,
     offset: u64,
@@ -147,8 +148,10 @@ pub(super) fn map_offset_through_mutation_inverse(
     u64::try_from(original - delta).map_err(|_| DerivedFallback::InvalidMutation)
 }
 
-/// 将连续跨修订 mutation 链折叠为一次局部字符计数：所有编辑先经逆映射回到旧快照
-/// 基线范围，再只读取扩展后的行段；缺逆映射、越界或预算不足时返回回退供后台校验。
+/// Fold the continuous revision mutation chain into a single local character count: All edits are
+/// first mapped back to the old snapshot baseline range, and then only the extended line segments
+/// are read. In cases where there is no reverse mapping, out-of-bounds conditions, or insufficient
+/// budget, the fallback is returned for backend validation.
 pub(super) fn incremental_chain_update(
     old_snapshot: &DocumentSnapshot,
     new_snapshot: &DocumentSnapshot,
@@ -261,7 +264,7 @@ pub(super) fn incremental_chain_update(
     Ok(ChainDerivedUpdate { count, analysis })
 }
 
-/// 根据 mutation 与新旧快照分析依赖触达，供大纲、脚注与引用缓存门控。
+/// Analyze dependencies based on mutations and between old and new snapshots, to manage the cache control for the outline, footnote, and reference.
 pub(crate) fn analyze_mutation(
     old_snapshot: &DocumentSnapshot,
     new_snapshot: &DocumentSnapshot,
@@ -299,7 +302,7 @@ pub(crate) fn analyze_mutation(
         analysis.footnotes |= footnotes;
         analysis.references |= references;
     }
-    // 多编辑批次需同时调整多个标题编号与范围时交回完整重建，避免引入二阶索引同步。
+    // When multiple editing batches require simultaneous adjustment of multiple heading numbers and ranges, it is necessary to submit a complete reconstruction to avoid introducing secondary index synchronization.
     if analysis.edits.len() != 1 {
         heading_title = None;
     }
@@ -317,7 +320,7 @@ pub(super) struct CachedOutlineEntry {
     pub(super) record_id: u128,
     pub(super) id: String,
     pub(super) title: String,
-    /// 与标题键相同的归一化分组文本；标题编辑时仅比较此字段，避免每键重新归一化。
+    /// The normalized group text is the same as the heading. Only this field is compared during heading editing to avoid re-normalizing each key individually.
     pub(super) normalized_title: String,
     pub(super) level: u8,
     pub(super) source_byte_start: usize,
@@ -325,8 +328,9 @@ pub(super) struct CachedOutlineEntry {
     pub(super) source_line: usize,
 }
 
-/// 大纲缓存用内部可变性支持 `outline_contribution(&self)` 真正按需构建；
-/// 未请求时不扫描，首次读取后按修订缓存并在普通编辑时只做既有条目位移。
+/// The outline cache uses internal variability to support `outline_contribution(&self)` for truly
+/// on-demand construction. It does not scan when no requests are made, but updates the cache upon
+/// first reading. During regular editing, only the displacement of existing entries is required.
 #[derive(Default)]
 pub(super) struct OutlineCache {
     pub(super) entries: Vec<CachedOutlineEntry>,
@@ -343,13 +347,13 @@ pub(crate) struct DerivedViewState {
     pub(super) spellcheck_checked: HashMap<EntityId, String>,
     pub(super) _char_count_task: Option<Task<()>>,
     pub(super) char_count_generation: u64,
-    /// 按需构建大纲发生在 `&self` 的贡献读取中，单独累计后再并入公开指标。
+    /// The construction of the outline based on requirements occurs during the contribution reading phase for `&self`. The individual contributions will be accumulated separately before being incorporated into the public metrics.
     pub(super) lazy_outline_rebuilds: Cell<u64>,
     pub(in super::super) metrics: DerivedInfoMetrics,
 }
 
 impl DerivedViewState {
-    /// 初始化派生缓存只捕获一次不可变快照；后续修订走共享 mutation 链，不建立第二份事件订阅。
+    /// The initialization of the derived cache only captures one immutable snapshot once; subsequent revisions follow the shared mutation chain, without creating a second event subscription.
     pub(in super::super) fn new(document: &super::super::SharedMarkdownDocument) -> Self {
         let snapshot = document.resident_snapshot();
         let (revision, char_count) = match snapshot.as_ref() {
@@ -377,18 +381,18 @@ impl DerivedViewState {
         }
     }
 
-    /// 大纲仅在实际读取或标题语义变化时初始化；普通输入不再触发全量扫描。
+    /// The outline is only initialized when actual reading occurs or the semantic meaning of the heading changes. Normal inputs no longer trigger a full scan.
     pub(super) fn outline_is_initialized(&self) -> bool {
         self.outline.borrow().initialized
     }
 
-    /// 读取已缓存大纲修订时先确认缓存已构建，避免把默认 u64::MAX 当成有效修订。
+    /// When reading an already cached outline for revision, make sure the cache has been established first to avoid treating the default value of u64::MAX as a valid revision.
     pub(super) fn outline_revision(&self) -> Option<u64> {
         let cache = self.outline.borrow();
         cache.initialized.then_some(cache.revision)
     }
 
-    /// 已初始化大纲随同修订推进时只更新标记，不重新扫描。
+    /// The initialized outline is updated only when it is revised, without re-scanning.
     pub(super) fn set_outline_revision(&self, revision: u64) {
         let mut cache = self.outline.borrow_mut();
         if cache.initialized {
@@ -396,7 +400,7 @@ impl DerivedViewState {
         }
     }
 
-    /// 写入完整重建/按需构建结果；初始化状态由缓存自身持有，供后续位移复用。
+    /// Write the fully reconstructed/constructed results; the initial state is held by the cache itself, for reuse in subsequent operations.
     pub(super) fn store_outline(&self, entries: Vec<CachedOutlineEntry>, revision: u64) {
         let mut cache = self.outline.borrow_mut();
         cache.entries = entries;
@@ -404,8 +408,10 @@ impl DerivedViewState {
         cache.initialized = true;
     }
 
-    /// 结构变化重建大纲时按稳定块身份对照旧键，产出需要迁移折叠状态的标题键更新；
-    /// 已移除标题的旧状态不主动迁移，避免新复用同键的标题继承到旧折叠选择。
+    /// When reconstructing the outline due to structural changes, the old keys are matched with the
+    /// stable blocks. As a result, the headings that need to be migrated and folded must be updated
+    /// accordingly. The old states of the removed headings are not actively migrated to prevent new
+    /// headings from inheriting the old folding choices.
     pub(super) fn replace_outline_with_key_migration(
         &self,
         entries: Vec<CachedOutlineEntry>,
@@ -462,13 +468,13 @@ impl DerivedViewState {
         self.spellcheck_checked.clear();
     }
 
-    /// 移除已离开可见树的块缓存，避免反复编辑/删除造成无界增长。
+    /// Remove the block cache that has left the visible tree to avoid unbounded growth caused by repeated editing/deletion operations.
     pub(in super::super) fn retain_spellcheck_entities(&mut self, visible: &[EntityId]) {
         self.spellcheck_checked
             .retain(|entity_id, _| visible.contains(entity_id));
     }
 
-    /// 只在编辑完全位于标题行之前时平移缓存；标题行触达由分析结果直接触发重建。
+    /// The cache is only translated before the entire heading is edited; the heading line is directly triggered for reconstruction based on the analysis results.
     pub(super) fn apply_outline_shift(&mut self, analysis: &MutationAnalysis) -> bool {
         let mut shifted = 0usize;
         {
@@ -516,8 +522,10 @@ impl DerivedViewState {
         true
     }
 
-    /// 标题纯文字变化时在原缓存项上更新标题/键并重算受影响重复标题编号；
-    /// 只有单编辑、唯一命中且层级未变才原地成功，否则由调用方完整重建保证正确。
+    /// When the heading text changes, the heading/key in the original cache is updated, and the
+    /// affected duplicate heading numbers are recalculated. This method works only when there is a
+    /// single edit, a unique hit, and no changes in the hierarchy. Otherwise, the caller must
+    /// rebuild the data completely to ensure correctness.
     pub(super) fn apply_outline_title_edit(
         &self,
         analysis: &MutationAnalysis,
@@ -530,7 +538,7 @@ impl DerivedViewState {
         if analysis.edits.len() != 1 || delta.line_delta != 0 {
             return None;
         }
-        // 缓存条目范围属于旧快照；文末无换行插入点的 EOF 判定必须使用旧文档长度。
+        // The range of cache entries belongs to the old snapshot; the determination of EOF without a line wrap insertion point at the end of the text must use the length of the old document.
         let old_document_len =
             usize::try_from(new_document_len as i128 - delta.byte_delta as i128).ok()?;
         let mut cache = self.outline.borrow_mut();
@@ -626,7 +634,7 @@ impl DerivedViewState {
                 }
             }
         } else {
-            // 仅大小写或空白变化时归一化键不变，只更新展示标题原文即可。
+            // The normalization key remains unchanged when only the case or spacing changes. Only the displayed heading text needs to be updated.
             cache.entries[index].title = new_title;
         }
         cache.revision = revision;
@@ -634,8 +642,9 @@ impl DerivedViewState {
     }
 }
 
-/// 判断一次编辑范围是否命中缓存的标题源码行；空范围插入在行尾也命中该标题，
-/// 覆盖文末无换行标题（插入点等于旧文档长度）而不误配上一行。
+/// Determine whether the edited range hits the cached heading source code line. An empty range
+/// inserted at the end of a line also hits the heading. Overwriting the heading at the end without
+/// a line wrap will not cause misalignment with the next line.
 pub(super) fn edit_range_overlaps_outline_entry(
     edit_range: &Range<usize>,
     entry_start: usize,

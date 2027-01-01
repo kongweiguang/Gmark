@@ -1,28 +1,34 @@
 // @author kongweiguang
 
-//! 有界资源调度与缓存账本。
+//! Bounded resource scheduling and cache ledger.
 //!
-//! 设计原因：
-//! - 图片、SVG、公式、Mermaid 与代码高亮共享同一套请求去重、并发/排队上限、
-//!   反向索引（资源键 → 目标块槽位）、可见行优先、世代/版本校验与离屏 LRU 释放规则，
-//!   不再让每种资源各自维护无界任务表或整树回写。
-//! - 本模块保持纯 `std`，不依赖 GPUI 或解码器：payload 仍由调用方保管（图片在
-//!   `RenderAssetManager`，SVG/高亮在视图缓存），调度器只维护生命周期与预算账本，
-//!   因此取消、超时、迟到结果与淘汰可以在无窗口环境下确定性测试。
-//! - 目标身份必须来自稳定的块 UUID 加槽位，而不是行序号或内容哈希；任务完成只按
-//!   反向索引通知实际绑定目标，重试也只重新排队目标自己的失败键，不触发整树刷新。
+//! Design reasons:
+//! - Images, SVG files, formulas, Mermaid diagrams, and code highlights share the same set of rules
+//!   for deduplicating requests, managing concurrency limits, setting upper limits on queuing,
+//!   establishing a reverse index (from resource keys to target slot positions), prioritizing visible
+//!   rows, verifying generations/versions, and applying off-screen LRU release policies. This
+//!   eliminates the need for each type of resource to maintain its own unbounded task tables or
+//!   full-tree rewrites.
+//! - This module remains purely `std` and does not rely on GPUI or decoders. The payload is still
+//!   kept by the caller (images are stored in `RenderAssetManager`, SVG/highlights are cached in the
+//!   view). The scheduler only manages the lifecycle and budget ledger. Therefore, cancelations,
+//!   timeouts, late results, and evictions can be tested deterministically in a windowless
+//!   environment.
+//! - The target identity must come from a stable block UUID plus slot, not row number or content
+//!   hash. Task completion is only notified by the reverse index to actually bind the target. Retries
+//!   only re-queue the keys that failed themselves, without triggering a full tree refresh.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
-/// 与 `RenderAssetManager::default()` 保持一致的进程级缓存预算。
+/// Maintain the same process-level cache budget as `RenderAssetManager::default()`.
 pub const DEFAULT_CACHE_BUDGET_BYTES: usize = 256 * 1024 * 1024;
-/// 离屏可保留的缓存字节上限；超出后按最近使用顺序释放。
+/// The maximum number of cache bytes that can be retained outside the screen. Once this limit is reached, the cache will be released in the order of last use.
 pub const DEFAULT_OFFSCREEN_CACHE_BUDGET_BYTES: usize = 64 * 1024 * 1024;
-/// 单类资源的默认任务超时；超时后结束占位并释放并发槽位。
+/// The default task timeout for a single type of resource; after the timeout, the placeholder is terminated and the concurrency slots are released.
 pub const DEFAULT_TASK_TIMEOUT_MS: u64 = 30_000;
 
-/// 需要统一调度的资源类型。
+/// It is necessary to organize the types of resources that require coordination.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ResourceKind {
     Image,
@@ -42,7 +48,7 @@ impl ResourceKind {
         Self::CodeHighlight,
     ];
 
-    /// 返回稳定下标，用于按资源类型独立计算并发上限。
+    /// Return a stable index value, which is used to calculate the concurrency limit independently for each resource type.
     #[must_use]
     pub const fn index(self) -> usize {
         match self {
@@ -66,9 +72,9 @@ impl ResourceKind {
     }
 }
 
-/// 资源键包含类型、规范身份、内容/参数版本与目标像素桶。
+/// The resource key includes the type, specification identity, content/parameter version, and target pixel bucket.
 ///
-/// 版本必须进入相等比较，避免同一路径 mtime/大小变化或主题/字号/宽度变化时复用旧结果。
+/// The versions must be compared to avoid reusing old results when there are changes in the path's mtime, size, or theme/font/width.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ResourceKey {
     pub kind: ResourceKind,
@@ -96,7 +102,7 @@ impl ResourceKey {
         }
     }
 
-    /// 仅用于日志/缓存文件追踪的短标签，不参与身份比较。
+    /// Short tags used only for tracking logs/cache files, not involved in identity comparison.
     #[must_use]
     pub fn cache_label(&self) -> String {
         format!(
@@ -110,10 +116,12 @@ impl ResourceKey {
     }
 }
 
-/// 资源消费者目标身份：稳定块 UUID 字节 + 块内资源槽位。
+/// Resource consumer target identity: Stable block UUID bytes + resource slots within the block.
 ///
-/// 槽位区分同一块内的独立图、安全 HTML 节点图、行内图、公式、Mermaid 与代码高亮，
-/// 不能使用可见行号，否则折叠、虚拟化或插入前序块后回写会落到错误目标。
+/// The slots are used to distinguish between independent diagrams, secure HTML nodes, inline
+/// diagrams, formulas, Mermaid visualizations, and code highlights within the same block. Visible
+/// line numbers are not allowed; otherwise, rewriting after folding, virtualizing, or inserting
+/// preceding blocks will result in incorrect outcomes.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ResourceTargetId {
     pub block_id: [u8; 16],
@@ -132,7 +140,7 @@ impl ResourceTargetId {
     }
 }
 
-/// 资源访问来源；权限默认沿用现有边界：本地文件与内存生成允许，远程不主动拉取。
+/// Resource access source; Permissions follow the existing boundary: Local files and memory-generated data are allowed, while remote data is not actively pulled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResourceAccess {
     LocalFile,
@@ -140,7 +148,7 @@ pub enum ResourceAccess {
     InlineMemory,
 }
 
-/// 调度、排队、缓存与访问策略。
+/// Scheduling, queuing, caching, and access strategies.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourcePolicy {
     pub max_concurrent: usize,
@@ -173,7 +181,7 @@ impl Default for ResourcePolicy {
 }
 
 impl ResourcePolicy {
-    /// 限制策略字段下界，避免非法零预算造成永远不执行或账本除法错误。
+    /// Set a lower limit for the restriction policy fields. This helps prevent situations where illegal zero budgets lead to no executions or incorrect calculations in the ledger.
     #[must_use]
     pub fn sanitized(mut self) -> Self {
         self.max_concurrent = self.max_concurrent.max(1);
@@ -189,7 +197,7 @@ impl ResourcePolicy {
     }
 }
 
-/// 文档作用域：同一编辑器实例内切换文档（epoch 变化）时旧任务与缓存必须全部失效。
+/// Document scope: When switching between documents within the same editor instance (due to epoch changes), all old tasks and cache data must be cleared.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct ResourceScope {
     pub editor_scope: u64,
@@ -206,20 +214,20 @@ impl ResourceScope {
     }
 }
 
-/// 单次资源请求的消费者描述。
+/// Description of the consumer responsible for handling individual resource requests.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceDemand {
     pub key: ResourceKey,
     pub target: ResourceTargetId,
     pub access: ResourceAccess,
     pub row: usize,
-    /// `Some(order)` 表示当前处于视口内，数值越小越靠前；`None` 表示离屏排队。
+    /// `Some(order)` indicates that the element is currently within the viewport, with smaller values indicating positions closer to the front of the viewport; `None` indicates that the element is queued away from the screen.
     pub visible_order: Option<u32>,
-    /// 仅显式重试目标时为 `true`；普通每帧重建需求不能自动重跑失败任务。
+    /// When only the target is explicitly retried, the result is `true`; regular frame-by-frame reconstruction processes cannot automatically rerun failed tasks.
     pub retry: bool,
 }
 
-/// 调度器返回给可见渲染器的状态投影。
+/// The scheduler returns the state projection to the visible renderer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ResourceVisibleState {
     Queued,
@@ -228,7 +236,7 @@ pub enum ResourceVisibleState {
     Failed { error: String },
 }
 
-/// 请求绑定结果。
+/// Result of the request binding process.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DemandOutcome {
     Cached { bytes: usize },
@@ -238,21 +246,21 @@ pub enum DemandOutcome {
     Blocked { reason: &'static str },
 }
 
-/// 后台任务令牌；作用域、代次与版本共同组成迟到结果门禁。
+/// Backend task token; the scope, generation, and version together constitute the gate for late results.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct ResourceTaskToken {
     pub generation: u64,
     pub scope: ResourceScope,
 }
 
-/// 调度器放行的后台任务。
+/// The background tasks executed by the scheduler.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ScheduledTask {
     pub key: ResourceKey,
     pub token: ResourceTaskToken,
 }
 
-/// 任务结束/缓存变化事件，只携带反向索引命中的目标，供视图按目标回写与重测。
+/// Task completion/cache change events only carry the targets that hit the reverse index, allowing views to write back and re-test based on these targets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResourceEventKind {
     Completed,
@@ -270,7 +278,7 @@ pub struct ResourceEvent {
     pub error: Option<String>,
 }
 
-/// 完成/失败/取消/淘汰的统一拒绝原因。
+/// A unified reason for rejection, applicable to completion, failure, cancellation, and elimination.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ResourceSchedulerError {
     StaleScope {
@@ -334,7 +342,7 @@ enum EntryState {
 struct Entry {
     state: EntryState,
     generation: u64,
-    /// 当前计入常驻预算的字节数（Ready 为结果，Loading/Failed 为 last-good）。
+    /// The number of bytes currently included in the resident budget (Ready indicates the result, Loading/Failed indicates the last-good status).
     bytes: usize,
     last_good_bytes: usize,
     last_used_ms: u64,
@@ -356,7 +364,7 @@ struct QueuedItem {
 }
 
 impl QueuedItem {
-    /// 可视行永远优先于离屏请求；可视行按视口顺序，离屏按行号与入队顺序。
+    /// Visual lines always take precedence over screen-related requests. Visual lines are arranged in the order of their viewport IDs, while screen-related requests are arranged by line number and insertion order.
     fn priority(&self) -> (u8, u32, u64) {
         match self.visible_order {
             Some(order) => (0, order, self.sequence),
@@ -380,7 +388,7 @@ struct RunningTask {
     started_at_ms: u64,
 }
 
-/// 有界资源调度器；由每个 `MarkdownView` 持有并在 UI 线程驱动。
+/// A bounded resource scheduler; maintained by each `MarkdownView`, and operated on the UI thread.
 pub struct ResourceScheduler {
     policy: ResourcePolicy,
     scope: Option<ResourceScope>,
@@ -433,8 +441,9 @@ impl ResourceScheduler {
         self.scope
     }
 
-    /// 切换文档作用域；跨文档时清空全部任务、绑定与缓存并生成清理事件，
-    /// 让视图释放旧目标占位与迟到任务，而不是让旧文档结果污染新文档。
+    /// Switch the document scope; clear all tasks, bindings, and caches across documents, and
+    /// generate cleanup events. This allows the view to release old target placeholders and delayed
+    /// tasks, preventing the old document results from contaminating the new document.
     pub fn activate_scope(&mut self, scope: ResourceScope) -> bool {
         if self.scope == Some(scope) {
             return false;
@@ -459,7 +468,7 @@ impl ResourceScheduler {
         true
     }
 
-    /// 开始一帧需求收集；只有本帧重新绑定的目标才会在 `finish_frame` 保活。
+    /// The collection of data for a frame begins now. Only those targets that are re-bound in this frame will be kept alive through `finish_frame`.
     pub fn begin_frame(&mut self) {
         self.frame_epoch = self.frame_epoch.wrapping_add(1).max(1);
     }
@@ -469,10 +478,11 @@ impl ResourceScheduler {
         self.frame_epoch
     }
 
-    /// 绑定或更新目标需求，并按资源键去重。
+    /// Bind or update the target requirements, and deduplicate them based on the resource keys.
     ///
-    /// 返回现有/新建状态供渲染层立即绘制占位；真正启动任务必须再经过
-    /// `start_ready`，由统一并发上限和可见行优先顺序放行。
+    /// Return the existing/new status for immediate rendering by the render layer; the actual task
+    /// must go through `start_ready` before being allowed to proceed, based on the unified
+    /// concurrency limit and priority of visible rows.
     pub fn bind_demand(&mut self, demand: ResourceDemand, now_ms: u64) -> DemandOutcome {
         if !self.access_allowed(demand.access) {
             self.detach_target(&demand.target, now_ms);
@@ -514,7 +524,7 @@ impl ResourceScheduler {
             .or_default()
             .insert(target);
 
-        // 更新已在排队项的优先级（滚动或虚拟化使离屏项变为可见）。
+        // Updating the priority of items in the queue (scrolling or virtualization makes off-screen items visible).
         if let Some(item) = self.queued.iter_mut().find(|item| item.key == key) {
             item.row = demand.row;
             item.visible_order = demand.visible_order;
@@ -527,8 +537,10 @@ impl ResourceScheduler {
             };
         };
         if let Some(entry) = self.entries.get_mut(&key) {
-            // 只有重新进入视口才刷新 LRU 时间；若离屏每帧都绑定就刷新，
-            // “最近使用”会退化成树的遍历顺序，无法按真实阅读位置释放。
+            // The LRU time is only refreshed when the viewport is re-entered. If it is refreshed
+            // every frame after leaving the screen, the "most recently used" list will degenerate
+            // into a tree traversal order, and the data cannot be released according to the actual
+            // reading position.
             if demand.visible_order.is_some() {
                 entry.last_used_ms = now_ms;
             }
@@ -552,7 +564,7 @@ impl ResourceScheduler {
                 }
             }
             EntryState::TimedOut => {
-                // 离屏排队被淘汰/超时不属于用户取消；目标重新进入视口时自动重试一次。
+                // The timeout or cancellation of queuing outside the screen does not count as a user cancellation; the target will automatically try again when it re-enters the viewport.
                 let became_visible =
                     demand.visible_order.is_some() && previous_visible_order.is_none();
                 if demand.retry || became_visible {
@@ -577,7 +589,7 @@ impl ResourceScheduler {
         }
     }
 
-    /// 仅重新排队指定目标当前绑定的失败/取消/超时键，不触发其他资源重试。
+    /// Only the specified target keys that have failed/canceled/timeout are requeued, and no other resources will be retried.
     pub fn retry_target(&mut self, target: ResourceTargetId, now_ms: u64) -> bool {
         let Some(binding) = self.bindings.get(&target).cloned() else {
             return false;
@@ -608,7 +620,7 @@ impl ResourceScheduler {
         }
     }
 
-    /// 按可见优先与每类并发上限放行排队任务。
+    /// Queue tasks based on visibility priority and per-concurrency limit.
     pub fn start_ready(&mut self, now_ms: u64) -> Vec<ScheduledTask> {
         let Some(scope) = self.scope else {
             return Vec::new();
@@ -650,7 +662,7 @@ impl ResourceScheduler {
         started
     }
 
-    /// 发布成功结果；只有作用域、代次、加载状态与内容版本同时匹配才写入缓存。
+    /// The results have been successfully published. Only when the scope, generation, loading status, and content version match simultaneously will they be written to the cache.
     pub fn complete(
         &mut self,
         key: &ResourceKey,
@@ -689,7 +701,7 @@ impl ResourceScheduler {
         Ok(())
     }
 
-    /// 发布失败结果并保留 last-good 字节与目标占位提示。
+    /// Failed to publish the results, but retained the last-good bytes and the target placeholder message.
     pub fn fail(
         &mut self,
         key: &ResourceKey,

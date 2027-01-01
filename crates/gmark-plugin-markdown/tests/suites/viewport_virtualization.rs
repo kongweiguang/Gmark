@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 2.2 视口虚拟化行为回归：巨型表格/代码块按段受限，聚焦行离开视口后仍由 ListState 保活。
+//! 2.2 Viewport virtualization behavior regression: giant tables/code blocks are segment-bounded, and focused rows leaving the viewport stay alive via ListState.
 
 use gmark_application::OpenEntryPoint;
 use gmark_document_core::FormatId;
@@ -75,7 +75,7 @@ fn render_frames(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>, frame
     }
 }
 
-/// 重置与后续增删沿用新的估算高度，避免滚动条继续引用上一次文档的范围。
+/// Resets and subsequent insertions/removals reuse the new estimated height, preventing the scrollbar from referencing the previous document's range.
 #[test]
 fn list_height_hint_survives_splice_and_changes_on_reset() {
     let state = gpui::ListState::new(0, gpui::ListAlignment::Top, px(0.0))
@@ -88,7 +88,7 @@ fn list_height_hint_survives_splice_and_changes_on_reset() {
     assert_eq!(state.max_offset_for_scrollbar().y, px(200.0));
 }
 
-/// 渲染列使用虚拟列表，真实溢出时仍须向用户暴露可发现的滚动位置。
+/// The rendered column uses a virtual list; on real overflow it must still expose a discoverable scroll position to the user.
 #[gpui::test]
 fn rendered_scrollbar_appears_only_when_content_overflows(cx: &mut TestAppContext) {
     let long_content = (0..160)
@@ -102,7 +102,7 @@ fn rendered_scrollbar_appears_only_when_content_overflows(cx: &mut TestAppContex
     );
 }
 
-/// 长文需要覆盖滚轮、轨道与拖动路径，避免仅有可见外观而无法控制虚拟列表。
+/// Long documents need wheel, track, and drag paths covered, avoiding a visible appearance that cannot actually control the virtual list.
 #[gpui::test]
 fn rendered_scrollbar_controls_virtual_content(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, point};
@@ -166,7 +166,7 @@ fn rendered_scrollbar_controls_virtual_content(cx: &mut TestAppContext) {
     );
 }
 
-/// 短文不应显示没有可滚动范围的装饰滑块。
+/// Short documents must not show a decorative thumb with no scrollable range.
 #[gpui::test]
 fn rendered_scrollbar_is_absent_without_overflow(cx: &mut TestAppContext) {
     let (_dir, view, vcx) = open_markdown("# short\n", cx);
@@ -267,7 +267,7 @@ fn focused_row_stays_rendered_after_scrolling_to_far_end(cx: &mut TestAppContext
             "scroll action must move the real ListState offset"
         );
     });
-    // 保活输入行：视口外聚焦块仍由 ListState 焦点句柄保留在渲染集合中。
+    // Keep-alive input row: an off-viewport focused block is still retained in the render set by the ListState focus handle.
     vcx.read(|cx| {
         let view = view.read(cx);
         assert!(

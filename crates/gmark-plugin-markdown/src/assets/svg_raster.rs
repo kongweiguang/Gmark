@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! SVG 解析与光栅化的共享安全边界。
+//! A shared security boundary for SVG parsing and rasterization.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -25,10 +25,11 @@ pub struct SvgRasterSize {
     pub scale: f32,
 }
 
-/// 解析不产生文件或网络副作用的 SVG，并为内嵌栅格资源设置独立上限。
+/// Parses SVG files in such a way as to avoid any potential negative effects on the file system or network. Additionally, it sets reasonable limits on the size of embedded grid resources.
 ///
-/// 默认 `usvg` resolver 会把任意字符串当作本地路径整体读取；这里明确关闭该能力，
-/// 同时拒绝嵌套 SVG，避免递归解析绕过外层源文件预算。
+/// By default, the `usvg` resolver treats any string as a complete local path. This feature is
+/// disabled here. Additionally, nested SVG files are also rejected to prevent recursive parsing
+/// from bypassing the outer source file structure.
 pub fn parse_restricted_svg(source: &[u8]) -> Result<resvg::usvg::Tree> {
     if source.len() > MAX_SVG_SOURCE_BYTES {
         bail!(
@@ -100,7 +101,7 @@ pub fn parse_restricted_svg(source: &[u8]) -> Result<resvg::usvg::Tree> {
     }
 }
 
-/// 只读取内嵌栅格头部并核对 MIME 与解码尺寸，防止小型压缩载荷触发巨量分配。
+/// Only the header of the embedded grid is read, along with verification of the MIME format and decoding dimensions. This helps prevent large amounts of memory being allocated due to small-sized compressed data packets.
 fn embedded_raster_is_bounded(mime: &str, data: &[u8]) -> bool {
     let expected_format = match mime {
         "image/jpg" | "image/jpeg" => image::ImageFormat::Jpeg,
@@ -126,7 +127,7 @@ fn embedded_raster_is_bounded(mime: &str, data: &[u8]) -> bool {
             .is_some_and(|pixels| pixels <= MAX_EMBEDDED_RASTER_PIXELS)
 }
 
-/// 将 SVG 按指定倍率光栅化，同时硬性限制最长边和总像素，避免取整后突破预算。
+/// Rasterize the SVG image at the specified scale. Also, enforce a limit on the maximum side length and total number of pixels, to ensure that the resulting image does not exceed the budget allocated for processing.
 pub fn bounded_svg_raster_size(
     width: f32,
     height: f32,
@@ -166,7 +167,7 @@ pub fn bounded_svg_raster_size(
     })
 }
 
-/// 在目标矩形内等比放置 SVG；宽高必须同时受约束，不能只匹配最长边。
+/// Place the SVG elements evenly within the target rectangle. Both the width and height of the SVG must be constrained; it's not allowed to adjust only based on the longest side.
 pub fn fit_svg_raster_size(
     width: f32,
     height: f32,

@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! 基于 `gmark-document-runtime` 的共享 Markdown 文档句柄、租约管理与只读查询。
+//! Shared Markdown document handle, lease management, and read-only queries built on `gmark-document-runtime`.
 //!
-//! 关键不变量：
-//! - 严禁克隆多份 `DocumentLease`：仅 `fork_view_instance` 申请新租约与新 `DocumentViewInstanceId`；
-//! - 多个 `MarkdownView` 共享同一 `DocumentHandle` 时，选区按 `view_id` 独立维护，正文变更实时广播；
-//! - Drop 时自动注销 `view_id` 并释放唯一持有的 `DocumentLease`，确保关闭去重计数精确。
+//! Key invariants:
+//! - Never clone multiple `DocumentLease`s: only `fork_view_instance` requests a new lease and a new `DocumentViewInstanceId`;
+//! - When multiple `MarkdownView`s share one `DocumentHandle`, selections are maintained independently per `view_id` while body changes broadcast in real time;
+//! - On Drop, the `view_id` is unregistered and the uniquely held `DocumentLease` released automatically, keeping close dedup counting exact.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -45,10 +45,10 @@ pub use super::shared_doc_ops::{
 
 const RECOVERY_CONFIRM_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// 挂在共享 `DocumentHandle` 上的恢复检查点包装器，把 Markdown 请求委托给与 Source 共用的
-/// `SharedRecoveryState` 唯一后台 worker，避免维护第二份日志与独立清理通道。
+/// Recovery-checkpoint wrapper hanging off the shared `DocumentHandle`, delegating Markdown requests to the single `SharedRecoveryState`
+/// background worker shared with Source, avoiding a second journal and a separate cleanup channel.
 pub struct MarkdownRecoveryCheckpointState {
-    /// 弱持共享句柄，避免作为 shared_extension 被 DocumentHandle 反持形成强环。
+    /// Weakly holds the shared handle, avoiding a strong reference cycle from the DocumentHandle back-holding it as a shared_extension.
     handle: WeakDocumentHandle,
     recovery: Arc<SharedRecoveryState>,
     context_configured: AtomicBool,
@@ -57,7 +57,7 @@ pub struct MarkdownRecoveryCheckpointState {
 }
 
 impl MarkdownRecoveryCheckpointState {
-    /// 构造共享状态包装器；调用方保证同一 `DocumentHandle` 只安装一次。
+    /// Construct the shared-state wrapper; the caller guarantees installation happens only once per `DocumentHandle`.
     fn new(handle: WeakDocumentHandle, recovery: Arc<SharedRecoveryState>) -> Self {
         Self {
             handle,
@@ -68,7 +68,7 @@ impl MarkdownRecoveryCheckpointState {
         }
     }
 
-    /// 回绑启动崩溃恢复阶段重放出的原始 `.journal` 到共享 worker，并标记 `recovered_from_crash`。
+    /// Rebind the raw `.journal` replayed during startup crash recovery to the shared worker, marking `recovered_from_crash`.
     pub fn attach_resumed_journal(&self, journal: RecoveryJournal) -> Result<()> {
         self.context_configured.store(false, Ordering::Release);
         self.recovery
@@ -80,58 +80,58 @@ impl MarkdownRecoveryCheckpointState {
             .map_err(|error| anyhow::anyhow!("failed to attach markdown recovery journal: {error}"))
     }
 
-    /// 返回共享崩溃恢复保护标志，供壳层按 `DocumentId` 注册免 downcast 查询。
+    /// Return the shared crash-recovery protection flag, letting the shell register downcast-free queries per `DocumentId`.
     #[must_use]
     pub fn recovered_flag(&self) -> &Arc<AtomicBool> {
         self.recovery.recovered_flag()
     }
 
-    /// 返回该文档是否由崩溃恢复打开且尚未显式保存。
+    /// Whether the document was opened from crash recovery and has not been explicitly saved yet.
     #[must_use]
     pub fn is_recovered_from_crash(&self) -> bool {
         self.recovery.is_recovered_from_crash()
     }
 
-    /// 用户显式保存、重载或放弃后清除崩溃恢复保护标记。
+    /// Clear the crash-recovery protection marker after the user explicitly saves, reloads, or discards.
     pub fn clear_recovered_from_crash(&self) {
         self.recovery.clear_recovered_from_crash();
     }
 
-    /// 返回恢复状态机是否已进入 `Discarded` 终态。
+    /// Whether the recovery state machine has entered the `Discarded` terminal state.
     #[must_use]
     pub fn is_discarded(&self) -> bool {
         self.recovery.is_discarded()
     }
 
-    /// 立即封锁一切后续恢复写入，进入 `Discarded` 终态。
+    /// Immediately seal off all subsequent recovery writes, entering the `Discarded` terminal state.
     pub fn mark_discarded(&self) {
         self.recovery.mark_discarded();
     }
 
-    /// 返回当前是否已绑定活动恢复日志或后台 worker。
+    /// Whether an active recovery journal or background worker is currently bound.
     #[must_use]
     pub fn has_active_journal(&self) -> bool {
         self.recovery.has_active_journal()
     }
 
-    /// 返回共享恢复后台 worker 是否正在运行。
+    /// Whether the shared recovery background worker is running.
     #[must_use]
     pub fn has_active_worker(&self) -> bool {
         self.recovery.has_active_worker()
     }
 
-    /// 等待共享恢复 worker 完成当前有序队列确认。
+    /// Wait for the shared recovery worker to acknowledge its current ordered queue.
     pub fn flush_and_confirm(&self, timeout: Duration) -> Result<()> {
         self.recovery
             .flush_and_confirm(timeout)
             .map_err(|error| anyhow::anyhow!(error))
     }
 
-    /// 将当前恢复会话原子重绑定到目标格式、可选源码语言与视图模式。
+    /// Atomically rebind the current recovery session to the target format, optional source language, and view mode.
     ///
-    /// 复用唯一后台 worker 与日志而不触发旧 `Configure` 覆盖；仅在已存在活跃 worker
-    /// 且尚未同步目录时补齐 `recovery_dir`/`file_path`（`format_id` 传 `None`）。
-    // 原因: 与 SharedRecoveryState::rebind_format 字段一一对应；删除条件: 恢复层统一收敛为 RebindFormatPayload 参数对象。
+    /// Reuse the single background worker and journal without triggering a legacy `Configure` overwrite; only when an active worker already exists
+    /// and the directory has not been synced are `recovery_dir`/`file_path` backfilled (`format_id` passed as `None`).
+    // Reason: one-to-one correspondence with SharedRecoveryState::rebind_format fields; remove when the recovery layer converges onto a RebindFormatPayload parameter object.
     #[allow(clippy::too_many_arguments)]
     pub fn rebind_format(
         &self,
@@ -186,14 +186,14 @@ impl MarkdownRecoveryCheckpointState {
         Ok(())
     }
 
-    /// 记录一次恢复状态检查点（保存或丢弃未保存修改后触发）。
+    /// Record one recovery-state checkpoint (triggered after saving or discarding unsaved changes).
     pub fn record_checkpoint(&self, revision: u64, _path: Option<&Path>) {
         self.checkpoint_count.fetch_add(1, Ordering::AcqRel);
         self.last_checkpoint_revision
             .store(revision, Ordering::Release);
     }
 
-    /// 在视图创建时启动/配置共享 worker，使后续编辑与 Source 侧共享同一顺序队列。
+    /// Start/configure the shared worker at view creation so subsequent edits share one ordered queue with the Source side.
     pub fn configure_worker_started(
         &self,
         recovery_dir: &Path,
@@ -208,7 +208,7 @@ impl MarkdownRecoveryCheckpointState {
         self.ensure_worker_started(recovery_dir, file_path, &snapshot)
     }
 
-    /// 直接捕获控制器不可变 Rope/格式快照启动 worker，主线程不物化或比对全文。
+    /// Start the worker by directly capturing the controller's immutable Rope/format snapshot; the main thread never materializes or diffs the full text.
     pub fn configure_worker_started_current(
         &self,
         recovery_dir: &Path,
@@ -221,7 +221,7 @@ impl MarkdownRecoveryCheckpointState {
         self.ensure_worker_started(recovery_dir, file_path, &snapshot)
     }
 
-    /// 非阻塞排入当前控制器快照；序列化、格式保留与写盘均留在共享 worker。
+    /// Enqueue the current controller snapshot non-blockingly; serialization, format preservation, and disk writes stay in the shared worker.
     pub fn enqueue_dirty_current_snapshot(
         &self,
         recovery_dir: &Path,
@@ -245,7 +245,7 @@ impl MarkdownRecoveryCheckpointState {
             .map_err(|error| anyhow::anyhow!(error))
     }
 
-    /// 同步等待 worker 确认当前快照写入；调用方读取快照时只锁一次控制器。
+    /// Synchronously wait for the worker to confirm the current snapshot write; the caller locks the controller only once while reading the snapshot.
     pub fn record_dirty_current_snapshot(
         &self,
         recovery_dir: &Path,
@@ -263,7 +263,7 @@ impl MarkdownRecoveryCheckpointState {
         Ok(true)
     }
 
-    /// 非阻塞地排入当前脏快照；用于防抖后台调度，不在 UI 线程等待磁盘 ACK。
+    /// Enqueue the current dirty snapshot non-blockingly; used by debounced background scheduling without waiting for disk ACK on the UI thread.
     pub fn enqueue_dirty_snapshot(
         &self,
         recovery_dir: &Path,
@@ -292,7 +292,7 @@ impl MarkdownRecoveryCheckpointState {
             .map_err(|error| anyhow::anyhow!(error))
     }
 
-    /// 在脏变防抖后向 `recovery_dir` 真实写入一条崩溃恢复日志记录，并通过 Flush 确认。
+    /// After the dirty-change debounce, actually write one crash-recovery journal record into `recovery_dir` and confirm via Flush.
     pub fn record_dirty_snapshot(
         &self,
         recovery_dir: &Path,
@@ -319,7 +319,7 @@ impl MarkdownRecoveryCheckpointState {
         Ok(true)
     }
 
-    /// 保存、重载或回到干净态后通过共享 worker 清理磁盘恢复日志。
+    /// Clean up the on-disk recovery journal via the shared worker after saving, reloading, or returning to a clean state.
     pub fn checkpoint_and_clear(
         &self,
         revision: u64,
@@ -338,7 +338,7 @@ impl MarkdownRecoveryCheckpointState {
             .map_err(|error| anyhow::anyhow!(error))
     }
 
-    /// 以当前控制器快照清理恢复日志；不再于主线程物化 clean_source 全文。
+    /// Clean the recovery journal with the current controller snapshot; the main thread no longer materializes the full clean_source text.
     pub fn checkpoint_current_and_clear(&self, file_path: Option<&Path>) -> Result<()> {
         self.clear_recovered_from_crash();
         if !self.recovery.has_active_journal() {
@@ -354,10 +354,10 @@ impl MarkdownRecoveryCheckpointState {
             .map_err(|error| anyhow::anyhow!(error))
     }
 
-    /// 使用调用方在控制器锁内确认的精确已保存修订快照清理恢复日志。
+    /// Clean the recovery journal using the exact saved-revision snapshot the caller confirmed inside the controller lock.
     ///
-    /// 不在释放锁后重读当前修订：若期间已有新输入，旧保存只能以旧修订建立屏障，
-    /// 不能把新修订的恢复记录误判为过期丢弃。
+    /// Do not re-read the current revision after releasing the lock: if new input arrived meanwhile, the old save can only barrier on the old revision,
+    /// and the new revision's recovery records must not be misjudged as stale and discarded.
     pub fn checkpoint_locked_snapshot_and_clear(
         &self,
         mut snapshot: DocumentSaveSnapshot,
@@ -378,7 +378,7 @@ impl MarkdownRecoveryCheckpointState {
             .map_err(|error| anyhow::anyhow!(error))
     }
 
-    /// 进入 `Discarded` 终态并通过共享 worker 删除磁盘恢复日志。
+    /// Enter the `Discarded` terminal state and delete the on-disk recovery journal via the shared worker.
     pub fn discard_and_clear(
         &self,
         revision: u64,
@@ -397,7 +397,7 @@ impl MarkdownRecoveryCheckpointState {
         Ok(())
     }
 
-    /// 以当前控制器快照完成丢弃清理，避免为已丢弃内容读取/序列化全文。
+    /// Complete discard cleanup with the current controller snapshot, avoiding reading/serializing the full text for already-discarded content.
     pub fn discard_current_and_clear(&self, file_path: Option<&Path>) -> Result<()> {
         if !self.recovery.has_active_journal() {
             let revision = self.current_revision()?;
@@ -414,8 +414,8 @@ impl MarkdownRecoveryCheckpointState {
         Ok(())
     }
 
-    /// 最后一个持有者关闭时只异步排入屏障：脏文档补最终快照后 Flush，干净文档按需清日志。
-    /// 不在 Drop 中等待 ACK/join，避免磁盘慢时阻塞 UI；应用退出门禁可查询 Flush 状态。
+    /// When the last holder closes, only enqueue the barrier asynchronously: dirty documents take a final snapshot then Flush; clean documents clear the journal on demand.
+    /// Do not wait for ACK/join in Drop, avoiding blocking the UI on slow disks; the application exit gate can query Flush state.
     pub fn enqueue_close_barrier(
         &self,
         snapshot: DocumentSaveSnapshot,
@@ -465,56 +465,56 @@ impl MarkdownRecoveryCheckpointState {
         }
     }
 
-    /// 返回共享 worker 最近的恢复错误，供错误可见与重试入口读取。
+    /// Return the shared worker's most recent recovery error, for error visibility and retry entry points.
     #[must_use]
     pub fn last_error(&self) -> Option<String> {
         self.recovery.last_error()
     }
 
-    /// 返回共享 worker 是否仍保留失败命令等待按序重试。
+    /// Whether the shared worker still retains failed commands waiting for in-order retry.
     #[must_use]
     pub fn has_failed_commands(&self) -> bool {
         self.recovery.has_failed_commands()
     }
 
-    /// 返回保留失败命令数量。
+    /// Return the number of retained failed commands.
     #[must_use]
     pub fn failed_command_count(&self) -> usize {
         self.recovery.failed_command_count()
     }
 
-    /// 显式触发共享 worker 对保留失败命令进行一次有序重试。
+    /// Explicitly trigger one ordered retry of retained failed commands on the shared worker.
     pub fn retry_failed(&self, timeout: Duration) -> Result<()> {
         self.recovery
             .retry_failed(timeout)
             .map_err(|error| anyhow::anyhow!(error))
     }
 
-    /// 返回 pending Flush 确认数，供退出门禁与回归测试查询。
+    /// Return the pending Flush acknowledgement count, queried by the exit gate and regression tests.
     #[must_use]
     pub fn pending_flushes(&self) -> usize {
         self.recovery.pending_flushes()
     }
 
-    /// 返回已完成 Flush 确认数。
+    /// Return the completed Flush acknowledgement count.
     #[must_use]
     pub fn completed_flushes(&self) -> u64 {
         self.recovery.completed_flushes()
     }
 
-    /// 返回当前已打开的磁盘恢复日志路径（若有）。
+    /// Return the currently open on-disk recovery journal path (if any).
     #[must_use]
     pub fn journal_path(&self) -> Option<PathBuf> {
         self.recovery.journal_path()
     }
 
-    /// 返回累计检查点次数，供关闭/丢弃恢复回归测试核验。
+    /// Return the cumulative checkpoint count, verified by close/discard recovery regression tests.
     #[must_use]
     pub fn checkpoint_count(&self) -> u64 {
         self.checkpoint_count.load(Ordering::Acquire)
     }
 
-    /// 返回最近一次检查点对应的文档修订号。
+    /// Return the document revision of the most recent checkpoint.
     #[must_use]
     pub fn last_checkpoint_revision(&self) -> u64 {
         self.last_checkpoint_revision.load(Ordering::Acquire)
@@ -542,13 +542,13 @@ impl MarkdownRecoveryCheckpointState {
                 anyhow::anyhow!("failed to start markdown recovery worker: {error}")
             })?;
         if !was_active {
-            // 新启动的 worker 已携带初始目录、路径与格式；避免额外入队冗余 Configure。
+            // A freshly started worker already carries the initial directory, path, and format; avoid enqueuing a redundant Configure.
             self.context_configured.store(true, Ordering::Release);
             return Ok(());
         }
         if !self.context_configured.load(Ordering::Acquire) {
-            // 已有活跃 worker（如恢复重绑的旧日志）：仅在 worker 尚未记录 format_id 时补齐，
-            // 绝不覆盖已发生或正在进行的格式重绑。
+            // With an already-active worker (e.g. a legacy journal rebound by recovery): only backfill when the worker has not recorded a format_id,
+            // never overwrite a format rebind that already happened or is in progress.
             self.recovery
                 .configure_recovery_context(
                     Some(recovery_dir.to_path_buf()),
@@ -575,7 +575,7 @@ impl MarkdownRecoveryCheckpointState {
         Ok(DocumentRevision(controller.session().revision()))
     }
 
-    /// 主线程只读捕获当前控制器快照与视图路径元数据；格式和正文均保持不可变句柄。
+    /// Read-only capture of the current controller snapshot and view-path metadata on the main thread; format and body both remain immutable handles.
     pub(super) fn capture_controller_snapshot(
         &self,
         file_path: Option<&Path>,
@@ -594,7 +594,7 @@ impl MarkdownRecoveryCheckpointState {
 }
 
 impl MarkdownRecoveryCheckpointState {
-    /// 兼容旧 API 的源码字符串快照构造；新主线程路径使用 capture_controller_snapshot。
+    /// Legacy-API-compatible source-string snapshot construction; the new main-thread path uses capture_controller_snapshot.
     fn snapshot_from_source(
         &self,
         source: &str,
@@ -641,8 +641,8 @@ impl MarkdownRecoveryCheckpointState {
     }
 }
 
-/// 构造仅承载 Resident 快照的记录：Markdown 恢复按完整不可变快照写入，
-/// 视图模式通过 `DocumentViewId` 保留以便崩溃重开后恢复原模式。
+/// Construct a record carrying only the Resident snapshot: Markdown recovery writes the full immutable snapshot,
+/// while the view mode is preserved via `DocumentViewId` so the original mode is restored after a crash reopen.
 /// Controller source text is normalized without the BOM while the encoding retains it;
 /// mirror the encoding BOM into the recovery format before journaling or checkpointing.
 fn preserve_encoding_bom(snapshot: &mut DocumentSaveSnapshot) {
@@ -670,7 +670,7 @@ fn markdown_recovery_record(
     }
 }
 
-/// 绑定到单个 `MarkdownView` 的共享文档租约与视图实例句柄。
+/// Shared-document lease and view-instance handle bound to a single `MarkdownView`.
 pub struct SharedMarkdownDocument {
     pub(super) handle: DocumentHandle,
     pub(super) lease: Option<DocumentLease>,
@@ -686,7 +686,7 @@ pub struct SharedMarkdownDocument {
 }
 
 impl Clone for SharedMarkdownDocument {
-    /// 供后台任务只读/写访问，不复制 `DocumentLease` 以免污染活跃租约计数。
+    /// For background-task read/write access; never copy `DocumentLease` to avoid polluting the active lease count.
     fn clone(&self) -> Self {
         Self {
             handle: self.handle.clone(),
@@ -705,7 +705,7 @@ impl Clone for SharedMarkdownDocument {
 }
 
 impl SharedMarkdownDocument {
-    /// 用既有 `DocumentHandle` 与 `DocumentLease` 注册独立视图实例。
+    /// Register an independent view instance with an existing `DocumentHandle` and `DocumentLease`.
     pub fn from_handle(
         handle: DocumentHandle,
         lease: DocumentLease,
@@ -736,23 +736,23 @@ impl SharedMarkdownDocument {
         })
     }
 
-    /// 将唯一持有的 `DocumentLease` 移交给内嵌 `SourceSurfaceView`，保持共享文档零双租约。
+    /// Hand the uniquely held `DocumentLease` over to the embedded `SourceSurfaceView`, keeping zero double leases on the shared document.
     pub(super) fn take_lease(&mut self) -> Option<DocumentLease> {
         self.lease.take()
     }
 
-    /// 标记当前视图已在跨插件切换中被新视图接管，后续延后 `Drop` 不得再触发关闭恢复屏障。
+    /// Mark that this view has been taken over in place by a new view during a cross-plugin switch; a later deferred `Drop` must no longer trigger the close recovery barrier.
     pub(super) fn mark_replaced(&mut self) {
         self.replaced = true;
     }
 
-    /// 返回当前视图是否已被新视图原地替换。
+    /// Whether this view has been replaced in place by a new view.
     #[must_use]
     pub(super) fn is_replaced(&self) -> bool {
         self.replaced
     }
 
-    /// 新建空白或指定初始文本的未命名常驻 Markdown 文档。
+    /// Create a new unnamed resident Markdown document, blank or with the given initial text.
     pub fn new_untitled(initial_text: &str) -> Result<(Self, OpenProbe)> {
         let encoding = TextEncoding::Utf8 { bom: false };
         let line_count = initial_text.bytes().filter(|byte| *byte == b'\n').count() as u64 + 1;
@@ -799,7 +799,7 @@ impl SharedMarkdownDocument {
         ))
     }
 
-    /// 从磁盘打开 Markdown 文件；超过 16 MiB 的超大 Markdown 由 `OpenRouter` 降级到 Paged Source。
+    /// Open a Markdown file from disk; oversized Markdown beyond 16 MiB is degraded by `OpenRouter` to Paged Source.
     pub fn open_path(
         path: &Path,
         policy: LoadingPolicy,
@@ -850,7 +850,7 @@ impl SharedMarkdownDocument {
         ))
     }
 
-    /// 为同一底层共享文档拆分独立视图实例（申请新 `DocumentLease` 与新 `DocumentViewInstanceId`）。
+    /// Split an independent view instance for the same underlying shared document (requesting a new `DocumentLease` and a new `DocumentViewInstanceId`).
     pub fn fork_view_instance(&self) -> Result<Self> {
         let new_lease = self.handle.lease();
         Self::from_handle(
@@ -860,37 +860,37 @@ impl SharedMarkdownDocument {
         )
     }
 
-    /// 返回共享恢复检查点句柄。
+    /// Return the shared recovery checkpoint handle.
     #[must_use]
     pub fn recovery_state(&self) -> Arc<MarkdownRecoveryCheckpointState> {
         Arc::clone(&self.recovery)
     }
 
-    /// 返回底层 `DocumentHandle`。
+    /// Return the underlying `DocumentHandle`.
     #[must_use]
     pub fn handle(&self) -> DocumentHandle {
         self.handle.clone()
     }
 
-    /// 返回当前视图实例在共享控制器中的标识。
+    /// Return this view instance's identity in the shared controller.
     #[must_use]
     pub const fn view_id(&self) -> DocumentViewInstanceId {
         self.view_id
     }
 
-    /// 返回共享文档当前活跃租约总数。
+    /// Return the shared document's current active lease count.
     #[must_use]
     pub fn lease_count(&self) -> usize {
         self.handle.lease_count()
     }
 
-    /// 返回稳定共享 `DocumentId`。
+    /// Return the stable shared `DocumentId`.
     #[must_use]
     pub fn document_id(&self) -> Option<DocumentId> {
         self.handle.lock().ok().map(|c| c.document_id())
     }
 
-    /// 返回共享 Controller 当前外部冲突分类（未解冲突时供 UI/保存门禁查询）。
+    /// Return the shared Controller's current external-conflict classification (queried by UI/save gating while a conflict is unresolved).
     #[must_use]
     pub fn external_conflict_reason(&self) -> Option<ExternalConflictReason> {
         self.handle
@@ -899,7 +899,7 @@ impl SharedMarkdownDocument {
             .and_then(|c| c.external_conflict_reason())
     }
 
-    /// 订阅底层 `DocumentController` 事件流以实现同文档多窗格实时同步。
+    /// Subscribe to the underlying `DocumentController` event stream for real-time multi-pane sync of the same document.
     pub fn subscribe_events(&self) -> Result<(DocumentId, DocumentEventSubscription)> {
         let (snapshot, sub) = self
             .handle
@@ -908,39 +908,39 @@ impl SharedMarkdownDocument {
         Ok((snapshot.document_id, sub))
     }
 
-    /// 返回当前文本编码。
+    /// Return the current text encoding.
     #[must_use]
     pub fn encoding(&self) -> TextEncoding {
         self.with_session(|s| s.encoding().clone())
             .unwrap_or(TextEncoding::Utf8 { bom: false })
     }
 
-    /// 返回当前单调递增修订号。
+    /// Return the current monotonically increasing revision.
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.with_session(DocumentSession::revision)
             .unwrap_or_default()
     }
 
-    /// 返回共享文档是否存在未落盘修改。
+    /// Whether the shared document has unsaved changes.
     #[must_use]
     pub fn is_dirty(&self) -> bool {
         self.with_session(|s| s.dirty).unwrap_or(false)
     }
 
-    /// 返回逻辑文档字节长度。
+    /// Return the logical document byte length.
     #[must_use]
     pub fn len(&self) -> u64 {
         self.with_session(DocumentSession::len).unwrap_or_default()
     }
 
-    /// 返回文档是否为空。
+    /// Whether the document is empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.with_session(DocumentSession::is_empty).unwrap_or(true)
     }
 
-    /// 返回逻辑行数（至少为 1）。
+    /// Return the logical line count (at least 1).
     #[must_use]
     pub fn line_count(&self) -> u64 {
         self.with_session(DocumentSession::line_count)
@@ -948,13 +948,13 @@ impl SharedMarkdownDocument {
             .max(1)
     }
 
-    /// 返回指定 0-based 行号的字节区间（含换行符）。
+    /// Return the byte range (including newline) of the given 0-based line.
     #[must_use]
     pub fn line_range(&self, line: u64) -> Option<Range<u64>> {
         self.with_session(|s| s.line_range(line)).ok().flatten()
     }
 
-    /// 将字节偏移映射为 0-based 行号。
+    /// Map a byte offset to a 0-based line number.
     #[must_use]
     pub fn line_for_offset(&self, offset: u64) -> Option<u64> {
         self.with_session(|s| s.line_for_offset(offset))
@@ -962,7 +962,7 @@ impl SharedMarkdownDocument {
             .flatten()
     }
 
-    /// 返回当前常驻文档完整规范 LF 文本快照。
+    /// Return a full normalized-LF text snapshot of the current resident document.
     #[must_use]
     pub fn text(&self) -> String {
         self.with_session(|s| {
@@ -973,7 +973,7 @@ impl SharedMarkdownDocument {
         .unwrap_or_default()
     }
 
-    /// 仅按字节范围读取局部 UTF-8 片段，避免状态栏等每帧热路径克隆整篇文档。
+    /// Read only a partial UTF-8 fragment by byte range, avoiding full-document clones in per-frame hot paths like the status bar.
     #[must_use]
     pub fn read_text_range(&self, range: Range<u64>) -> Option<String> {
         if range.end <= range.start {
@@ -983,7 +983,7 @@ impl SharedMarkdownDocument {
         String::from_utf8(bytes).ok()
     }
 
-    /// 返回常驻 `gmark_document::DocumentSnapshot`，用于增量投影计算。
+    /// Return the resident `gmark_document::DocumentSnapshot` for incremental projection computation.
     #[must_use]
     pub fn resident_snapshot(&self) -> Option<ResidentDocumentSnapshot> {
         self.with_session(DocumentSession::resident_snapshot)
@@ -991,12 +991,12 @@ impl SharedMarkdownDocument {
             .flatten()
     }
 
-    /// 返回当前文件身份元数据。
+    /// Return the current file identity metadata.
     pub fn identity(&self) -> Result<FileIdentity> {
         self.with_session(|session| session.file_identity.clone())
     }
 
-    /// 返回主导换行符标签（`"LF"` / `"CRLF"` / `"CR"`）。
+    /// Return the dominant line-ending label (`"LF"` / `"CRLF"` / `"CR"`).
     #[must_use]
     pub fn line_ending_label(&self) -> &'static str {
         self.with_session(|s| {

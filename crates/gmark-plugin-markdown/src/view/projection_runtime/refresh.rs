@@ -3,7 +3,7 @@
 use super::*;
 
 impl MarkdownView {
-    /// 从当前权威快照刷新投影；小改动/小文档同步安装，大改动或预算回退调度后台任务。
+    /// Refresh the projection from the current authoritative snapshot; small changes/small documents install synchronously, large changes or budget overflows schedule background tasks.
     pub(in super::super) fn refresh_projection_from_shared(
         &mut self,
         force_full: bool,
@@ -100,7 +100,7 @@ impl MarkdownView {
             }
         }
 
-        // 预算拒绝的局部更新跳过 UI 整文回退，统一由后台按最新快照处理。
+        // Partial updates rejected by the budget skip the UI full-document fallback and are uniformly handled in the background against the latest snapshot.
         if !incremental_denied && snapshot.len() <= SYNC_FULL_PARSE_MAX_BYTES {
             let started = Instant::now();
             let projection = PreparedProjection::from_snapshot(document_id, snapshot.clone());
@@ -129,7 +129,7 @@ impl MarkdownView {
         true
     }
 
-    /// 共享 mutation 日志 lag 重订阅后通知视图原子重同步；各视图独立消费 epoch。
+    /// After the shared mutation log lags and resubscribes, notify views to atomically resynchronize; each view consumes the epoch independently.
     pub(in super::super) fn poll_live_mutation_resync(&mut self, cx: &mut Context<Self>) -> bool {
         let epoch = self.document.mutation_resync_epoch();
         if epoch == self.live_mutation_resync_epoch {
@@ -140,7 +140,7 @@ impl MarkdownView {
         true
     }
 
-    /// 订阅 lag 后由新快照原子重同步：取消旧任务与待办，强制从权威快照重新建立投影。
+    /// After a subscription lag, atomically resynchronize from the new snapshot: cancel old tasks and pending work, forcing the projection to be rebuilt from the authoritative snapshot.
     pub(in super::super) fn resync_after_subscription_lag(
         &mut self,
         snapshot_revision: u64,
@@ -157,8 +157,8 @@ impl MarkdownView {
                 &self.document.encoding(),
             );
         let accepted = self.refresh_projection_from_shared(true, cx);
-        // 投影对齐会刷新共享 mutation 日志；消费本轮已观察到的 epoch，
-        // 避免同一轮重订阅在下一个轮询帧重复触发整篇重同步。
+        // Projection alignment refreshes the shared mutation log; consume the epoch already observed this round,
+        // avoiding the same resubscription round triggering another whole-document resync on the next polling frame.
         self.live_mutation_resync_epoch = self.document.mutation_resync_epoch();
         if accepted
             && self
@@ -168,15 +168,15 @@ impl MarkdownView {
         {
             self.finish_projection_sync_ui(cx);
         } else {
-            // 大文档或分帧安装尚未完成时也必须立即恢复日志调度，
-            // 不能把 lag 后的保存/恢复屏障拖到投影安装成功之后。
+            // For large documents or unfinished frame-batch installations, log scheduling must also resume immediately;
+            // the post-lag save/recovery barrier cannot be delayed until projection installation succeeds.
             self.schedule_recovery_persist(cx);
             cx.notify();
         }
     }
 
-    /// 调度或复用文档级后台投影；同一文档由协调器保证全局单执行、单最新待办。
-    // 原因：渲染或编辑回调分别借用输入和上下文，参数归入共享请求类型后移除。
+    /// Schedule or reuse the document-level background projection; the coordinator guarantees global single execution and single latest pending task for the same document.
+    // Reason: render or edit callbacks borrow inputs and context separately; parameters are removed once folded into the shared request type.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn schedule_projection_background(
         &mut self,
@@ -249,7 +249,7 @@ impl MarkdownView {
         self.projection_runtime.task = Some(task);
     }
 
-    /// 后台任务完成回调：各视图独立校验文档身份/视图代次/当前修订后再安装共享结果。
+    /// Background task completion callback: each view independently validates document identity/view generation/current revision before installing the shared result.
     pub(super) fn finish_projection_job(
         &mut self,
         meta: ProjectionJobMeta,
@@ -281,7 +281,7 @@ impl MarkdownView {
         }
         let installed = self.install_cached_projection_outcome(outcome, meta.apply_tree, cx);
         if installed {
-            // 后台结果完成后恢复一次受跨度限制的增量探测，避免一次慢样本永久锁死单字符快速路径。
+            // After the background result completes, restore one span-limited incremental probe, avoiding a single slow sample permanently locking out the single-character fast path.
             self.projection_runtime.sync_incremental_probe_ready = true;
         }
         if !installed {
@@ -296,7 +296,7 @@ impl MarkdownView {
         self.continue_projection_scheduling(cx);
     }
 
-    /// 当前任务结束后安装共享结果或启动文档级最新待办；其它视图执行中则继续等待共享结果。
+    /// After the current task ends, install the shared result or start the document-level latest pending task; if another view is executing, keep waiting for the shared result.
     pub(super) fn continue_projection_scheduling(&mut self, cx: &mut Context<Self>) {
         if self.pending_live_recovery.is_some() {
             return;
@@ -328,7 +328,7 @@ impl MarkdownView {
                 .cached_for_revision(document_id, current_revision)
                 .is_some()
         {
-            // 当前修订结果已缓存但暂不能安装（例如 IME 组合中），等待用户完成输入后重试，不重复启动任务。
+            // The result for the current revision is cached but cannot be installed yet (e.g., during IME composition); wait for the user to finish input and retry without restarting the task.
             return;
         }
         if self.projection_runtime.owned_job_generation.is_some()
@@ -391,7 +391,7 @@ impl MarkdownView {
         );
     }
 
-    /// 发布同步结果并从共享缓存安装；仅当前文档/当前修订/无待恢复时生效。
+    /// Publish the synchronous result and install from the shared cache; only effective for the current document/current revision/with no pending recovery.
     pub(in super::super) fn publish_and_install_projection(
         &mut self,
         projection: PreparedProjection,
@@ -416,7 +416,7 @@ impl MarkdownView {
         self.install_cached_projection_outcome(outcome, apply_tree, cx)
     }
 
-    /// 校验共享不可变结果并安装：虚拟模式只建有限窗口实体，普通模式继续分帧/同步对齐。
+    /// Validate the shared immutable result and install: virtual mode builds only finite-window entities, normal mode continues frame-batch/synchronous alignment.
     pub(in super::super) fn install_cached_projection_outcome(
         &mut self,
         outcome: Arc<CachedProjectionOutcome>,
@@ -456,7 +456,7 @@ impl MarkdownView {
         self.finish_cached_outcome_install(outcome, apply_tree, cx)
     }
 
-    /// 共享结果安装前的最小校验：身份、当前权威修订与待恢复门禁必须同时匹配。
+    /// Minimal validation before installing a shared result: identity, current authoritative revision, and the pending-recovery gate must all match.
     pub(super) fn outcome_is_current(&self, outcome: &CachedProjectionOutcome) -> bool {
         let Some(current_doc_id) = self.document.document_id() else {
             return false;
@@ -467,7 +467,7 @@ impl MarkdownView {
             && self.pending_live_recovery.is_none()
     }
 
-    /// 完成小结果同步安装；大结果已由分帧路径接管，此处只在树可安全替换时写入投影元数据。
+    /// Complete synchronous installation of a small result; large results are already taken over by the frame-batch path, and here projection metadata is only written when the tree can be safely replaced.
     pub(super) fn finish_cached_outcome_install(
         &mut self,
         outcome: Arc<CachedProjectionOutcome>,
@@ -488,7 +488,7 @@ impl MarkdownView {
         true
     }
 
-    /// 定位正在组合输入的块所属根块；未变根块仍可安装，仅当该根块语义变化时才推迟安装。
+    /// Locate the root block containing the block currently in IME composition input; unchanged root blocks may still be installed, and installation is deferred only when that root block semantics changed.
     pub(super) fn active_ime_composing_root_index(&self, cx: &App) -> Option<usize> {
         let active_id = self.active_block_id?;
         let (composing, anchor_entity_id) =
@@ -509,7 +509,7 @@ impl MarkdownView {
             .or_else(|| self.tree.root_index_for_entity(active_id))
     }
 
-    /// 组合输入块所属根块若在新投影中改变/消失，暂缓整次安装以免覆盖未提交组合文本。
+    /// If the root block containing the composition input block changed/disappeared in the new projection, defer the entire installation to avoid overwriting uncommitted composition text.
     pub(super) fn composing_root_conflict(
         &self,
         old_roots: &[Entity<Block>],
@@ -532,8 +532,8 @@ impl MarkdownView {
         !entity_equivalent_to_node(old_root, new_root.node(), cx)
     }
 
-    /// 本地提交重定位到包含兄弟视图编辑的新修订后，立即同步安装最新投影：
-    /// 避免留下新的分帧待办导致下一次连续输入仍基于旧树基线并进入待恢复。
+    /// After a local commit relocates to a new revision containing sibling-view edits, immediately install the latest projection synchronously:
+    /// avoids leaving a new frame-batch pending task that would make the next continuous input still build on the old tree baseline and enter pending recovery.
     pub(in super::super) fn rebuild_projection_from_document_synchronously(
         &mut self,
         cx: &mut Context<Self>,
@@ -578,7 +578,7 @@ impl MarkdownView {
         let _ = self.finish_cached_outcome_install(outcome, true, cx);
     }
 
-    /// 投影元数据与树替换分离，便于分帧批次全部完成后一次性提交，避免中途暴露半棵树。
+    /// Projection metadata is separated from tree replacement so frame batches can commit all at once after completion, avoiding exposing half a tree mid-way.
     pub(super) fn finish_outcome_metadata(&mut self, outcome: Arc<CachedProjectionOutcome>) {
         self.projection_runtime.installs += 1;
         self.projection_runtime.last_stats = outcome.stats;

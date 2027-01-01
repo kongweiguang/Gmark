@@ -7,7 +7,7 @@ use gmark_ui::text::should_run_cursor_blink;
 ///   a flex row with marker + content, everything else renders as plain text.
 /// - The [`BlockTextElement`] handles text layout, selection, and cursor.
 impl Block {
-    /// 渲染入口的实体内层；虚拟切片通过 `render_virtual_slice` 复用同一实体与同一套交互。
+    /// The inner layer of the render entry; virtual slices reuse the same entity and set of interactions through `render_virtual_slice`.
     pub(crate) fn render_inner(
         &mut self,
         window: &mut Window,
@@ -142,7 +142,7 @@ impl Block {
         let nested_indent_total = if self.list_indent_chain.len() == self.render_depth {
             visual_list_content_indent(self, &theme)
         } else {
-            // 手工构造的块缺少树同步链时保留旧层级缩进，避免未同步实体骤然丢缩进。
+            // Handcrafted blocks that lack a tree synchronization chain will retain the old indentation levels, preventing unsynchronized entities from suddenly losing their indentation.
             ms_layout.nested_block_indent * self.render_depth as f32
         };
         let (depth_padding, content_inset) =
@@ -201,7 +201,7 @@ impl Block {
                 .min_h(px(ms_blocks.table_cell_min_height))
                 .px(px(ms_blocks.table_cell_padding_x.max(12.0)))
                 .py(px(ms_blocks.table_cell_padding_y.max(8.0)))
-                // 单元格保留原边框占用的内距；网格线由父级覆盖绘制，避免外框重复。
+                // The table cell retains the inner spacing occupied by its original border; the grid lines are drawn by the parent level, to avoid duplicate outer borders.
                 .pr(px(
                     ms_blocks.table_cell_padding_x.max(12.0) + ms_blocks.table_border_width
                 ))
@@ -214,7 +214,7 @@ impl Block {
                         div()
                             .debug_selector(|| "table-cell-focus-ring".to_owned())
                             .absolute()
-                            // 焦点环留在网格内侧，避免被不参与布局的边线覆盖。
+                            // The focus ring remains inside the grid to avoid being overwritten by edges that do not participate in the layout.
                             .inset(px(ms_blocks.table_border_width))
                             .border(px(1.5))
                             .border_color(wb.focus_ring),
@@ -277,9 +277,11 @@ impl Block {
                 ))
                 .into_any_element();
         }
-        // Frontmatter 在 Live/Preview 投影里虽沿用 RawMarkdown 的保真编辑能力，
-        // 但失焦时仍需走专用元数据视觉；Source/Split 左栏是单一 Paragraph，不受影响。
-        // 保留失焦混合行内块的 last_layout/last_bounds，确保首击 IME 候选框坐标不回退到 (0,0)。
+        // Although Frontmatter continues to use RawMarkdown's fidelity editing capabilities in the
+        // Live/Preview projection, blur cases still require specialized metadata visualization. The
+        // Source/Split left column represents a single paragraph, which is not affected. The
+        // last_layout/last_bounds of the inline blocks in blur scenarios are retained, ensuring
+        // that the initial IME candidate box coordinates do not fall back to (0,0).
         let rendered_frontmatter = self.record.is_yaml_frontmatter();
         let rendered_comment = self.kind() == BlockKind::Comment;
 
@@ -287,7 +289,7 @@ impl Block {
         if self.is_source_raw_mode()
             && (!rendered_frontmatter || focused)
             && !rendered_comment
-            // Mermaid 的局部工作台始终由下方专用分支渲染；焦点不再隐式决定源码/预览。
+            // The local workbench of Mermaid is always rendered by the dedicated branch below; the focus no longer determines the source code/preview implicitly.
             && self.kind() != BlockKind::MermaidBlock
             && (focused
                 || !matches!(
@@ -353,12 +355,12 @@ impl Block {
                 shell_interactive,
                 cx,
             )
-            // 分组外壳已经承担纵向留白，内部行保持编辑命中面积但不再撑出大块空白。
+            // The grouped outer shells now include vertical whitespace, while the inner rows maintain an editable area but no longer create large blank spaces.
             .when(grouped_surface, |base| {
                 base.min_h(px(ms_typo.text_size * ms_typo.text_line_height + 2.0))
                     .py(px(1.0))
             })
-            // 表格/代码续段只保留首尾外壳留白，中段零纵向内边距，保证分段拼接无断缝。
+            // For tables/code segments, only the beginning and end parts should be left blank, while the middle part should have zero vertical padding to ensure that the segmented sections are continuous without any gaps.
             .when_some(
                 self.virtual_slice.as_ref().map(|slice| slice.edges()),
                 |base, edges| {
@@ -413,7 +415,7 @@ impl Block {
                 let width_percent = self.current_image_width_percent();
                 let explicit_width = self.has_explicit_image_width();
                 runtime.width_percent = width_percent;
-                // 相对父内容列定宽，工作区侧栏打开时也不会按整个窗口宽度溢出。
+                // Relative to the parent content column width, the workspace sidebar will not overflow when opened, even if it covers the entire window width.
                 let max_width = Length::Definite(relative(f32::from(width_percent) / 100.0));
                 return focused_base
                     .child(self.render_image_content(
@@ -433,10 +435,10 @@ impl Block {
                     .into_any_element();
             }
         }
-        // A card owns focus after a single click so it can expose selection,
-        // Enter/Space and double-click actions. Keep the card rendered while
-        // selected; the context-menu "编辑标题" action clears this flag to
-        // intentionally enter the normal Markdown editor for that block.
+        // A card can be focused with a single click, allowing it to display selection, Enter/Space,
+        // and double-click actions. The card remains rendered while selected; the context-menu
+        // "Edit heading" action clears this flag, allowing the block to be entered using the
+        // standard Markdown editor.
         if self.record.resource.is_some()
             && self.kind() == BlockKind::Paragraph
             && (!focused || self.resource_selected)
@@ -559,7 +561,7 @@ impl Block {
         }
     }
 
-    /// 以临时切片渲染同一实体：调用返回前恢复原切片状态，切片不进入持久文档或事件订阅。
+    /// Render the same entity using temporary slices: Restore the original slice state before returning. The slices do not enter the persistent document or event subscription.
     pub(crate) fn render_virtual_slice(
         &mut self,
         slice: crate::blocks::render::VirtualBlockSlice,
@@ -577,7 +579,7 @@ impl Block {
 }
 
 impl Render for Block {
-    /// 普通块渲染直接走完整实体路径；只有虚拟列表切片显式调用 `render_virtual_slice`。
+    /// For regular block rendering, the entire entity path is used directly; only for virtual list slices, `render_virtual_slice` is explicitly called.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.render_inner(window, cx)
     }

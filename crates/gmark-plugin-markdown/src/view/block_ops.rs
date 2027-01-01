@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! `MarkdownView` 块树结构编辑、跨块导航、表格跨格移动与跨块选区替换操作。
+//! Block tree structural edits, cross-block navigation, table cross-cell movement, and cross-block selection replacement for `MarkdownView`.
 //!
-//! 职责单一：承接来自 `block_events.rs` 的结构变更与焦点迁移请求，统一维护
-//! `DocumentTree` 不变量、`pending_focus_block` 延迟聚焦以及共享文档最小差分提交。
+//! Single responsibility: handles structural changes and focus migration requests from `block_events.rs`, uniformly maintaining
+//! `DocumentTree` invariants, deferred `pending_focus_block` focus, and minimal-diff commits to the shared document.
 
 use gmark_document::Revision;
 use gpui::{App, AppContext as _, Context, Entity, EntityId, px};
@@ -15,8 +15,8 @@ use crate::projection::nodes::prepare_complete_nodes;
 use super::MarkdownView;
 use super::block_actions::looks_like_structured_pasted_markdown;
 
-/// 跨块替换结果：区分目标不再适用与已写入可见树但事务提交失败，供图片粘贴决定
-/// 是否保留新建文件并维持待恢复输入，避免误报取消后删除仍被引用的资源。
+/// Result of a cross-block replacement: distinguishes target no longer applicable from written to visible tree but transaction commit failed, so image paste can decide
+/// whether to keep the new file and retain pending-recovery input, instead of wrongly deleting a still-referenced resource after reporting cancellation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CrossBlockReplaceOutcome {
     Applied,
@@ -25,7 +25,7 @@ pub(super) enum CrossBlockReplaceOutcome {
 }
 
 impl MarkdownView {
-    /// 登记下一渲染帧需要接管键盘焦点的目标块（`BlockEvent` 回调中无 `&mut Window`）。
+    /// Registers the target block that should take keyboard focus on the next render frame (`BlockEvent` callbacks have no `&mut Window`).
     pub(super) fn focus_block_on_next_frame(
         &mut self,
         target_id: EntityId,
@@ -39,7 +39,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 跨可见块上下导航（`RequestFocusPrev` / `RequestFocusNext` / `RequestBlockUp` / `RequestBlockDown`）。
+    /// Navigates up/down across visible blocks (`RequestFocusPrev` / `RequestFocusNext` / `RequestBlockUp` / `RequestBlockDown`).
     pub(super) fn focus_adjacent_block(
         &mut self,
         entity_id: EntityId,
@@ -119,7 +119,7 @@ impl MarkdownView {
         }
     }
 
-    /// 退格将当前块正文合并到前一个可编辑可见块末尾，并提升被合并块的子节点避免内容丢失。
+    /// Backspace merges the current block's body into the end of the previous editable visible block, promoting the merged block's children to avoid content loss.
     pub(super) fn merge_block_into_previous(
         &mut self,
         entity_id: EntityId,
@@ -197,7 +197,7 @@ impl MarkdownView {
             return;
         };
         let prev_kind = prev_entity.read(cx).kind();
-        // 段首 Backspace 遇分隔线：直接删除分隔线块并保持当前块焦点。
+        // Backspace at the start of a paragraph encountering a divider: deletes the divider block directly and keeps focus on the current block.
         if prev_kind == BlockKind::Separator {
             let _ = self
                 .tree
@@ -208,7 +208,7 @@ impl MarkdownView {
             self.commit_tree_to_shared_document(cx);
             return;
         }
-        // 段首 Backspace 遇表格：将光标移至表格最后一个单元格末尾，不破坏表格结构。
+        // Backspace at the start of a paragraph encountering a table: moves the cursor to the end of the last table cell without breaking the table structure.
         if prev_kind == BlockKind::Table {
             let last_cell = prev_entity.read(cx).table_runtime.as_ref().and_then(|rt| {
                 rt.rows
@@ -261,7 +261,7 @@ impl MarkdownView {
         self.commit_tree_to_shared_document(cx);
     }
 
-    /// 列表项缩进：若前一个同级兄弟允许容纳子块，则将当前块移为其末尾子节点。
+    /// Indents a list item: if the previous same-level sibling can host children, moves the current block to its end as a child.
     pub(super) fn indent_block(&mut self, entity_id: EntityId, cx: &mut Context<Self>) {
         if self.is_rendered_read_only() {
             return;
@@ -287,7 +287,7 @@ impl MarkdownView {
         self.commit_tree_to_shared_document(cx);
     }
 
-    /// 列表项反缩进：嵌套块提升到父块所在层级的紧邻后方；顶层列表/任务项则优雅退出恢复为普通段落。
+    /// Outdents a list item: promotes the nested block to immediately after the parent block's level; top-level list/task items gracefully exit back to a plain paragraph.
     pub(super) fn outdent_block(&mut self, entity_id: EntityId, cx: &mut Context<Self>) {
         if self.is_rendered_read_only() {
             return;
@@ -366,7 +366,7 @@ impl MarkdownView {
         self.commit_tree_to_shared_document(cx);
     }
 
-    /// 嵌套列表项退格降级为同深度子段落，保留层级归属仅去除列表标记。
+    /// Backspace on a nested list item degrades it to a same-depth child paragraph, preserving hierarchy while removing only the list marker.
     pub(super) fn downgrade_nested_list_item(
         &mut self,
         entity_id: EntityId,
@@ -397,7 +397,7 @@ impl MarkdownView {
         self.commit_tree_to_shared_document(cx);
     }
 
-    /// 拖拽重排块位置（防止将父块拖入自身子树形成环）。
+    /// Drag-reorders a block (preventing dragging a parent block into its own subtree, which would form a cycle).
     pub(super) fn move_block_relative(
         &mut self,
         source_id: EntityId,
@@ -419,7 +419,7 @@ impl MarkdownView {
         };
         self.tree.rebuild_metadata_and_snapshot(cx);
         let Some(target_loc) = self.tree.find_block_location(target_id) else {
-            // 若目标消失则安全插回文档末尾，防止丢失块内容。
+            // If the target disappears, safely reinsert at the end of the document so block content is never lost.
             let fallback_idx = self.tree.root_count();
             self.tree
                 .insert_blocks_at(None, fallback_idx, vec![source_block], cx);
@@ -438,7 +438,7 @@ impl MarkdownView {
         self.commit_tree_to_shared_document(cx);
     }
 
-    /// 在 Callout 标题按回车：确保存在首个正文段落子块并将焦点移入正文。
+    /// Enter on a Callout title: ensures a first body paragraph child exists and moves focus into the body.
     pub(super) fn enter_callout_body(&mut self, entity_id: EntityId, cx: &mut Context<Self>) {
         if self.is_rendered_read_only() {
             return;
@@ -463,7 +463,7 @@ impl MarkdownView {
         self.focus_block_on_next_frame(target_id, cx);
     }
 
-    /// 引用组回车跳出：在当前引用容器之后插入新的普通段落并聚焦。
+    /// Enter escape from a quote group: inserts a new plain paragraph after the current quote container and focuses it.
     pub(super) fn insert_quote_break(&mut self, entity_id: EntityId, cx: &mut Context<Self>) {
         if self.is_rendered_read_only() {
             return;
@@ -486,7 +486,7 @@ impl MarkdownView {
         self.commit_tree_to_shared_document(cx);
     }
 
-    /// 跳出当前 Callout 容器，在其紧邻下方创建并聚焦普通段落。
+    /// Escapes the current Callout container, creating and focusing a plain paragraph immediately below it.
     pub(super) fn insert_callout_break(&mut self, entity_id: EntityId, cx: &mut Context<Self>) {
         if self.is_rendered_read_only() {
             return;
@@ -511,8 +511,8 @@ impl MarkdownView {
 }
 
 impl MarkdownView {
-    /// 把结构化粘贴（HTML/TSV/已有 Markdown）统一替换到单块或跨块选区，并保留
-    /// 选区前后缀文字；只在根级完整落点、解析成功且能一次事务提交时返回 true。
+    /// Uniformly replaces a single block or cross-block selection with structured paste (HTML/TSV/existing Markdown), preserving
+    /// selection prefix/suffix text; returns true only when the landing is complete at root level, parsing succeeds, and a single transaction commits.
     pub(super) fn paste_structured_markdown_with_prefix_suffix(
         &mut self,
         entity_id: Option<EntityId>,
@@ -528,8 +528,8 @@ impl MarkdownView {
         if !force_structured && !looks_like_structured_pasted_markdown(&lines) {
             return false;
         }
-        // 结构化粘贴会按根路径增删实体并重建元数据；虚拟树必须先显式物化全部逻辑根，
-        // 否则未物化文本不在 visible_blocks 中会因局部根替换被静默丢失。
+        // Structured paste adds/removes entities along the root path and rebuilds metadata; the virtual tree must first explicitly materialize all logical roots,
+        // otherwise unmaterialized text absent from `visible_blocks` would be silently lost during a local root replacement.
         if self.tree.is_virtual() && !self.ensure_full_tree_for_structural_command(cx) {
             return false;
         }
@@ -590,8 +590,8 @@ impl MarkdownView {
         true
     }
 
-    /// 解析单块或跨块结构化粘贴的落点、根级插入位置以及选区前后缀树。
-    // 原因：保留现有粘贴目标与选区返回契约，提取领域类型后移除。
+    /// Resolves the landing point, root-level insertion position, and prefix/suffix trees for single-block or cross-block structured paste.
+    // Reason: keeps the existing paste target and selection return contract; remove once the domain type is extracted.
     #[allow(clippy::type_complexity)]
     fn resolve_structured_paste_target(
         &self,
@@ -648,7 +648,7 @@ impl MarkdownView {
         Some((vec![block], location, prefix, suffix, false))
     }
 
-    /// 将选区前缀并入首个可容纳行内标题的结构块；不可容纳时插入段落前缀块。
+    /// Merges the selection prefix into the first structural block that can hold inline headings; otherwise inserts a paragraph prefix block.
     fn attach_structured_paste_prefix(
         &mut self,
         roots: &mut Vec<Entity<Block>>,
@@ -677,7 +677,7 @@ impl MarkdownView {
         roots.insert(0, prefix_block);
     }
 
-    /// 将选区后缀并入末个可容纳行内标题的结构块；否则追加独立段落后缀块。
+    /// Merges the selection suffix into the last structural block that can hold inline headings; otherwise appends a standalone paragraph suffix block.
     fn attach_structured_paste_suffix(
         &mut self,
         roots: &mut Vec<Entity<Block>>,
@@ -706,7 +706,7 @@ impl MarkdownView {
         roots.push(suffix_block);
     }
 
-    /// 用新文本替换当前跨块选区，收拢中间块并将光标落在新插入文本末尾。
+    /// Replaces the current cross-block selection with new text, collapsing intermediate blocks and placing the cursor at the end of the inserted text.
     pub(super) fn replace_cross_block_selection(
         &mut self,
         text: &str,
@@ -718,8 +718,8 @@ impl MarkdownView {
         )
     }
 
-    /// 异步图片专用入口：返回精确替换结果，使调用方能区分取消与提交失败并保留
-    /// 待恢复图片引用，而不是按目标失效清理仍被可见树引用的新建文件。
+    /// Async image-specific entry: returns the exact replacement result so the caller can distinguish cancellation from commit failure and retain
+    /// the pending-recovery image reference, instead of deleting a newly created file still referenced by the visible tree as an invalid target.
     pub(super) fn replace_cross_block_selection_without_focus_outcome(
         &mut self,
         text: &str,
@@ -737,8 +737,8 @@ impl MarkdownView {
         if self.is_rendered_read_only() {
             return CrossBlockReplaceOutcome::NotApplicable;
         }
-        // 跨块选区替换仍属于复杂结构命令：主目录约定先完整物化再收拢中间块，
-        // 防止虚拟视口下只看到局部实体而误删或漏写未物化内容。
+        // Cross-block selection replacement is still a complex structural command: the main contract materializes all roots first before collapsing intermediate blocks,
+        // preventing a virtual viewport from seeing only local entities and accidentally deleting or omitting unmaterialized content.
         if !self.ensure_full_tree_for_structural_command(cx) {
             return CrossBlockReplaceOutcome::NotApplicable;
         }
@@ -767,7 +767,7 @@ impl MarkdownView {
         let Some(anchor_idx) =
             resolve_idx(selection.anchor_block, stable.map(|s| s.anchor_record_id))
         else {
-            // 未找到有效端点时保留原选区状态，防止虚拟驱逐或临时失配静默吞掉选区（BUG-032）。
+            // When no valid endpoint is found, keep the original selection state to prevent virtual eviction or temporary mismatch from silently swallowing the selection (BUG-032).
             return CrossBlockReplaceOutcome::NotApplicable;
         };
         let Some(head_idx) = resolve_idx(selection.head_block, stable.map(|s| s.head_record_id))
@@ -868,8 +868,8 @@ impl MarkdownView {
         self.document
             .record_undo_capture_kind(UndoCaptureKind::NonCoalescible);
         if !self.commit_paste_tree(cx) {
-            // 提交失败保留可见树与待恢复输入，供主目录重试/复制备份闭环；
-            // 不再重建投影回滚，避免丢失用户刚粘贴的内容或让待恢复载荷与可见树不一致。
+            // On commit failure, keep the visible tree and pending-recovery input for the main contract's retry/copy-backup closure;
+            // do not rebuild the projection to roll back, which would lose content the user just pasted or leave the pending payload inconsistent with the visible tree.
             self.cross_block_selection = None;
             self.stable_cross_block_selection = None;
             cx.notify();
@@ -920,7 +920,7 @@ impl MarkdownView {
     }
 }
 
-/// 仅普通标题类块可安全吸收选区前后缀；表格/代码/公式等必须保持独立结构。
+/// Only ordinary heading-like blocks can safely absorb selection prefix/suffix; tables/code/math must stay structurally independent.
 fn structured_node_supports_title_affix(kind: BlockKind) -> bool {
     matches!(
         kind,
@@ -934,7 +934,7 @@ fn structured_node_supports_title_affix(kind: BlockKind) -> bool {
     )
 }
 
-/// 为无法吸收前后缀的结构块创建相邻段落实体，保持同一只读与修订上下文。
+/// Creates adjacent paragraph entities for structural blocks that cannot absorb prefix/suffix, keeping the same read-only and revision context.
 fn new_structured_prefix_suffix_block(
     tree: InlineTextTree,
     read_only: bool,

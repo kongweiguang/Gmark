@@ -1,10 +1,12 @@
 // @author kongweiguang
 
-//! Lane C 审查返工回归测试：
-//! 1) `BlockActionMenu` 坐标无双重偏移（窄窗/宽窗/Callout/二级子菜单翻转与兄弟挂载）；
-//! 2) 宽表 `visible_right_edge` 与列 `⋯` 胶囊 X 轴收敛；
-//! 3) `BlockActionMenuStore`、`TableUiOverlayStore`、`CalloutVariantPickerStore` 的 `Escape`/点击关闭闭环；
-//! 4) `BlockKind::MathBlock` 退出编辑态不重入、行内公式退出回焦正文块。
+//! Review of reentrancy regression tests for Lane C: 1) The `BlockActionMenu` coordinate has no
+//! double offsets (narrow window/wide window/Callout/secondary submenu flipping and sibling
+//! mounts); 2) The wide table `visible_right_edge` and column `⋯` have a consistent X-axis
+//! position; 3) The `Escape`/click to close mechanism for `BlockActionMenuStore`,
+//! `TableUiOverlayStore`, and `CalloutVariantPickerStore` is functioning correctly; 4) When exiting
+//! the editing state in `BlockKind::MathBlock`, there is no reentrancy, and the inline formulas
+//! return to the main text block.
 
 use std::sync::Arc;
 
@@ -91,7 +93,7 @@ fn open_live_markdown<'a>(
 
 #[test]
 fn block_action_menu_placement_avoids_double_offset_in_narrow_callout_and_wide_windows() {
-    // 窄窗普通块：块根在 40px，capsule_left = -30px（胶囊占 10..50px），主菜单右开应落在 54px。
+    // Narrow window layout: The block's root size is 40px, while the "capsule_left" parameter is set to -30px (meaning the capsule takes up 10–50px of space). The main menu should be positioned at a distance of 54px from the right edge of the window.
     let narrow_normal = compute_block_action_menu_placement(40.0, 120.0, -30.0, 4.0, 600.0, 800.0);
     assert!(narrow_normal.open_right);
     assert!((narrow_normal.menu_left - 14.0).abs() < 0.01);
@@ -100,7 +102,7 @@ fn block_action_menu_placement_avoids_double_offset_in_narrow_callout_and_wide_w
         (narrow_normal_win_x - 54.0).abs() < 0.01,
         "narrow normal menu must start at 54px without overlapping 10..50px capsule, got {narrow_normal_win_x}"
     );
-    // 右开时主菜单下移至胶囊/首行下方，避免遮挡标题正文；宽窗左开则保持与胶囊齐平。
+    // When the right side opens, the main menu will slide down to the bottom of the capsule/first line, ensuring that the heading text is not obscured. When the left side of the wide window opens, it will remain at the same level as the capsule.
     assert!(
         narrow_normal.menu_top >= 4.0 + 28.0,
         "open_right menu must drop below first line to keep heading clear, got {}",
@@ -108,7 +110,7 @@ fn block_action_menu_placement_avoids_double_offset_in_narrow_callout_and_wide_w
     );
     assert!(!narrow_normal.submenu_flip_left);
 
-    // 窄窗 Callout：块根在 87px，capsule_left = -77px（胶囊仍占 10..50px），主菜单相对块根为 -33px，窗口 X 为 54px。
+    // Narrow window area: The root of the capsule is located at 87px, while capsule_left is -77px (the capsule still occupies 10–50px). The main menu is positioned 33px away from the root of the capsule. The window's x-coordinate is 54px.
     let narrow_callout = compute_block_action_menu_placement(87.0, 120.0, -77.0, 1.0, 600.0, 800.0);
     assert!(narrow_callout.open_right);
     assert!((narrow_callout.menu_left - (-33.0)).abs() < 0.01);
@@ -118,19 +120,19 @@ fn block_action_menu_placement_avoids_double_offset_in_narrow_callout_and_wide_w
         "narrow callout menu must start at 54px on-screen, got {narrow_callout_win_x}"
     );
 
-    // 宽窗普通块：块根在 320px，capsule_left = -30px（胶囊 290..330px），主菜单左开落在 52..284px。
+    // Standard block with wide margins: The root of the block is 320px in size. Capsule_left is set to -30px, meaning the "capsule" portion of the block will be located between 290 and 330px. The main menu bar extends 52px to 284px to the left.
     let wide_normal = compute_block_action_menu_placement(320.0, 120.0, -30.0, 4.0, 1400.0, 900.0);
     assert!(!wide_normal.open_right);
     assert!((wide_normal.menu_left - (-268.0)).abs() < 0.01);
     assert!(((320.0 + wide_normal.menu_left) - 52.0).abs() < 0.01);
     assert!(!wide_normal.submenu_flip_left);
 
-    // 极窄视口下二级插入面板自动向左翻转，不超出视口右侧。
+    // When the viewport is extremely narrow, the secondary insert panel automatically flips to the left without exceeding the right side of the viewport.
     let tight = compute_block_action_menu_placement(40.0, 120.0, -30.0, 4.0, 420.0, 800.0);
     assert!(tight.submenu_flip_left);
     assert!(tight.submenu_left < 0.0);
 
-    // 接近视口底部时主菜单向上翻转且不超出顶部安全边距。
+    // When approaching the bottom of the viewport, the main menu flips upward without exceeding the top safe margin.
     let bottom = compute_block_action_menu_placement(40.0, 620.0, -30.0, 4.0, 800.0, 700.0);
     assert!(bottom.open_above);
     assert!(620.0 + bottom.menu_top >= 8.0);
@@ -215,7 +217,7 @@ fn transient_block_table_and_callout_menus_close_on_escape_and_body_click(cx: &m
     let table_entity_id = table.entity_id();
     let callout_id = vcx.read(|cx| callout.read(cx).record.id);
 
-    // 1) 在块聚焦时派发 DismissTransientUi（Escape）关闭全部三个瞬态菜单。
+    // When focusing, dispatch DismissTransientUi (Escape) to close all three transient menus.
     vcx.update(|window, cx| {
         let focus = para.read(cx).focus_handle.clone();
         focus.focus(window, cx);
@@ -235,7 +237,7 @@ fn transient_block_table_and_callout_menus_close_on_escape_and_body_click(cx: &m
         assert_eq!(CalloutVariantPickerStore::open_block(cx), None);
     });
 
-    // 2) 在 MarkdownView 根聚焦时派发 DismissTransientUi 同样关闭全部三个瞬态菜单。
+    // 2) When the focus is set on the root of MarkdownView, the DismissTransientUi is triggered, which also closes all three transient menus.
     vcx.update(|window, cx| {
         let focus = view.read(cx).focus_handle(cx);
         focus.focus(window, cx);
@@ -252,7 +254,7 @@ fn transient_block_table_and_callout_menus_close_on_escape_and_body_click(cx: &m
         assert_eq!(CalloutVariantPickerStore::open_block(cx), None);
     });
 
-    // 3) 左键点击另一块正文时，即使块消费事件也统一关闭三个瞬态菜单。
+    // 3) When clicking on another paragraph with the left mouse button, all three transient menus will be closed, regardless of whether there is any paragraph consumption event occurring.
     vcx.update(|window, cx| {
         BlockActionMenuStore::toggle_menu(callout_id, cx);
         TableUiOverlayStore::toggle_menu_for_entity(table_entity_id, TableAxisKind::Column, 1, cx);
@@ -338,7 +340,7 @@ fn math_block_escape_and_done_blur_without_reentering_while_inline_math_refocuse
         prefer_character_input: false,
     };
 
-    // 1) MathBlock 聚焦进入 2D 编辑态，按 Escape 后不得在下一帧重入编辑态。
+    // 1) MathBlock focuses back into the 2D editing mode. After pressing Escape, it cannot reenter the editing mode in the next frame.
     vcx.update(|window, cx| {
         let focus = math_block.read(cx).focus_handle.clone();
         focus.focus(window, cx);
@@ -364,7 +366,7 @@ fn math_block_escape_and_done_blur_without_reentering_while_inline_math_refocuse
         assert!(!blk.is_math_source_focused(window));
     });
 
-    // 2) MathBlock 在源码框按 Escape 后同样不重入编辑态。
+    // 2) When the MathBlock is selected in the source code box and the Escape key is pressed, it still does not reenter the editing state.
     vcx.update(|window, cx| {
         let focus = math_block.read(cx).focus_handle.clone();
         focus.focus(window, cx);
@@ -393,7 +395,7 @@ fn math_block_escape_and_done_blur_without_reentering_while_inline_math_refocuse
         assert!(!blk.focus_handle.is_focused(window));
     });
 
-    // 3) MathBlock 点击「完成/×」（exit_math_edit）后不重入编辑态。
+    // 3) After clicking "Complete/×" (exit_math_edit) on MathBlock, the editing state will not be reentranced.
     vcx.update(|window, cx| {
         let focus = math_block.read(cx).focus_handle.clone();
         focus.focus(window, cx);
@@ -415,7 +417,7 @@ fn math_block_escape_and_done_blur_without_reentering_while_inline_math_refocuse
         assert!(!blk.focus_handle.is_focused(window));
     });
 
-    // 4) 行内公式退出编辑态时仍回焦正文块 `self.focus_handle`。
+    // 4) When the inline formula exits the editing state, it still returns to the main text block `self.focus_handle`.
     vcx.update(|window, cx| {
         inline_block.update(cx, |blk, cx| {
             blk.begin_inline_math_edit("$a+b$", 2..7, window, cx);

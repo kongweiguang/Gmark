@@ -184,7 +184,7 @@ impl ExpandedInlineProjection {
                 continue;
             }
 
-            // 裸 URL 自动链接没有隐藏包裹定界符，跳过空定界符注入以保持自然的光标定位与原地编辑。
+            // The automatic link for the raw URL does not use hidden delimiters. Empty delimiters are skipped during injection to maintain a natural caret positioning and original editing experience.
             if let Some(link) = fragment.link.as_ref().filter(|link| {
                 !matches!(
                     link,

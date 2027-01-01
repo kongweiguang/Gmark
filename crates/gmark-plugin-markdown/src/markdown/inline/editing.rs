@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! [InlineTextTree] 选区查询、链接目标编辑与可见范围替换。
+//! `[InlineTextTree]` Selection query, link target editing, and visible range replacement.
 
 use std::ops::Range;
 

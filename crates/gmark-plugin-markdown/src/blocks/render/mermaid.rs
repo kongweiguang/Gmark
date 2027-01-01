@@ -319,7 +319,7 @@ impl Block {
                     .text_color(wb.text_secondary)
                     .child(header_title)
             }))
-            // 只读预览态隐藏不可点击的模式切换器，避免出现灰态禁用按钮制造视觉噪音。
+            // The read-only preview mode hides the non-clickable mode switch, preventing any visual noise caused by gray-colored buttons that are not functional.
             .when(!read_only, |bar| bar.child(mode_switch))
             .child(actions);
 
@@ -368,8 +368,9 @@ impl Block {
             .mermaid_state()
             .and_then(|state| state.last_successful_render.clone());
         let preview_dblclick_key = self.mermaid_state().and_then(|state| state.preview_key);
-        // 仅当渲染后的图表真实超出当前预览盒尺寸时才挂载内部滚动容器，
-        // 避免普通短图吞噬鼠标滚轮导致外层文档滚动卡顿。
+        // The internal scrolling container is only mounted when the rendered chart actually exceeds
+        // the size of the current preview box. This prevents ordinary small images from blocking
+        // the mouse wheel, which could cause lag in scrolling of the outer document.
         let preview_needs_scroll = |pane_width: f32, pane_height: f32| {
             self.mermaid_state()
                 .and_then(|state| state.last_successful_render.as_ref())

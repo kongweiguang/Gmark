@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 块文本光标、选区几何与链接/脚注命中测试。
+//! Block text caret, selection geometry, and link/footnote matching tests.
 
 use std::ops::Range;
 
@@ -53,7 +53,7 @@ pub fn cursor_bounds_for_offset(
     )
 }
 
-/// 屏幕绘制与 IME 几何共用软换行边界和逐视觉行对齐规则。
+/// Screen rendering and IME geometry share the same line wrap boundary and visual line alignment rules.
 fn cursor_bounds_in_hard_line(
     layout: &WrappedLine,
     bounds: Bounds<Pixels>,
@@ -113,7 +113,7 @@ pub fn range_bounds(
         );
     }
 
-    // 跨软换行或跨硬行时锚定 focus/caret 所在的单视觉行 segment，防止候选框因多行 union 跳回行首。
+    // When there is a line wrap or a change in the number of lines, the focus/caret is anchored to the single visual line segment where it was located. This prevents the candidate box from jumping back to the beginning of the line due to multiple lines being combined into one.
     segments.last().copied()
 }
 
@@ -124,7 +124,7 @@ struct HardLineSegmentLayout {
     align: TextAlign,
 }
 
-/// 复用调用方已有的行坐标，避免长选区为每行重新累计前面的行高。
+/// Reuse the row coordinates already used by the calling party, avoiding the need to recalculate the row height for each new selection.
 fn extend_range_segments_for_hard_line(
     segments: &mut Vec<Bounds<Pixels>>,
     line: &WrappedLine,
@@ -168,7 +168,7 @@ fn extend_range_segments_for_hard_line(
     }
 }
 
-/// 输入法等调用方仍可取得完整几何，连续硬行共用累计行高以控制大选区开销。
+/// The caller such as input method can still obtain the complete geometry. Continuously hard-coding the cumulative row height can help control the overhead of large selections.
 pub fn range_segment_bounds(
     lines: &[WrappedLine],
     bounds: Bounds<Pixels>,

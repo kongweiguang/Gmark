@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 安全 HTML 内联 CSS 颜色、字号与标签分类解析。
+//! Parsing of safe-HTML inline CSS colors, font sizes, and tag classification.
 
 use super::*;
 pub fn parse_inline_style(style: &str) -> HtmlInlineStyle {

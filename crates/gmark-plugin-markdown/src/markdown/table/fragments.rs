@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! 扫描并合并源码中被空行打断的相邻管道表格碎片行。
+//! Scans and merges adjacent pipe-table fragment lines interrupted by blank lines in the source.
 
 use super::{
     collect_root_table_candidate_region, parse_table_fragment_rows, parse_table_region,
     serialize_table_markdown_lines,
 };
 
-/// 扫描源码中由空行打断的相邻管道表格碎片并将其合并为一个连续 GFM 表格。
+/// Scans the source for adjacent pipe-table fragments split by blank lines and merges them into one continuous GFM table.
 #[must_use]
 pub fn merge_markdown_table_fragments(source: &str) -> Option<String> {
     let lines: Vec<String> = source.lines().map(ToOwned::to_owned).collect();

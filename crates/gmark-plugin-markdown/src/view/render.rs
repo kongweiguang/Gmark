@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! 纯净 `MarkdownView` 视图渲染器（Live / Source / Preview / Split）。
+//! Pure `MarkdownView` view renderer (Live / Source / Preview / Split).
 //!
-//! 约束：
-//! - 零裸色：全部表面背景、分隔线、焦点色与查找高亮消费 `ThemeColors` 与 `WorkbenchThemeTokens::material(...)`；
-//! - 零自绘全屏弹窗：所有模态与上下文浮层由 `overlays.rs` 经 `PaneItemEvent::RequestOverlay` 交由 `Workbench` 承载；
-//! - 全部 `svg()` 显式 `.text_color(...)`；单行输入全部使用 `gmark_ui::text::TextInput` + `text_input_host`。
+//! Constraints:
+//! - Zero bare colors: all surface backgrounds, separators, focus colors, and find highlights consume `ThemeColors` and `WorkbenchThemeTokens::material(...)`;
+//! - Zero self-drawn fullscreen popups: all modals and context overlays are handed to `Workbench` by `overlays.rs` via `PaneItemEvent::RequestOverlay`;
+//! - Every `svg()` sets `.text_color(...)` explicitly; all single-line inputs use `gmark_ui::text::TextInput` + `text_input_host`.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -32,7 +32,7 @@ use super::shared_doc::markdown_encoding_label;
 use super::{MarkdownView, MarkdownViewMode};
 
 impl MarkdownView {
-    /// 渲染 `MarkdownView` 顶层正文容器，并在渲染入口刷新待投递的 `OverlayStack` 请求队列。
+    /// Render the `MarkdownView` top-level body container and flush the pending `OverlayStack` request queue at the render entry.
     pub(super) fn render_markdown_surface(
         &mut self,
         window: &mut Window,
@@ -49,8 +49,8 @@ impl MarkdownView {
                 if block.read(cx).focus_handle.is_focused(window) {
                     return false;
                 }
-                // 模态弹窗打开时焦点暂存到弹窗控件，不能因此丢掉未失效的补全会话；
-                // 只有焦点切到本视图其它块/表格单元格或视图根时，才按焦点离开原块清理。
+                // While a modal dialog is open, focus is temporarily parked on dialog controls, which must not discard still-valid completion sessions;
+                // only when focus moves to another block/table cell of this view or to the view root is the session cleaned up as focus having left the original block.
                 self.focus_handle.is_focused(window)
                     || self
                         .tree
@@ -201,8 +201,8 @@ impl MarkdownView {
             .text_color(wb.text_primary)
             .children(banner)
             .child(
-                // 保持 Flex 列而非默认 Display::Block：Taffy 0.9.0 在 Block 测宽阶段会缓存
-                // `known_dimensions.width = None` 下的布局，导致代码块/公式/Mermaid 塌缩为固有窄宽。
+                // Keep a Flex column instead of the default Display::Block: Taffy 0.9.0 caches layout with
+                // `known_dimensions.width = None` during the Block measuring pass, collapsing code blocks/formulas/Mermaid to their intrinsic narrow width.
                 div()
                     .relative()
                     .flex_1()
@@ -390,8 +390,8 @@ impl MarkdownView {
 }
 
 impl MarkdownView {
-    /// 计算避开底部留白后的安全光标纵向视口 `(safe_top, safe_bottom)`，
-    /// 供初始揭示判定与最小像素修正共用同一边界定义。
+    /// Compute the safe cursor vertical viewport `(safe_top, safe_bottom)` avoiding the bottom whitespace,
+    /// shared by initial reveal decisions and minimal pixel correction as the same boundary definition.
     pub(super) fn rendered_safe_caret_bounds(
         viewport: gpui::Bounds<gpui::Pixels>,
         bottom_padding: f32,
@@ -512,10 +512,10 @@ impl MarkdownView {
         )
     }
 
-    /// 渲染 Live / Preview / Split 右侧的虚拟化文档列。
+    /// Render the virtualized document column of Live / Preview / Split right side.
     ///
-    /// 行计划只在结构/折叠/聚焦空段落/代码展开状态变化时重建；普通滚动和输入只让
-    /// `ListState` 构建视口附近行，并对目标块所在行调用 `remeasure_items`。
+    /// The row plan is only rebuilt when structure/folding/focused-empty-paragraph/code-expansion state changes; ordinary scrolling and input only let
+    /// `ListState` build rows near the viewport and call `remeasure_items` for the target block's row.
     pub(super) fn render_rendered_column(
         &mut self,
         id: &'static str,
@@ -537,8 +537,8 @@ impl MarkdownView {
                     .get(id)
                     .is_some_and(|binding| binding.cell.read(cx).focus_handle.is_focused(window))
         });
-        // 直接 `focus_handle.focus()` 的测试/外部入口不一定先更新 active_block_id；只在
-        // 焦点不属于查找/跳转/源码等辅助输入时才回退扫描，避免查找输入每个按键都遍历全文。
+        // Test/external entries calling `focus_handle.focus()` directly may not update active_block_id first; fall back to scanning only when
+        // focus does not belong to auxiliary inputs like find/jump/source, avoiding a full-text traversal per keystroke in the find input.
         let focused_entity_id = focused_entity_id.or_else(|| {
             let auxiliary_focus = self
                 .find_state
@@ -630,26 +630,26 @@ impl MarkdownView {
                 });
                 self.rendered_virtual
                     .update_focused_row(focused_row, |_| focused_handle.clone());
-                // 用户点击/聚焦切换优先于尚未完成的程序化行级 settle；否则旧目标
-                // 会在焦点句柄替换后的临时高度上夹取滚动，把视口拖离刚编辑的行。
+                // User click/focus switching wins over unfinished programmatic row-level settle; otherwise the stale target
+                // would clamp scrolling at the temporary height after the focus handle is replaced, dragging the viewport away from the row just edited.
                 if self.pending_rendered_scroll_target.is_none() {
                     self.pending_rendered_scroll_line_settle = None;
                 }
             }
         }
 
-        // 虚拟模式在计划确定后、真正构建元素前，仅为视口行与有限预取行物化根实体并释放离屏窗口。
+        // In virtual mode, after the plan is fixed and before elements are actually built, materialize root entities only for viewport rows and bounded prefetch rows, releasing offscreen windows.
         if virtual_mode {
             self.sync_virtual_materialization_for_render(cx);
-            // 巨型表格仅为当前视口切片延迟创建单元格实体与订阅，未显示行保持逻辑占位。
+            // Giant tables lazily create cell entities and subscriptions only for the current viewport slice; undisplayed rows remain logical placeholders.
             self.ensure_visible_virtual_table_cells(cx);
         }
 
         let scroll_mirror = self.rendered_scroll_handle.clone();
         self.rendered_virtual.sync_scroll_mirror(&scroll_mirror);
 
-        // J：仅对视口实际物化/保活块同步排版缓存与真实稳定块 UUID 视口提示，
-        // 不把离屏块作为每帧扫描对象；新进入视口的块在 render_virtual 中更新真实视图。
+        // J: sync typesetting caches and real stable-block-UUID viewport hints only for actually materialized/kept-alive viewport blocks,
+        // never scanning offscreen blocks per frame; blocks entering the viewport update their real view in render_virtual.
         let materialized = self.rendered_materialized_blocks(cx);
         let materialized_ids: Vec<u128> = materialized
             .iter()
@@ -661,10 +661,10 @@ impl MarkdownView {
             window,
             cx,
         );
-        // 几何/宽度整体变化后按小批次清理离屏旧排版键并计入处理统计；真正排版仍在
-        // 行进入视口时由 BlockTextElement 完成，避免一次拖拽宽度重排全文。
+        // After geometry/width changes, clean offscreen stale typesetting keys in small batches counted in processing stats; actual typesetting still
+        // happens when rows enter the viewport in BlockTextElement, avoiding rewrapping the whole document in one width drag.
         drop(self.take_deferred_layout_blocks(4, cx));
-        // K：在同一已物化视口集合上绑定资源需求，完成只回写反向索引目标并重测目标行。
+        // K: bind resource demands on the same materialized viewport set; completion only writes back reverse-index targets and remeasures the target rows.
         self.sync_render_asset_lifecycle(window, cx);
 
         let list_bounds = self.rendered_virtual.viewport_bounds();
@@ -686,7 +686,7 @@ impl MarkdownView {
             || self.pending_rendered_scroll_line_settle.is_some();
         if let Some(target_entity) = self.pending_rendered_scroll_target.take() {
             self.cancel_pending_sticky_header_jump();
-            // 新跳转目标覆盖上一轮尚未完成的行级 settle，避免旧目标在下一帧把视口拉回。
+            // A new jump target overrides the previous unfinished row-level settle, preventing the stale target from pulling the viewport back next frame.
             self.pending_rendered_scroll_line_settle = None;
             let target_line = self.pending_rendered_scroll_source_line.take();
             if let Some(line) = target_line {
@@ -780,7 +780,7 @@ impl MarkdownView {
                         && f32::from(viewport.size.height) > 1.0
                         && let Some(caret) = caret_bounds
                     {
-                        // 超长切片已挂载且本帧未发生行级跳动时，用最小像素增量把真实光标拉入安全视口。
+                        // When the oversized slice is mounted and no row-level jump happened this frame, pull the real cursor into the safe viewport with a minimal pixel delta.
                         let delta = if caret.top() < safe_top {
                             f32::from(caret.top() - safe_top)
                         } else if caret.bottom() > safe_bottom {
@@ -802,8 +802,8 @@ impl MarkdownView {
                             blk.code_line_for_byte_offset(blk.cursor_offset())
                         })
                     {
-                        // 切片尚未挂载或本帧刚发生行级滚动导致光标几何过期，复用既有
-                        // `pending_rendered_scroll_line_settle` 在下一帧布局后按真实行坐标收敛。
+                        // When the slice is not yet mounted or a row-level scroll just happened this frame making cursor geometry stale, reuse the existing
+                        // `pending_rendered_scroll_line_settle` to converge on real row coordinates after next frame's layout.
                         let source_line = self
                             .block_start_line_zero_based(reveal_entity, cx)
                             .saturating_add(1)
@@ -832,7 +832,7 @@ impl MarkdownView {
                         let viewport_top = f32::from(bounds.top());
                         let actual_y = self.reading_scroll_offset_y();
                         let max_scroll = self.reading_max_scroll_y().max(0.0);
-                        // 表体行根据表头估算高度避让；真实遮挡随后由 pane 内校验状态复核。
+                        // Body rows yield space based on estimated header height; real occlusion is then rechecked by in-pane validation state.
                         let top_inset = match slice_target.table {
                             Some(table_target) if !table_target.is_header_row => self
                                 .predicted_sticky_header_height_for_table(
@@ -844,22 +844,22 @@ impl MarkdownView {
                             _ => 0.0,
                         };
                         let desired_y = actual_y + viewport_top + top_inset - slice_target.window_y;
-                        // 聚焦行重挂焦点句柄时 ListState 会暂时清掉该行高度，使
-                        // max_scroll 小于当前偏移；该帧不能据此夹取，否则会跳到后续切片。
+                        // When a focused row re-attaches its focus handle, ListState temporarily clears that row's height, making
+                        // max_scroll smaller than the current offset; clamping on that frame must not happen, otherwise the viewport jumps into later slices.
                         if actual_y >= -max_scroll - 0.5 {
                             let new_y = desired_y.clamp(-max_scroll, 0.0);
                             if (new_y - actual_y).abs() > 0.5 {
                                 self.set_reading_scroll_y(new_y);
                             }
                             if (new_y - desired_y).abs() > 0.5 && remaining > 1 {
-                                // 列表下方未物化切片尚按估算高度参与 max_scroll，
-                                // 首次校正会被夹在切片底部；下一帧新切片测量后再对齐目标行。
+                                // Unmaterialized slices below the list still participate in max_scroll at estimated heights,
+                                // so the first correction would clamp at the slice bottom; realign to the target row after new slices are measured next frame.
                                 self.pending_rendered_scroll_line_settle =
                                     Some((target_entity, source_line, remaining - 1));
                                 cx.notify();
                             }
                         } else if remaining > 1 {
-                            // 该帧总高尚未恢复，保留待校正请求等下一次布局后再计算。
+                            // Total height has not recovered on this frame; keep the pending correction request until the next layout pass.
                             self.pending_rendered_scroll_line_settle =
                                 Some((target_entity, source_line, remaining - 1));
                             cx.notify();
@@ -891,7 +891,7 @@ impl MarkdownView {
             had_explicit_scroll_target = true;
         }
 
-        // L：在真实 ListState 视口与已物化/保活块映射上恢复或校正阅读锚点。
+        // L: restore or correct the reading anchor on the real ListState viewport and the materialized/kept-alive block mapping.
         let reading_blocks = self.rendered_reading_blocks(cx);
         let reading_row_map = self.rendered_reading_row_map();
         self.finish_rendered_reading_layout(
@@ -920,7 +920,7 @@ impl MarkdownView {
         };
         let plan = self.rendered_virtual.plan_arc();
         if virtual_mode {
-            // 按需 O(1) 就绪查询：只传递计划与物化映射 `Rc`，避免每帧扫描整篇 `plan.rows()`。
+            // On-demand O(1) readiness queries: pass only the plan and materialization mapping `Rc`, avoiding a per-frame scan of the entire `plan.rows()`.
             self.rendered_virtual
                 .set_virtual_readiness(Some((Rc::clone(&plan), Rc::clone(&render_entities))));
         } else {
@@ -954,7 +954,7 @@ impl MarkdownView {
         let rendered_rows = self.rendered_virtual.begin_frame();
         let list_state = self.rendered_virtual.list_state().clone();
         let list_state_for_sticky = list_state.clone();
-        // 重测集合在 List prepaint 中写入；只在帧边界清理，随后由 post-List defer 排空。
+        // The remeasure set is written during List prepaint; it is only cleared at frame boundaries, then drained by the post-List defer.
         self.table_frame_state.borrow_mut().clear();
         let list = gpui::list(list_state, move |row_index, window, cx| {
             rendered_rows.borrow_mut().insert(row_index);
@@ -1017,7 +1017,7 @@ impl MarkdownView {
         let settle_table_navigation = self.pending_table_navigation_verify.is_some();
         let post_list_remeasure_probe = gpui::canvas(
             move |_bounds, window, cx| {
-                // 延迟到 List prepaint 结束后排空本窗格请求，并复核依赖本帧真实几何的跳转。
+                // Drain this pane's requests after List prepaint finishes, and revalidate jumps depending on this frame's real geometry.
                 if !settle_sticky_jump
                     && !settle_table_navigation
                     && post_list_frame_state.borrow().pending_remeasure.is_empty()
@@ -1105,8 +1105,8 @@ impl MarkdownView {
                 }
             }))
             .on_action(cx.listener(|this, _: &DismissTransientUi, _, cx| {
-                // 右键菜单目标存在时 Escape 只收起窗口级菜单并保留跨块选区，
-                // 让事件继续冒泡到 Workbench 的 OverlayStack 执行关闭。
+                // When a context-menu target exists, Escape only collapses the window-level menu while keeping the cross-block selection,
+                // letting the event bubble up to Workbench's OverlayStack to perform the close.
                 if this.pending_context_paste_target.take().is_some() {
                     cx.propagate();
                     return;

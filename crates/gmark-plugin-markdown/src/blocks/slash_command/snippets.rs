@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 斜杠菜单声明式 Markdown 片段条目、解耦提供者、模糊过滤与辅助工具。
+//! Slash-menu declarative Markdown fragments, decoupled providers, fuzzy filtering, and auxiliary tools.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -17,7 +17,7 @@ use super::super::{
 use crate::markdown::inline::InlineTextTree;
 use crate::projection::PreparedBlockNode;
 
-/// 斜杠菜单统一条目：内置编辑命令或来自声明式片段包的 Markdown 片段。
+/// Slash menu unified entries: Includes built-in editing commands or Markdown formatted snippets from declarative snippet packages.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SlashMenuEntry {
     BuiltIn(EditingCommandId),
@@ -25,12 +25,12 @@ pub enum SlashMenuEntry {
 }
 
 impl SlashMenuEntry {
-    /// 判断该条目在当前编辑上下文下是否可执行。
+    /// Determine whether this entry can be executed in the current editing context.
     #[must_use]
     pub fn is_available(&self, context: EditingContext) -> bool {
         match self {
             Self::BuiltIn(command) => command.is_available(context),
-            // 片段仅在可编辑的 Rendered 富文本块且非跨块选区下允许插入。
+            // Segments can only be inserted into editable Rendered rich text blocks that are not part of a cross-block selection.
             Self::Snippet(_) => {
                 !context.read_only
                     && context.view_mode == EditingViewMode::Rendered
@@ -40,7 +40,7 @@ impl SlashMenuEntry {
         }
     }
 
-    /// 返回内置命令 ID（若为片段则返回 `None`）。
+    /// Return the built-in command ID (if it's a segment, then return `None`).
     #[must_use]
     pub fn as_built_in(&self) -> Option<EditingCommandId> {
         match self {
@@ -49,7 +49,7 @@ impl SlashMenuEntry {
         }
     }
 
-    /// 返回片段条目引用（若为内置命令则返回 `None`）。
+    /// Return the reference of the segment entry (if it is a built-in command, return `None`).
     #[must_use]
     pub fn as_snippet(&self) -> Option<&SnippetEntry> {
         match self {
@@ -59,15 +59,15 @@ impl SlashMenuEntry {
     }
 }
 
-/// 动态读取当前 Markdown 片段列表的回调（供 Wave 3 连接 `gmark_ui::extensions::SnippetManager`）。
+/// Callback function for dynamically retrieving the current list of Markdown segments (used by Wave 3 to connect with `gmark_ui::extensions::SnippetManager`).
 pub type MarkdownSnippetsCallback = Arc<dyn Fn(&App) -> Vec<SnippetEntry> + Send + Sync>;
 
-/// 动态读取当前 Markdown 片段快照世代号的回调，供斜杠菜单在热重载或删除时立即失效缓存。
+/// A callback for dynamically reading the generation number of the current snapshot of the Markdown segment, so that the slash menu can be immediately invalidated during hot reload or deletion.
 pub type MarkdownSnippetsGenerationCallback = Arc<dyn Fn(&App) -> u64 + Send + Sync>;
 
 static PROVIDER_INSTALL_GENERATION: AtomicU64 = AtomicU64::new(1);
 
-/// 面向 Markdown 斜杠菜单的轻量片段提供者（不直接依赖 UI 层的 `SnippetManager`）。
+/// A lightweight snippet provider for Markdown-style slash menus (does not directly rely on the `SnippetManager` component in the UI layer).
 #[derive(Clone, Default)]
 pub struct MarkdownSnippetProvider {
     entries: Vec<SnippetEntry>,
@@ -79,7 +79,7 @@ pub struct MarkdownSnippetProvider {
 impl Global for MarkdownSnippetProvider {}
 
 impl MarkdownSnippetProvider {
-    /// 使用静态片段快照构造提供者，自动过滤非 `Markdown` 作用域条目。
+    /// Use static segment snapshots to create providers, automatically filtering out entries that are not within the `Markdown` scope.
     #[must_use]
     pub fn new(entries: Vec<SnippetEntry>) -> Self {
         Self {
@@ -93,7 +93,7 @@ impl MarkdownSnippetProvider {
         }
     }
 
-    /// 使用动态回调构造提供者，每次刷新斜杠菜单时按需读取最新片段。
+    /// Use dynamic callbacks to create providers that read the latest segments whenever the slash menu is refreshed.
     #[must_use]
     pub fn from_callback(callback: MarkdownSnippetsCallback) -> Self {
         Self {
@@ -104,7 +104,7 @@ impl MarkdownSnippetProvider {
         }
     }
 
-    /// 使用动态片段回调与世代号回调构造提供者，确保热重载或删除立即刷新已打开的斜杠菜单。
+    /// Use dynamic fragment callbacks and generation number callbacks to create providers that ensure immediate refreshing of any open slash-separated menus when hot reload or deletion occurs.
     #[must_use]
     pub fn from_callback_with_generation(
         callback: MarkdownSnippetsCallback,
@@ -118,7 +118,7 @@ impl MarkdownSnippetProvider {
         }
     }
 
-    /// 返回当前片段提供者的单调缓存失效世代号（未安装时返回 `0`）。
+    /// Returns the generation number of the cache expiration for the current segment provider (`0` if not installed).
     #[must_use]
     pub fn generation(cx: &App) -> u64 {
         let Some(provider) = cx.try_global::<Self>() else {
@@ -131,7 +131,7 @@ impl MarkdownSnippetProvider {
         }
     }
 
-    /// 返回当前对 Markdown 斜杠菜单可见的片段条目列表。
+    /// Returns the list of segment entries that are visible in the Markdown slash menu.
     #[must_use]
     pub fn markdown_entries(cx: &App) -> Vec<SnippetEntry> {
         let Some(provider) = cx.try_global::<Self>() else {
@@ -147,7 +147,7 @@ impl MarkdownSnippetProvider {
             .collect()
     }
 
-    /// 按 `qualified_id` 重新查询最新的 `Markdown` 作用域片段条目，防止执行陈旧缓存项。
+    /// Requery the latest `Markdown` scope fragment entries according to `qualified_id` to prevent the execution of outdated cached items.
     #[must_use]
     pub fn find_markdown_entry(qualified_id: &str, cx: &App) -> Option<SnippetEntry> {
         Self::markdown_entries(cx)
@@ -156,17 +156,17 @@ impl MarkdownSnippetProvider {
     }
 }
 
-/// 安装静态 Markdown 片段快照（自动过滤非 Markdown 作用域条目）。
+/// Install a snapshot of static Markdown segments (automatically filter out entries that do not belong to the Markdown scope).
 pub fn set_markdown_snippets_provider(entries: Vec<SnippetEntry>, cx: &mut App) {
     cx.set_global(MarkdownSnippetProvider::new(entries));
 }
 
-/// 安装动态 Markdown 片段读取回调（供 Wave 3 集成 `SnippetManager`）。
+/// Install the dynamic Markdown snippet parsing callback function (needed for integration with Wave 3 `SnippetManager`).
 pub fn set_markdown_snippets_callback(callback: MarkdownSnippetsCallback, cx: &mut App) {
     cx.set_global(MarkdownSnippetProvider::from_callback(callback));
 }
 
-/// 安装带世代号失效通知回调的动态 Markdown 片段提供者。
+/// Install the dynamic Markdown snippet provider that includes a generation-based failure notification callback function.
 pub fn set_markdown_snippets_callback_with_generation(
     callback: MarkdownSnippetsCallback,
     generation_callback: MarkdownSnippetsGenerationCallback,
@@ -178,7 +178,7 @@ pub fn set_markdown_snippets_callback_with_generation(
     ));
 }
 
-/// 将片段声明的逻辑图标键映射为已注册的内建 SVG 资源路径。
+/// Map the logical icons defined in the segments to the registered built-in SVG resource paths.
 #[must_use]
 pub(super) fn snippet_icon_path(icon: Option<&str>) -> &'static str {
     match icon.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
@@ -195,9 +195,9 @@ pub(super) fn snippet_icon_path(icon: Option<&str>) -> &'static str {
     }
 }
 
-/// 计算单条片段与查询词的匹配分值，覆盖 `title`、`description`、`aliases`、`id` 与 `qualified_id`。
+/// Calculate the matching score between a single segment and the query words, covering `title`, `description`, `aliases`, `id`, and `qualified_id`.
 ///
-/// 采用字符级有序子序列兜底匹配，确保包含中文与 Emoji 的片段名和查询词不会触发字节边界 panic。
+/// Adopt a character-level ordered subsequence for fallback matching, ensuring that segment names and query terms containing Chinese characters and Emoji do not trigger byte boundary panics.
 #[must_use]
 pub(super) fn snippet_match_score(entry: &SnippetEntry, query: &str) -> Option<i64> {
     let query = query.trim().to_lowercase();
@@ -248,7 +248,7 @@ fn fuzzy_field_score(raw: &str, query: &str) -> Option<i64> {
     Some(4_000 - gap_penalty - field.chars().count() as i64)
 }
 
-/// 按查询词过滤并排序 Markdown 片段，保持同分时的确定性顺序。
+/// Filter and sort the Markdown segments based on the search terms, ensuring that the results are presented in a deterministic order.
 #[must_use]
 pub(super) fn filter_markdown_snippets(entries: &[SnippetEntry], query: &str) -> Vec<SnippetEntry> {
     let query = query.trim();
@@ -263,7 +263,7 @@ pub(super) fn filter_markdown_snippets(entries: &[SnippetEntry], query: &str) ->
     scored.into_iter().map(|(entry, _)| entry.clone()).collect()
 }
 
-/// 将任意字节偏移夹紧到合法 UTF-8 字符边界（向下取整，绝不 panic）。
+/// Clamp any byte offset within the valid UTF-8 character boundaries (round down, never panic).
 #[must_use]
 pub(crate) fn clamp_utf8_boundary(text: &str, offset: usize) -> usize {
     let mut pos = offset.min(text.len());
@@ -273,7 +273,7 @@ pub(crate) fn clamp_utf8_boundary(text: &str, offset: usize) -> usize {
     pos
 }
 
-/// 从纯文本（含引用 `[^1]` 与定义 `[^1]:`）中收集所有已占用的正整数脚注编号。
+/// Collect all occupied positive integer footnote numbers from the plain text (including references to `[^1]` and definitions of `[^1]:`).
 pub(crate) fn collect_numeric_footnote_ids_from_text(text: &str, used: &mut BTreeSet<u64>) {
     let mut search = text;
     while let Some(start) = search.find("[^") {
@@ -293,7 +293,7 @@ pub(crate) fn collect_numeric_footnote_ids_from_text(text: &str, used: &mut BTre
     }
 }
 
-/// 根据已占用编号集合返回最小未使用的正整数脚注引用（如 `[^1]`、`[^2]`、`[^3]`）。
+/// Return the smallest unused positive integer reference with reference to the already occupied number set, such as `[^1]`, `[^2]`, `[^3]`.
 #[must_use]
 pub(crate) fn format_next_unused_footnote_ref(used: &BTreeSet<u64>) -> String {
     let mut candidate = 1u64;
@@ -337,7 +337,7 @@ pub(super) fn boundary_available_index(
     }
 }
 
-/// 将候选条目下标映射为滚动容器中的子元素下标（计入各分组小标题）。
+/// Map the subscripts of candidate entries to the subscripts of child elements in the scrolling container (counted under each group's heading).
 pub(super) fn slash_menu_child_index(state: &super::SlashMenuState, target: usize) -> usize {
     let mut child_index = 0;
     let mut previous_group = None;
@@ -365,7 +365,7 @@ pub(super) fn slash_menu_child_index(state: &super::SlashMenuState, target: usiz
     child_index
 }
 
-/// 判断块类型是否会在结构化粘贴中内联吸收选区前后缀文字。
+/// Determines whether the block type will incorporate the prefix and suffix text of the selection during structured paste.
 #[must_use]
 pub(crate) fn snippet_kind_supports_affix(kind: BlockKind) -> bool {
     matches!(
@@ -380,7 +380,7 @@ pub(crate) fn snippet_kind_supports_affix(kind: BlockKind) -> bool {
     )
 }
 
-/// 将 UTF-8 字节偏移转换为 `(0-based 行号, 行内字节列号)`。
+/// Converts a UTF-8 byte offset into `(0-based line, byte column within line)`.
 #[must_use]
 pub(crate) fn byte_offset_to_line_col(text: &str, offset: usize) -> (usize, usize) {
     let clamped = clamp_utf8_boundary(text, offset);
@@ -406,7 +406,7 @@ fn line_start_byte_offset(text: &str, target_line: usize) -> usize {
     text.len()
 }
 
-/// 递归匹配展开后 Markdown 的目标行所在的深层块实体与首尾根标记。
+/// Recursively matches the deep block entities that correspond to the target lines in the Markdown format, and connects them using the start and end markers.
 pub(crate) fn find_snippet_target_block<'a>(
     nodes: &'a [PreparedBlockNode],
     entities: &[Entity<Block>],
@@ -438,7 +438,7 @@ pub(crate) fn find_snippet_target_block<'a>(
     None
 }
 
-/// 展开后片段选区的起止行列坐标，收口长参数列表以保持投影函数清晰可读。
+/// The start and end row/column coordinates of the selected segment after expansion, along with a list of closure lengths parameters, are provided to make the projection function more readable.
 pub(crate) struct SnippetCaretSpan {
     pub(crate) start_line: usize,
     pub(crate) start_col: usize,
@@ -446,7 +446,7 @@ pub(crate) struct SnippetCaretSpan {
     pub(crate) end_col: usize,
 }
 
-/// 将多块片段展开文本的选区范围投影到目标块可见文本字节区间。
+/// Project the selection range of multiple segments containing text onto the visible text byte range of the target segment.
 pub(crate) fn project_range_in_target_block(
     node: &PreparedBlockNode,
     kind: BlockKind,

@@ -3,7 +3,7 @@
 use super::UndoSelectionSnapshot;
 use gmark_markdown::{VisibleTextProjection, VisibleTextSegment};
 
-/// 只缓存源码拼写之间的导航映射；编辑替换仍由既有块/源码事务决定范围。
+/// Caches only the navigation mapping between source text and spelling text; edit replacement ranges are still decided by the existing block/source transactions.
 pub struct SourceSpellingMap {
     source: String,
     canonical: String,
@@ -14,7 +14,7 @@ pub struct SourceSpellingMap {
 }
 
 impl SourceSpellingMap {
-    /// 语义文字必须完全一致，不能把尚未发布的编辑或不同解析结果当成拼写差异。
+    /// Semantic text must match exactly; unpublished edits or differing parse results must not be treated as spelling differences.
     pub fn new(source: String, canonical: String) -> Self {
         let source_projection = gmark_markdown::parse_markdown(&source).visible_text_projection();
         let canonical_projection =
@@ -42,7 +42,7 @@ impl SourceSpellingMap {
         }
     }
 
-    /// 完全相同的语法间隙也保持偏移，例如跳到标题行的 `#` 之前不能落在上一段末尾。
+    /// Identical syntax gaps also preserve offsets; for example, jumping to just before the `#` of a heading line must not land at the end of the previous paragraph.
     fn unchanged_gap_offset(
         from: &str,
         from_projection: &VisibleTextProjection,
@@ -72,7 +72,7 @@ impl SourceSpellingMap {
             .then_some(target_start + offset.saturating_sub(before.0))
     }
 
-    /// 精确片段按字节映射；代码包裹可剥离，实体等派生片段仅保留完整边界。
+    /// Exact fragments map byte-for-byte; code wrappers may be stripped, while derived fragments such as entities keep only their full boundaries.
     fn segment_source_range(
         spelling: &str,
         projection: &VisibleTextProjection,
@@ -91,7 +91,7 @@ impl SourceSpellingMap {
         Some(source.start + relative..source.start + relative + visible.len())
     }
 
-    /// 选择端点按所属文字片段对齐，语法间隙使用最近边界，避免吞入相邻可见字符。
+    /// Selection endpoints align to their owning text fragment; syntax gaps use the nearest boundary so adjacent visible characters are not swallowed.
     fn visible_offset(spelling: &str, projection: &VisibleTextProjection, offset: usize) -> usize {
         projection
             .segments
@@ -116,7 +116,7 @@ impl SourceSpellingMap {
             .map_or(0, |(_, visible)| visible)
     }
 
-    /// 同一文字边界可属于两种格式；优先可见片段的精确边界，不用比例拆分 Unicode。
+    /// The same text boundary may belong to two formats; prefer the exact boundary of the visible fragment instead of splitting Unicode proportionally.
     fn source_offset(spelling: &str, projection: &VisibleTextProjection, offset: usize) -> usize {
         projection
             .segments
@@ -145,7 +145,7 @@ impl SourceSpellingMap {
             .map_or(0, |(_, mapped)| mapped)
     }
 
-    /// 两端独立映射并保留方向；该快照仅恢复导航/历史，不授权直接替换派生文字。
+    /// Both endpoints map independently and direction is preserved; this snapshot only restores navigation/history and does not authorize direct replacement of derived text.
     pub fn map(&self, snapshot: UndoSelectionSnapshot, to_source: bool) -> UndoSelectionSnapshot {
         if self.source_projection.text != self.canonical_projection.text {
             return snapshot;

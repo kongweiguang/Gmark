@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 任务勾选框、表格行列追加悬停与行内格式快捷键动作。
+//! Task selection boxes, table row and column addition hover effects, and inline format shortcut actions.
 
 use super::*;
 

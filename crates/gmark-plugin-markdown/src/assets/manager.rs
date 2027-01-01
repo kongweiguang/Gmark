@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 进程级与编辑器作用域隔离的渲染资产 LRU 管理器。
+//! A render asset LRU manager that is isolated from the editor's scope at the process level.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -11,7 +11,7 @@ use super::{
     AssetEntry, AssetError, AssetKey, AssetLoadToken, AssetState, AssetValue, DEFAULT_BUDGET_BYTES,
 };
 
-/// 渲染资产异步回调的作用域代次，按 (editor_scope, document_epoch, revision) 强隔离。
+/// The scope of async callback for rendering assets is strictly isolated based on (editor_scope, document_epoch, revision).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct AssetScopeGeneration {
     pub editor_scope: u64,
@@ -20,7 +20,7 @@ pub struct AssetScopeGeneration {
 }
 
 impl AssetScopeGeneration {
-    /// 构造一个作用域代次标识。
+    /// Create a generation identifier for the scope.
     #[must_use]
     pub const fn new(editor_scope: u64, document_epoch: u64, revision: u64) -> Self {
         Self {
@@ -30,13 +30,13 @@ impl AssetScopeGeneration {
         }
     }
 
-    /// 返回该文档代次的缓存前缀，用于按文档边界精确回收。
+    /// Returns the cache prefix of the document generation, which is used for precise reclaiming according to the document boundary.
     #[must_use]
     pub fn document_prefix(self) -> String {
         format!("doc/{}/{}/", self.editor_scope, self.document_epoch)
     }
 
-    /// 为指定路径和可选节点后缀生成绑定作用域与版本代次的 [AssetKey]。
+    /// Generate the binding scope and version generation `[AssetKey]` for the specified path and optional node suffixes.
     #[must_use]
     pub fn scoped_key(
         self,
@@ -178,12 +178,12 @@ impl SharedRenderAssetManager {
         self.lock().fail_for_scope(scope, key, token, error)
     }
 
-    /// 按单个资产键移除缓存条目；调度器淘汰/离屏释放时复用，避免管理器与调度账本双份驻留。
+    /// Remove cache entries by individual asset keys; reuse them when the scheduler eliminates or releases resources off-screen, avoiding duplicate storage of data in both the manager and the scheduling ledger.
     pub fn remove(&self, key: &AssetKey) {
         self.lock().remove(key);
     }
 
-    /// 返回当前常驻字节数，供调度器账本核对与诊断。
+    /// Returns the current number of resident bytes, for verification and diagnosis by the scheduler ledger.
     pub fn resident_bytes(&self) -> usize {
         self.lock().resident_bytes()
     }
@@ -231,8 +231,9 @@ impl RenderAssetManager {
         self.resident_bytes
     }
 
-    /// 登记当前编辑器作用域的最新 `(document_epoch, revision)` 代次；
-    /// 当同一编辑器切换文档（`document_epoch` 变更）时自动回收旧文档代次的驻留缓存。
+    /// Register the latest `(document_epoch, revision)` generation of the current editor scope;
+    /// automatically reclaim the cache occupied by the old document generation when the same editor
+    /// switches between documents (`document_epoch` changes).
     pub fn activate_scope(&mut self, scope: AssetScopeGeneration) {
         if let Some(previous) = self.active_scopes.insert(scope.editor_scope, scope)
             && previous.document_epoch != scope.document_epoch
@@ -241,13 +242,13 @@ impl RenderAssetManager {
         }
     }
 
-    /// 查询指定编辑器作用域当前登记的代次。
+    /// Query the generation currently registered in the specified editor scope.
     #[must_use]
     pub fn active_scope(&self, editor_scope: u64) -> Option<AssetScopeGeneration> {
         self.active_scopes.get(&editor_scope).copied()
     }
 
-    /// 校验异步回调携带的作用域代次是否仍与当前编辑器一致，防止迟到回调污染新文档或新修订。
+    /// Validate whether the scope of the async callback still matches the current editor, to prevent late callbacks from contaminating new documents or revisions.
     fn ensure_scope_current(&self, scope: AssetScopeGeneration) -> Result<(), AssetError> {
         if let Some(&expected) = self.active_scopes.get(&scope.editor_scope)
             && expected != scope
@@ -260,7 +261,7 @@ impl RenderAssetManager {
         Ok(())
     }
 
-    /// 按 `(editor_scope, document_epoch, revision)` 代次发布异步成功结果，迟到回调会被确定性拒绝。
+    /// The async results are released at the generation level according to `(editor_scope, document_epoch, revision)`. Late callbacks will be definitely rejected.
     pub fn complete_for_scope(
         &mut self,
         scope: AssetScopeGeneration,
@@ -272,7 +273,7 @@ impl RenderAssetManager {
         self.complete(key, token, value)
     }
 
-    /// 按 `(editor_scope, document_epoch, revision)` 代次发布异步失败结果，迟到回调会被确定性拒绝。
+    /// The async result is released at the generation level according to `(editor_scope, document_epoch, revision)`. Late callbacks will be definitely rejected.
     pub fn fail_for_scope(
         &mut self,
         scope: AssetScopeGeneration,
@@ -284,7 +285,7 @@ impl RenderAssetManager {
         self.fail(key, token, error)
     }
 
-    /// 关闭指定编辑器作用域并回收该编辑器下全部缓存条目。
+    /// Close the specified editor scope and reclaim all cache entries under that editor.
     pub fn close_scope(&mut self, editor_scope: u64) {
         self.active_scopes.remove(&editor_scope);
         self.close_document(&format!("doc/{editor_scope}/"));

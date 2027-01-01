@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 块胶囊状态存储、块类型徽标映射、整块浅蓝高亮遮罩与块菜单二级插入面板。
+//! Mapping of block capsule states, mapping of block type icons, a light blue highlight mask for entire blocks, and a secondary insertion panel for block menus.
 
 use std::collections::HashSet;
 
@@ -14,7 +14,7 @@ use crate::blocks::{
 
 pub(super) const INSERT_SUBMENU_WIDTH: f32 = 188.0;
 
-/// 块胶囊悬停态与独立 `BlockActionMenu` 展开态的全局瞬态存储。
+/// Global transient storage for the hover state of block capsules, as well as the expanded state of independent `BlockActionMenu` objects.
 #[derive(Default)]
 pub struct BlockActionMenuStore {
     hovered_capsules: HashSet<Uuid>,
@@ -100,7 +100,7 @@ impl BlockActionMenuStore {
             .is_some_and(|store| store.insert_submenu_open)
     }
 
-    /// 悬停胶囊或块菜单打开时，在正文底层渲染零位移圆角淡蓝遮罩（浅色 0.09 / 深色 0.15）。
+    /// When the hover capsule or block menu is active, a zero-displacement rounded light blue mask is rendered at the bottom of the text (light color: 0.09 / dark color: 0.15).
     pub(crate) fn render_block_highlight_overlay(
         block_id: Uuid,
         read_only: bool,
@@ -138,7 +138,7 @@ impl BlockActionMenuStore {
     }
 }
 
-/// 统一块胶囊左侧展示的类型徽标（标题显示 `H1`–`H6`）或 12px SVG 图标路径。
+/// Display the type logo on the left side of the unified block (heading shows `H1`–`H6`) or the 12px SVG icon path.
 pub(super) enum BlockCapsuleBadge {
     Text(&'static str),
     Icon(&'static str),
@@ -188,7 +188,7 @@ pub(super) fn block_capsule_badge(kind: &BlockKind) -> BlockCapsuleBadge {
     }
 }
 
-/// 判定块菜单网格按钮当前是否处于激活态；标题列表项同时命中标题级与列表标记两类状态。
+/// Determines whether the menu grid button is currently active. The heading list item can be in both heading-level and list-marked states simultaneously.
 pub fn kind_matches_grid_command(kind: &BlockKind, command: EditingCommandId) -> bool {
     match command {
         EditingCommandId::Paragraph => *kind == BlockKind::Paragraph,

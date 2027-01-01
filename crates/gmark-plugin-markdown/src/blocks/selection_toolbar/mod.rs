@@ -13,8 +13,10 @@ use super::{
 use crate::markdown::inline::StyleFlag;
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 
-// 宽度与按钮、分组细竖分隔线和 6px 面板左右内边距严格对应，避免尾部裁切或留白。
-// 8 个行内按钮（B I S <> == | 🔗 Σ ···）：8*28 + 8*2 + 9(分组线) + 12(左右边距) = 261px。
+// The width of the inline elements corresponds strictly to the spacing between buttons and group
+// lines, as well as the 6px margins on both sides of the panel. This ensures that there are no cuts
+// or empty spaces at the end. There are 8 inline buttons (B I S <> == | 🔗 Σ ···): 8*28 + 8*2 +
+// 9*(group lines) + 12*(left and right margins) = 261px.
 pub(super) const TOOLBAR_WITHOUT_BLOCK_TYPE_WIDTH: f32 = 264.0;
 pub(super) const TOOLBAR_COMPACT_WIDTH: f32 = 316.0;
 pub(super) const TOOLBAR_BLOCK_TYPE_CHINESE_WIDTH: f32 = 82.0;
@@ -167,7 +169,7 @@ pub(super) struct ToolbarPosition {
     above: bool,
 }
 
-/// 区分布局尚未测量与已测量但无法显示工具栏，供绘制和键盘入口共用。
+/// Separate the areas that have not been measured from those that have been measured but whose toolbars cannot be displayed, for use in drawing and keyboard access.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum SelectionToolbarGeometry {
     Unmeasured,
@@ -175,7 +177,7 @@ pub(super) enum SelectionToolbarGeometry {
     Positioned(ToolbarPosition),
 }
 
-/// 依据文字行与所属视口的交集选取紧凑宽度，避免浮层覆盖到相邻窗格。
+/// Select a compact width based on the intersection between the text line and the corresponding viewport, to avoid the overlay covering adjacent panes.
 pub(super) fn selection_toolbar_width(
     horizontal_bounds: Bounds<Pixels>,
     viewport: Bounds<Pixels>,
@@ -205,7 +207,7 @@ pub(super) fn expanded_block_type_width(language_id: &str) -> f32 {
     }
 }
 
-/// 零尺寸只会出现在所属滚动面首次布局前；此时用窗口范围保留首帧工具栏。
+/// The zero size will only appear before the first layout of the corresponding scroll surface. At this time, the toolbar is retained within the window range for the first frame.
 pub(super) fn resolved_toolbar_viewport(
     owner_viewport: Option<Bounds<Pixels>>,
     window_viewport: Size<Pixels>,
@@ -215,7 +217,7 @@ pub(super) fn resolved_toolbar_viewport(
         .unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), window_viewport))
 }
 
-/// 用裁剪后的可见选区定位工具栏；无交集时不生成浮层，保留选区供滚回后恢复。
+/// Use the cliped visible selection to position the toolbar; no intersection means no overlay is created, and the selection is retained for restoration after rolling back.
 pub(super) fn toolbar_window_position(
     selection: Bounds<Pixels>,
     horizontal_bounds: Bounds<Pixels>,
@@ -275,7 +277,7 @@ pub(super) fn toolbar_window_position(
     Some(ToolbarPosition { left, top, above })
 }
 
-/// 让工具栏菜单与工具栏共享同一正文边界，避免菜单展开到其它窗格或窗口装饰上。
+/// Ensure that the toolbar menu shares the same boundary with the toolbar, preventing the menu from expanding into other panes or window decorations.
 pub(super) fn attached_surface_placement(
     position: ToolbarPosition,
     surface_height: f32,
@@ -285,7 +287,7 @@ pub(super) fn attached_surface_placement(
     let safe_bottom = f32::from(viewport.bottom()) - VIEWPORT_INSET;
     let available_above = (position.top - TOOLBAR_GAP - safe_top).max(0.0);
     let available_below = (safe_bottom - position.top - TOOLBAR_HEIGHT - TOOLBAR_GAP).max(0.0);
-    // 菜单与工具栏共享所属滚动面的裁剪范围，因此按该矩形两侧空间决定方向。
+    // The menu and toolbar share the same clip range on the scroll surface, so the direction is determined by the space on both sides of the rectangle.
     let opens_above = available_above >= surface_height
         || (available_below < surface_height && available_above > available_below);
     let available_height = if opens_above {
@@ -297,7 +299,7 @@ pub(super) fn attached_surface_placement(
 }
 
 impl Block {
-    /// 只保存有效的所属滚动范围；首次布局的零尺寸留给窗口兜底，避免隐藏正常工具栏。
+    /// Only valid subordinate scrolling ranges are saved; the zero-size area at the beginning of the layout is left for the window's fallback purposes, to avoid hiding the normal toolbar.
     pub fn set_selection_toolbar_viewport(&mut self, viewport: Option<Bounds<Pixels>>) {
         let viewport =
             viewport.filter(|bounds| bounds.size.width > px(0.0) && bounds.size.height > px(0.0));
@@ -306,7 +308,7 @@ impl Block {
         }
     }
 
-    /// 绘制与快捷键共用同一位置判断，并保留“尚未测量”以兼容首次布局状态。
+    /// The drawing is located at the same position as the shortcut, and the "not yet measured" status is retained to ensure compatibility with the initial layout state.
     fn selection_toolbar_geometry(
         &self,
         window_viewport: Size<Pixels>,
@@ -344,10 +346,10 @@ impl Block {
         }
     }
 
-    /// Closes only transient children of contextual editing UI. The text
-    /// selection and base selection toolbar remain intact so an outside click
-    /// can establish the next caret without silently discarding user state.
-    /// 浮层实体与焦点缓存同时释放，迟到回调不能把焦点归还给已关闭的输入。
+    /// It closes only transient children of the contextual editing UI. The text selection and base
+    /// selection toolbar remain intact, allowing a click from outside to set the next focus without
+    /// silently discarding the user's state. The overlay entity and the focus cache are released
+    /// simultaneously, and late callbacks cannot return the focus to the closed input.
     pub fn dismiss_contextual_editing_popovers(&mut self) -> bool {
         let had_transient = self.dismiss_slash_menu()
             || self.selection_toolbar_keyboard_active

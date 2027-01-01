@@ -1,13 +1,13 @@
 // @author kongweiguang
 
-//! Markdown 表格吸顶表头（Sticky Table Header）与视口相对横向滚动指示条。
+//! Markdown table sticky header and viewport-relative horizontal scroll indicator bar.
 //!
-//! 设计要点：
-//! - 吸顶表头是挂载在 `gpui::list` 之后的零延迟 `canvas` 浮层，直接消费当前帧 prepaint 完成的
-//!   `SharedTableFrameState` 与 `list_state.viewport_bounds()`；
-//! - 绝不重复挂载真实 `Entity<Block>` 表头单元格（`gpui::list` 存在 600px overdraw），
-//!   而是基于 `TableData.header` 渲染只读镜像；
-//! - 导航、光标揭示与 `boundary_row80` 跳转保护共享同一个 [`TableHeaderOcclusion`] 契约。
+//! Design highlights:
+//! - The sticky header is a zero-latency `canvas` overlay mounted after `gpui::list`, directly consuming this frame's prepainted
+//!   `SharedTableFrameState` and `list_state.viewport_bounds()`;
+//! - Never re-mount real `Entity<Block>` header cells (`gpui::list` has 600px overdraw);
+//!   render a read-only mirror based on `TableData.header` instead;
+//! - Navigation, cursor reveal, and `boundary_row80` jump protection share the same [`TableHeaderOcclusion`] contract.
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -35,28 +35,28 @@ use crate::markdown::table::{
 
 use super::focus_modes::focus_row_opacity;
 
-/// 当前活跃或预测的吸顶表头遮挡信息，供导航/揭示/点击保护共用。
+/// Currently active or predicted sticky-header occlusion info, shared by navigation/reveal/click protection.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TableHeaderOcclusion {
     pub table_entity_id: EntityId,
-    /// 当前帧在视口顶部实际占用的高度（含 push-up 裁剪后的可见部分）。
+    /// Height actually occupied at the viewport top this frame (visible portion after push-up clipping).
     pub visible_height: f32,
-    /// 完整未推起时的吸顶表头高度，用于冷跳转至表体行时的预测避让。
+    /// Full sticky-header height when not pushed up, used for predictive avoidance on cold jumps to body rows.
     pub full_height: f32,
 }
 
-/// `MarkdownView` 持有的当前帧活跃吸顶浮层状态。
+/// The current frame's active sticky overlay state held by `MarkdownView`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ActiveStickyTableState {
     pub occlusion: Option<TableHeaderOcclusion>,
     pub overlay_bounds: Option<Bounds<Pixels>>,
 }
 
-/// 点击吸顶表头单元格回调：`(table_entity_id, column_index, focus_for_edit, window, cx)`。
+/// Sticky-header cell click callback: `(table_entity_id, column_index, focus_for_edit, window, cx)`.
 pub(super) type StickyHeaderClickHandler = Rc<dyn Fn(EntityId, usize, bool, &mut Window, &mut App)>;
 
-/// 渲染吸顶表头与横向滚动指示条浮层所需的输入参数。
-/// 行实体映射直接复用渲染行键，canvas 只克隆最终获选的表格实体。
+/// Input parameters needed to render the sticky header and horizontal scroll indicator overlay.
+/// The row-entity mapping reuses render row keys directly; the canvas only clones the finally selected table entity.
 pub(super) struct StickyTableOverlayArgs {
     pub(super) list_state: ListState,
     pub(super) table_frame_state: SharedTableFrameState,
@@ -70,11 +70,11 @@ pub(super) struct StickyTableOverlayArgs {
     pub(super) active_sticky_state: Rc<Cell<ActiveStickyTableState>>,
     pub(super) theme: Arc<Theme>,
     pub(super) visual_prefs: ResolvedVisualPreferences,
-    /// 点击吸顶表头单元格回调：`(table_entity_id, column_index, focus_for_edit, window, cx)`。
+    /// Sticky-header cell click callback: `(table_entity_id, column_index, focus_for_edit, window, cx)`.
     pub(super) on_header_click: StickyHeaderClickHandler,
 }
 
-/// 挂载在 `gpui::list` 之后的零延迟吸顶表头与横向滚动指示条 `canvas` 浮层。
+/// Zero-latency sticky header and horizontal scroll indicator `canvas` overlay mounted after `gpui::list`.
 pub(super) fn render_sticky_table_header_and_hscroll_overlay(
     args: StickyTableOverlayArgs,
 ) -> AnyElement {
@@ -151,7 +151,7 @@ pub(super) fn render_sticky_table_header_and_hscroll_overlay(
                 };
             }
 
-            // 按表实体读取一次共享水平滚动偏移，避免多切片重复访问全局存储。
+            // Read the shared horizontal scroll offset once per table entity, avoiding repeated global-store access across slices.
             let mut offset_x_by_entity: HashMap<EntityId, f32> = HashMap::new();
             for chunk in &valid_chunks {
                 offset_x_by_entity
@@ -346,7 +346,7 @@ const HSCROLL_INDICATOR_HEIGHT_PX: f32 = 3.5;
 const HSCROLL_INDICATOR_BOTTOM_INSET_PX: f32 = 5.0;
 const HSCROLL_MIN_THUMB_WIDTH_PX: f32 = 24.0;
 
-/// 单帧内计算出的吸顶表头摆放结果（纯像素几何，便于无 GPUI 单测）。
+/// Sticky-header placement result computed within a single frame (pure pixel geometry, enabling GPUI-free unit tests).
 #[derive(Debug, Clone, PartialEq)]
 pub struct StickyHeaderPlacement {
     pub table_entity_id: EntityId,
@@ -354,18 +354,18 @@ pub struct StickyHeaderPlacement {
     pub host_width: f32,
     pub table_width: f32,
     pub content_width: f32,
-    /// 吸顶表头自然高度（未裁剪）。
+    /// Natural sticky-header height (unclipped).
     pub header_height: f32,
-    /// 吸顶表头顶边 Y（推起时会小于 `viewport_top`）。
+    /// Sticky-header top-edge Y (smaller than `viewport_top` when pushed up).
     pub sticky_y: f32,
-    /// 视口顶部被遮挡的可见高度（推起时会随剩余高度收缩）。
+    /// Visible height occluding the viewport top (shrinks with remaining height during push-up).
     pub visible_height: f32,
-    /// 裁剪矩形 `[host_left, host_right] × [viewport_top, viewport_top + visible_height]`。
+    /// Clip rectangle `[host_left, host_right] × [viewport_top, viewport_top + visible_height]`.
     pub clip_top: f32,
     pub clip_bottom: f32,
 }
 
-/// 视口相对横向滚动指示条几何（非交互纯视觉条）。
+/// Viewport-relative horizontal scroll indicator geometry (non-interactive, purely visual bar).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HorizontalScrollIndicatorGeometry {
     pub table_entity_id: EntityId,
@@ -376,10 +376,10 @@ pub struct HorizontalScrollIndicatorGeometry {
     pub thumb_width: f32,
 }
 
-/// 计算当前帧应显示吸顶表头的表格摆放几何。
+/// Compute this frame's placement geometry for the table that should show a sticky header.
 ///
-/// 保持为纯函数以支持无 GPUI 的边界单测：覆盖常规滚过、首行仍可见、小表忽略、高表头抑制、
-/// 显式抑制（如拖拽列宽/菜单打开）、冷跳转续段切片与末段 push-up 推起。
+/// Kept a pure function to support GPUI-free boundary unit tests: covering ordinary scroll-past, first-row-still-visible, small-table ignore, tall-header suppression,
+/// explicit suppression (e.g. column-width drag/menu open), cold-jump continuation slices, and tail-segment push-up.
 pub(crate) fn compute_sticky_table_placement(
     chunks: &[TableChunkSurfaceMetrics],
     viewport_top: f32,
@@ -473,7 +473,7 @@ pub(crate) fn compute_sticky_table_placement(
     best.map(|(_, placement)| placement)
 }
 
-/// 计算当前视口内所有横向溢出表格的视口相对滚动指示条几何，按 `entity_id` 去重。
+/// Compute viewport-relative scroll indicator geometry for all horizontally overflowing tables in the current viewport, deduplicated by `entity_id`.
 pub(crate) fn compute_horizontal_scroll_indicator(
     chunks: &[TableChunkSurfaceMetrics],
     viewport_top: f32,
@@ -589,7 +589,7 @@ struct StickyHeaderPrepareInput<'a> {
     config: StickyHeaderRenderConfig<'a>,
 }
 
-/// 先按视口几何选出唯一候选，再测量并预绘制它，避免废弃候选留下命中区域。
+/// Select the single candidate by viewport geometry first, then measure and prepaint it, avoiding discarded candidates leaving hit regions behind.
 fn prepare_sticky_header(
     input: StickyHeaderPrepareInput<'_>,
     window: &mut gpui::Window,
@@ -777,7 +777,7 @@ fn prepare_sticky_header(
     Some((placement, header_el, table_bottom))
 }
 
-/// 仅从当前候选表格的行键映射中取实体，兼容实体键与虚拟记录键。
+/// Take entities only from the current candidate table's row-key mapping, compatible with both entity keys and virtual record keys.
 fn resolve_table_entity(
     surface: &TableChunkSurfaceMetrics,
     entities: &HashMap<u64, Entity<Block>>,
@@ -804,7 +804,7 @@ struct StickyHeaderMirrorArgs<'a> {
     config: StickyHeaderRenderConfig<'a>,
 }
 
-/// 构建只读吸顶表头镜像元素：外层不透明底色防止半透明主题与专注模式透出表体行。
+/// Build the read-only sticky-header mirror element: the outer opaque background prevents translucent themes and focus mode from leaking body rows through.
 fn build_sticky_header_mirror(args: StickyHeaderMirrorArgs<'_>, cx: &App) -> AnyElement {
     let StickyHeaderMirrorArgs {
         table_entity_id,
@@ -973,7 +973,7 @@ fn build_sticky_header_mirror(args: StickyHeaderMirrorArgs<'_>, cx: &App) -> Any
         .into_any_element()
 }
 
-/// 与 `blocks::render::table_rows::column_pixel_widths` 保持完全一致的像素分配算法。
+/// Pixel-allocation algorithm kept exactly consistent with `blocks::render::table_rows::column_pixel_widths`.
 fn resolved_column_pixel_widths(
     column_layout: Option<&TableColumnLayout>,
     column_count: usize,

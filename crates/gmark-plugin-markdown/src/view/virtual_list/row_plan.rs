@@ -3,8 +3,10 @@
 use super::*;
 
 impl MarkdownView {
-    /// 返回当前折叠可见块与实体索引快照；树结构代次/折叠/块种类脏时才重建，
-    /// 避免普通滚动与输入帧重复遍历整棵树并构造全量映射。
+    /// Returns the snapshot of the currently foldable blocks and entity indexes. The snapshot is
+    /// recreated only when the generation, fold, or block type of the tree structure becomes dirty,
+    /// to avoid redundant traversal of the entire tree during normal scrolling and input frames,
+    /// thereby avoiding the need to construct a full mapping.
     pub(in super::super) fn cached_visible_render_cache(
         &mut self,
         cx: &gpui::App,
@@ -60,7 +62,7 @@ impl MarkdownView {
         cache
     }
 
-    /// 从全量逻辑记录构建折叠过滤后的虚拟行计划元数据；折叠判定复用与物化路径相同的状态机。
+    /// Construct the virtual row plan metadata after fold and filter based on all logical records; determine the state machine that reused the same materialization path.
     pub(super) fn build_virtual_logical_metas(&mut self, cx: &gpui::App) -> Vec<RowBlockMeta> {
         use crate::blocks::CalloutVariant;
 
@@ -144,7 +146,7 @@ impl MarkdownView {
         metas
     }
 
-    /// 只有结构、折叠、预览状态、聚焦空段落或代码展开状态变化才重建行计划；普通光标/输入只重测所属行。
+    /// Only changes in structure, fold, preview state, focus on empty paragraphs, or code expansion state will rebuild the line plan; regular carves/inputs only re-test the corresponding lines.
     pub(in super::super) fn virtual_plan_needs_rebuild(
         &self,
         focused: Option<RowBlockId>,
@@ -161,8 +163,9 @@ impl MarkdownView {
             || plan.is_preview() != is_preview
     }
 
-    /// 从当前折叠可见块收集轻量元数据；仅代码块会读取一次缓存行索引，不复制正文。
-    /// 虚拟模式直接从逻辑元数据构建行计划，不读取实体树。
+    /// Collect lightweight metadata from the currently folded visible blocks; only the code block
+    /// reads the cache line index once, without copying the text. In virtual mode, row plans are
+    /// directly constructed from logical metadata, without reading the entity tree.
     pub(in super::super) fn build_virtual_row_plan_from_metas(
         &mut self,
         metas: &[RowBlockMeta],
@@ -299,7 +302,7 @@ impl MarkdownView {
         plan
     }
 
-    /// 将实际 GPUI 实体映射为当前计划内的稳定行块身份；虚拟模式使用稳定 UUID 键。
+    /// Map the actual GPUI entities to the stable block identities planned for the current project. In the virtual mode, a stable UUID key is used.
     pub(in super::super) fn row_block_id_for_entity(
         &self,
         entity: &Entity<Block>,
@@ -314,7 +317,7 @@ impl MarkdownView {
         RowBlockId::new(record_id, entity_key)
     }
 
-    /// 按行计划块身份解析当前已物化实体；虚拟模式按稳定 record_id 反查。
+    /// Parse the currently materialized entities based on their block identities; in virtual mode, retrieve them using the stable record_id.
     pub(in super::super) fn rendered_entity_for_block_id(
         &self,
         id: RowBlockId,
@@ -328,7 +331,7 @@ impl MarkdownView {
         }
     }
 
-    /// 当前聚焦实体在行计划里的行号；表格单元格映射到包含该视觉行的表格切片，保证视口外输入仍被列表保活。
+    /// The current focused entity's row number in the row plan; the table cell is mapped to the table slice that contains this visual row, ensuring that inputs from outside the viewport are still retained in the list.
     pub(in super::super) fn focused_virtual_row(
         &self,
         plan: &VirtualRowPlan,
@@ -354,8 +357,10 @@ impl MarkdownView {
                 return Some((row, focused.as_u64()));
             }
         }
-        // 编辑态超长代码仍保持切片：聚焦行必须跟随全局光标/IME 所在硬行，
-        // 让 ListState 只保活包含光标的切片，同时保持全局字节坐标不变。
+        // In the editing state, even if the code is extremely long, slicing is still required: The
+        // focus line must follow the position of the global caret/IME. This ensures that the
+        // ListState only maintains the slice that contains the caret, while keeping the global byte
+        // coordinates unchanged.
         if let Some(block_entity) = self.tree.block_entity_by_id(focused) {
             let block = block_entity.read(cx);
             if block.kind().is_code_block() {
@@ -391,8 +396,9 @@ impl MarkdownView {
         None
     }
 
-    /// 只为聚焦行提供焦点句柄：ListState 需要它把视口外输入/组合输入实体继续渲染；
-    /// 其余行保持 `None`，避免大文档每帧扫描全部焦点句柄。
+    /// The focus handle is only provided for the focus row: ListState needs it to continue
+    /// rendering entities inputted outside the viewport or combined inputs; the rest of the rows
+    /// remain at `None` to avoid scanning all focus handles in large documents every frame.
     pub(in super::super) fn focused_virtual_row_handle(
         &self,
         plan: &VirtualRowPlan,
@@ -430,8 +436,10 @@ impl MarkdownView {
             })
     }
 
-    /// 局部内容变化只重测所属行；表格单元格/资源完成回写时映射回所属表格 block 的
-    /// 目标视觉行切片，避免每次输入或移动光标重测大型表格全部切片。
+    /// For local content changes, only the row to which it belongs needs to be rechecked. When the
+    /// table cell/resource is updated, the target visual row slice of the corresponding table block
+    /// is mapped back, avoiding the need to recheck all slices of the large table every time the
+    /// cursor is moved or input is performed.
     pub fn remeasure_rendered_entity(&self, entity_id: gpui::EntityId, cx: &gpui::App) {
         let plan = self.rendered_virtual.plan();
         if let Some(binding) = self.table_cells.get(&entity_id) {
@@ -467,10 +475,10 @@ impl MarkdownView {
         self.rendered_virtual.remeasure_entity(entity_id.as_u64());
     }
 
-    /// 代码换行、字体/缩放等变化由排版缓存或设置入口调用，只重测目标块而不重建行计划。
+    /// Changes such as line wrapping and font size adjustments are handled by the layout cache or settings entry. Only the target block is rechecked, without reconstructing the line plan.
     pub fn remeasure_rendered_block(&self, block_entity: gpui::EntityId) {
         if self.tree.is_virtual() {
-            // 虚拟模式由 rendered_row_index_for_entity 走稳定 UUID 映射重测。
+            // The virtual mode is mapped to a stable UUID through rendered_row_index_for_entity.
             if let Some(row) = self.rendered_row_index_for_entity(block_entity) {
                 self.rendered_virtual.remeasure_row(row);
             }
@@ -480,12 +488,12 @@ impl MarkdownView {
             .remeasure_entity(block_entity.as_u64());
     }
 
-    /// 字体、缩放或主题度量整体变化时一次性重测；宽度变化由 ListState 自身的宽度失效保护处理。
+    /// Re-test the font, scaling, or theme metrics when there are significant changes. The width changes are handled by the ListState's own width invalidation mechanism.
     pub fn remeasure_all_rendered_rows(&self) {
         self.rendered_virtual.remeasure_all();
     }
 
-    /// 当前折叠后的可见根块 UUID；供资源调度、阅读锚点与会话恢复优先处理视口内容。
+    /// The UUID of the visible root block after folding; used for prioritizing the processing of viewport content in resource scheduling, reading anchors, and session restoration.
     pub fn visible_root_ids(&self) -> Vec<uuid::Uuid> {
         self.rendered_virtual
             .plan()
@@ -496,7 +504,7 @@ impl MarkdownView {
             .collect()
     }
 
-    /// 最近一帧实际构建过元素的根块 UUID（含有限缓冲区）；用于资源优先级与诊断。
+    /// The UUID of the root block containing the elements that have been actually constructed in the most recent frame (including a limited buffer area). This value is used for resource prioritization and troubleshooting purposes.
     pub fn rendered_viewport_root_ids(&self, cx: &gpui::App) -> Vec<uuid::Uuid> {
         let plan = self.rendered_virtual.plan();
         let mut roots = Vec::new();
@@ -531,7 +539,7 @@ impl MarkdownView {
         roots
     }
 
-    /// 定位稳定根块 UUID 的渲染行；视口外跳转/阅读恢复统一走该接口。
+    /// Render the rendering row for the stable root block UUID; all jumps outside the viewport/reading restoration processes go through this interface.
     pub fn rendered_root_row_index(&self, record_id: uuid::Uuid) -> Option<usize> {
         self.rendered_virtual.plan().rows().iter().position(|row| {
             row.body
@@ -541,9 +549,9 @@ impl MarkdownView {
         })
     }
 
-    /// 滚动到稳定根块；找不到时返回 `false` 并保留当前视口，不猜测源码行。
+    /// Scroll to the stable root block; if not found, return `false` and retain the current viewport without guessing the source line.
     ///
-    /// 递增外部滚动代次，避免紧邻模式切换后的显式跳转被尚未消费的待恢复锚点拉回旧位置。
+    /// Increase the external generation to prevent explicit jumps after a mode switch from being pulled back to the old position by the pending anchors that have not yet been processed.
     pub fn scroll_to_rendered_root(&self, record_id: uuid::Uuid) -> bool {
         let Some(row) = self.rendered_root_row_index(record_id) else {
             return false;
@@ -553,7 +561,7 @@ impl MarkdownView {
         true
     }
 
-    /// 当前渲染列视图口边界，供阅读锚点与排版缓存复用真实 ListState 视口。
+    /// The current render viewport boundary is used to read the anchor and layout cache, which reuse the real ListState viewport.
     pub(in super::super) fn reading_viewport_bounds(&self) -> Bounds<Pixels> {
         let bounds = self.rendered_virtual.viewport_bounds();
         if f32::from(bounds.size.width) > 1.0 && f32::from(bounds.size.height) > 1.0 {
@@ -571,8 +579,10 @@ impl MarkdownView {
         self.rendered_virtual.max_scroll_offset_y().max(0.0)
     }
 
-    /// 程序化滚动只更新 ListState，立即回写兼容 ScrollHandle 并仅在偏移真实变化时
-    /// 请求下一帧；无焦点的 Preview/TOC 跳转不会停在旧镜像，也不会因无效目标空转重绘。
+    /// Programmatic scrolling only updates the ListState. It immediately writes back to the
+    /// compatible ScrollHandle and requests the next frame only when the offset actually changes.
+    /// Previews/TOCs without a focus will not stop at the old image, nor will they be repainted due
+    /// to invalid targets causing unnecessary rendering.
     pub(in super::super) fn sync_rendered_scroll_after_programmatic_scroll(
         &mut self,
         cx: &mut gpui::Context<Self>,
@@ -587,7 +597,7 @@ impl MarkdownView {
         }
     }
 
-    /// 把阅读锚点计算的像素偏移同步回真实 ListState；旧 ScrollHandle 仅保留兼容偏移。
+    /// Synchronize the pixel offset calculated for the anchor reading back to the actual ListState; only the compatibility offset of the old ScrollHandle is retained.
     pub(in super::super) fn set_reading_scroll_y(&mut self, target_y: f32) {
         let current = self.rendered_virtual.scroll_offset_y();
         self.rendered_virtual.scroll_by_px(current - target_y);

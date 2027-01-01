@@ -96,8 +96,10 @@ impl Block {
             }
         }
 
-        // 反向快捷：仅在标题首部实际插入文本的编辑中识别 `1. ` / `- ` 前缀，
-        // 将普通标题提升为保留原级别的列表项标题；无关位置编辑不重解释既有字面量。
+        // Reverse shortcut: Only recognizes the `1. ` / `- ` prefixes when text is actually
+        // inserted at the beginning of a heading. This converts ordinary headings into list item
+        // headings with their original level. Edits in unrelated positions do not reapply the
+        // existing literals.
         if !self.uses_raw_text_editing()
             && prefix_edit_at_start
             && let BlockKind::Heading { level } = self.kind()
@@ -226,7 +228,7 @@ impl Block {
             .all(|fragment| fragment.link.as_ref() == Some(first_link))
     }
 
-    /// 链接标签维持既有投影选区；纯链接快速路径也须先拒绝只读，避免绕过 title 写边界。
+    /// The link tag maintains the existing projection selection; the pure link fast path also needs to reject read-only operations first, to avoid bypassing the boundary by writing directly at the title.
     pub(super) fn apply_link_projection_edit(
         &mut self,
         link_run: &ExpandedLinkRun,

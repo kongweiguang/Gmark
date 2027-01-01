@@ -152,7 +152,7 @@ pub(super) fn resolve_row_gap(
     gap.or(editable_blank.then_some(0.0))
 }
 
-/// 根据可见块元数据构建轻量行计划；输入顺序与 `DocumentTree::visible_blocks` 的 DFS 顺序一致。
+/// Construct a lightweight row plan based on the metadata of visible blocks; the input order corresponds to the DFS order defined in `DocumentTree::visible_blocks`.
 pub(crate) fn build_row_plan(
     metas: &[RowBlockMeta],
     options: RowPlanOptions,
@@ -359,7 +359,7 @@ pub(super) fn slice_ranges(
         .collect()
 }
 
-/// 引用组首尾来自当前可见块顺序：同一 `visible_quote_group_anchor` 的连续块首尾分别承接圆角。
+/// The start and end of the reference group are based on the order of the currently visible blocks: consecutive blocks with the same `visible_quote_group_anchor` have rounded corners at their beginning and end.
 pub(super) fn compute_quote_edges(metas: &[RowBlockMeta]) -> HashMap<u128, (bool, bool)> {
     let mut edges = HashMap::new();
     for (index, meta) in metas.iter().enumerate() {
@@ -374,9 +374,11 @@ pub(super) fn compute_quote_edges(metas: &[RowBlockMeta]) -> HashMap<u128, (bool
     edges
 }
 
-/// 按折叠/分组规则展开 Callout 内部行；参数包含分组成员、布局选项与输出缓冲，
-/// 与行计划构建共享同一间距状态机，保留显式参数避免重复构造上下文。
-// 原因：渲染或编辑回调分别借用输入和上下文，参数归入共享请求类型后移除。
+/// Expand the internal rows of Callout according to the fold/group rules. The parameters include
+/// group members, layout options, and output buffering. It shares the same spacing state machine
+/// with row planning construction. Explicit parameters are retained to avoid duplicate context
+/// construction.
+// Reason: The render or edit callback borrows inputs and context respectively. After the parameters are categorized as shared request types, they are removed.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_callout_rows(
     metas: &[RowBlockMeta],
@@ -424,7 +426,7 @@ pub(super) fn build_callout_rows(
         cursor += 1;
     }
 
-    // 将每组内已省略空段落后的条目展平成原子，脚注子组保留首尾身份与容器间距。
+    // Arrange the items within each group that have been omitted as empty paragraphs into atomic units. Keep the first and last elements of each footnote group distinct from the container spacing.
     let mut atoms: Vec<CalloutAtom> = Vec::new();
     let mut index = 0usize;
     while index < group_len {
@@ -540,8 +542,10 @@ pub(super) struct CalloutAtom {
     pub(super) wrapper_gap: f32,
 }
 
-/// 分组内条目按普通块数上限切段；表格/代码切片各自独占一行，保证巨型嵌套块
-/// 仍由 ListState 按视口逐段渲染，不会在一个分组行里一次展开全部切片。
+/// The entries within each group are segmented according to the maximum number of regular blocks.
+/// Each table/code slice occupies a separate line, ensuring that giant nested blocks are still
+/// rendered segment by segment by the ListState, without all slices being displayed at once in a
+/// single group row.
 pub(super) fn chunk_callout_atoms(atoms: Vec<CalloutAtom>) -> Vec<Vec<CalloutAtom>> {
     let mut chunks: Vec<Vec<CalloutAtom>> = Vec::new();
     let mut current: Vec<CalloutAtom> = Vec::new();
@@ -564,7 +568,7 @@ pub(super) fn chunk_callout_atoms(atoms: Vec<CalloutAtom>) -> Vec<Vec<CalloutAto
     chunks
 }
 
-/// 将块展开为一条普通条目或由稳定身份共享的有界切片序列；切片首段承接原间距。
+/// The block can be expanded into a regular entry, or into a sequence of bounded slices with stable identity sharing. The beginning of each slice continues from the original spacing.
 pub(super) fn expand_group_entry(
     meta: &RowBlockMeta,
     top_gap: f32,
@@ -613,8 +617,8 @@ pub(super) fn expand_group_entry(
     }
 }
 
-/// 按分组规则展开顶层脚注行；参数与 Callout 共享受控分组/间距/切片语义。
-// 原因：渲染或编辑回调分别借用输入和上下文，参数归入共享请求类型后移除。
+/// Expand the top-level footnote lines according to the grouping rules; the parameters are shared with Callout in terms of control over grouping/spacing/slicing semantics.
+// Reason: The render or edit callback borrows inputs and context respectively. After the parameters are categorized as shared request types, they are removed.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_top_level_footnote_rows(
     metas: &[RowBlockMeta],

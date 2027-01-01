@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `MarkdownView` 无障碍快照/动作派发与 `WorkspaceSession` v1–v10 强类型视图状态序列化/恢复。
+//! `MarkdownView` accessibility snapshot/action dispatch and strongly typed `WorkspaceSession` v1–v10 view-state serialization/restoration.
 
 use gmark_config::{WorkspaceSessionPaneViewState, WorkspaceSessionSelection};
 use gmark_ui::accessibility::{
@@ -21,7 +21,7 @@ use super::{MarkdownView, MarkdownViewMode};
 
 const MAX_SESSION_FOLDS: usize = 32;
 
-/// 按行数与总字节硬上限读取 Source 无障碍源码，避免 UIA 轮询触发整篇复制或超长行无界分配。
+/// Read Source accessibility source text under hard caps on line count and total bytes, preventing UIA polling from triggering full-document copies or unbounded allocation on overlong lines.
 fn bounded_source_accessibility_text(document: &SharedMarkdownDocument) -> String {
     let line_count = document.line_count().min(MAX_EXPOSED_LINES as u64);
     if line_count == 0 {
@@ -36,8 +36,8 @@ fn bounded_source_accessibility_text(document: &SharedMarkdownDocument) -> Strin
             if end < last_range.end
                 && let Some(newline) = text.rfind('\n')
             {
-                // 字节预算在行中截断时去掉不完整尾行，保持无障碍行号与原文行一致；
-                // 单行超长文本保留其有界前缀，由统一 `bounded()` 做 UTF-8 安全省略。
+                // When the byte budget truncates mid-line, drop the incomplete trailing line so accessibility line numbers stay consistent with the original text;
+                // overlong single lines keep their bounded prefix, with uniform UTF-8-safe elision by `bounded()`.
                 text.truncate(newline);
             }
             return text;
@@ -49,11 +49,11 @@ fn bounded_source_accessibility_text(document: &SharedMarkdownDocument) -> Strin
 const MAX_SESSION_HISTORY: usize = 32;
 
 impl MarkdownView {
-    /// 生成供平台无障碍桥接消费的有界窗格快照（反映当前模式、折叠与活动公式会话）。
+    /// Produce a bounded pane snapshot for the platform accessibility bridge (reflecting the current mode, folding, and active formula session).
     #[must_use]
     pub fn accessibility_snapshot(&self, cx: &App) -> PaneAccessibilitySnapshot {
         let (line, col) = self.cursor_line_and_column();
-        // 仅 Source 模式按有界范围读取源码；Live/Preview/Split 不再在每次无障碍快照时复制全文。
+        // Only Source mode reads the source within bounded ranges; Live/Preview/Split no longer copy the full text on every accessibility snapshot.
         let raw_source = (self.view_mode == MarkdownViewMode::Source)
             .then(|| bounded_source_accessibility_text(&self.document));
         let active_block: Option<Entity<Block>> = self
@@ -84,7 +84,7 @@ impl MarkdownView {
         )
     }
 
-    /// 消费来自平台无障碍桥接的语义动作（含保存、查找、跳转、折叠切换及二维公式面板动作）。
+    /// Consume semantic actions from the platform accessibility bridge (including save, find, jump, fold toggling, and 2D formula panel actions).
     pub fn dispatch_accessibility_action(
         &mut self,
         action: PaneAccessibilityAction,
@@ -223,7 +223,7 @@ impl MarkdownView {
         }
     }
 
-    /// 序列化 100% 兼容 `WorkspaceSession` v1–v10 的强类型视图状态。
+    /// Serialize strongly typed view state 100% compatible with `WorkspaceSession` v1–v10.
     #[must_use]
     pub fn serialize_view_state(&self, cx: &App) -> WorkspaceSessionPaneViewState {
         let selection = WorkspaceSessionSelection::from_source_selection(self.document.selection());
@@ -290,7 +290,7 @@ impl MarkdownView {
         }
     }
 
-    /// 从 `WorkspaceSessionPaneViewState`（v1–v10）完整恢复视图模式、分屏比例、选区、滚动、折叠、列宽与导航历史。
+    /// Fully restore view mode, split ratio, selection, scrolling, folding, column widths, and navigation history from `WorkspaceSessionPaneViewState` (v1–v10).
     pub fn restore_view_state(
         &mut self,
         state: &WorkspaceSessionPaneViewState,
@@ -372,7 +372,7 @@ impl MarkdownView {
         let read_only = self.is_rendered_read_only();
         self.set_all_blocks_read_only(read_only, cx);
         self.apply_presentation_state_to_blocks(cx);
-        // 折叠、列宽与选择先就绪，再在首轮真实布局后应用阅读锚点或旧会话像素回退。
+        // Folding, column widths, and selection are readied first; the reading anchor or legacy session pixel fallback is applied after the first real layout pass.
         self.apply_restored_reading_state(state, cx);
         self.bump_accessibility_revision();
         cx.notify();

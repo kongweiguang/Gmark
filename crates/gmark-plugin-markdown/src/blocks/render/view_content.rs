@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! 按 [BlockKind] 分派渲染各类 Markdown 语义块主体内容。
+//! Assign various Markdown semantic block contents to the `[BlockKind]` category for rendering.
 
 use super::*;
 use crate::blocks::runtime::ListIndentMarker;
 
-/// 按块类型分派渲染主体内容所需的布局与状态参数。
+/// Assign the layout and state parameters required for rendering the main content based on the block type.
 #[derive(Clone, Copy)]
 pub(super) struct BlockKindRenderArgs<'a> {
     pub(super) focused: bool,
@@ -72,7 +72,7 @@ impl Block {
                             } else {
                                 c.separator_color
                             })
-                            // GPUI 对远大于元素高度的圆角会生成越界几何；分隔线只需半高圆角。
+                            // GPUI generates overflowing geometry when rounding corners that are much larger than the element's height. For dividing lines, only half of the height needs to be rounded.
                             .rounded(px(d.separator_thickness / 2.0)),
                     )
                     .into_any_element()
@@ -373,7 +373,7 @@ impl Block {
             | BlockKind::RawMarkdown
             | BlockKind::Heading { .. }
             | BlockKind::HeadingListItem { .. } => {
-                // 引用块内嵌套的普通段落继续继承 `text_quote` 柔和色，保持同一引用块视觉连贯。
+                // The regular paragraphs nested within the reference block continue to inherit the `text_quote` soft color, maintaining the visual consistency of the same reference block.
                 let paragraph_color =
                     if self.kind() == BlockKind::Paragraph && self.visible_quote_depth > 0 {
                         c.text_quote

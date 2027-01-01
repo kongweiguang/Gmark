@@ -18,26 +18,30 @@ pub struct BlockRecord {
     pub parent: Option<Uuid>,
     pub content: Vec<Uuid>,
     pub raw_fallback: Option<String>,
-    /// 源码中的有序标记，仅在新列表段起点采用；连续项仍由树按顺序编号。
+    /// The ordered markers in the source code are only used at the beginning of new list segments. Continuous items are still numbered sequentially in the tree structure.
     pub ordered_list_start: Option<usize>,
     /// Parsed standalone resource metadata. The source text remains in the
     /// title so focusing the block still exposes editable Markdown.
     pub resource: Option<ResourceRecord>,
-    /// 由源码空白区域物化出的编辑代理。它保留字节级往返和光标落点，但不属于
-    /// Markdown 语义内容；预览和未激活的实时编辑不得把它当作普通空段落排版。
+    /// An editing proxy materialized from the blank area of the source code. It retains the
+    /// byte-level navigation and caret position, but does not belong to the semantic content of
+    /// Markdown. Live edits that are not previewed or activated should not be treated as ordinary
+    /// empty paragraphs.
     source_blank: bool,
-    /// 源码懒续行等非规范缩进的首行后续行前缀；为空时按规范列表缩进映射。
+    /// Prefix the subsequent lines of non-standard indentations such as lazy continuation of source code; if empty, follow the standard list of indentations.
     source_continuation_prefixes: Vec<String>,
-    /// 非规范首行源码前缀（例如列表项内额外缩进、非规范标记空格）；
-    /// 仅在投影构建后保留，任何规范编辑/序列化经 `set_title` 清除。
+    /// Non-standard first-line source code prefixes (such as additional indentations within list
+    /// items, non-standard marks like spaces); retained only after the projection build, any
+    /// standard edits/serializations are cleared by `set_title`.
     source_first_line_prefix: Option<String>,
-    /// 原始首行标题后缀（例如被剥离的 ATX 闭合 `##` 及尾随空白），
-    /// 用于让源码映射覆盖真实字节而不是规范化后的较短行。
+    /// The original first-line heading suffix (such as the stripped ATX closing `##` and trailing
+    /// whitespace) is used to ensure that the source mapping overwrites the actual bytes rather
+    /// than the shorter lines after canonicalization.
     source_first_line_suffix: Option<String>,
 }
 
 impl BlockRecord {
-    /// 新建块没有源码起点，交互创建的列表沿用默认编号，导入时再补充起点。
+    /// The newly created blocks do not have a source starting point. The list created through interaction uses the default numbering scheme. The starting point will be added during import.
     pub fn new(kind: BlockKind, title: InlineTextTree) -> Self {
         let mut record = Self {
             id: Uuid::new_v4(),
@@ -208,8 +212,9 @@ impl BlockRecord {
         record
     }
 
-    /// Frontmatter 继续按不透明源码保真，但 Live 初始焦点应落到正文，避免打开文件
-    /// 就把两条 YAML fence 暴露成正在编辑的原始文本。
+    /// Continue to maintain the opacity of the source code, but the initial focus of the Live
+    /// section should be on the main text. To avoid opening the file, expose the two YAML fences as
+    /// the original text that is being edited.
     pub fn is_yaml_frontmatter(&self) -> bool {
         if self.kind != BlockKind::RawMarkdown {
             return false;

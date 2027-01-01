@@ -53,7 +53,7 @@ impl MarkdownView {
         self._find_subscriptions = vec![query_sub, replace_sub, go_to_sub];
     }
 
-    /// 标记共享同步任务需要立刻推进一次 UI 侧投影/事件检查。
+    /// Mark that the shared sync task needs to advance one UI-side projection/event check immediately.
     pub(super) fn wake_shared_sync(&self) {
         self.shared_sync_needs_poll
             .store(true, std::sync::atomic::Ordering::Release);
@@ -80,8 +80,8 @@ impl MarkdownView {
                     .timer(Duration::from_millis(sleep_ms))
                     .await;
 
-                // 先在后台线程做零分配探测：无事件且无在途投影任务时
-                // 不唤醒 UI 线程（空闲 UI 唤醒降为 0Hz），仅退避等待下一周期。
+                // Do zero-allocation probing on a background thread first: when there are no events and no in-flight projection tasks,
+                // the UI thread is not woken (idle UI wakeups drop to 0Hz) — just back off and wait for the next cycle.
                 let requested = needs_poll.swap(false, std::sync::atomic::Ordering::AcqRel);
                 let has_pending = match subscription.has_pending() {
                     Ok(pending) => pending,
@@ -174,9 +174,9 @@ impl MarkdownView {
                                     == Some(this.document.revision())
                             {
                                 this.sync_derived_state(cx);
-                                // 直接命令改写或自身事件已更新 last_observed_revision 时，
-                                // 仍需为滞后查找结果补做快照刷新；复杂正则已有在途任务时
-                                // 由 refresh 内部按修订/代次校验等待或替换。
+                                // When a direct command rewrite or our own event already updated last_observed_revision,
+                                // a snapshot refresh is still needed for lagging find results; with an in-flight task for complex regex,
+                                // refresh internally waits or replaces based on revision/epoch validation.
                                 if this.find_state.visible
                                     && this.find_matches_revision != this.document.revision()
                                 {
@@ -246,7 +246,7 @@ impl MarkdownView {
         self._shared_sync_task = Some(task);
     }
 
-    /// 标记外部磁盘冲突并向 `Workbench` `OverlayStack` 请求弹出外部冲突确认框。
+    /// Mark an external disk conflict and request the `Workbench` `OverlayStack` to pop up the external-conflict confirmation dialog.
     pub fn notify_external_conflict(&mut self, cx: &mut Context<Self>) {
         let already_flagged = self.has_external_conflict;
         self.has_external_conflict = true;
@@ -265,10 +265,10 @@ impl MarkdownView {
 }
 
 impl Drop for MarkdownView {
-    /// 最后一个持有者关闭时只异步提交只读快照与 Flush/Checkpoint 屏障，
-    /// 不在 Drop 中等待磁盘 ACK 或 join worker，避免退出/关标签阻塞 UI。
+    /// When the last holder closes, only asynchronously submit the read-only snapshot plus Flush/Checkpoint barrier,
+    // without waiting for disk ACK or joining the worker in Drop, avoiding blocking the UI on exit/tab close.
     fn drop(&mut self) {
-        // 资源任务与解码缓存属于视图生命周期；先按文档作用域释放，避免反复开关累积。
+        // Resource tasks and decode caches belong to the view lifecycle; release them per document scope first to avoid accumulation across repeated open/close cycles.
         let scope_id = self.item_id.as_uuid().as_u128() as u64;
         self.asset_sync_state
             .shutdown(&self.render_assets, scope_id);

@@ -59,7 +59,7 @@ fn large_table_bounds_samples_and_captures_widest_tail_row() {
     assert!(sampled[0].contains(&4999));
     assert!(sampled[1].contains(&3333));
 
-    // 单列采样同样有界且命中编辑后的最宽行。
+    // Single-column sampling is likewise bounded and hits the widest row after editing.
     let single = select_column_sample_row_indices(&table, 1, metrics, None);
     assert!(single.len() <= EXACT_FULL_TABLE_MAX_ROWS);
     assert!(single.contains(&3333));

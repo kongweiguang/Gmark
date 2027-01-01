@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 光标闪烁、选区锚点/焦点管理、字符/词边界移动与鼠标坐标命中。
+//! The caret flashes, the anchor of the selection/focus is managed, the boundary of characters/words is moved, and it checks against the mouse coordinates.
 
 use std::ops::Range;
 use std::time::Instant;
@@ -81,7 +81,7 @@ impl Block {
         ));
     }
 
-    /// 窗口失活时取消定时器并保持光标常亮；重新激活后的 Block render 会按需重启。
+    /// When the window is deactivated, the timer is canceled and the caret remains illuminated. After the window is re-activated, the Block render will restart as needed.
     pub fn set_cursor_blink_window_active(&mut self, active: bool, cx: &mut Context<Self>) {
         self.cursor_blink_epoch = Instant::now();
         if !active {
@@ -90,7 +90,7 @@ impl Block {
         cx.notify();
     }
 
-    /// 返回当前块是否正在运行可编辑光标闪烁定时器（只读 Preview 模式下必须恒为 `false`）。
+    /// Returns whether the current block is running. The editable caret flashing timer must always be set to `false` in read-only Preview mode.
     #[must_use]
     pub fn has_cursor_blink_task(&self) -> bool {
         self.cursor_blink_task.is_some()
@@ -109,7 +109,7 @@ impl Block {
         }
     }
 
-    /// 焦点或模式改变即丢弃手势锚点，迟到 mouse move 不能恢复旧选区。
+    /// When the focus or mode changes, the gesture anchor is discarded. Late mouse movements cannot restore the previous selection.
     pub fn end_pointer_selection_session(&mut self) -> bool {
         self.pointer_selection = None;
         let changed = self.is_selecting || self.code_state_mut().language_is_selecting;
@@ -241,7 +241,7 @@ impl Block {
             .unwrap_or(expanded)
     }
 
-    /// 当前块是否以渲染态 HTML 文本流承担只读选区与复制（`HtmlBlock` 非编辑态且存在可视化流文本）。
+    /// Whether the current block is in a render state, with a read-only selection and copy capability (`HtmlBlock` not in edit mode and there is a visual stream text).
     #[must_use]
     pub fn uses_rendered_html_selection(&self) -> bool {
         self.kind() == BlockKind::HtmlBlock
@@ -249,7 +249,7 @@ impl Block {
             && !self.html_rendered_text.is_empty()
     }
 
-    /// 返回参与鼠标选词/拖拽与只读展示的稳定 clean 文本。
+    /// Return to the stable and clean text that participates in mouse selection/drag operations and read-only display.
     #[must_use]
     pub fn selectable_clean_text(&self) -> &str {
         if self.uses_rendered_html_selection() {
@@ -259,7 +259,7 @@ impl Block {
         }
     }
 
-    /// 返回参与选区复制与字符统计的展示文本。
+    /// Return the display text that participates in the selection copying and character statistics.
     #[must_use]
     pub fn selectable_display_text(&self) -> &str {
         if self.uses_rendered_html_selection() {
@@ -269,7 +269,7 @@ impl Block {
         }
     }
 
-    /// 返回当前生效的展示坐标系选区（优先跨块投影，其次块内选区）。
+    /// Return the currently active display coordinate system selection (preferring cross-block projection, followed by intra-block selection).
     #[must_use]
     pub fn active_visual_selection_range(&self) -> Option<Range<usize>> {
         self.editor_selection_range
@@ -278,7 +278,7 @@ impl Block {
             .or_else(|| (!self.selected_range.is_empty()).then(|| self.selected_range.clone()))
     }
 
-    /// 返回当前生效的 clean 文本坐标系选区，供混合行内渲染路径高亮匹配。
+    /// Returns the currently active clean text coordinate system selection, which can be used to highlight matching inline rendering paths during mixing.
     #[must_use]
     pub fn active_clean_selection_range(&self) -> Option<Range<usize>> {
         if let Some(range) = self
@@ -291,7 +291,7 @@ impl Block {
         (!self.selected_range.is_empty()).then(|| self.selection_clean_range())
     }
 
-    /// 返回块级可见渲染边界，依次回退普通文本、混合行内、HTML/Frontmatter/Math 与 Mermaid 边界。
+    /// Return to the block-level visible render boundary. Sequentially fall back to the ordinary text, inline mixed content, HTML/Frontmatter/Math, and Mermaid boundaries.
     #[must_use]
     pub fn visual_bounds(&self) -> Option<Bounds<Pixels>> {
         self.last_bounds

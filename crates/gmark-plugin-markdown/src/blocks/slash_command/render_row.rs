@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 斜杠菜单分组标题、内置命令与声明式片段行的纯主题化渲染辅助。
+//! Pure theme-based rendering assistance for heading labels, built-in commands, and declarative snippet lines in menu grouping.
 
 use gpui::prelude::FluentBuilder;
 
@@ -9,7 +9,7 @@ use super::*;
 use gmark_config::SnippetEntry;
 use gmark_ui::theme::workbench::WorkbenchThemeTokens;
 
-/// 渲染斜杠菜单分组小标题。
+/// Render the heading of the slash menu group.
 pub(super) fn render_slash_group_heading(
     label: SharedString,
     theme: &Theme,
@@ -28,7 +28,7 @@ pub(super) fn render_slash_group_heading(
         .into_any_element()
 }
 
-/// 共享的斜杠候选行布局与交互参数，避免内置命令与片段行重复传递长参数列表。
+/// Share the candidate row layout and interaction parameters, to avoid duplicate transmission of long parameter lists between built-in commands and segment rows.
 pub(super) struct SlashRowStyle<'a> {
     pub(super) index: usize,
     pub(super) selected: bool,
@@ -39,7 +39,7 @@ pub(super) struct SlashRowStyle<'a> {
     pub(super) palette: &'a WorkbenchThemeTokens,
 }
 
-/// 渲染单条内置斜杠命令候选行。
+/// Render a single built-in slash command candidate line.
 pub(super) fn render_builtin_slash_row(
     command: EditingCommandId,
     style: SlashRowStyle<'_>,
@@ -166,7 +166,7 @@ pub(super) fn render_builtin_slash_row(
     .into_any_element()
 }
 
-/// 渲染单条声明式 Markdown 片段候选行（完全复用主题令牌，零硬编码颜色）。
+/// Render a single declarative Markdown segment as a candidate line (fully reuse the theme token, with zero hard-coded colors).
 pub(super) fn render_snippet_slash_row(
     entry: SnippetEntry,
     style: SlashRowStyle<'_>,

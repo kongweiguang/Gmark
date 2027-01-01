@@ -3,7 +3,7 @@
 use super::*;
 
 impl Block {
-    /// 渲染脚注定义序号、正文与返回引用入口。
+    /// Define the sequence number of footnotes, the main text, and the reference entry for rendering.
     pub(super) fn render_footnote_definition_content(
         &mut self,
         focused_base: Stateful<Div>,

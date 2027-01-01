@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Markdown 块级 HTML、引用、脚注与数学区域边界识别辅助规则。
+//! Reference block-level HTML, reference, footnote, and mathematical area boundary recognition auxiliary rules.
 
 use super::region_rules::*;
 use super::scanner::looks_like_root_block_start;

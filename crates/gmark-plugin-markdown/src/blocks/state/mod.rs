@@ -602,7 +602,7 @@ impl BlockKind {
             let (checked, prefix_len) = Self::parse_task_list_item_prefix(&value[1 + space_len..])?;
             return Some((checked, 1 + space_len + prefix_len));
         }
-        // 飞书/Typora 风格段首快捷任务项：`[] ` / `[ ] ` / `[x] `（要求后跟空白，避免误伤 `[链接](url)`）。
+        // Feishu/Typora-style leading task shortcut: `[] ` / `[ ] ` / `[x] ` (requires trailing whitespace to avoid matching `[label](url)`).
         if let Some(rest) = value.strip_prefix("[]")
             && let Some(sep_len) = Self::shortcut_separator_len(rest)
         {
@@ -622,7 +622,7 @@ impl BlockKind {
         None
     }
 
-    /// 识别段首 `--- ` / `*** ` / `___ ` 立即转为水平分隔线（兼容全角空格）。
+    /// Identify the beginning of the segment `--- ` / `*** ` / `___ ` and immediately convert it to a horizontal separator (compatible with full-width spaces).
     fn parse_separator_shortcut(value: &str) -> Option<usize> {
         let trimmed = value
             .strip_suffix(' ')

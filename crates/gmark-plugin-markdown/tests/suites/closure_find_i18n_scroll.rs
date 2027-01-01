@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Markdown 闭环回归测试（一）：混合行内视觉元素查找高亮、源码横向滚动、状态栏去重与双语本地化。
+//! End-to-end regression testing (1): Inline visual elements for mixed use, highlighting, horizontal scrolling of source code, deduplicate in the status bar, and bilingual localization.
 
 use std::sync::Arc;
 
@@ -55,7 +55,7 @@ fn build_workbench<'a>(
     })
 }
 
-/// 混合行内段落切片函数应精确区分普通命中、激活命中与多字节 UTF-8 边界。
+/// The inline paragraph slicing function should accurately distinguish between normal hits, activated hits, and multi-byte UTF-8 boundaries.
 #[test]
 fn mixed_inline_find_highlight_splits_normal_and_active_matches_with_utf8() {
     let text = "Gmark 支持 x2 与 H2O 以及 Gmark 渲染";
@@ -77,7 +77,7 @@ fn mixed_inline_find_highlight_splits_normal_and_active_matches_with_utf8() {
     assert_eq!(pieces[2].highlight, MixedInlineFindHighlight::Match);
     assert_eq!(pieces[3].highlight, MixedInlineFindHighlight::None);
 
-    // 子片段带非零 base_offset 时亦应准确映射。
+    // The sub-segments should also be accurately mapped when the base_offset is non-zero.
     let suffix_offset = text.find("以及").expect("suffix anchor");
     let suffix_pieces =
         split_inline_text_for_find_matches(&text[suffix_offset..], suffix_offset, &matches);
@@ -87,7 +87,7 @@ fn mixed_inline_find_highlight_splits_normal_and_active_matches_with_utf8() {
             .any(|p| p.text == "Gmark" && p.highlight == MixedInlineFindHighlight::Match)
     );
 
-    // 行内公式区间命中判定。
+    // Inline formula interval hit determination.
     assert_eq!(
         inline_range_find_highlight(&(0..5), &matches),
         MixedInlineFindHighlight::ActiveMatch
@@ -102,8 +102,10 @@ fn mixed_inline_find_highlight_splits_normal_and_active_matches_with_utf8() {
     );
 }
 
-/// 真实 `MarkdownView` 在含上标/下标/公式的段落上搜索 `Gmark` 并步进到第 3 处激活命中时，
-/// 对应混合视觉块必须获得激活 `find_match_ranges` 且未聚焦渲染不丢失高亮。
+/// When searching for `Gmark` in paragraphs containing superscripts/subscriptions/formulas, and
+/// stepping to position 3 to activate the matching visual block, the corresponding mixed visual
+/// block must be activated. If the rendering is not focused, the highlighted state will not be
+/// lost.
 #[gpui::test]
 fn mixed_inline_paragraph_find_active_match_highlights_in_live_view(cx: &mut TestAppContext) {
     let dir = TempDir::new().expect("tempdir");
@@ -136,7 +138,7 @@ fn mixed_inline_paragraph_find_active_match_highlights_in_live_view(cx: &mut Tes
         })
     });
 
-    // 打开查找栏输入 `Gmark`，在 GPUI 刷新事件后再步进两次到第 3 处（位于含 x^2^ / H~2~O / $E=mc^2$ 的混排段落）。
+    // Open the search bar and enter `Gmark`. After refreshing the GPUI, move two steps further to position yourself at step 3 (the paragraph containing the mixed text elements like x^2^, H~2~O, and $E=mc^2$).
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.dispatch_document_command(DocumentCommand::Find, window, cx);
@@ -180,7 +182,7 @@ fn mixed_inline_paragraph_find_active_match_highlights_in_live_view(cx: &mut Tes
     });
 }
 
-/// 统一 `SourceSurfaceView` 在长行下支持横向滚动偏移与非负钳制。
+/// The unified `SourceSurfaceView` supports horizontal scrolling offset and non-negative clamping under long lines.
 #[gpui::test]
 fn source_horizontal_scroll_clamps_on_shared_source_surface(cx: &mut TestAppContext) {
     let dir = TempDir::new().expect("tempdir");
@@ -239,7 +241,7 @@ fn source_horizontal_scroll_clamps_on_shared_source_surface(cx: &mut TestAppCont
     });
 }
 
-/// 双窗格共享同一 Markdown 文档时，右侧状态栏贡献不得重复输出英文 `Shared (2)`。
+/// When two panes share the same Markdown document, the contribution in the right status bar cannot be repeated, including the English character `Shared (2)`.
 #[gpui::test]
 fn status_bar_contribution_does_not_duplicate_shared_segment(cx: &mut TestAppContext) {
     let dir = TempDir::new().expect("tempdir");
@@ -288,7 +290,7 @@ fn status_bar_contribution_does_not_duplicate_shared_segment(cx: &mut TestAppCon
     });
 }
 
-/// 中英文双语本地化零泄漏检查（含查找栏、折叠按钮、表格轴菜单与编码横幅）。
+/// Localized zero-leakage inspection in both Chinese and English (including search bar, fold button, table axis menu, and code banner).
 #[test]
 fn localization_strings_have_zero_cross_language_leaks() {
     let zh = markdown_strings_for_locale("zh-CN");
@@ -314,7 +316,7 @@ fn localization_strings_have_zero_cross_language_leaks() {
     assert!(en.invalid_regex_prefix.contains("Invalid regex"));
     assert!(en.encoding_conversion_title.contains("UTF-8"));
 
-    // 中文表格行/列轴菜单覆盖全部 11 项核心操作且无英文泄漏。
+    // The menu for the table row/column axes overwrites all 11 core operations, with no English terms being leaked.
     let OverlayRequest::OpenContextMenu {
         title: row_title,
         items: row_items,
@@ -364,7 +366,7 @@ fn localization_strings_have_zero_cross_language_leaks() {
     assert_eq!(col_items.len(), 13);
 }
 
-/// 切换 `Source` ↔ `Split` 时 `width_probe` 刷新视口宽度并触发重绘，且非法正则报错在中文下无英文泄漏。
+/// When switching between `Source` and `Split`, `width_probe` repaints the viewport width, and an illegal regular expression error occurs. There is no English message for this error in Chinese.
 #[gpui::test]
 fn source_split_switch_refreshes_scrollbar_and_localizes_regex_error(cx: &mut TestAppContext) {
     let dir = TempDir::new().expect("tempdir");
@@ -394,7 +396,7 @@ fn source_split_switch_refreshes_scrollbar_and_localizes_regex_error(cx: &mut Te
         })
     });
 
-    // 先在 Source 模式绘制一帧，再切入 Split（经 SplitViewHost 渲染）验证统一源码核测量与比例同步。
+    // First, render a frame in the Source mode, then switch to Split mode (rendered by SplitViewHost) to verify that the source code kernel measurement and proportions are synchronized.
     vcx.update(|window, cx| {
         md_view.update(cx, |view, cx| {
             view.set_view_mode(MarkdownViewMode::Source, cx);
@@ -433,7 +435,7 @@ fn source_split_switch_refreshes_scrollbar_and_localizes_regex_error(cx: &mut Te
         );
     });
 
-    // 验证中文模式下非法正则表达式错误文案走本地化前缀而非英文 "Invalid regex"。
+    // The error message for illegal regular expressions in Chinese mode should include a localized prefix, rather than the plain "Invalid regex" in English.
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.dispatch_document_command(DocumentCommand::Find, window, cx);

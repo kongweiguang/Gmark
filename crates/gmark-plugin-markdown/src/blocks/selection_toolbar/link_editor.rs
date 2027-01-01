@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 选中浮动工具栏的链接 URL 输入控制器，复用共享单行控件 [`gmark_ui::TextInput`]。
+//! Select the link URL of the floating toolbar and enter it into the controller to reuse the shared single-line control [`gmark_ui::TextInput`].
 
 use gmark_ui::theme::{Theme, workbench::SurfaceKind};
 use gmark_ui::visual_preferences::VisualPreferencesManager;
@@ -9,7 +9,7 @@ use gpui::prelude::FluentBuilder;
 
 use super::*;
 
-/// 渲染行内链接 URL 浮层所需的布局与主题上下文。
+/// Render the layout and theme context required for the overlay that displays the inline link URL.
 pub(super) struct LinkEditorRenderSpec<'a> {
     pub(super) theme: &'a Theme,
     pub(super) position: ToolbarPosition,
@@ -21,12 +21,12 @@ pub(super) struct LinkEditorRenderSpec<'a> {
 }
 
 impl Block {
-    /// 返回当前打开的选中浮动栏链接 URL 输入控件（若存在）。
+    /// Returns the URL of the currently selected floating toolbar that is enabled. This function works only if such a toolbar exists.
     pub fn selection_toolbar_link_input(&self) -> Option<&Entity<TextInput>> {
         self.selection_toolbar_link_input.as_ref()
     }
 
-    /// Preview 不能创建可写浮层；预先缓存输入焦点，避免提交回调重入借用输入实体。
+    /// The preview cannot create a writable overlay; pre-cache the input focus to prevent reentrancy of the callback when submitting the borrowed input entity.
     pub fn open_selection_link_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_read_only() {
             self.clear_selection_link_editor_state();
@@ -81,7 +81,7 @@ impl Block {
         cx.notify();
     }
 
-    /// 提交当前链接输入框的值，或在 `remove == true` 时清除选区内的链接。
+    /// Submit the value of the current link input box, or clear the links within the selection when `remove == true` is triggered.
     pub fn commit_selection_link_editor(
         &mut self,
         remove: bool,
@@ -99,7 +99,7 @@ impl Block {
         self.commit_selection_link_destination(destination, window, cx);
     }
 
-    /// 提交链接目标只改变链接属性并保留选区；只读视图丢弃迟到提交且不改变焦点。
+    /// The submitted link target only changes the link properties while retaining the selection; the read-only view discards late submissions without changing the focus.
     fn commit_selection_link_destination(
         &mut self,
         destination: Option<String>,
@@ -135,7 +135,7 @@ impl Block {
         self.close_selection_link_editor(window, cx);
     }
 
-    /// 拒绝或迟到动作只清理浮层，不接管用户已转移的焦点。
+    /// The reject or late action only clears the overlay, without taking over the focus that has already been transferred to the user.
     fn clear_selection_link_editor_state(&mut self) {
         self.selection_toolbar_link_input = None;
         self.selection_toolbar_link_focus = None;
@@ -143,7 +143,7 @@ impl Block {
         self.selection_toolbar_link_had_target = false;
     }
 
-    /// 只按缓存句柄归还原输入的焦点，既避免实体重入，也防止迟到取消抢走查找框。
+    /// Only the cache handle is used to restore the input focus, which avoids real-time reentrancy and prevents late cancels from taking away the search box.
     fn close_selection_link_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let return_focus = self
             .selection_toolbar_link_focus
@@ -156,7 +156,7 @@ impl Block {
         cx.notify();
     }
 
-    /// 渲染挂接在浮动格式栏旁边的行内链接 URL 编辑浮层。
+    /// The render is connected to the inline link URL next to the floating format bar, allowing you to edit the overlay.
     pub(super) fn render_selection_link_editor(
         &self,
         spec: LinkEditorRenderSpec<'_>,

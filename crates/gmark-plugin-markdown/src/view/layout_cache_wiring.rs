@@ -1,14 +1,18 @@
 // @author kongweiguang
 
-//! `MarkdownView` 与排版缓存的实际接线：帧级几何输入、稳定块签名、局部失效、
-//! 视口优先刷新计划与 `DocumentMutationMap` 源码范围失效。
+//! Actual wiring between `MarkdownView` and the typesetting cache: frame-level geometry inputs, stable block signatures, partial invalidation,
+//! viewport-first refresh planning, and `DocumentMutationMap` source-range invalidation.
 //!
-//! 设计取舍：本模块只保存轻量签名与离屏队列，不持有正文或 GPUI 元素；真实排版
-//! 结果位于 `TextLayoutCacheStore`，由 `BlockTextElement` 消费。渲染入口以真实
-//! `ListState` 视口稳定块 ID 调用 `sync_layout_cache_frame_with_viewport`，再用
-//! `take_deferred_layout_blocks` 分帧物化离屏块，使宽度/字体/缩放变化先完成视口，
-//! 再按预算处理离屏内容；稳定 ID 为 `BlockRecord.id.as_u128()`，与 H 行计划的
-//! `record_id` 同源。`ListState`、行高与视口判断仍由 H 独占，J 不复制行状态。
+//! Design trade-off: This module only retains lightweight signatures and off-screen queues, without
+//! storing any body text or GPUI elements. The actual typesetting operations occur in
+//! `TextLayoutCacheStore`, and are processed by `BlockTextElement`. The render process calls
+//! `sync_layout_cache_frame_with_viewport`, using the stable block IDs of the real `ListState`
+//! viewport. Then, `take_deferred_layout_blocks` is used to render off-screen blocks in batch mode.
+//! Width/font/zoom adjustments are performed first, and off-screen content is processed afterward
+//! within the budget. The stable IDs are `BlockRecord.id.as_u128()`, which share the same source as
+//! the H row plan `record_id`. `ListState`, row heights, and viewport decisions are exclusively
+//! handled by H; J does not copy any row states. `record_id` shares the same source as `ListState`,
+//! row height, and viewport judgments.
 
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
@@ -40,7 +44,7 @@ struct BlockSignature {
     view: LayoutView,
 }
 
-/// 每个 `MarkdownView` 独立的轻量排版缓存状态；只记录签名与代次队列，不复制正文。
+/// Lightweight typesetting cache state independent per `MarkdownView`; only records signatures and generation queues, copying no body text.
 #[derive(Default)]
 pub(crate) struct ViewLayoutCacheState {
     inputs: Option<LayoutFrameInputs>,
@@ -50,7 +54,7 @@ pub(crate) struct ViewLayoutCacheState {
 }
 
 impl ViewLayoutCacheState {
-    /// 写入并返回块上一帧的资源/视图签名，供本帧判断是否只失效该块。
+    /// Write and return the block resource/view signature of the previous frame, used to decide whether only this block is invalidated this frame.
     fn remember_signature(
         &mut self,
         block_id: BlockLayoutId,
@@ -59,7 +63,7 @@ impl ViewLayoutCacheState {
         self.signatures.insert(block_id, signature)
     }
 
-    /// 文档块数量长期变化时清理已经离开树的旧签名，避免映射无界增长。
+    /// When document block counts change over time, clean up signatures of blocks that left the tree, avoiding unbounded map growth.
     fn prune_signatures_if_sparse(&mut self, seen: &[BlockLayoutId]) {
         if self.signatures.len() <= seen.len().saturating_mul(4).saturating_add(256) {
             return;
@@ -70,7 +74,7 @@ impl ViewLayoutCacheState {
     }
 }
 
-/// 把窗格模式映射为缓存视图维度；Split 不与 Preview 共用键，避免右侧复用错误几何。
+/// Map pane modes to cache view dimensions; Split does not share keys with Preview, avoiding wrong geometry reuse on the right column.
 pub(super) fn layout_view_for_mode(mode: MarkdownViewMode) -> LayoutView {
     match mode {
         MarkdownViewMode::Live => LayoutView::Live,
@@ -80,7 +84,7 @@ pub(super) fn layout_view_for_mode(mode: MarkdownViewMode) -> LayoutView {
     }
 }
 
-/// 统一 f32 位模式，消除 -0.0 造成的伪几何变化。
+/// Normalize f32 bit patterns, eliminating spurious geometry changes caused by -0.0.
 fn hash_f32(hasher: &mut DefaultHasher, value: f32) {
     if value == 0.0 {
         0_f32.to_bits().hash(hasher);
@@ -89,7 +93,7 @@ fn hash_f32(hasher: &mut DefaultHasher, value: f32) {
     }
 }
 
-/// 只哈希影响几何的排版/主题令牌；颜色字段刻意排除，使纯配色切换不触发全量重排。
+/// Hash only layout/theme tokens affecting geometry; color fields are deliberately excluded, so pure palette switches never trigger full re-layout.
 fn layout_geometry_tokens(theme: &Theme) -> u64 {
     let mut hasher = DefaultHasher::new();
     let typo = &theme.markdown_style.typography;
@@ -189,7 +193,7 @@ fn layout_geometry_tokens(theme: &Theme) -> u64 {
     hasher.finish()
 }
 
-/// 帧级字体度量指纹的纯哈希核心：同时哈希主字体族与回退链，使仅变更回退字体时也触发缓存失效。
+/// Pure hash core of the frame-level font metrics fingerprint: hashes both the primary font family and the fallback chain, so fallback-font-only changes also trigger cache invalidation.
 fn frame_font_metrics_hash(
     theme: &Theme,
     editor_font: &ResolvedGpuiFont,
@@ -209,7 +213,7 @@ fn frame_font_metrics_hash(
     hasher.finish()
 }
 
-/// 帧级字体度量指纹：字体族、回退链、实际文本样式、rem 与 DPI 缩放；颜色不参与。
+/// Frame-level font metrics fingerprint: font family, fallback chain, actual text style, rem, and DPI scaling; colors do not participate.
 fn frame_font_metrics(theme: &Theme, editor_font: &ResolvedGpuiFont, window: &Window) -> u64 {
     frame_font_metrics_hash(
         theme,
@@ -220,12 +224,12 @@ fn frame_font_metrics(theme: &Theme, editor_font: &ResolvedGpuiFont, window: &Wi
     )
 }
 
-/// 用块最近真实 bounds 与滚动容器求纵向交集，作为 H 未提供视口提示时的回退。
+/// Compute vertical intersection using the block most recent real bounds and the scroll container, as fallback when H provides no viewport hint.
 fn block_intersects_viewport(bounds: Bounds<Pixels>, viewport: Bounds<Pixels>) -> bool {
     bounds.bottom() >= viewport.top() && bounds.top() <= viewport.bottom()
 }
 
-/// 解析当前编辑器字体族与回退链（用户设置优先，其次主题正文字体），与渲染入口保持一致。
+/// Resolve the current editor font family and fallback chain (user settings first, then theme body font), consistent with the render entry.
 pub(super) fn editor_font_spec_for_view(theme: &Theme, cx: &App) -> ResolvedGpuiFont {
     let raw = crate::settings::MarkdownEditorSettings::raw_editor_font_family(cx);
     if !raw.trim().is_empty() {
@@ -244,7 +248,7 @@ pub(super) fn editor_font_spec_for_view(theme: &Theme, cx: &App) -> ResolvedGpui
     )
 }
 
-/// 单帧块资源/视图采样；不持有块实体或正文，失效后再由 text element 重读。
+/// Single-frame block resource/view sampling; holds no block entities or body text, re-read by the text element after invalidation.
 struct BlockFrameSnapshot {
     id: BlockLayoutId,
     resource: u64,
@@ -252,8 +256,8 @@ struct BlockFrameSnapshot {
 }
 
 impl MarkdownView {
-    /// H 虚拟行计划入口：`viewport_hint` 传入实际物化/可见的稳定块身份，
-    /// 其余块进入离屏队列；两者共用同一缓存键与预算，避免 H/J 各建一套状态。
+    /// H virtual row plan entry: `viewport_hint` passes the stable block identities actually materialized/visible,
+    /// and remaining blocks enter the off-screen queue; both share the same cache keys and budget, avoiding H/J each maintaining a separate state.
     pub(super) fn sync_layout_cache_frame_with_viewport(
         &mut self,
         visible_blocks: &[VisibleBlock],
@@ -364,22 +368,22 @@ impl MarkdownView {
                     &viewport_ids,
                     active_layout_id,
                 );
-                // 整体几何变化不做全树扫描：旧缓存先按代次置旧，视口/活动块立即失效，
-                // 已缓存块的旧代次条目进入分帧清理队列；其余离屏块访问时按新几何键自然未命中。
+                // Overall geometry changes do no full-tree scan: old cache entries are first marked stale by generation, viewport/active blocks are invalidated immediately,
+                // old-generation entries of cached blocks enter the frame-batch cleanup queue; remaining off-screen blocks naturally miss when accessed under the new geometry key.
                 plan.deferred = stale_blocks;
                 TextLayoutCacheStore::invalidate_blocks(&plan.immediate, cx);
                 record_layout_refresh_plan(&plan, cx);
                 self.layout_cache_state.queue.install(&plan);
                 self.layout_cache_state.inputs = Some(frame_inputs);
-                // 字体、字号、缩放或列宽变化会改变行高，同步触发比例锚点全量重测避免裁切或留白。
+                // Font, font size, zoom, or column width changes alter row heights, synchronously triggering full re-measurement of proportional anchors to avoid clipping or blank space.
                 self.rendered_virtual.remeasure_all();
             }
         } else {
             self.layout_cache_state.inputs = Some(frame_inputs);
         }
 
-        // 失效完成后再登记本帧视图/资源引用，确保被本次刷新失效的目标仍能被
-        // 资源完成回调按引用者定位；文字元素会紧随本函数完成实际排版。
+        // Register this frame view/resource references only after invalidation completes, ensuring targets invalidated by this refresh can still be
+        // located by reference holders in resource completion callbacks; text elements perform actual typesetting right after this function.
         TextLayoutCacheStore::register_frame_blocks(
             snapshots
                 .iter()
@@ -388,8 +392,8 @@ impl MarkdownView {
         );
     }
 
-    /// 资源尺寸/语言等影响几何的目标级失效：只删除该稳定块的排版缓存并清理签名，
-    /// 供 K 完成/失败/淘汰回写后立即触发 J 重排，而不失效无关块。
+    /// Target-level invalidation of resource dimensions/language affecting geometry: only deletes typesetting cache entries of that stable block and clears signatures,
+    /// triggering J re-layout immediately after K completion/failure/eviction writes back, without invalidating unrelated blocks.
     pub(super) fn invalidate_layout_block_entity(
         &mut self,
         entity_id: gpui::EntityId,
@@ -403,7 +407,7 @@ impl MarkdownView {
         self.layout_cache_state.signatures.remove(&block_id);
     }
 
-    /// 供 H 分帧处理离屏旧代次排版键：每帧最多取出一批，避免宽度/缩放变化扫描/重排全文。
+    /// For H processing off-screen stale-generation layout keys in frame batches: at most one batch per frame, avoiding full-document scan/re-layout on width/zoom changes.
     pub fn take_deferred_layout_blocks(
         &mut self,
         max_blocks: usize,
@@ -411,14 +415,14 @@ impl MarkdownView {
     ) -> Vec<BlockLayoutId> {
         let batch = self.layout_cache_state.queue.take_batch(max_blocks);
         if !batch.is_empty() {
-            // 只清理旧代次条目；若该块已在新代次重排，不得误删新条目。
+            // Only clean old-generation entries; if the block already re-laid out in the new generation, new entries must not be mistakenly deleted.
             let _ = prune_stale_layout_blocks(&batch, cx);
             record_layout_deferred_processed(batch.len(), cx);
         }
         batch
     }
 
-    /// 当前共享文字排版缓存统计，供诊断与行为测试核对实际重测次数。
+    /// Current shared text layout cache statistics, for diagnostics and behavioral tests verifying actual re-measurement counts.
     #[must_use]
     pub fn layout_cache_stats(&self, cx: &App) -> LayoutCacheStats {
         text_layout_cache_stats(cx)
@@ -433,8 +437,8 @@ impl MarkdownView {
         set_text_layout_cache_budget(budget, cx);
     }
 
-    /// 资源调度在完成/失效指定资源时调用：只使引用该资源的块排版条目失效，
-    /// 图片/公式/图表更新不影响无关块。
+    /// Called by the resource scheduler when completing/invalidating a given resource: only invalidates layout entries of blocks referencing that resource,
+    /// so image/formula/diagram updates never affect unrelated blocks.
     pub fn invalidate_layout_resource(
         &mut self,
         resource_id: u64,
@@ -443,8 +447,8 @@ impl MarkdownView {
         TextLayoutCacheStore::invalidate_resource(resource_id, cx)
     }
 
-    /// 按 `DocumentMutationMap` 的编辑范围与块源码范围做局部失效；由共享事件进入，
-    /// 最终 2.1 集成可直接传入 `stable_block_identity.root_source_range`。
+    /// Partial invalidation by intersecting edit ranges of the `DocumentMutationMap` with block source ranges; entered via shared events,
+    /// and the final 2.1 integration can directly pass in `stable_block_identity.root_source_range`.
     pub(crate) fn invalidate_layout_cache_for_mutation(
         &mut self,
         mutation: &DocumentMutationMap,
@@ -470,9 +474,9 @@ impl MarkdownView {
         invalidated
     }
 
-    /// 共享文档事件入口：消费 `RevisionChanged` 携带的 `DocumentMutationMap`，
-    /// 只按当前已物化/活跃块的局部源码范围做精确失效：按视口涉及的根子树计算块范围，
-    /// 避免重建整棵树映射；离屏块缓存键使用内容指纹，变化后重新物化自然不命中旧键。
+    /// Shared document event entry: consumes the `DocumentMutationMap` carried by `RevisionChanged`,
+    /// performing precise invalidation only by local source ranges of currently materialized/active blocks: computes block ranges by the root subtrees the viewport involves,
+    /// avoiding rebuilding the whole-tree mapping; off-screen block cache keys use content fingerprints and naturally miss old keys when re-materialized after changes.
     pub(super) fn invalidate_layout_cache_for_shared_events(
         &mut self,
         events: &[DocumentEvent],
@@ -551,8 +555,8 @@ impl MarkdownView {
         if block_ranges.is_empty() {
             return;
         }
-        // 复用统一的 mutation 失效入口，保证共享事件与后续 2.1 身份范围接入
-        // 共享同一份源码区间交集判断与签名清理语义。
+        // Reuse the unified mutation invalidation entry, ensuring shared events and later 2.1 identity-range integration
+        // share the same source-range intersection judgment and signature cleanup semantics.
         for mutation in &mutations {
             let _ = self.invalidate_layout_cache_for_mutation(mutation, &block_ranges, cx);
         }

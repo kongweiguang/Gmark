@@ -3,7 +3,7 @@
 use super::*;
 
 impl MarkdownView {
-    /// 仅物化请求表体行区间的单元格；返回新创建单元格数，供渲染切片与表格导航共用。
+    /// Materialize cells only for the requested table body row range; returns the number of newly created cells, shared by render slicing and table navigation.
     pub(in super::super) fn ensure_virtual_table_rows_materialized(
         &mut self,
         table_block: &Entity<Block>,
@@ -95,7 +95,7 @@ impl MarkdownView {
         }
         if created_any > 0 {
             table_block.update(cx, |block, _cx| {
-                // 懒物化只补齐既有行的实体句柄，不改变 TableData 语义，不得清空列宽/表头缓存。
+                // Lazy materialization only fills in entity handles for existing rows without changing `TableData` semantics; it must not clear column-width/header caches.
                 block.sync_materialized_table_runtime(std::sync::Arc::new(runtime));
             });
             self.configure_virtual_roots_after_materialize(std::slice::from_ref(table_block), cx);
@@ -103,7 +103,7 @@ impl MarkdownView {
         created_any
     }
 
-    /// 退出虚拟模式执行复杂结构命令前，只需为已物化表格补齐缺失行；未加载根仍由投影后续按需物化。
+    /// Before executing complex structural commands when leaving virtual mode, only fill missing rows for already-materialized tables; unloaded roots are still materialized later on demand by the projection.
     pub(super) fn expand_all_virtual_table_runtimes(&mut self, cx: &mut Context<Self>) {
         let tables: Vec<Entity<Block>> = self
             .tree
@@ -125,7 +125,7 @@ impl MarkdownView {
         }
     }
 
-    /// 仅为本帧可见行计划里的表格切片物化单元格；巨型表格未显示行不创建实体/订阅。
+    /// Materialize cells only for table slices in the visible row plan of this frame; undisplayed rows of giant tables create no entities/subscriptions.
     pub(in super::super) fn ensure_visible_virtual_table_cells(&mut self, cx: &mut Context<Self>) {
         if !self.tree.is_virtual() {
             return;
@@ -223,7 +223,7 @@ impl MarkdownView {
         }
     }
 
-    /// 增量维护表格运行态：未变表保留全部单元格实体；变化表按位置复用可复用 cell 并重建绑定。
+    /// Incrementally maintain table runtime state: unchanged tables keep all their cell entities; changed tables reuse reusable cells by position and rebuild bindings.
     pub(super) fn reconcile_table_runtime(
         &mut self,
         table_block: &Entity<Block>,
@@ -315,7 +315,7 @@ impl MarkdownView {
         });
     }
 
-    // 原因：渲染或编辑回调分别借用输入和上下文，参数归入共享请求类型后移除。
+    // Reason: render or edit callbacks borrow inputs and context separately; parameters are removed once folded into the shared request type.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn reconcile_table_cell(
         &mut self,
@@ -357,7 +357,7 @@ impl MarkdownView {
         cell
     }
 
-    /// 投影安装完成后统一刷新源码表面、查找、恢复日志、无障碍与内容事件。
+    /// After projection installation completes, uniformly refresh the source surface, find, recovery log, accessibility, and content events.
     pub(in super::super) fn finish_projection_sync_ui(&mut self, cx: &mut Context<Self>) {
         let revision = self
             .prepared_projection
@@ -374,7 +374,7 @@ impl MarkdownView {
                     self.pending_focus_block = Some(block.entity_id());
                 }
             } else if target_revision > revision {
-                // 尚未追平目标修订，继续保留挂起意图等待后续批次。
+                // The target revision has not been caught up with yet; keep the pending intent and wait for subsequent batches.
                 self.pending_history_restore = Some((target_revision, restored_selection));
             }
         }
@@ -422,13 +422,13 @@ impl MarkdownView {
     }
 }
 
-/// 返回标题层级；投影安装据此区分标题纯文字变化与层级/类型结构变化，
-/// 前者只需迁移折叠键，后者才需要全量展示状态刷新。
+/// Return the heading level; projection installation uses it to distinguish heading plain-text changes from level/type structural changes,
+/// where the former only needs fold-key migration while the latter requires a full display-state refresh.
 pub(super) fn heading_level(kind: &BlockKind) -> Option<u8> {
     kind.heading_level()
 }
 
-/// 不物化根实体地计算区域到逻辑根序号的累计前缀索引，供源码行定位与虚拟安装共享。
+/// Compute the cumulative prefix index from regions to logical root ordinals without materializing root entities, shared by source-line positioning and virtual installation.
 pub(super) fn projection_entry_root_starts(projection: &PreparedProjection) -> Vec<usize> {
     let region_count = projection.region_count();
     let mut starts = vec![0usize; region_count.saturating_add(1)];

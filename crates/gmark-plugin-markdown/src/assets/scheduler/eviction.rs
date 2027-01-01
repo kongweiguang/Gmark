@@ -3,7 +3,7 @@
 use super::*;
 
 impl ResourceScheduler {
-    /// 取消排队中或运行中的请求；世代立即推进，迟到结果不能再写入。
+    /// Cancel requests that are currently in queue or being processed; the generation will proceed immediately, and late results cannot be written again.
     pub fn cancel_key(&mut self, key: &ResourceKey, now_ms: u64) -> bool {
         let Some(state) = self.entries.get(key).map(|entry| entry.state.clone()) else {
             return false;
@@ -38,7 +38,7 @@ impl ResourceScheduler {
         }
     }
 
-    /// 超时同时覆盖运行中与排队中的请求；结束后释放并发槽位并通知目标结束占位。
+    /// The timeout will overwrite both the requests that are currently running and those queued for processing. After the process is completed, the concurrency slots will be released, and the target will be notified to end the placeholder.
     pub fn expire_timeouts(&mut self, now_ms: u64) -> usize {
         let timeout = self.policy.task_timeout_ms;
         if timeout == 0 {
@@ -88,7 +88,7 @@ impl ResourceScheduler {
         count
     }
 
-    /// 静默撤销已由外部 payload 管理器淘汰的缓存键；不生成事件，因为同一帧会立即按原目标重排队。
+    /// Silently undo the cache keys that have been evicted by the external payload manager; no event is generated, as the same frame will be requeued immediately according to the original target.
     pub fn invalidate_cached_key(&mut self, key: &ResourceKey) -> bool {
         if self.entries.get(key).is_some_and(Entry::is_active) {
             return false;
@@ -98,7 +98,7 @@ impl ResourceScheduler {
         true
     }
 
-    /// 释放单个缓存键（如外部管理器淘汰、目标已删除）。
+    /// Release a single cache key (e.g., when the external manager is evicted or the target has been deleted).
     pub fn release_key(&mut self, key: &ResourceKey) -> bool {
         if !self.entries.contains_key(key) {
             return false;
@@ -113,10 +113,11 @@ impl ResourceScheduler {
         true
     }
 
-    /// 结束本帧并移除未再出现的离屏目标绑定，取消其孤立任务。
+    /// End this frame and remove any screen-independent targets that no longer appear, canceling their isolated tasks.
     ///
-    /// 返回被移除的目标列表，调用方据此把离屏块持有的 payload/占位状态清空，
-    /// 真正释放解码后的内存而不依赖虚拟化实体是否立即销毁。
+    /// The list of targets that have been removed is returned. The caller can then clear the
+    /// payload/placeholder status held by the off-screen block, effectively releasing the decoded
+    /// memory without relying on whether the virtualization entity is destroyed immediately.
     pub fn finish_frame(&mut self, now_ms: u64) -> Vec<ResourceTargetId> {
         let frame = self.frame_epoch;
         let removed_targets: Vec<ResourceTargetId> = self
@@ -164,7 +165,7 @@ impl ResourceScheduler {
         removed_targets
     }
 
-    /// 按离屏缓存预算与条目上限淘汰 LRU 项；视口内目标绑定优先保留。
+    /// Eliminate LRU items based on the cache budget and item limit; prioritize retaining items that are bound to the viewport.
     pub fn release_offscreen(&mut self, _now_ms: u64) -> usize {
         let mut evicted = 0usize;
         loop {
@@ -194,12 +195,12 @@ impl ResourceScheduler {
         evicted
     }
 
-    /// 取出并清空累计事件；视图只处理反向索引列出的目标。
+    /// Extract and clear the accumulated events; the view only processes the targets listed in the reverse index.
     pub fn drain_events(&mut self) -> Vec<ResourceEvent> {
         std::mem::take(&mut self.events)
     }
 
-    /// 清空全部状态（视图关闭时使用），不产生回写事件。
+    /// Clear all state information (used when the view is closed). No write operations are performed.
     pub fn clear(&mut self) {
         self.entries.clear();
         self.queued.clear();
@@ -325,7 +326,7 @@ impl ResourceScheduler {
         Ok(())
     }
 
-    /// 入队前执行队列上限：可视请求可替换最差的离屏排队项，但离屏请求不能挤掉可视项。
+    /// Queue capacity before joining the queue: The worst-case queuing items can be replaced based on actual requests, but non-visual requests cannot override visual items.
     pub(super) fn try_enqueue(
         &mut self,
         key: ResourceKey,
@@ -352,7 +353,7 @@ impl ResourceScheduler {
             };
             let worst_priority = self.queued[worst_index].priority();
             let worst_visible = self.queued[worst_index].visible_order.is_some();
-            // 只允许可视请求替换离屏排队项，避免不可见请求挤掉当前视口资源。
+            // Only visible requests are allowed to replace off-screen queued items, preventing invisible requests from occupying current viewport resources.
             if !worst_visible && new_priority < worst_priority {
                 let evicted = self.queued.remove(worst_index);
                 self.remove_queued_item(&evicted.key);
@@ -396,7 +397,7 @@ impl ResourceScheduler {
         Ok(())
     }
 
-    /// 重试只重新入队目标键；队列拒绝时完整恢复原失败/取消状态与 last-good。
+    /// Retries only re-enqueue the target key; when the queue rejects it, the original failure/cancel state and last-good will be restored.
     pub(super) fn requeue_key(
         &mut self,
         key: &ResourceKey,
@@ -413,7 +414,7 @@ impl ResourceScheduler {
         self.resident_bytes = self.resident_bytes.saturating_sub(previous_bytes);
         let result = self.try_enqueue(key.clone(), row, visible_order, now_ms, carry_bytes);
         if result.is_err() {
-            // 恢复原失败/取消条目，避免一次队列拒绝意外丢失原失败信息与 last-good。
+            // Restore the original failed entry/canceled entry to prevent accidental loss of original failure information and last-good from being lost due to a single queue rejection.
             let bytes = previous.as_ref().map(|entry| entry.bytes).unwrap_or(0);
             if let Some(previous) = previous {
                 self.entries.insert(key.clone(), previous);
@@ -426,7 +427,7 @@ impl ResourceScheduler {
         DemandOutcome::Queued { newly_queued: true }
     }
 
-    /// 在全局和单类并发上限内挑选优先级最高的排队项。
+    /// Select the queued item with the highest priority within the global and single-class concurrency limits.
     pub(super) fn pick_startable_queued_index(&self) -> Option<usize> {
         self.queued
             .iter()
@@ -443,7 +444,7 @@ impl ResourceScheduler {
         self.detach_binding(*target, now_ms);
     }
 
-    /// 目标改绑或离屏时移除反向索引；最后一个目标消失则取消孤立活动任务。
+    /// When the target is changed to a different binding or removed from the screen, the reverse index will be removed. Once the last target disappears, the isolated active tasks will be canceled.
     pub(super) fn detach_binding(&mut self, target: ResourceTargetId, now_ms: u64) {
         let Some(binding) = self.bindings.remove(&target) else {
             return;
@@ -498,7 +499,7 @@ impl ResourceScheduler {
         self.queued.retain(|item| &item.key != key);
     }
 
-    /// 选最久未用且当前无可见绑定的非活动条目；活动任务绝不在此处释放。
+    /// Select the most recently unused inactive items that currently have no active bindings. Active tasks will never be released here.
     pub(super) fn pick_evictable_candidate(
         &self,
         protected: Option<&ResourceKey>,
@@ -538,7 +539,7 @@ impl ResourceScheduler {
         })
     }
 
-    /// 完成新结果后严格执行总字节与条目上限，并保护刚完成的键至少可被当前帧读取。
+    /// After completing the new results, it is essential to strictly adhere to the total byte limit and entry count limits. Additionally, ensure that the just-generated data can be read in the current frame.
     pub(super) fn evict_to_limits(&mut self, protected: Option<&ResourceKey>) {
         while self.resident_bytes > self.policy.cache_budget_bytes {
             let Some(candidate) = self.pick_evictable_candidate(protected, false) else {
@@ -565,7 +566,7 @@ impl ResourceScheduler {
         self.remove_entry(key);
     }
 
-    /// 事件在状态变更瞬间快照反向索引目标，避免后续目标改绑让旧结果落到新槽位。
+    /// During the moment of state change, take a snapshot of the reverse index target. This prevents the old results from being assigned to new slots due to subsequent changes to the target.
     pub(super) fn push_event(
         &mut self,
         key: &ResourceKey,
@@ -585,7 +586,7 @@ impl ResourceScheduler {
         });
     }
 
-    /// 代次单调推进；取消/超时/重排都推进，使旧令牌永久失效。
+    /// Generationally monotonic advancement; cancel/timeout/reflow all lead to the permanent invalidation of old tokens.
     pub(super) fn next_generation_id(&mut self) -> u64 {
         self.next_generation = self.next_generation.wrapping_add(1).max(1);
         self.next_generation

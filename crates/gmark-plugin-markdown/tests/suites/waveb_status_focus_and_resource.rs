@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! Wave B Markdown 回归测试（第一组）：
-//! - Unicode/中文字符数精确统计与按 `document.revision()` 稳态缓存（零重复克隆）；
-//! - 选区字符数按字素簇计数（非 UTF-8 字节差）、Live 光标实时行列映射、Preview 隐藏行列；
-//! - `focus_mode` 淡化不透明度与 `typewriter_mode` 居中留白与滚动；
-//! - `InsertResource` 文件选择器（选中真实文件打开标题弹窗 / 取消零副作用）与死代码清理验收。
+//! Wave B Markdown regression tests (group 1):
+//! - precise Unicode/CJK character counting with steady-state caching keyed by `document.revision()` (zero repeated clones);
+//! - selection character counts by grapheme clusters (not UTF-8 byte differences), real-time Live cursor line/column mapping, Preview hiding line/column;
+//! - `focus_mode` dimming opacity and `typewriter_mode` centering padding and scrolling;
+//! - `InsertResource` file picker (selecting a real file opens the title dialog / cancel has zero side effects) and dead-code cleanup acceptance.
 
 use std::sync::Arc;
 
@@ -131,7 +131,7 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
     let expected_chars = count_characters(&initial);
     let (_dir, workbench, md_view, vcx) = open_markdown_in_workbench(&initial, cx);
 
-    // 1. 500 字中文稳态查询按 revision 缓存，绝不退化为 split_whitespace=1，且多次调用零重算。
+    // 1. A 500-character CJK steady-state query is cached by revision, never degenerating to split_whitespace=1, with zero recomputation across repeated calls.
     vcx.read(|cx| {
         let view = md_view.read(cx);
         let first = view.status_bar_contribution();
@@ -151,11 +151,11 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
         );
     });
 
-    // 2. Live 模式将活动块的光标与中文选区实时映射为文档 1-based 行列与字素字符数（非 UTF-8 字节差）。
+    // 2. Live mode maps the active block's cursor and CJK selection in real time into document 1-based line/column and grapheme character count (not UTF-8 byte difference).
     let second_block = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[1].entity.clone());
     vcx.update(|_window, cx| {
         second_block.update(cx, |blk, cx| {
-            // "你好" 占 6 字节，2 个汉字。
+            // The two Han characters occupy 6 bytes.
             blk.selected_range = 0..6;
             blk.selection_reversed = false;
             cx.emit(BlockEvent::SelectionChanged);
@@ -180,11 +180,11 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
         );
     });
 
-    // 2b. Live 在中文标题 `# 标题一` 内部移动光标：同步到共享选区的偏移必须落在合法 UTF-8 字符边界。
+    // 2b. Live moving the cursor inside the CJK heading: offsets synced to the shared selection must land on valid UTF-8 character boundaries.
     let heading_block = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[0].entity.clone());
     vcx.update(|_window, cx| {
         heading_block.update(cx, |blk, cx| {
-            blk.selected_range = 0..3; // "标"
+            blk.selected_range = 0..3; // at the first Han character
             blk.selection_reversed = false;
             cx.emit(BlockEvent::SelectionChanged);
         });
@@ -197,7 +197,7 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
         assert!(text.is_char_boundary(sel.end as usize));
     });
 
-    // 2c. 恢复第二块 2 字选区，准备验证切到 Source 时不会残留旧 Live 选区。
+    // 2c. Restore the second block's 2-character selection, preparing to verify no stale Live selection survives switching to Source.
     vcx.update(|_window, cx| {
         second_block.update(cx, |blk, cx| {
             blk.selected_range = 0..6;
@@ -206,7 +206,7 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
         });
     });
 
-    // 3. 切到 Source 模式：空选区必须返回 None（不得被旧 Live 的 Some(2) 遮蔽），选 3 个汉字返回 Some(3)。
+    // 3. Switch to Source mode: an empty selection must return None (must not be shadowed by the old Live Some(2)); selecting 3 Han characters returns Some(3).
     dispatch_handled(
         &workbench,
         DocumentCommand::SetViewMode("source".to_owned()),
@@ -229,7 +229,7 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
     });
     vcx.update(|_window, cx| {
         let doc = md_view.read(cx).document().clone();
-        // "# 标题一" 中 "标题一" 位于字节 2..11（9 字节，3 个汉字，与 Live 的 2 字不同）。
+        // In the CJK heading, the title characters occupy bytes 2..11 (9 bytes = 3 Han characters, unlike Live's 2 characters).
         doc.set_selection(SourceSelection::from_range(2..11, false))
             .expect("set source selection");
     });
@@ -240,7 +240,7 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
         assert_eq!(status.cursor_column, Some(6));
     });
 
-    // 3b. 切到 Split 模式并在右侧渲染区移动光标：状态栏行列与选区字符数必须实时刷新。
+    // 3b. Switch to Split mode and move the cursor in the right rendered area: the status bar line/column and selection character count must refresh in real time.
     dispatch_handled(
         &workbench,
         DocumentCommand::SetViewMode("split".to_owned()),
@@ -249,7 +249,7 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
     let split_second = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[1].entity.clone());
     vcx.update(|_window, cx| {
         split_second.update(cx, |blk, cx| {
-            blk.selected_range = 0..9; // "你好世"（3 汉字）
+            blk.selected_range = 0..9; // the first 3 Han characters
             blk.selection_reversed = false;
             cx.emit(BlockEvent::SelectionChanged);
         });
@@ -261,7 +261,7 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
         assert_eq!(status.selection_chars, Some(3));
     });
 
-    // 4. 切到 Preview 只读模式：隐藏无意义的 Ln/Col。
+    // 4. Switch to Preview read-only mode: hide the meaningless Ln/Col.
     dispatch_handled(
         &workbench,
         DocumentCommand::SetViewMode("preview".to_owned()),
@@ -273,7 +273,7 @@ fn status_bar_caches_chinese_char_count_tracks_live_cursor_and_hides_preview_cur
         assert_eq!(status.cursor_column, None);
     });
 
-    // 5. 文档修订号前进后，字符数缓存自动刷新一次。
+    // 5. After the document revision advances, the character count cache refreshes exactly once.
     vcx.update(|_window, cx| {
         let doc = md_view.read(cx).document().clone();
         let len = doc.len();
@@ -351,7 +351,7 @@ fn insert_resource_prompts_for_file_path_and_dead_toolbar_is_empty(cx: &mut Test
     let external_pdf = dir.path().join("architecture-spec.pdf");
     std::fs::write(&external_pdf, b"%PDF-1.4").expect("write pdf");
 
-    // 1. ShowDocumentOutline 交由壳层处理（冗余 toolbar_contribution 契约已全仓移除）。
+    // 1. ShowDocumentOutline is handled by the shell (the redundant toolbar_contribution contract has been removed repo-wide).
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             let _item = wb.focused_item().expect("focused item");
@@ -362,7 +362,7 @@ fn insert_resource_prompts_for_file_path_and_dead_toolbar_is_empty(cx: &mut Test
         });
     });
 
-    // 2. 用户取消文件选择器：绝不弹出资源标题弹窗，也不把当前 .md 塞进 pending_resource_path。
+    // 2. User cancels the file picker: the resource title dialog must never pop up, and the current .md must not be stuffed into pending_resource_path.
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             assert_eq!(
@@ -385,7 +385,7 @@ fn insert_resource_prompts_for_file_path_and_dead_toolbar_is_empty(cx: &mut Test
         );
     });
 
-    // 3. 用户选中真实目标文件：携带选中路径（而非 doc.md）打开资源标题编辑弹窗。
+    // 3. User selects a real target file: open the resource title editing dialog carrying the selected path (rather than doc.md).
     let selected = external_pdf.clone();
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
@@ -435,7 +435,7 @@ fn context_menu_handles_source_bold_split_rendered_and_raw_code_blocks(cx: &mut 
     let (_dir, workbench, md_view, vcx) =
         open_markdown_in_workbench("# Title\n\nHello world\n\n```rust\nlet x = 1;\n```", cx);
 
-    // 1. Source 模式右键“加粗”只包裹源码选区，不误改 Block 0。
+    // 1. Source-mode right-click "bold" wraps only the source selection and must not accidentally modify Block 0.
     dispatch_handled(
         &workbench,
         DocumentCommand::SetViewMode("source".to_owned()),
@@ -464,7 +464,7 @@ fn context_menu_handles_source_bold_split_rendered_and_raw_code_blocks(cx: &mut 
         );
     });
 
-    // 2. Split 右侧渲染区选中后 copy_markdown 保留加粗语法，代码块按原文切片无偏移错位。
+    // 2. After selecting in the Split right rendered area, copy_markdown preserves the bold syntax, and code blocks are sliced from the original text with no offset misalignment.
     dispatch_handled(
         &workbench,
         DocumentCommand::SetViewMode("split".to_owned()),

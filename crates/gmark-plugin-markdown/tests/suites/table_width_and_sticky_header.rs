@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! GitHub Issue #21 与 #22 端到端 GPUI 集成回归测试：
-//! - #21：宽 Markdown 表格在 Live / Preview / Split 下收缩适应内容列宽并自动折行，
-//!   连续长中文/长 URL/嵌套容器不越界裁切，缩放时重分配自动列宽且懒物化滚动零额外全表测量；
-//! - #22：长表格滚动时显示吸顶表头（Live / Preview / Split），支持冷跳转续段、末行推起、
-//!   横滚同步与多窗格隔离、点击吸顶表头回顶（Live 聚焦编辑、Preview 仅滚动）、
-//!   以及设置关闭/小表/超高表头抑制。
+//! End-to-end GPUI integration regression tests for GitHub Issues #21 and #22:
+//! - #21: wide Markdown tables shrink to fit the content column width and wrap automatically in Live / Preview / Split;
+//!   continuous long CJK text/long URLs/nested containers must not overflow or clip; resizing redistributes automatic column widths with zero extra full-table measurement during lazy-materialization scrolling;
+//! - #22: long tables show a sticky header while scrolling (Live / Preview / Split), supporting cold-jump continuation rows, last-row push-up,
+//!   horizontal-scroll sync and multi-pane isolation, clicking the sticky header to return to top (Live focuses editing, Preview only scrolls),
+//!   plus suppression when the setting is off, for small tables, or for extra-tall headers.
 
 use gmark_application::OpenEntryPoint;
 use gmark_document_core::FormatId;
@@ -29,7 +29,7 @@ use gpui::{
 };
 use tempfile::TempDir;
 
-/// 复用应用默认快捷键与主题全局，保证布局、测量与吸顶浮层走真实渲染路径。
+/// Reuses the application default key bindings and theme globals so layout, measurement, and the sticky overlay take the real rendering path.
 pub(crate) fn init_globals(cx: &mut App) {
     install_keybindings(cx, &Default::default());
     cx.set_global(ThemeManager::default());
@@ -101,7 +101,7 @@ pub(crate) fn first_table_entity(view: &MarkdownView, cx: &App) -> Entity<Block>
         .clone()
 }
 
-/// 返回视图中当前可见树上的所有表格实体。
+/// Returns all table entities on the currently visible tree of the view.
 pub(crate) fn table_entities(view: &MarkdownView, cx: &App) -> Vec<Entity<Block>> {
     view.tree()
         .visible_blocks()
@@ -111,7 +111,7 @@ pub(crate) fn table_entities(view: &MarkdownView, cx: &App) -> Vec<Entity<Block>
         .collect()
 }
 
-/// 让 GPUI 自然完成通知、预绘制与待处理布局任务，最多推进两帧。
+/// Lets GPUI naturally finish notifications, pre-draw, and pending layout tasks, advancing at most two frames.
 pub(crate) fn settle_view(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>) {
     vcx.update(|_window, cx| view.update(cx, |_, cx| cx.notify()));
     vcx.refresh().expect("refresh");
@@ -120,7 +120,7 @@ pub(crate) fn settle_view(vcx: &mut VisualTestContext, view: &Entity<MarkdownVie
     vcx.run_until_parked();
 }
 
-/// 通过公开列比例构造宽度签名，覆盖列比例变化时的十分之一像素量化契约。
+/// Constructs width signatures through public column ratios, covering the tenth-of-a-pixel quantization contract when column ratios change.
 pub(crate) fn visible_width_signature(layout: &TableColumnLayout, content_width: f32) -> u64 {
     let widths = layout
         .fractions()
@@ -130,7 +130,7 @@ pub(crate) fn visible_width_signature(layout: &TableColumnLayout, content_width:
     ResolvedTableLayout::compute_width_remeasure_key(content_width, &widths)
 }
 
-/// 发送真实 GPUI 滚轮输入，保持表格垂直与水平滚动走同一事件路径。
+/// Sends real GPUI wheel input, keeping table vertical and horizontal scrolling on the same event path.
 pub(crate) fn scroll_by(vcx: &mut VisualTestContext, x: f32, y: f32, delta_x: f32, delta_y: f32) {
     vcx.simulate_event(ScrollEvent {
         position: point(px(x), px(y)),
@@ -141,7 +141,7 @@ pub(crate) fn scroll_by(vcx: &mut VisualTestContext, x: f32, y: f32, delta_x: f3
     });
 }
 
-/// 生成列数固定的长表格，供虚拟切片和横向滚动回归复用。
+/// Generates a long table with a fixed column count, shared by virtual-slice and horizontal-scroll regressions.
 pub(crate) fn wide_long_table_doc(rows: usize, columns: usize) -> String {
     let header = (0..columns)
         .map(|column| format!(" C{column} |"))

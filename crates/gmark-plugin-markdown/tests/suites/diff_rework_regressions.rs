@@ -1,7 +1,8 @@
 // @author kongweiguang
 
-//! 3.3 返工回归：Markdown 合并规范化不破坏 BOM/行尾、绑定写盘后的冲突与恢复清理，
-//! 以及预览/编码锁定/活动 IME 的差异合并编辑门禁。
+//! 3.3 Retrospective Regression: Canonicalization of Markdown merges conflicts that arise after
+//! binding to disk, as well as clears up discrepancies between preview/encoding lock/unactivated
+//! IME settings. This process also involves merging edits related to gate operations.
 
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ use gmark_workbench::{DocumentEditBlock, DocumentOpenRequest, PaneItemHandle as 
 use gpui::{App, EntityInputHandler as _, TestAppContext};
 use tempfile::TempDir;
 
-/// 初始化 Markdown 插件测试所需主题、语言包、编辑器设置与渲染资源全局。
+/// Initialize the themes, language packs, editor settings, and rendering resources required for testing the Markdown plugin.
 fn init_test_globals(cx: &mut App) {
     cx.set_global(ThemeManager::default());
     cx.set_global(I18nManager::default());
@@ -33,7 +34,7 @@ fn init_test_globals(cx: &mut App) {
     cx.set_global(SharedMarkdownViewState::default());
 }
 
-/// 规范化后的 LF 合并编辑必须只改变化块，并在落盘时还原原始 BOM 与 CRLF 行尾。
+/// The canonical LF merge editing must only modify the change blocks, and the original BOM and CRLF line endings should be restored during persist to disk.
 #[gpui::test]
 fn normalized_crlf_bom_merge_preserves_original_file_format(cx: &mut TestAppContext) {
     cx.update(init_test_globals);
@@ -105,7 +106,7 @@ fn normalized_crlf_bom_merge_preserves_original_file_format(cx: &mut TestAppCont
     );
 }
 
-/// 绕过常规保存的绑定写盘完成后，后置钩子与 Saved 轮询必须清理冲突和恢复日志且不重复计数。
+/// After the conventional method of saving data is bypassed, the post-processing hooks and the "Saved" polling mechanism must be coordinated properly. Any conflicts or duplicate counts in the logs must be resolved accordingly.
 #[gpui::test]
 fn bound_save_completion_clears_conflict_and_recovery_journal(cx: &mut TestAppContext) {
     cx.update(init_test_globals);
@@ -198,7 +199,7 @@ fn bound_save_completion_clears_conflict_and_recovery_journal(cx: &mut TestAppCo
     });
 }
 
-/// 迟到的 Saved 只能清理其保存修订；保存后继续输入的新恢复日志不得被误删。
+/// Those late-saved revisions can only be cleared. Any newly saved logs that are entered after the save operation should not be accidentally deleted.
 #[gpui::test]
 fn late_saved_revision_preserves_newer_markdown_recovery_journal(cx: &mut TestAppContext) {
     cx.update(init_test_globals);
@@ -277,7 +278,7 @@ fn late_saved_revision_preserves_newer_markdown_recovery_journal(cx: &mut TestAp
     });
 }
 
-/// Markdown 插件必须精确报告预览只读、非 UTF-8 编码锁定与活动 IME 的差异合并门禁。
+/// The Markdown plugin must accurately report the differences between preview mode being read-only, non-UTF-8 encoding, locked state, and active IME.
 #[gpui::test]
 fn markdown_edit_block_reports_preview_encoding_and_active_ime(cx: &mut TestAppContext) {
     cx.update(init_test_globals);

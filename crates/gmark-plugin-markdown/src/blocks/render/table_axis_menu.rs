@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 表格行/列 `⋯` 外挂高阶操作浮层（插入、对齐勾选态、复制、清空、移动、删除行/列与删除整表）。
+//! Table row/column `⋯` Overlay advanced operations: insertion, alignment with checkboxes, copying, clearing, moving, deleting rows/columns, and deleting entire tables.
 
 use gmark_ui::theme::workbench::SurfaceKind;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

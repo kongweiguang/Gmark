@@ -1,26 +1,26 @@
 // @author kongweiguang
 
-//! 2.2 视口虚拟化行计划：把折叠过滤后的可见块拆成轻量、可定位、可增量重测的顶层行。
+//! 2.2 Viewport Virtualization Row Plan: Break the visible blocks filtered by fold into lightweight, locatable elements that can be retested incrementally.
 //!
-//! 设计约束：
-//! - 本模块不依赖 GPUI / 文档控制器，可独立用 rustc 单测固定分组、间距、切片与定位规则；
-//! - 行只保存稳定 Block 身份（`BlockRecord.id` 与 `EntityId`）和轻量元数据，不创建元素、不复制正文；
-//! - 巨型 Callout / 脚注分组按块数拆段，巨型表格按行、巨型代码块按硬行拆段，避免单行无限膨胀；
-//! - 段与段之间用 `GroupPart` 延续同一外壳，视觉上仍是一张表 / 一个高亮块，但每帧只布局视口附近段。
+//! Design constraints:
+//! - This module does not rely on GPUI or the documentation controller. It can be used independently, with rustc being used to perform unit tests to verify the correctness of layout rules such as spacing, slicing, and positioning.
+//! - The service only saves the stable Block identifier (`BlockRecord.id` and `EntityId`) and lightweight metadata. It does not create any new elements or copy the main content.
+//! - Footnote groups are divided into sections based on the number of blocks. Large tables are split into rows, and large code blocks are split into hard lines to prevent single lines from becoming too long.
+//! - The segments are connected by `GroupPart` to form the same outer shell. Visually, it still appears as a single table or highlighted block. However, only the segments near the viewport are laid out per frame.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-/// 单个分组行最多承载的块数；超过后按连续块切段，避免巨型 Callout / 脚注一次创建全部子元素。
+/// The maximum number of blocks that can be contained in a single group row. If exceeded, the content will be divided into continuous blocks to avoid creating large Callouts/footnotes that contain all sub-elements at once.
 pub(crate) const MAX_GROUP_BLOCKS_PER_ROW: usize = 24;
-/// 单个表格虚拟行最多承载的表体行数；表头只随首段渲染。
+/// The maximum number of table body rows that can be carried by a single virtual row in the table; the table header is rendered only when the first section is rendered.
 pub(crate) const MAX_TABLE_BODY_ROWS_PER_ROW: usize = 80;
-/// 单个代码虚拟行最多承载的硬行数；聚焦/组合输入的代码块保持完整实体不切片。
+/// The maximum number of hard lines that a single code block can contain; code blocks inputed in focus/combo mode are kept as complete entities without being sliced.
 pub(crate) const MAX_CODE_LINES_PER_ROW: usize = 120;
-/// 列表可见区外默认预加载的像素缓冲；按一屏左右保留有限缓冲区。
+/// Pixels that are pre-loaded outside the visible area of the list; a limited buffer area is reserved for each screen.
 pub(crate) const VIRTUAL_VIEWPORT_OVERDRAW_PX: f32 = 600.0;
 
-/// 稳定块身份：UUID 用于跨排版缓存、资源与阅读锚点；EntityId 用于当前 GPUI 实体定位。
+/// Stable block identity: UUID is used for cross-format cache, resources, and reading anchors; EntityId is used for locating the current GPUI entity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct RowBlockId {
     pub record_id: u128,
@@ -36,7 +36,7 @@ impl RowBlockId {
     }
 }
 
-/// 行计划需要的块种类摘要；只保留参与分组、间距与切片判断的信息。
+/// Summary of the types of blocks required for the layout planning process; only information related to grouping, spacing, and slicing decisions is retained.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RowBlockKind {
     Paragraph,
@@ -48,7 +48,7 @@ pub(crate) enum RowBlockKind {
     Other,
 }
 
-/// 单块参与行计划的最小元数据；由视图在块树顶层一次性读取，不触发正文复制。
+/// It represents the minimum amount of metadata required for a single participating row. This metadata is read once at the top level of the block tree by the view, without triggering any copy operations related to the actual data.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RowBlockMeta {
     pub id: RowBlockId,
@@ -63,7 +63,7 @@ pub(crate) struct RowBlockMeta {
     pub visible_quote_group_anchor: Option<u128>,
     pub table_body_rows: usize,
     pub code_line_count: usize,
-    /// 根块起始源码行（0-based）；投影重建更换随机 UUID 时用于按源码偏移映射滚动行。
+    /// The source line at the beginning of the root block (0-based); used to map scrolling lines based on the source offset when the projection reconstruction replaces the random UUID.
     pub source_line: u64,
 }
 
@@ -73,7 +73,7 @@ impl RowBlockMeta {
     }
 }
 
-/// 分组或切片在完整外壳中的位置，用于只对首尾段施加圆角、上下内边距与外边框。
+/// The position of each group or slice within the entire interface. This allows for rounded corners to be applied only to the beginning and end of each segment, along with proper vertical and horizontal margins.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum GroupPart {
     #[default]
@@ -105,7 +105,7 @@ impl GroupPart {
     }
 }
 
-/// 主题提供的块间距；纯逻辑测试可注入固定值，真实渲染时从 `Theme` 读取。
+/// The block spacing provided by the theme; fixed values can be injected during pure logical testing, while in real rendering, values are read from `Theme`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RowGapConfig {
     pub block_gap: f32,
@@ -113,8 +113,10 @@ pub(crate) struct RowGapConfig {
     pub callout_body_gap: f32,
 }
 
-/// 构建行计划时的只读选项；`focused_block` 决定空段落是否保留代理行。
-/// `expanded_code` 仅保留兼容字段：编辑态超长代码也按硬行切片，不再整块展开。
+/// The read-only options during the construction of the line plan; `focused_block` determines
+/// whether empty paragraphs retain the proxy lines. `expanded_code` only retains compatible fields:
+/// in the editing state, overly long codes are also sliced into hard segments, without being
+/// expanded as a whole.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RowPlanOptions {
     pub is_preview: bool,
@@ -122,9 +124,11 @@ pub(crate) struct RowPlanOptions {
     pub expanded_code: Option<RowBlockId>,
 }
 
-/// 分组内单个块的渲染条目；`top_gap` 已包含空段落代理合并后的真实间距。
-/// 巨型表格/代码即使嵌套在 Callout/脚注组内也通过 `slice` 拆为有界切片，
-/// 与顶层行共用同一 Block 实体和稳定身份，不退回一次性全量渲染。
+/// The render entry for a single block within a group; `top_gap` already includes the actual
+/// spacing after merging empty paragraph proxies. Even giant tables/code, when nested within
+/// Callout/footnote groups, are broken down into bounded slices using `slice`. They share the same
+/// Block entity and stable identity with the top-level rows, without returning to a full rendering
+/// at once.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RowBlockEntry {
     pub id: RowBlockId,
@@ -132,7 +136,7 @@ pub(crate) struct RowBlockEntry {
     pub slice: Option<RowBlockSlice>,
 }
 
-/// 分组内嵌套块的虚拟切片；首尾边界用于表头/外框与代码首尾段延续。
+/// Virtual slices within nested blocks within a group; the beginning and end boundaries are used to connect the table header/outer frame with the beginning and end of the code.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum RowBlockSlice {
     Table {
@@ -147,7 +151,7 @@ pub(crate) enum RowBlockSlice {
     },
 }
 
-/// Callout 分组内的子项：普通块或连续脚注子组。
+/// Sub-items within the Callout group: ordinary blocks or continuous footnote sub-groups.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum RowCalloutItem {
     Block(RowBlockEntry),
@@ -159,7 +163,7 @@ pub(crate) enum RowCalloutItem {
     },
 }
 
-/// 顶层虚拟行正文类型。
+/// Top-level virtual row text type.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum RowBody {
     Block {
@@ -192,7 +196,7 @@ pub(crate) enum RowBody {
 }
 
 impl RowBody {
-    /// 返回本行涉及的稳定块身份，供视图建立块到行的重测映射与保活判断。
+    /// Returns the stable block identities involved in this row, enabling views to establish re-mapping and preservation decisions between blocks and rows.
     pub(crate) fn block_ids(&self) -> Vec<RowBlockId> {
         let mut out = Vec::new();
         match self {
@@ -220,7 +224,7 @@ impl RowBody {
         out
     }
 
-    /// 单行是否包含当前活动块；用于分组外壳的专注模式透明度，不改变行结构。
+    /// It determines whether the single line includes the currently active block. This parameter is used to adjust the transparency of the focus mode for grouped shells, without affecting the structure of the lines themselves.
     pub(crate) fn contains_entity(&self, entity_id: Option<u64>) -> bool {
         let Some(entity_id) = entity_id else {
             return false;
@@ -242,7 +246,7 @@ impl RowBody {
     }
 }
 
-/// 行稳定身份；用于列表重建时按块身份映射旧滚动锚点，不依赖行序号。
+/// Stable row identity; used for mapping old scroll anchors by block identity during list reconstruction, without relying on row numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct RowIdentity {
     pub kind: u8,
@@ -258,17 +262,17 @@ impl RowIdentity {
     const CODE: u8 = 5;
 }
 
-/// 单条顶层虚拟行。
+/// A single virtual row at the top level.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct VirtualRow {
     pub identity: RowIdentity,
     pub top_gap: f32,
-    /// 行首内容对应的源码行；身份缺失时作为重映射回退键，不参与常规结构相等。
+    /// The source code line corresponding to the content at the beginning of the line; serves as a fallback key in case of identity loss, and does not participate in the regular structure comparison.
     pub source_line: u64,
     pub body: RowBody,
 }
 
-/// 轻量行计划输出；视图据此构建 `ListState` 只渲染视口附近的行。
+/// Lightweight row plan output; the view is constructed based on this method, and only the rows near the viewport are rendered.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct VirtualRowPlan {
     rows: Vec<VirtualRow>,
@@ -281,7 +285,7 @@ pub(crate) struct VirtualRowPlan {
     expanded_code: Option<RowBlockId>,
     focused_block: Option<RowBlockId>,
     is_preview: bool,
-    /// 表格/代码块总行数元数据；切片定位与焦点展开偏移换算需要总行数而不重新扫描正文。
+    /// Table/code block total number of rows metadata; the conversion between slice positioning and focus expansion offset requires the total number of rows, without re-scans of the main text.
     table_row_counts: HashMap<RowBlockId, usize>,
     code_line_counts: HashMap<RowBlockId, usize>,
 }
@@ -295,12 +299,12 @@ impl VirtualRowPlan {
         self.rows.len()
     }
 
-    /// 当前折叠后可见根块的稳定 UUID 列表（按文档顺序去重）；视口外也保留，供大纲与资源调度使用。
+    /// The list of stable UUIDs for the root blocks that are visible after folding (deduplicated by document order); also retained outside the viewport for use in outlining and resource scheduling.
     pub(crate) fn visible_root_ids(&self) -> &[u128] {
         &self.visible_root_ids
     }
 
-    /// 引用组首尾边界按当前折叠可见顺序计算；列表重建时一次性写入全局边界存储，避免每帧全树扫描。
+    /// The reference group's head and tail boundaries are calculated according to the visible order of the fold. When the list is reconstructed, the global boundary storage is written to once, avoiding full-tree scanning for each frame.
     pub(crate) fn quote_edges(&self) -> &HashMap<u128, (bool, bool)> {
         &self.quote_edges
     }
@@ -309,7 +313,7 @@ impl VirtualRowPlan {
         self.visible_block_count
     }
 
-    /// 返回某稳定块涉及的行索引；表格/代码/分组切段后可能对应多行。
+    /// Returns the row index of a specific stable block; multiple rows may correspond to a single table/code/group segment.
     pub(crate) fn row_indices_for_block(&self, id: RowBlockId) -> &[usize] {
         self.row_indices_by_block
             .get(&id)
@@ -332,15 +336,16 @@ impl VirtualRowPlan {
         self.row_indices_for_block(id).first().copied()
     }
 
-    /// 按稳定块 UUID 反查当前计划内的块身份；嵌套切片共享同一 record_id 时返回首个。
+    /// Retrieve the identity of a block based on its UUID. If multiple nested slices share the same record_id, the first one will be returned.
     pub(crate) fn block_id_for_record_id(&self, record_id: u128) -> Option<RowBlockId> {
         self.block_ids_by_record_id
             .get(&record_id)
             .and_then(|ids| ids.first().copied())
     }
 
-    /// 返回当前行计划中该块的标题身份；分组/切片行不单独承载标题时返回 None，
-    /// 让调用方把无法确认的标题事件保守视为需要重建行计划。
+    /// Returns the heading identity of the block in the current row plan. Returns None when the
+    /// grouped/sliced rows do not carry the heading separately, indicating that the caller should
+    /// assume that the unconfirmed heading events require reconfiguration of the row plan.
     pub(crate) fn block_is_heading(&self, id: RowBlockId) -> Option<bool> {
         self.row_indices_for_block(id)
             .iter()
@@ -353,7 +358,7 @@ impl VirtualRowPlan {
             })
     }
 
-    /// 定位代码块指定硬行（0-based）所在的虚拟行；展开的完整代码行与嵌套分组切片均支持。
+    /// Locate the specific hard-line position of the code block (starting from 0). The fully expanded code line and nested grouped slices are both supported.
     pub(crate) fn row_for_code_line(&self, id: RowBlockId, line_index: usize) -> Option<usize> {
         self.row_indices_for_block(id)
             .iter()
@@ -383,7 +388,7 @@ impl VirtualRowPlan {
             })
     }
 
-    /// 定位表格视觉行（0 为表头，1+ 为表体行）所在虚拟行，覆盖顶层/嵌套切片与完整表格行。
+    /// Locate the virtual row where the table visual rows (0 for table headers, 1+ for table body rows) are located. This row overwrites the top-level/nested slices and the complete table rows.
     pub(crate) fn row_for_table_row(&self, id: RowBlockId, visual_row: usize) -> Option<usize> {
         self.row_indices_for_block(id)
             .iter()
@@ -422,12 +427,12 @@ impl VirtualRowPlan {
             })
     }
 
-    /// 表格单元格视觉行定位，复用表格行切片匹配规则。
+    /// The visual row positioning of table cells is based on the reuse of table row slicing matching rules.
     pub(crate) fn row_for_table_cell(&self, table: RowBlockId, visual_row: usize) -> Option<usize> {
         self.row_for_table_row(table, visual_row)
     }
 
-    /// 表格单元格/聚焦实体可能不在当前行计划中（例如空白段落被省略）；按给定可见顺序回退到最近行。
+    /// The table cell/focused entity may not be in the current row plan (for example, a blank paragraph may be omitted); fallback to the nearest row according to the given visible order.
     pub(crate) fn locate_entity_row_with_order(
         &self,
         entity_id: u64,
@@ -450,7 +455,7 @@ impl VirtualRowPlan {
         None
     }
 
-    /// 行数与稳定身份完全一致时可复用 ListState 已测高度，只对变化块做局部重测。
+    /// When the number of rows matches the stable identity, the already tested height of ListState can be reused. Only the changed parts need to be re-tested.
     pub(crate) fn has_same_row_structure(&self, other: &Self) -> bool {
         self.rows.len() == other.rows.len()
             && self
@@ -460,7 +465,7 @@ impl VirtualRowPlan {
                 .all(|(left, right)| left.identity == right.identity)
     }
 
-    /// 首个滚动锚点所在行在计划变化后对应的新行索引；按稳定身份匹配，避免行号漂移。
+    /// The index of the new row corresponding to the first scroll anchor after the plan change; ensures stable identity matching to avoid row number drift.
     pub(crate) fn remap_row_index(&self, old_row: usize, new_plan: &Self) -> Option<usize> {
         let old_identity = self.rows.get(old_row)?.identity;
         new_plan
@@ -469,8 +474,10 @@ impl VirtualRowPlan {
             .position(|row| row.identity == old_identity)
     }
 
-    /// 行计划结构变化时换算滚动锚点：普通行保持原像素偏移；巨型代码切片展开/折叠时
-    /// 按切片行号与已测行高换算块内全局偏移并定位目标切片，避免焦点切换跳回块首。
+    /// When the row layout structure changes, convert the scroll anchor points: Keep the original
+    /// pixel offset for regular rows; when the giant code slices are expanded/folded, calculate the
+    /// global offset within the block based on the slice number and measured row height, and locate
+    /// the target slice to avoid jumping back to the beginning of the block when the focus changes.
     pub(crate) fn remap_scroll_offset(
         &self,
         old_row_index: usize,
@@ -550,14 +557,14 @@ impl VirtualRowPlan {
             };
             return Some((new_row_index, new_offset));
         }
-        // 源码偏移回退：随机块 UUID 在投影重建/重开变化时，用相同源码行/同行类型匹配目标行。
+        // Source code offset fallback: When the projection is recreated/restarted, the random block UUID is used to match the target row with the same source code line/line type.
         if let Some(row) = new_plan.rows.iter().position(|new_row| {
             new_row.source_line == old_row.source_line
                 && new_row.identity.kind == old_row.identity.kind
         }) {
             return Some((row, old_offset_in_item));
         }
-        // 展开的完整代码行折叠回切片：按完整行高估算当前全局行并落到对应切片。
+        // The fully expanded code line is folded back into the slice: The current global row is estimated based on the full row height and assigned to the corresponding slice.
         let total_lines = self.code_line_count(old_id)?;
         let content_height = old_row_height
             .map(|height| (height - old_top_gap - CODE_CHROME_ESTIMATE_PX).max(1.0))

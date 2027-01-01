@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 行内公式、脚注引用与行内链接解析。
+//! Inline formulas, footnote references, and inline link parsing.
 
 use super::*;
 
@@ -203,8 +203,9 @@ pub(super) fn parse_footnote_reference(
     Some(end_index + 1)
 }
 
-/// 解析行内图片语法（直链 `![alt](src)` 与参考式 `![alt][ref]` / `![ref]`），
-/// 复用 [`ImageSyntax`] 并将原始源码与结构化目标一并保存在 [`InlineImage`] 中。
+/// Parse the syntax of inline images (direct link `![alt](src)` and reference-based `![alt][ref]` /
+/// `![ref]`), reuse [`ImageSyntax`], and store both the original source code and the structured
+/// target in [`InlineImage`].
 pub(super) fn parse_inline_image(
     tokens: &[CharToken],
     index: usize,
@@ -297,7 +298,7 @@ pub(super) fn parse_inline_image(
         }
         _ => {
             let label = normalize_reference_label(&alt)?;
-            // 简写参考图片仅在存在同名引用定义时匹配，避免误伤普通文本里的 `![foo]`。
+            // The reference to the abbreviated reference image is only matched when there is a definition with the same name, to avoid accidentally affecting the `![foo]` in regular text.
             if !reference_definitions.contains_key(&label) {
                 return None;
             }
@@ -344,7 +345,7 @@ pub(super) fn parse_inline_image(
     Some(end_index + 1)
 }
 
-/// 从标签 token 构造保留逐字样式的临时树，避免规范化行内链接时丢失外层强调标记。
+/// Construct a temporary tree that retains the exact format of each word from the tag token, to avoid losing the outer emphasis marks when canonicalizing inline links.
 fn inline_label_tree_from_tokens(tokens: &[CharToken]) -> InlineTextTree {
     let mut fragments: Vec<InlineFragment> = Vec::new();
     for token in tokens {
@@ -415,7 +416,7 @@ pub(super) fn parse_inline_link(
         fragment.link = Some(link.clone());
         fragment.footnote = None;
         fragment.math = None;
-        // 保留标签内的 `fragment.image`，与外层 `link` 正交共存，零特判支持 `[![alt](img)](url)` 徽章链接。
+        // Keep `fragment.image` within the tag, allowing it to coexist with `link` from the outer layer. The zero tolerance policy also supports linking to `[![alt](img)](url)` badges.
         builder.normalized_len += fragment.text.len();
         if let Some(last) = builder.fragments.last_mut()
             && last.style == fragment.style

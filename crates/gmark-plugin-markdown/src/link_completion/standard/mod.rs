@@ -1,18 +1,18 @@
 // @author kongweiguang
 
-//! 标准 Markdown 链接补全独立模型。
+//! Standalone model for standard Markdown link completion.
 //!
-//! 本模块只承载纯触发、工作区/标题索引、排序、路径/锚点转义解析与确认回写计算，
-//! 不依赖 GPUI 视图或根入口接线；第二批接入时由视图复用同一模型，保证补全结果与
-//! 实际链接跳转的路径解码、锚点 `slugify` 与同名消歧规则一致，且确认前可复核触发文本。
+//! This module only carries pure triggering, workspace/heading indexing, ranking, path/anchor escape parsing,
+//! and confirm-writeback computation, independent of GPUI views or root wiring; when the view layer adopts it in
+//! the second batch it reuses the same model, so completion results stay consistent with the path decoding, anchor `slugify` and duplicate-name disambiguation rules of actual link navigation, and the trigger text can be re-verified before confirming.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-/// 单次标准链接补全最多返回的候选数，防止大工作区浮层无界增长。
+/// Maximum number of candidates returned per standard link completion, preventing unbounded popup growth in large workspaces.
 pub const MAX_STANDARD_LINK_RESULTS: usize = 50;
 
-/// 显式目标 Markdown 标题读取的硬上限（字节）；调用方可以传更小上限。
+/// Hard cap (bytes) for reading headings of an explicit target Markdown document; callers may pass a smaller cap.
 pub const MAX_TARGET_HEADING_BYTES: usize = 256 * 1024;
 
 mod heading;
@@ -38,45 +38,45 @@ pub use path::{
 pub use pinyin::{PinyinSearchKey, pinyin_search_keys};
 pub use trigger::{MAX_TRIGGER_LOOKBACK_BYTES, detect_standard_link_trigger};
 
-/// 标准 Markdown 链接补全的输入语义。
+/// Input semantics of standard Markdown link completion.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StandardLinkCompletionKind {
-    /// `[文字](`：工作区全部文件。
+    /// `[text](`: all files in the workspace.
     WorkspaceFile,
-    /// `![](`：图片与受支持图形资源。
+    /// `![](`: images and supported graphics resources.
     ImageResource,
-    /// `[文字](./` 或 `[文字](../`：当前/上级目录内文件，沿用工作区访问边界。
+    /// `[text](./` or `[text](../`: files in the current/parent directory, honoring workspace access boundaries.
     RelativePath,
-    /// `[文字](#`：当前文档标题。
+    /// `[text](#`: headings of the current document.
     CurrentDocumentHeading,
-    /// `[文字](guide.md#`：明确目标 Markdown 文档的标题。
+    /// `[text](guide.md#`: headings of an explicit target Markdown document.
     TargetDocumentHeading {
-        /// `#` 之前用户书写的原始目标路径，确认时保留其书写形式。
+        /// Raw target path before `#` as typed by the user; its written form is preserved on confirm.
         target: String,
     },
 }
 
-/// 光标前已检测到的标准 Markdown 链接触发器。
+/// A standard Markdown link trigger detected before the cursor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StandardLinkTrigger {
-    /// 从 `[` 或 `![` 到光标的完整语法前缀范围。
+    /// Full syntax-prefix range from `[` or `![` up to the cursor.
     pub syntax_range: Range<usize>,
-    /// `(` 之后到光标的完整目标范围。
+    /// Full target range from after `(` up to the cursor.
     pub destination_range: Range<usize>,
-    /// 选中候选后实际替换的范围：路径目标为整个 query，标题目标仅为 `#` 后的锚点 query。
+    /// Range actually replaced when a candidate is chosen: the whole query for path targets, only the anchor query after `#` for heading targets.
     pub replace_range: Range<usize>,
-    /// `[` 与 `]` 之间原始标签/alt 文本。
+    /// Raw label/alt text between `[` and `]`.
     pub label: String,
-    /// 待匹配查询；路径类为原始目标 query，标题类为 `#` 后原始锚点 query。
+    /// Query to match; the raw target query for path kinds, the raw anchor query after `#` for heading kinds.
     pub query: String,
-    /// 是否图片语法 `![...](`。
+    /// Whether this is image syntax `![...](`.
     pub is_image: bool,
-    /// 对应的补全类型。
+    /// The corresponding completion kind.
     pub kind: StandardLinkCompletionKind,
 }
 
 impl StandardLinkTrigger {
-    /// 复核文本与触发范围仍一致；直接复用有界触发器扫描，确保标签、目标、转义与类型都未变化。
+    /// Verifies that the text and trigger ranges still agree; reuses the bounded trigger scan directly to ensure label, target, escaping and kind are all unchanged.
     #[must_use]
     pub fn revalidate(&self, text: &str) -> bool {
         trigger::detect_standard_link_trigger(text, self.destination_range.end)
@@ -84,7 +84,7 @@ impl StandardLinkTrigger {
     }
 }
 
-/// 候选排序时复用的上下文；标题类复用当前文档或明确目标文档的标题索引快照。
+/// Context reused when ranking candidates; heading kinds reuse the heading index snapshot of the current document or the explicit target document.
 #[derive(Clone, Copy, Debug)]
 pub struct StandardLinkCompletionContext<'a> {
     pub current_file: &'a Path,
@@ -92,7 +92,7 @@ pub struct StandardLinkCompletionContext<'a> {
     pub target_headings: &'a [MarkdownHeading],
 }
 
-/// 标准链接候选类别，供后续浮层选择图标或交互分支。
+/// Standard link candidate category, for the popup to pick icons or interaction branches later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StandardLinkCandidateKind {
     File,
@@ -100,28 +100,28 @@ pub enum StandardLinkCandidateKind {
     Heading,
 }
 
-/// 单条标准链接补全候选。
+/// A single standard link completion candidate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StandardLinkCandidate {
     pub kind: StandardLinkCandidateKind,
-    /// 主展示文本：文件名去扩展名、目录文件名或标题可见文本。
+    /// Primary display text: file name without extension, directory file name, or visible heading text.
     pub title: String,
-    /// 重名消歧详情：文件的工作区相对路径，或标题的 `#anchor`。
+    /// Duplicate disambiguation detail: the workspace-relative path for files, or `#anchor` for headings.
     pub detail: Option<String>,
-    /// 是否应把详情并入展示标签以区分重名。
+    /// Whether the detail should be merged into the display label to distinguish duplicates.
     pub disambiguate: bool,
     pub path: Option<PathBuf>,
     pub relative_workspace_path: Option<String>,
     pub anchor: Option<String>,
     pub heading_level: Option<u8>,
-    /// 替换 `trigger.replace_range` 的目标片段（不含补全右括号）。
+    /// Target fragment replacing `trigger.replace_range` (excludes the completion closing parenthesis).
     pub insert_text: String,
-    /// 完整目标展示值（路径目标含路径；标题目标含 `#` 锚点或完整 `target#anchor`）。
+    /// Full target display value (path targets include the path; heading targets include the `#` anchor or full `target#anchor`).
     pub destination: String,
 }
 
 impl StandardLinkCandidate {
-    /// 返回浮层展示标签；仅在重名消歧时附带详情，避免普通文件名被路径噪声拉长。
+    /// Returns the popup display label; detail is appended only for duplicate disambiguation, avoiding path noise stretching ordinary file names.
     #[must_use]
     pub fn display_label(&self) -> String {
         match (self.disambiguate, self.detail.as_deref()) {

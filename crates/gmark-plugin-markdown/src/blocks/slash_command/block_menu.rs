@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 飞书风格独立块操作菜单（232px，2×6 块类型快转网格、分组动作、红底删除与二级插入面板）。
+//! Feishu style: independent block-based operation menu (232px in size, with 2×6 types of blocks available for quick adjustment. Includes grouping functions, red-background deletion options, and a secondary insertion panel.)
 
 use gmark_ui::i18n::I18nStrings;
 use gmark_ui::theme::Theme;
@@ -19,7 +19,7 @@ const BLOCK_MENU_WIDTH: f32 = 232.0;
 const BLOCK_MENU_ESTIMATED_HEIGHT: f32 = 340.0;
 const BLOCK_MENU_VIEWPORT_INSET: f32 = 8.0;
 
-/// 独立 `BlockActionMenu` 相对 `Block` 根 `.relative()` 的定位结果（与 `block-context-gutter` 同级，无双重偏移）。
+/// The positioning result of independent `BlockActionMenu` relative to `Block` root `.relative()` (at the same level as `block-context-gutter`, without double offset).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BlockActionMenuPlacement {
     pub open_right: bool,
@@ -30,7 +30,7 @@ pub struct BlockActionMenuPlacement {
     pub submenu_left: f32,
 }
 
-/// 按 `Block` 根窗口坐标、`capsule_left`/`capsule_top` 与视口尺寸计算主菜单与二级插入面板定位。
+/// Calculate the positioning of the main menu and secondary insert panels based on the root window coordinates of `Block`, and the viewport dimensions of `capsule_left`/`capsule_top`.
 pub fn compute_block_action_menu_placement(
     block_root_left_win: f32,
     block_root_top_win: f32,
@@ -53,7 +53,7 @@ pub fn compute_block_action_menu_placement(
         (viewport_w - BLOCK_MENU_WIDTH - BLOCK_MENU_VIEWPORT_INSET - block_root_left_win)
             .max(min_menu_left);
     let menu_left = raw_menu_left.clamp(min_menu_left, max_menu_left);
-    // 向右展开时菜单落在内容列上方，需下移至胶囊/首行下方（接近底边则翻至胶囊上方），避免遮挡标题正文。
+    // When expanded to the right, the menu appears above the content column. It needs to be moved down to below the capsule/first row (if it gets too close to the bottom edge, it should be moved above the capsule) to avoid covering the heading text.
     let below_top = if open_right {
         capsule_top + super::BLOCK_GUTTER_CAPSULE_HEIGHT + 8.0
     } else {
@@ -106,7 +106,7 @@ enum GridGlyph {
 }
 
 impl Block {
-    /// 渲染独立 `BlockActionMenu`（232px 宽，挂于 `Block` 根 `.relative()` 下与胶囊同级，锚定胶囊左右自动翻转）。
+    /// Render independently `BlockActionMenu` (232px wide, located under the `Block` root `.relative()`, at the same level as the capsule; automatically flips left and right when anchored to the capsule).
     pub fn render_block_action_menu(
         &self,
         placement: BlockActionMenuPlacement,

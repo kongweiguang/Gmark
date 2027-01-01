@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 块交互命令、IME 交互与对外事件契约。
+//! Block-based interaction commands, IME interactions, and external event contracts.
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -163,7 +163,7 @@ pub enum BlockImeInteraction {
 pub enum BlockEvent {
     /// Capture the current document state before an upcoming mutation.
     PrepareUndo { kind: UndoCaptureKind },
-    /// 表格单元格是独立投影；行操作前需保留权威源码，避免稳定视图序列化改写无关文本。
+    /// The table cells are independent projections; the authoritative source code must be retained before row operations, to prevent irrelevant text from being rewritten during the serialization of stable views.
     PrepareUndoFromSourceSnapshot {
         kind: UndoCaptureKind,
         markdown_selection: Range<usize>,
@@ -172,13 +172,13 @@ pub enum BlockEvent {
     /// The block's content or kind changed; the editor should mark the
     /// document dirty and optionally scroll to keep the block visible.
     Changed,
-    /// 仅布局度量变化（代码自动换行等），正文与语义未变；虚拟列表只重测本块所在行。
+    /// Only the layout changes (such as automatic line wrapping in the code), while the text and semantics remain unchanged. The virtual list only tests the lines where this block is located.
     LayoutChanged,
     /// Pointer or keyboard navigation changed the visible UTF-8 selection.
     /// Hosts with their own document model use this to translate the local
     /// block range into a stable source anchor without waiting for an edit.
     SelectionChanged,
-    /// 右键在真实命中的块/单元格上解析出 clean 文本偏移，交由视图保留或重定位选区并打开正文菜单。
+    /// Right-click on the block/table cell that was actually hit to extract the clean text offset. Then, let the view retain or reposition the selection, and open the main menu.
     RequestOpenEditorContextMenu {
         position: Point<Pixels>,
         clean_offset: usize,
@@ -189,11 +189,11 @@ pub enum BlockEvent {
     RequestClipboardFailure,
     /// A subfield paste was rejected before allocation because it exceeded the 64 MiB limit.
     RequestPasteTooLarge,
-    /// 平台终态只唤醒等待中的视图操作；预编辑和取消不得进入正文事务。
+    /// The platform only wakes up the view operations that are waiting for execution; pre-editing and canceling cannot enter the main transaction phase.
     ImeCompositionEnded { committed: bool },
     /// Lets a host pin the input target's source selection before any shared-view mutation arrives.
     ImeCompositionStarted,
-    /// 完成请求失败仍保留候选会话，宿主只展示状态并允许用户重试。
+    /// If the request fails to complete, the candidate sessions will still be retained. The host will only display the status and allow users to retry.
     ImeCompositionFinishFailed,
     /// The user pressed Enter; a new sibling should be created with the given
     /// trailing text. At block start the sibling is inserted before the intact
@@ -287,7 +287,7 @@ pub enum BlockEvent {
         preview_key: u64,
         rendered: crate::render::mermaid::MermaidSvgRender,
     },
-    /// 将当前主题下、与源码一致的 Mermaid SVG 交给编辑器执行保存对话框与原子写入。
+    /// Submit the Mermaid SVG file that matches the source code for the current theme to the editor for saving and atomic writing.
     RequestExportMermaidSvg(MermaidSvgExportRequest),
     /// Jump from a rendered footnote reference to the corresponding
     /// in-place footnote definition block.

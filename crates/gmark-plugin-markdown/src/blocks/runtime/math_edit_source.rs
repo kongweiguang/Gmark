@@ -159,7 +159,7 @@ impl Block {
         self.math_state_mut().source_marked_range = mark_inserted_text
             .then_some(range.start..range.start.saturating_add(sanitized.len()))
             .filter(|range| !range.is_empty());
-        // 若源码已修复闭合，自动恢复 2D 结构化会话；若暂未闭合则仅临时置空 2D 会话而不关闭面板。
+        // If the source code has been fixed and closed, the 2D structured session will be automatically restored. If it has not been closed yet, the 2D session will only be temporarily cleared without closing the panel.
         let updated_raw = self.current_math_raw();
         let revision = self.document_revision;
         if let Some(session) = self.math_state_mut().edit_session.as_mut() {
@@ -175,7 +175,7 @@ impl Block {
         true
     }
 
-    /// 公式 LaTeX 源码输入框鼠标按下：支持 Shift 扩选、双击按词选中与三击全选（RC4）。
+    /// When the mouse button is pressed on the LaTeX source code input box: Supports Shift-select, double-clicking to select items, and three-click selection (RC4).
     pub fn on_math_source_mouse_down(
         &mut self,
         event: &MouseDownEvent,

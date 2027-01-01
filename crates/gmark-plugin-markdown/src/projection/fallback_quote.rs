@@ -1,9 +1,11 @@
 // @author kongweiguang
 
-//! 复杂引用块与 Callout 区域的完整纯数据 [PreparedBlockNode] 构建器。
+//! A complete pure data builder for complex reference blocks and Callout areas: `[PreparedBlockNode]`.
 //!
-//! 解决后台快路径（`prepare_simple_quote_node`）遇到多段引用（`>` 空行分隔）、嵌套引用（`>>`）
-//! 或 Callout 内嵌列表/表格时返回 `None` 导致内容在投影层丢失的根因。
+//! The root cause of the issue is that the background fast path (`prepare_simple_quote_node`)
+//! returns `None` when encountering multiple references (`>`, separated by blank lines), nested
+//! references (`>>`), or Callout embedded lists/tables, resulting in the loss of content at the
+//! projection level.
 
 use super::PreparedBlockNode;
 use super::block_rules::*;
@@ -20,11 +22,14 @@ use crate::markdown::table::{
     collect_table_candidate_region, is_table_candidate_line, parse_table_region,
 };
 
-/// 完整解析一个引用或 Callout 区域（含多段 `>` 空行、嵌套 `>>`、内嵌列表/表格/代码/公式/HTML）。
+/// A complete analysis of a reference or Callout area (including multiple `>` blank lines, nested `>>`, embedded lists/tables/code/formulas/HTML).
 ///
-/// 与重构前权威 `collect_quote_block` 保持等价语义；仅当某行无法剥离引用前缀或子块回退为
-/// `RawMarkdown` 时退回整块 `RawMarkdown`，绝不返回空结果丢弃正文。
-/// 以文档绝对行偏移解析引用/Callout 区域，并为子块记录精确源码行范围。
+/// Maintain equivalent semantics with the authoritative `collect_quote_block` before refactoring.
+/// Only when a line cannot be separated from the reference prefix or the sub-block is returned to
+/// `RawMarkdown`, the entire block `RawMarkdown` will be returned. No empty results will be
+/// returned, and the text will not be discarded. Reference/Callout areas are parsed based on the
+/// absolute row offset in the document, and the exact source line range for each sub-block is
+/// recorded.
 pub(super) fn collect_quote_node_at(
     lines: &[String],
     start: usize,
@@ -60,7 +65,7 @@ pub(super) fn collect_quote_node_at(
     (node, end)
 }
 
-/// 将已剥离一层 `>` 的引用体构建为 `BlockKind::Quote` 或 `BlockKind::Callout` 节点树。
+/// Construct the reference body that has been stripped of one layer of `>` into a node tree of `BlockKind::Quote` or `BlockKind::Callout`.
 fn build_native_quote_node_at(lines: &[String], base_line: usize) -> Option<PreparedBlockNode> {
     if let Some(header_index) = lines.iter().position(|line| !line.trim().is_empty())
         && let Some((variant, title)) = CalloutVariant::parse_header_line(&lines[header_index])
@@ -174,7 +179,7 @@ fn build_native_quote_node_at(lines: &[String], base_line: usize) -> Option<Prep
     })
 }
 
-/// 将 Callout 头行之后的内容构建为带子块的 `BlockKind::Callout` 节点树。
+/// Construct the content following the "Callout" header as a node tree of the `BlockKind::Callout` type, where each node represents a block of data.
 fn build_native_callout_node_at(
     lines: &[String],
     variant: CalloutVariant,
@@ -241,8 +246,9 @@ fn build_native_callout_node_at(
     })
 }
 
-/// 尝试在引用/Callout 体内匹配一个结构化子块；返回 `None` 表示需触发整块 `RawMarkdown` 回退，
-/// 返回 `Some(None)` 表示当前行应按普通段落收集。
+/// Attempt to match a structured sub-block within the reference/Callout; returning `None` indicates
+/// that the entire block of `RawMarkdown` needs to be triggered for fallback. Returning
+/// `Some(None)` indicates that the current line should be collected as a regular paragraph.
 fn try_collect_quote_child_at(
     lines: &[String],
     index: usize,

@@ -1,10 +1,10 @@
 // @author kongweiguang
 
-//! GPUI 端到端集成测试：在真实 `Workbench + MarkdownPluginFactory` 环境下验证 BUG-05/06/07 全闭环。
+//! End-to-end GPUI integration tests: verifies the full BUG-05/06/07 closed loop under a real `Workbench + MarkdownPluginFactory` environment.
 //!
-//! 覆盖：
-//! - BUG-07：双 Markdown 窗格各自独立保持 `Source` / `Live` 视图模式，跨帧与焦点切换互不覆盖；
-//! - BUG-05 / BUG-06：焦点 Markdown 窗格派发 Find/Replace/Save/Undo/Redo 与命令面板能力门禁精确生效。
+//! Covers:
+//! - BUG-07: two Markdown panes independently keep their `Source` / `Live` view modes, never overwriting each other across frames and focus switches;
+//! - BUG-05 / BUG-06: the focused Markdown pane dispatches Find/Replace/Save/Undo/Redo and command-palette capability gating takes effect precisely.
 
 use std::sync::Arc;
 
@@ -58,7 +58,7 @@ fn build_workbench_with_markdown(
     })
 }
 
-/// BUG-07：双 Markdown 窗格（左 Source / 右 Live）跨真实渲染帧与多次焦点切换互不广播覆盖。
+/// BUG-07: two Markdown panes (left Source / right Live) must not broadcast over each other across real render frames and repeated focus switches.
 #[gpui::test]
 fn bug07_dual_markdown_panes_keep_independent_view_modes_across_renders_and_focus(
     cx: &mut TestAppContext,
@@ -107,7 +107,7 @@ fn bug07_dual_markdown_panes_keep_independent_view_modes_across_renders_and_focu
         })
     });
 
-    // 触发多轮真实渲染与来回切换焦点，严禁左/右视图模式互相污染。
+    // Triggers multiple rounds of real rendering and back-and-forth focus switching; left/right view modes must never contaminate each other.
     for _ in 0..3 {
         vcx.update(|window, cx| {
             let _ = window.draw(cx);
@@ -162,7 +162,7 @@ fn bug07_dual_markdown_panes_keep_independent_view_modes_across_renders_and_focu
     }
 }
 
-/// BUG-05 / BUG-06：焦点 Markdown 窗格派发 Find/Replace/Save/Undo/Redo 精准生效且命令面板能力准确反映只读态。
+/// BUG-05 / BUG-06: the focused Markdown pane dispatches Find/Replace/Save/Undo/Redo precisely, and command-palette capabilities accurately reflect the read-only state.
 #[gpui::test]
 fn bug05_06_focused_pane_commands_find_replace_save_undo_redo_and_palette_capabilities(
     cx: &mut TestAppContext,
@@ -209,7 +209,7 @@ fn bug05_06_focused_pane_commands_find_replace_save_undo_redo_and_palette_capabi
         })
     });
 
-    // 焦点位于右窗格：派发 Find / Replace 仅作用于右窗格，左窗格零副作用。
+    // Focus on the right pane: dispatching Find / Replace affects only the right pane with zero side effects on the left pane.
     vcx.update(|window, cx| {
         workbench.update(cx, |wb, cx| {
             wb.focus_pane(pane_right, window, cx).expect("focus right");
@@ -252,7 +252,7 @@ fn bug05_06_focused_pane_commands_find_replace_save_undo_redo_and_palette_capabi
         )
     });
 
-    // 右窗格通过 TextInput 输入查找词与替换词，等待 GPUI 事件流刷新后验证块级查找高亮与替换/Undo/Redo/Save。
+    // The right pane types the search term and replacement through TextInput; after the GPUI event stream flushes, verify block-level find highlight and Replace/Undo/Redo/Save.
     vcx.update(|_window, cx| {
         assert!(!left_view.read(cx).find_state().visible);
         assert!(right_view.read(cx).find_state().visible);
@@ -319,7 +319,7 @@ fn bug05_06_focused_pane_commands_find_replace_save_undo_redo_and_palette_capabi
     let saved_disk = std::fs::read_to_string(&right_path).expect("read saved right");
     assert!(saved_disk.contains("REPLACED word and REPLACED again."));
 
-    // BUG-06：验证命令面板能力严格跟随焦点 Markdown 窗格当前模式（Live 可替换，Preview 禁用替换）。
+    // BUG-06: verify command-palette capabilities strictly follow the focused Markdown pane's current mode (Live can replace, Preview disables replace).
     let catalog = default_command_palette_catalog();
     vcx.update(|window, cx| {
         let live_caps = workbench
@@ -380,7 +380,7 @@ fn bug05_06_focused_pane_commands_find_replace_save_undo_redo_and_palette_capabi
             "Preview mode must keep Find enabled"
         );
 
-        // Preview 只读模式必须同步拦截 Replace / Undo / Redo 写命令与替换操作，并收起替换行。
+        // Preview read-only mode must synchronously intercept Replace / Undo / Redo write commands and replace operations, and collapse the replace row.
         assert!(
             !right_view.read(cx).find_state().replace_visible,
             "switching to Preview mode must collapse replace row"
@@ -411,8 +411,8 @@ fn bug05_06_focused_pane_commands_find_replace_save_undo_redo_and_palette_capabi
     });
 }
 
-/// 回归验证 `1280×800` 首帧在 `Workbench` 中打开真实 `00-rendering-showcase.md` 时，
-/// Tab 栏铺满 1280px 全宽，且 Live/Split 下代码块、GFM 表格与 Mermaid 顶栏均铺满内容列、按钮不重叠。
+/// Regression: when opening the real `00-rendering-showcase.md` in `Workbench` at the `1280x800` first frame,
+/// the Tab bar spans the full 1280px width, and in Live/Split code blocks, GFM tables, and Mermaid top bars all span the content column with no overlapping buttons.
 #[gpui::test]
 async fn showcase_in_workbench_1280x800_first_frame_keeps_tab_and_blocks_full_width(
     cx: &mut TestAppContext,
@@ -462,15 +462,15 @@ async fn showcase_in_workbench_1280x800_first_frame_keeps_tab_and_blocks_full_wi
         wb_out.borrow_mut().take().expect("workbench"),
     );
     let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
-    vcx.update(|window, cx| window.draw(cx).clear(cx)); // 严格首帧绘制，零二次 resize。
+    vcx.update(|window, cx| window.draw(cx).clear(cx)); // Strict first-frame draw, zero second resize.
 
     let strip_sel: &'static str =
         Box::leak(format!("wb-pane-tabs-{}", pane_id.as_uuid()).into_boxed_str());
     let strip = vcx.debug_bounds(strip_sel).expect("tab strip");
     assert!(strip.size.width >= px(1279.0), "strip={strip:?}");
 
-    // 视口虚拟化后首帧只物化视口附近行；按稳定块 UUID 依次把表格、代码块与
-    // Mermaid 滚入视口后再核验真实 1280px 全宽和按钮不重叠，保留原有物理边界断言。
+    // After viewport virtualization, the first frame materializes only rows near the viewport; scroll the table, code block, and
+    // Mermaid into view by stable block UUID one at a time, then verify the real 1280px full width and non-overlapping buttons, keeping the original physical-bounds assertions.
     let md_view = vcx.update(|_window, cx| {
         wb.update(cx, |this, _cx| {
             this.focused_item()
@@ -536,7 +536,7 @@ async fn showcase_in_workbench_1280x800_first_frame_keeps_tab_and_blocks_full_wi
         "mermaid toolbar buttons overlap: switch={mode_sw:?} actions={actions:?}"
     );
 
-    // Split 模式右栏同样不得发生代码块/Mermaid 塌缩。
+    // The Split-mode right column must likewise not suffer code-block/Mermaid collapse.
     vcx.update(|window, cx| {
         wb.update(cx, |this, cx| {
             let cmd = DocumentCommand::SetViewMode("split".to_owned());

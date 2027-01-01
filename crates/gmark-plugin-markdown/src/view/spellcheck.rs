@@ -1,8 +1,8 @@
 // @author kongweiguang
 
-//! 本地离线拼写检查防抖调度：当 `MarkdownEditorSettings::spell_check` 开启时，
-//! 对可见正文块异步调用 `gmark_infrastructure::spellcheck` 并回写 `Block::spelling_diagnostics`；
-//! 关闭或切换至纯源码模式时即时清空全部拼写波浪线。
+//! Local offline spell-check debounce scheduling: when `MarkdownEditorSettings::spell_check` is enabled,
+//! visible body blocks are checked asynchronously via `gmark_infrastructure::spellcheck` and results written back to `Block::spelling_diagnostics`;
+//! turning it off or switching to pure source mode immediately clears all spelling squiggles.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,8 +32,8 @@ fn convert_diagnostics(
         .collect()
 }
 
-/// 过滤掉与行内代码、图片、公式、脚注、自动链接及展开语法定界符/链接目标重叠的诊断，
-/// 避免路径、URL、LaTeX 与代码标识符被误标红波浪线或被右键纠错破坏。
+/// Filter out diagnostics overlapping inline code, images, formulas, footnotes, autolinks, and expansion-syntax delimiters/link targets,
+/// avoiding false red squiggles on paths, URLs, LaTeX, and code identifiers or corruption via right-click corrections.
 pub(crate) fn filter_spelling_diagnostics(
     block: &Block,
     diagnostics: Vec<AppSpellingDiagnostic>,
@@ -77,23 +77,23 @@ enum SpellcheckScan<'a> {
 }
 
 impl MarkdownView {
-    /// 外部或测试主动触发一次拼写检查状态同步（遵循防抖与开关状态）。
+    /// Externally or test-triggered one-shot spell-check state sync (respecting debounce and the on/off state).
     pub fn refresh_spellcheck(&mut self, cx: &mut Context<Self>) {
         self.sync_spellcheck_state(cx);
     }
 
-    /// 依据当前 `MarkdownEditorSettings::spell_check` 与视图模式按块文本依赖增量调度拼写。
+    /// Schedule spell checking incrementally per block-text dependency, based on `MarkdownEditorSettings::spell_check` and the view mode.
     pub(super) fn sync_spellcheck_state(&mut self, cx: &mut Context<Self>) {
         self.sync_spellcheck_state_impl(SpellcheckScan::Full, cx);
     }
 
-    /// 普通键入/提交只检查当前编辑块，避免每个字符都扫描全部可见块与表格单元格。
+    /// Ordinary typing/commits check only the block being edited, avoiding scans of all visible blocks and table cells per character.
     pub(super) fn sync_spellcheck_after_block_change(&mut self, cx: &mut Context<Self>) {
         self.sync_spellcheck_state_impl(SpellcheckScan::ActiveOnly, cx);
     }
 
-    /// 投影安装只检查本轮新增/替换根及其表格单元格，并移除卸载实体缓存，
-    /// 避免大文档尾帧仍按可见块全量扫描。
+    /// Projection installation checks only this round's new/replaced roots and their table cells, and evicts unmounted entity caches,
+    /// avoiding full visible-block scans on the trailing frames of large documents.
     pub(super) fn sync_spellcheck_after_roots_change(
         &mut self,
         changed_roots: &[Entity<Block>],
@@ -231,7 +231,7 @@ impl MarkdownView {
                             }
                             return false;
                         }
-                        // 新输入可能在后台检查期间到达；仅当正文仍匹配快照时过滤并写回，避免旧字节区间错位。
+                        // New input may arrive while the background check runs; filter and write back only when the body still matches the snapshot, avoiding stale byte-range misalignment.
                         if block.display_text() == expected_text {
                             let filtered = filter_spelling_diagnostics(block, diagnostics);
                             if block.spelling_diagnostics != filtered {
@@ -256,7 +256,7 @@ impl MarkdownView {
         }));
     }
 
-    /// 清空文档块树及表格单元格上所有已有的拼写错误标记。
+    /// Clear all existing spelling error markers on the document block tree and table cells.
     pub(super) fn clear_all_spelling_diagnostics(&mut self, cx: &mut Context<Self>) {
         for visible in self.tree.visible_blocks() {
             clear_block_spelling_diagnostics(&visible.entity, cx);
@@ -267,7 +267,7 @@ impl MarkdownView {
     }
 }
 
-/// 递归收集替换/新增根子树中的块，避免投影安装为了拼写检查遍历整篇文档。
+/// Recursively collect blocks in replaced/added root subtrees, avoiding whole-document traversals for spell checking on projection install.
 fn collect_spellcheck_subtree_targets(
     view: &mut MarkdownView,
     entity: &Entity<Block>,
@@ -283,7 +283,7 @@ fn collect_spellcheck_subtree_targets(
     }
 }
 
-/// 将单个可见块按文本依赖加入拼写目标；未变块沿用既有诊断，不重复排队 Harper 检查。
+/// Add a single visible block to spell-check targets keyed by text dependency; unchanged blocks keep existing diagnostics without re-queueing Harper checks.
 fn collect_spellcheck_target(
     view: &mut MarkdownView,
     entity: &Entity<Block>,

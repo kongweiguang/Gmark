@@ -1,15 +1,15 @@
 // @author kongweiguang
 
-//! 2.2 / 2.3 / 2.4 / 2.5 公共契约：稳定块身份、源码行与根块范围。
+//! 2.2 / 2.3 / 2.4 / 2.5 shared contracts: stable block identity, source lines, and root block ranges.
 //!
-//! 契约约束：
-//! - 语义身份使用 `BlockRecord.id`（UUID），GPUI 生命周期身份使用 `EntityId`；块实体复用时
-//!   两者都保持不变。根序号、可见行号、内容哈希和源码范围都不能替代身份。
-//! - 行定位使用 `PreparedProjection::entry_for_line` / `entry_for_byte` / `entries_in`
-//!   的累计行索引，只读当前修订投影；本模块只补充 O(1) 区域根块范围与稳定实体反查，
-//!   不复制整篇正文、不触发整树遍历。
-//! - 视图在安装新投影时原子刷新根块前缀索引；投影修订落后于文档时上述方法返回 `None`，
-//!   下游必须保留旧缓存并等待安装完成，不能把旧行号写回新修订。
+//! Contract constraints:
+//! - Semantic identity is `BlockRecord.id` (UUID), and GPUI lifecycle identity is `EntityId`; on block entity reuse
+//!   both remain unchanged. Root ordinals, visible line numbers, content hashes, and source ranges cannot replace identity.
+//! - Line location uses the cumulative line index of `PreparedProjection::entry_for_line` / `entry_for_byte` / `entries_in`
+//!   and reads only the current revision's projection; this module adds O(1) region root ranges and stable entity reverse lookup,
+//!   without copying the whole document or triggering a full-tree traversal.
+//! - The view atomically refreshes the root prefix index when installing a new projection; when the projection lags behind the document revision,
+//!   the methods above return `None`, and downstream must keep the old cache and wait for installation rather than writing old line numbers into the new revision.
 
 use std::ops::Range;
 
@@ -18,7 +18,7 @@ use gpui::{Entity, EntityId};
 use super::MarkdownView;
 use crate::blocks::Block;
 
-/// 稳定块身份快照；下游可用于虚拟行计划、排版缓存键、资源引用和会话锚点。
+/// Stable block identity snapshot; downstream can use it for virtual line plans, layout cache keys, resource references, and session anchors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StableBlockIdentity {
     pub entity_id: EntityId,
@@ -28,7 +28,7 @@ pub(crate) struct StableBlockIdentity {
     pub root_source_range: Option<Range<u64>>,
 }
 
-/// 单行源码到投影区域、根块与稳定实体的映射；`line_byte_range` 由共享文档行索引提供。
+/// Mapping of a single source line to its projection region, root block, and stable entity; `line_byte_range` is provided by the shared document line index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SourceLineDescriptor {
     pub zero_based_line: usize,
@@ -42,7 +42,7 @@ pub(crate) struct SourceLineDescriptor {
 }
 
 impl MarkdownView {
-    /// 返回当前可见块的稳定身份；实体不存在或未进入树时返回 `None`，不扫描正文。
+    /// Returns the stable identity of the currently visible block; returns `None` if the entity is absent or not in the tree, without scanning the body.
     pub(crate) fn stable_block_identity(&self, entity_id: EntityId) -> Option<StableBlockIdentity> {
         let visible_index = self.tree.visible_index_for_entity_id(entity_id)?;
         let root_index = self.tree.root_index_for_entity(entity_id)?;
@@ -60,7 +60,7 @@ impl MarkdownView {
         })
     }
 
-    /// 按稳定 UUID 反查块实体；O(1) 哈希反查，实体复用后仍指向同一 GPUI 实体。
+    /// Reverse-looks up a block entity by stable UUID in O(1) hash lookup; still points to the same GPUI entity after reuse.
     pub(crate) fn stable_block_entity_by_record_id(
         &self,
         record_id: uuid::Uuid,
@@ -68,7 +68,7 @@ impl MarkdownView {
         self.tree.block_entity_by_record_id(record_id)
     }
 
-    /// 返回投影区域对应的根块半开范围；仅当已安装投影与当前文档修订一致时可用。
+    /// Returns the half-open range of the root block corresponding to a projection region; available only when the installed projection matches the current document revision.
     pub(crate) fn projection_entry_root_range(&self, entry_index: usize) -> Option<Range<usize>> {
         let projection = self.prepared_projection.as_ref()?;
         if projection.revision().get() != self.document.revision() {
@@ -80,7 +80,7 @@ impl MarkdownView {
         (start <= end).then_some(start..end)
     }
 
-    /// 将 0-based 源码行解析为稳定实体/根块描述；仅读取当前投影与单行文档范围，不做全树扫描。
+    /// Resolves a 0-based source line into a stable entity/root block description; reads only the current projection and single-line document range, with no full-tree scan.
     pub(crate) fn source_line_descriptor(
         &self,
         zero_based_line: usize,

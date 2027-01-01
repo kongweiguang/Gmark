@@ -129,12 +129,12 @@ pub struct InlineFragment {
     pub image: Option<InlineImage>,
 }
 
-/// 保真行内图片元数据，与 [`InlineLink`] 正交共存以原生支持 `[![alt](img)](url)` 徽章链接。
+/// Maintain the integrity of inline image metadata, allowing for coexistence with [`InlineLink`] while natively supporting `[![alt](img)](url)` badge links.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InlineImage {
-    /// 原始 Markdown 源码，如 `![alt](src)` 或 `![alt][ref]`。
+    /// The original Markdown source code, such as `![alt](src)` or `![alt][ref]`.
     pub source: String,
-    /// 复用标准图片语法结构，统一解析直链与参考式图片目标。
+    /// Utilizes a standard image syntax structure, enabling unified parsing of both direct-link and reference-based image targets.
     pub syntax: ImageSyntax,
 }
 
@@ -181,7 +181,7 @@ pub struct InlineLinkHit {
 }
 
 impl InlineLink {
-    /// 返回点击链接时实际打开的目标地址；GFM 裸 `www.` 自动链接按规范补齐 `https://`。
+    /// Returns the actual target URL that is opened when the link is clicked. For GFM bare `www.` cases, `https://` will be automatically added according to the specifications.
     pub fn open_target(&self) -> Cow<'_, str> {
         match self {
             Self::Inline { destination, .. } | Self::Reference { destination, .. } => {
@@ -221,7 +221,7 @@ impl InlineLink {
         matches!(self, Self::Reference { .. } | Self::Autolink { .. })
     }
 
-    /// 返回链接前置定界符；裸 URL 自动链接无包裹符号，返回空串以保持原文无损往返。
+    /// Returns the prefix delimiter for links. The raw URL is linked directly, without any wrapping symbols. An empty string is returned to maintain the original structure of the link.
     pub fn open_marker(&self) -> &'static str {
         match self {
             Self::Autolink {
@@ -252,7 +252,7 @@ impl InlineLink {
         }
     }
 
-    /// 返回链接后置定界符；裸 URL 自动链接无包裹符号，返回空串以保持原文无损往返。
+    /// The return link includes a post-end delimiter. The raw URL will be linked directly, without any wrapping symbols. An empty string is returned to maintain the original structure of the link, ensuring seamless communication between the source and destination.
     pub fn close_marker(&self) -> &'static str {
         match self {
             Self::Inline { .. } => ")",

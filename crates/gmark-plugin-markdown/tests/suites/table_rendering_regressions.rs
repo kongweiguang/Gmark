@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Markdown GFM 表格完整运行时装配、真实 GPUI 渲染、行内格式/对齐/脚注/编辑与列宽持久化回归测试。
+//! Regression tests for full Markdown GFM table runtime assembly, real GPUI rendering, inline formatting/alignment/footnotes/editing, and column-width persistence.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -31,7 +31,7 @@ type Opened<'a> = (Entity<MarkdownView>, OuterEvents, &'a mut VisualTestContext)
 struct MarkdownViewHost(Entity<MarkdownView>, OuterEvents);
 
 impl Render for MarkdownViewHost {
-    /// 在 MarkdownView 外层累计越过视图子树的滚轮事件，验证事件确实停在表格边界。
+    /// Counts wheel events crossing the view subtree in the MarkdownView outer layer, verifying events really stop at the table boundary.
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let outer = self.1.clone();
         div()
@@ -41,7 +41,7 @@ impl Render for MarkdownViewHost {
     }
 }
 
-/// 使用实际快捷键绑定，确保焦点控件与编辑器动作的分发顺序同真实应用一致。
+/// Uses the actual key bindings so the dispatch order of focus control and editor actions matches the real application.
 fn init_markdown_globals(cx: &mut App) {
     gmark_ui::actions::install_keybindings(cx, &Default::default());
     cx.set_global(ThemeManager::default());
@@ -54,7 +54,7 @@ fn init_markdown_globals(cx: &mut App) {
     }
 }
 
-/// 统一 Markdown 打开与宿主构造；外层宿主只累计越过视图的滚轮事件次数，不重复产品轴判定。
+/// Unified Markdown open and host construction; the outer host only counts wheel events crossing the view and does not duplicate product axis decisions.
 fn open_markdown_path_with_probe<'a>(
     path: PathBuf,
     mode: MarkdownViewMode,
@@ -86,7 +86,7 @@ fn open_markdown_path_with_probe<'a>(
     (view, outer, vcx)
 }
 
-/// 用临时 Markdown 文档复用统一打开路径与宿主，供既有表格渲染与编辑回归使用。
+/// Reuses the unified open path and host with a temporary Markdown document for the existing table rendering and editing regressions.
 fn open_markdown_view_in_window<'a>(
     source: &str,
     mode: MarkdownViewMode,
@@ -107,8 +107,8 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// 真实 `00-rendering-showcase.md` 第 5 节 GFM 表格必须在 Live / Preview / Split 下均绑定完整
-/// `TableRuntime`、对齐方式与行内格式，并通过真实 GPUI `window.draw` 产出合理高度与可见单元格。
+/// The GFM table in section 5 of the real `00-rendering-showcase.md` must bind the complete
+/// `TableRuntime`, alignment, and inline formatting in Live / Preview / Split, and produce a sane height with visible cells through real GPUI `window.draw`.
 #[gpui::test]
 async fn showcase_gfm_table_renders_full_runtime_and_painted_bounds_across_views(
     cx: &mut TestAppContext,
@@ -127,8 +127,8 @@ async fn showcase_gfm_table_renders_full_runtime_and_painted_bounds_across_views
         vcx.run_until_parked();
         vcx.refresh().expect("refresh window");
 
-        // 视口虚拟化后，第 5 节表格默认在视口外；先按稳定块 UUID 滚入视口，
-        // 再核验真实 GPUI 绘制边界，同时完整保留表格运行时与行内样式断言。
+        // After viewport virtualization, the section-5 table is outside the viewport by default; first scroll it into view by stable block UUID,
+        // then verify real GPUI painted bounds while fully keeping the table runtime and inline style assertions.
         let table_record_id = vcx.read(|cx| {
             view.read(cx)
                 .tree()
@@ -157,7 +157,7 @@ async fn showcase_gfm_table_renders_full_runtime_and_painted_bounds_across_views
             vcx.run_until_parked();
         }
 
-        // 触发真实绘制并检查表格语义结构、列宽对齐、行内样式与全部单元格实体。
+        // Triggers a real draw and checks the table semantic structure, column-width alignment, inline styles, and all cell entities.
         vcx.read(|cx| {
             let view_ref = view.read(cx);
             let table_block = view_ref
@@ -216,7 +216,7 @@ async fn showcase_gfm_table_renders_full_runtime_and_painted_bounds_across_views
                 );
             }
 
-            // 核验数据行内容、对齐、粗体/行内代码/链接行内样式与真实绘制边界。
+            // Verifies data-row contents, alignment, bold/inline-code/link inline styles, and real painted bounds.
             let bold_cell = runtime.rows[0][1].read(cx);
             assert_eq!(bold_cell.display_text(), "粗体");
             assert!(
@@ -291,8 +291,8 @@ async fn showcase_gfm_table_renders_full_runtime_and_painted_bounds_across_views
     }
 }
 
-/// 核验表格单元格内脚注关联与回跳、单元格编辑同步回写、行列追加、模式切换只读传播、
-/// Callout 内嵌表格及列宽在 `SharedMarkdownViewState` 中的跨视图持久化。
+/// Verifies footnote association and jump-back within table cells, cell edits syncing back, row/column appending, mode-switch read-only propagation,
+/// tables nested in Callouts, and cross-view column-width persistence in `SharedMarkdownViewState`.
 #[gpui::test]
 async fn table_cells_support_footnotes_editing_append_callout_and_layout_persistence(
     cx: &mut TestAppContext,
@@ -365,7 +365,7 @@ async fn table_cells_support_footnotes_editing_append_callout_and_layout_persist
         (root_table, cell, def_block)
     });
 
-    // 1) 从脚注定义回跳必须能定位回表格单元格。
+    // 1) Jumping back from the footnote definition must locate the table cell.
     def_entity.update(vcx, |_block, cx| {
         cx.emit(BlockEvent::RequestJumpToFootnoteBackref {
             id: "t1".to_owned(),
@@ -378,7 +378,7 @@ async fn table_cells_support_footnotes_editing_append_callout_and_layout_persist
         "footnote backref must focus the referencing table cell"
     );
 
-    // 2) 编辑表格单元格后，变更必须同步回 `table.record.table` 与 `SharedMarkdownDocument`。
+    // 2) After editing a table cell, the change must sync back to `table.record.table` and `SharedMarkdownDocument`.
     cell_0_2.update(vcx, |cell, cx| {
         let len = cell.display_text().len();
         cell.replace_text_in_visible_range(0..len, "已更新单元格", None, false, cx);
@@ -392,7 +392,7 @@ async fn table_cells_support_footnotes_editing_append_callout_and_layout_persist
         );
     });
 
-    // 3) 追加行与追加列事件必须更新 TableRuntime 并同步到共享文档。
+    // 3) Append-row and append-column events must update the TableRuntime and sync to the shared document.
     table_entity.update(vcx, |_block, cx| {
         cx.emit(BlockEvent::RequestAppendTableRow);
     });
@@ -423,7 +423,7 @@ async fn table_cells_support_footnotes_editing_append_callout_and_layout_persist
         );
     });
 
-    // 4) 切换 Live -> Preview -> Live 必须同步表格单元格的只读状态。
+    // 4) Switching Live -> Preview -> Live must propagate the read-only state of table cells.
     view.update(vcx, |v, cx| v.set_view_mode(MarkdownViewMode::Preview, cx));
     vcx.run_until_parked();
     vcx.read(|cx| {
@@ -445,7 +445,7 @@ async fn table_cells_support_footnotes_editing_append_callout_and_layout_persist
         assert!(runtime.header.iter().all(|c| !c.read(cx).is_read_only()));
     });
 
-    // 5) 列宽变更经 `SharedMarkdownViewState` 持久化，重开同一路径时自动恢复。
+    // 5) Column-width changes persist via `SharedMarkdownViewState` and are restored automatically when reopening the same path.
     let key = vcx.read(|cx| {
         table_entity
             .read(cx)
@@ -463,7 +463,7 @@ async fn table_cells_support_footnotes_editing_append_callout_and_layout_persist
     });
     vcx.run_until_parked();
 
-    // 落盘后再重新打开同一文件，核验 `SharedMarkdownViewState` 恢复列宽。
+    // After saving to disk and reopening the same file, verify `SharedMarkdownViewState` restores the column widths.
     let latest_doc = vcx.read(|cx| view.read(cx).document().text());
     std::fs::write(&file_path, latest_doc).expect("persist updated markdown");
     let (reopened_view, _, reopened_vcx) =
@@ -493,7 +493,7 @@ async fn table_cells_support_footnotes_editing_append_callout_and_layout_persist
     });
 }
 
-/// 最后一格的文本必须位于外框内侧，避免固定行宽挤出边框并裁掉焦点环。
+/// The last cell's text must stay inside the outer frame, avoiding fixed row width pushing out the border and clipping the focus ring.
 #[gpui::test]
 async fn last_table_cell_stays_inside_surface_border(cx: &mut TestAppContext) {
     for source in [
@@ -534,7 +534,7 @@ async fn last_table_cell_stays_inside_surface_border(cx: &mut TestAppContext) {
     }
 }
 
-/// 刷新真实帧，让 GPUI 完成滚动钳制并更新绘制边界。
+/// Refreshes real frames so GPUI finishes scroll clamping and updates painted bounds.
 fn draw_scroll_frames(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>, frames: usize) {
     for _ in 0..frames {
         vcx.update(|window, cx| {
@@ -546,7 +546,7 @@ fn draw_scroll_frames(vcx: &mut VisualTestContext, view: &Entity<MarkdownView>, 
     }
 }
 
-/// 短前缀让表格初始可见，后置正文保证表格内普通纵滚与连续事件仍可观察。
+/// A short prefix keeps the table initially visible, while trailing body text keeps ordinary vertical scrolling and continuous events observable inside the table.
 fn table_fixture(table: &str) -> String {
     let tail: String = (0..30)
         .map(|i| format!("后置段落 {i} 保持正文可纵向滚动。\n\n"))
@@ -554,7 +554,7 @@ fn table_fixture(table: &str) -> String {
     format!("前置段落 A。\n\n前置段落 B。\n\n{table}\n\n{tail}")
 }
 
-/// GFM Live/Preview 与 HTML 表格共用滚动矩阵，保留真实轴位移、外层计数与完整输入覆盖。
+/// GFM Live/Preview and HTML tables share the scroll matrix, preserving real axis displacement, outer counting, and full input coverage.
 fn run_table_scroll_matrix(
     cx: &mut TestAppContext,
     source: &str,
@@ -567,7 +567,7 @@ fn run_table_scroll_matrix(
     std::fs::write(&path, source).expect("write md");
     let (view, outer, vcx) = open_markdown_path_with_probe(path, mode, cx);
     draw_scroll_frames(vcx, &view, 3);
-    // 读取正文纵向偏移与表格相对横向容器的真实绘制位置，避免依赖内部滚动句柄。
+    // Reads the body vertical offset and the table's real painted position relative to the horizontal container, avoiding dependence on internal scroll handles.
     let snap = |vcx: &mut VisualTestContext| -> (f32, f32, f32) {
         let y = vcx.read(|cx| view.read(cx).rendered_scroll_offset_y());
         let scroll = vcx.debug_bounds(scroll_sel).expect("scroll");
@@ -578,7 +578,7 @@ fn run_table_scroll_matrix(
             f32::from(content.top()),
         )
     };
-    // 复用平台滚轮事件形状（Lines/Pixels 与修饰键），走真实 GPUI 分发路径。
+    // Reuses the platform wheel event shapes (Lines/Pixels with modifiers) through the real GPUI dispatch path.
     let ev = |at: ScrollPoint, delta: ScrollDelta, m: Modifiers| ScrollEvent {
         position: at,
         delta,
@@ -594,7 +594,7 @@ fn run_table_scroll_matrix(
     let (y0, rel0, top0) = snap(vcx);
     let max_y = vcx.read(|cx| view.read(cx).rendered_max_scroll_offset_y());
     assert!(max_y > 200.0, "not scrollable");
-    // 计算表格当前可见中心，保证正文滚动或横向滚动后事件仍命中表格。
+    // Computes the table's currently visible center so events still hit the table after body or horizontal scrolling.
     let hover_point = |vcx: &mut VisualTestContext| -> ScrollPoint {
         let scroll = vcx.debug_bounds(scroll_sel).expect("scroll");
         let content = vcx.debug_bounds(content_sel).expect("content");
@@ -609,13 +609,13 @@ fn run_table_scroll_matrix(
         assert!(r > l + px(2.0) && b > t + px(2.0), "no hit");
         point((l + r) / 2.0, (t + b) / 2.0)
     };
-    // 发送单个真实事件并刷新帧，等待 GPUI 钳制滚动偏移后返回快照。
+    // Sends a single real event, refreshes frames, waits for GPUI to clamp the scroll offset, and returns a snapshot.
     let send_event = |vcx: &mut VisualTestContext, event: ScrollEvent| -> (f32, f32, f32) {
         vcx.simulate_event(event);
         draw_scroll_frames(vcx, &view, 2);
         snap(vcx)
     };
-    // 发送单次或同帧连续的 Lines 事件，覆盖快速连续滚轮在下一帧前的合并路径。
+    // Sends single or same-frame consecutive Lines events, covering the coalescing path of rapid successive wheel input before the next frame.
     let lines = |vcx: &mut VisualTestContext,
                  at: ScrollPoint,
                  dx: f32,
@@ -639,7 +639,7 @@ fn run_table_scroll_matrix(
     let mut hover = hover_point(vcx);
     vcx.simulate_mouse_move(hover, None, Modifiers::shift());
     let outer0 = outer.get();
-    // 横向步骤统一断言正文不动且外层未收到事件，并返回快照供轴位移断言复用。
+    // Horizontal steps uniformly assert the body does not move and the outer layer received no events, and return a snapshot for axis-displacement assertion reuse.
     let check_h = |vcx: &mut VisualTestContext,
                    step: &str,
                    dx: f32,
@@ -730,10 +730,10 @@ fn run_table_scroll_matrix(
     );
 }
 
-/// GFM 表格在 Live/Preview 两种真实渲染路径上的滚动归属与轴位移回归。
+/// Regression for scroll ownership and axis displacement of GFM tables on both real Live/Preview rendering paths.
 #[gpui::test]
 async fn table_shift_wheel_scrolls_horizontally_without_axis_bleed(cx: &mut TestAppContext) {
-    // 使用真实多列表格触发横向溢出（单列长词现在自动折行贴合视口）。
+    // Uses a real multi-column table to trigger horizontal overflow (single-column long words now wrap automatically to fit the viewport).
     const COLS: usize = 24;
     let header: String = (0..COLS).map(|c| format!(" 列{c} |")).collect();
     let sep: String = (0..COLS).map(|_| " --- |").collect();
@@ -745,7 +745,7 @@ async fn table_shift_wheel_scrolls_horizontally_without_axis_bleed(cx: &mut Test
     }
 }
 
-/// 内嵌 HTML 表格复用同一滚动边界归属，覆盖 Shift 横移、两端继续滚与普通纵滚。
+/// Nested HTML tables reuse the same scroll boundary ownership, covering Shift horizontal movement, continuing at both ends, and ordinary vertical scrolling.
 #[gpui::test]
 async fn html_table_shift_wheel_stops_at_table_scroll_boundary(cx: &mut TestAppContext) {
     let head: String = (0..16).map(|c| format!("<th>列 {c}</th>")).collect();

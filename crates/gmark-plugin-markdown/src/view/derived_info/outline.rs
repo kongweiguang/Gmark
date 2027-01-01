@@ -2,8 +2,10 @@
 
 use super::*;
 
-/// 用 C4 根块源码行接口收集标题，不物化全文行数组；虚拟文档只访问持久区域树中
-/// 可能产出标题的子树与节点，纯段落/空白文档可在根汇总处直接判定为空，不遍历十万根。
+/// Use the source code lines of the C4 root block to collect headings, without materializing the
+/// entire text array. Virtual documents only access the subtrees and nodes in the persistent area
+/// tree that may produce headings. Pure paragraph/blank documents can be directly determined as
+/// empty at the root summary point, without traversing tens of thousands of roots.
 pub(super) fn collect_outline_entries(view: &MarkdownView, cx: &App) -> Vec<CachedOutlineEntry> {
     use crate::view_state::{heading_key_from_normalized, normalized_heading_title};
     if view.tree.is_virtual() {
@@ -138,8 +140,10 @@ pub(super) fn collect_outline_entries(view: &MarkdownView, cx: &App) -> Vec<Cach
 }
 
 impl MarkdownView {
-    /// 返回派生缓存工作量计数（供回归验证增量路径确实跳过全文/整树处理）；
-    /// 其中大纲构建次数合并按需贡献读取中发生的延迟构建，避免隐藏实际工作量。
+    /// Return the count of work done by the derived cache (for regression verification to ensure
+    /// that the incremental path indeed skips full-text/tree processing); the number of outline
+    /// construction times combines with the delayed construction that occurs during reading,
+    /// thereby avoiding hiding the actual amount of work.
     #[must_use]
     pub fn derived_info_metrics(&self) -> DerivedInfoMetrics {
         let mut metrics = self.derived.metrics;
@@ -149,9 +153,13 @@ impl MarkdownView {
         metrics
     }
 
-    /// 读状态栏字数：命中缓存时直接返回；跨修订时若当前快照与连续 mutation 链可证明，
-    /// 只按受影响行段增量折叠并发布计数（不物化全文），让状态栏及时反映修订；
-    /// 缺链/上下文超限仍保留缓存并等待后台校验，避免在 UI 线程回退全文。
+    /// Read the number in the status bar: Directly return when caching is hit; When there are
+    /// cross-revisions, if the current snapshot can be proven to be consistent with the consecutive
+    /// mutation chain, only the affected rows will be fold and count updated incrementally (without
+    /// materializing the entire text), so that the status bar can reflect the revisions in a timely
+    /// manner. If there are missing chains or context overflows, the cache will still be retained
+    /// and wait for backend validation to avoid returning the entire text during the UI thread
+    /// fallback.
     #[must_use]
     pub(in super::super) fn derived_character_count(&self) -> usize {
         let revision = self.document.revision();
@@ -173,8 +181,10 @@ impl MarkdownView {
         self.cached_char_count_value.load(Ordering::Relaxed)
     }
 
-    /// 用已缓存的旧快照与连续变更链做有界增量字数折叠；只读取受影响段，
-    /// 旧快照与缓存修订对不上、链缺失或预算失败时返回 None 交由后台校验。
+    /// Use the cached old snapshot to perform bounded incremental fold operations on the
+    /// continuously changing chain. Only read the affected segments. If the old snapshot does not
+    /// match the cached revision, or if the chain is missing or the budget fails, return None and
+    /// let the backend handle the validation process.
     pub(super) fn try_incremental_cached_character_count(
         &self,
         cached_revision: u64,
@@ -208,8 +218,11 @@ impl MarkdownView {
             .map(|update| update.count)
     }
 
-    /// 增量推进派生状态：单步/跨修订均优先折叠连续 mutation 链；链缺失或预算回退时
-    /// 转后台完整计数并校验修订，避免在 UI 线程调用 snapshot.text() 全文读取。
+    /// Incremental advancement of derived states: For single-step/transitional revisions,
+    /// continuous mutation chains are preferentially folded; when the chain is missing or budget
+    /// falls back, the system will perform a full count and validate the revision in the
+    /// background, avoiding the need to call snapshot.text() for full text reading in the UI
+    /// thread.
     pub(in super::super) fn sync_derived_state(&mut self, cx: &mut Context<Self>) {
         let Some(current_snapshot) = self.document.resident_snapshot() else {
             let revision = self.document.revision();
@@ -220,7 +233,7 @@ impl MarkdownView {
             return self.schedule_derived_background_refresh(current_snapshot, cx);
         }
         if current_revision == self.derived.revision {
-            // 大纲缓存保持按需：打开/同步/拼写首帧不得为了清零计数提前全量构建。
+            // The outline cache is maintained on an as-needed basis: opening/syncing/spelling the first frame does not require a full rebuild in advance to clear the count.
             return;
         }
 
@@ -268,7 +281,7 @@ impl MarkdownView {
             return;
         }
 
-        // 双窗格交错提交使 revision 跳 >=2：按共享连续 mutation 链折叠增量；缺链时后台校验。
+        // When submitting in a double-pane mode, the revision jumps by at least 2. Fold the incremental changes according to the shared continuous mutation chain. Validate in the background when there are missing links.
         if let Some(chain) = self
             .document
             .mutation_chain_for_revisions(base_revision, current_revision)
@@ -295,7 +308,7 @@ impl MarkdownView {
         self.schedule_derived_background_refresh(current_snapshot, cx);
     }
 
-    /// 同步安装已校验的增量派生结果，统一推进字数、大纲位移/重建与脚注依赖。
+    /// Synchronously install the validated incremental derived results, and uniformly advance the number of characters, outline displacement/reconstruction, and the dependencies of footnote.
     pub(super) fn apply_incremental_derived_update(
         &mut self,
         current_revision: u64,
@@ -350,7 +363,7 @@ impl MarkdownView {
                     if !key_updates.is_empty() {
                         let _ = self.apply_heading_key_updates(&key_updates, cx);
                     } else if !outline_initialized {
-                        // 未初始化大纲时也按旧折叠键迁移层级/标题结构变化前的折叠选择。
+                        // When the outline is not initialized, the fold key still applies to migrating the fold selection before changes in the hierarchy/heading structure.
                         let _ = self.refresh_visible_heading_presentation(cx);
                     }
                     self.apply_presentation_state_to_blocks(cx);
@@ -381,14 +394,16 @@ impl MarkdownView {
         }
     }
 
-    /// 取消在途后台字数校验代次，防止迟到结果覆盖新的同步/后台派生状态。
+    /// Cancel the in-transit backend word count validation generation, to prevent late results from overwriting new synchronization/backend derived states.
     pub(super) fn cancel_background_char_count(&mut self) {
         self.derived.char_count_generation = self.derived.char_count_generation.wrapping_add(1);
         self.derived._char_count_task = None;
     }
 
-    /// 缺链/预算回退时把全文计数放到后台并按文档修订校验安装；完成前保持旧派生缓存，
-    /// 避免 UI 线程全文读取、过期结果覆盖新编辑或重复触发全文计数。
+    /// When there is a chain break/budget rollback, the full-text count should be stored in the
+    /// backend and validated according to the document revisions. Keep the old derived cache before
+    /// completion to avoid full-text reading by the UI thread, overwriting of expired results by
+    /// newly edited content, or repeated triggering of the full-text count.
     pub(super) fn schedule_derived_background_refresh(
         &mut self,
         snapshot: DocumentSnapshot,
@@ -436,7 +451,7 @@ impl MarkdownView {
         self.derived._char_count_task = Some(task);
     }
 
-    /// 修订链缺失或跨多修订时的一次性完整派生刷新；不修改权威正文。
+    /// A one-time complete refresh of the derived version when the revision chain is missing or across multiple revisions; the authoritative text is not modified.
     pub(super) fn full_sync_derived(
         &mut self,
         cx: &mut Context<Self>,
@@ -472,7 +487,7 @@ impl MarkdownView {
         }
     }
 
-    /// 树与当前修订一致时才推进派生缓存；分帧安装尚未完成时等待完成 hook，避免用旧树大纲覆盖新修订。
+    /// The derived cache is updated only when the tree matches the current revision. Wait for the frame installation to complete before proceeding, to avoid overwriting the new revision with the old tree outline.
     pub(in super::super) fn sync_derived_after_tree_ready(&mut self, cx: &mut Context<Self>) {
         if self.prepared_projection_revision() == Some(self.document.revision()) {
             self.sync_derived_state(cx);
@@ -480,8 +495,10 @@ impl MarkdownView {
         }
     }
 
-    /// 按需生成当前大纲：仅在真正读取贡献时扫描一次并按当前修订缓存；
-    /// 未变化或已加载后的后续读取直接复用缓存，不再重复扫描整树/逻辑根。
+    /// Generate the current outline as needed: Scan only once when actually reading the
+    /// contribution, and cache it according to the current version. For any changes or subsequent
+    /// reads that have already been loaded, the cache can be reused directly, without re-scans of
+    /// the entire tree/logical root.
     pub(in super::super) fn derived_outline_contribution(
         &self,
         cx: &App,

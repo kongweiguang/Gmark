@@ -85,7 +85,7 @@ impl DocumentTree {
         self.update_structure_generation();
     }
 
-    /// 仅在可见实体顺序哈希变化时推进结构代次，避免仅正文修改却让视图整树缓存失效。
+    /// Advances the structure generation only when the visible entity order hash changes, so text-only edits do not invalidate the view's whole-tree cache.
     pub(crate) fn update_structure_generation(&mut self) {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         use std::hash::{Hash, Hasher};
@@ -99,7 +99,7 @@ impl DocumentTree {
         }
     }
 
-    /// 替换根序列并保留未变根块的 Markdown 缓存，避免外部同步/大结果安装重复序列化全部根文本。
+    /// Replaces the root sequence while preserving the Markdown cache of unchanged root blocks, avoiding re-serializing all root text on external sync or large-result installation.
     pub(crate) fn replace_roots_preserving_cache(
         &mut self,
         roots: Vec<Entity<Block>>,
@@ -159,7 +159,7 @@ impl DocumentTree {
         }
     }
 
-    /// 虚拟窗口挂载/释放后重建有限窗口的可见快照与轻量缓存，不清除逻辑根源码归属。
+    /// Rebuilds the bounded-window visible snapshot and lightweight cache after virtual window mount/release, without clearing logical root source attribution.
     pub(crate) fn rebuild_materialized_snapshot_preserving_live(
         &mut self,
         roots: Vec<Entity<Block>>,
@@ -182,8 +182,8 @@ impl DocumentTree {
             .collect();
     }
 
-    /// 返回当前源码中根块首字节；优先使用 live binding + Fenwick 前缀 O(log N)，
-    /// 虚拟模式直接覆盖全部逻辑根，未建立源码归属时才按需回退。
+    /// Returns the first source byte of a root block in the current document; prefers the live binding plus Fenwick prefix in O(log N),
+    /// virtual mode covers all logical roots directly, and falls back on demand only when source attribution is not yet established.
     pub fn cached_root_source_start(&self, target_index: usize, cx: &App) -> Option<usize> {
         if target_index >= self.root_count() {
             return None;
@@ -201,7 +201,7 @@ impl DocumentTree {
             return None;
         }
 
-        // 仅在没有已安装源码归属的保守回退路径按需临时序列化到目标根，不缓存全文副本。
+        // Serializes on demand up to the target root only in the conservative fallback path without installed source attribution; no full-document copy is cached.
         let mut bytes = 0usize;
         let mut line_count = 0usize;
         let mut pending_empty_roots = 0usize;
@@ -257,8 +257,8 @@ impl DocumentTree {
         None
     }
 
-    /// 一次返回全部逻辑根块首字节偏移；优先反映 live binding 当前权威坐标，
-    /// 虚拟模式必要时从投影范围一次性推导，供行计划与跳转按源码行定位。
+    /// Returns the first-byte offsets of all logical root blocks at once; prefers the live binding's current authoritative coordinates,
+    /// and in virtual mode derives them once from projection ranges when necessary, so line plans and jumps can locate by source line.
     pub fn cached_root_source_starts(&self) -> Vec<usize> {
         let expected = self.root_count();
         let live = self.live_root_ranges_at_current();
@@ -283,11 +283,11 @@ impl DocumentTree {
                 })
                 .unwrap_or_default();
         }
-        // 已安装投影必然带轻量 live bindings；缺失时返回空列表，调用方按 0 兜底。
+        // An installed projection always carries lightweight live bindings; if missing, return an empty list and let the caller fall back to 0.
         Vec::new()
     }
 
-    /// 重建根块级 Markdown 序列化缓存，供定位与状态指标查询复用。
+    /// Rebuilds the root-block-level Markdown serialization cache, reused by location and status metric queries.
     pub fn rebuild_root_markdown_cache(&mut self, cx: &App) {
         self.root_markdown_cache = self
             .roots
@@ -296,7 +296,7 @@ impl DocumentTree {
             .collect();
     }
 
-    /// 只重建轻量元数据；不做全量逐行序列化，避免每个根块常驻一份文档文本副本。
+    /// Rebuilds only the lightweight metadata; no full line-by-line serialization, so each root block does not permanently hold a copy of the document text.
     pub(crate) fn build_root_markdown_cache(block: &Block, _cx: &App) -> RootMarkdownCache {
         RootMarkdownCache {
             is_empty_paragraph: Self::is_empty_root_paragraph(block),
@@ -387,7 +387,7 @@ impl DocumentTree {
     }
 }
 
-/// 块树 DFS 同步阶段向下传递的父容器继承上下文。
+/// Parent container inheritance context passed downward during the block tree DFS sync phase.
 #[derive(Clone, Default)]
 struct SyncBlockListContext {
     parent_entity: Option<Entity<Block>>,
@@ -410,7 +410,7 @@ impl SyncBlockListContext {
 }
 
 impl DocumentTree {
-    /// 每个同级列表段独立计数；源码起点只用于段首，后续标记不覆盖自动递增。
+    /// Each sibling list segment counts independently; the source start number applies only to the segment head, and later markers do not override auto-increment.
     fn sync_block_list(
         blocks: &[Entity<Block>],
         context: SyncBlockListContext,

@@ -3,8 +3,8 @@
 use super::*;
 
 impl MarkdownView {
-    /// 原子替换根块并保持表格运行态、源码绑定、订阅、折叠、选区、IME 与查找状态。
-    // 原因：渲染或编辑回调分别借用输入和上下文，参数归入共享请求类型后移除。
+    /// Atomically replace root blocks while preserving table runtime state, source bindings, subscriptions, folding, selection, IME, and find state.
+    // Reason: render or edit callbacks borrow inputs and context separately; parameters are removed once folded into the shared request type.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn install_roots_into_tree(
         &mut self,
@@ -109,7 +109,7 @@ impl MarkdownView {
         } else {
             let mut changed_table_ids = HashSet::new();
             for root in changed_roots {
-                // 递归刷新新增/替换子树，未变块保留既有运行时上下文与实体订阅。
+                // Recursively refresh newly added/replaced subtrees; unchanged blocks keep their existing runtime context and entity subscriptions.
                 changed_table_ids.insert(root.entity_id());
                 Self::update_block_runtime_context(
                     root,
@@ -168,8 +168,8 @@ impl MarkdownView {
         true
     }
 
-    /// 递归刷新根及子块的运行时上下文；仅作用于变更子树，避免尾帧遍历整棵树。
-    // 原因：渲染或编辑回调分别借用输入和上下文，参数归入共享请求类型后移除。
+    /// Recursively refresh the runtime context of a root and its child blocks; only affects changed subtrees, avoiding full-tree traversal in trailing frames.
+    // Reason: render or edit callbacks borrow inputs and context separately; parameters are removed once folded into the shared request type.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn update_block_runtime_context(
         entity: &Entity<Block>,
@@ -207,7 +207,7 @@ impl MarkdownView {
         }
     }
 
-    /// 轮询入口推进一个时间预算批次；返回本次是否刚好完成安装，供调用方统一刷新 UI。
+    /// The polling entry advances one time-budget batch; returns whether installation happened to complete this round, so the caller can uniformly refresh the UI.
     pub(in super::super) fn poll_staged_projection_install(
         &mut self,
         cx: &mut Context<Self>,
@@ -238,7 +238,7 @@ impl MarkdownView {
         self.prepared_projection_revision() == Some(current)
     }
 
-    /// 取旧树基线到目标修订的连续 mutation 链供源码范围配对；缺链时返回 None 保守禁止复用。
+    /// Take the continuous mutation chain from the old tree baseline to the target revision for source-range pairing; when the chain is missing, return None to conservatively forbid reuse.
     pub(super) fn alignment_mutations_for_revision(
         &self,
         target_revision: u64,
@@ -248,7 +248,7 @@ impl MarkdownView {
             .mutation_chain_for_revisions(base, target_revision)
     }
 
-    /// 共享结果到达但本视图尚未安装时，从缓存直接复用并尝试启动/继续文档级任务。
+    /// When a shared result arrives but this view has not installed it yet, reuse it directly from the cache and try to start/resume the document-level task.
     pub(in super::super) fn poll_shared_projection_result(&mut self, cx: &mut Context<Self>) {
         if self.pending_live_recovery.is_some() {
             return;
@@ -270,7 +270,7 @@ impl MarkdownView {
         self.continue_projection_scheduling(cx);
     }
 
-    /// 复用旧块实体并递归对齐子块，只在该块语义变化时更新记录，保留选区/IME/折叠与运行态。
+    /// Reuse the old block entity and recursively align child blocks, updating the record only when this block semantics changed; preserves selection/IME/folding and runtime state.
     pub(super) fn reconcile_existing_block(
         &mut self,
         entity: &Entity<Block>,
@@ -332,7 +332,7 @@ impl MarkdownView {
         }
     }
 
-    /// 创建影子替换实体并继承稳定 UUID/选区；列数不变的同身份表格还沿用旧列宽键与布局。
+    /// Create the shadow replacement entity and inherit the stable UUID/selection; tables with unchanged column count and identical identity also reuse the old column-width keys and layout.
     pub(super) fn create_shadow_replacement(
         &mut self,
         old_entity: &Entity<Block>,
@@ -422,7 +422,7 @@ impl MarkdownView {
         entity
     }
 
-    /// 创建新块实体并按稳定递归结构装配子块与表格运行态。
+    /// Create new block entities and assemble child blocks and table runtime state following the stable recursive structure.
     pub(super) fn create_block_from_prepared(
         &mut self,
         node: &PreparedBlockNode,
@@ -454,8 +454,8 @@ impl MarkdownView {
         entity
     }
 
-    /// 虚拟表格只创建表头单元格与空行占位：表体单元格由实际渲染切片按需创建，
-    /// 避免首帧为巨型表格一次性创建全部 `Entity<Block>`/订阅/脚注绑定。
+    /// Virtual tables only create header cells and empty row placeholders: body cells are created on demand by actual render slices,
+    /// avoiding materializing all `Entity<Block>`/subscriptions/footnote bindings at once in the first frame for giant tables.
     pub(super) fn initialize_virtual_table_runtime(
         &mut self,
         table_block: &Entity<Block>,
@@ -495,7 +495,7 @@ impl MarkdownView {
         });
     }
 
-    /// 创建单个虚拟表格单元格并使用稳定记录身份，与投影脚注索引保持一一对应。
+    /// Create a single virtual table cell using stable record identity, in one-to-one correspondence with the projection footnote index.
     pub(super) fn create_virtual_table_cell(
         &mut self,
         table_block: &Entity<Block>,

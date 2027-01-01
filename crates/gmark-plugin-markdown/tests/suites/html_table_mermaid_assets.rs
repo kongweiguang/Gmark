@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! 安全 HTML 净化、GFM 表格编辑与选区、Mermaid 调色板缓存键、透明图判别与
-//! `RenderAssetManager` 作用域代次隔离测试。
+//! Secure HTML purification, GFM table editing and selection, Mermaid palette cache keys,
+//! transparent image identification, and `RenderAssetManager` domain generation isolation testing.
 
 use std::fs;
 use std::path::PathBuf;
@@ -146,8 +146,9 @@ fn mermaid_theme_palette_derives_distinct_cache_keys_and_renders_svg() {
     assert!(svg.contains("<svg"));
     assert!(svg.contains("</svg>"));
 
-    // 即使 `<style>` 或 `<defs>` 出现在背景矩形之前，display SVG 也应正确透明化画布背景，
-    // 同时保留独立导出所需的完整背景 base SVG。
+    // Even if `<style>` or `<defs>` appears before the background rectangle, the SVG should still
+    // be properly transparented over the canvas background. At the same time, the complete
+    // background SVG necessary for independent export should remain intact.
     let sample_with_defs = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><style>text{}</style><defs><marker id=\"m\"/></defs><rect x=\"0\" y=\"0\" width=\"200\" height=\"100\" fill=\"#181a1f\"/><rect x=\"10\" y=\"10\" width=\"80\" height=\"40\" fill=\"#22252c\"/></svg>";
     let (scaled_svg, size) =
         gmark_plugin_markdown::scale_mermaid_svg_for_display(sample_with_defs, 1.0)
@@ -156,7 +157,7 @@ fn mermaid_theme_palette_derives_distinct_cache_keys_and_renders_svg() {
     assert!(scaled_svg.contains("fill=\"#22252c\""));
     assert!((size.width - 200.0).abs() < 0.5);
 
-    // 统一阅读缩放比例：小图不应被暴力放大到 1.5x+ 导致与大图字号失衡。
+    // Uniform scaling for all images: Small images should not be enlarged excessively to 1.5x or more, otherwise it could lead to an imbalance in font size between small and large images.
     let small_scale =
         gmark_plugin_markdown::mermaid_display_scale(source, 260.0, 120.0, 760.0, 1280.0);
     let wide_scale =
@@ -223,7 +224,7 @@ fn render_asset_manager_rejects_stale_scope_generations_and_enforces_budget() {
     let key_rev1 = scope_rev1.scoped_key("hero.png", "v1", 320, 180);
     let token_rev1 = shared.begin_load(key_rev1.clone());
 
-    // 修订号推进到 rev2，来自 rev1 的迟到异步回调必须被确定性拒绝。
+    // The revision number has been updated to rev2. Late async callbacks from rev1 must be definitively rejected.
     shared.activate_scope(scope_rev2);
     let late_value = AssetValue::new(vec![1u8; 64]).expect("small payload");
     assert_eq!(
@@ -241,7 +242,7 @@ fn render_asset_manager_rejects_stale_scope_generations_and_enforces_budget() {
         })
     );
 
-    // 新修订正常写入，另一编辑器作用域不受影响。
+    // The newly revised normal writing mechanism does not affect the functionality of other editor scopes.
     let key_rev2 = scope_rev2.scoped_key("hero.png", "v2", 320, 180);
     let token_rev2 = shared.begin_load(key_rev2.clone());
     assert_eq!(
@@ -262,12 +263,12 @@ fn render_asset_manager_rejects_stale_scope_generations_and_enforces_budget() {
         Ok(true)
     );
 
-    // 编辑器 1 切换文档代次（document_epoch 1 -> 2）时，旧文档缓存自动回收，但编辑器 2 缓存保留。
+    // When Editor 1 switches between document generations (document_epoch 1 -> 2), the cache of the old document is automatically reclaimed, but the cache of Editor 2 remains intact.
     shared.activate_scope(scope_next_doc);
     assert_eq!(shared.state(&key_rev2), AssetState::Idle);
     assert!(matches!(shared.state(&other_key), AssetState::Ready(_)));
 
-    // 验证单管理器内的旧 token 拒绝、失败保留 last_good 与 LRU 预算淘汰。
+    // For old tokens within the verification manager, rejected or failed attempts will still retain their "last_good" status, as well as being eligible for LRU removal.
     let mut manager = RenderAssetManager::with_budget(100);
     let k1 = AssetKey::new("doc/1/1/a.png", "v1", 10, 10);
     let k2 = AssetKey::new("doc/1/1/b.png", "v1", 10, 10);
@@ -280,12 +281,12 @@ fn render_asset_manager_rejects_stale_scope_generations_and_enforces_budget() {
     let v1_good = AssetValue::new(vec![7u8; 60]).expect("v1 good");
     assert_eq!(manager.complete(&k1, t1_newer, v1_good.clone()), Ok(true));
 
-    // 刷新失败后仍保留 last_good。
+    // Even after the refresh attempt fails, the "last_good" data is still retained.
     let t1_refresh = manager.begin_load(k1.clone());
     assert_eq!(manager.fail(&k1, t1_refresh, "decode timeout"), Ok(true));
     assert_eq!(manager.state(&k1).last_good(), Some(&v1_good));
 
-    // 写入 60 字节的 k2 超出 100 字节预算，LRU 自动淘汰 k1。
+    // Writing 60 bytes of data to k2 exceeded the 100-byte limit. As a result, LRU automatically evicted k1.
     let t2 = manager.begin_load(k2.clone());
     assert_eq!(
         manager.complete(&k2, t2, AssetValue::new(vec![9u8; 60]).expect("v2")),
@@ -303,7 +304,7 @@ fn table_data_preserves_minimum_body_row_and_column_invariants() {
     assert_eq!(table.column_count(), 1);
     table.rows[0][0] = InlineTextTree::plain("V1");
     table.remove_body_row(0);
-    // 可缩减为仅保留表头的表格；此时不可再删除表头或唯一列。
+    // The table can be reduced to a table with only the table header remaining; at this point, the table header or unique columns cannot be deleted anymore.
     assert_eq!(table.rows.len(), 0);
     assert!(!table.remove_header_row());
     table.remove_column(0);

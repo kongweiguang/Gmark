@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 后台线程安全的 Markdown 区域到 [PreparedBlockNode] 解析器。
+//! It enables secure processing of Markdown data in background threads, and converts it into `[PreparedBlockNode]` parsers.
 
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -199,12 +199,12 @@ fn record_from_markdown_value(markdown: &str) -> Option<BlockRecord> {
     BlockRecord::from_markdown_value(block)
 }
 
-/// 后台快速投影也携带源码编号，确保简单列表和复杂 importer 的语义一致。
+/// The rapid projection in the background also carries the source code number, ensuring semantic consistency between simple lists and complex importers.
 pub fn prepare_simple_list_nodes(lines: &[String]) -> Option<Vec<PreparedBlockNode>> {
     prepare_simple_list_nodes_at(lines, 0)
 }
 
-/// 以区域相对行号解析简单列表；行号相对于所属顶层区域起点，供复用区域平移。
+/// Parses simple lists based on relative row numbers within each region. The row numbers are measured relative to the starting point of the top-level region, allowing for smooth translation between different regions.
 pub(crate) fn prepare_simple_list_nodes_at(
     lines: &[String],
     base_line: usize,
@@ -292,7 +292,7 @@ pub fn prepare_simple_quote_node(lines: &[String]) -> Option<PreparedBlockNode> 
     prepare_simple_quote_node_at(lines, 0)
 }
 
-/// 以绝对行偏移解析简单引用/Callout；剥离 `>` 保持行数，子段落范围从第二行起算。
+/// Parse simple references/callouts using absolute line offsets; keep the `>` intact, and the sub-paragraphs start from the second line.
 pub(crate) fn prepare_simple_quote_node_at(
     lines: &[String],
     base_line: usize,
@@ -348,7 +348,7 @@ pub fn prepare_footnote_node(lines: &[String]) -> Option<PreparedBlockNode> {
     prepare_footnote_node_at(lines, 0)
 }
 
-/// 以绝对行偏移解析脚注定义；首行无正文时子块行号从下一行开始映射。
+/// Parse the footnote definition based on the absolute row offset; when there is no text in the first row, the line numbers of the sub-block start from the next row for mapping.
 pub(crate) fn prepare_footnote_node_at(
     lines: &[String],
     base_line: usize,
@@ -390,7 +390,7 @@ pub fn prepare_complete_nodes(
     prepare_complete_nodes_at(lines, allow_root_footnote_definitions, 0)
 }
 
-/// 完整解析局部行片段并回填所属区域行号偏移，供脚注等嵌套容器保持子块精确范围。
+/// Complete analysis of the local row segment and restore the row number offset of the corresponding area, so that nested containers such as footnotes can maintain the precise range of sub-blocks.
 pub(crate) fn prepare_complete_nodes_at(
     lines: &[String],
     allow_root_footnote_definitions: bool,
@@ -497,7 +497,7 @@ pub fn html_or_raw_record(markdown: String) -> BlockRecord {
     if document.safety == HtmlSafetyClass::Semantic
         && !should_keep_unclosed_html_projection_raw(&markdown)
     {
-        // 复用已经分类完成的 HtmlDocument，避免 BlockRecord::html 再解析一次。
+        // Reuse the already categorized HtmlDocument, avoiding the need to parse BlockRecord::html again.
         let mut record = BlockRecord::with_plain_text(BlockKind::HtmlBlock, markdown.clone());
         record.html = Some(document);
         record.raw_fallback = Some(markdown);
@@ -507,11 +507,12 @@ pub fn html_or_raw_record(markdown: String) -> BlockRecord {
     }
 }
 
-/// 保留编辑器对未闭合块 HTML 的历史源码回退语义。
+/// Retain the editor's semantic fallback for unclosed block HTML source.
 ///
-/// 领域层仍使用 html5ever 的 HTML5 自动修复能力；这里只限制 Markdown
-/// projection，避免一个未闭合的行首标签吸收后续文本后再以可视 HTML 形式
-/// 脱离原始编辑边界。完整闭合的片段和领域测试不受影响。
+/// The domain layer still utilizes HTML5's automatic repair capabilities from html5ever. Only
+/// Markdown projection is restricted here, to prevent an unclosed line-end tag from absorbing
+/// subsequent text and then reverting back to the original editing boundary in visual HTML format.
+/// Fully closed segments and domain tests are not affected by this limitation.
 fn should_keep_unclosed_html_projection_raw(markdown: &str) -> bool {
     let first_line = markdown.lines().next().unwrap_or_default();
     let Some(HtmlBlockStart::Tag {

@@ -1,9 +1,9 @@
 // @author kongweiguang
 
-//! 局部增量投影的行为等价性与回退契约回归。
+//! Behavioral equivalence and fallback-contract regression for localized incremental projection.
 //!
-//! 这些测试不启动 GPUI：直接用不可变 `DocumentSnapshot`、旧修订和
-//! `DocumentMutationMap` 驱动增量更新，再与同一快照的完整解析逐项对照。
+//! These tests do not launch GPUI: they drive incremental updates directly with an immutable `DocumentSnapshot`, the old revision, and
+//! `DocumentMutationMap`, then compare the result item by item against a full parse of the same snapshot.
 
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -53,7 +53,7 @@ const RICH_DOCUMENT: &str = concat!(
     "Final paragraph.\n",
 );
 
-/// 把测试改写压缩为单个 UTF-8 连续替换，让每个用例验证真实的最小事务范围。
+/// Compresses test edits into a single contiguous UTF-8 replacement so each case exercises the real minimal transaction range.
 fn minimal_edit(previous: &str, current: &str) -> (Range<usize>, Arc<str>) {
     assert_ne!(previous, current, "test edit must change source");
     let prefix = previous
@@ -86,7 +86,7 @@ fn minimal_edit(previous: &str, current: &str) -> (Range<usize>, Arc<str>) {
     (range, replacement)
 }
 
-/// 通过真实 `SourceDocument` 事务推进修订，并生成旧坐标系的 `DocumentMutationMap`。
+/// Advances the revision through real `SourceDocument` transactions and produces a `DocumentMutationMap` in the old coordinate system.
 fn single_edit_update(
     document: &mut SourceDocument,
     next_text: &str,
@@ -109,7 +109,7 @@ fn single_edit_update(
     (old_revision, snapshot, mutation)
 }
 
-/// 统一构造更新请求，避免各行为用例漏传身份、原修订或变更映射。
+/// Constructs update requests uniformly so no behavior case omits the identity, original revision, or change mapping.
 fn request<'a>(
     document_id: DocumentId,
     base_revision: Revision,
@@ -125,7 +125,7 @@ fn request<'a>(
     }
 }
 
-/// 调用增量入口并把调用方契约错误转成测试失败；回退保持原样返回供断言。
+/// Calls the incremental entry point and turns caller-contract errors into test failures; fallbacks are returned as-is for assertion.
 fn apply_incremental(
     previous: &PreparedProjection,
     document_id: DocumentId,
@@ -140,7 +140,7 @@ fn apply_incremental(
     .expect("valid update request must not be rejected")
 }
 
-/// 递归对照节点类型、层级、表格/HTML/资源语义与可见文本，忽略新建 UUID。
+/// Recursively compares node types, hierarchy, table/HTML/resource semantics, and visible text, ignoring newly created UUIDs.
 fn assert_node_equivalent(actual: &PreparedBlockNode, expected: &PreparedBlockNode) {
     let actual_record = &actual.record;
     let expected_record = &expected.record;
@@ -164,7 +164,7 @@ fn assert_node_equivalent(actual: &PreparedBlockNode, expected: &PreparedBlockNo
     }
 }
 
-/// 对照单个区域槽位解析出的全部顶层节点。
+/// Compares all top-level nodes parsed for a single region slot.
 fn assert_node_slots_equivalent(
     actual: Option<&Arc<[PreparedBlockNode]>>,
     expected: Option<&Arc<[PreparedBlockNode]>>,
@@ -187,7 +187,7 @@ fn assert_node_slots_equivalent(
     }
 }
 
-/// 逐项对照完整区域索引、节点语义、引用定义与快照一致性（不逐行读取源码）。
+/// Compares the complete region index, node semantics, reference definitions, and snapshot consistency item by item (without reading the source line by line).
 fn assert_projection_entries_equivalent(
     actual: &PreparedProjection,
     expected: &PreparedProjection,
@@ -239,7 +239,7 @@ fn assert_projection_entries_equivalent(
     );
 }
 
-/// 对照完整条目语义，并逐行/逐区域核对从快照读取的权威源码文本。
+/// Compares complete entry semantics and checks the authoritative source text read from the snapshot line by line and region by region.
 fn assert_projection_equivalent(
     actual: &PreparedProjection,
     expected: &PreparedProjection,
@@ -269,7 +269,7 @@ fn assert_projection_equivalent(
     }
 }
 
-/// 回退原因必须是显式可分类原因，防止后续新增未覆盖的回退分支静默通过。
+/// The fallback reason must be an explicitly classifiable cause, preventing newly added uncovered fallback branches from silently passing later.
 fn assert_fallback_reason(reason: ProjectionFallbackReason) {
     match reason {
         ProjectionFallbackReason::EmptyMutationWithChangedRevision
@@ -281,7 +281,7 @@ fn assert_fallback_reason(reason: ProjectionFallbackReason) {
     }
 }
 
-/// 普通段落改写只局部重扫，复用前后缀，并逐项对齐完整解析与后缀偏移。
+/// Rewriting a plain paragraph only rescans locally, reuses the prefix and suffix, and aligns the full parse with the suffix offset item by item.
 #[test]
 fn ordinary_paragraph_edit_reuses_both_sides_and_matches_full_parse() {
     let document_id = DocumentId::new();
@@ -382,7 +382,7 @@ fn ordinary_paragraph_edit_reuses_both_sides_and_matches_full_parse() {
     );
 }
 
-/// 插入换行后，复用后缀必须同步平移行号与 UTF-8 字节范围。
+/// After inserting a newline, the reused suffix must shift its line numbers and UTF-8 byte ranges in sync.
 #[test]
 fn newline_insertion_shifts_suffix_line_and_byte_ranges() {
     let document_id = DocumentId::new();

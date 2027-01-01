@@ -1,7 +1,8 @@
 // @author kongweiguang
 
-//! Phase F 回归测试套件：F1 样式令牌与行内代码色、F2 媒体 Card/Link/Inline、
-//! F3 Obsidian 逐 span 揭示、F4 左 gutter `+`/`⋮⋮` 与分组 `/` 菜单及浮动选区栏。
+//! Phase F Regression Test Suite: F1 style tokens with inline code colors; F2 media
+//! cards/links/inline elements; F3 Obsidian for per-span analysis; F4 left gutter `+`/`⋮⋮` and
+//! grouped `/` menus, along with floating selection bars.
 
 use std::sync::Arc;
 
@@ -106,8 +107,9 @@ fn open_markdown_in_workbench<'a>(
     (dir, workbench, md_view, vcx)
 }
 
-/// F1：切换 `default` / `editorial` / `compact` 样式预设实时驱动标题、代码块与 Callout 布局，
-/// 且行内代码背景独立于代码块背景（`inline_code_bg`）。
+/// F1: Switches between `default` / `editorial` / `compact` style presets for real-time-driven
+/// headings, code blocks, and Callouts. The background of inline code is independent of the
+/// background of the code block (`inline_code_bg`).
 #[gpui::test]
 async fn f1_markdown_style_presets_drive_live_layout_and_inline_code_color(
     cx: &mut TestAppContext,
@@ -155,7 +157,7 @@ async fn f1_markdown_style_presets_drive_live_layout_and_inline_code_color(
     assert!(code_editorial > code_compact);
 }
 
-/// F2（纯函数矩阵）：纯标准 CommonMark 媒体链接与历史 `"gmark:resource"` 静默兼容全组合分类。
+/// F2 (Pure Function Matrix): Compatibility with all combinations of pure standard CommonMark media links and historical `"gmark:resource"` silent categories.
 #[test]
 fn f2_media_display_preferences_matrix_covers_standard_and_legacy_links() {
     let img = parse_standard_media_link("![架构图](./arch.png)", None).expect("image");
@@ -224,8 +226,10 @@ fn f2_media_display_preferences_matrix_covers_standard_and_legacy_links() {
     );
 }
 
-/// F2（GPUI 真实渲染与写入洁净度）：动态切换 `MediaDisplayPreferences` 实时驱动图片与附件渲染，
-/// 且拖放/资源插入 100% 产出纯标准 CommonMark（零 `gmark:resource` / `{width=N%}`）。
+/// F2 (GPUI Real Render and Writing Cleanliness): Dynamically switches between
+/// `MediaDisplayPreferences` for real-time image rendering and attachment rendering.
+/// Drag-and-drop/resource insertion ensures 100% output of pure standard CommonMark format (zero
+/// `gmark:resource` / `{width=N%}`).
 #[gpui::test]
 async fn f2_live_media_display_preferences_render_and_insert_pure_commonmark(
     cx: &mut TestAppContext,
@@ -245,14 +249,14 @@ async fn f2_live_media_display_preferences_render_and_insert_pure_commonmark(
         vcx.run_until_parked();
     };
 
-    // 默认：图片 Inline + 音视频 Card + 文件 Link
+    // Default: Images in inline format, audio/video cards, and file links.
     set_media_prefs(vcx, MediaDisplayPreferences::default());
     assert!(vcx.debug_bounds("rendered-image-content").is_some());
     assert!(vcx.debug_bounds("media-image-card").is_none());
     assert!(vcx.debug_bounds("resource-card").is_some());
     assert!(vcx.debug_bounds("media-attachment-link").is_some());
 
-    // 全部 Card
+    // All Cards
     set_media_prefs(
         vcx,
         MediaDisplayPreferences {
@@ -266,7 +270,7 @@ async fn f2_live_media_display_preferences_render_and_insert_pure_commonmark(
     assert!(vcx.debug_bounds("resource-card").is_some());
     assert!(vcx.debug_bounds("media-attachment-link").is_none());
 
-    // 全部 Link
+    // All Links
     set_media_prefs(
         vcx,
         MediaDisplayPreferences {
@@ -280,7 +284,7 @@ async fn f2_live_media_display_preferences_render_and_insert_pure_commonmark(
     assert!(vcx.debug_bounds("media-attachment-link").is_some());
     assert!(vcx.debug_bounds("resource-card").is_none());
 
-    // 插入图片与本地视频：100% 标准 CommonMark，零专有标记
+    // Inserting images and local videos: Compatible with standard CommonMark standards; no proprietary tags required.
     let sample_png = dir.path().join("shot.png");
     let sample_mp4 = dir.path().join("demo-new.mp4");
     std::fs::write(&sample_png, b"png").expect("write png");
@@ -301,8 +305,9 @@ async fn f2_live_media_display_preferences_render_and_insert_pure_commonmark(
     assert!(!tail.contains("gmark:resource") && !tail.contains("{width="));
 }
 
-/// F3：Obsidian 逐 span 揭示——仅光标所在 span 展开定界符、其余 span 保持渲染态；
-/// 未闭合语法安全无偏移错位；Preview 永不揭示语法符号。
+/// F3: Obsidian reveals each span separately-only the span where the caret is located is expanded,
+/// while the rest remain rendered. The syntax is safe and there is no offset misalignment. The
+/// preview never reveals syntax symbols.
 #[gpui::test]
 async fn f3_obsidian_per_span_reveal_and_preview_ime_invariants(cx: &mut TestAppContext) {
     cx.update(init_test_globals);
@@ -319,7 +324,7 @@ async fn f3_obsidian_per_span_reveal_and_preview_ime_invariants(cx: &mut TestApp
         )
     });
 
-    // 光标落在 **bold** 内部：仅 bold 展开 `**`，其余 span 保持渲染态
+    // The caret lands inside **bold**: Only the bold text `**` is displayed, while the rest of the span text remains rendered as usual.
     block.update(cx, |blk, _cx| {
         blk.selected_range = 7..7;
         blk.sync_inline_projection_for_focus(true);
@@ -333,7 +338,7 @@ async fn f3_obsidian_per_span_reveal_and_preview_ime_invariants(cx: &mut TestApp
         assert_eq!(blk.projected_delimiter_ranges().len(), 2);
     });
 
-    // 光标移入 ==mark==：仅高亮展开 `==...==`，bold 自动收回
+    // Caret movement in place ==mark==: Only `==...==` is highlighted and bolded; other elements are automatically restored to their original state.
     block.update(cx, |blk, _cx| {
         blk.clear_inline_projection();
         let mark_start = blk.display_text().find("mark").expect("mark");
@@ -343,7 +348,7 @@ async fn f3_obsidian_per_span_reveal_and_preview_ime_invariants(cx: &mut TestApp
         assert!(!blk.display_text().contains("**bold**"));
     });
 
-    // 光标移入链接 [doc](https://example.com)：仅链接展开目标 URL
+    // Caret moves to the link [doc](https://example.com): Only when the link is expanded, the target URL will be displayed.
     block.update(cx, |blk, _cx| {
         blk.clear_inline_projection();
         let doc_start = blk.display_text().find("doc").expect("doc");
@@ -353,7 +358,7 @@ async fn f3_obsidian_per_span_reveal_and_preview_ime_invariants(cx: &mut TestApp
         assert!(!blk.display_text().contains("==mark=="));
     });
 
-    // 纯文本与 Preview 只读态永不揭示
+    // Plain text and preview are read-only formats, and never reveal any information.
     block.update(cx, |blk, _cx| {
         blk.clear_inline_projection();
         blk.selected_range = 1..1;
@@ -367,7 +372,7 @@ async fn f3_obsidian_per_span_reveal_and_preview_ime_invariants(cx: &mut TestApp
         assert!(!blk.display_text().contains("**"));
     });
 
-    // 未闭合语法安全回退（零 panic）
+    // Unclosed syntax safety fallback (zero panic)
     let unclosed = cx.new(|cx| {
         Block::with_record(
             cx,
@@ -384,8 +389,10 @@ async fn f3_obsidian_per_span_reveal_and_preview_ime_invariants(cx: &mut TestApp
     });
 }
 
-/// F4：左 Gutter `+`/`⋮⋮` 严格落于左侧 gutter 不偏移对齐锚点；`+` 插入空段并开 `/` 菜单；
-/// 块转换/复制/删除、分组 `/` 菜单过滤与浮动选区栏包裹/取消包裹（Preview 隐藏）全闭环。
+/// F4: Left Gutter `+`/`⋮⋮` is strictly aligned with the left gutter without any offset, and the
+/// anchor is properly positioned; `+` inserts an empty section and activates `/` menu; Block
+/// conversion/copy/delete, grouping, `/` menu filtering, and floating selection bar
+/// wrapping/unwrapping (Preview hidden). Complete end-to-end operation.
 #[gpui::test]
 async fn f4_gutter_alignment_slash_menu_and_selection_toolbar(cx: &mut TestAppContext) {
     cx.update(init_test_globals);
@@ -427,7 +434,7 @@ async fn f4_gutter_alignment_slash_menu_and_selection_toolbar(cx: &mut TestAppCo
     });
     assert!((f32::from(h_left) - f32::from(p_left)).abs() < 0.5);
 
-    // Live MarkdownView：`+` 插入空段并打开 `/` 菜单、过滤并提交 Callout、复制与删除块
+    // Live MarkdownView: `+` inserts empty sections, opens `/` menu, filters and submits Callouts, as well as copies and deletes blocks.
     let (_dir, workbench, md_view, vcx) =
         open_markdown_in_workbench("第一段文本\n\n第二段文本", cx);
     let first_block = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[0].entity.clone());
@@ -485,7 +492,7 @@ async fn f4_gutter_alignment_slash_menu_and_selection_toolbar(cx: &mut TestAppCo
         3
     );
 
-    // 浮动选区栏：Live 包裹/取消包裹 Bold / Highlight / InlineMath，Escape/Preview 隐藏
+    // Floating Selection Bar: Live Packaging/Cancel Packaging, Bold/Highlight/InlineMath, Escape/Preview Hide
     let target = vcx.read(|cx| md_view.read(cx).tree().visible_blocks()[0].entity.clone());
     vcx.update(|window, cx| {
         target.update(cx, |blk, cx| {

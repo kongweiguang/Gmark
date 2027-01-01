@@ -1,22 +1,25 @@
 // @author kongweiguang
 
-//! 排版缓存键、局部失效、LRU 预算与视口优先刷新调度。
+//! Layout cache key, local invalidation, LRU budget, and viewport-based refresh scheduling.
 //!
-//! 本节把“缓存什么/何时失效”收敛为与 GPUI 解耦的纯逻辑，便于真实渲染入口与
-//! 行为测试共用同一套键与预算；任何内容、宽度、字体度量、字号、缩放、视图或
-//! 资源尺寸变化都必须显式进入缓存键，避免用修订号或哈希替代稳定块身份。
+//! This section consolidates the information on "what to cache and when it becomes invalid" into a
+//! pure logic that is decoupled from GPUI. This makes it easier for the real-time rendering process
+//! to share the same keys and budgets with behavior testing. Any changes in content, width, font
+//! size, scaling, view settings, or resource dimensions must be explicitly entered into the cache
+//! keys. This prevents using revision numbers or hashes to replace the stable block identity.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
 
-/// 稳定块缓存身份。
+/// Stable block cache identity.
 ///
-/// 复用 `BlockRecord.id`（UUID 的 128 位表示）而不是 GPUI `EntityId` 或根序号：
-/// 实体在投影更新时可能被复用或重建，稳定 UUID 才能让缓存与引用者映射跨帧成立。
+/// Reuse `BlockRecord.id` (the 128-bit representation of the UUID) instead of GPUI `EntityId` or
+/// the root serial number. An entity may be reused or recreated during projection updates. A stable
+/// UUID ensures that the mapping between the cache and the reference across frames is established.
 pub type BlockLayoutId = u128;
 
-/// 排版视图模式；同一块在 Live / Preview / Source / Split 下不可复用几何缓存。
+/// Layout view mode; the same block cannot be reused for geometric caching in Live/Preview/Source/Split.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LayoutView {
     Live,
@@ -26,8 +29,9 @@ pub enum LayoutView {
 }
 
 impl LayoutView {
-    /// 无视图字段的独立元素/测试可用块只读/源码状态回退；真实窗格以
-    /// `Block.layout_view` 覆盖，避免共享投影的多窗格误复用彼此视图布局。
+    /// Independent elements of the viewless fields/tested available blocks are read-only/overwrite
+    /// the source state; real panes are overwritten by `Block.layout_view` to prevent accidental
+    /// reuse of views from multiple panes with shared projections.
     pub const fn from_block_state(read_only: bool, source_raw: bool) -> Self {
         if source_raw {
             Self::Source
@@ -39,13 +43,15 @@ impl LayoutView {
     }
 }
 
-/// 单块排版缓存键。
+/// Single layout cache key.
 ///
-/// 每个字段都对应一类独立失效来源：`content_version` 覆盖正文与行内结构，
-/// `width_bits` 覆盖可用宽度，`font_metrics`/`font_size_bits`/`line_height_bits`
-/// 覆盖字体度量与字号，`scale_bits` 覆盖 DPI 缩放，`view` 覆盖视图模式，
-/// `resource_version` 覆盖图片/公式/图表等影响尺寸的资源状态。颜色不进入该键，
-/// 纯配色变化只更新绘制装饰，不使几何缓存失效。
+/// Each field corresponds to a specific type of invalidation source: `content_version` overwrites
+/// the text and inline structure, `width_bits` overrides the available width,
+/// `font_metrics`/`font_size_bits`/`line_height_bits` override font metrics and font sizes,
+/// `scale_bits` overrides DPI scaling, `view` overrides the view mode, and `resource_version`
+/// overrides the status of resources that affect dimensions, such as images, formulas, and charts.
+/// Colors are not included in this category; changes to colors only update the rendering
+/// decorations, without causing any changes to the geometric cache.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LayoutKey {
     pub block_id: BlockLayoutId,
@@ -60,8 +66,8 @@ pub struct LayoutKey {
 }
 
 impl LayoutKey {
-    /// 显式按各维度构造键，禁止调用方遗漏宽度/字体/缩放/视图/资源维度。
-    // 原因：键的维度必须由调用方显式提供；当维度归入稳定输入类型时移除此例外。
+    /// Keys are explicitly constructed based on various dimensions. It is ensured that the caller does not overlook any of the dimensions such as width, font type, scaling, view orientation, or resources involved.
+    // Reason: The dimension of a key must be explicitly provided by the caller. This rule does not apply when the dimension is categorized as a stable input type.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         block_id: BlockLayoutId,
@@ -88,7 +94,7 @@ impl LayoutKey {
     }
 }
 
-/// 把 `-0.0` 归一为 `0.0`，避免等价宽度/缩放生成两套无意义缓存键。
+/// Normalize `-0.0` to `0.0` to avoid generating two meaningless cache keys due to equivalent width/scaling.
 fn canonical_f32_bits(value: f32) -> u32 {
     if value == 0.0 {
         0_f32.to_bits()
@@ -97,7 +103,7 @@ fn canonical_f32_bits(value: f32) -> u32 {
     }
 }
 
-/// 视图帧级几何输入；只要其中任一几何维度变化，就需要重新布局视口并分帧处理离屏块。
+/// View frame-level geometric input; whenever any of the geometric dimensions change, it is necessary to re-layout the viewport and process the off-screen blocks separately for each frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayoutFrameInputs {
     pub width: f32,
@@ -109,9 +115,10 @@ pub struct LayoutFrameInputs {
 }
 
 impl LayoutFrameInputs {
-    /// 以调用方已解析的宽度/字体/字号/缩放/视图/布局令牌构造帧输入；
-    /// 保持显式参数，避免把颜色主题混入几何失效判断。
-    // 原因：这些值分别来自不同的布局上下文；当统一输入类型稳定后移除此例外。
+    /// Construct the frame input using the width/font-size/scaling/view/layout tokens that have
+    /// been parsed by the caller. Keep the explicit parameters to avoid mixing color themes with
+    /// geometric invalidations.
+    // Reason: These values come from different layout contexts. This exception is only applicable when the unified input type becomes stable.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         width: f32,
@@ -131,7 +138,7 @@ impl LayoutFrameInputs {
         }
     }
 
-    /// 比较帧级几何输入时用规范化位模式，避免 NaN/-0 尾差造成无效全量重排。
+    /// When comparing frame-level geometric inputs, use a canonical bit pattern to avoid invalid full-reflow caused by NaN/-0 tail differences.
     pub fn geometry_matches(&self, other: &Self) -> bool {
         canonical_f32_bits(self.width) == canonical_f32_bits(other.width)
             && self.font_metrics == other.font_metrics
@@ -142,7 +149,7 @@ impl LayoutFrameInputs {
     }
 }
 
-/// 有界缓存预算。条目数和字节数均为硬上限，超限时按最近最少使用淘汰。
+/// There is a bounded cache budget. Both the number of entries and the amount of bytes are strictly limited. If the limit is exceeded, the least recently used items will be evicted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayoutCacheBudget {
     pub max_entries: usize,
@@ -162,7 +169,7 @@ impl Default for LayoutCacheBudget {
     }
 }
 
-/// 缓存可观测计数，供回归断言实际重测次数与失效范围。
+/// The cache observable count is used to determine the actual number of re-tests and the failure range for the regression assertion.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LayoutCacheStats {
     pub layout_computations: u64,
@@ -178,7 +185,7 @@ pub struct LayoutCacheStats {
     pub deferred_processed: u64,
 }
 
-/// 一次缓存查询的结果；`paint_changed` 为真表示几何可复用但需重建绘制装饰。
+/// The result of a cache query; `paint_changed` being true indicates that the geometry can be reused, but the rendering decorations need to be recreated.
 pub enum LayoutLookup<V> {
     Hit { value: Arc<V>, paint_changed: bool },
     Miss,
@@ -193,11 +200,13 @@ struct LayoutCacheEntry<V> {
     generation: u64,
 }
 
-/// 按稳定块与几何键索引的有界 LRU 排版缓存。
+/// A bounded LRU caching mechanism, organized by stable blocks and geometric keys.
 ///
-/// 同一块允许同时保留不同窗格/宽度/视图的条目，避免分屏两侧互相淘汰；预算仍按
-/// 全局 LRU 硬上限执行。资源键反查表记录引用者，使图片/公式/图表更新只失效
-/// 实际使用的块，而不是整篇重排。
+/// The same entry can retain different panes/windows/viewings at the same time, preventing the
+/// split pane sides from eliminating each other. The budget is still enforced according to the
+/// global LRU hard limit. The resource key references the record of its referenceer, ensuring that
+/// updates to images/formulas/charts only affect the actual blocks used, rather than the entire
+/// reflow.
 pub struct LayoutCache<V> {
     budget: LayoutCacheBudget,
     entries: HashMap<LayoutKey, LayoutCacheEntry<V>>,
@@ -207,8 +216,10 @@ pub struct LayoutCache<V> {
     tick: u64,
     total_bytes: usize,
     stats: LayoutCacheStats,
-    /// 全局几何代次：宽度/字体/缩放等整体变化时仅递增代次将旧键置旧，
-    /// 视口立即失效、离屏旧键按批惰性清理，避免每次变化全树扫描。
+    /// Global generation: When there are overall changes such as width, font size, or scaling, only
+    /// the generation is incremented. The old keys are set back to their original state, and the
+    /// viewport becomes invalid immediately. The old keys that are not on the screen are cleaned up
+    /// in batches, avoiding the need to scan the entire tree every time there is a change.
     generation: u64,
 }
 
@@ -219,7 +230,7 @@ impl<V> Default for LayoutCache<V> {
 }
 
 impl<V> LayoutCache<V> {
-    /// 创建空缓存；预算在插入时执行，不预分配条目，避免小文档占满大表。
+    /// Create an empty cache. The budget is executed during insertion, and no entries are pre-allocated to avoid small documents filling up the large table.
     pub fn new(budget: LayoutCacheBudget) -> Self {
         Self {
             budget,
@@ -238,8 +249,11 @@ impl<V> LayoutCache<V> {
         self.budget
     }
 
-    /// 调整预算时立即淘汰超限条目，保证运行期内存上限不会因配置变化滞后生效。
-    /// 调整预算后立即收缩已超限条目，避免配置变更留下超额驻留内存。
+    /// When adjusting the budget, any items that exceed the specified limit should be removed
+    /// immediately. This ensures that any changes in memory allocation do not cause excessive
+    /// memory usage during operation. Items that have already exceeded the limit should be reduced
+    /// in size as soon as the budget adjustment is completed, thereby preventing any leftover
+    /// excess memory from being used.
     pub fn set_budget(&mut self, budget: LayoutCacheBudget) {
         self.budget = budget;
         self.evict_to_budget(0, 0);
@@ -265,8 +279,10 @@ impl<V> LayoutCache<V> {
         self.generation
     }
 
-    /// 整体几何变化时 O(1) 推进代次；返回当前缓存中需要后续分帧清理的块 ID，
-    /// 旧代次条目查询直接视为未命中并在写入/预算淘汰时被替换。
+    /// During overall geometric changes, it advances to the next generation with O(1) complexity.
+    /// It returns the block IDs in the current cache that need to be cleaned up later. Queries for
+    /// entries from older generations are considered misses and will be replaced during write
+    /// operations or budget expiration.
     pub fn advance_generation(&mut self) -> Vec<BlockLayoutId> {
         self.generation = self.generation.wrapping_add(1);
         let mut blocks: Vec<BlockLayoutId> = self.keys_by_block.keys().copied().collect();
@@ -274,7 +290,7 @@ impl<V> LayoutCache<V> {
         blocks
     }
 
-    /// 分帧清理指定块的旧代次条目；不会删除新代次已重排的同块条目。
+    /// Reflows the old generation entries of the specified block for cleaning; entries from the same block that have been reflowed in the new generation will not be deleted.
     pub fn prune_stale_blocks(
         &mut self,
         block_ids: impl IntoIterator<Item = BlockLayoutId>,
@@ -319,12 +335,12 @@ impl<V> LayoutCache<V> {
         processed
     }
 
-    /// 清零诊断计数但保留现有条目；用于单次场景前后对比实际重测次数。
+    /// Reset the diagnostic count, but keep all existing entries intact. This is useful for comparing the number of re-tests before and after a single scenario.
     pub fn reset_stats(&mut self) {
         self.stats = LayoutCacheStats::default();
     }
 
-    /// 查询几何缓存；命中即更新 LRU 时序，绘制指纹差异由调用方只重建装饰。
+    /// Query the geometric cache; upon hit, update the LRU timing. The drawing of fingerprint differences is only recreated by the caller for decoration purposes.
     pub fn lookup(&mut self, key: &LayoutKey, paint_fingerprint: u64) -> LayoutLookup<V> {
         self.tick = self.tick.saturating_add(1);
         if let Some(entry) = self.entries.get_mut(key)
@@ -343,7 +359,7 @@ impl<V> LayoutCache<V> {
         }
     }
 
-    /// 记录一次真实布局/重测结果；同一块的不同视图/宽度键可并存，按预算淘汰最久未用条目。
+    /// Record the actual layout/re-test results once; different views of the same block or width keys can coexist. Entries that have not been used for the longest time will be eliminated based on budget constraints.
     pub fn store_layout(
         &mut self,
         key: LayoutKey,
@@ -392,7 +408,7 @@ impl<V> LayoutCache<V> {
         );
     }
 
-    /// 纯配色/装饰变化：沿用同一几何键，只替换绘制数据并计一次 paint refresh。
+    /// Pure color scheme/decoration variations: The same geometric shapes are used, but the drawing data is replaced, and the process is counted as one "paint refresh" operation.
     pub fn store_paint_refresh(
         &mut self,
         key: LayoutKey,
@@ -416,7 +432,7 @@ impl<V> LayoutCache<V> {
         self.store_layout(key, paint_fingerprint, value, bytes);
     }
 
-    /// 失效单个稳定块；返回是否实际移除了缓存条目。
+    /// Invalid a single stable block; returns whether the cache entry has actually been removed.
     pub fn invalidate_block(&mut self, block_id: BlockLayoutId) -> bool {
         let removed = if let Some(keys) = self.keys_by_block.remove(&block_id) {
             let mut removed = false;
@@ -437,7 +453,7 @@ impl<V> LayoutCache<V> {
         removed
     }
 
-    /// 批量失效稳定块；返回实际移除的条目数，供刷新计划与测试核对。
+    /// Batch invalidation of stability blocks; returns the number of entries that were actually removed, for verification with the refresh plan and testing processes.
     pub fn invalidate_blocks(&mut self, ids: impl IntoIterator<Item = BlockLayoutId>) -> usize {
         let mut removed = 0usize;
         for block_id in ids {
@@ -446,7 +462,7 @@ impl<V> LayoutCache<V> {
         removed
     }
 
-    /// 清空全部排版条目与资源反查表（文档关闭/重建时使用）。
+    /// Clear all layout entries and retrieve relevant resources (used during document closure/reconstruction).
     pub fn clear(&mut self) {
         let removed = self.entries.len();
         self.entries.clear();
@@ -457,7 +473,7 @@ impl<V> LayoutCache<V> {
         self.stats.invalidations = self.stats.invalidations.saturating_add(removed as u64);
     }
 
-    /// 登记块当前引用的资源键（图片资产、公式/图表缓存键等），替换该块旧引用。
+    /// The resource key currently referenced by the registration block (such as image assets, formula/chart cache keys, etc.) will be replaced with the old reference of that block.
     pub fn register_resource_refs(
         &mut self,
         block_id: BlockLayoutId,
@@ -477,7 +493,7 @@ impl<V> LayoutCache<V> {
         self.block_resources.insert(block_id, resources);
     }
 
-    /// 资源版本变化只失效引用该资源的块；无引用或无关资源不重测。
+    /// Changes in resource versions only affect the blocks that reference that resource. Resources without references or unrelated resources are not rechecked.
     pub fn invalidate_resource(&mut self, resource_id: u64) -> Vec<BlockLayoutId> {
         let Some(blocks) = self.resource_refs.get(&resource_id) else {
             return Vec::new();
@@ -495,10 +511,13 @@ impl<V> LayoutCache<V> {
         invalidated
     }
 
-    /// 按源码编辑范围与块源码范围求交集，仅失效受影响的稳定块。
+    /// Find the intersection between the editing range of the source code and the block range of the source code. Only the stable blocks that are affected will be invalidated.
     ///
-    /// 插入点落在块边界时同时保守失效相邻块，避免把源码偏移归属判断错误当成
-    /// “无关块未变化”而留下旧排版；未重叠的后续块即使偏移移动也无需失效。
+    /// When the insertion point falls on the boundary of a block, it is necessary to preserve the
+    /// adjacent blocks from becoming invalid. This prevents misjudging an offset in the source code
+    /// as a "unchanged unrelated block," thereby avoiding leaving behind old layouts. Subsequent
+    /// blocks that do not overlap do not need to be invalidated even if they are moved by an
+    /// offset.
     pub fn invalidate_for_mutation(
         &mut self,
         edits: &[SourceEditSpan],
@@ -526,7 +545,7 @@ impl<V> LayoutCache<V> {
         invalidated
     }
 
-    /// 记录一次全量几何输入变化后的视口/离屏拆分统计。
+    /// Record the statistics of viewport splitting after a full geometric input change.
     pub fn record_refresh_plan(&mut self, plan: &LayoutRefreshPlan) {
         self.stats.viewport_refreshes = self
             .stats
@@ -538,12 +557,12 @@ impl<V> LayoutCache<V> {
             .saturating_add(plan.deferred.len() as u64);
     }
 
-    /// 记录 H 已分帧消费的离屏块数量，便于核对预算与滚动方向预取。
+    /// Records the number of off-screen blocks that have been consumed by frame splitting. This information is useful for verifying the budget allocation and determining the appropriate points at which to perform prefetching.
     pub fn record_deferred_processed(&mut self, count: usize) {
         self.stats.deferred_processed = self.stats.deferred_processed.saturating_add(count as u64);
     }
 
-    /// 解除块的全部资源反查并顺带删除空资源集合，避免反复改图后留下无界空表。
+    /// All resources associated with the block are rechecked, and any empty resource collections are deleted. This helps prevent the creation of infinite empty tables after repeated modifications to the image.
     fn unlink_block_resources(&mut self, block_id: BlockLayoutId) {
         let Some(resources) = self.block_resources.remove(&block_id) else {
             return;
@@ -562,7 +581,7 @@ impl<V> LayoutCache<V> {
         }
     }
 
-    /// 按最近最少使用顺序淘汰，直到为即将插入的条目腾出条目与字节空间。
+    /// Eliminate entries in the order of least usage, until enough space is available for the new entries to be stored.
     fn evict_to_budget(&mut self, reserve_entries: usize, reserve_bytes: usize) {
         while !self.entries.is_empty()
             && (self.entries.len().saturating_add(reserve_entries) > self.budget.max_entries
@@ -597,11 +616,13 @@ impl<V> LayoutCache<V> {
     }
 }
 
-/// 按硬换行切分文本 run 的字节片段，返回每行 `(run_index, byte_len)`。
+/// Split the bytes of the text into line wrap segments, and return each line as `(run_index, byte_len)`.
 ///
-/// GPUI `shape_text` 在每条硬行独立处理样式段并在行间跳过 `\n` 字节；缓存几何命中后
-/// 需要按相同切分把新的颜色/下划线装饰映射到已排版 `WrappedLine`，否则纯配色刷新
-/// 会错位到相邻行。这里只做字节切分，保持与 GPUI 相同的“runs 不覆盖时停止”语义。
+/// GPUI `shape_text` processes each style segment independently and skips `\n` bytes between lines.
+/// After a cache geometry hit, the new color/underline decorations must be mapped to the already
+/// formatted `WrappedLine` using the same segmentation method. Otherwise, the pure color updates
+/// will be misplaced in adjacent lines. This operation only involves byte segmentation, maintaining
+/// the same semantics as GPUI: "Stop when runs do not overwrite each other."
 pub fn slice_run_pieces_by_hard_line(
     text: &str,
     run_lengths: &[usize],
@@ -641,7 +662,7 @@ pub fn slice_run_pieces_by_hard_line(
         pieces_by_line.push(line_pieces);
 
         if line_index + 1 < line_count {
-            // 跳过文本中的 `\n` 字节：它可能属于当前 run，也可能因样式边界落在下一个 run 开头。
+            // Skip the `\n` bytes in the text: They may belong to the current run, or they may be located at the beginning of the next run due to style boundaries.
             let mut newline_bytes = 1usize;
             while newline_bytes > 0 {
                 while run_index < remaining.len() && remaining[run_index] == 0 {
@@ -662,7 +683,7 @@ pub fn slice_run_pieces_by_hard_line(
     pieces_by_line
 }
 
-/// 一次源码编辑的纯数据表示（由 `DocumentMutationMap::edits()` 转换而来）。
+/// A pure data representation of a single source code edit (converted by `DocumentMutationMap::edits()`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceEditSpan {
     pub range: Range<u64>,
@@ -670,7 +691,7 @@ pub struct SourceEditSpan {
 }
 
 impl SourceEditSpan {
-    /// 保存基线源码编辑范围与替换长度；不持有替换文本，避免复制正文。
+    /// Save the source code editing range and replacement length; do not hold any replacement text, to avoid copying the main content.
     pub fn new(range: Range<u64>, replacement_len: u64) -> Self {
         Self {
             range,
@@ -678,7 +699,7 @@ impl SourceEditSpan {
         }
     }
 
-    /// 判断编辑是否触及块范围；空范围按插入点保守处理相邻块。
+    /// Determine whether the editing operations affect the block boundaries. For empty ranges, neighboring blocks are treated as if they were inserted at the insertion point.
     fn overlaps_block_range(&self, block_range: &Range<u64>) -> bool {
         if self.range.start == self.range.end {
             let point = self.range.start;
@@ -694,7 +715,7 @@ impl SourceEditSpan {
     }
 }
 
-/// 全量几何刷新计划：视口/活动块立即布局，离屏块按距视口由近到远分批。
+/// Full geometry refresh plan: Viewports/active blocks are laid out immediately, while off-screen blocks are processed in batches, with the ones closest to the viewport being processed first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LayoutRefreshPlan {
     pub generation: u64,
@@ -702,7 +723,7 @@ pub struct LayoutRefreshPlan {
     pub deferred: Vec<BlockLayoutId>,
 }
 
-/// 依据文档顺序与视口集合生成视口优先计划；接近视口的离屏块排在队首。
+/// A viewport priority plan is generated based on the order of the documents and the collection of viewports. Blocks that are close to the viewports are placed at the beginning of the queue.
 pub fn plan_global_layout_refresh(
     generation: u64,
     ordered_blocks: &[BlockLayoutId],
@@ -757,7 +778,7 @@ pub fn plan_global_layout_refresh(
     }
 }
 
-/// 离屏刷新队列；新几何代次原子替换旧队列，旧代次待办不会在后续帧被误处理。
+/// Refresh the queue away from the screen; new generations of atoms replace the old queues. The tasks from the old generations will not be misprocessed in subsequent frames.
 #[derive(Clone, Debug, Default)]
 pub struct DeferredLayoutQueue {
     generation: u64,
@@ -782,12 +803,12 @@ impl DeferredLayoutQueue {
         self.pending.len()
     }
 
-    /// 判断某稳定块是否仍在离屏待办；H 可据此避免重复物化同一行。
+    /// Determine whether a stable block is still pending on the screen; H can thus avoid duplicating the same row during the materialization process.
     pub fn contains(&self, block_id: BlockLayoutId) -> bool {
         self.pending_set.contains(&block_id)
     }
 
-    /// 安装新计划并返回被丢弃的旧代次待办数量，便于诊断切换/缩放期间的清理。
+    /// Install the new plan and return the number of old generation tasks that were discarded, to facilitate troubleshooting during switching/scaling operations.
     pub fn install(&mut self, plan: &LayoutRefreshPlan) -> usize {
         let dropped = self.pending.len();
         self.generation = plan.generation;
@@ -801,7 +822,7 @@ impl DeferredLayoutQueue {
         dropped
     }
 
-    /// 每帧最多取出 `max_blocks` 个离屏块，保证宽度/缩放变化不会在单帧重排全文。
+    /// Each frame can extract up to `max_blocks` off-screen blocks, ensuring that changes in width or scaling do not cause the entire text to be reflowed in a single frame.
     pub fn take_batch(&mut self, max_blocks: usize) -> Vec<BlockLayoutId> {
         let mut batch = Vec::new();
         while batch.len() < max_blocks {
@@ -814,7 +835,7 @@ impl DeferredLayoutQueue {
         batch
     }
 
-    /// 清空离屏待办但保留代次；视图不可见或切换文档时调用。
+    /// Clear the pending tasks away from the screen, but keep the generation information intact. This function is called when the view becomes invisible or when the document is switched between.
     pub fn clear(&mut self) {
         self.pending.clear();
         self.pending_set.clear();

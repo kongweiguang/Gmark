@@ -2,11 +2,11 @@
 
 use super::*;
 
-/// Issue #22：长表格在 Live / Preview 滚动后显示吸顶表头，关闭设置或小表时不显示，
-/// 点击吸顶表头回顶（Live 聚焦编辑、Preview 仅滚动）。
+/// Issue #22: long tables show a sticky header after scrolling in Live / Preview; it is hidden when the setting is off or the table is small;
+/// clicking the sticky header returns to the top (Live focuses editing, Preview only scrolls).
 #[gpui::test]
 fn sticky_table_header_lifecycle_toggle_and_click_to_jump(cx: &mut TestAppContext) {
-    // 1. Live 模式长表：滚动后吸顶出现，点击第 1 列回到表头并聚焦编辑。
+    // 1. Live-mode long table: the sticky header appears after scrolling; clicking column 1 returns to the header and focuses editing.
     let source = long_table_doc(120);
     let (_dir, view, vcx) = open_markdown_in_mode(&source, MarkdownViewMode::Live, cx);
     vcx.simulate_resize(size(px(1000.0), px(520.0)));
@@ -36,7 +36,7 @@ fn sticky_table_header_lifecycle_toggle_and_click_to_jump(cx: &mut TestAppContex
         "sticky header height should be reasonable: {sticky_bounds:?}"
     );
 
-    // 关闭设置后吸顶表头立即消失。
+    // After disabling the setting, the sticky header disappears immediately.
     vcx.update(|_window, cx| {
         let mut settings = cx.global::<MarkdownEditorSettings>().state.clone();
         settings.sticky_table_headers = false;
@@ -48,7 +48,7 @@ fn sticky_table_header_lifecycle_toggle_and_click_to_jump(cx: &mut TestAppContex
         "sticky header must hide when setting is disabled"
     );
 
-    // 重新开启设置并点击吸顶表头第 0 列，回顶并聚焦真实表头格。
+    // Re-enable the setting and click column 0 of the sticky header: returns to top and focuses the real header cell.
     vcx.update(|_window, cx| {
         let mut settings = cx.global::<MarkdownEditorSettings>().state.clone();
         settings.sticky_table_headers = true;
@@ -82,7 +82,7 @@ fn sticky_table_header_lifecycle_toggle_and_click_to_jump(cx: &mut TestAppContex
         "sticky header should disappear once real header is scrolled back to viewport top"
     );
 
-    // 2. 小表（1 行表体）不显示吸顶表头。
+    // 2. A small table (1 body row) does not show the sticky header.
     let tiny = "# Tiny\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nBelow.\n";
     let (_dir2, view2, vcx2) = open_markdown_in_mode(tiny, MarkdownViewMode::Preview, cx);
     vcx2.simulate_resize(size(px(900.0), px(400.0)));
@@ -101,8 +101,8 @@ fn sticky_table_header_lifecycle_toggle_and_click_to_jump(cx: &mut TestAppContex
     );
 }
 
-/// Issue #22：冷跳转到 360 行大表格续段时，吸顶表头仍能立即出现且列数/宽度对齐；
-/// 在 Preview 模式点击吸顶表头只滚动回顶而不触发编辑聚焦。
+/// Issue #22: when cold-jumping into a continuation row of a 360-row large table, the sticky header still appears immediately with column count/width aligned;
+/// clicking the sticky header in Preview mode only scrolls back to the top without triggering edit focus.
 #[gpui::test]
 fn sticky_table_header_works_on_cold_continuation_slice_and_preview_click(cx: &mut TestAppContext) {
     let source = long_table_doc(360);
@@ -174,7 +174,7 @@ impl Render for DualHost {
     }
 }
 
-/// Issue #22：同一文档的两个独立窗格横向滚动状态严格隔离，互不串扰。
+/// Issue #22: horizontal scroll state of two independent panes of the same document is strictly isolated without cross-interference.
 #[gpui::test]
 fn wide_table_horizontal_scroll_is_isolated_per_pane(cx: &mut TestAppContext) {
     const COLS: usize = 20;
@@ -288,7 +288,7 @@ pub(super) struct ResizableDualHost {
     pub(super) first_width: f32,
 }
 
-/// Live 与 Preview 点击吸顶表头都要回顶并保留已达水平末端的滚动位置。
+/// Clicking the sticky header in both Live and Preview must return to top while preserving the horizontal scroll position at the horizontal end.
 fn assert_sticky_click_keeps_horizontal_scroll(
     view: &Entity<MarkdownView>,
     vcx: &mut VisualTestContext,
@@ -395,7 +395,7 @@ fn assert_sticky_click_keeps_horizontal_scroll(
     }
 }
 
-/// Live 与 Preview 点击吸顶表头都要回顶并保留已达水平末端的滚动位置。
+/// Clicking the sticky header in both Live and Preview must return to top while preserving the horizontal scroll position at the horizontal end.
 #[gpui::test]
 fn p1_01_sticky_header_click_preserves_horizontal_scroll_live_and_preview(cx: &mut TestAppContext) {
     for mode in [MarkdownViewMode::Live, MarkdownViewMode::Preview] {
@@ -405,7 +405,7 @@ fn p1_01_sticky_header_click_preserves_horizontal_scroll_live_and_preview(cx: &m
     }
 }
 
-/// 超过 40% 视口高度的包裹表头不应预留吸顶 inset，深跳目标行仍须落在可见区域。
+/// A wrapped header exceeding 40% of viewport height should not reserve a sticky inset, and deep-jump target rows must still land in the visible area.
 #[gpui::test]
 fn p0_04_ineligible_oversized_header_reserves_zero_inset(cx: &mut TestAppContext) {
     let long_header = "Oversized header text that wraps across many lines ".repeat(36);
@@ -451,7 +451,7 @@ fn p0_04_ineligible_oversized_header_reserves_zero_inset(cx: &mut TestAppContext
     );
 }
 
-/// Pane A 的吸顶跳转等待期间，Pane B 的纯水平滚轮输入不得取消 A 的回顶或覆盖其横向位置。
+/// While Pane A's sticky jump is pending, Pane B's pure horizontal wheel input must not cancel A's return-to-top or overwrite its horizontal position.
 #[gpui::test]
 fn p1_01_cross_pane_horizontal_wheel_does_not_cancel_other_pane_sticky_jump(
     cx: &mut TestAppContext,
@@ -599,7 +599,7 @@ fn p1_01_cross_pane_horizontal_wheel_does_not_cancel_other_pane_sticky_jump(
     );
 }
 
-/// Split 模式的可编辑表格点击吸顶表头后应回顶、保留横向位置并接受实际文本输入。
+/// Clicking the sticky header of an editable table in Split mode should return to top, preserve horizontal position, and accept real text input.
 #[gpui::test]
 fn p1_01_editable_split_sticky_click_focuses_header_and_preserves_x(cx: &mut TestAppContext) {
     let source = wide_long_table_doc(120, 20);
@@ -629,7 +629,7 @@ fn p1_01_editable_split_sticky_click_focuses_header_and_preserves_x(cx: &mut Tes
     );
 }
 
-/// 禁用设置与单行表体都必须让吸顶表头保持不活跃。
+/// Both the disabled setting and a single body row must keep the sticky header inactive.
 #[gpui::test]
 fn p1_03_sticky_header_disabled_and_small_table_ineligible(cx: &mut TestAppContext) {
     let long_source = long_table_doc(120);

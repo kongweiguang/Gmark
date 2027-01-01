@@ -1,8 +1,8 @@
 // @author kongweiguang
 
-//! 富文本 `BlockEvent` 订阅路由：结构编辑提交、折叠切换、表格列宽、导航与 `OverlayStack` 请求转发。
+//! Rich-text `BlockEvent` subscription routing: structural edit commits, folding toggles, table column widths, navigation, and `OverlayStack` request forwarding.
 //!
-//! 约束：严禁使用 `_ => {}` 静默吞事件；所有 `BlockEvent` 变体均须显式匹配并完成业务闭环。
+//! Constraint: never silently swallow events with `_ => {}`; every `BlockEvent` variant must be explicitly matched and driven to completion.
 
 use std::collections::HashSet;
 
@@ -18,8 +18,8 @@ use crate::view_state::SharedMarkdownViewState;
 use super::MarkdownView;
 use super::overlays::build_table_axis_context_menu_request;
 
-/// 复杂结构事件在虚拟模式显式物化完整现有树兜底；拆分/合并/格式/多行粘贴走局部权威范围事务，
-/// 不再因常见编辑把整篇文档升级成全部实体。
+/// Complex structural events explicitly materialize the full existing tree as a fallback in virtual mode; split/merge/format/multiline paste use local authoritative range transactions,
+/// so common edits no longer upgrade the whole document to full entities.
 fn is_structural_block_event(event: &BlockEvent) -> bool {
     matches!(
         event,
@@ -40,7 +40,7 @@ fn is_structural_block_event(event: &BlockEvent) -> bool {
     )
 }
 
-/// 递归收集根块及全部子块，供增量订阅与局部运行时上下文刷新使用。
+/// Recursively collects a root block and all its child blocks, for incremental subscriptions and local runtime context refresh.
 fn collect_block_subtree(entity: &Entity<Block>, cx: &App, out: &mut Vec<Entity<Block>>) {
     out.push(entity.clone());
     let children = entity.read(cx).children.clone();
@@ -50,8 +50,8 @@ fn collect_block_subtree(entity: &Entity<Block>, cx: &App, out: &mut Vec<Entity<
 }
 
 impl MarkdownView {
-    /// 为 `DocumentTree` 中所有可见块与表格单元格增量同步 `BlockEvent` 订阅：
-    /// 复用实体保留原订阅，仅移除已卸载实体并订阅新增实体，避免外部同步逐项重建。
+    /// Incrementally syncs `BlockEvent` subscriptions for all visible blocks and table cells in `DocumentTree`:
+    /// reused entities keep their subscriptions; only unloaded entities are removed and new entities subscribed, avoiding full rebuilds on external sync.
     pub(super) fn resubscribe_blocks(&mut self, cx: &mut Context<Self>) {
         self.rendered_plan_dirty = true;
         self.visible_render_cache_dirty = true;
@@ -88,8 +88,8 @@ impl MarkdownView {
         }
     }
 
-    /// 只移除被替换/删除实体的订阅并为新增或变更根子树增量订阅，避免每次安装扫描全树；
-    /// 同步标记虚拟行计划与可见缓存为脏，确保第二阶段视口在投影安装后重新对齐。
+    /// Removes subscriptions only for replaced/deleted entities and incrementally subscribes added or changed root subtrees, avoiding a full-tree scan on each install;
+    /// marks the virtual line plan and visible cache dirty at the same time, so the second-phase viewport realigns after projection installation.
     pub(super) fn resubscribe_blocks_incremental(
         &mut self,
         removed_entities: &[EntityId],
@@ -130,7 +130,7 @@ impl MarkdownView {
         }
     }
 
-    /// 消费单个块（含表格单元格）发射的全部 `BlockEvent`，并将变更回写共享文档或更新视图状态。
+    /// Consumes all `BlockEvent`s emitted by a single block (including table cells) and writes changes back to the shared document or updates view state.
     fn handle_block_event(
         &mut self,
         entity_id: EntityId,
@@ -142,7 +142,7 @@ impl MarkdownView {
             return;
         }
         match event {
-            // 将块级撤销断组信号同步到共享文档合并状态机，避免 IME 提交与结构化编辑误合入连续打字组。
+            // Syncs block-level undo break-group signals to the shared document merge state machine, preventing IME commits and structured edits from merging into the continuous typing group.
             BlockEvent::PrepareUndo { kind }
             | BlockEvent::PrepareUndoFromSourceSnapshot { kind, .. } => {
                 self.document.record_undo_capture_kind(*kind);
@@ -176,7 +176,7 @@ impl MarkdownView {
                             let plan_id = self.row_block_id_for_entity(&block, cx);
                             self.rendered_virtual.plan().code_line_count(plan_id)
                         };
-                        // 首次输入后刷新硬行偏移缓存，后续切片定位与读取 O(log n) 而非每帧全文扫描。
+                        // Refreshes the hard line offset cache after the first input so subsequent slice location and reads are O(log n) instead of a full-document scan every frame.
                         let current_count = block.update(cx, |blk, _cx| blk.code_line_count());
                         plan_count.is_some_and(|count| count != current_count)
                     } else {
@@ -228,7 +228,7 @@ impl MarkdownView {
                     && self.pending_sticky_header_jump.is_none()
                     && !self.has_new_rendered_user_scroll()
                 {
-                    // 单元格键盘/IME 光标变化后复核可见性；用户滚动或拖选期间不抢视口。
+                    // Re-checks visibility after cell keyboard/IME cursor changes; does not steal the viewport while the user is scrolling or drag-selecting.
                     self.queue_reveal_if_offscreen(entity_id, &block, cx);
                 }
                 self.refresh_workspace_link_completion(&block, cx);
@@ -238,8 +238,8 @@ impl MarkdownView {
                 // to the previously clicked block even when the two spots are <10 lines
                 // apart; keyboard motion stays unforced for 10-line coalescing.
                 self.emit_live_cursor_jump_if_moved(prev_cursor, &block, cx);
-                // 选区只改变绘制与聚焦行保活；不重测行高度、不重扫拼写目标。
-                // 文档变化后的派生状态由提交收尾与共享同步入口推进，选区本身不触发扫描。
+                // Selection changes only painting and focus-row keep-alive; it does not re-measure row heights or rescan spelling targets.
+                // Derived state after document changes is advanced by commit finalization and shared sync entry points; selection itself triggers no scan.
                 self.request_typewriter_scroll();
                 self.bump_accessibility_revision();
                 cx.notify();
@@ -567,17 +567,17 @@ impl MarkdownView {
         }
     }
 
-    /// 当正在输入或进行 IME 组合的块/单元格不在当前可见视口内时排队揭示，避免用户在离屏位置盲打。
+    /// Queues a reveal when the block/cell being typed in or in IME composition is outside the current viewport, preventing the user from typing blindly off-screen.
     ///
-    /// 多切片表格与代码块不能回退到首切片行判断可见性，否则在后续可见切片输入时会误跳回切片 0。
+    /// Multi-slice tables and code blocks must not fall back to the first slice's row for visibility checks, or typing in a later visible slice would wrongly jump back to slice 0.
     fn queue_reveal_if_offscreen(&mut self, entity_id: EntityId, block: &Entity<Block>, cx: &App) {
         let viewport = self.rendered_virtual.viewport_bounds();
         if f32::from(viewport.size.height) <= 1.0 {
             return;
         }
         if block.read(cx).kind().is_code_block() {
-            // 超长代码块单切片可达 120 行、远高于视口；切片本身可见不代表光标可见，
-            // 且光标不得落入底部留白区，因此与渲染侧最小修正共用同一安全视口边界。
+            // A single slice of an extra-long code block can reach 120 lines, far taller than the viewport; slice visibility does not mean cursor visibility,
+            // and the cursor must not land in the bottom padding area, so it shares the same safe viewport boundary as the renderer's minimal correction.
             let editor_padding = cx
                 .try_global::<gmark_ui::theme::ThemeManager>()
                 .map(|theme| theme.current_arc().markdown_style.layout.editor_padding)
@@ -602,7 +602,7 @@ impl MarkdownView {
         self.queue_non_code_reveal_if_offscreen(entity_id, block, cx);
     }
 
-    /// 切换指定标题或 Callout 的仅渲染态折叠状态（绝不回写 Markdown 源码）。
+    /// Toggles the render-only folded state of the specified heading or Callout (never writes back to Markdown source).
     pub fn toggle_rendered_collapse(
         &mut self,
         key: &str,
@@ -627,7 +627,7 @@ impl MarkdownView {
         next
     }
 
-    /// 在指定窗口坐标请求 `Workbench` `OverlayStack` 展示表格轴右键菜单。
+    /// Requests the `Workbench` `OverlayStack` to show the table-axis context menu at the specified window coordinates.
     pub fn open_table_axis_context_menu(
         &self,
         kind: TableAxisKind,
@@ -732,7 +732,7 @@ impl MarkdownView {
         self.commit_tree_to_shared_document(cx);
     }
 
-    /// 飞书风格左 Gutter `+` 动作：在当前块下方插入一个空段落并立即展开 `/` 斜杠命令菜单。
+    /// Feishu-style left-gutter `+` action: inserts an empty paragraph below the current block and immediately opens the `/` slash command menu.
     fn insert_paragraph_below_and_open_slash_menu(
         &mut self,
         entity_id: EntityId,

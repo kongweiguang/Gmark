@@ -27,7 +27,7 @@ impl Block {
         Self::splice_ime_text(&base, composition).or(Some(base))
     }
 
-    /// 无候选时共享已缓存正文，避免大文档每次重绘都复制全文；候选期间仍使用临时投影。
+    /// When there are no candidates, the cached text is shared to avoid having to repaint the entire content every time a large document is repainted. During the candidate generation process, temporary projections are still used.
     pub(crate) fn display_text_with_ime(&self) -> SharedString {
         if !self.has_ime_composition() {
             return self.shared_display_text();

@@ -65,12 +65,12 @@ pub struct MarkdownViewState {
     pub collapsed_headings: HashMap<String, bool>,
     pub collapsed_callouts: HashMap<String, bool>,
     pub table_column_widths: HashMap<String, Vec<f32>>,
-    /// 进程内同路径重开/复制标签复用的最后阅读锚点；不写入 Markdown 源码。
+    /// The last reading anchor that duplicates tags by reopening/copying them in the same path within the process; no Markdown source is written.
     pub reading_anchor: Option<gmark_config::WorkspaceSessionReadingAnchor>,
 }
 
 impl MarkdownViewState {
-    /// 先快照所有旧列宽再统一换键，避免重复表格序号互换时丢失宽度。
+    /// First, snapshot all the old column widths, and then change the keys uniformly to avoid losing the column widths when the table numbers are swapped.
     pub(crate) fn migrate_table_column_width_keys(&mut self, renames: &[(String, String)]) {
         let values: Vec<(String, String, Option<Vec<f32>>)> = renames
             .iter()
@@ -433,7 +433,7 @@ pub fn table_view_key(ancestor_path: &[&str], headers: &[&str], ordinal: usize) 
     )
 }
 
-/// 生成与持久化表格键完全一致的规范表头签名。
+/// Generate a table header signature that is completely consistent with the persistence table key.
 pub(crate) fn canonical_table_header_signature(headers: &[&str]) -> String {
     headers
         .iter()
@@ -465,14 +465,17 @@ fn normalize_key_part(value: &str) -> String {
         .to_lowercase()
 }
 
-/// 标题重复序号分组使用的归一化标题；大小写与空白差异必须共享同一分组，
-/// 否则 `heading_view_key` 虽归一化标题，仍会为实际同键的重复标题分配相同序号。
+/// The normalized heading used for grouping duplicate headings. The differences in case and spacing
+/// must be shared within the same group. Otherwise, even though the heading is normalized, it will
+/// still assign the same number to duplicate headings with the same actual key.
 pub(crate) fn normalized_heading_title(title: &str) -> String {
     normalize_key_part(title)
 }
 
-/// 由同一归一化标题结果生成单层标题折叠键；调用方已计算分组时复用，
-/// 避免重复归一化并确保大纲、块键、虚拟行计划与无障碍语义完全一致。
+/// Generate single-layer heading fold keys from the same normalized heading results. This approach
+/// can be reused when the caller has already calculated the grouping, thereby avoiding duplicate
+/// normalization and ensuring that the outline, block keys, virtual row plans, and accessibility
+/// semantics are completely consistent.
 pub(crate) fn heading_key_from_normalized(
     level: u8,
     normalized_title: &str,

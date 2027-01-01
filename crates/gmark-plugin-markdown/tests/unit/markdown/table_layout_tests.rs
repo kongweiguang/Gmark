@@ -67,7 +67,7 @@ fn project_to_width_clamps_zero_column_and_keeps_original_layout() {
     let projected = saved.project_to_width(400.0, 48.0);
     assert_close(projected.fraction(0) * 400.0, 48.0, 1e-3);
     assert_close(projected.fraction(1) * 400.0, 352.0, 1e-3);
-    // 原始比例不可被投影改写，以便表宽增大后仍保留用户意图。
+    // Original ratios must not be rewritten by projection, so user intent survives after the table width grows.
     assert_close(saved.fraction(0), 0.0, 1e-6);
     assert_close(saved.fraction(1), 1.0, 1e-6);
 }

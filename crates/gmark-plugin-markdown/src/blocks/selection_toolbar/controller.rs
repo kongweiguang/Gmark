@@ -16,7 +16,7 @@ impl Block {
         }
     }
 
-    /// 拖选或 IME 预编辑期间隐藏会拦截指针的浮层，让选择手势和组合输入先完成。
+    /// The overlay that hides the pointer during drag selection or IME pre-editing is designed to allow for the completion of selection gestures and combined input operations.
     pub fn selection_toolbar_visible(&self) -> bool {
         if self.is_selecting || self.has_ime_composition() {
             return false;
@@ -27,7 +27,7 @@ impl Block {
         self.selection_toolbar_dismissed_range.as_ref() != Some(&range)
     }
 
-    /// 已测量所属视口时才用浮层几何拦截导航；未挂载视口的单块上下文不依赖窗口全局。
+    /// The overlay geometry is used for navigation only when the corresponding viewport has been measured; single contexts without a mount do not depend on the global state of the window.
     pub fn handle_selection_toolbar_key(
         &mut self,
         event: &KeyDownEvent,
@@ -116,7 +116,7 @@ impl Block {
         true
     }
 
-    /// 查询指定行内格式在当前有效选区上是否已激活（供浮动格式栏高亮态与回归测试复用）。
+    /// Query whether the inline format of the specified row is activated in the current valid selection (for reuse in floating format bars and regression testing).
     #[must_use]
     pub fn is_selection_format_active(&self, format: InlineFormat) -> bool {
         let command = match format {
@@ -132,7 +132,7 @@ impl Block {
         self.selection_toolbar_command_active(command)
     }
 
-    /// 查询当前有效选区是否已包含行内链接。
+    /// Check whether the current valid selection contains inline links.
     #[must_use]
     pub fn is_selection_link_active(&self) -> bool {
         self.selection_toolbar_command_active(ToolbarCommand::Link)

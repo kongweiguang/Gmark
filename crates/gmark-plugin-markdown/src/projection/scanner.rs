@@ -118,7 +118,7 @@ pub(crate) fn collect_list_item_region<T: AsRef<str>>(
         // Lazy paragraph continuation: the unindented line stays in this item.
         index += 1;
     }
-    // 尾部空行属于根间分隔而非列表项内容，排除后根范围与空白分隔严格可逆。
+    // The empty lines at the end belong to the root-level separators, not the content of individual list items. Removing them allows the root range and whitespace separators to be restored properly.
     index.saturating_sub(pending_blank_lines)
 }
 
@@ -194,20 +194,22 @@ pub fn collect_frontmatter_region(lines: &[String]) -> Option<usize> {
         return None;
     }
 
-    // YAML 文档结束标记必须从行首开始；缩进在标量内容里的 `---` 不能提前闭合。
+    // The end marker of a YAML document must start from the beginning of the line; the indent at `---` in the scalar content cannot be closed prematurely.
     lines.iter().enumerate().skip(1).find_map(|(index, line)| {
         let fence = line.trim_end();
         matches!(fence, "---" | "...").then_some(index + 1)
     })
 }
 
-/// 将源码切分为顶层区域。该扫描不创建 Entity，可在后台线程执行。
+/// Divide the source code into top-level regions. This scanning does not create entities; it can be performed in a background thread.
 pub fn scan_projection_regions(lines: &[String]) -> Vec<ProjectionRegion> {
     scan_projection_regions_from_offset(lines, true)
 }
 
-/// 扫描增量后缀时必须显式说明它是否仍位于文档起点，避免正文中的 `---`
-/// 因切片后恰好落在首行而被误识别为 frontmatter。
+/// When scanning incremental suffixes, it is necessary to explicitly specify whether the suffix
+/// still lies at the beginning of the document. This helps prevent the `---` in the text from being
+/// misidentified as frontmatter, especially if it happens to be located at the first line after
+/// slicing.
 pub fn scan_projection_regions_from_offset(
     lines: &[String],
     allow_frontmatter: bool,
@@ -230,10 +232,10 @@ pub fn scan_projection_regions_from_offset(
     regions
 }
 
-/// 从指定顶层行起点决定单个区域的类型与结束位置。
+/// The type and end position of a specific region are determined based on the starting point of the designated top-level row.
 ///
-/// 与整篇扫描共享同一套分支顺序，保证增量窗口逐区域扫描与完整解析不会
-/// 因为两处规则漂移而产生等价性缺口。
+/// Share the same branch order with the entire scan, ensuring that incremental scans and complete
+/// analysis do not result in any equivalence gaps due to rule changes in both locations.
 pub(crate) fn scan_projection_region_at(
     lines: &[String],
     start: usize,

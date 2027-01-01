@@ -1,22 +1,24 @@
 // @author kongweiguang
 
-//! 混合行内视觉元素段落的查找高亮切片与主题色解析。
+//! Highlighting and analyzing the segmentation of visual elements within the inline context, as well as their relationship with the theme color.
 //!
-//! 当块失焦且包含上标、下标、行内公式等混合视觉元素时，渲染走 `render_mixed_inline_visual_runs`
-//! 而绕过 `BlockTextElement`；本模块负责将每个文本片段按其原始 UTF-8 字节偏移与
-//! `Block::find_match_ranges` 求交集，确保普通命中与当前激活命中都能消费主题语义色绘制。
+//! When a block is blurred and contains mixed visual elements such as superscripts, subscripts, and
+//! inline formulas, the render process uses `render_mixed_inline_visual_runs` instead of
+//! `BlockTextElement`. This module is responsible for finding the intersection between each text
+//! segment's original UTF-8 byte offset and `Block::find_match_ranges`, ensuring that both regular
+//! hits and currently active hits can consume the theme semantic color rendering.
 
 use std::ops::Range;
 
-/// 混合行内片段上的查找高亮等级。
+/// The highlight level for the search on the inline segments.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MixedInlineFindHighlight {
-    /// 未命中任何查找区间。
+    /// No search intervals were found.
     #[default]
     None,
-    /// 普通查找命中（对应 `ThemeColors::find_match_bg`）。
+    /// Normal search succeeded (corresponding to `ThemeColors::find_match_bg`).
     Match,
-    /// 当前激活查找命中（对应 `ThemeColors::find_match_active_bg`）。
+    /// The search activation has been successful (corresponding to `ThemeColors::find_match_active_bg`).
     ActiveMatch,
 }
 
@@ -31,7 +33,7 @@ impl MixedInlineFindHighlight {
     }
 }
 
-/// 按查找命中切分后的单个混合行内文本片段。
+/// Separate the individual inline text segments that match the search criteria.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MixedInlineTextPiece<'a> {
     pub text: &'a str,
@@ -39,7 +41,7 @@ pub struct MixedInlineTextPiece<'a> {
     pub highlight: MixedInlineFindHighlight,
 }
 
-/// 计算指定 UTF-8 字节区间与 `find_matches` 的最高优先级命中等级（供行内公式等原子视觉段使用）。
+/// Calculate the highest priority hit level for the specified UTF-8 byte range and `find_matches`, for use in inline formulas and other atomic visual segments.
 #[must_use]
 pub fn inline_range_find_highlight(
     range: &Range<usize>,
@@ -68,9 +70,9 @@ pub fn inline_range_find_highlight(
     highlight
 }
 
-/// 按 `base_offset` 对 `text` 与 `find_matches` 求交集并切分为无重叠 UTF-8 安全片段。
+/// Find the intersection of `text` and `find_matches`, then divide the resulting string into non-overlapping UTF-8-encoded segments. This operation is performed using `base_offset`.
 ///
-/// 即使调用方传入的匹配边界落在多字节字符中间，也会安全对齐到字符边界而不 panic。
+/// Even if the matching boundaries provided by the caller fall between multi-byte characters, they will still be safely aligned to the character boundaries without causing a panic.
 #[must_use]
 pub fn split_inline_text_for_find_matches<'a>(
     text: &'a str,

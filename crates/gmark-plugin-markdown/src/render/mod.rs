@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Markdown 富媒体渲染器（LaTeX、Mermaid 与块级光标辅助）。
+//! Markdown rich media renderer (support for LaTeX, Mermaid, and block-level caret).
 
 use std::fs;
 use std::hash::Hasher;

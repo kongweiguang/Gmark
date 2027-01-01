@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::*;
 
-/// 记录代码块自动换行开关状态，支持按块清理与按存活集合回收，避免长期会话泄漏。
+/// Record the state of the code block line wrap switch. It supports cleaning by code block and reclaiming by surviving collections, to avoid long-term session leaks.
 #[derive(Default)]
 pub(crate) struct CodeBlockWrapStore {
     unwrapped_blocks: HashSet<Uuid>,
@@ -34,7 +34,7 @@ impl CodeBlockWrapStore {
         }
     }
 
-    /// 块实体释放时移除换行覆盖状态，避免关闭文件后 UUID 永久滞留。
+    /// When the block entity is released, the line wrap overwrite status is removed, preventing the UUID from remaining permanently after the file is closed.
     pub(crate) fn remove_block(block_id: Uuid, cx: &mut App) {
         if cx.try_global::<Self>().is_some() {
             cx.global_mut::<Self>().unwrapped_blocks.remove(&block_id);
@@ -43,7 +43,7 @@ impl CodeBlockWrapStore {
 }
 
 impl Block {
-    /// 渲染代码语言选择、自动换行开关、复制反馈与代码正文。
+    /// Select the code language for rendering, turn on the line wrap function, and provide feedback on the copied code text.
     pub(super) fn render_code_block_content(
         &mut self,
         focused_base: Stateful<Div>,
@@ -163,7 +163,7 @@ impl Block {
             .items_center()
             .rounded(px(6.0))
             .border(px(1.0))
-            // 失焦态呈无框轻胶囊，聚焦或打开菜单时呈现清晰边框。
+            // In the blur state, it appears as a frameless lightweight capsule. When the focus is set or the menu is opened, a clear border becomes visible.
             .border_color(
                 if language_focused || self.code_state_mut().language_menu_open {
                     c.code_language_input_border.opacity(0.9)
@@ -366,7 +366,7 @@ impl Block {
             }))
             .child(if zh { "换行" } else { "Wrap" });
 
-        // 飞书文档式紧凑代码块顶栏：左语言轻胶囊、右自动换行切换 + 一键复制按钮。
+        // The top bar of the code block in the Feishu document-style layout is designed with a left-side language light capsule and a right-side line wrap function, along with a one-click copy button.
         let toolbar = div()
             .id("code-block-toolbar")
             .debug_selector(|| "code-block-toolbar".to_owned())
@@ -391,7 +391,7 @@ impl Block {
                     .child(wrap_button)
                     .child(copy_button),
             );
-        // 交互 shell 负责左侧“+”预留；可见 surface 必须从正文内容边界开始。
+        // The interactive shell is responsible for the "+" reserved on the left side. The visible surface must start from the boundary of the main text content.
         let slice_geometry = Rc::new(RefCell::new(None));
         let slice_element = code_slice.map(|(lines, line_count, _)| {
             let byte_range = self.code_line_byte_range(lines.clone());

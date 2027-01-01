@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `MarkdownView` 保存、另存为、非 UTF-8 编码只读门禁、外部变更重载、丢弃修改与恢复检查点。
+//! `MarkdownView` save, save-as, non-UTF-8 encoding read-only gating, external change reload, discard changes, and recovery checkpoints.
 
 use std::path::Path;
 use std::time::Duration;
@@ -30,7 +30,7 @@ use super::{MarkdownView, MarkdownViewEvent};
 
 const RECOVERY_DEBOUNCE_MS: u64 = 250;
 
-/// 区分普通保存、另存为与外部冲突强制覆盖磁盘的持久化模式。
+/// Persistence mode distinguishing plain save, save-as, and external-conflict forced overwrite of the disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkdownSaveMode {
     Normal,
@@ -64,7 +64,7 @@ impl MarkdownView {
         });
     }
 
-    /// 内容变脏后启动防抖后台写入；撤销/删空回干净态时立即清理残留 `.journal`。
+    /// Start debounced background writes after content goes dirty; immediately clean up residual `.journal` when undo/delete-all returns to clean state.
     pub(super) fn schedule_recovery_persist(&mut self, cx: &mut Context<Self>) {
         if self.has_pending_recovery_input() {
             self.recovery_debounce_task = None;
@@ -108,7 +108,7 @@ impl MarkdownView {
         self.recovery_debounce_task = Some(task);
     }
 
-    /// 防抖后台任务只非阻塞排入共享 worker，不在 UI 线程等待磁盘 ACK。
+    /// The debounced background task only non-blockingly enqueues into the shared worker, never waiting for disk ACK on the UI thread.
     fn enqueue_recovery_checkpoint_now(&mut self) -> Result<bool> {
         if self.has_pending_recovery_input() {
             return Ok(false);
@@ -138,7 +138,7 @@ impl MarkdownView {
         Ok(true)
     }
 
-    /// 显式重试共享 worker 中保留的失败写命令，并保持失败提示可见。
+    /// Explicitly retry failed write commands retained in the shared worker, keeping failure notifications visible.
     pub fn retry_recovery_failed(&mut self, cx: &mut Context<Self>) -> Result<()> {
         if let Err(error) = self
             .document
@@ -156,7 +156,7 @@ impl MarkdownView {
         Ok(())
     }
 
-    /// 立即将当前脏文档内容写入 `recovery_dir` 磁盘恢复日志，返回是否写入了新记录。
+    /// Immediately write the current dirty document content into the `recovery_dir` on-disk recovery journal, returning whether a new record was written.
     pub fn flush_recovery_checkpoint_now(&mut self, cx: &mut Context<Self>) -> Result<bool> {
         if self.has_pending_recovery_input() {
             return Ok(false);
@@ -195,7 +195,7 @@ impl MarkdownView {
             .checkpoint_current_and_clear(self.file_path.as_deref())
     }
 
-    /// 显式将非 UTF-8 文档转为 UTF-8 并解除只读保护门禁，同时刷新所有已挂载块与统一源码表面。
+    /// Explicitly convert a non-UTF-8 document to UTF-8 and lift the read-only protection gate, refreshing all mounted blocks and the unified source surface.
     pub fn unlock_encoding_convert_to_utf8(&mut self, cx: &mut Context<Self>) -> Result<()> {
         self.document.ensure_no_pending_live_recovery()?;
         let target = TextEncoding::Utf8 { bom: false };
@@ -221,7 +221,7 @@ impl MarkdownView {
         Ok(())
     }
 
-    /// 解除非 UTF-8 编码只读门禁同时保留原始编码。
+    /// Lift the non-UTF-8 encoding read-only gate while preserving the original encoding.
     pub fn unlock_encoding_keep_original(&mut self, cx: &mut Context<Self>) {
         if self.has_pending_recovery_input() {
             return;
@@ -236,7 +236,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 评估保存前置门禁（未命名另存为、非 UTF-8 编码确认、磁盘外部冲突与干净跳过）。
+    /// Evaluate pre-save gates (untitled save-as, non-UTF-8 encoding confirmation, external disk conflicts, and clean skipping).
     pub fn prepare_save(&self, mode: SaveMode) -> Result<PreparedSave> {
         if self.has_pending_recovery_input() || self.document.has_pending_recovery_input() {
             let reason = self
@@ -284,7 +284,7 @@ impl MarkdownView {
         })
     }
 
-    /// 按目标路径原子落盘保存，期间置位 `saving` 拦截非法卸载并更新恢复检查点。
+    /// Atomically persist to the target path, setting `saving` during the write to block illegal unloading and updating the recovery checkpoint.
     pub fn execute_save(
         &mut self,
         target_path: &Path,
@@ -304,7 +304,7 @@ impl MarkdownView {
         self.execute_save_with_mode(target_path, convert_to_utf8, mode, cx)
     }
 
-    /// 按显式 [`MarkdownSaveMode`] 原子落盘；`ForceOverwrite` 跳过过期基线比对并刷新 `FileIdentity`。
+    /// Atomically persist by explicit [`MarkdownSaveMode`]; `ForceOverwrite` skips stale-baseline comparison and refreshes `FileIdentity`.
     pub fn execute_save_with_mode(
         &mut self,
         target_path: &Path,
@@ -361,8 +361,8 @@ impl MarkdownView {
                     .fail_save(snapshot.revision, SaveFailureCode::Other);
                 self.saving = false;
                 if matches!(error, PagedDocumentError::SourceChanged) {
-                    // 磁盘身份变化由外部冲突流程接管：清除原始英文错误条，
-                    // 保留本地化冲突提示与可恢复模态入口，不挤占正文。
+                    // Disk identity changes are taken over by the external conflict flow: the raw English error bar is removed,
+                    // keeping the localized conflict notice and recoverable modal entry without squeezing the body layout.
                     self.error = None;
                     self.notify_external_conflict(cx);
                     cx.notify();
@@ -391,11 +391,11 @@ impl MarkdownView {
         Ok(())
     }
 
-    /// 应用共享保存完成到本视图：同步路径、清除外部冲突并清理恢复检查点。
+    /// Apply a shared save completion to this view: sync the path, clear external conflicts, and clean up recovery checkpoints.
     ///
-    /// 宿主绑定写盘与常规保存共用该后置流程；传入的 `saved_revision` 必须在
-    /// `complete_save` 的同步链路上保持不变，轮询迟到事件也只能清理与保存修订
-    /// 完全一致时的恢复日志，避免保存后继续输入的新日志被误删。
+    /// Host-bound disk writes and regular saves share this post-completion flow; the passed `saved_revision` must stay
+    /// unchanged along the synchronous chain of `complete_save`, and late polling events may only clean recovery journals
+    /// exactly matching the save revision, avoiding deletion of new journal entries written by continued input after saving.
     pub(crate) fn apply_save_completion(
         &mut self,
         target_path: &Path,
@@ -405,8 +405,8 @@ impl MarkdownView {
         self.finish_saved_state(target_path, saved_revision, cx);
     }
 
-    /// 执行保存后置状态迁移；只有当前 revision 仍等于保存 revision 且无待恢复输入时，
-    /// 才通过共享控制器不可变快照清理恢复日志，避免旧版全文物化与迟到事件误清。
+    /// Execute post-save state migration; only when the current revision still equals the save revision and no pending-recovery input exists,
+    /// clean the recovery journal through the shared controller immutable snapshot, avoiding legacy whole-document materialization and late-event mis-cleaning.
     fn finish_saved_state(
         &mut self,
         target_path: &Path,
@@ -482,8 +482,8 @@ impl MarkdownView {
                 );
             }
         } else {
-            // 保存完成后又有新编辑或待恢复输入：保留原恢复日志并重新安排防抖，
-            // 不能用保存前的旧修订清理当前正文，也不能把脏文本伪装成干净基线。
+            // New edits or pending-recovery input appeared after save completion: keep the original recovery journal and reschedule debounce;
+            // the pre-save stale revision must not clean the current body, and dirty text must not masquerade as a clean baseline.
             self.schedule_recovery_persist(cx);
         }
         self.last_completed_save = Some(completed_key);
@@ -492,7 +492,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 处理由 `Workbench` 路由而来的 `DocumentCommand::Save`。
+    /// Handle `DocumentCommand::Save` routed from `Workbench`.
     pub(super) fn handle_save_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ui = markdown_strings(cx);
         match self.prepare_save(SaveMode::Save) {
@@ -571,7 +571,7 @@ impl MarkdownView {
         }
     }
 
-    /// 按预期租约数安全丢弃未保存修改；租约数不匹配时拒绝丢弃，防止误清兄弟窗格修改。
+    /// Safely discard unsaved changes by expected lease count; refuse discarding on lease mismatch, preventing mistakenly clearing sibling-pane modifications.
     pub fn discard_unsaved(&mut self, expected_owned_leases: usize) -> Result<DiscardOutcome> {
         if self.has_pending_recovery_input() {
             bail!("pending live recovery input blocks discarding changes");
@@ -598,7 +598,7 @@ impl MarkdownView {
         }
     }
 
-    /// 封锁后续恢复写入进入 `Discarded` 终态，取消防抖任务并同步删除磁盘恢复日志。
+    /// Block subsequent recovery writes by entering the `Discarded` terminal state, cancel debounce tasks, and synchronously delete the on-disk recovery journal.
     pub fn checkpoint_discarded_recovery(&mut self) -> Result<()> {
         self.document.ensure_no_pending_live_recovery()?;
         self.recovery_debounce_task = None;
@@ -608,7 +608,7 @@ impl MarkdownView {
             .discard_current_and_clear(self.file_path.as_deref())
     }
 
-    /// 监听层上报未解冲突：只保留编辑、停该文档自动保存并记录分类，不弹旧式模态。
+    /// Watcher reports an unresolved conflict: only keep editing, stop auto-save for this document, and record the category, without popping legacy modals.
     pub fn apply_external_sync_conflict(
         &mut self,
         reason: ExternalConflictReason,
@@ -619,7 +619,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 监听层完成静默刷新/合并/冲突解除后清理冲突标志并在磁盘已接纳正文时清理旧副本，按类型保留位置与恢复副本。
+    /// After the watcher completes silent refresh/merge/conflict resolution, clear conflict flags and clean stale copies when the disk accepted the body, preserving positions and recovery copies per type.
     pub fn apply_external_sync_resolution(
         &mut self,
         _revision: DocumentRevision,
@@ -656,7 +656,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    /// 主动检测磁盘文件是否相对基线发生外部修改，并更新 `has_external_conflict` 标志。
+    /// Actively detect whether the disk file was externally modified relative to the baseline, updating the `has_external_conflict` flag.
     pub fn poll_external_change(&mut self, cx: &mut Context<Self>) -> ExternalChange {
         let change = self
             .document
@@ -677,7 +677,7 @@ impl MarkdownView {
         change
     }
 
-    /// 从磁盘重新加载 Markdown 文件，重建投影树与编码只读门禁。
+    /// Reload the Markdown file from disk, rebuilding the projection tree and encoding read-only gates.
     pub fn reload_from_disk(&mut self, cx: &mut Context<Self>) -> Result<()> {
         self.document.ensure_no_pending_live_recovery()?;
         let Some(path) = self.file_path.clone() else {
@@ -732,8 +732,8 @@ impl MarkdownView {
                     previous_focus,
                 }
             });
-            // 新树安装前结束 reloading 只读门禁，否则复用/重建的块会被标记只读，
-            // 模态关闭后即使焦点恢复也无法接受输入。
+            // End the reloading read-only gate before installing the new tree, otherwise reused/rebuilt blocks would be marked read-only,
+            // and input would be rejected even after focus is restored once the modal closes.
             self.reloading = false;
             self.sync_source_surface_from_shared(cx);
             self.rebuild_projection_from_document(cx);
@@ -751,8 +751,8 @@ impl MarkdownView {
 }
 
 impl MarkdownView {
-    /// 将自动合并前本地快照写成独立可重放的恢复日志，使崩溃或重开后仍能找回
-    /// 合并前版本；正文恢复主日志随后继续记录合并后的脏内容。
+    /// Write the pre-auto-merge local snapshot as an independent replayable recovery journal, so the pre-merge
+    /// version can still be recovered after crashes or reopening; the main recovery journal then keeps recording merged dirty content.
     pub(super) fn write_merge_backup_journal(&mut self) {
         self.clear_merge_backup_journal();
         let Some(recovery_dir) = self.recovery_dir.clone() else {
@@ -801,7 +801,7 @@ impl MarkdownView {
         }
     }
 
-    /// 清理已不再需要的合并前恢复副本，避免保存/丢弃后留下陈旧恢复会话。
+    /// Clean up pre-merge recovery copies no longer needed, avoiding stale recovery sessions after save/discard.
     pub(super) fn clear_merge_backup_journal(&mut self) {
         if let Some(path) = self.merge_backup_journal.take()
             && let Err(error) = std::fs::remove_file(&path)

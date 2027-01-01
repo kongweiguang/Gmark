@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 图片触发只返回支持的图片/图形资源，`./`、`../` 目录触发遵守工作区访问边界。
+/// Image triggers only return supported image/graphic resources, and `./`, `../` directory triggers obey workspace access boundaries.
 #[test]
 fn image_and_relative_directory_candidates_respect_kind_and_workspace_boundary() {
     let (_dir, root) = index_fixture();
@@ -132,7 +132,7 @@ fn image_and_relative_directory_candidates_respect_kind_and_workspace_boundary()
     assert!(asset_titles.contains(&"100%"));
 }
 
-/// 当前文档标题索引沿用实际跳转的 slugify 与同名计数，并跳过代码围栏和行内标记。
+/// The current document heading index follows the actual navigation slugify and duplicate counting, skipping code fences and inline markup.
 #[test]
 fn heading_index_computes_navigation_anchors_and_skips_code_fences() {
     let source = concat!(
@@ -197,7 +197,7 @@ fn heading_index_computes_navigation_anchors_and_skips_code_fences() {
     }
 }
 
-/// 当前标题与显式目标文档标题补全要输出可直接跳转的锚点，并区分重复标题。
+/// Current-heading and explicit target-document heading completion must output directly navigable anchors and distinguish duplicate headings.
 #[test]
 fn heading_completion_ranks_current_and_explicit_target_with_duplicates() {
     let (_dir, root) = index_fixture();
@@ -342,7 +342,7 @@ fn heading_completion_ranks_current_and_explicit_target_with_duplicates() {
     assert!(index.complete(&escape_trigger, &missing_context).is_empty());
 }
 
-/// 显式目标标题读取只消费有界前缀，跨过读取上限的标题不得进入结果，I/O 错误要显式返回。
+/// Explicit target heading reads consume only a bounded prefix; headings past the read cap must not enter results, and I/O errors must be returned explicitly.
 #[test]
 fn bounded_target_heading_reader_stops_at_limit_and_reports_io_errors() {
     let dir = TempDir::new("bounded");
@@ -389,7 +389,7 @@ fn bounded_target_heading_reader_stops_at_limit_and_reports_io_errors() {
     assert!(cap.iter().any(|h| h.anchor == "beyond-limit"));
 }
 
-/// 确认回写只替换 query 范围并补齐唯一右括号；文本或范围过期时拒绝修改。
+/// Confirmation write-back only replaces the query range and fills in the single closing parenthesis; stale text or ranges are rejected.
 #[test]
 fn completion_edit_revalidates_trigger_and_appends_single_closing_paren() {
     let (_dir, root) = index_fixture();
@@ -499,7 +499,7 @@ fn completion_edit_revalidates_trigger_and_appends_single_closing_paren() {
     );
 }
 
-/// 候选结果上限与同分排序必须稳定；空查询按相对路径排序，重名文件始终可区分。
+/// The candidate result cap and equal-score ordering must be stable; empty queries order by relative path, and duplicate-name files are always distinguishable.
 #[test]
 fn index_limits_results_and_sorts_deterministically() {
     let dir = TempDir::new("limit");
@@ -553,7 +553,7 @@ fn index_limits_results_and_sorts_deterministically() {
     );
 }
 
-/// 维护中的 `pinyin` 依赖提供全拼/首字母与多音字组合，不再内嵌自制词表。
+/// The maintained `pinyin` dependency provides full spelling/initials and polyphone combinations; the homemade embedded word list is gone.
 #[test]
 fn pinyin_supports_initials_full_readings_and_heteronyms() {
     let keys = pinyin_search_keys("指南");
@@ -603,7 +603,7 @@ fn pinyin_supports_initials_full_readings_and_heteronyms() {
     );
 }
 
-/// 索引代次必须由工作区快照确定：同一文件集合换序不换代，新增文件或换根才换代。
+/// Index generation must be determined by the workspace snapshot: reordering the same file set does not bump the generation; adding files or changing the root does.
 #[test]
 fn workspace_index_generation_tracks_snapshot_identity() {
     let (_dir, root) = index_fixture();

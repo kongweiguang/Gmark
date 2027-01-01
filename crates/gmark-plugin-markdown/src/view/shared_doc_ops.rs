@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! `SharedMarkdownDocument` 的写入事务、撤销/重做、保存队列、重载与会话构造辅助函数。
+//! Write transactions, undo/redo, save queue, reload, and session-construction helpers for `SharedMarkdownDocument`.
 
 use std::ops::Range;
 use std::path::Path;
@@ -52,8 +52,8 @@ pub(super) fn is_single_char_typing_insertion(range: &Range<u64>, replacement: &
 }
 
 impl SharedMarkdownDocument {
-    /// 记录即将提交的块级编辑撤销边界类型（供 `BlockEvent::PrepareUndo` 接线）；
-    /// `NonCoalescible` 与 `ImeCompositionCommit` 立即断开当前打字合并组。
+    /// Record the undo boundary type of the block-level edit about to be committed (for `BlockEvent::PrepareUndo` wiring);
+    /// `NonCoalescible` and `ImeCompositionCommit` immediately break the current typing coalescing group.
     pub fn record_undo_capture_kind(&self, kind: UndoCaptureKind) {
         if let Ok(mut state) = self.typing_state.lock() {
             state.pending_capture_kind = Some(kind);
@@ -66,7 +66,7 @@ impl SharedMarkdownDocument {
         }
     }
 
-    /// 显式清空本视图实例的连续打字合并状态与挂起边界标记。
+    /// Explicitly clear this view instance's continuous-typing coalescing state and pending boundary markers.
     pub fn clear_typing_group(&self) {
         if let Ok(mut state) = self.typing_state.lock() {
             state.active = None;
@@ -74,7 +74,7 @@ impl SharedMarkdownDocument {
         }
     }
 
-    /// 返回本视图实例独立维护的选区。
+    /// Return this view instance's independently maintained selection.
     #[must_use]
     pub fn selection(&self) -> SourceSelection {
         self.handle
@@ -84,7 +84,7 @@ impl SharedMarkdownDocument {
             .unwrap_or_default()
     }
 
-    /// 更新本视图实例选区，绝不影响兄弟视图。
+    /// Update this view instance's selection, never affecting sibling views.
     pub fn set_selection(&self, selection: SourceSelection) -> Result<()> {
         if !self.registered.load(Ordering::Acquire) {
             return Ok(());
@@ -103,7 +103,7 @@ impl SharedMarkdownDocument {
         Ok(())
     }
 
-    /// 原子替换指定 UTF-8 字节范围并推进文档修订号。
+    /// Atomically replace the given UTF-8 byte range and advance the document revision.
     pub fn replace_range(
         &self,
         range: Range<u64>,
@@ -112,8 +112,8 @@ impl SharedMarkdownDocument {
         self.replace_range_inner(range, replacement, false)
     }
 
-    /// 连续单字符文本输入在 600ms 窗口内复用同一 `TypingGroupId` 走 `ApplyTypingTransaction` 合并撤销粒度；
-    /// 多字粘贴、IME 提交、自动配对、`NonCoalescible`、非连续、换行或删除自动断组走普通事务。
+    /// Continuous single-character text input within a 600ms window reuses the same `TypingGroupId` via `ApplyTypingTransaction` for merged undo granularity;
+    /// multi-character pastes, IME commits, auto-pairing, `NonCoalescible`, non-contiguous input, newlines, or deletions break the group and take normal transactions.
     pub fn replace_range_coalesced(
         &self,
         range: Range<u64>,
@@ -225,11 +225,11 @@ impl SharedMarkdownDocument {
         Ok((DocumentRevision(self.revision()), after))
     }
 
-    /// 使用最小差分编辑把整篇规范化文本提交到共享控制器，避免整文替换破坏兄弟视图选区，
-    /// 并对连续单行文本输入自动启用 600ms 窗口撤销合并。
+    /// Commit the full normalized text to the shared controller using minimal diff edits, avoiding full-text replacement that would break sibling views' selections,
+    /// with automatic 600ms-window undo coalescing for continuous single-line text input.
     ///
-    /// 实现改为在同一把控制器锁内读取快照并派发，防止并发编辑在半途插入后被整篇覆盖；
-    /// 存在待恢复输入时拒绝整树写入，错误由调用方向用户呈现。
+    /// The implementation reads the snapshot and dispatches within the same controller lock, preventing concurrent edits inserted midway from being overwritten wholesale;
+    /// whole-tree writes are rejected while pending-recovery input exists, with errors surfaced to the user by the caller.
     pub fn commit_minimal_text_change(
         &self,
         updated: &str,
@@ -237,7 +237,7 @@ impl SharedMarkdownDocument {
         self.commit_minimal_text_change_internal(None, updated)
     }
 
-    /// 以明确的基础修订提交整篇替换，修订失配时拒绝写入而不是把旧文本重新套到新正文上。
+    /// Commit a full-text replacement with an explicit base revision, rejecting the write on revision mismatch instead of re-applying stale text onto the new body.
     pub fn commit_minimal_text_change_at(
         &self,
         expected_revision: u64,
@@ -246,7 +246,7 @@ impl SharedMarkdownDocument {
         self.commit_minimal_text_change_internal(Some(expected_revision), updated)
     }
 
-    /// 执行共享控制器 Undo，返回是否实际改变文档修订号。
+    /// Perform shared-controller Undo, returning whether the document revision actually changed.
     pub fn undo(&self) -> Result<bool> {
         if self.live_recovery.has_pending() {
             return Ok(false);
@@ -268,7 +268,7 @@ impl SharedMarkdownDocument {
         Ok(self.revision() != before)
     }
 
-    /// 执行共享控制器 Redo，返回是否实际改变文档修订号。
+    /// Perform shared-controller Redo, returning whether the document revision actually changed.
     pub fn redo(&self) -> Result<bool> {
         if self.live_recovery.has_pending() {
             return Ok(false);
@@ -290,7 +290,7 @@ impl SharedMarkdownDocument {
         Ok(self.revision() != before)
     }
 
-    /// 规范化常驻文档换行符；作为共享无坐标事务广播，确保兄弟视图与恢复日志同步。
+    /// Normalize the resident document's line endings; broadcast as a shared coordinate-free transaction so sibling views and the recovery journal stay in sync.
     pub fn normalize_line_endings(&self, ending: LineEnding) -> Result<bool> {
         self.ensure_no_pending_live_recovery()?;
         self.clear_typing_group();
@@ -314,7 +314,7 @@ impl SharedMarkdownDocument {
         Ok(self.revision() != before)
     }
 
-    /// 显式切换文档编码（例如将非 UTF-8 转为 UTF-8 解锁编辑）。
+    /// Explicitly switch the document encoding (e.g. converting non-UTF-8 to UTF-8 to unlock editing).
     pub fn set_encoding(&self, encoding: TextEncoding) -> Result<DocumentRevision> {
         self.ensure_no_pending_live_recovery()?;
         let transaction_id = self.next_transaction_id()?;
@@ -323,7 +323,7 @@ impl SharedMarkdownDocument {
             .map_err(|error| anyhow::anyhow!(error.to_string()))
     }
 
-    /// 入队并获取不可变保存快照；待恢复的 Live 输入尚未进入权威正文时禁止保存。
+    /// Enqueue and obtain the immutable save snapshot; saving is forbidden while pending-recovery Live input has not entered the authoritative body.
     pub fn request_save_snapshot(&self) -> Result<Option<DocumentSaveSnapshot>> {
         self.ensure_no_pending_live_recovery()?;
         self.handle
@@ -331,7 +331,7 @@ impl SharedMarkdownDocument {
             .map_err(|error| anyhow::anyhow!(error.to_string()))
     }
 
-    /// 标记保存成功并更新基线身份。
+    /// Mark the save as successful and update the baseline identity.
     pub fn complete_save(&self, revision: DocumentRevision, identity: FileIdentity) -> Result<()> {
         self.handle
             .complete_save(revision, identity)
@@ -339,7 +339,7 @@ impl SharedMarkdownDocument {
             .map_err(|error| anyhow::anyhow!(error.to_string()))
     }
 
-    /// 标记保存失败并保持脏状态不丢失。
+    /// Mark the save as failed, keeping the dirty state intact.
     pub fn fail_save(&self, revision: DocumentRevision, code: SaveFailureCode) -> Result<()> {
         self.handle
             .fail_save(revision, code)
@@ -347,7 +347,7 @@ impl SharedMarkdownDocument {
             .map_err(|error| anyhow::anyhow!(error.to_string()))
     }
 
-    /// 在核对预期持有租约数后丢弃当前未保存修改；待恢复输入会阻止丢弃以免静默丢字。
+    /// Discard current unsaved changes after verifying the expected held lease count; pending-recovery input blocks discarding to prevent silent data loss.
     pub fn discard_for_owned_leases(
         &self,
         expected_owned_leases: usize,
@@ -362,7 +362,7 @@ impl SharedMarkdownDocument {
             .map_err(Box::new)
     }
 
-    /// 安装从磁盘重新准备好的 `DocumentSession`。
+    /// Install a `DocumentSession` freshly re-prepared from disk.
     pub fn reload_prepared_after_confirmation(
         &self,
         expected_revision: DocumentRevision,
@@ -383,7 +383,7 @@ impl SharedMarkdownDocument {
             .map_err(|error| anyhow::anyhow!(error.to_string()))
     }
 
-    /// 检查磁盘文件相对打开基线是否发生外部变更。
+    /// Check whether the on-disk file changed externally relative to the open baseline.
     pub fn external_change(&self) -> Result<ExternalChange, PagedDocumentError> {
         self.with_session(DocumentSession::external_change)
             .map_err(|error| PagedDocumentError::InvalidTransaction(error.to_string()))?
@@ -396,7 +396,7 @@ impl SharedMarkdownDocument {
     }
 }
 
-/// 为指定 Markdown 磁盘路径构建常驻 `DocumentSession`（供打开与重载共用）。
+/// Build a resident `DocumentSession` for the given Markdown disk path (shared by open and reload).
 pub fn build_markdown_session_for_path(
     path: &Path,
     probe: &OpenProbe,
@@ -426,7 +426,7 @@ pub fn build_markdown_session_for_path(
         .map_err(|error| anyhow::anyhow!(error.to_string()))
 }
 
-/// 过滤控制器事件，判断目标共享文档正文是否发生变化。
+/// Filter controller events to determine whether the target shared document's body changed.
 #[must_use]
 pub fn events_include_body_change(events: &[DocumentEvent], document_id: DocumentId) -> bool {
     events.iter().any(|event| {
@@ -440,7 +440,7 @@ pub fn events_include_body_change(events: &[DocumentEvent], document_id: Documen
     })
 }
 
-/// 过滤控制器事件，判断目标共享文档是否收到外部磁盘冲突通知。
+/// Filter controller events to determine whether the target shared document received an external disk-conflict notification.
 #[must_use]
 pub fn events_include_external_conflict(events: &[DocumentEvent], document_id: DocumentId) -> bool {
     events.iter().any(|event| {
@@ -454,11 +454,11 @@ pub fn events_include_external_conflict(events: &[DocumentEvent], document_id: D
     })
 }
 
-/// 取目标文档最近一次保存完成携带的修订、文件身份与事件序号。
+/// Take the revision, file identity, and event sequence number carried by the target document's most recent save completion.
 ///
-/// 只匹配 `Saved` 而不匹配单独 `IdentityChanged`：后者也会由重载/外部接受产生。
-/// 保存后置清理必须同时拿到 `revision`，否则迟到事件会按当前更新的修订误清
-/// 保存期间继续输入产生的新恢复日志。
+/// Only match `Saved`, not standalone `IdentityChanged`: the latter is also produced by reload/external acceptance.
+/// Post-save cleanup must also obtain the `revision`, otherwise late events would wrongly clear, by the newer current revision,
+/// new recovery journal records produced by continued typing during the save.
 #[must_use]
 pub fn events_saved_identity(
     events: &[DocumentEvent],
@@ -476,7 +476,7 @@ pub fn events_saved_identity(
     })
 }
 
-/// 取目标文档最近一次外部冲突事件的序号，供轮询器与同批 `Saved` 比较先后。
+/// Take the sequence number of the target document's most recent external conflict event, letting the poller compare ordering with the same batch's `Saved`.
 #[must_use]
 pub fn events_latest_external_conflict_sequence(
     events: &[DocumentEvent],
@@ -495,7 +495,7 @@ pub fn events_latest_external_conflict_sequence(
         .max()
 }
 
-/// 取目标文档最近一次监听层静默冲突的序号与分类。
+/// Take the sequence number and classification of the target document's most recent watcher-layer silent conflict.
 pub fn events_latest_external_sync_conflict(
     events: &[DocumentEvent],
     document_id: DocumentId,
@@ -514,7 +514,7 @@ pub fn events_latest_external_sync_conflict(
         .max_by_key(|(sequence, _)| *sequence)
 }
 
-/// 取目标文档最近一次外部同步解除/刷新/自动合并事件的关键信息。
+/// Take key information of the target document's most recent external sync-resolution/refresh/auto-merge event.
 pub fn events_latest_external_sync_resolution(
     events: &[DocumentEvent],
     document_id: DocumentId,
@@ -535,7 +535,7 @@ pub fn events_latest_external_sync_resolution(
         .max_by_key(|(sequence, _, _, _)| *sequence)
 }
 
-/// 返回面向用户展示的编码名称标签。
+/// Return the user-facing encoding name label.
 #[must_use]
 pub fn markdown_encoding_label(encoding: &TextEncoding) -> String {
     match encoding {
@@ -547,7 +547,7 @@ pub fn markdown_encoding_label(encoding: &TextEncoding) -> String {
     }
 }
 
-/// 返回 Markdown 插件承接的规范格式标识。
+/// Return the canonical format identifier the Markdown plugin accepts.
 #[must_use]
 pub const fn markdown_format_id() -> FormatId {
     FormatId::MARKDOWN

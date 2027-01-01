@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 块内换行（Enter）与退格（Backspace）结构化编辑交互。
+//! Line wrap and backspace are structured for interactive editing.
 
 use super::*;
 
@@ -118,7 +118,7 @@ impl Block {
         }
 
         if self.kind() == BlockKind::Quote {
-            // 空引用块按 Enter 直接退出恢复为普通段落；引用末尾空行再按 Enter 剥离尾换行并跳出为新段落。
+            // When the empty reference block is entered, press Enter to directly exit and restore it to a normal paragraph. After the reference ends, press Enter again to remove the trailing line wrap and create a new paragraph.
             if self.selected_range.is_empty() && self.is_empty() {
                 self.convert_to_paragraph(cx);
                 return;
@@ -150,7 +150,7 @@ impl Block {
             return;
         }
 
-        // 空 Callout 正文末空行或嵌套 Quote 末空行按 Enter 优雅退出容器，落入外部普通段落。
+        // At the end of empty callouts, or at the end of nested quotes, press Enter to gracefully exit the container and move to an external regular paragraph.
         if self.kind() == BlockKind::Paragraph
             && self.selected_range.is_empty()
             && self.is_empty()
@@ -199,7 +199,7 @@ impl Block {
         }
 
         if self.selected_range.is_empty() && self.cursor_offset() == 0 && !self.is_empty() {
-            // 块首回车插入同级空块，当前块的类型、内容和子树必须保持为一个整体。
+            // The block header is inserted at the beginning of an empty block of the same level. The type, content, and sub-trees of the current block must remain cohesive as a whole.
             cx.emit(BlockEvent::RequestNewline {
                 trailing: InlineTextTree::plain(String::new()),
                 source_already_mutated: false,
@@ -237,7 +237,7 @@ impl Block {
         });
     }
 
-    /// 删除候选所属文字前等待原会话终态，并让只读保护覆盖结构降级与合并。
+    /// Wait for the original session to end before deleting the text that is candidates for deletion, and allow the read-only protection to overwrite the degradation and merging of the structure.
     pub fn on_delete_back(&mut self, _: &DeleteBack, window: &mut Window, cx: &mut Context<Self>) {
         if self.guard_input_command(crate::blocks::BlockInputCommand::DeleteBack, window, cx) {
             return;

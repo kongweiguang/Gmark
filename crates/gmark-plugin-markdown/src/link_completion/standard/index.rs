@@ -1,9 +1,11 @@
 // @author kongweiguang
 
-//! 工作区文件/图片/相对目录与标题候选索引、排序及确认回写模型。
+//! Workplace files/pictures/relative directories are associated with heading candidates, sorted, and confirmed for rewriting.
 //!
-//! 索引在构建阶段预计算相对路径、分类与拼音键，补全时只做有界候选扫描与打分；
-//! 排序规则固定为“直接文本匹配优先于拼音/路径模糊匹配”，同分按相对路径或文档顺序稳定排序。
+//! During the construction phase, the index pre-calculates relative paths, categories, and pinyin
+//! keys. During completion, only bounded candidate scans and scoring are performed. The sorting
+//! rule is set as "direct text matching takes precedence over pinyin/path fuzzy matching". For
+//! cases with the same score, they are sorted based on the relative path or document order.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -24,7 +26,7 @@ use super::{
     StandardLinkCompletionContext, StandardLinkCompletionKind, StandardLinkTrigger,
 };
 
-/// 工作区文件补全分类：用于 `[文字](` / `![](` 与标题目标分流。
+/// Workspace file-completion category used to route `[text](` / `![](` and heading targets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceLinkFileClass {
     Markdown,
@@ -32,7 +34,7 @@ pub enum WorkspaceLinkFileClass {
     Other,
 }
 
-/// 确认补全后的单次正文范围替换；由视图在复核文档修订后作为最小编辑提交。
+/// Confirm the completion of the single text replacement; the view should submit it as a minor edit after reviewing the revised document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StandardLinkCompletionEdit {
     pub range: Range<usize>,
@@ -59,7 +61,7 @@ struct ScoredCandidate {
     candidate: StandardLinkCandidate,
 }
 
-/// 可复用工作区链接索引快照：构建后只读读取，避免每次输入重新扫描文件系统。
+/// Reusable workspace link index snapshot: Read-only after creation, avoiding the need to re-scan the file system each time data is input.
 #[derive(Clone, Debug)]
 pub struct WorkspaceLinkIndex {
     root: PathBuf,
@@ -68,7 +70,7 @@ pub struct WorkspaceLinkIndex {
 }
 
 impl WorkspaceLinkIndex {
-    /// 从工作区扫描结果构建索引；工作区外或重复路径会被过滤，重复标题按全索引范围预先消歧。
+    /// Build an index based on the results of the workspace scan; paths outside the workspace or duplicate paths will be filtered out. Duplicate headings will be resolved according to the full index range in advance.
     #[must_use]
     pub fn new(root: impl Into<PathBuf>, files: impl IntoIterator<Item = PathBuf>) -> Self {
         let root = root.into();
@@ -125,16 +127,16 @@ impl WorkspaceLinkIndex {
         }
     }
 
-    /// 返回由工作区快照确定的索引代次标识，确认前必须与现场快照重新计算的代次一致。
+    /// The index generation identified by the workspace snapshot must be confirmed to be consistent with the generation recalculated from the on-site snapshot.
     #[must_use]
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// 计算工作区根与文件集合的稳定代次；文件顺序不影响结果，增删文件或换根会改变代次。
+    /// Calculate the stable generation of the root of the workspace and the set of files; the order of the files does not affect the result. Adding or removing files, or changing the root, will affect the generation.
     #[must_use]
     pub fn snapshot_generation(root: &Path, files: &[PathBuf]) -> u64 {
-        /// 以 FNV-1a 逐字节累计快照标识，避免额外哈希依赖并保持跨调用稳定。
+        /// Using the FNV-1a snapshot identifier byte by byte to avoid additional hash dependencies and maintain stability across calls.
         fn fnv_update(hash: &mut u64, bytes: &[u8]) {
             for byte in bytes {
                 *hash ^= u64::from(*byte);
@@ -156,19 +158,19 @@ impl WorkspaceLinkIndex {
         hash
     }
 
-    /// 返回索引覆盖的工作区根路径，供视图核对当前文档与访问边界。
+    /// Returns the root path of the workspace where the index is overwritten, for the view to compare with the access boundary.
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// 返回实际纳入索引的唯一工作区文件数量，用于诊断与性能核对。
+    /// Returns the number of unique workspace files that are included in the index, for diagnostic purposes and performance checks.
     #[must_use]
     pub fn file_count(&self) -> usize {
         self.files.len()
     }
 
-    /// 按扩展名分类工作区文件；仅复用 Markdown 已支持的图片扩展名（含 SVG 图形资源）。
+    /// Sort workspace files by file extension. Only image extensions supported by Markdown are allowed (including SVG graphic resources).
     #[must_use]
     pub fn classify_file(path: &Path) -> WorkspaceLinkFileClass {
         if is_markdown_completion_path(path) {
@@ -180,7 +182,7 @@ impl WorkspaceLinkIndex {
         }
     }
 
-    /// 解析明确目标文档在工作区索引中的实际路径，供按需有界读取标题前做访问边界校验。
+    /// Parse the actual path of the target document in the workspace index, so that validation can be performed before accessing the boundary of the heading as required.
     #[must_use]
     pub fn resolve_target_document_path(
         &self,
@@ -201,7 +203,7 @@ impl WorkspaceLinkIndex {
         {
             return Some(entry.path.clone());
         }
-        // 与导航一致：解码后的路径不存在时回退用户输入的字面 `%` 路径。
+        // Consistent with navigation: When the decoded path does not exist, the user's inputed `%` path will be used as a fallback.
         let literal = resolve_relative_workspace_path_literal(&self.root, current_file, target)?;
         self.files
             .iter()
@@ -209,7 +211,7 @@ impl WorkspaceLinkIndex {
             .map(|entry| entry.path.clone())
     }
 
-    /// 为明确目标文档触发器按需有界读取标题；非标题目标或工作区外目标返回 `Ok(None)`。
+    /// To ensure that the target document triggers are read within a bounded range as needed; targets that are not part of the heading or the workspace will return `Ok(None)`.
     pub fn read_target_headings_for_trigger(
         &self,
         current_file: &Path,
@@ -222,7 +224,7 @@ impl WorkspaceLinkIndex {
         read_target_headings_bounded(&path, max_bytes).map(Some)
     }
 
-    /// 按触发器类型生成排序后的补全候选；不读取磁盘，标题数据由调用方从快照或页内索引传入。
+    /// Generate a sorted completion candidate based on the trigger type; no disk reading is required, and the heading data is provided by the caller from the snapshot or page index.
     #[must_use]
     pub fn complete(
         &self,
@@ -257,7 +259,7 @@ impl WorkspaceLinkIndex {
         }
     }
 
-    /// 全工作区文件/图片候选：排除当前文档、按分类过滤并按查询变体打分排序后截断。
+    /// Full workspace file/image candidates: Excludes the current document, filters by category, scores and sorts based on query variants, then truncates the results.
     fn complete_files(
         &self,
         trigger: &StandardLinkTrigger,
@@ -298,7 +300,7 @@ impl WorkspaceLinkIndex {
         finish_scored(scored)
     }
 
-    /// 相对目录候选：只列当前/上级目录直接子文件，词法归一化后仍严格限制在工作区根内。
+    /// Relative directory candidates: Only lists subfiles directly in the current/upper-level directories. After lexical normalization, these files are still strictly restricted to within the root of the workspace.
     fn complete_relative(
         &self,
         trigger: &StandardLinkTrigger,
@@ -365,7 +367,7 @@ impl WorkspaceLinkIndex {
         finish_scored(scored)
     }
 
-    /// 标题候选：保持文档顺序作为同分稳定键，按重复标题标注 `#anchor` 消歧。
+    /// Heading candidate: Keep the document order as a stable key for same scores. Mark `#anchor` for duplicate headings in the annotation process.
     fn complete_headings(
         &self,
         trigger: &StandardLinkTrigger,
@@ -418,7 +420,7 @@ impl WorkspaceLinkIndex {
     }
 }
 
-/// 将补全候选应用到触发文本：只替换触发范围，必要时消费已有右括号并保证结果只有一个右括号。
+/// Apply the completion candidates to the trigger text: Only replace the trigger range. If necessary, consume the existing right parentheses to ensure there is only one right parenthesis in the result.
 #[must_use]
 pub fn apply_standard_link_completion(
     text: &str,
@@ -440,7 +442,7 @@ pub fn apply_standard_link_completion(
     Some(StandardLinkCompletionEdit { range, replacement })
 }
 
-/// 组装文件候选：目标路径已编码，重名文件附带工作区相对路径用于消歧展示。
+/// Assembled file candidates: The target path is already encoded. Files with the same name are accompanied by relative paths from the workspace for easier identification.
 fn file_candidate(
     entry: &IndexedFile,
     destination: String,
@@ -468,7 +470,7 @@ fn file_candidate(
     }
 }
 
-/// 排序并截断候选，稳定处理同分情况：文件按相对路径字典序，标题按文档顺序。
+/// Sort and truncate candidates, handle duplicate entries smoothly: Files are sorted by relative path dictionary order, and headings are arranged in document order.
 fn finish_scored(mut scored: Vec<ScoredCandidate>) -> Vec<StandardLinkCandidate> {
     scored.sort_by(|left, right| {
         right
@@ -481,7 +483,7 @@ fn finish_scored(mut scored: Vec<ScoredCandidate>) -> Vec<StandardLinkCandidate>
     scored.into_iter().map(|item| item.candidate).collect()
 }
 
-/// 生成查询变体：优先使用与导航一致的解码查询，其次保留字面 `%` 查询回退。
+/// Generate query variants: Prioritize using decoding queries that are consistent with navigation. If necessary, retain the literal `%` query as a fallback option.
 fn query_variants(raw: &str) -> Vec<String> {
     let decoded = decode_link_destination_query(raw);
     let literal = unescape_link_destination_query(raw);
@@ -492,7 +494,7 @@ fn query_variants(raw: &str) -> Vec<String> {
     }
 }
 
-/// 对工作区文件条目打分，合并标题、相对路径、全拼/首字母与路径拼音的各匹配带。
+/// Score the entries in the workspace, combining matching tags for headings, relative paths, full names/initials, and path pinyin.
 fn file_match_score(queries: &[String], entry: &IndexedFile) -> Option<i64> {
     if queries.iter().any(|query| query.trim().is_empty()) {
         return Some(0);
@@ -551,7 +553,7 @@ fn file_match_score(queries: &[String], entry: &IndexedFile) -> Option<i64> {
     best
 }
 
-/// 对标题候选打分：标题、锚点与实际 slug 都参与匹配，中文/拼音/重复标题查询均可命中。
+/// Scoring for heading candidates: Both the heading, anchor, and actual slug are involved in the matching process. Chinese/phonetic/duplicate heading queries can all be matched successfully.
 fn heading_match_score(queries: &[String], heading: &MarkdownHeading) -> Option<i64> {
     if queries.iter().any(|query| query.trim().is_empty()) {
         return Some(0);
@@ -596,14 +598,14 @@ fn heading_match_score(queries: &[String], heading: &MarkdownHeading) -> Option<
     best
 }
 
-/// 将单项分数并入最大值；所有匹配项都未命中时保持 `None`。
+/// Integrate the individual scores into the maximum value; if none of the matches are satisfied, keep `None`.
 fn merge_score(best: &mut Option<i64>, candidate: Option<i64>) {
     if let Some(value) = candidate {
         *best = Some(best.map_or(value, |current| current.max(value)));
     }
 }
 
-/// 计算精确/前缀/子串/子序列四档分数，并以被匹配文本长度和命中位置做稳定惩罚。
+/// Calculate four types of scores: accuracy, prefix matching, substring matching, and subsequence matching. Stable penalties are applied based on the length of the matched text and the positions of hits.
 fn text_match_score(
     haystack: &str,
     query: &str,
@@ -629,7 +631,7 @@ fn text_match_score(
     fuzzy_subsequence(haystack, query).map(|score| subsequence + score.min(2_500) - char_len * 2)
 }
 
-/// 大小写已归一化后的子序列打分：连续命中与开头命中加分，末尾惩罚长文本。
+/// Subsequence scoring after case-insensitivity normalization: Points are awarded for consecutive matches and matches at the beginning of the sequence. There is a penalty for sequences that end at the end of the text.
 fn fuzzy_subsequence(haystack: &str, query: &str) -> Option<i64> {
     if query.is_empty() {
         return Some(0);
@@ -659,7 +661,7 @@ fn fuzzy_subsequence(haystack: &str, query: &str) -> Option<i64> {
     None
 }
 
-/// 仅按文件名扩展名识别 Markdown 文档，避免把图片或附件误判为可读取标题的目标。
+/// Markdown documents should be identified only by their file name and extension, to avoid misclassifying images or attachments as targets that can be read as headings.
 fn is_markdown_completion_path(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())

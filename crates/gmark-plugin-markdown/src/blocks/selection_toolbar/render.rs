@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 选中文本浮动工具栏及其按钮、块类型菜单、溢出菜单与链接 URL 输入浮层渲染。
+//! The selected text, the overlay toolbar, its buttons, block-type menus, overflow menus, and the input for the link URL are rendered in the overlay.
 
 use gpui::prelude::FluentBuilder;
 
@@ -192,7 +192,7 @@ impl Block {
             .into_any_element()
     }
 
-    /// 用所属滚动范围限制浮层，并按块壳的统一内容 inset 回换窗口坐标，避免窄窗越界。
+    /// Use the associated scrolling range to limit the overlay, and use the unified content of the block shell to inset the window coordinates, thereby avoiding out-of-bounds situations in narrow windows.
     pub fn render_selection_toolbar(
         &self,
         theme: &Theme,
@@ -417,7 +417,7 @@ impl Block {
                 cx.stop_propagation();
             })
             .children(buttons)
-            // 菜单作为面板兄弟参与命中测试；嵌在 28px 按钮命中框外时 GPUI 不会派发点击。
+            // The menu is included in the panel's testing process; when it is positioned outside the 28px button clickable area, GPUI will not trigger any clicks.
             .children(overflow)
             .children(type_menu)
             .children(link_editor);

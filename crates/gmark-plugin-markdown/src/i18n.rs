@@ -1,22 +1,24 @@
 // @author kongweiguang
 
-//! Markdown 插件本地化辅助模块。
+//! Markdown plugin's localization assistance module.
 //!
-//! 设计约束：
-//! - 优先复用 `gmark_ui::i18n::I18nManager` 已有的全局 `I18nStrings`；
-//! - 对尚未进入 `gmark-i18n` 的 Markdown 专属文案，根据 `I18nManager::current_language_id()`
-//!   按简体中文与英文双语解析，严禁在插件视图中硬编码单语种文案。
+//! Design constraints:
+//! - Prioritize the reuse of the existing global `I18nStrings` defined by `gmark_ui::i18n::I18nManager`.
+//! - For Markdown-specific content that has not yet been entered into `gmark-i18n`, it should be
+//!   parsed in both Simplified Chinese and English according to `I18nManager::current_language_id()`.
+//!   It is strictly prohibited to hardcode text in either language solely within the plugin
+//!   interface.
 
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gpui::{App, SharedString};
 
-/// 判断给定语言标识是否属于中文区域（如 `"zh-CN"`、`"zh-Hans"`、`"zh"`）。
+/// Determine whether the given language identifier belongs to the Chinese language region (e.g., `"zh-CN"`, `"zh-Hans"`, `"zh"`).
 #[must_use]
 pub fn is_chinese_locale(language_id: &str) -> bool {
     language_id.trim().to_ascii_lowercase().starts_with("zh")
 }
 
-/// 返回当前 GPUI 应用上下文的激活语言标识（无全局 `I18nManager` 时默认回落 `"en-US"`）。
+/// Returns the language identifier used in the current GPUI application context. If there is no global `I18nManager`, `"en-US"` will be used as the default value.
 #[must_use]
 pub fn current_language_id(cx: &App) -> &str {
     cx.try_global::<I18nManager>()
@@ -24,13 +26,13 @@ pub fn current_language_id(cx: &App) -> &str {
         .unwrap_or("en-US")
 }
 
-/// 判断当前 GPUI 应用上下文是否处于中文界面。
+/// Determine whether the current GPUI application is running in Chinese interface mode.
 #[must_use]
 pub fn is_chinese(cx: &App) -> bool {
     is_chinese_locale(current_language_id(cx))
 }
 
-/// Markdown 插件专属双语文案快照，覆盖查找/替换、表格轴菜单、编码/冲突提示、模式标签与通知。
+/// A special snapshot for Markdown plugins, featuring dual-language support. It includes features such as search/replace functions, table axis menus, encoding/conflict notifications, mode tags, and notifications.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MarkdownUiStrings {
     pub untitled_document: &'static str,
@@ -112,7 +114,7 @@ pub struct MarkdownUiStrings {
 }
 
 impl MarkdownUiStrings {
-    /// 格式化非 UTF-8 编码只读提示横幅文案。
+    /// Format the text on the banner to indicate that the file is read-only and not encoded in UTF-8.
     #[must_use]
     pub fn format_encoding_banner(&self, encoding_label: &str) -> SharedString {
         SharedString::from(format!(
@@ -121,7 +123,7 @@ impl MarkdownUiStrings {
         ))
     }
 
-    /// 格式化表格行/列轴菜单标题（如 `"第 2 行"` / `"Row 2"`）。
+    /// Formats table row/column axis menu title (e.g. localized "Row 2" / `"Row 2"`).
     #[must_use]
     pub fn format_table_axis_title(&self, is_row: bool, one_based_index: usize) -> SharedString {
         if self.table_row_prefix.starts_with('第') {
@@ -138,7 +140,7 @@ impl MarkdownUiStrings {
         .into()
     }
 
-    /// 格式化表格碎片合并弹窗标题。
+    /// Heading of the pop-up window for merging formatted table fragments.
     #[must_use]
     pub fn format_table_merge_title(&self, fragment_count: usize) -> SharedString {
         SharedString::from(format!(
@@ -149,7 +151,7 @@ impl MarkdownUiStrings {
         ))
     }
 
-    /// 格式化文档信息弹窗正文。
+    /// Text for the window displaying formatted document information.
     #[must_use]
     pub fn format_document_info(
         &self,
@@ -167,7 +169,7 @@ impl MarkdownUiStrings {
     }
 }
 
-/// 从当前 GPUI `App` 构建本地化后的 Markdown 插件文案快照。
+/// Snapshot of the localized Markdown plugin text built from the current GPUI `App`.
 #[must_use]
 pub fn markdown_strings(cx: &App) -> MarkdownUiStrings {
     let language_id = current_language_id(cx);
@@ -175,7 +177,7 @@ pub fn markdown_strings(cx: &App) -> MarkdownUiStrings {
     markdown_strings_with_optional_base(language_id, global_strings)
 }
 
-/// 按显式语言标识构建 Markdown 插件文案快照（供测试和无 `App` 辅助路径使用）。
+/// Build the Markdown plugin text snippet using explicit language markers (for testing and use without `App`-assisted paths).
 #[must_use]
 pub fn markdown_strings_for_locale(language_id: &str) -> MarkdownUiStrings {
     let manager = I18nManager::new_with_language_id(language_id);
@@ -367,7 +369,7 @@ fn markdown_strings_with_optional_base(
     }
 }
 
-/// Phase F 媒体卡片/链接、左 Gutter 块操作与分组 `/` 斜杠菜单双语文案。
+/// Phase F: Media cards/links, operations related to the left-hand side of the interface, grouping functions `/`... Slashed menus with dual-language support.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WritingUiStrings {
     pub media_open: &'static str,
@@ -405,13 +407,13 @@ pub struct WritingUiStrings {
     pub paste_commit_failed_message: &'static str,
 }
 
-/// 按当前 GPUI 应用上下文语言返回写作体验双语文案。
+/// Based on the current GPUI application context language, the system returns a dual-language interface for the writing experience.
 #[must_use]
 pub fn writing_strings(cx: &App) -> WritingUiStrings {
     writing_strings_for_locale(current_language_id(cx))
 }
 
-/// 按显式语言标识返回写作体验双语文案（便于单测与无 App 路径调用）。
+/// Returns a dual-language version of the writing experience, marked in explicit language formats. This makes it easier to test the functionality from both standalone tests and without using the app.
 #[must_use]
 pub fn writing_strings_for_locale(language_id: &str) -> WritingUiStrings {
     let zh = is_chinese_locale(language_id);

@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 查找关闭时不得重算；后台结果必须校验修订并只接受当前代次结果。
+/// Must not recompute when find is closed; background results must validate the revision and accept only current-generation results.
 #[gpui::test]
 fn closed_find_skips_work_and_stale_background_results_are_rejected(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {

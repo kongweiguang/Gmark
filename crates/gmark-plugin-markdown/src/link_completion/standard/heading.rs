@@ -1,10 +1,12 @@
 // @author kongweiguang
 
-//! Markdown 标题索引与显式目标文档的有界读取。
+//! The Markdown heading index allows for bounded reading of explicit target documents.
 //!
-//! 标题锚点与 `gmark_markdown::TableOfContents` 共享同一套 slug 分配规则；
-//! 容器内标题（列表项、引用内列表等）复用完整 Markdown 解析器，避免逐行
-//! 启发式拒绝深层列表标记。显式目标读取只消费受限前缀。
+//! The anchor of the heading shares the same slug allocation rules as
+//! `gmark_markdown::TableOfContents`; headings within containers (such as list items and lists
+//! within references) use the full Markdown parser, avoiding heuristic rejection of deep list
+//! markers based on individual lines. Explicit target reading only consumes prefixes that are
+//! allowed.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -16,7 +18,7 @@ use gmark_markdown::{allocate_unique_slug, parse_markdown, slugify};
 
 use super::MAX_TARGET_HEADING_BYTES;
 
-/// 单个 Markdown 标题及其与实际跳转一致的稳定锚点。
+/// A single Markdown heading, along with a stable anchor that corresponds to the actual link.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MarkdownHeading {
     pub level: u8,
@@ -24,7 +26,7 @@ pub struct MarkdownHeading {
     pub anchor: String,
 }
 
-/// 目标标题读取的错误；只暴露 I/O 失败，不把超限前缀当作错误吞掉。
+/// Error occurred during the reading of the target heading; only I/O failures are reported, and excessive prefixes are not considered as errors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HeadingReadError {
     Io(String),
@@ -40,8 +42,9 @@ impl fmt::Display for HeadingReadError {
 
 impl std::error::Error for HeadingReadError {}
 
-/// 从已提取的 `(level, title)` 顺序计算锚点，复用共享唯一 slug 分配器，
-/// 保证 `a`、`a-1` 与标题 `A-1` 冲突时得到 `a`、`a-1`、`a-2`。
+/// Calculate the anchor points based on the ordered sequence of the extracted `(level, title)`
+/// values. Use a shared unique slug allocator to ensure that when `a` and `a-1` conflict with the
+/// heading `A-1`, `a` and `a-1` will be assigned.
 #[must_use]
 pub fn compute_heading_anchors(
     headings: impl IntoIterator<Item = (u8, String)>,
@@ -63,8 +66,9 @@ pub fn compute_heading_anchors(
     result
 }
 
-/// 对受限 Markdown 文本建立标题索引；复用完整容器感知解析器，列表项与
-/// 引用内部标题都会按文档顺序进入索引。
+/// Create an index for the restricted Markdown text; reuse the full container-aware parser, so that
+/// both list items and reference internal headings will be indexed in the order they appear in the
+/// document.
 #[must_use]
 pub fn index_markdown_headings(markdown: &str) -> Vec<MarkdownHeading> {
     parse_markdown(markdown)
@@ -79,8 +83,9 @@ pub fn index_markdown_headings(markdown: &str) -> Vec<MarkdownHeading> {
         .collect()
 }
 
-/// 有界读取指定目标文档的标题：最多读取 `max_bytes.min(MAX_TARGET_HEADING_BYTES)` 字节，
-/// 截断处的半行不会伪装成标题。
+/// The heading of the specified target document can be read. A maximum of
+/// `max_bytes.min(MAX_TARGET_HEADING_BYTES)` bytes can be read. The truncated half of the line will
+/// not be treated as a heading.
 pub fn read_target_headings_bounded(
     path: &Path,
     max_bytes: usize,
@@ -94,7 +99,7 @@ pub fn read_target_headings_bounded(
     read_target_headings_from_reader(&mut file, max_bytes)
 }
 
-/// 从任意 `Read` 读取受限前缀并生成标题索引；独立接口便于测试确认读取字节不超限。
+/// Read restricted prefixes from any `Read` and generate a heading index; the independent interface facilitates testing to ensure that the number of read bytes does not exceed the limit.
 pub fn read_target_headings_from_reader<R: Read>(
     reader: &mut R,
     max_bytes: usize,

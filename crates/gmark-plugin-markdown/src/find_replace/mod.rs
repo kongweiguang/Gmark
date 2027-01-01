@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! Markdown 文档查找与替换状态机及浮动面板。
+//! Markdown document search and replacement state machine, along with a floating panel.
 //!
-//! 拆分为三个职责清晰的短文件（彻底替代历史 891 行巨文件）：
-//! - `mod.rs`：查找选项、命中模型与控制器状态；
-//! - `matcher.rs`：大小写/全词/正则纯文本检索、安全替换与可见块命中投影；
-//! - `bar.rs`：基于 `gmark_ui::text::TextInput` + `text_input_host` 的浮动查找替换栏渲染。
+//! Divided into three short files, each covering a specific responsibility. This approach completely replaces the previous large file containing 891 lines of code.
+//! - `mod.rs`: Search options, models that match the criteria, and controller status;
+//! - `matcher.rs`: Case-sensitive/search for entire words/regular expressions in plain text, secure replacement, and hit projections of visible blocks;
+//! - `bar.rs`: A render of the floating search and replace bar based on `gmark_ui::text::TextInput` + `text_input_host`.
 
 mod bar;
 mod matcher;
@@ -21,20 +21,20 @@ pub use matcher::{
     project_matches_to_lines, validate_regex_pattern,
 };
 
-/// 单条查找命中的 UTF-8 字节区间（基于规范 LF 文档正文）。
+/// The range of UTF-8 bytes that matches the exact search criteria (based on the text in the LF specification).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MarkdownFindMatch {
-    /// 命中文本在全文中的 UTF-8 字节范围。
+    /// The range of UTF-8 bytes in the text where the match occurs.
     pub byte_range: Range<usize>,
-    /// 0-based 逻辑行号。
+    /// 0-based logical line numbers.
     pub line: usize,
-    /// 行内 UTF-8 起始字节偏移。
+    /// The offset of the first byte of UTF-8 in the inline section.
     pub line_start: usize,
-    /// 行内 UTF-8 结束字节偏移。
+    /// Inline UTF-8 end byte offset.
     pub line_end: usize,
 }
 
-/// 查找匹配选项，默认不区分大小写、非全词、非正则。
+/// Find matching options. By default, case-insensitivity, non-word-level matching, and non-regular expressions are not applied.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MarkdownFindOptions {
     pub case_sensitive: bool,
@@ -42,9 +42,9 @@ pub struct MarkdownFindOptions {
     pub regex: bool,
 }
 
-/// 单个 `MarkdownView` 私有的查找与替换控制器状态。
+/// The status of the individual `MarkdownView` private search and replacement controller.
 ///
-/// 独立持有 `TextInput` 实体，避免借壳 `Entity<Block>` 单行输入并确保多窗格互不干扰。
+/// Independently hold `TextInput` entities to avoid using `Entity<Block>` as a shell for single-line input, and ensure that multiple panes do not interfere with each other.
 pub struct MarkdownFindState {
     pub visible: bool,
     pub replace_visible: bool,
@@ -62,7 +62,7 @@ pub struct MarkdownFindState {
     pending_previous_start: Option<usize>,
 }
 
-/// 一次后台复杂正则检索的身份；回写前必须与当前代次、修订、查询和选项全部一致。
+/// It refers to the identity obtained through complex regular expression searches in the background. Before being written back, it must be completely consistent with the current generation, revisions, queries, and options.
 #[derive(Clone, Debug)]
 pub(crate) struct FindSearchJob {
     pub(crate) generation: u64,
@@ -73,7 +73,7 @@ pub(crate) struct FindSearchJob {
 }
 
 impl MarkdownFindState {
-    /// 创建绑定到当前窗格的查找与替换控制器状态。
+    /// Create a find and replace controller state that is bound to the current pane.
     #[must_use]
     pub fn new(cx: &mut App) -> Self {
         let ui = crate::i18n::markdown_strings(cx);
@@ -116,26 +116,28 @@ impl MarkdownFindState {
         }
     }
 
-    /// 后台复杂正则检索是否正在等待结果（供限流与回归观测）。
-    /// 只以任务结果尚待回写为准，避免已结束但被修订校验拒绝的旧 Task 句柄卡住后续刷新。
+    /// Whether the backend complex regular expression search is waiting for results (for rate
+    /// limiting and regression monitoring). Only consider tasks whose results are still pending
+    /// validation, to avoid keeping up with old task handles that have been completed but rejected
+    /// due to validation errors during subsequent refreshes.
     #[must_use]
     pub fn background_search_pending(&self) -> bool {
         self.background_pending
     }
 
-    /// 返回已接受的复杂正则后台结果数。
+    /// Returns the number of complex regular expression queries that have been accepted.
     #[must_use]
     pub fn background_search_completions(&self) -> u64 {
         self.background_completions
     }
 
-    /// 返回因代次/修订/查询变化被拒绝的迟到后台结果数。
+    /// Returns the number of late backend results that were rejected due to changes in generation/revision/query.
     #[must_use]
     pub fn background_search_rejections(&self) -> u64 {
         self.background_rejections
     }
 
-    /// 取消在途后台查找并推进代次，使迟到结果无法写入当前状态。
+    /// Cancel the ongoing background search and advance the generation, preventing late results from being written into the current state.
     pub fn cancel_background_search(&mut self) {
         self.search_generation = self.search_generation.wrapping_add(1);
         self.background_task = None;
@@ -143,7 +145,7 @@ impl MarkdownFindState {
         self.pending_previous_start = None;
     }
 
-    /// 同步当前界面语言到查找与替换输入框占位符，避免语言切换后残留旧语种提示。
+    /// Synchronize the language of the current interface with the placeholder in the search and replace input box, to avoid retaining old language prompts after switching languages.
     pub fn sync_localized_placeholders(&self, cx: &mut App) {
         let ui = crate::i18n::markdown_strings(cx);
         let query_placeholder = SharedString::from(ui.find_placeholder);
@@ -160,26 +162,26 @@ impl MarkdownFindState {
         });
     }
 
-    /// 返回查找框当前查询字符串。
+    /// Returns the current query string entered in the search box.
     #[must_use]
     pub fn query(&self, cx: &App) -> String {
         self.query_input.read(cx).text().to_owned()
     }
 
-    /// 返回替换框当前替换字符串。
+    /// Returns the currently replaced string in the replacement box.
     #[must_use]
     pub fn replacement(&self, cx: &App) -> String {
         self.replace_input.read(cx).text().to_owned()
     }
 
-    /// 返回是否存在处于活跃 IME 组合态的查找或替换输入框。
+    /// Returns whether there are any search or replacement input boxes that are currently in the active IME state.
     #[must_use]
     pub fn has_active_ime(&self, cx: &App) -> bool {
         self.query_input.read(cx).has_ime_composition()
             || self.replace_input.read(cx).has_ime_composition()
     }
 
-    /// 打开查找栏（可选展开替换行）。
+    /// Open the search bar (optional to expand and replace lines).
     pub fn open(&mut self, with_replace: bool) {
         self.visible = true;
         if with_replace {
@@ -187,14 +189,14 @@ impl MarkdownFindState {
         }
     }
 
-    /// 关闭查找与替换栏，保留既有输入便于下次快速恢复，并取消迟到后台结果。
+    /// Close the Find and Replace panel, keep the existing inputs for quick recovery next time, and cancel any delayed backend results.
     pub fn close(&mut self) {
         self.visible = false;
         self.replace_visible = false;
         self.cancel_background_search();
     }
 
-    /// 按当前查询与选项重新计算命中；关闭时跳过计算，复杂正则只标记待后台调度。
+    /// Recompute the results based on the current query and options. If disabled, no calculations will be performed; complex regular expressions will only be marked for further processing by the backend.
     pub fn recompute(&mut self, text: &str, cx: &App) {
         if !self.visible {
             return;
@@ -271,7 +273,7 @@ impl MarkdownFindState {
         self.error = Some(format!("{}{message}", ui.invalid_regex_prefix).into());
     }
 
-    /// 为当前查询创建后台任务身份；非法正则同步报错返回 `None`。
+    /// Created a background task for the current query. An error occurred during synchronization: `None`.
     pub(crate) fn begin_background_search(
         &mut self,
         query: &str,
@@ -308,7 +310,7 @@ impl MarkdownFindState {
         })
     }
 
-    /// 校验代次、文档修订、可见状态与查询选项后安装后台结果；迟到结果只计入拒绝。
+    /// After validating the generation, document revisions, visibility status, and query options, the backend results are installed. Late results are only counted as rejections.
     pub(crate) fn complete_background_search(
         &mut self,
         job: &FindSearchJob,
@@ -324,8 +326,10 @@ impl MarkdownFindState {
             && self.query(cx) == job.query;
         if !current {
             if job.generation == self.search_generation {
-                // 同一代次被修订/查询校验拒绝时任务已经结束，必须同时释放句柄，
-                // 否则仅靠 background_task.is_some() 会让后续刷新永久停在待定态。
+                // When the validation for revisions or queries of the same generation fails, the
+                // task has already completed. It is necessary to release the handle at the same
+                // time. Otherwise, using only background_task.is_some() will cause subsequent
+                // refreshes to remain in a pending state indefinitely.
                 self.background_pending = false;
                 self.background_task = None;
             }
@@ -349,7 +353,7 @@ impl MarkdownFindState {
         true
     }
 
-    /// 向前或向后循环切换当前激活命中，返回切换后的激活命中快照。
+    /// Switch between the currently active hit records, either forward or backward. Return the snapshot of the activated hit after the switch.
     pub fn step(&mut self, forward: bool) -> Option<&MarkdownFindMatch> {
         if self.matches.is_empty() {
             self.active_index = 0;
@@ -364,7 +368,7 @@ impl MarkdownFindState {
         self.matches.get(self.active_index)
     }
 
-    /// 返回当前激活的查找命中。
+    /// Returns the currently active search results.
     #[must_use]
     pub fn active_match(&self) -> Option<&MarkdownFindMatch> {
         self.matches.get(self.active_index)

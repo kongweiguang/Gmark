@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! 标准 Markdown 链接补全的视图接线回归：覆盖文件/图片/相对目录/标题、真实跳转、
-//! 修订与索引代次复核、IME 组合期抑制和过期请求不改写正文；同时保留 Wiki 行为由旧测试覆盖。
+//! View-wiring regression for standard Markdown link completion: covers files/images/relative directories/headings, real navigation,
+//! revision and index-generation re-checks, IME composition suppression, and stale requests not rewriting the body; Wiki behavior stays covered by the legacy tests.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -24,7 +24,7 @@ use tempfile::TempDir;
 
 type FileSnapshot = Arc<Mutex<Vec<PathBuf>>>;
 
-/// 初始化视图/工作台测试所需的全局主题、语言与设置。
+/// Initializes the global theme, language, and settings required by view/workbench tests.
 fn init_globals(cx: &mut App) {
     gmark_ui::actions::install_keybindings(cx, &Default::default());
     cx.set_global(ThemeManager::default());
@@ -35,7 +35,7 @@ fn init_globals(cx: &mut App) {
     cx.set_global(SharedMarkdownViewState::default());
 }
 
-/// 构建带共享文件快照 provider 的 Markdown 工作台测试窗口。
+/// Builds a Markdown workbench test window with a shared file-snapshot provider.
 fn build_workbench(
     root: PathBuf,
     snapshot: FileSnapshot,
@@ -64,7 +64,7 @@ fn build_workbench(
     })
 }
 
-/// 在测试工作台打开指定 Markdown 文档并返回其视图实体。
+/// Opens the given Markdown document in the test workbench and returns its view entity.
 fn open_view(
     workbench: &Entity<Workbench>,
     path: PathBuf,
@@ -92,7 +92,7 @@ fn open_view(
     })
 }
 
-/// 写入隔离临时目录夹具并返回绝对路径。
+/// Writes into an isolated temporary directory fixture and returns the absolute path.
 fn write_fixture(root: &std::path::Path, rel: &str, content: &str) -> PathBuf {
     let path = root.join(rel);
     if let Some(parent) = path.parent() {
@@ -102,7 +102,7 @@ fn write_fixture(root: &std::path::Path, rel: &str, content: &str) -> PathBuf {
     path
 }
 
-/// 聚焦输入块并强制绘制窗口，使真实键盘分派树包含块与 MarkdownView 根监听器。
+/// Focuses the input block and forces a window draw so the real keyboard dispatch tree includes the block and the MarkdownView root listener.
 fn focus_block_and_render(block: &Entity<Block>, vcx: &mut VisualTestContext) {
     vcx.update(|window, cx| {
         window.activate_window();
@@ -113,7 +113,7 @@ fn focus_block_and_render(block: &Entity<Block>, vcx: &mut VisualTestContext) {
     vcx.run_until_parked();
 }
 
-/// 强制重绘以刷新待投递的 OverlayStack 请求。
+/// Forces a redraw to flush pending OverlayStack requests.
 fn flush_render(vcx: &mut VisualTestContext) {
     vcx.update(|window, cx| {
         let _ = window.draw(cx);
@@ -121,7 +121,7 @@ fn flush_render(vcx: &mut VisualTestContext) {
     vcx.run_until_parked();
 }
 
-/// 将块光标移动到当前可见文本末尾，模拟标准链接目标输入完成态。
+/// Moves the block cursor to the end of the current visible text, simulating the finished state of standard-link target input.
 fn set_caret_end(block: &Entity<Block>, vcx: &mut VisualTestContext) {
     vcx.update(|_window, cx| {
         block.update(cx, |blk, _cx| {
@@ -131,7 +131,7 @@ fn set_caret_end(block: &Entity<Block>, vcx: &mut VisualTestContext) {
     });
 }
 
-/// 聚焦并绘制目标块后触发一次链接补全刷新，匹配真实输入路径并避免未聚焦重绘清理会话。
+/// Triggers one link-completion refresh after focusing and drawing the target block, matching the real input path and avoiding unfocused redraws cleaning up the session.
 fn refresh(view: &Entity<MarkdownView>, block: &Entity<Block>, vcx: &mut VisualTestContext) {
     focus_block_and_render(block, vcx);
     vcx.update(|_window, cx| {
@@ -141,7 +141,7 @@ fn refresh(view: &Entity<MarkdownView>, block: &Entity<Block>, vcx: &mut VisualT
     });
 }
 
-/// 返回当前文档第一个可见块实体，作为触发补全的输入块。
+/// Returns the first visible block entity of the current document as the input block that triggers completion.
 fn first_block(view: &Entity<MarkdownView>, vcx: &mut VisualTestContext) -> Entity<Block> {
     vcx.read(|cx| {
         view.read(cx)
@@ -154,7 +154,7 @@ fn first_block(view: &Entity<MarkdownView>, vcx: &mut VisualTestContext) -> Enti
     })
 }
 
-/// 通过视图公开接受入口确认补全候选。
+/// Accepts a completion candidate through the view's public accept entry.
 fn accept(view: &Entity<MarkdownView>, index: usize, vcx: &mut VisualTestContext) -> bool {
     vcx.update(|_window, cx| {
         view.update(cx, |view, cx| {
@@ -163,12 +163,12 @@ fn accept(view: &Entity<MarkdownView>, index: usize, vcx: &mut VisualTestContext
     })
 }
 
-/// 读取视图所属共享文档的当前规范源码文本。
+/// Reads the current canonical source text of the shared document the view belongs to.
 fn document_text(view: &Entity<MarkdownView>, vcx: &mut VisualTestContext) -> String {
     vcx.read(|cx| view.read(cx).document().text())
 }
 
-/// 文件补全接受后写入最小 Markdown 目标；过期修订、索引代次和选区均拒绝改写。
+/// After accepting file completion, writes the minimal Markdown target; stale revisions, index generations, and selections are all rejected.
 #[gpui::test]
 fn standard_file_completion_accepts_and_rejects_stale_revision_generation_selection(
     cx: &mut TestAppContext,
@@ -204,7 +204,7 @@ fn standard_file_completion_accepts_and_rejects_stale_revision_generation_select
     assert!(source.contains("[链接](./guide.md)"), "source={source}");
     assert!(vcx.read(|cx| view.read(cx).link_completion().is_none()));
 
-    // 过期修订：直接推进共享文档 revision 后不得写入旧候选。
+    // Stale revision: after directly advancing the shared document revision, the old candidate must not be written.
     let stale_path = write_fixture(&root, "stale.md", "[链接](gu\n");
     let stale_view = open_view(&workbench, stale_path.clone(), vcx);
     let stale_block = first_block(&stale_view, vcx);
@@ -234,7 +234,7 @@ fn standard_file_completion_accepts_and_rejects_stale_revision_generation_select
     let source = document_text(&stale_view, vcx);
     assert!(source.contains("[链接](gu"), "source={source}");
 
-    // 索引代次：工作区快照变化后旧候选失效。
+    // Index generation: after the workspace snapshot changes, old candidates become invalid.
     let generation_path = write_fixture(&root, "generation.md", "[链接](gu\n");
     let generation_view = open_view(&workbench, generation_path, vcx);
     let generation_block = first_block(&generation_view, vcx);
@@ -259,7 +259,7 @@ fn standard_file_completion_accepts_and_rejects_stale_revision_generation_select
     assert!(vcx.read(|cx| generation_view.read(cx).link_completion().is_none()));
     assert!(document_text(&generation_view, vcx).contains("[链接](gu"));
 
-    // 选区变化：滑块/跨块选区出现后拒绝写入。
+    // Selection change: once a slider/cross-block selection appears, writes are rejected.
     let selection_path = write_fixture(&root, "selection.md", "[链接](gu\n");
     let selection_view = open_view(&workbench, selection_path, vcx);
     let selection_block = first_block(&selection_view, vcx);
@@ -285,7 +285,7 @@ fn standard_file_completion_accepts_and_rejects_stale_revision_generation_select
     assert!(document_text(&selection_view, vcx).contains("[链接](gu"));
 }
 
-/// 当前标题重复锚点补全后可以通过真实 `#` 跳转定位到第二个同名标题。
+/// After completing a duplicate anchor of the current heading, a real `#` navigation can locate the second same-named heading.
 #[gpui::test]
 fn standard_current_heading_completion_roundtrips_to_real_anchor_jump(cx: &mut TestAppContext) {
     let dir = TempDir::new().expect("tempdir");
@@ -345,7 +345,7 @@ fn standard_current_heading_completion_roundtrips_to_real_anchor_jump(cx: &mut T
     );
 }
 
-/// 明确目标文档标题按需有界读取并在确认时替换 `#` 后锚点，保留目标路径原文。
+/// Explicit target-document headings are read on demand with a bounded prefix, and on confirmation replace the anchor after `#` while preserving the original target path text.
 #[gpui::test]
 fn standard_target_heading_completion_reads_bounded_headings_and_accepts_anchor(
     cx: &mut TestAppContext,
@@ -386,7 +386,7 @@ fn standard_target_heading_completion_reads_bounded_headings_and_accepts_anchor(
         "source={source}"
     );
 
-    // 目标标题文件在确认前发生变化时旧锚点拒绝写入。
+    // If the target heading file changes before confirmation, the stale anchor is rejected.
     let second_path = write_fixture(&root, "second.md", "[章节](docs/target.md#repeat-1\n");
     let second_view = open_view(&workbench, second_path, vcx);
     let second_block = first_block(&second_view, vcx);

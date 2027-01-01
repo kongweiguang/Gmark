@@ -99,8 +99,10 @@ impl Block {
                 state.successful_preview_key = None;
             }
         } else if let Some(state) = self.mermaid.as_mut() {
-            // 原始 fenced Markdown 是图表渲染与导出的唯一真值。文本变更后保留旧预览
-            // 仅用于视觉回退，但不得再把它当作“当前”SVG 导出。
+            // The original fenced Markdown is the only valid value for chart rendering and export.
+            // After the text is changed, the old preview is retained, which is only used for visual
+            // fallback purposes. However, it cannot be considered as the "current" SVG export
+            // anymore.
             state.successful_preview_key = None;
         }
         self.projection = None;
@@ -264,7 +266,7 @@ impl Block {
         !self.uses_raw_text_editing() && self.record.title.has_source_preserving_links()
     }
 
-    /// 保留链接源码的坐标映射，闭合链接时仍允许光标离开新识别的样式。
+    /// Retain the coordinate mapping of the source code link. When closing the link, it is still allowed for the caret to leave the newly identified style.
     pub(crate) fn apply_markdown_space_title_edit(
         &mut self,
         visible_range: Range<usize>,
@@ -280,7 +282,7 @@ impl Block {
         let markdown_range = self.current_range_to_markdown_range(visible_range.clone());
         let mut markdown = self.record.title.serialize_markdown();
         // Validate UTF-8 char boundaries & bounds before splicing so stale ranges
-        // or multibyte footnote IDs (e.g. `[^注1]`) become a safe no-op rather than panicking.
+        // or multibyte footnote IDs (e.g. a non-ASCII `[^note1]`-style ID) become a safe no-op rather than panicking.
         let Some(replaced_slice) = markdown.get(markdown_range.clone()) else {
             return;
         };
