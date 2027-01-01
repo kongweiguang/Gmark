@@ -609,6 +609,8 @@ impl FileSource {
     /// 优先命中 LRU 页缓存避免每次视口读取都重复读盘和 SHA-256；仅在未命中或句柄元数据发生变化时读取并校验页摘要。
     /// 逐页摘要覆盖的小文件与 fallback 源在重命名/纯追加后若原页字节未变仍允许继续读取，
     /// 原位改写（含同长度同 mtime）则会触发页摘要失配返回 `SourceChanged`。
+    /// 非 Windows 文件系统的 `ctime`/`mtime` 可能存在粗粒度时间片（如 ext4 ~4ms），
+    /// 因此有逐页摘要时在非 Windows 上不单凭元数据跳过内容复核。
     fn page(
         &self,
         page_number: u64,
@@ -629,7 +631,7 @@ impl FileSource {
             }
             Err(error) => return Err(error),
         };
-        if metadata_stable {
+        if metadata_stable && !(cfg!(not(windows)) && has_verified_hashes) {
             let mut cache = self
                 .cache
                 .lock()

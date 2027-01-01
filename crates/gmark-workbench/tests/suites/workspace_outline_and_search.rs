@@ -23,6 +23,7 @@ use gmark_workbench::{
     DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, OutlineContribution,
     OutlineEntryContribution, PaneItemHandle, PaneItemId, PaneSplitDirection,
     PluginFactoryRegistry, PreparedSave, SaveMode, StatusBarContribution, Workbench,
+    chrome::StandardChromeSlot,
     workspace::{
         OutlineJumpTarget, OutlineSidebarState, WorkspaceAction, WorkspaceOpenRouter,
         WorkspaceScanOptions, WorkspaceSidebarSlot, WorkspaceSidebarTab, WorkspaceSidebarView,
@@ -271,6 +272,14 @@ impl DocumentPluginFactory for SimpleFactory {
 fn outline_sidebar_consumes_markdown_and_json_contributions_independently(cx: &mut TestAppContext) {
     init_test_app(cx);
     let (workbench, visual_cx) = cx.add_window_view(|_window, cx| Workbench::new(cx));
+    visual_cx.update(|_window, cx| {
+        let weak_wb = workbench.downgrade();
+        workbench.update(cx, |wb, cx| {
+            let chrome =
+                StandardChromeSlot::for_workbench(weak_wb).with_document_sidebar(true, 260.0);
+            wb.set_chrome_slot(Box::new(chrome), cx);
+        });
+    });
 
     let md_entries = vec![
         OutlineEntryContribution {

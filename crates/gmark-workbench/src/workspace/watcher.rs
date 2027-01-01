@@ -9,14 +9,11 @@
 //! - 持有者替换根目录或 `Drop` 视图时先关闭信号并唤醒任务，再停止底层 watcher 线程，零泄漏。
 
 use std::ffi::OsStr;
-#[cfg(not(test))]
 use std::future::Future;
 use std::path::{Path, PathBuf};
-#[cfg(not(test))]
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-#[cfg(not(test))]
 use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::Duration;
 
@@ -49,7 +46,6 @@ struct WatcherSignal {
 struct SignalState {
     pending: bool,
     closed: bool,
-    #[cfg(not(test))]
     waker: Option<Waker>,
 }
 
@@ -61,7 +57,6 @@ impl WatcherSignal {
     }
 
     fn notify(&self) {
-        #[cfg(not(test))]
         let waker = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if state.closed {
@@ -70,38 +65,22 @@ impl WatcherSignal {
             state.pending = true;
             state.waker.take()
         };
-        #[cfg(not(test))]
         if let Some(waker) = waker {
             waker.wake();
-        }
-        #[cfg(test)]
-        {
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if !state.closed {
-                state.pending = true;
-            }
         }
     }
 
     fn close(&self) {
-        #[cfg(not(test))]
         let waker = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.closed = true;
             state.waker.take()
         };
-        #[cfg(not(test))]
         if let Some(waker) = waker {
             waker.wake();
         }
-        #[cfg(test)]
-        {
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            state.closed = true;
-        }
     }
 
-    #[cfg(not(test))]
     fn next(&self) -> WatcherNext<'_> {
         WatcherNext { signal: self }
     }
@@ -118,12 +97,10 @@ impl WatcherSignal {
     }
 }
 
-#[cfg(not(test))]
 struct WatcherNext<'a> {
     signal: &'a WatcherSignal,
 }
 
-#[cfg(not(test))]
 impl Future for WatcherNext<'_> {
     type Output = bool;
 
@@ -193,16 +170,12 @@ impl WorkspaceFsWatcher {
         )?;
         debouncer.watch(&root, RecursiveMode::Recursive)?;
 
-        // In unit tests (`gpui::test`), waking a LocalExecutor task from the external notify OS
-        // thread trips TestScheduler's determinism guard; tests drain `signal.take_pending()` on
-        // the test thread instead while production remains 100% event-driven (0 Hz idle).
-        #[cfg(test)]
-        let task: Option<Task<()>> = {
-            let _ = cx;
+        // Use `cx.is_test()` rather than `cfg(test)` so integration tests running under GPUI's
+        // `TestScheduler` never register a `LocalExecutor` waker that the external notify OS
+        // thread would fire cross-thread; production remains 100% event-driven (0 Hz idle).
+        let task = if cx.is_test() {
             None
-        };
-        #[cfg(not(test))]
-        let task = {
+        } else {
             let signal_for_task = Arc::clone(&signal);
             let task_root = root.clone();
             Some(cx.spawn(async move |this, cx| {

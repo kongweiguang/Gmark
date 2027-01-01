@@ -357,21 +357,41 @@ fn unrelated_failed_lazy_load_preserves_active_reveal(cx: &mut TestAppContext) {
             assert!(view.has_pending_reveal_target());
         });
     });
-    // 扫描在途时删除目标目录：新快照不含目标节点，待揭示目标仍保持待决。
+    // BUG-038: 扫描在途时删除目标目录，新快照应用后不存在的揭示目标必须进入确定终止态，
+    // 不再永久挂起等待无关惰性加载。
     fs::remove_dir_all(root.join("target")).expect("remove target");
     visual_cx.run_until_parked();
     visual_cx.update(|_window, cx| {
-        sidebar.update(cx, |view, cx| {
+        sidebar.read_with(cx, |view, _| {
             assert!(
-                view.has_pending_reveal_target(),
-                "absent target keeps reveal pending until a lazy load settles"
+                !view.has_pending_reveal_target(),
+                "deleted target must terminate reveal once the scan snapshot settles"
             );
+        });
+    });
+
+    // 无关目录 `broken/` 惰性加载失败时，另一棵仍存在的子树 `keep/` 的揭示目标必须继续完成。
+    fs::create_dir_all(root.join("keep/deep")).expect("keep deep");
+    fs::write(root.join("keep/deep/file.md"), "# keep").expect("keep file");
+    fs::write(root.join(".gitignore"), "keep/\nbroken/\n").expect("gitignore keep");
+    visual_cx.update(|_window, cx| {
+        sidebar.update(cx, |view, cx| {
+            view.start_scan(root.clone(), cx);
+        });
+    });
+    visual_cx.run_until_parked();
+    let keep_file = normalize_workspace_path(&root.join("keep/deep/file.md"));
+    visual_cx.update(|_window, cx| {
+        sidebar.update(cx, |view, cx| {
             let broken_row = view
                 .visible_rows(cx)
                 .into_iter()
                 .find(|row| row.label == "broken")
                 .expect("broken row");
             view.toggle_directory(&broken_row.id, cx);
+            view.set_focused_file_path(Some(keep_file.clone()));
+            assert!(view.reveal_active_file(cx));
+            assert!(view.has_pending_reveal_target());
         });
     });
     fs::remove_dir_all(root.join("broken")).expect("remove broken");
@@ -379,8 +399,13 @@ fn unrelated_failed_lazy_load_preserves_active_reveal(cx: &mut TestAppContext) {
     visual_cx.update(|_window, cx| {
         sidebar.read_with(cx, |view, _| {
             assert!(
-                view.has_pending_reveal_target(),
-                "unrelated failed lazy load must not clear active reveal"
+                !view.has_pending_reveal_target(),
+                "active reveal completes after unrelated lazy load fails"
+            );
+            assert_eq!(
+                view.selected_path().map(normalize_workspace_path),
+                Some(keep_file.clone()),
+                "unrelated failed lazy load must not abort active reveal for keep/"
             );
         });
     });
