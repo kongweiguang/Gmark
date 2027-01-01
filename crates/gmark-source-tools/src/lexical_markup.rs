@@ -2,11 +2,12 @@
 
 //! Line-level markup scanning that preserves tag state across quoted values.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 
 use crate::SourceLanguage;
 use crate::highlight::{HighlightSpan, TokenClass};
 use crate::lexical_fallback::{highlight_code_segment, push_line_span};
+use crate::lexical_scan_utils::{is_cancelled, utf8_step as bounded_utf8_step};
 use crate::lexical_state::{LexicalPiece, LexicalPieceKind};
 
 /// Emits markup tags, attributes, and protected values in one line-level pass.
@@ -164,11 +165,5 @@ fn is_attribute_byte(byte: u8) -> bool {
 }
 
 fn utf8_step(line: &str, index: usize) -> usize {
-    line.get(index..)
-        .and_then(|tail| tail.chars().next())
-        .map_or(1, char::len_utf8)
-}
-
-fn is_cancelled(cancellation: Option<&AtomicUsize>) -> bool {
-    cancellation.is_some_and(|flag| flag.load(Ordering::Relaxed) != 0)
+    bounded_utf8_step(line, index, line.len())
 }

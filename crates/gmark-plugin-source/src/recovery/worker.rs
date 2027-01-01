@@ -222,6 +222,13 @@ struct MailboxInner {
     closed: bool,
 }
 
+/// 获取互斥锁并在毒化后沿用内部状态，消除恢复层重复的 `unwrap_or_else` 样板。
+pub(super) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 impl RecoveryMailbox {
     fn new() -> Self {
         Self {
@@ -237,9 +244,7 @@ impl RecoveryMailbox {
     }
 
     fn lock(&self) -> MutexGuard<'_, MailboxInner> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock_unpoisoned(&self.inner)
     }
 
     pub(super) fn publish_failed(&self, jobs: usize, bytes: usize) {
@@ -418,10 +423,7 @@ impl Drop for SharedRecoveryState {
     /// mailbox, and hands the join handle to a background reaper so View Drop never waits on disk.
     fn drop(&mut self) {
         let (mailbox, handle) = {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut inner = lock_unpoisoned(&self.inner);
             (inner.mailbox.take(), inner.worker_handle.take())
         };
         let Some(mailbox) = mailbox else {
@@ -531,9 +533,7 @@ fn spawn_detached_recovery_shutdown(
 pub(super) fn wait_for_detached_recovery_shutdowns(timeout: Duration) -> Result<(), String> {
     let (state, ready) = detached_shutdown_state();
     let deadline = Instant::now() + timeout;
-    let mut state = state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut state = lock_unpoisoned(state);
     loop {
         if state.pending == 0 {
             return Ok(());
@@ -555,9 +555,7 @@ pub(super) fn wait_for_detached_recovery_shutdowns(timeout: Duration) -> Result<
 /// 记录最新一次失败重试错误；已有粘滞错误保持不被读取清空，仅成功重试可清理。
 fn mark_detached_retry_error(error: String) {
     let (state, _) = detached_shutdown_state();
-    let mut state = state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut state = lock_unpoisoned(state);
     if state.error.is_none() {
         state.error = Some(error);
     }

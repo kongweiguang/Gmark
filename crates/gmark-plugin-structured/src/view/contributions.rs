@@ -5,9 +5,7 @@
 
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_core::{DocumentMode, DocumentModeOption};
-use gmark_plugin_sdk::{
-    OutlineContribution, OutlineEntryContribution, StatusBarContribution, StatusBarSegment,
-};
+use gmark_plugin_sdk::{OutlineContribution, StatusBarContribution};
 use gmark_ui::accessibility::{
     AccessibilityMode, PaneAccessibilityAction, PaneAccessibilitySnapshot,
 };
@@ -17,8 +15,6 @@ use crate::i18n;
 use crate::json_graph::editing as json_editing;
 
 use super::{StructuredDomain, StructuredSurfaceView, StructuredViewMode};
-
-const MAX_OUTLINE_ENTRIES: usize = 128;
 
 impl StructuredSurfaceView {
     /// Returns the 4 canonical localized mode options (`Live`, `Source`, `Split`, `Preview`).
@@ -141,31 +137,9 @@ impl StructuredSurfaceView {
             status.can_toggle_soft_wrap = false;
             status.can_toggle_read_only = false;
         }
-        let summary_segment = match &self.domain {
-            StructuredDomain::JsonGraph(graph) => StatusBarSegment {
-                id: "structured-summary".into(),
-                label: i18n::json_graph_nodes_count(cx, graph.nodes().len()),
-                tooltip: Some(i18n::json_graph_nodes_tooltip(cx)),
-            },
-            StructuredDomain::Tabular(tabular) => StatusBarSegment {
-                id: "structured-summary".into(),
-                label: SharedString::from(format!(
-                    "{}×{}",
-                    tabular.model.total_record_count(),
-                    tabular.model.column_count()
-                )),
-                tooltip: Some(i18n::tabular_rows_cols_tooltip(cx)),
-            },
-            StructuredDomain::JsonLines(jsonl) => {
-                let (valid, invalid, total) = jsonl.validation_counts();
-                StatusBarSegment {
-                    id: "structured-summary".into(),
-                    label: i18n::jsonl_status_summary(cx, valid, total, invalid),
-                    tooltip: Some(i18n::jsonl_status_tooltip(cx)),
-                }
-            }
-        };
-        status.custom_segments.push(summary_segment);
+        status
+            .custom_segments
+            .push(self.domain.as_subdomain().status_summary_segment(cx));
         status
     }
 
@@ -173,78 +147,7 @@ impl StructuredSurfaceView {
     #[must_use]
     pub fn outline_contribution(&self, cx: &App) -> OutlineContribution {
         let doc = self.source_surface.read(cx).document();
-        let mut entries = Vec::new();
-        let mut active_entry_id = None;
-        match &self.domain {
-            StructuredDomain::JsonGraph(graph) => {
-                for node in graph.nodes().iter().take(MAX_OUTLINE_ENTRIES) {
-                    let source_line = doc
-                        .line_for_offset(node.source.range.start)
-                        .unwrap_or(0)
-                        .min(usize::MAX as u64) as usize;
-                    let level = (node.json_path.matches('/').count() as u8).clamp(1, 6);
-                    let id = SharedString::from(node.id.as_str().to_owned());
-                    if graph.selected_item.as_ref() == Some(&node.id) {
-                        active_entry_id = Some(id.clone());
-                    }
-                    entries.push(OutlineEntryContribution {
-                        id,
-                        title: SharedString::from(node.label.as_ref().to_owned()),
-                        level,
-                        source_line,
-                    });
-                }
-            }
-            StructuredDomain::Tabular(tabular) => {
-                let has_headers = tabular.model.has_headers;
-                for (col, header) in tabular
-                    .model
-                    .headers()
-                    .into_iter()
-                    .take(MAX_OUTLINE_ENTRIES)
-                    .enumerate()
-                {
-                    let id = SharedString::from(format!("col-{col}"));
-                    if tabular.selected_cell.is_some_and(|c| c.column == col) {
-                        active_entry_id = Some(id.clone());
-                    }
-                    let title = if !has_headers || header.trim().is_empty() {
-                        i18n::tabular_column_fallback(cx, col + 1)
-                    } else {
-                        header
-                    };
-                    entries.push(OutlineEntryContribution {
-                        id,
-                        title: SharedString::from(title),
-                        level: 1,
-                        source_line: 0,
-                    });
-                }
-            }
-            StructuredDomain::JsonLines(jsonl) => {
-                for (idx, rec) in jsonl.records().iter().take(MAX_OUTLINE_ENTRIES).enumerate() {
-                    let id = SharedString::from(format!("jsonl-{idx}"));
-                    if jsonl.selected_record == Some(idx) {
-                        active_entry_id = Some(id.clone());
-                    }
-                    entries.push(OutlineEntryContribution {
-                        id,
-                        title: SharedString::from(format!(
-                            "#{} ({}) {}",
-                            rec.line_number,
-                            rec.kind.badge(),
-                            rec.summary
-                        )),
-                        level: 1,
-                        source_line: rec.line_number.saturating_sub(1),
-                    });
-                }
-            }
-        }
-        OutlineContribution {
-            entries,
-            active_entry_id,
-        }
+        self.domain.as_subdomain().outline_contribution(doc, cx)
     }
 
     /// Builds a bounded accessibility snapshot reflecting the active structured mode.
@@ -257,17 +160,8 @@ impl StructuredSurfaceView {
             StructuredViewMode::Split => AccessibilityMode::Split,
             StructuredViewMode::Preview => AccessibilityMode::Preview,
         };
-        match &self.domain {
-            StructuredDomain::JsonGraph(g) if g.parse_error.is_some() => {
-                snapshot.error = g.parse_error.as_ref().map(|e| e.to_string());
-            }
-            StructuredDomain::Tabular(t) if t.error.is_some() => {
-                snapshot.error = t.error.as_ref().map(|e| e.to_string());
-            }
-            StructuredDomain::JsonLines(j) if j.error.is_some() => {
-                snapshot.error = j.error.as_ref().map(|e| e.to_string());
-            }
-            _ => {}
+        if let Some(error) = self.domain.as_subdomain().error_message() {
+            snapshot.error = Some(error);
         }
         snapshot.bounded()
     }

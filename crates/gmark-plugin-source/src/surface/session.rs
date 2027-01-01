@@ -85,7 +85,7 @@ impl SourceSurfaceView {
                     .set_offset(point(px(0.0), px(scroll_y)));
             }
         }
-        self.invalidate_row_cache();
+        self.invalidate_row_cache_keep_checkpoints();
         cx.notify();
     }
 
@@ -240,7 +240,7 @@ impl SourceSurfaceView {
             );
             f32::from(self.scroll_handle.0.borrow().base_handle.offset().y)
         };
-        self.invalidate_row_cache();
+        self.invalidate_row_cache_keep_checkpoints();
         cx.notify();
         applied_y
     }
@@ -306,7 +306,7 @@ impl SourceSurfaceView {
             );
             f32::from(self.scroll_handle.0.borrow().base_handle.offset().y)
         };
-        self.invalidate_row_cache();
+        self.invalidate_row_cache_keep_checkpoints();
         cx.notify();
         applied_y
     }

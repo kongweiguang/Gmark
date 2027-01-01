@@ -7,22 +7,21 @@ use std::ops::Range;
 use gpui::{AppContext as _, Context};
 
 use crate::highlight::{
-    HighlightPrefixContext, compute_highlight_batch_with_cache, highlight_language_key,
+    HighlightPrefixContext, compute_highlight_batch_with_checkpoint_entries, highlight_language_key,
 };
 use crate::window::split_source_lines;
 
 use super::SourceSurfaceView;
 
 const HIGHLIGHT_PREFIX_SCAN_LINES: usize = 8_192;
-const PAGED_HIGHLIGHT_PREFIX_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_HIGHLIGHT_PREFIX_BYTES: u64 = 4 * 1024 * 1024;
 
 impl SourceSurfaceView {
-    /// Schedules cancellable background syntax highlighting for the currently visible lines.
+    /// 为当前可见行调度可取消的后台词法连续语法高亮。
     ///
-    /// Only visible rows are decoded on the UI thread. Prefix text is read in the background:
-    /// Resident views can rebuild checkpoints from the complete prefix, while Paged views read a
-    /// bounded suffix. Cached checkpoints plus a bounded `state_before_line` scan preserve
-    /// multiline comments, template strings, and raw strings at arbitrary window starts.
+    /// 无论 Resident 还是 Paged，前缀扫描均严格受限于最近有效检查点或
+    /// `HIGHLIGHT_PREFIX_SCAN_LINES` / `MAX_HIGHLIGHT_PREFIX_BYTES` 有界窗口，
+    /// 彻底杜绝 25 万行文档按键或冷跳转时从第 0 行全量重扫。
     pub(super) fn schedule_highlight_for_visible(
         &mut self,
         visible: Range<usize>,
@@ -54,20 +53,12 @@ impl SourceSurfaceView {
             rows.push((line, row_win.text.to_string()));
         }
 
-        let paged = self.is_paged();
         let nearest = self
             .highlight
-            .checkpoints
-            .get_nearest(revision, visible.start)
+            .nearest_valid_checkpoint(revision, visible.start)
             .filter(|(line, _)| visible.start.saturating_sub(*line) <= HIGHLIGHT_PREFIX_SCAN_LINES);
         let mut prefix_start = nearest.map_or_else(
-            || {
-                if paged {
-                    visible.start.saturating_sub(HIGHLIGHT_PREFIX_SCAN_LINES)
-                } else {
-                    0
-                }
-            },
+            || visible.start.saturating_sub(HIGHLIGHT_PREFIX_SCAN_LINES),
             |(line, _)| line,
         );
         let prefix_end = self
@@ -80,8 +71,9 @@ impl SourceSurfaceView {
             .line_range(prefix_start as u64)
             .map(|range| range.start)
             .unwrap_or(prefix_end);
-        if paged && prefix_end.saturating_sub(prefix_byte_start) > PAGED_HIGHLIGHT_PREFIX_BYTES {
-            let bounded = prefix_end.saturating_sub(PAGED_HIGHLIGHT_PREFIX_BYTES);
+        let mut initial_checkpoint = nearest;
+        if prefix_end.saturating_sub(prefix_byte_start) > MAX_HIGHLIGHT_PREFIX_BYTES {
+            let bounded = prefix_end.saturating_sub(MAX_HIGHLIGHT_PREFIX_BYTES);
             prefix_start = self
                 .document
                 .line_for_offset(bounded)
@@ -93,8 +85,11 @@ impl SourceSurfaceView {
                 .map(|range| range.start)
                 .unwrap_or(bounded)
                 .max(prefix_byte_start);
+            // 若字节上限裁掉了原检查点，不能把旧检查点状态误用到更靠后的起点。
+            if initial_checkpoint.is_some_and(|(cp_line, _)| cp_line < prefix_start) {
+                initial_checkpoint = None;
+            }
         }
-        let rebuild_checkpoints = nearest.is_none() && prefix_start == 0;
         let prefix_range = prefix_byte_start..prefix_end;
         let checkpoints = self.highlight.checkpoints.clone();
         let language = self.source_language;
@@ -117,7 +112,7 @@ impl SourceSurfaceView {
                             .map(str::to_owned)
                             .collect::<Vec<_>>()
                     };
-                    compute_highlight_batch_with_cache(
+                    compute_highlight_batch_with_checkpoint_entries(
                         language,
                         revision,
                         &rows,
@@ -126,8 +121,9 @@ impl SourceSurfaceView {
                             lines: &prefix_lines,
                             start: prefix_start,
                             checkpoints,
-                            rebuild_checkpoints,
+                            rebuild_checkpoints: false,
                         },
+                        initial_checkpoint,
                         &cancel_flag,
                     )
                 })

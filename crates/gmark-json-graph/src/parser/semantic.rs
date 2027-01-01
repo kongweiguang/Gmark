@@ -30,6 +30,7 @@ impl<'a> GraphParser<'a> {
             truncated: false,
             items: BTreeMap::new(),
             item_keys: HashMap::new(),
+            worst_key: None,
             cancellation,
             root_path,
             root_label,
@@ -52,6 +53,149 @@ impl<'a> GraphParser<'a> {
             if self.cancellation.is_cancelled() {
                 return Err(JsonGraphError::Cancelled);
             }
+            let (frame_depth, need_key, need_scalar, state_kind) = match frames.last() {
+                Some(frame) => {
+                    let child_depth = frame.depth.saturating_add(1);
+                    let kind = match frame.state {
+                        ContainerState::ObjectKeyOrEnd { allow_end } => (0u8, allow_end),
+                        ContainerState::ObjectColon => (1u8, false),
+                        ContainerState::ObjectValue => (2u8, false),
+                        ContainerState::ObjectCommaOrEnd => (3u8, false),
+                        ContainerState::ArrayValueOrEnd { allow_end } => (4u8, allow_end),
+                        ContainerState::ArrayCommaOrEnd => (5u8, false),
+                    };
+                    (
+                        frame.depth,
+                        self.can_admit(child_depth, 0),
+                        self.can_admit(child_depth, 1),
+                        kind,
+                    )
+                }
+                None => {
+                    return Err(
+                        self.invalid(self.cursor.position(), "unexpected token after root value")
+                    );
+                }
+            };
+
+            // 超出 item_limit 后无法再准入的对象键/数组项直接走零分配 fast-skip，
+            // 仅保留父容器 child_count 统计、语法校验与取消响应。
+            match state_kind {
+                (0, allow_end) if !need_key => {
+                    self.cursor.skip_whitespace()?;
+                    let pos = self.cursor.position();
+                    match self.cursor.peek()? {
+                        Some(b'}') if allow_end => {
+                            let _ = self.cursor.bump()?;
+                            self.finish_frame(&mut frames, self.cursor.position())?;
+                        }
+                        Some(b'"') => {
+                            let _ = self.cursor.bump()?;
+                            self.skip_string(pos)?;
+                            self.cursor.skip_whitespace()?;
+                            if self.cursor.bump()? != Some(b':') {
+                                return Err(self.invalid(
+                                    self.cursor.position().saturating_sub(1),
+                                    "unexpected JSON token",
+                                ));
+                            }
+                            self.truncated = true;
+                            let parent_id = frames.last().map(|f| f.node_id.clone());
+                            if let Some(is_container) = self.skip_value_returning_is_container()?
+                                && is_container
+                                && let Some(pid) = parent_id.as_ref()
+                            {
+                                self.increment_child_count(pid);
+                            }
+                            if let Some(frame) = frames.last_mut() {
+                                frame.state = ContainerState::ObjectCommaOrEnd;
+                            }
+                        }
+                        None => return Err(self.invalid(pos, "unexpected end of JSON")),
+                        Some(_) => return Err(self.invalid(pos, "unexpected JSON token")),
+                    }
+                    root_complete = frames.is_empty();
+                    continue;
+                }
+                (4, allow_end) if !need_key => {
+                    self.cursor.skip_whitespace()?;
+                    let pos = self.cursor.position();
+                    match self.cursor.peek()? {
+                        Some(b']') if allow_end => {
+                            let _ = self.cursor.bump()?;
+                            self.finish_frame(&mut frames, self.cursor.position())?;
+                        }
+                        None => return Err(self.invalid(pos, "unexpected end of JSON")),
+                        Some(_) => {
+                            self.truncated = true;
+                            let parent_id = frames.last().map(|f| f.node_id.clone());
+                            if let Some(is_container) = self.skip_value_returning_is_container()?
+                                && is_container
+                                && let Some(pid) = parent_id.as_ref()
+                            {
+                                self.increment_child_count(pid);
+                            }
+                            if let Some(frame) = frames.last_mut() {
+                                frame.next_ordinal += 1;
+                                frame.state = ContainerState::ArrayCommaOrEnd;
+                            }
+                        }
+                    }
+                    root_complete = frames.is_empty();
+                    continue;
+                }
+                (2, _) if !need_scalar => {
+                    self.cursor.skip_whitespace()?;
+                    let pos = self.cursor.position();
+                    match self.cursor.peek()? {
+                        Some(b'{' | b'[') => {
+                            // 同层容器优先级高于标量，仍正常解析该容器。
+                        }
+                        None => return Err(self.invalid(pos, "unexpected end of JSON")),
+                        Some(_) => {
+                            self.truncated = true;
+                            let _ = self.skip_value_returning_is_container()?;
+                            if let Some(frame) = frames.last_mut() {
+                                frame.pending_key = None;
+                                frame.next_ordinal += 1;
+                                frame.state = ContainerState::ObjectCommaOrEnd;
+                            }
+                            root_complete = frames.is_empty();
+                            continue;
+                        }
+                    }
+                }
+                (4, allow_end) if !need_scalar => {
+                    self.cursor.skip_whitespace()?;
+                    let pos = self.cursor.position();
+                    match self.cursor.peek()? {
+                        Some(b']') if allow_end => {
+                            let _ = self.cursor.bump()?;
+                            self.finish_frame(&mut frames, self.cursor.position())?;
+                            root_complete = frames.is_empty();
+                            continue;
+                        }
+                        Some(b'{' | b'[') => {
+                            // 同层容器优先级高于标量，仍正常解析该容器。
+                        }
+                        None => return Err(self.invalid(pos, "unexpected end of JSON")),
+                        Some(_) => {
+                            self.truncated = true;
+                            let _ = self.skip_value_returning_is_container()?;
+                            if let Some(frame) = frames.last_mut() {
+                                frame.next_ordinal += 1;
+                                frame.state = ContainerState::ArrayCommaOrEnd;
+                            }
+                            root_complete = frames.is_empty();
+                            continue;
+                        }
+                    }
+                }
+                _ => {
+                    let _ = frame_depth;
+                }
+            }
+
             let token = self.next_token()?;
             let Some(frame) = frames.last_mut() else {
                 return Err(
@@ -256,6 +400,11 @@ impl<'a> GraphParser<'a> {
             self.increment_child_count(&parent.id);
         }
         let depth = parent.as_ref().map_or(0, |parent| parent.depth + 1);
+        // 若当前容器不可能被预算接纳，直接零分配跳过其整棵子树，避免为被丢弃节点构建 Frame 和路径字符串。
+        if !self.can_admit(depth, 0) {
+            self.truncated = true;
+            return self.skip_container_after_open(kind);
+        }
         let node_id = JsonGraphItemId::new(format!("node:{path}"));
         let edge_kind = parent.as_ref().map(|parent| match parent.kind {
             ContainerKind::Object => JsonGraphEdgeKind::ObjectMember,
@@ -366,6 +515,164 @@ impl<'a> GraphParser<'a> {
         }
     }
 
+    /// 判断指定 `(depth, kind_rank)` 的候选项目在当前 `item_limit` 预算下是否仍有资格被接纳。
+    ///
+    /// 因为 `CandidateKey` 按 `(depth, kind_rank, sequence)` 单调递增比较，
+    /// 满额后 `worst_key` 只会单调变小，所以这里返回 `false` 的项目或其子树永无机会进入投影。
+    fn can_admit(&self, depth: usize, kind_rank: u8) -> bool {
+        if self.items.len() < self.item_limit {
+            return true;
+        }
+        let Some(worst) = self.worst_key else {
+            return true;
+        };
+        (depth, kind_rank) < (worst.depth, worst.kind_rank)
+    }
+
+    /// 零分配跳过一个完整的 JSON 值并校验语法；返回该值是否为容器（`{` 或 `[`）。
+    fn skip_value_returning_is_container(&mut self) -> Result<Option<bool>, JsonGraphError> {
+        self.cursor.skip_whitespace()?;
+        let start = self.cursor.position();
+        let Some(byte) = self.cursor.bump()? else {
+            return Err(self.invalid(start, "unexpected end of JSON"));
+        };
+        match byte {
+            b'{' => {
+                self.skip_container_after_open(ContainerKind::Object)?;
+                Ok(Some(true))
+            }
+            b'[' => {
+                self.skip_container_after_open(ContainerKind::Array)?;
+                Ok(Some(true))
+            }
+            b'"' => {
+                self.skip_string(start)?;
+                Ok(Some(false))
+            }
+            b't' => {
+                self.skip_literal(b"rue")?;
+                Ok(Some(false))
+            }
+            b'f' => {
+                self.skip_literal(b"alse")?;
+                Ok(Some(false))
+            }
+            b'n' => {
+                self.skip_literal(b"ull")?;
+                Ok(Some(false))
+            }
+            b'-' | b'0'..=b'9' => {
+                self.skip_number(start, byte)?;
+                Ok(Some(false))
+            }
+            _ => Err(self.invalid(start, "invalid JSON token")),
+        }
+    }
+
+    /// 使用迭代状态栈零分配跳过已读取开括号的容器子树，仍完整检查 JSON 语法与取消信号。
+    fn skip_container_after_open(
+        &mut self,
+        root_kind: ContainerKind,
+    ) -> Result<(), JsonGraphError> {
+        let mut stack = vec![match root_kind {
+            ContainerKind::Object => ContainerState::ObjectKeyOrEnd { allow_end: true },
+            ContainerKind::Array => ContainerState::ArrayValueOrEnd { allow_end: true },
+        }];
+        let mut step = 0usize;
+        while let Some(state) = stack.last_mut() {
+            if step.is_multiple_of(256) && self.cancellation.is_cancelled() {
+                return Err(JsonGraphError::Cancelled);
+            }
+            step = step.wrapping_add(1);
+            self.cursor.skip_whitespace()?;
+            let pos = self.cursor.position();
+            match state {
+                ContainerState::ObjectKeyOrEnd { allow_end } => {
+                    let Some(byte) = self.cursor.bump()? else {
+                        return Err(self.invalid(pos, "unexpected end of JSON"));
+                    };
+                    match byte {
+                        b'}' if *allow_end => {
+                            stack.pop();
+                        }
+                        b'"' => {
+                            self.skip_string(pos)?;
+                            *state = ContainerState::ObjectColon;
+                        }
+                        _ => return Err(self.invalid(pos, "unexpected JSON token")),
+                    }
+                }
+                ContainerState::ObjectColon => {
+                    if self.cursor.bump()? != Some(b':') {
+                        return Err(self.invalid(pos, "unexpected JSON token"));
+                    }
+                    *state = ContainerState::ObjectValue;
+                }
+                ContainerState::ObjectValue => {
+                    let Some(byte) = self.cursor.bump()? else {
+                        return Err(self.invalid(pos, "unexpected end of JSON"));
+                    };
+                    *state = ContainerState::ObjectCommaOrEnd;
+                    match byte {
+                        b'{' => stack.push(ContainerState::ObjectKeyOrEnd { allow_end: true }),
+                        b'[' => stack.push(ContainerState::ArrayValueOrEnd { allow_end: true }),
+                        b'"' => self.skip_string(pos)?,
+                        b't' => self.skip_literal(b"rue")?,
+                        b'f' => self.skip_literal(b"alse")?,
+                        b'n' => self.skip_literal(b"ull")?,
+                        b'-' | b'0'..=b'9' => self.skip_number(pos, byte)?,
+                        _ => return Err(self.invalid(pos, "invalid JSON token")),
+                    }
+                }
+                ContainerState::ObjectCommaOrEnd => {
+                    let Some(byte) = self.cursor.bump()? else {
+                        return Err(self.invalid(pos, "unexpected end of JSON"));
+                    };
+                    match byte {
+                        b',' => *state = ContainerState::ObjectKeyOrEnd { allow_end: false },
+                        b'}' => {
+                            stack.pop();
+                        }
+                        _ => return Err(self.invalid(pos, "unexpected JSON token")),
+                    }
+                }
+                ContainerState::ArrayValueOrEnd { allow_end } => {
+                    let Some(byte) = self.cursor.bump()? else {
+                        return Err(self.invalid(pos, "unexpected end of JSON"));
+                    };
+                    if byte == b']' && *allow_end {
+                        stack.pop();
+                        continue;
+                    }
+                    *state = ContainerState::ArrayCommaOrEnd;
+                    match byte {
+                        b'{' => stack.push(ContainerState::ObjectKeyOrEnd { allow_end: true }),
+                        b'[' => stack.push(ContainerState::ArrayValueOrEnd { allow_end: true }),
+                        b'"' => self.skip_string(pos)?,
+                        b't' => self.skip_literal(b"rue")?,
+                        b'f' => self.skip_literal(b"alse")?,
+                        b'n' => self.skip_literal(b"ull")?,
+                        b'-' | b'0'..=b'9' => self.skip_number(pos, byte)?,
+                        _ => return Err(self.invalid(pos, "invalid JSON token")),
+                    }
+                }
+                ContainerState::ArrayCommaOrEnd => {
+                    let Some(byte) = self.cursor.bump()? else {
+                        return Err(self.invalid(pos, "unexpected end of JSON"));
+                    };
+                    match byte {
+                        b',' => *state = ContainerState::ArrayValueOrEnd { allow_end: false },
+                        b']' => {
+                            stack.pop();
+                        }
+                        _ => return Err(self.invalid(pos, "unexpected JSON token")),
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// 始终只保留预算内最浅、同层最先出现的项目；源码仍完整扫描以验证语法。
     fn consider_item(&mut self, depth: usize, item: ProjectedItem) {
         // 同层优先保留容器卡片，确保被截断图仍有可选择、可聚焦的结构入口；
@@ -394,5 +701,6 @@ impl<'a> GraphParser<'a> {
         }
         self.item_keys.insert(item.id().clone(), key);
         self.items.insert(key, item);
+        self.worst_key = self.items.last_key_value().map(|(&k, _)| k);
     }
 }

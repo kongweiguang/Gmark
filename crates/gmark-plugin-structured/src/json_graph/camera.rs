@@ -103,7 +103,7 @@ pub fn edge_intersects_viewport(
 
 /// Returns `true` when `document` is empty or contains only an optional UTF-8 BOM and ASCII whitespace.
 #[must_use]
-pub(super) fn is_empty_json_document(document: &dyn DocumentSnapshot) -> bool {
+pub(crate) fn is_empty_json_document(document: &dyn DocumentSnapshot) -> bool {
     let len = document.len();
     if len == 0 {
         return true;

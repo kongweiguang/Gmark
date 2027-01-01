@@ -203,7 +203,7 @@ impl SourceSurfaceView {
             replacement,
         );
         self.enqueue_recovery_edit(base_revision, range, replacement, Some(selection_after), cx);
-        self.after_local_mutation(selection_after, cx);
+        self.after_local_mutation(selection_after, Some(start_line), cx);
         true
     }
 
@@ -227,7 +227,7 @@ impl SourceSurfaceView {
             self.last_observed_revision = self.document.revision();
             self.mark_wrapped_full_remeasure_and_invalidate_scopes();
             self.enqueue_recovery_action(RecoveryAction::Undo, Some(selection), cx);
-            self.after_local_mutation(selection, cx);
+            self.after_local_mutation(selection, None, cx);
         }
         changed
     }
@@ -252,7 +252,7 @@ impl SourceSurfaceView {
             self.last_observed_revision = self.document.revision();
             self.mark_wrapped_full_remeasure_and_invalidate_scopes();
             self.enqueue_recovery_action(RecoveryAction::Redo, Some(selection), cx);
-            self.after_local_mutation(selection, cx);
+            self.after_local_mutation(selection, None, cx);
         }
         changed
     }
@@ -670,13 +670,17 @@ impl SourceSurfaceView {
     pub(super) fn after_local_mutation(
         &mut self,
         selection: SourceSelection,
+        dirty_start_line: Option<usize>,
         cx: &mut Context<Self>,
     ) {
         self.finish_pointer_drag(cx);
         self.cross_line_selection = None;
         self.error = None;
         self.fold_projection.set_real_line_count(self.line_count());
-        self.invalidate_row_cache();
+        match dirty_start_line {
+            Some(line) => self.invalidate_row_cache_from_line(line),
+            None => self.invalidate_row_cache(),
+        }
         let caret = self.point_for_doc_offset(selection.head.byte_offset);
         self.active_line = caret.line;
         self.selection_anchor_line = Some(caret.line);

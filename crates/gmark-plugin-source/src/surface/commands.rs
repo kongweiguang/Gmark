@@ -372,27 +372,16 @@ impl SourceSurfaceView {
             );
             return;
         };
-        match self.execute_save_with_mode(&target_path, false, SourceSaveMode::ForceOverwrite, cx) {
-            Ok(()) => {
-                self.emit_pane_event(
-                    PaneItemEvent::DirtyChanged {
-                        item_id: self.item_id,
-                        dirty: self.is_dirty(),
-                    },
-                    window,
-                    cx,
-                );
-                self.emit_notice_deferred(
-                    NoticeLevel::Info,
-                    i18n::saved_document_notice(cx, &target_path),
-                    window,
-                    cx,
-                );
-            }
-            Err(error) => {
-                self.emit_notice_deferred(NoticeLevel::Error, error.to_string(), window, cx);
-            }
-        }
+        self.execute_save_with_mode_async(
+            target_path,
+            false,
+            SourceSaveMode::ForceOverwrite,
+            super::io::SaveNoticeOptions {
+                emit_title_changed: false,
+                emit_saved_notice: true,
+            },
+            cx,
+        );
     }
 
     fn handle_convert_encoding_utf8_command(
@@ -443,35 +432,16 @@ impl SourceSurfaceView {
             return;
         }
         let target_path = PathBuf::from(trimmed);
-        match self.execute_save_with_mode(&target_path, false, SourceSaveMode::SaveAs, cx) {
-            Ok(()) => {
-                self.emit_pane_event(
-                    PaneItemEvent::DirtyChanged {
-                        item_id: self.item_id,
-                        dirty: self.is_dirty(),
-                    },
-                    window,
-                    cx,
-                );
-                self.emit_pane_event(
-                    PaneItemEvent::TitleChanged {
-                        item_id: self.item_id,
-                        title: self.title(),
-                    },
-                    window,
-                    cx,
-                );
-                self.emit_notice_deferred(
-                    NoticeLevel::Info,
-                    i18n::saved_document_notice(cx, &target_path),
-                    window,
-                    cx,
-                );
-            }
-            Err(error) => {
-                self.emit_notice_deferred(NoticeLevel::Error, error.to_string(), window, cx);
-            }
-        }
+        self.execute_save_with_mode_async(
+            target_path,
+            false,
+            SourceSaveMode::SaveAs,
+            super::io::SaveNoticeOptions {
+                emit_title_changed: true,
+                emit_saved_notice: true,
+            },
+            cx,
+        );
     }
 
     fn handle_workspace_path_renamed(

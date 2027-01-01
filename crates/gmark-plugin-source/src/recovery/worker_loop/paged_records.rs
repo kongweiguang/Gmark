@@ -3,9 +3,10 @@
 use super::*;
 
 impl WorkerContext {
-    /// Executes a Paged command against a precomputed target history. Journal and history
-    /// advance together: any failed append retires the journal and a retry rebuilds from the
-    /// last durable applied groups, preventing half-frame tails or duplicate undo/redo records.
+    /// 以 O(1) 增量方式执行 Paged 恢复记录，彻底消除旧实现对整条编辑历史的 `O(N^2)` 克隆。
+    ///
+    /// 写盘期间仅以只读借用读取 `paged_applied` / `paged_undone`；仅在全部写入成功后才
+    /// 原地提交增量，任一步失败都会退役当前日志且保持内存历史不变，便于后续安全重建与重试。
     pub(super) fn execute_paged_record(
         &mut self,
         revision: DocumentRevision,
@@ -19,18 +20,108 @@ impl WorkerContext {
         {
             return Ok(());
         }
+        let is_undo = matches!(&record.action, RecoveryAction::Undo);
+        let is_redo = matches!(&record.action, RecoveryAction::Redo);
+        if (is_undo && self.paged_applied.is_empty()) || (is_redo && self.paged_undone.is_empty()) {
+            return Ok(());
+        }
 
-        let mut target_applied = self.paged_applied.clone();
-        let mut target_undone = self.paged_undone.clone();
-        let mut redo_forward = None;
-        let target_redo_depth = match &record.action {
+        let append_to_current = self.journal.is_some();
+        if !append_to_current && !self.ensure_journal(snapshot, revision, shared)? {
+            return Ok(());
+        }
+
+        let write_result = self.write_paged_plan(
+            revision,
+            snapshot,
+            record,
+            append_to_current,
+            is_undo,
+            is_redo,
+            shared,
+        );
+        if let Err(error) = write_result {
+            return match self.retire_paged_journal(shared) {
+                Ok(()) => Err(error),
+                Err(retire_error) => Err(format!("{error}; {retire_error}")),
+            };
+        }
+
+        self.journal_redo_depth = self.commit_paged_history_delta(record, append_to_current);
+        self.last_record_revision = Some(
+            self.last_record_revision
+                .map_or(revision, |previous| previous.max(revision)),
+        );
+        Ok(())
+    }
+
+    /// 按当前日志态写入增量记录或重建全量历史，全程零历史 Vec 克隆。
+    #[allow(clippy::too_many_arguments)]
+    fn write_paged_plan(
+        &mut self,
+        revision: DocumentRevision,
+        snapshot: &DocumentSaveSnapshot,
+        record: &RecoveryRecord,
+        append_to_current: bool,
+        is_undo: bool,
+        is_redo: bool,
+        shared: &Weak<SharedRecoveryState>,
+    ) -> Result<(), String> {
+        if append_to_current {
+            if is_redo && self.journal_redo_depth == 0 {
+                let group_len = self.paged_undone.last().map_or(0, Vec::len);
+                for idx in 0..group_len {
+                    let Some(next) = self.paged_undone.last().and_then(|g| g.get(idx)).cloned()
+                    else {
+                        break;
+                    };
+                    self.write_paged_record(revision, snapshot, &next, shared)?;
+                }
+                return Ok(());
+            }
+            return self.write_paged_record(revision, snapshot, record, shared);
+        }
+
+        let replay_groups = if is_undo {
+            self.paged_applied.len().saturating_sub(1)
+        } else {
+            self.paged_applied.len()
+        };
+        for group_idx in 0..replay_groups {
+            let group_len = self.paged_applied[group_idx].len();
+            for item_idx in 0..group_len {
+                let next = self.paged_applied[group_idx][item_idx].clone();
+                self.write_paged_record(revision, snapshot, &next, shared)?;
+            }
+        }
+        if is_redo {
+            let group_len = self.paged_undone.last().map_or(0, Vec::len);
+            for idx in 0..group_len {
+                let Some(next) = self.paged_undone.last().and_then(|g| g.get(idx)).cloned() else {
+                    break;
+                };
+                self.write_paged_record(revision, snapshot, &next, shared)?;
+            }
+        } else if !is_undo {
+            self.write_paged_record(revision, snapshot, record, shared)?;
+        }
+        Ok(())
+    }
+
+    /// 写盘全部成功后原地提交单条 Paged 历史变更，返回更新后的 `journal_redo_depth`。
+    fn commit_paged_history_delta(
+        &mut self,
+        record: &RecoveryRecord,
+        append_to_current: bool,
+    ) -> usize {
+        match &record.action {
             RecoveryAction::Transaction(_) => {
-                target_applied.push(vec![record.clone()]);
-                target_undone.clear();
+                self.paged_applied.push(vec![record.clone()]);
+                self.paged_undone.clear();
                 0
             }
             RecoveryAction::TypingTransaction { group_id, .. } => {
-                let coalesced = target_applied.last_mut().is_some_and(|last| {
+                let coalesced = self.paged_applied.last_mut().is_some_and(|last| {
                     let same_group = last.last().is_some_and(|previous| {
                         matches!(
                             previous.action,
@@ -44,71 +135,32 @@ impl WorkerContext {
                     same_group
                 });
                 if !coalesced {
-                    target_applied.push(vec![record.clone()]);
+                    self.paged_applied.push(vec![record.clone()]);
                 }
-                target_undone.clear();
+                self.paged_undone.clear();
                 0
             }
             RecoveryAction::Undo => {
-                let Some(group) = target_applied.pop() else {
-                    return Ok(());
-                };
-                target_undone.push(group);
-                if self.journal.is_some() {
+                if let Some(group) = self.paged_applied.pop() {
+                    self.paged_undone.push(group);
+                }
+                if append_to_current {
                     self.journal_redo_depth.saturating_add(1)
                 } else {
                     0
                 }
             }
             RecoveryAction::Redo => {
-                let Some(group) = target_undone.pop() else {
-                    return Ok(());
-                };
-                if self.journal_redo_depth == 0 {
-                    // A clean-undo checkpoint removed the old Undo frames. Reapply the
-                    // original forward records to the existing journal instead.
-                    redo_forward = Some(group.clone());
+                if let Some(group) = self.paged_undone.pop() {
+                    self.paged_applied.push(group);
                 }
-                target_applied.push(group);
-                self.journal_redo_depth.saturating_sub(1)
-            }
-        };
-
-        let append_to_current = self.journal.is_some();
-        let mut records = Vec::new();
-        if append_to_current {
-            if let Some(group) = redo_forward.as_ref() {
-                records.extend(group.iter());
-            } else {
-                records.push(record);
-            }
-        } else {
-            if !self.ensure_journal(snapshot, revision, shared)? {
-                return Ok(());
-            }
-            records.extend(target_applied.iter().flatten());
-        }
-        for next_record in records {
-            if let Err(error) = self.write_paged_record(revision, snapshot, next_record, shared) {
-                return match self.retire_paged_journal(shared) {
-                    Ok(()) => Err(error),
-                    Err(retire_error) => Err(format!("{error}; {retire_error}")),
-                };
+                if append_to_current {
+                    self.journal_redo_depth.saturating_sub(1)
+                } else {
+                    0
+                }
             }
         }
-
-        self.paged_applied = target_applied;
-        self.paged_undone = target_undone;
-        self.journal_redo_depth = if append_to_current {
-            target_redo_depth
-        } else {
-            0
-        };
-        self.last_record_revision = Some(
-            self.last_record_revision
-                .map_or(revision, |previous| previous.max(revision)),
-        );
-        Ok(())
     }
 
     /// Removes a potentially partially written Paged journal so retry can rebuild from
@@ -194,14 +246,15 @@ impl WorkerContext {
             message
         })?;
 
-        if self.journal.is_none() {
+        let created_now = self.journal.is_none();
+        if created_now {
             let Some(dir) = self.recovery_dir.clone() else {
                 self.format_id = format_id_owned;
                 self.source_language = source_language_owned;
                 return Ok(());
             };
             let source_path = self.effective_source_path(snapshot);
-            let mut created = SourceRecoveryJournal::create_from_snapshot_with_metadata(
+            let created = SourceRecoveryJournal::create_from_snapshot_with_metadata(
                 &dir,
                 source_path,
                 snapshot,
@@ -213,71 +266,53 @@ impl WorkerContext {
                 Self::report_error(shared, message.clone());
                 message
             })?;
-            let SourceRecoveryJournal::Resident(journal) = &mut created else {
-                let message =
-                    "format rebind is not supported for paged recovery journals".to_owned();
-                Self::report_error(shared, message.clone());
-                return Err(message);
-            };
-            journal
-                .rebind_format_snapshot(
-                    format_id_owned.clone(),
-                    source_language_owned.clone(),
-                    &source,
-                    source_format,
-                    selection,
-                    anchor_affinity,
-                    head_affinity,
-                    view_mode,
-                    true,
-                )
-                .map_err(|error| {
-                    let message = format!("failed to write rebound recovery base: {error}");
-                    Self::report_error(shared, message.clone());
-                    message
-                })?;
-            self.initial_snapshot = None;
-            self.format_id = format_id_owned;
-            self.source_language = source_language_owned;
-            self.last_record_revision = Some(
-                self.last_record_revision
-                    .map_or(snapshot.revision, |previous| {
-                        previous.max(snapshot.revision)
-                    }),
-            );
-            if let Some(state) = shared.upgrade() {
-                state.set_journal_path(Some(created.path().to_path_buf()));
-            }
             self.journal = Some(created);
-            self.journal_redo_depth = 0;
-            return Ok(());
         }
 
         let Some(active) = self.journal.as_mut() else {
             return Ok(());
         };
         let SourceRecoveryJournal::Resident(journal) = active else {
+            if created_now {
+                self.journal = None;
+            }
             let message = "format rebind is not supported for paged recovery journals".to_owned();
             Self::report_error(shared, message.clone());
             return Err(message);
         };
-        journal
-            .rebind_format_snapshot(
-                format_id_owned.clone(),
-                source_language_owned.clone(),
-                &source,
-                source_format,
-                selection,
-                anchor_affinity,
-                head_affinity,
-                view_mode,
-                dirty,
-            )
-            .map_err(|error| {
-                let message = format!("failed to write rebound recovery base: {error}");
-                Self::report_error(shared, message.clone());
-                message
-            })?;
+        if let Err(error) = journal.rebind_format_snapshot(
+            format_id_owned.clone(),
+            source_language_owned.clone(),
+            &source,
+            source_format,
+            selection,
+            anchor_affinity,
+            head_affinity,
+            view_mode,
+            dirty || created_now,
+        ) {
+            if created_now {
+                self.journal = None;
+            }
+            let message = format!("failed to write rebound recovery base: {error}");
+            Self::report_error(shared, message.clone());
+            return Err(message);
+        }
+        if created_now {
+            self.initial_snapshot = None;
+            self.last_record_revision = Some(
+                self.last_record_revision
+                    .map_or(snapshot.revision, |previous| {
+                        previous.max(snapshot.revision)
+                    }),
+            );
+            if let Some(state) = shared.upgrade()
+                && let Some(active) = self.journal.as_ref()
+            {
+                state.set_journal_path(Some(active.path().to_path_buf()));
+            }
+            self.journal_redo_depth = 0;
+        }
         self.format_id = format_id_owned;
         self.source_language = source_language_owned;
         Ok(())
@@ -352,22 +387,12 @@ impl WorkerContext {
             let discarded = state.as_ref().is_some_and(|state| state.is_discarded())
                 || Self::is_discarded(shared);
             let barrier = self.barrier_revision;
-            let stale = match &job.kind {
-                PendingKind::Record { revision, .. } => {
-                    discarded || barrier.is_some_and(|barrier| *revision <= barrier)
-                }
-                PendingKind::RebindFormat { revision, .. } => {
-                    discarded || barrier.is_some_and(|barrier| *revision <= barrier)
-                }
-                PendingKind::Checkpoint { revision, .. } => {
-                    discarded
-                        || barrier.is_some_and(|barrier| *revision <= barrier)
-                        || self
-                            .highest_record_revision
-                            .is_some_and(|highest| *revision < highest)
-                }
-                PendingKind::Discard => discarded,
-            };
+            let stale = Self::is_pending_job_stale(
+                &job.kind,
+                discarded,
+                barrier,
+                self.highest_record_revision,
+            );
             if stale {
                 continue;
             }
@@ -593,11 +618,7 @@ pub(in super::super) fn run_recovery_thread(
                     continue;
                 }
                 let revision = snapshot.revision;
-                ctx.highest_record_revision = Some(
-                    ctx.highest_record_revision
-                        .map_or(revision, |previous| previous.max(revision)),
-                );
-                let mut pending = PendingJob::rebind_format(
+                let pending = PendingJob::rebind_format(
                     format_id,
                     source_language,
                     snapshot,
@@ -607,14 +628,7 @@ pub(in super::super) fn run_recovery_thread(
                     view_mode,
                     dirty,
                 );
-                if !ctx.failed_jobs.is_empty() {
-                    ctx.retain_failed_job(pending);
-                    ctx.sync_failed_count(&shared);
-                    continue;
-                }
-                if let Err(error) = ctx.execute_pending_job(&mut pending, &shared) {
-                    ctx.fail_pending_job(pending, error, &shared);
-                }
+                ctx.submit_ordered_job(revision, pending, &shared);
             }
             RecoveryJob::Record {
                 revision,
@@ -624,21 +638,8 @@ pub(in super::super) fn run_recovery_thread(
                 if ctx.is_record_stale(revision, &shared) {
                     continue;
                 }
-                ctx.highest_record_revision = Some(
-                    ctx.highest_record_revision
-                        .map_or(revision, |previous| previous.max(revision)),
-                );
-                let mut pending = PendingJob::record(revision, snapshot, record);
-                // Failed writes are retried by explicit Flush/retry checkpoints instead of every
-                // keystroke, so a broken disk does not amplify IO; new records queue in order.
-                if !ctx.failed_jobs.is_empty() {
-                    ctx.retain_failed_job(pending);
-                    ctx.sync_failed_count(&shared);
-                    continue;
-                }
-                if let Err(error) = ctx.execute_pending_job(&mut pending, &shared) {
-                    ctx.fail_pending_job(pending, error, &shared);
-                }
+                let pending = PendingJob::record(revision, snapshot, record);
+                ctx.submit_ordered_job(revision, pending, &shared);
             }
             RecoveryJob::Checkpoint {
                 revision,

@@ -119,20 +119,12 @@ impl StructuredSurfaceView {
                 CommandDispatchResult::Handled
             }
             DocumentCommand::FindNext if self.mode.is_full_structured() => {
-                match &mut self.domain {
-                    StructuredDomain::JsonGraph(g) => g.find_next(),
-                    StructuredDomain::Tabular(t) => t.find_next(),
-                    StructuredDomain::JsonLines(j) => j.find_next(),
-                }
+                self.domain.as_subdomain_mut().find_next();
                 cx.notify();
                 CommandDispatchResult::Handled
             }
             DocumentCommand::FindPrevious if self.mode.is_full_structured() => {
-                match &mut self.domain {
-                    StructuredDomain::JsonGraph(g) => g.find_previous(),
-                    StructuredDomain::Tabular(t) => t.find_previous(),
-                    StructuredDomain::JsonLines(j) => j.find_previous(),
-                }
+                self.domain.as_subdomain_mut().find_previous();
                 cx.notify();
                 CommandDispatchResult::Handled
             }
@@ -377,11 +369,7 @@ impl StructuredSurfaceView {
 
     /// Focuses the active subdomain's filter `TextInput`.
     pub fn focus_filter_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let handle = match &self.domain {
-            StructuredDomain::JsonGraph(g) => g.filter_input.read(cx).focus_handle(cx),
-            StructuredDomain::Tabular(t) => t.filter_input.read(cx).focus_handle(cx),
-            StructuredDomain::JsonLines(j) => j.filter_input.read(cx).focus_handle(cx),
-        };
+        let handle = self.domain.as_subdomain().filter_focus_handle(cx);
         window.focus(&handle, cx);
         cx.notify();
     }

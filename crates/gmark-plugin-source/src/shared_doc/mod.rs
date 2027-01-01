@@ -10,8 +10,8 @@ mod mutations;
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Context as _, Result};
 use gmark_application::DocumentService;
@@ -38,6 +38,18 @@ pub use mutations::{
     events_latest_external_conflict_sequence, events_latest_external_sync_conflict,
     events_latest_external_sync_resolution, events_saved_identity,
 };
+
+/// 串行化本 crate 内 `release_replaced_lease` 与 `Drop` 的“计数检查→释放”临界区（BUG-012）。
+///
+/// `gmark-document-runtime` 尚未公开在 `lease_gate` 下的原子 `try_release_if_not_last`，
+/// 因此这里先消除同 crate 并发关闭/替换两个窗格时的 TOCTOU；跨 crate 竞态仍需运行时原子 API 根治。
+static REPLACED_LEASE_GATE: Mutex<()> = Mutex::new(());
+
+fn lock_replaced_lease_gate() -> MutexGuard<'static, ()> {
+    REPLACED_LEASE_GATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// Shared document handle paired with one view instance ID and optional ownership `DocumentLease`.
 pub struct SharedSourceDocument {
@@ -245,10 +257,14 @@ impl SharedSourceDocument {
 
     /// 在视图已被新视图原地替换后同步归还租约，防止 GPUI 延后 `Drop` 造成虚假跨窗口租约计数。
     ///
-    /// 安全约束：仅当 `lease_count > 1` 时才释放，确保不会意外丢弃文档的最后一份租约。
+    /// 通过 `REPLACED_LEASE_GATE` 串行化“检查 `lease_count > 1` 与释放租约”，防止本 crate
+    /// 内两个窗格并发替换/关闭时双双通过检查并误毁共享会话（BUG-012）。若存在其他 crate
+    /// 持有的裸 `DocumentLease` 并发 `Drop`，仍需 `gmark-document-runtime` 提供原子
+    /// `try_release_if_not_last` API 以覆盖 `handle.lock_lease_gate()`。
     pub fn release_replaced_lease(&mut self) -> bool {
+        let _gate = lock_replaced_lease_gate();
         if self.lease.is_some() && self.handle.lease_count() > 1 {
-            self.lease.take();
+            drop(self.lease.take());
             return true;
         }
         false
@@ -477,11 +493,14 @@ impl SharedSourceDocument {
             .map_err(|error| PagedDocumentError::InvalidTransaction(error.to_string()))?
     }
 
-    pub(super) fn with_session<T>(&self, f: impl FnOnce(&DocumentSession) -> T) -> Result<T> {
-        let controller = self
-            .handle
+    pub(super) fn lock_controller(&self) -> Result<MutexGuard<'_, DocumentController>> {
+        self.handle
             .lock()
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            .map_err(|error| anyhow::anyhow!(error.to_string()))
+    }
+
+    pub(super) fn with_session<T>(&self, f: impl FnOnce(&DocumentSession) -> T) -> Result<T> {
+        let controller = self.lock_controller()?;
         Ok(f(controller.session()))
     }
 }
@@ -505,7 +524,16 @@ impl Drop for SharedSourceDocument {
             controller.close_view(self.view_id);
         }
         self.registered.store(false, Ordering::Release);
-        drop(lease);
+        // 与 release_replaced_lease 共享临界区：仅非最后一份租约在锁内释放，
+        // 最后一份租约在释放锁后再 drop，避免 last_lease_callback 重入死锁。
+        let gate = lock_replaced_lease_gate();
+        if self.handle.lease_count() > 1 {
+            drop(lease);
+            drop(gate);
+        } else {
+            drop(gate);
+            drop(lease);
+        }
     }
 }
 

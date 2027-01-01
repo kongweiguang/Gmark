@@ -6,7 +6,7 @@
 //! Guards against stealing keys while an embedded `SourceSurfaceView` or any structured
 //! `TextInput` (filter bar, inline cell editor, JSONL line editor, or JSON edit modal) holds focus.
 
-use gpui::{ClipboardItem, Context, Focusable as _, KeyDownEvent, ScrollStrategy, Window};
+use gpui::{ClipboardItem, Context, KeyDownEvent, ScrollStrategy, Window};
 
 use crate::json_graph::layout::MIN_ZOOM;
 use crate::tabular::TabularCellCoord;
@@ -71,47 +71,7 @@ impl StructuredSurfaceView {
     }
 
     fn is_any_structured_input_focused(&self, window: &Window, cx: &Context<Self>) -> bool {
-        match &self.domain {
-            StructuredDomain::JsonGraph(graph) => {
-                graph.edit_target.is_some()
-                    || graph
-                        .filter_input
-                        .read(cx)
-                        .focus_handle(cx)
-                        .is_focused(window)
-                    || graph
-                        .edit_input
-                        .read(cx)
-                        .focus_handle(cx)
-                        .is_focused(window)
-            }
-            StructuredDomain::Tabular(tabular) => {
-                tabular.editing_cell.is_some()
-                    || tabular
-                        .filter_input
-                        .read(cx)
-                        .focus_handle(cx)
-                        .is_focused(window)
-                    || tabular
-                        .cell_input
-                        .read(cx)
-                        .focus_handle(cx)
-                        .is_focused(window)
-            }
-            StructuredDomain::JsonLines(jsonl) => {
-                jsonl.editing_record.is_some()
-                    || jsonl
-                        .filter_input
-                        .read(cx)
-                        .focus_handle(cx)
-                        .is_focused(window)
-                    || jsonl
-                        .edit_input
-                        .read(cx)
-                        .focus_handle(cx)
-                        .is_focused(window)
-            }
-        }
+        self.domain.as_subdomain().is_any_input_focused(window, cx)
     }
 
     fn try_cancel_active_structured_state(
@@ -181,9 +141,7 @@ impl StructuredSurfaceView {
                 }
             }
             "escape" => {
-                if let StructuredDomain::JsonGraph(graph) = &mut self.domain
-                    && graph.selected_item.take().is_some()
-                {
+                if self.domain.as_subdomain_mut().clear_selection() {
                     cx.notify();
                     return true;
                 }
@@ -375,9 +333,7 @@ impl StructuredSurfaceView {
                 }
             }
             "escape" => {
-                if let StructuredDomain::Tabular(tabular) = &mut self.domain
-                    && tabular.selected_cell.take().is_some()
-                {
+                if self.domain.as_subdomain_mut().clear_selection() {
                     cx.notify();
                     return true;
                 }
@@ -505,9 +461,7 @@ impl StructuredSurfaceView {
                 }
             }
             "escape" => {
-                if let StructuredDomain::JsonLines(jsonl) = &mut self.domain
-                    && jsonl.selected_record.take().is_some()
-                {
+                if self.domain.as_subdomain_mut().clear_selection() {
                     cx.notify();
                     return true;
                 }

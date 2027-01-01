@@ -73,7 +73,12 @@ pub struct HighlightBatchOutput {
     pub spans: BTreeMap<usize, Arc<CodeHighlightResult>>,
     /// Updated lexical checkpoints; `None` preserves the receiver's existing cache.
     pub checkpoint_cache: Option<SyntaxCheckpointCache>,
+    /// 新计算出的与行号绑定的检查点列表，供视图级增量检查点索引复用。
+    pub checkpoint_entries: Vec<(usize, LexicalLineState)>,
 }
+
+/// 视图级增量检查点上限：4096 × 64 行 ≈ 262k 行连续覆盖，仅占用约 64 KiB 内存。
+const MAX_VALID_CHECKPOINTS: usize = 4_096;
 
 /// Bounded prefix and checkpoint inputs for one stateful visible highlight batch.
 #[derive(Clone, Debug)]
@@ -240,7 +245,82 @@ fn compute_highlight_batch_inner(
         contexts,
         spans,
         checkpoint_cache,
+        checkpoint_entries: Vec::new(),
     })
+}
+
+/// 基于有界前缀与已有检查点计算当前可见批高亮，并返回新生成的增量检查点列表。
+///
+/// 相比仅维护按 `(revision, line)` 键控的 `SyntaxCheckpointCache`，显式返回
+/// `(line, LexicalLineState)` 列表使编辑后可在 `dirty_line` 之前零成本保留检查点，
+/// 彻底避免 25 万行 Resident 文件每次按键都从第 0 行重新扫描前缀。
+#[must_use]
+pub fn compute_highlight_batch_with_checkpoint_entries(
+    language: SourceLanguage,
+    revision: u64,
+    rows: &[(usize, String)],
+    visible_start: usize,
+    prefix: HighlightPrefixContext<'_>,
+    initial_checkpoint: Option<(usize, LexicalLineState)>,
+    cancellation: &AtomicUsize,
+) -> Option<HighlightBatchOutput> {
+    if rows.first().map(|(line, _)| *line) != Some(visible_start)
+        || prefix.start > visible_start
+        || prefix.lines.len() != visible_start.saturating_sub(prefix.start)
+    {
+        return None;
+    }
+    let stride = prefix.checkpoints.stride().max(1);
+    let mut checkpoint_entries = Vec::new();
+    let mut state = match initial_checkpoint
+        .filter(|(line, _)| *line >= prefix.start && *line <= visible_start)
+    {
+        Some((cp_line, cp_state)) => {
+            let skip = cp_line.saturating_sub(prefix.start);
+            let mut s = cp_state;
+            for (offset, text) in prefix.lines.iter().enumerate().skip(skip) {
+                let abs_line = prefix.start.saturating_add(offset);
+                if abs_line % stride == 0 {
+                    checkpoint_entries.push((abs_line, s));
+                }
+                s = advance_line_state(language, s, text);
+            }
+            s
+        }
+        None => {
+            let mut s = LexicalLineState::Normal;
+            for (offset, text) in prefix.lines.iter().enumerate() {
+                let abs_line = prefix.start.saturating_add(offset);
+                if abs_line % stride == 0 {
+                    checkpoint_entries.push((abs_line, s));
+                }
+                s = advance_line_state(language, s, text);
+            }
+            s
+        }
+    };
+    let initial_state = state;
+    checkpoint_entries.push((visible_start, initial_state));
+    let mut cache = prefix.checkpoints;
+    for (line, text) in rows {
+        if *line % stride == 0 {
+            checkpoint_entries.push((*line, state));
+            cache.insert(revision, *line, state);
+        }
+        state = advance_line_state(language, state, text);
+    }
+    let after_visible = rows
+        .last()
+        .map_or(visible_start, |(line, _)| line.saturating_add(1));
+    checkpoint_entries.push((after_visible, state));
+    cache.insert(revision, visible_start, initial_state);
+    cache.insert(revision, after_visible, state);
+
+    let mut output =
+        compute_highlight_batch_inner(language, revision, rows, initial_state, cancellation, None)?;
+    output.checkpoint_cache = Some(cache);
+    output.checkpoint_entries = checkpoint_entries;
+    Some(output)
 }
 
 /// Owns cached per-line syntax contexts/spans, lexical checkpoints, and cancellation.
@@ -253,6 +333,8 @@ pub struct SourceHighlightState {
     pub contexts: BTreeMap<usize, SourceSyntaxContext>,
     pub spans: BTreeMap<usize, Arc<CodeHighlightResult>>,
     pub checkpoints: SyntaxCheckpointCache,
+    /// 与修订解耦的有效词法检查点映射；编辑时仅剪枝 `dirty_line` 之后的项。
+    valid_checkpoints: BTreeMap<usize, LexicalLineState>,
     cancellation: Option<HighlightCancellation>,
     pub task: Task<()>,
 }
@@ -276,19 +358,80 @@ impl SourceHighlightState {
             contexts: BTreeMap::new(),
             spans: BTreeMap::new(),
             checkpoints: SyntaxCheckpointCache::default(),
+            valid_checkpoints: BTreeMap::new(),
             cancellation: None,
             task: Task::ready(()),
         }
     }
 
-    /// Cancels stale work and drops all revision/language-sensitive caches.
+    /// Cancels stale work and drops all revision/language-sensitive caches including checkpoints.
     pub fn invalidate(&mut self) {
+        self.invalidate_window();
+        self.checkpoints.clear();
+        self.valid_checkpoints.clear();
+    }
+
+    /// 仅取消在飞任务并清空当前可见窗口缓存，保留已验证词法检查点（供水平/纵向滚动与同语言保存复用）。
+    pub fn invalidate_window(&mut self) {
         self.cancel_in_flight();
         self.cached_revision = None;
         self.cached_window = None;
         self.contexts.clear();
         self.spans.clear();
+    }
+
+    /// 仅剪枝 `dirty_line` 之后的词法检查点。
+    ///
+    /// 进入 `dirty_line` 的词法状态仅取决于 `0..dirty_line`，因此 `line <= dirty_line` 的
+    /// 检查点在单行/向后编辑后仍然 100% 有效，避免大文件按键触发全前缀重扫。
+    pub fn invalidate_from_line(&mut self, dirty_line: usize) {
+        self.invalidate_window();
         self.checkpoints.clear();
+        let _ = self
+            .valid_checkpoints
+            .split_off(&dirty_line.saturating_add(1));
+    }
+
+    /// 查询不大于 `line` 的最近有效检查点（优先增量索引，兼容测试直写 `checkpoints`）。
+    #[must_use]
+    pub fn nearest_valid_checkpoint(
+        &self,
+        revision: u64,
+        line: usize,
+    ) -> Option<(usize, LexicalLineState)> {
+        let from_index = self
+            .valid_checkpoints
+            .range(..=line)
+            .next_back()
+            .map(|(&cp_line, &state)| (cp_line, state));
+        let from_legacy = self.checkpoints.get_nearest(revision, line);
+        match (from_index, from_legacy) {
+            (Some(a), Some(b)) => Some(if a.0 >= b.0 { a } else { b }),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
+    /// 合并新产生的检查点并按容量裁剪离当前视口最远的条目。
+    fn merge_checkpoints(&mut self, entries: Vec<(usize, LexicalLineState)>, focus_line: usize) {
+        for (line, state) in entries {
+            self.valid_checkpoints.insert(line, state);
+        }
+        while self.valid_checkpoints.len() > MAX_VALID_CHECKPOINTS {
+            let Some(&first_line) = self.valid_checkpoints.keys().next() else {
+                break;
+            };
+            let Some(&last_line) = self.valid_checkpoints.keys().next_back() else {
+                break;
+            };
+            let evict = if focus_line.abs_diff(first_line) >= focus_line.abs_diff(last_line) {
+                first_line
+            } else {
+                last_line
+            };
+            self.valid_checkpoints.remove(&evict);
+        }
     }
 
     /// Cancels in-flight work without discarding completed snapshots.
@@ -364,12 +507,16 @@ impl SourceHighlightState {
         self.cancellation = None;
         self.pending_revision = None;
         self.pending_window = None;
+        let focus_line = window.start;
         self.cached_revision = Some(output.revision);
         self.cached_window = Some(window);
         self.contexts = output.contexts;
         self.spans = output.spans;
         if let Some(checkpoints) = output.checkpoint_cache {
             self.checkpoints = checkpoints;
+        }
+        if !output.checkpoint_entries.is_empty() {
+            self.merge_checkpoints(output.checkpoint_entries, focus_line);
         }
         true
     }
@@ -395,5 +542,40 @@ impl Drop for SourceHighlightState {
         if let Some(cancel) = self.cancellation.take() {
             cancel.cancel();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalidate_from_line_preserves_earlier_checkpoints_and_prunes_tail() {
+        let mut state = SourceHighlightState::new();
+        state.merge_checkpoints(
+            vec![
+                (0, LexicalLineState::Normal),
+                (64, LexicalLineState::BlockComment),
+                (128, LexicalLineState::BlockComment),
+                (192, LexicalLineState::Normal),
+            ],
+            128,
+        );
+        state.invalidate_from_line(128);
+        assert_eq!(
+            state.nearest_valid_checkpoint(99, 128),
+            Some((128, LexicalLineState::BlockComment))
+        );
+        assert_eq!(
+            state.nearest_valid_checkpoint(99, 250),
+            Some((128, LexicalLineState::BlockComment))
+        );
+        state.invalidate_window();
+        assert_eq!(
+            state.nearest_valid_checkpoint(99, 128),
+            Some((128, LexicalLineState::BlockComment))
+        );
+        state.invalidate();
+        assert_eq!(state.nearest_valid_checkpoint(99, 128), None);
     }
 }

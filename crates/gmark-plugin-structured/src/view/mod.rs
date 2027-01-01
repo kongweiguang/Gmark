@@ -14,17 +14,22 @@ mod inspector;
 mod keyboard;
 mod mode;
 mod render;
+mod subdomain;
 mod subscriptions;
 mod tabular_jsonl_actions;
 
 pub use mode::StructuredViewMode;
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::Result;
 use gmark_document_core::{DocumentBackendKind, DocumentFormat, FormatId};
 use gmark_json_graph::DEFAULT_JSON_GRAPH_ITEM_LIMIT;
-use gmark_paged_document::{FileIdentity, OpenProbe, OpenStrategy, ProbeOptions};
+use gmark_paged_document::{
+    FileIdentity, OpenProbe, OpenStrategy, ProbeOptions, SearchCancellation,
+};
 use gmark_plugin_sdk::{
     PaneItemEvent, PaneItemEventSink, PaneItemId, SPLIT_VIEW_DIVIDER_WIDTH, SPLIT_VIEW_MAX_RATIO,
     SPLIT_VIEW_MIN_RATIO, SplitViewState,
@@ -34,8 +39,14 @@ use gmark_plugin_source::{
 };
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
-use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, Window};
+use gpui::{
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, Task, Window,
+};
 
+use self::subdomain::{
+    BackgroundProjectionJob, BackgroundProjectionResult, PROJECTION_DEBOUNCE_DELAY,
+    StructuredSubdomain, run_background_projection_job,
+};
 use self::subscriptions::wire_subscriptions;
 
 use crate::json_graph::JsonGraphState;
@@ -68,14 +79,26 @@ pub enum StructuredDomain {
 }
 
 impl StructuredDomain {
+    pub(crate) fn as_subdomain(&self) -> &dyn StructuredSubdomain {
+        match self {
+            Self::JsonGraph(state) => state,
+            Self::Tabular(state) => state,
+            Self::JsonLines(state) => state,
+        }
+    }
+
+    pub(crate) fn as_subdomain_mut(&mut self) -> &mut dyn StructuredSubdomain {
+        match self {
+            Self::JsonGraph(state) => state,
+            Self::Tabular(state) => state,
+            Self::JsonLines(state) => state,
+        }
+    }
+
     /// Returns `true` when any structured `TextInput` inside this subdomain has active IME state.
     #[must_use]
     pub fn has_active_ime_composition(&self, cx: &App) -> bool {
-        match self {
-            Self::JsonGraph(state) => state.has_active_ime_composition(cx),
-            Self::Tabular(state) => state.has_active_ime_composition(cx),
-            Self::JsonLines(state) => state.has_active_ime_composition(cx),
-        }
+        self.as_subdomain().has_active_ime_composition(cx)
     }
 
     /// 返回当前结构化子域是否存在尚未提交到共享文档的行内编辑会话。
@@ -83,23 +106,13 @@ impl StructuredDomain {
     /// 仅做只读状态探测，不触发自动提交或取消，避免壳层在跨插件切换前误改用户输入。
     #[must_use]
     pub fn has_pending_inline_edit(&self) -> bool {
-        match self {
-            Self::JsonGraph(state) => state.edit_target.is_some(),
-            Self::Tabular(state) => state.editing_cell.is_some(),
-            Self::JsonLines(state) => {
-                state.editing_record.is_some() || state.edit_session.is_some()
-            }
-        }
+        self.as_subdomain().has_pending_inline_edit()
     }
 
     /// Returns a human-readable structure mode label for the bottom status bar.
     #[must_use]
-    pub const fn structure_label(&self) -> &'static str {
-        match self {
-            Self::JsonGraph(_) => "JSON Graph",
-            Self::Tabular(_) => "Table",
-            Self::JsonLines(_) => "JSONL",
-        }
+    pub fn structure_label(&self) -> &'static str {
+        self.as_subdomain().structure_label()
     }
 }
 
@@ -136,6 +149,11 @@ pub struct StructuredSurfaceView {
     pub(crate) inspector_open: bool,
     pub(crate) document_epoch: u64,
     pub(crate) last_projected_revision: Option<u64>,
+    pub(crate) projection_dirty: bool,
+    pub(crate) pending_projection_revision: Option<u64>,
+    pub(crate) projection_generation: Arc<AtomicU64>,
+    pub(crate) tabular_cancel: Option<SearchCancellation>,
+    pub(crate) projection_task: Option<Task<()>>,
     pub(crate) last_reported_dirty: bool,
     pub(crate) pending_pane_events: Vec<PaneItemEvent>,
     pub(crate) event_sink: Option<PaneItemEventSink>,
@@ -291,6 +309,11 @@ impl StructuredSurfaceView {
             inspector_open: false,
             document_epoch: 1,
             last_projected_revision: None,
+            projection_dirty: true,
+            pending_projection_revision: None,
+            projection_generation: Arc::new(AtomicU64::new(0)),
+            tabular_cancel: None,
+            projection_task: None,
             last_reported_dirty: initial_dirty,
             pending_pane_events: Vec::new(),
             event_sink: config.event_sink,
@@ -360,24 +383,17 @@ impl StructuredSurfaceView {
         // focus away from the newly active surface on the next render pass.
         self.pending_focus = None;
         self.mode = mode;
-        self.ensure_projection_current(cx);
+        if mode == StructuredViewMode::Source {
+            self.cancel_pending_projection();
+        } else {
+            self.ensure_projection_current(cx);
+        }
         self.prepare_camera_after_mode_switch(previous, mode);
         cx.notify();
     }
 
     pub(crate) fn cancel_any_active_edit(&mut self) {
-        match &mut self.domain {
-            StructuredDomain::JsonGraph(graph) => {
-                crate::json_graph::editing::cancel_edit(graph);
-                graph.context_menu = None;
-            }
-            StructuredDomain::Tabular(tabular) => {
-                tabular.cancel_cell_edit();
-            }
-            StructuredDomain::JsonLines(jsonl) => {
-                jsonl.cancel_record_edit();
-            }
-        }
+        self.domain.as_subdomain_mut().cancel_active_edit();
     }
 
     pub(crate) fn finish_or_cancel_any_active_edit(&mut self, cx: &mut Context<Self>) {
@@ -475,16 +491,169 @@ impl StructuredSurfaceView {
         }
     }
 
+    /// 取消当前进行中的后台防抖与解析任务，递增原子代次令牌以丢弃过期结果。
+    pub(crate) fn cancel_pending_projection(&mut self) {
+        self.projection_generation.fetch_add(1, Ordering::AcqRel);
+        if let Some(cancel) = self.tabular_cancel.take() {
+            cancel.cancel();
+        }
+        self.projection_task = None;
+        self.pending_projection_revision = None;
+    }
+
+    /// 标记结构化投影已过期（Source 模式下跳过解析，待切回 Live/Split/Preview 时按需重建）。
+    pub(crate) fn mark_projection_dirty(&mut self) {
+        self.projection_dirty = true;
+        self.cancel_pending_projection();
+    }
+
+    /// 在 Live/Split/Preview 模式下安排带防抖的后台解析任务，避免每次按键阻塞 UI 线程。
+    pub(crate) fn schedule_background_projection_rebuild(&mut self, cx: &mut Context<Self>) {
+        if self.mode == StructuredViewMode::Source {
+            self.mark_projection_dirty();
+            return;
+        }
+        let doc = self.source_surface.read(cx).document().clone();
+        let target_rev = doc.revision();
+        if self.last_projected_revision == Some(target_rev) && !self.projection_dirty {
+            return;
+        }
+        if self.pending_projection_revision == Some(target_rev) && self.projection_task.is_some() {
+            return;
+        }
+        let Ok(snapshot) = doc.snapshot() else {
+            return;
+        };
+        self.cancel_pending_projection();
+        self.projection_dirty = true;
+        self.pending_projection_revision = Some(target_rev);
+        let my_gen = self.projection_generation.load(Ordering::Acquire);
+        let active_gen = Arc::clone(&self.projection_generation);
+        let epoch = self.document_epoch;
+        let job = match &self.domain {
+            StructuredDomain::JsonGraph(graph) => BackgroundProjectionJob::JsonGraph {
+                snapshot,
+                focused_roots: Arc::clone(&graph.focused_roots),
+                document_epoch: epoch,
+                subdomain_generation: graph.generation.wrapping_add(1),
+            },
+            StructuredDomain::Tabular(tabular) => {
+                let cancel = SearchCancellation::default();
+                self.tabular_cancel = Some(cancel.clone());
+                BackgroundProjectionJob::Tabular {
+                    snapshot,
+                    delimiter: tabular.model.delimiter,
+                    has_headers: tabular.model.has_headers,
+                    cancel,
+                }
+            }
+            StructuredDomain::JsonLines(jsonl) => BackgroundProjectionJob::JsonLines {
+                snapshot,
+                document_epoch: epoch,
+                subdomain_generation: jsonl.generation.wrapping_add(1),
+            },
+        };
+        self.projection_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(PROJECTION_DEBOUNCE_DELAY)
+                .await;
+            if active_gen.load(Ordering::Acquire) != my_gen {
+                return;
+            }
+            let bg_active_gen = Arc::clone(&active_gen);
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { run_background_projection_job(job, bg_active_gen, my_gen) })
+                .await;
+            let Some(result) = outcome else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                if view.projection_generation.load(Ordering::Acquire) != my_gen
+                    || view.mode == StructuredViewMode::Source
+                {
+                    return;
+                }
+                if view.source_surface.read(cx).document().revision() != target_rev {
+                    return;
+                }
+                match (result, &mut view.domain) {
+                    (
+                        BackgroundProjectionResult::JsonGraph {
+                            subdomain_generation,
+                            outcome,
+                        },
+                        StructuredDomain::JsonGraph(graph),
+                    ) => {
+                        graph.apply_build_outcome(subdomain_generation, outcome);
+                    }
+                    (
+                        BackgroundProjectionResult::Tabular(Ok((index, bom_offset, truncated))),
+                        StructuredDomain::Tabular(tabular),
+                    ) => {
+                        tabular.apply_rebuilt_index(index, bom_offset, truncated);
+                    }
+                    (
+                        BackgroundProjectionResult::Tabular(Err(err)),
+                        StructuredDomain::Tabular(tabular),
+                    ) => {
+                        if err != "cancelled" {
+                            tabular.apply_rebuild_error(err);
+                        }
+                    }
+                    (
+                        BackgroundProjectionResult::JsonLines {
+                            subdomain_generation,
+                            result: Ok(snapshot),
+                        },
+                        StructuredDomain::JsonLines(jsonl),
+                    ) => {
+                        jsonl.apply_rebuilt_snapshot(subdomain_generation, snapshot);
+                    }
+                    (
+                        BackgroundProjectionResult::JsonLines {
+                            subdomain_generation,
+                            result: Err(err),
+                        },
+                        StructuredDomain::JsonLines(jsonl),
+                    ) => {
+                        if err != "operation was cancelled" {
+                            jsonl.apply_rebuild_error(subdomain_generation, err);
+                        }
+                    }
+                    _ => return,
+                }
+                view.last_projected_revision = Some(target_rev);
+                view.projection_dirty = false;
+                view.pending_projection_revision = None;
+                view.tabular_cancel = None;
+                view.projection_task = None;
+                view.notify_dirty_if_changed(cx);
+                cx.notify();
+            });
+        }));
+    }
+
     /// Rebuilds the active subdomain projection if the shared document revision advanced.
+    ///
+    /// In `Source` mode this skips parsing entirely and only marks the projection dirty so
+    /// switching back to `Live`/`Split`/`Preview` rebuilds lazily.
     pub fn ensure_projection_current(&mut self, cx: &mut Context<Self>) {
         let current_rev = self.source_surface.read(cx).document().revision();
-        if self.last_projected_revision != Some(current_rev) {
+        if self.mode == StructuredViewMode::Source {
+            if self.last_projected_revision != Some(current_rev) {
+                self.mark_projection_dirty();
+            }
+            return;
+        }
+        if self.projection_dirty || self.last_projected_revision != Some(current_rev) {
             self.rebuild_projection(cx);
         }
     }
 
     /// Forces a projection rebuild from the current shared document snapshot.
     pub fn rebuild_projection(&mut self, cx: &mut Context<Self>) {
+        self.cancel_pending_projection();
         let doc = self.source_surface.read(cx).document().clone();
         let revision = doc.revision();
         match &mut self.domain {
@@ -507,6 +676,7 @@ impl StructuredSurfaceView {
             }
         }
         self.last_projected_revision = Some(revision);
+        self.projection_dirty = false;
         self.notify_dirty_if_changed(cx);
     }
 }

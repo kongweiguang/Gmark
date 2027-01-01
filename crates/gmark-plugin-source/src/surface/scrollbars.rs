@@ -404,7 +404,7 @@ impl SourceSurfaceView {
                         if this.source_window_start != next {
                             this.source_window_start = next;
                             this.row_cache.clear();
-                            this.highlight.invalidate();
+                            this.highlight.invalidate_window();
                             this.sticky_highlights.clear();
                             cx.notify();
                         }

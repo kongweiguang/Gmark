@@ -36,11 +36,7 @@ impl StructuredSurfaceView {
     }
 
     pub(crate) fn sync_localized_placeholders(&self, cx: &mut Context<Self>) {
-        match &self.domain {
-            StructuredDomain::JsonGraph(graph) => graph.sync_localized_placeholders(cx),
-            StructuredDomain::Tabular(tabular) => tabular.sync_localized_placeholders(cx),
-            StructuredDomain::JsonLines(jsonl) => jsonl.sync_localized_placeholders(cx),
-        }
+        self.domain.as_subdomain().sync_localized_placeholders(cx);
     }
 
     pub(crate) fn prepare_camera_after_mode_switch(

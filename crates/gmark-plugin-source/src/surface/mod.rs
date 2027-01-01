@@ -86,7 +86,7 @@ use crate::folding::FoldProjectionIndex;
 use crate::highlight::{SourceHighlightState, resolve_source_language_with_content};
 use crate::i18n;
 use crate::shared_doc::SharedSourceDocument;
-use crate::window::{BoundedLineWindow, FALLBACK_SOURCE_ROW_HEIGHT};
+use crate::window::FALLBACK_SOURCE_ROW_HEIGHT;
 
 /// Reusable GPUI plain-text / paged-source editor surface.
 pub struct SourceSurfaceView {
@@ -115,7 +115,7 @@ pub struct SourceSurfaceView {
     pub(super) last_observed_revision: u64,
     /// 最近一次已完成后置清理的 `(revision, target_path)`；轮询 `Saved` 时据此幂等跳过。
     pub(super) last_completed_save: Option<(u64, PathBuf)>,
-    pub(super) row_cache: BTreeMap<usize, Arc<BoundedLineWindow>>,
+    pub(super) row_cache: row_cache::RowWindowCache,
     pub(super) row_lines: BTreeMap<usize, Entity<SourceLine>>,
     pub(super) row_subscriptions: BTreeMap<usize, Subscription>,
     pub(super) active_line: usize,
@@ -194,6 +194,8 @@ pub struct SourceSurfaceView {
     pub(super) _input_subscriptions: Vec<Subscription>,
     pub(crate) encoding_read_only_locked: bool,
     pub(super) saving: bool,
+    /// 异步保存代际序号，防止并发/过期回调覆盖最新保存状态。
+    pub(super) save_generation: u64,
     pub(super) reloading: bool,
     pub(crate) has_external_conflict: bool,
     pub(crate) external_conflict_reason: Option<ExternalConflictReason>,
@@ -202,6 +204,8 @@ pub struct SourceSurfaceView {
     pub(super) recovery_dir: Option<PathBuf>,
     /// 自动合并前本地版本写入的独立恢复副本；在保存/丢弃/重载后清理。
     pub(super) merge_backup_journal: Option<PathBuf>,
+    /// 合并备份异步写入代际序号；清理或新写入会递增，确保迟到任务自行删掉孤儿文件。
+    pub(super) merge_backup_generation: u64,
     pub(super) controller_events: Option<DocumentEventSubscription>,
     pub(super) controller_event_task: Task<()>,
     pub(super) event_sink: Option<PaneItemEventSink>,
@@ -379,7 +383,7 @@ impl SourceSurfaceView {
             document_epoch: 1,
             last_observed_revision: initial_revision,
             last_completed_save: None,
-            row_cache: BTreeMap::new(),
+            row_cache: row_cache::new_row_window_cache(),
             row_lines: BTreeMap::new(),
             row_subscriptions: BTreeMap::new(),
             active_line: 0,
@@ -458,6 +462,7 @@ impl SourceSurfaceView {
             _input_subscriptions: vec![sub_search, sub_replace, sub_goto, sub_i18n, sub_settings],
             encoding_read_only_locked: encoding_locked,
             saving: false,
+            save_generation: 0,
             reloading: false,
             has_external_conflict: false,
             external_conflict_reason: None,
@@ -465,6 +470,7 @@ impl SourceSurfaceView {
             error: None,
             recovery_dir: config.recovery_dir,
             merge_backup_journal: None,
+            merge_backup_generation: 0,
             controller_events: None,
             controller_event_task: Task::ready(()),
             event_sink: config.event_sink,

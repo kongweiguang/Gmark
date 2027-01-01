@@ -54,10 +54,7 @@ impl SharedSourceDocument {
         if !self.registered.load(Ordering::Acquire) {
             return Ok(());
         }
-        let mut controller = self
-            .handle
-            .lock()
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let mut controller = self.lock_controller()?;
         controller.set_view_selection(self.view_id, selection);
         Ok(())
     }
@@ -88,10 +85,7 @@ impl SharedSourceDocument {
         selection_before: SourceSelection,
         selection_after: SourceSelection,
     ) -> Result<()> {
-        let mut controller = self
-            .handle
-            .lock()
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let mut controller = self.lock_controller()?;
         controller
             .dispatch(RuntimeCommand::ApplyTransaction {
                 view_id: self.view_id,
@@ -112,10 +106,7 @@ impl SharedSourceDocument {
         selection_after: SourceSelection,
         group_id: TypingGroupId,
     ) -> Result<()> {
-        let mut controller = self
-            .handle
-            .lock()
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let mut controller = self.lock_controller()?;
         controller
             .dispatch(RuntimeCommand::ApplyTypingTransaction {
                 view_id: self.view_id,
@@ -135,10 +126,7 @@ impl SharedSourceDocument {
         }
         let before = self.revision();
         let transaction_id = self.next_transaction_id()?;
-        let mut controller = self
-            .handle
-            .lock()
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let mut controller = self.lock_controller()?;
         controller
             .dispatch(RuntimeCommand::Undo {
                 view_id: self.view_id,
@@ -156,10 +144,7 @@ impl SharedSourceDocument {
         }
         let before = self.revision();
         let transaction_id = self.next_transaction_id()?;
-        let mut controller = self
-            .handle
-            .lock()
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let mut controller = self.lock_controller()?;
         controller
             .dispatch(RuntimeCommand::Redo {
                 view_id: self.view_id,
@@ -178,10 +163,7 @@ impl SharedSourceDocument {
         let before = self.revision();
         let selection = self.selection();
         let transaction_id = self.next_transaction_id()?;
-        let mut controller = self
-            .handle
-            .lock()
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let mut controller = self.lock_controller()?;
         controller
             .dispatch(RuntimeCommand::NormalizeLineEndings {
                 view_id: self.view_id,
@@ -206,10 +188,7 @@ impl SharedSourceDocument {
 
     /// Captures an immutable save snapshot for recovery or persistence.
     pub fn save_snapshot(&self) -> Result<DocumentSaveSnapshot> {
-        let controller = self
-            .handle
-            .lock()
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let controller = self.lock_controller()?;
         Ok(controller.save_snapshot())
     }
 
@@ -262,10 +241,7 @@ impl SharedSourceDocument {
         prepared: DocumentSession,
     ) -> Result<()> {
         self.ensure_not_save_blocked()?;
-        let mut controller = self
-            .handle
-            .lock()
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let mut controller = self.lock_controller()?;
         controller
             .reload_prepared_document_after_confirmation(
                 expected_revision,

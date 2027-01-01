@@ -416,7 +416,7 @@ impl SourceSurfaceView {
         let next_window_start = source_window_start_for_anchor(line_len, clamped_col as u64);
         if self.source_window_start != next_window_start {
             self.source_window_start = next_window_start;
-            self.highlight.invalidate();
+            self.highlight.invalidate_window();
             self.sticky_highlights.clear();
         }
         self.row_cache.clear();

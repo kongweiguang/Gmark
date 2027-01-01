@@ -71,8 +71,54 @@ impl<'a> SnapshotCursor<'a> {
     }
 
     pub(super) fn skip_whitespace(&mut self) -> Result<(), JsonGraphError> {
-        while self.peek()?.is_some_and(|byte| byte.is_ascii_whitespace()) {
-            self.position += 1;
+        while self.position < self.range.end {
+            self.ensure_chunk()?;
+            let index = usize::try_from(self.position.saturating_sub(self.chunk_start))
+                .map_err(|_| JsonGraphError::RangeTooLarge)?;
+            let slice = &self.chunk[index..];
+            if let Some(non_ws) = slice.iter().position(|byte| !byte.is_ascii_whitespace()) {
+                self.position = self.position.saturating_add(non_ws as u64);
+                return Ok(());
+            }
+            self.position = self.position.saturating_add(slice.len() as u64);
+        }
+        Ok(())
+    }
+
+    /// 跳过连续的 ASCII 数字字节，按 chunk 切片批量推进以避免逐字节调用开销。
+    pub(super) fn skip_ascii_digits(&mut self) -> Result<usize, JsonGraphError> {
+        let mut skipped = 0usize;
+        while self.position < self.range.end {
+            self.ensure_chunk()?;
+            let index = usize::try_from(self.position.saturating_sub(self.chunk_start))
+                .map_err(|_| JsonGraphError::RangeTooLarge)?;
+            let slice = &self.chunk[index..];
+            if let Some(non_digit) = slice.iter().position(|byte| !byte.is_ascii_digit()) {
+                self.position = self.position.saturating_add(non_digit as u64);
+                skipped = skipped.saturating_add(non_digit);
+                return Ok(skipped);
+            }
+            self.position = self.position.saturating_add(slice.len() as u64);
+            skipped = skipped.saturating_add(slice.len());
+        }
+        Ok(skipped)
+    }
+
+    /// 在当前 chunk 切片内快速跳过普通字符串内容，仅在遇到 `"`、`\` 或控制字符时停下交回词法器处理。
+    pub(super) fn skip_plain_string_bytes(&mut self) -> Result<(), JsonGraphError> {
+        while self.position < self.range.end {
+            self.ensure_chunk()?;
+            let index = usize::try_from(self.position.saturating_sub(self.chunk_start))
+                .map_err(|_| JsonGraphError::RangeTooLarge)?;
+            let slice = &self.chunk[index..];
+            if let Some(special) = slice
+                .iter()
+                .position(|&byte| byte == b'"' || byte == b'\\' || byte <= 0x1f)
+            {
+                self.position = self.position.saturating_add(special as u64);
+                return Ok(());
+            }
+            self.position = self.position.saturating_add(slice.len() as u64);
         }
         Ok(())
     }

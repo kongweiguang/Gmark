@@ -288,13 +288,14 @@ impl SourceSurfaceView {
         text_size: f32,
         text_color: Hsla,
     ) {
+        let (first_cached_row, last_cached_row) = self.row_cache.key_bounds();
         let key = HorizontalWidthCacheKey {
             document_epoch: self.document_epoch,
             revision: self.document.revision(),
             text_size_bits: text_size.to_bits(),
             row_cache_len: self.row_cache.len(),
-            first_cached_row: self.row_cache.keys().next().copied(),
-            last_cached_row: self.row_cache.keys().next_back().copied(),
+            first_cached_row,
+            last_cached_row,
             soft_wrap: self.soft_wrap_enabled(),
         };
         if self.h_width_cache_key == Some(key) {
@@ -376,7 +377,7 @@ impl SourceSurfaceView {
                     self.source_window_start = desired_start;
                     self.row_cache.clear();
                     self.h_width_cache_key = None;
-                    self.highlight.invalidate();
+                    self.highlight.invalidate_window();
                     self.sticky_highlights.clear();
                 }
             }

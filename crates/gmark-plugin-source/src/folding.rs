@@ -136,20 +136,31 @@ impl FoldProjectionIndex {
         &self.regions
     }
 
-    /// Returns the outermost fold region starting on `line`, if any.
+    /// 返回从 `line` 开始的最外层折叠区间（`O(log F)` 二分查找）。
+    ///
+    /// 依赖 `self.regions` 始终按 `(start_line, Reverse(end_line))` 升序维护的不变量；
+    /// `apply_source_edit` 仅移除重叠区间并对后续区间施加统一偏移，不破坏该排序。
     #[must_use]
     pub fn region_starting(&self, line: usize) -> Option<&FoldRegion> {
+        let index = self
+            .regions
+            .partition_point(|region| region.start_line < line);
         self.regions
-            .iter()
+            .get(index)
             .filter(|region| region.start_line == line)
-            .max_by_key(|region| region.end_line)
     }
 
-    /// Returns the innermost region containing `line` (or starting on `line`).
+    /// 返回包含 `line`（或自 `line` 开始）的最内层折叠区间。
+    ///
+    /// 先以 `O(log F)` 复用 [`Self::region_starting`]，未命中时仅扫描 `start_line <= line`
+    /// 的前缀区间，避免遍历光标之后的全部折叠节点。
     #[must_use]
     pub fn region_at_or_enclosing(&self, line: usize) -> Option<&FoldRegion> {
         self.region_starting(line).or_else(|| {
-            self.regions
+            let prefix_end = self
+                .regions
+                .partition_point(|region| region.start_line <= line);
+            self.regions[..prefix_end]
                 .iter()
                 .filter(|region| line >= region.start_line && line <= region.end_line)
                 .max_by_key(|region| region.depth)
@@ -447,4 +458,48 @@ fn shift_usize(value: usize, delta: i128) -> usize {
     } else {
         usize::MAX
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_region(id: u64, start: usize, end: usize) -> FoldRegion {
+        FoldRegion {
+            id,
+            kind: "block",
+            byte_range: (start as u64 * 10)..(end as u64 * 10 + 1),
+            start_line: start,
+            end_line: end,
+            depth: 0,
+            structure_path: vec![id as u32],
+            closing: Some('}'),
+        }
+    }
+
+    #[test]
+    fn region_starting_binary_search_returns_outermost_and_respects_edits() {
+        let mut index = FoldProjectionIndex::default();
+        index.set_regions(
+            200,
+            vec![
+                make_region(1, 10, 20),
+                make_region(2, 10, 50),
+                make_region(3, 60, 80),
+                make_region(4, 120, 140),
+            ],
+        );
+        assert_eq!(index.region_starting(0), None);
+        assert_eq!(index.region_starting(10).map(|r| r.id), Some(2));
+        assert_eq!(index.region_starting(11), None);
+        assert_eq!(index.region_starting(60).map(|r| r.id), Some(3));
+        assert_eq!(index.region_starting(120).map(|r| r.id), Some(4));
+        assert_eq!(index.region_starting(199), None);
+
+        // 在第 55 行插入 5 行后，第 60/120 行区间整体后移仍保持二分查找正确。
+        index.apply_source_edit(550..550, 55, 55, "a\nb\nc\nd\ne\n");
+        assert_eq!(index.region_starting(60), None);
+        assert_eq!(index.region_starting(65).map(|r| r.id), Some(3));
+        assert_eq!(index.region_starting(125).map(|r| r.id), Some(4));
+    }
 }

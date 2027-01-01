@@ -56,6 +56,45 @@ impl ProjectionCancellation for NeverCancelled {
     }
 }
 
+/// 后台或同步构建 JSON Graph 投影的统一结果，避免主线程与工作线程重复维护状态转换逻辑。
+pub(crate) enum JsonGraphBuildOutcome {
+    Empty,
+    Ready(Arc<JsonGraphSnapshot>),
+    Error(ProjectionError),
+}
+
+/// 基于不可变快照构建 JSON Graph 投影，可安全在后台线程池中执行并响应取消信号。
+pub(crate) fn build_json_graph_outcome(
+    document: &dyn DocumentSnapshot,
+    focused_roots: &JsonFocusedRoots,
+    document_epoch: u64,
+    generation: u64,
+    item_limit: usize,
+    cancellation: &dyn ProjectionCancellation,
+) -> JsonGraphBuildOutcome {
+    if cancellation.is_cancelled() {
+        return JsonGraphBuildOutcome::Error(ProjectionError::Cancelled);
+    }
+    if is_empty_json_document(document) {
+        return JsonGraphBuildOutcome::Empty;
+    }
+    let provider = JsonGraphProjectionProvider::new(Arc::clone(focused_roots));
+    let request = DerivedProjectionRequest {
+        document_epoch,
+        revision: document.revision().0,
+        generation,
+        root: None,
+        item_limit: item_limit.max(1),
+    };
+    match provider.build(document, &request, cancellation) {
+        Ok(raw) => match raw.as_any().downcast_ref::<JsonGraphSnapshot>() {
+            Some(typed) => JsonGraphBuildOutcome::Ready(Arc::new(typed.clone())),
+            None => JsonGraphBuildOutcome::Empty,
+        },
+        Err(error) => JsonGraphBuildOutcome::Error(error),
+    }
+}
+
 /// Domain state owned by `StructuredSurfaceView` when viewing a `FormatId::JSON` document.
 pub struct JsonGraphState {
     pub provider: JsonGraphProjectionProvider,
@@ -79,6 +118,7 @@ pub struct JsonGraphState {
     pub filter_input: Entity<TextInput>,
     pub filter_query: String,
     pub matches: Vec<JsonGraphMatch>,
+    match_ids: HashSet<JsonGraphItemId>,
     pub active_match: usize,
     pub edit_input: Entity<TextInput>,
     pub edit_target: Option<JsonGraphEditTarget>,
@@ -158,6 +198,7 @@ impl JsonGraphState {
             filter_input,
             filter_query: String::new(),
             matches: Vec::new(),
+            match_ids: HashSet::new(),
             active_match: 0,
             edit_input,
             edit_target: None,
@@ -209,43 +250,47 @@ impl JsonGraphState {
         document_epoch: u64,
         item_limit: usize,
     ) {
-        self.generation = self.generation.wrapping_add(1);
-        if is_empty_json_document(document) {
-            self.snapshot = None;
-            self.parse_error = None;
-            self.parse_error_detail = None;
-            self.layout_cache = None;
-            self.matches.clear();
-            self.selected_item = None;
-            self.active_match = 0;
-            return;
-        }
-        let request = DerivedProjectionRequest {
+        let generation = self.generation.wrapping_add(1);
+        let outcome = build_json_graph_outcome(
+            document,
+            &self.focused_roots,
             document_epoch,
-            revision: document.revision().0,
-            generation: self.generation,
-            root: None,
-            item_limit: item_limit.max(1),
-        };
-        let had_snapshot = self.snapshot.is_some();
-        match self.provider.build(document, &request, &NeverCancelled) {
-            Ok(raw) => {
-                if let Some(typed) = raw.as_any().downcast_ref::<JsonGraphSnapshot>() {
-                    let typed_arc = Arc::new(typed.clone());
-                    if !had_snapshot {
-                        for id in initial_collapsed_items(typed_arc.projection(), &self.row_limits)
-                        {
-                            self.collapsed.insert(id);
-                        }
-                    }
-                    self.snapshot = Some(typed_arc);
-                    self.parse_error = None;
-                    self.parse_error_detail = None;
-                    self.layout_cache = None;
-                    self.recompute_matches();
-                }
+            generation,
+            item_limit,
+            &NeverCancelled,
+        );
+        self.apply_build_outcome(generation, outcome);
+    }
+
+    /// 应用同步或后台解析产生的投影结果；被取消的错误不覆盖现有视图状态。
+    pub(crate) fn apply_build_outcome(&mut self, generation: u64, outcome: JsonGraphBuildOutcome) {
+        self.generation = generation;
+        match outcome {
+            JsonGraphBuildOutcome::Empty => {
+                self.snapshot = None;
+                self.parse_error = None;
+                self.parse_error_detail = None;
+                self.layout_cache = None;
+                self.matches.clear();
+                self.match_ids.clear();
+                self.selected_item = None;
+                self.active_match = 0;
             }
-            Err(error) => {
+            JsonGraphBuildOutcome::Ready(typed_arc) => {
+                let had_snapshot = self.snapshot.is_some();
+                if !had_snapshot {
+                    for id in initial_collapsed_items(typed_arc.projection(), &self.row_limits) {
+                        self.collapsed.insert(id);
+                    }
+                }
+                self.snapshot = Some(typed_arc);
+                self.parse_error = None;
+                self.parse_error_detail = None;
+                self.layout_cache = None;
+                self.recompute_matches();
+            }
+            JsonGraphBuildOutcome::Error(ProjectionError::Cancelled) => {}
+            JsonGraphBuildOutcome::Error(error) => {
                 self.parse_error_detail = match &error {
                     ProjectionError::InvalidJson { offset, message } => {
                         Some((*offset, SharedString::from(message.clone())))
@@ -445,14 +490,17 @@ impl JsonGraphState {
             || self.edit_input.read(cx).has_ime_composition()
     }
 
-    /// Returns `true` when `item_id` matches the active filter query (plus whether it is active).
+    /// 使用 `HashSet` 在 O(1) 时间内判断 `item_id` 是否命中当前筛选词（并返回是否为激活项）。
     #[must_use]
     pub fn match_highlight(&self, item_id: &JsonGraphItemId) -> Option<bool> {
-        let active_id = self.matches.get(self.active_match).map(|m| &m.item_id);
-        self.matches
-            .iter()
-            .any(|m| &m.item_id == item_id)
-            .then(|| active_id == Some(item_id))
+        if !self.match_ids.contains(item_id) {
+            return None;
+        }
+        let is_active = self
+            .matches
+            .get(self.active_match)
+            .is_some_and(|m| &m.item_id == item_id);
+        Some(is_active)
     }
 
     /// Centers the camera on `node_index` at a readable zoom level.
@@ -490,5 +538,6 @@ impl JsonGraphState {
         self.matches = self.snapshot.as_ref().map_or_else(Vec::new, |snap| {
             collect_graph_matches(snap.projection(), &self.filter_query)
         });
+        self.match_ids = self.matches.iter().map(|m| m.item_id.clone()).collect();
     }
 }

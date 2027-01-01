@@ -143,7 +143,7 @@ impl SourceSurfaceView {
             replacement,
         );
         self.enqueue_recovery_edit(base_revision, range, replacement, Some(selection_after), cx);
-        self.after_local_mutation(selection_after, cx);
+        self.after_local_mutation(selection_after, Some(start_line), cx);
         true
     }
 
@@ -435,12 +435,19 @@ impl SourceSurfaceView {
         self.preferred_visual_x = None;
         self.last_observed_revision = self.document.revision();
         self.mark_wrapped_full_remeasure_and_invalidate_scopes();
+        let min_edit_line = transaction
+            .edits
+            .iter()
+            .map(|edit| edit.range.start)
+            .min()
+            .and_then(|offset| self.document.line_for_offset(offset))
+            .map(|line| line.min(usize::MAX as u64) as usize);
         self.enqueue_recovery_action(
             RecoveryAction::Transaction(transaction),
             Some(selection_after),
             cx,
         );
-        self.after_local_mutation(selection_after, cx);
+        self.after_local_mutation(selection_after, min_edit_line, cx);
         true
     }
 }

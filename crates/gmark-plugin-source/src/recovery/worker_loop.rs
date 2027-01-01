@@ -332,34 +332,55 @@ impl WorkerContext {
                 .is_some_and(|highest| revision < highest)
     }
 
+    /// 统一判定失败队列中的任务是否已被弃用终态或更新的清理屏障覆盖。
+    fn is_pending_job_stale(
+        kind: &PendingKind,
+        discarded: bool,
+        barrier: Option<DocumentRevision>,
+        highest_record: Option<DocumentRevision>,
+    ) -> bool {
+        match kind {
+            PendingKind::Record { revision, .. } | PendingKind::RebindFormat { revision, .. } => {
+                discarded || barrier.is_some_and(|b| *revision <= b)
+            }
+            PendingKind::Checkpoint { revision, .. } => {
+                discarded
+                    || barrier.is_some_and(|b| *revision <= b)
+                    || highest_record.is_some_and(|h| *revision < h)
+            }
+            PendingKind::Discard => discarded,
+        }
+    }
+
+    /// 推进最高接收修订并按顺序执行或排队（失败期间不再逐键放大磁盘 IO）。
+    fn submit_ordered_job(
+        &mut self,
+        revision: DocumentRevision,
+        mut pending: PendingJob,
+        shared: &Weak<SharedRecoveryState>,
+    ) {
+        self.highest_record_revision = Some(
+            self.highest_record_revision
+                .map_or(revision, |previous| previous.max(revision)),
+        );
+        if !self.failed_jobs.is_empty() {
+            self.retain_failed_job(pending);
+            self.sync_failed_count(shared);
+            return;
+        }
+        if let Err(error) = self.execute_pending_job(&mut pending, shared) {
+            self.fail_pending_job(pending, error, shared);
+        }
+    }
+
     /// Drops failed record/checkpoint commands superseded by a newer cleanup barrier or discard.
     fn prune_stale_failures(&mut self, shared: &Weak<SharedRecoveryState>) {
         let state = shared.upgrade();
         let discarded = state.as_ref().is_some_and(|state| state.is_discarded());
         let barrier = self.barrier_revision;
-        let mut kept = VecDeque::new();
-        while let Some(job) = self.failed_jobs.pop_front() {
-            let stale = match &job.kind {
-                PendingKind::Record { revision, .. } => {
-                    discarded || barrier.is_some_and(|barrier| *revision <= barrier)
-                }
-                PendingKind::RebindFormat { revision, .. } => {
-                    discarded || barrier.is_some_and(|barrier| *revision <= barrier)
-                }
-                PendingKind::Checkpoint { revision, .. } => {
-                    discarded
-                        || barrier.is_some_and(|barrier| *revision <= barrier)
-                        || self
-                            .highest_record_revision
-                            .is_some_and(|highest| *revision < highest)
-                }
-                PendingKind::Discard => discarded,
-            };
-            if !stale {
-                kept.push_back(job);
-            }
-        }
-        self.failed_jobs = kept;
+        let highest = self.highest_record_revision;
+        self.failed_jobs
+            .retain(|job| !Self::is_pending_job_stale(&job.kind, discarded, barrier, highest));
         if let Some(state) = state {
             state.set_failed_commands(self.failed_jobs.len(), self.failed_job_bytes());
         }

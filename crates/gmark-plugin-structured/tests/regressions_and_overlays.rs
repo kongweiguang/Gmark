@@ -205,8 +205,15 @@ fn forked_structure_pane_auto_syncs_when_sibling_edits_shared_source(cx: &mut Te
         pane_b_src.update(cx, |src, cx| src.sync_from_shared_document(cx));
     });
 
+    // Advance past the 120ms debounce timer and drain the background executor so the
+    // off-UI-thread projection rebuild completes and applies cleanly.
+    visual_cx
+        .background_executor
+        .advance_clock(std::time::Duration::from_millis(150));
+    visual_cx.run_until_parked();
+
     // Without ever mounting pane_b's source_surface or manually rebuilding, cx.observe must have
-    // rebuilt pane_b's Structure JSON Graph projection automatically.
+    // rebuilt pane_b's Structure JSON Graph projection automatically on the background executor.
     visual_cx.update(|_window, cx| {
         let graph = pane_b_surface
             .read(cx)
@@ -223,6 +230,86 @@ fn forked_structure_pane_auto_syncs_when_sibling_edits_shared_source(cx: &mut Te
             "expected auto-synced value, got {}",
             status_field.display_value
         );
+    });
+}
+
+#[gpui::test]
+fn source_mode_skips_projection_parse_and_rebuilds_lazily_on_mode_switch(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let dir = TempDir::new().expect("tempdir");
+    let json_path = dir.path().join("lazy.json");
+    std::fs::write(&json_path, "{\"step\":\"initial\"}\n").expect("write json");
+
+    let factory = StructuredPluginFactory::new(StructuredOpenOptions::default());
+    let (_, visual_cx) = cx.add_window_view(|_, _| gpui::EmptyView);
+
+    let handle = visual_cx.update(|window, cx| {
+        let h = factory
+            .create_structured_handle(
+                DocumentOpenRequest::for_path(
+                    FormatId::JSON,
+                    json_path.clone(),
+                    OpenEntryPoint::WorkspaceTree,
+                ),
+                cx,
+            )
+            .expect("open json");
+        assert_eq!(
+            h.dispatch_command(DocumentCommand::SetViewMode("source".into()), window, cx),
+            CommandDispatchResult::Handled
+        );
+        h
+    });
+    let surface = handle.surface().clone();
+
+    let initial_rev = visual_cx.update(|_w, cx| {
+        let s = surface.read(cx);
+        assert_eq!(s.view_mode(), StructuredViewMode::Source);
+        s.source_surface().read(cx).document().revision()
+    });
+
+    visual_cx.update(|_w, cx| {
+        let src = surface.read(cx).source_surface().clone();
+        let len = src.read(cx).document().len();
+        src.update(cx, |s, cx| {
+            assert!(s.replace_document_range(0..len, "{\"step\":\"edited-in-source\"}\n", cx));
+        });
+    });
+
+    // Even after advancing the clock, Source mode must NOT have re-parsed the projection.
+    visual_cx
+        .background_executor
+        .advance_clock(std::time::Duration::from_millis(300));
+    visual_cx.run_until_parked();
+
+    visual_cx.update(|_w, cx| {
+        let s = surface.read(cx);
+        let graph = s.json_graph_state().expect("graph");
+        let step_val = graph
+            .nodes()
+            .iter()
+            .flat_map(|n| n.fields.iter())
+            .find(|f| f.label.as_ref() == "step")
+            .expect("step field")
+            .display_value
+            .clone();
+        assert_eq!(step_val.as_ref(), "initial");
+        assert!(s.source_surface().read(cx).document().revision() > initial_rev);
+    });
+
+    // Switching back to Live mode lazily rebuilds the projection with the edited content.
+    visual_cx.update(|_w, cx| {
+        surface.update(cx, |s, cx| s.set_view_mode(StructuredViewMode::Live, cx));
+        let graph = surface.read(cx).json_graph_state().expect("graph");
+        let step_val = graph
+            .nodes()
+            .iter()
+            .flat_map(|n| n.fields.iter())
+            .find(|f| f.label.as_ref() == "step")
+            .expect("step field")
+            .display_value
+            .clone();
+        assert_eq!(step_val.as_ref(), "edited-in-source");
     });
 }
 

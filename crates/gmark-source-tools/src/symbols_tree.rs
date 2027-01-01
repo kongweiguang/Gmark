@@ -26,6 +26,17 @@ pub(crate) fn extract_tree_symbols(
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&grammar).ok()?;
     let tree = parser.parse(source, None)?;
+    extract_tree_symbols_from_tree(language, source, &tree, max_symbols, cancellation)
+}
+
+/// 复用调用方持有的语法树提取符号，供增量会话避免二次解析。
+pub(crate) fn extract_tree_symbols_from_tree(
+    language: SourceLanguage,
+    source: &str,
+    tree: &tree_sitter::Tree,
+    max_symbols: usize,
+    cancellation: Option<&AtomicUsize>,
+) -> Option<Vec<SourceSymbol>> {
     let mut collector = SymbolCollector::new(max_symbols, cancellation);
     let mut pending = vec![(tree.root_node(), 0u8, None::<String>, None::<SymbolKind>)];
     let mut visited = 0usize;
