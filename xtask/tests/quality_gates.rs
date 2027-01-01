@@ -12,10 +12,10 @@ const DOMAIN_CRATES: &str = "gmark-config gmark-i18n gmark-markdown gmark-source
 fn source_size_enforces_all_manual_rust_limits() {
     let accepted = Fixture::new();
     for (path, n) in [
-        ("src/bounded.rs", 799),
-        ("src/warning.rs", 500),
-        ("tests/bounded.rs", 799),
-        ("tests/warning.rs", 500),
+        ("src/bounded.rs", 1199),
+        ("src/warning.rs", 800),
+        ("tests/bounded.rs", 1199),
+        ("tests/warning.rs", 800),
     ] {
         accepted.write_authored(path, &"// line\n".repeat(n));
     }
@@ -26,12 +26,12 @@ fn source_size_enforces_all_manual_rust_limits() {
         .split_whitespace()
         .collect();
     for &path in &oversized {
-        rejected.write_authored(path, &"// line\n".repeat(800));
+        rejected.write_authored(path, &"// line\n".repeat(1200));
     }
     assert!(
         rejected
             .expect_err("source-size", &oversized)
-            .contains("801")
+            .contains("1201")
     );
 }
 
@@ -191,6 +191,10 @@ fn ui_colors_allow_theme_and_transparent_geometry_but_reject_runtime_literals() 
     Fixture::with_files(&[
         ("src/ui/theme/palette.rs", rgba),
         ("src/editor.rs", clear),
+        (
+            "src/comments.rs",
+            "// example rgba(0x112233ff)\n/* hsla(0.1, 0.2, 0.3, 1.0)\n   gpui::black() */\npub fn ok() { let _ = \"//\"; }\n",
+        ),
         ("crates/gmark-ui/src/theme/palette.rs", rgba),
         ("crates/gmark-workbench/src/evidence.rs", white),
         ("crates/gmark-plugin-markdown/src/theme/tokens.rs", hsla),

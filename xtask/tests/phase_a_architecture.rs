@@ -131,3 +131,39 @@ fn architecture_allows_markdown_plugin_to_reuse_source_plugin_only() {
     let err = xtask::run_at(&fixture.root, "architecture").unwrap_err();
     assert!(err.contains("must not depend on sibling plugin"), "{err}");
 }
+
+#[test]
+fn architecture_registers_file_platform_as_audited_ffi_layer() {
+    let accepted = ArchFixture::new();
+    let manifest = "# @author kongweiguang\n[package]\nname = \"gmark-file-platform\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\nwindows-sys = \"0.61\"\nrustix = \"1.1\"\n\n[lints.rust]\nunsafe_code = \"deny\"\nunused_must_use = \"deny\"\n";
+    accepted.write("crates/gmark-file-platform/Cargo.toml", manifest);
+    accepted.write(
+        "crates/gmark-file-platform/src/lib.rs",
+        "// @author kongweiguang\npub fn ok() { let _ = windows_sys::Win32::Foundation::TRUE; }\n",
+    );
+    accepted.write_workspace(&["gmark-file-platform"]);
+    assert!(
+        xtask::run_at(&accepted.root, "architecture").is_ok(),
+        "audited FFI crate with unsafe_code = deny and windows-sys/rustix must pass"
+    );
+
+    let rejected = ArchFixture::new();
+    rejected.write_crate("gmark-document-core", &[], "pub fn core() {}");
+    rejected.write(
+        "crates/gmark-file-platform/Cargo.toml",
+        "# @author kongweiguang\n[package]\nname = \"gmark-file-platform\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\ngpui = \"0.3\"\ngmark-document-core = { path = \"../gmark-document-core\" }\n\n[lints.rust]\nunused_must_use = \"deny\"\n",
+    );
+    rejected.write(
+        "crates/gmark-file-platform/src/lib.rs",
+        "// @author kongweiguang\npub fn bad() { let _ = gpui::px(1.0); }\n",
+    );
+    rejected.write_workspace(&["gmark-document-core", "gmark-file-platform"]);
+    let err = xtask::run_at(&rejected.root, "architecture").unwrap_err();
+    assert!(err.contains("forbidden GPUI package 'gpui'"), "{err}");
+    assert!(
+        err.contains("must not depend on workspace package 'gmark-document-core'"),
+        "{err}"
+    );
+    assert!(err.contains("must declare unsafe_code = \"deny\""), "{err}");
+    assert!(err.contains("forbidden UI/platform path 'gpui'"), "{err}");
+}
