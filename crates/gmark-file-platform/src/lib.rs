@@ -93,6 +93,8 @@ pub fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
 /// 相比 `winsafe::ReplaceFile` 的 `&str` 接口，直接使用 UTF-16 `to_wide_nul` 可完整保留
 /// 非 UTF-8 文件名与长路径语义，供 paged 和 resident 保存路径共享同一 FFI 边界。
 #[cfg(windows)]
+// Reason: ReplaceFileW requires an audited Win32 FFI call; remove when std exposes write-through atomic file replacement.
+#[allow(unsafe_code)]
 pub fn replace_file_atomic_once(source: &Path, destination: &Path) -> io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::{REPLACEFILE_WRITE_THROUGH, ReplaceFileW};
 
@@ -121,6 +123,8 @@ pub fn replace_file_atomic_once(source: &Path, destination: &Path) -> io::Result
 /// 杀毒软件与索引器会在保存窗口短暂持有目标句柄；重试退避固定且有界（20/40/80ms），
 /// 既避免无谓失败，也不掩盖权限拒绝或跨卷等不可恢复错误。
 #[cfg(windows)]
+// Reason: MoveFileExW requires an audited Win32 FFI call for write-through creation; remove when std exposes MOVEFILE_WRITE_THROUGH semantics.
+#[allow(unsafe_code)]
 pub fn replace_file_atomic_with_retry(source: &Path, destination: &Path) -> io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::{
         MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,

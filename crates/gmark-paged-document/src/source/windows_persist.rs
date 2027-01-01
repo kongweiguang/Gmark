@@ -158,7 +158,6 @@ pub(super) fn replace_existing_windows_with_retry(
 /// 仅对仍可安全再次原子尝试的 Win32 错误重试；次数与退避总时长固定，并在尝试前检查取消。
 /// 当内核变化时间保持不变时跳过重复全量哈希，否则仍执行摘要复核。
 #[cfg(windows)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn replace_existing_windows_with_retry_marker(
     source: &Path,
     destination: &Path,
