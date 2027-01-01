@@ -72,6 +72,8 @@ fn to_wide_nul(path: &Path) -> io::Result<Vec<u16>> {
 /// Windows 调用 `MoveFileExW(..., 0)`（不传 `MOVEFILE_REPLACE_EXISTING`），避免先删后移或
 /// 硬链接双步带来的并发保存丢失；嵌入式 NUL 会在调用前显式拒绝。
 #[cfg(windows)]
+// Reason: MoveFileExW requires an audited Win32 FFI call; remove when std exposes atomic noreplace rename.
+#[allow(unsafe_code)]
 pub fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
 
@@ -210,6 +212,8 @@ pub fn rename_noreplace(_source: &Path, _destination: &Path) -> io::Result<()> {
 /// 获取系统维护的变化时间，用于发现恢复修改时间后的原位改写。
 /// 查询失败返回 None，让调用方保持保守的变更判断。
 #[cfg(windows)]
+// Reason: Windows ChangeTime requires GetFileInformationByHandleEx FFI; remove when std exposes ChangeTime.
+#[allow(unsafe_code)]
 pub fn file_change_marker(file: &File, _metadata: &Metadata) -> Option<i128> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{

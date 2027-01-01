@@ -37,8 +37,12 @@ pub struct FileChangeWatch {
 
 // SAFETY: The kernel alone writes the request buffers while IO is pending. Readers only
 // wait on the event, and Drop cancels and joins the request before releasing its buffers.
+// Reason: FileChangeWatch owns an overlapped Win32 event/buffer pair; remove when oplock watching uses a safe wrapper.
+#[allow(unsafe_code)]
 unsafe impl Send for FileChangeWatch {}
 // SAFETY: Concurrent readers only perform thread-safe waits on the manual-reset event.
+// Reason: FileChangeWatch only shares immutable waitable handles across threads; remove when oplock watching uses a safe wrapper.
+#[allow(unsafe_code)]
 unsafe impl Sync for FileChangeWatch {}
 
 impl FileChangeWatch {
@@ -54,6 +58,8 @@ impl FileChangeWatch {
 
     /// Acquires an advisory read oplock on the same file object without blocking other writers.
     /// Unsupported filesystems or an unprovable file identity return None for conservative fallback.
+    // Reason: Windows oplock acquisition requires Win32 FFI calls; remove when a safe crate wrapper is available.
+    #[allow(unsafe_code)]
     pub fn open(file: &File, path: &Path) -> Option<Self> {
         let watched = OpenOptions::new()
             .read(true)
@@ -112,6 +118,8 @@ impl FileChangeWatch {
     }
 
     /// The event remains signalled once the cached file generation is invalidated.
+    // Reason: Checking the manual-reset oplock event requires WaitForSingleObject; remove when a safe wrapper is available.
+    #[allow(unsafe_code)]
     pub fn is_unbroken(&self) -> bool {
         // SAFETY: The owned manual-reset event remains valid for the duration of this borrow.
         unsafe { WaitForSingleObject(self.event.as_raw_handle(), 0) == WAIT_TIMEOUT }
@@ -120,6 +128,8 @@ impl FileChangeWatch {
 
 impl Drop for FileChangeWatch {
     /// Cancel and join pending IO before freeing the buffers and closing their event.
+    // Reason: Cancelling and joining overlapped oplock IO requires Win32 FFI; remove when a safe wrapper is available.
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         let request = self.request.get();
         let mut transferred = 0;
@@ -137,6 +147,8 @@ impl Drop for FileChangeWatch {
 }
 
 /// Compare object identity through handles so a path replacement cannot redirect the watch.
+// Reason: Volume/file-index identity requires GetFileInformationByHandle; remove when std exposes stable file IDs.
+#[allow(unsafe_code)]
 fn file_identity(file: &File) -> Option<(u32, u32, u32)> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: The File owns a live handle and info is a correctly sized output buffer.

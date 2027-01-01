@@ -10,14 +10,8 @@ repository.workspace = true
 license.workspace = true
 publish = false
 
-[lints.rust]
-unsafe_code = "deny"
-unused_must_use = "deny"
-
-[lints.clippy]
-dbg_macro = "deny"
-todo = "deny"
-unimplemented = "deny"
+[lints]
+workspace = true
 
 [dependencies]
 chardetng.workspace = true
