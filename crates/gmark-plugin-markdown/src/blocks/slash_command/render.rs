@@ -235,11 +235,13 @@ impl Block {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let state = self.slash_menu.as_ref()?;
-        let visual_bounds = self
-            .mermaid_workbench_bounds
-            .lock()
-            .ok()
-            .and_then(|bounds| *bounds);
+        let visual_bounds = self.mermaid_state().and_then(|state| {
+            state
+                .workbench_bounds
+                .lock()
+                .ok()
+                .and_then(|bounds| *bounds)
+        });
         let (text_bounds, visual_block_anchor) =
             slash_menu_surface_bounds(&self.kind(), self.last_bounds, visual_bounds)?;
         let anchor = if visual_block_anchor {

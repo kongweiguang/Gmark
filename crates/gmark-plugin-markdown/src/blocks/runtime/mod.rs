@@ -24,6 +24,8 @@ mod mermaid;
 mod projection;
 mod resource;
 mod table;
+mod variant_state;
+pub(crate) use variant_state::{MermaidBlockState, TableBlockState};
 
 use self::projection::{
     ExpandedInlineProjection, ExpandedInlineSegmentKind, ExpandedLinkRun,
@@ -225,22 +227,11 @@ pub struct Block {
     /// 当前高亮结果对应的语言与内容指纹；资源调度器仅在该指纹仍匹配时回写。
     pub(crate) code_highlight_fingerprint: Option<CodeHighlightFingerprint>,
     pub last_successful_math_render: Option<crate::render::latex::LatexSvgRender>,
-    pub last_successful_mermaid_render: Option<crate::render::mermaid::MermaidSvgRender>,
     pub math_render_error: Option<String>,
-    pub mermaid_render_error: Option<String>,
     pub math_preview_key: Option<u64>,
-    pub mermaid_preview_key: Option<u64>,
-    /// 成功 SVG 对应的输入身份。源码改变后必须失效，避免导出上一次图表。
-    pub mermaid_successful_preview_key: Option<u64>,
     pub math_preview_task: Option<Task<()>>,
-    pub mermaid_preview_task: Option<Task<()>>,
-    pub mermaid_view_mode: MermaidViewMode,
-    /// Mermaid 预览独立于文档正文滚动，预览与分屏共用位置以保持切换连续性（按需惰性分配）。
-    pub(crate) mermaid_preview_scroll_handle: Option<ScrollHandle>,
-    /// 预览态没有文本排版边界；块菜单和拖放仍需使用工作台的真实窗口坐标。
-    pub mermaid_workbench_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
-    pub mermaid_copy_feedback: bool,
-    pub mermaid_copy_feedback_task: Option<Task<()>>,
+    /// Mermaid 块稀疏运行态载荷；非 Mermaid 块保持 `None`（零堆分配）。
+    pub(crate) mermaid: Option<Box<MermaidBlockState>>,
     pub children: Vec<Entity<Block>>,
     pub focus_handle: FocusHandle,
     /// 代码块语言输入框焦点句柄（仅在代码块渲染/聚焦时惰性分配）。
@@ -385,16 +376,8 @@ pub struct Block {
     pub table_axis_preview: Option<TableAxisMarker>,
     pub table_axis_selection: Option<TableAxisMarker>,
     pub table_axis_highlight: TableAxisHighlight,
-    pub table_append_column_edge_hovered: bool,
-    pub table_append_column_hovered: bool,
-    pub table_append_column_zone_hovered: bool,
-    pub table_append_column_button_hovered: bool,
-    pub table_append_column_close_task: Option<Task<()>>,
-    pub table_append_row_edge_hovered: bool,
-    pub table_append_row_hovered: bool,
-    pub table_append_row_zone_hovered: bool,
-    pub table_append_row_button_hovered: bool,
-    pub table_append_row_close_task: Option<Task<()>>,
+    /// 表格块行列追加悬停与定时关闭运行态；非表格块保持 `None`（零堆分配）。
+    pub(crate) table_state: Option<Box<TableBlockState>>,
     /// Render-only fold metadata. Refreshed by Editor from process-local view
     /// state and never serialized into Markdown.
     pub presentation_hidden: bool,

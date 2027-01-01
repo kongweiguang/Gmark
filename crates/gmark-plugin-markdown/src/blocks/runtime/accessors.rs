@@ -65,7 +65,7 @@ impl Block {
             self.selection_toolbar_overflow_open = false;
             self.selection_toolbar_type_menu_open = false;
             if self.kind() == BlockKind::MermaidBlock {
-                self.mermaid_view_mode = MermaidViewMode::Preview;
+                self.mermaid_state_mut().view_mode = MermaidViewMode::Preview;
             }
             self.clear_inline_projection();
             self.editor_selection_range = None;
@@ -403,7 +403,8 @@ impl Block {
 
     /// 按需分配 Mermaid 预览滚动句柄。
     pub(crate) fn ensure_mermaid_preview_scroll_handle(&mut self) -> ScrollHandle {
-        self.mermaid_preview_scroll_handle
+        self.mermaid_state_mut()
+            .preview_scroll_handle
             .get_or_insert_with(ScrollHandle::new)
             .clone()
     }

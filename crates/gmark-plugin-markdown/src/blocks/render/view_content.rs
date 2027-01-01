@@ -99,42 +99,31 @@ impl Block {
             BlockKind::BulletedListItem => {
                 let render_depth = self.render_depth;
                 let marker_width = list_marker_column_width(ListIndentMarker::Bulleted, theme);
-                focused_base
-                    .text_size(px(t.text_size))
-                    .text_color(c.text_default)
-                    .line_height(rems(t.text_line_height))
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .items_start()
-                    .gap(px(d.list_marker_gap))
-                    .children([
-                        div()
-                            .debug_selector(move || {
-                                bulleted_list_marker_slot_selector(render_depth).to_owned()
-                            })
-                            .w(px(marker_width))
-                            .h(px(t.text_size * t.text_line_height))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(bulleted_list_marker(render_depth, c.list_marker)),
-                        self.render_list_item_body(
-                            task::ListItemBodySpec {
-                                focused,
-                                is_placeholder,
-                                showing_rendered_image,
-                                checked_task: false,
-                                text_color: c.text_default,
-                                image_max_height: ms_blocks.image_root_max_height,
-                            },
-                            env,
-                            window,
-                            cx,
-                        ),
-                    ])
-                    .into_any_element()
+                let marker_slot = div()
+                    .debug_selector(move || {
+                        bulleted_list_marker_slot_selector(render_depth).to_owned()
+                    })
+                    .items_center()
+                    .justify_center()
+                    .child(bulleted_list_marker(render_depth, c.list_marker));
+                self.render_list_item_row(
+                    focused_base,
+                    task::ListItemRowSpec {
+                        marker_width,
+                        marker_slot,
+                        body: task::ListItemBodySpec {
+                            focused,
+                            is_placeholder,
+                            showing_rendered_image,
+                            checked_task: false,
+                            text_color: c.text_default,
+                            image_max_height: ms_blocks.image_root_max_height,
+                        },
+                    },
+                    env,
+                    window,
+                    cx,
+                )
             }
             BlockKind::TaskListItem { checked } => self.render_task_list_content(
                 focused_base,
@@ -153,45 +142,34 @@ impl Block {
                 let render_depth = self.render_depth;
                 let marker_width =
                     list_marker_column_width(ListIndentMarker::Numbered { ordinal }, theme);
-                focused_base
-                    .text_size(px(t.text_size))
-                    .text_color(c.text_default)
-                    .line_height(rems(t.text_line_height))
-                    .w_full()
-                    .flex()
-                    .flex_row()
+                let marker_slot = div()
+                    .debug_selector(|| "numbered-list-marker-slot".to_owned())
                     .items_start()
-                    .gap(px(d.list_marker_gap))
-                    .children([
-                        div()
-                            .debug_selector(|| "numbered-list-marker-slot".to_owned())
-                            .w(px(marker_width))
-                            .h(px(t.text_size * t.text_line_height))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_start()
-                            .justify_end()
-                            .text_color(c.list_marker)
-                            .whitespace_nowrap()
-                            .child(SharedString::from(numbered_list_marker(
-                                render_depth,
-                                ordinal,
-                            ))),
-                        self.render_list_item_body(
-                            task::ListItemBodySpec {
-                                focused,
-                                is_placeholder,
-                                showing_rendered_image,
-                                checked_task: false,
-                                text_color: c.text_default,
-                                image_max_height: d.image_root_max_height,
-                            },
-                            env,
-                            window,
-                            cx,
-                        ),
-                    ])
-                    .into_any_element()
+                    .justify_end()
+                    .text_color(c.list_marker)
+                    .whitespace_nowrap()
+                    .child(SharedString::from(numbered_list_marker(
+                        render_depth,
+                        ordinal,
+                    )));
+                self.render_list_item_row(
+                    focused_base,
+                    task::ListItemRowSpec {
+                        marker_width,
+                        marker_slot,
+                        body: task::ListItemBodySpec {
+                            focused,
+                            is_placeholder,
+                            showing_rendered_image,
+                            checked_task: false,
+                            text_color: c.text_default,
+                            image_max_height: d.image_root_max_height,
+                        },
+                    },
+                    env,
+                    window,
+                    cx,
+                )
             }
             BlockKind::Quote => {
                 let content =

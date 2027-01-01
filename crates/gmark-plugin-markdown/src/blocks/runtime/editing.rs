@@ -94,7 +94,7 @@ impl Block {
         self.prepare_undo_capture(UndoCaptureKind::NonCoalescible, cx);
         self.clear_inline_projection();
         self.record.kind = BlockKind::MermaidBlock;
-        self.mermaid_view_mode = MermaidViewMode::Source;
+        self.mermaid_state_mut().view_mode = MermaidViewMode::Source;
         self.record.set_title(InlineTextTree::plain(source));
         self.quote_reparse_requested = false;
         self.sync_edit_mode_from_kind();

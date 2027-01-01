@@ -297,7 +297,10 @@ impl Block {
         self.last_bounds
             .or_else(|| self.mixed_inline_bounds.lock().ok().and_then(|g| *g))
             .or_else(|| self.visual_fallback_bounds.lock().ok().and_then(|g| *g))
-            .or_else(|| self.mermaid_workbench_bounds.lock().ok().and_then(|g| *g))
+            .or_else(|| {
+                self.mermaid_state()
+                    .and_then(|state| state.workbench_bounds.lock().ok().and_then(|g| *g))
+            })
     }
 
     /// Hit-tests the virtual text actually laid out, then removes any staged IME splice before returning.

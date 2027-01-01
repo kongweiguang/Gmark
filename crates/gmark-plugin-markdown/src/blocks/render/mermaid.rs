@@ -47,8 +47,8 @@ impl Block {
             mode,
             viewport_width,
             viewport_height,
-            self.last_successful_mermaid_render
-                .as_ref()
+            self.mermaid_state()
+                .and_then(|state| state.last_successful_render.as_ref())
                 .map(|rendered| rendered.display_height),
             source_line_count,
             (t.code_size * t.text_line_height).max(1.0),
@@ -179,8 +179,16 @@ impl Block {
                     .text_color(wb.text_tertiary),
             );
 
-        let overlay_render = self.last_successful_mermaid_render.clone();
-        let overlay_key = self.mermaid_preview_key;
+        let (overlay_render, overlay_key, copy_feedback) = self
+            .mermaid_state()
+            .map(|state| {
+                (
+                    state.last_successful_render.clone(),
+                    state.preview_key,
+                    state.copy_feedback,
+                )
+            })
+            .unwrap_or((None, None, false));
         let expand_enabled = overlay_render.is_some() && overlay_key.is_some();
         let expand_tooltip: SharedString = strings.mermaid_expand.clone().into();
         let expand_button = div()
@@ -220,17 +228,13 @@ impl Block {
                     .text_color(wb.text_tertiary),
             );
 
-        let copy_tooltip: SharedString = if self.mermaid_copy_feedback {
+        let copy_tooltip: SharedString = if copy_feedback {
             strings.mermaid_copied.clone()
         } else {
             strings.mermaid_copy_source.clone()
         }
         .into();
-        let copy_icon = if self.mermaid_copy_feedback {
-            CHECK_ICON
-        } else {
-            COPY_ICON
-        };
+        let copy_icon = if copy_feedback { CHECK_ICON } else { COPY_ICON };
         let copy_button = div()
             .id("mermaid-copy-source")
             .debug_selector(|| "mermaid-copy-source".to_owned())
@@ -241,7 +245,7 @@ impl Block {
             .justify_center()
             .rounded(px(8.0))
             .cursor_pointer()
-            .text_color(if self.mermaid_copy_feedback {
+            .text_color(if copy_feedback {
                 wb.success
             } else {
                 wb.text_tertiary
@@ -255,13 +259,16 @@ impl Block {
             .on_click(cx.listener(|block, _event, _window, cx| {
                 block.copy_mermaid_source(cx);
             }))
-            .child(svg().path(copy_icon).size(px(15.0)).text_color(
-                if self.mermaid_copy_feedback {
-                    wb.success
-                } else {
-                    wb.text_tertiary
-                },
-            ));
+            .child(
+                svg()
+                    .path(copy_icon)
+                    .size(px(15.0))
+                    .text_color(if copy_feedback {
+                        wb.success
+                    } else {
+                        wb.text_tertiary
+                    }),
+            );
 
         let actions = div()
             .id("mermaid-toolbar-actions")
@@ -342,7 +349,7 @@ impl Block {
                 .into_any_element()
         };
 
-        let workbench_bounds = self.mermaid_workbench_bounds.clone();
+        let workbench_bounds = self.mermaid_state_mut().workbench_bounds.clone();
         let bounds_tracker = canvas(
             move |bounds, _, _| {
                 if let Ok(mut current) = workbench_bounds.lock() {
@@ -357,13 +364,15 @@ impl Block {
         .right_0()
         .bottom_0();
 
-        let preview_dblclick_render = self.last_successful_mermaid_render.clone();
-        let preview_dblclick_key = self.mermaid_preview_key;
+        let preview_dblclick_render = self
+            .mermaid_state()
+            .and_then(|state| state.last_successful_render.clone());
+        let preview_dblclick_key = self.mermaid_state().and_then(|state| state.preview_key);
         // 仅当渲染后的图表真实超出当前预览盒尺寸时才挂载内部滚动容器，
         // 避免普通短图吞噬鼠标滚轮导致外层文档滚动卡顿。
         let preview_needs_scroll = |pane_width: f32, pane_height: f32| {
-            self.last_successful_mermaid_render
-                .as_ref()
+            self.mermaid_state()
+                .and_then(|state| state.last_successful_render.as_ref())
                 .is_some_and(|r| {
                     r.display_height + MERMAID_PREVIEW_VERTICAL_INSET > pane_height + 1.0
                         || r.display_width + 32.0 > pane_width + 1.0

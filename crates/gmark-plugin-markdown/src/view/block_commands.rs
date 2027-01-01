@@ -384,7 +384,7 @@ impl MarkdownView {
                                     InlineTextTree::plain(source),
                                 ),
                             );
-                            blk.mermaid_view_mode = MermaidViewMode::Source;
+                            blk.mermaid_state_mut().view_mode = MermaidViewMode::Source;
                             blk.sync_edit_mode_from_kind();
                             blk.sync_render_cache();
                             blk.selected_range = cursor..cursor;
