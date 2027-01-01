@@ -38,12 +38,6 @@ impl WorkspaceSessionStore {
         &self.dirs
     }
 
-    /// 返回旧会话的首次迁移备份路径。
-    #[must_use]
-    pub fn pre_v10_backup_path(&self) -> PathBuf {
-        self.dirs.workspace_session_pre_v10_file()
-    }
-
     /// 读取并归一化 registry 中的所有会话。
     pub fn read(&self) -> Result<Vec<WorkspaceSession>> {
         self.dirs.validate_state_root()?;
@@ -186,7 +180,6 @@ impl WorkspaceSessionStore {
             bail!("workspace session registry exceeds the 1 MiB safety limit");
         }
         self.dirs.ensure_state_parent(&path)?;
-        self.backup_pre_v10_if_needed(&path)?;
         if registry.windows.is_empty() {
             match std::fs::remove_file(&path) {
                 Ok(()) => return Ok(()),
@@ -199,87 +192,6 @@ impl WorkspaceSessionStore {
         }
         atomic_write_private(&path, &bytes)
     }
-
-    fn backup_pre_v10_if_needed(&self, path: &Path) -> Result<()> {
-        let source = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!("failed to read '{}' for migration backup", path.display())
-                });
-            }
-        };
-        if !workspace_codec::is_pre_v10_bytes(&source) {
-            return Ok(());
-        }
-        let backup = self.pre_v10_backup_path();
-        match std::fs::symlink_metadata(&backup) {
-            Ok(metadata) if metadata.is_file() => return Ok(()),
-            Ok(_) => bail!(
-                "migration backup path '{}' is not a regular file",
-                backup.display()
-            ),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!("failed to inspect migration backup '{}'", backup.display())
-                });
-            }
-        }
-        self.dirs.ensure_state_parent(&backup)?;
-        atomic_write_noclobber(&backup, &source)
-            .with_context(|| format!("failed to create migration backup '{}'", backup.display()))
-    }
-}
-
-/// Write a migration backup without a replace-on-race window. The final hard-link
-/// creation is exclusive on the same filesystem: a concurrent creator wins and
-/// this call fails without touching its contents.
-fn atomic_write_noclobber(path: &Path, contents: &[u8]) -> Result<()> {
-    if path.file_name().is_none() {
-        bail!("atomic write target has no file name");
-    }
-    let parent = path
-        .parent()
-        .filter(|candidate| !candidate.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let temporary = parent.join(format!(
-        ".gmark-config-pre-v10-{}.tmp",
-        uuid::Uuid::new_v4()
-    ));
-    let result = (|| -> Result<()> {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        let mut file = options
-            .open(&temporary)
-            .with_context(|| format!("failed to create '{}'", temporary.display()))?;
-        file.write_all(contents)
-            .with_context(|| format!("failed to write '{}'", temporary.display()))?;
-        file.flush()
-            .with_context(|| format!("failed to flush '{}'", temporary.display()))?;
-        file.sync_all()
-            .with_context(|| format!("failed to sync '{}'", temporary.display()))?;
-        drop(file);
-        fs::hard_link(&temporary, path)
-            .with_context(|| format!("failed to install exclusive backup '{}'", path.display()))?;
-        fs::remove_file(&temporary).with_context(|| {
-            format!(
-                "failed to remove temporary backup '{}'",
-                temporary.display()
-            )
-        })?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result
 }
 
 /// 读取系统配置目录中的工作区会话。

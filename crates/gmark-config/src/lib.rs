@@ -6,6 +6,7 @@
 
 mod default_modes;
 mod dirs;
+pub mod export_contract;
 mod installation_id;
 mod media_and_theme;
 mod pack_id;

@@ -21,8 +21,8 @@ fn export_theme_maps_highlight_background_for_editor_and_paper_light_palettes() 
     let paper = paper_light_export_theme(&dark, None);
     assert_eq!(
         paper.colors.highlight_background,
-        gmark_export::ExportThemeColors::default_highlight_background(
-            gmark_export::ExportColorScheme::Light,
+        gmark_config::export_contract::ExportThemeColors::default_highlight_background(
+            gmark_config::export_contract::ExportColorScheme::Light,
         )
     );
 }

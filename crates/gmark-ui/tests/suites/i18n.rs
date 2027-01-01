@@ -475,3 +475,17 @@ fn partial_slash_command_map_and_unknown_pack_fall_back_safely() {
     assert_eq!(fallback.info_dialog_ok, "OK");
     assert_eq!(fallback.update_open_release, "Download and Install");
 }
+
+#[test]
+fn i18n_strings_reports_chinese_via_language_id() {
+    assert!(I18nStrings::zh_cn().is_chinese());
+    assert!(!I18nStrings::en_us().is_chinese());
+    assert!(gmark_ui::i18n::is_chinese_language_id("zh-Hant"));
+    assert!(gmark_ui::i18n::is_chinese_language_id("ZH_cn.UTF-8"));
+    assert!(!gmark_ui::i18n::is_chinese_language_id("zhfoo"));
+    assert!(!gmark_ui::i18n::is_chinese_language_id("en-US"));
+    let manager = I18nManager::new_with_language_id("zh-CN");
+    assert!(manager.strings().is_chinese());
+    let manager = I18nManager::new_with_language_id("en-US");
+    assert!(!manager.strings().is_chinese());
+}

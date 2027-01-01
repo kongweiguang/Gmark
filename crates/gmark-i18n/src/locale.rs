@@ -38,6 +38,14 @@ pub fn normalize_locale(locale: &str) -> Option<String> {
     Some(format!("{}{}", language.to_ascii_lowercase(), suffix))
 }
 
+/// Returns `true` when `language_id` uses BCP-47 primary language subtag `zh` (case-insensitive).
+#[must_use]
+pub fn is_chinese_language_id(language_id: &str) -> bool {
+    normalize_locale(language_id)
+        .and_then(|normalized| normalized.split('-').next().map(str::to_owned))
+        .is_some_and(|primary| primary == "zh")
+}
+
 /// Selects a built-in language id from ordered platform locale preferences.
 pub fn language_id_for_locale_preferences<I, S>(locales: I) -> &'static str
 where

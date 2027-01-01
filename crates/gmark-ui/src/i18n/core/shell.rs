@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Strongly typed shell closure translations flattened into [`super::super::I18nStrings`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ShellStrings {
     pub menu_new_file: String,
     pub menu_lines: String,

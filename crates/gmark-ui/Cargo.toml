@@ -38,7 +38,7 @@ code-highlight-extra = [
 anyhow.workspace = true
 gmark-application = { path = "../gmark-application" }
 gmark-config = { path = "../gmark-config" }
-gmark-export = { path = "../gmark-export", default-features = false }
+gmark-file-platform = { path = "../gmark-file-platform" }
 gmark-i18n = { path = "../gmark-i18n" }
 gmark-source-tools = { path = "../gmark-source-tools", default-features = false }
 gpui = { workspace = true }

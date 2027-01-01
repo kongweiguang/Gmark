@@ -176,12 +176,6 @@ impl AppDirs {
         self.state_root.join("workspace-session.json")
     }
 
-    /// v10 迁移前工作区会话备份文件。
-    #[must_use]
-    pub fn workspace_session_pre_v10_file(&self) -> PathBuf {
-        self.state_root.join("workspace-session.pre-v10.json")
-    }
-
     /// 匿名安装标识文件。
     #[must_use]
     pub fn installation_id_file(&self) -> PathBuf {

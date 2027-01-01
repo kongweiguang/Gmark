@@ -2,7 +2,7 @@
 
 //! Publication-grade paper-light export theme and `resolve_export_theme` verification tests.
 
-use gmark_export::{ExportColor, ExportColorScheme};
+use gmark_config::export_contract::{ExportColor, ExportColorScheme};
 use gmark_ui::theme::{
     Theme,
     export::{

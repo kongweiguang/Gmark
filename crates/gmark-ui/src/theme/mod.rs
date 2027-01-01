@@ -232,19 +232,19 @@ pub struct ThemeColors {
     pub tab_active_background: Hsla,
 }
 
-#[path = "parts/colors.rs"]
+#[path = "defs/colors.rs"]
 mod colors;
-#[path = "parts/workbench.rs"]
+#[path = "defs/workbench.rs"]
 pub mod workbench;
 pub use workbench::{MaterialStyle, SurfaceKind, WorkbenchThemeTokens};
-#[path = "parts/dimensions.rs"]
+#[path = "defs/dimensions.rs"]
 mod dimensions;
 pub use dimensions::{Placeholders, ThemeDimensions, ThemeTypography};
 
 pub mod color_value;
 pub use color_value::{ColorParseError, ColorValue};
 
-#[path = "parts/pack_io.rs"]
+#[path = "defs/pack_io.rs"]
 mod pack_io;
 pub use pack_io::{MAX_PACK_BYTES, PACK_SCHEMA_VERSION, PackError, PackFormat, PackLoadDiagnostic};
 
@@ -257,37 +257,37 @@ pub use markdown_style::{
 };
 
 pub mod pack;
-#[path = "parts/pack_colors.rs"]
+#[path = "defs/pack_colors.rs"]
 mod pack_colors;
-#[path = "parts/pack_families.rs"]
+#[path = "defs/pack_families.rs"]
 mod pack_families;
 pub use pack::{ThemeFamily, ThemePack, ThemePackAppearance, ThemePackRegistry, ThemeSummary};
 pub use pack_colors::ThemePackColors;
 
-#[path = "parts/model.rs"]
+#[path = "defs/model.rs"]
 mod model;
 pub use model::Theme;
 
-#[path = "parts/palette_builder.rs"]
+#[path = "defs/palette_builder.rs"]
 mod palette_builder;
 use palette_builder::{
     DARK_FIND_MATCH, DARK_MEDIA_BACKDROP, LIGHT_FIND_MATCH, ThemeColorSeed, build_builtin_theme,
 };
 
-#[path = "parts/claude.rs"]
+#[path = "defs/claude.rs"]
 mod claude;
-#[path = "parts/fleet.rs"]
+#[path = "defs/fleet.rs"]
 mod fleet;
-#[path = "parts/gmark.rs"]
+#[path = "defs/gmark.rs"]
 mod gmark;
-#[path = "parts/obsidian.rs"]
+#[path = "defs/obsidian.rs"]
 mod obsidian;
-#[path = "parts/paper.rs"]
+#[path = "defs/paper.rs"]
 mod paper;
-#[path = "parts/xcode.rs"]
+#[path = "defs/xcode.rs"]
 mod xcode;
 
-#[path = "parts/catalog.rs"]
+#[path = "defs/catalog.rs"]
 mod catalog;
 pub use catalog::{
     ThemeAppearance, ThemeManager, ThemePalette, ThemePreference, ThemePreviewSwatch,

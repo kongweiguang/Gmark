@@ -421,7 +421,10 @@ fn rewrite_blocks_and_inline_math_single_pass(
             rewrite_standalone_media_line(line, base_dir, &options.media_display, options.locale)
         {
             match media {
-                StandaloneMediaRewrite::Html(html) => output.push_str(&slots.push_block(html)),
+                StandaloneMediaRewrite::Html { prefix, html } => {
+                    output.push_str(&prefix);
+                    output.push_str(&slots.push_block(html));
+                }
                 StandaloneMediaRewrite::Markdown(md) => output.push_str(&md),
             }
             index += 1;

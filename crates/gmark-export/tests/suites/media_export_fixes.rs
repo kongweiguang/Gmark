@@ -244,3 +244,51 @@ fn html_resource_export_uses_localized_status_badges_for_en_us_and_zh_cn() {
     prepared_en.cleanup_created();
     assert!(!dir.path().join("out.assets").exists());
 }
+
+#[test]
+fn standalone_resource_cards_preserve_list_and_blockquote_containers() {
+    let dir = TempTestDir::new("container-res");
+    fs::write(dir.path().join("guide.pdf"), b"%PDF-1.4\n").expect("write pdf");
+    let export_out = dir.path().join("containers.html");
+    let options = ExportOptions {
+        media_display: ExportMediaDisplay {
+            image: ExportMediaMode::Inline,
+            video_audio: ExportMediaMode::Card,
+            file: ExportMediaMode::Card,
+        },
+        ..ExportOptions::default()
+    };
+    let md =
+        "- [Guide](./guide.pdf \"gmark:resource\")\n\n> [Quoted](./guide.pdf \"gmark:resource\")\n";
+    let cancel = AtomicBool::new(false);
+    let prepared = prepare_html_resources_with_locale(
+        md,
+        Some(dir.path()),
+        &export_out,
+        &cancel,
+        None,
+        &options,
+        ExportLocale::EnUs,
+    )
+    .expect("prepare container resources");
+    let html = render_html_with_locale(
+        &prepared.markdown,
+        &ExportTheme::default(),
+        "Containers",
+        Some(dir.path()),
+        &options,
+        ExportLocale::EnUs,
+    );
+    assert!(
+        html.contains("<li><a class=\"gmark-resource-card\""),
+        "list item container must stay in Markdown stream: {html}"
+    );
+    assert!(
+        html.contains("<blockquote>")
+            && html.contains(
+                "href=\"./containers.assets/guide.pdf\" rel=\"noopener noreferrer\"><span class=\"gmark-resource-kind\">FILE</span><span class=\"gmark-resource-main\"><strong>Quoted</strong>"
+            ),
+        "blockquote container must stay in Markdown stream: {html}"
+    );
+    prepared.cleanup_created();
+}

@@ -2,8 +2,6 @@
 
 //! Value types for declarative, injection-safe export templates.
 
-use gmark_typst::TypstPaperSize;
-
 /// Schema version supported by [`ExportTemplatePack`].
 pub const EXPORT_TEMPLATE_SCHEMA_VERSION: u32 = 1;
 /// Maximum byte length allowed for a template identifier.
@@ -81,26 +79,6 @@ impl ExportTemplatePaperSize {
             Self::A4 => (8.27, 11.69),
             Self::Letter => (8.5, 11.0),
             Self::A5 => (5.83, 8.27),
-        }
-    }
-
-    /// Converts into [`TypstPaperSize`].
-    #[must_use]
-    pub const fn to_typst_paper_size(self) -> TypstPaperSize {
-        match self {
-            Self::A4 => TypstPaperSize::A4,
-            Self::Letter => TypstPaperSize::Letter,
-            Self::A5 => TypstPaperSize::A5,
-        }
-    }
-
-    /// Converts from [`TypstPaperSize`].
-    #[must_use]
-    pub const fn from_typst_paper_size(paper_size: TypstPaperSize) -> Self {
-        match paper_size {
-            TypstPaperSize::A4 => Self::A4,
-            TypstPaperSize::Letter => Self::Letter,
-            TypstPaperSize::A5 => Self::A5,
         }
     }
 }
@@ -204,20 +182,20 @@ impl Default for ExportTemplatePack {
     }
 }
 
-/// Validated, normalized export template safe to attach to [`crate::ExportOptions`].
+/// Validated, normalized export template safe to attach to export options.
 ///
 /// Fields are kept private so validated invariants (finite bounded floats, sanitized fonts,
 /// safe CSS, escaped text, `#rrggbb` colors) cannot be bypassed after validation, making `Eq`
 /// sound even though internal configs store `f32`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedExportTemplate {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) author: Option<String>,
-    pub(crate) description: Option<String>,
-    pub(crate) target: ExportTemplateTarget,
-    pub(crate) html: HtmlTemplateConfig,
-    pub(crate) typst: TypstTemplateConfig,
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) author: Option<String>,
+    pub(super) description: Option<String>,
+    pub(super) target: ExportTemplateTarget,
+    pub(super) html: HtmlTemplateConfig,
+    pub(super) typst: TypstTemplateConfig,
 }
 
 impl Eq for ResolvedExportTemplate {}
@@ -294,7 +272,7 @@ pub struct ExportTemplateDiagnostic {
 }
 
 impl ExportTemplateDiagnostic {
-    pub(crate) fn error(
+    pub(super) fn error(
         template_id: Option<&str>,
         field: impl Into<String>,
         message: impl Into<String>,

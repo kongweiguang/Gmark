@@ -1,9 +1,9 @@
 // @author kongweiguang
 
 //! Serde DTOs mapping JSON/TOML export template files to the serde-free
-//! `gmark_export::ExportTemplatePack` domain types.
+//! `gmark_config::export_contract::ExportTemplatePack` domain types.
 
-use gmark_export::{
+use gmark_config::export_contract::{
     EXPORT_TEMPLATE_SCHEMA_VERSION, ExportTemplatePack, ExportTemplatePaperSize,
     ExportTemplateTarget, HtmlTemplateConfig, ResolvedExportTemplate, TypstTemplateConfig,
 };

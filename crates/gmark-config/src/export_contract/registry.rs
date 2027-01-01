@@ -1,16 +1,13 @@
 // @author kongweiguang
 
 //! Pure in-memory registry for validated export templates.
-//!
-//! Filesystem scanning and TOML/JSON parsing intentionally live in upper application layers
-//! so `gmark-export` stays independent of `gmark-config` and UI crates.
 
 use std::collections::BTreeMap;
 
-use crate::templates::types::{
+use super::types::{
     ExportTemplateDiagnostic, ExportTemplatePack, ExportTemplateSummary, ResolvedExportTemplate,
 };
-use crate::templates::validate::validate_export_template;
+use super::validate::validate_export_template;
 
 #[derive(Clone, Debug)]
 struct RegistryEntry {

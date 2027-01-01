@@ -136,8 +136,12 @@ fn render_latex_to_svg(
     theme: &ExportTheme,
     font_size: f32,
 ) -> anyhow::Result<String> {
-    render_latex_svg_with_color(source, &theme.colors.text.css(), font_size)
-        .map(|rendered| rendered.svg)
+    render_latex_svg_with_color(
+        source,
+        &crate::theme::color_css(theme.colors.text),
+        font_size,
+    )
+    .map(|rendered| rendered.svg)
 }
 
 fn render_latex_svg_with_color(

@@ -2,13 +2,14 @@
 
 //! Strict validation and sanitization for declarative export templates.
 
-use crate::ExportColor;
-use crate::templates::types::{
+use crate::pack_id::is_windows_reserved_stem;
+
+use super::theme::{ExportColor, sanitize_css_font_family};
+use super::types::{
     EXPORT_TEMPLATE_SCHEMA_VERSION, ExportTemplateDiagnostic, ExportTemplatePack,
     HtmlTemplateConfig, MAX_TEMPLATE_CUSTOM_CSS_BYTES, MAX_TEMPLATE_HEADING_NUMBERING_CHARS,
     MAX_TEMPLATE_ID_BYTES, MAX_TEMPLATE_TEXT_CHARS, ResolvedExportTemplate, TypstTemplateConfig,
 };
-use crate::theme::sanitize_css_font_family;
 
 /// Maximum length for template display name.
 const MAX_TEMPLATE_NAME_CHARS: usize = 100;
@@ -445,33 +446,4 @@ fn validate_plain_text(raw: &str, max_chars: usize) -> Result<Option<String>, St
         ));
     }
     Ok(Some(trimmed.to_owned()))
-}
-
-fn is_windows_reserved_stem(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
-    matches!(
-        stem.as_str(),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
-    )
 }

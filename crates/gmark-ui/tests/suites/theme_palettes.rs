@@ -457,8 +457,14 @@ fn editor_overrides_survive_theme_changes() {
 fn export_theme_preserves_color_scheme_and_typography() {
     let dark = export_theme(&Theme::paper_dark());
     let light = export_theme(&Theme::paper_light());
-    assert_eq!(dark.color_scheme, gmark_export::ExportColorScheme::Dark);
-    assert_eq!(light.color_scheme, gmark_export::ExportColorScheme::Light);
+    assert_eq!(
+        dark.color_scheme,
+        gmark_config::export_contract::ExportColorScheme::Dark
+    );
+    assert_eq!(
+        light.color_scheme,
+        gmark_config::export_contract::ExportColorScheme::Light
+    );
     assert_eq!(
         dark.typography.text_size,
         Theme::paper_dark().typography.text_size

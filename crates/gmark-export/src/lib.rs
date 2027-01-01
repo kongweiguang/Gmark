@@ -68,8 +68,9 @@ pub use templates::{
     ExportTemplatePack, ExportTemplatePaperSize, ExportTemplateRegistry, ExportTemplateSummary,
     ExportTemplateTarget, HtmlTemplateConfig, MAX_TEMPLATE_CUSTOM_CSS_BYTES,
     MAX_TEMPLATE_HEADING_NUMBERING_CHARS, MAX_TEMPLATE_ID_BYTES, MAX_TEMPLATE_TEXT_CHARS,
-    ResolvedExportTemplate, TypstTemplateConfig, parse_hex_color, validate_custom_css,
-    validate_export_template, validate_heading_numbering, validate_hex_color, validate_template_id,
+    ResolvedExportTemplate, TypstTemplateConfig, export_paper_size_from_typst,
+    export_paper_size_to_typst, parse_hex_color, validate_custom_css, validate_export_template,
+    validate_heading_numbering, validate_hex_color, validate_template_id,
 };
 pub use theme::{
     ExportColor, ExportColorScheme, ExportFontWeight, ExportTheme, ExportThemeColors,
