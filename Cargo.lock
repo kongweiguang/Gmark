@@ -4877,8 +4877,6 @@ name = "gmark-source-tools"
 version = "0.1.0"
 dependencies = [
  "adot-tree-sitter-toml",
- "anyhow",
- "gmark-typst",
  "regex",
  "serde",
  "tempfile",
@@ -4906,6 +4904,7 @@ dependencies = [
  "tree-sitter-swift",
  "tree-sitter-typescript",
  "tree-sitter-yaml",
+ "typst-syntax",
 ]
 
 [[package]]
