@@ -536,11 +536,15 @@ impl Workbench {
     }
 
     /// 清除指定文档的差异恢复种子与路由；保存完成或明确关闭后调用。
+    ///
+    /// 优先经 `WorkbenchHostHooks::on_forget_diff_document` 派发，未显式注册钩子时直接
+    /// 转发至全局 `ConflictHostHandle::forget_document`，确保关闭冲突标签必释放 `diff_state`。
     pub(super) fn forget_diff_document_state(&self, document_id: DocumentId, cx: &App) {
-        if let Some(host) = cx
-            .try_global::<crate::contracts::DocumentDiffHostHandle>()
-            .map(crate::contracts::DocumentDiffHostHandle::host_arc)
-        {
+        if let Some(handler) = self.host_hooks.on_forget_diff_document.as_ref() {
+            handler(document_id, cx);
+            return;
+        }
+        if let Some(host) = cx.try_global::<ConflictHostHandle>() {
             host.forget_document(document_id);
         }
     }

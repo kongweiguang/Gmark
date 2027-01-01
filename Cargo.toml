@@ -263,6 +263,7 @@ gmark-document-core = { path = "crates/gmark-document-core" }
 gmark-document-runtime = { path = "crates/gmark-document-runtime" }
 gmark-config = { path = "crates/gmark-config" }
 gmark-export = { path = "crates/gmark-export", default-features = false }
+gmark-file-platform = { path = "crates/gmark-file-platform" }
 gmark-infrastructure = { path = "crates/gmark-infrastructure", default-features = false }
 gmark-markdown = { path = "crates/gmark-markdown", default-features = false }
 gmark-paged-document = { path = "crates/gmark-paged-document" }

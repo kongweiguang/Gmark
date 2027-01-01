@@ -183,7 +183,60 @@ pub(crate) fn check_source_structure(
             ));
         }
     }
+    check_no_parts_paths(root, violations)?;
     Ok(())
+}
+
+/// 禁止在 `src/` 与 `crates/` 下重新引入 `parts` 或 `*_parts` 目录/文件，强制按职责命名模块。
+fn check_no_parts_paths(root: &Path, violations: &mut Vec<String>) -> Result<(), String> {
+    for scan_root in [root.join("src"), root.join("crates")] {
+        if !scan_root.exists() {
+            continue;
+        }
+        let mut pending = vec![scan_root];
+        while let Some(directory) = pending.pop() {
+            let entries = std::fs::read_dir(&directory)
+                .map_err(|error| format!("failed to read '{}': {error}", directory.display()))?;
+            for entry in entries {
+                let entry = entry.map_err(|error| {
+                    format!("failed to inspect '{}': {error}", directory.display())
+                })?;
+                let path = entry.path();
+                let kind = entry
+                    .file_type()
+                    .map_err(|error| format!("failed to inspect '{}': {error}", path.display()))?;
+                let name = path.file_name().and_then(OsStr::to_str).unwrap_or_default();
+                if kind.is_dir() {
+                    if matches!(
+                        name,
+                        "target" | "vendor" | "node_modules" | ".git" | ".codegraph" | ".tmp"
+                    ) {
+                        continue;
+                    }
+                    if is_parts_name(name) {
+                        violations.push(format!(
+                            "{}: '*_parts' / 'parts' directory is forbidden; name the responsibility",
+                            source::relative(root, &path)
+                        ));
+                    }
+                    pending.push(path);
+                } else if kind.is_file() {
+                    let stem = path.file_stem().and_then(OsStr::to_str).unwrap_or_default();
+                    if is_parts_name(stem) {
+                        violations.push(format!(
+                            "{}: '*_parts' / 'parts' file is forbidden; name the responsibility",
+                            source::relative(root, &path)
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_parts_name(name: &str) -> bool {
+    name == "parts" || name.ends_with("_parts")
 }
 
 struct SourceFile {

@@ -50,9 +50,9 @@ const MAX_ACK_CAPABILITY_BYTES: usize = 128;
 
 // Keep platform startup and acknowledgement code in bounded files so the
 // bootstrap module remains easy to audit without changing its crate API.
-#[path = "runtime_parts/acknowledgement.rs"]
+#[path = "runtime/acknowledgement.rs"]
 mod acknowledgement;
-#[path = "runtime_parts/startup.rs"]
+#[path = "runtime/startup.rs"]
 mod startup;
 
 pub(crate) use acknowledgement::{take_update_acknowledgement, write_update_acknowledgement};

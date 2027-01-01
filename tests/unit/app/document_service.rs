@@ -63,9 +63,9 @@ fn open_disk_as_untitled(
     Ok(service.open_untitled(Some(DocumentId::new()), resident)?)
 }
 
-#[path = "document_service_parts/opening.rs"]
+#[path = "document_service/opening.rs"]
 mod opening;
-#[path = "document_service_parts/recovery.rs"]
+#[path = "document_service/recovery.rs"]
 mod recovery;
-#[path = "document_service_parts/watchers.rs"]
+#[path = "document_service/watchers.rs"]
 mod watchers;

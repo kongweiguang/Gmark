@@ -173,17 +173,9 @@ fn validate_real_directory_metadata(path: &Path, metadata: &fs::Metadata) -> Res
     Ok(())
 }
 
-#[cfg(windows)]
+/// 复用 `gmark-file-platform` 检查名称代理重解析点，避免误伤 Windows 11 云占位文件。
 fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt as _;
-
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse_metadata(_metadata: &fs::Metadata) -> bool {
-    false
+    gmark_file_platform::is_symlink_or_junction(metadata)
 }
 
 mod coordinator;

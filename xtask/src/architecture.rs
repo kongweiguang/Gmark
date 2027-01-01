@@ -31,13 +31,15 @@ const DOMAIN_CRATES: &[&str] = &[
     "gmark-document",
     "gmark-document-runtime",
     "gmark-paged-document",
-    "gmark-recovery-codec",
     "gmark-math-edit",
-    "gmark-json-graph",
     "gmark-fuzz-support",
 ];
-const EXPORT_ALLOWED_WORKSPACE_DEPENDENCIES: &[&str] =
-    &["gmark-markdown", "gmark-source-tools", "gmark-typst"];
+const EXPORT_ALLOWED_WORKSPACE_DEPENDENCIES: &[&str] = &[
+    "gmark-config",
+    "gmark-markdown",
+    "gmark-source-tools",
+    "gmark-typst",
+];
 const AUDITED_FFI_CRATE: &str = "gmark-file-platform";
 const AUDITED_FFI_ALLOWED_DEPENDENCIES: &[&str] = &["windows-sys", "rustix"];
 
@@ -227,6 +229,7 @@ fn check_layered_crate_dependencies(
                 || is_plugin_crate(dependency)
                 || (forbid_workbench && dependency == "gmark-workbench")
                 || (forbid_sdk && dependency == "gmark-plugin-sdk")
+                || (crate_name == "gmark-ui" && dependency == "gmark-export")
             {
                 violations.push(format!(
                     "{manifest}: {label} crate '{crate_name}' must not depend on higher-layer package '{dependency}'"

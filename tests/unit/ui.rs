@@ -107,7 +107,7 @@ async fn dialog_helper_respects_runtime_high_contrast(cx: &mut TestAppContext) {
 /// 根包启动回归：生产启动必须注入 `PlatformSystemVisualPreferencesProvider`，确保真实 OS 无障碍设置生效。
 #[gpui::test]
 async fn startup_wires_platform_visual_preferences_provider(cx: &mut TestAppContext) {
-    let startup_src = include_str!("../../src/app/bootstrap/runtime_parts/startup.rs");
+    let startup_src = include_str!("../../src/app/bootstrap/runtime/startup.rs");
     assert!(
         startup_src.contains("visual_preferences::init_platform("),
         "startup.rs must initialize VisualPreferencesManager through init_platform()"

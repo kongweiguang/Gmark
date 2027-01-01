@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(1);
 
-const DOMAIN_CRATES: &str = "gmark-config gmark-i18n gmark-markdown gmark-source-tools gmark-export gmark-update-core gmark-document-core gmark-document gmark-document-runtime gmark-paged-document gmark-recovery-codec gmark-math-edit gmark-json-graph gmark-fuzz-support";
+const DOMAIN_CRATES: &str = "gmark-config gmark-i18n gmark-markdown gmark-source-tools gmark-export gmark-update-core gmark-document-core gmark-document gmark-document-runtime gmark-paged-document gmark-math-edit gmark-fuzz-support";
 
 #[test]
 fn find_workspace_root_prefers_ancestor_workspace_over_manifest_dir() {
@@ -149,13 +149,13 @@ fn source_structure_rejects_implementation_includes_numbered_files_and_orphans()
     );
 
     let inc = "const L: &str = include_str!(\"README.txt\");\n";
-    let path_mod = "#[path = \"../parts/linked.rs\"]\nmod linked;\n";
+    let path_mod = "#[path = \"../linked_mod/linked.rs\"]\nmod linked;\n";
     let accepted = Fixture::with_files(&[
         ("src/lib.rs", "mod descriptive;\nmod nested;\n"),
         ("src/descriptive.rs", inc),
         ("src/nested/mod.rs", "mod host;\n"),
         ("src/nested/host.rs", path_mod),
-        ("src/parts/linked.rs", "pub fn linked() {}\n"),
+        ("src/linked_mod/linked.rs", "pub fn linked() {}\n"),
         ("build.rs", "fn main() {}\n"),
         ("src/main.rs", "fn main() {}\n"),
         ("src/bin/inspect.rs", "fn main() {}\n"),
@@ -170,12 +170,12 @@ fn implementation_include_is_rejected_even_for_generated_sources() {
     let inc = "include!(\"i18n_strings_catalog.rs\");\n";
     let fixture = Fixture::with_files(&[
         ("src/lib.rs", "mod i18n;\n"),
-        ("src/i18n/mod.rs", "mod parts;\n"),
-        ("src/i18n/parts/mod.rs", "mod catalog;\n"),
-        ("src/i18n/parts/catalog.rs", inc),
+        ("src/i18n/mod.rs", "mod catalog_impl;\n"),
+        ("src/i18n/catalog_impl/mod.rs", "mod catalog;\n"),
+        ("src/i18n/catalog_impl/catalog.rs", inc),
     ]);
     fixture.write(
-        "src/i18n/parts/i18n_strings_catalog.rs",
+        "src/i18n/catalog_impl/i18n_strings_catalog.rs",
         "// @generated; do not edit\npub const CATALOG: &str = \"generated\";\n",
     );
     fixture.expect_err("architecture", &["implementation include! is forbidden"]);
@@ -258,10 +258,8 @@ fn domain_crates_reject_ui_accessibility_window_and_main_application_edges() {
         ("gmark-document-core", gpui_platform, gpui_platform),
         ("gmark-document", "gpui-kit", "gpui-kit"),
         ("gmark-paged-document", "gpui-component", "gpui-component"),
-        ("gmark-recovery-codec", "gpui-base", "gpui-base"),
         ("gmark-document-runtime", "accesskit", "accesskit"),
         ("gmark-math-edit", "winit", "winit"),
-        ("gmark-json-graph", "gmark", "main application package"),
         ("gmark-fuzz-support", "raw-window-handle", "raw-window"),
     ];
     for (name, dep, _) in cases {
@@ -313,9 +311,11 @@ fn layered_architecture_enforces_five_layer_unidirectional_dependencies() {
         ("gmark-document-core", &["gmark-application"]),
         ("gmark-application", &["gpui", "gmark-ui"]),
         ("gmark-infrastructure", &["windows", "gmark-workbench"]),
+        ("gmark-export", &[]),
         (
             "gmark-ui",
             &[
+                "gmark-export",
                 "gmark-plugin-sdk",
                 "gmark-workbench",
                 "gmark-plugin-source",
@@ -348,6 +348,7 @@ fn layered_architecture_enforces_five_layer_unidirectional_dependencies() {
             "application crate 'gmark-application' references forbidden UI/platform path 'std::os::windows::process'",
             "infrastructure crate 'gmark-infrastructure' depends on forbidden window-platform package 'windows'",
             "infrastructure crate 'gmark-infrastructure' must not depend on UI/shell package 'gmark-workbench'",
+            "UI crate 'gmark-ui' must not depend on higher-layer package 'gmark-export'",
             "UI crate 'gmark-ui' must not depend on higher-layer package 'gmark-plugin-sdk'",
             "UI crate 'gmark-ui' must not depend on higher-layer package 'gmark-workbench'",
             "UI crate 'gmark-ui' must not depend on higher-layer package 'gmark-plugin-source'",
@@ -388,12 +389,15 @@ fn domain_source_scan_ignores_comments_and_strings() {
 #[test]
 fn export_accepts_its_workspace_allowlist_and_rejects_other_workspace_crates() {
     let accepted = Fixture::with_domain();
-    accepted.package("gmark-export", &["gmark-markdown", "gmark-source-tools"]);
+    accepted.package(
+        "gmark-export",
+        &["gmark-config", "gmark-markdown", "gmark-source-tools"],
+    );
     accepted.run("architecture").unwrap();
 
     let rejected = Fixture::with_domain();
-    rejected.package("gmark-export", &["gmark-markdown", "gmark-config"]);
-    rejected.expect_err("architecture", &["gmark-export may depend", "gmark-config"]);
+    rejected.package("gmark-export", &["gmark-markdown", "gmark-i18n"]);
+    rejected.expect_err("architecture", &["gmark-export may depend", "gmark-i18n"]);
 }
 
 #[test]
@@ -422,7 +426,7 @@ fn module_boundaries_ignore_comments_and_strings_but_reject_real_reverse_edges()
 #[test]
 fn legacy_domain_dependency_guard_is_not_relaxed() {
     let accepted = Fixture::new();
-    for name in "gmark-document gmark-paged-document gmark-recovery-codec".split_whitespace() {
+    for name in "gmark-document gmark-paged-document".split_whitespace() {
         accepted.package(name, &[]);
     }
     accepted.run("architecture").unwrap();
@@ -430,6 +434,26 @@ fn legacy_domain_dependency_guard_is_not_relaxed() {
     let fixture = Fixture::new();
     fixture.package("gmark-document", &["gpui"]);
     fixture.expect_err("architecture", &["gmark-document", "GPUI"]);
+}
+
+#[test]
+fn export_allows_gmark_config_and_architecture_bans_parts_paths() {
+    let accepted = Fixture::new();
+    accepted.packages(&[("gmark-config", &[]), ("gmark-export", &["gmark-config"])]);
+    accepted.run("architecture").unwrap();
+
+    let rejected = Fixture::new();
+    rejected.write_authored("src/foo_parts/mod.rs", "pub fn nope() {}\n");
+    rejected.write_authored("crates/demo/src/parts/mod.rs", "pub fn nope() {}\n");
+    rejected.write_authored("crates/demo/src/bar_parts.rs", "pub fn nope() {}\n");
+    rejected.expect_err(
+        "architecture",
+        &[
+            "src/foo_parts: '*_parts' / 'parts' directory is forbidden",
+            "crates/demo/src/parts: '*_parts' / 'parts' directory is forbidden",
+            "crates/demo/src/bar_parts.rs: '*_parts' / 'parts' file is forbidden",
+        ],
+    );
 }
 
 fn assert_contains_all(error: &str, expected: &[&str]) {

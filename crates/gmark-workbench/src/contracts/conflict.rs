@@ -97,6 +97,9 @@ pub trait ConflictHost: Send + Sync {
         expected: &ConflictExpected,
         destination: &Path,
     ) -> Result<(), ConflictWriteError>;
+
+    /// 文档保存完成或明确关闭后清除差异恢复种子与路由；默认空操作以兼容轻量测试替身。
+    fn forget_document(&self, _document_id: DocumentId) {}
 }
 
 /// 安装到 GPUI 全局的冲突宿主句柄；未安装时 B 沿用原有安全保存/差异路径。
@@ -122,6 +125,11 @@ impl ConflictHostHandle {
     #[must_use]
     pub fn host_arc(&self) -> Arc<dyn ConflictHost> {
         Arc::clone(&self.host)
+    }
+
+    /// 清除指定文档在宿主侧缓存的差异恢复状态与路由。
+    pub fn forget_document(&self, document_id: DocumentId) {
+        self.host.forget_document(document_id);
     }
 }
 

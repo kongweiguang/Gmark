@@ -75,7 +75,7 @@ impl fmt::Display for ConflictSaveError {
 
 impl std::error::Error for ConflictSaveError {}
 
-/// 安装到 GPUI 全局的端口句柄；与现有 `DocumentDiffHostHandle` 并列，互不替换旧模态宿主。
+/// 安装到 GPUI 全局的独立冲突 Diff 端口句柄；与 `ConflictHostHandle` 共享同一宿主安全核心。
 #[derive(Clone)]
 pub struct ConflictDiffPortHandle {
     host: Arc<dyn ConflictDiffPort>,

@@ -8,13 +8,13 @@ use crate::app::document_service::{DocumentService, ResidentMarkdownSource, Shar
 
 // Keep window construction and workspace restoration in bounded modules while
 // preserving the existing app-menu re-exports and call paths.
-#[path = "windows_parts/folder.rs"]
+#[path = "windows/folder.rs"]
 mod folder;
-#[path = "windows_parts/open.rs"]
+#[path = "windows/open.rs"]
 mod open;
-#[path = "windows_parts/open_parts.rs"]
-mod open_parts;
-#[path = "windows_parts/session.rs"]
+#[path = "windows/open_flow.rs"]
+mod open_flow;
+#[path = "windows/session.rs"]
 mod session;
 
 #[cfg(test)]
