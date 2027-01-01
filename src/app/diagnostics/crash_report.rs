@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context as _, bail};
 use serde::Serialize;
 
-use crate::config::AppDirs;
+use gmark_config::AppDirs;
 
 const REPORT_SCHEMA: u32 = 1;
 const REPORT_LIMIT: usize = 20;

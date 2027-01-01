@@ -19,7 +19,7 @@ pub(super) fn dispatch_custom_shell_action(
     window: &mut Window,
     cx: &mut App,
 ) {
-    use crate::ui::actions::{
+    use crate::actions::{
         Copy, Cut, NewWindow, OpenCrashReports, OpenFile, OpenPrivacyPolicy, OpenRecentFile,
         OpenSafeSource, Paste, QuitApplication, SelectAll,
     };

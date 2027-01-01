@@ -143,7 +143,7 @@ impl DesktopComposition {
             )
             .with_default_view_modes(default_modes),
         );
-        let recovery_dir = crate::config::AppDirs::from_system()
+        let recovery_dir = gmark_config::AppDirs::from_system()
             .ok()
             .map(|dirs| dirs.recovery_dir());
 

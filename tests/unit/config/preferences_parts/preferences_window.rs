@@ -27,7 +27,9 @@ async fn settings_tab_opens_as_singleton_and_injects_builtin_plugins(cx: &mut Te
         .update(cx, |wb, window, cx| {
             open_settings_tab_in_workbench(wb, window, cx)
                 .expect("reopening settings tab should focus existing singleton");
-            let item = wb.focused_item().expect("settings tab should remain focused");
+            let item = wb
+                .focused_item()
+                .expect("settings tab should remain focused");
             assert_eq!(item.item_id(), first_item_id);
         })
         .expect("workbench window should update");
@@ -39,7 +41,7 @@ async fn apply_preferences_live_updates_theme_style_typography_and_media_prefs(
 ) {
     init_preferences_test_app(cx);
     cx.update(|cx| {
-        crate::ui::visual_preferences::VisualPreferencesManager::init(cx, Default::default());
+        gmark_ui::visual_preferences::VisualPreferencesManager::init(cx, Default::default());
         crate::theme::init_gpui_kit(cx);
         let prefs = AppPreferences {
             default_language_id: "zh-CN".into(),
@@ -66,7 +68,10 @@ async fn apply_preferences_live_updates_theme_style_typography_and_media_prefs(
             cx.global::<ThemeManager>().current_markdown_style_id(),
             "editorial"
         );
-        assert_eq!(cx.global::<ThemeManager>().current().typography.text_size, 19.0);
+        assert_eq!(
+            cx.global::<ThemeManager>().current().typography.text_size,
+            19.0
+        );
         assert!(!EditorSettings::show_hidden_files(cx));
         assert_eq!(
             EditorSettings::media_display(cx).image_mode,
@@ -86,7 +91,7 @@ async fn theme_pack_watcher_creates_dirs_and_watches_json_changes(cx: &mut TestA
     let dirs = AppDirs::from_ui_check_root(&root);
 
     cx.update(|cx| {
-        crate::ui::visual_preferences::VisualPreferencesManager::init(cx, Default::default());
+        gmark_ui::visual_preferences::VisualPreferencesManager::init(cx, Default::default());
         crate::theme::init_gpui_kit(cx);
         cx.update_global::<ThemeManager, _>(|m, _cx| {
             m.set_pack_dirs(Some(dirs.themes_dir()), Some(dirs.styles_dir()));
@@ -94,8 +99,14 @@ async fn theme_pack_watcher_creates_dirs_and_watches_json_changes(cx: &mut TestA
         install_theme_pack_watcher_for_dirs(&dirs, cx);
     });
 
-    assert!(dirs.themes_dir().is_dir(), "watcher should ensure themes_dir");
-    assert!(dirs.styles_dir().is_dir(), "watcher should ensure styles_dir");
+    assert!(
+        dirs.themes_dir().is_dir(),
+        "watcher should ensure themes_dir"
+    );
+    assert!(
+        dirs.styles_dir().is_dir(),
+        "watcher should ensure styles_dir"
+    );
 
     // 验证底层 watcher 构造与非阻塞 drop 正常完成，不崩溃不挂起
     let (guard, _rx) =
@@ -104,7 +115,10 @@ async fn theme_pack_watcher_creates_dirs_and_watches_json_changes(cx: &mut TestA
 
     // 先显式移除全局 watcher 句柄，避免清理临时目录时在测试 teardown 期间触发滞后文件系统事件
     cx.update(|cx| {
-        if cx.try_global::<super::pack_watch::ThemePackWatchState>().is_some() {
+        if cx
+            .try_global::<super::pack_watch::ThemePackWatchState>()
+            .is_some()
+        {
             cx.remove_global::<super::pack_watch::ThemePackWatchState>();
         }
     });

@@ -1,14 +1,38 @@
 // @author kongweiguang
 
-use super::{
-    WorkspaceSession, WorkspaceSessionDocumentRef, WorkspaceSessionPane, WorkspaceSessionPaneId,
-    WorkspaceSessionPaneNode, WorkspaceSessionPaneViewState, WorkspaceSessionSplitAxis,
+use gmark_config::{
+    AppDirs, WorkspaceSession, WorkspaceSessionDocumentRef, WorkspaceSessionPane,
+    WorkspaceSessionPaneId, WorkspaceSessionPaneNode, WorkspaceSessionPaneViewState,
+    WorkspaceSessionSelection, WorkspaceSessionSplitAxis, WorkspaceSessionStore,
     WorkspaceSessionTab, WorkspaceSessionWindow, WorkspaceSessionWindowState,
-    read_workspace_sessions_with_dirs, remove_paths_from_workspace_sessions_with_dirs,
-    remove_workspace_session_with_dirs, upsert_workspace_session_with_dirs,
 };
-use crate::config::AppDirs;
 use std::path::PathBuf;
+
+fn store(dirs: &AppDirs) -> WorkspaceSessionStore {
+    WorkspaceSessionStore::new(dirs.clone())
+}
+
+fn read_workspace_sessions_with_dirs(dirs: &AppDirs) -> anyhow::Result<Vec<WorkspaceSession>> {
+    store(dirs).read()
+}
+
+fn upsert_workspace_session_with_dirs(
+    session: &WorkspaceSession,
+    dirs: &AppDirs,
+) -> anyhow::Result<()> {
+    store(dirs).upsert(session)
+}
+
+fn remove_workspace_session_with_dirs(id: uuid::Uuid, dirs: &AppDirs) -> anyhow::Result<()> {
+    store(dirs).remove(id)
+}
+
+fn remove_paths_from_workspace_sessions_with_dirs(
+    paths: &[PathBuf],
+    dirs: &AppDirs,
+) -> anyhow::Result<()> {
+    store(dirs).remove_paths(paths)
+}
 
 fn temp_root(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("gmark-session-{name}-{}", uuid::Uuid::new_v4()))
@@ -334,7 +358,7 @@ fn invalid_view_state_is_normalized_before_persistence() {
     let dirs = AppDirs::from_root(&root);
     let mut tab = WorkspaceSessionTab::new(PathBuf::from("a.md"), false);
     tab.state.view_mode = Some("unsupported".to_owned());
-    tab.state.selection = Some(super::WorkspaceSessionSelection {
+    tab.state.selection = Some(WorkspaceSessionSelection {
         start: 9,
         end: 2,
         reversed: true,
@@ -370,7 +394,7 @@ fn workspace_session_round_trips_source_anchor_affinity() {
         ),
     };
     let mut tab = WorkspaceSessionTab::new(PathBuf::from("a.md"), false);
-    tab.state.selection = Some(super::WorkspaceSessionSelection::from_source_selection(
+    tab.state.selection = Some(WorkspaceSessionSelection::from_source_selection(
         source_selection,
     ));
     let session = session_with_tabs(uuid::Uuid::new_v4(), vec![tab], 0, None);

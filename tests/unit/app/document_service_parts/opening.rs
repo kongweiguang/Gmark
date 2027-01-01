@@ -12,7 +12,7 @@ fn resident_disk_open_keeps_runtime_identity_for_first_save() -> TestResult {
     let service = DocumentService::new();
     let policy = LoadingPolicy::default();
     let probe = service.probe_file(&path, policy, |normalized, loading| {
-        crate::document_io::probe_document_with_policy(normalized, loading)
+        crate::app::document_service::probe_document_with_policy(normalized, loading)
     })?;
     let opened = service.open_resident_file(&path, policy, |normalized, _| {
         crate::document_io::read_resident_text_from_probe(
@@ -252,7 +252,7 @@ fn concurrent_probe_and_body_open_each_run_one_opening_owner() -> TestResult {
                 release_rx
                     .recv()
                     .map_err(|error| test_error(error.to_string()))?;
-                crate::document_io::probe_document_with_policy(normalized, policy)
+                crate::app::document_service::probe_document_with_policy(normalized, policy)
                     .map_err(|error| test_error(error.to_string()))
             },
         )?;
@@ -280,7 +280,7 @@ fn concurrent_probe_and_body_open_each_run_one_opening_owner() -> TestResult {
             LoadingPolicy::default(),
             |normalized, policy| {
                 second_probe_count.fetch_add(1, Ordering::SeqCst);
-                crate::document_io::probe_document_with_policy(normalized, policy)
+                crate::app::document_service::probe_document_with_policy(normalized, policy)
                     .map_err(|error| test_error(error.to_string()))
             },
         )?;
@@ -324,7 +324,7 @@ fn concurrent_paged_host_open_runs_preparation_once_and_shares_controller() -> T
         max_resident_bytes: Some(1),
         force_safe_source: false,
     };
-    let probe = crate::document_io::probe_document_with_policy(&path, policy)?;
+    let probe = crate::app::document_service::probe_document_with_policy(&path, policy)?;
     assert_eq!(probe.strategy, OpenStrategy::Paged);
     let service = Arc::new(DocumentService::new());
     let prepare_count = Arc::new(AtomicUsize::new(0));
@@ -414,7 +414,7 @@ fn resident_format_host_open_uses_shared_resident_controller() -> TestResult {
     let path = root.path().join("records.json");
     std::fs::write(&path, br#"{"items":[1,2]}"#)?;
     let policy = LoadingPolicy::default();
-    let probe = crate::document_io::probe_document_with_policy(&path, policy)?;
+    let probe = crate::app::document_service::probe_document_with_policy(&path, policy)?;
     assert_eq!(probe.strategy, OpenStrategy::Resident);
     let service = DocumentService::new();
     let opened =
@@ -444,7 +444,7 @@ fn paged_host_open_failure_is_shared_then_retryable() -> TestResult {
         max_resident_bytes: Some(1),
         force_safe_source: false,
     };
-    let probe = crate::document_io::probe_document_with_policy(&path, policy)?;
+    let probe = crate::app::document_service::probe_document_with_policy(&path, policy)?;
     assert_eq!(probe.strategy, OpenStrategy::Paged);
     let service = DocumentService::new();
     let attempts = AtomicUsize::new(0);
@@ -494,7 +494,7 @@ fn probe_waiter_timeout_does_not_run_a_second_loader() -> TestResult {
                 release_rx
                     .recv()
                     .map_err(|error| test_error(error.to_string()))?;
-                crate::document_io::probe_document_with_policy(normalized, policy)
+                crate::app::document_service::probe_document_with_policy(normalized, policy)
                     .map_err(|error| test_error(error.to_string()))
             },
         )
@@ -526,7 +526,7 @@ fn probe_waiter_timeout_does_not_run_a_second_loader() -> TestResult {
         std::time::Duration::from_secs(1),
         |normalized, policy| {
             loader_count.fetch_add(1, Ordering::SeqCst);
-            crate::document_io::probe_document_with_policy(normalized, policy)
+            crate::app::document_service::probe_document_with_policy(normalized, policy)
                 .map_err(|error| test_error(error.to_string()))
         },
     )?;
@@ -610,7 +610,7 @@ fn probe_owner_failure_is_broadcast_and_next_generation_can_retry() -> TestResul
         LoadingPolicy::default(),
         std::time::Duration::from_secs(1),
         |normalized, policy| {
-            crate::document_io::probe_document_with_policy(normalized, policy)
+            crate::app::document_service::probe_document_with_policy(normalized, policy)
                 .map_err(|error| test_error(error.to_string()))
         },
     )?;

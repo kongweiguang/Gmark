@@ -13,8 +13,8 @@ use gmark_workbench::{
 use gpui::{TestAppContext, WindowOptions};
 
 use crate::composition::DesktopComposition;
-use crate::config::EditorSettings;
 use crate::i18n::I18nManager;
+use crate::preferences::EditorSettings;
 
 use super::{
     BUILTIN_PLUGIN_IDS, BuiltinPluginOptions, build_builtin_factory_registry,

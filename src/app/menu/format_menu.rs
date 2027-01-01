@@ -39,9 +39,9 @@ const KIND_SET_VIEW_MODE: &str = "set_view_mode";
 const KIND_NORMALIZE_LINE_ENDINGS: &str = "normalize_line_endings";
 const KIND_CUSTOM: &str = "custom";
 
-use crate::ui::actions::DispatchFormatDocumentCommand;
+use crate::actions::DispatchFormatDocumentCommand;
 #[cfg(any(target_os = "macos", test))]
-use crate::ui::actions::JumpToTypstPreview;
+use crate::actions::JumpToTypstPreview;
 
 /// 驱动原生系统菜单动态态（格式菜单、能力门禁、零窗口门禁与侧栏勾选态）的最小只读快照。
 #[derive(Clone, Debug)]

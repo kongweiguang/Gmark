@@ -5,7 +5,7 @@
 use gpui::App;
 
 use super::*;
-use crate::config::AppDirs;
+use gmark_config::AppDirs;
 
 pub(crate) fn read_app_preferences() -> anyhow::Result<AppPreferences> {
     read_app_preferences_with_dirs(&AppDirs::from_system()?)

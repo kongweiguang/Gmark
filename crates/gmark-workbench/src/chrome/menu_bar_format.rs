@@ -21,14 +21,34 @@ use gmark_ui::{
 use gpui::SharedString;
 
 use crate::chrome::command_palette_catalog::{
-    CommandCapabilityRequirement, PaletteAction, typst_export_i18n,
+    CommandCapabilityRequirement as Req, PaletteAction, typst_export_i18n,
 };
-use crate::contracts::{DocumentCommand, DocumentMenuContribution, DocumentMenuEntry};
+use crate::contracts::{DocumentCommand as Cmd, DocumentMenuContribution, DocumentMenuEntry};
 use crate::i18n::is_chinese_strings;
 
 use super::menu_bar_model::{MenuBarItem, TopLevelMenu};
 
-/// 将历史 `"jsonl"` 别名归一到规范的 `FormatId::JSON_LINES` 字符串标识。
+macro_rules! fmt_items {
+    ($($entry:tt),* $(,)?) => { vec![$(fmt_entry!($entry)),*] };
+}
+
+macro_rules! fmt_entry {
+    (sep) => { MenuBarItem::Separator };
+    ((doc $id:expr, $lbl:expr, $key:expr, $req:expr, $cmd:expr)) => {
+        doc($id, $lbl, $key, $req, $cmd)
+    };
+    ((custom $id:expr, $lbl:expr, $cmd:expr)) => {
+        custom_doc($id, $lbl, $cmd)
+    };
+    ((export $sfx:expr, $verb:expr, $tgt:expr, $req:expr, $cmd:expr)) => {
+        export_item($sfx, $verb, $tgt, $req, $cmd)
+    };
+    ((sub $id:expr, $lbl:expr => [$($child:tt),* $(,)?])) => {
+        MenuBarItem::Submenu { id: $id.into(), label: $lbl.into(), items: vec![$(fmt_entry!($child)),*] }
+    };
+    ((raw $expr:expr)) => { $expr };
+}
+
 fn canonical_format_key(format_id: &FormatId) -> &str {
     match format_id.as_str() {
         "jsonl" => "json_lines",
@@ -102,7 +122,6 @@ pub fn build_format_top_level_menu_with_policy(
     {
         return None;
     }
-
     if let Some(contribution) = custom {
         return Some(TopLevelMenu {
             id: contribution.id.clone(),
@@ -116,32 +135,198 @@ pub fn build_format_top_level_menu_with_policy(
     }
 
     let format = format_id?;
-    let chinese = is_chinese_strings(strings);
+    let zh = is_chinese_strings(strings);
+    let pick = |z: &'static str, e: &'static str| if zh { z } else { e };
     let canonical = canonical_format_key(&format);
+    let top = |id: &'static str, label: &str, items: Vec<MenuBarItem>| TopLevelMenu {
+        id: id.into(),
+        label: SharedString::from(label.to_owned()),
+        items,
+    };
+
     match canonical {
         id if id == FormatId::SETTINGS.as_str() || id == FormatId::OPEN_FAILURE.as_str() => None,
         id if id == FormatId::MARKDOWN.as_str() => {
-            Some(build_markdown_menu(strings, chinese, shortcut_overrides))
+            let key = |c| shortcut_for(shortcut_overrides, c);
+            Some(top(
+                "menu.format.markdown",
+                "Markdown",
+                fmt_items![
+                    (doc "menu.format.insert_resource", pick("插入资源…", "Insert Resource…"), None, Req::Editable, Cmd::InsertResource),
+                    sep,
+                    (doc "menu.format.focus_mode", &strings.menu_toggle_focus_mode, key(ShortcutCommand::ToggleFocusMode), Req::Always, Cmd::Custom("markdown:toggle_focus_mode".into())),
+                    (doc "menu.format.typewriter_mode", &strings.menu_toggle_typewriter_mode, key(ShortcutCommand::ToggleTypewriterMode), Req::Always, Cmd::Custom("markdown:toggle_typewriter_mode".into())),
+                    sep,
+                    (sub "menu.format.export", strings.menu_export.clone() => [
+                        (export "html", &strings.menu_export, &strings.menu_export_html, Req::ExportHtml, Cmd::ExportHtml),
+                        (export "pdf", &strings.menu_export, &strings.menu_export_pdf, Req::ExportPdf, Cmd::ExportPdf),
+                        (export "image", &strings.menu_export, &strings.menu_export_image, Req::ExportImage, Cmd::ExportImage),
+                        (export "typst", &strings.menu_export, &typst_export_i18n(strings, "menu_export_typst"), Req::ExportTypst, Cmd::ExportTypst),
+                    ]),
+                    (raw export_selection_item(strings)),
+                    sep,
+                    (raw doc_info_item(strings)),
+                ],
+            ))
         }
-        id if id == FormatId::JSON.as_str() => Some(build_json_menu(strings, chinese)),
-        id if id == FormatId::JSON_LINES.as_str() => Some(build_jsonl_menu(strings, chinese)),
-        id if id == FormatId::CSV.as_str() => Some(build_delimited_menu(
-            "menu.format.csv",
-            "CSV",
-            strings,
-            chinese,
+        id if id == FormatId::JSON.as_str() => Some(top(
+            "menu.format.json",
+            "JSON",
+            with_footer(
+                fmt_items![
+                    (doc "menu.format.structure", pick("实时编辑", "Live"), None, Req::SupportsViewModes, Cmd::ShowStructureView),
+                    (doc "menu.format.inspector", pick("检查器", "Inspector"), None, Req::SupportsViewModes, Cmd::ShowStructuredInspector),
+                ],
+                strings,
+                true,
+            ),
         )),
-        id if id == FormatId::TSV.as_str() => Some(build_delimited_menu(
-            "menu.format.tsv",
-            "TSV",
-            strings,
-            chinese,
+        id if id == FormatId::JSON_LINES.as_str() => Some(top(
+            "menu.format.jsonl",
+            "JSONL",
+            with_footer(
+                fmt_items![
+                    (doc "menu.format.records", pick("实时编辑", "Live"), None, Req::SupportsViewModes, Cmd::ShowStructureView),
+                    (doc "menu.format.filter", pick("筛选", "Filter"), None, Req::SupportsViewModes, Cmd::FocusStructuredFilter),
+                ],
+                strings,
+                true,
+            ),
         )),
-        id if id == FormatId::SVG.as_str() => Some(build_svg_menu(strings, chinese)),
-        id if id == FormatId::TYPST.as_str() => Some(build_typst_menu(&format, strings, chinese)),
-        id if id == FormatId::IMAGE.as_str() => Some(build_image_menu(strings, chinese)),
-        id if id == FormatId::PDF.as_str() => Some(build_pdf_menu(strings, chinese)),
-        _ => Some(build_text_menu(strings)),
+        id if id == FormatId::CSV.as_str() || id == FormatId::TSV.as_str() => {
+            let (menu_id, label) = if id == FormatId::CSV.as_str() {
+                ("menu.format.csv", "CSV")
+            } else {
+                ("menu.format.tsv", "TSV")
+            };
+            Some(top(
+                menu_id,
+                label,
+                with_footer(
+                    fmt_items![
+                        (doc "menu.format.table", pick("实时编辑", "Live"), None, Req::SupportsViewModes, Cmd::ShowStructureView),
+                        (doc "menu.format.filter", pick("筛选", "Filter"), None, Req::SupportsViewModes, Cmd::FocusStructuredFilter),
+                        (doc "menu.format.columns", pick("列导航", "Columns"), None, Req::SupportsViewModes, Cmd::FocusStructuredColumns),
+                    ],
+                    strings,
+                    true,
+                ),
+            ))
+        }
+        id if id == FormatId::TYPST.as_str() => Some(build_typst_menu(&format, strings, zh)),
+        id if id == FormatId::SVG.as_str() || id == FormatId::IMAGE.as_str() => {
+            let (menu_id, prefix, label, with_export) = if id == FormatId::SVG.as_str() {
+                ("menu.format.svg", "svg", "SVG", true)
+            } else {
+                ("menu.format.image", "image", pick("图片", "Image"), false)
+            };
+            let entries = [
+                ("zoom_in", pick("放大", "Zoom In"), "media.zoom_in"),
+                ("zoom_out", pick("缩小", "Zoom Out"), "media.zoom_out"),
+                (
+                    "zoom_reset",
+                    pick("实际大小 (100%)", "Actual Size (100%)"),
+                    "media.zoom_reset",
+                ),
+                ("fit", pick("适配视图", "Fit View"), "media.fit_width"),
+            ]
+            .into_iter()
+            .map(|(suffix, text, cmd)| {
+                custom_doc(format!("menu.format.{prefix}_{suffix}"), text, cmd)
+            })
+            .collect();
+            Some(top(
+                menu_id,
+                label,
+                with_footer(entries, strings, with_export),
+            ))
+        }
+        id if id == FormatId::PDF.as_str() => Some(top(
+            "menu.format.pdf",
+            "PDF",
+            fmt_items![
+                (custom "menu.format.pdf_zoom_in", pick("放大", "Zoom In"), "pdf.zoom_in"),
+                (custom "menu.format.pdf_zoom_out", pick("缩小", "Zoom Out"), "pdf.zoom_out"),
+                (custom "menu.format.pdf_zoom_reset", pick("实际大小 (100%)", "Actual Size (100%)"), "pdf.zoom_reset"),
+                (custom "menu.format.pdf_fit_width", pick("适配宽度", "Fit Width"), "pdf.fit_width"),
+                (custom "menu.format.pdf_fit_page", pick("适配整页", "Fit Page"), "pdf.fit_page"),
+                sep,
+                (custom "menu.format.pdf_prev_page", pick("上一页", "Previous Page"), "pdf.prev_page"),
+                (custom "menu.format.pdf_next_page", pick("下一页", "Next Page"), "pdf.next_page"),
+                sep,
+                (doc "menu.format.pdf_find", &strings.preferences_shortcut_find_in_document, None, Req::Searchable, Cmd::Find),
+                (doc "menu.format.pdf_outline", &strings.workspace_tab_outline, None, Req::Outline, Cmd::ShowDocumentOutline),
+                (raw doc_info_item(strings)),
+            ],
+        )),
+        _ => Some(top(
+            "menu.format.text",
+            &strings.document_sidebar_text,
+            fmt_items![(raw export_selection_item(strings)), sep, (raw doc_info_item(strings))],
+        )),
+    }
+}
+
+fn build_typst_menu(format: &FormatId, strings: &I18nStrings, zh: bool) -> TopLevelMenu {
+    let pick = |z: &'static str, e: &'static str| if zh { z } else { e };
+    let is_typst = format.as_str() == FormatId::TYPST.as_str();
+    let typst_req = if is_typst { Req::Always } else { Req::Never };
+    let preview_req = if is_typst {
+        Req::SupportsViewModes
+    } else {
+        Req::Never
+    };
+    let ins = |sfx: &str, label: &str, cmd: &str| {
+        doc(
+            format!("menu.format.typst.insert.{sfx}"),
+            label,
+            None,
+            Req::Editable,
+            Cmd::Custom(cmd.into()),
+        )
+    };
+    let mode_split = typst_export_i18n(strings, "format_menu_mode_split");
+    let mode_source = typst_export_i18n(strings, "format_menu_mode_source");
+    let mode_preview = typst_export_i18n(strings, "format_menu_mode_preview");
+    let export_svg = typst_export_i18n(strings, "menu_export_svg");
+
+    TopLevelMenu {
+        id: "menu.format.typst".into(),
+        label: typst_export_i18n(strings, "format_menu_typst_label").into(),
+        items: fmt_items![
+            (doc "menu.format.typst.mode_split", &mode_split, None, Req::SupportsViewModes, Cmd::SetViewMode("split".into())),
+            (doc "menu.format.typst.mode_source", &mode_source, None, Req::SupportsViewModes, Cmd::SetViewMode("source".into())),
+            (doc "menu.format.typst.mode_preview", &mode_preview, None, Req::SupportsViewModes, Cmd::SetViewMode("preview".into())),
+            sep,
+            (doc "menu.format.typst.recompile", pick("重新编译 Typst", "Recompile Typst"), None, preview_req, Cmd::Custom("typst.recompile".into())),
+            (doc "menu.format.typst.jump_to_preview", &typst_export_i18n(strings, "action_jump_to_preview"), Some(typst_jump_to_preview_shortcut_display().into()), preview_req, Cmd::Custom("typst.jump_to_preview".into())),
+            (doc "menu.format.typst.next_error", pick("下一个错误", "Next Error"), None, typst_req, Cmd::Custom("typst.next_error".into())),
+            sep,
+            (sub "menu.format.typst.insert", SharedString::from(pick("插入", "Insert")) => [
+                (raw ins("heading", pick("标题", "Heading"), "typst.insert.heading")),
+                (raw ins("bold", pick("粗体", "Bold"), "typst.insert.bold")),
+                (raw ins("italic", pick("斜体", "Italic"), "typst.insert.italic")),
+                sep,
+                (raw ins("inline_math", pick("行内公式", "Inline Math"), "typst.insert.inline_math")),
+                (raw ins("display_math", pick("块级公式", "Display Math"), "typst.insert.display_math")),
+                (raw ins("code_block", pick("代码块", "Code Block"), "typst.insert.code_block")),
+                sep,
+                (raw ins("table", pick("表格", "Table"), "typst.insert.table")),
+                (raw ins("image", pick("图片", "Image"), "typst.insert.image")),
+                (raw ins("outline", pick("目录", "Table of Contents"), "typst.insert.outline")),
+                (raw ins("pagebreak", pick("分页符", "Page Break"), "typst.insert.pagebreak")),
+            ]),
+            sep,
+            (sub "menu.format.export", strings.menu_export.clone() => [
+                (doc "menu.format.export.markdown", pick("导出 Markdown (.md)", "Export Markdown (.md)"), None, Req::ExportMarkdown, Cmd::ExportMarkdown),
+                (export "pdf", &strings.menu_export, &strings.menu_export_pdf, Req::ExportPdf, Cmd::ExportPdf),
+                (export "image", &strings.menu_export, &strings.menu_export_image, Req::ExportImage, Cmd::ExportImage),
+                (export "svg", &strings.menu_export, &export_svg, Req::ExportSvg, Cmd::ExportSvg),
+            ]),
+            (raw export_selection_item(strings)),
+            sep,
+            (raw doc_info_item(strings)),
+        ],
     }
 }
 
@@ -165,11 +350,7 @@ fn convert_plugin_menu_entry(entry: &DocumentMenuEntry) -> MenuBarItem {
             label: label.clone(),
             shortcut: shortcut.clone(),
             checked: *checked,
-            requirement: if *disabled {
-                CommandCapabilityRequirement::Never
-            } else {
-                CommandCapabilityRequirement::Always
-            },
+            requirement: if *disabled { Req::Never } else { Req::Always },
             action: PaletteAction::Document(command.clone()),
         },
     }
@@ -184,608 +365,66 @@ fn shortcut_for(
         .map(|raw| format_shortcut_for_display(raw).into())
 }
 
-fn build_markdown_menu(
+fn with_footer(
+    mut items: Vec<MenuBarItem>,
     strings: &I18nStrings,
-    chinese: bool,
-    shortcut_overrides: &BTreeMap<String, Vec<String>>,
-) -> TopLevelMenu {
-    TopLevelMenu {
-        id: "menu.format.markdown".into(),
-        label: "Markdown".into(),
-        items: vec![
-            doc_item(
-                "menu.format.insert_resource",
-                if chinese {
-                    "插入资源…"
-                } else {
-                    "Insert Resource…"
-                },
-                None,
-                CommandCapabilityRequirement::Editable,
-                DocumentCommand::InsertResource,
-            ),
-            MenuBarItem::Separator,
-            doc_item(
-                "menu.format.focus_mode",
-                strings.menu_toggle_focus_mode.as_str(),
-                shortcut_for(shortcut_overrides, ShortcutCommand::ToggleFocusMode),
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::Custom("markdown:toggle_focus_mode".to_owned()),
-            ),
-            doc_item(
-                "menu.format.typewriter_mode",
-                strings.menu_toggle_typewriter_mode.as_str(),
-                shortcut_for(shortcut_overrides, ShortcutCommand::ToggleTypewriterMode),
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::Custom("markdown:toggle_typewriter_mode".to_owned()),
-            ),
-            MenuBarItem::Separator,
-            MenuBarItem::Submenu {
-                id: "menu.format.export".into(),
-                label: strings.menu_export.clone().into(),
-                items: vec![
-                    doc_item(
-                        "menu.format.export.html",
-                        &format!("{} {}", strings.menu_export, strings.menu_export_html),
-                        None,
-                        CommandCapabilityRequirement::ExportHtml,
-                        DocumentCommand::ExportHtml,
-                    ),
-                    doc_item(
-                        "menu.format.export.pdf",
-                        &format!("{} {}", strings.menu_export, strings.menu_export_pdf),
-                        None,
-                        CommandCapabilityRequirement::ExportPdf,
-                        DocumentCommand::ExportPdf,
-                    ),
-                    doc_item(
-                        "menu.format.export.image",
-                        &format!("{} {}", strings.menu_export, strings.menu_export_image),
-                        None,
-                        CommandCapabilityRequirement::ExportImage,
-                        DocumentCommand::ExportImage,
-                    ),
-                    doc_item(
-                        "menu.format.export.typst",
-                        &format!(
-                            "{} {}",
-                            strings.menu_export,
-                            typst_export_i18n(strings, "menu_export_typst")
-                        ),
-                        None,
-                        CommandCapabilityRequirement::ExportTypst,
-                        DocumentCommand::ExportTypst,
-                    ),
-                ],
-            },
-            doc_item(
-                "menu.format.export_selection",
-                strings.shell.menu_export_selection.as_str(),
-                None,
-                CommandCapabilityRequirement::ExportableSelection,
-                DocumentCommand::ExportSelection,
-            ),
-            MenuBarItem::Separator,
-            doc_item(
-                "menu.format.document_info",
-                strings.document_sidebar_info.as_str(),
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::ShowDocumentInfo,
-            ),
-        ],
+    with_export_selection: bool,
+) -> Vec<MenuBarItem> {
+    if with_export_selection {
+        items.push(MenuBarItem::Separator);
+        items.push(export_selection_item(strings));
     }
+    items.push(MenuBarItem::Separator);
+    items.push(doc_info_item(strings));
+    items
 }
 
-fn build_json_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
-    TopLevelMenu {
-        id: "menu.format.json".into(),
-        label: "JSON".into(),
-        items: vec![
-            doc_item(
-                "menu.format.structure",
-                if chinese { "实时编辑" } else { "Live" },
-                None,
-                CommandCapabilityRequirement::SupportsViewModes,
-                DocumentCommand::ShowStructureView,
-            ),
-            doc_item(
-                "menu.format.inspector",
-                if chinese { "检查器" } else { "Inspector" },
-                None,
-                CommandCapabilityRequirement::SupportsViewModes,
-                DocumentCommand::ShowStructuredInspector,
-            ),
-            MenuBarItem::Separator,
-            doc_item(
-                "menu.format.export_selection",
-                strings.shell.menu_export_selection.as_str(),
-                None,
-                CommandCapabilityRequirement::ExportableSelection,
-                DocumentCommand::ExportSelection,
-            ),
-            MenuBarItem::Separator,
-            doc_item(
-                "menu.format.document_info",
-                strings.document_sidebar_info.as_str(),
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::ShowDocumentInfo,
-            ),
-        ],
-    }
-}
-
-fn build_jsonl_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
-    TopLevelMenu {
-        id: "menu.format.jsonl".into(),
-        label: "JSONL".into(),
-        items: vec![
-            doc_item(
-                "menu.format.records",
-                if chinese { "实时编辑" } else { "Live" },
-                None,
-                CommandCapabilityRequirement::SupportsViewModes,
-                DocumentCommand::ShowStructureView,
-            ),
-            doc_item(
-                "menu.format.filter",
-                if chinese { "筛选" } else { "Filter" },
-                None,
-                CommandCapabilityRequirement::SupportsViewModes,
-                DocumentCommand::FocusStructuredFilter,
-            ),
-            MenuBarItem::Separator,
-            doc_item(
-                "menu.format.export_selection",
-                strings.shell.menu_export_selection.as_str(),
-                None,
-                CommandCapabilityRequirement::ExportableSelection,
-                DocumentCommand::ExportSelection,
-            ),
-            MenuBarItem::Separator,
-            doc_item(
-                "menu.format.document_info",
-                strings.document_sidebar_info.as_str(),
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::ShowDocumentInfo,
-            ),
-        ],
-    }
-}
-
-fn build_delimited_menu(
-    id: &'static str,
-    label: &'static str,
-    strings: &I18nStrings,
-    chinese: bool,
-) -> TopLevelMenu {
-    TopLevelMenu {
-        id: id.into(),
-        label: label.into(),
-        items: vec![
-            doc_item(
-                "menu.format.table",
-                if chinese { "实时编辑" } else { "Live" },
-                None,
-                CommandCapabilityRequirement::SupportsViewModes,
-                DocumentCommand::ShowStructureView,
-            ),
-            doc_item(
-                "menu.format.filter",
-                if chinese { "筛选" } else { "Filter" },
-                None,
-                CommandCapabilityRequirement::SupportsViewModes,
-                DocumentCommand::FocusStructuredFilter,
-            ),
-            doc_item(
-                "menu.format.columns",
-                if chinese { "列导航" } else { "Columns" },
-                None,
-                CommandCapabilityRequirement::SupportsViewModes,
-                DocumentCommand::FocusStructuredColumns,
-            ),
-            MenuBarItem::Separator,
-            doc_item(
-                "menu.format.export_selection",
-                strings.shell.menu_export_selection.as_str(),
-                None,
-                CommandCapabilityRequirement::ExportableSelection,
-                DocumentCommand::ExportSelection,
-            ),
-            MenuBarItem::Separator,
-            doc_item(
-                "menu.format.document_info",
-                strings.document_sidebar_info.as_str(),
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::ShowDocumentInfo,
-            ),
-        ],
-    }
-}
-
-/// 构造 Typst 专属回退顶级菜单：覆盖三模式、编译/错误导航、插入子菜单与 Markdown/PDF/PNG/SVG/选区导出。
-fn build_typst_menu(format: &FormatId, strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
-    let pick = |zh, en| if chinese { zh } else { en };
-    let typst_req = if format.as_str() == FormatId::TYPST.as_str() {
-        CommandCapabilityRequirement::Always
-    } else {
-        CommandCapabilityRequirement::Never
-    };
-    let typst_preview_req = if format.as_str() == FormatId::TYPST.as_str() {
-        CommandCapabilityRequirement::SupportsViewModes
-    } else {
-        CommandCapabilityRequirement::Never
-    };
-    let mode_split = typst_export_i18n(strings, "format_menu_mode_split");
-    let mode_source = typst_export_i18n(strings, "format_menu_mode_source");
-    let mode_preview = typst_export_i18n(strings, "format_menu_mode_preview");
-    let export_svg = typst_export_i18n(strings, "menu_export_svg");
-    let insert_item = |id: &'static str, label: &str, cmd: &str| {
-        doc_item(
-            id,
-            label,
-            None,
-            CommandCapabilityRequirement::Editable,
-            DocumentCommand::Custom(cmd.to_owned()),
-        )
-    };
-    TopLevelMenu {
-        id: "menu.format.typst".into(),
-        label: typst_export_i18n(strings, "format_menu_typst_label").into(),
-        items: vec![
-            doc_item(
-                "menu.format.typst.mode_split",
-                &mode_split,
-                None,
-                CommandCapabilityRequirement::SupportsViewModes,
-                DocumentCommand::SetViewMode("split".to_owned()),
-            ),
-            doc_item(
-                "menu.format.typst.mode_source",
-                &mode_source,
-                None,
-                CommandCapabilityRequirement::SupportsViewModes,
-                DocumentCommand::SetViewMode("source".to_owned()),
-            ),
-            doc_item(
-                "menu.format.typst.mode_preview",
-                &mode_preview,
-                None,
-                CommandCapabilityRequirement::SupportsViewModes,
-                DocumentCommand::SetViewMode("preview".to_owned()),
-            ),
-            MenuBarItem::Separator,
-            doc_item(
-                "menu.format.typst.recompile",
-                pick("重新编译 Typst", "Recompile Typst"),
-                None,
-                typst_preview_req,
-                DocumentCommand::Custom("typst.recompile".to_owned()),
-            ),
-            doc_item(
-                "menu.format.typst.jump_to_preview",
-                &typst_export_i18n(strings, "action_jump_to_preview"),
-                Some(typst_jump_to_preview_shortcut_display().into()),
-                typst_preview_req,
-                DocumentCommand::Custom("typst.jump_to_preview".to_owned()),
-            ),
-            doc_item(
-                "menu.format.typst.next_error",
-                pick("下一个错误", "Next Error"),
-                None,
-                typst_req,
-                DocumentCommand::Custom("typst.next_error".to_owned()),
-            ),
-            MenuBarItem::Separator,
-            MenuBarItem::Submenu {
-                id: "menu.format.typst.insert".into(),
-                label: SharedString::from(pick("插入", "Insert")),
-                items: vec![
-                    insert_item(
-                        "menu.format.typst.insert.heading",
-                        pick("标题", "Heading"),
-                        "typst.insert.heading",
-                    ),
-                    insert_item(
-                        "menu.format.typst.insert.bold",
-                        pick("粗体", "Bold"),
-                        "typst.insert.bold",
-                    ),
-                    insert_item(
-                        "menu.format.typst.insert.italic",
-                        pick("斜体", "Italic"),
-                        "typst.insert.italic",
-                    ),
-                    MenuBarItem::Separator,
-                    insert_item(
-                        "menu.format.typst.insert.inline_math",
-                        pick("行内公式", "Inline Math"),
-                        "typst.insert.inline_math",
-                    ),
-                    insert_item(
-                        "menu.format.typst.insert.display_math",
-                        pick("块级公式", "Display Math"),
-                        "typst.insert.display_math",
-                    ),
-                    insert_item(
-                        "menu.format.typst.insert.code_block",
-                        pick("代码块", "Code Block"),
-                        "typst.insert.code_block",
-                    ),
-                    MenuBarItem::Separator,
-                    insert_item(
-                        "menu.format.typst.insert.table",
-                        pick("表格", "Table"),
-                        "typst.insert.table",
-                    ),
-                    insert_item(
-                        "menu.format.typst.insert.image",
-                        pick("图片", "Image"),
-                        "typst.insert.image",
-                    ),
-                    insert_item(
-                        "menu.format.typst.insert.outline",
-                        pick("目录", "Table of Contents"),
-                        "typst.insert.outline",
-                    ),
-                    insert_item(
-                        "menu.format.typst.insert.pagebreak",
-                        pick("分页符", "Page Break"),
-                        "typst.insert.pagebreak",
-                    ),
-                ],
-            },
-            MenuBarItem::Separator,
-            MenuBarItem::Submenu {
-                id: "menu.format.export".into(),
-                label: strings.menu_export.clone().into(),
-                items: vec![
-                    doc_item(
-                        "menu.format.export.markdown",
-                        pick("导出 Markdown (.md)", "Export Markdown (.md)"),
-                        None,
-                        CommandCapabilityRequirement::ExportMarkdown,
-                        DocumentCommand::ExportMarkdown,
-                    ),
-                    doc_item(
-                        "menu.format.export.pdf",
-                        &format!("{} {}", strings.menu_export, strings.menu_export_pdf),
-                        None,
-                        CommandCapabilityRequirement::ExportPdf,
-                        DocumentCommand::ExportPdf,
-                    ),
-                    doc_item(
-                        "menu.format.export.image",
-                        &format!("{} {}", strings.menu_export, strings.menu_export_image),
-                        None,
-                        CommandCapabilityRequirement::ExportImage,
-                        DocumentCommand::ExportImage,
-                    ),
-                    doc_item(
-                        "menu.format.export.svg",
-                        &format!("{} {export_svg}", strings.menu_export),
-                        None,
-                        CommandCapabilityRequirement::ExportSvg,
-                        DocumentCommand::ExportSvg,
-                    ),
-                ],
-            },
-            doc_item(
-                "menu.format.export_selection",
-                strings.shell.menu_export_selection.as_str(),
-                None,
-                CommandCapabilityRequirement::ExportableSelection,
-                DocumentCommand::ExportSelection,
-            ),
-            MenuBarItem::Separator,
-            doc_item(
-                "menu.format.document_info",
-                strings.document_sidebar_info.as_str(),
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::ShowDocumentInfo,
-            ),
-        ],
-    }
-}
-
-fn build_svg_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
-    let pick = |zh, en| if chinese { zh } else { en };
-    TopLevelMenu {
-        id: "menu.format.svg".into(),
-        label: "SVG".into(),
-        items: vec![
-            custom_doc_item(
-                "menu.format.svg_zoom_in",
-                pick("放大", "Zoom In"),
-                "media.zoom_in",
-            ),
-            custom_doc_item(
-                "menu.format.svg_zoom_out",
-                pick("缩小", "Zoom Out"),
-                "media.zoom_out",
-            ),
-            custom_doc_item(
-                "menu.format.svg_zoom_reset",
-                pick("实际大小 (100%)", "Actual Size (100%)"),
-                "media.zoom_reset",
-            ),
-            custom_doc_item(
-                "menu.format.svg_fit",
-                pick("适配视图", "Fit View"),
-                "media.fit_width",
-            ),
-            MenuBarItem::Separator,
-            doc_item(
-                "menu.format.export_selection",
-                strings.shell.menu_export_selection.as_str(),
-                None,
-                CommandCapabilityRequirement::ExportableSelection,
-                DocumentCommand::ExportSelection,
-            ),
-            MenuBarItem::Separator,
-            doc_item(
-                "menu.format.document_info",
-                strings.document_sidebar_info.as_str(),
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::ShowDocumentInfo,
-            ),
-        ],
-    }
-}
-
-fn build_image_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
-    let pick = |zh, en| if chinese { zh } else { en };
-    TopLevelMenu {
-        id: "menu.format.image".into(),
-        label: SharedString::from(pick("图片", "Image")),
-        items: vec![
-            custom_doc_item(
-                "menu.format.image_zoom_in",
-                pick("放大", "Zoom In"),
-                "media.zoom_in",
-            ),
-            custom_doc_item(
-                "menu.format.image_zoom_out",
-                pick("缩小", "Zoom Out"),
-                "media.zoom_out",
-            ),
-            custom_doc_item(
-                "menu.format.image_zoom_reset",
-                pick("实际大小 (100%)", "Actual Size (100%)"),
-                "media.zoom_reset",
-            ),
-            custom_doc_item(
-                "menu.format.image_fit",
-                pick("适配视图", "Fit View"),
-                "media.fit_width",
-            ),
-            MenuBarItem::Separator,
-            doc_item(
-                "menu.format.document_info",
-                strings.document_sidebar_info.as_str(),
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::ShowDocumentInfo,
-            ),
-        ],
-    }
-}
-
-/// 构造 PDF 专属顶级菜单，覆盖缩放、翻页、查找与书签大纲/文档信息，避免无贡献时退回「文本」菜单。
-fn build_pdf_menu(strings: &I18nStrings, chinese: bool) -> TopLevelMenu {
-    let pick = |zh, en| if chinese { zh } else { en };
-    TopLevelMenu {
-        id: "menu.format.pdf".into(),
-        label: "PDF".into(),
-        items: vec![
-            custom_doc_item(
-                "menu.format.pdf_zoom_in",
-                pick("放大", "Zoom In"),
-                "pdf.zoom_in",
-            ),
-            custom_doc_item(
-                "menu.format.pdf_zoom_out",
-                pick("缩小", "Zoom Out"),
-                "pdf.zoom_out",
-            ),
-            custom_doc_item(
-                "menu.format.pdf_zoom_reset",
-                pick("实际大小 (100%)", "Actual Size (100%)"),
-                "pdf.zoom_reset",
-            ),
-            custom_doc_item(
-                "menu.format.pdf_fit_width",
-                pick("适配宽度", "Fit Width"),
-                "pdf.fit_width",
-            ),
-            custom_doc_item(
-                "menu.format.pdf_fit_page",
-                pick("适配整页", "Fit Page"),
-                "pdf.fit_page",
-            ),
-            MenuBarItem::Separator,
-            custom_doc_item(
-                "menu.format.pdf_prev_page",
-                pick("上一页", "Previous Page"),
-                "pdf.prev_page",
-            ),
-            custom_doc_item(
-                "menu.format.pdf_next_page",
-                pick("下一页", "Next Page"),
-                "pdf.next_page",
-            ),
-            MenuBarItem::Separator,
-            doc_item(
-                "menu.format.pdf_find",
-                strings.preferences_shortcut_find_in_document.as_str(),
-                None,
-                CommandCapabilityRequirement::Searchable,
-                DocumentCommand::Find,
-            ),
-            doc_item(
-                "menu.format.pdf_outline",
-                strings.workspace_tab_outline.as_str(),
-                None,
-                CommandCapabilityRequirement::Outline,
-                DocumentCommand::ShowDocumentOutline,
-            ),
-            doc_item(
-                "menu.format.document_info",
-                strings.document_sidebar_info.as_str(),
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::ShowDocumentInfo,
-            ),
-        ],
-    }
-}
-
-fn build_text_menu(strings: &I18nStrings) -> TopLevelMenu {
-    TopLevelMenu {
-        id: "menu.format.text".into(),
-        label: strings.document_sidebar_text.clone().into(),
-        items: vec![
-            doc_item(
-                "menu.format.export_selection",
-                strings.shell.menu_export_selection.as_str(),
-                None,
-                CommandCapabilityRequirement::ExportableSelection,
-                DocumentCommand::ExportSelection,
-            ),
-            MenuBarItem::Separator,
-            doc_item(
-                "menu.format.document_info",
-                strings.document_sidebar_info.as_str(),
-                None,
-                CommandCapabilityRequirement::Always,
-                DocumentCommand::ShowDocumentInfo,
-            ),
-        ],
-    }
-}
-
-/// 构造始终可用、通过 `DocumentCommand::Custom` 路由的格式专属菜单动作项，减少重复样板代码。
-fn custom_doc_item(id: &'static str, label: &str, command: &str) -> MenuBarItem {
-    doc_item(
-        id,
-        label,
+fn export_item(suffix: &str, verb: &str, target: &str, req: Req, cmd: Cmd) -> MenuBarItem {
+    doc(
+        format!("menu.format.export.{suffix}"),
+        &format!("{verb} {target}"),
         None,
-        CommandCapabilityRequirement::Always,
-        DocumentCommand::Custom(command.to_owned()),
+        req,
+        cmd,
     )
 }
 
-fn doc_item(
-    id: &'static str,
+fn export_selection_item(strings: &I18nStrings) -> MenuBarItem {
+    doc(
+        "menu.format.export_selection",
+        &strings.shell.menu_export_selection,
+        None,
+        Req::ExportableSelection,
+        Cmd::ExportSelection,
+    )
+}
+
+fn doc_info_item(strings: &I18nStrings) -> MenuBarItem {
+    doc(
+        "menu.format.document_info",
+        &strings.document_sidebar_info,
+        None,
+        Req::Always,
+        Cmd::ShowDocumentInfo,
+    )
+}
+
+fn custom_doc(id: impl Into<SharedString>, label: &str, command: &str) -> MenuBarItem {
+    doc(
+        id,
+        label,
+        None,
+        Req::Always,
+        Cmd::Custom(command.to_owned()),
+    )
+}
+
+fn doc(
+    id: impl Into<SharedString>,
     label: &str,
     shortcut: Option<SharedString>,
-    requirement: CommandCapabilityRequirement,
-    command: DocumentCommand,
+    requirement: Req,
+    command: Cmd,
 ) -> MenuBarItem {
     MenuBarItem::Action {
         id: id.into(),

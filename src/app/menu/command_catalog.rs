@@ -34,7 +34,7 @@ use super::{
 };
 #[cfg(test)]
 use super::{NextTab, PreviousTab};
-use crate::ui::actions::JumpToTypstPreview;
+use crate::actions::JumpToTypstPreview;
 
 /// Routing category for a catalogued menu action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

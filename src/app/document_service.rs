@@ -79,7 +79,7 @@ struct InfraDocumentProbePort;
 
 impl DocumentProbePort for InfraDocumentProbePort {
     fn probe_with_policy(&self, path: &Path, policy: LoadingPolicy) -> anyhow::Result<OpenProbe> {
-        crate::document_io::probe_document_with_policy(path, policy)
+        probe_document_with_policy(path, policy)
     }
 }
 
@@ -280,6 +280,28 @@ impl DocumentService {
     pub(crate) fn pending_watcher_count(&self) -> usize {
         self.inner.pending_watcher_count()
     }
+}
+
+/// Probes a document via `gmark-infrastructure` and emits the root perf trace.
+pub(crate) fn probe_document_with_policy(
+    path: &Path,
+    loading: LoadingPolicy,
+) -> anyhow::Result<OpenProbe> {
+    let probe_started = crate::perf::start();
+    let (probe, profile, plan) =
+        gmark_infrastructure::document_io::probe_document_plan(path, loading)?;
+    if let Some(started) = probe_started {
+        crate::perf::emit_document(
+            "document_open_plan",
+            started,
+            usize::try_from(probe.len).ok(),
+            Some(true),
+            &profile.format,
+            &plan,
+            None,
+        );
+    }
+    Ok(probe)
 }
 
 #[cfg(test)]

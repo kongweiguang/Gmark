@@ -593,7 +593,7 @@ pub(crate) fn default_loading_policy() -> LoadingPolicy {
 
 #[cfg(not(test))]
 pub(crate) fn default_loading_policy() -> LoadingPolicy {
-    crate::config::read_app_preferences()
+    crate::preferences::read_app_preferences()
         .map(|preferences| preferences.document_loading.policy())
         .unwrap_or_default()
 }

@@ -1,15 +1,15 @@
 // @author kongweiguang
 
 use super::{applescript_string_literal, build_menus};
-use crate::i18n::I18nManager;
-use crate::theme::ThemeManager;
-use crate::ui::actions::{
+use crate::actions::{
     AddLanguageConfig, CheckForUpdates, CloseTab, CloseWindow, CommandPalette, CopyAsMarkdown, Cut,
     ExportPdf, FindInDocument, FindNext, FindPrevious, NewTab, NewWindow, NextTab, NoRecentFiles,
     OpenCrashReports, OpenFile, OpenPreferences, OpenPrivacyPolicy, OpenRecentFile, PreviousTab,
     QuickOpen, QuitApplication, ReopenClosedTab, ReplaceInDocument, SaveDocument, SelectLanguage,
     ShowAbout, ToggleViewMode, ToggleWorkspace, Undo,
 };
+use crate::i18n::I18nManager;
+use crate::theme::ThemeManager;
 use gpui::{Action, MenuItem};
 use std::path::PathBuf;
 
@@ -370,7 +370,7 @@ fn fallback_menu_routes_window_context_actions_without_app_defer() {
 #[test]
 #[cfg(target_os = "macos")]
 fn macos_app_menu_follows_apple_hig_and_help_menu_exposes_diagnostics() {
-    use crate::ui::actions::{HideApplication, InstallCliTool, MinimizeWindow, ZoomWindow};
+    use crate::actions::{HideApplication, InstallCliTool, MinimizeWindow, ZoomWindow};
 
     let theme_manager = ThemeManager::default();
     let i18n_manager = I18nManager::default();
@@ -449,10 +449,10 @@ fn open_preferences_action_and_ctrl_comma_shortcut_open_settings_tab(
     cx.update(|cx| {
         I18nManager::init_with_language_id(cx, "zh-CN");
         ThemeManager::init(cx);
-        crate::ui::visual_preferences::VisualPreferencesManager::init(cx, Default::default());
+        gmark_ui::visual_preferences::VisualPreferencesManager::init(cx, Default::default());
         crate::theme::init_gpui_kit(cx);
-        crate::config::EditorSettings::init_from_preferences(cx, &Default::default());
-        crate::ui::actions::init_with_keybindings(cx, &BTreeMap::new());
+        crate::preferences::EditorSettings::init_from_preferences(cx, &Default::default());
+        crate::actions::init_with_keybindings(cx, &BTreeMap::new());
         super::init(cx);
     });
     let (wb, vcx) = cx.add_window_view(|_, cx| gmark_workbench::Workbench::new(cx));
@@ -553,7 +553,7 @@ fn native_format_menu_projects_all_formats_custom_contributions_and_disabled_gua
     assert_eq!(md_menu.name.as_ref(), "Markdown");
     assert!(md_menu.items.iter().any(|item| matches!(
         item,
-        MenuItem::Action { action, disabled: false, .. } if action.as_any().is::<crate::ui::actions::ToggleFocusMode>()
+        MenuItem::Action { action, disabled: false, .. } if action.as_any().is::<crate::actions::ToggleFocusMode>()
     )));
     assert!(md_menu.items.iter().any(|item| matches!(
         item,

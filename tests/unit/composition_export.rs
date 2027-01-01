@@ -25,10 +25,10 @@ use super::{
     resolve_typst_export_root, run_export_task, run_export_task_with_theme, typst_svg_page_paths,
     write_typst_svg_pages_cancellable,
 };
-use crate::adapters::export::{ExportOptions, export_options_from_media_display};
+use super::{ExportOptions, export_options_from_media_display};
 use crate::composition::DesktopComposition;
-use crate::config::EditorSettings;
 use crate::i18n::I18nManager;
+use crate::preferences::EditorSettings;
 
 #[gpui::test]
 fn preferences_init_and_sync_propagate_to_markdown_source_and_workbench(cx: &mut TestAppContext) {

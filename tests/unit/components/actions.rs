@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-use super::{
+use gmark_ui::actions::{
     ShortcutCategory, ShortcutCommand, format_shortcut_for_display, normalize_shortcut_config,
     resolved_shortcut_keys, shortcut_conflict_for, shortcut_definitions,
 };

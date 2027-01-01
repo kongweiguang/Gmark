@@ -367,3 +367,11 @@ use storage::{
 #[cfg(test)]
 #[path = "../../../tests/unit/config/preferences.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/config/tests.rs"]
+mod config_store_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/config/workspace_session.rs"]
+mod workspace_session_tests;

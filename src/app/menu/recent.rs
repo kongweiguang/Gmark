@@ -15,7 +15,7 @@ const RECENT_HISTORY_DEADLINE: Duration = Duration::from_secs(30);
 pub(crate) fn load_recent_files_in_background(cx: &mut App) {
     cx.spawn(async move |cx| {
         let result = match select(
-            cx.background_spawn(async { crate::config::read_recent_files() }),
+            cx.background_spawn(async { gmark_config::read_recent_files() }),
             cx.background_executor().timer(RECENT_HISTORY_DEADLINE),
         )
         .await
@@ -45,7 +45,7 @@ pub(crate) fn record_recent_file_and_refresh(path: &Path, cx: &mut App) {
     let path = path.to_path_buf();
     cx.spawn(async move |cx| {
         let result = match select(
-            cx.background_spawn(async move { crate::config::record_recent_file(&path) }),
+            cx.background_spawn(async move { gmark_config::record_recent_file(&path) }),
             cx.background_executor().timer(RECENT_HISTORY_DEADLINE),
         )
         .await
@@ -75,7 +75,7 @@ pub(crate) fn remove_recent_file_and_refresh(path: &Path, cx: &mut App) {
     let path = path.to_path_buf();
     cx.spawn(async move |cx| {
         let result = match select(
-            cx.background_spawn(async move { crate::config::remove_recent_file(&path) }),
+            cx.background_spawn(async move { gmark_config::remove_recent_file(&path) }),
             cx.background_executor().timer(RECENT_HISTORY_DEADLINE),
         )
         .await

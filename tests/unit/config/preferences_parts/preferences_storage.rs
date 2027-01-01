@@ -7,9 +7,9 @@ use super::{
     load_or_create_app_preferences_with_dirs_and_locales, open_settings_tab_in_workbench,
     read_app_preferences_with_dirs, save_app_preferences_with_dirs, start_pack_dirs_watch,
 };
-use crate::config::AppDirs;
 use crate::i18n::I18nManager;
 use crate::theme::{ThemeAppearance, ThemeManager, ThemePalette};
+use gmark_config::AppDirs;
 use gpui::{BorrowAppContext as _, TestAppContext};
 use std::collections::BTreeMap;
 

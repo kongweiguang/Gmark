@@ -281,7 +281,7 @@ fn build_markdown_export_request<'a>(
     title: &'a str,
     base_dir: Option<&'a Path>,
     allowed_root: Option<&'a Path>,
-    options: &crate::adapters::export::ExportOptions,
+    options: &super::ExportOptions,
 ) -> ExportRequest<'a> {
     ExportRequest::new(markdown, rendered_theme, title)
         .with_base_path(base_dir)
@@ -384,7 +384,7 @@ pub(super) fn run_export_task(
     title: &str,
     base_path: Option<&Path>,
     target_path: &Path,
-    options: &crate::adapters::export::ExportOptions,
+    options: &super::ExportOptions,
     cancelled: &AtomicBool,
 ) -> anyhow::Result<()> {
     let rendered_theme = crate::theme::resolve_export_theme(theme, false, None);
@@ -411,7 +411,7 @@ pub(super) fn run_export_task_with_theme(
     title: &str,
     base_path: Option<&Path>,
     target_path: &Path,
-    options: &crate::adapters::export::ExportOptions,
+    options: &super::ExportOptions,
     cancelled: &AtomicBool,
 ) -> anyhow::Result<()> {
     match execute_export_task_with_theme(
@@ -442,7 +442,7 @@ pub(super) fn execute_export_task_with_theme(
     title: &str,
     base_path: Option<&Path>,
     target_path: &Path,
-    options: &crate::adapters::export::ExportOptions,
+    options: &super::ExportOptions,
     cancelled: &AtomicBool,
     download_cancellation: Option<Arc<AtomicBool>>,
 ) -> anyhow::Result<ExportTaskOutcome> {

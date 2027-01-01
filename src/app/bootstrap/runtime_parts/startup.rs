@@ -76,14 +76,14 @@ fn handle_instance_message(
 struct PreparedStartupState {
     recovered: Vec<app_menu::PreparedRecoveredDocument>,
     paged_recovery: Vec<app_menu::PreparedPagedRecovery>,
-    sessions: Vec<config::workspace_session::WorkspaceSession>,
+    sessions: Vec<gmark_config::WorkspaceSession>,
     recent_file: Option<PathBuf>,
 }
 
 /// 读取启动所需的历史路径时复用配置层的固定上限，避免损坏的历史文件把恢复
 /// worker 变成无界内存读取；历史文件本身仍由普通文件打开任务负责真正的 probe/read。
 fn first_existing_recent_markdown_file_bounded() -> Option<PathBuf> {
-    config::read_recent_files()
+    gmark_config::read_recent_files()
         .ok()?
         .into_iter()
         .find(|path| path.is_file())
@@ -111,7 +111,7 @@ fn prepare_startup_state(
     startup_open: config::StartupOpenPreference,
     restore_sessions: bool,
 ) -> PreparedStartupState {
-    let recovery_dir = config::AppDirs::from_system()
+    let recovery_dir = gmark_config::AppDirs::from_system()
         .and_then(|dirs| {
             dirs.validate_state_root()?;
             Ok(dirs.recovery_dir())
@@ -178,14 +178,12 @@ fn prepare_startup_state(
         }
     }
 
-    if let Err(error) =
-        config::workspace_session::remove_paths_from_workspace_sessions(&recovered_paths)
-    {
+    if let Err(error) = gmark_config::remove_paths_from_workspace_sessions(&recovered_paths) {
         eprintln!("failed to detach recovery paths from workspace sessions: {error}");
     }
     let sessions =
         if restore_sessions && startup_open == config::StartupOpenPreference::LastOpenedFile {
-            match config::workspace_session::read_workspace_sessions() {
+            match gmark_config::read_workspace_sessions() {
                 Ok(sessions) => sessions
                     .into_iter()
                     .filter_map(|session| session.without_paths(&recovered_paths))
@@ -492,7 +490,7 @@ pub(crate) fn run_app() {
             preferences.theme_appearance,
             preferences.theme_palette,
         );
-        if let Ok(dirs) = config::AppDirs::from_system() {
+        if let Ok(dirs) = gmark_config::AppDirs::from_system() {
             cx.update_global::<ThemeManager, _>(|theme_manager, _cx| {
                 theme_manager.set_pack_dirs(Some(dirs.themes_dir()), Some(dirs.styles_dir()));
             });
@@ -500,7 +498,7 @@ pub(crate) fn run_app() {
         // 进程级只读渲染状态（折叠/列宽与有界资产预算）来自 `gmark-plugin-markdown`。
         cx.set_global(gmark_plugin_markdown::SharedMarkdownViewState::default());
         cx.set_global(gmark_plugin_markdown::SharedRenderAssetManager::default());
-        crate::ui::visual_preferences::init_platform(cx, preferences.visual_accessibility);
+        crate::platform::visual_preferences::init_platform(cx, preferences.visual_accessibility);
         crate::theme::init_gpui_kit(cx);
         config::EditorSettings::init_from_preferences(cx, &preferences);
         DocumentService::init(cx);

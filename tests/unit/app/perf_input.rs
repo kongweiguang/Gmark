@@ -1,12 +1,52 @@
 // @author kongweiguang
 
-use super::{
-    InputPaintKind, InputPaintSnapshot, InputPaintSurface, PendingPaintTrace,
-    store_input_to_gpui_paint, take_input_to_gpui_paint_for_target,
+use gmark_application::perf::{
+    INPUT_PAINT_KIND_COUNT, InputPaintKind, InputPaintSnapshot, InputPaintSurface,
+    PendingPaintTrace, PerfTargetId,
 };
 use gmark_document::Revision;
 use gpui::EntityId;
 use std::time::{Duration, Instant};
+
+fn store_input_to_gpui_paint(
+    pending: &mut [Option<PendingPaintTrace>; INPUT_PAINT_KIND_COUNT],
+    kind: InputPaintKind,
+    target: EntityId,
+    snapshot: InputPaintSnapshot,
+    started: Instant,
+) {
+    gmark_application::perf::store_input_to_gpui_paint(
+        pending,
+        kind,
+        PerfTargetId(target.as_u64()),
+        snapshot,
+        started,
+    );
+}
+
+fn invalidate_ime_pending_for_surface(
+    pending: &mut [Option<PendingPaintTrace>; INPUT_PAINT_KIND_COUNT],
+    target: EntityId,
+    surface: InputPaintSurface,
+) {
+    gmark_application::perf::invalidate_ime_pending_for_surface(
+        pending,
+        PerfTargetId(target.as_u64()),
+        surface,
+    );
+}
+
+fn take_input_to_gpui_paint_for_target(
+    pending: &mut [Option<PendingPaintTrace>; INPUT_PAINT_KIND_COUNT],
+    target: EntityId,
+    snapshot: InputPaintSnapshot,
+) -> [Option<PendingPaintTrace>; INPUT_PAINT_KIND_COUNT] {
+    gmark_application::perf::take_input_to_gpui_paint_for_target(
+        pending,
+        PerfTargetId(target.as_u64()),
+        snapshot,
+    )
+}
 
 /// Keeps event names and fixed array slots stable for low-cardinality trace aggregation.
 #[test]
@@ -262,7 +302,7 @@ fn ime_terminal_invalidation_keeps_regular_input_samples() {
         started,
     );
 
-    super::invalidate_ime_pending_for_surface(&mut pending, target, InputPaintSurface::BlockText);
+    invalidate_ime_pending_for_surface(&mut pending, target, InputPaintSurface::BlockText);
 
     assert!(pending[InputPaintKind::Typing.slot()].is_some());
     assert!(pending[InputPaintKind::ImePreedit.slot()].is_none());

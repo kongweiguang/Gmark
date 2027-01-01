@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-use super::{
+use gmark_config::{
     AppDirs, RECENT_FILES_LIMIT, load_or_create_installation_id_with_dirs,
     read_recent_files_with_dirs, record_recent_file_with_dirs, remove_recent_file_with_dirs,
 };
