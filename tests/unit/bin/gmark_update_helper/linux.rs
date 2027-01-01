@@ -3,7 +3,7 @@
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use ed25519_dalek::{Signer as _, SigningKey};
-use gmark_update_core::{
+use gmark_updater::{
     ApplyFeedbackModeV1, ApplyPlanV2, Platform, StagedApplyArtifact,
     stage_and_verify_apply_plan_artifact_v2,
 };

@@ -10,6 +10,8 @@ pub mod manifest;
 pub mod policy;
 pub mod protocol;
 pub mod staging;
+#[cfg(feature = "transport")]
+pub mod transport;
 
 pub use envelope::{
     SignedEnvelopeV1, VerifiedEnvelope, parse_and_verify_envelope, verifying_key_from_base64,

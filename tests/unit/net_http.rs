@@ -2,7 +2,7 @@
 
 use std::io::{Cursor, Read as _};
 
-use gmark_infrastructure::net::{
+use super::{
     DEFAULT_ACCEPT_LANGUAGE, DEFAULT_CACHE_CONTROL, DEFAULT_IMAGE_ACCEPT,
     REMOTE_IMAGE_MAX_RESPONSE_BYTES, apply_missing_default_headers, default_image_request_headers,
     is_remote_image_source, read_limited_body,

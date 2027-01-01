@@ -9,6 +9,8 @@ mod event;
 mod html;
 mod inline;
 pub mod inline_events;
+#[cfg(feature = "mermaid")]
+pub mod mermaid;
 mod parser;
 mod parser_builder;
 mod resource;
@@ -50,8 +52,8 @@ pub use source::{
 };
 pub use standard_media::{
     StandardMediaKind, StandardMediaLink, classify_standard_media_link,
-    format_standard_markdown_link, is_audio_extension, is_image_extension, is_video_extension,
-    parse_standard_media_link,
+    format_standard_markdown_link, is_audio_extension, is_image_extension, is_remote_image_source,
+    is_video_extension, parse_standard_media_link,
 };
 pub use table::{Table, TableAlignment, TableCell};
 pub use toc::{

@@ -6,13 +6,12 @@ use std::sync::atomic::AtomicBool;
 use base64::{Engine as _, engine::general_purpose};
 use chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotFormat;
 use gmark_export::{
-    ExportColor, ExportColorScheme, ExportMediaDisplay, ExportMediaMode, ExportOptions,
-    ExportTheme, prepare_html_resources_with_options, render_html_with_options,
-};
-use gmark_infrastructure::export::{
-    ExportFormat, chromium_pdf_params, contains_tibetan_text, copy_export_asset_cancellable,
-    file_url_from_path, png_screenshot_params, prepare_html_resources,
-    render_chromium_pdf_html_with_base_dir, render_html, render_html_with_base_dir, render_pdf,
+    ExportColor, ExportColorScheme, ExportEngine, ExportFormat, ExportLocale, ExportMediaDisplay,
+    ExportMediaMode, ExportOptions, ExportRequest, ExportTheme, chromium_pdf_params,
+    contains_tibetan_text, copy_export_asset_cancellable, file_url_from_path,
+    png_screenshot_params, prepare_html_resources, prepare_html_resources_with_options,
+    render_chromium_pdf_html_with_base_dir, render_html, render_html_fragment_with_options,
+    render_html_request, render_html_with_base_dir, render_html_with_options, render_pdf,
     render_pdf_cancellable, render_png, render_png_cancellable,
 };
 use uuid::Uuid;
@@ -459,31 +458,25 @@ fn infrastructure_export_wrappers_forward_unified_request_locale_and_allowed_roo
             video_audio: ExportMediaMode::Card,
             file: ExportMediaMode::Card,
         },
-        locale: gmark_infrastructure::export::ExportLocale::EnUs,
+        locale: ExportLocale::EnUs,
         allowed_root: Some(root.clone()),
-        engine: gmark_infrastructure::export::ExportEngine::Typst,
+        engine: ExportEngine::Typst,
         ..ExportOptions::default()
     };
     let theme = light_export_theme();
     let md = "![Pic](../assets/pic.png)\n\n[Spec](./spec.pdf)\n\n[Missing](./missing.pdf)\n";
 
-    let frag = gmark_infrastructure::export::render_clipboard_fragment_with_options(
-        md,
-        &theme,
-        Some(&docs),
-        &options,
-    );
+    let frag = render_html_fragment_with_options(md, &theme, Some(&docs), &options);
     assert!(frag.contains("data:image/png;base64,"));
     assert!(frag.contains(">Ready<"));
     assert!(frag.contains(">Missing<"));
     assert!(!frag.contains("就绪"));
     assert!(!frag.contains("文件不存在"));
 
-    let request = gmark_infrastructure::export::ExportRequest::new(md, &theme, "Unified")
+    let request = ExportRequest::new(md, &theme, "Unified")
         .with_base_path(Some(&docs))
         .with_options(options);
-    let html = gmark_infrastructure::export::render_html_request(&request, &AtomicBool::new(false))
-        .unwrap();
+    let html = render_html_request(&request, &AtomicBool::new(false)).unwrap();
     assert!(html.contains("data:image/png;base64,"));
     assert!(html.contains(">Ready<"));
     assert!(!html.contains("就绪"));

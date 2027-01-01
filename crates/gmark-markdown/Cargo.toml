@@ -17,11 +17,14 @@ workspace = true
 default = ["html-native"]
 # Retained as a compatibility feature; HTML parsing uses html5ever/markup5ever_rcdom.
 html-native = []
+mermaid = ["dep:anyhow", "dep:mermaid-rs-renderer"]
 
 [dependencies]
 ammonia.workspace = true
+anyhow = { workspace = true, optional = true }
 cssparser.workspace = true
 html5ever = "=0.39.0"
 markup5ever_rcdom = "=0.39.0"
+mermaid-rs-renderer = { workspace = true, optional = true }
 pulldown-cmark.workspace = true
 url.workspace = true

@@ -2,7 +2,7 @@
 
 //! Production update HTTP adapter for signed v2 manifests and staged artifacts.
 //!
-//! `gmark-update-core` owns every trust and file-protocol decision. This module
+//! The crate root owns every trust and file-protocol decision. This module
 //! translates those decisions into reqwest requests and UI-friendly events.
 
 mod transfer;
@@ -14,14 +14,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ed25519_dalek::VerifyingKey;
-use gmark_update_core::{
+use semver::Version;
+
+use crate::{
     MAX_ARTIFACT_BYTES, MAX_ENVELOPE_BYTES, Platform, SignedManifest,
     UpdateCheckOutcome as CoreCheckOutcome, UpdateCoreError, evaluate_update,
     parse_verified_manifest, verifying_key_from_base64 as core_verifying_key_from_base64,
 };
-use semver::Version;
 
-pub use gmark_update_core::{ArtifactFormat, DownloadControl, DownloadEvent, SystemTrust};
+pub use crate::{ArtifactFormat, DownloadControl, DownloadEvent, SystemTrust};
 pub use transfer::{download_release, download_release_with_client, verify_file};
 
 /// Primary GitHub release manifest endpoint for v2 Velopack updates.
@@ -253,7 +254,7 @@ pub fn compare_signed_manifest_v2(
 pub fn verify_signed_manifest_v2(
     envelope_bytes: &[u8],
     key: &VerifyingKey,
-) -> Result<gmark_update_core::ManifestV2, UpdateV2Error> {
+) -> Result<crate::ManifestV2, UpdateV2Error> {
     let verified = parse_verified_manifest(envelope_bytes, key).map_err(map_core_check_error)?;
     match verified.manifest {
         SignedManifest::V2(manifest) => Ok(manifest),
@@ -324,9 +325,7 @@ pub fn read_cached_envelope(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn adapt_v2_release(
-    release: gmark_update_core::UpdateRelease,
-) -> Result<UpdateRelease, UpdateV2Error> {
+fn adapt_v2_release(release: crate::UpdateRelease) -> Result<UpdateRelease, UpdateV2Error> {
     let artifact_size = release.artifact.size.ok_or_else(|| {
         UpdateV2Error::Manifest("signed v2 update artifact has no size".to_owned())
     })?;

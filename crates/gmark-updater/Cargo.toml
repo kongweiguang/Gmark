@@ -1,7 +1,7 @@
 # @author kongweiguang
 
 [package]
-name = "gmark-update-core"
+name = "gmark-updater"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,7 @@ publish = false
 
 [features]
 updater-e2e = []
+transport = ["dep:gmark-config", "dep:reqwest"]
 
 [lints]
 workspace = true
@@ -19,6 +20,8 @@ workspace = true
 [dependencies]
 base64.workspace = true
 ed25519-dalek.workspace = true
+gmark-config = { path = "../gmark-config", optional = true }
+reqwest = { workspace = true, optional = true }
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true

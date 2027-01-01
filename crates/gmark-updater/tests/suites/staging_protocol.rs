@@ -10,7 +10,7 @@ use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt as _, process::Comman
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer as _, SigningKey};
-use gmark_update_core::{
+use gmark_updater::{
     ApplyPlanV1, ApplyResultV1, BoundedTransferOutcome, CancellationV1, HelperSignalV1,
     MAX_ENVELOPE_BYTES, PartialMetadata, Platform, StartupAcknowledgementV1, UpdateCoreError,
     clear_helper_signal, copy_and_verify_bounded, copy_bounded, helper_signal_present,

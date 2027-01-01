@@ -16,7 +16,7 @@ use std::{
     process::Command,
 };
 
-use gmark_update_core::{ApplyPlanV2, StagedApplyArtifact};
+use gmark_updater::{ApplyPlanV2, StagedApplyArtifact};
 
 use super::PlatformInstallFailure;
 

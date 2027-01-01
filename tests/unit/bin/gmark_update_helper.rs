@@ -3,7 +3,7 @@
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use ed25519_dalek::{Signer as _, SigningKey};
-use gmark_update_core::{MAX_APPLY_PLAN_BYTES, write_apply_plan};
+use gmark_updater::{MAX_APPLY_PLAN_BYTES, write_apply_plan};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 

@@ -54,12 +54,16 @@ mod recovery_lifecycle_regressions;
 mod recovery_worker_regressions;
 #[path = "suites/resource_image_lifecycle.rs"]
 mod resource_image_lifecycle;
+#[path = "suites/resource_io.rs"]
+mod resource_io;
 #[path = "suites/rich_blocks_and_invariants.rs"]
 mod rich_blocks_and_invariants;
 #[path = "suites/scroll_bottom_all_modes.rs"]
 mod scroll_bottom_all_modes;
 #[path = "suites/slash_snippets_and_fixes.rs"]
 mod slash_snippets_and_fixes;
+#[path = "suites/spellcheck.rs"]
+mod spellcheck;
 #[path = "suites/standard_link_completion.rs"]
 mod standard_link_completion;
 #[path = "suites/table_rendering_regressions.rs"]

@@ -1,21 +1,23 @@
 // @author kongweiguang
 
-//! Thin GPUI `HttpClient` bridge delegating HTTP transport and updates to `gmark-infrastructure`.
+//! Thin GPUI `HttpClient` bridge owning remote-image HTTP transport and re-exporting `gmark_updater::transport`.
 
 use std::collections::VecDeque;
 use std::io;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
+pub(crate) mod http;
+
 use futures::AsyncReadExt;
 use futures::FutureExt;
 use futures::channel::oneshot;
-use gmark_infrastructure::net::{DEFAULT_IMAGE_USER_AGENT, RemoteImageTransport};
 use gpui::App;
 use gpui::http_client::{self, AsyncBody, HttpClient};
+use http::{DEFAULT_IMAGE_USER_AGENT, RemoteImageTransport};
 use reqwest::header::HeaderValue;
 
-pub(crate) use gmark_infrastructure::net::update_v2;
+pub(crate) use gmark_updater::transport as update_v2;
 
 /// 有界后台图片 HTTP 工作线程上限，避免长文档并发大量外链图片时无限创建 OS 线程。
 const MAX_IMAGE_HTTP_WORKERS: usize = 8;

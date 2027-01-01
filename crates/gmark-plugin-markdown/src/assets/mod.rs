@@ -275,11 +275,16 @@ impl std::error::Error for AssetError {}
 
 pub mod decode;
 pub mod manager;
+pub mod resource_io;
 pub mod scheduler;
 pub mod svg_raster;
 
 pub use decode::{decode_local_image, decode_local_svg};
 pub use manager::{AssetScopeGeneration, RenderAssetManager, SharedRenderAssetManager};
+pub use resource_io::{
+    MaterializedResource, markdown_target, materialize_local_resource, resource_candidate_path,
+    resource_markdown_for_path,
+};
 pub use scheduler::{
     DEFAULT_CACHE_BUDGET_BYTES, DEFAULT_OFFSCREEN_CACHE_BUDGET_BYTES, DEFAULT_TASK_TIMEOUT_MS,
     DemandOutcome, ResourceAccess, ResourceDemand, ResourceEvent, ResourceEventKind, ResourceKey,

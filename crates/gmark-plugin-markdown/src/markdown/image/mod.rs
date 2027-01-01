@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::SharedUri;
 
-use gmark_infrastructure::net;
+use gmark_markdown::is_remote_image_source;
 
 /// Active fenced code block while scanning for image reference definitions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,7 +96,7 @@ impl ImageSyntax {
 }
 
 pub fn resolve_image_source(source: &str, base_dir: Option<&Path>) -> ImageResolvedSource {
-    if net::is_remote_image_source(source) {
+    if is_remote_image_source(source) {
         return ImageResolvedSource::Remote(SharedUri::from(source.to_string()));
     }
 

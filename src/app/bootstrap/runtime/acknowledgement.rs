@@ -182,7 +182,7 @@ fn acknowledgement_transaction_dir(
             .parent()
             .ok_or_else(|| "update acknowledgement transaction has no version root".to_owned())?;
         let is_v2_layout = transactions_dir.file_name().and_then(|name| name.to_str())
-            == Some(gmark_update_core::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
+            == Some(gmark_updater::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
             && transaction_dir
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -203,7 +203,7 @@ fn acknowledgement_transaction_dir(
     semver::Version::parse(version)
         .map_err(|_| "update acknowledgement transaction has an invalid version".to_owned())?;
     Ok(AcknowledgementTransaction {
-        plan_path: requested_parent.join(gmark_update_core::ApplyPlanV2::PLAN_FILE_NAME),
+        plan_path: requested_parent.join(gmark_updater::ApplyPlanV2::PLAN_FILE_NAME),
         external: !in_root,
         transaction_dir,
     })
@@ -241,7 +241,7 @@ fn validate_active_acknowledgement_plan(
     {
         return Err("update acknowledgement plan is not a regular file".to_owned());
     }
-    if plan_metadata.len() > gmark_update_core::MAX_APPLY_PLAN_BYTES {
+    if plan_metadata.len() > gmark_updater::MAX_APPLY_PLAN_BYTES {
         return Err("update acknowledgement plan exceeds its size limit".to_owned());
     }
     let plan_bytes = fs::read(plan_path)
@@ -253,22 +253,22 @@ fn validate_active_acknowledgement_plan(
                 .get("schema_version")
                 .and_then(serde_json::Value::as_u64)
         });
-    if schema_version == Some(u64::from(gmark_update_core::ApplyPlanV2::SCHEMA_VERSION)) {
-        let plan = gmark_update_core::read_apply_plan_v2(plan_path)
+    if schema_version == Some(u64::from(gmark_updater::ApplyPlanV2::SCHEMA_VERSION)) {
+        let plan = gmark_updater::read_apply_plan_v2(plan_path)
             .map_err(|error| format!("failed to read update acknowledgement plan v2: {error}"))?;
         let declared_plan_path = plan
             .transaction_dir()
             .ok_or_else(|| {
                 "update acknowledgement plan v2 has no transaction directory".to_owned()
             })?
-            .join(gmark_update_core::ApplyPlanV2::PLAN_FILE_NAME);
+            .join(gmark_updater::ApplyPlanV2::PLAN_FILE_NAME);
         if external {
             validate_external_v2_plan(&plan, plan_path, transaction_dir, current_version)?;
         } else {
-            gmark_update_core::validate_apply_plan_v2_at_path(
+            gmark_updater::validate_apply_plan_v2_at_path(
                 &plan,
                 plan_path,
-                &gmark_update_core::Platform::current(),
+                &gmark_updater::Platform::current(),
             )
             .map_err(|error| {
                 format!("failed to validate update acknowledgement plan v2: {error}")
@@ -314,7 +314,7 @@ fn validate_active_acknowledgement_plan(
         });
     }
 
-    let plan = gmark_update_core::read_apply_plan(plan_path)
+    let plan = gmark_updater::read_apply_plan(plan_path)
         .map_err(|error| format!("failed to read update acknowledgement plan: {error}"))?;
     if plan.target_version != current_version
         || !plan_path_in_transaction(&plan.artifact_path, transaction_dir, "artifact.ready")
@@ -337,7 +337,7 @@ fn validate_active_acknowledgement_plan(
 
 // 原因：外部更新目录不在默认缓存根内时，必须把计划绑定到当前运行安装，避免接受跨安装确认。
 fn validate_external_v2_install_binding(
-    plan: &gmark_update_core::ApplyPlanV2,
+    plan: &gmark_updater::ApplyPlanV2,
     expected_target: Option<(&Path, &Path)>,
 ) -> Result<(), String> {
     if let Some((target_path, install_root)) = expected_target {
@@ -354,7 +354,7 @@ fn validate_external_v2_install_binding(
 
 // 原因：测试和运行时都使用真实路径比较安装目标，避免不同路径拼写造成错误放行。
 pub(crate) fn validate_external_v2_install_binding_against(
-    plan: &gmark_update_core::ApplyPlanV2,
+    plan: &gmark_updater::ApplyPlanV2,
     current_target_path: &Path,
     current_install_root: &Path,
 ) -> Result<(), String> {
@@ -395,12 +395,12 @@ pub(crate) fn validate_external_v2_install_binding_against(
 
 // 原因：外部 v2 计划需要完整检查固定布局和安装路径，防止目录外的伪造计划进入确认流程。
 fn validate_external_v2_plan(
-    plan: &gmark_update_core::ApplyPlanV2,
+    plan: &gmark_updater::ApplyPlanV2,
     plan_path: &Path,
     transaction_dir: &Path,
     current_version: &str,
 ) -> Result<(), String> {
-    if plan.schema_version != gmark_update_core::ApplyPlanV2::SCHEMA_VERSION {
+    if plan.schema_version != gmark_updater::ApplyPlanV2::SCHEMA_VERSION {
         return Err("update acknowledgement plan v2 has an unsupported schema".to_owned());
     }
     if plan.transaction_id.is_nil() {
@@ -427,7 +427,7 @@ fn validate_external_v2_plan(
     let transaction_from_plan = plan
         .transaction_dir()
         .ok_or_else(|| "update acknowledgement plan v2 has no transaction directory".to_owned())?;
-    let expected_plan_path = transaction_dir.join(gmark_update_core::ApplyPlanV2::PLAN_FILE_NAME);
+    let expected_plan_path = transaction_dir.join(gmark_updater::ApplyPlanV2::PLAN_FILE_NAME);
     let plan_transaction_canonical = fs::canonicalize(transaction_from_plan).map_err(|error| {
         format!("failed to resolve update acknowledgement transaction: {error}")
     })?;
@@ -452,7 +452,7 @@ fn validate_external_v2_plan(
     if transaction_dir.file_name().and_then(|name| name.to_str())
         != Some(expected_transaction_name.as_str())
         || transactions_dir.file_name().and_then(|name| name.to_str())
-            != Some(gmark_update_core::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
+            != Some(gmark_updater::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
         || version_dir.file_name().and_then(|name| name.to_str())
             != Some(format!("v{}", plan.target_version).as_str())
     {
@@ -469,7 +469,7 @@ fn validate_external_v2_plan(
             "update acknowledgement plan v2 target version does not match current".to_owned(),
         );
     }
-    if plan.artifact_size == 0 || plan.artifact_size > gmark_update_core::MAX_ARTIFACT_BYTES {
+    if plan.artifact_size == 0 || plan.artifact_size > gmark_updater::MAX_ARTIFACT_BYTES {
         return Err("update acknowledgement plan v2 has invalid artifact bounds".to_owned());
     }
     if plan.artifact_sha256.len() != 64
@@ -523,39 +523,39 @@ fn validate_external_v2_plan(
     let fixed_paths = [
         (
             &plan.artifact_path,
-            gmark_update_core::ApplyPlanV2::ARTIFACT_FILE_NAME,
+            gmark_updater::ApplyPlanV2::ARTIFACT_FILE_NAME,
         ),
         (
             &plan.signed_envelope_path,
-            gmark_update_core::ApplyPlanV2::SIGNED_ENVELOPE_FILE_NAME,
+            gmark_updater::ApplyPlanV2::SIGNED_ENVELOPE_FILE_NAME,
         ),
         (
             &plan.acknowledgement_path,
-            gmark_update_core::ApplyPlanV2::ACKNOWLEDGEMENT_FILE_NAME,
+            gmark_updater::ApplyPlanV2::ACKNOWLEDGEMENT_FILE_NAME,
         ),
         (
             &plan.cancellation_path,
-            gmark_update_core::ApplyPlanV2::CANCELLATION_FILE_NAME,
+            gmark_updater::ApplyPlanV2::CANCELLATION_FILE_NAME,
         ),
         (
             &plan.result_path,
-            gmark_update_core::ApplyPlanV2::RESULT_FILE_NAME,
+            gmark_updater::ApplyPlanV2::RESULT_FILE_NAME,
         ),
         (
             &plan.helper_log_path,
-            gmark_update_core::ApplyPlanV2::HELPER_LOG_FILE_NAME,
+            gmark_updater::ApplyPlanV2::HELPER_LOG_FILE_NAME,
         ),
         (
             &plan.lifetime_lock_path,
-            gmark_update_core::ApplyPlanV2::LIFETIME_LOCK_FILE_NAME,
+            gmark_updater::ApplyPlanV2::LIFETIME_LOCK_FILE_NAME,
         ),
         (
             &plan.progress_path,
-            gmark_update_core::ApplyPlanV2::PROGRESS_FILE_NAME,
+            gmark_updater::ApplyPlanV2::PROGRESS_FILE_NAME,
         ),
         (
             &plan.installer_log_path,
-            gmark_update_core::ApplyPlanV2::INSTALLER_LOG_FILE_NAME,
+            gmark_updater::ApplyPlanV2::INSTALLER_LOG_FILE_NAME,
         ),
     ];
     if fixed_paths.iter().any(|(path, name)| {
@@ -725,7 +725,7 @@ fn write_acknowledgement_exclusive(
         .map_err(|error| format!("failed to create update acknowledgement: {error}"))?;
     temporary
         .write_all(
-            gmark_update_core::StartupAcknowledgementV1::for_target_version(current_version)
+            gmark_updater::StartupAcknowledgementV1::for_target_version(current_version)
                 .marker_bytes()
                 .as_slice(),
         )

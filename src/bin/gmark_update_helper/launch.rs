@@ -19,7 +19,7 @@ use std::{
     },
 };
 
-use gmark_update_core::ApplyPlanV2;
+use gmark_updater::ApplyPlanV2;
 
 #[cfg(not(target_os = "windows"))]
 const AGENT_DELAY: Duration = Duration::from_millis(700);

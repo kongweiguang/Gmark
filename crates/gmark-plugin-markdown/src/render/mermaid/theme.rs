@@ -4,7 +4,7 @@
 
 use gpui::{Hsla, Rgba};
 
-use gmark_infrastructure::export::mermaid::MermaidPalette;
+use gmark_markdown::mermaid::MermaidPalette;
 use gmark_ui::theme::Theme;
 
 use super::MermaidThemeMode;
@@ -68,7 +68,7 @@ impl MermaidThemePalette {
             series,
         );
 
-        let node_tertiary_fill = gmark_infrastructure::export::mermaid::blend_rgb(
+        let node_tertiary_fill = gmark_markdown::mermaid::blend_rgb(
             series[2],
             core.surface,
             if is_dark { 0.16 } else { 0.09 },

@@ -1,22 +1,35 @@
 // @author kongweiguang
 
 use super::*;
-use crate::{ExportColorScheme, ExportTheme};
 
 fn dark_palette() -> MermaidPalette {
-    let theme = ExportTheme {
-        color_scheme: ExportColorScheme::Dark,
-        ..ExportTheme::default()
-    };
-    MermaidPalette::from_export_theme(&theme)
+    MermaidPalette::from_anchors(
+        true,
+        0x1e1e24,
+        0x2a2a33,
+        0x24242c,
+        0xe4e6eb,
+        0x9ca3af,
+        0x4b5563,
+        0x3f4754,
+        0x60a5fa,
+        [0x60a5fa, 0x34d399, 0xa78bfa, 0xfbbf24, 0xf87171, 0x38bdf8],
+    )
 }
 
 fn light_palette() -> MermaidPalette {
-    let theme = ExportTheme {
-        color_scheme: ExportColorScheme::Light,
-        ..ExportTheme::default()
-    };
-    MermaidPalette::from_export_theme(&theme)
+    MermaidPalette::from_anchors(
+        false,
+        0xffffff,
+        0xf7f8fa,
+        0xf3f4f6,
+        0x1f2328,
+        0x656d76,
+        0xd0d7de,
+        0xe5e7eb,
+        0x0969da,
+        [0x0969da, 0x1a7f37, 0x8250df, 0x9a6700, 0xcf222e, 0x0550ae],
+    )
 }
 
 #[test]

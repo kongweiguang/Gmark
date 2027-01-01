@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gmark_update_core::{
+use gmark_updater::{
     ApplyPhaseV1, ApplyPlanV2, ApplyProgressV1, write_apply_progress_for_plan,
 };
 

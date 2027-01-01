@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-use gmark_infrastructure::spellcheck::{HarperSpellchecker, check_spelling};
+use gmark_plugin_markdown::spellcheck::{HarperSpellchecker, check_spelling};
 
 #[test]
 fn reports_utf8_byte_ranges_and_replacements() {

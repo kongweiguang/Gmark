@@ -2,7 +2,7 @@
 
 use std::{fs, path::Path};
 
-use gmark_update_core::{
+use gmark_updater::{
     ApplyFailureCode, ApplyFeedbackModeV1, ApplyPhaseV1, ApplyPlanV1, ApplyPlanV2, ApplyProgressV1,
     ApplyResultV2, Platform, RecoveryAction, UpdateCoreError, parse_apply_progress,
     parse_apply_result_v2, read_apply_plan_v2, read_apply_progress, read_apply_result_v2,

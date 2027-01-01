@@ -93,10 +93,8 @@ fn remote_image_request_limiter() -> Arc<ImageRequestLimiter> {
         .clone()
 }
 
-/// Returns whether `source` is a valid credential-free HTTP(S) image URL.
-pub fn is_remote_image_source(source: &str) -> bool {
-    parse_remote_http_url(source).is_ok()
-}
+#[cfg(test)]
+pub use gmark_markdown::is_remote_image_source;
 
 /// Parses and validates a remote HTTP(S) URL, rejecting non-HTTP schemes and credentials.
 pub fn parse_remote_http_url(source: &str) -> anyhow::Result<reqwest::Url> {
@@ -285,3 +283,7 @@ pub fn apply_missing_default_headers(
 fn is_restricted_image_request_header(name: &HeaderName) -> bool {
     name == COOKIE || name == AUTHORIZATION || name == REFERER
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/net_http.rs"]
+mod net_http_tests;

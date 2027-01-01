@@ -482,7 +482,7 @@ pub(super) fn execute_export_task_with_theme(
                     ]))
                 }
                 ExportKind::Markdown => {
-                    let markdown = gmark_infrastructure::export::render_typst_doc_markdown(source);
+                    let markdown = gmark_export::render_typst_doc_markdown(source);
                     if cancelled.load(Ordering::Acquire) {
                         anyhow::bail!("export cancelled");
                     }
@@ -613,7 +613,7 @@ pub(super) fn execute_export_task_with_theme(
                 allowed_root,
                 options,
             );
-            let pdf_bytes = gmark_infrastructure::export::render_pdf_request(&request, cancelled)?;
+            let pdf_bytes = gmark_export::render_pdf_request(&request, cancelled)?;
             if cancelled.load(Ordering::Acquire) {
                 anyhow::bail!("export cancelled");
             }
@@ -631,7 +631,7 @@ pub(super) fn execute_export_task_with_theme(
                 allowed_root,
                 options,
             );
-            let png_bytes = gmark_infrastructure::export::render_png_request(&request, cancelled)?;
+            let png_bytes = gmark_export::render_png_request(&request, cancelled)?;
             if cancelled.load(Ordering::Acquire) {
                 anyhow::bail!("export cancelled");
             }
@@ -650,7 +650,7 @@ pub(super) fn execute_export_task_with_theme(
                 options,
             );
             let typst_source =
-                gmark_infrastructure::export::render_typst_source(&request, cancelled)?;
+                gmark_export::render_typst_source(&request, cancelled)?;
             if cancelled.load(Ordering::Acquire) {
                 anyhow::bail!("export cancelled");
             }

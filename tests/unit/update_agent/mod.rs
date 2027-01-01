@@ -2,7 +2,7 @@
 
 use std::{ffi::OsString, path::PathBuf};
 
-use gmark_update_core::{ApplyPhaseV1, ApplyProgressV1};
+use gmark_updater::{ApplyPhaseV1, ApplyProgressV1};
 use uuid::Uuid;
 
 use super::{AgentState, ProgressRead, parse_args, read_progress, validate_progress_path};
@@ -45,7 +45,7 @@ fn command_line_accepts_only_an_absolute_progress_path() {
     let path = std::env::temp_dir()
         .join("gmark")
         .join("v0.2.0")
-        .join(gmark_update_core::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
+        .join(gmark_updater::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
         .join(transaction_id.hyphenated().to_string())
         .join("progress.json");
     let args = vec![OsString::from("--progress"), path.clone().into_os_string()];
@@ -68,7 +68,7 @@ fn strict_core_parser_rejects_unknown_progress_fields() {
     let path = root
         .path()
         .join("v0.2.0")
-        .join(gmark_update_core::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
+        .join(gmark_updater::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
         .join(transaction_id.hyphenated().to_string())
         .join("progress.json");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -97,11 +97,11 @@ fn progress_transaction_must_match_its_directory() {
     let directory_id = Uuid::new_v4();
     let path = root_path
         .join("v0.2.0")
-        .join(gmark_update_core::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
+        .join(gmark_updater::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
         .join(directory_id.hyphenated().to_string())
         .join("progress.json");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    gmark_update_core::write_apply_progress_v1(
+    gmark_updater::write_apply_progress_v1(
         &path,
         &progress(ApplyPhaseV1::Installing, "installing"),
     )

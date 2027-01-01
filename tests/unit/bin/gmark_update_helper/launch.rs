@@ -1,7 +1,7 @@
 // @author kongweiguang
 
 use super::*;
-use gmark_update_core::ApplyFeedbackModeV1;
+use gmark_updater::ApplyFeedbackModeV1;
 use uuid::Uuid;
 
 fn plan(root: &Path) -> ApplyPlanV2 {

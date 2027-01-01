@@ -10,7 +10,7 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use gmark_config::ResourceInsertBehavior;
-use gmark_infrastructure::resource_io::{
+use crate::assets::resource_io::{
     markdown_target, resource_candidate_path, resource_markdown_for_path,
 };
 use gmark_markdown::{format_standard_markdown_link, percent_decode_link_component};

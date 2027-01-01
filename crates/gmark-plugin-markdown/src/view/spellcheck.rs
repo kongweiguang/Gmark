@@ -1,14 +1,14 @@
 // @author kongweiguang
 
 //! 本地离线拼写检查防抖调度：当 `MarkdownEditorSettings::spell_check` 开启时，
-//! 对可见正文块异步调用 `gmark_infrastructure::spellcheck` 并回写 `Block::spelling_diagnostics`；
+//! 对可见正文块异步调用 `crate::spellcheck` 并回写 `Block::spelling_diagnostics`；
 //! 关闭或切换至纯源码模式时即时清空全部拼写波浪线。
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use gmark_application::SpellingDiagnostic as AppSpellingDiagnostic;
-use gmark_infrastructure::spellcheck::check_spelling;
+use crate::spellcheck::check_spelling;
 use gpui::{Context, Entity, EntityId, WeakEntity};
 
 use crate::blocks::Block;
@@ -20,7 +20,7 @@ const SPELLCHECK_IDLE_DELAY: Duration = Duration::from_millis(200);
 const MAX_VISIBLE_SPELLCHECK_BLOCKS: usize = 64;
 
 fn convert_diagnostics(
-    raw: Vec<gmark_infrastructure::spellcheck::SpellingDiagnostic>,
+    raw: Vec<crate::spellcheck::SpellingDiagnostic>,
 ) -> Vec<AppSpellingDiagnostic> {
     raw.into_iter()
         .map(|item| AppSpellingDiagnostic {

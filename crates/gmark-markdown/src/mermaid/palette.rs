@@ -6,10 +6,6 @@
 //! 确保流程图、时序图、状态图、类图、ER 图、甘特图、饼图、Git 图、思维导图、用户旅程图等
 //! 在亮/暗模式与不同主题下呈现一致的视觉语言与可读对比度。
 
-use crate::ExportColor;
-use crate::ExportColorScheme;
-use crate::ExportTheme;
-
 /// 跨图表共用的字体族：优先现代无衬线字体并覆盖中文字体回退。
 pub const MERMAID_FONT_FAMILY: &str = "Inter, ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", \"DejaVu Sans\", sans-serif";
 
@@ -100,44 +96,6 @@ impl MermaidPalette {
             accent,
             series,
         }
-    }
-
-    /// 从导出主题派生统一色板，避免导出侧重复维护一套易漂移的配色公式。
-    pub fn from_export_theme(theme: &ExportTheme) -> Self {
-        let is_dark = theme.color_scheme == ExportColorScheme::Dark;
-        let c = &theme.colors;
-        let bg = export_color_to_rgb(c.background);
-        let code_bg = export_color_to_rgb(c.code_background);
-        let surface_base = if is_dark {
-            blend_rgb(0xffffff, bg, 0.06)
-        } else {
-            blend_rgb(0xffffff, code_bg, 0.72)
-        };
-        let text = export_color_to_rgb(c.text);
-        let muted = export_color_to_rgb(c.quote_text);
-        let border = export_color_to_rgb(c.border);
-        let accent = export_color_to_rgb(c.link);
-        let series = [
-            export_color_to_rgb(c.callout_note_border),
-            export_color_to_rgb(c.callout_tip_border),
-            export_color_to_rgb(c.callout_important_border),
-            export_color_to_rgb(c.callout_warning_border),
-            export_color_to_rgb(c.callout_caution_border),
-            accent,
-        ];
-
-        Self::from_anchors(
-            is_dark,
-            bg,
-            surface_base,
-            code_bg,
-            text,
-            muted,
-            border,
-            border,
-            accent,
-            series,
-        )
     }
 
     /// 构造注入当前统一语义色板的 `mermaid_rs_renderer::Theme`。
@@ -327,10 +285,6 @@ impl MermaidPalette {
             }
         }
     }
-}
-
-fn export_color_to_rgb(col: ExportColor) -> u32 {
-    (u32::from(col.red) << 16) | (u32::from(col.green) << 8) | u32::from(col.blue)
 }
 
 /// 线性混合前景与背景 RGB（`alpha = 1.0` 为纯前景，`0.0` 为纯背景）。

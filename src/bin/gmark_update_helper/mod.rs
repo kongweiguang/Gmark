@@ -15,7 +15,7 @@ use std::{
     time::Instant,
 };
 
-use gmark_update_core::{
+use gmark_updater::{
     ApplyFailureCode, ApplyPhaseV1, ApplyPlanV2, ApplyResultV2, Platform, RecoveryAction,
     StagedApplyArtifact, read_apply_result_v2, read_validated_apply_plan_v2,
     stage_and_verify_apply_plan_artifact_v2, validate_apply_plan_v2_files,
@@ -558,10 +558,10 @@ fn classify_install_failure(message: &str) -> ApplyFailureCode {
 }
 
 fn bound_message(message: String) -> String {
-    if message.len() <= gmark_update_core::MAX_APPLY_MESSAGE_BYTES {
+    if message.len() <= gmark_updater::MAX_APPLY_MESSAGE_BYTES {
         message
     } else {
-        let mut end = gmark_update_core::MAX_APPLY_MESSAGE_BYTES;
+        let mut end = gmark_updater::MAX_APPLY_MESSAGE_BYTES;
         while !message.is_char_boundary(end) {
             end -= 1;
         }

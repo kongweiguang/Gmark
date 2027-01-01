@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use gmark_update_core::{ApplyPhaseV1, ApplyProgressV1, UpdateCoreError, read_apply_progress_v1};
+use gmark_updater::{ApplyPhaseV1, ApplyProgressV1, UpdateCoreError, read_apply_progress_v1};
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, Bounds, Context, Render, SharedString, TitlebarOptions, Window,
@@ -70,7 +70,7 @@ pub fn validate_progress_path(path: &Path) -> Result<(), String> {
         return Err("update progress path must be absolute".to_owned());
     }
     if path.file_name().and_then(|name| name.to_str())
-        != Some(gmark_update_core::ApplyPlanV2::PROGRESS_FILE_NAME)
+        != Some(gmark_updater::ApplyPlanV2::PROGRESS_FILE_NAME)
     {
         return Err("update progress path must name progress.json".to_owned());
     }
@@ -89,7 +89,7 @@ fn transaction_id_from_progress_path(path: &Path) -> Result<Uuid, String> {
         .parent()
         .ok_or_else(|| "update progress path has no version root".to_owned())?;
     if transactions_dir.file_name().and_then(|name| name.to_str())
-        != Some(gmark_update_core::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
+        != Some(gmark_updater::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
         || !version_dir
             .file_name()
             .and_then(|name| name.to_str())

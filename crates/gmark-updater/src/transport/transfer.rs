@@ -8,14 +8,15 @@ use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gmark_update_core::{
-    BoundedTransferOutcome, DownloadControl, DownloadEvent, MAX_ENVELOPE_BYTES, Platform,
-    StagingPaths, UpdateCoreError, copy_bounded, parse_content_range_start, read_partial_metadata,
-    resume_request, verify_artifact_file, write_partial_metadata,
-};
 use reqwest::header::{
     ACCEPT, CONTENT_LENGTH, CONTENT_RANGE, ETAG, HeaderMap, HeaderValue, IF_RANGE, LAST_MODIFIED,
     RANGE, USER_AGENT,
+};
+
+use crate::{
+    BoundedTransferOutcome, DownloadControl, DownloadEvent, MAX_ENVELOPE_BYTES, Platform,
+    StagingPaths, UpdateCoreError, copy_bounded, parse_content_range_start, read_partial_metadata,
+    resume_request, verify_artifact_file, write_partial_metadata,
 };
 
 use super::{DownloadError, UpdateRelease, map_core_download_error};
@@ -158,7 +159,7 @@ pub fn download_release_with_client(
     }
     write_partial_metadata(
         &paths.partial_metadata_path,
-        &gmark_update_core::PartialMetadata {
+        &crate::PartialMetadata {
             etag: header_string(response.headers(), ETAG),
             last_modified: header_string(response.headers(), LAST_MODIFIED),
         },
@@ -309,20 +310,16 @@ fn commit_verified_artifact(
 }
 
 fn validate_artifact_metadata(release: &UpdateRelease) -> Result<(), DownloadError> {
-    gmark_update_core::policy::validate_official_release_url(&release.artifact_url, "artifact URL")
+    crate::policy::validate_official_release_url(&release.artifact_url, "artifact URL")
         .map_err(|error| DownloadError::Metadata(error.to_string()))?;
-    gmark_update_core::policy::validate_sha256(&release.artifact_sha256, "update artifact")
-        .map_err(|_| {
-            DownloadError::Metadata("update artifact has an invalid SHA-256".to_owned())
-        })?;
-    gmark_update_core::policy::validate_platform_format(
-        release.artifact_format,
-        &Platform::current(),
-    )
-    .and_then(|()| {
-        gmark_update_core::policy::validate_system_trust(release.system_trust, &Platform::current())
-    })
-    .map_err(|error| DownloadError::Metadata(error.to_string()))
+    crate::policy::validate_sha256(&release.artifact_sha256, "update artifact").map_err(|_| {
+        DownloadError::Metadata("update artifact has an invalid SHA-256".to_owned())
+    })?;
+    crate::policy::validate_platform_format(release.artifact_format, &Platform::current())
+        .and_then(|()| {
+            crate::policy::validate_system_trust(release.system_trust, &Platform::current())
+        })
+        .map_err(|error| DownloadError::Metadata(error.to_string()))
 }
 
 fn artifact_client() -> Result<reqwest::blocking::Client, DownloadError> {

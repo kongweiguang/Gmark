@@ -6,7 +6,7 @@ use crate::theme::{Theme, export_theme};
 use base64::{Engine as _, engine::general_purpose};
 
 fn render_html(markdown: &str, theme: &Theme, title: &str) -> String {
-    gmark_infrastructure::export::render_html(markdown, &export_theme(theme), title)
+    gmark_export::render_html(markdown, &export_theme(theme), title)
 }
 
 fn render_chromium_pdf_html_with_base_dir(
@@ -15,7 +15,7 @@ fn render_chromium_pdf_html_with_base_dir(
     title: &str,
     base_dir: Option<&Path>,
 ) -> String {
-    gmark_infrastructure::export::render_chromium_pdf_html_with_base_dir(
+    gmark_export::render_chromium_pdf_html_with_base_dir(
         markdown,
         &export_theme(theme),
         title,

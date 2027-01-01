@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use gmark_infrastructure::resource_io::resource_markdown_for_path;
+use crate::assets::resource_io::resource_markdown_for_path;
 use gmark_plugin_sdk::NoticeLevel;
 use gpui::{App, Context, Entity, EntityId, Focusable, Window, point, px};
 

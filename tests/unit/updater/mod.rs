@@ -393,7 +393,7 @@ fn lifecycle_lock_is_held_process_wide_until_explicit_release() {
         helper_log_path: transaction.join("helper.log"),
     };
     let transaction_id = uuid::Uuid::new_v4();
-    let plan = gmark_update_core::ApplyPlanV2::from_v1(&v1, transaction_id);
+    let plan = gmark_updater::ApplyPlanV2::from_v1(&v1, transaction_id);
     let transaction_dir = plan.transaction_dir().unwrap();
     std::fs::create_dir_all(transaction_dir).unwrap();
     register_lifecycle_lock(&plan).unwrap();
@@ -417,16 +417,16 @@ fn lifecycle_lock_is_held_process_wide_until_explicit_release() {
 fn v2_recovery_action_controls_retryability() {
     let transaction_id = uuid::Uuid::new_v4();
     for (action, retryable) in [
-        (gmark_update_core::RecoveryAction::ReattemptInstall, true),
-        (gmark_update_core::RecoveryAction::Redownload, true),
-        (gmark_update_core::RecoveryAction::Recheck, true),
-        (gmark_update_core::RecoveryAction::Manual, false),
+        (gmark_updater::RecoveryAction::ReattemptInstall, true),
+        (gmark_updater::RecoveryAction::Redownload, true),
+        (gmark_updater::RecoveryAction::Recheck, true),
+        (gmark_updater::RecoveryAction::Manual, false),
     ] {
-        let result = gmark_update_core::ApplyResultV2::failed(
+        let result = gmark_updater::ApplyResultV2::failed(
             transaction_id,
             "1.0.0",
             "1.1.0",
-            gmark_update_core::ApplyFailureCode::InstallerFailed,
+            gmark_updater::ApplyFailureCode::InstallerFailed,
             action,
             "failed",
         );
@@ -440,12 +440,12 @@ fn v2_recovery_action_controls_retryability() {
 #[test]
 fn v2_failure_keeps_copyable_detail_and_recovery_locations() {
     let detail = "installer failure ".repeat(256);
-    let result = gmark_update_core::ApplyResultV2::failed(
+    let result = gmark_updater::ApplyResultV2::failed(
         uuid::Uuid::new_v4(),
         "1.0.0",
         "1.1.0",
-        gmark_update_core::ApplyFailureCode::InstallerFailed,
-        gmark_update_core::RecoveryAction::Manual,
+        gmark_updater::ApplyFailureCode::InstallerFailed,
+        gmark_updater::RecoveryAction::Manual,
         detail.clone(),
     );
 
@@ -469,19 +469,19 @@ fn relaunched_transaction_restores_only_its_bound_terminal_result() {
     let root_path = root.path().to_path_buf();
     let transaction_id = uuid::Uuid::new_v4();
     let transaction = root_path
-        .join(gmark_update_core::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
+        .join(gmark_updater::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
         .join(transaction_id.hyphenated().to_string());
     std::fs::create_dir_all(&transaction).unwrap();
-    let result = gmark_update_core::ApplyResultV2::failed(
+    let result = gmark_updater::ApplyResultV2::failed(
         transaction_id,
         "1.0.0",
         "1.1.0",
-        gmark_update_core::ApplyFailureCode::RelaunchFailed,
-        gmark_update_core::RecoveryAction::Manual,
+        gmark_updater::ApplyFailureCode::RelaunchFailed,
+        gmark_updater::RecoveryAction::Manual,
         "new version was installed",
     );
-    gmark_update_core::write_apply_result_v2(
-        transaction.join(gmark_update_core::ApplyPlanV2::RESULT_FILE_NAME),
+    gmark_updater::write_apply_result_v2(
+        transaction.join(gmark_updater::ApplyPlanV2::RESULT_FILE_NAME),
         &result,
     )
     .unwrap();
@@ -500,7 +500,7 @@ fn transaction_directory_claim_is_create_new_and_releasable() {
     let version = root.path().join("v1.1.0");
     std::fs::create_dir(&version).unwrap();
     let transaction = version
-        .join(gmark_update_core::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
+        .join(gmark_updater::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
         .join(uuid::Uuid::new_v4().hyphenated().to_string());
 
     create_transaction_directory(&transaction).unwrap();

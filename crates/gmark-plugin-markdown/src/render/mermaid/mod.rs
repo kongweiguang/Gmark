@@ -2,7 +2,7 @@
 
 //! Mermaid fenced-block parsing and SVG rendering helpers.
 //!
-//! 实际图表渲染、主题派生与布局抛光委托给 `gmark_infrastructure::export::mermaid`，
+//! 实际图表渲染、主题派生与布局抛光委托给 `gmark_markdown::mermaid`，
 //! 确保编辑器内嵌预览、大图查看器与 HTML/PDF/PNG 导出完全同源；
 //! 本模块仅负责围栏解析、磁盘缓存与编辑器显示尺寸缩放。
 
@@ -22,7 +22,7 @@ pub use cache::{
     mermaid_cache_key, mermaid_display_cache_key, mermaid_display_scale,
     quantize_mermaid_display_width, scale_mermaid_svg_for_display, semantic_mermaid_line_count,
 };
-pub use gmark_infrastructure::export::mermaid::detect_mermaid_diagram_label;
+pub use gmark_markdown::mermaid::detect_mermaid_diagram_label;
 pub use theme::MermaidThemePalette;
 
 use super::write_cache_file_atomic;
@@ -336,5 +336,5 @@ pub fn render_mermaid_raw_with_palette(
     source: &str,
     palette: MermaidThemePalette,
 ) -> anyhow::Result<String> {
-    gmark_infrastructure::export::mermaid::render_mermaid_svg(source, palette.to_core_palette())
+    gmark_markdown::mermaid::render_mermaid_svg(source, palette.to_core_palette())
 }

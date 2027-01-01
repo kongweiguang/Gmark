@@ -29,6 +29,7 @@ pub mod projection;
 pub mod render;
 pub mod settings;
 pub mod source_mapping;
+pub mod spellcheck;
 pub mod table;
 pub mod tree;
 pub mod view;

@@ -72,7 +72,7 @@ use std::{
 };
 
 #[cfg(test)]
-use gmark_update_core::{
+use gmark_updater::{
     ApplyPlanV1, ApplyResultV1, Platform, read_apply_plan, validate_apply_plan_files,
     verify_apply_plan_artifact, write_apply_result,
 };

@@ -4420,7 +4420,7 @@ dependencies = [
  "gmark-plugin-typst",
  "gmark-source-tools",
  "gmark-ui",
- "gmark-update-core",
+ "gmark-updater",
  "gmark-workbench",
  "gpui",
  "gpui_platform",
@@ -4571,24 +4571,15 @@ name = "gmark-infrastructure"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
  "chardetng",
- "chromiumoxide",
  "crc32fast",
- "ed25519-dalek",
  "futures",
  "gmark-config",
  "gmark-document",
  "gmark-document-core",
  "gmark-document-runtime",
- "gmark-export",
- "gmark-markdown",
  "gmark-paged-document",
- "gmark-update-core",
- "harper-core",
  "notify-debouncer-full",
- "reqwest 0.13.4",
- "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4601,9 +4592,11 @@ name = "gmark-markdown"
 version = "0.1.0"
 dependencies = [
  "ammonia",
+ "anyhow",
  "cssparser",
  "html5ever 0.39.0",
  "markup5ever_rcdom 0.39.0+unofficial",
+ "mermaid-rs-renderer",
  "pulldown-cmark",
  "url",
 ]
@@ -4665,6 +4658,7 @@ dependencies = [
  "gmark-ui",
  "gmark-workbench",
  "gpui",
+ "harper-core",
  "image",
  "mermaid-rs-renderer",
  "pinyin",
@@ -4930,11 +4924,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "gmark-update-core"
+name = "gmark-updater"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
+ "gmark-config",
+ "reqwest 0.13.4",
  "semver",
  "serde",
  "serde_json",

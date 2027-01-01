@@ -7,13 +7,13 @@ use std::sync::Arc;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use ed25519_dalek::{Signer as _, SigningKey};
 #[cfg(feature = "updater-e2e")]
-use gmark_infrastructure::net::update_v2::validate_updater_e2e_manifest_url;
-use gmark_infrastructure::net::update_v2::{
+use gmark_updater::transport::validate_updater_e2e_manifest_url;
+use gmark_updater::transport::{
     ArtifactFormat, CheckOutcome, DownloadControl, DownloadEvent, SystemTrust, UpdateRelease,
     UpdateV2Error, compare_signed_manifest_v2, current_artifact_key, download_release_with_client,
     read_cached_envelope, verify_file, verify_signed_manifest_v2,
 };
-use gmark_update_core::{parse_content_range_start, read_partial_metadata, write_partial_metadata};
+use gmark_updater::{parse_content_range_start, read_partial_metadata, write_partial_metadata};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
@@ -154,7 +154,7 @@ fn atomic_metadata_commit_replaces_an_existing_file() {
     let path = root.path().join("partial.json");
     write_partial_metadata(
         &path,
-        &gmark_update_core::PartialMetadata {
+        &gmark_updater::PartialMetadata {
             etag: Some("old".to_owned()),
             last_modified: None,
         },
@@ -162,7 +162,7 @@ fn atomic_metadata_commit_replaces_an_existing_file() {
     .unwrap();
     write_partial_metadata(
         &path,
-        &gmark_update_core::PartialMetadata {
+        &gmark_updater::PartialMetadata {
             etag: Some("new".to_owned()),
             last_modified: None,
         },
@@ -180,7 +180,7 @@ fn oversized_cached_envelope_is_rejected_before_manifest_parsing() {
     let envelope = root.path().join("manifest.envelope.json");
     std::fs::write(
         &envelope,
-        vec![b'x'; gmark_update_core::MAX_ENVELOPE_BYTES + 1],
+        vec![b'x'; gmark_updater::MAX_ENVELOPE_BYTES + 1],
     )
     .unwrap();
 
@@ -289,7 +289,7 @@ fn resumable_download_requests_the_missing_range_and_reports_monotonic_progress(
 #[test]
 fn dev_build_without_verification_key_reports_unconfigured_variant() {
     if option_env!("GMARK_UPDATE_PUBLIC_KEY_BASE64").is_none() {
-        let error = gmark_infrastructure::net::update_v2::check_latest_version_v2("0.1.0")
+        let error = gmark_updater::transport::check_latest_version_v2("0.1.0")
             .expect_err("dev build without embedded key must fail with semantic variant");
         assert_eq!(error, UpdateV2Error::UnconfiguredVerificationKey);
     }

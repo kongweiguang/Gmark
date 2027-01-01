@@ -36,7 +36,7 @@ members = [
     "crates/gmark-source-tools",
     "crates/gmark-typst",
     "crates/gmark-ui",
-    "crates/gmark-update-core",
+    "crates/gmark-updater",
     "crates/gmark-workbench",
     "xtask",
 ]
@@ -191,7 +191,7 @@ collapsible_if = "allow"
 collapsible_else_if = "allow"
 
 [features]
-updater-e2e = ["gmark-infrastructure/updater-e2e", "gmark-update-core/updater-e2e"]
+updater-e2e = ["gmark-updater/updater-e2e"]
 default = [
     "code-highlight-core",
     "code-highlight-official",
@@ -202,7 +202,6 @@ default = [
 ]
 code-highlight-core = [
     "gmark-export/code-highlight-core",
-    "gmark-infrastructure/code-highlight-core",
     "gmark-plugin-markdown/code-highlight-core",
     "gmark-plugin-media/code-highlight-core",
     "gmark-plugin-source/code-highlight-core",
@@ -212,7 +211,6 @@ code-highlight-core = [
 ]
 html-native = [
     "gmark-export/html-native",
-    "gmark-infrastructure/html-native",
     "gmark-markdown/html-native",
     "gmark-plugin-markdown/html-native",
     "native-html-render",
@@ -221,7 +219,6 @@ native-html-render = ["gmark-plugin-markdown/native-html-render"]
 code-highlight-official = [
     "code-highlight-core",
     "gmark-export/code-highlight-official",
-    "gmark-infrastructure/code-highlight-official",
     "gmark-plugin-markdown/code-highlight-official",
     "gmark-plugin-media/code-highlight-official",
     "gmark-plugin-source/code-highlight-official",
@@ -232,7 +229,6 @@ code-highlight-official = [
 code-highlight-config = [
     "code-highlight-core",
     "gmark-export/code-highlight-config",
-    "gmark-infrastructure/code-highlight-config",
     "gmark-plugin-markdown/code-highlight-config",
     "gmark-plugin-media/code-highlight-config",
     "gmark-plugin-source/code-highlight-config",
@@ -243,7 +239,6 @@ code-highlight-config = [
 code-highlight-extra = [
     "code-highlight-core",
     "gmark-export/code-highlight-extra",
-    "gmark-infrastructure/code-highlight-extra",
     "gmark-plugin-markdown/code-highlight-extra",
     "gmark-plugin-media/code-highlight-extra",
     "gmark-plugin-source/code-highlight-extra",
@@ -262,7 +257,7 @@ gmark-document-runtime = { path = "crates/gmark-document-runtime" }
 gmark-config = { path = "crates/gmark-config" }
 gmark-export = { path = "crates/gmark-export", default-features = false }
 gmark-file-platform = { path = "crates/gmark-file-platform" }
-gmark-infrastructure = { path = "crates/gmark-infrastructure", default-features = false }
+gmark-infrastructure = { path = "crates/gmark-infrastructure" }
 gmark-markdown = { path = "crates/gmark-markdown", default-features = false }
 gmark-paged-document = { path = "crates/gmark-paged-document" }
 gmark-plugin-markdown = { path = "crates/gmark-plugin-markdown", default-features = false }
@@ -274,7 +269,7 @@ gmark-plugin-structured = { path = "crates/gmark-plugin-structured", default-fea
 gmark-plugin-typst = { path = "crates/gmark-plugin-typst" }
 gmark-source-tools = { path = "crates/gmark-source-tools", default-features = false }
 gmark-ui = { path = "crates/gmark-ui", default-features = false }
-gmark-update-core = { path = "crates/gmark-update-core" }
+gmark-updater = { path = "crates/gmark-updater", features = ["transport"] }
 gmark-workbench = { path = "crates/gmark-workbench" }
 uuid.workspace = true
 gpui.workspace = true

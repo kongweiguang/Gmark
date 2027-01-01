@@ -2,7 +2,7 @@
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer as _, SigningKey};
-use gmark_update_core::{
+use gmark_updater::{
     ArtifactFormat, MAX_ENVELOPE_BYTES, Platform, SystemTrust, UpdateCheckOutcome, UpdateCoreError,
     evaluate_update, parse_verified_manifest, rollout_bucket, rollout_eligible, select_artifact,
 };

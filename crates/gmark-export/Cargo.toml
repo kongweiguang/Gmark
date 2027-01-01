@@ -28,7 +28,7 @@ base64.workspace = true
 chromiumoxide.workspace = true
 futures.workspace = true
 gmark-config = { path = "../gmark-config" }
-gmark-markdown = { path = "../gmark-markdown", default-features = false }
+gmark-markdown = { path = "../gmark-markdown", default-features = false, features = ["mermaid"] }
 gmark-typst = { path = "../gmark-typst" }
 mermaid-rs-renderer.workspace = true
 pulldown-cmark.workspace = true

@@ -652,7 +652,7 @@ fn extract_export_payload(item: &AnyPaneItem, selection_only: bool, cx: &App) ->
 }
 
 use gmark_config::{AttachmentDisplayMode, ImageDisplayMode, MediaDisplayPreferences};
-pub(crate) use gmark_infrastructure::export::{ExportMediaDisplay, ExportMediaMode, ExportOptions};
+pub(crate) use gmark_export::{ExportMediaDisplay, ExportMediaMode, ExportOptions};
 
 /// 将配置域的 `MediaDisplayPreferences` 映射为导出域的 `ExportOptions`，使 HTML/PDF/PNG 导出遵循用户媒体展示偏好。
 pub(crate) fn export_options_from_media_display(
