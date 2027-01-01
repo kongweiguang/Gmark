@@ -5,58 +5,88 @@
 use gmark_json_graph::JsonValueKind;
 use gpui::{App, SharedString};
 
-use super::{current_strings, is_chinese, pick};
+use super::{current_strings, is_chinese, pick, pick_str};
 
-/// Localized placeholder for the JSON Graph filter input.
-#[must_use]
-pub fn json_graph_filter_placeholder(cx: &App) -> SharedString {
-    SharedString::from(current_strings(cx).json_graph_search_placeholder.clone())
+macro_rules! graph_pick_fns {
+    ($( $(#[$meta:meta])* $name:ident => ($zh:literal, $en:literal) ),+ $(,)?) => {
+        $(
+            $(#[$meta])*
+            #[must_use]
+            pub fn $name(cx: &App) -> SharedString {
+                pick(cx, $zh, $en)
+            }
+        )+
+    };
 }
 
-/// Localized placeholder for the JSON Graph value edit input.
-#[must_use]
-pub fn json_graph_edit_placeholder(cx: &App) -> SharedString {
-    pick(cx, "输入合法的 JSON 值…", "Valid JSON value…")
+macro_rules! graph_base_fns {
+    ($( $(#[$meta:meta])* $name:ident => $field:ident ),+ $(,)?) => {
+        $(
+            $(#[$meta])*
+            #[must_use]
+            pub fn $name(cx: &App) -> SharedString {
+                SharedString::from(current_strings(cx).$field.clone())
+            }
+        )+
+    };
 }
 
-/// Localized previous-match button label in JSON Graph toolbar.
-#[must_use]
-pub fn json_graph_prev_match(cx: &App) -> SharedString {
-    pick(cx, "上一个", "Prev")
+graph_base_fns! {
+    /// Localized placeholder for the JSON Graph filter input.
+    json_graph_filter_placeholder => json_graph_search_placeholder,
+    /// Localized context-menu "Edit Value" label.
+    json_graph_menu_edit => json_graph_edit_value,
+    /// Localized Cancel button label.
+    cancel_label => preferences_cancel,
+    /// Localized invalid-JSON error in JSON Graph edit modal.
+    json_graph_edit_invalid_error => json_graph_edit_invalid,
+    /// Localized "Locate in Source" button label in the Inspector.
+    inspector_locate_source => json_graph_locate_source,
 }
 
-/// Localized next-match button label in JSON Graph toolbar.
-#[must_use]
-pub fn json_graph_next_match(cx: &App) -> SharedString {
-    pick(cx, "下一个", "Next")
-}
-
-/// Localized Fit-to-viewport button label in JSON Graph toolbar.
-#[must_use]
-pub fn json_graph_fit(cx: &App) -> SharedString {
-    pick(cx, "适配视图", "Fit")
+graph_pick_fns! {
+    /// Localized placeholder for the JSON Graph value edit input.
+    json_graph_edit_placeholder => ("输入合法的 JSON 值…", "Valid JSON value…"),
+    /// Localized previous-match button label in JSON Graph toolbar.
+    json_graph_prev_match => ("上一个", "Prev"),
+    /// Localized next-match button label in JSON Graph toolbar.
+    json_graph_next_match => ("下一个", "Next"),
+    /// Localized Fit-to-viewport button label in JSON Graph toolbar.
+    json_graph_fit => ("适配视图", "Fit"),
+    /// Localized tooltip for the JSON structure status-bar node-count segment.
+    json_graph_nodes_tooltip => ("JSON 结构视图节点数", "JSON structure projected nodes"),
+    /// Localized empty-document placeholder in JSON Graph canvas.
+    json_graph_empty_doc => ("空 JSON 文档", "Empty JSON document"),
+    /// Localized context-menu "Copy JSON" label.
+    json_graph_menu_copy => ("复制 JSON", "Copy JSON"),
+    /// Localized Apply button label.
+    apply_label => ("应用", "Apply"),
+    /// Localized read-only error in JSON Graph edit modal.
+    json_graph_edit_read_only_error => (
+        "非 UTF-8 或只读文档无法编辑。",
+        "Non-UTF-8 or read-only document cannot be edited."
+    ),
+    /// Localized stale-revision error in JSON Graph edit modal.
+    json_graph_edit_stale_error => (
+        "源文档在编辑打开后已变更，请先重新加载当前值。",
+        "Source changed since edit opened; reload value first."
+    ),
+    // ---- Structured Inspector ----
+    /// Localized Inspector panel title.
+    inspector_title => ("结构检查器", "Inspector"),
+    /// Localized Inspector empty-selection placeholder.
+    inspector_empty => ("未选中任何项", "No item selected"),
 }
 
 /// Localized node count label in JSON Graph toolbar & status bar.
 #[must_use]
 pub fn json_graph_nodes_count(cx: &App, count: usize) -> SharedString {
     if is_chinese(cx) {
-        SharedString::from(format!("{count} 个节点"))
+        format!("{count} 个节点")
     } else {
-        SharedString::from(format!("{count} nodes"))
+        format!("{count} nodes")
     }
-}
-
-/// Localized tooltip for the JSON structure status-bar node-count segment.
-#[must_use]
-pub fn json_graph_nodes_tooltip(cx: &App) -> SharedString {
-    pick(cx, "JSON 结构视图节点数", "JSON structure projected nodes")
-}
-
-/// Localized empty-document placeholder in JSON Graph canvas.
-#[must_use]
-pub fn json_graph_empty_doc(cx: &App) -> SharedString {
-    pick(cx, "空 JSON 文档", "Empty JSON document")
+    .into()
 }
 
 /// Localized syntax error message displayed on the JSON structure canvas.
@@ -79,10 +109,11 @@ pub fn json_graph_parse_error(cx: &App, offset: u64, message: &str) -> SharedStr
             "leading zero in number" => "数字不允许前导零",
             _ => message,
         };
-        SharedString::from(format!("第 {offset} 字节附近 JSON 语法错误：{localized}"))
+        format!("第 {offset} 字节附近 JSON 语法错误：{localized}")
     } else {
-        SharedString::from(format!("Invalid JSON near byte {offset}: {message}"))
+        format!("Invalid JSON near byte {offset}: {message}")
     }
+    .into()
 }
 
 /// Localized overflow row expansion label (`+N more…` / `再显示 N 项`).
@@ -96,19 +127,7 @@ pub fn json_graph_more_rows(cx: &App, hidden_count: usize) -> String {
 /// Localized empty-container fallback text inside a JSON Graph card.
 #[must_use]
 pub fn json_graph_empty_value(cx: &App) -> &'static str {
-    if is_chinese(cx) { "空" } else { "empty" }
-}
-
-/// Localized context-menu "Edit Value" label.
-#[must_use]
-pub fn json_graph_menu_edit(cx: &App) -> SharedString {
-    SharedString::from(current_strings(cx).json_graph_edit_value.clone())
-}
-
-/// Localized context-menu "Copy JSON" label.
-#[must_use]
-pub fn json_graph_menu_copy(cx: &App) -> SharedString {
-    pick(cx, "复制 JSON", "Copy JSON")
+    pick_str(cx, "空", "empty")
 }
 
 /// Localized context-menu "Toggle Collapse" label.
@@ -116,173 +135,46 @@ pub fn json_graph_menu_copy(cx: &App) -> SharedString {
 pub fn json_graph_menu_toggle_collapse(cx: &App, collapsed: bool) -> SharedString {
     let strings = current_strings(cx);
     if collapsed {
-        SharedString::from(strings.json_graph_expand.clone())
+        strings.json_graph_expand.clone()
     } else {
-        SharedString::from(strings.json_graph_collapse.clone())
+        strings.json_graph_collapse.clone()
     }
+    .into()
 }
 
 /// Localized JSON value edit modal title.
 #[must_use]
 pub fn json_graph_edit_title(cx: &App, label: &str) -> SharedString {
-    SharedString::from(format!(
-        "{} · {label}",
-        current_strings(cx).json_graph_edit_value
-    ))
-}
-
-/// Localized Cancel button label.
-#[must_use]
-pub fn cancel_label(cx: &App) -> SharedString {
-    SharedString::from(current_strings(cx).preferences_cancel.clone())
-}
-
-/// Localized Apply button label.
-#[must_use]
-pub fn apply_label(cx: &App) -> SharedString {
-    pick(cx, "应用", "Apply")
-}
-
-/// Localized read-only error in JSON Graph edit modal.
-#[must_use]
-pub fn json_graph_edit_read_only_error(cx: &App) -> SharedString {
-    pick(
-        cx,
-        "非 UTF-8 或只读文档无法编辑。",
-        "Non-UTF-8 or read-only document cannot be edited.",
-    )
+    format!("{} · {label}", current_strings(cx).json_graph_edit_value).into()
 }
 
 /// Localized oversized-value error in JSON Graph edit modal.
 #[must_use]
 pub fn json_graph_edit_too_large_error(cx: &App, bytes: u64) -> SharedString {
-    SharedString::from(
-        current_strings(cx)
-            .json_graph_edit_too_large_template
-            .replace("{bytes}", &bytes.to_string()),
-    )
-}
-
-/// Localized stale-revision error in JSON Graph edit modal.
-#[must_use]
-pub fn json_graph_edit_stale_error(cx: &App) -> SharedString {
-    pick(
-        cx,
-        "源文档在编辑打开后已变更，请先重新加载当前值。",
-        "Source changed since edit opened; reload value first.",
-    )
-}
-
-/// Localized invalid-JSON error in JSON Graph edit modal.
-#[must_use]
-pub fn json_graph_edit_invalid_error(cx: &App) -> SharedString {
-    SharedString::from(current_strings(cx).json_graph_edit_invalid.clone())
-}
-
-// ---- Structured Inspector ----
-
-/// Localized Inspector panel title.
-#[must_use]
-pub fn inspector_title(cx: &App) -> SharedString {
-    pick(cx, "结构检查器", "Inspector")
-}
-
-/// Localized Inspector empty-selection placeholder.
-#[must_use]
-pub fn inspector_empty(cx: &App) -> SharedString {
-    pick(cx, "未选中任何项", "No item selected")
+    current_strings(cx)
+        .json_graph_edit_too_large_template
+        .replace("{bytes}", &bytes.to_string())
+        .into()
 }
 
 /// Localized field labels inside the structured inspector panel.
 #[must_use]
 pub fn inspector_field_label(cx: &App, key: &str) -> &'static str {
-    let zh = is_chinese(cx);
-    match key {
-        "path" => {
-            if zh {
-                "路径"
-            } else {
-                "Path"
-            }
-        }
-        "type" => {
-            if zh {
-                "类型"
-            } else {
-                "Type"
-            }
-        }
-        "value" => {
-            if zh {
-                "值"
-            } else {
-                "Value"
-            }
-        }
-        "column" => {
-            if zh {
-                "列"
-            } else {
-                "Column"
-            }
-        }
-        "row" => {
-            if zh {
-                "行"
-            } else {
-                "Row"
-            }
-        }
-        "line" => {
-            if zh {
-                "行号"
-            } else {
-                "Line"
-            }
-        }
-        "status" => {
-            if zh {
-                "状态"
-            } else {
-                "Status"
-            }
-        }
-        "keys" => {
-            if zh {
-                "顶层键"
-            } else {
-                "Top Keys"
-            }
-        }
-        "children" => {
-            if zh {
-                "子节点"
-            } else {
-                "Children"
-            }
-        }
-        "valid" => {
-            if zh {
-                "有效"
-            } else {
-                "Valid"
-            }
-        }
-        "invalid" => {
-            if zh {
-                "无效"
-            } else {
-                "Invalid"
-            }
-        }
-        _ => "",
-    }
-}
-
-/// Localized "Locate in Source" button label in the Inspector.
-#[must_use]
-pub fn inspector_locate_source(cx: &App) -> SharedString {
-    SharedString::from(current_strings(cx).json_graph_locate_source.clone())
+    let (zh, en) = match key {
+        "path" => ("路径", "Path"),
+        "type" => ("类型", "Type"),
+        "value" => ("值", "Value"),
+        "column" => ("列", "Column"),
+        "row" => ("行", "Row"),
+        "line" => ("行号", "Line"),
+        "status" => ("状态", "Status"),
+        "keys" => ("顶层键", "Top Keys"),
+        "children" => ("子节点", "Children"),
+        "valid" => ("有效", "Valid"),
+        "invalid" => ("无效", "Invalid"),
+        _ => return "",
+    };
+    if is_chinese(cx) { zh } else { en }
 }
 
 /// Localized display label for a [`JsonValueKind`] inside the structured inspector.

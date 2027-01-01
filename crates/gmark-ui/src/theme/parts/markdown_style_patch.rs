@@ -10,21 +10,42 @@ use super::{
 };
 use crate::theme::{FontWeightDef, pack_io::PackError};
 
-macro_rules! copy_some_fields {
-    ($src:expr, $dst:expr, [$($field:ident),+ $(,)?]) => {
-        $(if let Some(v) = $src.$field { $dst.$field = v; })+
-    };
-}
+/// 单源生成标量样式补丁结构、`from_tokens`、`apply_to` 与有限正/非负浮点校验。
+macro_rules! define_scalar_patch {
+    (
+        $(#[$meta:meta])*
+        $name:ident ($target:ty, $prefix:literal) {
+            positive: [$($pos:ident),* $(,)?],
+            non_neg: [$($nn:ident),* $(,)?] $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+        #[serde(default)]
+        pub struct $name {
+            $(#[serde(skip_serializing_if = "Option::is_none")] pub $pos: Option<f32>,)*
+            $(#[serde(skip_serializing_if = "Option::is_none")] pub $nn: Option<f32>,)*
+        }
 
-macro_rules! validate_positive_fields {
-    ($self:expr, $prefix:expr, [$($field:ident),+ $(,)?]) => {
-        $(validate_positive_f32(concat!($prefix, stringify!($field)), $self.$field)?;)+
-    };
-}
+        impl $name {
+            pub(super) fn from_tokens(t: &$target) -> Self {
+                Self {
+                    $($pos: Some(t.$pos),)*
+                    $($nn: Some(t.$nn),)*
+                }
+            }
 
-macro_rules! validate_non_negative_fields {
-    ($self:expr, $prefix:expr, [$($field:ident),+ $(,)?]) => {
-        $(validate_non_negative_f32(concat!($prefix, stringify!($field)), $self.$field)?;)+
+            pub(super) fn apply_to(&self, target: &mut $target) {
+                $(if let Some(v) = self.$pos { target.$pos = v; })*
+                $(if let Some(v) = self.$nn { target.$nn = v; })*
+            }
+
+            pub(super) fn validate(&self) -> Result<(), PackError> {
+                $(validate_positive_f32(concat!($prefix, stringify!($pos)), self.$pos)?;)*
+                $(validate_non_negative_f32(concat!($prefix, stringify!($nn)), self.$nn)?;)*
+                Ok(())
+            }
+        }
     };
 }
 
@@ -52,6 +73,12 @@ fn validate_non_negative_f32(field: &str, value: Option<f32>) -> Result<(), Pack
         });
     }
     Ok(())
+}
+
+macro_rules! copy_some_fields {
+    ($src:expr, $dst:expr, [$($field:ident),+ $(,)?]) => {
+        $(if let Some(v) = $src.$field { $dst.$field = v; })+
+    };
 }
 
 /// 单级标题的可选覆写补丁。
@@ -147,42 +174,46 @@ pub struct MarkdownTypographyPatch {
 }
 
 impl MarkdownTypographyPatch {
-    pub(super) fn from_tokens(tokens: &MarkdownTypographyTokens) -> Self {
+    pub(super) fn from_tokens(t: &MarkdownTypographyTokens) -> Self {
         Self {
-            body_font_family: tokens.body_font_family.clone(),
-            heading_font_family: tokens.heading_font_family.clone(),
-            code_font_family: tokens.code_font_family.clone(),
-            mermaid_font_family: tokens.mermaid_font_family.clone(),
-            text_size: Some(tokens.text_size),
-            text_line_height: Some(tokens.text_line_height),
-            heading_line_height: Some(tokens.heading_line_height),
-            code_size: Some(tokens.code_size),
-            h1: Some(HeadingStylePatch::from_token(&tokens.h1)),
-            h2: Some(HeadingStylePatch::from_token(&tokens.h2)),
-            h3: Some(HeadingStylePatch::from_token(&tokens.h3)),
-            h4: Some(HeadingStylePatch::from_token(&tokens.h4)),
-            h5: Some(HeadingStylePatch::from_token(&tokens.h5)),
-            h6: Some(HeadingStylePatch::from_token(&tokens.h6)),
-            table_header_weight: Some(tokens.table_header_weight.clone()),
-            callout_title_weight: Some(tokens.callout_title_weight.clone()),
-            script_scale: Some(tokens.script_scale),
-            script_offset: Some(tokens.script_offset),
+            body_font_family: t.body_font_family.clone(),
+            heading_font_family: t.heading_font_family.clone(),
+            code_font_family: t.code_font_family.clone(),
+            mermaid_font_family: t.mermaid_font_family.clone(),
+            text_size: Some(t.text_size),
+            text_line_height: Some(t.text_line_height),
+            heading_line_height: Some(t.heading_line_height),
+            code_size: Some(t.code_size),
+            h1: Some(HeadingStylePatch::from_token(&t.h1)),
+            h2: Some(HeadingStylePatch::from_token(&t.h2)),
+            h3: Some(HeadingStylePatch::from_token(&t.h3)),
+            h4: Some(HeadingStylePatch::from_token(&t.h4)),
+            h5: Some(HeadingStylePatch::from_token(&t.h5)),
+            h6: Some(HeadingStylePatch::from_token(&t.h6)),
+            table_header_weight: Some(t.table_header_weight.clone()),
+            callout_title_weight: Some(t.callout_title_weight.clone()),
+            script_scale: Some(t.script_scale),
+            script_offset: Some(t.script_offset),
         }
     }
 
     pub(super) fn apply_to(&self, target: &mut MarkdownTypographyTokens) {
-        if let Some(ref v) = self.body_font_family {
-            target.body_font_family = Some(v.clone());
+        macro_rules! clone_opt_field {
+            ($($f:ident),+ $(,)?) => {
+                $(if let Some(ref v) = self.$f { target.$f = Some(v.clone()); })+
+            };
         }
-        if let Some(ref v) = self.heading_font_family {
-            target.heading_font_family = Some(v.clone());
+        macro_rules! apply_heading_field {
+            ($($h:ident),+ $(,)?) => {
+                $(if let Some(ref p) = self.$h { p.apply_to(&mut target.$h); })+
+            };
         }
-        if let Some(ref v) = self.code_font_family {
-            target.code_font_family = Some(v.clone());
-        }
-        if let Some(ref v) = self.mermaid_font_family {
-            target.mermaid_font_family = Some(v.clone());
-        }
+        clone_opt_field!(
+            body_font_family,
+            heading_font_family,
+            code_font_family,
+            mermaid_font_family,
+        );
         copy_some_fields!(
             self,
             target,
@@ -192,27 +223,10 @@ impl MarkdownTypographyPatch {
                 heading_line_height,
                 code_size,
                 script_scale,
-                script_offset,
+                script_offset
             ]
         );
-        if let Some(ref p) = self.h1 {
-            p.apply_to(&mut target.h1);
-        }
-        if let Some(ref p) = self.h2 {
-            p.apply_to(&mut target.h2);
-        }
-        if let Some(ref p) = self.h3 {
-            p.apply_to(&mut target.h3);
-        }
-        if let Some(ref p) = self.h4 {
-            p.apply_to(&mut target.h4);
-        }
-        if let Some(ref p) = self.h5 {
-            p.apply_to(&mut target.h5);
-        }
-        if let Some(ref p) = self.h6 {
-            p.apply_to(&mut target.h6);
-        }
+        apply_heading_field!(h1, h2, h3, h4, h5, h6);
         if let Some(ref v) = self.table_header_weight {
             target.table_header_weight = v.clone();
         }
@@ -223,18 +237,16 @@ impl MarkdownTypographyPatch {
 
     /// 校验排版补丁中的所有浮点字号、行高与标题间距均为有限合法值。
     pub(super) fn validate(&self) -> Result<(), PackError> {
-        validate_positive_fields!(
-            self,
-            "typography.",
-            [
-                text_size,
-                text_line_height,
-                heading_line_height,
-                code_size,
-                script_scale,
-            ]
-        );
-        validate_non_negative_fields!(self, "typography.", [script_offset]);
+        for (name, val) in [
+            ("typography.text_size", self.text_size),
+            ("typography.text_line_height", self.text_line_height),
+            ("typography.heading_line_height", self.heading_line_height),
+            ("typography.code_size", self.code_size),
+            ("typography.script_scale", self.script_scale),
+        ] {
+            validate_positive_f32(name, val)?;
+        }
+        validate_non_negative_f32("typography.script_offset", self.script_offset)?;
         for (label, patch) in [
             ("typography.h1", &self.h1),
             ("typography.h2", &self.h2),
@@ -251,241 +263,51 @@ impl MarkdownTypographyPatch {
     }
 }
 
-/// 布局令牌的可选覆写补丁。
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct MarkdownLayoutPatch {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub content_max_width: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub editor_padding: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub block_gap: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub nested_block_indent: Option<f32>,
-}
-
-impl MarkdownLayoutPatch {
-    pub(super) fn from_tokens(tokens: &MarkdownLayoutTokens) -> Self {
-        Self {
-            content_max_width: Some(tokens.content_max_width),
-            editor_padding: Some(tokens.editor_padding),
-            block_gap: Some(tokens.block_gap),
-            nested_block_indent: Some(tokens.nested_block_indent),
-        }
-    }
-
-    pub(super) fn apply_to(&self, target: &mut MarkdownLayoutTokens) {
-        copy_some_fields!(
-            self,
-            target,
-            [
-                content_max_width,
-                editor_padding,
-                block_gap,
-                nested_block_indent,
-            ]
-        );
-    }
-
-    /// 校验布局补丁中的正文最大宽度与间距参数均为有限合法值。
-    pub(super) fn validate(&self) -> Result<(), PackError> {
-        validate_positive_fields!(self, "layout.", [content_max_width]);
-        validate_non_negative_fields!(
-            self,
-            "layout.",
-            [editor_padding, block_gap, nested_block_indent]
-        );
-        Ok(())
+define_scalar_patch! {
+    /// 布局令牌的可选覆写补丁。
+    MarkdownLayoutPatch (MarkdownLayoutTokens, "layout.") {
+        positive: [content_max_width],
+        non_neg: [editor_padding, block_gap, nested_block_indent],
     }
 }
 
-/// 块级参数的可选覆写补丁。
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct MarkdownBlockPatch {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub quote_border_width: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub quote_padding_left: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub quote_padding_y: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub callout_padding_x: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub callout_padding_y: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub callout_body_gap: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub callout_radius: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub callout_border_width: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub callout_header_gap: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub callout_header_margin_bottom: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub code_block_padding_x: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub code_block_padding_y: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub code_block_radius: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub code_block_line_height: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub inline_code_pad_x: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub inline_code_pad_y: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub inline_code_radius: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub table_cell_padding_x: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub table_cell_padding_y: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub table_cell_min_height: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub table_radius: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub table_border_width: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub math_inline_pad_x: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub math_block_padding_y: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub math_block_radius: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub math_font_scale: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub image_radius: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub image_root_max_height: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub image_cell_max_height: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub image_caption_gap: Option<f32>,
-}
-
-impl MarkdownBlockPatch {
-    pub(super) fn from_tokens(t: &MarkdownBlockTokens) -> Self {
-        Self {
-            quote_border_width: Some(t.quote_border_width),
-            quote_padding_left: Some(t.quote_padding_left),
-            quote_padding_y: Some(t.quote_padding_y),
-            callout_padding_x: Some(t.callout_padding_x),
-            callout_padding_y: Some(t.callout_padding_y),
-            callout_body_gap: Some(t.callout_body_gap),
-            callout_radius: Some(t.callout_radius),
-            callout_border_width: Some(t.callout_border_width),
-            callout_header_gap: Some(t.callout_header_gap),
-            callout_header_margin_bottom: Some(t.callout_header_margin_bottom),
-            code_block_padding_x: Some(t.code_block_padding_x),
-            code_block_padding_y: Some(t.code_block_padding_y),
-            code_block_radius: Some(t.code_block_radius),
-            code_block_line_height: Some(t.code_block_line_height),
-            inline_code_pad_x: Some(t.inline_code_pad_x),
-            inline_code_pad_y: Some(t.inline_code_pad_y),
-            inline_code_radius: Some(t.inline_code_radius),
-            table_cell_padding_x: Some(t.table_cell_padding_x),
-            table_cell_padding_y: Some(t.table_cell_padding_y),
-            table_cell_min_height: Some(t.table_cell_min_height),
-            table_radius: Some(t.table_radius),
-            table_border_width: Some(t.table_border_width),
-            math_inline_pad_x: Some(t.math_inline_pad_x),
-            math_block_padding_y: Some(t.math_block_padding_y),
-            math_block_radius: Some(t.math_block_radius),
-            math_font_scale: Some(t.math_font_scale),
-            image_radius: Some(t.image_radius),
-            image_root_max_height: Some(t.image_root_max_height),
-            image_cell_max_height: Some(t.image_cell_max_height),
-            image_caption_gap: Some(t.image_caption_gap),
-        }
-    }
-
-    pub(super) fn apply_to(&self, target: &mut MarkdownBlockTokens) {
-        copy_some_fields!(
-            self,
-            target,
-            [
-                quote_border_width,
-                quote_padding_left,
-                quote_padding_y,
-                callout_padding_x,
-                callout_padding_y,
-                callout_body_gap,
-                callout_radius,
-                callout_border_width,
-                callout_header_gap,
-                callout_header_margin_bottom,
-                code_block_padding_x,
-                code_block_padding_y,
-                code_block_radius,
-                code_block_line_height,
-                inline_code_pad_x,
-                inline_code_pad_y,
-                inline_code_radius,
-                table_cell_padding_x,
-                table_cell_padding_y,
-                table_cell_min_height,
-                table_radius,
-                table_border_width,
-                math_inline_pad_x,
-                math_block_padding_y,
-                math_block_radius,
-                math_font_scale,
-                image_radius,
-                image_root_max_height,
-                image_cell_max_height,
-                image_caption_gap,
-            ]
-        );
-    }
-
-    /// 校验块级补丁中的所有尺寸、倍率、内边距与圆角参数均为有限合法值。
-    pub(super) fn validate(&self) -> Result<(), PackError> {
-        validate_positive_fields!(
-            self,
-            "blocks.",
-            [
-                code_block_line_height,
-                table_cell_min_height,
-                math_font_scale,
-                image_root_max_height,
-                image_cell_max_height,
-            ]
-        );
-        validate_non_negative_fields!(
-            self,
-            "blocks.",
-            [
-                quote_border_width,
-                quote_padding_left,
-                quote_padding_y,
-                callout_padding_x,
-                callout_padding_y,
-                callout_body_gap,
-                callout_radius,
-                callout_border_width,
-                callout_header_gap,
-                callout_header_margin_bottom,
-                code_block_padding_x,
-                code_block_padding_y,
-                code_block_radius,
-                inline_code_pad_x,
-                inline_code_pad_y,
-                inline_code_radius,
-                table_cell_padding_x,
-                table_cell_padding_y,
-                table_radius,
-                table_border_width,
-                math_inline_pad_x,
-                math_block_padding_y,
-                math_block_radius,
-                image_radius,
-                image_caption_gap,
-            ]
-        );
-        Ok(())
+define_scalar_patch! {
+    /// 块级参数的可选覆写补丁。
+    MarkdownBlockPatch (MarkdownBlockTokens, "blocks.") {
+        positive: [
+            code_block_line_height,
+            table_cell_min_height,
+            math_font_scale,
+            image_root_max_height,
+            image_cell_max_height,
+        ],
+        non_neg: [
+            quote_border_width,
+            quote_padding_left,
+            quote_padding_y,
+            callout_padding_x,
+            callout_padding_y,
+            callout_body_gap,
+            callout_radius,
+            callout_border_width,
+            callout_header_gap,
+            callout_header_margin_bottom,
+            code_block_padding_x,
+            code_block_padding_y,
+            code_block_radius,
+            inline_code_pad_x,
+            inline_code_pad_y,
+            inline_code_radius,
+            table_cell_padding_x,
+            table_cell_padding_y,
+            table_radius,
+            table_border_width,
+            math_inline_pad_x,
+            math_block_padding_y,
+            math_block_radius,
+            image_radius,
+            image_caption_gap,
+        ],
     }
 }
 

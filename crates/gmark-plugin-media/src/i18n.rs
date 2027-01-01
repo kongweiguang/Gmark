@@ -29,8 +29,7 @@ impl MediaLocale {
     /// Resolves `MediaLocale` from a BCP-47 language tag (e.g. `"zh-CN"`, `"en-US"`).
     #[must_use]
     pub fn from_language_id(language_id: &str) -> Self {
-        let lower = language_id.trim().to_ascii_lowercase();
-        if lower.starts_with("zh") {
+        if language_id.trim().to_ascii_lowercase().starts_with("zh") {
             Self::ZhCn
         } else {
             Self::EnUs
@@ -52,17 +51,12 @@ pub fn current_strings(cx: &App) -> Arc<I18nStrings> {
         .unwrap_or_else(|| Arc::new(I18nStrings::en_us()))
 }
 
-/// Resolves the active [`MediaLocale`] from `I18nManager::current_language_id()`.
+/// Resolves the active [`MediaLocale`] strictly from `I18nManager::current_language_id()` (BUG-040).
 #[must_use]
 pub fn current_locale(cx: &App) -> MediaLocale {
-    if let Some(manager) = cx.try_global::<I18nManager>() {
-        let locale = MediaLocale::from_language_id(manager.current_language_id());
-        if locale.is_zh() || manager.strings().menu_file == "文件" {
-            return MediaLocale::ZhCn;
-        }
-        return MediaLocale::EnUs;
-    }
-    MediaLocale::EnUs
+    cx.try_global::<I18nManager>()
+        .map(|manager| MediaLocale::from_language_id(manager.current_language_id()))
+        .unwrap_or(MediaLocale::EnUs)
 }
 
 /// Locale-aware copy facade combining shared `I18nStrings` with media-specific text.
@@ -70,6 +64,30 @@ pub fn current_locale(cx: &App) -> MediaLocale {
 pub struct MediaStrings {
     locale: MediaLocale,
     base: Arc<I18nStrings>,
+}
+
+macro_rules! media_pick_methods {
+    ($( $(#[$meta:meta])* $name:ident => ($zh:literal, $en:literal) ),+ $(,)?) => {
+        $(
+            $(#[$meta])*
+            #[must_use]
+            pub fn $name(&self) -> SharedString {
+                self.pick($zh, $en)
+            }
+        )+
+    };
+}
+
+macro_rules! media_base_methods {
+    ($( $(#[$meta:meta])* $name:ident => $field:ident ),+ $(,)?) => {
+        $(
+            $(#[$meta])*
+            #[must_use]
+            pub fn $name(&self) -> SharedString {
+                self.base.$field.clone().into()
+            }
+        )+
+    };
 }
 
 impl MediaStrings {
@@ -100,10 +118,14 @@ impl MediaStrings {
         &self.base
     }
 
-    /// Status bar mode label for raster image previews.
-    #[must_use]
-    pub fn image_mode_label(&self) -> SharedString {
-        self.base.image_placeholder.clone().into()
+    #[inline]
+    fn pick(&self, zh: &'static str, en: &'static str) -> SharedString {
+        if self.locale.is_zh() { zh } else { en }.into()
+    }
+
+    #[inline]
+    fn pick_str(&self, zh: &'static str, en: &'static str) -> &'static str {
+        if self.locale.is_zh() { zh } else { en }
     }
 
     /// Status bar mode label for SVG previews.
@@ -112,134 +134,72 @@ impl MediaStrings {
         format!("SVG {}", self.base.status_bar_mode_preview).into()
     }
 
-    /// Status bar mode label for open-failure placeholder tabs.
-    #[must_use]
-    pub fn open_failed_mode_label(&self) -> SharedString {
-        self.base.open_failed_title.clone().into()
+    media_base_methods! {
+        /// Status bar mode label for raster image previews.
+        image_mode_label => image_placeholder,
+        /// Status bar mode label for open-failure placeholder tabs.
+        open_failed_mode_label => open_failed_title,
+        /// Toolbar label/tooltip for zoom out.
+        zoom_out_label => json_graph_zoom_out,
+        /// Toolbar label/tooltip for zoom in.
+        zoom_in_label => json_graph_zoom_in,
+        /// Toolbar label/tooltip for fitting media to the safe canvas viewport.
+        fit_label => json_graph_fit,
+        /// Toolbar label for switching SVG preview to source mode.
+        source_label => view_mode_source,
+        /// Toolbar tooltip for switching SVG preview to source mode.
+        switch_to_source_tooltip => view_mode_switch_to_source,
+        /// Action label for retrying a failed file open.
+        retry_label => export_retry,
+        /// Action label for closing a tab or panel.
+        close_label => ui_close,
+        /// Notice shown when saving is blocked by an external file modification on disk.
+        external_conflict_notice => external_change_save_as_message,
     }
 
-    /// Status bar tooltip for the zoom percentage segment.
-    #[must_use]
-    pub fn zoom_tooltip(&self) -> SharedString {
-        if self.locale.is_zh() {
-            "缩放比例".into()
-        } else {
-            "Zoom".into()
-        }
-    }
-
-    /// Toolbar tooltip for resetting to actual pixel size (100%).
-    #[must_use]
-    pub fn actual_size_tooltip(&self) -> SharedString {
-        if self.locale.is_zh() {
-            "实际大小 (100%)".into()
-        } else {
-            "Actual Size (100%)".into()
-        }
-    }
-
-    /// Toolbar label/tooltip for zoom out.
-    #[must_use]
-    pub fn zoom_out_label(&self) -> SharedString {
-        self.base.json_graph_zoom_out.clone().into()
-    }
-
-    /// Toolbar label/tooltip for zoom in.
-    #[must_use]
-    pub fn zoom_in_label(&self) -> SharedString {
-        self.base.json_graph_zoom_in.clone().into()
-    }
-
-    /// Toolbar label/tooltip for fitting media to the safe canvas viewport.
-    #[must_use]
-    pub fn fit_label(&self) -> SharedString {
-        self.base.json_graph_fit.clone().into()
-    }
-
-    /// Toolbar label for switching SVG preview to source mode.
-    #[must_use]
-    pub fn source_label(&self) -> SharedString {
-        self.base.view_mode_source.clone().into()
-    }
-
-    /// Toolbar tooltip for switching SVG preview to source mode.
-    #[must_use]
-    pub fn switch_to_source_tooltip(&self) -> SharedString {
-        self.base.view_mode_switch_to_source.clone().into()
-    }
-
-    /// Action label for retrying a failed file open.
-    #[must_use]
-    pub fn retry_label(&self) -> SharedString {
-        self.base.export_retry.clone().into()
-    }
-
-    /// Action label for closing a tab or panel.
-    #[must_use]
-    pub fn close_label(&self) -> SharedString {
-        self.base.ui_close.clone().into()
-    }
-
-    /// Status bar tooltip for raster image dimensions.
-    #[must_use]
-    pub fn image_dimensions_tooltip(&self) -> SharedString {
-        if self.locale.is_zh() {
-            "图片尺寸".into()
-        } else {
-            "Image dimensions".into()
-        }
-    }
-
-    /// Status bar tooltip for logical SVG preview dimensions.
-    #[must_use]
-    pub fn svg_dimensions_tooltip(&self) -> SharedString {
-        if self.locale.is_zh() {
-            "SVG 预览尺寸".into()
-        } else {
-            "SVG preview dimensions".into()
-        }
-    }
-
-    /// Concise status bar badge shown when the backing file was deleted from disk.
-    #[must_use]
-    pub fn file_deleted_badge(&self) -> SharedString {
-        if self.locale.is_zh() {
-            "文件已删除".into()
-        } else {
-            "Deleted".into()
-        }
-    }
-
-    /// Tooltip explaining the deleted-from-disk status bar badge.
-    #[must_use]
-    pub fn file_deleted_tooltip(&self) -> SharedString {
-        if self.locale.is_zh() {
-            "磁盘上的原文件已被删除".into()
-        } else {
-            "The file was deleted on disk".into()
-        }
+    media_pick_methods! {
+        /// Status bar tooltip for the zoom percentage segment.
+        zoom_tooltip => ("缩放比例", "Zoom"),
+        /// Toolbar tooltip for resetting to actual pixel size (100%).
+        actual_size_tooltip => ("实际大小 (100%)", "Actual Size (100%)"),
+        /// Status bar tooltip for raster image dimensions.
+        image_dimensions_tooltip => ("图片尺寸", "Image dimensions"),
+        /// Status bar tooltip for logical SVG preview dimensions.
+        svg_dimensions_tooltip => ("SVG 预览尺寸", "SVG preview dimensions"),
+        /// Concise status bar badge shown when the backing file was deleted from disk.
+        file_deleted_badge => ("文件已删除", "Deleted"),
+        /// Tooltip explaining the deleted-from-disk status bar badge.
+        file_deleted_tooltip => ("磁盘上的原文件已被删除", "The file was deleted on disk"),
+        /// Notice shown when a Save As command provides an empty path.
+        save_as_empty_path_notice => ("另存为目标路径不能为空。", "Save As target path cannot be empty."),
+        /// Notice shown when saving an untitled SVG requires choosing a Save As path.
+        untitled_save_as_required_notice => ("未命名 SVG 文档需要指定另存为路径。", "Untitled SVG document requires a Save As path."),
+        /// Notice shown when Save As is triggered on a named document without a target path.
+        save_as_path_required_notice => ("请指定另存为目标路径。", "Please choose a Save As target path."),
+        /// Notice shown when in-place save is attempted on a standalone read-only SVG preview.
+        standalone_save_unsupported_notice => (
+            "只读 SVG 预览不支持直接保存，请使用“另存为”。",
+            "Standalone SVG preview cannot be saved in place; use Save As instead."
+        ),
+        /// Notice shown when switching SVG preview to source mode has no host handler configured.
+        source_switch_unavailable_notice => (
+            "当前窗格未配置源码视图切换。",
+            "Switching to source view is not configured for this pane."
+        ),
     }
 
     /// Localized display label for an [`OpenFailureKind`] category.
     #[must_use]
     pub fn open_failure_kind_label(&self, kind: &OpenFailureKind) -> SharedString {
-        match (self.locale, kind) {
-            (MediaLocale::ZhCn, OpenFailureKind::NotFound) => "文件不存在".into(),
-            (MediaLocale::EnUs, OpenFailureKind::NotFound) => "Not Found".into(),
-            (MediaLocale::ZhCn, OpenFailureKind::PermissionDenied) => "无访问权限".into(),
-            (MediaLocale::EnUs, OpenFailureKind::PermissionDenied) => "Permission Denied".into(),
-            (MediaLocale::ZhCn, OpenFailureKind::BinaryUnsupported { .. }) => {
-                "不支持的二进制文件".into()
+        match kind {
+            OpenFailureKind::NotFound => self.pick("文件不存在", "Not Found"),
+            OpenFailureKind::PermissionDenied => self.pick("无访问权限", "Permission Denied"),
+            OpenFailureKind::BinaryUnsupported { .. } => {
+                self.pick("不支持的二进制文件", "Unsupported Binary")
             }
-            (MediaLocale::EnUs, OpenFailureKind::BinaryUnsupported { .. }) => {
-                "Unsupported Binary".into()
-            }
-            (MediaLocale::ZhCn, OpenFailureKind::Corrupted) => "文件已损坏".into(),
-            (MediaLocale::EnUs, OpenFailureKind::Corrupted) => "Corrupted".into(),
-            (MediaLocale::ZhCn, OpenFailureKind::Oversized) => "文件过大".into(),
-            (MediaLocale::EnUs, OpenFailureKind::Oversized) => "Oversized".into(),
-            (MediaLocale::ZhCn, OpenFailureKind::IoOrGeneric) => "打开失败".into(),
-            (MediaLocale::EnUs, OpenFailureKind::IoOrGeneric) => "Open Failed".into(),
+            OpenFailureKind::Corrupted => self.pick("文件已损坏", "Corrupted"),
+            OpenFailureKind::Oversized => self.pick("文件过大", "Oversized"),
+            OpenFailureKind::IoOrGeneric => self.pick("打开失败", "Open Failed"),
         }
     }
 
@@ -251,20 +211,12 @@ impl MediaStrings {
         dimensions: Option<(u32, u32)>,
         deleted_from_disk: bool,
     ) -> String {
-        let prefix = if self.locale.is_zh() {
-            "图片预览"
-        } else {
-            "Image preview"
-        };
-        let mut status = match dimensions {
-            Some((w, h)) => format!("{prefix} · {zoom_pct}% · {w}×{h}"),
-            None => format!("{prefix} · {zoom_pct}%"),
-        };
-        if deleted_from_disk {
-            status.push_str(" · ");
-            status.push_str(self.file_deleted_badge().as_ref());
-        }
-        status
+        self.format_media_accessibility(
+            self.pick_str("图片预览", "Image preview"),
+            zoom_pct,
+            dimensions,
+            deleted_from_disk,
+        )
     }
 
     /// Accessibility status summary for an SVG preview.
@@ -276,6 +228,16 @@ impl MediaStrings {
         deleted_from_disk: bool,
     ) -> String {
         let prefix = self.svg_mode_label();
+        self.format_media_accessibility(&prefix, zoom_pct, dimensions, deleted_from_disk)
+    }
+
+    fn format_media_accessibility(
+        &self,
+        prefix: &str,
+        zoom_pct: i32,
+        dimensions: Option<(u32, u32)>,
+        deleted_from_disk: bool,
+    ) -> String {
         let mut status = match dimensions {
             Some((w, h)) => format!("{prefix} · {zoom_pct}% · {w}×{h}"),
             None => format!("{prefix} · {zoom_pct}%"),
@@ -301,41 +263,29 @@ impl MediaStrings {
     /// Notice shown after successfully saving an SVG file.
     #[must_use]
     pub fn saved_notice(&self, path: &Path) -> SharedString {
-        if self.locale.is_zh() {
-            format!("已保存：{}", path.display()).into()
-        } else {
-            format!("Saved: {}", path.display()).into()
-        }
+        format!("{}{}", self.pick_str("已保存：", "Saved: "), path.display()).into()
     }
 
     /// Notice shown after successfully saving a copy / saving as to a target path.
     #[must_use]
     pub fn saved_as_notice(&self, path: &Path) -> SharedString {
-        if self.locale.is_zh() {
-            format!("已另存为：{}", path.display()).into()
-        } else {
-            format!("Saved as: {}", path.display()).into()
-        }
+        format!(
+            "{}{}",
+            self.pick_str("已另存为：", "Saved as: "),
+            path.display()
+        )
+        .into()
     }
 
     /// Notice shown when saving or Save As fails.
     #[must_use]
     pub fn save_failed_notice(&self, detail: &str) -> SharedString {
-        if self.locale.is_zh() {
-            format!("{}：{detail}", self.base.save_failed_title).into()
-        } else {
-            format!("{}: {detail}", self.base.save_failed_title).into()
-        }
-    }
-
-    /// Notice shown when a Save As command provides an empty path.
-    #[must_use]
-    pub fn save_as_empty_path_notice(&self) -> SharedString {
-        if self.locale.is_zh() {
-            "另存为目标路径不能为空。".into()
-        } else {
-            "Save As target path cannot be empty.".into()
-        }
+        format!(
+            "{}{}{detail}",
+            self.base.save_failed_title,
+            self.pick_str("：", ": ")
+        )
+        .into()
     }
 
     /// Human-readable display label for a [`TextEncoding`] without exposing Rust Debug syntax.
@@ -350,10 +300,8 @@ impl MediaStrings {
                 let trimmed = name.trim();
                 if !trimmed.is_empty() {
                     trimmed.to_owned()
-                } else if self.locale.is_zh() {
-                    "未知编码".to_owned()
                 } else {
-                    "Unknown".to_owned()
+                    self.pick_str("未知编码", "Unknown").to_owned()
                 }
             }
         }
@@ -370,32 +318,6 @@ impl MediaStrings {
         }
     }
 
-    /// Notice shown when saving is blocked by an external file modification on disk.
-    #[must_use]
-    pub fn external_conflict_notice(&self) -> SharedString {
-        self.base.external_change_save_as_message.clone().into()
-    }
-
-    /// Notice shown when saving an untitled SVG requires choosing a Save As path.
-    #[must_use]
-    pub fn untitled_save_as_required_notice(&self) -> SharedString {
-        if self.locale.is_zh() {
-            "未命名 SVG 文档需要指定另存为路径。".into()
-        } else {
-            "Untitled SVG document requires a Save As path.".into()
-        }
-    }
-
-    /// Notice shown when Save As is triggered on a named document without a target path.
-    #[must_use]
-    pub fn save_as_path_required_notice(&self) -> SharedString {
-        if self.locale.is_zh() {
-            "请指定另存为目标路径。".into()
-        } else {
-            "Please choose a Save As target path.".into()
-        }
-    }
-
     /// Detail message shown when copying a raster image fails because the source file is missing.
     #[must_use]
     pub fn source_image_missing_detail(&self, path: &Path) -> String {
@@ -406,54 +328,35 @@ impl MediaStrings {
         }
     }
 
-    /// Notice shown when in-place save is attempted on a standalone read-only SVG preview.
-    #[must_use]
-    pub fn standalone_save_unsupported_notice(&self) -> SharedString {
-        if self.locale.is_zh() {
-            "只读 SVG 预览不支持直接保存，请使用“另存为”。".into()
-        } else {
-            "Standalone SVG preview cannot be saved in place; use Save As instead.".into()
-        }
-    }
-
     /// Notice shown when reloading media from disk fails.
     #[must_use]
     pub fn reload_failed_notice(&self, detail: &str) -> SharedString {
-        if self.locale.is_zh() {
-            format!("重新加载失败：{detail}").into()
-        } else {
-            format!("Reload failed: {detail}").into()
-        }
+        format!(
+            "{}{detail}",
+            self.pick_str("重新加载失败：", "Reload failed: ")
+        )
+        .into()
     }
 
     /// Warning notice shown when the workspace reports the backing file was deleted.
     #[must_use]
     pub fn file_deleted_notice(&self, path: &Path) -> SharedString {
-        if self.locale.is_zh() {
-            format!("文件已从磁盘删除：{}", path.display()).into()
-        } else {
-            format!("File was deleted on disk: {}", path.display()).into()
-        }
-    }
-
-    /// Notice shown when switching SVG preview to source mode has no host handler configured.
-    #[must_use]
-    pub fn source_switch_unavailable_notice(&self) -> SharedString {
-        if self.locale.is_zh() {
-            "当前窗格未配置源码视图切换。".into()
-        } else {
-            "Switching to source view is not configured for this pane.".into()
-        }
+        format!(
+            "{}{}",
+            self.pick_str("文件已从磁盘删除：", "File was deleted on disk: "),
+            path.display()
+        )
+        .into()
     }
 
     /// Local error shown inside `OpenFailureView` when no retry callback was configured.
     #[must_use]
     pub fn retry_handler_missing_error(&self) -> String {
-        if self.locale.is_zh() {
-            "当前窗格未配置重试处理程序".to_owned()
-        } else {
-            "Retry handler is not configured for this pane".to_owned()
-        }
+        self.pick_str(
+            "当前窗格未配置重试处理程序",
+            "Retry handler is not configured for this pane",
+        )
+        .to_owned()
     }
 
     /// Fallback open-failure message when session restoration lacks a stored reason.
