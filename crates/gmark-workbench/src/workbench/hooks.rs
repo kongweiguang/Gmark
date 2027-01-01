@@ -79,6 +79,9 @@ pub type ViewModeFallbackHandler =
 pub type OpenLocalLinkHandler =
     Arc<dyn Fn(PaneId, PathBuf, Option<String>, &mut Window, &mut App) + Send + Sync>;
 
+/// 宿主差异恢复状态清理回调：标签关闭或保存收敛后释放对应文档的 `diff_state`。
+pub type ForgetDiffDocumentHandler = Arc<dyn Fn(DocumentId, &App) + Send + Sync>;
+
 /// 挂起的宿主另存为请求目标快照，用于在格式切换前精确拦截同文档在途对话框。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PendingSaveAsTarget {
@@ -98,6 +101,7 @@ pub(super) struct WorkbenchHostHooks {
     pub(super) on_shell_action: Option<ShellActionCallback>,
     pub(super) on_view_mode_fallback: Option<ViewModeFallbackHandler>,
     pub(super) on_open_local_link: Option<OpenLocalLinkHandler>,
+    pub(super) on_forget_diff_document: Option<ForgetDiffDocumentHandler>,
     pub(super) recent_files_provider: Option<RecentFilesProvider>,
     pub(super) recent_files_snapshot: Vec<PathBuf>,
     pub(super) recent_files_generation: u64,
@@ -354,6 +358,10 @@ impl super::Workbench {
     /// 注册桌面宿主本地相对链接打开回调（应用内打开/复用支持格式，或系统回退打开非支持资源）。
     pub fn set_on_open_local_link(&mut self, handler: OpenLocalLinkHandler) {
         self.host_hooks.on_open_local_link = Some(handler);
+    }
+    /// 注册差异恢复状态清理回调；未显式覆盖时默认转发至全局 `ConflictHostHandle::forget_document`。
+    pub fn set_on_forget_diff_document(&mut self, handler: ForgetDiffDocumentHandler) {
+        self.host_hooks.on_forget_diff_document = Some(handler);
     }
     /// 构造跨文档标题锚点跳转命令（透传 `gmark-plugin-sdk` 单一命令协议，供桌面组合根派发）。
     #[must_use]

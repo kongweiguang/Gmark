@@ -101,173 +101,71 @@ fn removing_one_window_preserves_the_other_and_empty_registry_removes_file() {
 }
 
 #[test]
-fn legacy_v1_session_is_migrated_to_registry() {
-    let root = temp_root("legacy");
-    let dirs = AppDirs::from_root(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(
-        dirs.workspace_session_file(),
-        r#"{"version":1,"tabs":[{"path":"a.md","pinned":true}],"active_index":0}"#,
-    )
-    .unwrap();
-    let restored = read_workspace_sessions_with_dirs(&dirs).unwrap();
-    assert_eq!(restored.len(), 1);
-    assert_eq!(
-        restored[0].focused().unwrap().tabs[0].document.file_path(),
-        Some(PathBuf::from("a.md").as_path())
-    );
-    assert!(restored[0].focused().unwrap().tabs[0].pinned);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn registry_v2_is_migrated_with_empty_view_state() {
-    let root = temp_root("legacy-v2");
-    let dirs = AppDirs::from_root(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let id = uuid::Uuid::new_v4();
-    std::fs::write(
-            dirs.workspace_session_file(),
-            format!(
-                r#"{{"version":2,"windows":[{{"id":"{id}","tabs":[{{"path":"a.md","pinned":false}}],"active_index":0}}]}}"#
-            ),
-        )
-        .unwrap();
-    let restored = read_workspace_sessions_with_dirs(&dirs).unwrap();
-    assert_eq!(restored.len(), 1);
-    assert_eq!(restored[0].id, id);
-    assert!(
-        restored[0].focused().unwrap().tabs[0]
-            .state
-            .view_mode
-            .is_none()
-    );
-    assert!(
-        restored[0].focused().unwrap().tabs[0]
-            .state
-            .selection
-            .is_none()
-    );
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn registry_v3_is_migrated_with_empty_window_state() {
-    let root = temp_root("legacy-v3");
-    let dirs = AppDirs::from_root(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let id = uuid::Uuid::new_v4();
-    std::fs::write(
-            dirs.workspace_session_file(),
-            format!(
-                r#"{{"version":3,"windows":[{{"id":"{id}","tabs":[{{"path":"a.md","pinned":false,"view_mode":"split"}}],"active_index":0}}]}}"#
-            ),
-        )
-        .unwrap();
-    let restored = read_workspace_sessions_with_dirs(&dirs).unwrap();
-    assert_eq!(
-        restored[0].focused().unwrap().tabs[0]
-            .state
-            .view_mode
-            .as_deref(),
-        Some("split")
-    );
-    assert!(restored[0].window.is_none());
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn registry_v4_is_migrated_with_empty_workspace_panel_width() {
-    let root = temp_root("legacy-v4");
-    let dirs = AppDirs::from_root(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let id = uuid::Uuid::new_v4();
-    std::fs::write(
-            dirs.workspace_session_file(),
-            format!(
-                r#"{{"version":4,"windows":[{{"id":"{id}","tabs":[{{"path":"a.md","pinned":false}}],"active_index":0}}]}}"#
-            ),
-        )
-        .unwrap();
-    let restored = read_workspace_sessions_with_dirs(&dirs).unwrap();
-    assert_eq!(restored[0].id, id);
-    assert_eq!(restored[0].workspace_panel_width, None);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn registry_v5_is_migrated_with_empty_split_pane_ratio() {
-    let root = temp_root("legacy-v5");
-    let dirs = AppDirs::from_root(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let id = uuid::Uuid::new_v4();
-    std::fs::write(
-            dirs.workspace_session_file(),
-            format!(
-                r#"{{"version":5,"windows":[{{"id":"{id}","tabs":[{{"path":"a.md","pinned":false}}],"active_index":0,"workspace_panel_width":318.0}}]}}"#
-            ),
-        )
-        .unwrap();
-    let restored = read_workspace_sessions_with_dirs(&dirs).unwrap();
-    assert_eq!(restored[0].id, id);
-    assert_eq!(restored[0].workspace_panel_width, Some(318.0));
-    assert_eq!(restored[0].split_pane_ratio, None);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn registry_v6_is_migrated_with_empty_workspace_visibility() {
-    let root = temp_root("legacy-v6");
-    let dirs = AppDirs::from_root(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let id = uuid::Uuid::new_v4();
-    std::fs::write(
-            dirs.workspace_session_file(),
-            format!(
-                r#"{{"version":6,"windows":[{{"id":"{id}","tabs":[{{"path":"a.md","pinned":false}}],"active_index":0,"workspace_panel_width":318.0,"split_pane_ratio":0.62}}]}}"#
-            ),
-        )
-        .unwrap();
-
-    let restored = read_workspace_sessions_with_dirs(&dirs).unwrap();
-    assert_eq!(restored[0].workspace_panel_width, Some(318.0));
-    assert_eq!(restored[0].split_pane_ratio, Some(0.62));
-    assert_eq!(restored[0].workspace_docked_open, None);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn registry_v7_selection_without_affinity_uses_directional_defaults() {
-    let root = temp_root("legacy-v7-selection");
-    let dirs = AppDirs::from_root(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let id = uuid::Uuid::new_v4();
-    std::fs::write(
-        dirs.workspace_session_file(),
-        format!(
-            r#"{{"version":7,"windows":[{{"id":"{id}","tabs":[{{"path":"a.md","pinned":false,"selection":{{"start":2,"end":9,"reversed":true}}}}],"active_index":0}}]}}"#
+fn legacy_v1_through_v7_sessions_are_rejected_as_unsupported() {
+    let cases = [
+        (
+            1,
+            r#"{"version":1,"tabs":[{"path":"a.md","pinned":true}],"active_index":0}"#.to_owned(),
         ),
-    )
-    .unwrap();
-
-    let restored = read_workspace_sessions_with_dirs(&dirs).unwrap();
-    let selection = restored[0].focused().unwrap().tabs[0]
-        .state
-        .selection
-        .as_ref()
-        .unwrap();
-    let source = selection.source_selection_for_range(selection.start..selection.end);
-    assert_eq!(source.anchor.byte_offset, 9);
-    assert_eq!(
-        source.anchor.affinity,
-        gmark_document_core::SourceAffinity::After
-    );
-    assert_eq!(source.head.byte_offset, 2);
-    assert_eq!(
-        source.head.affinity,
-        gmark_document_core::SourceAffinity::Before
-    );
-    std::fs::remove_dir_all(root).unwrap();
+        (
+            2,
+            format!(
+                r#"{{"version":2,"windows":[{{"id":"{}","tabs":[{{"path":"a.md","pinned":false}}],"active_index":0}}]}}"#,
+                uuid::Uuid::new_v4()
+            ),
+        ),
+        (
+            3,
+            format!(
+                r#"{{"version":3,"windows":[{{"id":"{}","tabs":[{{"path":"a.md","pinned":false,"view_mode":"split"}}],"active_index":0}}]}}"#,
+                uuid::Uuid::new_v4()
+            ),
+        ),
+        (
+            4,
+            format!(
+                r#"{{"version":4,"windows":[{{"id":"{}","tabs":[{{"path":"a.md","pinned":false}}],"active_index":0}}]}}"#,
+                uuid::Uuid::new_v4()
+            ),
+        ),
+        (
+            5,
+            format!(
+                r#"{{"version":5,"windows":[{{"id":"{}","tabs":[{{"path":"a.md","pinned":false}}],"active_index":0,"workspace_panel_width":318.0}}]}}"#,
+                uuid::Uuid::new_v4()
+            ),
+        ),
+        (
+            6,
+            format!(
+                r#"{{"version":6,"windows":[{{"id":"{}","tabs":[{{"path":"a.md","pinned":false}}],"active_index":0,"workspace_panel_width":318.0,"split_pane_ratio":0.62}}]}}"#,
+                uuid::Uuid::new_v4()
+            ),
+        ),
+        (
+            7,
+            format!(
+                r#"{{"version":7,"windows":[{{"id":"{}","tabs":[{{"path":"a.md","pinned":false,"selection":{{"start":2,"end":9,"reversed":true}}}}],"active_index":0}}]}}"#,
+                uuid::Uuid::new_v4()
+            ),
+        ),
+    ];
+    for (version, payload) in cases {
+        let root = temp_root(&format!("reject-v{version}"));
+        let dirs = AppDirs::from_root(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(dirs.workspace_session_file(), payload).unwrap();
+        let error = read_workspace_sessions_with_dirs(&dirs)
+            .expect_err(&format!("legacy v{version} session must be rejected"))
+            .to_string();
+        assert!(
+            error.contains(&format!(
+                "unsupported workspace session registry version {version}"
+            )),
+            "unexpected error for v{version}: {error}"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[test]
@@ -551,16 +449,23 @@ fn document_sidebar_session_fields_round_trip_with_bounds() {
 }
 
 #[test]
-fn legacy_session_without_document_sidebar_restores_collapsed_defaults() {
-    let root = temp_root("document-sidebar-legacy");
+fn v10_session_without_document_sidebar_restores_collapsed_defaults() {
+    let root = temp_root("document-sidebar-v10");
     let dirs = AppDirs::from_root(&root);
     std::fs::create_dir_all(&root).unwrap();
     let id = uuid::Uuid::new_v4();
+    let initial = session(id, "a.md", false);
+    upsert_workspace_session_with_dirs(&initial, &dirs).unwrap();
+    let mut payload: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dirs.workspace_session_file()).unwrap())
+            .unwrap();
+    let windows = payload["windows"].as_array_mut().unwrap();
+    let object = windows[0].as_object_mut().unwrap();
+    object.remove("document_sidebar_width");
+    object.remove("document_sidebar_docked_open");
     std::fs::write(
         dirs.workspace_session_file(),
-        format!(
-            r#"{{"version":7,"windows":[{{"id":"{id}","tabs":[{{"path":"a.md","pinned":false}}],"active_index":0}}]}}"#
-        ),
+        serde_json::to_string(&payload).unwrap(),
     )
     .unwrap();
     let restored = read_workspace_sessions_with_dirs(&dirs).unwrap();

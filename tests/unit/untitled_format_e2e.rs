@@ -21,7 +21,7 @@ use gpui::{AppContext as _, Entity, TestAppContext, px, size};
 use tempfile::TempDir;
 
 use super::open::prepare_recovered_document;
-use super::open_parts::build_recovered_item;
+use super::open_flow::build_recovered_item;
 use crate::builtin_plugins::{
     BuiltinPluginOptions, build_builtin_factory_registry, builtin_plugin_registry,
 };

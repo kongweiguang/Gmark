@@ -16,10 +16,10 @@ pub(crate) fn current_i18n(cx: &App) -> Arc<I18nStrings> {
         .unwrap_or_else(|| Arc::new(I18nStrings::en_us()))
 }
 
-/// 判断当前语言包是否为简体/繁体中文环境，供少量尚无独立词条键的壳层短标签本地化使用。
+/// 判断当前语言包是否为简体/繁体中文环境（基于 `I18nStrings::is_chinese()` 真实语言标识，避免匹配译文）。
 #[must_use]
 pub(crate) fn is_chinese_strings(strings: &I18nStrings) -> bool {
-    strings.menu_file == "文件" || strings.workspace_tab_files == "文件"
+    strings.is_chinese()
 }
 
 /// 将插件上报的视图模式标签统一规范化为全格式一致的四模式名称（`实时编辑`/`源码`/`分屏`/`预览`

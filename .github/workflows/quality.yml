@@ -39,8 +39,8 @@ jobs:
       - name: Fetch PDFium runtime for PDF plugin tests
         shell: pwsh
         run: pwsh -NoProfile -File scripts/fetch-pdfium.ps1 -Target x86_64-pc-windows-msvc
-      - run: cargo test --workspace --all-features --locked -j 1
-      - run: cargo test -p gmark-fuzz-support --test corpus_replay --locked -j 1
+      - run: cargo test --workspace --all-features --locked -j 2
+      - run: cargo test -p gmark-fuzz-support --test corpus_replay --locked -j 2
       - name: Validate workflow YAML
         shell: pwsh
         run: |
@@ -83,7 +83,7 @@ jobs:
           cargo test -p xtask --locked
       - name: Run headless cross-platform unit and integration tests
         run: |
-          cargo test --locked -p gmark-config -p gmark-document-core -p gmark-document -p gmark-document-runtime -p gmark-export -p gmark-i18n -p gmark-json-graph -p gmark-markdown -p gmark-math-edit -p gmark-paged-document -p gmark-recovery-codec -p gmark-source-tools -p gmark-update-core -p gmark-application -p gmark-infrastructure
+          cargo test --locked -p gmark-config -p gmark-document-core -p gmark-document -p gmark-document-runtime -p gmark-export -p gmark-file-platform -p gmark-i18n -p gmark-markdown -p gmark-math-edit -p gmark-paged-document -p gmark-source-tools -p gmark-typst -p gmark-update-core -p gmark-application -p gmark-infrastructure
           cargo test --lib -p gmark --locked single_instance
           cargo test --lib -p gmark --locked visual_preferences
       - name: Run macOS AccessKit KVO regression test

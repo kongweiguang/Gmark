@@ -73,14 +73,10 @@ pub fn path_is_within(path: &Path, prefix: &Path) -> bool {
     path_identity_is_within(&a, &b)
 }
 
-/// 返回元数据是否指向符号链接或 NTFS junction（名称代理重解析点）。
-///
-/// 在 Windows 11 上直接检查 `FILE_ATTRIBUTE_REPARSE_POINT`（`0x0400`）会误伤
-/// OneDrive / iCloud Drive 的云占位文件（`IO_REPARSE_TAG_CLOUD_*`）。Rust 1.98 标准库的
-/// `FileType::is_symlink()` 已精确覆盖符号链接与 junction，同时放行云文件。
+/// 返回元数据是否指向符号链接或 NTFS junction（名称代理重解析点），委托给 `gmark-file-platform`。
 #[must_use]
 pub fn is_symlink_or_junction(meta: &fs::Metadata) -> bool {
-    meta.file_type().is_symlink()
+    gmark_file_platform::is_symlink_or_junction(meta)
 }
 
 /// 生成工作区节点的稳定字符串 ID。

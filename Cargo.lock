@@ -4407,6 +4407,7 @@ dependencies = [
  "gmark-document-core",
  "gmark-document-runtime",
  "gmark-export",
+ "gmark-file-platform",
  "gmark-infrastructure",
  "gmark-json-graph",
  "gmark-markdown",

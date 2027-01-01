@@ -147,6 +147,11 @@ impl ConflictHost for RootConflictHost {
         self.save_copy_inner(expected, destination)
             .map_err(ConflictFailure::into_write_error)
     }
+
+    /// 关闭冲突标签或保存收敛后清理共享 `DiffHostState` 中的恢复种子与差异路由。
+    fn forget_document(&self, document_id: DocumentId) {
+        RootConflictHost::forget_document(self, document_id);
+    }
 }
 
 /// 将规范化编辑应用到模拟/真实会话；Paged 映射回原始行尾/BOM 字节坐标，保留未触及格式。
