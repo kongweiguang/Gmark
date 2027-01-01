@@ -92,10 +92,6 @@ impl ScrollbarGeometry {
     }
 }
 
-pub(super) fn page_width_lpx(meta: &TypstPageMeta, zoom: f32) -> f32 {
-    (meta.width_pt.max(1.0) * PT_TO_LPX * zoom).max(1.0)
-}
-
 pub(super) fn page_height_lpx(meta: &TypstPageMeta, zoom: f32) -> f32 {
     (meta.height_pt.max(1.0) * PT_TO_LPX * zoom).max(1.0)
 }

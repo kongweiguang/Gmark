@@ -9,8 +9,8 @@ use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, LazyLock};
 
 use anyhow::{Context as _, Result, bail};
 use gpui::RenderImage;
@@ -244,15 +244,18 @@ pub fn read_bounded_svg_bytes(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-static SVG_FONT_DB: LazyLock<Arc<resvg::usvg::fontdb::Database>> = LazyLock::new(|| {
-    let mut database = resvg::usvg::fontdb::Database::new();
-    database.load_system_fonts();
-    Arc::new(database)
-});
+/// 获取进程级共享的 SVG 系统字体库，与 `gmark-plugin-markdown` 复用同一份 `fontdb::Database` 扫描结果。
+fn shared_svg_font_db() -> Arc<resvg::usvg::fontdb::Database> {
+    gmark_ui::fonts::shared_font_database_or_init(|| {
+        let mut database = resvg::usvg::fontdb::Database::new();
+        database.load_system_fonts();
+        database
+    })
+}
 
 /// Initializes the shared SVG system font database (intended to be called from background threads).
 pub fn warm_svg_font_db() {
-    let _ = LazyLock::force(&SVG_FONT_DB);
+    let _ = shared_svg_font_db();
 }
 
 /// Parses an SVG byte slice with filesystem/network image loading disabled and embedded
@@ -297,7 +300,7 @@ pub fn parse_restricted_svg(source: &[u8]) -> Result<resvg::usvg::Tree> {
     let options = resvg::usvg::Options {
         resources_dir: None,
         image_href_resolver,
-        fontdb: Arc::clone(&SVG_FONT_DB),
+        fontdb: shared_svg_font_db(),
         ..resvg::usvg::Options::default()
     };
     let parsed = resvg::usvg::Tree::from_data(source, &options);
