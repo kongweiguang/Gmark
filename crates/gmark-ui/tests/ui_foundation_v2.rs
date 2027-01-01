@@ -212,7 +212,7 @@ fn shared_font_registry_initializes_once_per_type() {
 async fn source_line_decoration_cache_avoids_thrashing_past_16_lines(cx: &mut TestAppContext) {
     init_globals(cx);
     let line_count = 64usize;
-    assert!(DEFAULT_DECORATION_CACHE_CAPACITY >= 512);
+    const { assert!(DEFAULT_DECORATION_CACHE_CAPACITY >= 512) };
 
     let (_view, visual) = cx.add_window_view(|_window, _cx| {
         struct Dummy;
@@ -280,12 +280,12 @@ async fn source_line_decoration_cache_avoids_thrashing_past_16_lines(cx: &mut Te
         let scale_bits = compute_scale_bits(window.scale_factor(), window.rem_size());
 
         for _frame in 0..3 {
-            for (idx, (text, shaped)) in lines.iter().enumerate() {
+            for (text, shaped) in &lines {
                 let key = SourceDecorationCacheKey {
                     text: text.clone(),
                     byte_start: 0,
                     syntax_generation: 1,
-                    theme_identity: idx % 1 + 1,
+                    theme_identity: 1,
                     base_color: theme.colors.code_text,
                     marked_range: None,
                     underline_thickness_bits: theme.dimensions.underline_thickness.to_bits(),
