@@ -91,3 +91,130 @@ you'd know, and there's no problem at all — ok, go by me or him or her or us, 
         );
     }
 }
+
+#[test]
+fn gmark_docs_markdown_prose_has_zero_false_positives() {
+    let docs_dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../gmark-docs/markdown");
+    let mut entries = std::fs::read_dir(&docs_dir)
+        .expect("read gmark-docs/markdown")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("md"))
+        .collect::<Vec<_>>();
+    entries.sort();
+    assert!(!entries.is_empty(), "expected demo markdown files");
+
+    let mut unexpected = Vec::new();
+    for path in entries {
+        let raw = std::fs::read_to_string(&path).expect("read demo markdown");
+        let prose = extract_markdown_prose(&raw);
+        for diag in check_spelling(&prose) {
+            unexpected.push((
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                diag.original,
+            ));
+        }
+    }
+    assert!(
+        unexpected.is_empty(),
+        "expected zero false positives across gmark-docs/markdown/*.md, got: {unexpected:?}"
+    );
+
+    // Explicit regression check for product names visible in live screenshots.
+    assert!(
+        check_spelling("Gmark renders Mermaid diagrams and Typst documents with callouts.")
+            .is_empty()
+    );
+}
+
+fn extract_markdown_prose(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_fence = false;
+    let mut in_math_block = false;
+    let mut in_frontmatter = raw.starts_with("---\n");
+    let mut skip_first = in_frontmatter;
+
+    for line in raw.lines() {
+        let trimmed = line.trim_start();
+        if in_frontmatter {
+            if skip_first {
+                skip_first = false;
+                continue;
+            }
+            if trimmed == "---" {
+                in_frontmatter = false;
+            }
+            continue;
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("$$") {
+            if rest.is_empty() || !rest.contains("$$") {
+                in_math_block = !in_math_block;
+            }
+            continue;
+        }
+        if in_math_block || trimmed.starts_with("<!--") {
+            continue;
+        }
+        // Strip inline code, inline math, HTML tags, footnote refs, and markdown link targets.
+        let mut chars = line.chars().peekable();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '`' => {
+                    for next in chars.by_ref() {
+                        if next == '`' {
+                            break;
+                        }
+                    }
+                    out.push(' ');
+                }
+                '$' => {
+                    for next in chars.by_ref() {
+                        if next == '$' {
+                            break;
+                        }
+                    }
+                    out.push(' ');
+                }
+                '<' => {
+                    for next in chars.by_ref() {
+                        if next == '>' {
+                            break;
+                        }
+                    }
+                    out.push(' ');
+                }
+                ']' if chars.peek() == Some(&'(') => {
+                    chars.next();
+                    for next in chars.by_ref() {
+                        if next == ')' {
+                            break;
+                        }
+                    }
+                    out.push(' ');
+                }
+                '[' if chars.peek() == Some(&'^') => {
+                    for next in chars.by_ref() {
+                        if next == ']' {
+                            break;
+                        }
+                    }
+                    out.push(' ');
+                }
+                _ => out.push(ch),
+            }
+        }
+        out.push('\n');
+    }
+    out
+}

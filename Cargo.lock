@@ -4614,10 +4614,6 @@ dependencies = [
  "html5ever 0.39.0",
  "markup5ever_rcdom 0.39.0+unofficial",
  "pulldown-cmark",
- "regex",
- "tree-sitter",
- "tree-sitter-html",
- "unicode-segmentation",
  "url",
 ]
 
