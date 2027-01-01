@@ -523,6 +523,68 @@ fn apply_snapshot_to_modal_target(
     modal.target.disk_identity = snapshot.disk_identity;
 }
 
+impl Workbench {
+    /// 文档在窗口内已无挂载视图时清除差异恢复状态；多窗格仍持有租约则保留。
+    pub(super) fn forget_diff_document_if_unmounted(&self, document_id: DocumentId, cx: &App) {
+        if self
+            .pane_tree
+            .items_for_document(document_id, cx)
+            .is_empty()
+        {
+            self.forget_diff_document_state(document_id, cx);
+        }
+    }
+
+    /// 清除指定文档的差异恢复种子与路由；保存完成或明确关闭后调用。
+    pub(super) fn forget_diff_document_state(&self, document_id: DocumentId, cx: &App) {
+        if let Some(host) = cx
+            .try_global::<crate::contracts::DocumentDiffHostHandle>()
+            .map(crate::contracts::DocumentDiffHostHandle::host_arc)
+        {
+            host.forget_document(document_id);
+        }
+    }
+
+    /// 弹出文件选择器并打开两个文件的只读对比提示。
+    ///
+    /// 旧模态 diff 渲染器已在 Stage 2B 退场；完整独立标签化双文件对比由 `ConflictDiffTabView`
+    /// 统一承接，此处保留入口避免命令面板/菜单断裂。
+    pub fn prompt_file_comparison(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let prompt_title = crate::i18n::document_diff_compare_files_prompt(&current_i18n(cx));
+        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(SharedString::from(prompt_title)),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = prompt.await
+                && paths.len() >= 2
+            {
+                let left = paths[0].clone();
+                let right = paths[1].clone();
+                let _ = this.update(cx, |workbench, cx| {
+                    workbench.open_file_comparison(left, right, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// 打开两个文件的对比视图入口（统一收口至 `ModalDialogState::DocumentDiff` 占位说明，
+    /// 完整双文件标签对比由 `ConflictDiffTabView` 扩展承接）。
+    pub fn open_file_comparison(&mut self, left: PathBuf, right: PathBuf, cx: &mut Context<Self>) {
+        self.open_modal(
+            ModalDialogState::DocumentDiff(crate::overlay::DocumentDiffModal {
+                left_path: left,
+                right_path: right,
+            }),
+            cx,
+        );
+        cx.notify();
+    }
+}
+
 mod chooser;
 mod close_and_diff;
 mod confirmed_actions;

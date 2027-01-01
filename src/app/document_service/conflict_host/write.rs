@@ -238,7 +238,7 @@ impl RootConflictHost {
             }
         };
         self.clear_binding(expected.document_id);
-        self.diff_host.forget_document(expected.document_id);
+        self.forget_document(expected.document_id);
         self.clear_recovery_after_commit(&bound.handle, &normalized_target, saved_revision);
         Ok(saved_revision)
     }
@@ -328,7 +328,7 @@ impl RootConflictHost {
                         }
                     };
                 self.clear_binding(expected.document_id);
-                self.diff_host.forget_document(expected.document_id);
+                self.forget_document(expected.document_id);
                 if clean {
                     self.clear_recovery_after_commit(&bound.handle, &normalized_target, revision);
                 }
@@ -457,7 +457,7 @@ impl RootConflictHost {
             !controller.session().dirty
         };
         self.clear_binding(expected.document_id);
-        self.diff_host.forget_document(expected.document_id);
+        self.forget_document(expected.document_id);
         if clean {
             self.clear_recovery_after_commit(
                 &bound.handle,
@@ -607,7 +607,7 @@ impl RootConflictHost {
             new_revision
         };
         self.clear_binding(expected.document_id);
-        self.diff_host.forget_document(expected.document_id);
+        self.forget_document(expected.document_id);
         self.clear_recovery_after_commit(&bound.handle, &normalized_target, new_revision);
         Ok(())
     }

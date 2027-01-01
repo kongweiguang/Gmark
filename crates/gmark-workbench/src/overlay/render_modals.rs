@@ -17,7 +17,6 @@ use super::render_modals_content::{
     render_diagram_modal, render_resource_title_modal, render_table_insert_modal,
     render_table_merge_modal,
 };
-use super::render_modals_diff::render_document_diff_dialog;
 
 /// 模态按钮无参交互回调类型别名。
 pub(super) type ModalActionCallback = Box<dyn Fn(&mut Window, &mut App) + 'static>;
@@ -38,46 +37,39 @@ pub(super) fn render_modal(
             render_unsaved_changes_modal(data, callbacks, dismiss, theme, strings)
         }
         ModalDialogState::ExternalConflict(data) => {
-            if let Some(state) = callbacks.document_diff.take() {
-                return render_document_diff_dialog(state, callbacks, dismiss, theme, strings);
-            }
             render_external_conflict_modal(data, callbacks, dismiss, theme, strings)
         }
         ModalDialogState::DocumentDiff(data) => {
-            if let Some(state) = callbacks.document_diff.take() {
-                render_document_diff_dialog(state, callbacks, dismiss, theme, strings)
-            } else {
-                let focus = callbacks.modal_focus.clone();
-                let wb = &theme.colors.workbench;
-                let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
-                let mut footer = DialogFooter::new();
-                if let Some(on_cancel) = dismiss {
-                    footer = footer.child(modal_button(
-                        "wb-modal-diff-cancel",
-                        strings.preferences_cancel.clone(),
-                        ButtonVariant::Secondary,
-                        false,
-                        ModalFocusControl::Cancel,
-                        focus.as_ref(),
-                        move |window, cx| on_cancel(window, cx),
-                    ));
-                }
-                Dialog::new("wb-modal-document-diff")
-                    .width(760.0)
-                    .child(DialogHeader::new(SharedString::from(format!(
-                        "{} / {}",
-                        data.left_path.display(),
-                        data.right_path.display()
-                    ))))
-                    .child(
-                        div()
-                            .text_size(px(body_size))
-                            .text_color(wb.text_secondary)
-                            .child(strings.external_change_metadata_only.clone()),
-                    )
-                    .child(footer)
-                    .into_any_element()
+            let focus = callbacks.modal_focus.clone();
+            let wb = &theme.colors.workbench;
+            let body_size = theme.typography.dialog_body_size.clamp(12.0, 15.0);
+            let mut footer = DialogFooter::new();
+            if let Some(on_cancel) = dismiss {
+                footer = footer.child(modal_button(
+                    "wb-modal-diff-cancel",
+                    strings.preferences_cancel.clone(),
+                    ButtonVariant::Secondary,
+                    false,
+                    ModalFocusControl::Cancel,
+                    focus.as_ref(),
+                    move |window, cx| on_cancel(window, cx),
+                ));
             }
+            Dialog::new("wb-modal-document-diff")
+                .width(760.0)
+                .child(DialogHeader::new(SharedString::from(format!(
+                    "{} / {}",
+                    data.left_path.display(),
+                    data.right_path.display()
+                ))))
+                .child(
+                    div()
+                        .text_size(px(body_size))
+                        .text_color(wb.text_secondary)
+                        .child(strings.external_change_metadata_only.clone()),
+                )
+                .child(footer)
+                .into_any_element()
         }
         ModalDialogState::EncodingConversion(data) => {
             render_encoding_conversion_modal(data, callbacks, dismiss, theme, strings)

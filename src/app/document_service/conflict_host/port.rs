@@ -450,7 +450,9 @@ pub(super) fn build_session_from_probe(
         DocumentStore::Paged(Box::new(document))
     } else {
         let source = prepared.source();
-        let len = source.identity().map_err(|error| error.to_string())?.len;
+        // `prepare_utf8_source` 对 UTF-8 BOM 文件返回 `slice_from(3)` 的零拷贝视图，
+        // 逻辑长度小于物理 `metadata.len()`，必须按 `logical_len()` 读取。
+        let len = source.logical_len();
         let bytes = if len == 0 {
             Vec::new()
         } else {

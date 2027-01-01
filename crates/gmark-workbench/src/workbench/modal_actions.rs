@@ -14,8 +14,8 @@ use gpui::{App, AppContext as _, Context, SharedString, Window};
 use crate::contracts::{AnyPaneItem, CommandDispatchResult, DocumentCommand, NoticeLevel};
 use crate::i18n::current_i18n;
 use crate::overlay::{
-    CustomModal, DocumentDiffAction, EncodingConversionModal, ExternalConflictModal,
-    ModalDialogState, ResourceTitleModal, TableFragmentMergeModal, TableInsertModal,
+    CustomModal, EncodingConversionModal, ExternalConflictModal, ModalDialogState,
+    ResourceTitleModal, TableFragmentMergeModal, TableInsertModal,
 };
 
 use super::Workbench;
@@ -280,10 +280,6 @@ impl Workbench {
 
     /// 外部文件冲突弹窗：「从磁盘重载」。
     pub fn handle_external_conflict_reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.modal_aux.document_diff.is_some() {
-            self.handle_document_diff_action(DocumentDiffAction::Reload, window, cx);
-            return;
-        }
         let conflict = match self.overlays.modal() {
             Some(ModalDialogState::ExternalConflict(data)) => Some(data.clone()),
             _ => None,
@@ -323,14 +319,6 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.modal_aux.document_diff.is_some() {
-            self.handle_document_diff_action(DocumentDiffAction::Overwrite, window, cx);
-            return;
-        }
-        if Self::document_diff_host(cx).is_some() {
-            self.reject_unverified_overwrite(cx);
-            return;
-        }
         if self.active_close.is_some() {
             let _ = self.resolve_close_external_conflict(
                 ExternalConflictDecision::OverwriteDisk,
@@ -377,10 +365,6 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.modal_aux.document_diff.is_some() {
-            self.handle_document_diff_action(DocumentDiffAction::SaveAs, window, cx);
-            return;
-        }
         if self.active_close.is_some() {
             let _ = self.resolve_close_external_conflict(
                 ExternalConflictDecision::SaveAsCopy,

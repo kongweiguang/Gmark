@@ -102,8 +102,6 @@ pub(crate) use recent::{
 };
 
 pub(crate) use cli_tool::{install_cli_tool, uninstall_cli_tool};
-#[cfg(test)]
-pub(crate) use dispatch::continue_pending_quit;
 use dispatch::dispatch_global_menu_action;
 pub(crate) use dispatch::request_quit_application;
 pub(crate) use dispatch::{

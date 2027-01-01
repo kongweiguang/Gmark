@@ -15,7 +15,6 @@ mod close;
 mod close_exec;
 mod code_reading_actions;
 pub(crate) mod conflict_entry;
-mod document_diff_actions;
 mod empty_state;
 mod events;
 mod hooks;
@@ -277,8 +276,6 @@ impl Workbench {
         activate: bool,
         cx: &mut Context<Self>,
     ) -> Result<TabId, PaneError> {
-        let recovery_document_id = item.shared_document_id(cx);
-        let recovery_path = item.file_path(cx);
         let navigation_checkpoint = if activate {
             self.capture_navigation_checkpoint(cx)
         } else {
@@ -290,9 +287,6 @@ impl Workbench {
             self.record_navigation_focus_change(navigation_checkpoint, cx);
             self.scroll_active_tab_into_view(pane_id);
             cx.emit(WorkbenchEvent::FocusedPaneChanged(pane_id));
-        }
-        if let Some(document_id) = recovery_document_id {
-            self.maybe_begin_recovery_diff(document_id, recovery_path, cx);
         }
         cx.notify();
         Ok(tab_id)

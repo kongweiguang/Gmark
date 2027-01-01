@@ -22,11 +22,10 @@ use gmark_workbench::document_diff::{
     ConflictDiffPort, ConflictDiffRequest, ConflictSaveError, ConflictSaveRequest, DiffScenario,
 };
 
-use super::super::diff_host::{DiffHostState, RootDocumentDiffHost};
 use super::super::{DocumentService, ResidentMarkdownSource};
 use super::{
-    CommitCreateNewError, RootConflictHost, StagedCreateFile, commit_staged_no_replace,
-    decode_frozen_disk_identity, lexical_paths_match,
+    CommitCreateNewError, DiffHostState, RootConflictHost, StagedCreateFile,
+    commit_staged_no_replace, decode_frozen_disk_identity, lexical_paths_match,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -43,13 +42,12 @@ fn test_service() -> DocumentService {
     }
 }
 
-/// 以当前测试根服务装配安全端口与差异宿主，三者共享同一注册表与差异状态。
+/// 以当前测试根服务装配安全端口与差异端口，共享同一注册表与差异状态。
 fn test_host(service: &DocumentService) -> (Arc<RootConflictHost>, Arc<dyn ConflictDiffPort>) {
-    let diff_host = Arc::new(RootDocumentDiffHost::new(
+    let host = Arc::new(RootConflictHost::new(
         service.inner().clone(),
         Arc::clone(&service.diff_state),
     ));
-    let host = Arc::new(RootConflictHost::new(service.inner().clone(), diff_host));
     let port = super::super::conflict_diff_port::installable_port(Arc::clone(&host));
     (host, port)
 }

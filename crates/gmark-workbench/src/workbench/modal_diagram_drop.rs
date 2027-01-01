@@ -413,23 +413,12 @@ impl Workbench {
         let weak_drop_new = weak.clone();
         let weak_zoom = weak.clone();
         let weak_zoom_factor = weak.clone();
-        let weak_diff = weak.clone();
         let weak_conflict = weak.clone();
 
         OverlayRenderCallbacks {
             on_conflict_chooser_action: Some(Box::new(move |action, window, cx| {
                 let _ = weak_conflict.update(cx, |this, cx| {
                     this.handle_conflict_chooser_action(action, window, cx);
-                });
-            })),
-            document_diff: self
-                .modal_aux
-                .document_diff
-                .as_ref()
-                .map(|active| Arc::clone(&active.dialog)),
-            on_document_diff_action: Some(Box::new(move |action, window, cx| {
-                let _ = weak_diff.update(cx, |this, cx| {
-                    this.handle_document_diff_action(action, window, cx);
                 });
             })),
             on_unsaved_save: make(|this, window, cx| {

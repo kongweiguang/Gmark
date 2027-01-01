@@ -372,11 +372,6 @@ impl Workbench {
                         .find_item(item_id)
                         .and_then(|(pane_id, tab_id)| self.pane_tree.tab(pane_id, tab_id))
                         .and_then(|entry| entry.item.shared_document_id(cx))
-                    && self
-                        .modal_aux
-                        .document_diff
-                        .as_ref()
-                        .is_none_or(|active| active.request.document_id != Some(document_id))
                 {
                     self.forget_diff_document_state(document_id, cx);
                 }
@@ -601,11 +596,12 @@ impl Workbench {
                     } else {
                         detail
                     };
-                    self.open_external_conflict_with_diff(
-                        document_id,
-                        target_path,
-                        message,
-                        false,
+                    self.open_modal_bound(
+                        ModalDialogState::ExternalConflict(crate::overlay::ExternalConflictModal {
+                            document_id,
+                            target_path,
+                            message,
+                        }),
                         item_id,
                         cx,
                     );
