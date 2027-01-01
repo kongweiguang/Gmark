@@ -35,6 +35,7 @@ mod view_nav;
 mod view_ops;
 mod view_replace;
 mod view_search;
+mod watcher;
 
 use std::path::PathBuf;
 

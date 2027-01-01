@@ -7,7 +7,9 @@
 
 use gmark_plugin_sdk::OutlineEntryContribution;
 
-use crate::chrome::command_palette_catalog::fuzzy_match_score;
+use crate::chrome::quick_open_file::{
+    finish_top_scored, fuzzy_match_score_lower, lowercase_if_needed,
+};
 
 const MAX_SYMBOL_RESULTS: usize = 80;
 
@@ -70,16 +72,17 @@ pub fn filter_symbol_entries(entries: &[OutlineEntryContribution], query: &str) 
     if query.is_empty() {
         return (0..entries.len()).collect();
     }
-    let mut scored: Vec<(usize, i64)> = entries
+    let query_lower = query.to_lowercase();
+    let scored: Vec<(usize, i64)> = entries
         .iter()
         .enumerate()
         .filter_map(|(index, entry)| {
-            fuzzy_match_score(entry.title.as_ref(), query).map(|score| (index, score))
+            let title_lower = lowercase_if_needed(entry.title.as_ref());
+            let title = title_lower.as_deref().unwrap_or(entry.title.as_ref());
+            fuzzy_match_score_lower(title, &query_lower).map(|score| (index, score))
         })
         .collect();
-    scored.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
-    scored.truncate(MAX_SYMBOL_RESULTS);
-    scored.into_iter().map(|(index, _)| index).collect()
+    finish_top_scored(scored, MAX_SYMBOL_RESULTS)
 }
 
 /// Parses exactly one or two positive decimal fields; omitted columns default to one.

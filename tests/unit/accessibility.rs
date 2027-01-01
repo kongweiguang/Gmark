@@ -639,8 +639,11 @@ fn fold_node_ids_stay_out_of_math_namespaces() {
 fn bridge_callbacks_defer_initial_snapshot_and_drain_actions() {
     let (bridge, callbacks, mut wake_rx) = AccessibilityBridge::prepare_for_test();
 
-    // Activation can win the race with the first Workbench snapshot.
+    // Activation can win the race with the first Workbench snapshot; it must wake the window
+    // thread so the deferred snapshot is built on demand.
     assert!((callbacks.activation)().is_none());
+    let activation_wake = futures::executor::block_on(futures::StreamExt::next(&mut wake_rx));
+    assert_eq!(activation_wake, Some(()));
     let snapshot = EditorAccessibilitySnapshot {
         title: String::from("bridge.md"),
         ..EditorAccessibilitySnapshot::default()

@@ -503,7 +503,12 @@ impl super::Workbench {
             available_modes: item.available_modes(cx),
             active_mode: item.active_mode(cx),
             status_bar,
-            outline: item.outline_contribution(cx),
+            // 大纲侧栏收起时跳过克隆大文档 outline_contribution，降低每帧快照开销。
+            outline: if self.is_document_sidebar_open() {
+                item.outline_contribution(cx)
+            } else {
+                crate::contracts::OutlineContribution::default()
+            },
             shared_views_for_focused_document: shared_views,
             pane_count: self.pane_tree.pane_count(),
             notice: self.last_notice.clone(),
@@ -635,9 +640,9 @@ impl super::Workbench {
     }
 
     /// 同步每个当前存活叶子窗格的标签栏 `ScrollHandle` 并清理已关闭窗格的句柄。
+    /// 窗格上限为 `MAX_PANES`（8），直接线性扫描 `Vec<PaneId>` 避免每帧分配 `HashSet`。
     pub(super) fn sync_tab_scroll_handles(&mut self) {
-        let live_panes: std::collections::HashSet<PaneId> =
-            self.pane_tree.pane_ids().into_iter().collect();
+        let live_panes = self.pane_tree.pane_ids();
         self.modal_aux
             .tab_scroll_handles
             .retain(|id, _| live_panes.contains(id));

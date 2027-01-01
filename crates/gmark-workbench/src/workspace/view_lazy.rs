@@ -8,6 +8,7 @@
 //! - 同一目录在途惰性加载通过 `loading_dirs` 去重，父目录创建/删除代次变化会丢弃旧结果并重载；
 //! - 失败时回滚当前未加载目录的展开态，仅在揭示目标位于该子树内时终止揭示。
 
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, atomic::AtomicBool};
 
@@ -77,7 +78,10 @@ impl WorkspaceSidebarView {
             return;
         };
         if self.file_tree.is_none() {
-            self.pending_reveal_target = None;
+            // 全量扫描在途（例如刚切换根目录）时保留揭示目标，待 apply_scan_result 后再推进（BUG-038）。
+            if self.applied_revision == self.tree_revision {
+                self.pending_reveal_target = None;
+            }
             return;
         }
 
@@ -114,6 +118,10 @@ impl WorkspaceSidebarView {
             return;
         }
 
+        // 全量扫描在途时不得提前终止揭示，等待新快照应用后继续判定或补载祖先（BUG-038）。
+        if self.applied_revision != self.tree_revision {
+            return;
+        }
         // 所有可用祖先均已加载，无论目标是否存在都进入确定终止状态。
         self.try_finalize_reveal(&target, cx);
     }
@@ -136,6 +144,9 @@ impl WorkspaceSidebarView {
     }
 
     /// 将目录加入统一的有界惰性加载队列；`high_priority` 为真时插到队首（如 Locate Reveal）。
+    ///
+    /// 若全量扫描仍在途（`applied_revision != tree_revision`），请求仍入队并保留优先级，
+    /// 由扫描应用后的 `drain_lazy_load_queue` / `reconcile_expanded_unloaded_dirs` 统一回放（BUG-038）。
     pub(super) fn enqueue_lazy_load(
         &mut self,
         dir: &Path,
@@ -143,9 +154,6 @@ impl WorkspaceSidebarView {
         high_priority: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.applied_revision != self.tree_revision {
-            return;
-        }
         let dir_key = path_identity_key(dir);
         if self.loading_dirs.contains(&dir_key) {
             return;
@@ -170,7 +178,9 @@ impl WorkspaceSidebarView {
             self.lazy_load_queue
                 .push_back((dir.to_path_buf(), parent_ignored));
         }
-        self.drain_lazy_load_queue(cx);
+        if self.applied_revision == self.tree_revision {
+            self.drain_lazy_load_queue(cx);
+        }
     }
 
     /// 在 `MAX_CONCURRENT_LAZY_LOADS` 上限内持续从统一队列启动后台加载任务。
@@ -293,11 +303,34 @@ impl WorkspaceSidebarView {
         .detach();
     }
 
+    /// 同一根目录重扫期间新入队的惰性加载请求不得丢弃（BUG-038）：
+    /// 保留新快照中仍存在且尚未加载的目录，并刷新其最新的忽略状态；跨根切换则清空。
+    pub(super) fn retain_pending_lazy_loads_after_scan(&mut self, same_root: bool) {
+        if !same_root {
+            self.lazy_load_queue.clear();
+            return;
+        }
+        let mut kept = VecDeque::new();
+        if let Some(tree) = self.file_tree.as_ref() {
+            for (dir, _old_ignored) in self.lazy_load_queue.drain(..) {
+                if let Some(node) = find_node_by_path(tree, &dir)
+                    && node.is_directory()
+                    && !node.children_loaded
+                {
+                    kept.push_back((dir, node.ignored));
+                }
+            }
+        }
+        self.lazy_load_queue = kept;
+    }
+
     /// 对当前可见展开且尚未加载的目录补发惰性加载（经统一队列限流），用于扫描应用与加载完成后的对账。
     pub(super) fn reconcile_expanded_unloaded_dirs(&mut self, cx: &mut Context<Self>) {
         if self.applied_revision != self.tree_revision {
             return;
         }
+        // 先回放扫描期间排队的高优先级请求，保持队首优先级不被后续展开目录挤占（BUG-038）。
+        self.drain_lazy_load_queue(cx);
         let mut candidates = Vec::new();
         for row in self.cached_visible_rows.iter() {
             if !(row.expanded && !row.children_loaded) {
@@ -339,23 +372,32 @@ impl WorkspaceSidebarView {
     }
 
     /// 将惰性加载的子节点合并到树中对应目录节点，同步补齐 `all_files` 索引并刷新可见行缓存。
+    ///
+    /// 仅在确实存在非忽略文件时按 `path_identity_key` 构建一次性哈希表去重，
+    /// 将原先 O(|children| * |all_files|) 的重复身份比较降至 O(|children| + |all_files|)。
     fn merge_lazy_children(&mut self, dir: &Path, children: Vec<WorkspaceTreeNode>) {
-        let mut index_changed = false;
-        for child in &children {
-            if !child.is_directory() && !child.ignored {
-                let path = child.path();
-                if !self
-                    .all_files
-                    .iter()
-                    .any(|existing| path_identity_eq(existing, path))
-                {
-                    self.all_files.push(path.to_path_buf());
-                    index_changed = true;
+        let has_indexable = children
+            .iter()
+            .any(|child| !child.is_directory() && !child.ignored);
+        if has_indexable {
+            let mut existing_keys: HashSet<String> = self
+                .all_files
+                .iter()
+                .map(|existing| path_identity_key(existing))
+                .collect();
+            let mut index_changed = false;
+            for child in &children {
+                if !child.is_directory() && !child.ignored {
+                    let path = child.path();
+                    if existing_keys.insert(path_identity_key(path)) {
+                        self.all_files.push(path.to_path_buf());
+                        index_changed = true;
+                    }
                 }
             }
-        }
-        if index_changed {
-            self.file_index_revision = self.file_index_revision.wrapping_add(1);
+            if index_changed {
+                self.file_index_revision = self.file_index_revision.wrapping_add(1);
+            }
         }
         if let Some(tree) = self.file_tree.as_mut()
             && let Some(node) = find_node_by_path_mut(tree, dir)
@@ -403,3 +445,7 @@ pub(super) fn find_node_by_path_mut<'a>(
         .iter_mut()
         .find_map(|child| find_node_by_path_mut(child, target))
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/workspace_lazy_queue.rs"]
+mod tests;

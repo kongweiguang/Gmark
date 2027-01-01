@@ -65,8 +65,10 @@ impl UpdateCoordinator {
 
         if let Some(transaction_dir) = relaunched_transaction {
             let result_service = service.clone();
+            // 仅在重启后短窗口内有界轮询结果文件，避免 helper 未落盘 result.json 时无限 200ms 空转。
+            const MAX_RELAUNCH_POLL_ATTEMPTS: usize = 150; // 150 * 200ms = 30s
             cx.spawn(async move |cx: &mut AsyncApp| {
-                loop {
+                for _ in 0..MAX_RELAUNCH_POLL_ATTEMPTS {
                     cx.background_executor()
                         .timer(Duration::from_millis(200))
                         .await;

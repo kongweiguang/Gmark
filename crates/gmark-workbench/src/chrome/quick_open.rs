@@ -16,6 +16,7 @@ use gpui::{
     prelude::*,
 };
 
+use crate::chrome::quick_open_file::{CandidateSearchKey, filter_quick_open_candidates_with_keys};
 use crate::chrome::quick_open_query::{
     LineColTarget, ParsedQuickOpenQuery, QuickOpenMode, QuickOpenRow, parse_quick_open_query,
 };
@@ -35,6 +36,8 @@ pub struct QuickOpenView {
     pub(super) input: Entity<TextInput>,
     pub(super) focus_handle: FocusHandle,
     pub(super) candidates: Vec<QuickOpenCandidate>,
+    candidate_keys: Vec<CandidateSearchKey>,
+    last_file_query: Option<String>,
     pub(super) filtered: Vec<usize>,
     pub(super) selected: usize,
     pub(super) open: bool,
@@ -83,6 +86,8 @@ impl QuickOpenView {
             input,
             focus_handle: cx.focus_handle(),
             candidates: Vec::new(),
+            candidate_keys: Vec::new(),
+            last_file_query: None,
             filtered: Vec::new(),
             selected: 0,
             open: false,
@@ -186,12 +191,19 @@ impl QuickOpenView {
         self.mode = QuickOpenMode::Files;
         self.file_target = None;
         self.candidates = candidates;
+        self.candidate_keys = self
+            .candidates
+            .iter()
+            .map(CandidateSearchKey::from_candidate)
+            .collect();
+        self.last_file_query = Some(String::new());
         let prompt: SharedString = current_i18n(cx).quick_open_prompt.clone().into();
         self.input.update(cx, |input, cx| {
             input.set_placeholder(prompt, cx);
             input.set_text_silent("", cx);
         });
-        self.filtered = filter_quick_open_candidates(&self.candidates, "");
+        self.filtered =
+            filter_quick_open_candidates_with_keys(&self.candidates, &self.candidate_keys, "");
         self.selected = 0;
 
         let overlay = self.build_overlay_snapshot(cx);
@@ -398,6 +410,7 @@ impl QuickOpenView {
         if let ParsedQuickOpenQuery::Symbol(symbol_query) = parsed {
             self.filtered.clear();
             self.file_target = None;
+            self.last_file_query = None;
             self.mode = QuickOpenMode::Symbols;
             self.apply_symbol_filter(&symbol_query, window, cx);
             self.selected = 0;
@@ -412,13 +425,24 @@ impl QuickOpenView {
                 query: file_query,
                 target,
             } => {
+                let query_changed = self.mode != QuickOpenMode::Files
+                    || self.last_file_query.as_deref() != Some(file_query.trim());
                 self.mode = QuickOpenMode::Files;
                 self.file_target = target;
-                self.filtered = filter_quick_open_candidates(&self.candidates, &file_query);
+                if query_changed {
+                    let trimmed = file_query.trim();
+                    self.filtered = filter_quick_open_candidates_with_keys(
+                        &self.candidates,
+                        &self.candidate_keys,
+                        trimmed,
+                    );
+                    self.last_file_query = Some(trimmed.to_owned());
+                }
             }
             ParsedQuickOpenQuery::Line(target) => {
                 self.mode = QuickOpenMode::Line(target);
                 self.file_target = None;
+                self.last_file_query = None;
                 self.filtered.clear();
             }
             ParsedQuickOpenQuery::Symbol(_) => {}

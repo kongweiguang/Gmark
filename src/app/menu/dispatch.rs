@@ -17,88 +17,17 @@ use crate::composition::DesktopComposition;
 
 #[cfg(test)]
 fn is_workbench_scoped_menu_action(action: &dyn Action) -> bool {
-    let any = action.as_any();
-    is_focused_window_dispatch_action(action)
-        || any.is::<SaveDocument>()
-        || any.is::<SaveDocumentAs>()
-        || any.is::<ExportHtml>()
-        || any.is::<ExportImage>()
-        || any.is::<ExportMarkdown>()
-        || any.is::<ExportPdf>()
-        || any.is::<ExportTypst>()
-        || any.is::<ExportSvg>()
-        || any.is::<ExportSelection>()
-        || any.is::<ShowDocumentInfo>()
-        || any.is::<ShowDocumentOutline>()
-        || any.is::<ShowStructureView>()
-        || any.is::<ShowStructuredInspector>()
-        || any.is::<FocusStructuredFilter>()
-        || any.is::<FocusStructuredColumns>()
-        || any.is::<NormalizeLineEndingsLf>()
-        || any.is::<NormalizeLineEndingsCrLf>()
-        || any.is::<NormalizeLineEndingsCr>()
-        || any.is::<QuitApplication>()
-        || any.is::<CloseWindow>()
-        || any.is::<NewTab>()
-        || any.is::<CloseTab>()
-        || any.is::<ReopenClosedTab>()
-        || any.is::<CheckForUpdates>()
-        || any.is::<ShowAbout>()
-        || any.is::<InstallCliTool>()
-        || any.is::<UninstallCliTool>()
-        || any.is::<ToggleWorkspace>()
-        || any.is::<ToggleDocumentSidebar>()
-        || any.is::<OpenFolder>()
-        || any.is::<InsertResource>()
-        || any.is::<ToggleFocusMode>()
-        || any.is::<ToggleTypewriterMode>()
+    command_catalog::is_workbench_scoped_action(action)
 }
 
 /// 这些 action 必须沿窗口焦点路径分发，才能由当前焦点文档视图或输入框处理。
 fn is_focused_window_dispatch_action(action: &dyn Action) -> bool {
-    let any = action.as_any();
-    any.is::<Undo>()
-        || any.is::<Redo>()
-        || any.is::<Cut>()
-        || any.is::<Copy>()
-        || any.is::<CopyAsMarkdown>()
-        || any.is::<Paste>()
-        || any.is::<PasteAsPlainText>()
-        || any.is::<SelectAll>()
-        || any.is::<DuplicateLine>()
-        || any.is::<DeleteLine>()
-        || any.is::<MoveLineUp>()
-        || any.is::<MoveLineDown>()
-        || any.is::<FindInDocument>()
-        || any.is::<ReplaceInDocument>()
-        || any.is::<FindNext>()
-        || any.is::<FindPrevious>()
-        || any.is::<BoldSelection>()
-        || any.is::<ItalicSelection>()
-        || any.is::<StrikethroughSelection>()
-        || any.is::<UnderlineSelection>()
-        || any.is::<HighlightSelection>()
-        || any.is::<SuperscriptSelection>()
-        || any.is::<SubscriptSelection>()
-        || any.is::<InlineMathSelection>()
-        || any.is::<CodeSelection>()
-        || any.is::<LinkSelection>()
+    command_catalog::is_focused_window_action(action)
 }
 
 #[cfg(test)]
 pub(super) fn is_window_context_menu_action(action: &dyn Action) -> bool {
-    action.as_any().is::<NewWindow>()
-        || action.as_any().is::<OpenFile>()
-        || action.as_any().is::<OpenSafeSource>()
-        || action.as_any().is::<OpenPreferences>()
-        || action.as_any().is::<OpenRecentFile>()
-        || action.as_any().is::<NoRecentFiles>()
-        || action.as_any().is::<AddLanguageConfig>()
-        || action.as_any().is::<InstallCliTool>()
-        || action.as_any().is::<UninstallCliTool>()
-        || action.as_any().is::<OpenCrashReports>()
-        || action.as_any().is::<OpenPrivacyPolicy>()
-        || is_workbench_scoped_menu_action(action)
+    command_catalog::is_window_context_action(action)
 }
 
 pub(super) fn current_window_candidates(cx: &mut App) -> Vec<AnyWindowHandle> {
@@ -175,10 +104,45 @@ fn request_quit_with_intent(intent: QuitIntent, cx: &mut App) -> QuitRequestOutc
 }
 
 /// 在未保存确认弹窗完成保存/丢弃或窗口关闭后继续评估剩余窗口的退出批准状态。
-pub(crate) fn continue_pending_quit(cx: &mut App) {
-    if QuitCoordinator::schedule_continuation(cx) {
+///
+/// 仅结算指定 `window_id` 名下的待决文档，且仍留在任意存活窗口中的脏文档绝不会被标记为已处理，
+/// 根治关闭窗口 B 误吞窗口 A 未决脏文档的 BUG-001 以及跨窗共享脏文档提前关窗的 BUG-026。
+pub(crate) fn continue_pending_quit_for_window(window_id: WindowId, cx: &mut App) {
+    let still_dirty = collect_live_dirty_documents(cx);
+    if QuitCoordinator::schedule_continuation_for_window(cx, window_id, &still_dirty) {
         cx.defer(evaluate_quit_application);
     }
+}
+
+/// 在未保存确认弹窗完成保存/丢弃后继续评估（无具体窗口标识时仅结算已不再脏的文档）。
+#[cfg(test)]
+pub(crate) fn continue_pending_quit(cx: &mut App) {
+    let still_dirty = collect_live_dirty_documents(cx);
+    if QuitCoordinator::schedule_continuation(cx, &still_dirty) {
+        cx.defer(evaluate_quit_application);
+    }
+}
+
+/// 收集所有存活 `Workbench` 窗口中当前仍处于脏状态的文档集合。
+fn collect_live_dirty_documents(cx: &mut App) -> std::collections::BTreeSet<DocumentId> {
+    let mut dirty = std::collections::BTreeSet::new();
+    for candidate in current_window_candidates(cx) {
+        let Some(window) = candidate.downcast::<Workbench>() else {
+            continue;
+        };
+        let _ = window.update(cx, |workbench, _window, cx| {
+            for (_, entry) in workbench.pane_tree().all_tabs() {
+                if entry.item.is_dirty(cx) {
+                    let doc_id = entry
+                        .item
+                        .shared_document_id(cx)
+                        .unwrap_or_else(|| DocumentId::from_uuid(entry.tab_id.as_uuid()));
+                    dirty.insert(doc_id);
+                }
+            }
+        });
+    }
+    dirty
 }
 
 /// 在用户取消关闭、保存失败或存在未解决外部冲突时中止当前退出流程。
@@ -319,11 +283,147 @@ fn evaluate_quit_application(cx: &mut App) {
         return;
     };
 
-    let mut vetoed = false;
+    // Pass 1 (read-only across ALL windows): detect conflicts, active prompts, detach blocks,
+    // and shared dirty document counts BEFORE prompting or closing any window (BUG-001, BUG-026).
+    let mut dirty_windows: Vec<(WindowHandle<Workbench>, Vec<DocumentId>)> = Vec::new();
+    let mut dirty_window_counts: std::collections::BTreeMap<DocumentId, usize> =
+        std::collections::BTreeMap::new();
+    let mut existing_prompt_window: Option<(WindowHandle<Workbench>, Vec<DocumentId>)> = None;
+
     for candidate in current_window_candidates(cx) {
         let Some(window) = candidate.downcast::<Workbench>() else {
             continue;
         };
+        enum ScanResult {
+            Clean,
+            Dirty(Vec<DocumentId>),
+            AlreadyPrompting(Vec<DocumentId>),
+            Aborted,
+        }
+        let scan = window
+            .update(cx, |workbench, _window, cx| {
+                if matches!(
+                    workbench.overlays().modal(),
+                    Some(ModalDialogState::ExternalConflict(_) | ModalDialogState::DocumentDiff(_))
+                ) {
+                    return ScanResult::Aborted;
+                }
+                let mut blocked = false;
+                let mut unhandled_dirty_docs = Vec::new();
+                for (_, entry) in workbench.pane_tree().all_tabs() {
+                    if !entry.item.can_detach(cx).is_allowed() {
+                        blocked = true;
+                    }
+                    if entry.item.is_dirty(cx) {
+                        let doc_id = entry
+                            .item
+                            .shared_document_id(cx)
+                            .unwrap_or_else(|| DocumentId::from_uuid(entry.tab_id.as_uuid()));
+                        if !QuitCoordinator::is_document_handled(cx, doc_id)
+                            && !unhandled_dirty_docs.contains(&doc_id)
+                        {
+                            unhandled_dirty_docs.push(doc_id);
+                        }
+                    }
+                }
+                if matches!(
+                    workbench.overlays().modal(),
+                    Some(ModalDialogState::UnsavedChanges(_))
+                ) {
+                    return ScanResult::AlreadyPrompting(unhandled_dirty_docs);
+                }
+                if blocked {
+                    return ScanResult::Aborted;
+                }
+                if unhandled_dirty_docs.is_empty() {
+                    ScanResult::Clean
+                } else {
+                    ScanResult::Dirty(unhandled_dirty_docs)
+                }
+            })
+            .ok();
+        match scan {
+            Some(ScanResult::Clean) | None => {}
+            Some(ScanResult::Aborted) => {
+                QuitCoordinator::abort(cx);
+                return;
+            }
+            Some(ScanResult::AlreadyPrompting(docs)) => {
+                if existing_prompt_window.is_none() {
+                    existing_prompt_window = Some((window, docs));
+                }
+            }
+            Some(ScanResult::Dirty(docs)) => {
+                for &doc_id in &docs {
+                    *dirty_window_counts.entry(doc_id).or_insert(0) += 1;
+                }
+                dirty_windows.push((window, docs));
+            }
+        }
+    }
+
+    if let Some((window, docs)) = existing_prompt_window {
+        let window_id = window.window_id();
+        let _ = window.update(cx, |_, window, _| window.activate_window());
+        for doc_id in docs {
+            let _ = QuitCoordinator::mark_window_document_pending(cx, window_id, doc_id);
+        }
+        QuitCoordinator::veto(cx);
+        return;
+    }
+
+    // Pass 2: prompt the first dirty window (preferring a window that exclusively owns at least
+    // one dirty document). Never close a clean window or a non-last shared view early before every
+    // dirty document has been approved across all windows.
+    let ordered_dirty = {
+        let mut preferred = Vec::new();
+        let mut shared_only = Vec::new();
+        for (window, docs) in dirty_windows {
+            let has_exclusive = docs
+                .iter()
+                .any(|doc_id| dirty_window_counts.get(doc_id).copied().unwrap_or(0) == 1);
+            if has_exclusive {
+                preferred.push((window, docs));
+            } else {
+                shared_only.push((window, docs));
+            }
+        }
+        preferred.extend(shared_only);
+        preferred
+    };
+
+    for (window, docs) in ordered_dirty {
+        let window_id = window.window_id();
+        let is_shared_only = docs
+            .iter()
+            .all(|doc_id| dirty_window_counts.get(doc_id).copied().unwrap_or(0) > 1);
+        if is_shared_only {
+            // BUG-026: A shared dirty document split across 2+ windows has owned_leases < total_leases
+            // in every single window. Prompt explicitly on this window WITHOUT closing it early.
+            match window
+                .update(cx, |workbench, window, cx| {
+                    workbench.request_close_window_for_quit(window, cx)
+                })
+                .ok()
+            {
+                Some(CloseRequestOutcome::PromptingUser { .. }) => {
+                    let _ = window.update(cx, |_, window, _| window.activate_window());
+                    for doc_id in docs {
+                        let _ =
+                            QuitCoordinator::mark_window_document_pending(cx, window_id, doc_id);
+                    }
+                    QuitCoordinator::veto(cx);
+                    return;
+                }
+                Some(CloseRequestOutcome::Blocked(_)) => {
+                    let _ = window.update(cx, |_, window, _| window.activate_window());
+                    QuitCoordinator::abort(cx);
+                    return;
+                }
+                _ => {}
+            }
+            continue;
+        }
         match check_workbench_for_quit(window, cx) {
             Some(WindowQuitCheck::Approved) | None => {}
             Some(WindowQuitCheck::AbortedExternalConflict | WindowQuitCheck::AbortedBlocked) => {
@@ -332,17 +432,12 @@ fn evaluate_quit_application(cx: &mut App) {
             }
             Some(WindowQuitCheck::Vetoed(pending_docs)) => {
                 for doc_id in pending_docs {
-                    let _ = QuitCoordinator::mark_document_pending(cx, doc_id);
+                    let _ = QuitCoordinator::mark_window_document_pending(cx, window_id, doc_id);
                 }
-                vetoed = true;
-                break;
+                QuitCoordinator::veto(cx);
+                return;
             }
         }
-    }
-
-    if vetoed {
-        QuitCoordinator::veto(cx);
-        return;
     }
 
     crate::composition::extensions_wiring::flush_preferences_store_now(cx);

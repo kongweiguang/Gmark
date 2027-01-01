@@ -3,7 +3,6 @@
 //! Shared menu command helpers and recent-file actions for `Entity<Workbench>`.
 
 use super::*;
-use crate::ui::actions::JumpToTypstPreview;
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -272,104 +271,5 @@ pub(super) fn open_recent_file_with_error_window(
 
 /// 将原生菜单动作映射为工作台文档命令，交由当前焦点 `PaneItemHandle` 处理。
 pub(super) fn action_to_document_command(action: &dyn Action) -> Option<DocumentCommand> {
-    let any = action.as_any();
-    if any.is::<SaveDocument>() {
-        Some(DocumentCommand::Save)
-    } else if any.is::<SaveDocumentAs>() {
-        Some(DocumentCommand::SaveAs)
-    } else if any.is::<ExportHtml>() {
-        Some(DocumentCommand::ExportHtml)
-    } else if any.is::<ExportImage>() {
-        Some(DocumentCommand::ExportImage)
-    } else if any.is::<ExportMarkdown>() {
-        Some(DocumentCommand::ExportMarkdown)
-    } else if any.is::<ExportPdf>() {
-        Some(DocumentCommand::ExportPdf)
-    } else if any.is::<ExportTypst>() {
-        Some(DocumentCommand::ExportTypst)
-    } else if any.is::<ExportSvg>() {
-        Some(DocumentCommand::ExportSvg)
-    } else if any.is::<JumpToTypstPreview>() {
-        Some(DocumentCommand::Custom("typst.jump_to_preview".to_owned()))
-    } else if any.is::<ExportSelection>() {
-        Some(DocumentCommand::ExportSelection)
-    } else if any.is::<ShowDocumentInfo>() {
-        Some(DocumentCommand::ShowDocumentInfo)
-    } else if any.is::<ShowDocumentOutline>() {
-        Some(DocumentCommand::ShowDocumentOutline)
-    } else if any.is::<ShowStructureView>() {
-        Some(DocumentCommand::ShowStructureView)
-    } else if any.is::<ShowStructuredInspector>() {
-        Some(DocumentCommand::ShowStructuredInspector)
-    } else if any.is::<FocusStructuredFilter>() {
-        Some(DocumentCommand::FocusStructuredFilter)
-    } else if any.is::<FocusStructuredColumns>() {
-        Some(DocumentCommand::FocusStructuredColumns)
-    } else if any.is::<InsertResource>() {
-        Some(DocumentCommand::InsertResource)
-    } else if any.is::<NormalizeLineEndingsLf>() {
-        Some(DocumentCommand::NormalizeLineEndings("lf".to_owned()))
-    } else if any.is::<NormalizeLineEndingsCrLf>() {
-        Some(DocumentCommand::NormalizeLineEndings("crlf".to_owned()))
-    } else if any.is::<NormalizeLineEndingsCr>() {
-        Some(DocumentCommand::NormalizeLineEndings("cr".to_owned()))
-    } else if any.is::<FormatDocument>() {
-        Some(DocumentCommand::FormatDocument)
-    } else if any.is::<FormatSelection>() {
-        Some(DocumentCommand::FormatSelection)
-    } else if any.is::<CancelFormatting>() {
-        Some(DocumentCommand::CancelFormatting)
-    } else if any.is::<GoToLine>() {
-        Some(DocumentCommand::GoToLine)
-    } else if any.is::<CollapseFold>() {
-        Some(DocumentCommand::CollapseFold)
-    } else if any.is::<ExpandFold>() {
-        Some(DocumentCommand::ExpandFold)
-    } else if any.is::<CollapseAllFolds>() {
-        Some(DocumentCommand::CollapseAllFolds)
-    } else if any.is::<ExpandAllFolds>() {
-        Some(DocumentCommand::ExpandAllFolds)
-    } else if any.is::<ToggleViewMode>() {
-        Some(DocumentCommand::ToggleViewMode)
-    } else if let Some(format_cmd) = any.downcast_ref::<DispatchFormatDocumentCommand>() {
-        decode_format_document_command(format_cmd)
-    } else {
-        block_kind_custom_command(action)
-    }
-}
-
-fn block_kind_custom_command(action: &dyn Action) -> Option<DocumentCommand> {
-    let any = action.as_any();
-    let tag = if any.is::<SetHeading1>() {
-        "markdown:set_block:h1"
-    } else if any.is::<SetHeading2>() {
-        "markdown:set_block:h2"
-    } else if any.is::<SetHeading3>() {
-        "markdown:set_block:h3"
-    } else if any.is::<SetHeading4>() {
-        "markdown:set_block:h4"
-    } else if any.is::<SetHeading5>() {
-        "markdown:set_block:h5"
-    } else if any.is::<SetHeading6>() {
-        "markdown:set_block:h6"
-    } else if any.is::<SetParagraph>() {
-        "markdown:set_block:paragraph"
-    } else if any.is::<SetBulletedList>() {
-        "markdown:set_block:bulleted_list"
-    } else if any.is::<SetNumberedList>() {
-        "markdown:set_block:numbered_list"
-    } else if any.is::<SetTaskList>() {
-        "markdown:set_block:task_list"
-    } else if any.is::<SetQuote>() {
-        "markdown:set_block:quote"
-    } else if any.is::<SetCodeBlock>() {
-        "markdown:set_block:code_block"
-    } else if any.is::<ToggleFocusMode>() {
-        "markdown:toggle_focus_mode"
-    } else if any.is::<ToggleTypewriterMode>() {
-        "markdown:toggle_typewriter_mode"
-    } else {
-        return None;
-    };
-    Some(DocumentCommand::Custom(tag.to_owned()))
+    command_catalog::to_document_command(action)
 }

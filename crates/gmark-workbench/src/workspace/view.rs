@@ -33,6 +33,7 @@ use super::tree::{
 };
 use super::view_lazy::find_node_by_path;
 use super::view_search::WorkspaceSearchPanelState;
+use super::watcher::WorkspaceFsWatcher;
 
 /// 侧栏主标签页：文件树或工作区全文搜索。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -202,6 +203,8 @@ pub struct WorkspaceSidebarView {
     /// Cancel flag shared by all in-flight lazy loads; replaced on every full scan.
     pub(super) lazy_cancel: Option<Arc<AtomicBool>>,
     pub(super) scan_task: Option<Task<()>>,
+    /// Debounced filesystem watcher keeping the tree synced with external disk changes (BUG-045).
+    pub(super) fs_watcher: Option<WorkspaceFsWatcher>,
     pub(super) expanded: HashSet<String>,
     pub(super) pinned_empty_directories: HashSet<PathBuf>,
     pub(super) selected_path: Option<PathBuf>,
@@ -271,6 +274,7 @@ impl WorkspaceSidebarView {
             scan_cancel: None,
             lazy_cancel: None,
             scan_task: None,
+            fs_watcher: None,
             expanded: HashSet::new(),
             pinned_empty_directories: HashSet::new(),
             selected_path: None,
@@ -362,6 +366,7 @@ impl WorkspaceSidebarView {
         self.operation_dialog = None;
         self.operation_error = None;
         self.search_panel.reset_on_root_change();
+        self.ensure_fs_watcher(&normalized, cx);
         self.start_scan(normalized, cx);
     }
 
@@ -491,6 +496,7 @@ impl WorkspaceSidebarView {
             .as_deref()
             .is_some_and(|root| path_identity_eq(root, &result.root));
         if !same_root {
+            self.fs_watcher = None;
             self.expanded.clear();
             self.selected_path = None;
             self.focused_file_path = None;
@@ -519,7 +525,7 @@ impl WorkspaceSidebarView {
             self.truncated_dir_ids.insert(node_id);
         }
         self.loading_dirs.clear();
-        self.lazy_load_queue.clear();
+        self.retain_pending_lazy_loads_after_scan(same_root);
         self.dir_mutation_versions.clear();
         self.file_index_revision = self.file_index_revision.wrapping_add(1);
         self.expanded.insert(root_id);
@@ -528,6 +534,7 @@ impl WorkspaceSidebarView {
         self.rebuild_visible_rows();
         self.sync_slot_mirror();
         self.reconcile_expanded_unloaded_dirs(cx);
+        self.advance_pending_reveal(cx);
     }
 
     /// 调整单次扫描最大条目数上限（至少 1），供大仓库调优与边界回归测试使用。
@@ -541,6 +548,9 @@ impl WorkspaceSidebarView {
             return;
         }
         self.show_hidden_files = show;
+        if let Some(watcher) = self.fs_watcher.as_ref() {
+            watcher.set_show_hidden_files(show);
+        }
         self.visibility_policy_revision = self.visibility_policy_revision.wrapping_add(1);
         self.invalidate_search_on_visibility_change(cx);
         if let Some(root) = self.root.clone() {
