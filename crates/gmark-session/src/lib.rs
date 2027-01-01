@@ -77,13 +77,13 @@ pub use recovery::{
 };
 pub use resident::ResidentDocument;
 pub use save_snapshot::DocumentSaveSnapshot;
+use save_snapshot::paged_identity_for_save;
 pub use workflows::{
     AUTO_SAVE_IDLE_DELAY, AutoSaveEligibility, AutoSaveScheduleInput, AutoSaveTriggerInput,
     CloseTargetScope, CloseWorkflowPhase, CloseWorkflowState, CloseWorkflowStep,
     DirtyDocumentCandidate, DirtyDocumentTask, EncodingConversionDecision, EncodingConversionGate,
     ExternalConflictDecision, PersistencePhase, PersistenceWorkflowState, WorkflowTransitionError,
 };
-use save_snapshot::paged_identity_for_save;
 
 /// 持久化基线的低拷贝只读视图；外部比较/合并需要时再按预算物化文本。
 #[derive(Clone)]

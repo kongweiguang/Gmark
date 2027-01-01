@@ -8,7 +8,6 @@
 
 use std::sync::Arc;
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::{FormatId, Revision};
 use gmark_math_edit::{MathDocument, MathVisualProjection};
 use gmark_plugin_markdown::blocks::TableAxisAction;
@@ -21,6 +20,7 @@ use gmark_plugin_markdown::{
     build_table_axis_context_menu_request_with_strings,
 };
 use gmark_plugin_sdk::OverlayRequest;
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

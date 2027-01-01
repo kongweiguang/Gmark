@@ -12,10 +12,6 @@ use crate::common;
 use std::fs;
 use std::time::{Duration, Instant};
 
-use gmark_session::{
-    DocumentController, DocumentHandle, DocumentId, DocumentSession, DocumentStore,
-    DocumentViewInstanceId, FileIdentity, OpenEntryPoint,
-};
 use gmark_document::{
     DocumentRevision, DocumentViewId, FormatId, LoadingPolicy, OpenPolicyResolver, RecoveryAction,
     RecoveryRecord, SourceEdit, Transaction,
@@ -28,6 +24,10 @@ use gmark_plugin_sdk::{DiscardOutcome, DocumentOpenRequest, PaneItemId};
 use gmark_plugin_source::{
     RecoveryJob, SharedSourceDocument, SourceOpenOptions, SourcePluginFactory,
     SourceRecoveryJournal, SourceSurfaceConfig, SourceSurfaceView,
+};
+use gmark_session::{
+    DocumentController, DocumentHandle, DocumentId, DocumentSession, DocumentStore,
+    DocumentViewInstanceId, FileIdentity, OpenEntryPoint,
 };
 use gpui::{AppContext as _, TestAppContext};
 use tempfile::TempDir;

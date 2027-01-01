@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::{DocumentViewId, FormatId};
 use gmark_plugin_media::{
     AnchoredZoomParams, ImageAssetKey, ImagePreviewView, ImageRotation, MediaBackdropMode,
@@ -24,6 +23,7 @@ use gmark_plugin_media::{
     media_offset_after_anchored_zoom, media_plugin_descriptor, media_zoom_for_action,
     parse_restricted_svg, svg_raster_quality_tier,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_workbench::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory as _,

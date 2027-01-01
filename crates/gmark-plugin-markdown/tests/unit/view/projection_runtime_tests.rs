@@ -6,8 +6,8 @@ use crate::{
     BlockEvent, BlockKind, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
     MarkdownView, MarkdownViewConfig, SharedMarkdownViewState, SharedRenderAssetManager,
 };
-use gmark_session::{DocumentCommand as RuntimeCommand, DocumentViewInstanceId, OpenEntryPoint};
 use gmark_document::{DocumentRevision, FormatId, SourceEdit, SourceSelection, Transaction};
+use gmark_session::{DocumentCommand as RuntimeCommand, DocumentViewInstanceId, OpenEntryPoint};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

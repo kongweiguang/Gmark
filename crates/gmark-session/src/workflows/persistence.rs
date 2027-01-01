@@ -6,8 +6,8 @@
 
 use std::path::PathBuf;
 
-use gmark_document::TextEncoding;
 use crate::DocumentId;
+use gmark_document::TextEncoding;
 use thiserror::Error;
 
 /// 工作流非法状态跳转领域错误。

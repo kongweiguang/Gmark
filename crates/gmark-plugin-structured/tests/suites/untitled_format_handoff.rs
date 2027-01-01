@@ -28,9 +28,7 @@ fn read_all_bytes(doc: &SharedSourceDocument) -> Vec<u8> {
     snap.read_range(0..snap.len()).expect("read_all_bytes")
 }
 
-fn handle_document_id(
-    handle: &gmark_session::DocumentHandle,
-) -> gmark_session::DocumentId {
+fn handle_document_id(handle: &gmark_session::DocumentHandle) -> gmark_session::DocumentId {
     handle.lock().expect("lock document handle").document_id()
 }
 

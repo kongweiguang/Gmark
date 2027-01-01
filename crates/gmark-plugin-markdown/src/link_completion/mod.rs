@@ -10,8 +10,8 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use gmark_session::{DocumentId, FileIdentity};
 use gmark_plugin_sdk::{DocumentCommand, OverlayMenuEntry, OverlayRequest};
+use gmark_session::{DocumentId, FileIdentity};
 use gpui::{EntityId, SharedString};
 
 use crate::blocks::BlockKind;

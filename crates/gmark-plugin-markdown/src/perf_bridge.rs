@@ -29,12 +29,7 @@ pub fn finish_input_to_gpui_paint(
     entity_id: EntityId,
     snapshot: InputPaintSnapshot,
 ) {
-    gmark_session::perf::finish_input_to_gpui_paint(
-        started,
-        kind,
-        target_id(entity_id),
-        snapshot,
-    );
+    gmark_session::perf::finish_input_to_gpui_paint(started, kind, target_id(entity_id), snapshot);
 }
 
 /// 使同一输入表面上尚未完成的 IME 绘制追踪失效。

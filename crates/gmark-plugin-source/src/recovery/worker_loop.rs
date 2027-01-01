@@ -10,8 +10,8 @@ use gmark_document::{
     DocumentRevision, RecoveryAction, RecoveryRecord, SourceAffinity, SourceDocument,
     SourceFormatSnapshot, SourceSelection,
 };
-use gmark_session::{DocumentSaveSnapshot, ResidentRecoveryJournal};
 use gmark_paged_document::PagedDocumentError;
+use gmark_session::{DocumentSaveSnapshot, ResidentRecoveryJournal};
 
 use super::worker::{
     RecoveryJob, RecoveryMailbox, SharedRecoveryState, record_payload_bytes, snapshot_weight,

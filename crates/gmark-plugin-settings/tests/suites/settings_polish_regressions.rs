@@ -15,12 +15,12 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use gmark_session::DocumentPluginRegistry;
 use gmark_config::{AppDirs, AppPreferences, ThemeAppearance, ThemePalette};
 use gmark_plugin_settings::{
     SettingsHostHooks, SettingsPluginMetadata, SettingsSection, SettingsView,
     theme_manager_needs_update,
 };
+use gmark_session::DocumentPluginRegistry;
 use gmark_ui::{
     i18n::I18nManager,
     theme::{ThemeManager, init_gpui_kit},

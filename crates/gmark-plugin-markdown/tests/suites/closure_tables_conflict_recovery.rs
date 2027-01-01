@@ -6,15 +6,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gmark_session::{
-    BoundedFileProbePort, DocumentEvent, DocumentId, FileIdentity, OpenEntryPoint,
-    process_external_change,
-};
 use gmark_document::{DocumentRevision, FormatId};
 use gmark_plugin_markdown::{
     BlockEvent, BlockKind, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
     MarkdownView, MermaidSvgExportRequest, SharedMarkdownViewState, SharedRenderAssetManager,
     events_include_external_conflict, merge_markdown_table_fragments,
+};
+use gmark_session::{
+    BoundedFileProbePort, DocumentEvent, DocumentId, FileIdentity, OpenEntryPoint,
+    process_external_change,
 };
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
@@ -410,8 +410,8 @@ fn watcher_auto_merge_keeps_recovery_and_undo_does_not_remerge(cx: &mut TestAppC
             workbench.read(cx).overlays().modal().is_none(),
             "watcher auto-merge must not open legacy conflict modal"
         );
-        let recovered = gmark_session::load_resident_recovery_documents(&recovery_dir)
-            .expect("scan recovery");
+        let recovered =
+            gmark_session::load_resident_recovery_documents(&recovery_dir).expect("scan recovery");
         assert!(
             recovered
                 .iter()

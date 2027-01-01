@@ -269,9 +269,7 @@ impl StructuredSurfaceView {
                 inner_cx,
             );
             view.set_external_conflict_reason(if has_conflict {
-                conflict_reason.or(Some(
-                    gmark_session::ExternalConflictReason::DiskChanged,
-                ))
+                conflict_reason.or(Some(gmark_session::ExternalConflictReason::DiskChanged))
             } else {
                 None
             });

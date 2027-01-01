@@ -254,9 +254,7 @@ impl gmark_document::RecoveryBackend for PagedRecoveryJournal {
         if transaction.edits.len() > 1 {
             return self
                 .record_replace_batch(&transaction.edits, record.selection, view)
-                .map_err(|error| {
-                    gmark_document::PersistenceError::Recovery(error.to_string())
-                });
+                .map_err(|error| gmark_document::PersistenceError::Recovery(error.to_string()));
         }
         let edit = &transaction.edits[0];
         match typing_group {

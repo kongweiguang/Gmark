@@ -1,8 +1,8 @@
 // @author kongweiguang
 
-use gmark_session::DocumentId;
 use super::*;
 use crate::document_diff::{DiffScenario, DiffSnapshot};
+use gmark_session::DocumentId;
 use std::path::Path;
 
 /// 捕获输出走既有预算：完整输入生成完整差异，超限摘要直接只读降级且不再计算全量。

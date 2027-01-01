@@ -15,9 +15,6 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 
 use anyhow::{Context as _, Result};
-#[cfg(target_os = "macos")]
-use gmark_session::DocumentPluginRegistry;
-use gmark_session::OpenRouter;
 use gmark_config::{
     AppDirs, AppPreferences, PackKey, PackKind, SnippetScope, atomic_write_pack_file,
 };
@@ -32,6 +29,9 @@ use gmark_plugin_settings::{
     ReloadPacksCallback, TogglePluginCallback,
 };
 use gmark_plugin_source::SourceSnippetProvider;
+#[cfg(target_os = "macos")]
+use gmark_session::DocumentPluginRegistry;
+use gmark_session::OpenRouter;
 use gmark_ui::{
     extensions::{ExportTemplateManager, PreferencesStore, SnippetManager},
     i18n::I18nManager,

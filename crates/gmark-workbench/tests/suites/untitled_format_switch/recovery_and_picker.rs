@@ -409,16 +409,10 @@ impl PaneItemHandle for TxTestPaneItem {
     fn shared_document_id(&self, _cx: &gpui::App) -> Option<gmark_session::DocumentId> {
         self.doc.lock().ok().map(|d| d.doc_id)
     }
-    fn shared_text_handle(
-        &self,
-        _cx: &gpui::App,
-    ) -> Option<gmark_session::DocumentHandle> {
+    fn shared_text_handle(&self, _cx: &gpui::App) -> Option<gmark_session::DocumentHandle> {
         self.doc.lock().ok().map(|d| d.handle.clone())
     }
-    fn current_source_selection(
-        &self,
-        _cx: &gpui::App,
-    ) -> Option<gmark_document::SourceSelection> {
+    fn current_source_selection(&self, _cx: &gpui::App) -> Option<gmark_document::SourceSelection> {
         self.state.lock().ok().and_then(|s| s.selection)
     }
     fn restore_source_selection(

@@ -128,10 +128,7 @@ impl DocumentSaveSnapshot {
         self.snapshot.is_empty()
     }
 
-    pub fn read_range(
-        &self,
-        range: Range<u64>,
-    ) -> Result<Vec<u8>, gmark_document::SnapshotError> {
+    pub fn read_range(&self, range: Range<u64>) -> Result<Vec<u8>, gmark_document::SnapshotError> {
         self.snapshot.read_range(range)
     }
 

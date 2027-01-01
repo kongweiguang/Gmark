@@ -17,9 +17,9 @@ use std::sync::{
 use std::time::Duration;
 
 use futures::future::{Either, select};
-use gmark_session::{OpenEntryPoint, OpenRouteOutcome, OpenRouter};
 use gmark_config::{WorkspaceSession, WorkspaceSessionDocumentRef, WorkspaceSessionTab};
 use gmark_document::{FormatId, LoadingPolicy};
+use gmark_session::{OpenEntryPoint, OpenRouteOutcome, OpenRouter};
 use gmark_workbench::{DocumentOpenRequest, PaneItemId};
 use uuid::Uuid;
 

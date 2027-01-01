@@ -14,13 +14,13 @@ use gmark_document::{
     OpenPolicyResolver, SourceAffinity, SourceEdit, SourceSelection, TextEncoding, Transaction,
     TypingGroupId,
 };
+use gmark_paged_document::{
+    ExternalChange, FileSource, OpenProbe, PagedDocumentError, prepare_utf8_source,
+};
 use gmark_session::{
     ControllerError, DocumentCommand as RuntimeCommand, DocumentEvent, DocumentId,
     DocumentSaveSnapshot, DocumentSession, DocumentStore, ExternalConflictReason,
     ExternalSyncResolution, FileIdentity, ResidentDocument, SaveFailureCode, TransactionId,
-};
-use gmark_paged_document::{
-    ExternalChange, FileSource, OpenProbe, PagedDocumentError, prepare_utf8_source,
 };
 
 use crate::blocks::UndoCaptureKind;

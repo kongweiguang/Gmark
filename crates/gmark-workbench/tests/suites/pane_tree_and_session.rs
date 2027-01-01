@@ -569,11 +569,7 @@ fn close_pane_preserves_focus_on_other_pane_and_deduplicates_shared_documents(
     });
 }
 
-fn mock_item_with_doc(
-    title: &str,
-    doc_id: gmark_session::DocumentId,
-    cx: &mut App,
-) -> AnyPaneItem {
+fn mock_item_with_doc(title: &str, doc_id: gmark_session::DocumentId, cx: &mut App) -> AnyPaneItem {
     let doc = MockDocData::new(title, title, None, false);
     doc.lock().expect("doc lock").document_id = doc_id;
     AnyPaneItem::new(MockPaneItem::create(

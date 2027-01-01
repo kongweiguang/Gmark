@@ -10,15 +10,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context as _, Result};
+use gmark_config::FormatDefaultModes;
+use gmark_document::{DocumentViewId, FormatId, LoadingLimits, LoadingPolicy};
+use gmark_paged_document::OpenProbe;
 use gmark_session::{
     BoundedFileProbePort, DocumentEncoding, DocumentPluginRegistry, DocumentProbePort,
     DocumentReaderPort, DocumentService, NoopFileWatcherPort, OPEN_FAILURE_PLUGIN_ID,
     OpenRouteOutcome, OpenRouter, OpenedMarkdown, UnsupportedReason,
     is_known_unsupported_binary_extension,
 };
-use gmark_config::FormatDefaultModes;
-use gmark_document::{DocumentViewId, FormatId, LoadingLimits, LoadingPolicy};
-use gmark_paged_document::OpenProbe;
 
 type TestResult<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 

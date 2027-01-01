@@ -8,12 +8,12 @@ use gmark_document::{
     DocumentFormat, DocumentProfile, DocumentRevision, DocumentViewId, LoadingPolicy,
     RecoveryAction, RecoveryRecord, SourceEdit, TextEncoding, Transaction,
 };
+use gmark_paged_document::FileSource;
+use gmark_plugin_source::SourceRecoveryJournal;
 use gmark_session::{
     DocumentCommand, DocumentController, DocumentId, DocumentSession, DocumentStore, FileIdentity,
     ResidentDocument, TransactionId, replay_resident_recovery_journal,
 };
-use gmark_paged_document::FileSource;
-use gmark_plugin_source::SourceRecoveryJournal;
 use tempfile::TempDir;
 
 const SNAPSHOT_CHUNK_BYTES: usize = 8 * 1024 * 1024;

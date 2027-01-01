@@ -63,7 +63,7 @@ fn all_hardcoded_icon_svg_paths_in_workbench_and_media_exist_in_assets() {
     );
 
     let scan_roots = [
-        workspace_root.join("crates/gmark-document-core/src"),
+        workspace_root.join("crates/gmark-document/src"),
         workspace_root.join("crates/gmark-plugin-sdk/src"),
         workspace_root.join("crates/gmark-workbench/src"),
         workspace_root.join("crates/gmark-plugin-media/src"),

@@ -21,8 +21,10 @@ use gmark_document::{
 use gmark_paged_document::OpenStrategy;
 
 use crate::document_service::{DocumentService, ResidentMarkdownSource};
+use crate::io::ports::{
+    DocumentProbePort, DocumentReaderPort, PagedSourcePort, StdPagedSourcePort,
+};
 use crate::plugins::DocumentPluginRegistry;
-use crate::io::ports::{DocumentProbePort, DocumentReaderPort, PagedSourcePort, StdPagedSourcePort};
 
 mod types;
 

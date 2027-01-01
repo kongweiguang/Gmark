@@ -6,13 +6,13 @@ use std::borrow::Cow;
 use std::error::Error;
 use std::path::Path;
 
-use gmark_session::{
-    DocumentPluginDescriptor, DocumentPluginRegistry, OPEN_FAILURE_PLUGIN_ID, PluginRegistryError,
-    is_core_plugin, is_optional_plugin,
-};
 use gmark_document::{
     DocumentCapabilities, DocumentFormat, DocumentViewId, FormatDescriptor, FormatId,
     FormatRegistryError, StorageClass, ViewDescriptor,
+};
+use gmark_session::{
+    DocumentPluginDescriptor, DocumentPluginRegistry, OPEN_FAILURE_PLUGIN_ID, PluginRegistryError,
+    is_core_plugin, is_optional_plugin,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;

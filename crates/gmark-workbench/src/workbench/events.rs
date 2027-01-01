@@ -306,8 +306,8 @@ impl Workbench {
                 );
             }
             if let Some(mut workflow) = self.active_close.take() {
-                let is_window = workflow.state.scope()
-                    == gmark_session::workflows::CloseTargetScope::Window;
+                let is_window =
+                    workflow.state.scope() == gmark_session::workflows::CloseTargetScope::Window;
                 let _ = workflow.state.choose_cancel();
                 if is_window {
                     cx.emit(WorkbenchEvent::WindowCloseAborted);

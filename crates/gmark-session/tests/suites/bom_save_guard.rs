@@ -3,10 +3,10 @@
 use std::fs;
 
 use gmark_document::{DocumentFormat, DocumentProfile, LoadingPolicy, TextEncoding};
+use gmark_paged_document::{FileSource, SearchCancellation};
 use gmark_session::{
     DocumentController, DocumentId, DocumentSession, DocumentStore, FileIdentity, ResidentDocument,
 };
-use gmark_paged_document::{FileSource, SearchCancellation};
 
 #[test]
 fn resident_utf8_bom_save_never_duplicates_leading_bom_bytes() {

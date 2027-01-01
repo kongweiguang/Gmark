@@ -9,13 +9,13 @@
 #[allow(dead_code)]
 use crate::common;
 
-use gmark_session::OpenEntryPoint;
 use gmark_config::EditorSettingsState;
 use gmark_document::{DocumentBackendKind, DocumentViewId, FormatId, LoadingPolicy};
 use gmark_plugin_source::{
     SourceEditorSettings, SourceOpenOptions, SourcePluginFactory, SourceSurfaceConfig,
     SourceSurfaceView, source_row_height_px,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_workbench::{DocumentOpenRequest, DocumentPluginFactory as _};
 use gpui::TestAppContext;
 use tempfile::TempDir;

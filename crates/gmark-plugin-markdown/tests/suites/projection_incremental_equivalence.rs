@@ -14,12 +14,12 @@ use gmark_document::{
     ResidentTransaction as DocumentTransaction, Revision, SourceDocument, SourceEdit, TextEdit,
     Transaction as CoreTransaction,
 };
-use gmark_session::DocumentId;
 use gmark_plugin_markdown::PreparedBlockNode;
 use gmark_plugin_markdown::projection::{
     PreparedProjection, ProjectionBudget, ProjectionFallbackReason, ProjectionMutationError,
     ProjectionUpdate, ProjectionUpdateError, ProjectionUpdateRequest,
 };
+use gmark_session::DocumentId;
 
 const RICH_DOCUMENT: &str = concat!(
     "---\n",

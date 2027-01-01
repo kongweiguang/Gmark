@@ -6,10 +6,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use gmark_session::{
-    ControllerError, DocumentSaveSnapshot, FileIdentity, SaveFailureCode, same_saved_target_path,
-    workflows::EncodingConversionGate,
-};
 use gmark_document::{
     DocumentBackendKind, DocumentRevision, LineEnding, LoadingPolicy, OpenPolicyResolver,
     RecoveryAction, TextEncoding,
@@ -19,6 +15,10 @@ use gmark_paged_document::{
 };
 use gmark_plugin_sdk::{
     DiscardOutcome, NoticeLevel, OverlayRequest, PaneItemEvent, PreparedSave, SaveMode,
+};
+use gmark_session::{
+    ControllerError, DocumentSaveSnapshot, FileIdentity, SaveFailureCode, same_saved_target_path,
+    workflows::EncodingConversionGate,
 };
 use gpui::{AppContext as _, Context, Window};
 

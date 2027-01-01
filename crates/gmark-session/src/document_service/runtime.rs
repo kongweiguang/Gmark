@@ -4,13 +4,13 @@
 
 use std::path::{Path, PathBuf};
 
-use gmark_document::{
-    DocumentBackendKind, DocumentFormat, DocumentProfile, LoadingLimits, LoadingPolicy, OpenPlan,
-    OpenPolicyResolver, TextEncoding,
-};
 use crate::{
     ControllerError, DocumentController, DocumentId, DocumentRegistryKey, DocumentSession,
     DocumentStore, FileIdentity, ResidentDocument,
+};
+use gmark_document::{
+    DocumentBackendKind, DocumentFormat, DocumentProfile, LoadingLimits, LoadingPolicy, OpenPlan,
+    OpenPolicyResolver, TextEncoding,
 };
 use gmark_paged_document::{LineIndex, OpenProbe, OpenStrategy, PagedDocument, PreparedUtf8Source};
 

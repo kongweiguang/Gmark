@@ -28,7 +28,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 use anyhow::Result;
-use gmark_session::{DocumentPluginRegistry, OpenEntryPoint, OpenRouter};
 use gmark_document::{FormatRegistry, LoadingPolicy};
 use gmark_plugin_markdown::{
     MarkdownOpenOptions, SharedMarkdownViewState, SharedRenderAssetManager,
@@ -38,6 +37,7 @@ use gmark_plugin_media::{MediaHostHooks, StdSystemActionPort};
 use gmark_plugin_source::SourceOpenOptions;
 use gmark_plugin_structured::StructuredOpenOptions;
 use gmark_plugin_typst::{TypstHostHooks, TypstRuntimePreferences, TypstWorkspaceRootProvider};
+use gmark_session::{DocumentPluginRegistry, OpenEntryPoint, OpenRouter};
 use gmark_workbench::chrome::{CommandPaletteView, QuickOpenView};
 use gmark_workbench::workspace::{
     WorkspaceOpenResult, WorkspacePathOpen, WorkspaceSidebarSlot, WorkspaceSidebarView,

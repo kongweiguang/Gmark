@@ -649,8 +649,7 @@ pub(super) fn execute_export_task_with_theme(
                 allowed_root,
                 options,
             );
-            let typst_source =
-                gmark_export::render_typst_source(&request, cancelled)?;
+            let typst_source = gmark_export::render_typst_source(&request, cancelled)?;
             if cancelled.load(Ordering::Acquire) {
                 anyhow::bail!("export cancelled");
             }

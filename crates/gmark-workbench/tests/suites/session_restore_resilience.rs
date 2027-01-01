@@ -469,8 +469,8 @@ fn missing_open_failure_factory_skips_bad_tab_and_repairs_active_tab(cx: &mut Te
 
 #[gpui::test]
 fn reopen_via_router_replaces_stale_open_failure_tab_in_place(cx: &mut TestAppContext) {
-    use gmark_session::{OpenRouteOutcome, OpenedPdfRoute};
     use gmark_document::{DocumentBackendKind, LoadingPolicy, OpenPlan, OpenReason};
+    use gmark_session::{OpenRouteOutcome, OpenedPdfRoute};
     use gmark_workbench::{
         Workbench,
         workspace::{WorkspaceOpenResult, WorkspaceOpenRouter, WorkspacePathOpen},

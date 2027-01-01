@@ -11,7 +11,6 @@ use crate::common;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use gmark_session::OpenEntryPoint;
 use gmark_config::{EditorSettingsState, WorkspaceSessionPaneViewState};
 use gmark_document::{FormatId, LoadingPolicy, SourceSelection};
 use gmark_plugin_source::{
@@ -21,6 +20,7 @@ use gmark_plugin_source::{
     highlight::{highlight_language_key, resolve_source_language},
     i18n::{format_language_label, format_language_label_for_path},
 };
+use gmark_session::OpenEntryPoint;
 use gmark_source_tools::SourceLanguage;
 use gmark_ui::i18n::I18nManager;
 use gmark_workbench::{

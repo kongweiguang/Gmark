@@ -2,9 +2,7 @@
 
 use std::path::Path;
 
-use gmark_document::{
-    DocumentBackendKind, DocumentProfile, LoadingPolicy, OpenPolicyResolver,
-};
+use gmark_document::{DocumentBackendKind, DocumentProfile, LoadingPolicy, OpenPolicyResolver};
 pub use gmark_document::{DocumentFormat, TextEncoding};
 
 use crate::{FileSource, PagedDocumentError};

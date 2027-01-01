@@ -5,9 +5,7 @@
 #[allow(dead_code)]
 use crate::common;
 
-use gmark_document::{
-    DocumentViewId, FormatId, SourceAffinity, SourceAnchor, SourceSelection,
-};
+use gmark_document::{DocumentViewId, FormatId, SourceAffinity, SourceAnchor, SourceSelection};
 use gmark_plugin_media::{MediaPluginFactory, SvgDocumentView, SvgViewMode};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory,

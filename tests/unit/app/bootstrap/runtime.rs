@@ -168,8 +168,7 @@ fn external_v2_acknowledgement_writes_only_startup_ack() {
     let result_path = transaction.join(gmark_updater::ApplyPlanV2::RESULT_FILE_NAME);
     let progress_path = transaction.join(gmark_updater::ApplyPlanV2::PROGRESS_FILE_NAME);
     let helper_log_path = transaction.join(gmark_updater::ApplyPlanV2::HELPER_LOG_FILE_NAME);
-    let installer_log_path =
-        transaction.join(gmark_updater::ApplyPlanV2::INSTALLER_LOG_FILE_NAME);
+    let installer_log_path = transaction.join(gmark_updater::ApplyPlanV2::INSTALLER_LOG_FILE_NAME);
     for path in [
         &result_path,
         &progress_path,
@@ -211,8 +210,7 @@ fn external_v2_acknowledgement_rejects_version_and_install_binding_mismatches() 
     let updates_root = tempfile::tempdir().unwrap();
     let acknowledgement_path = v2_active_transaction(old_root.path());
     let transaction = acknowledgement_path.parent().unwrap();
-    let mut plan =
-        gmark_updater::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
+    let mut plan = gmark_updater::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
     let target = plan.target_path.clone();
     plan.target_version = "1.2.0".to_owned();
     rewrite_v2_plan(transaction, &plan);
@@ -261,8 +259,7 @@ fn external_v2_acknowledgement_rejects_forged_escape_and_symlink_paths() {
     let updates_root = tempfile::tempdir().unwrap();
     let acknowledgement_path = v2_active_transaction(old_root.path());
     let transaction = acknowledgement_path.parent().unwrap();
-    let mut plan =
-        gmark_updater::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
+    let mut plan = gmark_updater::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
     let target = plan.target_path.clone();
     plan.result_path = old_root.path().join("escaped-result.json");
     rewrite_v2_plan(transaction, &plan);

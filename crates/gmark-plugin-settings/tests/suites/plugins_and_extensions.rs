@@ -11,15 +11,15 @@
 
 use std::sync::{Arc, Mutex};
 
-use gmark_session::DocumentPluginRegistry;
 use gmark_config::{
     AppDirs, AppPreferences, OPEN_FAILURE_PLUGIN_ID, PackKey, PackKind, ThemeAppearance,
     ThemePalette,
 };
+use gmark_plugin_sdk::OpenPolicyGlobal;
 use gmark_plugin_settings::{
     SettingsHostHooks, SettingsPluginMetadata, SettingsSection, SettingsView,
 };
-use gmark_plugin_sdk::OpenPolicyGlobal;
+use gmark_session::DocumentPluginRegistry;
 use gmark_ui::{
     extensions::{ExportTemplateManager, PreferencesStore, SnippetManager},
     i18n::I18nManager,

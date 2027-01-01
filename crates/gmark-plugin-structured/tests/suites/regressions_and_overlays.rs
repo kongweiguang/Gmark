@@ -10,10 +10,10 @@
 
 use crate::common;
 
-use gmark_session::OpenEntryPoint;
 use gmark_config::{AppDirs, WorkspaceSession, WorkspaceSessionStore, WorkspaceSessionTab};
 use gmark_document::FormatId;
 use gmark_plugin_structured::{StructuredOpenOptions, StructuredPluginFactory, StructuredViewMode};
+use gmark_session::OpenEntryPoint;
 use gmark_workbench::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, PaneItemHandle as _,
 };

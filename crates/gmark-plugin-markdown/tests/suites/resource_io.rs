@@ -4,11 +4,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use gmark_config::ResourceInsertBehavior;
+use gmark_markdown::ResourceKind;
 use gmark_plugin_markdown::assets::resource_io::{
     markdown_target, materialize_local_resource, resource_candidate_path,
     resource_markdown_for_path,
 };
-use gmark_markdown::ResourceKind;
 
 fn temp_root() -> tempfile::TempDir {
     tempfile::tempdir().expect("temporary resource root should exist")

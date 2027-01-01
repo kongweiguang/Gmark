@@ -2,12 +2,12 @@
 
 //! 2.2 视口虚拟化行为回归：巨型表格/代码块按段受限，聚焦行离开视口后仍由 ListState 保活。
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     BlockEvent, CalloutVariant, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
     MarkdownView, SharedMarkdownViewState, SharedRenderAssetManager,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

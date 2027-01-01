@@ -7,18 +7,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context as _, Result, bail};
-use gmark_session::{
-    BoundedFileProbePort, DocumentEncoding, DocumentProbePort, DocumentReaderPort, DocumentService,
-    NoopFileWatcherPort, OpenRouter, OpenedMarkdown, PagedSourcePort,
-};
 use gmark_config::VisualAccessibilityPreferences;
-use gmark_document::{
-    DocumentFormat, FormatRegistry, LoadingLimits, LoadingPolicy, TextEncoding,
-};
+use gmark_document::{DocumentFormat, FormatRegistry, LoadingLimits, LoadingPolicy, TextEncoding};
 use gmark_paged_document::{
     FileSource, OpenProbe, OpenStrategy, PreparedUtf8Source, ProbeOptions, prepare_utf8_source,
 };
 use gmark_plugin_media::MediaSystemActionPort;
+use gmark_session::{
+    BoundedFileProbePort, DocumentEncoding, DocumentProbePort, DocumentReaderPort, DocumentService,
+    NoopFileWatcherPort, OpenRouter, OpenedMarkdown, PagedSourcePort,
+};
 use gmark_ui::{
     i18n::I18nManager, theme::ThemeManager, visual_preferences::VisualPreferencesManager,
 };

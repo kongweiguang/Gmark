@@ -5,13 +5,13 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     Block, BlockEvent, BlockKind, BlockRecord, InlineTextTree, MarkdownEditorSettings,
     MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView, MarkdownViewMode,
     SharedMarkdownViewState, SharedRenderAssetManager,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

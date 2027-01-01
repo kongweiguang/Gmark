@@ -9,7 +9,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gmark_session::OpenEntryPoint;
 use gmark_config::{EditorSettingsState, ResourceInsertBehavior};
 use gmark_document::FormatId;
 use gmark_plugin_markdown::{
@@ -18,6 +17,7 @@ use gmark_plugin_markdown::{
     SharedMarkdownViewState, SharedRenderAssetManager, TableAxisKind,
     build_editor_context_menu_items,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

@@ -4,12 +4,12 @@
 
 use std::time::{Duration, Instant};
 
+use gmark_document::Revision;
 use gmark_session::perf::{
     INPUT_PAINT_KIND_COUNT, InputPaintKind, InputPaintSnapshot, InputPaintSurface,
     PendingPaintTrace, PerfTargetId, env_value_enables_trace, invalidate_ime_pending_for_surface,
     store_input_to_gpui_paint, take_input_to_gpui_paint_for_target,
 };
-use gmark_document::Revision;
 
 fn snapshot(
     surface: InputPaintSurface,

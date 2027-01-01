@@ -8,9 +8,9 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use gmark_document::Revision;
-use gmark_session::io::resource_io::open_local_resource;
 use gmark_markdown::{allocate_unique_slug, percent_decode_link_component, slugify};
 use gmark_plugin_sdk::{NoticeLevel, PaneItemEvent};
+use gmark_session::io::resource_io::open_local_resource;
 use gpui::{AppContext as _, Context, Entity, EntityId};
 use uuid::Uuid;
 

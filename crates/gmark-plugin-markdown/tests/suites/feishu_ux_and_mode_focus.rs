@@ -4,7 +4,6 @@
 
 use std::sync::Arc;
 
-use gmark_session::OpenEntryPoint;
 use gmark_config::EditorSettingsState;
 use gmark_document::{DocumentMode, FormatId};
 use gmark_plugin_markdown::blocks::filter_commands;
@@ -14,6 +13,7 @@ use gmark_plugin_markdown::{
     MarkdownViewMode, SLASH_COMMANDS, SharedMarkdownViewState, SharedRenderAssetManager,
     markdown_strings_for_locale,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::actions::{IndentBlock, Newline, OutdentBlock};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;

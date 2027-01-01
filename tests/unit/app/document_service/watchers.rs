@@ -305,8 +305,7 @@ fn completed_own_save_identity_is_not_reported_as_external_conflict() -> TestRes
     // controller publishes the completed identity rather than reporting an
     // external conflict from this own write.
     process_external_change(&handle, &path, None).map_err(test_error)?;
-    let identity =
-        gmark_session::FileIdentity::from(&FileSource::open(&path)?.identity()?);
+    let identity = gmark_session::FileIdentity::from(&FileSource::open(&path)?.identity()?);
     handle.complete_save(save.revision, identity)?;
 
     process_external_change(&handle, &path, None).map_err(test_error)?;
@@ -361,8 +360,7 @@ fn pending_watcher_signal_is_reclassified_after_own_save_without_second_notifica
             "watcher did not retain the in-flight file signal",
         ));
     }
-    let identity =
-        gmark_session::FileIdentity::from(&FileSource::open(&path)?.identity()?);
+    let identity = gmark_session::FileIdentity::from(&FileSource::open(&path)?.identity()?);
     handle.complete_save(save.revision, identity)?;
     for _ in 0..80 {
         if service.pending_watcher_count() == 0 {

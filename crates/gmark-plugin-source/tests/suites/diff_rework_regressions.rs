@@ -7,11 +7,11 @@ use crate::common;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_paged_document::SearchCancellation;
 use gmark_plugin_sdk::{DocumentOpenRequest, PaneItemHandle as _};
 use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory, SourceSurfaceView};
+use gmark_session::OpenEntryPoint;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use tempfile::TempDir;
 

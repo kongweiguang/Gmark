@@ -18,8 +18,8 @@ use gmark_document::{
 };
 use gmark_session::{
     BoundedFileProbePort, DocumentEncoding, DocumentPluginDescriptor, DocumentPluginRegistry,
-    DocumentProbePort, DocumentService, OpenedHostRoute, OpenedMarkdown, OpenEntryPoint,
-    OpenRouteOutcome, UnsupportedReason,
+    DocumentProbePort, DocumentService, OpenEntryPoint, OpenRouteOutcome, OpenedHostRoute,
+    OpenedMarkdown, UnsupportedReason,
 };
 use gmark_ui::i18n::I18nStrings;
 use gmark_workbench::{

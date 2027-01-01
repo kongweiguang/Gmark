@@ -6,7 +6,6 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_markdown::link_completion::StandardLinkCandidateKind;
 use gmark_plugin_markdown::{
@@ -14,6 +13,7 @@ use gmark_plugin_markdown::{
     MarkdownView, MarkdownViewMode, SharedMarkdownViewState, SharedRenderAssetManager,
 };
 use gmark_plugin_sdk::PaneItemEventSink;
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

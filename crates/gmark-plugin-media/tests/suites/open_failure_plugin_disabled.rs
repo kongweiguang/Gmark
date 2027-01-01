@@ -10,7 +10,6 @@ use crate::common;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use gmark_session::OpenEntryPoint;
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::FormatId;
 use gmark_plugin_media::{
@@ -18,6 +17,7 @@ use gmark_plugin_media::{
     OPEN_FAILURE_PLUGIN_ID, OpenFailurePluginFactory, OpenFailureView, PluginDisabledInfo,
     media_plugin_descriptor, open_failure_plugin_descriptor, parse_plugin_disabled_payload,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_workbench::{DocumentOpenRequest, DocumentPluginFactory, PaneItemId, Workbench};
 use gpui::{TestAppContext, px, size};
@@ -203,8 +203,8 @@ fn open_failure_view_state_decodes_both_media_and_open_failure_envelopes() {
 
 #[test]
 fn request_for_route_builds_canonical_plugin_disabled_payload() {
-    use gmark_session::{OpenRouteOutcome, UnsupportedReason};
     use gmark_plugin_media::MediaRouteRequest;
+    use gmark_session::{OpenRouteOutcome, UnsupportedReason};
 
     let outcome = OpenRouteOutcome::Unsupported {
         path: PathBuf::from("manual.pdf"),

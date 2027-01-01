@@ -6,13 +6,13 @@
 #[allow(dead_code)]
 use crate::common;
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::{DocumentMode, FormatId, SourceSelection};
 use gmark_plugin_media::{MediaPluginFactory, SvgViewMode};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DetachGuard, DocumentCommand, DocumentOpenRequest,
     DocumentPluginFactory as _, ExportPayload, SPLIT_VIEW_MAX_RATIO,
 };
+use gmark_session::OpenEntryPoint;
 use gpui::TestAppContext;
 
 const SAMPLE_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80">

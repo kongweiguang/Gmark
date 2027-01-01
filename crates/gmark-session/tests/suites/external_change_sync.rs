@@ -11,18 +11,18 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
-use gmark_session::{BoundedFileProbePort, DocumentProbePort, process_external_change};
 use gmark_document::{
     DocumentFormat, DocumentProfile, DocumentRevision, DocumentViewInstanceId, LoadingPolicy,
     SourceAffinity, SourceEdit, SourceSelection, TextEncoding, Transaction,
 };
+use gmark_paged_document::{
+    FileSource, LineIndex, OpenProbe, PagedDocument, PagedDocumentError, prepare_utf8_source,
+};
+use gmark_session::{BoundedFileProbePort, DocumentProbePort, process_external_change};
 use gmark_session::{
     DocumentCommand, DocumentController, DocumentEvent, DocumentHandle, DocumentId,
     DocumentSession, DocumentStore, ExternalConflictReason, ExternalSyncResolution, FileIdentity,
     ResidentDocument,
-};
-use gmark_paged_document::{
-    FileSource, LineIndex, OpenProbe, PagedDocument, PagedDocumentError, prepare_utf8_source,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;

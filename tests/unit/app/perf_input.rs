@@ -1,10 +1,10 @@
 // @author kongweiguang
 
+use gmark_document::Revision;
 use gmark_session::perf::{
     INPUT_PAINT_KIND_COUNT, InputPaintKind, InputPaintSnapshot, InputPaintSurface,
     PendingPaintTrace, PerfTargetId,
 };
-use gmark_document::Revision;
 use gpui::EntityId;
 use std::time::{Duration, Instant};
 

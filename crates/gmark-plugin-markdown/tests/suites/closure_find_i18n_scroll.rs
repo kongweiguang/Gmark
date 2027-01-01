@@ -4,7 +4,6 @@
 
 use std::sync::Arc;
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
@@ -12,6 +11,7 @@ use gmark_plugin_markdown::{
     TableAxisKind, build_table_axis_context_menu_request_with_strings, inline_range_find_highlight,
     markdown_strings_for_locale, split_inline_text_for_find_matches,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

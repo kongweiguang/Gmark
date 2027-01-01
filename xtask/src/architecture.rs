@@ -26,20 +26,21 @@ const DOMAIN_CRATES: &[&str] = &[
     "gmark-source-tools",
     "gmark-typst",
     "gmark-export",
-    "gmark-update-core",
-    "gmark-document-core",
+    "gmark-updater",
     "gmark-document",
-    "gmark-document-runtime",
     "gmark-paged-document",
     "gmark-math-edit",
-    "gmark-fuzz-support",
 ];
+const TOOLING_CRATES: &[&str] = &["gmark-fuzz-support"];
 const EXPORT_ALLOWED_WORKSPACE_DEPENDENCIES: &[&str] = &[
     "gmark-config",
     "gmark-markdown",
     "gmark-source-tools",
     "gmark-typst",
 ];
+const UI_FORBIDDEN_DEPENDENCIES: &[&str] =
+    &["gmark-export", "gmark-session", "gmark-paged-document"];
+const MARKDOWN_PLUGIN_FORBIDDEN_DEPENDENCIES: &[&str] = &["gmark-export", "gmark-typst"];
 const AUDITED_FFI_CRATE: &str = "gmark-file-platform";
 const AUDITED_FFI_ALLOWED_DEPENDENCIES: &[&str] = &["windows-sys", "rustix"];
 
@@ -149,15 +150,20 @@ fn declares_unsafe_code_deny(manifest_text: &str) -> bool {
     false
 }
 
-/// 校验全部 14 个纯域 crate 不依赖 GPUI、AccessKit、窗口平台或上层应用壳。
+/// 校验全部 10 个纯域/引擎 crate 与测试工具 crate 不依赖 GPUI、AccessKit、窗口平台或上层应用壳。
 ///
-/// 纯域 crate 必须可在无窗口环境独立编译复用；同时禁止源码中直接引用平台进程或 UI 根路径。
+/// 纯域 crate 与 `gmark-fuzz-support` 必须可在无窗口环境独立编译复用；同时禁止源码中直接引用平台进程或
+/// UI 根路径。`gmark-markdown` 作为最底层文档模型，禁止依赖任何工作区内部包。
 fn check_domain_dependencies(
     root: &Path,
     metadata: &WorkspaceMetadata,
     violations: &mut Vec<String>,
 ) -> Result<(), String> {
-    for crate_name in DOMAIN_CRATES {
+    for (crate_name, label) in DOMAIN_CRATES
+        .iter()
+        .map(|name| (*name, "domain"))
+        .chain(TOOLING_CRATES.iter().map(|name| (*name, "tooling")))
+    {
         let Some(package) = metadata.package(crate_name) else {
             continue;
         };
@@ -165,55 +171,57 @@ fn check_domain_dependencies(
         for dependency in &package.dependencies {
             if let Some(category) = forbidden_platform_dependency(dependency) {
                 violations.push(format!(
-                    "{manifest}: domain crate '{}' depends on forbidden {category} package '{dependency}'",
+                    "{manifest}: {label} crate '{}' depends on forbidden {category} package '{dependency}'",
                     package.name
                 ));
             }
             if dependency == "gmark" {
                 violations.push(format!(
-                    "{manifest}: domain crate '{}' must not depend on main application package 'gmark'",
+                    "{manifest}: {label} crate '{}' must not depend on main application package 'gmark'",
+                    package.name
+                ));
+            } else if crate_name == "gmark-markdown" && metadata.is_workspace_package(dependency) {
+                violations.push(format!(
+                    "{manifest}: domain crate '{}' must not depend on internal workspace package '{dependency}'",
                     package.name
                 ));
             } else if is_higher_layer_crate(dependency) {
                 violations.push(format!(
-                    "{manifest}: domain crate '{}' must not depend on higher-layer package '{dependency}'",
+                    "{manifest}: {label} crate '{}' must not depend on higher-layer package '{dependency}'",
                     package.name
                 ));
             }
         }
-        check_crate_source_paths(root, package, "domain", true, violations)?;
+        check_crate_source_paths(root, package, label, true, violations)?;
     }
     Ok(())
 }
 
-/// 校验目标五层架构（含 L3.5 `gmark-plugin-sdk`）的单向依赖门禁。
+/// 校验 23-crate / 25-workspace-member 分层架构（含 `gmark-session` 与 `gmark-plugin-sdk`）的单向依赖门禁。
 ///
 /// 门禁对当前工作区已存在的目标层 crate 强制锁死反向边：
-/// - `gmark-application` 与 `gmark-infrastructure` 禁 GPUI/AccessKit/窗口平台及上层 UI/SDK/壳包；
-/// - `gmark-ui` 禁依赖 `gmark-plugin-sdk`、`gmark-workbench`、`gmark-plugin-*` 与 `gmark`；
+/// - `gmark-session` 禁 GPUI/AccessKit/窗口平台及上层 UI/SDK/壳包，允许按需调用
+///   `std::os::windows::process` / `std::process::Command` 以支持 `open_local_resource`/`reveal_local_resource`；
+/// - `gmark-ui` 禁依赖 `gmark-export`、`gmark-session`、`gmark-paged-document`、`gmark-plugin-sdk`、
+///   `gmark-workbench`、`gmark-plugin-*` 与 `gmark`；
 /// - `gmark-plugin-sdk` 禁依赖 `gmark-workbench`、`gmark-plugin-*` 与 `gmark`；
 /// - `gmark-workbench` 禁依赖 `gmark-plugin-*` 与 `gmark`（允许依赖 `gmark-plugin-sdk`）；
 /// - `gmark-plugin-*` 禁依赖 `gmark` 与 `gmark-workbench`（生产依赖与源码均禁止），
-///   插件间仅允许 `gmark-plugin-markdown`、`gmark-plugin-structured` 与 `gmark-plugin-media`
-///   复用统一源码编辑器核 `gmark-plugin-source`。
+///   插件间仅允许 `gmark-plugin-{markdown,structured,media,typst}` 复用统一源码编辑器核 `gmark-plugin-source`，
+///   且 `gmark-plugin-markdown` 禁依赖 `gmark-export` 与 `gmark-typst`。
 fn check_layered_crate_dependencies(
     root: &Path,
     metadata: &WorkspaceMetadata,
     violations: &mut Vec<String>,
 ) -> Result<(), String> {
-    for (crate_name, label, forbid_process) in [
-        ("gmark-application", "application", true),
-        ("gmark-infrastructure", "infrastructure", false),
-    ] {
-        check_ui_free_layer_crate(
-            root,
-            metadata,
-            crate_name,
-            label,
-            forbid_process,
-            violations,
-        )?;
-    }
+    check_ui_free_layer_crate(
+        root,
+        metadata,
+        "gmark-session",
+        "session",
+        false,
+        violations,
+    )?;
 
     for (crate_name, label, forbid_workbench, forbid_sdk) in [
         ("gmark-ui", "UI", true, true),
@@ -229,7 +237,8 @@ fn check_layered_crate_dependencies(
                 || is_plugin_crate(dependency)
                 || (forbid_workbench && dependency == "gmark-workbench")
                 || (forbid_sdk && dependency == "gmark-plugin-sdk")
-                || (crate_name == "gmark-ui" && dependency == "gmark-export")
+                || (crate_name == "gmark-ui"
+                    && UI_FORBIDDEN_DEPENDENCIES.contains(&dependency.as_str()))
             {
                 violations.push(format!(
                     "{manifest}: {label} crate '{crate_name}' must not depend on higher-layer package '{dependency}'"
@@ -252,6 +261,13 @@ fn check_layered_crate_dependencies(
             if dependency == "gmark" {
                 violations.push(format!(
                     "{manifest}: plugin crate '{}' must not depend on main application package 'gmark'",
+                    package.name
+                ));
+            } else if package.name == "gmark-plugin-markdown"
+                && MARKDOWN_PLUGIN_FORBIDDEN_DEPENDENCIES.contains(&dependency.as_str())
+            {
+                violations.push(format!(
+                    "{manifest}: plugin crate '{}' must not depend on '{dependency}'",
                     package.name
                 ));
             } else if is_plugin_crate(dependency)
@@ -301,10 +317,10 @@ fn check_plugin_forbids_workbench_source(
     Ok(())
 }
 
-/// 校验无 UI 依赖的中层 crate（`gmark-application` 与 `gmark-infrastructure`）。
+/// 校验无 UI 依赖的文档会话层 crate（`gmark-session`）。
 ///
-/// 两者均禁止 GPUI/AccessKit/窗口平台及上层 UI/SDK/壳包；`gmark-infrastructure` 允许按需封装
-/// OS 进程扩展（如外部格式化器/更新器拉起），而 `gmark-application` 保持纯用例与端口定义。
+/// 禁止 GPUI/AccessKit/窗口平台及上层 UI/SDK/壳包；允许按需封装 OS 进程扩展
+/// （如 `open_local_resource`/`reveal_local_resource`）。
 fn check_ui_free_layer_crate(
     root: &Path,
     metadata: &WorkspaceMetadata,
@@ -408,11 +424,7 @@ fn check_crate_source_paths(
 fn is_higher_layer_crate(dependency: &str) -> bool {
     matches!(
         dependency,
-        "gmark-application"
-            | "gmark-infrastructure"
-            | "gmark-ui"
-            | "gmark-plugin-sdk"
-            | "gmark-workbench"
+        "gmark-session" | "gmark-ui" | "gmark-plugin-sdk" | "gmark-workbench"
     ) || is_plugin_crate(dependency)
 }
 
@@ -429,7 +441,7 @@ fn check_export_dependencies(
             && !EXPORT_ALLOWED_WORKSPACE_DEPENDENCIES.contains(&dependency.as_str())
         {
             violations.push(format!(
-                "{}: gmark-export may depend on workspace crate '{dependency}' only through gmark-markdown or gmark-source-tools",
+                "{}: gmark-export may depend only on allowed workspace crates (gmark-config, gmark-markdown, gmark-source-tools, gmark-typst), not '{dependency}'",
                 source::relative(root, &package.manifest_path)
             ));
         }

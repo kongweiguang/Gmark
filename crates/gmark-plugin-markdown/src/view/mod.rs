@@ -73,10 +73,10 @@ use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::time::Duration;
 
 use anyhow::Result;
-use gmark_session::{DocumentId, ExternalConflictReason, workflows::EncodingConversionGate};
 use gmark_paged_document::OpenProbe;
 use gmark_plugin_sdk::{NoticeLevel, OverlayRequest, PaneItemEventSink, PaneItemId, SplitViewHost};
 use gmark_plugin_source::SourceSurfaceView;
+use gmark_session::{DocumentId, ExternalConflictReason, workflows::EncodingConversionGate};
 use gmark_ui::text::{TextInput, TextInputEvent, TextInputOptions};
 use gpui::{
     App, AppContext as _, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,

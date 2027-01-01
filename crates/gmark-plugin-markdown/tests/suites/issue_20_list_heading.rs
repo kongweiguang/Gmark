@@ -3,7 +3,6 @@
 //! GitHub Issue #20 回归：列表项标题语义、懒续行边界、规范列表缩进、
 //! 大纲/折叠/增量同步与列表项标题的编辑命令闭环。
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::{FormatId, ResidentTransaction, SourceDocument};
 use gmark_plugin_markdown::blocks::HeadingListMarker;
 use gmark_plugin_markdown::{
@@ -14,6 +13,7 @@ use gmark_plugin_markdown::{
     prepare_projection_nodes, scan_projection_regions,
 };
 use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand};
+use gmark_session::OpenEntryPoint;
 use gmark_ui::actions::{DeleteBack, Newline};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
@@ -304,8 +304,11 @@ fn canonical_list_layout_handles_nested_heading_items_ordinal_width_and_incremen
     let base_snapshot = doc.snapshot();
     let base = PreparedSplitProjection::from_snapshot(base_snapshot.clone());
     let edit = minimal_projection_edit(source, &updated).expect("minimal edit");
-    doc.apply_transaction(ResidentTransaction::new(base_snapshot.revision(), vec![edit]))
-        .expect("apply edit");
+    doc.apply_transaction(ResidentTransaction::new(
+        base_snapshot.revision(),
+        vec![edit],
+    ))
+    .expect("apply edit");
     let snapshot = doc.snapshot();
     let incremental = PreparedSplitProjection::from_snapshot_incremental(snapshot.clone(), &base);
     let full = PreparedSplitProjection::from_snapshot(snapshot);

@@ -436,9 +436,7 @@ impl DocumentLoadingPreferences {
     pub fn effective_max_resident_mib(&self) -> u64 {
         self.max_resident_mib
             .filter(|value| Self::MIB_RANGE.contains(value))
-            .unwrap_or(
-                gmark_document::DEFAULT_LOADING_LIMITS.max_resident_bytes / (1024 * 1024),
-            )
+            .unwrap_or(gmark_document::DEFAULT_LOADING_LIMITS.max_resident_bytes / (1024 * 1024))
     }
 
     /// 判断配置是否包含可保留但不可生效的覆盖值。

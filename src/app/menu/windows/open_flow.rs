@@ -26,10 +26,10 @@ use gmark_plugin_source::{
 use gmark_plugin_structured::{
     StructuredPaneItemHandle, StructuredSurfaceConfig, StructuredSurfaceView, StructuredViewMode,
 };
+use gmark_plugin_typst::{TypstDocumentView, TypstPaneItemHandle};
 use gmark_session::{
     DocumentViewInstanceId, OpenEntryPoint, OpenRouteOutcome, OpenRouter, UnsupportedReason,
 };
-use gmark_plugin_typst::{TypstDocumentView, TypstPaneItemHandle};
 use gmark_workbench::{AnyPaneItem, DocumentOpenRequest, PaneItemId, PluginFactoryRegistry};
 
 use crate::composition::DesktopComposition;

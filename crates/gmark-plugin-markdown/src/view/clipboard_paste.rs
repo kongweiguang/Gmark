@@ -9,10 +9,10 @@ use std::fs;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
-use gmark_config::ResourceInsertBehavior;
 use crate::assets::resource_io::{
     markdown_target, resource_candidate_path, resource_markdown_for_path,
 };
+use gmark_config::ResourceInsertBehavior;
 use gmark_markdown::{format_standard_markdown_link, percent_decode_link_component};
 use gmark_plugin_sdk::{CommandDispatchResult, NoticeLevel};
 use gpui::{App, Context, Entity, EntityId, Image, WeakEntity, Window};

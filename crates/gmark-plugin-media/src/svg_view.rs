@@ -17,11 +17,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use gmark_config::WorkspaceSessionPaneViewState;
+use gmark_plugin_sdk::{NoticeLevel, PaneItemId};
 use gmark_session::{
     DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
     SaveStateCallbackRegistration,
 };
-use gmark_plugin_sdk::{NoticeLevel, PaneItemId};
 use gpui::*;
 
 use crate::actions::{MediaHostHooks, SvgSourceSwitchRequest};

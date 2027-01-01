@@ -3,12 +3,12 @@
 //! 真实 GPUI 表格切片键鼠回归：滚动编辑、IME/选区、跨切片 Tab 与宽表列揭示，
 //! 验证焦点目标始终留在视口内、焦点切换不重置切片内滚动锚点且未变切片不重测。
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     Block, BlockKind, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
     MarkdownView, SharedMarkdownViewState, SharedRenderAssetManager,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::actions::install_keybindings;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;

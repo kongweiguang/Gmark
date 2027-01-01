@@ -14,13 +14,13 @@ use crate::common;
 use std::path::Path;
 use std::sync::atomic::AtomicUsize;
 
-use gmark_session::OpenEntryPoint;
 use gmark_config::EditorSettingsState;
 use gmark_document::{FormatId, LoadingPolicy, TextEncoding};
 use gmark_plugin_source::highlight::compute_highlight_batch;
 use gmark_plugin_source::{
     SourceOpenOptions, SourcePluginFactory, SourceSurfaceConfig, SourceSurfaceView, i18n,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_source_tools::{SourceLanguage, TokenClass};
 use gmark_workbench::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, PaneItemHandle as _,

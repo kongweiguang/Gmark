@@ -9,15 +9,15 @@
 
 use std::fs;
 
-use gmark_session::{
-    AutoSaveEligibility, AutoSaveScheduleInput, AutoSaveTriggerInput, OpenEntryPoint,
-    recovery::{RecoveryJournal, load_recovery_documents},
-};
 use gmark_config::AutoSavePreference;
 use gmark_document::{FormatId, SourceSelection};
 use gmark_plugin_markdown::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
     MarkdownViewConfig, SharedMarkdownDocument, SharedMarkdownViewState, SharedRenderAssetManager,
+};
+use gmark_session::{
+    AutoSaveEligibility, AutoSaveScheduleInput, AutoSaveTriggerInput, OpenEntryPoint,
+    recovery::{RecoveryJournal, load_recovery_documents},
 };
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;

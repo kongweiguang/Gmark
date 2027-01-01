@@ -8,11 +8,11 @@ use gmark_document::{
     FormatId, LoadingPolicy, SourceAffinity, SourceEdit, SourceSelection, TextEncoding,
     Transaction, TypingGroupId,
 };
+use gmark_paged_document::{FileSource, LineIndex, PagedDocument, PieceDocument};
 use gmark_session::{
     ControllerError, DocumentCommand, DocumentController, DocumentHandle, DocumentId,
     DocumentSession, DocumentStore, FileIdentity, ResidentDocument, SaveFailureCode,
 };
-use gmark_paged_document::{FileSource, LineIndex, PagedDocument, PieceDocument};
 
 fn profile(format: DocumentFormat, len: u64, encoding: TextEncoding) -> DocumentProfile {
     DocumentProfile {

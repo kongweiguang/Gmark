@@ -15,8 +15,8 @@ use gmark_document::{
 };
 use gmark_session::{
     BoundedFileProbePort, DocumentEncoding, DocumentLease, DocumentPluginDescriptor,
-    DocumentPluginRegistry, DocumentProbePort, DocumentService, OpenedHostRoute, OpenedMarkdown,
-    OpenedMarkdownRoute, OpenEntryPoint, OpenRouteOutcome, ResidentMarkdownSource,
+    DocumentPluginRegistry, DocumentProbePort, DocumentService, OpenEntryPoint, OpenRouteOutcome,
+    OpenedHostRoute, OpenedMarkdown, OpenedMarkdownRoute, ResidentMarkdownSource,
 };
 use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,

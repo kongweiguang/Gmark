@@ -5,9 +5,9 @@
 use std::path::PathBuf;
 
 use gmark_document::{DocumentBackendKind, DocumentCapabilities, FormatId, TextEncoding};
-use gmark_session::DocumentId;
 use gmark_paged_document::SearchMatch;
 use gmark_plugin_sdk::{DetachGuard, DocumentCommand, DocumentEditBlock};
+use gmark_session::DocumentId;
 use gmark_source_tools::SourceLanguage;
 use gmark_ui::accessibility::{
     AccessibilityFold, AccessibilityFoldTarget, AccessibilityMode, PaneAccessibilityAction,
@@ -249,9 +249,7 @@ impl SourceSurfaceView {
 
     /// 返回当前未解冲突的保守分类，供状态栏/提示与保存门禁区分外删、重叠等。
     #[must_use]
-    pub fn external_conflict_reason(
-        &self,
-    ) -> Option<gmark_session::ExternalConflictReason> {
+    pub fn external_conflict_reason(&self) -> Option<gmark_session::ExternalConflictReason> {
         self.external_conflict_reason
     }
 

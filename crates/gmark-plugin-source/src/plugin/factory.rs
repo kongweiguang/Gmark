@@ -7,12 +7,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
-use gmark_session::{
-    DocumentLease, DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService,
-};
 use gmark_document::{DocumentCapabilities, FormatId, LoadingPolicy};
 use gmark_plugin_sdk::{
     AnyPaneItem, DocumentOpenRequest, DocumentPluginFactory, PaneItemEventSink,
+};
+use gmark_session::{
+    DocumentLease, DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService,
 };
 use gpui::{App, AppContext as _, Window};
 

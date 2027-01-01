@@ -8,7 +8,6 @@
 
 use std::sync::Arc;
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::{FormatId, SourceSelection};
 use gmark_plugin_markdown::{
     BlockEvent, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
@@ -16,6 +15,7 @@ use gmark_plugin_markdown::{
     TYPEWRITER_MIN_TOP_PADDING, count_characters, editor_bottom_padding, editor_top_padding,
     focus_row_opacity, typewriter_target_y,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

@@ -9,15 +9,15 @@ use gmark_document::{
     DocumentFormat, DocumentProfile, FormatId, LineEnding, LoadingPolicy, OpenPolicyResolver,
     SourceAffinity, SourceAnchor, SourceSelection, TextEncoding,
 };
-use gmark_session::{
-    DocumentController, DocumentHandle, DocumentId, DocumentSession, FileIdentity,
-    ResidentDocument, load_resident_recovery_documents,
-};
 use gmark_plugin_markdown::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, SharedMarkdownViewState,
     SharedRenderAssetManager,
 };
 use gmark_plugin_sdk::{DocumentOpenRequest, DocumentPluginFactory as _, PaneItemHandle as _};
+use gmark_session::{
+    DocumentController, DocumentHandle, DocumentId, DocumentSession, FileIdentity,
+    ResidentDocument, load_resident_recovery_documents,
+};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

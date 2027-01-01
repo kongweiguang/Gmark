@@ -20,14 +20,8 @@ use recovery_common::{
 fn recovery_journal_preserves_source_anchor_affinity_and_direction() {
     let temp = tempfile::tempdir().unwrap();
     let source_selection = gmark_document::SourceSelection {
-        anchor: gmark_document::SourceAnchor::new(
-            12,
-            gmark_document::SourceAffinity::After,
-        ),
-        head: gmark_document::SourceAnchor::new(
-            4,
-            gmark_document::SourceAffinity::Before,
-        ),
+        anchor: gmark_document::SourceAnchor::new(12, gmark_document::SourceAffinity::After),
+        head: gmark_document::SourceAnchor::new(4, gmark_document::SourceAffinity::Before),
     };
     let persisted = RecoverySelection::from_source_selection(source_selection);
     let mut journal =
@@ -380,19 +374,15 @@ fn long_session_compacts_atomically_and_preserves_latest_mode_and_selection() {
 fn resident_recovery_backend_accepts_the_shared_source_transaction_contract() {
     let temp = tempfile::tempdir().unwrap();
     let mut journal = RecoveryJournal::create(temp.path(), None, "base".to_owned()).unwrap();
-    let source_selection = gmark_document::SourceSelection::collapsed(
-        6,
-        gmark_document::SourceAffinity::After,
-    );
+    let source_selection =
+        gmark_document::SourceSelection::collapsed(6, gmark_document::SourceAffinity::After);
     gmark_document::RecoveryBackend::record(
         &mut journal,
         &gmark_document::RecoveryRecord {
-            action: gmark_document::RecoveryAction::Transaction(
-                gmark_document::Transaction::new(
-                    gmark_document::DocumentRevision(0),
-                    vec![gmark_document::SourceEdit::new(0..4, "edited")],
-                ),
-            ),
+            action: gmark_document::RecoveryAction::Transaction(gmark_document::Transaction::new(
+                gmark_document::DocumentRevision(0),
+                vec![gmark_document::SourceEdit::new(0..4, "edited")],
+            )),
             selection: Some(source_selection),
             view_id: gmark_document::DocumentViewId::source(),
         },
@@ -419,10 +409,7 @@ fn recovered_document_round_trips_format_id_and_source_language() {
     journal
         .record(
             "fn main() { println!(\"hi\"); }",
-            gmark_document::SourceSelection::collapsed(
-                28,
-                gmark_document::SourceAffinity::After,
-            ),
+            gmark_document::SourceSelection::collapsed(28, gmark_document::SourceAffinity::After),
             "source",
         )
         .unwrap();

@@ -6,15 +6,15 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use gmark_config::AutoSavePreference;
+use gmark_document::TextEncoding;
+use gmark_session::DocumentId;
 use gmark_session::{
     AUTO_SAVE_IDLE_DELAY, AutoSaveEligibility, AutoSaveScheduleInput, AutoSaveTriggerInput,
     CloseTargetScope, CloseWorkflowPhase, CloseWorkflowState, CloseWorkflowStep,
     DirtyDocumentCandidate, EncodingConversionDecision, EncodingConversionGate,
     ExternalConflictDecision, PersistencePhase, PersistenceWorkflowState, WorkflowTransitionError,
 };
-use gmark_config::AutoSavePreference;
-use gmark_document::TextEncoding;
-use gmark_session::DocumentId;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 

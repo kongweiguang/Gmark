@@ -148,20 +148,20 @@ fn architecture_registers_file_platform_as_audited_ffi_layer() {
     );
 
     let rejected = ArchFixture::new();
-    rejected.write_crate("gmark-document-core", &[], "pub fn core() {}");
+    rejected.write_crate("gmark-document", &[], "pub fn core() {}");
     rejected.write(
         "crates/gmark-file-platform/Cargo.toml",
-        "# @author kongweiguang\n[package]\nname = \"gmark-file-platform\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\ngpui = \"0.3\"\ngmark-document-core = { path = \"../gmark-document-core\" }\n\n[lints.rust]\nunused_must_use = \"deny\"\n",
+        "# @author kongweiguang\n[package]\nname = \"gmark-file-platform\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\ngpui = \"0.3\"\ngmark-document = { path = \"../gmark-document\" }\n\n[lints.rust]\nunused_must_use = \"deny\"\n",
     );
     rejected.write(
         "crates/gmark-file-platform/src/lib.rs",
         "// @author kongweiguang\npub fn bad() { let _ = gpui::px(1.0); }\n",
     );
-    rejected.write_workspace(&["gmark-document-core", "gmark-file-platform"]);
+    rejected.write_workspace(&["gmark-document", "gmark-file-platform"]);
     let err = xtask::run_at(&rejected.root, "architecture").unwrap_err();
     assert!(err.contains("forbidden GPUI package 'gpui'"), "{err}");
     assert!(
-        err.contains("must not depend on workspace package 'gmark-document-core'"),
+        err.contains("must not depend on workspace package 'gmark-document'"),
         "{err}"
     );
     assert!(err.contains("must declare unsafe_code = \"deny\""), "{err}");

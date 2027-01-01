@@ -10,11 +10,11 @@ use gmark_document::{
     DocumentRevision, DocumentViewId, LoadingPolicy, RecoveryAction, RecoveryRecord, SourceEdit,
     TextEncoding, Transaction,
 };
+use gmark_paged_document::{PagedDocumentError, SearchCancellation};
 use gmark_session::{
     DocumentCommand, DocumentEvent, DocumentHandle, DocumentId, DocumentViewInstanceId,
     ExternalConflictReason, FileIdentity,
 };
-use gmark_paged_document::{PagedDocumentError, SearchCancellation};
 use gmark_workbench::contracts::{
     ConflictExpected, ConflictHost, ConflictKind, ConflictWriteError,
 };

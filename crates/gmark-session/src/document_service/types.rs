@@ -8,10 +8,8 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::{DocumentHandle, DocumentId, DocumentLease, DocumentRegistryKey, RegistryOpen};
 use gmark_document::{DocumentFormat, LoadingLimits, TextEncoding};
-use crate::{
-    DocumentHandle, DocumentId, DocumentLease, DocumentRegistryKey, RegistryOpen,
-};
 use gmark_paged_document::{OpenProbe, OpenStrategy};
 
 use crate::io::ports::DocumentEncoding;

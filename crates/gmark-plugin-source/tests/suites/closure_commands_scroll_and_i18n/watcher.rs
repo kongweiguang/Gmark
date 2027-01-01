@@ -168,8 +168,8 @@ fn watcher_source_auto_merge_keeps_recovery_and_undo_does_not_remerge(cx: &mut T
             )),
         "watcher auto-merge must not open legacy conflict modal"
     );
-    let recovered = gmark_session::load_resident_recovery_documents(&recovery_dir)
-        .expect("scan recovery");
+    let recovered =
+        gmark_session::load_resident_recovery_documents(&recovery_dir).expect("scan recovery");
     assert!(
         recovered
             .iter()
@@ -334,8 +334,8 @@ fn watcher_source_conflict_is_silent_and_preserves_recovery(cx: &mut TestAppCont
             .flush_and_confirm(Duration::from_secs(2))
             .expect("flush conflict recovery");
     });
-    let recovered = gmark_session::load_resident_recovery_documents(&recovery_dir)
-        .expect("scan recovery");
+    let recovered =
+        gmark_session::load_resident_recovery_documents(&recovery_dir).expect("scan recovery");
     assert!(recovered.iter().any(|doc| doc.source.contains("LOCAL")));
 
     // 磁盘回到基线后冲突解除：本地编辑、dirty 与恢复日志都保留。

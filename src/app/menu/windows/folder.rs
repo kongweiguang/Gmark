@@ -18,9 +18,9 @@ use super::*;
 use std::sync::Arc;
 
 use futures::future::{Either, select};
-use gmark_session::OpenRouteOutcome;
 use gmark_document::LoadingPolicy;
 use gmark_plugin_media::OpenFailureKind;
+use gmark_session::OpenRouteOutcome;
 use gmark_workbench::NoticeLevel;
 
 use crate::composition::DesktopComposition;

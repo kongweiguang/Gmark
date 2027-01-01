@@ -13,7 +13,6 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use gmark_session::{OpenEntryPoint, ResidentRecoveryReadStatus, load_resident_recovery_documents};
 use gmark_document::FormatId;
 use gmark_paged_document::{
     PagedRecoveryReadStatus, list_paged_recovery_journals, replay_paged_recovery,
@@ -24,6 +23,7 @@ use gmark_plugin_source::{
     SourceOpenOptions, SourcePluginFactory, SourceSurfaceView, retired_recovery_journal_path,
     suppression_marker_path,
 };
+use gmark_session::{OpenEntryPoint, ResidentRecoveryReadStatus, load_resident_recovery_documents};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use tempfile::TempDir;
 use uuid::Uuid;

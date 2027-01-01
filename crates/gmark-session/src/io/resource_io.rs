@@ -10,9 +10,12 @@ use anyhow::{Context, Result};
 /// Opens a local resource with the platform's default handler.
 pub fn open_local_resource(path: &Path) -> Result<()> {
     let mut command = platform_open_command(path);
-    command
-        .spawn()
-        .with_context(|| format!("failed to open '{}' with the system handler", path.display()))?;
+    command.spawn().with_context(|| {
+        format!(
+            "failed to open '{}' with the system handler",
+            path.display()
+        )
+    })?;
     Ok(())
 }
 

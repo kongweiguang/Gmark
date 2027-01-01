@@ -10,12 +10,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use gmark_session::DocumentPluginRegistry;
 use gmark_config::{
     AppPreferences, PackKey, PackKind, normalize_editor_content_width, normalize_editor_font_size,
     normalize_editor_line_height_percent,
 };
 use gmark_plugin_sdk::PaneItemEventSink;
+use gmark_session::DocumentPluginRegistry;
 use gmark_ui::{
     i18n::I18nManager,
     theme::{ThemeManager, resolved_theme_id, sync_current_gpui_kit_theme},

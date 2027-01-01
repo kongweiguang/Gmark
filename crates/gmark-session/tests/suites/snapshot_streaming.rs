@@ -6,12 +6,12 @@ use gmark_document::{
     DocumentFormat, DocumentProfile, DocumentRevision, LoadingPolicy, SourceEdit, TextEncoding,
     Transaction,
 };
+use gmark_paged_document::{
+    ExternalChange, FileSource, LineIndex, SearchCancellation, ViewportRequest, prepare_utf8_source,
+};
 use gmark_session::{
     DocumentCommand, DocumentController, DocumentId, DocumentStore, DocumentViewInstanceId,
     FileIdentity, ResidentDocument, TransactionId,
-};
-use gmark_paged_document::{
-    ExternalChange, FileSource, LineIndex, SearchCancellation, ViewportRequest, prepare_utf8_source,
 };
 
 const SNAPSHOT_CHUNK_BYTES: usize = 8 * 1024 * 1024;

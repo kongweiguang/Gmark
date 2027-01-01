@@ -176,10 +176,7 @@ fn saves_coalesce_and_old_save_does_not_clear_newer_edits() {
             transaction_id: TransactionId(1),
             transaction: Transaction::new(DocumentRevision(0), vec![SourceEdit::new(0..1, "t")]),
             selection_before: SourceSelection::default(),
-            selection_after: SourceSelection::collapsed(
-                1,
-                gmark_document::SourceAffinity::After,
-            ),
+            selection_after: SourceSelection::collapsed(1, gmark_document::SourceAffinity::After),
         })
         .unwrap_or_else(|error| panic!("first edit: {error}"));
     let first_save = handle
@@ -199,14 +196,8 @@ fn saves_coalesce_and_old_save_does_not_clear_newer_edits() {
             view_id: DocumentViewInstanceId::new(),
             transaction_id: TransactionId(2),
             transaction: Transaction::new(DocumentRevision(1), vec![SourceEdit::new(1..2, "w")]),
-            selection_before: SourceSelection::collapsed(
-                1,
-                gmark_document::SourceAffinity::After,
-            ),
-            selection_after: SourceSelection::collapsed(
-                2,
-                gmark_document::SourceAffinity::After,
-            ),
+            selection_before: SourceSelection::collapsed(1, gmark_document::SourceAffinity::After),
+            selection_after: SourceSelection::collapsed(2, gmark_document::SourceAffinity::After),
         })
         .unwrap_or_else(|error| panic!("second edit: {error}"));
     assert!(
@@ -290,10 +281,7 @@ fn completion_returns_promoted_snapshot_without_a_third_request() {
             transaction_id: TransactionId(1),
             transaction: Transaction::new(DocumentRevision(0), vec![SourceEdit::new(0..1, "t")]),
             selection_before: SourceSelection::default(),
-            selection_after: SourceSelection::collapsed(
-                1,
-                gmark_document::SourceAffinity::After,
-            ),
+            selection_after: SourceSelection::collapsed(1, gmark_document::SourceAffinity::After),
         })
         .unwrap_or_else(|error| panic!("first edit: {error}"));
     let first_snapshot = handle
@@ -308,14 +296,8 @@ fn completion_returns_promoted_snapshot_without_a_third_request() {
             view_id: first_view,
             transaction_id: TransactionId(2),
             transaction: Transaction::new(DocumentRevision(1), vec![SourceEdit::new(1..2, "w")]),
-            selection_before: SourceSelection::collapsed(
-                1,
-                gmark_document::SourceAffinity::After,
-            ),
-            selection_after: SourceSelection::collapsed(
-                2,
-                gmark_document::SourceAffinity::After,
-            ),
+            selection_before: SourceSelection::collapsed(1, gmark_document::SourceAffinity::After),
+            selection_after: SourceSelection::collapsed(2, gmark_document::SourceAffinity::After),
         })
         .unwrap_or_else(|error| panic!("second edit: {error}"));
     assert!(
@@ -804,8 +786,7 @@ fn failed_apply_external_auto_merge_leaves_controller_untouched() {
     let mut controller = DocumentController::new(DocumentId::new(), doc_session);
     let view = DocumentViewInstanceId::new();
     controller.register_view(view);
-    let initial_selection =
-        SourceSelection::collapsed(1, gmark_document::SourceAffinity::After);
+    let initial_selection = SourceSelection::collapsed(1, gmark_document::SourceAffinity::After);
     controller.set_view_selection(view, initial_selection);
     let revision_before = DocumentRevision(controller.session().revision());
     let identity_before = controller.session().file_identity.clone();

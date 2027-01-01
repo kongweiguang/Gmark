@@ -14,12 +14,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
-use gmark_session::{
-    DocumentController, DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
-    DocumentSaveSnapshot, DocumentService, DocumentSession, DocumentStore, DocumentViewInstanceId,
-    ExternalConflictReason, FileIdentity, ResidentDocument, WeakDocumentHandle,
-    recovery::RecoveryJournal,
-};
 use gmark_document::{
     DocumentBackendKind, DocumentFormat, DocumentProfile, DocumentRevision,
     DocumentSnapshot as CoreDocumentSnapshot, DocumentViewId, LineEnding, LoadingPolicy,
@@ -31,6 +25,12 @@ use gmark_paged_document::{
     FileSource, OpenProbe, OpenStrategy, ProbeOptions, prepare_utf8_source, probe_file,
 };
 use gmark_plugin_source::recovery::{RecoveryJob, SharedRecoveryState, SourceRecoveryJournal};
+use gmark_session::{
+    DocumentController, DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
+    DocumentSaveSnapshot, DocumentService, DocumentSession, DocumentStore, DocumentViewInstanceId,
+    ExternalConflictReason, FileIdentity, ResidentDocument, WeakDocumentHandle,
+    recovery::RecoveryJournal,
+};
 
 use super::projection_coordinator::{DocumentProjectionCoordinator, shared_projection_coordinator};
 use super::shared_doc_live::{LiveRecoveryRegistry, SharedMutationLog, shared_mutation_log};

@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use gmark_document::{
     DocumentRevision, ResidentSnapshot, SourceEdit, TextEncoding, Transaction, TypingGroupId,
 };
-use gmark_session::ResidentDocument;
 use gmark_paged_document::{FileIdentity, FileSource};
+use gmark_session::ResidentDocument;
 
 /// 为不触达磁盘的参考测试构造稳定文件身份。
 fn source_identity(text: &str) -> FileIdentity {

@@ -5,13 +5,11 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
-use gmark_document::{
-    DocumentCapabilities, FormatId, SourceAnchor, SourceSelection, TextEncoding,
-};
-use gmark_session::{DocumentId, ExternalConflictReason};
+use gmark_document::{DocumentCapabilities, FormatId, SourceAnchor, SourceSelection, TextEncoding};
 use gmark_plugin_sdk::{
     DetachGuard, DocumentEditBlock, OutlineContribution, StatusBarContribution,
 };
+use gmark_session::{DocumentId, ExternalConflictReason};
 use gpui::{App, Context, EntityId, SharedString};
 
 use crate::find_replace::MarkdownFindState;

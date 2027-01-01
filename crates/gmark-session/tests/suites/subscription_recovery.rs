@@ -11,11 +11,11 @@ use gmark_document::{
     DocumentFormat, DocumentProfile, DocumentRevision, DocumentViewInstanceId, LoadingPolicy,
     SourceEdit, SourceSelection, TextEncoding, Transaction,
 };
+use gmark_paged_document::FileSource;
 use gmark_session::{
     ControllerError, DocumentCommand, DocumentController, DocumentHandle, DocumentId,
     DocumentSession, DocumentStore, FileIdentity, ResidentDocument, TransactionId,
 };
-use gmark_paged_document::FileSource;
 
 /// 建立小型真实 Resident 控制器句柄以驱动订阅/事件路径。
 fn resident_handle(text: &str) -> DocumentHandle {

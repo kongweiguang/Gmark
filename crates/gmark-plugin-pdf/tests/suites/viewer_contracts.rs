@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use gmark_session::{DocumentPluginRegistry, OpenEntryPoint};
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::{DocumentCapabilities, DocumentMode, FormatId};
 use gmark_plugin_pdf::{
@@ -23,6 +22,7 @@ use gmark_plugin_sdk::{
     DocumentPluginFactory as _, PanePersistencePolicy, PluginFactoryRegistry, PreparedSave,
     SaveMode,
 };
+use gmark_session::{DocumentPluginRegistry, OpenEntryPoint};
 use gpui::{Empty, TestAppContext};
 
 fn make_bitmap(w: u32, h: u32, fill_byte: u8) -> PdfBitmap {

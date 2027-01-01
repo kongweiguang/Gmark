@@ -305,10 +305,7 @@ fn mutation_map_relocates_other_views_and_undo_restores_origin_only() {
             transaction_id: TransactionId(8),
             transaction: Transaction::new(DocumentRevision(0), vec![SourceEdit::new(0..0, "long")]),
             selection_before: SourceSelection::default(),
-            selection_after: SourceSelection::collapsed(
-                4,
-                gmark_document::SourceAffinity::After,
-            ),
+            selection_after: SourceSelection::collapsed(4, gmark_document::SourceAffinity::After),
         })
         .unwrap_or_else(|error| panic!("dispatch: {error}"));
     assert_eq!(

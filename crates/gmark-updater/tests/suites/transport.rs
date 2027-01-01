@@ -178,11 +178,7 @@ fn atomic_metadata_commit_replaces_an_existing_file() {
 fn oversized_cached_envelope_is_rejected_before_manifest_parsing() {
     let root = tempfile::tempdir().unwrap();
     let envelope = root.path().join("manifest.envelope.json");
-    std::fs::write(
-        &envelope,
-        vec![b'x'; gmark_updater::MAX_ENVELOPE_BYTES + 1],
-    )
-    .unwrap();
+    std::fs::write(&envelope, vec![b'x'; gmark_updater::MAX_ENVELOPE_BYTES + 1]).unwrap();
 
     assert!(read_cached_envelope(&envelope).is_err());
 }

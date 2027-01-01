@@ -9,21 +9,18 @@ use std::path::Path;
 use gmark_document::{
     DocumentFormat, DocumentProfile, LoadingPolicy, SourceEdit, TextEncoding, Transaction,
 };
+use gmark_paged_document::FileSource;
 use gmark_session::{
     DocumentController, DocumentId, DocumentRegistry, DocumentRegistryKey, DocumentSession,
     DocumentStore, FileIdentity, ResidentDocument,
 };
-use gmark_paged_document::FileSource;
 
 #[allow(clippy::result_large_err)]
 fn open_resident_in_registry(
     registry: &DocumentRegistry,
     path: &Path,
     format: DocumentFormat,
-) -> (
-    gmark_session::DocumentHandle,
-    gmark_session::DocumentLease,
-) {
+) -> (gmark_session::DocumentHandle, gmark_session::DocumentLease) {
     let source = FileSource::open(path).expect("open source");
     let identity = FileIdentity::from(&source.identity().expect("identity"));
     let text = fs::read_to_string(path).expect("read text");

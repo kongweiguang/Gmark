@@ -7,7 +7,6 @@
 //!   横滚同步与多窗格隔离、点击吸顶表头回顶（Live 聚焦编辑、Preview 仅滚动）、
 //!   以及设置关闭/小表/超高表头抑制。
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_markdown::markdown::table::{
     ResolvedTableLayout, TableLayoutMetrics, estimate_single_line_header_height,
@@ -17,6 +16,7 @@ use gmark_plugin_markdown::{
     MarkdownPluginFactory, MarkdownView, MarkdownViewMode, SharedMarkdownViewState,
     SharedRenderAssetManager, TableColumnLayout,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::actions::install_keybindings;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;

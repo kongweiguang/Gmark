@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(1);
 
-const DOMAIN_CRATES: &str = "gmark-config gmark-i18n gmark-markdown gmark-source-tools gmark-export gmark-update-core gmark-document-core gmark-document gmark-document-runtime gmark-paged-document gmark-math-edit gmark-fuzz-support";
+const DOMAIN_CRATES: &str = "gmark-config gmark-i18n gmark-markdown gmark-source-tools gmark-typst gmark-export gmark-updater gmark-document gmark-paged-document gmark-math-edit gmark-fuzz-support";
 
 #[test]
 fn find_workspace_root_prefers_ancestor_workspace_over_manifest_dir() {
@@ -253,12 +253,11 @@ fn domain_crates_reject_ui_accessibility_window_and_main_application_edges() {
         ("gmark-i18n", "accesskit", "accesskit"),
         ("gmark-markdown", "windows", "windows"),
         ("gmark-source-tools", "gmark", "main application package"),
+        ("gmark-typst", gpui_platform, gpui_platform),
         ("gmark-export", "raw-window-handle", "raw-window-handle"),
-        ("gmark-update-core", "", "std::os::windows::process"),
-        ("gmark-document-core", gpui_platform, gpui_platform),
+        ("gmark-updater", "", "std::os::windows::process"),
         ("gmark-document", "gpui-kit", "gpui-kit"),
         ("gmark-paged-document", "gpui-component", "gpui-component"),
-        ("gmark-document-runtime", "accesskit", "accesskit"),
         ("gmark-math-edit", "winit", "winit"),
         ("gmark-fuzz-support", "raw-window-handle", "raw-window"),
     ];
@@ -266,7 +265,7 @@ fn domain_crates_reject_ui_accessibility_window_and_main_application_edges() {
         fixture.package(name, &[dep]);
     }
     fixture.write_authored(
-        "crates/gmark-update-core/src/lib.rs",
+        "crates/gmark-updater/src/lib.rs",
         "use std::os::windows::process::CommandExt;\n",
     );
 
@@ -277,15 +276,24 @@ fn domain_crates_reject_ui_accessibility_window_and_main_application_edges() {
 }
 
 #[test]
-fn layered_architecture_enforces_five_layer_unidirectional_dependencies() {
+fn layered_architecture_enforces_unidirectional_dependencies() {
     let accepted = Fixture::new();
     accepted.packages(&[
-        ("gmark-document-core", &[]),
-        ("gmark-application", &["gmark-document-core"]),
-        ("gmark-infrastructure", &["gmark-application"]),
-        ("gmark-ui", &["gmark-application"]),
-        ("gmark-plugin-sdk", &["gmark-ui"]),
-        ("gmark-workbench", &["gmark-ui", "gmark-plugin-sdk"]),
+        ("gmark-config", &[]),
+        ("gmark-document", &[]),
+        ("gmark-paged-document", &["gmark-document"]),
+        ("gmark-markdown", &[]),
+        ("gmark-fuzz-support", &["gmark-document", "gmark-markdown"]),
+        (
+            "gmark-session",
+            &["gmark-config", "gmark-document", "gmark-paged-document"],
+        ),
+        ("gmark-ui", &["gmark-config"]),
+        ("gmark-plugin-sdk", &["gmark-session", "gmark-ui"]),
+        (
+            "gmark-workbench",
+            &["gmark-session", "gmark-ui", "gmark-plugin-sdk"],
+        ),
         ("gmark-plugin-source", &["gmark-plugin-sdk"]),
         (
             "gmark-plugin-structured",
@@ -296,26 +304,39 @@ fn layered_architecture_enforces_five_layer_unidirectional_dependencies() {
             &["gmark-plugin-sdk", "gmark-plugin-source"],
         ),
         (
+            "gmark-plugin-typst",
+            &["gmark-plugin-sdk", "gmark-plugin-source"],
+        ),
+        (
             "gmark-plugin-markdown",
             &["gmark-plugin-sdk", "gmark-plugin-source"],
         ),
     ]);
     accepted.write_authored(
-        "crates/gmark-infrastructure/src/lib.rs",
+        "crates/gmark-session/src/lib.rs",
         "use std::os::windows::process::CommandExt;\n",
     );
     accepted.run("architecture").unwrap();
 
     let rejected = Fixture::new();
     rejected.packages(&[
-        ("gmark-document-core", &["gmark-application"]),
-        ("gmark-application", &["gpui", "gmark-ui"]),
-        ("gmark-infrastructure", &["windows", "gmark-workbench"]),
+        ("gmark-config", &[]),
+        ("gmark-markdown", &["gmark-config"]),
+        ("gmark-document", &["gmark-session"]),
+        ("gmark-paged-document", &[]),
+        ("gmark-fuzz-support", &["gmark-session"]),
+        (
+            "gmark-session",
+            &["gpui", "windows", "gmark-ui", "gmark-workbench"],
+        ),
         ("gmark-export", &[]),
+        ("gmark-typst", &[]),
         (
             "gmark-ui",
             &[
                 "gmark-export",
+                "gmark-session",
+                "gmark-paged-document",
                 "gmark-plugin-sdk",
                 "gmark-workbench",
                 "gmark-plugin-source",
@@ -332,23 +353,25 @@ fn layered_architecture_enforces_five_layer_unidirectional_dependencies() {
             &["gmark-workbench", "gmark-plugin-structured", "gmark"],
         ),
         ("gmark-plugin-structured", &[]),
-        ("gmark-plugin-markdown", &["gmark-plugin-structured"]),
+        (
+            "gmark-plugin-markdown",
+            &["gmark-plugin-structured", "gmark-export", "gmark-typst"],
+        ),
     ]);
-    rejected.write_authored(
-        "crates/gmark-application/src/lib.rs",
-        "use std::os::windows::process::CommandExt;\n",
-    );
 
     rejected.expect_err(
         "architecture",
         &[
-            "domain crate 'gmark-document-core' must not depend on higher-layer package 'gmark-application'",
-            "application crate 'gmark-application' depends on forbidden GPUI package 'gpui'",
-            "application crate 'gmark-application' must not depend on UI/shell package 'gmark-ui'",
-            "application crate 'gmark-application' references forbidden UI/platform path 'std::os::windows::process'",
-            "infrastructure crate 'gmark-infrastructure' depends on forbidden window-platform package 'windows'",
-            "infrastructure crate 'gmark-infrastructure' must not depend on UI/shell package 'gmark-workbench'",
+            "domain crate 'gmark-markdown' must not depend on internal workspace package 'gmark-config'",
+            "domain crate 'gmark-document' must not depend on higher-layer package 'gmark-session'",
+            "tooling crate 'gmark-fuzz-support' must not depend on higher-layer package 'gmark-session'",
+            "session crate 'gmark-session' depends on forbidden GPUI package 'gpui'",
+            "session crate 'gmark-session' depends on forbidden window-platform package 'windows'",
+            "session crate 'gmark-session' must not depend on UI/shell package 'gmark-ui'",
+            "session crate 'gmark-session' must not depend on UI/shell package 'gmark-workbench'",
             "UI crate 'gmark-ui' must not depend on higher-layer package 'gmark-export'",
+            "UI crate 'gmark-ui' must not depend on higher-layer package 'gmark-session'",
+            "UI crate 'gmark-ui' must not depend on higher-layer package 'gmark-paged-document'",
             "UI crate 'gmark-ui' must not depend on higher-layer package 'gmark-plugin-sdk'",
             "UI crate 'gmark-ui' must not depend on higher-layer package 'gmark-workbench'",
             "UI crate 'gmark-ui' must not depend on higher-layer package 'gmark-plugin-source'",
@@ -362,6 +385,8 @@ fn layered_architecture_enforces_five_layer_unidirectional_dependencies() {
             "plugin crate 'gmark-plugin-source' must not depend on main application package 'gmark'",
             "plugin crate 'gmark-plugin-source' must not depend on sibling plugin 'gmark-plugin-structured'",
             "plugin crate 'gmark-plugin-markdown' must not depend on sibling plugin 'gmark-plugin-structured'",
+            "plugin crate 'gmark-plugin-markdown' must not depend on 'gmark-export'",
+            "plugin crate 'gmark-plugin-markdown' must not depend on 'gmark-typst'",
         ],
     );
 }
@@ -370,7 +395,7 @@ fn layered_architecture_enforces_five_layer_unidirectional_dependencies() {
 fn domain_crates_accept_platform_filesystem_extensions() {
     let fixture = Fixture::with_domain();
     fixture.write_authored(
-        "crates/gmark-update-core/src/lib.rs",
+        "crates/gmark-updater/src/lib.rs",
         "use std::os::windows::fs::{MetadataExt, OpenOptionsExt};\n",
     );
     fixture.run("architecture").unwrap();

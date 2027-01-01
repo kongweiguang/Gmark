@@ -9,19 +9,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context as _, Result, bail};
-use gmark_session::{
-    BoundedFileProbePort, DocumentEncoding, DocumentProbePort, DocumentReaderPort, DocumentService,
-    NoopFileWatcherPort, OpenEntryPoint, OpenRouteOutcome, OpenRouter, OpenedMarkdown,
-    PagedSourcePort, UnsupportedReason, is_known_unsupported_binary_extension,
-};
 use gmark_document::{
     DocumentBackendKind, DocumentCapabilities, DocumentFormat, DocumentViewId, FormatDescriptor,
     FormatId, FormatRegistry, LoadingLimits, LoadingPolicy, OpenReason, StorageClass, TextEncoding,
     ViewDescriptor,
 };
-use gmark_session::RegistryOpen;
 use gmark_paged_document::{
     FileSource, OpenProbe, OpenStrategy, PreparedUtf8Source, ProbeOptions, prepare_utf8_source,
+};
+use gmark_session::RegistryOpen;
+use gmark_session::{
+    BoundedFileProbePort, DocumentEncoding, DocumentProbePort, DocumentReaderPort, DocumentService,
+    NoopFileWatcherPort, OpenEntryPoint, OpenRouteOutcome, OpenRouter, OpenedMarkdown,
+    PagedSourcePort, UnsupportedReason, is_known_unsupported_binary_extension,
 };
 
 type TestResult<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;

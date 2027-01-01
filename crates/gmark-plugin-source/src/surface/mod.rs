@@ -68,14 +68,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use anyhow::Result;
-use gmark_session::{
-    DocumentEventSubscription, DocumentService, ExternalConflictReason,
-    workflows::EncodingConversionGate,
-};
 use gmark_config::EditorSettingsState;
 use gmark_document::{DocumentBackendKind, FormatId, LoadingPolicy, TypingGroupId};
 use gmark_paged_document::{OpenProbe, SearchCancellation, SearchMatch, SearchOptions};
 use gmark_plugin_sdk::{PaneItemEvent, PaneItemEventSink, PaneItemId};
+use gmark_session::{
+    DocumentEventSubscription, DocumentService, ExternalConflictReason,
+    workflows::EncodingConversionGate,
+};
 use gmark_source_tools::{IncrementalFoldParser, ScopeHeader, SourceLanguage, SourceSymbol};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::text::{SourceLine, TextInput, TextInputEvent, TextInputOptions};

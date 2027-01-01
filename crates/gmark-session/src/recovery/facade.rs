@@ -11,15 +11,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use crc32fast::Hasher;
-use gmark_document::{
-    PersistenceError, RecoveryBackend, RecoveryRecord, SourceAffinity, SourceAnchor,
-    SourceFormatSnapshot, SourceSelection,
-};
 use super::{
     RecoveredResidentDocument, ResidentFileFingerprint, ResidentRecoveryJournal,
     ResidentRecoveryReadStatus, fingerprint_resident_file, load_resident_recovery_journals,
     replay_resident_recovery_journal_with_metadata,
+};
+use crc32fast::Hasher;
+use gmark_document::{
+    PersistenceError, RecoveryBackend, RecoveryRecord, SourceAffinity, SourceAnchor,
+    SourceFormatSnapshot, SourceSelection,
 };
 use serde::{Deserialize, Serialize};
 

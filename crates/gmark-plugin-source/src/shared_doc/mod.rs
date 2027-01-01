@@ -14,11 +14,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, MutexGuard};
 
 use anyhow::{Context as _, Result};
-use gmark_session::{
-    DocumentController, DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
-    DocumentService, DocumentSession, DocumentStore, DocumentViewInstanceId, ExternalConflictReason,
-    FileIdentity, ResidentDocument,
-};
 use gmark_document::{
     DocumentBackendKind, DocumentFormat, DocumentProfile, FormatId, LineEnding, LoadingPolicy,
     OpenPolicyResolver, TextEncoding,
@@ -26,6 +21,11 @@ use gmark_document::{
 use gmark_paged_document::{
     ExternalChange, FileSource, LineIndex, OpenProbe, OpenStrategy, PagedDocumentError,
     ProbeOptions, SearchCancellation, SearchMatch, SearchOptions, prepare_utf8_source, probe_file,
+};
+use gmark_session::{
+    DocumentController, DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
+    DocumentService, DocumentSession, DocumentStore, DocumentViewInstanceId,
+    ExternalConflictReason, FileIdentity, ResidentDocument,
 };
 
 use crate::recovery::SharedRecoveryState;

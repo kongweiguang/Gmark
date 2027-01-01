@@ -12,7 +12,6 @@
 
 use crate::common;
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_source::SharedSourceDocument;
 use gmark_plugin_structured::{
@@ -20,6 +19,7 @@ use gmark_plugin_structured::{
     StructuredViewMode, TABULAR_CELL_WIDTH, TABULAR_ROW_NUMBER_WIDTH, TabularModel, i18n,
     tabular_grid_width, tabular_visible_column_capacity,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_workbench::workspace::{
     build_jump_line_command, build_outline_jump_command, build_path_deleted_command,

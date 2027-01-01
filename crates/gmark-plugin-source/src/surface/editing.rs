@@ -13,11 +13,9 @@ use crate::shared_doc::{
 };
 use crate::window::{BoundedLineWindow, SOURCE_LIST_WINDOW_ROWS, source_list_origin_for_target};
 use gmark_document::DocumentRevision;
-use gmark_session::{
-    ControllerError, DocumentId, ExternalConflictReason, ExternalSyncResolution,
-};
 use gmark_paged_document::ExternalChange;
 use gmark_plugin_sdk::{NoticeLevel, OverlayRequest, PaneItemEvent};
+use gmark_session::{ControllerError, DocumentId, ExternalConflictReason, ExternalSyncResolution};
 use gpui::{App, Context, ScrollStrategy, Task};
 
 const SOURCE_WINDOW_REBALANCE_MARGIN: usize = 5_000;

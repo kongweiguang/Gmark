@@ -143,8 +143,7 @@ fn peer_view_cannot_continue_an_existing_typing_group() {
     )
     .unwrap_or_else(|error| panic!("peer typing: {error}"));
     let after_peer = SourceSelection::collapsed(6, gmark_document::SourceAffinity::After);
-    let after_peer_append =
-        SourceSelection::collapsed(7, gmark_document::SourceAffinity::After);
+    let after_peer_append = SourceSelection::collapsed(7, gmark_document::SourceAffinity::After);
     apply_typing(
         &mut controller,
         first_view,
@@ -210,10 +209,7 @@ fn ordinary_edit_breaks_typing_group_and_keeps_its_own_undo_boundary() {
             transaction_id: TransactionId(3),
             transaction: Transaction::new(DocumentRevision(2), vec![SourceEdit::new(5..5, "!")]),
             selection_before: after_b,
-            selection_after: SourceSelection::collapsed(
-                6,
-                gmark_document::SourceAffinity::After,
-            ),
+            selection_after: SourceSelection::collapsed(6, gmark_document::SourceAffinity::After),
         })
         .unwrap_or_else(|error| panic!("ordinary edit: {error}"));
     apply_typing(

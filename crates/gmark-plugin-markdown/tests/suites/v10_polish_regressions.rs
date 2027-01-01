@@ -12,7 +12,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_markdown::blocks::{
     BlockActionMenuStore, CalloutVariantPickerStore, TableUiOverlayStore,
@@ -23,6 +22,7 @@ use gmark_plugin_markdown::{
     MarkdownPluginFactory, MarkdownView, SharedMarkdownViewState, SharedRenderAssetManager,
     TableAxisKind, build_editor_context_menu_items,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::actions::{ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;

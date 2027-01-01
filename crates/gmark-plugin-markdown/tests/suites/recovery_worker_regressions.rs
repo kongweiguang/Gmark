@@ -5,12 +5,12 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use gmark_session::{OpenEntryPoint, load_resident_recovery_documents};
 use gmark_document::{FormatId, LineEnding};
 use gmark_plugin_markdown::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
     MarkdownViewConfig, SharedMarkdownDocument, SharedMarkdownViewState, SharedRenderAssetManager,
 };
+use gmark_session::{OpenEntryPoint, load_resident_recovery_documents};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

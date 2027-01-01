@@ -6,15 +6,15 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use gmark_session::{
-    ControllerError, ExternalConflictReason, ExternalSyncResolution, SaveFailureCode,
-    same_saved_target_path, workflows::EncodingConversionGate,
-};
 use gmark_document::{DocumentRevision, LoadingPolicy, TextEncoding};
 use gmark_paged_document::{
     ExternalChange, PagedDocumentError, ProbeOptions, SearchCancellation, probe_file,
 };
 use gmark_plugin_sdk::{DiscardOutcome, NoticeLevel, PaneItemEvent, PreparedSave, SaveMode};
+use gmark_session::{
+    ControllerError, ExternalConflictReason, ExternalSyncResolution, SaveFailureCode,
+    same_saved_target_path, workflows::EncodingConversionGate,
+};
 use gpui::{Context, Window};
 
 use crate::i18n::markdown_strings;

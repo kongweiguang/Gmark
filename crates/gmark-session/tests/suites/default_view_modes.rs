@@ -5,16 +5,16 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gmark_session::{
-    BoundedFileProbePort, DocumentEncoding, DocumentReaderPort, DocumentService, OpenRouteOutcome,
-    OpenRouter, OpenedMarkdown,
-};
 use gmark_config::FormatDefaultModes;
 use gmark_document::{
     DocumentBackendKind, DocumentViewId, FormatRegistry, LoadingLimits, LoadingPolicy, OpenReason,
     TextEncoding,
 };
 use gmark_paged_document::OpenProbe;
+use gmark_session::{
+    BoundedFileProbePort, DocumentEncoding, DocumentReaderPort, DocumentService, OpenRouteOutcome,
+    OpenRouter, OpenedMarkdown,
+};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

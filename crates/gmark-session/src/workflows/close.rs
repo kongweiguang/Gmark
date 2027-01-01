@@ -8,8 +8,8 @@
 
 use std::path::PathBuf;
 
-use gmark_document::TextEncoding;
 use crate::DocumentId;
+use gmark_document::TextEncoding;
 
 use super::persistence::{
     EncodingConversionDecision, EncodingConversionGate, ExternalConflictDecision,

@@ -38,6 +38,7 @@ pub use clipboard::{
     ClipboardFragment, ClipboardSelection, export_clipboard_fragment,
     export_clipboard_fragment_with_options,
 };
+pub use gmark_markdown::mermaid;
 pub use gmark_typst::TypstPaperSize;
 pub use html::{
     contains_tibetan_text, render_chromium_pdf_html_request,
@@ -49,7 +50,6 @@ pub use html::{
 };
 pub use images::resolve_local_image_path_with_root;
 pub use math::{RenderedMathSvg, render_latex_svg_hex};
-pub use gmark_markdown::mermaid;
 pub use mermaid::{
     MERMAID_BASE_FONT_SIZE, MERMAID_FONT_FAMILY, MermaidPalette, blend_rgb,
     build_mermaid_render_options, contrast_text_rgb, detect_mermaid_diagram_label,

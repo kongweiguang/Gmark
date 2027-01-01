@@ -13,7 +13,6 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     BlockEvent, BlockKind, InlineTextTree, MarkdownEditorSettings, MarkdownOpenOptions,
@@ -22,6 +21,7 @@ use gmark_plugin_markdown::{
 };
 use gmark_plugin_sdk::workspace_commands::build_jump_heading_anchor_command;
 use gmark_plugin_sdk::{CommandDispatchResult, NoticeLevel, PaneItemEvent, PaneItemEventSink};
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

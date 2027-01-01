@@ -11,12 +11,12 @@ use gmark_document::{
     DocumentFormat, DocumentProfile, DocumentRevision, DocumentViewInstanceId, LoadingPolicy,
     SourceEdit, SourceSelection, TextEncoding, Transaction,
 };
+use gmark_paged_document::FileSource;
 use gmark_session::{
     DocumentCommand, DocumentController, DocumentEvent, DocumentHandle, DocumentId,
     DocumentSession, DocumentStore, ExternalConflictReason, ExternalSyncResolution, FileIdentity,
     ResidentDocument, ThreeWayMergeOutcome, merge_three_way,
 };
-use gmark_paged_document::FileSource;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 

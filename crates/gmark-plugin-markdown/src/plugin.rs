@@ -10,10 +10,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
-use gmark_session::{
-    DocumentHandle, DocumentId, DocumentLease, DocumentPluginDescriptor, DocumentPluginRegistry,
-    DocumentService, DocumentViewInstanceId,
-};
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::{
     DocumentBackendKind, DocumentCapabilities, DocumentFormat, DocumentMode, DocumentModeOption,
@@ -25,6 +21,10 @@ use gmark_plugin_sdk::{
     DetachedPaneState, DiscardOutcome, DocumentCommand, DocumentEditBlock, DocumentOpenRequest,
     DocumentPluginFactory, ExportPayload, OutlineContribution, PaneItemEventSink, PaneItemHandle,
     PaneItemId, PanePersistencePolicy, PluginId, PreparedSave, SaveMode, StatusBarContribution,
+};
+use gmark_session::{
+    DocumentHandle, DocumentId, DocumentLease, DocumentPluginDescriptor, DocumentPluginRegistry,
+    DocumentService, DocumentViewInstanceId,
 };
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
 use gpui::{

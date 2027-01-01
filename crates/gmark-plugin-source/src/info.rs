@@ -5,9 +5,9 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
-use gmark_session::{DocumentLease, DocumentService};
 use gmark_document::{FormatId, LoadingPolicy};
 use gmark_plugin_sdk::{OutlineContribution, OutlineEntryContribution};
+use gmark_session::{DocumentLease, DocumentService};
 use gpui::{App, AppContext as _, Entity};
 
 use crate::shared_doc::SharedSourceDocument;

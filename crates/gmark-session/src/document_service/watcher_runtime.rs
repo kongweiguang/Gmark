@@ -10,16 +10,16 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
-use futures::StreamExt as _;
-use gmark_document::{
-    DocumentBackendKind, DocumentFormat, DocumentProfile, DocumentRevision, DocumentSnapshot,
-    LoadingLimits, LoadingPolicy, TextEncoding,
-};
 use crate::{
     ControllerError, DocumentBaselineSnapshot, DocumentCommand, DocumentHandle,
     DocumentRegistryKey, ExternalConflictReason, FileIdentity, MAX_AUTO_MERGE_BYTES,
     MAX_BASELINE_DIGEST_BYTES, SaveStateNotification, ThreeWayMergeOutcome, merge_three_way,
     normalize_external_text,
+};
+use futures::StreamExt as _;
+use gmark_document::{
+    DocumentBackendKind, DocumentFormat, DocumentProfile, DocumentRevision, DocumentSnapshot,
+    LoadingLimits, LoadingPolicy, TextEncoding,
 };
 use gmark_paged_document::{
     FileDigest, FileSource, LineIndex, OpenProbe, PagedDocumentError, prepare_utf8_source,

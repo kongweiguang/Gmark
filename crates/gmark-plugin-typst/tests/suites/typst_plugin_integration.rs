@@ -11,7 +11,6 @@
 
 use std::sync::Arc;
 
-use gmark_session::OpenEntryPoint;
 use gmark_config::{VisualAccessibilityPreferences, WorkspaceSessionPaneViewState};
 use gmark_document::{DocumentMode, FormatId, SourceSelection};
 use gmark_plugin_sdk::workspace_commands::build_outline_jump_command;
@@ -24,6 +23,7 @@ use gmark_plugin_typst::{
     TYPST_PLUGIN_ID, TypstDocumentView, TypstFitMode, TypstHostHooks, TypstPluginFactory,
     TypstViewMode, TypstViewState, TypstWorkerEvent, encode_view_state,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_typst::{TypstDiagnostic, TypstDiagnosticSeverity, TypstWorldMode, compile_document};
 use gmark_ui::{
     i18n::I18nManager, theme::ThemeManager, visual_preferences::VisualPreferencesManager,

@@ -4,7 +4,6 @@
 
 use std::sync::Arc;
 
-use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     BlockDropPlacement, BlockEvent, BlockKind, CrossBlockSelection, EditingCommandId,
@@ -12,6 +11,7 @@ use gmark_plugin_markdown::{
     MarkdownView, PastedImageSource, SharedMarkdownViewState, SharedRenderAssetManager,
     UndoCaptureKind,
 };
+use gmark_session::OpenEntryPoint;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;

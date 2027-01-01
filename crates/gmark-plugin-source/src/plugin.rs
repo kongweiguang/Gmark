@@ -19,12 +19,12 @@ use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, SourceSelection, TextEncoding,
 };
-use gmark_session::{DocumentHandle, DocumentId};
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, DocumentEditBlock, ExportPayload, OutlineContribution, PaneItemHandle,
     PaneItemId, PanePersistencePolicy, PreparedSave, SaveMode, StatusBarContribution,
 };
+use gmark_session::{DocumentHandle, DocumentId};
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
 use gpui::{
     AnyView, App, AppContext as _, Entity, FocusHandle, Focusable as _, SharedString, Window,
@@ -74,11 +74,7 @@ impl SourcePaneItemHandle {
     }
 
     /// Applies updated runtime editor settings to the hosted [`SourceSurfaceView`].
-    pub fn set_editor_settings(
-        &self,
-        settings: gmark_config::EditorSettingsState,
-        cx: &mut App,
-    ) {
+    pub fn set_editor_settings(&self, settings: gmark_config::EditorSettingsState, cx: &mut App) {
         self.surface
             .update(cx, |view, cx| view.set_editor_settings(settings, cx));
     }

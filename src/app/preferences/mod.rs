@@ -202,9 +202,7 @@ impl EditorSettings {
 
     /// 返回运行态状态栏显隐与分段设置快照。
     #[must_use]
-    pub(crate) fn status_bar_settings(
-        cx: &App,
-    ) -> gmark_config::StatusBarSettingsState {
+    pub(crate) fn status_bar_settings(cx: &App) -> gmark_config::StatusBarSettingsState {
         cx.try_global::<Self>()
             .map(|settings| settings.state.status_bar.clone())
             .unwrap_or_default()

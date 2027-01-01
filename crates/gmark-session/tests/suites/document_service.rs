@@ -11,17 +11,17 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use gmark_document::{
+    DocumentRevision, DocumentViewInstanceId, LoadingPolicy, SourceEdit, SourceSelection,
+    TextEncoding, Transaction,
+};
+use gmark_paged_document::OpenStrategy;
 use gmark_session::{
     BoundedFileProbePort, DocumentProbePort, DocumentService, DocumentServiceError,
     FileWatchHandle, FileWatchSignal, FileWatcherPort, ResidentMarkdownSource,
     SaveAsTargetReservation, SharedExistingOpen, process_external_change,
 };
-use gmark_document::{
-    DocumentRevision, DocumentViewInstanceId, LoadingPolicy, SourceEdit, SourceSelection,
-    TextEncoding, Transaction,
-};
 use gmark_session::{DocumentCommand, DocumentEvent, RegistryOpen};
-use gmark_paged_document::OpenStrategy;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 

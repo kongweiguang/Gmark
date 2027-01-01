@@ -9,13 +9,13 @@ use crate::common;
 
 use std::sync::{Arc, Mutex};
 
-use gmark_session::{DocumentStore, OpenEntryPoint};
 use gmark_document::{LoadingPolicy, TextEncoding};
 use gmark_plugin_media::{
     ImagePreviewView, MediaHostHooks, MediaLocale, MediaPaneItemHandle, MediaPluginFactory,
     MediaRouteOpenResult, MediaStrings, OpenFailureKind, OpenFailureView,
     SAVE_AS_PATH_COMMAND_PREFIX, SvgPreviewView,
 };
+use gmark_session::{DocumentStore, OpenEntryPoint};
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gmark_workbench::workspace::{build_path_deleted_command, build_path_renamed_command};
 use gmark_workbench::{

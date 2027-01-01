@@ -8,7 +8,6 @@ use std::fs;
 use std::time::Duration;
 
 use gmark_document::{FormatId, SourceAffinity, SourceAnchor, SourceSelection};
-use gmark_session::load_resident_recovery_documents;
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory as _,
     PaneItemHandle as _,
@@ -16,6 +15,7 @@ use gmark_plugin_sdk::{
 use gmark_plugin_source::{
     RecoveryJob, SourceOpenOptions, SourcePluginFactory, SourceSurfaceConfig, SourceSurfaceView,
 };
+use gmark_session::load_resident_recovery_documents;
 use gmark_source_tools::SourceLanguage;
 use gpui::{AppContext as _, TestAppContext};
 use tempfile::TempDir;
