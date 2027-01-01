@@ -594,7 +594,7 @@ fn valid_cached_json_index(payload: &CachedJsonPayload, root_kind: JsonRootKind)
         pair[0].item_index < pair[1].item_index && pair[0].byte_offset < pair[1].byte_offset
     })
 }
-#[path = "json_parts/parser.rs"]
+#[path = "json_parser.rs"]
 mod parser;
 use parser::{
     ByteCursor, cleanup_json_sidecars, invalid_json, json_cache_data_error, maybe_checkpoint,

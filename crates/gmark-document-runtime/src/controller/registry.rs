@@ -2,7 +2,7 @@
 
 //! Registry key、并发打开和 Save As 临时占用。
 
-use super::super::*;
+use super::*;
 
 impl DocumentRegistryKey {
     /// 规范化路径作为共享 key；Windows 不区分大小写，因此统一比较形式。

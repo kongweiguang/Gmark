@@ -61,8 +61,10 @@ impl Default for SearchOptions {
     }
 }
 
-#[path = "piece_parts/document/mod.rs"]
+#[path = "piece/document.rs"]
 mod document;
+#[path = "piece/search.rs"]
+mod search;
 
 #[derive(Clone, Default)]
 pub struct SearchCancellation {

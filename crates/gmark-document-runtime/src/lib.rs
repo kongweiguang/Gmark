@@ -27,9 +27,9 @@ mod controller;
 mod external_sync;
 mod recovery;
 mod resident;
-#[path = "lib_parts/save_snapshot.rs"]
+#[path = "save_snapshot.rs"]
 mod save_snapshot;
-#[path = "lib_parts/session_io.rs"]
+#[path = "session_io.rs"]
 mod session_io;
 
 pub use controller::{

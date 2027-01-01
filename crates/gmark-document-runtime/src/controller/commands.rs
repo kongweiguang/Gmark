@@ -2,7 +2,7 @@
 
 //! Controller 命令分发；每个命令只在这一层串联会话、视图映射和事件。
 
-use super::super::*;
+use super::*;
 
 impl DocumentController {
     /// 将所有正文和元数据命令串行化，确保 selection、undo 与保存 revision 同步更新。
@@ -208,7 +208,7 @@ impl DocumentController {
     ) -> Result<(), ControllerError> {
         self.register_view(view_id);
         let snapshot = self.session.snapshot();
-        let mutation = super::super::build_mutation_map(&transaction, snapshot.as_ref())?;
+        let mutation = super::build_mutation_map(&transaction, snapshot.as_ref())?;
         let before_dirty = self.session.dirty;
         let revision = self.session.apply_transaction(&transaction)?;
         for (other_view_id, view) in &mut self.views {
@@ -260,7 +260,7 @@ impl DocumentController {
     ) -> Result<(), ControllerError> {
         self.register_view(view_id);
         let snapshot = self.session.snapshot();
-        let mutation = match super::super::build_mutation_map(&transaction, snapshot.as_ref()) {
+        let mutation = match super::build_mutation_map(&transaction, snapshot.as_ref()) {
             Ok(mutation) => mutation,
             Err(error) => {
                 self.break_typing_group();

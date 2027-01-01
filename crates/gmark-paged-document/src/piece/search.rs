@@ -5,7 +5,7 @@ use std::ops::Range;
 use regex_automata::hybrid::{dfa::DFA, regex::Regex as StreamingRegex};
 use regex_automata::{Anchored, Input};
 
-use super::super::*;
+use super::*;
 
 impl PieceDocument {
     pub fn search_literal(
