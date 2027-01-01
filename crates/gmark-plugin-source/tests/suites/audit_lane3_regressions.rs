@@ -14,7 +14,7 @@ use crate::common;
 use std::path::Path;
 use std::sync::atomic::AtomicUsize;
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_config::EditorSettingsState;
 use gmark_document::{FormatId, LoadingPolicy, TextEncoding};
 use gmark_plugin_source::highlight::compute_highlight_batch;

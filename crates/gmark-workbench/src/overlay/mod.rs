@@ -20,10 +20,9 @@ mod status_picker_render;
 use std::ops::Range;
 use std::path::PathBuf;
 
-use gmark_application::workflows::CloseTargetScope;
 use gmark_document::TextEncoding;
-use gmark_document_runtime::DocumentId;
 use gmark_plugin_sdk::SymbolNavigationAnchor;
+use gmark_session::{DocumentId, workflows::CloseTargetScope};
 use gpui::{App, FocusHandle, SharedString, Window};
 
 use crate::contracts::{DocumentCommand, OverlayMenuEntry};

@@ -14,7 +14,7 @@ use gmark_document::{
     ResidentTransaction as DocumentTransaction, Revision, SourceDocument, SourceEdit, TextEdit,
     Transaction as CoreTransaction,
 };
-use gmark_document_runtime::DocumentId;
+use gmark_session::DocumentId;
 use gmark_plugin_markdown::PreparedBlockNode;
 use gmark_plugin_markdown::projection::{
     PreparedProjection, ProjectionBudget, ProjectionFallbackReason, ProjectionMutationError,

@@ -6,8 +6,8 @@
 //! 运行时格式重绑与批量 `replace_tab_items`，保证任意阶段失败均可回滚且租约计数永不归零。
 
 use gmark_document::{FormatId, SourceSelection};
-use gmark_document_runtime::DocumentLease;
 use gmark_plugin_sdk::UntitledTarget;
+use gmark_session::DocumentLease;
 use gmark_source_tools::SourceLanguage;
 use gpui::{App, Context, SharedString, Window};
 
@@ -242,7 +242,7 @@ impl Workbench {
     /// 校验底层共享句柄的保存队列、恢复门禁与跨窗口租约计数是否允许格式切换。
     fn check_handle_switch_blockers(
         &self,
-        handle: &gmark_document_runtime::DocumentHandle,
+        handle: &gmark_session::DocumentHandle,
         local_count: usize,
         cx: &App,
     ) -> Option<SharedString> {
@@ -401,8 +401,8 @@ impl Workbench {
     #[allow(clippy::too_many_arguments)]
     fn execute_cross_format_switch(
         &mut self,
-        doc_id: gmark_document_runtime::DocumentId,
-        handle: &gmark_document_runtime::DocumentHandle,
+        doc_id: gmark_session::DocumentId,
+        handle: &gmark_session::DocumentHandle,
         focused_item: &AnyPaneItem,
         local_items: Vec<(PaneId, TabId, AnyPaneItem)>,
         target_fmt: FormatId,

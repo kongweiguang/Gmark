@@ -11,7 +11,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use gmark_application::DocumentPluginRegistry;
+use gmark_session::DocumentPluginRegistry;
 use gmark_config::{
     AppDirs, AppPreferences, OPEN_FAILURE_PLUGIN_ID, PackKey, PackKind, ThemeAppearance,
     ThemePalette,

@@ -8,7 +8,7 @@ use gmark_document::{
     DocumentFormat, DocumentProfile, DocumentRevision, DocumentViewId, LoadingPolicy,
     RecoveryAction, RecoveryRecord, SourceEdit, TextEncoding, Transaction,
 };
-use gmark_document_runtime::{
+use gmark_session::{
     DocumentCommand, DocumentController, DocumentId, DocumentSession, DocumentStore, FileIdentity,
     ResidentDocument, TransactionId, replay_resident_recovery_journal,
 };
@@ -83,7 +83,7 @@ fn resident_large_multibyte_recovery_round_trip_preserves_original_bytes() {
 
     controller
         .dispatch(DocumentCommand::ApplyTransaction {
-            view_id: gmark_document_runtime::DocumentViewInstanceId::new(),
+            view_id: gmark_session::DocumentViewInstanceId::new(),
             transaction_id: TransactionId(1),
             transaction: Transaction::new(
                 DocumentRevision(0),

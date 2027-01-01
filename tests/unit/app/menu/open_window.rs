@@ -58,7 +58,7 @@ fn recovered_legacy_encoding_is_probed_and_changed_file_degrades_to_save_as() {
     assert!(matches!(&expected, TextEncoding::Legacy(_)));
     assert_eq!(prepared.shared.text_encoding, expected);
     assert!(
-        gmark_application::workflows::EncodingConversionGate::requires_confirmation(
+        gmark_session::workflows::EncodingConversionGate::requires_confirmation(
             &prepared.shared.text_encoding
         )
     );

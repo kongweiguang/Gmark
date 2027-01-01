@@ -28,7 +28,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 use anyhow::Result;
-use gmark_application::{DocumentPluginRegistry, OpenEntryPoint, OpenRouter};
+use gmark_session::{DocumentPluginRegistry, OpenEntryPoint, OpenRouter};
 use gmark_document::{FormatRegistry, LoadingPolicy};
 use gmark_plugin_markdown::{
     MarkdownOpenOptions, SharedMarkdownViewState, SharedRenderAssetManager,
@@ -222,7 +222,7 @@ impl DesktopComposition {
                     let mut open = gmark_workbench::DocumentOpenRequest::for_path(
                         gmark_document::FormatId::PLAIN_TEXT,
                         path,
-                        gmark_application::OpenEntryPoint::WorkspaceTree,
+                        OpenEntryPoint::WorkspaceTree,
                     );
                     open.initial_view = Some(gmark_document::DocumentViewId::source());
                     let _ = wb.open_document(open, None, window, cx);

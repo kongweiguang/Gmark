@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use gmark_application::{DocumentPluginRegistry, OpenEntryPoint};
+use gmark_session::{DocumentPluginRegistry, OpenEntryPoint};
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::{DocumentCapabilities, DocumentMode, FormatId};
 use gmark_plugin_pdf::{

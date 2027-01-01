@@ -10,9 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry};
 use gmark_document::FormatId;
-use gmark_document_runtime::DocumentLease;
+use gmark_session::{DocumentLease, DocumentPluginDescriptor, DocumentPluginRegistry};
 use gpui::{App, Window};
 use thiserror::Error;
 

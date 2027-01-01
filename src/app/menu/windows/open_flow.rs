@@ -10,10 +10,8 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter, UnsupportedReason};
 use gmark_config::{OPEN_FAILURE_PLUGIN_ID, WorkspaceSessionPaneViewState};
 use gmark_document::{DocumentFormat, DocumentViewId, FormatId, LoadingPolicy};
-use gmark_document_runtime::DocumentViewInstanceId;
 use gmark_paged_document::{OpenProbe, OpenStrategy, ProbeOptions};
 use gmark_plugin_markdown::{
     MarkdownPaneItemHandle, MarkdownView, MarkdownViewConfig, SharedMarkdownDocument,
@@ -27,6 +25,9 @@ use gmark_plugin_source::{
 };
 use gmark_plugin_structured::{
     StructuredPaneItemHandle, StructuredSurfaceConfig, StructuredSurfaceView, StructuredViewMode,
+};
+use gmark_session::{
+    DocumentViewInstanceId, OpenEntryPoint, OpenRouteOutcome, OpenRouter, UnsupportedReason,
 };
 use gmark_plugin_typst::{TypstDocumentView, TypstPaneItemHandle};
 use gmark_workbench::{AnyPaneItem, DocumentOpenRequest, PaneItemId, PluginFactoryRegistry};

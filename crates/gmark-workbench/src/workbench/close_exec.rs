@@ -2,8 +2,10 @@
 
 //! 关闭工作流的步骤执行器：保存、丢弃、恢复检查点通知与最终目标卸载。
 
-use gmark_application::workflows::{CloseTargetScope, CloseWorkflowStep, DirtyDocumentTask};
-use gmark_document_runtime::DocumentId;
+use gmark_session::{
+    DocumentId,
+    workflows::{CloseTargetScope, CloseWorkflowStep, DirtyDocumentTask},
+};
 use gpui::{Context, SharedString, Window};
 
 use crate::contracts::{AnyPaneItem, DiscardOutcome, NoticeLevel};

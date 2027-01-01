@@ -11,7 +11,7 @@
 //! - 非打字机模式小文档在末块按 Enter 新建块时自动揭示新末行；
 //! - Split 模式下任一侧滚至底部均收敛于底部且不发生回弹乒乓。
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,

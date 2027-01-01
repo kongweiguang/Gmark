@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
-use gmark_application::{DocumentPluginRegistry, DocumentService};
+use gmark_session::{DocumentPluginRegistry, DocumentService};
 use gmark_document::LoadingPolicy;
 use gmark_plugin_markdown::{
     MarkdownOpenOptions, MarkdownPluginFactory, WorkspaceMarkdownProvider,

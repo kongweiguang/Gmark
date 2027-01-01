@@ -12,8 +12,8 @@ use crate::common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gmark_application::workflows::CloseTargetScope;
 use gmark_document::{DocumentCapabilities, FormatId};
+use gmark_session::workflows::CloseTargetScope;
 use gmark_workbench::{
     CommandPaletteOverlay, ContextMenuOverlay, DocumentCommand, ExportProgressModal,
     ExternalConflictModal, ModalDialogState, OverlayDismissOutcome, PaneSplitDirection,

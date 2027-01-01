@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gmark_application::SpellingDiagnostic as AppSpellingDiagnostic;
+use gmark_session::SpellingDiagnostic as AppSpellingDiagnostic;
 use crate::spellcheck::check_spelling;
 use gpui::{Context, Entity, EntityId, WeakEntity};
 

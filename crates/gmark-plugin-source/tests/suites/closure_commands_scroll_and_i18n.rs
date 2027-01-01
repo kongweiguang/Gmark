@@ -13,10 +13,12 @@ use crate::common;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gmark_application::{BoundedFileProbePort, OpenEntryPoint, process_external_change};
+use gmark_session::{
+    BoundedFileProbePort, DocumentCommand as RuntimeCommand, OpenEntryPoint,
+    process_external_change,
+};
 use gmark_config::{WorkspaceSessionPaneViewState, WorkspaceSessionSelection};
 use gmark_document::{FormatId, SourceAffinity, SourceSelection, TextEncoding};
-use gmark_document_runtime::DocumentCommand as RuntimeCommand;
 use gmark_plugin_source::{
     SourceOpenOptions, SourcePluginFactory, SourceSurfaceConfig, SourceSurfaceView, i18n,
 };

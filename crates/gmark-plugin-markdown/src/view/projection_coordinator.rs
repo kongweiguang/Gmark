@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result as AnyResult;
-use gmark_document_runtime::{DocumentHandle, DocumentId};
+use gmark_session::{DocumentHandle, DocumentId};
 
 use crate::projection::{PreparedProjection, ProjectionDependencyImpact, ProjectionUpdateStats};
 

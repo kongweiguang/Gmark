@@ -14,15 +14,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, MutexGuard};
 
 use anyhow::{Context as _, Result};
-use gmark_application::DocumentService;
+use gmark_session::{
+    DocumentController, DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
+    DocumentService, DocumentSession, DocumentStore, DocumentViewInstanceId, ExternalConflictReason,
+    FileIdentity, ResidentDocument,
+};
 use gmark_document::{
     DocumentBackendKind, DocumentFormat, DocumentProfile, FormatId, LineEnding, LoadingPolicy,
     OpenPolicyResolver, TextEncoding,
-};
-use gmark_document_runtime::{
-    DocumentController, DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
-    DocumentSession, DocumentStore, DocumentViewInstanceId, ExternalConflictReason, FileIdentity,
-    ResidentDocument,
 };
 use gmark_paged_document::{
     ExternalChange, FileSource, LineIndex, OpenProbe, OpenStrategy, PagedDocumentError,

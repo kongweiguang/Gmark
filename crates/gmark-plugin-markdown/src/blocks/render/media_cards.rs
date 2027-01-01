@@ -293,7 +293,7 @@ impl Block {
                         })
                         .on_click(move |_event, _window, cx| {
                             cx.stop_propagation();
-                            let _ = gmark_infrastructure::resource_io::reveal_local_resource(&path);
+                            let _ = gmark_session::io::resource_io::reveal_local_resource(&path);
                         })
                         .child(
                             svg()
@@ -498,7 +498,7 @@ impl Block {
     ) {
         match source {
             ImageResolvedSource::Local(path) => {
-                let _ = gmark_infrastructure::resource_io::open_local_resource(path);
+                let _ = gmark_session::io::resource_io::open_local_resource(path);
             }
             ImageResolvedSource::Remote(uri) => {
                 cx.emit(BlockEvent::RequestOpenLink {

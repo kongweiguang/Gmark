@@ -9,51 +9,22 @@ use std::path::PathBuf;
 
 use gmark_document::{LoadingLimits, SourceFormatSnapshot, TextEncoding};
 #[cfg(test)]
-use gmark_document_runtime::DocumentHandle;
-use gmark_document_runtime::{DocumentId, DocumentLease, DocumentRegistryKey, RegistryOpen};
-#[cfg(test)]
 use gmark_paged_document::OpenProbe;
-
-use gmark_application::SharedResidentOpen as AppSharedResidentOpen;
 #[cfg(test)]
-use gmark_application::{
-    SaveAsTargetReservation as AppSaveAsTargetReservation,
+use gmark_session::{
+    DocumentHandle, SaveAsTargetReservation as AppSaveAsTargetReservation,
     SharedDocumentHostOpen as AppSharedDocumentHostOpen,
     SharedExistingOpen as AppSharedExistingOpen, SharedSaveAsTarget as AppSharedSaveAsTarget,
 };
+use gmark_session::{
+    DocumentId, DocumentLease, DocumentRegistryKey, RegistryOpen,
+    SharedResidentOpen as AppSharedResidentOpen,
+};
 
-fn to_root_encoding(
-    encoding: gmark_application::DocumentEncoding,
-) -> crate::document_io::DocumentEncoding {
-    match encoding {
-        gmark_application::DocumentEncoding::Utf8 => crate::document_io::DocumentEncoding::Utf8,
-        gmark_application::DocumentEncoding::Legacy(label) => {
-            crate::document_io::DocumentEncoding::Legacy(label)
-        }
-    }
-}
-
-#[cfg(test)]
-fn to_app_opened(opened: crate::document_io::OpenedMarkdown) -> gmark_application::OpenedMarkdown {
-    let encoding = match opened.encoding {
-        crate::document_io::DocumentEncoding::Utf8 => gmark_application::DocumentEncoding::Utf8,
-        crate::document_io::DocumentEncoding::Legacy(label) => {
-            gmark_application::DocumentEncoding::Legacy(label)
-        }
-    };
-    gmark_application::OpenedMarkdown {
-        text: opened.text,
-        encoding,
-        text_encoding: opened.text_encoding,
-        file_identity: opened.file_identity,
-        loading_limits: opened.loading_limits,
-    }
-}
-
-/// 过渡包装，兼容根包 `crate::document_io::OpenedMarkdown` 与 `gmark_application::ResidentMarkdownSource`。
+/// 过渡包装，保持根包既有 `ResidentMarkdownSource` 方法签名。
 #[derive(Debug)]
 pub(crate) struct ResidentMarkdownSource {
-    pub(super) inner: gmark_application::ResidentMarkdownSource,
+    pub(super) inner: gmark_session::ResidentMarkdownSource,
 }
 
 impl ResidentMarkdownSource {
@@ -65,7 +36,7 @@ impl ResidentMarkdownSource {
         loading_limits: LoadingLimits,
     ) -> Self {
         Self {
-            inner: gmark_application::ResidentMarkdownSource::from_text(
+            inner: gmark_session::ResidentMarkdownSource::from_text(
                 text,
                 path,
                 encoding,
@@ -77,10 +48,7 @@ impl ResidentMarkdownSource {
     #[cfg(test)]
     pub(crate) fn from_opened(path: &Path, opened: crate::document_io::OpenedMarkdown) -> Self {
         Self {
-            inner: gmark_application::ResidentMarkdownSource::from_opened(
-                path,
-                to_app_opened(opened),
-            ),
+            inner: gmark_session::ResidentMarkdownSource::from_opened(path, opened),
         }
     }
 
@@ -89,8 +57,8 @@ impl ResidentMarkdownSource {
         text: impl AsRef<str>,
         path: Option<PathBuf>,
         source_format: SourceFormatSnapshot,
-    ) -> Result<Self, gmark_application::DocumentServiceError> {
-        gmark_application::ResidentMarkdownSource::from_recovered(text, path, source_format)
+    ) -> Result<Self, gmark_session::DocumentServiceError> {
+        gmark_session::ResidentMarkdownSource::from_recovered(text, path, source_format)
             .map(|inner| Self { inner })
     }
 
@@ -101,8 +69,8 @@ impl ResidentMarkdownSource {
         source_format: SourceFormatSnapshot,
         encoding: TextEncoding,
         identity: Option<gmark_paged_document::FileIdentity>,
-    ) -> Result<Self, gmark_application::DocumentServiceError> {
-        gmark_application::ResidentMarkdownSource::from_recovered_with_encoding(
+    ) -> Result<Self, gmark_session::DocumentServiceError> {
+        gmark_session::ResidentMarkdownSource::from_recovered_with_encoding(
             text,
             path,
             source_format,
@@ -130,7 +98,7 @@ impl SharedResidentOpen {
             lease: open.lease,
             open: open.open,
             document_id: open.document_id,
-            encoding: to_root_encoding(open.encoding),
+            encoding: open.encoding,
             text_encoding: open.text_encoding,
             loading_limits: open.loading_limits,
             key: open.key,
@@ -183,7 +151,7 @@ impl SharedDocumentHostOpen {
             open: open.open,
             probe: open.probe,
             document_id: open.document_id,
-            encoding: to_root_encoding(open.encoding),
+            encoding: open.encoding,
             text_encoding: open.text_encoding,
             loading_limits: open.loading_limits,
             key: open.key,
@@ -237,7 +205,7 @@ impl SharedSaveAsTarget {
 
     pub(crate) fn into_existing_open(
         self,
-    ) -> Result<SharedExistingOpen, gmark_application::DocumentServiceError> {
+    ) -> Result<SharedExistingOpen, gmark_session::DocumentServiceError> {
         match self.inner.into_existing_open()? {
             AppSharedExistingOpen::Resident(open) => Ok(SharedExistingOpen::Resident(
                 SharedResidentOpen::from_app(open),
@@ -266,7 +234,7 @@ pub(crate) enum SharedExistingOpen {
 #[cfg(test)]
 #[derive(Debug)]
 pub(crate) enum SaveAsTargetReservation {
-    Reserved(gmark_application::DocumentSaveAsReservation),
+    Reserved(gmark_session::DocumentSaveAsReservation),
     Occupied(SharedSaveAsTarget),
 }
 

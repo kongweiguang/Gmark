@@ -15,7 +15,7 @@ use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentRevision, FormatId,
     SourceSelection, TextEncoding,
 };
-use gmark_document_runtime::{DocumentHandle, DocumentId};
+use gmark_session::{DocumentHandle, DocumentId};
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
 use gpui::{AnyView, App, FocusHandle, SharedString, Window};
 

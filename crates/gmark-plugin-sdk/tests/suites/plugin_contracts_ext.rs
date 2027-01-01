@@ -8,19 +8,20 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry};
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::{
     DocumentCapabilities, DocumentViewId, FormatDescriptor, FormatId, FormatRegistry,
     SourceAffinity, SourceAnchor, SourceSelection,
 };
-use gmark_document_runtime::{DocumentHandle, DocumentId, DocumentLease};
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandContribution, CommandDispatchResult, CommandId, DetachGuard,
     DetachedPaneState, DiscardOutcome, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory,
     OutlineContribution, PaneItemHandle, PaneItemId, PluginContributionError,
     PluginContributionRegistry, PluginFactoryRegistry, PluginFactoryRegistryError, PluginId,
     PreparedSave, SaveMode, SourceLanguage, StatusBarContribution, UntitledTarget,
+};
+use gmark_session::{
+    DocumentHandle, DocumentId, DocumentLease, DocumentPluginDescriptor, DocumentPluginRegistry,
 };
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
 use gpui::{

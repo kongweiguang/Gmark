@@ -9,13 +9,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
-use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService};
+use gmark_session::{
+    DocumentHandle, DocumentId, DocumentLease, DocumentPluginDescriptor, DocumentPluginRegistry,
+    DocumentService,
+};
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentViewId, FormatId,
     FormatRegistry, LoadingPolicy, SourceSelection, TextEncoding,
 };
-use gmark_document_runtime::{DocumentHandle, DocumentId, DocumentLease};
 use gmark_paged_document::OpenProbe;
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandContribution, CommandDispatchResult, CommandId, DetachGuard,

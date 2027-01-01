@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use anyhow::{Result, bail};
-use gmark_application::{DocumentPluginDescriptor, OpenedPdfRoute};
+use gmark_session::{DocumentPluginDescriptor, OpenedPdfRoute};
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::{DocumentCapabilities, DocumentViewId, FormatId, FormatRegistry};
 use gmark_plugin_sdk::{

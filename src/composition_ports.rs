@@ -11,13 +11,13 @@ use std::sync::{
 };
 
 use anyhow::Result;
-use gmark_application::{
-    DocumentEncoding, DocumentProbePort, DocumentReaderPort, OpenEntryPoint, OpenRouteOutcome,
-    OpenRouter, OpenedMarkdown, is_known_unsupported_binary_extension,
-};
 use gmark_document::{FormatRegistry, LoadingLimits, LoadingPolicy, StorageClass};
-use gmark_infrastructure::document_io::LocalDocumentIo;
 use gmark_paged_document::OpenProbe;
+use gmark_session::io::document_io::LocalDocumentIo;
+use gmark_session::{
+    DocumentProbePort, DocumentReaderPort, OpenEntryPoint, OpenRouteOutcome, OpenRouter,
+    OpenedMarkdown, is_known_unsupported_binary_extension,
+};
 use gmark_workbench::chrome::{
     CommandPaletteView, MenuBarView, QuickOpenCandidate, QuickOpenView, ShellActionCallback,
     ShellChromeAction, StandardChromeSlot, TitleBarConfig, UpdatePanelView, WorkbenchChromeSlot,
@@ -58,7 +58,7 @@ impl DocumentProbePort for CompositionProbePort {
     }
 }
 
-/// 将 `gmark_infrastructure::document_io::LocalDocumentIo` 适配为 `DocumentReaderPort`。
+/// 将 `gmark_session::io::document_io::LocalDocumentIo` 适配为 `DocumentReaderPort`。
 pub(super) struct CompositionReaderPort;
 
 impl DocumentReaderPort for CompositionReaderPort {
@@ -68,19 +68,7 @@ impl DocumentReaderPort for CompositionReaderPort {
         probe: &OpenProbe,
         limits: LoadingLimits,
     ) -> Result<OpenedMarkdown> {
-        let opened = LocalDocumentIo.read_resident_from_probe(path, probe, limits)?;
-        Ok(OpenedMarkdown {
-            text: opened.text,
-            encoding: match opened.encoding {
-                gmark_infrastructure::document_io::DocumentEncoding::Utf8 => DocumentEncoding::Utf8,
-                gmark_infrastructure::document_io::DocumentEncoding::Legacy(label) => {
-                    DocumentEncoding::Legacy(label)
-                }
-            },
-            text_encoding: opened.text_encoding,
-            file_identity: opened.file_identity,
-            loading_limits: opened.loading_limits,
-        })
+        LocalDocumentIo.read_resident_from_probe(path, probe, limits)
     }
 
     fn check_file_readable(&self, path: &Path) -> Result<()> {
@@ -604,7 +592,7 @@ pub(super) fn open_local_resource_with_notice(
     path: &Path,
     cx: &mut App,
 ) {
-    if let Err(error) = gmark_infrastructure::resource_io::open_local_resource(path) {
+    if let Err(error) = gmark_session::io::resource_io::open_local_resource(path) {
         let _ = workbench.update(cx, |wb, cx| {
             let chinese = cx
                 .try_global::<crate::i18n::I18nManager>()

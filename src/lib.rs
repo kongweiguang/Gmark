@@ -4,7 +4,7 @@
 //! Gmark - a block-based Markdown and multi-format desktop workbench built with GPUI.
 //!
 //! This root crate is the thin desktop composition root wiring Layers 1–5
-//! (`gmark-document-*`, `gmark-application`, `gmark-infrastructure`, `gmark-ui`,
+//! (`gmark-document`, `gmark-paged-document`, `gmark-session`, `gmark-ui`,
 //! `gmark-workbench`, and the built-in `gmark-plugin-*` crates) with
 //! platform bridges and update binaries.
 
@@ -17,8 +17,8 @@ mod platform;
 pub(crate) use app::bootstrap::cli;
 pub(crate) use app::diagnostics::crash_report;
 pub(crate) use app::{app_menu, preferences, updater};
-pub(crate) use gmark_application::perf;
-pub(crate) use gmark_infrastructure::{document_io, recovery};
+pub(crate) use gmark_session::io::document_io;
+pub(crate) use gmark_session::{perf, recovery};
 pub(crate) use gmark_ui::{actions, i18n, theme};
 pub(crate) use platform::accessibility;
 #[cfg(any(target_os = "windows", unix))]

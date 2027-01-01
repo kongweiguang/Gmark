@@ -11,9 +11,9 @@ use crate::common;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry};
 use gmark_config::{EditorSettingsState, FormatDefaultModes, NewFileFormatPreference};
 use gmark_document::{DocumentCapabilities, DocumentViewId, FormatId};
+use gmark_session::{DocumentPluginDescriptor, DocumentPluginRegistry};
 use gmark_ui::actions::NewTab;
 use gmark_workbench::{
     AnyPaneItem, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory, GlobalEditorSettings,

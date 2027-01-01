@@ -8,10 +8,9 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 
-use gmark_application::OpenEntryPoint;
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::{DocumentViewId, FormatId, TextEncoding};
-use gmark_document_runtime::DocumentId;
+use gmark_session::{DocumentId, OpenEntryPoint};
 use gmark_source_tools::SourceLanguage;
 use gpui::SharedString;
 use uuid::Uuid;

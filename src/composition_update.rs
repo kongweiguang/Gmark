@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock, RwLock};
 
-use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter, UnsupportedReason};
+use gmark_session::{OpenEntryPoint, OpenRouteOutcome, OpenRouter, UnsupportedReason};
 use gmark_config::{OPEN_FAILURE_PLUGIN_ID, WorkspaceSessionPaneViewState};
 use gmark_document::{DocumentViewId, FormatId, LoadingPolicy};
 use gmark_plugin_media::{

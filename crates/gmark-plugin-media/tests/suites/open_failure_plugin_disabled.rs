@@ -10,7 +10,7 @@ use crate::common;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::FormatId;
 use gmark_plugin_media::{
@@ -203,7 +203,7 @@ fn open_failure_view_state_decodes_both_media_and_open_failure_envelopes() {
 
 #[test]
 fn request_for_route_builds_canonical_plugin_disabled_payload() {
-    use gmark_application::{OpenRouteOutcome, UnsupportedReason};
+    use gmark_session::{OpenRouteOutcome, UnsupportedReason};
     use gmark_plugin_media::MediaRouteRequest;
 
     let outcome = OpenRouteOutcome::Unsupported {

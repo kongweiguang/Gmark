@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use gmark_document_runtime::{DocumentId, FileIdentity};
+use gmark_session::{DocumentId, FileIdentity};
 use gmark_plugin_sdk::{DocumentCommand, OverlayMenuEntry, OverlayRequest};
 use gpui::{EntityId, SharedString};
 

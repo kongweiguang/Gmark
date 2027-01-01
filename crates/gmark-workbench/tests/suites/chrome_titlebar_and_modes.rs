@@ -16,12 +16,12 @@ use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, TextEncoding,
 };
-use gmark_document_runtime::DocumentId;
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, OutlineContribution, PaneItemHandle, PaneItemId, PanePersistencePolicy,
     PreparedSave, SaveMode, StatusBarContribution,
 };
+use gmark_session::DocumentId;
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
 use gmark_ui::i18n::I18nManager;
 use gmark_workbench::{

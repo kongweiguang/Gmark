@@ -13,7 +13,7 @@ use crate::shared_doc::{
 };
 use crate::window::{BoundedLineWindow, SOURCE_LIST_WINDOW_ROWS, source_list_origin_for_target};
 use gmark_document::DocumentRevision;
-use gmark_document_runtime::{
+use gmark_session::{
     ControllerError, DocumentId, ExternalConflictReason, ExternalSyncResolution,
 };
 use gmark_paged_document::ExternalChange;
@@ -264,7 +264,7 @@ impl SourceSurfaceView {
                 .spawn(async move {
                     let bytes = backup.read_all().ok()?;
                     let source = String::from_utf8(bytes).ok()?;
-                    match gmark_document_runtime::ResidentRecoveryJournal::create_formatted(
+                    match gmark_session::ResidentRecoveryJournal::create_formatted(
                         &recovery_dir,
                         file_path,
                         source,

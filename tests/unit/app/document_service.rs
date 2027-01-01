@@ -19,7 +19,7 @@ use gmark_document::{
     DocumentBackendKind, DocumentRevision, DocumentViewInstanceId, LoadingPolicy, SourceDocument,
     SourceEdit, SourceSelection, TextEncoding, Transaction,
 };
-use gmark_document_runtime::{
+use gmark_session::{
     DocumentCommand, DocumentEvent, DocumentId, RegistryOpen, SaveFailureCode,
 };
 use gmark_paged_document::{FileSource, OpenStrategy, prepare_utf8_source};

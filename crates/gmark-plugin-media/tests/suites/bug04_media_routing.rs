@@ -12,7 +12,7 @@ use crate::common;
 use std::sync::Arc;
 
 use anyhow::Result;
-use gmark_application::{
+use gmark_session::{
     DocumentPluginDescriptor, DocumentPluginRegistry, OpenEntryPoint, OpenRouteOutcome,
 };
 use gmark_config::{AppDirs, WorkspaceSession, WorkspaceSessionStore};

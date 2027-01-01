@@ -9,8 +9,8 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use gmark_application::DocumentService;
 use gmark_document::{FormatId, LoadingPolicy};
+use gmark_session::DocumentService;
 use gpui::SharedString;
 use thiserror::Error;
 

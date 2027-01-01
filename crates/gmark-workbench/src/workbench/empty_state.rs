@@ -11,8 +11,8 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
-use gmark_application::DocumentPluginRegistry;
 use gmark_document::FormatId;
+use gmark_session::DocumentPluginRegistry;
 use gmark_ui::{
     actions::{
         NewTab, OpenFile, OpenFolder, ReopenClosedTab, ShortcutCommand,

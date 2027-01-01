@@ -12,14 +12,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
-use gmark_application::{
-    BoundedFileProbePort, DocumentEncoding, DocumentPluginDescriptor, DocumentPluginRegistry,
-    DocumentProbePort, DocumentService, OpenEntryPoint, OpenRouteOutcome, OpenedHostRoute,
-    OpenedMarkdown, UnsupportedReason,
-};
 use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, FormatRegistry,
     LoadingPolicy, OpenPolicyResolver, TextEncoding,
+};
+use gmark_session::{
+    BoundedFileProbePort, DocumentEncoding, DocumentPluginDescriptor, DocumentPluginRegistry,
+    DocumentProbePort, DocumentService, OpenedHostRoute, OpenedMarkdown, OpenEntryPoint,
+    OpenRouteOutcome, UnsupportedReason,
 };
 use gmark_ui::i18n::I18nStrings;
 use gmark_workbench::{

@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gmark_document::DocumentRevision;
-use gmark_document_runtime::{DocumentId, FileIdentity, ThreeWayMergeOutcome, merge_three_way};
 use gmark_plugin_sdk::PaneItemId;
+use gmark_session::{DocumentId, FileIdentity, ThreeWayMergeOutcome, merge_three_way};
 use uuid::Uuid;
 
 use super::review::DiffScenario;

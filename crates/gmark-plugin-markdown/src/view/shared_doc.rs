@@ -14,7 +14,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
-use gmark_application::DocumentService;
+use gmark_session::{
+    DocumentController, DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
+    DocumentSaveSnapshot, DocumentService, DocumentSession, DocumentStore, DocumentViewInstanceId,
+    ExternalConflictReason, FileIdentity, ResidentDocument, WeakDocumentHandle,
+    recovery::RecoveryJournal,
+};
 use gmark_document::{
     DocumentBackendKind, DocumentFormat, DocumentProfile, DocumentRevision,
     DocumentSnapshot as CoreDocumentSnapshot, DocumentViewId, LineEnding, LoadingPolicy,
@@ -22,12 +27,6 @@ use gmark_document::{
     ResidentSnapshot as ResidentDocumentSnapshot, SourceDocument, SourceSelection, TextEncoding,
     Transaction,
 };
-use gmark_document_runtime::{
-    DocumentController, DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
-    DocumentSaveSnapshot, DocumentSession, DocumentStore, DocumentViewInstanceId,
-    ExternalConflictReason, FileIdentity, ResidentDocument, WeakDocumentHandle,
-};
-use gmark_infrastructure::recovery::RecoveryJournal;
 use gmark_paged_document::{
     FileSource, OpenProbe, OpenStrategy, ProbeOptions, prepare_utf8_source, probe_file,
 };

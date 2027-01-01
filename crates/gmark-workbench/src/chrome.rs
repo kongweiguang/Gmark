@@ -108,7 +108,7 @@ pub use update_panel::{
 /// 状态栏冲突入口的只读快照；渲染时绑定原文档，不随点击瞬间焦点漂移。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictIndicator {
-    pub document_id: gmark_document_runtime::DocumentId,
+    pub document_id: gmark_session::DocumentId,
     pub item_id: Option<crate::contracts::PaneItemId>,
     pub pane_id: Option<PaneId>,
     pub tab_id: Option<TabId>,

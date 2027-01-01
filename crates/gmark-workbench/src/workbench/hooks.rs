@@ -14,7 +14,7 @@ use std::sync::{
 
 use gmark_config::WorkspaceSession;
 use gmark_document::{DocumentCapabilities, DocumentRevision, FormatId, TextEncoding};
-use gmark_document_runtime::DocumentId;
+use gmark_session::DocumentId;
 use gmark_ui::text::TextInput;
 use gpui::{App, Bounds, Context, Entity, FocusHandle, Pixels, ScrollHandle, SharedString, Window};
 

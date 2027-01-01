@@ -12,15 +12,13 @@ license = "GPL-3.0-or-later"
 [workspace]
 members = [
     ".",
-    "crates/gmark-application",
+    "crates/gmark-session",
     "crates/gmark-document",
-    "crates/gmark-document-runtime",
     "crates/gmark-config",
     "crates/gmark-export",
     "crates/gmark-file-platform",
     "crates/gmark-fuzz-support",
     "crates/gmark-i18n",
-    "crates/gmark-infrastructure",
     "crates/gmark-markdown",
     "crates/gmark-math-edit",
     "crates/gmark-paged-document",
@@ -249,13 +247,11 @@ code-highlight-extra = [
 [dependencies]
 anyhow.workspace = true
 tempfile.workspace = true
-gmark-application = { path = "crates/gmark-application" }
+gmark-session = { path = "crates/gmark-session" }
 gmark-document = { path = "crates/gmark-document" }
-gmark-document-runtime = { path = "crates/gmark-document-runtime" }
 gmark-config = { path = "crates/gmark-config" }
 gmark-export = { path = "crates/gmark-export", default-features = false }
 gmark-file-platform = { path = "crates/gmark-file-platform" }
-gmark-infrastructure = { path = "crates/gmark-infrastructure" }
 gmark-markdown = { path = "crates/gmark-markdown", default-features = false }
 gmark-paged-document = { path = "crates/gmark-paged-document" }
 gmark-plugin-markdown = { path = "crates/gmark-plugin-markdown", default-features = false }

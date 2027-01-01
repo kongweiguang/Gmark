@@ -5,9 +5,8 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::{OpenEntryPoint, load_resident_recovery_documents};
 use gmark_document::{FormatId, LineEnding};
-use gmark_document_runtime::load_resident_recovery_documents;
 use gmark_plugin_markdown::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
     MarkdownViewConfig, SharedMarkdownDocument, SharedMarkdownViewState, SharedRenderAssetManager,

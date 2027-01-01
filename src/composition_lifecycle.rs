@@ -12,7 +12,7 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use gmark_application::{
+use gmark_session::{
     AUTO_SAVE_IDLE_DELAY, AutoSaveEligibility, AutoSaveScheduleInput, AutoSaveTriggerInput,
     OpenEntryPoint, OpenRouter,
 };

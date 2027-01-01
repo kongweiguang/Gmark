@@ -260,7 +260,7 @@ pub struct Block {
     pub ime_unmanaged_input_commands: std::collections::VecDeque<super::state::BlockImeInteraction>,
     /// One terminal maps queued BlockText pointer offsets from their baseline into committed text.
     pub ime_interaction_rebase: Option<ime_interaction::BlockImeInteractionRebase>,
-    pub spelling_diagnostics: Arc<[gmark_application::SpellingDiagnostic]>,
+    pub spelling_diagnostics: Arc<[gmark_session::SpellingDiagnostic]>,
     pub last_layout: Option<Arc<Vec<WrappedLine>>>,
     pub last_bounds: Option<Bounds<Pixels>>,
     /// 静态虚拟切片（代码硬行窗口）当前可见部分的绘制边界；仅服务阅读锚点定位，

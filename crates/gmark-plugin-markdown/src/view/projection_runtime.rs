@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gmark_document::{DocumentMutationMap, ResidentSnapshot, Revision, SourceAffinity, SourceAnchor};
-use gmark_document_runtime::DocumentId;
+use gmark_session::DocumentId;
 use gpui::{App, AppContext as _, Context, Entity, EntityId, Task};
 
 use crate::blocks::{Block, BlockKind, BlockRecord};

@@ -9,19 +9,19 @@ use std::sync::{
 };
 
 use anyhow::Result;
-use gmark_application::{
-    DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService, ResidentMarkdownSource,
-};
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentRevision, FormatId,
     SourceAffinity, SourceAnchor, SourceSelection, TextEncoding,
 };
-use gmark_document_runtime::{DocumentHandle, DocumentId, DocumentLease};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome, DocumentCommand,
     DocumentOpenRequest, DocumentPluginFactory, OutlineContribution, PaneItemHandle, PaneItemId,
     PluginFactoryRegistry, PreparedSave, SaveMode, StatusBarContribution,
+};
+use gmark_session::{
+    DocumentHandle, DocumentId, DocumentLease, DocumentPluginDescriptor, DocumentPluginRegistry,
+    DocumentService, ResidentMarkdownSource,
 };
 use gmark_ui::accessibility::{
     AccessibilityMode, PaneAccessibilityAction, PaneAccessibilitySnapshot,

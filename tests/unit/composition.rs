@@ -111,7 +111,7 @@ fn desktop_composition_opens_and_reuses_cross_doc_markdown_link_with_anchor(
                     DocumentOpenRequest::for_path(
                         FormatId::MARKDOWN,
                         index_md.clone(),
-                        gmark_application::OpenEntryPoint::WorkspaceTree,
+                        gmark_session::OpenEntryPoint::WorkspaceTree,
                     ),
                     None,
                     window,

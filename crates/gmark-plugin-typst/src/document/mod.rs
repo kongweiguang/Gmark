@@ -23,7 +23,7 @@ use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, ExportTargetSet, FormatId,
 };
-use gmark_document_runtime::DocumentLease;
+use gmark_session::DocumentLease;
 use gmark_plugin_sdk::{
     DocumentCommand, ExportPayload, OverlayMenuEntry, PaneItemId, SPLIT_VIEW_DEFAULT_RATIO,
     SplitViewHost,

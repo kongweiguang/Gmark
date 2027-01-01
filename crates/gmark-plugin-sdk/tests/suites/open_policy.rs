@@ -4,8 +4,8 @@
 
 use std::collections::BTreeSet;
 
-use gmark_application::OpenPolicySnapshot;
 use gmark_plugin_sdk::OpenPolicyGlobal;
+use gmark_session::OpenPolicySnapshot;
 
 #[test]
 fn open_policy_global_rejects_stale_revisions() {

@@ -12,9 +12,9 @@ mod recovery_and_picker;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, atomic::Ordering};
 
-use gmark_application::OpenPolicySnapshot;
 use gmark_document::FormatId;
 use gmark_plugin_sdk::{DocumentCommand, OpenPolicyGlobal, PaneItemHandle, UntitledTarget};
+use gmark_session::OpenPolicySnapshot;
 use gmark_workbench::{
     NoticeLevel, PaneSplitDirection, PaneTabEntry, PaneTree, SaveAsPromptRequest, TabId,
     TransientOverlayState, Workbench,

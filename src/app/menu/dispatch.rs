@@ -6,8 +6,7 @@ use super::*;
 
 use std::time::Duration;
 
-use gmark_application::OpenEntryPoint;
-use gmark_document_runtime::DocumentId;
+use gmark_session::{DocumentId, OpenEntryPoint};
 use gmark_workbench::{
     CloseRequestOutcome, CommandDispatchResult, DocumentCommand, DocumentOpenRequest,
     ModalDialogState, NoticeLevel, workspace::WorkspacePathOpen,

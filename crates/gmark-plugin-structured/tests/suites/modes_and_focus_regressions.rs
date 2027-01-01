@@ -9,7 +9,7 @@
 #[allow(dead_code)]
 use crate::common;
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_document::{DocumentMode, FormatId};
 use gmark_plugin_structured::{StructuredOpenOptions, StructuredPluginFactory, StructuredViewMode};
 use gmark_ui::i18n::I18nManager;

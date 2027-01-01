@@ -6,7 +6,7 @@ use crate::common;
 
 use std::sync::{Arc, Mutex};
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, PaneItemEvent, PaneItemEventSink,

@@ -6,11 +6,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gmark_application::OpenEntryPoint;
 use gmark_config::{AppPreferences, VisualAccessibilityPreferences};
 use gmark_document::{FormatId, LoadingPolicy, SourceAffinity, SourceSelection};
-use gmark_document_runtime::{DocumentViewInstanceId, load_resident_recovery_documents};
 use gmark_plugin_source::SharedSourceDocument;
+use gmark_session::{DocumentViewInstanceId, OpenEntryPoint, load_resident_recovery_documents};
 use gmark_ui::{theme::ThemeManager, visual_preferences::VisualPreferencesManager};
 use gmark_workbench::chrome::{LanguageControl, effective_language_control};
 use gmark_workbench::{
@@ -76,7 +75,7 @@ fn open_isolated_real_workbench(
 
 /// 经临时 `SharedSourceDocument` 向共享文档注入文本，避免依赖插件视图私有编辑入口。
 fn replace_doc_text(
-    handle: &gmark_document_runtime::DocumentHandle,
+    handle: &gmark_session::DocumentHandle,
     range: std::ops::Range<u64>,
     text: &str,
 ) {
@@ -91,7 +90,7 @@ fn replace_doc_text(
 }
 
 /// 经临时 `SharedSourceDocument` 执行 Undo 并返回是否实际撤销了一步。
-fn undo_doc(handle: &gmark_document_runtime::DocumentHandle) -> bool {
+fn undo_doc(handle: &gmark_session::DocumentHandle) -> bool {
     let doc = SharedSourceDocument::from_handle(
         handle.clone(),
         handle.lease(),
@@ -105,8 +104,8 @@ fn undo_doc(handle: &gmark_document_runtime::DocumentHandle) -> bool {
 /// 轮询等待后台恢复日志落盘满足指定条件，避免固定 sleep 造成脆弱测试。
 fn wait_for_recovery_doc(
     recovery_dir: &PathBuf,
-    predicate: impl Fn(&gmark_document_runtime::RecoveredResidentDocument) -> bool,
-) -> gmark_document_runtime::RecoveredResidentDocument {
+    predicate: impl Fn(&gmark_session::RecoveredResidentDocument) -> bool,
+) -> gmark_session::RecoveredResidentDocument {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
         if let Ok(docs) = load_resident_recovery_documents(recovery_dir)
@@ -409,7 +408,7 @@ async fn real_recovery_round_trips_rebound_format_and_source_language(cx: &mut T
     assert_eq!(doc.format_id.as_deref(), Some("plain_text"));
     assert_eq!(doc.source_language.as_deref(), Some("rust"));
 
-    let loaded = gmark_infrastructure::recovery::load_recovery_documents(&recovery_dir)
+    let loaded = gmark_session::recovery::load_recovery_documents(&recovery_dir)
         .expect("load recovery docs");
     let recovered = loaded
         .into_iter()
@@ -576,7 +575,7 @@ async fn real_plugins_rust_to_plain_text_save_as_txt_and_recovery_replay(cx: &mu
     });
     assert_eq!(doc.source_language.as_deref(), Some("text"));
 
-    let loaded = gmark_infrastructure::recovery::load_recovery_documents(&recovery_dir)
+    let loaded = gmark_session::recovery::load_recovery_documents(&recovery_dir)
         .expect("load recovery docs");
     let recovered = loaded
         .into_iter()

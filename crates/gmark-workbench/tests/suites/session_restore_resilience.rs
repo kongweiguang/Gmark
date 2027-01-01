@@ -14,7 +14,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, OpenEntryPoint};
 use gmark_config::{
     WorkspaceSession, WorkspaceSessionDocumentRef, WorkspaceSessionPane, WorkspaceSessionPaneId,
     WorkspaceSessionPaneNode, WorkspaceSessionPaneViewState, WorkspaceSessionSplitAxis,
@@ -24,6 +23,7 @@ use gmark_document::{
     DocumentCapabilities, DocumentViewId, FormatDescriptor, FormatId, FormatRegistry, StorageClass,
     ViewDescriptor,
 };
+use gmark_session::{DocumentPluginDescriptor, DocumentPluginRegistry, OpenEntryPoint};
 use gmark_workbench::{
     AnyPaneItem, DocumentOpenRequest, DocumentPluginFactory, PaneItemId, PluginFactoryRegistry,
     TabId, restore_pane_tree_session,
@@ -56,7 +56,7 @@ impl gmark_workbench::PaneItemHandle for CapturedStateItem {
     fn file_path(&self, cx: &App) -> Option<PathBuf> {
         self.inner.file_path(cx)
     }
-    fn shared_document_id(&self, cx: &App) -> Option<gmark_document_runtime::DocumentId> {
+    fn shared_document_id(&self, cx: &App) -> Option<gmark_session::DocumentId> {
         self.inner.shared_document_id(cx)
     }
     fn title(&self, cx: &App) -> gpui::SharedString {
@@ -469,7 +469,7 @@ fn missing_open_failure_factory_skips_bad_tab_and_repairs_active_tab(cx: &mut Te
 
 #[gpui::test]
 fn reopen_via_router_replaces_stale_open_failure_tab_in_place(cx: &mut TestAppContext) {
-    use gmark_application::{OpenRouteOutcome, OpenedPdfRoute};
+    use gmark_session::{OpenRouteOutcome, OpenedPdfRoute};
     use gmark_document::{DocumentBackendKind, LoadingPolicy, OpenPlan, OpenReason};
     use gmark_workbench::{
         Workbench,

@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::Duration;
 
-use gmark_document_runtime::DocumentEvent;
+use gmark_session::DocumentEvent;
 use gpui::{Context, Task};
 
 use super::{SvgPreviewView, SvgSourceBacking};
@@ -317,7 +317,7 @@ impl SvgPreviewView {
 
     fn poll_shared_controller_events(
         &mut self,
-        document_id: gmark_document_runtime::DocumentId,
+        document_id: gmark_session::DocumentId,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(subscription) = self.controller_events.as_mut() else {

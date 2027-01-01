@@ -1,11 +1,11 @@
 // @author kongweiguang
 
-//! GPUI global read mirror of `gmark_application::OpenPolicySnapshot`.
+//! GPUI global read mirror of `gmark_session::OpenPolicySnapshot`.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, RwLock};
 
-use gmark_application::OpenPolicySnapshot;
+use gmark_session::OpenPolicySnapshot;
 use gpui::Global;
 
 /// Global GPUI carrier exposing the active plugin enable/disable and open-mode policy snapshot.

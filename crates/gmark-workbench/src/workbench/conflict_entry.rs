@@ -11,9 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gmark_application::workflows::{CloseTargetScope, CloseWorkflowStep, ExternalConflictDecision};
 use gmark_document::DocumentRevision;
-use gmark_document_runtime::{DocumentId, FileIdentity};
+use gmark_session::{
+    DocumentId, FileIdentity,
+    workflows::{CloseTargetScope, CloseWorkflowStep, ExternalConflictDecision},
+};
 use gpui::{App, AppContext as _, Context, SharedString, Window};
 
 use crate::contracts::{

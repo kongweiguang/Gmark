@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use gmark_config::{VisualAccessibilityPreferences, WorkspaceSessionPaneViewState};
 use gmark_document::{DocumentCapabilities, DocumentRevision, FormatId, TextEncoding};
-use gmark_document_runtime::DocumentId;
+use gmark_session::DocumentId;
 use gmark_ui::{
     accessibility::{AccessibilityMode, PaneAccessibilityAction, PaneAccessibilitySnapshot},
     theme::ThemeManager,

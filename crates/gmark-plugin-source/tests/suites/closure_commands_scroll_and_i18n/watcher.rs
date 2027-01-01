@@ -168,7 +168,7 @@ fn watcher_source_auto_merge_keeps_recovery_and_undo_does_not_remerge(cx: &mut T
             )),
         "watcher auto-merge must not open legacy conflict modal"
     );
-    let recovered = gmark_document_runtime::load_resident_recovery_documents(&recovery_dir)
+    let recovered = gmark_session::load_resident_recovery_documents(&recovery_dir)
         .expect("scan recovery");
     assert!(
         recovered
@@ -229,7 +229,7 @@ fn watcher_source_auto_merge_keeps_recovery_and_undo_does_not_remerge(cx: &mut T
             .flush_and_confirm(Duration::from_secs(2))
             .expect("flush resolved recovery");
     });
-    let recovered = gmark_document_runtime::load_resident_recovery_documents(&recovery_dir)
+    let recovered = gmark_session::load_resident_recovery_documents(&recovery_dir)
         .expect("scan resolved recovery");
     assert!(
         recovered.is_empty(),
@@ -334,7 +334,7 @@ fn watcher_source_conflict_is_silent_and_preserves_recovery(cx: &mut TestAppCont
             .flush_and_confirm(Duration::from_secs(2))
             .expect("flush conflict recovery");
     });
-    let recovered = gmark_document_runtime::load_resident_recovery_documents(&recovery_dir)
+    let recovered = gmark_session::load_resident_recovery_documents(&recovery_dir)
         .expect("scan recovery");
     assert!(recovered.iter().any(|doc| doc.source.contains("LOCAL")));
 
@@ -365,7 +365,7 @@ fn watcher_source_conflict_is_silent_and_preserves_recovery(cx: &mut TestAppCont
             .flush_and_confirm(Duration::from_secs(2))
             .expect("flush recovery after resolution");
     });
-    let recovered = gmark_document_runtime::load_resident_recovery_documents(&recovery_dir)
+    let recovered = gmark_session::load_resident_recovery_documents(&recovery_dir)
         .expect("scan recovery after resolution");
     assert!(recovered.iter().any(|doc| doc.source.contains("LOCAL")));
 }

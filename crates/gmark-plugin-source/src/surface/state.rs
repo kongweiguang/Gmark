@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use gmark_document::{DocumentBackendKind, DocumentCapabilities, FormatId, TextEncoding};
-use gmark_document_runtime::DocumentId;
+use gmark_session::DocumentId;
 use gmark_paged_document::SearchMatch;
 use gmark_plugin_sdk::{DetachGuard, DocumentCommand, DocumentEditBlock};
 use gmark_source_tools::SourceLanguage;
@@ -251,7 +251,7 @@ impl SourceSurfaceView {
     #[must_use]
     pub fn external_conflict_reason(
         &self,
-    ) -> Option<gmark_document_runtime::ExternalConflictReason> {
+    ) -> Option<gmark_session::ExternalConflictReason> {
         self.external_conflict_reason
     }
 
@@ -259,14 +259,14 @@ impl SourceSurfaceView {
     pub fn set_external_conflict(&mut self, conflict: bool, cx: &mut Context<Self>) {
         self.has_external_conflict = conflict;
         self.external_conflict_reason =
-            conflict.then_some(gmark_document_runtime::ExternalConflictReason::DiskChanged);
+            conflict.then_some(gmark_session::ExternalConflictReason::DiskChanged);
         cx.notify();
     }
 
     /// 设置静默监听冲突分类（供共享事件轮询与兄弟视图复制状态）。
     pub fn set_external_conflict_reason(
         &mut self,
-        reason: Option<gmark_document_runtime::ExternalConflictReason>,
+        reason: Option<gmark_session::ExternalConflictReason>,
     ) {
         self.has_external_conflict = reason.is_some();
         self.external_conflict_reason = reason;

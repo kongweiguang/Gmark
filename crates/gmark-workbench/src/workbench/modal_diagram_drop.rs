@@ -10,7 +10,7 @@ use std::sync::{
 };
 
 use gmark_document::FormatId;
-use gmark_document_runtime::{DocumentId, atomic_write};
+use gmark_session::{DocumentId, atomic_write};
 use gmark_ui::svg_size::parse_svg_intrinsic_size;
 use gpui::{App, AppContext as _, Context, SharedString, Window};
 use uuid::Uuid;

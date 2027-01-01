@@ -1,0 +1,34 @@
+# @author kongweiguang
+
+[package]
+name = "gmark-session"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chardetng.workspace = true
+crc32fast.workspace = true
+encoding_rs.workspace = true
+futures.workspace = true
+gmark-config = { path = "../gmark-config" }
+gmark-document = { path = "../gmark-document" }
+gmark-paged-document = { path = "../gmark-paged-document" }
+notify-debouncer-full.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

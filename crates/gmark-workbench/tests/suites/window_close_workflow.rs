@@ -6,8 +6,8 @@
 
 use crate::common;
 
-use gmark_application::workflows::{EncodingConversionDecision, ExternalConflictDecision};
 use gmark_document::{DocumentCapabilities, FormatId, TextEncoding};
+use gmark_session::workflows::{EncodingConversionDecision, ExternalConflictDecision};
 use gmark_workbench::{
     CloseRequestOutcome, CloseStepOutcome, ModalDialogState, PaneSplitDirection, Workbench,
 };
@@ -208,7 +208,7 @@ impl gmark_workbench::PaneItemHandle for UnsupportedSavePaneItem {
     fn file_path(&self, cx: &gpui::App) -> Option<std::path::PathBuf> {
         self.inner.file_path(cx)
     }
-    fn shared_document_id(&self, cx: &gpui::App) -> Option<gmark_document_runtime::DocumentId> {
+    fn shared_document_id(&self, cx: &gpui::App) -> Option<gmark_session::DocumentId> {
         self.inner.shared_document_id(cx)
     }
     fn title(&self, cx: &gpui::App) -> gpui::SharedString {

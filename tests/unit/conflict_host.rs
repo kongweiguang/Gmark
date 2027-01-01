@@ -10,7 +10,7 @@ use gmark_document::{
     DocumentRevision, DocumentViewId, LoadingPolicy, RecoveryAction, RecoveryRecord, SourceEdit,
     TextEncoding, Transaction,
 };
-use gmark_document_runtime::{
+use gmark_session::{
     DocumentCommand, DocumentEvent, DocumentHandle, DocumentId, DocumentViewInstanceId,
     ExternalConflictReason, FileIdentity,
 };
@@ -32,9 +32,9 @@ type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 
 /// 用无文件监视器的应用文档服务构造根服务，避免后台 watcher 抢跑测试中的同步冲突动作。
 fn test_service() -> DocumentService {
-    let inner = gmark_application::DocumentService::with_ports(
-        Arc::new(gmark_application::NoopFileWatcherPort),
-        Arc::new(gmark_application::BoundedFileProbePort),
+    let inner = gmark_session::DocumentService::with_ports(
+        Arc::new(gmark_session::NoopFileWatcherPort),
+        Arc::new(gmark_session::BoundedFileProbePort),
     );
     DocumentService {
         inner,

@@ -16,8 +16,8 @@ use std::sync::OnceLock;
 
 use anyhow::{Context as _, Result};
 #[cfg(target_os = "macos")]
-use gmark_application::DocumentPluginRegistry;
-use gmark_application::OpenRouter;
+use gmark_session::DocumentPluginRegistry;
+use gmark_session::OpenRouter;
 use gmark_config::{
     AppDirs, AppPreferences, PackKey, PackKind, SnippetScope, atomic_write_pack_file,
 };

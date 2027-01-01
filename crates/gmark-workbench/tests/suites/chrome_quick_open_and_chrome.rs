@@ -9,9 +9,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use gmark_application::OpenEntryPoint;
 use gmark_config::ResolvedVisualPreferences;
 use gmark_document::{DocumentCapabilities, FormatId, FormatRegistry};
+use gmark_session::OpenEntryPoint;
 use gmark_ui::theme::ThemeManager;
 use gmark_workbench::{
     DocumentCommand, DocumentOpenRequest, PaneSplitDirection, Workbench,

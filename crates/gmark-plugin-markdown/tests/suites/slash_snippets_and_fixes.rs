@@ -93,7 +93,7 @@ fn open_markdown_in_workbench<'a>(
                 DocumentOpenRequest::for_path(
                     FormatId::MARKDOWN,
                     file_path,
-                    gmark_application::OpenEntryPoint::WorkspaceTree,
+                    gmark_session::OpenEntryPoint::WorkspaceTree,
                 ),
                 None,
                 window,

@@ -511,7 +511,7 @@ impl RootConflictHost {
             max_resident_bytes: Some(limits.max_resident_bytes),
             force_safe_source: force_paged,
         };
-        let probe = gmark_application::DocumentProbePort::probe_with_policy(
+        let probe = gmark_session::DocumentProbePort::probe_with_policy(
             self.service.prober().as_ref(),
             &normalized_target,
             policy,

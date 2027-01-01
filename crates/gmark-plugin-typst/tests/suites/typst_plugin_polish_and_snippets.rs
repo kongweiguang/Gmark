@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_config::{VisualAccessibilityPreferences, WorkspaceSessionPaneViewState};
 use gmark_document::{DocumentCapabilities, DocumentMode, FormatId, SourceSelection};
 use gmark_plugin_sdk::{

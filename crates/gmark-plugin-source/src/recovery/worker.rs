@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use gmark_document::{
     DocumentRevision, RecoveryAction, RecoveryRecord, SourceAffinity, SourceSelection,
 };
-use gmark_document_runtime::DocumentSaveSnapshot;
+use gmark_session::DocumentSaveSnapshot;
 use gmark_paged_document::PagedDocumentError;
 
 use super::worker_loop::{WorkerContext, run_recovery_thread};

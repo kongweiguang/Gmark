@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_config::EditorSettingsState;
 use gmark_document::{DocumentMode, FormatId};
 use gmark_plugin_markdown::blocks::filter_commands;

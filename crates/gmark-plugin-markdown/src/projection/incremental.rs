@@ -11,7 +11,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gmark_document::{DocumentError, DocumentMutationMap, ResidentSnapshot, Revision};
-use gmark_document_runtime::DocumentId;
+use gmark_session::DocumentId;
 
 use crate::blocks::BlockRecord;
 use crate::markdown::footnote::parse_footnote_definition_head;

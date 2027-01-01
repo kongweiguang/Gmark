@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context as _, Result, bail};
-use gmark_application::{
+use gmark_session::{
     BoundedFileProbePort, DocumentEncoding, DocumentProbePort, DocumentReaderPort, DocumentService,
     NoopFileWatcherPort, OpenRouter, OpenedMarkdown, PagedSourcePort,
 };

@@ -267,7 +267,7 @@ impl Block {
                         })
                         .on_click(move |_event, _window, cx| {
                             cx.stop_propagation();
-                            let _ = gmark_infrastructure::resource_io::reveal_local_resource(&path);
+                            let _ = gmark_session::io::resource_io::reveal_local_resource(&path);
                         })
                         .child(
                             svg()
@@ -313,7 +313,7 @@ impl Block {
         }
         match &record.location {
             ResourceLocation::Local(path) => {
-                if gmark_infrastructure::resource_io::open_local_resource(path).is_err() {
+                if gmark_session::io::resource_io::open_local_resource(path).is_err() {
                     self.mark_resource_open_failed(cx);
                 }
             }

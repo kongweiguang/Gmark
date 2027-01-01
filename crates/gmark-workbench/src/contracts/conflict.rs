@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gmark_document::DocumentRevision;
-use gmark_document_runtime::{DocumentId, FileIdentity};
+use gmark_session::{DocumentId, FileIdentity};
 
 use crate::document_diff::DiffCapture;
 

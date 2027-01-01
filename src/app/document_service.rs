@@ -1,32 +1,30 @@
 // @author kongweiguang
 
-//! 根包 GPUI `Global` 薄门面：组合 `gmark_application::DocumentService` 与基础设施端口。
+//! 根包 GPUI `Global` 薄门面：组合 `gmark_session::DocumentService` 与本地 IO / 监视端口。
 //!
 //! 全部单飞注册表编排、30 秒探测单飞、Save As 防覆盖占位与监视器生命周期均已下沉至
-//! `gmark-application`；本模块仅提供 GPUI `Global` 绑定与 `gmark-infrastructure` 端口桥接。
+//! `gmark-session`；本模块仅提供 GPUI `Global` 绑定与本地监视/探测端口桥接。
 
 #[cfg(test)]
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::thread;
 #[cfg(test)]
 use std::time::Duration;
 
-use futures::StreamExt as _;
-use futures::channel::mpsc::{UnboundedReceiver, unbounded};
+use futures::channel::mpsc::UnboundedReceiver;
 use gmark_document::LoadingPolicy;
-use gmark_document_runtime::DocumentId;
-#[cfg(test)]
-use gmark_document_runtime::{DocumentHandle, DocumentRegistry};
 use gmark_paged_document::OpenProbe;
 #[cfg(test)]
 use gmark_paged_document::PreparedUtf8Source;
-use gpui::{App, Global};
-
 #[cfg(test)]
-pub(crate) use gmark_application::DocumentServiceError;
-use gmark_application::{DocumentProbePort, FileWatchHandle, FileWatchSignal, FileWatcherPort};
+pub(crate) use gmark_session::DocumentServiceError;
+#[cfg(test)]
+use gmark_session::{DocumentHandle, DocumentRegistry};
+use gmark_session::{
+    DocumentId, DocumentProbePort, FileWatchHandle, FileWatchSignal, FileWatcherPort,
+};
+use gpui::{App, Global};
 
 mod conflict_diff_port;
 mod conflict_host;
@@ -38,12 +36,12 @@ pub(crate) use types::{ResidentMarkdownSource, SharedResidentOpen};
 pub(crate) use types::{SaveAsTargetReservation, SharedDocumentHostOpen, SharedExistingOpen};
 
 struct InfraFileWatchHandle {
-    _guard: gmark_infrastructure::file_watch::FileWatchGuard,
+    _guard: gmark_session::io::file_watch::FileWatchGuard,
 }
 
 impl FileWatchHandle for InfraFileWatchHandle {}
 
-/// 将 `gmark-infrastructure` 防抖文件监视器适配为 `gmark-application` 的纯 `FileWatcherPort`。
+/// 将 `gmark-session` 防抖文件监视器适配为纯 `FileWatcherPort`。
 struct InfraFileWatcherPort;
 
 impl FileWatcherPort for InfraFileWatcherPort {
@@ -51,25 +49,7 @@ impl FileWatcherPort for InfraFileWatcherPort {
         &self,
         path: PathBuf,
     ) -> anyhow::Result<(Box<dyn FileWatchHandle>, UnboundedReceiver<FileWatchSignal>)> {
-        let (guard, mut infra_receiver) = gmark_infrastructure::file_watch::start_file_watch(path)?;
-        let (sender, receiver) = unbounded();
-        thread::spawn(move || {
-            futures::executor::block_on(async move {
-                while let Some(signal) = infra_receiver.next().await {
-                    let mapped = match signal {
-                        gmark_infrastructure::file_watch::FileWatchSignal::Changed => {
-                            FileWatchSignal::Changed
-                        }
-                        gmark_infrastructure::file_watch::FileWatchSignal::Error(detail) => {
-                            FileWatchSignal::Error(detail)
-                        }
-                    };
-                    if sender.unbounded_send(mapped).is_err() {
-                        break;
-                    }
-                }
-            });
-        });
+        let (guard, receiver) = gmark_session::io::file_watch::start_file_watch(path)?;
         Ok((Box::new(InfraFileWatchHandle { _guard: guard }), receiver))
     }
 }
@@ -86,7 +66,7 @@ impl DocumentProbePort for InfraDocumentProbePort {
 /// 进程级文档服务的 GPUI `Global` 薄包装。
 #[derive(Clone)]
 pub(crate) struct DocumentService {
-    inner: gmark_application::DocumentService,
+    inner: gmark_session::DocumentService,
     diff_state: Arc<conflict_host::DiffHostState>,
 }
 
@@ -99,10 +79,10 @@ impl Default for DocumentService {
 }
 
 impl DocumentService {
-    /// 组合 `gmark-application` 文档服务与真实 OS 监视/探测端口。
+    /// 组合 `gmark-session` 文档服务与真实 OS 监视/探测端口。
     pub(crate) fn new() -> Self {
         Self {
-            inner: gmark_application::DocumentService::with_ports(
+            inner: gmark_session::DocumentService::with_ports(
                 Arc::new(InfraFileWatcherPort),
                 Arc::new(InfraDocumentProbePort),
             ),
@@ -135,8 +115,8 @@ impl DocumentService {
         }
     }
 
-    /// 返回底层纯应用层 `gmark_application::DocumentService`，供组合根与 `OpenRouter` 共享同一注册表与监视器。
-    pub(crate) fn inner(&self) -> &gmark_application::DocumentService {
+    /// 返回底层纯应用层 `gmark_session::DocumentService`，供组合根与 `OpenRouter` 共享同一注册表与监视器。
+    pub(crate) fn inner(&self) -> &gmark_session::DocumentService {
         &self.inner
     }
 
@@ -152,7 +132,7 @@ impl DocumentService {
         &self,
         source: &DocumentHandle,
         path: impl AsRef<Path>,
-    ) -> Result<SaveAsTargetReservation, gmark_application::DocumentServiceError> {
+    ) -> Result<SaveAsTargetReservation, gmark_session::DocumentServiceError> {
         self.inner
             .reserve_save_as_target(source, path)
             .map(SaveAsTargetReservation::from_app)
@@ -165,7 +145,7 @@ impl DocumentService {
         path: impl AsRef<Path>,
         policy: LoadingPolicy,
         loader: F,
-    ) -> Result<OpenProbe, gmark_application::DocumentServiceError>
+    ) -> Result<OpenProbe, gmark_session::DocumentServiceError>
     where
         F: FnOnce(&Path, LoadingPolicy) -> Result<OpenProbe, E>,
         E: fmt::Display,
@@ -180,7 +160,7 @@ impl DocumentService {
         policy: LoadingPolicy,
         deadline: Duration,
         loader: F,
-    ) -> Result<OpenProbe, gmark_application::DocumentServiceError>
+    ) -> Result<OpenProbe, gmark_session::DocumentServiceError>
     where
         F: FnOnce(&Path, LoadingPolicy) -> Result<OpenProbe, E>,
         E: fmt::Display,
@@ -196,7 +176,7 @@ impl DocumentService {
         path: impl AsRef<Path>,
         policy: LoadingPolicy,
         loader: F,
-    ) -> Result<SharedResidentOpen, gmark_application::DocumentServiceError>
+    ) -> Result<SharedResidentOpen, gmark_session::DocumentServiceError>
     where
         F: FnOnce(&Path, LoadingPolicy) -> Result<ResidentMarkdownSource, E>,
         E: fmt::Display,
@@ -216,7 +196,7 @@ impl DocumentService {
         probe: OpenProbe,
         policy: LoadingPolicy,
         loader: F,
-    ) -> Result<SharedDocumentHostOpen, gmark_application::DocumentServiceError>
+    ) -> Result<SharedDocumentHostOpen, gmark_session::DocumentServiceError>
     where
         F: FnOnce(&Path, &OpenProbe, LoadingPolicy) -> Result<PreparedUtf8Source, E>,
         E: fmt::Display,
@@ -234,7 +214,7 @@ impl DocumentService {
         probe: OpenProbe,
         policy: LoadingPolicy,
         loader: F,
-    ) -> Result<SharedDocumentHostOpen, gmark_application::DocumentServiceError>
+    ) -> Result<SharedDocumentHostOpen, gmark_session::DocumentServiceError>
     where
         F: FnOnce(&Path, &OpenProbe, LoadingPolicy) -> Result<PreparedUtf8Source, E>,
         E: fmt::Display,
@@ -250,7 +230,7 @@ impl DocumentService {
         &self,
         document_id: Option<DocumentId>,
         source: ResidentMarkdownSource,
-    ) -> Result<SharedResidentOpen, gmark_application::DocumentServiceError> {
+    ) -> Result<SharedResidentOpen, gmark_session::DocumentServiceError> {
         self.inner
             .open_untitled(document_id, source.inner)
             .map(SharedResidentOpen::from_app)
@@ -261,7 +241,7 @@ impl DocumentService {
         &self,
         document_id: DocumentId,
         source: ResidentMarkdownSource,
-    ) -> Result<SharedResidentOpen, gmark_application::DocumentServiceError> {
+    ) -> Result<SharedResidentOpen, gmark_session::DocumentServiceError> {
         let recovery_path = source.inner.file_identity.path.clone();
         let opened = self
             .inner
@@ -282,14 +262,14 @@ impl DocumentService {
     }
 }
 
-/// Probes a document via `gmark-infrastructure` and emits the root perf trace.
+/// Probes a document via `gmark-session` and emits the root perf trace.
 pub(crate) fn probe_document_with_policy(
     path: &Path,
     loading: LoadingPolicy,
 ) -> anyhow::Result<OpenProbe> {
     let probe_started = crate::perf::start();
     let (probe, profile, plan) =
-        gmark_infrastructure::document_io::probe_document_plan(path, loading)?;
+        gmark_session::io::document_io::probe_document_plan(path, loading)?;
     if let Some(started) = probe_started {
         crate::perf::emit_document(
             "document_open_plan",
@@ -306,7 +286,7 @@ pub(crate) fn probe_document_with_policy(
 
 #[cfg(test)]
 pub(crate) fn dispatch_external_conflict(handle: &DocumentHandle, path: &Path) {
-    gmark_application::dispatch_external_conflict(handle, path);
+    gmark_session::dispatch_external_conflict(handle, path);
 }
 
 #[cfg(test)]
@@ -316,7 +296,7 @@ pub(crate) fn process_external_change(
     probe: Option<&OpenProbe>,
 ) -> Result<bool, String> {
     let prober = InfraDocumentProbePort;
-    gmark_application::process_external_change(handle, path, probe, &prober)
+    gmark_session::process_external_change(handle, path, probe, &prober)
 }
 
 #[cfg(test)]

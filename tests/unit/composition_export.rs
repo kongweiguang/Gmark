@@ -5,7 +5,7 @@
 //!   `SourceEditorSettings` 与 `GlobalEditorSettings`；
 //! - `ExportSelection` 在 `SourceSurfaceView` / `StructuredSurfaceView` 上支持纯文本选区导出与无选区提示。
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_config::{
     AppPreferences, AttachmentDisplayMode, ImageDisplayMode, ImagePasteBehavior,
     MediaDisplayPreferences, VisualAccessibilityPreferences,

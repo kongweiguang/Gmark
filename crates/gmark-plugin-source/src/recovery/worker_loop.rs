@@ -10,7 +10,7 @@ use gmark_document::{
     DocumentRevision, RecoveryAction, RecoveryRecord, SourceAffinity, SourceDocument,
     SourceFormatSnapshot, SourceSelection,
 };
-use gmark_document_runtime::{DocumentSaveSnapshot, ResidentRecoveryJournal};
+use gmark_session::{DocumentSaveSnapshot, ResidentRecoveryJournal};
 use gmark_paged_document::PagedDocumentError;
 
 use super::worker::{

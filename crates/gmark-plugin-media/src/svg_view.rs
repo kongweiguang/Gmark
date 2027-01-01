@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_runtime::{
+use gmark_session::{
     DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
     SaveStateCallbackRegistration,
 };

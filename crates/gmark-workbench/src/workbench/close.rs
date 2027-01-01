@@ -3,18 +3,20 @@
 //! 单标签、窗格与整窗关闭工作流入口与用户决策推进（根治 BUG-01 与 BUG-02）。
 //!
 //! - 单标签关闭严格锁定目标 `(PaneId, TabId)`，丢弃未保存修改时绝不误伤同窗格的活动脏标签；
-//! - 整窗关闭遍历整棵 `PaneTree`，通过 `gmark_application::workflows::CloseWorkflowState`
+//! - 整窗关闭遍历整棵 `PaneTree`，通过 `gmark_session::workflows::CloseWorkflowState`
 //!   按 `DocumentId` 去重保存每一份脏文档；
 //! - 任一标签处于 `Saving` / `Reloading` / `ActiveIme` 时由 `can_detach(cx)` 明确拦截。
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use gmark_application::workflows::{
-    CloseTargetScope, CloseWorkflowState, CloseWorkflowStep, DirtyDocumentCandidate,
-    EncodingConversionDecision, ExternalConflictDecision,
+use gmark_session::{
+    DocumentId,
+    workflows::{
+        CloseTargetScope, CloseWorkflowState, CloseWorkflowStep, DirtyDocumentCandidate,
+        EncodingConversionDecision, ExternalConflictDecision,
+    },
 };
-use gmark_document_runtime::DocumentId;
 use gpui::{Context, SharedString, Window};
 
 use crate::contracts::{DetachGuard, NoticeLevel};
@@ -525,7 +527,7 @@ impl Workbench {
         transition: impl FnOnce(
             &mut CloseWorkflowState,
         )
-            -> Result<CloseWorkflowStep, gmark_application::WorkflowTransitionError>,
+            -> Result<CloseWorkflowStep, gmark_session::WorkflowTransitionError>,
     ) -> CloseStepOutcome {
         let Some(mut workflow) = self.active_close.take() else {
             return CloseStepOutcome::Aborted("no active close workflow".to_owned());

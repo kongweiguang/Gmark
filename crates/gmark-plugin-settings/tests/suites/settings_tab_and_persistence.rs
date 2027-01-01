@@ -11,7 +11,7 @@ use std::sync::{
 use std::time::Duration;
 
 use anyhow::bail;
-use gmark_application::DocumentPluginRegistry;
+use gmark_session::DocumentPluginRegistry;
 use gmark_config::{
     AppPreferences, AttachmentDisplayMode, ImageDisplayMode, ThemeAppearance, ThemePalette,
 };

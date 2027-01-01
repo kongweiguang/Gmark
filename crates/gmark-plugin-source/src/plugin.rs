@@ -19,7 +19,7 @@ use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, SourceSelection, TextEncoding,
 };
-use gmark_document_runtime::{DocumentHandle, DocumentId};
+use gmark_session::{DocumentHandle, DocumentId};
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, DocumentEditBlock, ExportPayload, OutlineContribution, PaneItemHandle,

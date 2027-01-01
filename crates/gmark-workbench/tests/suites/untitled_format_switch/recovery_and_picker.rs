@@ -329,7 +329,7 @@ struct TxTestPaneItem {
     format_id: FormatId,
     doc: Arc<Mutex<fixture::SwitchableSharedState>>,
     state: Arc<Mutex<TxTestState>>,
-    lease: Arc<Mutex<Option<gmark_document_runtime::DocumentLease>>>,
+    lease: Arc<Mutex<Option<gmark_session::DocumentLease>>>,
     fail_commit: Arc<std::sync::atomic::AtomicBool>,
     view: gpui::Entity<TxTestView>,
 }
@@ -338,7 +338,7 @@ impl TxTestPaneItem {
     fn new(
         format_id: FormatId,
         doc: Arc<Mutex<fixture::SwitchableSharedState>>,
-        lease: gmark_document_runtime::DocumentLease,
+        lease: gmark_session::DocumentLease,
         lang: &str,
         manual: bool,
         cx: &mut gpui::App,
@@ -357,7 +357,7 @@ impl TxTestPaneItem {
     fn new_with_fail_flag(
         format_id: FormatId,
         doc: Arc<Mutex<fixture::SwitchableSharedState>>,
-        lease: gmark_document_runtime::DocumentLease,
+        lease: gmark_session::DocumentLease,
         lang: &str,
         manual: bool,
         fail_commit: Arc<std::sync::atomic::AtomicBool>,
@@ -406,13 +406,13 @@ impl PaneItemHandle for TxTestPaneItem {
     fn file_path(&self, _cx: &gpui::App) -> Option<std::path::PathBuf> {
         self.doc.lock().ok().and_then(|d| d.file_path.clone())
     }
-    fn shared_document_id(&self, _cx: &gpui::App) -> Option<gmark_document_runtime::DocumentId> {
+    fn shared_document_id(&self, _cx: &gpui::App) -> Option<gmark_session::DocumentId> {
         self.doc.lock().ok().map(|d| d.doc_id)
     }
     fn shared_text_handle(
         &self,
         _cx: &gpui::App,
-    ) -> Option<gmark_document_runtime::DocumentHandle> {
+    ) -> Option<gmark_session::DocumentHandle> {
         self.doc.lock().ok().map(|d| d.handle.clone())
     }
     fn current_source_selection(

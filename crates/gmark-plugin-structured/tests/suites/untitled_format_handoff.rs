@@ -29,12 +29,12 @@ fn read_all_bytes(doc: &SharedSourceDocument) -> Vec<u8> {
 }
 
 fn handle_document_id(
-    handle: &gmark_document_runtime::DocumentHandle,
-) -> gmark_document_runtime::DocumentId {
+    handle: &gmark_session::DocumentHandle,
+) -> gmark_session::DocumentId {
     handle.lock().expect("lock document handle").document_id()
 }
 
-fn read_handle_bytes(handle: &gmark_document_runtime::DocumentHandle) -> Vec<u8> {
+fn read_handle_bytes(handle: &gmark_session::DocumentHandle) -> Vec<u8> {
     let controller = handle.lock().expect("lock document handle");
     let snap = controller.session().snapshot();
     snap.read_range(0..snap.len()).expect("read_all_bytes")

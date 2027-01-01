@@ -10,7 +10,7 @@ use crate::common;
 
 use std::sync::Arc;
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory};
 use gmark_ui::accessibility::{AccessibilityMode, PaneAccessibilityAction};

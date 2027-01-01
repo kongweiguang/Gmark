@@ -6,12 +6,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use gmark_application::workflows::EncodingConversionGate;
-use gmark_document::{DocumentRevision, LoadingPolicy, TextEncoding};
-use gmark_document_runtime::{
+use gmark_session::{
     ControllerError, ExternalConflictReason, ExternalSyncResolution, SaveFailureCode,
-    same_saved_target_path,
+    same_saved_target_path, workflows::EncodingConversionGate,
 };
+use gmark_document::{DocumentRevision, LoadingPolicy, TextEncoding};
 use gmark_paged_document::{
     ExternalChange, PagedDocumentError, ProbeOptions, SearchCancellation, probe_file,
 };
@@ -780,7 +779,7 @@ impl MarkdownView {
             let path = backup.identity.canonical_path.clone();
             (!path.as_os_str().is_empty()).then_some(path)
         });
-        match gmark_document_runtime::ResidentRecoveryJournal::create_formatted(
+        match gmark_session::ResidentRecoveryJournal::create_formatted(
             &recovery_dir,
             file_path,
             source,

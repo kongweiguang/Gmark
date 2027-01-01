@@ -8,7 +8,7 @@
 #[allow(dead_code)]
 use crate::common;
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::FormatId;
 use gmark_plugin_media::{

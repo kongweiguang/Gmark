@@ -121,7 +121,7 @@ fn resident_line_ending_change_is_recovered_with_new_format(cx: &mut TestAppCont
     });
     flush_worker(&surface, visual).expect("flush normalized line endings");
     let recovered =
-        gmark_document_runtime::load_resident_recovery_documents(&recovery_dir).expect("scan");
+        gmark_session::load_resident_recovery_documents(&recovery_dir).expect("scan");
     assert_eq!(recovered.len(), 1);
     assert_eq!(recovered[0].source, "alpha\nbeta\n");
     assert!(
@@ -403,7 +403,7 @@ fn dirty_close_confirms_pending_recovery_flush_before_drop(cx: &mut TestAppConte
     }
     assert!(recovery.last_error().is_none());
     let recovered =
-        gmark_document_runtime::load_resident_recovery_documents(&recovery_dir).expect("scan");
+        gmark_session::load_resident_recovery_documents(&recovery_dir).expect("scan");
     assert_eq!(recovered.len(), 1);
     assert_eq!(recovered[0].source, "LAST\n");
 }

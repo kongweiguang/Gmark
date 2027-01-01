@@ -136,7 +136,7 @@ fn control_jobs_bypass_data_limit_but_are_bounded() {
 #[test]
 fn rebind_format_acts_as_coalescing_barrier_in_mailbox() {
     use gmark_document::{DocumentViewId, RecoveryRecord, Transaction};
-    use gmark_document_runtime::{
+    use gmark_session::{
         DocumentController, DocumentId, DocumentSession, DocumentStore, FileIdentity,
         ResidentDocument,
     };

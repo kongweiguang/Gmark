@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_document::{DocumentViewId, FormatId};
 use gmark_plugin_media::{
     AnchoredZoomParams, ImageAssetKey, ImagePreviewView, ImageRotation, MediaBackdropMode,

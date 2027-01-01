@@ -16,10 +16,9 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 futures.workspace = true
-gmark-application = { path = "../gmark-application" }
+gmark-session = { path = "../gmark-session" }
 gmark-config = { path = "../gmark-config" }
 gmark-document = { path = "../gmark-document" }
-gmark-document-runtime = { path = "../gmark-document-runtime" }
 gmark-plugin-sdk = { path = "../gmark-plugin-sdk" }
 gmark-plugin-source = { path = "../gmark-plugin-source", default-features = false }
 gmark-typst = { path = "../gmark-typst" }

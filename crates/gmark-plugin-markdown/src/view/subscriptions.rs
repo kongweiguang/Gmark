@@ -85,7 +85,7 @@ impl MarkdownView {
                 let requested = needs_poll.swap(false, std::sync::atomic::Ordering::AcqRel);
                 let has_pending = match subscription.has_pending() {
                     Ok(pending) => pending,
-                    Err(gmark_document_runtime::ControllerError::SubscriptionLagged { .. }) => true,
+                    Err(gmark_session::ControllerError::SubscriptionLagged { .. }) => true,
                     Err(_) => break,
                 };
                 if !requested && !has_pending {
@@ -96,7 +96,7 @@ impl MarkdownView {
 
                 let events = match subscription.poll() {
                     Ok(events) => events,
-                    Err(gmark_document_runtime::ControllerError::SubscriptionLagged { .. }) => {
+                    Err(gmark_session::ControllerError::SubscriptionLagged { .. }) => {
                         let Ok(snapshot) = subscription.resubscribe() else {
                             break;
                         };

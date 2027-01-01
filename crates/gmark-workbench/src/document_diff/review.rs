@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gmark_document::{DocumentRevision, Transaction};
-use gmark_document_runtime::{DocumentId, FileIdentity};
+use gmark_session::{DocumentId, FileIdentity};
 
 use super::{
     AppliedMerge, BlockChoice, ConfirmedMerge, DegradedDiff, DiffBlock, DiffDegradeReason,

@@ -52,7 +52,7 @@ fn watcher_conflict_is_silent_and_preserves_edit_focus_and_recovery(cx: &mut Tes
             workbench.read(cx).overlays().modal().is_none(),
             "watcher conflict must not open legacy modal"
         );
-        let recovered = gmark_document_runtime::load_resident_recovery_documents(&recovery_dir)
+        let recovered = gmark_session::load_resident_recovery_documents(&recovery_dir)
             .expect("scan recovery");
         assert!(recovered.iter().any(|doc| doc.source.contains("LOCAL")));
     });
@@ -78,7 +78,7 @@ fn watcher_conflict_is_silent_and_preserves_edit_focus_and_recovery(cx: &mut Tes
         });
     });
     vcx.read(|_cx| {
-        let recovered = gmark_document_runtime::load_resident_recovery_documents(&recovery_dir)
+        let recovered = gmark_session::load_resident_recovery_documents(&recovery_dir)
             .expect("scan recovery after resolution");
         assert!(recovered.iter().any(|doc| doc.source.contains("LOCAL")));
     });

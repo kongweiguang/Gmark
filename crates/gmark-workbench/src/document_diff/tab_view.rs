@@ -16,8 +16,8 @@ use std::sync::Arc;
 
 use gmark_config::{ResolvedVisualPreferences, WorkspaceSessionPaneViewState};
 use gmark_document::{DocumentCapabilities, FormatId};
-use gmark_document_runtime::DocumentId;
 use gmark_plugin_sdk::PaneItemId;
+use gmark_session::DocumentId;
 use gmark_ui::{
     accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot},
     controls::{ButtonVariant, button_style, ui_tooltip},

@@ -7,7 +7,7 @@ use crate::common;
 use std::fs;
 use std::time::Duration;
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory};
 use gmark_workbench::DocumentOpenRequest;

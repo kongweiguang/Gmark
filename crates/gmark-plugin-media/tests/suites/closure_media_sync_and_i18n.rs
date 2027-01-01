@@ -9,9 +9,8 @@ use crate::common;
 
 use std::sync::{Arc, Mutex};
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::{DocumentStore, OpenEntryPoint};
 use gmark_document::{LoadingPolicy, TextEncoding};
-use gmark_document_runtime::DocumentStore;
 use gmark_plugin_media::{
     ImagePreviewView, MediaHostHooks, MediaLocale, MediaPaneItemHandle, MediaPluginFactory,
     MediaRouteOpenResult, MediaStrings, OpenFailureKind, OpenFailureView,

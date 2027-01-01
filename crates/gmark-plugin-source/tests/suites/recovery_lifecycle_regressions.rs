@@ -12,14 +12,13 @@ use crate::common;
 use std::fs;
 use std::time::{Duration, Instant};
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::{
+    DocumentController, DocumentHandle, DocumentId, DocumentSession, DocumentStore,
+    DocumentViewInstanceId, FileIdentity, OpenEntryPoint,
+};
 use gmark_document::{
     DocumentRevision, DocumentViewId, FormatId, LoadingPolicy, OpenPolicyResolver, RecoveryAction,
     RecoveryRecord, SourceEdit, Transaction,
-};
-use gmark_document_runtime::{
-    DocumentController, DocumentHandle, DocumentId, DocumentSession, DocumentStore,
-    DocumentViewInstanceId, FileIdentity,
 };
 use gmark_paged_document::{
     OpenProbe, PagedDocument, PagedRecoveryReadStatus, ProbeOptions, list_paged_recovery_journals,
@@ -328,7 +327,7 @@ fn source_edit_undo_back_to_clean_clears_resident_and_paged_journals(cx: &mut Te
         "resident source journal must be removed immediately when undo returns to clean"
     );
     assert!(
-        gmark_document_runtime::load_resident_recovery_documents(&resident_recovery)
+        gmark_session::load_resident_recovery_documents(&resident_recovery)
             .expect("scan resident")
             .is_empty()
     );

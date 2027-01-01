@@ -347,7 +347,7 @@ pub(super) fn inspect_disk(path: &Path) -> Result<DiskSnapshot, DiskFailure> {
 
 /// 复用既有解码器识别 UTF-8/UTF-16/legacy 文本，同时保留原始字节摘要所覆盖的 BOM/行尾事实。
 pub(super) fn decode_disk_bytes(bytes: &[u8]) -> Result<(String, TextEncoding), String> {
-    gmark_infrastructure::document_io::decode_markdown_bytes(bytes)
+    gmark_session::io::document_io::decode_markdown_bytes(bytes)
         .map(|opened| (opened.text, opened.text_encoding))
         .map_err(|error| error.to_string())
 }

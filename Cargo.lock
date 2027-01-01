@@ -4401,13 +4401,10 @@ dependencies = [
  "flate2",
  "fs4",
  "futures",
- "gmark-application",
  "gmark-config",
  "gmark-document",
- "gmark-document-runtime",
  "gmark-export",
  "gmark-file-platform",
- "gmark-infrastructure",
  "gmark-markdown",
  "gmark-paged-document",
  "gmark-plugin-markdown",
@@ -4418,6 +4415,7 @@ dependencies = [
  "gmark-plugin-source",
  "gmark-plugin-structured",
  "gmark-plugin-typst",
+ "gmark-session",
  "gmark-source-tools",
  "gmark-ui",
  "gmark-updater",
@@ -4449,22 +4447,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gmark-application"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "futures",
- "gmark-config",
- "gmark-document",
- "gmark-document-runtime",
- "gmark-paged-document",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.19",
-]
-
-[[package]]
 name = "gmark-config"
 version = "0.1.0"
 dependencies = [
@@ -4485,24 +4467,6 @@ dependencies = [
  "crc32fast",
  "rope",
  "serde",
- "tempfile",
- "thiserror 2.0.19",
- "uuid",
-]
-
-[[package]]
-name = "gmark-document-runtime"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "crc32fast",
- "encoding_rs",
- "gmark-document",
- "gmark-paged-document",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.19",
  "uuid",
@@ -4553,26 +4517,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
-]
-
-[[package]]
-name = "gmark-infrastructure"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chardetng",
- "crc32fast",
- "futures",
- "gmark-config",
- "gmark-document",
- "gmark-document-runtime",
- "gmark-paged-document",
- "notify-debouncer-full",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "uuid",
 ]
 
 [[package]]
@@ -4631,16 +4575,14 @@ dependencies = [
  "cssparser",
  "dunce",
  "encoding_rs",
- "gmark-application",
  "gmark-config",
  "gmark-document",
- "gmark-document-runtime",
- "gmark-infrastructure",
  "gmark-markdown",
  "gmark-math-edit",
  "gmark-paged-document",
  "gmark-plugin-sdk",
  "gmark-plugin-source",
+ "gmark-session",
  "gmark-source-tools",
  "gmark-ui",
  "gmark-workbench",
@@ -4672,13 +4614,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
- "gmark-application",
  "gmark-config",
  "gmark-document",
- "gmark-document-runtime",
  "gmark-paged-document",
  "gmark-plugin-sdk",
  "gmark-plugin-source",
+ "gmark-session",
  "gmark-ui",
  "gmark-workbench",
  "gpui",
@@ -4699,11 +4640,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "futures",
- "gmark-application",
  "gmark-config",
  "gmark-document",
- "gmark-document-runtime",
  "gmark-plugin-sdk",
+ "gmark-session",
  "gmark-ui",
  "gmark-workbench",
  "gpui",
@@ -4722,10 +4662,9 @@ name = "gmark-plugin-sdk"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "gmark-application",
  "gmark-config",
  "gmark-document",
- "gmark-document-runtime",
+ "gmark-session",
  "gmark-source-tools",
  "gmark-ui",
  "gpui",
@@ -4740,12 +4679,11 @@ name = "gmark-plugin-settings"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "gmark-application",
  "gmark-config",
  "gmark-document",
- "gmark-document-runtime",
  "gmark-i18n",
  "gmark-plugin-sdk",
+ "gmark-session",
  "gmark-ui",
  "gmark-workbench",
  "gpui",
@@ -4761,12 +4699,11 @@ dependencies = [
  "arboard",
  "clipboard-win",
  "encoding_rs",
- "gmark-application",
  "gmark-config",
  "gmark-document",
- "gmark-document-runtime",
  "gmark-paged-document",
  "gmark-plugin-sdk",
+ "gmark-session",
  "gmark-source-tools",
  "gmark-ui",
  "gmark-workbench",
@@ -4786,13 +4723,12 @@ dependencies = [
  "anyhow",
  "csv",
  "encoding_rs",
- "gmark-application",
  "gmark-config",
  "gmark-document",
- "gmark-document-runtime",
  "gmark-paged-document",
  "gmark-plugin-sdk",
  "gmark-plugin-source",
+ "gmark-session",
  "gmark-ui",
  "gmark-workbench",
  "gpui",
@@ -4809,12 +4745,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "futures",
- "gmark-application",
  "gmark-config",
  "gmark-document",
- "gmark-document-runtime",
  "gmark-plugin-sdk",
  "gmark-plugin-source",
+ "gmark-session",
  "gmark-typst",
  "gmark-ui",
  "gpui",
@@ -4824,6 +4759,28 @@ dependencies = [
  "serde_json",
  "smallvec",
  "tempfile",
+]
+
+[[package]]
+name = "gmark-session"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chardetng",
+ "crc32fast",
+ "encoding_rs",
+ "futures",
+ "gmark-config",
+ "gmark-document",
+ "gmark-paged-document",
+ "notify-debouncer-full",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.19",
+ "uuid",
 ]
 
 [[package]]
@@ -4930,13 +4887,12 @@ name = "gmark-workbench"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "gmark-application",
  "gmark-config",
  "gmark-document",
- "gmark-document-runtime",
  "gmark-file-platform",
  "gmark-i18n",
  "gmark-plugin-sdk",
+ "gmark-session",
  "gmark-source-tools",
  "gmark-ui",
  "gpui",

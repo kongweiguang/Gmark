@@ -13,7 +13,7 @@ use std::sync::Arc;
 use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, TextEncoding,
 };
-use gmark_document_runtime::DocumentId;
+use gmark_session::DocumentId;
 use gmark_ui::i18n::I18nStrings;
 use gmark_workbench::chrome::{
     ChromeSnapshot, build_view_mode_picker_overlay_localized, summarize_status_bar_localized,

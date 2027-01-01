@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_config::{AppDirs, WorkspaceSession, WorkspaceSessionStore, WorkspaceSessionTab};
 use gmark_document::{FormatId, LoadingPolicy, TextEncoding};
 use gmark_plugin_markdown::{

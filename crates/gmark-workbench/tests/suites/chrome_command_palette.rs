@@ -7,9 +7,9 @@ use crate::common;
 
 use std::sync::{Arc, Mutex};
 
-use gmark_application::workflows::CloseTargetScope;
 use gmark_config::ResolvedVisualPreferences;
 use gmark_document::{DocumentCapabilities, FormatId};
+use gmark_session::workflows::CloseTargetScope;
 use gmark_ui::theme::ThemeManager;
 use gmark_workbench::{
     CommandDispatchResult, DocumentCommand, ModalDialogState, PaneSplitDirection,

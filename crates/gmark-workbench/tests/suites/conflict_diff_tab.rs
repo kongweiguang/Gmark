@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gmark_document::{DocumentCapabilities, DocumentRevision, FormatId};
-use gmark_document_runtime::{DocumentId, FileIdentity};
+use gmark_session::{DocumentId, FileIdentity};
 use gmark_workbench::document_diff::{
     ConflictDiffPort, ConflictDiffPortHandle, ConflictDiffRequest, ConflictSaveError,
     ConflictSaveOutcome, ConflictSaveRequest, DiffCapture, DiffScenario, DiffSnapshot, MergeTarget,

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-use gmark_application::perf::{
+use gmark_session::perf::{
     INPUT_PAINT_KIND_COUNT, InputPaintKind, InputPaintSnapshot, InputPaintSurface,
     PendingPaintTrace, PerfTargetId,
 };
@@ -15,7 +15,7 @@ fn store_input_to_gpui_paint(
     snapshot: InputPaintSnapshot,
     started: Instant,
 ) {
-    gmark_application::perf::store_input_to_gpui_paint(
+    gmark_session::perf::store_input_to_gpui_paint(
         pending,
         kind,
         PerfTargetId(target.as_u64()),
@@ -29,7 +29,7 @@ fn invalidate_ime_pending_for_surface(
     target: EntityId,
     surface: InputPaintSurface,
 ) {
-    gmark_application::perf::invalidate_ime_pending_for_surface(
+    gmark_session::perf::invalidate_ime_pending_for_surface(
         pending,
         PerfTargetId(target.as_u64()),
         surface,
@@ -41,7 +41,7 @@ fn take_input_to_gpui_paint_for_target(
     target: EntityId,
     snapshot: InputPaintSnapshot,
 ) -> [Option<PendingPaintTrace>; INPUT_PAINT_KIND_COUNT] {
-    gmark_application::perf::take_input_to_gpui_paint_for_target(
+    gmark_session::perf::take_input_to_gpui_paint_for_target(
         pending,
         PerfTargetId(target.as_u64()),
         snapshot,

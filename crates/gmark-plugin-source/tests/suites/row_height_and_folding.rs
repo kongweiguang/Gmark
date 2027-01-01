@@ -9,7 +9,7 @@
 #[allow(dead_code)]
 use crate::common;
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_config::EditorSettingsState;
 use gmark_document::{DocumentBackendKind, DocumentViewId, FormatId, LoadingPolicy};
 use gmark_plugin_source::{

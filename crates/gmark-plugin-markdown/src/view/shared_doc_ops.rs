@@ -14,7 +14,7 @@ use gmark_document::{
     OpenPolicyResolver, SourceAffinity, SourceEdit, SourceSelection, TextEncoding, Transaction,
     TypingGroupId,
 };
-use gmark_document_runtime::{
+use gmark_session::{
     ControllerError, DocumentCommand as RuntimeCommand, DocumentEvent, DocumentId,
     DocumentSaveSnapshot, DocumentSession, DocumentStore, ExternalConflictReason,
     ExternalSyncResolution, FileIdentity, ResidentDocument, SaveFailureCode, TransactionId,

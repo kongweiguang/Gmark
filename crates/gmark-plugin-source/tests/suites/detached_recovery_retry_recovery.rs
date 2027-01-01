@@ -7,7 +7,7 @@ use crate::common;
 use std::fs;
 use std::time::Duration;
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory};
 use gmark_workbench::DocumentOpenRequest;
@@ -70,7 +70,7 @@ fn detached_recovery_retries_after_directory_repair_and_replays_final_snapshot(
     gmark_plugin_source::flush_recovery_workers(Duration::from_secs(2))
         .expect("confirmed success clears the detached exit error");
     let recovered =
-        gmark_document_runtime::load_resident_recovery_documents(&recovery_dir).expect("scan");
+        gmark_session::load_resident_recovery_documents(&recovery_dir).expect("scan");
     assert_eq!(recovered.len(), 1);
     assert_eq!(
         recovered[0].source, "LAST\n",

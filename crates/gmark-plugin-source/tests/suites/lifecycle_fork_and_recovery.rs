@@ -11,7 +11,7 @@ use crate::common;
 
 use std::sync::Arc;
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_document::FormatId;
 use gmark_plugin_source::{
     SourceOpenOptions, SourcePluginFactory, SourceRecoveryJournal, retired_recovery_journal_path,

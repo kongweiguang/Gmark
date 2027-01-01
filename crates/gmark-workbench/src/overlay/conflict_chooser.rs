@@ -10,9 +10,8 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gmark_application::workflows::CloseTargetScope;
 use gmark_document::DocumentRevision;
-use gmark_document_runtime::{DocumentId, FileIdentity};
+use gmark_session::{DocumentId, FileIdentity, workflows::CloseTargetScope};
 use gmark_ui::{
     controls::{ButtonVariant, Dialog},
     i18n::I18nStrings,

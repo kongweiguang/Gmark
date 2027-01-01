@@ -9,16 +9,15 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
-use gmark_application::{
-    DocumentPluginDescriptor, DocumentPluginRegistry, OpenRouteOutcome, OpenedImageRoute,
-    OpenedSvgRoute,
+use gmark_session::{
+    DocumentLease, DocumentPluginDescriptor, DocumentPluginRegistry, OpenRouteOutcome,
+    OpenedImageRoute, OpenedSvgRoute,
 };
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document::{
     DocumentCapabilities, DocumentViewId, FormatDescriptor, FormatId, FormatRegistry, StorageClass,
     ViewDescriptor,
 };
-use gmark_document_runtime::DocumentLease;
 use gmark_plugin_sdk::{
     AnyPaneItem, CommandContribution, CommandId, DocumentCommand, DocumentOpenRequest,
     DocumentPluginFactory, PaneItemId, PluginId,
@@ -391,7 +390,7 @@ impl MediaPluginFactory {
                 extension,
                 reason,
             } => {
-                if let gmark_application::UnsupportedReason::PluginDisabled { plugin_id, .. } =
+                if let gmark_session::UnsupportedReason::PluginDisabled { plugin_id, .. } =
                     reason
                 {
                     let info = PluginDisabledInfo {

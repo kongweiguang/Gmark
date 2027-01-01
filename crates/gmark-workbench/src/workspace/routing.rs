@@ -6,7 +6,7 @@
 //! 均不再直接读盘或操作 legacy `tabs.records`：
 //! 1. 统一产生 `WorkspaceAction`，通过 `window.defer` 防重入投递给 `Workbench`；
 //! 2. 先在整棵单轨 `PaneTree` 按规范化路径查找是否已打开，若已打开则直接复用并聚焦既有 Tab；
-//! 3. 未打开时经唯一 `gmark_application::OpenRouter` + `DocumentService` 决策格式与共享租约，
+//! 3. 未打开时经唯一 `gmark_session::OpenRouter` + `DocumentService` 决策格式与共享租约，
 //!    并在 `PluginFactoryRegistry::create_item` 完成前保持单飞租约存活，确保零重复 watcher；
 //! 4. 打开完成后显式聚焦新项 `focus_handle(cx)`，保证新建零内容文件首帧即可编辑。
 
@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
-use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter, UnsupportedReason};
 use gmark_document::{DocumentViewId, FormatId, LoadingPolicy};
+use gmark_session::{OpenEntryPoint, OpenRouteOutcome, OpenRouter, UnsupportedReason};
 use gpui::{App, Context, SharedString, WeakEntity, Window};
 
 use crate::contracts::{DocumentOpenRequest, NoticeLevel, OutlineEntryContribution};
@@ -42,7 +42,7 @@ pub type WorkspaceActionSink = Arc<dyn Fn(WorkspaceAction, &mut Window, &mut App
 /// 按实时运行态偏好读取当前 `LoadingPolicy` 的回调，确保阈值调整即时生效。
 pub type WorkspaceLoadingPolicyProvider = Arc<dyn Fn(&App) -> LoadingPolicy + Send + Sync>;
 
-/// 供 `Workbench` 消费的统一文件打开路由契约；`gmark_application::OpenRouter` 直接实现本 trait。
+/// 供 `Workbench` 消费的统一文件打开路由契约；`gmark_session::OpenRouter` 直接实现本 trait。
 pub trait WorkspaceOpenRouter: Send + Sync {
     /// 依据入口来源、路径与加载策略执行唯一打开路由决策并返回共享租约结果。
     fn prepare_open_for(

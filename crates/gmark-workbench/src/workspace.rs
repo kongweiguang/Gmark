@@ -5,7 +5,7 @@
 //! 关键架构不变量：
 //! - 保留 `S2-WB-Core` 冻结的 `WorkbenchWorkspaceSlot` / `WorkspaceSlotSnapshot` / `NoopWorkspaceSlot`；
 //! - 文件树点击、回车打开、全文搜索结果跳转与外部拖放统一经 `WorkspaceAction` 交由 `Workbench`
-//!   走 `gmark_application::OpenRouter` + `DocumentService` 单飞路由（根治 BUG-03）；
+//!   走 `gmark_session::OpenRouter` + `DocumentService` 单飞路由（根治 BUG-03）；
 //! - 新建文件保持零内容且首帧可编辑；空白区右键显式隔离上下文目标绝不复用旧文件；
 //!   删除确认经后台任务调用注入的 `WorkspaceTrashPort` 保持窗口响应；
 //! - 文档大纲侧栏纯消费当前焦点 `PaneItemHandle::outline_contribution(cx)` 并精准派发跳转命令。

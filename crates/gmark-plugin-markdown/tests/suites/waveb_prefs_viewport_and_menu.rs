@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gmark_application::OpenEntryPoint;
+use gmark_session::OpenEntryPoint;
 use gmark_config::{EditorSettingsState, ResourceInsertBehavior};
 use gmark_document::FormatId;
 use gmark_plugin_markdown::{

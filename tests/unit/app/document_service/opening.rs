@@ -28,7 +28,7 @@ fn resident_disk_open_keeps_runtime_identity_for_first_save() -> TestResult {
         .map_err(|error| test_error(error.to_string()))?
         .dispatch(DocumentCommand::ApplyTransaction {
             view_id: DocumentViewInstanceId::new(),
-            transaction_id: gmark_document_runtime::TransactionId(1),
+            transaction_id: gmark_session::TransactionId(1),
             transaction: Transaction::new(
                 DocumentRevision(0),
                 vec![SourceEdit::new(0..0, "saved\n")],
