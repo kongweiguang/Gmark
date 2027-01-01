@@ -15,7 +15,8 @@ workspace = true
 
 [features]
 default = ["html-native"]
-html-native = ["dep:tree-sitter", "dep:tree-sitter-html"]
+# Retained as a compatibility feature; HTML parsing uses html5ever/markup5ever_rcdom.
+html-native = []
 
 [dependencies]
 ammonia.workspace = true
@@ -23,8 +24,4 @@ cssparser.workspace = true
 html5ever = "=0.39.0"
 markup5ever_rcdom = "=0.39.0"
 pulldown-cmark.workspace = true
-regex.workspace = true
-tree-sitter = { workspace = true, optional = true }
-tree-sitter-html = { workspace = true, optional = true }
-unicode-segmentation.workspace = true
 url.workspace = true
