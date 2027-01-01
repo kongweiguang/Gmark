@@ -82,6 +82,9 @@ fn overwrite_disk_succeeds_after_real_external_modification_and_refreshes_identi
             ),
             CommandDispatchResult::Handled
         );
+    });
+    visual_cx.run_until_parked();
+    visual_cx.update(|_window, cx| {
         assert!(
             !handle.has_external_conflict(cx),
             "overwrite_disk must clear conflict flag on success"
@@ -105,6 +108,9 @@ fn overwrite_disk_succeeds_after_real_external_modification_and_refreshes_identi
             handle.dispatch_command(DocumentCommand::Save, window, cx),
             CommandDispatchResult::Handled
         );
+    });
+    visual_cx.run_until_parked();
+    visual_cx.update(|_window, cx| {
         assert!(!handle.is_dirty(cx));
     });
     assert_eq!(
@@ -170,6 +176,9 @@ fn keep_original_encoding_unlocks_and_persists_utf16le_while_explicit_ro_stays_l
             handle.dispatch_command(DocumentCommand::Save, window, cx),
             CommandDispatchResult::Handled
         );
+    });
+    visual_cx.run_until_parked();
+    visual_cx.update(|_window, cx| {
         assert!(!handle.is_dirty(cx));
     });
 

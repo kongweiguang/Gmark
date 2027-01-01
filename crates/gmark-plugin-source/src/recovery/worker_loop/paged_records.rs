@@ -56,7 +56,6 @@ impl WorkerContext {
     }
 
     /// 按当前日志态写入增量记录或重建全量历史，全程零历史 Vec 克隆。
-    #[allow(clippy::too_many_arguments)]
     fn write_paged_plan(
         &mut self,
         revision: DocumentRevision,

@@ -421,6 +421,14 @@ impl SourceSurfaceView {
             return false;
         };
         let transaction = Transaction::new(DocumentRevision(base_revision), edits);
+        // 在应用事务前按旧坐标计算最小受影响行，避免多段编辑偏移后失效。
+        let min_edit_line = transaction
+            .edits
+            .iter()
+            .map(|edit| edit.range.start)
+            .min()
+            .and_then(|offset| self.document.line_for_offset(offset))
+            .map(|line| line.min(usize::MAX as u64) as usize);
         if let Err(error) = self.document.apply_transaction(
             transaction_id,
             transaction.clone(),
@@ -435,13 +443,6 @@ impl SourceSurfaceView {
         self.preferred_visual_x = None;
         self.last_observed_revision = self.document.revision();
         self.mark_wrapped_full_remeasure_and_invalidate_scopes();
-        let min_edit_line = transaction
-            .edits
-            .iter()
-            .map(|edit| edit.range.start)
-            .min()
-            .and_then(|offset| self.document.line_for_offset(offset))
-            .map(|line| line.min(usize::MAX as u64) as usize);
         self.enqueue_recovery_action(
             RecoveryAction::Transaction(transaction),
             Some(selection_after),
