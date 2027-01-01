@@ -330,3 +330,61 @@ async fn svg_status_bar_matches_floating_actual_scale_and_reports_logical_dimens
         assert_eq!(zoom_segment.label.as_ref(), format!("{expected_pct}%"));
     });
 }
+
+/// Regression test for BUG-034: `SvgRasterCache` must evict only the LRU entry on overflow
+/// instead of flushing all cached entries.
+#[test]
+fn svg_raster_cache_evicts_lru_entry_instead_of_flushing_all() {
+    let mut cache = SvgRasterCache::new();
+    let make_key = |rev: u64| SvgRasterCacheKey {
+        path: Some(PathBuf::from("lru.svg")),
+        revision: rev,
+    };
+
+    for rev in 0..8_u64 {
+        cache
+            .get_or_rasterize(make_key(rev), common::opaque_svg_bytes())
+            .expect("populate entry");
+    }
+    assert_eq!(cache.len(), 8);
+
+    // Touch revision 0 so revision 1 becomes the least-recently-used entry.
+    assert!(cache.get_cached(&make_key(0), 2).is_some());
+
+    // Inserting revision 8 must evict only revision 1, keeping revision 0 and 2..=8.
+    cache
+        .get_or_rasterize(make_key(8), common::opaque_svg_bytes())
+        .expect("insert 9th entry");
+    assert_eq!(cache.len(), 8);
+    assert!(cache.contains(&make_key(0)));
+    assert!(!cache.contains(&make_key(1)));
+    for rev in 2..=8_u64 {
+        assert!(
+            cache.contains(&make_key(rev)),
+            "expected rev {rev} retained"
+        );
+    }
+}
+
+#[test]
+fn unpremultiply_rgba_to_bgra_skips_opaque_and_unpremultiplies_semitransparent() {
+    use gmark_plugin_media::unpremultiply_rgba_to_bgra;
+
+    let mut opaque = vec![10_u8, 20, 30, 255];
+    assert!(!unpremultiply_rgba_to_bgra(&mut opaque));
+    assert_eq!(opaque, vec![30, 20, 10, 255]);
+
+    let mut mixed = vec![
+        10_u8, 20, 30, 255, // opaque
+        99, 88, 77, 0, // fully transparent
+        64, 32, 0, 128, // premultiplied semi-transparent
+    ];
+    assert!(unpremultiply_rgba_to_bgra(&mut mixed));
+    assert_eq!(&mixed[0..4], &[30, 20, 10, 255]);
+    assert_eq!(&mixed[4..8], &[0, 0, 0, 0]);
+    let alpha = 128.0_f32 / 255.0;
+    assert_eq!(mixed[8], 0);
+    assert_eq!(mixed[9], (32.0_f32 / alpha).min(255.0) as u8);
+    assert_eq!(mixed[10], (64.0_f32 / alpha).min(255.0) as u8);
+    assert_eq!(mixed[11], 128);
+}

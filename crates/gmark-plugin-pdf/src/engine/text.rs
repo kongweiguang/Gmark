@@ -322,9 +322,15 @@ impl PageText {
     ///
     /// 行尾与下一行行首均非空白时在匹配缓冲中注入虚拟空格，使跨行折行的词组仍可命中。
     #[must_use]
-    pub fn search(&self, page: u32, query_lower: &str) -> Vec<SearchMatch> {
-        let needle = query_lower.to_lowercase();
-        if needle.is_empty() || self.glyphs.is_empty() {
+    pub fn search(&self, page: u32, query: &str) -> Vec<SearchMatch> {
+        let needle = query.to_lowercase();
+        self.search_lowercase(page, &needle)
+    }
+
+    /// 使用调用方预先小写化的 `needle_lower` 执行页内搜索，避免跨数百页检索时逐页重复分配与转小写。
+    #[must_use]
+    pub fn search_lowercase(&self, page: u32, needle_lower: &str) -> Vec<SearchMatch> {
+        if needle_lower.is_empty() || self.glyphs.is_empty() {
             return Vec::new();
         }
 
@@ -337,11 +343,11 @@ impl PageText {
         let mut cursor = 0_usize;
 
         while cursor <= haystack.len() && matches.len() < MATCH_LIMIT {
-            let Some(rel) = haystack[cursor..].find(&needle) else {
+            let Some(rel) = haystack[cursor..].find(needle_lower) else {
                 break;
             };
             let match_start = cursor + rel;
-            let match_end = match_start + needle.len();
+            let match_end = match_start + needle_lower.len();
 
             if let Some(glyph_range) =
                 map_byte_range_to_glyphs(&char_bytes, &char_glyphs, match_start, match_end)
@@ -351,7 +357,7 @@ impl PageText {
                 matches.push(SearchMatch { page, start, rects });
             }
 
-            cursor = match_start + needle.len().max(1);
+            cursor = match_start + needle_lower.len().max(1);
         }
 
         matches

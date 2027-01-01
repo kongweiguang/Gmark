@@ -5,6 +5,7 @@
 use std::fs;
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -28,6 +29,8 @@ use crate::{
 
 const VIEWPORT_WIDTH: u32 = 1280;
 const VIEWPORT_HEIGHT: u32 = 1600;
+/// PNG 导出默认使用 2.0 HiDPI 缩放比例，与 Typst 渲染输出清晰度对齐（BUG-044）。
+const DEFAULT_PNG_DEVICE_SCALE_FACTOR: f64 = 2.0;
 const CHROMIUM_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// Normalizes an optional source path or directory into a base directory for relative image resolution.
@@ -83,10 +86,7 @@ pub fn render_png_request_with_backend(
             )),
         },
         ExportEngine::Browser => {
-            let runtime = export_runtime(
-                "gmark-image-export",
-                "failed to create image export runtime",
-            )?;
+            let runtime = shared_export_runtime("failed to create image export runtime")?;
             runtime.block_on(render_png_async(request, cancelled))
         }
     }
@@ -121,8 +121,7 @@ pub fn render_pdf_request_with_backend(
             )),
         },
         ExportEngine::Browser => {
-            let runtime =
-                export_runtime("gmark-pdf-export", "failed to create PDF export runtime")?;
+            let runtime = shared_export_runtime("failed to create PDF export runtime")?;
             runtime.block_on(render_pdf_async(request, cancelled))
         }
     }
@@ -236,6 +235,16 @@ pub fn png_screenshot_params() -> ScreenshotParams {
         .build()
 }
 
+/// Chromium 截图设备指标参数；默认使用 2.0 HiDPI 缩放避免高分屏导出发糊（BUG-044）。
+pub fn png_device_metrics_params(scale_factor: f64) -> SetDeviceMetricsOverrideParams {
+    let safe_scale = if scale_factor.is_finite() {
+        scale_factor.clamp(0.5, 4.0)
+    } else {
+        DEFAULT_PNG_DEVICE_SCALE_FACTOR
+    };
+    SetDeviceMetricsOverrideParams::new(VIEWPORT_WIDTH, 1, safe_scale, false)
+}
+
 /// Chromium print settings for A4 PDF exports.
 pub fn chromium_pdf_params() -> PrintToPdfParams {
     chromium_pdf_params_for_paper(TypstPaperSize::A4)
@@ -294,14 +303,9 @@ async fn render_png_async(
             page.wait_for_navigation()
                 .await
                 .context("Chromium did not finish loading export HTML")?;
-            page.execute(SetDeviceMetricsOverrideParams::new(
-                VIEWPORT_WIDTH,
-                1,
-                1.0,
-                false,
-            ))
-            .await
-            .context("Chromium failed to set the image export viewport")?;
+            page.execute(png_device_metrics_params(DEFAULT_PNG_DEVICE_SCALE_FACTOR))
+                .await
+                .context("Chromium failed to set the image export viewport")?;
             page.screenshot(png_screenshot_params())
                 .await
                 .context("Chromium failed to capture export HTML as PNG")
@@ -391,12 +395,26 @@ async fn shutdown_export_browser(browser: &mut Browser, handler: tokio::task::Jo
     let _ = handler.await;
 }
 
+/// 进程级复用单一 Tokio 运行时，避免每次浏览器导出反复创建和销毁线程池。
+fn shared_export_runtime(
+    error_context: &'static str,
+) -> anyhow::Result<&'static tokio::runtime::Runtime> {
+    static EXPORT_RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+    match EXPORT_RUNTIME.get_or_init(|| {
+        export_runtime("gmark-browser-export", error_context).map_err(|error| error.to_string())
+    }) {
+        Ok(runtime) => Ok(runtime),
+        Err(message) => Err(anyhow!("{error_context}: {message}")),
+    }
+}
+
 fn export_runtime(
     name: &str,
     error_context: &'static str,
 ) -> anyhow::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
+        .worker_threads(2)
         .thread_name(name)
         .build()
         .context(error_context)

@@ -7,54 +7,18 @@ use std::collections::HashSet;
 use gmark_markdown::escape_html;
 use gmark_markdown::inline_events::{
     AnnotatedEvent, coalesce_plain_text_events, expand_highlight_events,
-    expand_inline_script_events, push_annotated_event,
+    expand_inline_script_events,
 };
 use gmark_markdown::slugify;
-use pulldown_cmark::{CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CowStr, Event, HeadingLevel, Tag, TagEnd};
+
+use crate::inline_events::ExportSlots;
 
 #[derive(Clone, Debug)]
 pub(crate) struct TocEntry {
     pub(crate) level: u8,
     pub(crate) title: String,
     pub(crate) slug: String,
-}
-
-/// Collects plain heading titles before inline math is replaced by SVG markup, preserving
-/// math source text such as `$E=mc^2$` for TOC labels and slug generation.
-pub(crate) fn collect_heading_titles(markdown: &str, options: Options) -> Vec<String> {
-    let mut titles = Vec::new();
-    let mut metadata_depth = 0usize;
-    let mut active_heading = None::<Vec<AnnotatedEvent<'_>>>;
-    for (event, range) in Parser::new_ext(markdown, options).into_offset_iter() {
-        match &event {
-            Event::Start(Tag::MetadataBlock(_)) => {
-                metadata_depth += 1;
-                continue;
-            }
-            Event::End(TagEnd::MetadataBlock(_)) => {
-                metadata_depth = metadata_depth.saturating_sub(1);
-                continue;
-            }
-            _ if metadata_depth > 0 => continue,
-            _ => {}
-        }
-        match event {
-            Event::Start(Tag::Heading { .. }) => {
-                active_heading = Some(Vec::new());
-            }
-            Event::End(TagEnd::Heading(_)) => {
-                if let Some(events) = active_heading.take() {
-                    titles.push(plain_heading_events(events));
-                }
-            }
-            other => {
-                if let Some(events) = active_heading.as_mut() {
-                    push_annotated_event(other, markdown, &range, events);
-                }
-            }
-        }
-    }
-    titles
 }
 
 /// Applies heading IDs and replaces standalone `[TOC]` paragraphs on the final export event
@@ -234,16 +198,20 @@ fn split_numeric_suffix(base: &str) -> (&str, usize) {
     (stem, next)
 }
 
-/// Reuses the export inline-event normalization passes so heading titles strip Markdown
-/// delimiters, scripts, and highlights exactly like the rendered heading text.
-fn plain_heading_events(events: Vec<AnnotatedEvent<'_>>) -> String {
+/// 复用导出行内事件规范化流程提取标题纯文本，并将行内公式槽位还原为源码文本（如 `$E=mc^2$`）。
+pub(crate) fn plain_heading_events_with_slots(
+    events: Vec<AnnotatedEvent<'_>>,
+    slots: &ExportSlots,
+) -> String {
     let coalesced = coalesce_plain_text_events(events);
     let with_scripts = expand_inline_script_events(coalesced);
     let expanded = expand_highlight_events(with_scripts);
     let mut visible = String::new();
     for event in expanded {
         match event {
-            Event::Text(text) | Event::Code(text) => visible.push_str(&text),
+            Event::Text(text) | Event::Code(text) => {
+                visible.push_str(&slots.expand_inline_to_plain(&text));
+            }
             Event::SoftBreak | Event::HardBreak => visible.push(' '),
             _ => {}
         }

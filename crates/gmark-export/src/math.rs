@@ -5,7 +5,8 @@
 use anyhow::anyhow;
 use gmark_markdown::escape_html;
 
-use crate::markup::{CodeFenceState, data_uri_for_bytes, is_closing_fence};
+use crate::inline_events::ExportSlots;
+use crate::markup::{data_uri_for_bytes, is_closing_fence};
 use crate::{ExportCancellation, ExportColor, ExportTheme};
 
 pub(crate) const INLINE_MATH_SCALE: f32 = 1.12;
@@ -39,145 +40,56 @@ pub fn render_latex_svg_hex(
     render_latex_svg_with_color(source, &color.hex(), font_size)
 }
 
-pub(crate) fn rewrite_display_math_blocks(
-    markdown: &str,
-    theme: &ExportTheme,
-    cancelled: &dyn ExportCancellation,
-) -> anyhow::Result<String> {
-    let lines = markdown.split('\n').collect::<Vec<_>>();
-    let mut rewritten = Vec::with_capacity(lines.len());
-    let mut index = 0;
-    let mut active_fence = CodeFenceState::default();
-    while index < lines.len() {
-        if cancelled.is_cancelled() {
-            return Err(anyhow!("export cancelled"));
-        }
-        let line = lines[index];
-        if active_fence.consume_line(line) {
-            rewritten.push(line.to_owned());
-            index += 1;
-            continue;
-        }
-        if !is_root_display_math_start(line) {
-            rewritten.push(line.to_owned());
-            index += 1;
-            continue;
-        }
-        let end = collect_display_math_region(&lines, index);
-        let raw = lines[index..end].join("\n");
-        if cancelled.is_cancelled() {
-            return Err(anyhow!("export cancelled"));
-        }
-        match parse_display_math_source(&raw)
-            .and_then(|source| render_latex_to_svg(&source, theme, theme.typography.text_size).ok())
-        {
-            Some(svg) => rewritten.push(format!("<div class=\"vlt-math\">{svg}</div>")),
-            None if parse_display_math_source(&raw).is_some() => rewritten.push(format!(
-                "<pre class=\"vlt-math-error\">{}</pre>",
-                escape_html(&raw)
-            )),
-            None => rewritten.push(raw),
-        }
-        index = end;
+/// 将单段展示公式文本渲染为受控 HTML 片段；解析成功但渲染失败时输出转义后的错误块。
+pub(crate) fn render_display_math_region_html(raw: &str, theme: &ExportTheme) -> Option<String> {
+    let source = parse_display_math_source(raw)?;
+    match render_latex_to_svg(&source, theme, theme.typography.text_size) {
+        Ok(svg) => Some(format!("<div class=\"vlt-math\">{svg}</div>")),
+        Err(_) => Some(format!(
+            "<pre class=\"vlt-math-error\">{}</pre>",
+            escape_html(raw)
+        )),
     }
-    Ok(rewritten.join("\n"))
 }
 
-pub(crate) fn rewrite_mermaid_blocks(
-    markdown: &str,
-    theme: &ExportTheme,
-    cancelled: &dyn ExportCancellation,
-) -> anyhow::Result<String> {
-    let lines = markdown.split('\n').collect::<Vec<_>>();
-    let mut rewritten = Vec::with_capacity(lines.len());
-    let mut index = 0;
-    let mut active_fence = CodeFenceState::default();
-    while index < lines.len() {
-        if cancelled.is_cancelled() {
-            return Err(anyhow!("export cancelled"));
+/// 将单段 Mermaid 围栏代码渲染为内嵌 SVG 图片块；渲染失败时输出转义后的错误块。
+pub(crate) fn render_mermaid_fence_html(raw: &str, theme: &ExportTheme) -> Option<String> {
+    let source = parse_mermaid_fence_source(raw)?;
+    match render_mermaid_to_svg(&source, theme) {
+        Ok(svg) => {
+            let data_uri = data_uri_for_bytes("image/svg+xml", svg.as_bytes());
+            Some(format!(
+                "<div class=\"vlt-mermaid\"><img alt=\"Mermaid diagram\" src=\"{data_uri}\"></div>"
+            ))
         }
-        let line = lines[index];
-        if active_fence.is_inside() {
-            rewritten.push(line.to_owned());
-            active_fence.observe_closing(line);
-            index += 1;
-            continue;
-        }
-        let Some(fence) = parse_mermaid_fence_start(line) else {
-            active_fence.observe_opening(line);
-            rewritten.push(line.to_owned());
-            index += 1;
-            continue;
-        };
-        let mut end = index + 1;
-        while end < lines.len() && !is_closing_fence(lines[end], fence.marker, fence.length) {
-            end += 1;
-        }
-        if end >= lines.len() {
-            active_fence.enter(fence.marker, fence.length);
-            rewritten.push(line.to_owned());
-            index += 1;
-            continue;
-        }
-        let raw = lines[index..=end].join("\n");
-        if cancelled.is_cancelled() {
-            return Err(anyhow!("export cancelled"));
-        }
-        match parse_mermaid_fence_source(&raw)
-            .and_then(|source| render_mermaid_to_svg(&source, theme).ok())
-        {
-            Some(svg) => {
-                let source = data_uri_for_bytes("image/svg+xml", svg.as_bytes());
-                rewritten.push(format!(
-                    "<div class=\"vlt-mermaid\"><img alt=\"Mermaid diagram\" src=\"{source}\"></div>"
-                ));
-            }
-            None if parse_mermaid_fence_source(&raw).is_some() => rewritten.push(format!(
-                "<pre class=\"vlt-mermaid-error\">{}</pre>",
-                escape_html(&raw)
-            )),
-            None => rewritten.push(raw),
-        }
-        index = end + 1;
+        Err(_) => Some(format!(
+            "<pre class=\"vlt-mermaid-error\">{}</pre>",
+            escape_html(raw)
+        )),
     }
-    Ok(rewritten.join("\n"))
 }
 
-pub(crate) fn rewrite_inline_math(
-    markdown: &str,
+/// 在单遍预扫描中替换行内公式为槽位占位符，保留原始公式文本供标题/TOC 提取使用。
+pub(crate) fn rewrite_inline_math_line_with_slots<'a>(
+    line: &'a str,
     theme: &ExportTheme,
     cancelled: &dyn ExportCancellation,
-) -> anyhow::Result<String> {
-    let mut rewritten = Vec::with_capacity(markdown.lines().count());
-    let mut active_fence = CodeFenceState::default();
-    for line in markdown.split('\n') {
-        if cancelled.is_cancelled() {
-            return Err(anyhow!("export cancelled"));
-        }
-        if active_fence.consume_line(line) {
-            rewritten.push(line.to_owned());
-            continue;
-        }
-        rewritten.push(rewrite_inline_math_line(line, theme, cancelled)?);
+    slots: &mut ExportSlots,
+) -> anyhow::Result<std::borrow::Cow<'a, str>> {
+    // Fast path: lines without `$` or `\(` cannot contain inline math.
+    if !line.contains('$') && !line.contains("\\(") {
+        return Ok(std::borrow::Cow::Borrowed(line));
     }
-    Ok(rewritten.join("\n"))
-}
-
-fn rewrite_inline_math_line(
-    line: &str,
-    theme: &ExportTheme,
-    cancelled: &dyn ExportCancellation,
-) -> anyhow::Result<String> {
-    let mut output = String::with_capacity(line.len());
-    let mut index = 0;
+    let mut output: Option<String> = None;
+    let mut copied_until = 0usize;
+    let mut index = 0usize;
     while index < line.len() {
-        if line[index..].starts_with('`') {
+        if line.as_bytes()[index] == b'`' {
             let length = line[index..]
                 .bytes()
                 .take_while(|byte| *byte == b'`')
                 .count();
             if let Some(close) = find_backtick_run(line, index + length, length) {
-                output.push_str(&line[index..close + length]);
                 index = close + length;
                 continue;
             }
@@ -188,23 +100,35 @@ fn rewrite_inline_math_line(
             if cancelled.is_cancelled() {
                 return Err(anyhow!("export cancelled"));
             }
+            let buf = output.get_or_insert_with(|| String::with_capacity(line.len() + 32));
+            buf.push_str(&line[copied_until..index]);
             match render_latex_to_svg(&body, theme, theme.typography.text_size * INLINE_MATH_SCALE)
             {
                 Ok(svg) => {
-                    output.push_str(&format!("<span class=\"vlt-inline-math\">{svg}</span>"))
+                    let marker = slots.push_inline(
+                        format!("<span class=\"vlt-inline-math\">{svg}</span>"),
+                        line[index..end].to_owned(),
+                    );
+                    buf.push_str(&marker);
                 }
-                Err(_) => output.push_str(&escape_html(&line[index..end])),
+                Err(_) => buf.push_str(&escape_html(&line[index..end])),
             }
+            copied_until = end;
             index = end;
             continue;
         }
         let Some(character) = line[index..].chars().next() else {
             break;
         };
-        output.push(character);
         index += character.len_utf8();
     }
-    Ok(output)
+    Ok(match output {
+        Some(mut buf) => {
+            buf.push_str(&line[copied_until..]);
+            std::borrow::Cow::Owned(buf)
+        }
+        None => std::borrow::Cow::Borrowed(line),
+    })
 }
 
 fn render_latex_to_svg(
@@ -262,12 +186,12 @@ fn render_latex_svg_with_color(
     })
 }
 
-fn is_root_display_math_start(line: &str) -> bool {
+pub(crate) fn is_root_display_math_start(line: &str) -> bool {
     let trimmed = line.trim_start();
     trimmed.starts_with("$$") && line.len() - trimmed.len() <= 3
 }
 
-fn collect_display_math_region(lines: &[&str], start: usize) -> usize {
+pub(crate) fn collect_display_math_region(lines: &[&str], start: usize) -> usize {
     let opener = lines[start].trim_start().trim_end();
     if opener != "$$" && opener[2..].contains("$$") {
         return start + 1;
@@ -300,12 +224,12 @@ fn parse_display_math_source(raw: &str) -> Option<String> {
 }
 
 #[derive(Clone, Copy)]
-struct MermaidFence {
-    marker: char,
-    length: usize,
+pub(crate) struct MermaidFence {
+    pub(crate) marker: char,
+    pub(crate) length: usize,
 }
 
-fn parse_mermaid_fence_start(line: &str) -> Option<MermaidFence> {
+pub(crate) fn parse_mermaid_fence_start(line: &str) -> Option<MermaidFence> {
     let trimmed = strip_indent(line)?.trim_end();
     let marker = trimmed.chars().next()?;
     if !matches!(marker, '`' | '~') {
@@ -350,11 +274,12 @@ fn strip_indent(line: &str) -> Option<&str> {
 }
 
 fn find_backtick_run(line: &str, mut index: usize, length: usize) -> Option<usize> {
-    while index < line.len() {
-        if line[index..].starts_with(&"`".repeat(length)) {
+    let bytes = line.as_bytes();
+    while index + length <= bytes.len() {
+        if bytes[index] == b'`' && bytes[index..index + length].iter().all(|&b| b == b'`') {
             return Some(index);
         }
-        index += line[index..].chars().next()?.len_utf8();
+        index += 1;
     }
     None
 }

@@ -451,3 +451,73 @@ fn official_shadowed_download_and_offline_cache() {
     let result = typst::compile::<typst_layout::PagedDocument>(&world);
     assert!(result.output.is_ok(), "{:?}", result.output.err());
 }
+
+/// 不同包必须可以并发持有锁（消除全局 DOWNLOAD_LOCK 阻塞）。
+#[test]
+fn package_lock_table_allows_distinct_packages_concurrently_and_prunes() {
+    let table = Arc::new(PackageLockTable::default());
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let spec_a: PackageSpec = "@preview/alpha:1.0.0".parse().expect("spec a");
+    let spec_b: PackageSpec = "@preview/beta:1.0.0".parse().expect("spec b");
+
+    let table_a = Arc::clone(&table);
+    let barrier_a = Arc::clone(&barrier);
+    let handle_a = std::thread::spawn(move || {
+        table_a.with_lock(&spec_a, || {
+            barrier_a.wait();
+        });
+    });
+
+    let table_b = Arc::clone(&table);
+    let barrier_b = Arc::clone(&barrier);
+    let handle_b = std::thread::spawn(move || {
+        table_b.with_lock(&spec_b, || {
+            barrier_b.wait();
+        });
+    });
+
+    handle_a.join().expect("thread a");
+    handle_b.join().expect("thread b");
+    assert_eq!(table.active_entry_count(), 0);
+}
+
+/// 同一包并发请求必须串行（singleflight），且发生 panic 后仍清理锁表项。
+#[test]
+fn package_lock_table_serializes_same_package_and_cleans_up_on_panic() {
+    use std::sync::atomic::AtomicUsize;
+
+    let table = Arc::new(PackageLockTable::default());
+    let active = Arc::new(AtomicUsize::new(0));
+    let max_active = Arc::new(AtomicUsize::new(0));
+    let spec: PackageSpec = "@preview/shared:1.0.0".parse().expect("spec");
+
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let table = Arc::clone(&table);
+            let active = Arc::clone(&active);
+            let max_active = Arc::clone(&max_active);
+            let spec = spec.clone();
+            std::thread::spawn(move || {
+                table.with_lock(&spec, || {
+                    let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    max_active.fetch_max(cur, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(20));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                });
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().expect("worker join");
+    }
+    assert_eq!(max_active.load(Ordering::SeqCst), 1);
+    assert_eq!(table.active_entry_count(), 0);
+
+    let panic_table = Arc::clone(&table);
+    let panic_spec = spec;
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        panic_table.with_lock(&panic_spec, || panic!("simulated download panic"));
+    }));
+    assert!(res.is_err());
+    assert_eq!(table.active_entry_count(), 0);
+}

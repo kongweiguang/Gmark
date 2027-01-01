@@ -427,3 +427,74 @@ fn range_text_strips_embedded_cr_lf_without_duplicating_line_breaks() {
         "got: {extracted:?}"
     );
 }
+
+#[test]
+fn downsample_bitmap_matches_naive_box_average_for_non_divisible_sizes() {
+    let src = make_bitmap(17, 13, |x, y| {
+        [
+            ((x * 37 + y * 13) % 256) as u8,
+            ((x * 11 + y * 29) % 256) as u8,
+            ((x * 53 + y * 7) % 256) as u8,
+            ((x * 19 + y * 41) % 256) as u8,
+        ]
+    });
+    let (dst_w, dst_h) = (5_u32, 4_u32);
+    let fast = downsample_bitmap(&src, dst_w, dst_h);
+    assert_eq!((fast.width, fast.height), (dst_w, dst_h));
+
+    for dy in 0..dst_h {
+        let sy0 = ((u64::from(dy) * 13) / u64::from(dst_h)) as usize;
+        let sy1 = (((u64::from(dy) + 1) * 13) / u64::from(dst_h))
+            .max(sy0 as u64 + 1)
+            .min(13) as usize;
+        for dx in 0..dst_w {
+            let sx0 = ((u64::from(dx) * 17) / u64::from(dst_w)) as usize;
+            let sx1 = (((u64::from(dx) + 1) * 17) / u64::from(dst_w))
+                .max(sx0 as u64 + 1)
+                .min(17) as usize;
+            let mut sum = [0_u64; 4];
+            let mut count = 0_u64;
+            for sy in sy0..sy1 {
+                for sx in sx0..sx1 {
+                    let off = (sy * 17 + sx) * 4;
+                    for c in 0..4 {
+                        sum[c] += u64::from(src.bgra[off + c]);
+                    }
+                    count += 1;
+                }
+            }
+            let off = ((dy * dst_w + dx) * 4) as usize;
+            for c in 0..4 {
+                assert_eq!(fast.bgra[off + c], ((sum[c] + count / 2) / count) as u8);
+            }
+        }
+    }
+}
+
+#[test]
+fn page_text_search_lowercase_matches_search_without_relowercasing() {
+    let mut glyphs = make_line_glyphs("Alpha Beta", 0.0, 0.0, 8.0, 12.0);
+    glyphs.extend(make_line_glyphs("GAMMA alpha", 0.0, 20.0, 8.0, 12.0));
+    let page = PageText::from_glyphs(glyphs, Vec::new());
+
+    assert_eq!(page.search_lowercase(2, "alpha"), page.search(2, "AlPhA"));
+    assert_eq!(
+        page.search_lowercase(2, "beta gamma"),
+        page.search(2, "BETA GaMmA")
+    );
+    assert!(page.search_lowercase(2, "").is_empty());
+}
+
+#[test]
+fn worker_pool_shares_bounded_threads_across_many_engines() {
+    use gmark_plugin_pdf::engine::{PDF_WORKER_POOL_SIZE, worker_pool_thread_count};
+
+    let engines: Vec<PdfEngine> = (0..8).map(|_| PdfEngine::spawn(|_event| {})).collect();
+    assert!(worker_pool_thread_count() >= 1);
+    assert!(worker_pool_thread_count() <= PDF_WORKER_POOL_SIZE);
+    for engine in &engines {
+        assert!(engine.startup_error().is_none());
+        engine.close();
+    }
+    drop(engines);
+}

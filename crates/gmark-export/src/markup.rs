@@ -4,15 +4,14 @@
 
 use std::path::Path;
 
-use anyhow::anyhow;
 use gmark_markdown::{escape_html, sanitize_html_for_export};
-use pulldown_cmark::{Event, Options, Parser};
+use pulldown_cmark::Event;
 
-use crate::ExportCancellation;
 use crate::images::{local_image_data_uri_with_root, render_image_html, sanitize_image_style};
 
 pub(crate) use crate::images::{
-    data_uri_for_bytes, rewrite_local_image_event, rewrite_scaled_standalone_images,
+    data_uri_for_bytes, maybe_image_reference_definitions, rewrite_local_image_event,
+    rewrite_scaled_standalone_image_line,
 };
 
 /// Shared CommonMark code-fence state tracker for line-oriented Markdown rewriters.
@@ -51,15 +50,6 @@ impl CodeFenceState {
         } else {
             false
         }
-    }
-
-    /// Advances fence state for `line` and returns `true` when `line` is a fence delimiter or body
-    /// that line-based Markdown rewriters must preserve verbatim.
-    pub(crate) fn consume_line(&mut self, line: &str) -> bool {
-        if self.observe_closing(line) {
-            return true;
-        }
-        self.observe_opening(line)
     }
 }
 
@@ -103,76 +93,6 @@ pub(crate) fn is_root_comment_start(line: &str) -> bool {
     trimmed.starts_with("<!--") && line.len() - trimmed.len() <= 3
 }
 
-/// Sanitizes raw HTML events before later passes add Gmark-owned markup.
-pub(crate) fn rewrite_unsafe_html_blocks(
-    markdown: &str,
-    base_dir: Option<&Path>,
-    allowed_root: Option<&Path>,
-    options: Options,
-    cancelled: &dyn ExportCancellation,
-) -> anyhow::Result<String> {
-    let markdown = rewrite_root_html_blocks(markdown, base_dir, allowed_root, cancelled)?;
-    let mut replacements = Vec::new();
-    for (event, range) in Parser::new_ext(&markdown, options).into_offset_iter() {
-        if cancelled.is_cancelled() {
-            return Err(anyhow!("export cancelled"));
-        }
-        let sanitized = sanitize_html_event(event, base_dir, allowed_root);
-        if let Event::Html(value) | Event::InlineHtml(value) = sanitized {
-            replacements.push((range, value.into_string()));
-        }
-    }
-    if replacements.is_empty() {
-        return Ok(markdown);
-    }
-
-    let mut rewritten = String::with_capacity(markdown.len());
-    let mut copied_until = 0;
-    for (range, replacement) in replacements {
-        if range.start < copied_until {
-            continue;
-        }
-        rewritten.push_str(&markdown[copied_until..range.start]);
-        rewritten.push_str(&replacement);
-        copied_until = range.end;
-    }
-    rewritten.push_str(&markdown[copied_until..]);
-    Ok(rewritten)
-}
-
-fn rewrite_root_html_blocks(
-    markdown: &str,
-    base_dir: Option<&Path>,
-    allowed_root: Option<&Path>,
-    cancelled: &dyn ExportCancellation,
-) -> anyhow::Result<String> {
-    let lines = markdown.split('\n').collect::<Vec<_>>();
-    let mut rewritten = Vec::with_capacity(lines.len());
-    let mut index = 0;
-    let mut active_fence = CodeFenceState::default();
-    while index < lines.len() {
-        if cancelled.is_cancelled() {
-            return Err(anyhow!("export cancelled"));
-        }
-        let line = lines[index];
-        if active_fence.consume_line(line) {
-            rewritten.push(line.to_owned());
-            index += 1;
-            continue;
-        }
-        let Some(start) = root_html_start(line) else {
-            rewritten.push(line.to_owned());
-            index += 1;
-            continue;
-        };
-        let end = collect_html_region(&lines, index, &start);
-        let raw = lines[index..end].join("\n");
-        rewritten.push(sanitize_html_block(&raw, base_dir, allowed_root));
-        index = end;
-    }
-    Ok(rewritten.join("\n"))
-}
-
 /// Replaces unsafe raw HTML emitted by either pulldown-cmark HTML event variant.
 pub(crate) fn sanitize_html_event<'a>(
     event: Event<'a>,
@@ -203,13 +123,13 @@ struct HtmlTag {
 }
 
 #[derive(Clone, Debug)]
-struct HtmlStart {
+pub(crate) struct HtmlStart {
     name: String,
     self_closing: bool,
     closes_same_line: bool,
 }
 
-fn root_html_start(line: &str) -> Option<HtmlStart> {
+pub(crate) fn root_html_start(line: &str) -> Option<HtmlStart> {
     let trimmed = line.trim_start();
     if line.len() - trimmed.len() > 3 || trimmed.starts_with("<!--") {
         return None;
@@ -226,7 +146,7 @@ fn root_html_start(line: &str) -> Option<HtmlStart> {
     })
 }
 
-fn collect_html_region(lines: &[&str], start: usize, html: &HtmlStart) -> usize {
+pub(crate) fn collect_html_region(lines: &[&str], start: usize, html: &HtmlStart) -> usize {
     if html.self_closing || html.closes_same_line {
         return start + 1;
     }
@@ -244,7 +164,11 @@ fn collect_html_region(lines: &[&str], start: usize, html: &HtmlStart) -> usize 
     lines.len()
 }
 
-fn sanitize_html_block(raw: &str, base_dir: Option<&Path>, allowed_root: Option<&Path>) -> String {
+pub(crate) fn sanitize_html_block(
+    raw: &str,
+    base_dir: Option<&Path>,
+    allowed_root: Option<&Path>,
+) -> String {
     sanitize_html(raw, base_dir, allowed_root)
 }
 

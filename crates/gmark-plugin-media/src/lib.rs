@@ -39,12 +39,14 @@ pub use handle::{
 pub use i18n::{MediaLocale, MediaStrings, current_locale, current_strings};
 pub use image_decode::{
     IMAGE_PREVIEW_MAX_PIXELS, IMAGE_PREVIEW_MAX_TILED_PIXELS, IMAGE_PREVIEW_TILE_EDGE,
-    ImageAssetKey, ImagePreviewAsset, ImagePreviewAssetLoader, ImagePreviewContent,
-    ImagePreviewTile, ImagePreviewTileLoader, ImagePreviewTileRow, ImagePreviewTileSource,
-    acquire_image_asset_key, bounded_tile_band_height, image_asset_ref_count,
+    ImageAssetKey, ImageAssetRefGuard, ImagePreviewAsset, ImagePreviewAssetLoader,
+    ImagePreviewContent, ImagePreviewTile, ImagePreviewTileLoader, ImagePreviewTileRow,
+    ImagePreviewTileSource, acquire_image_asset_key, bounded_tile_band_height,
+    image_asset_entry_exists, image_asset_inflight_count, image_asset_ref_count,
     load_image_preview_asset, load_image_preview_asset_with_rotation, register_image_asset_tiles,
-    release_image_asset_key, validate_image_preview_dimensions,
-    validate_image_preview_tiled_dimensions, visible_tile_row_window,
+    release_image_asset_key, rotate_bgra_image_90_cw, rotate_preview_asset_clockwise,
+    validate_image_preview_dimensions, validate_image_preview_tiled_dimensions,
+    visible_tile_row_window,
 };
 pub use image_toolbar::{
     ZoomToolbarExtraAction, ZoomToolbarMaterialStyle, ZoomToolbarProps, render_zoom_toolbar,
@@ -61,7 +63,8 @@ pub use svg_raster::{
     MAX_SVG_SOURCE_BYTES, SVG_PREVIEW_MAX_EDGE, SVG_PREVIEW_MAX_PIXELS, SvgPreviewAsset,
     SvgRasterCache, SvgRasterCacheKey, SvgRasterSize, bounded_svg_raster_size, fit_svg_raster_size,
     parse_restricted_svg, rasterize_svg_preview, rasterize_svg_preview_at_scale,
-    read_bounded_svg_bytes, svg_preview_raster_size, svg_raster_quality_tier, warm_svg_font_db,
+    read_bounded_svg_bytes, svg_preview_raster_size, svg_raster_quality_tier,
+    unpremultiply_rgba_to_bgra, warm_svg_font_db,
 };
 pub use svg_view::SvgPreviewView;
 pub use view_state::{MediaViewKind, MediaViewState, OpenFailureKind, sanitize_zoom};

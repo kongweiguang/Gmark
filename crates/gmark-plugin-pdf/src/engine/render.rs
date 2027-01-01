@@ -172,51 +172,67 @@ pub fn downsample_bitmap(src: &PdfBitmap, dst_w: u32, dst_h: u32) -> PdfBitmap {
         return src.clone();
     }
 
-    let mut out = vec![0xff_u8; (dst_w as usize) * (dst_h as usize) * 4];
+    let dst_w_usize = dst_w as usize;
+    let dst_h_usize = dst_h as usize;
+    let mut out = vec![0xff_u8; dst_w_usize * dst_h_usize * 4];
     let src_w_u64 = u64::from(src.width);
     let src_h_u64 = u64::from(src.height);
     let dst_w_u64 = u64::from(dst_w);
     let dst_h_u64 = u64::from(dst_h);
 
+    // Precompute horizontal source spans once instead of repeating 64-bit divisions per pixel.
+    let mut x_ranges = Vec::with_capacity(dst_w_usize);
+    for dx in 0..dst_w {
+        let sx0 = ((u64::from(dx) * src_w_u64) / dst_w_u64) as usize;
+        let sx1 = (((u64::from(dx) + 1) * src_w_u64) / dst_w_u64)
+            .max(sx0 as u64 + 1)
+            .min(src_w_u64) as usize;
+        x_ranges.push((sx0 * 4, sx1 * 4));
+    }
+
+    // Row-major accumulation scans each source row sequentially (cache-friendly) with slice chunks.
+    let mut row_sums = vec![[0_u64; 4]; dst_w_usize];
     for dy in 0..dst_h {
         let sy0 = ((u64::from(dy) * src_h_u64) / dst_h_u64) as usize;
         let sy1 = (((u64::from(dy) + 1) * src_h_u64) / dst_h_u64)
             .max(sy0 as u64 + 1)
             .min(src_h_u64) as usize;
+        let row_count = (sy1 - sy0) as u64;
+        row_sums.fill([0_u64; 4]);
 
-        for dx in 0..dst_w {
-            let sx0 = ((u64::from(dx) * src_w_u64) / dst_w_u64) as usize;
-            let sx1 = (((u64::from(dx) + 1) * src_w_u64) / dst_w_u64)
-                .max(sx0 as u64 + 1)
-                .min(src_w_u64) as usize;
-
-            let mut sum = [0_u64; 4];
-            let mut count = 0_u64;
-
-            for sy in sy0..sy1 {
-                let row_offset = sy * src_stride;
-                for sx in sx0..sx1 {
-                    let pixel_offset = row_offset + sx * 4;
-                    if let Some(px) = src.bgra.get(pixel_offset..pixel_offset + 4) {
-                        sum[0] += u64::from(px[0]);
-                        sum[1] += u64::from(px[1]);
-                        sum[2] += u64::from(px[2]);
-                        sum[3] += u64::from(px[3]);
-                        count += 1;
-                    }
+        for sy in sy0..sy1 {
+            let row_start = sy * src_stride;
+            let row = &src.bgra[row_start..row_start + src_stride];
+            for (sum, &(xb0, xb1)) in row_sums.iter_mut().zip(x_ranges.iter()) {
+                let mut acc0 = sum[0];
+                let mut acc1 = sum[1];
+                let mut acc2 = sum[2];
+                let mut acc3 = sum[3];
+                for px in row[xb0..xb1].as_chunks::<4>().0 {
+                    acc0 += u64::from(px[0]);
+                    acc1 += u64::from(px[1]);
+                    acc2 += u64::from(px[2]);
+                    acc3 += u64::from(px[3]);
                 }
+                *sum = [acc0, acc1, acc2, acc3];
             }
+        }
 
-            let dst_offset = ((dy as usize) * (dst_w as usize) + (dx as usize)) * 4;
-            if count > 0
-                && let Some(dst_px) = out.get_mut(dst_offset..dst_offset + 4)
-            {
-                let half = count / 2;
-                dst_px[0] = ((sum[0] + half) / count) as u8;
-                dst_px[1] = ((sum[1] + half) / count) as u8;
-                dst_px[2] = ((sum[2] + half) / count) as u8;
-                dst_px[3] = ((sum[3] + half) / count) as u8;
-            }
+        let dst_row_start = (dy as usize) * dst_w_usize * 4;
+        let dst_row = &mut out[dst_row_start..dst_row_start + dst_w_usize * 4];
+        for ((dst_px, sum), &(xb0, xb1)) in dst_row
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(row_sums.iter())
+            .zip(x_ranges.iter())
+        {
+            let count = row_count * (((xb1 - xb0) / 4) as u64);
+            let half = count / 2;
+            dst_px[0] = ((sum[0] + half) / count) as u8;
+            dst_px[1] = ((sum[1] + half) / count) as u8;
+            dst_px[2] = ((sum[2] + half) / count) as u8;
+            dst_px[3] = ((sum[3] + half) / count) as u8;
         }
     }
 

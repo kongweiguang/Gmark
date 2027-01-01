@@ -68,3 +68,16 @@ fn package_guidance_is_localized() {
             .contains("Workspace Folder")
     );
 }
+
+#[test]
+fn chinese_locale_detection_uses_language_id_and_handles_utf8_safely() {
+    for tag in ["zh", "ZH", "zh-CN", "zh-TW", "zh-Hans", "zh_CN", " zh-HK "] {
+        assert!(is_chinese_language_id(tag), "expected Chinese tag: {tag:?}");
+    }
+    for tag in ["", "en", "en-US", "zhTW", "ja-JP", "fr-FR", "中文", "z"] {
+        assert!(
+            !is_chinese_language_id(tag),
+            "expected non-Chinese tag: {tag:?}"
+        );
+    }
+}

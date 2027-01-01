@@ -654,3 +654,43 @@ fn typst_default_backend_renders_markdown_with_math_mermaid_and_native_typst_doc
     assert_eq!(doc_svgs.len(), 1);
     assert!(doc_svgs[0].contains("<svg"));
 }
+
+#[test]
+fn single_pass_pipeline_preserves_comments_math_toc_and_blocks_slot_spoofing() {
+    let md = concat!(
+        "[TOC]\n\n",
+        "# Energy $E=mc^2$\n\n",
+        "<!-- plain comment with <tag> -->\n\n",
+        "<!--GMKBLK0X0Z-->\n\n",
+        "Body with $a+b$ and `literal $c+d$`.\n",
+    );
+    let html = gmark_export::render_html(md, &ExportTheme::default(), "SinglePass");
+    assert!(
+        html.contains(r##"<a href="#energy-emc2">Energy $E=mc^2$</a>"##)
+            || (html.contains("Energy $E=mc^2$</a>") && html.contains("gmark-toc")),
+        "TOC must keep original inline math source text: {html}"
+    );
+    assert!(
+        html.contains("class=\"vlt-inline-math\""),
+        "inline math must render as SVG span in body and heading: {html}"
+    );
+    assert!(
+        html.contains("<code>literal $c+d$</code>"),
+        "inline code span must not be rewritten as math: {html}"
+    );
+    assert!(
+        html.contains(
+            "<pre class=\"vlt-comment\">&lt;!-- plain comment with &lt;tag&gt; --&gt;</pre>"
+        ),
+        "visible comment must be escaped directly without base64 artifacts: {html}"
+    );
+    assert!(
+        !html.contains("gmark-comment:"),
+        "legacy base64 comment prefix must not leak: {html}"
+    );
+    let without_user_literal = html.replace("&lt;!--GMKBLK0X0Z--&gt;", "");
+    assert!(
+        !without_user_literal.contains("GMKINL") && !without_user_literal.contains("GMKBLK"),
+        "internal slot sentinels must never leak into final HTML: {without_user_literal}"
+    );
+}

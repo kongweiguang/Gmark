@@ -5,10 +5,13 @@
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context as _, Result, bail};
-use image::{DynamicImage, ImageDecoder as _, ImageReader, metadata::Orientation};
+use gpui::RenderImage;
+use image::{DynamicImage, Frame, ImageDecoder as _, ImageReader, metadata::Orientation};
+use smallvec::smallvec;
 
 use super::{
     IMAGE_PREVIEW_MAX_DECODE_BYTES, IMAGE_PREVIEW_TILE_EDGE, ImagePreviewTile, ImagePreviewTileRow,
@@ -115,6 +118,58 @@ pub(super) fn load_png_tiles(
         );
     }
     Ok((rows, has_transparency, width, height))
+}
+
+/// Decodes a normal (`<= 32MP`) raster image straight into a BGRA GPUI [`RenderImage`].
+///
+/// Applies EXIF orientation and requested 90-degree rotation, detects transparency, and swaps
+/// RGBA to BGRA in a single pass with zero PNG re-encode/decode overhead.
+pub(super) fn load_direct_bgra_image(
+    path: &Path,
+    expected_width: u32,
+    expected_height: u32,
+    rotation_quarters: u8,
+) -> Result<(Arc<RenderImage>, bool, u32, u32)> {
+    let mut reader = ImageReader::open(path)
+        .with_context(|| format!("failed to open image '{}'", path.display()))?
+        .with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(IMAGE_PREVIEW_MAX_DECODE_BYTES);
+    reader.limits(limits);
+    let mut decoder = reader
+        .into_decoder()
+        .with_context(|| format!("failed to decode image '{}'", path.display()))?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut dynamic = DynamicImage::from_decoder(decoder)
+        .with_context(|| format!("failed to decode image '{}'", path.display()))?;
+    if (dynamic.width(), dynamic.height()) != (expected_width, expected_height) {
+        bail!(
+            "image dimensions changed while opening '{}'",
+            path.display()
+        );
+    }
+    dynamic.apply_orientation(orientation);
+    let dynamic = match rotation_quarters % 4 {
+        1 => dynamic.rotate90(),
+        2 => dynamic.rotate180(),
+        3 => dynamic.rotate270(),
+        _ => dynamic,
+    };
+    let mut image = dynamic.into_rgba8();
+    let (final_width, final_height) = image.dimensions();
+    let mut has_transparency = false;
+    for pixel in image.as_flat_samples_mut().samples.as_chunks_mut::<4>().0 {
+        if pixel[3] < 255 {
+            has_transparency = true;
+        }
+        pixel.swap(0, 2);
+    }
+    Ok((
+        Arc::new(RenderImage::new(smallvec![Frame::new(image)])),
+        has_transparency,
+        final_width,
+        final_height,
+    ))
 }
 
 pub(super) fn load_generic_tiles(

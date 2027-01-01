@@ -6,7 +6,11 @@
 //! Ensures `resvg` parsing, system font database initialization, and pixel unpremultiplication
 //! never block the GPUI UI thread, while monotonically discarding stale in-flight tasks.
 
-use std::sync::Arc;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::Duration;
 
 use gmark_document_runtime::DocumentEvent;
@@ -17,7 +21,50 @@ use crate::svg_raster::{SvgPreviewAsset, SvgRasterCacheKey, rasterize_svg_previe
 
 /// Debounce delay (ms) coalescing rapid Split-mode typing and zoom-tier transitions.
 pub(crate) const SVG_EDIT_DEBOUNCE_MS: u64 = 120;
-const CONTROLLER_POLL_INTERVAL_MS: u64 = 80;
+
+/// Zero-polling async wakeup flag bridging push callbacks from `DocumentHandle` into GPUI tasks.
+#[derive(Default)]
+struct WakeSignal {
+    notified: AtomicBool,
+    waker: Mutex<Option<Waker>>,
+}
+
+impl WakeSignal {
+    fn notify(&self) {
+        self.notified.store(true, Ordering::Release);
+        if let Ok(mut guard) = self.waker.lock()
+            && let Some(waker) = guard.take()
+        {
+            waker.wake();
+        }
+    }
+
+    fn wait(self: &Arc<Self>) -> WaitWake<'_> {
+        WaitWake { signal: self }
+    }
+}
+
+struct WaitWake<'a> {
+    signal: &'a WakeSignal,
+}
+
+impl Future for WaitWake<'_> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<()> {
+        if self.signal.notified.swap(false, Ordering::AcqRel) {
+            return Poll::Ready(());
+        }
+        if let Ok(mut guard) = self.signal.waker.lock() {
+            *guard = Some(cx.waker().clone());
+        }
+        if self.signal.notified.swap(false, Ordering::AcqRel) {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }
+}
 
 impl SvgPreviewView {
     /// Resolves the current `(path, revision)` key and rasterized asset synchronously via `self.cache`.
@@ -31,42 +78,56 @@ impl SvgPreviewView {
     }
 
     fn current_source_revision(&self) -> std::result::Result<u64, String> {
-        if let Some((handle, _)) = self.backing.shared_handle() {
-            let controller = handle
-                .lock()
-                .map_err(|error| format!("SVG document lock failed: {error}"))?;
-            return Ok(controller.session().store.revision().0);
-        }
         match &self.backing {
+            SvgSourceBacking::SharedLease { lease, .. } => {
+                let handle = lease.handle();
+                let controller = handle
+                    .lock()
+                    .map_err(|error| format!("SVG document lock failed: {error}"))?;
+                Ok(controller.session().store.revision().0)
+            }
+            SvgSourceBacking::BorrowedHandle { handle, .. } => {
+                let controller = handle
+                    .lock()
+                    .map_err(|error| format!("SVG document lock failed: {error}"))?;
+                Ok(controller.session().store.revision().0)
+            }
             SvgSourceBacking::Standalone { bytes, revision } => match bytes {
                 Ok(_) => Ok(*revision),
                 Err(error) => Err(error.clone()),
             },
-            SvgSourceBacking::SharedLease { .. } | SvgSourceBacking::BorrowedHandle { .. } => {
-                unreachable!("handled by shared_handle branch")
-            }
         }
     }
 
     pub(super) fn read_current_source(&self) -> std::result::Result<(u64, Arc<[u8]>), String> {
-        if let Some((handle, _)) = self.backing.shared_handle() {
-            let controller = handle
-                .lock()
-                .map_err(|error| format!("SVG document lock failed: {error}"))?;
-            let session = controller.session();
-            let revision = session.store.revision().0;
-            let snapshot = session.store.snapshot();
-            let bytes = snapshot
-                .read_range(0..snapshot.len())
-                .map_err(|error| format!("failed to read SVG snapshot: {error}"))?;
-            return Ok((revision, Arc::from(bytes)));
-        }
         match &self.backing {
+            SvgSourceBacking::SharedLease { lease, .. } => {
+                let handle = lease.handle();
+                let controller = handle
+                    .lock()
+                    .map_err(|error| format!("SVG document lock failed: {error}"))?;
+                let session = controller.session();
+                let revision = session.store.revision().0;
+                let snapshot = session.store.snapshot();
+                let bytes = snapshot
+                    .read_range(0..snapshot.len())
+                    .map_err(|error| format!("failed to read SVG snapshot: {error}"))?;
+                Ok((revision, Arc::from(bytes)))
+            }
+            SvgSourceBacking::BorrowedHandle { handle, .. } => {
+                let controller = handle
+                    .lock()
+                    .map_err(|error| format!("SVG document lock failed: {error}"))?;
+                let session = controller.session();
+                let revision = session.store.revision().0;
+                let snapshot = session.store.snapshot();
+                let bytes = snapshot
+                    .read_range(0..snapshot.len())
+                    .map_err(|error| format!("failed to read SVG snapshot: {error}"))?;
+                Ok((revision, Arc::from(bytes)))
+            }
             SvgSourceBacking::Standalone { bytes, revision } => {
                 bytes.clone().map(|data| (*revision, data))
-            }
-            SvgSourceBacking::SharedLease { .. } | SvgSourceBacking::BorrowedHandle { .. } => {
-                unreachable!("handled by shared_handle branch")
             }
         }
     }
@@ -124,7 +185,7 @@ impl SvgPreviewView {
             return false;
         }
 
-        let (revision, bytes) = match self.read_current_source() {
+        let (bytes_revision, bytes) = match self.read_current_source() {
             Ok(source) => source,
             Err(error) => {
                 if self.last_error.as_deref() != Some(error.as_str()) {
@@ -136,23 +197,9 @@ impl SvgPreviewView {
         };
         let cache_key = SvgRasterCacheKey {
             path: self.path.clone(),
-            revision,
+            revision: bytes_revision,
         };
         let full_key = (cache_key.clone(), desired_tier);
-        if self.active_render_key.as_ref() == Some(&full_key) {
-            self.cache.record_hit();
-            return false;
-        }
-        if let Some(cached) = self.cache.get_cached(&cache_key, desired_tier) {
-            self.raster_generation = self.raster_generation.saturating_add(1);
-            self.raster_task = None;
-            self.pending_render_key = None;
-            self.apply_raster_outcome(cache_key, desired_tier, cached);
-            return true;
-        }
-        if self.pending_render_key.as_ref() == Some(&full_key) {
-            return false;
-        }
 
         self.raster_generation = self.raster_generation.saturating_add(1);
         let generation = self.raster_generation;
@@ -224,34 +271,48 @@ impl SvgPreviewView {
         }
     }
 
-    /// Subscribes standalone lease-backed `SvgPreviewView` instances to `DocumentController`
-    /// events so edits or external conflicts from sibling panes refresh this preview automatically.
+    /// Registers a 0Hz-idle push-driven wakeup for standalone lease-backed `SvgPreviewView`
+    /// instances instead of running a periodic 80ms polling timer.
+    ///
+    /// Note: `gmark-document-runtime` currently exposes push callbacks for save-state transitions
+    /// (`complete_save` / `fail_save`); embedded `SvgDocumentView` previews additionally observe
+    /// live in-memory edits directly via `cx.observe(&source, ...)` at 0Hz idle.
     pub(super) fn start_shared_controller_subscription(&mut self, cx: &mut Context<Self>) {
         self.controller_event_task = Task::ready(());
         self.controller_events = None;
+        self.save_state_registration = None;
         let SvgSourceBacking::SharedLease { lease, document_id } = &self.backing else {
             return;
         };
         let document_id = *document_id;
-        let Ok((_, subscription)) = lease.handle().subscribe_with_snapshot() else {
+        let handle = lease.handle();
+        let Ok((_, subscription)) = handle.subscribe_with_snapshot() else {
             return;
         };
+        let signal = Arc::new(WakeSignal::default());
+        let signal_cb = Arc::clone(&signal);
+        let registration = handle
+            .register_save_state_callback(Arc::new(move |_state| {
+                signal_cb.notify();
+            }))
+            .ok();
         self.controller_events = Some(subscription);
-        self.controller_event_task = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(CONTROLLER_POLL_INTERVAL_MS))
-                    .await;
-                let stop = this
-                    .update(cx, |view, cx| {
-                        view.poll_shared_controller_events(document_id, cx)
-                    })
-                    .unwrap_or(true);
-                if stop {
-                    break;
+        self.save_state_registration = registration;
+        if self.save_state_registration.is_some() {
+            self.controller_event_task = cx.spawn(async move |this, cx| {
+                loop {
+                    signal.wait().await;
+                    let stop = this
+                        .update(cx, |view, cx| {
+                            view.poll_shared_controller_events(document_id, cx)
+                        })
+                        .unwrap_or(true);
+                    if stop {
+                        break;
+                    }
                 }
-            }
-        });
+            });
+        }
     }
 
     fn poll_shared_controller_events(

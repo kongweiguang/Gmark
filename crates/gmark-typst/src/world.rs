@@ -7,8 +7,9 @@ mod packages;
 pub(crate) use packages::PackagePermission;
 #[path = "world_sandbox.rs"]
 mod sandbox;
+pub(crate) use sandbox::is_disallowed_reparse_point;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -113,6 +114,10 @@ struct CachedFileEntry {
 #[derive(Default)]
 struct ShadowState {
     files: HashMap<FileId, (u64, Arc<String>)>,
+    /// Cached sandbox-validated `raw_path -> Option<FileId>` mapping so repeated keystroke compiles
+    /// skip `fs::canonicalize` and segment-by-segment symlink walks for known shadow paths.
+    /// Cleared on [`GmarkTypstWorld::invalidate_auxiliary_caches`].
+    resolved_paths: HashMap<PathBuf, Option<FileId>>,
     next_rev: u64,
 }
 
@@ -266,7 +271,8 @@ impl GmarkTypstWorld {
         guard.replace(new_source);
     }
 
-    /// Explicitly clears cached auxiliary files and sources (used by manual Recompile).
+    /// Explicitly clears cached auxiliary files, sources, and shadow path resolutions
+    /// (used by manual Recompile). In-memory shadow buffers themselves remain intact.
     pub(crate) fn invalidate_auxiliary_caches(&self) {
         self.source_cache
             .lock()
@@ -276,61 +282,111 @@ impl GmarkTypstWorld {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();
+        self.shadows
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .resolved_paths
+            .clear();
     }
 
     /// Replaces the in-memory shadow overlay for unsaved sibling `.typ` files inside the active
     /// workspace sandbox. Files outside `canonical_root`, symlinks/reparse points, and the main
     /// file itself are ignored; strictly disabled for untitled / `CurrentFileOnly` / offline worlds.
+    ///
+    /// Uses cached path validation and in-place content comparison so unchanged shadow files
+    /// incur zero `fs::canonicalize` calls, zero `String` clones, and zero revision bumps.
     pub(crate) fn set_shadow_files(&self, shadows: &HashMap<PathBuf, String>) {
         let ResolvedMode::Workspace {
             canonical_root: Some(root),
         } = &self.mode
         else {
-            self.shadows
+            let mut guard = self
+                .shadows
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .files
-                .clear();
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.files.clear();
+            guard.resolved_paths.clear();
             return;
         };
 
-        let mut next_map: HashMap<FileId, String> = HashMap::new();
-        for (path, text) in shadows {
-            if let Some(id) = self.virtualize_sandboxed_shadow_path(root, path)
-                && id != self.main_id
-            {
-                next_map.insert(id, text.clone());
+        // Fast path: nothing active and nothing supplied.
+        if shadows.is_empty() {
+            let mut guard = self
+                .shadows
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.files.is_empty() {
+                return;
             }
+            let removed_ids: Vec<FileId> = guard.files.keys().copied().collect();
+            guard.files.clear();
+            drop(guard);
+            let mut file_cache = self
+                .file_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for id in removed_ids {
+                file_cache.remove(&id);
+            }
+            return;
         }
+
+        // Resolve only paths not yet present in `resolved_paths` outside the mutex.
+        let uncached_paths: Vec<PathBuf> = {
+            let guard = self
+                .shadows
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            shadows
+                .keys()
+                .filter(|path| !guard.resolved_paths.contains_key(*path))
+                .cloned()
+                .collect()
+        };
+        let newly_resolved: Vec<(PathBuf, Option<FileId>)> = uncached_paths
+            .into_iter()
+            .map(|path| {
+                let id = self
+                    .virtualize_sandboxed_shadow_path(root, &path)
+                    .filter(|&id| id != self.main_id);
+                (path, id)
+            })
+            .collect();
 
         let mut guard = self
             .shadows
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut changed_ids = Vec::new();
+        for (path, id) in newly_resolved {
+            guard.resolved_paths.insert(path, id);
+        }
 
-        // Detect removed shadows.
+        let mut seen_ids = HashSet::with_capacity(shadows.len());
+        let mut changed_ids = Vec::new();
+        for (path, text) in shadows {
+            let Some(Some(id)) = guard.resolved_paths.get(path).copied() else {
+                continue;
+            };
+            seen_ids.insert(id);
+            let unchanged = guard
+                .files
+                .get(&id)
+                .is_some_and(|(_, existing)| existing.as_str() == text.as_str());
+            if !unchanged {
+                guard.next_rev = guard.next_rev.wrapping_add(1);
+                let rev = guard.next_rev;
+                guard.files.insert(id, (rev, Arc::new(text.clone())));
+                changed_ids.push(id);
+            }
+        }
+
         guard.files.retain(|id, _| {
-            let keep = next_map.contains_key(id);
+            let keep = seen_ids.contains(id);
             if !keep {
                 changed_ids.push(*id);
             }
             keep
         });
-
-        // Detect added or modified shadows.
-        for (id, new_text) in next_map {
-            let unchanged = guard
-                .files
-                .get(&id)
-                .is_some_and(|(_, existing)| existing.as_str() == new_text.as_str());
-            if !unchanged {
-                guard.next_rev = guard.next_rev.wrapping_add(1);
-                let rev = guard.next_rev;
-                guard.files.insert(id, (rev, Arc::new(new_text)));
-                changed_ids.push(id);
-            }
-        }
         drop(guard);
 
         if !changed_ids.is_empty() {
@@ -707,3 +763,7 @@ impl IdeWorld for GmarkTypstWorld {
         files
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/world_shadow_cache.rs"]
+mod shadow_cache_tests;

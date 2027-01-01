@@ -48,7 +48,8 @@ impl Render for SettingsView {
         let match_counts = self.matching_sections(cx);
 
         let nav_rail = self.render_nav_rail(&theme, visual_prefs, &i18n, &match_counts, cx);
-        let content_pane = self.render_content_pane(&theme, visual_prefs, &i18n, &match_counts, cx);
+        let content_pane =
+            self.render_content_pane(window, &theme, visual_prefs, &i18n, &match_counts, cx);
         let nav_bg = nav_rail_background(theme.as_ref());
 
         div()
@@ -408,6 +409,7 @@ impl SettingsView {
 
     fn render_content_pane(
         &self,
+        window: &Window,
         theme: &Theme,
         visual_prefs: ResolvedVisualPreferences,
         i18n: &SettingsI18n,
@@ -553,6 +555,7 @@ impl SettingsView {
                 theme,
                 visual_prefs,
                 i18n,
+                window,
                 cx,
             );
             for element in section_elements {
@@ -561,14 +564,21 @@ impl SettingsView {
         }
 
         div()
-            .id("settings-content-scroll")
-            .debug_selector(|| "settings-content-scroll".to_owned())
+            .relative()
             .flex_1()
             .min_h(px(0.0))
             .min_w(px(0.0))
             .w_full()
-            .overflow_y_scrollbar()
-            .child(inner)
+            .child(
+                div()
+                    .id("settings-content-scroll")
+                    .debug_selector(|| "settings-content-scroll".to_owned())
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.content_scroll_handle)
+                    .child(inner),
+            )
+            .vertical_scrollbar(&self.content_scroll_handle)
             .into_any_element()
     }
 }

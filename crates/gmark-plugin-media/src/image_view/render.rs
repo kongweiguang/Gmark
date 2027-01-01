@@ -9,7 +9,9 @@ use gpui::{prelude::FluentBuilder as _, *};
 use super::canvas::{render_image_message, render_tiled_image_canvas};
 use super::{ImagePreviewView, current_theme};
 use crate::i18n::current_strings;
-use crate::image_decode::{ImagePreviewAssetLoader, register_image_asset_tiles};
+use crate::image_decode::{
+    ImagePreviewAssetLoader, ImagePreviewContent, register_image_asset_tiles,
+};
 use crate::image_toolbar::{ZoomToolbarProps, render_viewport_bounds_probe, render_zoom_toolbar};
 use crate::zoom::{
     MEDIA_PREVIEW_PADDING, MEDIA_TOOLBAR_SAFE_HEIGHT, MediaZoomAction, compute_fit_stage_layout,
@@ -24,25 +26,36 @@ impl Render for ImagePreviewView {
             self.scroll_handle.set_offset(offset);
         }
 
-        let asset = window.use_asset::<ImagePreviewAssetLoader>(&self.asset_key, cx);
-        let Some(asset) = asset else {
-            return render_image_message(
-                "image-preview-loading",
-                strings.image_loading_without_alt.clone(),
-                &theme,
-                &self.focus_handle,
-            );
-        };
-        let asset = match asset {
-            Ok(asset) => asset,
-            Err(error) => {
-                self.last_error = Some(error.to_string());
+        let asset = if let Some(override_asset) = self.rotated_direct_override.clone() {
+            override_asset
+        } else {
+            let loaded = window.use_asset::<ImagePreviewAssetLoader>(&self.asset_key, cx);
+            let Some(loaded) = loaded else {
                 return render_image_message(
-                    "image-preview-error",
-                    format!("{}: {error}", strings.file_open_failed_title),
+                    "image-preview-loading",
+                    strings.image_loading_without_alt.clone(),
                     &theme,
                     &self.focus_handle,
                 );
+            };
+            match loaded {
+                Ok(asset) => {
+                    if matches!(asset.content, ImagePreviewContent::Direct(_)) {
+                        self.direct_asset = Some(Arc::clone(&asset));
+                    } else {
+                        self.direct_asset = None;
+                    }
+                    asset
+                }
+                Err(error) => {
+                    self.last_error = Some(error.to_string());
+                    return render_image_message(
+                        "image-preview-error",
+                        format!("{}: {error}", strings.file_open_failed_title),
+                        &theme,
+                        &self.focus_handle,
+                    );
+                }
             }
         };
 

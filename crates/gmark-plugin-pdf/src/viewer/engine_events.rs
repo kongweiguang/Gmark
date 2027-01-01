@@ -41,6 +41,27 @@ impl PdfViewerView {
                     self.close_loading_inputs(cx);
                     changed = true;
                 }
+                PdfEvent::FileChanged { doc, .. } if doc == self.doc_id => {
+                    // Preserve the user's viewport target while invalidating stale tiles and layout
+                    // before the refreshed `Opened` event arrives with updated page geometry.
+                    if self.pending_restore.is_none() && self.load_state.is_ready() {
+                        self.pending_restore = Some(super::state_codec::PdfViewState::new(
+                            self.layout.current_page(),
+                            self.layout.zoom(),
+                            self.layout.fit_mode(),
+                            self.layout.scroll_x(),
+                            self.layout.scroll_y() as f32,
+                        ));
+                    }
+                    self.pointer.selection = None;
+                    self.find.clear_results(&self.engine);
+                    self.cache.clear();
+                    self.layout.set_pages(Vec::new());
+                    self.load_state = PdfLoadState::Loading;
+                    self.file_meta = super::state_codec::read_file_meta(&self.path);
+                    self.last_notified_status = None;
+                    changed = true;
+                }
                 PdfEvent::Tile { doc, key, bitmap } if doc == self.doc_id => {
                     if self.cache.insert_tile(key, bitmap) {
                         self.request_wanted();

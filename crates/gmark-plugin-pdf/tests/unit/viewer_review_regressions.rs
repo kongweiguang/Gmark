@@ -158,3 +158,79 @@ fn reload_returns_focus_only_from_removed_input(cx: &mut TestAppContext) {
         assert!(view.read(cx).focus_handle(cx).is_focused(window));
     });
 }
+
+/// Regression test for BUG-024: external PDF changes reported by idle recycle clear stale
+/// tiles, mark layout stale, and refresh page count/clamping on the subsequent `Opened` event.
+#[gpui::test]
+fn file_changed_event_clears_stale_cache_and_refreshes_layout(cx: &mut TestAppContext) {
+    use crate::engine::{PdfBitmap, TileKey};
+    let (view, visual) =
+        cx.add_window_view(|_, cx| PdfViewerView::new(PathBuf::from("external.pdf"), None, cx));
+    visual.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.sync_canvas_bounds(
+                Bounds::new(point(px(0.), px(0.)), size(px(800.), px(600.))),
+                1.,
+            );
+            opened(v, vec![PageSize::new(612., 792.); 5], cx);
+            v.go_to_page(4, cx);
+            assert_eq!(v.layout.current_page(), 4);
+            let stale_key = TileKey::new(4, 1000, 0, 0);
+            assert!(v.cache.insert_tile(
+                stale_key,
+                PdfBitmap {
+                    width: 16,
+                    height: 16,
+                    bgra: vec![0xaa; 16 * 16 * 4],
+                },
+            ));
+            assert_eq!(v.cache.tile_count(), 1);
+
+            v.apply_engine_events(
+                vec![PdfEvent::FileChanged {
+                    doc: v.doc_id,
+                    path: v.path.clone(),
+                }],
+                cx,
+            );
+            assert_eq!(v.cache.tile_count(), 0);
+            assert_eq!(v.cache.take_pending_drops().len(), 1);
+            assert!(!v.load_state.is_ready());
+            assert_eq!(v.layout.page_count(), 0);
+
+            opened(v, vec![PageSize::new(612., 792.); 2], cx);
+            assert!(v.load_state.is_ready());
+            assert_eq!(v.layout.page_count(), 2);
+            assert_eq!(v.layout.current_page(), 1);
+        })
+    });
+}
+
+/// Regression test for BUG-024 file-identity check helper.
+#[test]
+fn recycle_file_stamp_detects_external_modifications_and_ignores_missing_file() {
+    use crate::engine::worker::{FileStamp, file_stamp_changed};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let t1 = Some(UNIX_EPOCH + Duration::from_secs(100));
+    let t2 = Some(UNIX_EPOCH + Duration::from_secs(200));
+    let base = FileStamp {
+        modified: t1,
+        len: 1024,
+        #[cfg(unix)]
+        inode: 1,
+    };
+    let same = base;
+    let diff_mtime = FileStamp {
+        modified: t2,
+        ..base
+    };
+    let diff_len = FileStamp { len: 2048, ..base };
+
+    assert!(!file_stamp_changed(Some(base), Some(same)));
+    assert!(file_stamp_changed(Some(base), Some(diff_mtime)));
+    assert!(file_stamp_changed(Some(base), Some(diff_len)));
+    assert!(!file_stamp_changed(Some(base), None));
+    assert!(!file_stamp_changed(None, None));
+    assert!(file_stamp_changed(None, Some(base)));
+}

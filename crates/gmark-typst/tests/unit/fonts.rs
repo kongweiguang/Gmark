@@ -126,3 +126,32 @@ fn resolve_family_name_maps_weight_suffixed_entries_to_canonical_families() {
         1
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn workspace_local_fonts_rejects_ntfs_junction_fonts_dir() {
+    let outer = tempfile::tempdir().expect("outer tempdir");
+    let external_fonts = outer.path().join("external_fonts");
+    fs::create_dir_all(&external_fonts).expect("external fonts dir");
+    fs::write(external_fonts.join("dummy.ttf"), b"not-a-real-font").expect("dummy font");
+
+    let workspace = outer.path().join("workspace");
+    fs::create_dir_all(&workspace).expect("workspace");
+    let junction = workspace.join("fonts");
+    let created = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&external_fonts)
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if !created {
+        return;
+    }
+
+    let canonical_root = fs::canonicalize(&workspace).expect("canonical root");
+    let loaded = load_workspace_local_fonts(&canonical_root);
+    assert!(
+        loaded.is_empty(),
+        "project font loader must ignore junctioned fonts directory"
+    );
+}

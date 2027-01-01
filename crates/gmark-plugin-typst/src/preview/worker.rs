@@ -22,6 +22,9 @@ use gmark_typst::{
 
 /// Default edit debounce window before triggering background Typst compilation (120 ms).
 pub const TYPST_COMPILE_DEBOUNCE_MS: u64 = 120;
+/// Bounded wait used by [`Drop`] when cooperatively joining the worker thread so tab close
+/// reclaims idle/responsive threads cleanly without hanging the UI on a slow mid-flight compile.
+const WORKER_DROP_JOIN_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Single page rasterization request prioritized by viewport visibility.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,11 +82,13 @@ struct WorkerShared {
     wanted_pages: Vec<PageRenderRequest>,
     wanted_version: u64,
     shutdown: bool,
+    worker_exited: bool,
 }
 
 /// Handle to a dedicated Typst compilation & page rasterization worker thread.
 pub struct TypstWorker {
     shared: Arc<(Mutex<WorkerShared>, Condvar)>,
+    shutdown_flag: Arc<AtomicBool>,
     debounce_ms: AtomicU64,
     allow_package_downloads: AtomicBool,
     thread: Option<JoinHandle<()>>,
@@ -119,14 +124,17 @@ impl TypstWorker {
         emit: impl Fn(u64, TypstWorkerEvent) + Send + 'static,
     ) -> Self {
         let shared = Arc::new((Mutex::new(WorkerShared::default()), Condvar::new()));
+        let shutdown_flag = Arc::new(AtomicBool::new(false));
         let worker_shared = Arc::clone(&shared);
+        let worker_shutdown = Arc::clone(&shutdown_flag);
         let thread = std::thread::Builder::new()
             .name("gmark-typst-worker".to_owned())
-            .spawn(move || run_worker_loop(worker_shared, emit))
+            .spawn(move || run_worker_loop(worker_shared, worker_shutdown, emit))
             .ok();
         let ms = u64::try_from(debounce.as_millis()).unwrap_or(TYPST_COMPILE_DEBOUNCE_MS);
         Self {
             shared,
+            shutdown_flag,
             debounce_ms: AtomicU64::new(ms),
             allow_package_downloads: AtomicBool::new(false),
             thread,
@@ -253,8 +261,9 @@ impl TypstWorker {
         self.shared.1.notify_one();
     }
 
-    /// Signals the worker thread to exit cleanly.
+    /// Signals the worker thread to exit cleanly and revokes any in-flight download permission.
     pub fn shutdown(&self) {
+        self.shutdown_flag.store(true, Ordering::Release);
         let mut guard = lock_shared(&self.shared);
         if let Some(permission) = &guard.permission {
             permission.store(false, Ordering::Release);
@@ -263,6 +272,34 @@ impl TypstWorker {
         guard.pending_compile = None;
         guard.wanted_pages.clear();
         self.shared.1.notify_all();
+    }
+
+    /// Cooperatively shuts down the worker and waits up to `timeout` for thread exit before
+    /// joining its handle. Returns `true` if the worker thread was cleanly joined.
+    pub fn shutdown_and_join(&mut self, timeout: Duration) -> bool {
+        self.shutdown();
+        let Some(handle) = self.thread.as_ref() else {
+            return true;
+        };
+        if handle.thread().id() == std::thread::current().id() {
+            return false;
+        }
+        let exited = {
+            let guard = lock_shared(&self.shared);
+            let (guard, _) = self
+                .shared
+                .1
+                .wait_timeout_while(guard, timeout, |state| !state.worker_exited)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.worker_exited
+        };
+        if exited {
+            if let Some(handle) = self.thread.take() {
+                let _ = handle.join();
+            }
+            return true;
+        }
+        false
     }
 
     /// 为每次提交分配代次，防止旧网络编译覆盖同一修订号的新策略。
@@ -304,12 +341,22 @@ impl TypstWorker {
 
 impl Drop for TypstWorker {
     fn drop(&mut self) {
-        self.shutdown();
-        if let Some(handle) = self.thread.take() {
-            // Detach rather than blocking UI thread if a compile is mid-flight,
-            // while ensuring the shutdown flag stops any subsequent work immediately.
-            drop(handle);
-        }
+        // Cooperatively cancel and wait briefly so idle/fast workers join cleanly with zero
+        // thread leaks, while bounding UI blocking if a synchronous Typst compile is mid-flight.
+        let _ = self.shutdown_and_join(WORKER_DROP_JOIN_TIMEOUT);
+    }
+}
+
+/// Ensures `worker_exited` is always signaled to waiting callers even if the worker panics.
+struct WorkerExitGuard<'a> {
+    shared: &'a Arc<(Mutex<WorkerShared>, Condvar)>,
+}
+
+impl Drop for WorkerExitGuard<'_> {
+    fn drop(&mut self) {
+        let mut guard = lock_shared(self.shared);
+        guard.worker_exited = true;
+        self.shared.1.notify_all();
     }
 }
 
@@ -328,11 +375,16 @@ struct WorkerLocal {
 
 fn run_worker_loop(
     shared: Arc<(Mutex<WorkerShared>, Condvar)>,
+    shutdown_flag: Arc<AtomicBool>,
     emit: impl Fn(u64, TypstWorkerEvent) + Send + 'static,
 ) {
+    let _exit_guard = WorkerExitGuard { shared: &shared };
     let mut local = WorkerLocal::default();
 
     loop {
+        if shutdown_flag.load(Ordering::Acquire) {
+            break;
+        }
         let mut guard = lock_shared(&shared);
         if guard.shutdown {
             break;
@@ -345,7 +397,7 @@ fn run_worker_loop(
                 let job = guard.pending_compile.take();
                 drop(guard);
                 if let Some(job) = job {
-                    execute_compile(&shared, &mut local, job, &emit);
+                    execute_compile(&shared, &shutdown_flag, &mut local, job, &emit);
                 }
                 continue;
             }
@@ -378,7 +430,14 @@ fn run_worker_loop(
 
         if let Some((expected_version, req)) = next_render {
             drop(guard);
-            execute_page_render(&shared, &local, expected_version, req, &emit);
+            execute_page_render(
+                &shared,
+                &shutdown_flag,
+                &local,
+                expected_version,
+                req,
+                &emit,
+            );
             continue;
         }
 
@@ -390,13 +449,17 @@ fn run_worker_loop(
     }
 }
 
-/// 按权限重建会话，并丢弃已被新任务替代的编译结果。
+/// 按权限重建会话，并丢弃已被新任务替代或已关闭工作线程的编译结果。
 fn execute_compile(
     shared: &Arc<(Mutex<WorkerShared>, Condvar)>,
+    shutdown_flag: &AtomicBool,
     local: &mut WorkerLocal,
     job: PendingCompile,
     emit: &impl Fn(u64, TypstWorkerEvent),
 ) {
+    if shutdown_flag.load(Ordering::Acquire) {
+        return;
+    }
     emit(
         job.generation,
         TypstWorkerEvent::CompileStarted {
@@ -404,6 +467,9 @@ fn execute_compile(
         },
     );
 
+    if shutdown_flag.load(Ordering::Acquire) {
+        return;
+    }
     let identity = (
         job.root_dir.clone(),
         job.main_path.clone(),
@@ -450,7 +516,7 @@ fn execute_compile(
         compiled
     };
 
-    if lock_shared(shared).generation != job.generation {
+    if shutdown_flag.load(Ordering::Acquire) || lock_shared(shared).generation != job.generation {
         return;
     }
     let doc_arc = result.document.map(Arc::new);
@@ -475,6 +541,7 @@ fn execute_compile(
 
 fn execute_page_render(
     shared: &Arc<(Mutex<WorkerShared>, Condvar)>,
+    shutdown_flag: &AtomicBool,
     local: &WorkerLocal,
     expected_version: u64,
     req: PageRenderRequest,
@@ -490,7 +557,8 @@ fn execute_page_render(
     // Check preemption before starting rasterization.
     {
         let guard = lock_shared(shared);
-        if guard.shutdown
+        if shutdown_flag.load(Ordering::Acquire)
+            || guard.shutdown
             || guard.pending_compile.is_some()
             || guard.wanted_version != expected_version
         {
@@ -507,7 +575,9 @@ fn execute_page_render(
         render_page_straight_bgra_with_tone(doc, req.page_index, effective_scale, req.tone)
     {
         let guard = lock_shared(shared);
-        let superseded = guard.shutdown || guard.wanted_version != expected_version;
+        let superseded = shutdown_flag.load(Ordering::Acquire)
+            || guard.shutdown
+            || guard.wanted_version != expected_version;
         drop(guard);
         if !superseded {
             emit(

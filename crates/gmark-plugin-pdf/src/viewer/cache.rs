@@ -20,6 +20,11 @@ use crate::engine::{
     PageSize, PdfBitmap, PdfWanted, TILE_EDGE, TileKey, WHOLE_PAGE_RENDER_MAX_PIXELS, page_pixels,
 };
 
+/// Strict hard VRAM ceiling for resident rendered PDF tiles (128 MiB).
+///
+/// Continuous 4K pinch-zoom can accumulate multiple stale fallback scales rapidly;
+/// enforcing this ceiling across both active and stale scales prevents GPU OOM.
+pub const HARD_TILE_CACHE_BYTES: usize = 128 * 1024 * 1024;
 const MAX_STALE_SCALES: usize = 3;
 const THUMBNAIL_CACHE_CAP: usize = 256;
 const TEXT_CACHE_CAP: usize = 64;
@@ -137,6 +142,7 @@ pub fn all_tile_keys_for_page(page: u32, size: PageSize, scale: u32) -> Vec<Tile
 pub struct PdfTileCache {
     tiles: LruCache<TileKey, CachedTile>,
     tile_bytes: usize,
+    hard_cap_bytes: usize,
     thumbnails: LruCache<u32, Arc<RenderImage>>,
     texts: LruCache<u32, Arc<PageText>>,
     stale_scales: Vec<u32>,
@@ -152,12 +158,19 @@ impl Default for PdfTileCache {
 }
 
 impl PdfTileCache {
-    /// Creates an empty tile cache with bounded thumbnail/text caches and dynamic tile budget.
+    /// Creates an empty tile cache with bounded thumbnail/text caches and default hard VRAM cap.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_hard_cap(HARD_TILE_CACHE_BYTES)
+    }
+
+    /// Creates an empty tile cache enforcing the given strict resident tile byte ceiling.
+    #[must_use]
+    pub fn with_hard_cap(hard_cap_bytes: usize) -> Self {
         Self {
             tiles: LruCache::unbounded(),
             tile_bytes: 0,
+            hard_cap_bytes: hard_cap_bytes.max(1),
             thumbnails: LruCache::new(
                 NonZeroUsize::new(THUMBNAIL_CACHE_CAP).unwrap_or(NonZeroUsize::MIN),
             ),
@@ -167,6 +180,12 @@ impl PdfTileCache {
             pending_drops: Vec::new(),
             last_wanted: None,
         }
+    }
+
+    /// Returns the strict hard resident byte ceiling for cached tiles.
+    #[must_use]
+    pub const fn hard_cap_bytes(&self) -> usize {
+        self.hard_cap_bytes
     }
 
     /// Clears all cached textures and texts, queuing every GPU image into `pending_drops`.
@@ -268,6 +287,9 @@ impl PdfTileCache {
             self.pending_drops.push(prev.image);
         }
         self.tile_bytes = self.tile_bytes.saturating_add(bytes);
+        if self.tile_bytes > self.hard_cap_bytes {
+            self.enforce_hard_cap(Some(key));
+        }
         true
     }
 
@@ -303,14 +325,22 @@ impl PdfTileCache {
         }
     }
 
-    /// Enforces dynamic byte budget (`needed + fallback_bytes + clamp(needed/2, 8 MiB, 48 MiB)`).
+    /// Enforces dynamic byte budget clamped by `hard_cap_bytes`.
+    ///
+    /// Soft eviction drops unprotected non-stale tiles first to preserve flicker-free zoom;
+    /// if resident bytes still exceed `hard_cap_bytes`, stale fallback scales are evicted
+    /// oldest-first followed by remaining LRU tiles so continuous 4K pinch-zoom never OOMs.
     pub fn enforce_budget(&mut self, needed_bytes: usize, protected: &HashSet<TileKey>) {
         let fallback_bytes = self.stale_scales_bytes();
         let slack = (needed_bytes / 2).clamp(MIN_CACHE_SLACK_BYTES, MAX_CACHE_SLACK_BYTES);
         let budget = needed_bytes
             .saturating_add(fallback_bytes)
-            .saturating_add(slack);
+            .saturating_add(slack)
+            .min(self.hard_cap_bytes);
         self.evict_over_budget(budget, protected);
+        if self.tile_bytes > self.hard_cap_bytes {
+            self.enforce_hard_cap_with_protected(protected, None);
+        }
     }
 
     /// Evicts oldest non-protected tiles until `tile_bytes <= budget_bytes`.
@@ -470,6 +500,70 @@ impl PdfTileCache {
             if let Some(tile) = self.tiles.pop(&key) {
                 self.tile_bytes = self.tile_bytes.saturating_sub(tile.bytes);
                 self.pending_drops.push(tile.image);
+            }
+        }
+    }
+
+    /// Evicts oldest stale scales, then oldest LRU tiles until `tile_bytes <= hard_cap_bytes`.
+    fn enforce_hard_cap(&mut self, keep_key: Option<TileKey>) {
+        let empty = HashSet::new();
+        self.enforce_hard_cap_with_protected(&empty, keep_key);
+    }
+
+    /// Strictly caps resident tile bytes by dropping oldest stale scales first,
+    /// then unprotected LRU tiles, and finally protected LRU tiles except `keep_key`.
+    fn enforce_hard_cap_with_protected(
+        &mut self,
+        protected: &HashSet<TileKey>,
+        keep_key: Option<TileKey>,
+    ) {
+        // `stale_scales` stores most-recent at index 0 and oldest at the back.
+        while self.tile_bytes > self.hard_cap_bytes {
+            let Some(oldest_scale) = self.stale_scales.pop() else {
+                break;
+            };
+            self.drop_scale_tiles(oldest_scale);
+        }
+
+        if self.tile_bytes > self.hard_cap_bytes {
+            let mut to_evict = Vec::new();
+            let mut projected = self.tile_bytes;
+            for (key, tile) in self.tiles.iter().rev() {
+                if projected <= self.hard_cap_bytes {
+                    break;
+                }
+                if protected.contains(key) || keep_key == Some(*key) {
+                    continue;
+                }
+                projected = projected.saturating_sub(tile.bytes);
+                to_evict.push(*key);
+            }
+            for key in to_evict {
+                if let Some(tile) = self.tiles.pop(&key) {
+                    self.tile_bytes = self.tile_bytes.saturating_sub(tile.bytes);
+                    self.pending_drops.push(tile.image);
+                }
+            }
+        }
+
+        if self.tile_bytes > self.hard_cap_bytes {
+            let mut to_evict = Vec::new();
+            let mut projected = self.tile_bytes;
+            for (key, tile) in self.tiles.iter().rev() {
+                if projected <= self.hard_cap_bytes {
+                    break;
+                }
+                if keep_key == Some(*key) {
+                    continue;
+                }
+                projected = projected.saturating_sub(tile.bytes);
+                to_evict.push(*key);
+            }
+            for key in to_evict {
+                if let Some(tile) = self.tiles.pop(&key) {
+                    self.tile_bytes = self.tile_bytes.saturating_sub(tile.bytes);
+                    self.pending_drops.push(tile.image);
+                }
             }
         }
     }
