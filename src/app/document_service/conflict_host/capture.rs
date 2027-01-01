@@ -139,7 +139,7 @@ fn lease_existing(
     key: DocumentRegistryKey,
 ) -> Result<LeasedDocument, String> {
     let registry = service.registry_arc();
-    // `open_or_insert_leased` 固定要求返回 `Result<_, ControllerError>`，此处仅借用其查找已打开项语义。
+    // 原因：open_or_insert_leased 签名固定要求返回 Result<_, ControllerError>；移除条件：ControllerError 装箱或注册表提供无插入借用入口时移除。
     #[allow(clippy::result_large_err)]
     let (handle, lease, _) = registry
         .open_or_insert_leased(key, || {
