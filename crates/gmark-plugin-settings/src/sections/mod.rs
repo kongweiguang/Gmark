@@ -183,7 +183,6 @@ pub(super) fn page_btn(
 }
 
 /// 根据当前激活分区与搜索关键词从 `SCHEMA_GROUPS` 渲染全部可见区块。
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_section(
     view: &SettingsView,
     section: SettingsSection,
@@ -324,7 +323,6 @@ fn resolve_row_desc(row: &SettingRowSchema, i18n: &SettingsI18n) -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_schema_row(
     view: &SettingsView,
     row: &SettingRowSchema,

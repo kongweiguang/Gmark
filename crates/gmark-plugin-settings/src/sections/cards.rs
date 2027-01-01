@@ -187,7 +187,6 @@ pub(super) fn render_theme_gallery(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_theme_card(
     view: &SettingsView,
     family: ThemeFamily,
