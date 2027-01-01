@@ -17,7 +17,7 @@ use std::collections::{HashMap, VecDeque};
 use gmark_config::{
     WorkspaceSessionPaneViewState, WorkspaceSessionReadingAnchor, WorkspaceSessionReadingPosition,
 };
-use gmark_document_core::{DocumentMutationMap, SourceAffinity, SourceAnchor};
+use gmark_document::{DocumentMutationMap, SourceAffinity, SourceAnchor};
 use gmark_document_runtime::{DocumentEvent, DocumentEventSubscription, DocumentId};
 use gmark_ui::theme::ThemeManager;
 use gpui::{App, Bounds, Context, Entity, EntityId, Pixels, point, px};

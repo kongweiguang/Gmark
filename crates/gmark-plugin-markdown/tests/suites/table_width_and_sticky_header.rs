@@ -8,7 +8,7 @@
 //!   以及设置关闭/小表/超高表头抑制。
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_markdown::markdown::table::{
     ResolvedTableLayout, TableLayoutMetrics, estimate_single_line_header_height,
 };

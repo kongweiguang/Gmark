@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use gmark_config::VisualAccessibilityPreferences;
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_document_runtime::DocumentId;
 use gmark_plugin_sdk::{
     AnyPaneItem, DetachGuard, DetachedPaneState, DiscardOutcome, DocumentCommand,

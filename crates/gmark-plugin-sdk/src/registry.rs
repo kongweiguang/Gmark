@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry};
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_document_runtime::DocumentLease;
 use gpui::{App, Window};
 use thiserror::Error;

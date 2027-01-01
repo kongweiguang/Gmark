@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use gmark_application::{DocumentPluginRegistry, DocumentService};
-use gmark_document_core::LoadingPolicy;
+use gmark_document::LoadingPolicy;
 use gmark_plugin_markdown::{
     MarkdownOpenOptions, MarkdownPluginFactory, WorkspaceMarkdownProvider,
 };

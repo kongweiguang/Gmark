@@ -13,7 +13,7 @@ use gmark_application::{
     ExternalConflictDecision, PersistencePhase, PersistenceWorkflowState, WorkflowTransitionError,
 };
 use gmark_config::AutoSavePreference;
-use gmark_document_core::TextEncoding;
+use gmark_document::TextEncoding;
 use gmark_document_runtime::DocumentId;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;

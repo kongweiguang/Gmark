@@ -3,9 +3,11 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use gmark_document::{AtomicWriteError, LineEnding, SourceFormatSnapshot};
-use gmark_document_core::recovery_codec::CodecError;
-use gmark_document_core::{SourceAffinity, SourceAnchor, SourceSelection};
+use gmark_document::recovery_codec::CodecError;
+use gmark_document::{
+    AtomicWriteError, LineEnding, SourceAffinity, SourceAnchor, SourceFormatSnapshot,
+    SourceSelection,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 

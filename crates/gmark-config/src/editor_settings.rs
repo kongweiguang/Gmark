@@ -2,16 +2,16 @@
 
 //! 编辑器运行态设置的纯数据模型与规范化函数。
 //!
-//! 从根包 `src/app/preferences/mod.rs` 下沉至应用层，使后续 L3/L4 壳层和插件
-//! 无需反向依赖根包即可消费一致的排版边界、字体规整规则与运行态偏好快照。
+//! 从 `gmark-application` 归位至 `gmark-config`，消除上层为了消费排版边界、
+//! 字体规整规则与运行态偏好快照而产生的透传层依赖。
 
-use gmark_config::{
-    AppPreferences, AutoSavePreference, DEFAULT_MARKDOWN_STYLE_ID, ExportPreferences,
-    FormatDefaultModes, ImagePasteBehavior, MediaDisplayPreferences, NewFileFormatPreference,
-    StatusBarButton, StatusBarPreferences, TypstPreferences,
+use crate::{
+    AppPreferences, AutoSavePreference, ExportPreferences, FormatDefaultModes, ImagePasteBehavior,
+    MediaDisplayPreferences, NewFileFormatPreference, StatusBarButton, StatusBarPreferences,
+    TypstPreferences,
 };
 
-pub use gmark_config::{
+pub use crate::{
     DEFAULT_EDITOR_CONTENT_WIDTH, DEFAULT_EDITOR_FONT_SIZE, DEFAULT_EDITOR_LINE_HEIGHT_PERCENT,
     EDITOR_CONTENT_WIDTH_STEP, EDITOR_FONT_SIZE_STEP, EDITOR_LINE_HEIGHT_STEP, EditorFontStack,
     MAX_EDITOR_CONTENT_WIDTH, MAX_EDITOR_FONT_FAMILY_CHARS, MAX_EDITOR_FONT_SIZE,
@@ -21,18 +21,11 @@ pub use gmark_config::{
 };
 
 /// 清理 Markdown 样式包标识输入，空值安全回退到内置 `"default"` 预设。
+///
+/// 直接复用 `crate::media_and_theme::normalize_markdown_style_id`，保持单一规范化真相源。
+#[must_use]
 pub fn normalize_markdown_style_id(value: &str) -> String {
-    let cleaned: String = value
-        .trim()
-        .chars()
-        .filter(|ch| !ch.is_control())
-        .take(64)
-        .collect();
-    if cleaned.is_empty() {
-        DEFAULT_MARKDOWN_STYLE_ID.to_owned()
-    } else {
-        cleaned
-    }
+    crate::media_and_theme::normalize_markdown_style_id(value)
 }
 
 /// 状态栏运行态设置快照。

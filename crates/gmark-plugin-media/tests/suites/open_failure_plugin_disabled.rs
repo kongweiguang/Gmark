@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use gmark_application::OpenEntryPoint;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_media::{
     MEDIA_FORMAT_IDS, MEDIA_PLUGIN_ID, MediaHostHooks, MediaPluginFactory, OPEN_FAILURE_FORMAT_IDS,
     OPEN_FAILURE_PLUGIN_ID, OpenFailurePluginFactory, OpenFailureView, PluginDisabledInfo,

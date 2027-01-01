@@ -271,7 +271,7 @@ fn snapshot_subscription_starts_after_snapshot_sequence_without_a_gap() {
                 selection_before: SourceSelection::default(),
                 selection_after: SourceSelection::collapsed(
                     1,
-                    gmark_document_core::SourceAffinity::After,
+                    gmark_document::SourceAffinity::After,
                 ),
             })
             .unwrap_or_else(|error| panic!("dispatch: {error}"));
@@ -297,7 +297,7 @@ fn mutation_map_relocates_other_views_and_undo_restores_origin_only() {
     controller.register_view(second);
     controller.set_view_selection(
         second,
-        SourceSelection::collapsed(3, gmark_document_core::SourceAffinity::Before),
+        SourceSelection::collapsed(3, gmark_document::SourceAffinity::Before),
     );
     controller
         .dispatch(DocumentCommand::ApplyTransaction {
@@ -307,7 +307,7 @@ fn mutation_map_relocates_other_views_and_undo_restores_origin_only() {
             selection_before: SourceSelection::default(),
             selection_after: SourceSelection::collapsed(
                 4,
-                gmark_document_core::SourceAffinity::After,
+                gmark_document::SourceAffinity::After,
             ),
         })
         .unwrap_or_else(|error| panic!("dispatch: {error}"));
@@ -315,7 +315,7 @@ fn mutation_map_relocates_other_views_and_undo_restores_origin_only() {
         controller.view_selection(second),
         Some(SourceSelection::collapsed(
             7,
-            gmark_document_core::SourceAffinity::Before
+            gmark_document::SourceAffinity::Before
         ))
     );
     controller.close_view(first);
@@ -330,7 +330,7 @@ fn mutation_map_relocates_other_views_and_undo_restores_origin_only() {
         controller.view_selection(second),
         Some(SourceSelection::collapsed(
             3,
-            gmark_document_core::SourceAffinity::Before
+            gmark_document::SourceAffinity::Before
         ))
     );
 }

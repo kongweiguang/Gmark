@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use gmark_document_core::{SourceAffinity, SourceSelection};
+use gmark_document::{SourceAffinity, SourceSelection};
 use gmark_plugin_sdk::{
     CommandDispatchResult, PaneItemEvent, SymbolNavigationAnchor, SymbolNavigationRequest,
 };

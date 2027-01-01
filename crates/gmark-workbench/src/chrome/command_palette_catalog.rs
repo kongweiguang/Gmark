@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_i18n::{
     BUILTIN_LANGUAGE_EN_US_ID, BUILTIN_LANGUAGE_ZH_CN_ID, I18nCatalog, TranslationBundle,
 };

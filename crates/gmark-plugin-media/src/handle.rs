@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentRevision, FormatId,
     SourceSelection, TextEncoding,
 };

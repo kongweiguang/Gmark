@@ -2,7 +2,7 @@
 
 //! 三类调宽手柄拖拽、编辑区最小宽度保护与双击精准重置回归测试。
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_workbench::{
     PaneSplitDirection, Workbench,
     chrome::StandardChromeSlot,

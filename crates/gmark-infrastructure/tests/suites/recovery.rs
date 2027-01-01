@@ -7,7 +7,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 
-use gmark_document_core::recovery_codec::RecordKind;
+use gmark_document::recovery_codec::RecordKind;
 use gmark_infrastructure::recovery::{
     RecoveryJournal, RecoveryReadStatus, RecoverySelection, load_recovery_documents, replay_journal,
 };
@@ -19,14 +19,14 @@ use recovery_common::{
 #[test]
 fn recovery_journal_preserves_source_anchor_affinity_and_direction() {
     let temp = tempfile::tempdir().unwrap();
-    let source_selection = gmark_document_core::SourceSelection {
-        anchor: gmark_document_core::SourceAnchor::new(
+    let source_selection = gmark_document::SourceSelection {
+        anchor: gmark_document::SourceAnchor::new(
             12,
-            gmark_document_core::SourceAffinity::After,
+            gmark_document::SourceAffinity::After,
         ),
-        head: gmark_document_core::SourceAnchor::new(
+        head: gmark_document::SourceAnchor::new(
             4,
-            gmark_document_core::SourceAffinity::Before,
+            gmark_document::SourceAffinity::Before,
         ),
     };
     let persisted = RecoverySelection::from_source_selection(source_selection);
@@ -69,7 +69,7 @@ fn journal_restores_bom_and_mixed_line_ending_patches() {
     let mut document = gmark_document::SourceDocument::new(original);
     let mut journal = RecoveryJournal::create(temp.path(), None, original.to_owned()).unwrap();
     document
-        .apply_transaction(gmark_document::Transaction::new(
+        .apply_transaction(gmark_document::ResidentTransaction::new(
             document.revision(),
             vec![gmark_document::TextEdit::new(4..5, "B\nX")],
         ))
@@ -188,7 +188,7 @@ fn invalid_format_patch_recovers_previous_valid_record() {
     let mut journal = RecoveryJournal::create(temp.path(), None, "a\r\nb".to_owned()).unwrap();
     let mut document = gmark_document::SourceDocument::new("a\r\nb");
     document
-        .apply_transaction(gmark_document::Transaction::new(
+        .apply_transaction(gmark_document::ResidentTransaction::new(
             document.revision(),
             vec![gmark_document::TextEdit::new(2..3, "B")],
         ))
@@ -380,21 +380,21 @@ fn long_session_compacts_atomically_and_preserves_latest_mode_and_selection() {
 fn resident_recovery_backend_accepts_the_shared_source_transaction_contract() {
     let temp = tempfile::tempdir().unwrap();
     let mut journal = RecoveryJournal::create(temp.path(), None, "base".to_owned()).unwrap();
-    let source_selection = gmark_document_core::SourceSelection::collapsed(
+    let source_selection = gmark_document::SourceSelection::collapsed(
         6,
-        gmark_document_core::SourceAffinity::After,
+        gmark_document::SourceAffinity::After,
     );
-    gmark_document_core::RecoveryBackend::record(
+    gmark_document::RecoveryBackend::record(
         &mut journal,
-        &gmark_document_core::RecoveryRecord {
-            action: gmark_document_core::RecoveryAction::Transaction(
-                gmark_document_core::Transaction::new(
-                    gmark_document_core::DocumentRevision(0),
-                    vec![gmark_document_core::SourceEdit::new(0..4, "edited")],
+        &gmark_document::RecoveryRecord {
+            action: gmark_document::RecoveryAction::Transaction(
+                gmark_document::Transaction::new(
+                    gmark_document::DocumentRevision(0),
+                    vec![gmark_document::SourceEdit::new(0..4, "edited")],
                 ),
             ),
             selection: Some(source_selection),
-            view_id: gmark_document_core::DocumentViewId::source(),
+            view_id: gmark_document::DocumentViewId::source(),
         },
     )
     .unwrap();
@@ -419,9 +419,9 @@ fn recovered_document_round_trips_format_id_and_source_language() {
     journal
         .record(
             "fn main() { println!(\"hi\"); }",
-            gmark_document_core::SourceSelection::collapsed(
+            gmark_document::SourceSelection::collapsed(
                 28,
-                gmark_document_core::SourceAffinity::After,
+                gmark_document::SourceAffinity::After,
             ),
             "source",
         )

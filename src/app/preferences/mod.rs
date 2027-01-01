@@ -4,13 +4,13 @@
 //! and hot-reload watching for user theme/style packs.
 //!
 //! Pure editor settings state and normalizers are delegated to
-//! `gmark_application::settings` so lower layers never depend back on the root crate.
+//! `gmark_config::editor_settings` so lower layers never depend back on the root crate.
 
 use gpui::*;
 
 use crate::i18n::{I18nManager, language_id_for_locale_preferences};
 use crate::theme::{ThemeManager, sync_current_gpui_kit_theme};
-use gmark_application::settings::EditorSettingsState;
+use gmark_config::EditorSettingsState;
 use gmark_ui::{
     actions::{install_keybindings, normalize_shortcut_config},
     visual_preferences::VisualPreferencesManager,
@@ -73,7 +73,7 @@ pub(crate) fn typst_runtime_preferences_from_config(
 }
 
 /// Runtime-accessible editor settings mirrored from [`AppPreferences`] via
-/// `gmark_application::EditorSettingsState` so the render path never touches disk.
+/// `gmark_config::EditorSettingsState` so the render path never touches disk.
 #[derive(Clone)]
 pub struct EditorSettings {
     state: EditorSettingsState,
@@ -204,7 +204,7 @@ impl EditorSettings {
     #[must_use]
     pub(crate) fn status_bar_settings(
         cx: &App,
-    ) -> gmark_application::settings::StatusBarSettingsState {
+    ) -> gmark_config::StatusBarSettingsState {
         cx.try_global::<Self>()
             .map(|settings| settings.state.status_bar.clone())
             .unwrap_or_default()

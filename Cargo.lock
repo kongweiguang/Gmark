@@ -4404,7 +4404,6 @@ dependencies = [
  "gmark-application",
  "gmark-config",
  "gmark-document",
- "gmark-document-core",
  "gmark-document-runtime",
  "gmark-export",
  "gmark-file-platform",
@@ -4414,6 +4413,7 @@ dependencies = [
  "gmark-plugin-markdown",
  "gmark-plugin-media",
  "gmark-plugin-pdf",
+ "gmark-plugin-sdk",
  "gmark-plugin-settings",
  "gmark-plugin-source",
  "gmark-plugin-structured",
@@ -4456,7 +4456,6 @@ dependencies = [
  "futures",
  "gmark-config",
  "gmark-document",
- "gmark-document-core",
  "gmark-document-runtime",
  "gmark-paged-document",
  "serde",
@@ -4471,7 +4470,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "directories",
- "gmark-document-core",
+ "gmark-document",
  "serde",
  "serde_json",
  "tempfile",
@@ -4483,18 +4482,10 @@ dependencies = [
 name = "gmark-document"
 version = "0.1.0"
 dependencies = [
- "gmark-document-core",
- "rope",
- "tempfile",
- "thiserror 2.0.19",
-]
-
-[[package]]
-name = "gmark-document-core"
-version = "0.1.0"
-dependencies = [
  "crc32fast",
+ "rope",
  "serde",
+ "tempfile",
  "thiserror 2.0.19",
  "uuid",
 ]
@@ -4507,7 +4498,6 @@ dependencies = [
  "crc32fast",
  "encoding_rs",
  "gmark-document",
- "gmark-document-core",
  "gmark-paged-document",
  "regex",
  "serde",
@@ -4553,7 +4543,6 @@ name = "gmark-fuzz-support"
 version = "0.1.0"
 dependencies = [
  "gmark-document",
- "gmark-document-core",
  "gmark-markdown",
 ]
 
@@ -4576,7 +4565,6 @@ dependencies = [
  "futures",
  "gmark-config",
  "gmark-document",
- "gmark-document-core",
  "gmark-document-runtime",
  "gmark-paged-document",
  "notify-debouncer-full",
@@ -4619,7 +4607,7 @@ dependencies = [
  "csv",
  "encoding_rs",
  "file-id",
- "gmark-document-core",
+ "gmark-document",
  "gmark-file-platform",
  "gpui_sum_tree",
  "lru",
@@ -4646,7 +4634,6 @@ dependencies = [
  "gmark-application",
  "gmark-config",
  "gmark-document",
- "gmark-document-core",
  "gmark-document-runtime",
  "gmark-infrastructure",
  "gmark-markdown",
@@ -4687,7 +4674,7 @@ dependencies = [
  "base64 0.22.1",
  "gmark-application",
  "gmark-config",
- "gmark-document-core",
+ "gmark-document",
  "gmark-document-runtime",
  "gmark-paged-document",
  "gmark-plugin-sdk",
@@ -4714,7 +4701,7 @@ dependencies = [
  "futures",
  "gmark-application",
  "gmark-config",
- "gmark-document-core",
+ "gmark-document",
  "gmark-document-runtime",
  "gmark-plugin-sdk",
  "gmark-ui",
@@ -4737,7 +4724,7 @@ dependencies = [
  "anyhow",
  "gmark-application",
  "gmark-config",
- "gmark-document-core",
+ "gmark-document",
  "gmark-document-runtime",
  "gmark-source-tools",
  "gmark-ui",
@@ -4755,7 +4742,7 @@ dependencies = [
  "anyhow",
  "gmark-application",
  "gmark-config",
- "gmark-document-core",
+ "gmark-document",
  "gmark-document-runtime",
  "gmark-i18n",
  "gmark-plugin-sdk",
@@ -4777,7 +4764,6 @@ dependencies = [
  "gmark-application",
  "gmark-config",
  "gmark-document",
- "gmark-document-core",
  "gmark-document-runtime",
  "gmark-paged-document",
  "gmark-plugin-sdk",
@@ -4802,7 +4788,7 @@ dependencies = [
  "encoding_rs",
  "gmark-application",
  "gmark-config",
- "gmark-document-core",
+ "gmark-document",
  "gmark-document-runtime",
  "gmark-paged-document",
  "gmark-plugin-sdk",
@@ -4825,7 +4811,7 @@ dependencies = [
  "futures",
  "gmark-application",
  "gmark-config",
- "gmark-document-core",
+ "gmark-document",
  "gmark-document-runtime",
  "gmark-plugin-sdk",
  "gmark-plugin-source",
@@ -4907,7 +4893,6 @@ name = "gmark-ui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "gmark-application",
  "gmark-config",
  "gmark-file-platform",
  "gmark-i18n",
@@ -4947,7 +4932,7 @@ dependencies = [
  "anyhow",
  "gmark-application",
  "gmark-config",
- "gmark-document-core",
+ "gmark-document",
  "gmark-document-runtime",
  "gmark-file-platform",
  "gmark-i18n",

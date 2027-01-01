@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_paged_document::SearchCancellation;
 use gmark_plugin_markdown::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownViewMode,

@@ -112,15 +112,15 @@ impl NewFileFormatPreference {
 
     /// 转换为核心文档路由使用的规范 `FormatId`。
     #[must_use]
-    pub const fn to_format_id(self) -> gmark_document_core::FormatId {
+    pub const fn to_format_id(self) -> gmark_document::FormatId {
         match self {
-            Self::Markdown => gmark_document_core::FormatId::MARKDOWN,
-            Self::PlainText => gmark_document_core::FormatId::PLAIN_TEXT,
-            Self::Json => gmark_document_core::FormatId::JSON,
-            Self::JsonLines => gmark_document_core::FormatId::JSON_LINES,
-            Self::Csv => gmark_document_core::FormatId::CSV,
-            Self::Tsv => gmark_document_core::FormatId::TSV,
-            Self::Typst => gmark_document_core::FormatId::new("typst"),
+            Self::Markdown => gmark_document::FormatId::MARKDOWN,
+            Self::PlainText => gmark_document::FormatId::PLAIN_TEXT,
+            Self::Json => gmark_document::FormatId::JSON,
+            Self::JsonLines => gmark_document::FormatId::JSON_LINES,
+            Self::Csv => gmark_document::FormatId::CSV,
+            Self::Tsv => gmark_document::FormatId::TSV,
+            Self::Typst => gmark_document::FormatId::new("typst"),
         }
     }
 }
@@ -421,8 +421,8 @@ impl DocumentLoadingPreferences {
 
     /// 转换为文档核心可直接使用的加载策略。
     #[must_use]
-    pub fn policy(&self) -> gmark_document_core::LoadingPolicy {
-        gmark_document_core::LoadingPolicy {
+    pub fn policy(&self) -> gmark_document::LoadingPolicy {
+        gmark_document::LoadingPolicy {
             max_resident_bytes: self
                 .max_resident_mib
                 .filter(|value| Self::MIB_RANGE.contains(value))
@@ -437,7 +437,7 @@ impl DocumentLoadingPreferences {
         self.max_resident_mib
             .filter(|value| Self::MIB_RANGE.contains(value))
             .unwrap_or(
-                gmark_document_core::DEFAULT_LOADING_LIMITS.max_resident_bytes / (1024 * 1024),
+                gmark_document::DEFAULT_LOADING_LIMITS.max_resident_bytes / (1024 * 1024),
             )
     }
 

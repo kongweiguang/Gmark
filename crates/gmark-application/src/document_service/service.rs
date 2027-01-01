@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gmark_document_core::{DocumentBackendKind, LoadingLimits, LoadingPolicy};
+use gmark_document::{DocumentBackendKind, LoadingLimits, LoadingPolicy};
 use gmark_document_runtime::{
     ControllerError, DocumentController, DocumentHandle, DocumentId, DocumentLease,
     DocumentRegistry, DocumentRegistryKey, DocumentSession, FileIdentity, RegistryOpen,

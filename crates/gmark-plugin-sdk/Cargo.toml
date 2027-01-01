@@ -17,7 +17,7 @@ workspace = true
 anyhow.workspace = true
 gmark-application = { path = "../gmark-application" }
 gmark-config = { path = "../gmark-config" }
-gmark-document-core = { path = "../gmark-document-core" }
+gmark-document = { path = "../gmark-document" }
 gmark-document-runtime = { path = "../gmark-document-runtime" }
 gmark-source-tools = { path = "../gmark-source-tools", default-features = false }
 gmark-ui = { path = "../gmark-ui", default-features = false }

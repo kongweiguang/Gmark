@@ -7,8 +7,10 @@
 
 use std::path::{Path, PathBuf};
 
-use gmark_document::{SourceDocument, SourceFormatSnapshot};
-use gmark_document_core::{DocumentProfile, LoadingLimits, LoadingPolicy, TextEncoding};
+use gmark_document::{
+    DocumentProfile, LoadingLimits, LoadingPolicy, SourceDocument, SourceFormatSnapshot,
+    TextEncoding,
+};
 
 use crate::ports::{DocumentEncoding, OpenedMarkdown};
 

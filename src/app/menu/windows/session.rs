@@ -19,7 +19,7 @@ use std::time::Duration;
 use futures::future::{Either, select};
 use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter};
 use gmark_config::{WorkspaceSession, WorkspaceSessionDocumentRef, WorkspaceSessionTab};
-use gmark_document_core::{FormatId, LoadingPolicy};
+use gmark_document::{FormatId, LoadingPolicy};
 use gmark_workbench::{DocumentOpenRequest, PaneItemId};
 use uuid::Uuid;
 
@@ -191,7 +191,7 @@ impl DesktopComposition {
 
 fn load_recovery_format_metadata(
     recovery_dir: Option<&Path>,
-    formats: &gmark_document_core::FormatRegistry,
+    formats: &gmark_document::FormatRegistry,
 ) -> BTreeMap<Uuid, (FormatId, Option<PathBuf>)> {
     let mut map = BTreeMap::new();
     let Some(dir) = recovery_dir else {

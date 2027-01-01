@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentFormat, DocumentProfile, DocumentViewInstanceId, LoadingPolicy, SourceEdit,
     SourceSelection, TextEncoding,
 };
@@ -178,7 +178,7 @@ fn saves_coalesce_and_old_save_does_not_clear_newer_edits() {
             selection_before: SourceSelection::default(),
             selection_after: SourceSelection::collapsed(
                 1,
-                gmark_document_core::SourceAffinity::After,
+                gmark_document::SourceAffinity::After,
             ),
         })
         .unwrap_or_else(|error| panic!("first edit: {error}"));
@@ -201,11 +201,11 @@ fn saves_coalesce_and_old_save_does_not_clear_newer_edits() {
             transaction: Transaction::new(DocumentRevision(1), vec![SourceEdit::new(1..2, "w")]),
             selection_before: SourceSelection::collapsed(
                 1,
-                gmark_document_core::SourceAffinity::After,
+                gmark_document::SourceAffinity::After,
             ),
             selection_after: SourceSelection::collapsed(
                 2,
-                gmark_document_core::SourceAffinity::After,
+                gmark_document::SourceAffinity::After,
             ),
         })
         .unwrap_or_else(|error| panic!("second edit: {error}"));
@@ -292,7 +292,7 @@ fn completion_returns_promoted_snapshot_without_a_third_request() {
             selection_before: SourceSelection::default(),
             selection_after: SourceSelection::collapsed(
                 1,
-                gmark_document_core::SourceAffinity::After,
+                gmark_document::SourceAffinity::After,
             ),
         })
         .unwrap_or_else(|error| panic!("first edit: {error}"));
@@ -310,11 +310,11 @@ fn completion_returns_promoted_snapshot_without_a_third_request() {
             transaction: Transaction::new(DocumentRevision(1), vec![SourceEdit::new(1..2, "w")]),
             selection_before: SourceSelection::collapsed(
                 1,
-                gmark_document_core::SourceAffinity::After,
+                gmark_document::SourceAffinity::After,
             ),
             selection_after: SourceSelection::collapsed(
                 2,
-                gmark_document_core::SourceAffinity::After,
+                gmark_document::SourceAffinity::After,
             ),
         })
         .unwrap_or_else(|error| panic!("second edit: {error}"));
@@ -764,7 +764,7 @@ fn undo_transactions_are_bounded_to_backend_history_limit() {
                 selection_before: SourceSelection::default(),
                 selection_after: SourceSelection::collapsed(
                     1,
-                    gmark_document_core::SourceAffinity::After,
+                    gmark_document::SourceAffinity::After,
                 ),
             })
             .unwrap_or_else(|error| panic!("edit {index}: {error}"));
@@ -805,7 +805,7 @@ fn failed_apply_external_auto_merge_leaves_controller_untouched() {
     let view = DocumentViewInstanceId::new();
     controller.register_view(view);
     let initial_selection =
-        SourceSelection::collapsed(1, gmark_document_core::SourceAffinity::After);
+        SourceSelection::collapsed(1, gmark_document::SourceAffinity::After);
     controller.set_view_selection(view, initial_selection);
     let revision_before = DocumentRevision(controller.session().revision());
     let identity_before = controller.session().file_identity.clone();

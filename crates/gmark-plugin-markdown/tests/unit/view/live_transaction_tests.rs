@@ -10,7 +10,7 @@ use crate::{
     MarkdownViewConfig, MarkdownViewMode, SharedMarkdownViewState, SharedRenderAssetManager,
 };
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::{FormatId, SourceSelection};
+use gmark_document::{FormatId, SourceSelection};
 use gmark_document_runtime::load_resident_recovery_documents;
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;

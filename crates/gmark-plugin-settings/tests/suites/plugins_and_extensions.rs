@@ -19,8 +19,9 @@ use gmark_config::{
 use gmark_plugin_settings::{
     SettingsHostHooks, SettingsPluginMetadata, SettingsSection, SettingsView,
 };
+use gmark_plugin_sdk::OpenPolicyGlobal;
 use gmark_ui::{
-    extensions::{ExportTemplateManager, OpenPolicyGlobal, PreferencesStore, SnippetManager},
+    extensions::{ExportTemplateManager, PreferencesStore, SnippetManager},
     i18n::I18nManager,
     theme::{ThemeManager, init_gpui_kit},
     visual_preferences::VisualPreferencesManager,

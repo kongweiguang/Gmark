@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentRevision, DocumentViewId, LoadingPolicy, RecoveryAction, RecoveryRecord, SourceEdit,
     TextEncoding, Transaction,
 };

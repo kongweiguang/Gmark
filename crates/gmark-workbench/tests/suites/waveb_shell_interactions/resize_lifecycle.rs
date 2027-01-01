@@ -2,7 +2,7 @@
 
 //! Escape 取消、无位移点击保偏好、焦点保持、紧凑断点切换与嵌套拆分极限回归测试。
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_workbench::{
     PaneSplitDirection, Workbench,
     chrome::StandardChromeSlot,

@@ -5,7 +5,7 @@
 
 use std::fs;
 
-use gmark_document_core::TextEncoding;
+use gmark_document::TextEncoding;
 use gmark_paged_document::{
     FileSource, LineIndex, PagedDocument, PagedDocumentError, PagedRecoveryJournal,
     SearchCancellation, prepare_utf8_source, replay_paged_recovery,

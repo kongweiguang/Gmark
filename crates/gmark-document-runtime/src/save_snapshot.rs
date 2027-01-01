@@ -7,8 +7,9 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use gmark_document::{LineEnding, SourceFormatSnapshot};
-use gmark_document_core::{DocumentRevision, DocumentSnapshot, TextEncoding};
+use gmark_document::{
+    DocumentRevision, DocumentSnapshot, LineEnding, SourceFormatSnapshot, TextEncoding,
+};
 use gmark_paged_document::{EncodedSavePlan, FileSource, PagedDocumentError, SearchCancellation};
 use sha2::{Digest, Sha256};
 
@@ -38,7 +39,7 @@ pub struct DocumentSaveSnapshot {
     pub(crate) paged_disk_source: Option<FileSource>,
     pub(crate) is_paged: bool,
     pub snapshot: Arc<dyn DocumentSnapshot>,
-    pub resident_baseline: Option<gmark_document::DocumentSnapshot>,
+    pub resident_baseline: Option<gmark_document::ResidentSnapshot>,
     pub(crate) written_paged_identity: Arc<Mutex<Option<gmark_paged_document::FileIdentity>>>,
     pub(crate) written_digest: Arc<Mutex<Option<gmark_paged_document::FileDigest>>>,
 }
@@ -130,11 +131,11 @@ impl DocumentSaveSnapshot {
     pub fn read_range(
         &self,
         range: Range<u64>,
-    ) -> Result<Vec<u8>, gmark_document_core::SnapshotError> {
+    ) -> Result<Vec<u8>, gmark_document::SnapshotError> {
         self.snapshot.read_range(range)
     }
 
-    pub fn read_all(&self) -> Result<Vec<u8>, gmark_document_core::SnapshotError> {
+    pub fn read_all(&self) -> Result<Vec<u8>, gmark_document::SnapshotError> {
         self.read_range(0..self.len())
     }
 
@@ -337,7 +338,7 @@ impl Write for DigestWriter {
 }
 
 /// 分页快照读取遇到基础源句柄变更时保留 SourceChanged 语义，供冲突/保存门禁区分陈旧失败。
-fn map_snapshot_read_error(error: gmark_document_core::SnapshotError) -> PagedDocumentError {
+fn map_snapshot_read_error(error: gmark_document::SnapshotError) -> PagedDocumentError {
     let message = error.to_string();
     if message.contains("the source file changed on disk") {
         PagedDocumentError::SourceChanged

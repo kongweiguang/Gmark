@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use gmark_document_core::TextEncoding;
+use gmark_document::TextEncoding;
 use gmark_document_runtime::DocumentId;
 
 use super::persistence::{

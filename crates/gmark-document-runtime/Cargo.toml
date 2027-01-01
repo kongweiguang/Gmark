@@ -17,7 +17,6 @@ workspace = true
 anyhow.workspace = true
 crc32fast.workspace = true
 gmark-document = { path = "../gmark-document" }
-gmark-document-core = { path = "../gmark-document-core" }
 gmark-paged-document = { path = "../gmark-paged-document" }
 encoding_rs.workspace = true
 regex.workspace = true

@@ -299,7 +299,7 @@ impl MarkdownView {
     pub(super) fn apply_incremental_derived_update(
         &mut self,
         current_revision: u64,
-        current_snapshot: DocumentSnapshot,
+        current_snapshot: ResidentSnapshot,
         count: usize,
         analysis: MutationAnalysis,
         cx: &mut Context<Self>,
@@ -391,7 +391,7 @@ impl MarkdownView {
     /// 避免 UI 线程全文读取、过期结果覆盖新编辑或重复触发全文计数。
     pub(super) fn schedule_derived_background_refresh(
         &mut self,
-        snapshot: DocumentSnapshot,
+        snapshot: ResidentSnapshot,
         cx: &mut Context<Self>,
     ) {
         let revision = snapshot.revision().get();
@@ -441,10 +441,10 @@ impl MarkdownView {
         &mut self,
         cx: &mut Context<Self>,
         revision: u64,
-        snapshot: Option<&DocumentSnapshot>,
+        snapshot: Option<&ResidentSnapshot>,
     ) {
         let text = snapshot
-            .map(DocumentSnapshot::text)
+            .map(ResidentSnapshot::text)
             .unwrap_or_else(|| self.document.text());
         let count = count_characters(&text);
         self.derived.char_count = count;

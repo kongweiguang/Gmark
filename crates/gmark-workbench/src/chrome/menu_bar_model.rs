@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gmark_config::ResolvedVisualPreferences;
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_ui::{
     actions::ActiveShortcutOverrides,
     i18n::{I18nManager, I18nStrings},

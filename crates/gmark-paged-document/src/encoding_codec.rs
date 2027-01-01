@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use encoding_rs::{CoderResult, Encoding, UTF_16BE, UTF_16LE};
-use gmark_document_core::DocumentSnapshot;
+use gmark_document::DocumentSnapshot;
 
 use crate::{PagedDocumentError, TextEncoding};
 
@@ -62,7 +62,7 @@ pub(crate) fn stream_snapshot_utf8(
 
 /// 将快照底层分页源变更映射回 SourceChanged，让保存/冲突路径能区分陈旧改写与
 /// 普通编码错误，而不是把所有失败都降级成 InvalidTransaction。
-fn map_snapshot_read_error(error: gmark_document_core::SnapshotError) -> PagedDocumentError {
+fn map_snapshot_read_error(error: gmark_document::SnapshotError) -> PagedDocumentError {
     let message = error.to_string();
     if message.contains("the source file changed on disk") {
         PagedDocumentError::SourceChanged

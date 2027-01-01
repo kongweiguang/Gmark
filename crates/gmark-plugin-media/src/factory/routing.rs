@@ -9,7 +9,7 @@ use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter, Unsupporte
 use gmark_config::{
     WorkspaceSessionDocumentRef, WorkspaceSessionPaneViewState, WorkspaceSessionTab,
 };
-use gmark_document_core::{DocumentViewId, FormatId, LoadingPolicy};
+use gmark_document::{DocumentViewId, FormatId, LoadingPolicy};
 use gmark_plugin_sdk::{ClosedTabRecord, DocumentOpenRequest, PaneItemId};
 
 use super::{MediaPluginFactory, MediaRouteRequest};

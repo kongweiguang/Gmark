@@ -15,7 +15,7 @@ use crate::common;
 use std::cmp::Ordering;
 use std::sync::{Arc, Mutex};
 
-use gmark_document_core::{
+use gmark_document::{
     DerivedProjectionProvider as _, DerivedProjectionRequest, FormatId, ProjectionCancellation,
 };
 use gmark_plugin_source::SharedSourceDocument;

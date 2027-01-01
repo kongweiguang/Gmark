@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
-use gmark_document_core::{SourceAffinity, SourceAnchor, SourceSelection};
+use gmark_document::{SourceAffinity, SourceAnchor, SourceSelection};
 use serde::{Deserialize, Serialize};
 
 use crate::{AppDirs, persistence::atomic_write_private, workspace_codec};

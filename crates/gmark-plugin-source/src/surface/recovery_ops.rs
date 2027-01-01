@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::time::Duration;
 
 use anyhow::Result;
-use gmark_document_core::{
+use gmark_document::{
     DocumentRevision, DocumentViewId, FormatId, RecoveryAction, RecoveryRecord, SourceEdit,
     SourceSelection, Transaction,
 };

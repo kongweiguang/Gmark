@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use crc32fast::Hasher;
-use gmark_document_core::recovery_codec::{DecodedRecord, RecordKind, decode_record};
+use gmark_document::recovery_codec::{DecodedRecord, RecordKind, decode_record};
 
 use super::format::{apply_format_patch, default_source_format, validate_source_format};
 use super::housekeeping::{cap_live_recovery_journals, sweep_resident_recovery_dir};

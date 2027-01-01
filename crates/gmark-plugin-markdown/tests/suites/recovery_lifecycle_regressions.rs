@@ -13,7 +13,7 @@ use gmark_application::{
     AutoSaveEligibility, AutoSaveScheduleInput, AutoSaveTriggerInput, OpenEntryPoint,
 };
 use gmark_config::AutoSavePreference;
-use gmark_document_core::{FormatId, SourceSelection};
+use gmark_document::{FormatId, SourceSelection};
 use gmark_infrastructure::recovery::{RecoveryJournal, load_recovery_documents};
 use gmark_plugin_markdown::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,

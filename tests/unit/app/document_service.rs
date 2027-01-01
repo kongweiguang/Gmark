@@ -15,10 +15,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
-use gmark_document::SourceDocument;
-use gmark_document_core::{
-    DocumentBackendKind, DocumentRevision, DocumentViewInstanceId, LoadingPolicy, SourceEdit,
-    SourceSelection, TextEncoding, Transaction,
+use gmark_document::{
+    DocumentBackendKind, DocumentRevision, DocumentViewInstanceId, LoadingPolicy, SourceDocument,
+    SourceEdit, SourceSelection, TextEncoding, Transaction,
 };
 use gmark_document_runtime::{
     DocumentCommand, DocumentEvent, DocumentId, RegistryOpen, SaveFailureCode,

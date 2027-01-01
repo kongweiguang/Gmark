@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use gmark_document_core::{DocumentRevision, DocumentSnapshot};
+use gmark_document::{DocumentRevision, DocumentSnapshot};
 use gmark_document_runtime::{
     ControllerError, DocumentHandle, DocumentId, DocumentLease, DocumentRegistryKey, FileIdentity,
 };

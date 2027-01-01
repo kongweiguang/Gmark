@@ -10,7 +10,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_ui::actions::{CODE_READING_KEY_CONTEXT, NextTab, OpenFolder, PreviousTab};
 use gmark_workbench::{
     DocumentCommand, Workbench,

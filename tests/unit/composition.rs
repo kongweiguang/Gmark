@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-use gmark_document_core::{FormatId, LoadingPolicy};
+use gmark_document::{FormatId, LoadingPolicy};
 use gmark_plugin_markdown::{BlockEvent, BlockKind, MarkdownView};
 use gmark_workbench::DocumentOpenRequest;
 use gpui::{TestAppContext, WindowOptions};

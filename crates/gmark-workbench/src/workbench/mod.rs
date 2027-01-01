@@ -37,7 +37,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use gmark_config::{WorkspaceSession, WorkspaceSessionTab};
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, ScrollHandle, SharedString, Window,
 };

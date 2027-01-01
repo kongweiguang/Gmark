@@ -4,6 +4,8 @@
 
 #[path = "suites/dirs.rs"]
 mod dirs;
+#[path = "suites/editor_settings.rs"]
+mod editor_settings;
 #[path = "suites/preferences_and_history.rs"]
 mod preferences_and_history;
 #[path = "suites/snippets.rs"]

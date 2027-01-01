@@ -13,7 +13,7 @@ use gmark_application::{
     DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService, ResidentMarkdownSource,
 };
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentRevision, FormatId,
     SourceAffinity, SourceAnchor, SourceSelection, TextEncoding,
 };

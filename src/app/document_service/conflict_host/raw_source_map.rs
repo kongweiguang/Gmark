@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use gmark_document_core::{SourceEdit, Transaction};
+use gmark_document::{SourceEdit, Transaction};
 
 /// 原始文本单个换行的字节样式，仅用于 Paged 差异合并的局部映射。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

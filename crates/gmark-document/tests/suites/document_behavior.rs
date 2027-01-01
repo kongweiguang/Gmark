@@ -1,14 +1,14 @@
 // @author kongweiguang
 
 use gmark_document::{
-    DocumentError, LineEnding, LineEndingStatus, Revision, SourceDocument, TextEdit, Transaction,
+    DocumentError, DocumentSnapshot as CoreDocumentSnapshot, LineEnding, LineEndingStatus,
+    ResidentTransaction, Revision, SourceDocument, TextEdit,
 };
-use gmark_document_core::DocumentSnapshot as CoreDocumentSnapshot;
 
 #[test]
 fn transaction_uses_base_coordinates_and_supports_undo_redo() {
     let mut document = SourceDocument::new("alpha beta gamma");
-    let transaction = Transaction::new(
+    let transaction = ResidentTransaction::new(
         document.revision(),
         vec![TextEdit::new(0..5, "A"), TextEdit::new(11..16, "G")],
     );
@@ -37,7 +37,7 @@ fn transaction_uses_base_coordinates_and_supports_undo_redo() {
 #[test]
 fn stale_transaction_is_rejected_without_mutation() {
     let mut document = SourceDocument::new("text");
-    let stale = Transaction::new(Revision::from_u64(9), vec![TextEdit::new(0..4, "other")]);
+    let stale = ResidentTransaction::new(Revision::from_u64(9), vec![TextEdit::new(0..4, "other")]);
 
     let error = document
         .apply_transaction(stale)
@@ -52,7 +52,7 @@ fn stale_transaction_is_rejected_without_mutation() {
 #[test]
 fn all_ranges_are_validated_before_any_mutation() {
     let mut document = SourceDocument::new("abcdef");
-    let transaction = Transaction::new(
+    let transaction = ResidentTransaction::new(
         document.revision(),
         vec![TextEdit::new(0..1, "A"), TextEdit::new(4..9, "invalid")],
     );
@@ -68,7 +68,7 @@ fn all_ranges_are_validated_before_any_mutation() {
 #[test]
 fn overlapping_and_unordered_edits_are_rejected() {
     let mut document = SourceDocument::new("abcdef");
-    let overlap = Transaction::new(
+    let overlap = ResidentTransaction::new(
         document.revision(),
         vec![TextEdit::new(1..4, "x"), TextEdit::new(3..5, "y")],
     );
@@ -77,7 +77,7 @@ fn overlapping_and_unordered_edits_are_rejected() {
         Err(DocumentError::OverlappingEdits { .. })
     ));
 
-    let unordered = Transaction::new(
+    let unordered = ResidentTransaction::new(
         document.revision(),
         vec![TextEdit::new(4..5, "x"), TextEdit::new(1..2, "y")],
     );
@@ -91,7 +91,7 @@ fn overlapping_and_unordered_edits_are_rejected() {
 #[test]
 fn utf8_character_boundaries_are_enforced() {
     let mut document = SourceDocument::new("A中B");
-    let transaction = Transaction::new(document.revision(), vec![TextEdit::new(2..4, "x")]);
+    let transaction = ResidentTransaction::new(document.revision(), vec![TextEdit::new(2..4, "x")]);
 
     assert!(matches!(
         document.apply_transaction(transaction),
@@ -105,7 +105,7 @@ fn snapshot_remains_stable_after_later_edits() {
     let mut document = SourceDocument::new("before");
     let snapshot = document.snapshot();
     document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             document.revision(),
             vec![TextEdit::new(0..6, "after")],
         ))
@@ -127,7 +127,7 @@ fn snapshot_and_document_compare_content_without_materializing_text() {
     assert!(document.content_matches_text("alpha\n世界🙂\n"));
 
     document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             document.revision(),
             vec![TextEdit::new(0..5, "beta")],
         ))
@@ -140,13 +140,13 @@ fn snapshot_and_document_compare_content_without_materializing_text() {
 fn history_limit_evicts_oldest_transaction() {
     let mut document = SourceDocument::with_history_limit("a", 1);
     document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             document.revision(),
             vec![TextEdit::new(1..1, "b")],
         ))
         .expect("第一次编辑应成功");
     document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             document.revision(),
             vec![TextEdit::new(2..2, "c")],
         ))
@@ -197,7 +197,7 @@ fn snapshot_raw_byte_ranges_may_split_utf8_without_weakening_boundary_checks() {
     assert!(snapshot.text_for_range(2..6).is_err());
 
     let error = document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             document.revision(),
             vec![TextEdit::new(1..2, "x")],
         ))
@@ -213,7 +213,7 @@ fn snapshot_raw_byte_ranges_may_split_utf8_without_weakening_boundary_checks() {
 fn content_edit_preserves_existing_line_endings() {
     let mut document = SourceDocument::new("alpha\r\nbeta\ngamma\r");
     document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             document.revision(),
             vec![TextEdit::new(6..10, "BETA")],
         ))
@@ -226,7 +226,7 @@ fn content_edit_preserves_existing_line_endings() {
 fn inserted_newline_uses_nearest_left_ending_then_dominant() {
     let mut document = SourceDocument::new("alpha\r\nbeta\ngamma");
     document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             document.revision(),
             vec![TextEdit::new(11..11, "one\ntwo\n")],
         ))
@@ -242,7 +242,7 @@ fn inserted_newline_uses_nearest_left_ending_then_dominant() {
 fn deleting_and_undoing_restores_removed_ending_styles() {
     let mut document = SourceDocument::new("a\r\nb\nc\rd");
     document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             document.revision(),
             vec![TextEdit::new(1..5, "\n")],
         ))
@@ -265,7 +265,7 @@ fn editing_updates_dominant_ending_counts_across_undo_and_redo() {
     );
 
     document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             document.revision(),
             vec![TextEdit::new(1..4, "")],
         ))
@@ -290,7 +290,7 @@ fn editing_updates_dominant_ending_counts_across_undo_and_redo() {
 fn multi_edit_utf8_transaction_keeps_unaffected_ending_styles() {
     let mut document = SourceDocument::new("中\r\na\nb\rc");
     document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             document.revision(),
             vec![TextEdit::new(0..3, "文"), TextEdit::new(6..7, "B\nX")],
         ))
@@ -305,13 +305,13 @@ fn multi_edit_utf8_transaction_keeps_unaffected_ending_styles() {
 fn deleting_all_newlines_keeps_dominant_style_for_later_insertions() {
     let mut document = SourceDocument::new("a\r\nb");
     document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             document.revision(),
             vec![TextEdit::new(1..2, "")],
         ))
         .unwrap();
     document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             document.revision(),
             vec![TextEdit::new(1..1, "\n")],
         ))

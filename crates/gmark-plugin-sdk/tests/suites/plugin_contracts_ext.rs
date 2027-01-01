@@ -10,7 +10,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry};
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, DocumentViewId, FormatDescriptor, FormatId, FormatRegistry,
     SourceAffinity, SourceAnchor, SourceSelection,
 };

@@ -2,7 +2,7 @@
 
 //! Status-bar metadata and code-reading capability flags for the focused source pane.
 
-use gmark_document_core::{FormatId, SourceAnchor, SourceSelection};
+use gmark_document::{FormatId, SourceAnchor, SourceSelection};
 use gmark_plugin_sdk::StatusBarContribution;
 use gmark_source_tools::SourceLanguage;
 use gpui::{Context, SharedString};

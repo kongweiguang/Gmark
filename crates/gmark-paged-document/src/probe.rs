@@ -2,15 +2,15 @@
 
 use std::path::Path;
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentBackendKind, DocumentProfile, LoadingPolicy, OpenPolicyResolver,
 };
-pub use gmark_document_core::{DocumentFormat, TextEncoding};
+pub use gmark_document::{DocumentFormat, TextEncoding};
 
 use crate::{FileSource, PagedDocumentError};
 
 pub const DEFAULT_MAX_RESIDENT_BYTES: u64 =
-    gmark_document_core::DEFAULT_LOADING_LIMITS.max_resident_bytes;
+    gmark_document::DEFAULT_LOADING_LIMITS.max_resident_bytes;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenStrategy {

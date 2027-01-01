@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentMutationMap, DocumentRevision, SourceAffinity, SourceAnchor, SourceEdit, Transaction,
 };
 

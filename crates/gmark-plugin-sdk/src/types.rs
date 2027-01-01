@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use gmark_application::OpenEntryPoint;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{DocumentViewId, FormatId, TextEncoding};
+use gmark_document::{DocumentViewId, FormatId, TextEncoding};
 use gmark_document_runtime::DocumentId;
 use gmark_source_tools::SourceLanguage;
 use gpui::SharedString;

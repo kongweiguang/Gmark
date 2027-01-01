@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering;
 
 use gmark_config::{AppPreferences, VisualAccessibilityPreferences};
-use gmark_document_core::{FormatId, LoadingPolicy};
+use gmark_document::{FormatId, LoadingPolicy};
 use gmark_plugin_markdown::MarkdownEditorSettings;
 use gmark_ui::{theme::ThemeManager, visual_preferences::VisualPreferencesManager};
 use gmark_workbench::workspace::dispatch_outline_jump;
@@ -588,7 +588,7 @@ async fn apply_preferences_live_with_focused_settings_tab_updates_policy_without
 
     cx.update(|cx| {
         assert!(
-            !cx.global::<gmark_ui::extensions::OpenPolicyGlobal>()
+            !cx.global::<gmark_plugin_sdk::OpenPolicyGlobal>()
                 .is_plugin_enabled("gmark.pdf")
         );
         let palette = slots.command_palette.upgrade().expect("palette alive");

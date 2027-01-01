@@ -5,10 +5,9 @@
 use std::fs;
 use std::time::Duration;
 
-use gmark_document::LineEnding;
-use gmark_document_core::{
-    DocumentFormat, DocumentProfile, FormatId, LoadingPolicy, OpenPolicyResolver, SourceAffinity,
-    SourceAnchor, SourceSelection, TextEncoding,
+use gmark_document::{
+    DocumentFormat, DocumentProfile, FormatId, LineEnding, LoadingPolicy, OpenPolicyResolver,
+    SourceAffinity, SourceAnchor, SourceSelection, TextEncoding,
 };
 use gmark_document_runtime::{
     DocumentController, DocumentHandle, DocumentId, DocumentSession, FileIdentity,

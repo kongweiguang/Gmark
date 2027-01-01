@@ -10,7 +10,7 @@ use gmark_application::{
     DocumentPluginDescriptor, DocumentPluginRegistry, OPEN_FAILURE_PLUGIN_ID, PluginRegistryError,
     is_core_plugin, is_optional_plugin,
 };
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, DocumentFormat, DocumentViewId, FormatDescriptor, FormatId,
     FormatRegistryError, StorageClass, ViewDescriptor,
 };

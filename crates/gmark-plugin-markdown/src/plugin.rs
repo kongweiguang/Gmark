@@ -12,7 +12,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService};
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{
+use gmark_document::{
     DocumentBackendKind, DocumentCapabilities, DocumentFormat, DocumentMode, DocumentModeOption,
     DocumentViewId, FormatId, FormatRegistry, LoadingPolicy, SourceSelection, TextEncoding,
 };
@@ -200,7 +200,7 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
     fn acknowledge_bound_save(
         &self,
         target_path: &Path,
-        saved_revision: gmark_document_core::DocumentRevision,
+        saved_revision: gmark_document::DocumentRevision,
         cx: &mut App,
     ) {
         self.view.update(cx, |view, cx| {
@@ -263,8 +263,8 @@ impl PaneItemHandle for MarkdownPaneItemHandle {
         self.view.read(cx).encoding()
     }
 
-    fn content_revision(&self, cx: &App) -> Option<gmark_document_core::DocumentRevision> {
-        Some(gmark_document_core::DocumentRevision(
+    fn content_revision(&self, cx: &App) -> Option<gmark_document::DocumentRevision> {
+        Some(gmark_document::DocumentRevision(
             self.view.read(cx).document().revision(),
         ))
     }

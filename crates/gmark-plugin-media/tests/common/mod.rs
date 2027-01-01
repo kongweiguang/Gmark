@@ -12,7 +12,7 @@ use gmark_application::{
     NoopFileWatcherPort, OpenRouter, OpenedMarkdown, PagedSourcePort,
 };
 use gmark_config::VisualAccessibilityPreferences;
-use gmark_document_core::{
+use gmark_document::{
     DocumentFormat, FormatRegistry, LoadingLimits, LoadingPolicy, TextEncoding,
 };
 use gmark_paged_document::{

@@ -15,7 +15,7 @@ use gmark_config::{
     WorkspaceSessionPaneId, WorkspaceSessionPaneNode, WorkspaceSessionPaneViewState,
     WorkspaceSessionTab, WorkspaceSessionWindow,
 };
-use gmark_document_core::{DocumentViewId, FormatId};
+use gmark_document::{DocumentViewId, FormatId};
 use gpui::{App, Window};
 use uuid::Uuid;
 

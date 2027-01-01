@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::bail;
 use gmark_application::{OpenEntryPoint, OpenRouteOutcome};
-use gmark_document_core::{FormatId, LoadingPolicy};
+use gmark_document::{FormatId, LoadingPolicy};
 use gmark_plugin_media::{
     MediaHostHooks, MediaPluginFactory, MediaRouteOpenResult, OpenFailureKind, OpenFailureView,
 };

@@ -9,7 +9,7 @@ use crate::common;
 use std::path::PathBuf;
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::LoadingPolicy;
+use gmark_document::LoadingPolicy;
 use gmark_plugin_media::{
     ImagePreviewView, MEDIA_PREVIEW_PADDING, MEDIA_TOOLBAR_SAFE_HEIGHT, MediaHostHooks,
     MediaPaneItemHandle, MediaPluginFactory, MediaRouteOpenResult, MediaZoomAction, SvgPreviewView,

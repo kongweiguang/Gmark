@@ -11,7 +11,7 @@ use crate::common;
 
 use std::sync::{Arc, Mutex};
 
-use gmark_document_core::{FormatId, SourceSelection};
+use gmark_document::{FormatId, SourceSelection};
 use gmark_plugin_source::SharedSourceDocument;
 use gmark_plugin_structured::{
     SortDirection, StructuredSurfaceConfig, StructuredSurfaceView, StructuredViewMode,

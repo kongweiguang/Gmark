@@ -15,9 +15,8 @@ use std::sync::{Arc, MutexGuard};
 
 use anyhow::{Context as _, Result};
 use gmark_application::DocumentService;
-use gmark_document::LineEnding;
-use gmark_document_core::{
-    DocumentBackendKind, DocumentFormat, DocumentProfile, FormatId, LoadingPolicy,
+use gmark_document::{
+    DocumentBackendKind, DocumentFormat, DocumentProfile, FormatId, LineEnding, LoadingPolicy,
     OpenPolicyResolver, TextEncoding,
 };
 use gmark_document_runtime::{

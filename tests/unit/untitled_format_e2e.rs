@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gmark_application::OpenEntryPoint;
 use gmark_config::{AppPreferences, VisualAccessibilityPreferences};
-use gmark_document_core::{FormatId, LoadingPolicy, SourceAffinity, SourceSelection};
+use gmark_document::{FormatId, LoadingPolicy, SourceAffinity, SourceSelection};
 use gmark_document_runtime::{DocumentViewInstanceId, load_resident_recovery_documents};
 use gmark_plugin_source::SharedSourceDocument;
 use gmark_ui::{theme::ThemeManager, visual_preferences::VisualPreferencesManager};

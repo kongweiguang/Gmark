@@ -13,19 +13,17 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gmark_application::settings::{
-    MAX_EDITOR_FONT_FAMILY_CHARS, MAX_EDITOR_FONT_SIZE, MIN_EDITOR_FONT_SIZE,
+use gmark_config::{
+    AppPreferences, MAX_EDITOR_FONT_FAMILY_CHARS, MAX_EDITOR_FONT_SIZE, MIN_EDITOR_FONT_SIZE,
+    NewFileFormatPreference, OPEN_FAILURE_PLUGIN_ID, PackKey, PackKind,
     normalize_editor_content_width, normalize_editor_font_family,
     normalize_editor_line_height_percent,
 };
-use gmark_config::{
-    AppPreferences, NewFileFormatPreference, OPEN_FAILURE_PLUGIN_ID, PackKey, PackKind,
-};
-use gmark_plugin_sdk::{NoticeLevel, PaneItemId};
+use gmark_plugin_sdk::{NoticeLevel, OpenPolicyGlobal, PaneItemId};
 use gmark_ui::{
     actions::ShortcutPlatform,
     extensions::{
-        ExportTemplateManager, OpenPolicyGlobal, PreferencesStore, SnippetManager,
+        ExportTemplateManager, PreferencesStore, SnippetManager,
         preferences_store::PreferencesFlushHandle,
     },
     i18n::I18nManager,

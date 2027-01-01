@@ -3,7 +3,7 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use gmark_document_core::{SourceAffinity, SourceSelection, TextEncoding, TypingGroupId};
+use gmark_document::{SourceAffinity, SourceSelection, TextEncoding, TypingGroupId};
 use serde::{Deserialize, Serialize};
 
 use super::PagedRecoverySelection;

@@ -4,8 +4,8 @@ use super::*;
 
 /// 为一条旧/新快照范围生成门控结果；跨行改动与围栏代码边界保守刷新依赖。
 pub(super) fn analyze_edit_pair(
-    old_snapshot: &DocumentSnapshot,
-    new_snapshot: &DocumentSnapshot,
+    old_snapshot: &ResidentSnapshot,
+    new_snapshot: &ResidentSnapshot,
     old_range: Range<usize>,
     new_range: Range<usize>,
 ) -> Result<(EditDelta, bool, Option<HeadingTitleEdit>, bool, bool), DerivedFallback> {
@@ -100,8 +100,8 @@ pub(super) fn analyze_edit_pair(
 
 /// 为一段旧/新快照范围生成保守 MutationAnalysis，供链式跨修订改动复用同一依赖门控。
 pub(super) fn analyze_span(
-    old_snapshot: &DocumentSnapshot,
-    new_snapshot: &DocumentSnapshot,
+    old_snapshot: &ResidentSnapshot,
+    new_snapshot: &ResidentSnapshot,
     old_range: Range<usize>,
     new_range: Range<usize>,
 ) -> Result<MutationAnalysis, DerivedFallback> {
@@ -150,8 +150,8 @@ pub(super) fn map_offset_through_mutation_inverse(
 /// 将连续跨修订 mutation 链折叠为一次局部字符计数：所有编辑先经逆映射回到旧快照
 /// 基线范围，再只读取扩展后的行段；缺逆映射、越界或预算不足时返回回退供后台校验。
 pub(super) fn incremental_chain_update(
-    old_snapshot: &DocumentSnapshot,
-    new_snapshot: &DocumentSnapshot,
+    old_snapshot: &ResidentSnapshot,
+    new_snapshot: &ResidentSnapshot,
     old_count: usize,
     chain: &[DocumentMutationMap],
 ) -> Result<ChainDerivedUpdate, DerivedFallback> {
@@ -263,8 +263,8 @@ pub(super) fn incremental_chain_update(
 
 /// 根据 mutation 与新旧快照分析依赖触达，供大纲、脚注与引用缓存门控。
 pub(crate) fn analyze_mutation(
-    old_snapshot: &DocumentSnapshot,
-    new_snapshot: &DocumentSnapshot,
+    old_snapshot: &ResidentSnapshot,
+    new_snapshot: &ResidentSnapshot,
     mutation: &DocumentMutationMap,
 ) -> Result<MutationAnalysis, DerivedFallback> {
     let old_len = old_snapshot.len();
@@ -337,7 +337,7 @@ pub(super) struct OutlineCache {
 pub(crate) struct DerivedViewState {
     pub(super) revision: u64,
     pub(super) char_count: usize,
-    pub(super) last_snapshot: Option<DocumentSnapshot>,
+    pub(super) last_snapshot: Option<ResidentSnapshot>,
     pub(super) outline: RefCell<OutlineCache>,
     pub(super) footnote_due: bool,
     pub(super) spellcheck_checked: HashMap<EntityId, String>,

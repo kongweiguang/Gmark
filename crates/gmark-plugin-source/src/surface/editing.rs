@@ -12,7 +12,7 @@ use crate::shared_doc::{
     events_saved_identity,
 };
 use crate::window::{BoundedLineWindow, SOURCE_LIST_WINDOW_ROWS, source_list_origin_for_target};
-use gmark_document_core::DocumentRevision;
+use gmark_document::DocumentRevision;
 use gmark_document_runtime::{
     ControllerError, DocumentId, ExternalConflictReason, ExternalSyncResolution,
 };

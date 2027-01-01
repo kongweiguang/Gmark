@@ -1,7 +1,7 @@
 // @author kongweiguang
 
 use super::*;
-use gmark_document_core::{
+use gmark_document::{
     DocumentRevision, DocumentViewInstanceId, SourceEdit, SourceSelection, Transaction,
     TypingGroupId,
 };
@@ -47,8 +47,8 @@ fn typing_group_replaces_selection_then_appends_and_undoes_redoes_once() {
     let view_id = DocumentViewInstanceId::new();
     let group_id = TypingGroupId::new();
     let selected = SourceSelection::from_range(0..1, false);
-    let after_first = SourceSelection::collapsed(1, gmark_document_core::SourceAffinity::After);
-    let after_second = SourceSelection::collapsed(2, gmark_document_core::SourceAffinity::After);
+    let after_first = SourceSelection::collapsed(1, gmark_document::SourceAffinity::After);
+    let after_second = SourceSelection::collapsed(2, gmark_document::SourceAffinity::After);
     controller.set_view_selection(view_id, selected);
 
     apply_typing(
@@ -102,9 +102,9 @@ fn peer_view_cannot_continue_an_existing_typing_group() {
     let first_view = DocumentViewInstanceId::new();
     let peer_view = DocumentViewInstanceId::new();
     let group_id = TypingGroupId::new();
-    let at_end = SourceSelection::collapsed(3, gmark_document_core::SourceAffinity::After);
-    let after_a = SourceSelection::collapsed(4, gmark_document_core::SourceAffinity::After);
-    let after_b = SourceSelection::collapsed(5, gmark_document_core::SourceAffinity::After);
+    let at_end = SourceSelection::collapsed(3, gmark_document::SourceAffinity::After);
+    let after_a = SourceSelection::collapsed(4, gmark_document::SourceAffinity::After);
+    let after_b = SourceSelection::collapsed(5, gmark_document::SourceAffinity::After);
 
     apply_typing(
         &mut controller,
@@ -138,13 +138,13 @@ fn peer_view_cannot_continue_an_existing_typing_group() {
         0..0,
         "p",
         SourceSelection::default(),
-        SourceSelection::collapsed(1, gmark_document_core::SourceAffinity::After),
+        SourceSelection::collapsed(1, gmark_document::SourceAffinity::After),
         group_id,
     )
     .unwrap_or_else(|error| panic!("peer typing: {error}"));
-    let after_peer = SourceSelection::collapsed(6, gmark_document_core::SourceAffinity::After);
+    let after_peer = SourceSelection::collapsed(6, gmark_document::SourceAffinity::After);
     let after_peer_append =
-        SourceSelection::collapsed(7, gmark_document_core::SourceAffinity::After);
+        SourceSelection::collapsed(7, gmark_document::SourceAffinity::After);
     apply_typing(
         &mut controller,
         first_view,
@@ -176,9 +176,9 @@ fn ordinary_edit_breaks_typing_group_and_keeps_its_own_undo_boundary() {
     let mut controller = DocumentController::new(DocumentId::new(), session());
     let view_id = DocumentViewInstanceId::new();
     let group_id = TypingGroupId::new();
-    let at_end = SourceSelection::collapsed(3, gmark_document_core::SourceAffinity::After);
-    let after_a = SourceSelection::collapsed(4, gmark_document_core::SourceAffinity::After);
-    let after_b = SourceSelection::collapsed(5, gmark_document_core::SourceAffinity::After);
+    let at_end = SourceSelection::collapsed(3, gmark_document::SourceAffinity::After);
+    let after_a = SourceSelection::collapsed(4, gmark_document::SourceAffinity::After);
+    let after_b = SourceSelection::collapsed(5, gmark_document::SourceAffinity::After);
 
     apply_typing(
         &mut controller,
@@ -212,7 +212,7 @@ fn ordinary_edit_breaks_typing_group_and_keeps_its_own_undo_boundary() {
             selection_before: after_b,
             selection_after: SourceSelection::collapsed(
                 6,
-                gmark_document_core::SourceAffinity::After,
+                gmark_document::SourceAffinity::After,
             ),
         })
         .unwrap_or_else(|error| panic!("ordinary edit: {error}"));
@@ -223,8 +223,8 @@ fn ordinary_edit_breaks_typing_group_and_keeps_its_own_undo_boundary() {
         3,
         6..6,
         "c",
-        SourceSelection::collapsed(6, gmark_document_core::SourceAffinity::After),
-        SourceSelection::collapsed(7, gmark_document_core::SourceAffinity::After),
+        SourceSelection::collapsed(6, gmark_document::SourceAffinity::After),
+        SourceSelection::collapsed(7, gmark_document::SourceAffinity::After),
         group_id,
     )
     .unwrap_or_else(|error| panic!("typing after ordinary edit: {error}"));
@@ -247,8 +247,8 @@ fn view_selection_change_breaks_typing_group() {
     let mut controller = DocumentController::new(DocumentId::new(), session());
     let view_id = DocumentViewInstanceId::new();
     let group_id = TypingGroupId::new();
-    let at_end = SourceSelection::collapsed(3, gmark_document_core::SourceAffinity::After);
-    let after_a = SourceSelection::collapsed(4, gmark_document_core::SourceAffinity::After);
+    let at_end = SourceSelection::collapsed(3, gmark_document::SourceAffinity::After);
+    let after_a = SourceSelection::collapsed(4, gmark_document::SourceAffinity::After);
 
     apply_typing(
         &mut controller,
@@ -262,7 +262,7 @@ fn view_selection_change_breaks_typing_group() {
         group_id,
     )
     .unwrap_or_else(|error| panic!("first typing: {error}"));
-    let moved = SourceSelection::collapsed(0, gmark_document_core::SourceAffinity::Before);
+    let moved = SourceSelection::collapsed(0, gmark_document::SourceAffinity::Before);
     controller.set_view_selection(view_id, moved);
     apply_typing(
         &mut controller,
@@ -272,7 +272,7 @@ fn view_selection_change_breaks_typing_group() {
         0..0,
         "p",
         moved,
-        SourceSelection::collapsed(1, gmark_document_core::SourceAffinity::After),
+        SourceSelection::collapsed(1, gmark_document::SourceAffinity::After),
         group_id,
     )
     .unwrap_or_else(|error| panic!("type after moving selection: {error}"));
@@ -292,8 +292,8 @@ fn stale_typing_rejection_breaks_the_group() {
     let mut controller = DocumentController::new(DocumentId::new(), session());
     let view_id = DocumentViewInstanceId::new();
     let group_id = TypingGroupId::new();
-    let at_end = SourceSelection::collapsed(3, gmark_document_core::SourceAffinity::After);
-    let after_a = SourceSelection::collapsed(4, gmark_document_core::SourceAffinity::After);
+    let at_end = SourceSelection::collapsed(3, gmark_document::SourceAffinity::After);
+    let after_a = SourceSelection::collapsed(4, gmark_document::SourceAffinity::After);
     apply_typing(
         &mut controller,
         view_id,
@@ -315,7 +315,7 @@ fn stale_typing_rejection_breaks_the_group() {
             4..4,
             "?",
             after_a,
-            SourceSelection::collapsed(5, gmark_document_core::SourceAffinity::After),
+            SourceSelection::collapsed(5, gmark_document::SourceAffinity::After),
             group_id,
         )
         .is_err()
@@ -328,7 +328,7 @@ fn stale_typing_rejection_breaks_the_group() {
         4..4,
         "b",
         after_a,
-        SourceSelection::collapsed(5, gmark_document_core::SourceAffinity::After),
+        SourceSelection::collapsed(5, gmark_document::SourceAffinity::After),
         group_id,
     )
     .unwrap_or_else(|error| panic!("retry after stale rejection: {error}"));
@@ -347,9 +347,9 @@ fn undo_and_redo_break_typing_group_even_when_old_id_is_reused() {
     let mut controller = DocumentController::new(DocumentId::new(), session());
     let view_id = DocumentViewInstanceId::new();
     let group_id = TypingGroupId::new();
-    let at_end = SourceSelection::collapsed(3, gmark_document_core::SourceAffinity::After);
-    let after_a = SourceSelection::collapsed(4, gmark_document_core::SourceAffinity::After);
-    let after_b = SourceSelection::collapsed(5, gmark_document_core::SourceAffinity::After);
+    let at_end = SourceSelection::collapsed(3, gmark_document::SourceAffinity::After);
+    let after_a = SourceSelection::collapsed(4, gmark_document::SourceAffinity::After);
+    let after_b = SourceSelection::collapsed(5, gmark_document::SourceAffinity::After);
     apply_typing(
         &mut controller,
         view_id,
@@ -394,7 +394,7 @@ fn undo_and_redo_break_typing_group_even_when_old_id_is_reused() {
         5..5,
         "c",
         after_b,
-        SourceSelection::collapsed(6, gmark_document_core::SourceAffinity::After),
+        SourceSelection::collapsed(6, gmark_document::SourceAffinity::After),
         group_id,
     )
     .unwrap_or_else(|error| panic!("type after redo with old ID: {error}"));

@@ -10,7 +10,7 @@ use std::{
     },
 };
 
-use gmark_document_core::TypingGroupId;
+use crate::TypingGroupId;
 use thiserror::Error;
 use zed_rope::{Point, Rope};
 
@@ -79,12 +79,12 @@ impl TextEdit {
 
 /// 一组针对同一基础版本、按起始位置升序排列的文本编辑。
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Transaction {
+pub struct ResidentTransaction {
     base_revision: Revision,
     edits: Vec<TextEdit>,
 }
 
-impl Transaction {
+impl ResidentTransaction {
     /// 创建 transaction。编辑范围在应用时统一校验，避免构造后文档已变化。
     pub fn new(base_revision: Revision, edits: Vec<TextEdit>) -> Self {
         Self {
@@ -106,7 +106,7 @@ impl Transaction {
 
 /// 不可变文档快照，可安全保留给后台解析和导出任务。
 #[derive(Clone)]
-pub struct DocumentSnapshot {
+pub struct ResidentSnapshot {
     revision: Revision,
     source: Rope,
     content_state: u64,
@@ -114,17 +114,17 @@ pub struct DocumentSnapshot {
     checksum: u64,
 }
 
-impl fmt::Debug for DocumentSnapshot {
+impl fmt::Debug for ResidentSnapshot {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("DocumentSnapshot")
+            .debug_struct("ResidentSnapshot")
             .field("revision", &self.revision)
             .field("len", &self.source.len())
             .finish()
     }
 }
 
-impl DocumentSnapshot {
+impl ResidentSnapshot {
     /// 返回快照版本。
     pub fn revision(&self) -> Revision {
         self.revision
@@ -189,32 +189,31 @@ impl DocumentSnapshot {
     }
 }
 
-impl gmark_document_core::DocumentSnapshot for DocumentSnapshot {
-    fn revision(&self) -> gmark_document_core::DocumentRevision {
-        gmark_document_core::DocumentRevision(self.revision.get())
+impl crate::DocumentSnapshot for ResidentSnapshot {
+    fn revision(&self) -> crate::DocumentRevision {
+        crate::DocumentRevision(self.revision.get())
     }
 
     fn len(&self) -> u64 {
         u64::try_from(self.source.len()).unwrap_or(u64::MAX)
     }
 
-    fn read_range(&self, range: Range<u64>) -> Result<Vec<u8>, gmark_document_core::SnapshotError> {
-        let len = u64::try_from(DocumentSnapshot::len(self)).unwrap_or(u64::MAX);
+    fn read_range(&self, range: Range<u64>) -> Result<Vec<u8>, crate::SnapshotError> {
+        let len = u64::try_from(ResidentSnapshot::len(self)).unwrap_or(u64::MAX);
         if range.start > range.end || range.end > len {
-            return Err(gmark_document_core::SnapshotError::InvalidRange {
+            return Err(crate::SnapshotError::InvalidRange {
                 start: range.start,
                 end: range.end,
                 len,
             });
         }
-        let start = usize::try_from(range.start)
-            .map_err(|_| gmark_document_core::SnapshotError::RangeTooLarge)?;
-        let end = usize::try_from(range.end)
-            .map_err(|_| gmark_document_core::SnapshotError::RangeTooLarge)?;
+        let start =
+            usize::try_from(range.start).map_err(|_| crate::SnapshotError::RangeTooLarge)?;
+        let end = usize::try_from(range.end).map_err(|_| crate::SnapshotError::RangeTooLarge)?;
         // 快照契约提供原始字节，固定分块流式读取可切在 UTF-8 字符内部；这里不调用
         // text_for_range，避免把文档文本边界误施加到保存/编码的字节流分块上。
         self.bytes_for_range(start..end)
-            .map_err(|error| gmark_document_core::SnapshotError::Read(error.to_string()))
+            .map_err(|error| crate::SnapshotError::Read(error.to_string()))
     }
 }
 
@@ -321,8 +320,8 @@ impl SourceDocument {
     }
 
     /// 返回当前不可变快照。
-    pub fn snapshot(&self) -> DocumentSnapshot {
-        DocumentSnapshot {
+    pub fn snapshot(&self) -> ResidentSnapshot {
+        ResidentSnapshot {
             revision: self.revision,
             source: self.source.clone(),
             content_state: self.content_state,
@@ -334,7 +333,7 @@ impl SourceDocument {
     /// 比较当前 Rope 与不可变快照的正文；相同状态令牌直接证明相等，长度、结构计数或
     /// 轻量校验和不同直接排除，仅在轻量指标全部相同但状态令牌不同（分支重收敛或校验碰撞）
     /// 时退回逐块精确比较。
-    pub fn content_matches_snapshot(&self, snapshot: &DocumentSnapshot) -> bool {
+    pub fn content_matches_snapshot(&self, snapshot: &ResidentSnapshot) -> bool {
         if self.content_state == snapshot.content_state {
             return true;
         }
@@ -408,7 +407,7 @@ impl SourceDocument {
     pub fn restore_source_format_transaction(
         &mut self,
         format: SourceFormatSnapshot,
-    ) -> Result<Option<DocumentSnapshot>, DocumentError> {
+    ) -> Result<Option<ResidentSnapshot>, DocumentError> {
         self.break_typing_group();
         let newline_count = self.source.max_point().row as usize;
         let Some(next_format) = SourceFormat::from_normalized_with_newlines(format, newline_count)
@@ -448,7 +447,7 @@ impl SourceDocument {
     pub fn normalize_line_endings(
         &mut self,
         ending: LineEnding,
-    ) -> Result<Option<DocumentSnapshot>, DocumentError> {
+    ) -> Result<Option<ResidentSnapshot>, DocumentError> {
         self.break_typing_group();
         let Some(format_patch) = self.source_format.normalization_patch(ending) else {
             return Ok(None);
@@ -531,17 +530,17 @@ impl SourceDocument {
     /// 普通 transaction 总是结束 typing group；坐标校验和原子应用契约保持不变。
     pub fn apply_transaction(
         &mut self,
-        transaction: Transaction,
-    ) -> Result<DocumentSnapshot, DocumentError> {
+        transaction: ResidentTransaction,
+    ) -> Result<ResidentSnapshot, DocumentError> {
         self.apply_transaction_with_group(transaction, None)
     }
 
     /// 仅把 Controller 明确标记的连续输入组入同一撤销项，普通调用仍保持独立历史。
     pub fn apply_typing_transaction(
         &mut self,
-        transaction: Transaction,
+        transaction: ResidentTransaction,
         group_id: TypingGroupId,
-    ) -> Result<DocumentSnapshot, DocumentError> {
+    ) -> Result<ResidentSnapshot, DocumentError> {
         self.apply_transaction_with_group(transaction, Some(group_id))
     }
 
@@ -550,9 +549,9 @@ impl SourceDocument {
     /// 保留原令牌，让 dirty 快路径无需全文比较即可识别未修改状态。
     fn apply_transaction_with_group(
         &mut self,
-        transaction: Transaction,
+        transaction: ResidentTransaction,
         group_id: Option<TypingGroupId>,
-    ) -> Result<DocumentSnapshot, DocumentError> {
+    ) -> Result<ResidentSnapshot, DocumentError> {
         if transaction.base_revision != self.revision {
             self.break_typing_group();
             return Err(DocumentError::StaleRevision {
@@ -635,7 +634,7 @@ impl SourceDocument {
 
     /// 撤销前关闭输入组，确保后续复用旧 ID 不能改写已撤销的历史边界。
     /// 逆编辑同时驱动轻量校验和与结构计数，并恢复历史记录的状态令牌，使撤销回基线可 O(1) 判净。
-    pub fn undo(&mut self) -> Result<Option<DocumentSnapshot>, DocumentError> {
+    pub fn undo(&mut self) -> Result<Option<ResidentSnapshot>, DocumentError> {
         self.break_typing_group();
         let Some(entry) = self.undo.back().cloned() else {
             return Ok(None);
@@ -653,7 +652,7 @@ impl SourceDocument {
 
     /// 重做保留合并后的单条事务，但关闭输入组以免新按键接回旧历史。
     /// 重做恢复该历史项的提交后状态令牌，避免重复全文比较历史正文。
-    pub fn redo(&mut self) -> Result<Option<DocumentSnapshot>, DocumentError> {
+    pub fn redo(&mut self) -> Result<Option<ResidentSnapshot>, DocumentError> {
         self.break_typing_group();
         let Some(entry) = self.redo.last().cloned() else {
             return Ok(None);

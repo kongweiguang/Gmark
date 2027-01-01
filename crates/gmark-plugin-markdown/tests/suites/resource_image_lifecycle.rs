@@ -4,9 +4,9 @@
 
 use std::path::Path;
 
-use gmark_application::{EditorSettingsState, OpenEntryPoint};
-use gmark_config::{ImageDisplayMode, MediaDisplayPreferences};
-use gmark_document_core::FormatId;
+use gmark_application::OpenEntryPoint;
+use gmark_config::{EditorSettingsState, ImageDisplayMode, MediaDisplayPreferences};
+use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     AssetState, Block, ImageResolvedSource, MarkdownEditorSettings, MarkdownOpenOptions,
     MarkdownPluginFactory, MarkdownView, SharedMarkdownViewState, SharedRenderAssetManager,

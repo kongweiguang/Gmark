@@ -14,12 +14,13 @@
 pub mod contributions;
 pub mod handle;
 pub mod ids;
+pub mod open_policy;
 pub mod registry;
 pub mod split_host;
 pub mod types;
 pub mod workspace_commands;
 
-pub use gmark_document_core::{
+pub use gmark_document::{
     DocumentMode, DocumentModeCapabilities, DocumentModeOption, DocumentModeSet, FormatId,
 };
 pub use gmark_source_tools::SourceLanguage;
@@ -32,6 +33,7 @@ pub use handle::{AnyPaneItem, PaneItemEventSink, PaneItemHandle};
 pub use ids::{
     ClosedTabRecord, CommandId, PaneId, PaneItemId, PaneSplitDirection, PluginId, SplitAxis, TabId,
 };
+pub use open_policy::OpenPolicyGlobal;
 pub use registry::{DocumentPluginFactory, PluginFactoryRegistry, PluginFactoryRegistryError};
 pub use split_host::{
     SPLIT_VIEW_DEFAULT_RATIO, SPLIT_VIEW_DIVIDER_WIDTH, SPLIT_VIEW_MAX_DIVIDER_WIDTH,

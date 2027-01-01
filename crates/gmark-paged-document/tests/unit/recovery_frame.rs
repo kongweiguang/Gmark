@@ -11,7 +11,7 @@ fn read_frame_rejects_declared_payload_exceeding_file_length() {
     header[4..6].copy_from_slice(&1_u16.to_le_bytes());
     header[6] = RecordKind::Base as u8;
     header[7] = 0;
-    let max_len = gmark_document_core::recovery_codec::MAX_RECORD_BYTES as u64;
+    let max_len = gmark_document::recovery_codec::MAX_RECORD_BYTES as u64;
     header[8..16].copy_from_slice(&max_len.to_le_bytes());
     header[16..20].copy_from_slice(&0_u32.to_le_bytes());
     std::fs::write(&path, header).expect("write header-only journal");

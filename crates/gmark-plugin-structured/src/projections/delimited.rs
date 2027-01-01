@@ -8,7 +8,7 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use gmark_document_core::{
+use gmark_document::{
     DEFAULT_DELIMITED_COLUMN_WINDOW, DEFAULT_DELIMITED_ROW_WINDOW, DelimitedCellProjection,
     DelimitedWindowProjection, DerivedProjectionProvider, DerivedProjectionRequest,
     DerivedProjectionSnapshot, DerivedProjectionStatus, DocumentSnapshot, DocumentViewId,

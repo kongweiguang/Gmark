@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_sdk::workspace_commands::{
     parse_jump_line_col_command, parse_outline_jump_command, parse_path_deleted_command,
     parse_path_renamed_command,

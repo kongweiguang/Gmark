@@ -15,7 +15,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
-use gmark_document_core::DocumentMutationMap;
+use gmark_document::DocumentMutationMap;
 use gmark_document_runtime::{DocumentEvent, DocumentId};
 use gmark_ui::text::{ResolvedGpuiFont, resolve_gpui_font_stack};
 use gmark_ui::theme::{Theme, ThemeManager};

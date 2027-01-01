@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use gmark_application::workflows::EncodingConversionGate;
-use gmark_document_core::{DocumentRevision, TextEncoding};
+use gmark_document::{DocumentRevision, TextEncoding};
 use gmark_document_runtime::{ControllerError, DocumentViewInstanceId, SaveFailureCode};
 use gmark_paged_document::{ExternalChange, SearchCancellation};
 use gmark_plugin_sdk::{DiscardOutcome, NoticeLevel, PaneItemEvent, PreparedSave, SaveMode};

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-use gmark_document_core::{LoadingPolicy, TextEncoding};
+use gmark_document::{LoadingPolicy, TextEncoding};
 use gmark_infrastructure::document_io::{
     DocumentEncoding, DocumentOpenPolicy, LocalDocumentIo, OpenedDocument, decode_markdown_bytes,
     document_open_policy, is_image_path, is_svg_path, open_document_with_policy,

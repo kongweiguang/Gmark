@@ -5,8 +5,9 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use gmark_document::DocumentSnapshot;
-use gmark_document_core::{DocumentRevision, SourceEdit, TextEncoding, Transaction, TypingGroupId};
+use gmark_document::{
+    DocumentRevision, ResidentSnapshot, SourceEdit, TextEncoding, Transaction, TypingGroupId,
+};
 use gmark_document_runtime::ResidentDocument;
 use gmark_paged_document::{FileIdentity, FileSource};
 
@@ -359,7 +360,7 @@ fn dirty_fast_path_tracks_snapshot_undo_redo_and_reconvergent_edits() {
         TextEncoding::Utf8 { bom: false },
         source_identity("alpha"),
     );
-    let initial_snapshot: DocumentSnapshot = document.source_document().snapshot();
+    let initial_snapshot: ResidentSnapshot = document.source_document().snapshot();
     document.mark_persisted_snapshot(initial_snapshot.clone());
     assert!(document.is_pristine());
 
@@ -372,7 +373,7 @@ fn dirty_fast_path_tracks_snapshot_undo_redo_and_reconvergent_edits() {
 
     document.mark_persisted();
     assert!(document.is_pristine());
-    let saved_snapshot: DocumentSnapshot = document.source_document().snapshot();
+    let saved_snapshot: ResidentSnapshot = document.source_document().snapshot();
     document.replace_text(0..5, "X").expect("replace prefix");
     assert!(!document.is_pristine());
     assert!(document.undo());
@@ -492,7 +493,7 @@ fn randomized_edits_history_lines_and_dirty_match_reference() {
         let mut persisted = expected.clone();
         let mut undo: Vec<String> = Vec::new();
         let mut redo: Vec<String> = Vec::new();
-        let mut baseline_snapshots: Vec<(String, DocumentSnapshot)> =
+        let mut baseline_snapshots: Vec<(String, ResidentSnapshot)> =
             vec![(expected.clone(), document.source_document().snapshot())];
 
         assert!(document.is_pristine());

@@ -9,8 +9,7 @@
 use std::sync::Arc;
 
 use gmark_application::OpenEntryPoint;
-use gmark_document::Revision;
-use gmark_document_core::FormatId;
+use gmark_document::{FormatId, Revision};
 use gmark_plugin_markdown::blocks::{
     BlockActionMenuStore, CalloutVariantPickerStore, TableUiOverlayStore,
     clamped_table_column_pill_left, compute_block_action_menu_placement, table_visible_right_edge,

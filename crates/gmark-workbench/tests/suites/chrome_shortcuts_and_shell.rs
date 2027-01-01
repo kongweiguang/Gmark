@@ -6,7 +6,7 @@ use crate::common;
 
 use std::collections::BTreeMap;
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_ui::{
     actions::{ShortcutCommand, format_shortcut_for_display, resolved_shortcut_keys},
     i18n::{I18nManager, I18nStrings},

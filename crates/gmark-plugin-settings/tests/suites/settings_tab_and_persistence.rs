@@ -15,7 +15,7 @@ use gmark_application::DocumentPluginRegistry;
 use gmark_config::{
     AppPreferences, AttachmentDisplayMode, ImageDisplayMode, ThemeAppearance, ThemePalette,
 };
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, PanePersistencePolicy};
 use gmark_plugin_settings::{
     SETTINGS_SINGLETON_KEY, SettingsHostHooks, SettingsPluginMetadata, SettingsSection,

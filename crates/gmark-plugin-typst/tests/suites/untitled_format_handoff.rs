@@ -3,7 +3,7 @@
 //! 无路径文档跨插件切换到 Typst 的共享租约交接、状态栏语言选择门禁与命令拒绝测试。
 
 use gmark_config::VisualAccessibilityPreferences;
-use gmark_document_core::{FormatId, SourceSelection};
+use gmark_document::{FormatId, SourceSelection};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory as _,
 };

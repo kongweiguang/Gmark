@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_plugin_sdk::{DocumentCommand, DocumentMenuContribution, DocumentMenuEntry};
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gpui::App;

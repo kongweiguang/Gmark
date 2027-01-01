@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use gmark_config::{SnippetEntry, SnippetScope, SnippetSpec};
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_markdown::blocks::{
     Block, BlockEvent, BlockKind, BlockRecord, EditingCommandHistory, EditingCommandId,
     SlashMenuEntry, set_markdown_snippets_callback_with_generation, set_markdown_snippets_provider,

@@ -11,10 +11,9 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use crc32fast::Hasher;
-use gmark_document::SourceFormatSnapshot;
-use gmark_document_core::{
+use gmark_document::{
     PersistenceError, RecoveryBackend, RecoveryRecord, SourceAffinity, SourceAnchor,
-    SourceSelection,
+    SourceFormatSnapshot, SourceSelection,
 };
 use gmark_document_runtime::{
     RecoveredResidentDocument, ResidentFileFingerprint, ResidentRecoveryJournal,

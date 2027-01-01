@@ -5,10 +5,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gmark_document::{SourceDocument, SourceFormatSnapshot, TextEdit, Transaction};
-use gmark_document_core::recovery_codec::{RecordKind, encode_record_payload};
-use gmark_document_core::{
-    PersistenceError, RecoveryAction, RecoveryBackend, RecoveryRecord, SourceAffinity,
+use gmark_document::recovery_codec::{RecordKind, encode_record_payload};
+use gmark_document::{
+    PersistenceError, RecoveryAction, RecoveryBackend, RecoveryRecord, ResidentTransaction,
+    SourceAffinity, SourceDocument, SourceFormatSnapshot, TextEdit,
 };
 use serde::Serialize;
 
@@ -449,7 +449,7 @@ impl RecoveryBackend for ResidentRecoveryJournal {
                 Ok(TextEdit::new(start..end, edit.replacement.clone()))
             })
             .collect::<Result<Vec<_>, PersistenceError>>()?;
-        let transaction = Transaction::new(document.revision(), edits);
+        let transaction = ResidentTransaction::new(document.revision(), edits);
         let result = match group_id {
             Some(group_id) => document.apply_typing_transaction(transaction, group_id),
             None => document.apply_transaction(transaction),

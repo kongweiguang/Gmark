@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
-use gmark_document_core::{
+use gmark_document::{
     DocumentBackendKind, LoadingLimits, LoadingPolicy, OpenPolicyResolver, TextEncoding,
 };
 use gmark_paged_document::{

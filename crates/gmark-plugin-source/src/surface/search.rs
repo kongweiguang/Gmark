@@ -9,7 +9,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use gmark_document_core::{SourceAffinity, SourceEdit, SourceSelection};
+use gmark_document::{SourceAffinity, SourceEdit, SourceSelection};
 use gmark_paged_document::{SearchCancellation, SearchMatch};
 use gpui::{AppContext as _, Context, Focusable as _, Window};
 

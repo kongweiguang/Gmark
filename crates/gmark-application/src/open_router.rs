@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gmark_config::FormatDefaultModes;
-use gmark_document_core::{
+use gmark_document::{
     DocumentBackendKind, DocumentFormat, DocumentProfile, FormatDescriptor, FormatId,
     FormatRegistry, LoadingPolicy, OpenPlan, OpenPolicyResolver, OpenReason, StorageClass,
     TextEncoding,

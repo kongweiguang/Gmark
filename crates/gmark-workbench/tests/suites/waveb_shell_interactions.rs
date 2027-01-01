@@ -20,9 +20,8 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-use gmark_application::EditorSettingsState;
-use gmark_config::{AppPreferences, StatusBarButton};
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_config::{AppPreferences, EditorSettingsState, StatusBarButton};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gmark_workbench::{
     ChromeSnapshot, CommandDispatchResult, DocumentCommand, GlobalEditorSettings,

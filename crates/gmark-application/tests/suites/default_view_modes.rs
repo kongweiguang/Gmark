@@ -10,7 +10,7 @@ use gmark_application::{
     OpenRouter, OpenedMarkdown,
 };
 use gmark_config::FormatDefaultModes;
-use gmark_document_core::{
+use gmark_document::{
     DocumentBackendKind, DocumentViewId, FormatRegistry, LoadingLimits, LoadingPolicy, OpenReason,
     TextEncoding,
 };

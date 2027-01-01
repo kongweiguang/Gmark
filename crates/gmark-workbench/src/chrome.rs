@@ -33,7 +33,7 @@ pub mod titlebar;
 pub mod update_panel;
 mod update_panel_model;
 
-use gmark_document_core::{DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId};
+use gmark_document::{DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId};
 use gpui::{AnyElement, App, SharedString, Window};
 
 use crate::contracts::{NoticeLevel, OutlineContribution, StatusBarContribution};

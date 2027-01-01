@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
-use gmark_document_core::LoadingPolicy;
+use gmark_document::LoadingPolicy;
 use gmark_document_runtime::DocumentId;
 #[cfg(test)]
 use gmark_document_runtime::{DocumentHandle, DocumentRegistry};

@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentRevision, RecoveryAction, SourceAffinity, SourceEdit, SourceSelection, Transaction,
     TypingGroupId,
 };

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use gmark_config::{MAX_SNIPPET_EXPANDED_BYTES, SnippetExpandError, SnippetScope};
-use gmark_document_core::{SourceSelection, TextEncoding};
+use gmark_document::{SourceSelection, TextEncoding};
 use gmark_plugin_sdk::workspace_commands::{
     parse_jump_line_command, parse_outline_jump_command, parse_path_deleted_command,
     parse_path_renamed_command,

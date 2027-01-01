@@ -6,8 +6,7 @@ use super::{
 };
 use crate::app::document_service::DocumentService;
 use crate::recovery::{RecoveryJournal, RecoverySelection, load_recovery_documents};
-use gmark_document::SourceDocument;
-use gmark_document_core::{FormatId, SourceSelection, TextEncoding};
+use gmark_document::{FormatId, SourceDocument, SourceSelection, TextEncoding};
 use gmark_paged_document::ProbeOptions;
 use std::{
     path::Path,

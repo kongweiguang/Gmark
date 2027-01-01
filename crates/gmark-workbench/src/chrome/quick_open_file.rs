@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter};
-use gmark_document_core::{FormatId, LoadingPolicy};
+use gmark_document::{FormatId, LoadingPolicy};
 use gpui::{App, SharedString, Window};
 
 const MAX_QUICK_OPEN_RESULTS: usize = 80;

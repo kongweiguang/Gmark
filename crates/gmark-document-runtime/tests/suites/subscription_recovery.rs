@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentFormat, DocumentProfile, DocumentRevision, DocumentViewInstanceId, LoadingPolicy,
     SourceEdit, SourceSelection, TextEncoding, Transaction,
 };

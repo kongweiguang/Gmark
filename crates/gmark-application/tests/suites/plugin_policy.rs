@@ -17,7 +17,7 @@ use gmark_application::{
     is_known_unsupported_binary_extension,
 };
 use gmark_config::FormatDefaultModes;
-use gmark_document_core::{DocumentViewId, FormatId, LoadingLimits, LoadingPolicy};
+use gmark_document::{DocumentViewId, FormatId, LoadingLimits, LoadingPolicy};
 use gmark_paged_document::OpenProbe;
 
 type TestResult<T = ()> = std::result::Result<T, Box<dyn Error + Send + Sync>>;

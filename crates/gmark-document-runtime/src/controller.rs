@@ -19,10 +19,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
-use gmark_document::{LineEnding, SourceFormatSnapshot};
-use gmark_document_core::{
-    DocumentMutationMap, DocumentRevision, SourceEdit, SourceSelection, TextEncoding, Transaction,
-    TypingGroupId,
+use gmark_document::{
+    DocumentMutationMap, DocumentRevision, LineEnding, SourceEdit, SourceFormatSnapshot,
+    SourceSelection, TextEncoding, Transaction, TypingGroupId,
 };
 use gmark_paged_document::{FileSource, LineIndex};
 use thiserror::Error;
@@ -60,7 +59,7 @@ impl Default for DocumentId {
     }
 }
 
-pub use gmark_document_core::DocumentViewInstanceId;
+pub use gmark_document::DocumentViewInstanceId;
 
 /// 调用方生成的事务身份，用于把状态变化事件与原始命令对应起来。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -631,7 +630,7 @@ fn with_sequence(event: DocumentEvent, sequence: u64) -> DocumentEvent {
 /// without retaining mutable backend state in the view layer.
 fn build_mutation_map(
     transaction: &Transaction,
-    snapshot: &dyn gmark_document_core::DocumentSnapshot,
+    snapshot: &dyn gmark_document::DocumentSnapshot,
 ) -> Result<DocumentMutationMap, ControllerError> {
     let mut inverse = Vec::with_capacity(transaction.edits.len());
     let mut delta = 0_i128;

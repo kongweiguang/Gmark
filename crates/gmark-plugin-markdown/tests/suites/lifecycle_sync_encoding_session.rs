@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gmark_application::OpenEntryPoint;
 use gmark_config::{AppDirs, WorkspaceSession, WorkspaceSessionStore, WorkspaceSessionTab};
-use gmark_document_core::{FormatId, LoadingPolicy, TextEncoding};
+use gmark_document::{FormatId, LoadingPolicy, TextEncoding};
 use gmark_plugin_markdown::{
     BlockImeComposition, BlockImeCompositionOwner, MarkdownEditorSettings, MarkdownOpenOptions,
     MarkdownPluginFactory, MarkdownView, MarkdownViewMode, SharedMarkdownViewState,

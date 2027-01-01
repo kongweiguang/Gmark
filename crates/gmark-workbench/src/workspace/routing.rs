@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter, UnsupportedReason};
-use gmark_document_core::{DocumentViewId, FormatId, LoadingPolicy};
+use gmark_document::{DocumentViewId, FormatId, LoadingPolicy};
 use gpui::{App, Context, SharedString, WeakEntity, Window};
 
 use crate::contracts::{DocumentOpenRequest, NoticeLevel, OutlineEntryContribution};

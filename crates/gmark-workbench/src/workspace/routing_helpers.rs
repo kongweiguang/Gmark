@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gmark_application::{OpenEntryPoint, UnsupportedReason};
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{DocumentViewId, FormatId};
+use gmark_document::{DocumentViewId, FormatId};
 use gpui::App;
 
 use crate::contracts::{DocumentOpenRequest, NoticeLevel};

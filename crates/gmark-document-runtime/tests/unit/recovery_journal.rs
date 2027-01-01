@@ -1,7 +1,7 @@
 // @author kongweiguang
 
 use super::*;
-use gmark_document_core::{SourceAffinity, SourceSelection};
+use gmark_document::{SourceAffinity, SourceSelection};
 
 fn selection(offset: u64) -> SourceSelection {
     SourceSelection::collapsed(offset, SourceAffinity::After)

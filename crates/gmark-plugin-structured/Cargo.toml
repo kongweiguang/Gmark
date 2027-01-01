@@ -45,7 +45,7 @@ anyhow.workspace = true
 csv.workspace = true
 gmark-application = { path = "../gmark-application" }
 gmark-config = { path = "../gmark-config" }
-gmark-document-core = { path = "../gmark-document-core" }
+gmark-document = { path = "../gmark-document" }
 gmark-document-runtime = { path = "../gmark-document-runtime" }
 gmark-paged-document = { path = "../gmark-paged-document" }
 gmark-plugin-sdk = { path = "../gmark-plugin-sdk" }

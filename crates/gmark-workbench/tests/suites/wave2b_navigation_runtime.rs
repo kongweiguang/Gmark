@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use gmark_application::workflows::CloseTargetScope;
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_workbench::{
     ContextMenuOverlay, DocumentCommand, ModalDialogState, OverlayMenuEntry, PaneItemEvent,
     StatusBarContribution, SymbolNavigationRequest, TransientOverlayState, UnsavedChangesModal,

@@ -17,7 +17,7 @@ use gmark_application::{
     DocumentProbePort, DocumentService, OpenEntryPoint, OpenRouteOutcome, OpenedHostRoute,
     OpenedMarkdown, UnsupportedReason,
 };
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, FormatRegistry,
     LoadingPolicy, OpenPolicyResolver, TextEncoding,
 };

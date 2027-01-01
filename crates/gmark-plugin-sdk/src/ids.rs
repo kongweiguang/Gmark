@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use gmark_config::{
     WorkspaceSessionPaneId, WorkspaceSessionPaneViewState, WorkspaceSessionSplitAxis,
 };
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use uuid::Uuid;
 
 /// 开放式插件标识；内置插件零分配借用静态字符串，外部动态插件可携带自有字符串。

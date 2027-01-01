@@ -572,7 +572,7 @@ pub(crate) fn dispatch_menu_action(action: &dyn Action, cx: &mut App) {
             if matches!(&command, DocumentCommand::Custom(raw) if raw == "typst.jump_to_preview")
                 && wb
                     .focused_item()
-                    .is_none_or(|item| item.format_id() != gmark_document_core::FormatId::TYPST)
+                    .is_none_or(|item| item.format_id() != gmark_document::FormatId::TYPST)
             {
                 return;
             }

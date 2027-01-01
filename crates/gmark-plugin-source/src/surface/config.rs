@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gmark_application::EditorSettingsState;
-use gmark_document_core::{SourceSelection, TextEncoding};
+use gmark_config::EditorSettingsState;
+use gmark_document::{SourceSelection, TextEncoding};
 use gmark_plugin_sdk::{OverlayMenuEntry, PaneItemEventSink, PaneItemId};
 use gpui::{App, FocusHandle, Focusable, Window};
 

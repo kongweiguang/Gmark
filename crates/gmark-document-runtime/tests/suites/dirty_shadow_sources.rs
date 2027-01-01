@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::Path;
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentFormat, DocumentProfile, LoadingPolicy, SourceEdit, TextEncoding, Transaction,
 };
 use gmark_document_runtime::{

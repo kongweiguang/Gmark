@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     Block, BlockEvent, BlockKind, BlockRecord, InlineTextTree, MarkdownEditorSettings,
     MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView, MarkdownViewMode,

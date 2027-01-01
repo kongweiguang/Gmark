@@ -203,7 +203,7 @@ pub struct MarkdownView {
     pub(super) pending_focus_block: Option<EntityId>,
     /// 大文档 Undo/Redo 调度异步投影期间挂起的焦点与选区恢复意图，
     /// 仅在目标 revision 投影安装完成后应用，避免在旧 `DocumentTree` 上定位失配。
-    pub(super) pending_history_restore: Option<(u64, gmark_document_core::SourceSelection)>,
+    pub(super) pending_history_restore: Option<(u64, gmark_document::SourceSelection)>,
     /// 模态关闭后触发重载时，待新实体安装完成再校验恢复的编辑焦点意图。
     pub(super) pending_reload_focus: Option<PendingReloadFocusRestore>,
     pub(super) pending_open_slash_menu_block: Option<EntityId>,

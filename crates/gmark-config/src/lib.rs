@@ -6,6 +6,7 @@
 
 mod default_modes;
 mod dirs;
+pub mod editor_settings;
 pub mod export_contract;
 mod installation_id;
 mod media_and_theme;
@@ -25,6 +26,9 @@ pub use default_modes::{
     DEFAULT_FOUR_MODE_OPEN, DEFAULT_SVG_OPEN, DEFAULT_TYPST_OPEN, FormatDefaultModes,
 };
 pub use dirs::AppDirs;
+pub use editor_settings::{
+    EditorSettingsState, StatusBarSettingsState, normalize_markdown_style_id,
+};
 pub use installation_id::{
     load_or_create_installation_id, load_or_create_installation_id_with_dirs,
 };

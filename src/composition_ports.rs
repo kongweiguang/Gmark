@@ -15,7 +15,7 @@ use gmark_application::{
     DocumentEncoding, DocumentProbePort, DocumentReaderPort, OpenEntryPoint, OpenRouteOutcome,
     OpenRouter, OpenedMarkdown, is_known_unsupported_binary_extension,
 };
-use gmark_document_core::{FormatRegistry, LoadingLimits, LoadingPolicy, StorageClass};
+use gmark_document::{FormatRegistry, LoadingLimits, LoadingPolicy, StorageClass};
 use gmark_infrastructure::document_io::LocalDocumentIo;
 use gmark_paged_document::OpenProbe;
 use gmark_workbench::chrome::{

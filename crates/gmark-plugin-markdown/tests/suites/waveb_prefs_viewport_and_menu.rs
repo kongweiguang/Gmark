@@ -9,9 +9,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gmark_application::{EditorSettingsState, OpenEntryPoint};
-use gmark_config::ResourceInsertBehavior;
-use gmark_document_core::FormatId;
+use gmark_application::OpenEntryPoint;
+use gmark_config::{EditorSettingsState, ResourceInsertBehavior};
+use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     BlockEvent, BlockKind, CrossBlockSelection, InlineTextTree, MarkdownEditorSettings,
     MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView, PastedImageSource,

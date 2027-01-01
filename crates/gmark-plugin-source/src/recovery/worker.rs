@@ -14,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentRevision, RecoveryAction, RecoveryRecord, SourceAffinity, SourceSelection,
 };
 use gmark_document_runtime::DocumentSaveSnapshot;

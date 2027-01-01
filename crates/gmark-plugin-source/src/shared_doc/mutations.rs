@@ -8,10 +8,10 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use anyhow::{Result, bail};
-use gmark_document::LineEnding;
-use gmark_document_core::{
-    DocumentBackendKind, DocumentRevision, DocumentSnapshot, LoadingPolicy, OpenPolicyResolver,
-    SourceAffinity, SourceEdit, SourceSelection, TextEncoding, Transaction, TypingGroupId,
+use gmark_document::{
+    DocumentBackendKind, DocumentRevision, DocumentSnapshot, LineEnding, LoadingPolicy,
+    OpenPolicyResolver, SourceAffinity, SourceEdit, SourceSelection, TextEncoding, Transaction,
+    TypingGroupId,
 };
 use gmark_document_runtime::{
     ControllerError, DocumentCommand as RuntimeCommand, DocumentEvent, DocumentId,

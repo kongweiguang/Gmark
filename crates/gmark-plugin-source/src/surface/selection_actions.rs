@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use gmark_document_core::{SourceAffinity, SourceSelection};
+use gmark_document::{SourceAffinity, SourceSelection};
 use gmark_ui::actions::{
     Delete, DeleteBack, End, FocusNext, FocusPrev, Home, IndentBlock, MoveLeft, MoveRight,
     OutdentBlock, WordDeleteBack, WordDeleteForward, WordMoveLeft, WordMoveRight,

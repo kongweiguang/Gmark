@@ -79,7 +79,7 @@ async fn font_stack_helpers_update_preferences_and_input_silently(cx: &mut TestA
             assert_eq!(view.preferences().editor_font_family, "Fira Code");
 
             // font_family_input 必须与配置层 MAX_EDITOR_FONT_FAMILY_CHARS 上限一致。
-            let max_len = gmark_application::settings::MAX_EDITOR_FONT_FAMILY_CHARS;
+            let max_len = gmark_config::MAX_EDITOR_FONT_FAMILY_CHARS;
             let oversized = "a".repeat(max_len + 32);
             view.font_family_input.update(cx, |input, cx| {
                 input.set_text(oversized, cx);
@@ -184,7 +184,7 @@ async fn toggle_font_preserves_comma_name_and_apply_warns_on_max_length(cx: &mut
             view.apply_font_stack(oversized, cx);
             assert!(
                 view.preferences().editor_font_family.chars().count()
-                    <= gmark_application::settings::MAX_EDITOR_FONT_FAMILY_CHARS
+                    <= gmark_config::MAX_EDITOR_FONT_FAMILY_CHARS
             );
             let (level, message) = view
                 .status_notice

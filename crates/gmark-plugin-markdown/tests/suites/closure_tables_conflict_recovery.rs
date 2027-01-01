@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gmark_application::{BoundedFileProbePort, OpenEntryPoint, process_external_change};
-use gmark_document_core::{DocumentRevision, FormatId};
+use gmark_document::{DocumentRevision, FormatId};
 use gmark_document_runtime::{DocumentEvent, DocumentId, FileIdentity};
 use gmark_plugin_markdown::{
     BlockEvent, BlockKind, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,

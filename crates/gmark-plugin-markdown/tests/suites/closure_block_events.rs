@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     BlockDropPlacement, BlockEvent, BlockKind, CrossBlockSelection, EditingCommandId,
     InlineTextTree, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,

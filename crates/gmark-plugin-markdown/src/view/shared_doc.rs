@@ -15,11 +15,12 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 use gmark_application::DocumentService;
-use gmark_document::{DocumentSnapshot as ResidentDocumentSnapshot, LineEnding, SourceDocument};
-use gmark_document_core::{
+use gmark_document::{
     DocumentBackendKind, DocumentFormat, DocumentProfile, DocumentRevision,
-    DocumentSnapshot as CoreDocumentSnapshot, DocumentViewId, LoadingPolicy, OpenPolicyResolver,
-    RecoveryAction, RecoveryRecord, SourceSelection, TextEncoding, Transaction,
+    DocumentSnapshot as CoreDocumentSnapshot, DocumentViewId, LineEnding, LoadingPolicy,
+    OpenPolicyResolver, RecoveryAction, RecoveryRecord,
+    ResidentSnapshot as ResidentDocumentSnapshot, SourceDocument, SourceSelection, TextEncoding,
+    Transaction,
 };
 use gmark_document_runtime::{
     DocumentController, DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
@@ -141,8 +142,8 @@ impl MarkdownRecoveryCheckpointState {
         source_language: Option<&str>,
         snapshot: DocumentSaveSnapshot,
         selection: SourceSelection,
-        anchor_affinity: Option<gmark_document_core::SourceAffinity>,
-        head_affinity: Option<gmark_document_core::SourceAffinity>,
+        anchor_affinity: Option<gmark_document::SourceAffinity>,
+        head_affinity: Option<gmark_document::SourceAffinity>,
         view_mode: &str,
         dirty: bool,
     ) -> Result<()> {
@@ -983,7 +984,7 @@ impl SharedMarkdownDocument {
         String::from_utf8(bytes).ok()
     }
 
-    /// 返回常驻 `gmark_document::DocumentSnapshot`，用于增量投影计算。
+    /// 返回常驻 `gmark_document::ResidentSnapshot`，用于增量投影计算。
     #[must_use]
     pub fn resident_snapshot(&self) -> Option<ResidentDocumentSnapshot> {
         self.with_session(DocumentSession::resident_snapshot)

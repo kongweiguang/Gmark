@@ -10,7 +10,7 @@ use crate::common;
 
 use std::sync::Arc;
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, TextEncoding,
 };
 use gmark_document_runtime::DocumentId;

@@ -10,7 +10,7 @@ use gmark_config::{
     AppPreferences, AttachmentDisplayMode, ImageDisplayMode, ImagePasteBehavior,
     MediaDisplayPreferences, VisualAccessibilityPreferences,
 };
-use gmark_document_core::{FormatId, LoadingPolicy, SourceSelection};
+use gmark_document::{FormatId, LoadingPolicy, SourceSelection};
 use gmark_plugin_markdown::MarkdownEditorSettings;
 use gmark_plugin_source::{SourceEditorSettings, SourceSurfaceView};
 use gmark_plugin_structured::StructuredSurfaceView;

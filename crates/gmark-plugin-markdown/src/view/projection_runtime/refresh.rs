@@ -185,7 +185,7 @@ impl MarkdownView {
         base_revision: u64,
         previous: Option<PreparedProjection>,
         mutation: Option<DocumentMutationMap>,
-        snapshot: DocumentSnapshot,
+        snapshot: ResidentSnapshot,
         force_full: bool,
         apply_tree: bool,
         cx: &mut Context<Self>,

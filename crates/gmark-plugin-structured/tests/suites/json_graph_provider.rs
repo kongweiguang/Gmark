@@ -24,8 +24,8 @@ impl MemoryDocument {
 }
 
 impl DocumentSnapshot for MemoryDocument {
-    fn revision(&self) -> gmark_document_core::DocumentRevision {
-        gmark_document_core::DocumentRevision(self.revision)
+    fn revision(&self) -> gmark_document::DocumentRevision {
+        gmark_document::DocumentRevision(self.revision)
     }
 
     fn len(&self) -> u64 {
@@ -243,7 +243,7 @@ fn streams_large_values_in_bounded_chunks_and_keeps_a_valid_summary() {
         largest_read: AtomicUsize,
     }
     impl DocumentSnapshot for RecordingDocument {
-        fn revision(&self) -> gmark_document_core::DocumentRevision {
+        fn revision(&self) -> gmark_document::DocumentRevision {
             self.inner.revision()
         }
         fn len(&self) -> u64 {

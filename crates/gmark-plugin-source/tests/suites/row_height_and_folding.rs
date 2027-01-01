@@ -9,8 +9,9 @@
 #[allow(dead_code)]
 use crate::common;
 
-use gmark_application::{EditorSettingsState, OpenEntryPoint};
-use gmark_document_core::{DocumentBackendKind, DocumentViewId, FormatId, LoadingPolicy};
+use gmark_application::OpenEntryPoint;
+use gmark_config::EditorSettingsState;
+use gmark_document::{DocumentBackendKind, DocumentViewId, FormatId, LoadingPolicy};
 use gmark_plugin_source::{
     SourceEditorSettings, SourceOpenOptions, SourcePluginFactory, SourceSurfaceConfig,
     SourceSurfaceView, source_row_height_px,

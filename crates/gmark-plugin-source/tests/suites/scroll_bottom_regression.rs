@@ -7,7 +7,7 @@ use crate::common;
 mod reflow_and_wheel;
 
 use common::init_test_app;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_source::{SourceSurfaceConfig, SourceSurfaceView};
 use gpui::{Modifiers, MouseButton, TestAppContext, point, px, size};
 use tempfile::TempDir;

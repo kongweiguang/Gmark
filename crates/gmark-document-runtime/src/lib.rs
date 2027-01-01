@@ -9,12 +9,10 @@ use std::sync::{Arc, Mutex};
 
 pub use gmark_document::atomic_write;
 use gmark_document::{
-    DocumentError, LineEnding, LineEndingStatus, SourceFormatSnapshot, SourceFormatSummary,
-};
-use gmark_document_core::{
-    DocumentBackendKind, DocumentFormat, DocumentProfile, DocumentRevision, DocumentSnapshot,
-    DocumentViewId, EditError, FormatId, FormatRegistry, LoadingLimits, OpenError, OpenPlan,
-    OpenReason, TextEncoding, Transaction,
+    DocumentBackendKind, DocumentError, DocumentFormat, DocumentProfile, DocumentRevision,
+    DocumentSnapshot, DocumentViewId, EditError, FormatId, FormatRegistry, LineEnding,
+    LineEndingStatus, LoadingLimits, OpenError, OpenPlan, OpenReason, SourceFormatSnapshot,
+    SourceFormatSummary, TextEncoding, Transaction,
 };
 use gmark_paged_document::{
     EncodedSavePlan, ExternalChange, FileSource, LineIndex, PagedDocument, PagedDocumentError,
@@ -58,7 +56,7 @@ use save_snapshot::paged_identity_for_save;
 /// 持久化基线的低拷贝只读视图；外部比较/合并需要时再按预算物化文本。
 #[derive(Clone)]
 pub enum DocumentBaselineSnapshot {
-    Snapshot(gmark_document::DocumentSnapshot),
+    Snapshot(gmark_document::ResidentSnapshot),
     Text(Arc<str>),
 }
 
@@ -198,7 +196,7 @@ impl DocumentStore {
     fn apply_typing_transaction(
         &mut self,
         transaction: &Transaction,
-        group_id: gmark_document_core::TypingGroupId,
+        group_id: gmark_document::TypingGroupId,
     ) -> Result<(), SessionEditError> {
         if transaction.base_revision != self.revision() {
             self.break_typing_group();
@@ -487,7 +485,7 @@ impl DocumentSession {
         }
     }
 
-    pub fn resident_snapshot(&self) -> Option<gmark_document::DocumentSnapshot> {
+    pub fn resident_snapshot(&self) -> Option<gmark_document::ResidentSnapshot> {
         self.resident_source_document()
             .map(|document| document.snapshot())
     }
@@ -565,7 +563,7 @@ fn apply_paged_transaction(
 fn apply_paged_typing_transaction(
     document: &mut PagedDocument,
     transaction: &Transaction,
-    group_id: gmark_document_core::TypingGroupId,
+    group_id: gmark_document::TypingGroupId,
 ) -> Result<(), SessionEditError> {
     document
         .apply_typing_transaction(transaction, group_id)

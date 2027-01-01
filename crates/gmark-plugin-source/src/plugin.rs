@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, FormatId, SourceSelection, TextEncoding,
 };
 use gmark_document_runtime::{DocumentHandle, DocumentId};
@@ -76,7 +76,7 @@ impl SourcePaneItemHandle {
     /// Applies updated runtime editor settings to the hosted [`SourceSurfaceView`].
     pub fn set_editor_settings(
         &self,
-        settings: gmark_application::EditorSettingsState,
+        settings: gmark_config::EditorSettingsState,
         cx: &mut App,
     ) {
         self.surface
@@ -265,7 +265,7 @@ impl PaneItemHandle for SourcePaneItemHandle {
     fn acknowledge_bound_save(
         &self,
         target_path: &Path,
-        saved_revision: gmark_document_core::DocumentRevision,
+        saved_revision: gmark_document::DocumentRevision,
         cx: &mut App,
     ) {
         self.surface.update(cx, |view, cx| {
@@ -372,8 +372,8 @@ impl PaneItemHandle for SourcePaneItemHandle {
         self.surface.read(cx).encoding()
     }
 
-    fn content_revision(&self, cx: &App) -> Option<gmark_document_core::DocumentRevision> {
-        Some(gmark_document_core::DocumentRevision(
+    fn content_revision(&self, cx: &App) -> Option<gmark_document::DocumentRevision> {
+        Some(gmark_document::DocumentRevision(
             self.surface.read(cx).document().revision(),
         ))
     }

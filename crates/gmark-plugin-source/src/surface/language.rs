@@ -2,7 +2,7 @@
 
 //! Manual source-language selection and language-sensitive cache invalidation.
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_sdk::CommandDispatchResult;
 use gmark_source_tools::SourceLanguage;
 use gpui::Context;

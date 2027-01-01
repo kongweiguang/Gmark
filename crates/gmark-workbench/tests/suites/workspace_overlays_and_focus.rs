@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_workbench::{
     ChromeSnapshot, CommandPaletteOverlay, InfoModal, ModalDialogState, PaneItemHandle,
     TransientOverlayState, Workbench, WorkbenchChromeSlot,

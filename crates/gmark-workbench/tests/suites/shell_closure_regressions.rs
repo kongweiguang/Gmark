@@ -11,7 +11,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use gmark_document_core::{DocumentCapabilities, DocumentRevision, FormatId, TextEncoding};
+use gmark_document::{DocumentCapabilities, DocumentRevision, FormatId, TextEncoding};
 use gmark_ui::i18n::I18nStrings;
 use gmark_workbench::overlay::is_status_picker_entry_active;
 use gmark_workbench::{

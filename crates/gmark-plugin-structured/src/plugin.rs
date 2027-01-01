@@ -11,7 +11,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, DocumentService};
 use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, DocumentMode, DocumentModeOption, DocumentViewId, FormatId,
     FormatRegistry, LoadingPolicy, SourceSelection, TextEncoding,
 };
@@ -310,8 +310,8 @@ impl PaneItemHandle for StructuredPaneItemHandle {
         self.surface.read(cx).source_surface().read(cx).encoding()
     }
 
-    fn content_revision(&self, cx: &App) -> Option<gmark_document_core::DocumentRevision> {
-        Some(gmark_document_core::DocumentRevision(
+    fn content_revision(&self, cx: &App) -> Option<gmark_document::DocumentRevision> {
+        Some(gmark_document::DocumentRevision(
             self.surface
                 .read(cx)
                 .source_surface()

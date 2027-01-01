@@ -7,7 +7,7 @@
 use crate::common;
 
 use gmark_application::workflows::{EncodingConversionDecision, ExternalConflictDecision};
-use gmark_document_core::{DocumentCapabilities, FormatId, TextEncoding};
+use gmark_document::{DocumentCapabilities, FormatId, TextEncoding};
 use gmark_workbench::{
     CloseRequestOutcome, CloseStepOutcome, ModalDialogState, PaneSplitDirection, Workbench,
 };

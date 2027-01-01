@@ -11,8 +11,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use gmark_document::Revision;
-use gmark_document_core::{DocumentBackendKind, DocumentFormat, OpenPlan, OpenReason};
+use gmark_document::{DocumentBackendKind, DocumentFormat, OpenPlan, OpenReason, Revision};
 use serde::Serialize;
 
 static ENABLED: OnceLock<bool> = OnceLock::new();

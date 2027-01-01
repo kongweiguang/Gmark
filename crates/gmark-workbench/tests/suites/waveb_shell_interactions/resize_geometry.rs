@@ -2,7 +2,7 @@
 
 //! 无 Chrome 垂直拆分手柄对齐、外半区防抢焦点、点击序列与非有限宽度回归测试。
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_workbench::{
     PaneSplitDirection, Workbench,
     chrome::StandardChromeSlot,

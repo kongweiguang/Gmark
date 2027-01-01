@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use gmark_application::OpenEntryPoint;
 use gmark_config::VisualAccessibilityPreferences;
-use gmark_document_core::{FormatId, SourceSelection};
+use gmark_document::{FormatId, SourceSelection};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory as _,
 };

@@ -11,7 +11,7 @@ use std::sync::{
 
 use futures::future::{Either, select};
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::{FormatId, LoadingPolicy, TextEncoding};
+use gmark_document::{FormatId, LoadingPolicy, TextEncoding};
 use gmark_document_runtime::{
     DocumentController, DocumentHandle, DocumentId, DocumentSession, DocumentStore,
     DocumentViewInstanceId, FileIdentity,
@@ -472,7 +472,7 @@ pub(crate) fn open_prepared_paged_recovery_window(
         force_safe_source: true,
         ..default_loading_policy()
     };
-    let plan = gmark_document_core::OpenPolicyResolver.resolve(policy, &profile);
+    let plan = gmark_document::OpenPolicyResolver.resolve(policy, &profile);
     let runtime_identity = FileIdentity::from(&probe.identity);
     let mut session = DocumentSession::new(
         profile,

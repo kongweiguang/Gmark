@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use gmark_document_core::{DocumentMode, DocumentViewId, TextEncoding};
+use gmark_document::{DocumentMode, DocumentViewId, TextEncoding};
 use gmark_plugin_sdk::{
     PaneItemEventSink, PaneItemId, SPLIT_VIEW_DEFAULT_RATIO, SPLIT_VIEW_MAX_RATIO,
     SPLIT_VIEW_MIN_RATIO,

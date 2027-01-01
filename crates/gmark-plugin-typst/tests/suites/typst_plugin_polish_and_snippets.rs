@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gmark_application::OpenEntryPoint;
 use gmark_config::{VisualAccessibilityPreferences, WorkspaceSessionPaneViewState};
-use gmark_document_core::{DocumentCapabilities, DocumentMode, FormatId, SourceSelection};
+use gmark_document::{DocumentCapabilities, DocumentMode, FormatId, SourceSelection};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentMenuEntry, DocumentOpenRequest,
     DocumentPluginFactory as _, ExportPayload, PaneItemEvent,

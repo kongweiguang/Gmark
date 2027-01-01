@@ -8,7 +8,7 @@ use crate::common;
 use std::io::Write as _;
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::{DocumentBackendKind, FormatId, TextEncoding};
+use gmark_document::{DocumentBackendKind, FormatId, TextEncoding};
 use gmark_plugin_source::{
     SourceOpenOptions, SourcePluginFactory, SourceSurfaceConfig, SourceSurfaceView,
 };

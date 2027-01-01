@@ -2,11 +2,11 @@
 
 //! Runtime editor preference injection and consumption for [`SourceSurfaceView`].
 //!
-//! Consumes `gmark_application::EditorSettingsState` (`editor_font_family`, `code_folding`,
+//! Consumes `gmark_config::EditorSettingsState` (`editor_font_family`, `code_folding`,
 //! `format_on_save`) either via explicit [`SourceSurfaceView::set_editor_settings`] /
 //! `SourceSurfaceConfig::editor_settings` or via the optional GPUI [`SourceEditorSettings`] global.
 
-use gmark_application::{EditorSettingsState, normalize_editor_font_family};
+use gmark_config::{EditorSettingsState, normalize_editor_font_family};
 use gmark_source_tools::{SourceLanguage, format_source};
 use gmark_ui::text::{ResolvedGpuiFont, resolve_gpui_font_stack, source_monospace_font_family};
 use gpui::{Context, Global, SharedString, Task};

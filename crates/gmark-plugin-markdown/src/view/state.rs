@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, FormatId, SourceAnchor, SourceSelection, TextEncoding,
 };
 use gmark_document_runtime::{DocumentId, ExternalConflictReason};

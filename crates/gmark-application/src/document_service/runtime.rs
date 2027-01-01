@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentBackendKind, DocumentFormat, DocumentProfile, LoadingLimits, LoadingPolicy, OpenPlan,
     OpenPolicyResolver, TextEncoding,
 };

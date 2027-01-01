@@ -5,10 +5,9 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
-use gmark_document::{SourceDocument, TextEdit, Transaction as ResidentTransaction};
-use gmark_document_core::{
-    DocumentRevision, DocumentSnapshot, SourceAffinity, SourceAnchor, SourceEdit, TextEncoding,
-    Transaction, TypingGroupId,
+use gmark_document::{
+    DocumentRevision, DocumentSnapshot, ResidentTransaction, SourceAffinity, SourceAnchor,
+    SourceDocument, SourceEdit, TextEdit, TextEncoding, Transaction, TypingGroupId,
 };
 use gmark_paged_document::{
     ExternalChange, FileIdentity, FileSource, PagedDocumentError, SearchCancellation, SearchMatch,
@@ -21,7 +20,7 @@ const HISTORY_LIMIT: usize = 1_024;
 /// 当前保存基线通常共享 Rope；只有后台保存了旧 revision 时才保留独立文本。
 #[derive(Clone)]
 enum PersistedContent {
-    Snapshot(gmark_document::DocumentSnapshot),
+    Snapshot(gmark_document::ResidentSnapshot),
     Materialized(Arc<str>),
 }
 
@@ -122,7 +121,7 @@ impl ResidentDocument {
         self.persisted_content = PersistedContent::Snapshot(self.document.snapshot());
     }
 
-    pub fn mark_persisted_snapshot(&mut self, snapshot: gmark_document::DocumentSnapshot) {
+    pub fn mark_persisted_snapshot(&mut self, snapshot: gmark_document::ResidentSnapshot) {
         self.persisted_content = PersistedContent::Snapshot(snapshot);
     }
 

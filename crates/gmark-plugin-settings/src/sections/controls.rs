@@ -4,14 +4,12 @@
 
 use std::rc::Rc;
 
-use gmark_application::settings::{
-    EDITOR_CONTENT_WIDTH_STEP, EDITOR_FONT_SIZE_STEP, EDITOR_LINE_HEIGHT_STEP,
-    MAX_EDITOR_CONTENT_WIDTH, MAX_EDITOR_FONT_SIZE, MAX_EDITOR_LINE_HEIGHT_PERCENT,
-    MIN_EDITOR_CONTENT_WIDTH, MIN_EDITOR_FONT_SIZE, MIN_EDITOR_LINE_HEIGHT_PERCENT,
-};
 use gmark_config::{
-    AccessibilityOverride, AppPreferences, AttachmentDisplayMode, ExportEnginePreference,
-    ImageDisplayMode, ImagePasteBehavior, NewFileFormatPreference, StartupOpenPreference,
+    AccessibilityOverride, AppPreferences, AttachmentDisplayMode, EDITOR_CONTENT_WIDTH_STEP,
+    EDITOR_FONT_SIZE_STEP, EDITOR_LINE_HEIGHT_STEP, ExportEnginePreference, ImageDisplayMode,
+    ImagePasteBehavior, MAX_EDITOR_CONTENT_WIDTH, MAX_EDITOR_FONT_SIZE,
+    MAX_EDITOR_LINE_HEIGHT_PERCENT, MIN_EDITOR_CONTENT_WIDTH, MIN_EDITOR_FONT_SIZE,
+    MIN_EDITOR_LINE_HEIGHT_PERCENT, NewFileFormatPreference, StartupOpenPreference,
     ThemeAppearance, TypstCompileMode, TypstPaperSize, TypstPreviewAppearance,
     TypstPreviewFitPreference, TypstSandboxMode,
 };

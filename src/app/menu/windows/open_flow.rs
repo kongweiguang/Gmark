@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use gmark_application::{OpenEntryPoint, OpenRouteOutcome, OpenRouter, UnsupportedReason};
 use gmark_config::{OPEN_FAILURE_PLUGIN_ID, WorkspaceSessionPaneViewState};
-use gmark_document_core::{DocumentFormat, DocumentViewId, FormatId, LoadingPolicy};
+use gmark_document::{DocumentFormat, DocumentViewId, FormatId, LoadingPolicy};
 use gmark_document_runtime::DocumentViewInstanceId;
 use gmark_paged_document::{OpenProbe, OpenStrategy, ProbeOptions};
 use gmark_plugin_markdown::{

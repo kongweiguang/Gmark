@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
 use futures::StreamExt as _;
-use gmark_document_core::{
+use gmark_document::{
     DocumentBackendKind, DocumentFormat, DocumentProfile, DocumentRevision, DocumentSnapshot,
     LoadingLimits, LoadingPolicy, TextEncoding,
 };

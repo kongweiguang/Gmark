@@ -479,13 +479,13 @@ fn render_export_progress_modal(
     dialog.into_any_element()
 }
 
-fn format_text_encoding_label(encoding: &gmark_document_core::TextEncoding) -> String {
+fn format_text_encoding_label(encoding: &gmark_document::TextEncoding) -> String {
     match encoding {
-        gmark_document_core::TextEncoding::Utf8 { bom: true } => "UTF-8 BOM".to_owned(),
-        gmark_document_core::TextEncoding::Utf8 { bom: false } => "UTF-8".to_owned(),
-        gmark_document_core::TextEncoding::Utf16Le => "UTF-16 LE".to_owned(),
-        gmark_document_core::TextEncoding::Utf16Be => "UTF-16 BE".to_owned(),
-        gmark_document_core::TextEncoding::Legacy(name) => name.clone(),
+        gmark_document::TextEncoding::Utf8 { bom: true } => "UTF-8 BOM".to_owned(),
+        gmark_document::TextEncoding::Utf8 { bom: false } => "UTF-8".to_owned(),
+        gmark_document::TextEncoding::Utf16Le => "UTF-16 LE".to_owned(),
+        gmark_document::TextEncoding::Utf16Be => "UTF-16 BE".to_owned(),
+        gmark_document::TextEncoding::Legacy(name) => name.clone(),
     }
 }
 

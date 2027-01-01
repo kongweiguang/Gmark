@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
 use gmark_config::{VisualAccessibilityPreferences, WorkspaceSessionPaneViewState};
-use gmark_document_core::{DocumentCapabilities, FormatId, TextEncoding};
+use gmark_document::{DocumentCapabilities, FormatId, TextEncoding};
 use gmark_ui::accessibility::{PaneAccessibilityAction, PaneAccessibilitySnapshot};
 use gmark_workbench::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
@@ -564,7 +564,7 @@ async fn quit_application_cancelled_or_escaped_resets_coordinator_to_idle(cx: &m
             composition.open_workbench_window(
                 cx,
                 gpui::WindowOptions::default(),
-                gmark_document_core::LoadingPolicy::default(),
+                gmark_document::LoadingPolicy::default(),
                 |wb, _window, cx| {
                     let item = AnyPaneItem::new(QuitTestPaneItem::new("draft.md", true, cx));
                     wb.open_item_in_focused_pane(item, cx).unwrap();

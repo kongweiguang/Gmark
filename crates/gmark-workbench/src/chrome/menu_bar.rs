@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gmark_document_core::DocumentCapabilities;
+use gmark_document::DocumentCapabilities;
 use gmark_ui::{
     actions::DismissTransientUi, i18n::I18nManager, theme::ThemeManager,
     visual_preferences::VisualPreferencesManager,

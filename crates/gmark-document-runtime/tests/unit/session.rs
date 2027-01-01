@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use gmark_document_core::{DocumentFormat, LoadingPolicy, SourceEdit, TextEncoding};
+use gmark_document::{DocumentFormat, LoadingPolicy, SourceEdit, TextEncoding};
 use gmark_paged_document::{FileSource, LineIndex, PieceDocument};
 
 use super::*;

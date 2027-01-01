@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use gmark_config::VisualAccessibilityPreferences;
-use gmark_document_core::{DocumentRevision, DocumentSnapshot, SnapshotError};
+use gmark_document::{DocumentRevision, DocumentSnapshot, SnapshotError};
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::TestAppContext;

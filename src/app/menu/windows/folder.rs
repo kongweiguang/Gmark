@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use futures::future::{Either, select};
 use gmark_application::OpenRouteOutcome;
-use gmark_document_core::LoadingPolicy;
+use gmark_document::LoadingPolicy;
 use gmark_plugin_media::OpenFailureKind;
 use gmark_workbench::NoticeLevel;
 

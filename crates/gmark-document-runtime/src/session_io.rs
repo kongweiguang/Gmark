@@ -90,7 +90,7 @@ impl DocumentSession {
     pub fn apply_typing_transaction(
         &mut self,
         transaction: &Transaction,
-        group_id: gmark_document_core::TypingGroupId,
+        group_id: gmark_document::TypingGroupId,
     ) -> Result<DocumentRevision, SessionEditError> {
         self.store.apply_typing_transaction(transaction, group_id)?;
         if !transaction.edits.is_empty() {
@@ -724,13 +724,13 @@ impl DocumentSnapshot for DocumentSession {
     }
 
     /// 将后端读取错误映射为快照契约，避免把具体后端类型泄漏给保存 worker。
-    fn read_range(&self, range: Range<u64>) -> Result<Vec<u8>, gmark_document_core::SnapshotError> {
+    fn read_range(&self, range: Range<u64>) -> Result<Vec<u8>, gmark_document::SnapshotError> {
         DocumentSession::read_range(self, range).map_err(|error| match error {
             PagedDocumentError::InvalidRange { start, end, len } => {
-                gmark_document_core::SnapshotError::InvalidRange { start, end, len }
+                gmark_document::SnapshotError::InvalidRange { start, end, len }
             }
-            PagedDocumentError::RangeTooLarge => gmark_document_core::SnapshotError::RangeTooLarge,
-            error => gmark_document_core::SnapshotError::Read(error.to_string()),
+            PagedDocumentError::RangeTooLarge => gmark_document::SnapshotError::RangeTooLarge,
+            error => gmark_document::SnapshotError::Read(error.to_string()),
         })
     }
 }

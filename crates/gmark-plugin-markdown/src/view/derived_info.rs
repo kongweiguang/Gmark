@@ -10,8 +10,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::Ordering;
 
-use gmark_document::DocumentSnapshot;
-use gmark_document_core::{DocumentMutationMap, SourceAffinity};
+use gmark_document::{DocumentMutationMap, ResidentSnapshot, SourceAffinity};
 use gpui::{App, Context, EntityId, SharedString, Task};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -139,7 +138,7 @@ fn normalize_mutation(
 }
 
 fn read_snapshot_range(
-    snapshot: &DocumentSnapshot,
+    snapshot: &ResidentSnapshot,
     range: Range<usize>,
 ) -> Result<String, DerivedFallback> {
     snapshot
@@ -150,7 +149,7 @@ fn read_snapshot_range(
 /// 以原始字节读取窗口，用于寻找 ASCII 换行定位上下文边界；预算窗口可能切在中文/emoji
 /// 码点内部，不能用严格字符边界的 `text_for_range` 读整窗，否则实际混排文档会误回退。
 fn read_snapshot_window_bytes(
-    snapshot: &DocumentSnapshot,
+    snapshot: &ResidentSnapshot,
     range: Range<usize>,
 ) -> Result<Vec<u8>, DerivedFallback> {
     snapshot
@@ -160,7 +159,7 @@ fn read_snapshot_window_bytes(
 
 /// 返回窗口内最后一个换行字节的绝对偏移；窗口允许从 UTF-8 码点内部开始。
 fn window_last_newline(
-    snapshot: &DocumentSnapshot,
+    snapshot: &ResidentSnapshot,
     range: Range<usize>,
 ) -> Result<Option<usize>, DerivedFallback> {
     let start = range.start;
@@ -173,7 +172,7 @@ fn window_last_newline(
 
 /// 返回窗口内第一个换行字节的绝对偏移；窗口末端允许停在 UTF-8 码点内部。
 fn window_first_newline(
-    snapshot: &DocumentSnapshot,
+    snapshot: &ResidentSnapshot,
     range: Range<usize>,
 ) -> Result<Option<usize>, DerivedFallback> {
     let start = range.start;
@@ -186,7 +185,7 @@ fn window_first_newline(
 
 /// 将可能落在多字节码点内部的偏移向前对齐到下一个合法字符边界，保证截断窗口
 /// 仍可安全构造用于依赖分析的字符串而不丢上下文判定。
-fn char_boundary_at_or_after(snapshot: &DocumentSnapshot, offset: usize) -> usize {
+fn char_boundary_at_or_after(snapshot: &ResidentSnapshot, offset: usize) -> usize {
     let len = snapshot.len();
     if offset >= len {
         return len;
@@ -204,7 +203,7 @@ fn char_boundary_at_or_after(snapshot: &DocumentSnapshot, offset: usize) -> usiz
 
 /// 将可能落在多字节码点内部的偏移向后对齐到当前码点起始边界，避免截断窗口
 /// 作为文本范围端点时触发严格字符边界错误。
-fn char_boundary_at_or_before(snapshot: &DocumentSnapshot, offset: usize) -> usize {
+fn char_boundary_at_or_before(snapshot: &ResidentSnapshot, offset: usize) -> usize {
     let len = snapshot.len();
     if offset >= len {
         return len;
@@ -233,8 +232,8 @@ fn char_boundary_at_or_before(snapshot: &DocumentSnapshot, offset: usize) -> usi
 /// 使用换行作为永久字素边界，避免组合音标、ZWJ emoji 或 CRLF 在编辑点两侧被截断；
 /// 找不到界内换行或跨越预算时返回回退，由调用方在同一快照上完整重算。
 pub(crate) fn incremental_grapheme_count(
-    old_snapshot: &DocumentSnapshot,
-    new_snapshot: &DocumentSnapshot,
+    old_snapshot: &ResidentSnapshot,
+    new_snapshot: &ResidentSnapshot,
     old_count: usize,
     mutation: &DocumentMutationMap,
 ) -> Result<usize, DerivedFallback> {
@@ -306,7 +305,7 @@ struct LineContext {
 }
 
 fn read_line_context(
-    snapshot: &DocumentSnapshot,
+    snapshot: &ResidentSnapshot,
     range: Range<usize>,
 ) -> Result<LineContext, DerivedFallback> {
     let len = snapshot.len();

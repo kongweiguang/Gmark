@@ -13,9 +13,8 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, atomic::Ordering};
 
 use gmark_application::OpenPolicySnapshot;
-use gmark_document_core::FormatId;
-use gmark_plugin_sdk::{DocumentCommand, PaneItemHandle, UntitledTarget};
-use gmark_ui::extensions::OpenPolicyGlobal;
+use gmark_document::FormatId;
+use gmark_plugin_sdk::{DocumentCommand, OpenPolicyGlobal, PaneItemHandle, UntitledTarget};
 use gmark_workbench::{
     NoticeLevel, PaneSplitDirection, PaneTabEntry, PaneTree, SaveAsPromptRequest, TabId,
     TransientOverlayState, Workbench,

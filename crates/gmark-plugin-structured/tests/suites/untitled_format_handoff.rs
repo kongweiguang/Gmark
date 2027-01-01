@@ -10,7 +10,7 @@
 
 use crate::common;
 
-use gmark_document_core::{FormatId, SourceAnchor, SourceSelection};
+use gmark_document::{FormatId, SourceAnchor, SourceSelection};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, DocumentPluginFactory as _,
     PaneItemHandle as _,
@@ -171,8 +171,8 @@ fn create_item_from_shared_lease_preserves_unicode_crlf_bom_selection_and_undo(
 
         // 选区恢复往返验证（含超出文档长度时的钳制安全性）。
         let target_selection = SourceSelection {
-            anchor: SourceAnchor::new(3, gmark_document_core::SourceAffinity::After),
-            head: SourceAnchor::new(10, gmark_document_core::SourceAffinity::After),
+            anchor: SourceAnchor::new(3, gmark_document::SourceAffinity::After),
+            head: SourceAnchor::new(10, gmark_document::SourceAffinity::After),
         };
         item.restore_source_selection(target_selection, cx);
         assert_eq!(item.current_source_selection(cx), Some(target_selection));

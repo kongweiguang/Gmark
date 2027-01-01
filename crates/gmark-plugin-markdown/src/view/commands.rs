@@ -2,8 +2,7 @@
 
 //! `MarkdownView` 语义文档命令路由、折叠命令与自定义浮层命令分发。
 
-use gmark_document::LineEnding;
-use gmark_document_core::SourceSelection;
+use gmark_document::{LineEnding, SourceSelection};
 use gmark_plugin_sdk::{CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent};
 use gpui::{App, Context, Focusable as _, PathPromptOptions, SharedString, Window};
 

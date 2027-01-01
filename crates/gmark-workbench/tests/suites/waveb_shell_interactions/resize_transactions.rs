@@ -2,7 +2,7 @@
 
 //! 拖拽事务隔离、模态取消、嵌套 1:1 跟随、跨窗口 Escape 隔离与紧凑态拆分回归测试。
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_workbench::{
     InfoModal, ModalDialogState, PaneSplitDirection, Workbench,
     chrome::StandardChromeSlot,

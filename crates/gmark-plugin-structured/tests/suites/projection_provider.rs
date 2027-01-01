@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use gmark_document_core::{
+use gmark_document::{
     DerivedProjectionProvider as _, DerivedProjectionRequest, DerivedProjectionStatus,
     DocumentFormat, DocumentViewId, DocumentViewRegistry, ProjectionCancellation, ProjectionError,
     SourceLocator,

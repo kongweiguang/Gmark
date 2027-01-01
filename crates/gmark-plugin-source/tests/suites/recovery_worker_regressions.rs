@@ -9,10 +9,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gmark_application::OpenEntryPoint;
-use gmark_document::LineEnding;
-use gmark_document_core::{
-    DocumentRevision, DocumentViewId, FormatId, RecoveryAction, RecoveryRecord, SourceEdit,
-    SourceSelection, Transaction,
+use gmark_document::{
+    DocumentRevision, DocumentViewId, FormatId, LineEnding, RecoveryAction, RecoveryRecord,
+    SourceEdit, SourceSelection, Transaction,
 };
 use gmark_document_runtime::{DocumentCommand as RuntimeCommand, DocumentViewInstanceId};
 use gmark_paged_document::{

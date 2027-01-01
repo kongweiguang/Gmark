@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gmark_document_core::{FormatId, TextEncoding};
+use gmark_document::{FormatId, TextEncoding};
 use gmark_source_tools::SourceLanguage;
 use gmark_ui::i18n::{I18nManager, I18nStrings};
 use gpui::{App, SharedString};

@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::path::Path;
 
 pub use gmark_config::{OPEN_FAILURE_PLUGIN_ID, is_core_plugin, is_optional_plugin};
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, DocumentViewId, FormatDescriptor, FormatId, FormatRegistry,
     FormatRegistryError, StorageClass, ViewDescriptor,
 };

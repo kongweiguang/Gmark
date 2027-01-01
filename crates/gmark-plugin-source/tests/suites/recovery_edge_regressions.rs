@@ -14,7 +14,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_document_runtime::{ResidentRecoveryReadStatus, load_resident_recovery_documents};
 use gmark_paged_document::{
     PagedRecoveryReadStatus, list_paged_recovery_journals, replay_paged_recovery,

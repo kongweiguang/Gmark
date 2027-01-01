@@ -140,7 +140,7 @@ impl DocumentController {
     /// 原位重绑 Resident 文档格式并结束当前输入组，确保切换前后的撤销步骤不会误合并且保留正文与保存基线。
     pub fn rebind_resident_format(
         &mut self,
-        format_id: gmark_document_core::FormatId,
+        format_id: gmark_document::FormatId,
     ) -> Result<(), SessionEditError> {
         self.session.rebind_resident_format(format_id)?;
         self.break_typing_group();
@@ -761,7 +761,7 @@ impl DocumentController {
         Ok(changed)
     }
 
-    pub fn resident_snapshot(&self) -> Option<gmark_document::DocumentSnapshot> {
+    pub fn resident_snapshot(&self) -> Option<gmark_document::ResidentSnapshot> {
         self.session.resident_snapshot()
     }
 
@@ -861,10 +861,10 @@ impl DocumentController {
 /// 恰好处于新文本多字节字符内部时导致后续读取/事务拒绝。
 pub(super) fn clamp_selection_to_snapshot(
     selection: SourceSelection,
-    snapshot: &Arc<dyn gmark_document_core::DocumentSnapshot>,
+    snapshot: &Arc<dyn gmark_document::DocumentSnapshot>,
     len: u64,
 ) -> SourceSelection {
-    let clamp_anchor = |anchor: gmark_document_core::SourceAnchor| {
+    let clamp_anchor = |anchor: gmark_document::SourceAnchor| {
         let mut offset = anchor.byte_offset.min(len);
         if offset > 0 && offset < len {
             let window_start = offset.saturating_sub(4);
@@ -891,7 +891,7 @@ pub(super) fn clamp_selection_to_snapshot(
                 }
             }
         }
-        gmark_document_core::SourceAnchor::new(offset, anchor.affinity)
+        gmark_document::SourceAnchor::new(offset, anchor.affinity)
     };
     SourceSelection {
         anchor: clamp_anchor(selection.anchor),

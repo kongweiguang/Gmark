@@ -12,7 +12,7 @@
 use std::rc::Rc;
 
 use gmark_config::{ResolvedVisualPreferences, StatusBarButton};
-use gmark_document_core::{DocumentMode, FormatId};
+use gmark_document::{DocumentMode, FormatId};
 use gmark_ui::{
     i18n::I18nStrings,
     theme::{MaterialStyle, SurfaceKind, Theme},

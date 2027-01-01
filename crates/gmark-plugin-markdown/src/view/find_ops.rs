@@ -2,7 +2,7 @@
 
 //! `MarkdownView` 查找替换操作、Go-To-Line 跳转、大纲导航历史与 GFM 表格插入。
 
-use gmark_document_core::{SourceAffinity, SourceSelection};
+use gmark_document::{SourceAffinity, SourceSelection};
 use gpui::{App, Context, EntityId, Focusable as _, SharedString, Window};
 
 use crate::find_replace::{

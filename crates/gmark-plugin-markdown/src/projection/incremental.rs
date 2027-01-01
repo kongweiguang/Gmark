@@ -10,8 +10,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use gmark_document::{DocumentError, DocumentSnapshot, Revision};
-use gmark_document_core::DocumentMutationMap;
+use gmark_document::{DocumentError, DocumentMutationMap, ResidentSnapshot, Revision};
 use gmark_document_runtime::DocumentId;
 
 use crate::blocks::BlockRecord;
@@ -57,7 +56,7 @@ impl Default for ProjectionBudget {
 pub struct ProjectionUpdateRequest<'a> {
     pub document_id: DocumentId,
     pub base_revision: Revision,
-    pub snapshot: &'a DocumentSnapshot,
+    pub snapshot: &'a ResidentSnapshot,
     pub mutation: &'a DocumentMutationMap,
     pub budget: ProjectionBudget,
 }
@@ -278,7 +277,7 @@ impl fmt::Display for ProjectionContentError {
 
 /// 线程安全的区域级投影快照。
 ///
-/// 与旧 `PreparedSplitProjection` 不同，它只保存不可变 `DocumentSnapshot`
+/// 与旧 `PreparedSplitProjection` 不同，它只保存不可变 `ResidentSnapshot`
 /// （Rope 共享句柄）与区域/节点索引，不长期保留整份 `String` 和逐行字符串副本；
 /// 快速更新按范围从快照读取，只有显式完整解析回退才会一次性读取正文。
 /// 区域级投影的只读条目视图；绝对范围由持久树累计和还原，不持有整文副本。
@@ -325,7 +324,7 @@ impl<'a> Iterator for ProjectionEntries<'a> {
 pub struct PreparedProjection {
     document_id: DocumentId,
     revision: Revision,
-    snapshot: DocumentSnapshot,
+    snapshot: ResidentSnapshot,
     tree: Arc<region_tree::TreeNode>,
     link_reference_definitions: Arc<LinkReferenceDefinitions>,
     image_reference_definitions: Arc<ImageReferenceDefinitions>,
@@ -349,7 +348,7 @@ impl PreparedProjection {
     ///
     /// 完整解析可以在后台读取一次正文文本并切分区域，但结束时不保留整文/逐行
     /// 副本，后续局部读取与增量更新均通过快照范围访问。
-    pub fn from_snapshot(document_id: DocumentId, snapshot: DocumentSnapshot) -> Self {
+    pub fn from_snapshot(document_id: DocumentId, snapshot: ResidentSnapshot) -> Self {
         let revision = snapshot.revision();
         let source = snapshot.text();
         let lines = source
@@ -390,7 +389,7 @@ impl PreparedProjection {
     }
 
     /// 返回只读不可变快照句柄；调用方按范围读取，不应在热路径整文物化。
-    pub fn snapshot(&self) -> &DocumentSnapshot {
+    pub fn snapshot(&self) -> &ResidentSnapshot {
         &self.snapshot
     }
 

@@ -9,7 +9,7 @@ use std::fs::File;
 use std::path::Path;
 
 use anyhow::{Context as _, Result, bail};
-use gmark_document_core::{
+use gmark_document::{
     DocumentBackendKind, DocumentProfile, LoadingLimits, LoadingPolicy, OpenPlan,
     OpenPolicyResolver, TextEncoding,
 };

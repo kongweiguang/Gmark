@@ -14,8 +14,7 @@ use crate::blocks::Block;
 use crate::projection::{
     PreparedProjection, ProjectionBudget, ProjectionUpdate, ProjectionUpdateRequest,
 };
-use gmark_document::DocumentSnapshot as ResidentDocumentSnapshot;
-use gmark_document_core::DocumentMutationMap;
+use gmark_document::{DocumentMutationMap, ResidentSnapshot as ResidentDocumentSnapshot};
 
 use crate::tree::DocumentTree;
 use crate::tree::live_range::{

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 
 use gmark_config::{FormatDefaultModes, is_core_plugin, normalize_disabled_plugins};
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, FormatDescriptor, FormatId, FormatRegistry, OpenPlan, StorageClass,
 };
 

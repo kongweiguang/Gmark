@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gmark_application::workflows::EncodingConversionGate;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_document_runtime::DocumentViewInstanceId;
 use gmark_paged_document::OpenProbe;
 use gmark_plugin_sdk::{SplitViewHost, clamp_split_ratio};

@@ -12,7 +12,7 @@
 use std::sync::{Arc, Mutex};
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     Block, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
     MarkdownViewMode, SharedMarkdownViewState, SharedRenderAssetManager,

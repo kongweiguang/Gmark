@@ -9,7 +9,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_document_runtime::{DocumentId, atomic_write};
 use gmark_ui::svg_size::parse_svg_intrinsic_size;
 use gpui::{App, AppContext as _, Context, SharedString, Window};

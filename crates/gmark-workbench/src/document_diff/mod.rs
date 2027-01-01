@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentMutationMap, DocumentRevision, SourceEdit, SourceSelection, Transaction,
 };
 use gmark_document_runtime::{DocumentId, FileIdentity};

@@ -6,9 +6,9 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
-use gmark_document::{SourceDocument, SourceFormatSnapshot};
-use gmark_document_core::{
-    DocumentRevision, RecoveryAction, RecoveryRecord, SourceAffinity, SourceSelection,
+use gmark_document::{
+    DocumentRevision, RecoveryAction, RecoveryRecord, SourceAffinity, SourceDocument,
+    SourceFormatSnapshot, SourceSelection,
 };
 use gmark_document_runtime::{DocumentSaveSnapshot, ResidentRecoveryJournal};
 use gmark_paged_document::PagedDocumentError;

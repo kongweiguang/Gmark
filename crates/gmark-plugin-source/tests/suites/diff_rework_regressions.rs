@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_paged_document::SearchCancellation;
 use gmark_plugin_sdk::{DocumentOpenRequest, PaneItemHandle as _};
 use gmark_plugin_source::{SourceOpenOptions, SourcePluginFactory, SourceSurfaceView};

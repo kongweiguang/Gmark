@@ -6,7 +6,7 @@ use crate::common;
 
 use std::sync::{Arc, Mutex};
 
-use gmark_document_core::{FormatId, LoadingPolicy};
+use gmark_document::{FormatId, LoadingPolicy};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, NoticeLevel, PaneItemEvent, PaneItemEventSink,
 };

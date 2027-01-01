@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use gmark_document_core::{SourceAffinity, SourceSelection};
+use gmark_document::{SourceAffinity, SourceSelection};
 use gmark_plugin_sdk::PaneItemEvent;
 use gmark_source_tools::{
     ScopeHeader, SourceLanguage, build_source_syntax_contexts, highlight_source,

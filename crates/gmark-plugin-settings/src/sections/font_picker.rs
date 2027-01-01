@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use gmark_application::settings::EditorFontStack;
+use gmark_config::EditorFontStack;
 use gmark_ui::{
     controls::ui_tooltip,
     text::resolve_gpui_font_stack,

@@ -2,7 +2,7 @@
 
 //! 局部增量投影的行为等价性与回退契约回归。
 //!
-//! 这些测试不启动 GPUI：直接用不可变 `DocumentSnapshot`、旧修订和
+//! 这些测试不启动 GPUI：直接用不可变 `ResidentSnapshot`、旧修订和
 //! `DocumentMutationMap` 驱动增量更新，再与同一快照的完整解析逐项对照。
 
 use std::fmt::Write as _;
@@ -10,10 +10,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gmark_document::{
-    DocumentSnapshot, Revision, SourceDocument, TextEdit, Transaction as DocumentTransaction,
-};
-use gmark_document_core::{
-    DocumentMutationMap, DocumentRevision, SourceEdit, Transaction as CoreTransaction,
+    DocumentMutationMap, DocumentRevision, ResidentSnapshot,
+    ResidentTransaction as DocumentTransaction, Revision, SourceDocument, SourceEdit, TextEdit,
+    Transaction as CoreTransaction,
 };
 use gmark_document_runtime::DocumentId;
 use gmark_plugin_markdown::PreparedBlockNode;
@@ -90,7 +89,7 @@ fn minimal_edit(previous: &str, current: &str) -> (Range<usize>, Arc<str>) {
 fn single_edit_update(
     document: &mut SourceDocument,
     next_text: &str,
-) -> (Revision, DocumentSnapshot, DocumentMutationMap) {
+) -> (Revision, ResidentSnapshot, DocumentMutationMap) {
     let old_revision = document.revision();
     let old_text = document.text();
     let (range, replacement) = minimal_edit(&old_text, next_text);
@@ -113,7 +112,7 @@ fn single_edit_update(
 fn request<'a>(
     document_id: DocumentId,
     base_revision: Revision,
-    snapshot: &'a DocumentSnapshot,
+    snapshot: &'a ResidentSnapshot,
     mutation: &'a DocumentMutationMap,
 ) -> ProjectionUpdateRequest<'a> {
     ProjectionUpdateRequest {
@@ -130,7 +129,7 @@ fn apply_incremental(
     previous: &PreparedProjection,
     document_id: DocumentId,
     base_revision: Revision,
-    snapshot: &DocumentSnapshot,
+    snapshot: &ResidentSnapshot,
     mutation: &DocumentMutationMap,
 ) -> ProjectionUpdate {
     PreparedProjection::try_update_incremental(

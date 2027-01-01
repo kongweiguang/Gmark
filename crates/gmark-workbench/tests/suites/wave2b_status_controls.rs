@@ -6,7 +6,7 @@ use crate::common;
 
 use std::path::PathBuf;
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_source_tools::{ALL_SOURCE_LANGUAGES, SourceLanguage};
 use gmark_ui::i18n::I18nStrings;
 use gmark_workbench::{

@@ -85,7 +85,7 @@ impl JsonGraphSnapshot {
     }
 }
 
-impl gmark_document_core::DerivedProjectionSnapshot for JsonGraphSnapshot {
+impl gmark_document::DerivedProjectionSnapshot for JsonGraphSnapshot {
     fn document_epoch(&self) -> u64 {
         self.document_epoch
     }
@@ -98,11 +98,11 @@ impl gmark_document_core::DerivedProjectionSnapshot for JsonGraphSnapshot {
         self.generation
     }
 
-    fn status(&self) -> gmark_document_core::DerivedProjectionStatus {
+    fn status(&self) -> gmark_document::DerivedProjectionStatus {
         if self.projection.truncated {
-            gmark_document_core::DerivedProjectionStatus::LimitExceeded
+            gmark_document::DerivedProjectionStatus::LimitExceeded
         } else {
-            gmark_document_core::DerivedProjectionStatus::Ready
+            gmark_document::DerivedProjectionStatus::Ready
         }
     }
 

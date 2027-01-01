@@ -1,12 +1,12 @@
 // @author kongweiguang
 
-//! GPUI 运行期全局编辑器设置镜像，包装 `gmark_application::EditorSettingsState`。
+//! GPUI 运行期全局编辑器设置镜像，包装 `gmark_config::EditorSettingsState`。
 //!
 //! 供 `gmark-plugin-source`、`gmark-plugin-structured` 等不依赖 `gmark-plugin-markdown` 的插件
 //! 无反向依赖地读取最新编辑器偏好（如 `editor_font_family`、`code_folding`、`format_on_save`）。
 
-use gmark_application::EditorSettingsState;
-use gmark_document_core::{FormatId, LoadingPolicy, OpenPolicyResolver};
+use gmark_config::EditorSettingsState;
+use gmark_document::{FormatId, LoadingPolicy, OpenPolicyResolver};
 use gmark_plugin_sdk::DocumentOpenRequest;
 use gpui::{App, Global};
 

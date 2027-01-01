@@ -9,9 +9,8 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
-use gmark_document::LineEnding;
-use gmark_document_core::{
-    DocumentBackendKind, DocumentFormat, DocumentRevision, FormatId, LoadingPolicy,
+use gmark_document::{
+    DocumentBackendKind, DocumentFormat, DocumentRevision, FormatId, LineEnding, LoadingPolicy,
     OpenPolicyResolver, SourceAffinity, SourceEdit, SourceSelection, TextEncoding, Transaction,
     TypingGroupId,
 };

@@ -11,9 +11,9 @@ use crate::common;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use gmark_application::{EditorSettingsState, OpenEntryPoint};
-use gmark_config::WorkspaceSessionPaneViewState;
-use gmark_document_core::{FormatId, LoadingPolicy, SourceSelection};
+use gmark_application::OpenEntryPoint;
+use gmark_config::{EditorSettingsState, WorkspaceSessionPaneViewState};
+use gmark_document::{FormatId, LoadingPolicy, SourceSelection};
 use gmark_plugin_source::{
     SOURCE_COPY_COMMAND, SOURCE_CUT_COMMAND, SOURCE_PASTE_COMMAND, SOURCE_SELECT_ALL_COMMAND,
     SourceContextMenuProvider, SourceEditorSettings, SourceOpenOptions, SourcePluginFactory,

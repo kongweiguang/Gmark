@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentMutationMap, DocumentRevision, SourceAffinity, SourceAnchor, SourceSelection,
     Transaction,
 };

@@ -9,7 +9,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use gmark_document_core::DocumentRevision;
+use gmark_document::DocumentRevision;
 use gmark_document_runtime::FileIdentity;
 
 use super::tab::ConflictDiffRequest;

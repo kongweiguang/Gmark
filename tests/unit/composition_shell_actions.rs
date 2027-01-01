@@ -4,7 +4,7 @@
 //! 1. `shell:new_tab` / `shell:close_tab` / `shell:close_window` / `shell:about` 在窗口帧内直接生效；
 //! 2. `apply_theme_appearance_to_manager` 完整保留 `Solarized` / `Nord` / 自定义包，仅在包缺失时安全回退。
 
-use gmark_document_core::{FormatId, LoadingPolicy};
+use gmark_document::{FormatId, LoadingPolicy};
 use gmark_ui::{
     theme::{ThemeAppearance, ThemeManager, ThemePalette},
     visual_preferences::VisualPreferencesManager,

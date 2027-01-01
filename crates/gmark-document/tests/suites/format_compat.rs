@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use gmark_document_core::{
+use gmark_document::{
     DEFAULT_LOADING_LIMITS, DocumentBackendKind, DocumentCapabilities, DocumentFormat,
     DocumentProfile, DocumentViewId, FormatId, FormatRegistry, LoadingPolicy, OpenPolicyResolver,
     OpenReason, TextEncoding, ViewDescriptor,

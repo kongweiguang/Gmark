@@ -6,7 +6,7 @@
 //! 的命令入口（如窄窗溢出菜单或旧 `open_language_picker`）打开，因此渲染期通过
 //! `sync_status_picker_runtime` 幂等补齐搜索 `TextInput` 订阅并执行一次性聚焦。
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_ui::text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions};
 use gpui::{
     AppContext as _, Context, Entity, Focusable as _, KeyDownEvent, SharedString, Subscription,

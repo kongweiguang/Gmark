@@ -20,7 +20,7 @@ use gmark_config::{
     WorkspaceSessionPaneNode, WorkspaceSessionPaneViewState, WorkspaceSessionSplitAxis,
     WorkspaceSessionTab,
 };
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, DocumentViewId, FormatDescriptor, FormatId, FormatRegistry, StorageClass,
     ViewDescriptor,
 };
@@ -470,7 +470,7 @@ fn missing_open_failure_factory_skips_bad_tab_and_repairs_active_tab(cx: &mut Te
 #[gpui::test]
 fn reopen_via_router_replaces_stale_open_failure_tab_in_place(cx: &mut TestAppContext) {
     use gmark_application::{OpenRouteOutcome, OpenedPdfRoute};
-    use gmark_document_core::{DocumentBackendKind, LoadingPolicy, OpenPlan, OpenReason};
+    use gmark_document::{DocumentBackendKind, LoadingPolicy, OpenPlan, OpenReason};
     use gmark_workbench::{
         Workbench,
         workspace::{WorkspaceOpenResult, WorkspaceOpenRouter, WorkspacePathOpen},

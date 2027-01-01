@@ -4,7 +4,7 @@
 //! 验证焦点目标始终留在视口内、焦点切换不重置切片内滚动锚点且未变切片不重测。
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     Block, BlockKind, MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory,
     MarkdownView, SharedMarkdownViewState, SharedRenderAssetManager,

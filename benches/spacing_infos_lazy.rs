@@ -5,7 +5,7 @@
 mod common;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use gmark_document::{SourceDocument, TextEdit, Transaction};
+use gmark_document::{ResidentTransaction, SourceDocument, TextEdit};
 use std::hint::black_box;
 
 fn bench_source_document_edits(c: &mut Criterion) {
@@ -32,7 +32,7 @@ fn bench_source_document_edits(c: &mut Criterion) {
                 while pos > 0 && !initial.is_char_boundary(pos) {
                     pos -= 1;
                 }
-                let tx = Transaction::new(rev, vec![TextEdit::new(pos..pos, "x")]);
+                let tx = ResidentTransaction::new(rev, vec![TextEdit::new(pos..pos, "x")]);
                 doc.apply_transaction(tx).expect("apply edit");
             }
             for _ in 0..100 {

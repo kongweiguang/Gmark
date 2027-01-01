@@ -13,7 +13,7 @@
 use crate::common;
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_source::SharedSourceDocument;
 use gmark_plugin_structured::{
     StructuredOpenOptions, StructuredPluginFactory, StructuredSurfaceConfig, StructuredSurfaceView,

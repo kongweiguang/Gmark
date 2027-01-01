@@ -4,7 +4,7 @@
 
 use std::fs;
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentFormat, DocumentProfile, DocumentRevision, DocumentViewId, LoadingPolicy,
     RecoveryAction, RecoveryRecord, SourceEdit, TextEncoding, Transaction,
 };

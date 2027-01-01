@@ -9,8 +9,7 @@
 use std::sync::Arc;
 
 use gmark_application::OpenEntryPoint;
-use gmark_document::Revision;
-use gmark_document_core::FormatId;
+use gmark_document::{FormatId, Revision};
 use gmark_math_edit::{MathDocument, MathVisualProjection};
 use gmark_plugin_markdown::blocks::TableAxisAction;
 use gmark_plugin_markdown::i18n::markdown_strings;

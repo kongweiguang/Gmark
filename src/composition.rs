@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 use anyhow::Result;
 use gmark_application::{DocumentPluginRegistry, OpenEntryPoint, OpenRouter};
-use gmark_document_core::{FormatRegistry, LoadingPolicy};
+use gmark_document::{FormatRegistry, LoadingPolicy};
 use gmark_plugin_markdown::{
     MarkdownOpenOptions, SharedMarkdownViewState, SharedRenderAssetManager,
     WorkspaceMarkdownProvider,
@@ -220,11 +220,11 @@ impl DesktopComposition {
                 let Some(path) = req.path else { return };
                 let _ = switch_wb.update(cx, |wb, cx| {
                     let mut open = gmark_workbench::DocumentOpenRequest::for_path(
-                        gmark_document_core::FormatId::PLAIN_TEXT,
+                        gmark_document::FormatId::PLAIN_TEXT,
                         path,
                         gmark_application::OpenEntryPoint::WorkspaceTree,
                     );
-                    open.initial_view = Some(gmark_document_core::DocumentViewId::source());
+                    open.initial_view = Some(gmark_document::DocumentViewId::source());
                     let _ = wb.open_document(open, None, window, cx);
                 });
             },

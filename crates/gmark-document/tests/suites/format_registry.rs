@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 
-use gmark_document_core::{
+use gmark_document::{
     DEFAULT_LOADING_LIMITS, DocumentBackendKind, DocumentCapabilities, DocumentFormat,
     DocumentMode, DocumentModeCapabilities, DocumentModeOption, DocumentProfile, DocumentViewId,
     ExportTargetSet, FormatDescriptor, FormatId, FormatRegistry, FormatRegistryError,

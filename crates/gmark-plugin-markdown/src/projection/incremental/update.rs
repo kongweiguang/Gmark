@@ -147,7 +147,7 @@ impl ScanBudget {
 
 /// 读取增量窗口，仅按快照范围搬运行片段，不构造整篇正文。
 pub(super) struct LineWindow<'a> {
-    pub(super) snapshot: &'a DocumentSnapshot,
+    pub(super) snapshot: &'a ResidentSnapshot,
     pub(super) start_line: usize,
     pub(super) next_byte: usize,
     pub(super) pending_line_start_byte: usize,
@@ -160,7 +160,7 @@ pub(super) struct LineWindow<'a> {
 impl<'a> LineWindow<'a> {
     /// 从已知行首字节开始建立窗口；调用方保证该偏移是旧区域边界。
     pub(super) fn new(
-        snapshot: &'a DocumentSnapshot,
+        snapshot: &'a ResidentSnapshot,
         start_line: usize,
         start_byte: usize,
     ) -> Result<Self, IncrementalFailure> {

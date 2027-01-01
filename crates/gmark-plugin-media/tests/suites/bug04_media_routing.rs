@@ -16,7 +16,7 @@ use gmark_application::{
     DocumentPluginDescriptor, DocumentPluginRegistry, OpenEntryPoint, OpenRouteOutcome,
 };
 use gmark_config::{AppDirs, WorkspaceSession, WorkspaceSessionStore};
-use gmark_document_core::{DocumentBackendKind, DocumentViewId, FormatId, LoadingPolicy};
+use gmark_document::{DocumentBackendKind, DocumentViewId, FormatId, LoadingPolicy};
 use gmark_plugin_media::{
     MEDIA_FORMAT_IDS, MEDIA_PLUGIN_ID, MediaPluginFactory, MediaRouteOpenResult, MediaRouteRequest,
     MediaViewKind, MediaViewState, OPEN_FAILURE_PLUGIN_ID, OpenFailurePluginFactory,

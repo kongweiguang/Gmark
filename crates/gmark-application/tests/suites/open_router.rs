@@ -14,7 +14,7 @@ use gmark_application::{
     NoopFileWatcherPort, OpenEntryPoint, OpenRouteOutcome, OpenRouter, OpenedMarkdown,
     PagedSourcePort, UnsupportedReason, is_known_unsupported_binary_extension,
 };
-use gmark_document_core::{
+use gmark_document::{
     DocumentBackendKind, DocumentCapabilities, DocumentFormat, DocumentViewId, FormatDescriptor,
     FormatId, FormatRegistry, LoadingLimits, LoadingPolicy, OpenReason, StorageClass, TextEncoding,
     ViewDescriptor,

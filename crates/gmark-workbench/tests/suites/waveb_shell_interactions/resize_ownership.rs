@@ -2,7 +2,7 @@
 
 //! 窗口级拖拽所有权、失键取消（`dragging: false`）、释放点坐标直提交与首帧未测量拆分回归测试。
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_ui::resize_drag::ResizeDragCoordinator;
 use gmark_workbench::{
     PaneSplitDirection, Workbench,

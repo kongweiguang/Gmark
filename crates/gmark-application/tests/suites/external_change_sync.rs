@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use gmark_application::{BoundedFileProbePort, DocumentProbePort, process_external_change};
-use gmark_document_core::{
+use gmark_document::{
     DocumentFormat, DocumentProfile, DocumentRevision, DocumentViewInstanceId, LoadingPolicy,
     SourceAffinity, SourceEdit, SourceSelection, TextEncoding, Transaction,
 };

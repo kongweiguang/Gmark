@@ -32,7 +32,7 @@ fn recovery_resume_keeps_source_for_shared_controller_and_journal() -> TestResul
         recovered_text,
         source_format,
         crate::recovery::RecoverySelection::from_source_selection(
-            gmark_document_core::SourceSelection::default(),
+            gmark_document::SourceSelection::default(),
         ),
         "source",
     )?;

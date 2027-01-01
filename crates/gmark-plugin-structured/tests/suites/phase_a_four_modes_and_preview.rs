@@ -5,7 +5,7 @@
 use crate::common;
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::{DocumentMode, FormatId};
+use gmark_document::{DocumentMode, FormatId};
 use gmark_plugin_sdk::{
     CommandDispatchResult, DocumentCommand, DocumentOpenRequest, ExportPayload, PaneItemHandle as _,
 };

@@ -135,29 +135,29 @@ fn control_jobs_bypass_data_limit_but_are_bounded() {
 /// 越过它回写前面的 Record 或覆盖掉 RebindFormat 本身。
 #[test]
 fn rebind_format_acts_as_coalescing_barrier_in_mailbox() {
-    use gmark_document_core::{DocumentViewId, RecoveryRecord, Transaction};
+    use gmark_document::{DocumentViewId, RecoveryRecord, Transaction};
     use gmark_document_runtime::{
         DocumentController, DocumentId, DocumentSession, DocumentStore, FileIdentity,
         ResidentDocument,
     };
 
     let make_snapshot = |text: &str| {
-        let encoding = gmark_document_core::TextEncoding::Utf8 { bom: false };
+        let encoding = gmark_document::TextEncoding::Utf8 { bom: false };
         let identity = gmark_paged_document::FileIdentity {
             path: PathBuf::new(),
             len: text.len() as u64,
             modified_nanos: None,
             os_file_id: None,
         };
-        let profile = gmark_document_core::DocumentProfile {
+        let profile = gmark_document::DocumentProfile {
             len: text.len() as u64,
-            format: gmark_document_core::DocumentFormat::PlainText,
+            format: gmark_document::DocumentFormat::PlainText,
             encoding: encoding.clone(),
             estimated_lines: 1,
             estimated_structural_units: 0,
         };
-        let plan = gmark_document_core::OpenPolicyResolver
-            .resolve(gmark_document_core::LoadingPolicy::default(), &profile);
+        let plan = gmark_document::OpenPolicyResolver
+            .resolve(gmark_document::LoadingPolicy::default(), &profile);
         let session = DocumentSession::new(
             profile,
             DocumentStore::Resident(Box::new(ResidentDocument::new(

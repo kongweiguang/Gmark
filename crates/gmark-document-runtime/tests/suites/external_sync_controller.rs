@@ -7,7 +7,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentFormat, DocumentProfile, DocumentRevision, DocumentViewInstanceId, LoadingPolicy,
     SourceEdit, SourceSelection, TextEncoding, Transaction,
 };

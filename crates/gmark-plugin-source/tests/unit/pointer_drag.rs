@@ -1,7 +1,7 @@
 // @author kongweiguang
 
 use gmark_config::VisualAccessibilityPreferences;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_ui::theme::ThemeManager;
 use gmark_ui::visual_preferences::VisualPreferencesManager;
 use gpui::{Modifiers, MouseButton, MouseDownEvent, TestAppContext, point, px};

@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use gmark_document_core::SourceEdit;
+use gmark_document::SourceEdit;
 
 /// 自动合并允许的单侧最大字节数；超过后保守进入冲突，避免为大文件物化全文基线。
 pub const MAX_AUTO_MERGE_BYTES: usize = 4 * 1024 * 1024;

@@ -4,7 +4,7 @@
 
 use crate::common;
 
-use gmark_document_core::{DocumentCapabilities, FormatId};
+use gmark_document::{DocumentCapabilities, FormatId};
 use gmark_source_tools::ALL_SOURCE_LANGUAGES;
 use gmark_ui::theme::ThemeManager;
 use gmark_workbench::{

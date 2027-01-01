@@ -60,7 +60,6 @@ dunce.workspace = true
 gmark-application = { path = "../gmark-application" }
 gmark-config = { path = "../gmark-config" }
 gmark-document = { path = "../gmark-document" }
-gmark-document-core = { path = "../gmark-document-core" }
 gmark-document-runtime = { path = "../gmark-document-runtime" }
 gmark-infrastructure = { path = "../gmark-infrastructure", default-features = false }
 gmark-markdown = { path = "../gmark-markdown", default-features = false, features = ["mermaid"] }

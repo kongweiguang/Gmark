@@ -1,11 +1,10 @@
 // @author kongweiguang
 
-//! GPUI 运行期全局 Markdown 编辑器设置镜像，包装无 GPUI 的 [`gmark_application::EditorSettingsState`]。
+//! GPUI 运行期全局 Markdown 编辑器设置镜像，包装无 GPUI 的 [`gmark_config::EditorSettingsState`]。
 
 use std::borrow::Cow;
 
-use gmark_application::EditorSettingsState;
-use gmark_config::{MediaDisplayPreferences, ResourceInsertBehavior};
+use gmark_config::{EditorSettingsState, MediaDisplayPreferences, ResourceInsertBehavior};
 use gmark_ui::text::{ResolvedGpuiFont, resolve_gpui_code_font_stack, resolve_gpui_font_stack};
 use gmark_ui::theme::Theme;
 use gpui::{App, BorrowAppContext as _, Global, SharedString};

@@ -8,7 +8,7 @@
 use std::fs::{self, OpenOptions};
 use std::time::{Duration, SystemTime};
 
-use gmark_document_core::{SourceAffinity, SourceSelection};
+use gmark_document::{SourceAffinity, SourceSelection};
 use gmark_document_runtime::{ResidentRecoveryJournal, load_resident_recovery_journals};
 
 #[test]

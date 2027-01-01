@@ -460,7 +460,7 @@ fn backup_rescheduled_recovery_old_task_cannot_overwrite_newer_edit(cx: &mut Tes
 /// 已保存或重载后的合并前副本必须清理，内容未变且仍有未保存编辑时必须保留。
 #[gpui::test]
 fn external_resolution_cleans_obsolete_merge_backup(cx: &mut TestAppContext) {
-    use gmark_document_core::DocumentRevision;
+    use gmark_document::DocumentRevision;
     use gmark_document_runtime::ExternalSyncResolution;
 
     let (_dir, recovery_dir, view, vcx) = open_view_with_recovery("Original\n", cx);

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use gmark_document_core::{
+use gmark_document::{
     DocumentFormat, DocumentProfile, DocumentRevision, DocumentViewId, DocumentViewInstanceId,
     FormatId, LoadingPolicy, SourceAffinity, SourceEdit, SourceSelection, TextEncoding,
     Transaction, TypingGroupId,

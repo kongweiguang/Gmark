@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use gmark_document::{DocumentSnapshot, Revision};
+use gmark_document::{ResidentSnapshot, Revision};
 
 pub mod block_rules;
 mod fallback_list;
@@ -118,7 +118,7 @@ pub struct PreparedSplitProjection {
 }
 
 impl PreparedSplitProjection {
-    pub fn from_snapshot(snapshot: DocumentSnapshot) -> Self {
+    pub fn from_snapshot(snapshot: ResidentSnapshot) -> Self {
         let revision = snapshot.revision();
         let source = snapshot.text();
         let lines = source
@@ -141,7 +141,7 @@ impl PreparedSplitProjection {
     ///
     /// Markdown 块可能受后续闭合标记影响，因此不尝试复用后缀。该策略在保证
     /// 闭合语义正确的前提下，优化长文档后半段的连续编辑。
-    pub fn from_snapshot_incremental(snapshot: DocumentSnapshot, previous: &Self) -> Self {
+    pub fn from_snapshot_incremental(snapshot: ResidentSnapshot, previous: &Self) -> Self {
         let revision = snapshot.revision();
         let source = snapshot.text();
         let lines = source

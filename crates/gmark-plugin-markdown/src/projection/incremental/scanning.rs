@@ -62,7 +62,7 @@ pub(super) fn normalize_raw_edits(
 /// `boundary_is_mutation` 为真时把非 UTF-8 边界归为调用方变更映射错误；
 /// 否则视为投影内部范围计算/快照读取失败，不静默吞掉。
 pub(super) fn read_snapshot_range(
-    snapshot: &DocumentSnapshot,
+    snapshot: &ResidentSnapshot,
     range: Range<usize>,
     budget: &mut ScanBudget,
     boundary_is_mutation: bool,

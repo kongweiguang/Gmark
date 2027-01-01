@@ -300,7 +300,7 @@ struct TxTestState {
     source_manual: bool,
     view_mode: String,
     lang_calls: Vec<(String, bool)>,
-    selection: Option<gmark_document_core::SourceSelection>,
+    selection: Option<gmark_document::SourceSelection>,
 }
 
 struct TxTestView {
@@ -418,12 +418,12 @@ impl PaneItemHandle for TxTestPaneItem {
     fn current_source_selection(
         &self,
         _cx: &gpui::App,
-    ) -> Option<gmark_document_core::SourceSelection> {
+    ) -> Option<gmark_document::SourceSelection> {
         self.state.lock().ok().and_then(|s| s.selection)
     }
     fn restore_source_selection(
         &self,
-        selection: gmark_document_core::SourceSelection,
+        selection: gmark_document::SourceSelection,
         _cx: &mut gpui::App,
     ) {
         if let Ok(mut s) = self.state.lock() {
@@ -486,11 +486,11 @@ impl PaneItemHandle for TxTestPaneItem {
     fn is_dirty(&self, _cx: &gpui::App) -> bool {
         true
     }
-    fn capabilities(&self, _cx: &gpui::App) -> gmark_document_core::DocumentCapabilities {
-        gmark_document_core::DocumentCapabilities::source_text()
+    fn capabilities(&self, _cx: &gpui::App) -> gmark_document::DocumentCapabilities {
+        gmark_document::DocumentCapabilities::source_text()
     }
-    fn active_mode(&self, _cx: &gpui::App) -> Option<gmark_document_core::DocumentMode> {
-        Some(gmark_document_core::DocumentMode::Source)
+    fn active_mode(&self, _cx: &gpui::App) -> Option<gmark_document::DocumentMode> {
+        Some(gmark_document::DocumentMode::Source)
     }
     fn dispatch_command(
         &self,

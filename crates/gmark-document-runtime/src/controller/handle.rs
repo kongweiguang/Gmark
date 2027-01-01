@@ -209,7 +209,7 @@ impl DocumentHandle {
     /// 在同一把 Controller 锁内校验保存队列与恢复门禁，再原位重绑 Resident 文档格式，避免并发保存竞态。
     pub fn rebind_resident_format(
         &self,
-        format_id: gmark_document_core::FormatId,
+        format_id: gmark_document::FormatId,
     ) -> Result<(), ControllerError> {
         let mut controller = self.lock()?;
         if let Some(reason) = controller.save_blocked_reason() {

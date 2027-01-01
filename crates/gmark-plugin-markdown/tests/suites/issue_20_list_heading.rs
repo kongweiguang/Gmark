@@ -4,8 +4,7 @@
 //! 大纲/折叠/增量同步与列表项标题的编辑命令闭环。
 
 use gmark_application::OpenEntryPoint;
-use gmark_document::{SourceDocument, Transaction};
-use gmark_document_core::FormatId;
+use gmark_document::{FormatId, ResidentTransaction, SourceDocument};
 use gmark_plugin_markdown::blocks::HeadingListMarker;
 use gmark_plugin_markdown::{
     Block, BlockEvent, BlockKind, DocumentTree, EditingCommandId, InlineTextTree,
@@ -305,7 +304,7 @@ fn canonical_list_layout_handles_nested_heading_items_ordinal_width_and_incremen
     let base_snapshot = doc.snapshot();
     let base = PreparedSplitProjection::from_snapshot(base_snapshot.clone());
     let edit = minimal_projection_edit(source, &updated).expect("minimal edit");
-    doc.apply_transaction(Transaction::new(base_snapshot.revision(), vec![edit]))
+    doc.apply_transaction(ResidentTransaction::new(base_snapshot.revision(), vec![edit]))
         .expect("apply edit");
     let snapshot = doc.snapshot();
     let incremental = PreparedSplitProjection::from_snapshot_incremental(snapshot.clone(), &base);

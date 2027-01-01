@@ -5,7 +5,7 @@
 //! These controls never create a persistent bar above the editor. Narrow windows move them
 //! into the existing bottom overflow picker with equivalent commands rather than clipping them.
 
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_sdk::{DocumentCommand, OverlayMenuEntry, StatusBarContribution, UntitledTarget};
 use gmark_source_tools::{ALL_SOURCE_LANGUAGES, SourceLanguage};
 use gmark_ui::i18n::I18nStrings;

@@ -5,7 +5,7 @@
 //! 所有本地分屏共享同一份 `DocumentHandle` 时必须原子完成候选视图构建、恢复重绑定、
 //! 运行时格式重绑与批量 `replace_tab_items`，保证任意阶段失败均可回滚且租约计数永不归零。
 
-use gmark_document_core::{FormatId, SourceSelection};
+use gmark_document::{FormatId, SourceSelection};
 use gmark_document_runtime::DocumentLease;
 use gmark_plugin_sdk::UntitledTarget;
 use gmark_source_tools::SourceLanguage;
@@ -94,7 +94,7 @@ impl Workbench {
     /// 使选择器展示集合与事务执行白名单保持单一事实来源。
     #[must_use]
     pub(crate) fn available_untitled_formats(&self, cx: &App) -> Vec<FormatId> {
-        let open_policy = cx.try_global::<gmark_ui::extensions::OpenPolicyGlobal>();
+        let open_policy = cx.try_global::<gmark_plugin_sdk::OpenPolicyGlobal>();
         untitled_document_formats()
             .into_iter()
             .filter(|fmt| {

@@ -8,7 +8,7 @@ use std::fs;
 use std::time::Duration;
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_document_runtime::load_resident_recovery_documents;
 use gmark_plugin_sdk::DocumentOpenRequest;
 use gmark_plugin_source::{

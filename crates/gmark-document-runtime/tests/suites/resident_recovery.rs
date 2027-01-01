@@ -4,11 +4,11 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 
-use gmark_document::{SourceDocument, TextEdit, Transaction as DocumentTransaction};
-use gmark_document_core::recovery_codec::{RecordKind, decode_record, encode_record_payload};
-use gmark_document_core::{
+use gmark_document::recovery_codec::{RecordKind, decode_record, encode_record_payload};
+use gmark_document::{
     DocumentRevision, DocumentViewId, RecoveryAction, RecoveryBackend, RecoveryRecord,
-    SourceAffinity, SourceAnchor, SourceEdit, SourceSelection, Transaction,
+    ResidentTransaction as DocumentTransaction, SourceAffinity, SourceAnchor, SourceDocument,
+    SourceEdit, SourceSelection, TextEdit, Transaction,
 };
 use gmark_document_runtime::{
     ResidentRecoveryJournal, ResidentRecoveryReadStatus, cleanup_resident_recovery_artifacts,

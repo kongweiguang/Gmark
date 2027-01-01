@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gmark_application::DocumentService as AppDocumentService;
-use gmark_document_core::{
+use gmark_document::{
     DocumentBackendKind, DocumentFormat, DocumentRevision, DocumentSnapshot, LoadingPolicy,
     OpenPolicyResolver, SourceEdit, SourceSelection, TextEncoding, Transaction,
 };

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use gmark_application::OpenEntryPoint;
 use gmark_config::{VisualAccessibilityPreferences, WorkspaceSessionPaneViewState};
-use gmark_document_core::{DocumentMode, FormatId, SourceSelection};
+use gmark_document::{DocumentMode, FormatId, SourceSelection};
 use gmark_plugin_sdk::workspace_commands::build_outline_jump_command;
 use gmark_plugin_sdk::{
     CommandDispatchResult, DetachGuard, DocumentCommand, DocumentMenuEntry, DocumentOpenRequest,

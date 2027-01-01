@@ -14,7 +14,7 @@ use gmark_application::{
     DocumentProbePort, DocumentService, OpenEntryPoint, OpenRouteOutcome, OpenedMarkdown,
     OpenedMarkdownRoute, ResidentMarkdownSource,
 };
-use gmark_document_core::{
+use gmark_document::{
     DocumentCapabilities, FormatId, FormatRegistry, LoadingPolicy, OpenPolicyResolver, TextEncoding,
 };
 use gmark_workbench::{

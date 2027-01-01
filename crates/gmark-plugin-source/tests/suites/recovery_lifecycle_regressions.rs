@@ -13,7 +13,7 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::{
+use gmark_document::{
     DocumentRevision, DocumentViewId, FormatId, LoadingPolicy, OpenPolicyResolver, RecoveryAction,
     RecoveryRecord, SourceEdit, Transaction,
 };

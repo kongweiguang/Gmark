@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use gmark_document_core::SourceSelection;
+use gmark_document::SourceSelection;
 use gmark_ui::text_editing::{
     SelectionGranularity, clamp_grapheme_boundary, extend_unit_selection, line_range_at,
     word_range_at,

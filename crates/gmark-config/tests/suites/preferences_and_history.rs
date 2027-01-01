@@ -481,7 +481,7 @@ typst = "live"
 #[test]
 fn default_new_file_format_defaults_round_trip_aliases_and_fallback() -> Result<()> {
     use gmark_config::NewFileFormatPreference;
-    use gmark_document_core::FormatId;
+    use gmark_document::FormatId;
 
     let (_temporary, dirs) = temporary_dirs()?;
 

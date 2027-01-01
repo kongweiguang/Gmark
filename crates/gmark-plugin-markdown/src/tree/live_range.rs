@@ -8,8 +8,7 @@
 
 use std::ops::Range;
 
-use gmark_document::DocumentSnapshot;
-use gmark_document_core::{DocumentMutationMap, SourceAffinity, SourceAnchor};
+use gmark_document::{DocumentMutationMap, ResidentSnapshot, SourceAffinity, SourceAnchor};
 
 /// 计算根块原文的轻量指纹，替代常驻源码副本校验旧修订与错误文档。
 pub(crate) fn hash_source_text(text: &str) -> u64 {
@@ -76,7 +75,7 @@ impl LiveSourceText for str {
     }
 }
 
-impl LiveSourceText for DocumentSnapshot {
+impl LiveSourceText for ResidentSnapshot {
     /// 仅在根块真正变化时物化该范围的不可变快照文本，不复制整篇正文。
     fn source_range(&self, range: Range<u64>) -> Option<String> {
         let start = usize::try_from(range.start).ok()?;

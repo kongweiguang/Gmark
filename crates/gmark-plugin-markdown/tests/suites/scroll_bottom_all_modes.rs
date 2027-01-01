@@ -12,7 +12,7 @@
 //! - Split 模式下任一侧滚至底部均收敛于底部且不发生回弹乒乓。
 
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_plugin_markdown::{
     MarkdownEditorSettings, MarkdownOpenOptions, MarkdownPluginFactory, MarkdownView,
     MarkdownViewMode, SharedMarkdownViewState, SharedRenderAssetManager,

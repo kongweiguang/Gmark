@@ -8,7 +8,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use gmark_document_core::{DocumentFormat, LoadingLimits, TextEncoding};
+use gmark_document::{DocumentFormat, LoadingLimits, TextEncoding};
 use gmark_document_runtime::{
     DocumentHandle, DocumentId, DocumentLease, DocumentRegistryKey, RegistryOpen,
 };

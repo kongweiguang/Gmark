@@ -4,8 +4,8 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 
+use gmark_document::recovery_codec::{RecordKind, encode_record_payload};
 use gmark_document::{LineEnding, SourceFormatSnapshot};
-use gmark_document_core::recovery_codec::{RecordKind, encode_record_payload};
 use gmark_infrastructure::recovery::{FileFingerprint, RecoverySelection};
 use serde::{Deserialize, Serialize};
 
@@ -100,12 +100,12 @@ pub fn crc_valid_frame_counts(path: &Path) -> (usize, usize) {
     let mut bases = 0usize;
     let mut edits = 0usize;
     while cursor < bytes.len() {
-        let record = gmark_document_core::recovery_codec::decode_record(&bytes, cursor)
+        let record = gmark_document::recovery_codec::decode_record(&bytes, cursor)
             .expect("decode CRC-valid recovery frame")
             .expect("complete recovery frame");
         match record.kind {
-            gmark_document_core::recovery_codec::RecordKind::Base => bases += 1,
-            gmark_document_core::recovery_codec::RecordKind::Edit => edits += 1,
+            gmark_document::recovery_codec::RecordKind::Base => bases += 1,
+            gmark_document::recovery_codec::RecordKind::Edit => edits += 1,
         }
         cursor = record.next;
     }

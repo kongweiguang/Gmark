@@ -4,8 +4,9 @@
 
 use std::sync::Arc;
 
-use gmark_application::{EditorSettingsState, OpenEntryPoint};
-use gmark_document_core::{DocumentMode, FormatId};
+use gmark_application::OpenEntryPoint;
+use gmark_config::EditorSettingsState;
+use gmark_document::{DocumentMode, FormatId};
 use gmark_plugin_markdown::blocks::filter_commands;
 use gmark_plugin_markdown::{
     Block, BlockKind, BlockRecord, EditingCommandId, InlineFormat, InlineTextTree,

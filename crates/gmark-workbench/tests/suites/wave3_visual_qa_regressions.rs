@@ -3,7 +3,7 @@
 //! Focused Wave 3 visual QA regressions for outline headers and status-picker surfaces.
 
 use gmark_config::ResolvedVisualPreferences;
-use gmark_document_core::FormatId;
+use gmark_document::FormatId;
 use gmark_ui::{i18n::I18nStrings, theme::Theme};
 use gmark_workbench::{
     ChromeSnapshot, OutlineContribution, OutlineEntryContribution,

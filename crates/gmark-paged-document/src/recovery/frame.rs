@@ -4,7 +4,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufReader, Read, Seek, Write};
 use std::path::Path;
 
-use gmark_document_core::recovery_codec::{
+use gmark_document::recovery_codec::{
     HEADER_LEN, RecordKind, decode_header, encode_record_payload,
 };
 use serde::Serialize;

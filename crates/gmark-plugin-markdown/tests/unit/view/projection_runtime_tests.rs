@@ -7,7 +7,7 @@ use crate::{
     MarkdownView, MarkdownViewConfig, SharedMarkdownViewState, SharedRenderAssetManager,
 };
 use gmark_application::OpenEntryPoint;
-use gmark_document_core::{DocumentRevision, FormatId, SourceEdit, SourceSelection, Transaction};
+use gmark_document::{DocumentRevision, FormatId, SourceEdit, SourceSelection, Transaction};
 use gmark_document_runtime::{DocumentCommand as RuntimeCommand, DocumentViewInstanceId};
 use gmark_ui::i18n::I18nManager;
 use gmark_ui::theme::ThemeManager;

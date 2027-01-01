@@ -6,10 +6,10 @@
 
 use std::collections::VecDeque;
 
+use gmark_document::recovery_codec::{MAX_RECORD_BYTES, decode_record};
 use gmark_document::{
-    DocumentError, DocumentSnapshot, Revision, SourceDocument, TextEdit, Transaction,
+    DocumentError, ResidentSnapshot, ResidentTransaction, Revision, SourceDocument, TextEdit,
 };
-use gmark_document_core::recovery_codec::{MAX_RECORD_BYTES, decode_record};
 use gmark_markdown::{parse_markdown, serialize_canonical_markdown, serialize_markdown};
 
 const HISTORY_LIMIT: usize = 64;
@@ -179,7 +179,7 @@ fn apply_generated_transaction(
     cursor: &mut Cursor<'_>,
     document: &mut SourceDocument,
     oracle: &mut Oracle,
-    retained_snapshots: &mut VecDeque<(DocumentSnapshot, String)>,
+    retained_snapshots: &mut VecDeque<(ResidentSnapshot, String)>,
 ) {
     let boundaries = char_boundaries(&oracle.text);
     let mut points = [
@@ -205,7 +205,7 @@ fn apply_generated_transaction(
     let next = apply_reference_edits(&oracle.text, &edits);
     let revision_before = document.revision();
     document
-        .apply_transaction(Transaction::new(document.revision(), edits))
+        .apply_transaction(ResidentTransaction::new(document.revision(), edits))
         .expect("generated transaction must be valid");
     assert_eq!(document.revision().get(), revision_before.get() + 1);
     oracle.record_edit(next);
@@ -245,7 +245,7 @@ fn reject_stale_transaction(
     let text_before = document.text();
     let stale_revision = Revision::from_u64(revision_before.get() + 1);
     let error = document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             stale_revision,
             vec![TextEdit::new(point..point, "stale")],
         ))
@@ -260,7 +260,7 @@ fn reject_invalid_range(document: &mut SourceDocument, oracle: &Oracle) {
     let text_before = document.text();
     let invalid_offset = oracle.text.len().saturating_add(1);
     let error = document
-        .apply_transaction(Transaction::new(
+        .apply_transaction(ResidentTransaction::new(
             document.revision(),
             vec![TextEdit::new(invalid_offset..invalid_offset, "invalid")],
         ))
@@ -291,7 +291,7 @@ fn apply_reference_edits(source: &str, edits: &[TextEdit]) -> String {
 }
 
 fn retain_snapshot(
-    snapshots: &mut VecDeque<(DocumentSnapshot, String)>,
+    snapshots: &mut VecDeque<(ResidentSnapshot, String)>,
     document: &SourceDocument,
 ) {
     if snapshots.len() == RETAINED_SNAPSHOT_LIMIT {
@@ -308,7 +308,7 @@ fn assert_document_matches(document: &SourceDocument, oracle: &Oracle) {
     assert_eq!(document.can_redo(), !oracle.redo.is_empty());
 }
 
-fn assert_snapshots_stable(snapshots: &VecDeque<(DocumentSnapshot, String)>) {
+fn assert_snapshots_stable(snapshots: &VecDeque<(ResidentSnapshot, String)>) {
     for (snapshot, expected) in snapshots {
         assert_eq!(snapshot.text(), *expected);
         assert_eq!(snapshot.len(), expected.len());

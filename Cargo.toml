@@ -13,7 +13,6 @@ license = "GPL-3.0-or-later"
 members = [
     ".",
     "crates/gmark-application",
-    "crates/gmark-document-core",
     "crates/gmark-document",
     "crates/gmark-document-runtime",
     "crates/gmark-config",
@@ -252,7 +251,6 @@ anyhow.workspace = true
 tempfile.workspace = true
 gmark-application = { path = "crates/gmark-application" }
 gmark-document = { path = "crates/gmark-document" }
-gmark-document-core = { path = "crates/gmark-document-core" }
 gmark-document-runtime = { path = "crates/gmark-document-runtime" }
 gmark-config = { path = "crates/gmark-config" }
 gmark-export = { path = "crates/gmark-export", default-features = false }
@@ -263,6 +261,7 @@ gmark-paged-document = { path = "crates/gmark-paged-document" }
 gmark-plugin-markdown = { path = "crates/gmark-plugin-markdown", default-features = false }
 gmark-plugin-media = { path = "crates/gmark-plugin-media", default-features = false }
 gmark-plugin-pdf = { path = "crates/gmark-plugin-pdf" }
+gmark-plugin-sdk = { path = "crates/gmark-plugin-sdk" }
 gmark-plugin-settings = { path = "crates/gmark-plugin-settings" }
 gmark-plugin-source = { path = "crates/gmark-plugin-source", default-features = false }
 gmark-plugin-structured = { path = "crates/gmark-plugin-structured", default-features = false }

@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use gmark_document_core::{DocumentFormat, DocumentProfile, LoadingPolicy, TextEncoding};
+use gmark_document::{DocumentFormat, DocumentProfile, LoadingPolicy, TextEncoding};
 use gmark_document_runtime::{
     DocumentController, DocumentId, DocumentSession, DocumentStore, FileIdentity, ResidentDocument,
 };

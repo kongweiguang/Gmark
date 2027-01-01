@@ -413,7 +413,7 @@ pub fn render_status_bar(
     {
         let mode_icon = snapshot
             .active_mode
-            .map(gmark_document_core::DocumentMode::default_icon_path)
+            .map(gmark_document::DocumentMode::default_icon_path)
             .unwrap_or_else(|| {
                 let raw = snapshot
                     .status_bar

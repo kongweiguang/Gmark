@@ -13,7 +13,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use gmark_application::{DocumentPluginDescriptor, DocumentPluginRegistry, OpenEntryPoint};
 use gmark_config::WorkspaceSessionDocumentRef;
-use gmark_document_core::{DocumentCapabilities, FormatId, FormatRegistry};
+use gmark_document::{DocumentCapabilities, FormatId, FormatRegistry};
 use gmark_ui::{controls::tabs::should_render_inactive_tab_separator, theme::ThemeManager};
 use gmark_workbench::{
     AnyPaneItem, DocumentOpenRequest, DocumentPluginFactory, FocusDirection, PaneSplitDirection,

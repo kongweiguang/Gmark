@@ -311,7 +311,7 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &JumpToTypstPreview, window, cx| {
                 if !this.overlays.has_modal()
                     && this.focused_item().is_some_and(|item| {
-                        item.format_id() == gmark_document_core::FormatId::TYPST
+                        item.format_id() == gmark_document::FormatId::TYPST
                     })
                 {
                     let _ = this.dispatch_document_command(
