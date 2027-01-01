@@ -120,63 +120,19 @@ impl Block {
                             .items_center()
                             .justify_center()
                             .child(bulleted_list_marker(render_depth, c.list_marker)),
-                        if self.record.resource.is_some() && (!focused || self.resource_selected) {
-                            div()
-                                .min_w(px(0.0))
-                                .flex_grow_1()
-                                .child(self.render_resource_content(theme, cx))
-                        } else if showing_rendered_image {
-                            let viewport_width =
-                                f32::from(window.viewport_size().width.max(px(1.0)));
-                            let resize_basis_width =
-                                effective_list_item_image_width(self, viewport_width, d);
-                            if let Some(mut runtime) = self.image_runtime().cloned() {
-                                let width_percent = self.current_image_width_percent();
-                                let explicit_width = self.has_explicit_image_width();
-                                runtime.width_percent = width_percent;
-                                let max_width =
-                                    Length::Definite(relative(f32::from(width_percent) / 100.0));
-                                div()
-                                    .min_w(px(0.0))
-                                    .flex_grow_1()
-                                    .child(self.render_image_content(
-                                        runtime,
-                                        ImageBoxLayout {
-                                            max_width,
-                                            explicit_width,
-                                            max_height: px(ms_blocks.image_root_max_height),
-                                            placeholder_height: px(d.image_root_placeholder_height),
-                                            resize_basis_width,
-                                            allow_resize: true,
-                                        },
-                                        env,
-                                        ImageRetryTarget::Standalone,
-                                        cx,
-                                    ))
-                            } else {
-                                div().min_w(px(0.0)).flex_grow_1().child(
-                                    self.render_text_or_mixed_inline_visuals(
-                                        theme,
-                                        focused,
-                                        is_placeholder,
-                                        None,
-                                        default_inline_style,
-                                        cx,
-                                    ),
-                                )
-                            }
-                        } else {
-                            div().min_w(px(0.0)).flex_grow_1().child(
-                                self.render_text_or_mixed_inline_visuals(
-                                    theme,
-                                    focused,
-                                    is_placeholder,
-                                    None,
-                                    default_inline_style,
-                                    cx,
-                                ),
-                            )
-                        },
+                        self.render_list_item_body(
+                            task::ListItemBodySpec {
+                                focused,
+                                is_placeholder,
+                                showing_rendered_image,
+                                checked_task: false,
+                                text_color: c.text_default,
+                                image_max_height: ms_blocks.image_root_max_height,
+                            },
+                            env,
+                            window,
+                            cx,
+                        ),
                     ])
                     .into_any_element()
             }
@@ -221,63 +177,19 @@ impl Block {
                                 render_depth,
                                 ordinal,
                             ))),
-                        if self.record.resource.is_some() && (!focused || self.resource_selected) {
-                            div()
-                                .min_w(px(0.0))
-                                .flex_grow_1()
-                                .child(self.render_resource_content(theme, cx))
-                        } else if showing_rendered_image {
-                            let viewport_width =
-                                f32::from(window.viewport_size().width.max(px(1.0)));
-                            let resize_basis_width =
-                                effective_list_item_image_width(self, viewport_width, d);
-                            if let Some(mut runtime) = self.image_runtime().cloned() {
-                                let width_percent = self.current_image_width_percent();
-                                let explicit_width = self.has_explicit_image_width();
-                                runtime.width_percent = width_percent;
-                                let max_width =
-                                    Length::Definite(relative(f32::from(width_percent) / 100.0));
-                                div()
-                                    .min_w(px(0.0))
-                                    .flex_grow_1()
-                                    .child(self.render_image_content(
-                                        runtime,
-                                        ImageBoxLayout {
-                                            max_width,
-                                            explicit_width,
-                                            max_height: px(d.image_root_max_height),
-                                            placeholder_height: px(d.image_root_placeholder_height),
-                                            resize_basis_width,
-                                            allow_resize: true,
-                                        },
-                                        env,
-                                        ImageRetryTarget::Standalone,
-                                        cx,
-                                    ))
-                            } else {
-                                div().min_w(px(0.0)).flex_grow_1().child(
-                                    self.render_text_or_mixed_inline_visuals(
-                                        theme,
-                                        focused,
-                                        is_placeholder,
-                                        None,
-                                        default_inline_style,
-                                        cx,
-                                    ),
-                                )
-                            }
-                        } else {
-                            div().min_w(px(0.0)).flex_grow_1().child(
-                                self.render_text_or_mixed_inline_visuals(
-                                    theme,
-                                    focused,
-                                    is_placeholder,
-                                    None,
-                                    default_inline_style,
-                                    cx,
-                                ),
-                            )
-                        },
+                        self.render_list_item_body(
+                            task::ListItemBodySpec {
+                                focused,
+                                is_placeholder,
+                                showing_rendered_image,
+                                checked_task: false,
+                                text_color: c.text_default,
+                                image_max_height: d.image_root_max_height,
+                            },
+                            env,
+                            window,
+                            cx,
+                        ),
                     ])
                     .into_any_element()
             }

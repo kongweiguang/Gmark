@@ -62,7 +62,7 @@ struct HeadingRenderRequest {
 
 impl Block {
     pub(super) fn render_fold_button(
-        &self,
+        &mut self,
         theme: &Theme,
         heading: bool,
         cx: &mut Context<Self>,
@@ -72,7 +72,7 @@ impl Block {
         }
         let key = self.presentation_fold_key.as_ref()?.to_string();
         let collapsed = self.presentation_collapsed;
-        let focus_handle = self.fold_focus_handle.clone();
+        let focus_handle = self.ensure_fold_focus_handle(cx);
         let ui = crate::i18n::markdown_strings(cx);
         let label = if collapsed {
             ui.fold_expand

@@ -3,14 +3,148 @@
 //! `BlockTextElement` 的排版缓存接入：按稳定块身份与几何键复用 `WrappedLine`，
 //! 纯配色变化只重映射装饰，不重新调用文字排版。
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use gpui::{
-    App, DecorationRun, Font, Global, Hsla, Pixels, SharedString, StrikethroughStyle, TextRun,
-    UnderlineStyle, Window, WrappedLine,
+    App, DecorationRun, Font, Global, Hsla, Pixels, ShapedLine, SharedString, StrikethroughStyle,
+    TextRun, UnderlineStyle, Window, WrappedLine,
 };
+
+const LINE_NUMBER_CACHE_MAX_ENTRIES: usize = 2048;
+const SHARED_TEXT_CACHE_MAX_ENTRIES: usize = 512;
+const SHARED_TEXT_CACHE_MAX_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Eq, PartialEq, Hash)]
+struct LineNumberCacheKey {
+    line_number: usize,
+    font_size_bits: u32,
+    color_bits: [u32; 4],
+    font: Font,
+}
+
+#[derive(Clone, Eq, PartialEq, Hash)]
+struct SharedTextCacheKey {
+    text: SharedString,
+    runs_sig: u64,
+    paint_sig: u64,
+    wrap_width_bits: u32,
+    font_size_bits: u32,
+    line_height_bits: u32,
+    scale_bits: u32,
+    font_metrics_sig: u64,
+}
+
+thread_local! {
+    static LINE_NUMBER_SHAPE_CACHE: RefCell<HashMap<LineNumberCacheKey, ShapedLine>> =
+        RefCell::new(HashMap::new());
+    static SHARED_TEXT_SHAPE_CACHE: RefCell<HashMap<SharedTextCacheKey, Arc<Vec<WrappedLine>>>> =
+        RefCell::new(HashMap::new());
+}
+
+fn hsla_bits(color: Hsla) -> [u32; 4] {
+    [
+        color.h.to_bits(),
+        color.s.to_bits(),
+        color.l.to_bits(),
+        color.a.to_bits(),
+    ]
+}
+
+/// 缓存代码块行号 `ShapedLine`，避免每帧重复对可见行号调用文字排版。
+pub(crate) fn shape_line_number_cached(
+    line_number: usize,
+    font: Font,
+    font_size: Pixels,
+    color: Hsla,
+    window: &mut Window,
+) -> ShapedLine {
+    let key = LineNumberCacheKey {
+        line_number,
+        font_size_bits: f32::from(font_size).to_bits(),
+        color_bits: hsla_bits(color),
+        font: font.clone(),
+    };
+    if let Some(cached) = LINE_NUMBER_SHAPE_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
+        return cached;
+    }
+    let label = line_number.to_string();
+    let shaped = window.text_system().shape_line(
+        SharedString::from(label.clone()),
+        font_size,
+        &[TextRun {
+            len: label.len(),
+            font,
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }],
+        None,
+    );
+    LINE_NUMBER_SHAPE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= LINE_NUMBER_CACHE_MAX_ENTRIES {
+            cache.clear();
+        }
+        cache.insert(key, shaped.clone());
+    });
+    shaped
+}
+
+/// 为 `SelectablePlainTextElement` 与 `HtmlTextFlowElement` 提供有界排版缓存，
+/// 在文本、样式、字号、行高与宽度未变化时直接复用 `Arc<Vec<WrappedLine>>`。
+// 原因：排版缓存键覆盖文本、样式、字号、行高、宽度与窗口借用，后续收敛为 SharedTextShapeRequest 后移除。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shape_shared_text_cached(
+    text: &SharedString,
+    runs: &[TextRun],
+    base_font: &Font,
+    font_size: Pixels,
+    line_height: Pixels,
+    wrap_width: Option<Pixels>,
+    window: &mut Window,
+) -> Arc<Vec<WrappedLine>> {
+    if text.is_empty() {
+        return Arc::new(Vec::new());
+    }
+    if text.len() > SHARED_TEXT_CACHE_MAX_BYTES {
+        return Arc::new(shape_wrapped_lines(
+            window, text, font_size, runs, wrap_width,
+        ));
+    }
+    let mut runs_hasher = DefaultHasher::new();
+    for run in runs {
+        run.len.hash(&mut runs_hasher);
+    }
+    let key = SharedTextCacheKey {
+        text: text.clone(),
+        runs_sig: runs_hasher.finish(),
+        paint_sig: paint_fingerprint(runs),
+        wrap_width_bits: wrap_width.map(f32::from).unwrap_or(f32::INFINITY).to_bits(),
+        font_size_bits: f32::from(font_size).to_bits(),
+        line_height_bits: f32::from(line_height).to_bits(),
+        scale_bits: window.scale_factor().to_bits(),
+        font_metrics_sig: font_metrics_fingerprint(base_font, runs, window.rem_size()),
+    };
+    if let Some(cached) = SHARED_TEXT_SHAPE_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
+        return cached;
+    }
+    let shaped = Arc::new(shape_wrapped_lines(
+        window, text, font_size, runs, wrap_width,
+    ));
+    SHARED_TEXT_SHAPE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= SHARED_TEXT_CACHE_MAX_ENTRIES {
+            cache.clear();
+        }
+        cache.insert(key, Arc::clone(&shaped));
+    });
+    shaped
+}
 
 use crate::render::layout_cache::{
     BlockLayoutId, DEFAULT_LAYOUT_CACHE_BYTES, DEFAULT_LAYOUT_CACHE_ENTRIES, LayoutCache,

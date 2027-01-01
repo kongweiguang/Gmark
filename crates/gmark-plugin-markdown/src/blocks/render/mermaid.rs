@@ -35,7 +35,7 @@ impl Block {
         let viewport_width = f32::from(viewport.width.max(px(1.0)));
         let viewport_height = f32::from(viewport.height.max(px(1.0)));
         let narrow = viewport_width < MERMAID_NARROW_BREAKPOINT;
-        let preview_scroll_handle = self.mermaid_preview_scroll_handle.clone();
+        let preview_scroll_handle = self.ensure_mermaid_preview_scroll_handle();
         let read_only = self.is_read_only();
         let mode = if read_only {
             MermaidViewMode::Preview

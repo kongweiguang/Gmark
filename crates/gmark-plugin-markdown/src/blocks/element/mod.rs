@@ -9,8 +9,31 @@ use gpui::*;
 use smallvec::SmallVec;
 
 use super::{Block, BlockImeCompositionOwner, code_highlight_color};
-use crate::markdown::html::HtmlCssColor;
 use gmark_ui::theme::{ThemeColors, ThemeManager};
+
+/// 将代码虚拟切片的干净字节区间映射到当前 IME 候选可见坐标，并安全提取对应窗口文本。
+/// `request_layout` 与 `prepaint` 共用此入口，确保 IME 组合期间布局、高亮与光标坐标严格一致。
+pub(super) fn ime_visible_slice(
+    input: &Block,
+    full_text: &SharedString,
+    line_slice: Option<&text::TextLineSlice>,
+) -> (Option<Range<usize>>, SharedString) {
+    let Some(slice) = line_slice else {
+        return (None, full_text.clone());
+    };
+    let owner = BlockImeCompositionOwner::BlockText;
+    let raw_range = input.ime_visible_range(&owner, slice.byte_range.clone());
+    let clamped = gmark_ui::text::ime::clamp_ime_range(full_text.as_ref(), raw_range);
+    let text_len = full_text.len();
+    let visible_range =
+        clamped.start.min(clamped.end).min(text_len)..clamped.start.max(clamped.end).min(text_len);
+    let window_text = full_text
+        .as_ref()
+        .get(visible_range.clone())
+        .map(|slice_text| SharedString::from(slice_text.to_owned()))
+        .unwrap_or_default();
+    (Some(visible_range), window_text)
+}
 
 pub(super) fn source_line_count(text: &str) -> usize {
     text.split('\n').count().max(1)
@@ -229,6 +252,10 @@ pub(crate) use text::{BlockTextRequestLayoutState, PrepaintState, measured_text_
 pub(crate) use text_layout_cache::{
     TextLayoutCacheStore, advance_layout_generation, invalidate_layout_cache_for_mutation,
     prune_stale_layout_blocks, record_layout_deferred_processed, record_layout_refresh_plan,
-    remove_block_layout_cache, set_text_layout_cache_budget, text_layout_cache_budget,
-    text_layout_cache_stats,
+    remove_block_layout_cache, set_text_layout_cache_budget, shape_shared_text_cached,
+    text_layout_cache_budget, text_layout_cache_stats,
+};
+pub(crate) use text_styles::{
+    html_css_color_to_hsla, inline_script_metrics, plain_inline_span, resolve_inline_run_color,
+    resolve_inline_run_font,
 };

@@ -13,7 +13,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -33,7 +33,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -48,7 +48,7 @@ impl Block {
     }
 
     pub fn on_code_language_home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -56,7 +56,7 @@ impl Block {
     }
 
     pub fn on_code_language_end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -69,7 +69,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -85,7 +85,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -101,7 +101,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -110,7 +110,7 @@ impl Block {
     }
 
     pub fn on_code_language_copy(&mut self, _: &Copy, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -122,7 +122,7 @@ impl Block {
     }
 
     pub fn on_code_language_cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -163,7 +163,7 @@ impl Block {
 
     /// 子字段粘贴与智能粘贴共用一次有界快照，并在 IME 组合终态后提交。
     pub(crate) fn replay_code_language_cut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.code_language_focus_handle.is_focused(window) && !self.has_ime_composition() {
+        if self.is_code_language_focused(window) && !self.has_ime_composition() {
             self.cut_code_language_selection(cx);
         }
     }
@@ -174,7 +174,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -218,7 +218,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.code_language_focus_handle.is_focused(window) && !self.has_ime_composition() {
+        if self.is_code_language_focused(window) && !self.has_ime_composition() {
             self.paste_code_language_from_clipboard(cx);
         }
     }
@@ -229,7 +229,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -243,7 +243,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -259,7 +259,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.code_language_focus_handle.is_focused(window) {
+        if self.is_code_language_focused(window) {
             cx.stop_propagation();
         }
     }
@@ -270,7 +270,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.code_language_focus_handle.is_focused(window) {
+        if self.is_code_language_focused(window) {
             cx.stop_propagation();
         }
     }
@@ -284,7 +284,8 @@ impl Block {
     ) {
         cx.stop_propagation();
         self.code_language_is_selecting = true;
-        self.code_language_focus_handle.focus(window, cx);
+        let handle = self.ensure_code_language_focus_handle(cx);
+        handle.focus(window, cx);
         let offset = self.code_language_index_for_mouse_position(event.position);
         if event.modifiers.shift {
             self.code_language_drag_state = None;

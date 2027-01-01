@@ -365,6 +365,19 @@ impl MarkdownView {
             .map(|projection| projection.revision().get())
             .unwrap_or_else(|| self.document.revision());
         self.last_observed_revision = revision;
+        if let Some((target_revision, restored_selection)) = self.pending_history_restore.take() {
+            if target_revision == revision {
+                if self.view_mode == crate::view::MarkdownViewMode::Live
+                    && let Some(block) =
+                        self.restore_live_selection_from_document(restored_selection, cx)
+                {
+                    self.pending_focus_block = Some(block.entity_id());
+                }
+            } else if target_revision > revision {
+                // 尚未追平目标修订，继续保留挂起意图等待后续批次。
+                self.pending_history_restore = Some((target_revision, restored_selection));
+            }
+        }
         self.encoding_read_only_locked =
             gmark_application::workflows::EncodingConversionGate::requires_confirmation(
                 &self.document.encoding(),

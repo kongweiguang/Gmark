@@ -221,7 +221,8 @@ impl MarkdownView {
                 .iter()
                 .map(|(record_id, edges)| (uuid::Uuid::from_u128(*record_id), *edges))
                 .collect();
-            QuoteGroupEdgeStore::replace_all(quote_edges, cx);
+            let owner_id = cx.entity_id();
+            QuoteGroupEdgeStore::replace_for_owner(owner_id, quote_edges, cx);
             let focused_row = self.focused_virtual_row(&plan, focused_entity_id, cx);
             let focused_handle = focused_row.and_then(|(row, _)| {
                 self.focused_virtual_row_handle(&plan, row, focused_entity_id, cx)

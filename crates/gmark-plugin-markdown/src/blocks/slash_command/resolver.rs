@@ -264,7 +264,7 @@ impl Block {
             structural_revision: self.structural_context_revision,
             snippet_generation,
         });
-        self.slash_menu_scroll_handle
+        self.ensure_slash_menu_scroll_handle()
             .set_offset(point(px(0.0), px(0.0)));
     }
 
@@ -321,7 +321,7 @@ impl Block {
             structural_revision: self.structural_context_revision,
             snippet_generation,
         });
-        self.slash_menu_scroll_handle
+        self.ensure_slash_menu_scroll_handle()
             .set_offset(point(px(0.0), px(0.0)));
         self.slash_menu_dismissed_query = None;
     }
@@ -416,8 +416,8 @@ impl Block {
             _ => return false,
         };
         if navigated && let Some(state) = self.slash_menu.as_ref() {
-            self.slash_menu_scroll_handle
-                .scroll_to_item(slash_menu_child_index(state, state.selected));
+            let index = slash_menu_child_index(state, state.selected);
+            self.ensure_slash_menu_scroll_handle().scroll_to_item(index);
         }
         cx.notify();
         true

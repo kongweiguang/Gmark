@@ -157,38 +157,32 @@ pub(crate) fn build_text_runs(
                 .iter()
                 .any(|range| start < range.end && range.start < end);
 
-        let mut font = base_run.font.clone();
-        if !is_delimiter && inline_style.bold && font.weight < FontWeight::BOLD {
-            font.weight = FontWeight::BOLD;
-        }
-        if !is_delimiter && inline_style.italic {
-            font.style = FontStyle::Italic;
-        }
-        if show_inline_code_backgrounds && inline_style.code {
-            if let Some(family) = resolved_code_font.family.clone() {
-                font.family = family;
-            }
-            // 仅在合并出回退链时覆写；单字体时 base_run 已源自用户或主题字体规格。
-            if resolved_code_font.fallbacks.is_some() {
-                font.fallbacks = resolved_code_font.fallbacks.clone();
-            }
+        let mut font = resolve_inline_run_font(
+            &base_run.font,
+            base_run.font.weight,
+            inline_style,
+            is_delimiter,
+            show_inline_code_backgrounds && inline_style.code,
+            resolved_code_font,
+        );
+        // Preserve existing invariant: don't downgrade a bold base run below BOLD.
+        if !is_delimiter && inline_style.bold && base_run.font.weight > FontWeight::BOLD {
+            font.weight = base_run.font.weight;
         }
 
         let mut run_color = if is_delimiter {
             colors.workbench.text_tertiary
-        } else if is_link || is_footnote {
-            colors.text_link
-        } else if show_inline_code_backgrounds && inline_style.code {
-            colors.inline_code_text
         } else {
-            base_run.color
+            resolve_inline_run_color(
+                base_run.color,
+                inline_style,
+                html_style,
+                is_link,
+                is_footnote,
+                show_inline_code_backgrounds,
+                colors,
+            )
         };
-        if !is_delimiter
-            && let Some(style) = html_style
-            && let Some(color) = style.color
-        {
-            run_color = html_css_color_to_hsla(color, run_color);
-        }
         let underline = if is_marked {
             Some(UnderlineStyle {
                 color: Some(colors.workbench.accent),
@@ -260,11 +254,103 @@ pub(crate) fn build_text_runs(
     }
 }
 
+/// 构造无样式纯文本回退 `InlineSpan`，供混合行内与只读混排填补 span 间隙。
+pub(crate) fn plain_inline_span(
+    range: std::ops::Range<usize>,
+) -> crate::markdown::inline::InlineSpan {
+    crate::markdown::inline::InlineSpan {
+        range,
+        style: crate::markdown::inline::InlineStyle::default(),
+        html_style: None,
+        link: None,
+        footnote: None,
+        math: None,
+        image: None,
+    }
+}
+
+/// 统一计算行内片段前景色（链接/脚注 > 行内代码 > 基础色，再叠加 HTML 内联色）。
+pub(crate) fn resolve_inline_run_color(
+    base_color: Hsla,
+    style: crate::markdown::inline::InlineStyle,
+    html_style: Option<crate::HtmlInlineStyle>,
+    is_link: bool,
+    is_footnote: bool,
+    apply_code_color: bool,
+    colors: &ThemeColors,
+) -> Hsla {
+    let mut color = if is_link || is_footnote {
+        colors.text_link
+    } else if apply_code_color && style.code {
+        colors.inline_code_text
+    } else {
+        base_color
+    };
+    if let Some(html_color) = html_style.and_then(|s| s.color) {
+        color = html_css_color_to_hsla(html_color, color);
+    }
+    color
+}
+
+/// 统一应用加粗、斜体与行内代码字体回退链，避免编辑态与只读态字体语义分叉。
+pub(crate) fn resolve_inline_run_font(
+    base_font: &Font,
+    base_weight: FontWeight,
+    style: crate::markdown::inline::InlineStyle,
+    is_delimiter: bool,
+    apply_code_font: bool,
+    code_font: &gmark_ui::text::ResolvedGpuiFont,
+) -> Font {
+    let mut font = base_font.clone();
+    if !is_delimiter && style.bold && base_weight < FontWeight::BOLD {
+        font.weight = FontWeight::BOLD;
+    } else {
+        font.weight = base_weight;
+    }
+    if !is_delimiter && style.italic {
+        font.style = FontStyle::Italic;
+    }
+    if apply_code_font && style.code {
+        if let Some(family) = code_font.family.clone() {
+            font.family = family;
+        }
+        // 仅在合并出回退链时覆写；单字体时 base_font 已源自用户或主题字体规格。
+        if code_font.fallbacks.is_some() {
+            font.fallbacks = code_font.fallbacks.clone();
+        }
+    }
+    font
+}
+
+/// 计算上/下标的缩放字号与基线纵向偏移 `(display_font_size, script_offset)`。
+pub(crate) fn inline_script_metrics(
+    script: crate::markdown::inline::InlineScript,
+    font_size: f32,
+    script_scale: f32,
+    script_offset: f32,
+) -> (f32, f32) {
+    use crate::markdown::inline::InlineScript;
+    match script {
+        InlineScript::Normal => (font_size, 0.0),
+        InlineScript::Superscript => (
+            (font_size * script_scale).max(6.0),
+            -font_size * script_offset * 0.8,
+        ),
+        InlineScript::Subscript => (
+            (font_size * script_scale).max(6.0),
+            font_size * script_offset * 0.65,
+        ),
+    }
+}
+
 /// 保留 currentColor 的继承语义，避免 HTML 样式脱离基础文字颜色。
-fn html_css_color_to_hsla(color: HtmlCssColor, current_color: Hsla) -> Hsla {
+pub(crate) fn html_css_color_to_hsla(
+    color: crate::markdown::html::HtmlCssColor,
+    current_color: Hsla,
+) -> Hsla {
     match color {
-        HtmlCssColor::CurrentColor => current_color,
-        HtmlCssColor::Rgba(color) => Hsla::from(Rgba {
+        crate::markdown::html::HtmlCssColor::CurrentColor => current_color,
+        crate::markdown::html::HtmlCssColor::Rgba(color) => Hsla::from(Rgba {
             r: color.red as f32 / 255.0,
             g: color.green as f32 / 255.0,
             b: color.blue as f32 / 255.0,

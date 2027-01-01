@@ -63,7 +63,8 @@ impl Block {
             self.code_language_menu_open = false;
             return;
         }
-        self.code_language_focus_handle.focus(window, cx);
+        let handle = self.ensure_code_language_focus_handle(cx);
+        handle.focus(window, cx);
         if self.code_language_menu_open {
             self.code_language_menu_open = false;
             cx.notify();
@@ -112,7 +113,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.is_read_only() || !self.code_language_focus_handle.is_focused(window) {
+        if self.is_read_only() || !self.is_code_language_focused(window) {
             self.code_language_menu_open = false;
             return false;
         }

@@ -53,6 +53,7 @@ impl MarkdownView {
             logical_row = logical_row.saturating_add(1);
             collect_block_demands(
                 &mut prepared,
+                &mut self.asset_sync_state,
                 &entity,
                 row,
                 visible_order,
@@ -219,6 +220,7 @@ impl MarkdownView {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect_block_demands(
     prepared: &mut Vec<PreparedDemand>,
+    asset_sync_state: &mut AssetSyncState,
     entity: &gpui::Entity<Block>,
     row: usize,
     visible_order: Option<u32>,
@@ -273,7 +275,16 @@ pub(super) fn collect_block_demands(
             || retry_targets
                 .iter()
                 .any(|target| request.target.matches_retry_target(target));
-        let resource = request.into_demand(entity.read(cx), scope_id, row, visible_order, retry);
+        let (canonical, version) = asset_sync_state.resolve_local_asset_meta(&request.path, retry);
+        let resource = request.into_demand(
+            entity.read(cx),
+            scope_id,
+            row,
+            visible_order,
+            retry,
+            canonical,
+            version,
+        );
         prepared.push(PreparedDemand {
             entity: entity.clone(),
             demand: resource.0,
@@ -336,7 +347,9 @@ pub(super) struct ImageDemandRequest {
 }
 
 impl ImageDemandRequest {
-    /// 从路径元数据和目标像素桶生成去重键；块内槽位只用于反向索引回写。
+    /// 从已缓存的路径元数据和目标像素桶生成去重键；块内槽位只用于反向索引回写。
+    // 原因：资源需求组装需同时借用块、作用域、排序、重试标志与已缓存元数据，归入共享上下文结构体后移除。
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn into_demand(
         self,
         block: &Block,
@@ -344,9 +357,9 @@ impl ImageDemandRequest {
         row: usize,
         visible_order: Option<u32>,
         retry: bool,
+        canonical: PathBuf,
+        version: String,
     ) -> (ResourceDemand, AssetTargetSlot) {
-        let canonical = dunce::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
-        let version = local_asset_version(&canonical);
         let pixel_width = self.pixel_width;
         let pixel_height = self.pixel_height;
         let target_suffix = match &self.target {

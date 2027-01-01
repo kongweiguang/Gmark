@@ -1,6 +1,5 @@
 // @author kongweiguang
 
-use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use super::math_visual::{render_math_editing_svg_content, scaled_display_math_font_size};
@@ -8,7 +7,7 @@ use super::*;
 use crate::blocks::MathPalettePage;
 
 fn preview_key(source: &str, parameters: impl Hash) -> u64 {
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = crate::render::StableHasher::new();
     source.hash(&mut hasher);
     parameters.hash(&mut hasher);
     hasher.finish()
@@ -268,11 +267,6 @@ impl Block {
         let ime_marked_selection = ime_preview
             .as_ref()
             .and_then(|preview| self.math_ime_marked_selection(preview));
-        let raw = visible_session
-            .map(crate::math_edit::MathEditSession::visual_preview_raw)
-            .unwrap_or_else(|| self.current_math_raw());
-        let text_color = c.text_default;
-        let font_size = scaled_display_math_font_size(theme);
         let editing_geometry = visible_session.map(|session| {
             (
                 gmark_math_edit::MathVisualProjection::from_document(session.document()),
@@ -280,42 +274,83 @@ impl Block {
                 session.editor().selection().clone(),
             )
         });
+        let raw = if let Some((projection, _, _)) = editing_geometry.as_ref() {
+            let base_raw = self.current_math_raw();
+            if let Some(span) = crate::math_edit::MathSourceSpan::parse(&base_raw)
+                && let Some(body) = span.body(&base_raw)
+            {
+                let leading = body.len() - body.trim_start().len();
+                let trailing = body.len() - body.trim_end().len();
+                let start = span.body_range.start + leading;
+                let end = span.body_range.end.saturating_sub(trailing);
+                let mut preview = base_raw;
+                if start <= end && end <= preview.len() {
+                    preview.replace_range(start..end, projection.render_latex());
+                }
+                preview
+            } else {
+                base_raw
+            }
+        } else {
+            self.current_math_raw()
+        };
+        let text_color = c.text_default;
+        let font_size = scaled_display_math_font_size(theme);
         let key = preview_key(&raw, (format!("{text_color:?}"), font_size.to_bits()));
+        let render_target = crate::assets::ResourceTargetId::new(*self.record.id.as_bytes(), 0);
         if self.math_preview_key != Some(key) {
             self.math_preview_key = Some(key);
             self.math_render_error = None;
-            let source = raw.clone();
-            self.math_preview_task = Some(cx.spawn(
-                async move |this: WeakEntity<Block>, cx: &mut AsyncApp| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(32))
-                        .await;
-                    let result = cx
-                        .background_spawn(async move {
-                            parse_display_math_source(&source)
-                                .ok_or_else(|| "invalid display math source".to_owned())
-                                .and_then(|parsed| {
-                                    render_display_math_svg(&parsed, text_color, font_size)
-                                        .map_err(|error| error.to_string())
-                                })
-                        })
-                        .await;
-                    let _ = this.update(cx, |block, cx| {
-                        if block.math_preview_key != Some(key) {
-                            return;
-                        }
-                        block.math_preview_task = None;
-                        match result {
-                            Ok(rendered) => {
-                                block.last_successful_math_render = Some(rendered);
-                                block.math_render_error = None;
+            let generation = crate::render::latex::issue_math_render_generation(render_target, key);
+            if let Some(parsed) = parse_display_math_source(&raw)
+                && let Some(cached) = crate::render::latex::try_cached_display_math_svg(
+                    &parsed, text_color, font_size,
+                )
+            {
+                // Memory cache hit: update synchronously and drop any older in-flight task
+                // without waiting for the 32ms debounce or touching disk.
+                self.last_successful_math_render = Some(cached);
+                self.math_preview_task = None;
+            } else {
+                let source = raw.clone();
+                self.math_preview_task = Some(cx.spawn(
+                    async move |this: WeakEntity<Block>, cx: &mut AsyncApp| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(32))
+                            .await;
+                        let result = cx
+                            .background_spawn(async move {
+                                parse_display_math_source(&source)
+                                    .ok_or_else(|| "invalid display math source".to_owned())
+                                    .and_then(|parsed| {
+                                        render_display_math_svg(&parsed, text_color, font_size)
+                                            .map_err(|error| error.to_string())
+                                    })
+                            })
+                            .await;
+                        let _ = this.update(cx, |block, cx| {
+                            if block.math_preview_key != Some(key)
+                                || !crate::render::latex::is_math_render_generation_current(
+                                    render_target,
+                                    key,
+                                    generation,
+                                )
+                            {
+                                return;
                             }
-                            Err(error) => block.math_render_error = Some(error),
-                        }
-                        cx.notify();
-                    });
-                },
-            ));
+                            block.math_preview_task = None;
+                            match result {
+                                Ok(rendered) => {
+                                    block.last_successful_math_render = Some(rendered);
+                                    block.math_render_error = None;
+                                }
+                                Err(error) => block.math_render_error = Some(error),
+                            }
+                            cx.notify();
+                        });
+                    },
+                ));
+            }
         }
 
         let weak = cx.entity().downgrade();

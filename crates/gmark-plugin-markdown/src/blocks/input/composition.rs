@@ -15,7 +15,8 @@ use super::Block;
 use crate::blocks::state::BlockEvent;
 
 thread_local! {
-    static BLOCK_IME_BLUR_REGISTERED: RefCell<HashSet<(WindowId, EntityId)>> =
+    /// `(window, entity, slot)`: slot 0 = base/math handles, slot 1 = lazy code language handle.
+    static BLOCK_IME_BLUR_REGISTERED: RefCell<HashSet<(WindowId, EntityId, u8)>> =
         RefCell::new(HashSet::new());
 }
 
@@ -61,51 +62,77 @@ impl Block {
 
     /// Lets document hosts defer writes and navigation until staged preedit ends.
     pub fn has_ime_composition(&self) -> bool {
+        let rejecting = self.ime_reject_until_end
+            && self.ime_reject_since.is_some_and(|since| {
+                since.elapsed() < super::composition_apply::IME_REJECT_TIMEOUT
+            });
         self.ime_awaiting_end
             || self.ime_composition.is_some()
-            || self.ime_reject_until_end
+            || rejecting
             || self.marked_range.is_some()
             || self.code_language_marked_range.is_some()
             || self.math_marked_range.is_some()
             || self.math_source_marked_range.is_some()
     }
 
-    /// 为块内全部可编辑焦点句柄注册失焦收敛，避免切出块时残留未结束的原生 IME 组合。
+    /// 为块内全部可编辑焦点句柄注册失焦收敛，避免切出块或 OS 丢失终态时残留未结束的原生 IME 组合。
     pub(super) fn ensure_ime_blur_subscriptions(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let key = (window.window_handle().window_id(), cx.entity().entity_id());
-        let newly_inserted = BLOCK_IME_BLUR_REGISTERED.with(|set| set.borrow_mut().insert(key));
-        if !newly_inserted {
+        let window_id = window.window_handle().window_id();
+        let entity_id = cx.entity().entity_id();
+        let mut handles = Vec::new();
+        let mut base_registered = false;
+        BLOCK_IME_BLUR_REGISTERED.with(|set| {
+            let mut set = set.borrow_mut();
+            if set.insert((window_id, entity_id, 0)) {
+                base_registered = true;
+                handles.push(self.focus_handle.clone());
+                handles.push(self.math_source_focus_handle.clone());
+                handles.push(self.math_structure_focus_handle.clone());
+            }
+            if let Some(code_lang_handle) = self.code_language_focus_handle.as_ref()
+                && set.insert((window_id, entity_id, 1))
+            {
+                handles.push(code_lang_handle.clone());
+            }
+        });
+        if handles.is_empty() {
             return;
         }
-        for handle in [
-            self.focus_handle.clone(),
-            self.code_language_focus_handle.clone(),
-            self.math_source_focus_handle.clone(),
-            self.math_structure_focus_handle.clone(),
-        ] {
-            cx.on_blur(&handle, window, |this, window, _cx| {
-                if this.has_ime_composition() {
-                    let _ = window.finish_ime_composition();
+        for handle in handles {
+            cx.on_blur(&handle, window, |this, window, cx| {
+                if this.has_ime_composition() || this.ime_reject_until_end {
+                    let finish_ok = window.finish_ime_composition().is_ok();
+                    if this.ime_reject_until_end || !finish_ok {
+                        this.clear_stale_ime_lock(cx);
+                    }
                 }
             })
             .detach();
         }
-        let entity_id = cx.entity().entity_id();
-        cx.on_release(move |_, _| {
-            BLOCK_IME_BLUR_REGISTERED.with(|set| {
-                set.borrow_mut().retain(|(_, id)| *id != entity_id);
-            });
-        })
-        .detach();
+        if base_registered {
+            cx.on_release(move |_, _| {
+                BLOCK_IME_BLUR_REGISTERED.with(|set| {
+                    set.borrow_mut().retain(|(_, id, _)| *id != entity_id);
+                });
+            })
+            .detach();
+        }
     }
 
     /// Captures the owner and replacement baseline at native START, including result-only IMEs.
     pub(super) fn begin_ime_composition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ensure_ime_blur_subscriptions(window, cx);
+        self.heal_expired_ime_reject();
+        if self.ime_reject_until_end && self.ime_composition.is_none() {
+            // A brand-new native composition_started while no staging is active
+            // means the OS already ended/dropped the previous session without
+            // firing composition_ended; self-heal instead of locking the block.
+            self.reset_ime_lock_fields();
+        }
         if self.ime_reject_until_end || self.is_read_only() {
             return;
         }
@@ -160,6 +187,7 @@ impl Block {
         cx: &mut Context<Self>,
     ) -> bool {
         self.ensure_ime_blur_subscriptions(window, cx);
+        self.heal_expired_ime_reject();
         if self.ime_reject_until_end || self.is_read_only() {
             return true;
         }
@@ -331,6 +359,7 @@ impl Block {
         }
         self.clear_ime_marked_ranges();
         self.ime_reject_until_end = false;
+        self.ime_reject_since = None;
         self.ime_awaiting_end = false;
         self.ime_explicit_session = false;
         if let Some(surface) = committed_surface {
@@ -345,8 +374,14 @@ impl Block {
         cx.notify();
     }
 
-    /// Keeps a rejected native finish request retryable without committing its current preedit.
+    /// Keeps a rejected native finish request retryable without committing its current preedit;
+    /// if the block was already rejecting a stale session, release the lock so input recovers.
     pub(super) fn ime_composition_finish_failed(&mut self, cx: &mut Context<Self>) {
+        if self.ime_reject_until_end {
+            self.reset_ime_lock_fields();
+            cx.notify();
+            return;
+        }
         if self.ime_composition.is_some() {
             cx.emit(BlockEvent::ImeCompositionFinishFailed);
         }

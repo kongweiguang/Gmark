@@ -88,21 +88,25 @@ impl Block {
             ToolbarCommand::Code
             | ToolbarCommand::Link
             | ToolbarCommand::InlineMath
-            | ToolbarCommand::Overflow => svg()
-                .path(match command {
+            | ToolbarCommand::Overflow => {
+                let icon_path = match command {
                     ToolbarCommand::Code => CODE_ICON,
                     ToolbarCommand::Link => LINK_ICON,
                     ToolbarCommand::InlineMath => MATH_ICON,
                     ToolbarCommand::Overflow => MORE_ICON,
-                    _ => unreachable!(),
-                })
-                .size(px(15.0))
-                .text_color(if active {
-                    palette.accent
-                } else {
-                    palette.text_primary
-                })
-                .into_any_element(),
+                    // Already guarded by the outer match arm; keep exhaustive without panicking.
+                    _ => MORE_ICON,
+                };
+                svg()
+                    .path(icon_path)
+                    .size(px(15.0))
+                    .text_color(if active {
+                        palette.accent
+                    } else {
+                        palette.text_primary
+                    })
+                    .into_any_element()
+            }
             _ => {
                 let symbol = div()
                     .text_size(px(13.0))

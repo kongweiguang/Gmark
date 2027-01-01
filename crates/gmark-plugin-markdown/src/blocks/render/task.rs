@@ -11,7 +11,77 @@ pub(super) struct TaskListRenderFlags {
     pub(super) showing_rendered_image: bool,
 }
 
+/// 列表项与任务项共享的内容列渲染参数。
+#[derive(Clone, Copy)]
+pub(super) struct ListItemBodySpec {
+    pub(super) focused: bool,
+    pub(super) is_placeholder: bool,
+    pub(super) showing_rendered_image: bool,
+    pub(super) checked_task: bool,
+    pub(super) text_color: Hsla,
+    pub(super) image_max_height: f32,
+}
+
 impl Block {
+    /// 统一渲染无序列表、有序列表与任务列表项的内容列（资源卡片 / 独立图片 / 文本或混排），
+    /// 消除三处重复分支并保留已完成任务项的透明度与删除线语义。
+    pub(super) fn render_list_item_body(
+        &self,
+        spec: ListItemBodySpec,
+        env: BlockRenderEnv<'_>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = env.theme;
+        let d = &theme.dimensions;
+        let typo = &theme.markdown_style.typography;
+        let col = div().min_w(px(0.0)).flex_grow_1();
+        if self.record.resource.is_some() && (!spec.focused || self.resource_selected) {
+            return col
+                .when(spec.checked_task, |c| c.opacity(0.82))
+                .child(self.render_resource_content(theme, cx));
+        }
+        if spec.showing_rendered_image {
+            let viewport_width = f32::from(window.viewport_size().width.max(px(1.0)));
+            let resize_basis_width = effective_list_item_image_width(self, viewport_width, d);
+            if let Some(mut runtime) = self.image_runtime().cloned() {
+                let width_percent = self.current_image_width_percent();
+                let explicit_width = self.has_explicit_image_width();
+                runtime.width_percent = width_percent;
+                let max_width = Length::Definite(relative(f32::from(width_percent) / 100.0));
+                return col.when(spec.checked_task, |c| c.opacity(0.82)).child(
+                    self.render_image_content(
+                        runtime,
+                        ImageBoxLayout {
+                            max_width,
+                            explicit_width,
+                            max_height: px(spec.image_max_height),
+                            placeholder_height: px(d.image_root_placeholder_height),
+                            resize_basis_width,
+                            allow_resize: true,
+                        },
+                        env,
+                        ImageRetryTarget::Standalone,
+                        cx,
+                    ),
+                );
+            }
+        }
+        col.when(spec.checked_task, |c| c.opacity(0.76).line_through())
+            .child(self.render_text_or_mixed_inline_visuals(
+                theme,
+                spec.focused,
+                spec.is_placeholder,
+                None,
+                InlineTextStyle {
+                    base_color: spec.text_color,
+                    font_size: typo.text_size,
+                    font_weight: FontWeight::NORMAL,
+                },
+                cx,
+            ))
+    }
+
     /// 渲染任务项复选框与正文。
     pub(super) fn render_task_list_content(
         &mut self,
@@ -118,76 +188,19 @@ impl Block {
                             .text_color(c.task_checkbox_check)
                             .debug_selector(|| "task-checkbox-check".to_owned())
                     }))),
-                if self.record.resource.is_some() && (!focused || self.resource_selected) {
-                    div()
-                        .min_w(px(0.0))
-                        .flex_grow_1()
-                        .when(checked, |col| col.opacity(0.82))
-                        .child(self.render_resource_content(theme, cx))
-                } else if showing_rendered_image {
-                    let viewport_width = f32::from(window.viewport_size().width.max(px(1.0)));
-                    let resize_basis_width =
-                        effective_list_item_image_width(self, viewport_width, d);
-                    if let Some(mut runtime) = self.image_runtime().cloned() {
-                        let width_percent = self.current_image_width_percent();
-                        let explicit_width = self.has_explicit_image_width();
-                        runtime.width_percent = width_percent;
-                        let max_width =
-                            Length::Definite(relative(f32::from(width_percent) / 100.0));
-                        div()
-                            .min_w(px(0.0))
-                            .flex_grow_1()
-                            .when(checked, |col| col.opacity(0.82))
-                            .child(self.render_image_content(
-                                runtime,
-                                ImageBoxLayout {
-                                    max_width,
-                                    explicit_width,
-                                    max_height: px(blocks.image_root_max_height),
-                                    placeholder_height: px(d.image_root_placeholder_height),
-                                    resize_basis_width,
-                                    allow_resize: true,
-                                },
-                                env,
-                                ImageRetryTarget::Standalone,
-                                cx,
-                            ))
-                    } else {
-                        div()
-                            .min_w(px(0.0))
-                            .flex_grow_1()
-                            .when(checked, |col| col.opacity(0.76).line_through())
-                            .child(self.render_text_or_mixed_inline_visuals(
-                                theme,
-                                focused,
-                                is_placeholder,
-                                None,
-                                InlineTextStyle {
-                                    base_color: task_text_color,
-                                    font_size: typo.text_size,
-                                    font_weight: FontWeight::NORMAL,
-                                },
-                                cx,
-                            ))
-                    }
-                } else {
-                    div()
-                        .min_w(px(0.0))
-                        .flex_grow_1()
-                        .when(checked, |col| col.opacity(0.76).line_through())
-                        .child(self.render_text_or_mixed_inline_visuals(
-                            theme,
-                            focused,
-                            is_placeholder,
-                            None,
-                            InlineTextStyle {
-                                base_color: task_text_color,
-                                font_size: typo.text_size,
-                                font_weight: FontWeight::NORMAL,
-                            },
-                            cx,
-                        ))
-                },
+                self.render_list_item_body(
+                    ListItemBodySpec {
+                        focused,
+                        is_placeholder,
+                        showing_rendered_image,
+                        checked_task: checked,
+                        text_color: task_text_color,
+                        image_max_height: blocks.image_root_max_height,
+                    },
+                    env,
+                    window,
+                    cx,
+                ),
             ])
             .into_any_element()
     }

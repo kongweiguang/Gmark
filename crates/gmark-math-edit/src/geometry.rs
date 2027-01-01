@@ -15,10 +15,59 @@
 #[path = "geometry_layout.rs"]
 mod geometry_layout;
 
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
 use self::geometry_layout::{
-    char_boundaries, collect_geometry, layout_metrics, nearest_char_boundary, render_latex,
+    GeometryCollector, build_rendered_subtree, char_boundaries, layout_metrics,
+    nearest_char_boundary,
 };
 use super::{MathAst, MathCursor2D, MathDocument, MathPath, MathSelection, MathSlot};
+
+const PROJECTION_CACHE_MAX_ENTRIES: usize = 64;
+
+#[derive(Default)]
+struct ProjectionCache {
+    entries: HashMap<(String, bool), (MathVisualProjection, u64)>,
+    clock: u64,
+}
+
+impl ProjectionCache {
+    fn get(&mut self, source: &str, is_structured: bool) -> Option<MathVisualProjection> {
+        let next_clock = self.clock.wrapping_add(1).max(1);
+        let key = (source.to_owned(), is_structured);
+        let (projection, stamp) = self.entries.get_mut(&key)?;
+        self.clock = next_clock;
+        *stamp = next_clock;
+        Some(projection.clone())
+    }
+
+    fn insert(&mut self, source: String, is_structured: bool, projection: MathVisualProjection) {
+        let next_clock = self.clock.wrapping_add(1).max(1);
+        self.clock = next_clock;
+        self.entries
+            .insert((source, is_structured), (projection, next_clock));
+        if self.entries.len() > PROJECTION_CACHE_MAX_ENTRIES
+            && let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, stamp))| *stamp)
+                .map(|(k, _)| k.clone())
+        {
+            self.entries.remove(&oldest);
+        }
+    }
+}
+
+static PROJECTION_CACHE: LazyLock<Mutex<ProjectionCache>> =
+    LazyLock::new(|| Mutex::new(ProjectionCache::default()));
+
+fn lock_projection_cache() -> std::sync::MutexGuard<'static, ProjectionCache> {
+    match PROJECTION_CACHE.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
 
 /// A rectangle in em units.  The origin is the top-left of the laid-out
 /// formula and y grows downwards.
@@ -307,51 +356,62 @@ impl MathVisualProjection {
     #[must_use]
     pub fn new(document: &MathDocument) -> Self {
         let source = document.to_latex();
-        let render_source = match document.ast() {
-            Some(ast) => render_latex(ast.root()),
-            // An opaque document has no structural slots.  Keeping the source
-            // visible is more useful than replacing it with a placeholder.
-            None => source.clone(),
-        };
-        let (width, height, depth) = layout_metrics(&render_source);
-        let mut slots = Vec::new();
-        let mut slot_boundaries = Vec::new();
-        let mut structural_rects = Vec::new();
-        if let Some(ast) = document.ast() {
-            collect_geometry(
+        let is_structured = document.ast().is_some();
+        if let Some(cached) = lock_projection_cache().get(&source, is_structured) {
+            return cached;
+        }
+        let projection = if let Some(ast) = document.ast() {
+            let rendered = build_rendered_subtree(ast.root(), true);
+            let (width, height, depth) = rendered
+                .metrics
+                .unwrap_or_else(|| layout_metrics(&rendered.render_latex));
+            let bounds = MathRect::new(0.0, 0.0, width.max(0.25), (height + depth).max(0.25));
+            let mut collector = GeometryCollector {
                 ast,
-                ast.root(),
-                &MathPath::root(),
-                MathRect::new(0.0, 0.0, width.max(0.25), (height + depth).max(0.25)),
-                &mut slots,
-                &mut slot_boundaries,
-                &mut structural_rects,
-            );
+                canonical_source: &source,
+                slots: Vec::new(),
+                slot_boundaries: Vec::new(),
+                structural_rects: Vec::new(),
+            };
+            collector.collect(ast.root(), &rendered, &MathPath::root(), bounds);
+            Self {
+                source: source.clone(),
+                render_source: rendered.render_latex,
+                geometry: MathVisualGeometry {
+                    bounds,
+                    slots: collector.slots,
+                    slot_boundaries: collector.slot_boundaries,
+                    structural_rects: collector.structural_rects,
+                },
+                width,
+                height,
+                depth,
+            }
         } else {
+            // An opaque document has no structural slots. Keeping the source
+            // visible is more useful than replacing it with a placeholder.
+            let (width, height, depth) = layout_metrics(&source);
+            let bounds = MathRect::new(0.0, 0.0, width.max(0.25), (height + depth).max(0.25));
             let slot = MathSlot::root();
-            slots.push(MathSlotGeometry {
-                slot: slot.clone(),
-                rect: MathRect::new(0.0, 0.0, width.max(0.25), (height + depth).max(0.25)),
-            });
-            slot_boundaries.push((slot, char_boundaries(&source)));
-            structural_rects.push((
-                MathPath::root(),
-                MathRect::new(0.0, 0.0, width.max(0.25), (height + depth).max(0.25)),
-            ));
-        }
-        Self {
-            source,
-            render_source,
-            geometry: MathVisualGeometry {
-                bounds: MathRect::new(0.0, 0.0, width.max(0.25), (height + depth).max(0.25)),
-                slots,
-                slot_boundaries,
-                structural_rects,
-            },
-            width,
-            height,
-            depth,
-        }
+            Self {
+                source: source.clone(),
+                render_source: source.clone(),
+                geometry: MathVisualGeometry {
+                    bounds,
+                    slots: vec![MathSlotGeometry {
+                        slot: slot.clone(),
+                        rect: bounds,
+                    }],
+                    slot_boundaries: vec![(slot, char_boundaries(&source))],
+                    structural_rects: vec![(MathPath::root(), bounds)],
+                },
+                width,
+                height,
+                depth,
+            }
+        };
+        lock_projection_cache().insert(source, is_structured, projection.clone());
+        projection
     }
 
     #[must_use]
@@ -475,3 +535,7 @@ fn rect_distance_sq(rect: MathRect, x: f64, y: f64) -> f64 {
     };
     dx * dx + dy * dy
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/geometry.rs"]
+mod tests;

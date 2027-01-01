@@ -272,9 +272,17 @@ impl Block {
         cx: &mut Context<Self>,
     ) {
         let old_visible_len = self.record.title.visible_text().len();
+        if self.display_text().get(visible_range.clone()).is_none() {
+            return;
+        }
         let markdown_range = self.current_range_to_markdown_range(visible_range.clone());
         let mut markdown = self.record.title.serialize_markdown();
-        let replaced_text = markdown[markdown_range.clone()].to_string();
+        // Validate UTF-8 char boundaries & bounds before splicing so stale ranges
+        // or multibyte footnote IDs (e.g. `[^注1]`) become a safe no-op rather than panicking.
+        let Some(replaced_slice) = markdown.get(markdown_range.clone()) else {
+            return;
+        };
+        let replaced_text = replaced_slice.to_owned();
         markdown.replace_range(markdown_range.clone(), new_text);
 
         let next_title = InlineTextTree::from_markdown_with_link_references(

@@ -96,7 +96,7 @@ impl HtmlTextFlowElement {
 }
 
 pub(super) struct RequestLayoutState {
-    lines: Rc<RefCell<Option<Vec<WrappedLine>>>>,
+    lines: Rc<RefCell<Option<Arc<Vec<WrappedLine>>>>>,
 }
 
 pub(super) struct PrepaintState {
@@ -181,16 +181,20 @@ impl Element for HtmlTextFlowElement {
                     .collect::<Vec<_>>();
 
                 let shaped = if text.is_empty() {
-                    Vec::new()
+                    Arc::new(Vec::new())
                 } else {
-                    window
-                        .text_system()
-                        .shape_text(text.clone(), font_size, &runs, wrap_width, None)
-                        .map(|lines| lines.into_vec())
-                        .unwrap_or_default()
+                    crate::blocks::element::shape_shared_text_cached(
+                        &text,
+                        &runs,
+                        &base_font,
+                        font_size,
+                        line_height,
+                        wrap_width,
+                        window,
+                    )
                 };
                 let mut measured: Size<Pixels> = Size::default();
-                for line in &shaped {
+                for line in shaped.iter() {
                     let line_size = line.size(line_height);
                     measured.width = measured.width.max(line_size.width);
                     measured.height += line_size.height;
@@ -213,7 +217,12 @@ impl Element for HtmlTextFlowElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let line_height = px(self.font_size * self.line_height);
-        let lines = request_layout.lines.borrow_mut().take().unwrap_or_default();
+        let lines = request_layout
+            .lines
+            .borrow_mut()
+            .take()
+            .map(|arc| (*arc).clone())
+            .unwrap_or_default();
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let text_end = self.text_offset.saturating_add(self.text.len());
         if let Some(sink) = self.segments_sink.as_ref()

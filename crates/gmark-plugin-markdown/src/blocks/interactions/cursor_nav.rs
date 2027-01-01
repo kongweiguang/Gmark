@@ -34,8 +34,9 @@ impl Block {
             // In a code block, Down from the last content line steps into the
             // language field rather than leaving the block, so the language is
             // reachable by keyboard. A further Down there exits the block.
-            if self.kind().is_code_block() && !self.code_language_focus_handle.is_focused(window) {
-                self.code_language_focus_handle.focus(window, cx);
+            if self.kind().is_code_block() && !self.is_code_language_focused(window) {
+                let handle = self.ensure_code_language_focus_handle(cx);
+                handle.focus(window, cx);
                 cx.notify();
                 return;
             }
@@ -292,7 +293,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -306,7 +307,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -320,7 +321,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();
@@ -343,7 +344,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.code_language_focus_handle.is_focused(window) {
+        if !self.is_code_language_focused(window) {
             return;
         }
         cx.stop_propagation();

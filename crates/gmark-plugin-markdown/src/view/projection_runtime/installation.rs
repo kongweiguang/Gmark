@@ -270,6 +270,7 @@ impl MarkdownView {
                 selection.anchor_block = remap(selection.anchor_block);
                 selection.head_block = remap(selection.head_block);
             }
+            self.rebind_cross_block_selection_from_stable(cx);
             if old_active.is_some_and(|id| remapped_entities.contains_key(&id))
                 && self.pending_focus_block.is_none()
             {

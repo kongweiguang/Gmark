@@ -178,7 +178,53 @@ impl InlineTextTree {
     /// This is the export side of the I/O boundary; the internal fragment
     /// representation never stores raw marker characters.
     pub fn serialize_markdown(&self) -> String {
-        self.markdown_offset_map().markdown
+        if self.fragments.is_empty() {
+            return String::new();
+        }
+
+        let mut output = String::with_capacity(self.visible_len());
+        let mut index = 0usize;
+        while index < self.fragments.len() {
+            if let Some(footnote) = self.fragments[index].footnote.as_ref() {
+                output.push_str(&footnote.raw_markdown());
+                index += 1;
+                continue;
+            }
+
+            if let Some(math) = self.fragments[index].math.as_ref() {
+                output.push_str(&math.source);
+                index += 1;
+                continue;
+            }
+
+            let link = self.fragments[index].link.as_ref();
+            let mut end = index + 1;
+            while end < self.fragments.len()
+                && self.fragments[end].link.as_ref() == link
+                && self.fragments[end].footnote.is_none()
+                && self.fragments[end].math.is_none()
+            {
+                end += 1;
+            }
+
+            if let Some(link) = link {
+                output.push_str(link.open_marker());
+                serialize_fragment_run_markdown_into(&self.fragments[index..end], &mut output);
+                if let Some(middle_marker) = link.middle_marker() {
+                    output.push_str(middle_marker);
+                }
+                if let Some(editable_text) = link.editable_text() {
+                    output.push_str(&editable_text);
+                }
+                output.push_str(link.close_marker());
+            } else {
+                serialize_fragment_run_markdown_into(&self.fragments[index..end], &mut output);
+            }
+
+            index = end;
+        }
+
+        output
     }
 
     pub fn markdown_offset_map(&self) -> InlineMarkdownOffsetMap {
@@ -198,52 +244,32 @@ impl InlineTextTree {
         while index < self.fragments.len() {
             if let Some(footnote) = self.fragments[index].footnote.clone() {
                 let raw_markdown = footnote.raw_markdown();
-                let raw_len = raw_markdown.len();
-                let run_visible_len = self.fragments[index].text.len();
-                let run_start = output.len();
-                output.push_str(&raw_markdown);
-                let run_end = output.len();
-
-                for local_visible in 0..=run_visible_len {
-                    let mapped = (raw_len * local_visible)
-                        .checked_div(run_visible_len)
-                        .unwrap_or(0);
-                    visible_to_markdown[visible_cursor + local_visible] = run_start + mapped;
-                }
-
-                markdown_to_visible.resize(run_end + 1, visible_cursor);
-                for local_markdown in 0..=raw_len {
-                    let mapped = (run_visible_len * local_markdown)
-                        .checked_div(raw_len)
-                        .unwrap_or(0);
-                    markdown_to_visible[run_start + local_markdown] = visible_cursor + mapped;
-                }
-
-                visible_cursor += run_visible_len;
+                let visible_text = self.fragments[index].text.as_str();
+                write_source_preserving_offset_map(
+                    visible_text,
+                    &raw_markdown,
+                    visible_cursor,
+                    &mut output,
+                    &mut visible_to_markdown,
+                    &mut markdown_to_visible,
+                );
+                visible_cursor += visible_text.len();
                 index += 1;
                 continue;
             }
 
             if let Some(math) = self.fragments[index].math.clone() {
                 let raw_markdown = math.source;
-                let raw_len = raw_markdown.len();
-                let run_visible_len = self.fragments[index].text.len();
-                let run_start = output.len();
-                output.push_str(&raw_markdown);
-                let run_end = output.len();
-
-                for local_visible in 0..=run_visible_len {
-                    visible_to_markdown[visible_cursor + local_visible] =
-                        run_start + local_visible.min(raw_len);
-                }
-
-                markdown_to_visible.resize(run_end + 1, visible_cursor);
-                for local_markdown in 0..=raw_len {
-                    markdown_to_visible[run_start + local_markdown] =
-                        visible_cursor + local_markdown.min(run_visible_len);
-                }
-
-                visible_cursor += run_visible_len;
+                let visible_text = self.fragments[index].text.as_str();
+                write_source_preserving_offset_map(
+                    visible_text,
+                    &raw_markdown,
+                    visible_cursor,
+                    &mut output,
+                    &mut visible_to_markdown,
+                    &mut markdown_to_visible,
+                );
+                visible_cursor += visible_text.len();
                 index += 1;
                 continue;
             }
@@ -331,36 +357,56 @@ impl InlineTextTree {
     }
 }
 
-impl InlineTextTree {
-    /// Projects rendering-neutral inline values into the editor's mutable
-    /// fragment tree. The shared crate chooses canonical Markdown spelling;
-    /// this package keeps selection, IME, and formatting-edit metadata.
-    pub fn from_markdown_values(values: &[gmark_markdown::Inline]) -> Self {
-        Self::from_markdown(&gmark_markdown::serialize_inlines_canonical(values))
+/// 为脚注、公式等保真原子片段写入严格对齐 UTF-8 字符边界的双向偏移映射。
+///
+/// 可见文本与源码相同时按字符边界 1:1 映射；不同时（如已解析脚注显示为上标 `¹` 而源码为 `[^注1]`），
+/// 严禁做字节比例插值（会落入多字节 UTF-8 字符内部引发切片 panic），改为将整个片段视为原子令牌：
+/// 起点与内部偏移映射到起点，终点映射到终点，保持单调且不拆裂源码语法。
+fn write_source_preserving_offset_map(
+    visible_text: &str,
+    raw_markdown: &str,
+    visible_cursor: usize,
+    output: &mut String,
+    visible_to_markdown: &mut [usize],
+    markdown_to_visible: &mut Vec<usize>,
+) {
+    let raw_len = raw_markdown.len();
+    let run_visible_len = visible_text.len();
+    let run_start = output.len();
+    output.push_str(raw_markdown);
+    let run_end = output.len();
+    markdown_to_visible.resize(run_end + 1, visible_cursor);
+
+    if visible_text == raw_markdown {
+        for local_visible in 0..=run_visible_len {
+            visible_to_markdown[visible_cursor + local_visible] =
+                run_start + clamp_to_char_boundary(raw_markdown, local_visible);
+        }
+        for local_markdown in 0..=raw_len {
+            markdown_to_visible[run_start + local_markdown] =
+                visible_cursor + clamp_to_char_boundary(visible_text, local_markdown);
+        }
+        return;
     }
 
-    /// Exposes this tree as pure Markdown inline values for adapters such as
-    /// native tables. Unsupported editor-only syntax is retained as text so
-    /// it cannot be silently discarded at the boundary.
-    pub fn markdown_values(&self) -> Vec<gmark_markdown::Inline> {
-        let markdown = self.serialize_markdown();
-        gmark_markdown::parse_markdown(&markdown)
-            .blocks
-            .into_iter()
-            .find_map(|block| match block.kind {
-                gmark_markdown::BlockKind::Paragraph => Some(block.inlines),
-                _ => None,
-            })
-            .unwrap_or_else(|| {
-                if !markdown.is_empty() {
-                    {
-                        vec![gmark_markdown::Inline::synthetic(
-                            gmark_markdown::InlineKind::Text(markdown),
-                        )]
-                    }
-                } else {
-                    Default::default()
-                }
-            })
+    for local_visible in 0..=run_visible_len {
+        visible_to_markdown[visible_cursor + local_visible] =
+            if run_visible_len == 0 || local_visible < run_visible_len {
+                run_start
+            } else {
+                run_end
+            };
+    }
+    for local_markdown in 0..=raw_len {
+        markdown_to_visible[run_start + local_markdown] =
+            if raw_len == 0 || local_markdown < raw_len {
+                visible_cursor
+            } else {
+                visible_cursor + run_visible_len
+            };
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/markdown/inline/tree.rs"]
+mod tests;

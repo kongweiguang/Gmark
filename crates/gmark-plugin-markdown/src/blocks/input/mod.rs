@@ -274,6 +274,7 @@ impl EntityInputHandler for Block {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<String> {
+        self.heal_expired_ime_reject();
         if self.ime_reject_until_end {
             return None;
         }
@@ -301,7 +302,7 @@ impl EntityInputHandler for Block {
             return text.get(range).map(ToOwned::to_owned);
         }
 
-        if self.code_language_focus_handle.is_focused(_window) {
+        if self.is_code_language_focused(_window) {
             let range = self.code_language_range_from_utf16(&range_utf16);
             actual_range.replace(self.code_language_range_to_utf16(&range));
             return Some(self.code_language_text()[range].to_string());
@@ -319,6 +320,7 @@ impl EntityInputHandler for Block {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
+        self.heal_expired_ime_reject();
         if self.ime_reject_until_end {
             return None;
         }
@@ -350,7 +352,7 @@ impl EntityInputHandler for Block {
             });
         }
 
-        if self.code_language_focus_handle.is_focused(_window) {
+        if self.is_code_language_focused(_window) {
             return Some(UTF16Selection {
                 range: self.code_language_range_to_utf16(&self.code_language_selected_range),
                 reversed: self.code_language_selection_reversed,
@@ -369,7 +371,7 @@ impl EntityInputHandler for Block {
         window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Range<usize>> {
-        if self.ime_reject_until_end {
+        if self.is_ime_reject_active() {
             return None;
         }
         if let Some(owner) = self.ime_composition_owner() {
@@ -393,7 +395,7 @@ impl EntityInputHandler for Block {
             });
         }
 
-        if self.code_language_focus_handle.is_focused(window) {
+        if self.is_code_language_focused(window) {
             return self
                 .code_language_marked_range
                 .as_ref()
@@ -408,6 +410,12 @@ impl EntityInputHandler for Block {
     /// Treats unmark as a visual hint for explicit sessions, and cancels implicit macOS marked-text sessions cleanly.
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.ime_reject_until_end {
+            // An explicit unmark_text with no staged composition indicates the OS
+            // ended or switched the IME session; heal the lock immediately.
+            if self.ime_composition.is_none() || self.heal_expired_ime_reject() {
+                self.reset_ime_lock_fields();
+                cx.notify();
+            }
             return;
         }
         if self.ime_composition.is_some() {
@@ -429,7 +437,7 @@ impl EntityInputHandler for Block {
             }
         }
 
-        if self.code_language_focus_handle.is_focused(window) {
+        if self.is_code_language_focused(window) {
             self.code_language_marked_range = None;
             return;
         }

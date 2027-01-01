@@ -235,15 +235,16 @@ pub struct Block {
     pub math_preview_task: Option<Task<()>>,
     pub mermaid_preview_task: Option<Task<()>>,
     pub mermaid_view_mode: MermaidViewMode,
-    /// Mermaid 预览独立于文档正文滚动，预览与分屏共用位置以保持切换连续性。
-    pub mermaid_preview_scroll_handle: ScrollHandle,
+    /// Mermaid 预览独立于文档正文滚动，预览与分屏共用位置以保持切换连续性（按需惰性分配）。
+    pub(crate) mermaid_preview_scroll_handle: Option<ScrollHandle>,
     /// 预览态没有文本排版边界；块菜单和拖放仍需使用工作台的真实窗口坐标。
     pub mermaid_workbench_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
     pub mermaid_copy_feedback: bool,
     pub mermaid_copy_feedback_task: Option<Task<()>>,
     pub children: Vec<Entity<Block>>,
     pub focus_handle: FocusHandle,
-    pub code_language_focus_handle: FocusHandle,
+    /// 代码块语言输入框焦点句柄（仅在代码块渲染/聚焦时惰性分配）。
+    pub(crate) code_language_focus_handle: Option<FocusHandle>,
     pub code_language_selected_range: Range<usize>,
     pub code_language_selection_reversed: bool,
     pub code_language_marked_range: Option<Range<usize>>,
@@ -253,11 +254,11 @@ pub struct Block {
     pub code_language_drag_state: Option<gmark_ui::text_editing::MultiClickDragState>,
     pub code_language_menu_open: bool,
     pub code_language_menu_selected: usize,
-    /// 代码块水平滚动位置跨切片共享；虚拟列表只限制排版行数，不拆散同一实体的横向视口。
-    pub code_horizontal_scroll_handle: ScrollHandle,
+    /// 代码块水平滚动位置跨切片共享；虚拟列表只限制排版行数，不拆散同一实体的横向视口（按需惰性分配）。
+    pub(crate) code_horizontal_scroll_handle: Option<ScrollHandle>,
     /// Dedicated keyboard focus target for the copy action so activating it
-    /// never steals the code or language editor's input focus semantics.
-    pub code_copy_focus_handle: FocusHandle,
+    /// never steals the code or language editor's input focus semantics (lazily allocated).
+    pub(crate) code_copy_focus_handle: Option<FocusHandle>,
     pub code_copy_feedback: bool,
     pub code_copy_feedback_task: Option<Task<()>>,
     pub selected_range: Range<usize>,
@@ -271,6 +272,10 @@ pub struct Block {
     pub ime_composition: Option<super::input::BlockImeComposition>,
     /// 并发冲突取消后，原平台会话的迟到结果必须丢弃到终态为止。
     pub ime_reject_until_end: bool,
+    /// 记录进入 `ime_reject_until_end` 的时刻，用于在 OS 丢失 `composition_ended` 时超时自愈。
+    pub(super) ime_reject_since: Option<Instant>,
+    /// 所属视图实体 ID，用于按窗格隔离 `QuoteGroupEdgeStore`，避免分屏互相覆盖。
+    pub(crate) quote_edge_owner: Option<EntityId>,
     /// 平台已收到预编辑后，即使结果文本先到，也要等终态再允许宿主卸载输入目标。
     pub ime_awaiting_end: bool,
     /// `true` 表示当前 IME 会话由 `composition_started` 显式开启（Windows IMM 或测试生命周期），
@@ -396,7 +401,7 @@ pub struct Block {
     pub presentation_collapsed: bool,
     pub presentation_fold_key: Option<SharedString>,
     pub presentation_fold_heading: bool,
-    pub fold_focus_handle: FocusHandle,
+    pub(crate) fold_focus_handle: Option<FocusHandle>,
     /// Table width fractions are view state and are deliberately separate
     /// from the editable table model and its undo history.
     /// Effective rendered layout (auto-measured or user-customized).
@@ -501,7 +506,7 @@ pub struct Block {
     quote_reparse_requested: bool,
     pub slash_menu: Option<SlashMenuState>,
     pub slash_menu_dismissed_query: Option<String>,
-    pub slash_menu_scroll_handle: ScrollHandle,
+    pub(crate) slash_menu_scroll_handle: Option<ScrollHandle>,
     pub block_drop_placement: super::BlockDropPlacement,
     pub selection_toolbar_dismissed_range: Option<Range<usize>>,
     pub selection_toolbar_keyboard_active: bool,

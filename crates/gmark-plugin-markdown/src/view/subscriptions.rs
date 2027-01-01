@@ -53,15 +53,47 @@ impl MarkdownView {
         self._find_subscriptions = vec![query_sub, replace_sub, go_to_sub];
     }
 
+    /// 标记共享同步任务需要立刻推进一次 UI 侧投影/事件检查。
+    pub(super) fn wake_shared_sync(&self) {
+        self.shared_sync_needs_poll
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
     pub(super) fn start_shared_sync_poller(&mut self, cx: &mut Context<Self>) {
         let Ok((document_id, mut subscription)) = self.document.subscribe_events() else {
             return;
         };
+        let needs_poll = Arc::clone(&self.shared_sync_needs_poll);
         let task = cx.spawn(async move |weak, cx| {
+            let mut idle_step: usize = 0;
             loop {
+                let sleep_ms = if needs_poll.load(std::sync::atomic::Ordering::Acquire) {
+                    idle_step = 0;
+                    SHARED_SYNC_ACTIVE_POLL_MS
+                } else {
+                    SHARED_SYNC_IDLE_BACKOFF_STEPS_MS
+                        .get(idle_step)
+                        .copied()
+                        .unwrap_or(1000)
+                };
                 cx.background_executor()
-                    .timer(Duration::from_millis(SHARED_SYNC_POLL_MS))
+                    .timer(Duration::from_millis(sleep_ms))
                     .await;
+
+                // 先在后台线程做零分配探测：无事件且无在途投影任务时
+                // 不唤醒 UI 线程（空闲 UI 唤醒降为 0Hz），仅退避等待下一周期。
+                let requested = needs_poll.swap(false, std::sync::atomic::Ordering::AcqRel);
+                let has_pending = match subscription.has_pending() {
+                    Ok(pending) => pending,
+                    Err(gmark_document_runtime::ControllerError::SubscriptionLagged { .. }) => true,
+                    Err(_) => break,
+                };
+                if !requested && !has_pending {
+                    idle_step = idle_step.saturating_add(1);
+                    continue;
+                }
+                idle_step = 0;
+
                 let events = match subscription.poll() {
                     Ok(events) => events,
                     Err(gmark_document_runtime::ControllerError::SubscriptionLagged { .. }) => {
@@ -84,6 +116,7 @@ impl MarkdownView {
                     Err(_) => break,
                 };
                 if events.is_empty() {
+                    let mut keep_polling = false;
                     let alive = weak
                         .update(cx, |this, cx| {
                             this.poll_live_mutation_resync(cx);
@@ -99,10 +132,18 @@ impl MarkdownView {
                             {
                                 this.finish_projection_sync_ui(cx);
                             }
+                            keep_polling = this.projection_runtime.pending_install.is_some()
+                                || this.prepared_projection_revision()
+                                    != Some(this.document.revision())
+                                || this.live_mutation_resync_epoch
+                                    != this.document.mutation_resync_epoch();
                         })
                         .is_ok();
                     if !alive {
                         break;
+                    }
+                    if keep_polling {
+                        needs_poll.store(true, std::sync::atomic::Ordering::Release);
                     }
                     continue;
                 }
@@ -121,6 +162,7 @@ impl MarkdownView {
                 let external_active = external_sequence
                     .is_some_and(|sequence| saved_sequence.is_none_or(|saved| sequence > saved));
                 let saved_completion = saved.map(|(_, revision, identity)| (revision, identity));
+                let mut keep_polling = false;
                 let alive = weak
                     .update(cx, |this, cx| {
                         this.invalidate_layout_cache_for_shared_events(&events, document_id, cx);
@@ -186,10 +228,18 @@ impl MarkdownView {
                                 );
                             }
                         }
+                        keep_polling = this.projection_runtime.pending_install.is_some()
+                            || this.prepared_projection_revision()
+                                != Some(this.document.revision())
+                            || this.live_mutation_resync_epoch
+                                != this.document.mutation_resync_epoch();
                     })
                     .is_ok();
                 if !alive {
                     break;
+                }
+                if keep_polling {
+                    needs_poll.store(true, std::sync::atomic::Ordering::Release);
                 }
             }
         });
@@ -222,6 +272,9 @@ impl Drop for MarkdownView {
         let scope_id = self.item_id.as_uuid().as_u128() as u64;
         self.asset_sync_state
             .shutdown(&self.render_assets, scope_id);
+        if let Some(shared_view_state) = self.shared_view_state.take() {
+            shared_view_state.close_tab(self.tab_state_id);
+        }
         self.find_state.cancel_background_search();
         self.cancel_projection_tasks();
         if !self.document.is_replaced() && self.document.lease_count() <= 1 {

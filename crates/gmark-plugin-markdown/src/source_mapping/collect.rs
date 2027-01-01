@@ -279,13 +279,7 @@ pub fn collect_single_block_source_mappings(
         {
             total_len = push_inline_block_mapping(
                 first_child,
-                first_child
-                    .read(cx)
-                    .record
-                    .title
-                    .markdown_offset_map()
-                    .markdown()
-                    .to_string(),
+                first_child.read(cx).record.title.serialize_markdown(),
                 block
                     .read(cx)
                     .footnote_definition_id()

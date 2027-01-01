@@ -389,6 +389,11 @@ pub(super) fn apply_outcome_to_entity(
                 _ => None,
             };
             entity.update(cx, |block, cx| {
+                // 统一失效同块在途的聚焦态渲染代次，避免异步竞态覆盖调度器结果（BUG-033）。
+                crate::render::latex::invalidate_math_render_target(
+                    ResourceTargetId::new(*block.record.id.as_bytes(), 0),
+                    Some(*preview_key),
+                );
                 let mut changed = false;
                 if block.math_preview_key != Some(*preview_key) {
                     block.math_preview_key = Some(*preview_key);
@@ -586,6 +591,10 @@ pub(super) fn clear_target_state(
             changed
         }),
         AssetTargetSlot::Math { preview_key } => binding.entity.update(cx, |block, cx| {
+            crate::render::latex::invalidate_math_render_target(
+                ResourceTargetId::new(*block.record.id.as_bytes(), 0),
+                Some(*preview_key),
+            );
             let changed = block.math_preview_key == Some(*preview_key)
                 && (block.last_successful_math_render.is_some()
                     || block.math_render_error.is_some());

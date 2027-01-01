@@ -3,12 +3,17 @@
 //! 块级 IME 组合范围钳制、选区恢复与已确认结果发布（复用 gmark_ui::text::ime 编解码与钳制）。
 
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use gpui::Context;
 
 use super::{Block, BlockImeComposition, BlockImeCompositionOwner, BlockImeOriginalSelection};
 use crate::blocks::state::{BlockEvent, UndoCaptureKind};
 use gmark_math_edit::MathEditCommand;
+
+/// Windows IMM 可能在系统切走输入法或丢弃会话时不发送 `composition_ended`；
+/// 拒绝锁超过该窗口后自动自愈，避免块永久拒绝后续键盘与 IME 输入。
+pub(super) const IME_REJECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl Block {
     pub(super) fn sanitize_ime_text(owner: &BlockImeCompositionOwner, text: &str) -> String {
@@ -65,7 +70,53 @@ impl Block {
         })
     }
 
-    /// Cancels stale staging locally; explicit sessions drop later results until `composition_ended`,
+    /// 清除拒绝锁与残留会话标记，确保被 OS 丢弃的组合不会永久阻塞输入。
+    pub(super) fn reset_ime_lock_fields(&mut self) {
+        self.ime_composition = None;
+        self.ime_interaction_rebase = None;
+        self.clear_ime_marked_ranges();
+        self.ime_reject_until_end = false;
+        self.ime_reject_since = None;
+        self.ime_awaiting_end = false;
+        self.ime_explicit_session = false;
+    }
+
+    /// 只读判断拒绝锁是否仍在超时窗口内，供 `has_ime_composition` 与 `marked_text_range` 使用。
+    pub(super) fn is_ime_reject_active(&self) -> bool {
+        self.ime_reject_until_end
+            && self
+                .ime_reject_since
+                .is_some_and(|since| since.elapsed() < IME_REJECT_TIMEOUT)
+    }
+
+    /// 检查当前 `ime_reject_until_end` 是否已超时或缺少时间戳；若已失效则立即自愈并返回 `true`。
+    pub(super) fn heal_expired_ime_reject(&mut self) -> bool {
+        if !self.ime_reject_until_end {
+            return false;
+        }
+        let expired = self
+            .ime_reject_since
+            .is_none_or(|since| since.elapsed() >= IME_REJECT_TIMEOUT);
+        if expired {
+            self.reset_ime_lock_fields();
+            return true;
+        }
+        false
+    }
+
+    /// 供外部在显式退出编辑态、失焦或切换 IME 时清除陈旧拒绝锁，避免块永久无响应。
+    pub fn clear_stale_ime_lock(&mut self, cx: &mut Context<Self>) {
+        if self.ime_reject_until_end || self.ime_awaiting_end || self.ime_composition.is_some() {
+            if let Some(composition) = self.ime_composition.take() {
+                self.restore_ime_selection(&composition);
+            }
+            self.reset_ime_lock_fields();
+            cx.notify();
+        }
+    }
+
+    /// Cancels stale staging locally; explicit sessions drop later results until `composition_ended`
+    /// (with blur/timeout self-healing so dropped native sessions never permanently lock the block),
     /// whereas implicit sessions reset immediately so marked-text-only platforms never deadlock.
     pub(super) fn reject_stale_ime_composition(&mut self) {
         if let Some(composition) = self.ime_composition.take() {
@@ -74,9 +125,11 @@ impl Block {
         self.clear_ime_marked_ranges();
         if self.ime_explicit_session || cfg!(target_os = "windows") {
             self.ime_reject_until_end = true;
+            self.ime_reject_since = Some(Instant::now());
             self.ime_awaiting_end = true;
         } else {
             self.ime_reject_until_end = false;
+            self.ime_reject_since = None;
             self.ime_awaiting_end = false;
         }
     }
@@ -94,9 +147,10 @@ impl Block {
                 self.sync_collapsed_caret_affinity();
             }
             BlockImeCompositionOwner::CodeLanguage => {
-                let len = self.code_language_text().len();
-                self.code_language_selected_range =
-                    selection.range.start.min(len)..selection.range.end.min(len);
+                let text = self.code_language_text().to_owned();
+                let len = text.len();
+                let range = Self::clamp_ime_range(&text, selection.range.clone());
+                self.code_language_selected_range = range.start.min(len)..range.end.min(len);
                 self.code_language_selection_reversed = selection.reversed;
             }
             BlockImeCompositionOwner::MathSource => {

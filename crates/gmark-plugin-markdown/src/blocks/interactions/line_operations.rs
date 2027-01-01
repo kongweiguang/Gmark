@@ -10,7 +10,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.code_language_focus_handle.is_focused(window) {
+        if self.is_code_language_focused(window) {
             cx.stop_propagation();
             return true;
         }

@@ -24,13 +24,13 @@ impl Block {
             math_preview_task: None,
             mermaid_preview_task: None,
             mermaid_view_mode: MermaidViewMode::default(),
-            mermaid_preview_scroll_handle: ScrollHandle::new(),
+            mermaid_preview_scroll_handle: None,
             mermaid_workbench_bounds: Arc::new(Mutex::new(None)),
             mermaid_copy_feedback: false,
             mermaid_copy_feedback_task: None,
             children: Vec::new(),
             focus_handle: cx.focus_handle(),
-            code_language_focus_handle: cx.focus_handle(),
+            code_language_focus_handle: None,
             code_language_selected_range: 0..0,
             code_language_selection_reversed: false,
             code_language_marked_range: None,
@@ -40,8 +40,8 @@ impl Block {
             code_language_drag_state: None,
             code_language_menu_open: false,
             code_language_menu_selected: 0,
-            code_horizontal_scroll_handle: ScrollHandle::new(),
-            code_copy_focus_handle: cx.focus_handle(),
+            code_horizontal_scroll_handle: None,
+            code_copy_focus_handle: None,
             code_copy_feedback: false,
             code_copy_feedback_task: None,
             selected_range: 0..0,
@@ -54,6 +54,8 @@ impl Block {
             ime_awaiting_end: false,
             ime_explicit_session: false,
             ime_reject_until_end: false,
+            ime_reject_since: None,
+            quote_edge_owner: None,
             ime_input_command_pending: 0,
             ime_unmanaged_input_commands: std::collections::VecDeque::new(),
             ime_interaction_rebase: None,
@@ -130,7 +132,7 @@ impl Block {
             presentation_collapsed: false,
             presentation_fold_key: None,
             presentation_fold_heading: false,
-            fold_focus_handle: cx.focus_handle(),
+            fold_focus_handle: None,
             table_column_layout: None,
             user_table_column_layout: None,
             table_preferred_widths_cache:
@@ -192,7 +194,7 @@ impl Block {
             quote_reparse_requested: false,
             slash_menu: None,
             slash_menu_dismissed_query: None,
-            slash_menu_scroll_handle: ScrollHandle::new(),
+            slash_menu_scroll_handle: None,
             block_drop_placement: super::super::BlockDropPlacement::Before,
             selection_toolbar_dismissed_range: None,
             selection_toolbar_keyboard_active: false,
@@ -214,6 +216,10 @@ impl Block {
             crate::blocks::render::MathToolbarTabStore::remove_block(block_id, cx);
             crate::blocks::slash_command::BlockActionMenuStore::remove_block(block_id, cx);
             crate::blocks::render::CalloutVariantPickerStore::remove_block(block_id, cx);
+            crate::blocks::render::CodeBlockWrapStore::remove_block(block_id, cx);
+            crate::blocks::render::quote_edges::FrontmatterCollapseStore::remove_block(
+                block_id, cx,
+            );
         })
         .detach();
         block

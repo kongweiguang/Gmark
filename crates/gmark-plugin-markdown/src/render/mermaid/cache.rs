@@ -2,14 +2,13 @@
 
 //! Mermaid 渲染缓存键、目录解析、宽度量化与统一阅读比例缩放计算。
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
-use anyhow::{Context as _, bail};
+use anyhow::Context as _;
 
+use super::super::{StableHasher, bounded_temp_cache_dir};
 use super::MermaidSvgSize;
 use super::svg::{
     make_mermaid_display_background_transparent, mermaid_svg_display_size, rewrite_svg_root_tag,
@@ -23,31 +22,31 @@ const MERMAID_FIT_MARGIN_RATIO: f32 = 0.96;
 const MERMAID_WIDTH_QUANTIZE_STEP: f32 = 16.0;
 
 pub(super) const MERMAID_RENDER_CACHE_VERSION: u8 = 13;
+pub(super) const MERMAID_DISK_MAX_FILES: usize = 256;
+pub(super) const MERMAID_DISK_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
-static PROCESS_MERMAID_CACHE: OnceLock<Result<tempfile::TempDir, String>> = OnceLock::new();
-
-/// Stable cache key for Mermaid content.
+/// Deterministic content-addressed cache key for Mermaid source.
 pub fn mermaid_cache_key(source: &str) -> String {
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = StableHasher::new();
     source.hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+    hasher.finish_hex()
 }
 
 pub(super) fn mermaid_themed_cache_key<T: Hash>(source: &str, theme_identity: T) -> String {
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = StableHasher::new();
     MERMAID_RENDER_CACHE_VERSION.hash(&mut hasher);
     mermaid_cache_key(source).hash(&mut hasher);
     theme_identity.hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+    hasher.finish_hex()
 }
 
-/// Stable cache key for editor display SVG content and scale.
+/// Deterministic cache key for editor display SVG content, theme, and scale.
 pub fn mermaid_display_cache_key<T: Hash>(source: &str, scale: f32, theme_identity: T) -> String {
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = StableHasher::new();
     mermaid_themed_cache_key(source, theme_identity).hash(&mut hasher);
     // 缩放比例量化到 0.01 精度，避免浮点尾差导致重复生成 display 缓存文件。
     ((scale.max(0.01) * 100.0).round() as u32).hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+    hasher.finish_hex()
 }
 
 /// 将可用宽度按固定步长量化，避免窗口平滑拖拽时逐像素重算并写满临时 display 缓存。
@@ -141,16 +140,7 @@ pub(super) fn mermaid_cache_dir() -> anyhow::Result<PathBuf> {
 }
 
 pub(super) fn process_mermaid_cache_dir() -> anyhow::Result<PathBuf> {
-    let cache = PROCESS_MERMAID_CACHE.get_or_init(|| {
-        tempfile::Builder::new()
-            .prefix("gmark-mermaid-")
-            .tempdir()
-            .map_err(|error| error.to_string())
-    });
-    match cache {
-        Ok(directory) => Ok(directory.path().to_path_buf()),
-        Err(error) => bail!("failed to create process Mermaid SVG cache: {error}"),
-    }
+    bounded_temp_cache_dir("mermaid")
 }
 
 pub(super) fn mermaid_cache_file_path_in(

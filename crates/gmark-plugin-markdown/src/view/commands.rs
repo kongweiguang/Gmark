@@ -69,9 +69,20 @@ impl MarkdownView {
                 }
                 match self.document.undo() {
                     Ok(true) => {
+                        let target_revision = self.document.revision();
                         let restored_selection = self.document.selection();
+                        self.wake_shared_sync();
                         let _ = self.sync_from_shared_document(cx);
-                        self.restore_focus_after_history_change(restored_selection, window, cx);
+                        if self.prepared_projection_revision() == Some(target_revision)
+                            && self.projection_runtime.pending_install.is_none()
+                        {
+                            self.pending_history_restore = None;
+                            self.restore_focus_after_history_change(restored_selection, window, cx);
+                        } else {
+                            // 大文档投影异步安装期间挂起焦点恢复，避免在旧树上定位错误块（BUG-031）。
+                            self.pending_history_restore =
+                                Some((target_revision, restored_selection));
+                        }
                         self.emit_dirty_changed(window, cx);
                         CommandDispatchResult::Handled
                     }
@@ -97,9 +108,20 @@ impl MarkdownView {
                 }
                 match self.document.redo() {
                     Ok(true) => {
+                        let target_revision = self.document.revision();
                         let restored_selection = self.document.selection();
+                        self.wake_shared_sync();
                         let _ = self.sync_from_shared_document(cx);
-                        self.restore_focus_after_history_change(restored_selection, window, cx);
+                        if self.prepared_projection_revision() == Some(target_revision)
+                            && self.projection_runtime.pending_install.is_none()
+                        {
+                            self.pending_history_restore = None;
+                            self.restore_focus_after_history_change(restored_selection, window, cx);
+                        } else {
+                            // 大文档投影异步安装期间挂起焦点恢复，避免在旧树上定位错误块（BUG-031）。
+                            self.pending_history_restore =
+                                Some((target_revision, restored_selection));
+                        }
                         self.emit_dirty_changed(window, cx);
                         CommandDispatchResult::Handled
                     }

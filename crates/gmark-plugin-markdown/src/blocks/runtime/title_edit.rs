@@ -326,6 +326,11 @@ impl Block {
         if self.kind().is_separator() && !self.uses_raw_text_editing() {
             return;
         }
+        // Guard against stale or misaligned UTF-8 ranges (e.g. from IME or
+        // multibyte footnote IDs) before any slice or `replace_range`.
+        if self.display_text().get(visible_range.clone()).is_none() {
+            return;
+        }
 
         let inserted_attributes = self.replacement_attributes_for_visible_range(&visible_range);
 
@@ -380,6 +385,9 @@ impl Block {
 
         if self.kind() == BlockKind::Paragraph && !self.uses_raw_text_editing() {
             let mut literal = self.display_text().to_owned();
+            if literal.get(visible_range.clone()).is_none() {
+                return;
+            }
             literal.replace_range(visible_range.clone(), new_text);
             if BlockKind::parse_code_fence_opening(&literal).is_some() {
                 // 段首围栏在输入语言首字母时不能进入行内代码投影；否则 ```j
@@ -423,7 +431,10 @@ impl Block {
         }
 
         let base_visible_len = base_title.visible_text().len();
-        let replaced_text = self.display_text()[visible_range.clone()].to_string();
+        let Some(replaced_slice) = self.display_text().get(visible_range.clone()) else {
+            return;
+        };
+        let replaced_text = replaced_slice.to_string();
         let result = if self.uses_raw_text_editing() {
             base_title.replace_visible_range_raw(
                 clean_range.clone(),
@@ -473,9 +484,10 @@ impl Block {
 
         let inserted_end = clean_range.start + new_text.len();
         let caret_before_existing_closer = caret_may_have_closed_span
-            && base_title.visible_text()[clean_range.end..]
-                .chars()
-                .next()
+            && base_title
+                .visible_text()
+                .get(clean_range.end..)
+                .and_then(|tail| tail.chars().next())
                 .is_some_and(|next| {
                     result.map_offset(inserted_end)
                         == result.map_offset(inserted_end + next.len_utf8())

@@ -364,4 +364,61 @@ impl Block {
         }
         start..end.max(start)
     }
+
+    /// 记录所属视图实体 ID，确保 `QuoteGroupEdgeStore` 按窗格隔离读取。
+    pub(crate) fn set_quote_edge_owner(&mut self, owner: EntityId) {
+        self.quote_edge_owner = Some(owner);
+    }
+
+    /// 判断代码块语言输入框是否持有焦点；未分配句柄时直接返回 `false`。
+    pub(crate) fn is_code_language_focused(&self, window: &Window) -> bool {
+        self.code_language_focus_handle
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window))
+    }
+
+    /// 按需分配代码块语言输入框焦点句柄，避免普通段落/列表实体承担额外分配开销。
+    pub(crate) fn ensure_code_language_focus_handle(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> FocusHandle {
+        self.code_language_focus_handle
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// 按需分配代码块复制按钮焦点句柄。
+    pub(crate) fn ensure_code_copy_focus_handle(&mut self, cx: &mut Context<Self>) -> FocusHandle {
+        self.code_copy_focus_handle
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// 按需分配代码块水平滚动句柄。
+    pub(crate) fn ensure_code_horizontal_scroll_handle(&mut self) -> ScrollHandle {
+        self.code_horizontal_scroll_handle
+            .get_or_insert_with(ScrollHandle::new)
+            .clone()
+    }
+
+    /// 按需分配 Mermaid 预览滚动句柄。
+    pub(crate) fn ensure_mermaid_preview_scroll_handle(&mut self) -> ScrollHandle {
+        self.mermaid_preview_scroll_handle
+            .get_or_insert_with(ScrollHandle::new)
+            .clone()
+    }
+
+    /// 按需分配标题折叠按钮焦点句柄。
+    pub(crate) fn ensure_fold_focus_handle(&mut self, cx: &mut Context<Self>) -> FocusHandle {
+        self.fold_focus_handle
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// 按需分配 Slash 菜单滚动句柄。
+    pub(crate) fn ensure_slash_menu_scroll_handle(&mut self) -> ScrollHandle {
+        self.slash_menu_scroll_handle
+            .get_or_insert_with(ScrollHandle::new)
+            .clone()
+    }
 }

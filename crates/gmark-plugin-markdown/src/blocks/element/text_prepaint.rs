@@ -20,21 +20,9 @@ pub(super) fn prepaint_block_text(
     let full_text = input.display_text_with_ime();
     let line_slice = element.line_slice.clone();
     let owner = super::BlockImeCompositionOwner::BlockText;
-    // 切片字节区间基于干净正文；IME 候选文本长度不同，必须先把切片边界映射到候选可见坐标，
-    // 否则组合输入落在切片尾部时会被截断或误判为不在光标切片。
-    let visible_slice_range = line_slice
-        .as_ref()
-        .map(|slice| input.ime_visible_range(&owner, slice.byte_range.clone()));
-    let window_text: SharedString = if let Some(visible_range) = &visible_slice_range {
-        SharedString::from(
-            full_text
-                .get(visible_range.clone())
-                .unwrap_or_default()
-                .to_owned(),
-        )
-    } else {
-        full_text.clone()
-    };
+    // 与 request_layout 共用 ime_visible_slice，确保 IME 组合期间切片窗口坐标完全一致。
+    let (visible_slice_range, window_text) =
+        super::ime_visible_slice(input, &full_text, line_slice.as_ref());
     let window_start = visible_slice_range
         .as_ref()
         .map(|range| range.start)
@@ -134,19 +122,13 @@ pub(super) fn prepaint_block_text(
             .iter()
             .filter(|line| line.number_visible)
             .map(|line| {
-                let label = (line_offset + line.index + 1).to_string();
-                let shaped = window.text_system().shape_line(
-                    SharedString::from(label.clone()),
+                let line_number = line_offset + line.index + 1;
+                let shaped = super::text_layout_cache::shape_line_number_cached(
+                    line_number,
+                    style.font(),
                     font_size,
-                    &[TextRun {
-                        len: label.len(),
-                        font: style.font(),
-                        color: run_color,
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    }],
-                    None,
+                    run_color,
+                    window,
                 );
                 (line.top, shaped)
             })

@@ -51,418 +51,316 @@ impl MathToolbarTabStore {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PaletteCommand {
+    Fraction,
+    SquareRoot,
+    NthRoot,
+    Superscript,
+    Subscript,
+    Delimiter(MathDelimiterPair),
+    OperatorWithLimits(&'static str),
+    TextMode,
+    Text(&'static str),
+    Matrix { rows: usize, columns: usize },
+    Cases { rows: usize },
+    Aligned { rows: usize, columns: usize },
+}
+
+impl PaletteCommand {
+    fn to_edit_command(self) -> MathEditCommand {
+        match self {
+            Self::Fraction => MathEditCommand::InsertFraction,
+            Self::SquareRoot => MathEditCommand::InsertSquareRoot,
+            Self::NthRoot => MathEditCommand::InsertNthRoot,
+            Self::Superscript => MathEditCommand::InsertSuperscript,
+            Self::Subscript => MathEditCommand::InsertSubscript,
+            Self::Delimiter(pair) => MathEditCommand::InsertDelimiter(pair),
+            Self::OperatorWithLimits(name) => {
+                MathEditCommand::InsertOperatorWithLimits(name.into())
+            }
+            Self::TextMode => MathEditCommand::InsertTextMode,
+            Self::Text(text) => MathEditCommand::InsertText(text.into()),
+            Self::Matrix { rows, columns } => MathEditCommand::InsertMatrix { rows, columns },
+            Self::Cases { rows } => MathEditCommand::InsertCases { rows },
+            Self::Aligned { rows, columns } => MathEditCommand::InsertAligned { rows, columns },
+        }
+    }
+}
+
 struct PaletteEntry {
     key: &'static str,
     glyph: &'static str,
-    command: MathEditCommand,
+    command: PaletteCommand,
     latex_template: &'static str,
 }
 
-fn palette_items(tab: MathToolbarTab) -> Vec<PaletteEntry> {
-    let item = |key, glyph, command, latex_template| PaletteEntry {
+const fn item(
+    key: &'static str,
+    glyph: &'static str,
+    command: PaletteCommand,
+    latex_template: &'static str,
+) -> PaletteEntry {
+    PaletteEntry {
         key,
         glyph,
         command,
         latex_template,
-    };
+    }
+}
+
+const COMMON_PALETTE: &[PaletteEntry] = &[
+    item("fraction", "x/y", PaletteCommand::Fraction, r"\frac{}{}"),
+    item("sqrt", "√", PaletteCommand::SquareRoot, r"\sqrt{}"),
+    item("nth_root", "ⁿ√", PaletteCommand::NthRoot, r"\sqrt[]{}"),
+    item("superscript", "x²", PaletteCommand::Superscript, "^{}"),
+    item("subscript", "x₂", PaletteCommand::Subscript, "_{}"),
+    item(
+        "paren",
+        "()",
+        PaletteCommand::Delimiter(MathDelimiterPair::Parentheses),
+        r"\left( {} \right)",
+    ),
+    item(
+        "bracket",
+        "[]",
+        PaletteCommand::Delimiter(MathDelimiterPair::Brackets),
+        r"\left[ {} \right]",
+    ),
+    item(
+        "brace",
+        "{}",
+        PaletteCommand::Delimiter(MathDelimiterPair::Braces),
+        r"\left\{ {} \right\}",
+    ),
+    item(
+        "abs",
+        "|x|",
+        PaletteCommand::Delimiter(MathDelimiterPair::AbsoluteValue),
+        r"\left| {} \right|",
+    ),
+    item(
+        "norm",
+        "‖x‖",
+        PaletteCommand::Delimiter(MathDelimiterPair::Norm),
+        r"\left\| {} \right\|",
+    ),
+    item(
+        "integral",
+        "∫",
+        PaletteCommand::OperatorWithLimits("int"),
+        r"\int_{}^{} ",
+    ),
+    item(
+        "sum",
+        "∑",
+        PaletteCommand::OperatorWithLimits("sum"),
+        r"\sum_{}^{} ",
+    ),
+    item(
+        "product",
+        "∏",
+        PaletteCommand::OperatorWithLimits("prod"),
+        r"\prod_{}^{} ",
+    ),
+    item("limit", "lim", PaletteCommand::Text(r"\lim_{}"), r"\lim_{}"),
+    item("text_mode", "T", PaletteCommand::TextMode, r"\text{}"),
+    item(
+        "overline",
+        "x̄",
+        PaletteCommand::Text(r"\overline{}"),
+        r"\overline{}",
+    ),
+];
+
+const GREEK_PALETTE: &[PaletteEntry] = &[
+    item("alpha", "α", PaletteCommand::Text(r"\alpha"), r"\alpha "),
+    item("beta", "β", PaletteCommand::Text(r"\beta"), r"\beta "),
+    item("gamma", "γ", PaletteCommand::Text(r"\gamma"), r"\gamma "),
+    item("delta", "δ", PaletteCommand::Text(r"\delta"), r"\delta "),
+    item(
+        "epsilon",
+        "ε",
+        PaletteCommand::Text(r"\epsilon"),
+        r"\epsilon ",
+    ),
+    item("theta", "θ", PaletteCommand::Text(r"\theta"), r"\theta "),
+    item("lambda", "λ", PaletteCommand::Text(r"\lambda"), r"\lambda "),
+    item("mu", "μ", PaletteCommand::Text(r"\mu"), r"\mu "),
+    item("pi", "π", PaletteCommand::Text(r"\pi"), r"\pi "),
+    item("rho", "ρ", PaletteCommand::Text(r"\rho"), r"\rho "),
+    item("sigma", "σ", PaletteCommand::Text(r"\sigma"), r"\sigma "),
+    item("phi", "φ", PaletteCommand::Text(r"\phi"), r"\phi "),
+    item("omega", "ω", PaletteCommand::Text(r"\omega"), r"\omega "),
+    item(
+        "uppercase_delta",
+        "Δ",
+        PaletteCommand::Text(r"\Delta"),
+        r"\Delta ",
+    ),
+    item(
+        "uppercase_sigma",
+        "Σ",
+        PaletteCommand::Text(r"\Sigma"),
+        r"\Sigma ",
+    ),
+    item(
+        "uppercase_omega",
+        "Ω",
+        PaletteCommand::Text(r"\Omega"),
+        r"\Omega ",
+    ),
+];
+
+const RELATIONS_PALETTE: &[PaletteEntry] = &[
+    item("less_or_equal", "≤", PaletteCommand::Text(r"\le"), r"\le "),
+    item(
+        "greater_or_equal",
+        "≥",
+        PaletteCommand::Text(r"\ge"),
+        r"\ge ",
+    ),
+    item("not_equal", "≠", PaletteCommand::Text(r"\ne"), r"\ne "),
+    item(
+        "approximately",
+        "≈",
+        PaletteCommand::Text(r"\approx"),
+        r"\approx ",
+    ),
+    item("equiv", "≡", PaletteCommand::Text(r"\equiv"), r"\equiv "),
+    item("plus_minus", "±", PaletteCommand::Text(r"\pm"), r"\pm "),
+    item("times", "×", PaletteCommand::Text(r"\times"), r"\times "),
+    item("divide", "÷", PaletteCommand::Text(r"\div"), r"\div "),
+    item("dot", "·", PaletteCommand::Text(r"\cdot"), r"\cdot "),
+    item("right_arrow", "→", PaletteCommand::Text(r"\to"), r"\to "),
+    item(
+        "implies",
+        "⇒",
+        PaletteCommand::Text(r"\Rightarrow"),
+        r"\Rightarrow ",
+    ),
+    item(
+        "iff",
+        "⇔",
+        PaletteCommand::Text(r"\Leftrightarrow"),
+        r"\Leftrightarrow ",
+    ),
+    item("infinity", "∞", PaletteCommand::Text(r"\infty"), r"\infty "),
+    item(
+        "partial",
+        "∂",
+        PaletteCommand::Text(r"\partial"),
+        r"\partial ",
+    ),
+    item("nabla", "∇", PaletteCommand::Text(r"\nabla"), r"\nabla "),
+    item("member", "∈", PaletteCommand::Text(r"\in"), r"\in "),
+];
+
+const MATRIX_PALETTE: &[PaletteEntry] = &[
+    item(
+        "matrix",
+        "2×2",
+        PaletteCommand::Matrix {
+            rows: 2,
+            columns: 2,
+        },
+        r"\begin{pmatrix} {} & \\ & \end{pmatrix}",
+    ),
+    item(
+        "matrix_3x3",
+        "3×3",
+        PaletteCommand::Matrix {
+            rows: 3,
+            columns: 3,
+        },
+        r"\begin{pmatrix} {} & & \\ & & \\ & & \end{pmatrix}",
+    ),
+    item(
+        "bmatrix",
+        "[M]",
+        PaletteCommand::Text(r"\begin{bmatrix} a & b \\ c & d \end{bmatrix}"),
+        r"\begin{bmatrix} {} & \\ & \end{bmatrix}",
+    ),
+    item(
+        "vmatrix",
+        "|M|",
+        PaletteCommand::Text(r"\begin{vmatrix} a & b \\ c & d \end{vmatrix}"),
+        r"\begin{vmatrix} {} & \\ & \end{vmatrix}",
+    ),
+    item(
+        "cases",
+        "{⋮",
+        PaletteCommand::Cases { rows: 2 },
+        r"\begin{cases} {} \\ \end{cases}",
+    ),
+    item(
+        "aligned",
+        "=⋮",
+        PaletteCommand::Aligned {
+            rows: 2,
+            columns: 2,
+        },
+        r"\begin{aligned} {} &= \\ &= \end{aligned}",
+    ),
+    item(
+        "col_vec",
+        "⋮",
+        PaletteCommand::Matrix {
+            rows: 2,
+            columns: 1,
+        },
+        r"\begin{pmatrix} {} \\ \end{pmatrix}",
+    ),
+    item(
+        "row_vec",
+        "⋯",
+        PaletteCommand::Matrix {
+            rows: 1,
+            columns: 2,
+        },
+        r"\begin{pmatrix} {} & \end{pmatrix}",
+    ),
+    item(
+        "angle",
+        "⟨⟩",
+        PaletteCommand::Delimiter(MathDelimiterPair::Angle),
+        r"\langle {} \rangle",
+    ),
+    item(
+        "floor",
+        "⌊⌋",
+        PaletteCommand::Delimiter(MathDelimiterPair::Floor),
+        r"\lfloor {} \rfloor",
+    ),
+    item(
+        "ceil",
+        "⌈⌉",
+        PaletteCommand::Delimiter(MathDelimiterPair::Ceil),
+        r"\lceil {} \rceil",
+    ),
+    item("vec", "v⃗", PaletteCommand::Text(r"\vec{}"), r"\vec{}"),
+    item("hat", "x̂", PaletteCommand::Text(r"\hat{}"), r"\hat{}"),
+    item(
+        "mathbb_r",
+        "ℝ",
+        PaletteCommand::Text(r"\mathbb{R}"),
+        r"\mathbb{R}",
+    ),
+    item(
+        "binom",
+        "Cⁿₖ",
+        PaletteCommand::Text(r"\binom{}{}"),
+        r"\binom{}{}",
+    ),
+    item("quad", "␣", PaletteCommand::Text(r"\quad "), r"\quad "),
+];
+
+fn palette_items(tab: MathToolbarTab) -> &'static [PaletteEntry] {
     match tab {
-        MathToolbarTab::Common => vec![
-            item(
-                "fraction",
-                "x/y",
-                MathEditCommand::InsertFraction,
-                r"\frac{}{}",
-            ),
-            item("sqrt", "√", MathEditCommand::InsertSquareRoot, r"\sqrt{}"),
-            item(
-                "nth_root",
-                "ⁿ√",
-                MathEditCommand::InsertNthRoot,
-                r"\sqrt[]{}",
-            ),
-            item(
-                "superscript",
-                "x²",
-                MathEditCommand::InsertSuperscript,
-                "^{}",
-            ),
-            item("subscript", "x₂", MathEditCommand::InsertSubscript, "_{}"),
-            item(
-                "paren",
-                "()",
-                MathEditCommand::InsertDelimiter(MathDelimiterPair::Parentheses),
-                r"\left( {} \right)",
-            ),
-            item(
-                "bracket",
-                "[]",
-                MathEditCommand::InsertDelimiter(MathDelimiterPair::Brackets),
-                r"\left[ {} \right]",
-            ),
-            item(
-                "brace",
-                "{}",
-                MathEditCommand::InsertDelimiter(MathDelimiterPair::Braces),
-                r"\left\{ {} \right\}",
-            ),
-            item(
-                "abs",
-                "|x|",
-                MathEditCommand::InsertDelimiter(MathDelimiterPair::AbsoluteValue),
-                r"\left| {} \right|",
-            ),
-            item(
-                "norm",
-                "‖x‖",
-                MathEditCommand::InsertDelimiter(MathDelimiterPair::Norm),
-                r"\left\| {} \right\|",
-            ),
-            item(
-                "integral",
-                "∫",
-                MathEditCommand::InsertOperatorWithLimits("int".into()),
-                r"\int_{}^{} ",
-            ),
-            item(
-                "sum",
-                "∑",
-                MathEditCommand::InsertOperatorWithLimits("sum".into()),
-                r"\sum_{}^{} ",
-            ),
-            item(
-                "product",
-                "∏",
-                MathEditCommand::InsertOperatorWithLimits("prod".into()),
-                r"\prod_{}^{} ",
-            ),
-            item(
-                "limit",
-                "lim",
-                MathEditCommand::InsertText(r"\lim_{}".into()),
-                r"\lim_{}",
-            ),
-            item(
-                "text_mode",
-                "T",
-                MathEditCommand::InsertTextMode,
-                r"\text{}",
-            ),
-            item(
-                "overline",
-                "x̄",
-                MathEditCommand::InsertText(r"\overline{}".into()),
-                r"\overline{}",
-            ),
-        ],
-        MathToolbarTab::Greek => vec![
-            item(
-                "alpha",
-                "α",
-                MathEditCommand::InsertText(r"\alpha".into()),
-                r"\alpha ",
-            ),
-            item(
-                "beta",
-                "β",
-                MathEditCommand::InsertText(r"\beta".into()),
-                r"\beta ",
-            ),
-            item(
-                "gamma",
-                "γ",
-                MathEditCommand::InsertText(r"\gamma".into()),
-                r"\gamma ",
-            ),
-            item(
-                "delta",
-                "δ",
-                MathEditCommand::InsertText(r"\delta".into()),
-                r"\delta ",
-            ),
-            item(
-                "epsilon",
-                "ε",
-                MathEditCommand::InsertText(r"\epsilon".into()),
-                r"\epsilon ",
-            ),
-            item(
-                "theta",
-                "θ",
-                MathEditCommand::InsertText(r"\theta".into()),
-                r"\theta ",
-            ),
-            item(
-                "lambda",
-                "λ",
-                MathEditCommand::InsertText(r"\lambda".into()),
-                r"\lambda ",
-            ),
-            item(
-                "mu",
-                "μ",
-                MathEditCommand::InsertText(r"\mu".into()),
-                r"\mu ",
-            ),
-            item(
-                "pi",
-                "π",
-                MathEditCommand::InsertText(r"\pi".into()),
-                r"\pi ",
-            ),
-            item(
-                "rho",
-                "ρ",
-                MathEditCommand::InsertText(r"\rho".into()),
-                r"\rho ",
-            ),
-            item(
-                "sigma",
-                "σ",
-                MathEditCommand::InsertText(r"\sigma".into()),
-                r"\sigma ",
-            ),
-            item(
-                "phi",
-                "φ",
-                MathEditCommand::InsertText(r"\phi".into()),
-                r"\phi ",
-            ),
-            item(
-                "omega",
-                "ω",
-                MathEditCommand::InsertText(r"\omega".into()),
-                r"\omega ",
-            ),
-            item(
-                "uppercase_delta",
-                "Δ",
-                MathEditCommand::InsertText(r"\Delta".into()),
-                r"\Delta ",
-            ),
-            item(
-                "uppercase_sigma",
-                "Σ",
-                MathEditCommand::InsertText(r"\Sigma".into()),
-                r"\Sigma ",
-            ),
-            item(
-                "uppercase_omega",
-                "Ω",
-                MathEditCommand::InsertText(r"\Omega".into()),
-                r"\Omega ",
-            ),
-        ],
-        MathToolbarTab::Relations => vec![
-            item(
-                "less_or_equal",
-                "≤",
-                MathEditCommand::InsertText(r"\le".into()),
-                r"\le ",
-            ),
-            item(
-                "greater_or_equal",
-                "≥",
-                MathEditCommand::InsertText(r"\ge".into()),
-                r"\ge ",
-            ),
-            item(
-                "not_equal",
-                "≠",
-                MathEditCommand::InsertText(r"\ne".into()),
-                r"\ne ",
-            ),
-            item(
-                "approximately",
-                "≈",
-                MathEditCommand::InsertText(r"\approx".into()),
-                r"\approx ",
-            ),
-            item(
-                "equiv",
-                "≡",
-                MathEditCommand::InsertText(r"\equiv".into()),
-                r"\equiv ",
-            ),
-            item(
-                "plus_minus",
-                "±",
-                MathEditCommand::InsertText(r"\pm".into()),
-                r"\pm ",
-            ),
-            item(
-                "times",
-                "×",
-                MathEditCommand::InsertText(r"\times".into()),
-                r"\times ",
-            ),
-            item(
-                "divide",
-                "÷",
-                MathEditCommand::InsertText(r"\div".into()),
-                r"\div ",
-            ),
-            item(
-                "dot",
-                "·",
-                MathEditCommand::InsertText(r"\cdot".into()),
-                r"\cdot ",
-            ),
-            item(
-                "right_arrow",
-                "→",
-                MathEditCommand::InsertText(r"\to".into()),
-                r"\to ",
-            ),
-            item(
-                "implies",
-                "⇒",
-                MathEditCommand::InsertText(r"\Rightarrow".into()),
-                r"\Rightarrow ",
-            ),
-            item(
-                "iff",
-                "⇔",
-                MathEditCommand::InsertText(r"\Leftrightarrow".into()),
-                r"\Leftrightarrow ",
-            ),
-            item(
-                "infinity",
-                "∞",
-                MathEditCommand::InsertText(r"\infty".into()),
-                r"\infty ",
-            ),
-            item(
-                "partial",
-                "∂",
-                MathEditCommand::InsertText(r"\partial".into()),
-                r"\partial ",
-            ),
-            item(
-                "nabla",
-                "∇",
-                MathEditCommand::InsertText(r"\nabla".into()),
-                r"\nabla ",
-            ),
-            item(
-                "member",
-                "∈",
-                MathEditCommand::InsertText(r"\in".into()),
-                r"\in ",
-            ),
-        ],
-        MathToolbarTab::Matrix => vec![
-            item(
-                "matrix",
-                "2×2",
-                MathEditCommand::InsertMatrix {
-                    rows: 2,
-                    columns: 2,
-                },
-                r"\begin{pmatrix} {} & \\ & \end{pmatrix}",
-            ),
-            item(
-                "matrix_3x3",
-                "3×3",
-                MathEditCommand::InsertMatrix {
-                    rows: 3,
-                    columns: 3,
-                },
-                r"\begin{pmatrix} {} & & \\ & & \\ & & \end{pmatrix}",
-            ),
-            item(
-                "bmatrix",
-                "[M]",
-                MathEditCommand::InsertText(r"\begin{bmatrix} a & b \\ c & d \end{bmatrix}".into()),
-                r"\begin{bmatrix} {} & \\ & \end{bmatrix}",
-            ),
-            item(
-                "vmatrix",
-                "|M|",
-                MathEditCommand::InsertText(r"\begin{vmatrix} a & b \\ c & d \end{vmatrix}".into()),
-                r"\begin{vmatrix} {} & \\ & \end{vmatrix}",
-            ),
-            item(
-                "cases",
-                "{⋮",
-                MathEditCommand::InsertCases { rows: 2 },
-                r"\begin{cases} {} \\ \end{cases}",
-            ),
-            item(
-                "aligned",
-                "=⋮",
-                MathEditCommand::InsertAligned {
-                    rows: 2,
-                    columns: 2,
-                },
-                r"\begin{aligned} {} &= \\ &= \end{aligned}",
-            ),
-            item(
-                "col_vec",
-                "⋮",
-                MathEditCommand::InsertMatrix {
-                    rows: 2,
-                    columns: 1,
-                },
-                r"\begin{pmatrix} {} \\ \end{pmatrix}",
-            ),
-            item(
-                "row_vec",
-                "⋯",
-                MathEditCommand::InsertMatrix {
-                    rows: 1,
-                    columns: 2,
-                },
-                r"\begin{pmatrix} {} & \end{pmatrix}",
-            ),
-            item(
-                "angle",
-                "⟨⟩",
-                MathEditCommand::InsertDelimiter(MathDelimiterPair::Angle),
-                r"\langle {} \rangle",
-            ),
-            item(
-                "floor",
-                "⌊⌋",
-                MathEditCommand::InsertDelimiter(MathDelimiterPair::Floor),
-                r"\lfloor {} \rfloor",
-            ),
-            item(
-                "ceil",
-                "⌈⌉",
-                MathEditCommand::InsertDelimiter(MathDelimiterPair::Ceil),
-                r"\lceil {} \rceil",
-            ),
-            item(
-                "vec",
-                "v⃗",
-                MathEditCommand::InsertText(r"\vec{}".into()),
-                r"\vec{}",
-            ),
-            item(
-                "hat",
-                "x̂",
-                MathEditCommand::InsertText(r"\hat{}".into()),
-                r"\hat{}",
-            ),
-            item(
-                "mathbb_r",
-                "ℝ",
-                MathEditCommand::InsertText(r"\mathbb{R}".into()),
-                r"\mathbb{R}",
-            ),
-            item(
-                "binom",
-                "Cⁿₖ",
-                MathEditCommand::InsertText(r"\binom{}{}".into()),
-                r"\binom{}{}",
-            ),
-            item(
-                "quad",
-                "␣",
-                MathEditCommand::InsertText(r"\quad ".into()),
-                r"\quad ",
-            ),
-        ],
+        MathToolbarTab::Common => COMMON_PALETTE,
+        MathToolbarTab::Greek => GREEK_PALETTE,
+        MathToolbarTab::Relations => RELATIONS_PALETTE,
+        MathToolbarTab::Matrix => MATRIX_PALETTE,
     }
 }
 
@@ -695,7 +593,7 @@ impl Block {
         let rows = items.chunks(8).map(|row| {
             let buttons = row.iter().map(|entry| {
                 let target = block.clone();
-                let command = entry.command.clone();
+                let command = entry.command;
                 let template = entry.latex_template;
                 let key = entry.key;
                 let tooltip = strings.math_palette_text(key);
@@ -726,7 +624,6 @@ impl Block {
                         cx.stop_propagation();
                     })
                     .on_click(move |_event, window, cx| {
-                        let command = command.clone();
                         let _ = target.update(cx, |block, cx| {
                             let use_source_template = block.math_edit_session.is_none()
                                 || block.math_source_focus_handle.is_focused(window);
@@ -734,7 +631,9 @@ impl Block {
                                 block.insert_math_source_template(template, cx);
                             } else {
                                 block.request_ime_interaction(
-                                    crate::blocks::BlockImeInteraction::MathPaletteCommand(command),
+                                    crate::blocks::BlockImeInteraction::MathPaletteCommand(
+                                        command.to_edit_command(),
+                                    ),
                                     window,
                                     cx,
                                 );

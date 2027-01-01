@@ -67,6 +67,7 @@ impl MarkdownView {
             .insert_blocks_at_raw(None, insert_index, roots, cx);
         if cross_target {
             self.cross_block_selection = None;
+            self.stable_cross_block_selection = None;
         }
         self.tree.rebuild_metadata_and_snapshot(cx);
         self.rebuild_table_runtimes(cx);
@@ -239,23 +240,35 @@ impl MarkdownView {
         {
             return CrossBlockReplaceOutcome::Applied;
         }
-        let Some(selection) = self.cross_block_selection.take() else {
+        let Some(selection) = self.cross_block_selection.clone() else {
             return CrossBlockReplaceOutcome::NotApplicable;
         };
-        self.sync_cross_block_selection_projection(cx);
         let visible = self.tree.visible_blocks().to_vec();
-        let Some(anchor_idx) = visible
-            .iter()
-            .position(|item| item.entity.entity_id() == selection.anchor_block)
+        let resolve_idx = |entity_id: EntityId, stable_id: Option<uuid::Uuid>| {
+            visible
+                .iter()
+                .position(|item| item.entity.entity_id() == entity_id)
+                .or_else(|| {
+                    let record_id = stable_id?;
+                    visible
+                        .iter()
+                        .position(|item| item.entity.read(cx).record.id == record_id)
+                })
+        };
+        let stable = self.stable_cross_block_selection.as_ref();
+        let Some(anchor_idx) =
+            resolve_idx(selection.anchor_block, stable.map(|s| s.anchor_record_id))
+        else {
+            // 未找到有效端点时保留原选区状态，防止虚拟驱逐或临时失配静默吞掉选区（BUG-032）。
+            return CrossBlockReplaceOutcome::NotApplicable;
+        };
+        let Some(head_idx) = resolve_idx(selection.head_block, stable.map(|s| s.head_record_id))
         else {
             return CrossBlockReplaceOutcome::NotApplicable;
         };
-        let Some(head_idx) = visible
-            .iter()
-            .position(|item| item.entity.entity_id() == selection.head_block)
-        else {
-            return CrossBlockReplaceOutcome::NotApplicable;
-        };
+        self.cross_block_selection = None;
+        self.stable_cross_block_selection = None;
+        self.sync_cross_block_selection_projection(cx);
         let (start_idx, start_off, end_idx, end_off) = if anchor_idx <= head_idx {
             (
                 anchor_idx,
@@ -350,6 +363,7 @@ impl MarkdownView {
             // 提交失败保留可见树与待恢复输入，供主目录重试/复制备份闭环；
             // 不再重建投影回滚，避免丢失用户刚粘贴的内容或让待恢复载荷与可见树不一致。
             self.cross_block_selection = None;
+            self.stable_cross_block_selection = None;
             cx.notify();
             return CrossBlockReplaceOutcome::CommitFailed;
         }

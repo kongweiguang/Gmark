@@ -527,6 +527,7 @@ pub(super) struct ImageBoxLayout {
 }
 
 pub use callout::CalloutVariantPickerStore;
+pub(crate) use code::CodeBlockWrapStore;
 pub use helpers::rendered_content_inset;
 use helpers::*;
 pub use html_media::natural_image_frame_width_px;
