@@ -5,6 +5,7 @@
 
 use std::ops::Range;
 
+use gmark_ui::paged_canvas::{PageMetrics, PagedLayout};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::PageSize;
@@ -100,12 +101,13 @@ pub struct LayoutRect {
 }
 
 /// Continuous vertical layout and scroll state for a multi-page PDF document.
+///
+/// 底层前缀和、总高、对数时间命中测试与可见页裁剪统一委托给 `gmark_ui::paged_canvas::PagedLayout`，
+/// 缩放变化无需重算整表偏移。
 #[derive(Clone, Debug)]
 pub struct PdfLayout {
     pages: Vec<PageSize>,
-    offsets: Vec<f64>,
-    total_height: f64,
-    max_width: f32,
+    paged: PagedLayout,
     viewport_w: f32,
     viewport_h: f32,
     zoom: f32,
@@ -126,9 +128,7 @@ impl PdfLayout {
     pub fn new() -> Self {
         Self {
             pages: Vec::new(),
-            offsets: Vec::new(),
-            total_height: 0.0,
-            max_width: 0.0,
+            paged: PagedLayout::new(Vec::new(), PAGE_GAP, PAGE_MARGIN),
             viewport_w: 0.0,
             viewport_h: 0.0,
             zoom: 1.0,
@@ -140,9 +140,18 @@ impl PdfLayout {
 
     /// Replaces the document's page size list and rebuilds prefix-sum offsets.
     pub fn set_pages(&mut self, pages: Vec<PageSize>) {
+        let metrics = pages
+            .iter()
+            .map(|size| {
+                PageMetrics::new(
+                    size.width.max(1.0) * PT_TO_LPX,
+                    size.height.max(1.0) * PT_TO_LPX,
+                )
+            })
+            .collect();
         self.pages = pages;
+        self.paged.set_pages(metrics);
         self.recompute_fit_zoom();
-        self.rebuild_offsets();
         self.clamp_scroll();
     }
 
@@ -176,11 +185,12 @@ impl PdfLayout {
     }
     #[must_use]
     pub fn content_width(&self) -> f32 {
-        self.viewport_w.max(self.max_width + 2.0 * PAGE_MARGIN)
+        self.viewport_w
+            .max(self.paged.max_scaled_width(self.zoom) + 2.0 * PAGE_MARGIN)
     }
     #[must_use]
-    pub const fn total_height(&self) -> f64 {
-        self.total_height
+    pub fn total_height(&self) -> f64 {
+        f64::from(self.paged.total_height(self.zoom))
     }
     #[must_use]
     pub fn max_scroll_x(&self) -> f32 {
@@ -188,7 +198,7 @@ impl PdfLayout {
     }
     #[must_use]
     pub fn max_scroll_y(&self) -> f64 {
-        (self.total_height - f64::from(self.viewport_h)).max(0.0)
+        (self.total_height() - f64::from(self.viewport_h)).max(0.0)
     }
 
     /// Updates viewport dimensions; returns `true` when geometry or auto-fit zoom changed.
@@ -215,11 +225,8 @@ impl PdfLayout {
         self.viewport_h = height;
         let prev_zoom = self.zoom;
         self.recompute_fit_zoom();
-        if (self.zoom - prev_zoom).abs() > 1e-4 {
-            self.rebuild_offsets();
-            if had_viewport {
-                self.restore_scroll_anchor(anchor);
-            }
+        if (self.zoom - prev_zoom).abs() > 1e-4 && had_viewport {
+            self.restore_scroll_anchor(anchor);
         }
         self.clamp_scroll();
         true
@@ -229,15 +236,15 @@ impl PdfLayout {
     #[must_use]
     pub fn scrollbar_geometry(&self) -> Option<ScrollbarGeometry> {
         let view_h = f64::from(self.viewport_h);
-        if self.total_height <= view_h + 1.0
+        let total_h = self.total_height();
+        if total_h <= view_h + 1.0
             || self.viewport_h <= SCROLLBAR_MIN_THUMB
             || self.viewport_w <= SCROLLBAR_HIT_WIDTH
         {
             return None;
         }
         let track_h = (view_h - f64::from(SCROLLBAR_MARGIN * 2.0)).max(1.0);
-        let thumb_h =
-            ((view_h / self.total_height) * track_h).clamp(f64::from(SCROLLBAR_MIN_THUMB), track_h);
+        let thumb_h = ((view_h / total_h) * track_h).clamp(f64::from(SCROLLBAR_MIN_THUMB), track_h);
         let ratio = (self.scroll_y / self.max_scroll_y().max(1.0)).clamp(0.0, 1.0);
         let thumb_top = SCROLLBAR_MARGIN + ((track_h - thumb_h) * ratio) as f32;
         Some(ScrollbarGeometry {
@@ -254,7 +261,6 @@ impl PdfLayout {
         let anchor = self.capture_scroll_anchor();
         self.fit_mode = mode;
         self.recompute_fit_zoom();
-        self.rebuild_offsets();
         self.restore_scroll_anchor(anchor);
         self.clamp_scroll();
     }
@@ -264,7 +270,6 @@ impl PdfLayout {
         self.fit_mode = fit_mode;
         self.zoom = clamp_zoom(zoom);
         self.recompute_fit_zoom();
-        self.rebuild_offsets();
         self.clamp_scroll();
     }
 
@@ -321,7 +326,6 @@ impl PdfLayout {
         });
 
         self.zoom = target_zoom;
-        self.rebuild_offsets();
 
         if let Some((page, fx, fy)) = page_anchor
             && let Some(rect) = self.page_rect(page)
@@ -368,14 +372,13 @@ impl PdfLayout {
     #[must_use]
     pub fn page_rect(&self, page: u32) -> Option<LayoutRect> {
         let idx = usize::try_from(page).ok()?;
-        let size = *self.pages.get(idx)?;
-        let y = *self.offsets.get(idx)?;
-        let width = page_width_lpx(size, self.zoom);
-        let height = page_height_lpx(size, self.zoom);
+        let rect = self.paged.page_rect(idx, self.zoom, self.content_width())?;
+        let width = rect.width.max(1.0);
+        let height = rect.height.max(1.0);
         let x = ((self.content_width() - width) * 0.5).max(PAGE_MARGIN);
         Some(LayoutRect {
             x,
-            y,
+            y: f64::from(rect.y),
             width,
             height,
         })
@@ -387,18 +390,32 @@ impl PdfLayout {
         if self.pages.is_empty() || viewport_h <= 0.0 {
             return 0..0;
         }
+        let range = self
+            .paged
+            .visible_pages(scroll_y as f32, viewport_h, self.zoom, 0.0);
         let view_top = scroll_y;
         let view_bottom = scroll_y + f64::from(viewport_h);
-        let first = self.offsets.partition_point(|&top| top < view_top);
-        let start = if first > 0 {
-            let prev = first - 1;
-            let prev_bottom =
-                self.offsets[prev] + f64::from(page_height_lpx(self.pages[prev], self.zoom));
-            if prev_bottom > view_top { prev } else { first }
-        } else {
-            0
-        };
-        let end = self.offsets.partition_point(|&top| top < view_bottom);
+        let mut start = range.start;
+        while start < range.end {
+            let Some(top) = self.paged.page_top(start, self.zoom) else {
+                break;
+            };
+            let bottom = f64::from(top) + f64::from(page_height_lpx(self.pages[start], self.zoom));
+            if bottom > view_top {
+                break;
+            }
+            start += 1;
+        }
+        let mut end = range.end;
+        while end > start {
+            let Some(top) = self.paged.page_top(end - 1, self.zoom) else {
+                break;
+            };
+            if f64::from(top) < view_bottom {
+                break;
+            }
+            end -= 1;
+        }
         let s = u32::try_from(start.min(self.pages.len())).unwrap_or(u32::MAX);
         let e = u32::try_from(end.min(self.pages.len())).unwrap_or(u32::MAX);
         s..e.max(s)
@@ -423,7 +440,6 @@ impl PdfLayout {
         let clamped = page.min(self.page_count().saturating_sub(1));
         if self.fit_mode == FitMode::Page {
             self.recompute_page_fit_zoom(clamped);
-            self.rebuild_offsets();
         }
         if let Some(rect) = self.page_rect(clamped) {
             self.scroll_y = (rect.y - f64::from(PAGE_MARGIN)).max(0.0);
@@ -539,15 +555,9 @@ impl PdfLayout {
     }
 
     fn page_at_doc_y(&self, doc_y: f64) -> Option<u32> {
-        if self.pages.is_empty() {
-            return None;
-        }
-        let idx = self
-            .offsets
-            .partition_point(|&top| top <= doc_y)
-            .saturating_sub(1)
-            .min(self.pages.len() - 1);
-        u32::try_from(idx).ok()
+        self.paged
+            .page_at_y(doc_y as f32, self.zoom)
+            .and_then(|idx| u32::try_from(idx).ok())
     }
 
     fn capture_scroll_anchor(&self) -> Option<(u32, f64)> {
@@ -608,36 +618,12 @@ impl PdfLayout {
         }
     }
 
-    fn rebuild_offsets(&mut self) {
-        self.offsets.clear();
-        self.offsets.reserve(self.pages.len());
-        let mut cursor_y = f64::from(PAGE_MARGIN);
-        let mut max_w = 0.0_f32;
-        for (idx, &size) in self.pages.iter().enumerate() {
-            if idx > 0 {
-                cursor_y += f64::from(PAGE_GAP);
-            }
-            self.offsets.push(cursor_y);
-            max_w = max_w.max(page_width_lpx(size, self.zoom));
-            cursor_y += f64::from(page_height_lpx(size, self.zoom));
-        }
-        self.max_width = max_w;
-        self.total_height = if self.pages.is_empty() {
-            0.0
-        } else {
-            cursor_y + f64::from(PAGE_MARGIN)
-        };
-    }
-
     fn clamp_scroll(&mut self) {
         self.scroll_x = self.scroll_x.clamp(0.0, self.max_scroll_x());
         self.scroll_y = self.scroll_y.clamp(0.0, self.max_scroll_y());
     }
 }
 
-fn page_width_lpx(size: PageSize, zoom: f32) -> f32 {
-    (size.width.max(1.0) * PT_TO_LPX * zoom).max(1.0)
-}
 fn page_height_lpx(size: PageSize, zoom: f32) -> f32 {
     (size.height.max(1.0) * PT_TO_LPX * zoom).max(1.0)
 }

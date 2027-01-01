@@ -9,6 +9,7 @@
 use std::ops::Range;
 
 use gmark_typst::TypstPageMeta;
+use gmark_ui::paged_canvas::{PageMetrics, PagedLayout};
 
 pub use super::layout_geometry::{
     MAX_ZOOM, MIN_ZOOM, PAGE_GAP, PAGE_MARGIN, PT_TO_LPX, PageLayoutRect, SCROLLBAR_ACTIVE_WIDTH,
@@ -17,16 +18,17 @@ pub use super::layout_geometry::{
 };
 use super::layout_geometry::{
     clamp_zoom, compute_fit_page_zoom, compute_fit_width_zoom, compute_scrollbar_geometry,
-    page_height_lpx, page_width_lpx, sanitize_dpr,
+    page_height_lpx, sanitize_dpr,
 };
 
 /// Continuous vertical virtualized layout and scroll state for compiled Typst pages.
+///
+/// 底层前缀和、总高、对数时间命中测试与可见页裁剪统一委托给 `gmark_ui::paged_canvas::PagedLayout`，
+/// 缩放变化无需重算整表偏移。
 #[derive(Clone, Debug)]
 pub struct TypstPreviewLayout {
     pages: Vec<TypstPageMeta>,
-    offsets: Vec<f64>,
-    total_height: f64,
-    max_width: f32,
+    paged: PagedLayout,
     viewport_w: f32,
     viewport_h: f32,
     zoom: f32,
@@ -47,9 +49,7 @@ impl TypstPreviewLayout {
     pub fn new() -> Self {
         Self {
             pages: Vec::new(),
-            offsets: Vec::new(),
-            total_height: 0.0,
-            max_width: 0.0,
+            paged: PagedLayout::new(Vec::new(), PAGE_GAP, PAGE_MARGIN),
             viewport_w: 0.0,
             viewport_h: 0.0,
             zoom: 1.0,
@@ -62,9 +62,18 @@ impl TypstPreviewLayout {
     /// Replaces the compiled page metadata list and rebuilds prefix-sum offsets,
     /// preserving the current scroll position cleanly across live recompiles.
     pub fn set_pages(&mut self, pages: Vec<TypstPageMeta>) {
+        let metrics = pages
+            .iter()
+            .map(|meta| {
+                PageMetrics::new(
+                    meta.width_pt.max(1.0) * PT_TO_LPX,
+                    meta.height_pt.max(1.0) * PT_TO_LPX,
+                )
+            })
+            .collect();
         self.pages = pages;
+        self.paged.set_pages(metrics);
         self.recompute_fit_zoom();
-        self.rebuild_offsets();
         self.clamp_scroll();
     }
 
@@ -105,12 +114,13 @@ impl TypstPreviewLayout {
 
     #[must_use]
     pub fn content_width(&self) -> f32 {
-        self.viewport_w.max(self.max_width + 2.0 * PAGE_MARGIN)
+        self.viewport_w
+            .max(self.paged.max_scaled_width(self.zoom) + 2.0 * PAGE_MARGIN)
     }
 
     #[must_use]
-    pub const fn total_height(&self) -> f64 {
-        self.total_height
+    pub fn total_height(&self) -> f64 {
+        f64::from(self.paged.total_height(self.zoom))
     }
 
     #[must_use]
@@ -120,7 +130,7 @@ impl TypstPreviewLayout {
 
     #[must_use]
     pub fn max_scroll_y(&self) -> f64 {
-        (self.total_height - f64::from(self.viewport_h)).max(0.0)
+        (self.total_height() - f64::from(self.viewport_h)).max(0.0)
     }
 
     /// Updates viewport dimensions; returns `true` when geometry or auto-fit zoom changed.
@@ -144,11 +154,8 @@ impl TypstPreviewLayout {
         self.viewport_h = height;
         let prev_zoom = self.zoom;
         self.recompute_fit_zoom();
-        if (self.zoom - prev_zoom).abs() > 1e-4 {
-            self.rebuild_offsets();
-            if had_viewport {
-                self.restore_scroll_anchor(anchor);
-            }
+        if (self.zoom - prev_zoom).abs() > 1e-4 && had_viewport {
+            self.restore_scroll_anchor(anchor);
         }
         self.clamp_scroll();
         true
@@ -160,7 +167,7 @@ impl TypstPreviewLayout {
         compute_scrollbar_geometry(
             self.viewport_w,
             self.viewport_h,
-            self.total_height,
+            self.total_height(),
             self.scroll_y,
             self.max_scroll_y(),
         )
@@ -171,7 +178,6 @@ impl TypstPreviewLayout {
         let anchor = self.capture_scroll_anchor();
         self.fit_mode = mode;
         self.recompute_fit_zoom();
-        self.rebuild_offsets();
         self.restore_scroll_anchor(anchor);
         self.clamp_scroll();
     }
@@ -181,7 +187,6 @@ impl TypstPreviewLayout {
         self.fit_mode = fit_mode;
         self.zoom = clamp_zoom(zoom);
         self.recompute_fit_zoom();
-        self.rebuild_offsets();
         self.clamp_scroll();
     }
 
@@ -238,7 +243,6 @@ impl TypstPreviewLayout {
         });
 
         self.zoom = target_zoom;
-        self.rebuild_offsets();
 
         if let Some((page, fx, fy)) = page_anchor
             && let Some(rect) = self.page_rect(page)
@@ -284,14 +288,15 @@ impl TypstPreviewLayout {
     /// Returns the laid-out rectangle of `page_index` (0-based) in document logical coordinates.
     #[must_use]
     pub fn page_rect(&self, page_index: usize) -> Option<PageLayoutRect> {
-        let meta = self.pages.get(page_index)?;
-        let y = *self.offsets.get(page_index)?;
-        let width = page_width_lpx(meta, self.zoom);
-        let height = page_height_lpx(meta, self.zoom);
+        let rect = self
+            .paged
+            .page_rect(page_index, self.zoom, self.content_width())?;
+        let width = rect.width.max(1.0);
+        let height = rect.height.max(1.0);
         let x = ((self.content_width() - width) * 0.5).max(PAGE_MARGIN);
         Some(PageLayoutRect {
             x,
-            y,
+            y: f64::from(rect.y),
             width,
             height,
         })
@@ -303,21 +308,33 @@ impl TypstPreviewLayout {
         if self.pages.is_empty() || viewport_h <= 0.0 {
             return 0..0;
         }
+        let range = self
+            .paged
+            .visible_pages(scroll_y as f32, viewport_h, self.zoom, 0.0);
         let view_top = scroll_y;
         let view_bottom = scroll_y + f64::from(viewport_h);
-        let first = self.offsets.partition_point(|&top| top < view_top);
-        let start = if first > 0 {
-            let prev = first - 1;
-            let prev_bottom =
-                self.offsets[prev] + f64::from(page_height_lpx(&self.pages[prev], self.zoom));
-            if prev_bottom > view_top { prev } else { first }
-        } else {
-            0
-        };
-        let end = self.offsets.partition_point(|&top| top < view_bottom);
-        let s = start.min(self.pages.len());
-        let e = end.min(self.pages.len()).max(s);
-        s..e
+        let mut start = range.start;
+        while start < range.end {
+            let Some(top) = self.paged.page_top(start, self.zoom) else {
+                break;
+            };
+            let bottom = f64::from(top) + f64::from(page_height_lpx(&self.pages[start], self.zoom));
+            if bottom > view_top {
+                break;
+            }
+            start += 1;
+        }
+        let mut end = range.end;
+        while end > start {
+            let Some(top) = self.paged.page_top(end - 1, self.zoom) else {
+                break;
+            };
+            if f64::from(top) < view_bottom {
+                break;
+            }
+            end -= 1;
+        }
+        start.min(self.pages.len())..end.min(self.pages.len()).max(start.min(self.pages.len()))
     }
 
     /// Returns the expanded prefetch page range (1.0 screen ahead, 0.5 screen behind).
@@ -365,7 +382,6 @@ impl TypstPreviewLayout {
         let clamped = page_index.min(self.pages.len().saturating_sub(1));
         if self.fit_mode == TypstFitMode::Page {
             self.recompute_page_fit_zoom(clamped);
-            self.rebuild_offsets();
         }
         if let Some(rect) = self.page_rect(clamped) {
             let offset_lpx = if y_pt.is_finite() && y_pt > 0.0 {
@@ -443,15 +459,7 @@ impl TypstPreviewLayout {
     }
 
     fn page_at_doc_y(&self, doc_y: f64) -> Option<usize> {
-        if self.pages.is_empty() {
-            return None;
-        }
-        let idx = self
-            .offsets
-            .partition_point(|&top| top <= doc_y)
-            .saturating_sub(1)
-            .min(self.pages.len() - 1);
-        Some(idx)
+        self.paged.page_at_y(doc_y as f32, self.zoom)
     }
 
     fn capture_scroll_anchor(&self) -> Option<(usize, f64)> {
@@ -498,27 +506,6 @@ impl TypstPreviewLayout {
                 self.recompute_page_fit_zoom(self.current_page());
             }
         }
-    }
-
-    fn rebuild_offsets(&mut self) {
-        self.offsets.clear();
-        self.offsets.reserve(self.pages.len());
-        let mut cursor_y = f64::from(PAGE_MARGIN);
-        let mut max_w = 0.0_f32;
-        for (idx, meta) in self.pages.iter().enumerate() {
-            if idx > 0 {
-                cursor_y += f64::from(PAGE_GAP);
-            }
-            self.offsets.push(cursor_y);
-            max_w = max_w.max(page_width_lpx(meta, self.zoom));
-            cursor_y += f64::from(page_height_lpx(meta, self.zoom));
-        }
-        self.max_width = max_w;
-        self.total_height = if self.pages.is_empty() {
-            0.0
-        } else {
-            cursor_y + f64::from(PAGE_MARGIN)
-        };
     }
 
     fn clamp_scroll(&mut self) {

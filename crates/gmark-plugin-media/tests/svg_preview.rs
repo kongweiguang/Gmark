@@ -388,3 +388,14 @@ fn unpremultiply_rgba_to_bgra_skips_opaque_and_unpremultiplies_semitransparent()
     assert_eq!(mixed[10], (64.0_f32 / alpha).min(255.0) as u8);
     assert_eq!(mixed[11], 128);
 }
+
+#[test]
+fn warm_svg_font_db_reuses_process_shared_font_database() {
+    gmark_plugin_media::warm_svg_font_db();
+    let first = gmark_ui::fonts::get_shared_font_database::<resvg::usvg::fontdb::Database>()
+        .expect("shared fontdb must be initialized");
+    gmark_plugin_media::warm_svg_font_db();
+    let second = gmark_ui::fonts::get_shared_font_database::<resvg::usvg::fontdb::Database>()
+        .expect("shared fontdb must remain cached");
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+}
