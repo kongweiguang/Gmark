@@ -158,6 +158,19 @@ pub(super) fn forbidden_platform_source_path(
     tokens: &[Token],
     forbid_process_ext: bool,
 ) -> Option<String> {
+    forbidden_source_path(tokens, forbid_process_ext, false)
+}
+
+/// 扫描受审计 FFI 底层包源码：禁止 UI/AccessKit/窗口进程路径，但允许 `windows_sys::` 原生调用。
+pub(super) fn forbidden_ffi_source_path(tokens: &[Token]) -> Option<String> {
+    forbidden_source_path(tokens, true, true)
+}
+
+fn forbidden_source_path(
+    tokens: &[Token],
+    forbid_process_ext: bool,
+    allow_windows_sys: bool,
+) -> Option<String> {
     if forbid_process_ext && contains_path(tokens, &["std", "os", "windows", "process"]) {
         return Some("std::os::windows::process".to_owned());
     }
@@ -177,6 +190,9 @@ pub(super) fn forbidden_platform_source_path(
         .into_iter()
         .chain(WINDOW_PLATFORM_PACKAGES.iter().copied())
     {
+        if allow_windows_sys && dependency == "windows_sys" {
+            continue;
+        }
         let source_name = dependency.replace('-', "_");
         if contains_root_path(tokens, source_name.as_str()) {
             return Some(source_name);
