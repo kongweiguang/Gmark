@@ -51,7 +51,8 @@ pub(crate) fn validate_pack_file(path: &Path) -> Result<SnippetPack> {
 
 fn read_bounded_regular_text(path: &Path) -> Result<String> {
     let metadata = fs::symlink_metadata(path).context("failed to inspect snippet pack")?;
-    if metadata.file_type().is_symlink() || is_reparse_point(&metadata) {
+    // 使用 FileType::is_symlink() 覆盖符号链接与 NTFS junction，放行 OneDrive/iCloud 云占位文件。
+    if metadata.file_type().is_symlink() {
         bail!("snippet pack must not be a symbolic link or reparse point");
     }
     if !metadata.is_file() {
@@ -216,7 +217,7 @@ pub(crate) fn delete_loaded_pack_file(
 ) -> Result<bool> {
     match fs::symlink_metadata(dir) {
         Ok(metadata) => {
-            if metadata.file_type().is_symlink() || is_reparse_point(&metadata) {
+            if metadata.file_type().is_symlink() {
                 bail!(
                     "snippet directory '{}' must not be a symbolic link or reparse point",
                     dir.display()
@@ -282,7 +283,7 @@ fn normalized_pack_extension(path: &Path) -> Result<&'static str> {
 fn ensure_safe_dir_or_missing(dir: &Path) -> Result<()> {
     match fs::symlink_metadata(dir) {
         Ok(metadata) => {
-            if metadata.file_type().is_symlink() || is_reparse_point(&metadata) {
+            if metadata.file_type().is_symlink() {
                 bail!("snippet directory must not be a symbolic link or reparse point");
             }
             if !metadata.is_dir() {
@@ -303,7 +304,7 @@ fn verify_contained_regular_file(path: &Path, dir: &Path) -> Result<()> {
         bail!("snippet pack path must not contain '..'");
     }
     let metadata = fs::symlink_metadata(path).context("failed to inspect snippet pack")?;
-    if metadata.file_type().is_symlink() || is_reparse_point(&metadata) {
+    if metadata.file_type().is_symlink() {
         bail!("refusing to operate on symbolic link or reparse point snippet pack");
     }
     if !metadata.is_file() {
@@ -336,16 +337,4 @@ fn remove_sibling_if_matching_id(path: &Path, dir: &Path, expected_id: &str) -> 
         }
         Ok(_) | Err(_) => Ok(false),
     }
-}
-
-#[cfg(windows)]
-fn is_reparse_point(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt as _;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse_point(_metadata: &fs::Metadata) -> bool {
-    false
 }

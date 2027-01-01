@@ -166,3 +166,52 @@ fn paged_recovery_drops_truncated_multi_edit_batch_atomically() {
         "incomplete multi-edit batch must not partially mutate document"
     );
 }
+
+#[test]
+fn paged_recovery_auto_chunks_oversized_batch_edits_with_utf8_boundaries() {
+    let dir = TempDir::new().expect("tempdir");
+    let source_path = dir.path().join("oversized-batch.txt");
+    let initial = "HEAD----MID----TAIL\n";
+    fs::write(&source_path, initial).expect("write source");
+
+    let source = FileSource::open(&source_path).expect("open source");
+    let mut journal = PagedRecoveryJournal::create(
+        dir.path().join("recovery"),
+        &source,
+        TextEncoding::Utf8 { bom: false },
+    )
+    .expect("create journal");
+
+    // 替换文本超过单块 256 KiB 且使用 3 字节中文字符，验证分块严格对齐 UTF-8 边界。
+    let big_cjk = "中".repeat(120_000);
+    assert!(big_cjk.len() > 256 * 1024);
+    let batch = Transaction::new(
+        DocumentRevision(0),
+        vec![
+            SourceEdit::new(4..8, big_cjk.as_str()),
+            SourceEdit::new(11..15, "TAIL_EDIT"),
+        ],
+    );
+    RecoveryBackend::record(
+        &mut journal,
+        &RecoveryRecord {
+            view_id: DocumentViewId::new("source"),
+            action: RecoveryAction::Transaction(batch),
+            selection: None,
+        },
+    )
+    .expect("oversized batch edit must auto-chunk instead of failing");
+
+    let mut recovered = replay_paged_recovery(journal.path()).expect("replay oversized batch");
+    assert_eq!(recovered.read_status, PagedRecoveryReadStatus::Complete);
+    let len = recovered.document.len();
+    let final_text =
+        String::from_utf8(recovered.document.read_range(0..len).expect("read")).expect("utf8");
+    assert_eq!(final_text, format!("HEAD{big_cjk}MIDTAIL_EDITTAIL\n"));
+
+    assert!(recovered.document.undo());
+    let len = recovered.document.len();
+    let undone_text =
+        String::from_utf8(recovered.document.read_range(0..len).expect("read")).expect("utf8");
+    assert_eq!(undone_text, initial);
+}

@@ -73,10 +73,7 @@ pub(super) fn build_host_session(
         DocumentStore::Paged(Box::new(document))
     } else {
         let source = prepared.source();
-        let len = source
-            .identity()
-            .map_err(|error| format_error_chain(&error))?
-            .len;
+        let len = source.logical_len();
         let bytes = source
             .read_range(0, len)
             .map_err(|error| format_error_chain(&error))?;

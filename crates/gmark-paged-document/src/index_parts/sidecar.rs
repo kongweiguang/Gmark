@@ -2,20 +2,44 @@
 
 use super::*;
 
+/// 跨 rustc 版本稳定的 64 位 FNV-1a 哈希器，避免 `DefaultHasher` 随编译器升级失效磁盘缓存键。
+pub(crate) struct StableHasher(u64);
+
+impl Default for StableHasher {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for StableHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+}
+
 pub(super) fn sidecar_path(
     source: &FileSource,
     cache_dir: &Path,
 ) -> Result<PathBuf, PagedDocumentError> {
     let identity = source.identity()?;
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut hasher = StableHasher::default();
     identity.path.hash(&mut hasher);
+    source.base_offset().hash(&mut hasher);
     Ok(cache_dir.join(format!(
         "{:016x}.gmark-lines-v{SIDECAR_VERSION}",
         hasher.finish()
     )))
 }
 
-/// 流式核验缓存和完整源摘要，避免相同时间戳的改写复用旧偏移。
+/// 核验缓存头；当内核 `change_marker` 可用且完全匹配时跳过多 GiB 全文件 SHA-256，
+/// 否则退回完整流式摘要以拒绝恢复 mtime 后的原位改写。
 pub(super) fn parse_sidecar_stream(
     source: &FileSource,
     file: std::fs::File,
@@ -34,7 +58,16 @@ pub(super) fn parse_sidecar_stream(
     let Some(len) = read_u64(&mut reader) else {
         return Ok(None);
     };
+    let Some(base_offset) = read_u64(&mut reader) else {
+        return Ok(None);
+    };
     let Some(modified_nanos) = read_u128(&mut reader) else {
+        return Ok(None);
+    };
+    let Some(has_change_marker) = read_u8(&mut reader) else {
+        return Ok(None);
+    };
+    let Some(stored_change_marker) = read_u128(&mut reader) else {
         return Ok(None);
     };
     let Some(has_os_file_id) = read_u8(&mut reader) else {
@@ -48,14 +81,20 @@ pub(super) fn parse_sidecar_stream(
     };
     let identity = source.identity()?;
     let current_os_file_id = identity.os_file_id.as_ref().map(stable_hash);
+    let current_change_marker = source.current_change_marker();
     if magic != *SIDECAR_MAGIC
         || version != SIDECAR_VERSION
         || len != identity.len
+        || base_offset != source.base_offset()
         || modified_nanos != identity.modified_nanos.unwrap_or_default()
         || (has_os_file_id != 0) != current_os_file_id.is_some()
         || current_os_file_id.is_some_and(|current| current != os_file_id)
-        || digest != source.cache_content_digest(cancellation)?
     {
+        return Ok(None);
+    }
+    let marker_matches = has_change_marker != 0
+        && current_change_marker.is_some_and(|current| current as u128 == stored_change_marker);
+    if !marker_matches && digest != source.cache_content_digest(cancellation)? {
         return Ok(None);
     }
     let Some(line_count) = read_u64(&mut reader) else {
@@ -75,13 +114,14 @@ pub(super) fn parse_sidecar_stream(
     }
     let mut record_offsets = Vec::with_capacity(page_capacity);
     let mut first_lines = Vec::with_capacity(page_capacity);
+    let mut first_offsets = Vec::with_capacity(page_capacity);
     let mut expected_first_line = 0u64;
     for _ in 0..page_capacity {
         let record_offset = reader.bytes_read();
         let Some(first_line) = read_u64(&mut reader) else {
             return Ok(None);
         };
-        let Some(_first_offset) = read_u64(&mut reader) else {
+        let Some(first_offset) = read_u64(&mut reader) else {
             return Ok(None);
         };
         let Some(page_lines) = read_u32(&mut reader) else {
@@ -106,6 +146,7 @@ pub(super) fn parse_sidecar_stream(
         expected_first_line = expected_first_line.saturating_add(page_lines as u64);
         record_offsets.push(record_offset);
         first_lines.push(first_line);
+        first_offsets.push(first_offset);
     }
     if reader.bytes_read() != payload_len || expected_first_line != line_count {
         return Ok(None);
@@ -125,6 +166,7 @@ pub(super) fn parse_sidecar_stream(
         pages: LinePages::Disk(Arc::new(DiskLinePages {
             file: Mutex::new(DiskPageFile::Persistent(file)),
             first_lines,
+            first_offsets,
             record_offsets,
             cache: Mutex::new(DiskPageCache::default()),
         })),
@@ -270,7 +312,7 @@ pub(super) fn write_u128(
 }
 
 pub(super) fn stable_hash(value: &impl Hash) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut hasher = StableHasher::default();
     value.hash(&mut hasher);
     hasher.finish()
 }
@@ -325,6 +367,7 @@ pub(super) fn cleanup_sidecar_cache(
 pub(super) struct PageSpool {
     file: tempfile::NamedTempFile,
     first_lines: Vec<u64>,
+    first_offsets: Vec<u64>,
     record_offsets: Vec<u64>,
 }
 
@@ -337,6 +380,7 @@ impl PageSpool {
         Ok(Self {
             file,
             first_lines: Vec::new(),
+            first_offsets: Vec::new(),
             record_offsets: Vec::new(),
         })
     }
@@ -354,6 +398,7 @@ impl PageSpool {
         )?;
         write_all(self.file.as_file_mut(), &page.encoded_lengths, &path)?;
         self.first_lines.push(page.first_line);
+        self.first_offsets.push(page.first_offset);
         self.record_offsets.push(record_offset);
         Ok(())
     }
@@ -367,6 +412,7 @@ impl PageSpool {
         Ok(LinePages::Disk(Arc::new(DiskLinePages {
             file: Mutex::new(DiskPageFile::Temporary(self.file)),
             first_lines: self.first_lines,
+            first_offsets: self.first_offsets,
             record_offsets: self.record_offsets,
             cache: Mutex::new(DiskPageCache::default()),
         })))

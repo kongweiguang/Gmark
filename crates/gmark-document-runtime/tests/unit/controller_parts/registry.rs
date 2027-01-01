@@ -728,3 +728,131 @@ fn lagging_subscription_reports_a_typed_gap_after_bounded_reclamation() {
         Err(ControllerError::SubscriptionLagged { .. })
     ));
 }
+
+#[test]
+fn opening_panic_transitions_slot_to_failed_and_wakes_waiters_promptly() {
+    let registry = Arc::new(DocumentRegistry::default());
+    let identity = session().file_identity.clone();
+    let key = DocumentRegistryKey::for_file(&identity);
+    let (started_sender, started_receiver) = mpsc::sync_channel(0);
+    let (panic_sender, panic_receiver) = mpsc::sync_channel(0);
+
+    let owner_registry = registry.clone();
+    let owner_key = key.clone();
+    let owner = thread::spawn(move || {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            owner_registry.open_or_insert_leased_with_timeout(
+                owner_key,
+                Duration::from_secs(5),
+                || {
+                    started_sender
+                        .send(())
+                        .unwrap_or_else(|error| panic!("signal owner start: {error}"));
+                    let _ = panic_receiver.recv();
+                    panic!("simulated loader panic");
+                },
+            )
+        }))
+    });
+
+    started_receiver
+        .recv()
+        .unwrap_or_else(|error| panic!("wait owner start: {error}"));
+
+    let waiter_registry = registry.clone();
+    let waiter_key = key.clone();
+    let waiter_started = std::time::Instant::now();
+    let waiter = thread::spawn(move || {
+        waiter_registry.open_or_insert_leased_with_timeout(
+            waiter_key,
+            Duration::from_secs(5),
+            || Err(ControllerError::open_failed("unexpected waiter creator")),
+        )
+    });
+
+    // Give the waiter a moment to enter the Condvar wait on `Opening`.
+    thread::sleep(Duration::from_millis(50));
+    panic_sender
+        .send(())
+        .unwrap_or_else(|error| panic!("trigger owner panic: {error}"));
+
+    let owner_result = owner.join().unwrap_or_else(|_| panic!("owner join failed"));
+    assert!(owner_result.is_err(), "owner closure should have panicked");
+
+    let waiter_result = waiter
+        .join()
+        .unwrap_or_else(|_| panic!("waiter thread panicked"));
+    assert!(
+        waiter_started.elapsed() < Duration::from_secs(2),
+        "waiter should wake immediately on owner panic instead of waiting for timeout"
+    );
+    assert!(
+        matches!(waiter_result, Err(ControllerError::OpenFailed(message)) if message.contains("panicked"))
+    );
+
+    let (_, lease, state) = registry
+        .open_or_insert_leased(key, || {
+            Ok(DocumentController::new(DocumentId::new(), session()))
+        })
+        .unwrap_or_else(|error| panic!("retry after panic: {error}"));
+    assert_eq!(state, RegistryOpen::Inserted);
+    drop(lease);
+}
+
+#[test]
+fn decrement_lease_saturating_never_underflows_zero() {
+    let handle = DocumentHandle::new(DocumentController::new(DocumentId::new(), session()));
+    assert_eq!(handle.lease_count(), 0);
+    assert_eq!(handle.decrement_lease_saturating(), 0);
+    assert_eq!(handle.lease_count(), 0);
+    let lease = handle.lease();
+    assert_eq!(handle.lease_count(), 1);
+    drop(lease);
+    assert_eq!(handle.lease_count(), 0);
+}
+
+#[test]
+fn reserve_save_as_outcome_handles_concurrent_eviction_without_zombie_lease() {
+    for _ in 0..32 {
+        let registry = Arc::new(DocumentRegistry::default());
+        let source_identity = session().file_identity.clone();
+        let source_key = DocumentRegistryKey::for_file(&source_identity);
+        let (source, source_lease, _) = registry
+            .open_or_insert_leased(source_key, || {
+                Ok(DocumentController::new(DocumentId::new(), session()))
+            })
+            .unwrap_or_else(|error| panic!("source open: {error}"));
+        let target_key = DocumentRegistryKey::Untitled(DocumentId::new());
+        let (target_handle, target_lease, _) = registry
+            .open_or_insert_leased(target_key.clone(), || {
+                Ok(DocumentController::new(DocumentId::new(), session()))
+            })
+            .unwrap_or_else(|error| panic!("target open: {error}"));
+
+        let barrier = Arc::new(Barrier::new(2));
+        let drop_barrier = barrier.clone();
+        let dropper = thread::spawn(move || {
+            drop_barrier.wait();
+            drop(target_lease);
+        });
+        barrier.wait();
+        let outcome = registry
+            .reserve_save_as_outcome(&source, target_key)
+            .unwrap_or_else(|error| panic!("reserve outcome: {error}"));
+        dropper
+            .join()
+            .unwrap_or_else(|_| panic!("dropper panicked"));
+
+        match outcome {
+            SaveAsReserveOutcome::Occupied { handle, lease } => {
+                assert!(Arc::ptr_eq(&handle.0, &target_handle.0));
+                assert!(lease.lease_count() >= 1);
+                drop(lease);
+            }
+            SaveAsReserveOutcome::Reserved(reservation) => {
+                reservation.release();
+            }
+        }
+        drop(source_lease);
+    }
+}

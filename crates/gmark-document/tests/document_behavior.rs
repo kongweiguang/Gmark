@@ -344,3 +344,15 @@ fn explicit_line_ending_normalization_is_revisioned_and_undoable() {
             .is_none()
     );
 }
+
+#[test]
+fn serialized_bytes_for_text_rejects_same_length_and_newline_count_mismatch() {
+    let document = SourceDocument::new("ab\r\ncd\nef");
+    // Same byte length (9) and same newline count (2), but different content.
+    assert!(document.serialized_bytes_for_text("ba\ncd\nef").is_none());
+    // Exact matching normalized text succeeds and restores original mixed line endings.
+    assert_eq!(
+        document.serialized_bytes_for_text("ab\ncd\nef"),
+        Some(b"ab\r\ncd\nef".to_vec())
+    );
+}

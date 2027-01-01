@@ -74,6 +74,33 @@ impl RegistryInner {
     }
 }
 
+/// 保护 `Opening` 槽位生命周期：若 `create` 或发布前发生 panic 展开，
+/// 自动将槽位转为 `Failed` 并唤醒所有等待者，避免等待方卡满默认超时。
+struct OpeningSlotGuard {
+    slot: Arc<RegistrySlot>,
+    key: DocumentRegistryKey,
+    armed: bool,
+}
+
+impl Drop for OpeningSlotGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut state = match self.slot.state.lock() {
+            Ok(state) => state,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if matches!(&*state, RegistrySlotState::Opening) {
+            *state = RegistrySlotState::Failed(ControllerError::open_failed(format!(
+                "document opening panicked for {:?}",
+                self.key
+            )));
+            self.slot.ready.notify_all();
+        }
+    }
+}
+
 impl DocumentRegistry {
     /// Production callers share one deadline so a missing opener cannot pin a registry slot
     /// indefinitely while tests and specialized callers can still choose a shorter bound.
@@ -119,9 +146,20 @@ impl DocumentRegistry {
 
             if owner {
                 let Some(create) = create.take() else {
-                    return Err(ControllerError::open_failed(
+                    let mut state = slot.state.lock().map_err(|_| ControllerError::Poisoned)?;
+                    let error = ControllerError::open_failed(
                         "registry opening owner lost its create closure",
-                    ));
+                    );
+                    if matches!(&*state, RegistrySlotState::Opening) {
+                        *state = RegistrySlotState::Failed(error.clone());
+                        slot.ready.notify_all();
+                    }
+                    return Err(error);
+                };
+                let mut opening_guard = OpeningSlotGuard {
+                    slot: slot.clone(),
+                    key: key.clone(),
+                    armed: true,
                 };
                 let result = create();
                 return match result {
@@ -136,14 +174,20 @@ impl DocumentRegistry {
                                 {
                                     *state = RegistrySlotState::Failed(error.clone());
                                     slot.ready.notify_all();
+                                    opening_guard.armed = false;
                                     return Err(error);
                                 }
                                 *state = RegistrySlotState::Ready(handle.clone());
                                 slot.ready.notify_all();
+                                opening_guard.armed = false;
                                 Ok((handle, lease, RegistryOpen::Inserted))
                             }
-                            RegistrySlotState::Failed(error) => Err(error.clone()),
+                            RegistrySlotState::Failed(error) => {
+                                opening_guard.armed = false;
+                                Err(error.clone())
+                            }
                             RegistrySlotState::Ready(_) | RegistrySlotState::Reserved(_) => {
+                                opening_guard.armed = false;
                                 Err(ControllerError::open_failed(
                                     "registry opening slot changed before publication",
                                 ))
@@ -156,10 +200,15 @@ impl DocumentRegistry {
                             RegistrySlotState::Opening => {
                                 *state = RegistrySlotState::Failed(error.clone());
                                 slot.ready.notify_all();
+                                opening_guard.armed = false;
                                 Err(error)
                             }
-                            RegistrySlotState::Failed(existing) => Err(existing.clone()),
+                            RegistrySlotState::Failed(existing) => {
+                                opening_guard.armed = false;
+                                Err(existing.clone())
+                            }
                             RegistrySlotState::Ready(_) | RegistrySlotState::Reserved(_) => {
+                                opening_guard.armed = false;
                                 Err(error)
                             }
                         }
@@ -300,17 +349,6 @@ impl DocumentRegistry {
         Ok(None)
     }
 
-    /// 保留兼容入口；新调用方应持有显式租约以表达视图生命周期。
-    pub fn open_or_insert(
-        &self,
-        key: DocumentRegistryKey,
-        create: impl FnOnce() -> Result<DocumentController, ControllerError>,
-    ) -> Result<(DocumentHandle, RegistryOpen), ControllerError> {
-        let (handle, lease, open) = self.open_or_insert_leased(key, create)?;
-        drop(lease);
-        Ok((handle, open))
-    }
-
     /// 为 Save As 目标创建暂时占用，提交前其它打开操作只能看到 KeyReserved。
     pub fn reserve_save_as(
         &self,
@@ -346,34 +384,56 @@ impl DocumentRegistry {
         })
     }
 
-    /// 对已有目标返回一个真实 lease；目标空闲时才创建 reservation。
+    /// 对已有目标返回一个真实 lease；目标空闲时在同一把注册表锁下创建 reservation。
+    ///
+    /// 对 `Ready` 槽位复用 [`Self::lease_ready_handle`]，严格维持 `lease_gate -> documents -> slot.state`
+    /// 锁顺序并在并发驱逐时重试，消除僵尸租约与检查到插入之间的 TOCTOU。
     pub fn reserve_save_as_outcome(
         &self,
         source: &DocumentHandle,
         target: DocumentRegistryKey,
     ) -> Result<SaveAsReserveOutcome, ControllerError> {
-        let slot = self
-            .inner
-            .documents
-            .lock()
-            .map_err(|_| ControllerError::Poisoned)?
-            .get(&target)
-            .cloned();
-        if let Some(slot) = slot {
-            let state = slot.state.lock().map_err(|_| ControllerError::Poisoned)?;
-            return match &*state {
-                RegistrySlotState::Ready(handle) => Ok(SaveAsReserveOutcome::Occupied {
-                    handle: handle.clone(),
-                    lease: handle.lease(),
-                }),
-                RegistrySlotState::Reserved(_) | RegistrySlotState::Opening => {
-                    Err(ControllerError::KeyReserved(target))
+        loop {
+            let (slot, handle) = {
+                let mut documents = self
+                    .inner
+                    .documents
+                    .lock()
+                    .map_err(|_| ControllerError::Poisoned)?;
+                match documents.get(&target).cloned() {
+                    Some(slot) => {
+                        let state = slot.state.lock().map_err(|_| ControllerError::Poisoned)?;
+                        match &*state {
+                            RegistrySlotState::Ready(handle) => (slot.clone(), handle.clone()),
+                            RegistrySlotState::Reserved(_) | RegistrySlotState::Opening => {
+                                return Err(ControllerError::KeyReserved(target));
+                            }
+                            RegistrySlotState::Failed(_) => {
+                                return Err(ControllerError::KeyOccupied(target));
+                            }
+                        }
+                    }
+                    None => {
+                        documents.insert(
+                            target.clone(),
+                            Arc::new(RegistrySlot {
+                                state: Mutex::new(RegistrySlotState::Reserved(source.clone())),
+                                ready: Condvar::new(),
+                            }),
+                        );
+                        return Ok(SaveAsReserveOutcome::Reserved(SaveAsReservation {
+                            registry: Arc::downgrade(&self.inner),
+                            target,
+                            source: source.clone(),
+                            committed: false,
+                        }));
+                    }
                 }
-                RegistrySlotState::Failed(_) => Err(ControllerError::KeyOccupied(target)),
             };
+            if let Some(lease) = self.lease_ready_handle(&target, &slot, &handle)? {
+                return Ok(SaveAsReserveOutcome::Occupied { handle, lease });
+            }
         }
-        self.reserve_save_as(source, target)
-            .map(SaveAsReserveOutcome::Reserved)
     }
 
     /// 兼容旧生命周期调用，仅在句柄没有租约时移除匹配 key。

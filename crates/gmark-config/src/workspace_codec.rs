@@ -17,13 +17,6 @@ use crate::workspace_session::{
 };
 
 const LEGACY_SESSION_VERSION: u32 = 1;
-const REGISTRY_VERSION_V2: u32 = 2;
-const REGISTRY_VERSION_V3: u32 = 3;
-const REGISTRY_VERSION_V4: u32 = 4;
-const REGISTRY_VERSION_V5: u32 = 5;
-const REGISTRY_VERSION_V6: u32 = 6;
-const REGISTRY_VERSION_V7: u32 = 7;
-const REGISTRY_VERSION_V8: u32 = 8;
 const TRANSITIONAL_NON_BOARD_REGISTRY_VERSION: u32 = 9;
 pub(crate) const CURRENT_REGISTRY_VERSION: u32 = 10;
 pub(crate) const SESSION_FILE_LIMIT: u64 = 1024 * 1024;
@@ -123,10 +116,7 @@ pub(crate) fn decode_registry(bytes: &[u8]) -> Result<WorkspaceSessionRegistry> 
                 )],
             })
         }
-        REGISTRY_VERSION_V2 | REGISTRY_VERSION_V3 | REGISTRY_VERSION_V4 | REGISTRY_VERSION_V5
-        | REGISTRY_VERSION_V6 | REGISTRY_VERSION_V7 | REGISTRY_VERSION_V8 => {
-            decode_legacy_registry(value, version)
-        }
+        2..=8 => decode_legacy_registry(value, version),
         version => bail!("unsupported workspace session registry version {version}"),
     }
 }
@@ -420,23 +410,23 @@ fn normalize_view_state(state: &mut WorkspaceSessionPaneViewState) -> Result<()>
     clamp_history(&mut state.forward);
     clamp_history(&mut state.back);
     if let Some(value) = state.markdown_fold.as_ref() {
-        validate_opaque(value, 0, "markdown_fold")?;
+        validate_opaque(value, "markdown_fold")?;
     }
     if state.markdown_folds.len() > SESSION_HISTORY_LIMIT {
         bail!("workspace session markdown fold state exceeds the 32 item limit");
     }
     for value in &state.markdown_folds {
-        validate_opaque(value, 0, "markdown_folds")?;
+        validate_opaque(value, "markdown_folds")?;
     }
     if let Some(value) = state.table_layout.as_ref() {
-        validate_opaque(value, 0, "table_layout")?;
+        validate_opaque(value, "table_layout")?;
     }
     normalize_reading_anchor(state);
     for value in &state.forward {
-        validate_opaque(value, 0, "forward")?;
+        validate_opaque(value, "forward")?;
     }
     for value in &state.back {
-        validate_opaque(value, 0, "back")?;
+        validate_opaque(value, "back")?;
     }
     Ok(())
 }
@@ -526,43 +516,111 @@ fn clamp_history(history: &mut Vec<serde_json::Value>) {
     }
 }
 
-fn validate_opaque(value: &serde_json::Value, depth: usize, field: &str) -> Result<()> {
+/// 零分配计数 Writer：在序列化字节数超过上限时立即中止，避免为大 JSON 分配缓冲。
+struct CountingWriter {
+    bytes: usize,
+    limit: usize,
+    exceeded: bool,
+}
+
+impl CountingWriter {
+    fn new(limit: usize) -> Self {
+        Self {
+            bytes: 0,
+            limit,
+            exceeded: false,
+        }
+    }
+}
+
+impl std::io::Write for CountingWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.bytes = self.bytes.saturating_add(buf.len());
+        if self.bytes > self.limit {
+            self.exceeded = true;
+            return Err(std::io::Error::other("opaque state size limit exceeded"));
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// 校验不透明会话状态：先做单遍 O(N) 结构校验与最小字节预算剪枝，再用零分配
+/// `CountingWriter` 校验精确 JSON 字节数，彻底消除原实现逐节点 `to_vec` 的 O(N²) 开销。
+fn validate_opaque(value: &serde_json::Value, field: &str) -> Result<()> {
+    let mut min_bytes_budget = SESSION_OPAQUE_MAX_BYTES;
+    validate_opaque_node(value, 0, field, &mut min_bytes_budget)?;
+    let mut counter = CountingWriter::new(SESSION_OPAQUE_MAX_BYTES);
+    if let Err(error) = serde_json::to_writer(&mut counter, value) {
+        if counter.exceeded {
+            bail!("workspace session {field} exceeds the opaque state size limit");
+        }
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+fn consume_min_bytes(budget: &mut usize, amount: usize, field: &str) -> Result<()> {
+    if amount > *budget {
+        bail!("workspace session {field} exceeds the opaque state size limit");
+    }
+    *budget -= amount;
+    Ok(())
+}
+
+fn validate_opaque_node(
+    value: &serde_json::Value,
+    depth: usize,
+    field: &str,
+    min_bytes_budget: &mut usize,
+) -> Result<()> {
     if depth > SESSION_OPAQUE_MAX_DEPTH {
         bail!("workspace session {field} exceeds the opaque state depth limit");
     }
-    let encoded = serde_json::to_vec(value)?;
-    if encoded.len() > SESSION_OPAQUE_MAX_BYTES {
-        bail!("workspace session {field} exceeds the opaque state size limit");
-    }
     match value {
+        serde_json::Value::Null => consume_min_bytes(min_bytes_budget, 4, field)?,
+        serde_json::Value::Bool(flag) => {
+            consume_min_bytes(min_bytes_budget, if *flag { 4 } else { 5 }, field)?;
+        }
+        serde_json::Value::Number(number) => {
+            if number.as_f64().is_some_and(|n| !n.is_finite()) {
+                bail!("workspace session {field} contains a non-finite number");
+            }
+            consume_min_bytes(min_bytes_budget, 1, field)?;
+        }
+        serde_json::Value::String(text) => {
+            if text.len() > SESSION_OPAQUE_MAX_STRING {
+                bail!("workspace session {field} contains an oversized string");
+            }
+            consume_min_bytes(min_bytes_budget, text.len().saturating_add(2), field)?;
+        }
         serde_json::Value::Array(values) => {
             if values.len() > SESSION_OPAQUE_MAX_ITEMS {
                 bail!("workspace session {field} exceeds the opaque state item limit");
             }
-            for value in values {
-                validate_opaque(value, depth + 1, field)?;
+            let framing = 2usize.saturating_add(values.len().saturating_sub(1));
+            consume_min_bytes(min_bytes_budget, framing, field)?;
+            for item in values {
+                validate_opaque_node(item, depth + 1, field, min_bytes_budget)?;
             }
         }
         serde_json::Value::Object(values) => {
             if values.len() > SESSION_OPAQUE_MAX_ITEMS {
                 bail!("workspace session {field} exceeds the opaque state item limit");
             }
-            for (key, value) in values {
+            let framing = 2usize.saturating_add(values.len().saturating_sub(1));
+            consume_min_bytes(min_bytes_budget, framing, field)?;
+            for (key, item) in values {
                 if key.len() > SESSION_OPAQUE_MAX_STRING {
                     bail!("workspace session {field} contains an oversized key");
                 }
-                validate_opaque(value, depth + 1, field)?;
+                consume_min_bytes(min_bytes_budget, key.len().saturating_add(3), field)?;
+                validate_opaque_node(item, depth + 1, field, min_bytes_budget)?;
             }
         }
-        serde_json::Value::String(value) if value.len() > SESSION_OPAQUE_MAX_STRING => {
-            bail!("workspace session {field} contains an oversized string");
-        }
-        serde_json::Value::Number(value)
-            if value.as_f64().is_some_and(|number| !number.is_finite()) =>
-        {
-            bail!("workspace session {field} contains a non-finite number");
-        }
-        _ => {}
     }
     Ok(())
 }

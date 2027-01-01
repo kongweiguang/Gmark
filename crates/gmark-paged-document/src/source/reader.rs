@@ -39,13 +39,14 @@ pub(crate) struct SourceReader {
 impl Read for SourceReader {
     /// Verify each returned range against the same source used to create the reader.
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        if buffer.is_empty() || self.position >= self.source.opened_len {
+        let logical_len = self.source.logical_len();
+        if buffer.is_empty() || self.position >= logical_len {
             return Ok(0);
         }
         let end = self
             .position
             .saturating_add(buffer.len() as u64)
-            .min(self.source.opened_len);
+            .min(logical_len);
         let bytes = self
             .source
             .read_range(self.position, end)
@@ -64,7 +65,7 @@ impl Seek for SourceReader {
     fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
         let next = match position {
             SeekFrom::Start(offset) => i128::from(offset),
-            SeekFrom::End(offset) => i128::from(self.source.opened_len) + i128::from(offset),
+            SeekFrom::End(offset) => i128::from(self.source.logical_len()) + i128::from(offset),
             SeekFrom::Current(offset) => i128::from(self.position) + i128::from(offset),
         };
         self.position = u64::try_from(next).map_err(|_| {
