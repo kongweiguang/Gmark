@@ -11,10 +11,10 @@ use gpui::{
 
 use super::ime::{
     ImeCommitOutcome, ImeCompositionOwner, ImeEndOutcome, ImeFinishRequest, ImeOriginalSelection,
-    ImePreeditRequest, ImeStageOutcome, clamp_ime_range, utf8_range_to_utf16, utf8_to_utf16,
-    utf16_range_to_utf8,
+    ImePreeditRequest, ImeStageOutcome, utf8_range_to_utf16, utf8_to_utf16, utf16_range_to_utf8,
 };
 use super::input::{TextInput, TextInputEvent};
+use super::shared_ops::restore_ime_selection;
 
 impl TextInput {
     /// Requests native IME completion via [`Window::finish_ime_composition`].
@@ -45,8 +45,10 @@ impl TextInput {
 
 impl EntityInputHandler for TextInput {
     /// Captures the original selection baseline at native composition start.
-    fn composition_started(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.options.read_only {
+    ///
+    /// 强制校验 `focus_handle.is_focused(window)`（`BUG-023`），避免失焦后迟到的系统 IME 回调误改非焦点输入框。
+    fn composition_started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.options.read_only || !self.focus_handle.is_focused(window) {
             return;
         }
         let selection = self.original_selection();
@@ -102,19 +104,20 @@ impl EntityInputHandler for TextInput {
     /// explicit sessions terminate strictly on `composition_ended`.
     fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if let Some(original) = self.ime.unmark_compat() {
-            self.selected_range = clamp_ime_range(&self.text, original.range);
-            self.selection_reversed = original.reversed && !self.selected_range.is_empty();
+            let (range, reversed) = restore_ime_selection(&self.text, original);
+            self.selected_range = range;
+            self.selection_reversed = reversed;
             cx.emit(TextInputEvent::ImeCompositionEnded { committed: false });
         }
         cx.notify();
     }
 
-    /// Handles ordinary typing when idle, buffers explicit sessions, or commits implicit macOS IME sessions immediately.
+    /// Handles ordinary text typing when focused, buffers explicit sessions, or commits implicit macOS IME sessions immediately.
     fn replace_text_in_range(
         &mut self,
         range_utf16: Option<Range<usize>>,
         new_text: &str,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.options.read_only || self.ime.is_rejecting_until_end() {
@@ -139,6 +142,9 @@ impl EntityInputHandler for TextInput {
             }
             ImeCommitOutcome::NotActive => {}
         }
+        if !self.focus_handle.is_focused(window) {
+            return;
+        }
         let range = range_utf16
             .as_ref()
             .map(|range| utf16_range_to_utf8(&self.text, range))
@@ -152,10 +158,13 @@ impl EntityInputHandler for TextInput {
         range_utf16: Option<Range<usize>>,
         new_text: &str,
         new_selected_range_utf16: Option<Range<usize>>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.options.read_only || self.ime.is_rejecting_until_end() {
+            return;
+        }
+        if !self.focus_handle.is_focused(window) && !self.ime.has_active_ime_composition() {
             return;
         }
         let selection = self.original_selection();
@@ -171,8 +180,9 @@ impl EntityInputHandler for TextInput {
         match outcome {
             ImeStageOutcome::CancelledImplicit { restore_selection } => {
                 if let Some(original) = restore_selection {
-                    self.selected_range = clamp_ime_range(&self.text, original.range);
-                    self.selection_reversed = original.reversed && !self.selected_range.is_empty();
+                    let (range, reversed) = restore_ime_selection(&self.text, original);
+                    self.selected_range = range;
+                    self.selection_reversed = reversed;
                 }
                 cx.emit(TextInputEvent::ImeCompositionEnded { committed: false });
                 cx.notify();
@@ -202,8 +212,9 @@ impl EntityInputHandler for TextInput {
             }
             ImeEndOutcome::Cancelled { restore_selection } => {
                 if let Some(original) = restore_selection {
-                    self.selected_range = clamp_ime_range(&self.text, original.range);
-                    self.selection_reversed = original.reversed && !self.selected_range.is_empty();
+                    let (range, reversed) = restore_ime_selection(&self.text, original);
+                    self.selected_range = range;
+                    self.selection_reversed = reversed;
                 }
                 false
             }

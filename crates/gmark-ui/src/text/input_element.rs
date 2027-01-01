@@ -6,12 +6,13 @@ use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
     IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Render, ShapedLine, SharedString, Size, Style, Styled, TextRun, UnderlineStyle, Window,
-    div, fill, point, prelude::*, px, relative, size,
+    Pixels, Render, ShapedLine, SharedString, Size, Style, Styled, TextRun, Window, div, fill,
+    point, prelude::*, px, relative, size,
 };
 
-use super::input::{TextInput, TextInputEvent, TextInputSlot};
-use super::source_layout::source_monospace_font_family;
+use super::input::{TextInput, TextInputEvent, TextInputLayoutCacheKey, TextInputSlot};
+use super::shared_ops::build_ime_marked_runs;
+use super::source_layout::{compute_scale_bits, source_monospace_font_family};
 use crate::theme::{ThemeManager, workbench::SurfaceKind};
 use crate::visual_preferences::VisualPreferencesManager;
 
@@ -33,6 +34,8 @@ impl TextInputElement {
 /// Prepared frame geometry handed from `prepaint` to `paint`.
 pub(super) struct TextInputPrepaintState {
     line: Option<ShapedLine>,
+    cache_key: TextInputLayoutCacheKey,
+    cache_hit: bool,
     horizontal_offset: Pixels,
     selection: Option<PaintQuad>,
     cursor: Option<PaintQuad>,
@@ -105,7 +108,9 @@ impl Element for TextInputElement {
         };
 
         let style = window.text_style();
+        let font = style.font();
         let font_size = style.font_size.to_pixels(window.rem_size());
+        let scale_bits = compute_scale_bits(window.scale_factor(), window.rem_size());
         let run_color = if is_placeholder {
             wb.text_tertiary
         } else if input.options.read_only {
@@ -113,51 +118,43 @@ impl Element for TextInputElement {
         } else {
             wb.text_primary
         };
-        let base_run = TextRun {
-            len: display_text.len(),
-            font: style.font(),
-            color: run_color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-
         let marked_range = (!is_placeholder)
             .then(|| input.ime.marked_range())
             .flatten();
-        let runs = if let Some(marked) = marked_range {
-            let start = marked.start.min(display_text.len());
-            let end = marked.end.min(display_text.len());
-            vec![
-                TextRun {
-                    len: start,
-                    ..base_run.clone()
-                },
-                TextRun {
-                    len: end.saturating_sub(start),
-                    background_color: Some(wb.accent.opacity(0.10)),
-                    underline: Some(UnderlineStyle {
-                        color: Some(wb.accent),
-                        thickness: px(1.5),
-                        wavy: false,
-                    }),
-                    ..base_run.clone()
-                },
-                TextRun {
-                    len: display_text.len().saturating_sub(end),
-                    ..base_run
-                },
-            ]
-            .into_iter()
-            .filter(|run| run.len > 0)
-            .collect()
-        } else {
-            vec![base_run]
+        let preedit_accent = wb.accent;
+
+        let cache_key = TextInputLayoutCacheKey {
+            text: display_text.as_ref().to_owned(),
+            is_placeholder,
+            font: font.clone(),
+            font_size_bits: f32::from(font_size).to_bits(),
+            scale_bits,
+            run_color,
+            marked_range: marked_range.clone(),
+            preedit_accent,
         };
 
-        let line = window
-            .text_system()
-            .shape_line(display_text.clone(), font_size, &runs, None);
+        let (line, cache_hit) = if input.layout_cache_key.as_ref() == Some(&cache_key)
+            && let Some(cached) = input.last_layout.as_ref()
+        {
+            (cached.clone(), true)
+        } else {
+            let base_run = TextRun {
+                len: display_text.len(),
+                font,
+                color: run_color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let runs =
+                build_ime_marked_runs(display_text.len(), base_run, marked_range, preedit_accent);
+            let shaped =
+                window
+                    .text_system()
+                    .shape_line(display_text.clone(), font_size, &runs, None);
+            (shaped, false)
+        };
         let focused = input.focus_handle.is_focused(window);
         let ime_selection = input.ime.render_selection();
         let (selected_range, reversed) = ime_selection
@@ -224,6 +221,8 @@ impl Element for TextInputElement {
 
         TextInputPrepaintState {
             line: Some(line),
+            cache_key,
+            cache_hit,
             horizontal_offset,
             selection,
             cursor,
@@ -273,8 +272,16 @@ impl Element for TextInputElement {
                 cx,
             );
             let horizontal_offset = prepaint.horizontal_offset;
+            let cache_key = prepaint.cache_key.clone();
+            let cache_hit = prepaint.cache_hit;
             self.input.update(cx, |input, _cx| {
                 input.last_layout = Some(line);
+                input.layout_cache_key = Some(cache_key);
+                if cache_hit {
+                    input.layout_cache_hits = input.layout_cache_hits.saturating_add(1);
+                } else {
+                    input.layout_cache_misses = input.layout_cache_misses.saturating_add(1);
+                }
                 input.last_bounds = Some(bounds);
                 input.horizontal_offset = horizontal_offset;
             });

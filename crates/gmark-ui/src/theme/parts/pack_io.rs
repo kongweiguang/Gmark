@@ -465,15 +465,10 @@ fn ensure_safe_dir(dir: &Path) -> Result<(), PackError> {
     Ok(())
 }
 
-#[cfg(windows)]
-fn is_symlink_or_reparse_point(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt as _;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-    metadata.file_type().is_symlink()
-        || (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
-}
-
-#[cfg(not(windows))]
+/// 判断元数据是否指向符号链接或 NTFS junction（放行 OneDrive/iCloud 云占位重解析点）。
+///
+/// Windows 11 下直接检测 `FILE_ATTRIBUTE_REPARSE_POINT`（`0x0400`）会误伤云同步文件；
+/// Rust 标准库的 `FileType::is_symlink()` 已准确区分链接与云占位符。
 fn is_symlink_or_reparse_point(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }

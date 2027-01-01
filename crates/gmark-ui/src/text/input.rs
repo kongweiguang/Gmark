@@ -6,8 +6,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, EventEmitter, FocusHandle, Focusable, Pixels,
-    ShapedLine, SharedString, Styled, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, Bounds, Context, Div, EventEmitter, FocusHandle, Focusable, Font, Hsla,
+    Pixels, ShapedLine, SharedString, Styled, Subscription, Window, div, prelude::*, px,
 };
 
 use super::ime::{ImeCompositionState, clamp_ime_range, sanitize_single_line_text};
@@ -97,6 +97,19 @@ pub(super) struct TextInputSnapshot {
     pub(super) selection_reversed: bool,
 }
 
+/// 缓存单行 `TextInput` 的 `shape_line` 输入键，避免未变化帧重复调用 DirectWrite / CoreText shaping。
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct TextInputLayoutCacheKey {
+    pub(super) text: String,
+    pub(super) is_placeholder: bool,
+    pub(super) font: Font,
+    pub(super) font_size_bits: u32,
+    pub(super) scale_bits: u32,
+    pub(super) run_color: Hsla,
+    pub(super) marked_range: Option<Range<usize>>,
+    pub(super) preedit_accent: Hsla,
+}
+
 type SubmitCallback = Arc<dyn Fn(&str, &mut Window, &mut App)>;
 type CancelCallback = Arc<dyn Fn(&mut Window, &mut App)>;
 
@@ -115,6 +128,9 @@ pub struct TextInput {
     pub(super) on_submit_cb: Option<SubmitCallback>,
     pub(super) on_cancel_cb: Option<CancelCallback>,
     pub(super) last_layout: Option<ShapedLine>,
+    pub(super) layout_cache_key: Option<TextInputLayoutCacheKey>,
+    pub(super) layout_cache_hits: u64,
+    pub(super) layout_cache_misses: u64,
     pub(super) last_bounds: Option<Bounds<Pixels>>,
     pub(super) horizontal_offset: Pixels,
     pub(super) is_selecting: bool,
@@ -150,6 +166,9 @@ impl TextInput {
             on_submit_cb: None,
             on_cancel_cb: None,
             last_layout: None,
+            layout_cache_key: None,
+            layout_cache_hits: 0,
+            layout_cache_misses: 0,
             last_bounds: None,
             horizontal_offset: px(0.0),
             is_selecting: false,
@@ -299,6 +318,18 @@ impl TextInput {
     #[must_use]
     pub fn last_bounds(&self) -> Option<Bounds<Pixels>> {
         self.last_bounds
+    }
+
+    /// Returns the cumulative number of `TextInput` shaping cache hits during `prepaint`.
+    #[must_use]
+    pub fn layout_cache_hits(&self) -> u64 {
+        self.layout_cache_hits
+    }
+
+    /// Returns the cumulative number of `TextInput` shaping cache misses (`shape_line` calls).
+    #[must_use]
+    pub fn layout_cache_misses(&self) -> u64 {
+        self.layout_cache_misses
     }
 
     /// Returns the current horizontal scroll pan offset in pixels.

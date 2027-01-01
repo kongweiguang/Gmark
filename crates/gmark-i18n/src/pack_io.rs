@@ -19,19 +19,13 @@ use crate::{I18nError, LanguagePackFormat, Result};
 
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Checks whether metadata represents a symlink or (on Windows) any reparse point.
+/// Checks whether metadata represents a symbolic link or NTFS junction.
+///
+/// On Windows 11, checking raw `FILE_ATTRIBUTE_REPARSE_POINT` (`0x0400`) rejects
+/// OneDrive and iCloud Drive cloud placeholder files (`IO_REPARSE_TAG_CLOUD_*`).
+/// `FileType::is_symlink()` accurately covers symlinks and junctions while allowing cloud files.
 pub(crate) fn is_symlink_or_reparse_point(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        metadata.file_type().is_symlink()
-            || (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
-    }
-    #[cfg(not(windows))]
-    {
-        metadata.file_type().is_symlink()
-    }
+    metadata.file_type().is_symlink()
 }
 
 /// Validates a directory path before writing or deleting packs, rejecting

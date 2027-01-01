@@ -13,6 +13,7 @@ mod input_element;
 mod input_ime;
 mod input_pointer;
 pub mod line_edit;
+mod shared_ops;
 mod source_geometry;
 pub mod source_layout;
 pub mod source_line;
@@ -43,10 +44,10 @@ pub use input::{
 };
 pub use line_edit::{LineEdit, LineOperation, plan_line_operation};
 pub use source_layout::{
-    HighlightCancellation, SourceDecorationCacheKey, SourceLayoutCacheKey, SourceLayoutIdentity,
-    SourceLayoutMeasurement, SourceLineDecorationCache, decorate_source_line,
-    source_line_decorations, source_line_number_digits_width, source_line_number_gap,
-    source_line_number_gutter_width, source_line_separator_text_gap, source_line_separator_x,
-    source_monospace_font_family,
+    DEFAULT_DECORATION_CACHE_CAPACITY, HighlightCancellation, SourceDecorationCacheKey,
+    SourceLayoutCacheKey, SourceLayoutIdentity, SourceLayoutMeasurement, SourceLineDecorationCache,
+    compute_scale_bits, decorate_source_line, source_line_decorations,
+    source_line_number_digits_width, source_line_number_gap, source_line_number_gutter_width,
+    source_line_separator_text_gap, source_line_separator_x, source_monospace_font_family,
 };
 pub use source_line::{SourceLine, SourceLineEvent, SourceLineHostAction, SourceLinePointerDrag};

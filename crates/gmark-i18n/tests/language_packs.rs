@@ -146,3 +146,25 @@ fn reimporting_the_active_custom_language_refreshes_its_bundle() {
     assert!(!catalog.set_language_by_id("ja-JP"));
     assert_eq!(catalog.strings().get("menu_file"), Some("File B"));
 }
+
+#[test]
+fn regular_language_pack_file_is_not_rejected_by_reparse_attribute_check() {
+    let root = tempdir().expect("temporary directory should be created");
+    let language_dir = root.path().join("languages");
+    fs::create_dir_all(&language_dir).expect("language directory should be created");
+    let pack_path = language_dir.join("fr-FR.json");
+    fs::write(
+        &pack_path,
+        r#"{ "id": "fr-FR", "name": "Français", "strings": { "menu_file": "Fichier" } }"#,
+    )
+    .expect("pack file should be written");
+
+    let mut catalog = I18nCatalog::default();
+    let report = catalog
+        .load_language_directory(&language_dir)
+        .expect("directory scan should succeed");
+    assert_eq!(report.loaded.len(), 1);
+    assert!(report.rejected.is_empty());
+    assert!(catalog.set_language_by_id("fr-FR"));
+    assert_eq!(catalog.strings().get("menu_file"), Some("Fichier"));
+}

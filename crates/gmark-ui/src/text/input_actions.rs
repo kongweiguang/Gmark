@@ -5,6 +5,7 @@
 use gpui::{Context, Window};
 
 use super::input::{TextInput, TextInputEvent, TextInputHostAction};
+use super::shared_ops::{DeleteDirection, resolve_delete_range};
 use crate::actions::{
     Copy, Cut, Delete, DeleteBack, DismissTransientUi, End, FocusNext, FocusPrev, Home,
     IndentBlock, MoveLeft, MoveRight, Newline, OutdentBlock, Paste, PasteAsPlainText, Redo,
@@ -175,16 +176,7 @@ impl TextInput {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.ime.has_active_ime_composition() || self.options.read_only {
-            return;
-        }
-        let range = if !self.selected_range.is_empty() {
-            self.selected_range.clone()
-        } else {
-            let start = previous_grapheme_boundary(&self.text, self.cursor_offset());
-            start..self.cursor_offset()
-        };
-        let _ = self.replace_text_in_utf8_range(range, "", true, cx);
+        self.apply_delete(DeleteDirection::BackwardGrapheme, cx);
     }
 
     pub(super) fn on_delete_forward(
@@ -193,16 +185,7 @@ impl TextInput {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.ime.has_active_ime_composition() || self.options.read_only {
-            return;
-        }
-        let range = if !self.selected_range.is_empty() {
-            self.selected_range.clone()
-        } else {
-            let end = next_grapheme_boundary(&self.text, self.cursor_offset());
-            self.cursor_offset()..end
-        };
-        let _ = self.replace_text_in_utf8_range(range, "", true, cx);
+        self.apply_delete(DeleteDirection::ForwardGrapheme, cx);
     }
 
     pub(super) fn on_word_delete_back(
@@ -211,16 +194,7 @@ impl TextInput {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.ime.has_active_ime_composition() || self.options.read_only {
-            return;
-        }
-        let range = if !self.selected_range.is_empty() {
-            self.selected_range.clone()
-        } else {
-            let start = previous_word_boundary(&self.text, self.cursor_offset());
-            start..self.cursor_offset()
-        };
-        let _ = self.replace_text_in_utf8_range(range, "", true, cx);
+        self.apply_delete(DeleteDirection::BackwardWord, cx);
     }
 
     pub(super) fn on_word_delete_forward(
@@ -229,15 +203,19 @@ impl TextInput {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.apply_delete(DeleteDirection::ForwardWord, cx);
+    }
+
+    fn apply_delete(&mut self, direction: DeleteDirection, cx: &mut Context<Self>) {
         if self.ime.has_active_ime_composition() || self.options.read_only {
             return;
         }
-        let range = if !self.selected_range.is_empty() {
-            self.selected_range.clone()
-        } else {
-            let end = next_word_boundary(&self.text, self.cursor_offset());
-            self.cursor_offset()..end
-        };
+        let range = resolve_delete_range(
+            &self.text,
+            &self.selected_range,
+            self.cursor_offset(),
+            direction,
+        );
         let _ = self.replace_text_in_utf8_range(range, "", true, cx);
     }
 

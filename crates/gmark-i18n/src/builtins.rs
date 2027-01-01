@@ -32,10 +32,22 @@ impl BuiltinCatalog {
         self.bundles.get(language_id).cloned()
     }
 
+    /// 返回指定语言回退包；若内置目录不可用则返回空 bundle 而非 panic。
     pub(crate) fn fallback_bundle(&self, language_id: &str) -> TranslationBundle {
         self.bundle(language_id)
             .or_else(|| self.bundle(DEFAULT_LANGUAGE_ID))
-            .unwrap_or_else(|| panic!("built-in English catalog must exist"))
+            .unwrap_or_default()
+    }
+
+    fn empty_fallback() -> Self {
+        Self {
+            bundles: BTreeMap::new(),
+            entries: Vec::new(),
+            schema: TranslationSchema {
+                scalar_keys: BTreeSet::new(),
+                group_keys: BTreeSet::new(),
+            },
+        }
     }
 
     pub(crate) fn language_name(&self, language_id: &str) -> Option<&str> {
@@ -54,11 +66,17 @@ impl BuiltinCatalog {
     }
 }
 
+/// 返回嵌入式内置翻译目录；若解析意外失败则退化为空目录而不是在库层 panic。
 pub(crate) fn builtin_catalog() -> &'static BuiltinCatalog {
     static CATALOG: OnceLock<BuiltinCatalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        load_builtin_catalog()
-            .unwrap_or_else(|error| panic!("embedded built-in i18n catalog is invalid: {error}"))
+        let catalog = load_builtin_catalog();
+        debug_assert!(
+            catalog.is_ok(),
+            "embedded built-in i18n catalog is invalid: {:?}",
+            catalog.as_ref().err()
+        );
+        catalog.unwrap_or_else(|_| BuiltinCatalog::empty_fallback())
     })
 }
 
