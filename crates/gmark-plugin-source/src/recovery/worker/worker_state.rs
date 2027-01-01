@@ -2,23 +2,34 @@
 
 use super::*;
 
+/// 统一对单条已脱离关闭上下文执行非阻塞重试；已毒化锁沿用内部状态避免遗漏未落盘载荷。
+fn try_run_detached_retry(entry: &Mutex<Option<WorkerContext>>) -> Result<(), String> {
+    let mut guard = match entry.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::WouldBlock) => {
+            return Err("detached recovery retry is already in progress".to_owned());
+        }
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+    };
+    let Some(context) = guard.as_mut() else {
+        return Ok(());
+    };
+    context.retry_detached_failed()?;
+    *guard = None;
+    Ok(())
+}
+
 /// 对已关闭文档保留的失败恢复载荷做有界重试；后台线程执行实际写盘，等待受 timeout
 /// 限制，避免阻塞 UI 线程或无限驻留。只有所有保留任务实际写入成功才清除粘滞错误。
 pub(in super::super) fn retry_detached_recovery_shutdowns(timeout: Duration) -> Result<(), String> {
     let deadline = Instant::now() + timeout;
     let entries = {
         let (state, _) = detached_shutdown_state();
-        let state = state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.retries.clone()
+        lock_unpoisoned(state).retries.clone()
     };
     if entries.is_empty() {
         let (state, _) = detached_shutdown_state();
-        let state = state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        return match state.error.as_ref() {
+        return match lock_unpoisoned(state).error.as_ref() {
             Some(error) => Err(error.clone()),
             None => Ok(()),
         };
@@ -45,35 +56,7 @@ pub(in super::super) fn retry_detached_recovery_shutdowns(timeout: Duration) -> 
         thread::Builder::new()
             .name("gmark-detached-recovery-retry".to_owned())
             .spawn(move || {
-                let result = match worker_entry.try_lock() {
-                    Ok(mut guard) => match guard.as_mut() {
-                        Some(context) => match context.retry_detached_failed() {
-                            Ok(()) => {
-                                *guard = None;
-                                Ok(())
-                            }
-                            Err(error) => Err(error),
-                        },
-                        None => Ok(()),
-                    },
-                    Err(std::sync::TryLockError::WouldBlock) => {
-                        Err("detached recovery retry is already in progress".to_owned())
-                    }
-                    Err(std::sync::TryLockError::Poisoned(poisoned)) => {
-                        let mut guard = poisoned.into_inner();
-                        match guard.as_mut() {
-                            Some(context) => match context.retry_detached_failed() {
-                                Ok(()) => {
-                                    *guard = None;
-                                    Ok(())
-                                }
-                                Err(error) => Err(error),
-                            },
-                            None => Ok(()),
-                        }
-                    }
-                };
-                let _ = ack_tx.send(result);
+                let _ = ack_tx.send(try_run_detached_retry(&worker_entry));
             })
             .map_err(|error| format!("failed to spawn detached recovery retry: {error}"))?;
         let result = match ack_rx.recv_timeout(remaining) {
@@ -95,9 +78,7 @@ pub(in super::super) fn retry_detached_recovery_shutdowns(timeout: Duration) -> 
         }
     }
     let (state, _) = detached_shutdown_state();
-    let mut state = state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut state = lock_unpoisoned(state);
     state.retries.retain(|entry| match entry.try_lock() {
         Ok(guard) => guard.is_some(),
         Err(std::sync::TryLockError::WouldBlock) => true,
@@ -172,13 +153,15 @@ impl SharedRecoveryState {
         !self.close_barrier_queued.swap(true, Ordering::AcqRel)
     }
 
+    /// 统一获取共享恢复状态锁（毒化时沿用内部状态），消除本文件重复的锁样板。
+    fn lock_inner(&self) -> MutexGuard<'_, SharedRecoveryInner> {
+        lock_unpoisoned(&self.inner)
+    }
+
     /// Returns `true` if a live journal path or active worker is currently bound.
     #[must_use]
     pub fn has_active_journal(&self) -> bool {
-        let inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let inner = self.lock_inner();
         inner.journal_path.is_some() || inner.mailbox.is_some()
     }
 
@@ -204,10 +187,7 @@ impl SharedRecoveryState {
         if self.is_discarded() {
             return Ok(());
         }
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut inner = self.lock_inner();
         if self.is_discarded() || inner.mailbox.is_some() {
             return Ok(());
         }
@@ -247,10 +227,7 @@ impl SharedRecoveryState {
         self.discarded.store(false, Ordering::Release);
         self.recovered_from_crash.store(true, Ordering::Release);
         self.close_barrier_queued.store(false, Ordering::Release);
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut inner = self.lock_inner();
         self.spawn_worker_locked(
             &mut inner,
             Some(journal),
@@ -319,12 +296,7 @@ impl SharedRecoveryState {
         source_path: Option<PathBuf>,
         format_id: Option<&str>,
     ) -> Result<(), String> {
-        let has_sender = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .mailbox
-            .is_some();
+        let has_sender = self.lock_inner().mailbox.is_some();
         if !has_sender {
             return Ok(());
         }
@@ -691,45 +663,27 @@ impl SharedRecoveryState {
     }
 
     pub(super) fn mailbox_stats(&self) -> (usize, usize, u64, bool) {
-        let mailbox = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .mailbox
-            .as_ref()
-            .map(Arc::clone);
+        let mailbox = self.lock_inner().mailbox.as_ref().map(Arc::clone);
         mailbox.map_or((0, 0, 0, false), |mailbox| mailbox.stats())
     }
 
     pub(in super::super) fn set_error(&self, message: String) {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut inner = self.lock_inner();
         inner.last_error = Some(message);
     }
 
     pub(in super::super) fn record_checkpoint_completed(&self) {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut inner = self.lock_inner();
         inner.checkpoint_count = inner.checkpoint_count.saturating_add(1);
     }
 
     pub(in super::super) fn push_retired(&self, retired: RetiredRecoveryJournal) {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut inner = self.lock_inner();
         inner.retired.push(retired);
     }
 
     pub(in super::super) fn set_journal_path(&self, path: Option<PathBuf>) {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut inner = self.lock_inner();
         inner.journal_path = path;
     }
 
@@ -750,10 +704,7 @@ impl SharedRecoveryState {
 
     /// Worker records Flush completion once the ordered barrier and retry pass finish.
     pub(in super::super) fn complete_flush(&self, success: bool) {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut inner = self.lock_inner();
         inner.pending_flushes = inner.pending_flushes.saturating_sub(1);
         if success {
             inner.completed_flushes = inner.completed_flushes.saturating_add(1);
@@ -762,10 +713,7 @@ impl SharedRecoveryState {
 
     /// 回滚已计入的异步 Flush 计数，避免 enqueue 失败后 pending 状态泄漏。
     pub(super) fn decrement_pending_flush(&self) {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut inner = self.lock_inner();
         inner.pending_flushes = inner.pending_flushes.saturating_sub(1);
     }
 }

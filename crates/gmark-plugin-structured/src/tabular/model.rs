@@ -134,22 +134,15 @@ impl TabularModel {
     /// Strips a leading UTF-8 BOM while recording [`Self::bom_offset`] so subsequent edits still
     /// write to exact document byte ranges without corrupting or duplicating the BOM.
     pub fn rebuild_from_bytes(&mut self, bytes: Arc<[u8]>) -> Result<(), String> {
-        let (index_bytes, bom_offset) = if bytes.starts_with(UTF8_BOM) {
-            (
-                Arc::<[u8]>::from(&bytes[UTF8_BOM.len()..]),
-                UTF8_BOM.len() as u64,
-            )
-        } else {
-            (bytes, 0)
-        };
-        let options = DelimitedIndexOptions {
-            delimiter: self.delimiter,
-            has_headers: self.has_headers,
-            ..DelimitedIndexOptions::default()
-        };
         let cancel = SearchCancellation::default();
-        let index = DelimitedIndex::build_snapshot_cancellable(index_bytes, options, &cancel)
-            .map_err(|err| err.to_string())?;
+        let (index, bom_offset) =
+            build_delimited_index_cancellable(self.delimiter, self.has_headers, bytes, &cancel)?;
+        self.apply_rebuilt_index(index, bom_offset);
+        Ok(())
+    }
+
+    /// 在主线程应用已构建完成（包括后台线程预构建）的 `DelimitedIndex` 并收敛列窗与排序状态。
+    pub(crate) fn apply_rebuilt_index(&mut self, index: DelimitedIndex, bom_offset: u64) {
         let col_count = index.column_count();
         self.bom_offset = bom_offset;
         self.index = Some(index);
@@ -168,7 +161,6 @@ impl TabularModel {
         }
         self.clamp_horizontal_scroll_to_last_viewport();
         self.recompute_display_rows();
-        Ok(())
     }
 
     /// Returns parsed column headers (applying any in-flight header cell overrides).
@@ -420,4 +412,29 @@ impl TabularModel {
         self.clamp_horizontal_scroll_to_last_viewport();
         self.recompute_display_rows();
     }
+}
+
+/// 可在后台线程中调用的 `DelimitedIndex` 构建函数，处理前导 UTF-8 BOM 并支持取消令牌。
+pub(crate) fn build_delimited_index_cancellable(
+    delimiter: u8,
+    has_headers: bool,
+    bytes: Arc<[u8]>,
+    cancel: &SearchCancellation,
+) -> Result<(DelimitedIndex, u64), String> {
+    let (index_bytes, bom_offset) = if bytes.starts_with(UTF8_BOM) {
+        (
+            Arc::<[u8]>::from(&bytes[UTF8_BOM.len()..]),
+            UTF8_BOM.len() as u64,
+        )
+    } else {
+        (bytes, 0)
+    };
+    let options = DelimitedIndexOptions {
+        delimiter,
+        has_headers,
+        ..DelimitedIndexOptions::default()
+    };
+    let index = DelimitedIndex::build_snapshot_cancellable(index_bytes, options, cancel)
+        .map_err(|err| err.to_string())?;
+    Ok((index, bom_offset))
 }

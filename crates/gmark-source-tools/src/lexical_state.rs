@@ -11,6 +11,7 @@ use crate::lexical_delimiters::{
     lua_open_length, rust_raw_open, should_start_single_quote, starts_with, supports_template,
     supports_triple_quotes,
 };
+use crate::lexical_scan_utils::utf8_step as bounded_utf8_step;
 
 /// Lexical state at the beginning of a line. Line comments never occupy this state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -449,9 +450,7 @@ fn previous_char(text: &str, offset: usize) -> Option<(usize, char)> {
 }
 
 fn utf8_step(text: &str, index: usize) -> usize {
-    text.get(index..)
-        .and_then(|tail| tail.chars().next())
-        .map_or(1, char::len_utf8)
+    bounded_utf8_step(text, index, text.len())
 }
 
 fn transition(

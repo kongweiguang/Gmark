@@ -264,9 +264,22 @@ fn render_edges_canvas(
                 px(camera_y + edge.to_y * zoom),
             );
             let branch = branch_by_index.get(&edge.to_index).copied().flatten();
-            (from, to, palette.branch_color(branch).opacity(0.65))
+            // 桶 0 表示默认边色，桶 1..=4 对应 JsonGraphPalette::branch_accents[0..4]，
+            // 按色桶合批构建 PathBuilder，避免每条可见边一次 GPU draw call。
+            let bucket = match branch {
+                Some(index) => 1 + (index % palette.branch_accents.len()),
+                None => 0,
+            };
+            (from, to, bucket)
         })
         .collect();
+    let edge_colors = [
+        palette.edge.opacity(0.65),
+        palette.branch_accents[0].opacity(0.65),
+        palette.branch_accents[1].opacity(0.65),
+        palette.branch_accents[2].opacity(0.65),
+        palette.branch_accents[3].opacity(0.65),
+    ];
     let bounds_slot = Arc::clone(&canvas_bounds);
     canvas(
         move |bounds, window, cx| {
@@ -291,36 +304,43 @@ fn render_edges_canvas(
             let spacing = (32.0 * zoom).clamp(18.0, 56.0);
             let width = f32::from(bounds.size.width);
             let height = f32::from(bounds.size.height);
-            let mut grid = PathBuilder::stroke(px(1.0));
-            let mut x = camera_x.rem_euclid(spacing);
-            while x <= width {
-                let mut y = camera_y.rem_euclid(spacing);
-                while y <= height {
-                    let c = point(bounds.origin.x + px(x), bounds.origin.y + px(y));
-                    grid.move_to(point(c.x - px(1.5), c.y));
-                    grid.line_to(point(c.x + px(1.5), c.y));
-                    grid.move_to(point(c.x, c.y - px(1.5)));
-                    grid.line_to(point(c.x, c.y + px(1.5)));
-                    y += spacing;
+            if width > 0.0 && height > 0.0 {
+                let mut grid = PathBuilder::stroke(px(1.0));
+                let mut x = camera_x.rem_euclid(spacing);
+                while x <= width {
+                    let mut y = camera_y.rem_euclid(spacing);
+                    while y <= height {
+                        let c = point(bounds.origin.x + px(x), bounds.origin.y + px(y));
+                        grid.move_to(point(c.x - px(1.5), c.y));
+                        grid.line_to(point(c.x + px(1.5), c.y));
+                        grid.move_to(point(c.x, c.y - px(1.5)));
+                        grid.line_to(point(c.x, c.y + px(1.5)));
+                        y += spacing;
+                    }
+                    x += spacing;
                 }
-                x += spacing;
+                if let Ok(path) = grid.build() {
+                    window.paint_path(path, palette.grid);
+                }
             }
-            if let Ok(path) = grid.build() {
-                window.paint_path(path, palette.grid);
-            }
-            for (from, to, color) in &edges {
+            let mut builders: [Option<PathBuilder>; 5] = [None, None, None, None, None];
+            for (from, to, bucket) in &edges {
                 let from = point(bounds.origin.x + from.x, bounds.origin.y + from.y);
                 let to = point(bounds.origin.x + to.x, bounds.origin.y + to.y);
                 let control = (f32::from(to.x - from.x) * 0.5).max(24.0);
-                let mut builder = PathBuilder::stroke(px(1.2));
+                let builder = builders[*bucket].get_or_insert_with(|| PathBuilder::stroke(px(1.2)));
                 builder.move_to(from);
                 builder.cubic_bezier_to(
                     to,
                     point(from.x + px(control), from.y),
                     point(to.x - px(control), to.y),
                 );
-                if let Ok(path) = builder.build() {
-                    window.paint_path(path, *color);
+            }
+            for (bucket, builder) in builders.into_iter().enumerate() {
+                if let Some(builder) = builder
+                    && let Ok(path) = builder.build()
+                {
+                    window.paint_path(path, edge_colors[bucket]);
                 }
             }
         },

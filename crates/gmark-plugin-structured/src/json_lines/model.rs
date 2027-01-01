@@ -149,34 +149,50 @@ impl JsonLinesState {
 
     /// Rebuilds the streaming JSONL validation snapshot from `document`.
     pub fn rebuild_from_snapshot(&mut self, document: &dyn DocumentSnapshot, document_epoch: u64) {
-        self.generation = self.generation.wrapping_add(1);
+        let generation = self.generation.wrapping_add(1);
         let request = DerivedProjectionRequest {
             document_epoch,
             revision: document.revision().0,
-            generation: self.generation,
+            generation,
             root: None,
             item_limit: DEFAULT_JSON_LINES_ITEM_LIMIT,
         };
         match self.provider.build(document, &request, &NeverCancelled) {
             Ok(raw) => {
                 if let Some(typed) = raw.as_any().downcast_ref::<JsonLinesProjectionSnapshot>() {
-                    self.snapshot = Some(Arc::new(typed.clone()));
-                    self.error = None;
-                    self.recompute_filter();
-                    let count = self.records().len();
-                    if count == 0 {
-                        self.selected_record = None;
-                    } else if let Some(sel) = self.selected_record
-                        && sel >= count
-                    {
-                        self.selected_record = Some(count - 1);
-                    }
+                    self.apply_rebuilt_snapshot(generation, Arc::new(typed.clone()));
                 }
             }
             Err(err) => {
-                self.error = Some(err.to_string().into());
+                self.apply_rebuild_error(generation, err.to_string());
             }
         }
+    }
+
+    /// 应用同步或后台解析完成的 JSONL 快照并收窄选中索引。
+    pub(crate) fn apply_rebuilt_snapshot(
+        &mut self,
+        generation: u64,
+        snapshot: Arc<JsonLinesProjectionSnapshot>,
+    ) {
+        self.generation = generation;
+        self.snapshot = Some(snapshot);
+        self.error = None;
+        self.recompute_filter();
+        let count = self.records().len();
+        if count == 0 {
+            self.selected_record = None;
+        } else if let Some(sel) = self.selected_record
+            && sel >= count
+        {
+            self.selected_record = Some(count - 1);
+        }
+    }
+
+    /// 应用同步或后台解析产生的 JSONL 错误信息。
+    pub(crate) fn apply_rebuild_error(&mut self, generation: u64, err: String) {
+        self.generation = generation;
+        self.error = Some(err.into());
     }
 
     /// Returns all projected records in source order.

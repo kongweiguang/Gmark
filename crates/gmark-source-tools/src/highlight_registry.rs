@@ -2,11 +2,13 @@
 
 //! Tree-sitter 高亮注册表与全量捕获名到语义 `TokenClass` 映射。
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::LazyLock;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tree_sitter_highlight::{Highlight, HighlightConfiguration, HighlightEvent, Highlighter};
+use typst_syntax::{LinkedNode, Tag};
 
 use crate::SourceLanguage;
 use crate::highlight::{HighlightSpan, TokenClass, push_highlight_span};
@@ -292,12 +294,33 @@ pub(crate) fn configure_highlights(
     Some(config)
 }
 
+thread_local! {
+    /// 线程级复用 Highlighter 内部查询缓冲，避免每次视口/围栏高亮重复分配。
+    static THREAD_HIGHLIGHTER: RefCell<Highlighter> = RefCell::new(Highlighter::new());
+}
+
+/// 复用线程局部 `Highlighter` 执行 Tree-sitter 高亮；若发生重入则退回临时实例保证零 panic。
 pub(crate) fn tree_sitter_highlight(
     config: &HighlightConfiguration,
     source: &str,
     cancellation: Option<&AtomicUsize>,
 ) -> Option<Vec<HighlightSpan>> {
-    let mut highlighter = Highlighter::new();
+    THREAD_HIGHLIGHTER.with(|slot| {
+        if let Ok(mut highlighter) = slot.try_borrow_mut() {
+            run_tree_sitter_highlight(&mut highlighter, config, source, cancellation)
+        } else {
+            let mut highlighter = Highlighter::new();
+            run_tree_sitter_highlight(&mut highlighter, config, source, cancellation)
+        }
+    })
+}
+
+fn run_tree_sitter_highlight(
+    highlighter: &mut Highlighter,
+    config: &HighlightConfiguration,
+    source: &str,
+    cancellation: Option<&AtomicUsize>,
+) -> Option<Vec<HighlightSpan>> {
     let events = highlighter
         .highlight(config, source.as_bytes(), cancellation, |language_name| {
             CODE_HIGHLIGHT_REGISTRY.config_for_injection(language_name)
@@ -354,48 +377,66 @@ fn class_for_highlight(highlight: Highlight) -> Option<TokenClass> {
     })
 }
 
-/// 使用官方 `gmark_typst::highlight_typst` (`typst-syntax`) 生成排序不重叠的语义高亮区间。
+/// 直接使用 `typst-syntax` 生成排序且不重叠的语义高亮区间，避免反向依赖重型 `gmark-typst`。
 pub(crate) fn typst_highlight(
     source: &str,
     cancellation: Option<&AtomicUsize>,
 ) -> Option<Vec<HighlightSpan>> {
-    if cancellation.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed) != 0) {
+    if cancellation.is_some_and(|flag| flag.load(Ordering::Relaxed) != 0) {
         return None;
     }
-    let raw_spans = gmark_typst::highlight_typst(source);
-    let mut spans = Vec::with_capacity(raw_spans.len());
-    for span in raw_spans {
-        if cancellation.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed) != 0) {
-            return None;
-        }
-        let class = map_typst_token_kind(span.kind);
-        push_highlight_span(&mut spans, source, span.range.start, span.range.end, class);
+    if source.is_empty() {
+        return Some(Vec::new());
     }
+    let root = typst_syntax::parse(source);
+    let linked = LinkedNode::new(&root);
+    let mut spans = Vec::new();
+    collect_typst_highlight_spans(source, &linked, None, cancellation, &mut spans)?;
     Some(spans)
 }
 
-fn map_typst_token_kind(kind: gmark_typst::TypstTokenKind) -> TokenClass {
-    use gmark_typst::TypstTokenKind;
-    match kind {
-        TypstTokenKind::Comment => TokenClass::Comment,
-        TypstTokenKind::Keyword => TokenClass::Keyword,
-        TypstTokenKind::Heading | TypstTokenKind::Function => TokenClass::Function,
-        TypstTokenKind::Strong | TypstTokenKind::MathDelimiter => TokenClass::Type,
-        TypstTokenKind::Emph
-        | TypstTokenKind::Label
-        | TypstTokenKind::Ref
-        | TypstTokenKind::ListTerm => TokenClass::Property,
-        TypstTokenKind::String
-        | TypstTokenKind::Raw
-        | TypstTokenKind::Link
-        | TypstTokenKind::Escape => TokenClass::String,
-        TypstTokenKind::Number => TokenClass::Number,
-        TypstTokenKind::Interpolated => TokenClass::Variable,
-        TypstTokenKind::Operator | TypstTokenKind::MathOperator => TokenClass::Operator,
-        TypstTokenKind::ListMarker
-        | TypstTokenKind::Punctuation
-        | TypstTokenKind::MathGroupingParens => TokenClass::Punctuation,
-        // Reserved exclusively for Typst syntax errors (distinct rose/magenta across light & dark themes).
-        TypstTokenKind::Error => TokenClass::Constant,
+fn collect_typst_highlight_spans(
+    source: &str,
+    node: &LinkedNode<'_>,
+    inherited: Option<TokenClass>,
+    cancellation: Option<&AtomicUsize>,
+    out: &mut Vec<HighlightSpan>,
+) -> Option<()> {
+    if cancellation.is_some_and(|flag| flag.load(Ordering::Relaxed) != 0) {
+        return None;
+    }
+    let active = typst_syntax::highlight(node)
+        .map(map_typst_tag)
+        .or(inherited);
+    let mut children = node.children().peekable();
+    if children.peek().is_none() {
+        if let Some(class) = active {
+            let range = node.range();
+            if !range.is_empty() {
+                push_highlight_span(out, source, range.start, range.end, class);
+            }
+        }
+        return Some(());
+    }
+    for child in children {
+        collect_typst_highlight_spans(source, &child, active, cancellation, out)?;
+    }
+    Some(())
+}
+
+fn map_typst_tag(tag: Tag) -> TokenClass {
+    match tag {
+        Tag::Comment => TokenClass::Comment,
+        Tag::Keyword => TokenClass::Keyword,
+        Tag::Heading | Tag::Function => TokenClass::Function,
+        Tag::Strong | Tag::MathDelimiter => TokenClass::Type,
+        Tag::Emph | Tag::Label | Tag::Ref | Tag::ListTerm => TokenClass::Property,
+        Tag::String | Tag::Raw | Tag::Link | Tag::Escape => TokenClass::String,
+        Tag::Number => TokenClass::Number,
+        Tag::Interpolated => TokenClass::Variable,
+        Tag::Operator | Tag::MathOperator => TokenClass::Operator,
+        Tag::ListMarker | Tag::Punctuation | Tag::MathGroupingParens => TokenClass::Punctuation,
+        // 保留给 Typst 语法错误，避免在浅深主题下与常规字面量/标点混淆。
+        Tag::Error => TokenClass::Constant,
     }
 }

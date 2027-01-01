@@ -69,7 +69,7 @@ pub use highlight::{
     HighlightEngine, HighlightResult, HighlightSpan, TokenClass, highlight_fenced_code,
     highlight_source, highlight_source_cancellable,
 };
-pub use incremental::IncrementalFoldParser;
+pub use incremental::{IncrementalFoldParser, IncrementalSyntaxSession};
 pub use language::{
     ALL_SOURCE_LANGUAGES, FENCE_LANGUAGE_MENU_ITEMS, LANGUAGE_DESCRIPTORS, LanguageDescriptor,
     SourceLanguage, detect_language, detect_language_with_content, resolve_fence_language,

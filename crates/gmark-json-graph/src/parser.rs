@@ -24,6 +24,7 @@ struct GraphParser<'a> {
     truncated: bool,
     items: BTreeMap<CandidateKey, ProjectedItem>,
     item_keys: HashMap<JsonGraphItemId, CandidateKey>,
+    worst_key: Option<CandidateKey>,
     cancellation: &'a dyn CancellationSignal,
     root_path: String,
     root_label: String,

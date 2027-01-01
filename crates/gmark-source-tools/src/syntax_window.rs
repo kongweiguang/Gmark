@@ -244,13 +244,13 @@ fn highlight_parse_source(
 }
 
 /// Keeps parser tokens outside lexical comment/string regions, while making the protected
-/// region authoritative inside it. This covers grammars that only highlight template
-/// interpolation or otherwise omit a synthetic multiline delimiter's capture.
+/// region authoritative inside it. Uses an O(N + M) two-pointer sweep over sorted spans so
+/// large files with thousands of comments/strings stay linear instead of quadratic.
 fn merge_protected_spans(
-    primary: Vec<HighlightSpan>,
+    mut primary: Vec<HighlightSpan>,
     lexical: &[HighlightSpan],
 ) -> Vec<HighlightSpan> {
-    let protected: Vec<HighlightSpan> = lexical
+    let mut protected: Vec<HighlightSpan> = lexical
         .iter()
         .filter(|span| {
             matches!(
@@ -260,42 +260,121 @@ fn merge_protected_spans(
         })
         .cloned()
         .collect();
-    let mut merged: Vec<HighlightSpan> = primary
-        .into_iter()
-        .filter(|candidate| {
-            !protected.iter().any(|region| {
-                candidate.range.start() < region.range.end()
-                    && region.range.start() < candidate.range.end()
-            })
-        })
-        .collect();
-    merged.extend(protected);
-    merged.sort_by_key(|span| (span.range.start(), span.range.end()));
-    merged.dedup_by(|right, left| right.range == left.range && right.class == left.class);
+    if protected.is_empty() {
+        return primary;
+    }
+
+    if !is_sorted_by_start(&primary) {
+        primary.sort_by_key(|span| (span.range.start(), span.range.end()));
+    }
+    if !is_sorted_by_start(&protected) {
+        protected.sort_by_key(|span| (span.range.start(), span.range.end()));
+    }
+
+    let mut merged = Vec::with_capacity(primary.len() + protected.len());
+    let mut p_idx = 0usize;
+    let mut prot_idx = 0usize;
+    while p_idx < primary.len() || prot_idx < protected.len() {
+        match (primary.get(p_idx), protected.get(prot_idx)) {
+            (Some(cand), Some(region)) => {
+                // 受保护区间完全在候选之前：直接输出受保护区间并推进。
+                if region.range.end() <= cand.range.start() {
+                    push_dedup(&mut merged, region.clone());
+                    prot_idx += 1;
+                } else if cand.range.end() <= region.range.start() {
+                    // 候选完全在受保护区间之前，与后续受保护区间均不可能重叠。
+                    push_dedup(&mut merged, cand.clone());
+                    p_idx += 1;
+                } else {
+                    // 存在重叠：丢弃候选，保留受保护区间作为权威。
+                    p_idx += 1;
+                }
+            }
+            (Some(cand), None) => {
+                push_dedup(&mut merged, cand.clone());
+                p_idx += 1;
+            }
+            (None, Some(region)) => {
+                push_dedup(&mut merged, region.clone());
+                prot_idx += 1;
+            }
+            (None, None) => break,
+        }
+    }
     merged
 }
 
+fn is_sorted_by_start(spans: &[HighlightSpan]) -> bool {
+    spans.windows(2).all(|pair| {
+        (pair[0].range.start(), pair[0].range.end()) <= (pair[1].range.start(), pair[1].range.end())
+    })
+}
+
+fn push_dedup(out: &mut Vec<HighlightSpan>, span: HighlightSpan) {
+    if let Some(last) = out.last()
+        && last.range == span.range
+        && last.class == span.class
+    {
+        return;
+    }
+    out.push(span);
+}
+
+/// 使用二分查找将整窗高亮结果按 O(log N + K) 裁剪到单行字节区间。
 fn slice_highlight(highlight: &HighlightResult, range: Range<usize>) -> HighlightResult {
-    let spans = highlight
+    let Ok(range_start) = u64::try_from(range.start) else {
+        return HighlightResult {
+            language: highlight.language,
+            spans: Vec::new(),
+            engine: highlight.engine,
+        };
+    };
+    let Ok(range_end) = u64::try_from(range.end) else {
+        return HighlightResult {
+            language: highlight.language,
+            spans: Vec::new(),
+            engine: highlight.engine,
+        };
+    };
+    let first = highlight
         .spans
-        .iter()
-        .filter_map(|span| {
-            let start = usize::try_from(span.range.start()).ok()?.max(range.start);
-            let end = usize::try_from(span.range.end()).ok()?.min(range.end);
-            let local_start = u64::try_from(start.saturating_sub(range.start)).ok()?;
-            let local_end = u64::try_from(end.saturating_sub(range.start)).ok()?;
-            let range = (start < end)
-                .then(|| ByteRange::new(local_start, local_end))?
-                .ok()?;
-            Some(HighlightSpan {
-                range,
+        .partition_point(|span| span.range.end() <= range_start);
+    let mut spans = Vec::new();
+    for span in &highlight.spans[first..] {
+        if span.range.start() >= range_end {
+            break;
+        }
+        let Ok(raw_start) = usize::try_from(span.range.start()) else {
+            continue;
+        };
+        let Ok(raw_end) = usize::try_from(span.range.end()) else {
+            continue;
+        };
+        let start = raw_start.max(range.start);
+        let end = raw_end.min(range.end);
+        if start >= end {
+            continue;
+        }
+        let (Ok(local_start), Ok(local_end)) = (
+            u64::try_from(start.saturating_sub(range.start)),
+            u64::try_from(end.saturating_sub(range.start)),
+        ) else {
+            continue;
+        };
+        if let Ok(local_range) = ByteRange::new(local_start, local_end) {
+            spans.push(HighlightSpan {
+                range: local_range,
                 class: span.class,
-            })
-        })
-        .collect();
+            });
+        }
+    }
     HighlightResult {
         language: highlight.language,
         spans,
         engine: highlight.engine,
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/syntax_window.rs"]
+mod tests;

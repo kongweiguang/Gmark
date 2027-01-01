@@ -256,6 +256,9 @@ fn external_conflict_save_as_and_workspace_commands_end_to_end(cx: &mut TestAppC
             ),
             CommandDispatchResult::Handled
         );
+    });
+    visual_cx.run_until_parked();
+    visual_cx.update(|_window, cx| {
         assert!(!handle.has_external_conflict(cx));
         assert!(!handle.is_dirty(cx));
     });
@@ -275,6 +278,9 @@ fn external_conflict_save_as_and_workspace_commands_end_to_end(cx: &mut TestAppC
             ),
             CommandDispatchResult::Handled
         );
+    });
+    visual_cx.run_until_parked();
+    visual_cx.update(|_window, cx| {
         assert_eq!(
             handle.file_path(cx).as_deref(),
             Some(save_as_path.as_path())

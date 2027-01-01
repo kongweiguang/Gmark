@@ -8,6 +8,8 @@
 
 use std::sync::{Arc, Mutex};
 
+use gmark_document_core::DocumentSnapshot;
+use gmark_paged_document::{DelimitedIndex, SearchCancellation};
 use gmark_plugin_source::SharedSourceDocument;
 use gmark_ui::text::{TextInput, TextInputOptions, TextInputSlot};
 use gmark_ui::theme::ThemeManager;
@@ -211,6 +213,28 @@ impl TabularState {
             }
             Err(err) => self.error = Some(err.into()),
         }
+    }
+
+    /// 应用在后台线程中预构建完成的 `DelimitedIndex` 并重置过期的行内编辑与拖拽会话。
+    pub(crate) fn apply_rebuilt_index(
+        &mut self,
+        index: DelimitedIndex,
+        bom_offset: u64,
+        truncated: bool,
+    ) {
+        self.truncated = truncated;
+        self.editing_cell = None;
+        self.editing_original = None;
+        self.column_resize_drag = None;
+        self.hscroll_drag = None;
+        self.model.apply_rebuilt_index(index, bom_offset);
+        self.error = None;
+        self.clamp_selection_to_bounds();
+    }
+
+    /// 应用同步或后台重建表格索引时产生的错误信息。
+    pub(crate) fn apply_rebuild_error(&mut self, err: String) {
+        self.error = Some(err.into());
     }
 
     fn clamp_selection_to_bounds(&mut self) {
@@ -456,4 +480,31 @@ pub fn truncate_bounded_delimited_bytes(bytes: &mut Vec<u8>) {
     {
         bytes.truncate(start + err.valid_up_to());
     }
+}
+
+/// 从不可变文档快照按块读取有界 CSV/TSV 字节前缀（可安全运行于后台线程并响应取消）。
+pub(crate) fn read_bounded_bytes_from_snapshot(
+    snapshot: &dyn DocumentSnapshot,
+    cancel: &SearchCancellation,
+) -> Result<(Arc<[u8]>, bool), String> {
+    let len = snapshot.len();
+    let capped_len = len.min(MAX_PROJECTION_READ_BYTES);
+    let truncated = len > MAX_PROJECTION_READ_BYTES;
+    let mut bytes = Vec::with_capacity(capped_len as usize);
+    let mut cursor = 0u64;
+    while cursor < capped_len {
+        if cancel.is_cancelled() {
+            return Err("cancelled".to_owned());
+        }
+        let next = cursor.saturating_add(READ_CHUNK_BYTES).min(capped_len);
+        let chunk = snapshot
+            .read_range(cursor..next)
+            .map_err(|err| err.to_string())?;
+        bytes.extend_from_slice(&chunk);
+        cursor = next;
+    }
+    if truncated {
+        truncate_bounded_delimited_bytes(&mut bytes);
+    }
+    Ok((bytes.into(), truncated))
 }

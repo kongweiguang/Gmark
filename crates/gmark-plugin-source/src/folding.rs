@@ -136,20 +136,31 @@ impl FoldProjectionIndex {
         &self.regions
     }
 
-    /// Returns the outermost fold region starting on `line`, if any.
+    /// 返回从 `line` 开始的最外层折叠区间（`O(log F)` 二分查找）。
+    ///
+    /// 依赖 `self.regions` 始终按 `(start_line, Reverse(end_line))` 升序维护的不变量；
+    /// `apply_source_edit` 仅移除重叠区间并对后续区间施加统一偏移，不破坏该排序。
     #[must_use]
     pub fn region_starting(&self, line: usize) -> Option<&FoldRegion> {
+        let index = self
+            .regions
+            .partition_point(|region| region.start_line < line);
         self.regions
-            .iter()
+            .get(index)
             .filter(|region| region.start_line == line)
-            .max_by_key(|region| region.end_line)
     }
 
-    /// Returns the innermost region containing `line` (or starting on `line`).
+    /// 返回包含 `line`（或自 `line` 开始）的最内层折叠区间。
+    ///
+    /// 先以 `O(log F)` 复用 [`Self::region_starting`]，未命中时仅扫描 `start_line <= line`
+    /// 的前缀区间，避免遍历光标之后的全部折叠节点。
     #[must_use]
     pub fn region_at_or_enclosing(&self, line: usize) -> Option<&FoldRegion> {
         self.region_starting(line).or_else(|| {
-            self.regions
+            let prefix_end = self
+                .regions
+                .partition_point(|region| region.start_line <= line);
+            self.regions[..prefix_end]
                 .iter()
                 .filter(|region| line >= region.start_line && line <= region.end_line)
                 .max_by_key(|region| region.depth)
@@ -448,3 +459,7 @@ fn shift_usize(value: usize, delta: i128) -> usize {
         usize::MAX
     })
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/folding.rs"]
+mod tests;

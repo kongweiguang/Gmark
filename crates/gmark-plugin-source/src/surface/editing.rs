@@ -208,12 +208,12 @@ impl SourceSurfaceView {
     ) {
         self.set_external_conflict_reason(None);
         if matches!(resolution, ExternalSyncResolution::AutoMerged) {
-            self.write_merge_backup_journal();
+            self.write_merge_backup_journal(cx);
         } else if matches!(
             resolution,
             ExternalSyncResolution::IdenticalContent | ExternalSyncResolution::Reloaded
         ) {
-            self.clear_merge_backup_journal();
+            self.clear_merge_backup_journal_async(cx);
         }
         if matches!(
             resolution,
@@ -230,10 +230,12 @@ impl SourceSurfaceView {
         cx.notify();
     }
 
-    /// 将自动合并前本地快照写成独立可重放恢复日志，确保仍可找回合并前版本；
-    /// 当前文档的恢复主日志继续记录合并后的脏内容。
-    fn write_merge_backup_journal(&mut self) {
-        self.clear_merge_backup_journal();
+    /// 将自动合并前本地快照异步写成独立可重放恢复日志，避免在 GPUI UI 线程执行创建/fsync。
+    ///
+    /// 使用 `merge_backup_generation` 防护过期写入：若写入完成前备份已被清理或被新备份替代，
+    /// 后台任务立即删除自身生成的孤儿日志文件，不污染 `self.merge_backup_journal`。
+    fn write_merge_backup_journal(&mut self, cx: &mut Context<Self>) {
+        self.clear_merge_backup_journal_async(cx);
         let Some(recovery_dir) = self.recovery_dir.clone() else {
             return;
         };
@@ -249,45 +251,80 @@ impl SourceSurfaceView {
         let Some(format) = backup.source_format.clone() else {
             return;
         };
-        let Ok(bytes) = backup.read_all() else {
-            return;
-        };
-        let Ok(source) = String::from_utf8(bytes) else {
-            return;
-        };
         let file_path = self.file_path.clone().or_else(|| {
             let path = backup.identity.canonical_path.clone();
             (!path.as_os_str().is_empty()).then_some(path)
         });
         let format_id = self.format_id.as_str().to_owned();
-        match gmark_document_runtime::ResidentRecoveryJournal::create_formatted(
-            &recovery_dir,
-            file_path,
-            source,
-            format,
-        ) {
-            Ok(journal) => {
-                let mut journal = journal.with_format_id(format_id);
-                match journal.persist_initial_base() {
-                    Ok(()) => self.merge_backup_journal = Some(journal.path().to_path_buf()),
-                    Err(error) => {
-                        eprintln!("source merge recovery backup write failed: {error}")
+        let generation = self.merge_backup_generation;
+
+        cx.spawn(async move |this, cx| {
+            let written_path = cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = backup.read_all().ok()?;
+                    let source = String::from_utf8(bytes).ok()?;
+                    match gmark_document_runtime::ResidentRecoveryJournal::create_formatted(
+                        &recovery_dir,
+                        file_path,
+                        source,
+                        format,
+                    ) {
+                        Ok(journal) => {
+                            let mut journal = journal.with_format_id(format_id);
+                            match journal.persist_initial_base() {
+                                Ok(()) => Some(journal.path().to_path_buf()),
+                                Err(error) => {
+                                    eprintln!("source merge recovery backup write failed: {error}");
+                                    None
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("source merge recovery backup create failed: {error}");
+                            None
+                        }
                     }
-                }
+                })
+                .await;
+
+            let Some(path) = written_path else {
+                return;
+            };
+            let accepted = this
+                .update(cx, |view, _| {
+                    if view.merge_backup_generation == generation {
+                        view.merge_backup_journal = Some(path.clone());
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            if !accepted {
+                cx.background_executor()
+                    .spawn(async move { remove_merge_backup_file(&path) })
+                    .detach();
             }
-            Err(error) => {
-                eprintln!("source merge recovery backup create failed: {error}")
-            }
+        })
+        .detach();
+    }
+
+    /// 异步清理已保存/丢弃/重载不再需要的合并前恢复副本，避免 UI 线程删文件阻塞。
+    pub(super) fn clear_merge_backup_journal_async(&mut self, cx: &mut Context<Self>) {
+        self.merge_backup_generation = self.merge_backup_generation.wrapping_add(1);
+        if let Some(path) = self.merge_backup_journal.take() {
+            cx.background_executor()
+                .spawn(async move { remove_merge_backup_file(&path) })
+                .detach();
         }
     }
 
-    /// 清理已保存/丢弃/重载不再需要的合并前恢复副本，避免陈旧会话残留。
+    /// 同步清理合并前恢复副本（仅用于无 `Context` 的丢弃检查点路径）；同样递增代际以作废在飞写入。
     pub(super) fn clear_merge_backup_journal(&mut self) {
-        if let Some(path) = self.merge_backup_journal.take()
-            && let Err(error) = std::fs::remove_file(&path)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            eprintln!("source merge recovery backup cleanup failed: {error}");
+        self.merge_backup_generation = self.merge_backup_generation.wrapping_add(1);
+        if let Some(path) = self.merge_backup_journal.take() {
+            remove_merge_backup_file(&path);
         }
     }
 
@@ -593,5 +630,14 @@ impl SourceSurfaceView {
                 }
             }
         });
+    }
+}
+
+/// 删除合并前恢复备份文件；已不存在视为幂等成功。
+fn remove_merge_backup_file(path: &std::path::Path) {
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("source merge recovery backup cleanup failed: {error}");
     }
 }

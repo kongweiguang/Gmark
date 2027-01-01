@@ -391,6 +391,9 @@ fn structured_inspector_outline_jump_save_as_and_workspace_commands(cx: &mut Tes
             ),
             CommandDispatchResult::Handled
         );
+    });
+    visual_cx.run_until_parked();
+    visual_cx.update(|window, cx| {
         assert_eq!(
             json_handle.file_path(cx).as_deref(),
             Some(save_as_path.as_path())

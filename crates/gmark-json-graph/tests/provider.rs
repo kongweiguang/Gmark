@@ -344,3 +344,69 @@ fn handles_long_string_truncated_exactly_at_escaped_quote() {
     assert!(display.starts_with("aaaa"));
     assert!(display.ends_with('…'));
 }
+
+#[test]
+fn handles_long_string_truncated_at_multibyte_utf8_and_surrogate_pair_boundaries() {
+    // Place a 3-byte CJK character and a UTF-16 surrogate pair right around max_raw_bytes (480).
+    let utf8_prefix = "a".repeat(477);
+    let source_utf8 = format!(r#"{{"s":"{utf8_prefix}中trailing"}}"#).into_bytes();
+    let snap_utf8 = JsonGraphProvider
+        .build(
+            &MemoryDocument::new(14, source_utf8),
+            &request(14, 16),
+            &TestCancellation::default(),
+        )
+        .expect("truncated multibyte UTF-8 string must decode cleanly");
+    let display_utf8 = snap_utf8.projection().nodes[0].fields[0]
+        .display_value
+        .as_ref();
+    assert!(display_utf8.starts_with("aaaa"));
+    assert!(display_utf8.ends_with('…'));
+
+    let surr_prefix = "b".repeat(473);
+    let source_surr = format!(r#"{{"e":"{surr_prefix}\uD83D\uDE00trailing"}}"#).into_bytes();
+    let snap_surr = JsonGraphProvider
+        .build(
+            &MemoryDocument::new(15, source_surr),
+            &request(15, 16),
+            &TestCancellation::default(),
+        )
+        .expect("truncated surrogate pair must decode cleanly without partial escape");
+    let display_surr = snap_surr.projection().nodes[0].fields[0]
+        .display_value
+        .as_ref();
+    assert!(display_surr.starts_with("bbbb"));
+    assert!(display_surr.ends_with('…'));
+}
+
+#[test]
+fn fast_skip_past_item_limit_preserves_syntax_errors_and_budget_semantics() {
+    let mut items = Vec::with_capacity(500);
+    for i in 0..500 {
+        items.push(format!(r#"{{"id":{i},"nested":{{"k":"val-{i}"}}}}"#));
+    }
+    let valid_json = format!("[{}]", items.join(","));
+    let snapshot = JsonGraphProvider
+        .build(
+            &MemoryDocument::new(16, valid_json.into_bytes()),
+            &request(16, 12),
+            &TestCancellation::default(),
+        )
+        .expect("large JSON past item_limit must succeed");
+    assert!(snapshot.projection().truncated);
+    assert_eq!(snapshot.projection().nodes.len(), 12);
+    // Root node plus 11 earliest depth-1 container nodes (BFS container priority).
+    assert_eq!(snapshot.projection().nodes[0].label.as_ref(), "$");
+    assert_eq!(snapshot.projection().nodes[1].label.as_ref(), "[0]");
+    assert_eq!(snapshot.projection().nodes[11].label.as_ref(), "[10]");
+
+    let invalid_past_limit = br#"{"a":1,"b":2,"c":{"deep":{"bad":01}},"d":4}"#;
+    let err = JsonGraphProvider
+        .build(
+            &MemoryDocument::new(17, invalid_past_limit.to_vec()),
+            &request(17, 3),
+            &TestCancellation::default(),
+        )
+        .expect_err("invalid number past item_limit must still be rejected");
+    assert!(matches!(err, JsonGraphError::InvalidJson { .. }));
+}

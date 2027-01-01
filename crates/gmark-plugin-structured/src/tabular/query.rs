@@ -379,31 +379,114 @@ impl TabularModel {
         if let Some(sort) = self.sort
             && index.record_count() <= MAX_SORTABLE_ROWS
         {
-            let mut candidate_rows = rows.unwrap_or_else(|| (0..index.record_count()).collect());
-            let mut keyed: Vec<(u64, String)> = candidate_rows
-                .iter()
-                .map(|&rec| {
-                    let val = self
-                        .cell_value(TabularCellCoord {
-                            record: Some(rec),
-                            column: sort.column,
-                        })
-                        .unwrap_or_default();
-                    (rec, val)
-                })
-                .collect();
-            keyed.sort_by(|(_, a), (_, b)| {
-                let ord = compare_cell_values(a, b);
-                match sort.direction {
-                    SortDirection::Ascending => ord,
-                    SortDirection::Descending => ord.reverse(),
-                }
-            });
-            candidate_rows = keyed.into_iter().map(|(rec, _)| rec).collect();
-            rows = Some(candidate_rows);
+            let total_records = index.record_count();
+            let column = sort.column;
+            let candidate_rows = rows.unwrap_or_else(|| (0..total_records).collect());
+            if candidate_rows.is_empty() {
+                rows = Some(candidate_rows);
+            } else {
+                // 单次按列批量顺序读取并预构建 SortKey（Schwartzian 变换），
+                // 将原有的 N 次随机 read_records + O(N log N) 次 to_lowercase/f64 解析
+                // 收敛为 1 次顺序扫描 + 每行最多 1 次预处理。
+                let mut col_values: Vec<String> = index
+                    .read_records_columns(0, total_records as usize, column..column + 1)
+                    .map(|records| {
+                        records
+                            .into_iter()
+                            .map(|mut rec| rec.fields.pop().unwrap_or_default())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mut keyed: Vec<(u64, SortKey)> = candidate_rows
+                    .into_iter()
+                    .map(|rec| {
+                        let raw = if let Some(override_val) =
+                            self.cell_overrides.get(&TabularCellCoord {
+                                record: Some(rec),
+                                column,
+                            }) {
+                            override_val.clone()
+                        } else {
+                            col_values
+                                .get_mut(rec as usize)
+                                .map(std::mem::take)
+                                .unwrap_or_default()
+                        };
+                        (rec, SortKey::from_cell(raw))
+                    })
+                    .collect();
+                keyed.sort_by(|(_, a), (_, b)| {
+                    let ord = a.cmp_key(b);
+                    match sort.direction {
+                        SortDirection::Ascending => ord,
+                        SortDirection::Descending => ord.reverse(),
+                    }
+                });
+                rows = Some(keyed.into_iter().map(|(rec, _)| rec).collect());
+            }
         }
 
         self.display_rows = rows;
+    }
+}
+
+/// 预计算的排序键（Schwartzian 变换），保证与 [`compare_cell_values`] 严格等价的全序语义。
+enum SortKey {
+    Number {
+        value: f64,
+        raw: String,
+    },
+    /// 仅当原始文本包含非 ASCII 或大写字母时才物化 `lowered`，避免纯小写 ASCII 额外分配。
+    Text {
+        lowered: Option<String>,
+        raw: String,
+    },
+    Empty {
+        raw: String,
+    },
+}
+
+impl SortKey {
+    fn from_cell(raw: String) -> Self {
+        if let Some(value) = parse_finite_number(&raw) {
+            return Self::Number { value, raw };
+        }
+        if raw.trim().is_empty() {
+            return Self::Empty { raw };
+        }
+        let lowered = if raw.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+            None
+        } else {
+            Some(raw.to_lowercase())
+        };
+        Self::Text { lowered, raw }
+    }
+
+    fn cmp_key(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Number { value: a, raw: ra }, Self::Number { value: b, raw: rb }) => {
+                a.total_cmp(b).then_with(|| ra.cmp(rb))
+            }
+            (Self::Number { .. }, _) => Ordering::Less,
+            (_, Self::Number { .. }) => Ordering::Greater,
+            (
+                Self::Text {
+                    lowered: la,
+                    raw: ra,
+                },
+                Self::Text {
+                    lowered: lb,
+                    raw: rb,
+                },
+            ) => {
+                let a = la.as_deref().unwrap_or(ra.as_str());
+                let b = lb.as_deref().unwrap_or(rb.as_str());
+                a.cmp(b).then_with(|| ra.cmp(rb))
+            }
+            (Self::Text { .. }, Self::Empty { .. }) => Ordering::Less,
+            (Self::Empty { .. }, Self::Text { .. }) => Ordering::Greater,
+            (Self::Empty { raw: ra }, Self::Empty { raw: rb }) => ra.cmp(rb),
+        }
     }
 }
 
@@ -481,3 +564,7 @@ fn estimated_text_units(text: &str) -> f32 {
         })
         .fold(0.0_f32, f32::max)
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/tabular_query.rs"]
+mod tests;
