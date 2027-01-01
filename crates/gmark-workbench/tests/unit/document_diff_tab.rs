@@ -7,13 +7,18 @@ use crate::document_diff::{
 use std::sync::Arc;
 
 /// 构造带稳定身份与路径的测试快照。
-fn identity(path: &str, len: u64, modified: u128, platform: &str) -> FileIdentity {
+fn identity(path: &Path, len: u64, modified: u128, platform: &str) -> FileIdentity {
     FileIdentity {
-        canonical_path: PathBuf::from(path),
+        canonical_path: path.to_path_buf(),
         len,
         modified_nanos: Some(modified),
         platform_id: Some(Arc::from(platform)),
     }
+}
+
+/// 构造跨平台测试文档路径，避免在 Unix 上把反斜杠当作文件名字符。
+fn fixture_path(name: &str) -> PathBuf {
+    Path::new("docs").join(name)
 }
 
 /// 在两个修改块上构造完整外部冲突模型：本地为“本地一 / 保持 / 本地二”，
@@ -21,15 +26,16 @@ fn identity(path: &str, len: u64, modified: u128, platform: &str) -> FileIdentit
 fn sample_model() -> (ConflictDiffModel, MergeTarget) {
     let document_id = DocumentId::new();
     let base_revision = DocumentRevision(7);
-    let local_identity = identity("C:\\docs\\note.md", 80, 10, "local");
-    let disk_identity = identity("C:\\docs\\note.md", 90, 20, "disk");
+    let path = fixture_path("note.md");
+    let local_identity = identity(&path, 80, 10, "local");
+    let disk_identity = identity(&path, 90, 20, "disk");
     let local = "local-one\nkeep\nlocal-two\n";
     let disk = "disk-one\nkeep\ndisk-two\n";
     let old = DiffSnapshot::shared(document_id, base_revision, local_identity.clone(), local);
     let new = DiffSnapshot::plain(disk).with_identity(disk_identity.clone());
     let target = MergeTarget {
         document_id,
-        target_path: PathBuf::from("C:\\docs\\note.md"),
+        target_path: path,
         base_revision,
         disk_identity,
     };
@@ -61,8 +67,8 @@ fn sample_model() -> (ConflictDiffModel, MergeTarget) {
 /// 构造同一文档的新捕获，使回归覆盖真实的修订更新而非只替换草稿文本。
 fn recompare_capture(target: &MergeTarget, local: &str, disk: &str) -> (DiffCapture, DiffOutcome) {
     let revision = DocumentRevision(target.base_revision.0 + 1);
-    let local_identity = identity("C:\\docs\\note.md", 101, 30, "local-new");
-    let disk_identity = identity("C:\\docs\\note.md", 111, 40, "disk-new");
+    let local_identity = identity(&fixture_path("note.md"), 101, 30, "local-new");
+    let disk_identity = identity(&fixture_path("note.md"), 111, 40, "disk-new");
     let capture = DiffCapture {
         scenario: DiffScenario::ExternalConflict,
         document_id: Some(target.document_id),
@@ -494,8 +500,8 @@ fn save_failure_and_stale_recompare_keep_draft_without_crossing_bindings() {
     // 重新比较返回新绑定与新的本地快照：草稿仍保留，块动作脱离旧坐标。
     let new_local = "local-one\nkeep\nlocal-two\n";
     let new_disk = "new-disk\nkeep\nlocal-two\n";
-    let local_identity = identity("C:\\docs\\note.md", 101, 30, "local-new");
-    let disk_identity = identity("C:\\docs\\note.md", 111, 40, "disk-new");
+    let local_identity = identity(&fixture_path("note.md"), 101, 30, "local-new");
+    let disk_identity = identity(&fixture_path("note.md"), 111, 40, "disk-new");
     let new_revision = DocumentRevision(9);
     let old = DiffSnapshot::shared(target.document_id, new_revision, local_identity, new_local);
     let new = DiffSnapshot::plain(new_disk).with_identity(disk_identity.clone());
