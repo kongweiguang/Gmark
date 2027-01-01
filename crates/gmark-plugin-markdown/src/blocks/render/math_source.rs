@@ -214,29 +214,24 @@ impl Block {
         let ime_marked_selection = ime_preview
             .as_ref()
             .and_then(|preview| self.math_ime_marked_selection(preview));
-        let body = visible_session
-            .map(|session| {
-                let preview_raw = session.visual_preview_raw();
-                let trimmed = preview_raw
-                    .trim()
-                    .trim_start_matches('$')
-                    .trim_end_matches('$')
-                    .trim();
-                trimmed.to_owned()
-            })
+        let projection = visible_session.map(|session| {
+            gmark_math_edit::MathVisualProjection::from_document(session.document())
+        });
+        let body = projection
+            .as_ref()
+            .map(|projection| projection.render_latex().to_owned())
             .unwrap_or_else(|| self.math_source_text());
 
         let stage_inner: AnyElement =
             match crate::render::latex::render_inline_math_svg(&body, text_color, font_size) {
                 Ok(rendered) => {
-                    if let Some(session) = visible_session {
-                        let projection = gmark_math_edit::MathVisualProjection::from_document(
-                            session.document(),
-                        );
+                    if let (Some(session), Some(projection)) =
+                        (visible_session, projection.as_ref())
+                    {
                         render_math_editing_svg_content(
                             &rendered,
                             theme,
-                            &projection,
+                            projection,
                             session.editor().cursor(),
                             session.editor().selection(),
                             ime_marked_selection.as_ref(),

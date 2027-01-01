@@ -88,7 +88,7 @@ impl Element for CodeLanguageInputElement {
         } else {
             content.into()
         };
-        let focused = input.code_language_focus_handle.is_focused(window);
+        let focused = input.is_code_language_focused(window);
         let style = window.text_style();
         let run_color = if is_placeholder {
             colors.code_language_input_placeholder
@@ -211,9 +211,11 @@ impl Element for CodeLanguageInputElement {
                 input.input_paint_snapshot(crate::perf_bridge::InputPaintSurface::CodeLanguage),
             )
         };
-        if focus_handle.is_focused(window) {
+        if let Some(focus_handle) = focus_handle.as_ref()
+            && focus_handle.is_focused(window)
+        {
             window.handle_input(
-                &focus_handle,
+                focus_handle,
                 ElementInputHandler::new(bounds, self.input.clone()),
                 cx,
             );
@@ -244,7 +246,9 @@ impl Element for CodeLanguageInputElement {
             trace.record_gpui_text_paint();
         }
 
-        if focus_handle.is_focused(window)
+        if focus_handle
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window))
             && let Some(cursor) = prepaint.cursor.take()
         {
             window.paint_quad(cursor);

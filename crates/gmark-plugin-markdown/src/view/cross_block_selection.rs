@@ -106,12 +106,22 @@ impl MarkdownView {
             .tree
             .block_entity_by_id(selection.anchor_block)
             .map(|entity| entity.read(cx).record.id)
-            .or_else(|| self.tree.stable_block_record_id(selection.anchor_block));
+            .or_else(|| self.tree.stable_block_record_id(selection.anchor_block))
+            .or_else(|| {
+                self.stable_cross_block_selection
+                    .as_ref()
+                    .map(|s| s.anchor_record_id)
+            });
         let head_id = self
             .tree
             .block_entity_by_id(selection.head_block)
             .map(|entity| entity.read(cx).record.id)
-            .or_else(|| self.tree.stable_block_record_id(selection.head_block));
+            .or_else(|| self.tree.stable_block_record_id(selection.head_block))
+            .or_else(|| {
+                self.stable_cross_block_selection
+                    .as_ref()
+                    .map(|s| s.head_record_id)
+            });
         let (Some(anchor_id), Some(head_id)) = (anchor_id, head_id) else {
             return Vec::new();
         };
@@ -214,12 +224,22 @@ impl MarkdownView {
                 .tree
                 .block_entity_by_id(selection.anchor_block)
                 .map(|entity| entity.read(cx).record.id)
-                .or_else(|| self.tree.stable_block_record_id(selection.anchor_block));
+                .or_else(|| self.tree.stable_block_record_id(selection.anchor_block))
+                .or_else(|| {
+                    self.stable_cross_block_selection
+                        .as_ref()
+                        .map(|s| s.anchor_record_id)
+                });
             let head_record = self
                 .tree
                 .block_entity_by_id(selection.head_block)
                 .map(|entity| entity.read(cx).record.id)
-                .or_else(|| self.tree.stable_block_record_id(selection.head_block));
+                .or_else(|| self.tree.stable_block_record_id(selection.head_block))
+                .or_else(|| {
+                    self.stable_cross_block_selection
+                        .as_ref()
+                        .map(|s| s.head_record_id)
+                });
             if let (Some(anchor_id), Some(head_id)) = (anchor_record, head_record)
                 && let (Some(anchor_idx), Some(head_idx)) = (
                     records.iter().position(|(id, _)| *id == anchor_id),
@@ -346,9 +366,66 @@ impl MarkdownView {
         }
     }
 
+    /// 同步 `cross_block_selection` 到稳定 UUID 镜像，保证虚拟视口驱逐后仍可定位端点。
+    pub(super) fn sync_stable_cross_block_selection(&mut self, cx: &App) {
+        let Some(selection) = self.cross_block_selection.as_ref() else {
+            self.stable_cross_block_selection = None;
+            return;
+        };
+        let resolve_record_id = |entity_id: EntityId, fallback: Option<uuid::Uuid>| {
+            self.tree
+                .block_entity_by_id(entity_id)
+                .map(|entity| entity.read(cx).record.id)
+                .or_else(|| self.tree.stable_block_record_id(entity_id))
+                .or(fallback)
+        };
+        let prev = self.stable_cross_block_selection.as_ref();
+        let (Some(anchor_record_id), Some(head_record_id)) = (
+            resolve_record_id(selection.anchor_block, prev.map(|s| s.anchor_record_id)),
+            resolve_record_id(selection.head_block, prev.map(|s| s.head_record_id)),
+        ) else {
+            return;
+        };
+        let selection_snapshot = self.document.selection();
+        let start = selection_snapshot
+            .anchor
+            .byte_offset
+            .min(selection_snapshot.head.byte_offset) as usize;
+        let end = selection_snapshot
+            .anchor
+            .byte_offset
+            .max(selection_snapshot.head.byte_offset) as usize;
+        let doc_byte_range = (end > start).then_some(start..end);
+        self.stable_cross_block_selection = Some(super::StableCrossBlockSelection {
+            anchor_record_id,
+            anchor_offset: selection.anchor_offset,
+            head_record_id,
+            head_offset: selection.head_offset,
+            doc_byte_range,
+        });
+    }
+
+    /// 虚拟块重新物化或实体映射变化后，按稳定 UUID 镜像恢复瞬时 `EntityId`。
+    pub(super) fn rebind_cross_block_selection_from_stable(&mut self, cx: &App) {
+        let Some(stable) = self.stable_cross_block_selection.clone() else {
+            return;
+        };
+        let Some(selection) = self.cross_block_selection.as_mut() else {
+            return;
+        };
+        if let Some(anchor) = self.tree.block_entity_by_record_id(stable.anchor_record_id) {
+            selection.anchor_block = anchor.entity_id();
+        }
+        if let Some(head) = self.tree.block_entity_by_record_id(stable.head_record_id) {
+            selection.head_block = head.entity_id();
+        }
+        let _ = cx;
+    }
+
     /// 清空跨块选区、拖拽会话及所有块的投影选区高亮。
     pub fn clear_cross_block_selection(&mut self, cx: &mut Context<Self>) {
         let had_cross = self.cross_block_selection.take().is_some();
+        self.stable_cross_block_selection = None;
         self.pointer_block_drag = None;
         self.sync_cross_block_selection_projection(cx);
         if had_cross {

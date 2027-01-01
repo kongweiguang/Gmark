@@ -57,6 +57,17 @@ const SLOT_MATH: u64 = 3 << 32;
 const SLOT_MERMAID: u64 = 4 << 32;
 const SLOT_CODE_HIGHLIGHT: u64 = 5 << 32;
 
+const LOCAL_ASSET_META_TTL: Duration = Duration::from_millis(1500);
+const LOCAL_ASSET_META_MAX_ENTRIES: usize = 512;
+
+/// 缓存本地图片路径的规范化结果与 mtime/长度版本，避免每帧在 UI 线程重复调用
+/// `dunce::canonicalize` 与 `fs::metadata` 系统调用。
+struct CachedLocalAssetMeta {
+    canonical: PathBuf,
+    version: String,
+    checked_at: Instant,
+}
+
 /// 单次视图同步持有的调度/缓存状态；关闭视图时随 `MarkdownView` 一起释放。
 #[derive(Default)]
 pub(crate) struct AssetSyncState {
@@ -65,6 +76,7 @@ pub(crate) struct AssetSyncState {
     targets: HashMap<ResourceTargetId, AssetTargetBinding>,
     tasks: HashMap<ResourceKey, AssetTaskEntry>,
     cached_renders: HashMap<ResourceKey, CachedRenderValue>,
+    local_meta_cache: HashMap<PathBuf, CachedLocalAssetMeta>,
     started_at: Option<Instant>,
     /// 资源结果改变了这些实体，视图同步后据此只重测目标所在行。
     pending_remeasure: Vec<gpui::EntityId>,
@@ -280,11 +292,10 @@ fn image_resource_key(asset_key: &AssetKey, is_svg: bool) -> ResourceKey {
     )
 }
 
-/// 与块渲染器保持相同的 DefaultHasher 参数顺序；键不一致会让渲染器绕开调度器另起任务。
+/// 与块渲染器保持相同的稳定 128-bit FNV-1a 哈希顺序；键不一致会让渲染器绕开调度器另起任务。
 fn preview_key(source: &str, parameters: impl std::hash::Hash) -> u64 {
-    use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = crate::render::StableHasher::new();
     source.hash(&mut hasher);
     parameters.hash(&mut hasher);
     hasher.finish()
@@ -333,8 +344,45 @@ impl AssetSyncState {
         }
         self.targets.clear();
         self.cached_renders.clear();
+        self.local_meta_cache.clear();
         self.scheduler.clear();
         self.pending_remeasure.clear();
+    }
+
+    /// 复用 TTL 内的规范化路径与文件版本，消除每帧 UI 线程 `canonicalize` + `metadata` 抖动。
+    /// 显式重试时跳过缓存并立即刷新，保证断图重试能立刻观测到最新文件状态。
+    pub(super) fn resolve_local_asset_meta(
+        &mut self,
+        path: &Path,
+        force_refresh: bool,
+    ) -> (PathBuf, String) {
+        let now = Instant::now();
+        if !force_refresh
+            && let Some(cached) = self.local_meta_cache.get(path)
+            && now.duration_since(cached.checked_at) < LOCAL_ASSET_META_TTL
+        {
+            return (cached.canonical.clone(), cached.version.clone());
+        }
+        let canonical = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let version = local_asset_version(&canonical);
+        if self.local_meta_cache.len() >= LOCAL_ASSET_META_MAX_ENTRIES
+            && !self.local_meta_cache.contains_key(path)
+        {
+            self.local_meta_cache
+                .retain(|_, entry| now.duration_since(entry.checked_at) < LOCAL_ASSET_META_TTL);
+            if self.local_meta_cache.len() >= LOCAL_ASSET_META_MAX_ENTRIES {
+                self.local_meta_cache.clear();
+            }
+        }
+        self.local_meta_cache.insert(
+            path.to_path_buf(),
+            CachedLocalAssetMeta {
+                canonical: canonical.clone(),
+                version: version.clone(),
+                checked_at: now,
+            },
+        );
+        (canonical, version)
     }
 
     /// 所有调度时间只来自本视图单调时钟，避免系统时间回拨影响超时判断。
@@ -353,6 +401,7 @@ impl AssetSyncState {
         self.tasks.clear();
         self.targets.clear();
         self.cached_renders.clear();
+        self.local_meta_cache.clear();
         self.scheduler.clear();
         let prefix = format!("doc/{scope_id}/");
         if let Some(manager) = self.manager.as_ref() {

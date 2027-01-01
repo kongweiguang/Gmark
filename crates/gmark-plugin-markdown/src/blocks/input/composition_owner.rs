@@ -19,7 +19,7 @@ impl Block {
                 .math_input_context()
                 .map(|(slot, _)| BlockImeCompositionOwner::MathSlot(slot));
         }
-        if self.code_language_focus_handle.is_focused(window) {
+        if self.is_code_language_focused(window) {
             return Some(BlockImeCompositionOwner::CodeLanguage);
         }
         Some(BlockImeCompositionOwner::BlockText)

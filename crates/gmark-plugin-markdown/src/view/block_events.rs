@@ -70,11 +70,13 @@ impl MarkdownView {
             blocks.iter().map(Entity::entity_id).collect();
         self.block_subscriptions
             .retain(|entity_id, _| current_ids.contains(entity_id));
+        let owner_id = cx.entity_id();
         for block in blocks {
             let entity_id = block.entity_id();
             if self.block_subscriptions.contains_key(&entity_id) {
                 continue;
             }
+            block.update(cx, |blk, _| blk.set_quote_edge_owner(owner_id));
             let sub = cx.subscribe(&block, move |this, block, event, cx| {
                 this.handle_block_event(entity_id, block, event, cx);
             });
@@ -110,11 +112,13 @@ impl MarkdownView {
                 blocks.push(binding.cell.clone());
             }
         }
+        let owner_id = cx.entity_id();
         for block in blocks {
             let entity_id = block.entity_id();
             if self.block_subscriptions.contains_key(&entity_id) {
                 continue;
             }
+            block.update(cx, |blk, _| blk.set_quote_edge_owner(owner_id));
             let sub = cx.subscribe(&block, move |this, block, event, cx| {
                 this.handle_block_event(entity_id, block, event, cx);
             });

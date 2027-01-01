@@ -165,7 +165,7 @@ impl SelectablePlainTextElement {
 }
 
 pub struct SelectablePlainLayoutState {
-    lines: Rc<RefCell<Option<Vec<WrappedLine>>>>,
+    lines: Rc<RefCell<Option<Arc<Vec<WrappedLine>>>>>,
 }
 
 pub struct SelectablePlainPrepaintState {
@@ -216,7 +216,7 @@ impl Element for SelectablePlainTextElement {
                     AvailableSpace::MaxContent => Some(window.viewport_size().width.max(px(1.0))),
                 });
                 let shaped = if text.is_empty() {
-                    Vec::new()
+                    Arc::new(Vec::new())
                 } else {
                     let run = TextRun {
                         len: text.len(),
@@ -226,14 +226,18 @@ impl Element for SelectablePlainTextElement {
                         underline: None,
                         strikethrough: None,
                     };
-                    window
-                        .text_system()
-                        .shape_text(text.clone(), font_size, &[run], wrap_width, None)
-                        .map(|wrapped| wrapped.into_vec())
-                        .unwrap_or_default()
+                    crate::blocks::element::shape_shared_text_cached(
+                        &text,
+                        &[run],
+                        &base_font,
+                        font_size,
+                        line_height,
+                        wrap_width,
+                        window,
+                    )
                 };
                 let mut measured: Size<Pixels> = Size::default();
-                for line in &shaped {
+                for line in shaped.iter() {
                     let sz = line.size(line_height);
                     measured.width = measured.width.max(sz.width);
                     measured.height += sz.height;
@@ -258,7 +262,12 @@ impl Element for SelectablePlainTextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let line_height = px(self.font_size * self.line_height_multiplier);
-        let lines = request_layout.lines.borrow_mut().take().unwrap_or_default();
+        let lines = request_layout
+            .lines
+            .borrow_mut()
+            .take()
+            .map(|arc| (*arc).clone())
+            .unwrap_or_default();
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
 
         let text_end = self.text_offset.saturating_add(self.text.len());

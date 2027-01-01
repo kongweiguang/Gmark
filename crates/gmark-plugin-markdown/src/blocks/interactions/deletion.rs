@@ -256,7 +256,7 @@ impl Block {
             return;
         }
 
-        if self.code_language_focus_handle.is_focused(window) {
+        if self.is_code_language_focused(window) {
             return;
         }
 

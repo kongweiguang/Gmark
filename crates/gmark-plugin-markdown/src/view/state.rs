@@ -304,13 +304,14 @@ impl MarkdownView {
         self.cross_block_selection.as_ref()
     }
 
-    /// 设置或清空当前跨块选区，并同步投影到各可见块的视觉高亮。
+    /// 设置或清空当前跨块选区，同步稳定 UUID 镜像并投影到各可见块的视觉高亮。
     pub fn set_cross_block_selection(
         &mut self,
         selection: Option<CrossBlockSelection>,
         cx: &mut Context<Self>,
     ) {
         self.cross_block_selection = selection;
+        self.sync_stable_cross_block_selection(cx);
         self.sync_cross_block_selection_projection(cx);
         self.sync_live_cursor_and_selection(cx);
         cx.notify();

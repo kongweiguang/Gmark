@@ -109,12 +109,21 @@ impl MarkdownView {
             push_entity(&mut pinned, target);
         }
         if let Some(selection) = self.cross_block_selection.as_ref() {
-            push_entity(&mut pinned, selection.anchor_block);
-            push_entity(&mut pinned, selection.head_block);
-            push_entity(
-                &mut pinned,
-                self.active_block_id.unwrap_or(selection.head_block),
-            );
+            let anchor_entity = self
+                .stable_cross_block_selection
+                .as_ref()
+                .and_then(|s| self.tree.block_entity_by_record_id(s.anchor_record_id))
+                .map(|e| e.entity_id())
+                .unwrap_or(selection.anchor_block);
+            let head_entity = self
+                .stable_cross_block_selection
+                .as_ref()
+                .and_then(|s| self.tree.block_entity_by_record_id(s.head_record_id))
+                .map(|e| e.entity_id())
+                .unwrap_or(selection.head_block);
+            push_entity(&mut pinned, anchor_entity);
+            push_entity(&mut pinned, head_entity);
+            push_entity(&mut pinned, self.active_block_id.unwrap_or(head_entity));
         }
         if let Some(offset) = self.pending_reading_anchor_source_offset()
             && let Some(line) = self.document.line_for_offset(offset)

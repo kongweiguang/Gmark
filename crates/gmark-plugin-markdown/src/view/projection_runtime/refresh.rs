@@ -114,6 +114,7 @@ impl MarkdownView {
         }
 
         let force_full = force_full || previous.is_none() || mutation.is_none();
+        self.wake_shared_sync();
         self.schedule_projection_background(
             document_id,
             target_revision,

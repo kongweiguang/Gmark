@@ -211,63 +211,134 @@ fn push_escaped_literal(
     }
 }
 
-/// 将字面量正文转义为可无损往返的 Markdown，并同步维护可见偏移与源码偏移的双向映射。
-///
-/// 与 `parse_until` / `escaped_sequence_token_len` 严格对称：仅转义会再次触发行内语法的字符或序列
-/// （包括独立 `==`、`\![...]`、`\[^...]`、`\[...](...)` 与成对 `\$...$`），不对单个 `=`、`!` 或 `[TOC]` 过度转义。
-pub(super) fn escape_literal_text_with_offset_map(text: &str) -> InlineMarkdownOffsetMap {
-    const LITERAL_PREFIX_ESCAPES: &[(&str, &str)] = &[
-        ("</strong>", "\\</strong>"),
-        ("<strong>", "\\<strong>"),
-        ("</em>", "\\</em>"),
-        ("<em>", "\\<em>"),
-        ("</u>", "\\</u>"),
-        ("<u>", "\\<u>"),
-        ("\\", "\\\\"),
-        ("*", "\\*"),
-        ("_", "\\_"),
-        ("~", "\\~"),
-        ("^", "\\^"),
-        ("`", "\\`"),
-    ];
+const LITERAL_PREFIX_ESCAPES: &[(&str, &str)] = &[
+    ("</strong>", "\\</strong>"),
+    ("<strong>", "\\<strong>"),
+    ("</em>", "\\</em>"),
+    ("<em>", "\\<em>"),
+    ("</u>", "\\</u>"),
+    ("<u>", "\\<u>"),
+    ("\\", "\\\\"),
+    ("*", "\\*"),
+    ("_", "\\_"),
+    ("~", "\\~"),
+    ("^", "\\^"),
+    ("`", "\\`"),
+];
 
-    let mut escaped = String::new();
-    let mut visible_to_markdown = vec![0; text.len() + 1];
-    let mut markdown_to_visible = vec![0];
+/// 按与 [escape_literal_text_with_offset_map] 完全一致的规则将字面量正文追加到输出缓冲，
+/// 避免仅需序列化文本时分配双向偏移表。
+pub(super) fn escape_literal_text_into(text: &str, output: &mut String) {
+    output.reserve(text.len());
     let mut index = 0;
 
     while index < text.len() {
-        visible_to_markdown[index] = escaped.len();
         let rest = &text[index..];
 
         if let Some((prefix, replacement)) = LITERAL_PREFIX_ESCAPES
             .iter()
             .find(|(prefix, _)| rest.starts_with(prefix))
         {
+            output.push_str(replacement);
+            index += prefix.len();
+            continue;
+        }
+
+        if is_double_equals_at(text, index) {
+            output.push_str("\\=");
+            index += 1;
+            continue;
+        }
+
+        if rest.starts_with("![") && rest[2..].contains(']') {
+            output.push_str("\\!");
+            index += 1;
+            continue;
+        }
+
+        if literal_bracket_needs_escape(text, index) {
+            output.push_str("\\[");
+            index += 1;
+            continue;
+        }
+
+        if literal_dollar_needs_escape(text, index) {
+            output.push_str("\\$");
+            index += 1;
+            continue;
+        }
+
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        output.push(ch);
+        index += ch.len_utf8();
+    }
+}
+
+/// 将行内代码正文按 CommonMark 规则追加到输出缓冲，不分配偏移表。
+pub(super) fn escape_code_span_text_into(text: &str, output: &mut String) {
+    let needs_padding = !text.is_empty()
+        && !text.chars().all(|ch| ch == ' ')
+        && (text.starts_with([' ', '`']) || text.ends_with([' ', '`']));
+    if needs_padding {
+        output.push(' ');
+    }
+    output.push_str(text);
+    if needs_padding {
+        output.push(' ');
+    }
+}
+
+/// 将字面量正文转义为可无损往返的 Markdown，并同步维护可见偏移与源码偏移的双向映射。
+///
+/// 与 `parse_until` / `escaped_sequence_token_len` 严格对称：仅转义会再次触发行内语法的字符或序列
+/// （包括独立 `==`、`\![...]`、`\[^...]`、`\[...](...)` 与成对 `\$...$`），不对单个 `=`、`!` 或 `[TOC]` 过度转义。
+pub(super) fn escape_literal_text_with_offset_map(text: &str) -> InlineMarkdownOffsetMap {
+    let mut escaped = String::new();
+    let mut visible_to_markdown = vec![0; text.len() + 1];
+    let mut markdown_to_visible = vec![0];
+    let mut index = 0;
+
+    while index < text.len() {
+        let escaped_start = escaped.len();
+        let rest = &text[index..];
+
+        if let Some((prefix, replacement)) = LITERAL_PREFIX_ESCAPES
+            .iter()
+            .find(|(prefix, _)| rest.starts_with(prefix))
+        {
+            for slot in &mut visible_to_markdown[index..index + prefix.len()] {
+                *slot = escaped_start;
+            }
             push_escaped_literal(&mut escaped, &mut markdown_to_visible, index, replacement);
             index += prefix.len();
             continue;
         }
 
         if is_double_equals_at(text, index) {
+            visible_to_markdown[index] = escaped_start;
             push_escaped_literal(&mut escaped, &mut markdown_to_visible, index, "\\=");
             index += 1;
             continue;
         }
 
         if rest.starts_with("![") && rest[2..].contains(']') {
+            visible_to_markdown[index] = escaped_start;
             push_escaped_literal(&mut escaped, &mut markdown_to_visible, index, "\\!");
             index += 1;
             continue;
         }
 
         if literal_bracket_needs_escape(text, index) {
+            visible_to_markdown[index] = escaped_start;
             push_escaped_literal(&mut escaped, &mut markdown_to_visible, index, "\\[");
             index += 1;
             continue;
         }
 
         if literal_dollar_needs_escape(text, index) {
+            visible_to_markdown[index] = escaped_start;
             push_escaped_literal(&mut escaped, &mut markdown_to_visible, index, "\\$");
             index += 1;
             continue;
@@ -276,6 +347,10 @@ pub(super) fn escape_literal_text_with_offset_map(text: &str) -> InlineMarkdownO
         let Some(ch) = rest.chars().next() else {
             break;
         };
+        let char_len = ch.len_utf8();
+        for slot in &mut visible_to_markdown[index..index + char_len] {
+            *slot = escaped_start;
+        }
         let mut buf = [0u8; 4];
         push_escaped_literal(
             &mut escaped,
@@ -283,7 +358,7 @@ pub(super) fn escape_literal_text_with_offset_map(text: &str) -> InlineMarkdownO
             index,
             ch.encode_utf8(&mut buf),
         );
-        index += ch.len_utf8();
+        index += char_len;
     }
     visible_to_markdown[text.len()] = escaped.len();
     markdown_to_visible[escaped.len()] = text.len();
@@ -312,7 +387,7 @@ pub(super) fn escape_code_span_text_with_offset_map(text: &str) -> InlineMarkdow
 
     let mut visible_to_markdown = vec![0; text.len() + 1];
     for (visible, markdown_offset) in visible_to_markdown.iter_mut().enumerate() {
-        *markdown_offset = leading_padding + visible;
+        *markdown_offset = leading_padding + clamp_to_char_boundary(text, visible);
     }
 
     let content_start = leading_padding;
@@ -324,7 +399,7 @@ pub(super) fn escape_code_span_text_with_offset_map(text: &str) -> InlineMarkdow
         } else if markdown_offset >= content_end {
             text.len()
         } else {
-            markdown_offset - content_start
+            clamp_to_char_boundary(text, markdown_offset - content_start)
         };
     }
 

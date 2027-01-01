@@ -229,13 +229,13 @@ fn trim_bare_autolink_end(tokens: &[CharToken], start: usize, mut end: usize) ->
             end -= 1;
             continue;
         }
-        if matches!(last, ')' | ']' | '}') {
-            let open_ch = match last {
-                ')' => '(',
-                ']' => '[',
-                '}' => '{',
-                _ => unreachable!(),
-            };
+        let open_ch = match last {
+            ')' => Some('('),
+            ']' => Some('['),
+            '}' => Some('{'),
+            _ => None,
+        };
+        if let Some(open_ch) = open_ch {
             let mut open_count = 0usize;
             let mut close_count = 0usize;
             for token in &tokens[start..end] {

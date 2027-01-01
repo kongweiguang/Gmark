@@ -312,15 +312,12 @@ pub(super) fn has_closing_delimiter(
         return false;
     }
 
-    if matches!(
-        delimiter,
-        Delimiter::SuperscriptMarkdown | Delimiter::SubscriptMarkdown
-    ) {
-        let marker = match delimiter {
-            Delimiter::SuperscriptMarkdown => '^',
-            Delimiter::SubscriptMarkdown => '~',
-            _ => unreachable!(),
-        };
+    let script_marker = match delimiter {
+        Delimiter::SuperscriptMarkdown => Some('^'),
+        Delimiter::SubscriptMarkdown => Some('~'),
+        _ => None,
+    };
+    if let Some(marker) = script_marker {
         return locate_script_close(tokens, index + skip, marker).is_some();
     }
 

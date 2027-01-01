@@ -46,7 +46,6 @@ mod projection_sync;
 mod reading_anchor;
 mod reading_anchor_host;
 mod render;
-mod render_rows;
 mod render_virtual;
 mod rendered_scrollbar;
 mod session_and_a11y;
@@ -121,7 +120,8 @@ pub use table_ops::merge_markdown_table_fragments;
 pub use virtual_list::RenderedSourceAnchor;
 pub(crate) use virtual_rows::MAX_TABLE_BODY_ROWS_PER_ROW;
 
-const SHARED_SYNC_POLL_MS: u64 = 16;
+const SHARED_SYNC_ACTIVE_POLL_MS: u64 = 16;
+const SHARED_SYNC_IDLE_BACKOFF_STEPS_MS: &[u64] = &[64, 128, 250, 500, 1000];
 
 /// 表格目标单元格的视口揭示请求；只由键盘跨格/结构追加或显式聚焦登记，
 /// 在目标切片与单元格真实几何就绪后做最小滚动，避免用户主动滚动被每帧强制拉回。
@@ -166,6 +166,17 @@ pub struct CrossBlockSelection {
     pub head_offset: usize,
 }
 
+/// 跨虚拟驱逐稳定的跨块选区镜像：以块稳定 UUID 与可选文档字节范围锚定起止端点，
+/// 当瞬时 `EntityId` 因视口滚动被回收后重新物化时仍可精确还原。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct StableCrossBlockSelection {
+    pub(super) anchor_record_id: uuid::Uuid,
+    pub(super) anchor_offset: usize,
+    pub(super) head_record_id: uuid::Uuid,
+    pub(super) head_offset: usize,
+    pub(super) doc_byte_range: Option<std::ops::Range<usize>>,
+}
+
 /// 重载后待恢复的 Live 编辑焦点意图：记录重载时的文档身份与原有效焦点句柄，
 /// 仅在实体安装完成且窗口焦点仍属于本视图旧块/根节点时恢复，避免陈旧或切换后抢焦点。
 #[derive(Clone)]
@@ -190,6 +201,9 @@ pub struct MarkdownView {
     pub(super) pending_context_paste_target: Option<context_menu::ContextPasteTarget>,
     pub(super) pending_notices: Vec<(NoticeLevel, SharedString)>,
     pub(super) pending_focus_block: Option<EntityId>,
+    /// 大文档 Undo/Redo 调度异步投影期间挂起的焦点与选区恢复意图，
+    /// 仅在目标 revision 投影安装完成后应用，避免在旧 `DocumentTree` 上定位失配。
+    pub(super) pending_history_restore: Option<(u64, gmark_document_core::SourceSelection)>,
     /// 模态关闭后触发重载时，待新实体安装完成再校验恢复的编辑焦点意图。
     pub(super) pending_reload_focus: Option<PendingReloadFocusRestore>,
     pub(super) pending_open_slash_menu_block: Option<EntityId>,
@@ -252,6 +266,7 @@ pub struct MarkdownView {
     pub(super) cached_char_count_value: AtomicUsize,
     pub(super) cached_char_count_recomputes: AtomicU64,
     pub(super) cross_block_selection: Option<CrossBlockSelection>,
+    pub(super) stable_cross_block_selection: Option<StableCrossBlockSelection>,
     pub(crate) pointer_block_drag: Option<cross_block_selection::PointerBlockDragSession>,
     pub(super) table_cells: HashMap<EntityId, TableCellBinding>,
     pub(super) table_axis_preview: Option<TableAxisSelection>,
@@ -294,6 +309,10 @@ pub struct MarkdownView {
     pub(super) _find_subscriptions: Vec<Subscription>,
     pub(super) _subscriptions: Vec<Subscription>,
     pub(super) _shared_sync_task: Option<Task<()>>,
+    /// 持有进程级视图状态句柄以便在 `Drop`（无 `App` 上下文）时释放本标签条目（BUG-030）。
+    pub(super) shared_view_state: Option<SharedMarkdownViewState>,
+    /// 共享文档事件同步活动标志：由本视图本地变更/投影调度置位，避免空闲时高频唤醒 UI 线程。
+    pub(super) shared_sync_needs_poll: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Focusable for MarkdownView {
@@ -353,6 +372,7 @@ impl MarkdownView {
     ) -> Self {
         let encoding_locked = EncodingConversionGate::requires_confirmation(&document.encoding());
         let tab_state_id = config.item_id.as_uuid();
+        let shared_view_state = cx.try_global::<SharedMarkdownViewState>().cloned();
         let initial_view_state =
             Self::register_process_view_state(file_path.as_deref(), tab_state_id, cx);
         let last_observed_revision = document.revision();
@@ -406,6 +426,7 @@ impl MarkdownView {
             pending_context_paste_target: None,
             pending_notices: Vec::new(),
             pending_focus_block: None,
+            pending_history_restore: None,
             pending_reload_focus: None,
             pending_open_slash_menu_block: None,
             pending_ime_interactions: Vec::new(),
@@ -454,6 +475,7 @@ impl MarkdownView {
             cached_char_count_value: AtomicUsize::new(initial_char_count),
             cached_char_count_recomputes: AtomicU64::new(1),
             cross_block_selection: None,
+            stable_cross_block_selection: None,
             pointer_block_drag: None,
             table_cells: HashMap::new(),
             table_axis_preview: None,
@@ -495,6 +517,8 @@ impl MarkdownView {
             _find_subscriptions: Vec::new(),
             _subscriptions: Vec::new(),
             _shared_sync_task: None,
+            shared_view_state,
+            shared_sync_needs_poll: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         };
 
         // 监听全局编辑器设置变更（如字体族与回退链），实时触发重绘以同步排版缓存与行高重测。
@@ -507,6 +531,11 @@ impl MarkdownView {
         // 进程内同路径重开继承上次阅读位置；随后显式恢复会话可覆盖或清空该待恢复锚点。
         let initial_reading_anchor = view.view_state.reading_anchor.clone();
         view.seed_initial_reading_anchor(initial_reading_anchor, cx);
+        // 视图实体释放时回收其隔离的引用边界表，防止关闭标签后泄漏（BUG-021 / BUG-030）。
+        let owner_id = cx.entity_id();
+        view._subscriptions.push(cx.on_release(move |_, cx| {
+            crate::blocks::render::quote_edges::QuoteGroupEdgeStore::remove_owner(owner_id, cx);
+        }));
         view.start_shared_sync_poller(cx);
         view
     }

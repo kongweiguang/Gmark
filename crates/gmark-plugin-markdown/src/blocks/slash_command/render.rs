@@ -2,6 +2,8 @@
 
 //! 块左侧 gutter 操作按钮与 Slash 命令菜单浮层渲染。
 
+use gpui::prelude::FluentBuilder;
+
 use super::block_menu_state::{BlockActionMenuStore, BlockCapsuleBadge, block_capsule_badge};
 use super::resolver::{
     block_gutter_container_inset, block_gutter_represents_semantic_block, slash_menu_surface_bounds,
@@ -278,7 +280,9 @@ impl Block {
             .w(px(placement.width))
             .max_h(px(placement.max_height.max(1.0)))
             .overflow_y_scroll()
-            .track_scroll(&self.slash_menu_scroll_handle)
+            .when_some(self.slash_menu_scroll_handle.as_ref(), |el, handle| {
+                el.track_scroll(handle)
+            })
             .scrollbar_width(px(0.0))
             .p(px(d.menu_panel_padding))
             .flex()

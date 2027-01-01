@@ -2,7 +2,7 @@
 
 //! 进程级与编辑器作用域隔离的渲染资产 LRU 管理器。
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use gpui::Global;
@@ -56,12 +56,23 @@ impl AssetScopeGeneration {
         )
     }
 }
+#[derive(Debug)]
+struct LruNode {
+    key: AssetKey,
+    prev: Option<usize>,
+    next: Option<usize>,
+}
+
 /// Bounded LRU manager shared by render providers.
 #[derive(Debug)]
 pub struct RenderAssetManager {
     entries: HashMap<AssetKey, AssetEntry>,
     active_scopes: HashMap<u64, AssetScopeGeneration>,
-    lru: VecDeque<AssetKey>,
+    lru_nodes: Vec<Option<LruNode>>,
+    lru_free: Vec<usize>,
+    lru_index: HashMap<AssetKey, usize>,
+    lru_head: Option<usize>,
+    lru_tail: Option<usize>,
     resident_bytes: usize,
     budget_bytes: usize,
     next_generation: u64,
@@ -93,10 +104,15 @@ impl SharedRenderAssetManager {
     fn lock(&self) -> MutexGuard<'_, RenderAssetManager> {
         match self.inner.lock() {
             Ok(guard) => guard,
-            // A poisoned cache must not take down a document window.  The
-            // cache is disposable presentation state, so recovering the
-            // existing values is the safest failure mode.
-            Err(poisoned) => poisoned.into_inner(),
+            // A poisoned cache must not take down a document window. Recover
+            // the cache and reconcile `resident_bytes` + LRU links from the
+            // actual map entries so a mid-mutation panic can never leave
+            // accounting permanently drifted (BUG-040).
+            Err(poisoned) => {
+                let mut guard = poisoned.into_inner();
+                guard.reconcile_accounting();
+                guard
+            }
         }
     }
 
@@ -196,7 +212,11 @@ impl RenderAssetManager {
         Self {
             entries: HashMap::new(),
             active_scopes: HashMap::new(),
-            lru: VecDeque::new(),
+            lru_nodes: Vec::new(),
+            lru_free: Vec::new(),
+            lru_index: HashMap::new(),
+            lru_head: None,
+            lru_tail: None,
             resident_bytes: 0,
             budget_bytes: budget_bytes.max(1),
             next_generation: 0,
@@ -419,13 +439,114 @@ impl RenderAssetManager {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.active_scopes.clear();
-        self.lru.clear();
+        self.lru_nodes.clear();
+        self.lru_free.clear();
+        self.lru_index.clear();
+        self.lru_head = None;
+        self.lru_tail = None;
         self.resident_bytes = 0;
     }
 
+    /// Recomputes `resident_bytes` from live map entries and repairs the O(1)
+    /// LRU index so recovery after a poisoned mutex cannot drift.
+    pub(crate) fn reconcile_accounting(&mut self) {
+        self.resident_bytes = self
+            .entries
+            .values()
+            .map(|entry| state_bytes(&entry.state))
+            .fold(0usize, usize::saturating_add);
+        let keys: Vec<AssetKey> = self.entries.keys().cloned().collect();
+        self.lru_nodes.clear();
+        self.lru_free.clear();
+        self.lru_index.clear();
+        self.lru_head = None;
+        self.lru_tail = None;
+        for key in keys {
+            self.push_back_lru(key);
+        }
+    }
+
+    fn unlink_lru(&mut self, idx: usize) -> (Option<usize>, Option<usize>) {
+        let Some(node) = self.lru_nodes.get(idx).and_then(Option::as_ref) else {
+            return (None, None);
+        };
+        let prev = node.prev;
+        let next = node.next;
+        if let Some(prev_idx) = prev {
+            if let Some(Some(prev_node)) = self.lru_nodes.get_mut(prev_idx) {
+                prev_node.next = next;
+            }
+        } else if self.lru_head == Some(idx) {
+            self.lru_head = next;
+        }
+        if let Some(next_idx) = next {
+            if let Some(Some(next_node)) = self.lru_nodes.get_mut(next_idx) {
+                next_node.prev = prev;
+            }
+        } else if self.lru_tail == Some(idx) {
+            self.lru_tail = prev;
+        }
+        (prev, next)
+    }
+
+    fn append_existing_lru(&mut self, idx: usize) {
+        let tail = self.lru_tail;
+        if let Some(Some(node)) = self.lru_nodes.get_mut(idx) {
+            node.prev = tail;
+            node.next = None;
+        }
+        if let Some(tail_idx) = tail {
+            if let Some(Some(tail_node)) = self.lru_nodes.get_mut(tail_idx) {
+                tail_node.next = Some(idx);
+            }
+        } else {
+            self.lru_head = Some(idx);
+        }
+        self.lru_tail = Some(idx);
+    }
+
+    fn push_back_lru(&mut self, key: AssetKey) {
+        let idx = if let Some(reused) = self.lru_free.pop() {
+            self.lru_nodes[reused] = Some(LruNode {
+                key: key.clone(),
+                prev: None,
+                next: None,
+            });
+            reused
+        } else {
+            let next_idx = self.lru_nodes.len();
+            self.lru_nodes.push(Some(LruNode {
+                key: key.clone(),
+                prev: None,
+                next: None,
+            }));
+            next_idx
+        };
+        self.lru_index.insert(key, idx);
+        self.append_existing_lru(idx);
+    }
+
     fn touch(&mut self, key: &AssetKey) {
-        self.lru.retain(|candidate| candidate != key);
-        self.lru.push_back(key.clone());
+        if let Some(&idx) = self.lru_index.get(key) {
+            if self.lru_tail == Some(idx) {
+                return;
+            }
+            self.unlink_lru(idx);
+            self.append_existing_lru(idx);
+        } else {
+            self.push_back_lru(key.clone());
+        }
+    }
+
+    fn remove_lru(&mut self, key: &AssetKey) {
+        let Some(idx) = self.lru_index.remove(key) else {
+            return;
+        };
+        self.unlink_lru(idx);
+        if let Some(slot) = self.lru_nodes.get_mut(idx) {
+            *slot = None;
+        }
+        self.lru_free.push(idx);
     }
 
     fn remove(&mut self, key: &AssetKey) {
@@ -434,20 +555,27 @@ impl RenderAssetManager {
                 .resident_bytes
                 .saturating_sub(state_bytes(&entry.state));
         }
-        self.lru.retain(|candidate| candidate != key);
+        self.remove_lru(key);
+    }
+
+    fn oldest_evictable_key(&self, protected: Option<&AssetKey>) -> Option<AssetKey> {
+        let head = self.lru_head?;
+        let head_node = self.lru_nodes.get(head)?.as_ref()?;
+        if !protected.is_some_and(|key| key == &head_node.key) {
+            return Some(head_node.key.clone());
+        }
+        // Only one hop is needed because a single key is protected.
+        if let Some(next_idx) = head_node.next
+            && let Some(next_node) = self.lru_nodes.get(next_idx).and_then(Option::as_ref)
+        {
+            return Some(next_node.key.clone());
+        }
+        Some(head_node.key.clone())
     }
 
     fn evict_if_needed(&mut self, protected: Option<&AssetKey>) {
         while self.resident_bytes > self.budget_bytes {
-            let Some(candidate_index) = self
-                .lru
-                .iter()
-                .position(|candidate| !protected.is_some_and(|key| key == candidate))
-                .or_else(|| (!self.lru.is_empty()).then_some(0))
-            else {
-                break;
-            };
-            let Some(candidate) = self.lru.remove(candidate_index) else {
+            let Some(candidate) = self.oldest_evictable_key(protected) else {
                 break;
             };
             self.remove(&candidate);
@@ -465,5 +593,91 @@ fn state_bytes(state: &AssetState) -> usize {
             last_good.as_ref().map_or(0, |value| value.resident_bytes)
         }
         AssetState::Idle => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_key(name: &str) -> AssetKey {
+        AssetKey::new(name, "v1", 10, 10)
+    }
+
+    fn make_value(bytes: usize) -> AssetValue {
+        AssetValue::new(vec![0u8; bytes]).unwrap_or_else(|_| AssetValue {
+            bytes: Arc::from([]),
+            resident_bytes: 0,
+            render_image: None,
+            pixel_size: None,
+            intrinsic_logical_size: None,
+            has_transparency: false,
+        })
+    }
+
+    #[test]
+    fn o1_lru_evicts_least_recently_used_and_protects_current_key() {
+        let mut manager = RenderAssetManager::with_budget(20);
+        let k1 = make_key("a");
+        let k2 = make_key("b");
+        let k3 = make_key("c");
+
+        let t1 = manager.begin_load(k1.clone());
+        assert_eq!(manager.complete(&k1, t1, make_value(10)), Ok(true));
+        let t2 = manager.begin_load(k2.clone());
+        assert_eq!(manager.complete(&k2, t2, make_value(10)), Ok(true));
+        // Touch k1 so k2 becomes the oldest entry.
+        manager.touch(&k1);
+        let t3 = manager.begin_load(k3.clone());
+        assert_eq!(manager.complete(&k3, t3, make_value(10)), Ok(true));
+
+        assert!(manager.entry(&k2).is_none(), "k2 should be evicted first");
+        assert!(manager.entry(&k1).is_some());
+        assert!(manager.entry(&k3).is_some());
+        assert_eq!(manager.resident_bytes(), 20);
+    }
+
+    #[test]
+    fn reconcile_accounting_repairs_drifted_bytes_and_lru() {
+        let mut manager = RenderAssetManager::with_budget(100);
+        let k1 = make_key("a");
+        let k2 = make_key("b");
+        let t1 = manager.begin_load(k1.clone());
+        assert_eq!(manager.complete(&k1, t1, make_value(12)), Ok(true));
+        let t2 = manager.begin_load(k2.clone());
+        assert_eq!(manager.complete(&k2, t2, make_value(18)), Ok(true));
+
+        // Simulate a mid-mutation panic leaving drifted accounting and broken LRU.
+        manager.resident_bytes = 9999;
+        manager.lru_index.clear();
+        manager.lru_head = None;
+        manager.lru_tail = None;
+
+        manager.reconcile_accounting();
+        assert_eq!(manager.resident_bytes(), 30);
+        assert_eq!(manager.lru_index.len(), 2);
+        manager.remove(&k1);
+        assert_eq!(manager.resident_bytes(), 18);
+        manager.remove(&k2);
+        assert_eq!(manager.resident_bytes(), 0);
+        assert!(manager.lru_head.is_none());
+        assert!(manager.lru_tail.is_none());
+    }
+
+    #[test]
+    fn poison_recovery_reconciles_resident_bytes() {
+        let shared = SharedRenderAssetManager::default();
+        let k1 = make_key("x");
+        let tok = shared.begin_load(k1.clone());
+        assert_eq!(shared.complete(&k1, tok, make_value(24)), Ok(true));
+
+        let clone = shared.clone();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if let Ok(mut guard) = clone.inner.lock() {
+                guard.resident_bytes = 123_456;
+                panic!("simulate mid-mutation panic");
+            }
+        }));
+        assert_eq!(shared.resident_bytes(), 24);
     }
 }

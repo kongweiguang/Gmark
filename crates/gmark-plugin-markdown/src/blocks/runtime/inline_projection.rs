@@ -399,16 +399,43 @@ impl Block {
         {
             let raw = footnote_run.footnote.raw_markdown();
             let raw_len = raw.len();
+            let display_len = footnote_run.display_range.len();
             let local_start = range
                 .start
                 .saturating_sub(footnote_run.display_range.start)
-                .min(footnote_run.display_range.len());
+                .min(display_len);
             let local_end = range
                 .end
                 .saturating_sub(footnote_run.display_range.start)
-                .min(footnote_run.display_range.len());
-            let mapped_start = (raw_len * local_start) / footnote_run.display_range.len().max(1);
-            let mapped_end = (raw_len * local_end) / footnote_run.display_range.len().max(1);
+                .min(display_len);
+            let floor_char = |s: &str, mut idx: usize| {
+                idx = idx.min(s.len());
+                while idx > 0 && !s.is_char_boundary(idx) {
+                    idx -= 1;
+                }
+                idx
+            };
+            // 与 `markdown_offset_map` 对齐（BUG-003）：源文等价时按 UTF-8 字符边界 1:1 映射，
+            // 已解析为上标等不同长度文本时按原子节点映射（起点/内部 -> 0，终点 -> raw_len），
+            // 杜绝多字节脚注 ID（如 `[^注1]`）被线性插值切在字符中间导致 panic。
+            let (mapped_start, mapped_end) = if raw_len == display_len {
+                let s = floor_char(&raw, local_start);
+                let e = floor_char(&raw, local_end).max(s);
+                (s, e)
+            } else {
+                let map_atomic = |local: usize| {
+                    if local == 0 {
+                        0
+                    } else if local >= display_len {
+                        raw_len
+                    } else {
+                        0
+                    }
+                };
+                let s = map_atomic(local_start);
+                let e = map_atomic(local_end).max(s);
+                (s, e)
+            };
             let map = self.record.title.markdown_offset_map();
             let run_markdown_start = map.visible_to_markdown_offset(footnote_run.clean_range.start);
             return run_markdown_start + mapped_start..run_markdown_start + mapped_end;

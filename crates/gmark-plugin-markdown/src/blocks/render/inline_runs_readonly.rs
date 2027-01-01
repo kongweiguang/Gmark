@@ -1,7 +1,6 @@
 // @author kongweiguang
 
 use super::*;
-use crate::markdown::inline::InlineScript;
 use gmark_ui::text::{ResolvedGpuiFont, resolve_gpui_font_stack};
 
 /// 只读行内渲染上下文：传入单元格内容宽度上限与源单元格实体以复用公式限幅和已解析图片资产。
@@ -61,15 +60,7 @@ pub(crate) fn render_readonly_inline_tree_runs_with_context(
     let mut cursor = 0usize;
     for span in spans {
         if cursor < span.range.start {
-            let fallback_span = crate::markdown::inline::InlineSpan {
-                range: cursor..span.range.start,
-                style: crate::markdown::inline::InlineStyle::default(),
-                html_style: None,
-                link: None,
-                footnote: None,
-                math: None,
-                image: None,
-            };
+            let fallback_span = crate::blocks::element::plain_inline_span(cursor..span.range.start);
             children.extend(render_readonly_inline_text_word_segments(
                 &text[cursor..span.range.start],
                 &fallback_span,
@@ -107,15 +98,7 @@ pub(crate) fn render_readonly_inline_tree_runs_with_context(
     }
 
     if cursor < text.len() {
-        let fallback_span = crate::markdown::inline::InlineSpan {
-            range: cursor..text.len(),
-            style: crate::markdown::inline::InlineStyle::default(),
-            html_style: None,
-            link: None,
-            footnote: None,
-            math: None,
-            image: None,
-        };
+        let fallback_span = crate::blocks::element::plain_inline_span(cursor..text.len());
         children.extend(render_readonly_inline_text_word_segments(
             &text[cursor..],
             &fallback_span,
@@ -197,41 +180,31 @@ fn readonly_inline_text_run(
     let inline_style = span.map_or_else(Default::default, |span| span.style);
     let is_link = span.is_some_and(|span| span.link.is_some());
     let is_footnote = span.is_some_and(|span| span.footnote.is_some());
-    let mut color = if is_link || is_footnote {
-        theme.colors.text_link
-    } else if inline_style.code {
-        theme.colors.inline_code_text
-    } else {
-        style.base_color
-    };
-    if let Some(html_style) = span.and_then(|span| span.html_style)
-        && let Some(html_color) = html_style.color
-    {
-        color = html_css_color_to_hsla(html_color, color);
-    }
+    let color = crate::blocks::element::resolve_inline_run_color(
+        style.base_color,
+        inline_style,
+        span.and_then(|span| span.html_style),
+        is_link,
+        is_footnote,
+        true,
+        &theme.colors,
+    );
 
-    let active_font = if inline_style.code {
-        code_font
-    } else {
-        body_font
-    };
-    let family = active_font
+    let family = body_font
         .family
         .clone()
         .unwrap_or_else(|| gpui::Font::default().family);
-    let mut font = gpui::font(family);
+    let mut base_font = gpui::font(family);
     // 显式透传回退链，避免 `gpui::font(family)` 将 `fallbacks` 重置为 `None`。
-    font.fallbacks = active_font.fallbacks.clone();
-    font.weight = if inline_style.bold && style.font_weight < FontWeight::BOLD {
-        FontWeight::BOLD
-    } else {
-        style.font_weight
-    };
-    font.style = if inline_style.italic {
-        gpui::FontStyle::Italic
-    } else {
-        gpui::FontStyle::Normal
-    };
+    base_font.fallbacks = body_font.fallbacks.clone();
+    let font = crate::blocks::element::resolve_inline_run_font(
+        &base_font,
+        style.font_weight,
+        inline_style,
+        false,
+        true,
+        code_font,
+    );
 
     let underline =
         (inline_style.underline || is_link || is_footnote).then_some(gpui::UnderlineStyle {
@@ -327,16 +300,12 @@ fn render_readonly_inline_text_segment(
     }
 
     let ms_typo = &theme.markdown_style.typography;
-    let display_font_size = if span.style.has_script() {
-        (style.font_size * ms_typo.script_scale).max(6.0)
-    } else {
-        style.font_size
-    };
-    let script_offset = match span.style.script {
-        InlineScript::Normal => 0.0,
-        InlineScript::Superscript => -style.font_size * ms_typo.script_offset * 0.8,
-        InlineScript::Subscript => style.font_size * ms_typo.script_offset * 0.65,
-    };
+    let (display_font_size, script_offset) = crate::blocks::element::inline_script_metrics(
+        span.style.script,
+        style.font_size,
+        ms_typo.script_scale,
+        ms_typo.script_offset,
+    );
     let run = readonly_inline_text_run(text.len(), Some(span), style, theme, body_font, code_font);
     let mut element = div()
         .min_w(px(0.0))

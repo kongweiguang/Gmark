@@ -89,7 +89,7 @@ impl Block {
             return;
         }
 
-        if self.code_language_focus_handle.is_focused(window) {
+        if self.is_code_language_focused(window) {
             let visible_range = range_utf16
                 .as_ref()
                 .map(|range| self.code_language_range_from_utf16(range))

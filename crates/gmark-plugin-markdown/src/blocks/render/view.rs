@@ -38,8 +38,7 @@ impl Block {
             _ => true,
         };
         let slice_focused = focused && code_slice_contains_cursor;
-        let code_language_focused =
-            !self.is_read_only() && self.code_language_focus_handle.is_focused(window);
+        let code_language_focused = !self.is_read_only() && self.is_code_language_focused(window);
         let window_active = window.is_window_active();
         let selection_link_focused = self
             .selection_toolbar_link_focus
@@ -466,7 +465,12 @@ impl Block {
         } else {
             content
         };
-        let quote_edges = quote_edges::QuoteGroupEdgeStore::edges_for(self.record.id, cx);
+        let quote_edges = match self.quote_edge_owner {
+            Some(owner) => {
+                quote_edges::QuoteGroupEdgeStore::edges_for_owner(owner, self.record.id, cx)
+            }
+            None => quote_edges::QuoteGroupEdgeStore::edges_for(self.record.id, cx),
+        };
         let content = wrap_with_quote_guides(
             content,
             visible_quote_guides(self),

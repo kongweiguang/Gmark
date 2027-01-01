@@ -10,26 +10,34 @@ use uuid::Uuid;
 
 use super::*;
 
+/// 记录代码块自动换行开关状态，支持按块清理与按存活集合回收，避免长期会话泄漏。
 #[derive(Default)]
-struct CodeBlockWrapStore {
+pub(crate) struct CodeBlockWrapStore {
     unwrapped_blocks: HashSet<Uuid>,
 }
 
 impl Global for CodeBlockWrapStore {}
 
 impl CodeBlockWrapStore {
-    fn is_wrapped(block_id: Uuid, cx: &App) -> bool {
+    pub(crate) fn is_wrapped(block_id: Uuid, cx: &App) -> bool {
         cx.try_global::<Self>()
             .is_none_or(|store| !store.unwrapped_blocks.contains(&block_id))
     }
 
-    fn toggle(block_id: Uuid, cx: &mut App) {
+    pub(crate) fn toggle(block_id: Uuid, cx: &mut App) {
         if cx.try_global::<Self>().is_none() {
             cx.set_global(Self::default());
         }
         let store = cx.global_mut::<Self>();
         if !store.unwrapped_blocks.remove(&block_id) {
             store.unwrapped_blocks.insert(block_id);
+        }
+    }
+
+    /// 块实体释放时移除换行覆盖状态，避免关闭文件后 UUID 永久滞留。
+    pub(crate) fn remove_block(block_id: Uuid, cx: &mut App) {
+        if cx.try_global::<Self>().is_some() {
+            cx.global_mut::<Self>().unwrapped_blocks.remove(&block_id);
         }
     }
 }
@@ -53,8 +61,9 @@ impl Block {
         let blocks = &ms.blocks;
         let visual_prefs = VisualPreferencesManager::resolved_in(cx);
         let menu_material = wb.material(SurfaceKind::Elevated, visual_prefs);
-        let language_focused =
-            !self.is_read_only() && self.code_language_focus_handle.is_focused(window);
+        let language_focus_handle = self.ensure_code_language_focus_handle(cx);
+        let copy_focus_handle = self.ensure_code_copy_focus_handle(cx);
+        let language_focused = !self.is_read_only() && language_focus_handle.is_focused(window);
         let block_id = self.record.id;
         let code_slice = match self.virtual_slice.as_ref() {
             Some(VirtualBlockSlice::Code {
@@ -168,7 +177,7 @@ impl Block {
             .hover(|this| this.bg(wb.control_hover))
             .focus(|this| this.border_color(wb.focus_ring))
             .key_context(BLOCK_EDITOR_CONTEXT)
-            .track_focus(&self.code_language_focus_handle)
+            .track_focus(&language_focus_handle)
             .on_action(cx.listener(Self::on_code_language_newline))
             .on_action(cx.listener(Self::on_code_language_dismiss))
             .on_action(cx.listener(Self::on_code_language_delete_back))
@@ -252,7 +261,7 @@ impl Block {
             .id("code-block-copy")
             .debug_selector(|| "code-block-copy".to_owned())
             .tab_index(0)
-            .track_focus(&self.code_copy_focus_handle)
+            .track_focus(&copy_focus_handle)
             .h(px(24.0))
             .min_w(px(26.0))
             .px(px(if self.code_copy_feedback { 8.0 } else { 6.0 }))
@@ -282,7 +291,8 @@ impl Block {
                 cx.stop_propagation();
             })
             .on_click(cx.listener(|block, _event, window, cx| {
-                block.code_copy_focus_handle.focus(window, cx);
+                let handle = block.ensure_code_copy_focus_handle(cx);
+                handle.focus(window, cx);
                 block.copy_code_block(cx);
             }))
             .on_key_down(cx.listener(|block, event: &KeyDownEvent, _window, cx| {
@@ -405,9 +415,10 @@ impl Block {
                 body.font_fallbacks(fallbacks)
             })
             .when(!wrapped, |body| {
+                let scroll_handle = self.ensure_code_horizontal_scroll_handle();
                 body.overflow_x_scroll()
                     .whitespace_nowrap()
-                    .track_scroll(&self.code_horizontal_scroll_handle)
+                    .track_scroll(&scroll_handle)
             });
         if let Some((element, weak_block)) = slice_element {
             let move_geometry = Rc::clone(&slice_geometry);

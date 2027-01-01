@@ -2,22 +2,91 @@
 
 //! LaTeX display-math parsing and RaTeX SVG rendering helpers.
 
-use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, Mutex};
 
-use anyhow::{Context as _, anyhow, bail};
+use anyhow::{Context as _, anyhow};
 use gpui::{Hsla, Rgba};
+
+use super::{StableHasher, bounded_temp_cache_dir, write_cache_file_atomic};
 
 const DISPLAY_MATH_SCALE: f32 = 1.25;
 const INLINE_MATH_SCALE: f32 = 1.12;
 
-// The fallback is process-owned and randomly isolated. It is used only when
-// the persistent cache root cannot be validated; no shared/persistent temp
-// directory is introduced as a substitute.
-static PROCESS_LATEX_CACHE: OnceLock<Result<tempfile::TempDir, String>> = OnceLock::new();
+// In-memory LRU bounds keep repeated frames completely free of RaTeX layout
+// work and filesystem `stat()` calls without risking unbounded heap growth.
+const LATEX_MEM_MAX_ENTRIES: usize = 256;
+const LATEX_MEM_MAX_BYTES: usize = 16 * 1024 * 1024;
+const LATEX_DISK_MAX_FILES: usize = 512;
+const LATEX_DISK_MAX_BYTES: u64 = 32 * 1024 * 1024;
+
+#[derive(Default)]
+struct LatexMemoryCache {
+    entries: HashMap<String, (LatexSvgRender, u64)>,
+    total_bytes: usize,
+    clock: u64,
+}
+
+impl LatexMemoryCache {
+    fn get(&mut self, key: &str) -> Option<LatexSvgRender> {
+        let next_clock = self.clock.wrapping_add(1).max(1);
+        let (render, stamp) = self.entries.get_mut(key)?;
+        self.clock = next_clock;
+        *stamp = next_clock;
+        Some(render.clone())
+    }
+
+    fn insert(&mut self, key: String, render: LatexSvgRender) {
+        let item_bytes = render.svg.len();
+        if item_bytes > LATEX_MEM_MAX_BYTES {
+            return;
+        }
+        let next_clock = self.clock.wrapping_add(1).max(1);
+        self.clock = next_clock;
+        if let Some((prev, _)) = self.entries.insert(key, (render, next_clock)) {
+            self.total_bytes = self.total_bytes.saturating_sub(prev.svg.len());
+        }
+        self.total_bytes = self.total_bytes.saturating_add(item_bytes);
+        while self.entries.len() > LATEX_MEM_MAX_ENTRIES || self.total_bytes > LATEX_MEM_MAX_BYTES {
+            let Some(oldest_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, stamp))| *stamp)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some((removed, _)) = self.entries.remove(&oldest_key) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.svg.len());
+            }
+        }
+    }
+
+    fn reconcile_bytes(&mut self) {
+        self.total_bytes = self
+            .entries
+            .values()
+            .map(|(render, _)| render.svg.len())
+            .fold(0usize, usize::saturating_add);
+    }
+}
+
+static LATEX_MEMORY_CACHE: LazyLock<Mutex<LatexMemoryCache>> =
+    LazyLock::new(|| Mutex::new(LatexMemoryCache::default()));
+
+fn lock_latex_memory_cache() -> std::sync::MutexGuard<'static, LatexMemoryCache> {
+    match LATEX_MEMORY_CACHE.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            let mut guard = poisoned.into_inner();
+            guard.reconcile_bytes();
+            guard
+        }
+    }
+}
 
 /// Parsed display-math source preserved from Markdown.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,6 +239,18 @@ fn parse_svg_length_attr(tag: &str, name: &str) -> Option<f32> {
     raw.parse::<f32>().ok()
 }
 
+/// Returns a cached display-math SVG from the in-memory LRU without touching
+/// disk or running RaTeX layout.
+#[must_use]
+pub fn try_cached_display_math_svg(
+    source: &DisplayMathSource,
+    text_color: Hsla,
+    font_size: f32,
+) -> Option<LatexSvgRender> {
+    let key = latex_cache_key(&source.body, text_color, font_size);
+    lock_latex_memory_cache().get(&key)
+}
+
 /// Render a display-math source into a cached SVG file.
 pub fn render_display_math_svg(
     source: &DisplayMathSource,
@@ -193,33 +274,65 @@ fn render_latex_svg_to_cache(
     text_color: Hsla,
     font_size: f32,
 ) -> anyhow::Result<LatexSvgRender> {
-    let svg = render_latex_to_svg(latex, text_color, font_size)?;
     let key = latex_cache_key(latex, text_color, font_size);
-    let path = latex_cache_dir()?.join(format!("{key}.svg"));
-    if !path.exists()
-        && let Err(error) = fs::write(&path, &svg)
-    {
-        // A cache root can become unwritable after resolution (for
-        // example, permissions changing between frames). Retry once in
-        // the process-owned cache before surfacing a rendering error.
-        let fallback = process_latex_cache_dir()?;
-        let fallback_path = fallback.join(format!("{key}.svg"));
-        if fallback_path != path {
-            fs::write(&fallback_path, &svg).with_context(|| {
-                    format!(
-                        "failed to write process LaTeX SVG cache '{}' after persistent cache error ({error})",
-                        fallback_path.display()
-                    )
-                })?;
-            return Ok(LatexSvgRender {
-                path: fallback_path,
-                svg,
+    // Check in-memory LRU before touching the filesystem or running RaTeX so
+    // repeated frames avoid both CPU layout work and `stat()` syscalls.
+    if let Some(cached) = lock_latex_memory_cache().get(&key) {
+        return Ok(cached);
+    }
+
+    let primary_dir = latex_cache_dir()?;
+    let primary_path = primary_dir.join(format!("{key}.svg"));
+    if let Ok(svg) = fs::read_to_string(&primary_path) {
+        let render = LatexSvgRender {
+            path: primary_path,
+            svg,
+        };
+        lock_latex_memory_cache().insert(key, render.clone());
+        return Ok(render);
+    }
+
+    let svg = render_latex_to_svg(latex, text_color, font_size)?;
+    let path = if let Err(error) = write_cache_file_atomic(
+        &primary_path,
+        &svg,
+        LATEX_DISK_MAX_FILES,
+        LATEX_DISK_MAX_BYTES,
+    ) {
+        // A cache root can become unwritable after resolution (for example,
+        // permissions changing between frames). Retry once in the bounded OS
+        // temp fallback cache before surfacing a rendering error.
+        let fallback_dir = process_latex_cache_dir()?;
+        let fallback_path = fallback_dir.join(format!("{key}.svg"));
+        if fallback_path != primary_path {
+            write_cache_file_atomic(
+                &fallback_path,
+                &svg,
+                LATEX_DISK_MAX_FILES,
+                LATEX_DISK_MAX_BYTES,
+            )
+            .with_context(|| {
+                format!(
+                    "failed to write fallback LaTeX SVG cache '{}' after persistent cache error ({error})",
+                    fallback_path.display()
+                )
+            })?;
+            fallback_path
+        } else {
+            return Err(error).with_context(|| {
+                format!(
+                    "failed to write LaTeX SVG cache '{}'",
+                    primary_path.display()
+                )
             });
         }
-        return Err(error)
-            .with_context(|| format!("failed to write LaTeX SVG cache '{}'", path.display()));
-    }
-    Ok(LatexSvgRender { path, svg })
+    } else {
+        primary_path
+    };
+
+    let render = LatexSvgRender { path, svg };
+    lock_latex_memory_cache().insert(key, render.clone());
+    Ok(render)
 }
 
 /// Render a LaTeX expression into self-contained SVG text.
@@ -244,13 +357,17 @@ pub fn render_latex_to_svg(
     Ok(svg)
 }
 
-/// Stable cache key for formula content and visual parameters.
+/// Deterministic content-addressed cache key for formula content and visual parameters.
 pub fn latex_cache_key(latex: &str, text_color: Hsla, font_size: f32) -> String {
-    let mut hasher = DefaultHasher::new();
+    let rgba = Rgba::from(text_color);
+    let mut hasher = StableHasher::new();
     latex.hash(&mut hasher);
-    svg_color(text_color).hash(&mut hasher);
+    hasher.write_u8(color_channel(rgba.r));
+    hasher.write_u8(color_channel(rgba.g));
+    hasher.write_u8(color_channel(rgba.b));
+    hasher.write_u16((rgba.a.clamp(0.0, 1.0) * 1000.0).round() as u16);
     font_size.to_bits().hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+    hasher.finish_hex()
 }
 
 fn strip_display_indent(line: &str) -> Option<&str> {
@@ -273,16 +390,109 @@ fn latex_cache_dir() -> anyhow::Result<PathBuf> {
 }
 
 fn process_latex_cache_dir() -> anyhow::Result<PathBuf> {
-    let cache = PROCESS_LATEX_CACHE.get_or_init(|| {
-        tempfile::Builder::new()
-            .prefix("gmark-latex-")
-            .tempdir()
-            .map_err(|error| error.to_string())
-    });
-    match cache {
-        Ok(directory) => Ok(directory.path().to_path_buf()),
-        Err(error) => bail!("failed to create process LaTeX SVG cache: {error}"),
+    bounded_temp_cache_dir("latex")
+}
+
+// Monotonic generation gate shared by the focused Block math preview pipeline
+// and the unfocused ResourceScheduler pipeline so rapid focus switches can
+// never commit a stale async render over a newer one (BUG-033).
+const MATH_GATE_MAX_TARGETS: usize = 2048;
+
+#[derive(Default)]
+struct MathRenderGate {
+    entries: HashMap<crate::assets::ResourceTargetId, (u64, u64, u64)>,
+    next_generation: u64,
+    clock: u64,
+}
+
+impl MathRenderGate {
+    fn issue(&mut self, target: crate::assets::ResourceTargetId, key: u64) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1).max(1);
+        self.clock = self.clock.wrapping_add(1).max(1);
+        let generation = self.next_generation;
+        self.entries.insert(target, (key, generation, self.clock));
+        if self.entries.len() > MATH_GATE_MAX_TARGETS
+            && let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, _, stamp))| *stamp)
+                .map(|(k, _)| *k)
+        {
+            self.entries.remove(&oldest);
+        }
+        generation
     }
+
+    fn is_current(
+        &self,
+        target: crate::assets::ResourceTargetId,
+        key: u64,
+        generation: u64,
+    ) -> bool {
+        self.entries
+            .get(&target)
+            .is_some_and(|&(cur_key, cur_gen, _)| cur_key == key && cur_gen == generation)
+    }
+
+    fn invalidate(&mut self, target: crate::assets::ResourceTargetId, key: Option<u64>) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1).max(1);
+        self.clock = self.clock.wrapping_add(1).max(1);
+        let generation = self.next_generation;
+        let next_key = key.unwrap_or_else(|| self.entries.get(&target).map_or(0, |e| e.0));
+        self.entries
+            .insert(target, (next_key, generation, self.clock));
+        generation
+    }
+
+    fn release(&mut self, target: crate::assets::ResourceTargetId) {
+        self.entries.remove(&target);
+    }
+}
+
+static MATH_RENDER_GATE: LazyLock<Mutex<MathRenderGate>> =
+    LazyLock::new(|| Mutex::new(MathRenderGate::default()));
+
+fn lock_math_render_gate() -> std::sync::MutexGuard<'static, MathRenderGate> {
+    match MATH_RENDER_GATE.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// Issues a new monotonic generation for a math target/key pair, invalidating
+/// any older in-flight render (focused or unfocused).
+pub(crate) fn issue_math_render_generation(
+    target: crate::assets::ResourceTargetId,
+    key: u64,
+) -> u64 {
+    lock_math_render_gate().issue(target, key)
+}
+
+/// Returns true only when `(key, generation)` is still the latest issued
+/// render for `target`.
+pub(crate) fn is_math_render_generation_current(
+    target: crate::assets::ResourceTargetId,
+    key: u64,
+    generation: u64,
+) -> bool {
+    lock_math_render_gate().is_current(target, key, generation)
+}
+
+/// Advances the generation of `target` so any previously spawned async math
+/// task is rejected upon completion. Call from `view/asset_sync` when applying
+/// scheduled math completions or evictions.
+#[allow(dead_code)]
+pub(crate) fn invalidate_math_render_target(
+    target: crate::assets::ResourceTargetId,
+    key: Option<u64>,
+) -> u64 {
+    lock_math_render_gate().invalidate(target, key)
+}
+
+/// Removes tracking state when a math block is destroyed.
+#[allow(dead_code)]
+pub(crate) fn release_math_render_target(target: crate::assets::ResourceTargetId) {
+    lock_math_render_gate().release(target);
 }
 
 fn svg_color(color: Hsla) -> String {
@@ -311,4 +521,41 @@ fn trim_float(value: f64) -> String {
 fn recolor_default_black(svg: &str, color: &str) -> String {
     svg.replace("rgba(0,0,0,1)", color)
         .replace("rgba(0, 0, 0, 1)", color)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::hsla;
+
+    use super::*;
+    use crate::assets::ResourceTargetId;
+
+    #[test]
+    fn latex_cache_key_is_deterministic_and_parameter_sensitive() {
+        let black = hsla(0.0, 0.0, 0.0, 1.0);
+        let red = hsla(0.0, 1.0, 0.5, 1.0);
+        let k1 = latex_cache_key(r"\frac{a}{b}", black, 16.0);
+        let k2 = latex_cache_key(r"\frac{a}{b}", black, 16.0);
+        assert_eq!(k1.len(), 32);
+        assert_eq!(k1, k2);
+        assert_ne!(k1, latex_cache_key(r"\frac{a}{c}", black, 16.0));
+        assert_ne!(k1, latex_cache_key(r"\frac{a}{b}", red, 16.0));
+        assert_ne!(k1, latex_cache_key(r"\frac{a}{b}", black, 18.0));
+    }
+
+    #[test]
+    fn math_render_gate_rejects_stale_generation_after_key_roundtrip() {
+        let target = ResourceTargetId::new([7u8; 16], 0);
+        let g1 = issue_math_render_generation(target, 10);
+        let g2 = issue_math_render_generation(target, 20);
+        let g3 = issue_math_render_generation(target, 10);
+        assert!(g1 < g2 && g2 < g3);
+        // Even after switching back to key 10, g1 must never pass.
+        assert!(!is_math_render_generation_current(target, 10, g1));
+        assert!(!is_math_render_generation_current(target, 20, g2));
+        assert!(is_math_render_generation_current(target, 10, g3));
+        invalidate_math_render_target(target, Some(10));
+        assert!(!is_math_render_generation_current(target, 10, g3));
+        release_math_render_target(target);
+    }
 }

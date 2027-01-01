@@ -3,7 +3,6 @@
 //! 块内纯文本、行内样式分段、行内公式与混合视觉元素渲染。
 
 use super::*;
-use crate::markdown::inline::InlineScript;
 use crate::render::block::LinkFollowCursor;
 
 #[derive(Clone)]
@@ -154,15 +153,8 @@ impl Block {
         };
         for span in cache.spans() {
             if cursor < span.range.start {
-                let fallback_span = crate::markdown::inline::InlineSpan {
-                    range: cursor..span.range.start,
-                    style: crate::markdown::inline::InlineStyle::default(),
-                    html_style: None,
-                    link: None,
-                    footnote: None,
-                    math: None,
-                    image: None,
-                };
+                let fallback_span =
+                    crate::blocks::element::plain_inline_span(cursor..span.range.start);
                 children.extend(self.render_inline_text_word_segments(
                     &text[cursor..span.range.start],
                     cursor,
@@ -196,15 +188,7 @@ impl Block {
         }
 
         if cursor < text.len() {
-            let fallback_span = crate::markdown::inline::InlineSpan {
-                range: cursor..text.len(),
-                style: crate::markdown::inline::InlineStyle::default(),
-                html_style: None,
-                link: None,
-                footnote: None,
-                math: None,
-                image: None,
-            };
+            let fallback_span = crate::blocks::element::plain_inline_span(cursor..text.len());
             children.extend(self.render_inline_text_word_segments(
                 &text[cursor..],
                 cursor,
@@ -291,32 +275,25 @@ impl Block {
             return div().into_any_element();
         }
 
-        let mut color = if span.link.is_some() || span.footnote.is_some() {
-            theme.colors.text_link
-        } else if span.style.code {
-            theme.colors.inline_code_text
-        } else {
-            base_color
-        };
-        if let Some(style) = span.html_style
-            && let Some(html_color) = style.color
-        {
-            color = html_css_color_to_hsla(html_color, color);
-        }
+        let color = crate::blocks::element::resolve_inline_run_color(
+            base_color,
+            span.style,
+            span.html_style,
+            span.link.is_some(),
+            span.footnote.is_some(),
+            true,
+            &theme.colors,
+        );
 
         let ms = &theme.markdown_style;
         let ms_typo = &ms.typography;
         let ms_blocks = &ms.blocks;
-        let script_offset = match span.style.script {
-            InlineScript::Normal => 0.0,
-            InlineScript::Superscript => -font_size * ms_typo.script_offset * 0.8,
-            InlineScript::Subscript => font_size * ms_typo.script_offset * 0.65,
-        };
-        let display_font_size = if span.style.has_script() {
-            (font_size * ms_typo.script_scale).max(6.0)
-        } else {
-            font_size
-        };
+        let (display_font_size, script_offset) = crate::blocks::element::inline_script_metrics(
+            span.style.script,
+            font_size,
+            ms_typo.script_scale,
+            ms_typo.script_offset,
+        );
         let inline_code_font_spec = span
             .style
             .code

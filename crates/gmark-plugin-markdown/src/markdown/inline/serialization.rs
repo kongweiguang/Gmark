@@ -2,6 +2,58 @@
 
 use super::*;
 
+/// 将连续同链接片段直接序列化为 Markdown 文本，跳过偏移表分配以降低保存和大表序列化开销。
+pub(super) fn serialize_fragment_run_markdown_into(
+    fragments: &[InlineFragment],
+    output: &mut String,
+) {
+    if fragments.is_empty() {
+        return;
+    }
+
+    let stacks = choose_fragment_stacks(fragments);
+    let mut current_stack: Vec<Delimiter> = Vec::new();
+    let mut current_html_style: Option<HtmlInlineStyle> = None;
+
+    for (fragment, next_stack) in fragments.iter().zip(stacks.iter()) {
+        if current_html_style != fragment.html_style {
+            output.push_str(&stack_transition_string(&current_stack, &[]));
+            current_stack.clear();
+
+            if current_html_style.is_some() {
+                output.push_str("</span>");
+            }
+            if let Some(style) = fragment.html_style
+                && let Some(marker) = html_style_open_marker(style)
+            {
+                output.push_str(&marker);
+            }
+            current_html_style = fragment.html_style;
+        }
+
+        output.push_str(&stack_transition_string(&current_stack, next_stack));
+
+        if let Some(math) = fragment.math.as_ref() {
+            output.push_str(&math.source);
+        } else if let Some(image) = fragment.image.as_ref() {
+            output.push_str(&image.source);
+        } else if matches!(fragment.link, Some(InlineLink::Autolink { .. })) {
+            output.push_str(&fragment.text);
+        } else if fragment.style.code {
+            escape_code_span_text_into(&fragment.text, output);
+        } else {
+            escape_literal_text_into(&fragment.text, output);
+        }
+
+        current_stack = next_stack.clone();
+    }
+
+    output.push_str(&stack_transition_string(&current_stack, &[]));
+    if current_html_style.is_some() {
+        output.push_str("</span>");
+    }
+}
+
 pub(super) fn serialize_fragment_run_markdown_with_offset_map(
     fragments: &[InlineFragment],
 ) -> InlineMarkdownOffsetMap {

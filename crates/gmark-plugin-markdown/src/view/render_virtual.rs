@@ -108,10 +108,8 @@ pub(super) fn render_virtual_row(
             part,
             items,
         } => {
-            let (accent, background) = super::render_rows::markdown_callout_colors(
-                callout_variant_from_tag(*variant),
-                theme,
-            );
+            let (accent, background) =
+                markdown_callout_colors(callout_variant_from_tag(*variant), theme);
             let mut children = Vec::with_capacity(items.len());
             for item in items {
                 match item {
@@ -463,4 +461,21 @@ fn footnote_surface(
                 .children(children),
         )
         .into_any_element()
+}
+
+/// 统一消费 `ThemeColors` 的 5 类 Callout 语义强调色与底色，不跨界借用 `workbench.accent`。
+pub(super) fn markdown_callout_colors(
+    variant: crate::blocks::CalloutVariant,
+    theme: &gmark_ui::theme::Theme,
+) -> (gpui::Hsla, gpui::Hsla) {
+    let c = &theme.colors;
+    match variant {
+        crate::blocks::CalloutVariant::Note => (c.callout_note_border, c.callout_note_bg),
+        crate::blocks::CalloutVariant::Tip => (c.callout_tip_border, c.callout_tip_bg),
+        crate::blocks::CalloutVariant::Important => {
+            (c.callout_important_border, c.callout_important_bg)
+        }
+        crate::blocks::CalloutVariant::Warning => (c.callout_warning_border, c.callout_warning_bg),
+        crate::blocks::CalloutVariant::Caution => (c.callout_caution_border, c.callout_caution_bg),
+    }
 }

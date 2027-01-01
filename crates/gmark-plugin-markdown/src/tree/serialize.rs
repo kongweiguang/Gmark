@@ -112,14 +112,18 @@ impl DocumentTree {
             BlockKind::CodeBlock { language } => {
                 let indentation = layout.indentation();
                 let lang_str = language.as_ref().map(|s| s.as_ref()).unwrap_or("");
+                let content = block_ref.record.title.visible_text();
                 let fence = crate::markdown::fence::safe_code_fence_with_info(
-                    &block_ref.record.title.visible_text(),
+                    &content,
                     language.as_ref().map(|language| language.as_ref()),
                 );
                 lines.push(format!("{indentation}{fence}{lang_str}"));
-                let content = block_ref.record.title.visible_text();
                 for code_line in content.split('\n') {
-                    lines.push(format!("{indentation}{code_line}"));
+                    if indentation.is_empty() {
+                        lines.push(code_line.to_string());
+                    } else {
+                        lines.push(format!("{indentation}{code_line}"));
+                    }
                 }
                 lines.push(format!("{indentation}{fence}"));
             }
@@ -221,11 +225,14 @@ impl DocumentTree {
             | BlockKind::MathBlock
             | BlockKind::MermaidBlock => {
                 let indentation = layout.indentation();
-                let raw_markdown = block_ref
-                    .record
-                    .raw_fallback
-                    .clone()
-                    .unwrap_or_else(|| block_ref.record.title_markdown());
+                let owned_markdown;
+                let raw_markdown = match block_ref.record.raw_fallback.as_deref() {
+                    Some(raw) => raw,
+                    None => {
+                        owned_markdown = block_ref.record.title_markdown();
+                        owned_markdown.as_str()
+                    }
+                };
                 for line in raw_markdown.split('\n') {
                     if indentation.is_empty() {
                         lines.push(line.to_string());

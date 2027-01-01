@@ -6,8 +6,8 @@ use gmark_ui::i18n::I18nStrings;
 use gmark_ui::theme::{Theme, ThemeDimensions};
 
 use super::*;
+pub(super) use crate::blocks::element::html_css_color_to_hsla;
 use crate::blocks::{Block, ImageRuntime};
-use crate::markdown::html::HtmlCssColor;
 #[cfg(feature = "native-html-render")]
 use crate::markdown::html::HtmlNode;
 pub(super) fn render_image_placeholder(
@@ -408,18 +408,6 @@ impl HtmlComputedStyle {
             font_size: theme.typography.text_size,
             root_font_size: theme.typography.text_size,
         }
-    }
-}
-
-pub(super) fn html_css_color_to_hsla(color: HtmlCssColor, current_color: Hsla) -> Hsla {
-    match color {
-        HtmlCssColor::CurrentColor => current_color,
-        HtmlCssColor::Rgba(color) => Hsla::from(Rgba {
-            r: color.red as f32 / 255.0,
-            g: color.green as f32 / 255.0,
-            b: color.blue as f32 / 255.0,
-            a: color.alpha.clamp(0.0, 1.0),
-        }),
     }
 }
 

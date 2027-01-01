@@ -17,6 +17,7 @@ impl Block {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.heal_expired_ime_reject();
         if self.ime_reject_until_end {
             return;
         }
@@ -106,7 +107,7 @@ impl Block {
         }
 
         let committing_composition = self.marked_range.is_some();
-        if self.code_language_focus_handle.is_focused(_window) {
+        if self.is_code_language_focused(_window) {
             let undo_kind = if self.code_language_marked_range.is_some() {
                 UndoCaptureKind::ImeCompositionCommit
             } else {
@@ -193,6 +194,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.heal_expired_ime_reject();
         if self.ime_reject_until_end {
             return;
         }
@@ -234,6 +236,7 @@ impl Block {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        self.heal_expired_ime_reject();
         if self.ime_reject_until_end {
             return None;
         }
@@ -268,7 +271,7 @@ impl Block {
             }
         }
 
-        if self.code_language_focus_handle.is_focused(_window) {
+        if self.is_code_language_focused(_window) {
             let line = self.code_language_last_layout.as_ref()?;
             let effective_bounds = self.code_language_last_bounds.unwrap_or(bounds);
             let range = self.code_language_range_from_utf16(&range_utf16);
@@ -330,6 +333,7 @@ impl Block {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
+        self.heal_expired_ime_reject();
         if self.ime_reject_until_end {
             return None;
         }

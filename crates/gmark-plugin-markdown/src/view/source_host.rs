@@ -145,6 +145,7 @@ pub(super) fn subscribe_embedded_source_surface(
         source_surface,
         |this, _, event: &SourceSurfaceEvent, cx| match event {
             SourceSurfaceEvent::ContentChanged { .. } => {
+                this.wake_shared_sync();
                 let _ = this.sync_from_shared_document(cx);
                 this.schedule_recovery_persist(cx);
             }
@@ -162,6 +163,7 @@ pub(super) fn subscribe_embedded_source_surface(
                 }
             }
             SourceSurfaceEvent::Saved(path) => {
+                this.wake_shared_sync();
                 this.file_path = Some(path.clone());
                 this.has_external_conflict = false;
                 this.external_conflict_reason = None;
@@ -169,6 +171,7 @@ pub(super) fn subscribe_embedded_source_surface(
                 cx.notify();
             }
             SourceSurfaceEvent::Reloaded => {
+                this.wake_shared_sync();
                 let _ = this.sync_from_shared_document(cx);
             }
             SourceSurfaceEvent::EncodingChanged(_) => {

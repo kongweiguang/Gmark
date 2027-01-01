@@ -9,13 +9,10 @@
 use std::fs;
 use std::hash::Hash;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context as _, anyhow};
 
 use gmark_ui::theme::Theme;
-
-static CACHE_TMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 mod cache;
 mod svg;
@@ -28,9 +25,10 @@ pub use cache::{
 pub use gmark_infrastructure::export::mermaid::detect_mermaid_diagram_label;
 pub use theme::MermaidThemePalette;
 
+use super::write_cache_file_atomic;
 use cache::{
-    mermaid_cache_dir, mermaid_cache_file_path_in, mermaid_themed_cache_key,
-    process_mermaid_cache_dir, strip_fence_indent,
+    MERMAID_DISK_MAX_BYTES, MERMAID_DISK_MAX_FILES, mermaid_cache_dir, mermaid_cache_file_path_in,
+    mermaid_themed_cache_key, process_mermaid_cache_dir, strip_fence_indent,
 };
 use svg::{mermaid_svg_display_size, mermaid_svg_intrinsic_size};
 
@@ -277,7 +275,13 @@ where
     }
 
     let (display_svg, size) = scale_mermaid_svg_for_display(&base_svg, scale)?;
-    write_cache_file_atomic(&display_path, &display_svg).with_context(|| {
+    write_cache_file_atomic(
+        &display_path,
+        &display_svg,
+        MERMAID_DISK_MAX_FILES,
+        MERMAID_DISK_MAX_BYTES,
+    )
+    .with_context(|| {
         format!(
             "failed to write Mermaid display SVG cache '{}'",
             display_path.display()
@@ -307,35 +311,14 @@ where
     }
 
     let svg = renderer(source)?;
-    write_cache_file_atomic(path, &svg).with_context(|| {
-        format!(
-            "failed to write Mermaid base SVG cache '{}'",
-            path.display()
-        )
-    })?;
+    write_cache_file_atomic(path, &svg, MERMAID_DISK_MAX_FILES, MERMAID_DISK_MAX_BYTES)
+        .with_context(|| {
+            format!(
+                "failed to write Mermaid base SVG cache '{}'",
+                path.display()
+            )
+        })?;
     Ok(svg)
-}
-
-/// 通过同目录临时文件 + 原子重命名落盘缓存，避免多窗格并发渲染同一图表时产生半写或文件锁冲突。
-fn write_cache_file_atomic(path: &Path, content: &str) -> anyhow::Result<()> {
-    let Some(parent) = path.parent() else {
-        fs::write(path, content)?;
-        return Ok(());
-    };
-    let seq = CACHE_TMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = parent.join(format!(".tmp-{}-{seq}.svg", std::process::id()));
-    fs::write(&tmp_path, content)?;
-    match fs::rename(&tmp_path, path) {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            let _ = fs::remove_file(&tmp_path);
-            if path.exists() {
-                Ok(())
-            } else {
-                Err(error.into())
-            }
-        }
-    }
 }
 
 pub fn render_mermaid_raw(source: &str) -> anyhow::Result<String> {

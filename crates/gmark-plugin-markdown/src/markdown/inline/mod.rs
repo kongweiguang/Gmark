@@ -458,6 +458,7 @@ mod parser;
 mod policy;
 mod serialization;
 mod tree;
+mod values;
 
 pub use delimiter_rules::can_use_markdown_script_delimiters;
 pub use model::StyleFlag;

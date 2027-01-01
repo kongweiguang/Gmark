@@ -335,14 +335,28 @@ impl MarkdownViewStateManager {
     }
 
     /// Publishes the tab's last snapshot as the next saved-tab default.
+    ///
+    /// Untitled tabs are keyed by a one-shot tab UUID that can never be reopened
+    /// or duplicated after close, so dropping them completely avoids leaking
+    /// presentation state in `defaults` until LRU eviction.
     pub fn close_tab(&mut self, tab_id: Uuid) -> Option<MarkdownViewState> {
         let (document_key, state) = self.tabs.remove(&tab_id)?;
         // If another tab for the same path is still open, its most recent
         // mutation already owns the reusable default. Do not let closing an
         // older tab regress that snapshot.
         let another_tab_open = self.tabs.values().any(|(key, _)| key == &document_key);
-        if !another_tab_open {
-            self.publish_default(document_key.clone(), state.clone());
+        match &document_key {
+            DocumentViewKey::Untitled(_) => {
+                if !another_tab_open {
+                    self.defaults.remove(&document_key);
+                    self.lru.retain(|candidate| candidate != &document_key);
+                }
+            }
+            DocumentViewKey::Saved(_) => {
+                if !another_tab_open {
+                    self.publish_default(document_key, state.clone());
+                }
+            }
         }
         self.evict();
         Some(state)
