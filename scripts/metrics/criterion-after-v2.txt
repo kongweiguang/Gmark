@@ -1,0 +1,583 @@
+# GMark v2 Criterion After (commit db496701, lto=false cgu=16 debug=false opt-level=3 --quick --noplot)
+
+=== BENCH: known_length_collect ===
+   Compiling smallvec v1.15.2
+   Compiling portable-atomic v1.14.0
+   Compiling parking_lot_core v0.9.12
+   Compiling parking_lot v0.12.5
+   Compiling icu_normalizer v2.4.0
+   Compiling idna_adapter v1.2.2
+   Compiling kurbo v0.13.1
+   Compiling idna v1.1.0
+   Compiling url v2.5.8
+   Compiling half v2.7.1
+   Compiling derive_more-impl v2.1.1
+   Compiling svgtypes v0.16.2
+   Compiling exr v1.74.2
+   Compiling tiff v0.11.3
+   Compiling image v0.25.10
+   Compiling hayro-syntax v0.7.2
+   Compiling icu_segmenter v2.4.0
+   Compiling rustybuzz v0.20.1
+   Compiling ciborium-ll v0.2.2
+   Compiling typst-utils v0.15.1
+   Compiling usvg v0.47.0
+   Compiling typst-timing v0.15.1
+   Compiling comemo v0.5.1
+   Compiling typst-syntax v0.15.1
+   Compiling icu_collator v2.4.1
+   Compiling ciborium v0.2.2
+   Compiling hayagriva v0.10.1
+   Compiling typst-library v0.15.1
+   Compiling peniko v0.6.1
+   Compiling vello_common v0.0.8
+   Compiling hayro-interpret v0.7.0
+   Compiling typst-layout v0.15.1
+   Compiling vello_cpu v0.0.8
+   Compiling harfrust v0.12.0
+   Compiling string_cache v0.9.0
+   Compiling usvg v0.49.0
+   Compiling hayro v0.7.1
+   Compiling web_atoms v0.2.5
+   Compiling futures-concurrency v7.7.1
+   Compiling postage v0.5.0
+   Compiling gpui_scheduler v0.3.0
+   Compiling markup5ever v0.39.0
+   Compiling gpui_http_client v0.3.0
+   Compiling resvg v0.49.0
+   Compiling hayro-svg v0.7.0
+   Compiling derive_more v2.1.1
+   Compiling taffy v0.16.1
+   Compiling spin v0.10.1
+   Compiling gpui v0.3.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\vendor\gpui)
+   Compiling tracing-subscriber v0.3.23
+   Compiling typst-svg v0.15.1
+   Compiling hyper v1.10.1
+   Compiling string_cache v0.8.9
+   Compiling write-fonts v0.48.1
+   Compiling gmark-document-core v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-document-core)
+   Compiling hyper-util v0.1.20
+   Compiling hayro-write v0.7.0
+   Compiling subsetter v0.2.6
+   Compiling markup5ever v0.12.1
+   Compiling ztracing v0.1.0 (https://github.com/zed-industries/zed?rev=63692b8b4724357fa63d6318b45f3c3fee6f672a#63692b8b)
+   Compiling typst-html v0.15.1
+   Compiling html5ever v0.39.0
+   Compiling resvg v0.47.0
+   Compiling util v0.1.0 (https://github.com/zed-industries/zed?rev=63692b8b4724357fa63d6318b45f3c3fee6f672a#63692b8b)
+   Compiling krilla v0.8.2
+   Compiling hyper-rustls v0.27.9
+   Compiling typst-realize v0.15.1
+   Compiling sum_tree v0.1.0 (https://github.com/zed-industries/zed?rev=63692b8b4724357fa63d6318b45f3c3fee6f672a#63692b8b)
+   Compiling typst-eval v0.15.1
+   Compiling tower-http v0.6.11
+   Compiling cssparser v0.37.0
+   Compiling xml5ever v0.39.0
+   Compiling hashbrown v0.16.1
+   Compiling ammonia v4.1.3
+   Compiling accesskit_consumer v0.38.0
+   Compiling reqwest v0.13.4
+   Compiling markup5ever_rcdom v0.39.0+unofficial
+   Compiling typst v0.15.1
+   Compiling rope v0.1.0 (https://github.com/zed-industries/zed?rev=63692b8b4724357fa63d6318b45f3c3fee6f672a#63692b8b)
+   Compiling krilla-svg v0.8.1
+   Compiling html5ever v0.27.0
+   Compiling xml5ever v0.18.1
+   Compiling gmark-recovery-codec v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-recovery-codec)
+   Compiling gmark-file-platform v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-file-platform)
+   Compiling typst-pdf v0.15.1
+   Compiling gmark-paged-document v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-paged-document)
+   Compiling typst-render v0.15.1
+   Compiling markup5ever_rcdom v0.3.0
+   Compiling gmark-document v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-document)
+   Compiling typst-ide v0.15.1
+   Compiling gmark-markdown v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-markdown)
+   Compiling accesskit_windows v0.34.0
+   Compiling typst-kit v0.15.1
+   Compiling gpui_renderer_d3d11 v0.3.0
+   Compiling chromiumoxide v0.9.1
+   Compiling gpui-base v1.2.0
+   Compiling gmark-config v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-config)
+   Compiling gpui_platform_windows v0.3.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\vendor\gpui_platform_windows)
+   Compiling gmark-typst v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-typst)
+   Compiling gmark-document-runtime v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-document-runtime)
+   Compiling ratex-svg v0.1.13
+   Compiling mermaid-rs-renderer v0.3.1
+   Compiling rust-i18n v4.2.4
+   Compiling file-id v0.2.3
+   Compiling system-fonts v0.1.2
+   Compiling ratex-lexer v0.1.13
+   Compiling gpui-kit-assets v1.2.0
+   Compiling sha1 v0.10.7
+   Compiling windows-sys v0.52.0
+   Compiling enum-iterator v2.3.0
+   Compiling fancy-regex v0.14.0
+   Compiling tree-sitter-html v0.23.2
+   Compiling arc-swap v1.9.5
+   Compiling similar v2.7.0
+   Compiling owned_ttf_parser v0.25.1
+   Compiling curve25519-dalek v5.0.0
+   Compiling chromiumoxide_types v0.9.1
+   Compiling encoding_rs v0.8.35
+   Compiling heck v0.5.0
+   Compiling jiff-tzdb v1.0.0
+   Compiling ab_glyph_rasterizer v0.1.10
+   Compiling regex-lite v0.1.9
+   Compiling ratex-parser v0.1.13
+   Compiling ab_glyph v0.2.32
+   Compiling jiff-tzdb-platform v1.0.0
+   Compiling chromiumoxide_pdl v0.9.1
+   Compiling fluent-uri v0.1.4
+   Compiling tungstenite v0.28.0
+   Compiling chardetng v0.1.17
+   Compiling gpui-component v1.2.0
+   Compiling triomphe v0.1.17
+   Compiling atomicwrites v0.4.4
+   Compiling ratex-unicode-font v0.1.13
+   Compiling gmark-export v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-export)
+   Compiling gpui_platform v0.3.0
+   Compiling ratex-katex-fonts v0.1.13
+   Compiling pixglyph v0.6.1
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling str_indices v0.4.4
+   Compiling jiff-core v1.0.2
+   Compiling ucd-trie v0.1.7
+   Compiling infer v0.19.0
+   Compiling unicode-id v0.3.7
+   Compiling base62 v2.2.6
+   Compiling rust-i18n-support v4.2.4
+   Compiling markdown v1.0.0
+   Compiling json5 v1.3.1
+   Compiling jiff v1.0.3
+   Compiling ropey v2.0.0-beta.1
+   Compiling gmark-source-tools v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-source-tools)
+   Compiling ratex-font-loader v0.1.13
+   Compiling gpui-kit v1.2.0
+   Compiling async-tungstenite v0.32.1
+   Compiling lsp-types v0.97.0
+   Compiling chromiumoxide_cdp v0.9.1
+   Compiling ratex-layout v0.1.13
+   Compiling gmark-application v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-application)
+   Compiling directories v6.0.0
+   Compiling windows-sys v0.101.0
+   Compiling gmark-i18n v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-i18n)
+   Compiling unicode-linebreak v0.1.5
+   Compiling futures-timer v3.0.4
+   Compiling xxhash-rust v0.8.21
+   Compiling notify v9.0.1
+   Compiling gmark-ui v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-ui)
+   Compiling gmark-plugin-sdk v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-plugin-sdk)
+   Compiling tree-sitter-highlight v0.26.11
+   Compiling adot-tree-sitter-toml v0.1.0
+   Compiling tree-sitter-sequel v0.3.11
+   Compiling tree-sitter-containerfile v0.9.2
+   Compiling tree-sitter-lua v0.5.0
+   Compiling tree-sitter-java v0.23.5
+   Compiling tree-sitter-php v0.24.2
+   Compiling tree-sitter-bash v0.25.1
+   Compiling tree-sitter-python v0.25.0
+   Compiling tree-sitter-rust v0.24.2
+   Compiling tree-sitter-javascript v0.25.0
+   Compiling tree-sitter-go v0.25.0
+   Compiling tree-sitter-c v0.24.2
+   Compiling tree-sitter-ruby v0.23.1
+   Compiling tree-sitter-swift v0.7.3
+   Compiling tree-sitter-c-sharp v0.23.5
+   Compiling tree-sitter-yaml v0.7.2
+   Compiling tree-sitter-json v0.24.8
+   Compiling tree-sitter-typescript v0.23.2
+   Compiling tree-sitter-powershell v0.26.4
+   Compiling tree-sitter-css v0.25.0
+   Compiling tree-sitter-cpp v0.23.4
+   Compiling tree-sitter-md v0.5.3
+   Compiling windows-implement v0.56.0
+   Compiling windows-interface v0.56.0
+   Compiling error-code v3.3.2
+   Compiling clipboard-win v5.4.1
+   Compiling memoffset v0.9.1
+   Compiling pdfium-render v0.9.6
+   Compiling syn v1.0.109
+   Compiling pinyin v0.11.0
+   Compiling arboard v3.6.1
+   Compiling signature v3.0.0
+   Compiling ed25519 v3.0.0
+   Compiling gmark-plugin-source v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-plugin-source)
+   Compiling notify v8.2.0
+   Compiling notify-debouncer-full v0.7.0
+   Compiling ed25519-dalek v3.0.0
+   Compiling derivative v2.2.0
+   Compiling windows-result v0.1.2
+   Compiling piston-float v1.0.1
+   Compiling vecmath v1.0.0
+   Compiling windows-core v0.56.0
+   Compiling gmark-update-core v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-update-core)
+   Compiling ureq-proto v0.6.1
+   Compiling webpki-roots v1.0.9
+   Compiling zopfli v0.8.3
+   Compiling utf16string v0.2.0
+   Compiling gmark v0.2.31 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa)
+   Compiling libloading v0.8.9
+   Compiling utf8-zero v0.8.1
+   Compiling maybe-owned v0.3.4
+   Compiling typed-path v0.12.3
+   Compiling zip v8.6.0
+   Compiling ureq v3.4.0
+   Compiling gmark-infrastructure v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-infrastructure)
+   Compiling windows v0.56.0
+   Compiling gmark-math-edit v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-math-edit)
+   Compiling gmark-json-graph v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-json-graph)
+   Compiling windows-sys v0.59.0
+   Compiling sha1 v0.11.0
+   Compiling normpath v1.5.1
+   Compiling glob v0.3.3
+   Compiling xml v1.4.0
+   Compiling unicode_categories v0.1.1
+   Compiling gmark-plugin-markdown v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-plugin-markdown)
+   Compiling velopack v1.2.0
+   Compiling fs4 v0.13.1
+   Compiling gmark-plugin-structured v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-plugin-structured)
+   Compiling uds_windows v1.2.1
+   Compiling trash v5.2.6
+   Compiling gmark-plugin-pdf v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-plugin-pdf)
+   Compiling gmark-workbench v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-workbench)
+   Compiling gmark-plugin-media v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-plugin-media)
+   Compiling gmark-plugin-typst v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-plugin-typst)
+   Compiling gmark-plugin-settings v0.1.0 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa\crates\gmark-plugin-settings)
+   Compiling clap_lex v1.1.0
+   Compiling anstyle v1.0.14
+   Compiling clap_builder v4.6.2
+   Compiling itertools v0.10.5
+   Compiling cast v0.3.0
+   Compiling criterion-plot v0.5.0
+   Compiling clap v4.6.2
+   Compiling tinytemplate v1.2.1
+   Compiling is-terminal v0.4.17
+   Compiling oorandom v11.1.5
+   Compiling anes v0.1.6
+   Compiling criterion v0.5.1
+    Finished `bench` profile [optimized] target(s) in 48m 32s
+     Running benches\known_length_collect.rs (c:\kong\personal-projects\GMark\代码\cargo-target-a\release\build\gmark/e26fb8d0bb54b2ba\out\known_length_collect-e26fb8d0bb54b2ba.exe)
+Benchmarking csv_20k/delimited_index_build_snapshot
+Benchmarking csv_20k/delimited_index_build_snapshot: Analyzing
+csv_20k/delimited_index_build_snapshot
+                        time:   [1.3584 ms 1.3617 ms 1.3625 ms]
+                        thrpt:  [1.2026 GiB/s 1.2033 GiB/s 1.2061 GiB/s]
+Benchmarking csv_20k/delimited_filter_column
+Benchmarking csv_20k/delimited_filter_column: Analyzing
+csv_20k/delimited_filter_column
+                        time:   [2.5874 ms 2.5888 ms 2.5941 ms]
+                        thrpt:  [7.7097 Melem/s 7.7257 Melem/s 7.7296 Melem/s]
+Benchmarking csv_20k/tabular_sort_numeric_col0_20k
+Benchmarking csv_20k/tabular_sort_numeric_col0_20k: Analyzing
+csv_20k/tabular_sort_numeric_col0_20k
+                        time:   [5.5199 ms 5.7486 ms 5.8057 ms]
+                        thrpt:  [3.4449 Melem/s 3.4791 Melem/s 3.6232 Melem/s]
+Benchmarking csv_20k/tabular_sort_text_col1_20k
+Benchmarking csv_20k/tabular_sort_text_col1_20k: Analyzing
+csv_20k/tabular_sort_text_col1_20k
+                        time:   [4.7905 ms 4.8247 ms 4.8332 ms]
+                        thrpt:  [4.1380 Melem/s 4.1454 Melem/s 4.1750 Melem/s]
+
+[exit=0]
+
+=== BENCH: table_cells_collect ===
+   Compiling gmark v0.2.31 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa)
+    Finished `bench` profile [optimized] target(s) in 6.69s
+     Running benches\table_cells_collect.rs (c:\kong\personal-projects\GMark\代码\cargo-target-a\release\build\gmark/f3f65089aa28d8a9\out\table_cells_collect-f3f65089aa28d8a9.exe)
+Benchmarking markdown_table/parse/200x8
+Benchmarking markdown_table/parse/200x8: Analyzing
+markdown_table/parse/200x8
+                        time:   [971.10 µs 979.80 µs 1.0146 ms]
+                        thrpt:  [28.063 MiB/s 29.061 MiB/s 29.321 MiB/s]
+Benchmarking markdown_table/serialize_canonical/200x8
+Benchmarking markdown_table/serialize_canonical/200x8: Analyzing
+markdown_table/serialize_canonical/200x8
+                        time:   [336.20 µs 342.04 µs 343.50 µs]
+                        thrpt:  [82.894 MiB/s 83.248 MiB/s 84.693 MiB/s]
+Benchmarking markdown_table/parse/1000x8
+Benchmarking markdown_table/parse/1000x8: Analyzing
+markdown_table/parse/1000x8
+                        time:   [4.9332 ms 4.9498 ms 5.0163 ms]
+                        thrpt:  [28.964 MiB/s 29.353 MiB/s 29.452 MiB/s]
+Benchmarking markdown_table/serialize_canonical/1000x8
+Benchmarking markdown_table/serialize_canonical/1000x8: Analyzing
+markdown_table/serialize_canonical/1000x8
+                        time:   [1.9241 ms 1.9364 ms 1.9855 ms]
+                        thrpt:  [73.176 MiB/s 75.032 MiB/s 75.511 MiB/s]
+Benchmarking markdown_table/parse/5000x8
+Benchmarking markdown_table/parse/5000x8: Analyzing
+markdown_table/parse/5000x8
+                        time:   [30.658 ms 30.710 ms 30.919 ms]
+                        thrpt:  [24.578 MiB/s 24.745 MiB/s 24.787 MiB/s]
+Benchmarking markdown_table/serialize_canonical/5000x8
+Benchmarking markdown_table/serialize_canonical/5000x8: Analyzing
+markdown_table/serialize_canonical/5000x8
+                        time:   [12.785 ms 12.849 ms 13.102 ms]
+                        thrpt:  [58.002 MiB/s 59.143 MiB/s 59.436 MiB/s]
+
+[exit=0]
+
+=== BENCH: shared_display_text ===
+   Compiling gmark v0.2.31 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa)
+    Finished `bench` profile [optimized] target(s) in 5.65s
+     Running benches\shared_display_text.rs (c:\kong\personal-projects\GMark\代码\cargo-target-a\release\build\gmark/a13ea940b9381b59\out\shared_display_text-a13ea940b9381b59.exe)
+Benchmarking markdown_inlines/serialize_all_block_inlines
+Benchmarking markdown_inlines/serialize_all_block_inlines: Analyzing
+markdown_inlines/serialize_all_block_inlines
+                        time:   [185.60 µs 187.61 µs 195.61 µs]
+                        thrpt:  [320.78 MiB/s 334.46 MiB/s 338.07 MiB/s]
+Benchmarking markdown_inlines/slugify_200_headings
+Benchmarking markdown_inlines/slugify_200_headings: Analyzing
+markdown_inlines/slugify_200_headings
+                        time:   [96.198 µs 96.865 µs 99.532 µs]
+                        thrpt:  [2.0094 Melem/s 2.0647 Melem/s 2.0790 Melem/s]
+
+[exit=0]
+
+=== BENCH: exporter_inline_walker ===
+   Compiling gmark v0.2.31 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa)
+    Finished `bench` profile [optimized] target(s) in 7.34s
+     Running benches\exporter_inline_walker.rs (c:\kong\personal-projects\GMark\代码\cargo-target-a\release\build\gmark/47af9a51d845c6ee\out\exporter_inline_walker-47af9a51d845c6ee.exe)
+Benchmarking export_html_128kb/render_html_full_document
+Benchmarking export_html_128kb/render_html_full_document: Analyzing
+export_html_128kb/render_html_full_document
+                        time:   [10.321 ms 10.370 ms 10.568 ms]
+                        thrpt:  [11.878 MiB/s 12.105 MiB/s 12.163 MiB/s]
+Benchmarking export_html_128kb/render_html_fragment
+Benchmarking export_html_128kb/render_html_fragment: Analyzing
+export_html_128kb/render_html_fragment
+                        time:   [9.7283 ms 9.7334 ms 9.7539 ms]
+                        thrpt:  [12.870 MiB/s 12.897 MiB/s 12.904 MiB/s]
+
+[exit=0]
+
+=== BENCH: json_graph_layout ===
+   Compiling gmark v0.2.31 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa)
+    Finished `bench` profile [optimized] target(s) in 8.89s
+     Running benches\json_graph_layout.rs (c:\kong\personal-projects\GMark\代码\cargo-target-a\release\build\gmark/ff1588b6f2c07985\out\json_graph_layout-ff1588b6f2c07985.exe)
+Benchmarking json_graph/parse_500
+Benchmarking json_graph/parse_500: Analyzing
+json_graph/parse_500    time:   [3.3230 ms 3.3276 ms 3.3461 ms]
+                        thrpt:  [14.180 MiB/s 14.259 MiB/s 14.279 MiB/s]
+Benchmarking json_graph/parse_10000_truncated
+Benchmarking json_graph/parse_10000_truncated: Analyzing
+json_graph/parse_10000_truncated
+                        time:   [8.6253 ms 8.6491 ms 8.7442 ms]
+                        thrpt:  [113.61 MiB/s 114.86 MiB/s 115.18 MiB/s]
+Benchmarking json_graph/layout_deep/100
+Benchmarking json_graph/layout_deep/100: Analyzing
+json_graph/layout_deep/100
+                        time:   [31.288 µs 31.983 µs 32.157 µs]
+                        thrpt:  [3.1098 Melem/s 3.1267 Melem/s 3.1961 Melem/s]
+Benchmarking json_graph/layout_deep/500
+Benchmarking json_graph/layout_deep/500: Analyzing
+json_graph/layout_deep/500
+                        time:   [146.56 µs 152.13 µs 153.52 µs]
+                        thrpt:  [3.2568 Melem/s 3.2866 Melem/s 3.4116 Melem/s]
+Benchmarking json_graph/layout_deep/1500
+Benchmarking json_graph/layout_deep/1500: Analyzing
+json_graph/layout_deep/1500
+                        time:   [452.26 µs 456.52 µs 473.58 µs]
+                        thrpt:  [3.1674 Melem/s 3.2857 Melem/s 3.3167 Melem/s]
+Benchmarking json_graph/layout_wide_fanout_1500
+Benchmarking json_graph/layout_wide_fanout_1500: Analyzing
+json_graph/layout_wide_fanout_1500
+                        time:   [331.26 µs 331.35 µs 331.71 µs]
+                        thrpt:  [4.5221 Melem/s 4.5270 Melem/s 4.5282 Melem/s]
+
+[exit=0]
+
+=== BENCH: render_loop ===
+   Compiling gmark v0.2.31 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa)
+    Finished `bench` profile [optimized] target(s) in 6.06s
+     Running benches\render_loop.rs (c:\kong\personal-projects\GMark\代码\cargo-target-a\release\build\gmark/ddaee4735d8af04e\out\render_loop-ddaee4735d8af04e.exe)
+Benchmarking paged_document_16mb/open_and_index
+Benchmarking paged_document_16mb/open_and_index: Analyzing
+paged_document_16mb/open_and_index
+                        time:   [12.215 ms 12.499 ms 12.569 ms]
+                        thrpt:  [1.2431 GiB/s 1.2502 GiB/s 1.2792 GiB/s]
+Benchmarking paged_document_16mb/line_for_offset_128
+Benchmarking paged_document_16mb/line_for_offset_128: Analyzing
+paged_document_16mb/line_for_offset_128
+                        time:   [1.0076 ms 1.0373 ms 1.0447 ms]
+                        thrpt:  [122.52 Kelem/s 123.40 Kelem/s 127.04 Kelem/s]
+Benchmarking paged_document_16mb/read_viewport_80_rows
+Benchmarking paged_document_16mb/read_viewport_80_rows: Analyzing
+paged_document_16mb/read_viewport_80_rows
+                        time:   [1.9711 ms 1.9858 ms 2.0448 ms]
+                        thrpt:  [39.123 Kelem/s 40.285 Kelem/s 40.586 Kelem/s]
+Benchmarking paged_document_16mb/search_file_source_500
+Benchmarking paged_document_16mb/search_file_source_500: Analyzing
+paged_document_16mb/search_file_source_500
+                        time:   [268.05 µs 273.34 µs 274.66 µs]
+                        thrpt:  [56.889 GiB/s 57.164 GiB/s 58.293 GiB/s]
+
+[exit=0]
+
+=== BENCH: os_string_lossy ===
+   Compiling gmark v0.2.31 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa)
+    Finished `bench` profile [optimized] target(s) in 5.11s
+     Running benches\os_string_lossy.rs (c:\kong\personal-projects\GMark\代码\cargo-target-a\release\build\gmark/a5fdd1e0459d98f4\out\os_string_lossy-a5fdd1e0459d98f4.exe)
+Benchmarking paged_bom_and_cache/probe_utf8_bom_2mb
+Benchmarking paged_bom_and_cache/probe_utf8_bom_2mb: Analyzing
+paged_bom_and_cache/probe_utf8_bom_2mb
+                        time:   [2.0074 ms 2.0252 ms 2.0965 ms]
+                        thrpt:  [954.10 MiB/s 987.68 MiB/s 996.45 MiB/s]
+Benchmarking paged_bom_and_cache/prepare_utf8_bom_2mb
+Benchmarking paged_bom_and_cache/prepare_utf8_bom_2mb: Analyzing
+paged_bom_and_cache/prepare_utf8_bom_2mb
+                        time:   [1.4400 ms 1.4507 ms 1.4937 ms]
+                        thrpt:  [1.3077 GiB/s 1.3465 GiB/s 1.3566 GiB/s]
+Benchmarking paged_bom_and_cache/file_source_hot_read_64kb
+Benchmarking paged_bom_and_cache/file_source_hot_read_64kb: Analyzing
+paged_bom_and_cache/file_source_hot_read_64kb
+                        time:   [7.3386 µs 7.3780 µs 7.3879 µs]
+                        thrpt:  [8.2615 GiB/s 8.2726 GiB/s 8.3170 GiB/s]
+
+[exit=0]
+
+=== BENCH: grapheme_cursor ===
+   Compiling gmark v0.2.31 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa)
+    Finished `bench` profile [optimized] target(s) in 5.37s
+     Running benches\grapheme_cursor.rs (c:\kong\personal-projects\GMark\代码\cargo-target-a\release\build\gmark/72c3c9b4f5c5cbdf\out\grapheme_cursor-72c3c9b4f5c5cbdf.exe)
+Benchmarking source_navigation_2k/find_matching_bracket
+Benchmarking source_navigation_2k/find_matching_bracket: Analyzing
+source_navigation_2k/find_matching_bracket
+                        time:   [298.96 µs 308.32 µs 310.66 µs]
+                        thrpt:  [176.90 MiB/s 178.24 MiB/s 183.82 MiB/s]
+Benchmarking source_navigation_2k/find_identifier_occurrences
+Benchmarking source_navigation_2k/find_identifier_occurrences: Analyzing
+source_navigation_2k/find_identifier_occurrences
+                        time:   [461.17 µs 463.77 µs 464.42 µs]
+                        thrpt:  [118.33 MiB/s 118.49 MiB/s 119.16 MiB/s]
+Benchmarking source_navigation_2k/extract_scope_headers
+Benchmarking source_navigation_2k/extract_scope_headers: Analyzing
+source_navigation_2k/extract_scope_headers
+                        time:   [8.9393 ms 9.1206 ms 9.1660 ms]
+                        thrpt:  [5.9955 MiB/s 6.0253 MiB/s 6.1475 MiB/s]
+Benchmarking source_navigation_2k/find_local_definitions
+Benchmarking source_navigation_2k/find_local_definitions: Analyzing
+source_navigation_2k/find_local_definitions
+                        time:   [20.434 ms 20.500 ms 20.517 ms]
+                        thrpt:  [2.6785 MiB/s 2.6807 MiB/s 2.6894 MiB/s]
+
+[exit=0]
+
+=== BENCH: matches_sequence ===
+   Compiling gmark v0.2.31 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa)
+    Finished `bench` profile [optimized] target(s) in 5.52s
+     Running benches\matches_sequence.rs (c:\kong\personal-projects\GMark\代码\cargo-target-a\release\build\gmark/963d7c2fc427575d\out\matches_sequence-963d7c2fc427575d.exe)
+Benchmarking source_tools_rust/highlight/1k_lines
+Benchmarking source_tools_rust/highlight/1k_lines: Analyzing
+source_tools_rust/highlight/1k_lines
+                        time:   [10.159 ms 10.160 ms 10.163 ms]
+                        thrpt:  [2.7344 MiB/s 2.7351 MiB/s 2.7353 MiB/s]
+Benchmarking source_tools_rust/fold_ranges/1k_lines
+Benchmarking source_tools_rust/fold_ranges/1k_lines: Analyzing
+source_tools_rust/fold_ranges/1k_lines
+                        time:   [6.2794 ms 6.3765 ms 6.4008 ms]
+                        thrpt:  [4.3415 MiB/s 4.3580 MiB/s 4.4254 MiB/s]
+Benchmarking source_tools_rust/symbols/1k_lines
+Benchmarking source_tools_rust/symbols/1k_lines: Analyzing
+source_tools_rust/symbols/1k_lines
+                        time:   [7.1079 ms 7.1410 ms 7.2735 ms]
+                        thrpt:  [3.8206 MiB/s 3.8915 MiB/s 3.9096 MiB/s]
+Benchmarking source_tools_rust/fold_window_16kb/1k_lines
+Benchmarking source_tools_rust/fold_window_16kb/1k_lines: Analyzing
+source_tools_rust/fold_window_16kb/1k_lines
+                        time:   [3.4243 ms 3.5575 ms 3.5908 ms]
+                        thrpt:  [7.7390 MiB/s 7.8114 MiB/s 8.1152 MiB/s]
+Benchmarking source_tools_rust/highlight/10k_lines
+Benchmarking source_tools_rust/highlight/10k_lines: Analyzing
+source_tools_rust/highlight/10k_lines
+                        time:   [108.19 ms 108.88 ms 109.05 ms]
+                        thrpt:  [2.5314 MiB/s 2.5354 MiB/s 2.5515 MiB/s]
+Benchmarking source_tools_rust/fold_ranges/10k_lines
+Benchmarking source_tools_rust/fold_ranges/10k_lines: Analyzing
+source_tools_rust/fold_ranges/10k_lines
+                        time:   [70.035 ms 70.045 ms 70.086 ms]
+                        thrpt:  [3.9387 MiB/s 3.9410 MiB/s 3.9415 MiB/s]
+Benchmarking source_tools_rust/symbols/10k_lines
+Benchmarking source_tools_rust/symbols/10k_lines: Analyzing
+source_tools_rust/symbols/10k_lines
+                        time:   [74.252 ms 76.461 ms 77.013 ms]
+                        thrpt:  [3.5844 MiB/s 3.6103 MiB/s 3.7177 MiB/s]
+Benchmarking source_tools_rust/fold_window_16kb/10k_lines
+Benchmarking source_tools_rust/fold_window_16kb/10k_lines: Analyzing
+source_tools_rust/fold_window_16kb/10k_lines
+                        time:   [3.3788 ms 3.4037 ms 3.5033 ms]
+                        thrpt:  [78.797 MiB/s 81.102 MiB/s 81.699 MiB/s]
+Benchmarking source_tools_rust/highlight/50k_lines
+Benchmarking source_tools_rust/highlight/50k_lines: Analyzing
+source_tools_rust/highlight/50k_lines
+                        time:   [553.15 ms 553.38 ms 553.44 ms]
+                        thrpt:  [2.5031 MiB/s 2.5034 MiB/s 2.5044 MiB/s]
+Benchmarking source_tools_rust/fold_ranges/50k_lines
+Benchmarking source_tools_rust/fold_ranges/50k_lines: Analyzing
+source_tools_rust/fold_ranges/50k_lines
+                        time:   [401.19 ms 415.42 ms 418.97 ms]
+                        thrpt:  [3.3065 MiB/s 3.3348 MiB/s 3.4531 MiB/s]
+Benchmarking source_tools_rust/symbols/50k_lines
+Benchmarking source_tools_rust/symbols/50k_lines: Analyzing
+source_tools_rust/symbols/50k_lines
+                        time:   [306.37 ms 312.67 ms 314.25 ms]
+                        thrpt:  [4.4084 MiB/s 4.4306 MiB/s 4.5218 MiB/s]
+Benchmarking source_tools_rust/fold_window_16kb/50k_lines
+Benchmarking source_tools_rust/fold_window_16kb/50k_lines: Analyzing
+source_tools_rust/fold_window_16kb/50k_lines
+                        time:   [3.3808 ms 3.3847 ms 3.4004 ms]
+                        thrpt:  [407.39 MiB/s 409.28 MiB/s 409.76 MiB/s]
+
+[exit=0]
+
+=== BENCH: projection_cache ===
+   Compiling gmark v0.2.31 (C:\kong\personal-projects\GMark\代码\worktrees\v2-bench-qa)
+    Finished `bench` profile [optimized] target(s) in 5.60s
+     Running benches\projection_cache.rs (c:\kong\personal-projects\GMark\代码\cargo-target-a\release\build\gmark/a10f27711e131859\out\projection_cache-a10f27711e131859.exe)
+Benchmarking markdown_document/parse/128kb
+Benchmarking markdown_document/parse/128kb: Analyzing
+markdown_document/parse/128kb
+                        time:   [10.772 ms 10.786 ms 10.846 ms]
+                        thrpt:  [11.574 MiB/s 11.638 MiB/s 11.654 MiB/s]
+Benchmarking markdown_document/serialize_preserve/128kb
+Benchmarking markdown_document/serialize_preserve/128kb: Analyzing
+markdown_document/serialize_preserve/128kb
+                        time:   [1.8253 µs 1.8271 µs 1.8342 µs]
+                        thrpt:  [66.835 GiB/s 67.096 GiB/s 67.162 GiB/s]
+Benchmarking markdown_document/serialize_canonical/128kb
+Benchmarking markdown_document/serialize_canonical/128kb: Analyzing
+markdown_document/serialize_canonical/128kb
+                        time:   [1.6947 ms 1.7450 ms 1.7575 ms]
+                        thrpt:  [71.424 MiB/s 71.938 MiB/s 74.071 MiB/s]
+Benchmarking markdown_document/visible_text_projection/128kb
+Benchmarking markdown_document/visible_text_projection/128kb: Analyzing
+markdown_document/visible_text_projection/128kb
+                        time:   [196.13 µs 203.01 µs 204.73 µs]
+                        thrpt:  [613.15 MiB/s 618.35 MiB/s 640.05 MiB/s]
+Benchmarking markdown_document/parse/1mb
+Benchmarking markdown_document/parse/1mb: Analyzing
+markdown_document/parse/1mb
+                        time:   [81.054 ms 81.934 ms 82.154 ms]
+                        thrpt:  [12.177 MiB/s 12.210 MiB/s 12.342 MiB/s]
+Benchmarking markdown_document/serialize_preserve/1mb
+Benchmarking markdown_document/serialize_preserve/1mb: Analyzing
+markdown_document/serialize_preserve/1mb
+                        time:   [150.02 µs 150.95 µs 154.67 µs]
+                        thrpt:  [6.3161 GiB/s 6.4721 GiB/s 6.5123 GiB/s]
+Benchmarking markdown_document/serialize_canonical/1mb
+Benchmarking markdown_document/serialize_canonical/1mb: Analyzing
+markdown_document/serialize_canonical/1mb
+                        time:   [18.252 ms 18.256 ms 18.256 ms]
+                        thrpt:  [54.797 MiB/s 54.799 MiB/s 54.809 MiB/s]
+Benchmarking markdown_document/visible_text_projection/1mb
+Benchmarking markdown_document/visible_text_projection/1mb: Analyzing
+markdown_document/visible_text_projection/1mb
+                        time:   [5.6336 ms 5.8380 ms 5.8892 ms]
+                        thrpt:  [169.87 MiB/s 171.36 MiB/s 177.58 MiB/s]
+Benchmarking markdown_document/parse/10mb
+Benchmarking markdown_document/parse/10mb: Analyzing
+markdown_document/parse/10mb
+                        time:   [788.40 ms 791.99 ms 806.34 ms]
+                        thrpt:  [12.402 MiB/s 12.627 MiB/s 12.684 MiB/s]
+
+[exit=0]
