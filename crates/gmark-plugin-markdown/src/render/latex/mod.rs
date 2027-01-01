@@ -489,6 +489,7 @@ pub(crate) fn invalidate_math_render_target(
 }
 
 /// Removes tracking state when a math block is destroyed.
+// 原因：预留按目标释放 MathRenderGate 条目（当前由 2048 上限自动淘汰，单测已调用），接入 Block::on_release 后移除。
 #[allow(dead_code)]
 pub(crate) fn release_math_render_target(target: crate::assets::ResourceTargetId) {
     lock_math_render_gate().release(target);

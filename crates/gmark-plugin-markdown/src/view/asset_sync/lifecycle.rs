@@ -348,6 +348,7 @@ pub(super) struct ImageDemandRequest {
 
 impl ImageDemandRequest {
     /// 从已缓存的路径元数据和目标像素桶生成去重键；块内槽位只用于反向索引回写。
+    // 原因：资源需求组装需同时借用块、作用域、排序、重试标志与已缓存元数据，归入共享上下文结构体后移除。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn into_demand(
         self,

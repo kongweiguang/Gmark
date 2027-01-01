@@ -97,6 +97,7 @@ pub(crate) fn shape_line_number_cached(
 
 /// 为 `SelectablePlainTextElement` 与 `HtmlTextFlowElement` 提供有界排版缓存，
 /// 在文本、样式、字号、行高与宽度未变化时直接复用 `Arc<Vec<WrappedLine>>`。
+// 原因：排版缓存键覆盖文本、样式、字号、行高、宽度与窗口借用，后续收敛为 SharedTextShapeRequest 后移除。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn shape_shared_text_cached(
     text: &SharedString,

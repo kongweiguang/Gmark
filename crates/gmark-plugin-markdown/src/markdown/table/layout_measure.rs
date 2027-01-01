@@ -271,6 +271,7 @@ pub fn measure_preferred_column_widths_with_metrics(
 
 /// 视口感知列宽测量入口：除表头、前部行、启发式最宽候选行与等距样本外，
 /// 额外精确测量当前可见行范围，确保大表深滚后当前屏幕内容列宽精准。
+// 原因：预留供巨型表格深滚视口按可见行补测列宽使用，接入 blocks/render/table.rs 后移除。
 #[allow(dead_code)]
 pub fn measure_preferred_column_widths_with_viewport(
     table: &TableData,
