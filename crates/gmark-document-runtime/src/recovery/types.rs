@@ -4,8 +4,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use gmark_document::{AtomicWriteError, LineEnding, SourceFormatSnapshot};
+use gmark_document_core::recovery_codec::CodecError;
 use gmark_document_core::{SourceAffinity, SourceAnchor, SourceSelection};
-use gmark_recovery_codec::CodecError;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 

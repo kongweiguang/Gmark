@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gmark_recovery_codec::{RecordKind, encode_record_payload};
+use gmark_document_core::recovery_codec::{RecordKind, encode_record_payload};
 
 use super::frame::{
     append_frames, atomic_write, encode_json_record, monotonic_timestamp, sampled_hash, utf8_chunks,

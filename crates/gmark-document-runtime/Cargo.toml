@@ -19,7 +19,6 @@ crc32fast.workspace = true
 gmark-document = { path = "../gmark-document" }
 gmark-document-core = { path = "../gmark-document-core" }
 gmark-paged-document = { path = "../gmark-paged-document" }
-gmark-recovery-codec = { path = "../gmark-recovery-codec" }
 encoding_rs.workspace = true
 regex.workspace = true
 serde.workspace = true

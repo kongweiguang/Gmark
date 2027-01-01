@@ -51,6 +51,9 @@ fn unicode_prefix_keeps_replacement_text_and_byte_ranges_stable() {
     );
 }
 
+// Zero-ML default curated dictionary accepts both US/UK English and `ok`;
+// optional `spellcheck-harper` uses upstream `Dialect::American`.
+#[cfg(not(feature = "spellcheck-harper"))]
 #[test]
 fn real_english_markdown_prose_has_zero_false_positives_and_catches_typos() {
     let clean_prose = "\
@@ -92,6 +95,9 @@ you'd know, and there's no problem at all — ok, go by me or him or her or us, 
     }
 }
 
+// Zero-ML default curated dictionary includes GMark product/doc terms;
+// optional `spellcheck-harper` uses upstream `FstDictionary::curated()`.
+#[cfg(not(feature = "spellcheck-harper"))]
 #[test]
 fn gmark_docs_markdown_prose_has_zero_false_positives() {
     let docs_dir =
@@ -131,6 +137,7 @@ fn gmark_docs_markdown_prose_has_zero_false_positives() {
     );
 }
 
+#[cfg(not(feature = "spellcheck-harper"))]
 fn extract_markdown_prose(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut in_fence = false;

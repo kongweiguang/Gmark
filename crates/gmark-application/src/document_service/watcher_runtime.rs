@@ -685,10 +685,7 @@ pub(super) fn disk_error_reason(error: &PagedDocumentError) -> ExternalConflictR
 }
 
 /// 统一上报监听冲突；重复同分类由 Controller 去重，不产生旧式模态事件。
-fn report_conflict(
-    handle: &DocumentHandle,
-    reason: ExternalConflictReason,
-) -> Result<(), String> {
+fn report_conflict(handle: &DocumentHandle, reason: ExternalConflictReason) -> Result<(), String> {
     handle
         .report_external_conflict(reason)
         .map(|_| ())

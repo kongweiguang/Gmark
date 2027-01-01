@@ -15,5 +15,5 @@ workspace = true
 
 [dependencies]
 gmark-document = { path = "../gmark-document" }
+gmark-document-core = { path = "../gmark-document-core" }
 gmark-markdown = { path = "../gmark-markdown" }
-gmark-recovery-codec = { path = "../gmark-recovery-codec" }

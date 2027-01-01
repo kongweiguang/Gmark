@@ -47,7 +47,9 @@ pub(super) fn parse_sidecar_stream(
     path: &Path,
     cancellation: &SearchCancellation,
 ) -> Result<Option<LineIndex>, PagedDocumentError> {
-    let payload_len = file_len.saturating_sub(4);
+    let Some(payload_len) = file_len.checked_sub(4) else {
+        return Ok(None);
+    };
     let mut reader = ChecksummedReader::new(BufReader::new(file).take(payload_len));
     let Some(magic) = read_array::<8>(&mut reader) else {
         return Ok(None);
@@ -87,6 +89,8 @@ pub(super) fn parse_sidecar_stream(
         || len != identity.len
         || base_offset != source.base_offset()
         || modified_nanos != identity.modified_nanos.unwrap_or_default()
+        || has_change_marker > 1
+        || has_os_file_id > 1
         || (has_os_file_id != 0) != current_os_file_id.is_some()
         || current_os_file_id.is_some_and(|current| current != os_file_id)
     {
@@ -109,12 +113,19 @@ pub(super) fn parse_sidecar_stream(
     let Ok(page_capacity) = usize::try_from(page_count) else {
         return Ok(None);
     };
-    if page_count > payload_len / 24 + 1 {
+    let remaining_after_header = payload_len.saturating_sub(reader.bytes_read());
+    if page_count > remaining_after_header / 24 {
         return Ok(None);
     }
-    let mut record_offsets = Vec::with_capacity(page_capacity);
-    let mut first_lines = Vec::with_capacity(page_capacity);
-    let mut first_offsets = Vec::with_capacity(page_capacity);
+    let mut record_offsets = Vec::new();
+    let mut first_lines = Vec::new();
+    let mut first_offsets = Vec::new();
+    if record_offsets.try_reserve_exact(page_capacity).is_err()
+        || first_lines.try_reserve_exact(page_capacity).is_err()
+        || first_offsets.try_reserve_exact(page_capacity).is_err()
+    {
+        return Ok(None);
+    }
     let mut expected_first_line = 0u64;
     for _ in 0..page_capacity {
         let record_offset = reader.bytes_read();
@@ -390,12 +401,23 @@ impl PageSpool {
         let record_offset = sidecar_io(&path, self.file.as_file_mut().seek(SeekFrom::End(0)))?;
         write_u64(self.file.as_file_mut(), page.first_line, &path)?;
         write_u64(self.file.as_file_mut(), page.first_offset, &path)?;
-        write_u32(self.file.as_file_mut(), page.line_count as u32, &path)?;
-        write_u32(
-            self.file.as_file_mut(),
-            page.encoded_lengths.len() as u32,
-            &path,
-        )?;
+        let page_lines = u32::try_from(page.line_count).map_err(|_| PagedDocumentError::Io {
+            path: path.clone(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "line index page count overflows u32",
+            ),
+        })?;
+        let encoded_len =
+            u32::try_from(page.encoded_lengths.len()).map_err(|_| PagedDocumentError::Io {
+                path: path.clone(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "line index encoded page length overflows u32",
+                ),
+            })?;
+        write_u32(self.file.as_file_mut(), page_lines, &path)?;
+        write_u32(self.file.as_file_mut(), encoded_len, &path)?;
         write_all(self.file.as_file_mut(), &page.encoded_lengths, &path)?;
         self.first_lines.push(page.first_line);
         self.first_offsets.push(page.first_offset);
@@ -566,6 +588,10 @@ pub(super) fn decode_varint(bytes: &[u8], cursor: &mut usize) -> Option<u64> {
     for shift in (0..64).step_by(7) {
         let byte = *bytes.get(*cursor)?;
         *cursor += 1;
+        // Reject overflow bits in the final 10th varint byte instead of truncating silently.
+        if shift == 63 && (byte & 0x7e) != 0 {
+            return None;
+        }
         value |= u64::from(byte & 0x7f) << shift;
         if byte & 0x80 == 0 {
             return Some(value);

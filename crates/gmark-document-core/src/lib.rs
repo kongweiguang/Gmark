@@ -7,6 +7,7 @@ mod format;
 mod mode;
 mod policy;
 mod recovery;
+pub mod recovery_codec;
 mod snapshot;
 mod transaction;
 mod view;

@@ -696,7 +696,6 @@ impl DocumentController {
     }
 }
 
-
 impl DocumentController {
     /// 修改共享编码元数据但不制造正文 undo 项，保持保存 revision 与事件可追踪。
     pub fn set_encoding(

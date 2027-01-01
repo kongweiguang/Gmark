@@ -21,7 +21,6 @@ encoding_rs.workspace = true
 file-id = "0.2"
 gmark-document-core = { path = "../gmark-document-core" }
 gmark-file-platform = { path = "../gmark-file-platform" }
-gmark-recovery-codec = { path = "../gmark-recovery-codec" }
 gpui_sum_tree = "=0.3.0"
 lru = "0.18.1"
 memchr = "2"

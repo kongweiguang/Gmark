@@ -75,3 +75,66 @@ fn line_for_offset_uses_first_offsets_and_matches_newline_count_across_pages() {
         h3.finish()
     });
 }
+
+#[test]
+fn decode_varint_rejects_overflow_bits_in_final_byte() {
+    let mut cursor = 0;
+    let valid_max = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
+    assert_eq!(
+        super::decode_varint(&valid_max, &mut cursor),
+        Some(u64::MAX)
+    );
+    assert_eq!(cursor, valid_max.len());
+
+    let mut overflow_cursor = 0;
+    let overflow = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02];
+    assert_eq!(super::decode_varint(&overflow, &mut overflow_cursor), None);
+}
+
+#[test]
+fn parse_sidecar_rejects_short_file_and_invalid_flag_bytes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source_path = dir.path().join("source.txt");
+    let sidecar_path = dir.path().join("cache.gmark-lines-v6");
+    std::fs::write(&source_path, "hello\n").expect("write source");
+    let source = crate::FileSource::open(&source_path).expect("open source");
+    let cancellation = crate::SearchCancellation::default();
+
+    // File shorter than the 4-byte trailing checksum must return Ok(None).
+    std::fs::write(&sidecar_path, b"ab").expect("write short sidecar");
+    let short_file = std::fs::File::open(&sidecar_path).expect("open short sidecar");
+    assert!(
+        super::parse_sidecar_stream(&source, short_file, 2, &sidecar_path, &cancellation)
+            .expect("parse short sidecar")
+            .is_none()
+    );
+
+    // Invalid non-boolean flag byte (`has_change_marker = 2`) must return Ok(None).
+    let identity = source.identity().expect("source identity");
+    let mut buf = Vec::new();
+    buf.extend_from_slice(super::SIDECAR_MAGIC);
+    buf.extend_from_slice(&super::SIDECAR_VERSION.to_le_bytes());
+    buf.extend_from_slice(&identity.len.to_le_bytes());
+    buf.extend_from_slice(&source.base_offset().to_le_bytes());
+    buf.extend_from_slice(&identity.modified_nanos.unwrap_or_default().to_le_bytes());
+    buf.push(2); // invalid has_change_marker
+    buf.extend_from_slice(&0u128.to_le_bytes());
+    buf.push(0); // has_os_file_id
+    buf.extend_from_slice(&0u64.to_le_bytes());
+    buf.extend_from_slice(&[0u8; 32]);
+    let checksum = crc32fast::hash(&buf);
+    buf.extend_from_slice(&checksum.to_le_bytes());
+    std::fs::write(&sidecar_path, &buf).expect("write bad-flag sidecar");
+    let bad_flag_file = std::fs::File::open(&sidecar_path).expect("open bad-flag sidecar");
+    assert!(
+        super::parse_sidecar_stream(
+            &source,
+            bad_flag_file,
+            buf.len() as u64,
+            &sidecar_path,
+            &cancellation,
+        )
+        .expect("parse bad-flag sidecar")
+        .is_none()
+    );
+}

@@ -34,7 +34,6 @@ members = [
     "crates/gmark-plugin-source",
     "crates/gmark-plugin-structured",
     "crates/gmark-plugin-typst",
-    "crates/gmark-recovery-codec",
     "crates/gmark-source-tools",
     "crates/gmark-typst",
     "crates/gmark-ui",
